@@ -15,11 +15,11 @@
   white-space: normal;
 }
 
-.model-setup-tabs + .desc {
+.model-setup-intro {
   margin: 20px var(--gutter) 12px;
 }
 
-.model-setup-tabs + .desc,
+.model-setup-intro,
 .model-setup-detail .desc,
 .model-setup-form .desc {
   padding: 0;
@@ -62,7 +62,7 @@ a.model-setup-name:focus-visible {
 }
 
 .model-setup-form .field,
-#s-profile,
+#s-runtime,
 #s-model {
   width: 100%;
   max-width: 100%;
@@ -85,12 +85,13 @@ a.model-setup-name:focus-visible {
   gap: 8px 12px;
 }
 
-.model-setup-actions [data-profile-candidate] {
+.model-setup-actions [data-runtime-candidate] {
   flex: 1 1 180px;
   width: auto;
 }
 
-.model-setup-order {
+.model-setup-order,
+.model-setup-fields {
   min-width: 0;
   margin: 0;
   padding: 0;
@@ -99,6 +100,11 @@ a.model-setup-name:focus-visible {
 
 .model-setup-order legend {
   font-weight: 600;
+}
+
+.model-setup-fields:not([hidden]) {
+  display: grid;
+  gap: 20px;
 }
 
 .model-setup-order ol {
@@ -115,8 +121,17 @@ a.model-setup-name:focus-visible {
   border-block-start: 1px solid var(--line);
 }
 
-.model-setup-order .model-setup-name {
+.model-setup-priority-item {
   flex: 1 1 140px;
+  min-width: 0;
+}
+
+.model-setup-priority-item .meta {
+  font-size: var(--fs-xs);
+}
+
+[data-discovery-result] .model-setup-list li {
+  padding-inline: 0;
 }
 
 .model-setup-position {

@@ -4,7 +4,7 @@ import { searchResults } from "../shell/cmdk.js";
 import { ARCHIVE_DAY_OPTIONS, CHAT_SEND_SHORTCUTS, FONT_OPTIONS, S, THEME_OPTIONS, getOrgName } from "../state.js";
 import { settingsProcesses } from "./processes.js";
 import { pageDevProcesses } from "./dev-processes.js";
-import { agentSelection, availableModels, findProfile } from "../model-setup-data.js";
+import { agentSelection, availableModels, findRuntime } from "../model-setup-data.js";
 import { agentSetupTabs, modelSetupPage } from "./model-setup.js";
 import { officesSection } from "./updates.js";
 import { SEP, av, avStack, crumbs, empty, esc, hdr, ic, mlink, pill, plural, presPill, seg } from "../ui.js";
@@ -14,8 +14,8 @@ function health(id) {
   const agent = M[id];
   if (agent.offboarded) return "Offboarded";
   if (agent.setup.needs) return "Needs setup: " + agent.setup.needs;
-  const { profileId, modelId } = agentSelection(id);
-  if (modelId && !availableModels(profileId, agent.setup.office).has(modelId)) return "Needs setup: no ready connection";
+  const { runtimeId, modelId } = agentSelection(id);
+  if (modelId && !availableModels(runtimeId, agent.setup.office).has(modelId)) return "Needs setup: no ready connection";
   return agent.paused ? "Paused" : "Ready";
 }
 const healthMark = (a) => { const h = health(a); const [icon, tone] = h === "Ready" ? ["check-circle", "green"] : (h === "Paused" || h === "Offboarded") ? ["pause", "gray"] : ["wrench", "amber"]; return pill(h, tone, icon); };
@@ -49,7 +49,7 @@ function pageSettings(sec = "general", sub, item) {
     <div><button class="btn primary" type="submit">Save changes</button></div></form>`;
   else if (sec === "offices") {
     ({ header, body } = officesSection(sub));
-  } else if (sec === "agents" && ["connections", "profiles"].includes(sub)) {
+  } else if (sec === "agents" && ["connections", "runtimes", "profiles"].includes(sub)) {
     const page = modelSetupPage(sub, item);
     if (!page) return notFound();
     ({ header, body } = page);
@@ -63,12 +63,12 @@ function pageSettings(sec = "general", sub, item) {
     header = hdr("Agent setup", [plural(agents.length, "agent", "agents"), needsSetup + " need setup", paused + " paused"].join(" · "), `<button class="btn outline" type="button" data-act="proto" data-v="Hire an agent">${ic("user-plus", "ic20")}Hire an agent</button>`);
     body = agentSetupTabs() + `<div class="only-wide" style="overflow-x:auto;margin-top:12px"><table class="tbl"><thead><tr><th scope="col">Agent</th><th scope="col">Runtime</th><th scope="col">Model</th><th scope="col">How it runs</th><th scope="col">Office</th><th scope="col">Health</th></tr></thead><tbody>${agents.map((a) => {
       const s = M[a].setup;
-      const profile = findProfile(agentSelection(a).profileId);
-      return `<tr><td><a class="nm" href="#/settings/agents/${a}">${av(a, 24)}${esc(M[a].name)}</a><span class="muted" style="display:block;font-size:12px;padding-left:34px">${esc(M[a].role)}</span></td><td>${esc(s.runtime)}</td><td>${esc(s.model)}${profile ? `<br><span class="muted">${esc(profile.name)}</span>` : ""}</td><td>${esc(s.how)}</td><td>${esc(officeName(s.office))}</td><td>${healthMark(a)}</td></tr>`;
+      const runtime = findRuntime(agentSelection(a).runtimeId);
+      return `<tr><td><a class="nm" href="#/settings/agents/${a}">${av(a, 24)}${esc(M[a].name)}</a><span class="muted" style="display:block;font-size:12px;padding-left:34px">${esc(M[a].role)}</span></td><td>${esc(runtime?.name || s.runtime)}</td><td>${esc(s.model)}</td><td>${esc(s.how)}</td><td>${esc(officeName(s.office))}</td><td>${healthMark(a)}</td></tr>`;
     }).join("")}</tbody></table></div>
     <ul class="rows only-sm settings-rows" role="list" style="margin-top:8px">${agents.map((a) => {
-      const s = M[a].setup, profile = findProfile(agentSelection(a).profileId);
-      return `<li class="linked">${av(a, 32)}<div class="grow"><p class="rt"><a class="stretch" href="#/settings/agents/${a}">${esc(M[a].name)}</a><span class="sec">${esc(M[a].role)}</span></p><div class="meta"><span>${esc(s.runtime)} · ${esc(s.model)}</span>${profile ? SEP + `<span>${esc(profile.name)}</span>` : ""}${SEP}<span>${esc(s.how)}</span>${SEP}<span>${esc(officeName(s.office))}</span></div></div>${healthMark(a)}${ic("chev-right", "ic20 chev")}</li>`;
+      const s = M[a].setup, runtime = findRuntime(agentSelection(a).runtimeId);
+      return `<li class="linked">${av(a, 32)}<div class="grow"><p class="rt"><a class="stretch" href="#/settings/agents/${a}">${esc(M[a].name)}</a><span class="sec">${esc(M[a].role)}</span></p><div class="meta"><span>${esc(runtime?.name || s.runtime)} · ${esc(s.model)}</span>${SEP}<span>${esc(s.how)}</span>${SEP}<span>${esc(officeName(s.office))}</span></div></div>${healthMark(a)}${ic("chev-right", "ic20 chev")}</li>`;
     }).join("")}</ul>`;
   } else {
     const [icon, description] = {
