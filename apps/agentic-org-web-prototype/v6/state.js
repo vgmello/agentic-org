@@ -63,17 +63,7 @@ function saveNavWorkspace() { try { localStorage.setItem(NAV_WS_STORE, JSON.stri
 const FONT_STORE = "agentic-org.v6.fontStyle.v5";
 const FONT_OPTIONS = [
   ["inter", "Inter"],
-  ["noto-sans", "Noto Sans (Ellosoft)"],
-  ["instrument", "Instrument Sans"],
   ["manrope", "Manrope"],
-  ["outfit", "Outfit"],
-  ["schibsted", "Schibsted Grotesk"],
-  ["albert", "Albert Sans"],
-  ["swiss", "Geist"],
-  ["dm-sans", "DM Sans"],
-  ["ibm-plex", "IBM Plex Sans"],
-  ["system", "SF Pro (System)"],
-  ["editorial", "Newsreader (Editorial)"],
 ];
 const VALID_FONTS = new Set(FONT_OPTIONS.map(([value]) => value));
 const urlFont = new URLSearchParams(location.search).get("font");
