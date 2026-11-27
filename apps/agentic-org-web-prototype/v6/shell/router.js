@@ -2,6 +2,7 @@ import { M, P, TEAMS } from "../data.js";
 import { activityPanelResize, pageActivity, projectActivityId, refreshActivityPanel, syncAssemblySimulationTimer, updateActivityPanelScroll } from "../pages/activity.js";
 import { a2aRedirect, mountAgentConversations } from "../pages/agent-conversations.js";
 import { mountAgentProfile, stopAgentOrb } from "../pages/agent-profile.js";
+import { mountModelSetup } from "../pages/model-setup.js";
 import { mountOrgChart } from "../pages/org-chart.js";
 import { pageCalendar } from "../pages/calendar-page.js";
 import { chatDocTitle, mountChat, pageChat } from "../pages/chat.js";
@@ -116,7 +117,12 @@ const ROUTE_RENDERERS = {
   teams: (r1, r2) => (MEMBER_ALIASES.includes(r1) ? pageMembersDir() : r1 === "org-chart" || !r1 ? pageOrgChart() : r1 === "all" ? pageTeams() : own(TEAMS, r1) ? pageTeam(r1, r2) : notFound()),
   members: (r1, r2, r3) => (own(M, r1) ? pageMember(r1, r2, r3) : notFound()),
   /* Updates moved out of Settings (TASK-250); the old address still opens it */
-  settings: (r1, r2) => (r1 === "updates" ? redirectToOffices(r2) : r1 === "offices" ? pageSettings("offices", r2) : r1 === "processes" || r1 === "dev-processes" ? pageOrgProcesses(r1, r2) : !r1 || SET.some(([k]) => k === r1) ? pageSettings(r1, own(M, r2) ? r2 : null) : notFound()),
+  settings: (r1, r2, r3) => {
+    if (r1 === "updates") return redirectToOffices(r2);
+    if (r1 === "processes" || r1 === "dev-processes") return pageOrgProcesses(r1, r2);
+    if (!r1 || SET.some(([key]) => key === r1)) return pageSettings(r1, r2, r3);
+    return notFound();
+  },
   processes: (r1) => pageOrgProcesses("processes", r1),
   "dev-processes": () => pageOrgProcesses("dev-processes"),
   updates: (r1) => redirectToOffices(r1),
@@ -206,10 +212,11 @@ function syncActivityScopeState(r0, projectId) {
   return sameActivity;
 }
 
-function pageTitle(r0, r1) {
+function pageTitle(r0, r1, main) {
   if (r0 === "members" && own(M, r1)) return M[r1].name;
   if (r0 === "processes" || (r0 === "settings" && r1 === "processes")) return processesTitle(); /* "<place> · Processes" (PROC-32) */
   if (r0 === "chat") return chatDocTitle(r1); /* Chat resolves conversations and its Mentions and Threads views */
+  if (r0 === "settings" && r1 === "agents") return main.querySelector("h1").textContent;
   return TITLES[r0] || "Not found";
 }
 
@@ -237,6 +244,7 @@ function render(focus = true) {
   const main = document.getElementById("main"), content = document.getElementById("content"), key = location.hash;
   const snap = captureBeforeRender(main, content);
   main.innerHTML = (ROUTE_RENDERERS[r0] || notFound)(r1, r2, r[3]);
+  mountModelSetup(main, () => render(false));
   const workPanel = main.querySelector("#work-panel");
   const sameWorkPage = (snap.priorPanel || workPanel) && S.lastRoute?.split("?")[0] === key.split("?")[0];
   const shell = document.getElementById("agent-shell");
@@ -252,7 +260,7 @@ function render(focus = true) {
   renderNav(r);
   renderBanner(r0);
   mountActivityAfterRender(main, sameActivity, snap.priorActivity, snap.panelScroll, projectId);
-  document.title = pageTitle(r0, r1) + " · Agentic Org";
+  document.title = pageTitle(r0, r1, main) + " · Agentic Org";
   if (sameWorkPage) content.scrollTop = snap.pageScroll;
   const results = main.querySelector("#work-results");
   if (sameWorkPage || key === S.lastRoute) restoreBoardInPlace(results, snap.workBoardPlace);

@@ -3,6 +3,7 @@ import { IN, M, OFFICES, OPEN, P, TEAMS, W, blockedOnOwner } from "../data.js";
 import { activityFilterKey, activityViewKey, addAssemblySample, assemblySimulation, projectActivityId, refreshAssemblySimulation, setActivityPanel, syncAssemblySimulationTimer, updateAssemblyPlayback } from "../pages/activity.js";
 import { closeAgentFocus, isAgentFocusOpen, openAgentFocus } from "../pages/agent-focus.js";
 import { consoleSessions } from "../pages/agent-profile.js";
+import { saveAgentSetupFields, updateAgentModelFields } from "../pages/model-setup.js";
 import { chatDrafts, findConversation, openDirectMessage, sendChatMessage, sendThreadReply, toggleChatList } from "../pages/chat.js";
 import { receiptLine, responseRecord } from "../pages/ask-receipt.js";
 import { answerOrgQuestion } from "../pages/home.js";
@@ -198,16 +199,13 @@ function handleSetAction(t, v) {
 }
 
 function handleSaveSetup(id) {
-  const m = M[id], s = m?.setup; if (!s) return;
-  const rt = document.getElementById("s-rt"), mod = document.getElementById("s-model"), how = document.getElementById("s-how"), sel = document.getElementById("s-office");
-  if (rt?.value) s.runtime = rt.value;
-  if (mod?.value.trim()) s.model = mod.value.trim();
-  if (how?.value) s.how = how.value;
-  const office = sel?.value, newlyPlaced = !s.office && office && OFFICES[office];
-  if (office && OFFICES[office]) { s.office = office; delete s.needs; }
-  if (newlyPlaced) {
+  const m = M[id], s = m?.setup;
+  if (!s) return;
+  const wasUnplaced = !s.office;
+  if (!saveAgentSetupFields(id)) return;
+  if (wasUnplaced && s.office) {
     const it = IN.find((i) => !i.handled && i.from === id && i.sub === "Unplaced agent");
-    if (it) { handle(it.id, "Placed in " + OFFICES[office].name); return; }
+    if (it) { handle(it.id, "Placed in " + OFFICES[s.office].name); return; }
   }
   render(false);
   document.querySelector(`[data-act="save-setup"][data-id="${CSS.escape(id)}"]`)?.focus();
@@ -604,6 +602,7 @@ document.addEventListener("input", (e) => {
 });
 
 document.addEventListener("change", (e) => {
+  updateAgentModelFields(e.target);
   if (e.target.matches("[data-insight-control]")) {
     const { id, value } = e.target, params = qs();
     const key = { "insight-period": "period", "insight-display": "display", "insight-breakdown": "by", "insight-investment": "investmentBy" }[id];

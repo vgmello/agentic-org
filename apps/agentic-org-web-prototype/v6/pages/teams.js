@@ -8,6 +8,7 @@ import { agentConversations } from "./chat-model.js";
 import { INSIGHT_COMPLETIONS, INSIGHT_DAY, INSIGHT_TODAY, insightBuckets, insightChart, insightCompletions, insightDayLabel, insightInRange, insightMedian } from "./insights.js";
 import { conversationPreview, memberRows } from "./projects.js";
 import { healthMark, notFound } from "./settings.js";
+import { agentModelFields } from "./model-setup.js";
 import { scopedWorkToolbar, scopedWorkWorkspace, teamWork, visibleWorkItems, workGroups, workList } from "./work.js";
 import { S } from "../state.js";
 import { SEP, acts, av, avStack, crumbs, esc, feed, hireMenu, ic, isPerson, joinSep, kindWord, leadOf, leadTxt, linkTabs, memberIds, menuItem, mlink, moreMenu, needsCard, openFrom, pill, plink, plural, presInline, presPill, progress, projPill, queueHeadline, sectionTabs, showMenu, statusLine } from "../ui.js";
@@ -149,10 +150,9 @@ function pageOrgChart() {
 function agentSetupFields(id, inProfile = false) {
   const m = M[id], s = m.setup;
   return `<div class="form">
-    <div><label for="s-rt">Runtime</label><select class="field" id="s-rt" style="width:100%"><option ${s.runtime === "Claude Code" ? "selected" : ""}>Claude Code</option><option ${s.runtime === "Codex" ? "selected" : ""}>Codex</option></select></div>
-    <div><label for="s-model">Model</label><input class="field" id="s-model" value="${esc(s.model)}"></div>
-    <div><label for="s-how">How it runs</label><select class="field" id="s-how" style="width:100%">${["Always on", "Wakes when called", "On a schedule (weekdays 09:00)"].map((o) => `<option ${o === s.how ? "selected" : ""}>${o}</option>`).join("")}</select><p class="help">Wakes when called: asleep until a message, a task or a schedule wakes it.</p></div>
     <div><label for="s-office">Office</label><select class="field" id="s-office" style="width:100%">${s.office ? "" : '<option value="" selected>Not placed yet</option>'}${Object.entries(OFFICES).map(([k, o]) => `<option value="${k}" ${k === s.office ? "selected" : ""}>${esc(o.name)} · ${esc(o.machine)}</option>`).join("")}</select>${s.office ? "" : '<p class="help">Choose an office to place this agent; until then it can\'t pick up work.</p>'}</div>
+    ${agentModelFields(id)}
+    <div><label for="s-how">How it runs</label><select class="field" id="s-how" style="width:100%">${["Always on", "Wakes when called", "On a schedule (weekdays 09:00)"].map((o) => `<option ${o === s.how ? "selected" : ""}>${o}</option>`).join("")}</select><p class="help">Wakes when called: asleep until a message, a task or a schedule wakes it.</p></div>
     <div><label for="s-home">Home folder</label><input class="field" id="s-home" value="${esc(s.home)}" disabled><p class="help">Where its journal, memory, knowledge and backlog live.</p></div>
     <div class="setup"><h2>Role &amp; reporting</h2><dl class="dl"><dt>Role</dt><dd>${esc(m.role)}</dd><dt>Teams</dt><dd>${m.teams.map((t) => esc(TEAMS[t].name)).join(", ") || "No team"}</dd><dt>Reports to</dt><dd>${m.mgr ? mlink(m.mgr) : "Owner"}</dd></dl>${inProfile ? "" : `<p style="margin-top:12px"><a class="link" href="#/settings/roles">Open in Roles${ic("chev-right", "ic16")}</a></p>`}</div>
     <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:center">

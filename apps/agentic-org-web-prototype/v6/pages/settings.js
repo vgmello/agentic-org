@@ -4,11 +4,20 @@ import { searchResults } from "../shell/cmdk.js";
 import { ARCHIVE_DAY_OPTIONS, CHAT_SEND_SHORTCUTS, FONT_OPTIONS, S, THEME_OPTIONS, getOrgName } from "../state.js";
 import { settingsProcesses } from "./processes.js";
 import { pageDevProcesses } from "./dev-processes.js";
+import { agentSelection, availableModels, findProfile } from "../model-setup-data.js";
+import { agentSetupTabs, modelSetupPage } from "./model-setup.js";
 import { officesSection } from "./updates.js";
 import { SEP, av, avStack, crumbs, empty, esc, hdr, ic, mlink, pill, plural, presPill, seg } from "../ui.js";
 
 const SET = [["general", "General", "cog"], ["offices", "Offices", "office"], ["agents", "Agent setup", "chip"], ["roles", "Roles", "id"], ["access", "Members and access", "key"], ["appearance", "Appearance", "adjustments"]];
-const health = (a) => (M[a].offboarded ? "Offboarded" : M[a].setup.needs ? "Needs setup: " + M[a].setup.needs : M[a].paused ? "Paused" : "Ready");
+function health(id) {
+  const agent = M[id];
+  if (agent.offboarded) return "Offboarded";
+  if (agent.setup.needs) return "Needs setup: " + agent.setup.needs;
+  const { profileId, modelId } = agentSelection(id);
+  if (modelId && !availableModels(profileId, agent.setup.office).has(modelId)) return "Needs setup: no ready connection";
+  return agent.paused ? "Paused" : "Ready";
+}
 const healthMark = (a) => { const h = health(a); const [icon, tone] = h === "Ready" ? ["check-circle", "green"] : (h === "Paused" || h === "Offboarded") ? ["pause", "gray"] : ["wrench", "amber"]; return pill(h, tone, icon); };
 function settingsFrame(active, header, content) {
   const path = (key) => key === "general" ? "#/settings" : "#/settings/" + key;
@@ -29,7 +38,7 @@ function pageOrgProcesses(sec, sub) {
   const { header, body } = sec === "processes" ? settingsProcesses(sub) : pageDevProcesses();
   return `<div class="settings org-standalone">${header}<div class="settings-body">${body}</div></div>`;
 }
-function pageSettings(sec = "general", sub) {
+function pageSettings(sec = "general", sub, item) {
   if (sec === "appearance") return pagePreferences();
   const label = SET.find(([key]) => key === sec)[1];
   let header = hdr(label, "Organization settings"), body;
@@ -40,18 +49,27 @@ function pageSettings(sec = "general", sub) {
     <div><button class="btn primary" type="submit">Save changes</button></div></form>`;
   else if (sec === "offices") {
     ({ header, body } = officesSection(sub));
+  } else if (sec === "agents" && ["connections", "profiles"].includes(sub)) {
+    const page = modelSetupPage(sub, item);
+    if (!page) return notFound();
+    ({ header, body } = page);
   } else if (sec === "agents" && M[sub]?.kind === "agent") {
     const agent = M[sub];
     header = crumbs([["#/settings", "Settings"], ["#/settings/agents", "Agent setup"], [null, agent.name]]) + hdr(agent.name, esc(agent.role) + " · Agent setup", `<a class="btn outline" href="#/members/${sub}/sessions">${ic("terminal", "ic20")}Sessions</a><a class="btn outline" href="#/members/${sub}">${ic("user", "ic20")}View profile</a>`);
     body = `<div class="section" style="padding-bottom:0">${healthMark(sub)} ${presPill(sub, true)}</div>` + agentSetupFields(sub);
   } else if (sec === "agents") {
-    header = hdr("Agent setup", [plural(agents.length, "agent", "agents"), agents.filter((a) => M[a].setup.needs).length + " need setup", agents.filter((a) => M[a].paused && !M[a].setup.needs).length + " paused"].join(" · "), `<button class="btn outline" type="button" data-act="proto" data-v="Hire an agent">${ic("user-plus", "ic20")}Hire an agent</button>`);
-    body = `<p class="desc">How each agent runs. To see an agent as a colleague (work, conversations, activity), open its profile.</p>
-    <div class="only-wide" style="overflow-x:auto;margin-top:12px"><table class="tbl"><thead><tr><th scope="col">Agent</th><th scope="col">Runtime</th><th scope="col">Model</th><th scope="col">How it runs</th><th scope="col">Office</th><th scope="col">Health</th></tr></thead><tbody>${agents.map((a) => {
+    const needsSetup = agents.filter((id) => health(id).startsWith("Needs setup")).length;
+    const paused = agents.filter((id) => health(id) === "Paused").length;
+    header = hdr("Agent setup", [plural(agents.length, "agent", "agents"), needsSetup + " need setup", paused + " paused"].join(" · "), `<button class="btn outline" type="button" data-act="proto" data-v="Hire an agent">${ic("user-plus", "ic20")}Hire an agent</button>`);
+    body = agentSetupTabs() + `<div class="only-wide" style="overflow-x:auto;margin-top:12px"><table class="tbl"><thead><tr><th scope="col">Agent</th><th scope="col">Runtime</th><th scope="col">Model</th><th scope="col">How it runs</th><th scope="col">Office</th><th scope="col">Health</th></tr></thead><tbody>${agents.map((a) => {
       const s = M[a].setup;
-      return `<tr><td><a class="nm" href="#/settings/agents/${a}">${av(a, 24)}${esc(M[a].name)}</a><span class="muted" style="display:block;font-size:12px;padding-left:34px">${esc(M[a].role)}</span></td><td>${esc(s.runtime)}</td><td>${esc(s.model)}</td><td>${esc(s.how)}</td><td>${esc(officeName(s.office))}</td><td>${healthMark(a)}</td></tr>`;
+      const profile = findProfile(agentSelection(a).profileId);
+      return `<tr><td><a class="nm" href="#/settings/agents/${a}">${av(a, 24)}${esc(M[a].name)}</a><span class="muted" style="display:block;font-size:12px;padding-left:34px">${esc(M[a].role)}</span></td><td>${esc(s.runtime)}</td><td>${esc(s.model)}${profile ? `<br><span class="muted">${esc(profile.name)}</span>` : ""}</td><td>${esc(s.how)}</td><td>${esc(officeName(s.office))}</td><td>${healthMark(a)}</td></tr>`;
     }).join("")}</tbody></table></div>
-    <ul class="rows only-sm settings-rows" role="list" style="margin-top:8px">${agents.map((a) => { const s = M[a].setup; return `<li class="linked">${av(a, 32)}<div class="grow"><p class="rt"><a class="stretch" href="#/settings/agents/${a}">${esc(M[a].name)}</a><span class="sec">${esc(M[a].role)}</span></p><div class="meta"><span>${esc(s.runtime)} · ${esc(s.model)}</span>${SEP}<span>${esc(s.how)}</span>${SEP}<span>${esc(officeName(s.office))}</span></div></div>${healthMark(a)}${ic("chev-right", "ic20 chev")}</li>`; }).join("")}</ul>`;
+    <ul class="rows only-sm settings-rows" role="list" style="margin-top:8px">${agents.map((a) => {
+      const s = M[a].setup, profile = findProfile(agentSelection(a).profileId);
+      return `<li class="linked">${av(a, 32)}<div class="grow"><p class="rt"><a class="stretch" href="#/settings/agents/${a}">${esc(M[a].name)}</a><span class="sec">${esc(M[a].role)}</span></p><div class="meta"><span>${esc(s.runtime)} · ${esc(s.model)}</span>${profile ? SEP + `<span>${esc(profile.name)}</span>` : ""}${SEP}<span>${esc(s.how)}</span>${SEP}<span>${esc(officeName(s.office))}</span></div></div>${healthMark(a)}${ic("chev-right", "ic20 chev")}</li>`;
+    }).join("")}</ul>`;
   } else {
     const [icon, description] = {
       roles: ["id", "Roles define what each agent does."],
