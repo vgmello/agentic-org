@@ -1,15 +1,14 @@
-import { M, OFFICES, officeName } from "../data.js";
+import { M, officeName } from "../data.js";
 import { agentSetupFields } from "./teams.js";
 import { searchResults } from "../shell/cmdk.js";
 import { ARCHIVE_DAY_OPTIONS, CHAT_SEND_SHORTCUTS, FONT_OPTIONS, S, THEME_OPTIONS, getOrgName } from "../state.js";
-import { settingsProcesses } from "./processes.js";
-import { pageDevProcesses } from "./dev-processes.js";
 import { agentSelection, availableModels, findRuntime } from "../model-setup-data.js";
 import { agentSetupTabs, modelSetupPage } from "./model-setup.js";
-import { officesSection } from "./updates.js";
-import { SEP, av, avStack, crumbs, empty, esc, hdr, ic, mlink, pill, plural, presPill, seg } from "../ui.js";
+import { SEP, av, crumbs, empty, esc, hdr, ic, pill, plural, presPill, seg } from "../ui.js";
 
-const SET = [["general", "General", "cog"], ["offices", "Offices", "office"], ["agents", "Agents", "chip"], ["roles", "Roles", "id"], ["access", "Members and access", "key"], ["appearance", "Appearance", "adjustments"]];
+const SET = [["general", "General", "cog"], ["agents", "Agents", "chip"], ["roles", "Roles", "id"], ["access", "Members and access", "key"], ["appearance", "Appearance", "adjustments"]];
+const settingsPath = "#/settings";
+const settingsSectionPath = (key) => key === "general" ? settingsPath : settingsPath + "/" + key;
 function health(id) {
   const agent = M[id];
   if (agent.offboarded) return "Offboarded";
@@ -19,43 +18,40 @@ function health(id) {
   return agent.paused ? "Paused" : "Ready";
 }
 const healthMark = (a) => { const h = health(a); const [icon, tone] = h === "Ready" ? ["check-circle", "green"] : (h === "Paused" || h === "Offboarded") ? ["pause", "gray"] : ["wrench", "amber"]; return pill(h, tone, icon); };
-function settingsFrame(active, header, content) {
-  const path = (key) => key === "general" ? "#/settings" : "#/settings/" + key;
+function settingsFrame(active, header, content, trail = []) {
+  const breadcrumb = [["#/organization", "Organization"], [trail.length ? settingsPath : null, "Settings"], ...trail];
   return `<div class="settings">
-    ${header}
+    <div class="settings-header">${crumbs(breadcrumb)}${header}</div>
     <nav class="subnav" aria-label="Organization settings">${SET.map(([key, label, icon]) =>
-      `<a href="${path(key)}"${active === key ? ' aria-current="page"' : ""}>${ic(icon, "ic20")}${label}</a>`).join("")}</nav>
+      `<a href="${settingsSectionPath(key)}"${active === key ? ' aria-current="page"' : ""}>${ic(icon, "ic20")}${label}</a>`).join("")}</nav>
     <div class="settings-picker">
       <label for="settings-section">Settings section</label>
       <select class="field" id="settings-section">${SET.map(([key, label]) =>
-        `<option value="${path(key)}"${active === key ? " selected" : ""}>${label}</option>`).join("")}</select>
+        `<option value="${settingsSectionPath(key)}"${active === key ? " selected" : ""}>${label}</option>`).join("")}</select>
     </div>
     <div class="settings-body">${content}</div>
   </div>`;
 }
-/* Processes, Standards and Development processes are Organization pages in the sidebar (owner), not Settings */
-function pageOrgProcesses(sec, sub) {
-  const { header, body } = sec === "processes" ? settingsProcesses(sub) : pageDevProcesses();
-  return `<div class="settings org-standalone">${header}<div class="settings-body">${body}</div></div>`;
-}
 function pageSettings(sec = "general", sub, item) {
   if (sec === "appearance") return pagePreferences();
   const label = SET.find(([key]) => key === sec)[1];
+  const section = [settingsSectionPath(sec), label];
   let header = hdr(label, "Organization settings"), body;
+  let trail = sec === "general" ? [] : [[null, label]];
   const agents = Object.keys(M).filter((k) => M[k].kind === "agent");
   if (sec === "general") body = `<form class="form" data-form="org-settings"><div><label for="o-name">Organization name</label><input class="field" id="o-name" name="name" value="${esc(getOrgName())}" required maxlength="80" aria-describedby="org-name-help"><p class="help" id="org-name-help">Shown in this prototype’s sidebar.</p></div>
     <div><label for="o-archive-days">Auto-archive closed tasks</label><select class="field" id="o-archive-days" name="archiveDays" aria-describedby="org-archive-help">${ARCHIVE_DAY_OPTIONS.map(([days, txt]) => `<option value="${days}"${S.archiveAfterDays === days ? " selected" : ""}>${esc(txt)}</option>`).join("")}</select><p class="help" id="org-archive-help">Closed tasks stay visible for recent context, then archive automatically across Work, Projects, Teams, and Agent Tasks. To inspect them, turn on “Show archived” in the list’s Display menu, or choose “Include archived” in a board’s Done history.</p></div>
-    <div><label for="o-owner">Owner</label><input class="field" id="o-owner" value="You" disabled></div><div><label for="o-data">Data location</label><input class="field" id="o-data" value="This Mac · HQ office" disabled><p class="help">Change where things run in Offices.</p></div>
+    <div><label for="o-owner">Owner</label><input class="field" id="o-owner" value="You" disabled></div><div><label for="o-data">Data location</label><input class="field" id="o-data" value="This Mac · HQ office" disabled><p class="help">Change where things run in <a class="link" href="#/organization/offices">Offices</a>.</p></div>
     <div><button class="btn primary" type="submit">Save changes</button></div></form>`;
-  else if (sec === "offices") {
-    ({ header, body } = officesSection(sub));
-  } else if (sec === "agents" && ["connections", "runtimes", "profiles"].includes(sub)) {
+  else if (sec === "agents" && ["connections", "runtimes", "profiles"].includes(sub)) {
     const page = modelSetupPage(sub, item);
     if (!page) return notFound();
     ({ header, body } = page);
+    trail = [section, ...page.trail];
   } else if (sec === "agents" && M[sub]?.kind === "agent") {
     const agent = M[sub];
-    header = crumbs([["#/settings", "Settings"], ["#/settings/agents", label], [null, agent.name]]) + hdr(agent.name, esc(agent.role) + " · Agent setup", `<a class="btn outline" href="#/members/${sub}/sessions">${ic("terminal", "ic20")}Sessions</a><a class="btn outline" href="#/members/${sub}">${ic("user", "ic20")}View profile</a>`);
+    trail = [section, [null, agent.name]];
+    header = hdr(agent.name, esc(agent.role) + " · Agent setup", `<a class="btn outline" href="#/members/${sub}/sessions">${ic("terminal", "ic20")}Sessions</a><a class="btn outline" href="#/members/${sub}">${ic("user", "ic20")}View profile</a>`);
     body = `<div class="section" style="padding-bottom:0">${healthMark(sub)} ${presPill(sub, true)}</div>` + agentSetupFields(sub);
   } else if (sec === "agents") {
     const needsSetup = agents.filter((id) => health(id).startsWith("Needs setup")).length;
@@ -77,11 +73,12 @@ function pageSettings(sec = "general", sub, item) {
     }[sec];
     body = empty(icon, "Not available in this prototype", description);
   }
-  return settingsFrame(sec, header, body);
+  return settingsFrame(sec, header, body, trail);
 }
 function pagePreferences() {
+  const title = "Your preferences";
   const fontOpts = FONT_OPTIONS.map(([v, label]) => `<option value="${esc(v)}"${S.fontStyle === v ? " selected" : ""}>${esc(label)}</option>`).join("");
-  return settingsFrame("appearance", hdr("Your preferences", ""), `<section class="section" aria-labelledby="h-theme"><div class="sec-h"><h2 id="h-theme">Appearance</h2></div>
+  return settingsFrame("appearance", hdr(title, ""), `<section class="section" aria-labelledby="h-theme"><div class="sec-h"><h2 id="h-theme">Appearance</h2></div>
     <div class="pref theme-pref">${seg("theme", THEME_OPTIONS, "Theme")}
       <div class="pref theme-contrast">
         <div><label class="lbl" for="pref-font-select">Typography</label><p class="muted help">Choose the typeface used across headings and body text.</p></div>
@@ -102,7 +99,7 @@ function pagePreferences() {
         ${Object.entries(CHAT_SEND_SHORTCUTS).map(([value, { label }]) =>
           `<option value="${value}"${S.chatSend === value ? " selected" : ""}>${label}</option>`).join("")}
       </select>
-    </div></section>`);
+    </div></section>`, [[null, title]]);
 }
 function pageSearch(q) {
   const groups = q.trim() ? searchResults(q.trim(), Infinity) : [];
@@ -114,7 +111,6 @@ function pageSearch(q) {
 function notFound() { return hdr("Not found", "") + empty("question", "This page doesn't exist", "The link may be from an older version of the prototype."); }
 
 export {
-  pageOrgProcesses,
   SET,
   healthMark,
   notFound,

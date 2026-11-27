@@ -3,8 +3,8 @@ import {
   ADAPTERS, PROTOCOLS, agentsLosingModel, connectionModels, connectionType, connections, discoverOffice,
   findConnection, findRuntime, isCompatible, modelName, modelsForConnections, runtimes, saveRuntime,
 } from "../model-setup-data.js";
-import { crumbs, esc, hdr, pill, plural, toast } from "../ui.js";
-import { connectionPath, option, runtimePath, setupLink, setupPath } from "./model-setup-ui.js";
+import { esc, hdr, pill, plural, toast } from "../ui.js";
+import { connectionPath, option, runtimePath, setupLink } from "./model-setup-ui.js";
 
 export const runtimesTitle = "Agent runtimes";
 
@@ -64,15 +64,16 @@ export function agentRuntimesPage(id, tabs) {
   if (!id) {
     const actions = setupLink(runtimePath + "/discover", "Discover runtimes", "btn outline") +
       setupLink(runtimePath + "/new", "New runtime", "btn primary");
-    return { header: hdr(runtimesTitle, "", actions), body: tabs + runtimeList() };
+    return { header: hdr(runtimesTitle, "", actions), body: tabs + runtimeList(), trail: [[null, runtimesTitle]] };
   }
   const runtime = findRuntime(id);
   const title = id === "new" ? "New agent runtime" : id === "discover" ? "Discover runtimes" : runtime?.name;
   if (!title) return null;
   const subtitle = runtime?.importedFrom ? "Built-in · imported from " + esc(officeName(runtime.importedFrom)) : "";
   return {
-    header: crumbs([[setupPath, "Agents"], [runtimePath, runtimesTitle], [null, title]]) + hdr(title, subtitle),
+    header: hdr(title, subtitle),
     body: id === "discover" ? discoveryForm() : runtimeForm(runtime),
+    trail: [[runtimePath, runtimesTitle], [null, title]],
   };
 }
 
