@@ -176,7 +176,7 @@ function renderNav(route) {
     <li>
       <div class="nav-label" id="organization-nav-label">Organization</div>
       <ul class="nav-list" role="list" aria-labelledby="organization-nav-label">
-        ${item("#/organization", "Overview", "office", r0 === "organization")}
+        ${item("#/organization", "Organization", "office", r0 === "organization")}
         ${item("#/teams", "Teams", "user-group", r0 === "teams" || r0 === "members")}
         ${item("#/settings", "Settings", "cog", r0 === "settings" || r0 === "preferences")}
       </ul>

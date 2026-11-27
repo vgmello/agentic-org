@@ -10,7 +10,7 @@ import { qs } from "../state.js";
 import { av, esc, ic } from "../ui.js";
 import { lineDiff, md, mdSummary } from "./md.js";
 import { factList, openProcPanel, panelSection } from "./proc-panel.js";
-import { levelBadge, lockBadge, ownerHtml, settingsHref, statusPill } from "./processes.js";
+import { levelBadge, lockBadge, ownerHtml, processesHref, statusPill } from "./processes.js";
 
 /* The place the page is showing: Settings › Processes reads Show; a project's Docs is the project */
 function currentPlace() {
@@ -42,7 +42,7 @@ function whyHtml(d, pl) {
 function appliesHtml(d) {
   const hits = places().filter((pl) => pl.type === "team" || pl.type === "project").filter((pl) => entryFor(d, pl)?.winner.id === d.id);
   if (!hits.length) return `<p class="proc-muted">Applies nowhere below this level yet.</p>`;
-  return `<ul class="proc-places" role="list">${hits.map((pl) => `<li><a class="proc-place" href="${settingsHref(d.kind, pl)}">${ic(pl.type === "team" ? "user-group" : "folder", "ic14")}${esc(placeLabel(pl))}</a></li>`).join("")}</ul>`;
+  return `<ul class="proc-places" role="list">${hits.map((pl) => `<li><a class="proc-place" href="${processesHref(d.kind, pl)}">${ic(pl.type === "team" ? "user-group" : "folder", "ic14")}${esc(placeLabel(pl))}</a></li>`).join("")}</ul>`;
 }
 
 function historyHtml(list) {

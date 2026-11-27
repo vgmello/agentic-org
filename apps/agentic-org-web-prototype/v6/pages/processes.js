@@ -1,6 +1,6 @@
 /* Organization processes and standards (processes UX doc-54 §2): the effective set for one place, matched by key,
    with the level each document comes from, what it replaces, and the problems that keep a document out.
-   Used by Settings › Processes (any place, chosen with Show) and by a project's Docs › Processes and Standards. */
+   Used by Organization (any place, chosen with Show) and by a project's Docs › Processes and Standards. */
 import { M, P, TEAMS } from "../data.js";
 import { projectDevProcess } from "../devproc-data.js";
 import {
@@ -130,7 +130,7 @@ function devProcessLine(pl) {
   const pid = pl.type === "project" ? pl.id : pl.type === "agent" ? agentWork(pl.id)?.project : null;
   const dp = pid && projectDevProcess(pid);
   if (!dp) return "";
-  return `<p class="proc-devline">${ic("files", "ic16")}<span>This project follows <a class="alink" href="#/dev-processes?open=${esc(dp.id)}">${esc(dp.name)}</a>. Its skills are shown there.</span></p>`;
+  return `<p class="proc-devline">${ic("files", "ic16")}<span>This project follows <a class="alink" href="#/organization/development-processes?open=${encodeURIComponent(dp.id)}">${esc(dp.name)}</a>. Its skills are shown there.</span></p>`;
 }
 
 function stateBody(pl, kind) {
@@ -144,41 +144,34 @@ function stateBody(pl, kind) {
 const displayMenu = () => showMenu("proc-display", [["procState", "Preview state", [["live", "Live"], ["loading", "Loading"], ["stale", "Repository unreachable"], ["empty", "No documents yet"]]]],
   { icon: "adjustments", label: "Display", text: "Display", align: "right" });
 
-function kindTabs(hrefFor, pl, kind) {
-  const count = (k) => placeRows(pl, k).entries.filter((e) => e.winner.status === "current").length;
-  return ["process", "standard"].map((k) => `<a class="queue-tab" href="${hrefFor(k)}"${k === kind ? ' aria-current="page"' : ""}>${KIND_WORDS[k].title}<span>${count(k)}</span></a>`).join("");
-}
-
-/* The toolbar: Processes | Standards, then search and Display, then the agent preview and New */
 const kindMenu = () => showMenu("proc-kind", [["procKind", "Kind", [["all", "Processes and standards"], ["process", "Processes"], ["standard", "Standards"]]]],
   { icon: "filter", label: "Filter by kind", text: "Kind", active: S.procKind !== "all" });
-function procToolbar(pl, kind, tabsHtml) {
+function procToolbar(pl, kind, tabsHtml = "") {
   const label = kind === "all" ? "Search processes and standards" : `Search ${KIND_WORDS[kind].title.toLowerCase()}`;
   const newKind = kind === "all" ? "process" : kind;
   const preview = pl.type === "project" || (pl.type === "agent" && agentWork(pl.id))
     ? `<button class="btn outline proc-preview-btn" type="button" data-proc-act="preview" data-place="${esc(placeKey(pl))}">${ic("eye", "ic16")}What agents receive</button>` : "";
   return `<div class="work-subbar-header proc-subbar"><div class="work-toolbar queue-toolbar proc-toolbar">
-      <div class="primary-tab-row"><nav class="queue-tabs" aria-label="Kind of document">${tabsHtml}</nav></div>
+      ${tabsHtml ? `<div class="primary-tab-row"><nav class="queue-tabs" aria-label="Kind of document">${tabsHtml}</nav></div>` : showSelect(pl)}
       <div class="queue-controls" role="group" aria-label="View controls">${searchToggle("proc-search", label, S.procQuery)}${pl.type === "project" ? kindMenu() : ""}${displayMenu()}</div>
       <div class="proc-toolbar-end">${preview}<button class="btn primary" type="button" data-proc-act="new" data-v="" data-kind="${newKind}" data-place="${esc(placeKey(pl))}">${ic("plus", "ic16")}New ${kind === "all" ? "process or standard" : KIND_WORDS[kind].one}</button></div>
     </div></div>${searchRow("proc-search", label, S.procQuery, `Search title or key… (Esc to close)`, "work-search-row")}`;
 }
 
-/* Settings › Processes ------------------------------------------------------------------------------ */
-const settingsHref = (kind, pl) => `#/processes${kind === "standard" ? "/standards" : ""}${pl.type === "org" ? "" : `?show=${placeKey(pl)}`}`;
+/* Organization › Processes and Standards */
+const processesHref = (kind, pl) => `#/organization/${KIND_WORDS[kind].title.toLowerCase()}${pl.type === "org" ? "" : `?show=${encodeURIComponent(placeKey(pl))}`}`;
 function showSelect(pl) {
   const opts = places().map((p) => `<option value="${esc(placeKey(p))}"${placeKey(p) === placeKey(pl) ? " selected" : ""}>${esc(placeLabel(p))}</option>`).join("");
   return `<div class="proc-show"><label for="proc-show">Show</label><select class="field" id="proc-show">${opts}</select></div>`;
 }
 function settingsProcesses(sub) {
   const kind = sub === "standards" ? "standard" : "process", pl = parsePlace(qs().get("show"));
-  const header = hdr("Processes", placeLabel(pl), showSelect(pl));
-  const note = `<p class="desc proc-note">Organization processes and standards say how agents work, written down and inherited. A project's development process is separate: see <a class="alink" href="#/dev-processes">Development processes</a>.</p>`;
-  S.procKindBadges = false;
-  const body = note + procToolbar(pl, kind, kindTabs((k) => settingsHref(k, pl), pl, kind)) + contextHtml(pl, kind) + stateBody(pl, kind);
-  return { header, body };
+  return { header: hdr(KIND_WORDS[kind].title, placeLabel(pl)), body: organizationProcesses(kind, pl) };
 }
-const processesTitle = () => `${placeLabel(parsePlace(qs().get("show")))} · Processes`;
+function organizationProcesses(kind, pl) {
+  S.procKindBadges = false;
+  return procToolbar(pl, kind) + contextHtml(pl, kind) + stateBody(pl, kind);
+}
 
 /* A project's Docs › Processes and Standards ------------------------------------------------------- */
 /* One list with a Kind filter (doc-31: "process list --kind standard"); each row names its kind and its source */
@@ -189,4 +182,4 @@ function projectProcesses(pid, tabsHtml) {
 }
 const projectProcessCount = (pid) => placeRows({ type: "project", id: pid }, "process").entries.length + placeRows({ type: "project", id: pid }, "standard").entries.length;
 
-export { LEVEL_ICON, LEVEL_WORD, levelBadge, lockBadge, ownerHtml, processesTitle, projectProcessCount, projectProcesses, settingsHref, settingsProcesses, statusPill };
+export { LEVEL_ICON, LEVEL_WORD, levelBadge, lockBadge, ownerHtml, organizationProcesses, processesHref, projectProcessCount, projectProcesses, settingsProcesses, statusPill };

@@ -48,7 +48,7 @@ const notifications = [
     title: "HQ office synced",
     summary: "This Mac office heartbeats healthy · 7 agents active.",
     time: "1h ago",
-    href: "#/settings/offices",
+    href: "#/organization/offices",
     hrefLabel: "Open Offices",
     icon: "office",
     tone: "accent",

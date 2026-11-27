@@ -333,7 +333,7 @@ function teamPillarHtml(emptyMode, fleet) {
   return `<article class="hb-pillar" aria-labelledby="hb-pil-team">
         <div class="hb-pillar-hd">
           <a class="hb-pillar-name" id="hb-pil-team" href="#/teams/members">${ic("user-group", "ic14 c-indigo")}<span>Team</span></a>
-          <a class="hb-pillar-pill ${off.pillCls}" href="#/settings/offices" title="${off.pillTitle}">${off.pillText}</a>
+          <a class="hb-pillar-pill ${off.pillCls}" href="#/organization/offices" title="${off.pillTitle}">${off.pillText}</a>
         </div>
         <a class="hb-pillar-hero" href="#/teams/members" title="Share of work completed autonomously without needing your input (last 7 days)">
           <div class="hb-pillar-valrow">
@@ -347,7 +347,7 @@ function teamPillarHtml(emptyMode, fleet) {
             <span class="hb-sub-lbl">${emptyMode ? "Team capacity" : `${fleet.leadsN + fleet.specsN} agents`}</span>
             <span class="hb-sub-val">${capVal}</span>
           </a>
-          <a class="hb-sub-item" href="#/settings/offices" title="${off.rowTitle}">
+          <a class="hb-sub-item" href="#/organization/offices" title="${off.rowTitle}">
             <span class="hb-sub-lbl">Offices</span>
             <span class="hb-sub-val is-offices"><span class="hb-sub-ok">${off.onlineN} on</span>${offlineTag}</span>
           </a>
@@ -460,7 +460,7 @@ function spotlightErrorHtml() {
               <span class="h4-cta-fill" aria-hidden="true"></span><span class="h4-cta-sheen" aria-hidden="true"></span>
               <span class="h4-cta-inner"><span class="h4-cta-lbl"><span class="h4-cta-ico">${ic("refresh", "ic16")}</span><span>Try again</span></span></span>
             </button>
-            <a class="btn ghost sm" href="#/settings/offices">Check offices${ic("chev-right", "ic14")}</a>
+            <a class="btn ghost sm" href="#/organization/offices">Check offices${ic("chev-right", "ic14")}</a>
           </div>
         </div>
       </section>`;
@@ -667,7 +667,7 @@ function resolveProjectBlocker(p, pr) {
   };
   if (p === "agency-v1") return resolveAgencyV1Blocker(base);
   if (p === "office-federation" && IN.find((i) => i.id === "in2")?.handled) {
-    return { ...base, text: "Build box office offline · file-access choice decided", label: "Check office", spotId: "", href: "#/settings/offices" };
+    return { ...base, text: "Build box office offline · file-access choice decided", label: "Check office", spotId: "", href: "#/organization/offices" };
   }
   if (p === "look-feel" && !IN.find((i) => i.id === "in17")?.handled) {
     return { ...base, text: "Final design polish ready for your sign-off", tone: "sky", ico: "flag", icoCls: "c-indigo", label: "Sign off", spotId: "in17", href: "#/inbox/in17" };
@@ -722,7 +722,7 @@ function renderTaskTimeSection(st, openCount, idleSpecsN) {
     : humanPct >= 25 ? "Your decisions are the main wait right now. Clearing the Spotlight queue will unblock downstream work."
       : "Work is flowing smoothly across agents, automated checks, and your approvals.";
   const actions = queuedPct >= 40
-    ? `<a class="hb-inline-act" href="#/settings/offices">Check Build box office${ic("chev-right", "ic14")}</a><a class="hb-inline-act" href="#/teams/members">Review ${idleSpecsN} idle agents${ic("chev-right", "ic14")}</a>`
+    ? `<a class="hb-inline-act" href="#/organization/offices">Check Build box office${ic("chev-right", "ic14")}</a><a class="hb-inline-act" href="#/teams/members">Review ${idleSpecsN} idle agents${ic("chev-right", "ic14")}</a>`
     : humanPct >= 25 ? `<a class="hb-inline-act" href="#/inbox">Review pending decisions${ic("chev-right", "ic14")}</a>`
       : `<a class="hb-inline-act" href="#/activity">Open activity log${ic("chev-right", "ic14")}</a>`;
   /* Same section pattern as Projects/Upcoming: shared header above, card below */

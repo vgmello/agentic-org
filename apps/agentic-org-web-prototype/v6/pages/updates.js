@@ -1,14 +1,13 @@
 /* Updates (TASK-250): which release of Agentic Org each office runs, the releases there are, and what was updated.
-   An Organization page in the sidebar's More fold (#/updates; #/settings/updates still opens it).
+   The Offices tab of Organization.
    doc-48 §5 and SRV-15/16, doc-70 "Service and updates", doc-67 "Versions", doc-44 §6.1. Controls carry data-upd-act;
    the actions, dialogs, panels and the simulated progress are in updates-actions.js. */
 import { M, OFFICES } from "../data.js";
 import { HISTORY, LATEST, QUEUED, RELEASES, RUNS, STEPS, heldBack, isLatest, officeAgents, officeState, releaseOf, FAILURES } from "../updates-data.js";
 import { av, esc, hdr, ic, pill, plural } from "../ui.js";
 
-const VIEWS = [["", "Offices"], ["releases", "Releases"], ["history", "Update history"]];
-/* Updates are part of Offices (owner): Settings › Offices lists each office with its version and update actions */
-const OFFICES_HREF = "#/settings/offices";
+const VIEWS = [["", "All offices"], ["releases", "Releases"], ["history", "Update history"]];
+const OFFICES_HREF = "#/organization/offices";
 /* Order as on Offices (doc-44 §6.1): HQ, offices on HQ's machine, then the others A–Z */
 const officeKeys = () => Object.keys(OFFICES).sort((a, b) => (OFFICES[a].role === "HQ" ? -1 : OFFICES[b].role === "HQ" ? 1 : OFFICES[a].name.localeCompare(OFFICES[b].name)));
 const updatable = () => officeKeys().filter((k) => OFFICES[k].status === "Online" && ["available", "failed"].includes(officeState(k)));
@@ -142,13 +141,13 @@ function bodyFor(view) {
     <p class="upd-foot">Shown from HQ. Statuses include last-seen information.${queued ? " An offline office's update stays queued until it connects." : ""} On the machine itself: ${cmd("agentic-org upgrade --name default")}.</p>`;
 }
 
-/* Settings › Offices: offices with their versions and updates, releases and update history (header + body for the
-   settings frame) */
+/* An office's status and update actions, plus releases and update history. */
 function officesSection(sub) {
   const view = VIEWS.some(([v]) => v === sub) ? sub : "";
   const n = updatable().length, online = Object.values(OFFICES).filter((o) => o.status === "Online").length;
-  const header = hdr("Offices", `${plural(Object.keys(OFFICES).length, "office", "offices")} · ${online} online${n ? ` · ${plural(n, "office", "offices")} can update to ${LATEST}` : ""}`);
-  const intro = `<p class="desc proc-note">Where your agents run. Each office runs on an instance of Agentic Org; updating an office switches its instance to a new release, and other instances on the same machine keep theirs.</p>`;
+  const summary = `${plural(Object.keys(OFFICES).length, "office", "offices")} · ${online} online${n ? ` · ${plural(n, "office", "offices")} can update to ${LATEST}` : ""}`;
+  const header = hdr("Offices", summary);
+  const intro = `<p class="desc proc-note"><b>${summary}</b></p>`;
   return { header, body: `<div class="upd-page">${intro}${toolbar(view)}<div class="plan-results proc-results upd-results" id="upd-results">${bodyFor(view)}</div></div>` };
 }
 
