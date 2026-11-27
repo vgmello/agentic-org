@@ -60,7 +60,7 @@ export function agentRuntimesPage(id, tabs) {
   if (!title) return null;
   const subtitle = runtime?.importedFrom ? "Built-in · imported from " + esc(officeName(runtime.importedFrom)) : "";
   return {
-    header: crumbs([[setupPath, "Agent setup"], [runtimePath, runtimesTitle], [null, title]]) + hdr(title, subtitle),
+    header: crumbs([[setupPath, "Agents"], [runtimePath, runtimesTitle], [null, title]]) + hdr(title, subtitle),
     body: id === "discover" ? discoveryForm() : runtimeForm(runtime),
   };
 }

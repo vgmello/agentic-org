@@ -91,7 +91,7 @@ export function providerConnectionsPage(id, tabs) {
   const name = id === "new" ? "New agent provider connection" : item?.name;
   if (!name) return null;
   return {
-    header: crumbs([[setupPath, "Agent setup"], [connectionPath, connectionsTitle], [null, name]]) + hdr(name, ""),
+    header: crumbs([[setupPath, "Agents"], [connectionPath, connectionsTitle], [null, name]]) + hdr(name, ""),
     body: item ? connectionDetail(item) : connectionForm(),
   };
 }

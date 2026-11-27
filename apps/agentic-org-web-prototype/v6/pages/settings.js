@@ -9,7 +9,7 @@ import { agentSetupTabs, modelSetupPage } from "./model-setup.js";
 import { officesSection } from "./updates.js";
 import { SEP, av, avStack, crumbs, empty, esc, hdr, ic, mlink, pill, plural, presPill, seg } from "../ui.js";
 
-const SET = [["general", "General", "cog"], ["offices", "Offices", "office"], ["agents", "Agent setup", "chip"], ["roles", "Roles", "id"], ["access", "Members and access", "key"], ["appearance", "Appearance", "adjustments"]];
+const SET = [["general", "General", "cog"], ["offices", "Offices", "office"], ["agents", "Agents", "chip"], ["roles", "Roles", "id"], ["access", "Members and access", "key"], ["appearance", "Appearance", "adjustments"]];
 function health(id) {
   const agent = M[id];
   if (agent.offboarded) return "Offboarded";
@@ -55,12 +55,12 @@ function pageSettings(sec = "general", sub, item) {
     ({ header, body } = page);
   } else if (sec === "agents" && M[sub]?.kind === "agent") {
     const agent = M[sub];
-    header = crumbs([["#/settings", "Settings"], ["#/settings/agents", "Agent setup"], [null, agent.name]]) + hdr(agent.name, esc(agent.role) + " · Agent setup", `<a class="btn outline" href="#/members/${sub}/sessions">${ic("terminal", "ic20")}Sessions</a><a class="btn outline" href="#/members/${sub}">${ic("user", "ic20")}View profile</a>`);
+    header = crumbs([["#/settings", "Settings"], ["#/settings/agents", label], [null, agent.name]]) + hdr(agent.name, esc(agent.role) + " · Agent setup", `<a class="btn outline" href="#/members/${sub}/sessions">${ic("terminal", "ic20")}Sessions</a><a class="btn outline" href="#/members/${sub}">${ic("user", "ic20")}View profile</a>`);
     body = `<div class="section" style="padding-bottom:0">${healthMark(sub)} ${presPill(sub, true)}</div>` + agentSetupFields(sub);
   } else if (sec === "agents") {
     const needsSetup = agents.filter((id) => health(id).startsWith("Needs setup")).length;
     const paused = agents.filter((id) => health(id) === "Paused").length;
-    header = hdr("Agent setup", [plural(agents.length, "agent", "agents"), needsSetup + " need setup", paused + " paused"].join(" · "), `<button class="btn outline" type="button" data-act="proto" data-v="Hire an agent">${ic("user-plus", "ic20")}Hire an agent</button>`);
+    header = hdr(label, [plural(agents.length, "agent", "agents"), needsSetup + " need setup", paused + " paused"].join(" · "), `<button class="btn outline" type="button" data-act="proto" data-v="Hire an agent">${ic("user-plus", "ic20")}Hire an agent</button>`);
     body = agentSetupTabs() + `<div class="only-wide" style="overflow-x:auto;margin-top:12px"><table class="tbl"><thead><tr><th scope="col">Agent</th><th scope="col">Runtime</th><th scope="col">Model</th><th scope="col">How it runs</th><th scope="col">Office</th><th scope="col">Health</th></tr></thead><tbody>${agents.map((a) => {
       const s = M[a].setup;
       const runtime = findRuntime(agentSelection(a).runtimeId);

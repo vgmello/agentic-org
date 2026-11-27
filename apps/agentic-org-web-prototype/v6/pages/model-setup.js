@@ -6,8 +6,8 @@ import { connectionPath, option, runtimePath, setupLink, setupPath } from "./mod
 import { connectionsTitle, mountProviderConnections, providerConnectionsPage } from "./provider-connections.js";
 
 export function agentSetupTabs(active = "") {
-  const tabs = [["connections", connectionsTitle], ["runtimes", runtimesTitle], ["", "Agents"]];
-  return `<div class="model-setup-tabs">${linkTabs(setupPath, tabs, active, "Agent setup sections")}</div>`;
+  const tabs = [["", "Agents"], ["connections", connectionsTitle], ["runtimes", runtimesTitle]];
+  return `<div class="model-setup-tabs">${linkTabs(setupPath, tabs, active, "Agent sections")}</div>`;
 }
 
 export function modelSetupPage(section, id) {
