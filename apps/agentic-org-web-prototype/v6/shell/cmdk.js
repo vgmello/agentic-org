@@ -74,6 +74,7 @@ function cmdkCommands() {
     { group: "Navigate", label: "Go to Work", sub: "Tasks, bugs, and requests", icon: "clipboard", href: "#/work" },
     { group: "Navigate", label: "Go to Chat", sub: "Team & agent conversations", icon: "chat", href: "#/chat" },
     { group: "Navigate", label: "Go to Activity", sub: "Autonomous run history", icon: "signal", href: "#/activity" },
+    { group: "Navigate", label: "Go to Organization Overview", sub: "Organization details, teams, processes & standards", icon: "office", href: "#/organization" },
     { group: "Navigate", label: "Go to Teams", sub: "Teams, members & org chart", icon: "user-group", href: "#/teams" },
     { group: "Navigate", label: "Go to Settings", sub: "Offices, budgets & agent setup", icon: "cog", href: "#/settings" },
     { group: "Workspace", label: "Toggle sidebar", sub: "Pin open or auto-hide navigation rail", icon: "sidebar", tag: "View", run: () => { toggleNavPinned(); } },

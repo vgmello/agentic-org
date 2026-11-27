@@ -9,6 +9,7 @@ import { chatDocTitle, mountChat, pageChat } from "../pages/chat.js";
 import { pageHome } from "../pages/home.js";
 import { pageInbox } from "../pages/inbox.js";
 import { pageInsights } from "../pages/org-insights.js";
+import { pageOrganization } from "../pages/organization.js";
 import { mountProjectQueue, pageProject, pageProjects } from "../pages/projects.js";
 import { processesTitle } from "../pages/processes.js";
 /* Updates are part of Settings › Offices (owner); old Updates links land there */
@@ -27,7 +28,7 @@ import { esc, ic } from "../ui.js";
 /* ---------------------------------------------------------------- router */
 function route() { const h = location.hash.replace(/^#\/?/, "").split("?")[0] || "home"; return h.split("/").filter(Boolean).map((s) => { try { return decodeURIComponent(s); } catch (e) { return s; } }); }
 const own = (o, k) => k != null && Object.prototype.hasOwnProperty.call(o, k);
-const TITLES = { home: "Home", inbox: "Inbox", projects: "Projects", work: "Work", chat: "Chat", activity: "Activity", insights: "Insights", calendar: "Calendar", teams: "Teams", members: "Member", settings: "Organization settings", updates: "Updates", preferences: "Your preferences", search: "Search" };
+const TITLES = { home: "Home", inbox: "Inbox", projects: "Projects", work: "Work", chat: "Chat", activity: "Activity", insights: "Insights", calendar: "Calendar", organization: "Organization overview", "dev-processes": "Development processes", teams: "Teams", members: "Member", settings: "Organization settings", updates: "Updates", preferences: "Your preferences", search: "Search" };
 const MEMBER_ALIASES = ["members", "people", "everyone"];
 const homeToolbar = document.getElementById("home-toolbar");
 const drawerButton = homeToolbar.querySelector(".menu-btn");
@@ -114,6 +115,7 @@ const ROUTE_RENDERERS = {
   activity: () => pageActivity(),
   insights: () => pageInsights(),
   calendar: () => pageCalendar(),
+  organization: (r1) => r1 ? notFound() : pageOrganization(),
   teams: (r1, r2) => (MEMBER_ALIASES.includes(r1) ? pageMembersDir() : r1 === "org-chart" || !r1 ? pageOrgChart() : r1 === "all" ? pageTeams() : own(TEAMS, r1) ? pageTeam(r1, r2) : notFound()),
   members: (r1, r2, r3) => (own(M, r1) ? pageMember(r1, r2, r3) : notFound()),
   /* Updates moved out of Settings (TASK-250); the old address still opens it */

@@ -54,37 +54,6 @@ function navFavoritesHtml(favs, r0, r1, homeError, favsOpen) {
 }
 
 
-/* Organization is organizable like Workspace (owner): pinned items show, the rest sit under "More"; hover an item
-   for the pin icon to move it either way. Saved per browser (S.navOrg). */
-const ORG_ITEMS = [
-  ["teams", "#/teams", "Teams", "user-group"],
-  ["settings", "#/settings", "Settings", "cog"],
-  ["processes", "#/processes", "Processes", "refresh"],
-  ["standards", "#/processes/standards", "Standards", "scale"],
-  ["dev-processes", "#/dev-processes", "Development processes", "files"],
-];
-function orgCurrent(key, r0, r1) {
-  if (key === "teams") return r0 === "teams" || r0 === "members";
-  if (key === "settings") return r0 === "settings" || r0 === "preferences";
-  if (key === "processes") return r0 === "processes" && r1 !== "standards";
-  if (key === "standards") return r0 === "processes" && r1 === "standards";
-  return r0 === key;
-}
-function orgItemHtml([key, href, label, icon], cur, pinned) {
-  const pin = `<button class="nav-pin" type="button" data-act="nav-org-pin" data-v="${key}" aria-label="${pinned ? "Move" : "Pin"} ${esc(label)} ${pinned ? "to More" : "to the sidebar"}" title="${pinned ? "Move to More" : "Pin to sidebar"}">${ic(pinned ? "minimize" : "plus", "ic14")}</button>`;
-  return `<li class="nav-org-item"><a class="nav-item" href="${href}" title="${esc(label)}" ${cur ? 'aria-current="page"' : ""}>${ic(icon)}<span class="lbl">${esc(label)}</span></a>${pin}</li>`;
-}
-function orgNavHtml(r0, r1) {
-  const isCur = (k) => orgCurrent(k, r0, r1);
-  const pinned = S.navOrg.map((k) => ORG_ITEMS.find((it) => it[0] === k)).filter(Boolean), extra = ORG_ITEMS.filter(([k]) => !S.navOrg.includes(k));
-  const head = pinned.map((it) => orgItemHtml(it, isCur(it[0]), true)).join("");
-  if (!extra.length) return head;
-  const open = S.v4Open["nav-org-more"] ?? extra.some(([k]) => isCur(k));
-  const btn = `<li><button class="nav-item nav-more-btn" type="button" data-act="v4-acc" data-id="nav-org-more" aria-expanded="${!!open}" aria-controls="nav-org-more-list" title="More">${ic("ellipsis")}<span class="lbl">More</span>${ic("chev-down", "ic14 nav-more-chev")}</button></li>`;
-  const list = open ? `<li><ul class="nav-list nav-more-list" id="nav-org-more-list" role="list" aria-label="More organization pages">${extra.map((it) => orgItemHtml(it, isCur(it[0]), false)).join("")}</ul></li>` : "";
-  return head + btn + list;
-}
-
 /* Workspace group is organizable: pinned items show in the list (registry order), the rest sit under
    "More". Hover an item to pin or unpin it; the choice is saved per browser (S.navPinned). */
 const WORKSPACE_ITEMS = [
@@ -205,9 +174,11 @@ function renderNav(route) {
     </li>
     ${navFavoritesHtml(favs, r0, r1, homeError, favsOpen)}
     <li>
-      <div class="nav-label">Organization</div>
-      <ul class="nav-list" role="list">
-        ${orgNavHtml(r0, r1)}
+      <div class="nav-label" id="organization-nav-label">Organization</div>
+      <ul class="nav-list" role="list" aria-labelledby="organization-nav-label">
+        ${item("#/organization", "Overview", "office", r0 === "organization")}
+        ${item("#/teams", "Teams", "user-group", r0 === "teams" || r0 === "members")}
+        ${item("#/settings", "Settings", "cog", r0 === "settings" || r0 === "preferences")}
       </ul>
     </li>
   </ul>`;
