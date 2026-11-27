@@ -7,21 +7,35 @@ export const ADAPTERS = {
   codex: { name: "Codex", command: "codex", provider: "OpenAI", protocol: "openai", models: {
     "openai/gpt-6.1-sol": "gpt-6.1-sol",
   } },
-  agy: { name: "Agy", command: "agy", provider: "Google Antigravity", protocol: null, models: {
+  agy: { name: "Agy", command: "agy", provider: "Google Antigravity", protocol: "gemini", models: {
     "google/gemini-pro": "Gemini Pro", "google/gemini-flash": "Gemini Flash",
   } },
+  gemini: { name: "Gemini CLI", command: "gemini", provider: "Google Gemini", protocol: "gemini", models: {
+    "google/gemini-pro": "Gemini Pro", "google/gemini-flash": "Gemini Flash",
+  } },
+  basic: { name: "OpenAI API (basic)", provider: "OpenAI", protocol: "chat", models: {} },
 };
 export const PROTOCOLS = {
-  anthropic: { name: "Anthropic-compatible", example: "https://api.anthropic.com", models: ADAPTERS.claude.models },
-  openai: { name: "OpenAI-compatible", example: "https://api.openai.com/v1", models: ADAPTERS.codex.models },
+  anthropic: { name: "Anthropic Messages", example: "https://api.anthropic.com", models: ADAPTERS.claude.models },
+  openai: { name: "OpenAI Responses", example: "https://api.openai.com/v1", models: ADAPTERS.codex.models },
+  chat: { name: "OpenAI Chat Completions", example: "https://api.openai.com/v1", models: ADAPTERS.codex.models },
+  gemini: { name: "Gemini API", example: "https://generativelanguage.googleapis.com", models: ADAPTERS.agy.models },
 };
-export const DEMO_SUBSCRIPTIONS = ["Workspace", "Backup", "Sandbox"];
+const kimiModels = { "moonshot/kimi-k3.1-pro": "Kimi K3.1 Pro" };
+export const PROVIDER_OPTIONS = {
+  anthropic: { name: "Anthropic", cli: ["claude"], protocols: ["anthropic"], models: ADAPTERS.claude.models },
+  openai: { name: "OpenAI", cli: ["codex"], protocols: ["openai", "chat"], models: ADAPTERS.codex.models },
+  google: { name: "Google Gemini", cli: ["agy", "gemini"], protocols: ["gemini"], models: ADAPTERS.agy.models },
+  kimi: { name: "Kimi", cli: [], protocols: ["anthropic", "openai", "chat"], models: kimiModels },
+  foundry: { name: "Microsoft Foundry", cli: [], protocols: ["anthropic"], models: ADAPTERS.claude.models },
+  custom: { name: "Custom endpoint", cli: [], protocols: Object.keys(PROTOCOLS), models: { "custom/demo-model": "Custom demo model" } },
+};
 
 const storageKey = "agentic-org.v6.agent-runtimes.v1";
 const previousKey = "agentic-org.v6.model-setup.v1";
 const builtinId = (adapter) => "builtin-" + adapter;
 const demoId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, "0")).join("");
-const modelLabels = Object.assign({}, ...Object.values(ADAPTERS).map(({ models }) => models));
+const modelLabels = Object.assign({}, ...Object.values(PROVIDER_OPTIONS).map(({ models }) => models));
 const detected = {
   hq: [{ adapter: "claude", subscription: "Workspace" }, { adapter: "codex", subscription: "Workspace" }, { adapter: "agy" }],
   studio: [{ adapter: "claude", subscription: "Workspace" }, { adapter: "codex" }, { adapter: "agy", subscription: "Workspace" }],
@@ -142,21 +156,28 @@ export function isCompatible(adapter, connection) {
 }
 
 export function connectionModels(connection) {
-  const catalog = connection.mode === "api" ? PROTOCOLS[connection.protocol].models : ADAPTERS[connection.adapter].models;
+  if (connection.modelId) return [connection.modelId];
+  if (connection.mode === "api") return Object.keys(PROVIDER_OPTIONS[connection.provider]?.models || PROTOCOLS[connection.protocol].models);
+  const catalog = ADAPTERS[connection.adapter].models;
   // Demo tiers can expose different model sets on the same runtime.
   return connection.subscription === "Sandbox" ? Object.keys(catalog).slice(-1) : Object.keys(catalog);
 }
 
 export function connectionType(connection) {
-  return connection.mode === "api" ? PROTOCOLS[connection.protocol].name + " API key"
-    : ADAPTERS[connection.adapter].provider + " · " + connection.subscription + " subscription";
+  if (connection.mode !== "api") return ADAPTERS[connection.adapter].provider + " · " + connection.subscription + " subscription";
+  const auth = connection.authentication === "entra" ? "Microsoft Entra ID" : "API key";
+  return [PROVIDER_OPTIONS[connection.provider]?.name, PROTOCOLS[connection.protocol].name, auth].filter(Boolean).join(" · ");
 }
 
-export function registerSubscription(adapter, subscription, name) {
-  if (!Object.hasOwn(ADAPTERS, adapter) || !DEMO_SUBSCRIPTIONS.includes(subscription) || !name) return null;
-  const existing = connections().find((item) => item.adapter === adapter && item.subscription === subscription);
+export function findSubscription(adapter, subscription) {
+  return connections().find((item) => item.adapter === adapter && item.subscription?.toLowerCase() === subscription.toLowerCase());
+}
+
+export function registerSubscription(adapter, subscription, name, office) {
+  if (!ADAPTERS[adapter]?.command || !subscription || !name) return null;
+  const existing = findSubscription(adapter, subscription);
   if (existing) return { existing };
-  const connection = { ...subscriptionConnection(adapter, subscription, demoId()), name };
+  const connection = { ...subscriptionConnection(adapter, subscription, demoId()), name, offices: [office] };
   save({ ...setup, connections: [...connections(), connection] });
   return { connection };
 }
@@ -171,12 +192,12 @@ export function normalizeEndpoint(value) {
   }
 }
 
-export function saveApiConnection(id, name, protocol, endpoint) {
+export function saveApiConnection(id, { name, protocol, endpoint, office, ...settings }) {
   const current = findConnection(id);
   if (!name || !endpoint || !Object.hasOwn(PROTOCOLS, protocol)) return null;
   if (id && (current?.mode !== "api" || current.protocol !== protocol)) return null;
-  const connection = { id: id || demoId(), name, mode: "api", protocol, endpoint,
-    offices: current?.endpoint === endpoint ? current.offices : [] };
+  const connection = { ...current, ...settings, id: id || demoId(), name, mode: "api", protocol, endpoint,
+    offices: office ? [office] : current?.endpoint === endpoint ? current.offices : [] };
   const next = current ? connections().map((item) => item === current ? connection : item) : [...connections(), connection];
   save({ ...setup, connections: next });
   return connection;
@@ -210,14 +231,14 @@ export function saveRuntime(id, { name, adapter, description, connectionIds }) {
 
 export function availableModels(runtimeId, office) {
   const runtime = findRuntime(runtimeId);
-  return runtime ? modelsForConnections(runtime.adapter, runtime.connectionIds, office) : new Map();
+  return runtime && office ? modelsForConnections(runtime.adapter, runtime.connectionIds, office) : new Map();
 }
 
-function modelsForConnections(adapter, connectionIds, office) {
+export function modelsForConnections(adapter, connectionIds, office) {
   const models = new Map();
   for (const id of connectionIds) {
     const connection = findConnection(id);
-    if (!isCompatible(adapter, connection) || connectionStatus(connection, office) !== "Ready") continue;
+    if (!isCompatible(adapter, connection) || (office && connectionStatus(connection, office) !== "Ready")) continue;
     for (const model of connectionModels(connection)) {
       if (!models.has(model)) models.set(model, []);
       models.get(model).push(connection);

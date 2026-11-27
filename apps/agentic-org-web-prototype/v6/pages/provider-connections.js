@@ -1,10 +1,11 @@
 import { OFFICES, officeName } from "../data.js";
 import {
-  ADAPTERS, DEMO_SUBSCRIPTIONS, PROTOCOLS, bindDemoConnection, connectionModels, connectionStatus,
-  connectionType, connections, findConnection, modelName, normalizeEndpoint, registerSubscription, runtimes, saveApiConnection,
+  ADAPTERS, bindDemoConnection, connectionModels, connectionStatus,
+  connectionType, connections, findConnection, isCompatible, modelName, normalizeEndpoint, runtimes, saveApiConnection,
 } from "../model-setup-data.js";
 import { crumbs, esc, hdr, pill, plural, toast } from "../ui.js";
-import { connectionPath, option, runtimePath, setupLink, setupPath } from "./model-setup-ui.js";
+import { connectionPath, runtimePath, setupLink, setupPath } from "./model-setup-ui.js";
+import { mountProviderWizard, providerWizard } from "./provider-wizard.js";
 
 export const connectionsTitle = "Agent provider connections";
 
@@ -18,34 +19,13 @@ function connectionList() {
     }).join("")}</ul>`;
 }
 
-function apiEndpointFields(connection) {
-  const protocolOptions = Object.entries(PROTOCOLS).map(([id, protocol]) => option(id, protocol.name, connection?.protocol)).join("");
-  return `<div><label for="connection-protocol">API compatibility</label>
-    <select class="field" id="connection-protocol" name="protocol" required${connection ? " disabled" : ""}>${option("", "Choose an API type")}${protocolOptions}</select></div>
-    <div><label for="connection-endpoint">Base URL</label><input class="field" id="connection-endpoint" name="endpoint" type="url" value="${esc(connection?.endpoint || "")}" required aria-describedby="connection-endpoint-help">
-      <p class="help" id="connection-endpoint-help">${connection ? "Changing the URL requires verifying the connection again in each office." : "Use the base URL for an endpoint compatible with the API type above."}</p></div>`;
-}
-
 function connectionForm(connection) {
-  return `<form class="form model-setup-form" data-model-setup="connection" data-connection="${esc(connection?.id || "")}">
-    <div><label for="connection-name">Connection name</label><input class="field" id="connection-name" name="name" maxlength="80" value="${esc(connection?.name || "")}" required></div>
-    ${connection ? apiEndpointFields(connection) : `
-      <div><label for="connection-auth">Authentication</label><select class="field" id="connection-auth" name="mode">
-        ${option("subscription", "CLI subscription")}${option("api", "API key")}</select></div>
-      <fieldset class="model-setup-fields" data-connection-mode="subscription"><legend class="sr-only">CLI subscription</legend>
-        <div><label for="connection-cli">Provider</label><select class="field" id="connection-cli" name="adapter" required>
-        ${option("", "Choose a provider")}${Object.entries(ADAPTERS).map(([id, adapter]) => option(id, adapter.provider + " · " + adapter.name)).join("")}</select></div>
-        <div><label for="connection-subscription">Demo subscription</label><select class="field" id="connection-subscription" name="subscription" required>
-          ${option("", "Choose a subscription")}${DEMO_SUBSCRIPTIONS.map((name) => option(name, name)).join("")}</select></div>
-      </fieldset>
-      <fieldset class="model-setup-fields" data-connection-mode="api" hidden disabled><legend class="sr-only">API key</legend>
-        ${apiEndpointFields()}
-        <div><label for="connection-demo-key">Demo API key</label><input class="field" id="connection-demo-key" name="demoKey" type="password" placeholder="Enter a dummy key" autocomplete="off" required>
-          <p class="help">The prototype uses a simulated key and never saves its value.</p></div>
-      </fieldset>`}
+  return `<form class="form model-setup-form" data-model-setup="connection" data-connection="${esc(connection.id)}">
+    <div><label for="connection-name">Connection name</label><input class="field" id="connection-name" name="name" maxlength="80" value="${esc(connection.name)}" required></div>
+    <div><label for="connection-endpoint">Base URL</label><input class="field" id="connection-endpoint" name="endpoint" type="url" value="${esc(connection.endpoint)}" required aria-describedby="connection-endpoint-help">
+    <p class="help" id="connection-endpoint-help">Changing the URL requires verification again in each office.</p></div>
     <div class="model-setup-error" role="alert"></div>
-    <div class="model-setup-actions"><button class="btn primary" type="submit">${connection ? "Save API connection" : "Create connection"}</button>
-      ${connection ? "" : setupLink(connectionPath, "Cancel")}</div>
+    <div><button class="btn primary" type="submit">Save API connection</button></div>
   </form>`;
 }
 
@@ -71,11 +51,14 @@ function officeAvailability(connection) {
 
 function connectionDetail(connection) {
   const usedBy = runtimes().filter((runtime) => runtime.connectionIds.includes(connection.id));
+  const compatible = Object.entries(ADAPTERS).filter(([id]) => isCompatible(id, connection));
   const usage = usedBy.map((runtime) => setupLink(runtimePath + "/" + runtime.id, runtime.name)).join(", ");
   const details = `<section class="section model-setup-detail" aria-labelledby="connection-summary">
     <h2 id="connection-summary">Connection details</h2>
     <dl class="dl"><dt>Authentication</dt><dd>${esc(connectionType(connection))}</dd>
       ${connection.adapter ? `<dt>CLI</dt><dd>${esc(ADAPTERS[connection.adapter].name)}</dd>` : ""}
+      <dt>Compatible runtimes</dt><dd>${compatible.map(([, adapter]) => esc(adapter.name)).join(", ") || "None verified"}</dd>
+      ${connection.deployment ? `<dt>Deployment</dt><dd>${esc(connection.deployment)} · ${esc(modelName(connection.modelId))}</dd>` : ""}
       <dt>Used by</dt><dd>${usage || "No agent runtimes yet"}</dd></dl>
   </section>`;
   return details + (connection.mode === "api" ? connectionForm(connection) : "") + officeAvailability(connection);
@@ -92,65 +75,32 @@ export function providerConnectionsPage(id, tabs) {
   if (!name) return null;
   return {
     header: crumbs([[setupPath, "Agents"], [connectionPath, connectionsTitle], [null, name]]) + hdr(name, ""),
-    body: item ? connectionDetail(item) : connectionForm(),
+    body: item ? connectionDetail(item) : providerWizard(),
   };
 }
 
-function mountConnectionForm(form) {
-  const mode = form.elements.mode;
-  if (!mode) return;
-  mode.addEventListener("change", () => {
-    for (const fieldset of form.querySelectorAll("[data-connection-mode]")) {
-      const hidden = fieldset.dataset.connectionMode !== mode.value;
-      fieldset.hidden = hidden;
-      fieldset.disabled = hidden;
-    }
-    form.querySelector('[role="alert"]').textContent = "";
-  });
-  form.elements.protocol.addEventListener("change", ({ target }) => {
-    form.elements.endpoint.placeholder = PROTOCOLS[target.value]?.example || "";
-  });
-}
-
 function submitConnection(form, error, rerender) {
+  const current = findConnection(form.dataset.connection);
   const values = new FormData(form);
   const name = values.get("name").trim();
-  const id = form.dataset.connection;
-  if (id || values.get("mode") === "api") {
-    const endpoint = normalizeEndpoint(values.get("endpoint").trim());
-    if (!endpoint) {
-      error.textContent = "Enter an HTTP or HTTPS base URL without a username, password or fragment.";
-      form.elements.endpoint.focus();
-      return;
-    }
-    const connection = saveApiConnection(id, name, form.elements.protocol.value, endpoint);
-    if (!connection) { error.textContent = "Enter a name and choose an API type."; return; }
-    if (id) {
-      rerender();
-      document.getElementById("connection-endpoint")?.focus();
-      toast("API connection saved.", "check-circle");
-      return;
-    }
-    finishConnection(connection);
+  const endpoint = normalizeEndpoint(values.get("endpoint").trim());
+  if (!endpoint) {
+    error.textContent = "Enter an HTTP or HTTPS base URL without a username, password or fragment.";
+    form.elements.endpoint.focus();
     return;
   }
-  const result = registerSubscription(values.get("adapter"), values.get("subscription"), name);
-  if (!result) { error.textContent = "Enter a name and choose a demo subscription."; return; }
-  if (result.existing) {
-    error.innerHTML = `This subscription is already registered. ${setupLink(connectionPath + "/" + result.existing.id, "Open " + result.existing.name)}.`;
+  if (!saveApiConnection(current.id, { name, endpoint, protocol: current.protocol })) {
+    error.textContent = "Enter a name for this connection.";
     return;
   }
-  finishConnection(result.connection);
-}
-
-function finishConnection(connection) {
-  location.hash = connectionPath + "/" + connection.id;
-  toast("Provider connection created.", "check-circle");
+  rerender();
+  document.getElementById("connection-endpoint")?.focus();
+  toast("API connection saved.", "check-circle");
 }
 
 export function mountProviderConnections(main, rerender) {
+  mountProviderWizard(main);
   for (const form of main.querySelectorAll('form[data-model-setup="connection"]')) {
-    mountConnectionForm(form);
     form.addEventListener("submit", (event) => {
       event.preventDefault();
       const error = form.querySelector('[role="alert"]');

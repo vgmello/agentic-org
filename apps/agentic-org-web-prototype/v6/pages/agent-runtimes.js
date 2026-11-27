@@ -1,7 +1,7 @@
 import { M, OFFICES, officeName } from "../data.js";
 import {
   ADAPTERS, PROTOCOLS, agentsLosingModel, connectionModels, connectionType, connections, discoverOffice,
-  findConnection, findRuntime, isCompatible, modelName, runtimes, saveRuntime,
+  findConnection, findRuntime, isCompatible, modelName, modelsForConnections, runtimes, saveRuntime,
 } from "../model-setup-data.js";
 import { crumbs, esc, hdr, pill, plural, toast } from "../ui.js";
 import { connectionPath, option, runtimePath, setupLink, setupPath } from "./model-setup-ui.js";
@@ -17,10 +17,13 @@ function runtimeList() {
 }
 
 function runtimeForm(runtime) {
+  const runtimeOption = (id) => option(id, ADAPTERS[id].name, runtime?.adapter);
   return `<form class="form model-setup-form" data-model-setup="runtime" data-runtime="${esc(runtime?.id || "")}">
     <div><label for="agent-runtime-name">Runtime name</label><input class="field" id="agent-runtime-name" name="name" maxlength="80" value="${esc(runtime?.name || "")}" required></div>
     <div><label for="agent-runtime-adapter">Runtime type</label><select class="field" id="agent-runtime-adapter" name="adapter" required${runtime ? " disabled" : ""} aria-describedby="runtime-support">
-      ${option("", "Choose a runtime type")}${Object.entries(ADAPTERS).map(([id, adapter]) => option(id, adapter.name, runtime?.adapter)).join("")}</select>
+      ${option("", "Choose a runtime type")}
+      <optgroup label="First-class runtimes">${["claude", "codex", "agy"].map(runtimeOption).join("")}</optgroup>
+      <optgroup label="Other runtimes">${["gemini", "basic"].map(runtimeOption).join("")}<option disabled>ACP (agent adapter required)</option></optgroup></select>
       <p class="help" id="runtime-support"></p></div>
     <div><label for="agent-runtime-description">Description <span class="muted">(optional)</span></label>
       <textarea class="field" id="agent-runtime-description" name="description" rows="2" maxlength="240">${esc(runtime?.description || "")}</textarea></div>
@@ -33,6 +36,14 @@ function runtimeForm(runtime) {
         <button class="btn outline" type="button" data-runtime-action="add">Add connection</button></div>
       <p class="help model-setup-manage">${setupLink(connectionPath + "/new", "Create a provider connection")}</p>
     </fieldset>
+    <section class="runtime-model-preview" aria-labelledby="runtime-model-heading" hidden>
+      <h2 id="runtime-model-heading">Models and routes</h2>
+      <p class="help">Each model is listed once. The first ready connection serves it, followed by other ready connections for that model.</p>
+      <div><label for="runtime-preview-office">Preview office</label><select class="field" id="runtime-preview-office">
+        ${Object.entries(OFFICES).map(([id, office]) => option(id, office.name)).join("")}</select></div>
+      <div><label for="runtime-preview-skip">Simulate an unavailable connection</label><select class="field" id="runtime-preview-skip"></select></div>
+      <ul class="rows model-setup-list" data-runtime-models role="list" aria-live="polite"></ul>
+    </section>
     <p class="model-setup-error" data-runtime-impact role="status"></p>
     <div class="model-setup-error" role="alert"></div>
     <div class="model-setup-actions"><button class="btn primary" type="submit">${runtime ? "Save runtime" : "Create runtime"}</button>${setupLink(runtimePath, "Cancel")}</div>
@@ -77,8 +88,8 @@ function priorityRow(id, index, count) {
 
 function compatibleText(adapter) {
   if (!adapter) return "Choose a runtime type to see compatible connections.";
-  const { name, protocol } = ADAPTERS[adapter];
-  return protocol ? `Supports ${name} subscriptions and ${PROTOCOLS[protocol].name} API endpoints.` : `Supports ${name} subscriptions in this prototype.`;
+  const { name, protocol, command } = ADAPTERS[adapter];
+  return command ? `Supports ${name} subscriptions and ${PROTOCOLS[protocol].name} endpoints.` : `Supports ${PROTOCOLS[protocol].name} endpoints.`;
 }
 
 function connectionPrompt(adapter, matching, remaining) {
@@ -99,6 +110,22 @@ function renderOrder(form, selected) {
   form.querySelector('[data-runtime-action="add"]').disabled = !remaining.length;
   form.querySelector("#runtime-support").textContent = compatibleText(adapter);
   renderImpact(form, selected);
+  updatePreview(form, selected, adapter);
+}
+
+function updatePreview(form, selected, adapter) {
+  const section = form.querySelector(".runtime-model-preview");
+  section.hidden = !selected.length;
+  const skip = section.querySelector("#runtime-preview-skip");
+  const unavailable = skip.value;
+  skip.innerHTML = option("", "None", unavailable) + selected.map((id) => option(id, findConnection(id).name, unavailable)).join("");
+  const catalog = modelsForConnections(adapter, selected);
+  const office = section.querySelector("#runtime-preview-office").value;
+  const routes = modelsForConnections(adapter, selected.filter((id) => id !== skip.value), office);
+  section.querySelector("[data-runtime-models]").innerHTML = [...catalog.keys()].map((id) => {
+    const names = (routes.get(id) || []).map((connection) => esc(connection.name)).join(" → ");
+    return `<li><div class="grow"><p class="rt">${esc(modelName(id))}</p><p class="meta">${names || "No ready connection in this office"}</p></div></li>`;
+  }).join("");
 }
 
 function renderImpact(form, selected) {
@@ -132,6 +159,7 @@ function mountRuntimeForm(form) {
   const orderStatus = form.querySelector("[data-order-status]");
   const error = form.querySelector('[role="alert"]');
   renderOrder(form, selected);
+  form.querySelector(".runtime-model-preview").addEventListener("change", () => updatePreview(form, selected, form.elements.adapter.value));
   form.elements.adapter.addEventListener("change", () => {
     selected.length = 0;
     orderStatus.textContent = "";
