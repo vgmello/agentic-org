@@ -1,6 +1,6 @@
 import { M, OFFICES, officeName } from "../data.js";
 import {
-  ADAPTERS, PROTOCOLS, agentsLosingModel, connectionModels, connectionType, connections, discoverOffice,
+  ADAPTERS, PROTOCOLS, agentsLosingModel, connectionModels, connectionType, connections, deploymentForModel, discoverOffice,
   findConnection, findRuntime, isCompatible, modelName, modelsForConnections, runtimes, saveRuntime,
 } from "../model-setup-data.js";
 import { esc, hdr, pill, plural, toast } from "../ui.js";
@@ -77,10 +77,10 @@ export function agentRuntimesPage(id, tabs) {
   };
 }
 
-function priorityRow(id, index, count) {
+function priorityRow(id, index, count, adapter) {
   const connection = findConnection(id);
   const name = connection.name;
-  const models = connectionModels(connection).map((model) => esc(modelName(model))).join(", ");
+  const models = connectionModels(connection, adapter).map((model) => esc(modelName(model))).join(", ");
   const control = (action, label, disabled = false) => `<button class="btn outline" type="button" data-runtime-action="${action}" aria-label="${label} ${esc(name)}"${disabled ? " disabled" : ""}>${label}</button>`;
   return `<li data-connection="${esc(id)}"><span class="model-setup-position" aria-hidden="true">${index + 1}</span>
     <div class="model-setup-priority-item"><p class="model-setup-name">${esc(name)}</p><p class="meta muted">${models}</p></div>
@@ -104,7 +104,7 @@ function renderOrder(form, selected) {
   const matching = connections().filter((connection) => isCompatible(adapter, connection));
   const remaining = matching.filter((connection) => !selected.includes(connection.id));
   const placeholder = connectionPrompt(adapter, matching, remaining);
-  form.querySelector("[data-runtime-order]").innerHTML = selected.map((id, index) => priorityRow(id, index, selected.length)).join("");
+  form.querySelector("[data-runtime-order]").innerHTML = selected.map((id, index) => priorityRow(id, index, selected.length, adapter)).join("");
   const candidate = form.querySelector("[data-runtime-candidate]");
   candidate.innerHTML = option("", placeholder) + remaining.map((item) => option(item.id, item.name + " · " + connectionType(item))).join("");
   candidate.disabled = !remaining.length;
@@ -124,7 +124,10 @@ function updatePreview(form, selected, adapter) {
   const office = section.querySelector("#runtime-preview-office").value;
   const routes = modelsForConnections(adapter, selected.filter((id) => id !== skip.value), office);
   section.querySelector("[data-runtime-models]").innerHTML = [...catalog.keys()].map((id) => {
-    const names = (routes.get(id) || []).map((connection) => esc(connection.name)).join(" → ");
+    const names = (routes.get(id) || []).map((connection) => {
+      const deployment = deploymentForModel(connection, adapter, id);
+      return esc(deployment ? connection.name + " (" + deployment + ")" : connection.name);
+    }).join(" → ");
     return `<li><div class="grow"><p class="rt">${esc(modelName(id))}</p><p class="meta">${names || "No ready connection in this office"}</p></div></li>`;
   }).join("");
 }

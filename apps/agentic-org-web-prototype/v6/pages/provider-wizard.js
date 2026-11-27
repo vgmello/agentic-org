@@ -1,9 +1,10 @@
 import { OFFICES, officeName } from "../data.js";
 import {
   ADAPTERS, PROVIDER_OPTIONS, PROTOCOLS, connectionModels, findSubscription, isCompatible, modelName,
-  normalizeEndpoint, registerSubscription, saveApiConnection,
+  normalizeEndpoint, registerSubscription, saveApiConnection, saveFoundryConnection, detectedSubscription,
 } from "../model-setup-data.js";
 import { esc, toast } from "../ui.js";
+import { checkFoundryFields, foundryDeploymentList, foundryFields, mountFoundryRows, readFoundryDeployments } from "./foundry-deployments.js";
 import { connectionPath, option, setupLink } from "./model-setup-ui.js";
 
 const steps = ["Provider", "Authenticate", "Review"];
@@ -26,29 +27,28 @@ function chooseProvider(draft) {
 
 function endpointDefault(provider, protocol) {
   if (provider === "kimi") return protocol === "anthropic" ? "https://api.kimi.ai/coding/" : "https://api.kimi.ai/coding/v1";
-  if (provider === "foundry") return "";
   return PROTOCOLS[protocol].example;
 }
 
 function subscriptionFields(provider, draft) {
   return `<div><label for="wizard-cli">Sign in with</label><select class="field" id="wizard-cli" name="adapter" required>
     ${provider.cli.map((value) => option(value, ADAPTERS[value].name, draft.adapter)).join("")}</select></div>
-    <div><label for="wizard-account">Demo subscription account</label><input class="field" id="wizard-account" name="subscription" value="${esc(draft.subscription || "")}" placeholder="e.g. Engineering account" maxlength="100" required>
-      <p class="help">In production, sign-in verifies the subscription identity. Use distinct demo accounts to try multiple subscriptions.</p></div>`;
+    <div><label for="wizard-sign-in">Account</label><select class="field" id="wizard-sign-in" name="signIn">
+      ${option("existing", "Use an existing CLI sign-in", draft.signIn)}${option("another", "Sign in with another account", draft.signIn)}</select>
+      <p class="help">The provider identifies the subscription after sign-in. Choose another account to connect a separate subscription.</p>
+      <p class="help">This prototype simulates sign-in.</p></div>`;
 }
 
 function apiFields(provider, draft) {
+  const credentials = draft.method === "entra" ? '<p class="help">The prototype simulates authorization with the selected office’s Azure identity.</p>' :
+    '<div><label for="wizard-key">Demo API key</label><input class="field" id="wizard-key" type="password" autocomplete="off" placeholder="Enter a dummy key" required><p class="help">Use a dummy value. Keys are never saved in the prototype.</p></div>';
+  if (draft.provider === "foundry") return credentials + foundryFields(draft);
   const protocol = draft.protocol || provider.protocols[0];
   const initialEndpoint = draft.endpoint ?? endpointDefault(draft.provider, protocol);
-  const foundry = draft.provider === "foundry" ? `<div><label for="wizard-model">Deployed model</label><select class="field" id="wizard-model" name="modelId" required>
-    ${option("", "Choose a model")}${Object.entries(provider.models).map(([id, name]) => option(id, name, draft.modelId)).join("")}</select></div>
-    <div><label for="wizard-deployment">Deployment name</label><input class="field" id="wizard-deployment" name="deployment" value="${esc(draft.deployment || "")}" placeholder="e.g. opus-production" required maxlength="120"></div>` : "";
-  const credentials = draft.method === "entra" ? '<p class="help">Use a demo Entra identity for the selected office.</p>' :
-    '<div><label for="wizard-key">Demo API key</label><input class="field" id="wizard-key" type="password" autocomplete="off" placeholder="Enter a dummy key" required><p class="help">Use a dummy value. Keys are never saved in the prototype.</p></div>';
   return `<div><label for="wizard-contract">API contract</label><select class="field" id="wizard-contract" name="protocol" required>
     ${provider.protocols.map((value) => option(value, PROTOCOLS[value].name, protocol)).join("")}</select></div>
-    <div><label for="wizard-endpoint">Base URL</label><input class="field" id="wizard-endpoint" name="endpoint" type="url" value="${esc(initialEndpoint)}" placeholder="https://your-endpoint.example/anthropic" required></div>
-    ${foundry}${credentials}`;
+    <div><label for="wizard-endpoint">Base URL</label><input class="field" id="wizard-endpoint" name="endpoint" type="url" value="${esc(initialEndpoint)}" required></div>
+    ${credentials}`;
 }
 
 function authenticationFields(draft) {
@@ -67,18 +67,29 @@ function proposedConnection(draft) {
   return { ...draft, mode: draft.method === "subscription" ? "subscription" : "api" };
 }
 
+function reviewedAccess(draft) {
+  if (draft.method === "subscription") {
+    const account = draft.signIn === "existing" ? "Existing CLI sign-in" : "Separate account";
+    return `<dt>Account</dt><dd>${account}</dd>`;
+  }
+  if (draft.provider === "foundry") {
+    return `<dt>Foundry resource</dt><dd>${esc(draft.endpoint)}</dd><dt>Deployments</dt><dd>${foundryDeploymentList(draft)}</dd>`;
+  }
+  return `<dt>Base URL</dt><dd>${esc(draft.endpoint)}</dd><dt>API contract</dt><dd>${esc(PROTOCOLS[draft.protocol].name)}</dd>`;
+}
+
 function reviewConnection(draft) {
   const connection = proposedConnection(draft);
   const auth = draft.method === "subscription" ? ADAPTERS[draft.adapter].name + " CLI sign-in" :
     draft.method === "entra" ? "Microsoft Entra ID" : "API key";
   const compat = Object.entries(ADAPTERS).filter(([id]) => isCompatible(id, connection));
-  const models = connectionModels(connection);
+  const models = draft.provider === "foundry" ? "" : `<dt>Discovered models</dt><dd><ul role="list">${connectionModels(connection).map((id) =>
+    `<li>${esc(modelName(id))}</li>`).join("")}</ul></dd>`;
   return `<dl class="dl provider-review">
     <dt>Connection</dt><dd>${esc(draft.name)}</dd><dt>Authentication</dt><dd>${esc(auth)}</dd><dt>Office</dt><dd>${esc(officeName(draft.office))} · verified in demo</dd>
-    ${connection.mode === "api" ? `<dt>Base URL</dt><dd>${esc(draft.endpoint)}</dd><dt>API contract</dt><dd>${esc(PROTOCOLS[draft.protocol].name)}</dd>` : `<dt>Subscription</dt><dd>${esc(draft.subscription)}</dd>`}
+    ${reviewedAccess(draft)}
     <dt>Compatible runtimes</dt><dd>${compat.map(([, adapter]) => esc(adapter.name)).join(", ") || "None verified"}</dd>
-    <dt>Discovered models</dt><dd><ul role="list">${models.map((id) =>
-      `<li>${esc(modelName(id))}${draft.deployment ? `<span class="muted"> · ${esc(draft.deployment)}</span>` : ""}</li>`).join("")}</ul></dd>
+    ${models}
   </dl>`;
 }
 
@@ -94,32 +105,55 @@ function renderWizard(root, draft, stage) {
   </form>`;
 }
 
+function verifySubscription(draft, error) {
+  if (draft.signIn === "existing") {
+    draft.subscription = detectedSubscription(draft.office, draft.adapter);
+    if (!draft.subscription) { error.textContent = "This office has no existing CLI sign-in in the prototype. Choose another account."; return false; }
+  } else {
+    draft.newAccount ||= "account-" + crypto.getRandomValues(new Uint32Array(2)).join("-");
+    draft.subscription = draft.newAccount;
+  }
+  const existing = findSubscription(draft.adapter, draft.subscription);
+  if (!existing) return true;
+  error.innerHTML = `This subscription already has a connection. ${setupLink(connectionPath + "/" + existing.id, "Open " + existing.name)}.`;
+  return false;
+}
+
 function verifyDraft(draft, error) {
   if (!draft.name) { error.textContent = "Enter a connection name."; return false; }
-  if (OFFICES[draft.office]?.status !== "Online") { error.textContent = "Choose an online office to verify this demo connection."; return false; }
-  if (draft.method === "subscription") {
-    const existing = findSubscription(draft.adapter, draft.subscription);
-    if (existing) error.innerHTML = `This subscription already has a connection. ${setupLink(connectionPath + "/" + existing.id, "Open " + existing.name)}.`;
-    return Boolean(draft.subscription && !existing);
+  if (OFFICES[draft.office]?.status !== "Online") { error.textContent = "Choose an online office to simulate verification."; return false; }
+  if (draft.method === "subscription") return verifySubscription(draft, error);
+  if (draft.provider === "foundry") {
+    const endpoint = checkFoundryFields(draft.endpoint, draft.deployments, error);
+    if (!endpoint) return false;
+    draft.endpoint = endpoint;
+    return true;
   }
-  draft.endpoint = normalizeEndpoint(draft.endpoint);
-  if (!draft.endpoint) { error.textContent = "Enter an HTTP or HTTPS base URL without embedded credentials or a fragment."; return false; }
-  if (draft.provider === "foundry" && !draft.deployment) { error.textContent = "Enter the Foundry deployment name."; return false; }
+  const endpoint = normalizeEndpoint(draft.endpoint);
+  if (!endpoint) { error.textContent = "Enter an HTTP or HTTPS base URL without embedded credentials or a fragment."; return false; }
+  draft.endpoint = endpoint;
   return true;
 }
 
 function saveVerified(draft) {
   if (draft.method === "subscription") return registerSubscription(draft.adapter, draft.subscription, draft.name, draft.office)?.connection;
-  return saveApiConnection("", {
+  const settings = {
     name: draft.name, provider: draft.provider, protocol: draft.protocol, endpoint: draft.endpoint, office: draft.office,
-    authentication: draft.method, modelId: draft.modelId, deployment: draft.deployment,
-  });
+    authentication: draft.method,
+  };
+  return draft.provider === "foundry" ? saveFoundryConnection("", { ...settings, deployments: draft.deployments }) : saveApiConnection("", settings);
+}
+
+function readAuthentication(form, draft) {
+  const values = Object.fromEntries([...new FormData(form)].map(([key, value]) => [key, value.trim()]));
+  if (draft.provider === "foundry") values.deployments = readFoundryDeployments(form);
+  return values;
 }
 
 function updateAuthenticationField(target, draft, repaint) {
   if (target.name === "method") {
     const root = target.closest("[data-provider-wizard]");
-    Object.assign(draft, Object.fromEntries(new FormData(target.form)));
+    Object.assign(draft, readAuthentication(target.form, draft));
     repaint(false);
     root.querySelector("#wizard-method").focus();
   }
@@ -146,7 +180,7 @@ function finishWizard(draft, error) {
 
 function advanceWizard(stage, draft, form, error) {
   if (stage === 2) { finishWizard(draft, error); return null; }
-  const data = Object.fromEntries([...new FormData(form)].map(([key, value]) => [key, value.trim()]));
+  const data = stage === 0 ? { provider: form.elements.provider.value } : readAuthentication(form, draft);
   if (stage === 0) {
     if (draft.provider === data.provider) return draft;
     return { ...data, method: PROVIDER_OPTIONS[data.provider].cli.length ? "subscription" : "api" };
@@ -161,6 +195,8 @@ export function mountProviderWizard(main) {
   let stage = 0, draft = {};
   const show = (focus = true) => {
     renderWizard(root, draft, stage);
+    const deployments = root.querySelector(".foundry-deployments");
+    if (deployments) mountFoundryRows(deployments);
     if (focus) root.querySelector("#provider-stage").focus();
   };
   show(false);

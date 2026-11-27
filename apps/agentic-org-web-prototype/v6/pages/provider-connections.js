@@ -1,10 +1,11 @@
 import { OFFICES, officeName } from "../data.js";
 import {
   ADAPTERS, bindDemoConnection, connectionModels, connectionStatus,
-  connectionType, connections, findConnection, isCompatible, modelName, normalizeEndpoint, runtimes, saveApiConnection,
+  connectionType, connections, findConnection, isCompatible, modelName, normalizeEndpoint, runtimes, saveApiConnection, saveFoundryConnection,
 } from "../model-setup-data.js";
-import { crumbs, esc, hdr, pill, plural, toast } from "../ui.js";
-import { connectionPath, runtimePath, setupLink, setupPath } from "./model-setup-ui.js";
+import { esc, hdr, pill, plural, toast } from "../ui.js";
+import { checkFoundryFields, foundryFields, mountFoundryRows, readFoundryDeployments } from "./foundry-deployments.js";
+import { connectionPath, runtimePath, setupLink } from "./model-setup-ui.js";
 import { mountProviderWizard, providerWizard } from "./provider-wizard.js";
 
 export const connectionsTitle = "Agent provider connections";
@@ -20,10 +21,12 @@ function connectionList() {
 }
 
 function connectionForm(connection) {
+  const endpointFields = connection.provider === "foundry" ? foundryFields(connection) :
+    `<div><label for="connection-endpoint">Base URL</label><input class="field" id="connection-endpoint" name="endpoint" type="url" value="${esc(connection.endpoint)}" required></div>`;
   return `<form class="form model-setup-form" data-model-setup="connection" data-connection="${esc(connection.id)}">
     <div><label for="connection-name">Connection name</label><input class="field" id="connection-name" name="name" maxlength="80" value="${esc(connection.name)}" required></div>
-    <div><label for="connection-endpoint">Base URL</label><input class="field" id="connection-endpoint" name="endpoint" type="url" value="${esc(connection.endpoint)}" required aria-describedby="connection-endpoint-help">
-    <p class="help" id="connection-endpoint-help">Changing the URL requires verification again in each office.</p></div>
+    ${endpointFields}
+    <p class="help">Changes to the endpoint or deployments require verification again in each office.</p>
     <div class="model-setup-error" role="alert"></div>
     <div><button class="btn primary" type="submit">Save API connection</button></div>
   </form>`;
@@ -32,10 +35,12 @@ function connectionForm(connection) {
 function officeAvailability(connection) {
   const api = connection.mode === "api";
   const action = api ? "Simulate verification" : "Simulate sign-in";
+  const instruction = api ? "Simulate verification in each office that uses this endpoint." :
+    "Simulate subscription sign-in for each office that uses this connection.";
   const models = connectionModels(connection).map((id) => esc(modelName(id))).join(", ");
   return `<section class="section model-setup-detail" aria-labelledby="connection-offices">
     <h2 id="connection-offices">Office availability</h2>
-    <p class="desc">${api ? "Verify the demo API key for each office that uses this endpoint." : "Simulate subscription sign-in for each office that uses this connection."}</p>
+    <p class="desc">${instruction}</p>
     <div class="model-setup-error" id="connection-bind-error" role="alert"></div>
     <ul class="rows model-setup-list" role="list">${Object.entries(OFFICES).map(([id, office]) => {
       const status = connectionStatus(connection, id);
@@ -58,7 +63,6 @@ function connectionDetail(connection) {
     <dl class="dl"><dt>Authentication</dt><dd>${esc(connectionType(connection))}</dd>
       ${connection.adapter ? `<dt>CLI</dt><dd>${esc(ADAPTERS[connection.adapter].name)}</dd>` : ""}
       <dt>Compatible runtimes</dt><dd>${compatible.map(([, adapter]) => esc(adapter.name)).join(", ") || "None verified"}</dd>
-      ${connection.deployment ? `<dt>Deployment</dt><dd>${esc(connection.deployment)} · ${esc(modelName(connection.modelId))}</dd>` : ""}
       <dt>Used by</dt><dd>${usage || "No agent runtimes yet"}</dd></dl>
   </section>`;
   return details + (connection.mode === "api" ? connectionForm(connection) : "") + officeAvailability(connection);
@@ -68,39 +72,48 @@ export function providerConnectionsPage(id, tabs) {
   if (!id) {
     const actions = setupLink(runtimePath + "/discover", "Discover runtimes", "btn outline") +
       setupLink(connectionPath + "/new", "New connection", "btn primary");
-    return { header: hdr(connectionsTitle, "", actions), body: tabs + connectionList() };
+    return { header: hdr(connectionsTitle, "", actions), body: tabs + connectionList(), trail: [[null, connectionsTitle]] };
   }
   const item = findConnection(id);
   const name = id === "new" ? "New agent provider connection" : item?.name;
   if (!name) return null;
   return {
-    header: crumbs([[setupPath, "Agents"], [connectionPath, connectionsTitle], [null, name]]) + hdr(name, ""),
+    header: hdr(name, ""),
     body: item ? connectionDetail(item) : providerWizard(),
+    trail: [[connectionPath, connectionsTitle], [null, name]],
   };
+}
+
+function updateFoundry(form, current, name, resource, error) {
+  const deployments = readFoundryDeployments(form);
+  const endpoint = checkFoundryFields(resource, deployments, error);
+  if (!endpoint) return false;
+  return !!saveFoundryConnection(current.id, { name, endpoint, deployments, authentication: current.authentication });
 }
 
 function submitConnection(form, error, rerender) {
   const current = findConnection(form.dataset.connection);
   const values = new FormData(form);
   const name = values.get("name").trim();
-  const endpoint = normalizeEndpoint(values.get("endpoint").trim());
-  if (!endpoint) {
-    error.textContent = "Enter an HTTP or HTTPS base URL without a username, password or fragment.";
+  if (!name) { error.textContent = "Enter a name for this connection."; return; }
+  const resource = values.get("endpoint").trim();
+  const updated = current.provider === "foundry" ? updateFoundry(form, current, name, resource, error) :
+    saveApiConnection(current.id, { name, endpoint: normalizeEndpoint(resource), protocol: current.protocol });
+  if (!updated) {
+    error.textContent ||= "Enter an HTTP or HTTPS base URL without embedded credentials or a fragment.";
     form.elements.endpoint.focus();
     return;
   }
-  if (!saveApiConnection(current.id, { name, endpoint, protocol: current.protocol })) {
-    error.textContent = "Enter a name for this connection.";
-    return;
-  }
   rerender();
-  document.getElementById("connection-endpoint")?.focus();
+  document.querySelector("#connection-endpoint, #foundry-resource")?.focus();
   toast("API connection saved.", "check-circle");
 }
 
 export function mountProviderConnections(main, rerender) {
   mountProviderWizard(main);
   for (const form of main.querySelectorAll('form[data-model-setup="connection"]')) {
+    const deployments = form.querySelector(".foundry-deployments");
+    if (deployments) mountFoundryRows(deployments);
     form.addEventListener("submit", (event) => {
       event.preventDefault();
       const error = form.querySelector('[role="alert"]');

@@ -27,7 +27,7 @@ export const PROVIDER_OPTIONS = {
   openai: { name: "OpenAI", cli: ["codex"], protocols: ["openai", "chat"], models: ADAPTERS.codex.models },
   google: { name: "Google Gemini", cli: ["agy", "gemini"], protocols: ["gemini"], models: ADAPTERS.agy.models },
   kimi: { name: "Kimi", cli: [], protocols: ["anthropic", "openai", "chat"], models: kimiModels },
-  foundry: { name: "Microsoft Foundry", cli: [], protocols: ["anthropic"], models: ADAPTERS.claude.models },
+  foundry: { name: "Microsoft Foundry", cli: [], protocols: ["anthropic", "openai", "chat"], models: {} },
   custom: { name: "Custom endpoint", cli: [], protocols: Object.keys(PROTOCOLS), models: { "custom/demo-model": "Custom demo model" } },
 };
 
@@ -41,6 +41,7 @@ const detected = {
   studio: [{ adapter: "claude", subscription: "Workspace" }, { adapter: "codex" }, { adapter: "agy", subscription: "Workspace" }],
   linux: [{ adapter: "codex", subscription: "Workspace" }],
 };
+export const detectedSubscription = (office, adapter) => detected[office]?.find((signal) => signal.adapter === adapter)?.subscription;
 
 function subscriptionConnection(adapter, subscription, id) {
   const { provider } = ADAPTERS[adapter];
@@ -135,7 +136,8 @@ export const connections = () => setup.connections;
 export const runtimes = () => setup.runtimes;
 export const findConnection = (id) => connections().find((item) => item.id === id);
 export const findRuntime = (id) => runtimes().find((item) => item.id === id);
-export const modelName = (id) => modelLabels[id] || id;
+const foundryModel = (id) => id?.startsWith("foundry/");
+export const modelName = (id) => foundryModel(id) ? decodeURIComponent(id.split("/").at(-1)) : modelLabels[id] || id;
 
 function save(next) {
   localStorage.setItem(storageKey, JSON.stringify(next));
@@ -152,10 +154,36 @@ export function discoverOffice(office) {
 export function isCompatible(adapter, connection) {
   if (!Object.hasOwn(ADAPTERS, adapter) || !connection) return false;
   if (connection.mode === "subscription") return connection.adapter === adapter;
+  if (connection.provider === "foundry") {
+    return foundryDeployments(connection).some((deployment) => deployment.protocol === ADAPTERS[adapter].protocol);
+  }
   return connection.protocol === ADAPTERS[adapter].protocol;
 }
 
-export function connectionModels(connection) {
+export function foundryDeployments(connection) {
+  return connection.deployments || (connection.deployment ? [{
+    name: connection.deployment, model: connection.modelId, protocol: connection.protocol,
+  }] : []);
+}
+
+function foundryModelId(connection, deployment) {
+  const name = (deployment.model || deployment.name).toLowerCase();
+  const known = Object.entries(PROTOCOLS[deployment.protocol].models).find(([id, label]) =>
+    [id, id.split("/").at(-1), label.toLowerCase()].includes(name));
+  return known?.[0] || "foundry/" + connection.id + "/" + deployment.protocol + "/" + encodeURIComponent(deployment.name);
+}
+
+export function deploymentForModel(connection, adapter, modelId) {
+  if (connection.provider !== "foundry") return null;
+  return foundryDeployments(connection).find((deployment) =>
+    deployment.protocol === ADAPTERS[adapter].protocol && foundryModelId(connection, deployment) === modelId)?.name;
+}
+
+export function connectionModels(connection, adapter) {
+  if (connection.provider === "foundry") {
+    const deployments = foundryDeployments(connection).filter((item) => !adapter || item.protocol === ADAPTERS[adapter].protocol);
+    return [...new Set(deployments.map((deployment) => foundryModelId(connection, deployment)))];
+  }
   if (connection.modelId) return [connection.modelId];
   if (connection.mode === "api") return Object.keys(PROVIDER_OPTIONS[connection.provider]?.models || PROTOCOLS[connection.protocol].models);
   const catalog = ADAPTERS[connection.adapter].models;
@@ -164,8 +192,12 @@ export function connectionModels(connection) {
 }
 
 export function connectionType(connection) {
-  if (connection.mode !== "api") return ADAPTERS[connection.adapter].provider + " · " + connection.subscription + " subscription";
+  if (connection.mode !== "api") return ADAPTERS[connection.adapter].provider + " · CLI subscription";
   const auth = connection.authentication === "entra" ? "Microsoft Entra ID" : "API key";
+  if (connection.provider === "foundry") {
+    const count = foundryDeployments(connection).length;
+    return "Microsoft Foundry · " + auth + " · " + count + (count === 1 ? " deployment" : " deployments");
+  }
   return [PROVIDER_OPTIONS[connection.provider]?.name, PROTOCOLS[connection.protocol].name, auth].filter(Boolean).join(" · ");
 }
 
@@ -192,15 +224,48 @@ export function normalizeEndpoint(value) {
   }
 }
 
+export function normalizeFoundryResource(value) {
+  const normalized = normalizeEndpoint(value);
+  if (!normalized) return null;
+  const resource = new URL(normalized);
+  return resource.protocol === "https:" && !resource.search ? resource.origin : null;
+}
+
+export function foundryBaseUrl(resource, protocol) {
+  const origin = normalizeFoundryResource(resource);
+  return origin ? origin + (protocol === "anthropic" ? "/anthropic" : "/openai/v1") : null;
+}
+
+export function validFoundryDeployments(deployments) {
+  const keys = deployments.map((item) => item.protocol + "/" + item.name);
+  return deployments.length > 0 && new Set(keys).size === keys.length &&
+    deployments.every((item) => item.name && PROVIDER_OPTIONS.foundry.protocols.includes(item.protocol));
+}
+
+function persistConnection(previous, connection) {
+  const next = previous ? connections().map((item) => item === previous ? connection : item) : [...connections(), connection];
+  save({ ...setup, connections: next });
+  return connection;
+}
+
+export function saveFoundryConnection(id, { name, endpoint, authentication, office, deployments }) {
+  const current = findConnection(id);
+  if (id && current?.provider !== "foundry") return null;
+  if (!name || !normalizeFoundryResource(endpoint) || !validFoundryDeployments(deployments)) return null;
+  const sameConfiguration = current?.endpoint === endpoint && JSON.stringify(foundryDeployments(current)) === JSON.stringify(deployments);
+  return persistConnection(current, {
+    id: id || demoId(), mode: "api", provider: "foundry", name, endpoint, authentication, deployments,
+    offices: office ? [office] : sameConfiguration ? current.offices : [],
+  });
+}
+
 export function saveApiConnection(id, { name, protocol, endpoint, office, ...settings }) {
   const current = findConnection(id);
   if (!name || !endpoint || !Object.hasOwn(PROTOCOLS, protocol)) return null;
   if (id && (current?.mode !== "api" || current.protocol !== protocol)) return null;
   const connection = { ...current, ...settings, id: id || demoId(), name, mode: "api", protocol, endpoint,
     offices: office ? [office] : current?.endpoint === endpoint ? current.offices : [] };
-  const next = current ? connections().map((item) => item === current ? connection : item) : [...connections(), connection];
-  save({ ...setup, connections: next });
-  return connection;
+  return persistConnection(current, connection);
 }
 
 export function connectionStatus(connection, office) {
@@ -239,7 +304,7 @@ export function modelsForConnections(adapter, connectionIds, office) {
   for (const id of connectionIds) {
     const connection = findConnection(id);
     if (!isCompatible(adapter, connection) || (office && connectionStatus(connection, office) !== "Ready")) continue;
-    for (const model of connectionModels(connection)) {
+    for (const model of connectionModels(connection, adapter)) {
       if (!models.has(model)) models.set(model, []);
       models.get(model).push(connection);
     }
@@ -274,7 +339,7 @@ function applyAgentSelection(agentId, selection) {
   if (!agent?.setup || agent.builtin) return;
   const { runtimeId, modelId, office, how } = selection;
   const runtime = findRuntime(runtimeId);
-  if (!runtime || !Object.hasOwn(modelLabels, modelId) || !Object.hasOwn(OFFICES, office)) return;
+  if (!runtime || !Object.hasOwn(OFFICES, office) || !modelId) return;
   const label = modelName(modelId);
   if (agent.setup.model.split(",")[0] !== label) agent.setup.model = label;
   agent.setup.runtime = ADAPTERS[runtime.adapter].name;

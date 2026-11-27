@@ -4,10 +4,10 @@
 import { M, P, TEAMS } from "../data.js";
 import { projectDevProcess } from "../devproc-data.js";
 import {
-  KIND_WORDS, PROJECT_TEAM, agentWork, levelName, levelOf, parsePlace, placeKey, placeLabel, placeRows, places, sourceText, teamChain,
+  KIND_WORDS, PROJECT_TEAM, agentWork, levelName, levelOf, placeKey, placeLabel, placeRows, places, sourceText, teamChain,
 } from "../proc-data.js";
-import { S, qs } from "../state.js";
-import { av, empty, esc, hdr, ic, pill, searchRow, searchToggle, showMenu, skel } from "../ui.js";
+import { S } from "../state.js";
+import { av, empty, esc, ic, pill, searchRow, searchToggle, showMenu, skel } from "../ui.js";
 
 Object.assign(S, { procQuery: "", procState: "live", procKind: "all" });
 
@@ -164,10 +164,6 @@ function showSelect(pl) {
   const opts = places().map((p) => `<option value="${esc(placeKey(p))}"${placeKey(p) === placeKey(pl) ? " selected" : ""}>${esc(placeLabel(p))}</option>`).join("");
   return `<div class="proc-show"><label for="proc-show">Show</label><select class="field" id="proc-show">${opts}</select></div>`;
 }
-function settingsProcesses(sub) {
-  const kind = sub === "standards" ? "standard" : "process", pl = parsePlace(qs().get("show"));
-  return { header: hdr(KIND_WORDS[kind].title, placeLabel(pl)), body: organizationProcesses(kind, pl) };
-}
 function organizationProcesses(kind, pl) {
   S.procKindBadges = false;
   return procToolbar(pl, kind) + contextHtml(pl, kind) + stateBody(pl, kind);
@@ -182,4 +178,4 @@ function projectProcesses(pid, tabsHtml) {
 }
 const projectProcessCount = (pid) => placeRows({ type: "project", id: pid }, "process").entries.length + placeRows({ type: "project", id: pid }, "standard").entries.length;
 
-export { LEVEL_ICON, LEVEL_WORD, levelBadge, lockBadge, ownerHtml, organizationProcesses, processesHref, projectProcessCount, projectProcesses, settingsProcesses, statusPill };
+export { LEVEL_ICON, LEVEL_WORD, levelBadge, lockBadge, ownerHtml, organizationProcesses, processesHref, projectProcessCount, projectProcesses, statusPill };

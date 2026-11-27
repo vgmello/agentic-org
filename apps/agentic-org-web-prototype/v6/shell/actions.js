@@ -946,7 +946,9 @@ function handleDocumentKeydown(e) {
 document.addEventListener("keydown", handleDocumentKeydown);
 
 if (window.matchMedia) {
-  const mq = window.matchMedia("(max-width: 959px)"), onMq = () => render(false);
+  const mq = window.matchMedia("(max-width: 959px)");
+  // Settings uses CSS for its layouts, so keep in-progress forms mounted during a resize.
+  const onMq = () => { if (!document.querySelector("#main > .settings")) render(false); };
   if (mq.addEventListener) mq.addEventListener("change", onMq); else if (mq.addListener) mq.addListener(onMq);
   const mqp = window.matchMedia("(max-width: 639px)");
   if (mqp.addEventListener) mqp.addEventListener("change", applyShortcuts); else if (mqp.addListener) mqp.addListener(applyShortcuts);

@@ -134,6 +134,53 @@ a.model-setup-name:focus-visible {
   resize: vertical;
 }
 
+.foundry-deployments,
+.foundry-deployments [data-foundry-rows] {
+  display: grid;
+  gap: 12px;
+}
+
+.foundry-deployments h3,
+.foundry-deployments > .help {
+  margin: 0;
+}
+
+.foundry-deployment {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  margin: 0;
+  padding: 12px 16px 16px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.foundry-deployment legend {
+  padding-inline: 4px;
+  font-weight: 600;
+}
+
+.foundry-deployments .btn {
+  justify-self: start;
+}
+
+.foundry-deployment-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.foundry-deployment-list li {
+  display: grid;
+  gap: 3px;
+  padding-block: 6px;
+  overflow-wrap: anywhere;
+}
+
+.foundry-deployment-list span {
+  font-size: var(--fs-xs);
+}
+
 .model-setup-manage {
   display: flex;
   flex-wrap: wrap;
