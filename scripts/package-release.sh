@@ -111,6 +111,18 @@ if [[ ! "$MIN_SEQUENCE" =~ ^[1-9][0-9]*$ ]] || (( MIN_SEQUENCE > SEQUENCE )); th
   exit 2
 fi
 
+if [[ "$SKIP_BUILD" -eq 0 ]]; then
+  EXECUTABLE_NAMES="$(python3 "$ROOT_DIR/scripts/release_tool.py" executables)"
+  if [[ -z "$EXECUTABLE_NAMES" ]]; then
+    echo "package-release.sh: release executable inventory is empty" >&2
+    exit 1
+  fi
+  CARGO_PACKAGES=()
+  while IFS= read -r executable; do
+    CARGO_PACKAGES+=(-p "$executable")
+  done <<< "$EXECUTABLE_NAMES"
+fi
+
 if [[ "$PROFILE" == "release" ]]; then
   if [[ -z "$SIGNING_KEY" || -z "$TRUST_REGISTRY" ]]; then
     echo "package-release.sh: --profile release requires both --signing-key and --trust-registry" >&2
@@ -122,14 +134,14 @@ if [[ "$PROFILE" == "release" ]]; then
     ORG_RELEASE_TRUST_REGISTRY="$(cd "$(dirname "$TRUST_REGISTRY")" && pwd)/$(basename "$TRUST_REGISTRY")" \
     ORG_RELEASE_MIN_SEQUENCE="$MIN_SEQUENCE" \
       cargo build --locked --manifest-path "$ROOT_DIR/Cargo.toml" --release \
-      -p agentic-org -p agentic-org-office -p agentic-org-web -p agent-os
+      "${CARGO_PACKAGES[@]}"
   fi
 else
   BIN_DIR="$ROOT_DIR/target/debug"
   if [[ "$SKIP_BUILD" -eq 0 ]]; then
     echo "Building development binaries ..." >&2
     cargo build --locked --manifest-path "$ROOT_DIR/Cargo.toml" \
-      -p agentic-org -p agentic-org-office -p agentic-org-web -p agent-os
+      "${CARGO_PACKAGES[@]}"
   fi
 fi
 
