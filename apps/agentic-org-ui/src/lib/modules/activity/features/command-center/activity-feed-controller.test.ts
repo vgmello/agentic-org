@@ -62,19 +62,50 @@ describe('ActivityFeedController race & disposal guards', () => {
 		expect(ctrl.feedMore).toBe(0);
 	});
 
-	it('suppresses every root in a denied conversation across cached, buffered, and refreshed rows', async () => {
+	it('reconciles live denial and regrant across Activity and Inbox without accepting in-flight evidence', async () => {
 		const target = { id: 'root', conversationId: 'conv', with: 'Channel' };
 		const denied: ActivityRow = { ...sampleRow('denied'), kind: 'conversation', thread: target };
 		const sibling = { ...denied, id: 'sibling', thread: { ...target, id: 'other-root' } };
+		const inboxRow = {
+			...sampleRow('inbox-linked'),
+			kind: 'decision' as const,
+			conversationId: 'conv'
+		};
 		const otherConversation = {
 			...denied,
 			id: 'other',
-			thread: { ...target, conversationId: 'other-conv' }
+			thread: { ...target, conversationId: 'other' }
 		};
 		const rows = [denied, sibling, otherConversation];
-		let source = Promise.resolve({ rows, more: 0 });
+		const granted = ['conv', 'other'];
+		let source = Promise.resolve({
+			rows,
+			more: 0,
+			authorizedConversationIds: granted as string[] | undefined
+		});
+		const decision = deferred<Awaited<typeof source>>();
+		const inboxItem = {
+			id: 'linked',
+			kind: 'decision' as const,
+			source: 'Chat ask',
+			title: 'Linked',
+			who: denied.actor,
+			why: 'Linked preview',
+			created_at: denied.at,
+			actions: [],
+			state: 'open' as const,
+			open: { path: '/chat?c=conv&m=ask', label: 'Chat' }
+		};
+		const nonChat = {
+			...inboxItem,
+			id: 'work-inbox',
+			open: { path: '/work?c=conv', label: 'Work' }
+		};
 		const ctrl = new ActivityFeedController({
-			activityApi: { feed: () => source },
+			activityApi: {
+				feed: (_id, query) => (query.kind === 'decision' ? decision.promise : source)
+			},
+			inboxApi: { list: async () => [inboxItem, nonChat] },
 			getOrganizationId: () => 'org-a',
 			getActiveAllQuery: () => ({ kind: 'all' }),
 			getActiveDecisionQuery: () => ({ kind: 'decision' }),
@@ -83,18 +114,39 @@ describe('ActivityFeedController race & disposal guards', () => {
 		});
 		ctrl.fetchMainFeed('org-a', { kind: 'all' }, true);
 		await source;
+		await Promise.resolve();
 		expect(ctrl.activityRows).toEqual(rows);
+		expect(ctrl.directInboxItems?.map(({ id }) => id)).toEqual(['linked', 'work-inbox']);
 
-		const refreshing = deferred<{ rows: ActivityRow[]; more: number }>();
-		source = refreshing.promise;
-		ctrl.fetchMainFeed('org-a', { kind: 'all' }, false);
-		ctrl.handleLiveRow('org-a', { ...sibling, id: 'same-conversation-buffered' });
-		ctrl.denyConversation('org-a', target.conversationId);
-		expect(ctrl.activityRows).toEqual([otherConversation]);
-		refreshing.resolve({ rows, more: 0 });
+		ctrl.fetchDecisionFeed('org-a', { kind: 'decision' }, true);
+		source = Promise.resolve({ rows: [], more: 0, authorizedConversationIds: ['other'] });
+		ctrl.onActivityChanged('org-a');
 		await source;
-		ctrl.handleLiveRow('org-a', { ...sibling, id: 'same-conversation-live' });
 		expect(ctrl.activityRows).toEqual([otherConversation]);
+		expect(ctrl.directInboxItems).toEqual([nonChat]);
+
+		decision.resolve({ rows: [inboxRow], more: 0, authorizedConversationIds: granted });
+		await decision.promise;
+		expect(ctrl.decisionRows).toEqual([]);
+		expect(ctrl.activityRows).toEqual([otherConversation]);
+
+		source = Promise.resolve({ rows, more: 0, authorizedConversationIds: undefined });
+		ctrl.onActivityChanged('org-a');
+		await source;
+		expect(ctrl.activityRows).toEqual([otherConversation]);
+
+		const fresh = { ...denied, preview: 'Fresh after regrant' };
+		source = Promise.resolve({
+			rows: [fresh, sibling],
+			more: 0,
+			authorizedConversationIds: granted
+		});
+		ctrl.onActivityChanged('org-a');
+		await source;
+		await Promise.resolve();
+		expect(ctrl.activityRows).toHaveLength(3);
+		expect(ctrl.activityRows).toEqual(expect.arrayContaining([fresh, sibling, otherConversation]));
+		expect(ctrl.directInboxItems?.map(({ id }) => id)).toEqual(['linked', 'work-inbox']);
 	});
 
 	it('ignores in-flight responses after dispose()', async () => {

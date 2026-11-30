@@ -78,6 +78,8 @@ export interface ActivityRow {
 	status?: boolean;
 	/** An authorized message the owner may read in the side panel. */
 	thread?: ActivityThreadTarget & { with: string };
+	/** Canonical conversation for an Inbox-derived chat row without a thread opener. */
+	conversationId?: string;
 	run?: ActivityRun;
 }
 
@@ -108,6 +110,8 @@ export interface ActivityPage {
 	/** The organization has no activity at all, before any filter. */
 	organizationEmpty: boolean;
 	sources: ActivitySources;
+	/** Complete Office conversation visibility when that listing succeeded. */
+	authorizedConversationIds?: readonly string[];
 }
 
 export interface ActivityOptions {

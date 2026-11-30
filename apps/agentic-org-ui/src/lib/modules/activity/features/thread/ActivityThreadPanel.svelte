@@ -29,6 +29,8 @@
 		organizationId,
 		target,
 		title,
+		accessRevoked,
+		onRefreshAccess,
 		onConversationDenied,
 		onCloseAutoFocus
 	}: {
@@ -37,6 +39,8 @@
 		target: ActivityThreadTarget;
 		/** Who the thread is with, for the panel's title. */
 		title: string;
+		accessRevoked: boolean;
+		onRefreshAccess: () => void;
 		onConversationDenied: (organizationId: string, conversationId: string) => void;
 		onCloseAutoFocus?: (event: Event) => void;
 	} = $props();
@@ -83,6 +87,7 @@
 		active = request;
 		if (!revalidate) {
 			phase = 'loading';
+			failure = undefined;
 			thread = undefined;
 			loadingOlder = false;
 			olderFailure = undefined;
@@ -144,6 +149,11 @@
 
 	$effect(() => {
 		if (!open) return;
+		if (accessRevoked) {
+			thread = undefined;
+			phase = 'error';
+			return;
+		}
 		const orgId = organizationId;
 		const selection = { id: threadId, conversationId };
 		const stop = activityApi.onThreadInvalidated(orgId, () => void load(orgId, selection, true));
@@ -165,7 +175,7 @@
 				>Thread with {title}</SheetTitle
 			>
 			<SheetDescription class="text-sm/6" data-testid="thread-owner-line">
-				{#if phase === 'ready' && thread?.ownerMayReply}
+				{#if !accessRevoked && phase === 'ready' && thread?.ownerMayReply}
 					You are in this conversation.
 					<a
 						href={resolve(
@@ -174,19 +184,22 @@
 						class="rounded-sm font-semibold text-link hover:text-brand-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
 						>Reply in Chat</a
 					>
-				{:else if phase === 'ready'}
+				{:else if !accessRevoked && phase === 'ready'}
 					Reading as the owner. To weigh in, message {thread?.counterpart.name ?? title}.
 				{/if}
 			</SheetDescription>
 		</SheetHeader>
 		<div class="min-h-0 flex-1 overflow-y-auto">
-			{#if phase === 'loading'}
+			{#if !accessRevoked && phase === 'loading'}
 				<SkeletonRows label="the thread" rows={4} avatar />
-			{:else if phase === 'error'}
+			{:else if accessRevoked || phase === 'error'}
 				<ErrorState
 					title="Couldn't load the thread"
-					message={failure ?? 'The office did not answer. Try again.'}
-					onretry={() => load(organizationId, target)}
+					message={failure ??
+						(accessRevoked
+							? 'That conversation is no longer available.'
+							: 'The office did not answer. Try again.')}
+					onretry={accessRevoked ? onRefreshAccess : () => load(organizationId, target)}
 				/>
 			{:else if thread}
 				{#if thread.nextCursor !== undefined}

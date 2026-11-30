@@ -1,3 +1,4 @@
+import { SvelteSet } from 'svelte/reactivity';
 import type { ActivityQuery, ActivityRow } from '$lib/modules/activity/types';
 import { mergeLiveActivityRows, type FeedPhase } from './assembly-model';
 
@@ -11,7 +12,6 @@ export class FeedChannel {
 	retrySeq = $state(0);
 	catchupFailedOrg = $state<string | undefined>(undefined);
 
-	buffered: ActivityRow[] = [];
 	inFlight = false;
 	pendingReconcile = false;
 	reconnectPendingFetch = false;
@@ -21,18 +21,15 @@ export class FeedChannel {
 		this.seq += 1;
 		this.inFlight = false;
 		this.pendingReconcile = false;
-		this.buffered = [];
 	}
 
 	filterRows(keep: (row: ActivityRow) => boolean): void {
 		this.rows = this.rows?.filter(keep);
-		this.buffered = this.buffered.filter(keep);
 	}
 
-	beginFetch(showLoading: boolean, preserveBuffer: boolean): number {
+	beginFetch(showLoading: boolean): number {
 		const nextSeq = ++this.seq;
 		this.inFlight = true;
-		if (!preserveBuffer) this.buffered = [];
 		if (showLoading) {
 			this.pendingReconcile = false;
 			this.phase = 'loading';
@@ -48,16 +45,11 @@ export class FeedChannel {
 		query: ActivityQuery,
 		res: { rows: ActivityRow[]; more: number }
 	): boolean {
-		const merged = mergeLiveActivityRows(
-			res.rows,
-			this.buffered,
-			query,
-			ACTIVITY_FEED_LIMIT,
-			res.more
-		);
-		this.buffered = [];
+		const ids = new SvelteSet(res.rows.map(({ id }) => id));
+		const carried = this.rows?.filter(({ id }) => !ids.has(id)) ?? [];
+		const merged = mergeLiveActivityRows(res.rows, carried, query, ACTIVITY_FEED_LIMIT, 0);
 		this.rows = merged.rows;
-		this.more = merged.more;
+		this.more = Math.max(res.more, merged.more);
 		this.phase = 'ready';
 		this.error = undefined;
 		const clearedCatchup = this.catchupFailedOrg === id;
@@ -66,50 +58,13 @@ export class FeedChannel {
 		return clearedCatchup;
 	}
 
-	applySoftCatchupFailure(query: ActivityQuery): boolean {
-		const merged = mergeLiveActivityRows(
-			this.rows ?? [],
-			this.buffered,
-			query,
-			ACTIVITY_FEED_LIMIT,
-			this.more
-		);
-		this.buffered = [];
-		if (merged.changed) {
-			this.rows = merged.rows;
-			this.more = merged.more;
-		}
-		this.inFlight = false;
-		return merged.changed;
-	}
-
 	applyHardFailure(id: string, showLoading: boolean, err: unknown, fallbackMessage: string): void {
 		this.pendingReconcile = false;
-		this.buffered = [];
 		this.inFlight = false;
 		this.rows = undefined;
 		this.more = 0;
 		this.phase = 'error';
 		this.error = err instanceof Error && err.message ? err.message : fallbackMessage;
 		if (!showLoading) this.catchupFailedOrg = id;
-	}
-
-	applyLiveRow(row: ActivityRow, query: ActivityQuery): boolean {
-		if (this.inFlight) {
-			this.buffered.push(row);
-			return false;
-		}
-		if (this.phase !== 'ready') return false;
-		const merged = mergeLiveActivityRows(
-			this.rows ?? [],
-			[row],
-			query,
-			ACTIVITY_FEED_LIMIT,
-			this.more
-		);
-		if (!merged.changed) return false;
-		this.rows = merged.rows;
-		this.more = merged.more;
-		return true;
 	}
 }

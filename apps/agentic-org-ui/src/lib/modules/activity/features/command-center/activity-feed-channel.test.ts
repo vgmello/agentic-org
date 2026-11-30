@@ -19,16 +19,18 @@ function makeRow(id: string, at: string): ActivityRow {
 const emptyQuery = { kind: 'all' } as unknown as ActivityQuery;
 
 describe('FeedChannel state machine', () => {
-	it('buffers live rows while inFlight and merges them on applySuccess', () => {
+	it('keeps rows outside the rolling page during live reconciliation', () => {
 		const channel = new FeedChannel();
-		const seq = channel.beginFetch(true, false);
+		const seq = channel.beginFetch(true);
 		expect(seq).toBe(1);
 		expect(channel.phase).toBe('loading');
 		expect(channel.inFlight).toBe(true);
 
-		const liveRow = makeRow('evt-2', '2026-11-27T08:02:00Z');
-		expect(channel.applyLiveRow(liveRow, emptyQuery)).toBe(false);
-		expect(channel.buffered).toHaveLength(1);
+		channel.applySuccess('org-1', emptyQuery, {
+			rows: [makeRow('evt-2', '2026-11-27T08:02:00Z')],
+			more: 0
+		});
+		channel.beginFetch(false);
 
 		channel.catchupFailedOrg = 'org-1';
 		const cleared = channel.applySuccess('org-1', emptyQuery, {
@@ -44,7 +46,7 @@ describe('FeedChannel state machine', () => {
 
 	it('records hard failures and resets cleanly', () => {
 		const channel = new FeedChannel();
-		channel.beginFetch(false, false);
+		channel.beginFetch(false);
 		channel.applyHardFailure('org-1', false, new Error('Offline'), 'Fallback');
 		expect(channel.phase).toBe('error');
 		expect(channel.error).toBe('Offline');
@@ -52,6 +54,5 @@ describe('FeedChannel state machine', () => {
 
 		channel.reset();
 		expect(channel.inFlight).toBe(false);
-		expect(channel.buffered).toEqual([]);
 	});
 });

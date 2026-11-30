@@ -1,6 +1,7 @@
 import { decodeAttachmentMetaList, type AttachmentMeta } from '$lib/platform/http/attachments';
 import { asNum, asRec, asStr } from '$lib/platform/http/decode';
 import { unwrapGatewayResult, type GatewayHttpTransport } from '$lib/platform/http/gateway-errors';
+import type { AppError } from '$lib/proto';
 import type { ActivityScope, ActivityThreadTarget } from './types';
 
 export interface WireConversation {
@@ -123,17 +124,23 @@ export async function readChatFeed(
 	const base = `/api/v1/organizations/${encodeURIComponent(organizationId)}/chat`;
 	const convReply = await http.read(`${base}/conversations`, signal);
 	const convResult = unwrapGatewayResult(convReply, 'Conversations could not be loaded.');
-	const rawConvs = Array.isArray(convResult.conversations) ? convResult.conversations : [];
-	const conversations = rawConvs
-		.map(decodeConversation)
-		.filter((c): c is WireConversation => c !== undefined);
+	const rawConvs: unknown = convResult.conversations;
+	const conversations = Array.isArray(rawConvs) ? rawConvs.map(decodeConversation) : [];
+	if (!Array.isArray(rawConvs) || conversations.some((conv) => conv === undefined)) {
+		throw {
+			source: 'api',
+			code: 'unavailable',
+			message: 'Conversations could not be loaded.'
+		} satisfies AppError;
+	}
+	const authorized = conversations.filter((conv): conv is WireConversation => conv !== undefined);
 
 	// The office conversation list already applies its read policy, including owner reads.
 	const thread = 'conversationId' in selection ? selection : undefined;
 	const selected =
 		'conversationId' in selection
-			? conversations.filter((conv) => conv.id === selection.conversationId)
-			: conversations
+			? authorized.filter((conv) => conv.id === selection.conversationId)
+			: authorized
 					.filter(
 						(conv) =>
 							(!selection.project || conv.projectId === selection.project) &&
@@ -178,7 +185,8 @@ export async function readChatFeed(
 	return {
 		conversations: selected,
 		messages: lists.flatMap((page) => page.messages),
-		hasMessages: conversations.some((conversation) => conversation.hasMessages),
+		hasMessages: authorized.some((conversation) => conversation.hasMessages),
+		authorizedConversationIds: authorized.map(({ id }) => id),
 		nextCursor: lists[0]?.nextCursor
 	};
 }

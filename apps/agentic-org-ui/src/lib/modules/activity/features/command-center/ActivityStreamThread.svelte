@@ -34,6 +34,8 @@
 	organizationId={selection.organizationId}
 	target={selection.target}
 	title={selection.target.with}
+	accessRevoked={!feed.allowsConversation(selection.target.conversationId)}
+	onRefreshAccess={() => feed.onActivityChanged(selection.organizationId)}
 	onConversationDenied={(orgId, conversationId) => feed.denyConversation(orgId, conversationId)}
 	onCloseAutoFocus={restoreFocus}
 />

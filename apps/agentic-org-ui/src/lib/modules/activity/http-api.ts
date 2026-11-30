@@ -8,6 +8,7 @@ import { STATUS_WORD, TYPE_WORD, taskHref } from '$lib/modules/workitems/present
 import type { TaskRow } from '$lib/modules/workitems/types';
 import type { ActivityApi } from './api';
 import { matchesQuery } from './filter';
+import { inboxConversationId } from './conversation-identity';
 import { readChatFeed, type WireConversation, type WireMessage } from './http-chat';
 import type {
 	ActivityAction,
@@ -92,6 +93,7 @@ function buildInboxRows(
 	people: Map<string, ActivityActor>
 ): ActivityRow[] {
 	return items.map((item) => {
+		const conversationId = inboxConversationId(item);
 		const isDecision = item.kind === 'decision';
 		const actor = resolveActor(people, item.who.id, {
 			id: item.who.id,
@@ -100,6 +102,7 @@ function buildInboxRows(
 		});
 		return {
 			id: `inbox:${item.id}`,
+			...(conversationId ? { conversationId } : {}),
 			at: item.handled?.at ?? item.created_at,
 			actor,
 			kind: isDecision ? 'decision' : 'conversation',
@@ -197,6 +200,8 @@ export function createHttpActivityApi(deps: HttpActivityApiDeps): ActivityApi {
 		return {
 			rows,
 			messaging,
+			authorizedConversationIds:
+				chatRes.status === 'fulfilled' ? chatRes.value.authorizedConversationIds : undefined,
 			organizationEmpty:
 				rows.length === 0 && !(chatRes.status === 'fulfilled' && chatRes.value.hasMessages)
 		};
@@ -209,7 +214,7 @@ export function createHttpActivityApi(deps: HttpActivityApiDeps): ActivityApi {
 			limit: number,
 			signal?: AbortSignal
 		): Promise<ActivityPage> {
-			const { rows, messaging, organizationEmpty } = await collectRows(
+			const { rows, messaging, organizationEmpty, authorizedConversationIds } = await collectRows(
 				organizationId,
 				query,
 				signal
@@ -219,7 +224,8 @@ export function createHttpActivityApi(deps: HttpActivityApiDeps): ActivityApi {
 				rows: matching.slice(0, limit),
 				more: Math.max(0, matching.length - limit),
 				organizationEmpty,
-				sources: { messaging, git: 'ok' }
+				sources: { messaging, git: 'ok' },
+				authorizedConversationIds
 			};
 		},
 
@@ -295,49 +301,16 @@ export function createHttpActivityApi(deps: HttpActivityApiDeps): ActivityApi {
 			};
 		},
 
-		async subscribe(
-			organizationId: string,
-			onRow: (row: ActivityRow) => void,
-			scope: ActivityScope = {},
-			signal?: AbortSignal
-		): Promise<() => void> {
-			if (!deps.subscribe) return () => {};
-			const lifetime = new AbortController();
-			const active = signal ? AbortSignal.any([signal, lifetime.signal]) : lifetime.signal;
-			const seen = new Set<string>();
-			let inFlight = false;
-
-			try {
-				const initial = await collectRows(organizationId, scope, active);
-				for (const r of initial.rows) seen.add(r.id);
-			} catch {
-				// Start with empty seen set; first live event will hydrate.
-			}
-
-			if (active.aborted) return () => {};
+		async subscribe(organizationId, onChange, signal): Promise<() => void> {
+			if (!deps.subscribe || signal?.aborted) return () => {};
+			let stopped = false;
 			const stop = deps.subscribe(organizationId, (invalidatesChat) => {
-				if (active.aborted) return;
+				if (stopped || signal?.aborted) return;
 				if (invalidatesChat) for (const listener of threadListeners) listener(organizationId);
-				if (inFlight) return;
-				inFlight = true;
-				void collectRows(organizationId, scope, active)
-					.then(({ rows }) => {
-						if (active.aborted) return;
-						for (const row of rows) {
-							if (!seen.has(row.id)) {
-								seen.add(row.id);
-								onRow(row);
-							}
-						}
-					})
-					.catch(() => {})
-					.finally(() => {
-						inFlight = false;
-					});
+				onChange();
 			});
-
 			return () => {
-				lifetime.abort();
+				stopped = true;
 				stop();
 			};
 		}

@@ -20,13 +20,14 @@ const MINUTE = 60_000;
 interface OrgActivityState {
 	rows: ActivityRow[];
 	people: Map<string, ActivityActor>;
-	listeners: Set<(row: ActivityRow) => void>;
+	listeners: Set<() => void>;
 	arrived: number;
 	timer?: ReturnType<typeof setInterval>;
 }
 const orgStates = new Map<string, OrgActivityState>();
 let failedOlderRead = false;
 let threadRevalidation: 'unavailable' | 'revoked' | undefined;
+let feedAccess: 'revoked' | 'granted' | undefined;
 const pendingLoads = new Map<
 	string,
 	Promise<{
@@ -55,7 +56,7 @@ function arriveFor(organizationId: string, state: OrgActivityState) {
 			: {})
 	};
 	state.rows = [row, ...state.rows];
-	for (const listener of state.listeners) listener(row);
+	for (const listener of state.listeners) listener();
 }
 
 async function load(organizationId: string) {
@@ -153,7 +154,11 @@ export const activityApi: ActivityApi = {
 			? []
 			: state.rows
 					.flatMap((row): ActivityRow[] => {
-						if (row.id !== 'a4' || !mode.includes('threadinvalidation') || !row.thread)
+						if (
+							row.id !== 'a4' ||
+							!(mode.includes('threadinvalidation') || mode.includes('conversationaccess')) ||
+							!row.thread
+						)
 							return [row];
 						return [
 							{
@@ -181,8 +186,14 @@ export const activityApi: ActivityApi = {
 					})
 					.filter((row) => matchesQuery(row, query))
 					.sort((a, b) => b.at.localeCompare(a.at));
+		const authorizedConversationIds = state.rows.flatMap(({ thread }) =>
+			thread && !(feedAccess === 'revoked' && thread.conversationId === 'th-2')
+				? [thread.conversationId]
+				: []
+		);
 		return {
 			rows: matching.slice(0, limit),
+			authorizedConversationIds,
 			more: Math.max(0, matching.length - limit),
 			organizationEmpty: empty,
 			sources: {
@@ -294,17 +305,26 @@ export const activityApi: ActivityApi = {
 		window.addEventListener('mock-activity-thread-invalidated', listener);
 		return () => window.removeEventListener('mock-activity-thread-invalidated', listener);
 	},
-	async subscribe(organizationId, onRow, _scope, signal) {
+	async subscribe(organizationId, onChange, signal) {
 		const { state } = await load(organizationId);
 		signal?.throwIfAborted();
-		const listener = (row: ActivityRow) => {
-			if (!signal?.aborted) onRow(row);
+		const listener = () => {
+			if (!signal?.aborted) onChange();
 		};
+		const changeAccess = (event: Event) => {
+			if (!(event instanceof CustomEvent)) return;
+			const detail: unknown = event.detail;
+			if (detail !== 'revoked' && detail !== 'granted') return;
+			feedAccess = detail;
+			listener();
+		};
+		window.addEventListener('mock-activity-conversation-access', changeAccess);
 		state.listeners.add(listener);
 		if (organizationId !== POC_ORG_ID) {
 			state.timer ??= setInterval(() => arriveFor(organizationId, state), 10_000);
 		}
 		return () => {
+			window.removeEventListener('mock-activity-conversation-access', changeAccess);
 			state.listeners.delete(listener);
 			if (state.listeners.size === 0 && state.timer) {
 				clearInterval(state.timer);

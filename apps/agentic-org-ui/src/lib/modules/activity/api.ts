@@ -8,8 +8,6 @@ import type {
 	ActivityOptions,
 	ActivityPage,
 	ActivityQuery,
-	ActivityRow,
-	ActivityScope,
 	ActivityThread,
 	ActivityThreadTarget
 } from './types';
@@ -34,11 +32,10 @@ export interface ActivityApi {
 	): Promise<ActivityThread>;
 	/** Office chat and organization invalidations, even when no new Activity row arrives. */
 	onThreadInvalidated(organizationId: string, onInvalidated: () => void): () => void;
-	/** New rows as they arrive. Project and team scope narrow the conversation reads. */
+	/** Invalidation for a scoped refresh through the same feed path as an initial read. */
 	subscribe(
 		organizationId: string,
-		onRow: (row: ActivityRow) => void,
-		scope?: ActivityScope,
+		onChange: () => void,
 		signal?: AbortSignal
 	): Promise<() => void>;
 }
@@ -119,8 +116,8 @@ export const activityApi: ActivityApi = Object.freeze<ActivityApi>({
 			: unavailableCall(),
 	onThreadInvalidated: (organizationId, onInvalidated) =>
 		gatewayActivityApi.onThreadInvalidated(organizationId, onInvalidated),
-	subscribe: (organizationId, onRow, scope, signal) =>
+	subscribe: (organizationId, onChange, signal) =>
 		signedInSession()
-			? gatewayActivityApi.subscribe(organizationId, onRow, scope, signal)
+			? gatewayActivityApi.subscribe(organizationId, onChange, signal)
 			: unavailableCall()
 });

@@ -243,12 +243,12 @@
 
 	$effect(() => {
 		const id = organizationId;
-		const query = activeAllQuery;
+		void activeAllQuery;
 		void feed.activitySubRetrySeq;
 		const request = new AbortController();
 		let unsub: (() => void) | undefined;
 		void activityApi
-			.subscribe(id, (row) => feed.handleLiveRow(id, row), query, request.signal)
+			.subscribe(id, () => feed.onActivityChanged(id), request.signal)
 			.then((stop) => {
 				if (request.signal.aborted) stop();
 				else {

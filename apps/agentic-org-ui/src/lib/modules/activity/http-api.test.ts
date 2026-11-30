@@ -264,14 +264,15 @@ describe('createHttpActivityApi', () => {
 		expect(emptyScope.organizationEmpty).toBe(false);
 		expect(submit).not.toHaveBeenCalled();
 
-		const onRow = vi.fn();
-		const stop = await api.subscribe('org-1', onRow, scope);
+		const onChange = vi.fn();
+		const stop = await api.subscribe('org-1', onChange);
 		submit.mockClear();
 		currentMessage = 'live';
 		triggerSse?.();
-		await vi.waitFor(() =>
-			expect(onRow).toHaveBeenCalledWith(expect.objectContaining({ id: 'chat:live' }))
-		);
+		expect(onChange).toHaveBeenCalledOnce();
+		const updated = await api.feed('org-1', { kind: 'all', ...scope }, 50);
+		expect(updated.rows.map(({ id }) => id)).toEqual(['chat:live']);
+		expect(updated.authorizedConversationIds).toEqual(conversations.map(({ id }) => id));
 		expect(idsRead()).toEqual(expectedReads);
 		stop();
 	});
@@ -337,7 +338,7 @@ describe('createHttpActivityApi', () => {
 		]);
 	});
 
-	it('notifies only the selected organization about chat invalidation before feed reconciliation', async () => {
+	it('notifies only the selected organization about chat invalidation alongside feed reconciliation', async () => {
 		let triggerSse: ((invalidatesChat?: boolean) => void) | undefined;
 		const api = createHttpActivityApi({
 			http: {
@@ -352,8 +353,8 @@ describe('createHttpActivityApi', () => {
 				return () => {};
 			}
 		});
-		const onRow = vi.fn();
-		const stop = await api.subscribe('org-1', onRow);
+		const onChange = vi.fn();
+		const stop = await api.subscribe('org-1', onChange);
 		const ownThread = vi.fn();
 		const otherThread = vi.fn();
 		const unwatchOwn = api.onThreadInvalidated('org-1', ownThread);
@@ -363,7 +364,7 @@ describe('createHttpActivityApi', () => {
 		triggerSse?.(true);
 		expect(ownThread).toHaveBeenCalledOnce();
 		expect(otherThread).not.toHaveBeenCalled();
-		expect(onRow).not.toHaveBeenCalled();
+		expect(onChange).toHaveBeenCalledTimes(2);
 		unwatchOwn();
 		unwatchOther();
 		triggerSse?.(true);
@@ -434,7 +435,7 @@ describe('createHttpActivityApi', () => {
 		expect(older.ownerMayReply).toBe(false);
 	});
 
-	it('degrades gracefully when messaging fails and emits new rows on SSE subscribe', async () => {
+	it('degrades gracefully when messaging fails and invalidates on SSE', async () => {
 		let rows: TaskRow[] = [TASK_ROW];
 		let triggerSse: (() => void) | undefined;
 		const api = createHttpActivityApi({
@@ -462,12 +463,14 @@ describe('createHttpActivityApi', () => {
 		expect(page.sources.messaging).toBe('not-connected');
 		expect(page.rows).toHaveLength(1);
 
-		const onRow = vi.fn();
-		const stop = await api.subscribe('org-1', onRow);
+		const onChange = vi.fn();
+		const stop = await api.subscribe('org-1', onChange);
 		rows = [TASK_ROW, { ...TASK_ROW, id: 'task-2', ref: 'T-A2', revision: 1 }];
 		triggerSse?.();
-		await vi.waitFor(() => expect(onRow).toHaveBeenCalledTimes(1));
-		expect(onRow.mock.calls[0][0].id).toBe('work:task-2:1');
+		expect(onChange).toHaveBeenCalledOnce();
+		const updated = await api.feed('org-1', { kind: 'all' }, 50);
+		expect(updated.rows.map(({ id }) => id)).toContain('work:task-2:1');
+		expect(updated.authorizedConversationIds).toBeUndefined();
 		stop();
 	});
 });

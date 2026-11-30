@@ -1,25 +1,23 @@
-import { createContext } from 'svelte';
 import { SvelteSet } from 'svelte/reactivity';
+import { createContext } from 'svelte';
 import { activityApi as defaultActivityApi } from '$lib/modules/activity/api';
-import type { ActivityQuery, ActivityRow } from '$lib/modules/activity/types';
+import type { ActivityPage, ActivityQuery, ActivityRow } from '$lib/modules/activity/types';
 import { inboxApi as defaultInboxApi } from '$lib/modules/inbox/api';
 import type { InboxItem } from '$lib/modules/inbox/types';
+import { inboxConversationId, rowConversationId } from '../../conversation-identity';
+import { ConversationAccess } from './conversation-access';
 import { ACTIVITY_FEED_LIMIT, FeedChannel } from './activity-feed-channel.svelte';
 import type { FeedPhase } from './assembly-model';
 
 export { ACTIVITY_FEED_LIMIT };
 export const [getActivityFeed, setActivityFeed] = createContext<ActivityFeedController>();
 
-function conversationKey(orgId: string, conversationId: string): string {
-	return JSON.stringify([orgId, conversationId]);
-}
-
 export interface ActivityFeedApiLike {
 	feed: (
 		id: string,
 		query: ActivityQuery,
 		limit: number
-	) => Promise<{ rows: ActivityRow[]; more: number }>;
+	) => Promise<Pick<ActivityPage, 'rows' | 'more' | 'authorizedConversationIds'>>;
 }
 
 export interface ActivityFeedDeps {
@@ -36,7 +34,7 @@ export interface ActivityFeedDeps {
 export class ActivityFeedController {
 	private readonly main = new FeedChannel();
 	private readonly decision = new FeedChannel();
-	private readonly deniedConversations = new SvelteSet<string>();
+	private readonly conversationAccess = new ConversationAccess();
 
 	directInboxItems = $state.raw<InboxItem[] | undefined>(undefined);
 	inboxPhase = $state<FeedPhase>('loading');
@@ -131,18 +129,23 @@ export class ActivityFeedController {
 		return this.destroyed || id !== this.deps.getOrganizationId();
 	}
 
-	private mayShowRow(id: string, row: ActivityRow): boolean {
-		return (
-			!row.thread || !this.deniedConversations.has(conversationKey(id, row.thread.conversationId))
+	allowsConversation(conversationId: string): boolean {
+		return this.conversationAccess.allows(conversationId);
+	}
+
+	private pruneChat(): void {
+		const keep = (row: ActivityRow) => this.conversationAccess.allows(rowConversationId(row));
+		this.main.filterRows(keep);
+		this.decision.filterRows(keep);
+		this.directInboxItems = this.directInboxItems?.filter((item) =>
+			this.conversationAccess.allows(inboxConversationId(item))
 		);
 	}
 
 	denyConversation(id: string, conversationId: string): void {
 		if (this.isStaleOrg(id)) return;
-		this.deniedConversations.add(conversationKey(id, conversationId));
-		const keep = (row: ActivityRow) => this.mayShowRow(id, row);
-		this.main.filterRows(keep);
-		this.decision.filterRows(keep);
+		this.conversationAccess.deny(conversationId);
+		this.pruneChat();
 	}
 
 	private maybeFinishReconnect(id: string): void {
@@ -162,6 +165,7 @@ export class ActivityFeedController {
 
 	fetchInbox(id: string, showLoading: boolean): void {
 		const seq = ++this.inboxLoadSeq;
+		const read = this.conversationAccess.begin(id);
 		this.inboxInFlight = true;
 		if (showLoading) {
 			this.pendingInboxReconcile = false;
@@ -172,7 +176,13 @@ export class ActivityFeedController {
 			.list(id)
 			.then((items) => {
 				if (seq !== this.inboxLoadSeq || this.isStaleOrg(id)) return;
-				this.directInboxItems = items;
+				const fresh = this.conversationAccess.isFresh(read);
+				const permitted = items.filter((item) => {
+					const conversationId = inboxConversationId(item);
+					return !conversationId || (fresh && this.conversationAccess.allows(conversationId));
+				});
+				const carried = fresh ? [] : (this.directInboxItems ?? []).filter(inboxConversationId);
+				this.directInboxItems = [...permitted, ...carried];
 				this.inboxPhase = 'ready';
 				if (this.inboxCatchupFailedOrg === id) {
 					this.inboxCatchupFailedOrg = undefined;
@@ -240,7 +250,6 @@ export class ActivityFeedController {
 	private handleChannelFailure(
 		channel: FeedChannel,
 		id: string,
-		query: ActivityQuery,
 		showLoading: boolean,
 		err: unknown,
 		isActive: () => boolean,
@@ -248,14 +257,13 @@ export class ActivityFeedController {
 		fallbackMessage: string
 	): void {
 		if (!showLoading && channel.phase === 'ready') {
-			if (channel.applySoftCatchupFailure(query)) this.nowMs = Date.now();
+			channel.inFlight = false;
 			if (channel.pendingReconcile && isActive()) {
 				channel.pendingReconcile = false;
 				this.fetchChannel(
 					channel,
 					id,
 					getNextQuery(),
-					false,
 					false,
 					isActive,
 					getNextQuery,
@@ -276,7 +284,6 @@ export class ActivityFeedController {
 				id,
 				getNextQuery(),
 				false,
-				true,
 				isActive,
 				getNextQuery,
 				fallbackMessage
@@ -294,17 +301,32 @@ export class ActivityFeedController {
 		id: string,
 		query: ActivityQuery,
 		showLoading: boolean,
-		preserveBuffer: boolean,
 		isActive: () => boolean,
 		getNextQuery: () => ActivityQuery,
 		fallbackMessage: string
 	): void {
-		const seq = channel.beginFetch(showLoading, preserveBuffer);
+		const seq = channel.beginFetch(showLoading);
+		const read = this.conversationAccess.begin(id);
 		void this.activityApi
 			.feed(id, query, ACTIVITY_FEED_LIMIT)
 			.then((res) => {
 				if (seq !== channel.seq || this.isStaleOrg(id)) return;
-				const authorized = { ...res, rows: res.rows.filter((row) => this.mayShowRow(id, row)) };
+				const ids = res.authorizedConversationIds;
+				const fresh = this.conversationAccess.isFresh(read);
+				if (ids && fresh) {
+					const granted = this.conversationAccess.reconcile(read, ids);
+					this.pruneChat();
+					if (granted) this.scheduleInboxReconcile(id);
+				}
+				const visible = ids && fresh ? new SvelteSet(ids) : undefined;
+				const rows = res.rows.filter((row) => {
+					const conversationId = rowConversationId(row);
+					return (
+						!conversationId ||
+						(visible?.has(conversationId) && this.conversationAccess.allows(conversationId))
+					);
+				});
+				const authorized = { rows, more: res.more };
 				if (channel.applySuccess(id, query, authorized)) this.deps.onBannerMayDismiss?.(id);
 				this.nowMs = Date.now();
 				if (channel.pendingReconcile && isActive()) {
@@ -313,7 +335,6 @@ export class ActivityFeedController {
 						channel,
 						id,
 						getNextQuery(),
-						false,
 						false,
 						isActive,
 						getNextQuery,
@@ -330,7 +351,6 @@ export class ActivityFeedController {
 				this.handleChannelFailure(
 					channel,
 					id,
-					query,
 					showLoading,
 					err,
 					isActive,
@@ -340,18 +360,12 @@ export class ActivityFeedController {
 			});
 	}
 
-	fetchMainFeed(
-		id: string,
-		query: ActivityQuery,
-		showLoading: boolean,
-		preserveBuffer = false
-	): void {
+	fetchMainFeed(id: string, query: ActivityQuery, showLoading: boolean): void {
 		this.fetchChannel(
 			this.main,
 			id,
 			query,
 			showLoading,
-			preserveBuffer,
 			() => true,
 			() => this.deps.getActiveAllQuery(),
 			'Could not load the activity feed.'
@@ -362,18 +376,12 @@ export class ActivityFeedController {
 		this.main.reset();
 	}
 
-	fetchDecisionFeed(
-		id: string,
-		query: ActivityQuery,
-		showLoading: boolean,
-		preserveBuffer = false
-	): void {
+	fetchDecisionFeed(id: string, query: ActivityQuery, showLoading: boolean): void {
 		this.fetchChannel(
 			this.decision,
 			id,
 			query,
 			showLoading,
-			preserveBuffer,
 			() => this.deps.isDecisionTabActive(),
 			() => this.deps.getActiveDecisionQuery(),
 			'Could not load decisions.'
@@ -385,17 +393,6 @@ export class ActivityFeedController {
 		if (this.decision.reconnectPendingFetch) {
 			this.decision.reconnectPendingFetch = false;
 			this.maybeFinishReconnect(id);
-		}
-	}
-
-	handleLiveRow(id: string, row: ActivityRow): void {
-		if (this.isStaleOrg(id) || !this.mayShowRow(id, row)) return;
-		if (this.main.applyLiveRow(row, this.deps.getActiveAllQuery())) this.nowMs = Date.now();
-		if (
-			this.deps.isDecisionTabActive() &&
-			this.decision.applyLiveRow(row, this.deps.getActiveDecisionQuery())
-		) {
-			this.nowMs = Date.now();
 		}
 	}
 
@@ -413,11 +410,8 @@ export class ActivityFeedController {
 		}
 	}
 
-	onActivitySubscribed(id: string): void {
-		if (this.activitySubFailedOrg === id) {
-			this.activitySubFailedOrg = undefined;
-			this.deps.onBannerMayDismiss?.(id);
-		}
+	onActivityChanged(id: string): void {
+		if (this.isStaleOrg(id)) return;
 		const tracking = this.reconnectingOrg === id;
 		this.reconcileOnSubscribe(this.main, tracking, () =>
 			this.fetchMainFeed(id, this.deps.getActiveAllQuery(), false)
@@ -427,6 +421,14 @@ export class ActivityFeedController {
 				this.fetchDecisionFeed(id, this.deps.getActiveDecisionQuery(), false)
 			);
 		}
+	}
+
+	onActivitySubscribed(id: string): void {
+		if (this.activitySubFailedOrg === id) {
+			this.activitySubFailedOrg = undefined;
+			this.deps.onBannerMayDismiss?.(id);
+		}
+		this.onActivityChanged(id);
 		this.reconnectPendingActivitySub = false;
 		this.maybeFinishReconnect(id);
 	}

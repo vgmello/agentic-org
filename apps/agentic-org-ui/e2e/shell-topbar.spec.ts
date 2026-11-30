@@ -145,6 +145,38 @@ test(
 	}
 );
 
+test(
+	'TASK-98.5: Activity reconciles conversation access without opening a thread',
+	{ tag: '@webkit' },
+	async ({ page }) => {
+		await enterMockedOrganization(page);
+		await visit(page, '/activity?mock=conversationaccess');
+		const main = page.getByRole('main');
+		await main.getByRole('button', { name: 'Activity', exact: true }).click();
+		const sibling = main.getByText('Another message in the same conversation.', { exact: true });
+		const attachment = main.getByText('Milestone brief.pdf', { exact: true });
+		const unrelated = main.getByRole('button', { name: 'Open thread with Mira Castillo' }).first();
+		const notify = (detail: 'revoked' | 'granted') =>
+			page.evaluate((detail) => {
+				window.dispatchEvent(new CustomEvent('mock-activity-conversation-access', { detail }));
+			}, detail);
+
+		await expect(sibling).toBeVisible();
+		await expect(attachment).toBeVisible();
+		await notify('revoked');
+		await expect(sibling).toHaveCount(0);
+		await expect(attachment).toHaveCount(0);
+		await expect(unrelated).toBeVisible();
+		await shot(page, 'activity-live-conversation-denied');
+
+		await notify('granted');
+		await expect(sibling).toBeVisible();
+		await expect(attachment).toBeVisible();
+		await expect(unrelated).toBeVisible();
+		await shot(page, 'activity-live-conversation-restored');
+	}
+);
+
 // ExecutiveCommandBar replaces the retired ShellTopbar & New menu: Cmd+K search/commands and Tess Side Panel.
 test('Command bar Cmd+K navigates cleanly and Ask Tess answers live questions with focus return', async ({
 	page
