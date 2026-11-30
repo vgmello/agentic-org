@@ -175,7 +175,7 @@ jobs:
               --sign "$MACOS_IDENTITY" "target/release/agentic-org-web"
             codesign --force --options runtime --timestamp \
               --identifier com.vgmello.agentic-org.agent-os \
-              --sign "$MACOS_IDENTITY" "target/release/agentic-org-agent-os"
+              --sign "$MACOS_IDENTITY" "target/release/agent-os"
             bash scripts/package-release.sh \
               --release-id "$RELEASE_ID" \
               --sequence "$SEQUENCE" \
