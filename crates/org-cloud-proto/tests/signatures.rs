@@ -6,10 +6,21 @@ use org_cloud_proto::{
     decode_json, DeviceStartRequest, EndpointId, ParRequest, RotateRequest,
     MAX_SIGNATURE_SKEW_SECONDS, MAX_UNIX_SECONDS, REGISTRATION_PROOF_DOMAIN, ROUTES_JSON,
 };
+use regex_lite::Regex;
 use serde::Deserialize;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
+use std::sync::LazyLock;
+
+static JSON_MEDIA_TYPE: LazyLock<Regex> = LazyLock::new(|| {
+    let token = r"[!#$%&'*+.^_`|~0-9a-z-]+";
+    let quoted = r#""(?:[\t\x20-\x21\x23-\x5b\x5d-\x7e\x80-\xff]|\\[\t\x20-\x7e\x80-\xff])*""#;
+    Regex::new(&format!(
+        r"(?i)\A[ \t]*application/json[ \t]*(?:;[ \t]*(?:{token}=(?:{token}|{quoted})[ \t]*)?)*\z"
+    ))
+    .expect("valid RFC 9110 media type expression")
+});
 
 fn hex(bytes: &str) -> Vec<u8> {
     assert_eq!(bytes.len() % 2, 0);
@@ -231,11 +242,9 @@ fn check_http(vector: &HttpVector, origin: &str, routes: &Value) -> Result<(), &
         return Err("invalid_request");
     }
     if has_body
-        && !vector.header("Content-Type").is_some_and(|value| {
-            value.split(';').next().is_some_and(|media_type| {
-                media_type.trim().eq_ignore_ascii_case("application/json")
-            })
-        })
+        && !vector
+            .header("Content-Type")
+            .is_some_and(|value| JSON_MEDIA_TYPE.is_match(&value))
     {
         return Err("invalid_request");
     }

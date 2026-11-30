@@ -65,7 +65,8 @@ or non-string field gets `400 invalid_request`.
 - For [RFC 9530](https://www.rfc-editor.org/rfc/rfc9530.html) send one
   `sha-256` Content-Digest member, without parameters and with padded
   Base64. Hash the original body bytes including whitespace. Body-bearing
-  requests use the `application/json` media type. A bodyless route accepts
+  requests send one `application/json` Content-Type with optional media type
+  parameters. A bodyless route accepts
   neither bytes nor a Content-Digest field.
 - The HQ signs the literal route at the configured HTTPS API origin.
   Signed routes accept no query or fragment. Verification and dispatch use
