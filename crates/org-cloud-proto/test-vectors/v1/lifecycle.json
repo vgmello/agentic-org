@@ -392,6 +392,84 @@
           "expect_state": "Do not change C's registration or append duplicate removal rows."
         }
       ]
+    },
+    {
+      "name": "device_offer_verifies_same_user_code_at_accounts_origin",
+      "setup": [
+        "A initiates a valid device authorization."
+      ],
+      "steps": [
+        {
+          "action": "start_device_link",
+          "operation": "device_start",
+          "status": 200,
+          "expect_state": "Both verification URLs use the configured accounts origin. The complete URL prefills this offer's user_code. Only the signed poll body carries device_code."
+        }
+      ]
+    },
+    {
+      "name": "hold_rechecks_target_eligibility",
+      "setup": [
+        "A has a valid hold for transfer to a verified account.",
+        "The target account becomes disabled before the hold is resolved."
+      ],
+      "steps": [
+        {
+          "action": "resolve_hold",
+          "expect_state": "Cancel the hold without transfer or admission changes. Keep the owner's link intact."
+        },
+        {
+          "action": "request_as_current_A",
+          "operation": "status",
+          "status": 200,
+          "body_matches": {
+            "status": "linked",
+            "last_link_attempt": {
+              "grant_id": "$G",
+              "status": "cancelled"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "linked_status_count_scopes",
+      "setup": [
+        "The account has two active HQ links.",
+        "The queried HQ has one active office, one unexpired pending office and one expired pending office.",
+        "It has one unexpired enrollment, one expired enrollment and four charged creations during the UTC day."
+      ],
+      "steps": [
+        {
+          "action": "request_as_current_A",
+          "operation": "status",
+          "status": 200,
+          "body_matches": {
+            "counts": {
+              "linked_hqs": 2,
+              "office_endpoints": 2,
+              "enrollment_endpoints": 1,
+              "registrations_per_day": 4
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "require_future_registration_expiry",
+      "setup": [
+        "A owns an active link and signed a pending-office PUT with valid proof.",
+        "The authoritative mutation clock reaches the supplied expires_at."
+      ],
+      "steps": [
+        {
+          "action": "put_with_elapsed_expiry",
+          "operation": "register_endpoint",
+          "status": 400,
+          "code": "invalid_request",
+          "expect_state": "No registration, charge or admission changelog entry."
+        }
+      ]
     }
   ]
 }

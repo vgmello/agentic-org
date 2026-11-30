@@ -520,7 +520,7 @@
               ]
             },
             "counts": {
-              "$ref": "#/$defs/Limits"
+              "$ref": "#/$defs/Counts"
             },
             "relay_urls": {
               "type": "array",
@@ -724,6 +724,27 @@
         "signature"
       ],
       "additionalProperties": false
+    },
+    "Counts": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/Limits"
+        }
+      ],
+      "properties": {
+        "linked_hqs": {
+          "description": "All active HQ links owned by the current account."
+        },
+        "office_endpoints": {
+          "description": "This HQ's active and unexpired pending offices."
+        },
+        "enrollment_endpoints": {
+          "description": "This HQ's unexpired enrollment entries."
+        },
+        "registrations_per_day": {
+          "description": "Committed registrations under this history in the current UTC day."
+        }
+      }
     }
   }
 }

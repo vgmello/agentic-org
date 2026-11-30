@@ -187,7 +187,11 @@
       "success": {
         "200": {
           "content_type": "application/json",
-          "schema": "DeviceStartResponse"
+          "schema": "DeviceStartResponse",
+          "verification_links": {
+            "origin_role": "accounts",
+            "complete_prefills": "user_code"
+          }
         }
       },
       "errors": {
@@ -493,6 +497,12 @@
             "status": 403,
             "code": "invalid_registration_proof",
             "condition": "An otherwise valid request from the active HQ supplies an invalid proof, or omits it on creation or recreation."
+          },
+          {
+            "field": "expires_at",
+            "status": 400,
+            "code": "invalid_request",
+            "condition": "The required deadline for a pending office or enrollment is at or before the authoritative server time in the mutation."
           }
         ]
       },

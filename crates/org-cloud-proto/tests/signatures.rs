@@ -2,7 +2,7 @@ use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use base64::Engine;
 use org_cloud_proto::{
     decode_json, DeviceStartRequest, EndpointId, ParRequest, RotateRequest,
-    MAX_SIGNATURE_SKEW_SECONDS, REGISTRATION_PROOF_DOMAIN, ROUTES_JSON,
+    MAX_SIGNATURE_SKEW_SECONDS, MAX_UNIX_SECONDS, REGISTRATION_PROOF_DOMAIN, ROUTES_JSON,
 };
 use ring::signature::{UnparsedPublicKey, ED25519};
 use serde::Deserialize;
@@ -82,6 +82,7 @@ struct HttpVectors {
 struct HttpVector {
     name: String,
     verification_time: u64,
+    claim_time: Option<u64>,
     clock_floor: Option<u64>,
     #[serde(default)]
     claimed_nonces: Vec<Nonce>,
@@ -278,6 +279,17 @@ fn check_http(vector: &HttpVector, origin: &str, routes: &Value) -> Result<(), &
         .max(vector.clock_floor.unwrap_or_default());
     if time.abs_diff(signer.created) > MAX_SIGNATURE_SKEW_SECONDS {
         return Err("clock_skew");
+    }
+    let claim_time = time.max(vector.claim_time.unwrap_or(time));
+    if claim_time.abs_diff(signer.created) > MAX_SIGNATURE_SKEW_SECONDS {
+        return Err("clock_skew");
+    }
+    if signer
+        .created
+        .checked_add(MAX_SIGNATURE_SKEW_SECONDS + 1)
+        .is_none_or(|expiry| expiry > MAX_UNIX_SECONDS)
+    {
+        return Err("unavailable");
     }
     if vector
         .claimed_nonces

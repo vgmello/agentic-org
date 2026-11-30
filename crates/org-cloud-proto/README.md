@@ -69,8 +69,9 @@ or non-string field gets `400 invalid_request`.
   seconds of skew in either direction, inclusive. The nonce stays claimed
   through the last admissible second. Prune at or after `created + 301` on
   the same durable nondecreasing clock used for the claim. Recheck freshness
-  inside the claim and reject the request if storage expiry conversion
-  fails. Advance the durable clock floor before pruning. Retirement
+  inside the claim. If the checked expiry cannot fit storage time, return
+  `503 unavailable` without claiming the nonce or applying the operation.
+  Advance the durable clock floor before pruning. Retirement
   and revert keep existing claims. An authenticated attempt consumes its nonce
   even if the operation fails. Retry with a fresh signature and nonce.
 - The rotation countersignature uses the distinct key named in the JSON body,
@@ -95,6 +96,9 @@ one code. Repeated submissions cannot mint another code or return the
 code to a different session. This approval
 mints a single-use, 60-second code bound to the approved PAR, exact return
 URI and initiating key. The token request binds PKCE S256 to the grant.
+Both device verification URLs must use the configured accounts origin.
+Validate that origin before presenting either link. `verification_uri_complete` prefills the exact `user_code` in the
+offer. Send `device_code` only in the signed poll body to the API origin.
 The signed device poll is bound to its initiating key. A `slow_down` adds
 five seconds to the polling interval for this and subsequent polls, with
 any larger `retry_after` observed as well.
@@ -105,7 +109,13 @@ A grant's public correlation ID conveys no authority. Only an exact
 `last_link_attempt.grant_id` match can recover a lost result. An earlier
 completed result does not prove the link is still active. Use the current
 status to distinguish an active link, pending hold and completed-then-unlinked
-result. Account details describe only a current link. Status exposes no
+result. The linked status counts have distinct scopes. `linked_hqs` covers all
+active links owned by the current account. `office_endpoints` covers this
+HQ's active and unexpired pending offices. `enrollment_endpoints` covers its
+unexpired enrollment entries. `registrations_per_day` covers its committed
+registrations since the start of the current UTC day.
+
+Account details describe only a current link. Status exposes no
 prospective or previous account. Disabled and blocked links carry the
 reason in `relay_status` and return an empty relay list.
 
@@ -114,11 +124,13 @@ service remembers the previous account for 30 days and applies the same
 hold to a different account during that time.
 
 Consumption, key and account eligibility, capacity, link or hold and the
-correlated outcome commit together. Hold resolution rechecks account capacity
-and control in the transfer transaction. A transfer at capacity leaves
-ownership unchanged. The current key can read the pending outcome until it
-resolves and the completed outcome for up to 72 hours, or until a newer
-attempt records an outcome. Rotation and revert carry a live hold and its
+correlated outcome commit together. Hold resolution rechecks the target
+account's eligibility and capacity and the current actor's control in the
+transfer transaction. If the target is no longer eligible, cancel the hold
+and keep ownership unchanged. If the target is at capacity, preserve
+ownership and record a limit result. The current key can read a pending
+outcome until it resolves. A completed outcome is available for 72 hours
+or until a newer attempt records another outcome. Rotation and revert carry a live hold and its
 correlation with the restored or new key.
 
 ## Rotation and registrations
@@ -161,8 +173,10 @@ HQ, an invalid supplied proof, even one with a malformed value or explicit
 null, gets `403 invalid_registration_proof`. A missing proof on creation
 or recreation gets the same result. Check the proof separately from general
 body shape errors so HQ can stop retrying and request re-enrollment.
-Promotion to active office clears expiry.
-Pending offices and all enrollment placements expire.
+Promotion to active office clears expiry. Require a deadline strictly
+after authoritative server time inside the mutation for pending offices
+and all enrollment placements. An elapsed deadline gets
+`400 invalid_request` and commits no placement or charge.
 
 PUT and DELETE endpoint operations recheck the eligible active account
 and its current HQ key inside the mutation. Scope every registration read
