@@ -27,7 +27,7 @@ export interface HttpActivityApiDeps {
 	workItemsApi: Pick<WorkItemsApi, 'queue'>;
 	inboxApi: Pick<InboxApi, 'list'>;
 	viewerId?: (organizationId: string) => string | undefined;
-	subscribe?: (organizationId: string, onEvent: () => void) => () => void;
+	subscribe?: (organizationId: string, onEvent: (invalidatesChat?: boolean) => void) => () => void;
 }
 
 function actorMap(snapshot: OrgSnapshot): Map<string, ActivityActor> {
@@ -127,10 +127,17 @@ function buildChatRows(
 	people: Map<string, ActivityActor>
 ): ActivityRow[] {
 	const convById = new Map(conversations.map((c) => [c.id, c]));
-	const recent = [...messages]
-		.filter((m) => !m.threadRootId && !m.folded)
-		.sort((a, b) => b.at.localeCompare(a.at))
-		.slice(0, 80);
+	const byThread = new Map<string, WireMessage>();
+	for (const msg of messages) {
+		if (msg.folded || (msg.threadRootId && !msg.alsoInChannel)) continue;
+		const id = msg.threadRootId ?? msg.id;
+		const prior = byThread.get(id);
+		// Prefer the root, or use the newest channel-posted reply when the root is outside the page.
+		if (!prior || !msg.threadRootId || (prior.threadRootId && prior.at < msg.at)) {
+			byThread.set(id, msg);
+		}
+	}
+	const recent = [...byThread.values()].sort((a, b) => b.at.localeCompare(a.at)).slice(0, 80);
 
 	return recent.map((msg) => {
 		const conv = convById.get(msg.conversationId);
@@ -141,8 +148,9 @@ function buildChatRows(
 			msg.fromName ? { id: msg.from, name: msg.fromName, kind: msg.fromKind ?? 'agent' } : undefined
 		);
 		const action: ActivityAction = msg.kind === 'announcement' ? 'broadcast' : 'message';
+		const threadId = msg.threadRootId ?? msg.id;
 		return {
-			id: `chat:${msg.id}`,
+			id: `chat:${threadId}`,
 			at: msg.at,
 			actor,
 			kind: 'conversation',
@@ -158,12 +166,14 @@ function buildChatRows(
 			teamIds: conv?.teamId ? [conv.teamId] : [],
 			projectIds: conv?.projectId ? [conv.projectId] : [],
 			memberIds: conv?.members ?? [msg.from],
-			thread: { id: msg.id, conversationId: msg.conversationId, with: title }
+			thread: { id: threadId, conversationId: msg.conversationId, with: title }
 		};
 	});
 }
 
 export function createHttpActivityApi(deps: HttpActivityApiDeps): ActivityApi {
+	const threadListeners = new Set<(organizationId: string) => void>();
+
 	async function collectRows(organizationId: string, scope: ActivityScope, signal?: AbortSignal) {
 		const { snapshot } = await deps.orgApi.view(organizationId, signal);
 		const [workRes, inboxRes, chatRes] = await Promise.allSettled([
@@ -275,6 +285,16 @@ export function createHttpActivityApi(deps: HttpActivityApiDeps): ActivityApi {
 			};
 		},
 
+		onThreadInvalidated(organizationId, onInvalidated) {
+			const listener = (changedOrg: string) => {
+				if (changedOrg === organizationId) onInvalidated();
+			};
+			threadListeners.add(listener);
+			return () => {
+				threadListeners.delete(listener);
+			};
+		},
+
 		async subscribe(
 			organizationId: string,
 			onRow: (row: ActivityRow) => void,
@@ -295,8 +315,10 @@ export function createHttpActivityApi(deps: HttpActivityApiDeps): ActivityApi {
 			}
 
 			if (active.aborted) return () => {};
-			const stop = deps.subscribe(organizationId, () => {
-				if (active.aborted || inFlight) return;
+			const stop = deps.subscribe(organizationId, (invalidatesChat) => {
+				if (active.aborted) return;
+				if (invalidatesChat) for (const listener of threadListeners) listener(organizationId);
+				if (inFlight) return;
 				inFlight = true;
 				void collectRows(organizationId, scope, active)
 					.then(({ rows }) => {

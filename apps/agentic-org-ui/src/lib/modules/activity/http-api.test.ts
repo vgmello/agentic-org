@@ -276,6 +276,101 @@ describe('createHttpActivityApi', () => {
 		stop();
 	});
 
+	it('requests top-level messages before the office limit and uses canonical thread targets', async () => {
+		const message = (id: string, threadId = id, alsoInChannel = false) => ({
+			id,
+			thread_id: threadId,
+			also_in_channel: alsoInChannel,
+			from: 'm-2',
+			body: id,
+			created_at: '2026-11-25T14:00:00Z'
+		});
+		const officeMessages = [
+			message('old-root'),
+			message('same-root-post', 'old-root', true),
+			message('channel-post', 'outside-page', true),
+			...Array.from({ length: 40 }, (_, i) => message(`reply-${i}`, 'old-root'))
+		];
+		const submit = vi.fn(async (_path: string, body: unknown) => {
+			const params = body as { top_level_only?: boolean; limit: number };
+			const matching = params.top_level_only
+				? officeMessages.filter((msg) => msg.id === msg.thread_id || msg.also_in_channel)
+				: officeMessages;
+			return {
+				status: 200,
+				body: { ok: true, result: { messages: matching.slice(-params.limit) } }
+			};
+		});
+		const api = createHttpActivityApi({
+			http: {
+				read: async () => ({
+					status: 200,
+					body: {
+						ok: true,
+						result: { conversations: [{ id: 'c-1', last_message_id: 'reply-39' }] }
+					}
+				}),
+				submit
+			},
+			orgApi: { view: async () => ({ snapshot: SNAPSHOT }) as never },
+			workItemsApi: { queue: async () => ({ rows: [] }) as never },
+			inboxApi: { list: async () => [] }
+		});
+
+		const page = await api.feed('org-1', { kind: 'all' }, 20);
+		expect(submit).toHaveBeenCalledWith(
+			'/api/v1/organizations/org-1/chat/messages/list',
+			{ conversation: 'c-1', top_level_only: true, limit: 30 },
+			undefined
+		);
+		expect(page.rows).toMatchObject([
+			{
+				id: 'chat:old-root',
+				preview: 'old-root',
+				thread: { id: 'old-root', conversationId: 'c-1' }
+			},
+			{
+				id: 'chat:outside-page',
+				preview: 'channel-post',
+				thread: { id: 'outside-page', conversationId: 'c-1' }
+			}
+		]);
+	});
+
+	it('notifies only the selected organization about chat invalidation before feed reconciliation', async () => {
+		let triggerSse: ((invalidatesChat?: boolean) => void) | undefined;
+		const api = createHttpActivityApi({
+			http: {
+				read: async () => ({ status: 200, body: { ok: true, result: { conversations: [] } } }),
+				submit: vi.fn()
+			},
+			orgApi: { view: async () => ({ snapshot: SNAPSHOT }) as never },
+			workItemsApi: { queue: async () => ({ rows: [] }) as never },
+			inboxApi: { list: async () => [] },
+			subscribe: (_orgId, cb) => {
+				triggerSse = cb;
+				return () => {};
+			}
+		});
+		const onRow = vi.fn();
+		const stop = await api.subscribe('org-1', onRow);
+		const ownThread = vi.fn();
+		const otherThread = vi.fn();
+		const unwatchOwn = api.onThreadInvalidated('org-1', ownThread);
+		const unwatchOther = api.onThreadInvalidated('org-2', otherThread);
+		triggerSse?.(false);
+		expect(ownThread).not.toHaveBeenCalled();
+		triggerSse?.(true);
+		expect(ownThread).toHaveBeenCalledOnce();
+		expect(otherThread).not.toHaveBeenCalled();
+		expect(onRow).not.toHaveBeenCalled();
+		unwatchOwn();
+		unwatchOther();
+		triggerSse?.(true);
+		expect(ownThread).toHaveBeenCalledOnce();
+		stop();
+	});
+
 	it('passes a backward cursor and AbortSignal on the same canonical thread', async () => {
 		const message = (id: string) => ({
 			id,

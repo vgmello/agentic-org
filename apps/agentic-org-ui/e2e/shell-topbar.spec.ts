@@ -78,6 +78,46 @@ test('TASK-98.5: Activity clears the open thread when the office withdraws acces
 	await expect(thread.getByRole('list', { name: 'Messages' })).toHaveCount(0);
 });
 
+test(
+	'TASK-98.5: Activity revalidates a single-page thread on office invalidation',
+	{ tag: '@webkit' },
+	async ({ page }) => {
+		await enterMockedOrganization(page);
+		await visit(page, '/activity?mock=threadinvalidation');
+		await page.getByRole('main').getByRole('button', { name: 'Activity', exact: true }).click();
+		await page.getByRole('button', { name: 'Open thread with 7 members', exact: true }).click();
+		const thread = page.getByRole('dialog', { name: 'Thread with 7 members' });
+		const messages = thread.getByRole('list', { name: 'Messages' });
+		const reply = thread.getByRole('link', { name: 'Reply in Chat' });
+		await expect(messages).toBeVisible();
+		await expect(reply).toBeVisible();
+		await expect(thread.getByRole('button', { name: 'Load older messages' })).toHaveCount(0);
+
+		const invalidate = (detail: 'unavailable' | 'revoked') =>
+			page.evaluate(
+				(detail) =>
+					new Promise<void>((resolve) => {
+						window.addEventListener(
+							'mock-activity-thread-revalidated',
+							() => setTimeout(resolve, 0),
+							{ once: true }
+						);
+						window.dispatchEvent(new CustomEvent('mock-activity-thread-invalidated', { detail }));
+					}),
+				detail
+			);
+		await invalidate('unavailable');
+		await expect(messages).toBeVisible();
+		await expect(reply).toBeVisible();
+
+		await invalidate('revoked');
+		await expect(thread.getByText('This thread is not available to you.')).toBeVisible();
+		await expect(messages).toHaveCount(0);
+		await expect(reply).toHaveCount(0);
+		await shot(page, 'activity-thread-revoked');
+	}
+);
+
 // ExecutiveCommandBar replaces the retired ShellTopbar & New menu: Cmd+K search/commands and Tess Side Panel.
 test('Command bar Cmd+K navigates cleanly and Ask Tess answers live questions with focus return', async ({
 	page

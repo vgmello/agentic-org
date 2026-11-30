@@ -20,7 +20,7 @@
 		SheetTitle
 	} from '$lib/components/ui/sheet';
 	import { accountZone, formatClock, formatDate, formatFull } from '$lib/modules/preferences';
-	import { toAppError } from '$lib/proto';
+	import { toAppError, type AppError } from '$lib/proto';
 	import { activityApi } from '../../api';
 	import type { ActivityThread, ActivityThreadTarget } from '../../types';
 
@@ -45,27 +45,56 @@
 	let loadingOlder = $state(false);
 	let olderFailure = $state<string | undefined>();
 	let active: AbortController | undefined;
+	let revalidatePending = false;
 	let messageList = $state<HTMLOListElement>();
 	const threadId = $derived(target.id);
 	const conversationId = $derived(target.conversationId);
 
-	async function load(orgId: string, selection: ActivityThreadTarget) {
+	function revoked(error: AppError) {
+		return error.code === 'not_found' || error.code === 'not_authorized';
+	}
+
+	function fail(error: AppError) {
+		thread = undefined;
+		failure = error.message;
+		phase = 'error';
+	}
+
+	function finish(request: AbortController, orgId: string, selection: ActivityThreadTarget) {
+		if (active !== request) return;
+		active = undefined;
+		if (!revalidatePending) return;
+		revalidatePending = false;
+		void load(orgId, selection, true);
+	}
+
+	async function load(orgId: string, selection: ActivityThreadTarget, revalidate = false) {
+		if (revalidate && active) {
+			revalidatePending = true;
+			return;
+		}
+		if (revalidate && !thread) return;
 		active?.abort();
 		const request = new AbortController();
 		active = request;
-		phase = 'loading';
-		thread = undefined;
-		loadingOlder = false;
-		olderFailure = undefined;
+		if (!revalidate) {
+			phase = 'loading';
+			thread = undefined;
+			loadingOlder = false;
+			olderFailure = undefined;
+		}
 		try {
 			const found = await activityApi.thread(orgId, selection, request.signal);
 			if (request.signal.aborted) return;
-			thread = found;
+			// Keep loaded pages when the office confirms access for the same thread.
+			thread = revalidate && thread ? { ...thread, ownerMayReply: found.ownerMayReply } : found;
 			phase = 'ready';
 		} catch (e) {
 			if (request.signal.aborted) return;
-			failure = toAppError(e).message;
-			phase = 'error';
+			const error = toAppError(e);
+			if (!revalidate || revoked(error)) fail(error);
+		} finally {
+			finish(request, orgId, selection);
 		}
 	}
 
@@ -73,17 +102,15 @@
 		const current = thread;
 		if (!current || current.nextCursor === undefined || loadingOlder) return;
 		const loadButton = event.currentTarget;
+		const orgId = organizationId;
+		const selection = { id: threadId, conversationId };
+		active?.abort();
 		const request = new AbortController();
 		active = request;
 		loadingOlder = true;
 		olderFailure = undefined;
 		try {
-			const older = await activityApi.thread(
-				organizationId,
-				{ id: threadId, conversationId },
-				request.signal,
-				current.nextCursor
-			);
+			const older = await activityApi.thread(orgId, selection, request.signal, current.nextCursor);
 			if (request.signal.aborted) return;
 			const moveFocus = older.nextCursor === undefined && document.activeElement === loadButton;
 			const loadedIds = new Set(current.messages.map((message) => message.id));
@@ -101,22 +128,28 @@
 		} catch (error) {
 			if (request.signal.aborted) return;
 			const appError = toAppError(error);
-			if (appError.code === 'not_found' || appError.code === 'not_authorized') {
-				thread = undefined;
-				failure = appError.message;
-				phase = 'error';
-			} else {
+			if (revoked(appError)) fail(appError);
+			else {
 				olderFailure = appError.message;
 			}
 		} finally {
 			if (!request.signal.aborted) loadingOlder = false;
+			finish(request, orgId, selection);
 		}
 	}
 
 	$effect(() => {
 		if (!open) return;
-		void load(organizationId, { id: threadId, conversationId });
-		return () => active?.abort();
+		const orgId = organizationId;
+		const selection = { id: threadId, conversationId };
+		const stop = activityApi.onThreadInvalidated(orgId, () => void load(orgId, selection, true));
+		void load(orgId, selection);
+		return () => {
+			stop();
+			active?.abort();
+			active = undefined;
+			revalidatePending = false;
+		};
 	});
 	const now = $derived(new Date());
 </script>
@@ -137,7 +170,7 @@
 						class="rounded-sm font-semibold text-link hover:text-brand-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
 						>Reply in Chat</a
 					>
-				{:else}
+				{:else if phase === 'ready'}
 					Reading as the owner. To weigh in, message {thread?.counterpart.name ?? title}.
 				{/if}
 			</SheetDescription>

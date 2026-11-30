@@ -26,6 +26,7 @@ export interface WireMessage {
 	body?: string;
 	at: string;
 	threadRootId?: string;
+	alsoInChannel: boolean;
 	folded?: boolean;
 }
 
@@ -108,6 +109,7 @@ function decodeMessage(raw: unknown, fallbackConvId: string): WireMessage | unde
 		at: asIso(r.created_at ?? r.at ?? r.timestamp_ms),
 		attachments: decodeAttachmentMetaList(r.attachments),
 		threadRootId: threadRootId === id ? undefined : threadRootId,
+		alsoInChannel: r.also_in_channel === true,
 		folded: Boolean(r.folded)
 	};
 }
@@ -145,7 +147,7 @@ export async function readChatFeed(
 				const body = {
 					conversation: conv.id,
 					limit: 30,
-					...(thread ? { thread_id: thread.id } : {}),
+					...(thread ? { thread_id: thread.id } : { top_level_only: true }),
 					...(thread?.cursor !== undefined ? { cursor: thread.cursor } : {})
 				};
 				const reply = await http.submit(`${base}/messages/list`, body, signal);
@@ -163,7 +165,7 @@ export async function readChatFeed(
 				return {
 					messages: items
 						.map((item) => decodeMessage(item, conv.id))
-						.filter((m): m is WireMessage => m !== undefined),
+						.filter((m): m is WireMessage => m?.conversationId === conv.id),
 					nextCursor
 				};
 			} catch (err) {

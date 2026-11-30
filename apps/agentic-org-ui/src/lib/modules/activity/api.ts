@@ -32,6 +32,8 @@ export interface ActivityApi {
 		signal?: AbortSignal,
 		cursor?: number
 	): Promise<ActivityThread>;
+	/** Office chat and organization invalidations, even when no new Activity row arrives. */
+	onThreadInvalidated(organizationId: string, onInvalidated: () => void): () => void;
 	/** New rows as they arrive. Project and team scope narrow the conversation reads. */
 	subscribe(
 		organizationId: string,
@@ -45,7 +47,10 @@ function signedInSession() {
 	return appSession.state.kind === 'signed-in' ? appSession.state.session : undefined;
 }
 
-function subscribeActivityFeeds(organizationId: string, onEvent: () => void): () => void {
+function subscribeActivityFeeds(
+	organizationId: string,
+	onEvent: (invalidatesChat: boolean) => void
+): () => void {
 	const session = signedInSession();
 	if (!session) return () => {};
 	const orgScope = {
@@ -56,6 +61,7 @@ function subscribeActivityFeeds(organizationId: string, onEvent: () => void): ()
 	const officeId = session.organizations.find((o) => o.org_id === organizationId)?.office_ids[0];
 	const subscriptions = [
 		{ scope: orgScope, feed: 'organization' as const },
+		{ scope: orgScope, feed: 'messaging' as const },
 		...(officeId
 			? ([
 					{
@@ -74,23 +80,14 @@ function subscribeActivityFeeds(organizationId: string, onEvent: () => void): ()
 							org_id: organizationId,
 							office_id: officeId
 						},
-						feed: 'messaging' as const
-					},
-					{
-						scope: {
-							kind: 'office' as const,
-							instance_id: session.instance_id,
-							org_id: organizationId,
-							office_id: officeId
-						},
 						feed: 'presence' as const
 					}
 				] as const)
 			: [])
 	];
 	return appSession.controller().subscribeEvents(subscriptions, {
-		onChange: () => onEvent(),
-		onResync: () => onEvent()
+		onChange: ({ feed }) => onEvent(feed === 'messaging' || feed === 'organization'),
+		onResync: ({ feed }) => onEvent(feed === 'messaging' || feed === 'organization')
 	});
 }
 
@@ -120,6 +117,8 @@ export const activityApi: ActivityApi = Object.freeze<ActivityApi>({
 		signedInSession()
 			? gatewayActivityApi.thread(organizationId, target, signal, cursor)
 			: unavailableCall(),
+	onThreadInvalidated: (organizationId, onInvalidated) =>
+		gatewayActivityApi.onThreadInvalidated(organizationId, onInvalidated),
 	subscribe: (organizationId, onRow, scope, signal) =>
 		signedInSession()
 			? gatewayActivityApi.subscribe(organizationId, onRow, scope, signal)

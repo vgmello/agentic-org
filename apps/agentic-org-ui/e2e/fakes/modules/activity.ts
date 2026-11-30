@@ -26,6 +26,7 @@ interface OrgActivityState {
 }
 const orgStates = new Map<string, OrgActivityState>();
 let failedOlderRead = false;
+let threadRevalidation: 'unavailable' | 'revoked' | undefined;
 const pendingLoads = new Map<
 	string,
 	Promise<{
@@ -181,6 +182,18 @@ export const activityApi: ActivityApi = {
 	async thread(organizationId, { id: threadId }, signal, cursor): Promise<ActivityThread> {
 		const { state } = await load(organizationId);
 		await mockLatency();
+		signal?.throwIfAborted();
+		if (threadRevalidation) {
+			window.dispatchEvent(new Event('mock-activity-thread-revalidated'));
+			if (threadRevalidation === 'revoked') {
+				throw {
+					source: 'api',
+					code: 'not_authorized',
+					message: 'This thread is not available to you.'
+				};
+			}
+			throw new Error('The office could not read this thread.');
+		}
 		if (mockMode().includes('threaderror'))
 			throw new Error('The office could not read this thread.');
 		const found = (
@@ -195,7 +208,6 @@ export const activityApi: ActivityApi = {
 		)[threadId];
 		if (!found) throw new Error('This thread is not available to you.');
 		const base = Date.now();
-		signal?.throwIfAborted();
 		const paged = mockMode().includes('threadpaged');
 		const messages = found.messages.map((m, index) => ({
 			id: `${threadId}-${index}`,
@@ -236,6 +248,19 @@ export const activityApi: ActivityApi = {
 					: messages,
 			...(paged && cursor === undefined ? { nextCursor: 30 } : {})
 		};
+	},
+	onThreadInvalidated(_organizationId, onInvalidated) {
+		if (typeof window === 'undefined' || !mockMode().includes('threadinvalidation'))
+			return () => {};
+		const listener = (event: Event) => {
+			if (!(event instanceof CustomEvent)) return;
+			const state: unknown = event.detail;
+			if (state !== 'revoked' && state !== 'unavailable') return;
+			threadRevalidation = state;
+			onInvalidated();
+		};
+		window.addEventListener('mock-activity-thread-invalidated', listener);
+		return () => window.removeEventListener('mock-activity-thread-invalidated', listener);
 	},
 	async subscribe(organizationId, onRow, _scope, signal) {
 		const { state } = await load(organizationId);
