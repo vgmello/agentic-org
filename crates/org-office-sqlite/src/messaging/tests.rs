@@ -497,6 +497,71 @@ fn inbox_pages_use_a_bounded_prefix_when_the_page_is_full() {
 }
 
 #[test]
+fn inbox_thread_pages_seek_the_thread_and_keep_the_recipient_filter() {
+    let viewer = Id::parse(VIEWER).unwrap();
+    let mut costs = Vec::new();
+    for size in [400, 10_000] {
+        let (mut db, _dir) = fixture(size);
+        let root: String = db
+            .query_row(
+                "SELECT id FROM messages WHERE organization_id = ?1 AND origin_sequence = 12",
+                [ORG],
+                |row| row.get(0),
+            )
+            .unwrap();
+        db.execute(
+            "UPDATE messages SET thread_root_id = ?2 WHERE organization_id = ?1
+               AND origin_sequence IN (32, 52, 72, 92)",
+            params![ORG, root],
+        )
+        .unwrap();
+        db.execute(
+            "UPDATE messaging_local_meta SET local_seq = local_seq WHERE organization_id = ?1
+               AND local_seq IN (32, 52, 72, 92)",
+            [ORG],
+        )
+        .unwrap();
+        db.execute(
+            "UPDATE message_recipient_states
+                SET employee_id = CASE WHEN origin_sequence = 92 THEN ?3 ELSE employee_id END,
+                    state = CASE WHEN origin_sequence = 52 THEN 'read' ELSE 'unread' END
+              WHERE organization_id = ?1 AND employee_id = ?2",
+            params![ORG, VIEWER, SENDER],
+        )
+        .unwrap();
+        let steps = profile_steps(&mut db);
+        let query = InboxQuery {
+            thread_id: Some(&root),
+            limit: 2,
+            ..unread_page()
+        };
+        let first = inbox::page(&db, ORG, &viewer, query).unwrap();
+        assert_eq!(
+            first.iter().map(|row| row.local_seq).collect::<Vec<_>>(),
+            [72, 32]
+        );
+        let second = inbox::page(
+            &db,
+            ORG,
+            &viewer,
+            InboxQuery {
+                cursor: Some(first[1].local_seq),
+                ..query
+            },
+        )
+        .unwrap();
+        assert_eq!(second.len(), 1);
+        assert_eq!(second[0].message.id, root);
+        costs.push(steps.load(Ordering::Relaxed));
+    }
+    // The same bound also catches probing unrelated recent deliveries at either size.
+    assert!(
+        costs.iter().all(|steps| (1..=1_000).contains(steps)),
+        "{costs:?}"
+    );
+}
+
+#[test]
 fn inbox_pages_include_older_deliveries_when_the_prefix_is_sparse() {
     let (db, _dir) = fixture(400);
     let owner = Id::parse(VIEWER).unwrap();

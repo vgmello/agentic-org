@@ -386,6 +386,43 @@ fn append_filters(sql: &mut String, values: &mut Vec<Value>, query: InboxQuery<'
     filter_attachments(sql, query.attachments);
 }
 
+fn thread_page(
+    db: &Connection,
+    scope: &str,
+    employee: &Id,
+    thread: &str,
+    query: InboxQuery<'_>,
+) -> Result<Vec<InboxDelivery>, EngineError> {
+    // Start in the selected thread's order. The delivery join still requires this
+    // recipient, and the usual filters still validate the actual message and delivery.
+    let mut sql = format!(
+        "{} FROM messaging_history_order AS page INDEXED BY messaging_mailbox_by_thread
+         {PAGE_DELIVERY_JOINS}
+         WHERE page.organization_id = ?1 AND page.thread_id = ?3",
+        delivery_select(),
+    );
+    let mut values = vec![text(scope), text(employee.as_str()), text(thread)];
+    if let Some(before) = query.cursor.and_then(|cursor| i64::try_from(cursor).ok()) {
+        sql.push_str(" AND page.wire_seq < ?");
+        values.push(Value::Integer(before));
+    }
+    append_filters(
+        &mut sql,
+        &mut values,
+        InboxQuery {
+            cursor: None,
+            ..query
+        },
+    );
+    sql.push_str(" ORDER BY page.wire_seq DESC, page.message_id DESC LIMIT ?");
+    values.push(Value::Integer(
+        i64::try_from(query.limit).unwrap_or(i64::MAX),
+    ));
+    let mut rows = all(db, &sql, values, delivery_row)?;
+    attach_page_files(db, scope, rows.iter_mut().map(|row| &mut row.message))?;
+    Ok(rows)
+}
+
 pub(super) fn page(
     db: &Connection,
     scope: &str,
@@ -396,6 +433,9 @@ pub(super) fn page(
         return Ok(Vec::new());
     }
     let snoozed = query.state == Some(MessageLifecycleState::Snoozed);
+    if let Some(thread) = query.thread_id.filter(|_| !snoozed) {
+        return thread_page(db, scope, employee_id, thread, query);
+    }
     if !snoozed && query.limit <= MAX_RECENT_PREFIX {
         let mut values = vec![text(scope), text(employee_id.as_str())];
         let prefix = recent_prefix(&mut values, query.limit, query.cursor);
