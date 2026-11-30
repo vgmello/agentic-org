@@ -600,6 +600,67 @@ fn inbox_pages_include_older_deliveries_when_the_prefix_is_sparse() {
 }
 
 #[test]
+fn sparse_inbox_uses_wire_order_for_delivery_only_filters() {
+    let (mut db, _dir) = fixture(10_000);
+    let viewer = Id::parse(VIEWER).unwrap();
+    db.execute(
+        "UPDATE message_recipient_states SET
+            employee_id = CASE WHEN origin_sequence > 9700 THEN ?3 ELSE employee_id END,
+            state = 'unread',
+            delivered_because = CASE WHEN origin_sequence = 9699 THEN 'addressed' ELSE 'mention' END
+         WHERE organization_id = ?1 AND employee_id = ?2",
+        params![ORG, VIEWER, SENDER],
+    )
+    .unwrap();
+    db.execute(
+        "UPDATE messaging_local_meta SET local_seq = 9700
+         WHERE organization_id = ?1 AND local_seq = 13",
+        [ORG],
+    )
+    .unwrap();
+    let body = "Old remote delivery, received after other messages.";
+    db.execute(
+        "UPDATE messages SET body_markdown = ?2 WHERE organization_id = ?1 AND origin_sequence = 13",
+        params![ORG, body],
+    )
+    .unwrap();
+
+    let steps = profile_steps(&mut db);
+    let query = InboxQuery {
+        because: Some(org_proto::chat::DeliveredBecause::Mention),
+        limit: 2,
+        ..unread_page()
+    };
+    let page = inbox::page(&db, ORG, &viewer, query).unwrap();
+    assert_eq!(
+        page.iter()
+            .map(|row| (row.local_seq, row.message.origin_sequence))
+            .collect::<Vec<_>>(),
+        [(9700, 9700), (9700, 13)]
+    );
+    assert_eq!(page[1].message.body_markdown, body);
+    let next = inbox::page(
+        &db,
+        ORG,
+        &viewer,
+        InboxQuery {
+            cursor: Some(page[1].local_seq),
+            ..query
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        next.iter().map(|row| row.local_seq).collect::<Vec<_>>(),
+        [9698, 9697]
+    );
+    let steps = steps.load(Ordering::Relaxed);
+    assert!(
+        (1..=220_000).contains(&steps),
+        "sparse inbox VM steps: {steps}"
+    );
+}
+
+#[test]
 fn replacing_delivery_states_reuses_ask_classifications() {
     let mut costs = Vec::new();
     for size in [400, 10_000] {

@@ -22,6 +22,9 @@ const FROM: &str = " FROM message_recipient_states s
     LEFT JOIN messaging_local_meta lm ON lm.organization_id = m.organization_id AND lm.message_id = m.id
     WHERE s.organization_id = ?1 AND s.employee_id = ?2";
 const SEQUENCE: &str = "coalesce(lm.local_seq, m.origin_sequence)";
+const RECIPIENT_HISTORY: &str = " FROM message_recipient_states s
+    CROSS JOIN messaging_history_order h ON h.organization_id = s.organization_id AND h.message_id = s.message_id
+    WHERE s.organization_id = ?1 AND s.employee_id = ?2";
 const MAX_RECENT_PREFIX: usize = 256;
 const PAGE_DELIVERY_JOINS: &str = "CROSS JOIN message_recipient_states s
            ON s.organization_id = ?1 AND s.employee_id = ?2 AND s.message_id = page.message_id
@@ -377,12 +380,6 @@ fn append_filters(sql: &mut String, values: &mut Vec<Value>, query: InboxQuery<'
         sql.push_str(" AND (m.thread_root_id = ? OR (m.thread_root_id IS NULL AND m.id = ?))");
         values.extend([text(thread), text(thread)]);
     }
-    if query.state != Some(MessageLifecycleState::Snoozed) {
-        if let Some(before) = query.cursor.and_then(|cursor| i64::try_from(cursor).ok()) {
-            sql.push_str(&format!(" AND {SEQUENCE} < ?"));
-            values.push(Value::Integer(before));
-        }
-    }
     filter_attachments(sql, query.attachments);
 }
 
@@ -406,14 +403,7 @@ fn thread_page(
         sql.push_str(" AND page.wire_seq < ?");
         values.push(Value::Integer(before));
     }
-    append_filters(
-        &mut sql,
-        &mut values,
-        InboxQuery {
-            cursor: None,
-            ..query
-        },
-    );
+    append_filters(&mut sql, &mut values, query);
     sql.push_str(" ORDER BY page.wire_seq DESC, page.message_id DESC LIMIT ?");
     values.push(Value::Integer(
         i64::try_from(query.limit).unwrap_or(i64::MAX),
@@ -444,14 +434,7 @@ pub(super) fn page(
             delivery_select(),
         );
         // The numeric cursor already bounds the ordered prefix, before its LIMIT.
-        append_filters(
-            &mut sql,
-            &mut values,
-            InboxQuery {
-                cursor: None,
-                ..query
-            },
-        );
+        append_filters(&mut sql, &mut values, query);
         sql.push_str(" ORDER BY page.wire_seq DESC, page.message_id DESC LIMIT ?");
         values.push(Value::Integer(
             i64::try_from(query.limit).unwrap_or(i64::MAX),
@@ -462,9 +445,32 @@ pub(super) fn page(
             return Ok(rows);
         }
     }
-    let mut tail = FROM.to_owned();
+    recipient_page(db, scope, employee_id, query, snoozed)
+}
+
+fn recipient_page(
+    db: &Connection,
+    scope: &str,
+    employee_id: &Id,
+    query: InboxQuery<'_>,
+    snoozed: bool,
+) -> Result<Vec<InboxDelivery>, EngineError> {
+    // A non-thread delivery filter can select keys from the existing wire order
+    // without loading message rows or local metadata for rejected candidates.
+    let (source, sequence) = if !snoozed && query.sender.is_none() && query.attachments.is_none() {
+        (RECIPIENT_HISTORY, "h.wire_seq")
+    } else {
+        (FROM, SEQUENCE)
+    };
+    let mut tail = source.to_owned();
     let mut values = vec![text(scope), text(employee_id.as_str())];
     append_filters(&mut tail, &mut values, query);
+    if !snoozed {
+        if let Some(before) = query.cursor.and_then(|cursor| i64::try_from(cursor).ok()) {
+            tail.push_str(&format!(" AND {sequence} < ?"));
+            values.push(Value::Integer(before));
+        }
+    }
     let invalid = snoozed
         && one(
             db,
@@ -501,7 +507,7 @@ pub(super) fn page(
             db,
             &format!(
                 "WITH page AS MATERIALIZED (
-                   SELECT {deadline_column} m.id AS message_id, {SEQUENCE} AS wire_seq
+                   SELECT {deadline_column} s.message_id AS message_id, {sequence} AS wire_seq
                    {tail} ORDER BY {deadline_order} wire_seq DESC, message_id DESC LIMIT ? OFFSET ?
                  )
                  {} FROM page {PAGE_DELIVERY_JOINS}
