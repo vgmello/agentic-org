@@ -1,0 +1,591 @@
+{
+  "version": 1,
+  "schema_file": "hq-linking.schema.json",
+  "schema_fragment_prefix": "#/$defs/",
+  "operations": {
+    "par": {
+      "method": "POST",
+      "path": "/v1/link/par",
+      "auth": "hq_signature",
+      "request": {
+        "body": {
+          "content_type": "application/json",
+          "schema": "ParRequest"
+        }
+      },
+      "success": {
+        "201": {
+          "content_type": "application/json",
+          "schema": "ParResponse"
+        }
+      },
+      "errors": {
+        "400": {
+          "content_type": "application/json",
+          "schema": "Error",
+          "codes": [
+            "invalid_request",
+            "invalid_redirect_uri"
+          ]
+        },
+        "401": {
+          "content_type": "application/json",
+          "schema": "Error",
+          "codes": [
+            "invalid_signature",
+            "invalid_content_digest",
+            "clock_skew",
+            "replayed_nonce"
+          ]
+        },
+        "409": {
+          "content_type": "application/json",
+          "schema": "Error",
+          "codes": [
+            "key_rotated_away"
+          ]
+        },
+        "429": {
+          "content_type": "application/json",
+          "schema": "Error",
+          "codes": [
+            "rate_limited"
+          ]
+        },
+        "503": {
+          "content_type": "application/json",
+          "schema": "Error",
+          "codes": [
+            "unavailable"
+          ]
+        }
+      }
+    },
+    "authorize": {
+      "method": "GET",
+      "path": "/link/authorize",
+      "auth": "browser_session",
+      "request": {
+        "body": null,
+        "query_schema": "AuthorizeQuery"
+      },
+      "success": {
+        "200": {
+          "content_type": "text/html"
+        },
+        "303": {
+          "body": null,
+          "required_headers": [
+            "Location"
+          ]
+        }
+      },
+      "errors": {
+        "400": {
+          "content_type": "text/html"
+        },
+        "403": {
+          "content_type": "text/html"
+        },
+        "410": {
+          "content_type": "text/html"
+        }
+      }
+    },
+    "token": {
+      "method": "POST",
+      "path": "/v1/link/token",
+      "auth": "hq_signature",
+      "request": {
+        "body": {
+          "content_type": "application/json",
+          "schema": "TokenRequest"
+        }
+      },
+      "success": {
+        "200": {
+          "content_type": "application/json",
+          "schema": "LinkCompleted"
+        },
+        "202": {
+          "content_type": "application/json",
+          "schema": "RelinkPending"
+        }
+      },
+      "errors": {
+        "400": {
+          "content_type": "application/json",
+          "schema": "Error",
+          "codes": [
+            "invalid_request",
+            "invalid_grant"
+          ]
+        },
+        "401": {
+          "content_type": "application/json",
+          "schema": "Error",
+          "codes": [
+            "invalid_signature",
+            "invalid_content_digest",
+            "clock_skew",
+            "replayed_nonce"
+          ]
+        },
+        "403": {
+          "content_type": "application/json",
+          "schema": "Error",
+          "codes": [
+            "key_rotated_away",
+            "limit_reached"
+          ]
+        },
+        "429": {
+          "content_type": "application/json",
+          "schema": "Error",
+          "codes": [
+            "rate_limited"
+          ]
+        },
+        "503": {
+          "content_type": "application/json",
+          "schema": "Error",
+          "codes": [
+            "unavailable"
+          ]
+        }
+      }
+    },
+    "device_start": {
+      "method": "POST",
+      "path": "/v1/link/device",
+      "auth": "hq_signature",
+      "request": {
+        "body": {
+          "content_type": "application/json",
+          "schema": "DeviceStartRequest"
+        }
+      },
+      "success": {
+        "200": {
+          "content_type": "application/json",
+          "schema": "DeviceStartResponse"
+        }
+      },
+      "errors": {
+        "400": {
+          "content_type": "application/json",
+          "schema": "Error",
+          "codes": [
+            "invalid_request"
+          ]
+        },
+        "401": {
+          "content_type": "application/json",
+          "schema": "Error",
+          "codes": [
+            "invalid_signature",
+            "invalid_content_digest",
+            "clock_skew",
+            "replayed_nonce"
+          ]
+        },
+        "409": {
+          "content_type": "application/json",
+          "schema": "Error",
+          "codes": [
+            "key_rotated_away"
+          ]
+        },
+        "429": {
+          "content_type": "application/json",
+          "schema": "Error",
+          "codes": [
+            "rate_limited"
+          ]
+        },
+        "503": {
+          "content_type": "application/json",
+          "schema": "Error",
+          "codes": [
+            "unavailable"
+          ]
+        }
+      }
+    },
+    "device_poll": {
+      "method": "POST",
+      "path": "/v1/link/device/poll",
+      "auth": "hq_signature",
+      "request": {
+        "body": {
+          "content_type": "application/json",
+          "schema": "DevicePollRequest"
+        }
+      },
+      "success": {
+        "200": {
+          "content_type": "application/json",
+          "schema": "LinkCompleted"
+        },
+        "202": {
+          "content_type": "application/json",
+          "schema": "RelinkPending"
+        }
+      },
+      "errors": {
+        "400": {
+          "content_type": "application/json",
+          "schema": "Error",
+          "codes": [
+            "invalid_request",
+            "authorization_pending",
+            "slow_down",
+            "access_denied",
+            "expired_token",
+            "invalid_grant"
+          ]
+        },
+        "401": {
+          "content_type": "application/json",
+          "schema": "Error",
+          "codes": [
+            "invalid_signature",
+            "invalid_content_digest",
+            "clock_skew",
+            "replayed_nonce"
+          ]
+        },
+        "403": {
+          "content_type": "application/json",
+          "schema": "Error",
+          "codes": [
+            "limit_reached"
+          ]
+        },
+        "409": {
+          "content_type": "application/json",
+          "schema": "Error",
+          "codes": [
+            "key_rotated_away"
+          ]
+        },
+        "429": {
+          "content_type": "application/json",
+          "schema": "Error",
+          "codes": [
+            "rate_limited"
+          ]
+        },
+        "503": {
+          "content_type": "application/json",
+          "schema": "Error",
+          "codes": [
+            "unavailable"
+          ]
+        }
+      }
+    },
+    "status": {
+      "method": "GET",
+      "path": "/v1/hq",
+      "auth": "hq_signature",
+      "request": {
+        "body": null
+      },
+      "success": {
+        "200": {
+          "content_type": "application/json",
+          "schema": "HqStatus"
+        }
+      },
+      "errors": {
+        "400": {
+          "content_type": "application/json",
+          "schema": "Error",
+          "codes": [
+            "invalid_request"
+          ]
+        },
+        "401": {
+          "content_type": "application/json",
+          "schema": "Error",
+          "codes": [
+            "invalid_signature",
+            "invalid_content_digest",
+            "clock_skew",
+            "replayed_nonce"
+          ]
+        },
+        "403": {
+          "content_type": "application/json",
+          "schema": "Error",
+          "codes": [
+            "key_rotated_away"
+          ]
+        },
+        "429": {
+          "content_type": "application/json",
+          "schema": "Error",
+          "codes": [
+            "rate_limited"
+          ]
+        },
+        "503": {
+          "content_type": "application/json",
+          "schema": "Error",
+          "codes": [
+            "unavailable"
+          ]
+        }
+      }
+    },
+    "unlink": {
+      "method": "DELETE",
+      "path": "/v1/hq",
+      "auth": "hq_signature",
+      "request": {
+        "body": null
+      },
+      "success": {
+        "204": {
+          "body": null
+        }
+      },
+      "errors": {
+        "400": {
+          "content_type": "application/json",
+          "schema": "Error",
+          "codes": [
+            "invalid_request"
+          ]
+        },
+        "401": {
+          "content_type": "application/json",
+          "schema": "Error",
+          "codes": [
+            "invalid_signature",
+            "invalid_content_digest",
+            "clock_skew",
+            "replayed_nonce"
+          ]
+        },
+        "403": {
+          "content_type": "application/json",
+          "schema": "Error",
+          "codes": [
+            "key_rotated_away"
+          ]
+        },
+        "429": {
+          "content_type": "application/json",
+          "schema": "Error",
+          "codes": [
+            "rate_limited"
+          ]
+        },
+        "503": {
+          "content_type": "application/json",
+          "schema": "Error",
+          "codes": [
+            "unavailable"
+          ]
+        }
+      }
+    },
+    "rotate": {
+      "method": "POST",
+      "path": "/v1/hq/rotate",
+      "auth": "dual_hq_signature",
+      "request": {
+        "body": {
+          "content_type": "application/json",
+          "schema": "RotateRequest"
+        }
+      },
+      "success": {
+        "200": {
+          "content_type": "application/json",
+          "schema": "RotateResponse"
+        }
+      },
+      "errors": {
+        "400": {
+          "content_type": "application/json",
+          "schema": "Error",
+          "codes": [
+            "invalid_request"
+          ]
+        },
+        "401": {
+          "content_type": "application/json",
+          "schema": "Error",
+          "codes": [
+            "invalid_signature",
+            "invalid_content_digest",
+            "clock_skew",
+            "replayed_nonce"
+          ]
+        },
+        "403": {
+          "content_type": "application/json",
+          "schema": "Error",
+          "codes": [
+            "key_rotated_away",
+            "hq_not_linked"
+          ]
+        },
+        "409": {
+          "content_type": "application/json",
+          "schema": "Error",
+          "codes": [
+            "key_in_use",
+            "rotation_in_progress"
+          ]
+        },
+        "429": {
+          "content_type": "application/json",
+          "schema": "Error",
+          "codes": [
+            "rate_limited"
+          ]
+        },
+        "503": {
+          "content_type": "application/json",
+          "schema": "Error",
+          "codes": [
+            "unavailable"
+          ]
+        }
+      }
+    },
+    "register_endpoint": {
+      "method": "PUT",
+      "path": "/v1/hq/endpoints/{endpoint_id}",
+      "auth": "hq_signature",
+      "request": {
+        "body": {
+          "content_type": "application/json",
+          "schema": "RegisterEndpoint"
+        },
+        "path_schema": "EndpointPath"
+      },
+      "success": {
+        "204": {
+          "body": null
+        }
+      },
+      "errors": {
+        "400": {
+          "content_type": "application/json",
+          "schema": "Error",
+          "codes": [
+            "invalid_request"
+          ]
+        },
+        "401": {
+          "content_type": "application/json",
+          "schema": "Error",
+          "codes": [
+            "invalid_signature",
+            "invalid_content_digest",
+            "clock_skew",
+            "replayed_nonce"
+          ]
+        },
+        "403": {
+          "content_type": "application/json",
+          "schema": "Error",
+          "codes": [
+            "key_rotated_away",
+            "hq_not_linked",
+            "invalid_registration_proof",
+            "limit_reached"
+          ]
+        },
+        "409": {
+          "content_type": "application/json",
+          "schema": "Error",
+          "codes": [
+            "already_active",
+            "kind_mismatch",
+            "rotation_managed"
+          ]
+        },
+        "429": {
+          "content_type": "application/json",
+          "schema": "Error",
+          "codes": [
+            "rate_limited"
+          ]
+        },
+        "503": {
+          "content_type": "application/json",
+          "schema": "Error",
+          "codes": [
+            "unavailable"
+          ]
+        }
+      }
+    },
+    "deregister_endpoint": {
+      "method": "DELETE",
+      "path": "/v1/hq/endpoints/{endpoint_id}",
+      "auth": "hq_signature",
+      "request": {
+        "body": null,
+        "path_schema": "EndpointPath"
+      },
+      "success": {
+        "204": {
+          "body": null
+        }
+      },
+      "errors": {
+        "400": {
+          "content_type": "application/json",
+          "schema": "Error",
+          "codes": [
+            "invalid_request"
+          ]
+        },
+        "401": {
+          "content_type": "application/json",
+          "schema": "Error",
+          "codes": [
+            "invalid_signature",
+            "invalid_content_digest",
+            "clock_skew",
+            "replayed_nonce"
+          ]
+        },
+        "403": {
+          "content_type": "application/json",
+          "schema": "Error",
+          "codes": [
+            "key_rotated_away",
+            "hq_not_linked"
+          ]
+        },
+        "429": {
+          "content_type": "application/json",
+          "schema": "Error",
+          "codes": [
+            "rate_limited"
+          ]
+        },
+        "503": {
+          "content_type": "application/json",
+          "schema": "Error",
+          "codes": [
+            "unavailable"
+          ]
+        }
+      }
+    }
+  },
+  "browser_completion": {
+    "status": 303,
+    "target": "original PAR redirect_uri",
+    "query_schema": "CallbackQuery"
+  }
+}

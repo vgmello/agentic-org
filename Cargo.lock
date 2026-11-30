@@ -1352,6 +1352,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "org-cloud-proto"
+version = "0.0.0"
+dependencies = [
+ "base64",
+ "ring",
+ "serde",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
 name = "org-command"
 version = "0.0.0"
 dependencies = [

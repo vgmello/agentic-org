@@ -1,0 +1,155 @@
+# HQ linking wire contract
+
+The HQ client and Agentic Org Cloud use this v1 contract for signed HTTPS
+requests and the browser authorization entry. Pin one repository revision
+for the schemas, route map and all fixtures.
+
+| Artifact | Contents |
+| --- | --- |
+| `schemas/v1/hq-linking.schema.json` | Draft 2020-12 schemas for bodies and parameters |
+| `schemas/v1/routes.json` | Methods, paths, authentication, statuses and named schema references |
+| `test-vectors/v1/wire.json` | Shared shape examples and invalid raw JSON |
+| `test-vectors/v1/http-signatures.json` | HTTP messages, expected signature bases and authentication outcomes |
+| `test-vectors/v1/registration-proofs.json` | Signed bytes, endpoint keys and proof outcomes |
+| `test-vectors/v1/lifecycle.json` | State and operation sequences for the consumer integration suites |
+
+## Encoding
+
+Pass the original bytes to `org_cloud_proto::decode_json` in Rust. Reject
+malformed UTF-8, BOMs, unpaired surrogate escapes and repeated object members,
+including names that become identical after escape decoding. Integer fields
+use an unsigned decimal JSON token without a fractional form, exponent or
+negative zero. Apply those lexical rules before value-level validation.
+Optional fields are omitted. Explicit null and unknown request or success
+fields are invalid. Unknown error codes remain failures.
+
+Times named `*_at`, `*_until`, and `server_time` use Unix seconds and fit
+in a JSON safe integer after multiplying by 1,000. The server expires a
+record at the instant its deadline is reached. Durations use seconds.
+`expires_in` and `interval` are positive on a device offer. A rate limit
+returns `retry_after`. A `limit_reached` error names the limit.
+
+Fields marked as URLs carry ASCII wire values. For the PAR callback the
+authority must be validated as a URL, with a path exactly
+`/cloud-link/callback`, without user information, query or fragment.
+Accept HTTPS; HTTP is limited to loopback, private IP literals in 10/8,
+172.16/12, 192.168/16, 100.64/10, fc00::/7 or fe80::/10, and single-label
+local names or names under `.local`, `.lan`, `.internal`, `.home.arpa`
+or `.ts.net`. The authorization page displays the return host and warns
+on a public host. The URL shape checks do not replace the server's
+authority and network policy.
+
+## Signed requests
+
+- Use [RFC 9421](https://www.rfc-editor.org/rfc/rfc9421.html) with Ed25519.
+  The labels in both dictionaries are exactly `hq`, or `old` and `new`
+  for rotation. Labels are unique even across combined field values. Reject
+  repeated parameters and mismatched or extra members.
+- Cover `@method`, `@target-uri`, and for requests with a JSON body,
+  `content-digest`, in that order. Parameters in order are `alg="ed25519"`,
+  `keyid` (64 lowercase endpoint hex digits), `created` (Unix seconds), and
+  `nonce` (canonical unpadded base64url of 16 random bytes). Sign the base
+  with LF separators and no final LF.
+- For [RFC 9530](https://www.rfc-editor.org/rfc/rfc9530.html) send one
+  `sha-256` Content-Digest member, without parameters and with padded
+  Base64. Hash the original body bytes including whitespace. A bodyless route
+  accepts neither bytes nor a Content-Digest field.
+- The HQ signs the literal route at the configured HTTPS API origin.
+  Signed routes accept no query or fragment. Verification and dispatch use
+  the same HTTPS URI as received by the service after platform normalization.
+  Reject noncanonical equivalents still visible at that boundary. Alternate
+  raw requests that normalize to the same operation select the same inputs.
+  Forwarded authority and scheme do not determine the signed target.
+- Authenticate the entire message before atomically claiming the nonce under
+  the authorizing key and before business effects. Freshness allows 300
+  seconds of skew in either direction, inclusive. The nonce stays claimed
+  through the last admissible second. Prune at or after `created + 301` on
+  the same durable nondecreasing clock used for the claim. Retirement and
+  revert keep existing claims. An authenticated attempt consumes its nonce
+  even if the operation fails. Retry with a fresh signature and nonce.
+- The rotation countersignature uses the distinct key named in the JSON body,
+  with identical method, URI, digest, creation time and nonce. The active old
+  key authorizes the request, so the service claims the nonce once under that
+  key and checks the current link again in the mutation transaction.
+
+Send signed API responses with `Cache-Control: no-store` and bypass the edge
+cache. Browser consent and callbacks also send `Referrer-Policy: no-referrer`.
+Redact signatures, linking credentials and callback query values in logs.
+Only the browser flows carry authorization handles, callback code and state,
+or a device code in their designated URL parameters.
+
+## Linking and recovery
+
+PAR is valid for 300 seconds. The browser GET is read-only. One approval
+mints a single-use, 60-second code bound to the approved PAR, exact return
+URI and initiating key. The token request binds PKCE S256 to the grant.
+The signed device poll is bound to its initiating key. A `slow_down` adds
+five seconds to the polling interval for this and subsequent polls, with
+any larger `retry_after` observed as well.
+[PKCE](https://www.rfc-editor.org/rfc/rfc7636.html) ·
+[Device grant pacing](https://www.rfc-editor.org/rfc/rfc8628.html#section-3.5)
+
+A grant's public correlation ID conveys no authority. Only an exact
+`last_link_attempt.grant_id` match can recover a lost result. An earlier
+completed result does not prove the link is still active. Use the current
+status to distinguish an active link, pending hold and completed-then-unlinked
+result. Account details describe only a current link. Status exposes no
+prospective or previous account. Disabled and blocked links carry the
+reason in `relay_status` and return an empty relay list.
+
+Consumption, key and account eligibility, capacity, link or hold and the
+correlated outcome commit together. Hold resolution rechecks account capacity
+and control in the transfer transaction. A transfer at capacity leaves
+ownership unchanged. The current key can read the pending outcome until it
+resolves and the completed outcome for up to 72 hours, or until a newer
+attempt records an outcome. Rotation and revert carry a live hold and its
+correlation with the restored or new key.
+
+## Rotation and registrations
+
+Rotation preserves the old key for relay admission during overlap. It never
+authorizes old-key API requests. The current key retains the last rotation's
+`from_endpoint_id` even after overlap ends or the HQ unlinks. Recover a lost
+rotation only when that value matches the intended old key and the candidate
+key authenticated the status call. Retain the confirmed key for relink if
+the status is unlinked. A reverted or retired candidate requires no automatic
+rotation retry.
+
+Only one rotation is pending while the account can revert or an old-key
+relay overlap is active. Removing overlap admission leaves the account's
+72-hour revert authority and does not reset that guard through unlink
+or relink. Revert of an unlinked HQ restores the prior history pointer and
+rebinds a live hold and its outcome. It restores no admission or active link.
+Check the current key, controlling account and live hold in any revert or
+hold-resolution transaction. A transfer removes the former account's control.
+The previous account retains its post-unlink hold rights and any remaining
+rotation revert right until a transfer or their expiry.
+
+The registration proof signature is Ed25519 over the ASCII domain
+`agentic-org/relay-registration/v1`, the nominated HQ's raw 32-byte endpoint
+ID, the path endpoint's raw 32-byte ID, and a single kind byte (1 office,
+2 enrollment). Verify with the path key. The nominated HQ key must belong to
+this link's key history. Encode the 64-byte signature as canonical unpadded
+base64url. Every creation or recreation needs proof. An update can omit it;
+if provided it must verify. Promotion to active office clears expiry.
+Pending offices and all enrollment placements expire.
+
+Charge one daily registration for each committed creation or recreation.
+Retrying a committed request against the same existing placement and
+promoting an office incur no extra charge. The creation, charge and replay
+entry commit together. The UTC-day count follows the same immutable link
+history across rekey, revert, unlink, relink and account transfer.
+
+## Running the checks
+
+`cargo test --locked -p org-cloud-proto` exercises the typed wire examples
+and independently reconstructs and checks the signature and proof vectors.
+
+The separate Draft 2020-12 check uses the pinned Python packages in
+`tests/schema-requirements.txt`. Install them in a disposable environment
+before running `python3 crates/org-cloud-proto/tests/check_schemas.py`.
+The Worker runs the same wire and signature fixtures through its actual
+local request boundary. The lifecycle file identifies the required setup,
+requests and assertions for both client and Worker integration suites.
+Values prefixed with `$` in expected bodies refer to scenario IDs such as
+`$A` for the original HQ key and `$G` for the grant being exercised.
