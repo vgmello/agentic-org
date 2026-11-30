@@ -330,18 +330,26 @@
     {
       "name": "browser_approval_issues_one_code",
       "setup": [
-        "A has a live unapproved PAR and the owner has an authenticated consent session."
+        "A has a live PAR with state S and an authenticated consent session with verified email."
       ],
       "steps": [
         {
           "action": "load_or_reload_consent",
           "operation": "authorize",
           "status": 200,
-          "expect_state": "Still pending; GET neither approves nor creates a code."
+          "expect_state": "Show HQ identity, return host, applicable public-host warning and usage. Keep PAR pending and issue no code."
+        },
+        {
+          "action": "load_with_duplicate_decoded_request_uri",
+          "operation": "authorize",
+          "status": 400,
+          "expect_state": "Reject duplicate parameters before consent and keep PAR pending."
         },
         {
           "action": "confirm_in_owner_session",
-          "expect_state": "One pending-to-approved transition and one code bound to its original return URI and key."
+          "operation": "browser_completion",
+          "status": 303,
+          "expect_state": "One approved grant and code. Location uses the exact PAR return URI with one code and original state S."
         },
         {
           "action": "repeat_confirmations_from_same_and_different_sessions",
@@ -468,6 +476,166 @@
           "status": 400,
           "code": "invalid_request",
           "expect_state": "No registration, charge or admission changelog entry."
+        }
+      ]
+    },
+    {
+      "name": "browser_denial_issues_no_callback",
+      "setup": [
+        "A has a live PAR and an authenticated consent session with verified email."
+      ],
+      "steps": [
+        {
+          "action": "refuse_in_owner_session",
+          "operation": "browser_completion",
+          "status": 403,
+          "expect_state": "Issue no code and no Location header; render generic HTML."
+        }
+      ]
+    },
+    {
+      "name": "redemption_refusals_preserve_distinct_error_conditions",
+      "setup": [
+        "Approved popup and device grants for A, a known expired unused device grant for A and an unknown device code."
+      ],
+      "steps": [
+        {
+          "action": "redeem_popup_with_wrong_signer",
+          "operation": "token",
+          "status": 400,
+          "code": "invalid_grant"
+        },
+        {
+          "action": "redeem_popup_with_wrong_verifier",
+          "operation": "token",
+          "status": 400,
+          "code": "invalid_grant"
+        },
+        {
+          "action": "poll_device_with_wrong_signer",
+          "operation": "device_poll",
+          "status": 400,
+          "code": "invalid_grant"
+        },
+        {
+          "action": "poll_unknown_device_code",
+          "operation": "device_poll",
+          "status": 400,
+          "code": "invalid_grant"
+        },
+        {
+          "action": "poll_known_expired_device_grant_as_A",
+          "operation": "device_poll",
+          "status": 400,
+          "code": "expired_token"
+        },
+        {
+          "action": "poll_consumed_device_grant_as_A",
+          "operation": "device_poll",
+          "status": 400,
+          "code": "invalid_grant"
+        }
+      ]
+    },
+    {
+      "name": "second_redeem_preserves_pending_hold",
+      "setup": [
+        "The current key A has a pending hold for grant G1 and a distinct approved grant G2."
+      ],
+      "steps": [
+        {
+          "action": "redeem_approved_G2_while_G1_pending",
+          "operation": "token",
+          "status": 400,
+          "code": "invalid_grant",
+          "expect_state": "Consume only G2. Keep the original hold, its G1 correlation and owner. Send no duplicate notice."
+        },
+        {
+          "action": "recover_G1",
+          "operation": "status",
+          "status": 200,
+          "body_matches": {
+            "last_link_attempt": {
+              "grant_id": "$G1",
+              "status": "relink_pending"
+            }
+          }
+        },
+        {
+          "action": "cancel_G1_then_start_new_hold_and_submit_stale_G1_resolution",
+          "expect_state": "A stale action naming G1 leaves the current hold and its owner unchanged."
+        }
+      ]
+    },
+    {
+      "name": "ineligible_current_hq_cannot_mutate_endpoints",
+      "setup": [
+        "Try independently with a linked disabled account and a linked blocked HQ key. The HQ has existing overlap."
+      ],
+      "steps": [
+        {
+          "action": "put_valid_registration",
+          "operation": "register_endpoint",
+          "status": 403,
+          "code": "hq_not_linked"
+        },
+        {
+          "action": "delete_previous_hq_overlap",
+          "operation": "deregister_endpoint",
+          "status": 403,
+          "code": "hq_not_linked",
+          "expect_state": "Neither mutation changes a placement, replay cursor or key history."
+        }
+      ]
+    },
+    {
+      "name": "rotation_claims_one_nonce_under_old_key",
+      "setup": [
+        "A is linked and signs rotation to B. B supplies the matching countersignature."
+      ],
+      "steps": [
+        {
+          "action": "submit_invalid_countersignature",
+          "operation": "rotate",
+          "status": 401,
+          "code": "invalid_signature",
+          "expect_state": "No claim for this nonce under either key and no business mutation."
+        },
+        {
+          "action": "deliver_same_valid_rotation_concurrently",
+          "operation": "rotate",
+          "order": "either",
+          "expect_responses": [
+            {
+              "status": 200
+            },
+            {
+              "status": 401,
+              "code": "replayed_nonce"
+            }
+          ],
+          "expect_state": "One claim under A, zero under B and one committed rotation."
+        }
+      ]
+    },
+    {
+      "name": "authenticated_refusal_consumes_nonce",
+      "setup": [
+        "An unlinked current HQ key signs an otherwise valid endpoint DELETE."
+      ],
+      "steps": [
+        {
+          "action": "deliver_signed_delete",
+          "operation": "deregister_endpoint",
+          "status": 403,
+          "code": "hq_not_linked",
+          "expect_state": "Claim the nonce but commit no registration mutation."
+        },
+        {
+          "action": "repeat_same_signed_delete",
+          "operation": "deregister_endpoint",
+          "status": 401,
+          "code": "replayed_nonce"
         }
       ]
     }

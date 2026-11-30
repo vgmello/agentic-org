@@ -1018,6 +1018,91 @@
         }
       ],
       "expected": "unavailable"
+    },
+    {
+      "name": "equivalent_structured_fields_signature_input",
+      "verification_time": 1800000000,
+      "method": "GET",
+      "target_uri": "https://api.example.test/v1/hq",
+      "body_utf8": "",
+      "headers": [
+        [
+          "Signature-Input",
+          "hq=(  \"@method\"   \"@target-uri\" );alg=\"ed25519\";keyid=\"8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c\"; created=001800000000;nonce=\"AQEBAQEBAQEBAQEBAQEBAQ\""
+        ],
+        [
+          "Signature",
+          "hq=:2LH4PLEE6kg6ekKpF25H27GYa1lKT4LR8QnDpHjoVOIKjiv02IcyVeE8lEZTmQjWe778pDgUO/1PguBKKDp/AA==:"
+        ]
+      ],
+      "signatures": [
+        {
+          "label": "hq",
+          "keyid": "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c",
+          "created": 1800000000,
+          "nonce": "AQEBAQEBAQEBAQEBAQEBAQ",
+          "base_utf8": "\"@method\": GET\n\"@target-uri\": https://api.example.test/v1/hq\n\"@signature-params\": (\"@method\" \"@target-uri\");alg=\"ed25519\";keyid=\"8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c\";created=1800000000;nonce=\"AQEBAQEBAQEBAQEBAQEBAQ\""
+        }
+      ],
+      "expected": "accepted"
+    },
+    {
+      "name": "signed_endpoint_put",
+      "verification_time": 1800000000,
+      "method": "PUT",
+      "target_uri": "https://api.example.test/v1/hq/endpoints/ab4df063564ff5e575501718ae1cc416cb0a467dc44fa75203d81bce63aa839d",
+      "body_utf8": "{\"kind\":\"office\",\"state\":\"active\"}",
+      "headers": [
+        [
+          "Content-Digest",
+          "sha-256=:Yju40GbhwrSaPBldy9xNZ7s0jXUwTTyaWAc946Mwtz8=:"
+        ],
+        [
+          "Signature-Input",
+          "hq=(\"@method\" \"@target-uri\" \"content-digest\");alg=\"ed25519\";keyid=\"5541bb971985c89d06f8e9a6ecc893017f203d0230aef09ed7533bdecaf0887d\";created=1800000000;nonce=\"FBQUFBQUFBQUFBQUFBQUFA\""
+        ],
+        [
+          "Signature",
+          "hq=:PPSnK3B0TPe7YqNEVWRDS9L//7Q50PuFk+QN6E0VIBxCHfnDjp7mNcBifjQfKsdsBo1CWPXLAi+GbSLFjdq9DQ==:"
+        ]
+      ],
+      "signatures": [
+        {
+          "label": "hq",
+          "keyid": "5541bb971985c89d06f8e9a6ecc893017f203d0230aef09ed7533bdecaf0887d",
+          "created": 1800000000,
+          "nonce": "FBQUFBQUFBQUFBQUFBQUFA",
+          "base_utf8": "\"@method\": PUT\n\"@target-uri\": https://api.example.test/v1/hq/endpoints/ab4df063564ff5e575501718ae1cc416cb0a467dc44fa75203d81bce63aa839d\n\"content-digest\": sha-256=:Yju40GbhwrSaPBldy9xNZ7s0jXUwTTyaWAc946Mwtz8=:\n\"@signature-params\": (\"@method\" \"@target-uri\" \"content-digest\");alg=\"ed25519\";keyid=\"5541bb971985c89d06f8e9a6ecc893017f203d0230aef09ed7533bdecaf0887d\";created=1800000000;nonce=\"FBQUFBQUFBQUFBQUFBQUFA\""
+        }
+      ],
+      "expected": "accepted"
+    },
+    {
+      "name": "signed_endpoint_delete",
+      "verification_time": 1800000000,
+      "method": "DELETE",
+      "target_uri": "https://api.example.test/v1/hq/endpoints/ab4df063564ff5e575501718ae1cc416cb0a467dc44fa75203d81bce63aa839d",
+      "body_utf8": "",
+      "headers": [
+        [
+          "Signature-Input",
+          "hq=(\"@method\" \"@target-uri\");alg=\"ed25519\";keyid=\"5541bb971985c89d06f8e9a6ecc893017f203d0230aef09ed7533bdecaf0887d\";created=1800000000;nonce=\"FRUVFRUVFRUVFRUVFRUVFQ\""
+        ],
+        [
+          "Signature",
+          "hq=:ZqLBqpHNzy0DudnlV6tyhZmxfx5q1fHi29jItpmX+AFkHmA1rvoILzjP86hW3VtB/8iO0abZ6Knd4DeMQYXaAw==:"
+        ]
+      ],
+      "signatures": [
+        {
+          "label": "hq",
+          "keyid": "5541bb971985c89d06f8e9a6ecc893017f203d0230aef09ed7533bdecaf0887d",
+          "created": 1800000000,
+          "nonce": "FRUVFRUVFRUVFRUVFRUVFQ",
+          "base_utf8": "\"@method\": DELETE\n\"@target-uri\": https://api.example.test/v1/hq/endpoints/ab4df063564ff5e575501718ae1cc416cb0a467dc44fa75203d81bce63aa839d\n\"@signature-params\": (\"@method\" \"@target-uri\");alg=\"ed25519\";keyid=\"5541bb971985c89d06f8e9a6ecc893017f203d0230aef09ed7533bdecaf0887d\";created=1800000000;nonce=\"FRUVFRUVFRUVFRUVFRUVFQ\""
+        }
+      ],
+      "expected": "accepted"
     }
   ]
 }

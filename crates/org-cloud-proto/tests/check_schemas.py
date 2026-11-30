@@ -48,7 +48,7 @@ def decode_wire(data):
 
 def check_lifecycle(root, manifest):
     lifecycle = json.loads((root / "test-vectors/v1/lifecycle.json").read_text())
-    operations = manifest["operations"]
+    operations = {**manifest["operations"], "browser_completion": manifest["browser_completion"]}
     for case in lifecycle["cases"]:
         for step in case["steps"]:
             if "operation" not in step:
@@ -59,7 +59,10 @@ def check_lifecycle(root, manifest):
                 if "code" in response:
                     assert response["code"] in route["errors"][status]["codes"], case["name"]
                 else:
-                    assert status in route["success"], case["name"]
+                    untyped_error = route["errors"].get(status, {})
+                    assert status in route["success"] or (
+                        untyped_error and "codes" not in untyped_error
+                    ), case["name"]
 
 
 def main():

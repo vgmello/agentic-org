@@ -145,6 +145,31 @@ fn dictionary(field: Option<String>) -> Result<BTreeMap<String, String>, &'stati
     Ok(members)
 }
 
+fn canonical_signature_input(input: &str) -> Option<String> {
+    let (components, parameters) = input.strip_prefix('(')?.split_once(')')?;
+    let components = components
+        .split(' ')
+        .filter(|item| !item.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    let mut canonical = format!("({components})");
+    for parameter in parameters.strip_prefix(';')?.split(';') {
+        let (key, value) = parameter.trim_start_matches(' ').split_once('=')?;
+        canonical.push(';');
+        canonical.push_str(key);
+        canonical.push('=');
+        if key == "created" {
+            if value.len() > 15 || !value.bytes().all(|byte| byte.is_ascii_digit()) {
+                return None;
+            }
+            canonical.push_str(&value.parse::<u64>().ok()?.to_string());
+        } else {
+            canonical.push_str(value);
+        }
+    }
+    Some(canonical)
+}
+
 fn expects_body(routes: &Value, method: &str, path: &str) -> Result<bool, &'static str> {
     let route = routes["operations"]
         .as_object()
@@ -210,7 +235,16 @@ fn check_http(vector: &HttpVector, origin: &str, routes: &Value) -> Result<(), &
         .iter()
         .map(|entry| (entry.label.clone(), entry.parameters(components)))
         .collect();
-    if dictionary(vector.header("Signature-Input"))? != expected_input {
+    let input = dictionary(vector.header("Signature-Input"))?;
+    if input.len() != expected_input.len()
+        || !expected_input.iter().all(|(label, expected)| {
+            input
+                .get(label)
+                .and_then(|received| canonical_signature_input(received))
+                .as_ref()
+                == Some(expected)
+        })
+    {
         return Err("invalid_signature");
     }
     let signatures = dictionary(vector.header("Signature"))?;

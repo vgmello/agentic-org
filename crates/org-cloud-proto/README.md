@@ -53,7 +53,9 @@ or non-string field gets `400 invalid_request`.
   `content-digest`, in that order. Parameters in order are `alg="ed25519"`,
   `keyid` (64 lowercase endpoint hex digits), `created` (Unix seconds), and
   `nonce` (canonical unpadded base64url of 16 random bytes). Sign the base
-  with LF separators and no final LF.
+  with LF separators and no final LF. Parse the component list and
+  parameters before canonical serialization. Spaces allowed by Structured
+  Fields and leading zeroes on `created` preserve the canonical base.
 - For [RFC 9530](https://www.rfc-editor.org/rfc/rfc9530.html) send one
   `sha-256` Content-Digest member, without parameters and with padded
   Base64. Hash the original body bytes including whitespace. A bodyless route
@@ -89,13 +91,20 @@ or a device user code in their designated URL parameters.
 
 The PAR and device start body must name the verified HQ signer in
 `hq_endpoint_id`. A mismatch returns `401 invalid_signature` before any
-grant is created. PAR is valid for 300 seconds. The browser GET renders
-consent or redirects to sign-in at the accounts origin. A separate
-authenticated confirmation atomically marks the grant approved and issues
-one code. Repeated submissions cannot mint another code or return the
-code to a different session. This approval
-mints a single-use, 60-second code bound to the approved PAR, exact return
-URI and initiating key. The token request binds PKCE S256 to the grant.
+grant is created. PAR is valid for 300 seconds. The browser GET accepts
+exactly one decoded `request_uri` and redirects to sign-in or renders
+consent at the accounts origin. For consent, require a verified email and
+show the HQ name when supplied, short HQ key, return host with a warning
+for public hosts, and the account's plan usage.
+Confirmation in the authenticated consent session atomically marks the
+grant approved and issues one single-use, 60-second code bound to the PAR,
+exact return URI and initiating key. The 303 Location uses that return
+URI and carries exactly one `code` and one `state`, echoing the original
+PAR state. Refusal returns generic 403 HTML. Repeated approvals preserve
+the original code and keep it confidential to that session.
+Count decoded query parameters before schema validation to reject
+duplicates in both the consent request and HQ callback. The token request
+binds PKCE S256 to the grant.
 Both device verification URLs must use the configured accounts origin.
 Validate that origin before presenting either link. `verification_uri_complete` prefills the exact `user_code` in the
 offer. Send `device_code` only in the signed poll body to the API origin.
@@ -104,6 +113,13 @@ five seconds to the polling interval for this and subsequent polls, with
 any larger `retry_after` observed as well.
 [PKCE](https://www.rfc-editor.org/rfc/rfc7636.html) ·
 [Device grant pacing](https://www.rfc-editor.org/rfc/rfc8628.html#section-3.5)
+
+Both redemption routes return `400 invalid_grant` for unknown or consumed
+credentials or a different signer. The token route also uses that error
+for an expired code or incorrect PKCE verifier. A bound device poll
+returns `400 expired_token` for a known unused expired device grant.
+Approval capacity refusals on either route return `403 limit_reached`
+with `limit` set to `linked_hqs`.
 
 A grant's public correlation ID conveys no authority. Only an exact
 `last_link_attempt.grant_id` match can recover a lost result. An earlier
@@ -128,10 +144,17 @@ correlated outcome commit together. Hold resolution rechecks the target
 account's eligibility and capacity and the current actor's control in the
 transfer transaction. If the target is no longer eligible, cancel the hold
 and keep ownership unchanged. If the target is at capacity, preserve
-ownership and record a limit result. The current key can read a pending
-outcome until it resolves. A completed outcome is available for 72 hours
-or until a newer attempt records another outcome. Rotation and revert carry a live hold and its
-correlation with the restored or new key.
+ownership and record a limit result. While a hold is live, both redemption
+routes refuse a distinct approved grant for that history with
+`400 invalid_grant`. Terminally consume that otherwise redeemable grant in
+the transaction that checks the live hold, and keep the hold and its
+original grant ID.
+Account approval and cancellation match the specific hold, controlling
+account and current key in the resolution transaction. The current key can
+read the pending outcome until it resolves. A completed outcome is
+available for 72 hours or until a later attempt records another outcome.
+Rotation and revert carry a live hold and its correlation with the
+restored or new key.
 
 ## Rotation and registrations
 
@@ -179,10 +202,14 @@ and all enrollment placements. An elapsed deadline gets
 `400 invalid_request` and commits no placement or charge.
 
 PUT and DELETE endpoint operations recheck the eligible active account
-and its current HQ key inside the mutation. Scope every registration read
-or write to that link and the endpoint in the path. Removing an absent
-entry is a successful no-op. Report kind changes and active-to-pending
-downgrades with their designated conflict codes.
+and its current HQ key inside the mutation. Both return `403 hq_not_linked`
+when the link is absent, its account is disabled, or its HQ key is blocked.
+GET status carries the specific eligibility reason for an existing link.
+Scope every registration read or write to that link and the endpoint in
+the path. An authorized DELETE can remove its previous HQ overlap early,
+and removing an absent entry is a successful no-op. The account's revert
+window and key history survive either outcome. Report kind changes and
+active-to-pending downgrades with their designated conflict codes.
 
 Charge one daily registration for each committed creation or recreation.
 Retrying a committed request against the same existing placement and

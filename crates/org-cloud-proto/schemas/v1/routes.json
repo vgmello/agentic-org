@@ -81,11 +81,22 @@
       "auth": "browser_session",
       "request": {
         "body": null,
-        "query_schema": "AuthorizeQuery"
+        "query_schema": "AuthorizeQuery",
+        "decoded_query_cardinality": {
+          "request_uri": 1
+        }
       },
       "success": {
         "200": {
-          "content_type": "text/html"
+          "content_type": "text/html",
+          "condition": "Live PAR and authenticated Clerk session with verified email.",
+          "displays": [
+            "HQ display name when supplied",
+            "short HQ key",
+            "return host",
+            "warning for a public return host",
+            "account plan usage"
+          ]
         },
         "303": {
           "body": null,
@@ -132,7 +143,10 @@
           "codes": [
             "invalid_request",
             "invalid_grant"
-          ]
+          ],
+          "code_conditions": {
+            "invalid_grant": "Unknown or consumed grant, wrong signer, or distinct approved grant while that HQ history has a pending hold. Also an expired authorization code or failed PKCE verification."
+          }
         },
         "401": {
           "content_type": "application/json",
@@ -150,7 +164,8 @@
           "codes": [
             "key_rotated_away",
             "limit_reached"
-          ]
+          ],
+          "limit_when_code_is_limit_reached": "linked_hqs"
         },
         "429": {
           "content_type": "application/json",
@@ -266,7 +281,14 @@
             "access_denied",
             "expired_token",
             "invalid_grant"
-          ]
+          ],
+          "code_conditions": {
+            "invalid_grant": "Unknown or consumed grant, wrong signer, or distinct approved grant while that HQ history has a pending hold.",
+            "expired_token": "Known unused device grant for this signer at or after its deadline.",
+            "access_denied": "The account denied this live grant.",
+            "authorization_pending": "The live grant is awaiting the account's decision.",
+            "slow_down": "Polling exceeded the required interval."
+          }
         },
         "401": {
           "content_type": "application/json",
@@ -283,7 +305,8 @@
           "schema": "Error",
           "codes": [
             "limit_reached"
-          ]
+          ],
+          "limit_when_code_is_limit_reached": "linked_hqs"
         },
         "409": {
           "content_type": "application/json",
@@ -537,7 +560,10 @@
             "hq_not_linked",
             "invalid_registration_proof",
             "limit_reached"
-          ]
+          ],
+          "code_conditions": {
+            "hq_not_linked": "No active link, disabled account, or blocked HQ key."
+          }
         },
         "409": {
           "content_type": "application/json",
@@ -574,7 +600,8 @@
       },
       "success": {
         "204": {
-          "body": null
+          "body": null,
+          "condition": "The current eligible HQ removes its named registration, including previous-key overlap, or the entry is absent. Early overlap removal preserves the account's revert window."
         }
       },
       "errors": {
@@ -601,7 +628,10 @@
           "codes": [
             "key_rotated_away",
             "hq_not_linked"
-          ]
+          ],
+          "code_conditions": {
+            "hq_not_linked": "No active link, disabled account, or blocked HQ key."
+          }
         },
         "429": {
           "content_type": "application/json",
@@ -621,7 +651,7 @@
     }
   },
   "browser_completion": {
-    "trigger": "separate authenticated consent action",
+    "trigger": "Separate consent action in the authenticated, verified-email session for the PAR.",
     "success": {
       "303": {
         "body": null,
@@ -629,12 +659,18 @@
           "Location"
         ],
         "target": "original PAR redirect_uri",
-        "query_schema": "CallbackQuery"
+        "query_schema": "CallbackQuery",
+        "decoded_query_cardinality": {
+          "code": 1,
+          "state": 1
+        },
+        "state": "Original PAR state."
       }
     },
     "errors": {
       "403": {
-        "content_type": "text/html"
+        "content_type": "text/html",
+        "condition": "Denied consent. Issue no code or callback redirect."
       }
     },
     "origin_role": "accounts"
