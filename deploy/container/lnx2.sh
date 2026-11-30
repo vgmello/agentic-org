@@ -347,7 +347,7 @@ has 'Every machine that can reach the listen address can reach sign-in and sessi
 has 'web process started, confined by the seccomp filter' "$log" || fail "the web process is not confined by the filter"
 
 say "2. the first registration link: root, naming the service user, at a terminal"
-link=$(docker exec -t -u 0 "$tag-a" agentic-org admin reset --user "$user" | tr -d '\r')
+link=$(docker exec -t -u 0 "$tag-a" agentic-org admin reset --user "$user" --yes | tr -d '\r')
 has 'http://127.0.0.1:8443/register#' "$link" || fail "no registration link: $link"
 echo "a link was printed for http://127.0.0.1:8443/register#<token>"
 if has 'register#' "$(logs "$tag-a")"; then fail "the link reached the container log"; fi
@@ -517,7 +517,7 @@ run "$tag-d" -p "127.0.0.1:$port:8443"
 wait_until "the instance on anonymous volumes to serve" serving "$tag-d"
 echo "serving $(since "$started") s after docker run -d -p 127.0.0.1:$port:8443 <image>"
 docker inspect -f '{{range .Mounts}}{{.Type}} {{.Destination}}{{"\n"}}{{end}}' "$tag-d" | sort | sed 's/^/  /'
-link=$(docker exec -t -u 0 "$tag-d" agentic-org admin reset --user "$user" | tr -d '\r')
+link=$(docker exec -t -u 0 "$tag-d" agentic-org admin reset --user "$user" --yes | tr -d '\r')
 token=$(sed -n 's|.*http://127\.0\.0\.1:8443/register#\([A-Za-z0-9_-]*\).*|\1|p' <<<"$link" | head -n 1)
 [ -n "$token" ] || fail "no registration link on anonymous volumes"
 wait_until "the anonymous instance's web process to serve" answers_http
@@ -582,7 +582,7 @@ run "$tag-hardened" -p "127.0.0.1:$port:8443" --read-only --security-opt no-new-
     --cap-drop ALL --cap-add SETUID --cap-add SETGID --cap-add DAC_OVERRIDE
 wait_until "the hardened instance to serve" serving "$tag-hardened"
 wait_until "the hardened instance's web process to serve" answers_http
-has 'http://127.0.0.1:8443/register#' "$(docker exec -t -u 0 "$tag-hardened" agentic-org admin reset --user "$user")" ||
+has 'http://127.0.0.1:8443/register#' "$(docker exec -t -u 0 "$tag-hardened" agentic-org admin reset --user "$user" --yes)" ||
     fail "root could not get a registration link in the hardened container"
 started=$(now)
 docker stop "$tag-hardened" >/dev/null
@@ -596,7 +596,7 @@ docker rm -v "$tag-hardened" >/dev/null
 run "$tag-no-caps" -p "127.0.0.1:$port:8443" --cap-drop ALL
 wait_until "the instance without capabilities to serve" serving "$tag-no-caps"
 wait_until "the web process without capabilities to serve" answers_http
-if out=$(docker exec -t -u 0 "$tag-no-caps" agentic-org admin reset --user "$user" 2>&1); then
+if out=$(docker exec -t -u 0 "$tag-no-caps" agentic-org admin reset --user "$user" --yes 2>&1); then
     fail "root's reset worked with all capabilities dropped"
 fi
 has 'acting as the service user: Operation not permitted' "$out" || fail "root's reset was refused with: $out"
@@ -689,7 +689,7 @@ docker stop "$tag-r" >/dev/null
 docker rm -v "$tag-r" >/dev/null
 # The lookup fails: the record names a data folder that is no longer there.
 if out=$(docker run --rm -t -u 0 -v "$tag-rd:/data" -v "$tag-rs:/secrets" --entrypoint /bin/sh "$image" \
-    -c 'rm -rf /data/instance && exec agentic-org admin reset --user agentic' 2>&1); then
+    -c 'rm -rf /data/instance && exec agentic-org admin reset --user agentic --yes' 2>&1); then
     fail "a reset for an instance without its data folder succeeded: $out"
 fi
 [ -n "$out" ] || fail "the refused reset said nothing"
