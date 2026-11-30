@@ -34,6 +34,16 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Select OpenSSL 3 for release signing
+        if: runner.os == 'macOS'
+        run: bash .github/scripts/setup_macos_openssl.sh
+
+      - name: Release packaging regression (fixture keys)
+        if: runner.os == 'macOS'
+        run: |
+          python3 --version
+          python3 .github/scripts/test_release_packaging.py
+
       # The runner's rustup installs the channel and components pinned in rust-toolchain.toml.
       - name: Install Rust
         id: rust-toolchain
