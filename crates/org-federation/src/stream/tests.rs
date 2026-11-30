@@ -12,6 +12,58 @@ use super::satellite_rpc::encode_bounded_rpc_reply;
 use super::*;
 
 #[test]
+fn expired_session_rpc_releases_one_credit_and_the_next_rpc_is_written() {
+    use crate::federation::flush_hq_session_rpcs;
+    use crate::link::hq_peer::write_sync_frame_before;
+
+    let registry = Arc::new(HqPeerRegistry::default());
+    let registration = registry.register("sat").unwrap();
+    let handle = registration.handle();
+    let enqueue = |request_id: &str, deadline| {
+        let (reply, result) = mpsc::channel();
+        handle.enqueue_rpc(PendingSessionRpc {
+            request_id: request_id.into(),
+            caller_member_id: "owner".into(),
+            caller_is_owner: true,
+            method: "member.session_inspect".into(),
+            params_json: "{}".into(),
+            deadline,
+            reply,
+        })?;
+        Ok::<_, org_proto::ApiError>(result)
+    };
+    let expired = enqueue("expired", Instant::now()).unwrap();
+    let live_deadline = Instant::now() + Duration::from_secs(60);
+    let _live = enqueue("live", live_deadline).unwrap();
+
+    let mut inflight = std::collections::HashMap::new();
+    let mut wire = Vec::new();
+    assert!(flush_hq_session_rpcs(
+        handle,
+        &mut inflight,
+        |frame, deadline| { write_sync_frame_before(&mut wire, frame, Some(deadline)) }
+    ));
+    let error = expired.try_recv().unwrap().unwrap_err();
+    assert_eq!(error.code, ErrorCode::Unavailable);
+    assert!(error.message.contains("before sending"));
+    let mut bytes = wire.as_slice();
+    assert!(matches!(
+        org_sync_proto::read_sync_frame(&mut bytes).unwrap(),
+        Some(SyncFrame::SessionRpcRequest { request_id, .. }) if request_id == "live"
+    ));
+    assert!(bytes.is_empty(), "the expired frame wrote nothing");
+    assert_eq!(inflight.len(), 1);
+    assert!(inflight.contains_key("live"));
+    assert!(!handle.has_pending_rpcs());
+
+    // The live frame still holds its slot. Only the expired frame gave its slot back.
+    for i in 0..MAX_INFLIGHT_PROXIED_RPCS - 1 {
+        enqueue(&format!("queued-{i}"), live_deadline).unwrap();
+    }
+    assert!(enqueue("overflow", live_deadline).is_err());
+}
+
+#[test]
 fn proxy_session_rpc_rejects_oversized_request_and_bounds_inflight_and_reply_frame() {
     let registry = Arc::new(HqPeerRegistry::default());
     let reg = registry.register("sat-1").unwrap();

@@ -21,7 +21,8 @@ use super::relay::sync_native_message_relays;
 use super::{now_ms, InboundCallbacks};
 use crate::link::hq_peer::{
     check_not_revoked_fail_closed, push_hq_org_events_if_behind, read_hq_frame_nonblocking,
-    send_hq_org_events_after, write_sync_frame_if_peer_active, HqSessionPeer,
+    send_hq_org_events_after, write_sync_frame_if_peer_active, write_sync_frame_to_active_peer,
+    FrameWrite, HqSessionPeer,
 };
 
 fn flush_durable_relays_to_satellite(
@@ -103,11 +104,10 @@ fn prune_expired_inflight_rpcs(
     peer_handle.release_inflight(before.saturating_sub(inflight_rpcs.len()));
 }
 
-fn flush_hq_session_rpcs(
-    tls: &mut StreamOwned<ServerConnection, TcpStream>,
-    peer: &HqSessionPeer<'_>,
+pub(crate) fn flush_hq_session_rpcs(
     peer_handle: &crate::stream::HqPeerHandle,
     inflight_rpcs: &mut InflightRpcMap,
+    mut write: impl FnMut(&SyncFrame, Instant) -> FrameWrite,
 ) -> bool {
     prune_expired_inflight_rpcs(inflight_rpcs, peer_handle);
     let mut pending = peer_handle.take_rpcs().into_iter();
@@ -119,22 +119,28 @@ fn flush_hq_session_rpcs(
             method: rpc.method,
             params_json: rpc.params_json,
         };
-        if !write_sync_frame_if_peer_active(tls, peer, &frame) {
-            let remaining = 1 + pending.len();
-            peer_handle.release_inflight(remaining);
-            let _ = rpc.reply.send(Err(org_proto::ApiError::new(
-                org_proto::ErrorCode::Unavailable,
-                "failed sending session RPC to satellite office",
-            )));
-            for unsent in pending {
-                let _ = unsent.reply.send(Err(org_proto::ApiError::new(
+        match write(&frame, rpc.deadline) {
+            FrameWrite::Sent => {
+                inflight_rpcs.insert(rpc.request_id, (rpc.deadline, rpc.reply));
+            }
+            FrameWrite::Expired => {
+                peer_handle.release_inflight(1);
+                let _ = rpc.reply.send(Err(org_proto::ApiError::new(
                     org_proto::ErrorCode::Unavailable,
-                    "failed sending session RPC to satellite office",
+                    "session RPC expired before sending to satellite office",
                 )));
             }
-            return false;
+            FrameWrite::Failed => {
+                peer_handle.release_inflight(1 + pending.len());
+                for reply in std::iter::once(rpc.reply).chain(pending.map(|unsent| unsent.reply)) {
+                    let _ = reply.send(Err(org_proto::ApiError::new(
+                        org_proto::ErrorCode::Unavailable,
+                        "failed sending session RPC to satellite office",
+                    )));
+                }
+                return false;
+            }
         }
-        inflight_rpcs.insert(rpc.request_id, (rpc.deadline, rpc.reply));
     }
     true
 }
@@ -276,7 +282,9 @@ fn hq_session_flush_outbound(
     let cursor_before = state.peer_org_cursor;
     if !flush_durable_relays_to_satellite(tls, peer, &mut state.sent_in_session)
         || !push_hq_org_events_if_behind(tls, peer, &mut state.peer_org_cursor)
-        || !flush_hq_session_rpcs(tls, peer, peer_handle, &mut state.inflight_rpcs)
+        || !flush_hq_session_rpcs(peer_handle, &mut state.inflight_rpcs, |frame, deadline| {
+            write_sync_frame_to_active_peer(tls, peer, frame, Some(deadline))
+        })
     {
         return false;
     }
