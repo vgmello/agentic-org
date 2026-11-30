@@ -376,44 +376,35 @@ impl StoreOp for MailboxCheckNotifyOp {
         let out = std::sync::Arc::new(std::sync::Mutex::new(None));
         let slot = std::sync::Arc::clone(&out);
         let reply = store.submit(None, false, move |uow| {
-            let states = uow
-                .view()
-                .recipient_states_for_employee(&self.to_member_id)
-                .map_err(|_| storage_refusal("list states"))?;
             let mut change = Change::new(Ack::Committed);
             let mut candidates = Vec::new();
             let mut woken_by_conv: BTreeMap<Id, Vec<RecipientStateRecord>> = BTreeMap::new();
-            for mut st in states {
-                let Some(msg) = uow
-                    .view()
-                    .message(&st.message_id)
-                    .map_err(|_| storage_refusal("read msg"))?
-                else {
-                    continue;
-                };
-                let (reason, woke) = evaluate_notify_state(
-                    &mut st,
-                    &msg,
-                    self.after_task,
-                    &self.sweep_before_utc,
-                    &self.now_utc,
-                );
-                if woke {
-                    woken_by_conv
-                        .entry(st.conversation_id.clone())
-                        .or_default()
-                        .push(st.clone());
-                }
-                let urgent = org_proto::msg::is_urgent(&msg.kind, msg.priority);
-                if let Some(r) = reason.filter(|_| !self.urgent_only || urgent) {
-                    let seq = resolve_local_seq(uow.view(), &msg)
-                        .map_err(|_| storage_refusal("local_seq"))?;
-                    candidates.push(NotifyCandidateOut {
-                        header: to_wire_header(&msg, Some(&st), seq),
-                        reason: r,
-                    });
-                }
-            }
+            uow.view()
+                .visit_active_deliveries(&self.to_member_id, &mut |row| {
+                    let mut st = row.delivery;
+                    let msg = row.message;
+                    let (reason, woke) = evaluate_notify_state(
+                        &mut st,
+                        &msg,
+                        self.after_task,
+                        &self.sweep_before_utc,
+                        &self.now_utc,
+                    );
+                    if woke {
+                        woken_by_conv
+                            .entry(st.conversation_id.clone())
+                            .or_default()
+                            .push(st.clone());
+                    }
+                    let urgent = org_proto::msg::is_urgent(&msg.kind, msg.priority);
+                    if let Some(r) = reason.filter(|_| !self.urgent_only || urgent) {
+                        candidates.push(NotifyCandidateOut {
+                            header: to_wire_header(&msg, Some(&st), row.local_seq),
+                            reason: r,
+                        });
+                    }
+                })
+                .map_err(|_| storage_refusal("list states"))?;
             for (conv_id, woken) in woken_by_conv {
                 change = upsert_states_batch(
                     uow.view(),

@@ -10,18 +10,26 @@
 use std::path::{Path, PathBuf};
 
 use org_store::{Cursor, EngineError, Sha256};
-use rusqlite::{Connection, OptionalExtension};
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior};
 
 use super::{
     connect, connect_reader, connect_writer, failed, open_writer, refused, remove_database,
     SqliteSnapshot, SqliteTx,
 };
 
+mod activity;
+mod details;
 mod files;
+mod history;
+pub(super) mod inbox;
+mod mailbox;
 mod mirror;
 mod read;
 mod resume;
 mod rows;
+#[cfg(test)]
+mod tests;
+mod watcher;
 mod write;
 
 /// Canonical messaging schema (`docs/design/organization-data/messaging-schema.sql`).
@@ -71,6 +79,93 @@ CREATE INDEX messaging_answer_files_by_id ON message_answer_attachments(organiza
 ";
 
 const MESSAGING_ADAPTER_FORMAT: u32 = 2;
+const QUERY_LAYOUT: u32 = 1;
+
+fn contract_and_indexes() -> (&'static str, &'static str) {
+    MESSAGING_CONTRACT
+        .split_once("-- Messaging query indexes are reconciled in place.\n")
+        .expect("the protected messaging schema has a separate query index section")
+}
+
+/// Build derived query data in place. The existing local sequence is a live paging key
+/// and must survive an index change. Only a true projection rebuild allocates it again.
+fn apply_query_layout(db: &Connection) -> rusqlite::Result<()> {
+    db.execute_batch(contract_and_indexes().1)?;
+    db.execute_batch(
+        "CREATE TABLE messaging_history_order (
+          organization_id TEXT NOT NULL,
+          message_id TEXT NOT NULL,
+          conversation_id TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          local_seq INTEGER NOT NULL CHECK (local_seq >= 0),
+          wire_seq INTEGER NOT NULL CHECK (wire_seq > 0),
+          sender_employee_id TEXT NOT NULL,
+          thread_id TEXT NOT NULL,
+          PRIMARY KEY (organization_id, message_id),
+          FOREIGN KEY (organization_id, message_id) REFERENCES messages(organization_id, id)
+            ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED
+        ) STRICT;
+        INSERT INTO messaging_history_order
+            (organization_id, message_id, conversation_id, created_at, local_seq, wire_seq, sender_employee_id, thread_id)
+        SELECT m.organization_id, m.id, m.conversation_id, m.created_at,
+               COALESCE(lm.local_seq, 0), COALESCE(lm.local_seq, m.origin_sequence),
+               COALESCE(m.sender_employee_id, ''), COALESCE(m.thread_root_id, m.id)
+          FROM messages m LEFT JOIN messaging_local_meta lm
+            ON lm.organization_id = m.organization_id AND lm.message_id = m.id;
+        CREATE INDEX messaging_history_by_conversation
+          ON messaging_history_order
+             (organization_id, conversation_id, created_at, local_seq, message_id, sender_employee_id, wire_seq);
+        CREATE INDEX messaging_history_by_wire_sequence
+          ON messaging_history_order(organization_id, wire_seq, message_id);
+        CREATE INDEX messaging_mailbox_by_thread
+          ON messaging_history_order(organization_id, thread_id, wire_seq, message_id);
+        CREATE INDEX messaging_history_by_thread
+          ON messaging_history_order(organization_id, conversation_id, thread_id, created_at, local_seq, message_id, wire_seq);",
+    )?;
+    // The projection stays current even if a previous binary opens the same data after rollback.
+    for event in ["INSERT", "UPDATE"] {
+        db.execute_batch(&format!(
+            "CREATE TRIGGER messaging_history_meta_{event} AFTER {event} ON messaging_local_meta
+             BEGIN
+               INSERT INTO messaging_history_order
+                   (organization_id, message_id, conversation_id, created_at, local_seq, wire_seq, sender_employee_id, thread_id)
+               SELECT m.organization_id, m.id, m.conversation_id, m.created_at, NEW.local_seq,
+                      NEW.local_seq, COALESCE(m.sender_employee_id, ''), COALESCE(m.thread_root_id, m.id)
+                 FROM messages m WHERE m.organization_id = NEW.organization_id AND m.id = NEW.message_id
+               ON CONFLICT (organization_id, message_id) DO UPDATE SET
+                 conversation_id = excluded.conversation_id, created_at = excluded.created_at,
+                 local_seq = excluded.local_seq, wire_seq = excluded.wire_seq,
+                 sender_employee_id = excluded.sender_employee_id, thread_id = excluded.thread_id;
+             END;"
+        ))?;
+    }
+    activity::install_counts(db)?;
+    inbox::install_read_request_deliveries(db)?;
+    db.pragma_update(None, "user_version", QUERY_LAYOUT)
+}
+
+fn ensure_query_layout(db: &Connection) -> Result<(), EngineError> {
+    let configure = || -> rusqlite::Result<()> {
+        let version = |db: &Connection| {
+            db.pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))
+        };
+        match version(db)? {
+            QUERY_LAYOUT => Ok(()),
+            0 => {
+                // Another opener may finish the upgrade while we wait for its write lock.
+                let tx = Transaction::new_unchecked(db, TransactionBehavior::Immediate)?;
+                match version(&tx)? {
+                    0 => apply_query_layout(&tx)?,
+                    QUERY_LAYOUT => (),
+                    _ => return Err(rusqlite::Error::InvalidQuery),
+                }
+                tx.commit()
+            }
+            _ => Err(rusqlite::Error::InvalidQuery),
+        }
+    };
+    configure().map_err(|error| failed(db, "configuring messaging query indexes", &error))
+}
 
 pub(super) fn messaging_db_path(office_db_path: &Path) -> PathBuf {
     let dir = office_db_path
@@ -85,15 +180,16 @@ fn messaging_search() -> &'static str {
 }
 
 pub(super) fn messaging_schema_digest() -> String {
+    let contract = contract_and_indexes().0;
     let fmt = MESSAGING_ADAPTER_FORMAT.to_be_bytes();
-    let len1 = (MESSAGING_CONTRACT.len() as u64).to_be_bytes();
+    let len1 = (contract.len() as u64).to_be_bytes();
     let len2 = (MESSAGING_ADAPTER.len() as u64).to_be_bytes();
     let len3 = (messaging_search().len() as u64).to_be_bytes();
     Sha256::of_parts(&[
         b"messaging-adapter",
         &fmt,
         &len1,
-        MESSAGING_CONTRACT.as_bytes(),
+        contract.as_bytes(),
         &len2,
         MESSAGING_ADAPTER.as_bytes(),
         &len3,
@@ -106,9 +202,10 @@ pub(super) fn create_messaging_schema(db: &Connection) -> Result<(), EngineError
     let digest = messaging_schema_digest();
     let create = || -> rusqlite::Result<()> {
         db.execute_batch("BEGIN IMMEDIATE")?;
-        db.execute_batch(MESSAGING_CONTRACT)?;
+        db.execute_batch(contract_and_indexes().0)?;
         db.execute_batch(MESSAGING_ADAPTER)?;
         db.execute_batch(messaging_search())?;
+        apply_query_layout(db)?;
         db.execute(
             "INSERT INTO messaging_schema (id, digest) VALUES (1, ?1)",
             [digest],
@@ -174,6 +271,7 @@ pub(super) fn open_messaging_writer(msg_path: &Path) -> Result<(Connection, bool
         match open_writer(msg_path) {
             Ok(conn) if messaging_schema_matches(&conn)? => {
                 protect_messaging_file(msg_path)?;
+                ensure_query_layout(&conn)?;
                 return Ok((conn, false));
             }
             Ok(conn) => {

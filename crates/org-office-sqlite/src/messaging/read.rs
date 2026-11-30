@@ -1,10 +1,16 @@
 //! [`MessagingRead`] for the transaction and snapshot views of `messaging.db`.
 
+use std::collections::BTreeMap;
+
 use org_store::{EngineError, Id};
 use rusqlite::{params, OptionalExtension};
 
 use org_office::messaging::{
-    ports::{BoundMessageFile, MessagingRead},
+    ports::{
+        BoundMessageFile, ChannelOrigin, ChannelWatchQuery, ConversationActivity,
+        ConversationMessageFilter, InboxDelivery, InboxQuery, MessagePosition, MessagingRead,
+        SequencedMessage, ThreadActivity,
+    },
     records::{
         parse_mute_mode, parse_reaction, ConversationPreferenceRecord,
         ConversationReadMarkerRecord, ConversationRecord, MessageReactionRecord, MessageRecord,
@@ -18,10 +24,10 @@ use super::super::{
     SqliteSnapshot, SqliteTx,
 };
 
-use super::files::{answer_files, attach_attachments, message_file};
+use super::files::{answer_files, attach_attachments, attach_page_files, message_file};
 use super::rows::{
-    attach_conversation_children, conversation_row, foreign_col, message_row, recipient_state_row,
-    MSG_SELECT, STATE_SELECT,
+    attach_conversation_memberships, attach_conversation_pins, conversation_row, foreign_col,
+    message_row, recipient_state_row, MSG_SELECT, STATE_SELECT,
 };
 use super::MsgView;
 
@@ -30,7 +36,7 @@ macro_rules! sqlite_messaging_read {
         impl MessagingRead for $view {
             fn conversation(&self, conv_id: &Id) -> Result<Option<ConversationRecord>, EngineError> {
                 let (db, scope) = self.msg_view()?;
-                let Some(conv) = one(
+                let Some(mut conv) = one(
                     db,
                     "SELECT organization_id, id, schema_version, revision, kind, name, auto_scope, \
                      team_id, project_id, archived, created_at FROM conversations \
@@ -40,12 +46,15 @@ macro_rules! sqlite_messaging_read {
                 )? else {
                     return Ok(None);
                 };
-                attach_conversation_children(db, scope, conv).map(Some)
+                let rows = std::slice::from_mut(&mut conv);
+                attach_conversation_memberships(db, scope, rows)?;
+                attach_conversation_pins(db, scope, rows)?;
+                Ok(Some(conv))
             }
 
-            fn conversations(&self) -> Result<Vec<ConversationRecord>, EngineError> {
+            fn conversation_catalog(&self, include_pins: bool) -> Result<Vec<ConversationRecord>, EngineError> {
                 let (db, scope) = self.msg_view()?;
-                let rows = all(
+                let mut rows = all(
                     db,
                     "SELECT organization_id, id, schema_version, revision, kind, name, auto_scope, \
                      team_id, project_id, archived, created_at FROM conversations \
@@ -53,9 +62,25 @@ macro_rules! sqlite_messaging_read {
                     vec![text(scope)],
                     conversation_row,
                 )?;
-                rows.into_iter()
-                    .map(|c| attach_conversation_children(db, scope, c))
-                    .collect()
+                attach_conversation_memberships(db, scope, &mut rows)?;
+                if include_pins {
+                    attach_conversation_pins(db, scope, &mut rows)?;
+                }
+                Ok(rows)
+            }
+
+            fn load_conversation_pins(&self, conversations: &mut [ConversationRecord]) -> Result<(), EngineError> {
+                let (db, scope) = self.msg_view()?;
+                attach_conversation_pins(db, scope, conversations)
+            }
+
+            fn conversation_activity(
+                &self,
+                conversation_ids: &[Id],
+                viewer: &Id,
+            ) -> Result<BTreeMap<Id, ConversationActivity>, EngineError> {
+                let (db, scope) = self.msg_view()?;
+                super::activity::conversation_activity(db, scope, conversation_ids, viewer)
             }
 
             fn message(&self, msg_id: &str) -> Result<Option<MessageRecord>, EngineError> {
@@ -72,6 +97,157 @@ macro_rules! sqlite_messaging_read {
                 attach_attachments(db, scope, msg).map(Some)
             }
 
+            fn message_conversation(&self, message_id: &str) -> Result<Option<Id>, EngineError> {
+                let (db, scope) = self.msg_view()?;
+                one(db,
+                    "SELECT conversation_id FROM messages WHERE organization_id = ?1 AND id = ?2",
+                    vec![text(scope), text(message_id)],
+                    |row| id(row, 0),
+                )
+            }
+
+            fn conversation_message_page(
+                &self,
+                conversation_id: &Id,
+                filter: ConversationMessageFilter<'_>,
+                newest: bool,
+                limit: usize,
+            ) -> Result<Vec<SequencedMessage>, EngineError> {
+                let (db, scope) = self.msg_view()?;
+                super::history::page(db, scope, conversation_id, filter, newest, limit)
+            }
+
+            fn count_conversation_messages(
+                &self,
+                conversation_id: &Id,
+                filter: ConversationMessageFilter<'_>,
+            ) -> Result<u64, EngineError> {
+                let (db, scope) = self.msg_view()?;
+                super::history::count(db, scope, conversation_id, filter)
+            }
+
+            fn inbox_page(&self, employee_id: &Id, query: InboxQuery<'_>) -> Result<Vec<InboxDelivery>, EngineError> {
+                let (db, scope) = self.msg_view()?;
+                super::inbox::page(db, scope, employee_id, query)
+            }
+
+            fn owner_inbox_page(&self, owner: &Id, limit: usize) -> Result<Vec<InboxDelivery>, EngineError> {
+                let (db, scope) = self.msg_view()?;
+                super::inbox::owner_page(db, scope, owner, limit)
+            }
+
+            fn mailbox_headers(
+                &self,
+                query: org_office::messaging::ports::MailboxHeaderQuery<'_>,
+            ) -> Result<Vec<org_proto::msg::MessageHeader>, EngineError> {
+                let (db, scope) = self.msg_view()?;
+                super::mailbox::headers(db, scope, query)
+            }
+
+            fn mailbox_message(
+                &self,
+                message_id: &str,
+            ) -> Result<Option<org_office::messaging::ports::MailboxMessage>, EngineError> {
+                let (db, scope) = self.msg_view()?;
+                super::mailbox::message(db, scope, message_id)
+            }
+
+            fn mailbox_reply_for_ask(
+                &self,
+                message_id: &str,
+                responder: &str,
+            ) -> Result<Option<org_office::messaging::ports::MailboxMessage>, EngineError> {
+                let (db, scope) = self.msg_view()?;
+                super::mailbox::reply_for_ask(db, scope, message_id, responder)
+            }
+
+            fn message_position(
+                &self,
+                conversation_id: &Id,
+                message_id: Option<&str>,
+            ) -> Result<Option<MessagePosition>, EngineError> {
+                let (db, scope) = self.msg_view()?;
+                let mut args = vec![text(scope), text(conversation_id.as_str())];
+                let tail = if let Some(mid) = message_id {
+                    args.push(text(mid));
+                    "AND message_id = ?3"
+                } else {
+                    "ORDER BY created_at DESC, local_seq DESC, message_id DESC LIMIT 1"
+                };
+                let sql = format!(
+                    "SELECT created_at, local_seq, message_id FROM messaging_history_order \
+                     WHERE organization_id = ?1 AND conversation_id = ?2 {tail}"
+                );
+                one(db, &sql, args, |row| Ok(MessagePosition {
+                    created_at: row.get(0)?,
+                    local_seq: number(row, 1)?,
+                    id: row.get(2)?,
+                }))
+            }
+
+            fn thread_authors(&self, conversation_id: &Id, root_id: &str) -> Result<Vec<Id>, EngineError> {
+                let (db, scope) = self.msg_view()?;
+                all(
+                    db,
+                    "SELECT sender_employee_id FROM messages \
+                     WHERE organization_id = ?1 AND conversation_id = ?2 AND id = ?3 \
+                       AND sender_employee_id IS NOT NULL \
+                     UNION \
+                     SELECT sender_employee_id FROM messages \
+                     WHERE organization_id = ?1 AND conversation_id = ?2 AND thread_root_id = ?3 \
+                       AND sender_employee_id IS NOT NULL",
+                    vec![text(scope), text(conversation_id.as_str()), text(root_id)],
+                    |row| id(row, 0),
+                )
+            }
+
+            fn thread_activity(
+                &self,
+                conversation_id: &Id,
+                roots: &[&str],
+            ) -> Result<BTreeMap<String, ThreadActivity>, EngineError> {
+                if roots.is_empty() {
+                    return Ok(BTreeMap::new());
+                }
+                let (db, scope) = self.msg_view()?;
+                let ids = serde_json::to_string(roots).expect("thread roots serialize as strings");
+                let rows = all(
+                    db,
+                    "SELECT thread_root_id, count(*), max(created_at) FROM messages \
+                     WHERE organization_id = ?1 AND conversation_id = ?2 \
+                       AND thread_root_id IN (SELECT value FROM json_each(?3)) \
+                       AND id != thread_root_id GROUP BY thread_root_id",
+                    vec![text(scope), text(conversation_id.as_str()), text(&ids)],
+                    |row| Ok((row.get(0)?, ThreadActivity {
+                        reply_count: number(row, 1)?,
+                        latest_reply_at: row.get(2)?,
+                    })),
+                )?;
+                Ok(rows.into_iter().collect())
+            }
+
+            fn channel_origins(&self, conversation_id: &Id) -> Result<Vec<ChannelOrigin>, EngineError> {
+                let (db, scope) = self.msg_view()?;
+                super::watcher::origins(db, scope, conversation_id)
+            }
+
+            fn chat_message_details(
+                &self,
+                message_ids: &[&str],
+            ) -> Result<BTreeMap<String, org_office::messaging::ports::ChatMessageDetails>, EngineError> {
+                let (db, scope) = self.msg_view()?;
+                super::details::for_page(db, scope, message_ids)
+            }
+
+            fn channel_watch_messages(
+                &self,
+                conversation_id: &Id,
+                query: ChannelWatchQuery<'_>,
+            ) -> Result<Vec<MessageRecord>, EngineError> {
+                let (db, scope) = self.msg_view()?;
+                super::watcher::candidates(db, scope, conversation_id, query)
+            }
+
             fn messages_in_conversation(
                 &self,
                 conversation_id: &Id,
@@ -84,15 +260,14 @@ macro_rules! sqlite_messaging_read {
                      WHERE m.organization_id = ?1 AND m.conversation_id = ?2 \
                      ORDER BY m.created_at, COALESCE(lm.local_seq, 0), m.id"
                 );
-                let rows = all(
+                let mut rows = all(
                     db,
                     &sql,
                     vec![text(scope), text(conversation_id.as_str())],
                     message_row,
                 )?;
-                rows.into_iter()
-                    .map(|m| attach_attachments(db, scope, m))
-                    .collect()
+                attach_page_files(db, scope, &mut rows)?;
+                Ok(rows)
             }
 
             fn all_messages(&self) -> Result<Vec<MessageRecord>, EngineError> {
@@ -104,10 +279,20 @@ macro_rules! sqlite_messaging_read {
                      WHERE m.organization_id = ?1 \
                      ORDER BY COALESCE(lm.local_seq, 0), m.created_at, m.id"
                 );
-                let rows = all(db, &sql, vec![text(scope)], message_row)?;
-                rows.into_iter()
-                    .map(|m| attach_attachments(db, scope, m))
-                    .collect()
+                let mut rows = all(db, &sql, vec![text(scope)], message_row)?;
+                attach_page_files(db, scope, &mut rows)?;
+                Ok(rows)
+            }
+
+            fn has_reply_kind(&self, message_id: &str, kind: &str) -> Result<bool, EngineError> {
+                let (db, scope) = self.msg_view()?;
+                db.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM messages \
+                     WHERE organization_id = ?1 AND reply_to_message_id = ?2 AND kind = ?3)",
+                    params![scope, message_id, kind],
+                    |row| row.get(0),
+                )
+                .map_err(|error| failed(db, "checking for a reply kind", &error))
             }
 
             fn recipient_state(
@@ -145,12 +330,74 @@ macro_rules! sqlite_messaging_read {
                 )
             }
 
-            fn all_recipient_states(&self) -> Result<Vec<RecipientStateRecord>, EngineError> {
+            fn recipient_states_for_participant(
+                &self,
+                conversation_id: &Id,
+                employee_id: &Id,
+            ) -> Result<Vec<RecipientStateRecord>, EngineError> {
                 let (db, scope) = self.msg_view()?;
                 let sql = format!(
-                    "SELECT {STATE_SELECT} FROM message_recipient_states WHERE organization_id = ?1"
+                    "SELECT {STATE_SELECT} FROM message_recipient_states \
+                     WHERE organization_id = ?1 AND conversation_id = ?2 AND employee_id = ?3"
+                );
+                all(
+                    db,
+                    &sql,
+                    vec![text(scope), text(conversation_id.as_str()), text(employee_id.as_str())],
+                    recipient_state_row,
+                )
+            }
+
+
+            fn recipient_states_for_message(
+                &self,
+                message_id: &str,
+            ) -> Result<Vec<RecipientStateRecord>, EngineError> {
+                let (db, scope) = self.msg_view()?;
+                let sql = format!(
+                    "SELECT {STATE_SELECT} FROM message_recipient_states \
+                     WHERE organization_id = ?1 AND message_id = ?2 ORDER BY employee_id"
+                );
+                all(db, &sql, vec![text(scope), text(message_id)], recipient_state_row)
+            }
+
+            fn snoozed_recipient_states(&self) -> Result<Vec<RecipientStateRecord>, EngineError> {
+                let (db, scope) = self.msg_view()?;
+                let sql = format!(
+                    "SELECT {STATE_SELECT} FROM message_recipient_states \
+                     WHERE organization_id = ?1 AND state = 'snoozed' AND snoozed_until IS NOT NULL \
+                     ORDER BY message_id, employee_id"
                 );
                 all(db, &sql, vec![text(scope)], recipient_state_row)
+            }
+
+            fn claimable_delivery(
+                &self,
+                employee_id: &Id,
+                message_id: Option<&str>,
+            ) -> Result<Option<InboxDelivery>, EngineError> {
+                let (db, scope) = self.msg_view()?;
+                super::inbox::claimable(db, scope, employee_id, message_id)
+            }
+
+            fn visit_active_deliveries(
+                &self,
+                employee_id: &Id,
+                visit: &mut dyn FnMut(InboxDelivery),
+            ) -> Result<(), EngineError> {
+                let (db, scope) = self.msg_view()?;
+                super::inbox::visit_active(db, scope, employee_id, visit)
+            }
+
+            fn peek_unread(
+                &self,
+                employee_id: &Id,
+                from: Option<&str>,
+                urgent_only: bool,
+                now_utc: &str,
+            ) -> Result<org_office::messaging::ports::UnreadPeek, EngineError> {
+                let (db, scope) = self.msg_view()?;
+                super::inbox::peek(db, scope, employee_id, from, urgent_only, now_utc)
             }
 
             fn read_marker(

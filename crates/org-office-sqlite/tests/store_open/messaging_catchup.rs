@@ -219,6 +219,75 @@ fn ids(res: &ChatMessagesResult) -> Vec<&str> {
 }
 
 #[test]
+fn messaging_query_index_upgrade_preserves_backward_cursors() {
+    let place = Place::new();
+    let mut fx = Fx::new(&place, sqlite_engine());
+    let sender = fx.owner.clone();
+    // Delivery order and displayed order differ, as can happen with replicated posts.
+    let mut messages = Vec::new();
+    for second in [3, 1, 5, 2, 4] {
+        messages.push(fx.post(&sender, "#ops", "post", second));
+    }
+    let latest = fx
+        .list(
+            &sender,
+            ChatMessagesParams {
+                limit: Some(2),
+                ..ops_params()
+            },
+        )
+        .unwrap();
+    assert_eq!(ids(&latest), [&messages[4], &messages[2]]);
+    let older = ChatMessagesParams {
+        cursor: latest.next_cursor,
+        limit: Some(2),
+        ..ops_params()
+    };
+    assert!(older.cursor.is_some());
+    let before = fx.list(&sender, older.clone()).unwrap();
+    assert_eq!(ids(&before), [&messages[0], &messages[2]]);
+    fx.store.close().unwrap();
+
+    let projection = place
+        .config(sqlite_engine(), Opening::Existing)
+        .projection_path();
+    let db =
+        rusqlite::Connection::open(projection.parent().unwrap().join("protected/messaging.db"))
+            .unwrap();
+    // Reproduce the preceding projection layout without changing its cursor or data digest.
+    db.execute_batch(
+        "DROP TRIGGER messaging_history_meta_INSERT;
+         DROP TRIGGER messaging_history_meta_UPDATE;
+         DROP TRIGGER messaging_read_request_insert;
+         DROP TRIGGER messaging_read_request_state;
+         DROP TRIGGER messaging_read_request_message_insert;
+         DROP TRIGGER messaging_read_request_message_kind;
+         DROP TABLE messaging_read_request_deliveries;
+         DROP TABLE messaging_history_order;
+         DROP TABLE messaging_conversation_senders;
+         DROP INDEX messages_by_thread;
+         CREATE INDEX messages_by_thread ON messages(organization_id, thread_root_id, created_at);
+         DROP INDEX messages_by_reply_to;
+         DROP INDEX messages_by_conversation;
+         DROP INDEX message_recipient_states_by_origin;
+         DROP INDEX message_recipient_states_by_conv_emp_state;
+         DROP INDEX message_recipient_states_active;
+         DROP INDEX message_recipient_unread_claim;
+         DROP INDEX message_recipient_snooze_deadlines;
+         DROP INDEX conversation_read_markers_by_viewer;
+         DROP INDEX messages_by_channel_origin;
+         DROP INDEX messages_by_channel_origin_time;
+         PRAGMA user_version = 0;",
+    )
+    .unwrap();
+    drop(db);
+
+    fx.store = place.reopen(sqlite_engine());
+    assert_eq!(fx.list(&sender, older).unwrap(), before);
+    fx.store.close().unwrap();
+}
+
+#[test]
 fn rung1_channel_list_counts_new_messages_by_watermark_excluding_your_own() {
     for engine in engines() {
         let place = Place::new();

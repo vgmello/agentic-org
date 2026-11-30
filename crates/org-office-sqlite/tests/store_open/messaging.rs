@@ -713,6 +713,15 @@ fn messaging_pass1_security_mentions_reactions_snooze_and_org_changes_regression
                 .unwrap()
                 .unwrap();
         }
+        let (deadlines, _) = store.read(ListActiveSnoozeDeadlinesRead).unwrap();
+        assert_eq!(
+            deadlines,
+            [&dm_msg_id, &dm_msg_2].map(|mid| (
+                mid.clone(),
+                ada.as_str().to_owned(),
+                "2026-11-21T12:05:00.000Z".to_owned(),
+            ))
+        );
         let woken = store
             .run(MailboxCheckNotifyOp {
                 here: here.clone(),
@@ -729,6 +738,11 @@ fn messaging_pass1_security_mentions_reactions_snooze_and_org_changes_regression
             2,
             "{engine:?}: both snoozed messages must wake"
         );
+        assert!(store
+            .read(ListActiveSnoozeDeadlinesRead)
+            .unwrap()
+            .0
+            .is_empty());
 
         // Finding #8: OrgChangesAfterRead returns real MemberUpserted (never Unknown/stub).
         let (org_changes, _) = store

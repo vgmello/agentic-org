@@ -1,6 +1,8 @@
 //! Row decoders and column lists for conversations, messages and recipient states.
 
-use org_store::EngineError;
+use std::collections::BTreeMap;
+
+use org_store::{EngineError, Id};
 use rusqlite::{Connection, Row};
 
 use org_office::messaging::records::{
@@ -44,40 +46,96 @@ pub(super) fn conversation_row(row: &Row<'_>) -> rusqlite::Result<ConversationRe
     })
 }
 
-pub(super) fn attach_conversation_children(
+pub(super) fn memberships(
     db: &Connection,
     scope: &str,
-    mut conv: ConversationRecord,
-) -> Result<ConversationRecord, EngineError> {
-    if conv.auto_scope.is_none() {
-        conv.memberships = all(
-            db,
-            "SELECT employee_id, joined_at, left_at FROM conversation_memberships \
-             WHERE organization_id = ?1 AND conversation_id = ?2 ORDER BY employee_id",
-            vec![text(scope), text(conv.id.as_str())],
-            |row| {
-                Ok(ConversationMembership {
-                    employee_id: id(row, 0)?,
-                    joined_at: row.get(1)?,
-                    left_at: row.get(2)?,
-                })
-            },
-        )?;
+    conversations: &[&Id],
+) -> Result<Vec<(Id, ConversationMembership)>, EngineError> {
+    if conversations.is_empty() {
+        return Ok(Vec::new());
     }
-    conv.pins = all(
+    let ids = serde_json::to_string(conversations).expect("conversation IDs serialize as strings");
+    all(
         db,
-        "SELECT message_id, pinned_by, pinned_at FROM messaging_pins \
-         WHERE organization_id = ?1 AND conversation_id = ?2 ORDER BY pinned_at, message_id",
-        vec![text(scope), text(conv.id.as_str())],
+        "SELECT conversation_id, employee_id, joined_at, left_at FROM conversation_memberships
+         WHERE organization_id = ?1 AND conversation_id IN (SELECT value FROM json_each(?2))
+         ORDER BY conversation_id, employee_id",
+        vec![text(scope), text(&ids)],
         |row| {
-            Ok(ConversationPin {
-                message_id: row.get(0)?,
-                pinned_by: id(row, 1)?,
-                pinned_at: row.get(2)?,
-            })
+            Ok((
+                id(row, 0)?,
+                ConversationMembership {
+                    employee_id: id(row, 1)?,
+                    joined_at: row.get(2)?,
+                    left_at: row.get(3)?,
+                },
+            ))
         },
-    )?;
-    Ok(conv)
+    )
+}
+
+pub(super) fn pins(
+    db: &Connection,
+    scope: &str,
+    conversations: &[&Id],
+) -> Result<Vec<(Id, ConversationPin)>, EngineError> {
+    if conversations.is_empty() {
+        return Ok(Vec::new());
+    }
+    let ids = serde_json::to_string(conversations).expect("conversation IDs serialize as strings");
+    all(
+        db,
+        "SELECT conversation_id, message_id, pinned_by, pinned_at FROM messaging_pins
+         WHERE organization_id = ?1 AND conversation_id IN (SELECT value FROM json_each(?2))
+         ORDER BY conversation_id, pinned_at, message_id",
+        vec![text(scope), text(&ids)],
+        |row| {
+            Ok((
+                id(row, 0)?,
+                ConversationPin {
+                    message_id: row.get(1)?,
+                    pinned_by: id(row, 2)?,
+                    pinned_at: row.get(3)?,
+                },
+            ))
+        },
+    )
+}
+
+pub(super) fn attach_conversation_memberships(
+    db: &Connection,
+    scope: &str,
+    conversations: &mut [ConversationRecord],
+) -> Result<(), EngineError> {
+    let manual_ids: Vec<_> = conversations
+        .iter()
+        .filter(|c| c.auto_scope.is_none())
+        .map(|c| &c.id)
+        .collect();
+    let mut children = BTreeMap::<Id, Vec<ConversationMembership>>::new();
+    for (id, membership) in memberships(db, scope, &manual_ids)? {
+        children.entry(id).or_default().push(membership);
+    }
+    for conv in conversations {
+        conv.memberships = children.remove(&conv.id).unwrap_or_default();
+    }
+    Ok(())
+}
+
+pub(super) fn attach_conversation_pins(
+    db: &Connection,
+    scope: &str,
+    conversations: &mut [ConversationRecord],
+) -> Result<(), EngineError> {
+    let ids: Vec<_> = conversations.iter().map(|c| &c.id).collect();
+    let mut children = BTreeMap::<Id, Vec<ConversationPin>>::new();
+    for (id, pin) in pins(db, scope, &ids)? {
+        children.entry(id).or_default().push(pin);
+    }
+    for conv in conversations {
+        conv.pins = children.remove(&conv.id).unwrap_or_default();
+    }
+    Ok(())
 }
 
 pub(super) fn message_row(row: &Row<'_>) -> rusqlite::Result<MessageRecord> {
@@ -135,39 +193,46 @@ pub(super) const MSG_SELECT: &str = "m.organization_id, m.id, m.conversation_id,
     lm.mailbox_content_hash";
 
 pub(super) fn recipient_state_row(row: &Row<'_>) -> rusqlite::Result<RecipientStateRecord> {
-    let state_raw: String = row.get(5)?;
-    let state = parse_lifecycle(&state_raw).map_err(|_| foreign_col(5, "state"))?;
-    let snooze_after: i64 = row.get(8)?;
-    let because_raw: String = row.get(14)?;
-    let delivered_because =
-        parse_delivered_because(&because_raw).map_err(|_| foreign_col(14, "delivered_because"))?;
-    let related_raw: String = row.get(15)?;
+    recipient_state_at(row, 0)
+}
+
+pub(super) fn recipient_state_at(
+    row: &Row<'_>,
+    start: usize,
+) -> rusqlite::Result<RecipientStateRecord> {
+    let state_raw: String = row.get(start + 5)?;
+    let state = parse_lifecycle(&state_raw).map_err(|_| foreign_col(start + 5, "state"))?;
+    let snooze_after: i64 = row.get(start + 8)?;
+    let because_raw: String = row.get(start + 14)?;
+    let delivered_because = parse_delivered_because(&because_raw)
+        .map_err(|_| foreign_col(start + 14, "delivered_because"))?;
+    let related_raw: String = row.get(start + 15)?;
     let related_message_ids: Vec<String> =
-        serde_json::from_str(&related_raw).map_err(|_| foreign_col(15, "related"))?;
-    let exp_person: i64 = row.get(16)?;
+        serde_json::from_str(&related_raw).map_err(|_| foreign_col(start + 15, "related"))?;
+    let exp_person: i64 = row.get(start + 16)?;
     Ok(RecipientStateRecord {
-        organization_id: id(row, 0)?,
-        message_id: row.get(1)?,
-        conversation_id: id(row, 2)?,
-        employee_id: id(row, 3)?,
-        recipient_display_name: row.get(4)?,
+        organization_id: id(row, start)?,
+        message_id: row.get(start + 1)?,
+        conversation_id: id(row, start + 2)?,
+        employee_id: id(row, start + 3)?,
+        recipient_display_name: row.get(start + 4)?,
         state,
-        triage_generation: number(row, 6)?,
-        snoozed_until: row.get(7)?,
+        triage_generation: number(row, start + 6)?,
+        snoozed_until: row.get(start + 7)?,
         snooze_after_task: snooze_after != 0,
-        snooze_note: row.get(9)?,
-        triaged_at: row.get(10)?,
-        read_at: row.get(11)?,
-        updated_at: row.get(12)?,
-        reason: row.get(13)?,
+        snooze_note: row.get(start + 9)?,
+        triaged_at: row.get(start + 10)?,
+        read_at: row.get(start + 11)?,
+        updated_at: row.get(start + 12)?,
+        reason: row.get(start + 13)?,
         delivered_because,
         related_message_ids,
         expired_waiting_person: exp_person != 0,
-        owner_office_id: id(row, 17)?,
-        origin_incarnation: row.get(18)?,
-        origin_sequence: number(row, 19)?,
-        org_epoch: number(row, 20)?,
-        org_sequence: number(row, 21)?,
+        owner_office_id: id(row, start + 17)?,
+        origin_incarnation: row.get(start + 18)?,
+        origin_sequence: number(row, start + 19)?,
+        org_epoch: number(row, start + 20)?,
+        org_sequence: number(row, start + 21)?,
     })
 }
 

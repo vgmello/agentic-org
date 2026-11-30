@@ -187,20 +187,18 @@ pub(super) fn resolve_watching_runtime(
 }
 
 fn seed_channel_watermarks(office: &Office, store: &WatcherStore, conversation_id: &str) {
-    let msgs = office
-        .messages_in_channel(conversation_id)
-        .unwrap_or_default();
+    let origins = office.channel_origins(conversation_id).unwrap_or_default();
     let mut wm_file = store.read_watermarks();
     wm_file.version = 1;
     let wm = wm_file
         .channels
         .entry(conversation_id.to_owned())
         .or_default();
-    for m in &msgs {
+    for origin in origins {
         wm.advance(
-            m.origin_office_id.as_str(),
-            &m.origin_incarnation,
-            m.origin_sequence,
+            origin.office_id.as_str(),
+            &origin.incarnation,
+            origin.sequence,
         );
     }
     let _ = store.write_watermarks(&wm_file);

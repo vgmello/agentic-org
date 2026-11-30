@@ -1,0 +1,314 @@
+//! Retrieves a recipient's inbox rows before decoding or loading their attachments.
+
+use org_office::messaging::{
+    ask_card::{is_ask_outcome, AskCard},
+    ports::{compare_snoozed, InboxDelivery, InboxQuery, UnreadPeek},
+    records::{delivered_because_str, lifecycle_str},
+};
+use org_proto::msg::MessageLifecycleState;
+use org_store::{EngineError, Id};
+use rusqlite::{functions::FunctionFlags, params, types::Value, Connection, Row};
+
+use super::super::{
+    failed,
+    organization::{all, number, one, text},
+};
+use super::files::attach_page_files;
+use super::history::filter_attachments;
+use super::rows::{message_row, recipient_state_at, MSG_SELECT, STATE_SELECT};
+
+const FROM: &str = " FROM message_recipient_states s
+    JOIN messages m ON m.organization_id = s.organization_id AND m.id = s.message_id
+    LEFT JOIN messaging_local_meta lm ON lm.organization_id = m.organization_id AND lm.message_id = m.id
+    WHERE s.organization_id = ?1 AND s.employee_id = ?2";
+const SEQUENCE: &str = "coalesce(lm.local_seq, m.origin_sequence)";
+
+/// A recipient-scoped index of the only historical state the active owner inbox can include.
+/// Open-ask outcome and card validation stay in the read query.
+pub(super) fn install_read_request_deliveries(db: &Connection) -> rusqlite::Result<()> {
+    db.execute_batch(
+        "CREATE TABLE messaging_read_request_deliveries (
+           organization_id TEXT NOT NULL,
+           employee_id TEXT NOT NULL,
+           message_id TEXT NOT NULL,
+           PRIMARY KEY (organization_id, employee_id, message_id),
+           FOREIGN KEY (organization_id, message_id, employee_id)
+             REFERENCES message_recipient_states(organization_id, message_id, employee_id) ON DELETE CASCADE
+         ) STRICT, WITHOUT ROWID;
+         CREATE INDEX messaging_read_requests_by_message
+           ON messaging_read_request_deliveries(organization_id, message_id);
+         INSERT INTO messaging_read_request_deliveries
+           SELECT s.organization_id, s.employee_id, s.message_id FROM message_recipient_states s
+           JOIN messages m ON m.organization_id = s.organization_id AND m.id = s.message_id
+           WHERE s.state = 'read' AND m.kind = 'request';",
+    )?;
+    let from_delivery = "INSERT INTO messaging_read_request_deliveries
+        SELECT new.organization_id, new.employee_id, new.message_id FROM messages m
+         WHERE m.organization_id = new.organization_id AND m.id = new.message_id
+           AND m.kind = 'request' AND new.state = 'read';";
+    let from_message = "INSERT OR IGNORE INTO messaging_read_request_deliveries
+        SELECT s.organization_id, s.employee_id, s.message_id FROM message_recipient_states s
+         WHERE s.organization_id = new.organization_id AND s.message_id = new.id
+           AND s.state = 'read' AND new.kind = 'request';";
+    db.execute_batch(&format!(
+        "CREATE TRIGGER messaging_read_request_insert AFTER INSERT ON message_recipient_states
+           WHEN new.state = 'read' BEGIN {from_delivery} END;
+         CREATE TRIGGER messaging_read_request_state AFTER UPDATE OF state ON message_recipient_states
+           WHEN new.state IS NOT old.state AND (old.state = 'read' OR new.state = 'read')
+           BEGIN
+             DELETE FROM messaging_read_request_deliveries WHERE organization_id = old.organization_id
+               AND message_id = old.message_id AND employee_id = old.employee_id AND old.state = 'read';
+             {from_delivery}
+           END;
+         CREATE TRIGGER messaging_read_request_message_insert AFTER INSERT ON messages
+           WHEN new.kind = 'request' BEGIN {from_message} END;
+         CREATE TRIGGER messaging_read_request_message_kind AFTER UPDATE OF kind ON messages
+           WHEN new.kind IS NOT old.kind AND (old.kind = 'request' OR new.kind = 'request')
+           BEGIN
+             DELETE FROM messaging_read_request_deliveries
+               WHERE organization_id = old.organization_id AND message_id = old.id AND old.kind = 'request';
+             {from_message}
+           END;"
+    ))
+}
+
+pub(crate) fn register_ask_predicates(db: &Connection) -> rusqlite::Result<()> {
+    let flags = FunctionFlags::SQLITE_UTF8
+        | FunctionFlags::SQLITE_DETERMINISTIC
+        | FunctionFlags::SQLITE_DIRECTONLY;
+    db.create_scalar_function("valid_ask_card", 1, flags, |ctx| {
+        Ok(ctx
+            .get_raw(0)
+            .as_str()
+            .ok()
+            .is_some_and(|value| serde_json::from_str::<AskCard>(value).is_ok()))
+    })?;
+    db.create_scalar_function("valid_ask_outcome", 1, flags, |ctx| {
+        let json: Option<String> = ctx.get(0)?;
+        Ok(json.as_deref().is_some_and(is_ask_outcome))
+    })
+}
+
+fn delivery_select() -> String {
+    let states = STATE_SELECT
+        .split(',')
+        .map(|col| format!("s.{}", col.trim()))
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!("SELECT {MSG_SELECT}, {SEQUENCE}, {states}")
+}
+
+fn delivery_row(row: &Row<'_>) -> rusqlite::Result<InboxDelivery> {
+    Ok(InboxDelivery {
+        message: message_row(row)?,
+        local_seq: number(row, 25)?,
+        delivery: recipient_state_at(row, 26)?,
+    })
+}
+
+pub(super) fn visit_active(
+    db: &Connection,
+    scope: &str,
+    employee: &Id,
+    visit: &mut dyn FnMut(InboxDelivery),
+) -> Result<(), EngineError> {
+    let mut query = || -> rusqlite::Result<()> {
+        let sql = format!(
+            "{}{FROM} AND s.state IN ('unread', 'snoozed')",
+            delivery_select()
+        );
+        let mut statement = db.prepare_cached(&sql)?;
+        for row in statement.query_map(params![scope, employee.as_str()], delivery_row)? {
+            visit(row?);
+        }
+        Ok(())
+    };
+    query().map_err(|error| failed(db, "reading active message deliveries", &error))
+}
+
+pub(super) fn claimable(
+    db: &Connection,
+    scope: &str,
+    employee: &Id,
+    message_id: Option<&str>,
+) -> Result<Option<InboxDelivery>, EngineError> {
+    let mut args = vec![text(scope), text(employee.as_str())];
+    let tail = if let Some(id) = message_id {
+        args.push(text(id));
+        " AND s.message_id = ?3"
+    } else {
+        " AND s.state = 'unread' ORDER BY s.origin_sequence, s.message_id LIMIT 1"
+    };
+    one(
+        db,
+        &format!("{}{FROM}{tail}", delivery_select()),
+        args,
+        delivery_row,
+    )
+}
+
+pub(super) fn owner_page(
+    db: &Connection,
+    scope: &str,
+    owner: &Id,
+    limit: usize,
+) -> Result<Vec<InboxDelivery>, EngineError> {
+    let sql = format!(
+        "WITH candidates AS (
+            SELECT message_id FROM message_recipient_states
+             WHERE organization_id = ?1 AND employee_id = ?2 AND state = 'unread'
+            UNION ALL
+            SELECT message_id FROM messaging_read_request_deliveries
+             WHERE organization_id = ?1 AND employee_id = ?2
+         )
+         {} FROM candidates
+         JOIN message_recipient_states s ON s.organization_id = ?1 AND s.employee_id = ?2 AND s.message_id = candidates.message_id
+         JOIN messages m ON m.organization_id = s.organization_id AND m.id = s.message_id
+         LEFT JOIN messaging_local_meta lm ON lm.organization_id = m.organization_id AND lm.message_id = m.id
+         WHERE CASE WHEN valid_ask_card(m.metadata_json -> '$.card')
+                  THEN m.kind = 'request' AND NOT coalesce((
+                      SELECT CASE WHEN a.answer_json IS NOT NULL AND NOT json_valid(a.answer_json)
+                                  THEN 1 ELSE valid_ask_outcome(a.answer_json) END
+                      FROM messaging_answers a
+                      WHERE a.organization_id = m.organization_id AND a.message_id = m.id
+                      ORDER BY CASE WHEN a.reason = 'origin-close' AND a.answer_json IS NOT NULL THEN 0 ELSE 1 END,
+                               coalesce(a.accepted_at, ''), a.employee_id LIMIT 1
+                  ), 0)
+                  ELSE s.state = 'unread' END
+         ORDER BY {SEQUENCE} DESC, m.id DESC LIMIT ?3",
+        delivery_select()
+    );
+    let mut rows = all(
+        db,
+        &sql,
+        vec![
+            text(scope),
+            text(owner.as_str()),
+            Value::Integer(i64::try_from(limit).unwrap_or(i64::MAX)),
+        ],
+        delivery_row,
+    )?;
+    attach_page_files(db, scope, rows.iter_mut().map(|row| &mut row.message))?;
+    Ok(rows)
+}
+
+pub(super) fn peek(
+    db: &Connection,
+    scope: &str,
+    employee: &Id,
+    from: Option<&str>,
+    urgent_only: bool,
+    now_utc: &str,
+) -> Result<UnreadPeek, EngineError> {
+    let mut tail = format!("{FROM} AND s.state = 'unread'");
+    let mut args = vec![text(scope), text(employee.as_str()), text(now_utc)];
+    if let Some(from) = from {
+        tail.push_str(" AND coalesce(m.sender_employee_id, 'office') = ?4");
+        args.push(text(from));
+    }
+    if urgent_only {
+        tail.push_str(" AND (m.kind = 'request' OR m.priority IN ('high', 'urgent'))");
+    }
+    let expired = "(s.expired_waiting_person = 0 AND m.expires_at IS NOT NULL
+       AND (rfc3339_ms(m.expires_at) IS NULL OR rfc3339_ms(?3) IS NULL
+            OR rfc3339_ms(?3) >= rfc3339_ms(m.expires_at) + min(coalesce(m.ttl_ms, 0) / 4, 2000)))";
+    let order = " ORDER BY s.origin_sequence, s.message_id";
+    let current = one(
+        db,
+        &format!(
+            "{}{tail} AND NOT {expired}{order} LIMIT 1",
+            delivery_select()
+        ),
+        args.clone(),
+        delivery_row,
+    )?;
+    let expired_ids = all(
+        db,
+        &format!("SELECT m.id{tail} AND {expired}{order} LIMIT 100"),
+        args,
+        |row| row.get(0),
+    )?;
+    Ok(UnreadPeek {
+        current,
+        expired_ids,
+    })
+}
+
+fn filtered(scope: &str, employee_id: &Id, query: InboxQuery<'_>) -> (String, Vec<Value>) {
+    let mut sql = FROM.to_owned();
+    let mut values = vec![text(scope), text(employee_id.as_str())];
+    if let Some(state) = query.state {
+        sql.push_str(" AND s.state = ?");
+        values.push(text(lifecycle_str(state)));
+    }
+    if let Some(because) = query.because {
+        sql.push_str(" AND s.delivered_because = ?");
+        values.push(text(delivered_because_str(because)));
+    }
+    if let Some(sender) = query.sender {
+        sql.push_str(" AND m.sender_employee_id = ?");
+        values.push(text(sender.as_str()));
+    }
+    if let Some(thread) = query.thread_id {
+        sql.push_str(" AND (m.thread_root_id = ? OR (m.thread_root_id IS NULL AND m.id = ?))");
+        values.extend([text(thread), text(thread)]);
+    }
+    if query.state != Some(MessageLifecycleState::Snoozed) {
+        if let Some(before) = query.cursor.and_then(|cursor| i64::try_from(cursor).ok()) {
+            sql.push_str(&format!(" AND {SEQUENCE} < ?"));
+            values.push(Value::Integer(before));
+        }
+    }
+    filter_attachments(&mut sql, query.attachments);
+    (sql, values)
+}
+
+pub(super) fn page(
+    db: &Connection,
+    scope: &str,
+    employee_id: &Id,
+    query: InboxQuery<'_>,
+) -> Result<Vec<InboxDelivery>, EngineError> {
+    let (tail, mut values) = filtered(scope, employee_id, query);
+    let snoozed = query.state == Some(MessageLifecycleState::Snoozed);
+    let invalid = snoozed
+        && one(
+            db,
+            &format!(
+                "SELECT EXISTS(SELECT 1{tail} AND s.snoozed_until IS NOT NULL
+           AND rfc3339_ms(s.snoozed_until) IS NULL)"
+            ),
+            values.clone(),
+            |row| row.get::<_, bool>(0),
+        )?
+        .unwrap_or(false);
+    let mut sql = format!("{}{tail}", delivery_select());
+    let offset = if snoozed {
+        query.cursor.unwrap_or(0)
+    } else {
+        0
+    };
+    if !invalid {
+        sql.push_str(" ORDER BY ");
+        if snoozed {
+            sql.push_str("s.snoozed_until IS NULL, rfc3339_ms(s.snoozed_until), ");
+        }
+        sql.push_str(&format!("{SEQUENCE} DESC, m.id DESC LIMIT ? OFFSET ?"));
+        values.extend([
+            Value::Integer(i64::try_from(query.limit).unwrap_or(i64::MAX)),
+            Value::Integer(i64::try_from(offset).unwrap_or(i64::MAX)),
+        ]);
+    }
+    let mut result = all(db, &sql, values, delivery_row)?;
+    if invalid {
+        // Imported older records can contain unparseable deadlines. Keep their original order.
+        result.sort_by(compare_snoozed);
+        result = result
+            .into_iter()
+            .skip(usize::try_from(offset).unwrap_or(usize::MAX))
+            .take(query.limit)
+            .collect();
+    }
+    attach_page_files(db, scope, result.iter_mut().map(|row| &mut row.message))?;
+    Ok(result)
+}

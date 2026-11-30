@@ -1,0 +1,402 @@
+//! TASK-285 query plans, statement counts and latency against the protected SQLite adapter.
+
+use std::sync::{
+    atomic::{AtomicUsize, Ordering},
+    Arc, Mutex,
+};
+
+use org_office::messaging::ports::{
+    ChannelWatchQuery, ConversationMessageFilter, InboxQuery, MessagePosition,
+};
+use org_proto::msg::MessageLifecycleState;
+use org_store::Id;
+use rusqlite::{params, params_from_iter, trace::TraceEventCodes, Connection};
+
+use super::{activity, create_messaging_schema, history, inbox, mailbox, watcher};
+
+const ORG: &str = "01900000-0000-7000-8000-000000000001";
+const OFFICE: &str = "01900000-0000-7000-8000-000000000002";
+const SENDER: &str = "01900000-0000-7000-8000-000000000003";
+const VIEWER: &str = "01900000-0000-7000-8000-000000000004";
+const NOW: &str = "2026-11-29T00:00:00Z";
+
+fn conversation_ids() -> Vec<Id> {
+    (100..120)
+        .map(|n| Id::parse(&format!("01900000-0000-7000-8000-{n:012x}")).unwrap())
+        .collect()
+}
+
+fn fixture(size: i64) -> (Connection, tempfile::TempDir) {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("protected.sqlite");
+    let mut db = super::connect_writer(&path).unwrap();
+    create_messaging_schema(&db).unwrap();
+    let transaction = db.transaction().unwrap();
+    transaction
+        .execute("INSERT INTO messaging_organizations VALUES (?1)", [ORG])
+        .unwrap();
+    transaction
+        .execute(
+            "INSERT INTO messaging_offices VALUES (?1, ?2)",
+            [ORG, OFFICE],
+        )
+        .unwrap();
+    for employee in [SENDER, VIEWER] {
+        transaction
+            .execute(
+                "INSERT INTO messaging_employees VALUES (?1, ?2)",
+                [ORG, employee],
+            )
+            .unwrap();
+    }
+    for conv in conversation_ids() {
+        transaction.execute(
+            "INSERT INTO conversations (organization_id, id, kind, created_at) VALUES (?1, ?2, 'channel', ?3)",
+            params![ORG, conv.as_str(), NOW],
+        ).unwrap();
+        for member in [VIEWER, SENDER] {
+            transaction.execute(
+                "INSERT INTO conversation_memberships (organization_id, conversation_id, employee_id, joined_at)
+                 VALUES (?1, ?2, ?3, ?4)",
+                params![ORG, conv.as_str(), member, NOW],
+            ).unwrap();
+        }
+    }
+    transaction.execute(
+        "WITH RECURSIVE numbers(n) AS (VALUES(1) UNION ALL SELECT n + 1 FROM numbers WHERE n < ?4)
+         INSERT INTO messages
+           (organization_id,id,conversation_id,sender_kind,sender_employee_id,sender_display_name,
+            kind,body_markdown,created_at,origin_office_id,origin_incarnation,origin_sequence,
+            org_epoch,org_sequence,content_sha256)
+         SELECT ?1, printf('01900000-0000-7000-8000-%012x', n + 1000),
+           printf('01900000-0000-7000-8000-%012x', 100 + n % 20),
+           'employee', ?2, 'Sender', 'msg', 'Test message',
+           strftime('%Y-%m-%dT%H:%M:%fZ', 1795900000 + n, 'unixepoch'),
+           ?3, 'bench', n, 1, 1, printf('%064d',0)
+         FROM numbers",
+        params![ORG, SENDER, OFFICE, size],
+    ).unwrap();
+    transaction
+        .execute(
+            "INSERT INTO messaging_local_meta (organization_id,message_id,local_seq)
+         SELECT organization_id,id,origin_sequence FROM messages WHERE organization_id = ?1",
+            [ORG],
+        )
+        .unwrap();
+    transaction
+        .execute(
+            "INSERT INTO message_recipient_states
+           (organization_id,message_id,conversation_id,employee_id,state,updated_at,
+            owner_office_id,origin_incarnation,origin_sequence,org_epoch,org_sequence)
+         SELECT organization_id,id,conversation_id,?2,
+           CASE WHEN origin_sequence > ?5 - 40 THEN 'unread'
+                WHEN origin_sequence % 2 = 0 THEN 'read' ELSE 'done' END,
+           ?3,?4,'bench',origin_sequence,1,1 FROM messages WHERE organization_id = ?1",
+            params![ORG, VIEWER, NOW, OFFICE, size],
+        )
+        .unwrap();
+    transaction.commit().unwrap();
+    db.execute_batch("ANALYZE;").unwrap();
+    (db, folder)
+}
+
+fn unread_page() -> InboxQuery<'static> {
+    InboxQuery {
+        state: Some(MessageLifecycleState::Unread),
+        because: None,
+        sender: None,
+        thread_id: None,
+        attachments: Default::default(),
+        cursor: None,
+        limit: 20,
+    }
+}
+
+#[test]
+fn history_uses_the_conversation_index_without_a_sort() {
+    let (db, _dir) = fixture(10_000);
+    let conv = conversation_ids().remove(0);
+    let anchor = MessagePosition {
+        created_at: "2026-11-28T00:00:00Z".to_owned(),
+        local_seq: 200,
+        id: "anchor".to_owned(),
+    };
+    for (filter, newest, index) in [
+        (
+            ConversationMessageFilter::default(),
+            true,
+            "messaging_history_by_conversation",
+        ),
+        (
+            ConversationMessageFilter {
+                before_sequence: Some(480),
+                ..Default::default()
+            },
+            true,
+            "messaging_history_by_conversation",
+        ),
+        (
+            ConversationMessageFilter {
+                after_position: Some(&anchor),
+                ..Default::default()
+            },
+            false,
+            "messaging_history_by_conversation",
+        ),
+        (
+            ConversationMessageFilter {
+                thread_id: Some("sparse-thread"),
+                ..Default::default()
+            },
+            false,
+            "messaging_history_by_thread",
+        ),
+    ] {
+        let (sql, args) = history::page_statement(ORG, &conv, filter, newest, 20).unwrap();
+        let mut stmt = db.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
+        let lines: Vec<String> = stmt
+            .query_map(params_from_iter(args), |row| row.get(3))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert!(lines.iter().any(|line| line.contains(index)), "{lines:?}");
+        assert!(
+            lines
+                .iter()
+                .all(|line| !line.contains("USE TEMP B-TREE") && !line.starts_with("SCAN ")),
+            "{lines:?}"
+        );
+    }
+}
+
+#[test]
+fn watcher_retains_each_origin_prefix_when_context_and_open_asks_are_skipped() {
+    let (db, _dir) = fixture(400);
+    let conv = conversation_ids().remove(0);
+    db.execute(
+        "UPDATE messages SET origin_incarnation = 'changed'
+           WHERE organization_id = ?1 AND conversation_id = ?2 AND origin_sequence % 40 = 0",
+        params![ORG, conv.as_str()],
+    )
+    .unwrap();
+    let origins = watcher::origins(&db, ORG, &conv).unwrap();
+    let heads: Vec<_> = origins
+        .iter()
+        .map(|head| {
+            (
+                head.office_id.as_str(),
+                head.incarnation.as_str(),
+                head.sequence,
+            )
+        })
+        .collect();
+    assert_eq!(heads, [(OFFICE, "bench", 380), (OFFICE, "changed", 400)]);
+    let question: String = db
+        .query_row(
+            "SELECT id FROM messages WHERE organization_id = ?1 AND origin_sequence = 100",
+            [ORG],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let watermarks = [
+        (format!("{OFFICE}:bench"), 95),
+        (format!("{OFFICE}:changed"), 80),
+    ]
+    .into();
+    let messages = watcher::candidates(
+        &db,
+        ORG,
+        &conv,
+        ChannelWatchQuery {
+            watermarks: &watermarks,
+            open_questions: &[&question],
+            context_limit: 2,
+            per_origin_limit: 2,
+        },
+    )
+    .unwrap();
+    let positions: Vec<_> = messages.iter().map(|msg| msg.origin_sequence).collect();
+    assert_eq!(positions, [80, 60, 140, 180, 120, 160]);
+}
+
+#[test]
+fn mailbox_reply_chooses_the_first_visible_recipient_and_preserves_wire_order() {
+    let (db, _dir) = fixture(100);
+    let message_id = |sequence| -> String {
+        db.query_row(
+            "SELECT id FROM messages WHERE organization_id = ?1 AND origin_sequence = ?2",
+            params![ORG, sequence],
+            |row| row.get(0),
+        )
+        .unwrap()
+    };
+    let ask = message_id(20);
+    db.execute(
+        "UPDATE messages SET sender_employee_id = ?3 WHERE organization_id = ?1 AND id = ?2",
+        params![ORG, &ask, VIEWER],
+    )
+    .unwrap();
+    let earlier = message_id(40);
+    let reply = message_id(60);
+    db.execute(
+        "UPDATE messages SET reply_to_message_id = ?2
+           WHERE organization_id = ?1 AND id IN (?3, ?4)",
+        params![ORG, &ask, &earlier, &reply],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO message_recipient_states
+           (organization_id,message_id,conversation_id,employee_id,state,updated_at,
+            owner_office_id,origin_incarnation,origin_sequence,org_epoch,org_sequence)
+         SELECT organization_id,message_id,conversation_id,?3,state,updated_at,
+                owner_office_id,origin_incarnation,origin_sequence + 100,org_epoch,org_sequence
+           FROM message_recipient_states WHERE organization_id = ?1 AND message_id = ?2",
+        params![ORG, &earlier, SENDER],
+    )
+    .unwrap();
+    let first = mailbox::message(&db, ORG, &earlier).unwrap().unwrap();
+    assert_eq!(first.first_recipient.unwrap().employee_id.as_str(), SENDER);
+    let found = mailbox::reply_for_ask(&db, ORG, &ask, SENDER)
+        .unwrap()
+        .unwrap();
+    assert_eq!(found.message.id, reply);
+    assert_eq!(found.local_seq, 60);
+}
+
+#[test]
+fn owner_page_keeps_read_asks_until_the_selected_outcome_closes_them() {
+    let (db, _dir) = fixture(100);
+    let owner = Id::parse(VIEWER).unwrap();
+    let ask_id: String = db
+        .query_row(
+            "SELECT id FROM messages WHERE organization_id = ?1 AND origin_sequence = 60",
+            [ORG],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let card = r#"{"card":{"questions":[],"wait_ms":60000,"wait_until":"2026-12-01T00:00:00Z"}}"#;
+    db.execute(
+        "UPDATE messages SET kind = 'request', metadata_json = ?2
+         WHERE organization_id = ?1 AND origin_sequence IN (58, 60)",
+        params![ORG, card],
+    )
+    .unwrap();
+    db.execute(
+        "UPDATE messages SET kind = 'request', metadata_json = ?2
+         WHERE organization_id = ?1 AND origin_sequence = 56",
+        params![ORG, r#"{"card":{}}"#],
+    )
+    .unwrap();
+    let read_choices = || {
+        inbox::owner_page(&db, ORG, &owner, 100)
+            .unwrap()
+            .into_iter()
+            .filter(|row| row.delivery.state == MessageLifecycleState::Read)
+            .map(|row| row.local_seq)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(read_choices(), [60, 58]);
+    let withdrawal = serde_json::json!({
+        "kind": "withdrawal",
+        "record": { "by": VIEWER, "at": NOW }
+    });
+    db.execute(
+        "INSERT INTO messaging_answers
+           (organization_id,conversation_id,message_id,employee_id,revision,reason,answer_json)
+         SELECT organization_id,conversation_id,id,?3,1,NULL,'{}'
+           FROM messages WHERE organization_id = ?1 AND id = ?2
+         UNION ALL
+         SELECT organization_id,conversation_id,id,?4,1,'origin-close',?5
+           FROM messages WHERE organization_id = ?1 AND id = ?2",
+        params![ORG, ask_id, SENDER, VIEWER, withdrawal.to_string()],
+    )
+    .unwrap();
+    assert_eq!(read_choices(), [58]);
+}
+
+#[test]
+fn page_statement_counts_do_not_grow_with_message_history() {
+    let mut counts = Vec::new();
+    let viewer = Id::parse(VIEWER).unwrap();
+    let conv = conversation_ids().remove(0);
+    for size in [400, 10_000] {
+        let (mut db, _dir) = fixture(size);
+        let counter = Arc::new(AtomicUsize::new(0));
+        let trace = Arc::clone(&counter);
+        let statements = Arc::new(Mutex::new(Vec::new()));
+        let captured = Arc::clone(&statements);
+        db.trace_v2(
+            TraceEventCodes::SQLITE_TRACE_STMT,
+            Some(move |event: rusqlite::trace::TraceEvent<'_>| {
+                trace.fetch_add(1, Ordering::Relaxed);
+                if let rusqlite::trace::TraceEvent::Stmt(stmt, _) = event {
+                    captured.lock().unwrap().push(stmt.expanded_sql().unwrap());
+                }
+            }),
+        )
+        .unwrap();
+        let history = history::page(
+            &db,
+            ORG,
+            &conv,
+            ConversationMessageFilter::default(),
+            true,
+            20,
+        )
+        .unwrap();
+        let history_count = counter.swap(0, Ordering::Relaxed);
+        assert_eq!(history.len(), 20);
+        assert_eq!(
+            inbox::page(&db, ORG, &viewer, unread_page()).unwrap().len(),
+            20
+        );
+        let inbox_count = counter.swap(0, Ordering::Relaxed);
+        assert!(inbox::peek(&db, ORG, &viewer, None, false, NOW)
+            .unwrap()
+            .current
+            .is_some());
+        let peek_count = counter.swap(0, Ordering::Relaxed);
+        assert_eq!(inbox::owner_page(&db, ORG, &viewer, 20).unwrap().len(), 20);
+        let owner_count = counter.swap(0, Ordering::Relaxed);
+        let mut active = 0;
+        inbox::visit_active(&db, ORG, &viewer, &mut |_| active += 1).unwrap();
+        assert_eq!(active, 40);
+        let active_count = counter.swap(0, Ordering::Relaxed);
+        assert_eq!(
+            activity::conversation_activity(&db, ORG, &conversation_ids(), &viewer)
+                .unwrap()
+                .len(),
+            20
+        );
+        let summary_count = counter.load(Ordering::Relaxed);
+        counts.push((
+            history_count,
+            inbox_count,
+            peek_count,
+            owner_count,
+            active_count,
+            summary_count,
+        ));
+        let statements = std::mem::take(&mut *statements.lock().unwrap());
+        for sql in statements {
+            let mut statement = db.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
+            let lines = statement
+                .query_map([], |row| row.get::<_, String>(3))
+                .unwrap();
+            for line in lines {
+                let line = line.unwrap();
+                let scanned_table = line
+                    .strip_prefix("SCAN ")
+                    .and_then(|rest| rest.split_whitespace().next());
+                assert!(
+                    !matches!(
+                        scanned_table,
+                        Some("m" | "s" | "messages" | "message_recipient_states")
+                    ),
+                    "{line}: {sql}"
+                );
+            }
+        }
+    }
+    assert_eq!(counts, [(2, 2, 2, 2, 1, 1), (2, 2, 2, 2, 1, 1)]);
+}

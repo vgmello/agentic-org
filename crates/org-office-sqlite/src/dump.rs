@@ -59,6 +59,9 @@ impl Dump for SqliteEngine {
                 "messaging_schema",
                 "messaging_cursor",
                 "messaging_local_meta",
+                "messaging_history_order",
+                "messaging_conversation_senders",
+                "messaging_read_request_deliveries",
             ],
             &mut lines,
         );

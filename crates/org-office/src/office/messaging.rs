@@ -21,7 +21,10 @@ use org_store::Id;
 
 use crate::{
     error::OfficeError,
-    messaging::asks::WithdrawCommitted,
+    messaging::{
+        asks::WithdrawCommitted,
+        ports::{ChannelOrigin, ChannelWatchQuery},
+    },
     office::{storage, Office},
     store::open::{
         messaging_ops::{
@@ -29,8 +32,8 @@ use crate::{
             NotifyCandidateOut, OwnerInboxEntry, PeekUnreadOut,
         },
         ChannelCreateOp, ChannelMembershipOp, ChannelMessagesForCallerRead, ChannelMessagesRawRead,
-        ChatInboxRead, ChatMarkReadOp, ChatMessagesRead, ChatMuteOp, ChatReactOp,
-        ClaimMailboxReadOp, CommitMailboxMessageOp, ConversationByIdRead,
+        ChannelOriginsRead, ChatInboxRead, ChatMarkReadOp, ChatMessagesRead, ChatMuteOp,
+        ChatReactOp, ClaimMailboxReadOp, CommitMailboxMessageOp, ConversationByIdRead,
         DeliverAnswerCandidatesOp, DmOpenOp, FindReplyForAskRead, GetMailboxMessageRead,
         InspectAskStatusRead, ListActiveSnoozeDeadlinesRead, ListChannelsRead,
         ListConversationsRead, ListMailboxHeadersRead, MailboxCheckNotifyOp, MailboxDeferOp,
@@ -450,10 +453,11 @@ impl Office {
         Ok(res)
     }
 
-    /// Reads all messages in a conversation for the office-local channel watcher (`WATCH-3/7`).
+    /// Reads the bounded candidates of an office-local watcher pass (`WATCH-3/7`).
     pub fn messages_in_channel(
         &self,
         conversation_id: &str,
+        query: ChannelWatchQuery<'_>,
     ) -> Result<Vec<crate::messaging::records::MessageRecord>, OfficeError> {
         let Ok(conv_id) = Id::parse(conversation_id) else {
             return Ok(Vec::new());
@@ -462,9 +466,25 @@ impl Office {
             .store
             .read(ChannelMessagesRawRead {
                 conversation_id: conv_id,
+                query,
             })
             .map_err(storage)?;
         Ok(msgs)
+    }
+
+    /// Reads each origin's head for first-watch initialization.
+    pub fn channel_origins(
+        &self,
+        conversation_id: &str,
+    ) -> Result<Vec<ChannelOrigin>, OfficeError> {
+        let Ok(conv_id) = Id::parse(conversation_id) else {
+            return Ok(Vec::new());
+        };
+        let (origins, _) = self
+            .store
+            .read(ChannelOriginsRead(conv_id))
+            .map_err(storage)?;
+        Ok(origins)
     }
 
     /// Reads one conversation (persisted or virtual auto-channel) by UUIDv7 ID.

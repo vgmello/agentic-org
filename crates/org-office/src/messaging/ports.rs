@@ -3,7 +3,14 @@
 //! Extends [`ProjectsRead`] and [`ProjectsWrite`] so messaging operations validate active
 //! employees, teams, and projects in one consistent snapshot or transaction.
 
-use org_proto::resume::ResumeInboxSummary;
+use std::collections::BTreeMap;
+
+use org_proto::{
+    attachments::AttachmentFilter,
+    chat::DeliveredBecause,
+    msg::{MessageHeader, MessageLifecycleState},
+    resume::ResumeInboxSummary,
+};
 use org_store::{Engine, EngineError, Id};
 
 use crate::projects::ports::{ProjectsRead, ProjectsWrite};
@@ -24,17 +31,216 @@ pub struct BoundMessageFile {
     pub file: MessageAttachmentRecord,
 }
 
+/// The chronological order key of a message in a single conversation.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct MessagePosition {
+    pub created_at: String,
+    pub local_seq: u64,
+    pub id: String,
+}
+
+/// Activity metadata for one conversation, computed for an authorized viewer.
+#[derive(Debug, Default)]
+pub struct ConversationActivity {
+    pub unread_count: u64,
+    pub new_message_count: u64,
+    pub last_read_message_id: Option<String>,
+    pub last_read_at: Option<String>,
+    pub last_message_id: Option<String>,
+    pub last_message_at: Option<String>,
+}
+
+/// Predicates evaluated before selecting or counting a conversation page.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct ConversationMessageFilter<'a> {
+    pub after_time: Option<&'a str>,
+    pub after_position: Option<&'a MessagePosition>,
+    pub before_sequence: Option<u64>,
+    pub thread_id: Option<&'a str>,
+    pub skip_sender: Option<&'a Id>,
+    pub top_level_only: bool,
+    pub attachments: AttachmentFilter,
+}
+
+/// A projected message with the sequence that the wire cursor uses.
+#[derive(Debug, Clone)]
+pub struct SequencedMessage {
+    pub message: MessageRecord,
+    pub local_seq: u64,
+}
+
+#[derive(Debug)]
+pub struct ThreadActivity {
+    pub reply_count: u64,
+    pub latest_reply_at: String,
+}
+
+#[derive(Debug, Default)]
+pub struct ChatMessageDetails {
+    pub reactions: Vec<MessageReactionRecord>,
+    pub answer: Option<ParticipantAnswerFile>,
+}
+
+/// Filters and paging for a recipient's browser and agent inbox.
+#[derive(Debug, Clone, Copy)]
+pub struct InboxQuery<'a> {
+    pub state: Option<MessageLifecycleState>,
+    pub because: Option<DeliveredBecause>,
+    pub sender: Option<&'a Id>,
+    pub thread_id: Option<&'a str>,
+    pub attachments: AttachmentFilter,
+    pub cursor: Option<u64>,
+    pub limit: usize,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct MailboxHeaderQuery<'a> {
+    pub inbox: Option<&'a Id>,
+    pub participant: Option<&'a Id>,
+    pub sender: Option<&'a str>,
+    pub thread_id: Option<&'a str>,
+    pub unread_only: bool,
+    pub include_snoozed: bool,
+    pub cursor: Option<u64>,
+    pub limit: usize,
+}
+
+#[derive(Debug, Clone)]
+pub struct InboxDelivery {
+    pub delivery: RecipientStateRecord,
+    pub message: MessageRecord,
+    pub local_seq: u64,
+}
+
+#[derive(Debug, Clone)]
+pub struct MailboxMessage {
+    pub message: MessageRecord,
+    pub first_recipient: Option<RecipientStateRecord>,
+    pub local_seq: u64,
+}
+
+#[derive(Debug, Default)]
+pub struct UnreadPeek {
+    pub current: Option<InboxDelivery>,
+    pub expired_ids: Vec<String>,
+}
+
+/// One origin's current head in a channel, used to initialize watcher watermarks.
+#[derive(Debug, Clone)]
+pub struct ChannelOrigin {
+    pub office_id: Id,
+    pub incarnation: String,
+    pub sequence: u64,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct ChannelWatchQuery<'a> {
+    pub watermarks: &'a BTreeMap<String, u64>,
+    pub open_questions: &'a [&'a str],
+    pub context_limit: usize,
+    pub per_origin_limit: usize,
+}
+
+/// Existing snooze order compares parsed instants, falling back to text for invalid deadlines.
+pub fn compare_snoozed(a: &InboxDelivery, b: &InboxDelivery) -> std::cmp::Ordering {
+    let deadline = match (&a.delivery.snoozed_until, &b.delivery.snoozed_until) {
+        (Some(x), Some(y)) => match (
+            crate::time::parse_rfc3339_ms(x),
+            crate::time::parse_rfc3339_ms(y),
+        ) {
+            (Some(x), Some(y)) => x.cmp(&y),
+            _ => x.cmp(y),
+        },
+        (Some(_), None) => std::cmp::Ordering::Less,
+        (None, Some(_)) => std::cmp::Ordering::Greater,
+        (None, None) => std::cmp::Ordering::Equal,
+    };
+    deadline.then_with(|| (b.local_seq, &b.message.id).cmp(&(a.local_seq, &a.message.id)))
+}
+
 /// Read-only queries over the messaging projection (`protected/messaging.db` on SQLite,
 /// `MessagingTables` on Memory).
 pub trait MessagingRead: ProjectsRead {
     fn conversation(&self, id: &Id) -> Result<Option<ConversationRecord>, EngineError>;
-    fn conversations(&self) -> Result<Vec<ConversationRecord>, EngineError>;
+    fn conversations(&self) -> Result<Vec<ConversationRecord>, EngineError> {
+        self.conversation_catalog(true)
+    }
+    fn conversation_catalog(
+        &self,
+        include_pins: bool,
+    ) -> Result<Vec<ConversationRecord>, EngineError>;
+    fn load_conversation_pins(
+        &self,
+        conversations: &mut [ConversationRecord],
+    ) -> Result<(), EngineError>;
+    fn conversation_activity(
+        &self,
+        conversation_ids: &[Id],
+        viewer: &Id,
+    ) -> Result<BTreeMap<Id, ConversationActivity>, EngineError>;
     fn message(&self, id: &str) -> Result<Option<MessageRecord>, EngineError>;
+    fn message_conversation(&self, message_id: &str) -> Result<Option<Id>, EngineError>;
+    /// A bounded chronological slice. Newest selection takes the tail, preserving display order.
+    fn conversation_message_page(
+        &self,
+        conversation_id: &Id,
+        filter: ConversationMessageFilter<'_>,
+        newest: bool,
+        limit: usize,
+    ) -> Result<Vec<SequencedMessage>, EngineError>;
+    fn count_conversation_messages(
+        &self,
+        conversation_id: &Id,
+        filter: ConversationMessageFilter<'_>,
+    ) -> Result<u64, EngineError>;
+    fn inbox_page(
+        &self,
+        employee_id: &Id,
+        query: InboxQuery<'_>,
+    ) -> Result<Vec<InboxDelivery>, EngineError>;
+    fn owner_inbox_page(&self, owner: &Id, limit: usize)
+        -> Result<Vec<InboxDelivery>, EngineError>;
+    fn mailbox_headers(
+        &self,
+        query: MailboxHeaderQuery<'_>,
+    ) -> Result<Vec<MessageHeader>, EngineError>;
+    fn mailbox_message(&self, message_id: &str) -> Result<Option<MailboxMessage>, EngineError>;
+    /// Earliest reply from the responder (or office delivery failure) addressed to the asker.
+    fn mailbox_reply_for_ask(
+        &self,
+        message_id: &str,
+        responder: &str,
+    ) -> Result<Option<MailboxMessage>, EngineError>;
+    /// The position of a named message in the conversation, or its latest position.
+    fn message_position(
+        &self,
+        conversation_id: &Id,
+        message_id: Option<&str>,
+    ) -> Result<Option<MessagePosition>, EngineError>;
+    /// Employee senders who authored the root or replied in the thread.
+    fn thread_authors(&self, conversation_id: &Id, root_id: &str) -> Result<Vec<Id>, EngineError>;
+    fn thread_activity(
+        &self,
+        conversation_id: &Id,
+        roots: &[&str],
+    ) -> Result<BTreeMap<String, ThreadActivity>, EngineError>;
+    fn chat_message_details(
+        &self,
+        message_ids: &[&str],
+    ) -> Result<BTreeMap<String, ChatMessageDetails>, EngineError>;
+    fn channel_origins(&self, conversation_id: &Id) -> Result<Vec<ChannelOrigin>, EngineError>;
+    /// The latest judged context and up to a contiguous prefix per pending origin.
+    fn channel_watch_messages(
+        &self,
+        conversation_id: &Id,
+        query: ChannelWatchQuery<'_>,
+    ) -> Result<Vec<MessageRecord>, EngineError>;
     fn messages_in_conversation(
         &self,
         conversation_id: &Id,
     ) -> Result<Vec<MessageRecord>, EngineError>;
     fn all_messages(&self) -> Result<Vec<MessageRecord>, EngineError>;
+    fn has_reply_kind(&self, message_id: &str, kind: &str) -> Result<bool, EngineError>;
     fn recipient_state(
         &self,
         message_id: &str,
@@ -44,7 +250,38 @@ pub trait MessagingRead: ProjectsRead {
         &self,
         employee_id: &Id,
     ) -> Result<Vec<RecipientStateRecord>, EngineError>;
-    fn all_recipient_states(&self) -> Result<Vec<RecipientStateRecord>, EngineError>;
+    fn recipient_states_for_participant(
+        &self,
+        conversation_id: &Id,
+        employee_id: &Id,
+    ) -> Result<Vec<RecipientStateRecord>, EngineError>;
+    /// A message's recipient states in employee ID order.
+    fn recipient_states_for_message(
+        &self,
+        message_id: &str,
+    ) -> Result<Vec<RecipientStateRecord>, EngineError>;
+    /// Snoozed states with a wall-clock deadline.
+    fn snoozed_recipient_states(&self) -> Result<Vec<RecipientStateRecord>, EngineError>;
+    /// A named delivery or the recipient's first unread by origin sequence and message ID.
+    fn claimable_delivery(
+        &self,
+        employee_id: &Id,
+        message_id: Option<&str>,
+    ) -> Result<Option<InboxDelivery>, EngineError>;
+    /// Visits active deliveries one at a time without retaining bodies or loading attachments.
+    fn visit_active_deliveries(
+        &self,
+        employee_id: &Id,
+        visit: &mut dyn FnMut(InboxDelivery),
+    ) -> Result<(), EngineError>;
+    /// The oldest live unread delivery plus the first 100 expired matches.
+    fn peek_unread(
+        &self,
+        employee_id: &Id,
+        from: Option<&str>,
+        urgent_only: bool,
+        now_utc: &str,
+    ) -> Result<UnreadPeek, EngineError>;
     fn read_marker(
         &self,
         conversation_id: &Id,

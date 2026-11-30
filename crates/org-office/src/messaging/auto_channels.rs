@@ -61,10 +61,18 @@ pub fn virtual_auto_channels(
     read: &impl MessagingRead,
     now_utc: &str,
 ) -> Result<Vec<ConversationRecord>, org_store::EngineError> {
+    let existing = read.conversation_catalog(false)?;
+    virtual_channels_missing_from(read, &existing, now_utc)
+}
+
+fn virtual_channels_missing_from(
+    read: &impl MessagingRead,
+    existing: &[ConversationRecord],
+    now_utc: &str,
+) -> Result<Vec<ConversationRecord>, org_store::EngineError> {
     let Some(org) = read.organization()? else {
         return Ok(Vec::new());
     };
-    let existing = read.conversations()?;
     let mut out = Vec::new();
     if !existing
         .iter()
@@ -86,8 +94,8 @@ pub fn virtual_auto_channels(
             pins: Vec::new(),
         });
     }
-    out.extend(virtual_team_channels(read, &org.id, &existing, now_utc)?);
-    out.extend(virtual_project_channels(read, &org.id, &existing, now_utc)?);
+    out.extend(virtual_team_channels(read, &org.id, existing, now_utc)?);
+    out.extend(virtual_project_channels(read, &org.id, existing, now_utc)?);
     Ok(out)
 }
 
@@ -243,8 +251,16 @@ pub(crate) fn all_conversations_including_auto(
     read: &impl MessagingRead,
     now_utc: &str,
 ) -> Result<Vec<ConversationRecord>, org_store::EngineError> {
-    let mut all = read.conversations()?;
-    all.extend(virtual_auto_channels(read, now_utc)?);
+    conversation_catalog_including_auto(read, now_utc, true)
+}
+
+pub(super) fn conversation_catalog_including_auto(
+    read: &impl MessagingRead,
+    now_utc: &str,
+    include_pins: bool,
+) -> Result<Vec<ConversationRecord>, org_store::EngineError> {
+    let mut all = read.conversation_catalog(include_pins)?;
+    all.extend(virtual_channels_missing_from(read, &all, now_utc)?);
     all.sort_by(|a, b| {
         a.created_at
             .cmp(&b.created_at)

@@ -1,0 +1,291 @@
+//! TASK-285 throughput checks through the production Store read and write operations.
+
+use std::time::{Duration, Instant};
+
+use org_office::testkit_support::store_open::messaging_ops::{
+    MailboxCheckNotifyOp, OpenOwnerInboxRead, PeekUnreadRead,
+};
+use org_proto::chat::{
+    ChatConversationsParams, ChatInboxParams, ChatMarkReadParams, ChatMessagesParams,
+};
+use rusqlite::{params, Connection};
+
+use super::messaging::seed_org_with_two_people;
+use super::*;
+
+const NOW: &str = "2026-11-30T12:00:00Z";
+const CHANNEL_ID: u64 = 100;
+const FIRST_MESSAGE_ID: u64 = 10_000;
+const MESSAGE_COUNT: u64 = 10_000;
+
+fn seed_history(db: &mut Connection, owner: &Id, sender: &Id) {
+    let here = identity();
+    let org = here.organization_id.as_str();
+    let office = here.office_id.as_str();
+    let tx = db.transaction().unwrap();
+    tx.execute(
+        "INSERT OR IGNORE INTO messaging_organizations VALUES (?1)",
+        [org],
+    )
+    .unwrap();
+    tx.execute(
+        "INSERT OR IGNORE INTO messaging_offices VALUES (?1, ?2)",
+        [org, office],
+    )
+    .unwrap();
+    for person in [owner, sender] {
+        tx.execute(
+            "INSERT OR IGNORE INTO messaging_employees VALUES (?1, ?2)",
+            params![org, person.as_str()],
+        )
+        .unwrap();
+    }
+    for channel in CHANNEL_ID..CHANNEL_ID + 20 {
+        let name = format!("bench-{channel}");
+        let conversation = id(channel);
+        tx.execute(
+            "INSERT INTO conversations (organization_id,id,kind,name,created_at)
+             VALUES (?1,?2,'channel',?3,?4)",
+            params![org, conversation.as_str(), name, NOW],
+        )
+        .unwrap();
+        for person in [owner, sender] {
+            tx.execute(
+                "INSERT INTO conversation_memberships (organization_id,conversation_id,employee_id,joined_at)
+                 VALUES (?1,?2,?3,?4)",
+                params![org, conversation.as_str(), person.as_str(), NOW],
+            ).unwrap();
+        }
+    }
+    let mut insert = tx.prepare(
+        "INSERT INTO messages (organization_id,id,conversation_id,sender_kind,sender_employee_id,
+            sender_display_name,kind,body_markdown,created_at,origin_office_id,origin_incarnation,
+            origin_sequence,org_epoch,org_sequence,content_sha256)
+         VALUES (?1,?2,?3,'employee',?4,'Sender',?8,'Test message',?5,?6,
+            'bench',?7,1,1,printf('%064d',0))",
+    ).unwrap();
+    for sequence in 1..=MESSAGE_COUNT {
+        let conversation = id(CHANNEL_ID + sequence % 20);
+        let message = id(FIRST_MESSAGE_ID + sequence);
+        let kind = if sequence <= MESSAGE_COUNT - 40 && sequence % 4 == 0 {
+            "request"
+        } else {
+            "msg"
+        };
+        let created_at = format!(
+            "2026-11-29T{:02}:{:02}:{:02}Z",
+            9 + sequence / 3600,
+            sequence / 60 % 60,
+            sequence % 60
+        );
+        insert
+            .execute(params![
+                org,
+                message.as_str(),
+                conversation.as_str(),
+                sender.as_str(),
+                created_at,
+                office,
+                i64::try_from(sequence).unwrap(),
+                kind,
+            ])
+            .unwrap();
+    }
+    drop(insert);
+    tx.execute(
+        "INSERT INTO messaging_local_meta (organization_id,message_id,local_seq)
+         SELECT organization_id,id,origin_sequence FROM messages WHERE organization_id=?1",
+        [org],
+    )
+    .unwrap();
+    tx.execute(
+        "INSERT INTO message_recipient_states (organization_id,message_id,conversation_id,employee_id,
+            state,updated_at,owner_office_id,origin_incarnation,origin_sequence,org_epoch,org_sequence)
+         SELECT organization_id,id,conversation_id,CASE WHEN kind = 'request' THEN ?6 ELSE ?2 END,
+                CASE WHEN origin_sequence > ?5-40 THEN 'unread'
+                     WHEN origin_sequence % 2 = 0 THEN 'read' ELSE 'done' END,
+                ?3,?4,'bench',origin_sequence,1,1 FROM messages WHERE organization_id=?1",
+        params![org, owner.as_str(), NOW, office, i64::try_from(MESSAGE_COUNT).unwrap(), sender.as_str()],
+    ).unwrap();
+    tx.commit().unwrap();
+    db.execute_batch("ANALYZE; PRAGMA wal_autocheckpoint = 0;")
+        .unwrap();
+}
+
+struct CheckpointWithReader<'a>(&'a Connection);
+
+impl ReadOp for CheckpointWithReader<'_> {
+    type Out = (i64, i64, i64);
+
+    fn read<S: TasksRead>(self, snapshot: &S) -> Result<Self::Out, StoreError> {
+        assert!(snapshot.conversation(&id(CHANNEL_ID))?.is_some());
+        Ok(self
+            .0
+            .query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+            })
+            .unwrap())
+    }
+}
+
+fn p95(mut operation: impl FnMut(u64)) -> Duration {
+    let mut samples = Vec::with_capacity(64);
+    for sample in 0..72 {
+        let started = Instant::now();
+        operation(sample);
+        if sample >= 8 {
+            samples.push(started.elapsed());
+        }
+    }
+    samples.sort_unstable();
+    samples[60]
+}
+
+fn read_timings(store: &OfficeStore, owner: &Id) -> [(&'static str, Duration); 5] {
+    [
+        (
+            "list_conversations",
+            p95(|_| {
+                let (result, _) = store
+                    .read(ListConversationsRead {
+                        viewer: owner.clone(),
+                        owner: owner.clone(),
+                        params: ChatConversationsParams::default(),
+                        now_utc: NOW.to_owned(),
+                    })
+                    .unwrap();
+                assert!(result.conversations.len() >= 20);
+            }),
+        ),
+        (
+            "list_chat_messages",
+            p95(|_| {
+                let (result, _) = store
+                    .read(ChatMessagesRead {
+                        owner: owner.clone(),
+                        caller: owner.clone(),
+                        params: ChatMessagesParams {
+                            conversation: Some(id(CHANNEL_ID).as_str().to_owned()),
+                            limit: Some(20),
+                            ..Default::default()
+                        },
+                        now_utc: NOW.to_owned(),
+                    })
+                    .unwrap();
+                assert_eq!(result.unwrap().messages.len(), 20);
+            }),
+        ),
+        (
+            "list_chat_inbox",
+            p95(|_| {
+                let (result, _) = store
+                    .read(ChatInboxRead {
+                        owner: owner.clone(),
+                        caller: owner.clone(),
+                        params: ChatInboxParams {
+                            limit: Some(20),
+                            ..Default::default()
+                        },
+                    })
+                    .unwrap();
+                assert_eq!(result.unwrap().items.len(), 20);
+            }),
+        ),
+        (
+            "OpenOwnerInboxRead",
+            p95(|_| {
+                let (result, _) = store
+                    .read(OpenOwnerInboxRead {
+                        owner: owner.clone(),
+                        limit: 20,
+                    })
+                    .unwrap();
+                assert_eq!(result.len(), 20);
+            }),
+        ),
+        (
+            "PeekUnreadRead",
+            p95(|_| {
+                let (result, _) = store
+                    .read(PeekUnreadRead {
+                        to_member_id: owner.clone(),
+                        from_member_id: None,
+                        urgent_only: false,
+                        now_utc: NOW.to_owned(),
+                    })
+                    .unwrap();
+                assert!(result.message.is_some());
+            }),
+        ),
+    ]
+}
+
+#[test]
+#[ignore = "Run explicitly with --release on an unloaded host for the 2 ms target"]
+fn messaging_store_operations_p95_at_ten_thousand_messages_and_wal_checkpoint() {
+    let place = Place::new();
+    let (store, owner, sender) = seed_org_with_two_people(&place, sqlite_engine());
+    let projection = place
+        .config(sqlite_engine(), Opening::Existing)
+        .projection_path();
+    let mut db =
+        Connection::open(projection.parent().unwrap().join("protected/messaging.db")).unwrap();
+    db.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
+    seed_history(&mut db, &owner, &sender);
+
+    let mut timings = read_timings(&store, &owner).to_vec();
+    timings.push((
+        "mark_read",
+        p95(|sample| {
+            let message = id(FIRST_MESSAGE_ID + (sample + 1) * 20);
+            let result = store
+                .run(ChatMarkReadOp {
+                    here: identity(),
+                    owner: owner.clone(),
+                    caller: owner.clone(),
+                    params: ChatMarkReadParams {
+                        conversation_id: id(CHANNEL_ID).as_str().to_owned(),
+                        last_read_message_id: Some(message.as_str().to_owned()),
+                        dry_run: false,
+                    },
+                    now_utc: NOW.to_owned(),
+                })
+                .unwrap()
+                .unwrap();
+            assert!(result.advanced);
+        }),
+    ));
+    timings.push((
+        "MailboxCheckNotifyOp",
+        p95(|_| {
+            let result = store
+                .run(MailboxCheckNotifyOp {
+                    here: identity(),
+                    to_member_id: owner.clone(),
+                    after_task: true,
+                    urgent_only: false,
+                    sweep_before_utc: NOW.to_owned(),
+                    now_utc: NOW.to_owned(),
+                })
+                .unwrap()
+                .unwrap();
+            assert_eq!(result.len(), 40);
+        }),
+    ));
+    let ((busy, frames, checkpointed), _) = store.read(CheckpointWithReader(&db)).unwrap();
+    assert_eq!(busy, 0, "messaging checkpoint reported busy");
+    assert!(
+        frames > 0 && frames == checkpointed,
+        "{checkpointed}/{frames} WAL frames checkpointed"
+    );
+    for (operation, elapsed) in &timings {
+        eprintln!("{operation} p95 {elapsed:?}");
+    }
+    assert!(
+        timings
+            .iter()
+            .all(|(_, elapsed)| *elapsed < Duration::from_millis(2)),
+        "{timings:?}"
+    );
+    store.close().unwrap();
+}
