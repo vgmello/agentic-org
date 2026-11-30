@@ -672,9 +672,9 @@ run "$tag-r" -v "$tag-rd:/data" -v "$tag-rs:/secrets"
 wait_until "the instance to serve" serving "$tag-r"
 docker stop "$tag-r" >/dev/null
 docker rm -v "$tag-r" >/dev/null
-# The lookup fails: the record names a data folder that is no longer there.
+# The lookup fails. Disable terminal styles so the assertion checks the diagnostic text.
 if out=$(docker run --rm -t -u 0 -v "$tag-rd:/data" -v "$tag-rs:/secrets" --entrypoint /bin/sh "$image" \
-    -c 'rm -rf /data/instance && exec agentic-org admin reset --user agentic --yes' 2>&1); then
+    -c 'rm -rf /data/instance && exec agentic-org --no-color admin reset --user agentic --yes' 2>&1); then
     fail "a reset for an instance without its data folder succeeded: $out"
 fi
 [ -n "$out" ] || fail "the refused reset said nothing"
