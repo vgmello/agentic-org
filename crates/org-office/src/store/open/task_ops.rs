@@ -31,7 +31,7 @@ use crate::tasks::features::{
     UpdateTaskAttachmentMeta, WatchTask,
 };
 use crate::tasks::ops::TaskWriteAuthority;
-use crate::tasks::ports::TasksRead;
+use crate::tasks::ports::{TaskListRead as TaskListPort, TasksRead};
 use crate::tasks::records::{OfficeTaskCounterRecord, TaskCommentRecord};
 
 use super::{OfficeEngine, ReadOp, StoreOp};
@@ -570,11 +570,11 @@ checklist_write_op!(
 );
 
 macro_rules! task_read_op {
-    ($name:ident { $($f:ident : $t:ty),+ $(,)? } => $out:ty : |$this:ident, $snap:ident| $body:expr) => {
+    ($name:ident { $($f:ident : $t:ty),+ $(,)? } => $out:ty [$port:path] : |$this:ident, $snap:ident| $body:expr) => {
         pub struct $name { $(pub $f: $t),+ }
         impl ReadOp for $name {
             type Out = Result<$out, ApiError>;
-            fn read<S: TasksRead>(self, $snap: &S) -> Result<Self::Out, StoreError> {
+            fn read<S: $port>(self, $snap: &S) -> Result<Self::Out, StoreError> {
                 let $this = self;
                 Ok(($body).map_err(|r| decode_refusal(&r)))
             }
@@ -582,9 +582,9 @@ macro_rules! task_read_op {
     };
 }
 
-task_read_op!(TaskListRead { params: TasksListParams } => TasksListResult : |this, s| features::list_tasks(s, &this.params));
-task_read_op!(TaskInspectRead { task: String, fields: Option<Vec<String>> } => TaskInspectResult : |this, s| features::inspect_task_with_fields(s, &this.task, this.fields.as_deref()));
-task_read_op!(TaskDependenciesRead { task: String } => TaskDependenciesResult : |this, s| features::task_dependencies(s, &this.task));
-task_read_op!(TaskCommentsRead { task: String } => TasksCommentsResult : |this, s| features::list_comments(s, &this.task));
-task_read_op!(TaskHistoryRead { params: TasksHistoryParams } => TasksHistoryResult : |this, s| features::list_history_filtered(s, &this.params));
-task_read_op!(TaskLabelsRead { params: TasksLabelsParams } => TasksLabelsResult : |this, s| features::list_labels(s, &this.params));
+task_read_op!(TaskListRead { params: TasksListParams } => TasksListResult [TaskListPort] : |this, s| features::list_tasks(s, &this.params));
+task_read_op!(TaskInspectRead { task: String, fields: Option<Vec<String>> } => TaskInspectResult [TasksRead] : |this, s| features::inspect_task_with_fields(s, &this.task, this.fields.as_deref()));
+task_read_op!(TaskDependenciesRead { task: String } => TaskDependenciesResult [TasksRead] : |this, s| features::task_dependencies(s, &this.task));
+task_read_op!(TaskCommentsRead { task: String } => TasksCommentsResult [TasksRead] : |this, s| features::list_comments(s, &this.task));
+task_read_op!(TaskHistoryRead { params: TasksHistoryParams } => TasksHistoryResult [TasksRead] : |this, s| features::list_history_filtered(s, &this.params));
+task_read_op!(TaskLabelsRead { params: TasksLabelsParams } => TasksLabelsResult [TasksRead] : |this, s| features::list_labels(s, &this.params));
