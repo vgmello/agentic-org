@@ -59,6 +59,7 @@ interface StoredTask {
 const stores = new Map<string, Map<string, StoredTask>>();
 const archivedTeamIds = new Set<string>();
 const createdOps = new Map<string, { id: string; ref: string }>();
+const commentOps = new Set<string>();
 const budgetOps = new Map<string, { state: 'applied' | 'not_applied'; reason?: string }>();
 const noteOps = new Map<string, PrivateNote | 'deleted' | 'published'>();
 let nextSeq = 60;
@@ -66,6 +67,7 @@ let conflictedOnce = false;
 let noteConflictedOnce = false;
 let budgetUnknownOnce = false;
 let createUnknownOnce = false;
+let commentUnavailableOnce = false;
 
 function checklistCount(steps: ChecklistStep[]) {
 	return {
@@ -1245,9 +1247,12 @@ export const workItemsApi: WorkItemsApi = {
 
 		const result = { id, ref };
 		createdOps.set(draft.operationId, result);
-		if (on('create-unknown') && !createUnknownOnce) {
+		if ((on('create-unknown') || on('create-unavailable')) && !createUnknownOnce) {
 			createUnknownOnce = true;
-			throw fail(OUTCOME_UNKNOWN, 'Connection dropped before create was confirmed.');
+			throw fail(
+				on('create-unavailable') ? 'unavailable' : OUTCOME_UNKNOWN,
+				'Connection dropped before create was confirmed.'
+			);
 		}
 		return result;
 	},
@@ -1455,6 +1460,8 @@ export const workItemsApi: WorkItemsApi = {
 	},
 
 	async comment(organizationId, taskId, body, options) {
+		const operationId = options?.operationId;
+		if (operationId && commentOps.has(operationId)) return;
 		await writeGate();
 		const entry = findEntry(organizationId, taskId);
 		const author = actorFor(organizationId);
@@ -1472,6 +1479,11 @@ export const workItemsApi: WorkItemsApi = {
 			...(attachments.length ? { attachments } : {})
 		});
 		pushEvent(entry, 'comment', 'posted a shared comment');
+		if (operationId) commentOps.add(operationId);
+		if (on('comment-unavailable') && !commentUnavailableOnce) {
+			commentUnavailableOnce = true;
+			throw fail('unavailable', 'Connection dropped before comment was confirmed.');
+		}
 	},
 
 	async notes(organizationId, taskId) {

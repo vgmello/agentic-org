@@ -5,6 +5,11 @@ import { visit } from './ready';
 import { shot } from './shot';
 import { enterMockedOrganization } from './mock-organization';
 
+const evidenceImage = Buffer.from(
+	'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC',
+	'base64'
+);
+
 async function open(page: Page, url = '/work') {
 	await enterMockedOrganization(page, 'Lumen Labs');
 	await visit(page, url);
@@ -43,10 +48,7 @@ test('TASK-98.5: reopen an unconfirmed task with its staged image and retry the 
 	await dialog.getByLabel('Attach files').setInputFiles({
 		name: 'evidence.png',
 		mimeType: 'image/png',
-		buffer: Buffer.from(
-			'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC',
-			'base64'
-		)
+		buffer: evidenceImage
 	});
 	await expect(dialog.getByTestId('staged-attachment')).toHaveAttribute('data-status', 'ready');
 	const preview = dialog.getByRole('img', { name: 'evidence.png' });
@@ -61,6 +63,56 @@ test('TASK-98.5: reopen an unconfirmed task with its staged image and retry the 
 	await dialog.getByRole('button', { name: 'Retry save' }).click();
 	await expect(dialog).toBeHidden();
 	await expect(page.getByText(/Task T-A\d+ saved\./)).toBeVisible();
+});
+
+test('TASK-98.5: retry an unconfirmed text-only create with its original operation', async ({
+	page
+}) => {
+	await open(page, '/work?mock=create-unavailable');
+	await page.getByRole('button', { name: 'New task' }).click();
+	const dialog = page.getByRole('dialog', { name: /New task/ });
+	await dialog.getByLabel('Title').fill('Confirm once after a lost response');
+	await dialog.getByLabel('Accountable team').selectOption('platform');
+	await dialog.getByRole('button', { name: 'Create task' }).click();
+
+	const retry = dialog.getByRole('button', { name: 'Retry save' });
+	await expect(retry).toBeVisible();
+	await expect(dialog.getByLabel('Title')).toBeDisabled();
+	await retry.click();
+	await expect(dialog).toBeHidden();
+	await expect(page.getByText('Task T-A60 saved.', { exact: true })).toBeVisible();
+});
+
+test('TASK-98.5: retry the same shared comment and release its offscreen image', async ({
+	page
+}) => {
+	await open(page, '/work/T-A40?mock=comment-unavailable');
+	const discussion = page.getByTestId('discussion-section');
+	const input = discussion.getByLabel('Add a shared comment');
+	await input.fill('Confirm the original comment once');
+	await discussion.getByLabel('Attach files').setInputFiles({
+		name: 'review-evidence.png',
+		mimeType: 'image/png',
+		buffer: evidenceImage
+	});
+	await expect(discussion.getByTestId('staged-attachment')).toHaveAttribute('data-status', 'ready');
+	await discussion.getByRole('button', { name: 'Post shared comment', exact: true }).click();
+
+	const retry = discussion.getByRole('button', { name: 'Retry comment' });
+	await expect(retry).toBeVisible();
+	await expect(input).toBeDisabled();
+	await expect(discussion.getByRole('button', { name: 'Start a new comment' })).toBeVisible();
+	await retry.click();
+	const comments = discussion.getByTestId('shared-comments');
+	await expect(
+		comments.getByText('Confirm the original comment once', { exact: true })
+	).toHaveCount(1);
+
+	const image = comments.getByTestId('attachment-image');
+	await image.scrollIntoViewIfNeeded();
+	await expect(image).toHaveAttribute('data-status', 'ready');
+	await page.getByRole('heading', { name: /Split the checkout service/ }).scrollIntoViewIfNeeded();
+	await expect(image).toHaveAttribute('data-status', 'loading');
 });
 
 async function selectSavedFilter(page: Page, id: string) {

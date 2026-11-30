@@ -21,6 +21,7 @@
 	import { Button } from '$lib/components/ui/button';
 	import { errorClass, mobileButton, textareaClass } from '$lib/components/classes';
 	import { workItemsApi } from '../../api';
+	import { OUTCOME_UNKNOWN } from '../../budget';
 	import {
 		cleanCommentDisplayBody,
 		formatIdeationCommentBody,
@@ -64,11 +65,16 @@
 	let commentBody = $state('');
 	let files = $state.raw<StagedAttachment[]>([]);
 	let attachmentField = $state<ReturnType<typeof AttachmentField>>();
-	let commentAttempt: { key: string; operationId: string } | undefined;
+	let unconfirmedComment = $state.raw<{
+		body: string;
+		attachmentIds: string[];
+		operationId: string;
+	}>();
 	const attachmentIds = $derived(stagedUploadIds(files));
 	const filesPending = $derived(attachmentIds.length !== files.length);
 	onDestroy(() => revokeStagedPreviews(files));
 	let commentBusy = $state(false);
+	const commentLocked = $derived(commentBusy || !!unconfirmedComment);
 	let commentError = $state<string | undefined>();
 
 	function commentKindLabel(kind: Comment['kind'], isIdeation = false): string {
@@ -94,6 +100,15 @@
 			?.focus();
 	}
 
+	function clearComment() {
+		if (attachmentField) attachmentField.clear();
+		else revokeStagedPreviews(files);
+		files = [];
+		unconfirmedComment = undefined;
+		commentBody = '';
+		commentError = undefined;
+	}
+
 	async function postComment(event: SubmitEvent) {
 		event.preventDefault();
 		if (commentBusy || stale || !canComment || filesPending) return;
@@ -102,26 +117,33 @@
 			commentError = 'Write a comment first.';
 			return;
 		}
+		const attempt = unconfirmedComment ?? {
+			body: isDraftIdeation ? formatIdeationCommentBody(body) : body,
+			attachmentIds,
+			operationId: appSession.newOperationId()
+		};
 		commentBusy = true;
 		commentError = undefined;
 		try {
-			const payload = isDraftIdeation ? formatIdeationCommentBody(body) : body;
-			const key = JSON.stringify([organizationId, taskId, payload, attachmentIds]);
-			if (commentAttempt?.key !== key)
-				commentAttempt = { key, operationId: appSession.newOperationId() };
-			await workItemsApi.comment(organizationId, taskId, payload, {
-				attachmentIds,
-				operationId: commentAttempt.operationId
+			await workItemsApi.comment(organizationId, taskId, attempt.body, {
+				attachmentIds: attempt.attachmentIds,
+				operationId: attempt.operationId
 			});
-			if (attachmentField) attachmentField.clear();
-			else revokeStagedPreviews(files);
-			files = [];
-			commentAttempt = undefined;
-			commentBody = '';
+			clearComment();
 			toast.success(isDraftIdeation ? 'Ideation comment posted.' : 'Shared comment posted.');
 			onsharedchanged();
 		} catch (e) {
-			commentError = toAppError(e).message;
+			const error = toAppError(e);
+			if (
+				error.code === 'unavailable' ||
+				error.code === 'timeout' ||
+				(e as { code?: string })?.code === OUTCOME_UNKNOWN
+			) {
+				unconfirmedComment = attempt;
+				commentError = 'Comment not confirmed. Retry this comment to recover the original result.';
+			} else {
+				commentError = error.message;
+			}
 		} finally {
 			commentBusy = false;
 		}
@@ -235,6 +257,7 @@
 											attachments={ic.attachments}
 											{organizationId}
 											compact
+											lazy
 										/>{/if}
 								</li>
 							{/each}
@@ -272,6 +295,7 @@
 									attachments={c.attachments}
 									{organizationId}
 									compact
+									lazy
 								/>{/if}
 						</li>
 					{/each}
@@ -294,7 +318,7 @@
 						id="{uid}-comment"
 						rows={3}
 						bind:value={commentBody}
-						disabled={commentBusy}
+						disabled={commentLocked}
 						aria-invalid={commentError ? 'true' : undefined}
 						aria-describedby={commentError ? `${uid}-comment-err` : undefined}
 						placeholder={isDraftIdeation
@@ -308,11 +332,21 @@
 						bind:this={attachmentField}
 						bind:items={files}
 						{organizationId}
-						disabled={commentBusy}
+						disabled={commentLocked}
 						maxItems={TASK_COMMENT_ATTACHMENTS_MAX}
 						retainPreviewsOnUnmount
 					/>
-					<div class="flex justify-end">
+					<div class="flex flex-wrap justify-end gap-2">
+						{#if unconfirmedComment}
+							<Button
+								type="button"
+								size="sm"
+								variant="outline"
+								class={mobileButton}
+								disabled={commentBusy}
+								onclick={clearComment}>Start a new comment</Button
+							>
+						{/if}
 						<Button
 							type="submit"
 							size="sm"
@@ -321,9 +355,11 @@
 						>
 							{commentBusy
 								? 'Posting…'
-								: isDraftIdeation
-									? 'Post ideation comment'
-									: 'Post shared comment'}
+								: unconfirmedComment
+									? 'Retry comment'
+									: isDraftIdeation
+										? 'Post ideation comment'
+										: 'Post shared comment'}
 						</Button>
 					</div>
 				</form>

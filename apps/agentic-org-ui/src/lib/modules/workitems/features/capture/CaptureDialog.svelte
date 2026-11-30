@@ -124,7 +124,11 @@
 	let checking = $state(false);
 	let addingId = $state<string | null>(null);
 	let operationId = $state('');
-	let unknownOpId = $state<string | undefined>();
+	let unconfirmedCreate = $state.raw<{
+		payload: ReturnType<typeof currentPayload>;
+		replay: boolean;
+	}>();
+	const unknownOpId = $derived(unconfirmedCreate?.payload.operationId);
 	const draftLocked = $derived(busy || !!addingId || checking || !!unknownOpId);
 	let discardOpen = $state(false);
 	let fieldErrors = $state<Record<string, string | undefined>>({});
@@ -279,14 +283,14 @@
 
 	async function confirmDiscard() {
 		discardOpen = false;
-		unknownOpId = undefined;
+		unconfirmedCreate = undefined;
 		clearAttachments();
 		open = false;
 	}
 
 	function discardAttempt() {
 		if (busy || checking) return;
-		unknownOpId = undefined;
+		unconfirmedCreate = undefined;
 		formError = undefined;
 		operationId = newId();
 		clearAttachments();
@@ -324,16 +328,20 @@
 		};
 	}
 
-	async function handleCreateError(e: unknown, op: string) {
+	async function handleCreateError(e: unknown, payload: ReturnType<typeof currentPayload>) {
 		const err = toAppError(e);
 		const raw = e as { code?: string; field?: string };
-		const replay =
-			attachmentIds.length > 0 && (err.code === 'unavailable' || err.code === 'timeout');
-		if (raw?.code === OUTCOME_UNKNOWN || replay) {
-			unknownOpId = op;
-			formError = attachmentIds.length
+		const ambiguous = err.code === 'unavailable' || err.code === 'timeout';
+		if (raw?.code === OUTCOME_UNKNOWN || ambiguous) {
+			const replay = ambiguous || payload.attachmentIds.length > 0;
+			unconfirmedCreate = { payload, replay };
+			formError = replay
 				? 'Save not confirmed. Retry this save to recover the original result.'
 				: "Save not confirmed (Unsaved). Check status so we don't create a duplicate item.";
+			return;
+		}
+		if (unconfirmedCreate) {
+			formError = err.message;
 			return;
 		}
 		operationId = newId();
@@ -408,13 +416,16 @@
 			onrefresh: () => void shellData?.refresh()
 		});
 	}
-	async function submit(event?: Event) {
+	async function submit(event?: Event, retry?: ReturnType<typeof currentPayload>) {
 		event?.preventDefault();
-		if (draftLocked || choicesUnavailable || filesPending) return;
+		if (busy || addingId || checking) return;
+		if (!retry && (unknownOpId || choicesUnavailable || filesPending)) return;
 		fieldErrors = {};
 		formError = undefined;
 
-		const nextErrors = validateCaptureDraft({ type, title, whatHappened, effectiveTeamId });
+		const nextErrors = retry
+			? {}
+			: validateCaptureDraft({ type, title, whatHappened, effectiveTeamId });
 		if (Object.keys(nextErrors).length > 0) {
 			fieldErrors = nextErrors;
 			await focusField(Object.keys(nextErrors)[0]);
@@ -423,12 +434,12 @@
 
 		const stepsToAttach = [...draftSteps, ...(stepInput.trim() ? splitSteps(stepInput) : [])];
 		busy = true;
-		const op = operationId || newId();
-		operationId = op;
+		const payload = retry ?? currentPayload(operationId || newId());
+		operationId = payload.operationId;
 		try {
-			const created = await workItemsApi.create(organizationId, currentPayload(op));
+			const created = await workItemsApi.create(organizationId, payload);
 			await persistDraftSteps(organizationId, created.id, stepsToAttach);
-			unknownOpId = undefined;
+			unconfirmedCreate = undefined;
 			toast.success(formatCreatedToast(type, created.ref, choices, assigneeId));
 			oncreated?.({ ...created, type });
 			if (createMore) {
@@ -439,29 +450,28 @@
 				open = false;
 			}
 		} catch (e) {
-			await handleCreateError(e, op);
+			await handleCreateError(e, payload);
 		} finally {
 			busy = false;
 		}
 	}
 	async function checkCreateStatus() {
-		if (!unknownOpId || checking) return;
-		if (attachmentIds.length) {
-			operationId = unknownOpId;
-			unknownOpId = undefined;
-			await submit();
+		const attempt = unconfirmedCreate;
+		if (!attempt || busy || checking) return;
+		if (attempt.replay) {
+			await submit(undefined, attempt.payload);
 			return;
 		}
 		checking = true;
 		try {
-			const res = await workItemsApi.createOperation(organizationId, unknownOpId);
+			const res = await workItemsApi.createOperation(organizationId, attempt.payload.operationId);
 			if (res.state === 'applied') {
-				unknownOpId = undefined;
+				unconfirmedCreate = undefined;
 				open = false;
 				toast.success(`${TYPE_WORD[type]} ${res.ref} saved.`);
 				oncreated?.({ id: res.id, ref: res.ref, type });
 			} else if (res.state === 'not_applied') {
-				unknownOpId = undefined;
+				unconfirmedCreate = undefined;
 				formError = res.reason;
 			} else {
 				formError = 'Still waiting for confirmation from the office. Try Check status again.';
@@ -631,7 +641,7 @@
 				busy={busy || !!addingId}
 				{checking}
 				{unknownOpId}
-				replayCreate={attachmentIds.length > 0}
+				replayCreate={unconfirmedCreate?.replay ?? false}
 				{choicesUnavailable}
 				bugSubmitDisabledReason={filesPending
 					? 'Finish uploading or remove failed attachments.'

@@ -93,10 +93,15 @@
 				type="button"
 				variant="outline"
 				class={mobileButton}
-				disabled={checking}
+				disabled={busy || checking}
 				onclick={ondiscard}>Discard attempt</Button
 			>
-			<Button type="button" class={mobileButton} disabled={checking} onclick={oncheckstatus}>
+			<Button
+				type="button"
+				class={mobileButton}
+				disabled={busy || checking}
+				onclick={oncheckstatus}
+			>
 				{checking ? 'Checking…' : replayCreate ? 'Retry save' : 'Check status'}
 			</Button>
 		{:else}

@@ -281,7 +281,15 @@ describe('createHttpInboxApi (real InboxListResult wire schema)', () => {
 								triage_gen: 1,
 								snoozed_until: '2026-11-26T09:00:00.000Z',
 								delivered_because: 'direct',
-								local_seq: 12
+								local_seq: 12,
+								attachments: [
+									{
+										id: 'snoozed-file',
+										filename: 'gateway-notes.txt',
+										mime_type: 'text/plain',
+										byte_count: 32
+									}
+								]
 							}
 						]
 					});
@@ -385,7 +393,8 @@ describe('createHttpInboxApi (real InboxListResult wire schema)', () => {
 		});
 		expect(items[3]).toMatchObject({
 			id: 'chat:msg:snz-2',
-			state: 'snoozed'
+			state: 'snoozed',
+			attachments: [{ id: 'snoozed-file', filename: 'gateway-notes.txt' }]
 		});
 		expect(api.snoozedError?.(ORG)).toBeUndefined();
 

@@ -289,6 +289,7 @@ function mapSnoozedChatInboxItem(
 	const fromName = asStr(r.from_display_name) ?? fromId;
 	const subject = asStr(r.subject)?.trim();
 	const reason = asStr(r.reason)?.trim();
+	const attachments = decodeAttachmentMetaList(r.attachments);
 	const title = subject || existing?.title || reason || `Snoozed message from ${fromName}`;
 	const reference = existing?.id ?? `chat:msg:${id}`;
 	const expiresAt = asStr(r.expires_at) ?? existing?.expires_at;
@@ -314,7 +315,7 @@ function mapSnoozedChatInboxItem(
 			...optField('team', existing?.team),
 			...optField('project', existing?.project),
 			why: reason ?? existing?.why ?? subject ?? 'Snoozed chat message waiting to return.',
-			...optField('attachments', existing?.attachments),
+			...(attachments.length ? { attachments } : {}),
 			...optField('recommendation', existing?.recommendation),
 			created_at: recordedCreatedAt ?? fallbackIso,
 			...(recordedCreatedAt ? {} : { created_at_inferred: true }),
