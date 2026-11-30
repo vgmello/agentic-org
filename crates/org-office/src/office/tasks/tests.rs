@@ -1,4 +1,10 @@
-use std::time::{Duration, Instant};
+use std::{
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
+    time::{Duration, Instant},
+};
 
 use org_proto::{tasks::TasksCommentParams, ErrorCode};
 use org_store::{
@@ -6,6 +12,7 @@ use org_store::{
 };
 use serde_json::json;
 
+use crate::error::OfficeError;
 use crate::office::{testkit::TestOffice, Office};
 use crate::organization::{
     features::offices::RegisterSatelliteOffice,
@@ -165,9 +172,16 @@ fn routed_comment_checks_current_agent_placement_and_deadline_before_receipts() 
         attachment_ids: vec![],
     };
     let deadline = || Instant::now() + Duration::from_secs(30);
+    let shutdown = Arc::new(AtomicBool::new(false));
     let send = |peer: &Id, author: &Id, params, deadline| {
-        hq.task_comment_from_satellite(peer.as_str(), author.as_str(), params, deadline)
-            .unwrap()
+        hq.task_comment_from_satellite(
+            peer.as_str(),
+            author.as_str(),
+            params,
+            deadline,
+            Arc::clone(&shutdown),
+        )
+        .unwrap()
     };
     assert_eq!(
         send(&other, &agent.id, params.clone(), deadline())
@@ -229,6 +243,32 @@ fn routed_comment_checks_current_agent_placement_and_deadline_before_receipts() 
             .code,
         ErrorCode::Unavailable,
     );
+    shutdown.store(true, Ordering::Release);
+    assert_eq!(
+        send(&origin, &agent.id, params.clone(), deadline())
+            .unwrap_err()
+            .code,
+        ErrorCode::Unavailable,
+    );
+    let cancelled_command = id(0xa7);
+    let cancelled = TasksCommentParams {
+        command_id: cancelled_command.to_string(),
+        comment_id: id(0xa8).to_string(),
+        ..params.clone()
+    };
+    assert_eq!(
+        send(&origin, &agent.id, cancelled, deadline())
+            .unwrap_err()
+            .code,
+        ErrorCode::Unavailable,
+    );
+    assert!(hq
+        .store
+        .read(ReceiptById(cancelled_command))
+        .unwrap()
+        .0
+        .is_none());
+    shutdown.store(false, Ordering::Release);
     let receipt = hq.store.read(ReceiptById(command)).unwrap().0.unwrap();
     assert_eq!(receipt.actor, Actor::Employee(agent.id.clone()));
 
@@ -268,5 +308,16 @@ fn routed_comment_checks_current_agent_placement_and_deadline_before_receipts() 
     assert_eq!(
         hq.task_comment(hq.owner.as_str(), local).unwrap().unwrap(),
         (written, true)
+    );
+}
+
+#[test]
+fn office_keeps_the_typed_unknown_outcome_after_append() {
+    let unknown = OfficeError::storage(StoreError::OutcomeUnknown {
+        reason: "projection did not commit".to_owned(),
+    });
+    assert!(unknown.is_outcome_unknown());
+    assert!(
+        !OfficeError::storage(StoreError::Append("append failed".to_owned())).is_outcome_unknown()
     );
 }
