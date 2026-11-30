@@ -22,6 +22,12 @@ const FROM: &str = " FROM message_recipient_states s
     LEFT JOIN messaging_local_meta lm ON lm.organization_id = m.organization_id AND lm.message_id = m.id
     WHERE s.organization_id = ?1 AND s.employee_id = ?2";
 const SEQUENCE: &str = "coalesce(lm.local_seq, m.origin_sequence)";
+const MAX_RECENT_PREFIX: usize = 256;
+const RECENT_DELIVERIES: &str = "FROM recent
+         CROSS JOIN message_recipient_states s
+           ON s.organization_id = ?1 AND s.employee_id = ?2 AND s.message_id = recent.message_id
+         JOIN messages m ON m.organization_id = s.organization_id AND m.id = s.message_id
+         LEFT JOIN messaging_local_meta lm ON lm.organization_id = m.organization_id AND lm.message_id = m.id";
 const SELECTED_ASK_IS_OPEN: &str = "NOT coalesce((
     SELECT CASE WHEN a.answer_json IS NOT NULL AND NOT json_valid(a.answer_json)
                 THEN 1 ELSE valid_ask_outcome(a.answer_json) END
@@ -221,7 +227,25 @@ pub(super) fn owner_page(
     owner: &Id,
     limit: usize,
 ) -> Result<Vec<InboxDelivery>, EngineError> {
-    let sql = format!(
+    if limit == 0 {
+        return Ok(Vec::new());
+    }
+    let eligibility = format!(
+        "CASE WHEN candidates.is_open = 1 THEN 1
+              WHEN valid_ask_card(m.metadata_json -> '$.card')
+              THEN m.kind = 'request' AND {SELECTED_ASK_IS_OPEN}
+              ELSE s.state = 'unread' END"
+    );
+    let args = vec![
+        text(scope),
+        text(owner.as_str()),
+        Value::Integer(i64::try_from(limit).unwrap_or(i64::MAX)),
+    ];
+    let mut rows = owner_page_from_recent(db, &args, limit, &eligibility)?;
+    if rows.len() < limit {
+        rows = all(
+            db,
+            &format!(
         "WITH candidates AS (
             SELECT message_id, NULL AS is_open FROM message_recipient_states
              WHERE organization_id = ?1 AND employee_id = ?2 AND state = 'unread'
@@ -233,25 +257,63 @@ pub(super) fn owner_page(
          JOIN message_recipient_states s ON s.organization_id = ?1 AND s.employee_id = ?2 AND s.message_id = candidates.message_id
          JOIN messages m ON m.organization_id = s.organization_id AND m.id = s.message_id
          LEFT JOIN messaging_local_meta lm ON lm.organization_id = m.organization_id AND lm.message_id = m.id
-         WHERE CASE WHEN candidates.is_open = 1 THEN 1
-                  WHEN valid_ask_card(m.metadata_json -> '$.card')
-                  THEN m.kind = 'request' AND {SELECTED_ASK_IS_OPEN}
-                  ELSE s.state = 'unread' END
+         WHERE {eligibility}
          ORDER BY {SEQUENCE} DESC, m.id DESC LIMIT ?3",
-        delivery_select()
-    );
-    let mut rows = all(
-        db,
-        &sql,
-        vec![
-            text(scope),
-            text(owner.as_str()),
-            Value::Integer(i64::try_from(limit).unwrap_or(i64::MAX)),
-        ],
-        delivery_row,
-    )?;
+                delivery_select()
+            ),
+            args,
+            delivery_row,
+        )?;
+    }
     attach_page_files(db, scope, rows.iter_mut().map(|row| &mut row.message))?;
     Ok(rows)
+}
+
+fn owner_page_from_recent(
+    db: &Connection,
+    args: &[Value],
+    limit: usize,
+    eligibility: &str,
+) -> Result<Vec<InboxDelivery>, EngineError> {
+    if limit > MAX_RECENT_PREFIX {
+        return Ok(Vec::new());
+    }
+    // Every row beyond this prefix sorts after its last row. Use it only when it
+    // supplies the whole page, including the authoritative lifecycle and ask check.
+    let mut args = args.to_vec();
+    let prefix = recent_prefix(&mut args, limit, None);
+    let sql = format!(
+        "{prefix}
+         {} {RECENT_DELIVERIES}
+         LEFT JOIN messaging_read_request_deliveries candidates
+           ON candidates.organization_id = s.organization_id
+          AND candidates.employee_id = s.employee_id AND candidates.message_id = s.message_id
+          AND s.state = 'read'
+         WHERE (s.state = 'unread' OR (candidates.message_id IS NOT NULL AND candidates.is_open IS NOT 0))
+           AND {eligibility}
+         ORDER BY recent.wire_seq DESC, recent.message_id DESC LIMIT ?3",
+        delivery_select(),
+    );
+    all(db, &sql, args, delivery_row)
+}
+
+fn recent_prefix(args: &mut Vec<Value>, limit: usize, cursor: Option<u64>) -> String {
+    let mut predicate = "organization_id = ?1".to_owned();
+    if let Some(before) = cursor.and_then(|seq| i64::try_from(seq).ok()) {
+        args.push(Value::Integer(before));
+        predicate.push_str(&format!(" AND wire_seq < ?{}", args.len()));
+    }
+    args.push(Value::Integer(
+        (limit * 8).clamp(64, MAX_RECENT_PREFIX) as i64
+    ));
+    format!(
+        "WITH recent AS MATERIALIZED (
+           SELECT message_id, wire_seq FROM messaging_history_order
+             INDEXED BY messaging_history_by_wire_sequence
+            WHERE {predicate} ORDER BY wire_seq DESC, message_id DESC LIMIT ?{}
+         )",
+        args.len(),
+    )
 }
 
 pub(super) fn peek(
@@ -296,9 +358,7 @@ pub(super) fn peek(
     })
 }
 
-fn filtered(scope: &str, employee_id: &Id, query: InboxQuery<'_>) -> (String, Vec<Value>) {
-    let mut sql = FROM.to_owned();
-    let mut values = vec![text(scope), text(employee_id.as_str())];
+fn append_filters(sql: &mut String, values: &mut Vec<Value>, query: InboxQuery<'_>) {
     if let Some(state) = query.state {
         sql.push_str(" AND s.state = ?");
         values.push(text(lifecycle_str(state)));
@@ -321,8 +381,7 @@ fn filtered(scope: &str, employee_id: &Id, query: InboxQuery<'_>) -> (String, Ve
             values.push(Value::Integer(before));
         }
     }
-    filter_attachments(&mut sql, query.attachments);
-    (sql, values)
+    filter_attachments(sql, query.attachments);
 }
 
 pub(super) fn page(
@@ -331,8 +390,36 @@ pub(super) fn page(
     employee_id: &Id,
     query: InboxQuery<'_>,
 ) -> Result<Vec<InboxDelivery>, EngineError> {
-    let (tail, mut values) = filtered(scope, employee_id, query);
+    if query.limit == 0 {
+        return Ok(Vec::new());
+    }
     let snoozed = query.state == Some(MessageLifecycleState::Snoozed);
+    if !snoozed && query.limit <= MAX_RECENT_PREFIX {
+        let mut values = vec![text(scope), text(employee_id.as_str())];
+        let prefix = recent_prefix(&mut values, query.limit, query.cursor);
+        let mut sql = format!("{prefix} {} {RECENT_DELIVERIES} WHERE 1", delivery_select());
+        // The numeric cursor already bounds the ordered prefix, before its LIMIT.
+        append_filters(
+            &mut sql,
+            &mut values,
+            InboxQuery {
+                cursor: None,
+                ..query
+            },
+        );
+        sql.push_str(" ORDER BY recent.wire_seq DESC, recent.message_id DESC LIMIT ?");
+        values.push(Value::Integer(
+            i64::try_from(query.limit).unwrap_or(i64::MAX),
+        ));
+        let mut rows = all(db, &sql, values, delivery_row)?;
+        if rows.len() == query.limit {
+            attach_page_files(db, scope, rows.iter_mut().map(|row| &mut row.message))?;
+            return Ok(rows);
+        }
+    }
+    let mut tail = FROM.to_owned();
+    let mut values = vec![text(scope), text(employee_id.as_str())];
+    append_filters(&mut tail, &mut values, query);
     let invalid = snoozed
         && one(
             db,

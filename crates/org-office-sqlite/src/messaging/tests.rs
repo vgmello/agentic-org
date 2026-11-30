@@ -444,6 +444,86 @@ fn owner_page_keeps_read_asks_until_the_selected_outcome_closes_them() {
 }
 
 #[test]
+fn inbox_pages_use_a_bounded_prefix_when_the_page_is_full() {
+    let owner = Id::parse(VIEWER).unwrap();
+    let sender = Id::parse(SENDER).unwrap();
+    let mut costs = Vec::new();
+    for size in [400, 10_000] {
+        let (mut db, _dir) = fixture(size);
+        db.execute(
+            "UPDATE message_recipient_states SET state = 'unread'
+             WHERE organization_id = ?1 AND employee_id = ?2",
+            params![ORG, VIEWER],
+        )
+        .unwrap();
+        let steps = profile_steps(&mut db);
+        let page = inbox::owner_page(&db, ORG, &owner, 20).unwrap();
+        let size = u64::try_from(size).unwrap();
+        assert_eq!(
+            page.iter().map(|row| row.local_seq).collect::<Vec<_>>(),
+            (size - 19..=size).rev().collect::<Vec<_>>()
+        );
+        let owner_cost = steps.swap(0, Ordering::Relaxed);
+        let cursor = size - 100;
+        let page = inbox::page(
+            &db,
+            ORG,
+            &owner,
+            InboxQuery {
+                sender: Some(&sender),
+                cursor: Some(cursor),
+                attachments: AttachmentFilter {
+                    has_image: Some(false),
+                    has_file: None,
+                },
+                ..unread_page()
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            page.iter().map(|row| row.local_seq).collect::<Vec<_>>(),
+            (cursor - 20..cursor).rev().collect::<Vec<_>>()
+        );
+        costs.push([owner_cost, steps.load(Ordering::Relaxed)]);
+    }
+    for (small, large) in costs[0].iter().zip(&costs[1]) {
+        assert!(*small > 0 && *large < small + 1_500, "{costs:?}");
+    }
+}
+
+#[test]
+fn inbox_pages_include_older_deliveries_when_the_prefix_is_sparse() {
+    let (db, _dir) = fixture(400);
+    let owner = Id::parse(VIEWER).unwrap();
+    db.execute(
+        "UPDATE message_recipient_states SET state = CASE origin_sequence
+              WHEN 12 THEN 'unread' WHEN 13 THEN 'unread' ELSE 'done' END
+         WHERE organization_id = ?1 AND employee_id = ?2",
+        params![ORG, VIEWER],
+    )
+    .unwrap();
+    let page = inbox::owner_page(&db, ORG, &owner, 2).unwrap();
+    assert_eq!(
+        page.iter().map(|row| row.local_seq).collect::<Vec<_>>(),
+        [13, 12]
+    );
+    let page = inbox::page(
+        &db,
+        ORG,
+        &owner,
+        InboxQuery {
+            limit: 2,
+            ..unread_page()
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        page.iter().map(|row| row.local_seq).collect::<Vec<_>>(),
+        [13, 12]
+    );
+}
+
+#[test]
 fn replacing_delivery_states_reuses_ask_classifications() {
     let mut costs = Vec::new();
     for size in [400, 10_000] {
