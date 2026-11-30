@@ -19,6 +19,10 @@ use crate::error::CliError;
 
 const BIND_WORKSPACE_FLAG: &str = "--bind-workspace";
 
+pub(super) fn usage_error(message: impl Into<String>) -> CliError {
+    CliError::usage(message).with_help(org_agent_cli::OPERATOR_HIRE_INSTANCE_HINT)
+}
+
 /// Splits `--bind-workspace <dir>` (or `--bind-workspace=<dir>`) out of `hr hire` arguments,
 /// ignoring values of other flags and anything after `--`.
 pub(super) fn split_bind_workspace(
@@ -52,7 +56,7 @@ pub(super) fn split_bind_workspace(
         if arg == BIND_WORKSPACE_FLAG {
             let value = iter
                 .next()
-                .ok_or_else(|| CliError::usage("--bind-workspace needs a value"))?;
+                .ok_or_else(|| usage_error("--bind-workspace needs a value"))?;
             set_workspace(&mut workspace, value)?;
             continue;
         }
@@ -68,10 +72,10 @@ pub(super) fn split_bind_workspace(
 
 fn set_workspace(slot: &mut Option<PathBuf>, value: &str) -> Result<(), CliError> {
     if value.is_empty() {
-        return Err(CliError::usage("--bind-workspace needs a directory path"));
+        return Err(usage_error("--bind-workspace needs a directory path"));
     }
     if slot.replace(PathBuf::from(value)).is_some() {
-        return Err(CliError::usage("--bind-workspace is given more than once"));
+        return Err(usage_error("--bind-workspace is given more than once"));
     }
     Ok(())
 }
@@ -131,7 +135,7 @@ fn extract_flag_value(args: &[String], target_flag: &str) -> Result<Option<Strin
         }
         if let Some(value) = arg.strip_prefix(&eq_prefix) {
             if found.replace(value.to_owned()).is_some() {
-                return Err(CliError::usage(format!(
+                return Err(usage_error(format!(
                     "{target_flag} is given more than once"
                 )));
             }
@@ -140,9 +144,10 @@ fn extract_flag_value(args: &[String], target_flag: &str) -> Result<Option<Strin
         if arg == target_flag {
             let value = iter
                 .next()
-                .ok_or_else(|| CliError::usage(format!("{target_flag} needs a value")))?;
+                .filter(|value| !value.starts_with("--"))
+                .ok_or_else(|| usage_error(format!("{target_flag} needs a value")))?;
             if found.replace(value.clone()).is_some() {
-                return Err(CliError::usage(format!(
+                return Err(usage_error(format!(
                     "{target_flag} is given more than once"
                 )));
             }
@@ -200,7 +205,7 @@ pub(super) fn preflight_hr_bind(
     let explicit_format = parse_explicit_format(hire_args)?;
     if let Some(hire_office) = extract_flag_value(hire_args, "--office-id")? {
         if hire_office.is_empty() {
-            return Err(CliError::usage("--office-id needs a value"));
+            return Err(usage_error("--office-id needs a value"));
         }
         if target_office != Some(hire_office.as_str()) {
             let office_arg = shell_arg(&hire_office);

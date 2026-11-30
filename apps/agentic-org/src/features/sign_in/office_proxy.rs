@@ -260,7 +260,16 @@ pub(super) fn sign_in_and_execute(
 /// refuses (a selector given twice, a flag left without its value) fails here, before an
 /// instance is selected or an office is asked.
 fn prepare(words: &[String], ctx: &mut ExecutionContext) -> Result<Selectors, CliError> {
-    let scanned = selectors::split(words).map_err(CliError::usage)?;
+    let scanned = selectors::split(words).map_err(|error| {
+        if error
+            .command
+            .is_some_and(|command| command.resource == "hr" && command.verb == "hire")
+        {
+            super::hr_bind::usage_error(error.message)
+        } else {
+            CliError::usage(error.message)
+        }
+    })?;
     hoist(&scanned, ctx)?;
     Ok(scanned)
 }

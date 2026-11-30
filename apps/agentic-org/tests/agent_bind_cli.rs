@@ -79,6 +79,128 @@ fn init_git_repo(dir: &std::path::Path) {
 }
 
 #[test]
+fn hire_help_and_normal_operator_errors_distinguish_instance_from_display_name() {
+    let sandbox = Sandbox::new();
+    let help = sandbox.run(&["hr", "hire", "--help"]);
+    assert_eq!(help.status.code(), Some(0));
+    let help = text(&help.stdout);
+    assert!(help.contains("--instance <instance>"), "{help}");
+    assert!(
+        help.contains("--name sets the agent display name"),
+        "{help}"
+    );
+    assert!(
+        help.contains("hr hire --instance dogfood-hq --input-file hire.json --input-format json"),
+        "{help}"
+    );
+
+    let conflicting = sandbox.run(&[
+        "--json",
+        "hr",
+        "hire",
+        "--name",
+        "dogfood-hq",
+        "--input-json",
+        r#"{"name":"Agent Intake Coordinator"}"#,
+    ]);
+    assert_eq!(conflicting.status.code(), Some(2));
+    let answer: Value = serde_json::from_slice(&conflicting.stdout).unwrap();
+    assert_eq!(answer["error"]["code"], "invalid_request");
+    assert!(answer["error"]["hint"]
+        .as_str()
+        .unwrap()
+        .contains("--instance"));
+
+    for args in [
+        &["--json", "hr", "hire", "--name"][..],
+        &["--json", "hr", "hire", "--bind-workspace="],
+        &["--json", "hr", "--instance", "dogfood-hq", "hire", "--name"],
+        &[
+            "--json",
+            "hr",
+            "--instance",
+            "dogfood-hq",
+            "--instance",
+            "second",
+            "hire",
+            "--name",
+            "Agent",
+        ],
+        &[
+            "--json",
+            "hr",
+            "hire",
+            "--bind-workspace",
+            ".",
+            "--office-id=",
+        ],
+        &[
+            "--json",
+            "hr",
+            "hire",
+            "--bind-workspace=.",
+            "--office-id",
+            "--instance",
+            "dogfood-hq",
+            "--name=Agent",
+        ],
+        &[
+            "--json",
+            "hr",
+            "hire",
+            "--bind-workspace",
+            ".",
+            "--office-id",
+            "first",
+            "--office-id",
+            "second",
+        ],
+    ] {
+        let missing = sandbox.run(args);
+        assert_eq!(missing.status.code(), Some(2));
+        let answer: Value = serde_json::from_slice(&missing.stderr).unwrap();
+        assert_eq!(answer["error"]["code"], "cli::usage");
+        let help = answer["error"]["help"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{args:?}: {answer}"));
+        assert!(
+            help.contains("Use --instance <instance>"),
+            "{args:?}: {help}"
+        );
+        assert!(
+            help.contains("--name sets the agent display name"),
+            "{args:?}: {help}"
+        );
+    }
+
+    let missing_format = sandbox.run(&[
+        "hr",
+        "hire",
+        "--bind-workspace=.",
+        "--format",
+        "--name=Agent",
+    ]);
+    assert_eq!(missing_format.status.code(), Some(2));
+    let diagnostic = text(&missing_format.stderr);
+    assert!(
+        diagnostic.contains("--format needs a value"),
+        "{diagnostic}"
+    );
+    assert!(
+        diagnostic.contains("--name sets the agent display name"),
+        "{diagnostic}"
+    );
+
+    let unrelated = sandbox.run(&["--json", "team", "create", "--bogus"]);
+    assert_eq!(unrelated.status.code(), Some(2));
+    let answer: Value = serde_json::from_slice(&unrelated.stdout).unwrap();
+    assert!(!answer["error"]["hint"]
+        .as_str()
+        .unwrap()
+        .contains("Use --instance"));
+}
+
+#[test]
 fn agent_bind_help_usage_errors_and_dry_run_keep_git_repo_clean() {
     let sandbox = Sandbox::new();
     let repo = sandbox.root.join("repo");
