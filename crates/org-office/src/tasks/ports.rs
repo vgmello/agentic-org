@@ -49,6 +49,13 @@ pub trait TasksRead: MessagingRead + ProcessesRead + AttachmentsRead {
     fn all_task_links(&self) -> Result<Vec<TaskLinkRecord>, EngineError>;
     /// Immutable task history events in ascending `revision` order (`doc-84`).
     fn task_events(&self, task_id: &Id) -> Result<Vec<TaskEventRecord>, EngineError>;
+    /// The revision of the matching immutable comment event, if present.
+    fn task_comment_event_revision(
+        &self,
+        task_id: &Id,
+        operation_id: &str,
+        comment_id: &Id,
+    ) -> Result<Option<u64>, EngineError>;
     /// The page of tasks `query` matches, in its order, and how many match in all
     /// (`TASK-105`). The engine filters, orders, counts and pages, so a page costs the same
     /// few reads however many tasks the organization holds.

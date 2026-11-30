@@ -270,6 +270,24 @@ macro_rules! memory_tasks_read {
                 })
             }
 
+            fn task_comment_event_revision(
+                &self,
+                task_id: &Id,
+                operation_id: &str,
+                comment_id: &Id,
+            ) -> Result<Option<u64>, EngineError> {
+                read(self.table(), |t| {
+                    t.events.get(task_id)?.values().find_map(|event| {
+                        if event.operation_id.as_deref() != Some(operation_id) {
+                            return None;
+                        }
+                        let change: serde_json::Value = serde_json::from_str(&event.change_json).ok()?;
+                        (change["type"] == "comment_added" && change["comment_id"] == comment_id.as_str())
+                            .then_some(event.revision)
+                    })
+                })
+            }
+
             fn task_page(&self, query: &TaskListQuery) -> Result<TaskListPage, EngineError> {
                 list::page(self, query)
             }

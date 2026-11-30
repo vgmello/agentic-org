@@ -270,6 +270,30 @@ macro_rules! sqlite_tasks_read {
                 )
             }
 
+            fn task_comment_event_revision(
+                &self,
+                task_id: &Id,
+                operation_id: &str,
+                comment_id: &Id,
+            ) -> Result<Option<u64>, EngineError> {
+                let (db, scope) = self.view()?;
+                fetch_one(
+                    db,
+                    "SELECT revision FROM task_events \
+                     WHERE organization_id = ?1 AND task_id = ?2 AND operation_id = ?3 \
+                       AND json_extract(change_json, '$.type') = 'comment_added' \
+                       AND json_extract(change_json, '$.comment_id') = ?4 \
+                     ORDER BY revision LIMIT 1",
+                    vec![
+                        text(scope),
+                        text(task_id.as_str()),
+                        text(operation_id),
+                        text(comment_id.as_str()),
+                    ],
+                    |row| number(row, 0),
+                )
+            }
+
             fn task_page(&self, query: &TaskListQuery) -> Result<TaskListPage, EngineError> {
                 let (db, scope) = self.view()?;
                 page(db, scope, query)

@@ -89,6 +89,7 @@ impl State {
 struct Knobs {
     fail_commits: AtomicUsize,
     fail_checks: AtomicUsize,
+    fail_snapshots: AtomicUsize,
     /// Counts down on every write of a transaction; the write that reaches zero ends it.
     end_transaction_in: AtomicUsize,
 }
@@ -139,6 +140,11 @@ impl MemoryEngine {
         self.knobs.fail_checks.store(count, Ordering::SeqCst);
     }
 
+    /// The next `count` snapshot opens fail without affecting writer transactions.
+    pub fn fail_snapshots(&self, count: usize) {
+        self.knobs.fail_snapshots.store(count, Ordering::SeqCst);
+    }
+
     /// The `nth` write from now (a source, a receipt or a family table taken for writing)
     /// ends its transaction, as an engine does on a full disk.
     pub fn end_transaction_at_write(&self, nth: usize) {
@@ -176,6 +182,9 @@ impl Engine for MemoryEngine {
     }
 
     fn snapshot(&self) -> Result<MemorySnapshot, EngineError> {
+        if take(&self.knobs.fail_snapshots) {
+            return Err(EngineError::new("injected snapshot failure"));
+        }
         Ok(MemorySnapshot(self.committed()))
     }
 

@@ -362,6 +362,14 @@ impl OfficeStore {
         use org_store::testkit::Dump;
         on_store!(self, opened => opened.engine.dump())
     }
+
+    #[cfg(test)]
+    pub(crate) fn fail_next_snapshot(&self) {
+        let OfficeStoreInner::Memory(opened) = &self.0 else {
+            panic!("snapshot fault injection requires the memory engine");
+        };
+        opened.engine.fail_snapshots(1);
+    }
 }
 
 /// The companion stores of the office ([`crate::companion_paths`]): written beside the journal,

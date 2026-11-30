@@ -199,6 +199,7 @@ fwd_read!(TasksRead for BoxedTx, BoxedSnapshot {
     task_dependents(task_id: &Id) -> Vec<Id>;
     all_task_links() -> Vec<TaskLinkRecord>;
     task_events(task_id: &Id) -> Vec<TaskEventRecord>;
+    task_comment_event_revision(task_id: &Id, operation_id: &str, comment_id: &Id) -> Option<u64>;
     task_page(query: &TaskListQuery) -> TaskListPage;
     task_rollups(ids: &[Id]) -> BTreeMap<Id, TaskRollup>;
     task_history_outlines() -> BTreeMap<Id, TaskHistoryOutline>;

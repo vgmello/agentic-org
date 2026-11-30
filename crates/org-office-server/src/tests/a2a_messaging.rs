@@ -2705,6 +2705,17 @@ fn satellite_assignee_returns_one_comment_on_its_hq_owned_task() {
         )
         .unwrap(),
     );
+    let updated = hq
+        .task_watch(
+            &owner,
+            org_proto::tasks::TasksWatchParams {
+                command_id: hq.next_uuid_v7(),
+                task: task.id.clone(),
+            },
+        )
+        .unwrap()
+        .unwrap();
+    assert_eq!(updated.task.revision, task.revision + 2);
     let _hq_node =
         LiveOfficeNode::start_with_hq_addr(Arc::clone(&hq), Some(hq_addr.parse().unwrap()), false);
     sat_node.notify_sat_sync();
@@ -2713,6 +2724,8 @@ fn satellite_assignee_returns_one_comment_on_its_hq_owned_task() {
         if exit == 0 {
             assert_eq!(replayed["data"]["comment"]["id"], comment_id);
             assert_eq!(replayed["data"]["comment"]["author_id"], assignee);
+            assert_eq!(replayed["data"]["revision"], task.revision + 1);
+            assert_eq!(replayed["meta"]["revision"], task.revision + 1);
             return true;
         }
         assert_eq!(replayed["error"]["code"], "unavailable", "{replayed}");

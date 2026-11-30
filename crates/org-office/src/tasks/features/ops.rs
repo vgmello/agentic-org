@@ -7,8 +7,8 @@
 
 use org_proto::attachments::{check_task_comment_attachment_ids, AttachmentTargetKind};
 use org_proto::tasks::{
-    TasksAddDependencyParams, TasksCommentParams, TasksRemoveDependencyParams, TasksUnwatchParams,
-    TasksWatchParams, TASK_COMMENT_MAX_CHARS,
+    TaskCommentTaskReference, TasksAddDependencyParams, TasksCommentParams,
+    TasksRemoveDependencyParams, TasksUnwatchParams, TasksWatchParams, TASK_COMMENT_MAX_CHARS,
 };
 use org_proto::ErrorCode;
 use org_store::{Ack, Change, Engine, Id, Refusal, UnitOfWork};
@@ -40,7 +40,15 @@ impl CommentTask {
     pub fn decide<E: Engine>(
         &self,
         uow: &mut UnitOfWork<'_, E>,
-    ) -> Result<(Change, Id, TaskCommentRecord, Vec<AttachmentRecord>), Refusal>
+    ) -> Result<
+        (
+            Change,
+            TaskCommentTaskReference,
+            TaskCommentRecord,
+            Vec<AttachmentRecord>,
+        ),
+        Refusal,
+    >
     where
         E::Tx: TasksRead,
     {
@@ -104,12 +112,17 @@ impl CommentTask {
             let ids: Vec<&str> = attachments.iter().map(|a| a.id.as_str()).collect();
             event["attachment_ids"] = json!(ids);
         }
-        let (change, _) = writer.child_event(
+        let (change, revision) = writer.child_event(
             Change::new(Ack::Committed).create(path, bytes),
             &task,
             event,
         )?;
-        Ok((change, task.id, comment, attachments))
+        let reference = TaskCommentTaskReference {
+            key: task.key(),
+            id: task.id.to_string(),
+            revision,
+        };
+        Ok((change, reference, comment, attachments))
     }
 }
 

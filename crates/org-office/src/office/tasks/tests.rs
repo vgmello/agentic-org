@@ -6,7 +6,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use org_proto::{tasks::TasksCommentParams, ErrorCode};
+use org_proto::{
+    tasks::{TasksCommentParams, TasksWatchParams},
+    ErrorCode,
+};
 use org_store::{
     testkit::id, Ack, Actor, Change, DurablePath, Id, Outcome, Store, StoreError, Stream,
 };
@@ -208,7 +211,10 @@ fn routed_comment_checks_current_agent_placement_and_deadline_before_receipts() 
         .0
         .is_none());
 
+    hq.store.fail_next_snapshot();
     let (fresh, replayed) = send(&origin, &agent.id, params.clone(), deadline()).unwrap();
+    // The writer accepted the comment and returned its receipt without opening a snapshot.
+    assert!(hq.task_comments(&task.id).is_err());
     assert!(!replayed);
     assert_eq!(fresh.task.id, task.id);
     assert_eq!(fresh.task.key, task.key);
@@ -216,6 +222,17 @@ fn routed_comment_checks_current_agent_placement_and_deadline_before_receipts() 
     assert_eq!(fresh.comment.author_id, agent.id.as_str());
     assert_eq!(fresh.comment.id, params.comment_id);
     assert_eq!(fresh.comment.body_markdown, params.body_markdown);
+    let watch = hq
+        .task_watch(
+            hq.owner.as_str(),
+            TasksWatchParams {
+                command_id: id(0xa9).to_string(),
+                task: task.id.clone(),
+            },
+        )
+        .unwrap()
+        .unwrap();
+    assert_eq!(watch.task.revision, fresh.task.revision + 1);
     assert_eq!(
         send(&origin, &agent.id, params.clone(), deadline()).unwrap(),
         (fresh.clone(), true),
@@ -275,6 +292,28 @@ fn routed_comment_checks_current_agent_placement_and_deadline_before_receipts() 
     let receipt = hq.store.read(ReceiptById(command)).unwrap().0.unwrap();
     assert_eq!(receipt.actor, Actor::Employee(agent.id.clone()));
 
+    let existing = TasksCommentParams {
+        command_id: id(0xaa).to_string(),
+        comment_id: id(0xab).to_string(),
+        body_markdown: "Comment with the existing local receipt format".to_owned(),
+        ..params.clone()
+    };
+    let (existing_reply, _) = hq
+        .task_comment(agent.id.as_str(), existing.clone())
+        .unwrap()
+        .unwrap();
+    hq.store.fail_next_snapshot();
+    assert_eq!(
+        send(&origin, &agent.id, existing.clone(), deadline())
+            .unwrap_err()
+            .code,
+        ErrorCode::Timeout
+    );
+    let (existing_replay, replayed) = send(&origin, &agent.id, existing, deadline()).unwrap();
+    assert!(replayed);
+    assert_eq!(existing_replay.task.revision, existing_reply.task.revision);
+    assert_eq!(existing_replay.comment, existing_reply.comment);
+
     agent.status = EmployeeStatus::Inactive;
     agent.offboarded_at = Some(occurred);
     agent.meta.revision += 1;
@@ -292,7 +331,7 @@ fn routed_comment_checks_current_agent_placement_and_deadline_before_receipts() 
     );
     assert_eq!(
         hq.task_comments(&task.id).unwrap().unwrap().comments,
-        vec![fresh.comment]
+        vec![fresh.comment, existing_reply.comment]
     );
 
     let local = TasksCommentParams {

@@ -572,9 +572,18 @@ fn history_outlines_match_the_events_on_both_engines() {
         payload_sha256: format!("{:064x}", task * 100 + revision),
         resource_profile: "selected-task-resources/1".to_owned(),
     };
+    let operation = id(1, 21).to_string();
+    let comment = id(1, 22);
+    let comment_event = TaskEventRecord {
+        operation_id: Some(operation.clone()),
+        change_json: serde_json::json!({"type": "comment_added", "comment_id": comment})
+            .to_string(),
+        ..event(1, 3, "comment_added")
+    };
     let events = [
         event(1, 1, "created"),
         event(1, 2, "status_changed"),
+        comment_event,
         event(2, 2, "status_changed"),
         event(3, 1, "edited"),
         event(3, 3, "edited"),
@@ -586,7 +595,7 @@ fn history_outlines_match_the_events_on_both_engines() {
     }
     let sqlite = on_sqlite.task_history_outlines().unwrap();
     assert_eq!(sqlite, in_memory.task_history_outlines().unwrap());
-    assert_eq!(sqlite[&id(1, 1)].revisions, [1, 2]);
+    assert_eq!(sqlite[&id(1, 1)].revisions, [1, 2, 3]);
     assert_eq!(
         sqlite[&id(1, 1)].created_change_json.as_deref(),
         Some(r#"{"type":"created"}"#)
@@ -594,6 +603,18 @@ fn history_outlines_match_the_events_on_both_engines() {
     assert_eq!(sqlite[&id(1, 2)].created_change_json, None);
     assert_eq!(sqlite[&id(1, 3)].revisions, [1, 3]);
     assert!(!sqlite.contains_key(&id(1, 4)));
+    for view in [&on_sqlite as &dyn TasksRead, &in_memory] {
+        assert_eq!(
+            view.task_comment_event_revision(&id(1, 1), &operation, &comment)
+                .unwrap(),
+            Some(3)
+        );
+        assert_eq!(
+            view.task_comment_event_revision(&id(1, 1), &operation, &id(1, 23))
+                .unwrap(),
+            None
+        );
+    }
 }
 
 trait EventSink {

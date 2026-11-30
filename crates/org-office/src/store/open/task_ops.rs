@@ -8,8 +8,8 @@ use std::time::Instant;
 
 use org_proto::attachments::{AttachmentMeta, AttachmentView};
 use org_proto::tasks::{
-    TaskCommentReceipt, TaskCommentTaskReference, TaskCommentWire, TaskDependenciesResult,
-    TaskInspectResult, TasksAddDependencyParams, TasksAssignParams, TasksChecklistAddParams,
+    TaskCommentReceipt, TaskCommentTaskReference, TaskDependenciesResult, TaskInspectResult,
+    TasksAddDependencyParams, TasksAssignParams, TasksChecklistAddParams,
     TasksChecklistCheckParams, TasksChecklistEditParams, TasksChecklistMoveParams,
     TasksChecklistRemoveParams, TasksChecklistResult, TasksCommentParams, TasksCommentResult,
     TasksCommentsResult, TasksCreateParams, TasksFinalSummaryParams, TasksHistoryParams,
@@ -37,7 +37,7 @@ use crate::tasks::features::{
 };
 use crate::tasks::ops::TaskWriteAuthority;
 use crate::tasks::ports::TasksRead;
-use crate::tasks::records::{OfficeTaskCounterRecord, TaskCommentRecord, TaskRecord};
+use crate::tasks::records::{OfficeTaskCounterRecord, TaskCommentRecord};
 
 use super::{OfficeEngine, ReadOp, StoreOp};
 
@@ -56,6 +56,8 @@ struct CommentCommitReply {
     comment: TaskCommentRecord,
     #[serde(default)]
     attachments: Vec<AttachmentMeta>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    task_reference: Option<TaskCommentTaskReference>,
 }
 
 fn task_op<P: Serialize>(
@@ -347,22 +349,36 @@ pub struct TaskCommentOp {
 impl StoreOp for TaskCommentOp {
     type Out = Result<Result<(TasksCommentResult, bool), ApiError>, StoreError>;
     fn run<E: OfficeEngine>(self, store: &Store<E>) -> Self::Out {
-        self.run_with_admission(store, None, |snap, task, comment| {
-            Ok(TasksCommentResult {
-                task: build_task_view(snap, task)?,
-                comment,
-            })
-        })
+        let (committed, replayed) = match self.commit(store, None)? {
+            Ok(pair) => pair,
+            Err(error) => return Ok(Err(error)),
+        };
+        let task_id = Id::parse(&committed.task_id)
+            .map_err(|_| StoreError::invalid("invalid committed task id"))?;
+        let (out, _) = store.read(|snap| {
+            let Some(task) = snap.task(&task_id)? else {
+                return Ok(Err(ApiError::new(
+                    ErrorCode::StorageError,
+                    "committed task missing from projection",
+                )));
+            };
+            Ok(build_task_view(snap, &task)
+                .map(|task| {
+                    let comment = comment_to_wire(&committed.comment, committed.attachments);
+                    (TasksCommentResult { task, comment }, replayed)
+                })
+                .map_err(|r| decode_refusal(&r)))
+        })?;
+        Ok(out)
     }
 }
 
 impl TaskCommentOp {
-    fn run_with_admission<E: OfficeEngine, T>(
+    fn commit<E: OfficeEngine>(
         self,
         store: &Store<E>,
         admit: Option<TaskCommentAdmission>,
-        build_result: impl FnOnce(&E::Snapshot, &TaskRecord, TaskCommentWire) -> Result<T, Refusal>,
-    ) -> Result<Result<(T, bool), ApiError>, StoreError> {
+    ) -> Result<Result<(CommentCommitReply, bool), ApiError>, StoreError> {
         let op = task_op(
             "tasks.comment",
             &self.params.command_id,
@@ -375,17 +391,19 @@ impl TaskCommentOp {
             prepared_files: self.prepared_files,
             authority: self.authority,
         };
+        let forwarded = admit.is_some();
         let admit = admit.map(|admit| move |tx: &E::Tx| admit.check(tx));
         let (reply, replayed) = match submit_task_with_admission(store, op, admit, move |uow| {
-            let (change, id, comment, attachments) = cmd.decide(uow)?;
+            let (change, task, comment, attachments) = cmd.decide(uow)?;
             let meta: Vec<AttachmentMeta> =
                 attachments.iter().map(AttachmentRecord::to_meta).collect();
             Ok(with_reply(
                 change,
                 &CommentCommitReply {
-                    task_id: id.as_str().to_owned(),
+                    task_id: task.id.clone(),
                     comment,
                     attachments: meta,
+                    task_reference: forwarded.then_some(task),
                 },
             ))
         })? {
@@ -395,23 +413,11 @@ impl TaskCommentOp {
         if reply.outcome == Outcome::Rejected {
             return Ok(Err(decode_refusal(&Refusal::Rejected(reply.bytes))));
         }
-        let committed: CommentCommitReply = serde_json::from_slice(&reply.bytes)
-            .map_err(|_| StoreError::invalid("corrupt comment commit reply"))?;
-        let task_id = Id::parse(&committed.task_id)
-            .map_err(|_| StoreError::invalid("invalid committed task id"))?;
-        let (out, _) = store.read(|snap| {
-            let Some(t) = snap.task(&task_id)? else {
-                return Ok(Err(ApiError::new(
-                    ErrorCode::StorageError,
-                    "committed task missing from projection",
-                )));
-            };
-            let comment = comment_to_wire(&committed.comment, committed.attachments);
-            Ok(build_result(snap, &t, comment)
-                .map(|result| (result, replayed))
-                .map_err(|r| decode_refusal(&r)))
-        })?;
-        Ok(out)
+        match serde_json::from_slice(&reply.bytes) {
+            Ok(committed) => Ok(Ok((committed, replayed))),
+            Err(_) if forwarded => Ok(Err(comment_confirmation_unknown())),
+            Err(_) => Err(StoreError::invalid("corrupt comment commit reply")),
+        }
     }
 }
 
@@ -465,7 +471,9 @@ impl StoreOp for TaskCommentFromSatelliteOp {
     type Out = Result<Result<(TaskCommentReceipt, bool), ApiError>, StoreError>;
 
     fn run<E: OfficeEngine>(self, store: &Store<E>) -> Self::Out {
-        TaskCommentOp {
+        let command_id = self.params.command_id.clone();
+        let task_id = self.admission.task.clone();
+        let result = TaskCommentOp {
             actor: self.admission.actor.as_str().to_owned(),
             params: self.params,
             prepared_files: PreparedTaskFiles::none(),
@@ -476,17 +484,52 @@ impl StoreOp for TaskCommentFromSatelliteOp {
                 removed_offices: Default::default(),
             },
         }
-        .run_with_admission(store, Some(self.admission), |_, task, comment| {
-            Ok(TaskCommentReceipt {
-                task: TaskCommentTaskReference {
-                    id: task.id.to_string(),
-                    key: task.key(),
-                    revision: task.meta.revision,
-                },
-                comment,
-            })
-        })
+        .commit(store, Some(self.admission))?;
+        let (committed, replayed) = match result {
+            Ok(pair) => pair,
+            Err(error) => return Ok(Err(error)),
+        };
+        let task = match committed.task_reference {
+            Some(reference) => reference,
+            None => {
+                match read_comment_reference(store, &task_id, &command_id, &committed.comment.id) {
+                    Ok(Some(reference)) => reference,
+                    _ => return Ok(Err(comment_confirmation_unknown())),
+                }
+            }
+        };
+        let comment = comment_to_wire(&committed.comment, committed.attachments);
+        Ok(Ok((TaskCommentReceipt { task, comment }, replayed)))
     }
+}
+
+// Existing receipts carry the recorded comment without the task reference.
+// The task key is stable, and the original revision comes from its immutable event.
+fn read_comment_reference<E: OfficeEngine>(
+    store: &Store<E>,
+    task_id: &Id,
+    command_id: &str,
+    comment_id: &Id,
+) -> Result<Option<TaskCommentTaskReference>, StoreError> {
+    let (reference, _) = store.read(|view| {
+        let Some(task) = view.task(task_id)? else {
+            return Ok(None);
+        };
+        let revision = view.task_comment_event_revision(task_id, command_id, comment_id)?;
+        Ok(revision.map(|revision| TaskCommentTaskReference {
+            id: task_id.to_string(),
+            key: task.key(),
+            revision,
+        }))
+    })?;
+    Ok(reference)
+}
+
+fn comment_confirmation_unknown() -> ApiError {
+    ApiError::new(
+        ErrorCode::Timeout,
+        "HQ accepted the task comment but could not read its confirmation",
+    )
 }
 
 impl TaskCommentAdmission {
