@@ -398,13 +398,14 @@ macro_rules! sqlite_messaging_read {
                 super::inbox::claimable(db, scope, employee_id, message_id)
             }
 
-            fn visit_active_deliveries(
+            fn visit_notification_deliveries(
                 &self,
                 employee_id: &Id,
+                snoozes: org_office::messaging::ports::SnoozeWakeQuery,
                 visit: &mut dyn FnMut(InboxDelivery),
             ) -> Result<(), EngineError> {
                 let (db, scope) = self.msg_view()?;
-                super::inbox::visit_active(db, scope, employee_id, visit)
+                super::inbox::visit_notification_deliveries(db, scope, employee_id, snoozes, visit)
             }
 
             fn peek_unread(
