@@ -128,6 +128,7 @@ fn check_not_redirected(run: &Path, socket: &Path) -> Result<(), ClientError> {
             Ok(metadata) if metadata.file_type().is_dir() => {}
             // Missing is fine: the connection then fails as "not running".
             Err(e) if e.kind() == ErrorKind::NotFound => return Ok(()),
+            Err(e) if e.kind() == ErrorKind::PermissionDenied => return Err(ClientError::Io(e)),
             _ => return Err(ClientError::OfficeNotReachable),
         }
     }
