@@ -99,7 +99,15 @@
 				if (!request.signal.aborted) messageList?.focus();
 			}
 		} catch (error) {
-			if (!request.signal.aborted) olderFailure = toAppError(error).message;
+			if (request.signal.aborted) return;
+			const appError = toAppError(error);
+			if (appError.code === 'not_found' || appError.code === 'not_authorized') {
+				thread = undefined;
+				failure = appError.message;
+				phase = 'error';
+			} else {
+				olderFailure = appError.message;
+			}
 		} finally {
 			if (!request.signal.aborted) loadingOlder = false;
 		}

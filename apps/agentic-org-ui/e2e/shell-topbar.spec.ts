@@ -61,6 +61,23 @@ test(
 	}
 );
 
+test('TASK-98.5: Activity clears the open thread when the office withdraws access', async ({
+	page
+}) => {
+	await enterMockedOrganization(page);
+	await visit(page, '/activity?mock=threadpaged-revoked');
+	await page.getByRole('main').getByRole('button', { name: 'Activity', exact: true }).click();
+	await page
+		.getByRole('button', { name: 'Open thread with Mira Castillo', exact: true })
+		.first()
+		.click();
+	const thread = page.getByRole('dialog', { name: 'Thread with Mira Castillo' });
+	await expect(thread.getByRole('list', { name: 'Messages' })).toBeVisible();
+	await thread.getByRole('button', { name: 'Load older messages' }).click();
+	await expect(thread.getByText('That conversation is no longer available.')).toBeVisible();
+	await expect(thread.getByRole('list', { name: 'Messages' })).toHaveCount(0);
+});
+
 // ExecutiveCommandBar replaces the retired ShellTopbar & New menu: Cmd+K search/commands and Tess Side Panel.
 test('Command bar Cmd+K navigates cleanly and Ask Tess answers live questions with focus return', async ({
 	page

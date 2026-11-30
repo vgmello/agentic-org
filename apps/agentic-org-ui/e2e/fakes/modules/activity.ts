@@ -203,6 +203,13 @@ export const activityApi: ActivityApi = {
 			from: state.people.get(m.from) ?? { id: m.from, name: m.from, kind: 'agent' as const },
 			...(m.body === null ? {} : { body: m.body })
 		}));
+		if (cursor !== undefined && mockMode().includes('threadpaged-revoked')) {
+			throw {
+				source: 'api',
+				code: 'not_found',
+				message: 'That conversation is no longer available.'
+			};
+		}
 		if (paged && cursor !== undefined && !failedOlderRead) {
 			failedOlderRead = true;
 			throw new Error('The office could not load older messages.');
