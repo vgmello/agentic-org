@@ -2,7 +2,7 @@ import type { AppError } from '$lib/proto';
 import { formatUuidV7 } from '$lib/platform/http/clock';
 import { readOperationId } from '$lib/platform/http/wire';
 import { normalizeRef } from './present';
-import type { WirePrivateNote, WireProject, WireTaskView } from './wire-map';
+import type { WirePrivateNote, WireProject, WireTaskView } from './wire-types';
 import type { CloseAs, NewTask, TaskField, TaskStatus } from './types';
 
 export interface PendingIds {

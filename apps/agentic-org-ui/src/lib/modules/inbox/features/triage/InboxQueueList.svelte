@@ -10,6 +10,7 @@
 	import Inbox from '@lucide/svelte/icons/inbox';
 	import RotateCcw from '@lucide/svelte/icons/rotate-ccw';
 	import { formatSnoozeReturn } from './snooze-presets';
+	import { rowStateOf, rowStateLabelOf } from './triage-row-state';
 	import {
 		highlightSegments,
 		isDeniedOutcome,
@@ -20,6 +21,7 @@
 		type TriageOrder,
 		type TriageTab
 	} from './triage-model';
+
 	let {
 		groups,
 		visibleCount,
@@ -58,20 +60,6 @@
 	const countLabel = $derived(
 		visibleCount === 1 ? '1 item in view' : `${visibleCount} items in view`
 	);
-
-	function rowStateOf(item: TriageItem): 'handled' | 'snoozed' | 'urgent' | 'pending' {
-		if (item.state === 'handled') return 'handled';
-		if (item.state === 'snoozed') return 'snoozed';
-		return item.urgent ? 'urgent' : 'pending';
-	}
-
-	function rowStateLabelOf(item: TriageItem): string {
-		const state = rowStateOf(item);
-		if (state === 'handled') return 'Handled';
-		if (state === 'snoozed') return 'Snoozed';
-		if (state === 'urgent') return 'Urgent';
-		return item.typeLabel;
-	}
 </script>
 
 {#snippet highlighted(text: string)}

@@ -171,12 +171,13 @@ describe('createHttpWorkItemsApi', () => {
 		]);
 	});
 
-	it('replays the same canonical task and command IDs with staged attachments after a lost create reply', async () => {
+	it('replays the same canonical task and command IDs with staged attachments after lost or unreadable create replies', async () => {
 		let requests = 0;
 		const { api, submit } = makeApi(
 			async () => ok({}),
 			async (_path, body) => {
 				if (requests++ === 0) throw new Error('Connection closed');
+				if (requests === 2) return ok({});
 				const b = body as Record<string, unknown>;
 				return ok({
 					task: { ...SAMPLE_TASK_WIRE, id: b.task_id, key: 'T-A2', title: b.title }
@@ -198,8 +199,13 @@ describe('createHttpWorkItemsApi', () => {
 			severity: null
 		} as const satisfies Parameters<typeof api.create>[1];
 		await expect(api.create('org-1', draft)).rejects.toMatchObject({ code: 'unavailable' });
+		await expect(api.create('org-1', draft)).rejects.toMatchObject({
+			code: 'unavailable',
+			message: 'The created work item could not be read.'
+		});
 		const created = await api.create('org-1', draft);
 		expect(submit.mock.calls[1]).toEqual(submit.mock.calls[0]);
+		expect(submit.mock.calls[2]).toEqual(submit.mock.calls[0]);
 		expect(created.ref).toBe('T-A2');
 		const [path, payload] = submit.mock.calls[0] as [string, Record<string, unknown>];
 		expect(path).toBe('/api/v1/organizations/org-1/tasks');

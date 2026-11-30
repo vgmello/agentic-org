@@ -89,6 +89,7 @@
 				<Button
 					variant="ghost"
 					size="sm"
+					class="[@media(width<=720px)]:min-h-11 [@media(pointer:coarse)]:min-h-11"
 					aria-label="Open thread with {entry.thread.with}"
 					onclick={(event) => {
 						threadOpener = event.currentTarget;

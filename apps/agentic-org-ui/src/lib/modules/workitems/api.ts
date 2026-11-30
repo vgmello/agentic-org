@@ -14,8 +14,6 @@ import type {
 	FixHow,
 	NewTask,
 	Priority,
-	PrivateNote,
-	PrivateNotesFeed,
 	Severity,
 	TaskCost,
 	TaskDetail,
@@ -26,6 +24,7 @@ import type {
 	WorkQueue,
 	WorkScope
 } from './types';
+import type { PrivateNote, PrivateNotesFeed } from './private-note-types';
 
 /**
  * What the Work screens read and change (work-items-ux, feature-requests-ux, costs-and-insights-ux §2 and §4). Every

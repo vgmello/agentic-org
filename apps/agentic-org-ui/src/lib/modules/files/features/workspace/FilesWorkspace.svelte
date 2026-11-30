@@ -3,6 +3,7 @@
 	import AttachmentField from '$lib/components/attachments/AttachmentField.svelte';
 	import AttachmentGallery from '$lib/components/attachments/AttachmentGallery.svelte';
 	import { artifactStatusLabel, type StagedAttachment } from '$lib/components/attachments/model';
+	import { selectClass, textareaClass } from '$lib/components/classes';
 	import Loaded from '$lib/components/Loaded.svelte';
 	import SkeletonRows from '$lib/components/SkeletonRows.svelte';
 	import { Resource } from '$lib/components/resource.svelte';
@@ -253,7 +254,7 @@
 					<label for="{uid}-description" class="text-sm/6 font-medium text-fg">Description</label>
 					<textarea
 						id="{uid}-description"
-						class="mt-1 block w-full rounded-md border border-input bg-transparent px-2.5 py-1 text-base focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-50 md:text-sm"
+						class="mt-1 disabled:opacity-50 {textareaClass}"
 						rows={2}
 						bind:value={description}
 						maxlength={280}
@@ -263,7 +264,7 @@
 					<label for="{uid}-status" class="text-sm/6 font-medium text-fg">Status</label>
 					<select
 						id="{uid}-status"
-						class="ml-2 rounded-md bg-surface px-2 py-1 text-sm/6 text-fg outline-1 outline-line focus-visible:outline-focus"
+						class="mt-1 disabled:opacity-50 {selectClass}"
 						bind:value={status}
 						disabled={busy}
 					>

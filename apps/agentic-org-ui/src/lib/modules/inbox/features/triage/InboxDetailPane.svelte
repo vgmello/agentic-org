@@ -1,7 +1,6 @@
 <script lang="ts">
 	import { onDestroy, tick } from 'svelte';
 	import { resolve } from '$app/paths';
-	import AttachmentGallery from '$lib/components/attachments/AttachmentGallery.svelte';
 	import { toast } from 'svelte-sonner';
 	import ArrowLeft from '@lucide/svelte/icons/arrow-left';
 	import Inbox from '@lucide/svelte/icons/inbox';
@@ -9,6 +8,7 @@
 	import { openPersonOnClick } from '$lib/platform/workspace/person-panel.svelte';
 	import InboxDetailActivity from './InboxDetailActivity.svelte';
 	import InboxDetailDecisionActions from './InboxDetailDecisionActions.svelte';
+	import InboxDetailDescription from './InboxDetailDescription.svelte';
 	import InboxDetailRequestFields from './InboxDetailRequestFields.svelte';
 	import { formatSnoozeReturn } from './snooze-presets';
 	import { highlightSegments, type InboxCommentEntry, type TriageItem } from './triage-model';
@@ -339,11 +339,12 @@
 				</h2>
 			</header>
 
-			{#if item.why}<p class="triage-description">{@render highlighted(item.why)}</p>{/if}
-			{#if item.inboxItem?.attachments?.length}<AttachmentGallery
-					attachments={item.inboxItem.attachments}
-					compact
-				/>{/if}
+			<InboxDetailDescription
+				why={item.why}
+				attachments={item.inboxItem?.attachments}
+				{highlighted}
+			/>
+
 			<InboxDetailRequestFields
 				{item}
 				{copiedKey}
@@ -553,11 +554,6 @@
 	.triage-from-link:focus-visible {
 		outline: 2px solid var(--focus);
 		outline-offset: 2px;
-	}
-	.triage-description {
-		max-width: 75ch;
-		color: var(--exec-body);
-		overflow-wrap: anywhere;
 	}
 	.triage-ink {
 		color: var(--exec-ink);

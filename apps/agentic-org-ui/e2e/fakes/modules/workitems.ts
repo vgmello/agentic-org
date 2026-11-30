@@ -10,6 +10,7 @@ import { unavailableCall } from '$lib/platform/unavailable-api';
 import type { OrgSnapshot } from '$lib/proto';
 import type { AssignableTask, WorkRow, WorkState } from '$lib/modules/members';
 import type { ProjectRow } from '$lib/modules/projects/types';
+import type { PrivateNote } from '../../../src/lib/modules/workitems/private-note-types';
 import type { WorkItemsApi } from '../../../src/lib/modules/workitems/api';
 import { OUTCOME_UNKNOWN, canAllowOnce } from '../../../src/lib/modules/workitems/budget';
 import { normalizeRef } from '../../../src/lib/modules/workitems/present';
@@ -21,7 +22,6 @@ import type {
 	Choices,
 	Comment,
 	EmployeeRef,
-	PrivateNote,
 	ProjectChoice,
 	TaskBudget,
 	TaskCost,

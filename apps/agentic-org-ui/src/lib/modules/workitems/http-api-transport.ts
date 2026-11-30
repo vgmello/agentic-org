@@ -8,13 +8,8 @@ import {
 	type GatewayReply
 } from '$lib/platform/http/gateway-errors';
 import { inferTaskField, isWireProject, isWireTaskView } from './http-api-payloads';
-import {
-	buildOrgLookup,
-	type OrgLookup,
-	type WireProject,
-	type WireTaskInspect,
-	type WireTaskView
-} from './wire-map';
+import { buildOrgLookup, type OrgLookup } from './wire-map';
+import type { WireProject, WireTaskInspect, WireTaskView } from './wire-types';
 
 export function orgBase(orgId: string): string {
 	return `/api/v1/organizations/${encodeURIComponent(orgId)}`;
