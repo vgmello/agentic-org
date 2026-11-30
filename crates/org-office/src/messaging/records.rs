@@ -19,7 +19,7 @@ use org_store::{DurablePath, Id, Sha256};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::organization::records::yaml::{canonical_json, RecordError};
+use crate::organization::records::yaml::{canonical_json, canonical_json_bytes, RecordError};
 
 /// Schema version written to all durable messaging JSON envelopes (`doc-90`).
 pub const SCHEMA_VERSION: u32 = 1;
@@ -629,9 +629,9 @@ pub fn dm_conversation_id(organization_id: &Id, a: &Id, b: &Id) -> Id {
 
 pub fn encode_json<T: Serialize>(value: &T) -> Vec<u8> {
     let val = serde_json::to_value(value).expect("messaging record serializes");
-    let mut out = canonical_json(&val);
-    out.push('\n');
-    out.into_bytes()
+    let mut out = canonical_json_bytes(&val);
+    out.push(b'\n');
+    out
 }
 
 pub fn decode_json<T: for<'de> Deserialize<'de>>(bytes: &[u8]) -> Result<T, RecordError> {
