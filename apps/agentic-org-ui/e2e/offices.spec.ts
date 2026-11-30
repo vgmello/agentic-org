@@ -670,10 +670,9 @@ test(
 	async ({ page, browserName }) => {
 		await openOffices(page);
 		const opener = rows(page).first().getByRole('button');
-		await page
-			.getByRole('navigation', { name: 'Main', exact: true })
-			.getByRole('link', { name: 'Offices', exact: true })
-			.focus();
+		const previouslyFocused = addOffice(page);
+		await previouslyFocused.focus();
+		await expect(previouslyFocused).toBeFocused();
 		// WebKit doesn't focus a button on pointer activation. Exercise the same path in Chromium.
 		if (browserName === 'webkit') await opener.click();
 		else await opener.dispatchEvent('click');
