@@ -211,6 +211,8 @@ export function createHttpActivityApi(deps: HttpActivityApiDeps): ActivityApi {
 			openMailbox: inboxRes.status === 'fulfilled' ? openMailbox : undefined,
 			authorizedConversationIds:
 				chatRes.status === 'fulfilled' ? chatRes.value.authorizedConversationIds : undefined,
+			deniedConversationIds:
+				chatRes.status === 'fulfilled' ? chatRes.value.deniedConversationIds : undefined,
 			organizationEmpty:
 				rows.length === 0 && !(chatRes.status === 'fulfilled' && chatRes.value.hasMessages)
 		};
@@ -223,8 +225,14 @@ export function createHttpActivityApi(deps: HttpActivityApiDeps): ActivityApi {
 			limit: number,
 			signal?: AbortSignal
 		): Promise<ActivityPage> {
-			const { rows, messaging, organizationEmpty, authorizedConversationIds, openMailbox } =
-				await collectRows(organizationId, query, signal);
+			const {
+				rows,
+				messaging,
+				organizationEmpty,
+				authorizedConversationIds,
+				deniedConversationIds,
+				openMailbox
+			} = await collectRows(organizationId, query, signal);
 			const matching = rows.filter((row) => matchesQuery(row, query));
 			return {
 				rows: matching.slice(0, limit),
@@ -232,6 +240,7 @@ export function createHttpActivityApi(deps: HttpActivityApiDeps): ActivityApi {
 				organizationEmpty,
 				sources: { messaging, git: 'ok' },
 				authorizedConversationIds,
+				deniedConversationIds,
 				openMailbox
 			};
 		},

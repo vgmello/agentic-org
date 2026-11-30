@@ -192,6 +192,7 @@ export async function readChatFeed(
 		messages: lists.flatMap((page) => page.messages),
 		hasMessages: visible.some((conversation) => conversation.hasMessages),
 		authorizedConversationIds: visible.map(({ id }) => id),
+		deniedConversationIds: [...denied],
 		nextCursor: lists[0]?.nextCursor
 	};
 }

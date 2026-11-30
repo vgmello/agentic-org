@@ -13,6 +13,7 @@ export class ConversationAccess {
 	private organizationId: string | undefined;
 	private readonly allowed = new SvelteSet<string>();
 	private sequence = 0;
+	private scopeStartedAfter = 0;
 	private latestListing = 0;
 	private deniedThrough = 0;
 	private latestMailbox = 0;
@@ -25,6 +26,7 @@ export class ConversationAccess {
 			this.allowed.clear();
 			this.latestListing = 0;
 			this.latestMailbox = 0;
+			this.scopeStartedAfter = this.sequence;
 			this.deniedThrough = this.sequence;
 		}
 		return ++this.sequence;
@@ -32,6 +34,10 @@ export class ConversationAccess {
 
 	allows(id: string | undefined): boolean {
 		return id === undefined || this.allowed.has(id);
+	}
+
+	isInScope(read: number): boolean {
+		return read > this.scopeStartedAfter;
 	}
 
 	isFresh(read: number): boolean {

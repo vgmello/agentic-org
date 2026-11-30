@@ -58,6 +58,21 @@ test(
 		await expect(loadOlder).toHaveCount(0);
 		await expect(thread.getByRole('list', { name: 'Messages' })).toBeFocused();
 		await shot(page, 'activity-thread-older');
+
+		const previousAttachment = thread.getByText('Previous brief.pdf', { exact: true });
+		await expect(previousAttachment).toBeVisible();
+		await page.evaluate(() => {
+			window.dispatchEvent(
+				new CustomEvent('mock-activity-thread-invalidated', { detail: 'updated' })
+			);
+		});
+		await expect(thread.getByText('Reply posted while this thread was open')).toBeVisible();
+		await expect(thread.getByText('Updated brief.pdf', { exact: true })).toBeVisible();
+		await expect(previousAttachment).toHaveCount(0);
+		await expect(earlier).toHaveCount(1);
+		await expect(recent).toHaveCount(1);
+		await expect(loadOlder).toHaveCount(0);
+		await shot(page, 'activity-thread-refreshed');
 	}
 );
 

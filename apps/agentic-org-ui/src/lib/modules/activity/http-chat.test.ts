@@ -23,5 +23,6 @@ it('withdraws only conversations authoritatively denied after the visibility lis
 		{}
 	);
 	expect(feed.authorizedConversationIds).toEqual(['temporary', 'visible']);
+	expect(feed.deniedConversationIds).toEqual(['missing', 'forbidden']);
 	expect(feed.messages.map(({ id }) => id)).toEqual(['root']);
 });

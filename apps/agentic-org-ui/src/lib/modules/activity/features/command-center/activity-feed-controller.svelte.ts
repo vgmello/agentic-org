@@ -1,6 +1,6 @@
 import { createContext } from 'svelte';
 import { activityApi as defaultActivityApi } from '$lib/modules/activity/api';
-import type { ActivityPage, ActivityQuery, ActivityRow } from '$lib/modules/activity/types';
+import type { ActivityFeedResult, ActivityQuery, ActivityRow } from '$lib/modules/activity/types';
 import { inboxApi as defaultInboxApi } from '$lib/modules/inbox/api';
 import { openMailboxCoverage, type OpenMailboxCoverage } from '../../open-mailbox';
 import type { InboxItem } from '$lib/modules/inbox/types';
@@ -17,11 +17,7 @@ export { ACTIVITY_FEED_LIMIT };
 export const [getActivityFeed, setActivityFeed] = createContext<ActivityFeedController>();
 
 export interface ActivityFeedApiLike {
-	feed: (
-		id: string,
-		query: ActivityQuery,
-		limit: number
-	) => Promise<Pick<ActivityPage, 'rows' | 'more' | 'authorizedConversationIds' | 'openMailbox'>>;
+	feed(id: string, query: ActivityQuery, limit: number): Promise<ActivityFeedResult>;
 }
 
 export interface ActivityFeedDeps {
@@ -318,12 +314,17 @@ export class ActivityFeedController {
 		void this.activityApi
 			.feed(id, query, ACTIVITY_FEED_LIMIT)
 			.then((res) => {
-				if (seq !== channel.seq || this.isStaleOrg(id)) return;
+				if (this.isStaleOrg(id) || !this.conversationAccess.isInScope(read)) return;
+				const current = seq === channel.seq;
 				const ids = res.authorizedConversationIds;
-				const fresh = this.conversationAccess.isFresh(read);
+				const fresh = current && this.conversationAccess.isFresh(read);
 				const granted = ids && fresh && this.conversationAccess.reconcile(read, ids);
-				const mailbox = this.conversationAccess.reconcileMailbox(read, res.openMailbox);
-				if (mailbox || (ids && fresh)) this.pruneChat(mailbox);
+				const denied = res.deniedConversationIds ?? [];
+				// Message reads follow the listing and can deny access after a newer feed request starts.
+				for (const conversationId of denied) this.conversationAccess.deny(conversationId);
+				const mailbox = current && this.conversationAccess.reconcileMailbox(read, res.openMailbox);
+				if (denied.length || mailbox || (ids && fresh)) this.pruneChat(mailbox);
+				if (!current) return;
 				if (granted) this.scheduleInboxReconcile(id);
 				const rows = this.conversationAccess.feedRows(read, res.rows, fresh ? ids : undefined);
 				const authorized = { rows, more: res.more };

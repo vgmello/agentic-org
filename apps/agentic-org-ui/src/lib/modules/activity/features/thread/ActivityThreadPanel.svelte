@@ -95,8 +95,7 @@
 		try {
 			const found = await activityApi.thread(orgId, selection, request.signal);
 			if (request.signal.aborted) return;
-			// Keep loaded pages when the office confirms access for the same thread.
-			thread = revalidate && thread ? { ...thread, ownerMayReply: found.ownerMayReply } : found;
+			thread = revalidate && thread ? refreshThread(thread, found) : found;
 			phase = 'ready';
 		} catch (e) {
 			if (request.signal.aborted) return;
@@ -107,13 +106,28 @@
 		}
 	}
 
+	function refreshThread(current: ActivityThread, latest: ActivityThread): ActivityThread {
+		const latestIds = new Set(latest.messages.map(({ id }) => id));
+		const carried = current.messages.filter(({ id }) => !latestIds.has(id));
+		const overlaps = carried.length < current.messages.length;
+		return {
+			...latest,
+			messages: [...carried, ...latest.messages].sort((a, b) => a.at.localeCompare(b.at)),
+			// If the refreshed page has moved past loaded messages, page back from the new gap.
+			nextCursor: overlaps ? current.nextCursor : latest.nextCursor
+		};
+	}
+
 	async function loadOlder(event: MouseEvent) {
 		const current = thread;
 		if (!current || current.nextCursor === undefined || loadingOlder) return;
 		const loadButton = event.currentTarget;
 		const orgId = organizationId;
 		const selection = { id: threadId, conversationId };
-		active?.abort();
+		if (active) {
+			revalidatePending = true;
+			active.abort();
+		}
 		const request = new AbortController();
 		active = request;
 		loadingOlder = true;
@@ -128,7 +142,7 @@
 				messages: [
 					...older.messages.filter((message) => !loadedIds.has(message.id)),
 					...current.messages
-				]
+				].sort((a, b) => a.at.localeCompare(b.at))
 			};
 			if (moveFocus) {
 				await tick();

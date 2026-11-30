@@ -8,7 +8,8 @@ import type {
 	ActivityActor,
 	ActivityRow,
 	ActivityRun,
-	ActivityThread
+	ActivityThread,
+	ThreadMessage
 } from '../../../src/lib/modules/activity/types';
 import { mockLatency, mockMode, POC_ORG_ID } from '../mock-mode';
 import { pocActivityRows } from '../poc-dataset';
@@ -26,7 +27,7 @@ interface OrgActivityState {
 }
 const orgStates = new Map<string, OrgActivityState>();
 let failedOlderRead = false;
-let threadRevalidation: 'unavailable' | 'revoked' | undefined;
+let threadRevalidation: 'unavailable' | 'revoked' | 'updated' | undefined;
 let feedAccess: 'revoked' | 'granted' | undefined;
 const pendingLoads = new Map<
 	string,
@@ -245,7 +246,7 @@ export const activityApi: ActivityApi = {
 		const { state } = await load(organizationId);
 		await mockLatency();
 		signal?.throwIfAborted();
-		if (conversationId === 'th-2' && threadRevalidation) {
+		if (conversationId === 'th-2' && threadRevalidation && threadRevalidation !== 'updated') {
 			window.dispatchEvent(new Event('mock-activity-thread-revalidated'));
 			if (threadRevalidation === 'revoked') {
 				throw {
@@ -271,12 +272,38 @@ export const activityApi: ActivityApi = {
 		if (!found) throw new Error('This thread is not available to you.');
 		const base = Date.now();
 		const paged = mockMode().includes('threadpaged');
-		const messages = found.messages.map((m, index) => ({
+		const messages: ThreadMessage[] = found.messages.map((m, index) => ({
 			id: `${threadId}-${index}`,
 			at: new Date(base - m.ago * MINUTE).toISOString(),
 			from: state.people.get(m.from) ?? { id: m.from, name: m.from, kind: 'agent' as const },
 			...(m.body === null ? {} : { body: m.body })
 		}));
+		if (paged && threadRevalidation === 'updated') {
+			const last = messages.at(-1);
+			if (last) {
+				messages.push({
+					...last,
+					id: `${threadId}-live-reply`,
+					at: new Date(base).toISOString(),
+					body: 'Reply posted while this thread was open'
+				});
+			}
+		}
+		const first = messages[0];
+		if (paged && first) {
+			first.attachments = [
+				{
+					id: 'thread-brief',
+					filename: threadRevalidation === 'updated' ? 'Updated brief.pdf' : 'Previous brief.pdf',
+					title: '',
+					uploaded_by_employee_id: first.from.id,
+					mime_type: 'application/pdf',
+					byte_count: 130,
+					artifact_status: 'final',
+					created_at: first.at
+				}
+			];
+		}
 		if (cursor !== undefined && mockMode().includes('threadpaged-revoked')) {
 			throw {
 				source: 'api',
@@ -303,7 +330,8 @@ export const activityApi: ActivityApi = {
 								...messages[0],
 								id: `${threadId}-older`,
 								at: new Date(base - 60 * MINUTE).toISOString(),
-								body: 'Earlier thread message'
+								body: 'Earlier thread message',
+								attachments: undefined
 							},
 							messages[0]
 						]
@@ -312,12 +340,16 @@ export const activityApi: ActivityApi = {
 		};
 	},
 	onThreadInvalidated(_organizationId, onInvalidated) {
-		if (typeof window === 'undefined' || !mockMode().includes('threadinvalidation'))
+		const mode = mockMode();
+		if (
+			typeof window === 'undefined' ||
+			!(mode.includes('threadinvalidation') || mode.includes('threadpaged'))
+		)
 			return () => {};
 		const listener = (event: Event) => {
 			if (!(event instanceof CustomEvent)) return;
 			const state: unknown = event.detail;
-			if (state !== 'revoked' && state !== 'unavailable') return;
+			if (state !== 'revoked' && state !== 'unavailable' && state !== 'updated') return;
 			threadRevalidation = state;
 			onInvalidated();
 		};

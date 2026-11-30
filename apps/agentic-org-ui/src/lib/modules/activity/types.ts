@@ -113,8 +113,15 @@ export interface ActivityPage {
 	sources: ActivitySources;
 	/** Complete Office conversation visibility when that listing succeeded. */
 	authorizedConversationIds?: readonly string[];
+	/** Conversations denied by a message read after the Office listing. */
+	deniedConversationIds?: readonly string[];
 	openMailbox?: import('./open-mailbox').OpenMailboxCoverage;
 }
+
+export type ActivityFeedResult = Pick<
+	ActivityPage,
+	'rows' | 'more' | 'authorizedConversationIds' | 'deniedConversationIds' | 'openMailbox'
+>;
 
 export interface ActivityOptions {
 	teams: { id: string; name: string }[];

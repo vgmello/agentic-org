@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { ActivityPage, ActivityRow } from '$lib/modules/activity/types';
+import type { ActivityFeedResult, ActivityPage, ActivityRow } from '$lib/modules/activity/types';
 import { ActivityFeedController } from './activity-feed-controller.svelte';
 
 function deferred<T>() {
@@ -147,6 +147,55 @@ describe('ActivityFeedController race & disposal guards', () => {
 		expect(ctrl.activityRows).toHaveLength(3);
 		expect(ctrl.activityRows).toEqual(expect.arrayContaining([fresh, sibling, otherConversation]));
 		expect(ctrl.directInboxItems?.map(({ id }) => id)).toEqual(['linked', 'work-inbox']);
+	});
+
+	it('applies an earlier-started feed denial after a newer visible listing and fences pending grants', async () => {
+		const chat: ActivityRow = {
+			...sampleRow('chat'),
+			kind: 'conversation',
+			thread: { id: 'root', conversationId: 'conv', with: 'Channel' }
+		};
+		const work = sampleRow('work');
+		const visible = { rows: [chat, work], more: 0, authorizedConversationIds: ['conv'] };
+		const denial = deferred<ActivityFeedResult>();
+		const inFlightGrant = deferred<ActivityFeedResult>();
+		let source = Promise.resolve<ActivityFeedResult>(visible);
+		const ctrl = new ActivityFeedController({
+			activityApi: { feed: () => source },
+			inboxApi: { list: async () => [] },
+			getOrganizationId: () => 'org-a',
+			getActiveAllQuery: () => ({ kind: 'all' }),
+			getActiveDecisionQuery: () => ({ kind: 'decision' }),
+			isDecisionTabActive: () => true,
+			refreshShell: async () => undefined
+		});
+
+		source = denial.promise;
+		ctrl.fetchDecisionFeed('org-a', { kind: 'decision' }, true);
+		source = Promise.resolve(visible);
+		ctrl.fetchMainFeed('org-a', { kind: 'all' }, true);
+		await source;
+		expect(ctrl.activityRows).toEqual([chat, work]);
+
+		source = inFlightGrant.promise;
+		ctrl.fetchMainFeed('org-a', { kind: 'all' }, false);
+		denial.resolve({
+			rows: [],
+			more: 0,
+			authorizedConversationIds: [],
+			deniedConversationIds: ['conv']
+		});
+		await denial.promise;
+		expect(ctrl.activityRows).toEqual([work]);
+
+		inFlightGrant.resolve(visible);
+		await inFlightGrant.promise;
+		expect(ctrl.activityRows).toEqual([work]);
+
+		source = Promise.resolve(visible);
+		ctrl.fetchMainFeed('org-a', { kind: 'all' }, false);
+		await source;
+		expect(ctrl.activityRows).toEqual([chat, work]);
 	});
 
 	it('withdraws missing message-only Inbox rows without removing uncaptured older samples or Work rows', async () => {
