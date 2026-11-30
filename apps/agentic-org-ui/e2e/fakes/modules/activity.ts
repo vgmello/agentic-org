@@ -152,28 +152,37 @@ export const activityApi: ActivityApi = {
 		const matching = empty
 			? []
 			: state.rows
+					.flatMap((row): ActivityRow[] => {
+						if (row.id !== 'a4' || !mode.includes('threadinvalidation') || !row.thread)
+							return [row];
+						return [
+							{
+								...row,
+								attachments: [
+									{
+										id: 'revoked-thread-pdf',
+										filename: 'Milestone brief.pdf',
+										title: '',
+										uploaded_by_employee_id: row.actor.id,
+										mime_type: 'application/pdf',
+										byte_count: 130,
+										artifact_status: 'final',
+										created_at: row.at
+									}
+								]
+							},
+							{
+								...row,
+								id: 'a4-sibling',
+								preview: 'Another message in the same conversation.',
+								thread: { ...row.thread, id: 'th-2-sibling' }
+							}
+						];
+					})
 					.filter((row) => matchesQuery(row, query))
 					.sort((a, b) => b.at.localeCompare(a.at));
 		return {
-			rows: matching.slice(0, limit).map((row) =>
-				row.id === 'a4' && mode.includes('threadinvalidation')
-					? {
-							...row,
-							attachments: [
-								{
-									id: 'revoked-thread-pdf',
-									filename: 'Milestone brief.pdf',
-									title: '',
-									uploaded_by_employee_id: row.actor.id,
-									mime_type: 'application/pdf',
-									byte_count: 130,
-									artifact_status: 'final',
-									created_at: row.at
-								}
-							]
-						}
-					: row
-			),
+			rows: matching.slice(0, limit),
 			more: Math.max(0, matching.length - limit),
 			organizationEmpty: empty,
 			sources: {
@@ -197,17 +206,22 @@ export const activityApi: ActivityApi = {
 				.sort((a, b) => a.name.localeCompare(b.name))
 		};
 	},
-	async thread(organizationId, { id: threadId }, signal, cursor): Promise<ActivityThread> {
+	async thread(
+		organizationId,
+		{ id: threadId, conversationId },
+		signal,
+		cursor
+	): Promise<ActivityThread> {
 		const { state } = await load(organizationId);
 		await mockLatency();
 		signal?.throwIfAborted();
-		if (threadRevalidation) {
+		if (conversationId === 'th-2' && threadRevalidation) {
 			window.dispatchEvent(new Event('mock-activity-thread-revalidated'));
 			if (threadRevalidation === 'revoked') {
 				throw {
 					source: 'api',
 					code: 'not_authorized',
-					message: 'This thread is not available to you.'
+					message: 'This conversation is not available to you.'
 				};
 			}
 			throw new Error('The office could not read this thread.');

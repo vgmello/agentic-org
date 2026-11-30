@@ -29,7 +29,7 @@
 		organizationId,
 		target,
 		title,
-		onDenied,
+		onConversationDenied,
 		onCloseAutoFocus
 	}: {
 		open: boolean;
@@ -37,7 +37,7 @@
 		target: ActivityThreadTarget;
 		/** Who the thread is with, for the panel's title. */
 		title: string;
-		onDenied: (organizationId: string, target: ActivityThreadTarget) => void;
+		onConversationDenied: (organizationId: string, conversationId: string) => void;
 		onCloseAutoFocus?: (event: Event) => void;
 	} = $props();
 
@@ -56,11 +56,12 @@
 		return error.code === 'not_found' || error.code === 'not_authorized';
 	}
 
-	function fail(error: AppError, orgId: string, selection: ActivityThreadTarget) {
+	function fail(error: AppError, orgId: string, deniedConversationId: string) {
 		thread = undefined;
 		failure = error.message;
 		phase = 'error';
-		if (revoked(error)) onDenied(orgId, selection);
+		// With both IDs, Office checks conversation access and treats the thread ID as a filter.
+		if (revoked(error)) onConversationDenied(orgId, deniedConversationId);
 	}
 
 	function finish(request: AbortController, orgId: string, selection: ActivityThreadTarget) {
@@ -95,7 +96,7 @@
 		} catch (e) {
 			if (request.signal.aborted) return;
 			const error = toAppError(e);
-			if (!revalidate || revoked(error)) fail(error, orgId, selection);
+			if (!revalidate || revoked(error)) fail(error, orgId, selection.conversationId);
 		} finally {
 			finish(request, orgId, selection);
 		}
@@ -131,7 +132,7 @@
 		} catch (error) {
 			if (request.signal.aborted) return;
 			const appError = toAppError(error);
-			if (revoked(appError)) fail(appError, orgId, selection);
+			if (revoked(appError)) fail(appError, orgId, selection.conversationId);
 			else {
 				olderFailure = appError.message;
 			}

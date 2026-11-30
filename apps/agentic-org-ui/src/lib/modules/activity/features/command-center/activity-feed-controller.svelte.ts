@@ -1,7 +1,7 @@
 import { createContext } from 'svelte';
 import { SvelteSet } from 'svelte/reactivity';
 import { activityApi as defaultActivityApi } from '$lib/modules/activity/api';
-import type { ActivityQuery, ActivityRow, ActivityThreadTarget } from '$lib/modules/activity/types';
+import type { ActivityQuery, ActivityRow } from '$lib/modules/activity/types';
 import { inboxApi as defaultInboxApi } from '$lib/modules/inbox/api';
 import type { InboxItem } from '$lib/modules/inbox/types';
 import { ACTIVITY_FEED_LIMIT, FeedChannel } from './activity-feed-channel.svelte';
@@ -10,8 +10,8 @@ import type { FeedPhase } from './assembly-model';
 export { ACTIVITY_FEED_LIMIT };
 export const [getActivityFeed, setActivityFeed] = createContext<ActivityFeedController>();
 
-function threadKey(orgId: string, target: ActivityThreadTarget): string {
-	return JSON.stringify([orgId, target.conversationId, target.id]);
+function conversationKey(orgId: string, conversationId: string): string {
+	return JSON.stringify([orgId, conversationId]);
 }
 
 export interface ActivityFeedApiLike {
@@ -36,7 +36,7 @@ export interface ActivityFeedDeps {
 export class ActivityFeedController {
 	private readonly main = new FeedChannel();
 	private readonly decision = new FeedChannel();
-	private readonly deniedThreads = new SvelteSet<string>();
+	private readonly deniedConversations = new SvelteSet<string>();
 
 	directInboxItems = $state.raw<InboxItem[] | undefined>(undefined);
 	inboxPhase = $state<FeedPhase>('loading');
@@ -132,12 +132,14 @@ export class ActivityFeedController {
 	}
 
 	private mayShowRow(id: string, row: ActivityRow): boolean {
-		return !row.thread || !this.deniedThreads.has(threadKey(id, row.thread));
+		return (
+			!row.thread || !this.deniedConversations.has(conversationKey(id, row.thread.conversationId))
+		);
 	}
 
-	denyThread(id: string, target: ActivityThreadTarget): void {
+	denyConversation(id: string, conversationId: string): void {
 		if (this.isStaleOrg(id)) return;
-		this.deniedThreads.add(threadKey(id, target));
+		this.deniedConversations.add(conversationKey(id, conversationId));
 		const keep = (row: ActivityRow) => this.mayShowRow(id, row);
 		this.main.filterRows(keep);
 		this.decision.filterRows(keep);

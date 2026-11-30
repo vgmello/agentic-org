@@ -62,7 +62,7 @@ describe('ActivityFeedController race & disposal guards', () => {
 		expect(ctrl.feedMore).toBe(0);
 	});
 
-	it('suppresses the denied thread across cached, buffered, and refreshed rows', async () => {
+	it('suppresses every root in a denied conversation across cached, buffered, and refreshed rows', async () => {
 		const target = { id: 'root', conversationId: 'conv', with: 'Channel' };
 		const denied: ActivityRow = { ...sampleRow('denied'), kind: 'conversation', thread: target };
 		const sibling = { ...denied, id: 'sibling', thread: { ...target, id: 'other-root' } };
@@ -88,13 +88,13 @@ describe('ActivityFeedController race & disposal guards', () => {
 		const refreshing = deferred<{ rows: ActivityRow[]; more: number }>();
 		source = refreshing.promise;
 		ctrl.fetchMainFeed('org-a', { kind: 'all' }, false);
-		ctrl.handleLiveRow('org-a', { ...denied, id: 'same-thread-buffered' });
-		ctrl.denyThread('org-a', target);
-		expect(ctrl.activityRows).toEqual([sibling, otherConversation]);
+		ctrl.handleLiveRow('org-a', { ...sibling, id: 'same-conversation-buffered' });
+		ctrl.denyConversation('org-a', target.conversationId);
+		expect(ctrl.activityRows).toEqual([otherConversation]);
 		refreshing.resolve({ rows, more: 0 });
 		await source;
-		ctrl.handleLiveRow('org-a', { ...denied, id: 'same-thread-live' });
-		expect(ctrl.activityRows).toEqual([sibling, otherConversation]);
+		ctrl.handleLiveRow('org-a', { ...sibling, id: 'same-conversation-live' });
+		expect(ctrl.activityRows).toEqual([otherConversation]);
 	});
 
 	it('ignores in-flight responses after dispose()', async () => {

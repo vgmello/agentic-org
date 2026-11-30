@@ -34,6 +34,6 @@
 	organizationId={selection.organizationId}
 	target={selection.target}
 	title={selection.target.with}
-	onDenied={(orgId, target) => feed.denyThread(orgId, target)}
+	onConversationDenied={(orgId, conversationId) => feed.denyConversation(orgId, conversationId)}
 	onCloseAutoFocus={restoreFocus}
 />

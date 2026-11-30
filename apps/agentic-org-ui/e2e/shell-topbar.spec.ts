@@ -90,11 +90,18 @@ test(
 			'Milestone one, today: everyone updates their task before the stand-up.',
 			{ exact: true }
 		);
+		const sibling = main.getByText('Another message in the same conversation.', { exact: true });
 		const attachment = main.getByText('Milestone brief.pdf', { exact: true });
 		const opener = main.getByRole('button', { name: 'Open thread with 7 members', exact: true });
 		await expect(preview).toBeVisible();
+		await expect(sibling).toBeVisible();
 		await expect(attachment).toBeVisible();
-		await opener.click();
+		await expect(opener).toHaveCount(2);
+		await main
+			.getByRole('listitem')
+			.filter({ hasText: 'Milestone one, today:' })
+			.getByRole('button', { name: 'Open thread with 7 members', exact: true })
+			.click();
 		const thread = page.getByRole('dialog', { name: 'Thread with 7 members' });
 		const messages = thread.getByRole('list', { name: 'Messages' });
 		const reply = thread.getByRole('link', { name: 'Reply in Chat' });
@@ -120,13 +127,14 @@ test(
 		await expect(reply).toBeVisible();
 
 		await invalidate('revoked');
-		await expect(thread.getByText('This thread is not available to you.')).toBeVisible();
+		await expect(thread.getByText('This conversation is not available to you.')).toBeVisible();
 		await expect(messages).toHaveCount(0);
 		await expect(reply).toHaveCount(0);
 		await shot(page, 'activity-thread-revoked');
 		await page.keyboard.press('Escape');
 		await expect(thread).toBeHidden();
 		await expect(preview).toHaveCount(0);
+		await expect(sibling).toHaveCount(0);
 		await expect(attachment).toHaveCount(0);
 		await expect(opener).toHaveCount(0);
 		await expect(
