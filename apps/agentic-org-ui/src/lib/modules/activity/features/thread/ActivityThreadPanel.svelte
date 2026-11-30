@@ -29,6 +29,7 @@
 		organizationId,
 		target,
 		title,
+		onDenied,
 		onCloseAutoFocus
 	}: {
 		open: boolean;
@@ -36,6 +37,7 @@
 		target: ActivityThreadTarget;
 		/** Who the thread is with, for the panel's title. */
 		title: string;
+		onDenied: (organizationId: string, target: ActivityThreadTarget) => void;
 		onCloseAutoFocus?: (event: Event) => void;
 	} = $props();
 
@@ -54,10 +56,11 @@
 		return error.code === 'not_found' || error.code === 'not_authorized';
 	}
 
-	function fail(error: AppError) {
+	function fail(error: AppError, orgId: string, selection: ActivityThreadTarget) {
 		thread = undefined;
 		failure = error.message;
 		phase = 'error';
+		if (revoked(error)) onDenied(orgId, selection);
 	}
 
 	function finish(request: AbortController, orgId: string, selection: ActivityThreadTarget) {
@@ -92,7 +95,7 @@
 		} catch (e) {
 			if (request.signal.aborted) return;
 			const error = toAppError(e);
-			if (!revalidate || revoked(error)) fail(error);
+			if (!revalidate || revoked(error)) fail(error, orgId, selection);
 		} finally {
 			finish(request, orgId, selection);
 		}
@@ -128,7 +131,7 @@
 		} catch (error) {
 			if (request.signal.aborted) return;
 			const appError = toAppError(error);
-			if (revoked(appError)) fail(appError);
+			if (revoked(appError)) fail(appError, orgId, selection);
 			else {
 				olderFailure = appError.message;
 			}

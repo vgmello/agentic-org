@@ -1,11 +1,18 @@
+import { createContext } from 'svelte';
+import { SvelteSet } from 'svelte/reactivity';
 import { activityApi as defaultActivityApi } from '$lib/modules/activity/api';
-import type { ActivityQuery, ActivityRow } from '$lib/modules/activity/types';
+import type { ActivityQuery, ActivityRow, ActivityThreadTarget } from '$lib/modules/activity/types';
 import { inboxApi as defaultInboxApi } from '$lib/modules/inbox/api';
 import type { InboxItem } from '$lib/modules/inbox/types';
 import { ACTIVITY_FEED_LIMIT, FeedChannel } from './activity-feed-channel.svelte';
 import type { FeedPhase } from './assembly-model';
 
 export { ACTIVITY_FEED_LIMIT };
+export const [getActivityFeed, setActivityFeed] = createContext<ActivityFeedController>();
+
+function threadKey(orgId: string, target: ActivityThreadTarget): string {
+	return JSON.stringify([orgId, target.conversationId, target.id]);
+}
 
 export interface ActivityFeedApiLike {
 	feed: (
@@ -29,6 +36,7 @@ export interface ActivityFeedDeps {
 export class ActivityFeedController {
 	private readonly main = new FeedChannel();
 	private readonly decision = new FeedChannel();
+	private readonly deniedThreads = new SvelteSet<string>();
 
 	directInboxItems = $state.raw<InboxItem[] | undefined>(undefined);
 	inboxPhase = $state<FeedPhase>('loading');
@@ -121,6 +129,18 @@ export class ActivityFeedController {
 
 	private isStaleOrg(id: string): boolean {
 		return this.destroyed || id !== this.deps.getOrganizationId();
+	}
+
+	private mayShowRow(id: string, row: ActivityRow): boolean {
+		return !row.thread || !this.deniedThreads.has(threadKey(id, row.thread));
+	}
+
+	denyThread(id: string, target: ActivityThreadTarget): void {
+		if (this.isStaleOrg(id)) return;
+		this.deniedThreads.add(threadKey(id, target));
+		const keep = (row: ActivityRow) => this.mayShowRow(id, row);
+		this.main.filterRows(keep);
+		this.decision.filterRows(keep);
 	}
 
 	private maybeFinishReconnect(id: string): void {
@@ -282,7 +302,8 @@ export class ActivityFeedController {
 			.feed(id, query, ACTIVITY_FEED_LIMIT)
 			.then((res) => {
 				if (seq !== channel.seq || this.isStaleOrg(id)) return;
-				if (channel.applySuccess(id, query, res)) this.deps.onBannerMayDismiss?.(id);
+				const authorized = { ...res, rows: res.rows.filter((row) => this.mayShowRow(id, row)) };
+				if (channel.applySuccess(id, query, authorized)) this.deps.onBannerMayDismiss?.(id);
 				this.nowMs = Date.now();
 				if (channel.pendingReconcile && isActive()) {
 					channel.pendingReconcile = false;
@@ -365,7 +386,8 @@ export class ActivityFeedController {
 		}
 	}
 
-	handleLiveRow(row: ActivityRow): void {
+	handleLiveRow(id: string, row: ActivityRow): void {
+		if (this.isStaleOrg(id) || !this.mayShowRow(id, row)) return;
 		if (this.main.applyLiveRow(row, this.deps.getActiveAllQuery())) this.nowMs = Date.now();
 		if (
 			this.deps.isDecisionTabActive() &&

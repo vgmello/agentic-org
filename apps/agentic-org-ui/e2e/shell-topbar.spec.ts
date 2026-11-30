@@ -85,7 +85,16 @@ test(
 		await enterMockedOrganization(page);
 		await visit(page, '/activity?mock=threadinvalidation');
 		await page.getByRole('main').getByRole('button', { name: 'Activity', exact: true }).click();
-		await page.getByRole('button', { name: 'Open thread with 7 members', exact: true }).click();
+		const main = page.getByRole('main');
+		const preview = main.getByText(
+			'Milestone one, today: everyone updates their task before the stand-up.',
+			{ exact: true }
+		);
+		const attachment = main.getByText('Milestone brief.pdf', { exact: true });
+		const opener = main.getByRole('button', { name: 'Open thread with 7 members', exact: true });
+		await expect(preview).toBeVisible();
+		await expect(attachment).toBeVisible();
+		await opener.click();
 		const thread = page.getByRole('dialog', { name: 'Thread with 7 members' });
 		const messages = thread.getByRole('list', { name: 'Messages' });
 		const reply = thread.getByRole('link', { name: 'Reply in Chat' });
@@ -115,6 +124,16 @@ test(
 		await expect(messages).toHaveCount(0);
 		await expect(reply).toHaveCount(0);
 		await shot(page, 'activity-thread-revoked');
+		await page.keyboard.press('Escape');
+		await expect(thread).toBeHidden();
+		await expect(preview).toHaveCount(0);
+		await expect(attachment).toHaveCount(0);
+		await expect(opener).toHaveCount(0);
+		await expect(
+			main.getByRole('button', { name: 'Open thread with Mira Castillo' }).first()
+		).toBeVisible();
+		await expect(main.locator('.stream-body')).toBeFocused();
+		await shot(page, 'activity-revoked-row-removed');
 	}
 );
 

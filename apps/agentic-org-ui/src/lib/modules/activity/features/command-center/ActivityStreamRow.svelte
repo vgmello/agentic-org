@@ -11,26 +11,26 @@
 	import Inbox from '@lucide/svelte/icons/inbox';
 	import MessageSquare from '@lucide/svelte/icons/message-square';
 	import Play from '@lucide/svelte/icons/play';
-	import ActivityThreadPanel from '../thread/ActivityThreadPanel.svelte';
+	import type { ActivityStreamThreadSelection } from './ActivityStreamThread.svelte';
 	import type { StreamEntry } from './assembly-model';
 
 	let {
 		entry,
 		when,
 		isExpanded,
-		onToggleRunLog
+		onToggleRunLog,
+		onOpenThread
 	}: {
 		entry: StreamEntry;
 		when: { text: string; full: string; iso?: string };
 		isExpanded: boolean;
 		onToggleRunLog: (id: string) => void;
+		onOpenThread: (selection: ActivityStreamThreadSelection) => void;
 	} = $props();
 
 	const hasLog = $derived(Boolean(entry.run?.log && entry.run.log.length > 0));
 	const getOrganizationId = useAttachmentOrgId();
 	const organizationId = $derived(getOrganizationId?.());
-	let threadOpen = $state(false);
-	let threadOpener: HTMLElement | undefined = $state();
 </script>
 
 <li class="stream-row">
@@ -92,24 +92,17 @@
 					class="[@media(width<=720px)]:min-h-11 [@media(pointer:coarse)]:min-h-11"
 					aria-label="Open thread with {entry.thread.with}"
 					onclick={(event) => {
-						threadOpener = event.currentTarget;
-						threadOpen = true;
+						if (!entry.thread || !organizationId) return;
+						const opener = event.currentTarget;
+						onOpenThread({
+							target: entry.thread,
+							organizationId,
+							opener,
+							fallback: opener.closest<HTMLElement>('.stream-body')
+						});
 					}}>Open thread</Button
 				>
 			</div>
-			{#if threadOpener}
-				<ActivityThreadPanel
-					bind:open={threadOpen}
-					{organizationId}
-					target={entry.thread}
-					title={entry.thread.with}
-					onCloseAutoFocus={(event) => {
-						if (!threadOpener?.isConnected) return;
-						event.preventDefault();
-						threadOpener.focus();
-					}}
-				/>
-			{/if}
 		{/if}
 
 		{#if entry.run}

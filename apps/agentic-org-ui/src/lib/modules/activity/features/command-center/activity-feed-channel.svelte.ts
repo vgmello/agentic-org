@@ -24,6 +24,11 @@ export class FeedChannel {
 		this.buffered = [];
 	}
 
+	filterRows(keep: (row: ActivityRow) => boolean): void {
+		this.rows = this.rows?.filter(keep);
+		this.buffered = this.buffered.filter(keep);
+	}
+
 	beginFetch(showLoading: boolean, preserveBuffer: boolean): number {
 		const nextSeq = ++this.seq;
 		this.inFlight = true;

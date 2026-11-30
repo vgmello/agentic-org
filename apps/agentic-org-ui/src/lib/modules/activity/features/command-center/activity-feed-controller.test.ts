@@ -62,6 +62,41 @@ describe('ActivityFeedController race & disposal guards', () => {
 		expect(ctrl.feedMore).toBe(0);
 	});
 
+	it('suppresses the denied thread across cached, buffered, and refreshed rows', async () => {
+		const target = { id: 'root', conversationId: 'conv', with: 'Channel' };
+		const denied: ActivityRow = { ...sampleRow('denied'), kind: 'conversation', thread: target };
+		const sibling = { ...denied, id: 'sibling', thread: { ...target, id: 'other-root' } };
+		const otherConversation = {
+			...denied,
+			id: 'other',
+			thread: { ...target, conversationId: 'other-conv' }
+		};
+		const rows = [denied, sibling, otherConversation];
+		let source = Promise.resolve({ rows, more: 0 });
+		const ctrl = new ActivityFeedController({
+			activityApi: { feed: () => source },
+			getOrganizationId: () => 'org-a',
+			getActiveAllQuery: () => ({ kind: 'all' }),
+			getActiveDecisionQuery: () => ({ kind: 'decision' }),
+			isDecisionTabActive: () => false,
+			refreshShell: async () => undefined
+		});
+		ctrl.fetchMainFeed('org-a', { kind: 'all' }, true);
+		await source;
+		expect(ctrl.activityRows).toEqual(rows);
+
+		const refreshing = deferred<{ rows: ActivityRow[]; more: number }>();
+		source = refreshing.promise;
+		ctrl.fetchMainFeed('org-a', { kind: 'all' }, false);
+		ctrl.handleLiveRow('org-a', { ...denied, id: 'same-thread-buffered' });
+		ctrl.denyThread('org-a', target);
+		expect(ctrl.activityRows).toEqual([sibling, otherConversation]);
+		refreshing.resolve({ rows, more: 0 });
+		await source;
+		ctrl.handleLiveRow('org-a', { ...denied, id: 'same-thread-live' });
+		expect(ctrl.activityRows).toEqual([sibling, otherConversation]);
+	});
+
 	it('ignores in-flight responses after dispose()', async () => {
 		const req = deferred<{ rows: ActivityRow[]; more: number }>();
 		const ctrl = new ActivityFeedController({
