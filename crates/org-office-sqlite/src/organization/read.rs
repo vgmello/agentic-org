@@ -57,6 +57,13 @@ macro_rules! sqlite_read {
                 all(db, sql, vec![text(scope)], office_code_row)
             }
 
+            fn office_code_by_code(&self, code: &str) -> Result<Option<OfficeCode>, EngineError> {
+                let (db, scope) = self.view()?;
+                let sql = "SELECT code, office_id, issued_at, retired_at FROM office_codes \
+                           WHERE organization_id = ?1 AND code = ?2";
+                one(db, sql, vec![text(scope), text(code)], office_code_row)
+            }
+
             fn role(&self, id: &Id) -> Result<Option<Role>, EngineError> {
                 let (db, scope) = self.view()?;
                 let sql = select(ROLE, "roles", " AND id = ?2", "id");
@@ -122,6 +129,18 @@ macro_rules! sqlite_read {
                      WHERE organization_id = ?1 ORDER BY id"
                 );
                 all(db, &sql, vec![text(scope)], hire_request_row)
+            }
+
+            fn hire_request_for_employee(
+                &self,
+                employee_id: &Id,
+            ) -> Result<Option<HireRequest>, EngineError> {
+                let (db, scope) = self.view()?;
+                let sql = format!(
+                    "SELECT {HIRE_REQUEST} FROM hire_requests \
+                     WHERE organization_id = ?1 AND employee_id = ?2"
+                );
+                one(db, &sql, vec![text(scope), text(employee_id.as_str())], hire_request_row)
             }
 
             fn team_limit_request(&self, id: &Id) -> Result<Option<TeamLimitRequest>, EngineError> {

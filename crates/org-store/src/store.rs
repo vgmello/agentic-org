@@ -24,7 +24,7 @@ use crate::{
     path::DurablePath,
     sequences::FeedPosition,
     state::{Core, Flow, Limits, Reply},
-    writer::{self, Job, UnitOfWork},
+    writer::{self, Admit, Job, UnitOfWork},
 };
 
 mod consumers;
@@ -158,7 +158,26 @@ impl<E: Engine> Store<E> {
     where
         F: FnMut(&mut UnitOfWork<'_, E>) -> Result<Change, Refusal> + Send + 'static,
     {
-        self.enqueue(op, durable, false, decide)
+        self.enqueue(op, durable, false, None, decide)
+    }
+
+    /// Like [Self::submit], with a read-only admission predicate run on the current
+    /// writer transaction immediately before receipt lookup. Earlier accepted
+    /// operations in the batch are visible. A refusal answers without reading or
+    /// writing a receipt or executing the decision. Admission may run again if the
+    /// writer retries the transaction.
+    pub fn submit_with_admission<F, A>(
+        &self,
+        op: Operation,
+        durable: bool,
+        admit: A,
+        decide: F,
+    ) -> Result<Reply, StoreError>
+    where
+        F: FnMut(&mut UnitOfWork<'_, E>) -> Result<Change, Refusal> + Send + 'static,
+        A: Fn(&E::Tx) -> Result<(), Refusal> + Send + 'static,
+    {
+        self.enqueue(Some(op), durable, false, Some(Box::new(admit)), decide)
     }
 
     /// Runs `decide`, entry framing, projector application and engine validation on the
@@ -169,7 +188,7 @@ impl<E: Engine> Store<E> {
     where
         F: FnMut(&mut UnitOfWork<'_, E>) -> Result<Change, Refusal> + Send + 'static,
     {
-        self.enqueue(None, false, true, decide)
+        self.enqueue(None, false, true, None, decide)
     }
 
     fn enqueue<F>(
@@ -177,6 +196,7 @@ impl<E: Engine> Store<E> {
         op: Option<Operation>,
         durable: bool,
         dry_run: bool,
+        admit: Option<Admit<E>>,
         decide: F,
     ) -> Result<Reply, StoreError>
     where
@@ -187,6 +207,7 @@ impl<E: Engine> Store<E> {
             op,
             durable,
             dry_run,
+            admit,
             decide: Box::new(decide),
             to,
         };

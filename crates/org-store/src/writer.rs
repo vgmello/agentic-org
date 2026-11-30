@@ -16,7 +16,7 @@ use crate::{
         Ack, Bytes, Change, FileChange, Operation, Outcome, Receipt, Refusal, Sha256, Timestamp,
     },
     engine::{CorePort, CoreRead, Engine, Mark},
-    error::{JournalError, StoreError},
+    error::{EngineError, JournalError, StoreError},
     files::{FileOp, Files},
     hooks::Site,
     journal::{positions_between, Entry, EntryDraft, FileDraft, JournalPoint, OperationRecord},
@@ -30,11 +30,15 @@ use crate::{
 pub(crate) type Decide<E> =
     Box<dyn FnMut(&mut UnitOfWork<'_, E>) -> Result<Change, Refusal> + Send + 'static>;
 
+/// An opt-in current-authority check, without access to writer mutations.
+pub(crate) type Admit<E> = Box<dyn Fn(&<E as Engine>::Tx) -> Result<(), Refusal> + Send + 'static>;
+
 /// One submitted operation, as the writer takes it from the store's queue.
 pub(crate) struct Job<E: Engine> {
     pub(crate) op: Option<Operation>,
     pub(crate) durable: bool,
     pub(crate) dry_run: bool,
+    pub(crate) admit: Option<Admit<E>>,
     pub(crate) decide: Decide<E>,
     pub(crate) to: SyncSender<Result<Reply, StoreError>>,
 }
@@ -99,6 +103,32 @@ enum Abort {
     Ended(StoreError),
     /// A crash point: the process is dead.
     Crash,
+}
+
+impl<E: Engine> Job<E> {
+    /// Only a refusal answers the job at this point. Successful admission leaves
+    /// the receipt and decision to the writer.
+    fn admission_reply(&self, tx: &E::Tx) -> Option<Result<Slot, Abort>> {
+        let admit = self.admit.as_ref()?;
+        Some(match catch_unwind(AssertUnwindSafe(|| admit(tx))) {
+            Ok(Ok(())) => return None,
+            Ok(Err(Refusal::Rejected(bytes))) => Ok(Slot::Done(Ok(Reply {
+                outcome: Outcome::Rejected,
+                bytes,
+            }))),
+            Ok(Err(Refusal::Invalid(StoreError::Engine(error)))) => engine_failed(error),
+            Ok(Err(Refusal::Invalid(error))) => Ok(Slot::Done(Err(error))),
+            Err(_) => Ok(Slot::Done(Err(StoreError::Panicked))),
+        })
+    }
+}
+
+fn engine_failed(error: EngineError) -> Result<Slot, Abort> {
+    if error.transaction_ended {
+        Err(Abort::Ended(error.into()))
+    } else {
+        Ok(Slot::Done(Err(error.into())))
+    }
 }
 
 /// One run of the batch in one transaction.
@@ -300,17 +330,13 @@ impl<E: Engine> Writer<E> {
         ControlFlow::Continue(())
     }
 
-    /// The four steps of one operation: receipt, decide, frame, apply.
+    /// Admit when requested, then check the receipt, decide, frame and apply.
     fn one(&self, tx: &mut E::Tx, job: &mut Job<E>, attempt: &mut Attempt) -> Result<Slot, Abort> {
         let core = &self.core;
-        let engine_failed = |error: crate::error::EngineError| {
-            if error.transaction_ended {
-                Err(Abort::Ended(error.into()))
-            } else {
-                Ok(Slot::Done(Err(error.into())))
-            }
-        };
-        // 1. A retry is matched before any validation of current state.
+        if let Some(reply) = job.admission_reply(tx) {
+            return reply;
+        }
+        // 1. Match a retry before running the operation's decision.
         if !job.dry_run {
             if let Some(op) = &job.op {
                 match tx.receipt(&op.id) {

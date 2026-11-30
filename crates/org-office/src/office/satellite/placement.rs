@@ -34,12 +34,11 @@ impl crate::store::open::StoreOp for ReadPlacementContextOp {
                 .map_err(org_store::StoreError::Engine)?;
             let mut employee_offices = std::collections::BTreeMap::new();
             for req in hires {
-                if req.state == crate::organization::records::HireState::Hired {
-                    if let (Some(emp_id), Some(oid)) = (req.employee_id, req.proposal.office_id) {
-                        if enrolled.contains(&oid) {
-                            employee_offices.insert(emp_id.as_str().to_owned(), oid);
-                        }
-                    }
+                if let Some((emp_id, oid)) = req
+                    .hired_placement()
+                    .filter(|(_, oid)| enrolled.contains(*oid))
+                {
+                    employee_offices.insert(emp_id.as_str().to_owned(), oid.to_owned());
                 }
             }
             Ok(PlacementContext {

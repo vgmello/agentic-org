@@ -42,6 +42,8 @@ pub trait OrganizationRead: CoreRead {
     fn offices(&self) -> Result<Vec<Office>, EngineError>;
     /// Every code HQ has issued, current and retired, in the order of the file.
     fn office_codes(&self) -> Result<Vec<OfficeCode>, EngineError>;
+    /// One issued office code, current or retired, by code.
+    fn office_code_by_code(&self, code: &str) -> Result<Option<OfficeCode>, EngineError>;
     fn role(&self, id: &Id) -> Result<Option<Role>, EngineError>;
     /// In order of ID.
     fn roles(&self) -> Result<Vec<Role>, EngineError>;
@@ -55,6 +57,11 @@ pub trait OrganizationRead: CoreRead {
     /// Whether any employee, of any status, has this handle.
     fn handle_in_use(&self, handle: &str) -> Result<bool, EngineError>;
     fn hire_request(&self, id: &Id) -> Result<Option<HireRequest>, EngineError>;
+    /// The hire request whose resulting employee is `employee_id`, if any.
+    fn hire_request_for_employee(
+        &self,
+        employee_id: &Id,
+    ) -> Result<Option<HireRequest>, EngineError>;
     /// In order of ID.
     fn hire_requests(&self) -> Result<Vec<HireRequest>, EngineError>;
     fn team_limit_request(&self, id: &Id) -> Result<Option<TeamLimitRequest>, EngineError>;
