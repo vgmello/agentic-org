@@ -31,16 +31,18 @@ pub(super) fn install_attachment_flags(db: &Connection) -> rusqlite::Result<()> 
         "{refresh} WHERE (organization_id, message_id) IN
             (SELECT organization_id, message_id FROM message_attachments)"
     ))?;
-    // The SQL identifiers are fixed by this adapter. Partial indexes contain only matching
-    // messages, so a sparse filter can seek past plain history before reading message bodies.
-    for flag in ["has_image", "has_file"] {
+    // Index each supported equality prefix before the chronological columns. The paired
+    // index lets a rare combination seek directly even when each flag is common on its own.
+    for (suffix, flags) in [
+        ("has_image", "has_image"),
+        ("has_file", "has_file"),
+        ("attachment_flags", "has_image, has_file"),
+    ] {
         db.execute_batch(&format!(
-            "CREATE INDEX messaging_history_by_{flag} ON messaging_history_order
-                (organization_id, conversation_id, created_at, local_seq, message_id)
-                WHERE {flag} = 1;
-             CREATE INDEX messaging_thread_history_by_{flag} ON messaging_history_order
-                (organization_id, conversation_id, thread_id, created_at, local_seq, message_id)
-                WHERE {flag} = 1;"
+            "CREATE INDEX messaging_history_by_{suffix} ON messaging_history_order
+                (organization_id, conversation_id, {flags}, created_at, local_seq, message_id);
+             CREATE INDEX messaging_thread_history_by_{suffix} ON messaging_history_order
+                (organization_id, conversation_id, thread_id, {flags}, created_at, local_seq, message_id);"
         ))?;
     }
     for (event, row) in [("INSERT", "new"), ("DELETE", "old")] {
@@ -117,11 +119,13 @@ fn filtered(
 fn chronological_index(filter: ConversationMessageFilter<'_>) -> &'static str {
     match (
         filter.thread_id.is_some(),
-        filter.attachments.has_image == Some(true),
-        filter.attachments.has_file == Some(true),
+        filter.attachments.has_image.is_some(),
+        filter.attachments.has_file.is_some(),
     ) {
-        (true, true, _) => "messaging_thread_history_by_has_image",
-        (false, true, _) => "messaging_history_by_has_image",
+        (true, true, true) => "messaging_thread_history_by_attachment_flags",
+        (false, true, true) => "messaging_history_by_attachment_flags",
+        (true, true, false) => "messaging_thread_history_by_has_image",
+        (false, true, false) => "messaging_history_by_has_image",
         (true, false, true) => "messaging_thread_history_by_has_file",
         (false, false, true) => "messaging_history_by_has_file",
         (true, false, false) => "messaging_history_by_thread",

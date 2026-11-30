@@ -269,10 +269,12 @@ fn messaging_query_index_upgrade_preserves_backward_cursors() {
          DROP TRIGGER messaging_read_request_answer_INSERT;
          DROP TRIGGER messaging_read_request_answer_UPDATE;
          DROP TRIGGER messaging_read_request_answer_DELETE;
+         DROP TRIGGER messaging_classified_read_request;
          DROP TRIGGER messaging_origin_order_insert;
          DROP TRIGGER messaging_origin_order_update;
          DROP TABLE messaging_unordered_channel_origins;
          DROP TABLE messaging_read_request_deliveries;
+         DROP TABLE messaging_read_request_outcomes;
          DROP TABLE messaging_history_order;
          DROP TABLE messaging_conversation_senders;
          DROP INDEX messages_by_thread;

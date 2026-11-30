@@ -50,14 +50,29 @@ pub(super) fn install_read_request_deliveries(db: &Connection) -> rusqlite::Resu
            ON messaging_read_request_deliveries(organization_id, employee_id, message_id) WHERE is_open IS NOT 0;
          CREATE INDEX messaging_unclassified_read_requests
            ON messaging_read_request_deliveries(organization_id, message_id) WHERE is_open IS NULL;
+         CREATE TABLE messaging_read_request_outcomes (
+           organization_id TEXT NOT NULL,
+           message_id TEXT NOT NULL,
+           is_open INTEGER NOT NULL CHECK (is_open IN (0, 1)),
+           PRIMARY KEY (organization_id, message_id),
+           FOREIGN KEY (organization_id, message_id) REFERENCES messages(organization_id, id)
+             ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED
+         ) STRICT, WITHOUT ROWID;
+         CREATE TRIGGER messaging_classified_read_request AFTER INSERT ON messaging_read_request_outcomes
+         BEGIN
+           UPDATE messaging_read_request_deliveries SET is_open = new.is_open
+            WHERE organization_id = new.organization_id AND message_id = new.message_id AND is_open IS NULL;
+         END;
          INSERT INTO messaging_read_request_deliveries(organization_id, employee_id, message_id)
            SELECT s.organization_id, s.employee_id, s.message_id FROM message_recipient_states s
            JOIN messages m ON m.organization_id = s.organization_id AND m.id = s.message_id
            WHERE s.state = 'read' AND m.kind = 'request';",
     )?;
     let from_delivery =
-        "INSERT INTO messaging_read_request_deliveries(organization_id, employee_id, message_id)
-        SELECT new.organization_id, new.employee_id, new.message_id FROM messages m
+        "INSERT INTO messaging_read_request_deliveries(organization_id, employee_id, message_id, is_open)
+        SELECT new.organization_id, new.employee_id, new.message_id, outcome.is_open FROM messages m
+          LEFT JOIN messaging_read_request_outcomes outcome
+            ON outcome.organization_id = m.organization_id AND outcome.message_id = m.id
          WHERE m.organization_id = new.organization_id AND m.id = new.message_id
            AND m.kind = 'request' AND new.state = 'read';";
     let from_message = "INSERT OR IGNORE INTO messaging_read_request_deliveries(organization_id, employee_id, message_id)
@@ -79,6 +94,8 @@ pub(super) fn install_read_request_deliveries(db: &Connection) -> rusqlite::Resu
          CREATE TRIGGER messaging_read_request_message_kind AFTER UPDATE OF kind ON messages
            WHEN new.kind IS NOT old.kind AND (old.kind = 'request' OR new.kind = 'request')
            BEGIN
+             DELETE FROM messaging_read_request_outcomes
+               WHERE organization_id = old.organization_id AND message_id = old.id;
              DELETE FROM messaging_read_request_deliveries
                WHERE organization_id = old.organization_id AND message_id = old.id AND old.kind = 'request';
              {from_message}
@@ -86,6 +103,7 @@ pub(super) fn install_read_request_deliveries(db: &Connection) -> rusqlite::Resu
          CREATE TRIGGER messaging_read_request_metadata AFTER UPDATE OF metadata_json ON messages
            WHEN new.kind = 'request' AND old.metadata_json IS NOT new.metadata_json
            BEGIN
+             DELETE FROM messaging_read_request_outcomes WHERE organization_id = new.organization_id AND message_id = new.id;
              UPDATE messaging_read_request_deliveries SET is_open = NULL
                WHERE organization_id = new.organization_id AND message_id = new.id;
            END;"
@@ -95,6 +113,8 @@ pub(super) fn install_read_request_deliveries(db: &Connection) -> rusqlite::Resu
         db.execute_batch(&format!(
             "CREATE TRIGGER messaging_read_request_answer_{event} AFTER {event} ON messaging_answers
              BEGIN
+               DELETE FROM messaging_read_request_outcomes
+                 WHERE organization_id = {row}.organization_id AND message_id = {row}.message_id;
                UPDATE messaging_read_request_deliveries SET is_open = NULL
                  WHERE organization_id = {row}.organization_id AND message_id = {row}.message_id;
              END;"
@@ -104,15 +124,17 @@ pub(super) fn install_read_request_deliveries(db: &Connection) -> rusqlite::Resu
 }
 
 pub(crate) fn classify_read_requests(db: &Connection) -> rusqlite::Result<()> {
+    // An ask's classification is independent of recipient-state snapshot replacement.
+    // Only keys invalidated by an ask or answer change need to be classified again.
     db.prepare_cached(&format!(
-        "UPDATE messaging_read_request_deliveries AS delivery
-         SET is_open = EXISTS (
-             SELECT 1 FROM messages m
-              WHERE m.organization_id = delivery.organization_id AND m.id = delivery.message_id
-                AND m.kind = 'request' AND valid_ask_card(m.metadata_json -> '$.card')
-                AND {SELECTED_ASK_IS_OPEN}
-         )
-         WHERE is_open IS NULL"
+        "INSERT INTO messaging_read_request_outcomes(organization_id, message_id, is_open)
+         SELECT m.organization_id, m.id,
+                CASE WHEN valid_ask_card(m.metadata_json -> '$.card') THEN {SELECTED_ASK_IS_OPEN} ELSE 0 END
+           FROM (SELECT DISTINCT organization_id, message_id
+                   FROM messaging_read_request_deliveries INDEXED BY messaging_unclassified_read_requests
+                  WHERE is_open IS NULL) pending
+           CROSS JOIN messages m ON m.organization_id = pending.organization_id AND m.id = pending.message_id
+          WHERE m.kind = 'request'"
     ))?
     .execute([])?;
     Ok(())

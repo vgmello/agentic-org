@@ -348,6 +348,63 @@ fn owner_page_keeps_read_asks_until_the_selected_outcome_closes_them() {
 }
 
 #[test]
+fn replacing_delivery_states_reuses_ask_classifications() {
+    let mut costs = Vec::new();
+    for size in [400, 10_000] {
+        let (mut db, _dir) = fixture(size);
+        let card =
+            r#"{"card":{"questions":[],"wait_ms":60000,"wait_until":"2026-12-01T00:00:00Z"}}"#;
+        db.execute(
+            "UPDATE messages SET kind = 'request', metadata_json = ?2
+             WHERE organization_id = ?1 AND origin_sequence % 20 = 0",
+            params![ORG, card],
+        )
+        .unwrap();
+        inbox::classify_read_requests(&db).unwrap();
+        let conv = conversation_ids().remove(0);
+        db.execute(
+            "CREATE TEMP TABLE snapshot AS SELECT * FROM message_recipient_states
+             WHERE organization_id = ?1 AND conversation_id = ?2 AND employee_id = ?3",
+            params![ORG, conv.as_str(), VIEWER],
+        )
+        .unwrap();
+        let tx = db.transaction().unwrap();
+        tx.execute(
+            "DELETE FROM message_recipient_states WHERE organization_id = ?1
+             AND conversation_id = ?2 AND employee_id = ?3",
+            params![ORG, conv.as_str(), VIEWER],
+        )
+        .unwrap();
+        tx.execute(
+            "INSERT INTO message_recipient_states SELECT * FROM snapshot",
+            [],
+        )
+        .unwrap();
+        tx.commit().unwrap();
+        let pending = |db: &Connection| {
+            db.query_row(
+                "SELECT count(*) FROM messaging_read_request_deliveries WHERE is_open IS NULL",
+                [],
+                |row| row.get::<_, i64>(0),
+            )
+            .unwrap()
+        };
+        assert_eq!(pending(&db), 0);
+        db.execute(
+            "UPDATE messages SET metadata_json = ?2 WHERE organization_id = ?1 AND origin_sequence = 20",
+            params![ORG, r#"{"card":{}}"#],
+        )
+        .unwrap();
+        assert_eq!(pending(&db), 1);
+        let steps = profile_steps(&mut db);
+        inbox::classify_read_requests(&db).unwrap();
+        costs.push(steps.load(Ordering::Relaxed));
+        assert_eq!(pending(&db), 0);
+    }
+    assert!(costs[1] < costs[0] + 100, "{costs:?}");
+}
+
+#[test]
 fn invalid_snooze_deadline_keeps_legacy_pagination() {
     let (db, _dir) = fixture(100);
     db.execute(
@@ -452,6 +509,8 @@ fn history_with_a_sparse_image_filter_skips_plain_messages() {
 }
 
 fn profile_steps(db: &mut Connection) -> Arc<AtomicUsize> {
+    // SQLite counts VM steps over the lifetime of the prepared statement.
+    db.flush_prepared_statement_cache();
     let steps = Arc::new(AtomicUsize::new(0));
     let counter = Arc::clone(&steps);
     db.trace_v2(
@@ -496,6 +555,45 @@ fn watcher_seeks_to_the_judged_watermark_for_an_ordered_origin() {
         costs.push(steps.load(Ordering::Relaxed));
     }
     assert!(costs[1] < costs[0] + 100, "{costs:?}");
+}
+
+#[test]
+fn history_seeks_a_rare_pair_of_attachment_flags() {
+    let conv = conversation_ids().remove(0);
+    let mut costs = Vec::new();
+    for size in [400, 10_000] {
+        let (mut db, _dir) = fixture(size);
+        db.execute(
+            "INSERT INTO message_attachments
+                (organization_id, message_id, id, content_ref, media_type, byte_count, content_sha256)
+             SELECT organization_id, id, 'image', 'test-image', 'image/png', 12, printf('%064d',0)
+               FROM messages WHERE organization_id = ?1 AND conversation_id = ?2
+             UNION ALL
+             SELECT organization_id, id, 'file', 'test-file', 'text/plain', 12, printf('%064d',0)
+               FROM messages WHERE organization_id = ?1 AND origin_sequence = 20",
+            params![ORG, conv.as_str()],
+        )
+        .unwrap();
+        let steps = profile_steps(&mut db);
+        let page = history::page(
+            &db,
+            ORG,
+            &conv,
+            ConversationMessageFilter {
+                before_sequence: Some(u64::try_from(size).unwrap()),
+                attachments: AttachmentFilter::new(Some(true), Some(true)),
+                ..Default::default()
+            },
+            true,
+            2,
+        )
+        .unwrap();
+        assert_eq!(page.len(), 1);
+        assert_eq!(page[0].local_seq, 20);
+        assert_eq!(page[0].message.attachments.len(), 2);
+        costs.push(steps.load(Ordering::Relaxed));
+    }
+    assert!(costs[1] < costs[0] + 900, "{costs:?}");
 }
 
 #[test]
