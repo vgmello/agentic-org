@@ -23,9 +23,8 @@ const FROM: &str = " FROM message_recipient_states s
     WHERE s.organization_id = ?1 AND s.employee_id = ?2";
 const SEQUENCE: &str = "coalesce(lm.local_seq, m.origin_sequence)";
 const MAX_RECENT_PREFIX: usize = 256;
-const RECENT_DELIVERIES: &str = "FROM recent
-         CROSS JOIN message_recipient_states s
-           ON s.organization_id = ?1 AND s.employee_id = ?2 AND s.message_id = recent.message_id
+const PAGE_DELIVERY_JOINS: &str = "CROSS JOIN message_recipient_states s
+           ON s.organization_id = ?1 AND s.employee_id = ?2 AND s.message_id = page.message_id
          JOIN messages m ON m.organization_id = s.organization_id AND m.id = s.message_id
          LEFT JOIN messaging_local_meta lm ON lm.organization_id = m.organization_id AND lm.message_id = m.id";
 const SELECTED_ASK_IS_OPEN: &str = "NOT coalesce((
@@ -252,13 +251,16 @@ pub(super) fn owner_page(
             UNION ALL
             SELECT message_id, is_open FROM messaging_read_request_deliveries
              WHERE organization_id = ?1 AND employee_id = ?2 AND is_open IS NOT 0
+         ), page AS MATERIALIZED (
+            SELECT m.id AS message_id, {SEQUENCE} AS wire_seq FROM candidates
+            JOIN message_recipient_states s ON s.organization_id = ?1 AND s.employee_id = ?2 AND s.message_id = candidates.message_id
+            JOIN messages m ON m.organization_id = s.organization_id AND m.id = s.message_id
+            LEFT JOIN messaging_local_meta lm ON lm.organization_id = m.organization_id AND lm.message_id = m.id
+            WHERE {eligibility}
+            ORDER BY wire_seq DESC, message_id DESC LIMIT ?3
          )
-         {} FROM candidates
-         JOIN message_recipient_states s ON s.organization_id = ?1 AND s.employee_id = ?2 AND s.message_id = candidates.message_id
-         JOIN messages m ON m.organization_id = s.organization_id AND m.id = s.message_id
-         LEFT JOIN messaging_local_meta lm ON lm.organization_id = m.organization_id AND lm.message_id = m.id
-         WHERE {eligibility}
-         ORDER BY {SEQUENCE} DESC, m.id DESC LIMIT ?3",
+         {} FROM page {PAGE_DELIVERY_JOINS}
+         ORDER BY page.wire_seq DESC, page.message_id DESC",
                 delivery_select()
             ),
             args,
@@ -284,14 +286,14 @@ fn owner_page_from_recent(
     let prefix = recent_prefix(&mut args, limit, None);
     let sql = format!(
         "{prefix}
-         {} {RECENT_DELIVERIES}
+         {} FROM recent AS page {PAGE_DELIVERY_JOINS}
          LEFT JOIN messaging_read_request_deliveries candidates
            ON candidates.organization_id = s.organization_id
           AND candidates.employee_id = s.employee_id AND candidates.message_id = s.message_id
           AND s.state = 'read'
          WHERE (s.state = 'unread' OR (candidates.message_id IS NOT NULL AND candidates.is_open IS NOT 0))
            AND {eligibility}
-         ORDER BY recent.wire_seq DESC, recent.message_id DESC LIMIT ?3",
+         ORDER BY page.wire_seq DESC, page.message_id DESC LIMIT ?3",
         delivery_select(),
     );
     all(db, &sql, args, delivery_row)
@@ -397,7 +399,10 @@ pub(super) fn page(
     if !snoozed && query.limit <= MAX_RECENT_PREFIX {
         let mut values = vec![text(scope), text(employee_id.as_str())];
         let prefix = recent_prefix(&mut values, query.limit, query.cursor);
-        let mut sql = format!("{prefix} {} {RECENT_DELIVERIES} WHERE 1", delivery_select());
+        let mut sql = format!(
+            "{prefix} {} FROM recent AS page {PAGE_DELIVERY_JOINS} WHERE 1",
+            delivery_select(),
+        );
         // The numeric cursor already bounds the ordered prefix, before its LIMIT.
         append_filters(
             &mut sql,
@@ -407,7 +412,7 @@ pub(super) fn page(
                 ..query
             },
         );
-        sql.push_str(" ORDER BY recent.wire_seq DESC, recent.message_id DESC LIMIT ?");
+        sql.push_str(" ORDER BY page.wire_seq DESC, page.message_id DESC LIMIT ?");
         values.push(Value::Integer(
             i64::try_from(query.limit).unwrap_or(i64::MAX),
         ));
@@ -431,7 +436,6 @@ pub(super) fn page(
             |row| row.get::<_, bool>(0),
         )?
         .unwrap_or(false);
-    let mut sql = format!("{}{tail}", delivery_select());
     let offset = if snoozed {
         query.cursor.unwrap_or(0)
     } else {
@@ -440,16 +444,33 @@ pub(super) fn page(
     let mut result = if invalid {
         snoozed_page_by_legacy_order(db, scope, employee_id, &tail, values, offset, query.limit)?
     } else {
-        sql.push_str(" ORDER BY ");
-        if snoozed {
-            sql.push_str("s.snoozed_until IS NULL, rfc3339_ms(s.snoozed_until), ");
-        }
-        sql.push_str(&format!("{SEQUENCE} DESC, m.id DESC LIMIT ? OFFSET ?"));
+        let (deadline_column, deadline_order) = if snoozed {
+            (
+                "s.snoozed_until IS NULL AS no_deadline, rfc3339_ms(s.snoozed_until) AS deadline,",
+                "no_deadline, deadline, ",
+            )
+        } else {
+            ("", "")
+        };
         values.extend([
             Value::Integer(i64::try_from(query.limit).unwrap_or(i64::MAX)),
             Value::Integer(i64::try_from(offset).unwrap_or(i64::MAX)),
         ]);
-        all(db, &sql, values, delivery_row)?
+        // Only the winning keys and sort columns go through the recipient-wide sort.
+        all(
+            db,
+            &format!(
+                "WITH page AS MATERIALIZED (
+                   SELECT {deadline_column} m.id AS message_id, {SEQUENCE} AS wire_seq
+                   {tail} ORDER BY {deadline_order} wire_seq DESC, message_id DESC LIMIT ? OFFSET ?
+                 )
+                 {} FROM page {PAGE_DELIVERY_JOINS}
+                 ORDER BY {deadline_order} page.wire_seq DESC, page.message_id DESC",
+                delivery_select(),
+            ),
+            values,
+            delivery_row,
+        )?
     };
     attach_page_files(db, scope, result.iter_mut().map(|row| &mut row.message))?;
     Ok(result)

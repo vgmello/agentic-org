@@ -507,12 +507,15 @@ fn inbox_pages_include_older_deliveries_when_the_prefix_is_sparse() {
         params![ORG, VIEWER],
     )
     .unwrap();
-    let page = inbox::owner_page(&db, ORG, &owner, 2).unwrap();
-    assert_eq!(
-        page.iter().map(|row| row.local_seq).collect::<Vec<_>>(),
-        [13, 12]
-    );
-    let page = inbox::page(
+    let body = "Older delivery details. ".repeat(600);
+    db.execute(
+        "UPDATE messages SET body_markdown = ?2
+          WHERE organization_id = ?1 AND origin_sequence = 13",
+        params![ORG, body],
+    )
+    .unwrap();
+    let owner_page = inbox::owner_page(&db, ORG, &owner, 2).unwrap();
+    let chat_page = inbox::page(
         &db,
         ORG,
         &owner,
@@ -522,10 +525,13 @@ fn inbox_pages_include_older_deliveries_when_the_prefix_is_sparse() {
         },
     )
     .unwrap();
-    assert_eq!(
-        page.iter().map(|row| row.local_seq).collect::<Vec<_>>(),
-        [13, 12]
-    );
+    for page in [owner_page, chat_page] {
+        assert_eq!(
+            page.iter().map(|row| row.local_seq).collect::<Vec<_>>(),
+            [13, 12]
+        );
+        assert_eq!(page[0].message.body_markdown, body);
+    }
 }
 
 #[test]
@@ -604,6 +610,17 @@ fn invalid_snooze_deadline_keeps_legacy_pagination() {
         cursor: Some(1),
         ..unread_page()
     };
+    let page = inbox::page(&db, ORG, &Id::parse(VIEWER).unwrap(), query).unwrap();
+    assert_eq!(
+        page.iter().map(|row| row.local_seq).collect::<Vec<_>>(),
+        [80, 90]
+    );
+    db.execute(
+        "UPDATE message_recipient_states SET snoozed_until = NULL
+         WHERE organization_id = ?1 AND origin_sequence = 90",
+        [ORG],
+    )
+    .unwrap();
     let page = inbox::page(&db, ORG, &Id::parse(VIEWER).unwrap(), query).unwrap();
     assert_eq!(
         page.iter().map(|row| row.local_seq).collect::<Vec<_>>(),
