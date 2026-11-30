@@ -4,6 +4,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc, Mutex,
 };
+use std::time::Instant;
 
 use org_proto::attachments::{AttachmentMeta, AttachmentView};
 use org_proto::tasks::{
@@ -23,6 +24,9 @@ use org_store::{
 use serde::{Deserialize, Serialize};
 
 use crate::attachments::records::{AttachmentRecord, MetaPatch};
+use crate::error::{api_refusal, parse_uuid_v7_refusal};
+use crate::organization::ports::OrganizationRead;
+use crate::organization::records::{EmployeeKind, EmployeeStatus, Office, OfficeRole};
 use crate::tasks::features::{
     self, build_task_view, comment_to_wire, decode_refusal, step_to_wire, AddDependency,
     AssignTask, AttachToTask, ChecklistAdd, ChecklistCheck, ChecklistEdit, ChecklistMove,
@@ -98,13 +102,31 @@ fn submit_task<E: OfficeEngine>(
     op: Option<Operation>,
     decide: impl FnMut(&mut org_store::UnitOfWork<'_, E>) -> Result<Change, Refusal> + Send + 'static,
 ) -> Result<Result<(Reply, bool), ApiError>, StoreError> {
+    submit_task_with_admission(store, op, None::<fn(&E::Tx) -> Result<(), Refusal>>, decide)
+}
+
+fn submit_task_with_admission<E: OfficeEngine>(
+    store: &Store<E>,
+    op: Option<Operation>,
+    admit: Option<impl Fn(&E::Tx) -> Result<(), Refusal> + Send + 'static>,
+    decide: impl FnMut(&mut org_store::UnitOfWork<'_, E>) -> Result<Change, Refusal> + Send + 'static,
+) -> Result<Result<(Reply, bool), ApiError>, StoreError> {
     let executed = Arc::new(AtomicBool::new(false));
     let flag = Arc::clone(&executed);
     let mut decide = decide;
-    match store.submit(op, false, move |uow| {
+    let decide = move |uow: &mut org_store::UnitOfWork<'_, E>| {
         flag.store(true, Ordering::Relaxed);
         decide(uow)
-    }) {
+    };
+    let result = match admit {
+        Some(admit) => {
+            let op =
+                op.ok_or_else(|| StoreError::invalid("routed task comment has no operation ID"))?;
+            store.submit_with_admission(op, false, admit, decide)
+        }
+        None => store.submit(op, false, decide),
+    };
+    match result {
         Ok(reply) => Ok(Ok((reply, !executed.load(Ordering::Relaxed)))),
         Err(StoreError::Conflict) => Ok(Err(ApiError::new(
             ErrorCode::OperationReused,
@@ -324,6 +346,16 @@ pub struct TaskCommentOp {
 impl StoreOp for TaskCommentOp {
     type Out = Result<Result<(TasksCommentResult, bool), ApiError>, StoreError>;
     fn run<E: OfficeEngine>(self, store: &Store<E>) -> Self::Out {
+        self.run_with_admission(store, None)
+    }
+}
+
+impl TaskCommentOp {
+    fn run_with_admission<E: OfficeEngine>(
+        self,
+        store: &Store<E>,
+        admit: Option<TaskCommentAdmission>,
+    ) -> <Self as StoreOp>::Out {
         let op = task_op(
             "tasks.comment",
             &self.params.command_id,
@@ -336,7 +368,8 @@ impl StoreOp for TaskCommentOp {
             prepared_files: self.prepared_files,
             authority: self.authority,
         };
-        let (reply, replayed) = match submit_task(store, op, move |uow| {
+        let admit = admit.map(|admit| move |tx: &E::Tx| admit.check(tx));
+        let (reply, replayed) = match submit_task_with_admission(store, op, admit, move |uow| {
             let (change, id, comment, attachments) = cmd.decide(uow)?;
             let meta: Vec<AttachmentMeta> =
                 attachments.iter().map(AttachmentRecord::to_meta).collect();
@@ -379,6 +412,173 @@ impl StoreOp for TaskCommentOp {
         })?;
         Ok(out)
     }
+}
+
+pub(crate) struct TaskCommentFromSatelliteOp {
+    params: TasksCommentParams,
+    admission: TaskCommentAdmission,
+}
+
+impl TaskCommentFromSatelliteOp {
+    pub(crate) fn new(
+        hq_office_id: Id,
+        origin_office_id: &str,
+        actor: &str,
+        params: TasksCommentParams,
+        deadline: Instant,
+    ) -> Result<Self, ApiError> {
+        if !params.attachment_ids.is_empty() {
+            return Err(ApiError::new(
+                ErrorCode::Unavailable,
+                "attaching files to a forwarded comment requires submitting it directly to HQ",
+            ));
+        }
+        let parse = |value, field| {
+            parse_uuid_v7_refusal(value, field).map_err(|refusal| decode_refusal(&refusal))
+        };
+        parse(&params.command_id, "command_id")?;
+        parse(&params.comment_id, "comment_id")?;
+        let admission = TaskCommentAdmission {
+            hq_office_id,
+            origin_office_id: parse(origin_office_id, "origin_office_id")?,
+            actor: parse(actor, "actor")?,
+            task: parse(&params.task, "task")?,
+            deadline,
+        };
+        Ok(Self { params, admission })
+    }
+}
+
+struct TaskCommentAdmission {
+    hq_office_id: Id,
+    origin_office_id: Id,
+    actor: Id,
+    task: Id,
+    deadline: Instant,
+}
+
+impl StoreOp for TaskCommentFromSatelliteOp {
+    type Out = <TaskCommentOp as StoreOp>::Out;
+
+    fn run<E: OfficeEngine>(self, store: &Store<E>) -> Self::Out {
+        TaskCommentOp {
+            actor: self.admission.actor.as_str().to_owned(),
+            params: self.params,
+            prepared_files: PreparedTaskFiles::none(),
+            authority: TaskWriteAuthority::Local {
+                office_id: self.admission.hq_office_id.clone(),
+                role: OfficeRole::Hq,
+                // Admission restricts this route to codes issued to HQ itself.
+                removed_offices: Default::default(),
+            },
+        }
+        .run_with_admission(store, Some(self.admission))
+    }
+}
+
+impl TaskCommentAdmission {
+    fn check(&self, tx: &impl TasksRead) -> Result<(), Refusal> {
+        self.check_deadline()?;
+        let denied = || {
+            api_refusal(
+                ErrorCode::NotAuthorized,
+                "only an active agent placed in the originating satellite may forward a comment",
+            )
+        };
+        if !has_office_role(tx, &self.origin_office_id, OfficeRole::Satellite)?
+            || !tx.employee(&self.actor)?.is_some_and(|actor| {
+                actor.kind == EmployeeKind::Agent && actor.status == EmployeeStatus::Active
+            })
+        {
+            return Err(denied());
+        }
+        let hire = tx.hire_request_for_employee(&self.actor)?;
+        if !hire
+            .as_ref()
+            .and_then(|hire| hire.hired_placement())
+            .is_some_and(|(employee, office)| {
+                employee == &self.actor && office == self.origin_office_id.as_str()
+            })
+        {
+            return Err(denied());
+        }
+        let task = tx
+            .task(&self.task)?
+            .ok_or_else(|| api_refusal(ErrorCode::NotFound, "task not found at HQ"))?;
+        let owner = task_code_office(tx, &task.office_code)?;
+        if !owner.is_some_and(|owner| owner.id == self.hq_office_id && owner.role == OfficeRole::Hq)
+        {
+            return Err(api_refusal(
+                ErrorCode::NotAuthorized,
+                "the task has no known HQ write authority",
+            ));
+        }
+        self.check_deadline()
+    }
+
+    fn check_deadline(&self) -> Result<(), Refusal> {
+        if Instant::now() >= self.deadline {
+            return Err(api_refusal(
+                ErrorCode::Unavailable,
+                "HQ could not admit the task comment before its deadline",
+            ));
+        }
+        Ok(())
+    }
+}
+
+pub(crate) struct ResolveHqTaskCommentTarget {
+    pub(crate) local_office_id: Id,
+    pub(crate) reference: String,
+}
+
+impl ReadOp for ResolveHqTaskCommentTarget {
+    type Out = Result<Option<String>, ApiError>;
+
+    fn read<S: TasksRead>(self, snapshot: &S) -> Result<Self::Out, StoreError> {
+        let Some(task) = snapshot.resolve_task(&self.reference)? else {
+            return Ok(Err(ApiError::new(ErrorCode::NotFound, "task not found")));
+        };
+        if !has_office_role(snapshot, &self.local_office_id, OfficeRole::Satellite)? {
+            return Ok(Err(ApiError::new(
+                ErrorCode::Unavailable,
+                "local task writer topology is unavailable",
+            )));
+        }
+        let owner = task_code_office(snapshot, &task.office_code)?;
+        Ok(match owner {
+            Some(owner) if owner.id == self.local_office_id => Ok(None),
+            Some(owner) if owner.role == OfficeRole::Hq => Ok(Some(task.id.as_str().to_owned())),
+            Some(_) => Err(ApiError::new(
+                ErrorCode::NotAuthorized,
+                "submit comments on this task to its owning office",
+            )),
+            None => Err(ApiError::new(
+                ErrorCode::Unavailable,
+                "task writer topology is unavailable",
+            )),
+        })
+    }
+}
+
+fn has_office_role(
+    view: &impl OrganizationRead,
+    office_id: &Id,
+    role: OfficeRole,
+) -> Result<bool, org_store::EngineError> {
+    Ok(view
+        .office(office_id)?
+        .is_some_and(|office| office.role == role))
+}
+
+fn task_code_office(
+    view: &impl OrganizationRead,
+    code: &str,
+) -> Result<Option<Office>, org_store::EngineError> {
+    let Some(code) = view.office_code_by_code(code)? else {
+        return Ok(None);
+    };
+    view.office(&code.office_id)
 }
 
 fn run_attachment_op<E: OfficeEngine>(

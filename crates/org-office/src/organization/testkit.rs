@@ -194,6 +194,12 @@ macro_rules! memory_read {
             fn organization(&self) -> Result<Option<Organization>, EngineError> { read(self.table(), |t| t.organization.clone()) }
             fn repositories(&self) -> Result<Vec<Repository>, EngineError> { read(self.table(), |t| t.repositories.clone()) }
             fn office_codes(&self) -> Result<Vec<OfficeCode>, EngineError> { read(self.table(), |t| t.office_codes.clone()) }
+            fn office_code_by_code(&self, code: &str) -> Result<Option<OfficeCode>, EngineError> {
+                read(self.table(), |t| t.office_codes.iter().find(|row| row.code == code).cloned())
+            }
+            fn hire_request_for_employee(&self, employee_id: &Id) -> Result<Option<HireRequest>, EngineError> {
+                read(self.table(), |t| t.hire_requests.values().find(|row| row.employee_id.as_ref() == Some(employee_id)).cloned())
+            }
             fn team_by_number(&self, number: u64) -> Result<Option<Team>, EngineError> { read(self.table(), |t| t.teams.values().find(|team| team.number == number).cloned()) }
             fn handle_in_use(&self, handle: &str) -> Result<bool, EngineError> { read(self.table(), |t| t.employees.values().any(|e| e.handle == handle)) }
             fn watching_model(&self) -> Result<Option<WatchingModelSetting>, EngineError> { read(self.table(), |t| t.watching_model.clone()) }

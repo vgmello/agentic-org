@@ -109,6 +109,7 @@ fwd_read!(OrganizationRead for BoxedTx, BoxedSnapshot {
     office(id: &Id) -> Option<Office>;
     offices() -> Vec<Office>;
     office_codes() -> Vec<OfficeCode>;
+    office_code_by_code(code: &str) -> Option<OfficeCode>;
     office_code(office: &Id) -> Option<OfficeCode>;
     role(id: &Id) -> Option<Role>;
     roles() -> Vec<Role>;
@@ -120,6 +121,7 @@ fwd_read!(OrganizationRead for BoxedTx, BoxedSnapshot {
     employees() -> Vec<Employee>;
     handle_in_use(handle: &str) -> bool;
     hire_request(id: &Id) -> Option<HireRequest>;
+    hire_request_for_employee(employee_id: &Id) -> Option<HireRequest>;
     hire_requests() -> Vec<HireRequest>;
     team_limit_request(id: &Id) -> Option<TeamLimitRequest>;
     team_limit_requests() -> Vec<TeamLimitRequest>;

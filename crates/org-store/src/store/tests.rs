@@ -612,6 +612,55 @@ fn two_operations_with_one_id_in_one_batch_decide_once_and_a_durable_retry_waits
 }
 
 #[test]
+fn admission_sees_earlier_writes_in_the_batch_and_precedes_receipts() {
+    let office = Office::new();
+    let store = office.create();
+    let original = office.put_as(&store, 5, "comment", Ack::Committed).unwrap();
+    let (writer_gate, release) = gate(&office, &store);
+    let probe = office.probe.clone();
+    let revoke = office.queue(&store, 0, move |s| {
+        s.submit(None, false, probe.put("revoked", b"yes", Ack::Committed))
+    });
+    let attempts: Vec<_> = [5, 6]
+        .into_iter()
+        .enumerate()
+        .map(|(index, id_number)| {
+            let probe = office.probe.clone();
+            office.queue(&store, index + 1, move |s| {
+                let op = probe.operation(id(id_number), "probe.put", "comment", b"comment");
+                let revoked = probe.path("revoked");
+                s.submit_with_admission(
+                    op,
+                    false,
+                    move |tx| {
+                        if tx.source_hash(&revoked)?.is_some() {
+                            return Err(Refusal::rejected(b"revoked".to_vec()));
+                        }
+                        Ok(())
+                    },
+                    |_| panic!("a refused admission must never decide"),
+                )
+            })
+        })
+        .collect();
+    release.send(()).unwrap();
+    writer_gate.join().unwrap().unwrap();
+    revoke.join().unwrap().unwrap();
+    for attempt in attempts {
+        let reply = attempt.join().unwrap().unwrap();
+        assert_eq!(reply.outcome, Outcome::Rejected);
+        assert_eq!(&*reply.bytes, b"revoked");
+    }
+
+    assert_eq!(cursor(&store).ordinal, 3);
+    assert_eq!(store.read(|s| Ok(s.receipt(&id(6))?)).unwrap().0, None);
+    assert_eq!(
+        office.put_as(&store, 5, "comment", Ack::Committed).unwrap(),
+        original
+    );
+}
+
+#[test]
 fn a_rejection_leaves_a_receipt_only_entry_and_an_invalid_request_leaves_nothing() {
     let office = Office::new();
     let store = office.create();

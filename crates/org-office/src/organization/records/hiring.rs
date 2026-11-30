@@ -223,6 +223,19 @@ pub struct HireRequest {
     pub updated_at: String,
 }
 
+impl HireRequest {
+    /// The explicit placement of a completed hire.
+    pub(crate) fn hired_placement(&self) -> Option<(&Id, &str)> {
+        if self.state != HireState::Hired {
+            return None;
+        }
+        Some((
+            self.employee_id.as_ref()?,
+            self.proposal.office_id.as_deref()?,
+        ))
+    }
+}
+
 pub fn hire_request_path(chain: &[Id], request: &Id) -> Result<DurablePath, StoreError> {
     if chain.is_empty() {
         return Err(StoreError::invalid("a hire request names a team"));

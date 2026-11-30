@@ -3,6 +3,11 @@
 //! Single-office task write authority (`TASK-52`, `TASK-192`) is enforced atomically inside each
 //! mutation's `UnitOfWork` via [`TaskWriteAuthority`] rather than via a pre-commit snapshot check.
 
+#[cfg(test)]
+mod tests;
+
+use std::time::Instant;
+
 use org_proto::attachments::{TASK_ATTACHMENTS_MAX, TASK_COMMENT_ATTACHMENTS_MAX};
 use org_proto::tasks::{
     TaskDependenciesResult, TaskInspectResult, TasksAddDependencyParams, TasksAssignParams,
@@ -13,18 +18,19 @@ use org_proto::tasks::{
     TasksListResult, TasksRemoveDependencyParams, TasksTransitionParams, TasksUnwatchParams,
     TasksUpdateParams, TasksWatchParams,
 };
-use org_proto::ApiError;
+use org_proto::{ApiError, ErrorCode};
 
 use crate::error::OfficeError;
 use crate::model::OfficeRole;
 use crate::office::{storage, Office};
 use crate::organization::records::OfficeRole as RecordOfficeRole;
 use crate::store::open::task_ops::{
-    TaskAddDependencyOp, TaskAssignOp, TaskChecklistAddOp, TaskChecklistCheckOp,
-    TaskChecklistEditOp, TaskChecklistMoveOp, TaskChecklistRemoveOp, TaskCommentOp,
-    TaskCommentsRead, TaskCreateOp, TaskDependenciesRead, TaskFinalSummaryOp, TaskHistoryRead,
-    TaskInspectRead, TaskLabelsRead, TaskListRead, TaskRemoveDependencyOp, TaskTransitionOp,
-    TaskUnwatchOp, TaskUpdateOp, TaskWatchOp,
+    ResolveHqTaskCommentTarget, TaskAddDependencyOp, TaskAssignOp, TaskChecklistAddOp,
+    TaskChecklistCheckOp, TaskChecklistEditOp, TaskChecklistMoveOp, TaskChecklistRemoveOp,
+    TaskCommentFromSatelliteOp, TaskCommentOp, TaskCommentsRead, TaskCreateOp,
+    TaskDependenciesRead, TaskFinalSummaryOp, TaskHistoryRead, TaskInspectRead, TaskLabelsRead,
+    TaskListRead, TaskRemoveDependencyOp, TaskTransitionOp, TaskUnwatchOp, TaskUpdateOp,
+    TaskWatchOp,
 };
 use crate::tasks::features::TaskWriteOutcome;
 use crate::tasks::ops::TaskWriteAuthority;
@@ -221,6 +227,56 @@ impl Office {
             let _ = self.sync_satellite_work_outbox();
         }
         Ok(res)
+    }
+
+    /// Resolves a task reference from one satellite snapshot. A known local task
+    /// stays local. A known HQ task returns its canonical UUIDv7 for forwarding.
+    pub fn resolve_hq_task_comment_target(
+        &self,
+        reference: &str,
+    ) -> Result<Result<Option<String>, ApiError>, OfficeError> {
+        if self.info.role != OfficeRole::Satellite {
+            return Ok(Err(ApiError::new(
+                ErrorCode::InvalidRequest,
+                "HQ comment routing is available on satellite offices",
+            )));
+        }
+        let (result, _) = self
+            .store
+            .read(ResolveHqTaskCommentTarget {
+                local_office_id: self.identity.office_id.clone(),
+                reference: reference.to_owned(),
+            })
+            .map_err(storage)?;
+        Ok(result)
+    }
+
+    /// Runs a plain comment attested by an enrolled satellite. The caller must
+    /// authenticate the peer and hold its activity fence throughout this call.
+    pub fn task_comment_from_satellite(
+        &self,
+        origin_office_id: &str,
+        actor: &str,
+        params: TasksCommentParams,
+        deadline: Instant,
+    ) -> Result<Result<(TasksCommentResult, bool), ApiError>, OfficeError> {
+        if self.info.role != OfficeRole::Hq {
+            return Ok(Err(ApiError::new(
+                ErrorCode::NotAuthorized,
+                "forwarded task comments must be admitted by HQ",
+            )));
+        }
+        let op = match TaskCommentFromSatelliteOp::new(
+            self.identity.office_id.clone(),
+            origin_office_id,
+            actor,
+            params,
+            deadline,
+        ) {
+            Ok(op) => op,
+            Err(error) => return Ok(Err(error)),
+        };
+        self.store.run(op).map_err(storage)
     }
 
     pub fn task_watch(
