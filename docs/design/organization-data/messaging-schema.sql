@@ -241,4 +241,8 @@ CREATE INDEX conversation_read_markers_by_viewer
 CREATE INDEX messages_by_channel_origin
   ON messages(organization_id,conversation_id,(origin_office_id || ':' || origin_incarnation),origin_sequence);
 CREATE INDEX messages_by_channel_origin_time
-  ON messages(organization_id,conversation_id,(origin_office_id || ':' || origin_incarnation),created_at,id);
+  ON messages(organization_id,conversation_id,(origin_office_id || ':' || origin_incarnation),created_at,id)
+  WHERE thread_root_id IS NULL OR also_in_channel = 1;
+CREATE INDEX watchable_messages_by_channel_origin
+  ON messages(organization_id,conversation_id,(origin_office_id || ':' || origin_incarnation),origin_sequence)
+  WHERE thread_root_id IS NULL OR also_in_channel = 1;

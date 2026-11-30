@@ -16,6 +16,52 @@ const FROM: &str = " CROSS JOIN messages m ON m.organization_id = h.organization
     WHERE h.organization_id = ?1 AND h.conversation_id = ?2";
 const WIRE_SEQUENCE: &str = "h.wire_seq";
 
+pub(super) fn install_attachment_flags(db: &Connection) -> rusqlite::Result<()> {
+    // This query layout also stays current when the previous binary writes the same data.
+    let refresh = "UPDATE messaging_history_order SET
+        has_image = EXISTS (SELECT 1 FROM message_attachments a
+            WHERE a.organization_id = messaging_history_order.organization_id
+              AND a.message_id = messaging_history_order.message_id
+              AND a.media_type GLOB 'image/*'),
+        has_file = EXISTS (SELECT 1 FROM message_attachments a
+            WHERE a.organization_id = messaging_history_order.organization_id
+              AND a.message_id = messaging_history_order.message_id
+              AND a.media_type NOT GLOB 'image/*')";
+    db.execute_batch(&format!(
+        "{refresh} WHERE (organization_id, message_id) IN
+            (SELECT organization_id, message_id FROM message_attachments)"
+    ))?;
+    // The SQL identifiers are fixed by this adapter. Partial indexes contain only matching
+    // messages, so a sparse filter can seek past plain history before reading message bodies.
+    for flag in ["has_image", "has_file"] {
+        db.execute_batch(&format!(
+            "CREATE INDEX messaging_history_by_{flag} ON messaging_history_order
+                (organization_id, conversation_id, created_at, local_seq, message_id)
+                WHERE {flag} = 1;
+             CREATE INDEX messaging_thread_history_by_{flag} ON messaging_history_order
+                (organization_id, conversation_id, thread_id, created_at, local_seq, message_id)
+                WHERE {flag} = 1;"
+        ))?;
+    }
+    for (event, row) in [("INSERT", "new"), ("DELETE", "old")] {
+        db.execute_batch(&format!(
+            "CREATE TRIGGER messaging_history_attachment_{event} AFTER {event} ON message_attachments
+             BEGIN {refresh}
+                WHERE organization_id = {row}.organization_id AND message_id = {row}.message_id;
+             END;"
+        ))?;
+    }
+    db.execute_batch(&format!(
+        "CREATE TRIGGER messaging_history_attachment_update AFTER UPDATE ON message_attachments
+         WHEN (old.organization_id, old.message_id, old.media_type)
+              IS NOT (new.organization_id, new.message_id, new.media_type)
+         BEGIN {refresh}
+             WHERE (organization_id, message_id) IN
+                 ((old.organization_id, old.message_id), (new.organization_id, new.message_id));
+         END;"
+    ))
+}
+
 fn filtered(
     sql: &mut String,
     args: &mut Vec<Value>,
@@ -57,15 +103,29 @@ fn filtered(
             " AND (m.thread_root_id IS NULL OR m.thread_root_id = m.id OR m.also_in_channel = 1)",
         );
     }
-    filter_attachments(sql, filter.attachments);
+    for (column, want) in [
+        ("has_image", filter.attachments.has_image),
+        ("has_file", filter.attachments.has_file),
+    ] {
+        if let Some(want) = want {
+            sql.push_str(&format!(" AND h.{column} = {}", u8::from(want)));
+        }
+    }
     Ok(())
 }
 
 fn chronological_index(filter: ConversationMessageFilter<'_>) -> &'static str {
-    if filter.thread_id.is_some() {
-        "messaging_history_by_thread"
-    } else {
-        "messaging_history_by_conversation"
+    match (
+        filter.thread_id.is_some(),
+        filter.attachments.has_image == Some(true),
+        filter.attachments.has_file == Some(true),
+    ) {
+        (true, true, _) => "messaging_thread_history_by_has_image",
+        (false, true, _) => "messaging_history_by_has_image",
+        (true, false, true) => "messaging_thread_history_by_has_file",
+        (false, false, true) => "messaging_history_by_has_file",
+        (true, false, false) => "messaging_history_by_thread",
+        (false, false, false) => "messaging_history_by_conversation",
     }
 }
 
@@ -162,11 +222,42 @@ fn wire_prefix(
     } else {
         "messaging_conversation_by_wire_sequence"
     };
+    let Some(before) = filter
+        .before_sequence
+        .and_then(|seq| i64::try_from(seq).ok())
+    else {
+        return Ok(None);
+    };
+    let mut args = vec![
+        text(scope),
+        text(conversation_id.as_str()),
+        Value::Integer(before),
+        whole((window + 1) as u64)?,
+    ];
+    let thread = if let Some(thread) = filter.thread_id {
+        args.push(text(thread));
+        " AND thread_id = ?5"
+    } else {
+        ""
+    };
+    let eligible = one(
+        db,
+        &format!(
+            "SELECT count(*) FROM (
+               SELECT 1 FROM messaging_history_order INDEXED BY {index}
+               WHERE organization_id = ?1 AND conversation_id = ?2 AND wire_seq < ?3
+                 {thread} LIMIT ?4)"
+        ),
+        args,
+        |row| number(row, 0),
+    )?
+    .unwrap_or_default();
+    if eligible > window as u64 {
+        return Ok(None);
+    }
     let mut sql = "SELECT h.created_at, h.local_seq, h.message_id".to_owned();
     let mut args = vec![text(scope), text(conversation_id.as_str())];
     filtered(&mut sql, &mut args, filter, index)?;
-    sql.push_str(" LIMIT ?");
-    args.push(whole((window + 1) as u64)?);
     let mut positions = all(db, &sql, args, |row| {
         Ok(MessagePosition {
             created_at: row.get(0)?,
@@ -174,9 +265,6 @@ fn wire_prefix(
             id: row.get(2)?,
         })
     })?;
-    if positions.len() > window {
-        return Ok(None);
-    }
     positions.sort_unstable();
     let first = if newest {
         positions.len().saturating_sub(limit)

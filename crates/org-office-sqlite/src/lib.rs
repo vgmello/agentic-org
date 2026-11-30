@@ -554,6 +554,8 @@ impl SqliteTx {
         if db.is_autocommit() || msg_db.is_autocommit() {
             return Err(EngineError::ended("the transaction has ended"));
         }
+        messaging::inbox::classify_read_requests(msg_db)
+            .map_err(|error| failed(msg_db, "classifying read asks", &error))?;
         receipts::put_cursor(db, cursor)?;
         messaging::put_messaging_cursor(msg_db, cursor)?;
         check_references(db)?;

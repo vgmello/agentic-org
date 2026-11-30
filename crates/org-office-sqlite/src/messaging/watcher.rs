@@ -88,23 +88,29 @@ pub(super) fn origins(
     )
 }
 
+const ORIGIN_SEQUENCE_INDEX: &str = "watchable_messages_by_channel_origin";
+
+fn channel_rows(index: &str) -> String {
+    format!(
+        "SELECT {MSG_SELECT} FROM messages m INDEXED BY {index}
+         LEFT JOIN messaging_local_meta lm ON lm.organization_id = m.organization_id AND lm.message_id = m.id
+         WHERE m.organization_id = ?1 AND m.conversation_id = ?2
+           AND (m.origin_office_id || ':' || m.origin_incarnation) = ?3
+           AND (m.thread_root_id IS NULL OR m.also_in_channel = 1)"
+    )
+}
+
 pub(super) fn candidates(
     db: &Connection,
     scope: &str,
     conversation: &Id,
     query: ChannelWatchQuery<'_>,
 ) -> Result<Vec<MessageRecord>, EngineError> {
-    let base = format!(
-        "SELECT {MSG_SELECT} FROM messages m
-         LEFT JOIN messaging_local_meta lm ON lm.organization_id = m.organization_id AND lm.message_id = m.id
-         WHERE m.organization_id = ?1 AND m.conversation_id = ?2
-           AND (m.origin_office_id || ':' || m.origin_incarnation) = ?3
-           AND (m.thread_root_id IS NULL OR m.also_in_channel = 1)"
-    );
     let pending_sql = format!(
-        "{base} AND m.origin_sequence > ?4
+        "{} AND m.origin_sequence > ?4
          AND m.id NOT IN (SELECT value FROM json_each(?5))
-         ORDER BY m.origin_sequence, m.id LIMIT ?6"
+         ORDER BY m.origin_sequence LIMIT ?6",
+        channel_rows(ORIGIN_SEQUENCE_INDEX)
     );
     let origins = origins(db, scope, conversation)?;
     let questions = serde_json::to_string(query.open_questions).expect("question IDs serialize");
@@ -136,14 +142,7 @@ pub(super) fn candidates(
     if pending.is_empty() {
         return Ok(pending);
     }
-    let mut context = judged_context(
-        db,
-        scope,
-        conversation,
-        &base,
-        judged_origins,
-        query.context_limit,
-    )?;
+    let mut context = judged_context(db, scope, conversation, judged_origins, query.context_limit)?;
     context.sort_by(|a, b| (&b.created_at, &b.id).cmp(&(&a.created_at, &a.id)));
     context.truncate(query.context_limit);
     context.append(&mut pending);
@@ -155,7 +154,6 @@ fn judged_context(
     db: &Connection,
     scope: &str,
     conversation: &Id,
-    base: &str,
     origins: Vec<(String, u64)>,
     limit: usize,
 ) -> Result<Vec<MessageRecord>, EngineError> {
@@ -170,12 +168,18 @@ fn judged_context(
     .collect();
     let mut context = Vec::new();
     for (origin, watermark) in origins {
-        let order = if unordered.contains(&origin) {
-            "m.created_at DESC, m.id DESC"
+        let (index, order) = if unordered.contains(&origin) {
+            (
+                "messages_by_channel_origin_time",
+                "m.created_at DESC, m.id DESC",
+            )
         } else {
-            "m.origin_sequence DESC"
+            (ORIGIN_SEQUENCE_INDEX, "m.origin_sequence DESC")
         };
-        let sql = format!("{base} AND m.origin_sequence <= ?4 ORDER BY {order} LIMIT ?5");
+        let sql = format!(
+            "{} AND m.origin_sequence <= ?4 ORDER BY {order} LIMIT ?5",
+            channel_rows(index)
+        );
         context.extend(all(
             db,
             &sql,

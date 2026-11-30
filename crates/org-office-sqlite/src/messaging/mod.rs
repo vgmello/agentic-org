@@ -101,6 +101,8 @@ fn apply_query_layout(db: &Connection) -> rusqlite::Result<()> {
           wire_seq INTEGER NOT NULL CHECK (wire_seq > 0),
           sender_employee_id TEXT NOT NULL,
           thread_id TEXT NOT NULL,
+          has_image INTEGER NOT NULL DEFAULT 0 CHECK (has_image IN (0, 1)),
+          has_file INTEGER NOT NULL DEFAULT 0 CHECK (has_file IN (0, 1)),
           PRIMARY KEY (organization_id, message_id),
           FOREIGN KEY (organization_id, message_id) REFERENCES messages(organization_id, id)
             ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED
@@ -141,6 +143,7 @@ fn apply_query_layout(db: &Connection) -> rusqlite::Result<()> {
              END;"
         ))?;
     }
+    history::install_attachment_flags(db)?;
     activity::install_counts(db)?;
     inbox::install_read_request_deliveries(db)?;
     watcher::install_origin_order(db)?;
@@ -153,14 +156,14 @@ fn ensure_query_layout(db: &Connection) -> Result<(), EngineError> {
             db.pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))
         };
         match version(db)? {
-            QUERY_LAYOUT => inbox::classify_read_requests(db, None),
+            QUERY_LAYOUT => inbox::classify_read_requests(db),
             0 => {
                 // Another opener may finish the upgrade while we wait for its write lock.
                 let tx = Transaction::new_unchecked(db, TransactionBehavior::Immediate)?;
                 match version(&tx)? {
                     0 => {
                         apply_query_layout(&tx)?;
-                        inbox::classify_read_requests(&tx, None)?;
+                        inbox::classify_read_requests(&tx)?;
                     }
                     QUERY_LAYOUT => (),
                     _ => return Err(rusqlite::Error::InvalidQuery),

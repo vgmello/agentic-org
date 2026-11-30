@@ -258,6 +258,9 @@ fn messaging_query_index_upgrade_preserves_backward_cursors() {
     db.execute_batch(
         "DROP TRIGGER messaging_history_meta_INSERT;
          DROP TRIGGER messaging_history_meta_UPDATE;
+         DROP TRIGGER messaging_history_attachment_INSERT;
+         DROP TRIGGER messaging_history_attachment_DELETE;
+         DROP TRIGGER messaging_history_attachment_update;
          DROP TRIGGER messaging_read_request_insert;
          DROP TRIGGER messaging_read_request_state;
          DROP TRIGGER messaging_read_request_message_insert;
@@ -284,6 +287,7 @@ fn messaging_query_index_upgrade_preserves_backward_cursors() {
          DROP INDEX conversation_read_markers_by_viewer;
          DROP INDEX messages_by_channel_origin;
          DROP INDEX messages_by_channel_origin_time;
+         DROP INDEX watchable_messages_by_channel_origin;
          PRAGMA user_version = 0;",
     )
     .unwrap();

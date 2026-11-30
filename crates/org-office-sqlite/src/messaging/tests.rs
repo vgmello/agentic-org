@@ -8,7 +8,7 @@ use std::sync::{
 use org_office::messaging::ports::{
     ChannelWatchQuery, ConversationMessageFilter, InboxQuery, MessagePosition,
 };
-use org_proto::msg::MessageLifecycleState;
+use org_proto::{attachments::AttachmentFilter, msg::MessageLifecycleState};
 use org_store::Id;
 use rusqlite::{params, params_from_iter, trace::TraceEventCodes, Connection, StatementStatus};
 
@@ -312,7 +312,7 @@ fn owner_page_keeps_read_asks_until_the_selected_outcome_closes_them() {
         params![ORG, r#"{"card":{}}"#],
     )
     .unwrap();
-    inbox::classify_read_requests(&db, Some((ORG, &ask_id))).unwrap();
+    inbox::classify_read_requests(&db).unwrap();
     let read_choices = || {
         inbox::owner_page(&db, ORG, &owner, 100)
             .unwrap()
@@ -338,7 +338,7 @@ fn owner_page_keeps_read_asks_until_the_selected_outcome_closes_them() {
     )
     .unwrap();
     assert_eq!(read_choices(), [58]);
-    inbox::classify_read_requests(&db, Some((ORG, &ask_id))).unwrap();
+    inbox::classify_read_requests(&db).unwrap();
     let closed: i64 = db.query_row(
         "SELECT is_open FROM messaging_read_request_deliveries WHERE organization_id = ?1 AND message_id = ?2",
         params![ORG, ask_id],
@@ -401,6 +401,56 @@ fn old_cursor_seeks_the_delivery_prefix_before_hydrating() {
     assert!(costs[1] < costs[0] + 100, "{costs:?}");
 }
 
+#[test]
+fn history_with_a_sparse_image_filter_skips_plain_messages() {
+    let conv = conversation_ids().remove(0);
+    let mut costs = Vec::new();
+    for size in [400, 10_000] {
+        let (mut db, _dir) = fixture(size);
+        db.execute(
+            "INSERT INTO message_attachments
+                (organization_id, message_id, id, content_ref, media_type, byte_count, content_sha256)
+             SELECT organization_id, id, 'image', 'test-image', 'image/png', 12, printf('%064d',0)
+               FROM messages WHERE organization_id = ?1 AND origin_sequence = 20",
+            [ORG],
+        )
+        .unwrap();
+        let steps = profile_steps(&mut db);
+        let read = |attachments| {
+            history::page(
+                &db,
+                ORG,
+                &conv,
+                ConversationMessageFilter {
+                    before_sequence: Some(u64::try_from(size).unwrap()),
+                    attachments,
+                    ..Default::default()
+                },
+                true,
+                2,
+            )
+            .unwrap()
+        };
+        let image = AttachmentFilter::new(Some(true), Some(false));
+        let file = AttachmentFilter::new(Some(false), Some(true));
+        let page = read(image);
+        assert_eq!(page.len(), 1);
+        assert_eq!(page[0].local_seq, 20);
+        assert_eq!(page[0].message.attachments.len(), 1);
+        costs.push(steps.load(Ordering::Relaxed));
+        db.execute(
+            "UPDATE message_attachments SET media_type = 'text/plain'",
+            [],
+        )
+        .unwrap();
+        assert!(read(image).is_empty());
+        assert_eq!(read(file)[0].local_seq, 20);
+        db.execute("DELETE FROM message_attachments", []).unwrap();
+        assert!(read(file).is_empty());
+    }
+    assert!(costs[1] < costs[0] + 900, "{costs:?}");
+}
+
 fn profile_steps(db: &mut Connection) -> Arc<AtomicUsize> {
     let steps = Arc::new(AtomicUsize::new(0));
     let counter = Arc::clone(&steps);
@@ -443,6 +493,39 @@ fn watcher_seeks_to_the_judged_watermark_for_an_ordered_origin() {
             sequences,
             [midpoint, midpoint - 20, midpoint + 20, midpoint + 40]
         );
+        costs.push(steps.load(Ordering::Relaxed));
+    }
+    assert!(costs[1] < costs[0] + 100, "{costs:?}");
+}
+
+#[test]
+fn idle_watcher_seeks_past_thread_only_replies() {
+    let mut costs = Vec::new();
+    let conv = conversation_ids().remove(0);
+    let watermarks = [(format!("{OFFICE}:bench"), 20)].into();
+    for size in [400, 10_000] {
+        let (mut db, _dir) = fixture(size);
+        db.execute(
+            "UPDATE messages SET thread_root_id = (SELECT id FROM messages
+               WHERE organization_id = ?1 AND conversation_id = ?2 AND origin_sequence = 20)
+             WHERE organization_id = ?1 AND conversation_id = ?2 AND origin_sequence > 20",
+            params![ORG, conv.as_str()],
+        )
+        .unwrap();
+        let steps = profile_steps(&mut db);
+        let messages = watcher::candidates(
+            &db,
+            ORG,
+            &conv,
+            ChannelWatchQuery {
+                watermarks: &watermarks,
+                open_questions: &[],
+                context_limit: 2,
+                per_origin_limit: 2,
+            },
+        )
+        .unwrap();
+        assert!(messages.is_empty());
         costs.push(steps.load(Ordering::Relaxed));
     }
     assert!(costs[1] < costs[0] + 100, "{costs:?}");

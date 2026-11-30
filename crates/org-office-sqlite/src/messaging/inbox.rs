@@ -103,11 +103,7 @@ pub(super) fn install_read_request_deliveries(db: &Connection) -> rusqlite::Resu
     Ok(())
 }
 
-pub(super) fn classify_read_requests(
-    db: &Connection,
-    request: Option<(&str, &str)>,
-) -> rusqlite::Result<()> {
-    let (scope, id) = request.unzip();
+pub(crate) fn classify_read_requests(db: &Connection) -> rusqlite::Result<()> {
     db.prepare_cached(&format!(
         "UPDATE messaging_read_request_deliveries AS delivery
          SET is_open = EXISTS (
@@ -116,20 +112,10 @@ pub(super) fn classify_read_requests(
                 AND m.kind = 'request' AND valid_ask_card(m.metadata_json -> '$.card')
                 AND {SELECTED_ASK_IS_OPEN}
          )
-         WHERE is_open IS NULL
-           AND (?1 IS NULL OR organization_id = ?1 AND message_id = ?2)"
+         WHERE is_open IS NULL"
     ))?
-    .execute(params![scope, id])?;
+    .execute([])?;
     Ok(())
-}
-
-pub(super) fn refresh_read_request(
-    db: &Connection,
-    scope: &str,
-    id: &str,
-) -> Result<(), EngineError> {
-    classify_read_requests(db, Some((scope, id)))
-        .map_err(|error| failed(db, "classifying a read ask", &error))
 }
 
 pub(crate) fn register_ask_predicates(db: &Connection) -> rusqlite::Result<()> {
