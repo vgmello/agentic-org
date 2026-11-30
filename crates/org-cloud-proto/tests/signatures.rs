@@ -15,7 +15,8 @@ use std::sync::LazyLock;
 
 static JSON_MEDIA_TYPE: LazyLock<Regex> = LazyLock::new(|| {
     let token = r"[!#$%&'*+.^_`|~0-9a-z-]+";
-    let quoted = r#""(?:[\t\x20-\x21\x23-\x5b\x5d-\x7e\x80-\xff]|\\[\t\x20-\x7e\x80-\xff])*""#;
+    // The vectors represent decoded header strings, including UTF-8 obs-text.
+    let quoted = r#""(?:[\t\x20-\x21\x23-\x5b\x5d-\x7e\u{80}-\u{10ffff}]|\\[\t\x20-\x7e\u{80}-\u{10ffff}])*""#;
     Regex::new(&format!(
         r"(?i)\A[ \t]*application/json[ \t]*(?:;[ \t]*(?:{token}=(?:{token}|{quoted})[ \t]*)?)*\z"
     ))

@@ -1175,7 +1175,7 @@
       "headers": [
         [
           "Content-Type",
-          "Application/JSON; charset=utf-8; example=\"a,b\""
+          "Application/JSON; charset=utf-8; example=\"a,b你好\""
         ],
         [
           "Content-Digest",
