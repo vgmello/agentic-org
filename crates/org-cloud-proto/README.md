@@ -50,6 +50,11 @@ or non-string field gets `400 invalid_request`.
   for rotation. Labels are unique even across combined field values. Reject
   repeated parameters and mismatched or extra members. Encode each
   `Signature` member as exactly 64 bytes in canonical padded Base64.
+- Use strict Ed25519 verification for HTTP signatures and for endpoint
+  registration proofs. Require a canonical Edwards point encoding for
+  the public key and reject small-order public keys and signature points.
+  Require canonical signature point and scalar encodings. The Rust
+  conformance verifier uses the same strict signature check as iroh.
 - Cover `@method`, `@target-uri`, and for requests with a JSON body,
   `content-digest`, in that order. Parameters in order are `alg="ed25519"`,
   `keyid` (64 lowercase endpoint hex digits), `created` (Unix seconds), and

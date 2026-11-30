@@ -12,7 +12,8 @@ serde_json.workspace = true
 
 [dev-dependencies]
 base64.workspace = true
-ring = "=0.17.14"
+curve25519-dalek = { version = "=5.1.0", default-features = false }
+ed25519-dalek = { version = "=3.0.0", default-features = false }
 sha2.workspace = true
 
 [lints]

@@ -1,10 +1,11 @@
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use base64::Engine;
+use curve25519_dalek::edwards::CompressedEdwardsY;
+use ed25519_dalek::{Signature as Ed25519Signature, VerifyingKey};
 use org_cloud_proto::{
     decode_json, DeviceStartRequest, EndpointId, ParRequest, RotateRequest,
     MAX_SIGNATURE_SKEW_SECONDS, MAX_UNIX_SECONDS, REGISTRATION_PROOF_DOMAIN, ROUTES_JSON,
 };
-use ring::signature::{UnparsedPublicKey, ED25519};
 use serde::Deserialize;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -16,6 +17,35 @@ fn hex(bytes: &str) -> Vec<u8> {
         .step_by(2)
         .map(|offset| u8::from_str_radix(&bytes[offset..offset + 2], 16).unwrap())
         .collect()
+}
+
+fn canonical_strong_point(bytes: &[u8; 32]) -> bool {
+    CompressedEdwardsY(*bytes)
+        .decompress()
+        .is_some_and(|point| !point.is_small_order() && point.compress().as_bytes() == bytes)
+}
+
+fn verifies_endpoint_signature(key: &[u8], message: &[u8], signature: &[u8]) -> bool {
+    let Ok(key): Result<&[u8; 32], _> = key.try_into() else {
+        return false;
+    };
+    let Ok(signature) = Ed25519Signature::from_slice(signature) else {
+        return false;
+    };
+    canonical_strong_point(key)
+        && VerifyingKey::from_bytes(key)
+            .is_ok_and(|key| key.verify_strict(message, &signature).is_ok())
+}
+
+#[test]
+fn public_key_encoding_must_be_canonical_and_non_small_order() {
+    use curve25519_dalek::constants::ED25519_BASEPOINT_COMPRESSED;
+
+    assert!(canonical_strong_point(
+        ED25519_BASEPOINT_COMPRESSED.as_bytes()
+    ));
+    assert!(!canonical_strong_point(&[0; 32]));
+    assert!(!canonical_strong_point(&[255; 32]));
 }
 
 #[derive(Deserialize)]
@@ -57,9 +87,7 @@ fn endpoint_proof_signature_and_link_history_are_both_required() {
         let bytes = [REGISTRATION_PROOF_DOMAIN, &hq, &path, &kind].concat();
         assert_eq!(bytes, hex(&example.message_hex), "{}", example.name);
         let signature = hex(&example.signature_hex);
-        let verified = UnparsedPublicKey::new(&ED25519, path)
-            .verify(&bytes, &signature)
-            .is_ok();
+        let verified = verifies_endpoint_signature(&path, &bytes, &signature);
         assert_eq!(verified, example.valid_signature, "{}", example.name);
         assert!(example.history.contains(&example.current_hq_endpoint_id));
         assert_eq!(
@@ -276,15 +304,14 @@ fn check_http(vector: &HttpVector, origin: &str, routes: &Value) -> Result<(), &
         }
         let endpoint =
             EndpointId::try_from(input.keyid.clone()).map_err(|_| "invalid_signature")?;
-        let key = UnparsedPublicKey::new(&ED25519, hex(endpoint.get()));
-        key.verify(input.base_utf8.as_bytes(), &signature)
-            .map_err(|_| "invalid_signature")?;
         let reconstructed = format!(
             "{base}\n\"@signature-params\": {}",
             input.parameters(components),
         );
-        key.verify(reconstructed.as_bytes(), &signature)
-            .map_err(|_| "invalid_signature")?;
+        if !verifies_endpoint_signature(&hex(endpoint.get()), reconstructed.as_bytes(), &signature)
+        {
+            return Err("invalid_signature");
+        }
         assert_eq!(reconstructed, input.base_utf8);
     }
 
