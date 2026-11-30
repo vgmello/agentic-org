@@ -1,4 +1,5 @@
 import { toast } from 'svelte-sonner';
+import { newId } from '$lib/modules/organization/commands';
 import { UNAVAILABLE_MESSAGE } from '$lib/platform/unavailable-api';
 import { toAppError } from '$lib/proto';
 import { workItemsApi } from '../../api';
@@ -129,6 +130,14 @@ export function buildExistingCommentText(input: {
 			? [input.title.trim(), input.whatHappened.trim(), input.steps.trim()]
 			: [input.title.trim(), input.description.trim()];
 	return parts.filter(Boolean).join('\n\n') || input.title.trim();
+}
+
+export function buildExistingComment(
+	taskId: string,
+	input: Parameters<typeof buildExistingCommentText>[0],
+	attachmentIds: string[]
+) {
+	return { taskId, text: buildExistingCommentText(input), attachmentIds, operationId: newId() };
 }
 
 export async function persistDraftSteps(

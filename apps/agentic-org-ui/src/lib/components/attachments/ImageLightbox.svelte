@@ -157,6 +157,7 @@
 					<AttachmentImage
 						attachment={current}
 						organizationId={orgId}
+						revalidate
 						class={zoomed ? 'm-auto shrink-0 bg-transparent' : 'm-auto bg-transparent'}
 						imgClass={zoomed
 							? 'max-w-none transition-transform motion-reduce:transition-none'

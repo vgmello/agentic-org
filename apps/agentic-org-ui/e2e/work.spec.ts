@@ -115,6 +115,50 @@ test('TASK-98.5: retry the same shared comment and release its offscreen image',
 	await expect(image).toHaveAttribute('data-status', 'loading');
 });
 
+test('TASK-98.5: reopen and retry the same comment on a matching bug', async ({ page }) => {
+	await open(page, '/work?mock=add-existing-unavailable');
+	async function openComposer() {
+		await page.keyboard.press('ControlOrMeta+k');
+		await page.getByRole('option', { name: /^New task\b/ }).click();
+	}
+	await openComposer();
+	await page
+		.getByRole('dialog', { name: /New task/ })
+		.getByText('Bug', { exact: true })
+		.click();
+	const dialog = page.getByRole('dialog', { name: /Report a bug/ });
+	const title = dialog.getByLabel('Title');
+	const report = 'Pay button clips on phone';
+	await title.fill(report);
+	await dialog.getByLabel('Attach files').setInputFiles({
+		name: 'matching-bug.png',
+		mimeType: 'image/png',
+		buffer: evidenceImage
+	});
+	const preview = dialog.getByRole('img', { name: 'matching-bug.png' });
+	await expect(preview).toHaveJSProperty('naturalWidth', 1);
+	const match = dialog
+		.getByTestId('similar-items')
+		.getByRole('listitem')
+		.filter({ hasText: 'T-A42' });
+	await match.getByRole('button', { name: 'This is the same bug' }).click();
+
+	const retry = dialog.getByRole('button', { name: 'Retry save' });
+	await expect(retry).toBeVisible();
+	await expect(title).toBeDisabled();
+	await dialog.getByRole('button', { name: 'Cancel' }).click();
+	await expect(dialog).toBeHidden();
+	await openComposer();
+	await expect(preview).toHaveJSProperty('naturalWidth', 1);
+	await shot(page, 'work-retry-existing-comment', { context: dialog });
+	await retry.click();
+	await expect(dialog).toBeHidden();
+	await expect(page).toHaveURL(/\/work\/T-A42/);
+	const comments = page.getByTestId('shared-comments');
+	await expect(comments.getByText(report, { exact: true })).toHaveCount(1);
+	await expect(comments.getByTestId('attachment-image')).toHaveCount(1);
+});
+
 async function selectSavedFilter(page: Page, id: string) {
 	await page.getByTestId('work-filter-btn').click();
 	await page.getByTestId('saved-filters').locator(`[data-filter="${id}"]`).click();

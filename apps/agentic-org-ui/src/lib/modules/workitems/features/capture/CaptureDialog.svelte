@@ -33,7 +33,7 @@
 	import { assessTessIntakeRouting, buildTessDraftPrompt } from './composer-helpers';
 	import {
 		buildCapturePayload,
-		buildExistingCommentText,
+		buildExistingComment,
 		classifyChoicesError,
 		formatCaptureHeading,
 		formatCaptureSubmitLabel,
@@ -110,7 +110,6 @@
 	let mentionedIds = $state<string[]>([]);
 	let files = $state.raw<StagedAttachment[]>([]);
 	let attachmentField = $state<ReturnType<typeof AttachmentField>>();
-	let addAttempt: { key: string; operationId: string } | undefined;
 	const attachmentIds = $derived(stagedUploadIds(files));
 	const filesPending = $derived(attachmentIds.length !== files.length);
 
@@ -119,7 +118,6 @@
 	let choicesMessage = $state('');
 	const choicesUnavailable = $derived(choicesState !== 'ready');
 	let similar = $state.raw<TaskRow[]>([]);
-	let similarTimer: ReturnType<typeof setTimeout> | undefined;
 	let busy = $state(false);
 	let checking = $state(false);
 	let addingId = $state<string | null>(null);
@@ -128,7 +126,8 @@
 		payload: ReturnType<typeof currentPayload>;
 		replay: boolean;
 	}>();
-	const unknownOpId = $derived(unconfirmedCreate?.payload.operationId);
+	let addAttempt = $state.raw<ReturnType<typeof buildExistingComment>>();
+	const unknownOpId = $derived(unconfirmedCreate?.payload.operationId ?? addAttempt?.operationId);
 	const draftLocked = $derived(busy || !!addingId || checking || !!unknownOpId);
 	let discardOpen = $state(false);
 	let fieldErrors = $state<Record<string, string | undefined>>({});
@@ -249,23 +248,21 @@
 			similar = [];
 			return;
 		}
-		const targetType = type;
-		const pId = chosenProjectId || null;
-		const tId = effectiveTeamId || null;
-		clearTimeout(similarTimer);
-		similarTimer = setTimeout(async () => {
-			try {
-				similar = await workItemsApi.similar(organizationId, {
-					type: targetType,
-					text,
-					projectId: pId,
-					teamId: tId
-				});
-			} catch {
-				similar = [];
-			}
-		}, 180);
-		return () => clearTimeout(similarTimer);
+		const query = {
+			type,
+			text,
+			projectId: chosenProjectId || null,
+			teamId: effectiveTeamId || null
+		};
+		const timer = setTimeout(
+			() =>
+				void workItemsApi.similar(organizationId, query).then(
+					(rows) => (similar = rows),
+					() => (similar = [])
+				),
+			180
+		);
+		return () => clearTimeout(timer);
 	});
 
 	function handleOpenChange(next: boolean) {
@@ -281,16 +278,11 @@
 		open = false;
 	}
 
-	async function confirmDiscard() {
+	async function discardAttempt() {
+		if (busy || addingId || checking) return;
 		discardOpen = false;
 		unconfirmedCreate = undefined;
-		clearAttachments();
-		open = false;
-	}
-
-	function discardAttempt() {
-		if (busy || checking) return;
-		unconfirmedCreate = undefined;
+		addAttempt = undefined;
 		formError = undefined;
 		operationId = newId();
 		clearAttachments();
@@ -455,7 +447,8 @@
 			busy = false;
 		}
 	}
-	async function checkCreateStatus() {
+	async function checkSaveStatus() {
+		if (addAttempt) return addToExisting();
 		const attempt = unconfirmedCreate;
 		if (!attempt || busy || checking) return;
 		if (attempt.replay) {
@@ -482,30 +475,42 @@
 			checking = false;
 		}
 	}
-	async function addToExisting(row: TaskRow) {
-		if (draftLocked || filesPending) return;
+	async function addToExisting(row?: TaskRow) {
+		if (busy || addingId || checking || unconfirmedCreate || filesPending) return;
 		if (attachmentIds.length > TASK_COMMENT_ATTACHMENTS_MAX) {
 			formError = `A comment can include up to ${TASK_COMMENT_ATTACHMENTS_MAX} attachments.`;
 			return;
 		}
-		addingId = row.id;
+		const attempt =
+			addAttempt ??
+			(row &&
+				buildExistingComment(
+					row.id,
+					{ type, title, description, whatHappened, steps },
+					attachmentIds
+				));
+		if (!attempt) return;
+		const { taskId, ...change } = attempt;
+		addingId = taskId;
 		formError = undefined;
 		try {
-			const text = buildExistingCommentText({ type, title, description, whatHappened, steps });
-			const key = JSON.stringify([row.id, text, attachmentIds]);
-			if (addAttempt?.key !== key) addAttempt = { key, operationId: newId() };
-			const res = await workItemsApi.addToExisting(organizationId, row.id, {
-				text,
-				attachmentIds,
-				operationId: addAttempt.operationId
-			});
+			const res = await workItemsApi.addToExisting(organizationId, taskId, change);
+			addAttempt = undefined;
 			clearAttachments();
 			open = false;
 			toast.success(`Added as a shared comment on ${res.ref}.`);
 			onadded?.(res.ref);
 			await goto(resolve(taskHref(res.ref) as '/'));
 		} catch (e) {
-			formError = toAppError(e).message;
+			const error = toAppError(e);
+			if (
+				error.code === 'unavailable' ||
+				error.code === 'timeout' ||
+				(e as { code?: string })?.code === OUTCOME_UNKNOWN
+			) {
+				addAttempt = attempt;
+				formError = 'Comment save not confirmed. Retry to recover the original result.';
+			} else formError = error.message;
 		} finally {
 			addingId = null;
 		}
@@ -551,7 +556,7 @@
 				<CaptureTypePicker
 					{uid}
 					{type}
-					disabled={busy || !!unknownOpId}
+					disabled={draftLocked}
 					onselect={(value) => {
 						type = value;
 						fieldErrors = {};
@@ -562,7 +567,7 @@
 			<CaptureTitleField
 				{uid}
 				{type}
-				disabled={busy || checking || !!unknownOpId}
+				disabled={draftLocked}
 				error={fieldErrors.title}
 				bind:ref={titleInput}
 				bind:title
@@ -579,7 +584,7 @@
 			{#if type === 'bug'}
 				<CaptureBugFields
 					{uid}
-					disabled={busy || !!unknownOpId}
+					disabled={draftLocked}
 					{checking}
 					whatHappenedError={fieldErrors.whatHappened}
 					bind:whatHappened
@@ -595,7 +600,7 @@
 					{uid}
 					{type}
 					employees={choices?.employees ?? []}
-					disabled={busy || checking || !!unknownOpId}
+					disabled={draftLocked}
 					bind:description
 					bind:mentionedIds
 					bind:assigneeId
@@ -614,7 +619,7 @@
 			<CaptureChecklistField
 				bind:this={checklistField}
 				{uid}
-				disabled={busy || checking || !!unknownOpId}
+				disabled={draftLocked}
 				{busy}
 				bind:draftSteps
 				bind:stepInput
@@ -624,7 +629,7 @@
 				{uid}
 				{choices}
 				{choicesUnavailable}
-				disabled={busy || !!unknownOpId}
+				disabled={draftLocked}
 				{selectedProject}
 				{effectiveTeamName}
 				teamError={fieldErrors.team}
@@ -641,7 +646,7 @@
 				busy={busy || !!addingId}
 				{checking}
 				{unknownOpId}
-				replayCreate={unconfirmedCreate?.replay ?? false}
+				replayCreate={!!addAttempt || (unconfirmedCreate?.replay ?? false)}
 				{choicesUnavailable}
 				bugSubmitDisabledReason={filesPending
 					? 'Finish uploading or remove failed attachments.'
@@ -653,7 +658,7 @@
 				bind:createMore
 				oncancel={() => handleOpenChange(false)}
 				ondiscard={discardAttempt}
-				oncheckstatus={checkCreateStatus}
+				oncheckstatus={checkSaveStatus}
 				onsendtotess={() => void sendToTessAsync()}
 			/>
 		</form>
@@ -671,5 +676,5 @@
 	confirmLabel="Discard"
 	busyLabel="Discarding…"
 	destructive
-	onconfirm={confirmDiscard}
+	onconfirm={discardAttempt}
 />

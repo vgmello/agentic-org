@@ -38,7 +38,9 @@ const baseFile = {
 test(
 	'TASK-98.5: upload, retry, edit and download a private file without exposing it in Project Files',
 	{ tag: '@webkit' },
-	async ({ page }) => {
+	async ({ page, browserName }) => {
+		// Playwright's WebKit interception rejects a mocked 304 as a redirect.
+		const conditionalStatus = browserName === 'webkit' ? 200 : 304;
 		await page.emulateMedia({ reducedMotion: 'reduce' });
 		const requests: { method: string; query: URLSearchParams }[] = [];
 		const commandIds: string[] = [];
@@ -60,9 +62,24 @@ test(
 		});
 		let finishDownload!: () => void;
 		const thumbnailResponseReady = new Promise<void>((resolve) => (finishDownload = resolve));
+		const etag = '"project-draft-v1"';
 		await page.route(`**${base}/attachments/${projectAttachmentId}`, async (route) => {
+			const headers = route.request().headers();
+			expect(headers['x-org-session-proof']).toBeTruthy();
+			if (headers['if-none-match']) {
+				expect(headers['if-none-match']).toBe(etag);
+				if (conditionalStatus === 304) {
+					await route.fulfill({ status: 304, headers: { etag } });
+					return;
+				}
+			}
 			await thumbnailResponseReady;
-			await route.fulfill({ status: 200, contentType: 'image/png', body: thumbnail });
+			await route.fulfill({
+				status: 200,
+				contentType: 'image/png',
+				body: thumbnail,
+				headers: { etag }
+			});
 		});
 		await page.route(`**${base}/files**`, async (route) => {
 			const req = route.request();
@@ -236,6 +253,21 @@ test(
 		finishDownload();
 		await expect(image).toHaveAttribute('data-status', 'ready');
 		expect((await image.boundingBox())?.height).toBe(loading?.height);
+		const conditional = page.waitForResponse(
+			(response) =>
+				response.url().endsWith(`/attachments/${projectAttachmentId}`) &&
+				response.status() === conditionalStatus &&
+				response.request().headers()['if-none-match'] === etag
+		);
+		await page.getByRole('button', { name: 'View Project draft' }).click();
+		await conditional;
+		const lightbox = page.getByTestId('image-lightbox');
+		await expect(lightbox.getByRole('img', { name: 'Project draft' })).toHaveJSProperty(
+			'naturalWidth',
+			1
+		);
+		await page.keyboard.press('Escape');
+		await expect(lightbox).toBeHidden();
 		await expect(page.getByRole('heading', { name: 'Private review' })).toHaveCount(0);
 		nextUploadId = projectUploadId;
 		await page

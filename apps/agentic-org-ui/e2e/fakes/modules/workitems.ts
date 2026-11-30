@@ -60,6 +60,7 @@ const stores = new Map<string, Map<string, StoredTask>>();
 const archivedTeamIds = new Set<string>();
 const createdOps = new Map<string, { id: string; ref: string }>();
 const commentOps = new Set<string>();
+const addToExistingOps = new Map<string, { ref: string }>();
 const budgetOps = new Map<string, { state: 'applied' | 'not_applied'; reason?: string }>();
 const noteOps = new Map<string, PrivateNote | 'deleted' | 'published'>();
 let nextSeq = 60;
@@ -316,7 +317,7 @@ const usePoc = (organizationId: string) => organizationId === POC_ORG_ID;
 const STORAGE_PREFIX = 'agentic-org.mock.workitems.v1.';
 const canPersist = () => {
 	const mode = mockMode().trim();
-	return mode === '' || mode === 'poc' || mode === 'default';
+	return mode === '' || mode === 'poc' || mode === 'default' || mode === 'add-existing-unavailable';
 };
 const entryOrg = new WeakMap<StoredTask, string>();
 
@@ -1267,16 +1268,26 @@ export const workItemsApi: WorkItemsApi = {
 
 	async addToExisting(organizationId, taskId, change) {
 		await writeGate();
+		const prior = addToExistingOps.get(change.operationId);
+		if (prior) return prior;
 		const entry = findEntry(organizationId, taskId);
+		const author = actorFor(organizationId);
+		const attachments = resolveFakeAttachmentMeta(organizationId, change.attachmentIds, author.id);
 		entry.detail.comments.push({
 			id: newId(),
 			kind: 'comment',
-			author: actorFor(organizationId),
+			author,
 			at: nowIso(),
-			body: change.text
+			body: change.text,
+			...(attachments.length ? { attachments } : {})
 		});
 		pushEvent(entry, 'comment', 'added a shared comment from duplicate report');
-		return { ref: entry.detail.ref };
+		const result = { ref: entry.detail.ref };
+		addToExistingOps.set(change.operationId, result);
+		if (on('add-existing-unavailable')) {
+			throw fail('unavailable', 'Connection dropped before comment was confirmed.');
+		}
+		return result;
 	},
 
 	async setStatus(organizationId, taskId, change) {

@@ -25,6 +25,7 @@
 		alt,
 		retryable = true,
 		lazy = false,
+		revalidate = false,
 		retryToken = 0,
 		onStatusChange
 	}: {
@@ -36,6 +37,7 @@
 		/** Render an inline Retry button on load error. Set false when wrapped inside an outer button. */
 		retryable?: boolean;
 		lazy?: boolean;
+		revalidate?: boolean;
 		/** External retry counter (incremented by parent sibling controls when retryable is false). */
 		retryToken?: number;
 		onStatusChange?: (status: AttachmentImageStatus) => void;
@@ -66,9 +68,8 @@
 		untrack(() => onStatusChange?.(next.kind));
 	}
 
-	function loadAttachmentBlob(targetOrgId: string, targetId: string, attempt: number) {
+	function loadAttachmentBlob(targetOrgId: string, targetId: string, revalidate: boolean) {
 		return () => {
-			void attempt;
 			const key = `${targetOrgId}:${targetId}`;
 			if (!targetOrgId || !targetId) {
 				setLoadState({ kind: 'error', key, message: 'Image unavailable.' });
@@ -88,7 +89,8 @@
 			let active = true;
 			setLoadState({ kind: 'loading', key });
 
-			void attachmentBlobCache.acquire(targetOrgId, targetId, { signal: controller.signal }).then(
+			const options = { signal: controller.signal, revalidate };
+			void attachmentBlobCache.acquire(targetOrgId, targetId, options).then(
 				(handle) => {
 					if (!active) {
 						attachmentBlobCache.release(handle.key, handle.objectUrl);
@@ -127,9 +129,11 @@
 		targetOrg: string,
 		targetId: string,
 		attempt: number,
-		observeVisibility: boolean
+		observeVisibility: boolean,
+		revalidate: boolean
 	) {
-		const load = loadAttachmentBlob(targetOrg, targetId, attempt);
+		void attempt;
+		const load = loadAttachmentBlob(targetOrg, targetId, revalidate);
 		return (node: HTMLElement) => {
 			if (!observeVisibility || typeof IntersectionObserver === 'undefined') return load();
 			let visible = false;
@@ -159,7 +163,7 @@
 		};
 	}
 
-	const blobAttachment = $derived(watchBlob(orgId, attachmentId, loadAttempt, lazy));
+	const blobAttachment = $derived(watchBlob(orgId, attachmentId, loadAttempt, lazy, revalidate));
 </script>
 
 <div
