@@ -171,10 +171,12 @@ describe('createHttpWorkItemsApi', () => {
 		]);
 	});
 
-	it('creates a task with canonical lowercase UUIDv7 IDs even when caller passes a ULID', async () => {
+	it('replays the same canonical task and command IDs with staged attachments after a lost create reply', async () => {
+		let requests = 0;
 		const { api, submit } = makeApi(
 			async () => ok({}),
 			async (_path, body) => {
+				if (requests++ === 0) throw new Error('Connection closed');
 				const b = body as Record<string, unknown>;
 				return ok({
 					task: { ...SAMPLE_TASK_WIRE, id: b.task_id, key: 'T-A2', title: b.title }
@@ -182,8 +184,9 @@ describe('createHttpWorkItemsApi', () => {
 			}
 		);
 
-		const created = await api.create('org-1', {
+		const draft = {
 			operationId: '01JNOTAUUIDV7ULIDVALUE1234',
+			attachmentIds: ['0193a5c0-0000-7000-8000-000000000081'],
 			type: 'task',
 			title: 'Ship work composer',
 			description: 'Smart composer details',
@@ -193,8 +196,10 @@ describe('createHttpWorkItemsApi', () => {
 			assigneeId: 'emp-2',
 			priority: 'urgent',
 			severity: null
-		});
-
+		} as const satisfies Parameters<typeof api.create>[1];
+		await expect(api.create('org-1', draft)).rejects.toMatchObject({ code: 'unavailable' });
+		const created = await api.create('org-1', draft);
+		expect(submit.mock.calls[1]).toEqual(submit.mock.calls[0]);
 		expect(created.ref).toBe('T-A2');
 		const [path, payload] = submit.mock.calls[0] as [string, Record<string, unknown>];
 		expect(path).toBe('/api/v1/organizations/org-1/tasks');
@@ -202,14 +207,22 @@ describe('createHttpWorkItemsApi', () => {
 		expect(payload.task_id).toMatch(UUID_V7_RE);
 		expect(payload.project_id).toBe('proj-1');
 		expect(payload.priority).toBe('urgent');
+		expect(payload.attachment_ids).toEqual(['0193a5c0-0000-7000-8000-000000000081']);
 	});
 
-	it('inspects a task with checklist, comments, and history', async () => {
+	it('inspects a task with checklist, comments, attachments, and history', async () => {
+		const attachment = {
+			id: '0193a5c0-0000-7000-8000-000000000082',
+			filename: 'receipt.pdf',
+			mime_type: 'application/pdf',
+			byte_count: 100
+		};
 		const { api } = makeApi(
 			async (path) => {
 				if (path.includes('/projects')) return ok({ projects: SAMPLE_PROJECTS });
 				return ok({
 					task: SAMPLE_TASK_WIRE,
+					attachments: [attachment, attachment, { id: 'invalid' }],
 					checklist: [
 						{
 							id: 'step-1',
@@ -226,7 +239,8 @@ describe('createHttpWorkItemsApi', () => {
 							position: 0,
 							author_id: 'emp-2',
 							created_at: '2026-11-25T10:30:00.000Z',
-							body_markdown: 'Working on it.'
+							body_markdown: 'Working on it.',
+							attachments: [{ ...attachment, id: '0193a5c0-0000-7000-8000-000000000083' }]
 						}
 					],
 					history: [
@@ -246,6 +260,11 @@ describe('createHttpWorkItemsApi', () => {
 
 		const detail = await api.task('org-1', 'T-A1');
 		expect(detail.steps).toHaveLength(1);
+		expect(detail.attachments?.map((file) => file.id)).toEqual([attachment.id]);
+		expect(detail.comments[0].attachments?.[0]).toMatchObject({
+			id: '0193a5c0-0000-7000-8000-000000000083',
+			filename: 'receipt.pdf'
+		});
 		expect(detail.checklist).toEqual({ done: 0, total: 1, requiredLeft: 1 });
 		expect(detail.comments[0]).toMatchObject({
 			author: { id: 'emp-2', name: 'Kai', kind: 'agent' },

@@ -1,0 +1,352 @@
+<script lang="ts">
+	import { onDestroy, tick } from 'svelte';
+	import AttachmentField from '$lib/components/attachments/AttachmentField.svelte';
+	import AttachmentGallery from '$lib/components/attachments/AttachmentGallery.svelte';
+	import { artifactStatusLabel, type StagedAttachment } from '$lib/components/attachments/model';
+	import Loaded from '$lib/components/Loaded.svelte';
+	import SkeletonRows from '$lib/components/SkeletonRows.svelte';
+	import { Resource } from '$lib/components/resource.svelte';
+	import { Button } from '$lib/components/ui/button';
+	import { Input } from '$lib/components/ui/input';
+	import { appSession } from '$lib/platform/auth/app-session.svelte';
+	import {
+		listFiles,
+		registerFile,
+		updateFile,
+		type ArtifactStatus,
+		type AttachmentView,
+		type UpdateFileInput
+	} from '$lib/platform/http/attachments';
+	import { toAppError } from '$lib/proto';
+
+	let {
+		organizationId,
+		projectId,
+		readOnly = false
+	}: {
+		organizationId: string;
+		projectId?: string;
+		readOnly?: boolean;
+	} = $props();
+
+	const uid = $props.id();
+	const statuses: ArtifactStatus[] = ['draft', 'review', 'final', 'superseded', 'archived'];
+	const target = $derived(
+		projectId === undefined
+			? ({ scope: 'user_private', target_kind: 'user_private' } as const)
+			: ({ scope: 'shared', target_kind: 'project', target_id: projectId } as const)
+	);
+	let cursors = $state<string[]>([]);
+	let field = $state<ReturnType<typeof AttachmentField>>();
+	let staged = $state.raw<StagedAttachment[]>([]);
+	let editing = $state.raw<AttachmentView>();
+	let title = $state('');
+	let titleInput = $state<HTMLInputElement | null>(null);
+	let description = $state('');
+	let status = $state<ArtifactStatus>('final');
+	let busy = $state(false);
+	let error = $state('');
+	let notice = $state('');
+	let attempt: { key: string; commandId: string } | undefined;
+	let editOpener: HTMLElement | undefined;
+	let mutation: AbortController | undefined;
+	const uploadId = $derived(staged[0]?.status === 'ready' ? staged[0].uploadId : undefined);
+	const available = $derived(appSession.hasSessionPair);
+	const canSubmit = $derived(available && !readOnly && !busy && Boolean(editing || uploadId));
+
+	const files = new Resource(async (signal) => {
+		if (appSession.state.kind === 'loading') await appSession.boot();
+		if (signal?.aborted || !appSession.hasSessionPair) return { attachments: [] };
+		const result = await listFiles(
+			organizationId,
+			{ ...target, limit: 24, cursor: cursors.at(-1) },
+			signal
+		);
+		const matching = result.attachments.filter(
+			(file) =>
+				file.scope === target.scope &&
+				file.target_kind === target.target_kind &&
+				(projectId === undefined || file.target_id === projectId)
+		);
+		return {
+			...result,
+			attachments: [...new Map(matching.map((file) => [file.id, file])).values()]
+		};
+	});
+
+	onDestroy(() => mutation?.abort());
+
+	function reset() {
+		editing = undefined;
+		attempt = undefined;
+		title = '';
+		description = '';
+		status = 'final';
+		error = '';
+	}
+
+	async function edit(file: AttachmentView, opener: HTMLElement) {
+		editOpener = opener;
+		editing = file;
+		title = file.title;
+		description = file.description ?? '';
+		status = file.artifact_status;
+		error = '';
+		notice = '';
+		attempt = undefined;
+		await tick();
+		titleInput?.focus();
+	}
+
+	async function finishEdit() {
+		const opener = editOpener;
+		editOpener = undefined;
+		reset();
+		await tick();
+		if (opener?.isConnected) opener.focus();
+	}
+
+	async function changePage(cursor?: string) {
+		cursors = cursor ? [...cursors, cursor] : cursors.slice(0, -1);
+		await files.reload();
+	}
+
+	function changedMetadata(file: AttachmentView): UpdateFileInput {
+		return {
+			...(title !== file.title ? { title: title.trim() } : {}),
+			...(description !== (file.description ?? '') ? { description } : {}),
+			...(status !== file.artifact_status ? { artifact_status: status } : {})
+		};
+	}
+
+	async function reloadAfterSave(signal: AbortSignal) {
+		await files.reload();
+		if (signal.aborted) return false;
+		busy = false;
+		await finishEdit();
+		return !signal.aborted;
+	}
+
+	async function reportSaveFailure(
+		err: unknown,
+		file: AttachmentView | undefined,
+		signal: AbortSignal
+	) {
+		if (signal.aborted) return;
+		const failure = toAppError(err);
+		const unconfirmed =
+			failure.source !== 'api' ||
+			['timeout', 'unavailable', 'storage_error', 'unknown'].includes(failure.code);
+		if (file?.scope === 'user_private' && unconfirmed) {
+			if (await reloadAfterSave(signal)) {
+				error =
+					'Save could not be confirmed. Reopen the file to review its latest details before editing again.';
+			}
+			return;
+		}
+		error = failure.message;
+	}
+
+	async function save(file: AttachmentView | undefined, metadata: UpdateFileInput) {
+		const key = JSON.stringify([file?.id, uploadId, target, metadata]);
+		if (attempt?.key !== key) attempt = { key, commandId: appSession.newOperationId() };
+		const command_id = attempt.commandId;
+		const request = new AbortController();
+		const { signal } = request;
+		mutation = request;
+		busy = true;
+		error = '';
+		notice = '';
+		try {
+			const saved = file
+				? await updateFile(organizationId, file.id, { ...metadata, command_id }, signal)
+				: await registerFile(
+						organizationId,
+						{
+							...metadata,
+							target_kind: target.target_kind,
+							target_id: projectId,
+							upload_id: uploadId,
+							command_id
+						},
+						signal
+					);
+			if (signal.aborted) return;
+			field?.clear();
+			if (!file) cursors = [];
+			if (await reloadAfterSave(signal)) {
+				notice = file ? 'File details saved.' : `Saved ${saved.title || saved.filename}.`;
+			}
+		} catch (err) {
+			await reportSaveFailure(err, file, signal);
+		} finally {
+			if (!signal.aborted) busy = false;
+			if (mutation === request) mutation = undefined;
+		}
+	}
+
+	async function submit(event: SubmitEvent) {
+		event.preventDefault();
+		if (!canSubmit) return;
+		const file = editing;
+		const trimmedTitle = title.trim();
+		if (file && !trimmedTitle) {
+			error = 'Enter a title for this file.';
+			return;
+		}
+		const metadata = file
+			? changedMetadata(file)
+			: {
+					title: trimmedTitle || undefined,
+					description: description || undefined,
+					artifact_status: status
+				};
+		if (file && !Object.keys(metadata).length) {
+			await finishEdit();
+			return;
+		}
+		await save(file, metadata);
+	}
+</script>
+
+{#if appSession.state.kind === 'loading'}
+	<SkeletonRows label="files" />
+{:else if !available}
+	<p class="text-sm/6 text-fg-muted">Sign in to access files.</p>
+{:else}
+	<div class="flex min-w-0 flex-col gap-6" data-testid="files-workspace">
+		{#if !readOnly}
+			<form
+				class="flex max-w-xl flex-col gap-3 rounded-xl bg-surface-raised p-4 outline-1 -outline-offset-1 outline-line"
+				onsubmit={submit}
+				onpaste={(event) => field?.paste(event)}
+				ondragover={(event) => field?.dragover(event)}
+				ondrop={(event) => field?.drop(event)}
+			>
+				<h2 class="text-sm/6 font-semibold text-fg">
+					{editing ? 'Edit file details' : 'Add a file'}
+				</h2>
+				{#if !editing}
+					<AttachmentField
+						bind:this={field}
+						bind:items={staged}
+						{organizationId}
+						disabled={busy}
+						maxItems={1}
+						showVisionNote={false}
+					/>
+				{/if}
+				<div>
+					<label for="{uid}-title" class="text-sm/6 font-medium text-fg"
+						>Title {editing ? '' : '(optional)'}</label
+					>
+					<Input
+						id="{uid}-title"
+						class="mt-1"
+						bind:ref={titleInput}
+						bind:value={title}
+						maxlength={160}
+						disabled={busy}
+					/>
+				</div>
+				<div>
+					<label for="{uid}-description" class="text-sm/6 font-medium text-fg">Description</label>
+					<textarea
+						id="{uid}-description"
+						class="mt-1 block w-full rounded-md border border-input bg-transparent px-2.5 py-1 text-base focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-50 md:text-sm"
+						rows={2}
+						bind:value={description}
+						maxlength={280}
+						disabled={busy}></textarea>
+				</div>
+				<div>
+					<label for="{uid}-status" class="text-sm/6 font-medium text-fg">Status</label>
+					<select
+						id="{uid}-status"
+						class="ml-2 rounded-md bg-surface px-2 py-1 text-sm/6 text-fg outline-1 outline-line focus-visible:outline-focus"
+						bind:value={status}
+						disabled={busy}
+					>
+						{#each statuses as option (option)}<option value={option}
+								>{artifactStatusLabel(option)}</option
+							>{/each}
+					</select>
+				</div>
+				{#if error}<p role="alert" class="text-sm/6 text-danger-text">{error}</p>{/if}
+				<div class="flex flex-wrap gap-2">
+					<Button type="submit" size="sm" disabled={!canSubmit}
+						>{busy ? 'Saving…' : editing ? 'Save changes' : 'Save file'}</Button
+					>
+					{#if editing}<Button
+							type="button"
+							size="sm"
+							variant="outline"
+							onclick={finishEdit}
+							disabled={busy}>Cancel</Button
+						>{/if}
+				</div>
+			</form>
+		{/if}
+
+		{#if notice}<p role="status" class="text-sm/6 text-fg-body">{notice}</p>{/if}
+
+		<Loaded
+			resource={files}
+			label="files"
+			error="Couldn't load files"
+			isEmpty={(page) => page.attachments.length === 0}
+			emptyTitle="No files here yet"
+			emptyLevel={2}
+		>
+			{#snippet children(page)}
+				<ul class="flex flex-col gap-3" aria-label="Saved files">
+					{#each page.attachments as file (file.id)}
+						<li
+							class="flex min-w-0 flex-col gap-2 rounded-xl bg-surface-raised p-4 outline-1 -outline-offset-1 outline-line"
+						>
+							<div class="flex flex-wrap items-center justify-between gap-2">
+								<h3 class="min-w-0 text-sm/6 font-semibold text-fg [overflow-wrap:anywhere]">
+									{file.title || file.filename}
+								</h3>
+								{#if !readOnly}
+									<Button
+										type="button"
+										size="sm"
+										variant="outline"
+										disabled={busy || staged.length > 0}
+										aria-label="Edit details for {file.title || file.filename}"
+										onclick={(event) => edit(file, event.currentTarget)}>Edit details</Button
+									>
+								{/if}
+							</div>
+							{#if file.description}<p
+									class="text-sm/6 text-fg-secondary whitespace-pre-wrap [overflow-wrap:anywhere]"
+								>
+									{file.description}
+								</p>{/if}
+							<AttachmentGallery attachments={[file]} {organizationId} compact lazy />
+						</li>
+					{/each}
+				</ul>
+			{/snippet}
+		</Loaded>
+		{#if cursors.length || files.data?.next_cursor}
+			<div class="flex gap-2" aria-label="File pages">
+				<Button
+					type="button"
+					size="sm"
+					variant="outline"
+					disabled={busy || files.reloading || !cursors.length}
+					onclick={() => changePage()}>Previous</Button
+				>
+				<Button
+					type="button"
+					size="sm"
+					variant="outline"
+					disabled={busy || files.reloading || !files.data?.next_cursor}
+					onclick={() => changePage(files.data?.next_cursor)}>Next</Button
+				>
+			</div>
+		{/if}
+	</div>
+{/if}

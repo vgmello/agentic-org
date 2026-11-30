@@ -24,6 +24,7 @@
 		imgClass,
 		alt,
 		retryable = true,
+		lazy = false,
 		retryToken = 0,
 		onStatusChange
 	}: {
@@ -34,6 +35,7 @@
 		alt?: string;
 		/** Render an inline Retry button on load error. Set false when wrapped inside an outer button. */
 		retryable?: boolean;
+		lazy?: boolean;
 		/** External retry counter (incremented by parent sibling controls when retryable is false). */
 		retryToken?: number;
 		onStatusChange?: (status: AttachmentImageStatus) => void;
@@ -121,13 +123,49 @@
 		};
 	}
 
-	const blobAttachment = $derived(loadAttachmentBlob(orgId, attachmentId, loadAttempt));
+	function watchBlob(
+		targetOrg: string,
+		targetId: string,
+		attempt: number,
+		observeVisibility: boolean
+	) {
+		const load = loadAttachmentBlob(targetOrg, targetId, attempt);
+		return (node: HTMLElement) => {
+			if (!observeVisibility || typeof IntersectionObserver === 'undefined') return load();
+			let visible = false;
+			let active = true;
+			let release: ReturnType<typeof load>;
+			const reset = () => setLoadState({ kind: 'loading', key: `${targetOrg}:${targetId}` });
+			reset();
+			const observer = new IntersectionObserver(
+				([entry]) => {
+					if (!active || !entry || entry.isIntersecting === visible) return;
+					visible = entry.isIntersecting;
+					if (visible) release = load();
+					else {
+						reset();
+						release?.();
+						release = undefined;
+					}
+				},
+				{ rootMargin: '128px' }
+			);
+			observer.observe(node);
+			return () => {
+				active = false;
+				observer.disconnect();
+				release?.();
+			};
+		};
+	}
+
+	const blobAttachment = $derived(watchBlob(orgId, attachmentId, loadAttempt, lazy));
 </script>
 
 <div
 	{@attach blobAttachment}
 	class={cn('relative overflow-hidden rounded-md bg-surface-raised', className)}
-	style={loadState.kind === 'loading' ? aspectStyle : undefined}
+	style={!lazy && loadState.kind === 'loading' ? aspectStyle : undefined}
 	data-testid="attachment-image"
 	data-attachment-id={attachmentId}
 	data-status={loadState.kind}
@@ -144,7 +182,7 @@
 		/>
 	{:else if loadState.kind === 'loading'}
 		<div
-			class="flex min-h-24 w-full items-center justify-center bg-surface-overlay animate-pulse motion-reduce:animate-none"
+			class="flex h-full min-h-24 w-full items-center justify-center bg-surface-overlay animate-pulse motion-reduce:animate-none"
 			role="status"
 			aria-label="Loading {altText}"
 		>

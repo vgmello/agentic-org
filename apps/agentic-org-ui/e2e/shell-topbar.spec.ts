@@ -12,6 +12,23 @@ async function openOffice(page: Page, createPath = '/create') {
 	).toBeVisible();
 }
 
+test('TASK-98.5: Activity opens the authorized thread and restores focus', async ({ page }) => {
+	await enterMockedOrganization(page);
+	await visit(page, '/activity');
+	await page.getByRole('main').getByRole('button', { name: 'Activity', exact: true }).click();
+	const opener = page
+		.getByRole('button', { name: 'Open thread with Mira Castillo', exact: true })
+		.first();
+	await opener.click();
+	const thread = page.getByRole('dialog', { name: 'Thread with Mira Castillo' });
+	await expect(thread.getByText('Milestone one: your part and status please')).toBeVisible();
+	await expect(thread.getByText("This message isn't shared with you.")).toBeVisible();
+	await expect(thread.getByRole('link', { name: 'Reply in Chat' })).toHaveCount(0);
+	await page.keyboard.press('Escape');
+	await expect(thread).toBeHidden();
+	await expect(opener).toBeFocused();
+});
+
 // ExecutiveCommandBar replaces the retired ShellTopbar & New menu: Cmd+K search/commands and Tess Side Panel.
 test('Command bar Cmd+K navigates cleanly and Ask Tess answers live questions with focus return', async ({
 	page

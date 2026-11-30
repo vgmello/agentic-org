@@ -56,6 +56,16 @@ const INBOX_ITEM: InboxItem = {
 
 describe('createHttpActivityApi', () => {
 	it('synthesizes sorted work, chat, and decision rows and hydrates actor names', async () => {
+		const requests: unknown[] = [];
+		const attachment = {
+			id: 'attachment-1',
+			filename: 'report.pdf',
+			mime_type: 'application/pdf',
+			byte_count: 103,
+			artifact_status: 'final',
+			created_at: '2026-11-25T14:00:00Z',
+			uploaded_by_employee_id: 'm-2'
+		};
 		const api = createHttpActivityApi({
 			http: {
 				read: async (path) => {
@@ -72,7 +82,8 @@ describe('createHttpActivityApi', () => {
 											name: 'general',
 											members: ['m-1', 'm-2'],
 											auto: { type: 'project', project_id: 'proj-1' }
-										}
+										},
+										{ id: 'c-2', kind: 'channel', name: 'other', members: ['m-1'] }
 									]
 								}
 							}
@@ -80,8 +91,11 @@ describe('createHttpActivityApi', () => {
 					}
 					return { status: 404, body: { ok: false } };
 				},
-				submit: async (path) => {
+				submit: async (path, body) => {
 					if (path.endsWith('/chat/messages/list')) {
+						requests.push(body);
+						if ((body as { conversation: string }).conversation !== 'c-1')
+							return { status: 200, body: { result: { messages: [] } } };
 						return {
 							status: 200,
 							body: {
@@ -94,6 +108,7 @@ describe('createHttpActivityApi', () => {
 											from: 'm-2',
 											kind: 'announcement',
 											body: 'Build passed on Linux x86_64.',
+											attachments: [attachment],
 											created_at: '2026-11-25T14:00:00Z'
 										}
 									]
@@ -120,6 +135,7 @@ describe('createHttpActivityApi', () => {
 		const allPage = await api.feed('org-1', { kind: 'all' }, 50);
 		expect(allPage.sources.messaging).toBe('connected');
 		expect(allPage.rows.map((r) => r.id)).toEqual(['chat:msg-1', 'work:task-1:2']);
+		expect(allPage.rows[0].attachments?.[0]).toMatchObject(attachment);
 		expect(allPage.rows[1].href).toEqual({ path: '/work/T-A1', label: 'T-A1' });
 
 		const decPage = await api.feed('org-1', { kind: 'decision' }, 50);
@@ -130,7 +146,10 @@ describe('createHttpActivityApi', () => {
 		expect(opts.projects).toEqual([{ id: 'proj-1', name: 'Agentic Org v1' }]);
 		expect(opts.teams).toEqual([{ id: 'team-1', name: 'Core' }]);
 
+		requests.length = 0;
 		const thread = await api.thread('org-1', 'c-1');
+		expect(requests).toEqual([{ conversation: 'c-1', limit: 30 }]);
+		expect(thread.messages[0].attachments?.[0]).toMatchObject(attachment);
 		expect(thread.counterpart.name).toBe('Worker EU');
 		expect(thread.ownerMayReply).toBe(true);
 		expect(thread.messages).toHaveLength(1);

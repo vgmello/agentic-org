@@ -57,6 +57,7 @@ export interface ActivityRun {
 }
 
 export interface ActivityRow {
+	attachments?: import('$lib/platform/http/attachments').AttachmentMeta[];
 	id: string;
 	/** An instant. */
 	at: string;
@@ -116,6 +117,7 @@ export interface ActivityOptions {
 }
 
 export interface ThreadMessage {
+	attachments?: import('$lib/platform/http/attachments').AttachmentMeta[];
 	id: string;
 	at: string;
 	from: ActivityActor;

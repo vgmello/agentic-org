@@ -33,6 +33,7 @@ import type {
 	Viewer,
 	WhyLink
 } from '../../../src/lib/modules/workitems/types';
+import { resolveFakeAttachmentMeta } from '../attachments-store';
 import { mockMode, POC_ORG_ID } from '../mock-mode';
 import { pocOrgSnapshot, pocUsageRecords, pocWorkItems } from '../poc-dataset';
 import seedData from '../data/workitems/tasks.json' with { type: 'json' };
@@ -1453,15 +1454,22 @@ export const workItemsApi: WorkItemsApi = {
 		syncDerived(entry);
 	},
 
-	async comment(organizationId, taskId, body) {
+	async comment(organizationId, taskId, body, options) {
 		await writeGate();
 		const entry = findEntry(organizationId, taskId);
+		const author = actorFor(organizationId);
+		const attachments = resolveFakeAttachmentMeta(
+			organizationId,
+			options?.attachmentIds,
+			author.id
+		);
 		entry.detail.comments.push({
 			id: newId(),
 			kind: 'comment',
-			author: actorFor(organizationId),
+			author,
 			at: nowIso(),
-			body
+			body,
+			...(attachments.length ? { attachments } : {})
 		});
 		pushEvent(entry, 'comment', 'posted a shared comment');
 	},

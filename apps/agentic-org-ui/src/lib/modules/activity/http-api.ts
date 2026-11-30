@@ -1,4 +1,5 @@
 import type { AppError, OrgSnapshot } from '$lib/proto';
+import { decodeAttachmentMetaList, type AttachmentMeta } from '$lib/platform/http/attachments';
 import {
 	unwrapGatewayResult,
 	type GatewayHttpTransport,
@@ -34,6 +35,7 @@ interface WireConversation {
 }
 
 interface WireMessage {
+	attachments: AttachmentMeta[];
 	id: string;
 	conversationId: string;
 	from: string;
@@ -152,6 +154,7 @@ function decodeMessage(raw: unknown, fallbackConvId: string): WireMessage | unde
 		kind: asStr(r.kind) ?? 'msg',
 		body: asStr(r.body) ?? '',
 		at: asIso(r.created_at ?? r.at ?? r.timestamp_ms),
+		attachments: decodeAttachmentMetaList(r.attachments),
 		threadRootId: asStr(r.thread_root_id) ?? asStr(r.reply_to),
 		folded: Boolean(r.folded)
 	};
@@ -161,7 +164,8 @@ async function readChatFeed(
 	http: GatewayHttpTransport,
 	organizationId: string,
 	viewerId?: string,
-	signal?: AbortSignal
+	signal?: AbortSignal,
+	threadId?: string
 ): Promise<{ conversations: WireConversation[]; messages: WireMessage[] }> {
 	const base = `/api/v1/organizations/${encodeURIComponent(organizationId)}/chat`;
 	const convReply: GatewayReply = await (signal
@@ -179,8 +183,11 @@ async function readChatFeed(
 		? conversations.filter((c) => c.members.length === 0 || c.members.includes(viewerId))
 		: conversations;
 
+	const selected = threadId
+		? readable.filter((conv) => conv.id === threadId)
+		: readable.slice(0, 20);
 	const lists = await Promise.all(
-		readable.slice(0, 20).map(async (conv) => {
+		selected.map(async (conv) => {
 			try {
 				const body = { conversation: conv.id, limit: 30 };
 				const reply = await (signal
@@ -192,13 +199,13 @@ async function readChatFeed(
 					.map((item) => decodeMessage(item, conv.id))
 					.filter((m): m is WireMessage => m !== undefined);
 			} catch (err) {
-				if (signal?.aborted) throw err;
+				if (signal?.aborted || threadId) throw err;
 				return [];
 			}
 		})
 	);
 
-	return { conversations, messages: lists.flat() };
+	return { conversations: threadId ? selected : conversations, messages: lists.flat() };
 }
 
 function taskVerb(row: TaskRow): { action: ActivityAction; verb: string } {
@@ -253,6 +260,7 @@ function buildInboxRows(
 			action: isDecision ? 'decision' : 'message',
 			text: item.handled?.outcome ? `${item.title} · ${item.handled.outcome}` : item.title,
 			preview: item.why || undefined,
+			...(item.attachments?.length ? { attachments: item.attachments } : {}),
 			href: item.open ?? { path: `/inbox?item=${encodeURIComponent(item.id)}`, label: 'Inbox' },
 			teamIds: item.team ? [item.team.id] : [],
 			projectIds: item.project ? [item.project.id] : [],
@@ -296,6 +304,7 @@ function buildChatRows(
 			text:
 				msg.kind === 'announcement' ? `posted an update in ${title}` : `sent a message in ${title}`,
 			preview: msg.body.trim().slice(0, 180) || undefined,
+			...(msg.attachments.length ? { attachments: msg.attachments } : {}),
 			href: {
 				path: `/chat?c=${encodeURIComponent(msg.conversationId)}`,
 				label: title
@@ -371,10 +380,14 @@ export function createHttpActivityApi(deps: HttpActivityApiDeps): ActivityApi {
 			};
 		},
 
-		async thread(organizationId: string, threadId: string): Promise<ActivityThread> {
-			const { snapshot } = await deps.orgApi.view(organizationId);
+		async thread(
+			organizationId: string,
+			threadId: string,
+			signal?: AbortSignal
+		): Promise<ActivityThread> {
+			const { snapshot } = await deps.orgApi.view(organizationId, signal);
 			const viewerId = deps.viewerId?.(organizationId) ?? snapshot.members.find((m) => m.owner)?.id;
-			const chat = await readChatFeed(deps.http, organizationId, viewerId);
+			const chat = await readChatFeed(deps.http, organizationId, viewerId, signal, threadId);
 			const conv = chat.conversations.find((c) => c.id === threadId);
 			if (!conv) {
 				throw {
@@ -397,7 +410,8 @@ export function createHttpActivityApi(deps: HttpActivityApiDeps): ActivityApi {
 						m.from,
 						m.fromName ? { id: m.from, name: m.fromName, kind: m.fromKind ?? 'agent' } : undefined
 					),
-					body: m.body
+					body: m.body,
+					...(m.attachments.length ? { attachments: m.attachments } : {})
 				}));
 			return {
 				id: conv.id,

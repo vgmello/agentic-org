@@ -15,16 +15,14 @@
 	import { useShellData } from '$lib/platform/workspace/shell-data-context';
 	import { toAppError } from '$lib/proto';
 	import {
-		Dialog,
-		DialogContent,
-		DialogDescription,
-		DialogHeader,
-		DialogTitle
-	} from '$lib/components/ui/dialog';
-	import { Input } from '$lib/components/ui/input';
-	import { Label } from '$lib/components/ui/label';
+		TASK_ATTACHMENTS_MAX,
+		TASK_COMMENT_ATTACHMENTS_MAX
+	} from '$lib/platform/http/attachments';
+	import { Dialog, DialogContent } from '$lib/components/ui/dialog';
+	import AttachmentField from '$lib/components/attachments/AttachmentField.svelte';
+	import { stagedUploadIds, type StagedAttachment } from '$lib/components/attachments/model';
 	import ConfirmDialog from '$lib/components/ConfirmDialog.svelte';
-	import { errorClass, helpClass, inputClass } from '$lib/components/classes';
+	import { helpClass } from '$lib/components/classes';
 	import { workItemsApi } from '../../api';
 	import { OUTCOME_UNKNOWN } from '../../budget';
 	import { withDraftIdeationMarker } from '../../ideation';
@@ -49,6 +47,9 @@
 	import CaptureChoicesBanner from './CaptureChoicesBanner.svelte';
 	import CaptureDescriptionField from './CaptureDescriptionField.svelte';
 	import CaptureFooter from './CaptureFooter.svelte';
+	import CaptureHeader from './CaptureHeader.svelte';
+	import CaptureTypePicker from './CaptureTypePicker.svelte';
+	import CaptureTitleField from './CaptureTitleField.svelte';
 	import CaptureScopeFields from './CaptureScopeFields.svelte';
 	import CaptureSimilarList from './CaptureSimilarList.svelte';
 
@@ -105,6 +106,11 @@
 	let draftSteps = $state<string[]>([]);
 	let stepInput = $state('');
 	let mentionedIds = $state<string[]>([]);
+	let files = $state.raw<StagedAttachment[]>([]);
+	let attachmentField = $state<ReturnType<typeof AttachmentField>>();
+	let addAttempt: { key: string; operationId: string } | undefined;
+	const attachmentIds = $derived(stagedUploadIds(files));
+	const filesPending = $derived(attachmentIds.length !== files.length);
 
 	let choices = $state.raw<Choices | null>(null);
 	let choicesState = $state<ChoicesState>('loading');
@@ -117,6 +123,7 @@
 	let addingId = $state<string | null>(null);
 	let operationId = $state('');
 	let unknownOpId = $state<string | undefined>();
+	const draftLocked = $derived(busy || !!addingId || checking || !!unknownOpId);
 	let discardOpen = $state(false);
 	let fieldErrors = $state<Record<string, string | undefined>>({});
 	let formError = $state<string | undefined>();
@@ -144,7 +151,8 @@
 			whatHappened.trim() ||
 			expected.trim() ||
 			steps.trim() ||
-			draftSteps.length
+			draftSteps.length ||
+			files.length
 		)
 	);
 	const bugSubmitDisabledReason = $derived(getBugSubmitDisabledReason(type, title, whatHappened));
@@ -194,6 +202,9 @@
 		draftSteps = [];
 		stepInput = '';
 		mentionedIds = [];
+		attachmentField?.clear();
+		files = [];
+		addAttempt = undefined;
 		descField?.resetMentions();
 		checklistField?.resetError();
 		similar = [];
@@ -245,7 +256,7 @@
 	});
 
 	function handleOpenChange(next: boolean) {
-		if (next || busy || checking) {
+		if (next || busy || addingId || checking) {
 			open = true;
 			return;
 		}
@@ -279,32 +290,39 @@
 	}
 
 	function currentPayload(op: string) {
-		return buildCapturePayload({
-			operationId: op,
-			type,
-			title,
-			description,
-			whatHappened,
-			expected,
-			steps,
-			environment,
-			chosenProjectId,
-			effectiveTeamId,
-			assignedTeamId,
-			assigneeId,
-			priority,
-			severity,
-			fixesTaskId,
-			relatesToTaskId
-		});
+		return {
+			...buildCapturePayload({
+				operationId: op,
+				type,
+				title,
+				description,
+				whatHappened,
+				expected,
+				steps,
+				environment,
+				chosenProjectId,
+				effectiveTeamId,
+				assignedTeamId,
+				assigneeId,
+				priority,
+				severity,
+				fixesTaskId,
+				relatesToTaskId
+			}),
+			attachmentIds
+		};
 	}
 
 	async function handleCreateError(e: unknown, op: string) {
 		const err = toAppError(e);
 		const raw = e as { code?: string; field?: string };
-		if (raw?.code === OUTCOME_UNKNOWN) {
+		const replay =
+			attachmentIds.length > 0 && (err.code === 'unavailable' || err.code === 'timeout');
+		if (raw?.code === OUTCOME_UNKNOWN || replay) {
 			unknownOpId = op;
-			formError = "Save not confirmed (Unsaved). Check status so we don't create a duplicate item.";
+			formError = attachmentIds.length
+				? 'Save not confirmed. Retry this save to recover the original result.'
+				: "Save not confirmed (Unsaved). Check status so we don't create a duplicate item.";
 			return;
 		}
 		operationId = newId();
@@ -317,7 +335,7 @@
 	}
 
 	function askTessToScope() {
-		if (!shellAi) return;
+		if (!shellAi || draftLocked || files.length) return;
 		const prompt = buildTessDraftPrompt(
 			title,
 			type === 'bug' ? whatHappened : description,
@@ -328,7 +346,7 @@
 	}
 
 	async function sendToTessAsync() {
-		if (busy || checking || unknownOpId || choicesUnavailable || type === 'bug') return;
+		if (draftLocked || choicesUnavailable || type === 'bug' || files.length) return;
 		fieldErrors = {};
 		formError = undefined;
 		const nextErrors = validateCaptureDraft({ type, title, whatHappened, effectiveTeamId });
@@ -379,10 +397,9 @@
 			onrefresh: () => void shellData?.refresh()
 		});
 	}
-
 	async function submit(event?: Event) {
 		event?.preventDefault();
-		if (busy || checking || unknownOpId || choicesUnavailable) return;
+		if (draftLocked || choicesUnavailable || filesPending) return;
 		fieldErrors = {};
 		formError = undefined;
 
@@ -415,9 +432,14 @@
 			busy = false;
 		}
 	}
-
 	async function checkCreateStatus() {
 		if (!unknownOpId || checking) return;
+		if (attachmentIds.length) {
+			operationId = unknownOpId;
+			unknownOpId = undefined;
+			await submit();
+			return;
+		}
 		checking = true;
 		try {
 			const res = await workItemsApi.createOperation(organizationId, unknownOpId);
@@ -438,15 +460,22 @@
 			checking = false;
 		}
 	}
-
 	async function addToExisting(row: TaskRow) {
-		if (addingId || busy) return;
+		if (draftLocked || filesPending) return;
+		if (attachmentIds.length > TASK_COMMENT_ATTACHMENTS_MAX) {
+			formError = `A comment can include up to ${TASK_COMMENT_ATTACHMENTS_MAX} attachments.`;
+			return;
+		}
 		addingId = row.id;
 		formError = undefined;
 		try {
+			const text = buildExistingCommentText({ type, title, description, whatHappened, steps });
+			const key = JSON.stringify([row.id, text, attachmentIds]);
+			if (addAttempt?.key !== key) addAttempt = { key, operationId: newId() };
 			const res = await workItemsApi.addToExisting(organizationId, row.id, {
-				text: buildExistingCommentText({ type, title, description, whatHappened, steps }),
-				operationId: newId()
+				text,
+				attachmentIds,
+				operationId: addAttempt.operationId
 			});
 			open = false;
 			toast.success(`Added as a shared comment on ${res.ref}.`);
@@ -462,7 +491,7 @@
 	function handleFormKeydown(event: KeyboardEvent) {
 		if (!(event.metaKey || event.ctrlKey) || event.key !== 'Enter') return;
 		event.preventDefault();
-		if (event.shiftKey || type === 'bug' || !notifications) {
+		if (event.shiftKey || type === 'bug' || !notifications || files.length) {
 			if (!bugSubmitDisabledReason) void submit();
 		} else {
 			void sendToTessAsync();
@@ -475,89 +504,54 @@
 		onOpenAutoFocus={resetOnOpen}
 		class="max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-[var(--exec-cmdk-dialog-radius,12px)] bg-[var(--exec-cmdk-menu-bg,var(--surface))] [-webkit-backdrop-filter:var(--exec-cmdk-menu-blur,none)] [backdrop-filter:var(--exec-cmdk-menu-blur,none)] sm:max-w-xl [&_:is(input,textarea,select)]:bg-[var(--exec-well,var(--surface-raised))] [&_:is(input,textarea,select)]:outline-[var(--exec-border-hi,var(--line-strong))]"
 	>
-		<DialogHeader>
-			<div class="flex items-start justify-between gap-3 pr-6">
-				<DialogTitle text={dialogHeading} />
-				{#if shellAi}
-					<button
-						type="button"
-						onclick={askTessToScope}
-						disabled={busy || checking}
-						class="work-composer-tess-btn inline-flex shrink-0 items-center gap-1.5 rounded-md px-2.5 py-1 text-xs/5 font-medium"
-						data-testid="composer-ask-tess"
-					>
-						<Sparkles class="size-3.5" aria-hidden="true" />
-						<span>Ask Tess</span>
-					</button>
-				{/if}
-			</div>
-			<DialogDescription>
-				{#if contextLabel}
-					{contextLabel}
-				{:else if type === 'bug'}
-					Capture what happened with an accountable team. Severity can stay Not set.
-				{:else if type === 'request'}
-					Capture what you need and optionally route it to a team or employee to scope.
-				{:else}
-					Every task has one accountable team and an optional project, assigned team and assignee.
-				{/if}
-			</DialogDescription>
-		</DialogHeader>
+		<CaptureHeader
+			{dialogHeading}
+			{contextLabel}
+			{type}
+			disabled={draftLocked || !!files.length}
+			onask={shellAi ? askTessToScope : undefined}
+		/>
 
 		<CaptureChoicesBanner {choicesState} {choicesMessage} onretry={() => void loadChoices()} />
 		<!-- Cmd/Ctrl+Enter form shortcut handler -->
 		<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-		<form class="flex flex-col gap-4" onsubmit={submit} onkeydown={handleFormKeydown} novalidate>
+		<form
+			class="flex flex-col gap-4"
+			onsubmit={submit}
+			onkeydown={handleFormKeydown}
+			onpaste={(event) => attachmentField?.paste(event)}
+			ondragover={(event) => attachmentField?.dragover(event)}
+			ondrop={(event) => attachmentField?.drop(event)}
+			novalidate
+		>
 			{#if allowTypeSwitch && !fixesTaskId}
-				<fieldset class="flex flex-col gap-1.5">
-					<legend class="text-sm/6 font-medium text-fg">Type</legend>
-					<div class="flex flex-wrap gap-2" role="radiogroup" aria-label="Work item type">
-						{#each ['task', 'bug', 'request'] as const as itemType (itemType)}
-							<label
-								class="inline-flex cursor-pointer items-center gap-2 rounded-md px-3 py-1.5 text-sm/6 ring-1 ring-inset max-[639px]:min-h-11 {type ===
-								itemType
-									? 'bg-primary/10 font-semibold text-brand-text ring-brand/40'
-									: 'bg-surface-raised text-fg-secondary ring-line hover:bg-surface-overlay'}"
-							>
-								<input
-									type="radio"
-									name="{uid}-type"
-									value={itemType}
-									checked={type === itemType}
-									onchange={() => ((type = itemType), (fieldErrors = {}))}
-									disabled={busy || !!unknownOpId}
-									class="sr-only"
-								/>
-								{TYPE_WORD[itemType]}
-							</label>
-						{/each}
-					</div>
-				</fieldset>
+				<CaptureTypePicker
+					{uid}
+					{type}
+					disabled={busy || !!unknownOpId}
+					onselect={(value) => {
+						type = value;
+						fieldErrors = {};
+					}}
+				/>
 			{/if}
 
-			<div>
-				<Label for="{uid}-title" class="block text-sm/6 font-medium text-fg">Title</Label>
-				<Input
-					id="{uid}-title"
-					bind:ref={titleInput}
-					bind:value={title}
-					maxlength={120}
-					disabled={busy || checking || !!unknownOpId}
-					aria-invalid={fieldErrors.title ? 'true' : undefined}
-					aria-describedby={fieldErrors.title ? `${uid}-title-err` : undefined}
-					placeholder={type === 'bug'
-						? 'Short summary of the bug'
-						: type === 'request'
-							? 'What do you need?'
-							: 'What needs to be done?'}
-					class="mt-1.5 {inputClass}"
-				/>
-				{#if fieldErrors.title}
-					<p id="{uid}-title-err" class={errorClass} role="alert">{fieldErrors.title}</p>
-				{/if}
-			</div>
+			<CaptureTitleField
+				{uid}
+				{type}
+				disabled={busy || checking || !!unknownOpId}
+				error={fieldErrors.title}
+				bind:ref={titleInput}
+				bind:title
+			/>
 
-			<CaptureSimilarList {type} {similar} {addingId} {busy} onadd={addToExisting} />
+			<CaptureSimilarList
+				{type}
+				{similar}
+				{addingId}
+				busy={draftLocked || filesPending}
+				onadd={addToExisting}
+			/>
 
 			{#if type === 'bug'}
 				<CaptureBugFields
@@ -585,6 +579,14 @@
 				/>
 			{/if}
 
+			<AttachmentField
+				bind:this={attachmentField}
+				bind:items={files}
+				{organizationId}
+				maxItems={TASK_ATTACHMENTS_MAX}
+				disabled={draftLocked}
+			/>
+
 			<CaptureChecklistField
 				bind:this={checklistField}
 				{uid}
@@ -610,8 +612,12 @@
 				bind:teamSelect
 			/>
 
-			{#if bugSubmitDisabledReason}
-				<p class={helpClass} data-testid="bug-submit-reason">{bugSubmitDisabledReason}</p>
+			{#if filesPending || bugSubmitDisabledReason}
+				<p class={helpClass} data-testid="bug-submit-reason">
+					{filesPending
+						? 'Finish uploading or remove failed attachments.'
+						: bugSubmitDisabledReason}
+				</p>
 			{/if}
 
 			{#if tessRouting && !unknownOpId}
@@ -635,13 +641,16 @@
 
 			<CaptureFooter
 				{type}
-				{busy}
+				busy={busy || !!addingId}
 				{checking}
 				{unknownOpId}
+				replayCreate={attachmentIds.length > 0}
 				{choicesUnavailable}
-				{bugSubmitDisabledReason}
+				bugSubmitDisabledReason={filesPending
+					? 'Finish uploading or remove failed attachments.'
+					: bugSubmitDisabledReason}
 				{submitLabel}
-				showSendToTess={Boolean(notifications)}
+				showSendToTess={Boolean(notifications) && !files.length}
 				bind:createMore
 				oncancel={() => handleOpenChange(false)}
 				ondiscard={discardAttempt}
@@ -659,22 +668,9 @@
 		: type === 'request'
 			? 'Discard this unsaved request?'
 			: 'Discard this unsaved task?'}
-	description="Your unsaved text will be lost."
+	description="Your unsaved text and attachments will be discarded."
 	confirmLabel="Discard"
 	busyLabel="Discarding…"
 	destructive
 	onconfirm={confirmDiscard}
 />
-
-<style>
-	.work-composer-tess-btn {
-		border: 1px solid var(--exec-border-hi, var(--line-strong));
-		background: var(--exec-well, var(--surface-raised));
-		color: var(--exec-body, var(--fg-secondary));
-		cursor: pointer;
-	}
-	.work-composer-tess-btn:hover {
-		background: var(--exec-surface-hi, var(--surface-overlay));
-		color: var(--exec-ink, var(--fg));
-	}
-</style>

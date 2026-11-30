@@ -16,6 +16,7 @@
 	import { tick } from 'svelte';
 	import { resolve } from '$app/paths';
 	import Avatar from '$lib/components/Avatar.svelte';
+	import AttachmentGallery from '$lib/components/attachments/AttachmentGallery.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import { Label } from '$lib/components/ui/label';
 	import { accountZone, eventTime, formatFull, relativeUntil } from '$lib/modules/preferences';
@@ -176,6 +177,7 @@
 			</dd>
 		{/if}
 	</dl>
+	{#if item.attachments?.length}<AttachmentGallery attachments={item.attachments} compact />{/if}
 
 	{#if item.state === 'handled' && item.handled}
 		<div class="mt-5 border-t border-line pt-4" data-testid="handled-line">

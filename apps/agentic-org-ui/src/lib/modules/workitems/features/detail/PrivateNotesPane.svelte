@@ -14,6 +14,7 @@
 	import { Resource } from '$lib/components/resource.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import { errorClass, mobileButton, textareaClass } from '$lib/components/classes';
+	import { guidePrivateNoteFilePaste } from './private-note-paste';
 	import { workItemsApi } from '../../api';
 	import { when } from '../../present';
 	import {
@@ -27,7 +28,6 @@
 	} from '../../private-notes';
 	import type { PrivateNote, PrivateNotesFeed } from '../../types';
 	import WorkIcon from '../../components/WorkIcon.svelte';
-
 	let {
 		organizationId,
 		taskId,
@@ -66,11 +66,9 @@
 	let editBusy = $state(false);
 	let editError = $state<string | undefined>();
 	let editConflict = $state(false);
-
 	// Publish & delete dialog targets
 	let publishTarget = $state<{ note: PrivateNote; operationId: string } | null>(null);
 	let deleteTarget = $state<{ note: PrivateNote; operationId: string } | null>(null);
-
 	const allNotes = $derived(notesRead.data?.notes ?? []);
 	const canWrite = $derived(Boolean(notesRead.data?.canWrite) && !stale);
 	const groups = $derived(groupPrivateNotes(allNotes));
@@ -442,6 +440,7 @@
 													id="{uid}-edit-{note.id}"
 													rows={3}
 													bind:value={editingNote.body}
+													onpaste={guidePrivateNoteFilePaste}
 													oninput={() => {
 														if (editingNote) editingNote.operationId = newId();
 														if (editError && !editConflict) editError = undefined;
@@ -553,6 +552,7 @@
 					id="{uid}-note"
 					rows={3}
 					bind:value={noteBody}
+					onpaste={guidePrivateNoteFilePaste}
 					oninput={() => {
 						if (noteError) noteError = undefined;
 						noteOpId = null;

@@ -191,6 +191,10 @@ export function stagedToAttachmentMeta(
 		}));
 }
 
+export function stagedUploadIds(items: readonly StagedAttachment[]): string[] {
+	return items.flatMap((item) => (item.status === 'ready' && item.uploadId ? [item.uploadId] : []));
+}
+
 export function revokeStagedPreviews(items: readonly StagedAttachment[]): void {
 	for (const item of items) {
 		if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);

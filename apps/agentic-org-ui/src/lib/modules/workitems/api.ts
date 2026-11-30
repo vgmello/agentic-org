@@ -64,7 +64,7 @@ export interface WorkItemsApi {
 	addToExisting(
 		organizationId: string,
 		taskId: string,
-		change: { text: string; operationId: string }
+		change: { text: string; operationId: string; attachmentIds?: string[] }
 	): Promise<{ ref: string }>;
 
 	setStatus(
@@ -101,7 +101,12 @@ export interface WorkItemsApi {
 	moveStep(organizationId: string, taskId: string, stepId: string, toIndex: number): Promise<void>;
 	removeStep(organizationId: string, taskId: string, stepId: string): Promise<void>;
 
-	comment(organizationId: string, taskId: string, body: string): Promise<void>;
+	comment(
+		organizationId: string,
+		taskId: string,
+		body: string,
+		options?: { attachmentIds: string[]; operationId: string }
+	): Promise<void>;
 
 	/**
 	 * Separate private-note service (`/api/v1/organizations/{org}/tasks/{task}/private-notes`, PN-01..06).

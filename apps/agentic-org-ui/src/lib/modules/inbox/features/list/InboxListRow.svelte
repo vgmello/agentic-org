@@ -50,7 +50,11 @@
 				><span class="absolute inset-0" aria-hidden="true"></span>{item.title}</a
 			>
 		</p>
-		<p class="mt-0.5 text-xs/5 text-fg-muted [overflow-wrap:anywhere]">{whoLine(item)}</p>
+		<p class="mt-0.5 text-xs/5 text-fg-muted [overflow-wrap:anywhere]">
+			{whoLine(item)}{#if item.attachments?.length}
+				· {item.attachments.length}
+				{item.attachments.length === 1 ? 'attachment' : 'attachments'}{/if}
+		</p>
 		{#if item.state === 'open'}
 			<p class="mt-1 text-xs/5 text-fg-muted">
 				{#if expiry}

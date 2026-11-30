@@ -1,4 +1,5 @@
 import { formatUuidV7 } from '$lib/platform/http/clock';
+import { decodeAttachmentMetaList } from '$lib/platform/http/attachments';
 import {
 	asApiErrorCode,
 	gatewayStatusCode,
@@ -12,10 +13,8 @@ import { appendSnoozedChatItems } from './http-snoozed';
 import type { InboxAction, InboxItem, InboxKind, InboxPerson, InboxRequest } from './types';
 
 import { asNum, asRec, asStr, type Rec } from '$lib/platform/http/decode';
-
 const KINDS: ReadonlySet<string> = new Set(['approval', 'question', 'decision', 'problem']);
 const ACTIONS: ReadonlySet<string> = new Set(['approve', 'deny', 'reply', 'choose', 'dismiss']);
-
 const optField = <K extends string, V>(key: K, value: V | undefined): Partial<Record<K, V>> =>
 	value === undefined ? {} : ({ [key]: value } as Partial<Record<K, V>>);
 const msToIso = (v: unknown): string | undefined => {
@@ -244,10 +243,12 @@ function mapWireInboxItem(
 		state
 	});
 	const recordedCreatedAt = msToIso(r.created_at_ms);
+	const attachments = decodeAttachmentMetaList(r.attachments);
 	return {
 		rawSource,
 		item: {
 			id: reference,
+			...(attachments.length ? { attachments } : {}),
 			kind,
 			source: sourceLabel(rawSource, kind),
 			title: summary,
@@ -270,7 +271,6 @@ function mapWireInboxItem(
 		}
 	};
 }
-
 function mapSnoozedChatInboxItem(
 	raw: unknown,
 	fallbackIso: string,
@@ -310,6 +310,7 @@ function mapSnoozedChatInboxItem(
 			...optField('team', existing?.team),
 			...optField('project', existing?.project),
 			why: reason ?? existing?.why ?? subject ?? 'Snoozed chat message waiting to return.',
+			...optField('attachments', existing?.attachments),
 			...optField('recommendation', existing?.recommendation),
 			created_at: recordedCreatedAt ?? fallbackIso,
 			...(recordedCreatedAt ? {} : { created_at_inferred: true }),
@@ -323,7 +324,6 @@ function mapSnoozedChatInboxItem(
 		}
 	};
 }
-
 function requestAction(params: {
 	base: string;
 	msgId: string;

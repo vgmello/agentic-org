@@ -14,12 +14,12 @@
 		highlightSegments,
 		isDeniedOutcome,
 		queueSummaryLabel,
+		queueProjectLabel,
 		type TriageGroup,
 		type TriageItem,
 		type TriageOrder,
 		type TriageTab
 	} from './triage-model';
-
 	let {
 		groups,
 		visibleCount,
@@ -231,7 +231,7 @@
 									</span>
 
 									<span class="triage-meta">
-										<span>{@render highlighted(item.projectName)}</span>
+										<span>{@render highlighted(queueProjectLabel(item))}</span>
 										{#if item.state === 'handled' && item.handled}
 											<span class={['triage-outcome', denied ? 'is-denied' : 'is-ok']}>
 												{item.handled.outcome}

@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onDestroy, tick } from 'svelte';
 	import { resolve } from '$app/paths';
+	import AttachmentGallery from '$lib/components/attachments/AttachmentGallery.svelte';
 	import { toast } from 'svelte-sonner';
 	import ArrowLeft from '@lucide/svelte/icons/arrow-left';
 	import Inbox from '@lucide/svelte/icons/inbox';
@@ -338,12 +339,11 @@
 				</h2>
 			</header>
 
-			{#if item.why}
-				<p class="triage-description">
-					{@render highlighted(item.why)}
-				</p>
-			{/if}
-
+			{#if item.why}<p class="triage-description">{@render highlighted(item.why)}</p>{/if}
+			{#if item.inboxItem?.attachments?.length}<AttachmentGallery
+					attachments={item.inboxItem.attachments}
+					compact
+				/>{/if}
 			<InboxDetailRequestFields
 				{item}
 				{copiedKey}

@@ -1,4 +1,5 @@
 /** Shared inbox item contract used across shell data context and domain modules. */
+import type { AttachmentMeta } from '$lib/platform/http/attachments';
 import type { PendingExternalAuthView, WorkspaceFamiliarity } from './external-auth';
 
 export type InboxKind = 'approval' | 'question' | 'decision' | 'problem';
@@ -25,6 +26,7 @@ export type InboxWorkspaceFamiliarity = WorkspaceFamiliarity;
 export type InboxExternalAuthMeta = PendingExternalAuthView;
 
 export interface InboxItem {
+	attachments?: AttachmentMeta[];
 	id: string;
 	kind: InboxKind;
 	/** The source in words: "Run approval", "Task question", "Run crashed". */

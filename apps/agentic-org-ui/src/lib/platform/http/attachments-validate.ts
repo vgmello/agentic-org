@@ -4,6 +4,8 @@ export const ATTACHMENT_IMAGE_MAX_BYTES = 10 * 1024 * 1024;
 export const ATTACHMENT_DOCUMENT_MAX_BYTES = 25 * 1024 * 1024;
 export const ATTACHMENT_FILENAME_MAX_BYTES = 255;
 export const MESSAGE_ATTACHMENTS_MAX = 10;
+export const TASK_ATTACHMENTS_MAX = 20;
+export const TASK_COMMENT_ATTACHMENTS_MAX = 10;
 
 export const RASTER_IMAGE_MIMES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'] as const;
 

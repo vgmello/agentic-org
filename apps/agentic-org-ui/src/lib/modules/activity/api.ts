@@ -24,7 +24,7 @@ export interface ActivityApi {
 	/** The teams, members and projects the filters offer. */
 	options(organizationId: string): Promise<ActivityOptions>;
 	/** One authorized thread, read-only unless the owner is a participant. */
-	thread(organizationId: string, threadId: string): Promise<ActivityThread>;
+	thread(organizationId: string, threadId: string, signal?: AbortSignal): Promise<ActivityThread>;
 	/** New rows as they arrive; resolves to the function that stops listening. */
 	subscribe(organizationId: string, onRow: (row: ActivityRow) => void): Promise<() => void>;
 }
@@ -104,8 +104,10 @@ export const activityApi: ActivityApi = Object.freeze<ActivityApi>({
 			: unavailableCall(),
 	options: (organizationId) =>
 		signedInSession() ? gatewayActivityApi.options(organizationId) : unavailableCall(),
-	thread: (organizationId, threadId) =>
-		signedInSession() ? gatewayActivityApi.thread(organizationId, threadId) : unavailableCall(),
+	thread: (organizationId, threadId, signal) =>
+		signedInSession()
+			? gatewayActivityApi.thread(organizationId, threadId, signal)
+			: unavailableCall(),
 	subscribe: (organizationId, onRow) =>
 		signedInSession() ? gatewayActivityApi.subscribe(organizationId, onRow) : unavailableCall()
 });

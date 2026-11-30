@@ -7,6 +7,7 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
 	import Avatar from '$lib/components/Avatar.svelte';
+	import AttachmentGallery from '$lib/components/attachments/AttachmentGallery.svelte';
 	import ErrorState from '$lib/components/ErrorState.svelte';
 	import SkeletonRows from '$lib/components/SkeletonRows.svelte';
 	import {
@@ -29,7 +30,7 @@
 	}: {
 		open: boolean;
 		organizationId: string;
-		threadId: string | undefined;
+		threadId: string;
 		/** Who the thread is with, for the panel's title. */
 		title: string;
 		onCloseAutoFocus?: (event: Event) => void;
@@ -38,25 +39,29 @@
 	let phase = $state<'loading' | 'ready' | 'error'>('loading');
 	let thread = $state.raw<ActivityThread | undefined>();
 	let failure = $state<string | undefined>();
-	let request = 0;
+	let active: AbortController | undefined;
 
-	async function load() {
-		if (!threadId) return;
-		const mine = ++request;
+	async function load(orgId: string, id: string) {
+		active?.abort();
+		const request = new AbortController();
+		active = request;
 		phase = 'loading';
+		thread = undefined;
 		try {
-			const found = await activityApi.thread(organizationId, threadId);
-			if (mine !== request) return;
+			const found = await activityApi.thread(orgId, id, request.signal);
+			if (request.signal.aborted) return;
 			thread = found;
 			phase = 'ready';
 		} catch (e) {
-			if (mine !== request) return;
+			if (request.signal.aborted) return;
 			failure = e instanceof Error ? e.message : undefined;
 			phase = 'error';
 		}
 	}
 	$effect(() => {
-		if (open && threadId) void load();
+		if (!open) return;
+		void load(organizationId, threadId);
+		return () => active?.abort();
 	});
 	const now = $derived(new Date());
 </script>
@@ -71,7 +76,7 @@
 				{#if phase === 'ready' && thread?.ownerMayReply}
 					You are in this conversation.
 					<a
-						href={resolve('/chat')}
+						href={resolve(`/chat?c=${encodeURIComponent(thread.id)}` as '/chat')}
 						class="rounded-sm font-semibold text-link hover:text-brand-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
 						>Reply in Chat</a
 					>
@@ -87,7 +92,7 @@
 				<ErrorState
 					title="Couldn't load the thread"
 					message={failure ?? 'The office did not answer. Try again.'}
-					onretry={load}
+					onretry={() => load(organizationId, threadId)}
 				/>
 			{:else if thread}
 				{#if thread.messages.length === 0}
@@ -115,6 +120,12 @@
 										<p class="mt-1 text-sm/6 text-fg-body [overflow-wrap:anywhere]">
 											{message.body}
 										</p>
+										{#if message.attachments?.length}<AttachmentGallery
+												attachments={message.attachments}
+												{organizationId}
+												compact
+												lazy
+											/>{/if}
 									{:else}
 										<p class="mt-1 text-sm/6 text-fg-muted">This message isn't shared with you.</p>
 									{/if}

@@ -10,6 +10,27 @@ async function open(page: Page, url = '/work') {
 	await visit(page, url);
 }
 
+test('TASK-98.5: post a shared comment containing only a file and download it', async ({
+	page
+}) => {
+	await open(page, '/work/T-A40');
+	const discussion = page.getByTestId('discussion-section');
+	await discussion.getByLabel('Attach files').setInputFiles({
+		name: 'shared-evidence.txt',
+		mimeType: 'text/plain',
+		buffer: Buffer.from('Shared task evidence')
+	});
+	await expect(discussion.getByTestId('staged-attachment')).toHaveAttribute('data-status', 'ready');
+	await discussion.getByRole('button', { name: 'Post shared comment', exact: true }).click();
+	const attachment = discussion
+		.getByTestId('document-attachment-chip')
+		.filter({ hasText: 'shared-evidence.txt' });
+	await expect(attachment).toBeVisible();
+	const download = page.waitForEvent('download');
+	await attachment.getByTestId('download-attachment').click();
+	expect((await download).suggestedFilename()).toBe('shared-evidence.txt');
+});
+
 async function selectSavedFilter(page: Page, id: string) {
 	await page.getByTestId('work-filter-btn').click();
 	await page.getByTestId('saved-filters').locator(`[data-filter="${id}"]`).click();

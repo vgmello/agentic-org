@@ -1,5 +1,8 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
+	import AttachmentGallery from '$lib/components/attachments/AttachmentGallery.svelte';
+	import { useAttachmentOrgId } from '$lib/components/attachments/context';
+	import { Button } from '$lib/components/ui/button';
 	import AlertTriangle from '@lucide/svelte/icons/alert-triangle';
 	import CheckCircle2 from '@lucide/svelte/icons/check-circle-2';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
@@ -8,6 +11,7 @@
 	import Inbox from '@lucide/svelte/icons/inbox';
 	import MessageSquare from '@lucide/svelte/icons/message-square';
 	import Play from '@lucide/svelte/icons/play';
+	import ActivityThreadPanel from '../thread/ActivityThreadPanel.svelte';
 	import type { StreamEntry } from './assembly-model';
 
 	let {
@@ -23,6 +27,10 @@
 	} = $props();
 
 	const hasLog = $derived(Boolean(entry.run?.log && entry.run.log.length > 0));
+	const getOrganizationId = useAttachmentOrgId();
+	const organizationId = $derived(getOrganizationId?.());
+	let threadOpen = $state(false);
+	let threadOpener: HTMLElement | undefined = $state();
 </script>
 
 <li class="stream-row">
@@ -68,6 +76,39 @@
 
 		{#if entry.preview}
 			<p class="stream-row-preview">{entry.preview}</p>
+		{/if}
+
+		{#if entry.attachments?.length}<AttachmentGallery
+				attachments={entry.attachments}
+				compact
+				lazy
+			/>{/if}
+
+		{#if entry.thread && organizationId}
+			<div class="stream-row-actions">
+				<Button
+					variant="ghost"
+					size="sm"
+					aria-label="Open thread with {entry.thread.with}"
+					onclick={(event) => {
+						threadOpener = event.currentTarget;
+						threadOpen = true;
+					}}>Open thread</Button
+				>
+			</div>
+			{#if threadOpener}
+				<ActivityThreadPanel
+					bind:open={threadOpen}
+					{organizationId}
+					threadId={entry.thread.id}
+					title={entry.thread.with}
+					onCloseAutoFocus={(event) => {
+						if (!threadOpener?.isConnected) return;
+						event.preventDefault();
+						threadOpener.focus();
+					}}
+				/>
+			{/if}
 		{/if}
 
 		{#if entry.run}

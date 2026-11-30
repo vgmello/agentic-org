@@ -14,6 +14,7 @@
 		busy,
 		checking,
 		unknownOpId,
+		replayCreate = false,
 		choicesUnavailable,
 		bugSubmitDisabledReason,
 		submitLabel,
@@ -28,6 +29,7 @@
 		busy: boolean;
 		checking: boolean;
 		unknownOpId: string | undefined;
+		replayCreate?: boolean;
 		choicesUnavailable: boolean;
 		bugSubmitDisabledReason: string | undefined;
 		submitLabel: string;
@@ -71,7 +73,7 @@
 				onclick={ondiscard}>Discard attempt</Button
 			>
 			<Button type="button" class={mobileButton} disabled={checking} onclick={oncheckstatus}>
-				{checking ? 'Checking…' : 'Check status'}
+				{checking ? 'Checking…' : replayCreate ? 'Retry save' : 'Check status'}
 			</Button>
 		{:else}
 			{#if type !== 'bug' && showSendToTess}

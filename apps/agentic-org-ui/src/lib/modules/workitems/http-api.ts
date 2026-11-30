@@ -136,7 +136,6 @@ export function createHttpWorkItemsApi({
 				buildCreateBody(draft, ids),
 				'The work item could not be created.'
 			);
-			pendingOps.delete(draft.operationId);
 			if (!isWireTaskView(res.task)) {
 				throw {
 					source: 'api',
@@ -144,6 +143,7 @@ export function createHttpWorkItemsApi({
 					message: 'The created work item could not be read.'
 				} satisfies AppError;
 			}
+			pendingOps.delete(draft.operationId);
 			return { id: res.task.id, ref: res.task.key };
 		},
 
@@ -157,7 +157,8 @@ export function createHttpWorkItemsApi({
 					command_id: ids.commandId,
 					task: taskId,
 					comment_id: ids.entityId,
-					body_markdown: change.text
+					body_markdown: change.text,
+					...(change.attachmentIds?.length ? { attachment_ids: change.attachmentIds } : {})
 				},
 				'Could not add to the existing work item.'
 			);
@@ -321,17 +322,20 @@ export function createHttpWorkItemsApi({
 			);
 		},
 
-		async comment(organizationId, taskId, body): Promise<void> {
+		async comment(organizationId, taskId, body, options): Promise<void> {
+			const ids = options ? resolveIds(options.operationId) : undefined;
 			await postJson(
 				`${orgBase(organizationId)}/tasks/comment`,
 				{
-					command_id: normalizeUuidV7('', newId),
+					command_id: ids?.commandId ?? normalizeUuidV7('', newId),
 					task: taskId,
-					comment_id: normalizeUuidV7('', newId),
-					body_markdown: body
+					comment_id: ids?.entityId ?? normalizeUuidV7('', newId),
+					body_markdown: body,
+					...(options?.attachmentIds.length ? { attachment_ids: options.attachmentIds } : {})
 				},
 				'Could not post comment.'
 			);
+			if (options) pendingOps.delete(options.operationId);
 		},
 
 		...notesHandlers,

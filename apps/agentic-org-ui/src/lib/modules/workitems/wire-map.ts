@@ -1,4 +1,5 @@
 import type { Member, OrgSnapshot, Team } from '$lib/proto';
+import { decodeAttachmentMetaList } from '$lib/platform/http/attachments';
 import { isOpen } from './present';
 import type {
 	ActivityEvent,
@@ -95,8 +96,8 @@ export interface WireChecklistStep {
 	checked_at?: string | null;
 	revision: number;
 }
-
 export interface WireTaskComment {
+	attachments?: unknown;
 	id: string;
 	position: number;
 	author_id: string;
@@ -120,8 +121,8 @@ export interface WireTaskEvent {
 	actor_id?: string | null;
 	change?: Record<string, unknown>;
 }
-
 export interface WireTaskInspect {
+	attachments?: unknown;
 	task: WireTaskView;
 	checklist?: WireChecklistStep[];
 	comments?: WireTaskComment[];
@@ -365,7 +366,6 @@ function mapChecklistSteps(
 				: {})
 		}));
 }
-
 function mapComments(raw: WireTaskComment[] | undefined, lookup: OrgLookup): Comment[] {
 	return [...(raw ?? [])]
 		.sort((a, b) => a.position - b.position)
@@ -374,7 +374,8 @@ function mapComments(raw: WireTaskComment[] | undefined, lookup: OrgLookup): Com
 			kind: 'comment' as const,
 			author: mapEmployeeRef(c.author_id, lookup.membersById),
 			at: c.created_at,
-			body: c.body_markdown
+			body: c.body_markdown,
+			attachments: decodeAttachmentMetaList(c.attachments)
 		}));
 }
 
@@ -424,7 +425,6 @@ function mapActivity(raw: WireTaskEvent[] | undefined, lookup: OrgLookup): Activ
 			};
 		});
 }
-
 function mapOutputFiles(task: WireTaskView): OutputItem[] {
 	const paths = [...new Set([...(task.modified_files ?? []), ...(task.reference_files ?? [])])];
 	return paths.map((p, idx) => ({
@@ -433,7 +433,6 @@ function mapOutputFiles(task: WireTaskView): OutputItem[] {
 		label: p
 	}));
 }
-
 function mapTaskTime(row: TaskRow): TaskTime {
 	const createdMs = Date.parse(row.createdAt);
 	const endMs = isOpen(row.status) ? Date.now() : Date.parse(row.updatedAt);
@@ -536,6 +535,7 @@ export function mapTaskDetail(
 		latestUpdate,
 		steps,
 		comments: mapComments(inspect.comments, lookup),
+		attachments: decodeAttachmentMetaList(inspect.attachments),
 		activity: mapActivity(inspect.history, lookup),
 		output: mapOutputFiles(inspect.task),
 		completion: null,

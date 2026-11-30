@@ -1,0 +1,273 @@
+import AxeBuilder from '@axe-core/playwright';
+import { expect, test } from '@playwright/test';
+import { enterMockedOrganization } from './mock-organization';
+import { visit } from './ready';
+import { shot } from './shot';
+import { signInAsAdmin } from './web-session';
+
+const org = {
+	id: 'org-files',
+	name: 'Lumen Labs',
+	created_at: '2026-11-18T00:00:00Z',
+	recovery: 'acknowledged' as const
+};
+const base = '/api/v1/organizations/*';
+const uploadId = '0193a5c0-0000-7000-8000-000000000090';
+const privateId = '0193a5c0-0000-7000-8000-000000000091';
+const projectAttachmentId = '0193a5c0-0000-7000-8000-000000000092';
+const projectId = '0193a5c0-0000-7000-8000-000000000093';
+const savedProjectId = '0193a5c0-0000-7000-8000-000000000094';
+const projectUploadId = '0193a5c0-0000-7000-8000-000000000095';
+const mime = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+const contents = Buffer.from('fixture bytes for the authenticated download');
+const thumbnail = Buffer.from(
+	'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC',
+	'base64'
+);
+const baseFile = {
+	content_sha256: 'd'.repeat(64),
+	filename: 'draft.docx',
+	artifact_status: 'final',
+	mime_type: mime,
+	byte_count: contents.length,
+	created_at: org.created_at,
+	updated_at: org.created_at,
+	uploaded_by_employee_id: 'person-1'
+};
+
+test(
+	'TASK-98.5: upload, retry, edit and download a private file without exposing it in Project Files',
+	{ tag: '@webkit' },
+	async ({ page }) => {
+		await page.emulateMedia({ reducedMotion: 'reduce' });
+		const requests: { method: string; query: URLSearchParams }[] = [];
+		const commandIds: string[] = [];
+		let file: Record<string, unknown> | undefined;
+		let savedProjectFile: Record<string, unknown> | undefined;
+		let nextUploadId = uploadId;
+		let edits = 0;
+		await page.route(`**${base}/attachments`, async (route) => {
+			expect(route.request().headers()['x-attachment-filename']).toBe('draft.docx');
+			expect(route.request().headers()['x-org-session-proof']).toBeTruthy();
+			await route.fulfill({
+				status: 201,
+				json: { result: { ...baseFile, upload_id: nextUploadId } }
+			});
+		});
+		await page.route(`**${base}/attachments/${privateId}`, async (route) => {
+			expect(route.request().headers()['x-org-session-proof']).toBeTruthy();
+			await route.fulfill({ status: 200, contentType: mime, body: contents });
+		});
+		let finishDownload!: () => void;
+		const thumbnailResponseReady = new Promise<void>((resolve) => (finishDownload = resolve));
+		await page.route(`**${base}/attachments/${projectAttachmentId}`, async (route) => {
+			await thumbnailResponseReady;
+			await route.fulfill({ status: 200, contentType: 'image/png', body: thumbnail });
+		});
+		await page.route(`**${base}/files**`, async (route) => {
+			const req = route.request();
+			const url = new URL(req.url());
+			const method = req.method();
+			expect(req.headers()['x-org-session-proof']).toBeTruthy();
+			requests.push({ method, query: url.searchParams });
+			if (method === 'GET') {
+				const targetId = url.searchParams.get('target_id');
+				const projectFile = {
+					...baseFile,
+					id: projectAttachmentId,
+					filename: 'project-draft.png',
+					mime_type: 'image/png',
+					byte_count: thumbnail.length,
+					width: 1,
+					height: 1,
+					title: 'Project draft',
+					scope: 'shared',
+					target_kind: 'project',
+					target_id: targetId
+				};
+				await route.fulfill({
+					json: {
+						result: {
+							attachments: targetId
+								? [projectFile, file, savedProjectFile].filter(Boolean)
+								: file
+									? [file]
+									: []
+						}
+					}
+				});
+				return;
+			}
+			const body = req.postDataJSON();
+			if (method === 'POST' && body.target_kind === 'project') {
+				expect(body).toMatchObject({
+					upload_id: projectUploadId,
+					target_id: projectId,
+					title: 'Project handover'
+				});
+				savedProjectFile = {
+					...baseFile,
+					id: savedProjectId,
+					title: body.title,
+					scope: 'shared',
+					target_kind: 'project',
+					target_id: projectId
+				};
+				await route.fulfill({ status: 201, json: { result: { attachment: savedProjectFile } } });
+				return;
+			}
+			if (method === 'POST') {
+				expect(body).toMatchObject({
+					upload_id: uploadId,
+					target_kind: 'user_private',
+					title: 'Private draft'
+				});
+				expect(body).not.toHaveProperty('target_id');
+				commandIds.push(body.command_id);
+				if (commandIds.length === 1) {
+					await route.fulfill({
+						status: 503,
+						json: { error: { code: 'unavailable', message: 'Try saving again.' } }
+					});
+					return;
+				}
+				file = {
+					...baseFile,
+					id: privateId,
+					scope: 'user_private',
+					target_kind: 'user_private',
+					title: body.title,
+					description: ' Draft notes\nSecond line\n'
+				};
+			} else {
+				expect(method).toBe('PATCH');
+				expect(url.pathname.endsWith(privateId)).toBe(true);
+				expect(body.artifact_status).toBe(++edits === 1 ? 'review' : 'draft');
+				expect(body).not.toHaveProperty('title');
+				expect(body).not.toHaveProperty('description');
+				if (edits === 2) {
+					// The first save landed, then another tab changed the same field.
+					file = { ...file, artifact_status: 'archived' };
+					await route.fulfill({
+						status: 503,
+						json: { error: { code: 'unavailable', message: 'Connection lost.' } }
+					});
+					return;
+				}
+				file = { ...file, artifact_status: body.artifact_status };
+			}
+			await route.fulfill({
+				status: method === 'POST' ? 201 : 200,
+				json: { result: { attachment: file } }
+			});
+		});
+
+		await signInAsAdmin(page, [org]);
+		await enterMockedOrganization(page, org.name);
+		await visit(page, '/files');
+		await expect(page.getByRole('heading', { name: 'My Private Files' })).toBeVisible();
+		await expect(page.getByText('No files here yet')).toBeVisible();
+		await page
+			.locator('input[type=file]')
+			.setInputFiles({ name: 'draft.docx', mimeType: mime, buffer: contents });
+		await expect(page.getByTestId('staged-attachment')).toHaveAttribute('data-status', 'ready');
+		await page.getByLabel('Title (optional)').fill('Private draft');
+		await page.getByRole('button', { name: 'Save file', exact: true }).click();
+		await expect(page.getByRole('alert').filter({ hasText: 'Try saving again.' })).toBeVisible();
+		await page.getByRole('button', { name: 'Save file', exact: true }).click();
+		await expect(page.getByRole('heading', { name: 'Private draft' })).toBeVisible();
+		await expect(
+			page.getByRole('status').filter({ hasText: 'Saved Private draft.' })
+		).toBeVisible();
+		expect(commandIds).toEqual([commandIds[0], commandIds[0]]);
+
+		await page.getByRole('button', { name: 'Edit details for Private draft', exact: true }).click();
+		await expect(page.getByLabel('Title', { exact: true })).toBeFocused();
+		await expect(page.getByLabel('Description', { exact: true })).toHaveValue(
+			' Draft notes\nSecond line\n'
+		);
+		file = { ...file, title: 'Private review' };
+		await page.getByLabel('Status', { exact: true }).selectOption('review');
+		await page.getByRole('button', { name: 'Save changes', exact: true }).click();
+		await expect(page.getByRole('heading', { name: 'Private review' })).toBeVisible();
+		const editPrivate = page.getByRole('button', {
+			name: 'Edit details for Private review',
+			exact: true
+		});
+		await editPrivate.click();
+		await page.getByLabel('Status', { exact: true }).selectOption('draft');
+		await page.getByRole('button', { name: 'Save changes', exact: true }).click();
+		await expect(
+			page.getByRole('alert').filter({ hasText: 'Save could not be confirmed.' })
+		).toBeVisible();
+		await expect(page.getByRole('button', { name: 'Save changes', exact: true })).toHaveCount(0);
+		await expect(editPrivate).toBeFocused();
+		await editPrivate.click();
+		await expect(page.getByLabel('Status', { exact: true })).toHaveValue('archived');
+		await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+
+		const download = page.waitForEvent('download');
+		await page.getByTestId('download-attachment').click();
+		expect((await download).suggestedFilename()).toBe('draft.docx');
+		await shot(page, 'my-private-files');
+		const scan = await new AxeBuilder({ page })
+			.include('[data-testid="files-workspace"]')
+			.withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'])
+			.analyze();
+		expect(scan.violations).toEqual([]);
+
+		await page.evaluate(async (project_id) => {
+			const saved = JSON.parse(localStorage.getItem('agentic-org.mock.connections') ?? '[]');
+			const id = saved.at(-1).organization.id as string;
+			await (
+				window as unknown as { __mockOrgChange: (id: string, command: object) => Promise<unknown> }
+			).__mockOrgChange(id, {
+				method: 'project.create',
+				params: { project_id, general_area_id: 'project-files-area', name: 'Attachments pilot' }
+			});
+		}, projectId);
+		await visit(page, `/projects/${projectId}/files`);
+		await expect(page.getByRole('heading', { name: 'Project Files', exact: true })).toBeVisible();
+		await expect(page.getByRole('heading', { name: 'Project draft' })).toBeVisible();
+		const image = page.getByTestId('attachment-image');
+		await image.scrollIntoViewIfNeeded();
+		await expect(image).toHaveAttribute('data-status', 'loading');
+		const loading = await image.boundingBox();
+		finishDownload();
+		await expect(image).toHaveAttribute('data-status', 'ready');
+		expect((await image.boundingBox())?.height).toBe(loading?.height);
+		await expect(page.getByRole('heading', { name: 'Private review' })).toHaveCount(0);
+		nextUploadId = projectUploadId;
+		await page
+			.locator('input[type=file]')
+			.setInputFiles({ name: 'draft.docx', mimeType: mime, buffer: contents });
+		await expect(page.getByTestId('staged-attachment')).toHaveAttribute('data-status', 'ready');
+		await page.getByLabel('Title (optional)').fill('Project handover');
+		await page.getByRole('button', { name: 'Save file', exact: true }).click();
+		await expect(page.getByRole('heading', { name: 'Project handover' })).toBeVisible();
+		expect(
+			requests
+				.filter(({ method }) => method === 'GET')
+				.some(
+					({ query }) =>
+						query.get('scope') === 'user_private' &&
+						query.get('target_kind') === 'user_private' &&
+						!query.has('target_id')
+				)
+		).toBe(true);
+		expect(
+			requests
+				.filter(({ method }) => method === 'GET')
+				.some(
+					({ query }) =>
+						query.get('scope') === 'shared' &&
+						query.get('target_kind') === 'project' &&
+						query.get('target_id') === projectId
+				)
+		).toBe(true);
+		await page.locator('html').evaluate((root) => {
+			root.dataset.uiTheme = 'cozy';
+		});
+		await shot(page, 'project-files-cozy');
+	}
+);

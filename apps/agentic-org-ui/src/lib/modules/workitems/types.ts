@@ -2,10 +2,8 @@
 // (organization-data 03 `tasks` and `task_details`, 05 operational data, 12 task assignment and history,
 // 17 budgets and controls) in the browser's camelCase: `team` is the required accountable `team_id`,
 // `assignedTeam` and `assignee` the independent assignment pair, `reporter` the immutable admitted creator.
-// Every type uses the same `T-<office code><number>` reference. `null` means not set or unknown, never zero.
-
+import type { AttachmentMeta } from '$lib/platform/http/attachments';
 export type TaskType = 'task' | 'bug' | 'request';
-/** One closed list for every type (document 03). */
 export type TaskStatus = 'todo' | 'in_progress' | 'blocked' | 'cancelled' | 'done';
 export type Priority = 'urgent' | 'high' | 'normal' | 'low';
 export type Severity = 'critical' | 'major' | 'minor' | 'trivial';
@@ -149,6 +147,7 @@ export interface ChecklistStep {
 
 /** Shared task discussion. `note` is an old shared note comment: still shared (decision 10). */
 export interface Comment {
+	attachments?: AttachmentMeta[];
 	id: string;
 	kind: 'comment' | 'note' | 'question' | 'answer';
 	author: EmployeeRef;
@@ -324,6 +323,7 @@ export interface TaskPermissions {
 }
 
 export interface TaskDetail extends TaskRow {
+	attachments?: AttachmentMeta[];
 	description: string;
 	feature: { id: string; ref: string; title: string } | null;
 	milestone: { id: string; name: string } | null;
@@ -449,6 +449,7 @@ export interface Choices {
 }
 
 export interface NewTask {
+	attachmentIds?: string[];
 	/** Reused when the same attempt is sent again, so a lost answer never creates a second task. */
 	operationId: string;
 	type: TaskType;
@@ -468,7 +469,6 @@ export interface NewTask {
 	relatesToTaskId?: string;
 }
 
-/** The pair saved together at the expected revision (§5). */
 export interface AssignmentChange {
 	assignedTeamId: string | null;
 	assigneeId: string | null;

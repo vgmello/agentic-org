@@ -6,6 +6,16 @@
   separate private-note store.
 -->
 <script lang="ts">
+	import AttachmentField from '$lib/components/attachments/AttachmentField.svelte';
+	import AttachmentGallery from '$lib/components/attachments/AttachmentGallery.svelte';
+	import {
+		revokeStagedPreviews,
+		stagedUploadIds,
+		type StagedAttachment
+	} from '$lib/components/attachments/model';
+	import { newId } from '$lib/modules/organization/commands';
+	import { TASK_COMMENT_ATTACHMENTS_MAX } from '$lib/platform/http/attachments';
+	import { onDestroy } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import { toAppError } from '$lib/proto';
 	import { Button } from '$lib/components/ui/button';
@@ -52,6 +62,12 @@
 
 	// Shared discussion state
 	let commentBody = $state('');
+	let files = $state.raw<StagedAttachment[]>([]);
+	let attachmentField = $state<ReturnType<typeof AttachmentField>>();
+	let commentAttempt: { key: string; operationId: string } | undefined;
+	const attachmentIds = $derived(stagedUploadIds(files));
+	const filesPending = $derived(attachmentIds.length !== files.length);
+	onDestroy(() => revokeStagedPreviews(files));
 	let commentBusy = $state(false);
 	let commentError = $state<string | undefined>();
 
@@ -80,9 +96,9 @@
 
 	async function postComment(event: SubmitEvent) {
 		event.preventDefault();
-		if (commentBusy || stale || !canComment) return;
+		if (commentBusy || stale || !canComment || filesPending) return;
 		const body = commentBody.trim();
-		if (!body) {
+		if (!body && !attachmentIds.length) {
 			commentError = 'Write a comment first.';
 			return;
 		}
@@ -90,7 +106,16 @@
 		commentError = undefined;
 		try {
 			const payload = isDraftIdeation ? formatIdeationCommentBody(body) : body;
-			await workItemsApi.comment(organizationId, taskId, payload);
+			const key = JSON.stringify([organizationId, taskId, payload, attachmentIds]);
+			if (commentAttempt?.key !== key) commentAttempt = { key, operationId: newId() };
+			await workItemsApi.comment(organizationId, taskId, payload, {
+				attachmentIds,
+				operationId: commentAttempt.operationId
+			});
+			if (attachmentField) attachmentField.clear();
+			else revokeStagedPreviews(files);
+			files = [];
+			commentAttempt = undefined;
 			commentBody = '';
 			toast.success(isDraftIdeation ? 'Ideation comment posted.' : 'Shared comment posted.');
 			onsharedchanged();
@@ -205,6 +230,11 @@
 									>
 										{cleanCommentDisplayBody(ic.body)}
 									</p>
+									{#if ic.attachments?.length}<AttachmentGallery
+											attachments={ic.attachments}
+											{organizationId}
+											compact
+										/>{/if}
 								</li>
 							{/each}
 						</ul>
@@ -237,13 +267,25 @@
 							<p class="whitespace-pre-wrap text-sm/6 text-fg-body [overflow-wrap:anywhere]">
 								{cleanCommentDisplayBody(c.body)}
 							</p>
+							{#if c.attachments?.length}<AttachmentGallery
+									attachments={c.attachments}
+									{organizationId}
+									compact
+								/>{/if}
 						</li>
 					{/each}
 				</ul>
 			{/if}
 
 			{#if !stale && canComment}
-				<form class="flex flex-col gap-2" onsubmit={postComment} novalidate>
+				<form
+					class="flex flex-col gap-2"
+					onsubmit={postComment}
+					onpaste={(event) => attachmentField?.paste(event)}
+					ondragover={(event) => attachmentField?.dragover(event)}
+					ondrop={(event) => attachmentField?.drop(event)}
+					novalidate
+				>
 					<label for="{uid}-comment" class="text-xs/5 font-medium text-fg">
 						{isDraftIdeation ? 'Add an ideation comment' : 'Add a shared comment'}
 					</label>
@@ -261,8 +303,21 @@
 					{#if commentError}
 						<p id="{uid}-comment-err" class={errorClass} role="alert">{commentError}</p>
 					{/if}
+					<AttachmentField
+						bind:this={attachmentField}
+						bind:items={files}
+						{organizationId}
+						disabled={commentBusy}
+						maxItems={TASK_COMMENT_ATTACHMENTS_MAX}
+						retainPreviewsOnUnmount
+					/>
 					<div class="flex justify-end">
-						<Button type="submit" size="sm" class={mobileButton} disabled={commentBusy}>
+						<Button
+							type="submit"
+							size="sm"
+							class={mobileButton}
+							disabled={commentBusy || filesPending}
+						>
 							{commentBusy
 								? 'Posting…'
 								: isDraftIdeation
