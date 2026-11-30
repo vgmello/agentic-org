@@ -8,8 +8,11 @@ use std::sync::{
 use org_office::messaging::ports::{
     ChannelWatchQuery, ConversationMessageFilter, InboxQuery, MailboxHeaderQuery, MessagePosition,
 };
-use org_proto::{attachments::AttachmentFilter, msg::MessageLifecycleState};
-use org_store::Id;
+use org_office::testkit_support::store_open::{ListConversationsRead, ReadOp};
+use org_proto::{
+    attachments::AttachmentFilter, chat::ChatConversationsParams, msg::MessageLifecycleState,
+};
+use org_store::{testkit::engine_suite::cursor, Engine, Id};
 use rusqlite::{params, params_from_iter, trace::TraceEventCodes, Connection, StatementStatus};
 
 use super::{activity, create_messaging_schema, history, inbox, mailbox, watcher};
@@ -24,6 +27,99 @@ fn conversation_ids() -> Vec<Id> {
     (100..120)
         .map(|n| Id::parse(&format!("01900000-0000-7000-8000-{n:012x}")).unwrap())
         .collect()
+}
+
+#[test]
+fn automatic_channel_summaries_use_a_fixed_number_of_statements() {
+    const OWNER_TEAM: &str = "01900000-0000-7000-8000-000000000005";
+    const CONTRIBUTOR_TEAM: &str = "01900000-0000-7000-8000-000000000006";
+    const REPO: &str = "01900000-0000-7000-8000-000000000007";
+    let owner = Id::parse(VIEWER).unwrap();
+    let viewer = Id::parse(SENDER).unwrap();
+    let mut costs = Vec::new();
+    for count in [4, 64] {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().canonicalize().unwrap().join("office.db");
+        let engine = crate::SqliteEngine::open(&path)
+            .unwrap()
+            .for_organization(&Id::parse(ORG).unwrap());
+        let tx = engine.begin().unwrap();
+        tx.db().execute_batch(&format!(
+            "INSERT INTO organizations (id, slug, schema_version, revision, name,
+                 organization_repository_id, state_branch)
+             VALUES ('{ORG}', 'org', 1, 1, 'Org', '{REPO}', 'org/state');
+             INSERT INTO repositories (organization_id, id, schema_version, revision, kind, remote_url)
+             VALUES ('{ORG}', '{REPO}', 1, 1, 'remote', 'https://example.test/seed.git');
+             INSERT INTO teams (organization_id, id, number, schema_version, revision, name)
+             VALUES ('{ORG}', '{OWNER_TEAM}', 1, 1, 1, 'Owning'),
+                    ('{ORG}', '{CONTRIBUTOR_TEAM}', 2, 1, 1, 'Contributing');
+             INSERT INTO employees (organization_id, id, handle, schema_version, revision, kind,
+                 name, status, home_team_id)
+             VALUES ('{ORG}', '{VIEWER}', 'owner', 1, 1, 'person',
+                         'Owner', 'active', '{OWNER_TEAM}'),
+                    ('{ORG}', '{SENDER}', 'contributor', 1, 1, 'agent',
+                         'Contributor', 'active', '{CONTRIBUTOR_TEAM}');
+             WITH RECURSIVE numbers(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM numbers WHERE n<{count})
+             INSERT INTO projects (organization_id, id, number, schema_version, revision, slug,
+                 name, owner_team_id)
+             SELECT '{ORG}', printf('01900000-0000-7000-8000-%012x', n+100), n, 1, 1,
+                 'project-'||n, 'Project '||n, '{OWNER_TEAM}' FROM numbers;
+             INSERT INTO project_contributing_teams (organization_id, project_id, team_id)
+             SELECT organization_id, id, '{CONTRIBUTOR_TEAM}' FROM projects WHERE number%2=1;
+             INSERT INTO project_repositories (organization_id, project_id, repository_id, integration_branch)
+             SELECT organization_id, id, '{REPO}', 'main' FROM projects;"
+        )).unwrap();
+        engine.commit(tx, &cursor(1)).unwrap();
+
+        let mut snapshot = engine.snapshot().unwrap();
+        let calls = Arc::new(AtomicUsize::new(0));
+        for connection in [&mut snapshot.db, &mut snapshot.msg_db] {
+            let counter = Arc::clone(&calls);
+            connection
+                .as_mut()
+                .unwrap()
+                .trace_v2(
+                    TraceEventCodes::SQLITE_TRACE_STMT,
+                    Some(move |_: rusqlite::trace::TraceEvent<'_>| {
+                        counter.fetch_add(1, Ordering::Relaxed);
+                    }),
+                )
+                .unwrap();
+        }
+        let answer = ListConversationsRead {
+            viewer: viewer.clone(),
+            owner: owner.clone(),
+            params: ChatConversationsParams::default(),
+            now_utc: NOW.to_owned(),
+        }
+        .read(&snapshot)
+        .unwrap();
+        let statement_count = calls.load(Ordering::Relaxed);
+        costs.push(statement_count);
+        eprintln!("{count} project channels: {statement_count} SQL statements");
+        assert_eq!(answer.conversations.len(), count + 3);
+        for (name, viewer_included) in [("project-1", true), ("project-2", false)] {
+            let channel = answer
+                .conversations
+                .iter()
+                .find(|row| row.name.as_deref() == Some(name))
+                .unwrap();
+            assert_eq!(channel.is_member, viewer_included);
+            assert!(channel
+                .members
+                .iter()
+                .any(|row| row.employee_id == owner.as_str()));
+            assert_eq!(
+                channel
+                    .members
+                    .iter()
+                    .any(|row| row.employee_id == viewer.as_str()),
+                viewer_included
+            );
+        }
+    }
+    assert!(costs[0] > 0);
+    assert_eq!(costs[0], costs[1], "{costs:?}");
 }
 
 fn fixture(size: i64) -> (Connection, tempfile::TempDir) {
