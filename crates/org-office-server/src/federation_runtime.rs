@@ -20,6 +20,10 @@ pub(crate) struct FederationRuntime {
 }
 
 impl FederationRuntime {
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "composes both roles' federation callbacks"
+    )]
     pub(crate) fn start(
         office: &Arc<Office>,
         session_manager: &Arc<org_office_sessions::SessionManager>,
@@ -28,6 +32,7 @@ impl FederationRuntime {
         sat_wake: Arc<SatSyncWake>,
         feed_wake: Arc<org_feed::FeedWake>,
         hq_listening: &Arc<AtomicBool>,
+        comment_handler: federation_stream::TaskCommentHandler,
     ) -> Result<Self, String> {
         let sat_stop = Arc::new(AtomicBool::new(false));
         let wake_handler = build_federation_wake_handler(session_manager, chat_svc);
@@ -36,6 +41,7 @@ impl FederationRuntime {
             Some(Arc::clone(&wake_handler)),
             Some(Arc::clone(&delivery_notifier)),
             Some(Arc::clone(&feed_wake)),
+            comment_handler,
         )?;
         hq_listening.store(hq.is_some(), Ordering::SeqCst);
         let blob_thread =
@@ -208,6 +214,7 @@ fn start_optional_hq_federation(
     wake_handler: Option<federation::WakeRelayHandler>,
     delivery_notifier: Option<federation::InboundDeliveryNotifier>,
     feed_wake: Option<Arc<org_feed::FeedWake>>,
+    comment_handler: federation_stream::TaskCommentHandler,
 ) -> Result<Option<federation::HqFederationServer>, String> {
     if office.info().role != org_office::OfficeRole::Hq {
         return Ok(None);
@@ -236,6 +243,7 @@ fn start_optional_hq_federation(
         wake_handler,
         delivery_notifier,
         feed_wake,
+        Some(comment_handler),
     )
     .map(Some)
 }

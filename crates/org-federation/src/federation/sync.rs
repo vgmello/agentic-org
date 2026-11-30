@@ -336,6 +336,9 @@ fn read_correlated_frame_opts(
             ) => {
                 session.pending_inbound.push_back(frame);
             }
+            Some(SyncFrame::TaskCommentReply { reply }) => {
+                session.deliver_task_comment_reply(reply);
+            }
             Some(frame @ SyncFrame::OrgEvent { .. }) if buffer_org_events => {
                 session.pending_inbound.push_back(frame);
             }

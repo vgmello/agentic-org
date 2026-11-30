@@ -15,7 +15,7 @@ use org_office_sessions::{
 };
 use org_proto::chat::{ConversationKind, DeliveredBecause};
 use org_proto::directory::RecipientPresence;
-use org_proto::tasks::TasksCommentResult;
+use org_proto::tasks::TaskCommentWire;
 use org_proto::{AgentStatus, MemberKind};
 
 const KIND_ANNOUNCEMENT: &str = "announcement";
@@ -299,9 +299,11 @@ pub(crate) fn on_task_comment_committed(
     office: &Office,
     sessions: &SessionManager,
     actor_id: &str,
-    result: &TasksCommentResult,
+    task: (&str, &str),
+    comment: &TaskCommentWire,
 ) {
-    let Ok(Ok(inspected)) = office.task_inspect(&result.task.id) else {
+    let (task_id, task_key) = task;
+    let Ok(Ok(inspected)) = office.task_inspect(task_id) else {
         return;
     };
     let mut candidates = BTreeSet::new();
@@ -340,19 +342,14 @@ pub(crate) fn on_task_comment_committed(
         return;
     }
     let (sender_name, sender_is_person) = sender_meta(office, actor_id);
-    let summary = comment_wake_summary(result);
-    let attachment_ids: Vec<String> = result
-        .comment
-        .attachments
-        .iter()
-        .map(|a| a.id.clone())
-        .collect();
+    let summary = comment_wake_summary(task_key, comment);
+    let attachment_ids: Vec<String> = comment.attachments.iter().map(|a| a.id.clone()).collect();
     let task_override =
         org_office_sessions::parse_task_routing_labels_or_default(&inspected.task.labels);
     let ts = now_ms();
     for target_id in targets {
         let item = PendingWakeItem {
-            item_id: format!("task-comment:{}:{target_id}", result.comment.id),
+            item_id: format!("task-comment:{}:{target_id}", comment.id),
             kind: WakeKind::TaskAssignment,
             sender_id: actor_id.to_owned(),
             sender_name: sender_name.clone(),
@@ -360,7 +357,7 @@ pub(crate) fn on_task_comment_committed(
             sender_relation: None,
             sender_is_person,
             conversation_id: None,
-            source_id: result.task.key.clone(),
+            source_id: task_key.to_owned(),
             summary: summary.clone(),
             attachment_ids: attachment_ids.clone(),
             session_affinity: None,
@@ -372,24 +369,19 @@ pub(crate) fn on_task_comment_committed(
     }
 }
 
-fn comment_wake_summary(result: &TasksCommentResult) -> String {
-    let trimmed = result.comment.body_markdown.trim();
+fn comment_wake_summary(task_key: &str, comment: &TaskCommentWire) -> String {
+    let trimmed = comment.body_markdown.trim();
     let mut summary = if trimmed.is_empty() {
-        format!("Commented on {}", result.task.key)
+        format!("Commented on {task_key}")
     } else {
         let mut preview: String = trimmed.chars().take(240).collect();
         if trimmed.chars().count() > 240 {
             preview.push('…');
         }
-        format!("Comment on {}: {preview}", result.task.key)
+        format!("Comment on {task_key}: {preview}")
     };
-    if !result.comment.attachments.is_empty() {
-        let ids: Vec<&str> = result
-            .comment
-            .attachments
-            .iter()
-            .map(|a| a.id.as_str())
-            .collect();
+    if !comment.attachments.is_empty() {
+        let ids: Vec<&str> = comment.attachments.iter().map(|a| a.id.as_str()).collect();
         summary.push_str(&format!(" [attachment_ids: {}]", ids.join(", ")));
     }
     summary

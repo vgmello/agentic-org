@@ -10,6 +10,10 @@ use std::time::{Duration, Instant};
 use org_proto::{ApiError, ErrorCode, Outcome, Request, Response};
 use org_sync_proto::SyncFrame;
 
+mod task_comments;
+
+pub use self::task_comments::TaskCommentHandler;
+use self::task_comments::{CommentSession, HqTaskComments};
 use super::{is_proxied_session_method, WakePipe, MAX_INFLIGHT_PROXIED_RPCS};
 
 /// Outbound HQ->Satellite proxied session RPC awaiting transmission and reply.
@@ -35,6 +39,7 @@ pub(crate) struct HqPeerHandle {
     pub(crate) wake: WakePipe,
     wake_gen: AtomicU64,
     rpc_queue: Mutex<PeerRpcQueue>,
+    comments: CommentSession,
     /// Set once the session, after its `Hello`, asked for the organization stream
     /// (`SyncFrame::OrgGap`) and was sent it: it is the satellite's persistent sync session,
     /// not a short-lived permit or RPC connection (`TASK-174` AC #1).
@@ -47,6 +52,7 @@ impl HqPeerHandle {
             wake: WakePipe::new()?,
             wake_gen: AtomicU64::new(0),
             rpc_queue: Mutex::new(PeerRpcQueue::default()),
+            comments: CommentSession::default(),
             persistent: AtomicBool::new(false),
         })
     }
@@ -140,6 +146,7 @@ pub struct HqPeerRegistry {
     sessions: Mutex<HashMap<String, PeerSessionList>>,
     next_conn_id: AtomicU64,
     next_rpc_id: AtomicU64,
+    pub(crate) comments: HqTaskComments,
     /// Satellite blob uploads HQ holds in memory across all sessions (`TASK-98.6`).
     blob_budget: Mutex<BlobBudget>,
     /// How long an upload may wait for its next chunk, in milliseconds; 0 is the default.

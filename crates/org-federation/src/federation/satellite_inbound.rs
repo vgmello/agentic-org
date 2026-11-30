@@ -358,6 +358,9 @@ fn handle_persistent_inbound_frame(
                 ask_withdrawal: None,
             },
         ),
+        SyncFrame::TaskCommentReply { reply } => {
+            session.deliver_task_comment_reply(reply);
+        }
         SyncFrame::SessionRpcRequest {
             request_id,
             caller_member_id,

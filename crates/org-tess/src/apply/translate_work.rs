@@ -9,7 +9,7 @@ use org_proto::processes::{
 };
 use org_proto::tasks::{
     PatchField, TaskPriority, TaskStatus, TaskView, TasksAddDependency, TasksAddDependencyParams,
-    TasksAssign, TasksAssignParams, TasksComment, TasksCommentParams, TasksCommentResult,
+    TasksAssign, TasksAssignParams, TasksComment, TasksCommentParams, TasksCommentRpcResult,
     TasksCreate, TasksCreateParams, TasksMutationResult, TasksRemoveDependency,
     TasksRemoveDependencyParams, TasksTransition, TasksTransitionParams, TasksUnwatch,
     TasksUnwatchParams, TasksUpdate, TasksUpdateParams, TasksWatch, TasksWatchParams, WorkType,
@@ -55,13 +55,9 @@ pub(super) fn shape_task_row(method: &str, raw: Value) -> Result<Value, ApiError
 }
 
 pub(super) fn shape_task_comment(method: &str, raw: Value) -> Result<Value, ApiError> {
-    let res: TasksCommentResult = serde_json::from_value(raw).map_err(|_| unreadable(method))?;
-    Ok(json!({
-        "task_id": res.task.id,
-        "key": res.task.key,
-        "revision": res.task.revision,
-        "comment": res.comment,
-    }))
+    let res: TasksCommentRpcResult = serde_json::from_value(raw).map_err(|_| unreadable(method))?;
+    let (task_id, key, revision) = res.task_reference();
+    Ok(json!({"task_id": task_id, "key": key, "revision": revision, "comment": res.comment()}))
 }
 
 fn task_to_row(t: &TaskView) -> Value {

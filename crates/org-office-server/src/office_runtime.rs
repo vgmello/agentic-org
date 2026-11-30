@@ -118,6 +118,18 @@ pub(crate) fn hq_inbox_with_sessions(
     inbox::Hq::new(office, sources)
 }
 
+fn watch_host_lifetime(from_host: Lifetime) -> std::io::Result<Arc<AtomicBool>> {
+    let host_gone = Arc::new(AtomicBool::new(false));
+    let watched = Arc::clone(&host_gone);
+    std::thread::Builder::new()
+        .name("org-office-control".into())
+        .spawn(move || {
+            startup::drain(from_host);
+            watched.store(true, Ordering::SeqCst);
+        })?;
+    Ok(host_gone)
+}
+
 fn prepare_office_runtime(
     control: &mut Control,
     office: &Arc<Office>,
@@ -171,14 +183,17 @@ fn prepare_office_runtime(
         &channel_watcher,
     );
     let hq_federation_listening = Arc::new(AtomicBool::new(false));
+    let comment_handler =
+        crate::task_calls::hq_task_comment_handler(office, &live, &session_manager, &sync_wake_fn);
     let federation_rt = match FederationRuntime::start(
         office,
         &session_manager,
         &messaging.chat_svc,
         delivery_notifier,
-        sat_sync_wake,
+        Arc::clone(&sat_sync_wake),
         Arc::clone(&wake),
         &hq_federation_listening,
+        comment_handler,
     ) {
         Ok(rt) => rt,
         Err(reason) => {
@@ -205,6 +220,7 @@ fn prepare_office_runtime(
         Arc::clone(&hq_federation_listening),
         hq_fed_slot,
         sync_wake_fn,
+        Some(sat_sync_wake),
     );
     let mut shared = serve::Shared::new(info, socket, ports, auth);
     let directory_office = Arc::clone(office);
@@ -214,17 +230,7 @@ fn prepare_office_runtime(
             .map_or(u64::MAX, |snapshot| snapshot.position.seq)
     });
     shared.register_inbox(inbox, office.is_hq());
-    let host_gone = Arc::new(AtomicBool::new(false));
-    let watcher = {
-        let host_gone = Arc::clone(&host_gone);
-        std::thread::Builder::new()
-            .name("org-office-control".into())
-            .spawn(move || {
-                startup::drain(from_host);
-                host_gone.store(true, Ordering::SeqCst);
-            })
-    };
-    if watcher.is_err() {
+    let Ok(host_gone) = watch_host_lifetime(from_host) else {
         federation_rt.stop();
         let _ = std::fs::remove_file(socket);
         let _ = fail(
@@ -233,7 +239,7 @@ fn prepare_office_runtime(
             "cannot watch the control pipe",
         );
         return None;
-    }
+    };
     Some(PreparedOfficeRuntime {
         shared,
         session_manager,

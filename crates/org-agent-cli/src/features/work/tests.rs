@@ -3,6 +3,55 @@ use serde_json::{json, Value};
 
 use crate::runtime::transport::{OfficeTransport, TransportOffice};
 
+#[test]
+fn retrying_a_plain_task_comment_reuses_the_complete_wire_request() {
+    #[derive(Default)]
+    struct LostReply {
+        calls: Vec<(String, Value)>,
+    }
+
+    impl OfficeTransport for LostReply {
+        fn call_method(&mut self, method: &str, params: Value) -> Result<Value, Refusal> {
+            self.calls.push((method.to_owned(), params));
+            Err(Refusal::new(
+                org_proto::ErrorCode::Timeout,
+                "Reply lost",
+                "Retry",
+            ))
+        }
+    }
+
+    let key = "0193a5c0-0000-7000-8000-000000000033";
+    let args = [
+        "task",
+        "comment",
+        "--task",
+        "T-A1",
+        "--body",
+        "Verified.",
+        "--idempotency-key",
+        key,
+    ]
+    .map(str::to_owned);
+    let invoke = || {
+        let mut office = TransportOffice(LostReply::default());
+        let out = crate::execute_with_office("agent-os", &args, &mut office);
+        assert_eq!(out.exit_code, 1, "{}", out.stdout);
+        let error: Value = serde_json::from_str(&out.stdout).unwrap();
+        assert_eq!(error["error"]["code"], "timeout");
+        let [call] = office.0.calls.try_into().expect("one RPC per invocation");
+        call
+    };
+    let first = invoke();
+    let retry = invoke();
+    assert_eq!(first, retry);
+    assert_eq!(first.0, "tasks.comment");
+    assert_eq!(first.1["command_id"], key);
+    let comment_id = first.1["comment_id"].as_str().unwrap();
+    assert!(org_proto::is_uuid_v7(comment_id));
+    assert_ne!(comment_id, key);
+}
+
 struct EchoTransport {
     seen: Vec<(String, Value)>,
 }

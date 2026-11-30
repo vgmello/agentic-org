@@ -35,7 +35,7 @@ use crate::federation_runtime::{
     build_federation_delivery_notifier, build_federation_wake_handler,
     start_optional_satellite_sync,
 };
-use crate::federation_stream::SatSyncWake;
+use crate::federation_stream::{SatSyncWake, TaskCommentHandler};
 use crate::office_ports::{build_messaging_ports, build_office_ports};
 use crate::{live, org_feed, serve};
 
@@ -348,6 +348,20 @@ impl LiveOfficeNode {
         hq_bind_addr: Option<std::net::SocketAddr>,
         start_sat_sync: bool,
     ) -> Self {
+        Self::start_with_task_comment_handler(
+            office,
+            hq_bind_addr,
+            start_sat_sync,
+            std::convert::identity,
+        )
+    }
+
+    fn start_with_task_comment_handler(
+        office: Arc<Office>,
+        hq_bind_addr: Option<std::net::SocketAddr>,
+        start_sat_sync: bool,
+        wrap_handler: impl FnOnce(TaskCommentHandler) -> TaskCommentHandler,
+    ) -> Self {
         let _ = org_platform::process::harden_self();
         let sock_dir = tempfile::Builder::new().prefix("a2a").tempdir().unwrap();
         let socket = sock_dir.path().join("office.sock");
@@ -388,12 +402,16 @@ impl LiveOfficeNode {
             &channel_watcher,
         );
         let hq_fed = hq_bind_addr.map(|bind_addr| {
-            let srv = HqFederationServer::start_with_notifier(
+            let srv = HqFederationServer::start_with_hooks(
                 Arc::clone(&office),
                 bind_addr,
                 &["127.0.0.1".into()],
                 Some(Arc::clone(&wake_handler)),
                 Some(Arc::clone(&delivery_notifier)),
+                Some(Arc::clone(&wake)),
+                Some(wrap_handler(crate::task_calls::hq_task_comment_handler(
+                    &office, &live, &sessions, &sync_wake,
+                ))),
             )
             .unwrap();
             let _ = hq_fed_slot.set(srv.handle());
@@ -429,6 +447,7 @@ impl LiveOfficeNode {
             Arc::new(AtomicBool::new(hq_fed.is_some())),
             hq_fed_slot,
             sync_wake,
+            Some(sat_wake.clone()),
         );
         let mut shared = serve::Shared::new(
             office.info(),
@@ -2599,6 +2618,213 @@ fn assert_sat_worktree_rejects_hq_durable_conflicts(
             "expected Conflict for task {conflict_tid}, got {resp:?}"
         );
     }
+}
+
+#[test]
+fn satellite_assignee_returns_one_comment_on_its_hq_owned_task() {
+    let hq_dir = tempfile::tempdir().unwrap();
+    let (hq, hq_roots, hq_custody, hq_key) = Office::for_test_with_real_ca_in(
+        &hq_dir.path().canonicalize().unwrap(),
+        TestOffice::sqlite(org_office_sqlite::sqlite_backend()),
+    );
+    let hq = Arc::new(hq);
+    let owner = hq.owner_member_id().to_owned();
+    let hq_folder = hq.folder().to_path_buf();
+    let hq_instance = hq_custody.identity.instance_id.as_str().to_owned();
+    let team_id = hq.org_snapshot().unwrap().teams[0].id.clone();
+    let (_conn_id, profile_id) = setup_provider_on_hq(&hq, &owner);
+    let (committed, observed_commit) = std::sync::mpsc::channel();
+    let (release_reply, hold_reply) = std::sync::mpsc::channel();
+    let hold_reply = Mutex::new(hold_reply);
+    let hq_for_commit = Arc::downgrade(&hq);
+    let hq_node = LiveOfficeNode::start_with_task_comment_handler(
+        Arc::clone(&hq),
+        Some("127.0.0.1:0".parse().unwrap()),
+        false,
+        |handler| {
+            Arc::new(move |origin, member, params, deadline, stopping| {
+                let result = handler(origin, member, params, deadline, stopping)?;
+                hq_for_commit.upgrade().unwrap().sync_store().unwrap();
+                let _ = committed.send(result.comment.id.clone());
+                let _ = hold_reply
+                    .lock()
+                    .unwrap()
+                    .recv_timeout(Duration::from_secs(15));
+                Ok(result)
+            })
+        },
+    );
+    let hq_addr = hq_node.hq_fed_addr();
+    let (_sat_dir, sat) = enroll_satellite(&hq, &owner, &hq_addr, "Results Sat", 69);
+    let sat_id = sat.info().office_id.clone();
+    let assignee = hire_agent_at(&hq, &owner, &team_id, &sat_id, &profile_id, "Ben", "ben");
+    let sat_node = LiveOfficeNode::start(Arc::clone(&sat), false, true);
+
+    let task = create_hq_result_task(&hq, &owner, team_id, &assignee);
+    hq_node.hq_fed.as_ref().unwrap().handle().notify_all_peers();
+    wait_until(
+        Duration::from_secs(10),
+        "satellite syncs the HQ assignment",
+        || sat.task_inspect(&task.id).is_ok_and(|r| r.is_ok()),
+    );
+    let inspect = sat_node.cli_ok(&assignee, &["task", "inspect", "--task", &task.key]);
+    assert_eq!(inspect["task"]["assignee_id"], assignee);
+
+    let sat_origin_before = sat.replication().load_work_outbox().unwrap().last_seq();
+    let command_id = sat.next_uuid_v7();
+    let body = "Satellite verification passed.";
+    let comment = [
+        "task",
+        "comment",
+        "--task",
+        &task.key,
+        "--body",
+        body,
+        "--idempotency-key",
+        &command_id,
+    ];
+    let comment_id = stop_hq_before_comment_reply(
+        hq_node,
+        &sat_node,
+        &assignee,
+        &comment,
+        &command_id,
+        observed_commit,
+        release_reply,
+    );
+    Arc::try_unwrap(hq).unwrap().close().unwrap();
+    let hq = Arc::new(
+        Office::open_as_owner(
+            hq_folder,
+            Some(hq_key),
+            &hq_instance,
+            hq_roots,
+            hq_custody,
+            &owner,
+            org_office_sqlite::sqlite_backend(),
+        )
+        .unwrap(),
+    );
+    let _hq_node =
+        LiveOfficeNode::start_with_hq_addr(Arc::clone(&hq), Some(hq_addr.parse().unwrap()), false);
+    sat_node.notify_sat_sync();
+    wait_until(Duration::from_secs(10), "retry after HQ reconnect", || {
+        let (exit, replayed) = sat_node.cli(&assignee, &comment);
+        if exit == 0 {
+            assert_eq!(replayed["data"]["comment"]["id"], comment_id);
+            assert_eq!(replayed["data"]["comment"]["author_id"], assignee);
+            return true;
+        }
+        assert_eq!(replayed["error"]["code"], "unavailable", "{replayed}");
+        false
+    });
+    wait_until(
+        Duration::from_secs(10),
+        "both offices see the same authored result",
+        || {
+            [&hq, &sat].into_iter().all(|office| {
+                office.task_inspect(&task.id).is_ok_and(|r| {
+                    r.is_ok_and(|view| {
+                        view.comments.len() == 1
+                            && view.comments[0].id == comment_id
+                            && view.comments[0].author_id == assignee
+                            && view.comments[0].body_markdown == body
+                    })
+                })
+            })
+        },
+    );
+
+    let mut changed = comment;
+    changed[5] = "A different result with the same retry key.";
+    let (exit, conflict) = sat_node.cli(&assignee, &changed);
+    assert_ne!(exit, 0);
+    assert_eq!(conflict["error"]["code"], "operation_reused", "{conflict}");
+    let hq_view = hq.task_inspect(&task.id).unwrap().unwrap();
+    assert_eq!(hq_view.comments.len(), 1);
+    assert_eq!(hq_view.comments[0].id, comment_id);
+    assert_eq!(
+        sat.replication().load_work_outbox().unwrap().last_seq(),
+        sat_origin_before
+    );
+}
+
+fn create_hq_result_task(
+    hq: &Office,
+    owner: &str,
+    team_id: String,
+    assignee: &str,
+) -> org_proto::tasks::TaskView {
+    use org_proto::tasks::TasksCreateParams;
+
+    hq.task_create(
+        owner,
+        TasksCreateParams {
+            command_id: hq.next_uuid_v7(),
+            task_id: hq.next_uuid_v7(),
+            team_id: Some(team_id),
+            assigned_team_id: None,
+            project_id: None,
+            task_type: Some("task".into()),
+            work_type: None,
+            title: "Return the satellite result".into(),
+            priority: None,
+            effort: None,
+            severity: None,
+            rank_order: None,
+            labels: Vec::new(),
+            assignee_id: Some(assignee.to_owned()),
+            body_markdown: "Report the verification result.".into(),
+            reference_files: Vec::new(),
+            modified_files: Vec::new(),
+            depends_on: Vec::new(),
+            attachment_ids: Vec::new(),
+            details: None,
+            dod: None,
+        },
+    )
+    .unwrap()
+    .unwrap()
+    .task
+}
+
+fn stop_hq_before_comment_reply(
+    hq_node: LiveOfficeNode,
+    sat_node: &LiveOfficeNode,
+    assignee: &str,
+    comment: &[&str],
+    command_id: &str,
+    observed_commit: std::sync::mpsc::Receiver<String>,
+    release_reply: std::sync::mpsc::Sender<()>,
+) -> String {
+    thread::scope(|scope| {
+        let call = scope.spawn(|| sat_node.cli(assignee, comment));
+        let id = observed_commit
+            .recv_timeout(Duration::from_secs(10))
+            .unwrap();
+        // Observe the actual session closing while the durable reply is held.
+        assert!(sat_node.sat_wake.task_comment_session_connected());
+        let shutdown = scope.spawn(|| drop(hq_node));
+        wait_until(
+            Duration::from_secs(8),
+            "comment federation stream closes",
+            || !sat_node.sat_wake.task_comment_session_connected(),
+        );
+        let (exit, failed) = call.join().unwrap();
+        release_reply.send(()).unwrap();
+        shutdown.join().unwrap();
+        assert_ne!(exit, 0);
+        assert_eq!(failed["error"]["code"], "timeout", "{failed}");
+        assert_eq!(failed["error"]["retry_with"]["idempotency-key"], command_id);
+        assert!(
+            failed["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("may have accepted"),
+            "{failed}"
+        );
+        id
+    })
 }
 
 #[test]

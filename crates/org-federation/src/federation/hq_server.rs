@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use crate::feed_wake::FeedWake;
 use crate::snapshot_transfer::{self, HqSnapshotTransferBudget};
-use crate::stream::{HqFederationHandle, HqPeerRegistry};
+use crate::stream::{HqFederationHandle, HqPeerRegistry, TaskCommentHandler};
 use org_office::replication::StoredRelayItem;
 use org_office::Office;
 use org_pki::cert::{build_hq_tls_dual_server_config, verify_office_cert, OfficeCertRole};
@@ -85,6 +85,7 @@ impl HqFederationServer {
             wake_handler,
             delivery_notifier,
             None,
+            None,
         )
     }
 
@@ -97,6 +98,7 @@ impl HqFederationServer {
         wake_handler: Option<WakeRelayHandler>,
         delivery_notifier: Option<InboundDeliveryNotifier>,
         feed_wake: Option<Arc<FeedWake>>,
+        task_comment_handler: Option<TaskCommentHandler>,
     ) -> Result<Self, String> {
         let hq_tls = office
             .ensure_hq_tls_identity(san_hosts)
@@ -119,6 +121,9 @@ impl HqFederationServer {
         let active_conns = Arc::new(AtomicUsize::new(0));
         let workers = Arc::new(Mutex::new(Vec::new()));
         let peers = Arc::new(HqPeerRegistry::default());
+        if let Some(handler) = task_comment_handler {
+            peers.comments.install(&office, handler);
+        }
         let stop_bg = Arc::clone(&stop);
         let office_bg = Arc::clone(&office);
         let workers_bg = Arc::clone(&workers);
@@ -219,6 +224,7 @@ impl HqFederationServer {
     }
 
     fn shutdown_inner(&mut self) {
+        self.peers.comments.begin_shutdown();
         self.stop.store(true, Ordering::Release);
         self.peers.notify_all();
         if let Some(h) = self.handle.take() {
@@ -228,6 +234,7 @@ impl HqFederationServer {
         for h in handles {
             let _ = h.join();
         }
+        self.peers.comments.wait_for_workers();
     }
 }
 

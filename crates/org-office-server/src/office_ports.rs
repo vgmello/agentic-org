@@ -412,6 +412,7 @@ pub(crate) fn build_office_ports(
     hq_federation_listening: Arc<AtomicBool>,
     hq_fed_slot: HqFederationSlot,
     sync_wake: Arc<dyn Fn() + Send + Sync>,
+    comment_forwarder: Option<Arc<dyn task_calls::TaskCommentForwarder>>,
 ) -> serve::OfficePorts {
     let session_hooks = build_session_hooks(&office, &session_manager, &hq_fed_slot);
     live::follow_session_approvals(&live, &session_manager);
@@ -462,7 +463,8 @@ pub(crate) fn build_office_ports(
             Some(Arc::clone(&session_manager)),
         )
         .with_git_service(Arc::clone(&git_svc))
-        .with_sync_wake(sync_wake),
+        .with_sync_wake(sync_wake)
+        .with_comment_forwarder(comment_forwarder),
     );
     let resume = build_resume_port(&office, &git_svc, &messaging.mailbox);
     let review_svc = Arc::new(

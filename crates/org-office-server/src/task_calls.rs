@@ -15,12 +15,13 @@ use org_proto::private_notes::{
     TasksNotesUpdate,
 };
 use org_proto::tasks::{
-    OrganizationDefaultDodGet, OrganizationDefaultDodSet, ProjectDefaultDodSet,
-    TaskInspectSelection, TasksAddDependency, TasksAssign, TasksChecklistAdd, TasksChecklistCheck,
-    TasksChecklistEdit, TasksChecklistMove, TasksChecklistRemove, TasksComment, TasksComments,
-    TasksCreate, TasksDependencies, TasksFinalSummary, TasksHistory, TasksInspect, TasksLabels,
-    TasksList, TasksMutationResult, TasksRemoveDependency, TasksTransition, TasksUnwatch,
-    TasksUpdate, TasksWatch,
+    OrganizationDefaultDodGet, OrganizationDefaultDodSet, ProjectDefaultDodSet, TaskCommentReceipt,
+    TaskCommentWire, TaskInspectSelection, TasksAddDependency, TasksAssign, TasksChecklistAdd,
+    TasksChecklistCheck, TasksChecklistEdit, TasksChecklistMove, TasksChecklistRemove,
+    TasksComment, TasksCommentParams, TasksCommentRpcResult, TasksComments, TasksCreate,
+    TasksDependencies, TasksFinalSummary, TasksHistory, TasksInspect, TasksLabels, TasksList,
+    TasksMutationResult, TasksRemoveDependency, TasksTransition, TasksUnwatch, TasksUpdate,
+    TasksWatch,
 };
 use org_proto::{ApiError, Call, ErrorCode, Outcome, Request, Response};
 
@@ -85,6 +86,27 @@ pub(crate) fn is_task_method(request: &Request) -> bool {
 
 mod routing_labels;
 
+/// Submits a typed comment to the live HQ task owner from a satellite.
+pub(crate) trait TaskCommentForwarder: Send + Sync {
+    fn forward(
+        &self,
+        attempt_id: String,
+        member: &str,
+        params: TasksCommentParams,
+    ) -> Result<TaskCommentReceipt, ApiError>;
+}
+
+impl TaskCommentForwarder for org_federation::stream::SatSyncWake {
+    fn forward(
+        &self,
+        attempt_id: String,
+        member: &str,
+        params: TasksCommentParams,
+    ) -> Result<TaskCommentReceipt, ApiError> {
+        self.forward_task_comment(attempt_id, member, params)
+    }
+}
+
 /// Live task RPC service composed over [`Office`], [`LiveEvents`], and optional [`SessionManager`].
 pub(crate) struct TaskService {
     office: Arc<Office>,
@@ -92,6 +114,7 @@ pub(crate) struct TaskService {
     sessions: Option<Arc<org_office_sessions::SessionManager>>,
     git: Option<Arc<crate::git_calls::GitService>>,
     sync_wake: Option<Arc<dyn Fn() + Send + Sync>>,
+    comment_forwarder: Option<Arc<dyn TaskCommentForwarder>>,
 }
 
 impl TaskService {
@@ -106,6 +129,7 @@ impl TaskService {
             sessions,
             git: None,
             sync_wake: None,
+            comment_forwarder: None,
         }
     }
 
@@ -116,6 +140,14 @@ impl TaskService {
 
     pub(crate) fn with_sync_wake(mut self, wake: Arc<dyn Fn() + Send + Sync>) -> Self {
         self.sync_wake = Some(wake);
+        self
+    }
+
+    pub(crate) fn with_comment_forwarder(
+        mut self,
+        forwarder: Option<Arc<dyn TaskCommentForwarder>>,
+    ) -> Self {
+        self.comment_forwarder = forwarder;
         self
     }
 
@@ -160,7 +192,7 @@ impl TaskService {
             ));
         }
         self.dispatch_core(member, via_grant, request)
-            .or_else(|| self.dispatch_collab(member, request))
+            .or_else(|| self.dispatch_collab(member, via_grant, request))
             .or_else(|| self.dispatch_checklist(member, request))
             .or_else(|| self.dispatch_notes(member, request))
             .or_else(|| self.dispatch_dod(member, request))
@@ -273,27 +305,15 @@ impl TaskService {
         })
     }
 
-    fn dispatch_collab(&self, member: &str, request: &Request) -> Option<Response> {
+    fn dispatch_collab(
+        &self,
+        member: &str,
+        via_grant: bool,
+        request: &Request,
+    ) -> Option<Response> {
         if request.is::<TasksComment>() {
             return Some(run_call::<TasksComment>(request, |p| {
-                match self.office.task_comment(member, p)? {
-                    Ok((res, replayed)) => {
-                        if !replayed {
-                            self.live.record_mailbox_change();
-                            self.notify_sync();
-                            if let Some(sessions) = self.sessions.as_ref() {
-                                crate::wake_bridge::on_task_comment_committed(
-                                    &self.office,
-                                    sessions,
-                                    member,
-                                    &res,
-                                );
-                            }
-                        }
-                        Ok(Ok(res))
-                    }
-                    Err(api_err) => Ok(Err(api_err)),
-                }
+                self.comment(member, via_grant, p)
             }));
         }
         if request.is::<TasksComments>() {
@@ -341,6 +361,57 @@ impl TaskService {
             }));
         }
         None
+    }
+
+    fn comment(
+        &self,
+        member: &str,
+        via_grant: bool,
+        mut params: TasksCommentParams,
+    ) -> Result<Result<TasksCommentRpcResult, ApiError>, org_office::OfficeError> {
+        if self.office.info().role == org_office::OfficeRole::Satellite {
+            match self.office.resolve_hq_task_comment_target(&params.task)? {
+                Ok(Some(id)) => {
+                    if via_grant {
+                        return Ok(Err(ApiError::new(
+                            ErrorCode::NotAuthorized,
+                            "HQ task comments require a bound satellite agent",
+                        )));
+                    }
+                    if !params.attachment_ids.is_empty() {
+                        return Ok(Err(ApiError::new(
+                            ErrorCode::InvalidRequest,
+                            "forwarded task comments support text only",
+                        )));
+                    }
+                    let Some(forwarder) = &self.comment_forwarder else {
+                        return Ok(Err(ApiError::new(
+                            ErrorCode::Unavailable,
+                            "HQ task-comment forwarding is unavailable",
+                        )));
+                    };
+                    params.task = id;
+                    return Ok(forwarder
+                        .forward(self.office.next_uuid_v7(), member, params)
+                        .map(TasksCommentRpcResult::Receipt));
+                }
+                Ok(None) => {}
+                Err(error) => return Ok(Err(error)),
+            }
+        }
+        let result = self.office.task_comment(member, params)?;
+        if let Ok((comment, false)) = &result {
+            notify_comment_committed(
+                &self.office,
+                &self.live,
+                self.sessions.as_deref(),
+                self.sync_wake.as_deref(),
+                member,
+                (&comment.task.id, &comment.task.key),
+                &comment.comment,
+            );
+        }
+        Ok(result.map(|(comment, _)| TasksCommentRpcResult::Detailed(Box::new(comment))))
     }
 
     fn dispatch_checklist(&self, member: &str, request: &Request) -> Option<Response> {
@@ -557,6 +628,80 @@ fn prune_inspect_value(mut val: serde_json::Value, sel: TaskInspectSelection) ->
         }
     }
     val
+}
+
+fn notify_comment_committed(
+    office: &Office,
+    live: &LiveEvents,
+    sessions: Option<&org_office_sessions::SessionManager>,
+    sync_wake: Option<&(dyn Fn() + Send + Sync)>,
+    member: &str,
+    task: (&str, &str),
+    comment: &TaskCommentWire,
+) {
+    live.record_mailbox_change();
+    if let Some(wake) = sync_wake {
+        wake();
+    }
+    if let Some(sessions) = sessions {
+        crate::wake_bridge::on_task_comment_committed(office, sessions, member, task, comment);
+    }
+}
+
+pub(crate) fn hq_task_comment_handler(
+    office: &Arc<Office>,
+    live: &Arc<LiveEvents>,
+    sessions: &Arc<org_office_sessions::SessionManager>,
+    sync_wake: &Arc<dyn Fn() + Send + Sync>,
+) -> org_federation::stream::TaskCommentHandler {
+    let office = Arc::downgrade(office);
+    let live = Arc::downgrade(live);
+    let sessions = Arc::downgrade(sessions);
+    // The wake callback can reach the federation registry that owns this handler.
+    let sync_wake = Arc::downgrade(sync_wake);
+    Arc::new(move |origin, member, params, deadline, stopping| {
+        let (Some(office), Some(live)) = (office.upgrade(), live.upgrade()) else {
+            return Err(ApiError::new(
+                ErrorCode::Unavailable,
+                "HQ office is stopping",
+            ));
+        };
+        let result = office.task_comment_from_satellite(origin, member, params, deadline, stopping);
+        let (comment, replayed) = match result {
+            Ok(Ok(outcome)) => outcome,
+            Ok(Err(refusal)) if refusal.code == ErrorCode::StorageError => {
+                return Err(ApiError::new(
+                    ErrorCode::Timeout,
+                    "HQ could not confirm the task comment outcome",
+                ));
+            }
+            Ok(Err(refusal)) => return Err(refusal),
+            Err(error) => {
+                crate::logged(TasksComment::METHOD, &error);
+                let code = if error.is_outcome_unknown() {
+                    ErrorCode::Timeout
+                } else {
+                    ErrorCode::StorageError
+                };
+                return Err(ApiError::new(
+                    code,
+                    "HQ could not confirm the task comment outcome",
+                ));
+            }
+        };
+        if !replayed {
+            notify_comment_committed(
+                &office,
+                &live,
+                sessions.upgrade().as_deref(),
+                sync_wake.upgrade().as_deref(),
+                member,
+                (&comment.task.id, &comment.task.key),
+                &comment.comment,
+            );
+        }
+        Ok(comment)
+    })
 }
 
 fn run_call<C: Call>(

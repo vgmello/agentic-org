@@ -23,6 +23,43 @@ pub enum WireOfficeRole {
     Satellite,
 }
 
+/// Plain task comment attested by a satellite over its enrolled office connection.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ForwardedTaskComment {
+    pub attempt_id: String,
+    pub employee_id: String,
+    pub command_id: String,
+    pub task_id: String,
+    pub comment_id: String,
+    pub body_markdown: String,
+    pub remaining_ms: u64,
+}
+
+impl std::fmt::Debug for ForwardedTaskComment {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("ForwardedTaskComment")
+            .finish_non_exhaustive()
+    }
+}
+
+/// The writer's typed comment RPC outcome, encoded with org-proto's existing reply envelope.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ForwardedTaskCommentReply {
+    pub attempt_id: String,
+    pub outcome: serde_json::Value,
+}
+
+impl std::fmt::Debug for ForwardedTaskCommentReply {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("ForwardedTaskCommentReply")
+            .finish_non_exhaustive()
+    }
+}
+
 fn default_one_u32() -> u32 {
     1
 }
@@ -73,6 +110,9 @@ pub enum SyncFrame {
         /// so satellites track ownership across handovers without guessing from audit metadata.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         owner_member_id: Option<String>,
+        /// HQ advertises this only when its typed task writer is installed.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        task_comment_forwarding: bool,
     },
 
     // --- Organization replication (HQ -> Satellite) ---
@@ -120,6 +160,13 @@ pub enum SyncFrame {
     OrgGap {
         after_epoch: u64,
         after_seq: u64,
+    },
+
+    TaskCommentRequest {
+        comment: ForwardedTaskComment,
+    },
+    TaskCommentReply {
+        reply: ForwardedTaskCommentReply,
     },
 
     // --- Work replication (Origin -> HQ -> Replicas) ---
@@ -603,6 +650,34 @@ mod tests {
     }
 
     #[test]
+    fn task_comment_frames_round_trip_without_exposing_payloads_in_debug() {
+        let request = SyncFrame::TaskCommentRequest {
+            comment: ForwardedTaskComment {
+                attempt_id: "sensitive correlation data".into(),
+                employee_id: "employee".into(),
+                command_id: "command".into(),
+                comment_id: "comment".into(),
+                task_id: "task".into(),
+                body_markdown: "sensitive comment body".into(),
+                remaining_ms: 20,
+            },
+        };
+        let reply = SyncFrame::TaskCommentReply {
+            reply: ForwardedTaskCommentReply {
+                attempt_id: "sensitive correlation data".into(),
+                outcome: serde_json::json!({"result": {"body_markdown": "sensitive comment body"}}),
+            },
+        };
+        for frame in [request, reply] {
+            assert!(!format!("{frame:?}").contains("sensitive"));
+            assert_eq!(
+                decode_sync_frame(&encode_sync_frame(&frame).unwrap()).unwrap(),
+                frame
+            );
+        }
+    }
+
+    #[test]
     fn round_trips_hello_with_and_without_owner_member_id() {
         let with_owner = SyncFrame::Hello {
             org_id: "0190a5d2-0000-7000-8000-000000000001".into(),
@@ -614,6 +689,7 @@ mod tests {
             codec_max: 1,
             hq_addresses: Vec::new(),
             owner_member_id: Some("0190a5d2-0000-7000-8000-000000000003".into()),
+            task_comment_forwarding: true,
         };
         let without_owner = SyncFrame::Hello {
             org_id: "0190a5d2-0000-7000-8000-000000000001".into(),
@@ -625,6 +701,7 @@ mod tests {
             codec_max: 1,
             hq_addresses: Vec::new(),
             owner_member_id: None,
+            task_comment_forwarding: false,
         };
         let mut buf = Vec::new();
         write_sync_frame(&mut buf, &with_owner).unwrap();
@@ -639,6 +716,7 @@ mod tests {
         // Absent `owner_member_id` in legacy JSON deserializes cleanly to `None`.
         let encoded_none = serde_json::to_string(&without_owner).unwrap();
         assert!(!encoded_none.contains("owner_member_id"));
+        assert!(!encoded_none.contains("task_comment_forwarding"));
         let decoded_none: SyncFrame = serde_json::from_str(&encoded_none).unwrap();
         assert_eq!(decoded_none, without_owner);
     }

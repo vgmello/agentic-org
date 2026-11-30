@@ -209,6 +209,13 @@ fn run_connected_session(
     rpc_workers: &Arc<AtomicUsize>,
 ) -> Result<(), String> {
     bootstrap_connected_session(session, office, hooks)?;
+    let _comment_connection = session.task_comment_forwarding.then(|| {
+        let reply_wake = Arc::clone(sat_wake);
+        session.on_task_comment_reply = Some(Box::new(move |reply| {
+            reply_wake.comments.deliver(reply);
+        }));
+        sat_wake.comments.connect()
+    });
     let replies: Arc<Mutex<VecDeque<SyncFrame>>> = Arc::default();
     let mut state = PersistentLoopState {
         last_wake_gen: sat_wake.generation().wrapping_sub(1),
@@ -219,6 +226,7 @@ fn run_connected_session(
     };
 
     while !stop.load(Ordering::SeqCst) {
+        sat_wake.comments.flush(&mut session.tls)?;
         flush_satellite_outboxes(session, office, sat_wake, &mut state)?;
         flush_rpc_replies(session, &replies)?;
         let rpc_ctx = SatRpcContext {

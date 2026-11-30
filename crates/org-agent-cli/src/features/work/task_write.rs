@@ -5,7 +5,7 @@ use org_command::{Answer, Refusal, Request};
 use org_proto::attachments::{TASK_ATTACHMENTS_MAX, TASK_COMMENT_ATTACHMENTS_MAX};
 use org_proto::tasks::{
     PatchField, TaskPriority, TaskStatus, TasksAddDependency, TasksAddDependencyParams,
-    TasksAssign, TasksAssignParams, TasksComment, TasksCommentParams, TasksCommentResult,
+    TasksAssign, TasksAssignParams, TasksComment, TasksCommentParams, TasksCommentRpcResult,
     TasksCreate, TasksCreateParams, TasksMutationResult, TasksRemoveDependency,
     TasksRemoveDependencyParams, TasksTransition, TasksTransitionParams, TasksUnwatch,
     TasksUnwatchParams, TasksUpdate, TasksUpdateParams, TasksWatch, TasksWatchParams, WorkType,
@@ -465,16 +465,12 @@ pub(super) fn write_task_comment<T: OfficeTransport + ?Sized>(
             return Err(err);
         }
     };
-    let res: TasksCommentResult = serde_json::from_value(raw).map_err(unreadable)?;
+    let res: TasksCommentRpcResult = serde_json::from_value(raw).map_err(unreadable)?;
+    let (task_id, key, revision) = res.task_reference();
     Ok(write_answer(
         request,
-        json!({
-            "task_id": res.task.id,
-            "key": res.task.key,
-            "revision": res.task.revision,
-            "comment": res.comment,
-        }),
-        Some(res.task.revision),
+        json!({"task_id": task_id, "key": key, "revision": revision, "comment": res.comment()}),
+        Some(revision),
     ))
 }
 

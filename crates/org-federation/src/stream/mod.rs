@@ -8,6 +8,7 @@
 mod peer_registry;
 mod persistent;
 mod satellite_rpc;
+mod task_comments;
 
 use std::io::{self, Read, Write};
 use std::os::fd::{AsRawFd, RawFd};
@@ -16,11 +17,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-pub use self::peer_registry::HqFederationHandle;
 #[cfg(any(test, feature = "testkit"))]
 pub use self::peer_registry::HqPeerRegistry;
 #[cfg(not(any(test, feature = "testkit")))]
 pub(crate) use self::peer_registry::HqPeerRegistry;
+pub use self::peer_registry::{HqFederationHandle, TaskCommentHandler};
 pub use self::persistent::{run_persistent_satellite_sync, DrainInbound, PersistentSyncHooks};
 pub use self::satellite_rpc::SatRpcContext;
 
@@ -101,6 +102,7 @@ pub struct SatSyncWake {
     gen: Mutex<u64>,
     cv: Condvar,
     pipe: Option<WakePipe>,
+    comments: task_comments::SatelliteComments,
 }
 
 impl Default for SatSyncWake {
@@ -109,6 +111,7 @@ impl Default for SatSyncWake {
             gen: Mutex::new(0),
             cv: Condvar::new(),
             pipe: WakePipe::new().ok(),
+            comments: task_comments::SatelliteComments::default(),
         }
     }
 }

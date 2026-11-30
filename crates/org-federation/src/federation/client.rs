@@ -267,18 +267,20 @@ fn try_connect_hq_sock_addr(
             codec_max: 1,
             hq_addresses: Vec::new(),
             owner_member_id: None,
+            task_comment_forwarding: false,
         },
     )
     .map_err(|e| format!("failed sending Hello: {e}"))?;
     let mut reader = FrameReader::new();
     let hello_reply = read_client_frame(&mut tls, &mut reader, FIRST_FRAME_DEADLINE, None)?;
-    let (hq_office_id, hq_epoch) = match hello_reply {
+    let (hq_office_id, hq_epoch, task_comment_forwarding) = match hello_reply {
         Some(SyncFrame::Hello {
             org_id,
             office_id,
             role,
             epoch,
             owner_member_id,
+            task_comment_forwarding,
             ..
         }) => {
             if org_id != office.info().org_id
@@ -294,7 +296,7 @@ fn try_connect_hq_sock_addr(
             office
                 .record_replicated_hq_owner(&office_id, &owner_id)
                 .map_err(|e| format!("invalid HQ Hello owner_member_id: {e}"))?;
-            (office_id, epoch)
+            (office_id, epoch, task_comment_forwarding)
         }
         Some(SyncFrame::Error { code, message }) => {
             return Err(format!("HQ rejected mTLS session ({code}): {message}"));
@@ -313,5 +315,7 @@ fn try_connect_hq_sock_addr(
         reader,
         hq_peer,
         pending_inbound: VecDeque::new(),
+        task_comment_forwarding,
+        on_task_comment_reply: None,
     })
 }

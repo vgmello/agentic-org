@@ -179,7 +179,7 @@ struct HqSessionState<'a> {
 fn drain_hq_inbound_frames(
     tls: &mut StreamOwned<ServerConnection, TcpStream>,
     peer: &HqSessionPeer<'_>,
-    peer_handle: &crate::stream::HqPeerHandle,
+    peer_handle: &Arc<crate::stream::HqPeerHandle>,
     snapshot_budget: &HqSnapshotTransferBudget,
     peers: &Arc<HqPeerRegistry>,
     state: &mut HqSessionState<'_>,
@@ -198,6 +198,11 @@ fn drain_hq_inbound_frames(
                     return false;
                 }
                 match frame {
+                    SyncFrame::TaskCommentRequest { comment } => {
+                        if !peers.comments.receive(peer, peer_handle, comment) {
+                            return false;
+                        }
+                    }
                     SyncFrame::SessionRpcResponse {
                         request_id,
                         outcome_json,
@@ -277,6 +282,11 @@ fn hq_session_flush_outbound(
         // A committed write another office waits on: confirm it now rather than after the
         // store's group-flush interval (`TASK-140`); this never blocks the session.
         peer.office.request_store_flush();
+    }
+    for frame in peer_handle.take_comment_replies() {
+        if !write_sync_frame_if_peer_active(tls, peer, &frame) {
+            return false;
+        }
     }
     let sent_before = state.sent_in_session.len();
     let cursor_before = state.peer_org_cursor;

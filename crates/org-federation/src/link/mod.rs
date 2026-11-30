@@ -69,6 +69,9 @@ pub(crate) fn hex_lower(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
+type TaskCommentReplyHandler =
+    Box<dyn Fn(org_sync_proto::frame::ForwardedTaskCommentReply) + Send + Sync>;
+
 /// Active mTLS federation client session from a satellite office to HQ.
 pub struct SatelliteSyncSession {
     pub(crate) office: Arc<Office>,
@@ -76,6 +79,19 @@ pub struct SatelliteSyncSession {
     pub(crate) reader: FrameReader,
     pub(crate) hq_peer: PeerIdentity,
     pub(crate) pending_inbound: VecDeque<SyncFrame>,
+    pub(crate) task_comment_forwarding: bool,
+    pub(crate) on_task_comment_reply: Option<TaskCommentReplyHandler>,
+}
+
+impl SatelliteSyncSession {
+    pub(crate) fn deliver_task_comment_reply(
+        &self,
+        reply: org_sync_proto::frame::ForwardedTaskCommentReply,
+    ) {
+        if let Some(handler) = &self.on_task_comment_reply {
+            handler(reply);
+        }
+    }
 }
 
 pub(crate) type SnapshotFileBatch = Vec<(String, Option<Vec<u8>>)>;

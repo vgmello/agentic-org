@@ -375,6 +375,7 @@ impl ApprovalInboxFixture {
             Arc::new(std::sync::atomic::AtomicBool::new(false)),
             hq_fed_slot,
             sync_wake,
+            None,
         );
         let mut shared = serve::Shared::new(
             office.info(),

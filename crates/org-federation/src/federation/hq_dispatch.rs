@@ -34,7 +34,7 @@ pub(super) fn dispatch_hq_frame(
         *active_snapshot = None;
     }
     match frame {
-        SyncFrame::Hello { .. } => send_hq_hello(tls, peer),
+        SyncFrame::Hello { .. } => send_hq_hello(tls, peer, peers.comments.available()),
         SyncFrame::OrgSnapshotRequest {
             snapshot_id,
             page_index,
@@ -284,6 +284,7 @@ fn dispatch_hq_control_frame(
 fn send_hq_hello(
     tls: &mut StreamOwned<ServerConnection, TcpStream>,
     peer: &HqSessionPeer<'_>,
+    task_comment_forwarding: bool,
 ) -> bool {
     let Ok(cp) = peer.office.replication().org_checkpoint() else {
         return false;
@@ -301,6 +302,7 @@ fn send_hq_hello(
             codec_max: 1,
             hq_addresses: Vec::new(),
             owner_member_id: Some(peer.office.owner_member_id().to_owned()),
+            task_comment_forwarding,
         },
     )
 }
