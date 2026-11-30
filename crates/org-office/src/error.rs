@@ -65,6 +65,18 @@ impl OfficeError {
     pub fn storage(cause: impl Error + Send + Sync + 'static) -> Self {
         Self::Storage(Box::new(cause))
     }
+
+    /// The store appended the operation, then stopped because it could not project it.
+    /// The caller can recover the outcome by retrying with the same operation ID.
+    pub fn is_outcome_unknown(&self) -> bool {
+        let Self::Storage(cause) = self else {
+            return false;
+        };
+        matches!(
+            cause.downcast_ref::<org_store::StoreError>(),
+            Some(org_store::StoreError::OutcomeUnknown { .. })
+        )
+    }
 }
 
 impl From<org_accounting::AccountingError> for OfficeError {

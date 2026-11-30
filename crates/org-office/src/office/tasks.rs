@@ -6,7 +6,10 @@
 #[cfg(test)]
 mod tests;
 
-use std::time::Instant;
+use std::{
+    sync::{atomic::AtomicBool, Arc},
+    time::Instant,
+};
 
 use org_proto::attachments::{TASK_ATTACHMENTS_MAX, TASK_COMMENT_ATTACHMENTS_MAX};
 use org_proto::tasks::{
@@ -253,12 +256,14 @@ impl Office {
 
     /// Runs a plain comment attested by an enrolled satellite. The caller must
     /// authenticate the peer and hold its activity fence throughout this call.
+    /// The writer checks `shutdown` at admission, including before receipt replay.
     pub fn task_comment_from_satellite(
         &self,
         origin_office_id: &str,
         actor: &str,
         params: TasksCommentParams,
         deadline: Instant,
+        shutdown: Arc<AtomicBool>,
     ) -> Result<Result<(TasksCommentResult, bool), ApiError>, OfficeError> {
         if self.info.role != OfficeRole::Hq {
             return Ok(Err(ApiError::new(
@@ -272,6 +277,7 @@ impl Office {
             actor,
             params,
             deadline,
+            shutdown,
         ) {
             Ok(op) => op,
             Err(error) => return Ok(Err(error)),

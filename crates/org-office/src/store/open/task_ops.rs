@@ -426,6 +426,7 @@ impl TaskCommentFromSatelliteOp {
         actor: &str,
         params: TasksCommentParams,
         deadline: Instant,
+        shutdown: Arc<AtomicBool>,
     ) -> Result<Self, ApiError> {
         if !params.attachment_ids.is_empty() {
             return Err(ApiError::new(
@@ -444,6 +445,7 @@ impl TaskCommentFromSatelliteOp {
             actor: parse(actor, "actor")?,
             task: parse(&params.task, "task")?,
             deadline,
+            shutdown,
         };
         Ok(Self { params, admission })
     }
@@ -455,6 +457,7 @@ struct TaskCommentAdmission {
     actor: Id,
     task: Id,
     deadline: Instant,
+    shutdown: Arc<AtomicBool>,
 }
 
 impl StoreOp for TaskCommentFromSatelliteOp {
@@ -478,7 +481,7 @@ impl StoreOp for TaskCommentFromSatelliteOp {
 
 impl TaskCommentAdmission {
     fn check(&self, tx: &impl TasksRead) -> Result<(), Refusal> {
-        self.check_deadline()?;
+        self.check_admission_window()?;
         let denied = || {
             api_refusal(
                 ErrorCode::NotAuthorized,
@@ -513,10 +516,13 @@ impl TaskCommentAdmission {
                 "the task has no known HQ write authority",
             ));
         }
-        self.check_deadline()
+        self.check_admission_window()
     }
 
-    fn check_deadline(&self) -> Result<(), Refusal> {
+    fn check_admission_window(&self) -> Result<(), Refusal> {
+        if self.shutdown.load(Ordering::Acquire) {
+            return Err(api_refusal(ErrorCode::Unavailable, "HQ office is stopping"));
+        }
         if Instant::now() >= self.deadline {
             return Err(api_refusal(
                 ErrorCode::Unavailable,
