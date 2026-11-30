@@ -409,15 +409,18 @@ fn owner_page_keeps_read_asks_until_the_selected_outcome_closes_them() {
     )
     .unwrap();
     inbox::classify_read_requests(&db).unwrap();
-    let read_choices = || {
-        inbox::owner_page(&db, ORG, &owner, 100)
+    let read_choices = |limit| {
+        inbox::owner_page(&db, ORG, &owner, limit)
             .unwrap()
             .into_iter()
             .filter(|row| row.delivery.state == MessageLifecycleState::Read)
             .map(|row| row.local_seq)
             .collect::<Vec<_>>()
     };
-    assert_eq!(read_choices(), [60, 58]);
+    // Forty unread deliveries precede the asks. A 41-row page uses the recent
+    // prefix, and a 100-row page uses the exact fallback.
+    assert_eq!(read_choices(41), [60]);
+    assert_eq!(read_choices(100), [60, 58]);
     let withdrawal = serde_json::json!({
         "kind": "withdrawal",
         "record": { "by": VIEWER, "at": NOW }
@@ -433,7 +436,8 @@ fn owner_page_keeps_read_asks_until_the_selected_outcome_closes_them() {
         params![ORG, ask_id, SENDER, VIEWER, withdrawal.to_string()],
     )
     .unwrap();
-    assert_eq!(read_choices(), [58]);
+    assert_eq!(read_choices(41), [58]);
+    assert_eq!(read_choices(100), [58]);
     inbox::classify_read_requests(&db).unwrap();
     let closed: i64 = db.query_row(
         "SELECT is_open FROM messaging_read_request_deliveries WHERE organization_id = ?1 AND message_id = ?2",
@@ -441,6 +445,7 @@ fn owner_page_keeps_read_asks_until_the_selected_outcome_closes_them() {
         |row| row.get(0),
     ).unwrap();
     assert_eq!(closed, 0);
+    assert_eq!(read_choices(41), [58]);
 }
 
 #[test]
