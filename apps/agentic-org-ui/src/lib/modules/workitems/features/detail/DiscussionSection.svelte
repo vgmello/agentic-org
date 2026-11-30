@@ -13,7 +13,7 @@
 		stagedUploadIds,
 		type StagedAttachment
 	} from '$lib/components/attachments/model';
-	import { newId } from '$lib/modules/organization/commands';
+	import { appSession } from '$lib/platform/auth/app-session.svelte';
 	import { TASK_COMMENT_ATTACHMENTS_MAX } from '$lib/platform/http/attachments';
 	import { onDestroy } from 'svelte';
 	import { toast } from 'svelte-sonner';
@@ -107,7 +107,8 @@
 		try {
 			const payload = isDraftIdeation ? formatIdeationCommentBody(body) : body;
 			const key = JSON.stringify([organizationId, taskId, payload, attachmentIds]);
-			if (commentAttempt?.key !== key) commentAttempt = { key, operationId: newId() };
+			if (commentAttempt?.key !== key)
+				commentAttempt = { key, operationId: appSession.newOperationId() };
 			await workItemsApi.comment(organizationId, taskId, payload, {
 				attachmentIds,
 				operationId: commentAttempt.operationId

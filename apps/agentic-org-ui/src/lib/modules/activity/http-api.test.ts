@@ -81,9 +81,10 @@ describe('createHttpActivityApi', () => {
 											kind: 'channel',
 											name: 'general',
 											members: ['m-1', 'm-2'],
+											is_member: true,
 											auto: { type: 'project', project_id: 'proj-1' }
 										},
-										{ id: 'c-2', kind: 'channel', name: 'other', members: ['m-1'] }
+										{ id: 'c-2', kind: 'dm', members: ['m-2', 'm-3'], is_member: false }
 									]
 								}
 							}
@@ -94,8 +95,25 @@ describe('createHttpActivityApi', () => {
 				submit: async (path, body) => {
 					if (path.endsWith('/chat/messages/list')) {
 						requests.push(body);
-						if ((body as { conversation: string }).conversation !== 'c-1')
-							return { status: 200, body: { result: { messages: [] } } };
+						if ((body as { conversation: string }).conversation === 'c-2') {
+							return {
+								status: 200,
+								body: {
+									result: {
+										messages: [
+											{
+												id: 'agent-dm',
+												conversation_id: 'c-2',
+												thread_id: 'agent-dm',
+												from: 'm-2',
+												body: 'Handoff complete.',
+												created_at: '2026-11-25T10:30:00Z'
+											}
+										]
+									}
+								}
+							};
+						}
 						return {
 							status: 200,
 							body: {
@@ -104,12 +122,27 @@ describe('createHttpActivityApi', () => {
 									messages: [
 										{
 											id: 'msg-1',
+											thread_id: 'msg-1',
 											conversation_id: 'c-1',
 											from: 'm-2',
 											kind: 'announcement',
 											body: 'Build passed on Linux x86_64.',
 											attachments: [attachment],
 											created_at: '2026-11-25T14:00:00Z'
+										},
+										{
+											id: 'reply-1',
+											thread_id: 'msg-1',
+											from: 'm-1',
+											body: 'Acknowledged.',
+											created_at: '2026-11-25T14:05:00Z'
+										},
+										{
+											id: 'msg-2',
+											thread_id: 'msg-2',
+											from: 'm-2',
+											body: 'Separate topic.',
+											created_at: '2026-11-25T11:00:00Z'
 										}
 									]
 								}
@@ -134,7 +167,13 @@ describe('createHttpActivityApi', () => {
 
 		const allPage = await api.feed('org-1', { kind: 'all' }, 50);
 		expect(allPage.sources.messaging).toBe('connected');
-		expect(allPage.rows.map((r) => r.id)).toEqual(['chat:msg-1', 'work:task-1:2']);
+		expect(allPage.rows.map((r) => r.id)).toEqual([
+			'chat:msg-1',
+			'work:task-1:2',
+			'chat:msg-2',
+			'chat:agent-dm'
+		]);
+		expect(allPage.rows[0].thread).toMatchObject({ conversationId: 'c-1', id: 'msg-1' });
 		expect(allPage.rows[0].attachments?.[0]).toMatchObject(attachment);
 		expect(allPage.rows[1].href).toEqual({ path: '/work/T-A1', label: 'T-A1' });
 
@@ -147,12 +186,16 @@ describe('createHttpActivityApi', () => {
 		expect(opts.teams).toEqual([{ id: 'team-1', name: 'Core' }]);
 
 		requests.length = 0;
-		const thread = await api.thread('org-1', 'c-1');
-		expect(requests).toEqual([{ conversation: 'c-1', limit: 30 }]);
+		const thread = await api.thread('org-1', { conversationId: 'c-1', id: 'msg-1' });
+		expect(requests).toEqual([{ conversation: 'c-1', limit: 30, thread_id: 'msg-1' }]);
 		expect(thread.messages[0].attachments?.[0]).toMatchObject(attachment);
 		expect(thread.counterpart.name).toBe('Worker EU');
 		expect(thread.ownerMayReply).toBe(true);
-		expect(thread.messages).toHaveLength(1);
+		expect(thread.messages.map((message) => message.id)).toEqual(['msg-1', 'reply-1']);
+
+		const inspected = await api.thread('org-1', { conversationId: 'c-2', id: 'agent-dm' });
+		expect(inspected.ownerMayReply).toBe(false);
+		expect(inspected.messages.map((message) => message.id)).toEqual(['agent-dm']);
 	});
 
 	it('degrades gracefully when messaging fails and emits new rows on SSE subscribe', async () => {

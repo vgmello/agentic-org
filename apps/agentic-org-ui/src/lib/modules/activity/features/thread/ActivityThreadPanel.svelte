@@ -19,18 +19,18 @@
 	} from '$lib/components/ui/sheet';
 	import { accountZone, formatClock, formatDate, formatFull } from '$lib/modules/preferences';
 	import { activityApi } from '../../api';
-	import type { ActivityThread } from '../../types';
+	import type { ActivityThread, ActivityThreadTarget } from '../../types';
 
 	let {
 		open = $bindable(false),
 		organizationId,
-		threadId,
+		target,
 		title,
 		onCloseAutoFocus
 	}: {
 		open: boolean;
 		organizationId: string;
-		threadId: string;
+		target: ActivityThreadTarget;
 		/** Who the thread is with, for the panel's title. */
 		title: string;
 		onCloseAutoFocus?: (event: Event) => void;
@@ -41,14 +41,14 @@
 	let failure = $state<string | undefined>();
 	let active: AbortController | undefined;
 
-	async function load(orgId: string, id: string) {
+	async function load(orgId: string, selection: ActivityThreadTarget) {
 		active?.abort();
 		const request = new AbortController();
 		active = request;
 		phase = 'loading';
 		thread = undefined;
 		try {
-			const found = await activityApi.thread(orgId, id, request.signal);
+			const found = await activityApi.thread(orgId, selection, request.signal);
 			if (request.signal.aborted) return;
 			thread = found;
 			phase = 'ready';
@@ -60,7 +60,7 @@
 	}
 	$effect(() => {
 		if (!open) return;
-		void load(organizationId, threadId);
+		void load(organizationId, target);
 		return () => active?.abort();
 	});
 	const now = $derived(new Date());
@@ -76,7 +76,9 @@
 				{#if phase === 'ready' && thread?.ownerMayReply}
 					You are in this conversation.
 					<a
-						href={resolve(`/chat?c=${encodeURIComponent(thread.id)}` as '/chat')}
+						href={resolve(
+							`/chat?c=${encodeURIComponent(target.conversationId)}&thread=${encodeURIComponent(thread.id)}` as '/chat'
+						)}
 						class="rounded-sm font-semibold text-link hover:text-brand-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
 						>Reply in Chat</a
 					>
@@ -92,7 +94,7 @@
 				<ErrorState
 					title="Couldn't load the thread"
 					message={failure ?? 'The office did not answer. Try again.'}
-					onretry={() => load(organizationId, threadId)}
+					onretry={() => load(organizationId, target)}
 				/>
 			{:else if thread}
 				{#if thread.messages.length === 0}

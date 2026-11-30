@@ -20,7 +20,8 @@ import type {
 	ActivityPage,
 	ActivityQuery,
 	ActivityRow,
-	ActivityThread
+	ActivityThread,
+	ActivityThreadTarget
 } from './types';
 
 import { asRec, asStr } from '$lib/platform/http/decode';
@@ -30,6 +31,7 @@ interface WireConversation {
 	kind: string;
 	name?: string;
 	members: string[];
+	isMember?: boolean;
 	projectId?: string;
 	teamId?: string;
 }
@@ -42,7 +44,7 @@ interface WireMessage {
 	fromName?: string;
 	fromKind?: 'agent' | 'person';
 	kind: string;
-	body: string;
+	body?: string;
 	at: string;
 	threadRootId?: string;
 	folded?: boolean;
@@ -118,6 +120,7 @@ function decodeConversation(raw: unknown): WireConversation | undefined {
 		kind: asStr(r.kind) ?? 'dm',
 		name: asStr(r.name),
 		members,
+		isMember: typeof r.is_member === 'boolean' ? r.is_member : undefined,
 		...(projectId ? { projectId } : {}),
 		...(teamId ? { teamId } : {})
 	};
@@ -127,6 +130,7 @@ function decodeMessage(raw: unknown, fallbackConvId: string): WireMessage | unde
 	const r = asRec(raw);
 	const id = asStr(r?.id);
 	if (!r || !id) return undefined;
+	const threadRootId = asStr(r.thread_id) ?? asStr(r.thread_root_id) ?? asStr(r.reply_to);
 	const senderRec = asRec(r.from) ?? asRec(r.sender);
 	const senderKind = asStr(r.sender_kind);
 	const from =
@@ -152,10 +156,10 @@ function decodeMessage(raw: unknown, fallbackConvId: string): WireMessage | unde
 		...(fromName ? { fromName } : {}),
 		...(fromKind ? { fromKind } : {}),
 		kind: asStr(r.kind) ?? 'msg',
-		body: asStr(r.body) ?? '',
+		body: asStr(r.body),
 		at: asIso(r.created_at ?? r.at ?? r.timestamp_ms),
 		attachments: decodeAttachmentMetaList(r.attachments),
-		threadRootId: asStr(r.thread_root_id) ?? asStr(r.reply_to),
+		threadRootId: threadRootId === id ? undefined : threadRootId,
 		folded: Boolean(r.folded)
 	};
 }
@@ -163,9 +167,8 @@ function decodeMessage(raw: unknown, fallbackConvId: string): WireMessage | unde
 async function readChatFeed(
 	http: GatewayHttpTransport,
 	organizationId: string,
-	viewerId?: string,
 	signal?: AbortSignal,
-	threadId?: string
+	thread?: ActivityThreadTarget
 ): Promise<{ conversations: WireConversation[]; messages: WireMessage[] }> {
 	const base = `/api/v1/organizations/${encodeURIComponent(organizationId)}/chat`;
 	const convReply: GatewayReply = await (signal
@@ -177,19 +180,18 @@ async function readChatFeed(
 		.map(decodeConversation)
 		.filter((c): c is WireConversation => c !== undefined);
 
-	// Only fetch messages for conversations the viewer belongs to (or when viewerId is unknown),
-	// avoiding unnecessary 403 responses from restricted/unjoined conversations.
-	const readable = viewerId
-		? conversations.filter((c) => c.members.length === 0 || c.members.includes(viewerId))
-		: conversations;
-
-	const selected = threadId
-		? readable.filter((conv) => conv.id === threadId)
-		: readable.slice(0, 20);
+	// The office conversation list already applies its read policy, including owner reads.
+	const selected = thread
+		? conversations.filter((conv) => conv.id === thread.conversationId)
+		: conversations.slice(0, 20);
 	const lists = await Promise.all(
 		selected.map(async (conv) => {
 			try {
-				const body = { conversation: conv.id, limit: 30 };
+				const body = {
+					conversation: conv.id,
+					limit: 30,
+					...(thread ? { thread_id: thread.id } : {})
+				};
 				const reply = await (signal
 					? http.submit(`${base}/messages/list`, body, signal)
 					: http.submit(`${base}/messages/list`, body));
@@ -199,13 +201,13 @@ async function readChatFeed(
 					.map((item) => decodeMessage(item, conv.id))
 					.filter((m): m is WireMessage => m !== undefined);
 			} catch (err) {
-				if (signal?.aborted || threadId) throw err;
+				if (signal?.aborted || thread) throw err;
 				return [];
 			}
 		})
 	);
 
-	return { conversations: threadId ? selected : conversations, messages: lists.flat() };
+	return { conversations: thread ? selected : conversations, messages: lists.flat() };
 }
 
 function taskVerb(row: TaskRow): { action: ActivityAction; verb: string } {
@@ -303,7 +305,7 @@ function buildChatRows(
 			action,
 			text:
 				msg.kind === 'announcement' ? `posted an update in ${title}` : `sent a message in ${title}`,
-			preview: msg.body.trim().slice(0, 180) || undefined,
+			preview: msg.body?.trim().slice(0, 180) || undefined,
 			...(msg.attachments.length ? { attachments: msg.attachments } : {}),
 			href: {
 				path: `/chat?c=${encodeURIComponent(msg.conversationId)}`,
@@ -312,7 +314,7 @@ function buildChatRows(
 			teamIds: conv?.teamId ? [conv.teamId] : [],
 			projectIds: conv?.projectId ? [conv.projectId] : [],
 			memberIds: conv?.members ?? [msg.from],
-			thread: { id: msg.conversationId, with: title }
+			thread: { id: msg.id, conversationId: msg.conversationId, with: title }
 		};
 	});
 }
@@ -326,11 +328,10 @@ export function createHttpActivityApi(deps: HttpActivityApiDeps): ActivityApi {
 		messaging: 'connected' | 'not-connected';
 	}> {
 		const { snapshot } = await deps.orgApi.view(organizationId, signal);
-		const viewerId = deps.viewerId?.(organizationId) ?? snapshot.members.find((m) => m.owner)?.id;
 		const [workRes, inboxRes, chatRes] = await Promise.allSettled([
 			deps.workItemsApi.queue(organizationId, { kind: 'organization' }, signal),
 			deps.inboxApi.list(organizationId, signal),
-			readChatFeed(deps.http, organizationId, viewerId, signal)
+			readChatFeed(deps.http, organizationId, signal)
 		]);
 		if (signal?.aborted) signal.throwIfAborted();
 
@@ -382,13 +383,12 @@ export function createHttpActivityApi(deps: HttpActivityApiDeps): ActivityApi {
 
 		async thread(
 			organizationId: string,
-			threadId: string,
+			target: ActivityThreadTarget,
 			signal?: AbortSignal
 		): Promise<ActivityThread> {
 			const { snapshot } = await deps.orgApi.view(organizationId, signal);
-			const viewerId = deps.viewerId?.(organizationId) ?? snapshot.members.find((m) => m.owner)?.id;
-			const chat = await readChatFeed(deps.http, organizationId, viewerId, signal, threadId);
-			const conv = chat.conversations.find((c) => c.id === threadId);
+			const chat = await readChatFeed(deps.http, organizationId, signal, target);
+			const conv = chat.conversations[0];
 			if (!conv) {
 				throw {
 					source: 'api',
@@ -400,7 +400,11 @@ export function createHttpActivityApi(deps: HttpActivityApiDeps): ActivityApi {
 			const viewer = deps.viewerId?.(organizationId);
 			const otherId = conv.members.find((id) => id !== viewer) ?? conv.members[0] ?? 'unknown';
 			const messages = chat.messages
-				.filter((m) => m.conversationId === threadId)
+				.filter(
+					(m) =>
+						m.conversationId === target.conversationId &&
+						(m.id === target.id || m.threadRootId === target.id)
+				)
 				.sort((a, b) => a.at.localeCompare(b.at))
 				.map((m) => ({
 					id: m.id,
@@ -414,9 +418,9 @@ export function createHttpActivityApi(deps: HttpActivityApiDeps): ActivityApi {
 					...(m.attachments.length ? { attachments: m.attachments } : {})
 				}));
 			return {
-				id: conv.id,
+				id: target.id,
 				counterpart: resolveActor(people, otherId),
-				ownerMayReply: Boolean(viewer && conv.members.includes(viewer)),
+				ownerMayReply: conv.isMember ?? Boolean(viewer && conv.members.includes(viewer)),
 				messages
 			};
 		},

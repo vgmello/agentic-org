@@ -9,7 +9,8 @@ import type {
 	ActivityPage,
 	ActivityQuery,
 	ActivityRow,
-	ActivityThread
+	ActivityThread,
+	ActivityThreadTarget
 } from './types';
 
 /** The merged, authorized Activity feed (our-org-in-the-app §6, §6.1). */
@@ -24,7 +25,11 @@ export interface ActivityApi {
 	/** The teams, members and projects the filters offer. */
 	options(organizationId: string): Promise<ActivityOptions>;
 	/** One authorized thread, read-only unless the owner is a participant. */
-	thread(organizationId: string, threadId: string, signal?: AbortSignal): Promise<ActivityThread>;
+	thread(
+		organizationId: string,
+		target: ActivityThreadTarget,
+		signal?: AbortSignal
+	): Promise<ActivityThread>;
 	/** New rows as they arrive; resolves to the function that stops listening. */
 	subscribe(organizationId: string, onRow: (row: ActivityRow) => void): Promise<() => void>;
 }
@@ -104,9 +109,9 @@ export const activityApi: ActivityApi = Object.freeze<ActivityApi>({
 			: unavailableCall(),
 	options: (organizationId) =>
 		signedInSession() ? gatewayActivityApi.options(organizationId) : unavailableCall(),
-	thread: (organizationId, threadId, signal) =>
+	thread: (organizationId, target, signal) =>
 		signedInSession()
-			? gatewayActivityApi.thread(organizationId, threadId, signal)
+			? gatewayActivityApi.thread(organizationId, target, signal)
 			: unavailableCall(),
 	subscribe: (organizationId, onRow) =>
 		signedInSession() ? gatewayActivityApi.subscribe(organizationId, onRow) : unavailableCall()

@@ -77,7 +77,7 @@ export interface ActivityRow {
 	/** A status change: hidden by default as noisy. */
 	status?: boolean;
 	/** An authorized message the owner may read in the side panel. */
-	thread?: { id: string; with: string };
+	thread?: ActivityThreadTarget & { with: string };
 	run?: ActivityRun;
 }
 
@@ -114,6 +114,11 @@ export interface ActivityOptions {
 	teams: { id: string; name: string }[];
 	members: { id: string; name: string }[];
 	projects: { id: string; name: string }[];
+}
+
+export interface ActivityThreadTarget {
+	id: string;
+	conversationId: string;
 }
 
 export interface ThreadMessage {

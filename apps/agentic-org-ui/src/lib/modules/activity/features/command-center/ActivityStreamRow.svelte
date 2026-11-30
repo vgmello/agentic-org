@@ -101,7 +101,7 @@
 				<ActivityThreadPanel
 					bind:open={threadOpen}
 					{organizationId}
-					threadId={entry.thread.id}
+					target={entry.thread}
 					title={entry.thread.with}
 					onCloseAutoFocus={(event) => {
 						if (!threadOpener?.isConnected) return;

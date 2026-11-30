@@ -49,7 +49,7 @@ function arriveFor(organizationId: string, state: OrgActivityState) {
 		projectIds: next.projects,
 		memberIds: next.members,
 		...('thread' in next && next.thread
-			? { thread: next.thread as { id: string; with: string } }
+			? { thread: { ...next.thread, conversationId: next.thread.id } }
 			: {})
 	};
 	state.rows = [row, ...state.rows];
@@ -119,7 +119,7 @@ async function load(organizationId: string) {
 					memberIds: r.members ?? [],
 					...('status' in r && r.status ? { status: true } : {}),
 					...('thread' in r && r.thread
-						? { thread: r.thread as { id: string; with: string } }
+						? { thread: { ...r.thread, conversationId: r.thread.id } }
 						: {}),
 					...(run ? { run } : {})
 				};
@@ -177,7 +177,7 @@ export const activityApi: ActivityApi = {
 				.sort((a, b) => a.name.localeCompare(b.name))
 		};
 	},
-	async thread(organizationId, threadId): Promise<ActivityThread> {
+	async thread(organizationId, { id: threadId }): Promise<ActivityThread> {
 		const { state } = await load(organizationId);
 		await mockLatency();
 		if (mockMode().includes('threaderror'))
