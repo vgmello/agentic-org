@@ -371,12 +371,26 @@ pub fn decode_sync_frame(bytes: &[u8]) -> Result<SyncFrame, FrameCodecError> {
 
 /// Writes a 4-byte big-endian length-prefixed bounded federation frame.
 pub fn write_sync_frame(w: &mut impl Write, frame: &SyncFrame) -> Result<(), FrameCodecError> {
+    write_sync_frame_if(w, frame, || true).map(|_| ())
+}
+
+/// Encodes the frame and checks `should_write` before writing any bytes. Returns `false` if
+/// the write was skipped. Once the header starts, a frame is written in full or returns an error.
+pub fn write_sync_frame_if(
+    w: &mut impl Write,
+    frame: &SyncFrame,
+    should_write: impl FnOnce() -> bool,
+) -> Result<bool, FrameCodecError> {
     let bytes = encode_sync_frame(frame)?;
     let len = u32::try_from(bytes.len()).map_err(|_| FrameCodecError::TooLarge(bytes.len()))?;
+    if !should_write() {
+        return Ok(false);
+    }
     w.write_all(&len.to_be_bytes())
         .map_err(FrameCodecError::Io)?;
     w.write_all(&bytes).map_err(FrameCodecError::Io)?;
-    w.flush().map_err(FrameCodecError::Io)
+    w.flush().map_err(FrameCodecError::Io)?;
+    Ok(true)
 }
 
 /// Stateful frame reader that preserves partial header/body bytes across `WouldBlock`/`TimedOut`

@@ -1,13 +1,17 @@
 //! The HQ's view of one connected satellite: revocation checks, peer-gated frame writes, and
 //! organization-event pushes.
 
+use std::io::Write;
 use std::net::TcpStream;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Instant;
 
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine as _;
 use org_office::Office;
-use org_sync_proto::{write_sync_frame, FrameCodecError, FrameReader, OfficeId, OrgId, SyncFrame};
+use org_sync_proto::{
+    write_sync_frame, write_sync_frame_if, FrameCodecError, FrameReader, OfficeId, OrgId, SyncFrame,
+};
 use rustls::{ServerConnection, StreamOwned};
 
 use super::PARTIAL_FRAME_DEADLINE;
@@ -57,19 +61,55 @@ pub(crate) fn write_sync_frame_if_peer_active(
     peer: &HqSessionPeer<'_>,
     frame: &SyncFrame,
 ) -> bool {
-    if peer.session_stop.load(Ordering::Acquire) || peer.server_stop.load(Ordering::Acquire) {
-        return false;
-    }
-    matches!(
-        org_office::run_if_peer_active(
-            peer.office,
-            peer.sat_id.as_str(),
-            Some(peer.cert_serial_hex),
-            || write_sync_frame(tls, frame),
-        ),
-        Ok(Some(Ok(())))
-    )
+    write_sync_frame_to_active_peer(tls, peer, frame, None) == FrameWrite::Sent
 }
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum FrameWrite {
+    Sent,
+    Expired,
+    Failed,
+}
+
+/// The deadline is checked inside the existing peer-activity fence, just before writing.
+pub(crate) fn write_sync_frame_to_active_peer(
+    tls: &mut StreamOwned<ServerConnection, TcpStream>,
+    peer: &HqSessionPeer<'_>,
+    frame: &SyncFrame,
+    deadline: Option<Instant>,
+) -> FrameWrite {
+    if peer.session_stop.load(Ordering::Acquire) || peer.server_stop.load(Ordering::Acquire) {
+        return FrameWrite::Failed;
+    }
+    match org_office::run_if_peer_active(
+        peer.office,
+        peer.sat_id.as_str(),
+        Some(peer.cert_serial_hex),
+        || write_sync_frame_before(tls, frame, deadline),
+    ) {
+        Ok(Some(outcome)) => outcome,
+        _ => FrameWrite::Failed,
+    }
+}
+
+pub(crate) fn write_sync_frame_before(
+    writer: &mut impl Write,
+    frame: &SyncFrame,
+    deadline: Option<Instant>,
+) -> FrameWrite {
+    let is_live = || deadline.is_none_or(|deadline| Instant::now() < deadline);
+    if !is_live() {
+        return FrameWrite::Expired;
+    }
+    match write_sync_frame_if(writer, frame, is_live) {
+        Ok(true) => FrameWrite::Sent,
+        Ok(false) => FrameWrite::Expired,
+        Err(_) => FrameWrite::Failed,
+    }
+}
+
+#[cfg(test)]
+mod tests;
 
 pub(crate) fn read_hq_frame_nonblocking(
     tls: &mut StreamOwned<ServerConnection, TcpStream>,

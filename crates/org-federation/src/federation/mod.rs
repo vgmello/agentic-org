@@ -15,6 +15,8 @@ mod hq_dispatch;
 mod hq_relay;
 mod hq_server;
 mod hq_session;
+#[cfg(test)]
+pub(crate) use hq_session::flush_hq_session_rpcs;
 mod hq_work;
 mod permits;
 mod relay;
