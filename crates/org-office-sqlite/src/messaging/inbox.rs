@@ -232,35 +232,31 @@ pub(super) fn owner_page(
     if limit == 0 {
         return Ok(Vec::new());
     }
-    let eligibility = format!(
-        "CASE WHEN candidates.is_open = 1 THEN 1
-              WHEN valid_ask_card(m.metadata_json -> '$.card')
-              THEN m.kind = 'request' AND {SELECTED_ASK_IS_OPEN}
-              ELSE s.state = 'unread' END"
-    );
     let args = vec![
         text(scope),
         text(owner.as_str()),
         Value::Integer(i64::try_from(limit).unwrap_or(i64::MAX)),
     ];
-    let mut rows = owner_page_from_recent(db, &args, limit, &eligibility)?;
+    let mut rows = owner_page_from_recent(db, &args, limit)?;
     if rows.len() < limit {
+        // Candidates already establish unread state or a read ask. Use the projected
+        // wire order to rank them before loading the selected delivery rows.
+        let eligibility = owner_eligibility("candidates.is_unread");
         rows = all(
             db,
             &format!(
         "WITH candidates AS (
-            SELECT message_id, NULL AS is_open FROM message_recipient_states
+            SELECT message_id, 1 AS is_unread, NULL AS is_open FROM message_recipient_states
              WHERE organization_id = ?1 AND employee_id = ?2 AND state = 'unread'
             UNION ALL
-            SELECT message_id, is_open FROM messaging_read_request_deliveries
+            SELECT message_id, 0, is_open FROM messaging_read_request_deliveries
              WHERE organization_id = ?1 AND employee_id = ?2 AND is_open IS NOT 0
          ), page AS MATERIALIZED (
-            SELECT m.id AS message_id, {SEQUENCE} AS wire_seq FROM candidates
-            JOIN message_recipient_states s ON s.organization_id = ?1 AND s.employee_id = ?2 AND s.message_id = candidates.message_id
-            JOIN messages m ON m.organization_id = s.organization_id AND m.id = s.message_id
-            LEFT JOIN messaging_local_meta lm ON lm.organization_id = m.organization_id AND lm.message_id = m.id
+            SELECT h.message_id, h.wire_seq FROM candidates
+            CROSS JOIN messaging_history_order h ON h.organization_id = ?1 AND h.message_id = candidates.message_id
+            CROSS JOIN messages m ON m.organization_id = h.organization_id AND m.id = h.message_id
             WHERE {eligibility}
-            ORDER BY wire_seq DESC, message_id DESC LIMIT ?3
+            ORDER BY h.wire_seq DESC, h.message_id DESC LIMIT ?3
          )
          {} FROM page {PAGE_DELIVERY_JOINS}
          ORDER BY page.wire_seq DESC, page.message_id DESC",
@@ -274,11 +270,19 @@ pub(super) fn owner_page(
     Ok(rows)
 }
 
+fn owner_eligibility(unread: &str) -> String {
+    format!(
+        "CASE WHEN candidates.is_open = 1 THEN 1
+              WHEN valid_ask_card(m.metadata_json -> '$.card')
+              THEN m.kind = 'request' AND {SELECTED_ASK_IS_OPEN}
+              ELSE {unread} END"
+    )
+}
+
 fn owner_page_from_recent(
     db: &Connection,
     args: &[Value],
     limit: usize,
-    eligibility: &str,
 ) -> Result<Vec<InboxDelivery>, EngineError> {
     if limit > MAX_RECENT_PREFIX {
         return Ok(Vec::new());
@@ -287,6 +291,7 @@ fn owner_page_from_recent(
     // supplies the whole page, including the authoritative lifecycle and ask check.
     let mut args = args.to_vec();
     let prefix = recent_prefix(&mut args, limit, None);
+    let eligibility = owner_eligibility("s.state = 'unread'");
     let sql = format!(
         "{prefix}
          {} FROM recent AS page {PAGE_DELIVERY_JOINS}

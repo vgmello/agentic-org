@@ -600,6 +600,86 @@ fn inbox_pages_include_older_deliveries_when_the_prefix_is_sparse() {
 }
 
 #[test]
+fn sparse_owner_inbox_preserves_ask_eligibility_and_wire_order() {
+    let (mut db, _dir) = fixture(10_000);
+    let owner = Id::parse(VIEWER).unwrap();
+    db.execute(
+        "UPDATE message_recipient_states SET
+            employee_id = CASE WHEN origin_sequence > 9700 THEN ?3 ELSE employee_id END,
+            state = CASE WHEN origin_sequence IN (13, 9693, 9698, 9699) THEN 'read' ELSE 'unread' END
+         WHERE organization_id = ?1 AND employee_id = ?2",
+        params![ORG, VIEWER, SENDER],
+    )
+    .unwrap();
+    db.execute(
+        "UPDATE messaging_local_meta SET local_seq = 9700
+         WHERE organization_id = ?1 AND local_seq = 13",
+        [ORG],
+    )
+    .unwrap();
+    let card = r#"{"card":{"questions":[],"wait_ms":60000,"wait_until":"2026-12-01T00:00:00Z"}}"#;
+    db.execute(
+        "UPDATE messages SET metadata_json = ?2,
+            kind = CASE WHEN origin_sequence = 9696 THEN 'msg' ELSE 'request' END
+         WHERE organization_id = ?1 AND origin_sequence IN (13, 9695, 9696, 9699)",
+        params![ORG, card],
+    )
+    .unwrap();
+    let withdrawal = serde_json::json!({
+        "kind": "withdrawal",
+        "record": { "by": VIEWER, "at": NOW }
+    });
+    db.execute(
+        "INSERT INTO messaging_answers
+           (organization_id,conversation_id,message_id,employee_id,revision,reason,answer_json)
+         SELECT organization_id,conversation_id,id,?2,1,'origin-close',?3
+           FROM messages WHERE organization_id = ?1 AND origin_sequence IN (9695, 9699)",
+        params![ORG, VIEWER, withdrawal.to_string()],
+    )
+    .unwrap();
+    inbox::classify_read_requests(&db).unwrap();
+    db.execute(
+        "UPDATE messages SET kind = 'request', metadata_json = ?2
+         WHERE organization_id = ?1 AND origin_sequence = 9698",
+        params![ORG, card],
+    )
+    .unwrap();
+    db.execute(
+        "UPDATE messages SET kind = 'request', metadata_json = ?2
+         WHERE organization_id = ?1 AND origin_sequence = 9693",
+        params![ORG, r#"{"card":{}}"#],
+    )
+    .unwrap();
+
+    // The newest 300 deliveries belong to the other recipient, forcing the fallback.
+    let steps = profile_steps(&mut db);
+    let page = inbox::owner_page(&db, ORG, &owner, 6).unwrap();
+    assert_eq!(
+        page.iter()
+            .map(|row| (
+                row.local_seq,
+                row.message.origin_sequence,
+                row.delivery.state
+            ))
+            .collect::<Vec<_>>(),
+        [
+            (9700, 9700, MessageLifecycleState::Unread),
+            (9700, 13, MessageLifecycleState::Read),
+            (9698, 9698, MessageLifecycleState::Read),
+            (9697, 9697, MessageLifecycleState::Unread),
+            (9694, 9694, MessageLifecycleState::Unread),
+            (9692, 9692, MessageLifecycleState::Unread),
+        ]
+    );
+    assert!(page.iter().all(|row| row.delivery.employee_id == owner));
+    let steps = steps.load(Ordering::Relaxed);
+    assert!(
+        (1..=500_000).contains(&steps),
+        "sparse owner inbox VM steps: {steps}"
+    );
+}
+
+#[test]
 fn sparse_inbox_uses_wire_order_for_delivery_only_filters() {
     let (mut db, _dir) = fixture(10_000);
     let viewer = Id::parse(VIEWER).unwrap();
@@ -1168,6 +1248,8 @@ fn page_statement_counts_do_not_grow_with_message_history() {
         let peek_count = counter.swap(0, Ordering::Relaxed);
         assert_eq!(inbox::owner_page(&db, ORG, &viewer, 20).unwrap().len(), 20);
         let owner_count = counter.swap(0, Ordering::Relaxed);
+        assert_eq!(inbox::owner_page(&db, ORG, &viewer, 41).unwrap().len(), 40);
+        let sparse_owner_count = counter.swap(0, Ordering::Relaxed);
         let mut active = 0;
         inbox::visit_active(&db, ORG, &viewer, &mut |_| active += 1).unwrap();
         assert_eq!(active, 40);
@@ -1184,6 +1266,7 @@ fn page_statement_counts_do_not_grow_with_message_history() {
             inbox_count,
             peek_count,
             owner_count,
+            sparse_owner_count,
             active_count,
             summary_count,
         ));
@@ -1208,5 +1291,5 @@ fn page_statement_counts_do_not_grow_with_message_history() {
             }
         }
     }
-    assert_eq!(counts, [(2, 2, 2, 2, 1, 1), (2, 2, 2, 2, 1, 1)]);
+    assert_eq!(counts, [(2, 2, 2, 2, 3, 1, 1), (2, 2, 2, 2, 3, 1, 1)]);
 }
