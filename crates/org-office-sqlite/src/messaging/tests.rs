@@ -6,7 +6,7 @@ use std::sync::{
 };
 
 use org_office::messaging::ports::{
-    ChannelWatchQuery, ConversationMessageFilter, InboxQuery, MessagePosition,
+    ChannelWatchQuery, ConversationMessageFilter, InboxQuery, MailboxHeaderQuery, MessagePosition,
 };
 use org_proto::{attachments::AttachmentFilter, msg::MessageLifecycleState};
 use org_store::Id;
@@ -524,6 +524,72 @@ fn profile_steps(db: &mut Connection) -> Arc<AtomicUsize> {
     )
     .unwrap();
     steps
+}
+
+#[test]
+fn participant_thread_page_seeks_without_enumerating_unrelated_mailbox_history() {
+    let viewer = Id::parse(VIEWER).unwrap();
+    let sender = Id::parse(SENDER).unwrap();
+    let unrelated = Id::parse(OFFICE).unwrap();
+    let root = format!("01900000-0000-7000-8000-{:012x}", 1001);
+    let mut costs = Vec::new();
+    for size in [400, 10_000] {
+        let (mut db, _dir) = fixture(size);
+        db.execute(
+            "UPDATE messages SET thread_root_id = ?2
+             WHERE organization_id = ?1 AND origin_sequence BETWEEN 21 AND 221
+               AND origin_sequence % 20 = 1",
+            params![ORG, root],
+        )
+        .unwrap();
+        // Publishing the local sequence refreshes the derived thread key.
+        db.execute(
+            "UPDATE messaging_local_meta SET local_seq = local_seq
+             WHERE organization_id = ?1 AND local_seq BETWEEN 21 AND 221 AND local_seq % 20 = 1",
+            [ORG],
+        )
+        .unwrap();
+        let steps = profile_steps(&mut db);
+        let query = MailboxHeaderQuery {
+            inbox: None,
+            participant: Some(&viewer),
+            sender: None,
+            thread_id: Some(&root),
+            unread_only: false,
+            include_snoozed: false,
+            cursor: Some(201),
+            limit: 5,
+        };
+        let page = mailbox::headers(&db, ORG, query).unwrap();
+        costs.push(steps.load(Ordering::Relaxed));
+        assert_eq!(
+            page.iter().map(|row| row.local_seq).collect::<Vec<_>>(),
+            [181, 161, 141, 121, 101]
+        );
+        assert_eq!(
+            mailbox::headers(
+                &db,
+                ORG,
+                MailboxHeaderQuery {
+                    participant: Some(&sender),
+                    ..query
+                }
+            )
+            .unwrap(),
+            page
+        );
+        assert!(mailbox::headers(
+            &db,
+            ORG,
+            MailboxHeaderQuery {
+                participant: Some(&unrelated),
+                ..query
+            }
+        )
+        .unwrap()
+        .is_empty());
+    }
+    assert!(costs[1] < costs[0] + 1_500, "{costs:?}");
 }
 
 #[test]

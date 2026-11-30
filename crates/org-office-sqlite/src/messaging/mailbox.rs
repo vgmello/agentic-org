@@ -126,21 +126,27 @@ pub(super) fn headers(
         sql.push_str(FIRST_RECIPIENT_JOIN);
         sql.push_str(" WHERE h.organization_id = ?1");
         if let Some(participant) = query.participant {
+            // For a known thread, seek that thread and apply the same participant predicate
+            // there. Building the participant's full candidate set would defeat the seek.
+            if query.thread_id.is_none() {
+                sql.push_str(
+                    " AND h.message_id IN (
+                        SELECT sent.id FROM messages sent
+                        WHERE sent.organization_id = ?1 AND sent.sender_employee_id = ?2
+                        UNION
+                        SELECT sent.id FROM messages sent
+                        WHERE sent.organization_id = ?1 AND sent.sender_employee_id IS NULL AND ?2 = 'office'
+                        UNION
+                        SELECT received.message_id FROM message_recipient_states received
+                        WHERE received.organization_id = ?1 AND received.employee_id = ?2
+                        UNION
+                        SELECT fallback.id FROM messages fallback
+                        WHERE fallback.organization_id = ?1 AND fallback.conversation_id = ?2
+                    )",
+                );
+            }
             sql.push_str(
-                " AND h.message_id IN (
-                    SELECT sent.id FROM messages sent
-                    WHERE sent.organization_id = ?1 AND sent.sender_employee_id = ?2
-                    UNION
-                    SELECT sent.id FROM messages sent
-                    WHERE sent.organization_id = ?1 AND sent.sender_employee_id IS NULL AND ?2 = 'office'
-                    UNION
-                    SELECT received.message_id FROM message_recipient_states received
-                    WHERE received.organization_id = ?1 AND received.employee_id = ?2
-                    UNION
-                    SELECT fallback.id FROM messages fallback
-                    WHERE fallback.organization_id = ?1 AND fallback.conversation_id = ?2
-                )
-                AND (coalesce(m.sender_employee_id, 'office') = ?2
+                " AND (coalesce(m.sender_employee_id, 'office') = ?2
                      OR coalesce(s.employee_id, m.conversation_id) = ?2)",
             );
             values.push(text(participant.as_str()));

@@ -1,7 +1,13 @@
 //! TASK-285 throughput checks through the production Store read and write operations.
 
+use std::sync::mpsc;
+use std::thread;
 use std::time::{Duration, Instant};
 
+use org_office::delivery::ports::DeliveryRead;
+use org_office::project_docs::ports::ProjectDocsRead;
+use org_office::reviews::ports::ReviewsRead;
+use org_office::search::ports::SearchRead;
 use org_office::testkit_support::store_open::messaging_ops::{
     MailboxCheckNotifyOp, OpenOwnerInboxRead, PeekUnreadRead,
 };
@@ -137,20 +143,95 @@ fn seed_closed_asks(tx: &Transaction<'_>, scope: &str, owner: &Id) {
     .unwrap();
 }
 
-struct CheckpointWithReader<'a>(&'a Connection);
+struct HoldHistoryRead {
+    caller: Id,
+    started: mpsc::Sender<()>,
+    release: mpsc::Receiver<()>,
+}
 
-impl ReadOp for CheckpointWithReader<'_> {
-    type Out = (i64, i64, i64);
+impl ReadOp for HoldHistoryRead {
+    type Out = ();
 
-    fn read<S: TasksRead>(self, snapshot: &S) -> Result<Self::Out, StoreError> {
-        assert!(snapshot.conversation(&id(CHANNEL_ID))?.is_some());
-        Ok(self
-            .0
-            .query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |row| {
-                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
-            })
-            .unwrap())
+    fn read<S: TasksRead + ProjectDocsRead + DeliveryRead + ReviewsRead + SearchRead>(
+        self,
+        snapshot: &S,
+    ) -> Result<Self::Out, StoreError> {
+        let history = ChatMessagesRead {
+            owner: self.caller.clone(),
+            caller: self.caller,
+            params: ChatMessagesParams {
+                conversation: Some(id(CHANNEL_ID).as_str().to_owned()),
+                limit: Some(20),
+                ..Default::default()
+            },
+            now_utc: NOW.to_owned(),
+        }
+        .read(snapshot)?
+        .unwrap();
+        assert_eq!(history.messages.len(), 20);
+        self.started.send(()).unwrap();
+        self.release.recv_timeout(Duration::from_secs(10)).unwrap();
+        Ok(())
     }
+}
+
+fn passive_checkpoint(db: &Connection) -> (i64, i64, i64) {
+    db.query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |row| {
+        Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+    })
+    .unwrap()
+}
+
+fn mark_read_with_wal_contention(store: &OfficeStore, owner: &Id, db: &Connection) -> Duration {
+    let (started, holding) = mpsc::channel();
+    let (release, wait_for_release) = mpsc::channel();
+    let (elapsed, pinned) = thread::scope(|scope| {
+        let reader = scope.spawn(move || {
+            store.read(HoldHistoryRead {
+                caller: owner.clone(),
+                started,
+                release: wait_for_release,
+            })
+        });
+        holding.recv_timeout(Duration::from_secs(10)).unwrap();
+
+        let elapsed = p95(|sample| {
+            let message = id(FIRST_MESSAGE_ID + (sample + 1) * 20);
+            let result = store
+                .run(ChatMarkReadOp {
+                    here: identity(),
+                    owner: owner.clone(),
+                    caller: owner.clone(),
+                    params: ChatMarkReadParams {
+                        conversation_id: id(CHANNEL_ID).as_str().to_owned(),
+                        last_read_message_id: Some(message.as_str().to_owned()),
+                        dry_run: false,
+                    },
+                    now_utc: NOW.to_owned(),
+                })
+                .unwrap()
+                .unwrap();
+            assert!(result.advanced);
+        });
+        let pinned = passive_checkpoint(db);
+        release.send(()).unwrap();
+        reader.join().unwrap().unwrap();
+        (elapsed, pinned)
+    });
+
+    let (busy, frames, checkpointed) = pinned;
+    assert_eq!(busy, 0, "PASSIVE reported a separate checkpoint busy");
+    assert!(
+        frames > checkpointed && checkpointed >= 0,
+        "the overlapping history reader should pin WAL frames: {checkpointed}/{frames}"
+    );
+    let (busy, frames, checkpointed) = passive_checkpoint(db);
+    assert_eq!(busy, 0, "PASSIVE could not drain after the reader exited");
+    assert!(
+        frames >= 0 && frames == checkpointed,
+        "WAL backlog remained after the reader exited"
+    );
+    elapsed
 }
 
 fn p95(mut operation: impl FnMut(u64)) -> Duration {
@@ -263,24 +344,7 @@ fn messaging_store_operations_p95_at_ten_thousand_messages_and_wal_checkpoint() 
     let mut timings = read_timings(&store, &owner).to_vec();
     timings.push((
         "mark_read",
-        p95(|sample| {
-            let message = id(FIRST_MESSAGE_ID + (sample + 1) * 20);
-            let result = store
-                .run(ChatMarkReadOp {
-                    here: identity(),
-                    owner: owner.clone(),
-                    caller: owner.clone(),
-                    params: ChatMarkReadParams {
-                        conversation_id: id(CHANNEL_ID).as_str().to_owned(),
-                        last_read_message_id: Some(message.as_str().to_owned()),
-                        dry_run: false,
-                    },
-                    now_utc: NOW.to_owned(),
-                })
-                .unwrap()
-                .unwrap();
-            assert!(result.advanced);
-        }),
+        mark_read_with_wal_contention(&store, &owner, &db),
     ));
     timings.push((
         "MailboxCheckNotifyOp",
@@ -299,12 +363,6 @@ fn messaging_store_operations_p95_at_ten_thousand_messages_and_wal_checkpoint() 
             assert_eq!(result.len(), 40);
         }),
     ));
-    let ((busy, frames, checkpointed), _) = store.read(CheckpointWithReader(&db)).unwrap();
-    assert_eq!(busy, 0, "messaging checkpoint reported busy");
-    assert!(
-        frames > 0 && frames == checkpointed,
-        "{checkpointed}/{frames} WAL frames checkpointed"
-    );
     for (operation, elapsed) in &timings {
         eprintln!("{operation} p95 {elapsed:?}");
     }
