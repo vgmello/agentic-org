@@ -257,9 +257,9 @@ pub(crate) fn all_conversations_including_auto(
 pub(super) fn conversation_catalog_including_auto(
     read: &impl MessagingRead,
     now_utc: &str,
-    include_pins: bool,
+    include_children: bool,
 ) -> Result<Vec<ConversationRecord>, org_store::EngineError> {
-    let mut all = read.conversation_catalog(include_pins)?;
+    let mut all = read.conversation_catalog(include_children)?;
     all.extend(virtual_channels_missing_from(read, &all, now_utc)?);
     all.sort_by(|a, b| {
         a.created_at

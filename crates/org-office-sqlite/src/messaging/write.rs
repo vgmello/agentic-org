@@ -286,7 +286,11 @@ impl MessagingWrite for SqliteTx {
             2,
             values,
         )?;
-        put_message_meta_and_attachments(db, scope, record, local_seq)
+        put_message_meta_and_attachments(db, scope, record, local_seq)?;
+        if record.kind == org_proto::msg::KIND_REQUEST {
+            super::inbox::refresh_read_request(db, scope, &record.id)?;
+        }
+        Ok(())
     }
 
     fn remove_message(&mut self, msg_id: &str) -> Result<(), EngineError> {
@@ -356,7 +360,11 @@ impl MessagingWrite for SqliteTx {
              org_epoch, org_sequence",
             3,
             values,
-        )
+        )?;
+        if record.state == org_proto::msg::MessageLifecycleState::Read {
+            super::inbox::refresh_read_request(db, scope, &record.message_id)?;
+        }
+        Ok(())
     }
 
     fn remove_recipient_states_for_participant(
@@ -497,7 +505,8 @@ impl MessagingWrite for SqliteTx {
                 ans_json.as_deref().map_or(Value::Null, text),
             ],
         )?;
-        put_answer_files(db, scope, answer)
+        put_answer_files(db, scope, answer)?;
+        super::inbox::refresh_read_request(db, scope, &answer.message_id)
     }
 
     fn remove_participant_answer(
@@ -512,6 +521,7 @@ impl MessagingWrite for SqliteTx {
             "DELETE FROM messaging_answers \
              WHERE organization_id = ?1 AND message_id = ?2 AND employee_id = ?3",
             vec![text(scope), text(message_id), text(employee_id.as_str())],
-        )
+        )?;
+        super::inbox::refresh_read_request(db, scope, message_id)
     }
 }

@@ -1,5 +1,7 @@
 //! Indexed per-origin prefixes and judged context for a channel watcher pass.
 
+use std::collections::BTreeSet;
+
 use org_office::messaging::{
     ports::{ChannelOrigin, ChannelWatchQuery},
     records::MessageRecord,
@@ -10,6 +12,44 @@ use rusqlite::{types::Value, Connection};
 use super::super::organization::{all, number, text};
 use super::files::attach_page_files;
 use super::rows::{foreign_col, message_row, MSG_SELECT};
+
+/// When an origin delivers in display order, the judged context is a sequence-index seek.
+/// An inversion permanently opts that origin into the chronological query until rebuild.
+pub(super) fn install_origin_order(db: &Connection) -> rusqlite::Result<()> {
+    db.execute_batch(
+        "CREATE TABLE messaging_unordered_channel_origins (
+           organization_id TEXT NOT NULL,
+           conversation_id TEXT NOT NULL,
+           origin_key TEXT NOT NULL,
+           PRIMARY KEY (organization_id, conversation_id, origin_key)
+         ) STRICT, WITHOUT ROWID;
+         INSERT OR IGNORE INTO messaging_unordered_channel_origins
+         SELECT organization_id, conversation_id, origin_key FROM (
+           SELECT organization_id, conversation_id, origin_office_id || ':' || origin_incarnation AS origin_key,
+                  created_at, id, lag(created_at) OVER ordering AS previous_at, lag(id) OVER ordering AS previous_id
+             FROM messages
+             WINDOW ordering AS (PARTITION BY organization_id, conversation_id, origin_office_id, origin_incarnation
+                                  ORDER BY origin_sequence)
+         ) WHERE (created_at, id) < (previous_at, previous_id);",
+    )?;
+    let scope = "m.organization_id = new.organization_id AND m.conversation_id = new.conversation_id
+          AND (m.origin_office_id || ':' || m.origin_incarnation) = (new.origin_office_id || ':' || new.origin_incarnation)";
+    let detect = format!(
+        "INSERT OR IGNORE INTO messaging_unordered_channel_origins
+           SELECT new.organization_id, new.conversation_id, new.origin_office_id || ':' || new.origin_incarnation
+           WHERE (new.created_at, new.id) < (SELECT m.created_at, m.id FROM messages m
+                    WHERE {scope} AND m.origin_sequence < new.origin_sequence ORDER BY m.origin_sequence DESC LIMIT 1)
+              OR (new.created_at, new.id) > (SELECT m.created_at, m.id FROM messages m
+                    WHERE {scope} AND m.origin_sequence > new.origin_sequence ORDER BY m.origin_sequence LIMIT 1);"
+    );
+    db.execute_batch(&format!(
+        "CREATE TRIGGER messaging_origin_order_insert AFTER INSERT ON messages BEGIN {detect} END;
+         CREATE TRIGGER messaging_origin_order_update AFTER UPDATE ON messages
+           WHEN (old.created_at, old.id, old.conversation_id, old.origin_office_id, old.origin_incarnation, old.origin_sequence)
+              IS NOT (new.created_at, new.id, new.conversation_id, new.origin_office_id, new.origin_incarnation, new.origin_sequence)
+           BEGIN {detect} END;"
+    ))
+}
 
 pub(super) fn origins(
     db: &Connection,
@@ -66,13 +106,11 @@ pub(super) fn candidates(
          AND m.id NOT IN (SELECT value FROM json_each(?5))
          ORDER BY m.origin_sequence, m.id LIMIT ?6"
     );
-    let context_sql = format!(
-        "{base} AND m.origin_sequence <= ?4 ORDER BY m.created_at DESC, m.id DESC LIMIT ?5"
-    );
+    let origins = origins(db, scope, conversation)?;
     let questions = serde_json::to_string(query.open_questions).expect("question IDs serialize");
     let mut pending = Vec::new();
-    let mut context = Vec::new();
-    for origin in origins(db, scope, conversation)? {
+    let mut judged_origins = Vec::new();
+    for origin in origins {
         let key = format!("{}:{}", origin.office_id, origin.incarnation);
         let watermark = query.watermarks.get(&key).copied().unwrap_or_default();
         let common = || {
@@ -92,16 +130,64 @@ pub(super) fn candidates(
             pending.extend(all(db, &pending_sql, values, message_row)?);
         }
         if watermark > 0 && query.context_limit > 0 {
-            let mut values = common();
-            values.push(Value::Integer(
-                i64::try_from(query.context_limit).unwrap_or(i64::MAX),
-            ));
-            context.extend(all(db, &context_sql, values, message_row)?);
+            judged_origins.push((key, watermark));
         }
     }
+    if pending.is_empty() {
+        return Ok(pending);
+    }
+    let mut context = judged_context(
+        db,
+        scope,
+        conversation,
+        &base,
+        judged_origins,
+        query.context_limit,
+    )?;
     context.sort_by(|a, b| (&b.created_at, &b.id).cmp(&(&a.created_at, &a.id)));
     context.truncate(query.context_limit);
     context.append(&mut pending);
     attach_page_files(db, scope, &mut context)?;
+    Ok(context)
+}
+
+fn judged_context(
+    db: &Connection,
+    scope: &str,
+    conversation: &Id,
+    base: &str,
+    origins: Vec<(String, u64)>,
+    limit: usize,
+) -> Result<Vec<MessageRecord>, EngineError> {
+    let unordered: BTreeSet<String> = all(
+        db,
+        "SELECT origin_key FROM messaging_unordered_channel_origins
+         WHERE organization_id = ?1 AND conversation_id = ?2",
+        vec![text(scope), text(conversation.as_str())],
+        |row| row.get(0),
+    )?
+    .into_iter()
+    .collect();
+    let mut context = Vec::new();
+    for (origin, watermark) in origins {
+        let order = if unordered.contains(&origin) {
+            "m.created_at DESC, m.id DESC"
+        } else {
+            "m.origin_sequence DESC"
+        };
+        let sql = format!("{base} AND m.origin_sequence <= ?4 ORDER BY {order} LIMIT ?5");
+        context.extend(all(
+            db,
+            &sql,
+            vec![
+                text(scope),
+                text(conversation.as_str()),
+                text(&origin),
+                Value::Integer(i64::try_from(watermark).unwrap_or(i64::MAX)),
+                Value::Integer(i64::try_from(limit).unwrap_or(i64::MAX)),
+            ],
+            message_row,
+        )?);
+    }
     Ok(context)
 }

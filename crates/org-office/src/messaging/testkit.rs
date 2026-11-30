@@ -240,6 +240,9 @@ impl MessagingTables {
                     .push(m);
             }
         }
+        if pending.is_empty() || query.per_origin_limit == 0 {
+            return Vec::new();
+        }
         context.sort_by(|a, b| (&b.created_at, &b.id).cmp(&(&a.created_at, &a.id)));
         context.truncate(query.context_limit);
         for mut rows in pending.into_values() {
@@ -470,20 +473,29 @@ macro_rules! memory_messaging_read {
                 read(self.table(), |t| t.conversations.get(id).cloned())
             }
 
-            fn conversation_catalog(&self, include_pins: bool) -> Result<Vec<ConversationRecord>, EngineError> {
+            fn conversation_catalog(&self, include_children: bool) -> Result<Vec<ConversationRecord>, EngineError> {
                 read(self.table(), |t| t.conversations.values().map(|record| {
                     let mut row = record.clone();
-                    if !include_pins {
+                    if !include_children {
+                        row.memberships.clear();
                         row.pins.clear();
                     }
                     row
                 }).collect())
             }
 
-            fn load_conversation_pins(&self, conversations: &mut [ConversationRecord]) -> Result<(), EngineError> {
+            fn active_conversation_memberships(&self, employee: &Id) -> Result<BTreeSet<Id>, EngineError> {
+                read(self.table(), |t| t.conversations.values()
+                    .filter(|conv| super::auto_channels::active_member(conv, employee))
+                    .map(|conv| conv.id.clone())
+                    .collect())
+            }
+
+            fn load_conversation_children(&self, conversations: &mut [ConversationRecord]) -> Result<(), EngineError> {
                 read(self.table(), |t| {
                     for conversation in conversations {
                         if let Some(stored) = t.conversations.get(&conversation.id) {
+                            conversation.memberships.clone_from(&stored.memberships);
                             conversation.pins.clone_from(&stored.pins);
                         }
                     }

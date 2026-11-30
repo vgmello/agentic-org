@@ -8,7 +8,7 @@ use org_office::testkit_support::store_open::messaging_ops::{
 use org_proto::chat::{
     ChatConversationsParams, ChatInboxParams, ChatMarkReadParams, ChatMessagesParams,
 };
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, Transaction};
 
 use super::messaging::seed_org_with_two_people;
 use super::*;
@@ -101,15 +101,40 @@ fn seed_history(db: &mut Connection, owner: &Id, sender: &Id) {
     tx.execute(
         "INSERT INTO message_recipient_states (organization_id,message_id,conversation_id,employee_id,
             state,updated_at,owner_office_id,origin_incarnation,origin_sequence,org_epoch,org_sequence)
-         SELECT organization_id,id,conversation_id,CASE WHEN kind = 'request' THEN ?6 ELSE ?2 END,
+         SELECT organization_id,id,conversation_id,
+                CASE WHEN kind = 'request' AND origin_sequence % 8 = 4 THEN ?6 ELSE ?2 END,
                 CASE WHEN origin_sequence > ?5-40 THEN 'unread'
                      WHEN origin_sequence % 2 = 0 THEN 'read' ELSE 'done' END,
                 ?3,?4,'bench',origin_sequence,1,1 FROM messages WHERE organization_id=?1",
         params![org, owner.as_str(), NOW, office, i64::try_from(MESSAGE_COUNT).unwrap(), sender.as_str()],
     ).unwrap();
+    seed_closed_asks(&tx, org, owner);
     tx.commit().unwrap();
     db.execute_batch("ANALYZE; PRAGMA wal_autocheckpoint = 0;")
         .unwrap();
+}
+
+fn seed_closed_asks(tx: &Transaction<'_>, scope: &str, owner: &Id) {
+    let card = serde_json::json!({
+        "card": { "questions": [], "wait_ms": 60_000, "wait_until": NOW }
+    });
+    tx.execute(
+        "UPDATE messages SET metadata_json = ?2 WHERE organization_id = ?1 AND kind = 'request'",
+        params![scope, card.to_string()],
+    )
+    .unwrap();
+    let closed = serde_json::json!({
+        "kind": "withdrawal",
+        "record": { "by": owner.as_str(), "at": NOW }
+    });
+    tx.execute(
+        "INSERT INTO messaging_answers
+            (organization_id,conversation_id,message_id,employee_id,revision,reason,answer_json)
+         SELECT organization_id,conversation_id,id,?2,1,'origin-close',?3
+          FROM messages WHERE organization_id = ?1 AND kind = 'request'",
+        params![scope, owner.as_str(), closed.to_string()],
+    )
+    .unwrap();
 }
 
 struct CheckpointWithReader<'a>(&'a Connection);
@@ -232,6 +257,8 @@ fn messaging_store_operations_p95_at_ten_thousand_messages_and_wal_checkpoint() 
         Connection::open(projection.parent().unwrap().join("protected/messaging.db")).unwrap();
     db.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
     seed_history(&mut db, &owner, &sender);
+    store.close().unwrap();
+    let store = place.reopen(sqlite_engine());
 
     let mut timings = read_timings(&store, &owner).to_vec();
     timings.push((

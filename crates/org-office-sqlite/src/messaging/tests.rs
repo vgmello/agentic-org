@@ -10,7 +10,7 @@ use org_office::messaging::ports::{
 };
 use org_proto::msg::MessageLifecycleState;
 use org_store::Id;
-use rusqlite::{params, params_from_iter, trace::TraceEventCodes, Connection};
+use rusqlite::{params, params_from_iter, trace::TraceEventCodes, Connection, StatementStatus};
 
 use super::{activity, create_messaging_schema, history, inbox, mailbox, watcher};
 
@@ -217,6 +217,31 @@ fn watcher_retains_each_origin_prefix_when_context_and_open_asks_are_skipped() {
     .unwrap();
     let positions: Vec<_> = messages.iter().map(|msg| msg.origin_sequence).collect();
     assert_eq!(positions, [80, 60, 140, 180, 120, 160]);
+    db.execute(
+        "UPDATE messages SET created_at = '2026-12-01T00:00:00Z'
+         WHERE organization_id = ?1 AND origin_sequence = 20",
+        [ORG],
+    )
+    .unwrap();
+    let messages = watcher::candidates(
+        &db,
+        ORG,
+        &conv,
+        ChannelWatchQuery {
+            watermarks: &watermarks,
+            open_questions: &[&question],
+            context_limit: 2,
+            per_origin_limit: 2,
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        messages
+            .iter()
+            .map(|msg| msg.origin_sequence)
+            .collect::<Vec<_>>(),
+        [20, 80, 140, 180, 120, 160]
+    );
 }
 
 #[test]
@@ -287,6 +312,7 @@ fn owner_page_keeps_read_asks_until_the_selected_outcome_closes_them() {
         params![ORG, r#"{"card":{}}"#],
     )
     .unwrap();
+    inbox::classify_read_requests(&db, Some((ORG, &ask_id))).unwrap();
     let read_choices = || {
         inbox::owner_page(&db, ORG, &owner, 100)
             .unwrap()
@@ -312,6 +338,114 @@ fn owner_page_keeps_read_asks_until_the_selected_outcome_closes_them() {
     )
     .unwrap();
     assert_eq!(read_choices(), [58]);
+    inbox::classify_read_requests(&db, Some((ORG, &ask_id))).unwrap();
+    let closed: i64 = db.query_row(
+        "SELECT is_open FROM messaging_read_request_deliveries WHERE organization_id = ?1 AND message_id = ?2",
+        params![ORG, ask_id],
+        |row| row.get(0),
+    ).unwrap();
+    assert_eq!(closed, 0);
+}
+
+#[test]
+fn invalid_snooze_deadline_keeps_legacy_pagination() {
+    let (db, _dir) = fixture(100);
+    db.execute(
+        "UPDATE message_recipient_states SET state = 'snoozed',
+           snoozed_until = CASE origin_sequence
+              WHEN 80 THEN '2026-12-02T00:00:00Z'
+              WHEN 90 THEN 'imported-invalid'
+              ELSE '2026-12-01T00:00:00Z' END
+         WHERE organization_id = ?1 AND origin_sequence IN (80, 90, 100)",
+        [ORG],
+    )
+    .unwrap();
+    let query = InboxQuery {
+        state: Some(MessageLifecycleState::Snoozed),
+        limit: 2,
+        cursor: Some(1),
+        ..unread_page()
+    };
+    let page = inbox::page(&db, ORG, &Id::parse(VIEWER).unwrap(), query).unwrap();
+    assert_eq!(
+        page.iter().map(|row| row.local_seq).collect::<Vec<_>>(),
+        [80, 90]
+    );
+}
+
+#[test]
+fn old_cursor_seeks_the_delivery_prefix_before_hydrating() {
+    let mut costs = Vec::new();
+    let conv = conversation_ids().remove(0);
+    for size in [400, 10_000] {
+        let (mut db, _dir) = fixture(size);
+        let steps = profile_steps(&mut db);
+        let page = history::page(
+            &db,
+            ORG,
+            &conv,
+            ConversationMessageFilter {
+                before_sequence: Some(180),
+                ..Default::default()
+            },
+            true,
+            5,
+        )
+        .unwrap();
+        assert_eq!(
+            page.iter().map(|msg| msg.local_seq).collect::<Vec<_>>(),
+            [80, 100, 120, 140, 160]
+        );
+        costs.push(steps.load(Ordering::Relaxed));
+    }
+    assert!(costs[1] < costs[0] + 100, "{costs:?}");
+}
+
+fn profile_steps(db: &mut Connection) -> Arc<AtomicUsize> {
+    let steps = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&steps);
+    db.trace_v2(
+        TraceEventCodes::SQLITE_TRACE_PROFILE,
+        Some(move |event: rusqlite::trace::TraceEvent<'_>| {
+            if let rusqlite::trace::TraceEvent::Profile(statement, _) = event {
+                let steps = usize::try_from(statement.get_status(StatementStatus::VmStep)).unwrap();
+                counter.fetch_add(steps, Ordering::Relaxed);
+            }
+        }),
+    )
+    .unwrap();
+    steps
+}
+
+#[test]
+fn watcher_seeks_to_the_judged_watermark_for_an_ordered_origin() {
+    let mut costs = Vec::new();
+    let conv = conversation_ids().remove(0);
+    for size in [400, 10_000] {
+        let (mut db, _dir) = fixture(size);
+        let steps = profile_steps(&mut db);
+        let midpoint = u64::try_from(size / 2).unwrap();
+        let watermarks = [(format!("{OFFICE}:bench"), midpoint)].into();
+        let messages = watcher::candidates(
+            &db,
+            ORG,
+            &conv,
+            ChannelWatchQuery {
+                watermarks: &watermarks,
+                open_questions: &[],
+                context_limit: 2,
+                per_origin_limit: 2,
+            },
+        )
+        .unwrap();
+        let sequences: Vec<_> = messages.iter().map(|msg| msg.origin_sequence).collect();
+        assert_eq!(
+            sequences,
+            [midpoint, midpoint - 20, midpoint + 20, midpoint + 40]
+        );
+        costs.push(steps.load(Ordering::Relaxed));
+    }
+    assert!(costs[1] < costs[0] + 100, "{costs:?}");
 }
 
 #[test]

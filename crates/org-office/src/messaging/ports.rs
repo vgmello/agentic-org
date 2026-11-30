@@ -3,7 +3,7 @@
 //! Extends [`ProjectsRead`] and [`ProjectsWrite`] so messaging operations validate active
 //! employees, teams, and projects in one consistent snapshot or transaction.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use org_proto::{
     attachments::AttachmentFilter,
@@ -143,7 +143,15 @@ pub struct ChannelWatchQuery<'a> {
 
 /// Existing snooze order compares parsed instants, falling back to text for invalid deadlines.
 pub fn compare_snoozed(a: &InboxDelivery, b: &InboxDelivery) -> std::cmp::Ordering {
-    let deadline = match (&a.delivery.snoozed_until, &b.delivery.snoozed_until) {
+    compare_snooze_deadlines(
+        a.delivery.snoozed_until.as_deref(),
+        b.delivery.snoozed_until.as_deref(),
+    )
+    .then_with(|| (b.local_seq, &b.message.id).cmp(&(a.local_seq, &a.message.id)))
+}
+
+pub fn compare_snooze_deadlines(a: Option<&str>, b: Option<&str>) -> std::cmp::Ordering {
+    match (a, b) {
         (Some(x), Some(y)) => match (
             crate::time::parse_rfc3339_ms(x),
             crate::time::parse_rfc3339_ms(y),
@@ -154,8 +162,7 @@ pub fn compare_snoozed(a: &InboxDelivery, b: &InboxDelivery) -> std::cmp::Orderi
         (Some(_), None) => std::cmp::Ordering::Less,
         (None, Some(_)) => std::cmp::Ordering::Greater,
         (None, None) => std::cmp::Ordering::Equal,
-    };
-    deadline.then_with(|| (b.local_seq, &b.message.id).cmp(&(a.local_seq, &a.message.id)))
+    }
 }
 
 /// Read-only queries over the messaging projection (`protected/messaging.db` on SQLite,
@@ -167,9 +174,10 @@ pub trait MessagingRead: ProjectsRead {
     }
     fn conversation_catalog(
         &self,
-        include_pins: bool,
+        include_children: bool,
     ) -> Result<Vec<ConversationRecord>, EngineError>;
-    fn load_conversation_pins(
+    fn active_conversation_memberships(&self, employee: &Id) -> Result<BTreeSet<Id>, EngineError>;
+    fn load_conversation_children(
         &self,
         conversations: &mut [ConversationRecord],
     ) -> Result<(), EngineError>;
@@ -229,7 +237,7 @@ pub trait MessagingRead: ProjectsRead {
         message_ids: &[&str],
     ) -> Result<BTreeMap<String, ChatMessageDetails>, EngineError>;
     fn channel_origins(&self, conversation_id: &Id) -> Result<Vec<ChannelOrigin>, EngineError>;
-    /// The latest judged context and up to a contiguous prefix per pending origin.
+    /// Pending origin prefixes with the latest judged context, or no rows when nothing is pending.
     fn channel_watch_messages(
         &self,
         conversation_id: &Id,

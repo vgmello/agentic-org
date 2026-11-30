@@ -153,8 +153,9 @@ fwd_read!(ProjectsRead for BoxedTx, BoxedSnapshot {
 
 fwd_read!(MessagingRead for BoxedTx, BoxedSnapshot {
     conversation(id: &Id) -> Option<ConversationRecord>;
-    conversation_catalog(include_pins: bool) -> Vec<ConversationRecord>;
-    load_conversation_pins(conversations: &mut [ConversationRecord]) -> ();
+    conversation_catalog(include_children: bool) -> Vec<ConversationRecord>;
+    active_conversation_memberships(employee: &Id) -> BTreeSet<Id>;
+    load_conversation_children(conversations: &mut [ConversationRecord]) -> ();
     conversation_activity(conversation_ids: &[Id], viewer: &Id) -> BTreeMap<Id, crate::messaging::ports::ConversationActivity>;
     message(id: &str) -> Option<MessageRecord>;
     message_conversation(message_id: &str) -> Option<Id>;

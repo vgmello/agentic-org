@@ -109,7 +109,7 @@ fn summaries(
                 .is_some_and(|row| row.unread_count > 0 || row.new_message_count > 0)
         });
     }
-    read.load_conversation_pins(&mut conversations)?;
+    read.load_conversation_children(&mut conversations)?;
     conversations
         .iter()
         .map(|conv| {
@@ -149,11 +149,16 @@ pub fn list_conversations(
     let mut all = conversation_catalog_including_auto(read, now_utc, false)?;
     // Only channels can have an automatic scope. The private conversation's stored
     // membership is enough to decide whether to query its message data.
+    let memberships = if viewer == owner {
+        Default::default()
+    } else {
+        read.active_conversation_memberships(viewer)?
+    };
     all.retain(|conv| {
         (params.include_archived || !conv.archived)
             && (conv.kind == ConversationKind::Channel
                 || viewer == owner
-                || active_member(conv, viewer))
+                || memberships.contains(&conv.id))
     });
     let conversations = summaries(read, all, viewer, owner, false)?;
     Ok(ChatConversationsResult { conversations })

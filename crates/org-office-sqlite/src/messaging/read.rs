@@ -1,6 +1,6 @@
 //! [`MessagingRead`] for the transaction and snapshot views of `messaging.db`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use org_store::{EngineError, Id};
 use rusqlite::{params, OptionalExtension};
@@ -52,7 +52,7 @@ macro_rules! sqlite_messaging_read {
                 Ok(Some(conv))
             }
 
-            fn conversation_catalog(&self, include_pins: bool) -> Result<Vec<ConversationRecord>, EngineError> {
+            fn conversation_catalog(&self, include_children: bool) -> Result<Vec<ConversationRecord>, EngineError> {
                 let (db, scope) = self.msg_view()?;
                 let mut rows = all(
                     db,
@@ -62,15 +62,27 @@ macro_rules! sqlite_messaging_read {
                     vec![text(scope)],
                     conversation_row,
                 )?;
-                attach_conversation_memberships(db, scope, &mut rows)?;
-                if include_pins {
+                if include_children {
+                    attach_conversation_memberships(db, scope, &mut rows)?;
                     attach_conversation_pins(db, scope, &mut rows)?;
                 }
                 Ok(rows)
             }
 
-            fn load_conversation_pins(&self, conversations: &mut [ConversationRecord]) -> Result<(), EngineError> {
+            fn active_conversation_memberships(&self, employee: &Id) -> Result<BTreeSet<Id>, EngineError> {
                 let (db, scope) = self.msg_view()?;
+                Ok(all(
+                    db,
+                    "SELECT conversation_id FROM conversation_memberships
+                     WHERE organization_id = ?1 AND employee_id = ?2 AND left_at IS NULL",
+                    vec![text(scope), text(employee.as_str())],
+                    |row| id(row, 0),
+                )?.into_iter().collect())
+            }
+
+            fn load_conversation_children(&self, conversations: &mut [ConversationRecord]) -> Result<(), EngineError> {
+                let (db, scope) = self.msg_view()?;
+                attach_conversation_memberships(db, scope, conversations)?;
                 attach_conversation_pins(db, scope, conversations)
             }
 

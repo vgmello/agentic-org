@@ -2,7 +2,7 @@
 
 use org_office::messaging::{
     ask_card::{is_ask_outcome, AskCard},
-    ports::{compare_snoozed, InboxDelivery, InboxQuery, UnreadPeek},
+    ports::{compare_snooze_deadlines, InboxDelivery, InboxQuery, UnreadPeek},
     records::{delivered_because_str, lifecycle_str},
 };
 use org_proto::msg::MessageLifecycleState;
@@ -22,31 +22,45 @@ const FROM: &str = " FROM message_recipient_states s
     LEFT JOIN messaging_local_meta lm ON lm.organization_id = m.organization_id AND lm.message_id = m.id
     WHERE s.organization_id = ?1 AND s.employee_id = ?2";
 const SEQUENCE: &str = "coalesce(lm.local_seq, m.origin_sequence)";
+const SELECTED_ASK_IS_OPEN: &str = "NOT coalesce((
+    SELECT CASE WHEN a.answer_json IS NOT NULL AND NOT json_valid(a.answer_json)
+                THEN 1 ELSE valid_ask_outcome(a.answer_json) END
+      FROM messaging_answers a
+     WHERE a.organization_id = m.organization_id AND a.message_id = m.id
+     ORDER BY CASE WHEN a.reason = 'origin-close' AND a.answer_json IS NOT NULL THEN 0 ELSE 1 END,
+              coalesce(a.accepted_at, ''), a.employee_id LIMIT 1
+), 0)";
 
 /// A recipient-scoped index of the only historical state the active owner inbox can include.
-/// Open-ask outcome and card validation stay in the read query.
+/// A NULL status means a writer has changed the ask and the exact predicate must run again.
 pub(super) fn install_read_request_deliveries(db: &Connection) -> rusqlite::Result<()> {
     db.execute_batch(
         "CREATE TABLE messaging_read_request_deliveries (
            organization_id TEXT NOT NULL,
            employee_id TEXT NOT NULL,
            message_id TEXT NOT NULL,
+           is_open INTEGER CHECK (is_open IN (0, 1)),
            PRIMARY KEY (organization_id, employee_id, message_id),
            FOREIGN KEY (organization_id, message_id, employee_id)
              REFERENCES message_recipient_states(organization_id, message_id, employee_id) ON DELETE CASCADE
          ) STRICT, WITHOUT ROWID;
          CREATE INDEX messaging_read_requests_by_message
            ON messaging_read_request_deliveries(organization_id, message_id);
-         INSERT INTO messaging_read_request_deliveries
+         CREATE INDEX messaging_open_read_requests
+           ON messaging_read_request_deliveries(organization_id, employee_id, message_id) WHERE is_open IS NOT 0;
+         CREATE INDEX messaging_unclassified_read_requests
+           ON messaging_read_request_deliveries(organization_id, message_id) WHERE is_open IS NULL;
+         INSERT INTO messaging_read_request_deliveries(organization_id, employee_id, message_id)
            SELECT s.organization_id, s.employee_id, s.message_id FROM message_recipient_states s
            JOIN messages m ON m.organization_id = s.organization_id AND m.id = s.message_id
            WHERE s.state = 'read' AND m.kind = 'request';",
     )?;
-    let from_delivery = "INSERT INTO messaging_read_request_deliveries
+    let from_delivery =
+        "INSERT INTO messaging_read_request_deliveries(organization_id, employee_id, message_id)
         SELECT new.organization_id, new.employee_id, new.message_id FROM messages m
          WHERE m.organization_id = new.organization_id AND m.id = new.message_id
            AND m.kind = 'request' AND new.state = 'read';";
-    let from_message = "INSERT OR IGNORE INTO messaging_read_request_deliveries
+    let from_message = "INSERT OR IGNORE INTO messaging_read_request_deliveries(organization_id, employee_id, message_id)
         SELECT s.organization_id, s.employee_id, s.message_id FROM message_recipient_states s
          WHERE s.organization_id = new.organization_id AND s.message_id = new.id
            AND s.state = 'read' AND new.kind = 'request';";
@@ -68,8 +82,54 @@ pub(super) fn install_read_request_deliveries(db: &Connection) -> rusqlite::Resu
              DELETE FROM messaging_read_request_deliveries
                WHERE organization_id = old.organization_id AND message_id = old.id AND old.kind = 'request';
              {from_message}
+           END;
+         CREATE TRIGGER messaging_read_request_metadata AFTER UPDATE OF metadata_json ON messages
+           WHEN new.kind = 'request' AND old.metadata_json IS NOT new.metadata_json
+           BEGIN
+             UPDATE messaging_read_request_deliveries SET is_open = NULL
+               WHERE organization_id = new.organization_id AND message_id = new.id;
            END;"
-    ))
+    ))?;
+    // These triggers also run after downgrade. No trigger references a Rust predicate.
+    for (event, row) in [("INSERT", "new"), ("UPDATE", "new"), ("DELETE", "old")] {
+        db.execute_batch(&format!(
+            "CREATE TRIGGER messaging_read_request_answer_{event} AFTER {event} ON messaging_answers
+             BEGIN
+               UPDATE messaging_read_request_deliveries SET is_open = NULL
+                 WHERE organization_id = {row}.organization_id AND message_id = {row}.message_id;
+             END;"
+        ))?;
+    }
+    Ok(())
+}
+
+pub(super) fn classify_read_requests(
+    db: &Connection,
+    request: Option<(&str, &str)>,
+) -> rusqlite::Result<()> {
+    let (scope, id) = request.unzip();
+    db.prepare_cached(&format!(
+        "UPDATE messaging_read_request_deliveries AS delivery
+         SET is_open = EXISTS (
+             SELECT 1 FROM messages m
+              WHERE m.organization_id = delivery.organization_id AND m.id = delivery.message_id
+                AND m.kind = 'request' AND valid_ask_card(m.metadata_json -> '$.card')
+                AND {SELECTED_ASK_IS_OPEN}
+         )
+         WHERE is_open IS NULL
+           AND (?1 IS NULL OR organization_id = ?1 AND message_id = ?2)"
+    ))?
+    .execute(params![scope, id])?;
+    Ok(())
+}
+
+pub(super) fn refresh_read_request(
+    db: &Connection,
+    scope: &str,
+    id: &str,
+) -> Result<(), EngineError> {
+    classify_read_requests(db, Some((scope, id)))
+        .map_err(|error| failed(db, "classifying a read ask", &error))
 }
 
 pub(crate) fn register_ask_predicates(db: &Connection) -> rusqlite::Result<()> {
@@ -155,25 +215,19 @@ pub(super) fn owner_page(
 ) -> Result<Vec<InboxDelivery>, EngineError> {
     let sql = format!(
         "WITH candidates AS (
-            SELECT message_id FROM message_recipient_states
+            SELECT message_id, NULL AS is_open FROM message_recipient_states
              WHERE organization_id = ?1 AND employee_id = ?2 AND state = 'unread'
             UNION ALL
-            SELECT message_id FROM messaging_read_request_deliveries
-             WHERE organization_id = ?1 AND employee_id = ?2
+            SELECT message_id, is_open FROM messaging_read_request_deliveries
+             WHERE organization_id = ?1 AND employee_id = ?2 AND is_open IS NOT 0
          )
          {} FROM candidates
          JOIN message_recipient_states s ON s.organization_id = ?1 AND s.employee_id = ?2 AND s.message_id = candidates.message_id
          JOIN messages m ON m.organization_id = s.organization_id AND m.id = s.message_id
          LEFT JOIN messaging_local_meta lm ON lm.organization_id = m.organization_id AND lm.message_id = m.id
-         WHERE CASE WHEN valid_ask_card(m.metadata_json -> '$.card')
-                  THEN m.kind = 'request' AND NOT coalesce((
-                      SELECT CASE WHEN a.answer_json IS NOT NULL AND NOT json_valid(a.answer_json)
-                                  THEN 1 ELSE valid_ask_outcome(a.answer_json) END
-                      FROM messaging_answers a
-                      WHERE a.organization_id = m.organization_id AND a.message_id = m.id
-                      ORDER BY CASE WHEN a.reason = 'origin-close' AND a.answer_json IS NOT NULL THEN 0 ELSE 1 END,
-                               coalesce(a.accepted_at, ''), a.employee_id LIMIT 1
-                  ), 0)
+         WHERE CASE WHEN candidates.is_open = 1 THEN 1
+                  WHEN valid_ask_card(m.metadata_json -> '$.card')
+                  THEN m.kind = 'request' AND {SELECTED_ASK_IS_OPEN}
                   ELSE s.state = 'unread' END
          ORDER BY {SEQUENCE} DESC, m.id DESC LIMIT ?3",
         delivery_select()
@@ -288,7 +342,9 @@ pub(super) fn page(
     } else {
         0
     };
-    if !invalid {
+    let mut result = if invalid {
+        snoozed_page_by_legacy_order(db, scope, employee_id, &tail, values, offset, query.limit)?
+    } else {
         sql.push_str(" ORDER BY ");
         if snoozed {
             sql.push_str("s.snoozed_until IS NULL, rfc3339_ms(s.snoozed_until), ");
@@ -298,17 +354,57 @@ pub(super) fn page(
             Value::Integer(i64::try_from(query.limit).unwrap_or(i64::MAX)),
             Value::Integer(i64::try_from(offset).unwrap_or(i64::MAX)),
         ]);
-    }
-    let mut result = all(db, &sql, values, delivery_row)?;
-    if invalid {
-        // Imported older records can contain unparseable deadlines. Keep their original order.
-        result.sort_by(compare_snoozed);
-        result = result
-            .into_iter()
-            .skip(usize::try_from(offset).unwrap_or(usize::MAX))
-            .take(query.limit)
-            .collect();
-    }
+        all(db, &sql, values, delivery_row)?
+    };
     attach_page_files(db, scope, result.iter_mut().map(|row| &mut row.message))?;
     Ok(result)
+}
+
+fn snoozed_page_by_legacy_order(
+    db: &Connection,
+    scope: &str,
+    employee_id: &Id,
+    tail: &str,
+    values: Vec<Value>,
+    offset: u64,
+    limit: usize,
+) -> Result<Vec<InboxDelivery>, EngineError> {
+    // The fall-back comparison can mix parsed instants and raw text. Sort only keys before
+    // fetching the selected bodies and attachments.
+    let mut positions = all(
+        db,
+        &format!("SELECT m.id, {SEQUENCE}, s.snoozed_until{tail} ORDER BY s.message_id"),
+        values,
+        |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                number(row, 1)?,
+                row.get::<_, Option<String>>(2)?,
+            ))
+        },
+    )?;
+    positions.sort_by(|a, b| {
+        compare_snooze_deadlines(a.2.as_deref(), b.2.as_deref())
+            .then_with(|| (b.1, &b.0).cmp(&(a.1, &a.0)))
+    });
+    let ids: Vec<_> = positions
+        .iter()
+        .skip(usize::try_from(offset).unwrap_or(usize::MAX))
+        .take(limit)
+        .map(|position| &position.0)
+        .collect();
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let ids = serde_json::to_string(&ids).expect("message IDs serialize");
+    all(
+        db,
+        &format!(
+            "{}{FROM} AND s.message_id IN (SELECT value FROM json_each(?3))
+            ORDER BY (SELECT key FROM json_each(?3) WHERE value = s.message_id)",
+            delivery_select()
+        ),
+        vec![text(scope), text(employee_id.as_str()), text(&ids)],
+        delivery_row,
+    )
 }

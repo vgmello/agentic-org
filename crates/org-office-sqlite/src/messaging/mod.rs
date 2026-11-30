@@ -117,6 +117,8 @@ fn apply_query_layout(db: &Connection) -> rusqlite::Result<()> {
              (organization_id, conversation_id, created_at, local_seq, message_id, sender_employee_id, wire_seq);
         CREATE INDEX messaging_history_by_wire_sequence
           ON messaging_history_order(organization_id, wire_seq, message_id);
+        CREATE INDEX messaging_conversation_by_wire_sequence
+          ON messaging_history_order(organization_id, conversation_id, wire_seq, message_id);
         CREATE INDEX messaging_mailbox_by_thread
           ON messaging_history_order(organization_id, thread_id, wire_seq, message_id);
         CREATE INDEX messaging_history_by_thread
@@ -141,6 +143,7 @@ fn apply_query_layout(db: &Connection) -> rusqlite::Result<()> {
     }
     activity::install_counts(db)?;
     inbox::install_read_request_deliveries(db)?;
+    watcher::install_origin_order(db)?;
     db.pragma_update(None, "user_version", QUERY_LAYOUT)
 }
 
@@ -150,12 +153,15 @@ fn ensure_query_layout(db: &Connection) -> Result<(), EngineError> {
             db.pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))
         };
         match version(db)? {
-            QUERY_LAYOUT => Ok(()),
+            QUERY_LAYOUT => inbox::classify_read_requests(db, None),
             0 => {
                 // Another opener may finish the upgrade while we wait for its write lock.
                 let tx = Transaction::new_unchecked(db, TransactionBehavior::Immediate)?;
                 match version(&tx)? {
-                    0 => apply_query_layout(&tx)?,
+                    0 => {
+                        apply_query_layout(&tx)?;
+                        inbox::classify_read_requests(&tx, None)?;
+                    }
                     QUERY_LAYOUT => (),
                     _ => return Err(rusqlite::Error::InvalidQuery),
                 }
