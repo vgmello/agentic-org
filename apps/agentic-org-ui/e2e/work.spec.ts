@@ -31,6 +31,38 @@ test('TASK-98.5: post a shared comment containing only a file and download it', 
 	expect((await download).suggestedFilename()).toBe('shared-evidence.txt');
 });
 
+test('TASK-98.5: reopen an unconfirmed task with its staged image and retry the save', async ({
+	page
+}) => {
+	await open(page, '/work?mock=create-unknown');
+	const newTask = page.getByRole('button', { name: 'New task' });
+	await newTask.click();
+	const dialog = page.getByRole('dialog', { name: /New task/ });
+	await dialog.getByLabel('Title').fill('Check the attachment preview');
+	await dialog.getByLabel('Accountable team').selectOption('platform');
+	await dialog.getByLabel('Attach files').setInputFiles({
+		name: 'evidence.png',
+		mimeType: 'image/png',
+		buffer: Buffer.from(
+			'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC',
+			'base64'
+		)
+	});
+	await expect(dialog.getByTestId('staged-attachment')).toHaveAttribute('data-status', 'ready');
+	const preview = dialog.getByRole('img', { name: 'evidence.png' });
+	await expect(preview).toHaveJSProperty('naturalWidth', 1);
+
+	await dialog.getByRole('button', { name: 'Create task' }).click();
+	await expect(dialog.getByRole('button', { name: 'Retry save' })).toBeVisible();
+	await dialog.getByRole('button', { name: 'Cancel' }).click();
+	await expect(dialog).toBeHidden();
+	await newTask.click();
+	await expect(preview).toHaveJSProperty('naturalWidth', 1);
+	await dialog.getByRole('button', { name: 'Retry save' }).click();
+	await expect(dialog).toBeHidden();
+	await expect(page.getByText(/Task T-A\d+ saved\./)).toBeVisible();
+});
+
 async function selectSavedFilter(page: Page, id: string) {
 	await page.getByTestId('work-filter-btn').click();
 	await page.getByTestId('saved-filters').locator(`[data-filter="${id}"]`).click();

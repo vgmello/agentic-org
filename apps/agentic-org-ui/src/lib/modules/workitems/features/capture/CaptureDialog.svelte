@@ -4,11 +4,10 @@
   (work-items-ux §4, §9; feature-requests-ux §1; BUG-2..9, TSK-5, RQS-1..3, RQS-13, RQS-17).
 -->
 <script lang="ts">
-	import { tick } from 'svelte';
+	import { onDestroy, tick } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { toast } from 'svelte-sonner';
-	import Sparkles from '@lucide/svelte/icons/sparkles';
 	import { newId } from '$lib/modules/organization/commands';
 	import { useNotifications } from '$lib/platform/workspace/notifications.svelte';
 	import { useShellAi } from '$lib/platform/workspace/shell-ai';
@@ -20,9 +19,12 @@
 	} from '$lib/platform/http/attachments';
 	import { Dialog, DialogContent } from '$lib/components/ui/dialog';
 	import AttachmentField from '$lib/components/attachments/AttachmentField.svelte';
-	import { stagedUploadIds, type StagedAttachment } from '$lib/components/attachments/model';
+	import {
+		revokeStagedPreviews,
+		stagedUploadIds,
+		type StagedAttachment
+	} from '$lib/components/attachments/model';
 	import ConfirmDialog from '$lib/components/ConfirmDialog.svelte';
-	import { helpClass } from '$lib/components/classes';
 	import { workItemsApi } from '../../api';
 	import { OUTCOME_UNKNOWN } from '../../budget';
 	import { withDraftIdeationMarker } from '../../ideation';
@@ -184,6 +186,14 @@
 		}
 	}
 
+	onDestroy(() => revokeStagedPreviews(files));
+
+	function clearAttachments() {
+		if (attachmentField) attachmentField.clear();
+		else revokeStagedPreviews(files);
+		files = [];
+	}
+
 	function resetDraftFields(preserveScope = false) {
 		title = '';
 		description = '';
@@ -202,8 +212,7 @@
 		draftSteps = [];
 		stepInput = '';
 		mentionedIds = [];
-		attachmentField?.clear();
-		files = [];
+		clearAttachments();
 		addAttempt = undefined;
 		descField?.resetMentions();
 		checklistField?.resetError();
@@ -271,6 +280,7 @@
 	async function confirmDiscard() {
 		discardOpen = false;
 		unknownOpId = undefined;
+		clearAttachments();
 		open = false;
 	}
 
@@ -279,6 +289,7 @@
 		unknownOpId = undefined;
 		formError = undefined;
 		operationId = newId();
+		clearAttachments();
 		open = false;
 	}
 
@@ -424,6 +435,7 @@
 				resetDraftFields(true);
 				void tick().then(() => titleInput?.focus());
 			} else {
+				clearAttachments();
 				open = false;
 			}
 		} catch (e) {
@@ -477,6 +489,7 @@
 				attachmentIds,
 				operationId: addAttempt.operationId
 			});
+			clearAttachments();
 			open = false;
 			toast.success(`Added as a shared comment on ${res.ref}.`);
 			onadded?.(res.ref);
@@ -585,6 +598,7 @@
 				{organizationId}
 				maxItems={TASK_ATTACHMENTS_MAX}
 				disabled={draftLocked}
+				retainPreviewsOnUnmount
 			/>
 
 			<CaptureChecklistField
@@ -612,33 +626,6 @@
 				bind:teamSelect
 			/>
 
-			{#if filesPending || bugSubmitDisabledReason}
-				<p class={helpClass} data-testid="bug-submit-reason">
-					{filesPending
-						? 'Finish uploading or remove failed attachments.'
-						: bugSubmitDisabledReason}
-				</p>
-			{/if}
-
-			{#if tessRouting && !unknownOpId}
-				<p
-					class="flex items-center gap-1.5 text-xs/5 text-fg-muted"
-					data-testid="composer-tess-routing"
-				>
-					<Sparkles class="size-3.5 shrink-0 text-brand-text" aria-hidden="true" />
-					<span>{tessRouting.label}</span>
-				</p>
-			{/if}
-
-			{#if formError}
-				<div
-					class="rounded-md bg-danger-emphasis/10 px-3 py-2.5 text-sm/6 text-danger-text ring-1 ring-danger-emphasis/20"
-					role="alert"
-				>
-					{formError}
-				</div>
-			{/if}
-
 			<CaptureFooter
 				{type}
 				busy={busy || !!addingId}
@@ -650,6 +637,8 @@
 					? 'Finish uploading or remove failed attachments.'
 					: bugSubmitDisabledReason}
 				{submitLabel}
+				tessRoutingLabel={tessRouting?.label}
+				{formError}
 				showSendToTess={Boolean(notifications) && !files.length}
 				bind:createMore
 				oncancel={() => handleOpenChange(false)}

@@ -18,6 +18,7 @@
 		SheetTitle
 	} from '$lib/components/ui/sheet';
 	import { accountZone, formatClock, formatDate, formatFull } from '$lib/modules/preferences';
+	import { toAppError } from '$lib/proto';
 	import { activityApi } from '../../api';
 	import type { ActivityThread, ActivityThreadTarget } from '../../types';
 
@@ -40,6 +41,8 @@
 	let thread = $state.raw<ActivityThread | undefined>();
 	let failure = $state<string | undefined>();
 	let active: AbortController | undefined;
+	const threadId = $derived(target.id);
+	const conversationId = $derived(target.conversationId);
 
 	async function load(orgId: string, selection: ActivityThreadTarget) {
 		active?.abort();
@@ -54,13 +57,13 @@
 			phase = 'ready';
 		} catch (e) {
 			if (request.signal.aborted) return;
-			failure = e instanceof Error ? e.message : undefined;
+			failure = toAppError(e).message;
 			phase = 'error';
 		}
 	}
 	$effect(() => {
 		if (!open) return;
-		void load(organizationId, target);
+		void load(organizationId, { id: threadId, conversationId });
 		return () => active?.abort();
 	});
 	const now = $derived(new Date());
