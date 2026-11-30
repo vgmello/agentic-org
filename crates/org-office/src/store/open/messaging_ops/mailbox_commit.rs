@@ -79,15 +79,6 @@ pub(super) fn stored_from_records(
     }
 }
 
-pub(super) fn resolve_local_seq(
-    read: &impl MessagingRead,
-    msg: &MessageRecord,
-) -> Result<u64, org_store::EngineError> {
-    Ok(read
-        .message_local_seq(&msg.id)?
-        .unwrap_or(msg.origin_sequence))
-}
-
 pub(super) fn upsert_states_batch(
     read: &impl MessagingRead,
     org_id: &Id,
@@ -143,8 +134,8 @@ fn check_mailbox_replay(
     input: &MailboxCommitInput,
 ) -> Result<Option<MailboxCommitOut>, Refusal> {
     let hdr = &input.message.header;
-    let Some(existing) = read
-        .message(&hdr.id)
+    let Some((existing, local_seq)) = read
+        .message_with_local_seq(&hdr.id)
         .map_err(|_| storage_refusal("read message"))?
     else {
         return Ok(None);
@@ -171,7 +162,7 @@ fn check_mailbox_replay(
     let st = to_id
         .as_ref()
         .and_then(|eid| read.recipient_state(&existing.id, eid).ok().flatten());
-    let seq = resolve_local_seq(read, &existing).map_err(|_| storage_refusal("local_seq"))?;
+    let seq = local_seq.unwrap_or(existing.origin_sequence);
     Ok(Some(MailboxCommitOut {
         inserted: false,
         stored: stored_from_records(&existing, st.as_ref(), seq),

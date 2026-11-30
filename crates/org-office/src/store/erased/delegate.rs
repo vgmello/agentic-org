@@ -157,7 +157,7 @@ fwd_read!(MessagingRead for BoxedTx, BoxedSnapshot {
     active_conversation_memberships(employee: &Id) -> BTreeSet<Id>;
     load_conversation_children(conversations: &mut [ConversationRecord]) -> ();
     conversation_activity(conversation_ids: &[Id], viewer: &Id) -> BTreeMap<Id, crate::messaging::ports::ConversationActivity>;
-    message(id: &str) -> Option<MessageRecord>;
+    message_with_local_seq(id: &str) -> Option<(MessageRecord, Option<u64>)>;
     message_conversation(message_id: &str) -> Option<Id>;
     conversation_message_page(conversation_id: &Id, filter: crate::messaging::ports::ConversationMessageFilter<'_>, newest: bool, limit: usize) -> Vec<crate::messaging::ports::SequencedMessage>;
     count_conversation_messages(conversation_id: &Id, filter: crate::messaging::ports::ConversationMessageFilter<'_>) -> u64;

@@ -186,7 +186,15 @@ pub trait MessagingRead: ProjectsRead {
         conversation_ids: &[Id],
         viewer: &Id,
     ) -> Result<BTreeMap<Id, ConversationActivity>, EngineError>;
-    fn message(&self, id: &str) -> Result<Option<MessageRecord>, EngineError>;
+    fn message(&self, id: &str) -> Result<Option<MessageRecord>, EngineError> {
+        Ok(self.message_with_local_seq(id)?.map(|(message, _)| message))
+    }
+    /// Fetches a message and its local sequence together. A row without local metadata
+    /// leaves the sequence absent so the caller can apply its wire fallback.
+    fn message_with_local_seq(
+        &self,
+        id: &str,
+    ) -> Result<Option<(MessageRecord, Option<u64>)>, EngineError>;
     fn message_conversation(&self, message_id: &str) -> Result<Option<Id>, EngineError>;
     /// A bounded chronological slice. Newest selection takes the tail, preserving display order.
     fn conversation_message_page(
@@ -322,7 +330,7 @@ pub trait MessagingRead: ProjectsRead {
     ) -> Result<u64, EngineError>;
     /// Highest local sequence across all messages (for `org-mailbox` cursor paging).
     fn max_local_seq(&self) -> Result<u64, EngineError>;
-    /// Office-local sequence assigned to `message_id` (for monotonic cursor paging).
+    /// Office-local sequence assigned to `message_id`, even if its message row is absent.
     fn message_local_seq(&self, message_id: &str) -> Result<Option<u64>, EngineError>;
     /// The message or ask-answer file whose attachment ID is `attachment_id`.
     fn message_file(&self, attachment_id: &str) -> Result<Option<BoundMessageFile>, EngineError>;

@@ -14,7 +14,7 @@ use crate::messaging::{
 };
 use crate::store::open::{OfficeEngine, StoreOp};
 
-use super::mailbox_commit::{resolve_local_seq, upsert_state_change, upsert_states_batch};
+use super::mailbox_commit::{upsert_state_change, upsert_states_batch};
 use super::{storage_refusal, unwrap_reply};
 
 #[derive(Debug, Clone)]
@@ -195,9 +195,9 @@ fn run_local_state_op<E: OfficeEngine>(
             .recipient_state(&inp.id, &inp.to_member_id)
             .map_err(|_| storage_refusal("read state"))?
             .ok_or_else(not_found_refusal)?;
-        let msg = uow
+        let (msg, local_seq) = uow
             .view()
-            .message(&inp.id)
+            .message_with_local_seq(&inp.id)
             .map_err(|_| storage_refusal("read message"))?
             .ok_or_else(not_found_refusal)?;
         if enforce_expiry_guard {
@@ -216,7 +216,7 @@ fn run_local_state_op<E: OfficeEngine>(
                 change,
             )?;
         }
-        let seq = resolve_local_seq(uow.view(), &msg).map_err(|_| storage_refusal("local_seq"))?;
+        let seq = local_seq.unwrap_or(msg.origin_sequence);
         *slot.lock().unwrap_or_else(|p| p.into_inner()) =
             Some(to_wire_header(&msg, Some(&st), seq));
         Ok(change)
@@ -284,9 +284,9 @@ impl StoreOp for MailboxUnsnoozeOp {
                 .recipient_state(&inp.id, &inp.to_member_id)
                 .map_err(|_| storage_refusal("read state"))?
                 .ok_or_else(not_found_refusal)?;
-            let msg = uow
+            let (msg, local_seq) = uow
                 .view()
-                .message(&inp.id)
+                .message_with_local_seq(&inp.id)
                 .map_err(|_| storage_refusal("read message"))?
                 .ok_or_else(not_found_refusal)?;
             apply_unsnooze_record(&mut st, inp)?;
@@ -298,8 +298,7 @@ impl StoreOp for MailboxUnsnoozeOp {
                 st.clone(),
                 Change::new(Ack::Committed),
             )?;
-            let seq =
-                resolve_local_seq(uow.view(), &msg).map_err(|_| storage_refusal("local_seq"))?;
+            let seq = local_seq.unwrap_or(msg.origin_sequence);
             *slot.lock().unwrap_or_else(|p| p.into_inner()) =
                 Some(to_wire_header(&msg, Some(&st), seq));
             Ok(change)

@@ -95,18 +95,24 @@ macro_rules! sqlite_messaging_read {
                 super::activity::conversation_activity(db, scope, conversation_ids, viewer)
             }
 
-            fn message(&self, msg_id: &str) -> Result<Option<MessageRecord>, EngineError> {
+            fn message_with_local_seq(
+                &self, msg_id: &str,
+            ) -> Result<Option<(MessageRecord, Option<u64>)>, EngineError> {
                 let (db, scope) = self.msg_view()?;
                 let sql = format!(
-                    "SELECT {MSG_SELECT} FROM messages m \
+                    "SELECT {MSG_SELECT}, lm.local_seq FROM messages m \
                      LEFT JOIN messaging_local_meta lm \
                        ON lm.organization_id = m.organization_id AND lm.message_id = m.id \
                      WHERE m.organization_id = ?1 AND m.id = ?2"
                 );
-                let Some(msg) = one(db, &sql, vec![text(scope), text(msg_id)], message_row)? else {
+                let point = one(db, &sql, vec![text(scope), text(msg_id)], |row| {
+                    let local_seq: Option<i64> = row.get(25)?;
+                    Ok((message_row(row)?, local_seq.map(|seq| seq.max(0) as u64)))
+                })?;
+                let Some((msg, local_seq)) = point else {
                     return Ok(None);
                 };
-                attach_attachments(db, scope, msg).map(Some)
+                Ok(Some((attach_attachments(db, scope, msg)?, local_seq)))
             }
 
             fn message_conversation(&self, message_id: &str) -> Result<Option<Id>, EngineError> {

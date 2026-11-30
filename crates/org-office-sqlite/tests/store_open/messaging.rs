@@ -1291,6 +1291,75 @@ fn snooze_transition_op(
     }
 }
 
+#[test]
+fn mailbox_replay_and_state_change_keep_the_assigned_local_sequence() {
+    use org_office::testkit_support::store_open::messaging_ops::MailboxCommitInput;
+
+    for engine in engines() {
+        let place = Place::new();
+        let (store, owner, ada) = seed_org_with_two_people(&place, engine);
+        let here = identity();
+        let message_id = id(680).as_str().to_owned();
+        let now = "2026-11-21T12:00:00.000Z";
+        let message: org_proto::msg::Message = serde_json::from_value(serde_json::json!({
+            "header": {
+                "id": message_id,
+                "thread_id": message_id,
+                "from_member_id": ada,
+                "from_display_name": "Ada",
+                "to_member_id": owner,
+                "to_display_name": "Owner",
+                "kind": "msg",
+                "priority": "normal",
+                "urgent": false,
+                "created_at": now,
+                "body_bytes": 5,
+                "local_seq": 70,
+                "state": "unread"
+            },
+            "body": "Hello"
+        }))
+        .unwrap();
+        let commit = || CommitMailboxMessageOp {
+            here: here.clone(),
+            input: MailboxCommitInput {
+                message: message.clone(),
+                origin_office_id: here.office_id.as_str().to_owned(),
+                origin_incarnation: "inc-1".into(),
+                origin_seq: Some(70),
+                org_position: org_proto::Position { epoch: 1, seq: 2 },
+                content_hash: "a".repeat(64),
+                initial_state: MessageLifecycleState::Unread,
+            },
+        };
+        let inserted = store.run(commit()).unwrap().unwrap();
+        assert!(inserted.inserted);
+        assert_eq!(inserted.stored.origin_seq, 70);
+        let assigned = inserted.stored.message.header.local_seq;
+        assert_eq!(assigned, 1);
+
+        let replay = store.run(commit()).unwrap().unwrap();
+        assert!(!replay.inserted);
+        assert_eq!(replay.stored.message.header.local_seq, assigned);
+
+        let read = store
+            .run(snooze_transition_op(
+                &here,
+                &message_id,
+                &owner,
+                MessageLifecycleState::Read,
+                None,
+                None,
+                now,
+            ))
+            .unwrap()
+            .unwrap();
+        assert_eq!(read.local_seq, assigned);
+        assert_eq!(read.state, MessageLifecycleState::Read);
+        store.close().unwrap();
+    }
+}
+
 fn defer_transition_op(
     here: &OfficeIdentity,
     msg_id: &str,

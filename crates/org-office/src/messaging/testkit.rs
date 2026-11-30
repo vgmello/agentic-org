@@ -512,8 +512,10 @@ macro_rules! memory_messaging_read {
                     .collect())
             }
 
-            fn message(&self, id: &str) -> Result<Option<MessageRecord>, EngineError> {
-                read(self.table(), |t| t.messages.get(id).map(|(_, m)| m.clone()))
+            fn message_with_local_seq(
+                &self, id: &str,
+            ) -> Result<Option<(MessageRecord, Option<u64>)>, EngineError> {
+                read(self.table(), |t| t.messages.get(id).map(|(seq, m)| (m.clone(), Some(*seq))))
             }
 
             fn message_conversation(&self, message_id: &str) -> Result<Option<Id>, EngineError> {
