@@ -8,13 +8,14 @@ use std::time::Instant;
 
 use org_proto::attachments::{AttachmentMeta, AttachmentView};
 use org_proto::tasks::{
-    TaskDependenciesResult, TaskInspectResult, TasksAddDependencyParams, TasksAssignParams,
-    TasksChecklistAddParams, TasksChecklistCheckParams, TasksChecklistEditParams,
-    TasksChecklistMoveParams, TasksChecklistRemoveParams, TasksChecklistResult, TasksCommentParams,
-    TasksCommentResult, TasksCommentsResult, TasksCreateParams, TasksFinalSummaryParams,
-    TasksHistoryParams, TasksHistoryResult, TasksLabelsParams, TasksLabelsResult, TasksListParams,
-    TasksListResult, TasksRemoveDependencyParams, TasksTransitionParams, TasksUnwatchParams,
-    TasksUpdateParams, TasksWatchParams,
+    TaskCommentReceipt, TaskCommentTaskReference, TaskCommentWire, TaskDependenciesResult,
+    TaskInspectResult, TasksAddDependencyParams, TasksAssignParams, TasksChecklistAddParams,
+    TasksChecklistCheckParams, TasksChecklistEditParams, TasksChecklistMoveParams,
+    TasksChecklistRemoveParams, TasksChecklistResult, TasksCommentParams, TasksCommentResult,
+    TasksCommentsResult, TasksCreateParams, TasksFinalSummaryParams, TasksHistoryParams,
+    TasksHistoryResult, TasksLabelsParams, TasksLabelsResult, TasksListParams, TasksListResult,
+    TasksRemoveDependencyParams, TasksTransitionParams, TasksUnwatchParams, TasksUpdateParams,
+    TasksWatchParams,
 };
 use org_proto::{ApiError, ErrorCode};
 use org_store::{
@@ -36,7 +37,7 @@ use crate::tasks::features::{
 };
 use crate::tasks::ops::TaskWriteAuthority;
 use crate::tasks::ports::TasksRead;
-use crate::tasks::records::{OfficeTaskCounterRecord, TaskCommentRecord};
+use crate::tasks::records::{OfficeTaskCounterRecord, TaskCommentRecord, TaskRecord};
 
 use super::{OfficeEngine, ReadOp, StoreOp};
 
@@ -346,16 +347,22 @@ pub struct TaskCommentOp {
 impl StoreOp for TaskCommentOp {
     type Out = Result<Result<(TasksCommentResult, bool), ApiError>, StoreError>;
     fn run<E: OfficeEngine>(self, store: &Store<E>) -> Self::Out {
-        self.run_with_admission(store, None)
+        self.run_with_admission(store, None, |snap, task, comment| {
+            Ok(TasksCommentResult {
+                task: build_task_view(snap, task)?,
+                comment,
+            })
+        })
     }
 }
 
 impl TaskCommentOp {
-    fn run_with_admission<E: OfficeEngine>(
+    fn run_with_admission<E: OfficeEngine, T>(
         self,
         store: &Store<E>,
         admit: Option<TaskCommentAdmission>,
-    ) -> <Self as StoreOp>::Out {
+        build_result: impl FnOnce(&E::Snapshot, &TaskRecord, TaskCommentWire) -> Result<T, Refusal>,
+    ) -> Result<Result<(T, bool), ApiError>, StoreError> {
         let op = task_op(
             "tasks.comment",
             &self.params.command_id,
@@ -399,16 +406,10 @@ impl TaskCommentOp {
                     "committed task missing from projection",
                 )));
             };
-            match build_task_view(snap, &t) {
-                Ok(task) => Ok(Ok((
-                    TasksCommentResult {
-                        task,
-                        comment: comment_to_wire(&committed.comment, committed.attachments),
-                    },
-                    replayed,
-                ))),
-                Err(r) => Ok(Err(decode_refusal(&r))),
-            }
+            let comment = comment_to_wire(&committed.comment, committed.attachments);
+            Ok(build_result(snap, &t, comment)
+                .map(|result| (result, replayed))
+                .map_err(|r| decode_refusal(&r)))
         })?;
         Ok(out)
     }
@@ -461,7 +462,7 @@ struct TaskCommentAdmission {
 }
 
 impl StoreOp for TaskCommentFromSatelliteOp {
-    type Out = <TaskCommentOp as StoreOp>::Out;
+    type Out = Result<Result<(TaskCommentReceipt, bool), ApiError>, StoreError>;
 
     fn run<E: OfficeEngine>(self, store: &Store<E>) -> Self::Out {
         TaskCommentOp {
@@ -475,7 +476,16 @@ impl StoreOp for TaskCommentFromSatelliteOp {
                 removed_offices: Default::default(),
             },
         }
-        .run_with_admission(store, Some(self.admission))
+        .run_with_admission(store, Some(self.admission), |_, task, comment| {
+            Ok(TaskCommentReceipt {
+                task: TaskCommentTaskReference {
+                    id: task.id.to_string(),
+                    key: task.key(),
+                    revision: task.meta.revision,
+                },
+                comment,
+            })
+        })
     }
 }
 

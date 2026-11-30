@@ -210,6 +210,9 @@ fn routed_comment_checks_current_agent_placement_and_deadline_before_receipts() 
 
     let (fresh, replayed) = send(&origin, &agent.id, params.clone(), deadline()).unwrap();
     assert!(!replayed);
+    assert_eq!(fresh.task.id, task.id);
+    assert_eq!(fresh.task.key, task.key);
+    assert_eq!(fresh.task.revision, task.revision + 1);
     assert_eq!(fresh.comment.author_id, agent.id.as_str());
     assert_eq!(fresh.comment.id, params.comment_id);
     assert_eq!(fresh.comment.body_markdown, params.body_markdown);
@@ -305,6 +308,7 @@ fn routed_comment_checks_current_agent_placement_and_deadline_before_receipts() 
         .unwrap();
     assert!(!replayed);
     assert_eq!(written.comment.author_id, hq.owner.as_str());
+    assert_eq!(written.task.title, task.title);
     assert_eq!(
         hq.task_comment(hq.owner.as_str(), local).unwrap().unwrap(),
         (written, true)
