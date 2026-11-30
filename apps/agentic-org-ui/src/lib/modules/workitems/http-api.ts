@@ -104,13 +104,13 @@ export function createHttpWorkItemsApi({
 			return buildChoices(lookup, projects);
 		},
 
-		async similar(organizationId, query): Promise<TaskRow[]> {
+		async similar(organizationId, query, signal): Promise<TaskRow[]> {
 			const params = new URLSearchParams({ type: query.type, q: query.text, limit: '3' });
 			if (query.projectId) params.set('project_id', query.projectId);
 			else if (query.teamId) params.set('team_id', query.teamId);
 			const [tasks, { lookup }] = await Promise.all([
-				readTasks(organizationId, params),
-				loadLookup(organizationId)
+				readTasks(organizationId, params, signal),
+				loadLookup(organizationId, signal)
 			]);
 			return tasks
 				.map((t) => mapTaskRow(t, lookup))

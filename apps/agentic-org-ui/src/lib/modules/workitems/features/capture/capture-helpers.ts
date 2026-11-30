@@ -4,7 +4,7 @@ import { UNAVAILABLE_MESSAGE } from '$lib/platform/unavailable-api';
 import { toAppError } from '$lib/proto';
 import { workItemsApi } from '../../api';
 import { taskHref, titleError } from '../../present';
-import type { Choices, NewTask, Priority, Severity, TaskType } from '../../types';
+import type { Choices, NewTask, Priority, Severity, TaskRow, TaskType } from '../../types';
 
 export type ChoicesState = 'loading' | 'ready' | 'unavailable' | 'unsupported' | 'error';
 
@@ -138,6 +138,27 @@ export function buildExistingComment(
 	attachmentIds: string[]
 ) {
 	return { taskId, text: buildExistingCommentText(input), attachmentIds, operationId: newId() };
+}
+
+export function scheduleSimilarSearch(
+	organizationId: string,
+	query: Parameters<typeof workItemsApi.similar>[1],
+	onRows: (rows: TaskRow[]) => void
+) {
+	const controller = new AbortController();
+	async function readMatches() {
+		try {
+			const rows = await workItemsApi.similar(organizationId, query, controller.signal);
+			if (!controller.signal.aborted) onRows(rows);
+		} catch {
+			// Suggestions stay empty when the lookup fails.
+		}
+	}
+	const timer = setTimeout(() => void readMatches(), 180);
+	return () => {
+		clearTimeout(timer);
+		controller.abort();
+	};
 }
 
 export async function persistDraftSteps(

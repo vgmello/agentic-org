@@ -41,6 +41,7 @@
 		getBugSubmitDisabledReason,
 		persistDraftSteps,
 		runTessIntakeBackground,
+		scheduleSimilarSearch,
 		validateCaptureDraft,
 		type ChoicesState
 	} from './capture-helpers';
@@ -239,30 +240,15 @@
 
 	// Similar open bugs (after 3 title characters, up to 3) and similar open requests (up to 2).
 	$effect(() => {
-		if (!open || (type !== 'bug' && type !== 'request')) {
-			similar = [];
-			return;
-		}
+		similar = [];
+		if (!open || (type !== 'bug' && type !== 'request')) return;
 		const text = type === 'bug' ? title.trim() : `${title} ${description}`.trim();
-		if (text.length < 3) {
-			similar = [];
-			return;
-		}
-		const query = {
-			type,
-			text,
-			projectId: chosenProjectId || null,
-			teamId: effectiveTeamId || null
-		};
-		const timer = setTimeout(
-			() =>
-				void workItemsApi.similar(organizationId, query).then(
-					(rows) => (similar = rows),
-					() => (similar = [])
-				),
-			180
+		if (text.length < 3) return;
+		return scheduleSimilarSearch(
+			organizationId,
+			{ type, text, projectId: chosenProjectId || null, teamId: effectiveTeamId || null },
+			(rows) => (similar = rows)
 		);
-		return () => clearTimeout(timer);
 	});
 
 	function handleOpenChange(next: boolean) {

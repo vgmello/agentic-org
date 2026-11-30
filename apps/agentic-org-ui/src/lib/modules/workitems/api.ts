@@ -51,7 +51,8 @@ export interface WorkItemsApi {
 			text: string;
 			projectId: string | null;
 			teamId: string | null;
-		}
+		},
+		signal?: AbortSignal
 	): Promise<TaskRow[]>;
 	/** Finds a task to name as a duplicate original, merge target or fix task; `not_found` when none. */
 	lookup(organizationId: string, ref: string): Promise<TaskLink>;

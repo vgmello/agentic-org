@@ -159,6 +159,34 @@ test('TASK-98.5: reopen and retry the same comment on a matching bug', async ({ 
 	await expect(comments.getByTestId('attachment-image')).toHaveCount(1);
 });
 
+test('TASK-98.5: switching organizations clears the global Work capture attempt', async ({
+	page
+}) => {
+	await open(page, '/work?mock=create-unavailable');
+	async function openGlobalTask() {
+		await page.keyboard.press('ControlOrMeta+k');
+		await page.getByRole('option', { name: /^New task\b/ }).click();
+	}
+
+	await openGlobalTask();
+	const capture = page.getByRole('dialog', { name: /New task/ });
+	await capture.getByLabel('Title').fill('Original organization draft');
+	await capture.getByLabel('Accountable team').selectOption('platform');
+	await capture.getByRole('button', { name: 'Create task' }).click();
+	await expect(capture.getByRole('button', { name: 'Retry save' })).toBeVisible();
+	await capture.getByRole('button', { name: 'Cancel' }).click();
+	await expect(capture).toBeHidden();
+
+	await page.getByTestId('org-switcher').click();
+	await page.getByRole('menuitem', { name: /Northwind Labs/ }).click();
+	await expect(page.getByRole('link', { name: 'Northwind Labs home' })).toBeVisible();
+	await openGlobalTask();
+
+	await expect(capture.getByLabel('Title')).toBeEditable();
+	await expect(capture.getByLabel('Title')).toHaveValue('');
+	await expect(capture.getByRole('button', { name: 'Retry save' })).toHaveCount(0);
+});
+
 async function selectSavedFilter(page: Page, id: string) {
 	await page.getByTestId('work-filter-btn').click();
 	await page.getByTestId('saved-filters').locator(`[data-filter="${id}"]`).click();
