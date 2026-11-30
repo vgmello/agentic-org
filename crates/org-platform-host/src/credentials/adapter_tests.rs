@@ -1018,7 +1018,9 @@ fn a_suffix_names_the_items_files_and_every_other_file_is_ignored() {
     // name, a name the consumer refuses, a name that is not text. None is opened: each is
     // open to others, which an item may not be.
     for other in ["notes.txt", ".key", "a b.key", "refused.key", "01AAAA"] {
-        fs::write(f.anchor.join(other), b"x").unwrap();
+        let path = f.anchor.join(other);
+        fs::write(&path, b"x").unwrap();
+        fs::set_permissions(path, fs::Permissions::from_mode(0o644)).unwrap();
     }
     use std::os::unix::ffi::OsStringExt;
     let unreadable = std::ffi::OsString::from_vec(vec![0xff, b'.', b'k', b'e', b'y']);

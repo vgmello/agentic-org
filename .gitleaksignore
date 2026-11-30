@@ -2,6 +2,19 @@
 # New commits, including new matches in the same files, remain scanned.
 # Never add a real credential here; revoke it and remove it instead.
 
+# Workspace activation copy and private-note leak detection test canaries
+ba8874d6a87463851e537271da2eef54ae57715e:apps/agentic-org-ui/src/lib/modules/inbox/http-external-auth.test.ts:generic-api-key:102
+f476d2aad1fa59d97ef9ce42fe79eab3bda803ce:crates/org-office/src/office/private_notes_tests.rs:generic-api-key:487
+f476d2aad1fa59d97ef9ce42fe79eab3bda803ce:crates/org-office/src/office/private_notes_tests.rs:generic-api-key:488
+
+# Malformed PEM inputs for a browser validation test
+5cf3fe5af63b1b9a13903c72dcc17d65bda83e86:apps/agentic-org-ui/e2e/local-access-and-tls.spec.ts:private-key:194
+
+# Architecture prose from the previous in-repo documentation history
+107210f684290c5fe1693a1cf5504b6ac3674115:.backlog/docs/doc-3 - Feature-Checklist.md:generic-api-key:106
+bd3fe6971d35450db844d456ce9216167137fbf4:.backlog/docs/doc-3 - Feature-Checklist.md:generic-api-key:106
+e2ac2c870f9fc7fb9b0738cea0a1fab3b5a01a14:.backlog/docs/design/doc-71 - Design-Web-HTTP-API-v1.md:generic-api-key:32
+
 # Recovery test key
 caf9e99dd354616abfaaac75e181eb84e8fdd28d:apps/org-server/src/owned_recovery/tests.rs:generic-api-key:57
 
