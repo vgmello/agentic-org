@@ -171,18 +171,12 @@ worker_runs() {
         "$(docker exec "$1" sh -c 'for p in /proc/[0-9]*; do tr "\0" " " < "$p/cmdline" 2>/dev/null; echo; done' || true)"
 }
 worker_serves() { worker_runs "$1" && [ -n "$(worker_socket "$1")" ]; }
-# ulid <container>: an operation ID made now, a ULID with the container's clock.
-ulid() {
-    local milliseconds alphabet timestamp digit
-    milliseconds=$(docker exec "$1" date +%s000)
-    alphabet=0123456789ABCDEFGHJKMNPQRSTVWXYZ
-    timestamp=
-    for _ in $(seq 1 10); do
-        digit=$((milliseconds % 32))
-        timestamp=${alphabet:digit:1}$timestamp
-        milliseconds=$((milliseconds / 32))
-    done
-    echo "${timestamp}0000000000000000"
+# operation_id <container>: a UUIDv7 using the container clock. Each instance creates once.
+operation_id() {
+    local milliseconds timestamp
+    milliseconds=$(docker exec "$1" date +%s000) || return
+    timestamp=$(printf '%012x' "$milliseconds") || return
+    printf '%s-%s-7000-8000-000000000000\n' "${timestamp:0:8}" "${timestamp:8:4}"
 }
 # A listing of every file in the secrets volume with its owner, mode and digest.
 secrets_manifest='cd /secrets && find . -type f ! -name .lock | sort | while read -r f; do
@@ -395,7 +389,7 @@ wait_until "the web process to serve again" answers_http
 session_holds || fail "the browser's session did not survive the restart"
 # The create, as the UI posts it, with the session of step 2; then its operation is looked up
 # until it completed, as the UI does.
-operation=$(ulid "$tag-a")
+operation=$(operation_id "$tag-a")
 code=$(api POST /api/v1/organizations \
     "{\"operation_id\":\"$operation\",\"scope\":{\"kind\":\"instance\",\"instance_id\":\"$id\"},\"params\":{\"name\":\"Acme\",\"slug\":\"acme\",\"organization_repository\":{\"kind\":\"remote\",\"remote_url\":\"https://example.test/acme.git\"},\"state_branch\":\"org/state\"}}" \
     -H "Cookie: $cookie" -H "X-Org-Session-Proof: $proof")
@@ -523,16 +517,7 @@ token=$(sed -n 's|.*http://127\.0\.0\.1:8443/register#\([A-Za-z0-9_-]*\).*|\1|p'
 wait_until "the anonymous instance's web process to serve" answers_http
 signed_in "registration on anonymous volumes" \
     "$(api POST /api/v1/links/register "$(registration "$token")")"
-# The create operation uses a ULID with a current timestamp. This instance submits just one.
-milliseconds=$(docker exec "$tag-d" date +%s000)
-alphabet=0123456789ABCDEFGHJKMNPQRSTVWXYZ
-timestamp=
-for _ in $(seq 1 10); do
-    digit=$((milliseconds % 32))
-    timestamp=${alphabet:digit:1}$timestamp
-    milliseconds=$((milliseconds / 32))
-done
-operation=${timestamp}0000000000000000
+operation=$(operation_id "$tag-d")
 scope=$(instance_id "$tag-d")
 code=$(api POST /api/v1/organizations \
     "{\"operation_id\":\"$operation\",\"scope\":{\"kind\":\"instance\",\"instance_id\":\"$scope\"},\"params\":{\"name\":\"Acme\",\"slug\":\"acme\",\"organization_repository\":{\"kind\":\"remote\",\"remote_url\":\"https://example.test/acme.git\"},\"state_branch\":\"org/state\"}}" \
