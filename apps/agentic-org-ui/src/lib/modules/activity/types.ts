@@ -80,6 +80,7 @@ export interface ActivityRow {
 	thread?: ActivityThreadTarget & { with: string };
 	/** Canonical conversation for an Inbox-derived chat row without a thread opener. */
 	conversationId?: string;
+	openMailbox?: { reference: string; createdAtMs?: number };
 	run?: ActivityRun;
 }
 
@@ -112,6 +113,7 @@ export interface ActivityPage {
 	sources: ActivitySources;
 	/** Complete Office conversation visibility when that listing succeeded. */
 	authorizedConversationIds?: readonly string[];
+	openMailbox?: import('./open-mailbox').OpenMailboxCoverage;
 }
 
 export interface ActivityOptions {

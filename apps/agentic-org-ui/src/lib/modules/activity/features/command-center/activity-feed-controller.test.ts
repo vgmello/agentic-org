@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import type { ActivityRow } from '$lib/modules/activity/types';
+import { describe, expect, it, vi } from 'vitest';
+import type { ActivityPage, ActivityRow } from '$lib/modules/activity/types';
 import { ActivityFeedController } from './activity-feed-controller.svelte';
 
 function deferred<T>() {
@@ -147,6 +147,64 @@ describe('ActivityFeedController race & disposal guards', () => {
 		expect(ctrl.activityRows).toHaveLength(3);
 		expect(ctrl.activityRows).toEqual(expect.arrayContaining([fresh, sibling, otherConversation]));
 		expect(ctrl.directInboxItems?.map(({ id }) => id)).toEqual(['linked', 'work-inbox']);
+	});
+
+	it('withdraws missing message-only Inbox rows without removing uncaptured older samples or Work rows', async () => {
+		const reference = 'hq:msg:m1';
+		const openMailbox = { reference, createdAtMs: Date.parse('2026-11-26T10:00:00Z') };
+		const mailboxRow = {
+			...sampleRow(`inbox:${reference}`),
+			kind: 'conversation' as const,
+			openMailbox,
+			href: { path: '/chat?m=m1', label: 'Open in Chat' }
+		};
+		const old = {
+			...mailboxRow,
+			id: 'inbox:hq:msg:m0',
+			openMailbox: { reference: 'hq:msg:m0', createdAtMs: openMailbox.createdAtMs - 1 }
+		};
+		const work = sampleRow('work');
+		const oldFlight = deferred<Pick<ActivityPage, 'rows' | 'more' | 'openMailbox'>>();
+		let source: Pick<ActivityPage, 'rows' | 'more' | 'openMailbox'> = {
+			rows: [mailboxRow, old, work],
+			more: 0,
+			openMailbox: { references: [reference, old.openMailbox.reference] }
+		};
+		const ctrl = new ActivityFeedController({
+			activityApi: {
+				feed: async (_id, query) => (query.kind === 'decision' ? oldFlight.promise : source)
+			},
+			inboxApi: { list: async () => [] },
+			getOrganizationId: () => 'org-a',
+			getActiveAllQuery: () => ({ kind: 'all' }),
+			getActiveDecisionQuery: () => ({ kind: 'decision' }),
+			isDecisionTabActive: () => false,
+			refreshShell: async () => undefined
+		});
+		ctrl.fetchMainFeed('org-a', { kind: 'all' }, true);
+		await vi.waitFor(() => expect(ctrl.activityRows).toHaveLength(3));
+		ctrl.fetchDecisionFeed('org-a', { kind: 'decision' }, true);
+
+		source = { rows: [], more: 0 };
+		ctrl.onActivityChanged('org-a');
+		await Promise.resolve();
+		expect(ctrl.activityRows).toHaveLength(3);
+
+		source = {
+			rows: [],
+			more: 0,
+			openMailbox: { references: [], coveredAfterMs: openMailbox.createdAtMs - 1 }
+		};
+		ctrl.onActivityChanged('org-a');
+		await vi.waitFor(() => expect(ctrl.activityRows).toHaveLength(2));
+		expect(ctrl.activityRows).toEqual(expect.arrayContaining([old, work]));
+
+		oldFlight.resolve({
+			rows: [{ ...mailboxRow, kind: 'decision' }],
+			more: 0,
+			openMailbox: { references: [reference] }
+		});
+		await vi.waitFor(() => expect(ctrl.decisionRows).toEqual([]));
 	});
 
 	it('ignores in-flight responses after dispose()', async () => {

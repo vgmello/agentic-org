@@ -356,15 +356,14 @@ export function createHttpInboxApi({
 		for (const listener of localListeners.get(orgId) ?? []) listener();
 	}
 
-	return Object.freeze({
+	return Object.freeze<InboxApi>({
 		snoozedError(organizationId: string): string | undefined {
 			return snoozedErrors.get(organizationId);
 		},
 
-		async list(organizationId: string, signal?: AbortSignal): Promise<InboxItem[]> {
+		async list(organizationId, signal, onOpenInbox) {
 			const seq = (listSeqByOrg.get(organizationId) ?? 0) + 1;
 			listSeqByOrg.set(organizationId, seq);
-
 			let reply: GatewayReply;
 			try {
 				const inboxPath = `/api/v1/organizations/${encodeURIComponent(organizationId)}/inbox`;
@@ -374,12 +373,12 @@ export function createHttpInboxApi({
 				throw unreachableError('The Inbox could not be reached.');
 			}
 			const result = unwrapInboxReply(reply, 'The Inbox could not be loaded.');
+			onOpenInbox?.(result);
 			const asOf = asStr(result.as_of) ?? now();
 			const rawItems = Array.isArray(result.items) ? result.items : [];
 			const mapped = rawItems
 				.map((entry) => mapWireInboxItem(entry, asOf))
 				.filter((x): x is { item: InboxItem; rawSource?: string } => x !== undefined);
-
 			const [nextSnoozedError] = await Promise.all([
 				appendSnoozedChatItems(
 					{ http, unwrapInboxReply, extractMessageId, mapSnoozedChatInboxItem },
@@ -391,7 +390,6 @@ export function createHttpInboxApi({
 				),
 				appendPendingExternalAuth(http, organizationId, asOf, mapped, signal)
 			]);
-
 			// Guard cache and snoozedError against stale overlapping list() refreshes.
 			if (listSeqByOrg.get(organizationId) === seq) {
 				if (nextSnoozedError) snoozedErrors.set(organizationId, nextSnoozedError);

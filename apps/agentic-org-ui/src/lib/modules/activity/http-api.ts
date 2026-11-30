@@ -1,6 +1,7 @@
 import type { AppError, OrgSnapshot } from '$lib/proto';
 import type { GatewayHttpTransport } from '$lib/platform/http/gateway-errors';
 import type { InboxApi } from '$lib/modules/inbox/api';
+import { openMailboxCoverage, type OpenMailboxCoverage } from './open-mailbox';
 import type { InboxItem } from '$lib/modules/inbox/types';
 import type { OrgApi } from '$lib/modules/organization/api';
 import type { WorkItemsApi } from '$lib/modules/workitems/api';
@@ -8,7 +9,7 @@ import { STATUS_WORD, TYPE_WORD, taskHref } from '$lib/modules/workitems/present
 import type { TaskRow } from '$lib/modules/workitems/types';
 import type { ActivityApi } from './api';
 import { matchesQuery } from './filter';
-import { inboxConversationId } from './conversation-identity';
+import { inboxConversationId, openMailboxRecord } from './conversation-identity';
 import { readChatFeed, type WireConversation, type WireMessage } from './http-chat';
 import type {
 	ActivityAction,
@@ -94,6 +95,7 @@ function buildInboxRows(
 ): ActivityRow[] {
 	return items.map((item) => {
 		const conversationId = inboxConversationId(item);
+		const openMailbox = openMailboxRecord(item);
 		const isDecision = item.kind === 'decision';
 		const actor = resolveActor(people, item.who.id, {
 			id: item.who.id,
@@ -103,6 +105,7 @@ function buildInboxRows(
 		return {
 			id: `inbox:${item.id}`,
 			...(conversationId ? { conversationId } : {}),
+			...(openMailbox ? { openMailbox } : {}),
 			at: item.handled?.at ?? item.created_at,
 			actor,
 			kind: isDecision ? 'decision' : 'conversation',
@@ -179,9 +182,14 @@ export function createHttpActivityApi(deps: HttpActivityApiDeps): ActivityApi {
 
 	async function collectRows(organizationId: string, scope: ActivityScope, signal?: AbortSignal) {
 		const { snapshot } = await deps.orgApi.view(organizationId, signal);
+		let openMailbox: OpenMailboxCoverage | undefined;
 		const [workRes, inboxRes, chatRes] = await Promise.allSettled([
 			deps.workItemsApi.queue(organizationId, { kind: 'organization' }, signal),
-			deps.inboxApi.list(organizationId, signal),
+			deps.inboxApi.list(
+				organizationId,
+				signal,
+				(result) => (openMailbox = openMailboxCoverage(result))
+			),
 			readChatFeed(deps.http, organizationId, scope, signal)
 		]);
 		if (signal?.aborted) signal.throwIfAborted();
@@ -200,6 +208,7 @@ export function createHttpActivityApi(deps: HttpActivityApiDeps): ActivityApi {
 		return {
 			rows,
 			messaging,
+			openMailbox: inboxRes.status === 'fulfilled' ? openMailbox : undefined,
 			authorizedConversationIds:
 				chatRes.status === 'fulfilled' ? chatRes.value.authorizedConversationIds : undefined,
 			organizationEmpty:
@@ -214,18 +223,16 @@ export function createHttpActivityApi(deps: HttpActivityApiDeps): ActivityApi {
 			limit: number,
 			signal?: AbortSignal
 		): Promise<ActivityPage> {
-			const { rows, messaging, organizationEmpty, authorizedConversationIds } = await collectRows(
-				organizationId,
-				query,
-				signal
-			);
+			const { rows, messaging, organizationEmpty, authorizedConversationIds, openMailbox } =
+				await collectRows(organizationId, query, signal);
 			const matching = rows.filter((row) => matchesQuery(row, query));
 			return {
 				rows: matching.slice(0, limit),
 				more: Math.max(0, matching.length - limit),
 				organizationEmpty,
 				sources: { messaging, git: 'ok' },
-				authorizedConversationIds
+				authorizedConversationIds,
+				openMailbox
 			};
 		},
 

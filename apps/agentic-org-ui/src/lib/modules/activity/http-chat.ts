@@ -1,7 +1,7 @@
 import { decodeAttachmentMetaList, type AttachmentMeta } from '$lib/platform/http/attachments';
 import { asNum, asRec, asStr } from '$lib/platform/http/decode';
 import { unwrapGatewayResult, type GatewayHttpTransport } from '$lib/platform/http/gateway-errors';
-import type { AppError } from '$lib/proto';
+import { toAppError, type AppError } from '$lib/proto';
 import type { ActivityScope, ActivityThreadTarget } from './types';
 
 export interface WireConversation {
@@ -158,6 +158,8 @@ export async function readChatFeed(
 					...(thread?.cursor !== undefined ? { cursor: thread.cursor } : {})
 				};
 				const reply = await http.submit(`${base}/messages/list`, body, signal);
+				if (!thread && (reply.status === 403 || reply.status === 404))
+					return { messages: [], denied: true };
 				const res = unwrapGatewayResult(reply, 'Messages could not be loaded.');
 				const items = Array.isArray(res.messages) ? res.messages : [];
 				const cursor = asNum(res.next_cursor);
@@ -177,16 +179,19 @@ export async function readChatFeed(
 				};
 			} catch (err) {
 				if (signal?.aborted || thread) throw err;
-				return { messages: [] };
+				const { code } = toAppError(err);
+				return { messages: [], denied: code === 'not_found' || code === 'not_authorized' };
 			}
 		})
 	);
 
+	const denied = new Set(selected.filter((_conv, i) => lists[i]?.denied).map(({ id }) => id));
+	const visible = authorized.filter(({ id }) => !denied.has(id));
 	return {
-		conversations: selected,
+		conversations: selected.filter(({ id }) => !denied.has(id)),
 		messages: lists.flatMap((page) => page.messages),
-		hasMessages: authorized.some((conversation) => conversation.hasMessages),
-		authorizedConversationIds: authorized.map(({ id }) => id),
+		hasMessages: visible.some((conversation) => conversation.hasMessages),
+		authorizedConversationIds: visible.map(({ id }) => id),
 		nextCursor: lists[0]?.nextCursor
 	};
 }

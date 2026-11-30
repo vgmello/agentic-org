@@ -1,3 +1,4 @@
+import { isOpenMailboxReference } from './open-mailbox';
 import type { InboxItem } from '$lib/modules/inbox/types';
 import { splitSafeHref } from '$lib/platform/http/safe-url';
 import type { ActivityRow } from './types';
@@ -11,4 +12,15 @@ export function inboxConversationId(item: InboxItem): string | undefined {
 
 export function rowConversationId(row: ActivityRow): string | undefined {
 	return row.thread?.conversationId ?? row.conversationId;
+}
+
+/** Unified Inbox namespace for an open Office mailbox record, independent of its conversation. */
+export function openMailboxRecord(
+	item: InboxItem
+): { reference: string; createdAtMs?: number } | undefined {
+	if (item.state !== 'open' || !isOpenMailboxReference(item.id)) return undefined;
+	return {
+		reference: item.id,
+		createdAtMs: item.created_at_inferred ? undefined : Date.parse(item.created_at)
+	};
 }

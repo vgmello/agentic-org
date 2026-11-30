@@ -150,6 +150,9 @@ export const activityApi: ActivityApi = {
 		const mode = mockMode();
 		if (mode.includes('error')) throw new Error('The office did not answer in time.');
 		const empty = mode.includes('empty');
+		const mailboxScenario = mode.includes('conversationaccess');
+		const showMailbox = mailboxScenario && feedAccess !== 'revoked';
+		const mailboxReference = 'mock-office:msg:m-open';
 		const matching = empty
 			? []
 			: state.rows
@@ -181,7 +184,20 @@ export const activityApi: ActivityApi = {
 								id: 'a4-sibling',
 								preview: 'Another message in the same conversation.',
 								thread: { ...row.thread, id: 'th-2-sibling' }
-							}
+							},
+							...(showMailbox
+								? [
+										{
+											...row,
+											id: `inbox:${mailboxReference}`,
+											thread: undefined,
+											text: 'Owner Inbox message',
+											preview: 'Message-only Inbox preview.',
+											href: { path: '/chat?m=m-open', label: 'Open in Chat' },
+											openMailbox: { reference: mailboxReference }
+										}
+									]
+								: [])
 						];
 					})
 					.filter((row) => matchesQuery(row, query))
@@ -194,6 +210,9 @@ export const activityApi: ActivityApi = {
 		return {
 			rows: matching.slice(0, limit),
 			authorizedConversationIds,
+			...(mailboxScenario
+				? { openMailbox: { references: showMailbox ? [mailboxReference] : [] } }
+				: {}),
 			more: Math.max(0, matching.length - limit),
 			organizationEmpty: empty,
 			sources: {

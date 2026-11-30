@@ -1,10 +1,14 @@
-import { SvelteSet } from 'svelte/reactivity';
 import { createContext } from 'svelte';
 import { activityApi as defaultActivityApi } from '$lib/modules/activity/api';
 import type { ActivityPage, ActivityQuery, ActivityRow } from '$lib/modules/activity/types';
 import { inboxApi as defaultInboxApi } from '$lib/modules/inbox/api';
+import { openMailboxCoverage, type OpenMailboxCoverage } from '../../open-mailbox';
 import type { InboxItem } from '$lib/modules/inbox/types';
-import { inboxConversationId, rowConversationId } from '../../conversation-identity';
+import {
+	inboxConversationId,
+	openMailboxRecord,
+	rowConversationId
+} from '../../conversation-identity';
 import { ConversationAccess } from './conversation-access';
 import { ACTIVITY_FEED_LIMIT, FeedChannel } from './activity-feed-channel.svelte';
 import type { FeedPhase } from './assembly-model';
@@ -17,7 +21,7 @@ export interface ActivityFeedApiLike {
 		id: string,
 		query: ActivityQuery,
 		limit: number
-	) => Promise<Pick<ActivityPage, 'rows' | 'more' | 'authorizedConversationIds'>>;
+	) => Promise<Pick<ActivityPage, 'rows' | 'more' | 'authorizedConversationIds' | 'openMailbox'>>;
 }
 
 export interface ActivityFeedDeps {
@@ -133,12 +137,16 @@ export class ActivityFeedController {
 		return this.conversationAccess.allows(conversationId);
 	}
 
-	private pruneChat(): void {
-		const keep = (row: ActivityRow) => this.conversationAccess.allows(rowConversationId(row));
+	private pruneChat(mailbox = false): void {
+		const keep = (row: ActivityRow) =>
+			this.conversationAccess.allows(rowConversationId(row)) &&
+			(!mailbox || this.conversationAccess.mailboxLists(row.openMailbox));
 		this.main.filterRows(keep);
 		this.decision.filterRows(keep);
-		this.directInboxItems = this.directInboxItems?.filter((item) =>
-			this.conversationAccess.allows(inboxConversationId(item))
+		this.directInboxItems = this.directInboxItems?.filter(
+			(item) =>
+				this.conversationAccess.allows(inboxConversationId(item)) &&
+				(!mailbox || this.conversationAccess.mailboxLists(openMailboxRecord(item)))
 		);
 	}
 
@@ -165,6 +173,7 @@ export class ActivityFeedController {
 
 	fetchInbox(id: string, showLoading: boolean): void {
 		const seq = ++this.inboxLoadSeq;
+		let mailbox: OpenMailboxCoverage | undefined;
 		const read = this.conversationAccess.begin(id);
 		this.inboxInFlight = true;
 		if (showLoading) {
@@ -173,16 +182,15 @@ export class ActivityFeedController {
 			this.directInboxItems = undefined;
 		}
 		void this.inboxApi
-			.list(id)
+			.list(id, undefined, (result) => (mailbox = openMailboxCoverage(result)))
 			.then((items) => {
 				if (seq !== this.inboxLoadSeq || this.isStaleOrg(id)) return;
-				const fresh = this.conversationAccess.isFresh(read);
-				const permitted = items.filter((item) => {
-					const conversationId = inboxConversationId(item);
-					return !conversationId || (fresh && this.conversationAccess.allows(conversationId));
-				});
-				const carried = fresh ? [] : (this.directInboxItems ?? []).filter(inboxConversationId);
-				this.directInboxItems = [...permitted, ...carried];
+				if (this.conversationAccess.reconcileMailbox(read, mailbox)) this.pruneChat(true);
+				this.directInboxItems = this.conversationAccess.mergeInbox(
+					read,
+					items,
+					this.directInboxItems
+				);
 				this.inboxPhase = 'ready';
 				if (this.inboxCatchupFailedOrg === id) {
 					this.inboxCatchupFailedOrg = undefined;
@@ -313,19 +321,11 @@ export class ActivityFeedController {
 				if (seq !== channel.seq || this.isStaleOrg(id)) return;
 				const ids = res.authorizedConversationIds;
 				const fresh = this.conversationAccess.isFresh(read);
-				if (ids && fresh) {
-					const granted = this.conversationAccess.reconcile(read, ids);
-					this.pruneChat();
-					if (granted) this.scheduleInboxReconcile(id);
-				}
-				const visible = ids && fresh ? new SvelteSet(ids) : undefined;
-				const rows = res.rows.filter((row) => {
-					const conversationId = rowConversationId(row);
-					return (
-						!conversationId ||
-						(visible?.has(conversationId) && this.conversationAccess.allows(conversationId))
-					);
-				});
+				const granted = ids && fresh && this.conversationAccess.reconcile(read, ids);
+				const mailbox = this.conversationAccess.reconcileMailbox(read, res.openMailbox);
+				if (mailbox || (ids && fresh)) this.pruneChat(mailbox);
+				if (granted) this.scheduleInboxReconcile(id);
+				const rows = this.conversationAccess.feedRows(read, res.rows, fresh ? ids : undefined);
 				const authorized = { rows, more: res.more };
 				if (channel.applySuccess(id, query, authorized)) this.deps.onBannerMayDismiss?.(id);
 				this.nowMs = Date.now();

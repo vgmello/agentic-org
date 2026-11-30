@@ -155,6 +155,7 @@ test(
 		await main.getByRole('button', { name: 'Activity', exact: true }).click();
 		const sibling = main.getByText('Another message in the same conversation.', { exact: true });
 		const attachment = main.getByText('Milestone brief.pdf', { exact: true });
+		const mailboxPreview = main.getByText('Message-only Inbox preview.', { exact: true });
 		const unrelated = main.getByRole('button', { name: 'Open thread with Mira Castillo' }).first();
 		const notify = (detail: 'revoked' | 'granted') =>
 			page.evaluate((detail) => {
@@ -163,15 +164,18 @@ test(
 
 		await expect(sibling).toBeVisible();
 		await expect(attachment).toBeVisible();
+		await expect(mailboxPreview).toBeVisible();
 		await notify('revoked');
 		await expect(sibling).toHaveCount(0);
 		await expect(attachment).toHaveCount(0);
+		await expect(mailboxPreview).toHaveCount(0);
 		await expect(unrelated).toBeVisible();
 		await shot(page, 'activity-live-conversation-denied');
 
 		await notify('granted');
 		await expect(sibling).toBeVisible();
 		await expect(attachment).toBeVisible();
+		await expect(mailboxPreview).toBeVisible();
 		await expect(unrelated).toBeVisible();
 		await shot(page, 'activity-live-conversation-restored');
 	}
