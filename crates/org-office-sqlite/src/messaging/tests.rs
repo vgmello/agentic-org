@@ -7,6 +7,7 @@ use std::sync::{
 
 use org_office::messaging::ports::{
     ChannelWatchQuery, ConversationMessageFilter, InboxQuery, MailboxHeaderQuery, MessagePosition,
+    SnoozeWakeQuery,
 };
 use org_office::testkit_support::store_open::{ListConversationsRead, ReadOp};
 use org_proto::{
@@ -1205,6 +1206,49 @@ fn idle_watcher_seeks_past_thread_only_replies() {
 }
 
 #[test]
+fn notification_scan_hydrates_only_unread_or_eligible_snoozes() {
+    let (db, _dir) = fixture(7);
+    let viewer = Id::parse(VIEWER).unwrap();
+    for (sequence, deadline, after_task) in [
+        (1, Some("2026-11-29T00:00:01Z"), false),
+        (2, Some("2026-11-28T19:00:00-05:00"), false),
+        (3, Some("invalid deadline"), false),
+        (4, None, true),
+        (5, Some("2026-11-29T00:00:01Z"), true),
+        (6, None, false),
+    ] {
+        assert_eq!(
+            db.execute(
+                "UPDATE message_recipient_states
+                  SET state = 'snoozed', snoozed_until = ?4, snooze_after_task = ?5
+                  WHERE organization_id = ?1 AND employee_id = ?2 AND origin_sequence = ?3",
+                params![ORG, VIEWER, sequence, deadline, after_task],
+            )
+            .unwrap(),
+            1
+        );
+    }
+    let now = Some(1_795_910_400_000); // NOW in Unix milliseconds.
+    for (after_task, now_ms, expected) in [
+        (false, now, &[2, 3, 7][..]),
+        (true, now, &[2, 3, 4, 5, 7][..]),
+        (false, None, &[1, 2, 3, 5, 7][..]),
+    ] {
+        let mut ids = Vec::new();
+        inbox::visit_notification_deliveries(
+            &db,
+            ORG,
+            &viewer,
+            SnoozeWakeQuery { after_task, now_ms },
+            &mut |row| ids.push(row.delivery.origin_sequence),
+        )
+        .unwrap();
+        ids.sort_unstable();
+        assert_eq!(ids, expected);
+    }
+}
+
+#[test]
 fn page_statement_counts_do_not_grow_with_message_history() {
     let mut counts = Vec::new();
     let viewer = Id::parse(VIEWER).unwrap();
@@ -1251,7 +1295,17 @@ fn page_statement_counts_do_not_grow_with_message_history() {
         assert_eq!(inbox::owner_page(&db, ORG, &viewer, 41).unwrap().len(), 40);
         let sparse_owner_count = counter.swap(0, Ordering::Relaxed);
         let mut active = 0;
-        inbox::visit_active(&db, ORG, &viewer, &mut |_| active += 1).unwrap();
+        inbox::visit_notification_deliveries(
+            &db,
+            ORG,
+            &viewer,
+            SnoozeWakeQuery {
+                after_task: false,
+                now_ms: Some(1_795_910_400_000),
+            },
+            &mut |_| active += 1,
+        )
+        .unwrap();
         assert_eq!(active, 40);
         let active_count = counter.swap(0, Ordering::Relaxed);
         assert_eq!(

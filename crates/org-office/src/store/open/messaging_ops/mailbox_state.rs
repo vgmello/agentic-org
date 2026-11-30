@@ -9,7 +9,7 @@ use org_store::{Ack, Change, Id, OfficeIdentity, Refusal, Store, StoreError};
 
 use crate::messaging::{
     features::to_wire_header,
-    ports::MessagingRead,
+    ports::{MessagingRead, SnoozeWakeQuery},
     records::{MessageRecord, RecipientStateRecord},
 };
 use crate::store::open::{OfficeEngine, StoreOp};
@@ -325,41 +325,25 @@ pub struct MailboxCheckNotifyOp {
 fn evaluate_notify_state(
     st: &mut RecipientStateRecord,
     msg: &MessageRecord,
-    after_task: bool,
+    snoozes: SnoozeWakeQuery,
     sweep_before_utc: &str,
     now_utc: &str,
 ) -> (Option<NotifyReason>, bool) {
     let urgent = org_proto::msg::is_urgent(&msg.kind, msg.priority);
     if st.state == MessageLifecycleState::Snoozed {
-        // Per TriageStore::check_notify contract, an unreadable snoozed_until releases as due.
-        let time_due = st.snoozed_until.as_deref().is_some_and(|at| {
-            match (
-                crate::time::parse_rfc3339_ms(at),
-                crate::time::parse_rfc3339_ms(now_utc),
-            ) {
-                (Some(a), Some(n)) => a <= n,
-                _ => true,
-            }
-        });
-        let task_due = after_task && st.snooze_after_task;
-        if time_due || task_due {
+        if let Some(reason) = snoozes.reason(st.snoozed_until.as_deref(), st.snooze_after_task) {
             st.state = MessageLifecycleState::Unread;
             st.triage_generation = st.triage_generation.saturating_add(1);
             st.snoozed_until = None;
             st.snooze_after_task = false;
             st.snooze_note = None;
             st.updated_at = now_utc.to_owned();
-            let reason = if time_due {
-                NotifyReason::Due
-            } else {
-                NotifyReason::AfterTask
-            };
             return (Some(reason), true);
         }
         return (None, false);
     }
     if st.state == MessageLifecycleState::Unread {
-        if after_task || urgent {
+        if snoozes.after_task || urgent {
             return (Some(NotifyReason::New), false);
         }
         if st.triaged_at.is_none() && msg.created_at.as_str() < sweep_before_utc {
@@ -378,14 +362,18 @@ impl StoreOp for MailboxCheckNotifyOp {
             let mut change = Change::new(Ack::Committed);
             let mut candidates = Vec::new();
             let mut woken_by_conv: BTreeMap<Id, Vec<RecipientStateRecord>> = BTreeMap::new();
+            let snoozes = SnoozeWakeQuery {
+                after_task: self.after_task,
+                now_ms: crate::time::parse_rfc3339_ms(&self.now_utc),
+            };
             uow.view()
-                .visit_active_deliveries(&self.to_member_id, &mut |row| {
+                .visit_notification_deliveries(&self.to_member_id, snoozes, &mut |row| {
                     let mut st = row.delivery;
                     let msg = row.message;
                     let (reason, woke) = evaluate_notify_state(
                         &mut st,
                         &msg,
-                        self.after_task,
+                        snoozes,
                         &self.sweep_before_utc,
                         &self.now_utc,
                     );

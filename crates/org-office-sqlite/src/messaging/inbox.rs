@@ -2,7 +2,7 @@
 
 use org_office::messaging::{
     ask_card::{is_ask_outcome, AskCard},
-    ports::{compare_snooze_deadlines, InboxDelivery, InboxQuery, UnreadPeek},
+    ports::{compare_snooze_deadlines, InboxDelivery, InboxQuery, SnoozeWakeQuery, UnreadPeek},
     records::{delivered_because_str, lifecycle_str},
 };
 use org_proto::msg::MessageLifecycleState;
@@ -11,7 +11,7 @@ use rusqlite::{functions::FunctionFlags, params, types::Value, Connection, Row};
 
 use super::super::{
     failed,
-    organization::{all, number, one, text},
+    organization::{all, number, one, text, whole},
 };
 use super::files::attach_page_files;
 use super::history::filter_attachments;
@@ -148,7 +148,7 @@ pub(crate) fn classify_read_requests(db: &Connection) -> rusqlite::Result<()> {
     Ok(())
 }
 
-pub(super) fn register_ask_predicates(db: &Connection) -> rusqlite::Result<()> {
+pub(super) fn register_inbox_predicates(db: &Connection) -> rusqlite::Result<()> {
     let flags = FunctionFlags::SQLITE_UTF8
         | FunctionFlags::SQLITE_DETERMINISTIC
         | FunctionFlags::SQLITE_DIRECTONLY;
@@ -162,6 +162,16 @@ pub(super) fn register_ask_predicates(db: &Connection) -> rusqlite::Result<()> {
     db.create_scalar_function("valid_ask_outcome", 1, flags, |ctx| {
         let json: Option<String> = ctx.get(0)?;
         Ok(json.as_deref().is_some_and(is_ask_outcome))
+    })?;
+    db.create_scalar_function("mailbox_snooze_will_wake", 4, flags, |ctx| {
+        let deadline: Option<String> = ctx.get(0)?;
+        let task_marker: bool = ctx.get(1)?;
+        let now_ms: Option<i64> = ctx.get(3)?;
+        let query = SnoozeWakeQuery {
+            after_task: ctx.get(2)?,
+            now_ms: now_ms.and_then(|value| u64::try_from(value).ok()),
+        };
+        Ok(query.reason(deadline.as_deref(), task_marker).is_some())
     })
 }
 
@@ -182,24 +192,32 @@ fn delivery_row(row: &Row<'_>) -> rusqlite::Result<InboxDelivery> {
     })
 }
 
-pub(super) fn visit_active(
+pub(super) fn visit_notification_deliveries(
     db: &Connection,
     scope: &str,
     employee: &Id,
+    snoozes: SnoozeWakeQuery,
     visit: &mut dyn FnMut(InboxDelivery),
 ) -> Result<(), EngineError> {
+    let now_ms = snoozes.now_ms.map(whole).transpose()?;
     let mut query = || -> rusqlite::Result<()> {
         let sql = format!(
-            "{}{FROM} AND s.state IN ('unread', 'snoozed')",
+            "{}{FROM} AND s.state IN ('unread', 'snoozed')
+             AND CASE WHEN s.state = 'snoozed'
+                 THEN mailbox_snooze_will_wake(s.snoozed_until, s.snooze_after_task, ?3, ?4)
+                 ELSE 1 END",
             delivery_select()
         );
         let mut statement = db.prepare_cached(&sql)?;
-        for row in statement.query_map(params![scope, employee.as_str()], delivery_row)? {
+        for row in statement.query_map(
+            params![scope, employee.as_str(), snoozes.after_task, now_ms],
+            delivery_row,
+        )? {
             visit(row?);
         }
         Ok(())
     };
-    query().map_err(|error| failed(db, "reading active message deliveries", &error))
+    query().map_err(|error| failed(db, "reading notification candidates", &error))
 }
 
 pub(super) fn claimable(

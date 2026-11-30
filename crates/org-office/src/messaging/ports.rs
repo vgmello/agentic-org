@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use org_proto::{
     attachments::AttachmentFilter,
     chat::DeliveredBecause,
-    msg::{MessageHeader, MessageLifecycleState},
+    msg::{MessageHeader, MessageLifecycleState, NotifyReason},
     resume::ResumeInboxSummary,
 };
 use org_store::{Engine, EngineError, Id};
@@ -139,6 +139,33 @@ pub struct ChannelWatchQuery<'a> {
     pub open_questions: &'a [&'a str],
     pub context_limit: usize,
     pub per_origin_limit: usize,
+}
+
+/// The task-completion and clock inputs used to decide which snoozed deliveries can wake.
+#[derive(Clone, Copy)]
+pub struct SnoozeWakeQuery {
+    pub after_task: bool,
+    pub now_ms: Option<u64>,
+}
+
+impl SnoozeWakeQuery {
+    /// Per mailbox triage rules, an unparseable supplied deadline is already due.
+    pub fn reason(self, deadline: Option<&str>, wake_after_task: bool) -> Option<NotifyReason> {
+        let time_due =
+            deadline.is_some_and(
+                |at| match (crate::time::parse_rfc3339_ms(at), self.now_ms) {
+                    (Some(deadline), Some(now)) => deadline <= now,
+                    _ => true,
+                },
+            );
+        if time_due {
+            Some(NotifyReason::Due)
+        } else if self.after_task && wake_after_task {
+            Some(NotifyReason::AfterTask)
+        } else {
+            None
+        }
+    }
 }
 
 /// Existing snooze order compares parsed instants, falling back to text for invalid deadlines.
@@ -284,10 +311,11 @@ pub trait MessagingRead: ProjectsRead {
         employee_id: &Id,
         message_id: Option<&str>,
     ) -> Result<Option<InboxDelivery>, EngineError>;
-    /// Visits active deliveries one at a time without retaining bodies or loading attachments.
-    fn visit_active_deliveries(
+    /// Visits unread deliveries and snoozes eligible to wake without loading attachments.
+    fn visit_notification_deliveries(
         &self,
         employee_id: &Id,
+        snoozes: SnoozeWakeQuery,
         visit: &mut dyn FnMut(InboxDelivery),
     ) -> Result<(), EngineError>;
     /// The oldest live unread delivery plus the first 100 expired matches.

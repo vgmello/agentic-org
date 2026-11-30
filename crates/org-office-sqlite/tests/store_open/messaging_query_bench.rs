@@ -379,6 +379,67 @@ fn messaging_store_operations_p95_at_ten_thousand_messages_and_wal_checkpoint() 
 }
 
 #[test]
+#[ignore = "Run explicitly to compare notification sweeps under future snooze load"]
+fn mailbox_notify_p95_with_future_snoozes_and_wide_messages() {
+    let place = Place::new();
+    let (store, owner, sender) = seed_org_with_two_people(&place, sqlite_engine());
+    let projection = place
+        .config(sqlite_engine(), Opening::Existing)
+        .projection_path();
+    let mut db =
+        Connection::open(projection.parent().unwrap().join("protected/messaging.db")).unwrap();
+    db.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
+    seed_history(&mut db, &owner, &sender);
+    store.close().unwrap();
+
+    let measure = |store: &OfficeStore| {
+        p95(|_| {
+            let candidates = store
+                .run(MailboxCheckNotifyOp {
+                    here: identity(),
+                    to_member_id: owner.clone(),
+                    after_task: true,
+                    urgent_only: false,
+                    sweep_before_utc: NOW.to_owned(),
+                    now_utc: NOW.to_owned(),
+                })
+                .unwrap()
+                .unwrap();
+            assert_eq!(candidates.len(), 40);
+            assert!(candidates.iter().all(|row| row.reason == NotifyReason::New));
+        })
+    };
+
+    let store = place.reopen(sqlite_engine());
+    let before = measure(&store);
+    store.close().unwrap();
+    let future_count = db
+        .execute(
+            "UPDATE message_recipient_states
+             SET state = 'snoozed', snoozed_until = '2026-12-01T12:00:00.000Z'
+             WHERE organization_id = ?1 AND employee_id = ?2 AND state IN ('done', 'read')",
+            params![identity().organization_id.as_str(), owner.as_str()],
+        )
+        .unwrap();
+    assert!(future_count > 8_000);
+    db.execute(
+        "UPDATE messages
+         SET body_markdown = printf('%.*c', 4096, 'x')
+         WHERE organization_id = ?1 AND id IN (
+             SELECT message_id FROM message_recipient_states
+             WHERE organization_id = ?1 AND employee_id = ?2 AND state = 'snoozed'
+         )",
+        params![identity().organization_id.as_str(), owner.as_str()],
+    )
+    .unwrap();
+
+    let store = place.reopen(sqlite_engine());
+    let after = measure(&store);
+    store.close().unwrap();
+    eprintln!("MailboxCheckNotifyOp p95 without future snoozes: {before:?}; with {future_count}: {after:?}");
+}
+
+#[test]
 #[ignore = "Run explicitly with --release to measure recipient snapshot writes"]
 fn mailbox_claim_and_due_snooze_p95_with_recipient_history() {
     let place = Place::new();

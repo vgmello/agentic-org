@@ -776,12 +776,21 @@ macro_rules! memory_messaging_read {
                 })
             }
 
-            fn visit_active_deliveries(
+            fn visit_notification_deliveries(
                 &self,
                 employee_id: &Id,
+                snoozes: super::ports::SnoozeWakeQuery,
                 visit: &mut dyn FnMut(InboxDelivery),
             ) -> Result<(), EngineError> {
-                read(self.table(), |t| t.active_deliveries(employee_id).for_each(visit))
+                read(self.table(), |t| {
+                    t.active_deliveries(employee_id)
+                        .filter(|row| {
+                            let st = &row.delivery;
+                            st.state == MessageLifecycleState::Unread
+                                || snoozes.reason(st.snoozed_until.as_deref(), st.snooze_after_task).is_some()
+                        })
+                        .for_each(visit)
+                })
             }
 
             fn peek_unread(
