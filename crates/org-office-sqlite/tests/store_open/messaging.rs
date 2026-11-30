@@ -1360,6 +1360,83 @@ fn mailbox_replay_and_state_change_keep_the_assigned_local_sequence() {
     }
 }
 
+#[test]
+fn applying_a_recipient_snapshot_leaves_unchanged_delivery_rows_intact() {
+    let place = Place::new();
+    let (store, owner, ada) = seed_org_with_two_people(&place, sqlite_engine());
+    let here = identity();
+    let now = "2026-11-21T12:00:00.000Z";
+    let target = id(703).as_str().to_owned();
+    let unchanged = id(702).as_str().to_owned();
+    for message in [
+        id(701).as_str().to_owned(),
+        unchanged.clone(),
+        target.clone(),
+    ] {
+        store
+            .run(ChatSendOp {
+                here: here.clone(),
+                owner: owner.clone(),
+                caller: ada.clone(),
+                params: ChatSendParams {
+                    id: message,
+                    to: "owner".to_owned(),
+                    kind: "msg".to_owned(),
+                    priority: None,
+                    subject: None,
+                    body: "Recipient snapshot fixture".to_owned(),
+                    meta: Meta::new(),
+                    reply_to: None,
+                    also_in_channel: false,
+                    reason: None,
+                    attachment_ids: Vec::new(),
+                },
+                org_seq: 2,
+                now_utc: now.to_owned(),
+                files: org_office::messaging::files::MessageFiles::none(),
+            })
+            .unwrap()
+            .unwrap();
+    }
+    let projection = place
+        .config(sqlite_engine(), Opening::Existing)
+        .projection_path();
+    let db =
+        rusqlite::Connection::open(projection.parent().unwrap().join("protected/messaging.db"))
+            .unwrap();
+    db.execute_batch(&format!(
+        "CREATE TRIGGER keep_unchanged_delivery_on_update BEFORE UPDATE ON message_recipient_states
+         WHEN old.message_id = '{unchanged}'
+         BEGIN SELECT RAISE(ABORT, 'unchanged delivery updated'); END;
+         CREATE TRIGGER keep_unchanged_delivery_on_delete BEFORE DELETE ON message_recipient_states
+         WHEN old.message_id = '{unchanged}'
+         BEGIN SELECT RAISE(ABORT, 'unchanged delivery removed'); END;"
+    ))
+    .unwrap();
+    let read = store
+        .run(snooze_transition_op(
+            &here,
+            &target,
+            &owner,
+            MessageLifecycleState::Read,
+            None,
+            None,
+            now,
+        ))
+        .unwrap()
+        .unwrap();
+    assert_eq!(read.state, MessageLifecycleState::Read);
+    let state: String = db
+        .query_row(
+            "SELECT state FROM message_recipient_states WHERE organization_id = ?1 AND message_id = ?2 AND employee_id = ?3",
+            rusqlite::params![here.organization_id.as_str(), target, owner.as_str()],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(state, "read");
+    store.close().unwrap();
+}
+
 fn defer_transition_op(
     here: &OfficeIdentity,
     msg_id: &str,
