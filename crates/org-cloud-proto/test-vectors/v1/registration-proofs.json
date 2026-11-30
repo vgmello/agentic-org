@@ -1,0 +1,121 @@
+{
+  "version": 1,
+  "domain": "agentic-org/relay-registration/v1",
+  "vectors": [
+    {
+      "name": "current_hq_office",
+      "current_hq_endpoint_id": "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c",
+      "history": [
+        "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c"
+      ],
+      "proof_hq_endpoint_id": "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c",
+      "path_endpoint_id": "ca93ac1705187071d67b83c7ff0efe8108e8ec4530575d7726879333dbdabe7c",
+      "kind": "office",
+      "message_hex": "6167656e7469632d6f72672f72656c61792d726567697374726174696f6e2f76318a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5cca93ac1705187071d67b83c7ff0efe8108e8ec4530575d7726879333dbdabe7c01",
+      "signature_hex": "bfcc6e5ce2f9b2afe302a5aaa523150b68f7f2c1b88115611193c948b110fe50ffbdd50b13274fbfd3413092146ce7b860748bc318c673e463fcc5aa4cd3210f",
+      "valid_signature": true,
+      "accepted": true
+    },
+    {
+      "name": "previous_hq_after_rotation",
+      "current_hq_endpoint_id": "8139770ea87d175f56a35466c34c7ecccb8d8a91b4ee37a25df60f5b8fc9b394",
+      "history": [
+        "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c",
+        "8139770ea87d175f56a35466c34c7ecccb8d8a91b4ee37a25df60f5b8fc9b394"
+      ],
+      "proof_hq_endpoint_id": "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c",
+      "path_endpoint_id": "ca93ac1705187071d67b83c7ff0efe8108e8ec4530575d7726879333dbdabe7c",
+      "kind": "office",
+      "message_hex": "6167656e7469632d6f72672f72656c61792d726567697374726174696f6e2f76318a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5cca93ac1705187071d67b83c7ff0efe8108e8ec4530575d7726879333dbdabe7c01",
+      "signature_hex": "bfcc6e5ce2f9b2afe302a5aaa523150b68f7f2c1b88115611193c948b110fe50ffbdd50b13274fbfd3413092146ce7b860748bc318c673e463fcc5aa4cd3210f",
+      "valid_signature": true,
+      "accepted": true
+    },
+    {
+      "name": "previous_hq_after_revert",
+      "current_hq_endpoint_id": "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c",
+      "history": [
+        "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c",
+        "8139770ea87d175f56a35466c34c7ecccb8d8a91b4ee37a25df60f5b8fc9b394"
+      ],
+      "proof_hq_endpoint_id": "8139770ea87d175f56a35466c34c7ecccb8d8a91b4ee37a25df60f5b8fc9b394",
+      "path_endpoint_id": "ca93ac1705187071d67b83c7ff0efe8108e8ec4530575d7726879333dbdabe7c",
+      "kind": "office",
+      "message_hex": "6167656e7469632d6f72672f72656c61792d726567697374726174696f6e2f76318139770ea87d175f56a35466c34c7ecccb8d8a91b4ee37a25df60f5b8fc9b394ca93ac1705187071d67b83c7ff0efe8108e8ec4530575d7726879333dbdabe7c01",
+      "signature_hex": "d81ad54f89064502e61d94840c6eb3d61a9bcb2fbb2e84f0cb6ed899434df90a24510e7c158a7bf332d8f4477bf41572d7220be66bd1ea8456a5c13363f04f04",
+      "valid_signature": true,
+      "accepted": true
+    },
+    {
+      "name": "current_hq_enrollment",
+      "current_hq_endpoint_id": "8139770ea87d175f56a35466c34c7ecccb8d8a91b4ee37a25df60f5b8fc9b394",
+      "history": [
+        "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c",
+        "8139770ea87d175f56a35466c34c7ecccb8d8a91b4ee37a25df60f5b8fc9b394"
+      ],
+      "proof_hq_endpoint_id": "8139770ea87d175f56a35466c34c7ecccb8d8a91b4ee37a25df60f5b8fc9b394",
+      "path_endpoint_id": "6e7a1cdd29b0b78fd13af4c5598feff4ef2a97166e3ca6f2e4fbfccd80505bf1",
+      "kind": "enrollment",
+      "message_hex": "6167656e7469632d6f72672f72656c61792d726567697374726174696f6e2f76318139770ea87d175f56a35466c34c7ecccb8d8a91b4ee37a25df60f5b8fc9b3946e7a1cdd29b0b78fd13af4c5598feff4ef2a97166e3ca6f2e4fbfccd80505bf102",
+      "signature_hex": "69bd818fd1c1966f3dbc1864638b7cb6dc2e201b9df764b0b016f537b4517e529f7b3bde29931a90d203cd1c1dbe68afb5fe07ff92f76ddacdf7c97251186409",
+      "valid_signature": true,
+      "accepted": true
+    },
+    {
+      "name": "unrelated_hq_history",
+      "current_hq_endpoint_id": "ed4928c628d1c2c6eae90338905995612959273a5c63f93636c14614ac8737d1",
+      "history": [
+        "ed4928c628d1c2c6eae90338905995612959273a5c63f93636c14614ac8737d1"
+      ],
+      "proof_hq_endpoint_id": "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c",
+      "path_endpoint_id": "ca93ac1705187071d67b83c7ff0efe8108e8ec4530575d7726879333dbdabe7c",
+      "kind": "office",
+      "message_hex": "6167656e7469632d6f72672f72656c61792d726567697374726174696f6e2f76318a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5cca93ac1705187071d67b83c7ff0efe8108e8ec4530575d7726879333dbdabe7c01",
+      "signature_hex": "bfcc6e5ce2f9b2afe302a5aaa523150b68f7f2c1b88115611193c948b110fe50ffbdd50b13274fbfd3413092146ce7b860748bc318c673e463fcc5aa4cd3210f",
+      "valid_signature": true,
+      "accepted": false
+    },
+    {
+      "name": "wrong_kind",
+      "current_hq_endpoint_id": "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c",
+      "history": [
+        "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c"
+      ],
+      "proof_hq_endpoint_id": "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c",
+      "path_endpoint_id": "ca93ac1705187071d67b83c7ff0efe8108e8ec4530575d7726879333dbdabe7c",
+      "kind": "enrollment",
+      "message_hex": "6167656e7469632d6f72672f72656c61792d726567697374726174696f6e2f76318a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5cca93ac1705187071d67b83c7ff0efe8108e8ec4530575d7726879333dbdabe7c02",
+      "signature_hex": "bfcc6e5ce2f9b2afe302a5aaa523150b68f7f2c1b88115611193c948b110fe50ffbdd50b13274fbfd3413092146ce7b860748bc318c673e463fcc5aa4cd3210f",
+      "valid_signature": false,
+      "accepted": false
+    },
+    {
+      "name": "wrong_endpoint",
+      "current_hq_endpoint_id": "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c",
+      "history": [
+        "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c"
+      ],
+      "proof_hq_endpoint_id": "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c",
+      "path_endpoint_id": "6e7a1cdd29b0b78fd13af4c5598feff4ef2a97166e3ca6f2e4fbfccd80505bf1",
+      "kind": "office",
+      "message_hex": "6167656e7469632d6f72672f72656c61792d726567697374726174696f6e2f76318a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c6e7a1cdd29b0b78fd13af4c5598feff4ef2a97166e3ca6f2e4fbfccd80505bf101",
+      "signature_hex": "bfcc6e5ce2f9b2afe302a5aaa523150b68f7f2c1b88115611193c948b110fe50ffbdd50b13274fbfd3413092146ce7b860748bc318c673e463fcc5aa4cd3210f",
+      "valid_signature": false,
+      "accepted": false
+    },
+    {
+      "name": "wrong_signature",
+      "current_hq_endpoint_id": "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c",
+      "history": [
+        "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c"
+      ],
+      "proof_hq_endpoint_id": "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c",
+      "path_endpoint_id": "ca93ac1705187071d67b83c7ff0efe8108e8ec4530575d7726879333dbdabe7c",
+      "kind": "office",
+      "message_hex": "6167656e7469632d6f72672f72656c61792d726567697374726174696f6e2f76318a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5cca93ac1705187071d67b83c7ff0efe8108e8ec4530575d7726879333dbdabe7c01",
+      "signature_hex": "becc6e5ce2f9b2afe302a5aaa523150b68f7f2c1b88115611193c948b110fe50ffbdd50b13274fbfd3413092146ce7b860748bc318c673e463fcc5aa4cd3210f",
+      "valid_signature": false,
+      "accepted": false
+    }
+  ]
+}
