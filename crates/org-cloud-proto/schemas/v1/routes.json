@@ -19,7 +19,13 @@
             "code": "invalid_redirect_uri",
             "condition": "A supplied string fails callback URI syntax, scheme or permitted host policy."
           }
-        ]
+        ],
+        "signer_binding": {
+          "label": "hq",
+          "body_property": "hq_endpoint_id",
+          "status": 401,
+          "code": "invalid_signature"
+        }
       },
       "success": {
         "201": {
@@ -96,7 +102,8 @@
         "410": {
           "content_type": "text/html"
         }
-      }
+      },
+      "origin_role": "accounts"
     },
     "token": {
       "method": "POST",
@@ -169,6 +176,12 @@
         "body": {
           "content_type": "application/json",
           "schema": "DeviceStartRequest"
+        },
+        "signer_binding": {
+          "label": "hq",
+          "body_property": "hq_endpoint_id",
+          "status": 401,
+          "code": "invalid_signature"
         }
       },
       "success": {
@@ -613,6 +626,11 @@
       "403": {
         "content_type": "text/html"
       }
-    }
+    },
+    "origin_role": "accounts"
+  },
+  "origins": {
+    "api": "https://api.agenticorghq.com",
+    "accounts": "https://accounts.agenticorghq.com"
   }
 }

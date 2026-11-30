@@ -296,6 +296,102 @@
           "expect_state": "No authorization grant was created."
         }
       ]
+    },
+    {
+      "name": "par_requires_matching_body_signer",
+      "setup": [
+        "A signed the request and named B as hq_endpoint_id."
+      ],
+      "steps": [
+        {
+          "action": "deliver_valid_signature_with_different_body_key",
+          "operation": "par",
+          "status": 401,
+          "code": "invalid_signature",
+          "expect_state": "Create no grant under either key."
+        }
+      ]
+    },
+    {
+      "name": "device_start_requires_matching_body_signer",
+      "setup": [
+        "A signed the request and named B as hq_endpoint_id."
+      ],
+      "steps": [
+        {
+          "action": "deliver_valid_signature_with_different_body_key",
+          "operation": "device_start",
+          "status": 401,
+          "code": "invalid_signature",
+          "expect_state": "Create no grant under either key."
+        }
+      ]
+    },
+    {
+      "name": "browser_approval_issues_one_code",
+      "setup": [
+        "A has a live unapproved PAR and the owner has an authenticated consent session."
+      ],
+      "steps": [
+        {
+          "action": "load_or_reload_consent",
+          "operation": "authorize",
+          "status": 200,
+          "expect_state": "Still pending; GET neither approves nor creates a code."
+        },
+        {
+          "action": "confirm_in_owner_session",
+          "expect_state": "One pending-to-approved transition and one code bound to its original return URI and key."
+        },
+        {
+          "action": "repeat_confirmations_from_same_and_different_sessions",
+          "expect_state": "Mint no additional code and disclose no code to a different session."
+        }
+      ]
+    },
+    {
+      "name": "rotate_and_revert_all_live_registrations",
+      "setup": [
+        "A owns a link with an active office, a pending office and a live enrollment.",
+        "Another HQ owns an independent registration for the same active office."
+      ],
+      "steps": [
+        {
+          "action": "rotate_A_to_B",
+          "operation": "rotate",
+          "status": 200,
+          "body_matches": {
+            "hq_endpoint_id": "$B",
+            "previous_hq_endpoint_id": "$A"
+          },
+          "expect_state": "The same commit rekeys the link and all three live placements to B. A has only previous-key overlap. Other HQ registrations and the UTC-day count remain intact."
+        },
+        {
+          "action": "revert_as_controlling_account_while_linked",
+          "expect_state": "The same commit restores A to current and rekeys all three placements to A. B loses API authority. Other HQ registrations and the UTC-day count remain intact."
+        }
+      ]
+    },
+    {
+      "name": "unlink_removes_only_owned_admission",
+      "setup": [
+        "A's link has two office placements and one live enrollment.",
+        "C has an independent placement for one of the same office endpoints."
+      ],
+      "steps": [
+        {
+          "action": "unlink_A",
+          "operation": "unlink",
+          "status": 204,
+          "expect_state": "Remove A's link and all its admission in one commit; C's registration remains."
+        },
+        {
+          "action": "retry_unlink_with_fresh_signature",
+          "operation": "unlink",
+          "status": 204,
+          "expect_state": "Do not change C's registration or append duplicate removal rows."
+        }
+      ]
     }
   ]
 }

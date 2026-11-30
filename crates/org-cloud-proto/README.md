@@ -68,8 +68,10 @@ or non-string field gets `400 invalid_request`.
   the authorizing key and before business effects. Freshness allows 300
   seconds of skew in either direction, inclusive. The nonce stays claimed
   through the last admissible second. Prune at or after `created + 301` on
-  the same durable nondecreasing clock used for the claim. Retirement and
-  revert keep existing claims. An authenticated attempt consumes its nonce
+  the same durable nondecreasing clock used for the claim. Recheck freshness
+  inside the claim and reject the request if storage expiry conversion
+  fails. Advance the durable clock floor before pruning. Retirement
+  and revert keep existing claims. An authenticated attempt consumes its nonce
   even if the operation fails. Retry with a fresh signature and nonce.
 - The rotation countersignature uses the distinct key named in the JSON body,
   with identical method, URI, digest, creation time and nonce. The active old
@@ -84,8 +86,13 @@ or a device user code in their designated URL parameters.
 
 ## Linking and recovery
 
-PAR is valid for 300 seconds. The browser GET renders consent or redirects
-to sign-in. A separate authenticated approval
+The PAR and device start body must name the verified HQ signer in
+`hq_endpoint_id`. A mismatch returns `401 invalid_signature` before any
+grant is created. PAR is valid for 300 seconds. The browser GET renders
+consent or redirects to sign-in at the accounts origin. A separate
+authenticated confirmation atomically marks the grant approved and issues
+one code. Repeated submissions cannot mint another code or return the
+code to a different session. This approval
 mints a single-use, 60-second code bound to the approved PAR, exact return
 URI and initiating key. The token request binds PKCE S256 to the grant.
 The signed device poll is bound to its initiating key. A `slow_down` adds
@@ -124,6 +131,15 @@ key authenticated the status call. Retain the confirmed key for relink if
 the status is unlinked. A reverted or retired candidate requires no automatic
 rotation retry.
 
+On a linked HQ, rotation and revert atomically move the link and all
+its live office and enrollment placements to the restored or new current
+key. Registrations under other HQs stay independent, including those for
+the same endpoint. Verify the actor and current key again inside the
+mutation. Unlink removes the link and all its registrations in one
+commit and publishes their admission removals. The key history and
+applicable takeover controls survive, and repeat unlink by the same
+unretired key returns 204.
+
 Only one rotation is pending while the account can revert or an old-key
 relay overlap is active. Removing overlap admission leaves the account's
 72-hour revert authority and does not reset that guard through unlink
@@ -147,6 +163,12 @@ or recreation gets the same result. Check the proof separately from general
 body shape errors so HQ can stop retrying and request re-enrollment.
 Promotion to active office clears expiry.
 Pending offices and all enrollment placements expire.
+
+PUT and DELETE endpoint operations recheck the eligible active account
+and its current HQ key inside the mutation. Scope every registration read
+or write to that link and the endpoint in the path. Removing an absent
+entry is a successful no-op. Report kind changes and active-to-pending
+downgrades with their designated conflict codes.
 
 Charge one daily registration for each committed creation or recreation.
 Retrying a committed request against the same existing placement and

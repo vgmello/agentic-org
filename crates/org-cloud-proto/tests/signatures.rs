@@ -1,8 +1,8 @@
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use base64::Engine;
 use org_cloud_proto::{
-    decode_json, EndpointId, RotateRequest, MAX_SIGNATURE_SKEW_SECONDS, REGISTRATION_PROOF_DOMAIN,
-    ROUTES_JSON,
+    decode_json, DeviceStartRequest, EndpointId, ParRequest, RotateRequest,
+    MAX_SIGNATURE_SKEW_SECONDS, REGISTRATION_PROOF_DOMAIN, ROUTES_JSON,
 };
 use ring::signature::{UnparsedPublicKey, ED25519};
 use serde::Deserialize;
@@ -243,6 +243,23 @@ fn check_http(vector: &HttpVector, origin: &str, routes: &Value) -> Result<(), &
     }
 
     let signer = &vector.signatures[0];
+    let body = vector.body_utf8.as_bytes();
+    let starting_key = match path {
+        "/v1/link/par" => Some(
+            decode_json::<ParRequest>(body)
+                .map_err(|_| "invalid_request")?
+                .hq_endpoint_id,
+        ),
+        "/v1/link/device" => Some(
+            decode_json::<DeviceStartRequest>(body)
+                .map_err(|_| "invalid_request")?
+                .hq_endpoint_id,
+        ),
+        _ => None,
+    };
+    if starting_key.is_some_and(|key| *key.get() != signer.keyid) {
+        return Err("invalid_signature");
+    }
     if rotation {
         let other = &vector.signatures[1];
         let body: RotateRequest =

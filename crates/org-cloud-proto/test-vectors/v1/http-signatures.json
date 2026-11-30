@@ -823,6 +823,146 @@
         }
       ],
       "expected": "invalid_request"
+    },
+    {
+      "name": "par_body_matches_verified_signer",
+      "verification_time": 1800000000,
+      "method": "POST",
+      "target_uri": "https://api.example.test/v1/link/par",
+      "body_utf8": "{\"hq_endpoint_id\":\"8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c\",\"redirect_uri\":\"http://localhost:8080/cloud-link/callback\",\"code_challenge\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"state\":\"state\",\"nonce\":\"par-nonce\"}",
+      "headers": [
+        [
+          "Content-Type",
+          "application/json"
+        ],
+        [
+          "Content-Digest",
+          "sha-256=:fr3Nhy+hCx/bKrhUII3OA4PAf6F2h/buRCcO9j5BhdE=:"
+        ],
+        [
+          "Signature-Input",
+          "hq=(\"@method\" \"@target-uri\" \"content-digest\");alg=\"ed25519\";keyid=\"8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c\";created=1800000000;nonce=\"GxsbGxsbGxsbGxsbGxsbGw\""
+        ],
+        [
+          "Signature",
+          "hq=:Pq0RrumNCwRhMpHERydZJ+9l2jbAbhQD6lZqhcPCshgc/HrRmHyrLP3ImCu08in0Vxd/OuMwz3EjcU4SuZQVDw==:"
+        ]
+      ],
+      "signatures": [
+        {
+          "label": "hq",
+          "keyid": "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c",
+          "created": 1800000000,
+          "nonce": "GxsbGxsbGxsbGxsbGxsbGw",
+          "base_utf8": "\"@method\": POST\n\"@target-uri\": https://api.example.test/v1/link/par\n\"content-digest\": sha-256=:fr3Nhy+hCx/bKrhUII3OA4PAf6F2h/buRCcO9j5BhdE=:\n\"@signature-params\": (\"@method\" \"@target-uri\" \"content-digest\");alg=\"ed25519\";keyid=\"8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c\";created=1800000000;nonce=\"GxsbGxsbGxsbGxsbGxsbGw\""
+        }
+      ],
+      "expected": "accepted"
+    },
+    {
+      "name": "par_body_names_another_key",
+      "verification_time": 1800000000,
+      "method": "POST",
+      "target_uri": "https://api.example.test/v1/link/par",
+      "body_utf8": "{\"hq_endpoint_id\":\"8139770ea87d175f56a35466c34c7ecccb8d8a91b4ee37a25df60f5b8fc9b394\",\"redirect_uri\":\"http://localhost:8080/cloud-link/callback\",\"code_challenge\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"state\":\"state\",\"nonce\":\"par-nonce\"}",
+      "headers": [
+        [
+          "Content-Type",
+          "application/json"
+        ],
+        [
+          "Content-Digest",
+          "sha-256=:ISKDhBh2zS19Cm4Y2xSkXVmyTqOoolOoZoNnc2F4BEI=:"
+        ],
+        [
+          "Signature-Input",
+          "hq=(\"@method\" \"@target-uri\" \"content-digest\");alg=\"ed25519\";keyid=\"8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c\";created=1800000000;nonce=\"HBwcHBwcHBwcHBwcHBwcHA\""
+        ],
+        [
+          "Signature",
+          "hq=:JAFm0AOZyLvnm+fclqUeX4+oYp1cv2PWtbW7qrvTCwUVpe0ozdjYvleRpODSns2R1jLvRo1rLEhqJlw050cgAg==:"
+        ]
+      ],
+      "signatures": [
+        {
+          "label": "hq",
+          "keyid": "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c",
+          "created": 1800000000,
+          "nonce": "HBwcHBwcHBwcHBwcHBwcHA",
+          "base_utf8": "\"@method\": POST\n\"@target-uri\": https://api.example.test/v1/link/par\n\"content-digest\": sha-256=:ISKDhBh2zS19Cm4Y2xSkXVmyTqOoolOoZoNnc2F4BEI=:\n\"@signature-params\": (\"@method\" \"@target-uri\" \"content-digest\");alg=\"ed25519\";keyid=\"8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c\";created=1800000000;nonce=\"HBwcHBwcHBwcHBwcHBwcHA\""
+        }
+      ],
+      "expected": "invalid_signature"
+    },
+    {
+      "name": "device_start_body_matches_verified_signer",
+      "verification_time": 1800000000,
+      "method": "POST",
+      "target_uri": "https://api.example.test/v1/link/device",
+      "body_utf8": "{\"hq_endpoint_id\":\"8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c\"}",
+      "headers": [
+        [
+          "Content-Type",
+          "application/json"
+        ],
+        [
+          "Content-Digest",
+          "sha-256=:yImjHrN4ycHX0qkyLSGAn5+OxA0BhelAsD4X6oENuvA=:"
+        ],
+        [
+          "Signature-Input",
+          "hq=(\"@method\" \"@target-uri\" \"content-digest\");alg=\"ed25519\";keyid=\"8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c\";created=1800000000;nonce=\"HR0dHR0dHR0dHR0dHR0dHQ\""
+        ],
+        [
+          "Signature",
+          "hq=:TlalrzJd3o6cp+18TkXFm684QQcvoaMBKX8ahElJBvkintdyeGwkaq0UigYg6UkwUFAlwBr3L7njL61O7YRKCg==:"
+        ]
+      ],
+      "signatures": [
+        {
+          "label": "hq",
+          "keyid": "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c",
+          "created": 1800000000,
+          "nonce": "HR0dHR0dHR0dHR0dHR0dHQ",
+          "base_utf8": "\"@method\": POST\n\"@target-uri\": https://api.example.test/v1/link/device\n\"content-digest\": sha-256=:yImjHrN4ycHX0qkyLSGAn5+OxA0BhelAsD4X6oENuvA=:\n\"@signature-params\": (\"@method\" \"@target-uri\" \"content-digest\");alg=\"ed25519\";keyid=\"8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c\";created=1800000000;nonce=\"HR0dHR0dHR0dHR0dHR0dHQ\""
+        }
+      ],
+      "expected": "accepted"
+    },
+    {
+      "name": "device_start_body_names_another_key",
+      "verification_time": 1800000000,
+      "method": "POST",
+      "target_uri": "https://api.example.test/v1/link/device",
+      "body_utf8": "{\"hq_endpoint_id\":\"8139770ea87d175f56a35466c34c7ecccb8d8a91b4ee37a25df60f5b8fc9b394\"}",
+      "headers": [
+        [
+          "Content-Type",
+          "application/json"
+        ],
+        [
+          "Content-Digest",
+          "sha-256=:xQrSwNEIhfbXuY/uYq73UqvQ0pJZOj079Gnodr9PMlI=:"
+        ],
+        [
+          "Signature-Input",
+          "hq=(\"@method\" \"@target-uri\" \"content-digest\");alg=\"ed25519\";keyid=\"8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c\";created=1800000000;nonce=\"Hh4eHh4eHh4eHh4eHh4eHg\""
+        ],
+        [
+          "Signature",
+          "hq=:Qc/cK7m+jhLIVDKGBSrfxBbTALsz2k3DBxrlMb8OjuInQVFdGBaeJzmDPit0z6hWhpVYuqGZrJwT4Qf3wvvMDA==:"
+        ]
+      ],
+      "signatures": [
+        {
+          "label": "hq",
+          "keyid": "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c",
+          "created": 1800000000,
+          "nonce": "Hh4eHh4eHh4eHh4eHh4eHg",
+          "base_utf8": "\"@method\": POST\n\"@target-uri\": https://api.example.test/v1/link/device\n\"content-digest\": sha-256=:xQrSwNEIhfbXuY/uYq73UqvQ0pJZOj079Gnodr9PMlI=:\n\"@signature-params\": (\"@method\" \"@target-uri\" \"content-digest\");alg=\"ed25519\";keyid=\"8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c\";created=1800000000;nonce=\"Hh4eHh4eHh4eHh4eHh4eHg\""
+        }
+      ],
+      "expected": "invalid_signature"
     }
   ]
 }
