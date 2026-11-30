@@ -27,7 +27,7 @@
 	import { ChatSidebar } from '$lib/modules/messaging/ui';
 	import type { OrgSnapshot } from '$lib/proto';
 	import { chatApi, sender } from '../../api';
-	import { conversationSubtitle, copyFreshness, urlLocation } from '../../helpers';
+	import { conversationSubtitle, copyFreshness, linkedThreadIn, urlLocation } from '../../helpers';
 	import type { ChatLocation, ChatPanelKind, PendingMessage } from '../../types';
 	import { createChatSnapshotLoader } from './chat-loader';
 	import { ChatOverlayController } from './chat-overlays.svelte';
@@ -50,12 +50,11 @@
 	const componentId = $props.id();
 	const conversationsId = `${componentId}-conversations`;
 	const send = $derived(sender(organizationId));
-
 	let chat = $state.raw<ChatSnapshot | undefined>();
 	let loadError = $state<string | undefined>();
 	let now = $state(new Date().toISOString());
 	let inboxCount = $state<number | undefined>();
-
+	let checkingLinkedThread = $state(false);
 	const ctx = $derived(chatContext(snapshot, { now, directory: chat?.directory }));
 	const cannotRun = $derived(chat?.cannot_run ?? []);
 	const chatState = $derived(chat?.state);
@@ -63,7 +62,6 @@
 	const bar = $derived(chatState ? sidebar(chatState, ctx) : undefined);
 	const officeRunning = $derived(chat?.office_running ?? true);
 	const copyAge = $derived(copyFreshness(chat?.copy_at, now));
-
 	let view = $state<ChatView>({ type: 'mentions' });
 	let compactPanels = $state(false);
 	let conversationEl = $state<HTMLElement | undefined>();
@@ -85,7 +83,6 @@
 		{ focusSelected: (preferred?: HTMLElement) => void } | undefined
 	>();
 	let pending = $state<PendingMessage[]>([]);
-
 	const ui: ChatOverlayController = new ChatOverlayController({
 		getCompactPanels: () => compactPanels,
 		getPanelKind: (): ChatPanelKind | undefined => panelKind,
@@ -213,6 +210,8 @@
 	const loader = createChatSnapshotLoader({
 		chatApi,
 		getOrganizationId: () => organizationId,
+		getLinkedThread: () => linkedThreadIn(page.url.search),
+		onCheckingLinkedThread: (checking) => (checkingLinkedThread = checking),
 		hasSnapshot: () => Boolean(chat),
 		onSnapshot: (snap, nowIso) => {
 			now = nowIso;
@@ -230,10 +229,7 @@
 		},
 		onError: (msg) => (loadError = msg)
 	});
-	const load = async (): Promise<void> => {
-		await loader.load();
-	};
-
+	const load = () => loader.load().then(() => undefined);
 	onMount(() => {
 		mounted = true;
 		const media = window.matchMedia('(width < 1280px)');
@@ -260,7 +256,10 @@
 			if (!started || !chatState || search === lastSearch) return;
 			if (pendingTarget && search !== pendingTarget.search) return;
 			lastSearch = search;
-			if (!pendingTarget) openLocation(urlLocation(search));
+			if (pendingTarget) return;
+			openLocation(urlLocation(search));
+			if (linkedThreadIn(search) && !findChatThreadRoot(chatState, viewId, ui.threadRoot))
+				void load();
 		});
 	});
 
@@ -487,6 +486,7 @@
 			{typing}
 			{compose}
 			leaveMissingThread={ui.threadRoot && !root ? ui.closeThread : undefined}
+			{checkingLinkedThread}
 			{cannotRun}
 			{pendingHere}
 			{actions}

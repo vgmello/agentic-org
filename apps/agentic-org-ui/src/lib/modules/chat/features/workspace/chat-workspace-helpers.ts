@@ -54,7 +54,10 @@ export function resolveChatLocation(
 	chatState: ChatState,
 	loc: ChatLocation
 ): ResolvedLocationTarget {
-	const found = locate(chatState, loc);
+	let found = locate(chatState, loc);
+	// An explicit thread belongs to its requested conversation, even with a conflicting anchor.
+	if (loc.thread && loc.conversation && found.conversation?.id !== loc.conversation)
+		found = locate(chatState, { conversation: loc.conversation });
 	if (!found.conversation) {
 		if (loc.view === 'needs') return { redirectInbox: true, view: { type: 'mentions' }, query: '' };
 		const general = chatState.conversations.find((c) => c.auto?.type === 'general');

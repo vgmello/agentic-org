@@ -1,5 +1,6 @@
+import { asNum, asRec } from '$lib/platform/http/decode';
 import type { GatewayHttpTransport } from '$lib/platform/http/gateway-errors';
-import type { ChatApi } from './api';
+import type { ChatApi, LinkedChatThread } from './api';
 import {
 	CALL_HANDLERS,
 	collectMessages,
@@ -16,6 +17,61 @@ export interface HttpChatApiOptions {
 	http: GatewayHttpTransport;
 	subscribe?: (organizationId: string, listener: () => void) => () => void;
 	viewerId?: (organizationId: string) => string | undefined;
+}
+
+function isLinkedRoot(raw: unknown, thread: LinkedChatThread): boolean {
+	const message = asRec(raw);
+	return (
+		message?.id === thread.rootId &&
+		message.conversation_id === thread.conversationId &&
+		!message.reply_to &&
+		(!message.thread_id || message.thread_id === thread.rootId)
+	);
+}
+
+async function linkedThreadMessages(
+	http: GatewayHttpTransport,
+	url: string,
+	thread: LinkedChatThread,
+	signal?: AbortSignal
+): Promise<unknown[]> {
+	let cursor: number | undefined;
+	let newest: unknown[] | undefined;
+	for (;;) {
+		const page = await safeSubmit(
+			http,
+			url,
+			{
+				conversation: thread.conversationId,
+				thread_id: thread.rootId,
+				limit: 100,
+				...(cursor === undefined ? {} : { cursor })
+			},
+			'The linked thread could not be loaded.',
+			signal
+		);
+		const messages: unknown[] = Array.isArray(page.messages) ? page.messages : [];
+		const root = messages.find((message) => isLinkedRoot(message, thread));
+		newest ??= messages.filter((raw) => {
+			const message = asRec(raw);
+			return (
+				message?.conversation_id === thread.conversationId &&
+				message.thread_id === thread.rootId &&
+				message.id !== thread.rootId
+			);
+		});
+		// Keep the newest replies and find the root even when it predates a full page of replies.
+		if (root) return [root, ...newest];
+		const next = asNum(page.next_cursor);
+		if (
+			next === undefined ||
+			!Number.isSafeInteger(next) ||
+			next <= 0 ||
+			(cursor !== undefined && next >= cursor)
+		)
+			return [];
+		cursor = next;
+	}
 }
 
 /**
@@ -45,7 +101,11 @@ export function createHttpChatApi({ http, subscribe, viewerId }: HttpChatApiOpti
 	}
 
 	return Object.freeze({
-		async snapshot(organizationId: string, signal?: AbortSignal): Promise<ChatSnapshot> {
+		async snapshot(
+			organizationId: string,
+			signal?: AbortSignal,
+			linkedThread?: LinkedChatThread
+		): Promise<ChatSnapshot> {
 			const base = `/api/v1/organizations/${encodeURIComponent(organizationId)}/chat`;
 			const [convRes, chanRes] = await Promise.all([
 				safeRead(http, `${base}/conversations`, 'Conversations could not be loaded.', signal),
@@ -72,6 +132,28 @@ export function createHttpChatApi({ http, subscribe, viewerId }: HttpChatApiOpti
 					).then((res) => ({ convId, items: Array.isArray(res.messages) ? res.messages : [] }))
 				)
 			);
+			const linked =
+				linkedThread && lists.find(({ convId }) => convId === linkedThread.conversationId);
+			if (
+				linkedThread &&
+				linked &&
+				!linked.items.some((message) => isLinkedRoot(message, linkedThread))
+			) {
+				const extra = await linkedThreadMessages(
+					http,
+					`${base}/messages/list`,
+					linkedThread,
+					signal
+				).catch((err) => {
+					if (signal?.aborted) throw err;
+					return [];
+				});
+				const seen = new Set(linked.items.map((message) => asRec(message)?.id));
+				linked.items = [
+					...extra.filter((message) => !seen.has(asRec(message)?.id)),
+					...linked.items
+				];
+			}
 			const cache = cacheFor(organizationId);
 			const { messages, maxSeq, directory } = collectMessages(
 				lists,

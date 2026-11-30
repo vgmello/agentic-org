@@ -4,6 +4,7 @@
   Supports keyboard Left/Right gallery navigation, zoom/fit toggle, and authenticated download.
 -->
 <script lang="ts">
+	import { onDestroy } from 'svelte';
 	import ChevronLeft from '@lucide/svelte/icons/chevron-left';
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';
 	import Download from '@lucide/svelte/icons/download';
@@ -19,6 +20,7 @@
 	} from '$lib/components/ui/dialog';
 	import { ModalTooltip } from '$lib/components/ui/tooltip';
 	import type { AttachmentMeta } from '$lib/platform/http/attachments';
+	import { registerModalBack } from '$lib/platform/workspace/modal-back';
 	import { toAppError } from '$lib/proto';
 	import AttachmentImage from './AttachmentImage.svelte';
 	import { useAttachmentOrgId } from './context';
@@ -40,7 +42,12 @@
 
 	const getAmbientOrgId = useAttachmentOrgId();
 	const orgId = $derived(organizationId ?? getAmbientOrgId?.() ?? '');
-
+	let stopBack: (() => void) | undefined;
+	function unregisterBack() {
+		stopBack?.();
+		stopBack = undefined;
+	}
+	onDestroy(unregisterBack);
 	let contentEl = $state<HTMLElement | null>(null);
 	let zoomed = $state(false);
 	let downloading = $state(false);
@@ -116,10 +123,13 @@
 		bind:ref={contentEl}
 		{opener}
 		onOpenAutoFocus={(event) => {
+			unregisterBack();
+			stopBack = registerModalBack(() => (open = false));
 			resetView();
 			event.preventDefault();
 			contentEl?.focus({ preventScroll: true });
 		}}
+		onCloseAutoFocus={unregisterBack}
 		class="flex max-h-[92dvh] max-w-[min(94vw,64rem)] flex-col gap-3 p-4 sm:max-w-[min(92vw,64rem)]"
 		data-testid="image-lightbox"
 	>

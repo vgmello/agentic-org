@@ -51,6 +51,52 @@ describe('createHttpChatApi (real Rust BFF wire shapes)', () => {
 		expect(reexportedChatApi).toBe(messagingChatApi);
 	});
 
+	it('pages for the canonical linked root, retaining only that authorized thread and the recent snapshot', async () => {
+		const linked = { conversationId: 'c-general', rootId: 'm-old' };
+		const wire = (id: string, threadId: string, conversation = 'c-general') => ({
+			id,
+			conversation_id: conversation,
+			thread_id: threadId,
+			body: id
+		});
+		const http = makeHttp(
+			{
+				[`${BASE}/conversations`]: ok({
+					conversations: [{ id: 'c-general', kind: 'channel', name: 'general', is_member: true }]
+				}),
+				[`${BASE}/channels`]: ok({ channels: [] })
+			},
+			{
+				[`${BASE}/messages/list`]: (body) => {
+					const { thread_id, cursor } = body as { thread_id?: string; cursor?: number };
+					if (!thread_id) return ok({ messages: [wire('m-recent', 'm-recent')] });
+					if (cursor === 90) return ok({ messages: [wire('m-old', 'm-old')] });
+					return ok({
+						messages: [
+							wire('m-reply', 'm-old'),
+							wire('m-other', 'm-other'),
+							wire('m-foreign', 'm-old', 'c-other')
+						],
+						next_cursor: 90
+					});
+				}
+			}
+		);
+		const api = createHttpChatApi({ http });
+		const snap = await api.snapshot(ORG, undefined, linked);
+		expect(http.submitCalls.map(({ body }) => body)).toEqual([
+			{ conversation: 'c-general', limit: 100 },
+			{ conversation: 'c-general', thread_id: 'm-old', limit: 100 },
+			{ conversation: 'c-general', thread_id: 'm-old', limit: 100, cursor: 90 }
+		]);
+		expect(snap.state.messages.map(({ id }) => id)).toEqual(['m-old', 'm-reply', 'm-recent']);
+		http.submitCalls.length = 0;
+		await api.snapshot(ORG, undefined, { ...linked, conversationId: 'c-unjoined' });
+		expect(http.submitCalls.map(({ body }) => body)).toEqual([
+			{ conversation: 'c-general', limit: 100 }
+		]);
+	});
+
 	it('maps real ConversationSummary (member objects, auto_scope, pins, last_read_message_id) and employee senders', async () => {
 		const http = makeHttp(
 			{

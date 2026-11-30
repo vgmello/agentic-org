@@ -1,4 +1,5 @@
 import type { ChatSnapshot } from '$lib/modules/messaging/types';
+import type { LinkedChatThread } from '$lib/modules/messaging/api';
 import { toAppError } from '$lib/proto';
 import type { ChatApi } from '../../api';
 
@@ -13,11 +14,13 @@ export interface ChatSnapshotLoader {
  * Prevents out-of-order responses and post-unmount state writes.
  */
 export function createChatSnapshotLoader(opts: {
-	chatApi: ChatApi;
+	chatApi: Pick<ChatApi, 'snapshot'>;
 	getOrganizationId: () => string;
+	getLinkedThread?: () => LinkedChatThread | undefined;
 	hasSnapshot: () => boolean;
 	onSnapshot: (snapshot: ChatSnapshot, nowIso: string) => void;
 	onError: (message: string) => void;
+	onCheckingLinkedThread?: (checking: boolean) => void;
 	debounceMs?: number;
 }): ChatSnapshotLoader {
 	let destroyed = false;
@@ -32,30 +35,37 @@ export function createChatSnapshotLoader(opts: {
 		activeAbort = controller;
 		const gen = ++loadGen;
 		const orgId = opts.getOrganizationId();
+		const linkedThread = opts.getLinkedThread?.();
+		opts.onCheckingLinkedThread?.(linkedThread !== undefined);
+		const isCurrent = () =>
+			!destroyed &&
+			!controller.signal.aborted &&
+			gen === loadGen &&
+			orgId === opts.getOrganizationId();
+		const routeChanged = () => {
+			const currentThread = opts.getLinkedThread?.();
+			return (
+				linkedThread?.conversationId !== currentThread?.conversationId ||
+				linkedThread?.rootId !== currentThread?.rootId
+			);
+		};
 		try {
 			const nowIso = new Date().toISOString();
-			const snap = await opts.chatApi.snapshot(orgId, controller.signal);
-			if (
-				destroyed ||
-				controller.signal.aborted ||
-				gen !== loadGen ||
-				orgId !== opts.getOrganizationId()
-			)
-				return false;
+			const snap = await opts.chatApi.snapshot(orgId, controller.signal, linkedThread);
+			if (!isCurrent()) return false;
+			if (routeChanged()) return load();
 			opts.onSnapshot(snap, nowIso);
 			return true;
 		} catch (e) {
-			if (
-				destroyed ||
-				controller.signal.aborted ||
-				gen !== loadGen ||
-				orgId !== opts.getOrganizationId()
-			)
-				return false;
+			if (!isCurrent()) return false;
+			if (routeChanged()) return load();
 			if (!opts.hasSnapshot()) opts.onError(toAppError(e).message);
 			return false;
 		} finally {
-			if (activeAbort === controller) activeAbort = undefined;
+			if (activeAbort === controller) {
+				activeAbort = undefined;
+				opts.onCheckingLinkedThread?.(false);
+			}
 		}
 	}
 

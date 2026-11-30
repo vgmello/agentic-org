@@ -243,7 +243,8 @@ test(
 				params: { project_id, general_area_id: 'project-files-area', name: 'Attachments pilot' }
 			});
 		}, projectId);
-		await visit(page, `/projects/${projectId}/files`);
+		await visit(page, `/projects/${projectId}`);
+		await page.getByRole('link', { name: 'Files', exact: true }).click();
 		await expect(page.getByRole('heading', { name: 'Project Files', exact: true })).toBeVisible();
 		await expect(page.getByRole('heading', { name: 'Project draft' })).toBeVisible();
 		const image = page.getByTestId('attachment-image');
@@ -259,7 +260,8 @@ test(
 				response.status() === conditionalStatus &&
 				response.request().headers()['if-none-match'] === etag
 		);
-		await page.getByRole('button', { name: 'View Project draft' }).click();
+		const preview = page.getByRole('button', { name: 'View Project draft' });
+		await preview.click();
 		await conditional;
 		const lightbox = page.getByTestId('image-lightbox');
 		await expect(lightbox.getByRole('img', { name: 'Project draft' })).toHaveJSProperty(
@@ -268,6 +270,14 @@ test(
 		);
 		await page.keyboard.press('Escape');
 		await expect(lightbox).toBeHidden();
+		await expect(preview).toBeFocused();
+		const projectUrl = page.url();
+		await preview.click();
+		await expect(lightbox).toBeVisible();
+		await page.evaluate(() => window.history.back());
+		await expect(lightbox).toBeHidden();
+		await expect(page).toHaveURL(projectUrl);
+		await expect(preview).toBeFocused();
 		await expect(page.getByRole('heading', { name: 'Private review' })).toHaveCount(0);
 		nextUploadId = projectUploadId;
 		await page

@@ -65,10 +65,6 @@
 			"why": "not yet run on WebKit (BUG-169b)"
 		},
 		{
-			"spec": "chat-bugs.spec.ts",
-			"why": "not yet run on WebKit (BUG-169b)"
-		},
-		{
 			"spec": "chat-default-font.spec.ts",
 			"why": "not yet run on WebKit (BUG-169b)"
 		},

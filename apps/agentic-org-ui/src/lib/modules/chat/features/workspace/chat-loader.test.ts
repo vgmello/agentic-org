@@ -13,6 +13,31 @@ function fakeSnap(rev: string): ChatSnapshot {
 }
 
 describe('createChatSnapshotLoader', () => {
+	it('discards an old linked thread if the URL changes before the initial snapshot', async () => {
+		let finishOld!: (snapshot: ChatSnapshot) => void;
+		let rootId = 'old';
+		const current = fakeSnap('new');
+		const snapshot = vi
+			.fn<ChatApi['snapshot']>()
+			.mockImplementationOnce(() => new Promise((resolve) => (finishOld = resolve)))
+			.mockResolvedValueOnce(current);
+		const onSnapshot = vi.fn();
+		const loader = createChatSnapshotLoader({
+			chatApi: { snapshot },
+			getOrganizationId: () => 'org-1',
+			getLinkedThread: () => ({ conversationId: 'conversation', rootId }),
+			hasSnapshot: () => false,
+			onSnapshot,
+			onError: vi.fn()
+		});
+		const loading = loader.load();
+		rootId = 'new';
+		finishOld(fakeSnap('old'));
+		await expect(loading).resolves.toBe(true);
+		expect(snapshot.mock.calls.map(([, , link]) => link?.rootId)).toEqual(['old', 'new']);
+		expect(onSnapshot).toHaveBeenCalledExactlyOnceWith(current, expect.any(String));
+	});
+
 	it('ignores out-of-order stale snapshots and cancels on dispose', async () => {
 		let resolveFirst!: (s: ChatSnapshot) => void;
 		let resolveSecond!: (s: ChatSnapshot) => void;
@@ -30,7 +55,7 @@ describe('createChatSnapshotLoader', () => {
 
 		const received: ChatSnapshot[] = [];
 		const loader = createChatSnapshotLoader({
-			chatApi: { snapshot } as unknown as ChatApi,
+			chatApi: { snapshot },
 			getOrganizationId: () => 'org-1',
 			hasSnapshot: () => received.length > 0,
 			onSnapshot: (s) => received.push(s),

@@ -69,6 +69,7 @@
 		typing,
 		compose,
 		leaveMissingThread,
+		checkingLinkedThread,
 		cannotRun,
 		pendingHere,
 		actions,
@@ -119,6 +120,7 @@
 		typing: string | undefined;
 		compose: ComposerState | undefined;
 		leaveMissingThread?: () => void;
+		checkingLinkedThread: boolean;
 		cannotRun: readonly string[];
 		pendingHere: PendingMessage[];
 		actions: ChatMessageActions;
@@ -306,7 +308,11 @@
 		</div>
 	{/if}
 
-	{#if leaveMissingThread}
+	{#if leaveMissingThread && checkingLinkedThread}
+		<Callout role="status" data-testid="chat-thread-loading" class="mx-4 mb-3">
+			Opening thread…
+		</Callout>
+	{:else if leaveMissingThread}
 		<Callout role="status" data-testid="chat-thread-unavailable" class="mx-4 mb-3">
 			<div class="flex flex-wrap items-center justify-between gap-2">
 				<p>This thread is unavailable.</p>

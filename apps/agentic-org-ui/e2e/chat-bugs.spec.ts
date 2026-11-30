@@ -377,6 +377,67 @@ for (const movedOn of [false, true]) {
 	});
 }
 
+test(
+	'TASK-98.5: a linked Chat thread outside the ordinary history window accepts a thread reply',
+	{ tag: '@webkit' },
+	async ({ page }) => {
+		await open(page);
+		await go(page, 'atlas');
+		const otherMessage = await page
+			.getByRole('log', { name: 'Messages', exact: true })
+			.getByTestId('message')
+			.first()
+			.getAttribute('data-id');
+		expect(otherMessage).toBeTruthy();
+		await go(page, 'release-v1');
+		const root = '@sam your part and status for Phase 1, please.';
+		await page.getByTestId('message').filter({ hasText: root }).getByTestId('replies-link').click();
+		await expect(page).toHaveURL(/[?&]thread=/);
+		const target = new URL(page.url());
+		target.searchParams.set('chat', 'older-thread');
+		target.searchParams.set('m', otherMessage!);
+		const initial = new URL(target);
+		initial.searchParams.delete('thread');
+		initial.searchParams.delete('m');
+		await visit(page, initial.pathname + initial.search);
+		await expect(page.getByTestId('composer')).toBeVisible();
+		await expect(page.getByTestId('message').filter({ hasText: root })).toHaveCount(0);
+		await page.evaluate((href) => {
+			const mock = window as Window & {
+				__mockLinkedChatReady?: Promise<void>;
+				releaseLinkedChat?: () => void;
+			};
+			mock.__mockLinkedChatReady = new Promise((resolve) => (mock.releaseLinkedChat = resolve));
+			const link = document.createElement('a');
+			link.href = href;
+			link.textContent = 'Open linked older thread';
+			document.querySelector('main')?.prepend(link);
+		}, target.pathname + target.search);
+		await page.getByRole('link', { name: 'Open linked older thread' }).click();
+		await expect(page.getByTestId('chat-thread-loading')).toBeVisible();
+		await expect(page.getByTestId('chat-thread-unavailable')).toHaveCount(0);
+		await expect(page.getByTestId('composer')).toHaveCount(0);
+		await page.evaluate(() =>
+			(window as Window & { releaseLinkedChat?: () => void }).releaseLinkedChat?.()
+		);
+
+		const thread = page.getByTestId('thread-panel');
+		await expect(thread).toContainText(root);
+		await expect(thread.getByRole('log', { name: 'Thread messages' })).toContainText(
+			'Storage is done.'
+		);
+		const composer = thread.getByTestId('composer');
+		await composer.fill('Replying in this older thread');
+		await composer.press('Control+Enter');
+		await expect(thread.getByRole('log', { name: 'Thread messages' })).toContainText(
+			'Replying in this older thread'
+		);
+		await expect(page.getByRole('log', { name: 'Messages', exact: true })).not.toContainText(
+			'Replying in this older thread'
+		);
+	}
+);
+
 test('TASK-98.5: an unavailable Chat thread never falls back to the main composer', async ({
 	page
 }) => {
