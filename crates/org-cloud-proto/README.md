@@ -66,8 +66,9 @@ or non-string field gets `400 invalid_request`.
   `sha-256` Content-Digest member, without parameters and with padded
   Base64. Hash the original body bytes including whitespace. Body-bearing
   requests send one `application/json` Content-Type with optional media type
-  parameters. A bodyless route accepts
-  neither bytes nor a Content-Digest field.
+  parameters. The receiver verifies one complete media type in the header
+  value after platform normalization. A bodyless route accepts neither bytes
+  nor a Content-Digest field.
 - The HQ signs the literal route at the configured HTTPS API origin.
   Signed routes accept no query or fragment. Verification and dispatch use
   the same HTTPS URI as received by the service after platform normalization.
