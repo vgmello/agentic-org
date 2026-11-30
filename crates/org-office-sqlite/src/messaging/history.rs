@@ -11,9 +11,9 @@ use super::super::organization::{all, number, one, text, whole};
 use super::files::attach_page_files;
 use super::rows::{message_row, MSG_SELECT};
 
-const FROM: &str = " CROSS JOIN messages m ON m.organization_id = h.organization_id AND m.id = h.message_id \
-    LEFT JOIN messaging_local_meta lm ON lm.organization_id = m.organization_id AND lm.message_id = m.id \
-    WHERE h.organization_id = ?1 AND h.conversation_id = ?2";
+const MESSAGE_JOIN: &str =
+    " CROSS JOIN messages m ON m.organization_id = h.organization_id AND m.id = h.message_id";
+const LOCAL_META_JOIN: &str = " LEFT JOIN messaging_local_meta lm ON lm.organization_id = m.organization_id AND lm.message_id = m.id";
 const WIRE_SEQUENCE: &str = "h.wire_seq";
 
 pub(super) fn install_attachment_flags(db: &Connection) -> rusqlite::Result<()> {
@@ -69,10 +69,21 @@ fn filtered(
     args: &mut Vec<Value>,
     filter: ConversationMessageFilter<'_>,
     index: &str,
+    hydrate: bool,
 ) -> Result<(), EngineError> {
     sql.push_str(&format!(
-        " FROM messaging_history_order h INDEXED BY {index}{FROM}"
+        " FROM messaging_history_order h INDEXED BY {index}"
     ));
+    // The history projection already has the sender and order keys. Only the
+    // top-level predicate or message hydration needs the original message row.
+    let needs_message = hydrate || filter.top_level_only;
+    if needs_message {
+        sql.push_str(MESSAGE_JOIN);
+    }
+    if hydrate {
+        sql.push_str(LOCAL_META_JOIN);
+    }
+    sql.push_str(" WHERE h.organization_id = ?1 AND h.conversation_id = ?2");
     if let Some(thread) = filter.thread_id {
         sql.push_str(" AND h.thread_id = ?");
         args.push(text(thread));
@@ -97,7 +108,12 @@ fn filtered(
         args.push(Value::Integer(before));
     }
     if let Some(member) = filter.skip_sender {
-        sql.push_str(" AND m.sender_employee_id IS NOT ?");
+        sql.push_str(if needs_message {
+            " AND m.sender_employee_id IS NOT ?"
+        } else {
+            // The projection stores a missing sender as the empty string.
+            " AND h.sender_employee_id != ?"
+        });
         args.push(text(member.as_str()));
     }
     if filter.top_level_only {
@@ -163,7 +179,13 @@ pub(super) fn page_statement(
 ) -> Result<(String, Vec<Value>), EngineError> {
     let mut sql = format!("SELECT {MSG_SELECT}, {WIRE_SEQUENCE}");
     let mut args = vec![text(scope), text(conversation_id.as_str())];
-    filtered(&mut sql, &mut args, filter, chronological_index(filter))?;
+    filtered(
+        &mut sql,
+        &mut args,
+        filter,
+        chronological_index(filter),
+        true,
+    )?;
     let order = if newest { "DESC" } else { "ASC" };
     sql.push_str(&format!(
         " ORDER BY h.created_at {order}, h.local_seq {order}, h.message_id {order} LIMIT ?"
@@ -261,7 +283,7 @@ fn wire_prefix(
     }
     let mut sql = "SELECT h.created_at, h.local_seq, h.message_id".to_owned();
     let mut args = vec![text(scope), text(conversation_id.as_str())];
-    filtered(&mut sql, &mut args, filter, index)?;
+    filtered(&mut sql, &mut args, filter, index, false)?;
     let mut positions = all(db, &sql, args, |row| {
         Ok(MessagePosition {
             created_at: row.get(0)?,
@@ -311,6 +333,12 @@ pub(super) fn count(
 ) -> Result<u64, EngineError> {
     let mut sql = "SELECT count(*)".to_owned();
     let mut args = vec![text(scope), text(conversation_id.as_str())];
-    filtered(&mut sql, &mut args, filter, chronological_index(filter))?;
+    filtered(
+        &mut sql,
+        &mut args,
+        filter,
+        chronological_index(filter),
+        false,
+    )?;
     Ok(one(db, &sql, args, |row| number(row, 0))?.unwrap_or_default())
 }

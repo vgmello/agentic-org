@@ -887,6 +887,73 @@ fn watcher_seeks_to_the_judged_watermark_for_an_ordered_origin() {
 }
 
 #[test]
+fn history_count_uses_projected_senders_and_keeps_the_top_level_filter() {
+    let (mut db, _dir) = fixture(10_000);
+    let conv = conversation_ids().remove(0);
+    let caller = Id::parse(SENDER).unwrap();
+    db.execute(
+        "UPDATE messages
+            SET sender_employee_id = CASE WHEN origin_sequence % 80 = 0 THEN ?2 END,
+                sender_kind = CASE WHEN origin_sequence % 80 = 0 THEN 'employee' ELSE 'office' END,
+                sender_office_id = CASE WHEN origin_sequence % 80 != 0 THEN ?3 END
+          WHERE organization_id = ?1 AND origin_sequence % 40 = 0",
+        params![ORG, VIEWER, OFFICE],
+    )
+    .unwrap();
+    db.execute(
+        "UPDATE messages
+            SET thread_root_id = (SELECT root.id FROM messages root
+                 WHERE root.organization_id = ?1 AND root.origin_sequence = 160),
+                also_in_channel = (origin_sequence = 280)
+          WHERE organization_id = ?1 AND origin_sequence IN (240, 280)",
+        [ORG],
+    )
+    .unwrap();
+    db.execute(
+        "UPDATE messaging_local_meta SET local_seq = local_seq
+          WHERE organization_id = ?1 AND local_seq % 40 = 0",
+        [ORG],
+    )
+    .unwrap();
+    let anchor = db
+        .query_row(
+            "SELECT created_at, id FROM messages WHERE organization_id = ?1 AND origin_sequence = 200",
+            [ORG],
+            |row| {
+                Ok(MessagePosition {
+                    created_at: row.get(0)?,
+                    local_seq: 200,
+                    id: row.get(1)?,
+                })
+            },
+        )
+        .unwrap();
+    let filter = ConversationMessageFilter {
+        after_position: Some(&anchor),
+        before_sequence: Some(9_801),
+        skip_sender: Some(&caller),
+        ..Default::default()
+    };
+    let steps = profile_steps(&mut db);
+    assert_eq!(history::count(&db, ORG, &conv, filter).unwrap(), 240);
+    let count_steps = steps.load(Ordering::Relaxed);
+    assert!((1..=7_000).contains(&count_steps), "{count_steps} steps");
+    assert_eq!(
+        history::count(
+            &db,
+            ORG,
+            &conv,
+            ConversationMessageFilter {
+                top_level_only: true,
+                ..filter
+            }
+        )
+        .unwrap(),
+        239
+    );
+}
+
+#[test]
 fn history_seeks_a_rare_pair_of_attachment_flags() {
     let conv = conversation_ids().remove(0);
     let mut costs = Vec::new();
