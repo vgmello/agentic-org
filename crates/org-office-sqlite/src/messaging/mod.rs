@@ -207,7 +207,13 @@ pub(super) fn messaging_schema_digest() -> String {
     .to_hex()
 }
 
+fn register_messaging_queries(db: &Connection) -> Result<(), EngineError> {
+    inbox::register_ask_predicates(db)
+        .map_err(|error| failed(db, "registering messaging query functions", &error))
+}
+
 pub(super) fn create_messaging_schema(db: &Connection) -> Result<(), EngineError> {
+    register_messaging_queries(db)?;
     let digest = messaging_schema_digest();
     let create = || -> rusqlite::Result<()> {
         db.execute_batch("BEGIN IMMEDIATE")?;
@@ -280,6 +286,7 @@ pub(super) fn open_messaging_writer(msg_path: &Path) -> Result<(Connection, bool
         match open_writer(msg_path) {
             Ok(conn) if messaging_schema_matches(&conn)? => {
                 protect_messaging_file(msg_path)?;
+                register_messaging_queries(&conn)?;
                 ensure_query_layout(&conn)?;
                 return Ok((conn, false));
             }
@@ -323,7 +330,9 @@ pub(super) fn open_messaging_replacement(new_path: &Path) -> Result<Connection, 
 }
 
 pub(super) fn open_messaging_reader(msg_path: &Path) -> Result<Connection, EngineError> {
-    connect_reader(msg_path)
+    let db = connect_reader(msg_path)?;
+    register_messaging_queries(&db)?;
+    Ok(db)
 }
 
 pub(super) fn put_messaging_cursor(db: &Connection, cursor: &Cursor) -> Result<(), EngineError> {

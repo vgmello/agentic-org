@@ -51,7 +51,6 @@ fn open_connection(path: &Path, flags: OpenFlags) -> rusqlite::Result<Connection
     db.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true)?;
     db.execute_batch("PRAGMA temp_store = MEMORY; PRAGMA cache_size = -16000;")?;
     register_rfc3339_ms(&db)?;
-    super::messaging::inbox::register_ask_predicates(&db)?;
     Ok(db)
 }
 

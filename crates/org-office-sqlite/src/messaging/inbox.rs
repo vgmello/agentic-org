@@ -140,7 +140,7 @@ pub(crate) fn classify_read_requests(db: &Connection) -> rusqlite::Result<()> {
     Ok(())
 }
 
-pub(crate) fn register_ask_predicates(db: &Connection) -> rusqlite::Result<()> {
+pub(super) fn register_ask_predicates(db: &Connection) -> rusqlite::Result<()> {
     let flags = FunctionFlags::SQLITE_UTF8
         | FunctionFlags::SQLITE_DETERMINISTIC
         | FunctionFlags::SQLITE_DIRECTONLY;
