@@ -1,4 +1,4 @@
-import { decodeAttachmentMetaList, type AttachmentMeta } from '$lib/platform/http/attachments';
+import { decodeAttachmentMetaList, type AttachmentMeta } from '$lib/platform/http/attachments-meta';
 
 export interface MessageAttachmentFilter {
 	has_image?: boolean;

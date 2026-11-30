@@ -1,5 +1,5 @@
 import type { Member, OrgSnapshot, Team } from '$lib/proto';
-import { decodeAttachmentMetaList } from '$lib/platform/http/attachments';
+import { decodeAttachmentMetaList } from '$lib/platform/http/attachments-meta';
 import { isOpen } from './present';
 import type { PrivateNote } from './private-note-types';
 import type {

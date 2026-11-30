@@ -1,5 +1,5 @@
 import { formatUuidV7 } from '$lib/platform/http/clock';
-import { decodeAttachmentMetaList } from '$lib/platform/http/attachments';
+import { decodeAttachmentMetaList } from '$lib/platform/http/attachments-meta';
 import {
 	asApiErrorCode,
 	gatewayStatusCode,

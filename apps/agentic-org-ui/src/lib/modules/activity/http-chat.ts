@@ -1,4 +1,4 @@
-import { decodeAttachmentMetaList, type AttachmentMeta } from '$lib/platform/http/attachments';
+import { decodeAttachmentMetaList, type AttachmentMeta } from '$lib/platform/http/attachments-meta';
 import { asNum, asRec, asStr } from '$lib/platform/http/decode';
 import { unwrapGatewayResult, type GatewayHttpTransport } from '$lib/platform/http/gateway-errors';
 import { toAppError, type AppError } from '$lib/proto';
