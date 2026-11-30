@@ -264,6 +264,38 @@
           "expect_state": "No creation or charge."
         }
       ]
+    },
+    {
+      "name": "invalid_supplied_proof_is_terminal",
+      "setup": [
+        "A owns the active link and an existing office placement.",
+        "A signed otherwise valid update with a null or malformed supplied registration_proof."
+      ],
+      "steps": [
+        {
+          "action": "put_office_with_invalid_proof",
+          "operation": "register_endpoint",
+          "status": 403,
+          "code": "invalid_registration_proof",
+          "expect_state": "Preserve the existing placement and daily count.",
+          "expect_client_result": "Stop retrying and request enrollment again."
+        }
+      ]
+    },
+    {
+      "name": "invalid_par_callback_policy",
+      "setup": [
+        "A signed a well-formed PAR with a callback under a public HTTP host."
+      ],
+      "steps": [
+        {
+          "action": "start_popup_link",
+          "operation": "par",
+          "status": 400,
+          "code": "invalid_redirect_uri",
+          "expect_state": "No authorization grant was created."
+        }
+      ]
     }
   ]
 }

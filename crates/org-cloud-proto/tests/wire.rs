@@ -1,8 +1,8 @@
 use org_cloud_proto::*;
-use serde::{de::DeserializeOwned, Serialize};
+use serde::Serialize;
 use serde_json::Value;
 
-fn canonical<T: DeserializeOwned + Serialize>(input: &[u8]) -> Result<Value, InvalidJson> {
+fn canonical<T: WireMessage + Serialize>(input: &[u8]) -> Result<Value, InvalidJson> {
     let decoded = decode_json::<T>(input)?;
     serde_json::to_value(decoded).map_err(|_| InvalidJson)
 }
@@ -94,7 +94,7 @@ fn every_published_route_only_refers_to_published_shapes() {
             assert_eq!(operation["errors"]["429"]["schema"], "Error");
         }
     }
-    let callback = routes["browser_completion"]["query_schema"]
+    let callback = routes["browser_completion"]["success"]["303"]["query_schema"]
         .as_str()
         .unwrap();
     assert!(schema["$defs"].get(callback).is_some());

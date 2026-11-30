@@ -39,6 +39,10 @@ or `.ts.net`. The authorization page displays the return host and warns
 on a public host. The URL shape checks do not replace the server's
 authority and network policy.
 
+On an otherwise valid signed PAR, a string callback URI that fails the URI
+shape or return-host policy gets `400 invalid_redirect_uri`. A missing
+or non-string field gets `400 invalid_request`.
+
 ## Signed requests
 
 - Use [RFC 9421](https://www.rfc-editor.org/rfc/rfc9421.html) with Ed25519.
@@ -76,11 +80,12 @@ Send signed API responses with `Cache-Control: no-store` and bypass the edge
 cache. Browser consent and callbacks also send `Referrer-Policy: no-referrer`.
 Redact signatures, linking credentials and callback query values in logs.
 Only the browser flows carry authorization handles, callback code and state,
-or a device code in their designated URL parameters.
+or a device user code in their designated URL parameters.
 
 ## Linking and recovery
 
-PAR is valid for 300 seconds. The browser GET is read-only. One approval
+PAR is valid for 300 seconds. The browser GET renders consent or redirects
+to sign-in. A separate authenticated approval
 mints a single-use, 60-second code bound to the approved PAR, exact return
 URI and initiating key. The token request binds PKCE S256 to the grant.
 The signed device poll is bound to its initiating key. A `slow_down` adds
@@ -97,6 +102,10 @@ result. Account details describe only a current link. Status exposes no
 prospective or previous account. Disabled and blocked links carry the
 reason in `relay_status` and return an empty relay list.
 
+Relinking to another account starts a 72-hour hold. After unlink, the
+service remembers the previous account for 30 days and applies the same
+hold to a different account during that time.
+
 Consumption, key and account eligibility, capacity, link or hold and the
 correlated outcome commit together. Hold resolution rechecks account capacity
 and control in the transfer transaction. A transfer at capacity leaves
@@ -107,7 +116,7 @@ correlation with the restored or new key.
 
 ## Rotation and registrations
 
-Rotation preserves the old key for relay admission during overlap. It never
+Rotation preserves the old key for relay admission for up to 30 days. It never
 authorizes old-key API requests. The current key retains the last rotation's
 `from_endpoint_id` even after overlap ends or the HQ unlinks. Recover a lost
 rotation only when that value matches the intended old key and the candidate
@@ -131,13 +140,18 @@ ID, the path endpoint's raw 32-byte ID, and a single kind byte (1 office,
 2 enrollment). Verify with the path key. The nominated HQ key must belong to
 this link's key history. Encode the 64-byte signature as canonical unpadded
 base64url. Every creation or recreation needs proof. An update can omit it;
-if provided it must verify. Promotion to active office clears expiry.
+if provided it must verify. On an otherwise valid request from the active
+HQ, an invalid supplied proof, even one with a malformed value or explicit
+null, gets `403 invalid_registration_proof`. A missing proof on creation
+or recreation gets the same result. Check the proof separately from general
+body shape errors so HQ can stop retrying and request re-enrollment.
+Promotion to active office clears expiry.
 Pending offices and all enrollment placements expire.
 
 Charge one daily registration for each committed creation or recreation.
 Retrying a committed request against the same existing placement and
-promoting an office incur no extra charge. The creation, charge and replay
-entry commit together. The UTC-day count follows the same immutable link
+promoting an office incur no extra charge. The creation, charge and admission
+changelog entry commit together. The UTC-day count follows the same immutable link
 history across rekey, revert, unlink, relink and account transfer.
 
 ## Running the checks

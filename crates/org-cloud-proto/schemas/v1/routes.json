@@ -11,7 +11,15 @@
         "body": {
           "content_type": "application/json",
           "schema": "ParRequest"
-        }
+        },
+        "field_validation_errors": [
+          {
+            "field": "redirect_uri",
+            "status": 400,
+            "code": "invalid_redirect_uri",
+            "condition": "A supplied string fails callback URI syntax, scheme or permitted host policy."
+          }
+        ]
       },
       "success": {
         "201": {
@@ -77,14 +85,12 @@
           "body": null,
           "required_headers": [
             "Location"
-          ]
+          ],
+          "purpose": "sign_in"
         }
       },
       "errors": {
         "400": {
-          "content_type": "text/html"
-        },
-        "403": {
           "content_type": "text/html"
         },
         "410": {
@@ -467,7 +473,15 @@
           "content_type": "application/json",
           "schema": "RegisterEndpoint"
         },
-        "path_schema": "EndpointPath"
+        "path_schema": "EndpointPath",
+        "field_validation_errors": [
+          {
+            "field": "registration_proof",
+            "status": 403,
+            "code": "invalid_registration_proof",
+            "condition": "An otherwise valid request from the active HQ supplies an invalid proof, or omits it on creation or recreation."
+          }
+        ]
       },
       "success": {
         "204": {
@@ -584,8 +598,21 @@
     }
   },
   "browser_completion": {
-    "status": 303,
-    "target": "original PAR redirect_uri",
-    "query_schema": "CallbackQuery"
+    "trigger": "separate authenticated consent action",
+    "success": {
+      "303": {
+        "body": null,
+        "required_headers": [
+          "Location"
+        ],
+        "target": "original PAR redirect_uri",
+        "query_schema": "CallbackQuery"
+      }
+    },
+    "errors": {
+      "403": {
+        "content_type": "text/html"
+      }
+    }
   }
 }

@@ -654,6 +654,162 @@
         }
       },
       "valid": true
+    },
+    {
+      "schema": "RotateRequest",
+      "value": [
+        "abababababababababababababababababababababababababababababababab"
+      ],
+      "valid": false
+    },
+    {
+      "schema": "DevicePollRequest",
+      "value": [
+        "example"
+      ],
+      "valid": false
+    },
+    {
+      "schema": "Error",
+      "value": [
+        "invalid_grant",
+        "failure",
+        1800000000
+      ],
+      "valid": false
+    },
+    {
+      "schema": "HqStatus",
+      "value": {
+        "status": "linked",
+        "account_id": "02af00e4-06d2-4a40-9a11-6f3a864d8aa3",
+        "email": "user@example.test",
+        "limits": [
+          3,
+          25,
+          10,
+          50
+        ],
+        "linked_at": 1800000000,
+        "tier": "free",
+        "counts": {
+          "linked_hqs": 1,
+          "office_endpoints": 2,
+          "enrollment_endpoints": 0,
+          "registrations_per_day": 2
+        },
+        "relay_urls": [
+          "https://relay.example.test"
+        ],
+        "relay_status": "eligible",
+        "previous_hq": {
+          "endpoint_id": "2222222222222222222222222222222222222222222222222222222222222222",
+          "overlap_expires_at": 1800000000
+        },
+        "last_rotation": {
+          "from_endpoint_id": "2222222222222222222222222222222222222222222222222222222222222222"
+        },
+        "last_link_attempt": {
+          "grant_id": "AAAAAAAAAAAAAAAAAAAAAA",
+          "status": "linked"
+        }
+      },
+      "valid": false
+    },
+    {
+      "schema": "RegisterEndpoint",
+      "value": {
+        "kind": "office",
+        "state": "pending",
+        "expires_at": 1800000000,
+        "registration_proof": [
+          "1111111111111111111111111111111111111111111111111111111111111111",
+          "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "schema": "RegisterEndpoint",
+      "value": {
+        "kind": {
+          "office": null
+        },
+        "state": "active"
+      },
+      "valid": false
+    },
+    {
+      "schema": "RegisterEndpoint",
+      "value": {
+        "kind": "office",
+        "state": {
+          "active": null
+        }
+      },
+      "valid": false
+    },
+    {
+      "schema": "HqStatus",
+      "value": {
+        "status": "unlinked",
+        "reason": {
+          "not_linked": null
+        }
+      },
+      "valid": false
+    },
+    {
+      "schema": "HqStatus",
+      "value": [
+        "unlinked",
+        "not_linked"
+      ],
+      "valid": false
+    },
+    {
+      "schema": "HqStatus",
+      "value": [
+        "unlinked",
+        {
+          "reason": "not_linked"
+        }
+      ],
+      "valid": false
+    },
+    {
+      "schema": "HqStatus",
+      "value": {
+        "status": "unlinked",
+        "reason": "not_linked",
+        "last_link_attempt": [
+          "linked",
+          "AAAAAAAAAAAAAAAAAAAAAA"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "schema": "RelinkPending",
+      "value": {
+        "status": {
+          "relink_pending": null
+        },
+        "hold_until": 1800000000
+      },
+      "valid": false
+    },
+    {
+      "schema": "Error",
+      "value": {
+        "code": "limit_reached",
+        "message": "Limit reached",
+        "server_time": 1800000000,
+        "limit": {
+          "linked_hqs": null
+        }
+      },
+      "valid": false
     }
   ],
   "reject_raw": [

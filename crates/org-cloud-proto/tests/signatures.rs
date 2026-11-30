@@ -1,11 +1,14 @@
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use base64::Engine;
 use org_cloud_proto::{
-    decode_json, RotateRequest, MAX_SIGNATURE_SKEW_SECONDS, REGISTRATION_PROOF_DOMAIN,
+    decode_json, EndpointId, RotateRequest, MAX_SIGNATURE_SKEW_SECONDS, REGISTRATION_PROOF_DOMAIN,
+    ROUTES_JSON,
 };
 use ring::signature::{UnparsedPublicKey, ED25519};
 use serde::Deserialize;
+use serde_json::Value;
 use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
 
 fn hex(bytes: &str) -> Vec<u8> {
     assert_eq!(bytes.len() % 2, 0);
@@ -127,14 +130,50 @@ impl Signature {
     }
 }
 
-fn check_http(vector: &HttpVector, origin: &str) -> Result<(), &'static str> {
+// For these fixed-profile vectors the fields contain no commas inside members.
+// Use keyed comparisons so field coalescing and label order do not affect a signature.
+fn dictionary(field: Option<String>) -> Result<BTreeMap<String, String>, &'static str> {
+    let field = field.ok_or("invalid_signature")?;
+    let mut members = BTreeMap::new();
+    for member in field.split(',') {
+        let (label, value) = member.trim().split_once('=').ok_or("invalid_signature")?;
+        if members.insert(label.to_owned(), value.to_owned()).is_some() {
+            return Err("invalid_signature");
+        }
+    }
+    Ok(members)
+}
+
+fn expects_body(routes: &Value, method: &str, path: &str) -> Result<bool, &'static str> {
+    let route = routes["operations"]
+        .as_object()
+        .unwrap()
+        .values()
+        .find(|route| {
+            if route["method"] != method || route["auth"] == "browser_session" {
+                return false;
+            }
+            let listed = route["path"].as_str().unwrap();
+            if let Some(prefix) = listed.strip_suffix("{endpoint_id}") {
+                path.strip_prefix(prefix)
+                    .is_some_and(|id| EndpointId::try_from(id.to_owned()).is_ok())
+            } else {
+                path == listed
+            }
+        });
+    route
+        .map(|route| !route["request"]["body"].is_null())
+        .ok_or("invalid_request")
+}
+
+fn check_http(vector: &HttpVector, origin: &str, routes: &Value) -> Result<(), &'static str> {
     let path = vector
         .target_uri
         .strip_prefix(origin)
         .filter(|path| path.starts_with('/'))
         .ok_or("invalid_request")?;
-    let has_body = matches!(vector.method.as_str(), "POST" | "PUT");
-    if path.contains(['?', '#']) || (!has_body && !vector.body_utf8.is_empty()) {
+    let has_body = expects_body(routes, &vector.method, path)?;
+    if !has_body && !vector.body_utf8.is_empty() {
         return Err("invalid_request");
     }
 
@@ -165,25 +204,24 @@ fn check_http(vector: &HttpVector, origin: &str) -> Result<(), &'static str> {
     if actual != labels {
         return Err("invalid_signature");
     }
-    let claimed_input = vector
+    let expected_input: BTreeMap<_, _> = vector
         .signatures
         .iter()
-        .map(|entry| format!("{}={}", entry.label, entry.parameters(components)))
-        .collect::<Vec<_>>()
-        .join(", ");
-    if vector.header("Signature-Input").as_deref() != Some(claimed_input.as_str()) {
+        .map(|entry| (entry.label.clone(), entry.parameters(components)))
+        .collect();
+    if dictionary(vector.header("Signature-Input"))? != expected_input {
         return Err("invalid_signature");
     }
-    let field = vector.header("Signature").ok_or("invalid_signature")?;
-    let signatures: Vec<&str> = field.split(", ").collect();
+    let signatures = dictionary(vector.header("Signature"))?;
     if signatures.len() != labels.len() {
         return Err("invalid_signature");
     }
 
-    for (input, value) in vector.signatures.iter().zip(signatures) {
-        let bytes = value
-            .strip_prefix(&format!("{}=:", input.label))
-            .and_then(|s| s.strip_suffix(':'))
+    for input in &vector.signatures {
+        let bytes = signatures
+            .get(&input.label)
+            .and_then(|value| value.strip_prefix(':'))
+            .and_then(|value| value.strip_suffix(':'))
             .ok_or("invalid_signature")?;
         let signature = STANDARD.decode(bytes).map_err(|_| "invalid_signature")?;
         let nonce = URL_SAFE_NO_PAD
@@ -239,8 +277,9 @@ fn reconstructs_http_signature_bytes_and_checks_verdicts() {
     let examples: HttpVectors =
         serde_json::from_str(include_str!("../test-vectors/v1/http-signatures.json")).unwrap();
     assert_eq!(examples.version, 1);
+    let routes: Value = serde_json::from_str(ROUTES_JSON).unwrap();
     for example in examples.vectors {
-        let result = check_http(&example, &examples.origin);
+        let result = check_http(&example, &examples.origin, &routes);
         assert_eq!(
             result.err().unwrap_or("accepted"),
             example.expected,

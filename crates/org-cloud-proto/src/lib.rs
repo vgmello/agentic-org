@@ -29,8 +29,41 @@ impl std::fmt::Display for InvalidJson {
 
 impl std::error::Error for InvalidJson {}
 
+mod sealed {
+    pub trait Sealed {}
+}
+
+/// A top-level JSON body or parameter object defined by the public v1 contract.
+pub trait WireMessage: DeserializeOwned + sealed::Sealed {}
+
+macro_rules! wire_messages {
+    ($($message:ty),* $(,)?) => {$(
+        impl sealed::Sealed for $message {}
+        impl WireMessage for $message {}
+    )*};
+}
+
+wire_messages!(
+    AuthorizeQuery,
+    CallbackQuery,
+    DevicePollRequest,
+    DeviceStartRequest,
+    DeviceStartResponse,
+    EndpointPath,
+    ErrorEnvelope,
+    HqStatus,
+    LinkCompleted,
+    ParRequest,
+    ParResponse,
+    RegisterEndpoint,
+    RelinkPending,
+    RotateRequest,
+    RotateResponse,
+    TokenRequest,
+);
+
 /// Decode directly from the wire bytes, before an intermediate JSON map can
 /// lose duplicate keys. Returned errors omit input data.
-pub fn decode_json<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, InvalidJson> {
+pub fn decode_json<T: WireMessage>(bytes: &[u8]) -> Result<T, InvalidJson> {
     serde_json::from_slice(bytes).map_err(|_| InvalidJson)
 }
