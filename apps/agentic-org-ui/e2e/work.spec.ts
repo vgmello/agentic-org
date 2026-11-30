@@ -187,6 +187,60 @@ test('TASK-98.5: switching organizations clears the global Work capture attempt'
 	await expect(capture.getByRole('button', { name: 'Retry save' })).toHaveCount(0);
 });
 
+type HeldCapture = { ready: Promise<void>; release: () => void; stepWrites: number };
+
+test('TASK-98.5: a late Work create cannot add checklist steps after leaving capture', async ({
+	page
+}) => {
+	await open(page);
+	await page.evaluate(async () => {
+		const path = '/e2e/fakes/modules/workitems.ts';
+		const { workItemsApi } = (await import(path)) as typeof import('./fakes/modules/workitems');
+		const create = workItemsApi.create;
+		const addSteps = workItemsApi.addSteps;
+		const ready = Promise.withResolvers<void>();
+		const gate = Promise.withResolvers<void>();
+		const capture = { ready: ready.promise, release: gate.resolve, stepWrites: 0 };
+		(window as typeof window & { __heldCapture: HeldCapture }).__heldCapture = capture;
+		workItemsApi.create = async (...args) => {
+			const created = await create(...args);
+			ready.resolve();
+			await gate.promise;
+			return created;
+		};
+		workItemsApi.addSteps = (...args) => {
+			capture.stepWrites++;
+			return addSteps(...args);
+		};
+	});
+	await page.getByRole('button', { name: 'New task' }).click();
+	const dialog = page.getByRole('dialog', { name: /New task/ });
+	await dialog.getByLabel('Title').fill('A save that finishes after leaving');
+	await dialog.getByLabel('Accountable team').selectOption('platform');
+	await dialog
+		.getByLabel('Acceptance criteria (optional)')
+		.fill('Write only while capture is open');
+	await dialog.getByRole('button', { name: 'Create task' }).click();
+	await page.evaluate(
+		() => (window as typeof window & { __heldCapture: HeldCapture }).__heldCapture.ready
+	);
+
+	await page
+		.getByRole('link', { name: 'Lumen Labs home', includeHidden: true })
+		.evaluate((link) => (link as HTMLAnchorElement).click());
+	await expect(page).toHaveURL(/\/home$/);
+	await expect(dialog).toBeHidden();
+
+	const stepWrites = await page.evaluate(async () => {
+		const capture = (window as typeof window & { __heldCapture: HeldCapture }).__heldCapture;
+		capture.release();
+		await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+		return capture.stepWrites;
+	});
+	expect(stepWrites).toBe(0);
+	await expect(page.getByText(/Task T-A\d+ saved\./)).toHaveCount(0);
+});
+
 async function selectSavedFilter(page: Page, id: string) {
 	await page.getByTestId('work-filter-btn').click();
 	await page.getByTestId('saved-filters').locator(`[data-filter="${id}"]`).click();

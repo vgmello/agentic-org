@@ -38,6 +38,18 @@ export interface ResolvedLocationTarget {
 	highlight?: string;
 }
 
+export function findChatThreadRoot(
+	state: ChatState | undefined,
+	conversation: string | undefined,
+	root: string | undefined
+): ChatMessage | undefined {
+	if (!conversation || !root) return undefined;
+	return state?.messages.find(
+		(message) =>
+			message.id === root && message.conversation_id === conversation && !message.thread_root_id
+	);
+}
+
 export function resolveChatLocation(
 	chatState: ChatState,
 	loc: ChatLocation
@@ -50,21 +62,12 @@ export function resolveChatLocation(
 			loc.view === 'mentions' || loc.view === 'threads' || !general
 				? { type: loc.view === 'threads' ? 'threads' : 'mentions' }
 				: { type: 'conversation', id: general.id };
-		return { view, query: loc.query ?? '' };
+		return { view, query: loc.query ?? '', threadRoot: loc.thread };
 	}
-	let threadRoot: string | undefined;
-	if (found.thread) threadRoot = found.thread.id;
-	else if (found.message && repliesTo(chatState, found.message.id).length)
-		threadRoot = found.message.id;
-	if (
-		loc.thread &&
-		chatState.messages.some(
-			(m) =>
-				m.id === loc.thread && m.conversation_id === found.conversation!.id && !m.thread_root_id
-		)
-	) {
-		threadRoot = loc.thread;
-	}
+	const threadRoot =
+		loc.thread ??
+		found.thread?.id ??
+		(found.message && repliesTo(chatState, found.message.id).length ? found.message.id : undefined);
 	return {
 		view: { type: 'conversation', id: found.conversation.id },
 		query: loc.query ?? '',

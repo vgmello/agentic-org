@@ -377,6 +377,24 @@ for (const movedOn of [false, true]) {
 	});
 }
 
+test('TASK-98.5: an unavailable Chat thread never falls back to the main composer', async ({
+	page
+}) => {
+	await open(page);
+	await go(page, 'release-v1');
+	await expect(page).toHaveURL(/[?&]c=/);
+	const target = new URL(page.url());
+	target.searchParams.set('thread', 'older-root-outside-the-snapshot');
+	await visit(page, target.pathname + target.search);
+
+	const notice = page.getByTestId('chat-thread-unavailable');
+	await expect(notice).toContainText('This thread is unavailable.');
+	await expect(page.getByTestId('composer')).toHaveCount(0);
+	await notice.getByRole('button', { name: 'Continue in conversation' }).click();
+	await expect(page).not.toHaveURL(/[?&]thread=/);
+	await expect(page.getByTestId('composer')).toBeVisible();
+});
+
 test('CHAT-13/15 BUG-44: opening a search result uses its destination thread', async ({ page }) => {
 	await open(page);
 	await go(page, 'release-v1');

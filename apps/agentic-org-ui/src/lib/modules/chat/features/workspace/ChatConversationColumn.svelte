@@ -8,6 +8,7 @@
 	import Info from '@lucide/svelte/icons/info';
 	import Unplug from '@lucide/svelte/icons/unplug';
 	import Callout from '$lib/components/Callout.svelte';
+	import { Button } from '$lib/components/ui/button';
 	import { useAttachmentOrgId } from '$lib/components/attachments/context';
 	import { subscribeAttachmentsSessionEnded } from '$lib/platform/http/attachments-runtime';
 	import {
@@ -67,6 +68,7 @@
 		highlight,
 		typing,
 		compose,
+		leaveMissingThread,
 		cannotRun,
 		pendingHere,
 		actions,
@@ -116,6 +118,7 @@
 		highlight: string | undefined;
 		typing: string | undefined;
 		compose: ComposerState | undefined;
+		leaveMissingThread?: () => void;
 		cannotRun: readonly string[];
 		pendingHere: PendingMessage[];
 		actions: ChatMessageActions;
@@ -303,7 +306,16 @@
 		</div>
 	{/if}
 
-	{#if conversation && !searching}
+	{#if leaveMissingThread}
+		<Callout role="status" data-testid="chat-thread-unavailable" class="mx-4 mb-3">
+			<div class="flex flex-wrap items-center justify-between gap-2">
+				<p>This thread is unavailable.</p>
+				<Button type="button" variant="outline" size="sm" onclick={() => leaveMissingThread?.()}>
+					Continue in conversation
+				</Button>
+			</div>
+		</Callout>
+	{:else if conversation && !searching}
 		<div class="px-5 pb-1 text-xs/5 text-fg-muted" aria-live="polite" data-testid="typing">
 			{typing ?? ' '}
 		</div>

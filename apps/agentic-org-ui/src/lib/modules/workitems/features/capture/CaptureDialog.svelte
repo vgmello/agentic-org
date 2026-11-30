@@ -19,6 +19,7 @@
 	} from '$lib/platform/http/attachments';
 	import { Dialog, DialogContent } from '$lib/components/ui/dialog';
 	import AttachmentField from '$lib/components/attachments/AttachmentField.svelte';
+	import { useAttachmentOrgId } from '$lib/components/attachments/context';
 	import {
 		revokeStagedPreviews,
 		stagedUploadIds,
@@ -85,6 +86,8 @@
 	const uid = $props.id();
 	const shellAi = useShellAi();
 	const notifications = useNotifications();
+	const getActiveOrgId = useAttachmentOrgId();
+	let mounted = true;
 	let shellData: ReturnType<typeof useShellData> | undefined;
 	try {
 		shellData = useShellData();
@@ -190,7 +193,12 @@
 		}
 	}
 
-	onDestroy(() => revokeStagedPreviews(files));
+	onDestroy(() => {
+		mounted = false;
+		revokeStagedPreviews(files);
+	});
+	const inCaptureScope = (orgId: string) =>
+		mounted && organizationId === orgId && (getActiveOrgId?.() ?? orgId) === orgId;
 
 	function clearAttachments() {
 		if (attachmentField) attachmentField.clear();
@@ -379,8 +387,9 @@
 			open = false;
 		}
 
+		const orgId = organizationId;
 		await runTessIntakeBackground({
-			organizationId,
+			organizationId: orgId,
 			jobId,
 			payload,
 			stepsToAttach,
@@ -390,8 +399,8 @@
 			assigneeName: selectedAssigneeName,
 			finishJob: (id, meta) => notifications?.finishJob(id, meta),
 			failJob: (id, label, err, href) => notifications?.failJob(id, label, err, href),
-			oncreated,
-			onrefresh: () => void shellData?.refresh()
+			oncreated: (created) => inCaptureScope(orgId) && oncreated?.(created),
+			onrefresh: () => inCaptureScope(orgId) && void shellData?.refresh()
 		});
 	}
 	async function submit(event?: Event, retry?: ReturnType<typeof currentPayload>) {
@@ -414,9 +423,12 @@
 		busy = true;
 		const payload = retry ?? currentPayload(operationId || newId());
 		operationId = payload.operationId;
+		const orgId = organizationId;
 		try {
-			const created = await workItemsApi.create(organizationId, payload);
-			await persistDraftSteps(organizationId, created.id, stepsToAttach);
+			const created = await workItemsApi.create(orgId, payload);
+			if (!inCaptureScope(orgId)) return;
+			await persistDraftSteps(orgId, created.id, stepsToAttach);
+			if (!inCaptureScope(orgId)) return;
 			unconfirmedCreate = undefined;
 			toast.success(formatCreatedToast(type, created.ref, choices, assigneeId));
 			oncreated?.({ ...created, type });
@@ -428,7 +440,7 @@
 				open = false;
 			}
 		} catch (e) {
-			await handleCreateError(e, payload);
+			if (inCaptureScope(orgId)) await handleCreateError(e, payload);
 		} finally {
 			busy = false;
 		}
@@ -437,13 +449,12 @@
 		if (addAttempt) return addToExisting();
 		const attempt = unconfirmedCreate;
 		if (!attempt || busy || checking) return;
-		if (attempt.replay) {
-			await submit(undefined, attempt.payload);
-			return;
-		}
+		if (attempt.replay) return submit(undefined, attempt.payload);
 		checking = true;
+		const orgId = organizationId;
 		try {
-			const res = await workItemsApi.createOperation(organizationId, attempt.payload.operationId);
+			const res = await workItemsApi.createOperation(orgId, attempt.payload.operationId);
+			if (!inCaptureScope(orgId)) return;
 			if (res.state === 'applied') {
 				unconfirmedCreate = undefined;
 				open = false;
@@ -456,7 +467,7 @@
 				formError = 'Still waiting for confirmation from the office. Try Check status again.';
 			}
 		} catch (e) {
-			formError = toAppError(e).message;
+			if (inCaptureScope(orgId)) formError = toAppError(e).message;
 		} finally {
 			checking = false;
 		}
@@ -479,8 +490,10 @@
 		const { taskId, ...change } = attempt;
 		addingId = taskId;
 		formError = undefined;
+		const orgId = organizationId;
 		try {
-			const res = await workItemsApi.addToExisting(organizationId, taskId, change);
+			const res = await workItemsApi.addToExisting(orgId, taskId, change);
+			if (!inCaptureScope(orgId)) return;
 			addAttempt = undefined;
 			clearAttachments();
 			open = false;
@@ -488,6 +501,7 @@
 			onadded?.(res.ref);
 			await goto(resolve(taskHref(res.ref) as '/'));
 		} catch (e) {
+			if (!inCaptureScope(orgId)) return;
 			const error = toAppError(e);
 			if (
 				error.code === 'unavailable' ||

@@ -35,6 +35,7 @@
 	import {
 		buildChatPlaceUrl,
 		computeQueryNavigation,
+		findChatThreadRoot,
 		findNewMarkerMessageId,
 		resolveChatLocation,
 		scrollMessageIntoView
@@ -129,9 +130,7 @@
 		conversation && chatState ? conversationView(chatState, ctx, conversation.id) : undefined
 	);
 	const pins = $derived(conversation && chatState ? pinsIn(chatState, conversation.id) : []);
-	const root: ChatMessage | undefined = $derived(
-		ui.threadRoot && chatState ? chatState.messages.find((m) => m.id === ui.threadRoot) : undefined
-	);
+	const root = $derived(findChatThreadRoot(chatState, viewId, ui.threadRoot));
 	const threadConversation = $derived(
 		root && chatState
 			? chatState.conversations.find((c) => c.id === root.conversation_id)
@@ -487,6 +486,7 @@
 			highlight={ui.highlight}
 			{typing}
 			{compose}
+			leaveMissingThread={ui.threadRoot && !root ? ui.closeThread : undefined}
 			{cannotRun}
 			{pendingHere}
 			{actions}
