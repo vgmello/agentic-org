@@ -9,11 +9,14 @@ use org_office::project_docs::ports::ProjectDocsRead;
 use org_office::reviews::ports::ReviewsRead;
 use org_office::search::ports::SearchRead;
 use org_office::testkit_support::store_open::messaging_ops::{
-    MailboxCheckNotifyOp, OpenOwnerInboxRead, PeekUnreadRead,
+    ClaimMailboxReadOp, LocalTransitionInput, MailboxCheckNotifyOp, MailboxDeferOp,
+    OpenOwnerInboxRead, PeekUnreadRead,
 };
 use org_proto::chat::{
     ChatConversationsParams, ChatInboxParams, ChatMarkReadParams, ChatMessagesParams,
 };
+use org_proto::msg::{MessageLifecycleState, NotifyReason};
+use org_proto::org::Position;
 use rusqlite::{params, Connection, Transaction};
 
 use super::messaging::seed_org_with_two_people;
@@ -372,5 +375,89 @@ fn messaging_store_operations_p95_at_ten_thousand_messages_and_wal_checkpoint() 
             .all(|(_, elapsed)| *elapsed < Duration::from_millis(2)),
         "{timings:?}"
     );
+    store.close().unwrap();
+}
+
+#[test]
+#[ignore = "Run explicitly with --release to measure recipient snapshot writes"]
+fn mailbox_claim_and_due_snooze_p95_with_recipient_history() {
+    let place = Place::new();
+    let (store, owner, sender) = seed_org_with_two_people(&place, sqlite_engine());
+    let projection = place
+        .config(sqlite_engine(), Opening::Existing)
+        .projection_path();
+    let mut db =
+        Connection::open(projection.parent().unwrap().join("protected/messaging.db")).unwrap();
+    db.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
+    seed_history(&mut db, &owner, &sender);
+    store.close().unwrap();
+    let store = place.reopen(sqlite_engine());
+    let here = identity();
+    let message = id(FIRST_MESSAGE_ID + MESSAGE_COUNT).as_str().to_owned();
+    let mut wakes = Vec::with_capacity(64);
+    let mut claims = Vec::with_capacity(64);
+    for sample in 0..72 {
+        let snoozed = store
+            .run(MailboxDeferOp {
+                here: here.clone(),
+                input: LocalTransitionInput {
+                    id: message.clone(),
+                    to_member_id: owner.clone(),
+                    state: MessageLifecycleState::Snoozed,
+                    snoozed_until: Some(NOW.to_owned()),
+                    snooze_after_task: false,
+                    reason: None,
+                    now_utc: "2026-11-30T11:59:00Z".to_owned(),
+                    owner_office_id: here.office_id.clone(),
+                    origin_incarnation: here.journal_incarnation.as_str().to_owned(),
+                    org_position: Position { epoch: 1, seq: 1 },
+                    expired_waiting_person: false,
+                },
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(snoozed.state, MessageLifecycleState::Snoozed);
+
+        let started = Instant::now();
+        let candidates = store
+            .run(MailboxCheckNotifyOp {
+                here: here.clone(),
+                to_member_id: owner.clone(),
+                after_task: false,
+                urgent_only: false,
+                sweep_before_utc: NOW.to_owned(),
+                now_utc: NOW.to_owned(),
+            })
+            .unwrap()
+            .unwrap();
+        let wake = started.elapsed();
+        assert!(candidates.iter().any(|candidate| {
+            candidate.header.id == message
+                && candidate.reason == NotifyReason::Due
+                && candidate.header.state == MessageLifecycleState::Unread
+        }));
+
+        let started = Instant::now();
+        let claimed = store
+            .run(ClaimMailboxReadOp {
+                here: here.clone(),
+                to_member_id: owner.clone(),
+                id: Some(message.clone()),
+                now_utc: NOW.to_owned(),
+            })
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        let claim = started.elapsed();
+        assert_eq!(claimed.message.header.state, MessageLifecycleState::Read);
+        if sample >= 8 {
+            wakes.push(wake);
+            claims.push(claim);
+        }
+    }
+    wakes.sort_unstable();
+    claims.sort_unstable();
+    eprintln!("due snooze p95 {:?}", wakes[60]);
+    eprintln!("mailbox claim p95 {:?}", claims[60]);
     store.close().unwrap();
 }
