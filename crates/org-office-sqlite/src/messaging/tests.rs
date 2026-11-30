@@ -783,6 +783,44 @@ fn old_cursor_seeks_the_delivery_prefix_before_hydrating() {
 }
 
 #[test]
+fn recent_wire_cursor_uses_chronological_order_without_scanning_the_older_range() {
+    let (mut db, _dir) = fixture(10_000);
+    let conv = conversation_ids().remove(0);
+    db.execute_batch(&format!(
+        "UPDATE messages SET created_at = CASE origin_sequence
+               WHEN 9880 THEN '1900-01-01T00:00:00Z'
+               WHEN 9980 THEN '2100-01-01T00:00:00Z'
+               ELSE '2099-01-01T00:00:00Z' END
+          WHERE organization_id = '{ORG}' AND origin_sequence IN (20, 9840, 9860, 9880, 9980);
+         UPDATE messaging_local_meta SET local_seq = local_seq
+          WHERE organization_id = '{ORG}' AND local_seq IN (20, 9840, 9860, 9880, 9980);"
+    ))
+    .unwrap();
+    let steps = profile_steps(&mut db);
+    let page = history::page(
+        &db,
+        ORG,
+        &conv,
+        ConversationMessageFilter {
+            before_sequence: Some(9900),
+            ..Default::default()
+        },
+        true,
+        100,
+    )
+    .unwrap();
+    let sequences: Vec<_> = page.iter().map(|row| row.local_seq).collect();
+    let mut expected: Vec<_> = (7900..=9820).step_by(20).collect();
+    expected.extend([20, 9840, 9860]);
+    assert_eq!(sequences, expected);
+    let steps = steps.load(Ordering::Relaxed);
+    assert!(
+        (1..=7_000).contains(&steps),
+        "recent cursor VM steps: {steps}"
+    );
+}
+
+#[test]
 fn history_with_a_sparse_image_filter_skips_plain_messages() {
     let conv = conversation_ids().remove(0);
     let mut costs = Vec::new();

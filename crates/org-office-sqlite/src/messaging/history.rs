@@ -258,27 +258,33 @@ fn wire_prefix(
         text(scope),
         text(conversation_id.as_str()),
         Value::Integer(before),
-        whole((window + 1) as u64)?,
+        Value::Integer(i64::try_from(limit).unwrap_or(i64::MAX)),
+        whole(window as u64)?,
     ];
     let thread = if let Some(thread) = filter.thread_id {
         args.push(text(thread));
-        " AND thread_id = ?5"
+        " AND thread_id = ?6"
     } else {
         ""
     };
-    let eligible = one(
+    let range = format!(
+        "FROM messaging_history_order INDEXED BY {index}
+         WHERE organization_id = ?1 AND conversation_id = ?2{thread}"
+    );
+    // A cursor that excludes at most a page of rows can use the chronological
+    // seek directly. Only probe the older range if many newer rows are excluded.
+    let use_wire_order = one(
         db,
         &format!(
-            "SELECT count(*) FROM (
-               SELECT 1 FROM messaging_history_order INDEXED BY {index}
-               WHERE organization_id = ?1 AND conversation_id = ?2 AND wire_seq < ?3
-                 {thread} LIMIT ?4)"
+            "SELECT CASE WHEN EXISTS(SELECT 1 {range} AND wire_seq >= ?3 LIMIT 1 OFFSET ?4)
+                         THEN NOT EXISTS(SELECT 1 {range} AND wire_seq < ?3 LIMIT 1 OFFSET ?5)
+                         ELSE 0 END"
         ),
         args,
-        |row| number(row, 0),
+        |row| row.get::<_, bool>(0),
     )?
-    .unwrap_or_default();
-    if eligible > window as u64 {
+    .unwrap_or(false);
+    if !use_wire_order {
         return Ok(None);
     }
     let mut sql = "SELECT h.created_at, h.local_seq, h.message_id".to_owned();
