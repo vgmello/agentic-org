@@ -1549,6 +1549,20 @@ fn task81_snooze_unsnooze_isolation_ask_expiry_and_rebuild() {
             (snoozed_ch.state, snoozed_ch.triage_gen),
             (MessageLifecycleState::Snoozed, 1)
         );
+        // Reading before snoozing leaves a derived ask outcome in the live projection.
+        let read_ask = store
+            .run(snooze_transition_op(
+                &here,
+                &ask_id,
+                &owner,
+                MessageLifecycleState::Read,
+                None,
+                None,
+                &now,
+            ))
+            .unwrap()
+            .unwrap();
+        assert_eq!(read_ask.state, MessageLifecycleState::Read);
         let snoozed_ask = store
             .run(defer_transition_op(
                 &here,
