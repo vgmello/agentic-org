@@ -202,6 +202,15 @@ fn check_http(vector: &HttpVector, origin: &str, routes: &Value) -> Result<(), &
     if !has_body && !vector.body_utf8.is_empty() {
         return Err("invalid_request");
     }
+    if has_body
+        && !vector.header("Content-Type").is_some_and(|value| {
+            value.split(';').next().is_some_and(|media_type| {
+                media_type.trim().eq_ignore_ascii_case("application/json")
+            })
+        })
+    {
+        return Err("invalid_request");
+    }
 
     let components = if has_body {
         r#"("@method" "@target-uri" "content-digest")"#
@@ -265,7 +274,9 @@ fn check_http(vector: &HttpVector, origin: &str, routes: &Value) -> Result<(), &
         if nonce.len() != 16 {
             return Err("invalid_signature");
         }
-        let key = UnparsedPublicKey::new(&ED25519, hex(&input.keyid));
+        let endpoint =
+            EndpointId::try_from(input.keyid.clone()).map_err(|_| "invalid_signature")?;
+        let key = UnparsedPublicKey::new(&ED25519, hex(endpoint.get()));
         key.verify(input.base_utf8.as_bytes(), &signature)
             .map_err(|_| "invalid_signature")?;
         let reconstructed = format!(

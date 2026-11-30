@@ -89,7 +89,7 @@
       "success": {
         "200": {
           "content_type": "text/html",
-          "condition": "Live PAR and authenticated Clerk session with verified email.",
+          "condition": "Live PAR that has not been denied, with an authenticated Clerk session with verified email.",
           "displays": [
             "HQ display name when supplied",
             "short HQ key",
@@ -108,10 +108,16 @@
       },
       "errors": {
         "400": {
-          "content_type": "text/html"
+          "content_type": "text/html",
+          "condition": "Malformed or unknown request_uri."
+        },
+        "403": {
+          "content_type": "text/html",
+          "condition": "Live PAR with a terminal consent denial."
         },
         "410": {
-          "content_type": "text/html"
+          "content_type": "text/html",
+          "condition": "Known PAR at or beyond its handle deadline."
         }
       },
       "origin_role": "accounts"
@@ -145,7 +151,7 @@
             "invalid_grant"
           ],
           "code_conditions": {
-            "invalid_grant": "Unknown or consumed grant, wrong signer, or distinct approved grant while that HQ history has a pending hold. Also an expired authorization code or failed PKCE verification."
+            "invalid_grant": "Unknown or consumed grant, wrong signer, or distinct approved grant while that HQ history has a pending hold. Also an expired authorization code or failed PKCE verification. Also a target account that became ineligible after consent."
           }
         },
         "401": {
@@ -181,6 +187,11 @@
             "unavailable"
           ]
         }
+      },
+      "redemption": {
+        "unresolved_hold": "Consume a distinct otherwise redeemable grant with invalid_grant, preserving the pending hold and its grant ID until an atomic terminal outcome. A due but unresolved hold is pending.",
+        "capacity_refusal": "With no unresolved hold, consume the grant and atomically record limit_reached for that grant ID.",
+        "ineligible_account": "With no unresolved hold, consume the grant and atomically record cancelled for that grant ID."
       }
     },
     "device_start": {
@@ -283,7 +294,7 @@
             "invalid_grant"
           ],
           "code_conditions": {
-            "invalid_grant": "Unknown or consumed grant, wrong signer, or distinct approved grant while that HQ history has a pending hold.",
+            "invalid_grant": "Unknown or consumed grant, wrong signer, or distinct approved grant while that HQ history has a pending hold. Also a target account that became ineligible after consent.",
             "expired_token": "Known unused device grant for this signer at or after its deadline.",
             "access_denied": "The account denied this live grant.",
             "authorization_pending": "The live grant is awaiting the account's decision.",
@@ -329,6 +340,11 @@
             "unavailable"
           ]
         }
+      },
+      "redemption": {
+        "unresolved_hold": "Consume a distinct otherwise redeemable grant with invalid_grant, preserving the pending hold and its grant ID until an atomic terminal outcome. A due but unresolved hold is pending.",
+        "capacity_refusal": "With no unresolved hold, consume the grant and atomically record limit_reached for that grant ID.",
+        "ineligible_account": "With no unresolved hold, consume the grant and atomically record cancelled for that grant ID."
       }
     },
     "status": {
@@ -664,13 +680,14 @@
           "code": 1,
           "state": 1
         },
-        "state": "Original PAR state."
+        "state": "Original PAR state.",
+        "condition": "An approval wins the pending transition, or the original session repeats approval while its issued code is valid and unused."
       }
     },
     "errors": {
       "403": {
         "content_type": "text/html",
-        "condition": "Denied consent. Issue no code or callback redirect."
+        "condition": "Consent denial, approval after denial, or a confirmation retry not eligible for the original 303. A winning denial atomically closes the PAR. Return generic HTML without a code or callback redirect."
       }
     },
     "origin_role": "accounts"

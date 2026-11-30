@@ -354,6 +354,12 @@
         {
           "action": "repeat_confirmations_from_same_and_different_sessions",
           "expect_state": "Mint no additional code and disclose no code to a different session."
+        },
+        {
+          "action": "late_denial_after_approval",
+          "operation": "browser_completion",
+          "status": 403,
+          "expect_state": "Leave the approved record and the sole code intact. Issue no callback."
         }
       ]
     },
@@ -489,7 +495,19 @@
           "action": "refuse_in_owner_session",
           "operation": "browser_completion",
           "status": 403,
-          "expect_state": "Issue no code and no Location header; render generic HTML."
+          "expect_state": "Close pending PAR atomically and return generic HTML without a code or Location header."
+        },
+        {
+          "action": "another_request_tries_to_approve_the_denied_par",
+          "operation": "browser_completion",
+          "status": 403,
+          "expect_state": "Keep denial terminal. Issue no code or callback redirect."
+        },
+        {
+          "action": "reload_with_denied_live_handle",
+          "operation": "authorize",
+          "status": 403,
+          "expect_state": "Show generic HTML. Leave the grant denied."
         }
       ]
     },
@@ -540,7 +558,8 @@
     {
       "name": "second_redeem_preserves_pending_hold",
       "setup": [
-        "The current key A has a pending hold for grant G1 and a distinct approved grant G2."
+        "The current key A has a pending hold for grant G1 and a distinct approved grant G2.",
+        "A distinct approved device grant G3 remains valid when G1 comes due."
       ],
       "steps": [
         {
@@ -549,6 +568,13 @@
           "status": 400,
           "code": "invalid_grant",
           "expect_state": "Consume only G2. Keep the original hold, its G1 correlation and owner. Send no duplicate notice."
+        },
+        {
+          "action": "poll_approved_G3_at_hold_until_before_the_scheduled_resolver_runs",
+          "operation": "device_poll",
+          "status": 400,
+          "code": "invalid_grant",
+          "expect_state": "Consume G3, preserving the G1 hold, owner and recovery outcome until an atomic terminal resolution."
         },
         {
           "action": "recover_G1",
@@ -636,6 +662,162 @@
           "operation": "deregister_endpoint",
           "status": 401,
           "code": "replayed_nonce"
+        }
+      ]
+    },
+    {
+      "name": "browser_handle_errors_distinguish_expired_and_unknown",
+      "setup": [
+        "One known PAR has reached the handle deadline. Another supplied handle is unknown."
+      ],
+      "steps": [
+        {
+          "action": "get_authorize_for_unknown_handle",
+          "operation": "authorize",
+          "status": 400
+        },
+        {
+          "action": "get_authorize_for_expired_handle",
+          "operation": "authorize",
+          "status": 410
+        }
+      ]
+    },
+    {
+      "name": "token_terminal_at_capacity",
+      "setup": [
+        "G is approved for A. The account becomes at_capacity before redemption. There is no unresolved hold."
+      ],
+      "steps": [
+        {
+          "action": "redeem_approved_G",
+          "operation": "token",
+          "status": 403,
+          "code": "limit_reached",
+          "expect_state": "Consume G and atomically record its terminal outcome. Keep link and admission unchanged.",
+          "body_matches": {
+            "limit": "linked_hqs"
+          }
+        },
+        {
+          "action": "recover_lost_terminal_refusal_as_A",
+          "operation": "status",
+          "status": 200,
+          "body_matches": {
+            "last_link_attempt": {
+              "grant_id": "$G",
+              "status": "limit_reached"
+            }
+          }
+        },
+        {
+          "action": "conditions_recover_then_retry_G_with_a_fresh_signature",
+          "operation": "token",
+          "status": 400,
+          "code": "invalid_grant",
+          "expect_state": "The consumed grant remains terminal. Admission and prior ownership are unchanged."
+        }
+      ]
+    },
+    {
+      "name": "token_terminal_ineligible",
+      "setup": [
+        "G is approved for A. The account becomes ineligible before redemption. There is no unresolved hold."
+      ],
+      "steps": [
+        {
+          "action": "redeem_approved_G",
+          "operation": "token",
+          "status": 400,
+          "code": "invalid_grant",
+          "expect_state": "Consume G and atomically record its terminal outcome. Keep link and admission unchanged."
+        },
+        {
+          "action": "recover_lost_terminal_refusal_as_A",
+          "operation": "status",
+          "status": 200,
+          "body_matches": {
+            "last_link_attempt": {
+              "grant_id": "$G",
+              "status": "cancelled"
+            }
+          }
+        },
+        {
+          "action": "conditions_recover_then_retry_G_with_a_fresh_signature",
+          "operation": "token",
+          "status": 400,
+          "code": "invalid_grant",
+          "expect_state": "The consumed grant remains terminal. Admission and prior ownership are unchanged."
+        }
+      ]
+    },
+    {
+      "name": "device_poll_terminal_at_capacity",
+      "setup": [
+        "G is approved for A. The account becomes at_capacity before redemption. There is no unresolved hold."
+      ],
+      "steps": [
+        {
+          "action": "redeem_approved_G",
+          "operation": "device_poll",
+          "status": 403,
+          "code": "limit_reached",
+          "expect_state": "Consume G and atomically record its terminal outcome. Keep link and admission unchanged.",
+          "body_matches": {
+            "limit": "linked_hqs"
+          }
+        },
+        {
+          "action": "recover_lost_terminal_refusal_as_A",
+          "operation": "status",
+          "status": 200,
+          "body_matches": {
+            "last_link_attempt": {
+              "grant_id": "$G",
+              "status": "limit_reached"
+            }
+          }
+        },
+        {
+          "action": "conditions_recover_then_retry_G_with_a_fresh_signature",
+          "operation": "device_poll",
+          "status": 400,
+          "code": "invalid_grant",
+          "expect_state": "The consumed grant remains terminal. Admission and prior ownership are unchanged."
+        }
+      ]
+    },
+    {
+      "name": "device_poll_terminal_ineligible",
+      "setup": [
+        "G is approved for A. The account becomes ineligible before redemption. There is no unresolved hold."
+      ],
+      "steps": [
+        {
+          "action": "redeem_approved_G",
+          "operation": "device_poll",
+          "status": 400,
+          "code": "invalid_grant",
+          "expect_state": "Consume G and atomically record its terminal outcome. Keep link and admission unchanged."
+        },
+        {
+          "action": "recover_lost_terminal_refusal_as_A",
+          "operation": "status",
+          "status": 200,
+          "body_matches": {
+            "last_link_attempt": {
+              "grant_id": "$G",
+              "status": "cancelled"
+            }
+          }
+        },
+        {
+          "action": "conditions_recover_then_retry_G_with_a_fresh_signature",
+          "operation": "device_poll",
+          "status": 400,
+          "code": "invalid_grant",
+          "expect_state": "The consumed grant remains terminal. Admission and prior ownership are unchanged."
         }
       ]
     }

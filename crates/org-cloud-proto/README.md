@@ -48,7 +48,8 @@ or non-string field gets `400 invalid_request`.
 - Use [RFC 9421](https://www.rfc-editor.org/rfc/rfc9421.html) with Ed25519.
   The labels in both dictionaries are exactly `hq`, or `old` and `new`
   for rotation. Labels are unique even across combined field values. Reject
-  repeated parameters and mismatched or extra members.
+  repeated parameters and mismatched or extra members. Encode each
+  `Signature` member as exactly 64 bytes in canonical padded Base64.
 - Cover `@method`, `@target-uri`, and for requests with a JSON body,
   `content-digest`, in that order. Parameters in order are `alg="ed25519"`,
   `keyid` (64 lowercase endpoint hex digits), `created` (Unix seconds), and
@@ -58,8 +59,9 @@ or non-string field gets `400 invalid_request`.
   Fields and leading zeroes on `created` preserve the canonical base.
 - For [RFC 9530](https://www.rfc-editor.org/rfc/rfc9530.html) send one
   `sha-256` Content-Digest member, without parameters and with padded
-  Base64. Hash the original body bytes including whitespace. A bodyless route
-  accepts neither bytes nor a Content-Digest field.
+  Base64. Hash the original body bytes including whitespace. Body-bearing
+  requests use the `application/json` media type. A bodyless route accepts
+  neither bytes nor a Content-Digest field.
 - The HQ signs the literal route at the configured HTTPS API origin.
   Signed routes accept no query or fragment. Verification and dispatch use
   the same HTTPS URI as received by the service after platform normalization.
@@ -95,13 +97,19 @@ grant is created. PAR is valid for 300 seconds. The browser GET accepts
 exactly one decoded `request_uri` and redirects to sign-in or renders
 consent at the accounts origin. For consent, require a verified email and
 show the HQ name when supplied, short HQ key, return host with a warning
-for public hosts, and the account's plan usage.
+for public hosts, and the account's plan usage. Return generic 400 HTML
+for malformed or unknown handles, 410 HTML for a known expired handle, and
+403 HTML for a live denied handle.
 Confirmation in the authenticated consent session atomically marks the
 grant approved and issues one single-use, 60-second code bound to the PAR,
 exact return URI and initiating key. The 303 Location uses that return
 URI and carries exactly one `code` and one `state`, echoing the original
-PAR state. Refusal returns generic 403 HTML. Repeated approvals preserve
-the original code and keep it confidential to that session.
+PAR state. Approval and denial compete for one atomic transition from
+pending. A winning denial closes the PAR and returns generic 403 HTML.
+A later approval also returns 403 when denial won. If approval won,
+later denial has no effect and returns 403. An approval retry in the
+original session can receive the same 303 while its code is valid and
+unused. Other retries receive 403.
 Count decoded query parameters before schema validation to reject
 duplicates in both the consent request and HQ callback. The token request
 binds PKCE S256 to the grant.
@@ -119,7 +127,11 @@ credentials or a different signer. The token route also uses that error
 for an expired code or incorrect PKCE verifier. A bound device poll
 returns `400 expired_token` for a known unused expired device grant.
 Approval capacity refusals on either route return `403 limit_reached`
-with `limit` set to `linked_hqs`.
+with `limit` set to `linked_hqs`. If the account has lost eligibility after
+consent, return `400 invalid_grant`. When there is no unresolved hold,
+both refusals consume the grant and record its terminal outcome atomically,
+as `limit_reached` or `cancelled` respectively, for status recovery using
+the grant ID. If capacity or eligibility changes, begin a fresh grant.
 
 A grant's public correlation ID conveys no authority. Only an exact
 `last_link_attempt.grant_id` match can recover a lost result. An earlier
@@ -144,10 +156,11 @@ correlated outcome commit together. Hold resolution rechecks the target
 account's eligibility and capacity and the current actor's control in the
 transfer transaction. If the target is no longer eligible, cancel the hold
 and keep ownership unchanged. If the target is at capacity, preserve
-ownership and record a limit result. While a hold is live, both redemption
-routes refuse a distinct approved grant for that history with
+ownership and record a limit result. A due hold remains pending until an
+atomic resolution, even after `hold_until`. Both redemption routes refuse
+a distinct approved grant while that history still has a pending hold with
 `400 invalid_grant`. Terminally consume that otherwise redeemable grant in
-the transaction that checks the live hold, and keep the hold and its
+the transaction that checks the pending hold, and keep the hold and its
 original grant ID.
 Account approval and cancellation match the specific hold, controlling
 account and current key in the resolution transaction. The current key can
