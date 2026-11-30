@@ -207,7 +207,7 @@ pub(super) fn messaging_schema_digest() -> String {
     .to_hex()
 }
 
-fn register_messaging_queries(db: &Connection) -> Result<(), EngineError> {
+pub(super) fn register_messaging_queries(db: &Connection) -> Result<(), EngineError> {
     inbox::register_ask_predicates(db)
         .map_err(|error| failed(db, "registering messaging query functions", &error))
 }

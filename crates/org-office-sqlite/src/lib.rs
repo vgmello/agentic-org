@@ -520,6 +520,7 @@ impl SqliteEngine {
         let new_office = connect_writer(&self.path)?;
         let _ = receipts::cursor(&new_office)?;
         let new_msg = connect_writer(&self.msg_path)?;
+        messaging::register_messaging_queries(&new_msg)?;
         let _ = messaging::read_messaging_cursor(&new_msg)?;
         *writer = Some((new_office, new_msg));
         drop(checkpointer);
