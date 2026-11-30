@@ -1,10 +1,5 @@
 import type { AppError, OrgSnapshot } from '$lib/proto';
-import { decodeAttachmentMetaList, type AttachmentMeta } from '$lib/platform/http/attachments';
-import {
-	unwrapGatewayResult,
-	type GatewayHttpTransport,
-	type GatewayReply
-} from '$lib/platform/http/gateway-errors';
+import type { GatewayHttpTransport } from '$lib/platform/http/gateway-errors';
 import type { InboxApi } from '$lib/modules/inbox/api';
 import type { InboxItem } from '$lib/modules/inbox/types';
 import type { OrgApi } from '$lib/modules/organization/api';
@@ -13,6 +8,7 @@ import { STATUS_WORD, TYPE_WORD, taskHref } from '$lib/modules/workitems/present
 import type { TaskRow } from '$lib/modules/workitems/types';
 import type { ActivityApi } from './api';
 import { matchesQuery } from './filter';
+import { readChatFeed, type WireConversation, type WireMessage } from './http-chat';
 import type {
 	ActivityAction,
 	ActivityActor,
@@ -20,35 +16,10 @@ import type {
 	ActivityPage,
 	ActivityQuery,
 	ActivityRow,
+	ActivityScope,
 	ActivityThread,
 	ActivityThreadTarget
 } from './types';
-
-import { asRec, asStr } from '$lib/platform/http/decode';
-
-interface WireConversation {
-	id: string;
-	kind: string;
-	name?: string;
-	members: string[];
-	isMember?: boolean;
-	projectId?: string;
-	teamId?: string;
-}
-
-interface WireMessage {
-	attachments: AttachmentMeta[];
-	id: string;
-	conversationId: string;
-	from: string;
-	fromName?: string;
-	fromKind?: 'agent' | 'person';
-	kind: string;
-	body?: string;
-	at: string;
-	threadRootId?: string;
-	folded?: boolean;
-}
 
 export interface HttpActivityApiDeps {
 	http: GatewayHttpTransport;
@@ -57,12 +28,6 @@ export interface HttpActivityApiDeps {
 	inboxApi: Pick<InboxApi, 'list'>;
 	viewerId?: (organizationId: string) => string | undefined;
 	subscribe?: (organizationId: string, onEvent: () => void) => () => void;
-}
-
-function asIso(v: unknown): string {
-	if (typeof v === 'string' && v) return v;
-	if (typeof v === 'number' && Number.isFinite(v)) return new Date(v).toISOString();
-	return new Date(0).toISOString();
 }
 
 function actorMap(snapshot: OrgSnapshot): Map<string, ActivityActor> {
@@ -87,127 +52,6 @@ function resolveActor(
 	if (fallback && fallback.name && fallback.name !== fallback.id) return fallback;
 	if (id === 'local-owner') return { id, name: 'You', kind: 'person' };
 	return fallback ?? { id, name: id, kind: 'agent' };
-}
-
-function extractMemberIds(raw: unknown): string[] {
-	if (!Array.isArray(raw)) return [];
-	const out: string[] = [];
-	for (const entry of raw) {
-		if (typeof entry === 'string') {
-			if (entry) out.push(entry);
-			continue;
-		}
-		const rec = asRec(entry);
-		const id = asStr(rec?.employee_id) ?? asStr(rec?.id);
-		if (id && !asStr(rec?.left_at)) out.push(id);
-	}
-	return out;
-}
-
-function decodeConversation(raw: unknown): WireConversation | undefined {
-	const r = asRec(raw);
-	const id = asStr(r?.id);
-	if (!r || !id) return undefined;
-	const auto = asRec(r.auto);
-	const projectId =
-		asStr(r.project_id) ?? (auto?.type === 'project' ? asStr(auto.project_id) : undefined);
-	const teamId = asStr(r.team_id) ?? (auto?.type === 'team' ? asStr(auto.team_id) : undefined);
-	const members = Array.isArray(r.members)
-		? extractMemberIds(r.members)
-		: extractMemberIds(r.participants);
-	return {
-		id,
-		kind: asStr(r.kind) ?? 'dm',
-		name: asStr(r.name),
-		members,
-		isMember: typeof r.is_member === 'boolean' ? r.is_member : undefined,
-		...(projectId ? { projectId } : {}),
-		...(teamId ? { teamId } : {})
-	};
-}
-
-function decodeMessage(raw: unknown, fallbackConvId: string): WireMessage | undefined {
-	const r = asRec(raw);
-	const id = asStr(r?.id);
-	if (!r || !id) return undefined;
-	const threadRootId = asStr(r.thread_id) ?? asStr(r.thread_root_id) ?? asStr(r.reply_to);
-	const senderRec = asRec(r.from) ?? asRec(r.sender);
-	const senderKind = asStr(r.sender_kind);
-	const from =
-		senderKind === 'office' || senderKind === 'system'
-			? 'office'
-			: (asStr(r.sender_employee_id) ??
-				asStr(r.from) ??
-				asStr(r.sender_id) ??
-				asStr(senderRec?.id) ??
-				asStr(r.sender_display_name) ??
-				'unknown');
-	const fromName = asStr(r.sender_display_name) ?? asStr(senderRec?.name) ?? asStr(r.sender_name);
-	const fromKind =
-		senderRec?.kind === 'person' || senderKind === 'person'
-			? 'person'
-			: senderRec?.kind === 'agent' || senderKind === 'agent' || senderKind === 'employee'
-				? 'agent'
-				: undefined;
-	return {
-		id,
-		conversationId: asStr(r.conversation_id) ?? fallbackConvId,
-		from,
-		...(fromName ? { fromName } : {}),
-		...(fromKind ? { fromKind } : {}),
-		kind: asStr(r.kind) ?? 'msg',
-		body: asStr(r.body),
-		at: asIso(r.created_at ?? r.at ?? r.timestamp_ms),
-		attachments: decodeAttachmentMetaList(r.attachments),
-		threadRootId: threadRootId === id ? undefined : threadRootId,
-		folded: Boolean(r.folded)
-	};
-}
-
-async function readChatFeed(
-	http: GatewayHttpTransport,
-	organizationId: string,
-	signal?: AbortSignal,
-	thread?: ActivityThreadTarget
-): Promise<{ conversations: WireConversation[]; messages: WireMessage[] }> {
-	const base = `/api/v1/organizations/${encodeURIComponent(organizationId)}/chat`;
-	const convReply: GatewayReply = await (signal
-		? http.read(`${base}/conversations`, signal)
-		: http.read(`${base}/conversations`));
-	const convResult = unwrapGatewayResult(convReply, 'Conversations could not be loaded.');
-	const rawConvs = Array.isArray(convResult.conversations) ? convResult.conversations : [];
-	const conversations = rawConvs
-		.map(decodeConversation)
-		.filter((c): c is WireConversation => c !== undefined);
-
-	// The office conversation list already applies its read policy, including owner reads.
-	const selected = thread
-		? conversations.filter((conv) => conv.id === thread.conversationId)
-		: conversations.slice(0, 20);
-	const lists = await Promise.all(
-		selected.map(async (conv) => {
-			try {
-				const body = {
-					conversation: conv.id,
-					limit: 30,
-					...(thread ? { thread_id: thread.id } : {})
-				};
-				const reply = await (signal
-					? http.submit(`${base}/messages/list`, body, signal)
-					: http.submit(`${base}/messages/list`, body));
-				const res = unwrapGatewayResult(reply, 'Messages could not be loaded.');
-				const items = Array.isArray(res.messages) ? res.messages : [];
-				return items
-					.map((item) => decodeMessage(item, conv.id))
-					.filter((m): m is WireMessage => m !== undefined);
-			} catch (err) {
-				if (signal?.aborted || thread) throw err;
-				return [];
-			}
-		})
-	);
-
-	return { conversations: thread ? selected : conversations, messages: lists.flat() };
 }
 
 function taskVerb(row: TaskRow): { action: ActivityAction; verb: string } {
@@ -320,18 +164,12 @@ function buildChatRows(
 }
 
 export function createHttpActivityApi(deps: HttpActivityApiDeps): ActivityApi {
-	async function collectRows(
-		organizationId: string,
-		signal?: AbortSignal
-	): Promise<{
-		rows: ActivityRow[];
-		messaging: 'connected' | 'not-connected';
-	}> {
+	async function collectRows(organizationId: string, scope: ActivityScope, signal?: AbortSignal) {
 		const { snapshot } = await deps.orgApi.view(organizationId, signal);
 		const [workRes, inboxRes, chatRes] = await Promise.allSettled([
 			deps.workItemsApi.queue(organizationId, { kind: 'organization' }, signal),
 			deps.inboxApi.list(organizationId, signal),
-			readChatFeed(deps.http, organizationId, signal)
+			readChatFeed(deps.http, organizationId, scope, signal)
 		]);
 		if (signal?.aborted) signal.throwIfAborted();
 
@@ -339,13 +177,19 @@ export function createHttpActivityApi(deps: HttpActivityApiDeps): ActivityApi {
 		const rows: ActivityRow[] = [];
 		if (workRes.status === 'fulfilled') rows.push(...buildWorkRows(workRes.value.rows));
 		if (inboxRes.status === 'fulfilled') rows.push(...buildInboxRows(inboxRes.value, people));
-		const messaging = chatRes.status === 'fulfilled' ? 'connected' : 'not-connected';
+		const messaging: ActivityPage['sources']['messaging'] =
+			chatRes.status === 'fulfilled' ? 'connected' : 'not-connected';
 		if (chatRes.status === 'fulfilled') {
 			rows.push(...buildChatRows(chatRes.value.conversations, chatRes.value.messages, people));
 		}
 
 		rows.sort((a, b) => b.at.localeCompare(a.at));
-		return { rows, messaging };
+		return {
+			rows,
+			messaging,
+			organizationEmpty:
+				rows.length === 0 && !(chatRes.status === 'fulfilled' && chatRes.value.hasMessages)
+		};
 	}
 
 	return Object.freeze<ActivityApi>({
@@ -355,12 +199,16 @@ export function createHttpActivityApi(deps: HttpActivityApiDeps): ActivityApi {
 			limit: number,
 			signal?: AbortSignal
 		): Promise<ActivityPage> {
-			const { rows, messaging } = await collectRows(organizationId, signal);
+			const { rows, messaging, organizationEmpty } = await collectRows(
+				organizationId,
+				query,
+				signal
+			);
 			const matching = rows.filter((row) => matchesQuery(row, query));
 			return {
 				rows: matching.slice(0, limit),
 				more: Math.max(0, matching.length - limit),
-				organizationEmpty: rows.length === 0,
+				organizationEmpty,
 				sources: { messaging, git: 'ok' }
 			};
 		},
@@ -384,10 +232,11 @@ export function createHttpActivityApi(deps: HttpActivityApiDeps): ActivityApi {
 		async thread(
 			organizationId: string,
 			target: ActivityThreadTarget,
-			signal?: AbortSignal
+			signal?: AbortSignal,
+			cursor?: number
 		): Promise<ActivityThread> {
 			const { snapshot } = await deps.orgApi.view(organizationId, signal);
-			const chat = await readChatFeed(deps.http, organizationId, signal, target);
+			const chat = await readChatFeed(deps.http, organizationId, { ...target, cursor }, signal);
 			const conv = chat.conversations[0];
 			if (!conv) {
 				throw {
@@ -421,32 +270,37 @@ export function createHttpActivityApi(deps: HttpActivityApiDeps): ActivityApi {
 				id: target.id,
 				counterpart: resolveActor(people, otherId),
 				ownerMayReply: conv.isMember ?? Boolean(viewer && conv.members.includes(viewer)),
-				messages
+				messages: [...new Map(messages.map((message) => [message.id, message])).values()],
+				...(chat.nextCursor !== undefined ? { nextCursor: chat.nextCursor } : {})
 			};
 		},
 
 		async subscribe(
 			organizationId: string,
-			onRow: (row: ActivityRow) => void
+			onRow: (row: ActivityRow) => void,
+			scope: ActivityScope = {},
+			signal?: AbortSignal
 		): Promise<() => void> {
 			if (!deps.subscribe) return () => {};
+			const lifetime = new AbortController();
+			const active = signal ? AbortSignal.any([signal, lifetime.signal]) : lifetime.signal;
 			const seen = new Set<string>();
-			let closed = false;
 			let inFlight = false;
 
 			try {
-				const initial = await collectRows(organizationId);
+				const initial = await collectRows(organizationId, scope, active);
 				for (const r of initial.rows) seen.add(r.id);
 			} catch {
 				// Start with empty seen set; first live event will hydrate.
 			}
 
+			if (active.aborted) return () => {};
 			const stop = deps.subscribe(organizationId, () => {
-				if (closed || inFlight) return;
+				if (active.aborted || inFlight) return;
 				inFlight = true;
-				void collectRows(organizationId)
+				void collectRows(organizationId, scope, active)
 					.then(({ rows }) => {
-						if (closed) return;
+						if (active.aborted) return;
 						for (const row of rows) {
 							if (!seen.has(row.id)) {
 								seen.add(row.id);
@@ -461,7 +315,7 @@ export function createHttpActivityApi(deps: HttpActivityApiDeps): ActivityApi {
 			});
 
 			return () => {
-				closed = true;
+				lifetime.abort();
 				stop();
 			};
 		}

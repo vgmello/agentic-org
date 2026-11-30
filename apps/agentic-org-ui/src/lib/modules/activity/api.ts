@@ -9,6 +9,7 @@ import type {
 	ActivityPage,
 	ActivityQuery,
 	ActivityRow,
+	ActivityScope,
 	ActivityThread,
 	ActivityThreadTarget
 } from './types';
@@ -28,10 +29,16 @@ export interface ActivityApi {
 	thread(
 		organizationId: string,
 		target: ActivityThreadTarget,
-		signal?: AbortSignal
+		signal?: AbortSignal,
+		cursor?: number
 	): Promise<ActivityThread>;
-	/** New rows as they arrive; resolves to the function that stops listening. */
-	subscribe(organizationId: string, onRow: (row: ActivityRow) => void): Promise<() => void>;
+	/** New rows as they arrive. Project and team scope narrow the conversation reads. */
+	subscribe(
+		organizationId: string,
+		onRow: (row: ActivityRow) => void,
+		scope?: ActivityScope,
+		signal?: AbortSignal
+	): Promise<() => void>;
 }
 
 function signedInSession() {
@@ -109,10 +116,12 @@ export const activityApi: ActivityApi = Object.freeze<ActivityApi>({
 			: unavailableCall(),
 	options: (organizationId) =>
 		signedInSession() ? gatewayActivityApi.options(organizationId) : unavailableCall(),
-	thread: (organizationId, target, signal) =>
+	thread: (organizationId, target, signal, cursor) =>
 		signedInSession()
-			? gatewayActivityApi.thread(organizationId, target, signal)
+			? gatewayActivityApi.thread(organizationId, target, signal, cursor)
 			: unavailableCall(),
-	subscribe: (organizationId, onRow) =>
-		signedInSession() ? gatewayActivityApi.subscribe(organizationId, onRow) : unavailableCall()
+	subscribe: (organizationId, onRow, scope, signal) =>
+		signedInSession()
+			? gatewayActivityApi.subscribe(organizationId, onRow, scope, signal)
+			: unavailableCall()
 });

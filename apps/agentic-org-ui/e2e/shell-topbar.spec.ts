@@ -29,6 +29,38 @@ test('TASK-98.5: Activity opens the authorized thread and restores focus', async
 	await expect(opener).toBeFocused();
 });
 
+test(
+	'TASK-98.5: Activity loads earlier thread messages and keeps replies after a failed page',
+	{ tag: '@webkit' },
+	async ({ page }) => {
+		await enterMockedOrganization(page);
+		await visit(page, '/activity?mock=threadpaged');
+		await page.getByRole('main').getByRole('button', { name: 'Activity', exact: true }).click();
+		await page
+			.getByRole('button', { name: 'Open thread with Mira Castillo', exact: true })
+			.first()
+			.click();
+		const thread = page.getByRole('dialog', { name: 'Thread with Mira Castillo' });
+		const recent = thread.getByText('Milestone one: your part and status please', { exact: true });
+		const earlier = thread.getByText('Earlier thread message', { exact: true });
+		const loadOlder = thread.getByRole('button', { name: 'Load older messages' });
+		await expect(recent).toBeVisible();
+		await expect(earlier).toHaveCount(0);
+		await loadOlder.click();
+		await expect(thread.getByRole('alert')).toHaveText('The office could not load older messages.');
+		await expect(recent).toHaveCount(1);
+
+		await loadOlder.focus();
+		await page.keyboard.press('Enter');
+		await expect(earlier).toBeVisible();
+		await expect(thread.getByRole('listitem').first()).toContainText('Earlier thread message');
+		await expect(recent).toHaveCount(1);
+		await expect(loadOlder).toHaveCount(0);
+		await expect(thread.getByRole('list', { name: 'Messages' })).toBeFocused();
+		await shot(page, 'activity-thread-older');
+	}
+);
+
 // ExecutiveCommandBar replaces the retired ShellTopbar & New menu: Cmd+K search/commands and Tess Side Panel.
 test('Command bar Cmd+K navigates cleanly and Ask Tess answers live questions with focus return', async ({
 	page

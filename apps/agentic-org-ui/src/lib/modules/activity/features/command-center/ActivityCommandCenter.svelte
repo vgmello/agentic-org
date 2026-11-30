@@ -244,25 +244,24 @@
 
 	$effect(() => {
 		const id = organizationId;
+		const query = activeAllQuery;
 		void feed.activitySubRetrySeq;
-		let cancelled = false;
+		const request = new AbortController();
 		let unsub: (() => void) | undefined;
 		void activityApi
-			.subscribe(id, (row) => {
-				if (!cancelled) feed.handleLiveRow(row);
-			})
+			.subscribe(id, (row) => feed.handleLiveRow(row), query, request.signal)
 			.then((stop) => {
-				if (cancelled) stop();
+				if (request.signal.aborted) stop();
 				else {
 					unsub = stop;
 					feed.onActivitySubscribed(id);
 				}
 			})
 			.catch(() => {
-				if (!cancelled) feed.onActivitySubscribeFailed(id);
+				if (!request.signal.aborted) feed.onActivitySubscribeFailed(id);
 			});
 		return () => {
-			cancelled = true;
+			request.abort();
 			unsub?.();
 		};
 	});

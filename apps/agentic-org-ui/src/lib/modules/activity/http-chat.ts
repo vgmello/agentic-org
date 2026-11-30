@@ -1,0 +1,182 @@
+import { decodeAttachmentMetaList, type AttachmentMeta } from '$lib/platform/http/attachments';
+import { asNum, asRec, asStr } from '$lib/platform/http/decode';
+import { unwrapGatewayResult, type GatewayHttpTransport } from '$lib/platform/http/gateway-errors';
+import type { ActivityScope, ActivityThreadTarget } from './types';
+
+export interface WireConversation {
+	id: string;
+	kind: string;
+	name?: string;
+	members: string[];
+	isMember?: boolean;
+	lastMessageAt: string;
+	hasMessages: boolean;
+	projectId?: string;
+	teamId?: string;
+}
+
+export interface WireMessage {
+	attachments: AttachmentMeta[];
+	id: string;
+	conversationId: string;
+	from: string;
+	fromName?: string;
+	fromKind?: 'agent' | 'person';
+	kind: string;
+	body?: string;
+	at: string;
+	threadRootId?: string;
+	folded?: boolean;
+}
+
+function asIso(v: unknown): string {
+	if (typeof v === 'string' && v) return v;
+	if (typeof v === 'number' && Number.isFinite(v)) return new Date(v).toISOString();
+	return new Date(0).toISOString();
+}
+
+function extractMemberIds(raw: unknown): string[] {
+	if (!Array.isArray(raw)) return [];
+	const out: string[] = [];
+	for (const entry of raw) {
+		if (typeof entry === 'string') {
+			if (entry) out.push(entry);
+			continue;
+		}
+		const rec = asRec(entry);
+		const id = asStr(rec?.employee_id) ?? asStr(rec?.id);
+		if (id && !asStr(rec?.left_at)) out.push(id);
+	}
+	return out;
+}
+
+function decodeConversation(raw: unknown): WireConversation | undefined {
+	const r = asRec(raw);
+	const id = asStr(r?.id);
+	if (!r || !id) return undefined;
+	const auto = asRec(r.auto);
+	const projectId =
+		asStr(r.project_id) ?? (auto?.type === 'project' ? asStr(auto.project_id) : undefined);
+	const teamId = asStr(r.team_id) ?? (auto?.type === 'team' ? asStr(auto.team_id) : undefined);
+	const members = Array.isArray(r.members)
+		? extractMemberIds(r.members)
+		: extractMemberIds(r.participants);
+	return {
+		id,
+		kind: asStr(r.kind) ?? 'dm',
+		name: asStr(r.name),
+		members,
+		lastMessageAt: asStr(r.last_message_at) ?? '',
+		hasMessages: Boolean(asStr(r.last_message_id)),
+		isMember: typeof r.is_member === 'boolean' ? r.is_member : undefined,
+		...(projectId ? { projectId } : {}),
+		...(teamId ? { teamId } : {})
+	};
+}
+
+function decodeMessage(raw: unknown, fallbackConvId: string): WireMessage | undefined {
+	const r = asRec(raw);
+	const id = asStr(r?.id);
+	if (!r || !id) return undefined;
+	const threadRootId = asStr(r.thread_id) ?? asStr(r.thread_root_id) ?? asStr(r.reply_to);
+	const senderRec = asRec(r.from) ?? asRec(r.sender);
+	const senderKind = asStr(r.sender_kind);
+	const from =
+		senderKind === 'office' || senderKind === 'system'
+			? 'office'
+			: (asStr(r.sender_employee_id) ??
+				asStr(r.from) ??
+				asStr(r.sender_id) ??
+				asStr(senderRec?.id) ??
+				asStr(r.sender_display_name) ??
+				'unknown');
+	const fromName = asStr(r.sender_display_name) ?? asStr(senderRec?.name) ?? asStr(r.sender_name);
+	const fromKind =
+		senderRec?.kind === 'person' || senderKind === 'person'
+			? 'person'
+			: senderRec?.kind === 'agent' || senderKind === 'agent' || senderKind === 'employee'
+				? 'agent'
+				: undefined;
+	return {
+		id,
+		conversationId: asStr(r.conversation_id) ?? fallbackConvId,
+		from,
+		...(fromName ? { fromName } : {}),
+		...(fromKind ? { fromKind } : {}),
+		kind: asStr(r.kind) ?? 'msg',
+		body: asStr(r.body),
+		at: asIso(r.created_at ?? r.at ?? r.timestamp_ms),
+		attachments: decodeAttachmentMetaList(r.attachments),
+		threadRootId: threadRootId === id ? undefined : threadRootId,
+		folded: Boolean(r.folded)
+	};
+}
+
+export async function readChatFeed(
+	http: GatewayHttpTransport,
+	organizationId: string,
+	selection: ActivityScope | (ActivityThreadTarget & { cursor?: number }),
+	signal?: AbortSignal
+) {
+	const base = `/api/v1/organizations/${encodeURIComponent(organizationId)}/chat`;
+	const convReply = await http.read(`${base}/conversations`, signal);
+	const convResult = unwrapGatewayResult(convReply, 'Conversations could not be loaded.');
+	const rawConvs = Array.isArray(convResult.conversations) ? convResult.conversations : [];
+	const conversations = rawConvs
+		.map(decodeConversation)
+		.filter((c): c is WireConversation => c !== undefined);
+
+	// The office conversation list already applies its read policy, including owner reads.
+	const thread = 'conversationId' in selection ? selection : undefined;
+	const selected =
+		'conversationId' in selection
+			? conversations.filter((conv) => conv.id === selection.conversationId)
+			: conversations
+					.filter(
+						(conv) =>
+							(!selection.project || conv.projectId === selection.project) &&
+							(!selection.team || conv.teamId === selection.team)
+					)
+					.sort((a, b) => b.lastMessageAt.localeCompare(a.lastMessageAt))
+					.slice(0, 20);
+	const lists = await Promise.all(
+		selected.map(async (conv) => {
+			try {
+				const body = {
+					conversation: conv.id,
+					limit: 30,
+					...(thread ? { thread_id: thread.id } : {}),
+					...(thread?.cursor !== undefined ? { cursor: thread.cursor } : {})
+				};
+				const reply = await http.submit(`${base}/messages/list`, body, signal);
+				const res = unwrapGatewayResult(reply, 'Messages could not be loaded.');
+				const items = Array.isArray(res.messages) ? res.messages : [];
+				const cursor = asNum(res.next_cursor);
+				const nextCursor =
+					thread &&
+					cursor !== undefined &&
+					Number.isSafeInteger(cursor) &&
+					cursor > 0 &&
+					(thread.cursor === undefined || cursor < thread.cursor)
+						? cursor
+						: undefined;
+				return {
+					messages: items
+						.map((item) => decodeMessage(item, conv.id))
+						.filter((m): m is WireMessage => m !== undefined),
+					nextCursor
+				};
+			} catch (err) {
+				if (signal?.aborted || thread) throw err;
+				return { messages: [] };
+			}
+		})
+	);
+
+	return {
+		conversations: selected,
+		messages: lists.flatMap((page) => page.messages),
+		hasMessages: conversations.some((conversation) => conversation.hasMessages),
+		nextCursor: lists[0]?.nextCursor
+	};
+}

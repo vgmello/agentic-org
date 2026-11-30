@@ -198,6 +198,147 @@ describe('createHttpActivityApi', () => {
 		expect(inspected.messages.map((message) => message.id)).toEqual(['agent-dm']);
 	});
 
+	it('scopes chat reads before capping them and keeps the same scope on live updates', async () => {
+		let currentMessage = 'current';
+		let triggerSse: (() => void) | undefined;
+		const olderConversations = Array.from({ length: 20 }, (_, index) => ({
+			id: String(index),
+			project_id: 'proj-1',
+			team_id: 'team-1',
+			last_message_id: String(index),
+			last_message_at: '2026-11-25T10:00:00Z'
+		}));
+		const newest = {
+			id: 'latest',
+			project_id: 'proj-1',
+			team_id: 'team-1',
+			last_message_id: 'initial',
+			last_message_at: '2026-11-25T12:00:00Z',
+			is_member: false
+		};
+		const conversations = [
+			{ ...newest, id: 'other-project', project_id: 'proj-2' },
+			{ ...newest, id: 'other-team', team_id: 'team-2' },
+			...olderConversations,
+			newest
+		];
+		const submit = vi.fn(async (_path: string, body: unknown) => {
+			const { conversation } = body as { conversation: string };
+			return {
+				status: 200,
+				body: {
+					ok: true,
+					result: {
+						messages:
+							conversation === 'latest'
+								? [{ id: currentMessage, from: 'm-2', created_at: newest.last_message_at }]
+								: []
+					}
+				}
+			};
+		});
+		const api = createHttpActivityApi({
+			http: {
+				read: async () => ({ status: 200, body: { ok: true, result: { conversations } } }),
+				submit
+			},
+			orgApi: { view: async () => ({ snapshot: SNAPSHOT }) as never },
+			workItemsApi: { queue: async () => ({ rows: [] }) as never },
+			inboxApi: { list: async () => [] },
+			subscribe: (_orgId, callback) => {
+				triggerSse = callback;
+				return () => {};
+			}
+		});
+		const scope = { project: 'proj-1', team: 'team-1' };
+		const initial = await api.feed('org-1', { kind: 'all', ...scope }, 50);
+		const expectedReads = ['latest', ...olderConversations.slice(0, 19).map(({ id }) => id)];
+		const idsRead = () =>
+			submit.mock.calls.map(([, body]) => (body as { conversation: string }).conversation);
+		expect(idsRead()).toEqual(expectedReads);
+		expect(initial.rows.map(({ id }) => id)).toEqual(['chat:current']);
+
+		submit.mockClear();
+		const emptyScope = await api.feed('org-1', { kind: 'all', project: 'missing' }, 50);
+		expect(emptyScope.rows).toEqual([]);
+		expect(emptyScope.organizationEmpty).toBe(false);
+		expect(submit).not.toHaveBeenCalled();
+
+		const onRow = vi.fn();
+		const stop = await api.subscribe('org-1', onRow, scope);
+		submit.mockClear();
+		currentMessage = 'live';
+		triggerSse?.();
+		await vi.waitFor(() =>
+			expect(onRow).toHaveBeenCalledWith(expect.objectContaining({ id: 'chat:live' }))
+		);
+		expect(idsRead()).toEqual(expectedReads);
+		stop();
+	});
+
+	it('passes a backward cursor and AbortSignal on the same canonical thread', async () => {
+		const message = (id: string) => ({
+			id,
+			thread_id: 'root',
+			from: 'm-2',
+			created_at: '2026-11-25T14:00:00Z'
+		});
+		const submit = vi.fn(async (_path: string, body: unknown, signal?: AbortSignal) => {
+			signal?.throwIfAborted();
+			const { cursor } = body as { cursor?: number };
+			return {
+				status: 200,
+				body: {
+					ok: true,
+					result:
+						cursor === undefined
+							? { messages: [message('reply')], next_cursor: 51, next_after_id: 'forward' }
+							: {
+									messages: [
+										message('root'),
+										message('root'),
+										{ ...message('other'), thread_id: 'other' }
+									],
+									next_cursor: cursor
+								}
+				}
+			};
+		});
+		const api = createHttpActivityApi({
+			http: {
+				read: async () => ({
+					status: 200,
+					body: { ok: true, result: { conversations: [{ id: 'c-1', is_member: false }] } }
+				}),
+				submit
+			},
+			orgApi: { view: async () => ({ snapshot: SNAPSHOT }) as never },
+			workItemsApi: { queue: async () => ({ rows: [] }) as never },
+			inboxApi: { list: async () => [] }
+		});
+		const target = { conversationId: 'c-1', id: 'root' };
+		const { signal } = new AbortController();
+		const first = await api.thread('org-1', target, signal);
+		expect(first.nextCursor).toBe(51);
+		expect(first.messages.map(({ id }) => id)).toEqual(['reply']);
+		const older = await api.thread('org-1', target, signal, first.nextCursor);
+		expect(submit.mock.calls).toEqual([
+			[
+				'/api/v1/organizations/org-1/chat/messages/list',
+				{ conversation: 'c-1', thread_id: 'root', limit: 30 },
+				signal
+			],
+			[
+				'/api/v1/organizations/org-1/chat/messages/list',
+				{ conversation: 'c-1', thread_id: 'root', limit: 30, cursor: 51 },
+				signal
+			]
+		]);
+		expect(older.messages.map(({ id }) => id)).toEqual(['root']);
+		expect(older.nextCursor).toBeUndefined();
+		expect(older.ownerMayReply).toBe(false);
+	});
+
 	it('degrades gracefully when messaging fails and emits new rows on SSE subscribe', async () => {
 		let rows: TaskRow[] = [TASK_ROW];
 		let triggerSse: (() => void) | undefined;

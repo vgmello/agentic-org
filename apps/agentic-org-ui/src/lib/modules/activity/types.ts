@@ -135,6 +135,7 @@ export interface ActivityThread {
 	/** The agent the owner would message to weigh in. */
 	counterpart: ActivityActor;
 	messages: ThreadMessage[];
+	nextCursor?: number;
 	/** The owner is a participant allowed to reply: the thread then points at Chat instead of the read-only line. */
 	ownerMayReply: boolean;
 }

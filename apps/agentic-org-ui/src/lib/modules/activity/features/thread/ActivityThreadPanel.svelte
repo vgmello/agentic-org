@@ -6,10 +6,12 @@
 -->
 <script lang="ts">
 	import { resolve } from '$app/paths';
+	import { tick } from 'svelte';
 	import Avatar from '$lib/components/Avatar.svelte';
 	import AttachmentGallery from '$lib/components/attachments/AttachmentGallery.svelte';
 	import ErrorState from '$lib/components/ErrorState.svelte';
 	import SkeletonRows from '$lib/components/SkeletonRows.svelte';
+	import { Button } from '$lib/components/ui/button';
 	import {
 		Sheet,
 		SheetContent,
@@ -40,7 +42,10 @@
 	let phase = $state<'loading' | 'ready' | 'error'>('loading');
 	let thread = $state.raw<ActivityThread | undefined>();
 	let failure = $state<string | undefined>();
+	let loadingOlder = $state(false);
+	let olderFailure = $state<string | undefined>();
 	let active: AbortController | undefined;
+	let messageList = $state<HTMLOListElement>();
 	const threadId = $derived(target.id);
 	const conversationId = $derived(target.conversationId);
 
@@ -50,6 +55,8 @@
 		active = request;
 		phase = 'loading';
 		thread = undefined;
+		loadingOlder = false;
+		olderFailure = undefined;
 		try {
 			const found = await activityApi.thread(orgId, selection, request.signal);
 			if (request.signal.aborted) return;
@@ -61,6 +68,43 @@
 			phase = 'error';
 		}
 	}
+
+	async function loadOlder(event: MouseEvent) {
+		const current = thread;
+		if (!current || current.nextCursor === undefined || loadingOlder) return;
+		const loadButton = event.currentTarget;
+		const request = new AbortController();
+		active = request;
+		loadingOlder = true;
+		olderFailure = undefined;
+		try {
+			const older = await activityApi.thread(
+				organizationId,
+				{ id: threadId, conversationId },
+				request.signal,
+				current.nextCursor
+			);
+			if (request.signal.aborted) return;
+			const moveFocus = older.nextCursor === undefined && document.activeElement === loadButton;
+			const loadedIds = new Set(current.messages.map((message) => message.id));
+			thread = {
+				...older,
+				messages: [
+					...older.messages.filter((message) => !loadedIds.has(message.id)),
+					...current.messages
+				]
+			};
+			if (moveFocus) {
+				await tick();
+				if (!request.signal.aborted) messageList?.focus();
+			}
+		} catch (error) {
+			if (!request.signal.aborted) olderFailure = toAppError(error).message;
+		} finally {
+			if (!request.signal.aborted) loadingOlder = false;
+		}
+	}
+
 	$effect(() => {
 		if (!open) return;
 		void load(organizationId, { id: threadId, conversationId });
@@ -100,10 +144,31 @@
 					onretry={() => load(organizationId, target)}
 				/>
 			{:else if thread}
+				{#if thread.nextCursor !== undefined}
+					<div class="flex flex-col items-start gap-2 border-b border-line-subtle px-4 py-3">
+						<Button
+							type="button"
+							variant="outline"
+							size="sm"
+							aria-disabled={loadingOlder}
+							onclick={loadOlder}
+						>
+							{loadingOlder ? 'Loading older messages…' : 'Load older messages'}
+						</Button>
+						{#if olderFailure}
+							<p role="alert" class="text-sm/6 text-danger-text">{olderFailure}</p>
+						{/if}
+					</div>
+				{/if}
 				{#if thread.messages.length === 0}
 					<p class="px-4 py-8 text-sm/6 text-fg-muted">No messages in this thread yet.</p>
 				{:else}
-					<ol class="divide-y divide-line-subtle" aria-label="Messages">
+					<ol
+						bind:this={messageList}
+						tabindex="-1"
+						class="divide-y divide-line-subtle"
+						aria-label="Messages"
+					>
 						{#each thread.messages as message (message.id)}
 							{@const at = new Date(message.at)}
 							<li class="flex gap-x-3 px-4 py-4">

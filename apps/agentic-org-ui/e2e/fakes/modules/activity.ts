@@ -25,6 +25,7 @@ interface OrgActivityState {
 	timer?: ReturnType<typeof setInterval>;
 }
 const orgStates = new Map<string, OrgActivityState>();
+let failedOlderRead = false;
 const pendingLoads = new Map<
 	string,
 	Promise<{
@@ -177,7 +178,7 @@ export const activityApi: ActivityApi = {
 				.sort((a, b) => a.name.localeCompare(b.name))
 		};
 	},
-	async thread(organizationId, { id: threadId }): Promise<ActivityThread> {
+	async thread(organizationId, { id: threadId }, signal, cursor): Promise<ActivityThread> {
 		const { state } = await load(organizationId);
 		await mockLatency();
 		if (mockMode().includes('threaderror'))
@@ -194,6 +195,18 @@ export const activityApi: ActivityApi = {
 		)[threadId];
 		if (!found) throw new Error('This thread is not available to you.');
 		const base = Date.now();
+		signal?.throwIfAborted();
+		const paged = mockMode().includes('threadpaged');
+		const messages = found.messages.map((m, index) => ({
+			id: `${threadId}-${index}`,
+			at: new Date(base - m.ago * MINUTE).toISOString(),
+			from: state.people.get(m.from) ?? { id: m.from, name: m.from, kind: 'agent' as const },
+			...(m.body === null ? {} : { body: m.body })
+		}));
+		if (paged && cursor !== undefined && !failedOlderRead) {
+			failedOlderRead = true;
+			throw new Error('The office could not load older messages.');
+		}
 		return {
 			id: threadId,
 			counterpart: state.people.get(found.counterpart) ?? {
@@ -202,22 +215,33 @@ export const activityApi: ActivityApi = {
 				kind: 'agent'
 			},
 			ownerMayReply: found.owner_may_reply,
-			messages: found.messages.map((m, index) => ({
-				id: `${threadId}-${index}`,
-				at: new Date(base - m.ago * MINUTE).toISOString(),
-				from: state.people.get(m.from) ?? { id: m.from, name: m.from, kind: 'agent' },
-				...(m.body === null ? {} : { body: m.body })
-			}))
+			messages:
+				paged && cursor !== undefined
+					? [
+							{
+								...messages[0],
+								id: `${threadId}-older`,
+								at: new Date(base - 60 * MINUTE).toISOString(),
+								body: 'Earlier thread message'
+							},
+							messages[0]
+						]
+					: messages,
+			...(paged && cursor === undefined ? { nextCursor: 30 } : {})
 		};
 	},
-	async subscribe(organizationId, onRow) {
+	async subscribe(organizationId, onRow, _scope, signal) {
 		const { state } = await load(organizationId);
-		state.listeners.add(onRow);
+		signal?.throwIfAborted();
+		const listener = (row: ActivityRow) => {
+			if (!signal?.aborted) onRow(row);
+		};
+		state.listeners.add(listener);
 		if (organizationId !== POC_ORG_ID) {
 			state.timer ??= setInterval(() => arriveFor(organizationId, state), 10_000);
 		}
 		return () => {
-			state.listeners.delete(onRow);
+			state.listeners.delete(listener);
 			if (state.listeners.size === 0 && state.timer) {
 				clearInterval(state.timer);
 				state.timer = undefined;

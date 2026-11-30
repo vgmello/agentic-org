@@ -92,7 +92,7 @@
 	organizationId={frame.organizationId}
 	organizationName={frame.project.name}
 	snapshot={effectiveSnapshot}
-	lockedProjectId={frame.projectId}
+	lockedProjectId={frame.project.id}
 	{scopedTeamIds}
 	releaseMilestones={releaseDetail?.milestones ?? []}
 	extraProjectActivity={activityRead.data ?? []}
