@@ -11,7 +11,7 @@ use org_store::{Store, StoreError, Timestamp};
 
 use crate::project_docs::access::{authorize, Denied, DocsAccess};
 use crate::project_docs::features::{derive_id, put_media, run_read, run_write};
-use crate::project_docs::ports::ProjectDocsRead;
+use crate::project_docs::ports::{ProjectDocsAccessRead, ProjectDocsRead};
 
 use super::{build_operation, submit_api_op, OfficeEngine, ReadOp, StoreOp};
 
@@ -41,7 +41,7 @@ macro_rules! docs_read_ops {
         }
         impl ReadOp for $name {
             type Out = Result<$res, ApiError>;
-            fn read<S: ProjectDocsRead>(self, snapshot: &S) -> Answer<$res> {
+            fn read<S: ProjectDocsRead + ProjectDocsAccessRead>(self, snapshot: &S) -> Answer<$res> {
                 let $p = self.params;
                 settle(run_read(snapshot, &self.caller, &$p.project, |$v, $pid| $body))
             }
