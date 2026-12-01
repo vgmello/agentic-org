@@ -140,6 +140,7 @@ for (const width of [320, 960, 1280]) {
 			const menu = page.getByRole('menu');
 			await expect(menu.getByRole('menuitem')).toHaveText([
 				'Your preferences',
+				'My Private Files',
 				'Keyboard shortcuts ?',
 				'Switch organization',
 				'About',
