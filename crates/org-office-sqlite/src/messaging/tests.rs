@@ -601,6 +601,92 @@ fn inbox_pages_include_older_deliveries_when_the_prefix_is_sparse() {
 }
 
 #[test]
+fn sparse_inbox_sender_and_attachment_pages_seek_scoped_deliveries() {
+    let viewer = Id::parse(VIEWER).unwrap();
+    let mut costs = Vec::new();
+    for size in [400, 10_000] {
+        let (mut db, _dir) = fixture(size);
+        db.execute(
+            "UPDATE message_recipient_states SET state = 'unread',
+               delivered_because = CASE WHEN origin_sequence = 60 THEN 'mention' ELSE delivered_because END,
+               employee_id = CASE WHEN origin_sequence = 40 THEN ?3 ELSE employee_id END
+              WHERE organization_id = ?1 AND employee_id = ?2",
+            params![ORG, VIEWER, SENDER],
+        )
+        .unwrap();
+        db.execute(
+            "UPDATE messages SET sender_employee_id = ?2
+              WHERE organization_id = ?1 AND origin_sequence IN (20, 40)",
+            params![ORG, VIEWER],
+        )
+        .unwrap();
+        db.execute(
+            "UPDATE messaging_local_meta SET local_seq = local_seq
+              WHERE organization_id = ?1 AND local_seq IN (20, 40)",
+            [ORG],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO message_attachments
+               (organization_id, message_id, id, content_ref, media_type, byte_count, content_sha256)
+             SELECT organization_id, id, 'image', 'test-image', 'image/png', 12, printf('%064d', 0)
+               FROM messages WHERE organization_id = ?1 AND origin_sequence IN (20, 40, 60)",
+            [ORG],
+        )
+        .unwrap();
+        let attachment = AttachmentFilter {
+            has_image: Some(true),
+            has_file: None,
+        };
+        let base = InboxQuery {
+            limit: 3,
+            state: None,
+            ..unread_page()
+        };
+        let sender = InboxQuery {
+            sender: Some(&viewer),
+            ..base
+        };
+        let combined = InboxQuery {
+            attachments: attachment,
+            ..sender
+        };
+        let steps = profile_steps(&mut db);
+        let mut size_costs = Vec::new();
+        for (query, expected) in [
+            (sender, &[20][..]),
+            (
+                InboxQuery {
+                    attachments: attachment,
+                    ..base
+                },
+                &[60, 20],
+            ),
+            (combined, &[20]),
+            (
+                InboxQuery {
+                    cursor: Some(20),
+                    ..combined
+                },
+                &[],
+            ),
+        ] {
+            steps.store(0, Ordering::Relaxed);
+            let page = inbox::page(&db, ORG, &viewer, query).unwrap();
+            assert_eq!(
+                page.iter().map(|row| row.local_seq).collect::<Vec<_>>(),
+                expected
+            );
+            size_costs.push(steps.load(Ordering::Relaxed));
+        }
+        costs.push(size_costs);
+    }
+    for (small, large) in costs[0].iter().zip(&costs[1]) {
+        assert!(*large < small + 1_500, "{costs:?}");
+    }
+}
+
+#[test]
 fn sparse_owner_inbox_preserves_ask_eligibility_and_wire_order() {
     let (mut db, _dir) = fixture(10_000);
     let owner = Id::parse(VIEWER).unwrap();
@@ -768,6 +854,14 @@ fn recipient_order_upgrade_backfills_existing_delivery_and_ask_state() {
             [ORG],
         )
         .unwrap();
+        db.execute(
+            "INSERT INTO message_attachments
+                (organization_id, message_id, id, content_ref, media_type, byte_count, content_sha256)
+             SELECT organization_id, id, 'image', 'test-image', 'image/png', 12, printf('%064d',0)
+               FROM messages WHERE organization_id = ?1 AND origin_sequence = 17",
+            [ORG],
+        )
+        .unwrap();
         db.execute_batch(
             "DROP TRIGGER messaging_recipient_order_delivery_insert;
              DROP TRIGGER messaging_recipient_order_delivery_update;
@@ -794,7 +888,34 @@ fn recipient_order_upgrade_backfills_existing_delivery_and_ask_state() {
                  DROP TRIGGER messaging_mailbox_participants_recipient_update;
                  DROP TRIGGER messaging_mailbox_participants_recipient_delete;
                  DROP VIEW messaging_mailbox_participant_rows;
-                 DROP TABLE messaging_mailbox_participants;",
+                 DROP TABLE messaging_mailbox_participants;
+                 DROP TRIGGER messaging_history_attachment_INSERT;
+                 DROP TRIGGER messaging_history_attachment_DELETE;
+                 DROP TRIGGER messaging_history_attachment_update;
+                 DROP INDEX messaging_history_by_has_image;
+                 DROP INDEX messaging_history_by_has_file;
+                 DROP INDEX messaging_history_by_attachment_flags;
+                 DROP INDEX messaging_thread_history_by_has_image;
+                 DROP INDEX messaging_thread_history_by_has_file;
+                 DROP INDEX messaging_thread_history_by_attachment_flags;
+                 DROP INDEX messaging_conversation_by_wire_sequence;
+                 ALTER TABLE messaging_history_order DROP COLUMN has_image;
+                 ALTER TABLE messaging_history_order DROP COLUMN has_file;
+                 DROP TRIGGER messaging_origin_order_insert;
+                 DROP TRIGGER messaging_origin_order_update;
+                 DROP TABLE messaging_unordered_channel_origins;
+                 DROP TRIGGER messaging_read_request_insert;
+                 DROP TRIGGER messaging_read_request_state;
+                 DROP TRIGGER messaging_read_request_message_insert;
+                 DROP TRIGGER messaging_read_request_message_kind;
+                 DROP TRIGGER messaging_read_request_metadata;
+                 DROP TRIGGER messaging_read_request_answer_INSERT;
+                 DROP TRIGGER messaging_read_request_answer_UPDATE;
+                 DROP TRIGGER messaging_read_request_answer_DELETE;
+                 DROP TABLE messaging_read_request_outcomes;
+                 DROP INDEX messaging_open_read_requests;
+                 DROP INDEX messaging_unclassified_read_requests;
+                 ALTER TABLE messaging_read_request_deliveries DROP COLUMN is_open;",
             )
             .unwrap();
         }
@@ -817,6 +938,7 @@ fn recipient_order_upgrade_backfills_existing_delivery_and_ask_state() {
             &viewer,
             InboxQuery {
                 cursor: Some(112),
+                attachments: AttachmentFilter::new(Some(true), Some(false)),
                 ..unread_page()
             },
         )
@@ -1372,8 +1494,9 @@ fn participant_mailbox_follows_first_recipient_overlap_and_sequence_changes() {
 }
 
 #[test]
-fn watcher_seeks_to_the_judged_watermark_for_an_ordered_origin() {
+fn watcher_seeks_to_the_judged_watermark_before_loading_context() {
     let mut costs = Vec::new();
+    let mut unordered_costs = Vec::new();
     let conv = conversation_ids().remove(0);
     for size in [400, 10_000] {
         let (mut db, _dir) = fixture(size);
@@ -1398,8 +1521,38 @@ fn watcher_seeks_to_the_judged_watermark_for_an_ordered_origin() {
             [midpoint, midpoint - 20, midpoint + 20, midpoint + 40]
         );
         costs.push(steps.load(Ordering::Relaxed));
+
+        db.execute(
+            "UPDATE messages SET created_at = '2024-01-01T00:00:00.000Z'
+             WHERE organization_id = ?1 AND origin_sequence = 40",
+            [ORG],
+        )
+        .unwrap();
+        let steps = profile_steps(&mut db);
+        let watermarks = [(format!("{OFFICE}:bench"), 60)].into();
+        let messages = watcher::candidates(
+            &db,
+            ORG,
+            &conv,
+            ChannelWatchQuery {
+                watermarks: &watermarks,
+                open_questions: &[],
+                context_limit: 2,
+                per_origin_limit: 2,
+            },
+        )
+        .unwrap();
+        assert!(messages
+            .iter()
+            .map(|message| message.origin_sequence)
+            .eq([60, 20, 80, 100]));
+        unordered_costs.push(steps.load(Ordering::Relaxed));
     }
     assert!(costs[1] < costs[0] + 100, "{costs:?}");
+    assert!(
+        unordered_costs[1] < unordered_costs[0] + 100,
+        "{unordered_costs:?}"
+    );
 }
 
 #[test]

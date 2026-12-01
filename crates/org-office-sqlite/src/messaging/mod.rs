@@ -154,6 +154,53 @@ fn apply_query_layout(db: &Connection) -> rusqlite::Result<()> {
     db.pragma_update(None, "user_version", QUERY_LAYOUT)
 }
 
+fn upgrade_layout_one(db: &Connection) -> rusqlite::Result<()> {
+    // Layout 1 was used by successive builds with different derived indexes.
+    // Keep the existing local sequence while bringing each projection up to date.
+    let indexes = contract_and_indexes()
+        .1
+        .replace("CREATE INDEX ", "CREATE INDEX IF NOT EXISTS ");
+    db.execute_batch(&indexes)?;
+    db.execute_batch(
+        "CREATE INDEX IF NOT EXISTS messaging_conversation_by_wire_sequence
+           ON messaging_history_order(organization_id, conversation_id, wire_seq, message_id);",
+    )?;
+    let (has_attachment_flags, has_ask_outcomes, has_origin_order): (bool, bool, bool) = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('messaging_history_order') WHERE name = 'has_image'),
+                EXISTS(SELECT 1 FROM sqlite_schema WHERE name = 'messaging_read_request_outcomes'),
+                EXISTS(SELECT 1 FROM sqlite_schema WHERE name = 'messaging_unordered_channel_origins')",
+        [],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+    )?;
+    if !has_attachment_flags {
+        db.execute_batch(
+            "ALTER TABLE messaging_history_order
+               ADD COLUMN has_image INTEGER NOT NULL DEFAULT 0 CHECK (has_image IN (0, 1));
+             ALTER TABLE messaging_history_order
+               ADD COLUMN has_file INTEGER NOT NULL DEFAULT 0 CHECK (has_file IN (0, 1));",
+        )?;
+        history::install_attachment_flags(db)?;
+    }
+    if !has_ask_outcomes {
+        db.execute_batch(
+            "DROP TRIGGER IF EXISTS messaging_read_request_insert;
+             DROP TRIGGER IF EXISTS messaging_read_request_state;
+             DROP TRIGGER IF EXISTS messaging_read_request_message_insert;
+             DROP TRIGGER IF EXISTS messaging_read_request_message_kind;
+             DROP TRIGGER IF EXISTS messaging_read_request_metadata;
+             DROP TRIGGER IF EXISTS messaging_read_request_answer_INSERT;
+             DROP TRIGGER IF EXISTS messaging_read_request_answer_UPDATE;
+             DROP TRIGGER IF EXISTS messaging_read_request_answer_DELETE;
+             DROP TABLE messaging_read_request_deliveries;",
+        )?;
+        inbox::install_read_request_deliveries(db)?;
+    }
+    if !has_origin_order {
+        watcher::install_origin_order(db)?;
+    }
+    mailbox::install_participant_order(db)
+}
+
 fn ensure_query_layout(db: &Connection) -> Result<(), EngineError> {
     let configure = || -> rusqlite::Result<()> {
         let version = |db: &Connection| {
@@ -170,7 +217,7 @@ fn ensure_query_layout(db: &Connection) -> Result<(), EngineError> {
                     }
                     previous @ (1 | 2) => {
                         if previous == 1 {
-                            mailbox::install_participant_order(&tx)?;
+                            upgrade_layout_one(&tx)?;
                         }
                         inbox::install_notification_indexes(&tx)?;
                         inbox::install_recipient_order(&tx)?;

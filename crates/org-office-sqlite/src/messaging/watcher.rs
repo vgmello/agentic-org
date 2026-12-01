@@ -168,17 +168,16 @@ fn judged_context(
     .collect();
     let mut context = Vec::new();
     for (origin, watermark) in origins {
-        let (index, order) = if unordered.contains(&origin) {
-            (
-                "messages_by_channel_origin_time",
-                "m.created_at DESC, m.id DESC",
-            )
+        let order = if unordered.contains(&origin) {
+            // Seek the judged sequence prefix first. Newer pending messages
+            // stay outside the chronological top-N selection.
+            "m.created_at DESC, m.id DESC"
         } else {
-            (ORIGIN_SEQUENCE_INDEX, "m.origin_sequence DESC")
+            "m.origin_sequence DESC"
         };
         let sql = format!(
             "{} AND m.origin_sequence <= ?4 ORDER BY {order} LIMIT ?5",
-            channel_rows(index)
+            channel_rows(ORIGIN_SEQUENCE_INDEX)
         );
         context.extend(all(
             db,

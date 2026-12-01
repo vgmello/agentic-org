@@ -176,13 +176,20 @@ pub fn list_conversations(
     now_utc: &str,
 ) -> Result<ChatConversationsResult, org_store::EngineError> {
     let (mut all, projects) = conversation_catalog_with_projects(read, now_utc, false)?;
-    // Only channels can have an automatic scope. The private conversation's stored
-    // membership is enough to decide whether to query its message data.
-    let memberships = if viewer == owner {
+    // Private conversations use stored memberships. Check the viewer's
+    // addressability once before including any of those rows in activity reads.
+    let mut memberships = if viewer == owner {
         Default::default()
     } else {
         read.active_conversation_memberships(viewer)?
     };
+    if !memberships.is_empty()
+        && !read
+            .employee(viewer)?
+            .is_some_and(|employee| is_addressable_employee(&employee))
+    {
+        memberships.clear();
+    }
     all.retain(|conv| {
         (params.include_archived || !conv.archived)
             && (conv.kind == ConversationKind::Channel
