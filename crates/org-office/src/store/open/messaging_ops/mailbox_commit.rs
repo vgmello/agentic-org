@@ -110,7 +110,7 @@ pub(super) fn upsert_states_batch(
         .source_hash(&path)
         .map_err(|_| storage_refusal("failed to check snapshot path"))?
         .is_some();
-    let bytes = records::encode_json(&snap);
+    let bytes = snap.encode_canonical();
     Ok(if existed {
         change.put(path, bytes)
     } else {

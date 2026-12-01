@@ -351,50 +351,61 @@ impl MessageRecord {
 }
 
 /// One per-employee recipient lifecycle row (`doc-90` `message_recipient_states`).
+/// Field order matches canonical JSON for direct snapshot serialization.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RecipientStateRecord {
-    pub organization_id: Id,
-    pub message_id: String,
     pub conversation_id: Id,
+    pub delivered_because: DeliveredBecause,
     pub employee_id: Id,
     #[serde(default)]
-    pub recipient_display_name: Option<String>,
-    pub state: MessageLifecycleState,
-    pub triage_generation: u64,
+    pub expired_waiting_person: bool,
+    pub message_id: String,
+    pub org_epoch: u64,
+    pub org_sequence: u64,
+    pub organization_id: Id,
+    pub origin_incarnation: String,
+    pub origin_sequence: u64,
+    pub owner_office_id: Id,
     #[serde(default)]
-    pub snoozed_until: Option<String>,
+    pub read_at: Option<String>,
+    #[serde(default)]
+    pub reason: Option<String>,
+    #[serde(default)]
+    pub recipient_display_name: Option<String>,
+    #[serde(default)]
+    pub related_message_ids: Vec<String>,
     #[serde(default)]
     pub snooze_after_task: bool,
     #[serde(default)]
     pub snooze_note: Option<String>,
     #[serde(default)]
+    pub snoozed_until: Option<String>,
+    pub state: MessageLifecycleState,
+    pub triage_generation: u64,
+    #[serde(default)]
     pub triaged_at: Option<String>,
-    #[serde(default)]
-    pub read_at: Option<String>,
     pub updated_at: String,
-    #[serde(default)]
-    pub reason: Option<String>,
-    pub delivered_because: DeliveredBecause,
-    #[serde(default)]
-    pub related_message_ids: Vec<String>,
-    #[serde(default)]
-    pub expired_waiting_person: bool,
-    pub owner_office_id: Id,
-    pub origin_incarnation: String,
-    pub origin_sequence: u64,
-    pub org_epoch: u64,
-    pub org_sequence: u64,
 }
 
 /// Compacted participant recipient-state snapshot (`received/snapshot.json`).
+/// Field order matches canonical JSON for direct snapshot serialization.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ParticipantReceivedSnapshot {
-    pub schema_version: u32,
-    pub revision: u64,
-    pub organization_id: Id,
     pub conversation_id: Id,
     pub employee_id: Id,
+    pub organization_id: Id,
+    pub revision: u64,
+    pub schema_version: u32,
     pub states: BTreeMap<String, RecipientStateRecord>,
+}
+
+impl ParticipantReceivedSnapshot {
+    pub(crate) fn encode_canonical(&self) -> Vec<u8> {
+        // Both records emit fields in canonical order, and BTreeMap orders message IDs.
+        let mut bytes = serde_json::to_vec(self).expect("recipient snapshot serializes");
+        bytes.push(b'\n');
+        bytes
+    }
 }
 
 /// One mute preference in `participants/<employee-id>/state.json`.
@@ -663,4 +674,65 @@ pub fn decode_jsonl(bytes: &[u8]) -> Result<Vec<RecipientStateRecord>, RecordErr
         out.push(rec);
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod snapshot_tests {
+    use super::*;
+
+    #[test]
+    fn direct_recipient_snapshot_encoding_matches_canonical_json() {
+        let id = Id::parse("01900000-0000-7000-8000-0000000000a1").unwrap();
+        let now = "2026-11-30T12:00:00Z".to_owned();
+        let snoozed = RecipientStateRecord {
+            conversation_id: id.clone(),
+            delivered_because: DeliveredBecause::Mention,
+            employee_id: id.clone(),
+            expired_waiting_person: false,
+            message_id: "m-\"é\"".to_owned(),
+            org_epoch: 1,
+            org_sequence: 4,
+            organization_id: id.clone(),
+            origin_incarnation: "incarnation".to_owned(),
+            origin_sequence: 7,
+            owner_office_id: id.clone(),
+            read_at: None,
+            reason: Some("line one\nline two".to_owned()),
+            recipient_display_name: Some("Zoë\tD".to_owned()),
+            related_message_ids: vec!["m-first".to_owned()],
+            snooze_after_task: false,
+            snooze_note: Some("later".to_owned()),
+            snoozed_until: Some(now.clone()),
+            state: MessageLifecycleState::Snoozed,
+            triage_generation: 1,
+            triaged_at: Some(now.clone()),
+            updated_at: now.clone(),
+        };
+        let read = RecipientStateRecord {
+            message_id: "m-a".to_owned(),
+            read_at: Some(now),
+            snoozed_until: None,
+            snooze_note: None,
+            state: MessageLifecycleState::Read,
+            ..snoozed.clone()
+        };
+        let snapshot = ParticipantReceivedSnapshot {
+            conversation_id: id.clone(),
+            employee_id: id.clone(),
+            organization_id: id,
+            revision: 2,
+            schema_version: SCHEMA_VERSION,
+            states: BTreeMap::from([
+                (snoozed.message_id.clone(), snoozed),
+                (read.message_id.clone(), read),
+            ]),
+        };
+
+        let bytes = snapshot.encode_canonical();
+        assert_eq!(bytes, encode_json(&snapshot));
+        assert_eq!(
+            decode_json::<ParticipantReceivedSnapshot>(&bytes).unwrap(),
+            snapshot
+        );
+    }
 }
