@@ -293,6 +293,7 @@ fn messaging_query_index_upgrade_preserves_backward_cursors() {
          DROP TABLE messaging_recipient_order;
          DROP TRIGGER messaging_history_wire_blocks_insert;
          DROP TRIGGER messaging_history_wire_blocks_update;
+         DROP TRIGGER messaging_history_wire_blocks_visibility;
          DROP TABLE messaging_history_wire_blocks;
          DROP INDEX messaging_snooze_due_time;
          DROP INDEX messaging_snooze_after_task;

@@ -754,7 +754,8 @@ fn recipient_order_upgrade_backfills_existing_delivery_and_ask_state() {
             params![ORG, VIEWER],
         )
         .unwrap();
-        let card = r#"{"card":{"questions":[],"wait_ms":60000,"wait_until":"2026-12-01T00:00:00Z"}}"#;
+        let card =
+            r#"{"card":{"questions":[],"wait_ms":60000,"wait_until":"2026-12-01T00:00:00Z"}}"#;
         db.execute(
             "UPDATE messages SET kind = 'request', metadata_json = ?2
               WHERE organization_id = ?1 AND origin_sequence = 19",
@@ -778,6 +779,7 @@ fn recipient_order_upgrade_backfills_existing_delivery_and_ask_state() {
              DROP TABLE messaging_recipient_order;
              DROP TRIGGER messaging_history_wire_blocks_insert;
              DROP TRIGGER messaging_history_wire_blocks_update;
+             DROP TRIGGER messaging_history_wire_blocks_visibility;
              DROP TABLE messaging_history_wire_blocks;
              DROP INDEX messaging_snooze_due_time;
              DROP INDEX messaging_snooze_after_task;",
@@ -798,13 +800,17 @@ fn recipient_order_upgrade_backfills_existing_delivery_and_ask_state() {
         }
         db.pragma_update(None, "user_version", version).unwrap();
         drop(db);
-        let (db, recreated) = super::open_messaging_writer(&dir.path().join("protected.sqlite")).unwrap();
+        let (db, recreated) =
+            super::open_messaging_writer(&dir.path().join("protected.sqlite")).unwrap();
         assert!(!recreated, "layout {version} should upgrade in place");
         let owner = inbox::owner_page(&db, ORG, &viewer, 3).unwrap();
         assert!(owner
             .iter()
             .map(|row| (row.local_seq, row.delivery.state))
-            .eq([(111, MessageLifecycleState::Unread), (90, MessageLifecycleState::Read)]));
+            .eq([
+                (111, MessageLifecycleState::Unread),
+                (90, MessageLifecycleState::Read)
+            ]));
         let page = inbox::page(
             &db,
             ORG,
@@ -1019,6 +1025,7 @@ fn mid_history_wire_cursor_does_not_walk_newer_blocks() {
 fn mid_history_wire_cursor_seeks_sparse_older_prefix() {
     let conv = conversation_ids().remove(0);
     let mut costs = Vec::new();
+    let mut filtered_costs = Vec::new();
     for (size, stride, expected) in [(2_600, 16_384, 2_040), (10_000, 4_096, 8_180)] {
         let (mut db, _dir) = fixture(size);
         db.execute(
@@ -1044,8 +1051,42 @@ fn mid_history_wire_cursor_seeks_sparse_older_prefix() {
             .map(|row| row.message.origin_sequence)
             .eq((expected - 80..=expected).step_by(20)));
         costs.push(steps.load(Ordering::Relaxed));
+
+        db.execute(
+            "INSERT INTO message_attachments
+                (organization_id, message_id, id, content_ref, media_type, byte_count, content_sha256)
+             SELECT organization_id, id, 'image', 'test-image', 'image/png', 12, printf('%064d',0)
+               FROM messages WHERE organization_id = ?1 AND origin_sequence = 20",
+            [ORG],
+        )
+        .unwrap();
+        let steps = profile_steps(&mut db);
+        for before_sequence in [Some(1 << 25), None] {
+            let page = history::page(
+                &db,
+                ORG,
+                &conv,
+                ConversationMessageFilter {
+                    before_sequence,
+                    attachments: AttachmentFilter::new(Some(true), Some(false)),
+                    top_level_only: true,
+                    ..Default::default()
+                },
+                true,
+                5,
+            )
+            .unwrap();
+            assert_eq!(page.len(), 1);
+            assert_eq!(page[0].message.origin_sequence, 20);
+            assert_eq!(page[0].message.attachments.len(), 1);
+        }
+        filtered_costs.push(steps.load(Ordering::Relaxed));
     }
     assert!(costs[1] <= costs[0] + 150, "{costs:?}");
+    assert!(
+        filtered_costs[1] <= filtered_costs[0] + 150,
+        "{filtered_costs:?}"
+    );
 }
 
 #[test]

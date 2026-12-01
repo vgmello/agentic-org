@@ -200,7 +200,12 @@ pub(super) fn install_recipient_order(db: &Connection) -> rusqlite::Result<()> {
     ))?;
     for (event_name, event, record, status) in [
         ("insert", "INSERT", "new", "coalesce(new.is_open, -1)"),
-        ("update", "UPDATE OF is_open", "new", "coalesce(new.is_open, -1)"),
+        (
+            "update",
+            "UPDATE OF is_open",
+            "new",
+            "coalesce(new.is_open, -1)",
+        ),
         ("delete", "DELETE", "old", "NULL"),
     ] {
         db.execute_batch(&format!(

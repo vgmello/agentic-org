@@ -71,7 +71,10 @@ fn filtered(
     index: &str,
     hydrate: bool,
 ) -> Result<(), EngineError> {
-    let wire_block = matches!(index, WIRE_BLOCK_CONVERSATION_INDEX | WIRE_BLOCK_THREAD_INDEX);
+    let wire_block = matches!(
+        index,
+        WIRE_BLOCK_CONVERSATION_INDEX | WIRE_BLOCK_THREAD_INDEX
+    );
     if wire_block {
         sql.push_str(&format!(
             " FROM messaging_history_wire_blocks b INDEXED BY {index}
@@ -85,7 +88,7 @@ fn filtered(
     }
     // The history projection already has the sender and order keys. Only the
     // top-level predicate or message hydration needs the original message row.
-    let needs_message = hydrate || filter.top_level_only;
+    let needs_message = hydrate || (filter.top_level_only && !wire_block);
     if needs_message {
         sql.push_str(MESSAGE_JOIN);
     }
@@ -105,12 +108,15 @@ fn filtered(
         });
         args.push(text(thread));
     }
+    let order_alias = if wire_block { "b" } else { "h" };
     if let Some(after) = filter.after_time {
-        sql.push_str(" AND h.created_at > ?");
+        sql.push_str(&format!(" AND {order_alias}.created_at > ?"));
         args.push(text(after));
     }
     if let Some(after) = filter.after_position {
-        sql.push_str(" AND (h.created_at, h.local_seq, h.message_id) > (?, ?, ?)");
+        sql.push_str(&format!(
+            " AND ({order_alias}.created_at, {order_alias}.local_seq, {order_alias}.message_id) > (?, ?, ?)"
+        ));
         args.extend([
             text(&after.created_at),
             whole(after.local_seq)?,
@@ -133,17 +139,19 @@ fn filtered(
         });
         args.push(text(member.as_str()));
     }
-    if filter.top_level_only {
-        sql.push_str(
-            " AND (m.thread_root_id IS NULL OR m.thread_root_id = m.id OR m.also_in_channel = 1)",
-        );
-    }
-    for (column, want) in [
-        ("has_image", filter.attachments.has_image),
-        ("has_file", filter.attachments.has_file),
-    ] {
-        if let Some(want) = want {
-            sql.push_str(&format!(" AND h.{column} = {}", u8::from(want)));
+    if !wire_block {
+        if filter.top_level_only {
+            sql.push_str(
+                " AND (m.thread_root_id IS NULL OR m.thread_root_id = m.id OR m.also_in_channel = 1)",
+            );
+        }
+        for (column, want) in [
+            ("has_image", filter.attachments.has_image),
+            ("has_file", filter.attachments.has_file),
+        ] {
+            if let Some(want) = want {
+                sql.push_str(&format!(" AND h.{column} = {}", u8::from(want)));
+            }
         }
     }
     Ok(())
@@ -219,15 +227,7 @@ pub(super) fn page(
     newest: bool,
     limit: usize,
 ) -> Result<Vec<SequencedMessage>, EngineError> {
-    let bounded_prefix = if filter
-        .before_sequence
-        .and_then(|seq| i64::try_from(seq).ok())
-        .is_some()
-    {
-        wire_prefix(db, scope, conversation_id, filter, newest, limit)?
-    } else {
-        None
-    };
+    let bounded_prefix = wire_prefix(db, scope, conversation_id, filter, newest, limit)?;
     let mut rows = if let Some(rows) = bounded_prefix {
         rows
     } else {
@@ -254,19 +254,33 @@ const WIRE_BLOCK_CONVERSATION_INDEX: &str = "messaging_history_conversation_wire
 const WIRE_BLOCK_THREAD_INDEX: &str = "messaging_history_thread_wire_block";
 
 pub(super) fn install_wire_blocks(db: &Connection) -> rusqlite::Result<()> {
-    let shifts = WIRE_BLOCK_SHIFTS.map(|shift| format!("({shift})")).join(", ");
+    let shifts = WIRE_BLOCK_SHIFTS
+        .map(|shift| format!("({shift})"))
+        .join(", ");
+    // The three bits encode image, file, and top-level visibility. Each block
+    // can seek only the flag combinations the requested page can return.
     let positions = format!(
         "SELECT h.organization_id, h.message_id, h.conversation_id, h.thread_id,
-                h.created_at, h.local_seq, levels.column1, h.wire_seq >> levels.column1
-           FROM messaging_history_order h CROSS JOIN (VALUES {shifts}) levels"
+                h.created_at, h.local_seq, levels.column1, h.wire_seq >> levels.column1,
+                h.has_image + 2 * h.has_file + CASE
+                    WHEN m.thread_root_id IS NULL OR m.thread_root_id = m.id OR m.also_in_channel = 1
+                    THEN 4 ELSE 0 END
+           FROM messaging_history_order h
+           JOIN messages m ON m.organization_id = h.organization_id AND m.id = h.message_id
+           CROSS JOIN (VALUES {shifts}) levels"
     );
-    let refresh = format!(
-        "INSERT INTO messaging_history_wire_blocks {positions}
-           WHERE h.organization_id = new.organization_id AND h.message_id = new.message_id
-           ON CONFLICT (organization_id, message_id, shift) DO UPDATE SET
-             conversation_id = excluded.conversation_id, thread_id = excluded.thread_id,
-             created_at = excluded.created_at, local_seq = excluded.local_seq, bucket = excluded.bucket;"
-    );
+    let refresh = |id| {
+        format!(
+            "INSERT INTO messaging_history_wire_blocks {positions}
+               WHERE h.organization_id = new.organization_id AND h.message_id = {id}
+               ON CONFLICT (organization_id, message_id, shift) DO UPDATE SET
+                 conversation_id = excluded.conversation_id, thread_id = excluded.thread_id,
+                 created_at = excluded.created_at, local_seq = excluded.local_seq, bucket = excluded.bucket,
+                 page_flags = excluded.page_flags;"
+        )
+    };
+    let from_history = refresh("new.message_id");
+    let from_message = refresh("new.id");
     db.execute_batch(&format!(
         "CREATE TABLE messaging_history_wire_blocks (
            organization_id TEXT NOT NULL,
@@ -277,23 +291,30 @@ pub(super) fn install_wire_blocks(db: &Connection) -> rusqlite::Result<()> {
            local_seq INTEGER NOT NULL,
            shift INTEGER NOT NULL,
            bucket INTEGER NOT NULL,
+           page_flags INTEGER NOT NULL CHECK (page_flags BETWEEN 0 AND 7),
            PRIMARY KEY (organization_id, message_id, shift),
            FOREIGN KEY (organization_id, message_id)
              REFERENCES messaging_history_order(organization_id, message_id) ON DELETE CASCADE
          ) STRICT, WITHOUT ROWID;
          INSERT INTO messaging_history_wire_blocks {positions};
          CREATE INDEX {WIRE_BLOCK_CONVERSATION_INDEX} ON messaging_history_wire_blocks
-           (organization_id, conversation_id, shift, bucket, created_at, local_seq, message_id);
+           (organization_id, conversation_id, shift, bucket, page_flags, created_at, local_seq, message_id);
          CREATE INDEX {WIRE_BLOCK_THREAD_INDEX} ON messaging_history_wire_blocks
-           (organization_id, conversation_id, thread_id, shift, bucket, created_at, local_seq, message_id);
+           (organization_id, conversation_id, thread_id, shift, bucket, page_flags, created_at, local_seq, message_id);
          CREATE TRIGGER messaging_history_wire_blocks_insert AFTER INSERT ON messaging_history_order
-           BEGIN {refresh} END;
+           BEGIN {from_history} END;
          CREATE TRIGGER messaging_history_wire_blocks_update
-           AFTER UPDATE OF conversation_id, thread_id, created_at, local_seq, wire_seq ON messaging_history_order
+           AFTER UPDATE OF conversation_id, thread_id, created_at, local_seq, wire_seq, has_image, has_file
+           ON messaging_history_order
            WHEN new.conversation_id IS NOT old.conversation_id OR new.thread_id IS NOT old.thread_id
              OR new.created_at IS NOT old.created_at OR new.local_seq IS NOT old.local_seq
-             OR new.wire_seq IS NOT old.wire_seq
-           BEGIN {refresh} END;"
+             OR new.wire_seq IS NOT old.wire_seq OR new.has_image IS NOT old.has_image
+             OR new.has_file IS NOT old.has_file
+           BEGIN {from_history} END;
+         CREATE TRIGGER messaging_history_wire_blocks_visibility
+           AFTER UPDATE OF thread_root_id, also_in_channel ON messages
+           WHEN new.thread_root_id IS NOT old.thread_root_id OR new.also_in_channel IS NOT old.also_in_channel
+           BEGIN {from_message} END;"
     ))
 }
 
@@ -330,43 +351,47 @@ fn wire_prefix(
     } else {
         "messaging_conversation_by_wire_sequence"
     };
-    let Some(before) = filter
+    let before = filter
         .before_sequence
-        .and_then(|seq| i64::try_from(seq).ok())
-    else {
+        .and_then(|seq| i64::try_from(seq).ok());
+    let range_size = if filter.top_level_only {
+        // Top-level visibility needs its own seek even without a cursor.
+        2
+    } else if let Some(before) = before {
+        let mut args = vec![
+            text(scope),
+            text(conversation_id.as_str()),
+            Value::Integer(before),
+            Value::Integer(i64::try_from(limit).unwrap_or(i64::MAX)),
+            whole(window as u64)?,
+        ];
+        let thread = if let Some(thread) = filter.thread_id {
+            args.push(text(thread));
+            " AND thread_id = ?6"
+        } else {
+            ""
+        };
+        let range = format!(
+            "FROM messaging_history_order INDEXED BY {index}
+             WHERE organization_id = ?1 AND conversation_id = ?2{thread}"
+        );
+        // Probe only the short ends of the wire index. Both probes stop at a
+        // fixed offset before choosing a traversal for the page.
+        one(
+            db,
+            &format!(
+                "SELECT CASE WHEN NOT EXISTS(SELECT 1 {range} AND wire_seq >= ?3 LIMIT 1 OFFSET ?4)
+                             THEN 0
+                             WHEN NOT EXISTS(SELECT 1 {range} AND wire_seq < ?3 LIMIT 1 OFFSET ?5)
+                             THEN 1 ELSE 2 END"
+            ),
+            args,
+            |row| row.get::<_, u8>(0),
+        )?
+        .unwrap_or(0)
+    } else {
         return Ok(None);
     };
-    let mut args = vec![
-        text(scope),
-        text(conversation_id.as_str()),
-        Value::Integer(before),
-        Value::Integer(i64::try_from(limit).unwrap_or(i64::MAX)),
-        whole(window as u64)?,
-    ];
-    let thread = if let Some(thread) = filter.thread_id {
-        args.push(text(thread));
-        " AND thread_id = ?6"
-    } else {
-        ""
-    };
-    let range = format!(
-        "FROM messaging_history_order INDEXED BY {index}
-         WHERE organization_id = ?1 AND conversation_id = ?2{thread}"
-    );
-    // Probe only the short ends of the wire index. If either is small, the
-    // reader avoids building a candidate page for each occupied wire block.
-    let range_size = one(
-        db,
-        &format!(
-            "SELECT CASE WHEN NOT EXISTS(SELECT 1 {range} AND wire_seq >= ?3 LIMIT 1 OFFSET ?4)
-                         THEN 0
-                         WHEN NOT EXISTS(SELECT 1 {range} AND wire_seq < ?3 LIMIT 1 OFFSET ?5)
-                         THEN 1 ELSE 2 END"
-        ),
-        args,
-        |row| row.get::<_, u8>(0),
-    )?
-    .unwrap_or(0);
     let mut args = vec![text(scope), text(conversation_id.as_str())];
     let mut sql = "SELECT h.created_at, h.local_seq, h.message_id".to_owned();
     match range_size {
@@ -378,8 +403,30 @@ fn wire_prefix(
             } else {
                 WIRE_BLOCK_CONVERSATION_INDEX
             };
-            let blocks = serde_json::to_string(&wire_blocks(before)).expect("wire blocks serialize");
-            args.push(text(&blocks));
+            let blocks = before.map_or_else(
+                || {
+                    let shift = WIRE_BLOCK_SHIFTS[WIRE_BLOCK_SHIFTS.len() - 1];
+                    (0..=(i64::MAX >> shift))
+                        .map(|bucket| (shift, bucket))
+                        .collect()
+                },
+                wire_blocks,
+            );
+            let want_image = filter.attachments.has_image;
+            let want_file = filter.attachments.has_file;
+            let flags: Vec<_> = (0..8)
+                .filter(|class| {
+                    (!filter.top_level_only || class & 4 != 0)
+                        && want_image.is_none_or(|want| want == (class & 1 != 0))
+                        && want_file.is_none_or(|want| want == (class & 2 != 0))
+                })
+                .collect();
+            args.push(text(
+                &serde_json::to_string(&blocks).expect("wire blocks serialize"),
+            ));
+            args.push(text(
+                &serde_json::to_string(&flags).expect("page flags serialize"),
+            ));
             filtered(&mut sql, &mut args, filter, block_index, false)?;
             let order = if newest { "DESC" } else { "ASC" };
             // Every global top-K row is in its block's top K. Each block
@@ -387,10 +434,11 @@ fn wire_prefix(
             sql = format!(
                 "SELECT json_extract(candidate.value, '$[0]'), json_extract(candidate.value, '$[1]'),
                         json_extract(candidate.value, '$[2]')
-                   FROM json_each(?3) blocks CROSS JOIN json_each((
+                   FROM json_each(?3) blocks CROSS JOIN json_each(?4) flags CROSS JOIN json_each((
                        SELECT json_group_array(json_array(created_at, local_seq, message_id))
                          FROM ({sql} AND b.shift = json_extract(blocks.value, '$[0]')
                                      AND b.bucket = json_extract(blocks.value, '$[1]')
+                                     AND b.page_flags = flags.value
                                ORDER BY b.created_at {order}, b.local_seq {order}, b.message_id {order}
                                LIMIT ?)
                    )) candidate"
