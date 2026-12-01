@@ -1,6 +1,6 @@
 //! Page-scoped history selection before hydrating message files.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use org_office::messaging::ports::{ConversationMessageFilter, MessagePosition, SequencedMessage};
 use org_proto::attachments::AttachmentFilter;
@@ -71,9 +71,18 @@ fn filtered(
     index: &str,
     hydrate: bool,
 ) -> Result<(), EngineError> {
-    sql.push_str(&format!(
-        " FROM messaging_history_order h INDEXED BY {index}"
-    ));
+    let wire_block = matches!(index, WIRE_BLOCK_CONVERSATION_INDEX | WIRE_BLOCK_THREAD_INDEX);
+    if wire_block {
+        sql.push_str(&format!(
+            " FROM messaging_history_wire_blocks b INDEXED BY {index}
+               CROSS JOIN messaging_history_order h
+                 ON h.organization_id = b.organization_id AND h.message_id = b.message_id"
+        ));
+    } else {
+        sql.push_str(&format!(
+            " FROM messaging_history_order h INDEXED BY {index}"
+        ));
+    }
     // The history projection already has the sender and order keys. Only the
     // top-level predicate or message hydration needs the original message row.
     let needs_message = hydrate || filter.top_level_only;
@@ -83,9 +92,17 @@ fn filtered(
     if hydrate {
         sql.push_str(LOCAL_META_JOIN);
     }
-    sql.push_str(" WHERE h.organization_id = ?1 AND h.conversation_id = ?2");
+    sql.push_str(if wire_block {
+        " WHERE b.organization_id = ?1 AND b.conversation_id = ?2"
+    } else {
+        " WHERE h.organization_id = ?1 AND h.conversation_id = ?2"
+    });
     if let Some(thread) = filter.thread_id {
-        sql.push_str(" AND h.thread_id = ?");
+        sql.push_str(if wire_block {
+            " AND b.thread_id = ?"
+        } else {
+            " AND h.thread_id = ?"
+        });
         args.push(text(thread));
     }
     if let Some(after) = filter.after_time {
@@ -232,8 +249,73 @@ fn sequenced_message(row: &rusqlite::Row<'_>) -> rusqlite::Result<SequencedMessa
     })
 }
 
-/// An old cursor close to the start of delivery can seek straight to its eligible range.
-/// Only sort ordering keys, because a delivery sequence need not follow created_at.
+const WIRE_BLOCK_SHIFTS: [u32; 7] = [9, 17, 25, 33, 41, 49, 57];
+const WIRE_BLOCK_CONVERSATION_INDEX: &str = "messaging_history_conversation_wire_block";
+const WIRE_BLOCK_THREAD_INDEX: &str = "messaging_history_thread_wire_block";
+
+pub(super) fn install_wire_blocks(db: &Connection) -> rusqlite::Result<()> {
+    let shifts = WIRE_BLOCK_SHIFTS.map(|shift| format!("({shift})")).join(", ");
+    let positions = format!(
+        "SELECT h.organization_id, h.message_id, h.conversation_id, h.thread_id,
+                h.created_at, h.local_seq, levels.column1, h.wire_seq >> levels.column1
+           FROM messaging_history_order h CROSS JOIN (VALUES {shifts}) levels"
+    );
+    let refresh = format!(
+        "INSERT INTO messaging_history_wire_blocks {positions}
+           WHERE h.organization_id = new.organization_id AND h.message_id = new.message_id
+           ON CONFLICT (organization_id, message_id, shift) DO UPDATE SET
+             conversation_id = excluded.conversation_id, thread_id = excluded.thread_id,
+             created_at = excluded.created_at, local_seq = excluded.local_seq, bucket = excluded.bucket;"
+    );
+    db.execute_batch(&format!(
+        "CREATE TABLE messaging_history_wire_blocks (
+           organization_id TEXT NOT NULL,
+           message_id TEXT NOT NULL,
+           conversation_id TEXT NOT NULL,
+           thread_id TEXT NOT NULL,
+           created_at TEXT NOT NULL,
+           local_seq INTEGER NOT NULL,
+           shift INTEGER NOT NULL,
+           bucket INTEGER NOT NULL,
+           PRIMARY KEY (organization_id, message_id, shift),
+           FOREIGN KEY (organization_id, message_id)
+             REFERENCES messaging_history_order(organization_id, message_id) ON DELETE CASCADE
+         ) STRICT, WITHOUT ROWID;
+         INSERT INTO messaging_history_wire_blocks {positions};
+         CREATE INDEX {WIRE_BLOCK_CONVERSATION_INDEX} ON messaging_history_wire_blocks
+           (organization_id, conversation_id, shift, bucket, created_at, local_seq, message_id);
+         CREATE INDEX {WIRE_BLOCK_THREAD_INDEX} ON messaging_history_wire_blocks
+           (organization_id, conversation_id, thread_id, shift, bucket, created_at, local_seq, message_id);
+         CREATE TRIGGER messaging_history_wire_blocks_insert AFTER INSERT ON messaging_history_order
+           BEGIN {refresh} END;
+         CREATE TRIGGER messaging_history_wire_blocks_update
+           AFTER UPDATE OF conversation_id, thread_id, created_at, local_seq, wire_seq ON messaging_history_order
+           WHEN new.conversation_id IS NOT old.conversation_id OR new.thread_id IS NOT old.thread_id
+             OR new.created_at IS NOT old.created_at OR new.local_seq IS NOT old.local_seq
+             OR new.wire_seq IS NOT old.wire_seq
+           BEGIN {refresh} END;"
+    ))
+}
+
+/// Cover the prefix with disjoint complete blocks, largest first, and one
+/// partial block. At most 255 blocks per level are needed for any wire range.
+fn wire_blocks(before: i64) -> Vec<(u32, i64)> {
+    let mut blocks = Vec::new();
+    let mut covered = 0;
+    for shift in WIRE_BLOCK_SHIFTS.into_iter().rev() {
+        let end = before >> shift;
+        blocks.extend((covered >> shift..end).map(|bucket| (shift, bucket)));
+        covered = end << shift;
+    }
+    let smallest = WIRE_BLOCK_SHIFTS[0];
+    if covered < before {
+        blocks.push((smallest, covered >> smallest));
+    }
+    blocks
+}
+
+/// Near the recent end, seek by time. Near the old end, sort a small wire prefix.
+/// In between, merge chronological candidates from the occupied eligible wire blocks.
 fn wire_prefix(
     db: &Connection,
     scope: &str,
@@ -271,44 +353,74 @@ fn wire_prefix(
         "FROM messaging_history_order INDEXED BY {index}
          WHERE organization_id = ?1 AND conversation_id = ?2{thread}"
     );
-    // A cursor that excludes at most a page of rows can use the chronological
-    // seek directly. Only probe the older range if many newer rows are excluded.
-    let use_wire_order = one(
+    // Probe only the short ends of the wire index. If either is small, the
+    // reader avoids building a candidate page for each occupied wire block.
+    let range_size = one(
         db,
         &format!(
-            "SELECT CASE WHEN EXISTS(SELECT 1 {range} AND wire_seq >= ?3 LIMIT 1 OFFSET ?4)
-                         THEN NOT EXISTS(SELECT 1 {range} AND wire_seq < ?3 LIMIT 1 OFFSET ?5)
-                         ELSE 0 END"
+            "SELECT CASE WHEN NOT EXISTS(SELECT 1 {range} AND wire_seq >= ?3 LIMIT 1 OFFSET ?4)
+                         THEN 0
+                         WHEN NOT EXISTS(SELECT 1 {range} AND wire_seq < ?3 LIMIT 1 OFFSET ?5)
+                         THEN 1 ELSE 2 END"
         ),
         args,
-        |row| row.get::<_, bool>(0),
+        |row| row.get::<_, u8>(0),
     )?
-    .unwrap_or(false);
-    if !use_wire_order {
-        return Ok(None);
-    }
-    let mut sql = "SELECT h.created_at, h.local_seq, h.message_id".to_owned();
+    .unwrap_or(0);
     let mut args = vec![text(scope), text(conversation_id.as_str())];
-    filtered(&mut sql, &mut args, filter, index, false)?;
-    let mut positions = all(db, &sql, args, |row| {
-        Ok(MessagePosition {
-            created_at: row.get(0)?,
-            local_seq: number(row, 1)?,
-            id: row.get(2)?,
-        })
-    })?;
-    positions.sort_unstable();
-    let first = if newest {
-        positions.len().saturating_sub(limit)
-    } else {
-        0
+    let mut sql = "SELECT h.created_at, h.local_seq, h.message_id".to_owned();
+    match range_size {
+        0 => return Ok(None),
+        1 => filtered(&mut sql, &mut args, filter, index, false)?,
+        _ => {
+            let block_index = if filter.thread_id.is_some() {
+                WIRE_BLOCK_THREAD_INDEX
+            } else {
+                WIRE_BLOCK_CONVERSATION_INDEX
+            };
+            let blocks = serde_json::to_string(&wire_blocks(before)).expect("wire blocks serialize");
+            args.push(text(&blocks));
+            filtered(&mut sql, &mut args, filter, block_index, false)?;
+            let order = if newest { "DESC" } else { "ASC" };
+            // Every global top-K row is in its block's top K. Each block
+            // seeks its own chronological range with the same page filters.
+            sql = format!(
+                "SELECT json_extract(candidate.value, '$[0]'), json_extract(candidate.value, '$[1]'),
+                        json_extract(candidate.value, '$[2]')
+                   FROM json_each(?3) blocks CROSS JOIN json_each((
+                       SELECT json_group_array(json_array(created_at, local_seq, message_id))
+                         FROM ({sql} AND b.shift = json_extract(blocks.value, '$[0]')
+                                     AND b.bucket = json_extract(blocks.value, '$[1]')
+                               ORDER BY b.created_at {order}, b.local_seq {order}, b.message_id {order}
+                               LIMIT ?)
+                   )) candidate"
+            );
+            args.push(Value::Integer(i64::try_from(limit).unwrap_or(i64::MAX)));
+        }
+    }
+    let read_positions = || -> rusqlite::Result<BTreeSet<MessagePosition>> {
+        let mut statement = db.prepare_cached(&sql)?;
+        let mut rows = statement.query(rusqlite::params_from_iter(args))?;
+        let mut page = BTreeSet::new();
+        while let Some(row) = rows.next()? {
+            page.insert(MessagePosition {
+                created_at: row.get(0)?,
+                local_seq: number(row, 1)?,
+                id: row.get(2)?,
+            });
+            if page.len() > limit {
+                let _ = if newest {
+                    page.pop_first()
+                } else {
+                    page.pop_last()
+                };
+            }
+        }
+        Ok(page)
     };
-    let ids: Vec<_> = positions
-        .iter()
-        .skip(first)
-        .take(limit)
-        .map(|pos| pos.id.as_str())
-        .collect();
+    let positions = read_positions()
+        .map_err(|error| super::super::failed(db, "reading history positions", &error))?;
+    let ids: Vec<_> = positions.iter().map(|pos| pos.id.as_str()).collect();
     if ids.is_empty() {
         return Ok(Some(Vec::new()));
     }

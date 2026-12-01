@@ -675,7 +675,7 @@ fn sparse_owner_inbox_preserves_ask_eligibility_and_wire_order() {
     assert!(page.iter().all(|row| row.delivery.employee_id == owner));
     let steps = steps.load(Ordering::Relaxed);
     assert!(
-        (1..=500_000).contains(&steps),
+        (1..=12_000).contains(&steps),
         "sparse owner inbox VM steps: {steps}"
     );
 }
@@ -688,7 +688,8 @@ fn sparse_inbox_uses_wire_order_for_delivery_only_filters() {
         "UPDATE message_recipient_states SET
             employee_id = CASE WHEN origin_sequence > 9700 THEN ?3 ELSE employee_id END,
             state = 'unread',
-            delivered_because = CASE WHEN origin_sequence = 9699 THEN 'addressed' ELSE 'mention' END
+            delivered_because = CASE WHEN origin_sequence IN (13, 9697, 9698, 9700)
+                                     THEN 'mention' ELSE 'addressed' END
          WHERE organization_id = ?1 AND employee_id = ?2",
         params![ORG, VIEWER, SENDER],
     )
@@ -736,9 +737,86 @@ fn sparse_inbox_uses_wire_order_for_delivery_only_filters() {
     );
     let steps = steps.load(Ordering::Relaxed);
     assert!(
-        (1..=220_000).contains(&steps),
+        (1..=12_000).contains(&steps),
         "sparse inbox VM steps: {steps}"
     );
+}
+
+#[test]
+fn recipient_order_upgrade_backfills_existing_delivery_and_ask_state() {
+    let viewer = Id::parse(VIEWER).unwrap();
+    for version in [1, 2] {
+        let (db, dir) = fixture(400);
+        db.execute(
+            "UPDATE message_recipient_states SET state = CASE origin_sequence
+               WHEN 17 THEN 'unread' WHEN 19 THEN 'read' ELSE 'done' END
+              WHERE organization_id = ?1 AND employee_id = ?2",
+            params![ORG, VIEWER],
+        )
+        .unwrap();
+        let card = r#"{"card":{"questions":[],"wait_ms":60000,"wait_until":"2026-12-01T00:00:00Z"}}"#;
+        db.execute(
+            "UPDATE messages SET kind = 'request', metadata_json = ?2
+              WHERE organization_id = ?1 AND origin_sequence = 19",
+            params![ORG, card],
+        )
+        .unwrap();
+        db.execute(
+            "UPDATE messaging_local_meta SET local_seq = CASE local_seq WHEN 17 THEN 111 ELSE 90 END
+              WHERE organization_id = ?1 AND local_seq IN (17, 19)",
+            [ORG],
+        )
+        .unwrap();
+        db.execute_batch(
+            "DROP TRIGGER messaging_recipient_order_delivery_insert;
+             DROP TRIGGER messaging_recipient_order_delivery_update;
+             DROP TRIGGER messaging_recipient_order_history_insert;
+             DROP TRIGGER messaging_recipient_order_history_update;
+             DROP TRIGGER messaging_recipient_order_ask_insert;
+             DROP TRIGGER messaging_recipient_order_ask_update;
+             DROP TRIGGER messaging_recipient_order_ask_delete;
+             DROP TABLE messaging_recipient_order;
+             DROP TRIGGER messaging_history_wire_blocks_insert;
+             DROP TRIGGER messaging_history_wire_blocks_update;
+             DROP TABLE messaging_history_wire_blocks;
+             DROP INDEX messaging_snooze_due_time;
+             DROP INDEX messaging_snooze_after_task;",
+        )
+        .unwrap();
+        if version == 1 {
+            db.execute_batch(
+                "DROP TRIGGER messaging_mailbox_participants_history_insert;
+                 DROP TRIGGER messaging_mailbox_participants_history_update;
+                 DROP TRIGGER messaging_mailbox_participants_message;
+                 DROP TRIGGER messaging_mailbox_participants_recipient_insert;
+                 DROP TRIGGER messaging_mailbox_participants_recipient_update;
+                 DROP TRIGGER messaging_mailbox_participants_recipient_delete;
+                 DROP VIEW messaging_mailbox_participant_rows;
+                 DROP TABLE messaging_mailbox_participants;",
+            )
+            .unwrap();
+        }
+        db.pragma_update(None, "user_version", version).unwrap();
+        drop(db);
+        let (db, recreated) = super::open_messaging_writer(&dir.path().join("protected.sqlite")).unwrap();
+        assert!(!recreated, "layout {version} should upgrade in place");
+        let owner = inbox::owner_page(&db, ORG, &viewer, 3).unwrap();
+        assert!(owner
+            .iter()
+            .map(|row| (row.local_seq, row.delivery.state))
+            .eq([(111, MessageLifecycleState::Unread), (90, MessageLifecycleState::Read)]));
+        let page = inbox::page(
+            &db,
+            ORG,
+            &viewer,
+            InboxQuery {
+                cursor: Some(112),
+                ..unread_page()
+            },
+        )
+        .unwrap();
+        assert!(page.iter().map(|row| row.local_seq).eq([111]));
+    }
 }
 
 #[test]
@@ -899,6 +977,75 @@ fn recent_wire_cursor_uses_chronological_order_without_scanning_the_older_range(
         (1..=7_000).contains(&steps),
         "recent cursor VM steps: {steps}"
     );
+}
+
+#[test]
+fn mid_history_wire_cursor_does_not_walk_newer_blocks() {
+    let conv = conversation_ids().remove(0);
+    let mut costs = Vec::new();
+    for size in [2_600, 10_000] {
+        let (mut db, _dir) = fixture(size);
+        db.execute_batch(&format!(
+            "UPDATE messages SET created_at = CASE origin_sequence
+                   WHEN 1980 THEN '1900-01-01T00:00:00Z'
+                   WHEN 2500 THEN '2100-01-01T00:00:00Z'
+                   ELSE '2099-01-01T00:00:00Z' END
+              WHERE organization_id = '{ORG}' AND origin_sequence IN (20, 1980, 2500);
+             UPDATE messaging_local_meta SET local_seq = local_seq
+              WHERE organization_id = '{ORG}' AND local_seq IN (20, 1980, 2500);"
+        ))
+        .unwrap();
+        let steps = profile_steps(&mut db);
+        let page = history::page(
+            &db,
+            ORG,
+            &conv,
+            ConversationMessageFilter {
+                before_sequence: Some(2_000),
+                ..Default::default()
+            },
+            true,
+            5,
+        )
+        .unwrap();
+        let sequences: Vec<_> = page.into_iter().map(|message| message.local_seq).collect();
+        assert_eq!(sequences, [1900, 1920, 1940, 1960, 20]);
+        costs.push(steps.load(Ordering::Relaxed));
+    }
+    assert!(costs[1] <= costs[0] + 150, "{costs:?}");
+}
+
+#[test]
+fn mid_history_wire_cursor_seeks_sparse_older_prefix() {
+    let conv = conversation_ids().remove(0);
+    let mut costs = Vec::new();
+    for (size, stride, expected) in [(2_600, 16_384, 2_040), (10_000, 4_096, 8_180)] {
+        let (mut db, _dir) = fixture(size);
+        db.execute(
+            "UPDATE messaging_local_meta SET local_seq = local_seq * ?2 WHERE organization_id = ?1",
+            params![ORG, stride],
+        )
+        .unwrap();
+        let steps = profile_steps(&mut db);
+        let page = history::page(
+            &db,
+            ORG,
+            &conv,
+            ConversationMessageFilter {
+                before_sequence: Some(1 << 25),
+                ..Default::default()
+            },
+            true,
+            5,
+        )
+        .unwrap();
+        assert!(page
+            .iter()
+            .map(|row| row.message.origin_sequence)
+            .eq((expected - 80..=expected).step_by(20)));
+        costs.push(steps.load(Ordering::Relaxed));
+    }
+    assert!(costs[1] <= costs[0] + 150, "{costs:?}");
 }
 
 #[test]
@@ -1355,7 +1502,7 @@ fn idle_watcher_seeks_past_thread_only_replies() {
 
 #[test]
 fn notification_scan_hydrates_only_unread_or_eligible_snoozes() {
-    let (db, _dir) = fixture(7);
+    let (db, _dir) = fixture(10);
     let viewer = Id::parse(VIEWER).unwrap();
     for (sequence, deadline, after_task) in [
         (1, Some("2026-11-29T00:00:01Z"), false),
@@ -1364,6 +1511,9 @@ fn notification_scan_hydrates_only_unread_or_eligible_snoozes() {
         (4, None, true),
         (5, Some("2026-11-29T00:00:01Z"), true),
         (6, None, false),
+        (7, Some("2026-11-29T00:00:00.001Z"), false),
+        (8, Some("2026-11-29T00:00:00.000Z"), true),
+        (9, Some("now"), false),
     ] {
         assert_eq!(
             db.execute(
@@ -1378,9 +1528,9 @@ fn notification_scan_hydrates_only_unread_or_eligible_snoozes() {
     }
     let now = Some(1_795_910_400_000); // NOW in Unix milliseconds.
     for (after_task, now_ms, expected) in [
-        (false, now, &[2, 3, 7][..]),
-        (true, now, &[2, 3, 4, 5, 7][..]),
-        (false, None, &[1, 2, 3, 5, 7][..]),
+        (false, now, &[2, 3, 8, 9, 10][..]),
+        (true, now, &[2, 3, 4, 5, 8, 9, 10][..]),
+        (false, None, &[1, 2, 3, 5, 7, 8, 9, 10][..]),
     ] {
         let mut ids = Vec::new();
         inbox::visit_notification_deliveries(
@@ -1394,6 +1544,40 @@ fn notification_scan_hydrates_only_unread_or_eligible_snoozes() {
         ids.sort_unstable();
         assert_eq!(ids, expected);
     }
+}
+
+#[test]
+fn notification_scan_seeks_past_future_snoozes() {
+    let (mut db, _dir) = fixture(10_000);
+    let viewer = Id::parse(VIEWER).unwrap();
+    let mut costs = Vec::new();
+    for first in [9_500, 1] {
+        db.execute(
+            "UPDATE message_recipient_states
+             SET state = 'snoozed', snoozed_until = '2026-11-29T00:00:00.001Z'
+             WHERE organization_id = ?1 AND employee_id = ?2 AND state <> 'unread'
+               AND origin_sequence >= ?3",
+            params![ORG, VIEWER, first],
+        )
+        .unwrap();
+        let steps = profile_steps(&mut db);
+        let mut sequences = Vec::new();
+        inbox::visit_notification_deliveries(
+            &db,
+            ORG,
+            &viewer,
+            SnoozeWakeQuery {
+                after_task: true,
+                now_ms: Some(1_795_910_400_000),
+            },
+            &mut |row| sequences.push(row.delivery.origin_sequence),
+        )
+        .unwrap();
+        sequences.sort_unstable();
+        assert!(sequences.into_iter().eq(9_961..=10_000));
+        costs.push(steps.load(Ordering::Relaxed));
+    }
+    assert!(costs[1] <= costs[0] + 150, "{costs:?}");
 }
 
 #[test]

@@ -22,9 +22,6 @@ const FROM: &str = " FROM message_recipient_states s
     LEFT JOIN messaging_local_meta lm ON lm.organization_id = m.organization_id AND lm.message_id = m.id
     WHERE s.organization_id = ?1 AND s.employee_id = ?2";
 const SEQUENCE: &str = "coalesce(lm.local_seq, m.origin_sequence)";
-const RECIPIENT_HISTORY: &str = " FROM message_recipient_states s
-    CROSS JOIN messaging_history_order h ON h.organization_id = s.organization_id AND h.message_id = s.message_id
-    WHERE s.organization_id = ?1 AND s.employee_id = ?2";
 const MAX_RECENT_PREFIX: usize = 256;
 const PAGE_DELIVERY_JOINS: &str = "CROSS JOIN message_recipient_states s
            ON s.organization_id = ?1 AND s.employee_id = ?2 AND s.message_id = page.message_id
@@ -131,6 +128,94 @@ pub(super) fn install_read_request_deliveries(db: &Connection) -> rusqlite::Resu
     Ok(())
 }
 
+/// Keep the delivery predicates and wire order in one seekable index. A read
+/// ask's status is absent for ordinary deliveries and -1 while unclassified.
+pub(super) fn install_recipient_order(db: &Connection) -> rusqlite::Result<()> {
+    let select = "SELECT s.organization_id, s.employee_id, s.message_id, s.state, s.delivered_because,
+                         h.wire_seq, CASE WHEN r.message_id IS NOT NULL THEN coalesce(r.is_open, -1) END
+                    FROM message_recipient_states s
+                    JOIN messaging_history_order h
+                      ON h.organization_id = s.organization_id AND h.message_id = s.message_id
+                    LEFT JOIN messaging_read_request_deliveries r
+                      ON r.organization_id = s.organization_id AND r.employee_id = s.employee_id
+                     AND r.message_id = s.message_id";
+    db.execute_batch(&format!(
+        "CREATE TABLE messaging_recipient_order (
+           organization_id TEXT NOT NULL,
+           employee_id TEXT NOT NULL,
+           message_id TEXT NOT NULL,
+           state TEXT NOT NULL,
+           delivered_because TEXT,
+           wire_seq INTEGER NOT NULL,
+           is_open INTEGER CHECK (is_open IN (-1, 0, 1)),
+           PRIMARY KEY (organization_id, employee_id, message_id),
+           FOREIGN KEY (organization_id, message_id, employee_id)
+             REFERENCES message_recipient_states(organization_id, message_id, employee_id)
+             ON DELETE CASCADE ON UPDATE CASCADE,
+           FOREIGN KEY (organization_id, message_id)
+             REFERENCES messaging_history_order(organization_id, message_id) ON DELETE CASCADE
+         ) STRICT, WITHOUT ROWID;
+         INSERT INTO messaging_recipient_order {select};
+         CREATE INDEX messaging_recipient_order_by_message
+           ON messaging_recipient_order(organization_id, message_id);
+         CREATE INDEX messaging_recipient_wire
+           ON messaging_recipient_order(organization_id, employee_id, wire_seq, message_id);
+         CREATE INDEX messaging_recipient_state_wire
+           ON messaging_recipient_order(organization_id, employee_id, state, wire_seq, message_id);
+         CREATE INDEX messaging_recipient_reason_wire
+           ON messaging_recipient_order(organization_id, employee_id, delivered_because, wire_seq, message_id);
+         CREATE INDEX messaging_recipient_state_reason_wire
+           ON messaging_recipient_order(organization_id, employee_id, state, delivered_because, wire_seq, message_id);
+         CREATE INDEX messaging_recipient_read_ask_wire
+           ON messaging_recipient_order(organization_id, employee_id, wire_seq, message_id)
+           WHERE is_open IN (-1, 1);"
+    ))?;
+    let upsert = "ON CONFLICT (organization_id, employee_id, message_id) DO UPDATE SET
+                    state = excluded.state, delivered_because = excluded.delivered_because,
+                    wire_seq = excluded.wire_seq, is_open = excluded.is_open";
+    let from_delivery = format!(
+        "INSERT INTO messaging_recipient_order {select}
+          WHERE s.organization_id = new.organization_id AND s.employee_id = new.employee_id
+            AND s.message_id = new.message_id {upsert};"
+    );
+    db.execute_batch(&format!(
+        "CREATE TRIGGER messaging_recipient_order_delivery_insert AFTER INSERT ON message_recipient_states
+           BEGIN {from_delivery} END;
+         CREATE TRIGGER messaging_recipient_order_delivery_update
+           AFTER UPDATE OF state, delivered_because, employee_id ON message_recipient_states
+           WHEN new.state IS NOT old.state OR new.delivered_because IS NOT old.delivered_because
+             OR new.employee_id IS NOT old.employee_id
+           BEGIN {from_delivery} END;
+         CREATE TRIGGER messaging_recipient_order_history_insert AFTER INSERT ON messaging_history_order
+           BEGIN
+             INSERT INTO messaging_recipient_order {select}
+              WHERE s.organization_id = new.organization_id AND s.message_id = new.message_id {upsert};
+           END;
+         CREATE TRIGGER messaging_recipient_order_history_update AFTER UPDATE OF wire_seq ON messaging_history_order
+           WHEN new.wire_seq IS NOT old.wire_seq
+           BEGIN
+             UPDATE messaging_recipient_order SET wire_seq = new.wire_seq
+              WHERE organization_id = new.organization_id AND message_id = new.message_id;
+           END;"
+    ))?;
+    for (event_name, event, record, status) in [
+        ("insert", "INSERT", "new", "coalesce(new.is_open, -1)"),
+        ("update", "UPDATE OF is_open", "new", "coalesce(new.is_open, -1)"),
+        ("delete", "DELETE", "old", "NULL"),
+    ] {
+        db.execute_batch(&format!(
+            "CREATE TRIGGER messaging_recipient_order_ask_{event_name}
+               AFTER {event} ON messaging_read_request_deliveries
+             BEGIN
+               UPDATE messaging_recipient_order SET is_open = {status}
+                WHERE organization_id = {record}.organization_id AND employee_id = {record}.employee_id
+                  AND message_id = {record}.message_id AND is_open IS NOT {status};
+             END;"
+        ))?;
+    }
+    Ok(())
+}
+
 pub(crate) fn classify_read_requests(db: &Connection) -> rusqlite::Result<()> {
     // An ask's classification is independent of recipient-state snapshot replacement.
     // Only keys invalidated by an ask or answer change need to be classified again.
@@ -192,6 +277,29 @@ fn delivery_row(row: &Row<'_>) -> rusqlite::Result<InboxDelivery> {
     })
 }
 
+// Only round-tripped UTC deadlines enter the indexed range. Legacy formats and
+// malformed values still go through the Rust wake predicate.
+const CANONICAL_SNOOZE_MS: &str = "CASE
+    WHEN snoozed_until GLOB '[0-9][0-9][0-9][0-9]-*Z' THEN CASE
+        WHEN length(snoozed_until) = 20
+         AND strftime('%Y-%m-%dT%H:%M:%SZ', snoozed_until, '+0 seconds') = snoozed_until
+        THEN unixepoch(snoozed_until) * 1000
+        WHEN length(snoozed_until) = 24
+         AND strftime('%Y-%m-%dT%H:%M:%fZ', snoozed_until, '+0 seconds') = snoozed_until
+        THEN unixepoch(snoozed_until) * 1000 + CAST(substr(snoozed_until, 21, 3) AS INTEGER)
+    END END";
+
+pub(super) fn install_notification_indexes(db: &Connection) -> rusqlite::Result<()> {
+    db.execute_batch(&format!(
+        "CREATE INDEX IF NOT EXISTS messaging_snooze_due_time
+           ON message_recipient_states(organization_id, employee_id, ({CANONICAL_SNOOZE_MS}))
+           WHERE state = 'snoozed' AND snoozed_until IS NOT NULL;
+         CREATE INDEX IF NOT EXISTS messaging_snooze_after_task
+           ON message_recipient_states(organization_id, employee_id, message_id)
+           WHERE state = 'snoozed' AND snooze_after_task = 1;"
+    ))
+}
+
 pub(super) fn visit_notification_deliveries(
     db: &Connection,
     scope: &str,
@@ -202,10 +310,25 @@ pub(super) fn visit_notification_deliveries(
     let now_ms = snoozes.now_ms.map(whole).transpose()?;
     let mut query = || -> rusqlite::Result<()> {
         let sql = format!(
-            "{}{FROM} AND s.state IN ('unread', 'snoozed')
-             AND CASE WHEN s.state = 'snoozed'
-                 THEN mailbox_snooze_will_wake(s.snoozed_until, s.snooze_after_task, ?3, ?4)
-                 ELSE 1 END",
+            "WITH eligible(message_id) AS (
+                 SELECT message_id FROM message_recipient_states
+                   WHERE organization_id = ?1 AND employee_id = ?2 AND state = 'unread'
+                 UNION ALL
+                 SELECT message_id FROM message_recipient_states INDEXED BY messaging_snooze_after_task
+                   WHERE organization_id = ?1 AND employee_id = ?2 AND state = 'snoozed'
+                     AND snooze_after_task = 1 AND ?3 = 1
+                 UNION ALL
+                 SELECT message_id FROM message_recipient_states INDEXED BY messaging_snooze_due_time
+                   WHERE organization_id = ?1 AND employee_id = ?2 AND state = 'snoozed'
+                     AND snoozed_until IS NOT NULL AND (NOT ?3 OR snooze_after_task = 0)
+                     AND ({CANONICAL_SNOOZE_MS}) <= coalesce(?4, 9223372036854775807)
+                 UNION ALL
+                 SELECT message_id FROM message_recipient_states INDEXED BY messaging_snooze_due_time
+                   WHERE organization_id = ?1 AND employee_id = ?2 AND state = 'snoozed'
+                     AND snoozed_until IS NOT NULL AND (NOT ?3 OR snooze_after_task = 0)
+                     AND ({CANONICAL_SNOOZE_MS}) IS NULL
+                     AND mailbox_snooze_will_wake(snoozed_until, snooze_after_task, ?3, ?4)
+             ) {} FROM eligible page {PAGE_DELIVERY_JOINS}",
             delivery_select()
         );
         let mut statement = db.prepare_cached(&sql)?;
@@ -257,27 +380,33 @@ pub(super) fn owner_page(
     ];
     let mut rows = owner_page_from_recent(db, &args, limit)?;
     if rows.len() < limit {
-        // Candidates already establish unread state or a read ask. Use the projected
-        // wire order to rank them before loading the selected delivery rows.
-        let eligibility = owner_eligibility("candidates.is_unread");
+        // Seek each disjoint candidate branch in wire order and merge at most
+        // two pages of keys. Only unclassified read asks need live validation.
+        let unread = owner_eligibility("1");
+        let read = owner_eligibility("0");
         rows = all(
             db,
             &format!(
-        "WITH candidates AS (
-            SELECT message_id, 1 AS is_unread, NULL AS is_open FROM message_recipient_states
-             WHERE organization_id = ?1 AND employee_id = ?2 AND state = 'unread'
-            UNION ALL
-            SELECT message_id, 0, is_open FROM messaging_read_request_deliveries
-             WHERE organization_id = ?1 AND employee_id = ?2 AND is_open IS NOT 0
-         ), page AS MATERIALIZED (
-            SELECT h.message_id, h.wire_seq FROM candidates
-            CROSS JOIN messaging_history_order h ON h.organization_id = ?1 AND h.message_id = candidates.message_id
-            CROSS JOIN messages m ON m.organization_id = h.organization_id AND m.id = h.message_id
-            WHERE {eligibility}
-            ORDER BY h.wire_seq DESC, h.message_id DESC LIMIT ?3
-         )
-         {} FROM page {PAGE_DELIVERY_JOINS}
-         ORDER BY page.wire_seq DESC, page.message_id DESC",
+                "WITH unread AS (
+                    SELECT candidates.message_id, candidates.wire_seq
+                      FROM messaging_recipient_order candidates INDEXED BY messaging_recipient_state_wire
+                      CROSS JOIN messages m ON m.organization_id = candidates.organization_id AND m.id = candidates.message_id
+                     WHERE candidates.organization_id = ?1 AND candidates.employee_id = ?2
+                       AND candidates.state = 'unread' AND {unread}
+                     ORDER BY candidates.wire_seq DESC, candidates.message_id DESC LIMIT ?3
+                 ), read_asks AS (
+                    SELECT candidates.message_id, candidates.wire_seq
+                      FROM messaging_recipient_order candidates INDEXED BY messaging_recipient_read_ask_wire
+                      CROSS JOIN messages m ON m.organization_id = candidates.organization_id AND m.id = candidates.message_id
+                     WHERE candidates.organization_id = ?1 AND candidates.employee_id = ?2
+                       AND candidates.is_open IN (-1, 1) AND {read}
+                     ORDER BY candidates.wire_seq DESC, candidates.message_id DESC LIMIT ?3
+                 ), page AS MATERIALIZED (
+                    SELECT * FROM unread UNION ALL SELECT * FROM read_asks
+                    ORDER BY wire_seq DESC, message_id DESC LIMIT ?3
+                 )
+                 {} FROM page {PAGE_DELIVERY_JOINS}
+                 ORDER BY page.wire_seq DESC, page.message_id DESC",
                 delivery_select()
             ),
             args,
@@ -478,14 +607,24 @@ fn recipient_page(
     query: InboxQuery<'_>,
     snoozed: bool,
 ) -> Result<Vec<InboxDelivery>, EngineError> {
-    // A non-thread delivery filter can select keys from the existing wire order
-    // without loading message rows or local metadata for rejected candidates.
-    let (source, sequence) = if !snoozed && query.sender.is_none() && query.attachments.is_none() {
-        (RECIPIENT_HISTORY, "h.wire_seq")
+    let (mut tail, sequence) = if !snoozed && query.sender.is_none() && query.attachments.is_none()
+    {
+        let index = match (query.state.is_some(), query.because.is_some()) {
+            (false, false) => "messaging_recipient_wire",
+            (true, false) => "messaging_recipient_state_wire",
+            (false, true) => "messaging_recipient_reason_wire",
+            (true, true) => "messaging_recipient_state_reason_wire",
+        };
+        (
+            format!(
+                " FROM messaging_recipient_order s INDEXED BY {index}
+                  WHERE s.organization_id = ?1 AND s.employee_id = ?2"
+            ),
+            "s.wire_seq",
+        )
     } else {
-        (FROM, SEQUENCE)
+        (FROM.to_owned(), SEQUENCE)
     };
-    let mut tail = source.to_owned();
     let mut values = vec![text(scope), text(employee_id.as_str())];
     append_filters(&mut tail, &mut values, query);
     if !snoozed {

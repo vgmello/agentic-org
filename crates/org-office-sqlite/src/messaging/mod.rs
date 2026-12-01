@@ -79,7 +79,7 @@ CREATE INDEX messaging_answer_files_by_id ON message_answer_attachments(organiza
 ";
 
 const MESSAGING_ADAPTER_FORMAT: u32 = 2;
-const QUERY_LAYOUT: u32 = 2;
+const QUERY_LAYOUT: u32 = 3;
 
 fn contract_and_indexes() -> (&'static str, &'static str) {
     MESSAGING_CONTRACT
@@ -146,6 +146,9 @@ fn apply_query_layout(db: &Connection) -> rusqlite::Result<()> {
     history::install_attachment_flags(db)?;
     activity::install_counts(db)?;
     inbox::install_read_request_deliveries(db)?;
+    inbox::install_notification_indexes(db)?;
+    inbox::install_recipient_order(db)?;
+    history::install_wire_blocks(db)?;
     watcher::install_origin_order(db)?;
     mailbox::install_participant_order(db)?;
     db.pragma_update(None, "user_version", QUERY_LAYOUT)
@@ -158,15 +161,20 @@ fn ensure_query_layout(db: &Connection) -> Result<(), EngineError> {
         };
         match version(db)? {
             QUERY_LAYOUT => inbox::classify_read_requests(db),
-            0 | 1 => {
+            0..=2 => {
                 // Another opener may finish the upgrade while we wait for its write lock.
                 let tx = Transaction::new_unchecked(db, TransactionBehavior::Immediate)?;
                 match version(&tx)? {
                     0 => {
                         apply_query_layout(&tx)?;
                     }
-                    1 => {
-                        mailbox::install_participant_order(&tx)?;
+                    previous @ (1 | 2) => {
+                        if previous == 1 {
+                            mailbox::install_participant_order(&tx)?;
+                        }
+                        inbox::install_notification_indexes(&tx)?;
+                        inbox::install_recipient_order(&tx)?;
+                        history::install_wire_blocks(&tx)?;
                         tx.pragma_update(None, "user_version", QUERY_LAYOUT)?;
                     }
                     QUERY_LAYOUT => (),
