@@ -27,6 +27,7 @@ mod mirror;
 mod read;
 mod resume;
 mod rows;
+pub(super) mod snoozed;
 #[cfg(test)]
 mod tests;
 mod unread;
@@ -229,6 +230,7 @@ fn install_additional_query_indexes(db: &Connection) -> rusqlite::Result<()> {
     unread::install_deadlines(db)?;
     inbox::ensure_recipient_scopes(db)?;
     mailbox::ensure_participant_thread_order(db)?;
+    snoozed::install(db)?;
     if !has_owner_unread_index(db)? {
         mailbox::install_owner_unread_order(db)?;
     }
@@ -247,9 +249,11 @@ fn ensure_query_layout(db: &Connection) -> Result<(), EngineError> {
                     && watcher::has_eager_context_blocks(db)?
                     && unread::has_deadlines(db)?
                     && inbox::has_recipient_scopes(db)?
-                    && mailbox::has_participant_thread_order(db)? =>
+                    && mailbox::has_participant_thread_order(db)?
+                    && snoozed::has_order(db)? =>
             {
-                inbox::classify_read_requests(db)
+                inbox::classify_read_requests(db)?;
+                snoozed::classify(db)
             }
             0..=QUERY_LAYOUT => {
                 // Another opener may finish the upgrade while we wait for its write lock.
@@ -272,6 +276,7 @@ fn ensure_query_layout(db: &Connection) -> Result<(), EngineError> {
                 }
                 install_additional_query_indexes(&tx)?;
                 inbox::classify_read_requests(&tx)?;
+                snoozed::classify(&tx)?;
                 tx.commit()
             }
             _ => Err(rusqlite::Error::InvalidQuery),

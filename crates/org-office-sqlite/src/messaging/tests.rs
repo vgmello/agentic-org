@@ -16,7 +16,7 @@ use org_proto::{
 use org_store::{testkit::engine_suite::cursor, Engine, Id};
 use rusqlite::{params, params_from_iter, trace::TraceEventCodes, Connection, StatementStatus};
 
-use super::{activity, create_messaging_schema, history, inbox, mailbox, watcher};
+use super::{activity, create_messaging_schema, history, inbox, mailbox, snoozed, watcher};
 
 const ORG: &str = "01900000-0000-7000-8000-000000000001";
 const OFFICE: &str = "01900000-0000-7000-8000-000000000002";
@@ -1138,22 +1138,83 @@ fn invalid_snooze_deadline_keeps_legacy_pagination() {
         cursor: Some(1),
         ..unread_page()
     };
-    let page = inbox::page(&db, ORG, &Id::parse(VIEWER).unwrap(), query).unwrap();
-    assert_eq!(
-        page.iter().map(|row| row.local_seq).collect::<Vec<_>>(),
-        [80, 90]
-    );
+    let viewer = Id::parse(VIEWER).unwrap();
+    for _ in 0..2 {
+        let page = inbox::page(&db, ORG, &viewer, query).unwrap();
+        assert_eq!(
+            page.iter().map(|row| row.local_seq).collect::<Vec<_>>(),
+            [80, 90]
+        );
+        snoozed::classify(&db).unwrap();
+    }
     db.execute(
         "UPDATE message_recipient_states SET snoozed_until = NULL
          WHERE organization_id = ?1 AND origin_sequence = 90",
         [ORG],
     )
     .unwrap();
-    let page = inbox::page(&db, ORG, &Id::parse(VIEWER).unwrap(), query).unwrap();
+    assert!(snoozed::page_keys(&db, ORG, &viewer, query)
+        .unwrap()
+        .is_some());
+    let page = inbox::page(&db, ORG, &viewer, query).unwrap();
     assert_eq!(
         page.iter().map(|row| row.local_seq).collect::<Vec<_>>(),
         [80, 90]
     );
+}
+
+#[test]
+fn snoozed_pages_seek_deadlines_and_filtered_offsets() {
+    let viewer = Id::parse(VIEWER).unwrap();
+    let sender = Id::parse(SENDER).unwrap();
+    let mut costs = Vec::new();
+    for size in [400, 10_000] {
+        let (mut db, _dir) = fixture(size);
+        db.execute(
+            "UPDATE message_recipient_states SET state = 'snoozed',
+               delivered_because = CASE WHEN origin_sequence <= 4 THEN 'mention' ELSE delivered_because END,
+               snoozed_until = CASE origin_sequence
+                 WHEN 1 THEN '2026-12-01T04:00:00+04:00'
+                 WHEN 2 THEN '2026-12-01T00:00:00.0009Z'
+                 WHEN 3 THEN '2026-12-01t00:00:00.001z'
+                 WHEN 4 THEN '2026-12-01T00:00:01Z'
+                 WHEN 5 THEN NULL
+                 ELSE '2026-12-02T00:00:00.000Z' END
+             WHERE organization_id = ?1 AND employee_id = ?2",
+            params![ORG, VIEWER],
+        )
+        .unwrap();
+        snoozed::classify(&db).unwrap();
+        let latest = InboxQuery {
+            state: Some(MessageLifecycleState::Snoozed),
+            limit: 4,
+            ..unread_page()
+        };
+        let filtered = InboxQuery {
+            because: Some(org_proto::chat::DeliveredBecause::Mention),
+            sender: Some(&sender),
+            attachments: AttachmentFilter {
+                has_image: Some(false),
+                has_file: Some(false),
+            },
+            cursor: Some(1),
+            limit: 2,
+            ..latest
+        };
+        let steps = profile_steps(&mut db);
+        for (query, expected) in [(latest, &[2, 1, 3, 4][..]), (filtered, &[1, 3][..])] {
+            assert_eq!(
+                inbox::page(&db, ORG, &viewer, query)
+                    .unwrap()
+                    .iter()
+                    .map(|row| row.local_seq)
+                    .collect::<Vec<_>>(),
+                expected
+            );
+        }
+        costs.push(steps.load(Ordering::Relaxed));
+    }
+    assert!(costs[1] < costs[0] + 1_500, "{costs:?}");
 }
 
 #[test]
@@ -1401,6 +1462,7 @@ fn participant_thread_page_seeks_without_enumerating_unrelated_mailbox_history()
     let other_sender = Id::parse(OFFICE).unwrap();
     let root = format!("01900000-0000-7000-8000-{:012x}", 1001);
     let mut costs = Vec::new();
+    let mut inbox_costs = Vec::new();
     for size in [400, 10_000] {
         let (mut db, _dir) = fixture(size);
         // The newest items in this thread belong to a different participant.
@@ -1428,6 +1490,12 @@ fn participant_thread_page_seeks_without_enumerating_unrelated_mailbox_history()
             "UPDATE messaging_local_meta SET local_seq = local_seq
              WHERE organization_id = ?1 AND local_seq >= 21 AND local_seq % 20 = 1",
             [ORG],
+        )
+        .unwrap();
+        db.execute(
+            "UPDATE message_recipient_states SET state = 'unread'
+             WHERE organization_id = ?1 AND employee_id = ?2 AND origin_sequence IN (181, 201)",
+            params![ORG, VIEWER],
         )
         .unwrap();
         let steps = profile_steps(&mut db);
@@ -1470,8 +1538,33 @@ fn participant_thread_page_seeks_without_enumerating_unrelated_mailbox_history()
         .unwrap();
         assert_eq!(other_page.len(), 5);
         assert!(other_page.iter().all(|row| row.local_seq > 221));
+        steps.store(0, Ordering::Relaxed);
+        let inbox = MailboxHeaderQuery {
+            inbox: Some(&viewer),
+            participant: None,
+            include_snoozed: true,
+            ..query
+        };
+        assert_eq!(mailbox::headers(&db, ORG, inbox).unwrap(), page);
+        let unread = mailbox::headers(
+            &db,
+            ORG,
+            MailboxHeaderQuery {
+                sender: Some(SENDER),
+                unread_only: true,
+                include_snoozed: false,
+                ..inbox
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            unread.iter().map(|row| row.local_seq).collect::<Vec<_>>(),
+            [201, 181]
+        );
+        inbox_costs.push(steps.load(Ordering::Relaxed));
     }
     assert!(costs[1] < costs[0] + 1_500, "{costs:?}");
+    assert!(inbox_costs[1] < inbox_costs[0] + 1_500, "{inbox_costs:?}");
 }
 
 #[test]

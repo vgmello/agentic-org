@@ -16,7 +16,7 @@ use super::super::{
 use super::files::attach_page_files;
 use super::history::filter_attachments;
 use super::rows::{message_row, recipient_state_at, MSG_SELECT, STATE_SELECT};
-use super::{unread, CANONICAL_SNOOZE_MS};
+use super::{snoozed, unread, CANONICAL_SNOOZE_MS};
 
 const FROM: &str = " FROM message_recipient_states s
     JOIN messages m ON m.organization_id = s.organization_id AND m.id = s.message_id
@@ -661,8 +661,10 @@ pub(super) fn page(
     if query.limit == 0 {
         return Ok(Vec::new());
     }
-    let snoozed = query.state == Some(MessageLifecycleState::Snoozed);
-    if let Some(thread) = query.thread_id.filter(|_| !snoozed) {
+    if query.state == Some(MessageLifecycleState::Snoozed) {
+        return snoozed_page(db, scope, employee_id, query);
+    }
+    if let Some(thread) = query.thread_id {
         if query.state.is_some()
             || query.because.is_some()
             || query.sender.is_some()
@@ -673,7 +675,7 @@ pub(super) fn page(
         }
         return thread_page(db, scope, employee_id, thread, query);
     }
-    if !snoozed && query.limit <= MAX_RECENT_PREFIX {
+    if query.limit <= MAX_RECENT_PREFIX {
         let mut values = vec![text(scope), text(employee_id.as_str())];
         let prefix = recent_prefix(&mut values, query.limit, query.cursor);
         let mut sql = format!(
@@ -692,7 +694,7 @@ pub(super) fn page(
             return Ok(rows);
         }
     }
-    recipient_page(db, scope, employee_id, query, snoozed)
+    recipient_page(db, scope, employee_id, query)
 }
 
 fn recipient_page(
@@ -700,81 +702,78 @@ fn recipient_page(
     scope: &str,
     employee_id: &Id,
     query: InboxQuery<'_>,
-    snoozed: bool,
 ) -> Result<Vec<InboxDelivery>, EngineError> {
-    if !snoozed && (query.sender.is_some() || !query.attachments.is_none()) {
+    if query.sender.is_some() || !query.attachments.is_none() {
         return filtered_wire_page(db, scope, employee_id, query);
     }
-    let (mut tail, sequence) = if !snoozed {
-        let index = match (query.state.is_some(), query.because.is_some()) {
-            (false, false) => "messaging_recipient_wire",
-            (true, false) => "messaging_recipient_state_wire",
-            (false, true) => "messaging_recipient_reason_wire",
-            (true, true) => "messaging_recipient_state_reason_wire",
-        };
-        (
-            format!(
-                " FROM messaging_recipient_order s INDEXED BY {index}
-                  WHERE s.organization_id = ?1 AND s.employee_id = ?2"
-            ),
-            "s.wire_seq",
-        )
-    } else {
-        (FROM.to_owned(), SEQUENCE)
+    let index = match (query.state.is_some(), query.because.is_some()) {
+        (false, false) => "messaging_recipient_wire",
+        (true, false) => "messaging_recipient_state_wire",
+        (false, true) => "messaging_recipient_reason_wire",
+        (true, true) => "messaging_recipient_state_reason_wire",
     };
+    let mut tail = format!(
+        " FROM messaging_recipient_order s INDEXED BY {index}
+          WHERE s.organization_id = ?1 AND s.employee_id = ?2"
+    );
     let mut values = vec![text(scope), text(employee_id.as_str())];
     append_filters(&mut tail, &mut values, query);
-    if !snoozed {
-        if let Some(before) = query.cursor.and_then(|cursor| i64::try_from(cursor).ok()) {
-            tail.push_str(&format!(" AND {sequence} < ?"));
-            values.push(Value::Integer(before));
-        }
+    if let Some(before) = query.cursor.and_then(|cursor| i64::try_from(cursor).ok()) {
+        tail.push_str(" AND s.wire_seq < ?");
+        values.push(Value::Integer(before));
     }
-    let invalid = snoozed
-        && one(
-            db,
-            &format!(
-                "SELECT EXISTS(SELECT 1{tail} AND s.snoozed_until IS NOT NULL
-           AND rfc3339_ms(s.snoozed_until) IS NULL)"
-            ),
-            values.clone(),
-            |row| row.get::<_, bool>(0),
-        )?
-        .unwrap_or(false);
-    let offset = if snoozed {
-        query.cursor.unwrap_or(0)
-    } else {
-        0
-    };
-    let mut result = if invalid {
-        snoozed_page_by_legacy_order(db, scope, employee_id, &tail, values, offset, query.limit)?
-    } else {
-        let (deadline_column, deadline_order) = if snoozed {
-            (
-                "s.snoozed_until IS NULL AS no_deadline, rfc3339_ms(s.snoozed_until) AS deadline,",
-                "no_deadline, deadline, ",
-            )
-        } else {
-            ("", "")
-        };
-        values.extend([
-            Value::Integer(i64::try_from(query.limit).unwrap_or(i64::MAX)),
-            Value::Integer(i64::try_from(offset).unwrap_or(i64::MAX)),
-        ]);
-        // Only the winning keys and sort columns go through the recipient-wide sort.
+    values.push(Value::Integer(
+        i64::try_from(query.limit).unwrap_or(i64::MAX),
+    ));
+    let mut result = all(
+        db,
+        &format!(
+            "WITH page AS MATERIALIZED (
+               SELECT s.message_id, s.wire_seq {tail}
+               ORDER BY s.wire_seq DESC, s.message_id DESC LIMIT ?
+             )
+             {} FROM page {PAGE_DELIVERY_JOINS}
+             ORDER BY page.wire_seq DESC, page.message_id DESC",
+            delivery_select(),
+        ),
+        values,
+        delivery_row,
+    )?;
+    attach_page_files(db, scope, result.iter_mut().map(|row| &mut row.message))?;
+    Ok(result)
+}
+
+fn snoozed_page(
+    db: &Connection,
+    scope: &str,
+    employee_id: &Id,
+    query: InboxQuery<'_>,
+) -> Result<Vec<InboxDelivery>, EngineError> {
+    let mut result = if let Some((keys, values)) =
+        snoozed::page_keys(db, scope, employee_id, query)?
+    {
         all(
             db,
             &format!(
-                "WITH page AS MATERIALIZED (
-                   SELECT {deadline_column} s.message_id AS message_id, {sequence} AS wire_seq
-                   {tail} ORDER BY {deadline_order} wire_seq DESC, message_id DESC LIMIT ? OFFSET ?
-                 )
-                 {} FROM page {PAGE_DELIVERY_JOINS}
-                 ORDER BY {deadline_order} page.wire_seq DESC, page.message_id DESC",
+                "{keys} {} FROM page {PAGE_DELIVERY_JOINS}
+                 ORDER BY page.has_deadline DESC, page.deadline_ms, page.wire_seq DESC, page.message_id DESC",
                 delivery_select(),
             ),
             values,
             delivery_row,
+        )?
+    } else {
+        let mut tail = FROM.to_owned();
+        let mut values = vec![text(scope), text(employee_id.as_str())];
+        append_filters(&mut tail, &mut values, query);
+        snoozed_page_by_legacy_order(
+            db,
+            scope,
+            employee_id,
+            &tail,
+            values,
+            query.cursor.unwrap_or(0),
+            query.limit,
         )?
     };
     attach_page_files(db, scope, result.iter_mut().map(|row| &mut row.message))?;
@@ -787,18 +786,47 @@ fn filtered_wire_page(
     employee_id: &Id,
     query: InboxQuery<'_>,
 ) -> Result<Vec<InboxDelivery>, EngineError> {
+    let (page, values) = filtered_wire_page_keys(
+        scope,
+        employee_id,
+        query,
+        query.sender.map(Id::as_str),
+        true,
+    );
+    let mut result = all(
+        db,
+        &format!(
+            "{page} {} FROM page {PAGE_DELIVERY_JOINS}
+             ORDER BY page.wire_seq DESC, page.message_id DESC",
+            delivery_select(),
+        ),
+        values,
+        delivery_row,
+    )?;
+    attach_page_files(db, scope, result.iter_mut().map(|row| &mut row.message))?;
+    Ok(result)
+}
+
+pub(super) fn filtered_wire_page_keys(
+    scope: &str,
+    employee_id: &Id,
+    query: InboxQuery<'_>,
+    sender: Option<&str>,
+    include_snoozed: bool,
+) -> (String, Vec<Value>) {
     // These are the finite delivery states and reasons allowed by the storage contract.
-    let states = match query.state {
-        Some(state) => serde_json::json!([lifecycle_str(state)]),
-        None => serde_json::json!([
-            "unread",
-            "snoozed",
-            "read",
-            "done",
-            "expired",
-            "dead_letter"
-        ]),
-    };
+    let states: Vec<_> = [
+        "unread",
+        "snoozed",
+        "read",
+        "done",
+        "expired",
+        "dead_letter",
+    ]
+    .into_iter()
+    .filter(|&state| include_snoozed || state != "snoozed")
+    .filter(|&state| query.state.is_none_or(|want| state == lifecycle_str(want)))
+    .collect();
     let reasons = match query.because {
         Some(reason) => serde_json::json!([delivered_because_str(reason)]),
         None => serde_json::json!([
@@ -820,19 +848,19 @@ fn filtered_wire_page(
     let mut values = vec![
         text(scope),
         text(employee_id.as_str()),
-        Value::Text(states.to_string()),
+        Value::Text(serde_json::json!(states).to_string()),
         Value::Text(reasons.to_string()),
         Value::Text(serde_json::json!(flags).to_string()),
         Value::Integer(i64::try_from(query.limit).unwrap_or(i64::MAX)),
     ];
-    let index = match (query.thread_id.is_some(), query.sender.is_some()) {
+    let index = match (query.thread_id.is_some(), sender.is_some()) {
         (true, true) => "messaging_recipient_thread_sender_filters_wire",
         (true, false) => "messaging_recipient_thread_filters_wire",
         (false, true) => "messaging_recipient_sender_filters_wire",
         (false, false) => "messaging_recipient_attachment_filters_wire",
     };
-    let sender = if let Some(sender) = query.sender {
-        values.push(text(sender.as_str()));
+    let sender = if let Some(sender) = sender {
+        values.push(text(sender));
         "AND s.sender_employee_id = ?7"
     } else {
         ""
@@ -850,10 +878,8 @@ fn filtered_wire_page(
         String::new()
     };
     // Seek once per equality group before sorting the bounded set of candidate keys.
-    let mut result = all(
-        db,
-        &format!(
-            "WITH page AS MATERIALIZED (
+    let page = format!(
+        "WITH page AS MATERIALIZED (
                SELECT json_extract(candidate.value, '$[0]') AS message_id,
                       json_extract(candidate.value, '$[1]') AS wire_seq
                  FROM json_each(?3) states CROSS JOIN json_each(?4) reasons CROSS JOIN json_each(?5) flags
@@ -867,16 +893,9 @@ fn filtered_wire_page(
                             ORDER BY s.wire_seq DESC, s.message_id DESC LIMIT ?6)
                  )) candidate
                 ORDER BY wire_seq DESC, message_id DESC LIMIT ?6
-             )
-             {} FROM page {PAGE_DELIVERY_JOINS}
-             ORDER BY page.wire_seq DESC, page.message_id DESC",
-            delivery_select(),
-        ),
-        values,
-        delivery_row,
-    )?;
-    attach_page_files(db, scope, result.iter_mut().map(|row| &mut row.message))?;
-    Ok(result)
+             )"
+    );
+    (page, values)
 }
 
 fn snoozed_page_by_legacy_order(

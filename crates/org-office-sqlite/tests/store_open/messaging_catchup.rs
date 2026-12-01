@@ -295,7 +295,8 @@ fn messaging_query_index_upgrade_preserves_backward_cursors() {
     // Reopen a layout-3 database missing the recipient and participant index markers.
     db.execute_batch(
         "DROP INDEX messaging_recipient_notify_sweep;
-         DROP INDEX messaging_mailbox_participants_thread_by_page;",
+         DROP INDEX messaging_mailbox_participants_thread_by_page;
+         DROP INDEX messaging_snoozed_by_deadline;",
     )
     .unwrap();
     drop(db);
@@ -334,6 +335,11 @@ fn messaging_query_index_upgrade_preserves_backward_cursors() {
          DROP TRIGGER messaging_history_wire_blocks_visibility;
          DROP TRIGGER messaging_history_top_level_visibility;
          DROP TABLE messaging_history_wire_blocks;
+         DROP TRIGGER messaging_snoozed_delivery_insert;
+         DROP TRIGGER messaging_snoozed_delivery_update;
+         DROP TRIGGER messaging_snoozed_history_insert;
+         DROP TRIGGER messaging_snoozed_history_update;
+         DROP TABLE messaging_snoozed_order;
          DROP INDEX messaging_snooze_due_time;
          DROP INDEX messaging_snooze_after_task;
          DROP TRIGGER messaging_mailbox_participants_history_insert;

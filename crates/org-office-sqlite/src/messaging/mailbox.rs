@@ -2,11 +2,11 @@
 
 use org_office::messaging::{
     features::to_wire_header,
-    ports::{MailboxHeaderQuery, MailboxMessage},
+    ports::{InboxQuery, MailboxHeaderQuery, MailboxMessage},
     records::RecipientStateRecord,
 };
-use org_proto::msg::{MessageHeader, KIND_DELIVERY_FAILED, OFFICE_SENDER};
-use org_store::EngineError;
+use org_proto::msg::{MessageHeader, MessageLifecycleState, KIND_DELIVERY_FAILED, OFFICE_SENDER};
+use org_store::{EngineError, Id};
 use rusqlite::{types::Value, Connection, Row};
 
 use super::super::organization::{all, number, one, text};
@@ -144,10 +144,20 @@ pub(super) fn headers(
     if let (None, Some(participant)) = (query.inbox, query.participant) {
         return participant_order::headers(db, scope, participant, query);
     }
+    let filtered_thread = query
+        .thread_id
+        .filter(|_| query.sender.is_some() || query.unread_only || !query.include_snoozed);
+    if let (Some(recipient), Some(thread)) = (query.inbox, filtered_thread) {
+        return filtered_inbox_thread_headers(db, scope, recipient, thread, query);
+    }
     let state_columns = qualified_state_columns();
     let unread_wire = query.unread_only && query.thread_id.is_none();
-    let recipient_wire = query.thread_id.is_none() && query.inbox.is_some();
-    let (page_source, messages_join) = if recipient_wire {
+    let (page_source, messages_join) = if query.inbox.is_some() && query.thread_id.is_some() {
+        (
+            "messaging_recipient_order h INDEXED BY messaging_recipient_thread_wire",
+            "CROSS JOIN",
+        )
+    } else if query.inbox.is_some() {
         let source = match (query.sender.is_some(), unread_wire) {
             (true, true) => {
                 "messaging_recipient_order h INDEXED BY messaging_recipient_unread_sender_wire"
@@ -182,45 +192,25 @@ pub(super) fn headers(
     );
     let mut values = vec![text(scope)];
     if let Some(inbox) = query.inbox {
-        sql.push_str(if recipient_wire {
-            " CROSS JOIN "
-        } else {
-            " JOIN "
-        });
         sql.push_str(
-            "message_recipient_states s
+            " CROSS JOIN message_recipient_states s
             ON s.organization_id = m.organization_id AND s.message_id = m.id AND s.employee_id = ?2
-            WHERE h.organization_id = ?1",
+            WHERE h.organization_id = ?1 AND h.employee_id = ?2",
         );
-        if recipient_wire {
-            sql.push_str(" AND h.employee_id = ?2");
-            if unread_wire {
-                sql.push_str(" AND h.state = 'unread'");
-            }
+        if unread_wire {
+            sql.push_str(" AND h.state = 'unread'");
         }
         values.push(text(inbox.as_str()));
         if let Some(from) = query.sender {
-            if recipient_wire {
-                if from.is_empty() {
-                    return Ok(Vec::new());
-                }
-                sql.push_str(" AND h.sender_employee_id = ?");
-                values.push(text(if from == "office" { "" } else { from }));
-            } else {
-                sql.push_str(" AND COALESCE(m.sender_employee_id, 'office') = ?");
-                values.push(text(from));
+            if from.is_empty() {
+                return Ok(Vec::new());
             }
+            sql.push_str(" AND h.sender_employee_id = ?");
+            values.push(text(if from == OFFICE_SENDER { "" } else { from }));
         }
     } else {
         sql.push_str(FIRST_RECIPIENT_JOIN);
         sql.push_str(" WHERE h.organization_id = ?1");
-        if let Some(participant) = query.participant {
-            sql.push_str(
-                " AND (coalesce(m.sender_employee_id, 'office') = ?2
-                     OR coalesce(s.employee_id, m.conversation_id) = ?2)",
-            );
-            values.push(text(participant.as_str()));
-        }
     }
     if unread_wire && query.inbox.is_none() {
         sql.push_str(" AND h.owner_unread = 1");
@@ -240,6 +230,53 @@ pub(super) fn headers(
         values.push(text(thread));
     }
     page(db, sql, values, query)
+}
+
+fn filtered_inbox_thread_headers(
+    db: &Connection,
+    scope: &str,
+    recipient: &Id,
+    thread: &str,
+    query: MailboxHeaderQuery<'_>,
+) -> Result<Vec<MessageHeader>, EngineError> {
+    if query.sender == Some("") {
+        return Ok(Vec::new());
+    }
+    let sender = query
+        .sender
+        .map(|from| if from == OFFICE_SENDER { "" } else { from });
+    let (keys, values) = super::inbox::filtered_wire_page_keys(
+        scope,
+        recipient,
+        InboxQuery {
+            state: query.unread_only.then_some(MessageLifecycleState::Unread),
+            because: None,
+            sender: None,
+            thread_id: Some(thread),
+            attachments: Default::default(),
+            cursor: query.cursor,
+            limit: query.limit,
+        },
+        sender,
+        query.include_snoozed,
+    );
+    let sql = format!(
+        "{keys} SELECT {MSG_SELECT}, h.wire_seq, {} FROM page h
+         CROSS JOIN messages m ON m.organization_id = ?1 AND m.id = h.message_id
+         {LOCAL_META_JOIN}
+         CROSS JOIN message_recipient_states s
+           ON s.organization_id = m.organization_id AND s.message_id = m.id AND s.employee_id = ?2",
+        qualified_state_columns(),
+    );
+    page(
+        db,
+        sql,
+        values,
+        MailboxHeaderQuery {
+            cursor: None,
+            ..query
+        },
+    )
 }
 
 fn page(

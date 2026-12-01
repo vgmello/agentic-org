@@ -557,6 +557,8 @@ impl SqliteTx {
         }
         messaging::inbox::classify_read_requests(msg_db)
             .map_err(|error| failed(msg_db, "classifying read asks", &error))?;
+        messaging::snoozed::classify(msg_db)
+            .map_err(|error| failed(msg_db, "classifying snooze deadlines", &error))?;
         receipts::put_cursor(db, cursor)?;
         messaging::put_messaging_cursor(msg_db, cursor)?;
         check_references(db)?;
