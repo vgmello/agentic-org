@@ -10,7 +10,7 @@
 use std::path::{Path, PathBuf};
 
 use org_store::{Cursor, EngineError, Sha256};
-use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior};
+use rusqlite::{Connection, OptionalExtension};
 
 use super::{
     connect, connect_reader, connect_writer, failed, open_writer, refused, remove_database,
@@ -92,20 +92,10 @@ CREATE INDEX messaging_message_files_by_id ON message_attachments(organization_i
 CREATE INDEX messaging_answer_files_by_id ON message_answer_attachments(organization_id, id);
 ";
 
-const MESSAGING_ADAPTER_FORMAT: u32 = 2;
-const LEGACY_QUERY_LAYOUT: u32 = 3;
-const QUERY_LAYOUT: u32 = 4;
+// Increment when Rust-owned messaging schema definitions change.
+const MESSAGING_ADAPTER_FORMAT: u32 = 3;
 
-fn contract_and_indexes() -> (&'static str, &'static str) {
-    MESSAGING_CONTRACT
-        .split_once("-- Messaging query indexes are reconciled in place.\n")
-        .expect("the protected messaging schema has a separate query index section")
-}
-
-/// Build derived query data in place. The existing local sequence is a live paging key
-/// and must survive an index change. Only a true projection rebuild allocates it again.
-fn apply_query_layout(db: &Connection) -> rusqlite::Result<()> {
-    db.execute_batch(contract_and_indexes().1)?;
+fn create_query_schema(db: &Connection) -> rusqlite::Result<()> {
     db.execute_batch(
         "CREATE TABLE messaging_history_order (
           organization_id TEXT NOT NULL,
@@ -116,19 +106,15 @@ fn apply_query_layout(db: &Connection) -> rusqlite::Result<()> {
           wire_seq INTEGER NOT NULL CHECK (wire_seq > 0),
           sender_employee_id TEXT NOT NULL,
           thread_id TEXT NOT NULL,
+          top_level INTEGER NOT NULL DEFAULT 0,
           has_image INTEGER NOT NULL DEFAULT 0 CHECK (has_image IN (0, 1)),
           has_file INTEGER NOT NULL DEFAULT 0 CHECK (has_file IN (0, 1)),
+          owner_unread INTEGER NOT NULL DEFAULT 1 CHECK (owner_unread IN (0, 1)),
+          owner_unsnoozed INTEGER NOT NULL DEFAULT 1 CHECK (owner_unsnoozed IN (0, 1)),
           PRIMARY KEY (organization_id, message_id),
           FOREIGN KEY (organization_id, message_id) REFERENCES messages(organization_id, id)
             ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED
         ) STRICT;
-        INSERT INTO messaging_history_order
-            (organization_id, message_id, conversation_id, created_at, local_seq, wire_seq, sender_employee_id, thread_id)
-        SELECT m.organization_id, m.id, m.conversation_id, m.created_at,
-               COALESCE(lm.local_seq, 0), COALESCE(lm.local_seq, m.origin_sequence),
-               COALESCE(m.sender_employee_id, ''), COALESCE(m.thread_root_id, m.id)
-          FROM messages m LEFT JOIN messaging_local_meta lm
-            ON lm.organization_id = m.organization_id AND lm.message_id = m.id;
         CREATE INDEX messaging_history_by_conversation
           ON messaging_history_order
              (organization_id, conversation_id, created_at, local_seq, message_id, sender_employee_id, wire_seq);
@@ -141,7 +127,6 @@ fn apply_query_layout(db: &Connection) -> rusqlite::Result<()> {
         CREATE INDEX messaging_history_by_thread
           ON messaging_history_order(organization_id, conversation_id, thread_id, created_at, local_seq, message_id, wire_seq);",
     )?;
-    // The projection stays current even if a previous binary opens the same data after rollback.
     for event in ["INSERT", "UPDATE"] {
         db.execute_batch(&format!(
             "CREATE TRIGGER messaging_history_meta_{event} AFTER {event} ON messaging_local_meta
@@ -166,71 +151,19 @@ fn apply_query_layout(db: &Connection) -> rusqlite::Result<()> {
     history::install_wire_blocks(db)?;
     watcher::install_origin_order(db)?;
     mailbox::install_participant_order(db)?;
-    install_additional_query_indexes(db)?;
-    db.pragma_update(None, "user_version", QUERY_LAYOUT)
-}
-
-fn install_additional_query_indexes(db: &Connection) -> rusqlite::Result<()> {
     history::install_sender_order(db)?;
     history::install_sender_facet_order(db)?;
     watcher::install_context_blocks(db)?;
     unread::install_deadlines(db)?;
-    inbox::ensure_recipient_scopes(db)?;
-    mailbox::ensure_participant_thread_order(db)?;
     snoozed::install(db)?;
-    mailbox::ensure_owner_order(db)
-}
-
-fn query_layout(db: &Connection) -> rusqlite::Result<u32> {
-    db.pragma_query_value(None, "user_version", |row| row.get(0))
-}
-
-fn ensure_query_layout(db: &Connection) -> Result<(), EngineError> {
-    let configure = || -> rusqlite::Result<()> {
-        match query_layout(db)? {
-            LEGACY_QUERY_LAYOUT | QUERY_LAYOUT
-                if mailbox::has_owner_order(db)?
-                    && history::has_sender_order(db)?
-                    && history::has_sender_facet_order(db)?
-                    && watcher::has_eager_context_blocks(db)?
-                    && unread::has_deadlines(db)?
-                    && inbox::has_recipient_scopes(db)?
-                    && mailbox::has_participant_thread_order(db)?
-                    && snoozed::has_order(db)? =>
-            {
-                inbox::classify_read_requests(db)?;
-                snoozed::classify(db)
-            }
-            0 | LEGACY_QUERY_LAYOUT | QUERY_LAYOUT => {
-                // Another opener may install query data while we wait for its write lock.
-                let tx = Transaction::new_unchecked(db, TransactionBehavior::Immediate)?;
-                match query_layout(&tx)? {
-                    0 => {
-                        apply_query_layout(&tx)?;
-                    }
-                    LEGACY_QUERY_LAYOUT | QUERY_LAYOUT => (),
-                    _ => return Err(rusqlite::Error::InvalidQuery),
-                }
-                install_additional_query_indexes(&tx)?;
-                inbox::classify_read_requests(&tx)?;
-                snoozed::classify(&tx)?;
-                tx.commit()
-            }
-            _ => Err(rusqlite::Error::InvalidQuery),
-        }
-    };
-    configure().map_err(|error| failed(db, "configuring messaging query indexes", &error))
+    mailbox::install_owner_order(db)
 }
 
 pub(super) fn begin_write(db: &Connection) -> rusqlite::Result<()> {
-    if query_layout(db)? == QUERY_LAYOUT {
-        // Composite and derived references declare deferral. The mirror helpers
-        // insert the organization before any child with an immediate reference.
-        // Setting the transaction pragma would invalidate cached statements.
-        db.execute_batch("BEGIN IMMEDIATE")
-    } else {
-        db.execute_batch("BEGIN IMMEDIATE; PRAGMA defer_foreign_keys = ON;")
-    }
+    // Composite and derived references declare deferral. The mirror helpers
+    // insert the organization before any child with an immediate reference.
+    // Setting the transaction pragma would invalidate cached statements.
+    db.execute_batch("BEGIN IMMEDIATE")
 }
 
 pub(super) fn messaging_db_path(office_db_path: &Path) -> PathBuf {
@@ -246,7 +179,7 @@ fn messaging_search() -> &'static str {
 }
 
 pub(super) fn messaging_schema_digest() -> String {
-    let contract = contract_and_indexes().0;
+    let contract = MESSAGING_CONTRACT;
     let fmt = MESSAGING_ADAPTER_FORMAT.to_be_bytes();
     let len1 = (contract.len() as u64).to_be_bytes();
     let len2 = (MESSAGING_ADAPTER.len() as u64).to_be_bytes();
@@ -274,10 +207,10 @@ pub(super) fn create_messaging_schema(db: &Connection) -> Result<(), EngineError
     let digest = messaging_schema_digest();
     let create = || -> rusqlite::Result<()> {
         db.execute_batch("BEGIN IMMEDIATE")?;
-        db.execute_batch(contract_and_indexes().0)?;
+        db.execute_batch(MESSAGING_CONTRACT)?;
         db.execute_batch(MESSAGING_ADAPTER)?;
         db.execute_batch(messaging_search())?;
-        apply_query_layout(db)?;
+        create_query_schema(db)?;
         db.execute(
             "INSERT INTO messaging_schema (id, digest) VALUES (1, ?1)",
             [digest],
@@ -305,8 +238,7 @@ fn messaging_projection_is_reusable(db: &Connection) -> Result<bool, EngineError
                 |row| Ok(row.get::<_, String>(0).ok()),
             )
             .optional()?;
-        // Layouts 1 and 2 were unpublished projections. Rebuild them from durable state.
-        Ok(stored.flatten().is_some_and(|d| d == expected) && !matches!(query_layout(db)?, 1 | 2))
+        Ok(stored.flatten().is_some_and(|d| d == expected))
     };
     match read() {
         Err(error)
@@ -345,7 +277,6 @@ pub(super) fn open_messaging_writer(msg_path: &Path) -> Result<(Connection, bool
             Ok(conn) if messaging_projection_is_reusable(&conn)? => {
                 protect_messaging_file(msg_path)?;
                 register_messaging_queries(&conn)?;
-                ensure_query_layout(&conn)?;
                 return Ok((conn, false));
             }
             Ok(conn) => {

@@ -10,20 +10,9 @@ const DEADLINE_SHIFTS: [i64; 16] = [0, 4, 8, 12, 16, 20, 24, 28, 32, 36, 40, 44,
 const ORIGIN_INDEX: &str = "messaging_unread_deadlines_by_origin";
 const SENDER_INDEX: &str = "messaging_unread_deadlines_by_sender";
 
-pub(super) fn has_deadlines(db: &Connection) -> rusqlite::Result<bool> {
-    db.query_row(
-        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name = ?1)",
-        [ORIGIN_INDEX],
-        |row| row.get(0),
-    )
-}
-
 /// Canonical deadlines have one origin-ordered key per range level.
 /// Untimed and legacy deliveries each use a single separate group.
 pub(super) fn install_deadlines(db: &Connection) -> rusqlite::Result<()> {
-    if has_deadlines(db)? {
-        return Ok(());
-    }
     let canonical_ms = CANONICAL_SNOOZE_MS.replace("snoozed_until", "m.expires_at");
     let levels = DEADLINE_SHIFTS.map(|shift| format!("({shift})")).join(", ");
     let select = format!(
@@ -51,15 +40,8 @@ pub(super) fn install_deadlines(db: &Connection) -> rusqlite::Result<()> {
     let put_message = format!(
         "{upsert} {select} AND d.organization_id = new.organization_id AND d.message_id = new.id;"
     );
-    // These draft indexes are derived. Distinct names let the earlier writer
-    // recreate its own projection on rollback while these triggers still run.
     db.execute_batch(&format!(
-        "DROP TRIGGER IF EXISTS messaging_unread_expiry_delivery_insert;
-         DROP TRIGGER IF EXISTS messaging_unread_expiry_delivery_update;
-         DROP TRIGGER IF EXISTS messaging_unread_expiry_message_insert;
-         DROP TRIGGER IF EXISTS messaging_unread_expiry_message_update;
-         DROP TABLE IF EXISTS messaging_unread_expiry;
-         CREATE TABLE messaging_unread_deadlines (
+        "CREATE TABLE messaging_unread_deadlines (
            organization_id TEXT NOT NULL, employee_id TEXT NOT NULL,
            message_id TEXT NOT NULL, origin_sequence INTEGER NOT NULL,
            sender TEXT NOT NULL, is_urgent INTEGER NOT NULL CHECK (is_urgent IN (0, 1)),
@@ -69,7 +51,6 @@ pub(super) fn install_deadlines(db: &Connection) -> rusqlite::Result<()> {
              REFERENCES message_recipient_states(organization_id, message_id, employee_id)
              ON DELETE CASCADE ON UPDATE CASCADE DEFERRABLE INITIALLY DEFERRED
          ) STRICT, WITHOUT ROWID;
-         INSERT INTO messaging_unread_deadlines {select};
          CREATE INDEX {ORIGIN_INDEX} ON messaging_unread_deadlines
            (organization_id, employee_id, shift, bucket, is_urgent, origin_sequence, message_id);
          CREATE INDEX {SENDER_INDEX} ON messaging_unread_deadlines

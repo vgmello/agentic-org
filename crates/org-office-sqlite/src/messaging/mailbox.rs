@@ -13,10 +13,7 @@ use super::super::organization::{all, number, one, text};
 use super::rows::{message_row, recipient_state_at, MSG_SELECT, STATE_SELECT};
 
 mod participant_order;
-pub(super) use participant_order::{
-    ensure_thread_order as ensure_participant_thread_order,
-    has_thread_order as has_participant_thread_order, install as install_participant_order,
-};
+pub(super) use participant_order::install as install_participant_order;
 
 const FIRST_RECIPIENT_JOIN: &str = " LEFT JOIN message_recipient_states s
     ON s.organization_id = m.organization_id AND s.message_id = m.id AND s.employee_id = (
@@ -99,34 +96,8 @@ pub(super) fn reply_for_ask(
     )
 }
 
-pub(super) fn has_owner_order(db: &Connection) -> rusqlite::Result<bool> {
-    db.query_row(
-        "SELECT count(*) = 4 FROM sqlite_schema WHERE name IN
-           ('messaging_owner_unread_wire', 'messaging_owner_unread_thread_wire',
-            'messaging_owner_unsnoozed_wire', 'messaging_owner_unsnoozed_thread_wire')",
-        [],
-        |row| row.get(0),
-    )
-}
-
 /// Index the same lifecycle that owner-wide headers show for each message.
-pub(super) fn ensure_owner_order(db: &Connection) -> rusqlite::Result<()> {
-    if has_owner_order(db)? {
-        return Ok(());
-    }
-    for flag in ["owner_unread", "owner_unsnoozed"] {
-        let has_flag = db.query_row(
-            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('messaging_history_order') WHERE name = ?1)",
-            [flag],
-            |row| row.get::<_, bool>(0),
-        )?;
-        if !has_flag {
-            db.execute_batch(&format!(
-                "ALTER TABLE messaging_history_order ADD COLUMN {flag} INTEGER NOT NULL DEFAULT 1
-                   CHECK ({flag} IN (0, 1));"
-            ))?;
-        }
-    }
+pub(super) fn install_owner_order(db: &Connection) -> rusqlite::Result<()> {
     let first_state = "(SELECT s.state FROM message_recipient_states s
                         WHERE s.organization_id = messaging_history_order.organization_id
                           AND s.message_id = messaging_history_order.message_id
@@ -143,19 +114,14 @@ pub(super) fn ensure_owner_order(db: &Connection) -> rusqlite::Result<()> {
     let new_key = refresh("new");
     let old_key = refresh("old");
     db.execute_batch(&format!(
-        "{update};
-         CREATE INDEX IF NOT EXISTS messaging_owner_unread_wire
+        "CREATE INDEX messaging_owner_unread_wire
            ON messaging_history_order(organization_id, wire_seq, message_id) WHERE owner_unread = 1;
-         CREATE INDEX IF NOT EXISTS messaging_owner_unread_thread_wire
+         CREATE INDEX messaging_owner_unread_thread_wire
            ON messaging_history_order(organization_id, thread_id, wire_seq, message_id) WHERE owner_unread = 1;
-         CREATE INDEX IF NOT EXISTS messaging_owner_unsnoozed_wire
+         CREATE INDEX messaging_owner_unsnoozed_wire
            ON messaging_history_order(organization_id, wire_seq, message_id) WHERE owner_unsnoozed = 1;
-         CREATE INDEX IF NOT EXISTS messaging_owner_unsnoozed_thread_wire
+         CREATE INDEX messaging_owner_unsnoozed_thread_wire
            ON messaging_history_order(organization_id, thread_id, wire_seq, message_id) WHERE owner_unsnoozed = 1;
-         DROP TRIGGER IF EXISTS messaging_owner_unread_history_insert;
-         DROP TRIGGER IF EXISTS messaging_owner_unread_delivery_insert;
-         DROP TRIGGER IF EXISTS messaging_owner_unread_delivery_delete;
-         DROP TRIGGER IF EXISTS messaging_owner_unread_delivery_update;
          CREATE TRIGGER messaging_owner_unread_history_insert AFTER INSERT ON messaging_history_order
            BEGIN {new_key}; END;
          CREATE TRIGGER messaging_owner_unread_delivery_insert AFTER INSERT ON message_recipient_states

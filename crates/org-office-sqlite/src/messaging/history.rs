@@ -23,22 +23,7 @@ const PAGE_FACET: &str = "(has_image + 2 * has_file + 4 * top_level)";
 const TOP_LEVEL_MESSAGE: &str =
     "(m.thread_root_id IS NULL OR m.thread_root_id = m.id OR m.also_in_channel = 1)";
 
-pub(super) fn has_sender_order(db: &Connection) -> rusqlite::Result<bool> {
-    db.query_row(
-        "SELECT count(*) = 2 FROM sqlite_schema WHERE name IN (?1, ?2)",
-        [SENDER_ORDER_INDEX, TOP_LEVEL_SENDER_ORDER_INDEX],
-        |row| row.get(0),
-    )
-}
-
 pub(super) fn install_sender_order(db: &Connection) -> rusqlite::Result<()> {
-    db.execute_batch(&format!(
-        "CREATE INDEX IF NOT EXISTS {SENDER_ORDER_INDEX} ON messaging_history_order
-           (organization_id, conversation_id, sender_employee_id, created_at, local_seq, message_id);"
-    ))?;
-    if has_sender_order(db)? {
-        return Ok(());
-    }
     let index_keys =
         "organization_id, conversation_id, sender_employee_id, created_at, local_seq, message_id";
     let top_level = format!(
@@ -47,8 +32,7 @@ pub(super) fn install_sender_order(db: &Connection) -> rusqlite::Result<()> {
     );
     let update = format!("UPDATE messaging_history_order SET top_level = {top_level}");
     db.execute_batch(&format!(
-        "ALTER TABLE messaging_history_order ADD COLUMN top_level INTEGER NOT NULL DEFAULT 0;
-         {update} WHERE {top_level};
+        "CREATE INDEX {SENDER_ORDER_INDEX} ON messaging_history_order ({index_keys});
          CREATE INDEX {TOP_LEVEL_SENDER_ORDER_INDEX} ON messaging_history_order ({index_keys})
            WHERE top_level = 1;
          CREATE TRIGGER messaging_history_top_level_insert AFTER INSERT ON messaging_history_order
@@ -61,25 +45,16 @@ pub(super) fn install_sender_order(db: &Connection) -> rusqlite::Result<()> {
     ))
 }
 
-pub(super) fn has_sender_facet_order(db: &Connection) -> rusqlite::Result<bool> {
-    db.query_row(
-        "SELECT count(*) = 2 FROM sqlite_schema WHERE name IN (?1, ?2)",
-        [FACET_SENDER_ORDER_INDEX, THREAD_FACET_SENDER_ORDER_INDEX],
-        |row| row.get(0),
-    )
-}
-
 pub(super) fn install_sender_facet_order(db: &Connection) -> rusqlite::Result<()> {
     db.execute_batch(&format!(
-        "CREATE INDEX IF NOT EXISTS {FACET_SENDER_ORDER_INDEX} ON messaging_history_order
+        "CREATE INDEX {FACET_SENDER_ORDER_INDEX} ON messaging_history_order
            (organization_id, conversation_id, {PAGE_FACET}, sender_employee_id, created_at, local_seq, message_id);
-         CREATE INDEX IF NOT EXISTS {THREAD_FACET_SENDER_ORDER_INDEX} ON messaging_history_order
+         CREATE INDEX {THREAD_FACET_SENDER_ORDER_INDEX} ON messaging_history_order
            (organization_id, conversation_id, thread_id, {PAGE_FACET}, sender_employee_id, created_at, local_seq, message_id);"
     ))
 }
 
 pub(super) fn install_attachment_flags(db: &Connection) -> rusqlite::Result<()> {
-    // This query layout also stays current when the previous binary writes the same data.
     let refresh = "UPDATE messaging_history_order SET
         has_image = EXISTS (SELECT 1 FROM message_attachments a
             WHERE a.organization_id = messaging_history_order.organization_id
@@ -89,10 +64,6 @@ pub(super) fn install_attachment_flags(db: &Connection) -> rusqlite::Result<()> 
             WHERE a.organization_id = messaging_history_order.organization_id
               AND a.message_id = messaging_history_order.message_id
               AND a.media_type NOT GLOB 'image/*')";
-    db.execute_batch(&format!(
-        "{refresh} WHERE (organization_id, message_id) IN
-            (SELECT organization_id, message_id FROM message_attachments)"
-    ))?;
     // Index each supported equality prefix before the chronological columns. The paired
     // index lets a rare combination seek directly even when each flag is common on its own.
     for (suffix, flags) in [

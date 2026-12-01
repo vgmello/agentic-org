@@ -261,7 +261,7 @@ fn saved_backward_cursor_keeps_delivery_cutoff_on_both_engines() {
 }
 
 #[test]
-fn messaging_query_index_upgrade_preserves_backward_cursors() {
+fn reopening_messaging_preserves_chat_and_mailbox_cursors() {
     let place = Place::new();
     let mut fx = Fx::new(&place, sqlite_engine());
     let sender = fx.owner.clone();
@@ -294,109 +294,6 @@ fn messaging_query_index_upgrade_preserves_backward_cursors() {
     );
     fx.store.close().unwrap();
 
-    let projection = place
-        .config(sqlite_engine(), Opening::Existing)
-        .projection_path();
-    let messaging_path = projection.parent().unwrap().join("protected/messaging.db");
-    let db = rusqlite::Connection::open(&messaging_path).unwrap();
-    // Reopen the current layout with missing recipient and participant index markers.
-    db.execute_batch(
-        "DROP INDEX messaging_recipient_notify_sweep;
-         DROP INDEX messaging_mailbox_participants_thread_by_page;
-         DROP INDEX messaging_owner_unsnoozed_thread_wire;
-         DROP INDEX messaging_snoozed_by_deadline;",
-    )
-    .unwrap();
-    drop(db);
-    fx.store = place.reopen(sqlite_engine());
-    assert_eq!(fx.list(&sender, older.clone()).unwrap(), before);
-    assert_eq!(mailbox(&fx.store, mailbox_before_cursor), mailbox_before);
-    fx.store.close().unwrap();
-
-    let db = rusqlite::Connection::open(messaging_path).unwrap();
-    // Reproduce the preceding projection layout without changing its cursor or data digest.
-    db.execute_batch(
-        "DROP TRIGGER messaging_unread_deadlines_delivery_insert;
-         DROP TRIGGER messaging_unread_deadlines_delivery_update;
-         DROP TRIGGER messaging_unread_deadlines_message_insert;
-         DROP TRIGGER messaging_unread_deadlines_message_update;
-         DROP TABLE messaging_unread_deadlines;
-         DROP TRIGGER messaging_watcher_context_insert_eager;
-         DROP TRIGGER messaging_watcher_context_update;
-         DROP TRIGGER messaging_watcher_context_delete;
-         DROP TABLE messaging_watcher_context_blocks;
-         DROP TRIGGER messaging_owner_unread_history_insert;
-         DROP TRIGGER messaging_owner_unread_delivery_insert;
-         DROP TRIGGER messaging_owner_unread_delivery_update;
-         DROP TRIGGER messaging_owner_unread_delivery_delete;
-         DROP TRIGGER messaging_recipient_order_delivery_insert;
-         DROP TRIGGER messaging_recipient_order_delivery_update;
-         DROP TRIGGER messaging_recipient_order_message_update;
-         DROP TRIGGER messaging_recipient_order_history_insert;
-         DROP TRIGGER messaging_recipient_order_history_update;
-         DROP TRIGGER messaging_recipient_order_ask_insert;
-         DROP TRIGGER messaging_recipient_order_ask_update;
-         DROP TRIGGER messaging_recipient_order_ask_delete;
-         DROP TABLE messaging_recipient_order;
-         DROP TRIGGER messaging_history_wire_blocks_insert;
-         DROP TRIGGER messaging_history_wire_blocks_update;
-         DROP TRIGGER messaging_history_wire_blocks_visibility;
-         DROP TRIGGER messaging_history_top_level_visibility;
-         DROP TABLE messaging_history_wire_blocks;
-         DROP TRIGGER messaging_snoozed_delivery_insert;
-         DROP TRIGGER messaging_snoozed_delivery_update;
-         DROP TRIGGER messaging_snoozed_history_insert;
-         DROP TRIGGER messaging_snoozed_history_update;
-         DROP TABLE messaging_snoozed_order;
-         DROP INDEX messaging_snooze_due_time;
-         DROP INDEX messaging_snooze_after_task;
-         DROP TRIGGER messaging_mailbox_participants_history_insert;
-         DROP TRIGGER messaging_mailbox_participants_history_update;
-         DROP TRIGGER messaging_mailbox_participants_message;
-         DROP TRIGGER messaging_mailbox_participants_recipient_insert;
-         DROP TRIGGER messaging_mailbox_participants_recipient_update;
-         DROP TRIGGER messaging_mailbox_participants_recipient_delete;
-         DROP VIEW messaging_mailbox_participant_rows;
-         DROP TABLE messaging_mailbox_participants;
-         DROP TRIGGER messaging_history_meta_INSERT;
-         DROP TRIGGER messaging_history_meta_UPDATE;
-         DROP TRIGGER messaging_history_attachment_INSERT;
-         DROP TRIGGER messaging_history_attachment_DELETE;
-         DROP TRIGGER messaging_history_attachment_update;
-         DROP TRIGGER messaging_read_request_insert;
-         DROP TRIGGER messaging_read_request_state;
-         DROP TRIGGER messaging_read_request_message_insert;
-         DROP TRIGGER messaging_read_request_message_kind;
-         DROP TRIGGER messaging_read_request_metadata;
-         DROP TRIGGER messaging_read_request_answer_INSERT;
-         DROP TRIGGER messaging_read_request_answer_UPDATE;
-         DROP TRIGGER messaging_read_request_answer_DELETE;
-         DROP TRIGGER messaging_classified_read_request;
-         DROP TRIGGER messaging_origin_order_insert;
-         DROP TRIGGER messaging_origin_order_update;
-         DROP TABLE messaging_unordered_channel_origins;
-         DROP TABLE messaging_read_request_deliveries;
-         DROP TABLE messaging_read_request_outcomes;
-         DROP TABLE messaging_history_order;
-         DROP TABLE messaging_conversation_senders;
-         DROP INDEX messages_by_thread;
-         CREATE INDEX messages_by_thread ON messages(organization_id, thread_root_id, created_at);
-         DROP INDEX messages_by_reply_to;
-         DROP INDEX messages_by_conversation;
-         DROP INDEX message_recipient_states_by_origin;
-         DROP INDEX message_recipient_states_by_conv_emp_state;
-         DROP INDEX message_recipient_states_active;
-         DROP INDEX message_recipient_unread_claim;
-         DROP INDEX message_recipient_snooze_deadlines;
-         DROP INDEX conversation_read_markers_by_viewer;
-         DROP INDEX messages_by_channel_origin;
-         DROP INDEX messages_by_channel_origin_time;
-         DROP INDEX watchable_messages_by_channel_origin;
-         PRAGMA user_version = 0;",
-    )
-    .unwrap();
-    drop(db);
-
     fx.store = place.reopen(sqlite_engine());
     assert_eq!(fx.list(&sender, older).unwrap(), before);
     assert_eq!(mailbox(&fx.store, mailbox_before_cursor), mailbox_before);
@@ -404,7 +301,7 @@ fn messaging_query_index_upgrade_preserves_backward_cursors() {
 }
 
 #[test]
-fn obsolete_messaging_query_layouts_replay_durable_messages() {
+fn rebuilding_a_missing_messaging_projection_replays_durable_messages() {
     let place = Place::new();
     let mut fx = Fx::new(&place, sqlite_engine());
     let sender = fx.owner.clone();
@@ -420,27 +317,13 @@ fn obsolete_messaging_query_layouts_replay_durable_messages() {
         .config(sqlite_engine(), Opening::Existing)
         .projection_path();
     let messaging_path = projection.parent().unwrap().join("protected/messaging.db");
-    for version in [1, 2] {
-        fx.store.close().unwrap();
-        let db = rusqlite::Connection::open(&messaging_path).unwrap();
-        db.pragma_update(None, "user_version", version).unwrap();
-        db.execute_batch("CREATE TABLE retired_layout_probe (id INTEGER)")
-            .unwrap();
-        drop(db);
+    fx.store.close().unwrap();
+    std::fs::remove_file(&messaging_path).unwrap();
 
-        fx.store = place.reopen(sqlite_engine());
-        let after = fx.list(&sender, latest()).unwrap();
-        assert_eq!(ids(&after), ids(&before), "replayed layout {version}");
-        let db = rusqlite::Connection::open(&messaging_path).unwrap();
-        let kept_old_table: bool = db
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name = 'retired_layout_probe')",
-                [],
-                |row| row.get(0),
-            )
-            .unwrap();
-        assert!(!kept_old_table, "rebuilt layout {version}");
-    }
+    fx.store = place.reopen(sqlite_engine());
+    let after = fx.list(&sender, latest()).unwrap();
+    assert_eq!(ids(&after), ids(&before));
+    assert!(messaging_path.is_file());
     fx.store.close().unwrap();
 }
 

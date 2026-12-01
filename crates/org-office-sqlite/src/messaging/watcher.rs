@@ -51,27 +51,9 @@ pub(super) fn install_origin_order(db: &Connection) -> rusqlite::Result<()> {
     ))
 }
 
-pub(super) fn has_eager_context_blocks(db: &Connection) -> rusqlite::Result<bool> {
-    db.query_row(
-        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name = 'messaging_watcher_context_insert_eager')",
-        [],
-        |row| row.get(0),
-    )
-}
-
 /// Maintain a fixed number of ranges per post so the first inversion can use
 /// the chronological seeks immediately without rebuilding its history.
 pub(super) fn install_context_blocks(db: &Connection) -> rusqlite::Result<()> {
-    if has_eager_context_blocks(db)? {
-        return Ok(());
-    }
-    db.execute_batch(
-        "DROP TRIGGER IF EXISTS messaging_watcher_context_inversion;
-         DROP TRIGGER IF EXISTS messaging_watcher_context_insert;
-         DROP TRIGGER IF EXISTS messaging_watcher_context_update;
-         DROP TRIGGER IF EXISTS messaging_watcher_context_delete;
-         DROP TABLE IF EXISTS messaging_watcher_context_blocks;",
-    )?;
     let select = "SELECT m.organization_id, m.conversation_id,
                          m.origin_office_id || ':' || m.origin_incarnation, levels.value,
                          (m.origin_sequence - 1) >> levels.value, m.created_at, m.id
@@ -90,8 +72,7 @@ pub(super) fn install_context_blocks(db: &Connection) -> rusqlite::Result<()> {
          ) STRICT, WITHOUT ROWID;
          CREATE INDEX messaging_watcher_context_by_message
            ON messaging_watcher_context_blocks(organization_id, message_id);
-         {insert} {select};
-         CREATE TRIGGER messaging_watcher_context_insert_eager AFTER INSERT ON messages
+         CREATE TRIGGER messaging_watcher_context_insert AFTER INSERT ON messages
            BEGIN {put_message} END;
          CREATE TRIGGER messaging_watcher_context_update AFTER UPDATE ON messages
            WHEN (old.organization_id, old.id, old.conversation_id, old.origin_office_id, old.origin_incarnation,

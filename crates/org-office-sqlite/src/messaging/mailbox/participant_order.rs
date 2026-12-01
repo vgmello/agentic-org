@@ -113,31 +113,6 @@ pub(in crate::messaging) fn install(db: &Connection) -> rusqlite::Result<()> {
     Ok(())
 }
 
-pub(in crate::messaging) fn has_thread_order(db: &Connection) -> rusqlite::Result<bool> {
-    db.query_row(
-        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name = 'messaging_mailbox_participants_thread_by_page')",
-        [],
-        |row| row.get(0),
-    )
-}
-
-pub(in crate::messaging) fn ensure_thread_order(db: &Connection) -> rusqlite::Result<()> {
-    if has_thread_order(db)? {
-        return Ok(());
-    }
-    db.execute_batch(
-        "DROP TRIGGER IF EXISTS messaging_mailbox_participants_history_insert;
-         DROP TRIGGER IF EXISTS messaging_mailbox_participants_history_update;
-         DROP TRIGGER IF EXISTS messaging_mailbox_participants_message;
-         DROP TRIGGER IF EXISTS messaging_mailbox_participants_recipient_insert;
-         DROP TRIGGER IF EXISTS messaging_mailbox_participants_recipient_update;
-         DROP TRIGGER IF EXISTS messaging_mailbox_participants_recipient_delete;
-         DROP VIEW IF EXISTS messaging_mailbox_participant_rows;
-         DROP TABLE IF EXISTS messaging_mailbox_participants;",
-    )?;
-    install(db)
-}
-
 fn install_refresh(
     db: &Connection,
     trigger: &str,

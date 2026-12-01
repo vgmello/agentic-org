@@ -10,19 +10,7 @@ use super::super::organization::text;
 const ORDER: &str = "has_deadline DESC, deadline_key, wire_seq DESC, message_id DESC";
 pub(super) const LEGACY: &str = "(pending = 1 OR (has_deadline = 1 AND deadline_ms IS NULL))";
 
-pub(super) fn has_order(db: &Connection) -> rusqlite::Result<bool> {
-    db.query_row(
-        "SELECT count(*) = 2 FROM sqlite_schema
-         WHERE name IN ('messaging_snoozed_by_deadline', 'messaging_snoozed_by_page')",
-        [],
-        |row| row.get(0),
-    )
-}
-
 pub(super) fn install(db: &Connection) -> rusqlite::Result<()> {
-    if has_order(db)? {
-        return Ok(());
-    }
     let projection = "SELECT s.organization_id, s.employee_id, s.message_id, h.wire_seq,
              s.delivered_because, h.sender_employee_id, h.thread_id, h.has_image + 2 * h.has_file,
              s.snoozed_until IS NOT NULL, NULL, s.snoozed_until IS NOT NULL, s.snoozed_until
@@ -35,12 +23,7 @@ pub(super) fn install(db: &Connection) -> rusqlite::Result<()> {
                (new.organization_id, new.employee_id, new.message_id);"
     );
     db.execute_batch(&format!(
-        "DROP TRIGGER IF EXISTS messaging_snoozed_delivery_insert;
-         DROP TRIGGER IF EXISTS messaging_snoozed_delivery_update;
-         DROP TRIGGER IF EXISTS messaging_snoozed_history_insert;
-         DROP TRIGGER IF EXISTS messaging_snoozed_history_update;
-         DROP TABLE IF EXISTS messaging_snoozed_order;
-         CREATE TABLE messaging_snoozed_order (
+        "CREATE TABLE messaging_snoozed_order (
              organization_id TEXT NOT NULL,
              employee_id TEXT NOT NULL,
              message_id TEXT NOT NULL,
@@ -62,7 +45,6 @@ pub(super) fn install(db: &Connection) -> rusqlite::Result<()> {
                 REFERENCES messaging_history_order(organization_id, message_id)
                 ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED
          ) STRICT, WITHOUT ROWID;
-         INSERT INTO messaging_snoozed_order {projection};
          CREATE INDEX messaging_snoozed_by_message
            ON messaging_snoozed_order(organization_id, message_id);
          CREATE INDEX messaging_snoozed_by_deadline

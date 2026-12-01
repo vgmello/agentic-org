@@ -276,34 +276,6 @@ pub(super) fn install_recipient_order(db: &Connection) -> rusqlite::Result<()> {
     Ok(())
 }
 
-pub(super) fn has_recipient_scopes(db: &Connection) -> rusqlite::Result<bool> {
-    db.query_row(
-        "SELECT count(*) = 2 FROM sqlite_schema
-          WHERE name IN ('messaging_recipient_thread_wire', 'messaging_recipient_notify_sweep')",
-        [],
-        |row| row.get(0),
-    )
-}
-
-pub(super) fn ensure_recipient_scopes(db: &Connection) -> rusqlite::Result<()> {
-    if has_recipient_scopes(db)? {
-        return Ok(());
-    }
-    // Rebuild only the derived delivery index. History owns the saved wire keys.
-    db.execute_batch(
-        "DROP TRIGGER IF EXISTS messaging_recipient_order_delivery_insert;
-         DROP TRIGGER IF EXISTS messaging_recipient_order_delivery_update;
-         DROP TRIGGER IF EXISTS messaging_recipient_order_message_update;
-         DROP TRIGGER IF EXISTS messaging_recipient_order_history_insert;
-         DROP TRIGGER IF EXISTS messaging_recipient_order_history_update;
-         DROP TRIGGER IF EXISTS messaging_recipient_order_ask_insert;
-         DROP TRIGGER IF EXISTS messaging_recipient_order_ask_update;
-         DROP TRIGGER IF EXISTS messaging_recipient_order_ask_delete;
-         DROP TABLE IF EXISTS messaging_recipient_order;",
-    )?;
-    install_recipient_order(db)
-}
-
 pub(crate) fn classify_read_requests(db: &Connection) -> rusqlite::Result<()> {
     // An ask's classification is independent of recipient-state snapshot replacement.
     // Only keys invalidated by an ask or answer change need to be classified again.

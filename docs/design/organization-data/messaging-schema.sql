@@ -105,7 +105,6 @@ CREATE TABLE messages (
   FOREIGN KEY (organization_id,reply_to_message_id,conversation_id) REFERENCES messages(organization_id,id,conversation_id) DEFERRABLE INITIALLY DEFERRED
 ) STRICT;
 CREATE INDEX message_conversation_time ON messages(organization_id,conversation_id,created_at,id);
-CREATE INDEX messages_by_thread ON messages(organization_id, thread_root_id, created_at);
 CREATE INDEX messages_by_sender ON messages(organization_id, sender_employee_id);
 
 CREATE TABLE message_recipient_states (
@@ -217,9 +216,7 @@ CREATE TABLE message_reactions (
   FOREIGN KEY (organization_id,employee_id) REFERENCES messaging_employees(organization_id,id) DEFERRABLE INITIALLY DEFERRED
 ) STRICT;
 CREATE INDEX message_reactions_by_employee ON message_reactions(organization_id, employee_id);
--- Messaging query indexes are reconciled in place.
--- Keep data tables and their digest independent of projection-only indexes.
-DROP INDEX IF EXISTS messages_by_thread;
+-- Messaging query indexes.
 CREATE INDEX messages_by_thread ON messages(organization_id,thread_root_id,created_at)
   WHERE thread_root_id IS NOT NULL;
 CREATE INDEX messages_by_reply_to ON messages(organization_id, reply_to_message_id) WHERE reply_to_message_id IS NOT NULL;
