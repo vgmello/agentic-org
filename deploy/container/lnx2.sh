@@ -216,7 +216,7 @@ echo "built $image in $(since "$started") s; size $(docker image inspect -f '{{.
 built=yes
 # The packed `agentic-org` is not a build with the test adapters: such a build takes the
 # development service adapter this variable names; any other refuses it by name.
-seams=$(docker run --rm -e ORG_DEV_SERVICE_DIR=/nonexistent -e ORG_DEV_ACCOUNT_BASE=not-absolute \
+seams=$(docker run --rm -e ORG_DEV_SERVICE_DIR=/nonexistent \
     --entrypoint agentic-org "$image" service status 2>&1 || true)
 has 'ORG_DEV_SERVICE_DIR names a development test service adapter, which this build does not contain' "$seams" ||
     fail "the image's agentic-org is a test-support build: $seams"
