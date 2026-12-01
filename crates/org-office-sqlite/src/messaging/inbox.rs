@@ -134,7 +134,7 @@ pub(super) fn install_read_request_deliveries(db: &Connection) -> rusqlite::Resu
 pub(super) fn install_recipient_order(db: &Connection) -> rusqlite::Result<()> {
     let select =
         "SELECT s.organization_id, s.employee_id, s.message_id, s.state, s.delivered_because,
-                         h.wire_seq, h.sender_employee_id, h.has_image + 2 * h.has_file,
+                         h.wire_seq, h.sender_employee_id, h.thread_id, h.has_image + 2 * h.has_file,
                          CASE WHEN r.message_id IS NOT NULL THEN coalesce(r.is_open, -1) END
                     FROM message_recipient_states s
                     JOIN messaging_history_order h
@@ -151,6 +151,7 @@ pub(super) fn install_recipient_order(db: &Connection) -> rusqlite::Result<()> {
            delivered_because TEXT,
            wire_seq INTEGER NOT NULL,
            sender_employee_id TEXT NOT NULL,
+           thread_id TEXT NOT NULL,
            attachment_flags INTEGER NOT NULL CHECK (attachment_flags BETWEEN 0 AND 3),
            is_open INTEGER CHECK (is_open IN (-1, 0, 1)),
            PRIMARY KEY (organization_id, employee_id, message_id),
@@ -167,6 +168,13 @@ pub(super) fn install_recipient_order(db: &Connection) -> rusqlite::Result<()> {
            ON messaging_recipient_order(organization_id, employee_id, wire_seq, message_id);
          CREATE INDEX messaging_recipient_state_wire
            ON messaging_recipient_order(organization_id, employee_id, state, wire_seq, message_id);
+         CREATE INDEX messaging_recipient_thread_wire
+           ON messaging_recipient_order(organization_id, employee_id, thread_id, wire_seq, message_id);
+         CREATE INDEX messaging_recipient_sender_wire
+           ON messaging_recipient_order(organization_id, employee_id, sender_employee_id, wire_seq, message_id);
+         CREATE INDEX messaging_recipient_unread_sender_wire
+           ON messaging_recipient_order(organization_id, employee_id, sender_employee_id, wire_seq, message_id)
+           WHERE state = 'unread';
          CREATE INDEX messaging_recipient_reason_wire
            ON messaging_recipient_order(organization_id, employee_id, delivered_because, wire_seq, message_id);
          CREATE INDEX messaging_recipient_state_reason_wire
@@ -184,7 +192,8 @@ pub(super) fn install_recipient_order(db: &Connection) -> rusqlite::Result<()> {
     let upsert = "ON CONFLICT (organization_id, employee_id, message_id) DO UPDATE SET
                     state = excluded.state, delivered_because = excluded.delivered_because,
                     wire_seq = excluded.wire_seq, sender_employee_id = excluded.sender_employee_id,
-                    attachment_flags = excluded.attachment_flags, is_open = excluded.is_open";
+                    thread_id = excluded.thread_id, attachment_flags = excluded.attachment_flags,
+                    is_open = excluded.is_open";
     let from_delivery = format!(
         "INSERT INTO messaging_recipient_order {select}
           WHERE s.organization_id = new.organization_id AND s.employee_id = new.employee_id
@@ -204,12 +213,14 @@ pub(super) fn install_recipient_order(db: &Connection) -> rusqlite::Result<()> {
               WHERE s.organization_id = new.organization_id AND s.message_id = new.message_id {upsert};
            END;
          CREATE TRIGGER messaging_recipient_order_history_update
-           AFTER UPDATE OF wire_seq, sender_employee_id, has_image, has_file ON messaging_history_order
+           AFTER UPDATE OF wire_seq, sender_employee_id, thread_id, has_image, has_file ON messaging_history_order
            WHEN new.wire_seq IS NOT old.wire_seq OR new.sender_employee_id IS NOT old.sender_employee_id
-             OR new.has_image IS NOT old.has_image OR new.has_file IS NOT old.has_file
+             OR new.thread_id IS NOT old.thread_id OR new.has_image IS NOT old.has_image
+             OR new.has_file IS NOT old.has_file
            BEGIN
              UPDATE messaging_recipient_order SET wire_seq = new.wire_seq,
-               sender_employee_id = new.sender_employee_id, attachment_flags = new.has_image + 2 * new.has_file
+               sender_employee_id = new.sender_employee_id, thread_id = new.thread_id,
+               attachment_flags = new.has_image + 2 * new.has_file
               WHERE organization_id = new.organization_id AND message_id = new.message_id;
            END;"
     ))?;
@@ -234,6 +245,32 @@ pub(super) fn install_recipient_order(db: &Connection) -> rusqlite::Result<()> {
         ))?;
     }
     Ok(())
+}
+
+pub(super) fn has_recipient_scopes(db: &Connection) -> rusqlite::Result<bool> {
+    db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name = 'messaging_recipient_thread_wire')",
+        [],
+        |row| row.get(0),
+    )
+}
+
+pub(super) fn ensure_recipient_scopes(db: &Connection) -> rusqlite::Result<()> {
+    if has_recipient_scopes(db)? {
+        return Ok(());
+    }
+    // Rebuild only the derived delivery index. History owns the saved wire keys.
+    db.execute_batch(
+        "DROP TRIGGER IF EXISTS messaging_recipient_order_delivery_insert;
+         DROP TRIGGER IF EXISTS messaging_recipient_order_delivery_update;
+         DROP TRIGGER IF EXISTS messaging_recipient_order_history_insert;
+         DROP TRIGGER IF EXISTS messaging_recipient_order_history_update;
+         DROP TRIGGER IF EXISTS messaging_recipient_order_ask_insert;
+         DROP TRIGGER IF EXISTS messaging_recipient_order_ask_update;
+         DROP TRIGGER IF EXISTS messaging_recipient_order_ask_delete;
+         DROP TABLE IF EXISTS messaging_recipient_order;",
+    )?;
+    install_recipient_order(db)
 }
 
 pub(crate) fn classify_read_requests(db: &Connection) -> rusqlite::Result<()> {
@@ -313,6 +350,8 @@ pub(super) fn visit_notification_deliveries(
     scope: &str,
     employee: &Id,
     snoozes: SnoozeWakeQuery,
+    urgent_only: bool,
+    sweep_before_utc: &str,
     visit: &mut dyn FnMut(InboxDelivery),
 ) -> Result<(), EngineError> {
     let now_ms = snoozes.now_ms.map(whole).transpose()?;
@@ -321,6 +360,14 @@ pub(super) fn visit_notification_deliveries(
             "WITH eligible AS (
                  SELECT {STATE_SELECT} FROM message_recipient_states
                    WHERE organization_id = ?1 AND employee_id = ?2 AND state = 'unread'
+                     AND ((?3 AND NOT ?5) OR EXISTS (
+                       SELECT 1 FROM messages metadata
+                        WHERE metadata.organization_id = message_recipient_states.organization_id
+                          AND metadata.id = message_recipient_states.message_id
+                          AND (metadata.kind = 'request' OR metadata.priority IN ('high', 'urgent')
+                            OR (NOT ?5 AND message_recipient_states.triaged_at IS NULL
+                              AND metadata.created_at COLLATE BINARY < ?6))
+                     ))
                  UNION ALL
                  SELECT {STATE_SELECT} FROM message_recipient_states INDEXED BY messaging_snooze_after_task
                    WHERE organization_id = ?1 AND employee_id = ?2 AND state = 'snoozed'
@@ -343,7 +390,14 @@ pub(super) fn visit_notification_deliveries(
         );
         let mut statement = db.prepare_cached(&sql)?;
         for row in statement.query_map(
-            params![scope, employee.as_str(), snoozes.after_task, now_ms],
+            params![
+                scope,
+                employee.as_str(),
+                snoozes.after_task,
+                now_ms,
+                urgent_only,
+                sweep_before_utc
+            ],
             delivery_row,
         )? {
             visit(row?);
@@ -534,12 +588,10 @@ fn thread_page(
     thread: &str,
     query: InboxQuery<'_>,
 ) -> Result<Vec<InboxDelivery>, EngineError> {
-    // Start in the selected thread's order. The delivery join still requires this
-    // recipient, and the usual filters still validate the actual message and delivery.
     let mut sql = format!(
-        "{} FROM messaging_history_order AS page INDEXED BY messaging_mailbox_by_thread
+        "{} FROM messaging_recipient_order AS page INDEXED BY messaging_recipient_thread_wire
          {PAGE_DELIVERY_JOINS}
-         WHERE page.organization_id = ?1 AND page.thread_id = ?3",
+         WHERE page.organization_id = ?1 AND page.employee_id = ?2 AND page.thread_id = ?3",
         delivery_select(),
     );
     let mut values = vec![text(scope), text(employee.as_str()), text(thread)];

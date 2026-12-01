@@ -181,7 +181,7 @@ fwd_read!(MessagingRead for BoxedTx, BoxedSnapshot {
     recipient_states_for_message(message_id: &str) -> Vec<RecipientStateRecord>;
     snoozed_recipient_states() -> Vec<RecipientStateRecord>;
     claimable_delivery(employee_id: &Id, message_id: Option<&str>) -> Option<crate::messaging::ports::InboxDelivery>;
-    visit_notification_deliveries(employee_id: &Id, snoozes: crate::messaging::ports::SnoozeWakeQuery, visit: &mut dyn FnMut(crate::messaging::ports::InboxDelivery)) -> ();
+    visit_notification_deliveries(employee_id: &Id, snoozes: crate::messaging::ports::SnoozeWakeQuery, urgent_only: bool, sweep_before_utc: &str, visit: &mut dyn FnMut(crate::messaging::ports::InboxDelivery)) -> ();
     peek_unread(employee_id: &Id, from: Option<&str>, urgent_only: bool, now_utc: &str) -> crate::messaging::ports::UnreadPeek;
     read_marker(conversation_id: &Id, viewer_employee_id: &Id) -> Option<ConversationReadMarkerRecord>;
     preferences(conversation_id: &Id, viewer_employee_id: &Id) -> Vec<ConversationPreferenceRecord>;

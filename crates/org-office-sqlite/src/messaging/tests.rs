@@ -537,19 +537,20 @@ fn inbox_thread_pages_seek_the_thread_and_keep_the_recipient_filter() {
             .unwrap();
         db.execute(
             "UPDATE messages SET thread_root_id = ?2 WHERE organization_id = ?1
-               AND origin_sequence IN (32, 52, 72, 92)",
+               AND origin_sequence >= 32 AND origin_sequence % 20 = 12",
             params![ORG, root],
         )
         .unwrap();
         db.execute(
             "UPDATE messaging_local_meta SET local_seq = local_seq WHERE organization_id = ?1
-               AND local_seq IN (32, 52, 72, 92)",
+               AND local_seq >= 32 AND local_seq % 20 = 12",
             [ORG],
         )
         .unwrap();
         db.execute(
             "UPDATE message_recipient_states
-                SET employee_id = CASE WHEN origin_sequence = 92 THEN ?3 ELSE employee_id END,
+                SET employee_id = CASE WHEN origin_sequence >= 92 AND origin_sequence % 20 = 12
+                                       THEN ?3 ELSE employee_id END,
                     state = CASE WHEN origin_sequence = 52 THEN 'read' ELSE 'unread' END
               WHERE organization_id = ?1 AND employee_id = ?2",
             params![ORG, VIEWER, SENDER],
@@ -2093,12 +2094,59 @@ fn notification_scan_hydrates_only_unread_or_eligible_snoozes() {
             ORG,
             &viewer,
             SnoozeWakeQuery { after_task, now_ms },
+            false,
+            "9999-12-31T23:59:59Z",
             &mut |row| ids.push(row.delivery.origin_sequence),
         )
         .unwrap();
         ids.sort_unstable();
         assert_eq!(ids, expected);
     }
+}
+
+#[test]
+fn notification_scan_filters_unread_before_hydrating_a_due_sweep() {
+    let (db, _dir) = fixture(10_000);
+    let viewer = Id::parse(VIEWER).unwrap();
+    db.execute(
+        "UPDATE messages SET created_at = CASE WHEN origin_sequence IN (4, 5)
+                       THEN '2026-11-28T00:00:00Z' ELSE ?2 END,
+             priority = CASE WHEN origin_sequence = 3 THEN 'high' ELSE 'normal' END
+           WHERE organization_id = ?1",
+        params![ORG, NOW],
+    )
+    .unwrap();
+    db.execute(
+        "UPDATE message_recipient_states
+            SET state = CASE WHEN origin_sequence = 1 THEN 'snoozed' ELSE 'unread' END,
+                snoozed_until = CASE WHEN origin_sequence = 1 THEN ?3 END,
+                triaged_at = CASE WHEN origin_sequence = 4 THEN ?3 END
+          WHERE organization_id = ?1 AND employee_id = ?2",
+        params![ORG, VIEWER, NOW],
+    )
+    .unwrap();
+    let scan = |after_task, urgent_only| {
+        let mut sequences = Vec::new();
+        inbox::visit_notification_deliveries(
+            &db,
+            ORG,
+            &viewer,
+            SnoozeWakeQuery {
+                after_task,
+                now_ms: Some(1_795_910_400_000),
+            },
+            urgent_only,
+            NOW,
+            &mut |row| sequences.push(row.delivery.origin_sequence),
+        )
+        .unwrap();
+        sequences.sort_unstable();
+        sequences
+    };
+    assert_eq!(scan(false, false), [1, 3, 5]);
+    assert_eq!(scan(false, true), [1, 3]);
+    assert_eq!(scan(true, true), [1, 3]);
+    assert_eq!(scan(true, false).len(), 10_000);
 }
 
 #[test]
@@ -2125,6 +2173,8 @@ fn notification_scan_seeks_past_future_snoozes() {
                 after_task: true,
                 now_ms: Some(1_795_910_400_000),
             },
+            false,
+            NOW,
             &mut |row| sequences.push(row.delivery.origin_sequence),
         )
         .unwrap();
@@ -2264,8 +2314,21 @@ fn mailbox_and_marked_activity_skip_unrelated_messages() {
     for size in [400, 10_000] {
         let (mut db, _dir) = fixture(size);
         db.execute(
-            "DELETE FROM message_recipient_states WHERE organization_id = ?1
-              AND employee_id = ?2 AND origin_sequence > 40",
+            "UPDATE messages SET sender_kind = CASE origin_sequence WHEN 1 THEN 'office' ELSE 'employee' END,
+               sender_office_id = CASE WHEN origin_sequence = 1 THEN ?2 END,
+               sender_employee_id = CASE WHEN origin_sequence = 2 THEN ?3 END
+              WHERE organization_id = ?1 AND origin_sequence IN (1, 2)",
+            params![ORG, OFFICE, VIEWER],
+        )
+        .unwrap();
+        db.execute(
+            "UPDATE messaging_local_meta SET local_seq = local_seq WHERE organization_id = ?1 AND local_seq IN (1, 2)",
+            [ORG],
+        )
+        .unwrap();
+        db.execute(
+            "UPDATE message_recipient_states SET state = 'unread' WHERE organization_id = ?1
+              AND employee_id = ?2 AND origin_sequence = 2",
             params![ORG, VIEWER],
         )
         .unwrap();
@@ -2280,6 +2343,34 @@ fn mailbox_and_marked_activity_skip_unrelated_messages() {
             cursor: None,
             limit: 2,
         };
+        let sender_page = |from, unread, cursor| {
+            mailbox::headers(
+                &db,
+                ORG,
+                MailboxHeaderQuery {
+                    sender: Some(from),
+                    unread_only: unread,
+                    cursor,
+                    ..view
+                },
+            )
+            .unwrap()
+            .into_iter()
+            .map(|header| header.id)
+            .collect::<Vec<_>>()
+        };
+        assert_eq!(sender_page("office", false, None), [message_id(1)]);
+        assert_eq!(sender_page(VIEWER, true, None), [message_id(2)]);
+        assert!(sender_page("office", false, Some(1)).is_empty());
+        let sender_cost = steps.load(Ordering::Relaxed);
+
+        db.execute(
+            "DELETE FROM message_recipient_states WHERE organization_id = ?1
+              AND employee_id = ?2 AND origin_sequence > 40",
+            params![ORG, VIEWER],
+        )
+        .unwrap();
+        steps.store(0, Ordering::Relaxed);
         let headers = mailbox::headers(&db, ORG, view).unwrap();
         assert!(headers
             .into_iter()
@@ -2324,6 +2415,7 @@ fn mailbox_and_marked_activity_skip_unrelated_messages() {
         steps.store(0, Ordering::Relaxed);
         assert_eq!(new_count(), 1);
         costs.push([
+            sender_cost,
             mailbox_cost,
             self_history_cost,
             steps.load(Ordering::Relaxed),
@@ -2397,6 +2489,8 @@ fn page_statement_counts_do_not_grow_with_message_history() {
                 after_task: false,
                 now_ms: Some(1_795_910_400_000),
             },
+            false,
+            "9999-12-31T23:59:59Z",
             &mut |_| active += 1,
         )
         .unwrap();

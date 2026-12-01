@@ -402,10 +402,14 @@ macro_rules! sqlite_messaging_read {
                 &self,
                 employee_id: &Id,
                 snoozes: org_office::messaging::ports::SnoozeWakeQuery,
+                urgent_only: bool,
+                sweep_before_utc: &str,
                 visit: &mut dyn FnMut(InboxDelivery),
             ) -> Result<(), EngineError> {
                 let (db, scope) = self.msg_view()?;
-                super::inbox::visit_notification_deliveries(db, scope, employee_id, snoozes, visit)
+                super::inbox::visit_notification_deliveries(
+                    db, scope, employee_id, snoozes, urgent_only, sweep_before_utc, visit,
+                )
             }
 
             fn peek_unread(

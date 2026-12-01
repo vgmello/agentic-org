@@ -333,11 +333,13 @@ pub trait MessagingRead: ProjectsRead {
         employee_id: &Id,
         message_id: Option<&str>,
     ) -> Result<Option<InboxDelivery>, EngineError>;
-    /// Visits unread deliveries and snoozes eligible to wake without loading attachments.
+    /// Visits eligible unread deliveries and all snoozes that can wake, without attachments.
     fn visit_notification_deliveries(
         &self,
         employee_id: &Id,
         snoozes: SnoozeWakeQuery,
+        urgent_only: bool,
+        sweep_before_utc: &str,
         visit: &mut dyn FnMut(InboxDelivery),
     ) -> Result<(), EngineError>;
     /// The oldest live unread delivery plus the first 100 expired matches.

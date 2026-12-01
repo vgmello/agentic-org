@@ -366,7 +366,7 @@ impl MailboxCheckNotifyOp {
         snoozes: SnoozeWakeQuery,
     ) -> Result<NotificationSweep, Refusal> {
         let mut sweep = NotificationSweep::default();
-        view.visit_notification_deliveries(&self.to_member_id, snoozes, &mut |row| {
+        let mut visit = |row: crate::messaging::ports::InboxDelivery| {
             let mut state = row.delivery;
             let message = row.message;
             let (reason, woke) = evaluate_notify_state(
@@ -391,7 +391,14 @@ impl MailboxCheckNotifyOp {
                     .or_default()
                     .push(state);
             }
-        })
+        };
+        view.visit_notification_deliveries(
+            &self.to_member_id,
+            snoozes,
+            self.urgent_only,
+            &self.sweep_before_utc,
+            &mut visit,
+        )
         .map_err(|_| storage_refusal("list states"))?;
         Ok(sweep)
     }

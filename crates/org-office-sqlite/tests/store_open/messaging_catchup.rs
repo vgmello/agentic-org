@@ -278,9 +278,18 @@ fn messaging_query_index_upgrade_preserves_backward_cursors() {
     let projection = place
         .config(sqlite_engine(), Opening::Existing)
         .projection_path();
-    let db =
-        rusqlite::Connection::open(projection.parent().unwrap().join("protected/messaging.db"))
-            .unwrap();
+    let messaging_path = projection.parent().unwrap().join("protected/messaging.db");
+    let db = rusqlite::Connection::open(&messaging_path).unwrap();
+    // Reopen a layout-3 database without the new recipient-scope marker first.
+    db.execute_batch("DROP INDEX messaging_recipient_thread_wire;")
+        .unwrap();
+    drop(db);
+    fx.store = place.reopen(sqlite_engine());
+    assert_eq!(fx.list(&sender, older.clone()).unwrap(), before);
+    assert_eq!(mailbox(&fx.store, mailbox_before_cursor), mailbox_before);
+    fx.store.close().unwrap();
+
+    let db = rusqlite::Connection::open(messaging_path).unwrap();
     // Reproduce the preceding projection layout without changing its cursor or data digest.
     db.execute_batch(
         "DROP TRIGGER messaging_unread_deadlines_delivery_insert;

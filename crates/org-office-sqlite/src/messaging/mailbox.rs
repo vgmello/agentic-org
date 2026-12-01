@@ -145,10 +145,17 @@ pub(super) fn headers(
     let unread_wire = query.unread_only && query.thread_id.is_none();
     let recipient_wire = query.thread_id.is_none() && query.inbox.is_some();
     let (page_source, messages_join) = if recipient_wire {
-        let source = if unread_wire {
-            "messaging_recipient_order h INDEXED BY messaging_recipient_state_wire"
-        } else {
-            "messaging_recipient_order h INDEXED BY messaging_recipient_wire"
+        let source = match (query.sender.is_some(), unread_wire) {
+            (true, true) => {
+                "messaging_recipient_order h INDEXED BY messaging_recipient_unread_sender_wire"
+            }
+            (true, false) => {
+                "messaging_recipient_order h INDEXED BY messaging_recipient_sender_wire"
+            }
+            (false, true) => {
+                "messaging_recipient_order h INDEXED BY messaging_recipient_state_wire"
+            }
+            (false, false) => "messaging_recipient_order h INDEXED BY messaging_recipient_wire",
         };
         (source, "CROSS JOIN")
     } else if unread_wire {
@@ -190,8 +197,16 @@ pub(super) fn headers(
         }
         values.push(text(inbox.as_str()));
         if let Some(from) = query.sender {
-            sql.push_str(" AND COALESCE(m.sender_employee_id, 'office') = ?");
-            values.push(text(from));
+            if recipient_wire {
+                if from.is_empty() {
+                    return Ok(Vec::new());
+                }
+                sql.push_str(" AND h.sender_employee_id = ?");
+                values.push(text(if from == "office" { "" } else { from }));
+            } else {
+                sql.push_str(" AND COALESCE(m.sender_employee_id, 'office') = ?");
+                values.push(text(from));
+            }
         }
     } else {
         sql.push_str(FIRST_RECIPIENT_JOIN);

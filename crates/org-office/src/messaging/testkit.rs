@@ -798,14 +798,22 @@ macro_rules! memory_messaging_read {
                 &self,
                 employee_id: &Id,
                 snoozes: super::ports::SnoozeWakeQuery,
+                urgent_only: bool,
+                sweep_before_utc: &str,
                 visit: &mut dyn FnMut(InboxDelivery),
             ) -> Result<(), EngineError> {
                 read(self.table(), |t| {
                     t.active_deliveries(employee_id)
                         .filter(|row| {
                             let st = &row.delivery;
-                            st.state == MessageLifecycleState::Unread
-                                || snoozes.reason(st.snoozed_until.as_deref(), st.snooze_after_task).is_some()
+                            if st.state == MessageLifecycleState::Unread {
+                                org_proto::msg::is_urgent(&row.message.kind, row.message.priority)
+                                    || (!urgent_only && (snoozes.after_task
+                                        || (st.triaged_at.is_none()
+                                            && row.message.created_at.as_str() < sweep_before_utc)))
+                            } else {
+                                snoozes.reason(st.snoozed_until.as_deref(), st.snooze_after_task).is_some()
+                            }
                         })
                         .for_each(visit)
                 })
