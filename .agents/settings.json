@@ -4,7 +4,18 @@
       "Skill(svelte-code-writer)",
       "Skill(svelte-core-bestpractices)",
       "Skill(shadcn-svelte)",
-      "Skill(playwright-cli)"
+      "Skill(playwright-cli)",
+      "mcp__gortex__analyze",
+      "mcp__gortex__capabilities",
+      "mcp__gortex__change",
+      "mcp__gortex__explore",
+      "mcp__gortex__read",
+      "mcp__gortex__recall",
+      "mcp__gortex__relations",
+      "mcp__gortex__response",
+      "mcp__gortex__search",
+      "mcp__gortex__trace",
+      "mcp__gortex__workspace"
     ],
     "deny": [
       "Bash(npx shadcn-svelte:*)",
@@ -48,18 +59,6 @@
           {
             "type": "command",
             "command": "\"$CLAUDE_PROJECT_DIR\"/.agents/check-tools.sh",
-            "timeout": 30
-          }
-        ]
-      }
-    ],
-    "PreToolUse": [
-      {
-        "matcher": "Edit|MultiEdit|Write|NotebookEdit",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "\"$CLAUDE_PROJECT_DIR\"/.agents/check-tools.sh --gate",
             "timeout": 30
           }
         ]
