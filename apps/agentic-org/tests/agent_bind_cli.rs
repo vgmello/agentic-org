@@ -201,6 +201,25 @@ fn hire_help_and_normal_operator_errors_distinguish_instance_from_display_name()
 }
 
 #[test]
+fn invalid_hire_bind_format_keeps_format_help_and_instance_retry_hint() {
+    let sandbox = Sandbox::new();
+    let invalid_format = sandbox.run(&[
+        "--json",
+        "hr",
+        "hire",
+        "--bind-workspace=.",
+        "--format=bogus",
+    ]);
+    assert_eq!(invalid_format.status.code(), Some(2));
+    let answer: Value = serde_json::from_slice(&invalid_format.stderr).unwrap();
+    assert_eq!(answer["error"]["code"], "cli::usage");
+    let help = answer["error"]["help"].as_str().unwrap();
+    assert!(help.contains("Pass --format json, --format yaml or --format compact."));
+    assert!(help.contains("Use --instance <instance>"));
+    assert!(help.contains("--name sets the agent display name"));
+}
+
+#[test]
 fn agent_bind_help_usage_errors_and_dry_run_keep_git_repo_clean() {
     let sandbox = Sandbox::new();
     let repo = sandbox.root.join("repo");

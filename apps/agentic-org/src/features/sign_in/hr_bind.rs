@@ -173,7 +173,10 @@ fn parse_explicit_format(args: &[String]) -> Result<Option<ExplicitFormat>, CliE
         other => Err(CliError::usage(format!(
             "--format `{other}` is not valid; expected json, yaml or compact"
         ))
-        .with_help("Pass --format json, --format yaml or --format compact.")),
+        .with_help(format!(
+            "Pass --format json, --format yaml or --format compact. {}",
+            org_agent_cli::OPERATOR_HIRE_INSTANCE_HINT
+        ))),
     }
 }
 
