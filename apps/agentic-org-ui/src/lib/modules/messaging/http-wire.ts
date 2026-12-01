@@ -362,10 +362,9 @@ function resolveAcceptance(raw: unknown): Pick<ChatMessage, 'accepted_by' | 'acc
 }
 
 function resolveThreadRoot(r: Rec, id: string): string | undefined {
-	const replyTo = asStr(r.reply_to);
-	if (replyTo) return replyTo;
 	const threadId = asStr(r.thread_id);
-	return threadId && threadId !== id ? threadId : undefined;
+	if (threadId) return threadId === id ? undefined : threadId;
+	return asStr(r.reply_to);
 }
 
 export function mapMessage(

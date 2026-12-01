@@ -29,6 +29,8 @@
 	import type { PendingMessage } from '../../types';
 	import { jumpToLatestMessage, type FeedScrollState } from './chat-scroll';
 	import type { ChatMessageActions } from './chat-workspace-actions';
+	import type { MessageLinkStatus } from './chat-location.svelte';
+	import ChatMessageLinkNotice from './ChatMessageLinkNotice.svelte';
 	import ConversationHeader from './ConversationHeader.svelte';
 	import MessageFeed from './MessageFeed.svelte';
 
@@ -69,6 +71,8 @@
 		typing,
 		compose,
 		leaveMissingThread,
+		messageLinkStatus,
+		onRetryMessageLink,
 		checkingLinkedThread,
 		linkedThreadError,
 		historyError,
@@ -123,6 +127,8 @@
 		typing: string | undefined;
 		compose: ComposerState | undefined;
 		leaveMissingThread?: () => void;
+		messageLinkStatus?: MessageLinkStatus;
+		onRetryMessageLink: () => void;
 		checkingLinkedThread: boolean;
 		linkedThreadError?: string;
 		historyError?: string;
@@ -325,7 +331,9 @@
 		</div>
 	{/if}
 
-	{#if leaveMissingThread && checkingLinkedThread}
+	{#if messageLinkStatus}
+		<ChatMessageLinkNotice status={messageLinkStatus} onRetry={onRetryMessageLink} />
+	{:else if leaveMissingThread && checkingLinkedThread}
 		<Callout role="status" data-testid="chat-thread-loading" class="mx-4 mb-3">
 			Opening thread…
 		</Callout>

@@ -39,6 +39,7 @@ export interface ResolvedLocationTarget {
 	query: string;
 	threadRoot?: string;
 	highlight?: string;
+	unresolvedMessage?: string;
 }
 
 export function findChatThreadRoot(
@@ -81,6 +82,9 @@ export function resolveChatLocation(
 	// An explicit thread belongs to its requested conversation, even with a conflicting anchor.
 	if (loc.thread && loc.conversation && found.conversation?.id !== loc.conversation)
 		found = locate(chatState, { conversation: loc.conversation });
+	if (loc.message && !loc.thread && !found.message) {
+		return { view: { type: 'mentions' }, query: loc.query ?? '', unresolvedMessage: loc.message };
+	}
 	if (!found.conversation) {
 		if (loc.thread && loc.conversation) {
 			return {

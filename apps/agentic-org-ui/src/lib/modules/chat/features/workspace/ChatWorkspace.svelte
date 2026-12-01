@@ -28,19 +28,18 @@
 	import type { OrgSnapshot } from '$lib/proto';
 	import { chatApi, sender } from '../../api';
 	import { conversationSubtitle, copyFreshness, linkedThreadIn, urlLocation } from '../../helpers';
-	import type { ChatLocation, ChatPanelKind, PendingMessage } from '../../types';
+	import type { ChatPanelKind, PendingMessage } from '../../types';
+	import { ChatLocationController } from './chat-location.svelte';
+	import ChatMessageLinkNotice from './ChatMessageLinkNotice.svelte';
 	import { createChatSnapshotLoader } from './chat-loader';
 	import { ChatOverlayController } from './chat-overlays.svelte';
 	import { createChatMessageActions } from './chat-workspace-actions';
 	import {
-		buildChatPlaceUrl,
-		computeQueryNavigation,
 		findChatThreadRoot,
 		findNewMarkerMessageId,
 		linkedThreadErrorFor,
 		needsLinkedThread,
 		removeChatConversation,
-		resolveChatLocation,
 		scrollMessageIntoView
 	} from './chat-workspace-helpers';
 	import ChatConversationColumn from './ChatConversationColumn.svelte';
@@ -74,10 +73,6 @@
 	let showMuted = $state(false);
 	let openDigest = $state<string | undefined>();
 	let started = false;
-	let lastSearch = '';
-	let pendingPlace = $state.raw<URL>();
-	const pendingSearch = $derived((pendingPlace ?? page.url).search);
-	let settledPlace = $state('Chat');
 	let listEl = $state<HTMLElement | undefined>();
 	let chatEl = $state<HTMLElement | undefined>();
 	let heading = $state<HTMLHeadingElement | undefined>();
@@ -97,7 +92,7 @@
 		getPanel: () => panel,
 		getDialogs: () => dialogs,
 		getNavigation: () => conversationNavigation,
-		onWritePlace: () => writePlace(),
+		onWritePlace: () => location.write(),
 		onSelectConversation: (id, navigate = true) => select({ type: 'conversation', id }, navigate),
 		onResetSearchForThread: (conversationId) => {
 			if (chatState && (searching || view.type !== 'conversation' || view.id !== conversationId))
@@ -131,10 +126,34 @@
 	);
 	const pins = $derived(conversation && chatState ? pinsIn(chatState, conversation.id) : []);
 	const root = $derived(findChatThreadRoot(chatState, viewId, ui.threadRoot));
+	const location = new ChatLocationController({
+		api: chatApi,
+		organizationId: () => organizationId,
+		chatState: () => chatState,
+		place: () => ({ view, title: viewTitle, threadRoot: ui.threadRoot, query, hasRoot: !!root }),
+		apply: (target) => {
+			select(target.view, false);
+			query = target.query;
+			ui.threadRoot = target.threadRoot;
+			ui.highlight = target.highlight;
+			scrollMessageIntoView(target.highlight, () => listEl);
+		},
+		queryChanged: (value) => (query = value),
+		loadLinked: () => void load(),
+		navigate: (next, options) => {
+			const destination = `${resolve('/chat')}${next.search}`;
+			// eslint-disable-next-line svelte/no-navigation-without-resolve -- destination is built from resolve('/chat') + search params
+			return goto(destination, options);
+		}
+	});
+	const linkedTargetPending = $derived(
+		chatState ? needsLinkedThread(chatState, root, linkedThreadIn(location.search)) : false
+	);
+	const shownRoot = $derived(linkedTargetPending ? undefined : root);
 	const channelRowLive = (message: ChatMessage): 'off' | undefined =>
 		root && message.thread_root_id === root.id ? 'off' : undefined;
 	const panelKind: ChatPanelKind | undefined = $derived(
-		root && conversation
+		shownRoot && conversation
 			? 'thread'
 			: ui.showMembers && conversation
 				? 'members'
@@ -198,15 +217,12 @@
 	const browseRows = $derived(
 		chatState ? browseChannels(chatState, ctx, snapshot.projects ?? [], snapshot.teams) : []
 	);
-	const documentPlace = $derived(
-		!pendingPlace || page.url.href === pendingPlace.href ? viewTitle : settledPlace
-	);
 
 	let mounted = false;
 	const loader = createChatSnapshotLoader({
 		chatApi,
 		getOrganizationId: () => organizationId,
-		getLinkedThread: () => linkedThreadIn(page.url.search),
+		getLinkedThread: () => linkedThreadIn(location.search),
 		onCheckingLinkedThread: (checking) => (checkingLinkedThread = checking),
 		getSnapshot: () => chat,
 		onConversationDenied: (id) => {
@@ -218,13 +234,22 @@
 			chat = snap;
 			loadError = undefined;
 			if (mounted && !started && snap.state) {
-				openLocation(urlLocation(page.url.search));
-				lastSearch = page.url.search;
+				location.openFromUrl();
 				started = true;
 				shellApi.navigation(organizationId).then(
 					(n) => (mounted ? (inboxCount = n.inboxOpen ?? undefined) : undefined),
 					() => (mounted ? (inboxCount = undefined) : undefined)
 				);
+			} else if (mounted && ui.threadRoot) {
+				const anchor = urlLocation(location.search).message;
+				if (
+					anchor &&
+					ui.highlight !== anchor &&
+					snap.state.messages.some(
+						(message) => message.id === anchor && message.conversation_id === viewId
+					)
+				)
+					ui.highlight = anchor;
 			}
 		},
 		onError: (msg) => (loadError = msg)
@@ -236,12 +261,14 @@
 		const syncCompactPanels = () => (compactPanels = media.matches);
 		syncCompactPanels();
 		media.addEventListener('change', syncCompactPanels);
+		location.openFromUrl();
 		void load();
 		const stop = chatApi.subscribe(organizationId, () => loader.scheduleLiveReload());
 		const timer = setInterval(() => void load(), 30_000);
 		return () => {
 			mounted = false;
 			ui.dispose();
+			location.cancel();
 			loader.dispose();
 			stop();
 			clearInterval(timer);
@@ -251,31 +278,14 @@
 
 	$effect(() => {
 		const search = page.url.search;
-		const pendingTarget = pendingPlace;
+		const pending = location.pending;
 		untrack(() => {
-			if (!started || !chatState || search === lastSearch) return;
-			if (pendingTarget && search !== pendingTarget.search) return;
-			lastSearch = search;
-			if (!pendingTarget) openLocation(urlLocation(search));
-			if (needsLinkedThread(chatState, root, linkedThreadIn(search))) void load();
+			if (location.routeChanged(search, pending) && linkedTargetPending) void load();
 		});
 	});
-	function openLocation(loc: ChatLocation, normalizeAnchor = true) {
-		if (!chatState) return;
-		const resolved = resolveChatLocation(chatState, loc);
-		if (resolved.redirectInbox) {
-			void goto(resolve('/inbox'), { replaceState: true });
-			return;
-		}
-		select(resolved.view, false);
-		query = resolved.query;
-		if (resolved.threadRoot) ui.threadRoot = resolved.threadRoot;
-		ui.highlight = resolved.highlight;
-		scrollMessageIntoView(resolved.highlight, () => listEl);
-		if (normalizeAnchor && loc.message && !loc.thread && ui.threadRoot && !root)
-			writePlace(loc.message, true);
-	}
+
 	function select(next: ChatView, navigate = true) {
+		if (navigate) location.cancel();
 		ui.resetForViewChange();
 		query = '';
 		view = next;
@@ -284,40 +294,7 @@
 		readMarker = next.type === 'conversation' ? chatState?.read_at[next.id] : undefined;
 		if (next.type === 'conversation')
 			void tick().then(() => listEl && (listEl.scrollTop = listEl.scrollHeight));
-		if (navigate) writePlace();
-	}
-	const writePlace = (messageId?: string, replaceState?: boolean) =>
-		navigateToPlace(buildChatPlaceUrl(page.url, view, ui.threadRoot, query, messageId), {
-			replaceState
-		});
-	function changeQuery(value: string) {
-		const nav = computeQueryNavigation(
-			value,
-			page.url,
-			pendingPlace,
-			page.state as Record<string, unknown> & { chatSearchEntry?: true }
-		);
-		if (nav.kind === 'back') return history.back();
-		query = value;
-		navigateToPlace(nav.next, { replaceState: nav.replaceState, state: nav.state });
-	}
-	function navigateToPlace(
-		next: URL,
-		options: { replaceState?: boolean; state?: typeof page.state } = {}
-	) {
-		if (next.href === (pendingPlace ?? page.url).href) return;
-		settledPlace = viewTitle;
-		pendingPlace = next;
-		const destination = `${resolve('/chat')}${next.search}`;
-		// eslint-disable-next-line svelte/no-navigation-without-resolve -- destination is built from resolve('/chat') + search params
-		void goto(destination, {
-			...options,
-			replaceState: options.replaceState || next.href === page.url.href,
-			keepFocus: true,
-			noScroll: true
-		}).finally(() => {
-			if (pendingPlace === next) pendingPlace = undefined;
-		});
+		if (navigate) location.write();
 	}
 
 	function showPinnedMessage(m: ChatMessage) {
@@ -330,8 +307,8 @@
 	}
 
 	const openMessage = (m: ChatMessage) => {
-		openLocation({ conversation: m.conversation_id, message: m.id }, false);
-		writePlace(m.id);
+		location.open({ conversation: m.conversation_id, message: m.id }, false);
+		location.write(m.id);
 	};
 
 	const removePending = (key: number) => (pending = pending.filter((x) => x.key !== key));
@@ -402,7 +379,7 @@
 </script>
 
 <svelte:window onkeydown={ui.handleWindowKeydown} />
-<svelte:head><title>{documentPlace} · Chat · Agentic Org</title></svelte:head>
+<svelte:head><title>{location.title} · Chat · Agentic Org</title></svelte:head>
 
 <!-- At high zoom, keep a readable message area and let the shell scroll vertically. -->
 <div
@@ -410,7 +387,9 @@
 	onfocusin={ui.revealChatFocus}
 	class="chat-frame relative flex min-h-0 min-w-0"
 >
-	{#if loadError}
+	{#if !chatState && location.status}
+		<ChatMessageLinkNotice status={location.status} onRetry={location.retry} />
+	{:else if loadError}
 		<div class="m-8 space-y-3">
 			<p class="text-sm/6 text-danger" role="alert">{loadError}</p>
 			<Button
@@ -482,9 +461,11 @@
 			highlight={ui.highlight}
 			{typing}
 			{compose}
-			leaveMissingThread={ui.threadRoot && !root ? ui.closeThread : undefined}
-			checkingLinkedThread={checkingLinkedThread || !!pendingPlace}
-			linkedThreadError={linkedThreadErrorFor(chat?.linkedThreadError, pendingSearch)}
+			leaveMissingThread={ui.threadRoot && !shownRoot ? ui.closeThread : undefined}
+			messageLinkStatus={location.status}
+			onRetryMessageLink={location.retry}
+			checkingLinkedThread={checkingLinkedThread || !!location.pending}
+			linkedThreadError={linkedThreadErrorFor(chat?.linkedThreadError, location.search)}
 			historyError={viewId ? chat?.historyErrors?.[viewId] : undefined}
 			onRetryHistory={load}
 			{cannotRun}
@@ -496,7 +477,7 @@
 			onOpenSidebar={ui.openSidebar}
 			onTogglePins={ui.togglePins}
 			onToggleMembers={ui.toggleMembers}
-			onQueryChange={changeQuery}
+			onQueryChange={(value) => location.changeQuery(value)}
 			onOpenThread={ui.openThread}
 			onOpenMessage={openMessage}
 			onRemovePending={removePending}
@@ -504,8 +485,8 @@
 
 		<ChatSidePanels
 			bind:this={panel}
-			{root}
-			threadConversation={root ? conversation : undefined}
+			root={shownRoot}
+			threadConversation={shownRoot ? conversation : undefined}
 			showMembers={ui.showMembers}
 			showPins={ui.showPins}
 			{conversation}

@@ -26,14 +26,20 @@ export interface ChatApi {
 		onConversationDenied?: (id: string) => void,
 		knownConversationIds?: readonly string[]
 	): Promise<ChatSnapshot>;
+	/** Resolve a message-only permalink through authorized conversation history. */
+	resolveMessageLink?(
+		organizationId: string,
+		messageId: string,
+		signal: AbortSignal
+	): Promise<LinkedChatThread | undefined>;
 	/** Rejects with the error the office gave (a `ChatRefusal`, which `toAppError` passes through). */
 	command(organizationId: string, call: ChatCall): Promise<ChatAccepted>;
 	/** Calls `listener` whenever the conversations change. Returns the way to stop. */
 	subscribe(organizationId: string, listener: () => void): () => void;
 	/** What became of a call whose answer was lost, by its change id (`msg.status`, CHAT-40). */
 	status(organizationId: string, changeId: string): Promise<ChatCallStatus>;
-	/** Reports a scoped conversation withdrawal discovered by a delivery-status read. */
-	subscribeDeliveryDenials?(organizationId: string, listener: (id: string) => void): () => void;
+	/** Reports confirmed conversation withdrawals from shared Chat snapshots in this organization. */
+	subscribeConversationDenials?(organizationId: string, listener: (id: string) => void): () => void;
 }
 
 /** A call without its change id, which `chatSender` adds (one fresh ULID per call). */
@@ -97,13 +103,17 @@ export const chatApi: ChatApi = Object.freeze<ChatApi>({
 					knownConversationIds
 				)
 			: unavailableCall(),
+	resolveMessageLink: (organizationId, messageId, signal) =>
+		signedInSession()
+			? gatewayChatApi.resolveMessageLink(organizationId, messageId, signal)
+			: unavailableCall(),
 	command: (organizationId, call) =>
 		signedInSession() ? gatewayChatApi.command(organizationId, call) : unavailableCall(),
 	status: (organizationId, changeId) =>
 		signedInSession() ? gatewayChatApi.status(organizationId, changeId) : unavailableCall(),
-	subscribeDeliveryDenials: (organizationId, listener) =>
+	subscribeConversationDenials: (organizationId, listener) =>
 		signedInSession()
-			? gatewayChatApi.subscribeDeliveryDenials(organizationId, listener)
+			? gatewayChatApi.subscribeConversationDenials(organizationId, listener)
 			: () => {},
 	subscribe: (organizationId, listener) =>
 		signedInSession() ? gatewayChatApi.subscribe(organizationId, listener) : () => {}

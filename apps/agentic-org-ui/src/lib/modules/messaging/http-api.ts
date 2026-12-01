@@ -11,6 +11,7 @@ import {
 	type CacheState,
 	type DispatchContext
 } from './http-dispatch';
+import { resolveChatMessageLink } from './http-message-link';
 import { optField } from './http-wire';
 import type { ChatAccepted, ChatCall, ChatCallStatus, ChatRefusal, ChatSnapshot } from './types';
 
@@ -135,12 +136,13 @@ export function createHttpChatApi({
 	subscribe,
 	viewerId,
 	sessionGeneration = () => 0
-}: HttpChatApiOptions): ChatApi & Required<Pick<ChatApi, 'subscribeDeliveryDenials'>> {
+}: HttpChatApiOptions): ChatApi &
+	Required<Pick<ChatApi, 'resolveMessageLink' | 'subscribeConversationDenials'>> {
 	function sessionScope(generation: number) {
 		return {
 			generation,
-			caches: new Map<string, CacheState>(),
-			deliveryDenials: new Map<string, Set<(id: string) => void>>()
+			caches: new Map<string, CacheState & { confirmedWithdrawals: Set<string> }>(),
+			conversationDenials: new Map<string, Set<(id: string) => void>>()
 		};
 	}
 	let scope = sessionScope(sessionGeneration());
@@ -161,7 +163,7 @@ export function createHttpChatApi({
 			} satisfies ChatRefusal;
 	}
 
-	function cacheFor(orgId: string): CacheState {
+	function cacheFor(orgId: string) {
 		const { caches } = currentScope();
 		let state = caches.get(orgId);
 		if (!state) {
@@ -169,6 +171,7 @@ export function createHttpChatApi({
 				snapshotSeq: 0,
 				listing: { seq: 0, ids: new Set() },
 				deniedThrough: new Map(),
+				confirmedWithdrawals: new Set(),
 				reactions: new Map(),
 				lastMessageByConv: new Map(),
 				applied: new Map(),
@@ -177,6 +180,35 @@ export function createHttpChatApi({
 			caches.set(orgId, state);
 		}
 		return state;
+	}
+
+	function scopedRead(organizationId: string, signal?: AbortSignal) {
+		const { generation, conversationDenials } = currentScope();
+		const cache = cacheFor(organizationId);
+		const ensureActive = () => {
+			signal?.throwIfAborted();
+			ensureSession(generation);
+		};
+		const forget = (id: string) => forgetConversation(cache, id);
+		const confirmWithdrawal = (id: string) => {
+			ensureActive();
+			forget(id);
+			if (cache.confirmedWithdrawals.has(id)) return;
+			cache.confirmedWithdrawals.add(id);
+			const listeners = conversationDenials.get(organizationId);
+			for (const listener of [...(listeners ?? [])]) {
+				ensureSession(generation);
+				if (listeners?.has(listener)) listener(id);
+			}
+		};
+		const denyMessageRead = (id: string) => {
+			ensureActive();
+			// A listing cannot supersede a later scoped denial of message history.
+			cache.deniedThrough.set(id, cache.snapshotSeq);
+			cache.listing.ids.delete(id);
+			confirmWithdrawal(id);
+		};
+		return { cache, ensureActive, forget, confirmWithdrawal, denyMessageRead };
 	}
 
 	function notifyLocal(orgId: string) {
@@ -192,8 +224,10 @@ export function createHttpChatApi({
 			knownConversationIds?: readonly string[]
 		): Promise<ChatSnapshot> {
 			const base = `/api/v1/organizations/${encodeURIComponent(organizationId)}/chat`;
-			const { generation } = currentScope();
-			const cache = cacheFor(organizationId);
+			const { cache, ensureActive, forget, confirmWithdrawal, denyMessageRead } = scopedRead(
+				organizationId,
+				signal
+			);
 			const seq = ++cache.snapshotSeq;
 			const denied = new Set<string>();
 			const notifyDenial = (id: string) => {
@@ -202,16 +236,12 @@ export function createHttpChatApi({
 				onConversationDenied?.(id);
 			};
 			let superseded = false;
-			const ensureActive = () => {
-				signal?.throwIfAborted();
-				ensureSession(generation);
-			};
 			const ensureCurrent = () => {
 				ensureActive();
 				if (seq >= cache.listing.seq) return;
 				if (!superseded) {
 					superseded = true;
-					// A delivery status read can observe the newer listing without a UI callback.
+					// Honor the caller’s known IDs when a newer authoritative listing supersedes this one.
 					for (const id of knownConversationIds ?? []) {
 						if (!cache.listing.ids.has(id)) notifyDenial(id);
 					}
@@ -235,19 +265,12 @@ export function createHttpChatApi({
 				convRes,
 				chanRes
 			);
-			const withdrawConversation = (id: string) => {
+			const withdrawConversation = (id: string, clear = forget) => {
 				if (denied.has(id)) return;
 				listedIds.delete(id);
 				delete readAt[id];
-				forgetConversation(cache, id);
+				clear(id);
 				notifyDenial(id);
-			};
-			const denyMessageRead = (id: string) => {
-				ensureActive();
-				// Listing access doesn't supersede a later scoped denial of message history.
-				cache.deniedThrough.set(id, cache.snapshotSeq);
-				cache.listing.ids.delete(id);
-				withdrawConversation(id);
 			};
 			const priorIds = new Set([...cache.listing.ids, ...(knownConversationIds ?? [])]);
 			const candidateIds = new Set([...priorIds, ...listedIds]);
@@ -260,7 +283,7 @@ export function createHttpChatApi({
 			cache.listing = { seq, ids: listedIds };
 			reconcileDenialFences();
 			for (const id of priorIds) {
-				if (!listedIds.has(id)) withdrawConversation(id);
+				if (!listedIds.has(id)) withdrawConversation(id, confirmWithdrawal);
 			}
 			const messagePath = `${base}/messages/list`;
 			let linkedThreadError: ChatSnapshot['linkedThreadError'];
@@ -271,6 +294,7 @@ export function createHttpChatApi({
 					.filter((id) => !denied.has(id))
 					.map(async (convId) => {
 						let items: unknown[] = [];
+						let historyAuthorized = false;
 						try {
 							const page = await readChatMessagesPage(
 								http,
@@ -280,8 +304,12 @@ export function createHttpChatApi({
 								signal
 							);
 							ensureActive();
-							if (page) items = page.messages;
-							else denyMessageRead(convId);
+							if (page) {
+								items = page.messages;
+								historyAuthorized = true;
+							} else {
+								withdrawConversation(convId, denyMessageRead);
+							}
 						} catch (err) {
 							ensureCurrent();
 							failure ??= err;
@@ -304,8 +332,9 @@ export function createHttpChatApi({
 								);
 								ensureActive();
 								if (extra === undefined) {
-									denyMessageRead(convId);
+									withdrawConversation(convId, denyMessageRead);
 								} else {
+									historyAuthorized = true;
 									const seen = new Set(items.map((message) => asRec(message)?.id));
 									items = [...extra.filter((message) => !seen.has(asRec(message)?.id)), ...items];
 								}
@@ -317,17 +346,24 @@ export function createHttpChatApi({
 								};
 							}
 						}
-						return { convId, items };
+						return { convId, items, historyAuthorized };
 					})
 			);
 			ensureCurrent();
 			reconcileDenialFences();
-			for (const id of denied) failed.delete(id);
 			if (!linkedThread && failure) throw failure;
 			const lists = reads.map((read) => {
 				if (read.status === 'rejected') throw read.reason;
 				return read.value;
 			});
+			// A new listing allows a retry. Only current authorized history restores access.
+			const authorized = new Set(
+				lists.filter(({ historyAuthorized }) => historyAuthorized).map(({ convId }) => convId)
+			);
+			for (const id of cache.confirmedWithdrawals) {
+				if (candidateIds.has(id) && !authorized.has(id)) withdrawConversation(id);
+			}
+			for (const id of denied) failed.delete(id);
 			if (linkedThread && denied.has(linkedThread.conversationId)) linkedThreadError = undefined;
 			const { messages, maxSeq, directory } = collectMessages(
 				lists.filter(({ convId }) => !denied.has(convId)),
@@ -337,6 +373,9 @@ export function createHttpChatApi({
 				readAt,
 				failed
 			);
+			for (const id of authorized) {
+				if (!denied.has(id)) cache.confirmedWithdrawals.delete(id);
+			}
 			return {
 				state: {
 					seq: maxSeq,
@@ -355,6 +394,28 @@ export function createHttpChatApi({
 				...optField('linkedThreadError', linkedThreadError),
 				...(failed.size ? { historyErrors: Object.fromEntries(failed) } : {})
 			};
+		},
+
+		async resolveMessageLink(
+			organizationId: string,
+			messageId: string,
+			signal: AbortSignal
+		): Promise<LinkedChatThread | undefined> {
+			const { ensureActive, denyMessageRead } = scopedRead(organizationId, signal);
+			const link = await resolveChatMessageLink(
+				{
+					submit: (path, body, requestSignal) => {
+						ensureActive();
+						return http.submit(path, body, requestSignal);
+					}
+				},
+				organizationId,
+				messageId,
+				signal,
+				denyMessageRead
+			);
+			ensureActive();
+			return link;
 		},
 
 		async command(organizationId: string, call: ChatCall): Promise<ChatAccepted> {
@@ -383,14 +444,8 @@ export function createHttpChatApi({
 		async status(organizationId: string, changeId: string): Promise<ChatCallStatus> {
 			const cached = cacheFor(organizationId).applied.get(changeId);
 			if (cached) return { state: 'applied', accepted: cached };
-			const { generation, deliveryDenials } = currentScope();
-			const snap = await this.snapshot(organizationId, undefined, undefined, (id) => {
-				const listeners = deliveryDenials.get(organizationId);
-				for (const listener of [...(listeners ?? [])]) {
-					ensureSession(generation);
-					if (listeners?.has(listener)) listener(id);
-				}
-			});
+			const { generation } = currentScope();
+			const snap = await this.snapshot(organizationId);
 			ensureSession(generation);
 			const found = snap.state.messages.find((m) => m.id === changeId);
 			return found
@@ -398,18 +453,21 @@ export function createHttpChatApi({
 				: { state: 'not_found' };
 		},
 
-		subscribeDeliveryDenials(organizationId: string, listener: (id: string) => void): () => void {
-			const { deliveryDenials } = currentScope();
-			let listeners = deliveryDenials.get(organizationId);
+		subscribeConversationDenials(
+			organizationId: string,
+			listener: (id: string) => void
+		): () => void {
+			const { conversationDenials } = currentScope();
+			let listeners = conversationDenials.get(organizationId);
 			if (!listeners) {
 				listeners = new Set();
-				deliveryDenials.set(organizationId, listeners);
+				conversationDenials.set(organizationId, listeners);
 			}
 			listeners.add(listener);
 			return () => {
 				listeners.delete(listener);
-				if (!listeners.size && deliveryDenials.get(organizationId) === listeners)
-					deliveryDenials.delete(organizationId);
+				if (!listeners.size && conversationDenials.get(organizationId) === listeners)
+					conversationDenials.delete(organizationId);
 			};
 		},
 

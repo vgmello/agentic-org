@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { visit } from './ready';
 import { shot } from './shot';
+import { signInAsAdmin } from './web-session';
 import { enterMockedOrganization } from './mock-organization';
 
 async function open(page: Page, query = '') {
@@ -475,9 +476,11 @@ async function openOfficeHistory(page: Page, mode: OfficeHistoryMode, query = ''
 		async ({ conversation, mode }) => {
 			const fakePath = '/e2e/fakes/modules/messaging.ts';
 			const adapterPath = '/src/lib/modules/messaging/http-api.ts';
-			const [{ chatApi }, { createHttpChatApi }] = await Promise.all([
+			const authPath = '/src/lib/platform/auth/app-session.svelte.ts';
+			const [{ chatApi }, { createHttpChatApi }, { appSession }] = await Promise.all([
 				import(fakePath),
-				import(adapterPath)
+				import(adapterPath),
+				import(authPath)
 			]);
 			const control = { mode, linkedReads: 0, siblingFails: false };
 			let members: string[] = [];
@@ -536,8 +539,15 @@ async function openOfficeHistory(page: Page, mode: OfficeHistoryMode, query = ''
 							: ok({ channels: [] }),
 					submit: async (
 						_path: string,
-						input: { conversation: string; thread_id?: string; cursor?: number }
+						input: {
+							conversation: string;
+							thread_id?: string;
+							cursor?: number;
+							headers_only?: boolean;
+						},
+						signal?: AbortSignal
 					) => {
+						if (input.headers_only) return appSession.controller().submit(_path, input, signal);
 						if (input.conversation === sibling) {
 							if (control.siblingFails || control.mode === 'denied' || control.mode === 'omitted')
 								return {
@@ -569,7 +579,16 @@ async function openOfficeHistory(page: Page, mode: OfficeHistoryMode, query = ''
 									...reply,
 									id: 'm-snoozed-old-reply',
 									also_in_channel: false,
-									body: 'Original snoozed reply'
+									reply_to: reply.id,
+									body: 'Original snoozed reply',
+									attachments: [
+										{
+											id: 'nested-reply-document',
+											filename: 'nested-reply.pdf',
+											mime_type: 'application/pdf',
+											byte_count: 21
+										}
+									]
 								};
 								return ok({ messages: [root, older] });
 							}
@@ -596,7 +615,8 @@ async function openOfficeHistory(page: Page, mode: OfficeHistoryMode, query = ''
 			};
 			chatApi.snapshot = snapshotWithMembers;
 			chatApi.status = adapter.status.bind(adapter);
-			chatApi.subscribeDeliveryDenials = adapter.subscribeDeliveryDenials;
+			chatApi.subscribeConversationDenials = adapter.subscribeConversationDenials;
+			chatApi.resolveMessageLink = adapter.resolveMessageLink;
 		},
 		{ conversation, mode }
 	);
@@ -726,6 +746,7 @@ test('SNOOZED-THREAD-LINK: Inbox opens a reply older than both initial Chat page
 	const thread = page.getByTestId('thread-panel');
 	await expect(thread).toContainText('Original release discussion');
 	await expect(thread).toContainText('Original snoozed reply');
+	await expect(thread.getByText('nested-reply.pdf')).toBeVisible();
 	await expect(thread.getByText('release-evidence.pdf')).toBeVisible();
 });
 
@@ -865,4 +886,96 @@ test('CHAT-13/15 BUG-44: opening a search result uses its destination thread', a
 		.click();
 	await expect(page.getByTestId('thread-panel')).toContainText('Storage is done');
 	await shot(page, 'chat-search-result-reply-thread');
+});
+
+test('CHAT-OFF-WINDOW-MESSAGE-ANCHOR: an older message-only URL waits for authorized history', async ({
+	page
+}) => {
+	await signInAsAdmin(page);
+	await openOfficeHistory(page, 'older-snoozed');
+	const conversationId = new URL(page.url()).searchParams.get('c')!;
+	const target = 'm-snoozed-old-reply';
+	let first = true;
+	const headers = Promise.withResolvers<void>();
+	await page.route('**/chat/messages/list', async (route) => {
+		const request = route.request();
+		expect(request.headers()['x-org-session-proof']).toBeTruthy();
+		const input = request.postDataJSON();
+		expect(input.headers_only).toBe(true);
+		if (input.thread_id === 'withdrawn-message') {
+			await route.fulfill({ status: 404, json: { error: { code: 'not_found' } } });
+			return;
+		}
+		if (input.thread_id === target) {
+			expect(input).not.toHaveProperty('conversation');
+			if (first) {
+				first = false;
+				await route.fulfill({ status: 503, json: { error: { code: 'unavailable' } } });
+			} else {
+				await route.fulfill({
+					json: { result: { conversation_id: conversationId, messages: [] } }
+				});
+			}
+			return;
+		}
+		expect(input.conversation).toBe(conversationId);
+		if (!input.cursor) {
+			await route.fulfill({
+				json: { result: { conversation_id: conversationId, messages: [], next_cursor: 90 } }
+			});
+			return;
+		}
+		expect(input.cursor).toBe(90);
+		await headers.promise;
+		await route.fulfill({
+			json: {
+				result: {
+					conversation_id: conversationId,
+					messages: [{ id: target, thread_id: 'm-history-root', reply_to: 'm-history-reply' }]
+				}
+			}
+		});
+	});
+	const openAnchor = async (id: string) => {
+		await page.evaluate((message) => {
+			const link = document.createElement('a');
+			link.href = `/chat?m=${message}&source=inbox`;
+			document.querySelector('[data-testid="anchor-test-link"]')?.remove();
+			link.dataset.testid = 'anchor-test-link';
+			link.textContent = 'Open message-only link';
+			document.querySelector('main')?.prepend(link);
+		}, id);
+		await page.getByTestId('anchor-test-link').click();
+	};
+	await openAnchor(target);
+	const linkStatus = page.getByTestId('chat-message-link');
+	await expect(linkStatus).toContainText('Could not open this message.');
+	await expect(page.getByTestId('composer')).toHaveCount(0);
+	await linkStatus.getByRole('button', { name: 'Retry' }).click();
+	await expect(linkStatus).toContainText('Opening message…');
+	await expect(page.getByTestId('composer')).toHaveCount(0);
+	await page.getByRole('searchbox', { name: 'Search chat' }).fill('history');
+	await expect(page).toHaveURL(/[?&]q=history/);
+	headers.resolve();
+	await expect
+		.poll(() => Object.fromEntries(new URL(page.url()).searchParams))
+		.toMatchObject({
+			c: conversationId,
+			m: target,
+			thread: 'm-history-root',
+			source: 'inbox',
+			q: 'history'
+		});
+	await expect(page.getByTestId('thread-panel').getByText('nested-reply.pdf')).toBeVisible();
+
+	await openAnchor('withdrawn-message');
+	await expect(linkStatus).toContainText('This message is unavailable.');
+	await expect(page.getByTestId('thread-panel')).toHaveCount(0);
+	await expect(page.getByTestId('composer')).toHaveCount(0);
+
+	await setOfficeHistory(page, 'older-snoozed', true);
+	await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: /Inbox/ }).click();
+	await expect(page).toHaveURL(/\/inbox$/);
+	await openAnchor(target);
+	await expect(page.getByTestId('thread-panel').getByText('nested-reply.pdf')).toBeVisible();
 });

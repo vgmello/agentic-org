@@ -15,7 +15,7 @@ export interface ChatSnapshotLoader {
  * Prevents out-of-order responses and post-unmount state writes.
  */
 export function createChatSnapshotLoader(opts: {
-	chatApi: Pick<ChatApi, 'snapshot' | 'subscribeDeliveryDenials'>;
+	chatApi: Pick<ChatApi, 'snapshot' | 'subscribeConversationDenials'>;
 	getOrganizationId: () => string;
 	getLinkedThread?: () => LinkedChatThread | undefined;
 	getSnapshot: () => ChatSnapshot | undefined;
@@ -39,10 +39,10 @@ export function createChatSnapshotLoader(opts: {
 		opts.onConversationDenied?.(id);
 	}
 
-	function subscribeDeliveryDenials(orgId: string) {
+	function subscribeConversationDenials(orgId: string) {
 		if (denialSubscription?.orgId === orgId) return;
 		denialSubscription?.stop();
-		const stop = opts.chatApi.subscribeDeliveryDenials?.(orgId, (id) => {
+		const stop = opts.chatApi.subscribeConversationDenials?.(orgId, (id) => {
 			if (!destroyed && orgId === opts.getOrganizationId()) withdraw(id);
 		});
 		denialSubscription = stop ? { orgId, stop } : undefined;
@@ -57,7 +57,7 @@ export function createChatSnapshotLoader(opts: {
 		const orgId = opts.getOrganizationId();
 		const denied = new Set<string>();
 		activeDenials = denied;
-		subscribeDeliveryDenials(orgId);
+		subscribeConversationDenials(orgId);
 		const linkedThread = opts.getLinkedThread?.();
 		const previous = () => (snapshotOrg === orgId ? opts.getSnapshot() : undefined);
 		opts.onCheckingLinkedThread?.(linkedThread !== undefined);

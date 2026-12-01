@@ -1,10 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
+import { createHttpChatApi } from '$lib/modules/messaging/http-api';
 import { emptyChat } from '$lib/modules/messaging/rules';
 import type { ChatSnapshot } from '$lib/modules/messaging/types';
 import type { ChatApi } from '../../api';
 import { linkedThreadIn } from '../../helpers';
 import { createChatSnapshotLoader } from './chat-loader';
-import { linkedThreadErrorFor } from './chat-workspace-helpers';
+import { linkedThreadErrorFor, removeChatConversation } from './chat-workspace-helpers';
 
 function fakeSnap(rev: string): ChatSnapshot {
 	return {
@@ -119,7 +120,7 @@ describe('createChatSnapshotLoader', () => {
 		expect(onError).not.toHaveBeenCalled();
 	});
 
-	it('withdraws a delivery denial promptly and filters the older in-flight response', async () => {
+	it('deduplicates scoped denials and filters the older in-flight response', async () => {
 		const ids = ['denied', 'retained'];
 		const created_at = '2026-11-25T13:00:00Z';
 		const history: ChatSnapshot = {
@@ -145,7 +146,7 @@ describe('createChatSnapshotLoader', () => {
 			.mockReturnValueOnce(pending.promise)
 			.mockResolvedValueOnce(history);
 		const listeners = new Map<string, (id: string) => void>();
-		const subscribeDeliveryDenials: NonNullable<ChatApi['subscribeDeliveryDenials']> = (
+		const subscribeConversationDenials: NonNullable<ChatApi['subscribeConversationDenials']> = (
 			orgId,
 			listener
 		) => {
@@ -156,7 +157,7 @@ describe('createChatSnapshotLoader', () => {
 		const onConversationDenied = vi.fn();
 		const onSnapshot = vi.fn();
 		const loader = createChatSnapshotLoader({
-			chatApi: { snapshot, subscribeDeliveryDenials },
+			chatApi: { snapshot, subscribeConversationDenials },
 			getOrganizationId: () => orgId,
 			getSnapshot: () => history,
 			onConversationDenied,
@@ -190,6 +191,49 @@ describe('createChatSnapshotLoader', () => {
 		expect(onSnapshot).toHaveBeenLastCalledWith(history, expect.any(String));
 		loader.dispose();
 		expect(listeners.size).toBe(0);
+	});
+
+	it('withdraws mounted history after a callbackless shell snapshot sees a late 404', async () => {
+		const refusal = Promise.withResolvers<{ status: number; body: unknown }>();
+		let selectedReads = 0;
+		const ok = (result: unknown) => ({ status: 200, body: { result } });
+		const api = createHttpChatApi({
+			http: {
+				read: async (path) =>
+					path.endsWith('/conversations')
+						? ok({ conversations: [{ id: 'selected' }, { id: 'independent' }] })
+						: ok({ channels: [] }),
+				submit: async (_path, body) => {
+					const { conversation } = body as { conversation: string };
+					if (conversation === 'selected' && ++selectedReads === 2) return refusal.promise;
+					return ok({ messages: [{ id: conversation, conversation_id: conversation }] });
+				}
+			}
+		});
+		let current: ChatSnapshot | undefined;
+		const withdraw = vi.fn((id: string) => {
+			if (current) current = removeChatConversation(current, id);
+		});
+		const loader = createChatSnapshotLoader({
+			chatApi: api,
+			getOrganizationId: () => 'org-1',
+			getSnapshot: () => current,
+			onConversationDenied: withdraw,
+			onSnapshot: (snapshot) => (current = snapshot),
+			onError: vi.fn()
+		});
+		await expect(loader.load()).resolves.toBe(true);
+		const shell = api.snapshot('org-1', new AbortController().signal);
+		await vi.waitFor(() => expect(selectedReads).toBe(2));
+		await expect(loader.load()).resolves.toBe(true);
+		expect(current?.state.messages.map(({ id }) => id)).toEqual(['selected', 'independent']);
+
+		refusal.resolve({ status: 404, body: {} });
+		await expect(shell).rejects.toMatchObject({ code: 'unavailable' });
+		expect(withdraw).toHaveBeenCalledExactlyOnceWith('selected');
+		expect(current?.state.conversations.map(({ id }) => id)).toEqual(['independent']);
+		expect(current?.state.messages.map(({ id }) => id)).toEqual(['independent']);
+		loader.dispose();
 	});
 
 	it('ignores out-of-order stale snapshots and cancels on dispose', async () => {
