@@ -84,7 +84,7 @@ Build order is in `backlog/docs/doc-5 - v1-Implementation-Plan.md`; `backlog/doc
 
 Start the agent (Claude Code or Codex) at the repository root for all work, including UI. **Every tool below must be green before work starts** in every checkout/worktree (prepare each independently). Run `.agents/check-tools.sh` from the repo root (prints nothing when green). If anything is missing, stop, report each missing tool, purpose, and fix command, and wait until green. Never work around a missing tool or bypass the check (e.g. creating `.agents/.tools-ready` by hand).
 
-- **Claude Code** runs the check at session start and before every Edit/Write call, blocking edits while red; never write project files via shell while red.
+- **Claude Code** runs the check at session start.
 - **Codex** runs `.agents/check-tools.sh --codex` before work (skips *Claude Code only* rows).
 - **Required skills loaded:** `svelte-code-writer`, `svelte-core-bestpractices`, `shadcn-svelte`, `playwright-cli`. Confirm each appears in your available skills (`.claude/skills/` in Claude Code; `.agents/skills/` in Codex); if any is missing, stop and tell the user.
 - **Worktrees:** prepare and check a new worktree (`cd` in and run the check) before starting a subagent there.
@@ -110,7 +110,7 @@ Repo config supplies the rest (approve when Claude Code asks; Codex uses `.codex
 - `.mcp.json`: lockfile-pinned Svelte MCP (`apps/agentic-org-ui/node_modules`), never downloaded at runtime.
 - `.agents/skills/`: required skills (sources in `skills-lock.json`; do not edit vendored copies). Follow `apps/agentic-org-ui/AGENTS.md` for Svelte docs/autofixer and `svelte-file-editor`.
 - `.agents/marketplace/`: repo `svelte-lsp` plugin (`svelteserver` only; upstream `svelte` plugin is unused because it downloads `@sveltejs/mcp`).
-- `.agents/settings.json`: `typescript-lsp`, `rust-analyzer-lsp`, `svelte-lsp` plugins, tool check at session start and before Edit/Write, pre-approved skills, and `permissions.deny` rules.
+- `.agents/settings.json`: `typescript-lsp`, `rust-analyzer-lsp`, `svelte-lsp` plugins, tool check at session start, pre-approved skills, and `permissions.deny` rules.
 
 Use only pinned tools; never download packages at runtime (ignore vendored `npx`/`pnpm dlx`/`bunx --bun`/`@latest`/`npm init`/`npm install -g`):
 - shadcn-svelte: `cd apps/agentic-org-ui && bunx --no-install shadcn-svelte <command>`
