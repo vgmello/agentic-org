@@ -30,7 +30,7 @@ A local Collector + Traceway can optionally persist **traces/metrics** alongside
 
 | Source on current v1 | Implementation fact / consequence |
 | --- | --- |
-| `crates/org-host/src/host_log.rs` | Redacted Host messages currently go to stderr with a 256-line queue and at most 100 ms caller wait. Keep nonblocking/fallback guarantees; add a separate bounded Host-owned file sink. |
+| `crates/org-host/src/host_log.rs` | Host stderr uses a process-global `OnceLock` writer and a 256-line queue/100 ms caller wait. Keep that writer stderr-only. Initialize an explicitly passed per-Host disk sink after trusted layout and HostLock; see §2.4. |
 | `crates/org-host/src/logs.rs` | Existing Office `RotatingLog` writes to `<home>/logs/<handle>.log`, `0600`, `O_NOFOLLOW`, 10 MiB/file and one previous `.log.1`. Reuse/refactor safely; do not move current Office files or break rotation. |
 | `crates/org-host/src/web/stderr.rs` | The production BFF stderr reader **drains everything but retains only the initial 1,024 bytes**, using that prefix for confinement/refusal evidence; debug/test builds can capture all. It also recognizes bounded TLS renewal messages. Tee the continuous drain into a bounded local sink **without touching the refusal parser**. |
 | `crates/org-host/src/web/running.rs`, `web/image.rs` | Host spawns an admitted BFF with a verified image; its stdout is intentionally drained and dropped. Continue to treat stdout as non-diagnostic. File persistence is Host-owned; no changes to admission or trusted child env for Batch A. |
@@ -93,7 +93,18 @@ Host `host_log::log(&str)` and the existing Office stderr writer can carry legac
 - Rotation, disk-full, EACCES, long/binary lines, truncated UTF-8, symlinks, a slow filesystem, and a hung stderr consumer are all tested without service deadlock.
 - Log timestamps/severity/error codes are usable without an OTLP Collector. Outages and restarts do not require a collector, Traceway credentials or even a configured endpoint.
 
-### 2.4 Batch A acceptance demonstration
+### 2.4 P1 resolution — per-Host disk sink, never process-global routing
+
+`crates/org-host/src/host_log.rs::writer()` currently uses a process-global `OnceLock` initialized at the first log. `Layout.logs` and instance identity are established later in `crates/org-host/src/host.rs::Host::start_with()`. **Never set a file path on that static writer**, or the first Host/test instance may capture other instances' log records.
+
+1. **Bootstrap:** retain the current `host_log::log()` process-global **stderr-only** fallback with its 100 ms maximum caller wait. Early errors before the trusted layout/lock never attempt to write an unverified file.
+2. **Initialize:** only after `Layout::prepare()` and successful `HostLock::acquire()`, create a per-Host `Arc<LocalDiagnosticSink>` bound immutably to `(verified Layout.logs, instance ID or explicit unregistered scope, Host generation, quota coordinator)`. Check owner, regular directory and no-follow rules. A failed disk-sink open reports safe `sink_unavailable`, does not turn a non-security logging failure into a service refusal, and leaves stderr intact.
+3. **Explicit ownership:** thread that Arc to approved Host lifecycle/error emitters, `web/image.rs::Configuration`, the BFF stderr reader and Host-owned Office log readers. No mutable global file sink, first-instance cache or thread-local routing. Untrusted BFF stdout/stderr may not choose a destination. New BFF generations append safely to their parent instance's log with verified generation metadata.
+4. **Lifecycle:** shutdown closes sink intake, accounts dropped records and drains only within the existing graceful deadline. Security-fatal immediate exits never flush. A second Host or test instance receives a new sink and independent quota. The old global stderr writer remains independently usable.
+
+**Verification:** use two different temporary Host roots sequentially **and concurrently in the same process**; log before HostLock, on startup failure, after successful admission, across BFF restart and after Host drop. Verify no cross-instance records, correct `0700` directory/`0600` files, safe fallback, and no global `OnceLock` carrying a prior file path. Authorized settings may display sink health/drop counts, but must not disclose raw paths to unauthorized browser callers.
+
+### 2.5 Batch A acceptance demonstration
 
 1. Start Host and real confined BFF in a temporary test instance with **no** OTel URL. Cause a Host failure, BFF startup failure, and >1 KiB BFF runtime stderr output. Restart both.
 2. Confirm `host.log` and `web-<instance-id>.log` contain safe bounded records from before the restart; the later BFF output is present, not silently discarded at 1 KiB.
@@ -185,7 +196,7 @@ Start each work branch from current `origin/v1`, use one writer per file, merge 
 
 **Implementation sequence:** (1) establish exact on-disk contract and tests; (2) extract/reuse rotation and quota primitives; (3) wire host dual sink; (4) wire continuous BFF stderr drain; (5) preserve Office behavior; (6) fault-inject and run a real process test. Do **not** introduce new OTel crates in this batch.
 
-**Must pass:** every test in §2.4, no blocking of business control, no new data directories outside trusted existing `logs/`, no disk permissions granted to BFF. Document any unavoidable logging gaps at process start.
+**Must pass:** every test in §2.5, no blocking of business control, no new data directories outside trusted existing `logs/`, no disk permissions granted to BFF. Document any unavoidable logging gaps at process start.
 
 ### Batch B — Real Host logs, spans and metrics into local Collector/Traceway
 
