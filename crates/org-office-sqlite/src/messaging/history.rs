@@ -17,6 +17,9 @@ const LOCAL_META_JOIN: &str = " LEFT JOIN messaging_local_meta lm ON lm.organiza
 const WIRE_SEQUENCE: &str = "h.wire_seq";
 const SENDER_ORDER_INDEX: &str = "messaging_history_sender_order";
 const TOP_LEVEL_SENDER_ORDER_INDEX: &str = "messaging_history_sender_order_top_level";
+const FACET_SENDER_ORDER_INDEX: &str = "messaging_history_sender_by_facet";
+const THREAD_FACET_SENDER_ORDER_INDEX: &str = "messaging_thread_history_sender_by_facet";
+const PAGE_FACET: &str = "(has_image + 2 * has_file + 4 * top_level)";
 const TOP_LEVEL_MESSAGE: &str =
     "(m.thread_root_id IS NULL OR m.thread_root_id = m.id OR m.also_in_channel = 1)";
 
@@ -55,6 +58,23 @@ pub(super) fn install_sender_order(db: &Connection) -> rusqlite::Result<()> {
            AFTER UPDATE OF thread_root_id, also_in_channel ON messages
            WHEN new.thread_root_id IS NOT old.thread_root_id OR new.also_in_channel IS NOT old.also_in_channel
            BEGIN {update} WHERE organization_id = new.organization_id AND message_id = new.id; END;"
+    ))
+}
+
+pub(super) fn has_sender_facet_order(db: &Connection) -> rusqlite::Result<bool> {
+    db.query_row(
+        "SELECT count(*) = 2 FROM sqlite_schema WHERE name IN (?1, ?2)",
+        [FACET_SENDER_ORDER_INDEX, THREAD_FACET_SENDER_ORDER_INDEX],
+        |row| row.get(0),
+    )
+}
+
+pub(super) fn install_sender_facet_order(db: &Connection) -> rusqlite::Result<()> {
+    db.execute_batch(&format!(
+        "CREATE INDEX IF NOT EXISTS {FACET_SENDER_ORDER_INDEX} ON messaging_history_order
+           (organization_id, conversation_id, {PAGE_FACET}, sender_employee_id, created_at, local_seq, message_id);
+         CREATE INDEX IF NOT EXISTS {THREAD_FACET_SENDER_ORDER_INDEX} ON messaging_history_order
+           (organization_id, conversation_id, thread_id, {PAGE_FACET}, sender_employee_id, created_at, local_seq, message_id);"
     ))
 }
 
@@ -237,7 +257,7 @@ pub(super) fn filter_attachments(sql: &mut String, attachments: AttachmentFilter
 }
 
 fn can_seek_catchup_sender(filter: ConversationMessageFilter<'_>) -> bool {
-    filter.thread_id.is_none() && filter.attachments.is_none() && filter.before_sequence.is_none()
+    filter.before_sequence.is_none()
 }
 
 fn sender_index(top_level_only: bool) -> (&'static str, &'static str) {
@@ -250,12 +270,22 @@ fn sender_index(top_level_only: bool) -> (&'static str, &'static str) {
 
 // Move to the next distinct key with one seek. Even a sender with a long history
 // occupies one step, and an empty string is the projected sender of office posts.
-fn catchup_senders(top_level_only: bool) -> String {
-    let (index, visibility) = sender_index(top_level_only);
-    let scope = format!(
-        "FROM messaging_history_order h INDEXED BY {index}
-          WHERE h.organization_id = ?1 AND h.conversation_id = ?2{visibility}"
-    );
+fn catchup_senders(scope: &str, facet_parameter: Option<usize>) -> String {
+    if let Some(at) = facet_parameter {
+        return format!(
+            "WITH RECURSIVE senders(facet, sender) AS (
+               SELECT facets.value,
+                    (SELECT h.sender_employee_id {scope} AND {PAGE_FACET} = facets.value
+                     ORDER BY h.sender_employee_id LIMIT 1)
+                 FROM json_each(?{at}) facets
+               UNION ALL
+               SELECT senders.facet,
+                    (SELECT h.sender_employee_id {scope} AND {PAGE_FACET} = senders.facet
+                      AND h.sender_employee_id > senders.sender ORDER BY h.sender_employee_id LIMIT 1)
+                 FROM senders WHERE senders.sender IS NOT NULL
+             )"
+        );
+    }
     format!(
         "WITH RECURSIVE senders(sender) AS (
            SELECT (SELECT h.sender_employee_id {scope} ORDER BY h.sender_employee_id LIMIT 1)
@@ -270,13 +300,32 @@ fn catchup_senders(top_level_only: bool) -> String {
 fn sender_window(
     filter: ConversationMessageFilter<'_>,
     args: &mut Vec<Value>,
-) -> Result<String, EngineError> {
-    let (index, visibility) = sender_index(filter.top_level_only);
-    let mut window = format!(
+) -> Result<(String, String), EngineError> {
+    let partitioned = filter.thread_id.is_some() || !filter.attachments.is_none();
+    let (index, visibility) = if filter.thread_id.is_some() {
+        (THREAD_FACET_SENDER_ORDER_INDEX, "")
+    } else if partitioned {
+        (FACET_SENDER_ORDER_INDEX, "")
+    } else {
+        sender_index(filter.top_level_only)
+    };
+    let mut scope = format!(
         "FROM messaging_history_order h INDEXED BY {index}
-         WHERE h.organization_id = ?1 AND h.conversation_id = ?2
-           AND h.sender_employee_id = senders.sender{visibility}"
+         WHERE h.organization_id = ?1 AND h.conversation_id = ?2{visibility}"
     );
+    if let Some(thread) = filter.thread_id {
+        args.push(text(thread));
+        scope.push_str(&format!(" AND h.thread_id = ?{}", args.len()));
+    }
+    let facet_parameter = partitioned.then(|| {
+        args.push(text(&admitted_page_flags(filter)));
+        args.len()
+    });
+    let senders = catchup_senders(&scope, facet_parameter);
+    let mut window = format!("{scope} AND h.sender_employee_id = senders.sender");
+    if partitioned {
+        window.push_str(&format!(" AND {PAGE_FACET} = senders.facet"));
+    }
     if let Some(after) = filter.after_time {
         args.push(text(after));
         window.push_str(&format!(" AND h.created_at > ?{}", args.len()));
@@ -294,7 +343,7 @@ fn sender_window(
             at + 2,
         ));
     }
-    Ok(window)
+    Ok((senders, window))
 }
 
 pub(super) fn sender_key_statement(
@@ -310,20 +359,19 @@ pub(super) fn sender_key_statement(
         text(conversation.as_str()),
         text(sender.as_str()),
     ];
-    let window = sender_window(filter, &mut args)?;
+    let (senders, window) = sender_window(filter, &mut args)?;
     args.push(Value::Integer(i64::try_from(limit).unwrap_or(i64::MAX)));
     let cap = args.len();
     let order = if newest { "DESC" } else { "ASC" };
     let sql = format!(
-        "{} SELECT json_extract(candidate.value, '$[1]'),
+        "{senders} SELECT json_extract(candidate.value, '$[1]'),
                   json_extract(candidate.value, '$[2]'), json_extract(candidate.value, '$[0]')
              FROM senders CROSS JOIN json_each((
                SELECT json_group_array(json_array(message_id, created_at, local_seq)) FROM (
                  SELECT h.message_id, h.created_at, h.local_seq {window}
                   ORDER BY h.created_at {order}, h.local_seq {order}, h.message_id {order} LIMIT ?{cap}
                )
-             )) candidate WHERE senders.sender <> ?3",
-        catchup_senders(filter.top_level_only),
+             )) candidate WHERE senders.sender <> ?3"
     );
     Ok((sql, args))
 }
@@ -716,11 +764,10 @@ pub(super) fn count(
             text(conversation_id.as_str()),
             text(sender.as_str()),
         ];
-        let window = sender_window(filter, &mut args)?;
+        let (senders, window) = sender_window(filter, &mut args)?;
         let sql = format!(
-            "{} SELECT coalesce(sum((SELECT count(*) {window})), 0)
-               FROM senders WHERE senders.sender <> ?3",
-            catchup_senders(filter.top_level_only),
+            "{senders} SELECT coalesce(sum((SELECT count(*) {window})), 0)
+               FROM senders WHERE senders.sender <> ?3"
         );
         return Ok(one(db, &sql, args, |row| number(row, 0))?.unwrap_or_default());
     }

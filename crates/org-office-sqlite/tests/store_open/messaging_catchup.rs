@@ -1038,6 +1038,19 @@ fn rung4_thread_headers_top_level_snippets_and_attachment_counts() {
             )
             .unwrap();
         assert_eq!(ids(&since_top), vec![&r3, &fresh], "{engine:?}");
+        let without_images = fx
+            .list(
+                &ada,
+                ChatMessagesParams {
+                    since_read: true,
+                    top_level_only: true,
+                    has_image: Some(false),
+                    ..ops_params()
+                },
+            )
+            .unwrap();
+        assert_eq!(ids(&without_images), [&r3, &fresh]);
+        assert_eq!(without_images.total, Some(2));
 
         // Headers only: no body or meta, a one-line char-safe snippet and the body's bytes.
         let heads = fx

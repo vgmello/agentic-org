@@ -439,6 +439,121 @@ fn mailbox_notify_p95_with_future_snoozes_and_wide_messages() {
     eprintln!("MailboxCheckNotifyOp p95 without future snoozes: {before:?}; with {future_count}: {after:?}");
 }
 
+fn defer_benchmark_delivery(store: &OfficeStore, recipient: &Id, message: &str) {
+    let here = identity();
+    let snoozed = store
+        .run(MailboxDeferOp {
+            here: here.clone(),
+            input: LocalTransitionInput {
+                id: message.to_owned(),
+                to_member_id: recipient.clone(),
+                state: MessageLifecycleState::Snoozed,
+                snoozed_until: Some(NOW.to_owned()),
+                snooze_after_task: false,
+                reason: None,
+                now_utc: "2026-11-30T11:59:00Z".to_owned(),
+                owner_office_id: here.office_id.clone(),
+                origin_incarnation: here.journal_incarnation.as_str().to_owned(),
+                org_position: Position { epoch: 1, seq: 1 },
+                expired_waiting_person: false,
+            },
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!(snoozed.state, MessageLifecycleState::Snoozed);
+}
+
+fn measure_due_wake(store: &OfficeStore, recipient: &Id, message: &str) -> Duration {
+    let op = MailboxCheckNotifyOp {
+        here: identity(),
+        to_member_id: recipient.clone(),
+        after_task: false,
+        urgent_only: false,
+        sweep_before_utc: NOW.to_owned(),
+        now_utc: NOW.to_owned(),
+    };
+    let started = Instant::now();
+    let candidates = store.run(op).unwrap().unwrap();
+    let wake = started.elapsed();
+    assert!(candidates.iter().any(|candidate| {
+        candidate.header.id == message
+            && candidate.reason == NotifyReason::Due
+            && candidate.header.state == MessageLifecycleState::Unread
+    }));
+    wake
+}
+
+#[test]
+#[ignore = "Run explicitly with --release on an unloaded host for the 2 ms target"]
+fn mailbox_notify_due_write_p95_at_ten_thousand_messages() {
+    let place = Place::new();
+    let (store, owner, recipient) = seed_org_with_two_people(&place, sqlite_engine());
+    let projection = place
+        .config(sqlite_engine(), Opening::Existing)
+        .projection_path();
+    let mut db =
+        Connection::open(projection.parent().unwrap().join("protected/messaging.db")).unwrap();
+    db.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
+    seed_history(&mut db, &owner, &recipient);
+    store.close().unwrap();
+
+    // This recipient has historical deliveries elsewhere. The target conversation has one
+    // delivery for them, so the real wake measures a one-row canonical snapshot.
+    let here = identity();
+    let org = here.organization_id.as_str();
+    let message = id(FIRST_MESSAGE_ID + MESSAGE_COUNT - 19);
+    let conversation = id(CHANNEL_ID + 1);
+    let tx = db.transaction().unwrap();
+    assert_eq!(
+        tx.execute(
+            "UPDATE messages SET sender_employee_id = ?3 WHERE organization_id = ?1 AND id = ?2",
+            params![org, message.as_str(), owner.as_str()],
+        )
+        .unwrap(),
+        1
+    );
+    assert_eq!(
+        tx.execute(
+            "UPDATE message_recipient_states SET employee_id = ?3
+              WHERE organization_id = ?1 AND message_id = ?2 AND employee_id = ?4",
+            params![org, message.as_str(), recipient.as_str(), owner.as_str()],
+        )
+        .unwrap(),
+        1
+    );
+    tx.execute(
+        "UPDATE messaging_local_meta SET local_seq = local_seq
+           WHERE organization_id = ?1 AND message_id = ?2",
+        params![org, message.as_str()],
+    )
+    .unwrap();
+    let target_deliveries: i64 = tx
+        .query_row(
+            "SELECT count(*) FROM message_recipient_states
+               WHERE organization_id = ?1 AND conversation_id = ?2 AND employee_id = ?3",
+            params![org, conversation.as_str(), recipient.as_str()],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(target_deliveries, 1);
+    tx.commit().unwrap();
+
+    let store = place.reopen(sqlite_engine());
+    let mut wakes = Vec::with_capacity(64);
+    for sample in 0..72 {
+        defer_benchmark_delivery(&store, &recipient, message.as_str());
+        let wake = measure_due_wake(&store, &recipient, message.as_str());
+        if sample >= 8 {
+            wakes.push(wake);
+        }
+    }
+    wakes.sort_unstable();
+    let p95 = wakes[60];
+    eprintln!("MailboxCheckNotifyOp due write p95 {p95:?}");
+    assert!(p95 < Duration::from_millis(2), "{p95:?}");
+    store.close().unwrap();
+}
+
 #[test]
 #[ignore = "Run explicitly with --release to measure recipient snapshot writes"]
 fn mailbox_claim_and_due_snooze_p95_with_recipient_history() {
@@ -458,45 +573,8 @@ fn mailbox_claim_and_due_snooze_p95_with_recipient_history() {
     let mut wakes = Vec::with_capacity(64);
     let mut claims = Vec::with_capacity(64);
     for sample in 0..72 {
-        let snoozed = store
-            .run(MailboxDeferOp {
-                here: here.clone(),
-                input: LocalTransitionInput {
-                    id: message.clone(),
-                    to_member_id: owner.clone(),
-                    state: MessageLifecycleState::Snoozed,
-                    snoozed_until: Some(NOW.to_owned()),
-                    snooze_after_task: false,
-                    reason: None,
-                    now_utc: "2026-11-30T11:59:00Z".to_owned(),
-                    owner_office_id: here.office_id.clone(),
-                    origin_incarnation: here.journal_incarnation.as_str().to_owned(),
-                    org_position: Position { epoch: 1, seq: 1 },
-                    expired_waiting_person: false,
-                },
-            })
-            .unwrap()
-            .unwrap();
-        assert_eq!(snoozed.state, MessageLifecycleState::Snoozed);
-
-        let started = Instant::now();
-        let candidates = store
-            .run(MailboxCheckNotifyOp {
-                here: here.clone(),
-                to_member_id: owner.clone(),
-                after_task: false,
-                urgent_only: false,
-                sweep_before_utc: NOW.to_owned(),
-                now_utc: NOW.to_owned(),
-            })
-            .unwrap()
-            .unwrap();
-        let wake = started.elapsed();
-        assert!(candidates.iter().any(|candidate| {
-            candidate.header.id == message
-                && candidate.reason == NotifyReason::Due
-                && candidate.header.state == MessageLifecycleState::Unread
-        }));
+        defer_benchmark_delivery(&store, &owner, &message);
+        let wake = measure_due_wake(&store, &owner, &message);
 
         let started = Instant::now();
         let claimed = store

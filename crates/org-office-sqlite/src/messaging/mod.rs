@@ -218,6 +218,7 @@ fn upgrade_layout_one(db: &Connection) -> rusqlite::Result<()> {
 
 fn install_additional_query_indexes(db: &Connection) -> rusqlite::Result<()> {
     history::install_sender_order(db)?;
+    history::install_sender_facet_order(db)?;
     watcher::install_context_blocks(db)?;
     unread::install_deadlines(db)?;
     inbox::ensure_recipient_scopes(db)?;
@@ -235,6 +236,7 @@ fn ensure_query_layout(db: &Connection) -> Result<(), EngineError> {
             QUERY_LAYOUT
                 if mailbox::has_owner_order(db)?
                     && history::has_sender_order(db)?
+                    && history::has_sender_facet_order(db)?
                     && watcher::has_eager_context_blocks(db)?
                     && unread::has_deadlines(db)?
                     && inbox::has_recipient_scopes(db)?

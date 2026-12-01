@@ -980,6 +980,8 @@ fn recipient_order_upgrade_backfills_existing_delivery_and_ask_state() {
              DROP INDEX messaging_owner_unsnoozed_wire;
              DROP INDEX messaging_owner_unsnoozed_thread_wire;
              DROP INDEX messaging_history_sender_order;
+             DROP INDEX messaging_history_sender_by_facet;
+             DROP INDEX messaging_thread_history_sender_by_facet;
              ALTER TABLE messaging_history_order DROP COLUMN owner_unread;
              ALTER TABLE messaging_history_order DROP COLUMN owner_unsnoozed;",
         )
@@ -2114,8 +2116,24 @@ fn catchup_skips_long_self_authored_history_before_selecting_the_page() {
             top_level_only: true,
             ..filter
         };
+        db.execute(
+            "INSERT INTO message_attachments
+                (organization_id, message_id, id, content_ref, media_type, byte_count, content_sha256)
+             SELECT organization_id, id, 'image', 'test-image', 'image/png', 12, printf('%064d',0)
+               FROM messages WHERE organization_id = ?1 AND conversation_id = ?2",
+            params![ORG, conversation.as_str()],
+        )
+        .unwrap();
+        let images = ConversationMessageFilter {
+            attachments: AttachmentFilter::new(Some(true), Some(false)),
+            ..top_level
+        };
         let mut empty_costs = Vec::new();
-        for shape in [filter, top_level] {
+        for (shape, sender_index) in [
+            (filter, "messaging_history_sender_order"),
+            (top_level, "messaging_history_sender_order_top_level"),
+            (images, "messaging_history_sender_by_facet"),
+        ] {
             let (sql, args) =
                 history::sender_key_statement(ORG, &conversation, &caller, shape, false, 2)
                     .unwrap();
@@ -2125,11 +2143,6 @@ fn catchup_skips_long_self_authored_history_before_selecting_the_page() {
                 .unwrap()
                 .collect::<Result<Vec<_>, _>>()
                 .unwrap();
-            let sender_index = if shape.top_level_only {
-                "messaging_history_sender_order_top_level"
-            } else {
-                "messaging_history_sender_order"
-            };
             assert!(
                 plan.iter().any(|line| line.contains(sender_index)),
                 "{plan:?}"
@@ -2176,6 +2189,15 @@ fn catchup_skips_long_self_authored_history_before_selecting_the_page() {
         };
         assert!(page(after).iter().map(|message| message.local_seq).eq([40]));
         assert_eq!(count(after), 1);
+        let after_images = ConversationMessageFilter {
+            after_position: Some(&marker),
+            ..images
+        };
+        assert!(page(after_images)
+            .iter()
+            .map(|message| message.local_seq)
+            .eq([40]));
+        assert_eq!(count(after_images), 1);
         let after_time = ConversationMessageFilter {
             after_time: Some(timestamp),
             ..filter
@@ -2205,6 +2227,31 @@ fn catchup_skips_long_self_authored_history_before_selecting_the_page() {
             .map(|message| message.local_seq)
             .eq([40]));
         assert_eq!(count(top_level), 1);
+        empty_costs.push(steps.swap(0, Ordering::Relaxed));
+        db.execute(
+            "DELETE FROM message_attachments WHERE organization_id = ?1 AND message_id IN (
+                SELECT id FROM messages WHERE organization_id = ?1 AND conversation_id = ?2
+                  AND origin_sequence NOT IN (20, 40))",
+            params![ORG, conversation.as_str()],
+        )
+        .unwrap();
+        steps.store(0, Ordering::Relaxed);
+        let visible_images = page(images);
+        assert!(visible_images
+            .iter()
+            .map(|message| message.local_seq)
+            .eq([40]));
+        assert_eq!(count(images), 1);
+        let thread_images = ConversationMessageFilter {
+            top_level_only: false,
+            thread_id: Some(&visible_images[0].message.id),
+            ..images
+        };
+        assert!(page(thread_images)
+            .iter()
+            .map(|message| message.local_seq)
+            .eq([20, 40]));
+        assert_eq!(count(thread_images), 2);
         empty_costs.push(steps.load(Ordering::Relaxed));
         db.execute(
             "UPDATE messages SET also_in_channel = 1 WHERE organization_id = ?1 AND origin_sequence = 20",
