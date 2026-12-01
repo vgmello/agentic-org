@@ -97,16 +97,68 @@ describe('createHttpProjectsApi', () => {
 				revision: 1
 			});
 			expect(fileViewer).toHaveBeenCalledExactlyOnceWith(ORG);
-			expect(view).toHaveBeenCalledExactlyOnceWith(ORG, signal);
+			expect(view.mock.calls).toEqual([
+				[ORG, signal],
+				[ORG, signal]
+			]);
 			expect(read).toHaveBeenCalledExactlyOnceWith(
 				`/api/v1/organizations/${ORG}/projects/${PROJ}`,
 				signal
 			);
-			expect(view).toHaveBeenCalledBefore(read);
+			expect(view.mock.invocationCallOrder[0]).toBeLessThan(read.mock.invocationCallOrder[0]);
+			expect(read.mock.invocationCallOrder[0]).toBeLessThan(view.mock.invocationCallOrder[1]);
 			expect(queue).not.toHaveBeenCalled();
 			expect((await api.project(ORG, PROJ)).viewer.files).toEqual(expected);
 		}
 	);
+
+	it('refuses file access when membership changes while a project read is in flight', async () => {
+		const employee = {
+			id: 'employee',
+			name: 'Employee',
+			kind: 'person' as const,
+			home_team_id: CONTRIB_TEAM,
+			version: 1
+		};
+		const view = vi
+			.fn()
+			.mockResolvedValueOnce({ snapshot: { ...SNAPSHOT, members: [employee] }, sample: false })
+			.mockResolvedValueOnce({
+				snapshot: {
+					...SNAPSHOT,
+					position: { epoch: 1, seq: 2 },
+					members: [{ ...employee, home_team_id: NEW_TEAM, version: 2 }]
+				},
+				sample: false
+			});
+		const read = vi.fn().mockResolvedValue({
+			status: 200,
+			body: {
+				result: {
+					id: PROJ,
+					number: 1,
+					key: 'P-1',
+					slug: 'checkout',
+					name: 'Checkout',
+					owner_team_id: ROOT_TEAM,
+					contributing_team_ids: [],
+					archived: false,
+					revision: 1
+				}
+			}
+		});
+		const api = createHttpProjectsApi({
+			http: { read, submit: vi.fn() },
+			orgApi: { view, command: vi.fn() },
+			workItemsApi: { queue: vi.fn() },
+			instanceId: () => INSTANCE,
+			fileViewer: () => ({ employeeId: employee.id, sessionGeneration: 4 })
+		});
+		await expect(api.fileAccess(ORG, PROJ, new AbortController().signal)).rejects.toMatchObject({
+			source: 'api',
+			code: 'unavailable'
+		});
+	});
 
 	it('creates a project with UUIDv7 operation_id (even from ULID draft id) and reads back HQ number', async () => {
 		const ids = [PROJ, NEW_TEAM];

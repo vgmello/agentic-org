@@ -62,7 +62,10 @@ function subscribeInboxFeeds(organizationId: string, onChange: () => void): () =
 
 const gatewayInboxApi = createHttpInboxApi({
 	http: {
-		read: (path, signal) => appSession.controller().read(path, signal),
+		read: (path, signal) =>
+			appSession
+				.controller()
+				.read(path, signal, path.endsWith('/inbox') ? { retainRefusalOnCancel: true } : undefined),
 		submit: (path, body, signal) => appSession.controller().submit(path, body, signal)
 	},
 	subscribe: subscribeInboxFeeds,

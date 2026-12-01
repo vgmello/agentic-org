@@ -736,6 +736,16 @@ test(
 		await expect(title).toHaveValue('Keep the active draft');
 		expect(attemptedWrites).toHaveLength(writesBeforeStaleCheck + 1);
 
+		await changeAccess(
+			'project-files-member,project-files-unarchived,project-files-older-membership',
+			false
+		);
+		await page.getByRole('button', { name: 'Save file', exact: true }).click();
+		await expect(retryAccess).toBeEnabled();
+		await expect(title).toHaveValue('Keep the active draft');
+		await expect(staged).toHaveAttribute('data-status', 'ready');
+		expect(attemptedWrites).toHaveLength(writesBeforeStaleCheck + 1);
+
 		await changeAccess('project-files-rearchived', true, true);
 		await expect(archivedBadge).toBeVisible();
 		await expect(add).toHaveCount(0);

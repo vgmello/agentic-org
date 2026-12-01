@@ -376,10 +376,22 @@ export function createHttpProjectsApi({
 			signal: AbortSignal
 		): Promise<ProjectFileAccess> {
 			const caller = fileViewer?.(organizationId);
+			const { snapshot: before } = await orgApi.view(organizationId, signal);
+			signal.throwIfAborted();
+			const record = await readProject(organizationId, projectId, signal);
 			const { snapshot } = await orgApi.view(organizationId, signal);
 			signal.throwIfAborted();
-			// Resume after this position so a change during the project read reaches the watcher.
-			const record = await readProject(organizationId, projectId, signal);
+			// Project policy and team membership must describe the same Office position.
+			if (
+				snapshot.position.epoch !== before.position.epoch ||
+				snapshot.position.seq !== before.position.seq
+			) {
+				throw {
+					source: 'api',
+					code: 'unavailable',
+					message: 'Project file access changed during the check.'
+				} satisfies AppError;
+			}
 			return {
 				writer: projectFileWriter(record, snapshot, caller),
 				position: snapshot.position,

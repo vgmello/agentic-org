@@ -36,7 +36,7 @@ test('TASK-98.5: post a shared comment containing only a file and download it', 
 	expect((await download).suggestedFilename()).toBe('shared-evidence.txt');
 });
 
-test('TASK-98.5: reopen an unconfirmed task with its staged image and retry the save', async ({
+test('TASK-98.5: reopen an unconfirmed task after queue navigation and retry the original save', async ({
 	page
 }) => {
 	await open(page, '/work?mock=create-unknown');
@@ -60,9 +60,22 @@ test('TASK-98.5: reopen an unconfirmed task with its staged image and retry the 
 	await expect(dialog).toBeHidden();
 	await newTask.click();
 	await expect(preview).toHaveJSProperty('naturalWidth', 1);
+	await dialog.getByRole('button', { name: 'Cancel' }).click();
+	await page.getByRole('link', { name: 'Lumen Labs home' }).click();
+	await expect(page).toHaveURL(/\/home$/);
+	await page.getByRole('link', { name: 'Work', exact: true }).click();
+	await expect(page).toHaveURL(/\/work$/);
+	await newTask.click();
+	await expect(dialog.getByLabel('Title')).toHaveValue('Check the attachment preview');
+	await expect(dialog.getByLabel('Title')).toBeDisabled();
+	await expect(preview).toHaveJSProperty('naturalWidth', 1);
+	await dialog.getByRole('button', { name: 'Discard attempt' }).click();
+	const discard = page.getByRole('dialog', { name: 'Discard this save attempt?' });
+	await discard.getByRole('button', { name: 'Cancel' }).click();
+	await expect(discard).toBeHidden();
 	await dialog.getByRole('button', { name: 'Retry save' }).click();
 	await expect(dialog).toBeHidden();
-	await expect(page.getByText(/Task T-A\d+ saved\./)).toBeVisible();
+	await expect(page.getByText('Task T-A60 saved.', { exact: true })).toBeVisible();
 });
 
 test('TASK-98.5: retry an unconfirmed text-only create with its original operation', async ({
@@ -165,6 +178,122 @@ test('TASK-98.5: reopen and retry the same comment on a matching bug', async ({ 
 	const comments = page.getByTestId('shared-comments');
 	await expect(comments.getByText(report, { exact: true })).toHaveCount(1);
 	await expect(comments.getByTestId('attachment-image')).toHaveCount(1);
+});
+
+type AddToExistingArgs = Parameters<
+	typeof import('./fakes/modules/workitems').workItemsApi.addToExisting
+>;
+type HeldDuplicateReport = {
+	ready: Promise<void>;
+	release: () => void;
+	calls: AddToExistingArgs[];
+};
+
+test('TASK-98.5: keep a pending duplicate report locked across queue navigation and replay it once', async ({
+	page
+}) => {
+	await open(page, '/work?mock=add-existing-unavailable');
+	await page.evaluate(async () => {
+		const path = '/e2e/fakes/modules/workitems.ts';
+		const { workItemsApi } = (await import(path)) as typeof import('./fakes/modules/workitems');
+		const add = workItemsApi.addToExisting;
+		const ready = Promise.withResolvers<void>();
+		const gate = Promise.withResolvers<void>();
+		const hold: HeldDuplicateReport = { ready: ready.promise, release: gate.resolve, calls: [] };
+		(window as typeof window & { __heldReport: HeldDuplicateReport }).__heldReport = hold;
+		workItemsApi.addToExisting = async (...args) => {
+			hold.calls.push(structuredClone(args));
+			if (hold.calls.length > 1) return add(...args);
+			try {
+				return await add(...args);
+			} finally {
+				ready.resolve();
+				await gate.promise;
+			}
+		};
+	});
+
+	async function reportBug() {
+		await page
+			.getByRole('tablist', { name: 'Work', exact: true })
+			.getByRole('tab', { name: /^Bugs/ })
+			.click();
+		await page.getByRole('button', { name: 'Report bug', exact: true }).click();
+	}
+
+	await reportBug();
+	const dialog = page.getByRole('dialog', { name: /Report a bug/ });
+	const report = 'Pay button clips on phone';
+	await dialog.getByLabel('Title').fill(report);
+	await dialog.getByLabel('Attach files').setInputFiles({
+		name: 'pending-report.png',
+		mimeType: 'image/png',
+		buffer: evidenceImage
+	});
+	const preview = dialog.getByRole('img', { name: 'pending-report.png' });
+	await expect(preview).toHaveJSProperty('naturalWidth', 1);
+	await dialog
+		.getByTestId('similar-items')
+		.getByRole('listitem')
+		.filter({ hasText: 'T-A42' })
+		.getByRole('button', { name: 'This is the same bug' })
+		.click();
+	await page.evaluate(
+		() => (window as typeof window & { __heldReport: HeldDuplicateReport }).__heldReport.ready
+	);
+	await page
+		.getByRole('link', { name: 'Lumen Labs home', includeHidden: true })
+		.evaluate((link) => (link as HTMLAnchorElement).click());
+	await expect(page).toHaveURL(/\/home$/);
+	await page.getByRole('link', { name: 'Work', exact: true }).click();
+	await reportBug();
+
+	await expect(dialog.getByLabel('Title')).toHaveValue(report);
+	await expect(dialog.getByLabel('Title')).toBeDisabled();
+	await expect(dialog.getByRole('button', { name: 'Retry save' })).toHaveCount(0);
+	await expect(preview).toHaveJSProperty('naturalWidth', 1);
+	await page.evaluate(() =>
+		(window as typeof window & { __heldReport: HeldDuplicateReport }).__heldReport.release()
+	);
+	await dialog.getByRole('button', { name: 'Retry save' }).click();
+	await expect(page).toHaveURL(/\/work\/T-A42/);
+
+	const calls = await page.evaluate(
+		() => (window as typeof window & { __heldReport: HeldDuplicateReport }).__heldReport.calls
+	);
+	expect(calls).toHaveLength(2);
+	expect(calls[1]).toEqual(calls[0]);
+	expect(calls[0][2].attachmentIds).toHaveLength(1);
+	const comments = page.getByTestId('shared-comments');
+	await expect(comments.getByText(report, { exact: true })).toHaveCount(1);
+	await expect(comments.getByTestId('attachment-image')).toHaveCount(1);
+});
+
+test('TASK-98.5: switching organizations while away clears the parked Work capture', async ({
+	page
+}) => {
+	await open(page, '/work?mock=create-unavailable');
+	const newTask = page.getByRole('button', { name: 'New task' });
+	await newTask.click();
+	const capture = page.getByRole('dialog', { name: /New task/ });
+	await capture.getByLabel('Title').fill('Lumen-only pending capture');
+	await capture.getByLabel('Accountable team').selectOption('platform');
+	await capture.getByRole('button', { name: 'Create task' }).click();
+	await expect(capture.getByRole('button', { name: 'Retry save' })).toBeVisible();
+	await capture.getByRole('button', { name: 'Cancel' }).click();
+	await page.getByRole('link', { name: 'Lumen Labs home' }).click();
+	await expect(page).toHaveURL(/\/home$/);
+
+	for (const name of ['Northwind Labs', 'Lumen Labs']) {
+		await page.getByTestId('org-switcher').click();
+		await page.getByRole('menuitem', { name: new RegExp(name) }).press('Enter');
+		await expect(page.getByRole('link', { name: `${name} home` })).toBeVisible();
+	}
+	await page.getByRole('link', { name: 'Work', exact: true }).click();
+	await newTask.click();
+	await expect(capture.getByLabel('Title')).toHaveValue('');
+	await expect(capture.getByLabel('Title')).toBeEditable();
+	await expect(capture.getByRole('button', { name: 'Retry save' })).toHaveCount(0);
 });
 
 test('TASK-98.5: switching organizations clears the global Work capture attempt', async ({

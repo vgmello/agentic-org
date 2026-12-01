@@ -1,11 +1,12 @@
 <script lang="ts">
 	import FilesWorkspace from '$lib/modules/files/features/workspace/FilesWorkspace.svelte';
+	import { isAfter } from '$lib/modules/organization/live';
 	import { projectsApi, watchProjectFilesAccess } from '$lib/modules/projects/api';
 	import type { ProjectDetail, ProjectFileAccess } from '$lib/modules/projects/types';
 	import { Button } from '$lib/components/ui/button';
 	import { appSession } from '$lib/platform/auth/app-session.svelte';
 	import { projectFrame } from '$lib/platform/workspace/project-frame';
-	import { toAppError } from '$lib/proto';
+	import { toAppError, type Position } from '$lib/proto';
 
 	type Writer = ProjectDetail['viewer']['files'];
 	const frame = projectFrame<ProjectDetail>();
@@ -21,6 +22,16 @@
 	let retryAccess = $state<(from: HTMLElement) => void>();
 	const accessUnavailable = $derived(unavailable === scope);
 	let revision = 0;
+	let latestAuthorization: { scope: string; position: Position } | undefined;
+
+	function noteAuthorization(requestedScope: string, position: Position) {
+		if (
+			latestAuthorization?.scope !== requestedScope ||
+			isAfter(position, latestAuthorization.position)
+		) {
+			latestAuthorization = { scope: requestedScope, position };
+		}
+	}
 	const projectWriter = $derived(
 		access?.scope === scope
 			? access.writer
@@ -56,9 +67,15 @@
 			unavailable = requestedScope;
 			return;
 		}
-		if (result && !frame.confirmArchiveStatus(result)) {
-			if (purpose === 'preflight') unavailable = requestedScope;
-			return;
+		if (result) {
+			const olderAuthorization =
+				latestAuthorization?.scope === requestedScope &&
+				isAfter(latestAuthorization.position, result.position);
+			if (olderAuthorization || !frame.confirmArchiveStatus(result)) {
+				if (purpose === 'preflight') unavailable = requestedScope;
+				return;
+			}
+			noteAuthorization(requestedScope, result.position);
 		}
 		const writer =
 			!frame.project.archived && result?.writer?.sessionGeneration === appSession.sessionGeneration
@@ -87,8 +104,9 @@
 			let stop: (() => void) | undefined;
 			let seeded = false;
 			let disposed = false;
-			function refresh(from?: HTMLElement) {
+			function refresh(from?: HTMLElement, position?: Position) {
 				if (disposed || requestedScope !== scope) return;
+				if (position) noteAuthorization(requestedScope, position);
 				pending?.abort();
 				const request = new AbortController();
 				pending = request;
@@ -119,7 +137,9 @@
 					if (!stop || (!seeded && result?.position)) {
 						stop?.();
 						seeded = !!result?.position;
-						stop = watchProjectFilesAccess(organizationId, result?.position, () => refresh());
+						stop = watchProjectFilesAccess(organizationId, result?.position, (position) =>
+							refresh(undefined, position)
+						);
 					}
 					if (focusWorkspace === workspace) void focusWorkspace?.focusDraft();
 				});

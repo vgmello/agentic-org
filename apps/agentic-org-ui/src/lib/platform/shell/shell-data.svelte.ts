@@ -1,6 +1,7 @@
 import { untrack } from 'svelte';
 import type { OfficeInfo, OrgSnapshot, ProjectTeam, WorkItemSummary } from '$lib/proto';
 import { inboxApi } from '$lib/modules/inbox/api';
+import { appSession } from '$lib/platform/auth/app-session.svelte';
 import type { InboxItem } from '$lib/platform/workspace/inbox-types';
 import {
 	mergeProjectHealthOverlayMap,
@@ -46,6 +47,7 @@ export class ShellData implements ShellDataContext {
 	loadedOrganizationId = $state<string | undefined>(undefined);
 
 	#loadSeq = 0;
+	#inboxDeniedThrough = 0;
 	#volatileOverlayLoadSeq = -1;
 	#leaving = false;
 	#activeAbort: AbortController | undefined;
@@ -175,7 +177,10 @@ export class ShellData implements ShellDataContext {
 		}
 		const inboxUpdated = inboxRes.status === 'fulfilled';
 		if (inboxUpdated) {
-			this.inboxItems = inboxRes.value;
+			this.inboxItems =
+				seq > this.#inboxDeniedThrough
+					? inboxRes.value
+					: inboxRes.value.filter((item) => !item.fromOpenInbox);
 			this.inboxLoadedOrganizationId = id;
 		}
 		this.#layeredOffices = officesRes.status === 'fulfilled' ? officesRes.value : baseOffices;
@@ -200,17 +205,31 @@ export class ShellData implements ShellDataContext {
 		const controller = new AbortController();
 		this.#activeAbort = controller;
 		const seq = ++this.#loadSeq;
+		const generation = untrack(() => appSession.sessionGeneration);
 		let cancelled = false;
 		if (reset) this.#resetFields();
 		const baseOffices = untrack(() => this.#options.getBaseOffices());
 		const promise: Promise<ShellRefreshResult> = Promise.allSettled([
 			orgApi.view(id, controller.signal),
 			loadShellWorkItems(id, controller.signal),
-			inboxApi.list(id, controller.signal),
+			inboxApi.list(id, controller.signal, (coverage) => {
+				if (
+					!coverage?.denied ||
+					this.#leaving ||
+					id !== this.organizationId ||
+					generation !== appSession.sessionGeneration
+				) {
+					return;
+				}
+				this.#inboxDeniedThrough = this.#loadSeq;
+				this.inboxItems = this.inboxItems.filter((item) => !item.fromOpenInbox);
+			}),
 			this.#options.loadOffices(id, baseOffices, controller.signal)
 		]).then(async (settled): Promise<ShellRefreshResult> => {
 			if (this.#activeAbort === controller) this.#activeAbort = undefined;
-			if (this.#leaving || cancelled) return { inboxUpdated: false, workUpdated: false };
+			if (this.#leaving || cancelled || generation !== appSession.sessionGeneration) {
+				return { inboxUpdated: false, workUpdated: false };
+			}
 			if (controller.signal.aborted || seq !== this.#loadSeq) {
 				return await this.#awaitSuperseded(id, seq);
 			}

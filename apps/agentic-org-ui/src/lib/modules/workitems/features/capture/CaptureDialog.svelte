@@ -21,20 +21,16 @@
 	import { Dialog, DialogContent } from '$lib/components/ui/dialog';
 	import AttachmentField from '$lib/components/attachments/AttachmentField.svelte';
 	import { useAttachmentOrgId } from '$lib/components/attachments/context';
-	import {
-		revokeStagedPreviews,
-		stagedUploadIds,
-		type StagedAttachment
-	} from '$lib/components/attachments/model';
+	import { stagedUploadIds } from '$lib/components/attachments/model';
 	import ConfirmDialog from '$lib/components/ConfirmDialog.svelte';
 	import { workItemsApi } from '../../api';
-	import { taskWriteFailure } from '../task-write-failure';
 	import { withDraftIdeationMarker } from '../../ideation';
 	import { TYPE_WORD, splitSteps, taskHref } from '../../present';
-	import type { Choices, Priority, Severity, TaskRow, TaskType } from '../../types';
+	import type { TaskRow, TaskType } from '../../types';
+	import { CaptureDraft, type CapturePayload } from './capture-draft.svelte';
+	import { reserveCaptureWrite, useWorkQueueCaptureAttempts } from './queue-capture-context';
 	import { assessTessIntakeRouting, buildTessDraftPrompt } from './composer-helpers';
 	import {
-		buildCapturePayload,
 		buildExistingComment,
 		classifyChoicesError,
 		formatCaptureHeading,
@@ -44,8 +40,7 @@
 		persistDraftSteps,
 		runTessIntakeBackground,
 		scheduleSimilarSearch,
-		validateCaptureDraft,
-		type ChoicesState
+		validateCaptureDraft
 	} from './capture-helpers';
 	import CaptureBugFields from './CaptureBugFields.svelte';
 	import CaptureChecklistField from './CaptureChecklistField.svelte';
@@ -64,6 +59,7 @@
 		initialType = 'task',
 		allowTypeSwitch = false,
 		projectId = null,
+		parkInQueue = false,
 		fixesTaskId,
 		relatesToTaskId,
 		contextLabel,
@@ -77,6 +73,7 @@
 		allowTypeSwitch?: boolean;
 		/** Pre-selected project when opened inside a project page. */
 		projectId?: string | null;
+		parkInQueue?: boolean;
 		fixesTaskId?: string;
 		relatesToTaskId?: string;
 		contextLabel?: string;
@@ -96,47 +93,39 @@
 		shellData = undefined;
 	}
 
-	let type = $state<TaskType>('task');
-	let title = $state('');
-	let description = $state('');
-	let whatHappened = $state('');
-	let expected = $state('');
-	let steps = $state('');
-	let environment = $state('');
-	let severity = $state<Severity | null>(null);
-	let priority = $state<Priority>('normal');
-	let chosenProjectId = $state('');
-	let chosenTeamId = $state('');
-	let assignedTeamId = $state('');
-	let assigneeId = $state('');
-	let createMore = $state(false);
-	let draftSteps = $state<string[]>([]);
-	let stepInput = $state('');
-	let mentionedIds = $state<string[]>([]);
-	let files = $state.raw<StagedAttachment[]>([]);
+	const queueAttempts = useWorkQueueCaptureAttempts();
+	let draft = $state.raw(new CaptureDraft());
+	let stopSaved: (() => void) | undefined;
+	const {
+		type,
+		title,
+		description,
+		whatHappened,
+		expected,
+		steps,
+		chosenProjectId,
+		chosenTeamId,
+		draftSteps,
+		files,
+		choices,
+		choicesState,
+		choicesMessage,
+		busy,
+		checking,
+		addingId,
+		unconfirmedCreate,
+		addAttempt,
+		fieldErrors,
+		formError
+	} = $derived(draft);
 	let attachmentField = $state<ReturnType<typeof AttachmentField>>();
 	const attachmentIds = $derived(stagedUploadIds(files));
 	const filesPending = $derived(attachmentIds.length !== files.length);
-
-	let choices = $state.raw<Choices | null>(null);
-	let choicesState = $state<ChoicesState>('loading');
-	let choicesMessage = $state('');
 	const choicesUnavailable = $derived(choicesState !== 'ready');
 	let similar = $state.raw<TaskRow[]>([]);
-	let busy = $state(false);
-	let checking = $state(false);
-	let addingId = $state<string | null>(null);
-	let operationId = $state('');
-	let unconfirmedCreate = $state.raw<{
-		payload: ReturnType<typeof currentPayload>;
-		replay: boolean;
-	}>();
-	let addAttempt = $state.raw<ReturnType<typeof buildExistingComment>>();
 	const unknownOpId = $derived(unconfirmedCreate?.payload.operationId ?? addAttempt?.operationId);
 	const draftLocked = $derived(busy || !!addingId || checking || !!unknownOpId);
 	let discardOpen = $state(false);
-	let fieldErrors = $state<Record<string, string | undefined>>({});
-	let formError = $state<string | undefined>();
 	let titleInput = $state<HTMLInputElement | null>(null);
 	let whatHappenedInput = $state<HTMLTextAreaElement | null>(null);
 	let teamSelect = $state<HTMLSelectElement | null>(null);
@@ -166,8 +155,10 @@
 		)
 	);
 	const bugSubmitDisabledReason = $derived(getBugSubmitDisabledReason(type, title, whatHappened));
-	const submitLabel = $derived(formatCaptureSubmitLabel(type, busy, Boolean(assigneeId)));
-	const selectedAssigneeName = $derived(choices?.employees.find((e) => e.id === assigneeId)?.name);
+	const submitLabel = $derived(formatCaptureSubmitLabel(type, busy, Boolean(draft.assigneeId)));
+	const selectedAssigneeName = $derived(
+		choices?.employees.find((e) => e.id === draft.assigneeId)?.name
+	);
 	const tessRouting = $derived(
 		type !== 'bug' && title.trim()
 			? assessTessIntakeRouting(title, description, draftSteps, selectedAssigneeName)
@@ -175,73 +166,101 @@
 	);
 
 	async function loadChoices() {
-		choicesState = 'loading';
-		choicesMessage = '';
+		const owner = draft;
+		const orgId = organizationId;
+		const generation = appSession.sessionGeneration;
+		const stillOpen = () => draft === owner && inCaptureScope(orgId, generation);
+		owner.choicesState = 'loading';
+		owner.choicesMessage = '';
 		try {
-			const loaded = await workItemsApi.choices(organizationId);
-			choices = loaded;
-			choicesState = 'ready';
+			const loaded = await workItemsApi.choices(orgId);
+			if (!stillOpen()) return;
+			owner.choices = loaded;
+			owner.choicesState = 'ready';
 			if (projectId && loaded.projects.some((p) => p.id === projectId)) {
-				chosenProjectId = projectId;
+				owner.chosenProjectId = projectId;
 			} else if (!chosenProjectId && !chosenTeamId && loaded.teams.length === 1) {
-				chosenTeamId = loaded.teams[0].id;
+				owner.chosenTeamId = loaded.teams[0].id;
 			}
 		} catch (e) {
+			if (!stillOpen()) return;
 			const classified = classifyChoicesError(e);
-			choices = null;
-			choicesState = classified.state;
-			choicesMessage = classified.message;
+			owner.choices = null;
+			owner.choicesState = classified.state;
+			owner.choicesMessage = classified.message;
 		}
 	}
 
-	onDestroy(() => {
-		mounted = false;
-		revokeStagedPreviews(files);
+	const stopSessionEnd = appSession.onSessionEnded(() => {
+		if (!parkInQueue) return;
+		stopSaved?.();
+		clearAttachments();
+		draft = new CaptureDraft();
+		discardOpen = false;
+		open = false;
 	});
+	onDestroy(() => {
+		stopSessionEnd();
+		stopSaved?.();
+		mounted = false;
+		if (!parkInQueue || !queueAttempts?.contains(draft)) draft.clearFiles();
+	});
+
 	const inCaptureScope = (orgId: string, generation = appSession.sessionGeneration) =>
 		mounted &&
 		generation === appSession.sessionGeneration &&
 		organizationId === orgId &&
-		(getActiveOrgId?.() ?? orgId) === orgId;
+		(getActiveOrgId?.() ?? shellData?.organizationId ?? orgId) === orgId;
+
+	function beginWrite() {
+		const owner = draft;
+		const orgId = organizationId;
+		const generation = appSession.sessionGeneration;
+		const attached = () => open && draft === owner && inCaptureScope(orgId, generation);
+		if (parkInQueue && !queueAttempts) return;
+		return reserveCaptureWrite(
+			owner,
+			orgId,
+			projectId,
+			attached,
+			parkInQueue ? queueAttempts : undefined
+		);
+	}
 
 	function clearAttachments() {
-		if (attachmentField) attachmentField.clear();
-		else revokeStagedPreviews(files);
-		files = [];
+		attachmentField?.clear();
+		draft.clearFiles();
 	}
 
 	function resetDraftFields(preserveScope = false) {
-		title = '';
-		description = '';
-		whatHappened = '';
-		expected = '';
-		steps = '';
-		environment = '';
-		severity = null;
-		priority = 'normal';
-		if (!preserveScope) {
-			chosenProjectId = projectId ?? '';
-			chosenTeamId = '';
-			assignedTeamId = '';
-			assigneeId = '';
-		}
-		draftSteps = [];
-		stepInput = '';
-		mentionedIds = [];
 		clearAttachments();
-		addAttempt = undefined;
+		draft.reset(preserveScope, projectId);
 		descField?.resetMentions();
 		checklistField?.resetError();
 		similar = [];
-		fieldErrors = {};
-		formError = undefined;
-		operationId = newId();
+		draft.fieldErrors = {};
+		draft.formError = undefined;
 	}
 
 	function resetOnOpen(event: Event) {
-		if (unknownOpId) return;
-		type = initialType;
-		createMore = false;
+		stopSaved?.();
+		if (parkInQueue) {
+			const orgId = organizationId;
+			const generation = appSession.sessionGeneration;
+			const parked = queueAttempts?.get(orgId, projectId);
+			if (parked) {
+				draft = parked;
+				stopSaved = parked.observeSaved((message) => {
+					if (!open || draft !== parked || !inCaptureScope(orgId, generation)) return;
+					toast.success(message);
+					open = false;
+					void shellData?.refresh();
+				});
+				return;
+			}
+		} else if (unknownOpId) return;
+		draft.type = initialType;
+		draft.createMore = false;
 		resetDraftFields(false);
 		void loadChoices();
 		if (titleInput) {
@@ -279,10 +298,11 @@
 	async function discardAttempt() {
 		if (busy || addingId || checking) return;
 		discardOpen = false;
-		unconfirmedCreate = undefined;
-		addAttempt = undefined;
-		formError = undefined;
-		operationId = newId();
+		if (parkInQueue) queueAttempts?.release(organizationId, projectId, draft);
+		draft.unconfirmedCreate = undefined;
+		draft.addAttempt = undefined;
+		draft.formError = undefined;
+		draft.operationId = newId();
 		clearAttachments();
 		open = false;
 	}
@@ -292,51 +312,6 @@
 		if (field === 'title') titleInput?.focus();
 		else if (field === 'whatHappened') whatHappenedInput?.focus();
 		else if (field === 'team') teamSelect?.focus();
-	}
-
-	function currentPayload(op: string) {
-		return {
-			...buildCapturePayload({
-				operationId: op,
-				type,
-				title,
-				description,
-				whatHappened,
-				expected,
-				steps,
-				environment,
-				chosenProjectId,
-				effectiveTeamId,
-				assignedTeamId,
-				assigneeId,
-				priority,
-				severity,
-				fixesTaskId,
-				relatesToTaskId
-			}),
-			attachmentIds
-		};
-	}
-
-	async function handleCreateError(e: unknown, payload: ReturnType<typeof currentPayload>) {
-		const failure = taskWriteFailure(e, payload.attachmentIds, files);
-		if (failure.uncertain) {
-			const replay = failure.ambiguous || payload.attachmentIds.length > 0;
-			unconfirmedCreate = { payload, replay };
-			formError = replay
-				? 'Save not confirmed. Retry this save to recover the original result.'
-				: "Save not confirmed (Unsaved). Check status so we don't create a duplicate item.";
-			return;
-		}
-		if (failure.files) {
-			files = failure.files;
-			unconfirmedCreate = undefined;
-		}
-		if (!unconfirmedCreate) operationId = newId();
-		if (!unconfirmedCreate && failure.field) {
-			fieldErrors = { [failure.field]: failure.message };
-			await focusField(failure.field);
-		} else formError = failure.message;
 	}
 
 	function askTessToScope() {
@@ -352,20 +327,23 @@
 
 	async function sendToTessAsync() {
 		if (draftLocked || choicesUnavailable || type === 'bug' || files.length) return;
-		fieldErrors = {};
-		formError = undefined;
+		draft.fieldErrors = {};
+		draft.formError = undefined;
 		const nextErrors = validateCaptureDraft({ type, title, whatHappened, effectiveTeamId });
 		if (Object.keys(nextErrors).length > 0) {
-			fieldErrors = nextErrors;
+			draft.fieldErrors = nextErrors;
 			await focusField(Object.keys(nextErrors)[0]);
 			return;
 		}
 		const routing = assessTessIntakeRouting(title, description, draftSteps, selectedAssigneeName);
 		const capturedTitle = title.trim();
 		const capturedType = type;
-		const stepsToAttach = [...draftSteps, ...(stepInput.trim() ? splitSteps(stepInput) : [])];
-		const op = operationId || newId();
-		const basePayload = currentPayload(op);
+		const stepsToAttach = [
+			...draftSteps,
+			...(draft.stepInput.trim() ? splitSteps(draft.stepInput) : [])
+		];
+		const op = draft.operationId || newId();
+		const basePayload = draft.payload(op, effectiveTeamId, fixesTaskId, relatesToTaskId);
 		const payload =
 			routing.mode === 'draft'
 				? { ...basePayload, description: withDraftIdeationMarker(basePayload.description) }
@@ -380,7 +358,7 @@
 		});
 		toast.message(`Sent "${capturedTitle}" to Tess — refining in background.`);
 
-		if (createMore) {
+		if (draft.createMore) {
 			resetDraftFields(true);
 			void tick().then(() => titleInput?.focus());
 		} else {
@@ -403,37 +381,45 @@
 			onrefresh: () => inCaptureScope(orgId) && void shellData?.refresh()
 		});
 	}
-	async function submit(event?: Event, retry?: ReturnType<typeof currentPayload>) {
+	async function submit(event?: Event, retry?: CapturePayload) {
 		event?.preventDefault();
 		if (busy || addingId || checking) return;
 		if (!retry && (unknownOpId || choicesUnavailable || filesPending)) return;
-		fieldErrors = {};
-		formError = undefined;
+		draft.fieldErrors = {};
+		draft.formError = undefined;
 
 		const nextErrors = retry
 			? {}
 			: validateCaptureDraft({ type, title, whatHappened, effectiveTeamId });
 		if (Object.keys(nextErrors).length > 0) {
-			fieldErrors = nextErrors;
+			draft.fieldErrors = nextErrors;
 			await focusField(Object.keys(nextErrors)[0]);
 			return;
 		}
 
-		const stepsToAttach = [...draftSteps, ...(stepInput.trim() ? splitSteps(stepInput) : [])];
-		busy = true;
-		const payload = retry ?? currentPayload(operationId || newId());
-		operationId = payload.operationId;
-		const orgId = organizationId;
-		const generation = appSession.sessionGeneration;
+		const write = beginWrite();
+		if (!write) return;
+		const { owner, orgId, current, attached } = write;
+		const stepsToAttach = [
+			...draftSteps,
+			...(draft.stepInput.trim() ? splitSteps(draft.stepInput) : [])
+		];
+		const payload =
+			retry ??
+			owner.payload(owner.operationId || newId(), effectiveTeamId, fixesTaskId, relatesToTaskId);
+		owner.operationId = payload.operationId;
+		owner.busy = true;
 		try {
 			const created = await workItemsApi.create(orgId, payload);
-			if (!inCaptureScope(orgId, generation)) return;
-			await persistDraftSteps(orgId, created.id, stepsToAttach);
-			if (!inCaptureScope(orgId, generation)) return;
-			unconfirmedCreate = undefined;
-			toast.success(formatCreatedToast(type, created.ref, choices, assigneeId));
+			if (!current()) return;
+			if (attached()) await persistDraftSteps(orgId, created.id, stepsToAttach);
+			if (!current()) return;
+			owner.unconfirmedCreate = undefined;
+			const message = formatCreatedToast(owner.type, created.ref, owner.choices, owner.assigneeId);
+			if (!write.saved(message)) return;
+			toast.success(message);
 			oncreated?.({ ...created, type });
-			if (createMore) {
+			if (draft.createMore) {
 				resetDraftFields(true);
 				void tick().then(() => titleInput?.focus());
 			} else {
@@ -441,42 +427,51 @@
 				open = false;
 			}
 		} catch (e) {
-			if (inCaptureScope(orgId, generation)) await handleCreateError(e, payload);
+			if (current()) {
+				const field = owner.createFailed(e, payload);
+				if (field && attached()) await focusField(field);
+			}
 		} finally {
-			busy = false;
+			owner.busy = false;
 		}
 	}
+
 	async function checkSaveStatus() {
 		if (addAttempt) return addToExisting();
 		const attempt = unconfirmedCreate;
 		if (!attempt || busy || checking) return;
 		if (attempt.replay) return submit(undefined, attempt.payload);
-		checking = true;
-		const orgId = organizationId;
+		const write = beginWrite();
+		if (!write) return;
+		const { owner, orgId, current } = write;
+		owner.checking = true;
 		try {
 			const res = await workItemsApi.createOperation(orgId, attempt.payload.operationId);
-			if (!inCaptureScope(orgId)) return;
+			if (!current()) return;
 			if (res.state === 'applied') {
-				unconfirmedCreate = undefined;
+				owner.unconfirmedCreate = undefined;
+				const message = `${TYPE_WORD[owner.type]} ${res.ref} saved.`;
+				if (!write.saved(message)) return;
 				open = false;
-				toast.success(`${TYPE_WORD[type]} ${res.ref} saved.`);
+				toast.success(message);
 				oncreated?.({ id: res.id, ref: res.ref, type });
 			} else if (res.state === 'not_applied') {
-				unconfirmedCreate = undefined;
-				formError = res.reason;
+				owner.unconfirmedCreate = undefined;
+				owner.formError = res.reason;
 			} else {
-				formError = 'Still waiting for confirmation from the office. Try Check status again.';
+				owner.formError = 'Still waiting for confirmation from the office. Try Check status again.';
 			}
 		} catch (e) {
-			if (inCaptureScope(orgId)) formError = toAppError(e).message;
+			if (current()) owner.formError = toAppError(e).message;
 		} finally {
-			checking = false;
+			owner.checking = false;
 		}
 	}
+
 	async function addToExisting(row?: TaskRow) {
 		if (busy || addingId || checking || unconfirmedCreate || filesPending) return;
 		if (attachmentIds.length > TASK_COMMENT_ATTACHMENTS_MAX) {
-			formError = `A comment can include up to ${TASK_COMMENT_ATTACHMENTS_MAX} attachments.`;
+			draft.formError = `A comment can include up to ${TASK_COMMENT_ATTACHMENTS_MAX} attachments.`;
 			return;
 		}
 		const attempt =
@@ -488,30 +483,28 @@
 					attachmentIds
 				));
 		if (!attempt) return;
+		const write = beginWrite();
+		if (!write) return;
+		const { owner, orgId, current } = write;
 		const { taskId, ...change } = attempt;
-		addingId = taskId;
-		formError = undefined;
-		const orgId = organizationId;
-		const generation = appSession.sessionGeneration;
+		owner.addingId = taskId;
+		owner.formError = undefined;
 		try {
 			const res = await workItemsApi.addToExisting(orgId, taskId, change);
-			if (!inCaptureScope(orgId, generation)) return;
-			addAttempt = undefined;
+			if (!current()) return;
+			owner.addAttempt = undefined;
+			const message = `Added as a shared comment on ${res.ref}.`;
+			if (!write.saved(message)) return;
 			clearAttachments();
 			open = false;
-			toast.success(`Added as a shared comment on ${res.ref}.`);
+			toast.success(message);
 			onadded?.(res.ref);
 			await goto(resolve(taskHref(res.ref) as '/'));
 		} catch (e) {
-			if (!inCaptureScope(orgId, generation)) return;
-			const failure = taskWriteFailure(e, attempt.attachmentIds, files);
-			if (failure.files) files = failure.files;
-			addAttempt = failure.uncertain ? attempt : failure.files ? undefined : addAttempt;
-			formError = failure.uncertain
-				? 'Comment save not confirmed. Retry to recover the original result.'
-				: failure.message;
+			if (!current()) return;
+			owner.addFailed(e, attempt);
 		} finally {
-			addingId = null;
+			owner.addingId = null;
 		}
 	}
 
@@ -557,8 +550,8 @@
 					{type}
 					disabled={draftLocked}
 					onselect={(value) => {
-						type = value;
-						fieldErrors = {};
+						draft.type = value;
+						draft.fieldErrors = {};
 					}}
 				/>
 			{/if}
@@ -569,7 +562,7 @@
 				disabled={draftLocked}
 				error={fieldErrors.title}
 				bind:ref={titleInput}
-				bind:title
+				bind:title={draft.title}
 			/>
 
 			<CaptureSimilarList
@@ -586,11 +579,11 @@
 					disabled={draftLocked}
 					{checking}
 					whatHappenedError={fieldErrors.whatHappened}
-					bind:whatHappened
-					bind:expected
-					bind:steps
-					bind:environment
-					bind:severity
+					bind:whatHappened={draft.whatHappened}
+					bind:expected={draft.expected}
+					bind:steps={draft.steps}
+					bind:environment={draft.environment}
+					bind:severity={draft.severity}
 					bind:whatHappenedInput
 				/>
 			{:else}
@@ -600,28 +593,31 @@
 					{type}
 					employees={choices?.employees ?? []}
 					disabled={draftLocked}
-					bind:description
-					bind:mentionedIds
-					bind:assigneeId
+					bind:description={draft.description}
+					bind:mentionedIds={draft.mentionedIds}
+					bind:assigneeId={draft.assigneeId}
 				/>
 			{/if}
 
-			<AttachmentField
-				bind:this={attachmentField}
-				bind:items={files}
-				{organizationId}
-				maxItems={TASK_ATTACHMENTS_MAX}
-				disabled={draftLocked}
-				retainPreviewsOnUnmount
-			/>
+			{#key draft}
+				{@const owner = draft}
+				<AttachmentField
+					bind:this={attachmentField}
+					bind:items={owner.files}
+					{organizationId}
+					maxItems={TASK_ATTACHMENTS_MAX}
+					disabled={draftLocked}
+					retainPreviewsOnUnmount
+				/>
+			{/key}
 
 			<CaptureChecklistField
 				bind:this={checklistField}
 				{uid}
 				disabled={draftLocked}
 				{busy}
-				bind:draftSteps
-				bind:stepInput
+				bind:draftSteps={draft.draftSteps}
+				bind:stepInput={draft.stepInput}
 			/>
 
 			<CaptureScopeFields
@@ -632,11 +628,11 @@
 				{selectedProject}
 				{effectiveTeamName}
 				teamError={fieldErrors.team}
-				bind:chosenProjectId
-				bind:chosenTeamId
-				bind:priority
-				bind:assignedTeamId
-				bind:assigneeId
+				bind:chosenProjectId={draft.chosenProjectId}
+				bind:chosenTeamId={draft.chosenTeamId}
+				bind:priority={draft.priority}
+				bind:assignedTeamId={draft.assignedTeamId}
+				bind:assigneeId={draft.assigneeId}
 				bind:teamSelect
 			/>
 
@@ -654,9 +650,9 @@
 				tessRoutingLabel={tessRouting?.label}
 				{formError}
 				showSendToTess={Boolean(notifications) && !files.length}
-				bind:createMore
+				bind:createMore={draft.createMore}
 				oncancel={() => handleOpenChange(false)}
-				ondiscard={discardAttempt}
+				ondiscard={parkInQueue ? () => (discardOpen = true) : discardAttempt}
 				oncheckstatus={checkSaveStatus}
 				onsendtotess={() => void sendToTessAsync()}
 			/>
@@ -666,11 +662,13 @@
 
 <ConfirmDialog
 	bind:open={discardOpen}
-	title={type === 'bug'
-		? 'Discard this bug report?'
-		: type === 'request'
-			? 'Discard this unsaved request?'
-			: 'Discard this unsaved task?'}
+	title={unknownOpId
+		? 'Discard this save attempt?'
+		: type === 'bug'
+			? 'Discard this bug report?'
+			: type === 'request'
+				? 'Discard this unsaved request?'
+				: 'Discard this unsaved task?'}
 	description="Your unsaved text and attachments will be discarded."
 	confirmLabel="Discard"
 	busyLabel="Discarding…"

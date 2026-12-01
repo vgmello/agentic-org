@@ -356,7 +356,9 @@ export const projectsApi: ProjectsApi = {
 		const archived = r.archived || stale;
 		return {
 			writer: fileWriter(archived),
-			position: s.position,
+			position: on('project-files-older-membership')
+				? { ...s.position, seq: Math.max(0, s.position.seq - 1) }
+				: s.position,
 			archived,
 			revision: stale ? e.revision - 1 : e.revision
 		};

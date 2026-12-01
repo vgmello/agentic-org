@@ -104,10 +104,19 @@ function signedInSession() {
 export function watchProjectFilesAccess(
 	organizationId: string,
 	position: Position | undefined,
-	onInvalidated: () => void
+	onInvalidated: (position?: Position) => void
 ) {
 	const session = signedInSession();
 	if (!session) return () => {};
+	const prefix = `org:${organizationId}:`;
+	function positionFromCursor(cursor: string): Position | undefined {
+		if (!cursor.startsWith(prefix)) return;
+		const match = /^(\d+):(\d+)$/.exec(cursor.slice(prefix.length));
+		if (!match) return;
+		const epoch = Number(match[1]);
+		const seq = Number(match[2]);
+		if (Number.isSafeInteger(epoch) && Number.isSafeInteger(seq)) return { epoch, seq };
+	}
 	return appSession.controller().subscribeEvents(
 		[
 			{
@@ -117,9 +126,9 @@ export function watchProjectFilesAccess(
 			}
 		],
 		{
-			onChange: onInvalidated,
-			onResync: onInvalidated,
-			onReady: position ? undefined : onInvalidated
+			onChange: ({ cursor }) => onInvalidated(positionFromCursor(cursor)),
+			onResync: () => onInvalidated(),
+			onReady: position ? undefined : () => onInvalidated()
 		}
 	);
 }

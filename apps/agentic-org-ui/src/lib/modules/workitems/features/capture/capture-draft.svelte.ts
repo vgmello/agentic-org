@@ -1,0 +1,157 @@
+import {
+	revokeStagedPreviews,
+	stagedUploadIds,
+	type StagedAttachment
+} from '$lib/components/attachments/model';
+import { newId } from '$lib/modules/organization/commands';
+import { taskWriteFailure } from '../task-write-failure';
+import type { Choices, Priority, Severity, TaskType } from '../../types';
+import { buildCapturePayload, buildExistingComment, type ChoicesState } from './capture-helpers';
+
+export type CapturePayload = ReturnType<typeof buildCapturePayload> & { attachmentIds: string[] };
+
+export class CaptureDraft {
+	type = $state<TaskType>('task');
+	title = $state('');
+	description = $state('');
+	whatHappened = $state('');
+	expected = $state('');
+	steps = $state('');
+	environment = $state('');
+	severity = $state<Severity | null>(null);
+	priority = $state<Priority>('normal');
+	chosenProjectId = $state('');
+	chosenTeamId = $state('');
+	assignedTeamId = $state('');
+	assigneeId = $state('');
+	createMore = $state(false);
+	draftSteps = $state<string[]>([]);
+	stepInput = $state('');
+	mentionedIds = $state<string[]>([]);
+	files = $state.raw<StagedAttachment[]>([]);
+	choices = $state.raw<Choices | null>(null);
+	choicesState = $state<ChoicesState>('loading');
+	choicesMessage = $state('');
+	busy = $state(false);
+	checking = $state(false);
+	addingId = $state<string | null>(null);
+	operationId = $state('');
+	unconfirmedCreate = $state.raw<{ payload: CapturePayload; replay: boolean }>();
+	addAttempt = $state.raw<ReturnType<typeof buildExistingComment>>();
+	fieldErrors = $state<Record<string, string | undefined>>({});
+	formError = $state<string | undefined>();
+	#savedListener?: (message: string) => void;
+
+	payload(
+		operationId: string,
+		effectiveTeamId: string,
+		fixesTaskId?: string,
+		relatesToTaskId?: string
+	): CapturePayload {
+		const {
+			type,
+			title,
+			description,
+			whatHappened,
+			expected,
+			steps,
+			environment,
+			chosenProjectId,
+			assignedTeamId,
+			assigneeId,
+			priority,
+			severity
+		} = this;
+		return {
+			...buildCapturePayload({
+				operationId,
+				type,
+				title,
+				description,
+				whatHappened,
+				expected,
+				steps,
+				environment,
+				chosenProjectId,
+				effectiveTeamId,
+				assignedTeamId,
+				assigneeId,
+				priority,
+				severity,
+				fixesTaskId,
+				relatesToTaskId
+			}),
+			attachmentIds: stagedUploadIds(this.files)
+		};
+	}
+
+	createFailed(cause: unknown, payload: CapturePayload): string | undefined {
+		const failure = taskWriteFailure(cause, payload.attachmentIds, this.files);
+		if (failure.uncertain) {
+			const replay = failure.ambiguous || payload.attachmentIds.length > 0;
+			this.unconfirmedCreate = { payload, replay };
+			this.formError = replay
+				? 'Save not confirmed. Retry this save to recover the original result.'
+				: "Save not confirmed (Unsaved). Check status so we don't create a duplicate item.";
+			return;
+		}
+		if (failure.files) {
+			this.files = failure.files;
+			this.unconfirmedCreate = undefined;
+		}
+		if (!this.unconfirmedCreate) this.operationId = newId();
+		if (!this.unconfirmedCreate && failure.field) {
+			this.fieldErrors = { [failure.field]: failure.message };
+			return failure.field;
+		}
+		this.formError = failure.message;
+	}
+
+	addFailed(cause: unknown, attempt: ReturnType<typeof buildExistingComment>) {
+		const failure = taskWriteFailure(cause, attempt.attachmentIds, this.files);
+		if (failure.files) this.files = failure.files;
+		this.addAttempt = failure.uncertain ? attempt : failure.files ? undefined : this.addAttempt;
+		this.formError = failure.uncertain
+			? 'Comment save not confirmed. Retry to recover the original result.'
+			: failure.message;
+	}
+
+	reset(preserveScope: boolean, projectId: string | null) {
+		this.title = '';
+		this.description = '';
+		this.whatHappened = '';
+		this.expected = '';
+		this.steps = '';
+		this.environment = '';
+		this.severity = null;
+		this.priority = 'normal';
+		if (!preserveScope) {
+			this.chosenProjectId = projectId ?? '';
+			this.chosenTeamId = '';
+			this.assignedTeamId = '';
+			this.assigneeId = '';
+		}
+		this.draftSteps = [];
+		this.stepInput = '';
+		this.mentionedIds = [];
+		this.addAttempt = undefined;
+		this.operationId = newId();
+	}
+
+	observeSaved(listener: (message: string) => void): () => void {
+		this.#savedListener = listener;
+		return () => {
+			if (this.#savedListener === listener) this.#savedListener = undefined;
+		};
+	}
+
+	completeWhileAway(message: string) {
+		this.clearFiles();
+		this.#savedListener?.(message);
+	}
+
+	clearFiles() {
+		revokeStagedPreviews(this.files);
+		this.files = [];
+	}
+}
