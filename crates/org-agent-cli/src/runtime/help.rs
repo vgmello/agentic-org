@@ -281,6 +281,10 @@ fn durable_help(command: &Command) -> Option<&'static str> {
     }
 }
 
+/// The operator CLI's retry guidance for choosing an instance and an employee name.
+pub const OPERATOR_HIRE_INSTANCE_HINT: &str =
+    "Use --instance <instance> to select the host instance. --name sets the agent display name.";
+
 fn augment_command_help(
     guidance: &Guidance,
     program: &str,
@@ -307,9 +311,13 @@ fn augment_command_help(
         }
     }
     if program != "agent-os" && command.resource == "hr" && command.verb == "hire" {
-        out.push_str(
-            "\nOperator workspace binding:\n  --bind-workspace <dir>  Immediately bind a local directory or Git repo to the newly hired agent (outside Git, no approval code).\n",
-        );
+        out.push_str(concat!(
+            "\nOperator instance selection:\n",
+            "  --instance <instance>  Select the host instance. --name sets the agent display name.\n",
+            "  Example: agentic-org hr hire --instance dogfood-hq --input-file hire.json --input-format json\n",
+            "\nOperator workspace binding:\n",
+            "  --bind-workspace <dir>  Immediately bind a local directory or Git repo to the newly hired agent (outside Git, no approval code).\n",
+        ));
     }
     out
 }
