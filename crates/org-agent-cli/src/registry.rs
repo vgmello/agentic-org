@@ -6,7 +6,8 @@ use std::borrow::Cow;
 use std::io::{BufRead, Write};
 
 use org_command::{
-    Answer, Command, Field, KeySource, Node, Office, Output, Refusal, Request, Sources, Status,
+    Answer, Command, Field, KeySource, Node, Office, Output, Refusal, Request, RunOptions, Sources,
+    Status,
 };
 pub use org_command_catalogue::{catalogue_table, runtime_table, table};
 use org_proto::ErrorCode;
@@ -110,14 +111,19 @@ pub(crate) fn run_command_with_env(
         inner: office,
         captured: None,
     };
-    let output = org_command::run_with_env_format(
+    let operator_hire = program == "agentic-org"
+        && matches!(effective_args, [resource, verb, ..] if resource == "hr" && verb == "hire");
+    let output = org_command::run_with_options(
         table,
         program,
         effective_args,
         sources,
         keys,
         &mut observer,
-        env_format,
+        RunOptions {
+            env_format,
+            usage_hint: operator_hire.then_some(help::OPERATOR_HIRE_INSTANCE_HINT),
+        },
     );
     if output.exit_code == 0 {
         if let Some(captured) = observer.captured {

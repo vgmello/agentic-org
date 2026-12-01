@@ -24,13 +24,31 @@ pub(crate) fn is_addressable_employee(emp: &Employee) -> bool {
     matches!(emp.status, EmployeeStatus::Active | EmployeeStatus::Paused)
 }
 
-/// Resolves a messaging recipient reference (`"owner"`, employee UUIDv7, handle, or display name).
+/// Resolves a messaging recipient reference (`"owner"`, employee UUIDv7, `@handle`,
+/// bare handle, or display name).
 pub(crate) fn resolve_employee<'a>(
     employees: &'a [Employee],
     owner: &Id,
     reference: &str,
 ) -> Result<&'a Employee, ApiError> {
     let trimmed = reference.trim();
+    if let Some(handle) = trimmed.strip_prefix('@') {
+        let key = handle.to_lowercase();
+        let mut matches = employees
+            .iter()
+            .filter(|employee| !key.is_empty() && employee.handle.to_lowercase() == key);
+        return match (matches.next(), matches.next()) {
+            (Some(employee), None) => Ok(employee),
+            (None, _) => Err(ApiError::new(
+                ErrorCode::UnknownRecipient,
+                "unknown recipient handle",
+            )),
+            (_, Some(_)) => Err(ApiError::new(
+                ErrorCode::StorageError,
+                "recipient handle is not unique",
+            )),
+        };
+    }
     if trimmed.eq_ignore_ascii_case("office") {
         return Err(ApiError::new(
             ErrorCode::InvalidRequest,

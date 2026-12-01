@@ -35,16 +35,37 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections.abc import Callable
 from pathlib import Path
 
-# (label, arguments, what standard output must start with)
+
+def is_offline_context(output: str) -> bool:
+    try:
+        envelope = json.loads(output)
+        return envelope["ok"] is True and envelope["data"]["mode"] == "offline"
+    except (json.JSONDecodeError, KeyError, TypeError):
+        return False
+
+
+# (label, arguments, expected output description, output check)
 MEASURED = [
-    ("process start (`agent-os --version`)", ["--version"], "agent-os "),
-    ("`agent-os whoami --as nova`", ["whoami", "--as", "nova"], "nova\n"),
+    (
+        "process start (`agent-os --version`)",
+        ["--version"],
+        "an agent-os version banner",
+        lambda output: output.startswith("agent-os "),
+    ),
+    (
+        "`agent-os context --offline --format json`",
+        ["context", "--offline", "--format", "json"],
+        "a successful offline context",
+        is_offline_context,
+    ),
 ]
 
 # Commands of the design that need an office to answer. None is timed until then.
 WAITING = [
+    ("`agent-os whoami`", "an authenticated test workspace"),
     ("`agent-os who`", "an office the test can start (B1b, then B2)"),
     ("`agent-os msg send`, `msg inbox`, `msg read`, `msg wait`", "messaging in the office (B6)"),
     ("`agent-os task ...`", "tasks (B5)"),
@@ -60,7 +81,10 @@ def percentile(samples: list[float], fraction: float) -> float:
     return ordered[rank - 1]
 
 
-def run_once(executable: str, args: list[str], env: dict[str, str], expect: str) -> float:
+def run_once(
+    executable: str, args: list[str], env: dict[str, str], expect: str,
+    valid_output: Callable[[str], bool],
+) -> float:
     started = time.perf_counter_ns()
     done = subprocess.run(
         [executable, *args],
@@ -71,10 +95,10 @@ def run_once(executable: str, args: list[str], env: dict[str, str], expect: str)
     )
     elapsed = time.perf_counter_ns() - started
     out = done.stdout.decode(errors="replace")
-    if done.returncode != 0 or not out.startswith(expect):
+    if done.returncode != 0 or not valid_output(out):
         sys.exit(
             f"agent-os {' '.join(args)} exited with {done.returncode} and printed "
-            f"{out[:200]!r} (expected output starting with {expect!r}); stderr: "
+            f"{out[:200]!r} (expected {expect}); stderr: "
             f"{done.stderr.decode(errors='replace')[:200]!r}"
         )
     return elapsed / 1e6
@@ -99,9 +123,9 @@ def main() -> int:
             [executable, "--version"], capture_output=True, check=True, env=env
         ).stdout.decode().strip()
         results = []
-        for label, args, expect in MEASURED:
-            run_once(executable, args, env, expect)  # unmeasured: page cache, first exec
-            samples = [run_once(executable, args, env, expect) for _ in range(options.runs)]
+        for label, args, expect, valid_output in MEASURED:
+            run_once(executable, args, env, expect, valid_output)  # warm the page cache
+            samples = [run_once(executable, args, env, expect, valid_output) for _ in range(options.runs)]
             results.append(
                 {
                     "command": label,

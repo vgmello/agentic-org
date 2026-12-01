@@ -185,3 +185,18 @@ a02b04a43a93d3c77c970819de752779e165ba86:docs/FEATURES.md:generic-api-key:92
 61acdfb7389c0727baa65be664042c60ec65d71c:.agent-kit/logs/v1-codex-runtime/discovery-evidence.json:generic-api-key:225
 61acdfb7389c0727baa65be664042c60ec65d71c:.agent-kit/logs/v1-codex-runtime/discovery-evidence.json:generic-api-key:226
 61acdfb7389c0727baa65be664042c60ec65d71c:.agent-kit/logs/v1-codex-runtime/discovery-evidence.json:generic-api-key:228
+
+# Expected public-key fingerprint text in an external-auth UI test.
+ba8874d6a87463851e537271da2eef54ae57715e:apps/agentic-org-ui/src/lib/modules/inbox/http-external-auth.test.ts:generic-api-key:102
+
+# Synthetic private-note markers used by a test to detect accidental publication.
+f476d2aad1fa59d97ef9ce42fe79eab3bda803ce:crates/org-office/src/office/private_notes_tests.rs:generic-api-key:487
+f476d2aad1fa59d97ef9ce42fe79eab3bda803ce:crates/org-office/src/office/private_notes_tests.rs:generic-api-key:488
+
+# Two deliberately malformed PEM strings in a browser test. Neither parses as a private key.
+5cf3fe5af63b1b9a13903c72dcc17d65bda83e86:apps/agentic-org-ui/e2e/local-access-and-tls.spec.ts:private-key:194
+
+# Historical filesystem names and API status scopes in documentation.
+107210f684290c5fe1693a1cf5504b6ac3674115:.backlog/docs/doc-3 - Feature-Checklist.md:generic-api-key:106
+e2ac2c870f9fc7fb9b0738cea0a1fab3b5a01a14:.backlog/docs/design/doc-71 - Design-Web-HTTP-API-v1.md:generic-api-key:32
+bd3fe6971d35450db844d456ce9216167137fbf4:.backlog/docs/doc-3 - Feature-Checklist.md:generic-api-key:106

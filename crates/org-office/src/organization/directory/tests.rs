@@ -580,6 +580,7 @@ fn two_members_with_one_handle_fail_closed_instead_of_picking_one() {
         .members
         .push(agent("TWIN", "Pixel twin", "PIXEL", AgentStatus::Active));
     assert_eq!(resolve_member(&snapshot, "pixel"), Err(AmbiguousHandle));
+    assert_eq!(resolve_member(&snapshot, "@pixel"), Err(AmbiguousHandle));
     // Their ids still name them, and `who` says it cannot answer rather than guess.
     assert!(resolve_member(&snapshot, &id("TWIN")).unwrap().is_some());
     let got = who(

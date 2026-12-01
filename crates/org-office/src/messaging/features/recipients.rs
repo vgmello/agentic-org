@@ -58,7 +58,12 @@ pub(in crate::messaging) fn resolve_send_target(
         return Ok((conv, persisted));
     }
     // 3. Employee (DM) by owner / id / handle
-    if let Ok(target_emp) = resolve_employee(employees, owner, trimmed) {
+    let employee = match resolve_employee(employees, owner, trimmed) {
+        Ok(employee) => Some(employee),
+        Err(error) if trimmed.starts_with('@') => return Err(refusal(error.code, error.message)),
+        Err(_) => None,
+    };
+    if let Some(target_emp) = employee {
         if !is_addressable_employee(target_emp) {
             return Err(refusal(
                 ErrorCode::UnknownRecipient,
