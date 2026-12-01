@@ -305,29 +305,27 @@ export class ActivityFeedController {
 	): void {
 		const seq = channel.beginFetch(showLoading);
 		const read = this.conversationAccess.begin(id);
+		const reportedDenials: (string | undefined)[] = [];
+		const inScope = () => !this.isStaleOrg(id) && this.conversationAccess.isInScope(read);
+		const onInboxDenied = (coverage: OpenMailboxCoverage) => {
+			if (inScope()) this.pruneChat(this.conversationAccess.reconcileInbox(read, coverage));
+		};
+		const onChatDenied = (conversationId: string | undefined) => {
+			if (!inScope() || reportedDenials.includes(conversationId)) return;
+			reportedDenials.push(conversationId);
+			this.conversationAccess.deny(conversationId);
+			this.pruneChat();
+		};
 		void this.activityApi
-			.feed(id, query, ACTIVITY_FEED_LIMIT, undefined, (coverage) => {
-				if (this.isStaleOrg(id) || !this.conversationAccess.isInScope(read)) return;
-				this.pruneChat(this.conversationAccess.reconcileInbox(read, coverage));
-			})
+			.feed(id, query, ACTIVITY_FEED_LIMIT, undefined, onInboxDenied, onChatDenied)
 			.then((res) => {
-				if (this.isStaleOrg(id) || !this.conversationAccess.isInScope(read)) return;
+				if (!inScope()) return;
 				const current = seq === channel.seq;
-				const { authorizedConversationIds: ids, inventoryDenied } = res;
-				if (inventoryDenied) this.conversationAccess.denyInventory();
-				const fresh = current && this.conversationAccess.isFresh(read);
-				const granted = ids && fresh && this.conversationAccess.reconcile(read, ids);
-				const denied = res.deniedConversationIds ?? [];
-				for (const conversationId of denied) this.conversationAccess.deny(conversationId);
-				const pruning = this.conversationAccess.reconcileInbox(
-					read,
-					current || res.openMailbox?.denied ? res.openMailbox : undefined,
-					current ? res.snoozedChat : undefined
-				);
-				if (inventoryDenied || denied.length || pruning || (ids && fresh)) this.pruneChat(pruning);
+				const access = this.conversationAccess.reconcileFeed(read, current, res, reportedDenials);
+				if (access.prune) this.pruneChat(access.pruning);
 				if (!current) return;
-				if (granted) this.scheduleInboxReconcile(id);
-				const rows = this.conversationAccess.feedRows(read, res.rows, fresh ? ids : undefined);
+				if (access.granted) this.scheduleInboxReconcile(id);
+				const rows = this.conversationAccess.feedRows(read, res.rows, access.visible);
 				const authorized = { rows, more: res.more };
 				if (channel.applySuccess(id, query, authorized)) this.deps.onBannerMayDismiss?.(id);
 				this.nowMs = Date.now();

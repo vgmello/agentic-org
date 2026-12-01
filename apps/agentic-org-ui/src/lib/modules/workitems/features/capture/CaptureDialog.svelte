@@ -25,13 +25,14 @@
 	import ConfirmDialog from '$lib/components/ConfirmDialog.svelte';
 	import { workItemsApi } from '../../api';
 	import { withDraftIdeationMarker } from '../../ideation';
-	import { TYPE_WORD, splitSteps, taskHref } from '../../present';
+	import { TYPE_WORD, taskHref } from '../../present';
 	import type { TaskRow, TaskType } from '../../types';
 	import { CaptureDraft, type CapturePayload } from './capture-draft.svelte';
 	import { reserveCaptureWrite, useWorkQueueCaptureAttempts } from './queue-capture-context';
 	import { assessTessIntakeRouting, buildTessDraftPrompt } from './composer-helpers';
 	import {
 		buildExistingComment,
+		captureDiscardHeading,
 		classifyChoicesError,
 		formatCaptureHeading,
 		formatCaptureSubmitLabel,
@@ -44,6 +45,7 @@
 	} from './capture-helpers';
 	import CaptureBugFields from './CaptureBugFields.svelte';
 	import CaptureChecklistField from './CaptureChecklistField.svelte';
+	import CaptureChecklistRecovery from './CaptureChecklistRecovery.svelte';
 	import CaptureChoicesBanner from './CaptureChoicesBanner.svelte';
 	import CaptureDescriptionField from './CaptureDescriptionField.svelte';
 	import CaptureFooter from './CaptureFooter.svelte';
@@ -287,7 +289,7 @@
 			open = true;
 			return;
 		}
-		if (isDirty && !unknownOpId) {
+		if (isDirty && !unknownOpId && !draft.checklistRecovery) {
 			open = true;
 			discardOpen = true;
 			return;
@@ -299,10 +301,7 @@
 		if (busy || addingId || checking) return;
 		discardOpen = false;
 		if (parkInQueue) queueAttempts?.release(organizationId, projectId, draft);
-		draft.unconfirmedCreate = undefined;
-		draft.addAttempt = undefined;
-		draft.formError = undefined;
-		draft.operationId = newId();
+		draft.discardAttempt();
 		clearAttachments();
 		open = false;
 	}
@@ -338,10 +337,7 @@
 		const routing = assessTessIntakeRouting(title, description, draftSteps, selectedAssigneeName);
 		const capturedTitle = title.trim();
 		const capturedType = type;
-		const stepsToAttach = [
-			...draftSteps,
-			...(draft.stepInput.trim() ? splitSteps(draft.stepInput) : [])
-		];
+		const stepsToAttach = draft.checklistInput;
 		const op = draft.operationId || newId();
 		const basePayload = draft.payload(op, effectiveTeamId, fixesTaskId, relatesToTaskId);
 		const payload =
@@ -400,10 +396,7 @@
 		const write = beginWrite();
 		if (!write) return;
 		const { owner, orgId, current, attached } = write;
-		const stepsToAttach = [
-			...draftSteps,
-			...(draft.stepInput.trim() ? splitSteps(draft.stepInput) : [])
-		];
+		const stepsToAttach = owner.checklistInput;
 		const payload =
 			retry ??
 			owner.payload(owner.operationId || newId(), effectiveTeamId, fixesTaskId, relatesToTaskId);
@@ -412,9 +405,10 @@
 		try {
 			const created = await workItemsApi.create(orgId, payload);
 			if (!current()) return;
-			if (attached()) await persistDraftSteps(orgId, created.id, stepsToAttach);
-			if (!current()) return;
 			owner.unconfirmedCreate = undefined;
+			if (attached()) await persistDraftSteps(orgId, created.id, stepsToAttach);
+			else if (write.preserveChecklist(created.ref, stepsToAttach)) return;
+			if (!current()) return;
 			const message = formatCreatedToast(owner.type, created.ref, owner.choices, owner.assigneeId);
 			if (!write.saved(message)) return;
 			toast.success(message);
@@ -450,6 +444,7 @@
 			if (!current()) return;
 			if (res.state === 'applied') {
 				owner.unconfirmedCreate = undefined;
+				if (write.preserveChecklist(res.ref, owner.checklistInput)) return;
 				const message = `${TYPE_WORD[owner.type]} ${res.ref} saved.`;
 				if (!write.saved(message)) return;
 				open = false;
@@ -524,152 +519,156 @@
 		onOpenAutoFocus={resetOnOpen}
 		class="max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-[var(--exec-cmdk-dialog-radius,12px)] bg-[var(--exec-cmdk-menu-bg,var(--surface))] [-webkit-backdrop-filter:var(--exec-cmdk-menu-blur,none)] [backdrop-filter:var(--exec-cmdk-menu-blur,none)] sm:max-w-xl [&_:is(input,textarea,select)]:bg-[var(--exec-well,var(--surface-raised))] [&_:is(input,textarea,select)]:outline-[var(--exec-border-hi,var(--line-strong))]"
 	>
-		<CaptureHeader
-			{dialogHeading}
-			{contextLabel}
-			{type}
-			disabled={draftLocked || !!files.length}
-			onask={shellAi ? askTessToScope : undefined}
-		/>
+		{#if draft.checklistRecovery}
+			<CaptureChecklistRecovery
+				{...draft.checklistRecovery}
+				onclose={() => (open = false)}
+				ondiscard={() => (discardOpen = true)}
+			/>
+		{:else}
+			<CaptureHeader
+				{dialogHeading}
+				{contextLabel}
+				{type}
+				disabled={draftLocked || !!files.length}
+				onask={shellAi ? askTessToScope : undefined}
+			/>
 
-		<CaptureChoicesBanner {choicesState} {choicesMessage} onretry={() => void loadChoices()} />
-		<!-- Cmd/Ctrl+Enter form shortcut handler -->
-		<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-		<form
-			class="flex flex-col gap-4"
-			onsubmit={submit}
-			onkeydown={handleFormKeydown}
-			onpaste={(event) => attachmentField?.paste(event)}
-			ondragover={(event) => attachmentField?.dragover(event)}
-			ondrop={(event) => attachmentField?.drop(event)}
-			novalidate
-		>
-			{#if allowTypeSwitch && !fixesTaskId}
-				<CaptureTypePicker
+			<CaptureChoicesBanner {choicesState} {choicesMessage} onretry={() => void loadChoices()} />
+			<!-- Cmd/Ctrl+Enter form shortcut handler -->
+			<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+			<form
+				class="flex flex-col gap-4"
+				onsubmit={submit}
+				onkeydown={handleFormKeydown}
+				onpaste={(event) => attachmentField?.paste(event)}
+				ondragover={(event) => attachmentField?.dragover(event)}
+				ondrop={(event) => attachmentField?.drop(event)}
+				novalidate
+			>
+				{#if allowTypeSwitch && !fixesTaskId}
+					<CaptureTypePicker
+						{uid}
+						{type}
+						disabled={draftLocked}
+						onselect={(value) => {
+							draft.type = value;
+							draft.fieldErrors = {};
+						}}
+					/>
+				{/if}
+
+				<CaptureTitleField
 					{uid}
 					{type}
 					disabled={draftLocked}
-					onselect={(value) => {
-						draft.type = value;
-						draft.fieldErrors = {};
-					}}
+					error={fieldErrors.title}
+					bind:ref={titleInput}
+					bind:title={draft.title}
 				/>
-			{/if}
 
-			<CaptureTitleField
-				{uid}
-				{type}
-				disabled={draftLocked}
-				error={fieldErrors.title}
-				bind:ref={titleInput}
-				bind:title={draft.title}
-			/>
-
-			<CaptureSimilarList
-				{type}
-				{similar}
-				{addingId}
-				busy={draftLocked || filesPending}
-				onadd={addToExisting}
-			/>
-
-			{#if type === 'bug'}
-				<CaptureBugFields
-					{uid}
-					disabled={draftLocked}
-					{checking}
-					whatHappenedError={fieldErrors.whatHappened}
-					bind:whatHappened={draft.whatHappened}
-					bind:expected={draft.expected}
-					bind:steps={draft.steps}
-					bind:environment={draft.environment}
-					bind:severity={draft.severity}
-					bind:whatHappenedInput
-				/>
-			{:else}
-				<CaptureDescriptionField
-					bind:this={descField}
-					{uid}
+				<CaptureSimilarList
 					{type}
-					employees={choices?.employees ?? []}
+					{similar}
+					{addingId}
+					busy={draftLocked || filesPending}
+					onadd={addToExisting}
+				/>
+
+				{#if type === 'bug'}
+					<CaptureBugFields
+						{uid}
+						disabled={draftLocked}
+						{checking}
+						whatHappenedError={fieldErrors.whatHappened}
+						bind:whatHappened={draft.whatHappened}
+						bind:expected={draft.expected}
+						bind:steps={draft.steps}
+						bind:environment={draft.environment}
+						bind:severity={draft.severity}
+						bind:whatHappenedInput
+					/>
+				{:else}
+					<CaptureDescriptionField
+						bind:this={descField}
+						{uid}
+						{type}
+						employees={choices?.employees ?? []}
+						disabled={draftLocked}
+						bind:description={draft.description}
+						bind:mentionedIds={draft.mentionedIds}
+						bind:assigneeId={draft.assigneeId}
+					/>
+				{/if}
+
+				{#key draft}
+					{@const owner = draft}
+					<AttachmentField
+						bind:this={attachmentField}
+						bind:items={owner.files}
+						{organizationId}
+						maxItems={TASK_ATTACHMENTS_MAX}
+						disabled={draftLocked}
+						retainPreviewsOnUnmount
+					/>
+				{/key}
+
+				<CaptureChecklistField
+					bind:this={checklistField}
+					{uid}
 					disabled={draftLocked}
-					bind:description={draft.description}
-					bind:mentionedIds={draft.mentionedIds}
+					{busy}
+					bind:draftSteps={draft.draftSteps}
+					bind:stepInput={draft.stepInput}
+				/>
+
+				<CaptureScopeFields
+					{uid}
+					{choices}
+					{choicesUnavailable}
+					disabled={draftLocked}
+					{selectedProject}
+					{effectiveTeamName}
+					teamError={fieldErrors.team}
+					bind:chosenProjectId={draft.chosenProjectId}
+					bind:chosenTeamId={draft.chosenTeamId}
+					bind:priority={draft.priority}
+					bind:assignedTeamId={draft.assignedTeamId}
 					bind:assigneeId={draft.assigneeId}
+					bind:teamSelect
 				/>
-			{/if}
 
-			{#key draft}
-				{@const owner = draft}
-				<AttachmentField
-					bind:this={attachmentField}
-					bind:items={owner.files}
-					{organizationId}
-					maxItems={TASK_ATTACHMENTS_MAX}
-					disabled={draftLocked}
-					retainPreviewsOnUnmount
+				<CaptureFooter
+					{type}
+					busy={busy || !!addingId}
+					{checking}
+					{unknownOpId}
+					replayCreate={!!addAttempt || (unconfirmedCreate?.replay ?? false)}
+					{choicesUnavailable}
+					bugSubmitDisabledReason={filesPending
+						? 'Finish uploading or remove failed attachments.'
+						: bugSubmitDisabledReason}
+					{submitLabel}
+					tessRoutingLabel={tessRouting?.label}
+					{formError}
+					showSendToTess={Boolean(notifications) && !files.length}
+					bind:createMore={draft.createMore}
+					oncancel={() => handleOpenChange(false)}
+					ondiscard={parkInQueue ? () => (discardOpen = true) : discardAttempt}
+					oncheckstatus={checkSaveStatus}
+					onsendtotess={() => void sendToTessAsync()}
 				/>
-			{/key}
-
-			<CaptureChecklistField
-				bind:this={checklistField}
-				{uid}
-				disabled={draftLocked}
-				{busy}
-				bind:draftSteps={draft.draftSteps}
-				bind:stepInput={draft.stepInput}
-			/>
-
-			<CaptureScopeFields
-				{uid}
-				{choices}
-				{choicesUnavailable}
-				disabled={draftLocked}
-				{selectedProject}
-				{effectiveTeamName}
-				teamError={fieldErrors.team}
-				bind:chosenProjectId={draft.chosenProjectId}
-				bind:chosenTeamId={draft.chosenTeamId}
-				bind:priority={draft.priority}
-				bind:assignedTeamId={draft.assignedTeamId}
-				bind:assigneeId={draft.assigneeId}
-				bind:teamSelect
-			/>
-
-			<CaptureFooter
-				{type}
-				busy={busy || !!addingId}
-				{checking}
-				{unknownOpId}
-				replayCreate={!!addAttempt || (unconfirmedCreate?.replay ?? false)}
-				{choicesUnavailable}
-				bugSubmitDisabledReason={filesPending
-					? 'Finish uploading or remove failed attachments.'
-					: bugSubmitDisabledReason}
-				{submitLabel}
-				tessRoutingLabel={tessRouting?.label}
-				{formError}
-				showSendToTess={Boolean(notifications) && !files.length}
-				bind:createMore={draft.createMore}
-				oncancel={() => handleOpenChange(false)}
-				ondiscard={parkInQueue ? () => (discardOpen = true) : discardAttempt}
-				oncheckstatus={checkSaveStatus}
-				onsendtotess={() => void sendToTessAsync()}
-			/>
-		</form>
+			</form>
+		{/if}
 	</DialogContent>
 </Dialog>
 
 <ConfirmDialog
 	bind:open={discardOpen}
-	title={unknownOpId
-		? 'Discard this save attempt?'
-		: type === 'bug'
-			? 'Discard this bug report?'
-			: type === 'request'
-				? 'Discard this unsaved request?'
-				: 'Discard this unsaved task?'}
-	description="Your unsaved text and attachments will be discarded."
+	title={captureDiscardHeading(type, !!unknownOpId, !!draft.checklistRecovery)}
+	description={draft.checklistRecovery
+		? 'The Work item will stay saved.'
+		: 'Your unsaved text and attachments will be discarded.'}
 	confirmLabel="Discard"
 	busyLabel="Discarding…"
 	destructive

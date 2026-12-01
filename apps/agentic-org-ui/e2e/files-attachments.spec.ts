@@ -431,6 +431,96 @@ test(
 	}
 );
 
+test('TASK-98.5: definitive file validation lets the same upload be corrected', async ({
+	page
+}) => {
+	const registrations: Record<string, unknown>[] = [];
+	let uploads = 0;
+	let saved: Record<string, unknown> | undefined;
+	await page.route(`**${base}/attachments`, (route) =>
+		route
+			.fulfill({
+				status: 201,
+				json: { result: { ...baseFile, upload_id: uploadId } }
+			})
+			.then(() => {
+				uploads++;
+			})
+	);
+	await page.route(`**${base}/files**`, async (route) => {
+		if (route.request().method() === 'GET') {
+			return route.fulfill({ json: { result: { attachments: saved ? [saved] : [] } } });
+		}
+		const body = route.request().postDataJSON();
+		registrations.push(body);
+		if (registrations.length <= 2) {
+			return route.fulfill({
+				status: 503,
+				json: { error: { code: 'unavailable', message: 'Save could not be confirmed.' } }
+			});
+		}
+		if (registrations.length === 3) {
+			return route.fulfill({
+				status: 400,
+				json: { error: { code: 'invalid_request', message: 'Correct the description.' } }
+			});
+		}
+		saved = {
+			...baseFile,
+			id: privateId,
+			scope: 'user_private',
+			target_kind: 'user_private',
+			title: body.title
+		};
+		return route.fulfill({ status: 201, json: { result: { attachment: saved } } });
+	});
+
+	await signInAsAdmin(page, [org]);
+	await enterMockedOrganization(page, org.name);
+	await visit(page, '/files');
+	await expect(page.getByText('No files here yet')).toBeVisible();
+	await page
+		.locator('input[type=file]')
+		.setInputFiles({ name: 'draft.docx', mimeType: mime, buffer: contents });
+	const staged = page.getByTestId('staged-attachment');
+	await expect(staged).toHaveAttribute('data-status', 'ready');
+	const title = page.getByLabel('Title (optional)');
+	const description = page.getByLabel('Description', { exact: true });
+	const status = page.getByLabel('Status', { exact: true });
+	const save = page.getByRole('button', { name: 'Save file', exact: true });
+	const retry = page.getByRole('button', { name: 'Retry original save', exact: true });
+	await title.fill('Release notes');
+	await description.fill('Release\tchecklist');
+	await status.selectOption('review');
+	await save.click();
+
+	await retry.click();
+	await expect(title).toBeDisabled();
+	await expect(description).toBeDisabled();
+	await expect(retry).toBeEnabled();
+	await retry.click();
+	await expect(
+		page.getByRole('alert').filter({ hasText: 'Correct the description.' })
+	).toBeVisible();
+	await expect(description).toBeEditable();
+	await expect(description).toHaveValue('Release\tchecklist');
+	await expect(title).toHaveValue('Release notes');
+	await expect(status).toHaveValue('review');
+	await expect(staged).toHaveAttribute('data-status', 'ready');
+	await expect(retry).toHaveCount(0);
+	await description.fill('Release checklist');
+	await save.click();
+	await expect(page.getByRole('heading', { name: 'Release notes' })).toBeVisible();
+	expect(registrations).toHaveLength(4);
+	expect(registrations.slice(1, 3)).toEqual([registrations[0], registrations[0]]);
+	expect(registrations[3]).toMatchObject({
+		...registrations[0],
+		description: 'Release checklist',
+		command_id: expect.not.stringMatching(String(registrations[0].command_id))
+	});
+	expect(uploads).toBe(1);
+});
+
 test(
 	'TASK-98.5: an expired registration can replace the upload after exact replay',
 	{ tag: '@webkit' },

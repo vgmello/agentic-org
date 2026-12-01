@@ -496,14 +496,21 @@ describe('createHttpActivityApi', () => {
 		}
 	);
 
-	it.each([403, 404])('delivers Inbox HTTP %s while Work is still pending', async (status) => {
+	it.each([
+		{ source: 'inbox', status: 403 },
+		{ source: 'inbox', status: 404 },
+		{ source: 'inventory', status: 403 },
+		{ source: 'history', status: 404 }
+	])('delivers $source HTTP $status while Work is pending', async ({ source, status }) => {
 		const pendingWork = Promise.withResolvers<void>();
 		const http = {
-			read: async (path: string) =>
-				path.endsWith('/inbox')
-					? { status, body: {} }
-					: { status: 200, body: { result: { conversations: [] } } },
-			submit: vi.fn()
+			read: async (path: string) => {
+				if (path.endsWith('/inbox')) return { status: source === 'inbox' ? status : 503, body: {} };
+				if (source === 'inventory') return { status, body: {} };
+				const conversations = source === 'history' ? [{ id: 'conv' }] : [];
+				return { status: 200, body: { result: { conversations } } };
+			},
+			submit: async () => ({ status, body: {} })
 		};
 		const api = createHttpActivityApi({
 			http,
@@ -516,12 +523,21 @@ describe('createHttpActivityApi', () => {
 			},
 			inboxApi: createHttpInboxApi({ http })
 		});
-		const onRefusal = vi.fn();
-		const feed = api.feed('org-1', { kind: 'all' }, 50, undefined, onRefusal);
+		const onInboxRefusal = vi.fn();
+		const onChatRefusal = vi.fn();
+		const feed = api.feed('org-1', { kind: 'all' }, 50, undefined, onInboxRefusal, onChatRefusal);
 		try {
-			await vi.waitFor(() =>
-				expect(onRefusal).toHaveBeenCalledExactlyOnceWith({ references: [], denied: true })
-			);
+			await vi.waitFor(() => {
+				if (source === 'inbox') {
+					expect(onInboxRefusal).toHaveBeenCalledExactlyOnceWith({ references: [], denied: true });
+					expect(onChatRefusal).not.toHaveBeenCalled();
+				} else {
+					expect(onChatRefusal).toHaveBeenCalledExactlyOnceWith(
+						source === 'history' ? 'conv' : undefined
+					);
+					expect(onInboxRefusal).not.toHaveBeenCalled();
+				}
+			});
 		} finally {
 			pendingWork.resolve();
 		}

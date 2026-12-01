@@ -38,6 +38,11 @@ export function reserveCaptureWrite(
 		orgId,
 		attached,
 		current: lease?.owns ?? attached,
+		preserveChecklist(taskRef: string, steps: string[]) {
+			if (!lease || steps.length === 0) return false;
+			owner.preserveChecklist(taskRef, steps);
+			return true;
+		},
 		saved(message: string) {
 			lease?.release();
 			if (attached()) return true;

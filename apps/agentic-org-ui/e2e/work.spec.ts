@@ -78,6 +78,21 @@ test('TASK-98.5: reopen an unconfirmed task after queue navigation and retry the
 	await expect(page.getByText('Task T-A60 saved.', { exact: true })).toBeVisible();
 });
 
+test('TASK-98.5: save a checklist with a Work create that stays in capture', async ({ page }) => {
+	await open(page);
+	await page.getByRole('button', { name: 'New task' }).click();
+	const dialog = page.getByRole('dialog', { name: /New task/ });
+	await dialog.getByLabel('Title').fill('Review the release checklist');
+	await dialog.getByLabel('Accountable team').selectOption('platform');
+	await dialog.getByLabel('Acceptance criteria (optional)').fill('Confirm the attached steps');
+	await dialog.getByRole('button', { name: 'Create task' }).click();
+	await expect(dialog).toBeHidden();
+	await expect(page.getByText('Task T-A60 saved.', { exact: true })).toBeVisible();
+
+	await visit(page, '/work/T-A60');
+	await expect(page.getByTestId('checklist-section')).toContainText('Confirm the attached steps');
+});
+
 test('TASK-98.5: retry an unconfirmed text-only create with its original operation', async ({
 	page
 }) => {
@@ -326,10 +341,12 @@ test('TASK-98.5: switching organizations clears the global Work capture attempt'
 
 type HeldCapture = { ready: Promise<void>; release: () => void; stepWrites: number };
 
-test('TASK-98.5: a late Work create cannot add checklist steps after leaving capture', async ({
-	page
+test('TASK-98.5: preserve unsaved checklist steps when Work create finishes away from capture', async ({
+	page,
+	context
 }) => {
 	await open(page);
+	await context.grantPermissions(['clipboard-read', 'clipboard-write']);
 	await page.evaluate(async () => {
 		const path = '/e2e/fakes/modules/workitems.ts';
 		const { workItemsApi } = (await import(path)) as typeof import('./fakes/modules/workitems');
@@ -350,7 +367,8 @@ test('TASK-98.5: a late Work create cannot add checklist steps after leaving cap
 			return addSteps(...args);
 		};
 	});
-	await page.getByRole('button', { name: 'New task' }).click();
+	const newTask = page.getByRole('button', { name: 'New task' });
+	await newTask.click();
 	const dialog = page.getByRole('dialog', { name: /New task/ });
 	await dialog.getByLabel('Title').fill('A save that finishes after leaving');
 	await dialog.getByLabel('Accountable team').selectOption('platform');
@@ -376,6 +394,39 @@ test('TASK-98.5: a late Work create cannot add checklist steps after leaving cap
 	});
 	expect(stepWrites).toBe(0);
 	await expect(page.getByText(/Task T-A\d+ saved\./)).toHaveCount(0);
+
+	await page.getByRole('link', { name: 'Work', exact: true }).click();
+	await newTask.click();
+	const recovered = page.getByRole('dialog', { name: 'Checklist for T-A60' });
+	await expect(
+		recovered.getByRole('status').filter({ hasText: 'T-A60 was created' })
+	).toBeVisible();
+	const unsaved = recovered.getByRole('textbox', { name: 'Unsaved checklist steps' });
+	await expect(unsaved).toHaveValue('Write only while capture is open');
+	await expect(recovered.getByRole('button', { name: /^Create|Retry save/ })).toHaveCount(0);
+	await recovered.getByRole('button', { name: 'Copy steps' }).click();
+	expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
+		'Write only while capture is open'
+	);
+	await recovered.getByRole('link', { name: 'Open T-A60' }).click();
+	await expect(page).toHaveURL(/\/work\/T-A60$/);
+	await expect(
+		page.getByRole('heading', { name: /A save that finishes after leaving/ })
+	).toBeVisible();
+	expect(
+		await page.evaluate(
+			() => (window as typeof window & { __heldCapture: HeldCapture }).__heldCapture.stepWrites
+		)
+	).toBe(0);
+	const add = page.getByRole('textbox', { name: 'Add step', exact: true });
+	await add.fill('Write only while capture is open');
+	await add.press('Enter');
+	await expect(page.getByText('Write only while capture is open', { exact: true })).toBeVisible();
+	expect(
+		await page.evaluate(
+			() => (window as typeof window & { __heldCapture: HeldCapture }).__heldCapture.stepWrites
+		)
+	).toBe(1);
 });
 
 async function selectSavedFilter(page: Page, id: string) {

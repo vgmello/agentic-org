@@ -6,7 +6,7 @@ import {
 	openMailboxRecord,
 	rowConversationId
 } from '../../conversation-identity';
-import type { ActivityRow } from '../../types';
+import type { ActivityFeedResult, ActivityRow } from '../../types';
 
 export interface InboxPruning {
 	openInbox: boolean;
@@ -22,6 +22,7 @@ export class ConversationAccess {
 	private scopeStartedAfter = 0;
 	private latestListing = 0;
 	private deniedThrough = 0;
+	private readonly conversationDenials = new Map<string, number>();
 	private latestMailbox = 0;
 	private openInboxDeniedThrough = 0;
 	private mailboxReferences = new Set<string>();
@@ -34,6 +35,7 @@ export class ConversationAccess {
 		if (organizationId !== this.organizationId) {
 			this.organizationId = organizationId;
 			this.allowed.clear();
+			this.conversationDenials.clear();
 			this.latestListing = 0;
 			this.latestMailbox = 0;
 			this.openInboxDeniedThrough = this.sequence;
@@ -58,14 +60,47 @@ export class ConversationAccess {
 		return read > this.deniedThrough;
 	}
 
-	deny(conversationId: string): void {
-		this.allowed.delete(conversationId);
+	private isConversationFresh(read: number, conversationId: string): boolean {
+		return read > (this.conversationDenials.get(conversationId) ?? 0);
+	}
+
+	deny(conversationId?: string): void {
+		if (conversationId !== undefined) {
+			this.allowed.delete(conversationId);
+			this.conversationDenials.set(conversationId, this.sequence);
+			return;
+		}
+		this.allowed.clear();
+		this.conversationDenials.clear();
 		this.deniedThrough = this.sequence;
 	}
 
-	denyInventory(): void {
-		this.allowed.clear();
-		this.deniedThrough = this.sequence;
+	reconcileFeed(
+		read: number,
+		current: boolean,
+		result: ActivityFeedResult,
+		reportedDenials: readonly (string | undefined)[]
+	) {
+		const { authorizedConversationIds: ids, openMailbox, snoozedChat } = result;
+		const inventoryDenied = result.inventoryDenied && !reportedDenials.includes(undefined);
+		if (inventoryDenied) this.deny();
+		const fresh = current && this.isFresh(read);
+		const granted = ids && fresh && this.reconcile(read, ids);
+		// A later read may have restored access after earlier denials were already applied.
+		const denied =
+			result.deniedConversationIds?.filter((id) => !reportedDenials.includes(id)) ?? [];
+		for (const id of denied) this.deny(id);
+		const pruning = this.reconcileInbox(
+			read,
+			current || openMailbox?.denied ? openMailbox : undefined,
+			current ? snoozedChat : undefined
+		);
+		return {
+			granted,
+			pruning,
+			prune: inventoryDenied || denied.length > 0 || pruning || (ids && fresh),
+			visible: fresh ? ids : undefined
+		};
 	}
 
 	reconcileInbox(
@@ -153,7 +188,10 @@ export class ConversationAccess {
 				(!row.fromOpenInbox || read > this.openInboxDeniedThrough) &&
 				(!row.openMailbox || read >= this.latestMailbox) &&
 				this.acceptsSnoozed(read, row.snoozedChatMessageId) &&
-				(!conversationId || (ids?.has(conversationId) && this.allows(conversationId)))
+				(!conversationId ||
+					(ids?.has(conversationId) &&
+						this.isConversationFresh(read, conversationId) &&
+						this.allows(conversationId)))
 			);
 		});
 		this.observeSnoozed(read, incoming);
@@ -161,10 +199,15 @@ export class ConversationAccess {
 	}
 
 	mergeInbox(read: number, items: InboxItem[], current: InboxItem[] = []): InboxItem[] {
-		const shouldCarry = (item: InboxItem) =>
-			(item.fromOpenInbox === true && read <= this.openInboxDeniedThrough) ||
-			(Boolean(openMailboxRecord(item)) && read < this.latestMailbox) ||
-			(Boolean(inboxConversationId(item)) && !this.isFresh(read));
+		const shouldCarry = (item: InboxItem) => {
+			const conversationId = inboxConversationId(item);
+			return (
+				(item.fromOpenInbox === true && read <= this.openInboxDeniedThrough) ||
+				(Boolean(openMailboxRecord(item)) && read < this.latestMailbox) ||
+				(conversationId !== undefined &&
+					(!this.isFresh(read) || !this.isConversationFresh(read, conversationId)))
+			);
+		};
 		const incoming = items.filter(
 			(item) =>
 				!shouldCarry(item) &&
@@ -186,8 +229,8 @@ export class ConversationAccess {
 	/** Returns whether the fresh listing grants access to any previously unavailable conversation. */
 	reconcile(read: number, ids: readonly string[]): boolean {
 		if (!this.isFresh(read) || read < this.latestListing) return false;
-		const next = new Set(ids);
-		const added = ids.some((id) => !this.allowed.has(id));
+		const next = new Set(ids.filter((id) => this.isConversationFresh(read, id)));
+		const added = ids.some((id) => next.has(id) && !this.allowed.has(id));
 		for (const id of this.allowed) {
 			if (next.has(id)) continue;
 			this.allowed.delete(id);

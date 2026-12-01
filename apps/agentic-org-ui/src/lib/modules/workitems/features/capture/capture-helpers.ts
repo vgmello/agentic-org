@@ -161,6 +161,13 @@ export function scheduleSimilarSearch(
 	};
 }
 
+export function captureDiscardHeading(type: TaskType, unconfirmed: boolean, checklist: boolean) {
+	if (checklist) return 'Discard this checklist draft?';
+	if (unconfirmed) return 'Discard this save attempt?';
+	if (type === 'bug') return 'Discard this bug report?';
+	return `Discard this unsaved ${type === 'request' ? 'request' : 'task'}?`;
+}
+
 export async function persistDraftSteps(
 	organizationId: string,
 	taskId: string,

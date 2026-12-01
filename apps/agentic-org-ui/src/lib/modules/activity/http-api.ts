@@ -184,14 +184,27 @@ function buildChatRows(
 export function createHttpActivityApi(deps: HttpActivityApiDeps): ActivityApi {
 	const threadListeners = new Set<(organizationId: string) => void>();
 
+	function ensureCurrent(generation: number | undefined, signal?: AbortSignal): void {
+		signal?.throwIfAborted();
+		if (generation !== deps.sessionGeneration?.()) {
+			throw {
+				source: 'api',
+				code: 'unavailable',
+				message: 'The Activity session changed.'
+			} satisfies AppError;
+		}
+	}
+
 	async function collectRows(
 		organizationId: string,
 		scope: ActivityScope,
 		signal?: AbortSignal,
-		onOpenMailboxDenied?: (coverage: OpenMailboxCoverage) => void
+		onOpenMailboxDenied?: (coverage: OpenMailboxCoverage) => void,
+		onConversationDenied?: (conversationId: string | undefined) => void
 	) {
 		const generation = deps.sessionGeneration?.();
 		const { snapshot } = await deps.orgApi.view(organizationId, signal);
+		ensureCurrent(generation, signal);
 		let openMailbox: OpenMailboxCoverage | undefined;
 		let snoozedChat: SnoozedChatCoverage | undefined;
 		const [workRes, inboxRes, chatRes] = await Promise.allSettled([
@@ -208,9 +221,11 @@ export function createHttpActivityApi(deps: HttpActivityApiDeps): ActivityApi {
 				},
 				(coverage) => (snoozedChat = coverage)
 			),
-			readChatFeed(deps.http, organizationId, scope, signal)
+			readChatFeed(deps.http, organizationId, scope, signal, (conversationId) => {
+				if (generation === deps.sessionGeneration?.()) onConversationDenied?.(conversationId);
+			})
 		]);
-		if (signal?.aborted) signal.throwIfAborted();
+		ensureCurrent(generation, signal);
 
 		const chat = chatRes.status === 'fulfilled' ? chatRes.value : undefined;
 		const inventoryDenied = chat?.inventoryDenied;
@@ -246,7 +261,8 @@ export function createHttpActivityApi(deps: HttpActivityApiDeps): ActivityApi {
 			query: ActivityQuery,
 			limit: number,
 			signal?: AbortSignal,
-			onOpenMailboxDenied?: (coverage: OpenMailboxCoverage) => void
+			onOpenMailboxDenied?: (coverage: OpenMailboxCoverage) => void,
+			onConversationDenied?: (conversationId: string | undefined) => void
 		): Promise<ActivityPage> {
 			const {
 				rows,
@@ -257,7 +273,13 @@ export function createHttpActivityApi(deps: HttpActivityApiDeps): ActivityApi {
 				deniedConversationIds,
 				openMailbox,
 				snoozedChat
-			} = await collectRows(organizationId, query, signal, onOpenMailboxDenied);
+			} = await collectRows(
+				organizationId,
+				query,
+				signal,
+				onOpenMailboxDenied,
+				onConversationDenied
+			);
 			const matching = rows.filter((row) => matchesQuery(row, query));
 			return {
 				rows: matching.slice(0, limit),
@@ -296,22 +318,13 @@ export function createHttpActivityApi(deps: HttpActivityApiDeps): ActivityApi {
 			onConversationDenied?: () => void
 		): Promise<ActivityThread> {
 			const generation = deps.sessionGeneration?.();
-			const ensureCurrent = () => {
-				signal?.throwIfAborted();
-				if (generation !== deps.sessionGeneration?.()) {
-					throw {
-						source: 'api',
-						code: 'unavailable',
-						message: 'The Activity session changed.'
-					} satisfies AppError;
-				}
-			};
+			const ensureThreadCurrent = () => ensureCurrent(generation, signal);
 			const deny = () => {
 				if (generation === deps.sessionGeneration?.()) onConversationDenied?.();
 			};
 			const read = async () => {
 				const { snapshot } = await deps.orgApi.view(organizationId, signal);
-				ensureCurrent();
+				ensureThreadCurrent();
 				const chat = await readChatFeed(
 					deps.http,
 					organizationId,
@@ -322,10 +335,10 @@ export function createHttpActivityApi(deps: HttpActivityApiDeps): ActivityApi {
 				return { snapshot, chat };
 			};
 			const { snapshot, chat } = await read().catch((error) => {
-				ensureCurrent();
+				ensureThreadCurrent();
 				throw error;
 			});
-			ensureCurrent();
+			ensureThreadCurrent();
 			const conv = chat.conversations[0];
 			if (!conv) {
 				deny();

@@ -222,7 +222,7 @@ function createBoundedJsonHttp(
 				})()
 			]);
 		} catch (error) {
-			if (controller.signal.reason === callerCancelled && observedRefusal) return observedRefusal;
+			if (controller.signal.aborted && observedRefusal) return observedRefusal;
 			// The preflight marker is valid only before send, even for a faulty injected fetch/stream.
 			if (error instanceof NotDispatchedError)
 				throw new Error('Request failed after possible dispatch');

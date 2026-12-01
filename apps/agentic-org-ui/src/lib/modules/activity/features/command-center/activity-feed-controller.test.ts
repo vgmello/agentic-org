@@ -150,6 +150,79 @@ describe('ActivityFeedController race & disposal guards', () => {
 		expect(ctrl.directInboxItems?.map(({ id }) => id)).toEqual(['linked', 'work-inbox']);
 	});
 
+	it('prunes an early Chat refusal without dropping unrelated authorized rows or replaying the refusal', async () => {
+		const target = { id: 'root', conversationId: 'conv', with: 'Channel' };
+		const chat: ActivityRow = { ...sampleRow('chat'), kind: 'conversation', thread: target };
+		const sibling = { ...chat, id: 'other', thread: { ...target, conversationId: 'other' } };
+		const visible = {
+			rows: [chat, sibling],
+			more: 0,
+			authorizedConversationIds: ['conv', 'other']
+		};
+		const blocked = {
+			rows: [sibling],
+			more: 0,
+			authorizedConversationIds: ['other'],
+			deniedConversationIds: ['conv']
+		};
+		let source = Promise.resolve<ActivityFeedResult>(visible);
+		let deny: ((conversationId: string | undefined) => void) | undefined;
+		const ctrl = new ActivityFeedController({
+			activityApi: {
+				feed: (_id, _query, _limit, _signal, _onInboxDenied, onChatDenied) => {
+					deny = onChatDenied;
+					return source;
+				}
+			},
+			inboxApi: { list: async () => [] },
+			getOrganizationId: () => 'org-a',
+			getActiveAllQuery: () => ({ kind: 'all' }),
+			getActiveDecisionQuery: () => ({ kind: 'decision' }),
+			isDecisionTabActive: () => true,
+			refreshShell: async () => undefined
+		});
+		const cold = deferred<ActivityFeedResult>();
+		source = cold.promise;
+		ctrl.fetchMainFeed('org-a', { kind: 'all' }, true);
+		deny?.('conv');
+		cold.resolve(blocked);
+		await source;
+		expect(ctrl.activityRows).toEqual([sibling]);
+
+		source = Promise.resolve(visible);
+		ctrl.fetchMainFeed('org-a', { kind: 'all' }, false);
+		await source;
+		expect(ctrl.activityRows).toEqual(visible.rows);
+
+		const first = deferred<ActivityFeedResult>();
+		source = first.promise;
+		ctrl.fetchMainFeed('org-a', { kind: 'all' }, false);
+		deny?.('conv');
+		expect(ctrl.activityRows).toEqual([sibling]);
+		const newlyGranted = { ...sibling, id: 'new', thread: { ...target, conversationId: 'new' } };
+		first.resolve({
+			...blocked,
+			rows: [sibling, newlyGranted],
+			authorizedConversationIds: ['other', 'new']
+		});
+		await source;
+		expect(ctrl.activityRows).toEqual([sibling, newlyGranted]);
+
+		const later = deferred<ActivityFeedResult>();
+		source = later.promise;
+		ctrl.fetchDecisionFeed('org-a', { kind: 'decision' }, true);
+		deny?.('conv');
+		ctrl.denyConversation('org-a', 'other');
+		source = Promise.resolve(visible);
+		ctrl.fetchMainFeed('org-a', { kind: 'all' }, false);
+		await source;
+		expect(ctrl.activityRows).toEqual(visible.rows);
+		later.resolve(blocked);
+		await later.promise;
+		expect(ctrl.activityRows).toEqual(visible.rows);
+		expect(ctrl.decisionRows).toEqual([]);
+	});
+
 	it.each(['conversation', 'inventory'])(
 		'applies an earlier-started %s denial after a newer listing and fences pending grants',
 		async (kind) => {

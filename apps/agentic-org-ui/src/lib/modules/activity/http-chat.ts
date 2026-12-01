@@ -120,12 +120,13 @@ export async function readChatFeed(
 	organizationId: string,
 	selection: ActivityScope | (ActivityThreadTarget & { cursor?: number }),
 	signal?: AbortSignal,
-	onConversationDenied?: () => void
+	onConversationDenied?: (conversationId: string | undefined) => void
 ) {
 	const base = `/api/v1/organizations/${encodeURIComponent(organizationId)}/chat`;
 	const thread = 'conversationId' in selection ? selection : undefined;
 	const convReply = await http.read(`${base}/conversations`, signal);
 	if (convReply.status === 403 || convReply.status === 404) {
+		onConversationDenied?.(thread?.conversationId);
 		if (!thread) {
 			return {
 				inventoryDenied: true,
@@ -137,7 +138,6 @@ export async function readChatFeed(
 				nextCursor: undefined
 			};
 		}
-		onConversationDenied?.();
 	}
 	signal?.throwIfAborted();
 	const convResult = unwrapGatewayResult(convReply, 'Conversations could not be loaded.');
@@ -175,8 +175,8 @@ export async function readChatFeed(
 				};
 				const reply = await http.submit(`${base}/messages/list`, body, signal);
 				if (reply.status === 403 || reply.status === 404) {
+					onConversationDenied?.(conv.id);
 					if (!thread) return { messages: [], denied: true };
-					onConversationDenied?.();
 				}
 				signal?.throwIfAborted();
 				const res = unwrapGatewayResult(reply, 'Messages could not be loaded.');
@@ -199,7 +199,9 @@ export async function readChatFeed(
 			} catch (err) {
 				if (signal?.aborted || thread) throw err;
 				const { code } = toAppError(err);
-				return { messages: [], denied: code === 'not_found' || code === 'not_authorized' };
+				const denied = code === 'not_found' || code === 'not_authorized';
+				if (denied) onConversationDenied?.(conv.id);
+				return { messages: [], denied };
 			}
 		})
 	);

@@ -16,13 +16,14 @@ import type {
 
 /** The merged, authorized Activity feed (our-org-in-the-app §6, §6.1). */
 export interface ActivityApi {
-	/** Matching rows newest first. When supplied, the callback receives Inbox refusal immediately. */
+	/** Matching rows newest first. Callbacks report confirmed refusals while other reads are pending. */
 	feed(
 		organizationId: string,
 		query: ActivityQuery,
 		limit: number,
 		signal?: AbortSignal,
-		onOpenMailboxDenied?: (coverage: OpenMailboxCoverage) => void
+		onOpenMailboxDenied?: (coverage: OpenMailboxCoverage) => void,
+		onConversationDenied?: (conversationId: string | undefined) => void
 	): Promise<ActivityPage>;
 	/** The teams, members and projects the filters offer. */
 	options(organizationId: string): Promise<ActivityOptions>;
@@ -103,14 +104,14 @@ const gatewayActivityApi = createHttpActivityApi({
 					path.endsWith('/chat/conversations') ? { retainRefusalOnCancel: true } : undefined
 				),
 		submit: (path, body, signal) => {
-			const thread = asRec(body);
-			const scopedThread =
+			const history = asRec(body);
+			const scopedHistory =
 				path.endsWith('/chat/messages/list') &&
-				asStr(thread?.conversation) &&
-				asStr(thread?.thread_id);
+				asStr(history?.conversation) &&
+				(asStr(history?.thread_id) || history?.top_level_only === true);
 			return appSession
 				.controller()
-				.submit(path, body, signal, scopedThread ? { retainRefusalOnCancel: true } : undefined);
+				.submit(path, body, signal, scopedHistory ? { retainRefusalOnCancel: true } : undefined);
 		}
 	},
 	orgApi,
@@ -125,9 +126,16 @@ const gatewayActivityApi = createHttpActivityApi({
 // Production routes through the signed-in browser gateway and fails closed when signed out.
 // Under `bun run dev:mock`, `e2e/fakes/modules/activity.ts` stands in for this file.
 export const activityApi: ActivityApi = Object.freeze<ActivityApi>({
-	feed: (organizationId, query, limit, signal, onOpenMailboxDenied) =>
+	feed: (organizationId, query, limit, signal, onOpenMailboxDenied, onConversationDenied) =>
 		signedInSession()
-			? gatewayActivityApi.feed(organizationId, query, limit, signal, onOpenMailboxDenied)
+			? gatewayActivityApi.feed(
+					organizationId,
+					query,
+					limit,
+					signal,
+					onOpenMailboxDenied,
+					onConversationDenied
+				)
 			: unavailableCall(),
 	options: (organizationId) =>
 		signedInSession() ? gatewayActivityApi.options(organizationId) : unavailableCall(),

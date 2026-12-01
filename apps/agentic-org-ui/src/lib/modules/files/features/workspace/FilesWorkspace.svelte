@@ -191,16 +191,14 @@
 			}
 			return;
 		}
+		const replay = pendingRegistration && registration === pendingRegistration;
+		const httpStatus = err && typeof err === 'object' && 'status' in err ? err.status : undefined;
 		if (
-			pendingRegistration &&
-			registration === pendingRegistration &&
+			replay &&
 			failure.source === 'api' &&
 			failure.code === 'not_found' &&
 			failure.message === 'attachment not found' &&
-			err &&
-			typeof err === 'object' &&
-			'status' in err &&
-			err.status === 404
+			httpStatus === 404
 		) {
 			// The Office looks up an exact registration before reading the stage. A project
 			// target can also be hidden, so its writer must still be confirmed.
@@ -219,6 +217,16 @@
 			await files.reload();
 			return;
 		}
+		if (
+			replay &&
+			failure.source === 'api' &&
+			failure.code === 'invalid_request' &&
+			(httpStatus === 400 || httpStatus === 422)
+		) {
+			pendingRegistration = undefined;
+			attempt = undefined;
+		}
+
 		if (registration && unconfirmed && !(err instanceof NotDispatchedError)) {
 			pendingRegistration = registration;
 		}
