@@ -775,6 +775,15 @@ fn messaging_pass1_security_mentions_reactions_snooze_and_org_changes_regression
                 .unwrap()
                 .unwrap();
         }
+        let (deadlines, _) = store.read(ListActiveSnoozeDeadlinesRead).unwrap();
+        assert_eq!(
+            deadlines,
+            [&dm_msg_id, &dm_msg_2].map(|mid| (
+                mid.clone(),
+                ada.as_str().to_owned(),
+                "2026-11-21T12:05:00.000Z".to_owned(),
+            ))
+        );
         let woken = store
             .run(MailboxCheckNotifyOp {
                 here: here.clone(),
@@ -791,6 +800,11 @@ fn messaging_pass1_security_mentions_reactions_snooze_and_org_changes_regression
             2,
             "{engine:?}: both snoozed messages must wake"
         );
+        assert!(store
+            .read(ListActiveSnoozeDeadlinesRead)
+            .unwrap()
+            .0
+            .is_empty());
 
         // Finding #8: OrgChangesAfterRead returns real MemberUpserted (never Unknown/stub).
         let (org_changes, _) = store
@@ -1339,6 +1353,152 @@ fn snooze_transition_op(
     }
 }
 
+#[test]
+fn mailbox_replay_and_state_change_keep_the_assigned_local_sequence() {
+    use org_office::testkit_support::store_open::messaging_ops::MailboxCommitInput;
+
+    for engine in engines() {
+        let place = Place::new();
+        let (store, owner, ada) = seed_org_with_two_people(&place, engine);
+        let here = identity();
+        let message_id = id(680).as_str().to_owned();
+        let now = "2026-11-21T12:00:00.000Z";
+        let message: org_proto::msg::Message = serde_json::from_value(serde_json::json!({
+            "header": {
+                "id": message_id,
+                "thread_id": message_id,
+                "from_member_id": ada,
+                "from_display_name": "Ada",
+                "to_member_id": owner,
+                "to_display_name": "Owner",
+                "kind": "msg",
+                "priority": "normal",
+                "urgent": false,
+                "created_at": now,
+                "body_bytes": 5,
+                "local_seq": 70,
+                "state": "unread"
+            },
+            "body": "Hello"
+        }))
+        .unwrap();
+        let commit = || CommitMailboxMessageOp {
+            here: here.clone(),
+            input: MailboxCommitInput {
+                message: message.clone(),
+                origin_office_id: here.office_id.as_str().to_owned(),
+                origin_incarnation: "inc-1".into(),
+                origin_seq: Some(70),
+                org_position: org_proto::Position { epoch: 1, seq: 2 },
+                content_hash: "a".repeat(64),
+                initial_state: MessageLifecycleState::Unread,
+            },
+        };
+        let inserted = store.run(commit()).unwrap().unwrap();
+        assert!(inserted.inserted);
+        assert_eq!(inserted.stored.origin_seq, 70);
+        let assigned = inserted.stored.message.header.local_seq;
+        assert_eq!(assigned, 1);
+
+        let replay = store.run(commit()).unwrap().unwrap();
+        assert!(!replay.inserted);
+        assert_eq!(replay.stored.message.header.local_seq, assigned);
+
+        let read = store
+            .run(snooze_transition_op(
+                &here,
+                &message_id,
+                &owner,
+                MessageLifecycleState::Read,
+                None,
+                None,
+                now,
+            ))
+            .unwrap()
+            .unwrap();
+        assert_eq!(read.local_seq, assigned);
+        assert_eq!(read.state, MessageLifecycleState::Read);
+        store.close().unwrap();
+    }
+}
+
+#[test]
+fn applying_a_recipient_snapshot_leaves_unchanged_delivery_rows_intact() {
+    let place = Place::new();
+    let (store, owner, ada) = seed_org_with_two_people(&place, sqlite_engine());
+    let here = identity();
+    let now = "2026-11-21T12:00:00.000Z";
+    let target = id(703).as_str().to_owned();
+    let unchanged = id(702).as_str().to_owned();
+    for message in [
+        id(701).as_str().to_owned(),
+        unchanged.clone(),
+        target.clone(),
+    ] {
+        store
+            .run(ChatSendOp {
+                here: here.clone(),
+                owner: owner.clone(),
+                caller: ada.clone(),
+                params: ChatSendParams {
+                    id: message,
+                    to: "owner".to_owned(),
+                    kind: "msg".to_owned(),
+                    priority: None,
+                    subject: None,
+                    body: "Recipient snapshot fixture".to_owned(),
+                    meta: Meta::new(),
+                    reply_to: None,
+                    also_in_channel: false,
+                    reason: None,
+                    attachment_ids: Vec::new(),
+                },
+                org_seq: 2,
+                now_utc: now.to_owned(),
+                files: org_office::messaging::files::MessageFiles::none(),
+            })
+            .unwrap()
+            .unwrap();
+    }
+    let projection = place
+        .config(sqlite_engine(), Opening::Existing)
+        .projection_path();
+    let db =
+        rusqlite::Connection::open(projection.parent().unwrap().join("protected/messaging.db"))
+            .unwrap();
+    db.execute_batch(&format!(
+        "CREATE TRIGGER keep_unchanged_delivery_on_update BEFORE UPDATE ON message_recipient_states
+         WHEN old.message_id = '{unchanged}'
+         BEGIN SELECT RAISE(ABORT, 'unchanged delivery updated'); END;
+         CREATE TRIGGER keep_unchanged_delivery_on_delete BEFORE DELETE ON message_recipient_states
+         WHEN old.message_id = '{unchanged}'
+         BEGIN SELECT RAISE(ABORT, 'unchanged delivery removed'); END;"
+    ))
+    .unwrap();
+    let read = store
+        .run(snooze_transition_op(
+            &here,
+            &target,
+            &owner,
+            MessageLifecycleState::Read,
+            None,
+            None,
+            now,
+        ))
+        .unwrap()
+        .unwrap();
+    assert_eq!(read.state, MessageLifecycleState::Read);
+    let state: String = db
+        .query_row(
+            "SELECT state FROM message_recipient_states WHERE organization_id = ?1 AND message_id = ?2 AND employee_id = ?3",
+            rusqlite::params![here.organization_id.as_str(), target, owner.as_str()],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(state, "read");
+    store.close().unwrap();
+}
+
 fn defer_transition_op(
     here: &OfficeIdentity,
     msg_id: &str,
@@ -1597,6 +1757,20 @@ fn task81_snooze_unsnooze_isolation_ask_expiry_and_rebuild() {
             (snoozed_ch.state, snoozed_ch.triage_gen),
             (MessageLifecycleState::Snoozed, 1)
         );
+        // Reading before snoozing leaves a derived ask outcome in the live projection.
+        let read_ask = store
+            .run(snooze_transition_op(
+                &here,
+                &ask_id,
+                &owner,
+                MessageLifecycleState::Read,
+                None,
+                None,
+                &now,
+            ))
+            .unwrap()
+            .unwrap();
+        assert_eq!(read_ask.state, MessageLifecycleState::Read);
         let snoozed_ask = store
             .run(defer_transition_op(
                 &here,

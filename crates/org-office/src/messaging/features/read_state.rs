@@ -11,12 +11,10 @@ use crate::messaging::{
     ports::{MessagingRead, MessagingWrite},
     records::{
         self, ConversationPreferenceRecord, ConversationReadMarkerRecord, ConversationRecord,
-        MessageReactionRecord, MessageRecord, ParticipantReactionsFile, ParticipantStateFile,
-        SCHEMA_VERSION,
+        MessageReactionRecord, ParticipantReactionsFile, ParticipantStateFile, SCHEMA_VERSION,
     },
 };
 
-use super::catchup::watermark_boundary;
 use super::messages::resolve_conversation_ref;
 use super::{put_or_create_file, refusal, require_conversation_access};
 
@@ -42,23 +40,37 @@ pub fn plan_mark_read(
     params: &ChatMarkReadParams,
     now_utc: &str,
 ) -> Result<MarkReadPlan, Refusal> {
-    let target_conv =
+    let conversation =
         resolve_conversation_ref(view, owner, caller, &params.conversation_id, now_utc)
             .map_err(|e| refusal(e.code, e.message))?;
-    let (conversation, was_persisted) =
-        require_conversation_access(view, owner, caller, &target_conv.id, now_utc)?;
-    let msgs = view
-        .messages_in_conversation(&conversation.id)
+    let target = view
+        .message_position(&conversation.id, params.last_read_message_id.as_deref())
         .map_err(|_| refusal(ErrorCode::StorageError, "failed to read messages"))?;
+    if target.is_none() && params.last_read_message_id.is_some() {
+        return Err(refusal(
+            ErrorCode::NotFound,
+            "last_read_message_id names no message in this conversation",
+        ));
+    }
     let marker = view
         .read_marker(&conversation.id, caller)
         .map_err(|_| refusal(ErrorCode::StorageError, "failed to read marker"))?;
-    let target = match &params.last_read_message_id {
-        Some(mid) => Some(position_in(&msgs, mid)?),
-        None => msgs.len().checked_sub(1),
+    let previous = match marker
+        .as_ref()
+        .and_then(|m| m.last_read_message_id.as_deref())
+    {
+        Some(mid) => view
+            .message_position(&conversation.id, Some(mid))
+            .map_err(|_| refusal(ErrorCode::StorageError, "failed to locate the read marker"))?,
+        None => None,
     };
-    let boundary = watermark_boundary(&msgs, marker.as_ref());
-    let Some(index) = target.filter(|index| index + 1 > boundary) else {
+    let Some(target) = target.filter(|target| match &previous {
+        Some(previous) => target > previous,
+        None => marker
+            .as_ref()
+            .and_then(|m| m.read_at.as_ref())
+            .is_none_or(|at| &target.created_at > at),
+    }) else {
         let (read_at, last_read_message_id) = marker
             .map(|m| (m.read_at, m.last_read_message_id))
             .unwrap_or_default();
@@ -69,8 +81,14 @@ pub fn plan_mark_read(
             advanced: false,
         }));
     };
+    // Only auto channels can be synthesized by the conversation resolver.
+    let was_persisted = conversation.auto_scope.is_none()
+        || view
+            .conversation(&conversation.id)
+            .map_err(|_| refusal(ErrorCode::StorageError, "failed to read conversation"))?
+            .is_some();
     Ok(MarkReadPlan::Advance {
-        up_to: msgs[index].id.clone(),
+        up_to: target.id,
         conversation,
         was_persisted,
     })
@@ -139,18 +157,6 @@ where
             advanced: true,
         },
     ))
-}
-
-/// Where message `mid` sits in the conversation's canonical order. An unknown message and
-/// another conversation's are refused alike, so the refusal reveals nothing about other
-/// conversations.
-fn position_in(msgs: &[MessageRecord], mid: &str) -> Result<usize, Refusal> {
-    msgs.iter().position(|m| m.id == mid).ok_or_else(|| {
-        refusal(
-            ErrorCode::NotFound,
-            "last_read_message_id names no message in this conversation",
-        )
-    })
 }
 
 pub fn decide_mute<E>(
