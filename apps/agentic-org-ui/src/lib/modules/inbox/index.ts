@@ -11,4 +11,4 @@ export {
 	type SpotlightPrimaryAction,
 	type SpotlightSecondaryAction
 } from './spotlight';
-export type { InboxItem, InboxRequest } from './types';
+export type { InboxItem, InboxRequest, SnoozedChatCoverage } from './types';

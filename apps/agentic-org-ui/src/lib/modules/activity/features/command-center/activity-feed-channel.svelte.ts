@@ -46,7 +46,13 @@ export class FeedChannel {
 		res: { rows: ActivityRow[]; more: number }
 	): boolean {
 		const ids = new SvelteSet(res.rows.map(({ id }) => id));
-		const carried = this.rows?.filter(({ id }) => !ids.has(id)) ?? [];
+		const snoozedIds = new SvelteSet(res.rows.map((row) => row.snoozedChatMessageId));
+		const carried =
+			this.rows?.filter(
+				(row) =>
+					!ids.has(row.id) &&
+					(!row.snoozedChatMessageId || !snoozedIds.has(row.snoozedChatMessageId))
+			) ?? [];
 		const merged = mergeLiveActivityRows(res.rows, carried, query, ACTIVITY_FEED_LIMIT, 0);
 		this.rows = merged.rows;
 		this.more = Math.max(res.more, merged.more);

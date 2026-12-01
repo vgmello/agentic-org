@@ -1,16 +1,14 @@
 import { asNum, asRec, asStr, type Rec } from '$lib/platform/http/decode';
 import type { GatewayHttpTransport, GatewayReply } from '$lib/platform/http/gateway-errors';
-import type { InboxItem } from './types';
+import { decodeAttachmentMetaList } from '$lib/platform/http/attachments-meta';
+import type { InboxItem, InboxKind, SnoozedChatCoverage } from './types';
+
+const PAGE_LIMIT = 100;
 
 export interface SnoozedAppendDeps {
 	http: Pick<GatewayHttpTransport, 'submit'>;
 	unwrapInboxReply: (reply: GatewayReply, fallbackMessage: string) => Rec;
 	extractMessageId: (reference: string) => string | undefined;
-	mapSnoozedChatInboxItem: (
-		raw: unknown,
-		asOf: string,
-		prev?: InboxItem
-	) => { item: InboxItem; rawSource?: string } | undefined;
 }
 
 function snoozedCatchMessage(err: unknown, signal?: AbortSignal): string | undefined {
@@ -22,23 +20,106 @@ function snoozedCatchMessage(err: unknown, signal?: AbortSignal): string | undef
 		: undefined;
 }
 
+function snoozedMessageId(record: Rec | undefined): string | undefined {
+	const id = asStr(record?.id);
+	return record?.state === 'snoozed' && id && id.trim() === id ? id : undefined;
+}
+
+function completeSnoozedCoverage(result: Rec): SnoozedChatCoverage | undefined {
+	const { items, next_cursor, degraded } = result;
+	if (
+		!Array.isArray(items) ||
+		items.length > PAGE_LIMIT ||
+		next_cursor !== undefined ||
+		(degraded !== undefined && (!Array.isArray(degraded) || degraded.length !== 0))
+	)
+		return undefined;
+	const ids = new Set<string>();
+	for (const item of items) {
+		const id = snoozedMessageId(asRec(item));
+		if (!id || ids.has(id)) return undefined;
+		ids.add(id);
+	}
+	return { messageIds: [...ids] };
+}
+
 async function fetchSnoozedPage(
 	deps: SnoozedAppendDeps,
 	path: string,
 	cursor: number | undefined,
 	signal?: AbortSignal
-): Promise<{ items: unknown[]; nextCursor?: number } | undefined> {
-	const body = { state: 'snoozed', limit: 100, ...(cursor !== undefined ? { cursor } : {}) };
+): Promise<{ items: unknown[]; nextCursor?: number; coverage?: SnoozedChatCoverage } | undefined> {
+	const body = { state: 'snoozed', limit: PAGE_LIMIT, ...(cursor !== undefined ? { cursor } : {}) };
 	const reply = await (signal
 		? deps.http.submit(path, body, signal)
 		: deps.http.submit(path, body));
 	if (!reply || reply.status === 404 || reply.status === 501) return undefined;
 	const res = deps.unwrapInboxReply(reply, 'Snoozed items could not be loaded.');
-	return { items: Array.isArray(res.items) ? res.items : [], nextCursor: asNum(res.next_cursor) };
+	const next = asNum(res.next_cursor);
+	return {
+		items: Array.isArray(res.items) ? res.items : [],
+		nextCursor:
+			next !== undefined && Number.isSafeInteger(next) && next > (cursor ?? 0) ? next : undefined,
+		// The Office uses mutable offsets for Snoozed. Only a single page proves absence.
+		coverage: cursor === undefined ? completeSnoozedCoverage(res) : undefined
+	};
+}
+
+function mapSnoozedChatInboxItem(
+	r: Rec,
+	id: string,
+	fallbackIso: string,
+	existing?: InboxItem
+): { item: InboxItem; rawSource?: string } {
+	const rawKind = asStr(r.kind) ?? 'msg';
+	const kind: InboxKind = existing?.kind ?? 'question';
+	const fromId = asStr(r.from_member_id) ?? 'unknown';
+	const fromName = asStr(r.from_display_name) ?? fromId;
+	const subject = asStr(r.subject)?.trim();
+	const reason = asStr(r.reason)?.trim();
+	const attachments = decodeAttachmentMetaList(r.attachments);
+	const title = subject || existing?.title || reason || `Snoozed message from ${fromName}`;
+	const reference = existing?.id ?? `chat:msg:${id}`;
+	const expiresAt = asStr(r.expires_at) ?? existing?.expires_at;
+	const conversationId = asStr(r.conversation_id)?.trim();
+	const chatPath = conversationId
+		? `/chat?c=${encodeURIComponent(conversationId)}&m=${encodeURIComponent(id)}`
+		: `/chat?m=${encodeURIComponent(id)}`;
+	const open =
+		conversationId && (!existing?.open || !/[?&]c=/.test(existing.open.path))
+			? { path: chatPath, label: existing?.open?.label ?? 'Open in Chat' }
+			: (existing?.open ?? { path: chatPath, label: 'Open in Chat' });
+	const recordedCreatedAt =
+		asStr(r.created_at) ??
+		(existing && !existing.created_at_inferred ? existing.created_at : undefined);
+	return {
+		rawSource: rawKind === 'request' ? 'ask' : 'mailbox',
+		item: {
+			id: reference,
+			snoozedChatMessageId: id,
+			kind,
+			source: existing?.source ?? (rawKind === 'request' ? 'Chat ask' : 'Chat message'),
+			title,
+			who: existing?.who ?? { id: fromId, name: fromName, kind: 'agent' },
+			team: existing?.team,
+			project: existing?.project,
+			why: reason ?? existing?.why ?? subject ?? 'Snoozed chat message waiting to return.',
+			...(attachments.length ? { attachments } : {}),
+			recommendation: existing?.recommendation,
+			created_at: recordedCreatedAt ?? fallbackIso,
+			...(recordedCreatedAt ? {} : { created_at_inferred: true }),
+			expires_at: expiresAt,
+			actions: existing?.actions.length ? existing.actions : ['reply', 'dismiss'],
+			open,
+			snoozeable: true,
+			state: 'snoozed',
+			snoozed_until: asStr(r.snoozed_until),
+			snooze_note: asStr(r.snooze_note) || undefined
+		}
+	};
 }
 
 function mergeSnoozedEntries(
-	deps: SnoozedAppendDeps,
 	rawEntries: unknown[],
 	asOf: string,
 	prevByMsgId: Map<string, InboxItem>,
@@ -46,17 +127,11 @@ function mergeSnoozedEntries(
 	mapped: { item: InboxItem; rawSource?: string }[]
 ): void {
 	for (const entry of rawEntries) {
-		const rawId = asStr(asRec(entry)?.id);
-		const item = deps.mapSnoozedChatInboxItem(
-			entry,
-			asOf,
-			rawId ? prevByMsgId.get(rawId) : undefined
-		);
-		if (!item) continue;
-		const msgId = deps.extractMessageId(item.item.id);
-		if (msgId && seenMsgIds.has(msgId)) continue;
-		if (msgId) seenMsgIds.add(msgId);
-		mapped.push(item);
+		const raw = asRec(entry);
+		const id = snoozedMessageId(raw);
+		if (!raw || !id || seenMsgIds.has(id)) continue;
+		seenMsgIds.add(id);
+		mapped.push(mapSnoozedChatInboxItem(raw, id, asOf, prevByMsgId.get(id)));
 	}
 }
 
@@ -67,7 +142,7 @@ export async function appendSnoozedChatItems(
 	prevEntries: Iterable<{ item: InboxItem }>,
 	mapped: { item: InboxItem; rawSource?: string }[],
 	signal?: AbortSignal
-): Promise<string | undefined> {
+): Promise<{ coverage?: SnoozedChatCoverage; error?: string }> {
 	const prevByMsgId = new Map<string, InboxItem>();
 	for (const entry of prevEntries) {
 		const mid = deps.extractMessageId(entry.item.id);
@@ -82,13 +157,14 @@ export async function appendSnoozedChatItems(
 		for (let page = 0; page < 20; page += 1) {
 			const res = await fetchSnoozedPage(deps, path, cursor, signal);
 			if (!res) break;
-			mergeSnoozedEntries(deps, res.items, asOf, prevByMsgId, seenMsgIds, mapped);
-			if (res.nextCursor === undefined || res.nextCursor === cursor) break;
-			if (page === 19) return 'Showing the first 2,000 snoozed items; more exist on the server.';
+			mergeSnoozedEntries(res.items, asOf, prevByMsgId, seenMsgIds, mapped);
+			if (res.nextCursor === undefined) return { coverage: res.coverage };
+			if (page === 19)
+				return { error: 'Showing the first 2,000 snoozed items; more exist on the server.' };
 			cursor = res.nextCursor;
 		}
-		return undefined;
+		return {};
 	} catch (err) {
-		return snoozedCatchMessage(err, signal);
+		return { error: snoozedCatchMessage(err, signal) };
 	}
 }

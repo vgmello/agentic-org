@@ -6,6 +6,11 @@ export {
 	type InboxPerson
 } from '$lib/platform/workspace/inbox-types';
 
+/** Complete recipient-state membership from one authorized Snoozed Chat Inbox page. */
+export interface SnoozedChatCoverage {
+	messageIds: readonly string[];
+}
+
 /** The operation the owner asks for. The source decides; the card shows the source's reason when it refuses. */
 export type InboxRequest =
 	| { type: 'approve' }

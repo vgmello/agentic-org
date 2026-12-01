@@ -2,15 +2,16 @@ import { appSession } from '$lib/platform/auth/app-session.svelte';
 import type { OpenMailboxCoverage } from '$lib/platform/http/open-mailbox';
 import { unavailableCall } from '$lib/platform/unavailable-api';
 import { createHttpInboxApi } from './http-api';
-import type { InboxItem, InboxRequest } from './types';
+import type { InboxItem, InboxRequest, SnoozedChatCoverage } from './types';
 
 /** The owner's unified Inbox (our-org-in-the-app §6.1): one item per source, cleared when its source resolves. */
 export interface InboxApi {
-	/** Every visible item, plus optional coverage for the open mailbox before list enrichment. */
+	/** Every visible item, with optional coverage reported separately for each Chat Inbox source. */
 	list(
 		organizationId: string,
 		signal?: AbortSignal,
-		onOpenInbox?: (coverage: OpenMailboxCoverage | undefined) => void
+		onOpenInbox?: (coverage: OpenMailboxCoverage | undefined) => void,
+		onSnoozedChat?: (coverage: SnoozedChatCoverage | undefined) => void
 	): Promise<InboxItem[]>;
 	/**
 	 * Does what the owner asked, through the item's source. Resolves with the item as it now is (handled).

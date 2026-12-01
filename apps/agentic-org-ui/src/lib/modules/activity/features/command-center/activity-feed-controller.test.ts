@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { ActivityFeedResult, ActivityPage, ActivityRow } from '$lib/modules/activity/types';
+import type { InboxItem, SnoozedChatCoverage } from '$lib/modules/inbox';
 import { ActivityFeedController } from './activity-feed-controller.svelte';
 
 function deferred<T>() {
@@ -254,6 +255,129 @@ describe('ActivityFeedController race & disposal guards', () => {
 			openMailbox: { references: [reference] }
 		});
 		await vi.waitFor(() => expect(ctrl.decisionRows).toEqual([]));
+	});
+
+	it('prunes only absent Snoozed Inbox projections and fences older Decision rows', async () => {
+		const history: ActivityRow = {
+			...sampleRow('chat:m1'),
+			kind: 'conversation',
+			thread: { id: 'm1', conversationId: 'conv', with: 'Channel' }
+		};
+		const snoozedItem: InboxItem = {
+			id: 'chat:msg:m1',
+			kind: 'question',
+			source: 'Chat ask',
+			title: 'Snoozed decision',
+			who: history.actor,
+			why: 'Preview',
+			created_at: history.at,
+			actions: [],
+			state: 'snoozed',
+			snoozedChatMessageId: 'm1',
+			open: { path: '/chat?c=conv&m=m1', label: 'Open in Chat' }
+		};
+		const nonChat = {
+			...snoozedItem,
+			id: 'hq:review:r1',
+			source: 'Review',
+			open: undefined,
+			snoozedChatMessageId: undefined
+		};
+		const snoozed: ActivityRow = {
+			...sampleRow('inbox:chat:msg:m1'),
+			kind: 'conversation',
+			conversationId: 'conv',
+			snoozedChatMessageId: 'm1'
+		};
+		const retained = {
+			...snoozed,
+			id: 'inbox:hq:msg:m2',
+			snoozedChatMessageId: 'm2',
+			at: '2026-11-26T09:00:00Z'
+		};
+		const decisionSnoozed: ActivityRow = {
+			...snoozed,
+			id: 'inbox:chat:msg:m3',
+			kind: 'decision',
+			snoozedChatMessageId: 'm3'
+		};
+		const nonChatRow = {
+			...decisionSnoozed,
+			id: 'inbox:hq:review:r1',
+			snoozedChatMessageId: undefined
+		};
+		const visible = { more: 0, authorizedConversationIds: ['conv'] };
+		let inboxResult: { items: InboxItem[]; snoozedChat?: SnoozedChatCoverage } = {
+			items: [snoozedItem, nonChat]
+		};
+		let mainResult: ActivityFeedResult = { ...visible, rows: [history, snoozed, retained] };
+		let decisionResult = Promise.resolve<ActivityFeedResult>({
+			...visible,
+			rows: [decisionSnoozed, nonChatRow]
+		});
+		const ctrl = new ActivityFeedController({
+			activityApi: {
+				feed: (_id, query) =>
+					query.kind === 'decision' ? decisionResult : Promise.resolve(mainResult)
+			},
+			inboxApi: {
+				list: async (_id, _signal, _open, onSnoozedChat) => {
+					onSnoozedChat?.(inboxResult.snoozedChat);
+					return inboxResult.items;
+				}
+			},
+			getOrganizationId: () => 'org-a',
+			getActiveAllQuery: () => ({ kind: 'all' }),
+			getActiveDecisionQuery: () => ({ kind: 'decision' }),
+			isDecisionTabActive: () => true,
+			refreshShell: async () => undefined
+		});
+		ctrl.fetchMainFeed('org-a', { kind: 'all' }, true);
+		ctrl.fetchDecisionFeed('org-a', { kind: 'decision' }, true);
+		await vi.waitFor(() => expect(ctrl.directInboxItems).toEqual(inboxResult.items));
+
+		const olderOmission = deferred<ActivityFeedResult>();
+		decisionResult = olderOmission.promise;
+		ctrl.fetchDecisionFeed('org-a', { kind: 'decision' }, false);
+		const observed = { ...snoozed, id: 'inbox:chat:msg:m4', snoozedChatMessageId: 'm4' };
+		inboxResult = { items: [nonChat] };
+		mainResult = { ...visible, rows: [history, observed] };
+		ctrl.fetchMainFeed('org-a', { kind: 'all' }, false);
+		ctrl.fetchInbox('org-a', false);
+		await Promise.resolve();
+		expect(ctrl.activityRows).toEqual(
+			expect.arrayContaining([history, snoozed, retained, observed])
+		);
+		expect(ctrl.decisionRows).toEqual([decisionSnoozed, nonChatRow]);
+		expect(ctrl.directInboxItems).toEqual(expect.arrayContaining([snoozedItem, nonChat]));
+
+		olderOmission.resolve({ ...visible, rows: [], snoozedChat: { messageIds: [] } });
+		await olderOmission.promise;
+		expect(ctrl.activityRows).toContain(observed);
+
+		const lateDecision = deferred<ActivityFeedResult>();
+		decisionResult = lateDecision.promise;
+		ctrl.fetchDecisionFeed('org-a', { kind: 'decision' }, false);
+		inboxResult = { items: [nonChat], snoozedChat: { messageIds: ['m2'] } };
+		ctrl.fetchInbox('org-a', false);
+		await Promise.resolve();
+		expect(ctrl.activityRows).toEqual([history, retained]);
+		expect(ctrl.decisionRows).toEqual([nonChatRow]);
+		expect(ctrl.directInboxItems).toEqual([nonChat]);
+
+		lateDecision.resolve({
+			...visible,
+			rows: [decisionSnoozed, nonChatRow],
+			snoozedChat: { messageIds: ['m3'] }
+		});
+		await lateDecision.promise;
+		expect(ctrl.decisionRows).toEqual([nonChatRow]);
+		expect(ctrl.activityRows).toEqual([history, retained]);
+
+		mainResult = { ...visible, rows: [history], snoozedChat: { messageIds: [] } };
+		ctrl.fetchMainFeed('org-a', { kind: 'all' }, false);
+		await Promise.resolve();
+		expect(ctrl.activityRows).toEqual([history]);
 	});
 
 	it('ignores in-flight responses after dispose()', async () => {

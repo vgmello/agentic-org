@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { OrgSnapshot } from '$lib/proto';
 import type { InboxItem } from '$lib/modules/inbox/types';
 import type { TaskRow } from '$lib/modules/workitems/types';
+import { deriveStreamEntries } from './features/command-center/assembly-stream';
 import { createHttpActivityApi } from './http-api';
 
 const SNAPSHOT: OrgSnapshot = {
@@ -161,7 +162,12 @@ describe('createHttpActivityApi', () => {
 						needsMeSources: []
 					}) as never
 			},
-			inboxApi: { list: async () => [INBOX_ITEM] },
+			inboxApi: {
+				list: async (_id, _signal, _open, onSnoozedChat) => {
+					onSnoozedChat?.({ messageIds: ['ask-1'] });
+					return [{ ...INBOX_ITEM, state: 'snoozed', snoozedChatMessageId: 'ask-1' }];
+				}
+			},
 			viewerId: () => 'm-1'
 		});
 
@@ -178,8 +184,10 @@ describe('createHttpActivityApi', () => {
 		expect(allPage.rows[1].href).toEqual({ path: '/work/T-A1', label: 'T-A1' });
 
 		const decPage = await api.feed('org-1', { kind: 'decision' }, 50);
-		expect(decPage.rows.map((r) => r.id)).toEqual(['inbox:in-1']);
-		expect(decPage.rows[0].actor.name).toBe('Worker EU');
+		expect(decPage.snoozedChat).toEqual({ messageIds: ['ask-1'] });
+		expect(decPage.rows).toMatchObject([
+			{ id: 'inbox:in-1', actor: { name: 'Worker EU' }, snoozedChatMessageId: 'ask-1' }
+		]);
 
 		const opts = await api.options('org-1');
 		expect(opts.projects).toEqual([{ id: 'proj-1', name: 'Agentic Org v1' }]);
@@ -277,13 +285,14 @@ describe('createHttpActivityApi', () => {
 		stop();
 	});
 
-	it('requests top-level messages before the office limit and uses canonical thread targets', async () => {
+	it('keeps attachments on top-level posts with independent row IDs and canonical thread targets', async () => {
 		const message = (id: string, threadId = id, alsoInChannel = false) => ({
 			id,
 			thread_id: threadId,
 			also_in_channel: alsoInChannel,
 			from: 'm-2',
 			body: id,
+			attachments: [{ id, filename: `${id}.pdf`, mime_type: 'application/pdf', byte_count: 21 }],
 			created_at: '2026-11-25T14:00:00Z'
 		});
 		const officeMessages = [
@@ -324,18 +333,28 @@ describe('createHttpActivityApi', () => {
 			{ conversation: 'c-1', top_level_only: true, limit: 30 },
 			undefined
 		);
-		expect(page.rows).toMatchObject([
+		const entries = deriveStreamEntries(SNAPSHOT, page.rows, [], [], new Map(), new Set(), 'm-1');
+		expect(entries).toMatchObject([
 			{
 				id: 'chat:old-root',
 				preview: 'old-root',
+				attachments: [{ id: 'old-root', filename: 'old-root.pdf' }],
 				thread: { id: 'old-root', conversationId: 'c-1' }
 			},
 			{
-				id: 'chat:outside-page',
+				id: 'chat:same-root-post',
+				preview: 'same-root-post',
+				attachments: [{ id: 'same-root-post', filename: 'same-root-post.pdf' }],
+				thread: { id: 'old-root', conversationId: 'c-1' }
+			},
+			{
+				id: 'chat:channel-post',
 				preview: 'channel-post',
 				thread: { id: 'outside-page', conversationId: 'c-1' }
 			}
 		]);
+		await api.thread('org-1', entries[1].thread!);
+		expect(submit.mock.lastCall?.[1]).toMatchObject({ conversation: 'c-1', thread_id: 'old-root' });
 	});
 
 	it('notifies only the selected organization about chat invalidation alongside feed reconciliation', async () => {

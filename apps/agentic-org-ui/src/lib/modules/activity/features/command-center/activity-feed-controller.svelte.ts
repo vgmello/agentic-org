@@ -3,13 +3,8 @@ import { activityApi as defaultActivityApi } from '$lib/modules/activity/api';
 import type { ActivityFeedResult, ActivityQuery, ActivityRow } from '$lib/modules/activity/types';
 import { inboxApi as defaultInboxApi } from '$lib/modules/inbox/api';
 import type { OpenMailboxCoverage } from '$lib/platform/http/open-mailbox';
-import type { InboxItem } from '$lib/modules/inbox/types';
-import {
-	inboxConversationId,
-	openMailboxRecord,
-	rowConversationId
-} from '../../conversation-identity';
-import { ConversationAccess } from './conversation-access';
+import type { InboxItem, SnoozedChatCoverage } from '$lib/modules/inbox';
+import { ConversationAccess, type InboxPruning } from './conversation-access';
 import { ACTIVITY_FEED_LIMIT, FeedChannel } from './activity-feed-channel.svelte';
 import type { FeedPhase } from './assembly-model';
 
@@ -133,16 +128,12 @@ export class ActivityFeedController {
 		return this.conversationAccess.allows(conversationId);
 	}
 
-	private pruneChat(mailbox = false): void {
-		const keep = (row: ActivityRow) =>
-			this.conversationAccess.allows(rowConversationId(row)) &&
-			(!mailbox || this.conversationAccess.mailboxLists(row.openMailbox));
+	private pruneChat(pruning?: InboxPruning): void {
+		const keep = (row: ActivityRow) => this.conversationAccess.keepsRow(row, pruning);
 		this.main.filterRows(keep);
 		this.decision.filterRows(keep);
-		this.directInboxItems = this.directInboxItems?.filter(
-			(item) =>
-				this.conversationAccess.allows(inboxConversationId(item)) &&
-				(!mailbox || this.conversationAccess.mailboxLists(openMailboxRecord(item)))
+		this.directInboxItems = this.directInboxItems?.filter((item) =>
+			this.conversationAccess.keepsInboxItem(item, pruning)
 		);
 	}
 
@@ -170,6 +161,7 @@ export class ActivityFeedController {
 	fetchInbox(id: string, showLoading: boolean): void {
 		const seq = ++this.inboxLoadSeq;
 		let mailbox: OpenMailboxCoverage | undefined;
+		let snoozed: SnoozedChatCoverage | undefined;
 		const read = this.conversationAccess.begin(id);
 		this.inboxInFlight = true;
 		if (showLoading) {
@@ -178,10 +170,16 @@ export class ActivityFeedController {
 			this.directInboxItems = undefined;
 		}
 		void this.inboxApi
-			.list(id, undefined, (coverage) => (mailbox = coverage))
+			.list(
+				id,
+				undefined,
+				(coverage) => (mailbox = coverage),
+				(coverage) => (snoozed = coverage)
+			)
 			.then((items) => {
 				if (seq !== this.inboxLoadSeq || this.isStaleOrg(id)) return;
-				if (this.conversationAccess.reconcileMailbox(read, mailbox)) this.pruneChat(true);
+				const pruning = this.conversationAccess.reconcileInbox(read, mailbox, snoozed);
+				if (pruning) this.pruneChat(pruning);
 				this.directInboxItems = this.conversationAccess.mergeInbox(
 					read,
 					items,
@@ -322,8 +320,10 @@ export class ActivityFeedController {
 				const denied = res.deniedConversationIds ?? [];
 				// Message reads follow the listing and can deny access after a newer feed request starts.
 				for (const conversationId of denied) this.conversationAccess.deny(conversationId);
-				const mailbox = current && this.conversationAccess.reconcileMailbox(read, res.openMailbox);
-				if (denied.length || mailbox || (ids && fresh)) this.pruneChat(mailbox);
+				const pruning = current
+					? this.conversationAccess.reconcileInbox(read, res.openMailbox, res.snoozedChat)
+					: undefined;
+				if (denied.length || pruning || (ids && fresh)) this.pruneChat(pruning);
 				if (!current) return;
 				if (granted) this.scheduleInboxReconcile(id);
 				const rows = this.conversationAccess.feedRows(read, res.rows, fresh ? ids : undefined);

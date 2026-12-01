@@ -2,7 +2,7 @@ import type { AppError, OrgSnapshot } from '$lib/proto';
 import type { GatewayHttpTransport } from '$lib/platform/http/gateway-errors';
 import type { InboxApi } from '$lib/modules/inbox/api';
 import type { OpenMailboxCoverage } from '$lib/platform/http/open-mailbox';
-import type { InboxItem } from '$lib/modules/inbox/types';
+import type { InboxItem, SnoozedChatCoverage } from '$lib/modules/inbox';
 import type { OrgApi } from '$lib/modules/organization/api';
 import type { WorkItemsApi } from '$lib/modules/workitems/api';
 import { STATUS_WORD, TYPE_WORD, taskHref } from '$lib/modules/workitems/present';
@@ -96,6 +96,7 @@ function buildInboxRows(
 	return items.map((item) => {
 		const conversationId = inboxConversationId(item);
 		const openMailbox = openMailboxRecord(item);
+		const snoozedChatMessageId = item.snoozedChatMessageId;
 		const isDecision = item.kind === 'decision';
 		const actor = resolveActor(people, item.who.id, {
 			id: item.who.id,
@@ -106,6 +107,7 @@ function buildInboxRows(
 			id: `inbox:${item.id}`,
 			...(conversationId ? { conversationId } : {}),
 			...(openMailbox ? { openMailbox } : {}),
+			...(snoozedChatMessageId ? { snoozedChatMessageId } : {}),
 			at: item.handled?.at ?? item.created_at,
 			actor,
 			kind: isDecision ? 'decision' : 'conversation',
@@ -133,17 +135,12 @@ function buildChatRows(
 	people: Map<string, ActivityActor>
 ): ActivityRow[] {
 	const convById = new Map(conversations.map((c) => [c.id, c]));
-	const byThread = new Map<string, WireMessage>();
+	const byMessage = new Map<string, WireMessage>();
 	for (const msg of messages) {
 		if (msg.folded || (msg.threadRootId && !msg.alsoInChannel)) continue;
-		const id = msg.threadRootId ?? msg.id;
-		const prior = byThread.get(id);
-		// Prefer the root, or use the newest channel-posted reply when the root is outside the page.
-		if (!prior || !msg.threadRootId || (prior.threadRootId && prior.at < msg.at)) {
-			byThread.set(id, msg);
-		}
+		byMessage.set(msg.id, msg);
 	}
-	const recent = [...byThread.values()].sort((a, b) => b.at.localeCompare(a.at)).slice(0, 80);
+	const recent = [...byMessage.values()].sort((a, b) => b.at.localeCompare(a.at)).slice(0, 80);
 
 	return recent.map((msg) => {
 		const conv = convById.get(msg.conversationId);
@@ -156,7 +153,7 @@ function buildChatRows(
 		const action: ActivityAction = msg.kind === 'announcement' ? 'broadcast' : 'message';
 		const threadId = msg.threadRootId ?? msg.id;
 		return {
-			id: `chat:${threadId}`,
+			id: `chat:${msg.id}`,
 			at: msg.at,
 			actor,
 			kind: 'conversation',
@@ -183,9 +180,15 @@ export function createHttpActivityApi(deps: HttpActivityApiDeps): ActivityApi {
 	async function collectRows(organizationId: string, scope: ActivityScope, signal?: AbortSignal) {
 		const { snapshot } = await deps.orgApi.view(organizationId, signal);
 		let openMailbox: OpenMailboxCoverage | undefined;
+		let snoozedChat: SnoozedChatCoverage | undefined;
 		const [workRes, inboxRes, chatRes] = await Promise.allSettled([
 			deps.workItemsApi.queue(organizationId, { kind: 'organization' }, signal),
-			deps.inboxApi.list(organizationId, signal, (coverage) => (openMailbox = coverage)),
+			deps.inboxApi.list(
+				organizationId,
+				signal,
+				(coverage) => (openMailbox = coverage),
+				(coverage) => (snoozedChat = coverage)
+			),
 			readChatFeed(deps.http, organizationId, scope, signal)
 		]);
 		if (signal?.aborted) signal.throwIfAborted();
@@ -205,6 +208,7 @@ export function createHttpActivityApi(deps: HttpActivityApiDeps): ActivityApi {
 			rows,
 			messaging,
 			openMailbox: inboxRes.status === 'fulfilled' ? openMailbox : undefined,
+			snoozedChat: inboxRes.status === 'fulfilled' ? snoozedChat : undefined,
 			authorizedConversationIds:
 				chatRes.status === 'fulfilled' ? chatRes.value.authorizedConversationIds : undefined,
 			deniedConversationIds:
@@ -227,7 +231,8 @@ export function createHttpActivityApi(deps: HttpActivityApiDeps): ActivityApi {
 				organizationEmpty,
 				authorizedConversationIds,
 				deniedConversationIds,
-				openMailbox
+				openMailbox,
+				snoozedChat
 			} = await collectRows(organizationId, query, signal);
 			const matching = rows.filter((row) => matchesQuery(row, query));
 			return {
@@ -237,7 +242,8 @@ export function createHttpActivityApi(deps: HttpActivityApiDeps): ActivityApi {
 				sources: { messaging, git: 'ok' },
 				authorizedConversationIds,
 				deniedConversationIds,
-				openMailbox
+				openMailbox,
+				snoozedChat
 			};
 		},
 

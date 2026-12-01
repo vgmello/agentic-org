@@ -1,12 +1,17 @@
 import { SvelteSet } from 'svelte/reactivity';
 import type { OpenMailboxCoverage } from '$lib/platform/http/open-mailbox';
-import type { InboxItem } from '$lib/modules/inbox/types';
+import type { InboxItem, SnoozedChatCoverage } from '$lib/modules/inbox';
 import {
 	inboxConversationId,
 	openMailboxRecord,
 	rowConversationId
 } from '../../conversation-identity';
 import type { ActivityRow } from '../../types';
+
+export interface InboxPruning {
+	mailbox: boolean;
+	snoozedChat: boolean;
+}
 
 /** Ordering used by both Activity channels and the independent Inbox reads. */
 export class ConversationAccess {
@@ -19,6 +24,9 @@ export class ConversationAccess {
 	private latestMailbox = 0;
 	private mailboxReferences = new Set<string>();
 	private mailboxCoveredAfterMs: number | undefined;
+	private latestSnoozed = 0;
+	private latestSnoozedObservation = 0;
+	private snoozedMessageIds = new Set<string>();
 
 	begin(organizationId: string): number {
 		if (organizationId !== this.organizationId) {
@@ -26,6 +34,9 @@ export class ConversationAccess {
 			this.allowed.clear();
 			this.latestListing = 0;
 			this.latestMailbox = 0;
+			this.latestSnoozed = 0;
+			this.latestSnoozedObservation = 0;
+			this.snoozedMessageIds.clear();
 			this.scopeStartedAfter = this.sequence;
 			this.deniedThrough = this.sequence;
 		}
@@ -49,7 +60,24 @@ export class ConversationAccess {
 		this.deniedThrough = this.sequence;
 	}
 
-	reconcileMailbox(read: number, coverage?: OpenMailboxCoverage): boolean {
+	reconcileInbox(
+		read: number,
+		openMailbox?: OpenMailboxCoverage,
+		snoozedChat?: SnoozedChatCoverage
+	): InboxPruning | undefined {
+		const mailbox = this.reconcileMailbox(read, openMailbox);
+		const snoozed =
+			snoozedChat !== undefined &&
+			read > this.latestSnoozed &&
+			read >= this.latestSnoozedObservation;
+		if (snoozed) {
+			this.latestSnoozed = read;
+			this.snoozedMessageIds = new Set(snoozedChat.messageIds);
+		}
+		return mailbox || snoozed ? { mailbox, snoozedChat: snoozed } : undefined;
+	}
+
+	private reconcileMailbox(read: number, coverage?: OpenMailboxCoverage): boolean {
 		if (!coverage || read <= this.latestMailbox) return false;
 		this.latestMailbox = read;
 		this.mailboxReferences = new Set(coverage.references);
@@ -57,7 +85,7 @@ export class ConversationAccess {
 		return true;
 	}
 
-	mailboxLists(record: ActivityRow['openMailbox']): boolean {
+	private mailboxLists(record: ActivityRow['openMailbox']): boolean {
 		if (!record || this.mailboxReferences.has(record.reference)) return true;
 		const boundary = this.mailboxCoveredAfterMs;
 		return (
@@ -65,25 +93,75 @@ export class ConversationAccess {
 		);
 	}
 
+	private snoozedLists(messageId: string | undefined): boolean {
+		return messageId === undefined || this.snoozedMessageIds.has(messageId);
+	}
+
+	keepsRow(row: ActivityRow, pruning?: InboxPruning): boolean {
+		return (
+			this.allows(rowConversationId(row)) &&
+			(!pruning?.mailbox || this.mailboxLists(row.openMailbox)) &&
+			(!pruning?.snoozedChat || this.snoozedLists(row.snoozedChatMessageId))
+		);
+	}
+
+	keepsInboxItem(item: InboxItem, pruning?: InboxPruning): boolean {
+		return (
+			this.allows(inboxConversationId(item)) &&
+			(!pruning?.mailbox || this.mailboxLists(openMailboxRecord(item))) &&
+			(!pruning?.snoozedChat || this.snoozedLists(item.snoozedChatMessageId))
+		);
+	}
+
+	private acceptsSnoozed(read: number, messageId: string | undefined): boolean {
+		return (
+			messageId === undefined ||
+			read > this.latestSnoozed ||
+			(read === this.latestSnoozed && this.snoozedLists(messageId))
+		);
+	}
+
+	private observeSnoozed(read: number, items: readonly { snoozedChatMessageId?: string }[]): void {
+		// A partial page can prove presence. An older complete read cannot erase it.
+		if (read > this.latestSnoozedObservation && items.some((item) => item.snoozedChatMessageId)) {
+			this.latestSnoozedObservation = read;
+		}
+	}
+
 	feedRows(read: number, rows: ActivityRow[], visible?: readonly string[]): ActivityRow[] {
 		const ids = visible && new Set(visible);
-		return rows.filter((row) => {
+		const incoming = rows.filter((row) => {
 			const conversationId = rowConversationId(row);
 			return (
 				(!row.openMailbox || read >= this.latestMailbox) &&
+				this.acceptsSnoozed(read, row.snoozedChatMessageId) &&
 				(!conversationId || (ids?.has(conversationId) && this.allows(conversationId)))
 			);
 		});
+		this.observeSnoozed(read, incoming);
+		return incoming;
 	}
 
 	mergeInbox(read: number, items: InboxItem[], current: InboxItem[] = []): InboxItem[] {
 		const shouldCarry = (item: InboxItem) =>
 			(Boolean(openMailboxRecord(item)) && read < this.latestMailbox) ||
 			(Boolean(inboxConversationId(item)) && !this.isFresh(read));
-		return [
-			...items.filter((item) => !shouldCarry(item) && this.allows(inboxConversationId(item))),
-			...current.filter(shouldCarry)
-		];
+		const incoming = items.filter(
+			(item) =>
+				!shouldCarry(item) &&
+				this.acceptsSnoozed(read, item.snoozedChatMessageId) &&
+				this.allows(inboxConversationId(item))
+		);
+		this.observeSnoozed(read, incoming);
+		const refs = new Set(incoming.map((item) => item.id));
+		const messages = new Set(incoming.map((item) => item.snoozedChatMessageId));
+		const carried = current.filter((item) => {
+			if (refs.has(item.id)) return false;
+			const id = item.snoozedChatMessageId;
+			if (id && messages.has(id)) return false;
+			return shouldCarry(item) || (id !== undefined && this.keepsInboxItem(item));
+		});
+		return [...incoming, ...carried];
 	}
 
 	/** Returns whether the fresh listing grants access to any previously unavailable conversation. */

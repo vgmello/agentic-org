@@ -276,61 +276,6 @@ function mapWireInboxItem(
 	};
 }
 
-function mapSnoozedChatInboxItem(
-	raw: unknown,
-	fallbackIso: string,
-	existing?: InboxItem
-): { item: InboxItem; rawSource?: string } | undefined {
-	const r = asRec(raw);
-	const id = asStr(r?.id);
-	if (!r || !id || r.state !== 'snoozed') return undefined;
-	const rawKind = asStr(r.kind) ?? 'msg';
-	const kind: InboxKind = existing?.kind ?? 'question';
-	const fromId = asStr(r.from_member_id) ?? 'unknown';
-	const fromName = asStr(r.from_display_name) ?? fromId;
-	const subject = asStr(r.subject)?.trim();
-	const reason = asStr(r.reason)?.trim();
-	const attachments = decodeAttachmentMetaList(r.attachments);
-	const title = subject || existing?.title || reason || `Snoozed message from ${fromName}`;
-	const reference = existing?.id ?? `chat:msg:${id}`;
-	const expiresAt = asStr(r.expires_at) ?? existing?.expires_at;
-	const conversationId = asStr(r.conversation_id)?.trim();
-	const chatPath = conversationId
-		? `/chat?c=${encodeURIComponent(conversationId)}&m=${encodeURIComponent(id)}`
-		: `/chat?m=${encodeURIComponent(id)}`;
-	const open =
-		conversationId && (!existing?.open || !/[?&]c=/.test(existing.open.path))
-			? { path: chatPath, label: existing?.open?.label ?? 'Open in Chat' }
-			: (existing?.open ?? { path: chatPath, label: 'Open in Chat' });
-	const recordedCreatedAt =
-		asStr(r.created_at) ??
-		(existing && !existing.created_at_inferred ? existing.created_at : undefined);
-	return {
-		rawSource: rawKind === 'request' ? 'ask' : 'mailbox',
-		item: {
-			id: reference,
-			kind,
-			source: existing?.source ?? (rawKind === 'request' ? 'Chat ask' : 'Chat message'),
-			title,
-			who: existing?.who ?? { id: fromId, name: fromName, kind: 'agent' },
-			...optField('team', existing?.team),
-			...optField('project', existing?.project),
-			why: reason ?? existing?.why ?? subject ?? 'Snoozed chat message waiting to return.',
-			...(attachments.length ? { attachments } : {}),
-			...optField('recommendation', existing?.recommendation),
-			created_at: recordedCreatedAt ?? fallbackIso,
-			...(recordedCreatedAt ? {} : { created_at_inferred: true }),
-			...optField('expires_at', expiresAt),
-			actions: existing?.actions.length ? existing.actions : ['reply', 'dismiss'],
-			open,
-			snoozeable: true,
-			state: 'snoozed',
-			...optField('snoozed_until', asStr(r.snoozed_until)),
-			...optField('snooze_note', asStr(r.snooze_note) || undefined)
-		}
-	};
-}
-
 export interface HttpInboxApiOptions {
 	http: GatewayHttpTransport;
 	subscribe?: (organizationId: string, onChange: () => void) => () => void;
@@ -362,7 +307,7 @@ export function createHttpInboxApi({
 			return snoozedErrors.get(organizationId);
 		},
 
-		async list(organizationId, signal, onOpenInbox) {
+		async list(organizationId, signal, onOpenInbox, onSnoozedChat) {
 			const seq = (listSeqByOrg.get(organizationId) ?? 0) + 1;
 			listSeqByOrg.set(organizationId, seq);
 			let reply: GatewayReply;
@@ -379,9 +324,9 @@ export function createHttpInboxApi({
 			const mapped = (Array.isArray(result.items) ? result.items : [])
 				.map((entry) => mapWireInboxItem(entry, asOf))
 				.filter((x): x is { item: InboxItem; rawSource?: string } => x !== undefined);
-			const [nextSnoozedError] = await Promise.all([
+			const [{ error: nextSnoozedError, coverage: snoozedChatCoverage }] = await Promise.all([
 				appendSnoozedChatItems(
-					{ http, unwrapInboxReply, extractMessageId, mapSnoozedChatInboxItem },
+					{ http, unwrapInboxReply, extractMessageId },
 					organizationId,
 					asOf,
 					cachedItems.get(organizationId)?.values() ?? [],
@@ -390,6 +335,7 @@ export function createHttpInboxApi({
 				),
 				appendPendingExternalAuth(http, organizationId, asOf, mapped, signal)
 			]);
+			onSnoozedChat?.(snoozedChatCoverage);
 			// Guard cache and snoozedError against stale overlapping list() refreshes.
 			if (listSeqByOrg.get(organizationId) === seq) {
 				if (nextSnoozedError) snoozedErrors.set(organizationId, nextSnoozedError);
@@ -445,6 +391,7 @@ export function createHttpInboxApi({
 						state: 'handled',
 						handled: { outcome: action.outcome, by: 'you', at: now() }
 					};
+			delete updated.snoozedChatMessageId;
 			cachedItems.get(organizationId)?.set(itemId, { item: updated, rawSource: cached?.rawSource });
 			notify(organizationId);
 			return updated;
@@ -536,6 +483,7 @@ export function createHttpInboxApi({
 						actions: ['reply', 'dismiss'],
 						state: 'open'
 					};
+			delete baseItem.snoozedChatMessageId;
 			delete baseItem.snoozed_until;
 			delete baseItem.snooze_note;
 			baseItem.state = 'open';

@@ -55,6 +55,8 @@ export interface InboxItem {
 	/** Whether the item's backing source supports snooze/un-snooze (`TASK-81`); defaults to true when omitted. */
 	snoozeable?: boolean;
 	state: 'open' | 'snoozed' | 'handled';
+	/** Message ID observed in the authorized Snoozed Chat Inbox listing. */
+	snoozedChatMessageId?: string;
 	/** RFC 3339 timestamp when a snoozed item returns to the open inbox (`TASK-81`). */
 	snoozed_until?: string;
 	/** Optional snooze note recorded when deferring the item (`TASK-81`). */

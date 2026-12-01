@@ -81,6 +81,8 @@ export interface ActivityRow {
 	/** Canonical conversation for an Inbox-derived chat row without a thread opener. */
 	conversationId?: string;
 	openMailbox?: { reference: string; createdAtMs?: number };
+	/** Canonical ID for a projection of the Snoozed Chat Inbox. */
+	snoozedChatMessageId?: string;
 	run?: ActivityRun;
 }
 
@@ -116,11 +118,17 @@ export interface ActivityPage {
 	/** Conversations denied by a message read after the Office listing. */
 	deniedConversationIds?: readonly string[];
 	openMailbox?: import('$lib/platform/http/open-mailbox').OpenMailboxCoverage;
+	snoozedChat?: import('$lib/modules/inbox').SnoozedChatCoverage;
 }
 
 export type ActivityFeedResult = Pick<
 	ActivityPage,
-	'rows' | 'more' | 'authorizedConversationIds' | 'deniedConversationIds' | 'openMailbox'
+	| 'rows'
+	| 'more'
+	| 'authorizedConversationIds'
+	| 'deniedConversationIds'
+	| 'openMailbox'
+	| 'snoozedChat'
 >;
 
 export interface ActivityOptions {
