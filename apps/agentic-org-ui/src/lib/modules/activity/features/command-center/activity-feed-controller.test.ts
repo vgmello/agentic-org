@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { ActivityFeedResult, ActivityPage, ActivityRow } from '$lib/modules/activity/types';
+import type {
+	ActivityChatAccess,
+	ActivityFeedResult,
+	ActivityPage,
+	ActivityRow
+} from '$lib/modules/activity/types';
 import type { InboxItem, SnoozedChatCoverage } from '$lib/modules/inbox';
 import { ActivityFeedController } from './activity-feed-controller.svelte';
 
@@ -166,11 +171,11 @@ describe('ActivityFeedController race & disposal guards', () => {
 			deniedConversationIds: ['conv']
 		};
 		let source = Promise.resolve<ActivityFeedResult>(visible);
-		let deny: ((conversationId: string | undefined) => void) | undefined;
+		let observe: ((observation: ActivityChatAccess) => void) | undefined;
 		const ctrl = new ActivityFeedController({
 			activityApi: {
-				feed: (_id, _query, _limit, _signal, _onInboxDenied, onChatDenied) => {
-					deny = onChatDenied;
+				feed: (_id, _query, _limit, _signal, _onInboxDenied, onChatAccess) => {
+					observe = onChatAccess;
 					return source;
 				}
 			},
@@ -184,7 +189,7 @@ describe('ActivityFeedController race & disposal guards', () => {
 		const cold = deferred<ActivityFeedResult>();
 		source = cold.promise;
 		ctrl.fetchMainFeed('org-a', { kind: 'all' }, true);
-		deny?.('conv');
+		observe?.({ denied: 'conv' });
 		cold.resolve(blocked);
 		await source;
 		expect(ctrl.activityRows).toEqual([sibling]);
@@ -197,8 +202,9 @@ describe('ActivityFeedController race & disposal guards', () => {
 		const first = deferred<ActivityFeedResult>();
 		source = first.promise;
 		ctrl.fetchMainFeed('org-a', { kind: 'all' }, false);
-		deny?.('conv');
+		observe?.({ inventory: ['other', 'new'] });
 		expect(ctrl.activityRows).toEqual([sibling]);
+		expect(ctrl.allowsConversation('new')).toBe(false);
 		const newlyGranted = { ...sibling, id: 'new', thread: { ...target, conversationId: 'new' } };
 		first.resolve({
 			...blocked,
@@ -211,14 +217,67 @@ describe('ActivityFeedController race & disposal guards', () => {
 		const later = deferred<ActivityFeedResult>();
 		source = later.promise;
 		ctrl.fetchDecisionFeed('org-a', { kind: 'decision' }, true);
-		deny?.('conv');
+		const earlierObservation = observe;
+		earlierObservation?.({ denied: 'conv' });
 		ctrl.denyConversation('org-a', 'other');
 		source = Promise.resolve(visible);
 		ctrl.fetchMainFeed('org-a', { kind: 'all' }, false);
 		await source;
 		expect(ctrl.activityRows).toEqual(visible.rows);
+		earlierObservation?.({ inventory: [] });
+		expect(ctrl.activityRows).toEqual(visible.rows);
 		later.resolve(blocked);
 		await later.promise;
+		expect(ctrl.activityRows).toEqual(visible.rows);
+		expect(ctrl.decisionRows).toEqual([]);
+	});
+
+	it('fences history for a cold conversation omitted before its first render and later regranted', async () => {
+		const row: ActivityRow = {
+			...sampleRow('old'),
+			kind: 'conversation',
+			thread: { id: 'root', conversationId: 'conv', with: 'Channel' }
+		};
+		const old = deferred<ActivityFeedResult>();
+		const visible = {
+			rows: [{ ...row, id: 'fresh' }],
+			more: 0,
+			authorizedConversationIds: ['conv']
+		};
+		const empty = { rows: [], more: 0, authorizedConversationIds: [] };
+		let source = old.promise;
+		let observe: ((observation: ActivityChatAccess) => void) | undefined;
+		const ctrl = new ActivityFeedController({
+			activityApi: {
+				feed: (_id, _query, _limit, _signal, _onInboxDenied, onChatAccess) => {
+					observe = onChatAccess;
+					return source;
+				}
+			},
+			inboxApi: { list: async () => [] },
+			getOrganizationId: () => 'org-a',
+			getActiveAllQuery: () => ({ kind: 'all' }),
+			getActiveDecisionQuery: () => ({ kind: 'decision' }),
+			isDecisionTabActive: () => true,
+			refreshShell: async () => undefined
+		});
+		ctrl.fetchDecisionFeed('org-a', { kind: 'decision' }, true);
+		observe?.({ inventory: ['conv'] });
+		expect(ctrl.allowsConversation('conv')).toBe(false);
+
+		source = Promise.resolve(empty);
+		ctrl.fetchMainFeed('org-a', { kind: 'all' }, true);
+		observe?.({ inventory: [] });
+		await source;
+
+		source = Promise.resolve(visible);
+		ctrl.fetchMainFeed('org-a', { kind: 'all' }, false);
+		observe?.({ inventory: ['conv'] });
+		await source;
+		expect(ctrl.activityRows).toEqual(visible.rows);
+
+		old.resolve({ rows: [row], more: 0, authorizedConversationIds: ['conv'] });
+		await old.promise;
 		expect(ctrl.activityRows).toEqual(visible.rows);
 		expect(ctrl.decisionRows).toEqual([]);
 	});

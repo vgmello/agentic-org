@@ -37,7 +37,7 @@
 	import { provideShellCommand } from '$lib/platform/workspace/shell-command';
 	import { provideShellData } from '$lib/platform/shell/shell-data.svelte';
 	import { provideDraftStore } from '$lib/modules/messaging/drafts/context';
-	import { provideWorkQueueCaptureAttempts } from '$lib/modules/workitems/features/capture/queue-capture-context';
+	import { provideWorkDrafts } from '$lib/modules/workitems/features/work-drafts-context';
 	import { officesApi } from '$lib/modules/offices/api';
 	import { layerOffices } from '$lib/modules/offices/layer';
 	import type PersonSidePanelType from '$lib/modules/shell/features/person-panel/PersonSidePanel.svelte';
@@ -50,7 +50,7 @@
 	const chatDrafts = provideDraftStore(() => organizationId);
 	$effect.pre(() => chatDrafts.syncScope());
 	onDestroy(() => chatDrafts.dispose());
-	const workCapture = provideWorkQueueCaptureAttempts(() => organizationId);
+	const workDrafts = provideWorkDrafts(() => organizationId);
 	const tessPanel = provideTessPanel(
 		new TessPanelState(
 			createHttpTessApi({
@@ -62,7 +62,7 @@
 		)
 	);
 	$effect(() => {
-		workCapture.sync();
+		workDrafts.sync();
 		tessPanel.setOrganization(organizationId);
 		personPanel.setOrganization(organizationId);
 	});

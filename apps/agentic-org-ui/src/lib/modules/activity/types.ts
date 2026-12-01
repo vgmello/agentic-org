@@ -125,6 +125,9 @@ export interface ActivityPage {
 	snoozedChat?: import('$lib/modules/inbox').SnoozedChatCoverage;
 }
 
+/** An authorized inventory or a refusal. An undefined denied ID means the whole inventory. */
+export type ActivityChatAccess = { inventory: readonly string[] } | { denied: string | undefined };
+
 export type ActivityFeedResult = Pick<
 	ActivityPage,
 	| 'rows'

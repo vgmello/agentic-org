@@ -501,7 +501,7 @@ describe('createHttpActivityApi', () => {
 		{ source: 'inbox', status: 404 },
 		{ source: 'inventory', status: 403 },
 		{ source: 'history', status: 404 }
-	])('delivers $source HTTP $status while Work is pending', async ({ source, status }) => {
+	] as const)('delivers $source HTTP $status while Work is pending', async ({ source, status }) => {
 		const pendingWork = Promise.withResolvers<void>();
 		const http = {
 			read: async (path: string) => {
@@ -524,19 +524,19 @@ describe('createHttpActivityApi', () => {
 			inboxApi: createHttpInboxApi({ http })
 		});
 		const onInboxRefusal = vi.fn();
-		const onChatRefusal = vi.fn();
-		const feed = api.feed('org-1', { kind: 'all' }, 50, undefined, onInboxRefusal, onChatRefusal);
+		const onChatAccess = vi.fn();
+		const feed = api.feed('org-1', { kind: 'all' }, 50, undefined, onInboxRefusal, onChatAccess);
+		const expected = {
+			inbox: [{ inventory: [] }],
+			inventory: [{ denied: undefined }],
+			history: [{ inventory: ['conv'] }, { denied: 'conv' }]
+		};
 		try {
 			await vi.waitFor(() => {
-				if (source === 'inbox') {
+				expect(onChatAccess.mock.calls.flat()).toEqual(expected[source]);
+				if (source === 'inbox')
 					expect(onInboxRefusal).toHaveBeenCalledExactlyOnceWith({ references: [], denied: true });
-					expect(onChatRefusal).not.toHaveBeenCalled();
-				} else {
-					expect(onChatRefusal).toHaveBeenCalledExactlyOnceWith(
-						source === 'history' ? 'conv' : undefined
-					);
-					expect(onInboxRefusal).not.toHaveBeenCalled();
-				}
+				else expect(onInboxRefusal).not.toHaveBeenCalled();
 			});
 		} finally {
 			pendingWork.resolve();

@@ -7,6 +7,7 @@ import { orgApi } from '$lib/modules/organization/api';
 import { workItemsApi } from '$lib/modules/workitems/api';
 import { createHttpActivityApi } from './http-api';
 import type {
+	ActivityChatAccess,
 	ActivityOptions,
 	ActivityPage,
 	ActivityQuery,
@@ -16,14 +17,14 @@ import type {
 
 /** The merged, authorized Activity feed (our-org-in-the-app §6, §6.1). */
 export interface ActivityApi {
-	/** Matching rows newest first. Callbacks report confirmed refusals while other reads are pending. */
+	/** Matching rows newest first. Access observations arrive while other reads are pending. */
 	feed(
 		organizationId: string,
 		query: ActivityQuery,
 		limit: number,
 		signal?: AbortSignal,
 		onOpenMailboxDenied?: (coverage: OpenMailboxCoverage) => void,
-		onConversationDenied?: (conversationId: string | undefined) => void
+		onChatAccess?: (observation: ActivityChatAccess) => void
 	): Promise<ActivityPage>;
 	/** The teams, members and projects the filters offer. */
 	options(organizationId: string): Promise<ActivityOptions>;
@@ -126,7 +127,7 @@ const gatewayActivityApi = createHttpActivityApi({
 // Production routes through the signed-in browser gateway and fails closed when signed out.
 // Under `bun run dev:mock`, `e2e/fakes/modules/activity.ts` stands in for this file.
 export const activityApi: ActivityApi = Object.freeze<ActivityApi>({
-	feed: (organizationId, query, limit, signal, onOpenMailboxDenied, onConversationDenied) =>
+	feed: (organizationId, query, limit, signal, onOpenMailboxDenied, onChatAccess) =>
 		signedInSession()
 			? gatewayActivityApi.feed(
 					organizationId,
@@ -134,7 +135,7 @@ export const activityApi: ActivityApi = Object.freeze<ActivityApi>({
 					limit,
 					signal,
 					onOpenMailboxDenied,
-					onConversationDenied
+					onChatAccess
 				)
 			: unavailableCall(),
 	options: (organizationId) =>

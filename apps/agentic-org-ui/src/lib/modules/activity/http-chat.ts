@@ -2,7 +2,7 @@ import { decodeAttachmentMetaList, type AttachmentMeta } from '$lib/platform/htt
 import { asNum, asRec, asStr } from '$lib/platform/http/decode';
 import { unwrapGatewayResult, type GatewayHttpTransport } from '$lib/platform/http/gateway-errors';
 import { toAppError, type AppError } from '$lib/proto';
-import type { ActivityScope, ActivityThreadTarget } from './types';
+import type { ActivityChatAccess, ActivityScope, ActivityThreadTarget } from './types';
 
 export interface WireConversation {
 	id: string;
@@ -120,13 +120,13 @@ export async function readChatFeed(
 	organizationId: string,
 	selection: ActivityScope | (ActivityThreadTarget & { cursor?: number }),
 	signal?: AbortSignal,
-	onConversationDenied?: (conversationId: string | undefined) => void
+	onChatAccess?: (observation: ActivityChatAccess) => void
 ) {
 	const base = `/api/v1/organizations/${encodeURIComponent(organizationId)}/chat`;
 	const thread = 'conversationId' in selection ? selection : undefined;
 	const convReply = await http.read(`${base}/conversations`, signal);
 	if (convReply.status === 403 || convReply.status === 404) {
-		onConversationDenied?.(thread?.conversationId);
+		onChatAccess?.({ denied: thread?.conversationId });
 		if (!thread) {
 			return {
 				inventoryDenied: true,
@@ -151,6 +151,7 @@ export async function readChatFeed(
 		} satisfies AppError;
 	}
 	const authorized = conversations.filter((conv): conv is WireConversation => conv !== undefined);
+	if (!thread) onChatAccess?.({ inventory: authorized.map(({ id }) => id) });
 
 	// The office conversation list already applies its read policy, including owner reads.
 	const selected =
@@ -175,7 +176,7 @@ export async function readChatFeed(
 				};
 				const reply = await http.submit(`${base}/messages/list`, body, signal);
 				if (reply.status === 403 || reply.status === 404) {
-					onConversationDenied?.(conv.id);
+					onChatAccess?.({ denied: conv.id });
 					if (!thread) return { messages: [], denied: true };
 				}
 				signal?.throwIfAborted();
@@ -200,7 +201,7 @@ export async function readChatFeed(
 				if (signal?.aborted || thread) throw err;
 				const { code } = toAppError(err);
 				const denied = code === 'not_found' || code === 'not_authorized';
-				if (denied) onConversationDenied?.(conv.id);
+				if (denied) onChatAccess?.({ denied: conv.id });
 				return { messages: [], denied };
 			}
 		})

@@ -1,13 +1,14 @@
 import { getContext, onDestroy, setContext } from 'svelte';
 import { appSession } from '$lib/platform/auth/app-session.svelte';
 import type { CaptureDraft } from './capture-draft.svelte';
-import { createQueueCaptureAttempts } from './queue-capture-attempts';
+import type { ChecklistRemainder } from './capture-helpers';
+import { createWorkDraftRegistry } from '../work-draft-registry';
 
-export type WorkQueueCaptureAttempts = ReturnType<typeof createQueueCaptureAttempts<CaptureDraft>>;
+export type WorkQueueCaptureAttempts = ReturnType<typeof createWorkDraftRegistry<CaptureDraft>>;
 const contextKey = Symbol('Work queue capture attempts');
 
 export function provideWorkQueueCaptureAttempts(organizationId: () => string) {
-	const attempts = createQueueCaptureAttempts<CaptureDraft>(() => ({
+	const attempts = createWorkDraftRegistry<CaptureDraft>(() => ({
 		organizationId: organizationId(),
 		generation: appSession.sessionGeneration
 	}));
@@ -38,9 +39,10 @@ export function reserveCaptureWrite(
 		orgId,
 		attached,
 		current: lease?.owns ?? attached,
-		preserveChecklist(taskRef: string, steps: string[]) {
-			if (!lease || steps.length === 0) return false;
-			owner.preserveChecklist(taskRef, steps);
+		preserveChecklist(taskRef: string, remainder: ChecklistRemainder) {
+			if ((!lease && !attached()) || (!remainder.steps.length && !remainder.unconfirmedStep))
+				return false;
+			owner.preserveChecklist(taskRef, remainder);
 			return true;
 		},
 		saved(message: string) {

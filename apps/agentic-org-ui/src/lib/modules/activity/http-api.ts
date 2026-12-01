@@ -14,6 +14,7 @@ import { readChatFeed, type WireConversation, type WireMessage } from './http-ch
 import type {
 	ActivityAction,
 	ActivityActor,
+	ActivityChatAccess,
 	ActivityOptions,
 	ActivityPage,
 	ActivityQuery,
@@ -200,7 +201,7 @@ export function createHttpActivityApi(deps: HttpActivityApiDeps): ActivityApi {
 		scope: ActivityScope,
 		signal?: AbortSignal,
 		onOpenMailboxDenied?: (coverage: OpenMailboxCoverage) => void,
-		onConversationDenied?: (conversationId: string | undefined) => void
+		onChatAccess?: (observation: ActivityChatAccess) => void
 	) {
 		const generation = deps.sessionGeneration?.();
 		const { snapshot } = await deps.orgApi.view(organizationId, signal);
@@ -221,8 +222,8 @@ export function createHttpActivityApi(deps: HttpActivityApiDeps): ActivityApi {
 				},
 				(coverage) => (snoozedChat = coverage)
 			),
-			readChatFeed(deps.http, organizationId, scope, signal, (conversationId) => {
-				if (generation === deps.sessionGeneration?.()) onConversationDenied?.(conversationId);
+			readChatFeed(deps.http, organizationId, scope, signal, (observation) => {
+				if (generation === deps.sessionGeneration?.()) onChatAccess?.(observation);
 			})
 		]);
 		ensureCurrent(generation, signal);
@@ -262,7 +263,7 @@ export function createHttpActivityApi(deps: HttpActivityApiDeps): ActivityApi {
 			limit: number,
 			signal?: AbortSignal,
 			onOpenMailboxDenied?: (coverage: OpenMailboxCoverage) => void,
-			onConversationDenied?: (conversationId: string | undefined) => void
+			onChatAccess?: (observation: ActivityChatAccess) => void
 		): Promise<ActivityPage> {
 			const {
 				rows,
@@ -273,13 +274,7 @@ export function createHttpActivityApi(deps: HttpActivityApiDeps): ActivityApi {
 				deniedConversationIds,
 				openMailbox,
 				snoozedChat
-			} = await collectRows(
-				organizationId,
-				query,
-				signal,
-				onOpenMailboxDenied,
-				onConversationDenied
-			);
+			} = await collectRows(organizationId, query, signal, onOpenMailboxDenied, onChatAccess);
 			const matching = rows.filter((row) => matchesQuery(row, query));
 			return {
 				rows: matching.slice(0, limit),
@@ -330,7 +325,9 @@ export function createHttpActivityApi(deps: HttpActivityApiDeps): ActivityApi {
 					organizationId,
 					{ ...target, cursor },
 					signal,
-					deny
+					(observation) => {
+						if ('denied' in observation) deny();
+					}
 				);
 				return { snapshot, chat };
 			};

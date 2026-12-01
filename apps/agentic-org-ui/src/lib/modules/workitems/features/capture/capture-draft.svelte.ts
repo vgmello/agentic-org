@@ -7,7 +7,12 @@ import { newId } from '$lib/modules/organization/commands';
 import { splitSteps } from '../../present';
 import { taskWriteFailure } from '../task-write-failure';
 import type { Choices, Priority, Severity, TaskType } from '../../types';
-import { buildCapturePayload, buildExistingComment, type ChoicesState } from './capture-helpers';
+import {
+	buildCapturePayload,
+	buildExistingComment,
+	type ChecklistRemainder,
+	type ChoicesState
+} from './capture-helpers';
 
 export type CapturePayload = ReturnType<typeof buildCapturePayload> & { attachmentIds: string[] };
 
@@ -41,16 +46,16 @@ export class CaptureDraft {
 	addAttempt = $state.raw<ReturnType<typeof buildExistingComment>>();
 	fieldErrors = $state<Record<string, string | undefined>>({});
 	formError = $state<string | undefined>();
-	checklistRecovery = $state.raw<{ taskRef: string; steps: string[] }>();
+	checklistRecovery = $state.raw<{ taskRef: string } & ChecklistRemainder>();
 	#savedListener?: (message: string) => void;
 
 	get checklistInput() {
 		return [...this.draftSteps, ...splitSteps(this.stepInput)];
 	}
 
-	preserveChecklist(taskRef: string, steps: string[]) {
+	preserveChecklist(taskRef: string, remainder: ChecklistRemainder) {
 		this.clearFiles();
-		this.checklistRecovery = { taskRef, steps };
+		this.checklistRecovery = { taskRef, ...remainder };
 	}
 
 	payload(

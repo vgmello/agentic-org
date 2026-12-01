@@ -93,6 +93,45 @@ test('TASK-98.5: save a checklist with a Work create that stays in capture', asy
 	await expect(page.getByTestId('checklist-section')).toContainText('Confirm the attached steps');
 });
 
+test('TASK-98.5: preserve the unconfirmed checklist step and only offer unsent steps to copy', async ({
+	page
+}) => {
+	await open(page);
+	await page.evaluate(async () => {
+		const path = '/e2e/fakes/modules/workitems.ts';
+		const { workItemsApi } = (await import(path)) as typeof import('./fakes/modules/workitems');
+		const addSteps = workItemsApi.addSteps;
+		workItemsApi.addSteps = async (orgId, taskId, texts) => {
+			for (const text of texts) {
+				await addSteps(orgId, taskId, [text]);
+				if (text === 'Check the reply') throw new Error('Checklist response lost');
+			}
+		};
+	});
+
+	await page.getByRole('button', { name: 'New task' }).click();
+	const create = page.getByRole('dialog', { name: /New task/ });
+	await create.getByLabel('Title').fill('Check partial capture');
+	await create.getByLabel('Accountable team').selectOption('platform');
+	const steps = create.getByLabel('Acceptance criteria (optional)');
+	for (const text of ['Verify the saved step', 'Check the reply', 'Save the remaining step']) {
+		await steps.fill(text);
+		await steps.press('Enter');
+	}
+	await create.getByRole('button', { name: 'Create task' }).press('Enter');
+	const recovery = page.getByRole('dialog', { name: 'Checklist for T-A60' });
+	await expect(recovery.getByText('Check the reply', { exact: true })).toBeVisible();
+	await expect(recovery.getByRole('textbox', { name: 'Unsaved checklist steps' })).toHaveValue(
+		'Save the remaining step'
+	);
+	await expect(recovery.getByText('Verify the saved step', { exact: true })).toHaveCount(0);
+	await recovery.getByRole('link', { name: 'Open T-A60' }).click();
+	const checklist = page.getByTestId('checklist-section');
+	await expect(checklist.getByText('Verify the saved step', { exact: true })).toHaveCount(1);
+	await expect(checklist.getByText('Check the reply', { exact: true })).toHaveCount(1);
+	await expect(checklist.getByText('Save the remaining step', { exact: true })).toHaveCount(0);
+});
+
 test('TASK-98.5: retry an unconfirmed text-only create with its original operation', async ({
 	page
 }) => {
@@ -149,6 +188,73 @@ test('TASK-98.5: retry the same shared comment and release its offscreen image',
 	await expect(image).toHaveAttribute('data-status', 'ready');
 	await page.getByRole('heading', { name: /Split the checkout service/ }).scrollIntoViewIfNeeded();
 	await expect(image).toHaveAttribute('data-status', 'loading');
+});
+
+type CommentCalls = Parameters<typeof import('./fakes/modules/workitems').workItemsApi.comment>[];
+
+test('TASK-98.5: retry the exact shared comment after leaving its task', async ({ page }) => {
+	await open(page, '/work/T-A40');
+	await page.evaluate(async () => {
+		const path = '/e2e/fakes/modules/workitems.ts';
+		const { workItemsApi } = (await import(path)) as typeof import('./fakes/modules/workitems');
+		const comment = workItemsApi.comment;
+		const calls: CommentCalls = [];
+		(window as typeof window & { __commentCalls: CommentCalls }).__commentCalls = calls;
+		workItemsApi.comment = async (...args) => {
+			calls.push(structuredClone(args));
+			await comment(...args);
+			if (calls.length === 1)
+				throw { source: 'api', code: 'unavailable', message: 'Comment response lost.' };
+		};
+	});
+	const discussion = page.getByTestId('discussion-section');
+	await discussion
+		.getByLabel('Add a shared comment')
+		.fill('Keep the original comment across routes');
+	await discussion.getByLabel('Attach files').setInputFiles({
+		name: 'navigation-evidence.png',
+		mimeType: 'image/png',
+		buffer: evidenceImage
+	});
+	await expect(discussion.getByTestId('staged-attachment')).toHaveAttribute('data-status', 'ready');
+	await discussion.getByRole('button', { name: 'Post shared comment', exact: true }).click();
+	const retry = discussion.getByRole('button', { name: 'Retry comment' });
+	await expect(retry).toBeVisible();
+
+	await page.getByRole('link', { name: 'Lumen Labs home' }).click();
+	await expect(page).toHaveURL(/\/home$/);
+	await page.getByRole('link', { name: 'Work', exact: true }).click();
+	await expect(page).toHaveURL(/\/work$/);
+	await page.getByRole('tab', { name: /^Tasks/ }).click();
+	await selectSavedFilter(page, 'all');
+	await page
+		.getByRole('link', { name: /Split the checkout service/ })
+		.first()
+		.click();
+	await page.getByRole('link', { name: 'Open full page for T-A40' }).click();
+	await expect(page).toHaveURL(/\/work\/T-A40$/);
+	expect(
+		await page.evaluate(
+			() => (window as typeof window & { __commentCalls?: CommentCalls }).__commentCalls?.length
+		)
+	).toBe(1);
+	await expect(retry).toBeVisible();
+	await expect(discussion.getByLabel('Add a shared comment')).toHaveValue(
+		'Keep the original comment across routes'
+	);
+	await retry.click();
+	await expect(retry).toHaveCount(0);
+	const calls = await page.evaluate(
+		() => (window as typeof window & { __commentCalls: CommentCalls }).__commentCalls
+	);
+	expect(calls).toHaveLength(2);
+	expect(calls[1]).toEqual(calls[0]);
+	expect(calls[0][3]?.attachmentIds).toHaveLength(1);
+	const comments = discussion.getByTestId('shared-comments');
+	await expect(
+		comments.getByText('Keep the original comment across routes', { exact: true })
+	).toHaveCount(1);
+	await expect(comments.getByTestId('attachment-image')).toHaveCount(1);
 });
 
 test('TASK-98.5: reopen and retry the same comment on a matching bug', async ({ page }) => {

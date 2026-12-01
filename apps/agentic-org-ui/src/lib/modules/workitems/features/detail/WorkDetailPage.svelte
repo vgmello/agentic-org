@@ -47,10 +47,8 @@
 	import StaleBanner from '../../components/StaleBanner.svelte';
 	import CaptureDialog from '../capture/CaptureDialog.svelte';
 	import ChecklistSection from './ChecklistSection.svelte';
-	import DiscussionSection, {
-		WorkCommentSubmission,
-		type WorkCommentOrigin
-	} from './DiscussionSection.svelte';
+	import DiscussionSection from './DiscussionSection.svelte';
+	import type { WorkCommentOrigin } from './work-comment-submission.svelte';
 	import BugSection from './BugSection.svelte';
 	import RequestSection from './RequestSection.svelte';
 	import WorkSideColumn from './WorkSideColumn.svelte';
@@ -121,17 +119,15 @@
 	let createFixOpen = $state(false);
 
 	const task = $derived(taskRead.data?.found ? taskRead.data.task : undefined);
-	const commentSubmission = $derived(
-		new WorkCommentSubmission(
-			JSON.stringify([appSession.sessionGeneration, organizationId, normalizeRef(refParam)])
-		)
+	const commentScope = $derived(
+		JSON.stringify([appSession.sessionGeneration, organizationId, normalizeRef(refParam)])
 	);
 	let mounted = true;
 	onDestroy(() => (mounted = false));
 
 	// A temporary loading or error view still belongs to the same comment scope.
-	const isCurrentComment = ({ submission, taskId }: WorkCommentOrigin) =>
-		mounted && submission === commentSubmission && (!task || task.id === taskId);
+	const isCurrentComment = ({ scope, taskId }: WorkCommentOrigin) =>
+		mounted && scope === commentScope && (!task || task.id === taskId);
 
 	function refreshDiscussion(origin?: WorkCommentOrigin) {
 		if (origin ? isCurrentComment(origin) : mounted) void reloadDetail();
@@ -525,7 +521,7 @@
 					/>
 
 					<!-- Shared discussion & Private notes -->
-					{#key `${commentSubmission.scope}:${t.id}`}
+					{#key `${commentScope}:${t.id}`}
 						<DiscussionSection
 							{organizationId}
 							taskId={t.id}
@@ -534,7 +530,7 @@
 							comments={t.comments}
 							canComment={t.can.edit}
 							stale={isStale}
-							submission={commentSubmission}
+							scope={commentScope}
 							{isCurrentComment}
 							onsharedchanged={refreshDiscussion}
 						/>

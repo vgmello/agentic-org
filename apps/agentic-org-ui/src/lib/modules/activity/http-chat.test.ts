@@ -1,5 +1,32 @@
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { readChatFeed } from './http-chat';
+
+it('reports a complete authorized inventory before a sibling history settles', async () => {
+	const history = Promise.withResolvers<void>();
+	const request = Promise.withResolvers<void>();
+	const observe = vi.fn();
+	const feed = readChatFeed(
+		{
+			read: async () => ({ status: 200, body: { result: { conversations: [{ id: 'other' }] } } }),
+			submit: async () => {
+				request.resolve();
+				await history.promise;
+				return { status: 200, body: { result: { messages: [] } } };
+			}
+		},
+		'org-a',
+		{},
+		undefined,
+		observe
+	);
+	try {
+		await request.promise;
+		expect(observe).toHaveBeenCalledExactlyOnceWith({ inventory: ['other'] });
+	} finally {
+		history.resolve();
+		await feed;
+	}
+});
 
 it('withdraws only conversations authoritatively denied after the visibility listing', async () => {
 	const conversations = ['missing', 'forbidden', 'temporary', 'visible'].map((id) => ({ id }));

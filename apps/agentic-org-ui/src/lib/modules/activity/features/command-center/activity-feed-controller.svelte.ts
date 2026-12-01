@@ -1,6 +1,11 @@
 import { createContext } from 'svelte';
 import { activityApi as defaultActivityApi, type ActivityApi } from '$lib/modules/activity/api';
-import type { ActivityFeedResult, ActivityQuery, ActivityRow } from '$lib/modules/activity/types';
+import type {
+	ActivityChatAccess,
+	ActivityFeedResult,
+	ActivityQuery,
+	ActivityRow
+} from '$lib/modules/activity/types';
 import { inboxApi as defaultInboxApi } from '$lib/modules/inbox/api';
 import type { OpenMailboxCoverage } from '$lib/platform/http/open-mailbox';
 import type { InboxItem, SnoozedChatCoverage } from '$lib/modules/inbox';
@@ -307,17 +312,14 @@ export class ActivityFeedController {
 		const read = this.conversationAccess.begin(id);
 		const reportedDenials: (string | undefined)[] = [];
 		const inScope = () => !this.isStaleOrg(id) && this.conversationAccess.isInScope(read);
-		const onInboxDenied = (coverage: OpenMailboxCoverage) => {
-			if (inScope()) this.pruneChat(this.conversationAccess.reconcileInbox(read, coverage));
-		};
-		const onChatDenied = (conversationId: string | undefined) => {
-			if (!inScope() || reportedDenials.includes(conversationId)) return;
-			reportedDenials.push(conversationId);
-			this.conversationAccess.deny(conversationId);
-			this.pruneChat();
+		const onInboxDenied = (coverage: OpenMailboxCoverage) =>
+			inScope() && this.pruneChat(this.conversationAccess.reconcileInbox(read, coverage));
+		const onChatAccess = (observation: ActivityChatAccess) => {
+			if (!inScope()) return;
+			if (this.conversationAccess.observeFeed(read, observation, reportedDenials)) this.pruneChat();
 		};
 		void this.activityApi
-			.feed(id, query, ACTIVITY_FEED_LIMIT, undefined, onInboxDenied, onChatDenied)
+			.feed(id, query, ACTIVITY_FEED_LIMIT, undefined, onInboxDenied, onChatAccess)
 			.then((res) => {
 				if (!inScope()) return;
 				const current = seq === channel.seq;

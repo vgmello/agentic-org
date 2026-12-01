@@ -1,7 +1,7 @@
 type Realm = { organizationId: string | undefined; generation: number };
 type HeldDraft = { clearFiles(): void };
 
-export function createQueueCaptureAttempts<Draft extends HeldDraft>(activeRealm: () => Realm) {
+export function createWorkDraftRegistry<Draft extends HeldDraft>(activeRealm: () => Realm) {
 	const entries = new Map<string | null, { draft: Draft }>();
 	let realm: Realm | undefined;
 
@@ -17,28 +17,28 @@ export function createQueueCaptureAttempts<Draft extends HeldDraft>(activeRealm:
 		return next;
 	}
 
-	function get(organizationId: string, projectId: string | null) {
-		return sync().organizationId === organizationId ? entries.get(projectId)?.draft : undefined;
+	function get(organizationId: string, key: string | null) {
+		return sync().organizationId === organizationId ? entries.get(key)?.draft : undefined;
 	}
 
-	function hold(organizationId: string, projectId: string | null, draft: Draft) {
+	function hold(organizationId: string, key: string | null, draft: Draft) {
 		const current = sync();
 		if (current.organizationId !== organizationId) return;
-		const existing = entries.get(projectId);
+		const existing = entries.get(key);
 		if (existing && existing.draft !== draft) return;
 		const entry = { draft };
-		entries.set(projectId, entry);
-		const owns = () => sync().organizationId === organizationId && entries.get(projectId) === entry;
+		entries.set(key, entry);
+		const owns = () => sync().organizationId === organizationId && entries.get(key) === entry;
 		return {
 			owns,
 			release() {
-				if (owns()) entries.delete(projectId);
+				if (owns()) entries.delete(key);
 			}
 		};
 	}
 
-	function release(organizationId: string, projectId: string | null, draft: Draft) {
-		if (get(organizationId, projectId) === draft) entries.delete(projectId);
+	function release(organizationId: string, key: string | null, draft: Draft) {
+		if (get(organizationId, key) === draft) entries.delete(key);
 	}
 
 	function contains(draft: Draft) {

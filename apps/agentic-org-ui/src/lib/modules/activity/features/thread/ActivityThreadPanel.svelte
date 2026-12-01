@@ -208,9 +208,9 @@
 <Sheet bind:open>
 	<SheetContent side="right" class="w-full gap-0 sm:max-w-md" {onCloseAutoFocus}>
 		<SheetHeader class="border-b border-line pr-14">
-			<SheetTitle class="text-base/7 font-semibold [overflow-wrap:anywhere]"
-				>Thread with {title}</SheetTitle
-			>
+			<SheetTitle class="text-base/7 font-semibold [overflow-wrap:anywhere]">
+				{accessRevoked ? 'Conversation unavailable' : `Thread with ${title}`}
+			</SheetTitle>
 			<SheetDescription class="text-sm/6" data-testid="thread-owner-line">
 				{#if !accessRevoked && phase === 'ready' && thread?.ownerMayReply}
 					You are in this conversation.

@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createQueueCaptureAttempts } from './queue-capture-attempts';
+import { createWorkDraftRegistry } from '../work-draft-registry';
 
 describe('queue capture attempts', () => {
 	it('retains the same draft and has one owner per queue until the lease settles', () => {
-		const attempts = createQueueCaptureAttempts(() => ({ organizationId: 'org', generation: 1 }));
+		const attempts = createWorkDraftRegistry(() => ({ organizationId: 'org', generation: 1 }));
 		const draft = { clearFiles: vi.fn() };
 		const lease = attempts.hold('org', null, draft)!;
 
@@ -22,7 +22,7 @@ describe('queue capture attempts', () => {
 
 	it('purges departed organizations and callers, and fences their late leases', () => {
 		let realm = { organizationId: 'first', generation: 1 };
-		const attempts = createQueueCaptureAttempts(() => realm);
+		const attempts = createWorkDraftRegistry(() => realm);
 		const first = { clearFiles: vi.fn() };
 		const firstLease = attempts.hold('first', null, first)!;
 		realm = { organizationId: 'second', generation: 1 };

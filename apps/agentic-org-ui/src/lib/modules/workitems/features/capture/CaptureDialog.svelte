@@ -260,7 +260,7 @@
 				});
 				return;
 			}
-		} else if (unknownOpId) return;
+		} else if (unknownOpId || draft.checklistRecovery) return;
 		draft.type = initialType;
 		draft.createMore = false;
 		resetDraftFields(false);
@@ -406,9 +406,8 @@
 			const created = await workItemsApi.create(orgId, payload);
 			if (!current()) return;
 			owner.unconfirmedCreate = undefined;
-			if (attached()) await persistDraftSteps(orgId, created.id, stepsToAttach);
-			else if (write.preserveChecklist(created.ref, stepsToAttach)) return;
-			if (!current()) return;
+			const remainder = await persistDraftSteps(orgId, created.id, stepsToAttach, attached);
+			if (!current() || (remainder && write.preserveChecklist(created.ref, remainder))) return;
 			const message = formatCreatedToast(owner.type, created.ref, owner.choices, owner.assigneeId);
 			if (!write.saved(message)) return;
 			toast.success(message);
@@ -444,7 +443,7 @@
 			if (!current()) return;
 			if (res.state === 'applied') {
 				owner.unconfirmedCreate = undefined;
-				if (write.preserveChecklist(res.ref, owner.checklistInput)) return;
+				if (write.preserveChecklist(res.ref, { steps: owner.checklistInput })) return;
 				const message = `${TYPE_WORD[owner.type]} ${res.ref} saved.`;
 				if (!write.saved(message)) return;
 				open = false;

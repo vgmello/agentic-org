@@ -137,8 +137,10 @@ test('TASK-98.5: Activity clears the open thread when the office withdraws acces
 	const thread = page.getByRole('dialog', { name: 'Thread with Mira Castillo' });
 	await expect(thread.getByRole('list', { name: 'Messages' })).toBeVisible();
 	await thread.getByRole('button', { name: 'Load older messages' }).click();
-	await expect(thread.getByText('That conversation is no longer available.')).toBeVisible();
-	await expect(thread.getByRole('list', { name: 'Messages' })).toHaveCount(0);
+	const revoked = page.getByRole('dialog', { name: 'Conversation unavailable' });
+	await expect(revoked.getByText('That conversation is no longer available.')).toBeVisible();
+	await expect(revoked.getByRole('list', { name: 'Messages' })).toHaveCount(0);
+	await expect(thread).toHaveCount(0);
 });
 
 test(
@@ -190,12 +192,14 @@ test(
 		await expect(reply).toBeVisible();
 
 		await invalidate('revoked');
-		await expect(thread.getByText('This conversation is not available to you.')).toBeVisible();
-		await expect(messages).toHaveCount(0);
-		await expect(reply).toHaveCount(0);
+		const revoked = page.getByRole('dialog', { name: 'Conversation unavailable' });
+		await expect(revoked.getByText('This conversation is not available to you.')).toBeVisible();
+		await expect(revoked.getByRole('list', { name: 'Messages' })).toHaveCount(0);
+		await expect(revoked.getByRole('link', { name: 'Reply in Chat' })).toHaveCount(0);
+		await expect(thread).toHaveCount(0);
 		await shot(page, 'activity-thread-revoked');
 		await page.keyboard.press('Escape');
-		await expect(thread).toBeHidden();
+		await expect(revoked).toBeHidden();
 		await expect(preview).toHaveCount(0);
 		await expect(sibling).toHaveCount(0);
 		await expect(attachment).toHaveCount(0);

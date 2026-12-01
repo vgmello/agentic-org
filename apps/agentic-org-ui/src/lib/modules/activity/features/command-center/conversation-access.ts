@@ -6,7 +6,7 @@ import {
 	openMailboxRecord,
 	rowConversationId
 } from '../../conversation-identity';
-import type { ActivityFeedResult, ActivityRow } from '../../types';
+import type { ActivityChatAccess, ActivityFeedResult, ActivityRow } from '../../types';
 
 export interface InboxPruning {
 	openInbox: boolean;
@@ -21,6 +21,7 @@ export class ConversationAccess {
 	private sequence = 0;
 	private scopeStartedAfter = 0;
 	private latestListing = 0;
+	private latestInventory = new Set<string>();
 	private deniedThrough = 0;
 	private readonly conversationDenials = new Map<string, number>();
 	private latestMailbox = 0;
@@ -37,6 +38,7 @@ export class ConversationAccess {
 			this.allowed.clear();
 			this.conversationDenials.clear();
 			this.latestListing = 0;
+			this.latestInventory.clear();
 			this.latestMailbox = 0;
 			this.openInboxDeniedThrough = this.sequence;
 			this.latestSnoozed = 0;
@@ -71,8 +73,39 @@ export class ConversationAccess {
 			return;
 		}
 		this.allowed.clear();
+		this.latestInventory.clear();
 		this.conversationDenials.clear();
 		this.deniedThrough = this.sequence;
+	}
+
+	observeFeed(
+		read: number,
+		observation: ActivityChatAccess,
+		reportedDenials: (string | undefined)[]
+	): boolean {
+		if ('denied' in observation) {
+			if (reportedDenials.includes(observation.denied)) return false;
+			reportedDenials.push(observation.denied);
+			this.deny(observation.denied);
+			return true;
+		}
+		if (!this.isFresh(read)) return false;
+		if (read < this.latestListing) {
+			// This read has not started its histories yet. The newer inventory controls absent IDs.
+			for (const id of observation.inventory) {
+				if (this.latestInventory.has(id) || !this.isConversationFresh(this.latestListing, id))
+					continue;
+				this.conversationDenials.set(id, this.latestListing);
+			}
+			return false;
+		}
+		const previouslyListed = new Set([...this.latestInventory, ...this.allowed]);
+		this.latestListing = read;
+		this.latestInventory = new Set(observation.inventory);
+		// Fence omitted histories even if they had not finished and were never displayed.
+		const omitted = [...previouslyListed].filter((id) => !this.latestInventory.has(id));
+		for (const id of omitted) this.deny(id);
+		return omitted.length > 0;
 	}
 
 	reconcileFeed(
@@ -238,6 +271,7 @@ export class ConversationAccess {
 		}
 		for (const id of next) this.allowed.add(id);
 		this.latestListing = read;
+		this.latestInventory = new Set(ids);
 		return added;
 	}
 }

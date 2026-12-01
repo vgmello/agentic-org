@@ -168,17 +168,27 @@ export function captureDiscardHeading(type: TaskType, unconfirmed: boolean, chec
 	return `Discard this unsaved ${type === 'request' ? 'request' : 'task'}?`;
 }
 
+export interface ChecklistRemainder {
+	steps: string[];
+	unconfirmedStep?: string;
+}
+
 export async function persistDraftSteps(
 	organizationId: string,
 	taskId: string,
-	pending: string[]
-): Promise<void> {
-	if (pending.length === 0) return;
-	try {
-		await workItemsApi.addSteps(organizationId, taskId, pending);
-	} catch {
-		toast.warning('Task created, but checklist steps could not be attached.');
+	pending: string[],
+	canSend: () => boolean = () => true
+): Promise<ChecklistRemainder | undefined> {
+	for (const [index, text] of pending.entries()) {
+		if (!canSend()) return { steps: pending.slice(index) };
+		try {
+			await workItemsApi.addSteps(organizationId, taskId, [text]);
+		} catch {
+			// A dispatched write with no acknowledgement may already have saved the step.
+			return { unconfirmedStep: text, steps: pending.slice(index + 1) };
+		}
 	}
+	return undefined;
 }
 
 export async function runTessIntakeBackground(input: {
@@ -206,7 +216,8 @@ export async function runTessIntakeBackground(input: {
 }): Promise<void> {
 	try {
 		const created = await workItemsApi.create(input.organizationId, input.payload);
-		await persistDraftSteps(input.organizationId, created.id, input.stepsToAttach);
+		if (await persistDraftSteps(input.organizationId, created.id, input.stepsToAttach))
+			toast.warning('Task created, but checklist steps could not be attached.');
 		const isDraft = input.mode === 'draft';
 		const summary = isDraft
 			? `${input.capturedTitle} · Ready for Draft ideation`
