@@ -337,5 +337,52 @@ test(
 			root.dataset.uiTheme = 'cozy';
 		});
 		await shot(page, 'project-files-cozy');
+
+		// An expired in-memory proof plus missing persisted proof ends the session during download.
+		await page.getByRole('button', { name: 'Retry Project draft' }).click();
+		await expect(image.getByRole('img', { name: 'Project draft' })).toHaveJSProperty(
+			'naturalWidth',
+			1
+		);
+		await preview.click();
+		await expect(lightbox.getByRole('img', { name: 'Project draft' })).toBeVisible();
+		await page.evaluate(
+			async ({ organizationId, attachment }) => {
+				const { mountSessionEndPreview } = await import('/e2e/session-browser-harness.ts');
+				await mountSessionEndPreview(organizationId, attachment);
+			},
+			{
+				organizationId: org.id,
+				attachment: {
+					...baseFile,
+					id: projectAttachmentId,
+					title: 'Project draft',
+					filename: 'project-draft.png',
+					byte_count: thumbnail.length,
+					mime_type: 'image/png',
+					artifact_status: 'final' as const
+				}
+			}
+		);
+		const retainedPreview = page.getByTestId('session-end-preview').getByTestId('attachment-image');
+		await expect(retainedPreview.getByRole('img')).toHaveJSProperty('naturalWidth', 1);
+		await page.evaluate(async () => {
+			const { createSessionStore } = await import('/src/lib/platform/auth/session-store.ts');
+			await createSessionStore(indexedDB).clear();
+		});
+		await page.route(
+			`**/attachments/${projectAttachmentId}`,
+			async (route) => {
+				expect(route.request().headers()['x-org-session-proof']).toBeTruthy();
+				await route.fulfill({
+					status: 401,
+					json: { error: { code: 'not_authorized', message: 'Session ended.' } }
+				});
+			},
+			{ times: 1 }
+		);
+		await lightbox.getByRole('button', { name: /^Download / }).click();
+		await expect(retainedPreview).toHaveAttribute('data-status', 'error');
+		await expect(retainedPreview.getByRole('img')).toHaveCount(0);
 	}
 );

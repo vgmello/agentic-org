@@ -340,18 +340,21 @@ describe('createHttpActivityApi', () => {
 		expect(entries).toMatchObject([
 			{
 				id: 'chat:old-root',
+				href: '/chat?c=c-1&m=old-root&thread=old-root',
 				preview: 'old-root',
 				attachments: [{ id: 'old-root', filename: 'old-root.pdf' }],
 				thread: { id: 'old-root', conversationId: 'c-1' }
 			},
 			{
 				id: 'chat:same-root-post',
+				href: '/chat?c=c-1&m=same-root-post&thread=old-root',
 				preview: 'same-root-post',
 				attachments: [{ id: 'same-root-post', filename: 'same-root-post.pdf' }],
 				thread: { id: 'old-root', conversationId: 'c-1' }
 			},
 			{
 				id: 'chat:channel-post',
+				href: '/chat?c=c-1&m=channel-post&thread=outside-page',
 				preview: 'channel-post',
 				thread: { id: 'outside-page', conversationId: 'c-1' }
 			}

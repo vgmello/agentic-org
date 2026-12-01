@@ -23,7 +23,8 @@ export interface ChatApi {
 		organizationId: string,
 		signal?: AbortSignal,
 		linkedThread?: LinkedChatThread,
-		onConversationDenied?: (id: string) => void
+		onConversationDenied?: (id: string) => void,
+		knownConversationIds?: readonly string[]
 	): Promise<ChatSnapshot>;
 	/** Rejects with the error the office gave (a `ChatRefusal`, which `toAppError` passes through). */
 	command(organizationId: string, call: ChatCall): Promise<ChatAccepted>;
@@ -83,9 +84,15 @@ const gatewayChatApi = createHttpChatApi({
 });
 
 export const chatApi: ChatApi = Object.freeze<ChatApi>({
-	snapshot: (organizationId, signal, linkedThread, onConversationDenied) =>
+	snapshot: (organizationId, signal, linkedThread, onConversationDenied, knownConversationIds) =>
 		signedInSession()
-			? gatewayChatApi.snapshot(organizationId, signal, linkedThread, onConversationDenied)
+			? gatewayChatApi.snapshot(
+					organizationId,
+					signal,
+					linkedThread,
+					onConversationDenied,
+					knownConversationIds
+				)
 			: unavailableCall(),
 	command: (organizationId, call) =>
 		signedInSession() ? gatewayChatApi.command(organizationId, call) : unavailableCall(),

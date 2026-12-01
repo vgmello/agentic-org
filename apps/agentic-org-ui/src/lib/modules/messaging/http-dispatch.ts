@@ -25,6 +25,9 @@ import {
 } from './http-wire-attachments';
 
 export interface CacheState {
+	snapshotSeq: number;
+	listing: { seq: number; ids: Set<string> };
+	deniedThrough: Map<string, number>;
 	reactions: Map<string, { conversationId: string; values: Partial<Record<Reaction, string[]>> }>;
 	lastMessageByConv: Map<string, string>;
 	applied: Map<string, ChatAccepted>;
@@ -355,10 +358,15 @@ export function collectMessages(
 	cache: CacheState,
 	pinnedIds: ReadonlySet<string>,
 	lastReadByConv: ReadonlyMap<string, string>,
-	readAt: Record<string, string>
+	readAt: Record<string, string>,
+	failed: ReadonlyMap<string, string>
 ) {
-	cache.reactions.clear();
-	cache.lastMessageByConv.clear();
+	for (const [id, entry] of cache.reactions) {
+		if (!failed.has(entry.conversationId)) cache.reactions.delete(id);
+	}
+	for (const id of cache.lastMessageByConv.keys()) {
+		if (!failed.has(id)) cache.lastMessageByConv.delete(id);
+	}
 	const messages: ChatMessage[] = [];
 	const dirMap = new Map<string, DirectoryEntry>();
 	let maxSeq = 0;
@@ -374,7 +382,7 @@ export function collectMessages(
 					conversationId: convId,
 					values: mapped.message.reactions
 				});
-			cache.lastMessageByConv.set(convId, mapped.message.id);
+			if (!failed.has(convId)) cache.lastMessageByConv.set(convId, mapped.message.id);
 			if (readMsgId && mapped.message.id === readMsgId && !readAt[convId]) {
 				readAt[convId] = mapped.message.created_at;
 			}

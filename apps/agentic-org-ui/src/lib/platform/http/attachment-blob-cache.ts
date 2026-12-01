@@ -144,9 +144,7 @@ export function createAttachmentBlobCache(deps: AttachmentBlobCacheDeps) {
 	function invalidate(key: string, error: unknown) {
 		if (downloadStatus(error) === 401) {
 			// The binary transport has already exhausted proof recovery for this session.
-			const subscribedKeys = [...invalidationListeners.keys()];
-			clear();
-			for (const subscribedKey of subscribedKeys) notifyInvalidation(subscribedKey, error);
+			invalidateSession(error);
 			return;
 		}
 		const flight = inFlight.get(key);
@@ -170,6 +168,12 @@ export function createAttachmentBlobCache(deps: AttachmentBlobCacheDeps) {
 			revokeUrl(url);
 		}
 		notifyInvalidation(key, error);
+	}
+
+	function invalidateSession(error: unknown) {
+		const subscribedKeys = [...invalidationListeners.keys()];
+		clear();
+		for (const key of subscribedKeys) notifyInvalidation(key, error);
 	}
 
 	function notifyInvalidation(key: string, error: unknown) {
@@ -397,7 +401,9 @@ export function createAttachmentBlobCache(deps: AttachmentBlobCacheDeps) {
 		totalBytes = 0;
 	}
 
-	const unsubscribe = deps.onSessionEnded?.(() => clear());
+	const unsubscribe = deps.onSessionEnded?.(() =>
+		invalidateSession(new Error('Sign in again to view attachments.'))
+	);
 	return Object.freeze({
 		acquire,
 		release,

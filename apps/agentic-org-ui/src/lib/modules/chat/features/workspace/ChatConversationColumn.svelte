@@ -71,7 +71,8 @@
 		leaveMissingThread,
 		checkingLinkedThread,
 		linkedThreadError,
-		onRetryLinkedThread,
+		historyError,
+		onRetryHistory,
 		cannotRun,
 		pendingHere,
 		actions,
@@ -124,7 +125,8 @@
 		leaveMissingThread?: () => void;
 		checkingLinkedThread: boolean;
 		linkedThreadError?: string;
-		onRetryLinkedThread: () => Promise<void>;
+		historyError?: string;
+		onRetryHistory: () => Promise<void>;
 		cannotRun: readonly string[];
 		pendingHere: PendingMessage[];
 		actions: ChatMessageActions;
@@ -258,6 +260,17 @@
 		</Callout>
 	{/if}
 
+	{#if historyError && !leaveMissingThread}
+		<Callout role="status" data-testid="chat-history-error" class="mx-4 mb-3">
+			<div class="flex flex-wrap items-center justify-between gap-2">
+				<p>{historyError}</p>
+				<Button type="button" variant="outline" size="sm" onclick={() => void onRetryHistory()}>
+					Retry messages
+				</Button>
+			</div>
+		</Callout>
+	{/if}
+
 	<MessageFeed
 		bind:listEl
 		{searching}
@@ -316,16 +329,11 @@
 		<Callout role="status" data-testid="chat-thread-loading" class="mx-4 mb-3">
 			Opening thread…
 		</Callout>
-	{:else if leaveMissingThread && linkedThreadError}
+	{:else if linkedThreadError}
 		<Callout role="status" data-testid="chat-thread-retry" class="mx-4 mb-3">
 			<div class="flex flex-wrap items-center justify-between gap-2">
 				<p>{linkedThreadError}</p>
-				<Button
-					type="button"
-					variant="outline"
-					size="sm"
-					onclick={() => void onRetryLinkedThread()}
-				>
+				<Button type="button" variant="outline" size="sm" onclick={() => void onRetryHistory()}>
 					Retry
 				</Button>
 			</div>

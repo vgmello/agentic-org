@@ -324,6 +324,7 @@ export const CHAT_LIMITS = {
 export interface LinkedChatThread {
 	conversationId: string;
 	rootId: string;
+	messageId?: string;
 }
 
 /** What the sidebar and the views need, as of one moment (`chat.snapshot`, a mock until the office serves chat). */
@@ -335,6 +336,10 @@ export interface ChatSnapshot {
 	office_running: boolean;
 	/** A retryable failure for one linked root outside the ordinary history window. */
 	linkedThreadError?: LinkedChatThread & { message: string };
+	/** Ordinary message pages that failed during a linked-thread refresh. */
+	historyErrors?: Readonly<Record<string, string>>;
+	/** Conversation IDs observed in the Office visibility inventory. */
+	listedConversationIds?: readonly string[];
 	/** With the office not running: when the retained copy was taken (RFC 3339). */
 	copy_at?: string;
 	/** Members chat knows that the organization snapshot doesn't list (HR lead, offboarded records). */

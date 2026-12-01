@@ -463,7 +463,7 @@ test('TASK-98.5: an unavailable Chat thread never falls back to the main compose
 	await expect(page).toHaveURL(target.href);
 });
 
-type OfficeHistoryMode = 'recent' | 'older' | 'retry' | 'denied';
+type OfficeHistoryMode = 'recent' | 'older' | 'retry' | 'denied' | 'omitted';
 
 async function openOfficeHistory(page: Page, mode: OfficeHistoryMode) {
 	await page.clock.install();
@@ -479,7 +479,7 @@ async function openOfficeHistory(page: Page, mode: OfficeHistoryMode) {
 				import(fakePath),
 				import(adapterPath)
 			]);
-			const control = { mode, linkedReads: 0 };
+			const control = { mode, linkedReads: 0, siblingFails: false };
 			let members: string[] = [];
 			(window as Window & { officeHistory?: typeof control }).officeHistory = control;
 			const sibling = 'chat-history-sibling';
@@ -531,12 +531,21 @@ async function openOfficeHistory(page: Page, mode: OfficeHistoryMode) {
 											members,
 											read_at: '2026-11-26T00:00:00Z'
 										}
-									]
+									].filter(({ id }) => control.mode !== 'omitted' || id !== conversation)
 								})
 							: ok({ channels: [] }),
 					submit: async (_path: string, input: { conversation: string; thread_id?: string }) => {
 						if (input.conversation === sibling) {
-							if (control.mode === 'denied') return { status: 503, body: {} };
+							if (control.siblingFails || control.mode === 'denied' || control.mode === 'omitted')
+								return {
+									status: 503,
+									body: {
+										error: {
+											code: 'unavailable',
+											message: 'Independent history temporarily unavailable.'
+										}
+									}
+								};
 							return ok({
 								messages: [
 									{
@@ -582,10 +591,14 @@ async function openOfficeHistory(page: Page, mode: OfficeHistoryMode) {
 	).toBeVisible();
 }
 
-function setOfficeHistory(page: Page, mode: OfficeHistoryMode) {
-	return page.evaluate((next) => {
-		(window as Window & { officeHistory: { mode: OfficeHistoryMode } }).officeHistory.mode = next;
-	}, mode);
+function setOfficeHistory(page: Page, mode: OfficeHistoryMode, siblingFails = false) {
+	return page.evaluate(
+		(next) => {
+			const { officeHistory } = window as Window & { officeHistory: typeof next };
+			Object.assign(officeHistory, next);
+		},
+		{ mode, siblingFails }
+	);
 }
 
 async function openVisibleReply(page: Page) {
@@ -685,6 +698,54 @@ test('CHAT-THREAD-RETRY: a transient linked read can retry without opening the m
 	await expect(page).toHaveURL(href);
 	await expect(page.getByTestId('thread-panel').getByTestId('composer')).toBeVisible();
 	await expect(issue).toHaveCount(0);
+});
+
+test('CHAT-REVOKED-LISTING: an omitted conversation is withdrawn despite an unrelated 503', async ({
+	page
+}) => {
+	await openOfficeHistory(page, 'recent');
+	await openVisibleReply(page);
+	const thread = page.getByTestId('thread-panel');
+	await expect(thread.getByText('release-evidence.pdf')).toBeVisible();
+	await expect(thread.getByTestId('composer')).toBeVisible();
+	await expect(page).toHaveURL(/[?&]thread=m-history-root/);
+	const href = page.url();
+
+	await setOfficeHistory(page, 'omitted');
+	await page.clock.fastForward(30_000);
+	const unavailable = page.getByTestId('chat-thread-unavailable');
+	await expect(unavailable).toBeVisible();
+	await expect(unavailable.getByRole('button', { name: 'Continue in conversation' })).toHaveCount(
+		0
+	);
+	await expect(page).toHaveURL(href);
+	await expect(thread).toHaveCount(0);
+	await expect(page.getByText('release-evidence.pdf')).toHaveCount(0);
+	await expect(page.getByTestId('composer')).toHaveCount(0);
+	await go(page, 'other-history');
+	await expect(page.getByText('Independent conversation history')).toBeVisible();
+});
+
+test('CHAT-LINKED-THREAD-ISOLATION: linked Retry works while unrelated history returns 503', async ({
+	page
+}) => {
+	await openOfficeHistory(page, 'older');
+	await setOfficeHistory(page, 'retry', true);
+	await openVisibleReply(page);
+	const issue = page.getByTestId('chat-thread-retry');
+	await expect(issue).toContainText('Office is temporarily busy.');
+	await expect(page.getByTestId('composer')).toHaveCount(0);
+	const href = page.url();
+
+	await setOfficeHistory(page, 'older', true);
+	await issue.getByRole('button', { name: 'Retry' }).click();
+	await expect(page.getByTestId('thread-panel')).toContainText('Original release discussion');
+	await expect(page).toHaveURL(href);
+	await go(page, 'other-history');
+	await expect(page.getByText('Independent conversation history')).toBeVisible();
+	await expect(page.getByTestId('chat-history-error')).toContainText(
+		'Independent history temporarily unavailable.'
+	);
 });
 
 test('CHAT-13/15 BUG-44: opening a search result uses its destination thread', async ({ page }) => {

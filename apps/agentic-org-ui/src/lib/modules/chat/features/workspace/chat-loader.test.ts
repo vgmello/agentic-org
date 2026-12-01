@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { ChatSnapshot } from '$lib/modules/messaging/types';
 import type { ChatApi } from '../../api';
+import { linkedThreadIn } from '../../helpers';
 import { createChatSnapshotLoader } from './chat-loader';
+import { linkedThreadErrorFor } from './chat-workspace-helpers';
 
 function fakeSnap(rev: string): ChatSnapshot {
 	return {
@@ -26,7 +28,7 @@ describe('createChatSnapshotLoader', () => {
 			chatApi: { snapshot },
 			getOrganizationId: () => 'org-1',
 			getLinkedThread: () => ({ conversationId: 'conversation', rootId }),
-			hasSnapshot: () => false,
+			getSnapshot: () => undefined,
 			onSnapshot,
 			onError: vi.fn()
 		});
@@ -38,11 +40,53 @@ describe('createChatSnapshotLoader', () => {
 		expect(onSnapshot).toHaveBeenCalledExactlyOnceWith(current, expect.any(String));
 	});
 
+	it('restarts an in-flight linked read when its message anchor changes within the same thread', async () => {
+		let search = '?c=conv&thread=root&m=older-message';
+		const stale = Promise.withResolvers<ChatSnapshot>();
+		const current = fakeSnap('second anchor');
+		const snapshot = vi
+			.fn<ChatApi['snapshot']>()
+			.mockReturnValueOnce(stale.promise)
+			.mockResolvedValueOnce(current);
+		const onSnapshot = vi.fn();
+		const loader = createChatSnapshotLoader({
+			chatApi: { snapshot },
+			getOrganizationId: () => 'org-1',
+			getLinkedThread: () => linkedThreadIn(search),
+			getSnapshot: () => undefined,
+			onSnapshot,
+			onError: vi.fn()
+		});
+		const loading = loader.load();
+		search = '?c=conv&thread=root&m=newer-message';
+		stale.resolve(fakeSnap('first anchor'));
+		await expect(loading).resolves.toBe(true);
+		expect(snapshot.mock.calls.map(([, , link]) => link?.messageId)).toEqual([
+			'older-message',
+			'newer-message'
+		]);
+		expect(onSnapshot).toHaveBeenCalledExactlyOnceWith(current, expect.any(String));
+	});
+
+	it('keeps Retry scoped to the exact message anchor in a held thread', () => {
+		const error = {
+			conversationId: 'conv',
+			rootId: 'root',
+			messageId: 'first',
+			message: 'Office busy'
+		};
+		expect(linkedThreadErrorFor(error, '?c=conv&thread=root&m=first')).toBe('Office busy');
+		expect(linkedThreadErrorFor(error, '?c=conv&thread=root&m=second')).toBeUndefined();
+		expect(linkedThreadErrorFor(error, '?c=conv&thread=root')).toBeUndefined();
+	});
+
 	it('reports scoped refusals during a failed refresh and fences an aborted refusal', async () => {
 		let deliverStaleRefusal!: (id: string) => void;
 		let finishOld!: (value: ChatSnapshot) => void;
+		const current = fakeSnap('current');
 		const snapshot = vi
 			.fn<ChatApi['snapshot']>()
+			.mockResolvedValueOnce(current)
 			.mockImplementationOnce((_org, _signal, _link, onDenied) => {
 				deliverStaleRefusal = onDenied!;
 				return new Promise((resolve) => (finishOld = resolve));
@@ -57,11 +101,13 @@ describe('createChatSnapshotLoader', () => {
 		const loader = createChatSnapshotLoader({
 			chatApi: { snapshot },
 			getOrganizationId: () => 'org-1',
-			hasSnapshot: () => true,
+			getSnapshot: () => current,
 			onConversationDenied,
 			onSnapshot,
 			onError
 		});
+		await expect(loader.load()).resolves.toBe(true);
+		onSnapshot.mockClear();
 		const old = loader.load();
 		await expect(loader.load()).resolves.toBe(false);
 		deliverStaleRefusal('stale');
@@ -91,7 +137,7 @@ describe('createChatSnapshotLoader', () => {
 		const loader = createChatSnapshotLoader({
 			chatApi: { snapshot },
 			getOrganizationId: () => 'org-1',
-			hasSnapshot: () => received.length > 0,
+			getSnapshot: () => received.at(-1),
 			onSnapshot: (s) => received.push(s),
 			onError: vi.fn(),
 			debounceMs: 10

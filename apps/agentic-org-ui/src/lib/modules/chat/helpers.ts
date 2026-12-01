@@ -16,8 +16,10 @@ export function urlLocation(search: string): ChatLocation {
 }
 
 export function linkedThreadIn(search: string): LinkedChatThread | undefined {
-	const { conversation, thread } = urlLocation(search);
-	return conversation && thread ? { conversationId: conversation, rootId: thread } : undefined;
+	const { conversation, thread, message } = urlLocation(search);
+	return conversation && thread
+		? { conversationId: conversation, rootId: thread, ...(message ? { messageId: message } : {}) }
+		: undefined;
 }
 
 export function followsWords(c: Conversation, snapshot: OrgSnapshot): string | undefined {

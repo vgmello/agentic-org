@@ -2,6 +2,7 @@ import type { ChatSnapshot } from '$lib/modules/messaging/types';
 import type { LinkedChatThread } from '$lib/modules/messaging/api';
 import { toAppError } from '$lib/proto';
 import type { ChatApi } from '../../api';
+import { retainChatHistory } from './chat-workspace-helpers';
 
 export interface ChatSnapshotLoader {
 	load: () => Promise<boolean>;
@@ -17,7 +18,7 @@ export function createChatSnapshotLoader(opts: {
 	chatApi: Pick<ChatApi, 'snapshot'>;
 	getOrganizationId: () => string;
 	getLinkedThread?: () => LinkedChatThread | undefined;
-	hasSnapshot: () => boolean;
+	getSnapshot: () => ChatSnapshot | undefined;
 	onSnapshot: (snapshot: ChatSnapshot, nowIso: string) => void;
 	onConversationDenied?: (id: string) => void;
 	onError: (message: string) => void;
@@ -26,6 +27,7 @@ export function createChatSnapshotLoader(opts: {
 }): ChatSnapshotLoader {
 	let destroyed = false;
 	let loadGen = 0;
+	let snapshotOrg: string | undefined;
 	let debounceTimer: ReturnType<typeof setTimeout> | undefined;
 	let activeAbort: AbortController | undefined;
 
@@ -37,6 +39,7 @@ export function createChatSnapshotLoader(opts: {
 		const gen = ++loadGen;
 		const orgId = opts.getOrganizationId();
 		const linkedThread = opts.getLinkedThread?.();
+		const previous = () => (snapshotOrg === orgId ? opts.getSnapshot() : undefined);
 		opts.onCheckingLinkedThread?.(linkedThread !== undefined);
 		const isCurrent = () =>
 			!destroyed &&
@@ -47,22 +50,44 @@ export function createChatSnapshotLoader(opts: {
 			const currentThread = opts.getLinkedThread?.();
 			return (
 				linkedThread?.conversationId !== currentThread?.conversationId ||
-				linkedThread?.rootId !== currentThread?.rootId
+				linkedThread?.rootId !== currentThread?.rootId ||
+				linkedThread?.messageId !== currentThread?.messageId
 			);
 		};
+		let deniedTarget = false;
 		try {
 			const nowIso = new Date().toISOString();
-			const snap = await opts.chatApi.snapshot(orgId, controller.signal, linkedThread, (id) => {
-				if (isCurrent()) opts.onConversationDenied?.(id);
-			});
+			const snap = await opts.chatApi.snapshot(
+				orgId,
+				controller.signal,
+				linkedThread,
+				(id) => {
+					if (!isCurrent()) return;
+					if (id === linkedThread?.conversationId) deniedTarget = true;
+					opts.onConversationDenied?.(id);
+				},
+				previous()?.listedConversationIds
+			);
 			if (!isCurrent()) return false;
 			if (routeChanged()) return load();
-			opts.onSnapshot(snap, nowIso);
+			const next = retainChatHistory(previous(), snap, linkedThread);
+			snapshotOrg = orgId;
+			opts.onSnapshot(next, nowIso);
 			return true;
 		} catch (e) {
 			if (!isCurrent()) return false;
 			if (routeChanged()) return load();
-			if (!opts.hasSnapshot()) opts.onError(toAppError(e).message);
+			const message = toAppError(e).message;
+			const retained = previous();
+			if (!retained) opts.onError(message);
+			else if (linkedThread && !deniedTarget)
+				opts.onSnapshot(
+					{
+						...retained,
+						linkedThreadError: { ...linkedThread, message }
+					},
+					new Date().toISOString()
+				);
 			return false;
 		} finally {
 			if (activeAbort === controller) {

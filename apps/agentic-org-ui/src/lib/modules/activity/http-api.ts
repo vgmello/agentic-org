@@ -152,6 +152,11 @@ function buildChatRows(
 		);
 		const action: ActivityAction = msg.kind === 'announcement' ? 'broadcast' : 'message';
 		const threadId = msg.threadRootId ?? msg.id;
+		const chatLocation = new URLSearchParams({
+			c: msg.conversationId,
+			m: msg.id,
+			thread: threadId
+		});
 		return {
 			id: `chat:${msg.id}`,
 			at: msg.at,
@@ -163,7 +168,7 @@ function buildChatRows(
 			preview: msg.body?.trim().slice(0, 180) || undefined,
 			...(msg.attachments.length ? { attachments: msg.attachments } : {}),
 			href: {
-				path: `/chat?c=${encodeURIComponent(msg.conversationId)}`,
+				path: `/chat?${chatLocation}`,
 				label: title
 			},
 			teamIds: conv?.teamId ? [conv.teamId] : [],

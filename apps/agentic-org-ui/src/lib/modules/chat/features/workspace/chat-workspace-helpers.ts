@@ -1,5 +1,6 @@
 import { tick } from 'svelte';
 import { toast } from 'svelte-sonner';
+import type { LinkedChatThread } from '$lib/modules/messaging/api';
 import { toAppError } from '$lib/proto';
 import {
 	locate,
@@ -12,6 +13,7 @@ import {
 } from '$lib/modules/messaging';
 import type { ChatApi } from '../../api';
 import type { ChatLocation, PendingMessage } from '../../types';
+import { linkedThreadIn } from '../../helpers';
 import { scrollMessageBelowStickyHeader } from './chat-scroll';
 
 export function buildChatPlaceUrl(
@@ -48,6 +50,26 @@ export function findChatThreadRoot(
 	return state?.messages.find(
 		(message) =>
 			message.id === root && message.conversation_id === conversation && !message.thread_root_id
+	);
+}
+
+export function needsLinkedThread(
+	state: ChatState,
+	root: ChatMessage | undefined,
+	thread: LinkedChatThread | undefined
+): boolean {
+	if (!thread) return false;
+	if (!root) return true;
+	const messageId = thread.messageId;
+	return Boolean(
+		messageId &&
+		messageId !== root.id &&
+		!state.messages.some(
+			(message) =>
+				message.id === messageId &&
+				message.conversation_id === thread.conversationId &&
+				message.thread_root_id === thread.rootId
+		)
 	);
 }
 
@@ -89,20 +111,69 @@ export function resolveChatLocation(
 
 export function linkedThreadErrorFor(
 	error: ChatSnapshot['linkedThreadError'],
-	conversationId: string | undefined,
-	rootId: string | undefined
+	search: string
 ): string | undefined {
-	return error?.conversationId === conversationId && error?.rootId === rootId
-		? error?.message
+	const thread = linkedThreadIn(search);
+	return thread &&
+		error?.conversationId === thread.conversationId &&
+		error.rootId === thread.rootId &&
+		error.messageId === thread.messageId
+		? error.message
 		: undefined;
+}
+
+export function retainChatHistory(
+	previous: ChatSnapshot | undefined,
+	next: ChatSnapshot,
+	thread?: LinkedChatThread
+): ChatSnapshot {
+	const errors = next.historyErrors;
+	if (!previous || !errors) return next;
+	const { state } = next;
+	const visible = new Set(state.conversations.map(({ id }) => id));
+	const fresh = new Set(state.messages.map(({ id }) => id));
+	const carried = previous.state.messages.filter((message) => {
+		const id = message.conversation_id;
+		if (!visible.has(id) || !Object.hasOwn(errors, id) || fresh.has(message.id)) return false;
+		return (
+			next.linkedThreadError ||
+			thread?.conversationId !== id ||
+			(message.thread_root_id ?? message.id) !== thread.rootId
+		);
+	});
+	const readAt = { ...state.read_at };
+	for (const id of Object.keys(errors)) {
+		if (visible.has(id) && !readAt[id] && previous.state.read_at[id])
+			readAt[id] = previous.state.read_at[id];
+	}
+	const carriedSenders = new Set(carried.map((message) => message.from));
+	const directory = new Map((next.directory ?? []).map((member) => [member.id, member]));
+	for (const member of previous.directory ?? []) {
+		if (carriedSenders.has(member.id) && !directory.has(member.id))
+			directory.set(member.id, member);
+	}
+	return {
+		...next,
+		directory: [...directory.values()],
+		state: {
+			...state,
+			seq: Math.max(state.seq, previous.state.seq),
+			messages: [...carried, ...state.messages],
+			read_at: readAt
+		}
+	};
 }
 
 export function removeChatConversation(snapshot: ChatSnapshot, id: string): ChatSnapshot {
 	const state = snapshot.state;
 	const readAt = { ...state.read_at };
 	delete readAt[id];
+	const historyErrors = { ...snapshot.historyErrors };
+	delete historyErrors[id];
 	return {
 		...snapshot,
+		listedConversationIds: snapshot.listedConversationIds?.filter((item) => item !== id),
+		historyErrors,
 		linkedThreadError:
 			snapshot.linkedThreadError?.conversationId === id ? undefined : snapshot.linkedThreadError,
 		state: {

@@ -38,6 +38,7 @@
 		findChatThreadRoot,
 		findNewMarkerMessageId,
 		linkedThreadErrorFor,
+		needsLinkedThread,
 		removeChatConversation,
 		resolveChatLocation,
 		scrollMessageIntoView
@@ -46,7 +47,6 @@
 	import ChatSidePanels from './ChatSidePanels.svelte';
 	import ChatWorkspaceDialogs from './ChatWorkspaceDialogs.svelte';
 
-	/** Chat (chat-ux.md): channels, DMs and threads where agents and people talk. */
 	let { organizationId, snapshot }: { organizationId: string; snapshot: OrgSnapshot } = $props();
 
 	const componentId = $props.id();
@@ -76,6 +76,7 @@
 	let started = false;
 	let lastSearch = '';
 	let pendingPlace = $state.raw<URL>();
+	const pendingSearch = $derived((pendingPlace ?? page.url).search);
 	let settledPlace = $state('Chat');
 	let listEl = $state<HTMLElement | undefined>();
 	let chatEl = $state<HTMLElement | undefined>();
@@ -197,7 +198,6 @@
 	const browseRows = $derived(
 		chatState ? browseChannels(chatState, ctx, snapshot.projects ?? [], snapshot.teams) : []
 	);
-
 	const documentPlace = $derived(
 		!pendingPlace || page.url.href === pendingPlace.href ? viewTitle : settledPlace
 	);
@@ -208,7 +208,7 @@
 		getOrganizationId: () => organizationId,
 		getLinkedThread: () => linkedThreadIn(page.url.search),
 		onCheckingLinkedThread: (checking) => (checkingLinkedThread = checking),
-		hasSnapshot: () => Boolean(chat),
+		getSnapshot: () => chat,
 		onConversationDenied: (id) => {
 			if (chat) chat = removeChatConversation(chat, id);
 			pending = pending.filter((message) => message.conversation_id !== id);
@@ -257,10 +257,9 @@
 			if (pendingTarget && search !== pendingTarget.search) return;
 			lastSearch = search;
 			if (!pendingTarget) openLocation(urlLocation(search));
-			if (linkedThreadIn(search) && !root) void load();
+			if (needsLinkedThread(chatState, root, linkedThreadIn(search))) void load();
 		});
 	});
-
 	function openLocation(loc: ChatLocation, normalizeAnchor = true) {
 		if (!chatState) return;
 		const resolved = resolveChatLocation(chatState, loc);
@@ -485,8 +484,9 @@
 			{compose}
 			leaveMissingThread={ui.threadRoot && !root ? ui.closeThread : undefined}
 			checkingLinkedThread={checkingLinkedThread || !!pendingPlace}
-			linkedThreadError={linkedThreadErrorFor(chat?.linkedThreadError, viewId, ui.threadRoot)}
-			onRetryLinkedThread={load}
+			linkedThreadError={linkedThreadErrorFor(chat?.linkedThreadError, pendingSearch)}
+			historyError={viewId ? chat?.historyErrors?.[viewId] : undefined}
+			onRetryHistory={load}
 			{cannotRun}
 			{pendingHere}
 			{actions}

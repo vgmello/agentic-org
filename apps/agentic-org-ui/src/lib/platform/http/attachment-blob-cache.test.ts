@@ -403,9 +403,14 @@ describe('attachmentBlobCache', () => {
 		const h2 = await cache.acquire('org-1', 'a2');
 		const slowPromise = cache.acquire('org-1', 'slow');
 		slowPromise.catch(() => {});
+		const firstPreview = vi.fn();
+		const secondPreview = vi.fn();
+		cache.subscribeInvalidation(h1.key, firstPreview);
+		cache.subscribeInvalidation(h2.key, secondPreview);
 
-		// Even with active refs > 0, sign-out / account switch must revoke ALL cached URLs.
 		endSession();
+		expect(firstPreview).toHaveBeenCalledExactlyOnceWith(expect.any(Error));
+		expect(secondPreview).toHaveBeenCalledExactlyOnceWith(expect.any(Error));
 		expect(revoked).toEqual([h1.objectUrl, h2.objectUrl]);
 		expect(inFlightSignal?.aborted).toBe(true);
 		expect(cache.size()).toBe(0);
