@@ -3,7 +3,6 @@ import { resolve } from '$app/paths';
 import { page } from '$app/state';
 import { appSession } from '$lib/platform/auth/app-session.svelte';
 import type { ChatState, ChatView } from '$lib/modules/messaging';
-import type { LinkedChatThread } from '$lib/modules/messaging/api';
 import type { ChatApi } from '../../api';
 import { linkedThreadIn, urlLocation } from '../../helpers';
 import type { ChatLocation } from '../../types';
@@ -29,7 +28,6 @@ export class ChatLocationController {
 	#pending = $state.raw<URL>();
 	#settledTitle = $state('Chat');
 	#status = $state<MessageLinkStatus>();
-	#boundMessage = $state.raw<LinkedChatThread>();
 	#target: Target | undefined;
 	#request: AbortController | undefined;
 	#lastSearch: string | undefined;
@@ -57,14 +55,9 @@ export class ChatLocationController {
 		return this.#status;
 	}
 	get requiresBoundMessage() {
-		const link = linkedThreadIn(this.search);
-		const bound = this.#boundMessage;
+		const url = this.#pending ?? page.url;
 		return (
-			!!link &&
-			!!bound &&
-			link.conversationId === bound.conversationId &&
-			link.rootId === bound.rootId &&
-			link.messageId === bound.messageId
+			url.searchParams.get('focus') === 'message' && Boolean(linkedThreadIn(url.search)?.messageId)
 		);
 	}
 	get title() {
@@ -126,7 +119,7 @@ export class ChatLocationController {
 			result.threadRoot &&
 			!this.opts.place().hasRoot
 		)
-			this.write(loc.message, true);
+			this.write(loc.message, { replaceState: true, requireMessage: true });
 	}
 
 	retry = () => {
@@ -162,8 +155,7 @@ export class ChatLocationController {
 			}
 			const loc = urlLocation(this.search);
 			this.open({ ...loc, conversation: link.conversationId, thread: link.rootId }, false);
-			this.#boundMessage = link;
-			this.write(target.id, true);
+			this.write(target.id, { replaceState: true, requireMessage: true });
 			if (linkedThreadIn(this.search)) this.opts.loadLinked();
 		} catch {
 			if (current()) this.#status = 'retry';
@@ -172,11 +164,18 @@ export class ChatLocationController {
 		}
 	}
 
-	write(messageId?: string, replaceState?: boolean) {
+	write(messageId?: string, options: { replaceState?: boolean; requireMessage?: boolean } = {}) {
 		const { view, threadRoot, query } = this.opts.place();
 		this.#navigate(
-			buildChatPlaceUrl(this.#pending ?? page.url, view, threadRoot, query, messageId),
-			{ replaceState }
+			buildChatPlaceUrl(
+				this.#pending ?? page.url,
+				view,
+				threadRoot,
+				query,
+				messageId,
+				options.requireMessage
+			),
+			{ replaceState: options.replaceState }
 		);
 	}
 

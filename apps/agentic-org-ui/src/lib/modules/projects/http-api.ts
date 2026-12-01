@@ -36,6 +36,7 @@ import type {
 	CreateOutcome,
 	NewProject,
 	ProjectDetail,
+	ProjectFileAccess,
 	ProjectMember,
 	ProjectTeamView,
 	ProjectsOverview,
@@ -367,6 +368,19 @@ export function createHttpProjectsApi({
 				repositories: [],
 				viewer: { canEdit: true, files: projectFileWriter(record, view.snapshot, caller) }
 			};
+		},
+
+		async fileAccess(
+			organizationId: string,
+			projectId: string,
+			signal: AbortSignal
+		): Promise<ProjectFileAccess> {
+			const caller = fileViewer?.(organizationId);
+			const { snapshot } = await orgApi.view(organizationId, signal);
+			signal.throwIfAborted();
+			// Resume after this position so a change during the project read reaches the watcher.
+			const record = await readProject(organizationId, projectId, signal);
+			return { writer: projectFileWriter(record, snapshot, caller), position: snapshot.position };
 		},
 
 		async team(

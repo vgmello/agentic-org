@@ -52,9 +52,11 @@ it('finds an older nested reply by paging only its authorized conversation heade
 
 it.each([403, 404])('stops at a %i without reading other conversations', async (status) => {
 	const submit = vi.fn().mockResolvedValue({ status, body: {} });
+	const denied = vi.fn();
 	await expect(
-		resolveChatMessageLink({ submit }, 'org', 'hidden', signal())
+		resolveChatMessageLink({ submit }, 'org', 'hidden', signal(), denied)
 	).resolves.toBeUndefined();
+	expect(denied).not.toHaveBeenCalled();
 	expect(submit).toHaveBeenCalledTimes(1);
 });
 

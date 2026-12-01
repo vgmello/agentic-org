@@ -9,7 +9,8 @@
 		disabled = false,
 		maxItems,
 		showVisionNote = true,
-		retainPreviewsOnUnmount = false
+		retainPreviewsOnUnmount = false,
+		beforeUpload
 	}: {
 		items?: StagedAttachment[];
 		organizationId: string;
@@ -17,6 +18,7 @@
 		maxItems?: number;
 		showVisionNote?: boolean;
 		retainPreviewsOnUnmount?: boolean;
+		beforeUpload?: (signal: AbortSignal) => Promise<void>;
 	} = $props();
 
 	let composer = $state<ReturnType<typeof AttachmentComposer>>();
@@ -61,6 +63,7 @@
 		{maxItems}
 		{showVisionNote}
 		{retainPreviewsOnUnmount}
+		{beforeUpload}
 		onItemsChange={(next) => (items = next)}
 		attachButton={button ?? undefined}
 	/>

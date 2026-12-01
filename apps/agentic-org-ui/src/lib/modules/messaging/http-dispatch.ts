@@ -93,8 +93,9 @@ export async function readChatMessagesPage(
 	signal?: AbortSignal
 ): Promise<{ messages: unknown[]; nextCursor: unknown } | undefined> {
 	const reply = await submitReply(http, path, body, fallbackMessage, signal);
-	signal?.throwIfAborted();
+	// A terminal response remains evidence for this conversation after its consumer cancels.
 	if (reply.status === 403 || reply.status === 404) return undefined;
+	signal?.throwIfAborted();
 	const result = unwrapChatReply(reply, fallbackMessage);
 	if (!Array.isArray(result.messages))
 		throw { source: 'api', code: 'unavailable', message: fallbackMessage } satisfies ChatRefusal;

@@ -79,22 +79,30 @@ describe('createHttpProjectsApi', () => {
 							]
 			};
 			const fileViewer = vi.fn(() => ({ employeeId, sessionGeneration: 4 }));
+			const view = vi.fn().mockResolvedValue({ snapshot, sample: false });
+			const queue = vi.fn();
 			const api = createHttpProjectsApi({
 				http: { read, submit: vi.fn() },
-				orgApi: {
-					view: vi.fn().mockResolvedValue({ snapshot, sample: false }),
-					command: vi.fn()
-				},
+				orgApi: { view, command: vi.fn() },
+				workItemsApi: { queue },
 				instanceId: () => INSTANCE,
 				fileViewer
 			});
-
-			const project = await api.project(ORG, PROJ);
-
+			const expected = allowed ? { employeeId, owner, sessionGeneration: 4 } : undefined;
+			const { signal } = new AbortController();
+			expect(await api.fileAccess(ORG, PROJ, signal)).toEqual({
+				writer: expected,
+				position: snapshot.position
+			});
 			expect(fileViewer).toHaveBeenCalledExactlyOnceWith(ORG);
-			expect(project.viewer.files).toEqual(
-				allowed ? { employeeId, owner, sessionGeneration: 4 } : undefined
+			expect(view).toHaveBeenCalledExactlyOnceWith(ORG, signal);
+			expect(read).toHaveBeenCalledExactlyOnceWith(
+				`/api/v1/organizations/${ORG}/projects/${PROJ}`,
+				signal
 			);
+			expect(view).toHaveBeenCalledBefore(read);
+			expect(queue).not.toHaveBeenCalled();
+			expect((await api.project(ORG, PROJ)).viewer.files).toEqual(expected);
 		}
 	);
 

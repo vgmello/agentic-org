@@ -191,7 +191,7 @@ export function createHttpChatApi({
 		};
 		const forget = (id: string) => forgetConversation(cache, id);
 		const confirmWithdrawal = (id: string) => {
-			ensureActive();
+			ensureSession(generation);
 			forget(id);
 			if (cache.confirmedWithdrawals.has(id)) return;
 			cache.confirmedWithdrawals.add(id);
@@ -202,7 +202,7 @@ export function createHttpChatApi({
 			}
 		};
 		const denyMessageRead = (id: string) => {
-			ensureActive();
+			ensureSession(generation);
 			// A listing cannot supersede a later scoped denial of message history.
 			cache.deniedThrough.set(id, cache.snapshotSeq);
 			cache.listing.ids.delete(id);
@@ -233,7 +233,7 @@ export function createHttpChatApi({
 			const notifyDenial = (id: string) => {
 				if (denied.has(id)) return;
 				denied.add(id);
-				onConversationDenied?.(id);
+				if (!signal?.aborted) onConversationDenied?.(id);
 			};
 			let superseded = false;
 			const ensureCurrent = () => {
@@ -303,8 +303,8 @@ export function createHttpChatApi({
 								'Messages could not be loaded.',
 								signal
 							);
-							ensureActive();
 							if (page) {
+								ensureActive();
 								items = page.messages;
 								historyAuthorized = true;
 							} else {
@@ -330,10 +330,10 @@ export function createHttpChatApi({
 									ensureActive,
 									signal
 								);
-								ensureActive();
 								if (extra === undefined) {
 									withdrawConversation(convId, denyMessageRead);
 								} else {
+									ensureActive();
 									historyAuthorized = true;
 									const seen = new Set(items.map((message) => asRec(message)?.id));
 									items = [...extra.filter((message) => !seen.has(asRec(message)?.id)), ...items];

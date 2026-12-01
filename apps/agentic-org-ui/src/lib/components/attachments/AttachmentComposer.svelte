@@ -36,6 +36,7 @@
 		attachButton,
 		retainPreviewsOnUnmount = false,
 		showVisionNote = true,
+		beforeUpload,
 		onItemsChange
 	}: {
 		items?: StagedAttachment[];
@@ -47,6 +48,7 @@
 		/** Keep preview blob: URLs alive on unmount when a parent DraftStore owns their lifecycle. */
 		retainPreviewsOnUnmount?: boolean;
 		showVisionNote?: boolean;
+		beforeUpload?: (signal: AbortSignal) => Promise<void>;
 		onItemsChange?: (next: StagedAttachment[]) => void;
 	} = $props();
 
@@ -133,6 +135,10 @@
 		const controller = new AbortController();
 		controllers[localId] = controller;
 		try {
+			if (beforeUpload) {
+				await beforeUpload(controller.signal);
+				if (controller.signal.aborted || uploadScope !== resetKey) return;
+			}
 			const uploaded = await uploadAttachment(targetOrgId, file, {
 				filename,
 				signal: controller.signal

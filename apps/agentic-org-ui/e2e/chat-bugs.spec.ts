@@ -888,6 +888,35 @@ test('CHAT-13/15 BUG-44: opening a search result uses its destination thread', a
 	await shot(page, 'chat-search-result-reply-thread');
 });
 
+test('CHAT-ANCHOR-RELOAD: exact message links keep the composer closed without the reply', async ({
+	page
+}) => {
+	await open(page);
+	await go(page, 'release-v1');
+	await page.getByTestId('replies-link').first().click();
+	const thread = page.getByTestId('thread-panel');
+	await expect(thread.getByTestId('composer')).toBeVisible();
+
+	const href = new URL(page.url());
+	href.searchParams.set('m', 'reply-outside-the-window');
+	href.searchParams.set('focus', 'message');
+	await visit(page, href.pathname + href.search);
+	await page.reload();
+	const unavailable = page.getByTestId('chat-thread-unavailable');
+	await expect(unavailable).toBeVisible();
+	await expect(thread).toHaveCount(0);
+	await expect(page.getByTestId('composer')).toHaveCount(0);
+	await expect(page).toHaveURL(href.href);
+	await unavailable.getByRole('button', { name: 'Continue in conversation' }).click();
+	await expect(page.getByTestId('composer')).toBeVisible();
+	await expect(page).not.toHaveURL(/[?&]focus=/);
+
+	href.searchParams.delete('focus');
+	await visit(page, href.pathname + href.search);
+	await expect(thread.getByTestId('composer')).toBeVisible();
+	await expect(page).toHaveURL(href.href);
+});
+
 test('CHAT-OFF-WINDOW-MESSAGE-ANCHOR: an older message-only URL waits for authorized history', async ({
 	page
 }) => {
@@ -963,6 +992,7 @@ test('CHAT-OFF-WINDOW-MESSAGE-ANCHOR: an older message-only URL waits for author
 			c: conversationId,
 			m: target,
 			thread: 'm-history-root',
+			focus: 'message',
 			source: 'inbox',
 			q: 'history'
 		});

@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { GatewayHttpTransport, GatewayReply } from '$lib/platform/http/gateway-errors';
 import { chatApi as reexportedChatApi } from '$lib/modules/chat/api';
+import { createJsonHttp } from '$lib/platform/http/json-http';
+import { createSessionSubmit } from '$lib/platform/auth/session-http-helpers';
 import { chatApi as messagingChatApi } from './api';
 import { createHttpChatApi } from './http-api';
 
@@ -385,6 +387,151 @@ describe('createHttpChatApi (real Rust BFF wire shapes)', () => {
 		expect(listener.mock.calls).toEqual([['selected'], ['selected']]);
 	});
 
+	it.each(['ordinary', 'supplemental'] as const)(
+		'withdraws a received %s denial after the requesting snapshot is cancelled',
+		async (kind) => {
+			const refusal = Promise.withResolvers<GatewayReply>();
+			const replacementHistory = Promise.withResolvers<GatewayReply>();
+			const selected = ok({ messages: [{ id: 'old', conversation_id: 'selected' }] });
+			const independent = ok({ messages: [{ id: 'other', conversation_id: 'independent' }] });
+			let selectedReads = 0;
+			const submit = vi.fn<GatewayHttpTransport['submit']>((_path, body) => {
+				const { conversation, thread_id } = body as {
+					conversation: string;
+					thread_id?: string;
+				};
+				if (conversation === 'independent') return Promise.resolve(independent);
+				selectedReads++;
+				if (selectedReads === 2) {
+					return kind === 'ordinary' ? refusal.promise : Promise.resolve(ok({ messages: [] }));
+				}
+				if (thread_id) return refusal.promise;
+				if (selectedReads === (kind === 'ordinary' ? 3 : 4)) return replacementHistory.promise;
+				return Promise.resolve(selected);
+			});
+			const api = createHttpChatApi({
+				http: {
+					read: async (path) =>
+						path.endsWith('/conversations')
+							? ok({ conversations: [{ id: 'selected' }, { id: 'independent' }] })
+							: ok({ channels: [] }),
+					submit
+				}
+			});
+			const listener = vi.fn();
+			const cancelledCallback = vi.fn();
+			api.subscribeConversationDenials(ORG, listener);
+			await api.snapshot(ORG);
+			const abort = new AbortController();
+			const old = api.snapshot(
+				ORG,
+				abort.signal,
+				kind === 'supplemental' ? { conversationId: 'selected', rootId: 'old' } : undefined,
+				cancelledCallback
+			);
+			await vi.waitFor(() => expect(selectedReads).toBe(kind === 'ordinary' ? 2 : 3));
+			const replacement = api.snapshot(ORG);
+			await vi.waitFor(() => expect(selectedReads).toBe(kind === 'ordinary' ? 3 : 4));
+			refusal.resolve({ status: kind === 'ordinary' ? 403 : 404, body: {} });
+			abort.abort();
+			await expect(old).rejects.toHaveProperty('name', 'AbortError');
+			expect(listener).toHaveBeenCalledExactlyOnceWith('selected');
+			expect(cancelledCallback).not.toHaveBeenCalled();
+
+			replacementHistory.resolve(selected);
+			const loaded = await replacement;
+			expect(loaded.state.messages.map(({ id }) => id)).toEqual(['other']);
+			expect(listener).toHaveBeenCalledTimes(1);
+		}
+	);
+
+	it.each([
+		{ status: 403, retain: true, media: 'application/json', withdraw: true },
+		{ status: 404, retain: true, media: 'application/json', withdraw: true },
+		{ status: 200, retain: true, media: 'application/json', withdraw: false },
+		{ status: 403, retain: false, media: 'application/json', withdraw: false },
+		{ status: 403, retain: true, media: 'text/html', withdraw: false }
+	])(
+		'processes a received $status ($media, retain=$retain) when cancellation interrupts the body',
+		async ({ status, retain, media, withdraw }) => {
+			const readingBody = Promise.withResolvers<void>();
+			const cancelBody = vi.fn();
+			const controller = new AbortController();
+			const send = createJsonHttp({
+				origin: 'http://localhost:4173',
+				timeoutMs: 2000,
+				maxRequestBytes: 1000,
+				maxResponseBytes: 1000,
+				fetch: async () =>
+					new Response(
+						new ReadableStream(
+							{
+								pull: () => readingBody.resolve(),
+								cancel: () => {
+									cancelBody();
+									if (media === 'text/html') controller.abort();
+								}
+							},
+							{ highWaterMark: 0 }
+						),
+						{ status, headers: { 'Content-Type': media } }
+					)
+			});
+			const submit = createSessionSubmit((request) => send({ ...request, proof: 'opaque-proof' }));
+			const api = createHttpChatApi({
+				http: {
+					read: async (path) =>
+						path.endsWith('/conversations')
+							? ok({ conversations: [{ id: 'selected' }] })
+							: ok({ channels: [] }),
+					submit: (path, body, signal) =>
+						submit(path, body, signal, { retainRefusalOnCancel: retain })
+				}
+			});
+			const listener = vi.fn();
+			api.subscribeConversationDenials(ORG, listener);
+			const pending = api.snapshot(ORG, controller.signal);
+			const rejection = expect(pending).rejects.toHaveProperty('name', 'AbortError');
+			if (media === 'application/json') {
+				await readingBody.promise;
+				controller.abort();
+			}
+			await rejection;
+			expect(listener.mock.calls).toEqual(withdraw ? [['selected']] : []);
+			expect(cancelBody).toHaveBeenCalledOnce();
+		}
+	);
+
+	it('keeps the previous withdrawal after a successful history response is cancelled', async () => {
+		const history = Promise.withResolvers<GatewayReply>();
+		const refusal = { status: 403, body: {} };
+		const submit = vi
+			.fn<GatewayHttpTransport['submit']>()
+			.mockResolvedValueOnce(refusal)
+			.mockReturnValueOnce(history.promise)
+			.mockResolvedValueOnce(refusal);
+		const api = createHttpChatApi({
+			http: {
+				read: async (path) =>
+					path.endsWith('/conversations')
+						? ok({ conversations: [{ id: 'selected' }] })
+						: ok({ channels: [] }),
+				submit
+			}
+		});
+		const listener = vi.fn();
+		api.subscribeConversationDenials(ORG, listener);
+		await api.snapshot(ORG);
+		const abort = new AbortController();
+		const read = api.snapshot(ORG, abort.signal);
+		await vi.waitFor(() => expect(submit).toHaveBeenCalledTimes(2));
+		history.resolve(ok({ messages: [{ id: 'old', conversation_id: 'selected' }] }));
+		abort.abort();
+		await expect(read).rejects.toHaveProperty('name', 'AbortError');
+		expect((await api.snapshot(ORG)).state.conversations).toEqual([]);
+		expect(listener).toHaveBeenCalledExactlyOnceWith('selected');
+	});
+
 	it('withdraws cached Chat state when an authorized message-link probe is followed by a denial', async () => {
 		let allowProbe = false;
 		const http = makeHttp(
@@ -441,32 +588,44 @@ describe('createHttpChatApi (real Rust BFF wire shapes)', () => {
 		await expect(api.status(ORG, 'sent-independent')).resolves.toMatchObject({ state: 'applied' });
 	});
 
-	it('ignores a message-link denial from a previous session', async () => {
-		let generation = 1;
-		const pendingHeaders = Promise.withResolvers<GatewayReply>();
-		const submit = vi.fn<GatewayHttpTransport['submit']>((_path, body) => {
-			const { thread_id } = body as { thread_id?: string };
-			return thread_id
-				? Promise.resolve(ok({ conversation_id: 'selected', messages: [] }))
-				: pendingHeaders.promise;
-		});
-		const api = createHttpChatApi({
-			sessionGeneration: () => generation,
-			http: { read: async () => ok({}), submit }
-		});
-		const first = vi.fn();
-		api.subscribeConversationDenials(ORG, first);
-		const link = api.resolveMessageLink(ORG, 'older-reply', new AbortController().signal);
-		await vi.waitFor(() => expect(submit).toHaveBeenCalledTimes(2));
+	it.each(['cancelled current route', 'previous session'] as const)(
+		'handles a received message-link denial from a %s',
+		async (owner) => {
+			let generation = 1;
+			const pendingHeaders = Promise.withResolvers<GatewayReply>();
+			const submit = vi.fn<GatewayHttpTransport['submit']>((_path, body) => {
+				const { thread_id } = body as { thread_id?: string };
+				return thread_id
+					? Promise.resolve(ok({ conversation_id: 'selected', messages: [] }))
+					: pendingHeaders.promise;
+			});
+			const api = createHttpChatApi({
+				sessionGeneration: () => generation,
+				http: { read: async () => ok({}), submit }
+			});
+			const first = vi.fn();
+			api.subscribeConversationDenials(ORG, first);
+			const abort = new AbortController();
+			const link = api.resolveMessageLink(ORG, 'older-reply', abort.signal);
+			await vi.waitFor(() => expect(submit).toHaveBeenCalledTimes(2));
 
-		generation++;
-		const second = vi.fn();
-		api.subscribeConversationDenials(ORG, second);
-		pendingHeaders.resolve({ status: 403, body: {} });
-		await expect(link).rejects.toMatchObject({ code: 'unavailable' });
-		expect(first).not.toHaveBeenCalled();
-		expect(second).not.toHaveBeenCalled();
-	});
+			const second = vi.fn();
+			if (owner === 'previous session') {
+				generation++;
+				api.subscribeConversationDenials(ORG, second);
+			}
+			pendingHeaders.resolve({ status: 403, body: {} });
+			abort.abort();
+			if (owner === 'cancelled current route') {
+				await expect(link).rejects.toHaveProperty('name', 'AbortError');
+				expect(first).toHaveBeenCalledExactlyOnceWith('selected');
+			} else {
+				await expect(link).rejects.toMatchObject({ code: 'unavailable' });
+				expect(first).not.toHaveBeenCalled();
+				expect(second).not.toHaveBeenCalled();
+			}
+		}
+	);
 
 	it('ignores a delivery denial from a previous session in the same organization', async () => {
 		let generation = 1;

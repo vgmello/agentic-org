@@ -21,15 +21,21 @@
 	} from '$lib/platform/http/attachments';
 	import { toAppError } from '$lib/proto';
 
+	type Writer = { employeeId: string; owner: boolean };
+
 	let {
 		organizationId,
 		projectId,
 		projectWriter,
+		recheckProjectWriter,
+		checkingAccess = false,
 		readOnly = false
 	}: {
 		organizationId: string;
 		projectId?: string;
-		projectWriter?: { employeeId: string; owner: boolean };
+		projectWriter?: Writer;
+		recheckProjectWriter?: (signal: AbortSignal) => Promise<Writer | undefined>;
+		checkingAccess?: boolean;
 		readOnly?: boolean;
 	} = $props();
 
@@ -58,16 +64,26 @@
 	const available = $derived(appSession.hasSessionPair);
 	const canAdd = $derived(!readOnly && (projectId === undefined || projectWriter !== undefined));
 	const canSubmit = $derived(
-		available && !busy && (editing ? canEdit(editing) : canAdd && Boolean(uploadId))
+		available &&
+			!busy &&
+			!checkingAccess &&
+			(editing ? canEdit(editing) : canAdd && Boolean(uploadId))
 	);
 
+	function canWriteFile(writer: Writer | undefined, file: AttachmentView) {
+		return !!writer && (writer.owner || writer.employeeId === file.uploaded_by_employee_id);
+	}
+
 	function canEdit(file: AttachmentView) {
-		return (
-			canAdd &&
-			(projectId === undefined ||
-				projectWriter?.owner ||
-				projectWriter?.employeeId === file.uploaded_by_employee_id)
-		);
+		return canAdd && (projectId === undefined || canWriteFile(projectWriter, file));
+	}
+
+	async function authorizeProjectWrite(signal: AbortSignal, file?: AttachmentView) {
+		const writer = await recheckProjectWriter?.(signal);
+		signal.throwIfAborted();
+		if (!writer || (file && !canWriteFile(writer, file))) {
+			throw new Error('You no longer have permission to change these project files.');
+		}
 	}
 
 	const files = new Resource(async (signal) => {
@@ -102,7 +118,7 @@
 	}
 
 	async function edit(file: AttachmentView, opener: HTMLElement) {
-		if (!canEdit(file)) return;
+		if (checkingAccess || !canEdit(file)) return;
 		editOpener = opener;
 		editing = file;
 		title = file.title;
@@ -175,6 +191,7 @@
 		error = '';
 		notice = '';
 		try {
+			if (recheckProjectWriter) await authorizeProjectWrite(signal, file);
 			const saved = file
 				? await updateFile(organizationId, file.id, { ...metadata, command_id }, signal)
 				: await registerFile(
@@ -248,7 +265,8 @@
 						bind:this={field}
 						bind:items={staged}
 						{organizationId}
-						disabled={busy}
+						disabled={busy || checkingAccess}
+						beforeUpload={recheckProjectWriter ? authorizeProjectWrite : undefined}
 						maxItems={1}
 						showVisionNote={false}
 					/>
@@ -336,7 +354,7 @@
 										type="button"
 										size="sm"
 										variant="outline"
-										disabled={busy || staged.length > 0}
+										disabled={busy || checkingAccess || staged.length > 0}
 										aria-label="Edit details for {file.title || file.filename}"
 										onclick={(event) => edit(file, event.currentTarget)}>Edit details</Button
 									>

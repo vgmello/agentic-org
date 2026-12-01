@@ -5,7 +5,11 @@ import type { ChatSnapshot } from '$lib/modules/messaging/types';
 import type { ChatApi } from '../../api';
 import { linkedThreadIn } from '../../helpers';
 import { createChatSnapshotLoader } from './chat-loader';
-import { linkedThreadErrorFor, removeChatConversation } from './chat-workspace-helpers';
+import {
+	buildChatPlaceUrl,
+	linkedThreadErrorFor,
+	removeChatConversation
+} from './chat-workspace-helpers';
 
 function fakeSnap(rev: string): ChatSnapshot {
 	return {
@@ -68,6 +72,29 @@ describe('createChatSnapshotLoader', () => {
 			'newer-message'
 		]);
 		expect(onSnapshot).toHaveBeenCalledExactlyOnceWith(current, expect.any(String));
+	});
+
+	it('writes exact focus only when normalizing a message into its thread', () => {
+		const url = new URL('https://ui.test/chat?m=reply&source=inbox&q=notes');
+		const view = { type: 'conversation', id: 'conv' } as const;
+		const normalized = buildChatPlaceUrl(url, view, 'root', 'notes', 'reply', true);
+		expect(Object.fromEntries(normalized.searchParams)).toEqual({
+			c: 'conv',
+			thread: 'root',
+			m: 'reply',
+			focus: 'message',
+			q: 'notes',
+			source: 'inbox'
+		});
+		const explicitThread = buildChatPlaceUrl(normalized, view, 'root', '', 'other-reply');
+		expect(Object.fromEntries(explicitThread.searchParams)).toEqual({
+			c: 'conv',
+			thread: 'root',
+			m: 'other-reply',
+			source: 'inbox'
+		});
+		const conversation = buildChatPlaceUrl(normalized, view, undefined, '');
+		expect(Object.fromEntries(conversation.searchParams)).toEqual({ c: 'conv', source: 'inbox' });
 	});
 
 	it('keeps Retry scoped to the exact message anchor in a held thread', () => {

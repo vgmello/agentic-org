@@ -12,7 +12,7 @@ import { orgApi } from '$lib/modules/organization/api';
 import { newId } from '$lib/modules/organization/commands';
 import { appSession } from '$lib/platform/auth/app-session.svelte';
 import { unavailableCall } from '$lib/platform/unavailable-api';
-import type { OrgSnapshot } from '$lib/proto';
+import type { OrgSnapshot, Position } from '$lib/proto';
 import type { ProjectsApi } from '../../../src/lib/modules/projects/api';
 import type {
 	BugCounts,
@@ -251,6 +251,33 @@ async function setTeams(
 			});
 }
 
+function fileWriter(archived: boolean): ProjectDetail['viewer']['files'] {
+	if (on('viewer') || archived) return;
+	return {
+		employeeId: 'person-1',
+		owner: !on('project-files-member'),
+		sessionGeneration: appSession.sessionGeneration
+	};
+}
+
+let failedInitialFileAccess = false;
+
+export function watchProjectFilesAccess(
+	_organizationId: string,
+	position: Position | undefined,
+	onInvalidated: () => void
+) {
+	if (!position) {
+		let stopped = false;
+		queueMicrotask(() => {
+			if (!stopped) onInvalidated();
+		});
+		return () => (stopped = true);
+	}
+	window.addEventListener('mock-project-files-access-changed', onInvalidated);
+	return () => window.removeEventListener('mock-project-files-access-changed', onInvalidated);
+}
+
 export const projectsApi: ProjectsApi = {
 	async list(organizationId) {
 		await read();
@@ -298,17 +325,20 @@ export const projectsApi: ProjectsApi = {
 			}),
 			viewer: {
 				...viewer(),
-				files:
-					on('viewer') || r.archived
-						? undefined
-						: {
-								employeeId: 'person-1',
-								owner: !on('project-files-member'),
-								sessionGeneration: appSession.sessionGeneration
-							}
+				files: fileWriter(r.archived)
 			},
 			...stale()
 		};
+	},
+
+	async fileAccess(organizationId, projectId, signal) {
+		if (on('project-files-access-retry') && !failedInitialFileAccess) {
+			failedInitialFileAccess = true;
+			throw fail('unavailable', 'Initial file access read failed.');
+		}
+		const { r, s } = await projectRow(organizationId, projectId);
+		signal.throwIfAborted();
+		return { writer: fileWriter(r.archived), position: s.position };
 	},
 
 	async team(organizationId, projectId) {

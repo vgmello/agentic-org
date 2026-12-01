@@ -304,6 +304,20 @@ export const activityApi: ActivityApi = {
 				}
 			];
 		}
+		if (first && mockMode().includes('threadimage')) {
+			first.attachments = [
+				{
+					id: '0193a5c0-0000-7000-8000-000000000096',
+					filename: 'Thread map.png',
+					title: '',
+					uploaded_by_employee_id: first.from.id,
+					mime_type: 'image/png',
+					byte_count: 70,
+					artifact_status: 'final',
+					created_at: first.at
+				}
+			];
+		}
 		if (cursor !== undefined && mockMode().includes('threadpaged-revoked')) {
 			throw {
 				source: 'api',

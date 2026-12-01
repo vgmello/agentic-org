@@ -20,6 +20,7 @@
 		SheetTitle
 	} from '$lib/components/ui/sheet';
 	import { accountZone, formatClock, formatDate, formatFull } from '$lib/modules/preferences';
+	import { registerModalBack } from '$lib/platform/workspace/modal-back';
 	import { toAppError, type AppError } from '$lib/proto';
 	import { activityApi } from '../../api';
 	import type { ActivityThread, ActivityThreadTarget } from '../../types';
@@ -179,6 +180,7 @@
 			revalidatePending = false;
 		};
 	});
+	const attachModalBack = () => registerModalBack(() => (open = false));
 	const now = $derived(new Date());
 </script>
 
@@ -203,7 +205,7 @@
 				{/if}
 			</SheetDescription>
 		</SheetHeader>
-		<div class="min-h-0 flex-1 overflow-y-auto">
+		<div class="min-h-0 flex-1 overflow-y-auto" {@attach attachModalBack}>
 			{#if !accessRevoked && phase === 'loading'}
 				<SkeletonRows label="the thread" rows={4} avatar />
 			{:else if accessRevoked || phase === 'error'}

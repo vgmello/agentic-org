@@ -1932,6 +1932,134 @@ fn events_poll_as(
     serde_json::from_value(val).unwrap()
 }
 
+#[test]
+fn task98_member_events_poll_resyncs_without_replaying_owner_changes() {
+    use crate::test_support::{signed_grant, ChannelCaller};
+    use org_proto::org::{MemberAddPerson, MemberAddPersonParams};
+    use org_proto::Call as _;
+
+    const CHANNEL_ID: &str = "project-files-poll";
+    let fx = LiveOfficeFixture::start();
+    let (server, client) = UnixStream::pair().unwrap();
+    client
+        .set_read_timeout(Some(Duration::from_secs(3)))
+        .unwrap();
+    let grant = |member: &str| {
+        let office = fx.office.info();
+        signed_grant(
+            member,
+            &office.org_id,
+            &office.office_id,
+            CHANNEL_ID,
+            "poll-session",
+        )
+    };
+    let poll = |caller: &mut ChannelCaller, after_org_seq, after_live_seq| {
+        let response = caller.call(
+            ChatEventsPoll::METHOD,
+            serde_json::to_value(ChatEventsPollParams {
+                after_org_seq,
+                after_live_seq,
+                ..ChatEventsPollParams::default()
+            })
+            .unwrap(),
+        );
+        serde_json::from_value::<org_proto::chat::ChatEventsPollResult>(response["result"].clone())
+            .unwrap_or_else(|_| panic!("chat.events_poll failed: {response}"))
+    };
+
+    let stopping = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        let (shared, stopping) = (&fx.shared, &stopping);
+        scope.spawn(move || {
+            serve::serve_host_channel_for_test(server, shared, CHANNEL_ID, stopping)
+        });
+        let mut caller = ChannelCaller::new(client).with_grant(grant(&fx.owner_id));
+        assert_eq!(caller.hello()["result"]["api_version"], 2);
+        let root_team = fx.office.org_snapshot().unwrap().teams[0].id.clone();
+        let person_id = uuidv7(94);
+        let person = caller.call(
+            MemberAddPerson::METHOD,
+            serde_json::to_value(MemberAddPersonParams {
+                command_id: uuidv7(95),
+                member_id: person_id.clone(),
+                name: "Browser Member".into(),
+                contact: None,
+                handle: Some("browser-member".into()),
+                home_team_id: Some(root_team.clone()),
+            })
+            .unwrap(),
+        );
+        assert!(
+            person.get("result").is_some(),
+            "member.add_person failed: {person}"
+        );
+
+        caller = caller.with_grant(grant(&person_id));
+        let boot = poll(&mut caller, None, None);
+        assert!(!boot.snapshot_required);
+        assert!(boot.org_changes.is_empty());
+
+        let command_id = uuidv7(96);
+        caller = caller.with_grant(grant(&fx.owner_id));
+        let updated = caller.call(
+            TeamCreate::METHOD,
+            serde_json::to_value(TeamCreateParams {
+                command_id: command_id.clone(),
+                team_id: uuidv7(97),
+                name: "Files access test".into(),
+                owner_team_id: Some(root_team),
+            })
+            .unwrap(),
+        );
+        let head = updated["result"]["position"]["seq"]
+            .as_u64()
+            .unwrap_or_else(|| panic!("team.create failed: {updated}"));
+        assert!(head > boot.org_head_seq);
+
+        let owner = poll(
+            &mut caller,
+            Some(boot.org_head_seq),
+            Some(boot.live_head_seq),
+        );
+        assert!(!owner.snapshot_required);
+        assert!(owner
+            .org_changes
+            .iter()
+            .any(|change| change.command_id == command_id));
+
+        caller = caller.with_grant(grant(&person_id));
+        for after in [boot.org_head_seq, head + 1] {
+            let member = poll(&mut caller, Some(after), Some(boot.live_head_seq));
+            assert_eq!(member.org_head_seq, head);
+            assert!(member.snapshot_required);
+            assert!(member.org_changes.is_empty());
+        }
+        let current = poll(&mut caller, Some(head), Some(owner.live_head_seq));
+        assert!(!current.snapshot_required);
+        assert!(current.org_changes.is_empty());
+    });
+
+    let request = Request::new::<ChatEventsPoll>(
+        931,
+        &ChatEventsPollParams {
+            after_org_seq: Some(0),
+            ..ChatEventsPollParams::default()
+        },
+    )
+    .unwrap();
+    let Outcome::Result(result) = fx
+        .shared
+        .answer_for_test(&request, &fx.hr_id, false)
+        .outcome
+    else {
+        panic!("bound agent chat.events_poll failed");
+    };
+    let ungranted: org_proto::chat::ChatEventsPollResult = serde_json::from_value(result).unwrap();
+    assert!(!ungranted.snapshot_required);
+    assert!(ungranted.org_changes.is_empty());
+}
+
 /// Agents' coarse live activity streams over `chat.events_poll` (the web's `presence` feed):
 /// coalesced to the latest per agent, carrying a phase and a tool's name only, and the Chief
 /// of Staff's tool detail only for the owner (`TASK-103`).

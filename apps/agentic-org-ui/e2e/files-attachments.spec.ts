@@ -453,6 +453,62 @@ test(
 		await expect(editOther).toHaveCount(0);
 
 		await visit(page, `/projects/${projectId}/files`);
-		await expect(editOther).toBeVisible();
+		await expect(editOther).toBeEnabled();
+		const attemptedWrites: string[] = [];
+		page.on('request', (request) => {
+			const path = new URL(request.url()).pathname;
+			if (request.method() !== 'GET' && /\/(?:files|attachments)(?:\/|$)/.test(path)) {
+				attemptedWrites.push(path);
+			}
+		});
+		async function changeAccess(mode: string, notify: boolean) {
+			await page.evaluate(
+				({ mode, notify }) => {
+					const url = new URL(window.location.href);
+					url.searchParams.set('mock', mode);
+					window.history.replaceState(window.history.state, '', url);
+					if (notify) window.dispatchEvent(new Event('mock-project-files-access-changed'));
+				},
+				{ mode, notify }
+			);
+		}
+
+		await editOther.click();
+		await page.getByLabel('Title', { exact: true }).fill('Attempted update');
+		await changeAccess('viewer', false);
+		await page.getByRole('button', { name: 'Save changes', exact: true }).click();
+		await expect(page.getByRole('heading', { name: 'Edit file details' })).toHaveCount(0);
+		await expect(editOther).toHaveCount(0);
+
+		await changeAccess('project-files-member', true);
+		await expect(page.getByRole('button', { name: 'Choose file' })).toBeEnabled();
+		await expect(editOwn).toBeEnabled();
+		await expect(editOther).toHaveCount(0);
+		await changeAccess('viewer', false);
+		await page.locator('input[type=file]').setInputFiles({
+			name: 'draft.docx',
+			mimeType: mime,
+			buffer: contents
+		});
+		await expect(add).toHaveCount(0);
+		await expect(page.getByTestId('staged-attachment')).toHaveCount(0);
+		expect(attemptedWrites).toEqual([]);
+
+		await changeAccess('project-files-member', true);
+		await expect(editOwn).toBeEnabled();
+		await changeAccess('viewer', true);
+		await expect(editOwn).toHaveCount(0);
+		await expect(add).toHaveCount(0);
+		await expect(otherRow.getByTestId('download-attachment')).toBeVisible();
+		await shot(page, 'project-files-live-read-only');
+
+		await visit(
+			page,
+			`/projects/${projectId}/files?mock=project-files-member,project-files-access-retry`
+		);
+		await expect(editOwn).toBeEnabled();
+		await changeAccess('viewer', true);
+		await expect(editOwn).toHaveCount(0);
+		await expect(otherRow.getByTestId('download-attachment')).toBeVisible();
 	}
 );

@@ -21,14 +21,18 @@ export function buildChatPlaceUrl(
 	view: ChatView,
 	threadRoot: string | undefined,
 	query: string,
-	messageId?: string
+	messageId?: string,
+	requireMessage = false
 ): URL {
 	const next = new URL(baseUrl);
-	for (const key of ['c', 'm', 'thread', 'v', 'q']) next.searchParams.delete(key);
+	for (const key of ['c', 'm', 'thread', 'focus', 'v', 'q']) next.searchParams.delete(key);
 	if (view.type === 'conversation') next.searchParams.set('c', view.id);
 	else next.searchParams.set('v', view.type);
 	if (threadRoot) next.searchParams.set('thread', threadRoot);
-	if (messageId) next.searchParams.set('m', messageId);
+	if (messageId) {
+		next.searchParams.set('m', messageId);
+		if (threadRoot && requireMessage) next.searchParams.set('focus', 'message');
+	}
 	if (query.trim()) next.searchParams.set('q', query);
 	return next;
 }

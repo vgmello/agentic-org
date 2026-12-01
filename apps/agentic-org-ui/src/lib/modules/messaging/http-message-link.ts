@@ -22,8 +22,10 @@ export async function resolveChatMessageLink(
 	) => {
 		signal.throwIfAborted();
 		const reply = await http.submit(path, { ...target, limit, headers_only: true }, signal);
+		const denied = reply.status === 403 || reply.status === 404;
+		if (denied && 'conversation' in target) onConversationDenied?.(target.conversation);
 		signal.throwIfAborted();
-		if (reply.status === 403 || reply.status === 404) return;
+		if (denied) return;
 		const result = unwrapGatewayResult(reply, lookupError);
 		const conversationId = asStr(result.conversation_id);
 		if (!conversationId || !Array.isArray(result.messages)) throw new Error(lookupError);
@@ -56,10 +58,7 @@ export async function resolveChatMessageLink(
 				: { conversation: conversationId, cursor },
 			PAGE_LIMIT
 		);
-		if (!page) {
-			onConversationDenied?.(conversationId);
-			return;
-		}
+		if (!page) return;
 		if (page.conversationId !== conversationId) throw new Error(lookupError);
 		const raw = page.messages.find((value) => asStr(asRec(value)?.id) === messageId);
 		if (raw) {

@@ -16,6 +16,7 @@ import {
 	DEFAULT_ACCESS,
 	SIGN_OUT_ENDED,
 	UpdateRequiredError,
+	createSessionSubmit,
 	matches,
 	readSessionErrorReason,
 	sameAccount,
@@ -615,8 +616,7 @@ export function createSessionController({
 		 * operation ID. Like `read`, it is sent again only after a 401 (which proves it was not
 		 * admitted) and only when another tab has already rotated this account's proof.
 		 */
-		submit: (path: string, body: unknown, signal?: AbortSignal) =>
-			send({ method: 'POST', path, body, signal }),
+		submit: createSessionSubmit(send),
 		/** One PATCH with the current caller auth (pair or local-authless). */
 		patch: (path: string, body: unknown, signal?: AbortSignal) =>
 			send({ method: 'PATCH', path, body, signal }),

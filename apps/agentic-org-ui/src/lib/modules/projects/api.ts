@@ -1,5 +1,6 @@
 import { appSession } from '$lib/platform/auth/app-session.svelte';
 import { unavailableCall } from '$lib/platform/unavailable-api';
+import type { Position } from '$lib/proto';
 import { orgApi } from '$lib/modules/organization/api';
 import { workItemsApi } from '$lib/modules/workitems/api';
 import { createHttpProjectsApi } from './http-api';
@@ -10,6 +11,7 @@ import type {
 	NewProject,
 	ProcessPreview,
 	ProjectDetail,
+	ProjectFileAccess,
 	ProjectsOverview,
 	ProjectTeamView,
 	RepositoryChoice,
@@ -25,6 +27,11 @@ import type {
 export interface ProjectsApi {
 	list(organizationId: string, signal?: AbortSignal): Promise<ProjectsOverview>;
 	project(organizationId: string, projectId: string, signal?: AbortSignal): Promise<ProjectDetail>;
+	fileAccess(
+		organizationId: string,
+		projectId: string,
+		signal: AbortSignal
+	): Promise<ProjectFileAccess>;
 	team(organizationId: string, projectId: string, signal?: AbortSignal): Promise<ProjectTeamView>;
 	/** Newest first. */
 	activity(
@@ -94,6 +101,29 @@ function signedInSession() {
 	return appSession.state.kind === 'signed-in' ? appSession.state.session : undefined;
 }
 
+export function watchProjectFilesAccess(
+	organizationId: string,
+	position: Position | undefined,
+	onInvalidated: () => void
+) {
+	const session = signedInSession();
+	if (!session) return () => {};
+	return appSession.controller().subscribeEvents(
+		[
+			{
+				scope: { kind: 'organization', instance_id: session.instance_id, org_id: organizationId },
+				feed: 'organization',
+				...(position && { cursor: `org:${organizationId}:${position.epoch}:${position.seq}` })
+			}
+		],
+		{
+			onChange: onInvalidated,
+			onResync: onInvalidated,
+			onReady: position ? undefined : onInvalidated
+		}
+	);
+}
+
 const gatewayProjectsApi = createHttpProjectsApi({
 	http: {
 		read: (path, signal) => appSession.controller().read(path, signal),
@@ -117,6 +147,8 @@ export const projectsApi: ProjectsApi = Object.freeze<ProjectsApi>({
 		signedInSession() ? gatewayProjectsApi.list(orgId, signal) : unavailableCall(),
 	project: (orgId, id, signal) =>
 		signedInSession() ? gatewayProjectsApi.project(orgId, id, signal) : unavailableCall(),
+	fileAccess: (orgId, id, signal) =>
+		signedInSession() ? gatewayProjectsApi.fileAccess(orgId, id, signal) : unavailableCall(),
 	team: (orgId, id, signal) =>
 		signedInSession() ? gatewayProjectsApi.team(orgId, id, signal) : unavailableCall(),
 	activity: (orgId, id, signal) =>

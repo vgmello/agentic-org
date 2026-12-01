@@ -2,6 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { visit } from './ready';
 import { shot } from './shot';
 import { enterMockedOrganization } from './mock-organization';
+import { signInAsAdmin } from './web-session';
 
 async function openOffice(page: Page, createPath = '/create') {
 	await enterMockedOrganization(page, 'Topbar reference', createPath);
@@ -12,22 +13,66 @@ async function openOffice(page: Page, createPath = '/create') {
 	).toBeVisible();
 }
 
-test('TASK-98.5: Activity opens the authorized thread and restores focus', async ({ page }) => {
-	await enterMockedOrganization(page);
-	await visit(page, '/activity');
-	await page.getByRole('main').getByRole('button', { name: 'Activity', exact: true }).click();
-	const opener = page
-		.getByRole('button', { name: 'Open thread with Mira Castillo', exact: true })
-		.first();
-	await opener.click();
-	const thread = page.getByRole('dialog', { name: 'Thread with Mira Castillo' });
-	await expect(thread.getByText('Milestone one: your part and status please')).toBeVisible();
-	await expect(thread.getByText("This message isn't shared with you.")).toBeVisible();
-	await expect(thread.getByRole('link', { name: 'Reply in Chat' })).toHaveCount(0);
-	await page.keyboard.press('Escape');
-	await expect(thread).toBeHidden();
-	await expect(opener).toBeFocused();
-});
+test(
+	'TASK-98.5: Activity opens the authorized thread and restores focus on Escape or Back',
+	{ tag: '@webkit' },
+	async ({ page }) => {
+		const organization = {
+			id: 'org-activity-image',
+			name: 'Activity attachments',
+			created_at: '2026-11-18T00:00:00Z',
+			recovery: 'acknowledged' as const
+		};
+		await signInAsAdmin(page, [organization]);
+		await enterMockedOrganization(page, organization.name);
+		const image = Buffer.from(
+			'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC',
+			'base64'
+		);
+		await page.route('**/attachments/0193a5c0-0000-7000-8000-000000000096', (route) =>
+			route.fulfill({ contentType: 'image/png', body: image })
+		);
+		await page
+			.getByRole('navigation', { name: 'Main', exact: true })
+			.getByRole('link', { name: 'Activity', exact: true })
+			.click();
+		await expect(page).toHaveURL(/\/activity$/);
+		await page.evaluate(() => {
+			window.history.replaceState(window.history.state, '', '/activity?mock=threadimage');
+		});
+		await page.getByRole('main').getByRole('button', { name: 'Activity', exact: true }).click();
+		const opener = page
+			.getByRole('button', { name: 'Open thread with Mira Castillo', exact: true })
+			.first();
+		await opener.click();
+		const thread = page.getByRole('dialog', { name: 'Thread with Mira Castillo' });
+		await expect(thread.getByText('Milestone one: your part and status please')).toBeVisible();
+		await expect(thread.getByText("This message isn't shared with you.")).toBeVisible();
+		await expect(thread.getByRole('link', { name: 'Reply in Chat' })).toHaveCount(0);
+		await page.keyboard.press('Escape');
+		await expect(thread).toBeHidden();
+		await expect(opener).toBeFocused();
+
+		const activityPage = page.url();
+		await opener.click();
+		await expect(thread).toBeVisible();
+		const preview = thread.getByRole('button', { name: 'View Thread map.png' });
+		await preview.click();
+		const lightbox = page.getByTestId('image-lightbox');
+		await expect(lightbox.getByRole('img', { name: 'Thread map.png' })).toBeVisible();
+		await shot(page, 'activity-thread-image');
+		await page.evaluate(() => window.history.back());
+		await expect(lightbox).toBeHidden();
+		await expect(page).toHaveURL(activityPage);
+		await expect(preview).toBeFocused();
+		await page.evaluate(() => window.history.back());
+		await expect(thread).toBeHidden();
+		await expect(page).toHaveURL(activityPage);
+		await expect(opener).toBeFocused();
+		await page.goBack();
+		await expect(page).toHaveURL(/\/teams\/members$/);
+	}
+);
 
 test(
 	'TASK-98.5: Activity loads earlier thread messages and keeps replies after a failed page',
