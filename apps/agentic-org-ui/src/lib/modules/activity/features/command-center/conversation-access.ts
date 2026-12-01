@@ -60,6 +60,11 @@ export class ConversationAccess {
 		this.deniedThrough = this.sequence;
 	}
 
+	denyInventory(): void {
+		this.allowed.clear();
+		this.deniedThrough = this.sequence;
+	}
+
 	reconcileInbox(
 		read: number,
 		openMailbox?: OpenMailboxCoverage,

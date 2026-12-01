@@ -1219,26 +1219,26 @@ fn open_owner_inbox_count(fx: &LiveOfficeFixture) -> u64 {
     page.counts.total
 }
 
-fn chat_inbox_ids(
+fn chat_inbox_ids(fx: &LiveOfficeFixture, member: &str, is_owner: bool) -> Vec<String> {
+    chat_inbox_page(fx, member, is_owner, &Default::default())
+        .items
+        .into_iter()
+        .map(|i| i.id)
+        .collect()
+}
+
+fn chat_inbox_page(
     fx: &LiveOfficeFixture,
     member: &str,
     is_owner: bool,
-    state: Option<org_proto::msg::MessageLifecycleState>,
-) -> Vec<String> {
-    let req = Request::new::<org_proto::chat::ChatInbox>(
-        598,
-        &org_proto::chat::ChatInboxParams {
-            state,
-            ..Default::default()
-        },
-    )
-    .unwrap();
+    params: &org_proto::chat::ChatInboxParams,
+) -> org_proto::chat::ChatInboxResult {
+    let req = Request::new::<org_proto::chat::ChatInbox>(598, params).unwrap();
     let resp = fx.shared.answer_for_test(&req, member, is_owner);
     let Outcome::Result(val) = resp.outcome else {
         panic!("chat.inbox failed: {resp:?}");
     };
-    let page: org_proto::chat::ChatInboxResult = serde_json::from_value(val).unwrap();
-    page.items.into_iter().map(|i| i.id).collect()
+    serde_json::from_value(val).unwrap()
 }
 
 fn future_rfc3339(offset_ms: u64) -> String {
@@ -1371,15 +1371,20 @@ fn task81_snooze_unsnooze_resurface_access_and_live_hints() {
         "{deferred:?}"
     );
     assert_eq!(open_owner_inbox_count(&fx), 0);
-    assert!(chat_inbox_ids(&fx, &fx.owner_id, true, None).is_empty());
+    assert!(chat_inbox_ids(&fx, &fx.owner_id, true).is_empty());
+    let mut snoozed_params = org_proto::chat::ChatInboxParams {
+        state: Some(org_proto::msg::MessageLifecycleState::Snoozed),
+        ..Default::default()
+    };
+    let snoozed_first = chat_inbox_page(&fx, &fx.owner_id, true, &snoozed_params);
+    assert_eq!(snoozed_first.items[0].id, msg_id);
+    assert!(snoozed_first.snoozed_snapshot.is_some());
+    snoozed_params.cursor = Some(1);
+    let snoozed_offset = chat_inbox_page(&fx, &fx.owner_id, true, &snoozed_params);
+    assert!(snoozed_offset.items.is_empty());
     assert_eq!(
-        chat_inbox_ids(
-            &fx,
-            &fx.owner_id,
-            true,
-            Some(org_proto::msg::MessageLifecycleState::Snoozed),
-        ),
-        vec![msg_id.clone()]
+        snoozed_first.snoozed_snapshot,
+        snoozed_offset.snoozed_snapshot
     );
     wait_for_state_and_inbox_hint(&mut reader, "snoozed", 0);
 
@@ -1401,8 +1406,13 @@ fn task81_snooze_unsnooze_resurface_access_and_live_hints() {
     );
     assert_eq!(open_owner_inbox_count(&fx), 1);
     assert_eq!(
-        chat_inbox_ids(&fx, &fx.owner_id, true, None),
+        chat_inbox_ids(&fx, &fx.owner_id, true),
         vec![msg_id.clone()]
+    );
+    let snoozed_after_exit = chat_inbox_page(&fx, &fx.owner_id, true, &snoozed_params);
+    assert_ne!(
+        snoozed_offset.snoozed_snapshot,
+        snoozed_after_exit.snoozed_snapshot
     );
     wait_for_state_and_inbox_hint(&mut reader, "unread", 1);
 
@@ -1425,7 +1435,7 @@ fn task81_snooze_unsnooze_resurface_access_and_live_hints() {
         .unwrap();
     assert_eq!(released, 1);
     assert_eq!(open_owner_inbox_count(&fx), 1);
-    assert_eq!(chat_inbox_ids(&fx, &fx.owner_id, true, None), vec![msg_id]);
+    assert_eq!(chat_inbox_ids(&fx, &fx.owner_id, true), vec![msg_id]);
     wait_for_state_and_inbox_hint(&mut reader, "unread", 1);
 
     sub_stop.store(true, Ordering::SeqCst);

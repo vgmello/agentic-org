@@ -25,23 +25,12 @@ function snoozedMessageId(record: Rec | undefined): string | undefined {
 	return record?.state === 'snoozed' && id && id.trim() === id ? id : undefined;
 }
 
-function pageCoverage(result: Rec, cursor: number | undefined): SnoozedChatCoverage {
-	const items = Array.isArray(result.items) ? result.items : [];
-	const ids = new Set<string>();
-	for (const item of items) {
-		const id = snoozedMessageId(asRec(item));
-		if (id) ids.add(id);
-	}
-	// Mutable offsets and degraded or malformed pages can prove presence only.
-	const complete =
-		cursor === undefined &&
-		result.next_cursor === undefined &&
-		Array.isArray(result.items) &&
-		items.length <= PAGE_LIMIT &&
-		ids.size === items.length &&
-		(result.degraded === undefined ||
-			(Array.isArray(result.degraded) && result.degraded.length === 0));
-	return { messageIds: [...ids], complete };
+interface SnoozedPage {
+	items: unknown[];
+	messageIds: string[];
+	nextCursor?: number;
+	snapshot?: string;
+	valid: boolean;
 }
 
 async function fetchSnoozedPage(
@@ -49,19 +38,38 @@ async function fetchSnoozedPage(
 	path: string,
 	cursor: number | undefined,
 	signal?: AbortSignal
-): Promise<{ items: unknown[]; nextCursor?: number; coverage: SnoozedChatCoverage } | undefined> {
+): Promise<SnoozedPage | undefined> {
 	const body = { state: 'snoozed', limit: PAGE_LIMIT, ...(cursor !== undefined ? { cursor } : {}) };
 	const reply = await (signal
 		? deps.http.submit(path, body, signal)
 		: deps.http.submit(path, body));
 	if (!reply || reply.status === 404 || reply.status === 501) return undefined;
-	const res = deps.unwrapInboxReply(reply, 'Snoozed items could not be loaded.');
-	const next = asNum(res.next_cursor);
+	const result = deps.unwrapInboxReply(reply, 'Snoozed items could not be loaded.');
+	const items = Array.isArray(result.items) ? result.items : [];
+	const ids = new Set<string>();
+	for (const item of items) {
+		const id = snoozedMessageId(asRec(item));
+		if (id) ids.add(id);
+	}
+	const offset = cursor ?? 0;
+	const next = asNum(result.next_cursor);
+	const nextCursor =
+		next !== undefined && Number.isSafeInteger(next) && next > offset ? next : undefined;
+	const snapshot = asStr(result.snoozed_snapshot);
 	return {
-		items: Array.isArray(res.items) ? res.items : [],
-		nextCursor:
-			next !== undefined && Number.isSafeInteger(next) && next > (cursor ?? 0) ? next : undefined,
-		coverage: pageCoverage(res, cursor)
+		items,
+		messageIds: [...ids],
+		nextCursor,
+		snapshot: snapshot && /^[a-f0-9]{64}$/.test(snapshot) ? snapshot : undefined,
+		valid:
+			Array.isArray(result.items) &&
+			items.length <= PAGE_LIMIT &&
+			(cursor === undefined || items.length > 0) &&
+			items.length === ids.size &&
+			(result.next_cursor === undefined ||
+				(items.length === PAGE_LIMIT && result.next_cursor === offset + items.length)) &&
+			(result.degraded === undefined ||
+				(Array.isArray(result.degraded) && result.degraded.length === 0))
 	};
 }
 
@@ -160,14 +168,23 @@ export async function appendSnoozedChatItems(
 	let complete = false;
 	let error: string | undefined;
 	let cursor: number | undefined;
+	let snapshot: string | undefined;
+	let consistent = true;
 	try {
 		for (let page = 0; page < 20; page += 1) {
 			const res = await fetchSnoozedPage(deps, path, cursor, signal);
 			if (!res) break;
-			for (const id of res.coverage.messageIds) observed.add(id);
+			if (cursor === undefined) {
+				snapshot = res.snapshot;
+			} else {
+				// A numeric offset only covers absence across pages of the same ordered list.
+				consistent &&= snapshot !== undefined && res.snapshot === snapshot;
+			}
+			consistent &&= res.valid && res.messageIds.every((id) => !observed.has(id));
+			for (const id of res.messageIds) observed.add(id);
 			mergeSnoozedEntries(res.items, asOf, prevByMsgId, seenMsgIds, mapped);
 			if (res.nextCursor === undefined) {
-				complete = res.coverage.complete;
+				complete = consistent;
 				break;
 			}
 			if (page === 19) error = 'Showing the first 2,000 snoozed items; more exist on the server.';

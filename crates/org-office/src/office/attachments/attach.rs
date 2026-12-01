@@ -316,6 +316,16 @@ impl Office {
         }
         let source = match self.attach_source(&caller, &params)? {
             Ok(source) => source,
+            Err(refusal) if params.upload_id.is_some() && refusal.code == ErrorCode::NotFound => {
+                // A concurrent binding records its receipt before it removes the upload.
+                // Recheck the receipt before reporting that the upload is gone.
+                let receipt = self.attach_retry(&caller, &params, &target, &fingerprint)?;
+                return Ok(match receipt {
+                    Ok(Some(attachment)) => Ok(AttachmentResult { attachment }),
+                    Ok(None) => Err(refusal),
+                    Err(replay_refusal) => Err(replay_refusal),
+                });
+            }
             Err(refusal) => return Ok(Err(refusal)),
         };
         if let Err(refusal) =
@@ -611,3 +621,6 @@ impl Office {
         Ok(written.map(|attachment| AttachmentResult { attachment }))
     }
 }
+
+#[cfg(test)]
+mod tests;

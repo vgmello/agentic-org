@@ -115,6 +115,8 @@ export interface ActivityPage {
 	sources: ActivitySources;
 	/** Complete Office conversation visibility when that listing succeeded. */
 	authorizedConversationIds?: readonly string[];
+	/** Office refused the whole conversation listing. */
+	inventoryDenied?: boolean;
 	/** Conversations denied by a message read after the Office listing. */
 	deniedConversationIds?: readonly string[];
 	openMailbox?: import('$lib/platform/http/open-mailbox').OpenMailboxCoverage;
@@ -126,6 +128,7 @@ export type ActivityFeedResult = Pick<
 	| 'rows'
 	| 'more'
 	| 'authorizedConversationIds'
+	| 'inventoryDenied'
 	| 'deniedConversationIds'
 	| 'openMailbox'
 	| 'snoozedChat'

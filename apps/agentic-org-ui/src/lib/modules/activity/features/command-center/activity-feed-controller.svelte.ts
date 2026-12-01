@@ -314,7 +314,8 @@ export class ActivityFeedController {
 			.then((res) => {
 				if (this.isStaleOrg(id) || !this.conversationAccess.isInScope(read)) return;
 				const current = seq === channel.seq;
-				const ids = res.authorizedConversationIds;
+				const { authorizedConversationIds: ids, inventoryDenied } = res;
+				if (inventoryDenied) this.conversationAccess.denyInventory();
 				const fresh = current && this.conversationAccess.isFresh(read);
 				const granted = ids && fresh && this.conversationAccess.reconcile(read, ids);
 				const denied = res.deniedConversationIds ?? [];
@@ -323,7 +324,7 @@ export class ActivityFeedController {
 				const pruning = current
 					? this.conversationAccess.reconcileInbox(read, res.openMailbox, res.snoozedChat)
 					: undefined;
-				if (denied.length || pruning || (ids && fresh)) this.pruneChat(pruning);
+				if (inventoryDenied || denied.length || pruning || (ids && fresh)) this.pruneChat(pruning);
 				if (!current) return;
 				if (granted) this.scheduleInboxReconcile(id);
 				const rows = this.conversationAccess.feedRows(read, res.rows, fresh ? ids : undefined);

@@ -122,7 +122,19 @@ export async function readChatFeed(
 	signal?: AbortSignal
 ) {
 	const base = `/api/v1/organizations/${encodeURIComponent(organizationId)}/chat`;
+	const thread = 'conversationId' in selection ? selection : undefined;
 	const convReply = await http.read(`${base}/conversations`, signal);
+	if (!thread && (convReply.status === 403 || convReply.status === 404)) {
+		return {
+			inventoryDenied: true,
+			conversations: [],
+			messages: [],
+			hasMessages: false,
+			authorizedConversationIds: [],
+			deniedConversationIds: [],
+			nextCursor: undefined
+		};
+	}
 	const convResult = unwrapGatewayResult(convReply, 'Conversations could not be loaded.');
 	const rawConvs: unknown = convResult.conversations;
 	const conversations = Array.isArray(rawConvs) ? rawConvs.map(decodeConversation) : [];
@@ -136,7 +148,6 @@ export async function readChatFeed(
 	const authorized = conversations.filter((conv): conv is WireConversation => conv !== undefined);
 
 	// The office conversation list already applies its read policy, including owner reads.
-	const thread = 'conversationId' in selection ? selection : undefined;
 	const selected =
 		'conversationId' in selection
 			? authorized.filter((conv) => conv.id === selection.conversationId)

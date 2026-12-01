@@ -460,6 +460,39 @@ describe('createHttpActivityApi', () => {
 		expect(older.ownerMayReply).toBe(false);
 	});
 
+	it.each([403, 404, 503])(
+		'exposes only definitive inventory refusals as denial evidence (HTTP %s)',
+		async (status) => {
+			const submit = vi.fn();
+			const api = createHttpActivityApi({
+				http: {
+					read: async () => ({ status, body: { ok: false } }),
+					submit
+				},
+				orgApi: { view: async () => ({ snapshot: SNAPSHOT }) as never },
+				workItemsApi: { queue: async () => ({ rows: [TASK_ROW] }) as never },
+				inboxApi: {
+					list: async () => [
+						{
+							...INBOX_ITEM,
+							kind: 'question',
+							open: { path: '/chat?c=c-1&m=msg-1', label: 'Open' }
+						}
+					]
+				}
+			});
+
+			const page = await api.feed('org-1', { kind: 'all' }, 50);
+			expect(page.authorizedConversationIds).toBeUndefined();
+			expect(page.inventoryDenied).toBe(status === 503 ? undefined : true);
+			expect(page.sources.messaging).toBe('not-connected');
+			expect(page.rows.map(({ id }) => id)).toEqual(
+				status === 503 ? ['inbox:in-1', 'work:task-1:2'] : ['work:task-1:2']
+			);
+			expect(submit).not.toHaveBeenCalled();
+		}
+	);
+
 	it('degrades gracefully when messaging fails and invalidates on SSE', async () => {
 		let rows: TaskRow[] = [TASK_ROW];
 		let triggerSse: (() => void) | undefined;

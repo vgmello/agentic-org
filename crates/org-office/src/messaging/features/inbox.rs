@@ -123,6 +123,12 @@ fn paginate_chat_inbox(
 ) -> ChatInboxResult {
     sort_chat_inbox_items(&mut items, params.state);
     if params.state == Some(MessageLifecycleState::Snoozed) {
+        let mut ordered_ids = Vec::new();
+        for item in &items {
+            ordered_ids.extend_from_slice(&(item.id.len() as u64).to_le_bytes());
+            ordered_ids.extend_from_slice(item.id.as_bytes());
+        }
+        let snoozed_snapshot = Some(org_sync_proto::blob_digest(&ordered_ids));
         let offset = usize::try_from(params.cursor.unwrap_or(0)).unwrap_or(usize::MAX);
         if offset >= items.len() {
             items.clear();
@@ -132,7 +138,11 @@ fn paginate_chat_inbox(
         let more = items.len() > limit;
         items.truncate(limit);
         let next_cursor = more.then(|| (offset + items.len()) as u64);
-        return ChatInboxResult { items, next_cursor };
+        return ChatInboxResult {
+            items,
+            snoozed_snapshot,
+            next_cursor,
+        };
     }
     let more = items.len() > limit;
     items.truncate(limit);
@@ -141,7 +151,11 @@ fn paginate_chat_inbox(
     } else {
         None
     };
-    ChatInboxResult { items, next_cursor }
+    ChatInboxResult {
+        items,
+        snoozed_snapshot: None,
+        next_cursor,
+    }
 }
 
 pub fn list_chat_inbox(

@@ -198,15 +198,20 @@ export function createHttpActivityApi(deps: HttpActivityApiDeps): ActivityApi {
 		]);
 		if (signal?.aborted) signal.throwIfAborted();
 
+		const chat = chatRes.status === 'fulfilled' ? chatRes.value : undefined;
+		const inventoryDenied = chat?.inventoryDenied;
 		const people = actorMap(snapshot);
 		const rows: ActivityRow[] = [];
 		if (workRes.status === 'fulfilled') rows.push(...buildWorkRows(workRes.value.rows));
-		if (inboxRes.status === 'fulfilled') rows.push(...buildInboxRows(inboxRes.value, people));
-		const messaging: ActivityPage['sources']['messaging'] =
-			chatRes.status === 'fulfilled' ? 'connected' : 'not-connected';
-		if (chatRes.status === 'fulfilled') {
-			rows.push(...buildChatRows(chatRes.value.conversations, chatRes.value.messages, people));
+		if (inboxRes.status === 'fulfilled') {
+			const items = inventoryDenied
+				? inboxRes.value.filter((item) => !inboxConversationId(item))
+				: inboxRes.value;
+			rows.push(...buildInboxRows(items, people));
 		}
+		const messaging: ActivityPage['sources']['messaging'] =
+			chat && !inventoryDenied ? 'connected' : 'not-connected';
+		if (chat) rows.push(...buildChatRows(chat.conversations, chat.messages, people));
 
 		rows.sort((a, b) => b.at.localeCompare(a.at));
 		return {
@@ -214,12 +219,10 @@ export function createHttpActivityApi(deps: HttpActivityApiDeps): ActivityApi {
 			messaging,
 			openMailbox: inboxRes.status === 'fulfilled' ? openMailbox : undefined,
 			snoozedChat: inboxRes.status === 'fulfilled' ? snoozedChat : undefined,
-			authorizedConversationIds:
-				chatRes.status === 'fulfilled' ? chatRes.value.authorizedConversationIds : undefined,
-			deniedConversationIds:
-				chatRes.status === 'fulfilled' ? chatRes.value.deniedConversationIds : undefined,
-			organizationEmpty:
-				rows.length === 0 && !(chatRes.status === 'fulfilled' && chatRes.value.hasMessages)
+			authorizedConversationIds: inventoryDenied ? undefined : chat?.authorizedConversationIds,
+			inventoryDenied,
+			deniedConversationIds: chat?.deniedConversationIds,
+			organizationEmpty: rows.length === 0 && !chat?.hasMessages
 		};
 	}
 
@@ -235,6 +238,7 @@ export function createHttpActivityApi(deps: HttpActivityApiDeps): ActivityApi {
 				messaging,
 				organizationEmpty,
 				authorizedConversationIds,
+				inventoryDenied,
 				deniedConversationIds,
 				openMailbox,
 				snoozedChat
@@ -246,6 +250,7 @@ export function createHttpActivityApi(deps: HttpActivityApiDeps): ActivityApi {
 				organizationEmpty,
 				sources: { messaging, git: 'ok' },
 				authorizedConversationIds,
+				inventoryDenied,
 				deniedConversationIds,
 				openMailbox,
 				snoozedChat

@@ -260,6 +260,39 @@ describe('createHttpInboxApi (real InboxListResult wire schema)', () => {
 		});
 	});
 
+	it.each([
+		{ scenario: 'one ordered snapshot', complete: true, snapshot: 'a'.repeat(64), offset: 100 },
+		{ scenario: 'changed order', complete: false, snapshot: 'b'.repeat(64), offset: 100 },
+		{ scenario: 'legacy response', complete: false, snapshot: undefined, offset: 100 },
+		{ scenario: 'noncontiguous offset', complete: false, snapshot: 'a'.repeat(64), offset: 101 },
+		{ scenario: 'duplicate across pages', complete: false, snapshot: 'a'.repeat(64), offset: 100 }
+	])(
+		'only confirms Snoozed absence across $scenario',
+		async ({ scenario, complete, snapshot, offset }) => {
+			const firstPageItems = Array.from({ length: 100 }, (_, i) => ({
+				id: `snoozed-${i}`,
+				state: 'snoozed'
+			}));
+			const lastId = scenario === 'duplicate across pages' ? 'snoozed-0' : 'last-snoozed';
+			const submit = vi.fn(async (_path, body: { cursor?: number }) =>
+				body.cursor === undefined
+					? ok({ items: firstPageItems, next_cursor: offset, snoozed_snapshot: 'a'.repeat(64) })
+					: ok({ items: [{ id: lastId, state: 'snoozed' }], snoozed_snapshot: snapshot })
+			);
+			const api = createHttpInboxApi({
+				http: { read: async () => ok({ items: [] }), submit }
+			});
+			const receiveCoverage = vi.fn();
+
+			await api.list(ORG, undefined, undefined, receiveCoverage);
+			expect(receiveCoverage).toHaveBeenCalledOnce();
+			expect(receiveCoverage).toHaveBeenCalledWith({
+				complete,
+				messageIds: [...new Set([...firstPageItems.map(({ id }) => id), lastId])]
+			});
+		}
+	);
+
 	it('merges paginated snoozed chat items on real { result } envelope, marks non-msg unsnoozeable, surfaces snoozed errors, and routes defer/unsnooze (TASK-81)', async () => {
 		const submit = vi.fn().mockImplementation(async (path: string, body?: { cursor?: number }) => {
 			if (path === CHAT_INBOX_PATH) {

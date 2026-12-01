@@ -715,21 +715,27 @@ fn another_member_never_sees_the_owners_dm_with_her() {
         json!({
             "id": id, "conversation_id": conv, "thread_id": id, "from_member_id": "owner",
             "from_display_name": "Owner", "kind": "msg", "priority": "normal", "urgent": false,
-            "created_at": "2026-01-01T00:00:00.000Z", "state": "unread", "triage_gen": 0,
+            "created_at": "2026-01-01T00:00:00.000Z", "state": "snoozed", "triage_gen": 0,
             "delivered_because": "addressed", "local_seq": 1
         })
     };
-    let inbox = answer(
-        json!({"items": [item("m-1", "dm-owner-tess"), item("m-2", "dm-b-tess"), item("m-3", "chan-1")]}),
-    );
+    let inbox = answer(json!({
+        "items": [item("m-1", "dm-owner-tess"), item("m-2", "dm-b-tess"), item("m-3", "chan-1")],
+        "snoozed_snapshot": "a".repeat(64)
+    }));
     let narrowed = scope::narrow(
-        &call("chat.inbox", json!({})),
+        &call("chat.inbox", json!({"state": "snoozed"})),
         &port,
         TESS,
         &acting_for_b(),
         inbox,
     );
     assert_eq!(result_ids(&narrowed, "items", "id"), ["m-2", "m-3"]);
+
+    let Outcome::Result(result) = &narrowed.outcome else {
+        panic!("chat inbox was refused: {narrowed:?}");
+    };
+    assert!(result.get("snoozed_snapshot").is_none());
 
     // The office cannot say what B sees: refused, never passed through.
     port.broken.store(true, Ordering::SeqCst);
