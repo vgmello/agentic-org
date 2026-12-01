@@ -92,24 +92,28 @@ export async function triggerAttachmentDownload(
 	signal?: AbortSignal
 ): Promise<void> {
 	const { attachmentBlobCache } = await import('$lib/platform/http/attachment-blob-cache');
-	const reply = await attachmentBlobCache.downloadUncached(orgId, attachmentId, signal);
-	if (reply.status !== 200) {
-		throw new Error('Attachment content was not returned.');
-	}
-	const url = URL.createObjectURL(reply.blob);
-	try {
-		const link = document.createElement('a');
-		link.href = url;
-		link.download = filename || 'attachment';
-		link.rel = 'noopener';
-		link.style.display = 'none';
-		document.body.appendChild(link);
-		link.click();
-		link.remove();
-	} finally {
-		// Delay revocation briefly so WebKit/Safari finishes reading the blob URL for the save sheet.
-		setTimeout(() => URL.revokeObjectURL(url), 1000);
-	}
+	await attachmentBlobCache.downloadUncached(
+		orgId,
+		attachmentId,
+		(reply) => {
+			if (reply.status !== 200) throw new Error('Attachment content was not returned.');
+			const url = URL.createObjectURL(reply.blob);
+			try {
+				const link = document.createElement('a');
+				link.href = url;
+				link.download = filename || 'attachment';
+				link.rel = 'noopener';
+				link.style.display = 'none';
+				document.body.appendChild(link);
+				link.click();
+				link.remove();
+			} finally {
+				// Delay revocation briefly so WebKit/Safari finishes reading the blob URL for the save sheet.
+				setTimeout(() => URL.revokeObjectURL(url), 1000);
+			}
+		},
+		signal
+	);
 }
 
 function extensionForMime(mime: string): string {

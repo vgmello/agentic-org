@@ -6,9 +6,11 @@ export {
 	type InboxPerson
 } from '$lib/platform/workspace/inbox-types';
 
-/** Complete recipient-state membership from one authorized Snoozed Chat Inbox page. */
+/** Recipient-state observations from the authorized Snoozed Chat Inbox. */
 export interface SnoozedChatCoverage {
 	messageIds: readonly string[];
+	/** Only a complete snapshot can prove that an omitted item is absent. */
+	complete: boolean;
 }
 
 /** The operation the owner asks for. The source decides; the card shows the source's reason when it refuses. */

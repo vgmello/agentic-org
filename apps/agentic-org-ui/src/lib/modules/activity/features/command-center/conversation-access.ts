@@ -66,8 +66,12 @@ export class ConversationAccess {
 		snoozedChat?: SnoozedChatCoverage
 	): InboxPruning | undefined {
 		const mailbox = this.reconcileMailbox(read, openMailbox);
+		if (snoozedChat?.messageIds.length) {
+			// The adapter sees these IDs before Activity filters and caps displayed rows.
+			this.latestSnoozedObservation = Math.max(read, this.latestSnoozedObservation);
+		}
 		const snoozed =
-			snoozedChat !== undefined &&
+			snoozedChat?.complete === true &&
 			read > this.latestSnoozed &&
 			read >= this.latestSnoozedObservation;
 		if (snoozed) {

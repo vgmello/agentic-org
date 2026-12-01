@@ -164,7 +164,7 @@ describe('createHttpActivityApi', () => {
 			},
 			inboxApi: {
 				list: async (_id, _signal, _open, onSnoozedChat) => {
-					onSnoozedChat?.({ messageIds: ['ask-1'] });
+					onSnoozedChat?.({ messageIds: ['ask-1', 'outside-query'], complete: false });
 					return [{ ...INBOX_ITEM, state: 'snoozed', snoozedChatMessageId: 'ask-1' }];
 				}
 			},
@@ -184,7 +184,10 @@ describe('createHttpActivityApi', () => {
 		expect(allPage.rows[1].href).toEqual({ path: '/work/T-A1', label: 'T-A1' });
 
 		const decPage = await api.feed('org-1', { kind: 'decision' }, 50);
-		expect(decPage.snoozedChat).toEqual({ messageIds: ['ask-1'] });
+		expect(decPage.snoozedChat).toEqual({
+			messageIds: ['ask-1', 'outside-query'],
+			complete: false
+		});
 		expect(decPage.rows).toMatchObject([
 			{ id: 'inbox:in-1', actor: { name: 'Worker EU' }, snoozedChatMessageId: 'ask-1' }
 		]);

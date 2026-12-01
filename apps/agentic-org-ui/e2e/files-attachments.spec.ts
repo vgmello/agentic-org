@@ -204,7 +204,9 @@ test(
 			' Draft notes\nSecond line\n'
 		);
 		file = { ...file, title: 'Private review' };
-		await page.getByLabel('Status', { exact: true }).selectOption('review');
+		const privateStatus = page.getByLabel('Status', { exact: true });
+		await expect(privateStatus).toHaveCSS('appearance', 'none');
+		await privateStatus.selectOption('review');
 		await page.getByRole('button', { name: 'Save changes', exact: true }).click();
 		await expect(page.getByRole('heading', { name: 'Private review' })).toBeVisible();
 		const editPrivate = page.getByRole('button', {
@@ -299,6 +301,7 @@ test(
 		await expect(lightbox.getByRole('img', { name: 'Project draft' })).toHaveCount(0);
 		await page.keyboard.press('Escape');
 		await expect(lightbox).toBeHidden();
+		await expect(page.getByRole('button', { name: 'Retry Project draft' })).toBeFocused();
 		await expect(image).toHaveAttribute('data-status', 'error');
 		await expect(image.getByRole('img')).toHaveCount(0);
 		await expect(page.getByRole('heading', { name: 'Private review' })).toHaveCount(0);

@@ -31,13 +31,15 @@
 		images,
 		index = $bindable(0),
 		organizationId,
-		opener
+		opener,
+		fallback
 	}: {
 		open?: boolean;
 		images: readonly AttachmentMeta[];
 		index?: number;
 		organizationId?: string;
 		opener?: HTMLElement | null;
+		fallback?: () => HTMLElement | null;
 	} = $props();
 
 	const getAmbientOrgId = useAttachmentOrgId();
@@ -122,6 +124,7 @@
 	<DialogContent
 		bind:ref={contentEl}
 		{opener}
+		{fallback}
 		onOpenAutoFocus={(event) => {
 			unregisterBack();
 			stopBack = registerModalBack(() => (open = false));

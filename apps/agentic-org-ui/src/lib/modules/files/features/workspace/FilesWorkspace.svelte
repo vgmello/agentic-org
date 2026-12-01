@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onDestroy, tick } from 'svelte';
+	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import AttachmentField from '$lib/components/attachments/AttachmentField.svelte';
 	import AttachmentGallery from '$lib/components/attachments/AttachmentGallery.svelte';
 	import { artifactStatusLabel, type StagedAttachment } from '$lib/components/attachments/model';
@@ -262,16 +263,22 @@
 				</div>
 				<div>
 					<label for="{uid}-status" class="text-sm/6 font-medium text-fg">Status</label>
-					<select
-						id="{uid}-status"
-						class="mt-1 disabled:opacity-50 {selectClass}"
-						bind:value={status}
-						disabled={busy}
-					>
-						{#each statuses as option (option)}<option value={option}
-								>{artifactStatusLabel(option)}</option
-							>{/each}
-					</select>
+					<div class="relative mt-1">
+						<select
+							id="{uid}-status"
+							class="appearance-none pe-9 disabled:opacity-50 forced-colors:appearance-auto {selectClass}"
+							bind:value={status}
+							disabled={busy}
+						>
+							{#each statuses as option (option)}
+								<option value={option}>{artifactStatusLabel(option)}</option>
+							{/each}
+						</select>
+						<ChevronDown
+							class="pointer-events-none absolute end-3 top-1/2 size-4 -translate-y-1/2 text-fg-muted forced-colors:hidden"
+							aria-hidden="true"
+						/>
+					</div>
 				</div>
 				{#if error}<p role="alert" class="text-sm/6 text-danger-text">{error}</p>{/if}
 				<div class="flex flex-wrap gap-2">

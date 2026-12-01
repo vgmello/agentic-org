@@ -39,13 +39,23 @@
 	let lightboxOpen = $state(false);
 	let lightboxIndex = $state(0);
 	let lightboxOpener = $state<HTMLElement | null>(null);
+	let lightboxTile: HTMLElement | null = null;
 	let imageStatuses = $state<Record<string, AttachmentImageStatus>>({});
 	let retryTokens = $state<Record<string, number>>({});
 
 	function openLightbox(index: number, button: HTMLButtonElement) {
 		lightboxIndex = index;
 		lightboxOpener = button;
+		lightboxTile = button.parentElement;
 		lightboxOpen = true;
+	}
+
+	function lightboxFallbackFocus() {
+		return (
+			lightboxTile?.querySelector<HTMLButtonElement>(
+				'[data-testid="attachment-image-retry"], [data-testid="attachment-image-trigger"]'
+			) ?? null
+		);
 	}
 
 	function setImageStatus(id: string, status: AttachmentImageStatus) {
@@ -120,6 +130,7 @@
 		{images}
 		{organizationId}
 		opener={lightboxOpener}
+		fallback={lightboxFallbackFocus}
 	/>
 {/if}
 

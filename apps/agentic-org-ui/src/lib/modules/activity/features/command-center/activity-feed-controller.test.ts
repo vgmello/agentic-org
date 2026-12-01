@@ -310,7 +310,10 @@ describe('ActivityFeedController race & disposal guards', () => {
 		let inboxResult: { items: InboxItem[]; snoozedChat?: SnoozedChatCoverage } = {
 			items: [snoozedItem, nonChat]
 		};
-		let mainResult: ActivityFeedResult = { ...visible, rows: [history, snoozed, retained] };
+		let mainResult: ActivityFeedResult | Promise<ActivityFeedResult> = {
+			...visible,
+			rows: [history, snoozed, retained]
+		};
 		let decisionResult = Promise.resolve<ActivityFeedResult>({
 			...visible,
 			rows: [decisionSnoozed, nonChatRow]
@@ -351,14 +354,38 @@ describe('ActivityFeedController race & disposal guards', () => {
 		expect(ctrl.decisionRows).toEqual([decisionSnoozed, nonChatRow]);
 		expect(ctrl.directInboxItems).toEqual(expect.arrayContaining([snoozedItem, nonChat]));
 
-		olderOmission.resolve({ ...visible, rows: [], snoozedChat: { messageIds: [] } });
+		olderOmission.resolve({
+			...visible,
+			rows: [],
+			snoozedChat: { messageIds: [], complete: true }
+		});
 		await olderOmission.promise;
+		expect(ctrl.activityRows).toContain(observed);
+
+		const hiddenOmission = deferred<ActivityFeedResult>();
+		mainResult = hiddenOmission.promise;
+		ctrl.fetchMainFeed('org-a', { kind: 'all' }, false);
+		decisionResult = Promise.resolve({
+			...visible,
+			rows: [nonChatRow],
+			snoozedChat: { messageIds: ['m4'], complete: false }
+		});
+		ctrl.fetchDecisionFeed('org-a', { kind: 'decision' }, false);
+		await decisionResult;
+		expect(ctrl.decisionRows).not.toContain(observed);
+
+		hiddenOmission.resolve({
+			...visible,
+			rows: [history],
+			snoozedChat: { messageIds: [], complete: true }
+		});
+		await hiddenOmission.promise;
 		expect(ctrl.activityRows).toContain(observed);
 
 		const lateDecision = deferred<ActivityFeedResult>();
 		decisionResult = lateDecision.promise;
 		ctrl.fetchDecisionFeed('org-a', { kind: 'decision' }, false);
-		inboxResult = { items: [nonChat], snoozedChat: { messageIds: ['m2'] } };
+		inboxResult = { items: [nonChat], snoozedChat: { messageIds: ['m2'], complete: true } };
 		ctrl.fetchInbox('org-a', false);
 		await Promise.resolve();
 		expect(ctrl.activityRows).toEqual([history, retained]);
@@ -368,13 +395,13 @@ describe('ActivityFeedController race & disposal guards', () => {
 		lateDecision.resolve({
 			...visible,
 			rows: [decisionSnoozed, nonChatRow],
-			snoozedChat: { messageIds: ['m3'] }
+			snoozedChat: { messageIds: ['m3'], complete: true }
 		});
 		await lateDecision.promise;
 		expect(ctrl.decisionRows).toEqual([nonChatRow]);
 		expect(ctrl.activityRows).toEqual([history, retained]);
 
-		mainResult = { ...visible, rows: [history], snoozedChat: { messageIds: [] } };
+		mainResult = { ...visible, rows: [history], snoozedChat: { messageIds: [], complete: true } };
 		ctrl.fetchMainFeed('org-a', { kind: 'all' }, false);
 		await Promise.resolve();
 		expect(ctrl.activityRows).toEqual([history]);

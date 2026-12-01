@@ -90,6 +90,7 @@ export function createAttachmentBlobCache(deps: AttachmentBlobCacheDeps) {
 	const entries = new Map<string, CacheEntry>();
 	const retired = new Map<string, { key: string; refs: number }>();
 	const inFlight = new Map<string, InFlightRequest>();
+	const downloadsInFlight = new Map<string, Set<AbortController>>();
 	const invalidationListeners = new Map<string, Set<InvalidationListener>>();
 	let totalBytes = 0;
 	let epoch = 0;
@@ -137,6 +138,15 @@ export function createAttachmentBlobCache(deps: AttachmentBlobCacheDeps) {
 	}
 
 	function invalidate(key: string, error: unknown) {
+		const flight = inFlight.get(key);
+		if (flight) {
+			inFlight.delete(key);
+			flight.aborted = true;
+			flight.controller.abort();
+		}
+		const downloads = downloadsInFlight.get(key);
+		downloadsInFlight.delete(key);
+		for (const controller of downloads ?? []) controller.abort();
 		const current = entries.get(key);
 		if (current) {
 			entries.delete(key);
@@ -231,10 +241,7 @@ export function createAttachmentBlobCache(deps: AttachmentBlobCacheDeps) {
 		};
 		flight.promise = run()
 			.catch((error: unknown) => {
-				if (inFlight.get(key) === flight && isDownloadDenied(error)) {
-					inFlight.delete(key);
-					invalidate(key, error);
-				}
+				if (inFlight.get(key) === flight && isDownloadDenied(error)) invalidate(key, error);
 				throw error;
 			})
 			.finally(() => {
@@ -247,26 +254,33 @@ export function createAttachmentBlobCache(deps: AttachmentBlobCacheDeps) {
 	async function downloadUncached(
 		orgId: string,
 		attachmentId: string,
+		consume: (result: DownloadAttachmentResult) => void,
 		signal?: AbortSignal
-	): Promise<DownloadAttachmentResult> {
-		const requestEpoch = epoch;
+	): Promise<void> {
+		signal?.throwIfAborted();
+		const key = `${orgId}:${attachmentId}`;
+		const controller = new AbortController();
+		const abort = () => controller.abort(signal?.reason);
+		const downloads = downloadsInFlight.get(key) ?? new Set<AbortController>();
+		downloads.add(controller);
+		downloadsInFlight.set(key, downloads);
+		signal?.addEventListener('abort', abort, { once: true });
 		try {
-			const result = await deps.download(orgId, attachmentId, { signal });
-			if (requestEpoch !== epoch) throw new DOMException('Session ended', 'AbortError');
-			signal?.throwIfAborted();
-			return result;
-		} catch (error) {
-			if (requestEpoch === epoch && !signal?.aborted && isDownloadDenied(error)) {
-				const key = `${orgId}:${attachmentId}`;
-				const flight = inFlight.get(key);
-				if (flight) {
-					inFlight.delete(key);
-					flight.aborted = true;
-					flight.controller.abort();
-				}
-				invalidate(key, error);
+			const result = await deps
+				.download(orgId, attachmentId, { signal: controller.signal })
+				.catch((error: unknown) => {
+					if (!controller.signal.aborted && isDownloadDenied(error)) invalidate(key, error);
+					throw error;
+				});
+			controller.signal.throwIfAborted();
+			// Use the bytes in the same turn as the authorization check, before any other denial can run.
+			consume(result);
+		} finally {
+			signal?.removeEventListener('abort', abort);
+			downloads.delete(controller);
+			if (downloads.size === 0 && downloadsInFlight.get(key) === downloads) {
+				downloadsInFlight.delete(key);
 			}
-			throw error;
 		}
 	}
 
@@ -352,6 +366,10 @@ export function createAttachmentBlobCache(deps: AttachmentBlobCacheDeps) {
 		epoch++;
 		for (const flight of inFlight.values()) flight.controller.abort();
 		inFlight.clear();
+		for (const downloads of downloadsInFlight.values()) {
+			for (const controller of downloads) controller.abort();
+		}
+		downloadsInFlight.clear();
 		for (const entry of entries.values()) revokeUrl(entry.objectUrl);
 		entries.clear();
 		for (const url of retired.keys()) revokeUrl(url);

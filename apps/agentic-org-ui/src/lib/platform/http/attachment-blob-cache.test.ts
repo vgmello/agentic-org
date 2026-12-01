@@ -36,7 +36,7 @@ describe('attachmentBlobCache', () => {
 			const unsubscribe = cache.subscribeInvalidation(older.key, invalidated);
 			const request = () =>
 				manualDownload
-					? cache.downloadUncached('org-1', 'a1')
+					? cache.downloadUncached('org-1', 'a1', vi.fn())
 					: cache.acquire('org-1', 'a1', { revalidate: true });
 
 			download.mockRejectedValueOnce({ status: 503 });
@@ -56,6 +56,45 @@ describe('attachmentBlobCache', () => {
 			expect((await cache.acquire('org-2', 'a1')).objectUrl).toBe(other.objectUrl);
 			expect((await cache.acquire('org-1', 'a1')).objectUrl).not.toBe(latest.objectUrl);
 			unsubscribe();
+		}
+	);
+
+	it.each(['preview', 'download'] as const)(
+		'fences a pending download when a concurrent %s learns access was denied',
+		async (deniedRequest) => {
+			const image: DownloadAttachmentResult = {
+				status: 200,
+				blob: makeBlob(40),
+				contentType: 'image/png'
+			};
+			const waiting = Promise.withResolvers<DownloadAttachmentResult>();
+			const otherOffice = Promise.withResolvers<DownloadAttachmentResult>();
+			const pendingSave = vi.fn();
+			const otherSave = vi.fn();
+			const nextSave = vi.fn();
+			const denial = { status: 403 };
+			const download = vi
+				.fn<() => Promise<DownloadAttachmentResult>>()
+				.mockReturnValueOnce(waiting.promise)
+				.mockReturnValueOnce(otherOffice.promise)
+				.mockRejectedValueOnce(denial)
+				.mockResolvedValueOnce(image);
+			const cache = createAttachmentBlobCache({ download });
+			const pending = cache.downloadUncached('org-1', 'a1', pendingSave);
+			const other = cache.downloadUncached('org-2', 'a1', otherSave);
+			const request =
+				deniedRequest === 'preview'
+					? cache.acquire('org-1', 'a1')
+					: cache.downloadUncached('org-1', 'a1', vi.fn());
+			await expect(request).rejects.toBe(denial);
+			waiting.resolve(image);
+			otherOffice.resolve(image);
+			await expect(pending).rejects.toHaveProperty('name', 'AbortError');
+			await other;
+			await cache.downloadUncached('org-1', 'a1', nextSave);
+			expect(pendingSave).not.toHaveBeenCalled();
+			expect(otherSave).toHaveBeenCalledExactlyOnceWith(image);
+			expect(nextSave).toHaveBeenCalledExactlyOnceWith(image);
 		}
 	);
 

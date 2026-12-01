@@ -44,7 +44,10 @@ it('reports separate coverage from raw IDs even if a unified item prevents a dup
 	);
 	const items = await api.list('org', undefined, onOpen, onSnoozed);
 	expect(onOpen).toHaveBeenCalledWith({ references: [open.ref, nonChat.ref] });
-	expect(onSnoozed).toHaveBeenCalledWith({ messageIds: ['snoozed-msg', 'already-projected'] });
+	expect(onSnoozed).toHaveBeenCalledWith({
+		messageIds: ['snoozed-msg', 'already-projected'],
+		complete: true
+	});
 	expect(items).toHaveLength(3);
 	expect(items.find((item) => item.id === nonChat.ref)).not.toHaveProperty('snoozedChatMessageId');
 	expect(items.find((item) => item.id === open.ref)).not.toHaveProperty('snoozedChatMessageId');
@@ -57,7 +60,7 @@ it('reports separate coverage from raw IDs even if a unified item prevents a dup
 it('reports an empty authoritative Snoozed listing when the first page is empty', async () => {
 	const { api, onSnoozed } = fixture(ok({ items: [] }));
 	await api.list('org', undefined, undefined, onSnoozed);
-	expect(onSnoozed).toHaveBeenCalledWith({ messageIds: [] });
+	expect(onSnoozed).toHaveBeenCalledWith({ messageIds: [], complete: true });
 });
 
 it.each([
@@ -87,7 +90,22 @@ it('keeps paginated results without inferring absence from mutable Office offset
 		'snoozed-msg',
 		'last-page'
 	]);
-	expect(onSnoozed).toHaveBeenCalledExactlyOnceWith(undefined);
+	expect(onSnoozed).toHaveBeenCalledExactlyOnceWith({
+		messageIds: ['snoozed-msg', 'last-page'],
+		complete: false
+	});
+});
+
+it('preserves partial positive coverage when a later page fails', async () => {
+	const { api, onSnoozed } = fixture(ok({ items: [MAPPED_MESSAGE], next_cursor: 1 }), {
+		status: 503,
+		body: { error: { code: 'unavailable' } }
+	});
+	await api.list('org', undefined, undefined, onSnoozed);
+	expect(onSnoozed).toHaveBeenCalledExactlyOnceWith({
+		messageIds: ['snoozed-msg'],
+		complete: false
+	});
 });
 
 it('withholds coverage when the adapter reaches its page cap', async () => {
