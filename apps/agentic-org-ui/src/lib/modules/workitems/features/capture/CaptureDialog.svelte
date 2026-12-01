@@ -9,6 +9,7 @@
 	import { resolve } from '$app/paths';
 	import { toast } from 'svelte-sonner';
 	import { newId } from '$lib/modules/organization/commands';
+	import { appSession } from '$lib/platform/auth/app-session.svelte';
 	import { useNotifications } from '$lib/platform/workspace/notifications.svelte';
 	import { useShellAi } from '$lib/platform/workspace/shell-ai';
 	import { useShellData } from '$lib/platform/workspace/shell-data-context';
@@ -27,7 +28,7 @@
 	} from '$lib/components/attachments/model';
 	import ConfirmDialog from '$lib/components/ConfirmDialog.svelte';
 	import { workItemsApi } from '../../api';
-	import { OUTCOME_UNKNOWN } from '../../budget';
+	import { taskWriteFailure } from '../task-write-failure';
 	import { withDraftIdeationMarker } from '../../ideation';
 	import { TYPE_WORD, splitSteps, taskHref } from '../../present';
 	import type { Choices, Priority, Severity, TaskRow, TaskType } from '../../types';
@@ -197,8 +198,11 @@
 		mounted = false;
 		revokeStagedPreviews(files);
 	});
-	const inCaptureScope = (orgId: string) =>
-		mounted && organizationId === orgId && (getActiveOrgId?.() ?? orgId) === orgId;
+	const inCaptureScope = (orgId: string, generation = appSession.sessionGeneration) =>
+		mounted &&
+		generation === appSession.sessionGeneration &&
+		organizationId === orgId &&
+		(getActiveOrgId?.() ?? orgId) === orgId;
 
 	function clearAttachments() {
 		if (attachmentField) attachmentField.clear();
@@ -315,28 +319,24 @@
 	}
 
 	async function handleCreateError(e: unknown, payload: ReturnType<typeof currentPayload>) {
-		const err = toAppError(e);
-		const raw = e as { code?: string; field?: string };
-		const ambiguous = err.code === 'unavailable' || err.code === 'timeout';
-		if (raw?.code === OUTCOME_UNKNOWN || ambiguous) {
-			const replay = ambiguous || payload.attachmentIds.length > 0;
+		const failure = taskWriteFailure(e, payload.attachmentIds, files);
+		if (failure.uncertain) {
+			const replay = failure.ambiguous || payload.attachmentIds.length > 0;
 			unconfirmedCreate = { payload, replay };
 			formError = replay
 				? 'Save not confirmed. Retry this save to recover the original result.'
 				: "Save not confirmed (Unsaved). Check status so we don't create a duplicate item.";
 			return;
 		}
-		if (unconfirmedCreate) {
-			formError = err.message;
-			return;
+		if (failure.files) {
+			files = failure.files;
+			unconfirmedCreate = undefined;
 		}
-		operationId = newId();
-		if (raw?.field) {
-			fieldErrors = { [raw.field]: err.message };
-			await focusField(raw.field);
-		} else {
-			formError = err.message;
-		}
+		if (!unconfirmedCreate) operationId = newId();
+		if (!unconfirmedCreate && failure.field) {
+			fieldErrors = { [failure.field]: failure.message };
+			await focusField(failure.field);
+		} else formError = failure.message;
 	}
 
 	function askTessToScope() {
@@ -424,11 +424,12 @@
 		const payload = retry ?? currentPayload(operationId || newId());
 		operationId = payload.operationId;
 		const orgId = organizationId;
+		const generation = appSession.sessionGeneration;
 		try {
 			const created = await workItemsApi.create(orgId, payload);
-			if (!inCaptureScope(orgId)) return;
+			if (!inCaptureScope(orgId, generation)) return;
 			await persistDraftSteps(orgId, created.id, stepsToAttach);
-			if (!inCaptureScope(orgId)) return;
+			if (!inCaptureScope(orgId, generation)) return;
 			unconfirmedCreate = undefined;
 			toast.success(formatCreatedToast(type, created.ref, choices, assigneeId));
 			oncreated?.({ ...created, type });
@@ -440,7 +441,7 @@
 				open = false;
 			}
 		} catch (e) {
-			if (inCaptureScope(orgId)) await handleCreateError(e, payload);
+			if (inCaptureScope(orgId, generation)) await handleCreateError(e, payload);
 		} finally {
 			busy = false;
 		}
@@ -491,9 +492,10 @@
 		addingId = taskId;
 		formError = undefined;
 		const orgId = organizationId;
+		const generation = appSession.sessionGeneration;
 		try {
 			const res = await workItemsApi.addToExisting(orgId, taskId, change);
-			if (!inCaptureScope(orgId)) return;
+			if (!inCaptureScope(orgId, generation)) return;
 			addAttempt = undefined;
 			clearAttachments();
 			open = false;
@@ -501,16 +503,13 @@
 			onadded?.(res.ref);
 			await goto(resolve(taskHref(res.ref) as '/'));
 		} catch (e) {
-			if (!inCaptureScope(orgId)) return;
-			const error = toAppError(e);
-			if (
-				error.code === 'unavailable' ||
-				error.code === 'timeout' ||
-				(e as { code?: string })?.code === OUTCOME_UNKNOWN
-			) {
-				addAttempt = attempt;
-				formError = 'Comment save not confirmed. Retry to recover the original result.';
-			} else formError = error.message;
+			if (!inCaptureScope(orgId, generation)) return;
+			const failure = taskWriteFailure(e, attempt.attachmentIds, files);
+			if (failure.files) files = failure.files;
+			addAttempt = failure.uncertain ? attempt : failure.files ? undefined : addAttempt;
+			formError = failure.uncertain
+				? 'Comment save not confirmed. Retry to recover the original result.'
+				: failure.message;
 		} finally {
 			addingId = null;
 		}

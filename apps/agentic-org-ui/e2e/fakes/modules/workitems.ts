@@ -70,6 +70,32 @@ let budgetUnknownOnce = false;
 let createUnknownOnce = false;
 let commentUnavailableOnce = false;
 let commentDetailUnavailableFor: string | undefined;
+let attachmentReplay: { operationId: string; ids: string[]; attempts: number } | undefined;
+
+function failUnavailableAttachmentReplay(
+	operationId: string | undefined,
+	ids: string[] | undefined
+) {
+	if (!on('attachment-replay-missing') || !operationId || !ids) return;
+	if (!attachmentReplay) {
+		attachmentReplay = { operationId, ids, attempts: 0 };
+		throw fail('unavailable', 'Connection dropped before the write was dispatched.');
+	}
+	if (operationId === attachmentReplay.operationId) {
+		if (JSON.stringify(ids) !== JSON.stringify(attachmentReplay.ids))
+			throw fail('conflict', 'The original upload IDs changed.');
+		if (attachmentReplay.attempts++ === 0) throw fail('not_found', 'Not found.');
+		throw fail('not_found', 'Attachment unavailable.', {
+			unavailableAttachmentId: attachmentReplay.ids[0]
+		});
+	}
+	if (
+		ids.length !== 2 ||
+		ids.includes(attachmentReplay.ids[0]) ||
+		!ids.includes(attachmentReplay.ids[1])
+	)
+		throw fail('conflict', 'Only the unavailable attachment should have been replaced.');
+}
 
 function checklistCount(steps: ChecklistStep[]) {
 	return {
@@ -318,7 +344,13 @@ const usePoc = (organizationId: string) => organizationId === POC_ORG_ID;
 const STORAGE_PREFIX = 'agentic-org.mock.workitems.v1.';
 const canPersist = () => {
 	const mode = mockMode().trim();
-	return mode === '' || mode === 'poc' || mode === 'default' || mode === 'add-existing-unavailable';
+	return (
+		mode === '' ||
+		mode === 'poc' ||
+		mode === 'default' ||
+		mode === 'add-existing-unavailable' ||
+		mode === 'attachment-replay-missing'
+	);
 };
 const entryOrg = new WeakMap<StoredTask, string>();
 
@@ -1092,6 +1124,7 @@ export const workItemsApi: WorkItemsApi = {
 	async create(organizationId, draft) {
 		const prior = createdOps.get(draft.operationId);
 		if (prior) return prior;
+		failUnavailableAttachmentReplay(draft.operationId, draft.attachmentIds);
 		await writeGate();
 		const choices = await loadChoices(organizationId);
 		const project = draft.projectId
@@ -1275,6 +1308,7 @@ export const workItemsApi: WorkItemsApi = {
 		await writeGate();
 		const prior = addToExistingOps.get(change.operationId);
 		if (prior) return prior;
+		failUnavailableAttachmentReplay(change.operationId, change.attachmentIds);
 		const entry = findEntry(organizationId, taskId);
 		const author = actorFor(organizationId);
 		const attachments = resolveFakeAttachmentMeta(organizationId, change.attachmentIds, author.id);
@@ -1478,6 +1512,7 @@ export const workItemsApi: WorkItemsApi = {
 	async comment(organizationId, taskId, body, options) {
 		const operationId = options?.operationId;
 		if (operationId && commentOps.has(operationId)) return;
+		failUnavailableAttachmentReplay(operationId, options?.attachmentIds);
 		await writeGate();
 		const entry = findEntry(organizationId, taskId);
 		const author = actorFor(organizationId);

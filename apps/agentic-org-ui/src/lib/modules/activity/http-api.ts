@@ -29,6 +29,7 @@ export interface HttpActivityApiDeps {
 	workItemsApi: Pick<WorkItemsApi, 'queue'>;
 	inboxApi: Pick<InboxApi, 'list'>;
 	viewerId?: (organizationId: string) => string | undefined;
+	sessionGeneration?: () => number;
 	subscribe?: (organizationId: string, onEvent: (invalidatesChat?: boolean) => void) => () => void;
 }
 
@@ -217,7 +218,7 @@ export function createHttpActivityApi(deps: HttpActivityApiDeps): ActivityApi {
 		return {
 			rows,
 			messaging,
-			openMailbox: inboxRes.status === 'fulfilled' ? openMailbox : undefined,
+			openMailbox: inboxRes.status === 'fulfilled' || openMailbox?.denied ? openMailbox : undefined,
 			snoozedChat: inboxRes.status === 'fulfilled' ? snoozedChat : undefined,
 			authorizedConversationIds: inventoryDenied ? undefined : chat?.authorizedConversationIds,
 			inventoryDenied,
@@ -277,12 +278,43 @@ export function createHttpActivityApi(deps: HttpActivityApiDeps): ActivityApi {
 			organizationId: string,
 			target: ActivityThreadTarget,
 			signal?: AbortSignal,
-			cursor?: number
+			cursor?: number,
+			onConversationDenied?: () => void
 		): Promise<ActivityThread> {
-			const { snapshot } = await deps.orgApi.view(organizationId, signal);
-			const chat = await readChatFeed(deps.http, organizationId, { ...target, cursor }, signal);
+			const generation = deps.sessionGeneration?.();
+			const ensureCurrent = () => {
+				signal?.throwIfAborted();
+				if (generation !== deps.sessionGeneration?.()) {
+					throw {
+						source: 'api',
+						code: 'unavailable',
+						message: 'The Activity session changed.'
+					} satisfies AppError;
+				}
+			};
+			const deny = () => {
+				if (generation === deps.sessionGeneration?.()) onConversationDenied?.();
+			};
+			const read = async () => {
+				const { snapshot } = await deps.orgApi.view(organizationId, signal);
+				ensureCurrent();
+				const chat = await readChatFeed(
+					deps.http,
+					organizationId,
+					{ ...target, cursor },
+					signal,
+					deny
+				);
+				return { snapshot, chat };
+			};
+			const { snapshot, chat } = await read().catch((error) => {
+				ensureCurrent();
+				throw error;
+			});
+			ensureCurrent();
 			const conv = chat.conversations[0];
 			if (!conv) {
+				deny();
 				throw {
 					source: 'api',
 					code: 'not_found',

@@ -6,11 +6,14 @@
   separate private-note store.
 -->
 <script module lang="ts">
+	import type { StagedAttachment } from '$lib/components/attachments/model';
+
 	interface WorkCommentAttempt {
 		taskId: string;
 		body: string;
 		draftBody: string;
 		attachmentIds: string[];
+		files: StagedAttachment[];
 		operationId: string;
 	}
 
@@ -33,20 +36,15 @@
 <script lang="ts">
 	import AttachmentField from '$lib/components/attachments/AttachmentField.svelte';
 	import AttachmentGallery from '$lib/components/attachments/AttachmentGallery.svelte';
-	import {
-		revokeStagedPreviews,
-		stagedUploadIds,
-		type StagedAttachment
-	} from '$lib/components/attachments/model';
+	import { revokeStagedPreviews, stagedUploadIds } from '$lib/components/attachments/model';
 	import { appSession } from '$lib/platform/auth/app-session.svelte';
 	import { TASK_COMMENT_ATTACHMENTS_MAX } from '$lib/platform/http/attachments';
 	import { onDestroy } from 'svelte';
 	import { toast } from 'svelte-sonner';
-	import { toAppError } from '$lib/proto';
 	import { Button } from '$lib/components/ui/button';
 	import { errorClass, mobileButton, textareaClass } from '$lib/components/classes';
 	import { workItemsApi } from '../../api';
-	import { OUTCOME_UNKNOWN } from '../../budget';
+	import { taskWriteFailure } from '../task-write-failure';
 	import {
 		cleanCommentDisplayBody,
 		formatIdeationCommentBody,
@@ -161,6 +159,7 @@
 			body: ideation ? formatIdeationCommentBody(body) : body,
 			draftBody: commentBody,
 			attachmentIds,
+			files: files.map((item) => ({ ...item, previewUrl: undefined })),
 			operationId: appSession.newOperationId()
 		};
 		current.attempt = attempt;
@@ -180,15 +179,21 @@
 			notify({ submission: current, taskId: attempt.taskId });
 		} catch (e) {
 			if (current.attempt !== attempt) return;
-			const error = toAppError(e);
-			if (
-				error.code === 'unavailable' ||
-				error.code === 'timeout' ||
-				(e as { code?: string })?.code === OUTCOME_UNKNOWN
-			)
-				return;
-			if (!original) current.attempt = undefined;
-			if (mounted) commentError = error.message;
+			const failure = taskWriteFailure(
+				e,
+				attempt.attachmentIds,
+				files.length ? files : attempt.files
+			);
+			if (failure.uncertain) return;
+			const active = mounted && submission === current && taskId === attempt.taskId;
+			if (failure.files ? active : !original) current.attempt = undefined;
+			if (active) {
+				if (failure.files) {
+					files = failure.files;
+					commentBody = attempt.draftBody;
+				}
+				commentError = failure.message;
+			}
 		} finally {
 			if (!current.attempt || current.attempt === attempt) current.busy = false;
 		}

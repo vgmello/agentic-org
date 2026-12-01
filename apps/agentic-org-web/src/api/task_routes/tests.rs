@@ -263,3 +263,45 @@ fn stale_revision_conflict_surfaces_structured_conflict_on_http_409() {
         "Current title"
     );
 }
+
+#[test]
+fn task_attachment_refusal_exposes_only_the_receipt_ordered_wire_shape_on_create_and_comment() {
+    let source = org();
+    let request = serde_json::json!({ "attachment_ids": [&source] });
+    let mut missing = org_proto::ApiError::new(org_proto::ErrorCode::NotFound, "internal text")
+        .with_hint(&source);
+    missing.field = Some("attachment_ids".into());
+    missing.rule = Some("attachment_source_unavailable".into());
+    for method in ["tasks.create", "tasks.comment"] {
+        let reply = task_attachment_refusal(method, &request, &missing).unwrap();
+        assert_eq!(status_of(&reply), StatusCode::NOT_FOUND);
+        let body: Value = serde_json::from_slice(reply.body_bytes()).unwrap();
+        assert_eq!(body["error"]["code"], "not_found");
+        assert_eq!(body["error"]["message"], "Attachment unavailable.");
+        assert_eq!(body["error"]["hint"], source);
+        assert_eq!(body["error"]["field"], "attachment_ids");
+        assert_eq!(body["error"]["rule"], "attachment_source_unavailable");
+    }
+    assert!(task_attachment_refusal("tasks.update", &request, &missing).is_none());
+    let unsent = missing
+        .clone()
+        .with_hint("0193a5c0-0000-7000-8000-000000000002");
+    for method in ["tasks.create", "tasks.comment"] {
+        assert!(task_attachment_refusal(method, &request, &unsent).is_none());
+    }
+    let reply = map_office_failure(OfficeFailure::Refused(unsent));
+    assert_eq!(status_of(&reply), StatusCode::NOT_FOUND);
+    let body: Value = serde_json::from_slice(reply.body_bytes()).unwrap();
+    assert_eq!(body["error"]["message"], "Not found.");
+    assert!(body["error"]["hint"].is_null());
+    assert!(
+        task_attachment_refusal("tasks.create", &request, &missing.with_hint("not an ID"))
+            .is_none()
+    );
+    let generic = org_proto::ApiError::new(org_proto::ErrorCode::NotFound, "Private task");
+    assert!(task_attachment_refusal("tasks.comment", &request, &generic).is_none());
+    let reply = map_office_failure(OfficeFailure::Refused(generic));
+    let body: Value = serde_json::from_slice(reply.body_bytes()).unwrap();
+    assert_eq!(body["error"]["message"], "Not found.");
+    assert!(body["error"]["hint"].is_null());
+}

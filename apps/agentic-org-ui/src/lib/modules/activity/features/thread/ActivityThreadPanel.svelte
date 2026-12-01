@@ -61,12 +61,36 @@
 		return error.code === 'not_found' || error.code === 'not_authorized';
 	}
 
-	function fail(error: AppError, orgId: string, deniedConversationId: string) {
+	function fail(error: AppError) {
 		thread = undefined;
 		failure = error.message;
 		phase = 'error';
-		// With both IDs, Office checks conversation access and treats the thread ID as a filter.
-		if (revoked(error)) onConversationDenied(orgId, deniedConversationId);
+	}
+
+	async function readThread(
+		orgId: string,
+		selection: ActivityThreadTarget,
+		signal: AbortSignal,
+		cursor?: number
+	) {
+		let denied = false;
+		const report = () => {
+			if (denied) return;
+			denied = true;
+			onConversationDenied(orgId, selection.conversationId);
+		};
+		try {
+			return await activityApi.thread(orgId, selection, signal, cursor, report);
+		} catch (error) {
+			if (!signal.aborted) {
+				const failure = toAppError(error);
+				if (revoked(failure)) {
+					fail(failure);
+					report();
+				}
+			}
+			throw error;
+		}
 	}
 
 	function finish(request: AbortController, orgId: string, selection: ActivityThreadTarget) {
@@ -94,14 +118,14 @@
 			olderFailure = undefined;
 		}
 		try {
-			const found = await activityApi.thread(orgId, selection, request.signal);
+			const found = await readThread(orgId, selection, request.signal);
 			if (request.signal.aborted) return;
 			thread = revalidate && thread ? refreshThread(thread, found) : found;
 			phase = 'ready';
 		} catch (e) {
 			if (request.signal.aborted) return;
 			const error = toAppError(e);
-			if (!revalidate || revoked(error)) fail(error, orgId, selection.conversationId);
+			if (!revalidate && !revoked(error)) fail(error);
 		} finally {
 			finish(request, orgId, selection);
 		}
@@ -134,7 +158,7 @@
 		loadingOlder = true;
 		olderFailure = undefined;
 		try {
-			const older = await activityApi.thread(orgId, selection, request.signal, current.nextCursor);
+			const older = await readThread(orgId, selection, request.signal, current.nextCursor);
 			if (request.signal.aborted) return;
 			const moveFocus = older.nextCursor === undefined && document.activeElement === loadButton;
 			const loadedIds = new Set(current.messages.map((message) => message.id));
@@ -152,10 +176,7 @@
 		} catch (error) {
 			if (request.signal.aborted) return;
 			const appError = toAppError(error);
-			if (revoked(appError)) fail(appError, orgId, selection.conversationId);
-			else {
-				olderFailure = appError.message;
-			}
+			if (!revoked(appError)) olderFailure = appError.message;
 		} finally {
 			if (!request.signal.aborted) loadingOlder = false;
 			finish(request, orgId, selection);

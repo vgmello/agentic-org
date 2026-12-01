@@ -9,6 +9,8 @@ export function isOpenMailboxReference(reference: string): boolean {
 /** Raw Open Inbox visibility. A truncated listing covers only rows newer than its last timestamp. */
 export interface OpenMailboxCoverage {
 	references: readonly string[];
+	/** The unified Inbox explicitly refused the current caller's read. */
+	denied?: boolean;
 	coveredAfterMs?: number;
 }
 

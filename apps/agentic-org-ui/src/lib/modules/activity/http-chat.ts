@@ -119,22 +119,27 @@ export async function readChatFeed(
 	http: GatewayHttpTransport,
 	organizationId: string,
 	selection: ActivityScope | (ActivityThreadTarget & { cursor?: number }),
-	signal?: AbortSignal
+	signal?: AbortSignal,
+	onConversationDenied?: () => void
 ) {
 	const base = `/api/v1/organizations/${encodeURIComponent(organizationId)}/chat`;
 	const thread = 'conversationId' in selection ? selection : undefined;
 	const convReply = await http.read(`${base}/conversations`, signal);
-	if (!thread && (convReply.status === 403 || convReply.status === 404)) {
-		return {
-			inventoryDenied: true,
-			conversations: [],
-			messages: [],
-			hasMessages: false,
-			authorizedConversationIds: [],
-			deniedConversationIds: [],
-			nextCursor: undefined
-		};
+	if (convReply.status === 403 || convReply.status === 404) {
+		if (!thread) {
+			return {
+				inventoryDenied: true,
+				conversations: [],
+				messages: [],
+				hasMessages: false,
+				authorizedConversationIds: [],
+				deniedConversationIds: [],
+				nextCursor: undefined
+			};
+		}
+		onConversationDenied?.();
 	}
+	signal?.throwIfAborted();
 	const convResult = unwrapGatewayResult(convReply, 'Conversations could not be loaded.');
 	const rawConvs: unknown = convResult.conversations;
 	const conversations = Array.isArray(rawConvs) ? rawConvs.map(decodeConversation) : [];
@@ -169,8 +174,11 @@ export async function readChatFeed(
 					...(thread?.cursor !== undefined ? { cursor: thread.cursor } : {})
 				};
 				const reply = await http.submit(`${base}/messages/list`, body, signal);
-				if (!thread && (reply.status === 403 || reply.status === 404))
-					return { messages: [], denied: true };
+				if (reply.status === 403 || reply.status === 404) {
+					if (!thread) return { messages: [], denied: true };
+					onConversationDenied?.();
+				}
+				signal?.throwIfAborted();
 				const res = unwrapGatewayResult(reply, 'Messages could not be loaded.');
 				const items = Array.isArray(res.messages) ? res.messages : [];
 				const cursor = asNum(res.next_cursor);

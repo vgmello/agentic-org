@@ -1,4 +1,5 @@
 import { appSession } from '$lib/platform/auth/app-session.svelte';
+import { asRec, asStr } from '$lib/platform/http/decode';
 import { unavailableCall } from '$lib/platform/unavailable-api';
 import { inboxApi } from '$lib/modules/inbox/api';
 import { orgApi } from '$lib/modules/organization/api';
@@ -28,7 +29,8 @@ export interface ActivityApi {
 		organizationId: string,
 		target: ActivityThreadTarget,
 		signal?: AbortSignal,
-		cursor?: number
+		cursor?: number,
+		onConversationDenied?: () => void
 	): Promise<ActivityThread>;
 	/** Office chat and organization invalidations, even when no new Activity row arrives. */
 	onThreadInvalidated(organizationId: string, onInvalidated: () => void): () => void;
@@ -90,12 +92,29 @@ function subscribeActivityFeeds(
 
 const gatewayActivityApi = createHttpActivityApi({
 	http: {
-		read: (path, signal) => appSession.controller().read(path, signal),
-		submit: (path, body, signal) => appSession.controller().submit(path, body, signal)
+		read: (path, signal) =>
+			appSession
+				.controller()
+				.read(
+					path,
+					signal,
+					path.endsWith('/chat/conversations') ? { retainRefusalOnCancel: true } : undefined
+				),
+		submit: (path, body, signal) => {
+			const thread = asRec(body);
+			const scopedThread =
+				path.endsWith('/chat/messages/list') &&
+				asStr(thread?.conversation) &&
+				asStr(thread?.thread_id);
+			return appSession
+				.controller()
+				.submit(path, body, signal, scopedThread ? { retainRefusalOnCancel: true } : undefined);
+		}
 	},
 	orgApi,
 	workItemsApi,
 	inboxApi,
+	sessionGeneration: () => appSession.sessionGeneration,
 	viewerId: (organizationId) =>
 		signedInSession()?.organizations.find((o) => o.org_id === organizationId)?.employee_id,
 	subscribe: subscribeActivityFeeds
@@ -110,9 +129,9 @@ export const activityApi: ActivityApi = Object.freeze<ActivityApi>({
 			: unavailableCall(),
 	options: (organizationId) =>
 		signedInSession() ? gatewayActivityApi.options(organizationId) : unavailableCall(),
-	thread: (organizationId, target, signal, cursor) =>
+	thread: (organizationId, target, signal, cursor, onConversationDenied) =>
 		signedInSession()
-			? gatewayActivityApi.thread(organizationId, target, signal, cursor)
+			? gatewayActivityApi.thread(organizationId, target, signal, cursor, onConversationDenied)
 			: unavailableCall(),
 	onThreadInvalidated: (organizationId, onInvalidated) =>
 		gatewayActivityApi.onThreadInvalidated(organizationId, onInvalidated),

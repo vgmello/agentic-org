@@ -890,3 +890,82 @@ test('WORK-board Wave 4A regressions: older-Done search keeps Done lane + live a
 	await page.keyboard.press('Escape');
 	await expect(page.getByRole('tooltip')).toBeHidden();
 });
+
+for (const mode of ['create', 'add to existing', 'shared comment'] as const) {
+	test(`TASK-98.5: recover ${mode} after an exact replay loses one staged attachment`, async ({
+		page
+	}) => {
+		const isDiscussion = mode === 'shared comment';
+		await open(page, `/work${isDiscussion ? '/T-A40' : ''}?mock=attachment-replay-missing`);
+		if (mode === 'create') {
+			await page.getByRole('button', { name: 'New task' }).click();
+		} else if (mode === 'add to existing') {
+			await page.keyboard.press('ControlOrMeta+k');
+			await page.getByRole('option', { name: /^New task\b/ }).click();
+			await page
+				.getByRole('dialog', { name: /New task/ })
+				.getByText('Bug', { exact: true })
+				.click();
+		}
+		const editor = isDiscussion
+			? page.getByTestId('discussion-section')
+			: page.getByRole('dialog', { name: mode === 'create' ? /New task/ : /Report a bug/ });
+		const draft = editor.getByLabel(isDiscussion ? 'Add a shared comment' : 'Title');
+		const text = mode === 'add to existing' ? 'Pay button clips on phone' : 'Keep this Work draft';
+		await draft.fill(text);
+		if (mode === 'create') await editor.getByLabel('Accountable team').selectOption('platform');
+
+		await editor.getByLabel('Attach files').setInputFiles([
+			{ name: 'unavailable.txt', mimeType: 'text/plain', buffer: Buffer.from('replace me') },
+			{ name: 'retained.txt', mimeType: 'text/plain', buffer: Buffer.from('keep me') }
+		]);
+		const unavailable = editor
+			.getByTestId('staged-attachment')
+			.filter({ hasText: 'unavailable.txt' });
+		const retained = editor.getByTestId('staged-attachment').filter({ hasText: 'retained.txt' });
+		await expect(unavailable).toHaveAttribute('data-status', 'ready');
+		await expect(retained).toHaveAttribute('data-status', 'ready');
+
+		const submit =
+			mode === 'add to existing'
+				? editor
+						.getByTestId('similar-items')
+						.getByRole('listitem')
+						.filter({ hasText: 'T-A42' })
+						.getByRole('button', { name: 'This is the same bug' })
+				: editor.getByRole('button', {
+						name: isDiscussion ? 'Post shared comment' : 'Create task',
+						exact: true
+					});
+		const retry = editor.getByRole('button', {
+			name: isDiscussion ? 'Retry comment' : 'Retry save'
+		});
+		await submit.click();
+		await expect(draft).toBeDisabled();
+		await retry.click();
+		await expect(editor.getByRole('alert')).toContainText('Not found.');
+		await expect(draft).toBeDisabled();
+		await retry.click();
+		await expect(editor.getByRole('alert')).toContainText(
+			'Retry or remove the unavailable attachment'
+		);
+		await expect(draft).toBeEnabled();
+		await expect(draft).toHaveValue(text);
+		await expect(unavailable).toHaveAttribute('data-status', 'error');
+		await expect(retained).toHaveAttribute('data-status', 'ready');
+		await expect(submit).toBeDisabled();
+
+		await editor.getByRole('button', { name: 'Retry unavailable.txt' }).click();
+		await expect(unavailable).toHaveAttribute('data-status', 'ready');
+		await submit.click();
+		if (mode === 'create') {
+			await expect(editor).toBeHidden();
+			await expect(page.getByText('Task T-A60 saved.', { exact: true })).toBeVisible();
+		} else {
+			const comments = page.getByTestId('shared-comments');
+			await expect(comments.getByText(text, { exact: true })).toHaveCount(1);
+			await expect(comments.getByText('unavailable.txt', { exact: true })).toHaveCount(1);
+			await expect(comments.getByText('retained.txt', { exact: true })).toHaveCount(1);
+		}
+	});
+}

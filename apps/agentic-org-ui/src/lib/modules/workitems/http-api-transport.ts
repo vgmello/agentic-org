@@ -1,4 +1,5 @@
 import type { AppError } from '$lib/proto';
+import { asRec, asStr } from '$lib/platform/http/decode';
 import type { OrgApi } from '$lib/modules/organization/api';
 import {
 	gatewayStatusCode,
@@ -44,6 +45,19 @@ export function createWorkItemTransport(http: GatewayHttpTransport, orgApi: Pick
 		}
 		if (reply.status !== 200) {
 			const err = readGatewayAppError(reply.body, gatewayStatusCode(reply.status), fallbackMessage);
+			const detail = asRec(asRec(reply.body)?.error);
+			const uploadId = asStr(detail?.hint);
+			if (
+				reply.status === 404 &&
+				detail?.code === 'not_found' &&
+				detail.field === 'attachment_ids' &&
+				detail.rule === 'attachment_source_unavailable' &&
+				uploadId &&
+				Array.isArray(body.attachment_ids) &&
+				body.attachment_ids.includes(uploadId)
+			) {
+				throw { ...err, unavailableAttachmentId: uploadId };
+			}
 			const field = inferTaskField(err);
 			throw field ? { ...err, field } : err;
 		}

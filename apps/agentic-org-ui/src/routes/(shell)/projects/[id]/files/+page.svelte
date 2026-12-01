@@ -155,7 +155,7 @@
 			bind:this={workspace}
 			organizationId={frame.organizationId}
 			projectId={frame.project.id}
-			readOnly={frame.project.archived || !!frame.project.stale}
+			readOnly={!!frame.project.stale || (access?.scope !== scope && frame.project.archived)}
 			{projectWriter}
 			checkingAccess={checking === scope || accessUnavailable}
 			recheckProjectWriter={verifyProjectWriter}

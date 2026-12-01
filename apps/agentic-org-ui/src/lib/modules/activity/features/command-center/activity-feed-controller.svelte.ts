@@ -169,13 +169,10 @@ export class ActivityFeedController {
 			this.inboxPhase = 'loading';
 			this.directInboxItems = undefined;
 		}
+		const captureMailbox = (coverage?: OpenMailboxCoverage) => (mailbox = coverage);
+		const captureSnoozed = (coverage?: SnoozedChatCoverage) => (snoozed = coverage);
 		void this.inboxApi
-			.list(
-				id,
-				undefined,
-				(coverage) => (mailbox = coverage),
-				(coverage) => (snoozed = coverage)
-			)
+			.list(id, undefined, captureMailbox, captureSnoozed)
 			.then((items) => {
 				if (seq !== this.inboxLoadSeq || this.isStaleOrg(id)) return;
 				const pruning = this.conversationAccess.reconcileInbox(read, mailbox, snoozed);
@@ -192,10 +189,10 @@ export class ActivityFeedController {
 				}
 			})
 			.catch(() => {
-				if (seq !== this.inboxLoadSeq || this.isStaleOrg(id)) return;
-				if (!showLoading && this.pendingInboxReconcile) return;
-				this.directInboxItems = undefined;
-				this.inboxPhase = 'error';
+				if (this.isStaleOrg(id) || !this.conversationAccess.isInScope(read)) return;
+				if (mailbox?.denied) this.pruneChat(this.conversationAccess.reconcileInbox(read, mailbox));
+				if (seq !== this.inboxLoadSeq || (!showLoading && this.pendingInboxReconcile)) return;
+				if (this.directInboxItems === undefined) this.inboxPhase = 'error';
 				if (!showLoading) this.inboxCatchupFailedOrg = id;
 			})
 			.finally(() => {
@@ -319,11 +316,12 @@ export class ActivityFeedController {
 				const fresh = current && this.conversationAccess.isFresh(read);
 				const granted = ids && fresh && this.conversationAccess.reconcile(read, ids);
 				const denied = res.deniedConversationIds ?? [];
-				// Message reads follow the listing and can deny access after a newer feed request starts.
 				for (const conversationId of denied) this.conversationAccess.deny(conversationId);
-				const pruning = current
-					? this.conversationAccess.reconcileInbox(read, res.openMailbox, res.snoozedChat)
-					: undefined;
+				const pruning = this.conversationAccess.reconcileInbox(
+					read,
+					current || res.openMailbox?.denied ? res.openMailbox : undefined,
+					current ? res.snoozedChat : undefined
+				);
 				if (inventoryDenied || denied.length || pruning || (ids && fresh)) this.pruneChat(pruning);
 				if (!current) return;
 				if (granted) this.scheduleInboxReconcile(id);

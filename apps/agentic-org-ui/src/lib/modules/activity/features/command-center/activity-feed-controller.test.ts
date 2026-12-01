@@ -263,6 +263,89 @@ describe('ActivityFeedController race & disposal guards', () => {
 		await vi.waitFor(() => expect(ctrl.decisionRows).toEqual([]));
 	});
 
+	it.each(['feed', 'direct'])(
+		'applies a definitive Inbox refusal from the %s during overlapping reads',
+		async (via) => {
+			const reference = 'hq:msg:m1';
+			const coverage = { references: [reference] };
+			const mailboxRow = {
+				...sampleRow(`inbox:${reference}`),
+				kind: 'conversation' as const,
+				openMailbox: { reference },
+				href: { path: '/chat?m=m1', label: 'Open' }
+			};
+			const work = sampleRow('work');
+			const visible = { rows: [mailboxRow, work], more: 0, openMailbox: coverage };
+			const mailbox: InboxItem = {
+				id: reference,
+				kind: 'question',
+				source: 'Chat',
+				title: 'Cached message',
+				who: mailboxRow.actor,
+				why: 'Preview',
+				created_at: mailboxRow.at,
+				actions: [],
+				state: 'open'
+			};
+			const unrelated = { ...mailbox, id: 'hq:review:r1' };
+			const deny = deferred<void>();
+			const pending = deferred<ActivityFeedResult>();
+			const refused = { references: [], denied: true };
+			let directRefusal = false;
+			let source = Promise.resolve<ActivityFeedResult>(visible);
+			const ctrl = new ActivityFeedController({
+				activityApi: {
+					feed: (_id, query) =>
+						query.kind === 'decision'
+							? deny.promise.then(() => ({ rows: [], more: 0, openMailbox: refused }))
+							: source
+				},
+				inboxApi: {
+					list: async (_id, _signal, onMailbox) => {
+						if (directRefusal) {
+							await deny.promise;
+							onMailbox?.(refused);
+							throw new Error('Inbox access revoked');
+						}
+						onMailbox?.(coverage);
+						return [mailbox, unrelated];
+					}
+				},
+				getOrganizationId: () => 'org-a',
+				getActiveAllQuery: () => ({ kind: 'all' }),
+				getActiveDecisionQuery: () => ({ kind: 'decision' }),
+				isDecisionTabActive: () => true,
+				refreshShell: async () => undefined
+			});
+			ctrl.fetchInbox('org-a', true);
+			ctrl.fetchMainFeed('org-a', { kind: 'all' }, true);
+			await vi.waitFor(() => {
+				expect(ctrl.activityRows).toEqual([mailboxRow, work]);
+				expect(ctrl.directInboxItems).toEqual([mailbox, unrelated]);
+			});
+			if (via === 'direct') {
+				directRefusal = true;
+				ctrl.fetchInbox('org-a', false);
+			} else {
+				ctrl.fetchDecisionFeed('org-a', { kind: 'decision' }, true);
+			}
+			source = pending.promise;
+			ctrl.fetchMainFeed('org-a', { kind: 'all' }, false);
+			deny.resolve();
+			await vi.waitFor(() => {
+				expect(ctrl.activityRows).toEqual([work]);
+				expect(ctrl.directInboxItems).toEqual([unrelated]);
+			});
+			pending.resolve(visible);
+			await pending.promise;
+			expect(ctrl.activityRows).toEqual([work]);
+
+			source = Promise.resolve(visible);
+			ctrl.fetchMainFeed('org-a', { kind: 'all' }, false);
+			await vi.waitFor(() => expect(ctrl.activityRows).toEqual([mailboxRow, work]));
+		}
+	);
+
 	it('prunes only absent Snoozed Inbox projections and fences older Decision rows', async () => {
 		const history: ActivityRow = {
 			...sampleRow('chat:m1'),

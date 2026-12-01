@@ -216,6 +216,56 @@ describe('createHttpWorkItemsApi', () => {
 		expect(payload.attachment_ids).toEqual(['0193a5c0-0000-7000-8000-000000000081']);
 	});
 
+	it('exposes an unavailable upload only for the exact submitted ID and structured Work refusal', async () => {
+		const upload = '0193a5c0-0000-7000-8000-000000000081';
+		const { api } = makeApi(
+			async () => ok({}),
+			vi
+				.fn()
+				.mockResolvedValueOnce({
+					status: 404,
+					body: { error: { code: 'not_found', message: 'Not found.' } }
+				})
+				.mockResolvedValueOnce({
+					status: 404,
+					body: {
+						error: {
+							code: 'not_found',
+							message: 'Attachment unavailable.',
+							field: 'attachment_ids',
+							rule: 'attachment_source_unavailable',
+							hint: '0193a5c0-0000-7000-8000-000000000082'
+						}
+					}
+				})
+				.mockResolvedValueOnce({
+					status: 404,
+					body: {
+						error: {
+							code: 'not_found',
+							message: 'Attachment unavailable.',
+							field: 'attachment_ids',
+							rule: 'attachment_source_unavailable',
+							hint: upload
+						}
+					}
+				})
+		);
+		const comment = { operationId: 'original', attachmentIds: [upload] };
+		await expect(api.comment('org-1', 'T-A1', 'Keep this', comment)).rejects.not.toHaveProperty(
+			'unavailableAttachmentId'
+		);
+		await expect(api.comment('org-1', 'T-A1', 'Keep this', comment)).rejects.not.toHaveProperty(
+			'unavailableAttachmentId'
+		);
+		await expect(
+			api.addToExisting('org-1', 'T-A1', { ...comment, text: 'Keep this' })
+		).rejects.toMatchObject({
+			code: 'not_found',
+			unavailableAttachmentId: upload
+		});
+	});
+
 	it('inspects a task with checklist, comments, attachments, and history', async () => {
 		const attachment = {
 			id: '0193a5c0-0000-7000-8000-000000000082',

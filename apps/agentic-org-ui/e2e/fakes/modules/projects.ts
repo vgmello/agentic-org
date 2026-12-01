@@ -189,7 +189,11 @@ async function projectRow(organizationId: string, projectId: string) {
 			'not_found',
 			"This project isn't in the organization. It may have been removed, or the link is wrong."
 		);
-	return { s, r, e: extraOf(s, projectId) };
+	return {
+		s,
+		r: on('project-files-archived') ? { ...r, archived: true } : r,
+		e: extraOf(s, projectId)
+	};
 }
 
 const repositoryOf = (id: string) => data.repositories.find((r) => r.id === id);

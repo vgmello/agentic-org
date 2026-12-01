@@ -87,8 +87,9 @@ export class ConversationAccess {
 	}
 
 	private reconcileMailbox(read: number, coverage?: OpenMailboxCoverage): boolean {
-		if (!coverage || read <= this.latestMailbox) return false;
-		this.latestMailbox = read;
+		if (!coverage || (!coverage.denied && read <= this.latestMailbox)) return false;
+		// A receipt of denial fences every read that has already started in this scope.
+		this.latestMailbox = coverage.denied ? ++this.sequence : read;
 		this.mailboxReferences = new Set(coverage.references);
 		this.mailboxCoveredAfterMs = coverage.coveredAfterMs;
 		return true;

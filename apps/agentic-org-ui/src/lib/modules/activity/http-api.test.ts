@@ -2,6 +2,9 @@ import { describe, expect, it, vi } from 'vitest';
 import type { OrgSnapshot } from '$lib/proto';
 import type { InboxItem } from '$lib/modules/inbox/types';
 import type { TaskRow } from '$lib/modules/workitems/types';
+import { createHttpInboxApi } from '$lib/modules/inbox/http-api';
+import { createSessionJsonRequests } from '$lib/platform/auth/session-http-helpers';
+import { createJsonHttp } from '$lib/platform/http/json-http';
 import { deriveStreamEntries } from './features/command-center/assembly-stream';
 import { createHttpActivityApi } from './http-api';
 
@@ -492,6 +495,117 @@ describe('createHttpActivityApi', () => {
 			expect(submit).not.toHaveBeenCalled();
 		}
 	);
+
+	it.each([403, 404, 503])(
+		'propagates actual Inbox HTTP %s independently of Chat',
+		async (status) => {
+			const http = {
+				read: async (path: string) =>
+					path.endsWith('/inbox')
+						? { status, body: {} }
+						: { status: 200, body: { result: { conversations: [] } } },
+				submit: vi.fn()
+			};
+			const api = createHttpActivityApi({
+				http,
+				orgApi: { view: async () => ({ snapshot: SNAPSHOT }) as never },
+				workItemsApi: { queue: async () => ({ rows: [TASK_ROW] }) as never },
+				inboxApi: createHttpInboxApi({ http })
+			});
+			const page = await api.feed('org-1', { kind: 'all' }, 50);
+			expect(page.openMailbox).toEqual(
+				status === 503 ? undefined : { references: [], denied: true }
+			);
+			expect(page.rows.map(({ id }) => id)).toEqual(['work:task-1:2']);
+		}
+	);
+
+	it.each([
+		{ endpoint: 'inventory', status: 403, sessionChanges: false },
+		{ endpoint: 'messages', status: 404, sessionChanges: false },
+		{ endpoint: 'messages', status: 403, sessionChanges: true }
+	])(
+		'retains a cancelled $endpoint refusal only in the captured session',
+		async ({ endpoint, status, sessionChanges }) => {
+			const readingBody = Promise.withResolvers<void>();
+			const abort = new AbortController();
+			let generation = 1;
+			let outage = false;
+			const send = createJsonHttp({
+				origin: 'http://localhost:4173',
+				timeoutMs: 2000,
+				maxRequestBytes: 1000,
+				maxResponseBytes: 1000,
+				fetch: async () =>
+					outage
+						? Response.json({}, { status: 503 })
+						: new Response(
+								new ReadableStream({ pull: () => readingBody.resolve() }, { highWaterMark: 0 }),
+								{ status, headers: { 'Content-Type': 'application/json' } }
+							)
+			});
+			const json = createSessionJsonRequests((request) =>
+				send({ ...request, proof: 'opaque-proof' })
+			);
+			const api = createHttpActivityApi({
+				http: {
+					read: (path, signal) =>
+						endpoint === 'inventory'
+							? json.read(path, signal, { retainRefusalOnCancel: true })
+							: Promise.resolve({
+									status: 200,
+									body: { result: { conversations: [{ id: 'conv' }] } }
+								}),
+					submit: (path, body, signal) =>
+						json.submit(path, body, signal, { retainRefusalOnCancel: true })
+				},
+				orgApi: { view: async () => ({ snapshot: SNAPSHOT }) as never },
+				workItemsApi: { queue: async () => ({ rows: [] }) as never },
+				inboxApi: { list: async () => [] },
+				sessionGeneration: () => generation
+			});
+			const denied = vi.fn();
+			const target = { conversationId: 'conv', id: 'root' };
+			const refused = api.thread('org-1', target, abort.signal, undefined, denied);
+			const rejected = expect(refused).rejects.toHaveProperty('name', 'AbortError');
+			await readingBody.promise;
+			if (sessionChanges) generation++;
+			outage = true;
+			abort.abort();
+			await expect(api.thread('org-1', target, undefined, 51, denied)).rejects.toMatchObject({
+				code: 'unavailable'
+			});
+			await rejected;
+			expect(denied).toHaveBeenCalledTimes(sessionChanges ? 0 : 1);
+		}
+	);
+
+	it('does not deliver an earlier session refusal as a current view error', async () => {
+		const refusal = Promise.withResolvers<{ status: number; body: unknown }>();
+		let generation = 1;
+		const read = vi.fn(() => refusal.promise);
+		const api = createHttpActivityApi({
+			http: { read, submit: vi.fn() },
+			orgApi: { view: async () => ({ snapshot: SNAPSHOT }) as never },
+			workItemsApi: { queue: async () => ({ rows: [] }) as never },
+			inboxApi: { list: async () => [] },
+			sessionGeneration: () => generation
+		});
+		const denied = vi.fn();
+		const pending = api.thread(
+			'org-1',
+			{ conversationId: 'conv', id: 'root' },
+			undefined,
+			undefined,
+			denied
+		);
+		const stale = expect(pending).rejects.toMatchObject({ code: 'unavailable' });
+		await vi.waitFor(() => expect(read).toHaveBeenCalledOnce());
+		generation++;
+		refusal.resolve({ status: 403, body: { error: { code: 'not_authorized' } } });
+		await stale;
+		expect(denied).not.toHaveBeenCalled();
+	});
 
 	it('degrades gracefully when messaging fails and invalidates on SSE', async () => {
 		let rows: TaskRow[] = [TASK_ROW];

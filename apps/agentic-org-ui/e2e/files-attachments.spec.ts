@@ -677,5 +677,15 @@ test(
 		await changeAccess('viewer', true);
 		await expect(editOwn).toHaveCount(0);
 		await expect(otherRow.getByTestId('download-attachment')).toBeVisible();
+
+		await visit(page, `/projects/${projectId}/files?mock=project-files-archived`);
+		await expect(otherRow).toBeVisible();
+		await expect(add).toHaveCount(0);
+		await expect(editOwn).toHaveCount(0);
+		await changeAccess('project-files-member', true);
+		await expect(add).toBeVisible();
+		await expect(editOwn).toBeEnabled();
+		await expect(editOther).toHaveCount(0);
+		await shot(page, 'project-files-live-unarchived');
 	}
 );
