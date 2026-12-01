@@ -343,10 +343,28 @@ type HeldCapture = { ready: Promise<void>; release: () => void; stepWrites: numb
 
 test('TASK-98.5: preserve unsaved checklist steps when Work create finishes away from capture', async ({
 	page,
-	context
+	context,
+	browserName
 }) => {
+	if (browserName === 'chromium') {
+		await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+	} else {
+		// Playwright cannot grant clipboard permissions in native WebKit.
+		await page.addInitScript(() => {
+			let clipboardText = '';
+			Object.defineProperty(navigator, 'clipboard', {
+				value: {
+					async writeText(text: string) {
+						clipboardText = text;
+					},
+					async readText() {
+						return clipboardText;
+					}
+				}
+			});
+		});
+	}
 	await open(page);
-	await context.grantPermissions(['clipboard-read', 'clipboard-write']);
 	await page.evaluate(async () => {
 		const path = '/e2e/fakes/modules/workitems.ts';
 		const { workItemsApi } = (await import(path)) as typeof import('./fakes/modules/workitems');
@@ -404,6 +422,7 @@ test('TASK-98.5: preserve unsaved checklist steps when Work create finishes away
 	const unsaved = recovered.getByRole('textbox', { name: 'Unsaved checklist steps' });
 	await expect(unsaved).toHaveValue('Write only while capture is open');
 	await expect(recovered.getByRole('button', { name: /^Create|Retry save/ })).toHaveCount(0);
+	await shot(page, 'work-checklist-recovery');
 	await recovered.getByRole('button', { name: 'Copy steps' }).click();
 	expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
 		'Write only while capture is open'
