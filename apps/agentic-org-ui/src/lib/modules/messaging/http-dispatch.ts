@@ -25,7 +25,7 @@ import {
 } from './http-wire-attachments';
 
 export interface CacheState {
-	reactions: Map<string, Partial<Record<Reaction, string[]>>>;
+	reactions: Map<string, { conversationId: string; values: Partial<Record<Reaction, string[]>> }>;
 	lastMessageByConv: Map<string, string>;
 	applied: Map<string, ChatAccepted>;
 	mutes: Map<string, Mute>;
@@ -54,6 +54,21 @@ export async function safeRead(
 	return unwrapChatReply(reply, fallbackMessage);
 }
 
+async function submitReply(
+	http: GatewayHttpTransport,
+	path: string,
+	body: unknown,
+	fallbackMessage: string,
+	signal?: AbortSignal
+): Promise<GatewayReply> {
+	try {
+		return await (signal ? http.submit(path, body, signal) : http.submit(path, body));
+	} catch (err) {
+		if (signal?.aborted) throw err;
+		throw { source: 'api', code: 'unavailable', message: fallbackMessage } satisfies ChatRefusal;
+	}
+}
+
 export async function safeSubmit(
 	http: GatewayHttpTransport,
 	path: string,
@@ -61,14 +76,39 @@ export async function safeSubmit(
 	fallbackMessage: string,
 	signal?: AbortSignal
 ): Promise<Rec> {
-	let reply: GatewayReply;
-	try {
-		reply = await (signal ? http.submit(path, body, signal) : http.submit(path, body));
-	} catch (err) {
-		if (signal?.aborted) throw err;
+	return unwrapChatReply(
+		await submitReply(http, path, body, fallbackMessage, signal),
+		fallbackMessage
+	);
+}
+
+export async function readChatMessagesPage(
+	http: GatewayHttpTransport,
+	path: string,
+	body: unknown,
+	fallbackMessage: string,
+	signal?: AbortSignal
+): Promise<{ messages: unknown[]; nextCursor: unknown } | undefined> {
+	const reply = await submitReply(http, path, body, fallbackMessage, signal);
+	signal?.throwIfAborted();
+	if (reply.status === 403 || reply.status === 404) return undefined;
+	const result = unwrapChatReply(reply, fallbackMessage);
+	if (!Array.isArray(result.messages))
 		throw { source: 'api', code: 'unavailable', message: fallbackMessage } satisfies ChatRefusal;
+	return { messages: result.messages, nextCursor: result.next_cursor };
+}
+
+export function forgetConversation(cache: CacheState, conversationId: string): void {
+	cache.lastMessageByConv.delete(conversationId);
+	for (const [id, entry] of cache.reactions) {
+		if (entry.conversationId === conversationId) cache.reactions.delete(id);
 	}
-	return unwrapChatReply(reply, fallbackMessage);
+	for (const [id, receipt] of cache.applied) {
+		if (receipt.conversation_id === conversationId) cache.applied.delete(id);
+	}
+	for (const [id, mute] of cache.mutes) {
+		if (mute.conversation_id === conversationId) cache.mutes.delete(id);
+	}
 }
 
 async function dispatchAsk(
@@ -210,7 +250,7 @@ export const CALL_HANDLERS: Partial<{ [M in ChatCall['method']]: CallHandler<M> 
 		return { id: asStr(res.id) ?? call.message_id };
 	},
 	'chat.react': async ({ base, http, cache, viewerId }, call) => {
-		const current = cache.reactions.get(call.message_id)?.[call.reaction] ?? [];
+		const current = cache.reactions.get(call.message_id)?.values[call.reaction] ?? [];
 		const remove = viewerId ? current.includes(viewerId) : false;
 		await safeSubmit(
 			http,
@@ -330,7 +370,10 @@ export function collectMessages(
 			messages.push(mapped.message);
 			maxSeq = Math.max(maxSeq, mapped.seq);
 			if (mapped.message.reactions)
-				cache.reactions.set(mapped.message.id, mapped.message.reactions);
+				cache.reactions.set(mapped.message.id, {
+					conversationId: convId,
+					values: mapped.message.reactions
+				});
 			cache.lastMessageByConv.set(convId, mapped.message.id);
 			if (readMsgId && mapped.message.id === readMsgId && !readAt[convId]) {
 				readAt[convId] = mapped.message.created_at;

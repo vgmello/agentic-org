@@ -6,6 +6,7 @@ import {
 	repliesTo,
 	type ChatCall,
 	type ChatMessage,
+	type ChatSnapshot,
 	type ChatState,
 	type ChatView
 } from '$lib/modules/messaging';
@@ -76,13 +77,45 @@ export function resolveChatLocation(
 	}
 	const threadRoot =
 		loc.thread ??
-		found.thread?.id ??
+		found.message?.thread_root_id ??
 		(found.message && repliesTo(chatState, found.message.id).length ? found.message.id : undefined);
 	return {
 		view: { type: 'conversation', id: found.conversation.id },
 		query: loc.query ?? '',
 		threadRoot,
 		highlight: found.message?.id
+	};
+}
+
+export function linkedThreadErrorFor(
+	error: ChatSnapshot['linkedThreadError'],
+	conversationId: string | undefined,
+	rootId: string | undefined
+): string | undefined {
+	return error?.conversationId === conversationId && error?.rootId === rootId
+		? error?.message
+		: undefined;
+}
+
+export function removeChatConversation(snapshot: ChatSnapshot, id: string): ChatSnapshot {
+	const state = snapshot.state;
+	const readAt = { ...state.read_at };
+	delete readAt[id];
+	return {
+		...snapshot,
+		linkedThreadError:
+			snapshot.linkedThreadError?.conversationId === id ? undefined : snapshot.linkedThreadError,
+		state: {
+			...state,
+			conversations: state.conversations.filter((item) => item.id !== id),
+			messages: state.messages.filter((item) => item.conversation_id !== id),
+			mutes: state.mutes.filter((item) => item.conversation_id !== id),
+			typing: state.typing.filter((item) => item.conversation_id !== id),
+			read_at: readAt,
+			applied: Object.fromEntries(
+				Object.entries(state.applied).filter(([, receipt]) => receipt.conversation_id !== id)
+			)
+		}
 	};
 }
 

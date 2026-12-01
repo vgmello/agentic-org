@@ -38,6 +38,40 @@ describe('createChatSnapshotLoader', () => {
 		expect(onSnapshot).toHaveBeenCalledExactlyOnceWith(current, expect.any(String));
 	});
 
+	it('reports scoped refusals during a failed refresh and fences an aborted refusal', async () => {
+		let deliverStaleRefusal!: (id: string) => void;
+		let finishOld!: (value: ChatSnapshot) => void;
+		const snapshot = vi
+			.fn<ChatApi['snapshot']>()
+			.mockImplementationOnce((_org, _signal, _link, onDenied) => {
+				deliverStaleRefusal = onDenied!;
+				return new Promise((resolve) => (finishOld = resolve));
+			})
+			.mockImplementationOnce(async (_org, _signal, _link, onDenied) => {
+				onDenied?.('denied');
+				throw new Error('Unrelated read failed');
+			});
+		const onConversationDenied = vi.fn();
+		const onSnapshot = vi.fn();
+		const onError = vi.fn();
+		const loader = createChatSnapshotLoader({
+			chatApi: { snapshot },
+			getOrganizationId: () => 'org-1',
+			hasSnapshot: () => true,
+			onConversationDenied,
+			onSnapshot,
+			onError
+		});
+		const old = loader.load();
+		await expect(loader.load()).resolves.toBe(false);
+		deliverStaleRefusal('stale');
+		finishOld(fakeSnap('old'));
+		await expect(old).resolves.toBe(false);
+		expect(onConversationDenied).toHaveBeenCalledExactlyOnceWith('denied');
+		expect(onSnapshot).not.toHaveBeenCalled();
+		expect(onError).not.toHaveBeenCalled();
+	});
+
 	it('ignores out-of-order stale snapshots and cancels on dispose', async () => {
 		let resolveFirst!: (s: ChatSnapshot) => void;
 		let resolveSecond!: (s: ChatSnapshot) => void;

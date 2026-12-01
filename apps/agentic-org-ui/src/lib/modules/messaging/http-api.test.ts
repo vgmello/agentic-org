@@ -97,6 +97,66 @@ describe('createHttpChatApi (real Rust BFF wire shapes)', () => {
 		]);
 	});
 
+	it.each([403, 404])(
+		'withdraws only the conversation denied by the message read (%s)',
+		async (status) => {
+			const http = makeHttp(
+				{
+					[`${BASE}/conversations`]: ok({ conversations: [{ id: 'denied' }, { id: 'retained' }] })
+				},
+				{
+					[`${BASE}/messages/list`]: (body) =>
+						(body as { conversation: string }).conversation === 'denied'
+							? { status, body: {} }
+							: ok({
+									messages: [{ id: 'visible', conversation_id: 'retained', body: 'Still visible' }]
+								})
+				}
+			);
+			const api = createHttpChatApi({ http });
+			const denied = vi.fn();
+			const result = await api.snapshot(
+				ORG,
+				undefined,
+				{ conversationId: 'denied', rootId: 'old' },
+				denied
+			);
+			expect(denied).toHaveBeenCalledExactlyOnceWith('denied');
+			expect(result.state.conversations.map(({ id }) => id)).toEqual(['retained']);
+			expect(result.state.messages.map(({ id }) => id)).toEqual(['visible']);
+			expect(result.linkedThreadError).toBeUndefined();
+			expect(http.submitCalls).toHaveLength(2);
+		}
+	);
+
+	it.each(['service unavailable', 'transport failure', 'absent'] as const)(
+		'distinguishes a supplemental linked read that is %s',
+		async (result) => {
+			const link = { conversationId: 'channel', rootId: 'old' };
+			const http = makeHttp(
+				{ [`${BASE}/conversations`]: ok({ conversations: [{ id: 'channel' }] }) },
+				{
+					[`${BASE}/messages/list`]: (body) => {
+						if (!(body as { thread_id?: string }).thread_id)
+							return ok({ messages: [{ id: 'recent', conversation_id: 'channel' }] });
+						if (result === 'transport failure') throw new Error('offline');
+						return result === 'absent' ? ok({ messages: [] }) : { status: 503, body: {} };
+					}
+				}
+			);
+			const snapshot = await createHttpChatApi({ http }).snapshot(ORG, undefined, link);
+			expect(snapshot.state.messages.map(({ id }) => id)).toEqual(['recent']);
+			expect(snapshot.linkedThreadError).toEqual(
+				result === 'absent'
+					? undefined
+					: {
+							...link,
+							message: 'The linked thread could not be loaded.'
+						}
+			);
+		}
+	);
+
 	it('maps real ConversationSummary (member objects, auto_scope, pins, last_read_message_id) and employee senders', async () => {
 		const http = makeHttp(
 			{

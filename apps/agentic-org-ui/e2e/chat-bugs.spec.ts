@@ -463,6 +463,230 @@ test('TASK-98.5: an unavailable Chat thread never falls back to the main compose
 	await expect(page).toHaveURL(target.href);
 });
 
+type OfficeHistoryMode = 'recent' | 'older' | 'retry' | 'denied';
+
+async function openOfficeHistory(page: Page, mode: OfficeHistoryMode) {
+	await page.clock.install();
+	await open(page);
+	await go(page, 'release-v1');
+	await expect(page).toHaveURL(/[?&]c=/);
+	const conversation = new URL(page.url()).searchParams.get('c')!;
+	await page.evaluate(
+		async ({ conversation, mode }) => {
+			const fakePath = '/e2e/fakes/modules/messaging.ts';
+			const adapterPath = '/src/lib/modules/messaging/http-api.ts';
+			const [{ chatApi }, { createHttpChatApi }] = await Promise.all([
+				import(fakePath),
+				import(adapterPath)
+			]);
+			const control = { mode, linkedReads: 0 };
+			let members: string[] = [];
+			(window as Window & { officeHistory?: typeof control }).officeHistory = control;
+			const sibling = 'chat-history-sibling';
+			const dated = { created_at: '2026-11-25T13:00:00Z' };
+			const root = {
+				...dated,
+				id: 'm-history-root',
+				thread_id: 'm-history-root',
+				conversation_id: conversation,
+				body: 'Original release discussion',
+				attachments: [
+					{
+						id: 'document-1',
+						filename: 'release-evidence.pdf',
+						mime_type: 'application/pdf',
+						byte_count: 21
+					}
+				]
+			};
+			const reply = {
+				...dated,
+				id: 'm-history-reply',
+				conversation_id: conversation,
+				thread_id: root.id,
+				also_in_channel: true,
+				reply_to: root.id,
+				body: 'Visible reply also sent to the channel'
+			};
+			const ok = (result: unknown) => ({ status: 200, body: { result } });
+			const adapter = createHttpChatApi({
+				http: {
+					read: async (path: string) =>
+						path.endsWith('/conversations')
+							? ok({
+									conversations: [
+										{
+											id: conversation,
+											kind: 'channel',
+											name: 'release-v1',
+											is_member: true,
+											members,
+											read_at: '2026-11-26T00:00:00Z'
+										},
+										{
+											id: sibling,
+											kind: 'channel',
+											name: 'other-history',
+											is_member: true,
+											members,
+											read_at: '2026-11-26T00:00:00Z'
+										}
+									]
+								})
+							: ok({ channels: [] }),
+					submit: async (_path: string, input: { conversation: string; thread_id?: string }) => {
+						if (input.conversation === sibling) {
+							if (control.mode === 'denied') return { status: 503, body: {} };
+							return ok({
+								messages: [
+									{
+										...dated,
+										id: 'm-history-other',
+										conversation_id: sibling,
+										body: 'Independent conversation history'
+									}
+								]
+							});
+						}
+						if (control.mode === 'denied') return { status: 403, body: {} };
+						if (input.thread_id === root.id) {
+							control.linkedReads++;
+							return control.mode === 'retry'
+								? {
+										status: 503,
+										body: { error: { code: 'unavailable', message: 'Office is temporarily busy.' } }
+									}
+								: ok({ messages: [root, reply] });
+						}
+						return ok({ messages: control.mode === 'recent' ? [root, reply] : [reply] });
+					}
+				}
+			});
+			const original: typeof import('../src/lib/modules/messaging/api').chatApi.snapshot =
+				chatApi.snapshot.bind(chatApi);
+			const snapshotWithMembers: typeof original = async (...args) => {
+				if (!members.length) {
+					const initial = await original(args[0], args[1]);
+					members =
+						initial.state.conversations.find((item) => item.id === conversation)?.members ?? [];
+				}
+				return adapter.snapshot(...args);
+			};
+			chatApi.snapshot = snapshotWithMembers;
+		},
+		{ conversation, mode }
+	);
+	await page.clock.fastForward(30_000);
+	await expect(
+		page.getByText('Visible reply also sent to the channel', { exact: true })
+	).toBeVisible();
+}
+
+function setOfficeHistory(page: Page, mode: OfficeHistoryMode) {
+	return page.evaluate((next) => {
+		(window as Window & { officeHistory: { mode: OfficeHistoryMode } }).officeHistory.mode = next;
+	}, mode);
+}
+
+async function openVisibleReply(page: Page) {
+	const row = page
+		.getByTestId('message')
+		.filter({ hasText: 'Visible reply also sent to the channel' });
+	await row.hover();
+	await row.getByRole('button', { name: 'Reply in thread' }).click();
+}
+
+test('CHAT-STALE-THREAD: denied refresh withdraws the open thread and retains unrelated Chat history', async ({
+	page
+}) => {
+	await openOfficeHistory(page, 'recent');
+	await openVisibleReply(page);
+	const thread = page.getByTestId('thread-panel');
+	await expect(thread).toContainText('Original release discussion');
+	await expect(thread.getByText('release-evidence.pdf')).toBeVisible();
+	await expect(thread.getByTestId('composer')).toBeVisible();
+	await expect(page).toHaveURL(/[?&]thread=m-history-root/);
+	const href = page.url();
+
+	await setOfficeHistory(page, 'denied');
+	await page.clock.fastForward(30_000);
+	const unavailable = page.getByTestId('chat-thread-unavailable');
+	await expect(unavailable).toBeVisible();
+	await expect(unavailable.getByRole('button', { name: 'Continue in conversation' })).toHaveCount(
+		0
+	);
+	await expect(page).toHaveURL(href);
+	await expect(thread).toHaveCount(0);
+	await expect(page.getByText('release-evidence.pdf')).toHaveCount(0);
+	await expect(page.getByTestId('composer')).toHaveCount(0);
+	await go(page, 'other-history');
+	await expect(page.getByText('Independent conversation history')).toBeVisible();
+});
+
+test('CHAT-THREAD-NAVIGATION: opening a visible reply promptly fetches its older root', async ({
+	page
+}) => {
+	await openOfficeHistory(page, 'older');
+	await expect(page.getByText('Original release discussion', { exact: true })).toHaveCount(0);
+	await openVisibleReply(page);
+	await expect(page).toHaveURL(/[?&]thread=m-history-root/);
+	const thread = page.getByTestId('thread-panel');
+	await expect(thread).toContainText('Original release discussion', { timeout: 5000 });
+	await expect(thread.getByText('release-evidence.pdf')).toBeVisible();
+	expect(
+		await page.evaluate(
+			() =>
+				(window as Window & { officeHistory: { linkedReads: number } }).officeHistory.linkedReads
+		)
+	).toBe(1);
+});
+
+test('CHAT-THREAD-NAVIGATION: a message link loads the older root behind its reply anchor', async ({
+	page
+}) => {
+	await openOfficeHistory(page, 'older');
+	await expect(page.getByText('Original release discussion', { exact: true })).toHaveCount(0);
+	const href = new URL(page.url());
+	href.searchParams.set('m', 'm-history-reply');
+	href.searchParams.set('source', 'snoozed');
+	await page.evaluate((target) => {
+		const link = document.createElement('a');
+		link.href = target;
+		link.textContent = 'Open snoozed reply';
+		document.querySelector('main')?.prepend(link);
+	}, href.pathname + href.search);
+	await page.getByRole('link', { name: 'Open snoozed reply' }).click();
+	await expect(page.getByTestId('thread-panel')).toContainText('Original release discussion', {
+		timeout: 5000
+	});
+	await expect
+		.poll(() => Object.fromEntries(new URL(page.url()).searchParams))
+		.toMatchObject({
+			c: href.searchParams.get('c'),
+			m: 'm-history-reply',
+			source: 'snoozed',
+			thread: 'm-history-root'
+		});
+});
+
+test('CHAT-THREAD-RETRY: a transient linked read can retry without opening the main composer', async ({
+	page
+}) => {
+	await openOfficeHistory(page, 'retry');
+	await openVisibleReply(page);
+	const issue = page.getByTestId('chat-thread-retry');
+	await expect(issue).toContainText('Office is temporarily busy.');
+	await expect(page.getByTestId('chat-thread-unavailable')).toHaveCount(0);
+	await expect(page.getByTestId('composer')).toHaveCount(0);
+	const href = page.url();
+	expect(href).toContain('thread=m-history-root');
+	await setOfficeHistory(page, 'older');
+	await issue.getByRole('button', { name: 'Retry' }).click();
+	await expect(page).toHaveURL(href);
+	await expect(page.getByTestId('thread-panel').getByTestId('composer')).toBeVisible();
+	await expect(issue).toHaveCount(0);
+});
+
 test('CHAT-13/15 BUG-44: opening a search result uses its destination thread', async ({ page }) => {
 	await open(page);
 	await go(page, 'release-v1');

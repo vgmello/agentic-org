@@ -321,6 +321,11 @@ export const CHAT_LIMITS = {
 	collapseLines: 15
 } as const;
 
+export interface LinkedChatThread {
+	conversationId: string;
+	rootId: string;
+}
+
 /** What the sidebar and the views need, as of one moment (`chat.snapshot`, a mock until the office serves chat). */
 export interface ChatSnapshot {
 	state: ChatState;
@@ -328,6 +333,8 @@ export interface ChatSnapshot {
 	sample: boolean;
 	/** The office isn't running: read-only from the last copy. */
 	office_running: boolean;
+	/** A retryable failure for one linked root outside the ordinary history window. */
+	linkedThreadError?: LinkedChatThread & { message: string };
 	/** With the office not running: when the retained copy was taken (RFC 3339). */
 	copy_at?: string;
 	/** Members chat knows that the organization snapshot doesn't list (HR lead, offboarded records). */

@@ -70,6 +70,8 @@
 		compose,
 		leaveMissingThread,
 		checkingLinkedThread,
+		linkedThreadError,
+		onRetryLinkedThread,
 		cannotRun,
 		pendingHere,
 		actions,
@@ -121,6 +123,8 @@
 		compose: ComposerState | undefined;
 		leaveMissingThread?: () => void;
 		checkingLinkedThread: boolean;
+		linkedThreadError?: string;
+		onRetryLinkedThread: () => Promise<void>;
 		cannotRun: readonly string[];
 		pendingHere: PendingMessage[];
 		actions: ChatMessageActions;
@@ -311,6 +315,20 @@
 	{#if leaveMissingThread && checkingLinkedThread}
 		<Callout role="status" data-testid="chat-thread-loading" class="mx-4 mb-3">
 			Opening thread…
+		</Callout>
+	{:else if leaveMissingThread && linkedThreadError}
+		<Callout role="status" data-testid="chat-thread-retry" class="mx-4 mb-3">
+			<div class="flex flex-wrap items-center justify-between gap-2">
+				<p>{linkedThreadError}</p>
+				<Button
+					type="button"
+					variant="outline"
+					size="sm"
+					onclick={() => void onRetryLinkedThread()}
+				>
+					Retry
+				</Button>
+			</div>
 		</Callout>
 	{:else if leaveMissingThread}
 		<Callout role="status" data-testid="chat-thread-unavailable" class="mx-4 mb-3">

@@ -19,6 +19,7 @@ export function createChatSnapshotLoader(opts: {
 	getLinkedThread?: () => LinkedChatThread | undefined;
 	hasSnapshot: () => boolean;
 	onSnapshot: (snapshot: ChatSnapshot, nowIso: string) => void;
+	onConversationDenied?: (id: string) => void;
 	onError: (message: string) => void;
 	onCheckingLinkedThread?: (checking: boolean) => void;
 	debounceMs?: number;
@@ -51,7 +52,9 @@ export function createChatSnapshotLoader(opts: {
 		};
 		try {
 			const nowIso = new Date().toISOString();
-			const snap = await opts.chatApi.snapshot(orgId, controller.signal, linkedThread);
+			const snap = await opts.chatApi.snapshot(orgId, controller.signal, linkedThread, (id) => {
+				if (isCurrent()) opts.onConversationDenied?.(id);
+			});
 			if (!isCurrent()) return false;
 			if (routeChanged()) return load();
 			opts.onSnapshot(snap, nowIso);

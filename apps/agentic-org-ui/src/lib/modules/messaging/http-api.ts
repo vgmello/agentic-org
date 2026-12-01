@@ -1,12 +1,13 @@
-import { asNum, asRec } from '$lib/platform/http/decode';
+import { asNum, asRec, asStr } from '$lib/platform/http/decode';
 import type { GatewayHttpTransport } from '$lib/platform/http/gateway-errors';
 import type { ChatApi, LinkedChatThread } from './api';
 import {
 	CALL_HANDLERS,
 	collectMessages,
+	forgetConversation,
 	mergeConversations,
+	readChatMessagesPage,
 	safeRead,
-	safeSubmit,
 	type CacheState,
 	type DispatchContext
 } from './http-dispatch';
@@ -34,11 +35,11 @@ async function linkedThreadMessages(
 	url: string,
 	thread: LinkedChatThread,
 	signal?: AbortSignal
-): Promise<unknown[]> {
+): Promise<unknown[] | undefined> {
 	let cursor: number | undefined;
 	let newest: unknown[] | undefined;
 	for (;;) {
-		const page = await safeSubmit(
+		const page = await readChatMessagesPage(
 			http,
 			url,
 			{
@@ -50,7 +51,8 @@ async function linkedThreadMessages(
 			'The linked thread could not be loaded.',
 			signal
 		);
-		const messages: unknown[] = Array.isArray(page.messages) ? page.messages : [];
+		if (!page) return undefined;
+		const { messages, nextCursor } = page;
 		const root = messages.find((message) => isLinkedRoot(message, thread));
 		newest ??= messages.filter((raw) => {
 			const message = asRec(raw);
@@ -62,14 +64,19 @@ async function linkedThreadMessages(
 		});
 		// Keep the newest replies and find the root even when it predates a full page of replies.
 		if (root) return [root, ...newest];
-		const next = asNum(page.next_cursor);
+		if (nextCursor === undefined) return [];
+		const next = asNum(nextCursor);
 		if (
 			next === undefined ||
 			!Number.isSafeInteger(next) ||
 			next <= 0 ||
 			(cursor !== undefined && next >= cursor)
 		)
-			return [];
+			throw {
+				source: 'api',
+				code: 'unavailable',
+				message: 'The linked thread could not be loaded.'
+			} satisfies ChatRefusal;
 		cursor = next;
 	}
 }
@@ -104,7 +111,8 @@ export function createHttpChatApi({ http, subscribe, viewerId }: HttpChatApiOpti
 		async snapshot(
 			organizationId: string,
 			signal?: AbortSignal,
-			linkedThread?: LinkedChatThread
+			linkedThread?: LinkedChatThread,
+			onConversationDenied?: (id: string) => void
 		): Promise<ChatSnapshot> {
 			const base = `/api/v1/organizations/${encodeURIComponent(organizationId)}/chat`;
 			const [convRes, chanRes] = await Promise.all([
@@ -121,42 +129,64 @@ export function createHttpChatApi({ http, subscribe, viewerId }: HttpChatApiOpti
 				convRes,
 				chanRes
 			);
-			const lists = await Promise.all(
-				joinedIds.map((convId) =>
-					safeSubmit(
+			const cache = cacheFor(organizationId);
+			const denied = new Set<string>();
+			const denyConversation = (id: string) => {
+				denied.add(id);
+				delete readAt[id];
+				forgetConversation(cache, id);
+				onConversationDenied?.(id);
+			};
+			const messagePath = `${base}/messages/list`;
+			const reads = await Promise.allSettled(
+				joinedIds.map(async (convId) => {
+					const page = await readChatMessagesPage(
 						http,
-						`${base}/messages/list`,
+						messagePath,
 						{ conversation: convId, limit: 100 },
 						'Messages could not be loaded.',
 						signal
-					).then((res) => ({ convId, items: Array.isArray(res.messages) ? res.messages : [] }))
-				)
+					);
+					if (!page) denyConversation(convId);
+					return { convId, items: page?.messages ?? [] };
+				})
 			);
+			signal?.throwIfAborted();
+			const lists = reads.map((read) => {
+				if (read.status === 'rejected') throw read.reason;
+				return read.value;
+			});
+			let linkedThreadError: ChatSnapshot['linkedThreadError'];
 			const linked =
 				linkedThread && lists.find(({ convId }) => convId === linkedThread.conversationId);
 			if (
 				linkedThread &&
 				linked &&
+				!denied.has(linked.convId) &&
 				!linked.items.some((message) => isLinkedRoot(message, linkedThread))
 			) {
-				const extra = await linkedThreadMessages(
-					http,
-					`${base}/messages/list`,
-					linkedThread,
-					signal
-				).catch((err) => {
+				try {
+					const extra = await linkedThreadMessages(http, messagePath, linkedThread, signal);
+					if (extra === undefined) {
+						denyConversation(linked.convId);
+					} else {
+						const seen = new Set(linked.items.map((message) => asRec(message)?.id));
+						linked.items = [
+							...extra.filter((message) => !seen.has(asRec(message)?.id)),
+							...linked.items
+						];
+					}
+				} catch (err) {
 					if (signal?.aborted) throw err;
-					return [];
-				});
-				const seen = new Set(linked.items.map((message) => asRec(message)?.id));
-				linked.items = [
-					...extra.filter((message) => !seen.has(asRec(message)?.id)),
-					...linked.items
-				];
+					linkedThreadError = {
+						...linkedThread,
+						message: asStr(asRec(err)?.message) || 'The linked thread could not be loaded.'
+					};
+				}
 			}
-			const cache = cacheFor(organizationId);
+			signal?.throwIfAborted();
 			const { messages, maxSeq, directory } = collectMessages(
-				lists,
+				lists.filter(({ convId }) => !denied.has(convId)),
 				cache,
 				pinnedIds,
 				lastReadByConv,
@@ -165,7 +195,7 @@ export function createHttpChatApi({ http, subscribe, viewerId }: HttpChatApiOpti
 			return {
 				state: {
 					seq: maxSeq,
-					conversations,
+					conversations: conversations.filter(({ id }) => !denied.has(id)),
 					messages,
 					mutes: [...cache.mutes.values()],
 					read_at: readAt,
@@ -175,7 +205,8 @@ export function createHttpChatApi({ http, subscribe, viewerId }: HttpChatApiOpti
 				},
 				sample: false,
 				office_running: true,
-				...optField('directory', directory)
+				...optField('directory', directory),
+				...optField('linkedThreadError', linkedThreadError)
 			};
 		},
 

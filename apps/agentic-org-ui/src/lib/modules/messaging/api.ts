@@ -2,12 +2,15 @@ import { appSession } from '$lib/platform/auth/app-session.svelte';
 import { unavailableCall } from '$lib/platform/unavailable-api';
 import { newId } from '$lib/modules/organization/commands';
 import { createHttpChatApi } from './http-api';
-import type { ChatAccepted, ChatCall, ChatCallStatus, ChatSnapshot } from './types';
+import type {
+	ChatAccepted,
+	ChatCall,
+	ChatCallStatus,
+	ChatSnapshot,
+	LinkedChatThread
+} from './types';
 
-export interface LinkedChatThread {
-	conversationId: string;
-	rootId: string;
-}
+export type { LinkedChatThread };
 
 /**
  * What the Chat screen needs from an office: a snapshot, the chat calls, delivery reconciliation,
@@ -19,7 +22,8 @@ export interface ChatApi {
 	snapshot(
 		organizationId: string,
 		signal?: AbortSignal,
-		linkedThread?: LinkedChatThread
+		linkedThread?: LinkedChatThread,
+		onConversationDenied?: (id: string) => void
 	): Promise<ChatSnapshot>;
 	/** Rejects with the error the office gave (a `ChatRefusal`, which `toAppError` passes through). */
 	command(organizationId: string, call: ChatCall): Promise<ChatAccepted>;
@@ -79,9 +83,9 @@ const gatewayChatApi = createHttpChatApi({
 });
 
 export const chatApi: ChatApi = Object.freeze<ChatApi>({
-	snapshot: (organizationId, signal, linkedThread) =>
+	snapshot: (organizationId, signal, linkedThread, onConversationDenied) =>
 		signedInSession()
-			? gatewayChatApi.snapshot(organizationId, signal, linkedThread)
+			? gatewayChatApi.snapshot(organizationId, signal, linkedThread, onConversationDenied)
 			: unavailableCall(),
 	command: (organizationId, call) =>
 		signedInSession() ? gatewayChatApi.command(organizationId, call) : unavailableCall(),
