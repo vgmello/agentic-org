@@ -327,10 +327,6 @@ impl MessagingTables {
                     (&msg.created_at, *seq, &msg.id)
                         > (&after.created_at, after.local_seq, &after.id)
                 })
-                && filter.before_position.is_none_or(|before| {
-                    (&msg.created_at, *seq, &msg.id)
-                        < (&before.created_at, before.local_seq, &before.id)
-                })
                 && filter.before_sequence.is_none_or(|before| *seq < before)
                 && super::files::admits(filter.attachments, &msg.attachments)
         })
@@ -622,24 +618,6 @@ macro_rules! memory_messaging_read {
                         created_at: m.created_at.clone(),
                         local_seq: *seq,
                         id: m.id.clone(),
-                    })
-                })
-            }
-
-            fn message_position_at_sequence(
-                &self,
-                conversation_id: &Id,
-                sequence: u64,
-            ) -> Result<Option<MessagePosition>, EngineError> {
-                read(self.table(), |t| {
-                    let mut matching = t.messages.values().filter(|(seq, m)| {
-                        *seq == sequence && m.conversation_id == *conversation_id
-                    });
-                    let (_, message) = matching.next()?;
-                    matching.next().is_none().then(|| MessagePosition {
-                        created_at: message.created_at.clone(),
-                        local_seq: sequence,
-                        id: message.id.clone(),
                     })
                 })
             }

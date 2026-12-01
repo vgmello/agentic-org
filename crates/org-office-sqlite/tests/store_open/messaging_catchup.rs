@@ -219,10 +219,9 @@ fn ids(res: &ChatMessagesResult) -> Vec<&str> {
     res.messages.iter().map(|m| m.id.as_str()).collect()
 }
 
-#[test]
-fn messaging_query_index_upgrade_preserves_backward_cursors() {
-    let place = Place::new();
-    let mut fx = Fx::new(&place, sqlite_engine());
+fn saved_backward_cursor_fixture(
+    fx: &mut Fx,
+) -> (Vec<String>, ChatMessagesParams, ChatMessagesResult) {
     let sender = fx.owner.clone();
     // Delivery order and displayed order differ, as can happen with replicated posts.
     let mut messages = Vec::new();
@@ -246,19 +245,27 @@ fn messaging_query_index_upgrade_preserves_backward_cursors() {
     };
     assert!(older.cursor.is_some());
     let before = fx.list(&sender, older.clone()).unwrap();
-    assert_eq!(ids(&before), [&messages[3], &messages[0]]);
-    assert!(before.next_cursor.is_some());
-    let oldest = fx
-        .list(
-            &sender,
-            ChatMessagesParams {
-                cursor: before.next_cursor,
-                ..older.clone()
-            },
-        )
-        .unwrap();
-    assert_eq!(ids(&oldest), [&messages[1]]);
-    assert_eq!(oldest.next_cursor, None);
+    // Public v1 uses a delivery-sequence cutoff, even when display order differs.
+    assert_eq!(ids(&before), [&messages[0], &messages[2]]);
+    (messages, older, before)
+}
+
+#[test]
+fn saved_backward_cursor_keeps_delivery_cutoff_on_both_engines() {
+    for engine in engines() {
+        let place = Place::new();
+        let mut fx = Fx::new(&place, engine);
+        let _ = saved_backward_cursor_fixture(&mut fx);
+        fx.store.close().unwrap();
+    }
+}
+
+#[test]
+fn messaging_query_index_upgrade_preserves_backward_cursors() {
+    let place = Place::new();
+    let mut fx = Fx::new(&place, sqlite_engine());
+    let sender = fx.owner.clone();
+    let (messages, older, before) = saved_backward_cursor_fixture(&mut fx);
     let mailbox = |store: &OfficeStore, cursor| {
         store
             .read(ListMailboxHeadersRead {

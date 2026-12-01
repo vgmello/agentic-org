@@ -928,7 +928,8 @@ fn recipient_order_upgrade_backfills_existing_delivery_and_ask_state() {
         let (db, dir) = fixture(400);
         db.execute(
             "UPDATE message_recipient_states SET state = CASE origin_sequence
-               WHEN 17 THEN 'unread' WHEN 19 THEN 'read' ELSE 'done' END
+               WHEN 17 THEN 'unread' WHEN 19 THEN 'read' WHEN 21 THEN 'snoozed' ELSE 'done' END,
+               snoozed_until = CASE WHEN origin_sequence = 21 THEN '2026-12-01T04:00:00+04:00' END
               WHERE organization_id = ?1 AND employee_id = ?2",
             params![ORG, VIEWER],
         )
@@ -961,6 +962,11 @@ fn recipient_order_upgrade_backfills_existing_delivery_and_ask_state() {
              DROP TRIGGER messaging_unread_deadlines_message_insert;
              DROP TRIGGER messaging_unread_deadlines_message_update;
              DROP TABLE messaging_unread_deadlines;
+             DROP TRIGGER messaging_snoozed_delivery_insert;
+             DROP TRIGGER messaging_snoozed_delivery_update;
+             DROP TRIGGER messaging_snoozed_history_insert;
+             DROP TRIGGER messaging_snoozed_history_update;
+             DROP TABLE messaging_snoozed_order;
              DROP TRIGGER messaging_watcher_context_insert_eager;
              DROP TRIGGER messaging_watcher_context_update;
              DROP TRIGGER messaging_watcher_context_delete;
@@ -1039,6 +1045,16 @@ fn recipient_order_upgrade_backfills_existing_delivery_and_ask_state() {
         let (db, recreated) =
             super::open_messaging_writer(&dir.path().join("protected.sqlite")).unwrap();
         assert!(!recreated, "layout {version} should upgrade in place");
+        let snoozed = InboxQuery {
+            state: Some(MessageLifecycleState::Snoozed),
+            ..unread_page()
+        };
+        assert!(snoozed::page_keys(&db, ORG, &viewer, snoozed)
+            .unwrap()
+            .is_some());
+        let page = inbox::page(&db, ORG, &viewer, snoozed).unwrap();
+        assert_eq!(page.len(), 1);
+        assert_eq!(page[0].local_seq, 21);
         let owner = inbox::owner_page(&db, ORG, &viewer, 3).unwrap();
         assert!(owner
             .iter()
@@ -1385,6 +1401,42 @@ fn mid_history_wire_cursor_seeks_sparse_older_prefix() {
         filtered_costs[1] <= filtered_costs[0] + 150,
         "{filtered_costs:?}"
     );
+}
+
+#[test]
+fn plain_top_level_page_seeks_past_thread_only_history() {
+    let conv = conversation_ids().remove(0);
+    let root = format!("01900000-0000-7000-8000-{:012x}", 1020);
+    let mut costs = Vec::new();
+    for size in [400, 10_000] {
+        let (mut db, _dir) = fixture(size);
+        db.execute(
+            "UPDATE messages SET thread_root_id = ?3, also_in_channel = 0
+              WHERE organization_id = ?1 AND conversation_id = ?2 AND id <> ?3",
+            params![ORG, conv.as_str(), root],
+        )
+        .unwrap();
+        let steps = profile_steps(&mut db);
+        for before_sequence in [None, Some(1 << 25)] {
+            let page = history::page(
+                &db,
+                ORG,
+                &conv,
+                ConversationMessageFilter {
+                    before_sequence,
+                    top_level_only: true,
+                    ..Default::default()
+                },
+                true,
+                21,
+            )
+            .unwrap();
+            assert_eq!(page.len(), 1);
+            assert_eq!(page[0].message.id, root);
+        }
+        costs.push(steps.load(Ordering::Relaxed));
+    }
+    assert!(costs[1] <= costs[0] + 150, "{costs:?}");
 }
 
 #[test]

@@ -259,18 +259,10 @@ pub fn list_chat_messages(
         "page_after_id",
     )?;
     let base = marker_bound.position.max(requested);
-    let before = params
-        .cursor
-        .map(|sequence| read.message_position_at_sequence(&conv.id, sequence))
-        .transpose()
-        .map_err(|_| ApiError::new(ErrorCode::StorageError, "failed to read the message cursor"))?
-        .flatten();
     let base_filter = ConversationMessageFilter {
         after_time: marker_bound.time,
         after_position: base.as_ref(),
-        before_position: before.as_ref(),
-        // Missing and ambiguous legacy anchors retain the numeric cutoff.
-        before_sequence: params.cursor.filter(|_| before.is_none()),
+        before_sequence: params.cursor,
         thread_id: params.thread_id.as_deref(),
         skip_sender: params.since_read.then_some(caller),
         top_level_only: params.top_level_only,

@@ -165,16 +165,6 @@ fn filtered(
             text(&after.id),
         ]);
     }
-    if let Some(before) = filter.before_position {
-        sql.push_str(&format!(
-            " AND ({order_alias}.created_at, {order_alias}.local_seq, {order_alias}.message_id) < (?, ?, ?)"
-        ));
-        args.extend([
-            text(&before.created_at),
-            whole(before.local_seq)?,
-            text(&before.id),
-        ]);
-    }
     if let Some(before) = filter
         .before_sequence
         .and_then(|seq| i64::try_from(seq).ok())
@@ -247,10 +237,7 @@ pub(super) fn filter_attachments(sql: &mut String, attachments: AttachmentFilter
 }
 
 fn can_seek_catchup_sender(filter: ConversationMessageFilter<'_>) -> bool {
-    filter.thread_id.is_none()
-        && filter.attachments.is_none()
-        && filter.before_position.is_none()
-        && filter.before_sequence.is_none()
+    filter.thread_id.is_none() && filter.attachments.is_none() && filter.before_sequence.is_none()
 }
 
 fn sender_index(top_level_only: bool) -> (&'static str, &'static str) {
@@ -382,6 +369,7 @@ fn sender_page(
     Ok(ids.iter().filter_map(|id| by_id.remove(id)).collect())
 }
 
+// Top-level requests use the sender or wire-block seek before reaching this fallback.
 pub(super) fn page_statement(
     scope: &str,
     conversation_id: &Id,
