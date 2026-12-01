@@ -24,10 +24,12 @@
 	let {
 		organizationId,
 		projectId,
+		projectWriter,
 		readOnly = false
 	}: {
 		organizationId: string;
 		projectId?: string;
+		projectWriter?: { employeeId: string; owner: boolean };
 		readOnly?: boolean;
 	} = $props();
 
@@ -54,7 +56,19 @@
 	let mutation: AbortController | undefined;
 	const uploadId = $derived(staged[0]?.status === 'ready' ? staged[0].uploadId : undefined);
 	const available = $derived(appSession.hasSessionPair);
-	const canSubmit = $derived(available && !readOnly && !busy && Boolean(editing || uploadId));
+	const canAdd = $derived(!readOnly && (projectId === undefined || projectWriter !== undefined));
+	const canSubmit = $derived(
+		available && !busy && (editing ? canEdit(editing) : canAdd && Boolean(uploadId))
+	);
+
+	function canEdit(file: AttachmentView) {
+		return (
+			canAdd &&
+			(projectId === undefined ||
+				projectWriter?.owner ||
+				projectWriter?.employeeId === file.uploaded_by_employee_id)
+		);
+	}
 
 	const files = new Resource(async (signal) => {
 		if (appSession.state.kind === 'loading') await appSession.boot();
@@ -88,6 +102,7 @@
 	}
 
 	async function edit(file: AttachmentView, opener: HTMLElement) {
+		if (!canEdit(file)) return;
 		editOpener = opener;
 		editing = file;
 		title = file.title;
@@ -217,7 +232,7 @@
 	<p class="text-sm/6 text-fg-muted">Sign in to access files.</p>
 {:else}
 	<div class="flex min-w-0 flex-col gap-6" data-testid="files-workspace">
-		{#if !readOnly}
+		{#if editing ? canEdit(editing) : canAdd}
 			<form
 				class="flex max-w-xl flex-col gap-3 rounded-xl bg-surface-raised p-4 outline-1 -outline-offset-1 outline-line"
 				onsubmit={submit}
@@ -316,7 +331,7 @@
 								<h3 class="min-w-0 text-sm/6 font-semibold text-fg [overflow-wrap:anywhere]">
 									{file.title || file.filename}
 								</h3>
-								{#if !readOnly}
+								{#if canEdit(file)}
 									<Button
 										type="button"
 										size="sm"

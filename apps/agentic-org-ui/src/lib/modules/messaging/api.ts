@@ -32,6 +32,8 @@ export interface ChatApi {
 	subscribe(organizationId: string, listener: () => void): () => void;
 	/** What became of a call whose answer was lost, by its change id (`msg.status`, CHAT-40). */
 	status(organizationId: string, changeId: string): Promise<ChatCallStatus>;
+	/** Reports a scoped conversation withdrawal discovered by a delivery-status read. */
+	subscribeDeliveryDenials?(organizationId: string, listener: (id: string) => void): () => void;
 }
 
 /** A call without its change id, which `chatSender` adds (one fresh ULID per call). */
@@ -79,6 +81,7 @@ const gatewayChatApi = createHttpChatApi({
 		submit: (path, body, signal) => appSession.controller().submit(path, body, signal)
 	},
 	subscribe: subscribeMessagingFeeds,
+	sessionGeneration: () => appSession.sessionGeneration,
 	viewerId: (organizationId) =>
 		signedInSession()?.organizations.find((o) => o.org_id === organizationId)?.employee_id
 });
@@ -98,6 +101,10 @@ export const chatApi: ChatApi = Object.freeze<ChatApi>({
 		signedInSession() ? gatewayChatApi.command(organizationId, call) : unavailableCall(),
 	status: (organizationId, changeId) =>
 		signedInSession() ? gatewayChatApi.status(organizationId, changeId) : unavailableCall(),
+	subscribeDeliveryDenials: (organizationId, listener) =>
+		signedInSession()
+			? gatewayChatApi.subscribeDeliveryDenials(organizationId, listener)
+			: () => {},
 	subscribe: (organizationId, listener) =>
 		signedInSession() ? gatewayChatApi.subscribe(organizationId, listener) : () => {}
 });

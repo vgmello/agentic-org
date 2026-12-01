@@ -98,7 +98,10 @@ export interface ProjectDetail extends ProjectRow {
 	processTabs: ProcessTab[];
 	repositories: ProjectRepository[];
 	/** The owner or a lead in the owning team's lead chain changes a project (development-processes §3). */
-	viewer: { canEdit: boolean };
+	viewer: {
+		canEdit: boolean;
+		files?: { employeeId: string; owner: boolean; sessionGeneration: number };
+	};
 	stale?: StaleCopy;
 }
 

@@ -22,6 +22,82 @@ const SNAPSHOT: OrgSnapshot = {
 };
 
 describe('createHttpProjectsApi', () => {
+	it.each([
+		{ role: 'owner', team: undefined, archived: false, allowed: true, owner: true },
+		{ role: 'ancestor', team: CONTRIB_TEAM, archived: false, allowed: true, owner: false },
+		{ role: 'outsider', team: NEW_TEAM, archived: false, allowed: false, owner: false },
+		{ role: 'pausedAgent', team: CONTRIB_TEAM, archived: false, allowed: false, owner: false },
+		{ role: 'activeAgent', team: CONTRIB_TEAM, archived: false, allowed: true, owner: false },
+		{ role: 'owner', team: undefined, archived: true, allowed: false, owner: true },
+		{ role: 'missing', team: undefined, archived: false, allowed: false, owner: false }
+	])(
+		'projects file registration for $role when archived=$archived',
+		async ({ role, team, archived, allowed, owner }) => {
+			const employeeId = 'employee';
+			const read = vi.fn().mockResolvedValue({
+				status: 200,
+				body: {
+					result: {
+						id: PROJ,
+						number: 1,
+						key: 'P-1',
+						slug: 'checkout',
+						name: 'Checkout',
+						owner_team_id: ROOT_TEAM,
+						contributing_team_ids: [],
+						archived,
+						revision: 1
+					}
+				}
+			});
+			const snapshot: OrgSnapshot = {
+				...SNAPSHOT,
+				teams: [...SNAPSHOT.teams, { id: NEW_TEAM, name: 'Other', version: 1 }],
+				members:
+					role === 'missing'
+						? []
+						: [
+								{
+									id: employeeId,
+									name: 'Employee',
+									kind: role === 'pausedAgent' || role === 'activeAgent' ? 'agent' : 'person',
+									...(role === 'pausedAgent' || role === 'activeAgent'
+										? {
+												agent: {
+													role: 'developer',
+													title: 'Developer',
+													runtime: 'codex',
+													messaging_name: 'test-agent',
+													status: role === 'pausedAgent' ? 'paused' : 'active'
+												}
+											}
+										: {}),
+									home_team_id: team,
+									owner,
+									version: 1
+								}
+							]
+			};
+			const fileViewer = vi.fn(() => ({ employeeId, sessionGeneration: 4 }));
+			const api = createHttpProjectsApi({
+				http: { read, submit: vi.fn() },
+				orgApi: {
+					view: vi.fn().mockResolvedValue({ snapshot, sample: false }),
+					command: vi.fn()
+				},
+				instanceId: () => INSTANCE,
+				fileViewer
+			});
+
+			const project = await api.project(ORG, PROJ);
+
+			expect(fileViewer).toHaveBeenCalledExactlyOnceWith(ORG);
+			expect(project.viewer.files).toEqual(
+				allowed ? { employeeId, owner, sessionGeneration: 4 } : undefined
+			);
+		}
+	);
+
 	it('creates a project with UUIDv7 operation_id (even from ULID draft id) and reads back HQ number', async () => {
 		const ids = [PROJ, NEW_TEAM];
 		const submit = vi.fn().mockResolvedValue({

@@ -183,31 +183,88 @@ describe('attachmentBlobCache', () => {
 		}
 	);
 
-	it('does not invalidate the next session after a stale download returns 401', async () => {
-		const pending = Promise.withResolvers<DownloadAttachmentResult>();
-		const denial = { status: 401 };
-		const download = vi
-			.fn<() => Promise<DownloadAttachmentResult>>()
-			.mockReturnValueOnce(pending.promise)
-			.mockResolvedValueOnce({ status: 200, blob: makeBlob(40), contentType: 'image/png' });
-		const revoke = vi.fn();
-		const cache = createAttachmentBlobCache({
-			download,
-			createObjectURL: () => 'blob:test/current',
-			revokeObjectURL: revoke
-		});
-		const stale = cache.downloadUncached('org-1', 'old', vi.fn());
-		const result = stale.catch((error: unknown) => error);
-		cache.clear();
-		const mounted = await cache.acquire('org-2', 'new');
-		const invalidated = vi.fn();
-		cache.subscribeInvalidation(mounted.key, invalidated);
-		pending.reject(denial);
-		expect(await result).toBe(denial);
-		expect(invalidated).not.toHaveBeenCalled();
-		expect(revoke).not.toHaveBeenCalled();
-		expect(cache.size()).toBe(1);
-	});
+	it.each([
+		{ status: 403, preview: true },
+		{ status: 404, preview: false }
+	])(
+		'clears only the denied key after a consumer closes ($status, preview=$preview)',
+		async ({ status, preview }) => {
+			const image: DownloadAttachmentResult = {
+				status: 200,
+				blob: makeBlob(40),
+				contentType: 'image/png'
+			};
+			const pendingSave = Promise.withResolvers<DownloadAttachmentResult>();
+			const pendingDenial = Promise.withResolvers<DownloadAttachmentResult>();
+			const download = vi
+				.fn<() => Promise<DownloadAttachmentResult>>()
+				.mockResolvedValueOnce(image)
+				.mockResolvedValueOnce(image)
+				.mockReturnValueOnce(pendingSave.promise)
+				.mockReturnValueOnce(pendingDenial.promise);
+			const revoke = vi.fn();
+			let sequence = 0;
+			const cache = createAttachmentBlobCache({
+				download,
+				createObjectURL: () => `blob:test/${++sequence}`,
+				revokeObjectURL: revoke
+			});
+			const mounted = await cache.acquire('org-1', 'same');
+			const unrelated = await cache.acquire('org-2', 'same');
+			const invalidated = vi.fn();
+			const unrelatedInvalidated = vi.fn();
+			cache.subscribeInvalidation(mounted.key, invalidated);
+			cache.subscribeInvalidation(unrelated.key, unrelatedInvalidated);
+			const save = vi.fn();
+			const saving = cache.downloadUncached('org-1', 'same', save);
+			const controller = new AbortController();
+			const request = preview
+				? cache.acquire('org-1', 'same', { revalidate: true, signal: controller.signal })
+				: cache.downloadUncached('org-1', 'same', vi.fn(), controller.signal);
+			const outcome = request.catch((error: unknown) => error);
+			controller.abort();
+			if (preview) expect(await outcome).toHaveProperty('name', 'AbortError');
+			const denial = { status };
+			pendingDenial.reject(denial);
+			await outcome;
+			await vi.waitFor(() => expect(invalidated).toHaveBeenCalledExactlyOnceWith(denial));
+			pendingSave.resolve(image);
+			await expect(saving).rejects.toHaveProperty('name', 'AbortError');
+			expect(save).not.toHaveBeenCalled();
+			expect(revoke).toHaveBeenCalledExactlyOnceWith(mounted.objectUrl);
+			expect(unrelatedInvalidated).not.toHaveBeenCalled();
+			expect(cache.size()).toBe(1);
+		}
+	);
+
+	it.each([401, 403, 404])(
+		'ignores a stale-session download returning %i for the same key',
+		async (status) => {
+			const pending = Promise.withResolvers<DownloadAttachmentResult>();
+			const denial = { status };
+			const download = vi
+				.fn<() => Promise<DownloadAttachmentResult>>()
+				.mockReturnValueOnce(pending.promise)
+				.mockResolvedValueOnce({ status: 200, blob: makeBlob(40), contentType: 'image/png' });
+			const revoke = vi.fn();
+			const cache = createAttachmentBlobCache({
+				download,
+				createObjectURL: () => 'blob:test/current',
+				revokeObjectURL: revoke
+			});
+			const stale = cache.downloadUncached('org-1', 'same', vi.fn());
+			const result = stale.catch((error: unknown) => error);
+			cache.clear();
+			const mounted = await cache.acquire('org-1', 'same');
+			const invalidated = vi.fn();
+			cache.subscribeInvalidation(mounted.key, invalidated);
+			pending.reject(denial);
+			expect(await result).toBe(denial);
+			expect(invalidated).not.toHaveBeenCalled();
+			expect(revoke).not.toHaveBeenCalled();
+			expect(cache.size()).toBe(1);
+		}
+	);
 
 	it('evicts least-recently-used unreferenced entries by maxEntries and maxBytes and revokes their URLs', async () => {
 		let seq = 0;

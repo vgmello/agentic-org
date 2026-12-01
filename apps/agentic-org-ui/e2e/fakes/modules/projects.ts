@@ -10,6 +10,7 @@
 //   save-fails (writes fail) · create-unknown (the first New project is applied, but its answer is lost)
 import { orgApi } from '$lib/modules/organization/api';
 import { newId } from '$lib/modules/organization/commands';
+import { appSession } from '$lib/platform/auth/app-session.svelte';
 import { unavailableCall } from '$lib/platform/unavailable-api';
 import type { OrgSnapshot } from '$lib/proto';
 import type { ProjectsApi } from '../../../src/lib/modules/projects/api';
@@ -295,7 +296,17 @@ export const projectsApi: ProjectsApi = {
 						]
 					: [];
 			}),
-			viewer: viewer(),
+			viewer: {
+				...viewer(),
+				files:
+					on('viewer') || r.archived
+						? undefined
+						: {
+								employeeId: 'person-1',
+								owner: !on('project-files-member'),
+								sessionGeneration: appSession.sessionGeneration
+							}
+			},
 			...stale()
 		};
 	},

@@ -92,11 +92,11 @@ export function createAttachmentBlobCache(deps: AttachmentBlobCacheDeps) {
 	let totalBytes = 0;
 	let epoch = 0;
 
-	function shouldInvalidate(error: unknown, requestEpoch: number, active: boolean): boolean {
+	function shouldInvalidate(error: unknown, requestEpoch: number): boolean {
 		if (requestEpoch !== epoch) return false;
 		const status = downloadStatus(error);
-		// Proof recovery may require reauthentication after the initiating consumer detaches.
-		return status === 401 || (active && (status === 403 || status === 404));
+		// Closing a consumer does not undo a denial observed during the same session.
+		return status === 401 || status === 403 || status === 404;
 	}
 
 	function touch(entry: CacheEntry) {
@@ -260,7 +260,7 @@ export function createAttachmentBlobCache(deps: AttachmentBlobCacheDeps) {
 		};
 		flight.promise = run()
 			.catch((error: unknown) => {
-				if (shouldInvalidate(error, requestEpoch, inFlight.get(key) === flight)) {
+				if (shouldInvalidate(error, requestEpoch)) {
 					invalidate(key, error);
 				}
 				throw error;
@@ -291,7 +291,7 @@ export function createAttachmentBlobCache(deps: AttachmentBlobCacheDeps) {
 			const result = await deps
 				.download(orgId, attachmentId, { signal: controller.signal })
 				.catch((error: unknown) => {
-					if (shouldInvalidate(error, requestEpoch, !controller.signal.aborted)) {
+					if (shouldInvalidate(error, requestEpoch)) {
 						invalidate(key, error);
 					}
 					throw error;
@@ -364,6 +364,9 @@ export function createAttachmentBlobCache(deps: AttachmentBlobCacheDeps) {
 			}
 			if (waitEpoch !== epoch) throw new DOMException('Session ended', 'AbortError');
 			if (entries.get(key) === entry) touch(entry);
+			else if (retired.get(entry.objectUrl)?.key !== key) {
+				throw new DOMException('Attachment access ended', 'AbortError');
+			}
 			return toHandle(entry);
 		} finally {
 			if (onAbort && signal) signal.removeEventListener('abort', onAbort);

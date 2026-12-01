@@ -82,11 +82,15 @@ function mapSnoozedChatInboxItem(
 	const reference = existing?.id ?? `chat:msg:${id}`;
 	const expiresAt = asStr(r.expires_at) ?? existing?.expires_at;
 	const conversationId = asStr(r.conversation_id)?.trim();
+	const threadId = asStr(r.thread_id)?.trim();
+	const anchor = `m=${encodeURIComponent(id)}`;
 	const chatPath = conversationId
-		? `/chat?c=${encodeURIComponent(conversationId)}&m=${encodeURIComponent(id)}`
-		: `/chat?m=${encodeURIComponent(id)}`;
+		? `/chat?c=${encodeURIComponent(conversationId)}&${anchor}${
+				threadId ? `&thread=${encodeURIComponent(threadId)}` : ''
+			}`
+		: `/chat?${anchor}`;
 	const open =
-		conversationId && (!existing?.open || !/[?&]c=/.test(existing.open.path))
+		conversationId && (threadId || !existing?.open || !/[?&]c=/.test(existing.open.path))
 			? { path: chatPath, label: existing?.open?.label ?? 'Open in Chat' }
 			: (existing?.open ?? { path: chatPath, label: 'Open in Chat' });
 	const recordedCreatedAt =

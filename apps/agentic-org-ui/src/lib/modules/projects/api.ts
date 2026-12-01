@@ -102,6 +102,11 @@ const gatewayProjectsApi = createHttpProjectsApi({
 	orgApi,
 	workItemsApi,
 	instanceId: () => signedInSession()?.instance_id,
+	fileViewer: (organizationId) => ({
+		employeeId: signedInSession()?.organizations.find((org) => org.org_id === organizationId)
+			?.employee_id,
+		sessionGeneration: appSession.sessionGeneration
+	}),
 	newId: () => appSession.newOperationId()
 });
 

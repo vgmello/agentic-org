@@ -299,7 +299,7 @@ describe('createHttpInboxApi (real InboxListResult wire schema)', () => {
 						{
 							id: 'snz-1',
 							conversation_id: 'conv-1',
-							thread_id: 'snz-1',
+							thread_id: 'older/root & evidence',
 							from_member_id: 'm-ada',
 							from_display_name: 'Ada',
 							kind: 'msg',
@@ -389,7 +389,10 @@ describe('createHttpInboxApi (real InboxListResult wire schema)', () => {
 			snoozeable: true,
 			snoozed_until: '2026-11-24T09:00:00.000Z',
 			snooze_note: 'After Monday standup',
-			open: { path: '/chat?c=conv-1&m=snz-1', label: 'Open in Chat' }
+			open: {
+				path: '/chat?c=conv-1&m=snz-1&thread=older%2Froot%20%26%20evidence',
+				label: 'Open in Chat'
+			}
 		});
 		expect(items[3]).toMatchObject({
 			id: 'chat:msg:snz-2',
@@ -425,7 +428,7 @@ describe('createHttpInboxApi (real InboxListResult wire schema)', () => {
 			snooze_note: 'Check after release'
 		});
 
-		// Refresh after deferring a previously cached item upgrades its `/chat?m=...` link with `conversation_id`.
+		// Refresh after deferring upgrades the cached open target using the raw Chat IDs.
 		vi.mocked(http.read).mockResolvedValueOnce(
 			ok({ as_of: { epoch: 1, seq: 13 }, degraded: [], items: [] })
 		);
@@ -458,7 +461,7 @@ describe('createHttpInboxApi (real InboxListResult wire schema)', () => {
 		expect(afterSnoozeRefresh[0]).toMatchObject({
 			id: 'off-1:msg:m-open',
 			state: 'snoozed',
-			open: { path: '/chat?c=conv-open&m=m-open', label: 'Open in Chat' }
+			open: { path: '/chat?c=conv-open&m=m-open&thread=m-open', label: 'Open in Chat' }
 		});
 
 		const restored = await api.unsnooze(ORG, 'chat:msg:snz-1');

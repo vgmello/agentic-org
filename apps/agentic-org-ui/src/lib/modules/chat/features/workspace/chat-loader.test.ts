@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { emptyChat } from '$lib/modules/messaging/rules';
 import type { ChatSnapshot } from '$lib/modules/messaging/types';
 import type { ChatApi } from '../../api';
 import { linkedThreadIn } from '../../helpers';
@@ -116,6 +117,79 @@ describe('createChatSnapshotLoader', () => {
 		expect(onConversationDenied).toHaveBeenCalledExactlyOnceWith('denied');
 		expect(onSnapshot).not.toHaveBeenCalled();
 		expect(onError).not.toHaveBeenCalled();
+	});
+
+	it('withdraws a delivery denial promptly and filters the older in-flight response', async () => {
+		const ids = ['denied', 'retained'];
+		const created_at = '2026-11-25T13:00:00Z';
+		const history: ChatSnapshot = {
+			sample: false,
+			office_running: true,
+			state: {
+				...emptyChat(),
+				conversations: ids.map((id) => ({ id, kind: 'channel', members: [], created_at })),
+				messages: ids.map((id) => ({
+					id: 'message-' + id,
+					conversation_id: id,
+					from: 'sender',
+					kind: 'msg',
+					body: id,
+					created_at
+				}))
+			},
+			listedConversationIds: ids
+		};
+		const pending = Promise.withResolvers<ChatSnapshot>();
+		const snapshot = vi
+			.fn<ChatApi['snapshot']>()
+			.mockReturnValueOnce(pending.promise)
+			.mockResolvedValueOnce(history);
+		const listeners = new Map<string, (id: string) => void>();
+		const subscribeDeliveryDenials: NonNullable<ChatApi['subscribeDeliveryDenials']> = (
+			orgId,
+			listener
+		) => {
+			listeners.set(orgId, listener);
+			return () => void listeners.delete(orgId);
+		};
+		let orgId = 'org-1';
+		const onConversationDenied = vi.fn();
+		const onSnapshot = vi.fn();
+		const loader = createChatSnapshotLoader({
+			chatApi: { snapshot, subscribeDeliveryDenials },
+			getOrganizationId: () => orgId,
+			getSnapshot: () => history,
+			onConversationDenied,
+			onSnapshot,
+			onError: vi.fn()
+		});
+		const loading = loader.load();
+		listeners.get(orgId)?.('denied');
+		snapshot.mock.calls[0]?.[3]?.('denied');
+		expect(onConversationDenied).toHaveBeenCalledExactlyOnceWith('denied');
+		expect(onSnapshot).not.toHaveBeenCalled();
+		pending.resolve(history);
+		await expect(loading).resolves.toBe(true);
+		expect(onSnapshot).toHaveBeenCalledExactlyOnceWith(
+			expect.objectContaining({
+				listedConversationIds: ['retained'],
+				state: {
+					...history.state,
+					conversations: history.state.conversations.slice(1),
+					messages: history.state.messages.slice(1)
+				}
+			}),
+			expect.any(String)
+		);
+
+		orgId = 'org-2';
+		listeners.get('org-1')?.('old-org-denied');
+		expect(onConversationDenied).toHaveBeenCalledTimes(1);
+		await loader.load();
+		expect([...listeners.keys()]).toEqual(['org-2']);
+		expect(onSnapshot).toHaveBeenLastCalledWith(history, expect.any(String));
+		loader.dispose();
+		expect(listeners.size).toBe(0);
 	});
 
 	it('ignores out-of-order stale snapshots and cancels on dispose', async () => {

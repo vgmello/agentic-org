@@ -463,11 +463,11 @@ test('TASK-98.5: an unavailable Chat thread never falls back to the main compose
 	await expect(page).toHaveURL(target.href);
 });
 
-type OfficeHistoryMode = 'recent' | 'older' | 'retry' | 'denied' | 'omitted';
+type OfficeHistoryMode = 'recent' | 'older' | 'older-snoozed' | 'retry' | 'denied' | 'omitted';
 
-async function openOfficeHistory(page: Page, mode: OfficeHistoryMode) {
+async function openOfficeHistory(page: Page, mode: OfficeHistoryMode, query = '') {
 	await page.clock.install();
-	await open(page);
+	await open(page, query);
 	await go(page, 'release-v1');
 	await expect(page).toHaveURL(/[?&]c=/);
 	const conversation = new URL(page.url()).searchParams.get('c')!;
@@ -534,7 +534,10 @@ async function openOfficeHistory(page: Page, mode: OfficeHistoryMode) {
 									].filter(({ id }) => control.mode !== 'omitted' || id !== conversation)
 								})
 							: ok({ channels: [] }),
-					submit: async (_path: string, input: { conversation: string; thread_id?: string }) => {
+					submit: async (
+						_path: string,
+						input: { conversation: string; thread_id?: string; cursor?: number }
+					) => {
 						if (input.conversation === sibling) {
 							if (control.siblingFails || control.mode === 'denied' || control.mode === 'omitted')
 								return {
@@ -560,6 +563,16 @@ async function openOfficeHistory(page: Page, mode: OfficeHistoryMode) {
 						if (control.mode === 'denied') return { status: 403, body: {} };
 						if (input.thread_id === root.id) {
 							control.linkedReads++;
+							if (control.mode === 'older-snoozed') {
+								if (!input.cursor) return ok({ messages: [reply], next_cursor: 90 });
+								const older = {
+									...reply,
+									id: 'm-snoozed-old-reply',
+									also_in_channel: false,
+									body: 'Original snoozed reply'
+								};
+								return ok({ messages: [root, older] });
+							}
 							return control.mode === 'retry'
 								? {
 										status: 503,
@@ -582,6 +595,8 @@ async function openOfficeHistory(page: Page, mode: OfficeHistoryMode) {
 				return adapter.snapshot(...args);
 			};
 			chatApi.snapshot = snapshotWithMembers;
+			chatApi.status = adapter.status.bind(adapter);
+			chatApi.subscribeDeliveryDenials = adapter.subscribeDeliveryDenials;
 		},
 		{ conversation, mode }
 	);
@@ -634,6 +649,84 @@ test('CHAT-STALE-THREAD: denied refresh withdraws the open thread and retains un
 	await expect(page.getByTestId('composer')).toHaveCount(0);
 	await go(page, 'other-history');
 	await expect(page.getByText('Independent conversation history')).toBeVisible();
+});
+
+test('CHAT-DELIVERY-REVOCATION: checking delivery withdraws the open thread after a history 403', async ({
+	page
+}) => {
+	await openOfficeHistory(page, 'recent', '?chat=fail');
+	await openVisibleReply(page);
+	const thread = page.getByTestId('thread-panel');
+	await expect(thread.getByText('release-evidence.pdf')).toBeVisible();
+	const composer = thread.getByTestId('composer');
+	await composer.fill('Still waiting for the send receipt');
+	await composer.press('Control+Enter');
+	const checkStatus = thread.getByRole('button', { name: 'Check status', exact: true });
+	await expect(checkStatus).toBeVisible();
+	const href = page.url();
+
+	await setOfficeHistory(page, 'denied');
+	await checkStatus.click();
+	await expect(page.getByTestId('chat-thread-unavailable')).toBeVisible();
+	await expect(page).toHaveURL(href);
+	await expect(thread).toHaveCount(0);
+	await expect(page.getByText('release-evidence.pdf')).toHaveCount(0);
+	await expect(page.getByTestId('composer')).toHaveCount(0);
+	await expect(page.getByText('Still waiting for the send receipt')).toHaveCount(0);
+	await go(page, 'other-history');
+	await expect(page.getByText('Independent conversation history')).toBeVisible();
+});
+
+test('SNOOZED-THREAD-LINK: Inbox opens a reply older than both initial Chat pages', async ({
+	page
+}) => {
+	await openOfficeHistory(page, 'older-snoozed');
+	const conversation = new URL(page.url()).searchParams.get('c')!;
+	await page.evaluate(async (conversationId) => {
+		const fakePath = '/e2e/fakes/modules/inbox.ts';
+		const adapterPath = '/src/lib/modules/inbox/http-api.ts';
+		const [{ inboxApi }, { createHttpInboxApi }] = await Promise.all([
+			import(fakePath),
+			import(adapterPath)
+		]);
+		const ok = (result: unknown) => ({ status: 200, body: { result } });
+		const adapter = createHttpInboxApi({
+			http: {
+				read: async () => ok({ items: [] }),
+				submit: async (path: string) =>
+					path.endsWith('/chat/inbox')
+						? ok({
+								items: [
+									{
+										id: 'm-snoozed-old-reply',
+										conversation_id: conversationId,
+										thread_id: 'm-history-root',
+										subject: 'Original snoozed reply',
+										state: 'snoozed',
+										created_at: '2026-11-25T13:00:00Z',
+										snoozed_until: '2030-01-01T10:00:00Z'
+									}
+								]
+							})
+						: { status: 404, body: {} }
+			}
+		});
+		inboxApi.list = adapter.list;
+	}, conversation);
+	await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: /Inbox/ }).click();
+	const categories = page.getByRole('group', { name: 'Inbox categories' });
+	await categories.getByRole('button', { name: 'More' }).click();
+	await page.getByRole('menuitemradio', { name: /^Snoozed\s+1$/ }).click();
+	await expect(page.getByRole('heading', { name: 'Original snoozed reply' })).toBeVisible();
+	const link = page.getByRole('link', { name: 'Open in Chat' });
+	const target = `/chat?c=${conversation}&m=m-snoozed-old-reply&thread=m-history-root`;
+	await expect(link).toHaveAttribute('href', target);
+	await link.click();
+	await expect(page).toHaveURL(new URL(target, page.url()).href);
+	const thread = page.getByTestId('thread-panel');
+	await expect(thread).toContainText('Original release discussion');
+	await expect(thread).toContainText('Original snoozed reply');
+	await expect(thread.getByText('release-evidence.pdf')).toBeVisible();
 });
 
 test('CHAT-THREAD-NAVIGATION: opening a visible reply promptly fetches its older root', async ({

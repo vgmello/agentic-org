@@ -277,6 +277,92 @@ describe('createHttpChatApi (real Rust BFF wire shapes)', () => {
 		expect(fresh.state.messages.map(({ id }) => id)).toEqual(['old', 'other']);
 	});
 
+	it('withdraws a late delivery-status 403 from every mounted reader in its organization', async () => {
+		const refusal = Promise.withResolvers<GatewayReply>();
+		const selected = ok({ messages: [{ id: 'old', conversation_id: 'selected' }] });
+		const independent = ok({ messages: [{ id: 'other', conversation_id: 'independent' }] });
+		let selectedReads = 0;
+		const api = createHttpChatApi({
+			http: {
+				read: async (path) =>
+					path.endsWith('/conversations')
+						? ok({ conversations: [{ id: 'selected' }, { id: 'independent' }] })
+						: ok({ channels: [] }),
+				submit: async (_path, body) => {
+					if ((body as { conversation: string }).conversation === 'independent') return independent;
+					selectedReads++;
+					return selectedReads === 2 ? refusal.promise : selected;
+				}
+			}
+		});
+		const first = vi.fn();
+		const second = vi.fn();
+		const stopped = vi.fn();
+		const otherOrg = vi.fn();
+		api.subscribeDeliveryDenials(ORG, first);
+		api.subscribeDeliveryDenials(ORG, second);
+		const unsubscribe = api.subscribeDeliveryDenials(ORG, stopped);
+		api.subscribeDeliveryDenials('other-org', otherOrg);
+		await api.snapshot(ORG);
+		const status = api.status(ORG, 'unknown-change');
+		await vi.waitFor(() => expect(selectedReads).toBe(2));
+		const mounted = await api.snapshot(ORG);
+		expect(mounted.state.messages.map(({ id }) => id)).toEqual(['old', 'other']);
+
+		unsubscribe();
+		refusal.resolve({ status: 403, body: {} });
+		await expect(status).rejects.toMatchObject({ code: 'unavailable' });
+		expect(first).toHaveBeenCalledExactlyOnceWith('selected');
+		expect(second).toHaveBeenCalledExactlyOnceWith('selected');
+		expect(stopped).not.toHaveBeenCalled();
+		expect(otherOrg).not.toHaveBeenCalled();
+
+		const recovered = await api.snapshot(ORG);
+		expect(recovered.state.messages.map(({ id }) => id)).toEqual(['old', 'other']);
+		expect(first).toHaveBeenCalledTimes(1);
+	});
+
+	it('ignores a delivery denial from a previous session in the same organization', async () => {
+		let generation = 1;
+		let organizationReads = 0;
+		let deny = false;
+		const refusal = Promise.withResolvers<GatewayReply>();
+		const authorized = ok({ messages: [{ id: 'visible', conversation_id: 'same' }] });
+		const api = createHttpChatApi({
+			sessionGeneration: () => generation,
+			http: {
+				read: async (path) =>
+					path.endsWith('/conversations')
+						? ok({ conversations: [{ id: 'same' }] })
+						: ok({ channels: [] }),
+				submit: async () => {
+					organizationReads++;
+					if (organizationReads === 1) return refusal.promise;
+					return deny ? { status: 404, body: {} } : authorized;
+				}
+			}
+		});
+		const oldListener = vi.fn();
+		const stopOld = api.subscribeDeliveryDenials(ORG, oldListener);
+		const oldStatus = api.status(ORG, 'old');
+		await vi.waitFor(() => expect(organizationReads).toBe(1));
+
+		generation++;
+		const listener = vi.fn();
+		api.subscribeDeliveryDenials(ORG, listener);
+		await expect(api.status(ORG, 'visible')).resolves.toMatchObject({ state: 'applied' });
+		refusal.resolve({ status: 403, body: {} });
+		await expect(oldStatus).rejects.toMatchObject({ code: 'unavailable' });
+		expect(oldListener).not.toHaveBeenCalled();
+		expect(listener).not.toHaveBeenCalled();
+
+		deny = true;
+		await expect(api.status(ORG, 'visible')).resolves.toEqual({ state: 'not_found' });
+		expect(listener).toHaveBeenCalledExactlyOnceWith('same');
+		expect(oldListener).not.toHaveBeenCalled();
+		stopOld();
+	});
+
 	it('applies a newer delivery read omission when it supersedes a mounted listing refresh', async () => {
 		const complete = ok({ conversations: [{ id: 'known', kind: 'group_dm' }] });
 		const delayed = Promise.withResolvers<GatewayReply>();

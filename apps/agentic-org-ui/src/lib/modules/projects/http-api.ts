@@ -21,6 +21,7 @@ import {
 	inferProjectField,
 	isMemberActive,
 	isProjectRecord,
+	projectFileWriter,
 	normalizeUuidV7,
 	teamPath,
 	teamRef,
@@ -58,6 +59,7 @@ export function createHttpProjectsApi({
 	orgApi,
 	workItemsApi,
 	instanceId,
+	fileViewer,
 	newId = defaultUuidV7,
 	newEntityId = newStableId
 }: {
@@ -65,6 +67,7 @@ export function createHttpProjectsApi({
 	orgApi: Pick<OrgApi, 'view' | 'command'>;
 	workItemsApi?: Pick<WorkItemsApi, 'queue'>;
 	instanceId: () => string | undefined;
+	fileViewer?: (organizationId: string) => { employeeId?: string; sessionGeneration: number };
 	newId?: () => string;
 	newEntityId?: () => string;
 }): ProjectsApi {
@@ -346,6 +349,7 @@ export function createHttpProjectsApi({
 			projectId: string,
 			signal?: AbortSignal
 		): Promise<ProjectDetail> {
+			const caller = fileViewer?.(organizationId);
 			const [record, view, workRows] = await Promise.all([
 				readProject(organizationId, projectId, signal),
 				orgApi.view(organizationId, signal),
@@ -361,7 +365,7 @@ export function createHttpProjectsApi({
 				releases: 0,
 				processTabs: [],
 				repositories: [],
-				viewer: { canEdit: true }
+				viewer: { canEdit: true, files: projectFileWriter(record, view.snapshot, caller) }
 			};
 		},
 

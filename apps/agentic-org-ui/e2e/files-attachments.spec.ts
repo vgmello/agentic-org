@@ -1,5 +1,5 @@
 import AxeBuilder from '@axe-core/playwright';
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { enterMockedOrganization } from './mock-organization';
 import { visit } from './ready';
 import { shot } from './shot';
@@ -34,6 +34,19 @@ const baseFile = {
 	updated_at: org.created_at,
 	uploaded_by_employee_id: 'person-1'
 };
+
+async function createProject(page: Page) {
+	await page.evaluate(async (project_id) => {
+		const saved = JSON.parse(localStorage.getItem('agentic-org.mock.connections') ?? '[]');
+		const id = saved.at(-1).organization.id as string;
+		await (
+			window as unknown as { __mockOrgChange: (id: string, command: object) => Promise<unknown> }
+		).__mockOrgChange(id, {
+			method: 'project.create',
+			params: { project_id, general_area_id: 'project-files-area', name: 'Attachments pilot' }
+		});
+	}, projectId);
+}
 
 test(
 	'TASK-98.5: upload, retry, edit and download a private file without exposing it in Project Files',
@@ -235,16 +248,7 @@ test(
 			.analyze();
 		expect(scan.violations).toEqual([]);
 
-		await page.evaluate(async (project_id) => {
-			const saved = JSON.parse(localStorage.getItem('agentic-org.mock.connections') ?? '[]');
-			const id = saved.at(-1).organization.id as string;
-			await (
-				window as unknown as { __mockOrgChange: (id: string, command: object) => Promise<unknown> }
-			).__mockOrgChange(id, {
-				method: 'project.create',
-				params: { project_id, general_area_id: 'project-files-area', name: 'Attachments pilot' }
-			});
-		}, projectId);
+		await createProject(page);
 		await visit(page, `/projects/${projectId}`);
 		await page.getByRole('link', { name: 'Files', exact: true }).click();
 		await expect(page.getByRole('heading', { name: 'Project Files', exact: true })).toBeVisible();
@@ -384,5 +388,71 @@ test(
 		await lightbox.getByRole('button', { name: /^Download / }).click();
 		await expect(retainedPreview).toHaveAttribute('data-status', 'error');
 		await expect(retainedPreview.getByRole('img')).toHaveCount(0);
+	}
+);
+
+test(
+	'TASK-98.5: Project Files exposes only permitted write controls and keeps downloads available',
+	{ tag: '@webkit' },
+	async ({ page }) => {
+		await signInAsAdmin(page, [org]);
+		await enterMockedOrganization(page, org.name);
+		await createProject(page);
+		const ownId = savedProjectId;
+		const otherId = projectAttachmentId;
+		const ownFile = {
+			...baseFile,
+			id: ownId,
+			title: 'Own project file',
+			scope: 'shared',
+			target_kind: 'project',
+			target_id: projectId
+		};
+		await page.route(`**${base}/files**`, async (route) => {
+			expect(route.request().method()).toBe('GET');
+			await route.fulfill({
+				json: {
+					result: {
+						attachments: [
+							ownFile,
+							{
+								...ownFile,
+								id: otherId,
+								title: 'Other project file',
+								uploaded_by_employee_id: 'person-2'
+							}
+						]
+					}
+				}
+			});
+		});
+		await page.route(`**${base}/attachments/${otherId}`, async (route) => {
+			expect(route.request().headers()['x-org-session-proof']).toBeTruthy();
+			await route.fulfill({ status: 200, contentType: mime, body: contents });
+		});
+
+		await visit(page, `/projects/${projectId}/files?mock=viewer`);
+		const otherRow = page
+			.getByRole('listitem')
+			.filter({ has: page.getByRole('heading', { name: 'Other project file', exact: true }) });
+		const add = page.getByRole('heading', { name: 'Add a file' });
+		const editOwn = page.getByRole('button', { name: 'Edit details for Own project file' });
+		const editOther = page.getByRole('button', { name: 'Edit details for Other project file' });
+		await expect(otherRow).toBeVisible();
+		await expect(add).toHaveCount(0);
+		await expect(page.locator('input[type=file]')).toHaveCount(0);
+		await expect(editOwn).toHaveCount(0);
+		await expect(editOther).toHaveCount(0);
+		const download = page.waitForEvent('download');
+		await otherRow.getByTestId('download-attachment').click();
+		expect((await download).suggestedFilename()).toBe('draft.docx');
+
+		await visit(page, `/projects/${projectId}/files?mock=project-files-member`);
+		await expect(add).toBeVisible();
+		await expect(editOwn).toBeVisible();
+		await expect(editOther).toHaveCount(0);
+
+		await visit(page, `/projects/${projectId}/files`);
+		await expect(editOther).toBeVisible();
 	}
 );
