@@ -1139,6 +1139,141 @@ fn replacing_delivery_states_reuses_ask_classifications() {
     assert!(costs[1] < costs[0] + 100, "{costs:?}");
 }
 
+// Freeze the preceding projection so other layout markers cannot trigger this upgrade.
+fn install_previous_snoozed_projection(db: &Connection) {
+    db.execute_batch(
+        "DROP TRIGGER messaging_snoozed_delivery_insert;
+         DROP TRIGGER messaging_snoozed_delivery_update;
+         DROP TRIGGER messaging_snoozed_history_insert;
+         DROP TRIGGER messaging_snoozed_history_update;
+         DROP TABLE messaging_snoozed_order;
+         CREATE TABLE messaging_snoozed_order (
+             organization_id TEXT NOT NULL,
+             employee_id TEXT NOT NULL,
+             message_id TEXT NOT NULL,
+             wire_seq INTEGER NOT NULL,
+             delivered_because TEXT,
+             sender_employee_id TEXT NOT NULL,
+             thread_id TEXT NOT NULL,
+             attachment_flags INTEGER NOT NULL,
+             has_deadline INTEGER NOT NULL,
+             deadline_ms INTEGER,
+             pending INTEGER NOT NULL,
+             PRIMARY KEY (organization_id, employee_id, message_id),
+             FOREIGN KEY (organization_id, message_id, employee_id)
+                REFERENCES message_recipient_states(organization_id, message_id, employee_id)
+                ON DELETE CASCADE ON UPDATE CASCADE DEFERRABLE INITIALLY DEFERRED,
+             FOREIGN KEY (organization_id, message_id)
+                REFERENCES messaging_history_order(organization_id, message_id)
+                ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED
+         ) STRICT, WITHOUT ROWID;
+         CREATE INDEX messaging_snoozed_by_message
+           ON messaging_snoozed_order(organization_id, message_id);
+         CREATE INDEX messaging_snoozed_by_deadline ON messaging_snoozed_order
+             (organization_id, employee_id, has_deadline DESC, deadline_ms,
+              wire_seq DESC, message_id DESC);
+         CREATE INDEX messaging_snoozed_pending ON messaging_snoozed_order(pending) WHERE pending = 1;
+         CREATE INDEX messaging_snoozed_legacy ON messaging_snoozed_order(organization_id, employee_id)
+           WHERE pending = 1 OR (has_deadline = 1 AND deadline_ms IS NULL);",
+    )
+    .unwrap();
+    let projection = "SELECT s.organization_id, s.employee_id, s.message_id, h.wire_seq,
+             s.delivered_because, h.sender_employee_id, h.thread_id, h.has_image + 2 * h.has_file,
+             s.snoozed_until IS NOT NULL, NULL, s.snoozed_until IS NOT NULL
+          FROM message_recipient_states s JOIN messaging_history_order h
+            ON h.organization_id = s.organization_id AND h.message_id = s.message_id
+          WHERE s.state = 'snoozed'";
+    let from_delivery = format!(
+        "INSERT OR IGNORE INTO messaging_snoozed_order {projection}
+           AND (s.organization_id, s.employee_id, s.message_id) =
+               (new.organization_id, new.employee_id, new.message_id);"
+    );
+    db.execute_batch(&format!(
+        "INSERT INTO messaging_snoozed_order {projection};
+         CREATE TRIGGER messaging_snoozed_delivery_insert AFTER INSERT ON message_recipient_states
+           WHEN new.state = 'snoozed' BEGIN {from_delivery} END;
+         CREATE TRIGGER messaging_snoozed_delivery_update
+           AFTER UPDATE OF state, snoozed_until, delivered_because, employee_id ON message_recipient_states
+           WHEN (new.state = 'snoozed' OR old.state = 'snoozed')
+            AND (new.state, new.snoozed_until, new.delivered_because, new.employee_id)
+             IS NOT (old.state, old.snoozed_until, old.delivered_because, old.employee_id)
+           BEGIN
+             DELETE FROM messaging_snoozed_order WHERE (organization_id, employee_id, message_id)
+                 IN ((old.organization_id, old.employee_id, old.message_id),
+                     (new.organization_id, new.employee_id, new.message_id));
+             {from_delivery}
+           END;
+         CREATE TRIGGER messaging_snoozed_history_insert AFTER INSERT ON messaging_history_order
+           BEGIN
+             INSERT OR IGNORE INTO messaging_snoozed_order {projection}
+              AND (s.organization_id, s.message_id) = (new.organization_id, new.message_id);
+           END;
+         CREATE TRIGGER messaging_snoozed_history_update
+           AFTER UPDATE OF wire_seq, sender_employee_id, thread_id, has_image, has_file ON messaging_history_order
+           WHEN (new.wire_seq, new.sender_employee_id, new.thread_id, new.has_image, new.has_file)
+             IS NOT (old.wire_seq, old.sender_employee_id, old.thread_id, old.has_image, old.has_file)
+           BEGIN
+             UPDATE messaging_snoozed_order SET wire_seq = new.wire_seq,
+                 sender_employee_id = new.sender_employee_id, thread_id = new.thread_id,
+                 attachment_flags = new.has_image + 2 * new.has_file
+              WHERE (organization_id, message_id) = (new.organization_id, new.message_id);
+           END;"
+    ))
+    .unwrap();
+    for (name, prefix) in [
+        ("flags", ""),
+        ("sender_flags", "sender_employee_id, "),
+        ("thread_flags", "thread_id, "),
+        ("thread_sender_flags", "thread_id, sender_employee_id, "),
+    ] {
+        db.execute_batch(&format!(
+            "CREATE INDEX messaging_snoozed_by_{name} ON messaging_snoozed_order
+                 (organization_id, employee_id, {prefix}delivered_because, attachment_flags,
+                  has_deadline DESC, deadline_ms, wire_seq DESC, message_id DESC);"
+        ))
+        .unwrap();
+    }
+}
+
+#[test]
+fn snoozed_page_upgrades_from_the_numeric_deadline_projection() {
+    let (db, dir) = fixture(100);
+    install_previous_snoozed_projection(&db);
+    db.execute(
+        "UPDATE message_recipient_states SET state = 'snoozed',
+           snoozed_until = CASE origin_sequence WHEN 80 THEN '2026-12-02T00:00:00Z'
+              WHEN 90 THEN '2026-12-03T00:00:00Z' ELSE '2026-12-01T00:00:00Z' END
+         WHERE organization_id = ?1 AND employee_id = ?2 AND origin_sequence IN (80, 90, 100)",
+        params![ORG, VIEWER],
+    )
+    .unwrap();
+    let old_count: i64 = db
+        .query_row(
+            "SELECT count(*) FROM messaging_snoozed_order INDEXED BY messaging_snoozed_by_deadline
+             WHERE organization_id = ?1 AND employee_id = ?2",
+            params![ORG, VIEWER],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(old_count, 3);
+    assert!(!snoozed::has_order(&db).unwrap());
+    drop(db);
+
+    let (db, recreated) =
+        super::open_messaging_writer(&dir.path().join("protected.sqlite")).unwrap();
+    assert!(!recreated);
+    assert!(snoozed::has_order(&db).unwrap());
+    let viewer = Id::parse(VIEWER).unwrap();
+    let query = InboxQuery {
+        state: Some(MessageLifecycleState::Snoozed),
+        limit: 2,
+        cursor: Some(1),
+        ..unread_page()
+    };
+    let page = inbox::page(&db, ORG, &viewer, query).unwrap();
+    assert!(page.iter().map(|row| row.local_seq).eq([80, 90]));
+}
+
 #[test]
 fn invalid_snooze_deadline_preserves_the_saved_page_offset() {
     let (db, _dir) = fixture(100);
@@ -1187,7 +1322,7 @@ fn snoozed_pages_seek_deadlines_and_filtered_offsets() {
         let (mut db, _dir) = fixture(size);
         db.execute(
             "UPDATE message_recipient_states SET state = 'snoozed',
-               delivered_because = CASE WHEN origin_sequence <= 4 THEN 'mention' ELSE delivered_because END,
+               delivered_because = CASE WHEN origin_sequence <= 6 THEN 'mention' ELSE delivered_because END,
                snoozed_until = CASE origin_sequence
                  WHEN 1 THEN '2026-12-01T04:00:00+04:00'
                  WHEN 2 THEN '2026-12-01T00:00:00.0009Z'
@@ -1218,7 +1353,24 @@ fn snoozed_pages_seek_deadlines_and_filtered_offsets() {
             ..latest
         };
         let steps = profile_steps(&mut db);
-        for (query, expected) in [(latest, &[2, 1, 3, 4][..]), (filtered, &[1, 3][..])] {
+        for (query, expected) in [
+            (latest, &[2, 1, 3, 4][..]),
+            (filtered, &[1, 3][..]),
+            (
+                InboxQuery {
+                    cursor: Some(3),
+                    ..filtered
+                },
+                &[4, 6][..],
+            ),
+            (
+                InboxQuery {
+                    cursor: Some(5),
+                    ..filtered
+                },
+                &[5][..],
+            ),
+        ] {
             assert_eq!(
                 inbox::page(&db, ORG, &viewer, query)
                     .unwrap()
