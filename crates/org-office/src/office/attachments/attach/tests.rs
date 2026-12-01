@@ -15,13 +15,12 @@ use crate::{office::testkit, organization::testkit::CREATION_AT};
 
 const REPLAY_THREAD: &str = "attachment-replay";
 
-/// The replay's first clock read is at `staged_for`, after its initial receipt miss.
 struct PauseReplay {
     pause: Mutex<Option<(mpsc::Sender<()>, mpsc::Receiver<()>)>>,
 }
 
-impl Clock for PauseReplay {
-    fn now(&self) -> Timestamp {
+impl PauseReplay {
+    fn wait_on_replay_thread(&self) {
         if thread::current().name() == Some(REPLAY_THREAD) {
             let pause = self.pause.lock().unwrap().take();
             if let Some((reached, resume)) = pause {
@@ -29,8 +28,20 @@ impl Clock for PauseReplay {
                 resume.recv().unwrap();
             }
         }
+    }
+}
+
+impl Clock for PauseReplay {
+    fn now(&self) -> Timestamp {
+        self.wait_on_replay_thread();
         CREATION_AT
     }
+}
+
+#[derive(Clone, Copy)]
+enum PauseAt {
+    StageLookup,
+    KeptBytes,
 }
 
 fn committed_upload(office: &Office, owner: &str) -> String {
@@ -89,6 +100,7 @@ fn attach_params(
 
 fn attachment_replay_race(
     kind: AttachmentTargetKind,
+    pause_at: PauseAt,
     another_caller: bool,
     new_title: Option<&str>,
 ) -> (AttachmentResult, Result<AttachmentResult, ApiError>) {
@@ -107,9 +119,18 @@ fn attachment_replay_race(
 
     let (reached, paused) = mpsc::channel();
     let (resume, wait) = mpsc::channel();
-    office.clock = Arc::new(PauseReplay {
+    let pause = PauseReplay {
         pause: Mutex::new(Some((reached, wait))),
-    });
+    };
+    match pause_at {
+        // staged_for reads the clock after the initial receipt miss, before peeking.
+        PauseAt::StageLookup => office.clock = Arc::new(pause),
+        // staged_for checks acting-for after peeking and authorizing the upload.
+        PauseAt::KeptBytes => office.set_attachment_acting_for(Box::new(move |_| {
+            pause.wait_on_replay_thread();
+            None
+        })),
+    }
     let office = &office;
     thread::scope(move |scope| {
         let replay = thread::Builder::new()
@@ -137,7 +158,7 @@ fn attachment_replay_returns_the_receipt_committed_during_its_stage_lookup() {
         AttachmentTargetKind::Organization,
         AttachmentTargetKind::UserPrivate,
     ] {
-        let (original, replay) = attachment_replay_race(kind, false, None);
+        let (original, replay) = attachment_replay_race(kind, PauseAt::StageLookup, false, None);
         assert_eq!(replay.unwrap(), original);
     }
 }
@@ -148,10 +169,11 @@ fn attachment_replay_rechecks_request_and_caller_after_the_stage_disappears() {
         AttachmentTargetKind::Organization,
         AttachmentTargetKind::UserPrivate,
     ] {
-        let (_, replay) = attachment_replay_race(kind, false, Some("Different title"));
+        let (_, replay) =
+            attachment_replay_race(kind, PauseAt::StageLookup, false, Some("Different title"));
         assert_eq!(replay.unwrap_err().code, ErrorCode::OperationReused);
 
-        let (_, replay) = attachment_replay_race(kind, true, None);
+        let (_, replay) = attachment_replay_race(kind, PauseAt::StageLookup, true, None);
         let expected = if kind == AttachmentTargetKind::UserPrivate {
             ErrorCode::NotFound
         } else {
@@ -172,4 +194,44 @@ fn attachment_replay_returns_not_found_without_a_stage_or_receipt() {
     );
     let result = office.attachment_attach(&owner, params).unwrap();
     assert_eq!(result.unwrap_err().code, ErrorCode::NotFound);
+}
+
+#[test]
+fn attachment_replay_returns_the_receipt_when_kept_bytes_disappear_after_lookup() {
+    for kind in [
+        AttachmentTargetKind::Organization,
+        AttachmentTargetKind::UserPrivate,
+    ] {
+        let (original, replay) = attachment_replay_race(kind, PauseAt::KeptBytes, false, None);
+        assert_eq!(replay.unwrap(), original);
+
+        let (_, replay) =
+            attachment_replay_race(kind, PauseAt::KeptBytes, false, Some("Different title"));
+        assert_eq!(replay.unwrap_err().code, ErrorCode::OperationReused);
+    }
+}
+
+#[test]
+fn attachment_replay_preserves_kept_file_storage_errors_without_a_receipt() {
+    use std::{fs, io};
+
+    let office = Office::for_test(testkit::TestOffice::default());
+    let owner = testkit::request().1.owner_member_id;
+    let upload = committed_upload(&office, &owner);
+    let params = attach_params(&office, AttachmentTargetKind::UserPrivate, upload.clone());
+    let kept = office.attachments.staging.root().join(upload).join("kept");
+    fs::remove_file(&kept).unwrap();
+
+    let assert_storage_kind = |expected| {
+        let err = office
+            .attachment_attach(&owner, params.clone())
+            .unwrap_err();
+        let OfficeError::Storage(cause) = err else {
+            panic!("expected a storage error, got {err:?}");
+        };
+        assert_eq!(cause.downcast_ref::<io::Error>().unwrap().kind(), expected);
+    };
+    assert_storage_kind(io::ErrorKind::NotFound);
+    fs::create_dir(kept).unwrap();
+    assert_storage_kind(io::ErrorKind::InvalidInput);
 }

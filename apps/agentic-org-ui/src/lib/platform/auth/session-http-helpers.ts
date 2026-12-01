@@ -56,6 +56,26 @@ export const SIGN_OUT_ENDED: ReadonlySet<number> = new Set([401]);
 
 export type SessionSendRequest = AuthlessJsonHttpRequest;
 
+export function createSessionJsonRequests(
+	send: (request: SessionSendRequest) => Promise<GatewayReply>
+) {
+	return {
+		read(
+			path: string,
+			signal?: AbortSignal,
+			options?: Pick<SessionSendRequest, 'retainRefusalOnCancel'>
+		) {
+			return send({
+				method: 'GET',
+				path,
+				signal,
+				...(options?.retainRefusalOnCancel === true ? { retainRefusalOnCancel: true } : {})
+			});
+		},
+		submit: createSessionSubmit(send)
+	};
+}
+
 export function createSessionSubmit(send: (request: SessionSendRequest) => Promise<GatewayReply>) {
 	return (
 		path: string,

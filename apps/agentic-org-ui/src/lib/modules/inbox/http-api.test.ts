@@ -293,6 +293,32 @@ describe('createHttpInboxApi (real InboxListResult wire schema)', () => {
 		}
 	);
 
+	it.each([undefined, 'malformed', 'a'.repeat(64)])(
+		'requires an Office proof on a terminal first Snoozed page (%s)',
+		async (snapshot) => {
+			let items: { id: string; state: string }[] = [];
+			const http: GatewayHttpTransport = {
+				read: async () => ok({ items: [] }),
+				submit: async (path) =>
+					path === CHAT_INBOX_PATH ? ok({ items, snoozed_snapshot: snapshot }) : ok({ items: [] })
+			};
+			const api = createHttpInboxApi({ http });
+			const receiveCoverage = vi.fn();
+			const complete = snapshot === 'a'.repeat(64);
+
+			await api.list(ORG, undefined, undefined, receiveCoverage);
+			expect(receiveCoverage).toHaveBeenLastCalledWith(
+				complete ? { messageIds: [], complete } : undefined
+			);
+			items = [{ id: 'still-snoozed', state: 'snoozed' }];
+			await api.list(ORG, undefined, undefined, receiveCoverage);
+			expect(receiveCoverage).toHaveBeenLastCalledWith({
+				messageIds: ['still-snoozed'],
+				complete
+			});
+		}
+	);
+
 	it('merges paginated snoozed chat items on real { result } envelope, marks non-msg unsnoozeable, surfaces snoozed errors, and routes defer/unsnooze (TASK-81)', async () => {
 		const submit = vi.fn().mockImplementation(async (path: string, body?: { cursor?: number }) => {
 			if (path === CHAT_INBOX_PATH) {

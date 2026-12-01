@@ -41,11 +41,39 @@ export interface DispatchContext {
 	viewerId?: string;
 }
 
+export function conversationListingIds(result: Rec): Set<string> {
+	const ids = new Set<string>();
+	// The Office contract is an unpaginated inventory. Unrecognized or broken shapes
+	// cannot establish that an earlier conversation was withdrawn.
+	if (Array.isArray(result.conversations) && Object.keys(result).length === 1) {
+		for (const entry of result.conversations) {
+			const record = asRec(entry);
+			const id = asStr(record?.id);
+			const kind = record?.kind;
+			if (
+				!id ||
+				id.trim() !== id ||
+				ids.has(id) ||
+				(kind !== undefined && kind !== 'dm' && kind !== 'group_dm' && kind !== 'channel')
+			)
+				break;
+			ids.add(id);
+		}
+		if (ids.size === result.conversations.length) return ids;
+	}
+	throw {
+		source: 'api',
+		code: 'unavailable',
+		message: 'Conversations could not be loaded.'
+	} satisfies ChatRefusal;
+}
+
 export async function safeRead(
 	http: GatewayHttpTransport,
 	path: string,
 	fallbackMessage: string,
-	signal?: AbortSignal
+	signal?: AbortSignal,
+	onDenied?: () => void
 ): Promise<Rec> {
 	let reply: GatewayReply;
 	try {
@@ -54,6 +82,8 @@ export async function safeRead(
 		if (signal?.aborted) throw err;
 		throw { source: 'api', code: 'unavailable', message: fallbackMessage } satisfies ChatRefusal;
 	}
+	if (reply.status === 403 || reply.status === 404) onDenied?.();
+	signal?.throwIfAborted();
 	return unwrapChatReply(reply, fallbackMessage);
 }
 

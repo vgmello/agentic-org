@@ -84,7 +84,14 @@ function subscribeMessagingFeeds(organizationId: string, listener: () => void): 
 
 const gatewayChatApi = createHttpChatApi({
 	http: {
-		read: (path, signal) => appSession.controller().read(path, signal),
+		read: (path, signal) =>
+			appSession
+				.controller()
+				.read(
+					path,
+					signal,
+					path.endsWith('/chat/conversations') ? { retainRefusalOnCancel: true } : undefined
+				),
 		submit: (path, body, signal) =>
 			appSession
 				.controller()

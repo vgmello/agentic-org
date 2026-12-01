@@ -174,13 +174,13 @@ export async function appendSnoozedChatItems(
 		for (let page = 0; page < 20; page += 1) {
 			const res = await fetchSnoozedPage(deps, path, cursor, signal);
 			if (!res) break;
-			if (cursor === undefined) {
-				snapshot = res.snapshot;
-			} else {
-				// A numeric offset only covers absence across pages of the same ordered list.
-				consistent &&= snapshot !== undefined && res.snapshot === snapshot;
-			}
-			consistent &&= res.valid && res.messageIds.every((id) => !observed.has(id));
+			if (cursor === undefined) snapshot = res.snapshot;
+			// A delegated or legacy reply supplies no proof, even for one page.
+			consistent &&=
+				snapshot !== undefined &&
+				res.snapshot === snapshot &&
+				res.valid &&
+				res.messageIds.every((id) => !observed.has(id));
 			for (const id of res.messageIds) observed.add(id);
 			mergeSnoozedEntries(res.items, asOf, prevByMsgId, seenMsgIds, mapped);
 			if (res.nextCursor === undefined) {

@@ -2,7 +2,10 @@ import { describe, expect, it, vi } from 'vitest';
 import type { GatewayHttpTransport, GatewayReply } from '$lib/platform/http/gateway-errors';
 import { chatApi as reexportedChatApi } from '$lib/modules/chat/api';
 import { createJsonHttp } from '$lib/platform/http/json-http';
-import { createSessionSubmit } from '$lib/platform/auth/session-http-helpers';
+import {
+	createSessionJsonRequests,
+	createSessionSubmit
+} from '$lib/platform/auth/session-http-helpers';
 import { chatApi as messagingChatApi } from './api';
 import { createHttpChatApi } from './http-api';
 
@@ -502,6 +505,55 @@ describe('createHttpChatApi (real Rust BFF wire shapes)', () => {
 		}
 	);
 
+	it.each([403, 404])(
+		'retains a cancelled Chat inventory HTTP %s through the JSON transport',
+		async (status) => {
+			const readingBody = Promise.withResolvers<void>();
+			const abort = new AbortController();
+			let mode: 'visible' | 'refused' | 'unavailable' = 'visible';
+			const send = createJsonHttp({
+				origin: 'http://localhost:4173',
+				timeoutMs: 2000,
+				maxRequestBytes: 1000,
+				maxResponseBytes: 1000,
+				fetch: async () => {
+					if (mode === 'visible')
+						return Response.json(ok({ conversations: [{ id: 'mounted' }] }).body);
+					if (mode === 'unavailable') return Response.json({}, { status: 503 });
+					return new Response(
+						new ReadableStream({ pull: () => readingBody.resolve() }, { highWaterMark: 0 }),
+						{ status, headers: { 'Content-Type': 'application/json' } }
+					);
+				}
+			});
+			const { read } = createSessionJsonRequests((request) =>
+				send({ ...request, proof: 'opaque-proof' })
+			);
+			const api = createHttpChatApi({
+				http: {
+					read: (path, signal) =>
+						path.endsWith('/conversations')
+							? read(path, signal, { retainRefusalOnCancel: true })
+							: Promise.resolve(ok({ channels: [] })),
+					submit: async () => ok({ messages: [] })
+				}
+			});
+			const listener = vi.fn();
+			api.subscribeConversationDenials(ORG, listener);
+			await api.snapshot(ORG);
+
+			mode = 'refused';
+			const denial = api.snapshot(ORG, abort.signal);
+			const rejected = expect(denial).rejects.toHaveProperty('name', 'AbortError');
+			await readingBody.promise;
+			mode = 'unavailable';
+			abort.abort();
+			await expect(api.snapshot(ORG)).rejects.toMatchObject({ code: 'unavailable' });
+			await rejected;
+			expect(listener).toHaveBeenCalledExactlyOnceWith('mounted');
+		}
+	);
+
 	it('keeps the previous withdrawal after a successful history response is cancelled', async () => {
 		const history = Promise.withResolvers<GatewayReply>();
 		const refusal = { status: 403, body: {} };
@@ -700,6 +752,41 @@ describe('createHttpChatApi (real Rust BFF wire shapes)', () => {
 		await expect(mounted).rejects.toMatchObject({ code: 'unavailable' });
 		expect(denied).toHaveBeenCalledExactlyOnceWith('known');
 		expect(subscriber).toHaveBeenCalledExactlyOnceWith('known');
+	});
+
+	it.each([403, 404])('withdraws the inventory on a late HTTP %s refusal', async (status) => {
+		const call = `${BASE}/conversations`;
+		const visible = ok({ conversations: [{ id: 'known', kind: 'group_dm' }] });
+		const http = makeHttp(
+			{ [call]: visible },
+			{
+				[`${BASE}/messages/list`]: () => ok({ messages: [{ id: 'm1', conversation_id: 'known' }] })
+			}
+		);
+		const api = createHttpChatApi({ http });
+		const read = vi.spyOn(http, 'read');
+		const subscriber = vi.fn();
+		const unrelated = vi.fn();
+		api.subscribeConversationDenials(ORG, subscriber);
+		api.subscribeConversationDenials('other-org', unrelated);
+		const older = Promise.withResolvers<GatewayReply>();
+		const pending = Promise.withResolvers<GatewayReply>();
+		const denied = vi.fn();
+		read.mockReturnValueOnce(older.promise);
+		const refusal = api.snapshot(ORG, undefined, undefined, denied, ['mounted']);
+		expect((await api.snapshot(ORG)).state.messages.map(({ id }) => id)).toEqual(['m1']);
+		read.mockReturnValueOnce(pending.promise);
+		const grant = api.snapshot(ORG);
+		const grantRejected = expect(grant).rejects.toMatchObject({ code: 'unavailable' });
+
+		older.resolve({ status, body: {} });
+		await expect(refusal).rejects.toMatchObject({ source: 'api' });
+		expect(denied.mock.calls).toEqual([['known'], ['mounted']]);
+		expect(subscriber.mock.calls).toEqual(denied.mock.calls);
+		expect(unrelated).not.toHaveBeenCalled();
+		pending.resolve(visible);
+		await grantRejected;
+		expect((await api.snapshot(ORG)).state.messages.map(({ id }) => id)).toEqual(['m1']);
 	});
 
 	it.each([

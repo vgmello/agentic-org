@@ -1,9 +1,10 @@
-import { asNum, asRec, asStr, type Rec } from '$lib/platform/http/decode';
+import { asNum, asRec, asStr } from '$lib/platform/http/decode';
 import type { GatewayHttpTransport } from '$lib/platform/http/gateway-errors';
 import type { ChatApi, LinkedChatThread } from './api';
 import {
 	CALL_HANDLERS,
 	collectMessages,
+	conversationListingIds,
 	forgetConversation,
 	mergeConversations,
 	readChatMessagesPage,
@@ -20,33 +21,6 @@ export interface HttpChatApiOptions {
 	subscribe?: (organizationId: string, listener: () => void) => () => void;
 	viewerId?: (organizationId: string) => string | undefined;
 	sessionGeneration?: () => number;
-}
-
-function conversationListingIds(result: Rec): Set<string> {
-	const ids = new Set<string>();
-	// The Office contract is an unpaginated inventory. Unrecognized or broken shapes
-	// cannot establish that an earlier conversation was withdrawn.
-	if (Array.isArray(result.conversations) && Object.keys(result).length === 1) {
-		for (const entry of result.conversations) {
-			const record = asRec(entry);
-			const id = asStr(record?.id);
-			const kind = record?.kind;
-			if (
-				!id ||
-				id.trim() !== id ||
-				ids.has(id) ||
-				(kind !== undefined && kind !== 'dm' && kind !== 'group_dm' && kind !== 'channel')
-			)
-				break;
-			ids.add(id);
-		}
-		if (ids.size === result.conversations.length) return ids;
-	}
-	throw {
-		source: 'api',
-		code: 'unavailable',
-		message: 'Conversations could not be loaded.'
-	} satisfies ChatRefusal;
 }
 
 function readError(err: unknown, fallback: string): string {
@@ -208,7 +182,16 @@ export function createHttpChatApi({
 			cache.listing.ids.delete(id);
 			confirmWithdrawal(id);
 		};
-		return { cache, ensureActive, forget, confirmWithdrawal, denyMessageRead };
+		const denyInventory = (known: readonly string[], notify: (id: string) => void) => {
+			ensureSession(generation);
+			const withdrawn = new Set([...cache.listing.ids, ...known]);
+			cache.listing = { seq: ++cache.snapshotSeq, ids: new Set() };
+			for (const id of withdrawn) {
+				denyMessageRead(id);
+				notify(id);
+			}
+		};
+		return { cache, ensureActive, forget, confirmWithdrawal, denyMessageRead, denyInventory };
 	}
 
 	function notifyLocal(orgId: string) {
@@ -224,10 +207,8 @@ export function createHttpChatApi({
 			knownConversationIds?: readonly string[]
 		): Promise<ChatSnapshot> {
 			const base = `/api/v1/organizations/${encodeURIComponent(organizationId)}/chat`;
-			const { cache, ensureActive, forget, confirmWithdrawal, denyMessageRead } = scopedRead(
-				organizationId,
-				signal
-			);
+			const { cache, ensureActive, forget, confirmWithdrawal, denyMessageRead, denyInventory } =
+				scopedRead(organizationId, signal);
 			const seq = ++cache.snapshotSeq;
 			const denied = new Set<string>();
 			const notifyDenial = (id: string) => {
@@ -253,7 +234,9 @@ export function createHttpChatApi({
 				} satisfies ChatRefusal;
 			};
 			const [convRes, chanRes] = await Promise.all([
-				safeRead(http, `${base}/conversations`, 'Conversations could not be loaded.', signal),
+				safeRead(http, `${base}/conversations`, 'Conversations could not be loaded.', signal, () =>
+					denyInventory(knownConversationIds ?? [], notifyDenial)
+				),
 				safeRead(http, `${base}/channels`, 'Channels could not be loaded.', signal).catch((err) => {
 					if (signal?.aborted) throw err;
 					return { channels: [] };

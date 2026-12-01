@@ -464,7 +464,8 @@ test('TASK-98.5: an unavailable Chat thread never falls back to the main compose
 	await expect(page).toHaveURL(target.href);
 });
 
-type OfficeHistoryMode = 'recent' | 'older' | 'older-snoozed' | 'retry' | 'denied' | 'omitted';
+type OfficeHistoryMode =
+	'recent' | 'older' | 'older-snoozed' | 'retry' | 'denied' | 'omitted' | 'inventory-refused';
 
 async function openOfficeHistory(page: Page, mode: OfficeHistoryMode, query = '') {
 	await page.clock.install();
@@ -514,29 +515,30 @@ async function openOfficeHistory(page: Page, mode: OfficeHistoryMode, query = ''
 			const ok = (result: unknown) => ({ status: 200, body: { result } });
 			const adapter = createHttpChatApi({
 				http: {
-					read: async (path: string) =>
-						path.endsWith('/conversations')
-							? ok({
-									conversations: [
-										{
-											id: conversation,
-											kind: 'channel',
-											name: 'release-v1',
-											is_member: true,
-											members,
-											read_at: '2026-11-26T00:00:00Z'
-										},
-										{
-											id: sibling,
-											kind: 'channel',
-											name: 'other-history',
-											is_member: true,
-											members,
-											read_at: '2026-11-26T00:00:00Z'
-										}
-									].filter(({ id }) => control.mode !== 'omitted' || id !== conversation)
-								})
-							: ok({ channels: [] }),
+					read: async (path: string) => {
+						if (!path.endsWith('/conversations')) return ok({ channels: [] });
+						if (control.mode === 'inventory-refused') return { status: 403, body: {} };
+						return ok({
+							conversations: [
+								{
+									id: conversation,
+									kind: 'channel',
+									name: 'release-v1',
+									is_member: true,
+									members,
+									read_at: '2026-11-26T00:00:00Z'
+								},
+								{
+									id: sibling,
+									kind: 'channel',
+									name: 'other-history',
+									is_member: true,
+									members,
+									read_at: '2026-11-26T00:00:00Z'
+								}
+							].filter(({ id }) => control.mode !== 'omitted' || id !== conversation)
+						});
+					},
 					submit: async (
 						_path: string,
 						input: {
@@ -838,6 +840,25 @@ test('CHAT-REVOKED-LISTING: an omitted conversation is withdrawn despite an unre
 	await expect(page.getByTestId('composer')).toHaveCount(0);
 	await go(page, 'other-history');
 	await expect(page.getByText('Independent conversation history')).toBeVisible();
+});
+
+test('CHAT-INVENTORY-REFUSAL: Office refusal removes a mounted thread and its file', async ({
+	page
+}) => {
+	await openOfficeHistory(page, 'recent');
+	await openVisibleReply(page);
+	const thread = page.getByTestId('thread-panel');
+	await expect(thread.getByText('release-evidence.pdf')).toBeVisible();
+	const href = page.url();
+
+	await setOfficeHistory(page, 'inventory-refused');
+	await page.clock.fastForward(30_000);
+	await expect(page.getByTestId('chat-thread-unavailable')).toBeVisible();
+	await expect(thread).toHaveCount(0);
+	await expect(page.getByText('release-evidence.pdf')).toHaveCount(0);
+	await expect(page.getByTestId('composer')).toHaveCount(0);
+	await expect(page).toHaveURL(href);
+	await shot(page, 'chat-inventory-refused');
 });
 
 test('CHAT-LINKED-THREAD-ISOLATION: linked Retry works while unrelated history returns 503', async ({

@@ -11,6 +11,7 @@ const MAPPED_MESSAGE = {
 	]
 };
 
+const SNAPSHOT = 'a'.repeat(64);
 const ok = (result: unknown): GatewayReply => ({ status: 200, body: { result } });
 const open = {
 	ref: 'hq:msg:already-projected',
@@ -39,7 +40,8 @@ function fixture(...responses: GatewayReply[]) {
 it('reports separate coverage from raw IDs even if a unified item prevents a duplicate projection', async () => {
 	const { api, onOpen, onSnoozed } = fixture(
 		ok({
-			items: [MAPPED_MESSAGE, { id: 'already-projected', state: 'snoozed' }]
+			items: [MAPPED_MESSAGE, { id: 'already-projected', state: 'snoozed' }],
+			snoozed_snapshot: SNAPSHOT
 		})
 	);
 	const items = await api.list('org', undefined, onOpen, onSnoozed);
@@ -58,7 +60,7 @@ it('reports separate coverage from raw IDs even if a unified item prevents a dup
 });
 
 it('reports an empty authoritative Snoozed listing when the first page is empty', async () => {
-	const { api, onSnoozed } = fixture(ok({ items: [] }));
+	const { api, onSnoozed } = fixture(ok({ items: [], snoozed_snapshot: SNAPSHOT }));
 	await api.list('org', undefined, undefined, onSnoozed);
 	expect(onSnoozed).toHaveBeenCalledWith({ messageIds: [], complete: true });
 });
@@ -67,11 +69,11 @@ it.each([
 	['failed', { status: 503, body: { error: { code: 'unavailable' } } }],
 	['not found', { status: 404, body: {} }],
 	['unsupported', { status: 501, body: {} }],
-	['invalid items', ok({ items: null })],
-	['malformed cursor', ok({ items: [], next_cursor: '10' })],
-	['malformed raw record', ok({ items: [{ state: 'snoozed' }] })],
-	['wrong state', ok({ items: [{ id: 'msg', state: 'read' }] })],
-	['degraded', ok({ items: [], degraded: ['mailbox'] })]
+	['invalid items', ok({ items: null, snoozed_snapshot: SNAPSHOT })],
+	['malformed cursor', ok({ items: [], next_cursor: '10', snoozed_snapshot: SNAPSHOT })],
+	['malformed raw record', ok({ items: [{ state: 'snoozed' }], snoozed_snapshot: SNAPSHOT })],
+	['wrong state', ok({ items: [{ id: 'msg', state: 'read' }], snoozed_snapshot: SNAPSHOT })],
+	['degraded', ok({ items: [], degraded: ['mailbox'], snoozed_snapshot: SNAPSHOT })]
 ])('withholds Snoozed coverage when the first read is %s', async (_label, reply) => {
 	const { api, onOpen, onSnoozed } = fixture(reply);
 	await api.list('org', undefined, onOpen, onSnoozed);
