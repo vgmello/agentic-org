@@ -35,7 +35,7 @@ use org_store::testkit::FakeCustody;
 use org_store::{DurablePath, Files, Id, StoreError, SystemClock, WriterAuthority};
 
 use super::a2a_messaging::{hire_agent_at, sat_custody, setup_provider_on_hq};
-use super::org_event_bursts::{fixture, Fixture};
+use super::org_event_bursts::{fixture, publish_hq_journal, publish_satellite_journal, Fixture};
 use crate::federation::SatelliteSyncSession;
 use crate::snapshot_transfer::sync_initial_snapshot_in_batches;
 
@@ -259,7 +259,7 @@ fn before_the_move(
             tasks.push(task);
         }
     }
-    hq.sync_store().unwrap();
+    publish_hq_journal(hq);
     session.pull_org_events().unwrap();
     let sat = &f.sat;
     assert!(holds(sat, &format!("{}/team.yaml", teams.old_b())));
@@ -271,8 +271,7 @@ fn before_the_move(
     }
     let offline = create_task(sat, owner, &teams.c, "Made offline");
     comment(sat, owner, &offline);
-    sat.sync_store().unwrap();
-    sat.sync_satellite_work_outbox().unwrap();
+    publish_satellite_journal(sat);
     (teams, person, tasks, offline)
 }
 
@@ -577,7 +576,7 @@ fn members_before_the_moves(
         write_document(hq, owner, DocumentKindWire::Process, &teams.b),
         write_document(hq, owner, DocumentKindWire::Standard, &teams.c),
     ];
-    hq.sync_store().unwrap();
+    publish_hq_journal(hq);
     session.pull_org_events().unwrap();
     let sat = &f.sat;
     let mut held = vec![

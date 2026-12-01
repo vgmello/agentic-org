@@ -15,7 +15,7 @@ use org_proto::directory::{
     MemberPresence, MemberPresenceChangedData, StatusSetParams, StatusSetResult,
 };
 use org_proto::msg::{HeaderPage, MessageHeader};
-use org_proto::org::OrgChangedData;
+use org_proto::org::{OrgChangedData, Position};
 use org_proto::{ApiError, ErrorCode};
 use org_store::Id;
 
@@ -31,11 +31,11 @@ use crate::{
         ChannelCreateOp, ChannelMembershipOp, ChannelMessagesForCallerRead, ChannelMessagesRawRead,
         ChatInboxRead, ChatMarkReadOp, ChatMessagesRead, ChatMuteOp, ChatReactOp,
         ClaimMailboxReadOp, CommitMailboxMessageOp, ConversationByIdRead,
-        DeliverAnswerCandidatesOp, DmOpenOp, FindReplyForAskRead, GetMailboxMessageRead,
-        InspectAskStatusRead, ListActiveSnoozeDeadlinesRead, ListChannelsRead,
-        ListConversationsRead, ListMailboxHeadersRead, MailboxCheckNotifyOp, MailboxDeferOp,
-        MailboxUnsnoozeOp, MailboxUpdateStateOp, MsgAcceptOp, MsgWithdrawOp, OpenOwnerInboxRead,
-        OrgChangesAfterRead, PeekUnreadRead,
+        DeliverAnswerCandidatesOp, DirectoryGeneration, DmOpenOp, FindReplyForAskRead,
+        GetMailboxMessageRead, InspectAskStatusRead, ListActiveSnoozeDeadlinesRead,
+        ListChannelsRead, ListConversationsRead, ListMailboxHeadersRead, MailboxCheckNotifyOp,
+        MailboxDeferOp, MailboxUnsnoozeOp, MailboxUpdateStateOp, MsgAcceptOp, MsgWithdrawOp,
+        OpenOwnerInboxRead, OrgChangesAfterRead, OrgReplayCanResumeRead, PeekUnreadRead,
     },
     time,
 };
@@ -80,7 +80,21 @@ impl Office {
                 limit,
             })
             .map_err(storage)?;
-        Ok(rows)
+        rows.map_err(|_| OfficeError::SnapshotRequired)
+    }
+
+    /// The replay head without loading the organization's teams, members, or projects.
+    pub fn org_position(&self) -> Result<Position, OfficeError> {
+        let (generation, _) = self.store.read(DirectoryGeneration).map_err(storage)?;
+        Ok(crate::structure::snapshot::position(generation))
+    }
+
+    /// A bounded cursor check. False means the caller must take a fresh snapshot.
+    pub fn can_resume_org_changes(&self, after: Position) -> Result<bool, OfficeError> {
+        self.store
+            .read(OrgReplayCanResumeRead { after })
+            .map(|(valid, _)| valid)
+            .map_err(storage)
     }
 
     /// Canonical journal incarnation of this open office store.

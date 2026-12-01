@@ -106,6 +106,8 @@ impl SatelliteSyncSession {
 
     /// Pulls and applies any new HQ organization events since our current checkpoint, verifying
     /// initial-snapshot state, hash chain, codec, and typed delta BEFORE mutating files (`TASK-52` H-10).
+    /// HQ publishes one bounded native journal batch before serving available events. Persistent
+    /// sessions repeat pulls/push handling until the native backlog has been published and applied.
     pub fn pull_org_events(&mut self) -> Result<usize, String> {
         if self
             .office
@@ -160,8 +162,8 @@ impl SatelliteSyncSession {
         apply_satellite_org_event_frames(&self.office, &self.hq_peer, std::mem::take(burst))
     }
 
-    /// Pushes all pending local work outbox entries to HQ (draining any un-enqueued local satellite
-    /// task journal entries first, `TASK-52` H-6) and verifies `WorkAck` proof before pruning.
+    /// Publishes one bounded batch of local satellite task journal entries, then pushes the
+    /// queued work outbox to HQ and verifies `WorkAck` proof before pruning (`TASK-52` H-6).
     pub fn flush_work_outbox(&mut self) -> Result<usize, String> {
         flush_satellite_work_outbox(self)
     }

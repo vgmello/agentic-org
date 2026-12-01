@@ -13,5 +13,6 @@ pub mod owner;
 pub mod ports;
 pub mod projector;
 pub mod records;
+pub mod replay;
 #[cfg(any(test, feature = "testkit"))]
 pub mod testkit;

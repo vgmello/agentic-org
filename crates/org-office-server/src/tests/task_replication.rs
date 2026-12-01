@@ -12,7 +12,9 @@ use org_office::Office;
 use org_proto::tasks::{TaskInspectResult, TasksChecklistAddParams, TasksCommentParams};
 use org_store::{DurablePath, Files};
 
-use super::org_event_bursts::{create_task, files_of, fixture, hq_events_after, sat_position};
+use super::org_event_bursts::{
+    create_task, files_of, fixture, hq_events_after, publish_hq_journal, sat_position,
+};
 use crate::federation::SatelliteSyncSession;
 
 fn add_step(office: &Office, actor: &str, task: &str, text: &str) -> String {
@@ -69,7 +71,7 @@ fn a_paged_snapshot_brings_an_hq_tasks_child_only_history_past_the_satellites() 
         comment(&f.hq, &f.owner, &task, "Before"),
     ];
     // Committed changes are published once flushed.
-    f.hq.sync_store().unwrap();
+    publish_hq_journal(&f.hq);
     let mut session = SatelliteSyncSession::connect(Arc::clone(&f.sat)).unwrap();
     session.pull_org_events().unwrap();
     assert_eq!(inspect(&f.sat, &task).task.revision, 3);

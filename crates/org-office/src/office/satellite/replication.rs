@@ -1,7 +1,11 @@
 //! Replicated `state/` application on satellites, HQ ingest of satellite work batches, and
 //! the org journal and satellite work outbox feeds into `org-sync`.
 
-use std::collections::BTreeMap;
+use std::{
+    collections::BTreeMap,
+    num::NonZeroUsize,
+    time::{Duration, Instant},
+};
 
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use org_store::{Actor, DurablePath, Id, Outcome};
@@ -19,6 +23,27 @@ use super::work_ingest::{
     validate_typed_work_files_against_hq, validate_work_file_paths, ReadOfficeCodesOp,
 };
 use super::ReplicatedFileBatch;
+
+/// Ordinary publication returns to its caller between these batches, releasing the
+/// federation lock. The time bound is cooperative: one atomic publication may overrun it.
+#[derive(Clone, Copy)]
+struct JournalBatchBudget {
+    entries: NonZeroUsize,
+    bytes: NonZeroUsize,
+    elapsed: Duration,
+}
+
+const JOURNAL_BATCH_BUDGET: JournalBatchBudget = JournalBatchBudget {
+    entries: NonZeroUsize::new(64).expect("nonzero journal batch"),
+    bytes: NonZeroUsize::new(4 * 1024 * 1024).expect("nonzero journal byte budget"),
+    elapsed: Duration::from_millis(10),
+};
+
+struct JournalBatchProgress {
+    from: u64,
+    through: u64,
+    published: usize,
+}
 
 impl Office {
     /// Applies an HQ-authoritative batch of `state/` files onto this satellite's `org-store`.
@@ -148,10 +173,12 @@ impl Office {
         }
     }
 
-    /// Publishes any custody-confirmed, un-replicated HQ `org-store` journal entries under
+    /// Publishes one bounded batch of custody-confirmed HQ `org-store` journal entries under
     /// `state/` as typed `org-sync` `OrgEvent` deltas using the durable `ARCH-03` consumer
     /// `"org-sync-hq"`, atomically recording `(journal_incarnation, ordinal)` in one transaction
     /// and splitting oversized multi-file entries within `MAX_EVENT_PAYLOAD_BYTES` (`TASK-52` H-12/M-16).
+    /// The persistent session calls again even if a filtered batch publishes no events.
+    /// This does not drain an arbitrarily large backlog in one call.
     pub fn sync_org_journal_to_replication(&self) -> Result<usize, OfficeError> {
         if self.info.role != OfficeRole::Hq {
             return Ok(0);
@@ -161,12 +188,13 @@ impl Office {
             .lock()
             .unwrap_or_else(|e| e.into_inner());
         let confirmed = self.store.status().confirmed;
-        sync_org_journal_locked_up_to(self, confirmed)
+        Ok(sync_org_journal_batch_locked_up_to(self, confirmed, JOURNAL_BATCH_BUDGET)?.published)
     }
 
-    /// Feeds locally accepted satellite task journal entries into this satellite's durable
+    /// Feeds one bounded batch of locally accepted satellite task journal entries into its durable
     /// `org-sync` work outbox via the `ARCH-03` consumer `"org-sync-work-outbox"`, skipping entries
-    /// produced by inbound HQ replication applies (`TASK-52` H-6).
+    /// produced by inbound HQ replication applies (`TASK-52` H-6). The persistent session
+    /// retries on every tick, including after a filtered batch publishes no work records.
     pub fn sync_satellite_work_outbox(&self) -> Result<usize, OfficeError> {
         if self.info.role != OfficeRole::Satellite {
             return Ok(0);
@@ -175,29 +203,54 @@ impl Office {
             .federation_io_lock
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        sync_satellite_work_outbox_locked(self)
+        Ok(sync_satellite_work_outbox_locked(self, JOURNAL_BATCH_BUDGET)?.published)
     }
 }
 
+/// Snapshot capture must cover its entire frozen materialized boundary before pairing
+/// the checkpoint with files. Bound each read, but deliberately drain the fixed target
+/// while the caller retains its snapshot/federation locks.
 pub(super) fn sync_org_journal_locked_up_to(
     office: &Office,
     max_ordinal: u64,
 ) -> Result<usize, OfficeError> {
-    let wm = office.register_replication_consumer("org-sync-hq")?;
-    let entries = office.store.entries_after_contiguous(wm).map_err(storage)?;
-    if entries.is_empty() {
-        return Ok(0);
+    let mut published = 0;
+    loop {
+        let progress =
+            sync_org_journal_batch_locked_up_to(office, max_ordinal, JOURNAL_BATCH_BUDGET)?;
+        published += progress.published;
+        if progress.through >= max_ordinal {
+            return Ok(published);
+        }
+        if progress.through == progress.from {
+            return Err(OfficeError::Invalid(
+                "snapshot journal boundary is unavailable",
+            ));
+        }
     }
+}
+
+fn sync_org_journal_batch_locked_up_to(
+    office: &Office,
+    max_ordinal: u64,
+    budget: JournalBatchBudget,
+) -> Result<JournalBatchProgress, OfficeError> {
+    let started = Instant::now();
+    let wm = office.register_replication_consumer("org-sync-hq")?;
+    let entries = office
+        .store
+        .entries_after_contiguous_batch(wm, max_ordinal, budget.entries, budget.bytes)
+        .map_err(storage)?;
     let incarnation = office.identity.journal_incarnation.as_str().to_owned();
     let codec = org_sync_proto::Codec::new("org.native.changes", 1)
         .map_err(|_| OfficeError::Invalid("codec"))?;
     let mut published = 0usize;
     let mut last_ordinal = wm;
     for entry in entries {
-        let ord = entry.ordinal();
-        if ord > max_ordinal {
+        if last_ordinal > wm && started.elapsed() >= budget.elapsed {
             break;
         }
+        let ord = entry.ordinal();
         let files: Vec<(String, Option<String>)> = entry
             .versions()
             .filter(|fv| is_hq_org_event_version(fv.path, fv.bytes))
@@ -222,7 +275,11 @@ pub(super) fn sync_org_journal_locked_up_to(
     if last_ordinal > wm {
         office.advance_replication_consumer("org-sync-hq", last_ordinal)?;
     }
-    Ok(published)
+    Ok(JournalBatchProgress {
+        from: wm,
+        through: last_ordinal,
+        published,
+    })
 }
 
 /// Checkpoint-consistent snapshot of HQ's authoritative `state/` files (`TASK-52` P2-8).
@@ -332,12 +389,23 @@ fn chunk_org_delta_payloads(
     Ok(chunks)
 }
 
-fn sync_satellite_work_outbox_locked(office: &Office) -> Result<usize, OfficeError> {
+fn sync_satellite_work_outbox_locked(
+    office: &Office,
+    budget: JournalBatchBudget,
+) -> Result<JournalBatchProgress, OfficeError> {
+    let started = Instant::now();
     let wm = office.register_replication_consumer("org-sync-work-outbox")?;
     let confirmed = office.store.status().confirmed;
-    let entries = office.store.entries_after_contiguous(wm).map_err(storage)?;
+    let entries = office
+        .store
+        .entries_after_contiguous_batch(wm, confirmed, budget.entries, budget.bytes)
+        .map_err(storage)?;
     if entries.is_empty() {
-        return Ok(0);
+        return Ok(JournalBatchProgress {
+            from: wm,
+            through: wm,
+            published: 0,
+        });
     }
     let (codes, _) = office.store.read(ReadOfficeCodesOp).map_err(storage)?;
     let local_codes: std::collections::BTreeSet<String> = codes
@@ -351,10 +419,10 @@ fn sync_satellite_work_outbox_locked(office: &Office) -> Result<usize, OfficeErr
     let mut enqueued = 0usize;
     let mut last_ordinal = wm;
     for entry in entries {
-        let ord = entry.ordinal();
-        if ord > confirmed {
+        if last_ordinal > wm && started.elapsed() >= budget.elapsed {
             break;
         }
+        let ord = entry.ordinal();
         let from_replication = is_replicated_journal_entry(&entry, office.replication.as_ref());
         if !from_replication {
             let task_versions: Vec<(&DurablePath, Option<&[u8]>)> = entry
@@ -390,7 +458,11 @@ fn sync_satellite_work_outbox_locked(office: &Office) -> Result<usize, OfficeErr
     if last_ordinal > wm {
         office.advance_replication_consumer("org-sync-work-outbox", last_ordinal)?;
     }
-    Ok(enqueued)
+    Ok(JournalBatchProgress {
+        from: wm,
+        through: last_ordinal,
+        published: enqueued,
+    })
 }
 
 struct ReadTaskOfficeCodeOp(Id);
@@ -515,3 +587,6 @@ pub(crate) fn reconcile_satellite_replication_on_open(
 #[cfg(test)]
 #[path = "replication_tests.rs"]
 mod work_outbox_filter_tests;
+
+#[cfg(test)]
+mod journal_batch_tests;

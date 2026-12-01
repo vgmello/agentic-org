@@ -42,8 +42,18 @@ CREATE TABLE store_receipts (
   ordinal INTEGER NOT NULL CHECK (ordinal >= 0),
   at INTEGER NOT NULL CHECK (at >= 0),
   reply BLOB NOT NULL,
+  org_seq INTEGER CHECK (org_seq >= 1),
+  org_replay_unknown INTEGER NOT NULL CHECK (org_replay_unknown IN (0, 1)),
   CHECK ((actor_kind = 'employee') = (actor_id IS NOT NULL))
 ) STRICT, WITHOUT ROWID;
+CREATE INDEX store_receipts_org_seq ON store_receipts(org_seq, ordinal, operation_id)
+  WHERE org_seq IS NOT NULL;
+CREATE INDEX store_receipts_org_ordinal ON store_receipts(ordinal, org_seq)
+  WHERE org_seq IS NOT NULL;
+CREATE INDEX store_receipts_org_unknown ON store_receipts(ordinal)
+  WHERE org_replay_unknown = 1;
+CREATE INDEX employees_active_people ON employees(organization_id, id)
+  WHERE kind = 'person' AND status = 'active';
 ";
 
 /// How the adapter writes values into its own tables: the cursor's text, a receipt's
@@ -51,7 +61,7 @@ CREATE TABLE store_receipts (
 /// this number is the third part of the digest. Add one on ANY change to what the adapter
 /// encodes into a column or how (`receipts.rs`, `organization.rs`): a projection written
 /// the old way is then recognized and rebuilt instead of being misread.
-const ADAPTER_FORMAT: u32 = 3;
+const ADAPTER_FORMAT: u32 = 4;
 
 /// All the DDL a projection is made from, in the order it is loaded, and the format of
 /// what the adapter writes into it.

@@ -140,7 +140,7 @@ fn federation_serves_a_satellite_the_file_of_an_hq_message_or_answer_and_never_a
     let (_, profile) = setup_provider_on_hq(&hq, &owner);
     let sat_id = sat.info().office_id.clone();
     let ben = hire_agent_at(&hq, &owner, &team, &sat_id, &profile, "Ben", "ben");
-    pull_org_events(&sat);
+    pull_org_events(&hq, &sat);
 
     // At HQ the owner sends Ben, placed on the satellite, a file in their DM.
     let bytes = b"OWNER-TO-BEN: the launch brief, for Ben's eyes".to_vec();

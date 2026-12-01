@@ -46,11 +46,7 @@ pub fn effective_owner_id(
     if let Some(id) = active_person_from_meta(read, &sat_office.meta)? {
         return Ok(id);
     }
-    if let Some(hq) = read
-        .offices()?
-        .into_iter()
-        .find(|office| office.role == OfficeRole::Hq)
-    {
+    if let Some(hq) = read.hq_office()? {
         if let Some(id) = active_person_from_meta(read, &hq.meta)? {
             return Ok(id);
         }
@@ -65,12 +61,8 @@ pub fn effective_owner_id(
             return Ok(id);
         }
     }
-    let mut active_people = read
-        .employees()?
-        .into_iter()
-        .filter(|e| e.kind == EmployeeKind::Person && e.status == EmployeeStatus::Active);
-    if let (Some(sole), None) = (active_people.next(), active_people.next()) {
-        return Ok(sole.id);
+    if let Some(sole) = read.sole_active_person_id()? {
+        return Ok(sole);
     }
     Ok(configured_owner.clone())
 }

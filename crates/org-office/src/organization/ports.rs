@@ -7,7 +7,9 @@
 
 use std::collections::BTreeMap;
 
-use org_store::{CoreRead, DurablePath, Engine, EngineError, Id, StoreError};
+use org_store::{CoreRead, DurablePath, Engine, EngineError, Id, Receipt, StoreError};
+
+use super::replay::ReplayState;
 
 use super::records::{
     AgentExecutionConfig, Employee, HireRequest, ModelProfile, Office, OfficeCode, Organization,
@@ -78,6 +80,22 @@ pub trait OrganizationRead: CoreRead {
     fn team_allocations(&self) -> Result<Vec<TeamAllocation>, EngineError>;
     /// In order of kind, then ID.
     fn record_refs(&self) -> Result<Vec<RecordRef>, EngineError>;
+
+    /// Completed organization receipts after an exclusive generation, ordered by
+    /// `(generation, ordinal, operation_id)`, excluding creation. The adapter seeks an
+    /// index and reads at most `min(limit, MAX_REPLAY_PAGE + 1)` rows, including lookahead.
+    fn org_receipts_after(&self, after_seq: u64, limit: usize)
+        -> Result<Vec<Receipt>, EngineError>;
+    /// Indexed resume evidence, including ambiguous historical receipts, from this view.
+    fn org_replay_state(&self) -> Result<ReplayState, EngineError>;
+    /// The one HQ office, without reading the full office directory.
+    fn hq_office(&self) -> Result<Option<Office>, EngineError>;
+    /// The only active person, or `None` when there are zero or at least two. Reads at
+    /// most two matching IDs; used by the existing owner-resolution choke-point.
+    fn sole_active_person_id(&self) -> Result<Option<Id>, EngineError>;
+    /// The enrolled office selected by a completed hire for this employee. `None`
+    /// preserves the snapshot's HQ fallback, including a proposed office no longer enrolled.
+    fn hired_agent_office(&self, employee: &Id) -> Result<Option<Id>, EngineError>;
 
     /// The code `office` creates task references with: its one code that is not retired.
     fn office_code(&self, office: &Id) -> Result<Option<OfficeCode>, EngineError> {

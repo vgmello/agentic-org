@@ -103,7 +103,7 @@ pub fn project(read: &impl ProjectsRead, owner: &Id) -> Result<OrgSnapshot, Engi
     })
 }
 
-fn project_summary(record: &ProjectRecord) -> Project {
+pub(crate) fn project_summary(record: &ProjectRecord) -> Project {
     let mut summary = Project::new(record.id.to_string(), record.name.clone());
     summary.key = record.key();
     summary.archived = record.archived;
@@ -112,7 +112,7 @@ fn project_summary(record: &ProjectRecord) -> Project {
     summary
 }
 
-fn team(record: records::Team) -> Team {
+pub(crate) fn team(record: records::Team) -> Team {
     Team {
         id: record.id.to_string(),
         name: record.name,
@@ -122,7 +122,7 @@ fn team(record: records::Team) -> Team {
     }
 }
 
-fn member(
+pub(crate) fn member(
     record: &records::Employee,
     owner: &Id,
     hq_office_id: Option<&str>,
