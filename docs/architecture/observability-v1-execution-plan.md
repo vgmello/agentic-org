@@ -149,6 +149,24 @@ Precedence: administrator kill switch > deployment constraints > explicit servic
 
 Changing the desired destination may be live at the trusted Host; do not restart running agents for an exporter-only change. Each producer reports applied revision or `restart_required`. An emergency stop closes Host egress immediately **before** waiting for producer updates. An externally administered Collector can still flush data it previously accepted: disclose that limit instead of promising remote purge. Never replay a prior destination's queued data to a new URL.
 
+### 3.3 P1 resolution — independent Office telemetry data FD at verified startup
+
+**Chosen transport:** do not call `Endpoint::ordinary_channel()` or `Endpoint::transfer_descriptor()` to offer telemetry: send/receipt errors on those security-critical paths may fail the endpoint, and bad transfers can terminate the Office. Instead allocate an optional separate `UnixStream::pair()` *before* the existing authenticated Office startup handoff; include the Office side as a second descriptor in the already-verified initial handoff. This changes neither ordinary `MAX_CHANNELS` nor the lifetime/writer-control streams.
+
+1. Modify `crates/org-office-launch/src/contract/handoff.rs` on both peers to allow exactly `fds:["transfer"]` when disabled/unavailable or `fds:["transfer","telemetry"]` when enabled; `Discard` remains `[]`. Add `HandoffFd::Telemetry`, update `encode_{create,start,join}_handoff`, enforce the exact list/order/count, reject duplicates/unknown descriptors and retain the current strict launch version/security checks.
+2. In `crates/org-host/src/supervisor/channels.rs::handoff()`, preflight/create the optional socketpair **before** sending any header; allocation failure means omit telemetry and use the unchanged one-FD launch. The extra FD, when present, travels in the same authenticated initial `sendmsg` as the required transfer FD, not over the later transfer datagram socket.
+3. In `crates/org-office-server/src/startup.rs`, replace the current `fds.pop()` assumption with descriptor-index mapping: the *first* FD is always Transfer and the *second*, if named, is Telemetry. Preserve socket/CLOEXEC checks and the mandatory first `WriterControl` record **on the transfer socket**. Do not initialize optional processors until writer custody/startup fences have succeeded.
+4. Bind the Host reader to the verified process identity, instance, Office, release and generation. The dedicated data FD carries only bounded OTLP telemetry frames with nonblocking/bounded queues and no authority/credentials; it is closed at generation end.
+
+| Failure | Required outcome |
+| --- | --- |
+| Telemetry pair allocation fails before handoff | Omit optional FD; normal Office startup proceeds, report `telemetry_unavailable` |
+| Optional data queue overflows, reader closes, telemetry frame malformed, backend unavailable | Disable/drop/count **telemetry only**; no Office restart, no business lock or `Endpoint::fail()` |
+| Mandatory handoff FD list/count/peer verification, `WriterControl`, or shared lifetime/transfer channel is invalid | Preserve existing **security-fatal** behavior; never reinterpret corruption as optional |
+| Kernel failure sending the **combined mandatory startup handoff** | Startup still fails closed. Preflight omission limits the extra risk; do not claim a broken mandatory secure send is recoverable. |
+
+If an Office starts with one FD under `off`, enabling **source capture** later can report `restart_required`, without automatically interrupting an agent. Host destination changes can be live; disable immediately gates Host export. Batch C must test one/two-FD launch, failed allocation fallback, wrong order/count, macOS close-on-exec fencing, no channel-budget impact, mandatory WriterControl first, and telemetry EOF/overflow without killing an already-admitted Office. No second unauthenticated listener or alternative secrets bootstrap is permitted.
+
 ## 4. Delivery as five useful integration PRs
 
 Start each work branch from current `origin/v1`, use one writer per file, merge into `v1` only after prescribed checks and fresh review. Coordinate shared protocol edits with active backend/UI leads. **Do not start all five PRs concurrently**: contract/order dependencies below are real. No PR needs to land on `main`.
