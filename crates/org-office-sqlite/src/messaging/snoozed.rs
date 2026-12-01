@@ -53,9 +53,10 @@ pub(super) fn install(db: &Connection) -> rusqlite::Result<()> {
              PRIMARY KEY (organization_id, employee_id, message_id),
              FOREIGN KEY (organization_id, message_id, employee_id)
                 REFERENCES message_recipient_states(organization_id, message_id, employee_id)
-                ON DELETE CASCADE ON UPDATE CASCADE,
+                ON DELETE CASCADE ON UPDATE CASCADE DEFERRABLE INITIALLY DEFERRED,
              FOREIGN KEY (organization_id, message_id)
-                REFERENCES messaging_history_order(organization_id, message_id) ON DELETE CASCADE
+                REFERENCES messaging_history_order(organization_id, message_id)
+                ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED
          ) STRICT, WITHOUT ROWID;
          INSERT INTO messaging_snoozed_order {projection};
          CREATE INDEX messaging_snoozed_by_message

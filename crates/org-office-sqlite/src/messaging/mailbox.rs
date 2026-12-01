@@ -181,11 +181,11 @@ pub(super) fn headers(
     if let (None, Some(participant)) = (query.inbox, query.participant) {
         return participant_order::headers(db, scope, participant, query);
     }
-    let filtered_thread = query
-        .thread_id
-        .filter(|_| query.sender.is_some() || query.unread_only || !query.include_snoozed);
-    if let (Some(recipient), Some(thread)) = (query.inbox, filtered_thread) {
-        return filtered_inbox_thread_headers(db, scope, recipient, thread, query);
+    let filtered_thread =
+        query.thread_id.is_some() && (query.sender.is_some() || query.unread_only);
+    let hides_snoozed = !query.include_snoozed && !query.unread_only;
+    if let Some(recipient) = query.inbox.filter(|_| filtered_thread || hides_snoozed) {
+        return filtered_inbox_headers(db, scope, recipient, query);
     }
     let state_columns = qualified_state_columns();
     let unread_wire = query.unread_only && query.thread_id.is_none();
@@ -278,11 +278,10 @@ pub(super) fn headers(
     page(db, sql, values, query)
 }
 
-fn filtered_inbox_thread_headers(
+fn filtered_inbox_headers(
     db: &Connection,
     scope: &str,
     recipient: &Id,
-    thread: &str,
     query: MailboxHeaderQuery<'_>,
 ) -> Result<Vec<MessageHeader>, EngineError> {
     if query.sender == Some("") {
@@ -298,7 +297,7 @@ fn filtered_inbox_thread_headers(
             state: query.unread_only.then_some(MessageLifecycleState::Unread),
             because: None,
             sender: None,
-            thread_id: Some(thread),
+            thread_id: query.thread_id,
             attachments: Default::default(),
             cursor: query.cursor,
             limit: query.limit,

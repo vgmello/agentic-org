@@ -48,7 +48,8 @@ pub(super) fn install_read_request_deliveries(db: &Connection) -> rusqlite::Resu
            is_open INTEGER CHECK (is_open IN (0, 1)),
            PRIMARY KEY (organization_id, employee_id, message_id),
            FOREIGN KEY (organization_id, message_id, employee_id)
-             REFERENCES message_recipient_states(organization_id, message_id, employee_id) ON DELETE CASCADE
+             REFERENCES message_recipient_states(organization_id, message_id, employee_id)
+             ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED
          ) STRICT, WITHOUT ROWID;
          CREATE INDEX messaging_read_requests_by_message
            ON messaging_read_request_deliveries(organization_id, message_id);
@@ -163,9 +164,10 @@ pub(super) fn install_recipient_order(db: &Connection) -> rusqlite::Result<()> {
            PRIMARY KEY (organization_id, employee_id, message_id),
            FOREIGN KEY (organization_id, message_id, employee_id)
              REFERENCES message_recipient_states(organization_id, message_id, employee_id)
-             ON DELETE CASCADE ON UPDATE CASCADE,
+             ON DELETE CASCADE ON UPDATE CASCADE DEFERRABLE INITIALLY DEFERRED,
            FOREIGN KEY (organization_id, message_id)
-             REFERENCES messaging_history_order(organization_id, message_id) ON DELETE CASCADE
+             REFERENCES messaging_history_order(organization_id, message_id)
+             ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED
          ) STRICT, WITHOUT ROWID;
          INSERT INTO messaging_recipient_order {select};
          CREATE INDEX messaging_recipient_order_by_message

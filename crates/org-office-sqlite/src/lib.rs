@@ -379,7 +379,7 @@ impl SqliteEngine {
     ) -> Result<SqliteTx, EngineError> {
         let begin_both = || -> rusqlite::Result<()> {
             db.execute_batch("BEGIN IMMEDIATE; PRAGMA defer_foreign_keys = ON;")?;
-            msg_db.execute_batch("BEGIN IMMEDIATE; PRAGMA defer_foreign_keys = ON;")?;
+            messaging::begin_write(&msg_db)?;
             Ok(())
         };
         match begin_both() {

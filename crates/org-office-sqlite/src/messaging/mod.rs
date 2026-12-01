@@ -93,7 +93,8 @@ CREATE INDEX messaging_answer_files_by_id ON message_answer_attachments(organiza
 ";
 
 const MESSAGING_ADAPTER_FORMAT: u32 = 2;
-const QUERY_LAYOUT: u32 = 3;
+const LEGACY_QUERY_LAYOUT: u32 = 3;
+const QUERY_LAYOUT: u32 = 4;
 
 fn contract_and_indexes() -> (&'static str, &'static str) {
     MESSAGING_CONTRACT
@@ -227,13 +228,14 @@ fn install_additional_query_indexes(db: &Connection) -> rusqlite::Result<()> {
     mailbox::ensure_owner_order(db)
 }
 
+fn query_layout(db: &Connection) -> rusqlite::Result<u32> {
+    db.pragma_query_value(None, "user_version", |row| row.get(0))
+}
+
 fn ensure_query_layout(db: &Connection) -> Result<(), EngineError> {
     let configure = || -> rusqlite::Result<()> {
-        let version = |db: &Connection| {
-            db.pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))
-        };
-        match version(db)? {
-            QUERY_LAYOUT
+        match query_layout(db)? {
+            LEGACY_QUERY_LAYOUT | QUERY_LAYOUT
                 if mailbox::has_owner_order(db)?
                     && history::has_sender_order(db)?
                     && history::has_sender_facet_order(db)?
@@ -249,7 +251,7 @@ fn ensure_query_layout(db: &Connection) -> Result<(), EngineError> {
             0..=QUERY_LAYOUT => {
                 // Another opener may finish the upgrade while we wait for its write lock.
                 let tx = Transaction::new_unchecked(db, TransactionBehavior::Immediate)?;
-                match version(&tx)? {
+                match query_layout(&tx)? {
                     0 => {
                         apply_query_layout(&tx)?;
                     }
@@ -260,9 +262,9 @@ fn ensure_query_layout(db: &Connection) -> Result<(), EngineError> {
                         inbox::install_notification_indexes(&tx)?;
                         inbox::install_recipient_order(&tx)?;
                         history::install_wire_blocks(&tx)?;
-                        tx.pragma_update(None, "user_version", QUERY_LAYOUT)?;
+                        tx.pragma_update(None, "user_version", LEGACY_QUERY_LAYOUT)?;
                     }
-                    QUERY_LAYOUT => (),
+                    LEGACY_QUERY_LAYOUT | QUERY_LAYOUT => (),
                     _ => return Err(rusqlite::Error::InvalidQuery),
                 }
                 install_additional_query_indexes(&tx)?;
@@ -274,6 +276,16 @@ fn ensure_query_layout(db: &Connection) -> Result<(), EngineError> {
         }
     };
     configure().map_err(|error| failed(db, "configuring messaging query indexes", &error))
+}
+
+pub(super) fn begin_write(db: &Connection) -> rusqlite::Result<()> {
+    if query_layout(db)? == QUERY_LAYOUT {
+        // Every foreign key in this layout is declared initially deferred.
+        // Setting the transaction pragma would invalidate cached statements.
+        db.execute_batch("BEGIN IMMEDIATE")
+    } else {
+        db.execute_batch("BEGIN IMMEDIATE; PRAGMA defer_foreign_keys = ON;")
+    }
 }
 
 pub(super) fn messaging_db_path(office_db_path: &Path) -> PathBuf {

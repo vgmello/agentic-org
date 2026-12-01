@@ -519,7 +519,8 @@ pub(super) fn install_wire_blocks(db: &Connection) -> rusqlite::Result<()> {
            page_flags INTEGER NOT NULL CHECK (page_flags BETWEEN 0 AND 7),
            PRIMARY KEY (organization_id, message_id, shift),
            FOREIGN KEY (organization_id, message_id)
-             REFERENCES messaging_history_order(organization_id, message_id) ON DELETE CASCADE
+             REFERENCES messaging_history_order(organization_id, message_id)
+             ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED
          ) STRICT, WITHOUT ROWID;
          INSERT INTO messaging_history_wire_blocks {positions};
          CREATE INDEX {WIRE_BLOCK_CONVERSATION_INDEX} ON messaging_history_wire_blocks

@@ -67,7 +67,7 @@ pub(super) fn install_deadlines(db: &Connection) -> rusqlite::Result<()> {
            PRIMARY KEY (organization_id, employee_id, message_id, shift),
            FOREIGN KEY (organization_id, message_id, employee_id)
              REFERENCES message_recipient_states(organization_id, message_id, employee_id)
-             ON DELETE CASCADE ON UPDATE CASCADE
+             ON DELETE CASCADE ON UPDATE CASCADE DEFERRABLE INITIALLY DEFERRED
          ) STRICT, WITHOUT ROWID;
          INSERT INTO messaging_unread_deadlines {select};
          CREATE INDEX {ORIGIN_INDEX} ON messaging_unread_deadlines

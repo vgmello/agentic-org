@@ -20,7 +20,8 @@ pub(in crate::messaging) fn install(db: &Connection) -> rusqlite::Result<()> {
            recipient_state TEXT,
            PRIMARY KEY(organization_id, message_id, participant_id),
            FOREIGN KEY(organization_id, message_id)
-             REFERENCES messaging_history_order(organization_id, message_id) ON DELETE CASCADE
+             REFERENCES messaging_history_order(organization_id, message_id)
+             ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED
          ) STRICT, WITHOUT ROWID;
          CREATE INDEX messaging_mailbox_participants_by_page
            ON messaging_mailbox_participants(organization_id, participant_id, wire_seq, message_id);

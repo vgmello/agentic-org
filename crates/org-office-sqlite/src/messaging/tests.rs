@@ -2735,6 +2735,31 @@ fn mailbox_and_marked_activity_skip_unrelated_messages() {
         let sender_cost = steps.load(Ordering::Relaxed);
 
         db.execute(
+            "UPDATE message_recipient_states SET state = 'snoozed' WHERE organization_id = ?1
+              AND employee_id = ?2 AND origin_sequence > 40",
+            params![ORG, VIEWER],
+        )
+        .unwrap();
+        steps.store(0, Ordering::Relaxed);
+        for sender in [None, Some(SENDER)] {
+            let headers = mailbox::headers(
+                &db,
+                ORG,
+                MailboxHeaderQuery {
+                    sender,
+                    include_snoozed: false,
+                    ..view
+                },
+            )
+            .unwrap();
+            assert!(headers
+                .into_iter()
+                .map(|header| header.id)
+                .eq([message_id(40), message_id(39)]));
+        }
+        let unsnoozed_cost = steps.load(Ordering::Relaxed);
+
+        db.execute(
             "DELETE FROM message_recipient_states WHERE organization_id = ?1
               AND employee_id = ?2 AND origin_sequence > 40",
             params![ORG, VIEWER],
@@ -2786,6 +2811,7 @@ fn mailbox_and_marked_activity_skip_unrelated_messages() {
         assert_eq!(new_count(), 1);
         costs.push([
             sender_cost,
+            unsnoozed_cost,
             mailbox_cost,
             self_history_cost,
             steps.load(Ordering::Relaxed),
@@ -2802,6 +2828,48 @@ fn mailbox_and_marked_activity_skip_unrelated_messages() {
     for (small, large) in costs[0].iter().zip(&costs[1]) {
         assert!(*small > 0 && *large < small + 1_500, "{costs:?}");
     }
+}
+
+#[test]
+fn messaging_write_layout_preserves_deferred_reference_checks() {
+    let (db, _dir) = fixture(1);
+    let flag = || -> i64 {
+        db.pragma_query_value(None, "defer_foreign_keys", |row| row.get(0))
+            .unwrap()
+    };
+    let schemas = db
+        .prepare("SELECT sql FROM sqlite_schema WHERE type = 'table' AND sql LIKE '%FOREIGN KEY%'")
+        .unwrap()
+        .query_map([], |row| row.get::<_, String>(0))
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    assert!(!schemas.is_empty());
+    for schema in schemas {
+        assert_eq!(
+            schema.matches("FOREIGN KEY").count(),
+            schema.matches("DEFERRABLE INITIALLY DEFERRED").count(),
+            "{schema}"
+        );
+    }
+
+    super::begin_write(&db).unwrap();
+    assert_eq!(flag(), 0);
+    db.execute(
+        "INSERT INTO messaging_mailbox_participants
+           (organization_id, participant_id, wire_seq, message_id, thread_id)
+         VALUES (?1, ?2, 1, ?3, ?3)",
+        params![ORG, VIEWER, "01900000-0000-7000-8000-000000000001"],
+    )
+    .unwrap();
+    assert!(db.execute_batch("COMMIT").is_err());
+    db.execute_batch("ROLLBACK").unwrap();
+
+    db.pragma_update(None, "user_version", super::LEGACY_QUERY_LAYOUT)
+        .unwrap();
+    super::begin_write(&db).unwrap();
+    assert_eq!(flag(), 1);
+    db.execute_batch("ROLLBACK").unwrap();
 }
 
 #[test]
