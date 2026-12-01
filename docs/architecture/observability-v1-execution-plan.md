@@ -6,7 +6,7 @@
 
 ## 0. Success contract — what the user actually gets
 
-A self-hosted instance must always write bounded, sanitized **Host, Web BFF and Office diagnostic logs locally on disk**, whether or not OpenTelemetry is configured. The Host is the sole writer of the BFF's disk logs; the BFF never acquires new filesystem permissions. All streams are readable by appropriately authorized administrators and survive a process restart. Local diagnostics must continue to work if the Collector, Traceway, DNS or the network is unavailable.
+A self-hosted instance must persist **approved, bounded structured Host and BFF diagnostic events** to local files regardless of telemetry mode or endpoint; Offices retain their existing owner-only rotating logs, with legacy free-text content kept **local-only** until its producers are audited. This is **not** a promise to save arbitrary raw BFF stderr: unknown text is drained/discarded with safe counters. The trusted Host owns BFF disk persistence and the BFF receives no new filesystem permissions. Approved files survive normal process restart and remain useful when Collector, Traceway, DNS or the network is unavailable.
 
 If and only if telemetry export is **explicitly enabled** and a valid approved endpoint is configured, selected safe logs, traces and metrics are sent asynchronously through the Host to the configured OpenTelemetry Collector/backend. The mere presence of `OTEL_EXPORTER_OTLP_ENDPOINT` must **not** override `ORG_TELEMETRY_MODE=off`. Enabling export later must not silently upload old files. While an already-enabled destination is temporarily unavailable, its bounded exporter queue may retry for the same destination only. No diagnostic data is ever a prerequisite for business acknowledgements.
 
@@ -32,10 +32,10 @@ A local Collector + Traceway can optionally persist **traces/metrics** alongside
 | --- | --- |
 | `crates/org-host/src/host_log.rs` | Host stderr uses a process-global `OnceLock` writer and a 256-line queue/100 ms caller wait. Keep that writer stderr-only. Initialize an explicitly passed per-Host disk sink after trusted layout and HostLock; see §2.4. |
 | `crates/org-host/src/logs.rs` | Existing Office `RotatingLog` writes to `<home>/logs/<handle>.log`, `0600`, `O_NOFOLLOW`, 10 MiB/file and one previous `.log.1`. Reuse/refactor safely; do not move current Office files or break rotation. |
-| `crates/org-host/src/web/stderr.rs` | The production BFF stderr reader **drains everything but retains only the initial 1,024 bytes**, using that prefix for confinement/refusal evidence; debug/test builds can capture all. It also recognizes bounded TLS renewal messages. Tee the continuous drain into a bounded local sink **without touching the refusal parser**. |
+| `crates/org-host/src/web/stderr.rs` | The production BFF reader drains everything but keeps only the first 1,024 bytes for refusal classification and recognizes bounded TLS renewal reasons. **Keep the parser and continuous drain, but persist only strict allowlisted structured diagnostic events**, never an arbitrary raw stderr tee. |
 | `crates/org-host/src/web/running.rs`, `web/image.rs` | Host spawns an admitted BFF with a verified image; its stdout is intentionally drained and dropped. Continue to treat stdout as non-diagnostic. File persistence is Host-owned; no changes to admission or trusted child env for Batch A. |
 | `apps/agentic-org-web/src/process.rs` and `crates/org-platform/src/confinement/` | BFF has empty env and cannot open files/sockets after confinement. OTel networking and disk IO must remain in the Host. Initialization cannot violate the sandbox's pre-thread fence. |
-| `crates/org-office-launch/src/contract/transfer.rs`; `crates/org-office-server/src/transfer/channels.rs`; `crates/org-host/src/supervisor/channels/endpoint.rs` | Office descriptor transfers and receipts are exact and security-critical. Add a dedicated optional telemetry capability **without using business channel quotas or a control/lifetime stream**; failures in optional telemetry must not break ordinary work. |
+| `crates/org-office-launch/src/contract/handoff.rs`; `crates/org-host/src/supervisor/channels.rs`; `crates/org-office-server/src/startup.rs` | Prepare an optional telemetry FD in the **authenticated initial handoff** alongside the required Transfer FD; fix the current one-FD `pop()` assumption. The ordinary `TransferRecord` receipt path is security-critical and must not carry optional telemetry. Keep WriterControl as the first required transfer-socket record. See §3.3. |
 | `crates/org-host-control/src/web.rs` | BFF handoff has an exact descriptor contract. Both peers and their tests must change together for telemetry capability delivery, after admission/confinement. |
 | `crates/org-proto/src/wire.rs`, `crates/org-sync-proto/src/frame.rs` | No current W3C carrier. Add bounded transport context outside domain payload/hash/signature fields, then propagate it through queues, workers and federation. |
 | `crates/org-office-sessions/src/telemetry/` | Existing token/duration/sandbox-denial metrics are authoritative product observations. Bridge selected deltas instead of starting a second independent usage accumulator. |
@@ -95,9 +95,9 @@ Host `host_log::log(&str)` and the existing Office stderr writer can carry legac
 
 ### 2.3 I/O mechanics and failure policy
 
-- Keep the 1 KiB BFF startup/refusal prefix untouched for its existing admission decisions; tee the *continuous* byte stream to a bounded decoder/sink **without blocking the pipe reader on disk writes**.
+- Keep the first 1 KiB BFF startup/refusal prefix unchanged. Feed subsequent stderr into a **strict allowlisted bounded decoder**, never a raw disk tee; drop unknown content with safe counters. The pipe reader must not wait on disk I/O.
 - Log writer and stderr reader have independent bounded queues. The stderr reader's first duty is to drain; on queue overflow, drop only diagnostic content and increment a recoverable counter.
-- Host logs are written through the common safe local sink, and also continue to stderr as a service-manager fallback. Existing Office rotation remains. Guard against stdout changes or duplicated stderr/JSONL entries.
+- Typed approved Host events go through the **instance-scoped** managed file sink; the original process-global free-text logger remains a separate stderr fallback. Office legacy stderr files remain local-only. Avoid duplicate structured events from stderr and the OTel bridge.
 - Explicit process generation and service IDs prevent a BFF restart from overwriting/misattributing another generation's logs.
 - Rotation, disk-full, EACCES, long/binary lines, truncated UTF-8, symlinks, a slow filesystem, and a hung stderr consumer are all tested without service deadlock.
 - Log timestamps/severity/error codes are usable without an OTLP Collector. Outages and restarts do not require a collector, Traceway credentials or even a configured endpoint.
@@ -146,7 +146,7 @@ flowchart TD
 - **Metrics:** independent `SdkMeterProvider` instruments, counters and histograms unaffected by trace sampling. Custom IPC `PushMetricExporter` selects delta temporality at the **producer**, not by simply setting an env var in Host.
 - **Context:** install W3C `TraceContextPropagator` explicitly, copy context at thread/task enqueue, use poll-scoped context for async, never keep thread-local attach guards across `await`.
 - **Export:** fixed `service.name`/version/process-generation/Office resource fields; permitted IDs on logs/traces, **no high-cardinality IDs** on metric labels. Host's authenticated admission overrides producer-supplied identity and destination.
-- **Producer IPC:** bounded OTLP payloads via dedicated FD; versioned, explicit capability. No network client or filesystem writes in the BFF/Office shared exporter crate; only trusted Host can send OTLP/HTTP.
+- **Producer IPC:** bounded OTLP data through a dedicated **optional authenticated launch-time FD**, not a business channel or critical transfer receipt. No network client or filesystem writes enter BFF/Office SDK adapters; trusted Host owns OTLP/HTTP egress. See §3.3.
 - **Office/federation/queues:** add optional, size-checked context to appropriate **transport** envelopes, never journaled business payloads, mailbox meta or signed digest fields. Keep retry causality via bounded links and fresh execution spans.
 - **Errors:** one stable, sanitized OTLP exception log event even if the span was sampled out; group duplicate error types in Traceway while each occurrence has its own error ID.
 
@@ -196,16 +196,16 @@ Start each work branch from current `origin/v1`, use one writer per file, merge 
 **Value shipped:** Even without Docker, collector, endpoint or UI settings, operators can troubleshoot locally and after a restart.
 
 **Owned source seams:**
-- `crates/org-host/src/logs.rs` — generalize bounded owner-only rotating files while preserving Office paths and tests.
-- `crates/org-host/src/host_log.rs` — safe local file sink plus existing stderr fallback and bounded wait.
-- `crates/org-host/src/web/stderr.rs` — drain continuously, tee safe local fallback without mutating refusal detection.
-- `crates/org-host/src/web/running.rs`, `web/image.rs`, `web/mod.rs` — pass trusted log-sink configuration and identify child generation; do not change BFF sandbox permissions.
-- Host startup/config and focused tests — initialize before emitting normal Host diagnostics, but retain early stderr-only bootstrap fallback.
+- `crates/org-host/src/logs.rs` — generalize owner-only rotating log writer and implement a per-instance 20/20/216 MiB quota coordinator, preserving legacy Office paths.
+- `crates/org-host/src/host_log.rs` — retain the global stderr-only fallback and add typed approved event emission to an explicitly passed per-Host disk sink.
+- `crates/org-host/src/web/stderr.rs` — preserve the exact refusal/TLS recognition; continuously drain and strictly parse `diagnostic.v1` events; discard unknown/free-text content with counters.
+- `crates/org-host/src/web/running.rs`, `web/image.rs`, `web/mod.rs` — pass an immutable Arc of trusted per-Host sink and verified child generation, never a path from stderr.
+- `crates/org-host/src/home.rs`, `host.rs` and tests — create the file sink **after** trusted layout and HostLock; keep bootstrap stderr-only. Migrate selected `apps/agentic-org-web` runtime failure/lifecycle emitters to safe fixed event codes.
 - `docs/observability.md` — initially document local log locations, permissions, rotation and retrieval.
 
-**Implementation sequence:** (1) establish exact on-disk contract and tests; (2) extract/reuse rotation and quota primitives; (3) wire host dual sink; (4) wire continuous BFF stderr drain; (5) preserve Office behavior; (6) fault-inject and run a real process test. Do **not** introduce new OTel crates in this batch.
+**Implementation sequence:** (1) lock the strict event schema, privacy sentinels and instance-scope tests; (2) implement owner-verified rotation/fair-share quota; (3) add per-Host sink after HostLock, retaining global stderr fallback; (4) add safe BFF emitters and strict continuous stderr decoding; (5) preserve Office legacy files local-only; (6) fault-inject and run real multi-instance/process tests. No OTel crates in Batch A.
 
-**Must pass:** every test in §2.5, no blocking of business control, no new data directories outside trusted existing `logs/`, no disk permissions granted to BFF. Document any unavoidable logging gaps at process start.
+**Must pass:** §2.5 including novel unknown secret rejection, later-than-1-KiB approved BFF events, correct Host instance isolation, fair-share budget and disabled no-egress; no business blocking, BFF filesystem permission increase or new untrusted log directory.
 
 ### Batch B — Real Host logs, spans and metrics into local Collector/Traceway
 
@@ -227,15 +227,15 @@ Start each work branch from current `origin/v1`, use one writer per file, merge 
 **Value shipped:** An Office's agent turn is diagnosable end to end from Office admission through queued work/tool and usage outcomes, without requiring the UI.
 
 **Owned seams:**
-- `crates/org-office-launch/src/contract/transfer.rs` and `crates/org-host/src/supervisor/channels/endpoint.rs` — dedicated, optional telemetry FD with authenticated receipt/generation and independent budget; no borrowing a business `ChannelKind` quota.
-- `crates/org-office-server/src/transfer.rs`, `transfer/channels.rs`, Office bootstrap/serve — accept nonsecret effective policy, collect safe events after admission.
+- `crates/org-office-launch/src/contract/handoff.rs` and `crates/org-host/src/supervisor/channels.rs` — update initial authenticated handoff to optionally add a second telemetry FD, with no ordinary `ChannelKind` quota/receipt effects.
+- `crates/org-office-server/src/startup.rs` and Office bootstrap/serve — consume FDs by exact validated role/order, preserve mandatory WriterControl and initialize noncritical bounded telemetry after admission; core `transfer.rs` behavior unchanged.
 - `crates/org-office-sessions/src/pump/{events,queue}.rs` and `telemetry/` — instrument real session/turn lifecycle; reuse canonical token normalization.
 - `crates/org-agent-cli/src/runtime/office.rs` — current-bound operation context only; no per-command exporter thread, network call or stdout changes.
 - Applicable Office storage/federation service boundary diagnostics where owned by this batch; leave full cross-Office context to D.
 
-**Implementation sequence:** (1) agree protocol and ownership/receipt tests; (2) send a safe Office event through admitted FD; (3) add queue/turn spans and duration histograms; (4) add normalized usage deltas and supervision/failure metrics; (5) Agent OS propagation with no hot-path regression; (6) test Office offline/no HQ and stop/restart.
+**Implementation sequence:** (1) implement and test the exact optional one/two-FD secure startup in §3.3; (2) send a safe Office event through accepted telemetry FD; (3) add queue/turn spans and duration histograms; (4) normalized usage and supervision metrics; (5) Agent OS propagation with no hot-path regression; (6) test Office offline/no HQ and stop/restart.
 
-**Must pass:** attempts and completed turns count separately, no double token counts, no names/handles as metric labels, Office local logging still works when FD/export is unavailable, no optional telemetry failure kills the Office or blocks writer control. Preserve the existing `agent-os` median/p95 target and machine-readable stdout. Test multiple concurrent sessions and generation replacement.
+**Must pass:** attempts and completed turns count separately, no double token counts or names/handles as metric labels. **Optional telemetry data-plane failures never kill an admitted Office**; broken mandatory handoff/transfer remains security-fatal. No telemetry FD consumes `MAX_CHANNELS`. Office local logging continues with export disabled; preserve machine-readable `agent-os` stdout, latency budget, concurrent sessions and generation replacement.
 
 ### Batch D — BFF/browser instrumentation and cross-process trace continuity
 
@@ -288,11 +288,11 @@ Each batch ends with a *real usable vertical slice*, not only new crates or empt
 
 | Test fixture | A | B | C | D | E |
 | --- | --- | --- | --- | --- | --- |
-| Local files always on, rotation, quota, restart, EACCES/ENOSPC, symlink | **Required** | regression | regression | regression | regression |
-| Redaction secret sentinels, bounded multiline/binary stderr | **Required** | **Required** | **Required** | **Required** | **Required** |
+| Local files always on, fair-share 20/20/216 quota, instance isolation, rotation, restart, ENOSPC, symlink | **Required** | regression | regression | regression | regression |
+| Unknown-secret stderr discarded, strict approved grammar and bounded binary/multiline input | **Required** | **Required** | **Required** | **Required** | **Required** |
 | No collector/no URL and off mode causes zero telemetry DNS/egress | **Required** | **Required** | **Required** | **Required** | **Required** |
 | OTLP log + trace + counter + histogram into pinned Traceway | — | **Required** | regression | regression | regression |
-| Host/Office BFF sandbox and descriptor admission | baseline | baseline | **Required** | **Required** | regression |
+| Host/Office BFF sandbox and optional initial FD admission; mandatory WriterControl preserved | baseline | baseline | **Required** | **Required** | regression |
 | Queue retries/causal links, concurrent contexts, normalized usage | — | baseline | **Required** | **Required** | regression |
 | Browser error, same-origin CSP, no replay/body/token, streaming | — | — | — | **Required** | regression |
 | HQ admin permission, optimistic policy revisions, expiry/disable | — | — | — | baseline | **Required** |
@@ -321,7 +321,7 @@ Run the repository's pinned tool check and relevant required gates before source
 
 ## 8. Task handoff / next action
 
-**Next implementation PR: Batch A only**, against the then-current `origin/v1`. The lead should claim the small set of logging files listed in A, check active writers, publish the local diagnostics acceptance tests first, and deliver actual `host.log` and `web-<instance-id>.log` files plus unchanged Office logs. It must include real BFF post-start stderr, not only startup output.
+**Next implementation PR: Batch A only**, against then-current `origin/v1`. Claim the logging files listed in A, check active writers, publish privacy/instance/quota tests first, and deliver `host.log` and `web-<instance-id>.log` of **approved structured events** plus compatible existing Office logs. Include recognized **safe BFF post-start events**, not arbitrary stderr. Document legacy Office raw logs as local-only, never auto-export them.
 
 The subsequent PRs are **B: Host OTLP + local Traceway**, **C: Office + Agent**, **D: BFF/browser trace continuity**, and **E: HQ control plane + release hardening**. The first customer-visible complete release needs A–E; A by itself already provides operationally valuable local troubleshooting.
 
