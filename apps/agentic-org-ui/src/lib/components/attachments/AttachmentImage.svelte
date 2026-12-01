@@ -87,12 +87,21 @@
 			let acquiredKey: string | undefined;
 			let acquiredUrl: string | undefined;
 			let active = true;
+			let invalidated = false;
 			setLoadState({ kind: 'loading', key });
+			const unsubscribe = attachmentBlobCache.subscribeInvalidation(key, (error) => {
+				invalidated = true;
+				setLoadState({
+					kind: 'error',
+					key,
+					message: toAppError(error).message || 'Image unavailable.'
+				});
+			});
 
 			const options = { signal: controller.signal, revalidate };
 			void attachmentBlobCache.acquire(targetOrgId, targetId, options).then(
 				(handle) => {
-					if (!active) {
+					if (!active || invalidated) {
 						attachmentBlobCache.release(handle.key, handle.objectUrl);
 						return;
 					}
@@ -101,7 +110,7 @@
 					setLoadState({ kind: 'ready', key, url: handle.objectUrl });
 				},
 				(err: unknown) => {
-					if (!active || controller.signal.aborted) return;
+					if (!active || invalidated || controller.signal.aborted) return;
 					const appErr = toAppError(err);
 					if (appErr.code === 'not_authorized' && !hasAttachmentSessionPair()) {
 						setLoadState({ kind: 'authless', key, message: appErr.message });
@@ -117,6 +126,7 @@
 
 			return () => {
 				active = false;
+				unsubscribe();
 				controller.abort();
 				if (acquiredKey) {
 					attachmentBlobCache.release(acquiredKey, acquiredUrl);

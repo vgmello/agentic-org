@@ -173,11 +173,12 @@ export function createAttachmentsClient(getRuntime: () => AttachmentsRuntime) {
 				signal: opts?.signal
 			});
 			if ('errorBody' in reply) {
-				throw readGatewayAppError(
+				const error = readGatewayAppError(
 					reply.errorBody,
 					gatewayStatusCode(reply.status),
 					'The attachment could not be downloaded.'
 				);
+				throw { ...error, status: reply.status };
 			}
 			if (reply.status === 304) return { status: 304, etag: reply.etag };
 			return {

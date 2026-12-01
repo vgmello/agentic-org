@@ -52,6 +52,17 @@ interface InFlightRequest {
 	promise: Promise<CacheEntry>;
 }
 
+type InvalidationListener = (error: unknown) => void;
+
+function isDownloadDenied(error: unknown): boolean {
+	return (
+		typeof error === 'object' &&
+		error !== null &&
+		'status' in error &&
+		(error.status === 403 || error.status === 404)
+	);
+}
+
 const DEFAULT_MAX_ENTRIES = 100;
 const DEFAULT_MAX_BYTES = 50 * 1024 * 1024;
 const abortError = (signal: AbortSignal): unknown =>
@@ -66,8 +77,8 @@ const toHandle = (entry: CacheEntry): CachedBlobHandle => ({
 
 /**
  * Bounded ref-counted LRU cache of authenticated attachment `blob:` URLs.
- * Never revokes an in-use URL (`refs > 0`), deduplicates concurrent in-flight fetches,
- * supports `If-None-Match` (`304`) reuse, and revokes all URLs immediately on session end.
+ * Retains in-use URLs during normal replacement and eviction. Authorization denials
+ * and session end revoke URLs immediately. Concurrent fetches and `304` responses reuse bytes.
  */
 export function createAttachmentBlobCache(deps: AttachmentBlobCacheDeps) {
 	const createUrl = deps.createObjectURL ?? ((blob: Blob) => URL.createObjectURL(blob));
@@ -77,8 +88,9 @@ export function createAttachmentBlobCache(deps: AttachmentBlobCacheDeps) {
 	const now = deps.now ?? (() => Date.now());
 
 	const entries = new Map<string, CacheEntry>();
-	const retired = new Map<string, number>();
+	const retired = new Map<string, { key: string; refs: number }>();
 	const inFlight = new Map<string, InFlightRequest>();
+	const invalidationListeners = new Map<string, Set<InvalidationListener>>();
 	let totalBytes = 0;
 	let epoch = 0;
 
@@ -105,9 +117,43 @@ export function createAttachmentBlobCache(deps: AttachmentBlobCacheDeps) {
 		entries.delete(key);
 		totalBytes = Math.max(0, totalBytes - prev.bytes);
 		if (prev.refs > 0) {
-			retired.set(prev.objectUrl, (retired.get(prev.objectUrl) ?? 0) + prev.refs);
+			retired.set(prev.objectUrl, {
+				key,
+				refs: (retired.get(prev.objectUrl)?.refs ?? 0) + prev.refs
+			});
 		} else {
 			revokeUrl(prev.objectUrl);
+		}
+	}
+
+	function subscribeInvalidation(key: string, listener: InvalidationListener): () => void {
+		const listeners = invalidationListeners.get(key) ?? new Set<InvalidationListener>();
+		listeners.add(listener);
+		invalidationListeners.set(key, listeners);
+		return () => {
+			listeners.delete(listener);
+			if (listeners.size === 0) invalidationListeners.delete(key);
+		};
+	}
+
+	function invalidate(key: string, error: unknown) {
+		const current = entries.get(key);
+		if (current) {
+			entries.delete(key);
+			totalBytes = Math.max(0, totalBytes - current.bytes);
+			revokeUrl(current.objectUrl);
+		}
+		for (const [url, entry] of retired) {
+			if (entry.key !== key) continue;
+			retired.delete(url);
+			revokeUrl(url);
+		}
+		for (const listener of invalidationListeners.get(key) ?? []) {
+			try {
+				listener(error);
+			} catch {
+				// A failed status callback must not leave the other mounted images visible.
+			}
 		}
 	}
 
@@ -183,9 +229,17 @@ export function createAttachmentBlobCache(deps: AttachmentBlobCacheDeps) {
 			}
 			return finish(res);
 		};
-		flight.promise = run().finally(() => {
-			if (inFlight.get(key) === flight) inFlight.delete(key);
-		});
+		flight.promise = run()
+			.catch((error: unknown) => {
+				if (inFlight.get(key) === flight && isDownloadDenied(error)) {
+					inFlight.delete(key);
+					invalidate(key, error);
+				}
+				throw error;
+			})
+			.finally(() => {
+				if (inFlight.get(key) === flight) inFlight.delete(key);
+			});
 		flight.promise.catch(() => {});
 		return flight;
 	}
@@ -253,13 +307,12 @@ export function createAttachmentBlobCache(deps: AttachmentBlobCacheDeps) {
 	}
 
 	function release(key: string, objectUrl?: string): void {
-		if (objectUrl && retired.has(objectUrl)) {
-			const left = Math.max(0, (retired.get(objectUrl) ?? 1) - 1);
-			if (left === 0) {
+		const previous = objectUrl ? retired.get(objectUrl) : undefined;
+		if (objectUrl && previous?.key === key) {
+			previous.refs--;
+			if (previous.refs === 0) {
 				retired.delete(objectUrl);
 				revokeUrl(objectUrl);
-			} else {
-				retired.set(objectUrl, left);
 			}
 			return;
 		}
@@ -284,6 +337,7 @@ export function createAttachmentBlobCache(deps: AttachmentBlobCacheDeps) {
 	return Object.freeze({
 		acquire,
 		release,
+		subscribeInvalidation,
 		clear,
 		size: () => entries.size,
 		totalBytes: () => totalBytes,

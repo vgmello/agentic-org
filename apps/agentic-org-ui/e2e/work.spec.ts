@@ -102,6 +102,14 @@ test('TASK-98.5: retry the same shared comment and release its offscreen image',
 	await expect(retry).toBeVisible();
 	await expect(input).toBeDisabled();
 	await expect(discussion.getByRole('button', { name: 'Start a new comment' })).toBeVisible();
+	await page.getByRole('textbox', { name: 'Add step', exact: true }).fill('Refresh the work item');
+	await page.getByRole('button', { name: 'Add step', exact: true }).click();
+	await expect(page.getByRole('heading', { name: "Couldn't load this work item" })).toBeVisible();
+	await expect(discussion).toHaveCount(0);
+	await page.getByRole('button', { name: 'Retry', exact: true }).click();
+	await expect(retry).toBeVisible();
+	await expect(input).toHaveValue('Confirm the original comment once');
+	await shot(page, 'work-comment-retry-after-refresh', { context: discussion });
 	await retry.click();
 	const comments = discussion.getByTestId('shared-comments');
 	await expect(

@@ -59,6 +59,13 @@ export function resolveChatLocation(
 	if (loc.thread && loc.conversation && found.conversation?.id !== loc.conversation)
 		found = locate(chatState, { conversation: loc.conversation });
 	if (!found.conversation) {
+		if (loc.thread && loc.conversation) {
+			return {
+				view: { type: 'conversation', id: loc.conversation },
+				query: loc.query ?? '',
+				threadRoot: loc.thread
+			};
+		}
 		if (loc.view === 'needs') return { redirectInbox: true, view: { type: 'mentions' }, query: '' };
 		const general = chatState.conversations.find((c) => c.auto?.type === 'general');
 		const view: ChatView =

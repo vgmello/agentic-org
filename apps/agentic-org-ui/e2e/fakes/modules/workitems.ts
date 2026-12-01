@@ -69,6 +69,7 @@ let noteConflictedOnce = false;
 let budgetUnknownOnce = false;
 let createUnknownOnce = false;
 let commentUnavailableOnce = false;
+let commentDetailUnavailableFor: string | undefined;
 
 function checklistCount(steps: ChecklistStep[]) {
 	return {
@@ -1046,6 +1047,10 @@ export const workItemsApi: WorkItemsApi = {
 	async task(organizationId, ref) {
 		await readGate();
 		const entry = findEntry(organizationId, ref);
+		if (entry.detail.id === commentDetailUnavailableFor) {
+			commentDetailUnavailableFor = undefined;
+			throw fail('internal', 'Temporary work item read failure.');
+		}
 		syncDerived(entry);
 		const detail = structuredClone(entry.detail);
 		if (on('viewer')) {
@@ -1493,6 +1498,7 @@ export const workItemsApi: WorkItemsApi = {
 		if (operationId) commentOps.add(operationId);
 		if (on('comment-unavailable') && !commentUnavailableOnce) {
 			commentUnavailableOnce = true;
+			commentDetailUnavailableFor = entry.detail.id;
 			throw fail('unavailable', 'Connection dropped before comment was confirmed.');
 		}
 	},

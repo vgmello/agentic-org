@@ -278,6 +278,24 @@ test(
 		await expect(lightbox).toBeHidden();
 		await expect(page).toHaveURL(projectUrl);
 		await expect(preview).toBeFocused();
+		await page.route(
+			`**/attachments/${projectAttachmentId}`,
+			async (route) => {
+				expect(route.request().headers()['if-none-match']).toBe(etag);
+				await route.fulfill({
+					status: 403,
+					json: { error: { code: 'not_authorized', message: 'Image access denied.' } }
+				});
+			},
+			{ times: 1 }
+		);
+		await preview.click();
+		await expect(lightbox.getByTestId('attachment-image')).toHaveAttribute('data-status', 'error');
+		await expect(lightbox.getByRole('img', { name: 'Project draft' })).toHaveCount(0);
+		await page.keyboard.press('Escape');
+		await expect(lightbox).toBeHidden();
+		await expect(image).toHaveAttribute('data-status', 'error');
+		await expect(image.getByRole('img')).toHaveCount(0);
 		await expect(page.getByRole('heading', { name: 'Private review' })).toHaveCount(0);
 		nextUploadId = projectUploadId;
 		await page

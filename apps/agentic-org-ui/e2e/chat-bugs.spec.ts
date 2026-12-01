@@ -454,6 +454,13 @@ test('TASK-98.5: an unavailable Chat thread never falls back to the main compose
 	await notice.getByRole('button', { name: 'Continue in conversation' }).click();
 	await expect(page).not.toHaveURL(/[?&]thread=/);
 	await expect(page.getByTestId('composer')).toBeVisible();
+
+	target.searchParams.set('c', 'unavailable-conversation');
+	await visit(page, target.pathname + target.search);
+	await expect(notice).toContainText('This thread is unavailable.');
+	await expect(notice.getByRole('button', { name: 'Continue in conversation' })).toHaveCount(0);
+	await expect(page.getByTestId('composer')).toHaveCount(0);
+	await expect(page).toHaveURL(target.href);
 });
 
 test('CHAT-13/15 BUG-44: opening a search result uses its destination thread', async ({ page }) => {

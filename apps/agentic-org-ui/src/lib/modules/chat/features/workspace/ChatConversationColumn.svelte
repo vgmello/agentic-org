@@ -316,9 +316,11 @@
 		<Callout role="status" data-testid="chat-thread-unavailable" class="mx-4 mb-3">
 			<div class="flex flex-wrap items-center justify-between gap-2">
 				<p>This thread is unavailable.</p>
-				<Button type="button" variant="outline" size="sm" onclick={() => leaveMissingThread?.()}>
-					Continue in conversation
-				</Button>
+				{#if conversation}
+					<Button type="button" variant="outline" size="sm" onclick={() => leaveMissingThread?.()}>
+						Continue in conversation
+					</Button>
+				{/if}
 			</div>
 		</Callout>
 	{:else if conversation && !searching}

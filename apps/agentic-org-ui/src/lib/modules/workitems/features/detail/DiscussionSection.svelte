@@ -5,6 +5,31 @@
   Private notes render in their own visually distinct PrivateNotesPane component backed by the
   separate private-note store.
 -->
+<script module lang="ts">
+	interface WorkCommentAttempt {
+		taskId: string;
+		body: string;
+		draftBody: string;
+		attachmentIds: string[];
+		operationId: string;
+	}
+
+	export class WorkCommentSubmission {
+		attempt = $state.raw<WorkCommentAttempt>();
+		busy = $state(false);
+		readonly scope: string;
+
+		constructor(scope: string) {
+			this.scope = scope;
+		}
+	}
+
+	export interface WorkCommentOrigin {
+		submission: WorkCommentSubmission;
+		taskId: string;
+	}
+</script>
+
 <script lang="ts">
 	import AttachmentField from '$lib/components/attachments/AttachmentField.svelte';
 	import AttachmentGallery from '$lib/components/attachments/AttachmentGallery.svelte';
@@ -40,6 +65,7 @@
 		comments,
 		canComment = true,
 		stale = false,
+		submission,
 		onsharedchanged
 	}: {
 		organizationId: string;
@@ -49,7 +75,8 @@
 		comments: Comment[];
 		canComment?: boolean;
 		stale?: boolean;
-		onsharedchanged: () => void;
+		submission: WorkCommentSubmission;
+		onsharedchanged: (origin?: WorkCommentOrigin) => void;
 	} = $props();
 
 	const uid = $props.id();
@@ -65,17 +92,25 @@
 	let commentBody = $state('');
 	let files = $state.raw<StagedAttachment[]>([]);
 	let attachmentField = $state<ReturnType<typeof AttachmentField>>();
-	let unconfirmedComment = $state.raw<{
-		body: string;
-		attachmentIds: string[];
-		operationId: string;
-	}>();
+	const unconfirmedComment = $derived(
+		submission.attempt?.taskId === taskId ? submission.attempt : undefined
+	);
 	const attachmentIds = $derived(stagedUploadIds(files));
 	const filesPending = $derived(attachmentIds.length !== files.length);
-	onDestroy(() => revokeStagedPreviews(files));
-	let commentBusy = $state(false);
-	const commentLocked = $derived(commentBusy || !!unconfirmedComment);
-	let commentError = $state<string | undefined>();
+	let mounted = true;
+	onDestroy(() => {
+		mounted = false;
+		revokeStagedPreviews(files);
+	});
+	const commentBusy = $derived(!!unconfirmedComment && submission.busy);
+	const commentLocked = $derived(!!unconfirmedComment);
+	let commentError = $state<string>();
+	const displayedError = $derived(
+		commentError ??
+			(unconfirmedComment && !commentBusy
+				? 'Comment not confirmed. Retry this comment to recover the original result.'
+				: undefined)
+	);
 
 	function commentKindLabel(kind: Comment['kind'], isIdeation = false): string {
 		if (isIdeation) return 'Ideation';
@@ -104,7 +139,7 @@
 		if (attachmentField) attachmentField.clear();
 		else revokeStagedPreviews(files);
 		files = [];
-		unconfirmedComment = undefined;
+		if (submission.attempt?.taskId === taskId) submission.attempt = undefined;
 		commentBody = '';
 		commentError = undefined;
 	}
@@ -112,40 +147,50 @@
 	async function postComment(event: SubmitEvent) {
 		event.preventDefault();
 		if (commentBusy || stale || !canComment || filesPending) return;
+		const original = unconfirmedComment;
 		const body = commentBody.trim();
-		if (!body && !attachmentIds.length) {
+		if (!original && !body && !attachmentIds.length) {
 			commentError = 'Write a comment first.';
 			return;
 		}
-		const attempt = unconfirmedComment ?? {
-			body: isDraftIdeation ? formatIdeationCommentBody(body) : body,
+		const current = submission;
+		const notify = onsharedchanged;
+		const ideation = isDraftIdeation;
+		const attempt = original ?? {
+			taskId,
+			body: ideation ? formatIdeationCommentBody(body) : body,
+			draftBody: commentBody,
 			attachmentIds,
 			operationId: appSession.newOperationId()
 		};
-		commentBusy = true;
+		current.attempt = attempt;
+		current.busy = true;
 		commentError = undefined;
 		try {
-			await workItemsApi.comment(organizationId, taskId, attempt.body, {
+			await workItemsApi.comment(organizationId, attempt.taskId, attempt.body, {
 				attachmentIds: attempt.attachmentIds,
 				operationId: attempt.operationId
 			});
-			clearComment();
-			toast.success(isDraftIdeation ? 'Ideation comment posted.' : 'Shared comment posted.');
-			onsharedchanged();
+			if (current.attempt !== attempt) return;
+			current.attempt = undefined;
+			if (mounted && submission === current && taskId === attempt.taskId) {
+				clearComment();
+				toast.success(ideation ? 'Ideation comment posted.' : 'Shared comment posted.');
+			}
+			notify({ submission: current, taskId: attempt.taskId });
 		} catch (e) {
+			if (current.attempt !== attempt) return;
 			const error = toAppError(e);
 			if (
 				error.code === 'unavailable' ||
 				error.code === 'timeout' ||
 				(e as { code?: string })?.code === OUTCOME_UNKNOWN
-			) {
-				unconfirmedComment = attempt;
-				commentError = 'Comment not confirmed. Retry this comment to recover the original result.';
-			} else {
-				commentError = error.message;
-			}
+			)
+				return;
+			if (!original) current.attempt = undefined;
+			if (mounted) commentError = error.message;
 		} finally {
-			commentBusy = false;
+			if (!current.attempt || current.attempt === attempt) current.busy = false;
 		}
 	}
 </script>
@@ -317,16 +362,22 @@
 					<textarea
 						id="{uid}-comment"
 						rows={3}
-						bind:value={commentBody}
+						value={unconfirmedComment?.draftBody ?? commentBody}
+						oninput={(event) => (commentBody = event.currentTarget.value)}
 						disabled={commentLocked}
-						aria-invalid={commentError ? 'true' : undefined}
-						aria-describedby={commentError ? `${uid}-comment-err` : undefined}
+						aria-invalid={displayedError ? 'true' : undefined}
+						aria-describedby={displayedError ? `${uid}-comment-err` : undefined}
 						placeholder={isDraftIdeation
 							? 'Discuss scope, tradeoffs, or open questions before publishing…'
 							: 'Share an update, question or decision…'}
 						class={textareaClass}></textarea>
-					{#if commentError}
-						<p id="{uid}-comment-err" class={errorClass} role="alert">{commentError}</p>
+					{#if displayedError}
+						<p id="{uid}-comment-err" class={errorClass} role="alert">{displayedError}</p>
+					{/if}
+					{#if unconfirmedComment?.attachmentIds.length && files.length === 0}
+						<p class="text-xs/5 text-fg-muted">
+							Attachments from the original comment are included in the retry.
+						</p>
 					{/if}
 					<AttachmentField
 						bind:this={attachmentField}

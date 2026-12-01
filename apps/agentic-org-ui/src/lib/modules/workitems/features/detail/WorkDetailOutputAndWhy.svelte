@@ -65,7 +65,7 @@
 		class="rounded-xl bg-surface-raised p-4 outline-1 -outline-offset-1 outline-line"
 	>
 		<h3 class="text-sm/6 font-semibold text-fg">Attachments</h3>
-		<AttachmentGallery attachments={task.attachments} {organizationId} />
+		<AttachmentGallery attachments={task.attachments} {organizationId} lazy />
 	</section>
 {/if}
 
