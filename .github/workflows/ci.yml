@@ -10,7 +10,7 @@ on:
   # Manual runs work only once this file is on the repo's default branch.
   workflow_dispatch:
 
-# Keep workflow results for each pushed commit, including when a newer commit is pushed.
+# No workflow-level concurrency group is configured.
 
 permissions:
   contents: read
