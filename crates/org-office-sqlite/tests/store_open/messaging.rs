@@ -49,6 +49,68 @@ pub(super) fn seed_org_with_two_people(
 }
 
 #[test]
+fn explicit_message_handle_selects_the_same_dm_as_the_employee_id() {
+    for engine in engines() {
+        let place = Place::new();
+        let (store, owner, ada) = seed_org_with_two_people(&place, engine);
+        let here = identity();
+        let other = id(199);
+        let add_other = AddPersonOp {
+            operation_id: id(3),
+            here: here.clone(),
+            owner: owner.clone(),
+            by: Actor::Employee(owner.clone()),
+            command: org_office::organization_family::features::AddPerson::new(
+                other,
+                "ada-display",
+                "General",
+                creation_command().team_id,
+            ),
+        };
+        assert_eq!(store.run(add_other).unwrap().outcome, Outcome::Completed);
+
+        let send = |sequence, target: &str| {
+            store
+                .run(ChatSendOp {
+                    here: here.clone(),
+                    owner: owner.clone(),
+                    caller: owner.clone(),
+                    params: ChatSendParams {
+                        id: id(sequence).as_str().to_owned(),
+                        to: target.to_owned(),
+                        kind: "msg".into(),
+                        priority: None,
+                        subject: None,
+                        body: "Dogfood recipient fixture".into(),
+                        meta: Meta::new(),
+                        reply_to: None,
+                        also_in_channel: false,
+                        reason: None,
+                        attachment_ids: Vec::new(),
+                    },
+                    org_seq: sequence,
+                    now_utc: "2026-11-21T12:00:00.000Z".into(),
+                    files: org_office::messaging::files::MessageFiles::none(),
+                })
+                .unwrap()
+        };
+
+        let by_id = send(301, ada.as_str()).unwrap();
+        let by_handle = send(302, "@ADA").unwrap();
+        assert_eq!(
+            by_handle.result.conversation_id,
+            by_id.result.conversation_id
+        );
+        assert_eq!(
+            send(303, "@general").unwrap_err().code,
+            ErrorCode::UnknownRecipient
+        );
+        assert!(send(304, "#general").is_ok());
+        store.close().unwrap();
+    }
+}
+
+#[test]
 fn engine_independent_messaging_conversations_channels_mentions_reactions_and_rebuild() {
     for engine in engines() {
         let place = Place::new();

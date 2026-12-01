@@ -1024,7 +1024,11 @@ fn a_suffix_names_the_items_files_and_every_other_file_is_ignored() {
     }
     use std::os::unix::ffi::OsStringExt;
     let unreadable = std::ffi::OsString::from_vec(vec![0xff, b'.', b'k', b'e', b'y']);
-    let not_text = fs::write(f.anchor.join(unreadable), b"x").is_ok();
+    let unreadable = f.anchor.join(unreadable);
+    let not_text = fs::write(&unreadable, b"x").is_ok();
+    if not_text {
+        fs::set_permissions(&unreadable, fs::Permissions::from_mode(0o644)).unwrap();
+    }
     let listing = store.list(|name| name != "refused").unwrap();
     assert_eq!(listing.names, [a.clone(), b.clone()]);
     assert_eq!(listing.ignored, 5 + usize::from(not_text));
