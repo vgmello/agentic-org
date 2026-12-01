@@ -404,6 +404,47 @@ fn messaging_query_index_upgrade_preserves_backward_cursors() {
 }
 
 #[test]
+fn obsolete_messaging_query_layouts_replay_durable_messages() {
+    let place = Place::new();
+    let mut fx = Fx::new(&place, sqlite_engine());
+    let sender = fx.owner.clone();
+    let (messages, _, _) = saved_backward_cursor_fixture(&mut fx);
+    let latest = || ChatMessagesParams {
+        limit: Some(20),
+        ..ops_params()
+    };
+    let before = fx.list(&sender, latest()).unwrap();
+    assert_eq!(before.messages.len(), messages.len());
+
+    let projection = place
+        .config(sqlite_engine(), Opening::Existing)
+        .projection_path();
+    let messaging_path = projection.parent().unwrap().join("protected/messaging.db");
+    for version in [1, 2] {
+        fx.store.close().unwrap();
+        let db = rusqlite::Connection::open(&messaging_path).unwrap();
+        db.pragma_update(None, "user_version", version).unwrap();
+        db.execute_batch("CREATE TABLE retired_layout_probe (id INTEGER)")
+            .unwrap();
+        drop(db);
+
+        fx.store = place.reopen(sqlite_engine());
+        let after = fx.list(&sender, latest()).unwrap();
+        assert_eq!(ids(&after), ids(&before), "replayed layout {version}");
+        let db = rusqlite::Connection::open(&messaging_path).unwrap();
+        let kept_old_table: bool = db
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name = 'retired_layout_probe')",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(!kept_old_table, "rebuilt layout {version}");
+    }
+    fx.store.close().unwrap();
+}
+
+#[test]
 fn rung1_channel_list_counts_new_messages_by_watermark_excluding_your_own() {
     for engine in engines() {
         let place = Place::new();

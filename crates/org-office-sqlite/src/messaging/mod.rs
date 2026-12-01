@@ -170,53 +170,6 @@ fn apply_query_layout(db: &Connection) -> rusqlite::Result<()> {
     db.pragma_update(None, "user_version", QUERY_LAYOUT)
 }
 
-fn upgrade_layout_one(db: &Connection) -> rusqlite::Result<()> {
-    // Layout 1 was used by successive builds with different derived indexes.
-    // Keep the existing local sequence while bringing each projection up to date.
-    let indexes = contract_and_indexes()
-        .1
-        .replace("CREATE INDEX ", "CREATE INDEX IF NOT EXISTS ");
-    db.execute_batch(&indexes)?;
-    db.execute_batch(
-        "CREATE INDEX IF NOT EXISTS messaging_conversation_by_wire_sequence
-           ON messaging_history_order(organization_id, conversation_id, wire_seq, message_id);",
-    )?;
-    let (has_attachment_flags, has_ask_outcomes, has_origin_order): (bool, bool, bool) = db.query_row(
-        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('messaging_history_order') WHERE name = 'has_image'),
-                EXISTS(SELECT 1 FROM sqlite_schema WHERE name = 'messaging_read_request_outcomes'),
-                EXISTS(SELECT 1 FROM sqlite_schema WHERE name = 'messaging_unordered_channel_origins')",
-        [],
-        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-    )?;
-    if !has_attachment_flags {
-        db.execute_batch(
-            "ALTER TABLE messaging_history_order
-               ADD COLUMN has_image INTEGER NOT NULL DEFAULT 0 CHECK (has_image IN (0, 1));
-             ALTER TABLE messaging_history_order
-               ADD COLUMN has_file INTEGER NOT NULL DEFAULT 0 CHECK (has_file IN (0, 1));",
-        )?;
-        history::install_attachment_flags(db)?;
-    }
-    if !has_ask_outcomes {
-        db.execute_batch(
-            "DROP TRIGGER IF EXISTS messaging_read_request_insert;
-             DROP TRIGGER IF EXISTS messaging_read_request_state;
-             DROP TRIGGER IF EXISTS messaging_read_request_message_insert;
-             DROP TRIGGER IF EXISTS messaging_read_request_message_kind;
-             DROP TRIGGER IF EXISTS messaging_read_request_metadata;
-             DROP TRIGGER IF EXISTS messaging_read_request_answer_INSERT;
-             DROP TRIGGER IF EXISTS messaging_read_request_answer_UPDATE;
-             DROP TRIGGER IF EXISTS messaging_read_request_answer_DELETE;
-             DROP TABLE messaging_read_request_deliveries;",
-        )?;
-        inbox::install_read_request_deliveries(db)?;
-    }
-    if !has_origin_order {
-        watcher::install_origin_order(db)?;
-    }
-    mailbox::install_participant_order(db)
-}
-
 fn install_additional_query_indexes(db: &Connection) -> rusqlite::Result<()> {
     history::install_sender_order(db)?;
     history::install_sender_facet_order(db)?;
@@ -248,21 +201,12 @@ fn ensure_query_layout(db: &Connection) -> Result<(), EngineError> {
                 inbox::classify_read_requests(db)?;
                 snoozed::classify(db)
             }
-            0..=QUERY_LAYOUT => {
-                // Another opener may finish the upgrade while we wait for its write lock.
+            0 | LEGACY_QUERY_LAYOUT | QUERY_LAYOUT => {
+                // Another opener may install query data while we wait for its write lock.
                 let tx = Transaction::new_unchecked(db, TransactionBehavior::Immediate)?;
                 match query_layout(&tx)? {
                     0 => {
                         apply_query_layout(&tx)?;
-                    }
-                    previous @ (1 | 2) => {
-                        if previous == 1 {
-                            upgrade_layout_one(&tx)?;
-                        }
-                        inbox::install_notification_indexes(&tx)?;
-                        inbox::install_recipient_order(&tx)?;
-                        history::install_wire_blocks(&tx)?;
-                        tx.pragma_update(None, "user_version", LEGACY_QUERY_LAYOUT)?;
                     }
                     LEGACY_QUERY_LAYOUT | QUERY_LAYOUT => (),
                     _ => return Err(rusqlite::Error::InvalidQuery),
@@ -343,7 +287,7 @@ pub(super) fn create_messaging_schema(db: &Connection) -> Result<(), EngineError
     create().map_err(|error| failed(db, "creating the messaging schema", &error))
 }
 
-fn messaging_schema_matches(db: &Connection) -> Result<bool, EngineError> {
+fn messaging_projection_is_reusable(db: &Connection) -> Result<bool, EngineError> {
     let expected = messaging_schema_digest();
     let read = || -> rusqlite::Result<bool> {
         let count: i64 = db.query_row(
@@ -361,7 +305,8 @@ fn messaging_schema_matches(db: &Connection) -> Result<bool, EngineError> {
                 |row| Ok(row.get::<_, String>(0).ok()),
             )
             .optional()?;
-        Ok(stored.flatten().is_some_and(|d| d == expected))
+        // Layouts 1 and 2 were unpublished projections. Rebuild them from durable state.
+        Ok(stored.flatten().is_some_and(|d| d == expected) && !matches!(query_layout(db)?, 1 | 2))
     };
     match read() {
         Err(error)
@@ -397,7 +342,7 @@ pub(super) fn open_messaging_writer(msg_path: &Path) -> Result<(Connection, bool
         .map_err(|e| refused("finding messaging.db", e))?;
     if present {
         match open_writer(msg_path) {
-            Ok(conn) if messaging_schema_matches(&conn)? => {
+            Ok(conn) if messaging_projection_is_reusable(&conn)? => {
                 protect_messaging_file(msg_path)?;
                 register_messaging_queries(&conn)?;
                 ensure_query_layout(&conn)?;

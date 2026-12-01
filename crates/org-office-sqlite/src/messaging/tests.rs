@@ -924,7 +924,7 @@ fn sparse_inbox_uses_wire_order_for_delivery_only_filters() {
 #[test]
 fn recipient_order_upgrade_backfills_existing_delivery_and_ask_state() {
     let viewer = Id::parse(VIEWER).unwrap();
-    for version in [1, 2, 3] {
+    for version in [super::LEGACY_QUERY_LAYOUT, super::QUERY_LAYOUT] {
         let (db, dir) = fixture(400);
         db.execute(
             "UPDATE message_recipient_states SET state = CASE origin_sequence
@@ -986,66 +986,6 @@ fn recipient_order_upgrade_backfills_existing_delivery_and_ask_state() {
              ALTER TABLE messaging_history_order DROP COLUMN owner_unsnoozed;",
         )
         .unwrap();
-        if version < 3 {
-            db.execute_batch(
-                "DROP TRIGGER messaging_recipient_order_delivery_insert;
-             DROP TRIGGER messaging_recipient_order_delivery_update;
-             DROP TRIGGER messaging_recipient_order_message_update;
-             DROP TRIGGER messaging_recipient_order_history_insert;
-             DROP TRIGGER messaging_recipient_order_history_update;
-             DROP TRIGGER messaging_recipient_order_ask_insert;
-             DROP TRIGGER messaging_recipient_order_ask_update;
-             DROP TRIGGER messaging_recipient_order_ask_delete;
-             DROP TABLE messaging_recipient_order;
-             DROP TRIGGER messaging_history_wire_blocks_insert;
-             DROP TRIGGER messaging_history_wire_blocks_update;
-             DROP TRIGGER messaging_history_wire_blocks_visibility;
-             DROP TABLE messaging_history_wire_blocks;
-             DROP INDEX messaging_snooze_due_time;
-             DROP INDEX messaging_snooze_after_task;",
-            )
-            .unwrap();
-        }
-        if version == 1 {
-            db.execute_batch(
-                "DROP TRIGGER messaging_mailbox_participants_history_insert;
-                 DROP TRIGGER messaging_mailbox_participants_history_update;
-                 DROP TRIGGER messaging_mailbox_participants_message;
-                 DROP TRIGGER messaging_mailbox_participants_recipient_insert;
-                 DROP TRIGGER messaging_mailbox_participants_recipient_update;
-                 DROP TRIGGER messaging_mailbox_participants_recipient_delete;
-                 DROP VIEW messaging_mailbox_participant_rows;
-                 DROP TABLE messaging_mailbox_participants;
-                 DROP TRIGGER messaging_history_attachment_INSERT;
-                 DROP TRIGGER messaging_history_attachment_DELETE;
-                 DROP TRIGGER messaging_history_attachment_update;
-                 DROP INDEX messaging_history_by_has_image;
-                 DROP INDEX messaging_history_by_has_file;
-                 DROP INDEX messaging_history_by_attachment_flags;
-                 DROP INDEX messaging_thread_history_by_has_image;
-                 DROP INDEX messaging_thread_history_by_has_file;
-                 DROP INDEX messaging_thread_history_by_attachment_flags;
-                 DROP INDEX messaging_conversation_by_wire_sequence;
-                 ALTER TABLE messaging_history_order DROP COLUMN has_image;
-                 ALTER TABLE messaging_history_order DROP COLUMN has_file;
-                 DROP TRIGGER messaging_origin_order_insert;
-                 DROP TRIGGER messaging_origin_order_update;
-                 DROP TABLE messaging_unordered_channel_origins;
-                 DROP TRIGGER messaging_read_request_insert;
-                 DROP TRIGGER messaging_read_request_state;
-                 DROP TRIGGER messaging_read_request_message_insert;
-                 DROP TRIGGER messaging_read_request_message_kind;
-                 DROP TRIGGER messaging_read_request_metadata;
-                 DROP TRIGGER messaging_read_request_answer_INSERT;
-                 DROP TRIGGER messaging_read_request_answer_UPDATE;
-                 DROP TRIGGER messaging_read_request_answer_DELETE;
-                 DROP TABLE messaging_read_request_outcomes;
-                 DROP INDEX messaging_open_read_requests;
-                 DROP INDEX messaging_unclassified_read_requests;
-                 ALTER TABLE messaging_read_request_deliveries DROP COLUMN is_open;",
-            )
-            .unwrap();
-        }
         db.pragma_update(None, "user_version", version).unwrap();
         drop(db);
         let (db, recreated) =
