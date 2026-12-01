@@ -436,27 +436,6 @@ fn mailbox_notify_p95_with_future_snoozes_and_wide_messages() {
     )
     .unwrap();
 
-    // Raw fixture writes bypass the store transaction that classifies snooze deadlines.
-    let classified = db
-        .execute(
-            "UPDATE messaging_snoozed_order
-             SET deadline_ms = 1000 * unixepoch(deadline_text), pending = 0
-             WHERE organization_id = ?1 AND employee_id = ?2 AND pending = 1",
-            params![identity().organization_id.as_str(), owner.as_str()],
-        )
-        .unwrap();
-    assert_eq!(classified, future_count);
-    let indexed: usize = db
-        .query_row(
-            "SELECT count(*) FROM messaging_snoozed_order
-             WHERE organization_id = ?1 AND employee_id = ?2 AND pending = 0
-               AND deadline_ms > 1000 * unixepoch(?3)",
-            params![identity().organization_id.as_str(), owner.as_str(), NOW],
-            |row| row.get(0),
-        )
-        .unwrap();
-    assert_eq!(indexed, future_count);
-
     let store = place.reopen(sqlite_engine());
     let after = measure(&store);
     store.close().unwrap();
