@@ -4,10 +4,10 @@ import type { CaptureDraft } from './capture-draft.svelte';
 import type { ChecklistRemainder } from './capture-helpers';
 import { createWorkDraftRegistry } from '../work-draft-registry';
 
-export type WorkQueueCaptureAttempts = ReturnType<typeof createWorkDraftRegistry<CaptureDraft>>;
-const contextKey = Symbol('Work queue capture attempts');
+export type WorkCaptureAttempts = ReturnType<typeof createWorkDraftRegistry<CaptureDraft>>;
+const contextKey = Symbol('Work capture attempts');
 
-export function provideWorkQueueCaptureAttempts(organizationId: () => string) {
+export function provideWorkCaptureAttempts(organizationId: () => string) {
 	const attempts = createWorkDraftRegistry<CaptureDraft>(() => ({
 		organizationId: organizationId(),
 		generation: appSession.sessionGeneration
@@ -20,27 +20,30 @@ export function provideWorkQueueCaptureAttempts(organizationId: () => string) {
 	return setContext(contextKey, attempts);
 }
 
-export function useWorkQueueCaptureAttempts(): WorkQueueCaptureAttempts | undefined {
+export function useWorkCaptureAttempts(): WorkCaptureAttempts | undefined {
 	return getContext(contextKey);
 }
 
 export function reserveCaptureWrite(
 	owner: CaptureDraft,
 	orgId: string,
-	projectId: string | null,
+	key: string | null | undefined,
 	attached: () => boolean,
-	queueAttempts?: WorkQueueCaptureAttempts
+	attempts?: WorkCaptureAttempts
 ) {
 	if (!attached()) return;
-	const lease = queueAttempts?.hold(orgId, projectId, owner);
-	if (queueAttempts && !lease) return;
+	const lease = key === undefined ? undefined : attempts?.hold(orgId, key, owner);
+	if (key !== undefined && !lease) return;
 	return {
 		owner,
 		orgId,
 		attached,
 		current: lease?.owns ?? attached,
 		preserveChecklist(taskRef: string, remainder: ChecklistRemainder) {
-			if ((!lease && !attached()) || (!remainder.steps.length && !remainder.unconfirmedStep))
+			if (
+				(!lease && !attached()) ||
+				(!remainder.steps.length && !remainder.unconfirmedStep && !remainder.rejectedStep)
+			)
 				return false;
 			owner.preserveChecklist(taskRef, remainder);
 			return true;

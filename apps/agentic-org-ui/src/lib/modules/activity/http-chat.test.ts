@@ -50,6 +50,33 @@ it('withdraws only conversations authoritatively denied after the visibility lis
 		{}
 	);
 	expect(feed.authorizedConversationIds).toEqual(['temporary', 'visible']);
+	expect(feed.confirmedHistoryConversationIds).toEqual(['visible']);
 	expect(feed.deniedConversationIds).toEqual(['missing', 'forbidden']);
 	expect(feed.messages.map(({ id }) => id)).toEqual(['root']);
+});
+
+it('requires valid conversation history before confirming regained access', async () => {
+	const histories = {
+		empty: [],
+		valid: [{ id: 'legacy' }],
+		malformed: [null],
+		mixed: [{ id: 'usable', conversation_id: 'mixed' }, {}],
+		mismatch: [{ id: 'wrong', conversation_id: 'other' }],
+		invalidBinding: [{ id: 'displayable', conversation_id: 123 }],
+		missing: undefined
+	};
+	const conversations = Object.keys(histories).map((id) => ({ id }));
+	const feed = await readChatFeed(
+		{
+			read: async () => ({ status: 200, body: { result: { conversations } } }),
+			submit: async (_path, body) => {
+				const { conversation } = body as { conversation: keyof typeof histories };
+				return { status: 200, body: { result: { messages: histories[conversation] } } };
+			}
+		},
+		'org-a',
+		{}
+	);
+	expect(feed.confirmedHistoryConversationIds).toEqual(['empty', 'valid']);
+	expect(feed.messages.map(({ id }) => id)).toEqual(['legacy', 'usable', 'displayable']);
 });

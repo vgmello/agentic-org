@@ -117,6 +117,8 @@ export interface ActivityPage {
 	sources: ActivitySources;
 	/** Complete Office conversation visibility when that listing succeeded. */
 	authorizedConversationIds?: readonly string[];
+	/** Conversations with a successful message history read in this feed. */
+	confirmedHistoryConversationIds?: readonly string[];
 	/** Office refused the whole conversation listing. */
 	inventoryDenied?: boolean;
 	/** Conversations denied by a message read after the Office listing. */
@@ -133,6 +135,7 @@ export type ActivityFeedResult = Pick<
 	| 'rows'
 	| 'more'
 	| 'authorizedConversationIds'
+	| 'confirmedHistoryConversationIds'
 	| 'inventoryDenied'
 	| 'deniedConversationIds'
 	| 'openMailbox'

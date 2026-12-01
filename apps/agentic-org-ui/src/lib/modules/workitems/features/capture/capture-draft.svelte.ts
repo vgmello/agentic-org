@@ -58,6 +58,13 @@ export class CaptureDraft {
 		this.checklistRecovery = { taskRef, ...remainder };
 	}
 
+	editRejectedChecklistStep(text: string) {
+		const recovery = this.checklistRecovery;
+		if (recovery?.rejectedStep) {
+			this.checklistRecovery = { ...recovery, rejectedStep: { ...recovery.rejectedStep, text } };
+		}
+	}
+
 	payload(
 		operationId: string,
 		effectiveTeamId: string,

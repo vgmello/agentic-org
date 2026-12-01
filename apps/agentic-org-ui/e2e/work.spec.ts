@@ -132,6 +132,105 @@ test('TASK-98.5: preserve the unconfirmed checklist step and only offer unsent s
 	await expect(checklist.getByText('Save the remaining step', { exact: true })).toHaveCount(0);
 });
 
+test('TASK-98.5: edit a definitively refused checklist step before adding it', async ({ page }) => {
+	await open(page);
+	const invalid = 'x'.repeat(201);
+	await page.evaluate(async (invalidText) => {
+		const fakePath = '/e2e/fakes/modules/workitems.ts';
+		const httpPath = '/src/lib/modules/workitems/http-api.ts';
+		const { workItemsApi } = (await import(fakePath)) as typeof import('./fakes/modules/workitems');
+		const { createHttpWorkItemsApi } = (await import(
+			httpPath
+		)) as typeof import('../src/lib/modules/workitems/http-api');
+		const addSteps = workItemsApi.addSteps;
+		const unexpected = async () => {
+			throw new Error('Unexpected Work checklist read');
+		};
+		const refused = createHttpWorkItemsApi({
+			http: {
+				read: unexpected,
+				submit: async () => ({
+					status: 413,
+					body: {
+						error: { code: 'too_large', message: 'checklist step text exceeds 200 characters' }
+					}
+				})
+			},
+			orgApi: { view: unexpected },
+			viewerContext: () => undefined
+		});
+		workItemsApi.addSteps = (orgId, taskId, texts) =>
+			texts.includes(invalidText)
+				? refused.addSteps(orgId, taskId, texts)
+				: addSteps(orgId, taskId, texts);
+	}, invalid);
+	const newTask = page.getByRole('button', { name: 'New task' });
+	await newTask.click();
+	const capture = page.getByRole('dialog', { name: /New task/ });
+	await capture.getByLabel('Title').fill('Review the refused step');
+	await capture.getByLabel('Accountable team').selectOption('platform');
+	await capture.getByLabel('Acceptance criteria (optional)').fill(invalid);
+	await capture.getByRole('button', { name: 'Create task' }).press('Enter');
+	const recovery = page.getByRole('dialog', { name: 'Checklist for T-A60' });
+	await expect(
+		recovery.getByText('checklist step text exceeds 200 characters', { exact: true })
+	).toBeVisible();
+	await expect(recovery.getByText('Unconfirmed checklist step', { exact: true })).toHaveCount(0);
+	const rejected = recovery.getByRole('textbox', { name: 'Rejected checklist step' });
+	await expect(rejected).toHaveValue(invalid);
+	await rejected.fill('Use a shorter step');
+	await recovery.getByText('Close', { exact: true }).click();
+	await newTask.click();
+	await expect(rejected).toHaveValue('Use a shorter step');
+	await recovery.getByRole('link', { name: 'Open T-A60' }).click();
+	const add = page.getByRole('textbox', { name: 'Add step', exact: true });
+	await add.fill('Use a shorter step');
+	await add.press('Enter');
+	await expect(
+		page.getByTestId('checklist-section').getByText('Use a shorter step', { exact: true })
+	).toHaveCount(1);
+});
+
+test('TASK-98.5: add recovered checklist steps on the saved request', async ({ page }) => {
+	await open(page);
+	await page.evaluate(async () => {
+		const path = '/e2e/fakes/modules/workitems.ts';
+		const { workItemsApi } = (await import(path)) as typeof import('./fakes/modules/workitems');
+		const addSteps = workItemsApi.addSteps;
+		workItemsApi.addSteps = (orgId, taskId, texts) => {
+			if (texts.includes('Review the unknown step')) throw new Error('Checklist response lost');
+			return addSteps(orgId, taskId, texts);
+		};
+	});
+	await page.getByRole('tab', { name: /^Requests/ }).click();
+	await page.getByRole('button', { name: 'New request', exact: true }).click();
+	const capture = page.getByRole('dialog', { name: /New request/ });
+	await capture.getByLabel('Title').fill('Recover steps on a saved request');
+	await capture.getByLabel('Accountable team').selectOption('platform');
+	const steps = capture.getByLabel('Acceptance criteria (optional)');
+	await steps.fill('Review the unknown step');
+	await steps.press('Enter');
+	await steps.fill('Add only the unsent request step');
+	await capture.getByRole('button', { name: 'Save request', exact: true }).press('Enter');
+	const recovery = page.getByRole('dialog', { name: 'Checklist for T-A60' });
+	await expect(recovery.getByRole('textbox', { name: 'Unsaved checklist steps' })).toHaveValue(
+		'Add only the unsent request step'
+	);
+	await recovery.getByRole('link', { name: 'Open T-A60' }).click();
+	await expect(
+		page.getByRole('heading', { name: /Recover steps on a saved request/ })
+	).toBeVisible();
+	const add = page.getByRole('textbox', { name: 'Add step', exact: true });
+	await expect(add).toBeVisible();
+	await add.fill('Add only the unsent request step');
+	await add.press('Enter');
+	await expect(
+		page
+			.getByTestId('checklist-section')
+			.getByText('Add only the unsent request step', { exact: true })
+	).toHaveCount(1);
+});
+
 test('TASK-98.5: retry an unconfirmed text-only create with its original operation', async ({
 	page
 }) => {
@@ -775,6 +874,85 @@ test('BUG page (/work/T-A42): provenance, triage, create fix task, verify still 
 	await reopenDialog.getByLabel('Note').fill('Separate root cause from T-A45.');
 	await reopenDialog.getByRole('button', { name: 'Reopen' }).click();
 	await expect(page.getByTestId('reopen-count')).toContainText('Reopened 2');
+});
+
+test('TASK-98.5: keep a fix task recovery under its original bug after navigation', async ({
+	page
+}) => {
+	await open(page, '/work/T-A42');
+	await expect(page.getByTestId('bug-fix-section')).toBeVisible();
+	await page.evaluate(async () => {
+		const path = '/e2e/fakes/modules/workitems.ts';
+		const { workItemsApi } = (await import(path)) as typeof import('./fakes/modules/workitems');
+		const create = workItemsApi.create;
+		const addSteps = workItemsApi.addSteps;
+		const ready = Promise.withResolvers<void>();
+		const gate = Promise.withResolvers<void>();
+		const hold: HeldCapture = { ready: ready.promise, release: gate.resolve, stepWrites: 0 };
+		(window as typeof window & { __heldCapture: HeldCapture }).__heldCapture = hold;
+		workItemsApi.create = async (...args) => {
+			const result = await create(...args);
+			ready.resolve();
+			await gate.promise;
+			return result;
+		};
+		workItemsApi.addSteps = (...args) => {
+			hold.stepWrites++;
+			return addSteps(...args);
+		};
+	});
+	const fix = page.getByRole('button', { name: 'Create fix task', exact: true });
+	await fix.click();
+	const capture = page.getByRole('dialog', { name: /Create fix task/ });
+	await capture.getByLabel('Title').fill('Fix the checkout layout');
+	await expect(capture.getByTestId('derived-accountable-team')).toBeVisible();
+	await capture.getByLabel('Acceptance criteria (optional)').fill('Check the 320px layout');
+	await capture.getByRole('button', { name: 'Create task' }).press('Enter');
+	await page.evaluate(
+		() => (window as typeof window & { __heldCapture: HeldCapture }).__heldCapture.ready
+	);
+
+	async function navigate(path: string) {
+		await page.evaluate(async (href) => {
+			const path = '/e2e/fakes/modules/workitems.ts';
+			const { gotoWorkTestRoute } = (await import(
+				path
+			)) as typeof import('./fakes/modules/workitems');
+			await gotoWorkTestRoute(href);
+		}, path);
+	}
+
+	await navigate('/home');
+	await expect(page.getByRole('main', { name: 'Home' })).toBeVisible();
+	await page.evaluate(() =>
+		(window as typeof window & { __heldCapture: HeldCapture }).__heldCapture.release()
+	);
+	await navigate('/work');
+	await page.getByRole('button', { name: 'New task' }).click();
+	const queue = page.getByRole('dialog', { name: /New task/ });
+	await expect(queue.getByLabel('Title')).toHaveValue('');
+	await queue.getByRole('button', { name: 'Cancel' }).click();
+
+	await navigate('/work/T-A45');
+	await fix.click();
+	await expect(capture.getByLabel('Title')).toHaveValue('');
+	await capture.getByRole('button', { name: 'Cancel' }).click();
+	await navigate('/work/T-A42');
+	await expect(page).toHaveURL(/\/work\/T-A42$/);
+	await fix.click();
+	const recovery = page.getByRole('dialog', { name: 'Checklist for T-A60' });
+	await expect(recovery.getByRole('textbox', { name: 'Unsaved checklist steps' })).toHaveValue(
+		'Check the 320px layout'
+	);
+	await expect(recovery.getByRole('link', { name: 'Open T-A60' })).toHaveAttribute(
+		'href',
+		'/work/T-A60'
+	);
+	expect(
+		await page.evaluate(
+			() => (window as typeof window & { __heldCapture: HeldCapture }).__heldCapture.stepWrites
+		)
+	).toBe(0);
 });
 
 test('REQUEST page (/work/T-A43 and /work/T-A49): editable Approve and create preview, scoper refusal, Decline/Merge', async ({

@@ -265,7 +265,8 @@ export function createHttpWorkItemsApi({
 						text,
 						required: false
 					},
-					'Could not add checklist step.'
+					'Could not add checklist step.',
+					'checklist-add'
 				);
 			}
 		},

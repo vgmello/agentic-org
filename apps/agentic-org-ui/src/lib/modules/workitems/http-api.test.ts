@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { ChecklistWriteRefusal } from './checklist-write-refusal';
 import type { OrgSnapshot } from '$lib/proto';
 import type { GatewayHttpTransport, GatewayReply } from '$lib/platform/http/gateway-errors';
 import { createHttpWorkItemsApi } from './http-api';
@@ -330,6 +331,20 @@ describe('createHttpWorkItemsApi', () => {
 			kind: 'status',
 			text: 'moved status to in progress'
 		});
+	});
+
+	it('preserves a definitive checklist refusal only for a matching typed Office response', async () => {
+		const refusal = { code: 'too_large', message: 'checklist step text exceeds 200 characters' };
+		const read = async () => ok({});
+		const check = (status: number, body: unknown) =>
+			makeApi(read, async () => ({ status, body })).api.addSteps('org-1', 'T-A1', ['Overlong']);
+		await expect(check(413, { error: refusal })).rejects.toMatchObject({
+			message: refusal.message,
+			code: refusal.code
+		});
+		await expect(check(413, { error: refusal })).rejects.toBeInstanceOf(ChecklistWriteRefusal);
+		await expect(check(503, { error: refusal })).rejects.not.toBeInstanceOf(ChecklistWriteRefusal);
+		await expect(check(413, {})).rejects.not.toBeInstanceOf(ChecklistWriteRefusal);
 	});
 
 	it('supports mutations (status, assign, checklist, comments, private notes) and fails closed on unserved endpoints', async () => {

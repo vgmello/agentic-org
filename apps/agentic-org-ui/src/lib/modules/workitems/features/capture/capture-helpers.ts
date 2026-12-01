@@ -6,6 +6,8 @@ import { workItemsApi } from '../../api';
 import { taskHref, titleError } from '../../present';
 import type { Choices, NewTask, Priority, Severity, TaskRow, TaskType } from '../../types';
 
+import { ChecklistWriteRefusal } from '../../checklist-write-refusal';
+
 export type ChoicesState = 'loading' | 'ready' | 'unavailable' | 'unsupported' | 'error';
 
 export function classifyChoicesError(e: unknown): {
@@ -171,6 +173,7 @@ export function captureDiscardHeading(type: TaskType, unconfirmed: boolean, chec
 export interface ChecklistRemainder {
 	steps: string[];
 	unconfirmedStep?: string;
+	rejectedStep?: { text: string; reason: string };
 }
 
 export async function persistDraftSteps(
@@ -183,9 +186,12 @@ export async function persistDraftSteps(
 		if (!canSend()) return { steps: pending.slice(index) };
 		try {
 			await workItemsApi.addSteps(organizationId, taskId, [text]);
-		} catch {
+		} catch (error) {
+			const steps = pending.slice(index + 1);
+			if (error instanceof ChecklistWriteRefusal)
+				return { rejectedStep: { text, reason: error.message }, steps };
 			// A dispatched write with no acknowledgement may already have saved the step.
-			return { unconfirmedStep: text, steps: pending.slice(index + 1) };
+			return { unconfirmedStep: text, steps };
 		}
 	}
 	return undefined;

@@ -501,17 +501,14 @@
 						/>
 					{/if}
 
-					<!-- Checklist (tasks & bugs) -->
-					{#if t.type !== 'request'}
-						<ChecklistSection
-							{organizationId}
-							taskId={t.id}
-							steps={t.steps}
-							canEdit={t.can.edit}
-							stale={isStale}
-							onchanged={() => reloadDetail()}
-						/>
-					{/if}
+					<ChecklistSection
+						{organizationId}
+						taskId={t.id}
+						steps={t.steps}
+						canEdit={t.can.edit}
+						stale={isStale}
+						onchanged={() => reloadDetail()}
+					/>
 
 					<WorkDetailOutputAndWhy
 						{organizationId}
@@ -560,15 +557,17 @@
 			/>
 
 			{#if t.type === 'bug'}
-				<CaptureDialog
-					bind:open={createFixOpen}
-					{organizationId}
-					initialType="task"
-					projectId={t.project?.id ?? null}
-					fixesTaskId={t.id}
-					contextLabel="Creating a fix task linked to Bug {t.ref} ({t.title})."
-					oncreated={() => reloadDetail()}
-				/>
+				{#key t.id}
+					<CaptureDialog
+						bind:open={createFixOpen}
+						{organizationId}
+						initialType="task"
+						projectId={t.project?.id ?? null}
+						fixesTaskId={t.id}
+						contextLabel="Creating a fix task linked to Bug {t.ref} ({t.title})."
+						oncreated={() => reloadDetail()}
+					/>
+				{/key}
 			{/if}
 		{/if}
 	{/snippet}

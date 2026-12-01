@@ -28,7 +28,7 @@
 	import { TYPE_WORD, taskHref } from '../../present';
 	import type { TaskRow, TaskType } from '../../types';
 	import { CaptureDraft, type CapturePayload } from './capture-draft.svelte';
-	import { reserveCaptureWrite, useWorkQueueCaptureAttempts } from './queue-capture-context';
+	import { reserveCaptureWrite, useWorkCaptureAttempts } from './queue-capture-context';
 	import { assessTessIntakeRouting, buildTessDraftPrompt } from './composer-helpers';
 	import {
 		buildExistingComment,
@@ -95,7 +95,10 @@
 		shellData = undefined;
 	}
 
-	const queueAttempts = useWorkQueueCaptureAttempts();
+	const captureAttempts = useWorkCaptureAttempts();
+	const captureKey = $derived(
+		fixesTaskId ? `fix:${fixesTaskId}` : parkInQueue ? projectId : undefined
+	);
 	let draft = $state.raw(new CaptureDraft());
 	let stopSaved: (() => void) | undefined;
 	const {
@@ -194,7 +197,7 @@
 	}
 
 	const stopSessionEnd = appSession.onSessionEnded(() => {
-		if (!parkInQueue) return;
+		if (captureKey === undefined) return;
 		stopSaved?.();
 		clearAttachments();
 		draft = new CaptureDraft();
@@ -205,7 +208,7 @@
 		stopSessionEnd();
 		stopSaved?.();
 		mounted = false;
-		if (!parkInQueue || !queueAttempts?.contains(draft)) draft.clearFiles();
+		if (captureKey === undefined || !captureAttempts?.contains(draft)) draft.clearFiles();
 	});
 
 	const inCaptureScope = (orgId: string, generation = appSession.sessionGeneration) =>
@@ -218,15 +221,10 @@
 		const owner = draft;
 		const orgId = organizationId;
 		const generation = appSession.sessionGeneration;
-		const attached = () => open && draft === owner && inCaptureScope(orgId, generation);
-		if (parkInQueue && !queueAttempts) return;
-		return reserveCaptureWrite(
-			owner,
-			orgId,
-			projectId,
-			attached,
-			parkInQueue ? queueAttempts : undefined
-		);
+		const key = captureKey;
+		const attached = () =>
+			open && draft === owner && captureKey === key && inCaptureScope(orgId, generation);
+		return reserveCaptureWrite(owner, orgId, key, attached, captureAttempts);
 	}
 
 	function clearAttachments() {
@@ -246,10 +244,10 @@
 
 	function resetOnOpen(event: Event) {
 		stopSaved?.();
-		if (parkInQueue) {
+		if (captureKey !== undefined) {
 			const orgId = organizationId;
 			const generation = appSession.sessionGeneration;
-			const parked = queueAttempts?.get(orgId, projectId);
+			const parked = captureAttempts?.get(orgId, captureKey);
 			if (parked) {
 				draft = parked;
 				stopSaved = parked.observeSaved((message) => {
@@ -300,7 +298,7 @@
 	async function discardAttempt() {
 		if (busy || addingId || checking) return;
 		discardOpen = false;
-		if (parkInQueue) queueAttempts?.release(organizationId, projectId, draft);
+		if (captureKey !== undefined) captureAttempts?.release(organizationId, captureKey, draft);
 		draft.discardAttempt();
 		clearAttachments();
 		open = false;
@@ -521,6 +519,7 @@
 		{#if draft.checklistRecovery}
 			<CaptureChecklistRecovery
 				{...draft.checklistRecovery}
+				onedit={(text) => draft.editRejectedChecklistStep(text)}
 				onclose={() => (open = false)}
 				ondiscard={() => (discardOpen = true)}
 			/>
@@ -653,7 +652,7 @@
 					showSendToTess={Boolean(notifications) && !files.length}
 					bind:createMore={draft.createMore}
 					oncancel={() => handleOpenChange(false)}
-					ondiscard={parkInQueue ? () => (discardOpen = true) : discardAttempt}
+					ondiscard={captureKey !== undefined ? () => (discardOpen = true) : discardAttempt}
 					oncheckstatus={checkSaveStatus}
 					onsendtotess={() => void sendToTessAsync()}
 				/>

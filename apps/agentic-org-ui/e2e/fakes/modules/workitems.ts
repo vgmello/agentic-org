@@ -1056,6 +1056,12 @@ async function loadChoices(organizationId: string): Promise<Choices> {
 	};
 }
 
+// Preserve the shell document when a pending capture blocks pointer navigation.
+export async function gotoWorkTestRoute(path: string) {
+	const { goto } = await import('$app/navigation');
+	await goto(path);
+}
+
 export const workItemsApi: WorkItemsApi = {
 	async queue(organizationId, scope) {
 		await readGate();

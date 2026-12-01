@@ -250,6 +250,7 @@ export function createHttpActivityApi(deps: HttpActivityApiDeps): ActivityApi {
 			openMailbox: inboxRes.status === 'fulfilled' || openMailbox?.denied ? openMailbox : undefined,
 			snoozedChat: inboxRes.status === 'fulfilled' ? snoozedChat : undefined,
 			authorizedConversationIds: inventoryDenied ? undefined : chat?.authorizedConversationIds,
+			confirmedHistoryConversationIds: chat?.confirmedHistoryConversationIds,
 			inventoryDenied,
 			deniedConversationIds: chat?.deniedConversationIds,
 			organizationEmpty: rows.length === 0 && !chat?.hasMessages
@@ -270,6 +271,7 @@ export function createHttpActivityApi(deps: HttpActivityApiDeps): ActivityApi {
 				messaging,
 				organizationEmpty,
 				authorizedConversationIds,
+				confirmedHistoryConversationIds,
 				inventoryDenied,
 				deniedConversationIds,
 				openMailbox,
@@ -282,6 +284,7 @@ export function createHttpActivityApi(deps: HttpActivityApiDeps): ActivityApi {
 				organizationEmpty,
 				sources: { messaging, git: 'ok' },
 				authorizedConversationIds,
+				confirmedHistoryConversationIds,
 				inventoryDenied,
 				deniedConversationIds,
 				openMailbox,

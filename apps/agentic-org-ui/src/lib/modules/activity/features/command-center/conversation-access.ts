@@ -72,9 +72,11 @@ export class ConversationAccess {
 			this.conversationDenials.set(conversationId, this.sequence);
 			return;
 		}
+		for (const id of [...this.latestInventory, ...this.allowed]) {
+			this.conversationDenials.set(id, this.sequence);
+		}
 		this.allowed.clear();
 		this.latestInventory.clear();
-		this.conversationDenials.clear();
 		this.deniedThrough = this.sequence;
 	}
 
@@ -118,7 +120,8 @@ export class ConversationAccess {
 		const inventoryDenied = result.inventoryDenied && !reportedDenials.includes(undefined);
 		if (inventoryDenied) this.deny();
 		const fresh = current && this.isFresh(read);
-		const granted = ids && fresh && this.reconcile(read, ids);
+		const granted =
+			ids && fresh && this.reconcile(read, ids, result.confirmedHistoryConversationIds);
 		// A later read may have restored access after earlier denials were already applied.
 		const denied =
 			result.deniedConversationIds?.filter((id) => !reportedDenials.includes(id)) ?? [];
@@ -254,19 +257,37 @@ export class ConversationAccess {
 			if (refs.has(item.id)) return false;
 			const id = item.snoozedChatMessageId;
 			if (id && messages.has(id)) return false;
-			return shouldCarry(item) || (id !== undefined && this.keepsInboxItem(item));
+			const record = openMailboxRecord(item);
+			const outsideOpenPage =
+				record !== undefined &&
+				!this.mailboxReferences.has(record.reference) &&
+				this.mailboxLists(record);
+			return (
+				shouldCarry(item) || ((outsideOpenPage || id !== undefined) && this.keepsInboxItem(item))
+			);
 		});
 		return [...incoming, ...carried];
 	}
 
 	/** Returns whether the fresh listing grants access to any previously unavailable conversation. */
-	reconcile(read: number, ids: readonly string[]): boolean {
+	reconcile(
+		read: number,
+		ids: readonly string[],
+		confirmedHistory: readonly string[] = ids
+	): boolean {
 		if (!this.isFresh(read) || read < this.latestListing) return false;
-		const next = new Set(ids.filter((id) => this.isConversationFresh(read, id)));
+		const confirmed = new Set(confirmedHistory);
+		const next = new Set(
+			ids.filter(
+				(id) =>
+					this.isConversationFresh(read, id) &&
+					(this.allowed.has(id) || !this.conversationDenials.has(id) || confirmed.has(id))
+			)
+		);
 		const added = ids.some((id) => next.has(id) && !this.allowed.has(id));
 		for (const id of this.allowed) {
 			if (next.has(id)) continue;
-			this.allowed.delete(id);
+			this.deny(id);
 			this.deniedThrough = this.sequence;
 		}
 		for (const id of next) this.allowed.add(id);

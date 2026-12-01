@@ -12,6 +12,18 @@ import { inferTaskField, isWireProject, isWireTaskView } from './http-api-payloa
 import { buildOrgLookup, type OrgLookup } from './wire-map';
 import type { WireProject, WireTaskInspect, WireTaskView } from './wire-types';
 
+import { ChecklistWriteRefusal } from './checklist-write-refusal';
+
+const CHECKLIST_REFUSAL_STATUS: Partial<Record<string, number>> = {
+	invalid_request: 400,
+	not_authorized: 403,
+	not_found: 404,
+	already_exists: 409,
+	conflict: 409,
+	expired: 410,
+	too_large: 413
+};
+
 export function orgBase(orgId: string): string {
 	return `/api/v1/organizations/${encodeURIComponent(orgId)}`;
 }
@@ -35,7 +47,8 @@ export function createWorkItemTransport(http: GatewayHttpTransport, orgApi: Pick
 	async function postJson(
 		path: string,
 		body: Record<string, unknown>,
-		fallbackMessage: string
+		fallbackMessage: string,
+		op?: 'checklist-add'
 	): Promise<Record<string, unknown>> {
 		let reply: GatewayReply;
 		try {
@@ -46,6 +59,15 @@ export function createWorkItemTransport(http: GatewayHttpTransport, orgApi: Pick
 		if (reply.status !== 200) {
 			const err = readGatewayAppError(reply.body, gatewayStatusCode(reply.status), fallbackMessage);
 			const detail = asRec(asRec(reply.body)?.error);
+			if (
+				op === 'checklist-add' &&
+				err.source === 'api' &&
+				detail?.code === err.code &&
+				asStr(detail?.message)?.trim() &&
+				CHECKLIST_REFUSAL_STATUS[err.code] === reply.status
+			) {
+				throw new ChecklistWriteRefusal(err.code, err.message);
+			}
 			const uploadId = asStr(detail?.hint);
 			if (
 				reply.status === 404 &&

@@ -134,6 +134,7 @@ export async function readChatFeed(
 				messages: [],
 				hasMessages: false,
 				authorizedConversationIds: [],
+				confirmedHistoryConversationIds: [],
 				deniedConversationIds: [],
 				nextCursor: undefined
 			};
@@ -181,7 +182,7 @@ export async function readChatFeed(
 				}
 				signal?.throwIfAborted();
 				const res = unwrapGatewayResult(reply, 'Messages could not be loaded.');
-				const items = Array.isArray(res.messages) ? res.messages : [];
+				const items = Array.isArray(res.messages) ? res.messages : undefined;
 				const cursor = asNum(res.next_cursor);
 				const nextCursor =
 					thread &&
@@ -191,12 +192,17 @@ export async function readChatFeed(
 					(thread.cursor === undefined || cursor < thread.cursor)
 						? cursor
 						: undefined;
-				return {
-					messages: items
-						.map((item) => decodeMessage(item, conv.id))
-						.filter((m): m is WireMessage => m?.conversationId === conv.id),
-					nextCursor
-				};
+				const messages = (items ?? [])
+					.map((item) => decodeMessage(item, conv.id))
+					.filter((m): m is WireMessage => m?.conversationId === conv.id);
+				const historyConfirmed =
+					items !== undefined &&
+					messages.length === items.length &&
+					items.every((item) => {
+						const conversationId = asRec(item)?.conversation_id;
+						return conversationId === undefined || conversationId === conv.id;
+					});
+				return { messages, historyConfirmed, nextCursor };
 			} catch (err) {
 				if (signal?.aborted || thread) throw err;
 				const { code } = toAppError(err);
@@ -214,6 +220,9 @@ export async function readChatFeed(
 		messages: lists.flatMap((page) => page.messages),
 		hasMessages: visible.some((conversation) => conversation.hasMessages),
 		authorizedConversationIds: visible.map(({ id }) => id),
+		confirmedHistoryConversationIds: selected
+			.filter((_conv, index) => lists[index]?.historyConfirmed)
+			.map(({ id }) => id),
 		deniedConversationIds: [...denied],
 		nextCursor: lists[0]?.nextCursor
 	};

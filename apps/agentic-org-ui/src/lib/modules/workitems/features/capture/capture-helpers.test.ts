@@ -1,4 +1,5 @@
 import { afterEach, expect, test, vi } from 'vitest';
+import { ChecklistWriteRefusal } from '../../checklist-write-refusal';
 import { workItemsApi } from '../../api';
 import type { TaskRow } from '../../types';
 import { persistDraftSteps, scheduleSimilarSearch } from './capture-helpers';
@@ -66,4 +67,18 @@ test('excludes the acknowledged prefix and separates an unknown write from its u
 		['org-a', 'task-a', ['ack']],
 		['org-a', 'task-a', ['unknown']]
 	]);
+});
+
+test('keeps a rejected step and its reason alongside any unsent steps', async () => {
+	const addSteps = vi.mocked(workItemsApi.addSteps);
+	addSteps
+		.mockResolvedValueOnce(undefined)
+		.mockRejectedValueOnce(new ChecklistWriteRefusal('too_large', 'Use 200 characters or fewer.'));
+	await expect(
+		persistDraftSteps('org-a', 'task-a', ['ack', 'rejected', 'unsent'])
+	).resolves.toEqual({
+		rejectedStep: { text: 'rejected', reason: 'Use 200 characters or fewer.' },
+		steps: ['unsent']
+	});
+	expect(addSteps).toHaveBeenCalledTimes(2);
 });
