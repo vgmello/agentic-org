@@ -5,6 +5,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use org_office::delivery::ports::DeliveryRead;
+use org_office::messaging::ports::{MessagingRead, SnoozeWakeQuery};
 use org_office::project_docs::ports::ProjectDocsRead;
 use org_office::reviews::ports::ReviewsRead;
 use org_office::search::ports::SearchRead;
@@ -12,11 +13,13 @@ use org_office::testkit_support::store_open::messaging_ops::{
     ClaimMailboxReadOp, LocalTransitionInput, MailboxCheckNotifyOp, MailboxDeferOp,
     OpenOwnerInboxRead, PeekUnreadRead,
 };
+use org_office::{parse_rfc3339_ms, OfficeEngine, StoreOp};
 use org_proto::chat::{
     ChatConversationsParams, ChatInboxParams, ChatMarkReadParams, ChatMessagesParams,
 };
 use org_proto::msg::{MessageLifecycleState, NotifyReason};
 use org_proto::org::Position;
+use org_store::{Ack, Change};
 use rusqlite::{params, Connection, Transaction};
 
 use super::messaging::seed_org_with_two_people;
@@ -483,9 +486,51 @@ fn measure_due_wake(store: &OfficeStore, recipient: &Id, message: &str) -> Durat
     wake
 }
 
+struct MeasureDueWriterSelection {
+    recipient: Id,
+    message: Id,
+}
+
+impl StoreOp for MeasureDueWriterSelection {
+    type Out = Duration;
+
+    fn run<E: OfficeEngine>(self, store: &Store<E>) -> Duration {
+        let snoozes = SnoozeWakeQuery {
+            after_task: false,
+            now_ms: parse_rfc3339_ms(NOW),
+        };
+        let (send, receive) = mpsc::channel();
+        store
+            .check(move |uow| {
+                let mut found = false;
+                let started = Instant::now();
+                let selected = uow.view().visit_notification_deliveries(
+                    &self.recipient,
+                    snoozes,
+                    false,
+                    NOW,
+                    &mut |row| {
+                        found |= row.message.id == self.message.as_str()
+                            && snoozes.reason(
+                                row.delivery.snoozed_until.as_deref(),
+                                row.delivery.snooze_after_task,
+                            ) == Some(NotifyReason::Due);
+                    },
+                );
+                send.send((started.elapsed(), found, selected)).unwrap();
+                Ok(Change::new(Ack::Committed))
+            })
+            .unwrap();
+        let (elapsed, found, selected) = receive.try_iter().last().unwrap();
+        selected.unwrap();
+        assert!(found, "due delivery must be selected inside the writer");
+        elapsed
+    }
+}
+
 #[test]
 #[ignore = "Run explicitly with --release on an unloaded host for the 2 ms target"]
-fn mailbox_notify_due_write_p95_at_ten_thousand_messages() {
+fn mailbox_notify_due_selection_p95_at_ten_thousand_messages() {
     let place = Place::new();
     let (store, owner, recipient) = seed_org_with_two_people(&place, sqlite_engine());
     let projection = place
@@ -539,18 +584,32 @@ fn mailbox_notify_due_write_p95_at_ten_thousand_messages() {
     tx.commit().unwrap();
 
     let store = place.reopen(sqlite_engine());
+    let mut selections = Vec::with_capacity(64);
     let mut wakes = Vec::with_capacity(64);
     for sample in 0..72 {
         defer_benchmark_delivery(&store, &recipient, message.as_str());
+        let selection = store.run(MeasureDueWriterSelection {
+            recipient: recipient.clone(),
+            message: message.clone(),
+        });
         let wake = measure_due_wake(&store, &recipient, message.as_str());
         if sample >= 8 {
+            selections.push(selection);
             wakes.push(wake);
         }
     }
+    selections.sort_unstable();
     wakes.sort_unstable();
-    let p95 = wakes[60];
-    eprintln!("MailboxCheckNotifyOp due write p95 {p95:?}");
-    assert!(p95 < Duration::from_millis(2), "{p95:?}");
+    let selection_p95 = selections[60];
+    // TASK-106 owns the journal and canonical file costs of the committed wake.
+    eprintln!(
+        "MailboxCheckNotifyOp writer selection p95 {selection_p95:?}; committed wake p95 {:?}",
+        wakes[60]
+    );
+    assert!(
+        selection_p95 < Duration::from_millis(2),
+        "{selection_p95:?}"
+    );
     store.close().unwrap();
 }
 

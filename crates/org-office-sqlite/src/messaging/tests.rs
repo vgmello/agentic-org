@@ -2805,6 +2805,45 @@ fn mailbox_and_marked_activity_skip_unrelated_messages() {
 }
 
 #[test]
+fn marked_activity_seeks_past_older_messages_at_the_same_timestamp() {
+    let viewer = Id::parse(VIEWER).unwrap();
+    let conversations = [conversation_ids().remove(0)];
+    let conv = conversations[0].as_str();
+    let mut costs = Vec::new();
+    for size in [400, 10_000] {
+        let (mut db, _dir) = fixture(size);
+        db.execute(
+            "UPDATE messages SET sender_kind = 'office', sender_employee_id = NULL,
+               sender_office_id = ?3, created_at = '2026-01-01T00:00:00Z'
+             WHERE organization_id = ?1 AND conversation_id = ?2",
+            params![ORG, conv, OFFICE],
+        )
+        .unwrap();
+        db.execute(
+            "UPDATE messaging_local_meta SET local_seq = local_seq
+              WHERE organization_id = ?1 AND message_id IN
+                (SELECT id FROM messages WHERE organization_id = ?1 AND conversation_id = ?2)",
+            params![ORG, conv],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO conversation_read_markers
+                (organization_id, conversation_id, viewer_employee_id, read_at, last_read_message_id)
+             SELECT organization_id, conversation_id, ?3, created_at, message_id
+               FROM messaging_history_order WHERE organization_id = ?1 AND conversation_id = ?2
+               ORDER BY created_at DESC, local_seq DESC, message_id DESC LIMIT 1 OFFSET 1",
+            params![ORG, conv, VIEWER],
+        )
+        .unwrap();
+        let steps = profile_steps(&mut db);
+        let result = activity::conversation_activity(&db, ORG, &conversations, &viewer).unwrap();
+        assert_eq!(result[&conversations[0]].new_message_count, 1);
+        costs.push(steps.load(Ordering::Relaxed));
+    }
+    assert!(costs[0] > 0 && costs[1] < costs[0] + 1_500, "{costs:?}");
+}
+
+#[test]
 fn page_statement_counts_do_not_grow_with_message_history() {
     let mut counts = Vec::new();
     let viewer = Id::parse(VIEWER).unwrap();

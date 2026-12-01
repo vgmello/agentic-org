@@ -58,6 +58,8 @@ pub(super) fn conversation_activity(
     }
     let ids =
         serde_json::to_string(conversation_ids).expect("conversation IDs serialize as strings");
+    // Split a resolved marker into disjoint ranges. With a correlated row-value bound,
+    // SQLite can seek the timestamp but may walk all sequences with the same timestamp.
     let rows = all(
         db,
         r#"SELECT wanted.value,
@@ -73,12 +75,21 @@ pub(super) fn conversation_activity(
                     WHERE h.organization_id = senders.organization_id
                       AND h.conversation_id = senders.conversation_id
                       AND h.sender_employee_id = senders.sender_employee_id
-                      AND h.created_at >= coalesce(anchor.created_at, marker.read_at, '')
-                      AND CASE WHEN anchor.message_id IS NOT NULL THEN
-                        (h.created_at, h.local_seq, h.message_id) >
-                        (anchor.created_at, anchor.local_seq, anchor.message_id)
-                      ELSE h.created_at > marker.read_at END
-                 )), 0) FROM messaging_conversation_senders senders
+                      AND h.created_at > coalesce(anchor.created_at, marker.read_at)
+                 ) + CASE WHEN anchor.message_id IS NULL THEN 0 ELSE (
+                   SELECT count(*) FROM messaging_history_order h INDEXED BY messaging_history_sender_order
+                    WHERE h.organization_id = senders.organization_id
+                      AND h.conversation_id = senders.conversation_id
+                      AND h.sender_employee_id = senders.sender_employee_id
+                      AND h.created_at = anchor.created_at AND h.local_seq > anchor.local_seq
+                 ) + (
+                   SELECT count(*) FROM messaging_history_order h INDEXED BY messaging_history_sender_order
+                    WHERE h.organization_id = senders.organization_id
+                      AND h.conversation_id = senders.conversation_id
+                      AND h.sender_employee_id = senders.sender_employee_id
+                      AND h.created_at = anchor.created_at AND h.local_seq = anchor.local_seq
+                      AND h.message_id > anchor.message_id
+                 ) END), 0) FROM messaging_conversation_senders senders
                   WHERE senders.organization_id = ?1 AND senders.conversation_id = wanted.value
                     AND senders.sender_employee_id != ?2
                ) END,
