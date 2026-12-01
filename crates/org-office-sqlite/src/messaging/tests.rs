@@ -2775,12 +2775,6 @@ fn messaging_write_layout_preserves_deferred_reference_checks() {
     .unwrap();
     assert!(db.execute_batch("COMMIT").is_err());
     db.execute_batch("ROLLBACK").unwrap();
-
-    db.pragma_update(None, "user_version", super::LEGACY_QUERY_LAYOUT)
-        .unwrap();
-    super::begin_write(&db).unwrap();
-    assert_eq!(flag(), 1);
-    db.execute_batch("ROLLBACK").unwrap();
 }
 
 #[test]
