@@ -145,7 +145,7 @@ pub fn parse(text: &str) -> Result<Doc<'_>, FrontMatterError> {
     let (front, body) = loop {
         let line_end = rest[at..].find('\n').map(|n| at + n + 1);
         let line = &rest[at..line_end.unwrap_or(rest.len())];
-        if line.trim_end_matches(['\r', '\n']) == "---" {
+        if matches!(line, "---" | "---\n" | "---\r\n") {
             break (&rest[..at], &rest[line_end.unwrap_or(rest.len())..]);
         }
         match line_end {
@@ -200,6 +200,11 @@ fn render(path: &[Segment]) -> String {
     let mut out = String::new();
     for segment in path {
         match segment {
+            Segment::Key(key) if key.is_empty() || key.contains(['.', '[', ']', '"', '\\']) => {
+                out.push('[');
+                out.push_str(&Value::String(key.clone()).to_string());
+                out.push(']');
+            }
             Segment::Key(key) if out.is_empty() => out.push_str(key),
             Segment::Key(key) => {
                 out.push('.');
@@ -238,7 +243,12 @@ impl<'a> Walk<'a> {
     }
 
     fn syntax(&self, scan: &ScanError) -> FrontMatterError {
-        error(&self.path, Reason::Syntax(scan.info().to_owned()))
+        // Saphyr exposes the scanner's recursion limit as a message.
+        let reason = match scan.info() {
+            "recursion limit exceeded" => Reason::TooDeep,
+            message => Reason::Syntax(message.to_owned()),
+        };
+        error(&self.path, reason)
     }
 
     /// The whole stream: one document whose root is a mapping (an empty one when blank).
