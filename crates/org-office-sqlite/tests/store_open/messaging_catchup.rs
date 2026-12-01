@@ -299,7 +299,7 @@ fn messaging_query_index_upgrade_preserves_backward_cursors() {
         .projection_path();
     let messaging_path = projection.parent().unwrap().join("protected/messaging.db");
     let db = rusqlite::Connection::open(&messaging_path).unwrap();
-    // Reopen a layout-3 database missing the recipient and participant index markers.
+    // Reopen the current layout with missing recipient and participant index markers.
     db.execute_batch(
         "DROP INDEX messaging_recipient_notify_sweep;
          DROP INDEX messaging_mailbox_participants_thread_by_page;

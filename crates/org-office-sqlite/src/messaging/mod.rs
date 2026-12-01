@@ -280,7 +280,8 @@ fn ensure_query_layout(db: &Connection) -> Result<(), EngineError> {
 
 pub(super) fn begin_write(db: &Connection) -> rusqlite::Result<()> {
     if query_layout(db)? == QUERY_LAYOUT {
-        // Every foreign key in this layout is declared initially deferred.
+        // Composite and derived references declare deferral. The mirror helpers
+        // insert the organization before any child with an immediate reference.
         // Setting the transaction pragma would invalidate cached statements.
         db.execute_batch("BEGIN IMMEDIATE")
     } else {

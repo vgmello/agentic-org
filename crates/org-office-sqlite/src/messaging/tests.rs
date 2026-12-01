@@ -2838,7 +2838,7 @@ fn messaging_write_layout_preserves_deferred_reference_checks() {
             .unwrap()
     };
     let schemas = db
-        .prepare("SELECT sql FROM sqlite_schema WHERE type = 'table' AND sql LIKE '%FOREIGN KEY%'")
+        .prepare("SELECT sql FROM sqlite_schema WHERE type = 'table' AND sql LIKE '%REFERENCES%'")
         .unwrap()
         .query_map([], |row| row.get::<_, String>(0))
         .unwrap()
@@ -2847,14 +2847,26 @@ fn messaging_write_layout_preserves_deferred_reference_checks() {
     assert!(!schemas.is_empty());
     for schema in schemas {
         assert_eq!(
-            schema.matches("FOREIGN KEY").count(),
-            schema.matches("DEFERRABLE INITIALLY DEFERRED").count(),
+            schema.matches("REFERENCES").count(),
+            schema.matches("DEFERRABLE INITIALLY DEFERRED").count()
+                + schema.matches("REFERENCES messaging_organizations").count(),
             "{schema}"
         );
     }
 
     super::begin_write(&db).unwrap();
     assert_eq!(flag(), 0);
+    let new_org = "01900000-0000-7000-8000-0000000000ff";
+    let missing_parent = db.execute(
+        "INSERT INTO messaging_teams (organization_id, id) VALUES (?1, ?2)",
+        params![new_org, VIEWER],
+    );
+    assert!(matches!(
+        missing_parent,
+        Err(rusqlite::Error::SqliteFailure(error, _))
+            if error.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_FOREIGNKEY
+    ));
+    super::mirror::ensure_team(&db, new_org, VIEWER).unwrap();
     db.execute(
         "INSERT INTO messaging_mailbox_participants
            (organization_id, participant_id, wire_seq, message_id, thread_id)
