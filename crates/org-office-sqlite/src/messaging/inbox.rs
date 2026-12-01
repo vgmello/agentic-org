@@ -426,20 +426,31 @@ pub(super) fn visit_notification_deliveries(
                    WHERE organization_id = ?1 AND employee_id = ?2 AND state = 'snoozed'
                      AND snooze_after_task = 1 AND ?3 = 1
                  UNION ALL
-                 SELECT {STATE_SELECT} FROM message_recipient_states INDEXED BY messaging_snooze_due_time
-                   WHERE organization_id = ?1 AND employee_id = ?2 AND state = 'snoozed'
-                     AND snoozed_until IS NOT NULL AND (NOT ?3 OR snooze_after_task = 0)
-                     AND ({CANONICAL_SNOOZE_MS}) <= coalesce(?4, 9223372036854775807)
+                 SELECT {STATE_SELECT} FROM (
+                   SELECT message_id AS candidate_id
+                   FROM messaging_snoozed_order INDEXED BY messaging_snoozed_by_deadline
+                   WHERE organization_id = ?1 AND employee_id = ?2 AND has_deadline = 1
+                     AND deadline_ms <= coalesce(?4, 9223372036854775807)
+                 ) due CROSS JOIN message_recipient_states candidate
+                   ON candidate.organization_id = ?1 AND candidate.employee_id = ?2
+                     AND candidate.message_id = due.candidate_id
+                 WHERE NOT ?3 OR candidate.snooze_after_task = 0
                  UNION ALL
-                 SELECT {STATE_SELECT} FROM message_recipient_states INDEXED BY messaging_snooze_due_time
-                   WHERE organization_id = ?1 AND employee_id = ?2 AND state = 'snoozed'
-                     AND snoozed_until IS NOT NULL AND (NOT ?3 OR snooze_after_task = 0)
-                     AND ({CANONICAL_SNOOZE_MS}) IS NULL
-                     AND mailbox_snooze_will_wake(snoozed_until, snooze_after_task, ?3, ?4)
+                 SELECT {STATE_SELECT} FROM (
+                   SELECT message_id AS candidate_id, pending AS deadline_pending
+                   FROM messaging_snoozed_order INDEXED BY messaging_snoozed_legacy
+                   WHERE organization_id = ?1 AND employee_id = ?2 AND {legacy}
+                 ) due CROSS JOIN message_recipient_states candidate
+                   ON candidate.organization_id = ?1 AND candidate.employee_id = ?2
+                     AND candidate.message_id = due.candidate_id
+                 WHERE (NOT ?3 OR candidate.snooze_after_task = 0)
+                   AND (due.deadline_pending = 0 OR
+                       mailbox_snooze_will_wake(snoozed_until, snooze_after_task, ?3, ?4))
              ) {} FROM eligible s
              CROSS JOIN messages m ON m.organization_id = s.organization_id AND m.id = s.message_id
              LEFT JOIN messaging_local_meta lm ON lm.organization_id = m.organization_id AND lm.message_id = m.id",
-            delivery_select()
+            delivery_select(),
+            legacy = snoozed::LEGACY,
         );
         let mut statement = db.prepare_cached(&sql)?;
         for row in statement.query_map(rusqlite::params_from_iter(values.iter()), delivery_row)? {

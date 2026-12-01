@@ -589,21 +589,10 @@ fn wire_prefix(
                 },
                 wire_blocks,
             );
-            let want_image = filter.attachments.has_image;
-            let want_file = filter.attachments.has_file;
-            let flags: Vec<_> = (0..8)
-                .filter(|class| {
-                    (!filter.top_level_only || class & 4 != 0)
-                        && want_image.is_none_or(|want| want == (class & 1 != 0))
-                        && want_file.is_none_or(|want| want == (class & 2 != 0))
-                })
-                .collect();
             args.push(text(
                 &serde_json::to_string(&blocks).expect("wire blocks serialize"),
             ));
-            args.push(text(
-                &serde_json::to_string(&flags).expect("page flags serialize"),
-            ));
+            args.push(text(&admitted_page_flags(filter)));
             filtered(&mut sql, &mut args, filter, block_index, false)?;
             let order = if newest { "DESC" } else { "ASC" };
             // Every global top-K row is in its block's top K. Each block
@@ -668,6 +657,50 @@ fn wire_prefix(
     Ok(Some(rows))
 }
 
+fn admitted_page_flags(filter: ConversationMessageFilter<'_>) -> String {
+    let want_image = filter.attachments.has_image;
+    let want_file = filter.attachments.has_file;
+    let flags: Vec<_> = (0..8)
+        .filter(|class| {
+            (!filter.top_level_only || class & 4 != 0)
+                && want_image.is_none_or(|want| want == (class & 1 != 0))
+                && want_file.is_none_or(|want| want == (class & 2 != 0))
+        })
+        .collect();
+    serde_json::to_string(&flags).expect("page flags serialize")
+}
+
+/// Count disjoint visibility buckets over the same indexed bounds as the page.
+fn top_level_count(
+    db: &Connection,
+    scope: &str,
+    conversation_id: &Id,
+    filter: ConversationMessageFilter<'_>,
+) -> Result<u64, EngineError> {
+    let mut args = vec![
+        text(scope),
+        text(conversation_id.as_str()),
+        text(&admitted_page_flags(filter)),
+    ];
+    let index = if filter.thread_id.is_some() {
+        WIRE_BLOCK_THREAD_INDEX
+    } else {
+        WIRE_BLOCK_CONVERSATION_INDEX
+    };
+    let mut count = "SELECT count(*)".to_owned();
+    filtered(&mut count, &mut args, filter, index, false)?;
+    let shift = WIRE_BLOCK_SHIFTS[WIRE_BLOCK_SHIFTS.len() - 1];
+    let last = i64::MAX >> shift;
+    let sql = format!(
+        "WITH RECURSIVE buckets(bucket) AS (
+             VALUES(0) UNION ALL SELECT bucket + 1 FROM buckets WHERE bucket < {last}
+         ), flags(value) AS (SELECT value FROM json_each(?3))
+         SELECT coalesce(sum(({count} AND b.shift = {shift} AND b.bucket = buckets.bucket
+                AND b.page_flags = flags.value)), 0) FROM buckets CROSS JOIN flags"
+    );
+    Ok(one(db, &sql, args, |row| number(row, 0))?.unwrap_or_default())
+}
+
 pub(super) fn count(
     db: &Connection,
     scope: &str,
@@ -690,6 +723,9 @@ pub(super) fn count(
             catchup_senders(filter.top_level_only),
         );
         return Ok(one(db, &sql, args, |row| number(row, 0))?.unwrap_or_default());
+    }
+    if filter.top_level_only {
+        return top_level_count(db, scope, conversation_id, filter);
     }
     let mut sql = "SELECT count(*)".to_owned();
     let mut args = vec![text(scope), text(conversation_id.as_str())];

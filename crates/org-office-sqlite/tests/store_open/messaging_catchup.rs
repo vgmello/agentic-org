@@ -303,6 +303,7 @@ fn messaging_query_index_upgrade_preserves_backward_cursors() {
     db.execute_batch(
         "DROP INDEX messaging_recipient_notify_sweep;
          DROP INDEX messaging_mailbox_participants_thread_by_page;
+         DROP INDEX messaging_owner_unsnoozed_thread_wire;
          DROP INDEX messaging_snoozed_by_deadline;",
     )
     .unwrap();
@@ -1002,6 +1003,18 @@ fn rung4_thread_headers_top_level_snippets_and_attachment_counts() {
             )
             .unwrap();
         assert_eq!(ids(&top), vec![&root, &other, &r3, &fresh], "{engine:?}");
+        let delta_top = fx
+            .list(
+                &ada,
+                ChatMessagesParams {
+                    after_id: Some(other.clone()),
+                    top_level_only: true,
+                    ..ops_params()
+                },
+            )
+            .unwrap();
+        assert_eq!(ids(&delta_top), [&r3, &fresh]);
+        assert_eq!(delta_top.total, Some(2));
         // Since-read: the late reply in the older thread is new; top-level-only hides it but
         // the root still reports it through reply_count and latest_reply_at.
         let since = fx

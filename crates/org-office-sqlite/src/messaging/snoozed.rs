@@ -7,7 +7,7 @@ use rusqlite::{types::Value, Connection};
 use super::super::organization::{one, text};
 
 const ORDER: &str = "has_deadline DESC, deadline_ms, wire_seq DESC, message_id DESC";
-const LEGACY: &str = "(pending = 1 OR (has_deadline = 1 AND deadline_ms IS NULL))";
+pub(super) const LEGACY: &str = "(pending = 1 OR (has_deadline = 1 AND deadline_ms IS NULL))";
 
 pub(super) fn has_order(db: &Connection) -> rusqlite::Result<bool> {
     db.query_row(

@@ -99,13 +99,42 @@ pub(super) fn reply_for_ask(
     )
 }
 
+pub(super) fn has_owner_order(db: &Connection) -> rusqlite::Result<bool> {
+    db.query_row(
+        "SELECT count(*) = 4 FROM sqlite_schema WHERE name IN
+           ('messaging_owner_unread_wire', 'messaging_owner_unread_thread_wire',
+            'messaging_owner_unsnoozed_wire', 'messaging_owner_unsnoozed_thread_wire')",
+        [],
+        |row| row.get(0),
+    )
+}
+
 /// Index the same lifecycle that owner-wide headers show for each message.
-pub(super) fn install_owner_unread_order(db: &Connection) -> rusqlite::Result<()> {
-    let unread = "COALESCE((SELECT s.state FROM message_recipient_states s
-                       WHERE s.organization_id = messaging_history_order.organization_id
-                         AND s.message_id = messaging_history_order.message_id
-                       ORDER BY s.employee_id LIMIT 1), 'unread') = 'unread'";
-    let update = format!("UPDATE messaging_history_order SET owner_unread = ({unread})");
+pub(super) fn ensure_owner_order(db: &Connection) -> rusqlite::Result<()> {
+    if has_owner_order(db)? {
+        return Ok(());
+    }
+    for flag in ["owner_unread", "owner_unsnoozed"] {
+        let has_flag = db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('messaging_history_order') WHERE name = ?1)",
+            [flag],
+            |row| row.get::<_, bool>(0),
+        )?;
+        if !has_flag {
+            db.execute_batch(&format!(
+                "ALTER TABLE messaging_history_order ADD COLUMN {flag} INTEGER NOT NULL DEFAULT 1
+                   CHECK ({flag} IN (0, 1));"
+            ))?;
+        }
+    }
+    let first_state = "(SELECT s.state FROM message_recipient_states s
+                        WHERE s.organization_id = messaging_history_order.organization_id
+                          AND s.message_id = messaging_history_order.message_id
+                        ORDER BY s.employee_id LIMIT 1)";
+    let update = format!(
+        "UPDATE messaging_history_order SET owner_unread = coalesce({first_state}, 'unread') = 'unread',
+            owner_unsnoozed = {first_state} IS NOT 'snoozed'"
+    );
     let refresh = |record| {
         format!(
             "{update} WHERE organization_id = {record}.organization_id AND message_id = {record}.message_id"
@@ -114,11 +143,19 @@ pub(super) fn install_owner_unread_order(db: &Connection) -> rusqlite::Result<()
     let new_key = refresh("new");
     let old_key = refresh("old");
     db.execute_batch(&format!(
-        "ALTER TABLE messaging_history_order
-           ADD COLUMN owner_unread INTEGER NOT NULL DEFAULT 1 CHECK (owner_unread IN (0, 1));
-         {update};
-         CREATE INDEX messaging_owner_unread_wire
+        "{update};
+         CREATE INDEX IF NOT EXISTS messaging_owner_unread_wire
            ON messaging_history_order(organization_id, wire_seq, message_id) WHERE owner_unread = 1;
+         CREATE INDEX IF NOT EXISTS messaging_owner_unread_thread_wire
+           ON messaging_history_order(organization_id, thread_id, wire_seq, message_id) WHERE owner_unread = 1;
+         CREATE INDEX IF NOT EXISTS messaging_owner_unsnoozed_wire
+           ON messaging_history_order(organization_id, wire_seq, message_id) WHERE owner_unsnoozed = 1;
+         CREATE INDEX IF NOT EXISTS messaging_owner_unsnoozed_thread_wire
+           ON messaging_history_order(organization_id, thread_id, wire_seq, message_id) WHERE owner_unsnoozed = 1;
+         DROP TRIGGER IF EXISTS messaging_owner_unread_history_insert;
+         DROP TRIGGER IF EXISTS messaging_owner_unread_delivery_insert;
+         DROP TRIGGER IF EXISTS messaging_owner_unread_delivery_delete;
+         DROP TRIGGER IF EXISTS messaging_owner_unread_delivery_update;
          CREATE TRIGGER messaging_owner_unread_history_insert AFTER INSERT ON messaging_history_order
            BEGIN {new_key}; END;
          CREATE TRIGGER messaging_owner_unread_delivery_insert AFTER INSERT ON message_recipient_states
@@ -152,13 +189,10 @@ pub(super) fn headers(
     }
     let state_columns = qualified_state_columns();
     let unread_wire = query.unread_only && query.thread_id.is_none();
-    let (page_source, messages_join) = if query.inbox.is_some() && query.thread_id.is_some() {
-        (
-            "messaging_recipient_order h INDEXED BY messaging_recipient_thread_wire",
-            "CROSS JOIN",
-        )
+    let page_source = if query.inbox.is_some() && query.thread_id.is_some() {
+        "messaging_recipient_order h INDEXED BY messaging_recipient_thread_wire"
     } else if query.inbox.is_some() {
-        let source = match (query.sender.is_some(), unread_wire) {
+        match (query.sender.is_some(), unread_wire) {
             (true, true) => {
                 "messaging_recipient_order h INDEXED BY messaging_recipient_unread_sender_wire"
             }
@@ -169,25 +203,35 @@ pub(super) fn headers(
                 "messaging_recipient_order h INDEXED BY messaging_recipient_state_wire"
             }
             (false, false) => "messaging_recipient_order h INDEXED BY messaging_recipient_wire",
-        };
-        (source, "CROSS JOIN")
-    } else if unread_wire {
-        (
-            "messaging_history_order h INDEXED BY messaging_owner_unread_wire",
-            "CROSS JOIN",
-        )
-    } else if query.thread_id.is_some() {
-        (
-            "messaging_history_order h INDEXED BY messaging_mailbox_by_thread",
-            "JOIN",
-        )
+        }
     } else {
-        ("messaging_history_order h", "JOIN")
+        match (
+            query.unread_only,
+            query.include_snoozed,
+            query.thread_id.is_some(),
+        ) {
+            (true, _, true) => {
+                "messaging_history_order h INDEXED BY messaging_owner_unread_thread_wire"
+            }
+            (true, _, false) => "messaging_history_order h INDEXED BY messaging_owner_unread_wire",
+            (false, false, true) => {
+                "messaging_history_order h INDEXED BY messaging_owner_unsnoozed_thread_wire"
+            }
+            (false, false, false) => {
+                "messaging_history_order h INDEXED BY messaging_owner_unsnoozed_wire"
+            }
+            (false, true, true) => {
+                "messaging_history_order h INDEXED BY messaging_mailbox_by_thread"
+            }
+            (false, true, false) => {
+                "messaging_history_order h INDEXED BY messaging_history_by_wire_sequence"
+            }
+        }
     };
     let mut sql = format!(
         "SELECT {MSG_SELECT}, h.wire_seq, {state_columns}
          FROM {page_source}
-         {messages_join} messages m ON m.organization_id = h.organization_id AND m.id = h.message_id
+         CROSS JOIN messages m ON m.organization_id = h.organization_id AND m.id = h.message_id
          {LOCAL_META_JOIN}"
     );
     let mut values = vec![text(scope)];
@@ -211,9 +255,11 @@ pub(super) fn headers(
     } else {
         sql.push_str(FIRST_RECIPIENT_JOIN);
         sql.push_str(" WHERE h.organization_id = ?1");
-    }
-    if unread_wire && query.inbox.is_none() {
-        sql.push_str(" AND h.owner_unread = 1");
+        if query.unread_only {
+            sql.push_str(" AND h.owner_unread = 1");
+        } else if !query.include_snoozed {
+            sql.push_str(" AND h.owner_unsnoozed = 1");
+        }
     }
     if query.unread_only {
         sql.push_str(if query.inbox.is_some() {

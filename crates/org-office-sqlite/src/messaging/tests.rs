@@ -976,8 +976,12 @@ fn recipient_order_upgrade_backfills_existing_delivery_and_ask_state() {
              DROP TRIGGER messaging_owner_unread_delivery_update;
              DROP TRIGGER messaging_owner_unread_delivery_delete;
              DROP INDEX messaging_owner_unread_wire;
+             DROP INDEX messaging_owner_unread_thread_wire;
+             DROP INDEX messaging_owner_unsnoozed_wire;
+             DROP INDEX messaging_owner_unsnoozed_thread_wire;
              DROP INDEX messaging_history_sender_order;
-             ALTER TABLE messaging_history_order DROP COLUMN owner_unread;",
+             ALTER TABLE messaging_history_order DROP COLUMN owner_unread;
+             ALTER TABLE messaging_history_order DROP COLUMN owner_unsnoozed;",
         )
         .unwrap();
         if version < 3 {
@@ -1432,7 +1436,28 @@ fn plain_top_level_page_seeks_past_thread_only_history() {
             )
             .unwrap();
             assert_eq!(page.len(), 1);
-            assert_eq!(page[0].message.id, root);
+            let row = &page[0];
+            assert_eq!(row.message.id, root);
+            let anchor = MessagePosition {
+                created_at: row.message.created_at.clone(),
+                local_seq: row.local_seq,
+                id: root.clone(),
+            };
+            for (after_position, total) in [(None, 1), (Some(&anchor), 0)] {
+                let counted = history::count(
+                    &db,
+                    ORG,
+                    &conv,
+                    ConversationMessageFilter {
+                        after_position,
+                        before_sequence,
+                        top_level_only: true,
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+                assert_eq!(counted, total);
+            }
         }
         costs.push(steps.load(Ordering::Relaxed));
     }
@@ -1617,6 +1642,61 @@ fn participant_thread_page_seeks_without_enumerating_unrelated_mailbox_history()
     }
     assert!(costs[1] < costs[0] + 1_500, "{costs:?}");
     assert!(inbox_costs[1] < inbox_costs[0] + 1_500, "{inbox_costs:?}");
+}
+
+#[test]
+fn owner_thread_pages_seek_the_first_recipient_lifecycle() {
+    let conv = conversation_ids().remove(0);
+    let root = format!("01900000-0000-7000-8000-{:012x}", 1020);
+    let mut costs = Vec::new();
+    for size in [400, 10_000] {
+        let (mut db, _dir) = fixture(size);
+        db.execute(
+            "UPDATE messages SET thread_root_id = ?3
+              WHERE organization_id = ?1 AND conversation_id = ?2 AND id <> ?3",
+            params![ORG, conv.as_str(), root],
+        )
+        .unwrap();
+        db.execute(
+            "UPDATE messaging_local_meta SET local_seq = local_seq
+              WHERE organization_id = ?1 AND local_seq > 20 AND local_seq % 20 = 0",
+            [ORG],
+        )
+        .unwrap();
+        db.execute(
+            "UPDATE message_recipient_states SET state = 'snoozed'
+              WHERE organization_id = ?1 AND conversation_id = ?2 AND message_id <> ?3",
+            params![ORG, conv.as_str(), root],
+        )
+        .unwrap();
+        db.execute(
+            "DELETE FROM message_recipient_states WHERE organization_id = ?1 AND message_id = ?2",
+            params![ORG, root],
+        )
+        .unwrap();
+        let steps = profile_steps(&mut db);
+        for unread_only in [false, true] {
+            let page = mailbox::headers(
+                &db,
+                ORG,
+                MailboxHeaderQuery {
+                    inbox: None,
+                    participant: None,
+                    sender: None,
+                    thread_id: Some(&root),
+                    unread_only,
+                    include_snoozed: false,
+                    cursor: None,
+                    limit: 5,
+                },
+            )
+            .unwrap();
+            assert_eq!(page.len(), 1);
+            assert_eq!(page[0].id, root);
+        }
+        costs.push(steps.load(Ordering::Relaxed));
+    }
+    assert!(costs[1] <= costs[0] + 150, "{costs:?}");
 }
 
 #[test]
@@ -2285,7 +2365,7 @@ fn idle_watcher_seeks_past_thread_only_replies() {
 
 #[test]
 fn notification_scan_hydrates_only_unread_or_eligible_snoozes() {
-    let (db, _dir) = fixture(10);
+    let (db, _dir) = fixture(11);
     let viewer = Id::parse(VIEWER).unwrap();
     for (sequence, deadline, after_task) in [
         (1, Some("2026-11-29T00:00:01Z"), false),
@@ -2297,6 +2377,7 @@ fn notification_scan_hydrates_only_unread_or_eligible_snoozes() {
         (7, Some("2026-11-29T00:00:00.001Z"), false),
         (8, Some("2026-11-29T00:00:00.000Z"), true),
         (9, Some("now"), false),
+        (10, Some("1969-12-31T23:59:59Z"), false),
     ] {
         assert_eq!(
             db.execute(
@@ -2310,24 +2391,29 @@ fn notification_scan_hydrates_only_unread_or_eligible_snoozes() {
         );
     }
     let now = Some(1_795_910_400_000); // NOW in Unix milliseconds.
-    for (after_task, now_ms, expected) in [
-        (false, now, &[2, 3, 8, 9, 10][..]),
-        (true, now, &[2, 3, 4, 5, 8, 9, 10][..]),
-        (false, None, &[1, 2, 3, 5, 7, 8, 9, 10][..]),
-    ] {
-        let mut ids = Vec::new();
-        inbox::visit_notification_deliveries(
-            &db,
-            ORG,
-            &viewer,
-            SnoozeWakeQuery { after_task, now_ms },
-            false,
-            "9999-12-31T23:59:59Z",
-            &mut |row| ids.push(row.delivery.origin_sequence),
-        )
-        .unwrap();
-        ids.sort_unstable();
-        assert_eq!(ids, expected);
+    for classify in [false, true] {
+        if classify {
+            snoozed::classify(&db).unwrap();
+        }
+        for (after_task, now_ms, expected) in [
+            (false, now, &[2, 3, 8, 9, 10, 11][..]),
+            (true, now, &[2, 3, 4, 5, 8, 9, 10, 11][..]),
+            (false, None, &[1, 2, 3, 5, 7, 8, 9, 10, 11][..]),
+        ] {
+            let mut ids = Vec::new();
+            inbox::visit_notification_deliveries(
+                &db,
+                ORG,
+                &viewer,
+                SnoozeWakeQuery { after_task, now_ms },
+                false,
+                "9999-12-31T23:59:59Z",
+                &mut |row| ids.push(row.delivery.origin_sequence),
+            )
+            .unwrap();
+            ids.sort_unstable();
+            assert_eq!(ids, expected);
+        }
     }
 }
 
@@ -2393,12 +2479,13 @@ fn notification_scan_seeks_past_future_snoozes() {
     for first in [9_500, 1] {
         db.execute(
             "UPDATE message_recipient_states
-             SET state = 'snoozed', snoozed_until = '2026-11-29T00:00:00.001Z'
+             SET state = 'snoozed', snoozed_until = '2026-11-28T19:00:00.001-05:00'
              WHERE organization_id = ?1 AND employee_id = ?2 AND state <> 'unread'
                AND origin_sequence >= ?3",
             params![ORG, VIEWER, first],
         )
         .unwrap();
+        snoozed::classify(&db).unwrap();
         let steps = profile_steps(&mut db);
         let mut sequences = Vec::new();
         inbox::visit_notification_deliveries(
