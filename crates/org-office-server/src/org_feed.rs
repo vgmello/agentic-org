@@ -37,6 +37,12 @@ impl OrgFeed for OfficeOrgFeed {
     }
 
     fn changes_after(&self, after: Position, limit: usize) -> Result<Vec<OrgChangedData>, String> {
+        if after.epoch != org_proto::org::ORG_FEED_EPOCH {
+            return Err(crate::logged(
+                "feed.changes_after",
+                &org_office::OfficeError::SnapshotRequired,
+            ));
+        }
         self.office
             .org_changes_after(after.seq, limit)
             .map_err(|e| crate::logged("feed.changes_after", &e))

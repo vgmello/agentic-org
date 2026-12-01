@@ -285,3 +285,17 @@ fn office_poll_activity_changes_become_presence_events() {
         assert!(data.get("active_tool_name").is_none());
     });
 }
+
+#[test]
+fn organization_resume_cursor_preserves_the_legacy_epoch_for_office_validation() {
+    for epoch in [1, org_proto::org::ORG_FEED_EPOCH] {
+        let cursor = ResumeCursor::parse(format!("org:org-1:{epoch}:100")).unwrap();
+        assert_eq!(
+            parse_org_cursor_position(&cursor, "org-1"),
+            Some(Position { epoch, seq: 100 })
+        );
+        assert_eq!(parse_org_cursor_position(&cursor, "org-2"), None);
+    }
+    let live = ResumeCursor::parse("org:org-1:live".to_owned()).unwrap();
+    assert_eq!(parse_org_cursor_position(&live, "org-1"), None);
+}

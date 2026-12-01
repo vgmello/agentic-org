@@ -39,7 +39,7 @@ fn view(receipts: &[Receipt], head: u64) -> MemorySnapshot {
 
 fn can_resume(read: &MemorySnapshot, seq: u64) -> bool {
     OrgReplayCanResumeRead {
-        after: Position { epoch: 1, seq },
+        after: snapshot::position(seq),
     }
     .read(read)
     .unwrap()
@@ -86,7 +86,7 @@ fn one_event_pages_use_generations_and_skip_creation_without_losing_progress() {
     assert!(!can_resume(&read, 5));
     assert!(!can_resume(&read, u64::MAX));
     assert!(!OrgReplayCanResumeRead {
-        after: Position { epoch: 2, seq: 4 }
+        after: Position { epoch: 1, seq: 4 }
     }
     .read(&read)
     .unwrap());
@@ -223,4 +223,37 @@ fn malformed_generation_values_are_unsafe_but_other_receipt_families_are_not() {
         assert_eq!(read.org_replay_state().unwrap().floor, 2);
         assert!(!can_resume(&read, 1));
     }
+}
+
+#[test]
+fn legacy_ordinal_collision_requires_snapshot_even_inside_the_generation_range() {
+    let read = view(
+        &[
+            receipt(1, Some(1), "organization.create"),
+            receipt(3, None, "organization.apply_replicated_files"),
+            receipt(4, Some(3), "organization.change"),
+            receipt(5, Some(4), "organization.change"),
+        ],
+        4,
+    );
+    // The old receipt exposed ordinal 3, not generation 2. Generation 3 is
+    // otherwise a valid resume position, so range checks alone cannot reject it.
+    assert!(can_resume(&read, 3));
+    for seq in [3, 4] {
+        assert!(!OrgReplayCanResumeRead {
+            after: Position { epoch: 1, seq },
+        }
+        .read(&read)
+        .unwrap());
+    }
+    let page = OrgChangesAfterRead {
+        owner: id(900),
+        after_seq: 3,
+        limit: 1,
+    }
+    .read(&read)
+    .unwrap()
+    .unwrap();
+    assert_eq!(page[0].position, snapshot::position(4));
+    assert!(can_resume(&read, 4));
 }

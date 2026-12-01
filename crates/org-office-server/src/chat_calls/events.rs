@@ -15,9 +15,13 @@ impl ChatService {
         &self,
         is_owner: bool,
         after_org_seq: Option<u64>,
+        after_org_epoch: Option<u64>,
         org_head_seq: u64,
     ) -> Result<(Vec<org_proto::org::OrgChangedData>, bool), org_office::OfficeError> {
         match after_org_seq {
+            Some(_) if is_owner && after_org_epoch != Some(org_proto::org::ORG_FEED_EPOCH) => {
+                Ok((Vec::new(), true))
+            }
             Some(after) if is_owner && after > org_head_seq => Ok((Vec::new(), true)),
             Some(after) if is_owner && after < org_head_seq => {
                 match self.office.org_changes_after(after, 100) {
@@ -89,8 +93,12 @@ impl ChatService {
     ) -> Result<ChatEventsPollResult, org_office::OfficeError> {
         let position = self.office.org_position()?;
         let org_head_seq = position.seq;
-        let (mut org_changes, snapshot_required) =
-            self.poll_org_changes(is_owner, params.after_org_seq, org_head_seq)?;
+        let (mut org_changes, snapshot_required) = self.poll_org_changes(
+            is_owner,
+            params.after_org_seq,
+            params.after_org_epoch,
+            org_head_seq,
+        )?;
         let head = self.live.head();
         let (messages_received, message_states, inbox_changes, org_live_seqs, live_lost) = self
             .collect_live_events(

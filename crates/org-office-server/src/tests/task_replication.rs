@@ -157,3 +157,48 @@ fn an_hq_echo_of_a_child_only_change_never_rewrites_a_later_local_one() {
     assert_eq!(inspect(&f.hq, &task).task.revision, 3);
     f.server.stop();
 }
+
+#[test]
+fn work_flush_surfaces_native_publication_failure_before_transport_and_retries() {
+    let f = fixture("Publication Failure", 53);
+    let sat_team = f.sat.org_snapshot().unwrap().teams[0].id.clone();
+    super::org_event_bursts::publish_satellite_journal(&f.sat);
+    let consumer = "org-sync-work-outbox";
+    let before = f.sat.register_replication_consumer(consumer).unwrap();
+    let task = create_task(&f.sat, &f.owner, &sat_team, "Retry publication");
+    f.sat.sync_store().unwrap();
+    assert!(f.sat.has_pending_replication_publication());
+
+    let mut session = SatelliteSyncSession::connect(Arc::clone(&f.sat)).unwrap();
+    let watermark = f
+        .sat
+        .durable_root()
+        .join("recovery/offices")
+        .join(&f.sat.info().office_id)
+        .join("journals/acceptance")
+        .join(f.sat.journal_incarnation())
+        .join("consumers")
+        .join(format!("{consumer}.json"));
+    let saved = watermark.with_extension("w08-saved");
+    std::fs::rename(&watermark, &saved).unwrap();
+    std::fs::create_dir(&watermark).unwrap();
+    let failure = session.flush_work_outbox();
+    std::fs::remove_dir(&watermark).unwrap();
+    std::fs::rename(&saved, &watermark).unwrap();
+
+    assert!(failure
+        .unwrap_err()
+        .contains("failed publishing satellite work outbox"));
+    assert_eq!(
+        f.sat.store_for_test().consumer_watermark(consumer),
+        Some(before)
+    );
+    assert!(f.sat.has_pending_replication_publication());
+    assert!(f.hq.task_inspect(&task).unwrap().is_err());
+
+    // Publication may have reached durable replication storage before the failed
+    // consumer write. Retry must reuse its marker, then transmit the task once.
+    assert_eq!(session.flush_work_outbox().unwrap(), 1);
+    assert_eq!(inspect(&f.hq, &task).task.id, task);
+    f.server.stop();
+}

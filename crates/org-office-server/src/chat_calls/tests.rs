@@ -465,6 +465,7 @@ fn b6_subscribe_org_changes_presence_header_only_messages_and_inbox_hints() {
         3,
         &ChatEventsPollParams {
             after_org_seq: Some(snap.position.seq),
+            after_org_epoch: Some(org_proto::org::ORG_FEED_EPOCH),
             after_live_seq: Some(0),
             after_presence_seq: Some(0),
             wait_ms: None,
@@ -1828,6 +1829,7 @@ fn task140_chat_events_poll_wakes_immediately_on_commit_and_respects_timeout() {
         910,
         &ChatEventsPollParams {
             after_org_seq: None,
+            after_org_epoch: None,
             after_live_seq: None,
             after_presence_seq: None,
             wait_ms: None,
@@ -1848,6 +1850,7 @@ fn task140_chat_events_poll_wakes_immediately_on_commit_and_respects_timeout() {
         911,
         &ChatEventsPollParams {
             after_org_seq: Some(boot.org_head_seq),
+            after_org_epoch: Some(org_proto::org::ORG_FEED_EPOCH),
             after_live_seq: Some(boot.live_head_seq),
             after_presence_seq: Some(boot.presence_head_seq),
             wait_ms: Some(120),
@@ -1877,6 +1880,7 @@ fn task140_chat_events_poll_wakes_immediately_on_commit_and_respects_timeout() {
         912,
         &ChatEventsPollParams {
             after_org_seq: Some(boot.org_head_seq),
+            after_org_epoch: Some(org_proto::org::ORG_FEED_EPOCH),
             after_live_seq: Some(boot.live_head_seq),
             after_presence_seq: Some(boot.presence_head_seq),
             wait_ms: Some(3_000),
@@ -1974,6 +1978,7 @@ fn task103_events_poll_streams_coalesced_agent_activity_and_keeps_tess_detail_fo
     let boot = events_poll_as(&fx, &fx.owner_id, &ChatEventsPollParams::default());
     let cursors = ChatEventsPollParams {
         after_org_seq: Some(boot.org_head_seq),
+        after_org_epoch: Some(org_proto::org::ORG_FEED_EPOCH),
         after_live_seq: Some(boot.live_head_seq),
         after_presence_seq: Some(boot.presence_head_seq),
         wait_ms: None,

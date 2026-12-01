@@ -18,6 +18,7 @@ use hyper::{
     Response, StatusCode,
 };
 use org_host_control::organization::BrowserAuth;
+use org_proto::org::Position;
 use org_proto::web::{
     EventFrame, Feed, Milliseconds, ResponseScope, ResumeCursor, Scope, StreamRequest,
     Subscription, SubscriptionCursor,
@@ -131,14 +132,18 @@ pub struct OfficePollTarget {
     pub org_id: String,
     pub office_id: String,
     pub auth: BrowserAuth,
-    pub initial_org_seq: Option<u64>,
+    pub initial_org_position: Option<Position>,
 }
 
-/// Parses an organization resume cursor (`org:<org_id>:<epoch>:<seq>`) into its `seq`.
-pub fn parse_org_cursor_seq(cursor: &ResumeCursor, org_id: &str) -> Option<u64> {
+/// Parses the full organization resume position. The office validates the epoch,
+/// including legacy cursors; dropping it could silently reinterpret an old ordinal.
+pub fn parse_org_cursor_position(cursor: &ResumeCursor, org_id: &str) -> Option<Position> {
     let parts: Vec<&str> = cursor.as_str().split(':').collect();
     if parts.len() == 4 && parts[0] == "org" && parts[1] == org_id {
-        parts[3].parse::<u64>().ok()
+        Some(Position {
+            epoch: parts[2].parse().ok()?,
+            seq: parts[3].parse().ok()?,
+        })
     } else {
         None
     }

@@ -718,9 +718,13 @@ pub struct ChatEventsPoll;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChatEventsPollParams {
-    /// Last applied organization sequence; `None` starts from the current head.
+    /// Last applied organization generation; `None` starts from the current head.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub after_org_seq: Option<u64>,
+    /// Feed epoch from the snapshot or event cursor. A sequence without this
+    /// evidence is a legacy cursor and requires a fresh snapshot.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after_org_epoch: Option<u64>,
     /// Last observed live message/inbox ring cursor; `None` starts from the current head.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub after_live_seq: Option<u64>,

@@ -24,6 +24,9 @@ use super::work_ingest::{
 };
 use super::ReplicatedFileBatch;
 
+const HQ_PUBLICATION_CONSUMER: &str = "org-sync-hq";
+const WORK_PUBLICATION_CONSUMER: &str = "org-sync-work-outbox";
+
 /// Ordinary publication returns to its caller between these batches, releasing the
 /// federation lock. The time bound is cooperative: one atomic publication may overrun it.
 #[derive(Clone, Copy)]
@@ -173,6 +176,19 @@ impl Office {
         }
     }
 
+    /// Whether a registered publication consumer still has confirmed native entries
+    /// to process. Count source progress, not emitted events: filtered pages can
+    /// publish nothing. This is a scheduling hint, not a replication authority.
+    pub fn has_pending_replication_publication(&self) -> bool {
+        let consumer = match self.info.role {
+            OfficeRole::Hq => HQ_PUBLICATION_CONSUMER,
+            OfficeRole::Satellite => WORK_PUBLICATION_CONSUMER,
+        };
+        self.store
+            .consumer_watermark(consumer)
+            .is_some_and(|through| through < self.store.status().confirmed)
+    }
+
     /// Publishes one bounded batch of custody-confirmed HQ `org-store` journal entries under
     /// `state/` as typed `org-sync` `OrgEvent` deltas using the durable `ARCH-03` consumer
     /// `"org-sync-hq"`, atomically recording `(journal_incarnation, ordinal)` in one transaction
@@ -236,7 +252,7 @@ fn sync_org_journal_batch_locked_up_to(
     budget: JournalBatchBudget,
 ) -> Result<JournalBatchProgress, OfficeError> {
     let started = Instant::now();
-    let wm = office.register_replication_consumer("org-sync-hq")?;
+    let wm = office.register_replication_consumer(HQ_PUBLICATION_CONSUMER)?;
     let entries = office
         .store
         .entries_after_contiguous_batch(wm, max_ordinal, budget.entries, budget.bytes)
@@ -273,7 +289,7 @@ fn sync_org_journal_batch_locked_up_to(
         last_ordinal = last_ordinal.max(ord);
     }
     if last_ordinal > wm {
-        office.advance_replication_consumer("org-sync-hq", last_ordinal)?;
+        office.advance_replication_consumer(HQ_PUBLICATION_CONSUMER, last_ordinal)?;
     }
     Ok(JournalBatchProgress {
         from: wm,
@@ -394,7 +410,7 @@ fn sync_satellite_work_outbox_locked(
     budget: JournalBatchBudget,
 ) -> Result<JournalBatchProgress, OfficeError> {
     let started = Instant::now();
-    let wm = office.register_replication_consumer("org-sync-work-outbox")?;
+    let wm = office.register_replication_consumer(WORK_PUBLICATION_CONSUMER)?;
     let confirmed = office.store.status().confirmed;
     let entries = office
         .store
@@ -456,7 +472,7 @@ fn sync_satellite_work_outbox_locked(
         last_ordinal = last_ordinal.max(ord);
     }
     if last_ordinal > wm {
-        office.advance_replication_consumer("org-sync-work-outbox", last_ordinal)?;
+        office.advance_replication_consumer(WORK_PUBLICATION_CONSUMER, last_ordinal)?;
     }
     Ok(JournalBatchProgress {
         from: wm,

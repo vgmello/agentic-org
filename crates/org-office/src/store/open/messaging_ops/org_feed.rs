@@ -39,7 +39,10 @@ impl ReadOp for OrgReplayCanResumeRead {
         // Admission covers every row a delivery page could inspect. A shorter probe
         // could accept a cursor whose larger first delivery fails before emitting it,
         // causing endless accept/close/reconnect instead of snapshot_required.
-        Ok(self.after.epoch == 1 && checked_page(read, self.after.seq, MAX_REPLAY_PAGE)?.is_some())
+        if self.after.epoch != org_proto::org::ORG_FEED_EPOCH {
+            return Ok(false);
+        }
+        Ok(checked_page(read, self.after.seq, MAX_REPLAY_PAGE)?.is_some())
     }
 }
 
@@ -69,7 +72,7 @@ impl ReadOp for OrgChangesAfterRead {
                     org_store::Actor::System => None,
                 };
                 OrgChangedData {
-                    position: Position { epoch: 1, seq },
+                    position: snapshot::position(seq),
                     command_id: receipt.id.to_string(),
                     changes: map_receipt_to_org_changes(
                         &receipt.kind,

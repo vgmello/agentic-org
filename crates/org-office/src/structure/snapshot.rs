@@ -19,12 +19,12 @@ use org_store::{EngineError, Id};
 use crate::organization::records::{self, EmployeeKind, EmployeeStatus, HireState, OfficeRole};
 use crate::projects::{ports::ProjectsRead, records::Project as ProjectRecord};
 
-/// The protocol position of directory generation `generation`. The organization's
-/// positions are one sequence, the generation, in the one epoch the store has: `epoch` is
-/// always 1. A rebuild keeps the generation, so it keeps the position.
+/// The protocol position of directory generation `generation`. The feed epoch
+/// versions cursor semantics independently of the durable generation and federation epoch.
+/// Rebuilds preserve the generation; epoch-1 ordinal-based cursors must resnapshot.
 pub fn position(generation: u64) -> Position {
     Position {
-        epoch: 1,
+        epoch: org_proto::org::ORG_FEED_EPOCH,
         seq: generation,
     }
 }

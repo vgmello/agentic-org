@@ -183,7 +183,10 @@ fn wait_for_satellite_activity(
     sat_wake: &SatSyncWake,
     state: &PersistentLoopState,
 ) -> Result<(), String> {
-    let wait = if state.buffered_flush_until.is_some() || office.has_pending_journal_pipeline() {
+    let wait = if state.buffered_flush_until.is_some()
+        || office.has_pending_journal_pipeline()
+        || office.has_pending_replication_publication()
+    {
         Duration::from_millis(5)
     } else {
         IDLE_POLL_SLICE
@@ -195,7 +198,11 @@ fn wait_for_satellite_activity(
             Err(e) => Err(format!("poll failed: {e}")),
         }
     } else {
-        let _ = sat_wake.wait_or_stop(state.last_wake_gen, Duration::from_millis(50), stop);
+        let _ = sat_wake.wait_or_stop(
+            state.last_wake_gen,
+            wait.min(Duration::from_millis(50)),
+            stop,
+        );
         Ok(())
     }
 }

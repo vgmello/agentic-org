@@ -8,6 +8,11 @@ use super::structure::{Member, Position, Team};
 use crate::call::{Call, Empty};
 use crate::events::EventKind;
 
+/// Organization replay cursor epoch. Epoch 1 could contain native journal ordinals
+/// instead of directory generations. Epoch 2 requires generation-based replay.
+/// This is independent of the federation checkpoint epoch.
+pub const ORG_FEED_EPOCH: u64 = 2;
+
 /// Everything the org chart needs, as of `position`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OrgSnapshot {

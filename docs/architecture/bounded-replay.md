@@ -10,7 +10,12 @@ the whole workstream.
 ## Organization replay contract
 
 Organization feed positions are **organization generations**, not native journal
-ordinals. Other streams can allocate journal entries between two organization
+ordinals. The public feed now uses epoch 2: old epoch-1 native and SSE cursors are
+refused even when their ordinal happens to equal a valid generation. The browser
+gateway preserves both fields and granted chat polling requires an explicit epoch
+with a sequence; unversioned requests receive the existing resnapshot flag.
+This epoch is independent of federation authority and leaves canonical generations
+and checkpoint formats unchanged. Other streams can allocate journal entries between two organization
 changes. New `organization.apply_replicated_files` receipts therefore record the
 organization generation they allocate. Existing receipt bytes are preserved.
 
@@ -146,8 +151,11 @@ the delivery evidence.
   history; the ordinary tick bound applies after that initialization.
 - **Snapshot scheduling:** snapshot preparation still completes the fixed backlog
   under its existing barriers. Bounded temporary pages do not bound that backlog.
-- **Scheduling and other consumers:** existing session idle pacing (500 ms) and
-  the separate messaging relay journal consumer are unchanged.
+- **Scheduling and other consumers:** both persistent federation loops use their
+  short 5 ms wait while confirmed publication work remains behind its durable
+  watermark, including filtered-only batches. Idle pacing remains unchanged when
+  caught up. Native work publication errors propagate to the existing reconnect
+  path before transport; the separate messaging relay consumer is unchanged.
 - **Retention:** this change detects unsafe retained replay windows. It does not
   introduce receipt deletion or a new time-based retention policy.
 

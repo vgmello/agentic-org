@@ -82,6 +82,7 @@ fn owner_poll_requests_resnapshot_for_unsafe_history_and_nonowners_get_no_org_re
     let service = service(Arc::clone(&office));
     let params = ChatEventsPollParams {
         after_org_seq: Some(before),
+        after_org_epoch: Some(org_proto::org::ORG_FEED_EPOCH),
         after_live_seq: Some(0),
         after_presence_seq: Some(0),
         wait_ms: None,
@@ -117,4 +118,30 @@ fn owner_poll_requests_resnapshot_for_unsafe_history_and_nonowners_get_no_org_re
         .unwrap();
     assert!(!resumed.snapshot_required);
     assert!(resumed.org_changes.is_empty());
+}
+
+#[test]
+fn owner_poll_rejects_unversioned_and_epoch_one_cursors_at_the_current_head() {
+    let _spawn = crate::transfer::tests::without_process_spawn();
+    let office = Arc::new(Office::for_test(TestOffice::default()));
+    let position = office.org_position().unwrap();
+    let service = service(Arc::clone(&office));
+    let stopping = AtomicBool::new(false);
+    for epoch in [None, Some(1), Some(position.epoch)] {
+        let request = Request::new::<ChatEventsPoll>(
+            1,
+            &ChatEventsPollParams {
+                after_org_seq: Some(position.seq),
+                after_org_epoch: epoch,
+                ..ChatEventsPollParams::default()
+            },
+        )
+        .unwrap();
+        let reply = service
+            .handle_events_poll(office.owner_member_id(), true, &stopping, &request)
+            .into_result::<ChatEventsPoll>()
+            .unwrap();
+        assert_eq!(reply.snapshot_required, epoch != Some(position.epoch));
+        assert!(reply.org_changes.is_empty());
+    }
 }

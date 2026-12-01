@@ -93,7 +93,9 @@ fn filtered_hq_pages_advance_and_later_ticks_publish_the_following_event() {
     append_team(&office);
     let target = office.store.status().confirmed;
 
+    assert!(office.has_pending_replication_publication());
     assert_eq!(office.sync_org_journal_to_replication().unwrap(), 0);
+    assert!(office.has_pending_replication_publication());
     let first = watermark(&office, HQ_CONSUMER);
     assert!(first > start);
     assert!(first - start <= JOURNAL_BATCH_BUDGET.entries.get() as u64);
@@ -107,6 +109,7 @@ fn filtered_hq_pages_advance_and_later_ticks_publish_the_following_event() {
         published += office.sync_org_journal_to_replication().unwrap();
     }
     assert_eq!(watermark(&office, HQ_CONSUMER), target);
+    assert!(!office.has_pending_replication_publication());
     assert_eq!(published, 1);
     let events = office
         .replication
@@ -160,12 +163,14 @@ fn satellite_filtered_pages_remain_live_without_publishing_a_work_record() {
     };
     let mut after = start;
     while after < target {
+        assert!(office.has_pending_replication_publication());
         let progress = sync_satellite_work_outbox_locked(office, budget).unwrap();
         assert_eq!(progress.from, after);
         assert!(progress.through > after && progress.through - after <= 2);
         assert_eq!(progress.published, 0);
         after = progress.through;
     }
+    assert!(!office.has_pending_replication_publication());
     assert_eq!(office.sync_satellite_work_outbox().unwrap(), 0);
     assert_eq!(
         office
@@ -215,6 +220,7 @@ fn failed_replication_persistence_does_not_advance_the_source_watermark() {
     let blocked = BlockedFile::new(state);
     assert!(office.sync_org_journal_to_replication().is_err());
     assert_eq!(watermark(&office, HQ_CONSUMER), start);
+    assert!(office.has_pending_replication_publication());
     assert_eq!(
         office.replication.org_checkpoint().unwrap().position,
         before

@@ -407,7 +407,10 @@ fn verify_and_ack_work_change(
 }
 
 fn flush_satellite_work_outbox(session: &mut SatelliteSyncSession) -> Result<usize, String> {
-    let _ = session.office.sync_satellite_work_outbox();
+    session
+        .office
+        .sync_satellite_work_outbox()
+        .map_err(|e| format!("failed publishing satellite work outbox: {e}"))?;
     let outbox = session
         .office
         .replication()

@@ -89,14 +89,14 @@ pub(super) fn collect_poll_targets(
     hq_by_org: &std::collections::BTreeMap<String, String>,
     auth: BrowserAuth,
 ) -> Vec<sse::OfficePollTarget> {
-    let mut by_org: std::collections::BTreeMap<String, Option<u64>> =
+    let mut by_org: std::collections::BTreeMap<String, Option<org_proto::org::Position>> =
         std::collections::BTreeMap::new();
     for sub in &request.subscriptions {
         if let Scope::Organization { org_id, .. } = &sub.scope {
             let parsed = sub
                 .cursor
                 .as_ref()
-                .and_then(|c| sse::parse_org_cursor_seq(c, org_id));
+                .and_then(|c| sse::parse_org_cursor_position(c, org_id));
             let entry = by_org.entry(org_id.clone()).or_insert(None);
             if entry.is_none() && parsed.is_some() {
                 *entry = parsed;
@@ -105,13 +105,13 @@ pub(super) fn collect_poll_targets(
     }
     by_org
         .into_iter()
-        .filter_map(|(org_id, initial_org_seq)| {
+        .filter_map(|(org_id, initial_org_position)| {
             let office_id = hq_by_org.get(&org_id)?.clone();
             Some(sse::OfficePollTarget {
                 org_id,
                 office_id,
                 auth: auth.clone(),
-                initial_org_seq,
+                initial_org_position,
             })
         })
         .collect()

@@ -67,4 +67,25 @@ fn a_real_office_feed_requires_resnapshot_for_ambiguous_history_and_preserves_ap
         head
     );
     assert!(feed.changes_after(head, 1).unwrap().is_empty());
+    assert_eq!(head.epoch, org_proto::org::ORG_FEED_EPOCH);
+    // A legacy cursor can collide even with the current head.
+    let legacy = Position {
+        epoch: 1,
+        seq: head.seq,
+    };
+    let request = Request::new::<Subscribe>(
+        3,
+        &SubscribeParams {
+            from_position: Some(legacy),
+            ..SubscribeParams::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        crate::follow::begin(&request, &feed, true, false)
+            .unwrap_err()
+            .code,
+        ErrorCode::SnapshotRequired
+    );
+    assert!(feed.changes_after(legacy, 1).is_err());
 }

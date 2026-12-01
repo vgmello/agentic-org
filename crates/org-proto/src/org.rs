@@ -119,7 +119,7 @@ pub use commands::{
 };
 pub use feed::{
     OrgChange, OrgChanged, OrgChangedData, OrgRejected, OrgRejectedData, OrgSnapshot,
-    OrgSnapshotCall,
+    OrgSnapshotCall, ORG_FEED_EPOCH,
 };
 pub use projects::{
     has_reserved_branch_prefix, Area, GithubRepo, Project, ProjectRepo, ProjectSummary,

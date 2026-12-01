@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use org_proto::chat::{ChatEventsPoll, ChatEventsPollParams, ChatEventsPollResult};
+use org_proto::org::{Position, ORG_FEED_EPOCH};
 use org_proto::web::{Feed, ResyncReason};
 use serde_json::Value;
 use tokio::sync::mpsc;
@@ -31,7 +32,7 @@ pub(super) async fn poll_office_loop(
     target: OfficePollTarget,
     tx: mpsc::Sender<StreamInput>,
 ) {
-    let mut after_org = target.initial_org_seq;
+    let mut after_org = target.initial_org_position;
     let mut after_live: Option<u64> = None;
     let mut after_presence: Option<u64> = None;
     let mut first = true;
@@ -44,7 +45,8 @@ pub(super) async fn poll_office_loop(
         let wait_ms = (!first).then_some(OFFICE_EVENT_WAIT_MS);
         first = false;
         let params = ChatEventsPollParams {
-            after_org_seq: after_org,
+            after_org_seq: after_org.map(|position| position.seq),
+            after_org_epoch: after_org.map(|position| position.epoch),
             after_live_seq: after_live,
             after_presence_seq: after_presence,
             wait_ms,
@@ -79,9 +81,12 @@ pub(super) async fn poll_office_loop(
             }
         };
         after_org = if res.snapshot_required || res.org_changes.is_empty() {
-            Some(res.org_head_seq)
+            Some(Position {
+                epoch: ORG_FEED_EPOCH,
+                seq: res.org_head_seq,
+            })
         } else {
-            res.org_changes.last().map(|c| c.position.seq)
+            res.org_changes.last().map(|c| c.position)
         };
         after_live = Some(res.live_head_seq);
         after_presence = Some(res.presence_head_seq);
