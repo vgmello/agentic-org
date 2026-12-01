@@ -1241,21 +1241,38 @@ fn snoozed_page_upgrades_from_the_numeric_deadline_projection() {
     install_previous_snoozed_projection(&db);
     db.execute(
         "UPDATE message_recipient_states SET state = 'snoozed',
-           snoozed_until = CASE origin_sequence WHEN 80 THEN '2026-12-02T00:00:00Z'
-              WHEN 90 THEN '2026-12-03T00:00:00Z' ELSE '2026-12-01T00:00:00Z' END
+           snoozed_until = CASE origin_sequence WHEN 80 THEN '2026-12-01T01:00:00Z'
+              WHEN 90 THEN '2026-12-01T02:00:00Z' ELSE '2026-12-01T04:30:00+04:00' END
          WHERE organization_id = ?1 AND employee_id = ?2 AND origin_sequence IN (80, 90, 100)",
         params![ORG, VIEWER],
     )
     .unwrap();
-    let old_count: i64 = db
-        .query_row(
-            "SELECT count(*) FROM messaging_snoozed_order INDEXED BY messaging_snoozed_by_deadline
-             WHERE organization_id = ?1 AND employee_id = ?2",
-            params![ORG, VIEWER],
-            |row| row.get(0),
+    // The offset-form deadline sorts first by instant and last as raw text.
+    db.execute(
+        "UPDATE messaging_snoozed_order AS p INDEXED BY messaging_snoozed_pending
+           SET deadline_ms = (SELECT rfc3339_ms(s.snoozed_until) FROM message_recipient_states s
+                 WHERE (s.organization_id, s.employee_id, s.message_id) =
+                       (p.organization_id, p.employee_id, p.message_id)), pending = 0
+           WHERE pending = 1",
+        [],
+    )
+    .unwrap();
+    let old_page = db
+        .prepare(
+            "SELECT l.local_seq
+               FROM messaging_snoozed_order AS p INDEXED BY messaging_snoozed_by_deadline
+               JOIN messaging_local_meta AS l
+                 ON (l.organization_id, l.message_id) = (p.organization_id, p.message_id)
+              WHERE p.organization_id = ?1 AND p.employee_id = ?2
+              ORDER BY p.has_deadline DESC, p.deadline_ms, p.wire_seq DESC, p.message_id DESC
+              LIMIT 2 OFFSET 1",
         )
+        .unwrap()
+        .query_map(params![ORG, VIEWER], |row| row.get(0))
+        .unwrap()
+        .collect::<Result<Vec<i64>, _>>()
         .unwrap();
-    assert_eq!(old_count, 3);
+    assert_eq!(old_page, [80, 90]);
     assert!(!snoozed::has_order(&db).unwrap());
     drop(db);
 
@@ -1271,7 +1288,10 @@ fn snoozed_page_upgrades_from_the_numeric_deadline_projection() {
         ..unread_page()
     };
     let page = inbox::page(&db, ORG, &viewer, query).unwrap();
-    assert!(page.iter().map(|row| row.local_seq).eq([80, 90]));
+    assert!(page
+        .iter()
+        .map(|row| i64::try_from(row.local_seq).unwrap())
+        .eq(old_page));
 }
 
 #[test]
