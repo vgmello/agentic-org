@@ -13,7 +13,7 @@ analysis of dependent workspace crates.
 cargo clippy --locked --workspace --all-targets --message-format=short
 ```
 
-The required CI check promotes these warnings to errors.
+The required local Clippy checks promote these warnings to errors.
 
 Each finding asks for review of the safety documentation. Review the unsafe
 operation and its preconditions, then explain the invariant in a `// SAFETY:`
