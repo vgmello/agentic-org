@@ -1,0 +1,292 @@
+# Observability v1 — execution-ready implementation plan
+
+**Status:** implementation plan, not implemented. **Target:** `vgmello/agentic-org`, integration branch `v1`. **Baseline inspected:** `61964777df4da5512365d5bd192f7c41ec012642` (1 December 2026). **Authoritative architecture:** [doc-115](https://github.com/vgmello/agentic-org-project/blob/main/backlog/docs/design/doc-115%20-%20Design-v1-Observability-Architecture-and-Implementation-Plan.md). This document turns that design into implementation batches, file ownership, explicit behavior and verifiable exit gates; doc-115 and the parent data/architecture contracts retain decision authority.
+
+> **One-file handoff.** Read this file, then the linked architecture. Start with **Batch A**. No telemetry runtime or Host/BFF disk-logging changes were implemented by creating this document. Batch labels A–E are work-slice labels, **not** preassigned Backlog task IDs.
+
+## 0. Success contract — what the user actually gets
+
+A self-hosted instance must always write bounded, sanitized **Host, Web BFF and Office diagnostic logs locally on disk**, whether or not OpenTelemetry is configured. The Host is the sole writer of the BFF's disk logs; the BFF never acquires new filesystem permissions. All streams are readable by appropriately authorized administrators and survive a process restart. Local diagnostics must continue to work if the Collector, Traceway, DNS or the network is unavailable.
+
+If and only if telemetry export is **explicitly enabled** and a valid approved endpoint is configured, selected safe logs, traces and metrics are sent asynchronously through the Host to the configured OpenTelemetry Collector/backend. The mere presence of `OTEL_EXPORTER_OTLP_ENDPOINT` must **not** override `ORG_TELEMETRY_MODE=off`. Enabling export later must not silently upload old files. While an already-enabled destination is temporarily unavailable, its bounded exporter queue may retry for the same destination only. No diagnostic data is ever a prerequisite for business acknowledgements.
+
+A local Collector + Traceway can optionally persist **traces/metrics** alongside logs for developer inspection. Ordinary local log files are **not a substitute for a local traces/metrics database**; absent that viewer, the current bounded Office efficiency snapshot remains available but historical tracing is not promised.
+
+### Explicit operator behavior matrix
+
+| Effective mode | Collector endpoint | Local Host/BFF/Office files | OTel logs/traces/metrics |
+| --- | --- | --- | --- |
+| `off` (default) | absent | **Yes**, local safe baseline | **No capture/export**, no DNS or local socket probe for an exporter |
+| `off` | present | **Yes** | **None**; endpoint alone never enables export |
+| `local` | absent/invalid | **Yes** | Not exported; expose `missing_endpoint`/`invalid_endpoint` diagnostics, core service stays up |
+| `local` | approved local address | **Yes** | Export approved signals to that local destination |
+| `export` | approved HTTPS URL | **Yes** | Export only explicitly selected safe signals to that destination |
+| `export` | unreachable | **Yes** | Bounded retry/drop; business operations still succeed |
+| Export disabled after being on | any | **Yes** | Host gate immediately closes; no retrospective upload or queue replay to a new URL |
+
+**Meaning of OFF:** disables *optional* OpenTelemetry instrumentation/export and browser diagnostic capture, **not** required local operational logs, security/audit history, accounting or the existing Office metrics view. Show this distinction clearly in HQ settings.
+
+## 1. Code facts and non-negotiable boundaries
+
+| Source on current v1 | Implementation fact / consequence |
+| --- | --- |
+| `crates/org-host/src/host_log.rs` | Redacted Host messages currently go to stderr with a 256-line queue and at most 100 ms caller wait. Keep nonblocking/fallback guarantees; add a separate bounded Host-owned file sink. |
+| `crates/org-host/src/logs.rs` | Existing Office `RotatingLog` writes to `<home>/logs/<handle>.log`, `0600`, `O_NOFOLLOW`, 10 MiB/file and one previous `.log.1`. Reuse/refactor safely; do not move current Office files or break rotation. |
+| `crates/org-host/src/web/stderr.rs` | The production BFF stderr reader **drains everything but retains only the initial 1,024 bytes**, using that prefix for confinement/refusal evidence; debug/test builds can capture all. It also recognizes bounded TLS renewal messages. Tee the continuous drain into a bounded local sink **without touching the refusal parser**. |
+| `crates/org-host/src/web/running.rs`, `web/image.rs` | Host spawns an admitted BFF with a verified image; its stdout is intentionally drained and dropped. Continue to treat stdout as non-diagnostic. File persistence is Host-owned; no changes to admission or trusted child env for Batch A. |
+| `apps/agentic-org-web/src/process.rs` and `crates/org-platform/src/confinement/` | BFF has empty env and cannot open files/sockets after confinement. OTel networking and disk IO must remain in the Host. Initialization cannot violate the sandbox's pre-thread fence. |
+| `crates/org-office-launch/src/contract/transfer.rs`; `crates/org-office-server/src/transfer/channels.rs`; `crates/org-host/src/supervisor/channels/endpoint.rs` | Office descriptor transfers and receipts are exact and security-critical. Add a dedicated optional telemetry capability **without using business channel quotas or a control/lifetime stream**; failures in optional telemetry must not break ordinary work. |
+| `crates/org-host-control/src/web.rs` | BFF handoff has an exact descriptor contract. Both peers and their tests must change together for telemetry capability delivery, after admission/confinement. |
+| `crates/org-proto/src/wire.rs`, `crates/org-sync-proto/src/frame.rs` | No current W3C carrier. Add bounded transport context outside domain payload/hash/signature fields, then propagate it through queues, workers and federation. |
+| `crates/org-office-sessions/src/telemetry/` | Existing token/duration/sandbox-denial metrics are authoritative product observations. Bridge selected deltas instead of starting a second independent usage accumulator. |
+| `apps/agentic-org-web/tests/dependency_closure.rs` | Never link `org-host`, `org-office`, `org-client`, `rusqlite` or network-only exporter features into the BFF. Check release-build Cargo feature unification. |
+| `apps/agentic-org-ui/src/lib/platform/http/`; `hooks.client.ts` | Svelte static browser transport is the instrumentation seam; streaming is POST fetch, not EventSource. Errors require sanitized, opt-in capture. |
+
+The full v1 architecture is governed by `AGENTS.md`, `.agents/rules/architecture-and-layout.md`, `.agents/rules/rust-security-and-modularity.md`, the parent `doc-7`, `doc-8` and `doc-65`. All source writers must recheck the then-current `origin/v1` and active workstreams before each batch. Do not invent compatibility shims for an unshipped v1 or weaken security to make telemetry convenient.
+
+## 2. Concrete local disk-logging contract (Batch A)
+
+### 2.1 Storage layout and scope
+
+Use the **already trusted Host home and existing `logs/` directory**, not a new organization business storage root. Proposed additions; confirm with existing instance-home resolution at implementation time:
+
+~~~text
+<host-home>/logs/
+  host.log
+  host.log.1
+  web-<instance-id>.log
+  web-<instance-id>.log.1
+  <existing-office-handle>.log
+  <existing-office-handle>.log.1
+~~~
+
+Host owns all files, and never derives a filename directly from an untrusted request. Keep existing Office names and paths intact. Create/check the directory as owner-only `0700`; files `0600`; refuse symlinks/foreign ownership/nonregular files, and validate the directory itself. A bad diagnostic path must not make an otherwise healthy instance unavailable: log a bounded fallback warning to stderr, count drops and continue core work.
+
+Baseline retention: **10 MiB active plus one 10 MiB rotated file per Host/Web/Office source**, with a **proposed 256 MiB total instance diagnostic-file budget**. Implement a coordinated quota to ensure arbitrary Office counts do not exceed it; reclaim only verified diagnostic rotations and then drop/limit diagnostic writes when necessary. Do **not** delete or rotate audit, accounting, organization source files or another instance's files. A separate support-bundle export must not bypass these limits. Treat size and retention as starting values requiring real load measurement.
+
+Persistence here means **survives an ordinary process restart**, not synchronous fsync before every business acknowledgement. The disk logger must never lengthen business/shutdown deadlines. Separate business audit durability remains unchanged.
+
+### 2.2 Event format and privacy
+
+Write bounded, newline-delimited structured records (JSONL) for new approved events. Minimum fields:
+
+~~~json
+{"time":"2026-12-01T00:00:00Z","level":"ERROR","service":"agentic-org-web","instance_id":"<opaque>","event":"http.request.failed","code":"unexpected_error","error_id":"<opaque>","trace_id":"<optional>","span_id":"<optional>","process_generation":7,"message":"Request failed"}
+~~~
+
+Use fixed event names and approved message templates. Optional Office ID, release ID, duration and normalized status are permitted when vetted. **Never** emit raw prompt/tool content, request/response bodies, auth headers/proofs, cookies, env, SQL parameters, arbitrary URLs, employee names or untrusted exception messages. Apply strict allowlisting and then `org-redact` before queuing any record. Bound each local record (initial proposal: 16 KiB, rejecting/shortening oversize attributes) and escape control characters/newlines.
+
+**Pre-structured stderr fallback:** the Host must continue draining BFF stderr to EOF. It may translate its lines into bounded, redacted **local-only** fallback records, retaining safe startup/refusal evidence and the current TLS-renewal reason parser. Raw stderr fallback is **never** forwarded to OTLP as-is. Avoid losing a critical refusal if the file sink is unavailable. Ensure one event is not duplicated as structured SDK output and as a collected stderr fallback.
+
+### 2.3 I/O mechanics and failure policy
+
+- Keep the 1 KiB BFF startup/refusal prefix untouched for its existing admission decisions; tee the *continuous* byte stream to a bounded decoder/sink **without blocking the pipe reader on disk writes**.
+- Log writer and stderr reader have independent bounded queues. The stderr reader's first duty is to drain; on queue overflow, drop only diagnostic content and increment a recoverable counter.
+- Host logs are written through the common safe local sink, and also continue to stderr as a service-manager fallback. Existing Office rotation remains. Guard against stdout changes or duplicated stderr/JSONL entries.
+- Explicit process generation and service IDs prevent a BFF restart from overwriting/misattributing another generation's logs.
+- Rotation, disk-full, EACCES, long/binary lines, truncated UTF-8, symlinks, a slow filesystem, and a hung stderr consumer are all tested without service deadlock.
+- Log timestamps/severity/error codes are usable without an OTLP Collector. Outages and restarts do not require a collector, Traceway credentials or even a configured endpoint.
+
+### 2.4 Batch A acceptance demonstration
+
+1. Start Host and real confined BFF in a temporary test instance with **no** OTel URL. Cause a Host failure, BFF startup failure, and >1 KiB BFF runtime stderr output. Restart both.
+2. Confirm `host.log` and `web-<instance-id>.log` contain safe bounded records from before the restart; the later BFF output is present, not silently discarded at 1 KiB.
+3. Produce >20 MiB per source and verify active/rotated file limits, global quota, ownership, symlink protections and no access to real customer directories.
+4. Force a full filesystem and a blocked log sink: normal requests, agent messages and clean/fatal shutdown still meet the existing deadlines.
+5. Introduce sentinel tokens, auth proofs, prompt fragments, control characters and arbitrary error text; verify none persist unsanitized.
+6. Verify existing confinement/refusal classification, TLS renewal count/recognition, the Host's 100 ms stderr wait budget, and current Office logs tests.
+7. With network access monitored, confirm no diagnostic export/DNS attempt under `off`.
+
+## 3. Signal/transport contracts fixed before cross-service changes
+
+### 3.1 Signal types and how they move
+
+~~~mermaid
+flowchart TD
+    UI[Browser] -->|same-origin opt-in events| BFF[Confined Web BFF]
+    BFF -->|admitted bounded telemetry FD| Host[Trusted Host relay]
+    Office[Office and Agent runtime adapters] -->|admitted bounded telemetry FD| Host
+    Host --> Disk[Always-on rotating local diagnostics]
+    Host --> Gate{Explicit export enabled and endpoint valid?}
+    Gate -->|no| Drop[No network export]
+    Gate -->|yes| Collector[Optional OTLP Collector]
+    Collector --> Viewer[Traceway or customer backend]
+~~~
+
+**Important:** Host local-file writes do not depend on `Gate`. The diagram shows an approved structured event stream; untrusted stderr lines are *local fallback only*. Raw stdout and business data do not enter this pipeline.
+
+- **Logs:** structured approved `tracing` events through `opentelemetry-appender-tracing::OpenTelemetryTracingBridge` into `SdkLoggerProvider`. This bridge does **not** export spans.
+- **Traces:** choose direct OTel span API behind a minimal facade. If using `tracing::span!`, add/test the separate `tracing-opentelemetry` bridge; never double-export.
+- **Metrics:** independent `SdkMeterProvider` instruments, counters and histograms unaffected by trace sampling. Custom IPC `PushMetricExporter` selects delta temporality at the **producer**, not by simply setting an env var in Host.
+- **Context:** install W3C `TraceContextPropagator` explicitly, copy context at thread/task enqueue, use poll-scoped context for async, never keep thread-local attach guards across `await`.
+- **Export:** fixed `service.name`/version/process-generation/Office resource fields; permitted IDs on logs/traces, **no high-cardinality IDs** on metric labels. Host's authenticated admission overrides producer-supplied identity and destination.
+- **Producer IPC:** bounded OTLP payloads via dedicated FD; versioned, explicit capability. No network client or filesystem writes in the BFF/Office shared exporter crate; only trusted Host can send OTLP/HTTP.
+- **Office/federation/queues:** add optional, size-checked context to appropriate **transport** envelopes, never journaled business payloads, mailbox meta or signed digest fields. Keep retry causality via bounded links and fresh execution spans.
+- **Errors:** one stable, sanitized OTLP exception log event even if the span was sampled out; group duplicate error types in Traceway while each occurrence has its own error ID.
+
+### 3.2 Config resolution
+
+New proposed configuration (must be implemented; not supported today):
+
+~~~dotenv
+ORG_TELEMETRY_MODE=off           # off | local | export; default off
+ORG_LOG_LEVEL=info               # application-level local log filter, independent of export
+# Optional, effective only in local/export mode:
+OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318
+OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
+OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE=delta
+~~~
+
+No endpoint or invalid endpoint = **no exporter**, with clear status; not a startup failure. Never default an absent URL to an SDK's loopback endpoint. No supplier-controlled cloud endpoints by default. Local diagnostic files remain on in every mode.
+
+Precedence: administrator kill switch > deployment constraints > explicit service/environment overrides > persisted HQ admin settings > off defaults. Browser/Office/Agent environments receive only a validated **nonsecret policy snapshot**. Collector credentials stay in host protected custody or in the Collector's own secret store, never in the browser or a generic setting.
+
+Changing the desired destination may be live at the trusted Host; do not restart running agents for an exporter-only change. Each producer reports applied revision or `restart_required`. An emergency stop closes Host egress immediately **before** waiting for producer updates. An externally administered Collector can still flush data it previously accepted: disclose that limit instead of promising remote purge. Never replay a prior destination's queued data to a new URL.
+
+## 4. Delivery as five useful integration PRs
+
+Start each work branch from current `origin/v1`, use one writer per file, merge into `v1` only after prescribed checks and fresh review. Coordinate shared protocol edits with active backend/UI leads. **Do not start all five PRs concurrently**: contract/order dependencies below are real. No PR needs to land on `main`.
+
+### Batch A — Host, BFF and Office local persistent diagnostics
+
+**Value shipped:** Even without Docker, collector, endpoint or UI settings, operators can troubleshoot locally and after a restart.
+
+**Owned source seams:**
+- `crates/org-host/src/logs.rs` — generalize bounded owner-only rotating files while preserving Office paths and tests.
+- `crates/org-host/src/host_log.rs` — safe local file sink plus existing stderr fallback and bounded wait.
+- `crates/org-host/src/web/stderr.rs` — drain continuously, tee safe local fallback without mutating refusal detection.
+- `crates/org-host/src/web/running.rs`, `web/image.rs`, `web/mod.rs` — pass trusted log-sink configuration and identify child generation; do not change BFF sandbox permissions.
+- Host startup/config and focused tests — initialize before emitting normal Host diagnostics, but retain early stderr-only bootstrap fallback.
+- `docs/observability.md` — initially document local log locations, permissions, rotation and retrieval.
+
+**Implementation sequence:** (1) establish exact on-disk contract and tests; (2) extract/reuse rotation and quota primitives; (3) wire host dual sink; (4) wire continuous BFF stderr drain; (5) preserve Office behavior; (6) fault-inject and run a real process test. Do **not** introduce new OTel crates in this batch.
+
+**Must pass:** every test in §2.4, no blocking of business control, no new data directories outside trusted existing `logs/`, no disk permissions granted to BFF. Document any unavoidable logging gaps at process start.
+
+### Batch B — Real Host logs, spans and metrics into local Collector/Traceway
+
+**Value shipped:** Host produces a real log + trace + metric visible in a local viewer; disabled installs work exactly as in Batch A.
+
+**Owned seams:**
+- New `crates/org-observability/` facade: approved event catalogue, context, metric constants, no-op behavior.
+- New `crates/org-observability-otel/`: SDK/bridge and bounded IPC support; **no network exporter or host dependency**.
+- `crates/org-host/src/observability/` and Host composition: policy, Host-only HTTP OTLP exporter, lifecycle/drop metrics and disabled no-network path.
+- Root `Cargo.toml`/`Cargo.lock` and relevant architecture checks. Validate combined Cargo feature graph.
+- New `deploy/observability/`: pinned, opt-in Collector and Traceway DuckDB profile with real ingestion/retention checks. No untested YAML marked production-ready.
+
+**Implementation sequence:** (1) prove all three signals with an in-memory sink; (2) test local/network-free SDK variant; (3) wire Host exporter with a blocking/async client appropriate to its owned runtime; (4) implement explicit off/local/export env policy; (5) stand up the pinned Collector and Traceway; (6) verify counter/histogram and exception grouping; (7) test outages, restarts and no-egress.
+
+**Must pass:** one of each signal appears in Traceway; Host's local files persist concurrently; off/no endpoint makes **zero diagnostic network/DNS attempts**; error logs are not tied to span sampling; no raw stderr forwarded; queue overflow degrades diagnostics only. Validate Traceway's `/api/otel` OTLP/HTTP path and the chosen Collector version against actual images. Collector is **external** for v1; don't expand the four admitted release binaries.
+
+### Batch C — Office, agent runtime, queue and Agent OS telemetry
+
+**Value shipped:** An Office's agent turn is diagnosable end to end from Office admission through queued work/tool and usage outcomes, without requiring the UI.
+
+**Owned seams:**
+- `crates/org-office-launch/src/contract/transfer.rs` and `crates/org-host/src/supervisor/channels/endpoint.rs` — dedicated, optional telemetry FD with authenticated receipt/generation and independent budget; no borrowing a business `ChannelKind` quota.
+- `crates/org-office-server/src/transfer.rs`, `transfer/channels.rs`, Office bootstrap/serve — accept nonsecret effective policy, collect safe events after admission.
+- `crates/org-office-sessions/src/pump/{events,queue}.rs` and `telemetry/` — instrument real session/turn lifecycle; reuse canonical token normalization.
+- `crates/org-agent-cli/src/runtime/office.rs` — current-bound operation context only; no per-command exporter thread, network call or stdout changes.
+- Applicable Office storage/federation service boundary diagnostics where owned by this batch; leave full cross-Office context to D.
+
+**Implementation sequence:** (1) agree protocol and ownership/receipt tests; (2) send a safe Office event through admitted FD; (3) add queue/turn spans and duration histograms; (4) add normalized usage deltas and supervision/failure metrics; (5) Agent OS propagation with no hot-path regression; (6) test Office offline/no HQ and stop/restart.
+
+**Must pass:** attempts and completed turns count separately, no double token counts, no names/handles as metric labels, Office local logging still works when FD/export is unavailable, no optional telemetry failure kills the Office or blocks writer control. Preserve the existing `agent-os` median/p95 target and machine-readable stdout. Test multiple concurrent sessions and generation replacement.
+
+### Batch D — BFF/browser instrumentation and cross-process trace continuity
+
+**Value shipped:** Start from a browser action (or the CLI), follow one diagnostic trace through BFF, Host, Office and queued agent work, with safe browser errors linked.
+
+**Owned seams:**
+- `crates/org-host-control/src/web.rs`, `crates/org-host/src/web/running.rs` and `apps/agentic-org-web/src/process.rs` — post-confinement verified telemetry capability, exact descriptor contract updates and safe OTel initialization.
+- `apps/agentic-org-web/src/service.rs` and API router — safe route-template server spans and independent request metrics; authenticated same-origin browser ingest with strict body/size/rate bounds.
+- `crates/org-proto/src/wire.rs`, `crates/org-client/src/call.rs`, web local transport — optional validated trace context across threads/RPC.
+- `crates/org-sync-proto/src/frame.rs` and `crates/org-federation/` — trace context in operational transport only, outside hashes; optional bounded causal links.
+- `apps/agentic-org-ui/src/lib/platform/http/`, new `src/lib/platform/telemetry/` and `hooks.client.ts` — conditional browser capture, same-origin propagation, duplicate error suppression and redaction.
+
+**Implementation sequence:** (1) change both sides of verified BFF handoff in one integrated commit; (2) prove SDK creates no forbidden BFF thread/socket/file syscall; (3) request and RPC propagation; (4) queue/federation links; (5) opt-in browser errors/performance; (6) real cross-process trace fixture.
+
+**Must pass:** Linux seccomp/Landlock and macOS Seatbelt unchanged; no BFF network exporter or forbidden dependency; UI CSP stays `connect-src 'self'`; browser sends no credentials to a collector; two concurrent requests have distinct contexts; malformed trace context cannot change auth/operation results; no prompt, cookie, request body or replay. Test POST-fetch event streams and no instrumentation feedback loop.
+
+### Batch E — HQ administrator controls, local viewer and release hardening
+
+**Value shipped:** Administrators manage telemetry in HQ, inspect bounded local diagnostics, see exporter health, configure approved endpoints and stop export safely; customers can run without Traceway.
+
+**Owned seams:**
+- Host-owned revisioned policy, secret references and authorized config/status/test/disable operations in `crates/org-host/src/{service,host_secrets,observability}/` and typed `org-host-control` DTOs.
+- BFF typed instance telemetry routes; never make a generic arbitrary-URL fetch/proxy or log-file path endpoint.
+- `apps/agentic-org-ui/src/lib/modules/settings/features/telemetry/` — Settings → Diagnostics & telemetry, Off/Local/Export, log level, signal toggles, approved endpoint, sampling, masked credentials, desired/applied revision, test/send, drop/last-success status and viewer link.
+- Read-only Host-local diagnostics view with a **bounded tail/cursor** from verified files; instance-admin access for infrastructure and authorized organization-scoped visibility for Office records. No client-supplied file paths, no unauthenticated pre-login logs.
+- Documentation, operational test suite, release dependency/packaging verification; update parent feature checklist and Backlog tasks **through the Backlog CLI**, not hand-edited Markdown.
+
+**Implementation sequence:** (1) stable host policy/API contracts and actor authorization; (2) persisted nonsecret settings + secret custody; (3) atomic/live egress gate, destination change and support-expiry logic; (4) UI and bounded local log view; (5) real macOS/Linux no-egress and privacy tests; (6) cutover/runbook docs.
+
+**Must pass:** URL alone does not enable export; OFF does not remove local files; stop/export state is truthful about external Collector queues; changing endpoint never replays old queued data to the new one; no routine agent restart for exporter-only setting; remote-host control is explicitly out of v1 scope unless separately accepted. A local viewer URL is reachable from the user's browser (server `localhost` is not a remote browser's `localhost`). Fail closed on missing endpoint or invalid credentials.
+
+## 5. Ownership and dependency gates
+
+~~~mermaid
+flowchart LR
+    A[A: Persistent local logs] --> B[B: Host OTLP and local Traceway]
+    B --> C[C: Office + Agent metrics]
+    C --> D[D: BFF + browser + distributed trace]
+    B --> E[E: HQ controls + hardening]
+    D --> E
+~~~
+
+**One writer per shared file.** The Host logging owner holds `host_log.rs`, `logs.rs` and `web/stderr.rs` through A. The Host exporter owner takes `org-host/src/observability/` in B. Office transport owner holds `transfer.rs`/`channels/` in C. The BFF/browser owner holds `web.rs`, web bootstrap and HTTP transport in D. The policy/API owner holds Host config and HQ settings in E. Agree the initial common event/capability protocol in B before C/D; do not let an independent worker add incompatible fields. Scope can be split inside a batch among at most two nonoverlapping source writers with one lead integrator.
+
+**Safe parallelism:** After B fixes the wire/event contract, Office C and browser-only UI parts of D can proceed in separate branches without shared-file edits; final D integration depends on C's server trace points. The HQ UI mock/API client can be developed once E's types are agreed, but policy authority must ship with the actual Host API, not an inert toggle. Keep source work synchronized with active `v1` PRs, especially overlapping queue/federation work. For a backend/UI feature changing these same files, hand ownership off explicitly rather than racing the diff.
+
+Each batch ends with a *real usable vertical slice*, not only new crates or empty adapters. An engineer must demonstrate the batch's headline outcome before asking to merge it.
+
+## 6. Verification matrix and release gates
+
+| Test fixture | A | B | C | D | E |
+| --- | --- | --- | --- | --- | --- |
+| Local files always on, rotation, quota, restart, EACCES/ENOSPC, symlink | **Required** | regression | regression | regression | regression |
+| Redaction secret sentinels, bounded multiline/binary stderr | **Required** | **Required** | **Required** | **Required** | **Required** |
+| No collector/no URL and off mode causes zero telemetry DNS/egress | **Required** | **Required** | **Required** | **Required** | **Required** |
+| OTLP log + trace + counter + histogram into pinned Traceway | — | **Required** | regression | regression | regression |
+| Host/Office BFF sandbox and descriptor admission | baseline | baseline | **Required** | **Required** | regression |
+| Queue retries/causal links, concurrent contexts, normalized usage | — | baseline | **Required** | **Required** | regression |
+| Browser error, same-origin CSP, no replay/body/token, streaming | — | — | — | **Required** | regression |
+| HQ admin permission, optimistic policy revisions, expiry/disable | — | — | — | baseline | **Required** |
+| Exporter outage, queue overflow, destination rotation, disk pressure | baseline | **Required** | regression | regression | **Required** |
+| Native macOS and Linux end-to-end verified release build | local log path | exporter smoke | Office transport | BFF confinement | **Full signoff** |
+
+Run the repository's pinned tool check and relevant required gates before source changes: `.agents/check-tools.sh --codex` in a Codex checkout; `cargo fmt --all -- --check`, the prescribed production/all-target Clippy and workspace tests, architecture/engine/dependency-closure checks, secret scan, and the Svelte typecheck/tests/build/browser checks for UI work. Use `DEVELOPMENT.md` and `AGENTS.md` for the exact current commands/versions. Keep tests in temporary directories, never a real organization's data. Real macOS and Linux tests are essential for the admitted child and sandbox, not replaced by a mocked exporter. Record baseline failures honestly.
+
+**Privacy network probe:** run each mode with an egress observer or deny-all external firewall. Startup `off`, endpoint absent, customer local mode and temporary-support expiration must reveal **no unexpected DNS/external connection**. An SDK's implicit localhost default is a failure.
+
+**Retention probe:** 50+ Office sources, simultaneous Host/BFF writes and crash/restart under the proposed aggregate 256 MiB limit. Verify no symlink traversal, cross-instance file deletion, audit-log eviction or BFF stdout changes.
+
+**Traceway probe:** pin tested image digest, confirm exception event grouping, metric sums/temporality/reset, explicit and exponential histograms, actual trace-log correlation including child Consumer spans, and correct per-service/Office dimensions. Do not label the example Collector YAML as validated until its actual distribution accepts it.
+
+**Shutdown probe:** no new multi-second flush allowance; graceful bounded drain and immediate fatal security exit. Exporter hang must not delay authorization, writer custody, task acknowledgement, CLI hot path, TLS renewal or supervision.
+
+**Independent review:** new code requires author validation plus a fresh independent final review of the exact commit, with all confirmed findings addressed before integration. A docs-only PR needs content/link review but does not prove runtime correctness.
+
+## 7. Rollback and change management
+
+- **A:** preserve original stderr behavior as fallback; if disk sink fails, degrade to the current safe stderr/Office behavior, not to an unaudited foreign path. Keep file migrations unnecessary by retaining existing Office filenames.
+- **B:** use no-op SDK/exporter when disabled. A broken Collector can be stopped/removed without stopping Agentic Org; no Collector is bundled into the four-program release.
+- **C/D:** disabled telemetry capability must be absent/no-op without changing business channel capacity or worker liveness. Update current v1 peers as one release; no speculative version shims.
+- **E:** emergency disable gate runs immediately and independently of HQ UI or remote collector. Credential rotation and endpoint changes do not release previously queued data to another destination.
+- Stop after a failed gate and fix its batch; do not merge known privacy, sandbox, data-hash or latency regressions because another batch will repair them later.
+
+## 8. Task handoff / next action
+
+**Next implementation PR: Batch A only**, against the then-current `origin/v1`. The lead should claim the small set of logging files listed in A, check active writers, publish the local diagnostics acceptance tests first, and deliver actual `host.log` and `web-<instance-id>.log` files plus unchanged Office logs. It must include real BFF post-start stderr, not only startup output.
+
+The subsequent PRs are **B: Host OTLP + local Traceway**, **C: Office + Agent**, **D: BFF/browser trace continuity**, and **E: HQ control plane + release hardening**. The first customer-visible complete release needs A–E; A by itself already provides operationally valuable local troubleshooting.
+
+Do not mark feature checklist items Done until their entire stated scope is implemented with evidence. Coordinate task creation/status and the checklist through the parent repository's Backlog CLI. The v1 work should not be confused with the separate future multi-tenant SaaS observability item in that backlog.
+
+## References
+
+- [Authoritative observability architecture (doc-115)](https://github.com/vgmello/agentic-org-project/blob/main/backlog/docs/design/doc-115%20-%20Design-v1-Observability-Architecture-and-Implementation-Plan.md)
+- [Repository source: Host logger](../../crates/org-host/src/host_log.rs) · [Office rotating writer](../../crates/org-host/src/logs.rs) · [BFF stderr](../../crates/org-host/src/web/stderr.rs) · [BFF launch](../../crates/org-host/src/web/running.rs)
+- [Security boundaries: BFF process](../../apps/agentic-org-web/src/process.rs) · [Web handoff](../../crates/org-host-control/src/web.rs) · [Office capability transfer](../../crates/org-office-launch/src/contract/transfer.rs)
+- [Regression boundary: web dependencies](../../apps/agentic-org-web/tests/dependency_closure.rs) · [RPC carrier](../../crates/org-proto/src/wire.rs) · [Office metrics](../../crates/org-office-sessions/src/telemetry/mod.rs)
+- [Traceway Rust OTLP guide](https://docs.tracewayapp.com/client/otel/rust) · [Traceway repository](https://github.com/tracewayapp/traceway) · [OTel Collector documentation](https://opentelemetry.io/docs/collector/)
