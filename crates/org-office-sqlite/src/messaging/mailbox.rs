@@ -143,12 +143,14 @@ pub(super) fn headers(
     }
     let state_columns = qualified_state_columns();
     let unread_wire = query.unread_only && query.thread_id.is_none();
-    let recipient_unread = unread_wire && query.inbox.is_some();
-    let (page_source, messages_join) = if recipient_unread {
-        (
-            "messaging_recipient_order h INDEXED BY messaging_recipient_state_wire",
-            "CROSS JOIN",
-        )
+    let recipient_wire = query.thread_id.is_none() && query.inbox.is_some();
+    let (page_source, messages_join) = if recipient_wire {
+        let source = if unread_wire {
+            "messaging_recipient_order h INDEXED BY messaging_recipient_state_wire"
+        } else {
+            "messaging_recipient_order h INDEXED BY messaging_recipient_wire"
+        };
+        (source, "CROSS JOIN")
     } else if unread_wire {
         (
             "messaging_history_order h INDEXED BY messaging_owner_unread_wire",
@@ -170,7 +172,7 @@ pub(super) fn headers(
     );
     let mut values = vec![text(scope)];
     if let Some(inbox) = query.inbox {
-        sql.push_str(if recipient_unread {
+        sql.push_str(if recipient_wire {
             " CROSS JOIN "
         } else {
             " JOIN "
@@ -180,8 +182,11 @@ pub(super) fn headers(
             ON s.organization_id = m.organization_id AND s.message_id = m.id AND s.employee_id = ?2
             WHERE h.organization_id = ?1",
         );
-        if recipient_unread {
-            sql.push_str(" AND h.employee_id = ?2 AND h.state = 'unread'");
+        if recipient_wire {
+            sql.push_str(" AND h.employee_id = ?2");
+            if unread_wire {
+                sql.push_str(" AND h.state = 'unread'");
+            }
         }
         values.push(text(inbox.as_str()));
         if let Some(from) = query.sender {

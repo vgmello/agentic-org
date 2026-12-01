@@ -15,7 +15,7 @@ use org_store::Id;
 
 use crate::messaging::{
     access::may_read,
-    auto_channels::{all_conversations_including_auto, virtual_auto_channels},
+    auto_channels::{conversation_catalog_including_auto, virtual_auto_channels},
     ports::{ChatMessageDetails, ConversationMessageFilter, MessagingRead, ThreadActivity},
     records::{ConversationRecord, MessageRecord, RecipientStateRecord},
 };
@@ -41,13 +41,16 @@ pub(super) fn resolve_conversation_ref(
             return require_read_access(read, owner, caller, conv);
         }
     }
-    let all = all_conversations_including_auto(read, now_utc)
+    let catalog = conversation_catalog_including_auto(read, now_utc, false)
         .map_err(|_| ApiError::new(ErrorCode::StorageError, "failed to load conversations"))?;
-    let by_id = parsed_id.and_then(|cid| all.iter().find(|c| c.id == cid).cloned());
+    let by_id = parsed_id.and_then(|cid| catalog.iter().find(|c| c.id == cid).cloned());
     let conv = by_id
-        .or_else(|| find_channel(&all, trimmed))
+        .or_else(|| find_channel(&catalog, trimmed))
         .ok_or_else(|| ApiError::new(ErrorCode::NotFound, "conversation not found"))?;
-    require_read_access(read, owner, caller, conv)
+    let mut conv = require_read_access(read, owner, caller, conv)?;
+    read.load_conversation_children(std::slice::from_mut(&mut conv))
+        .map_err(|_| ApiError::new(ErrorCode::StorageError, "failed to load conversations"))?;
+    Ok(conv)
 }
 
 fn require_read_access(

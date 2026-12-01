@@ -888,11 +888,11 @@ fn recipient_order_upgrade_backfills_existing_delivery_and_ask_state() {
         )
         .unwrap();
         db.execute_batch(
-            "DROP TRIGGER messaging_unread_expiry_delivery_insert;
-             DROP TRIGGER messaging_unread_expiry_delivery_update;
-             DROP TRIGGER messaging_unread_expiry_message_insert;
-             DROP TRIGGER messaging_unread_expiry_message_update;
-             DROP TABLE messaging_unread_expiry;
+            "DROP TRIGGER messaging_unread_deadlines_delivery_insert;
+             DROP TRIGGER messaging_unread_deadlines_delivery_update;
+             DROP TRIGGER messaging_unread_deadlines_message_insert;
+             DROP TRIGGER messaging_unread_deadlines_message_update;
+             DROP TABLE messaging_unread_deadlines;
              DROP TRIGGER messaging_watcher_context_insert_eager;
              DROP TRIGGER messaging_watcher_context_update;
              DROP TRIGGER messaging_watcher_context_delete;
@@ -2214,7 +2214,7 @@ fn unread_peek_seeks_due_expirations_without_scanning_live_deliveries() {
         assert_eq!(due.expired_ids, expected);
         let due_cost = steps.load(Ordering::Relaxed);
 
-        let midpoint = i64::try_from(size / 2).unwrap();
+        let midpoint = size / 2;
         db.execute(
             "UPDATE messages SET expires_at = '2030-01-01T00:00:00.000Z'
               WHERE organization_id = ?1 AND origin_sequence > ?2",
@@ -2248,6 +2248,94 @@ fn unread_peek_seeks_due_expirations_without_scanning_live_deliveries() {
         .unwrap();
         assert!(filtered.current.is_none());
         assert_eq!(filtered.expired_ids, [id(midpoint + 1)]);
+    }
+    for (small, large) in costs[0].iter().zip(&costs[1]) {
+        assert!(*small > 0 && *large < small + 1_500, "{costs:?}");
+    }
+}
+
+#[test]
+fn mailbox_and_marked_activity_skip_unrelated_messages() {
+    let viewer = Id::parse(VIEWER).unwrap();
+    let conversations = [conversation_ids().remove(0)];
+    let conv = conversations[0].as_str();
+    let message_id = |seq| format!("01900000-0000-7000-8000-{:012x}", seq + 1000);
+    let mut costs = Vec::new();
+    for size in [400, 10_000] {
+        let (mut db, _dir) = fixture(size);
+        db.execute(
+            "DELETE FROM message_recipient_states WHERE organization_id = ?1
+              AND employee_id = ?2 AND origin_sequence > 40",
+            params![ORG, VIEWER],
+        )
+        .unwrap();
+        let steps = profile_steps(&mut db);
+        let view = MailboxHeaderQuery {
+            inbox: Some(&viewer),
+            participant: None,
+            sender: None,
+            thread_id: None,
+            unread_only: false,
+            include_snoozed: true,
+            cursor: None,
+            limit: 2,
+        };
+        let headers = mailbox::headers(&db, ORG, view).unwrap();
+        assert!(headers
+            .into_iter()
+            .map(|header| header.id)
+            .eq([message_id(40), message_id(39)]));
+        let mailbox_cost = steps.swap(0, Ordering::Relaxed);
+
+        db.execute(
+            "UPDATE messages SET sender_employee_id = ?3 WHERE organization_id = ?1 AND conversation_id = ?2",
+            params![ORG, conv, VIEWER],
+        )
+        .unwrap();
+        let refresh_senders = "UPDATE messaging_local_meta SET local_seq = local_seq
+              WHERE organization_id = ?1 AND message_id IN
+                (SELECT id FROM messages WHERE organization_id = ?1 AND conversation_id = ?2)";
+        db.execute(refresh_senders, params![ORG, conv]).unwrap();
+        db.execute(
+            "INSERT INTO conversation_read_markers
+                (organization_id, conversation_id, viewer_employee_id, read_at, last_read_message_id)
+             SELECT organization_id, conversation_id, ?3, created_at, message_id
+               FROM messaging_history_order WHERE organization_id = ?1 AND conversation_id = ?2
+               ORDER BY created_at, local_seq, message_id LIMIT 1",
+            params![ORG, conv, VIEWER],
+        )
+        .unwrap();
+        let new_count = || {
+            let summaries =
+                activity::conversation_activity(&db, ORG, &conversations, &viewer).unwrap();
+            summaries[&conversations[0]].new_message_count
+        };
+        steps.store(0, Ordering::Relaxed);
+        assert_eq!(new_count(), 0);
+        let self_history_cost = steps.load(Ordering::Relaxed);
+
+        db.execute(
+            "UPDATE messages SET sender_kind = 'office', sender_employee_id = NULL, sender_office_id = ?3
+              WHERE organization_id = ?1 AND id = ?2",
+            params![ORG, message_id(size), OFFICE],
+        )
+        .unwrap();
+        db.execute(refresh_senders, params![ORG, conv]).unwrap();
+        steps.store(0, Ordering::Relaxed);
+        assert_eq!(new_count(), 1);
+        costs.push([
+            mailbox_cost,
+            self_history_cost,
+            steps.load(Ordering::Relaxed),
+        ]);
+
+        db.execute(
+            "UPDATE conversation_read_markers SET last_read_message_id = NULL
+              WHERE organization_id = ?1 AND conversation_id = ?2 AND viewer_employee_id = ?3",
+            params![ORG, conv, VIEWER],
+        )
+        .unwrap();
+        assert_eq!(new_count(), 1);
     }
     for (small, large) in costs[0].iter().zip(&costs[1]) {
         assert!(*small > 0 && *large < small + 1_500, "{costs:?}");
@@ -2351,5 +2439,6 @@ fn page_statement_counts_do_not_grow_with_message_history() {
             }
         }
     }
-    assert_eq!(counts, [(2, 2, 2, 2, 3, 1, 1), (2, 2, 2, 2, 3, 1, 1)]);
+    // Peek reads deadline bounds, live and expired keys, then one live delivery.
+    assert_eq!(counts, [(2, 2, 4, 2, 3, 1, 1); 2]);
 }

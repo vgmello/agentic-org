@@ -67,14 +67,21 @@ pub(super) fn conversation_activity(
                CASE WHEN anchor.message_id IS NULL AND marker.read_at IS NULL THEN (
                  SELECT coalesce(sum(total), 0) FROM messaging_conversation_senders
                  WHERE organization_id = ?1 AND conversation_id = wanted.value AND sender_employee_id != ?2
-               ) ELSE (SELECT count(*) FROM messaging_history_order h
-                WHERE h.organization_id = ?1 AND h.conversation_id = wanted.value
-                  AND h.sender_employee_id != ?2
-                  AND h.created_at >= coalesce(anchor.created_at, marker.read_at, '')
-                  AND CASE WHEN anchor.message_id IS NOT NULL THEN
-                    (h.created_at, h.local_seq, h.message_id) >
-                    (anchor.created_at, anchor.local_seq, anchor.message_id)
-                  ELSE marker.read_at IS NULL OR h.created_at > marker.read_at END) END,
+               ) ELSE (
+                 SELECT coalesce(sum((
+                   SELECT count(*) FROM messaging_history_order h INDEXED BY messaging_history_sender_order
+                    WHERE h.organization_id = senders.organization_id
+                      AND h.conversation_id = senders.conversation_id
+                      AND h.sender_employee_id = senders.sender_employee_id
+                      AND h.created_at >= coalesce(anchor.created_at, marker.read_at, '')
+                      AND CASE WHEN anchor.message_id IS NOT NULL THEN
+                        (h.created_at, h.local_seq, h.message_id) >
+                        (anchor.created_at, anchor.local_seq, anchor.message_id)
+                      ELSE h.created_at > marker.read_at END
+                 )), 0) FROM messaging_conversation_senders senders
+                  WHERE senders.organization_id = ?1 AND senders.conversation_id = wanted.value
+                    AND senders.sender_employee_id != ?2
+               ) END,
                marker.last_read_message_id, marker.read_at, latest.message_id, latest.created_at
           FROM json_each(?3) wanted
           LEFT JOIN conversation_read_markers marker

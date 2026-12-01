@@ -29,8 +29,21 @@ mod resume;
 mod rows;
 #[cfg(test)]
 mod tests;
+mod unread;
 mod watcher;
 mod write;
+
+// Only round-tripped UTC deadlines enter indexed numeric ranges. Legacy timestamps
+// go through the exact time parser when checking eligibility.
+const CANONICAL_SNOOZE_MS: &str = "CASE
+    WHEN snoozed_until GLOB '[0-9][0-9][0-9][0-9]-*Z' THEN CASE
+        WHEN length(snoozed_until) = 20
+         AND strftime('%Y-%m-%dT%H:%M:%SZ', snoozed_until, '+0 seconds') = snoozed_until
+        THEN unixepoch(snoozed_until) * 1000
+        WHEN length(snoozed_until) = 24
+         AND strftime('%Y-%m-%dT%H:%M:%fZ', snoozed_until, '+0 seconds') = snoozed_until
+        THEN unixepoch(snoozed_until) * 1000 + CAST(substr(snoozed_until, 21, 3) AS INTEGER)
+    END END";
 
 /// Canonical messaging schema (`docs/design/organization-data/messaging-schema.sql`).
 const MESSAGING_CONTRACT: &str =
@@ -213,7 +226,7 @@ fn has_owner_unread_index(db: &Connection) -> rusqlite::Result<bool> {
 fn install_additional_query_indexes(db: &Connection) -> rusqlite::Result<()> {
     history::install_sender_order(db)?;
     watcher::install_context_blocks(db)?;
-    inbox::install_unread_expiry(db)?;
+    unread::install_deadlines(db)?;
     if !has_owner_unread_index(db)? {
         mailbox::install_owner_unread_order(db)?;
     }
@@ -230,7 +243,7 @@ fn ensure_query_layout(db: &Connection) -> Result<(), EngineError> {
                 if has_owner_unread_index(db)?
                     && history::has_sender_order(db)?
                     && watcher::has_eager_context_blocks(db)?
-                    && inbox::has_unread_expiry(db)? =>
+                    && unread::has_deadlines(db)? =>
             {
                 inbox::classify_read_requests(db)
             }
