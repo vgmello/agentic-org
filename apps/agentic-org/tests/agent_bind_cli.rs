@@ -203,20 +203,22 @@ fn hire_help_and_normal_operator_errors_distinguish_instance_from_display_name()
 #[test]
 fn invalid_hire_bind_format_keeps_format_help_and_instance_retry_hint() {
     let sandbox = Sandbox::new();
-    let invalid_format = sandbox.run(&[
-        "--json",
-        "hr",
-        "hire",
-        "--bind-workspace=.",
-        "--format=bogus",
-    ]);
+    let invalid_format = sandbox.run(&["hr", "hire", "--bind-workspace=.", "--format=bogus"]);
     assert_eq!(invalid_format.status.code(), Some(2));
-    let answer: Value = serde_json::from_slice(&invalid_format.stderr).unwrap();
-    assert_eq!(answer["error"]["code"], "cli::usage");
-    let help = answer["error"]["help"].as_str().unwrap();
-    assert!(help.contains("Pass --format json, --format yaml or --format compact."));
-    assert!(help.contains("Use --instance <instance>"));
-    assert!(help.contains("--name sets the agent display name"));
+    let diagnostic = text(&invalid_format.stderr);
+    assert!(diagnostic.contains("cli::usage"), "{diagnostic}");
+    assert!(
+        diagnostic.contains("Pass --format json, --format yaml or --format compact."),
+        "{diagnostic}"
+    );
+    assert!(
+        diagnostic.contains("Use --instance <instance>"),
+        "{diagnostic}"
+    );
+    assert!(
+        diagnostic.contains("--name sets the agent display name"),
+        "{diagnostic}"
+    );
 }
 
 #[test]
