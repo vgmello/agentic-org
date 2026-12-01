@@ -151,7 +151,7 @@ fn apply_query_layout(db: &Connection) -> rusqlite::Result<()> {
     history::install_wire_blocks(db)?;
     watcher::install_origin_order(db)?;
     mailbox::install_participant_order(db)?;
-    install_context_and_owner_indexes(db)?;
+    install_additional_query_indexes(db)?;
     db.pragma_update(None, "user_version", QUERY_LAYOUT)
 }
 
@@ -210,7 +210,8 @@ fn has_context_and_owner_indexes(db: &Connection) -> rusqlite::Result<bool> {
     )
 }
 
-fn install_context_and_owner_indexes(db: &Connection) -> rusqlite::Result<()> {
+fn install_additional_query_indexes(db: &Connection) -> rusqlite::Result<()> {
+    history::install_sender_order(db)?;
     if !has_context_and_owner_indexes(db)? {
         watcher::install_context_blocks(db)?;
         mailbox::install_owner_unread_order(db)?;
@@ -224,7 +225,11 @@ fn ensure_query_layout(db: &Connection) -> Result<(), EngineError> {
             db.pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))
         };
         match version(db)? {
-            QUERY_LAYOUT if has_context_and_owner_indexes(db)? => inbox::classify_read_requests(db),
+            QUERY_LAYOUT
+                if has_context_and_owner_indexes(db)? && history::has_sender_order(db)? =>
+            {
+                inbox::classify_read_requests(db)
+            }
             0..=QUERY_LAYOUT => {
                 // Another opener may finish the upgrade while we wait for its write lock.
                 let tx = Transaction::new_unchecked(db, TransactionBehavior::Immediate)?;
@@ -244,7 +249,7 @@ fn ensure_query_layout(db: &Connection) -> Result<(), EngineError> {
                     QUERY_LAYOUT => (),
                     _ => return Err(rusqlite::Error::InvalidQuery),
                 }
-                install_context_and_owner_indexes(&tx)?;
+                install_additional_query_indexes(&tx)?;
                 inbox::classify_read_requests(&tx)?;
                 tx.commit()
             }

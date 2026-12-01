@@ -873,6 +873,7 @@ fn recipient_order_upgrade_backfills_existing_delivery_and_ask_state() {
              DROP TRIGGER messaging_owner_unread_delivery_update;
              DROP TRIGGER messaging_owner_unread_delivery_delete;
              DROP INDEX messaging_owner_unread_wire;
+             DROP INDEX messaging_history_sender_order;
              ALTER TABLE messaging_history_order DROP COLUMN owner_unread;",
         )
         .unwrap();
@@ -1418,12 +1419,17 @@ fn unthreaded_participant_pages_seek_by_delivery_sequence_and_lifecycle() {
         )
         .unwrap();
         steps.store(0, Ordering::Relaxed);
-        for (cursor, expected) in [(None, &[198, 197][..]), (Some(197), &[196][..])] {
+        for (inbox, cursor, expected) in [
+            (None, None, &[198, 197][..]),
+            (None, Some(197), &[196]),
+            (Some(&viewer), None, &[198, 196]),
+            (Some(&viewer), Some(196), &[]),
+        ] {
             let page = mailbox::headers(
                 &db,
                 ORG,
                 MailboxHeaderQuery {
-                    inbox: None,
+                    inbox,
                     participant: None,
                     sender: None,
                     thread_id: None,
@@ -1657,6 +1663,129 @@ fn watcher_seeks_to_the_judged_watermark_before_loading_context() {
         unordered_costs[1] < unordered_costs[0] + 100,
         "{unordered_costs:?}"
     );
+}
+
+#[test]
+fn watcher_batches_judged_context_from_retired_origins() {
+    let conversation = conversation_ids().remove(0);
+    let mut statements = Vec::new();
+    for count in [2_i64, 32] {
+        let (mut db, _dir) = fixture(1_000);
+        db.execute(
+            "UPDATE messages SET origin_incarnation = printf('completed-%d', origin_sequence)
+              WHERE organization_id = ?1 AND conversation_id = ?2 AND origin_sequence <= ?3",
+            params![ORG, conversation.as_str(), count * 20],
+        )
+        .unwrap();
+        db.execute(
+            "UPDATE messages SET created_at = CASE WHEN origin_sequence = 960
+                THEN '2024-01-01T00:00:00.000Z' ELSE '2030-01-01T00:00:00.000Z' END
+              WHERE organization_id = ?1 AND origin_sequence IN (20, 960, 980)",
+            [ORG],
+        )
+        .unwrap();
+        let mut watermarks: std::collections::BTreeMap<_, _> = (1..=count)
+            .map(|index| {
+                let sequence = index * 20;
+                (
+                    format!("{OFFICE}:completed-{sequence}"),
+                    u64::try_from(sequence).unwrap(),
+                )
+            })
+            .collect();
+        watermarks.insert(format!("{OFFICE}:bench"), 980);
+        let counter = Arc::new(AtomicUsize::new(0));
+        let trace = Arc::clone(&counter);
+        db.trace_v2(
+            TraceEventCodes::SQLITE_TRACE_STMT,
+            Some(move |_: rusqlite::trace::TraceEvent<'_>| {
+                trace.fetch_add(1, Ordering::Relaxed);
+            }),
+        )
+        .unwrap();
+        let messages = watcher::candidates(
+            &db,
+            ORG,
+            &conversation,
+            ChannelWatchQuery {
+                watermarks: &watermarks,
+                open_questions: &[],
+                context_limit: 2,
+                per_origin_limit: 2,
+            },
+        )
+        .unwrap();
+        assert!(messages
+            .iter()
+            .map(|message| message.origin_sequence)
+            .eq([980, 20, 1_000]));
+        statements.push(counter.load(Ordering::Relaxed));
+    }
+    assert!(statements[0] > 0);
+    assert_eq!(statements[0], statements[1], "{statements:?}");
+}
+
+#[test]
+fn catchup_skips_long_self_authored_history_before_selecting_the_page() {
+    let conversation = conversation_ids().remove(0);
+    let caller = Id::parse(SENDER).unwrap();
+    let mut costs = Vec::new();
+    for size in [400, 10_000] {
+        let (mut db, _dir) = fixture(size);
+        let steps = profile_steps(&mut db);
+        let filter = ConversationMessageFilter {
+            skip_sender: Some(&caller),
+            ..ConversationMessageFilter::default()
+        };
+        let page = |filter| history::page(&db, ORG, &conversation, filter, false, 2).unwrap();
+        let count = |filter| history::count(&db, ORG, &conversation, filter).unwrap();
+        assert!(page(filter).is_empty());
+        assert_eq!(count(filter), 0);
+        let empty_cost = steps.swap(0, Ordering::Relaxed);
+
+        let timestamp = "2030-01-01T00:00:00.000Z";
+        db.execute(
+            "UPDATE messages SET
+               sender_employee_id = CASE WHEN origin_sequence = 40 THEN ?2 END,
+               sender_kind = CASE WHEN origin_sequence = 40 THEN 'employee' ELSE 'office' END,
+               sender_office_id = CASE WHEN origin_sequence = 20 THEN ?3 END,
+               created_at = ?4
+              WHERE organization_id = ?1 AND origin_sequence IN (20, 40)",
+            params![ORG, VIEWER, OFFICE, timestamp],
+        )
+        .unwrap();
+        db.execute(
+            "UPDATE messaging_local_meta SET local_seq = local_seq
+              WHERE organization_id = ?1 AND local_seq IN (20, 40)",
+            [ORG],
+        )
+        .unwrap();
+        steps.store(0, Ordering::Relaxed);
+        let first = page(filter);
+        assert!(first.iter().map(|message| message.local_seq).eq([20, 40]));
+        assert_eq!(count(filter), 2);
+        let marker = MessagePosition {
+            created_at: timestamp.to_owned(),
+            local_seq: first[0].local_seq,
+            id: first[0].message.id.clone(),
+        };
+        let after = ConversationMessageFilter {
+            after_position: Some(&marker),
+            ..filter
+        };
+        assert!(page(after).iter().map(|message| message.local_seq).eq([40]));
+        assert_eq!(count(after), 1);
+        let after_time = ConversationMessageFilter {
+            after_time: Some(timestamp),
+            ..filter
+        };
+        assert!(page(after_time).is_empty());
+        assert_eq!(count(after_time), 0);
+        costs.push([empty_cost, steps.load(Ordering::Relaxed)]);
+    }
+    for (small, large) in costs[0].iter().zip(&costs[1]) {
+        assert!(*large > 0 && *large < small + 1_500, "{costs:?}");
+    }
 }
 
 #[test]

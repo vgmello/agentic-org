@@ -15,6 +15,22 @@ const MESSAGE_JOIN: &str =
     " CROSS JOIN messages m ON m.organization_id = h.organization_id AND m.id = h.message_id";
 const LOCAL_META_JOIN: &str = " LEFT JOIN messaging_local_meta lm ON lm.organization_id = m.organization_id AND lm.message_id = m.id";
 const WIRE_SEQUENCE: &str = "h.wire_seq";
+const SENDER_ORDER_INDEX: &str = "messaging_history_sender_order";
+
+pub(super) fn has_sender_order(db: &Connection) -> rusqlite::Result<bool> {
+    db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name = ?1)",
+        [SENDER_ORDER_INDEX],
+        |row| row.get(0),
+    )
+}
+
+pub(super) fn install_sender_order(db: &Connection) -> rusqlite::Result<()> {
+    db.execute_batch(&format!(
+        "CREATE INDEX IF NOT EXISTS {SENDER_ORDER_INDEX} ON messaging_history_order
+           (organization_id, conversation_id, sender_employee_id, created_at, local_seq, message_id);"
+    ))
+}
 
 pub(super) fn install_attachment_flags(db: &Connection) -> rusqlite::Result<()> {
     // This query layout also stays current when the previous binary writes the same data.
@@ -195,6 +211,97 @@ pub(super) fn filter_attachments(sql: &mut String, attachments: AttachmentFilter
     }
 }
 
+fn can_seek_catchup_sender(filter: ConversationMessageFilter<'_>) -> bool {
+    filter.thread_id.is_none()
+        && !filter.top_level_only
+        && filter.attachments.is_none()
+        && filter.before_sequence.is_none()
+}
+
+// Move to the next distinct key with one seek. Even a sender with a long history
+// occupies one step, and an empty string is the projected sender of office posts.
+fn catchup_senders() -> String {
+    format!(
+        "WITH RECURSIVE senders(sender) AS (
+           SELECT (SELECT sender_employee_id FROM messaging_history_order INDEXED BY {SENDER_ORDER_INDEX}
+                    WHERE organization_id = ?1 AND conversation_id = ?2 ORDER BY sender_employee_id LIMIT 1)
+           UNION ALL
+           SELECT (SELECT sender_employee_id FROM messaging_history_order INDEXED BY {SENDER_ORDER_INDEX}
+                    WHERE organization_id = ?1 AND conversation_id = ?2 AND sender_employee_id > senders.sender
+                    ORDER BY sender_employee_id LIMIT 1)
+             FROM senders WHERE senders.sender IS NOT NULL
+         )"
+    )
+}
+
+fn sender_window(
+    filter: ConversationMessageFilter<'_>,
+    args: &mut Vec<Value>,
+) -> Result<String, EngineError> {
+    let mut window = format!(
+        "FROM messaging_history_order h INDEXED BY {SENDER_ORDER_INDEX}
+         WHERE h.organization_id = ?1 AND h.conversation_id = ?2 AND h.sender_employee_id = senders.sender"
+    );
+    if let Some(after) = filter.after_time {
+        args.push(text(after));
+        window.push_str(&format!(" AND h.created_at > ?{}", args.len()));
+    }
+    if let Some(after) = filter.after_position {
+        let at = args.len() + 1;
+        args.extend([
+            text(&after.created_at),
+            whole(after.local_seq)?,
+            text(&after.id),
+        ]);
+        window.push_str(&format!(
+            " AND (h.created_at, h.local_seq, h.message_id) > (?{at}, ?{}, ?{})",
+            at + 1,
+            at + 2,
+        ));
+    }
+    Ok(window)
+}
+
+fn sender_page_statement(
+    scope: &str,
+    conversation: &Id,
+    sender: &Id,
+    filter: ConversationMessageFilter<'_>,
+    newest: bool,
+    limit: usize,
+) -> Result<(String, Vec<Value>), EngineError> {
+    let mut args = vec![
+        text(scope),
+        text(conversation.as_str()),
+        text(sender.as_str()),
+    ];
+    let window = sender_window(filter, &mut args)?;
+    args.push(Value::Integer(i64::try_from(limit).unwrap_or(i64::MAX)));
+    let cap = args.len();
+    let order = if newest { "DESC" } else { "ASC" };
+    let sql = format!(
+        "{}, picked AS MATERIALIZED (
+           SELECT json_extract(candidate.value, '$[0]') AS message_id,
+                  json_extract(candidate.value, '$[1]') AS created_at,
+                  json_extract(candidate.value, '$[2]') AS local_seq
+             FROM senders CROSS JOIN json_each((
+               SELECT json_group_array(json_array(message_id, created_at, local_seq)) FROM (
+                 SELECT h.message_id, h.created_at, h.local_seq {window}
+                  ORDER BY h.created_at {order}, h.local_seq {order}, h.message_id {order} LIMIT ?{cap}
+               )
+             )) candidate WHERE senders.sender <> ?3
+            ORDER BY created_at {order}, local_seq {order}, message_id {order} LIMIT ?{cap}
+         )
+         SELECT {MSG_SELECT}, {WIRE_SEQUENCE}
+           FROM picked CROSS JOIN messaging_history_order h
+             ON h.organization_id = ?1 AND h.message_id = picked.message_id
+           {MESSAGE_JOIN} {LOCAL_META_JOIN}
+          ORDER BY picked.created_at {order}, picked.local_seq {order}, picked.message_id {order}",
+        catchup_senders(),
+    );
+    Ok((sql, args))
+}
+
 pub(super) fn page_statement(
     scope: &str,
     conversation_id: &Id,
@@ -202,6 +309,12 @@ pub(super) fn page_statement(
     newest: bool,
     limit: usize,
 ) -> Result<(String, Vec<Value>), EngineError> {
+    if let Some(sender) = filter
+        .skip_sender
+        .filter(|_| can_seek_catchup_sender(filter))
+    {
+        return sender_page_statement(scope, conversation_id, sender, filter, newest, limit);
+    }
     let mut sql = format!("SELECT {MSG_SELECT}, {WIRE_SEQUENCE}");
     let mut args = vec![text(scope), text(conversation_id.as_str())];
     filtered(
@@ -497,6 +610,23 @@ pub(super) fn count(
     conversation_id: &Id,
     filter: ConversationMessageFilter<'_>,
 ) -> Result<u64, EngineError> {
+    if let Some(sender) = filter
+        .skip_sender
+        .filter(|_| can_seek_catchup_sender(filter))
+    {
+        let mut args = vec![
+            text(scope),
+            text(conversation_id.as_str()),
+            text(sender.as_str()),
+        ];
+        let window = sender_window(filter, &mut args)?;
+        let sql = format!(
+            "{} SELECT coalesce(sum((SELECT count(*) {window})), 0)
+               FROM senders WHERE senders.sender <> ?3",
+            catchup_senders(),
+        );
+        return Ok(one(db, &sql, args, |row| number(row, 0))?.unwrap_or_default());
+    }
     let mut sql = "SELECT count(*)".to_owned();
     let mut args = vec![text(scope), text(conversation_id.as_str())];
     filtered(

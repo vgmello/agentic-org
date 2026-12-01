@@ -142,27 +142,47 @@ pub(super) fn headers(
         return participant_order::headers(db, scope, participant, query);
     }
     let state_columns = qualified_state_columns();
-    let owner_unread = query.unread_only && query.inbox.is_none() && query.thread_id.is_none();
-    let (history_index, messages_join) = if owner_unread {
-        (" INDEXED BY messaging_owner_unread_wire", "CROSS JOIN")
+    let unread_wire = query.unread_only && query.thread_id.is_none();
+    let recipient_unread = unread_wire && query.inbox.is_some();
+    let (page_source, messages_join) = if recipient_unread {
+        (
+            "messaging_recipient_order h INDEXED BY messaging_recipient_state_wire",
+            "CROSS JOIN",
+        )
+    } else if unread_wire {
+        (
+            "messaging_history_order h INDEXED BY messaging_owner_unread_wire",
+            "CROSS JOIN",
+        )
     } else if query.thread_id.is_some() {
-        (" INDEXED BY messaging_mailbox_by_thread", "JOIN")
+        (
+            "messaging_history_order h INDEXED BY messaging_mailbox_by_thread",
+            "JOIN",
+        )
     } else {
-        ("", "JOIN")
+        ("messaging_history_order h", "JOIN")
     };
     let mut sql = format!(
         "SELECT {MSG_SELECT}, h.wire_seq, {state_columns}
-         FROM messaging_history_order h{history_index}
+         FROM {page_source}
          {messages_join} messages m ON m.organization_id = h.organization_id AND m.id = h.message_id
          {LOCAL_META_JOIN}"
     );
     let mut values = vec![text(scope)];
     if let Some(inbox) = query.inbox {
+        sql.push_str(if recipient_unread {
+            " CROSS JOIN "
+        } else {
+            " JOIN "
+        });
         sql.push_str(
-            " JOIN message_recipient_states s
+            "message_recipient_states s
             ON s.organization_id = m.organization_id AND s.message_id = m.id AND s.employee_id = ?2
             WHERE h.organization_id = ?1",
         );
+        if recipient_unread {
+            sql.push_str(" AND h.employee_id = ?2 AND h.state = 'unread'");
+        }
         values.push(text(inbox.as_str()));
         if let Some(from) = query.sender {
             sql.push_str(" AND COALESCE(m.sender_employee_id, 'office') = ?");
@@ -179,11 +199,15 @@ pub(super) fn headers(
             values.push(text(participant.as_str()));
         }
     }
-    if owner_unread {
+    if unread_wire && query.inbox.is_none() {
         sql.push_str(" AND h.owner_unread = 1");
     }
     if query.unread_only {
-        sql.push_str(" AND COALESCE(s.state, 'unread') = 'unread'");
+        sql.push_str(if query.inbox.is_some() {
+            " AND s.state = 'unread'"
+        } else {
+            " AND COALESCE(s.state, 'unread') = 'unread'"
+        });
     }
     if !query.include_snoozed {
         sql.push_str(" AND s.state IS NOT 'snoozed'");

@@ -185,8 +185,6 @@ pub(super) fn candidates(
         return Ok(pending);
     }
     let mut context = judged_context(db, scope, conversation, judged_origins, query.context_limit)?;
-    context.sort_by(|a, b| (&b.created_at, &b.id).cmp(&(&a.created_at, &a.id)));
-    context.truncate(query.context_limit);
     context.append(&mut pending);
     attach_page_files(db, scope, &mut context)?;
     Ok(context)
@@ -199,6 +197,9 @@ fn judged_context(
     origins: Vec<(String, u64)>,
     limit: usize,
 ) -> Result<Vec<MessageRecord>, EngineError> {
+    if origins.is_empty() {
+        return Ok(Vec::new());
+    }
     let unordered: BTreeSet<String> = all(
         db,
         "SELECT origin_key FROM messaging_unordered_channel_origins
@@ -208,28 +209,31 @@ fn judged_context(
     )?
     .into_iter()
     .collect();
-    let mut context = Vec::new();
-    for (origin, watermark) in origins {
-        let watermark = i64::try_from(watermark).unwrap_or(i64::MAX);
-        let mut values = vec![text(scope), text(conversation.as_str()), text(&origin)];
-        let sql = if unordered.contains(&origin) {
-            values.push(text(&context_blocks(watermark)));
-            unordered_context_sql()
-        } else {
-            values.push(Value::Integer(watermark));
-            format!(
-                "{} AND m.origin_sequence <= ?4 ORDER BY m.origin_sequence DESC LIMIT ?5",
-                channel_rows(ORIGIN_SEQUENCE_INDEX)
-            )
-        };
-        values.push(Value::Integer(i64::try_from(limit).unwrap_or(i64::MAX)));
-        context.extend(all(db, &sql, values, message_row)?);
-    }
-    Ok(context)
+    let inputs: Vec<_> = origins
+        .into_iter()
+        .map(|(origin, watermark)| {
+            let watermark = i64::try_from(watermark).unwrap_or(i64::MAX);
+            let blocks = unordered
+                .contains(&origin)
+                .then(|| context_blocks(watermark));
+            serde_json::json!([origin, watermark, blocks])
+        })
+        .collect();
+    all(
+        db,
+        &judged_context_sql(),
+        vec![
+            text(scope),
+            text(conversation.as_str()),
+            text(&serde_json::json!(inputs).to_string()),
+            Value::Integer(i64::try_from(limit).unwrap_or(i64::MAX)),
+        ],
+        message_row,
+    )
 }
 
 /// Split `[0, watermark)` into complete indexed ranges of zero-based sequences.
-fn context_blocks(watermark: i64) -> String {
+fn context_blocks(watermark: i64) -> Vec<[u64; 2]> {
     let mut remaining = watermark as u64;
     let mut start = 0;
     let mut blocks = Vec::new();
@@ -240,24 +244,41 @@ fn context_blocks(watermark: i64) -> String {
         start += size;
         remaining -= size;
     }
-    serde_json::json!(blocks).to_string()
+    blocks
 }
 
-fn unordered_context_sql() -> String {
+fn judged_context_sql() -> String {
+    // Any row beyond the limit in one ordered origin or range already has that
+    // many rows ahead of it globally. Combine only keys and hydrate the winners.
     format!(
-        "WITH picked AS MATERIALIZED (
-           SELECT json_extract(candidate.value, '$[0]') AS message_id,
-                  json_extract(candidate.value, '$[1]') AS created_at
-             FROM json_each(?4) ranges CROSS JOIN json_each((
+        "WITH windows AS MATERIALIZED (
+           SELECT json_extract(value, '$[0]') AS origin_key, json_extract(value, '$[1]') AS watermark,
+                  json_extract(value, '$[2]') AS blocks FROM json_each(?3)
+         ), candidates(message_id, created_at) AS (
+           SELECT json_extract(candidate.value, '$[0]'), json_extract(candidate.value, '$[1]')
+             FROM windows w CROSS JOIN json_each((
+               SELECT json_group_array(json_array(id, created_at)) FROM (
+                 SELECT m.id, m.created_at FROM messages m INDEXED BY {ORIGIN_SEQUENCE_INDEX}
+                  WHERE m.organization_id = ?1 AND m.conversation_id = ?2
+                    AND (m.origin_office_id || ':' || m.origin_incarnation) = w.origin_key
+                    AND (m.thread_root_id IS NULL OR m.also_in_channel = 1)
+                    AND m.origin_sequence <= w.watermark
+                  ORDER BY m.origin_sequence DESC LIMIT ?4
+               )
+             )) candidate WHERE w.blocks IS NULL
+           UNION ALL
+           SELECT json_extract(candidate.value, '$[0]'), json_extract(candidate.value, '$[1]')
+             FROM windows w CROSS JOIN json_each(w.blocks) ranges CROSS JOIN json_each((
                SELECT json_group_array(json_array(message_id, created_at)) FROM (
                  SELECT message_id, created_at FROM messaging_watcher_context_blocks
-                  WHERE organization_id = ?1 AND conversation_id = ?2 AND origin_key = ?3
+                  WHERE organization_id = ?1 AND conversation_id = ?2 AND origin_key = w.origin_key
                     AND shift = json_extract(ranges.value, '$[0]')
                     AND bucket = json_extract(ranges.value, '$[1]')
-                  ORDER BY created_at DESC, message_id DESC LIMIT ?5
+                  ORDER BY created_at DESC, message_id DESC LIMIT ?4
                )
              )) candidate
-            ORDER BY created_at DESC, message_id DESC LIMIT ?5
+         ), picked AS MATERIALIZED (
+           SELECT message_id, created_at FROM candidates ORDER BY created_at DESC, message_id DESC LIMIT ?4
          )
          SELECT {MSG_SELECT} FROM picked CROSS JOIN messages m
            ON m.organization_id = ?1 AND m.id = picked.message_id
