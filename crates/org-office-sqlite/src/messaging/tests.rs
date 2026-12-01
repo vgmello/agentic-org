@@ -1055,9 +1055,7 @@ fn recipient_order_upgrade_backfills_existing_delivery_and_ask_state() {
             state: Some(MessageLifecycleState::Snoozed),
             ..unread_page()
         };
-        assert!(snoozed::page_keys(&db, ORG, &viewer, snoozed)
-            .unwrap()
-            .is_some());
+        assert!(snoozed::has_order(&db).unwrap());
         let page = inbox::page(&db, ORG, &viewer, snoozed).unwrap();
         assert_eq!(page.len(), 1);
         assert_eq!(page[0].local_seq, 21);
@@ -1142,7 +1140,7 @@ fn replacing_delivery_states_reuses_ask_classifications() {
 }
 
 #[test]
-fn invalid_snooze_deadline_keeps_legacy_pagination() {
+fn invalid_snooze_deadline_preserves_the_saved_page_offset() {
     let (db, _dir) = fixture(100);
     db.execute(
         "UPDATE message_recipient_states SET state = 'snoozed',
@@ -1161,23 +1159,18 @@ fn invalid_snooze_deadline_keeps_legacy_pagination() {
         ..unread_page()
     };
     let viewer = Id::parse(VIEWER).unwrap();
-    for _ in 0..2 {
-        let page = inbox::page(&db, ORG, &viewer, query).unwrap();
-        assert_eq!(
-            page.iter().map(|row| row.local_seq).collect::<Vec<_>>(),
-            [80, 90]
-        );
-        snoozed::classify(&db).unwrap();
-    }
+    snoozed::classify(&db).unwrap();
+    let page = inbox::page(&db, ORG, &viewer, query).unwrap();
+    assert_eq!(
+        page.iter().map(|row| row.local_seq).collect::<Vec<_>>(),
+        [80, 90]
+    );
     db.execute(
         "UPDATE message_recipient_states SET snoozed_until = NULL
          WHERE organization_id = ?1 AND origin_sequence = 90",
         [ORG],
     )
     .unwrap();
-    assert!(snoozed::page_keys(&db, ORG, &viewer, query)
-        .unwrap()
-        .is_some());
     let page = inbox::page(&db, ORG, &viewer, query).unwrap();
     assert_eq!(
         page.iter().map(|row| row.local_seq).collect::<Vec<_>>(),
@@ -1201,6 +1194,7 @@ fn snoozed_pages_seek_deadlines_and_filtered_offsets() {
                  WHEN 3 THEN '2026-12-01t00:00:00.001z'
                  WHEN 4 THEN '2026-12-01T00:00:01Z'
                  WHEN 5 THEN NULL
+                 WHEN 6 THEN '000-malformed'
                  ELSE '2026-12-02T00:00:00.000Z' END
              WHERE organization_id = ?1 AND employee_id = ?2",
             params![ORG, VIEWER],
@@ -2672,6 +2666,55 @@ fn unread_peek_seeks_due_expirations_without_scanning_live_deliveries() {
     for (small, large) in costs[0].iter().zip(&costs[1]) {
         assert!(*small > 0 && *large < small + 1_500, "{costs:?}");
     }
+}
+
+#[test]
+fn catchup_page_seeks_when_each_message_has_a_distinct_sender() {
+    let viewer = Id::parse(VIEWER).unwrap();
+    let conversation = conversation_ids().remove(0);
+    let mut costs = Vec::new();
+    for size in [400, 10_000] {
+        let (mut db, _dir) = fixture(size);
+        db.execute(
+            "INSERT INTO messaging_employees (organization_id, id)
+             SELECT organization_id, printf('01900000-0000-7000-8000-%012x', origin_sequence + 30000)
+               FROM messages WHERE organization_id = ?1 AND conversation_id = ?2",
+            params![ORG, conversation.as_str()],
+        )
+        .unwrap();
+        db.execute(
+            "UPDATE messages
+                SET sender_employee_id = printf('01900000-0000-7000-8000-%012x', origin_sequence + 30000)
+              WHERE organization_id = ?1 AND conversation_id = ?2",
+            params![ORG, conversation.as_str()],
+        )
+        .unwrap();
+        db.execute(
+            "UPDATE messaging_local_meta SET local_seq = local_seq
+              WHERE organization_id = ?1 AND message_id IN
+                (SELECT id FROM messages WHERE organization_id = ?1 AND conversation_id = ?2)",
+            params![ORG, conversation.as_str()],
+        )
+        .unwrap();
+        let steps = profile_steps(&mut db);
+        let filter = ConversationMessageFilter {
+            skip_sender: Some(&viewer),
+            ..Default::default()
+        };
+        let last = u64::try_from(size).unwrap();
+        for (newest, expected) in [
+            (false, [20, 40, 60, 80]),
+            (true, [last - 60, last - 40, last - 20, last]),
+        ] {
+            let page = history::page(&db, ORG, &conversation, filter, newest, 4).unwrap();
+            assert!(page
+                .into_iter()
+                .map(|message| message.local_seq)
+                .eq(expected));
+        }
+        costs.push(steps.load(Ordering::Relaxed));
+    }
+    assert!(costs[0] > 0 && costs[1] < costs[0] + 1_500, "{costs:?}");
 }
 
 #[test]

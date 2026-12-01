@@ -190,7 +190,7 @@ impl SnoozeWakeQuery {
     }
 }
 
-/// Existing snooze order compares parsed instants, falling back to text for invalid deadlines.
+/// Orders real deadlines by instant, then malformed deadlines by text, then undated snoozes.
 pub fn compare_snoozed(a: &InboxDelivery, b: &InboxDelivery) -> std::cmp::Ordering {
     compare_snooze_deadlines(
         a.delivery.snoozed_until.as_deref(),
@@ -206,7 +206,9 @@ pub fn compare_snooze_deadlines(a: Option<&str>, b: Option<&str>) -> std::cmp::O
             crate::time::parse_rfc3339_ms(y),
         ) {
             (Some(x), Some(y)) => x.cmp(&y),
-            _ => x.cmp(y),
+            (Some(_), None) => std::cmp::Ordering::Less,
+            (None, Some(_)) => std::cmp::Ordering::Greater,
+            (None, None) => x.cmp(y),
         },
         (Some(_), None) => std::cmp::Ordering::Less,
         (None, Some(_)) => std::cmp::Ordering::Greater,

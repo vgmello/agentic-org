@@ -376,6 +376,92 @@ pub(super) fn sender_key_statement(
     Ok((sql, args))
 }
 
+type HistoryPageKey = (String, u64, String);
+
+fn sender_page_prefix(
+    db: &Connection,
+    scope: &str,
+    conversation: &Id,
+    sender: &Id,
+    filter: ConversationMessageFilter<'_>,
+    newest: bool,
+    limit: usize,
+) -> Result<Option<Vec<HistoryPageKey>>, EngineError> {
+    if limit == 0 {
+        return Ok(Some(Vec::new()));
+    }
+    // Probe a fixed multiple of the page size before enumerating sender ranges. Apply
+    // the sender and visibility predicates afterwards so the probe cannot scan past it.
+    let probe_limit = limit.saturating_mul(2);
+    let mut sql = String::from(
+        "SELECT h.created_at, h.local_seq, h.message_id, h.sender_employee_id, h.top_level",
+    );
+    let mut args = vec![text(scope), text(conversation.as_str())];
+    filtered(
+        &mut sql,
+        &mut args,
+        ConversationMessageFilter {
+            skip_sender: None,
+            top_level_only: false,
+            ..filter
+        },
+        chronological_index(filter),
+        false,
+    )?;
+    let order = if newest { "DESC" } else { "ASC" };
+    sql.push_str(&format!(
+        " ORDER BY h.created_at {order}, h.local_seq {order}, h.message_id {order} LIMIT ?"
+    ));
+    args.push(Value::Integer(
+        i64::try_from(probe_limit).unwrap_or(i64::MAX),
+    ));
+    let rows = all(db, &sql, args, |row| {
+        Ok((
+            (row.get(0)?, number(row, 1)?, row.get(2)?),
+            row.get::<_, String>(3)?,
+            row.get::<_, bool>(4)?,
+        ))
+    })?;
+    let exhausted = rows.len() < probe_limit;
+    let keys: Vec<_> = rows
+        .into_iter()
+        .filter(|(_, author, top_level)| {
+            author != sender.as_str() && (!filter.top_level_only || *top_level)
+        })
+        .take(limit)
+        .map(|(key, _, _)| key)
+        .collect();
+    Ok((exhausted || keys.len() == limit).then_some(keys))
+}
+
+fn retain_sender_keys(
+    db: &Connection,
+    sql: &str,
+    args: Vec<Value>,
+    newest: bool,
+    limit: usize,
+) -> Result<Vec<HistoryPageKey>, EngineError> {
+    let read = || -> rusqlite::Result<Vec<_>> {
+        let mut statement = db.prepare_cached(sql)?;
+        let rows = statement.query_map(rusqlite::params_from_iter(args.iter()), |row| {
+            Ok((row.get(0)?, number(row, 1)?, row.get(2)?))
+        })?;
+        let mut keys = BTreeSet::new();
+        for row in rows {
+            keys.insert(row?);
+            if keys.len() > limit {
+                let _ = if newest {
+                    keys.pop_first()
+                } else {
+                    keys.pop_last()
+                };
+            }
+        }
+        Ok(keys.into_iter().collect())
+    };
+    read().map_err(|error| super::super::failed(db, "reading catch-up keys", &error))
+}
+
 fn sender_page(
     db: &Connection,
     scope: &str,
@@ -385,16 +471,15 @@ fn sender_page(
     newest: bool,
     limit: usize,
 ) -> Result<Vec<SequencedMessage>, EngineError> {
-    let (sql, args) = sender_key_statement(scope, conversation, sender, filter, newest, limit)?;
-    let mut keys: Vec<(String, u64, String)> = all(db, &sql, args, |row| {
-        Ok((row.get(0)?, number(row, 1)?, row.get(2)?))
-    })?;
-    keys.sort_unstable();
-    if newest {
-        drop(keys.drain(..keys.len().saturating_sub(limit)));
+    let keys = if let Some(mut keys) =
+        sender_page_prefix(db, scope, conversation, sender, filter, newest, limit)?
+    {
+        keys.sort_unstable();
+        keys
     } else {
-        keys.truncate(limit);
-    }
+        let (sql, args) = sender_key_statement(scope, conversation, sender, filter, newest, limit)?;
+        retain_sender_keys(db, &sql, args, newest, limit)?
+    };
     if keys.is_empty() {
         return Ok(Vec::new());
     }

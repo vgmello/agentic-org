@@ -2,7 +2,7 @@
 
 use org_office::messaging::{
     ask_card::{is_ask_outcome, AskCard},
-    ports::{compare_snooze_deadlines, InboxDelivery, InboxQuery, SnoozeWakeQuery, UnreadPeek},
+    ports::{InboxDelivery, InboxQuery, SnoozeWakeQuery, UnreadPeek},
     records::{delivered_because_str, lifecycle_str},
 };
 use org_proto::msg::MessageLifecycleState;
@@ -765,33 +765,17 @@ fn snoozed_page(
     employee_id: &Id,
     query: InboxQuery<'_>,
 ) -> Result<Vec<InboxDelivery>, EngineError> {
-    let mut result = if let Some((keys, values)) =
-        snoozed::page_keys(db, scope, employee_id, query)?
-    {
-        all(
-            db,
-            &format!(
-                "{keys} {} FROM page {PAGE_DELIVERY_JOINS}
-                 ORDER BY page.has_deadline DESC, page.deadline_ms, page.wire_seq DESC, page.message_id DESC",
-                delivery_select(),
-            ),
-            values,
-            delivery_row,
-        )?
-    } else {
-        let mut tail = FROM.to_owned();
-        let mut values = vec![text(scope), text(employee_id.as_str())];
-        append_filters(&mut tail, &mut values, query);
-        snoozed_page_by_legacy_order(
-            db,
-            scope,
-            employee_id,
-            &tail,
-            values,
-            query.cursor.unwrap_or(0),
-            query.limit,
-        )?
-    };
+    let (keys, values) = snoozed::page_keys(scope, employee_id, query);
+    let mut result = all(
+        db,
+        &format!(
+            "{keys} {} FROM page {PAGE_DELIVERY_JOINS}
+             ORDER BY page.has_deadline DESC, page.deadline_key, page.wire_seq DESC, page.message_id DESC",
+            delivery_select(),
+        ),
+        values,
+        delivery_row,
+    )?;
     attach_page_files(db, scope, result.iter_mut().map(|row| &mut row.message))?;
     Ok(result)
 }
@@ -912,53 +896,4 @@ pub(super) fn filtered_wire_page_keys(
              )"
     );
     (page, values)
-}
-
-fn snoozed_page_by_legacy_order(
-    db: &Connection,
-    scope: &str,
-    employee_id: &Id,
-    tail: &str,
-    values: Vec<Value>,
-    offset: u64,
-    limit: usize,
-) -> Result<Vec<InboxDelivery>, EngineError> {
-    // The fall-back comparison can mix parsed instants and raw text. Sort only keys before
-    // fetching the selected bodies and attachments.
-    let mut positions = all(
-        db,
-        &format!("SELECT m.id, {SEQUENCE}, s.snoozed_until{tail} ORDER BY s.message_id"),
-        values,
-        |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                number(row, 1)?,
-                row.get::<_, Option<String>>(2)?,
-            ))
-        },
-    )?;
-    positions.sort_by(|a, b| {
-        compare_snooze_deadlines(a.2.as_deref(), b.2.as_deref())
-            .then_with(|| (b.1, &b.0).cmp(&(a.1, &a.0)))
-    });
-    let ids: Vec<_> = positions
-        .iter()
-        .skip(usize::try_from(offset).unwrap_or(usize::MAX))
-        .take(limit)
-        .map(|position| &position.0)
-        .collect();
-    if ids.is_empty() {
-        return Ok(Vec::new());
-    }
-    let ids = serde_json::to_string(&ids).expect("message IDs serialize");
-    all(
-        db,
-        &format!(
-            "{}{FROM} AND s.message_id IN (SELECT value FROM json_each(?3))
-            ORDER BY (SELECT key FROM json_each(?3) WHERE value = s.message_id)",
-            delivery_select()
-        ),
-        vec![text(scope), text(employee_id.as_str()), text(&ids)],
-        delivery_row,
-    )
 }

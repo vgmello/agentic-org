@@ -1,17 +1,19 @@
 //! Deadline-ordered keys for the protected snoozed inbox projection.
 
 use org_office::messaging::{ports::InboxQuery, records::delivered_because_str};
-use org_store::{EngineError, Id};
+use org_store::Id;
 use rusqlite::{types::Value, Connection};
 
-use super::super::organization::{one, text};
+use super::super::organization::text;
 
-const ORDER: &str = "has_deadline DESC, deadline_ms, wire_seq DESC, message_id DESC";
+// A numeric deadline sorts before text in SQLite. An undated row sorts last.
+const ORDER: &str = "has_deadline DESC, deadline_key, wire_seq DESC, message_id DESC";
 pub(super) const LEGACY: &str = "(pending = 1 OR (has_deadline = 1 AND deadline_ms IS NULL))";
 
 pub(super) fn has_order(db: &Connection) -> rusqlite::Result<bool> {
     db.query_row(
-        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name = 'messaging_snoozed_by_deadline')",
+        "SELECT count(*) = 2 FROM sqlite_schema
+         WHERE name IN ('messaging_snoozed_by_deadline', 'messaging_snoozed_by_page')",
         [],
         |row| row.get(0),
     )
@@ -23,7 +25,7 @@ pub(super) fn install(db: &Connection) -> rusqlite::Result<()> {
     }
     let projection = "SELECT s.organization_id, s.employee_id, s.message_id, h.wire_seq,
              s.delivered_because, h.sender_employee_id, h.thread_id, h.has_image + 2 * h.has_file,
-             s.snoozed_until IS NOT NULL, NULL, s.snoozed_until IS NOT NULL
+             s.snoozed_until IS NOT NULL, NULL, s.snoozed_until IS NOT NULL, s.snoozed_until
           FROM message_recipient_states s JOIN messaging_history_order h
             ON h.organization_id = s.organization_id AND h.message_id = s.message_id
           WHERE s.state = 'snoozed'";
@@ -50,6 +52,8 @@ pub(super) fn install(db: &Connection) -> rusqlite::Result<()> {
              has_deadline INTEGER NOT NULL,
              deadline_ms INTEGER,
              pending INTEGER NOT NULL,
+             deadline_text TEXT,
+             deadline_key ANY GENERATED ALWAYS AS (coalesce(deadline_ms, deadline_text)) VIRTUAL,
              PRIMARY KEY (organization_id, employee_id, message_id),
              FOREIGN KEY (organization_id, message_id, employee_id)
                 REFERENCES message_recipient_states(organization_id, message_id, employee_id)
@@ -62,6 +66,8 @@ pub(super) fn install(db: &Connection) -> rusqlite::Result<()> {
          CREATE INDEX messaging_snoozed_by_message
            ON messaging_snoozed_order(organization_id, message_id);
          CREATE INDEX messaging_snoozed_by_deadline
+           ON messaging_snoozed_order(organization_id, employee_id, has_deadline, deadline_ms);
+         CREATE INDEX messaging_snoozed_by_page
            ON messaging_snoozed_order(organization_id, employee_id, {ORDER});
          CREATE INDEX messaging_snoozed_pending ON messaging_snoozed_order(pending) WHERE pending = 1;
          CREATE INDEX messaging_snoozed_legacy
@@ -122,13 +128,8 @@ pub(crate) fn classify(db: &Connection) -> rusqlite::Result<()> {
     Ok(())
 }
 
-/// Return the indexed page keys, or let the caller use the legacy mixed comparison.
-pub(super) fn page_keys(
-    db: &Connection,
-    scope: &str,
-    employee: &Id,
-    query: InboxQuery<'_>,
-) -> Result<Option<(String, Vec<Value>)>, EngineError> {
+/// Select indexed keys while preserving the offset in the public snoozed cursor.
+pub(super) fn page_keys(scope: &str, employee: &Id, query: InboxQuery<'_>) -> (String, Vec<Value>) {
     let mut values = vec![text(scope), text(employee.as_str())];
     let mut bounds = "p.organization_id = ?1 AND p.employee_id = ?2".to_owned();
     for (column, value) in [
@@ -140,7 +141,6 @@ pub(super) fn page_keys(
             bounds.push_str(&format!(" AND p.{column} = ?{}", values.len()));
         }
     }
-    let mut group_filters = String::new();
     let mut groups = None;
     if values.len() > 2 || query.because.is_some() || !query.attachments.is_none() {
         let reasons = match query.because {
@@ -169,24 +169,7 @@ pub(super) fn page_keys(
         let reasons_arg = values.len();
         values.push(Value::Text(serde_json::json!(flags).to_string()));
         let flags_arg = values.len();
-        group_filters = format!(
-            " AND EXISTS(SELECT 1 FROM json_each(?{reasons_arg}) WHERE p.delivered_because IS value)
-              AND p.attachment_flags IN (SELECT value FROM json_each(?{flags_arg}))"
-        );
         groups = Some((reasons_arg, flags_arg));
-    }
-    let legacy = one(
-        db,
-        &format!(
-            "SELECT EXISTS(SELECT 1 FROM messaging_snoozed_order p INDEXED BY messaging_snoozed_legacy
-                WHERE {bounds} AND {LEGACY}{group_filters})"
-        ),
-        values.clone(),
-        |row| row.get::<_, bool>(0),
-    )?
-    .unwrap_or(false);
-    if legacy {
-        return Ok(None);
     }
     let limit = i64::try_from(query.limit).unwrap_or(i64::MAX);
     let offset = i64::try_from(query.cursor.unwrap_or(0)).unwrap_or(i64::MAX);
@@ -204,11 +187,11 @@ pub(super) fn page_keys(
             "SELECT json_extract(candidate.value, '$[0]') AS message_id,
                     json_extract(candidate.value, '$[1]') AS wire_seq,
                     json_extract(candidate.value, '$[2]') AS has_deadline,
-                    json_extract(candidate.value, '$[3]') AS deadline_ms
+                    json_extract(candidate.value, '$[3]') AS deadline_key
                FROM json_each(?{reasons}) reasons CROSS JOIN json_each(?{flags}) flags
                CROSS JOIN json_each((
-                   SELECT json_group_array(json_array(message_id, wire_seq, has_deadline, deadline_ms))
-                     FROM (SELECT p.message_id, p.wire_seq, p.has_deadline, p.deadline_ms
+                   SELECT json_group_array(json_array(message_id, wire_seq, has_deadline, deadline_key))
+                     FROM (SELECT p.message_id, p.wire_seq, p.has_deadline, p.deadline_key
                              FROM messaging_snoozed_order p INDEXED BY messaging_snoozed_by_{index}
                             WHERE {bounds} AND p.delivered_because IS reasons.value
                               AND p.attachment_flags = flags.value
@@ -217,13 +200,13 @@ pub(super) fn page_keys(
         )
     } else {
         format!(
-            "SELECT p.message_id, p.wire_seq, p.has_deadline, p.deadline_ms
-               FROM messaging_snoozed_order p INDEXED BY messaging_snoozed_by_deadline WHERE {bounds}"
+            "SELECT p.message_id, p.wire_seq, p.has_deadline, p.deadline_key
+               FROM messaging_snoozed_order p INDEXED BY messaging_snoozed_by_page WHERE {bounds}"
         )
     };
     values.extend([Value::Integer(limit), Value::Integer(offset)]);
-    Ok(Some((
+    (
         format!("WITH page AS MATERIALIZED ({source} ORDER BY {ORDER} LIMIT ? OFFSET ?)"),
         values,
-    )))
+    )
 }
