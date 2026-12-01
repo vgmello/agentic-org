@@ -12,6 +12,9 @@ use rusqlite::{types::Value, Connection, Row};
 use super::super::organization::{all, number, one, text};
 use super::rows::{message_row, recipient_state_at, MSG_SELECT, STATE_SELECT};
 
+mod participant_order;
+pub(super) use participant_order::install as install_participant_order;
+
 const FIRST_RECIPIENT_JOIN: &str = " LEFT JOIN message_recipient_states s
     ON s.organization_id = m.organization_id AND s.message_id = m.id AND s.employee_id = (
         SELECT s1.employee_id FROM message_recipient_states s1
@@ -98,6 +101,9 @@ pub(super) fn headers(
     scope: &str,
     query: MailboxHeaderQuery<'_>,
 ) -> Result<Vec<MessageHeader>, EngineError> {
+    if let (None, None, Some(participant)) = (query.inbox, query.thread_id, query.participant) {
+        return participant_order::headers(db, scope, participant, query);
+    }
     let state_columns = qualified_state_columns();
     let history_index = if query.thread_id.is_some() {
         " INDEXED BY messaging_mailbox_by_thread"
@@ -126,25 +132,6 @@ pub(super) fn headers(
         sql.push_str(FIRST_RECIPIENT_JOIN);
         sql.push_str(" WHERE h.organization_id = ?1");
         if let Some(participant) = query.participant {
-            // For a known thread, seek that thread and apply the same participant predicate
-            // there. Building the participant's full candidate set would defeat the seek.
-            if query.thread_id.is_none() {
-                sql.push_str(
-                    " AND h.message_id IN (
-                        SELECT sent.id FROM messages sent
-                        WHERE sent.organization_id = ?1 AND sent.sender_employee_id = ?2
-                        UNION
-                        SELECT sent.id FROM messages sent
-                        WHERE sent.organization_id = ?1 AND sent.sender_employee_id IS NULL AND ?2 = 'office'
-                        UNION
-                        SELECT received.message_id FROM message_recipient_states received
-                        WHERE received.organization_id = ?1 AND received.employee_id = ?2
-                        UNION
-                        SELECT fallback.id FROM messages fallback
-                        WHERE fallback.organization_id = ?1 AND fallback.conversation_id = ?2
-                    )",
-                );
-            }
             sql.push_str(
                 " AND (coalesce(m.sender_employee_id, 'office') = ?2
                      OR coalesce(s.employee_id, m.conversation_id) = ?2)",
@@ -162,6 +149,15 @@ pub(super) fn headers(
         sql.push_str(" AND h.thread_id = ?");
         values.push(text(thread));
     }
+    page(db, sql, values, query)
+}
+
+fn page(
+    db: &Connection,
+    mut sql: String,
+    mut values: Vec<Value>,
+    query: MailboxHeaderQuery<'_>,
+) -> Result<Vec<MessageHeader>, EngineError> {
     if let Some(before) = query.cursor.and_then(|cursor| i64::try_from(cursor).ok()) {
         sql.push_str(" AND h.wire_seq < ?");
         values.push(Value::Integer(before));

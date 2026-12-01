@@ -706,6 +706,27 @@ fn b6_non_owner_grant_caller_cannot_read_other_members_private_messages() {
         "non-owner grant caller must NOT read owner<->HR private message: {bob_get:?}"
     );
 
+    let visible_msg_id = uuidv7(95);
+    fx.office
+        .chat_send(
+            &fx.owner_id,
+            ChatSendParams {
+                id: visible_msg_id.clone(),
+                to: bob_id.clone(),
+                kind: "msg".into(),
+                priority: None,
+                subject: None,
+                body: "A message addressed to Bob".into(),
+                meta: Meta::new(),
+                reply_to: None,
+                also_in_channel: false,
+                reason: None,
+                attachment_ids: Vec::new(),
+            },
+        )
+        .unwrap()
+        .unwrap();
+
     // Non-owner grant caller (`bob`, via_grant = true) calls `msg.list` without participant ->
     // must NOT see owner<->HR private message.
     let list_req = Request::new::<org_proto::msg::MsgList>(
@@ -720,14 +741,23 @@ fn b6_non_owner_grant_caller_cannot_read_other_members_private_messages() {
         },
     )
     .unwrap();
-    let bob_list = fx.shared.answer_for_test(&list_req, &bob_id, true);
-    if let Outcome::Result(val) = &bob_list.outcome {
-        let headers = val["headers"].as_array().unwrap();
-        assert!(
-            !headers.iter().any(|h| h["id"] == secret_msg_id),
-            "non-owner grant caller saw private message in msg.list: {val}"
-        );
+    for via_grant in [false, true] {
+        let bob_list = fx.shared.answer_for_test(&list_req, &bob_id, via_grant);
+        let Outcome::Result(value) = bob_list.outcome else {
+            panic!("Bob must list his mailbox: {bob_list:?}");
+        };
+        let headers = value["headers"].as_array().unwrap();
+        assert!(headers.iter().any(|header| header["id"] == visible_msg_id));
+        assert!(!headers.iter().any(|header| header["id"] == secret_msg_id));
     }
+
+    let owner_list = fx.shared.answer_for_test(&list_req, &fx.owner_id, true);
+    let Outcome::Result(value) = owner_list.outcome else {
+        panic!("The owner must list the office mailbox: {owner_list:?}");
+    };
+    let headers = value["headers"].as_array().unwrap();
+    assert!(headers.iter().any(|header| header["id"] == secret_msg_id));
+    assert!(headers.iter().any(|header| header["id"] == visible_msg_id));
 
     // Owner grant caller CAN still read via `msg.get`.
     let owner_get = fx.shared.answer_for_test(&get_req, &fx.owner_id, true);

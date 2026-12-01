@@ -60,6 +60,7 @@ impl Dump for SqliteEngine {
                 "messaging_cursor",
                 "messaging_local_meta",
                 "messaging_history_order",
+                "messaging_mailbox_participants",
                 "messaging_conversation_senders",
                 "messaging_read_request_deliveries",
                 "messaging_read_request_outcomes",

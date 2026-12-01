@@ -1036,6 +1036,154 @@ fn participant_thread_page_seeks_without_enumerating_unrelated_mailbox_history()
 }
 
 #[test]
+fn unthreaded_participant_pages_seek_by_delivery_sequence_and_lifecycle() {
+    let viewer = Id::parse(VIEWER).unwrap();
+    let mut costs = Vec::new();
+    for size in [400, 10_000] {
+        let (mut db, _dir) = fixture(size);
+        let [first_unread, second_unread, snoozed] =
+            [196, 198, 199].map(|seq| format!("01900000-0000-7000-8000-{:012x}", seq + 1000));
+        let steps = profile_steps(&mut db);
+        db.execute(
+            "UPDATE message_recipient_states SET state = 'unread'
+             WHERE organization_id = ?1 AND employee_id = ?2 AND message_id IN (?3, ?4)",
+            params![ORG, VIEWER, first_unread, second_unread],
+        )
+        .unwrap();
+        db.execute(
+            "UPDATE message_recipient_states SET state = 'snoozed', snoozed_until = ?4
+             WHERE organization_id = ?1 AND employee_id = ?2 AND message_id = ?3",
+            params![ORG, VIEWER, snoozed, NOW],
+        )
+        .unwrap();
+        let mut measured = vec![steps.swap(0, Ordering::Relaxed)];
+        for (unread_only, include_snoozed, expected) in [
+            (false, true, vec![199, 198, 197, 196, 195]),
+            (false, false, vec![198, 197, 196, 195, 194]),
+            (true, false, vec![198, 196]),
+        ] {
+            let query = MailboxHeaderQuery {
+                inbox: None,
+                participant: Some(&viewer),
+                sender: None,
+                thread_id: None,
+                unread_only,
+                include_snoozed,
+                cursor: Some(200),
+                limit: 5,
+            };
+            let page = mailbox::headers(&db, ORG, query).unwrap();
+            assert_eq!(
+                page.iter().map(|row| row.local_seq).collect::<Vec<_>>(),
+                expected
+            );
+            measured.push(steps.swap(0, Ordering::Relaxed));
+        }
+        assert!(measured.iter().all(|cost| *cost > 0), "{measured:?}");
+        costs.push(measured);
+    }
+    for (small, large) in costs[0].iter().zip(&costs[1]) {
+        assert!(large <= &(small + 1_500), "{costs:?}");
+    }
+}
+
+#[test]
+fn participant_mailbox_follows_first_recipient_overlap_and_sequence_changes() {
+    let (db, _dir) = fixture(100);
+    let viewer = Id::parse(VIEWER).unwrap();
+    let sender = Id::parse(SENDER).unwrap();
+    let conversation = conversation_ids().remove(0);
+    let query = MailboxHeaderQuery {
+        inbox: None,
+        participant: Some(&viewer),
+        sender: None,
+        thread_id: None,
+        unread_only: false,
+        include_snoozed: true,
+        cursor: Some(21),
+        limit: 1,
+    };
+    let target = mailbox::headers(&db, ORG, query).unwrap().remove(0).id;
+    let read = |participant, cursor| {
+        mailbox::headers(
+            &db,
+            ORG,
+            MailboxHeaderQuery {
+                participant: Some(participant),
+                cursor: Some(cursor),
+                ..query
+            },
+        )
+        .unwrap()
+    };
+    db.execute(
+        "INSERT INTO message_recipient_states
+            (organization_id, message_id, conversation_id, employee_id,
+             state, updated_at, owner_office_id, origin_incarnation, origin_sequence, org_epoch, org_sequence)
+         SELECT organization_id, message_id, conversation_id, ?3,
+                'unread', updated_at, owner_office_id, origin_incarnation, 500, org_epoch, org_sequence
+           FROM message_recipient_states WHERE organization_id = ?1 AND message_id = ?2",
+        params![ORG, target, SENDER],
+    )
+    .unwrap();
+    assert_ne!(read(&viewer, 21)[0].id, target);
+    assert_eq!(read(&sender, 21)[0].id, target);
+    let memberships: u32 = db
+        .query_row(
+            "SELECT count(*) FROM messaging_mailbox_participants
+             WHERE organization_id = ?1 AND message_id = ?2",
+            params![ORG, target],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(memberships, 1);
+    db.execute(
+        "DELETE FROM message_recipient_states WHERE organization_id = ?1 AND message_id = ?2 AND employee_id = ?3",
+        params![ORG, target, SENDER],
+    )
+    .unwrap();
+    assert_eq!(read(&viewer, 21)[0].id, target);
+    db.execute(
+        "DELETE FROM message_recipient_states WHERE organization_id = ?1 AND message_id = ?2 AND employee_id = ?3",
+        params![ORG, target, VIEWER],
+    )
+    .unwrap();
+    assert_ne!(read(&viewer, 21)[0].id, target);
+    assert_eq!(read(&conversation, 21)[0].id, target);
+    db.execute(
+        "UPDATE messaging_local_meta SET local_seq = 125 WHERE organization_id = ?1 AND message_id = ?2",
+        params![ORG, target],
+    )
+    .unwrap();
+    assert!(read(&conversation, 125).is_empty());
+    let after = read(&conversation, 126).remove(0);
+    assert_eq!(after.id, target);
+    assert_eq!(after.local_seq, 125);
+    let tied = read(&sender, 20).remove(0).id;
+    db.execute(
+        "UPDATE messaging_local_meta SET local_seq = 125 WHERE organization_id = ?1 AND message_id = ?2",
+        params![ORG, tied],
+    )
+    .unwrap();
+    let page = mailbox::headers(
+        &db,
+        ORG,
+        MailboxHeaderQuery {
+            participant: Some(&sender),
+            cursor: Some(126),
+            limit: 2,
+            ..query
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        page.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
+        [target.as_str(), tied.as_str()]
+    );
+    assert!(read(&sender, 125).iter().all(|row| row.local_seq < 125));
+}
+
+#[test]
 fn watcher_seeks_to_the_judged_watermark_for_an_ordered_origin() {
     let mut costs = Vec::new();
     let conv = conversation_ids().remove(0);

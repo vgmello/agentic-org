@@ -17,6 +17,7 @@ use super::*;
 use org_office::messaging::features::ChannelCatchup;
 use org_office::messaging::records::{self, MessageAttachmentRecord, MessageRecord};
 use org_office::tasks::ports::TasksRead;
+use org_office::testkit_support::store_open::messaging_ops::ListMailboxHeadersRead;
 use org_office::testkit_support::store_open::{OfficeEngine, ReadOp, StoreOp};
 
 /// `2026-11-21T12:mm:ss.000Z`, `sec` seconds past noon.
@@ -246,6 +247,32 @@ fn messaging_query_index_upgrade_preserves_backward_cursors() {
     assert!(older.cursor.is_some());
     let before = fx.list(&sender, older.clone()).unwrap();
     assert_eq!(ids(&before), [&messages[0], &messages[2]]);
+    let mailbox = |store: &OfficeStore, cursor| {
+        store
+            .read(ListMailboxHeadersRead {
+                scope_inbox: None,
+                scope_participant: Some(sender.clone()),
+                from_member_id: None,
+                thread_id: None,
+                unread_only: false,
+                include_snoozed: false,
+                cursor,
+                limit: 2,
+            })
+            .unwrap()
+            .0
+    };
+    let mailbox_latest = mailbox(&fx.store, None);
+    let mailbox_before_cursor = Some(mailbox_latest.next_cursor.unwrap());
+    let mailbox_before = mailbox(&fx.store, mailbox_before_cursor);
+    assert_eq!(
+        mailbox_before
+            .headers
+            .iter()
+            .map(|header| &header.id)
+            .collect::<Vec<_>>(),
+        [&messages[2], &messages[1]]
+    );
     fx.store.close().unwrap();
 
     let projection = place
@@ -256,7 +283,15 @@ fn messaging_query_index_upgrade_preserves_backward_cursors() {
             .unwrap();
     // Reproduce the preceding projection layout without changing its cursor or data digest.
     db.execute_batch(
-        "DROP TRIGGER messaging_history_meta_INSERT;
+        "DROP TRIGGER messaging_mailbox_participants_history_insert;
+         DROP TRIGGER messaging_mailbox_participants_history_update;
+         DROP TRIGGER messaging_mailbox_participants_message;
+         DROP TRIGGER messaging_mailbox_participants_recipient_insert;
+         DROP TRIGGER messaging_mailbox_participants_recipient_update;
+         DROP TRIGGER messaging_mailbox_participants_recipient_delete;
+         DROP VIEW messaging_mailbox_participant_rows;
+         DROP TABLE messaging_mailbox_participants;
+         DROP TRIGGER messaging_history_meta_INSERT;
          DROP TRIGGER messaging_history_meta_UPDATE;
          DROP TRIGGER messaging_history_attachment_INSERT;
          DROP TRIGGER messaging_history_attachment_DELETE;
@@ -297,6 +332,7 @@ fn messaging_query_index_upgrade_preserves_backward_cursors() {
 
     fx.store = place.reopen(sqlite_engine());
     assert_eq!(fx.list(&sender, older).unwrap(), before);
+    assert_eq!(mailbox(&fx.store, mailbox_before_cursor), mailbox_before);
     fx.store.close().unwrap();
 }
 

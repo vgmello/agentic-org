@@ -79,7 +79,7 @@ CREATE INDEX messaging_answer_files_by_id ON message_answer_attachments(organiza
 ";
 
 const MESSAGING_ADAPTER_FORMAT: u32 = 2;
-const QUERY_LAYOUT: u32 = 1;
+const QUERY_LAYOUT: u32 = 2;
 
 fn contract_and_indexes() -> (&'static str, &'static str) {
     MESSAGING_CONTRACT
@@ -147,6 +147,7 @@ fn apply_query_layout(db: &Connection) -> rusqlite::Result<()> {
     activity::install_counts(db)?;
     inbox::install_read_request_deliveries(db)?;
     watcher::install_origin_order(db)?;
+    mailbox::install_participant_order(db)?;
     db.pragma_update(None, "user_version", QUERY_LAYOUT)
 }
 
@@ -157,17 +158,21 @@ fn ensure_query_layout(db: &Connection) -> Result<(), EngineError> {
         };
         match version(db)? {
             QUERY_LAYOUT => inbox::classify_read_requests(db),
-            0 => {
+            0 | 1 => {
                 // Another opener may finish the upgrade while we wait for its write lock.
                 let tx = Transaction::new_unchecked(db, TransactionBehavior::Immediate)?;
                 match version(&tx)? {
                     0 => {
                         apply_query_layout(&tx)?;
-                        inbox::classify_read_requests(&tx)?;
+                    }
+                    1 => {
+                        mailbox::install_participant_order(&tx)?;
+                        tx.pragma_update(None, "user_version", QUERY_LAYOUT)?;
                     }
                     QUERY_LAYOUT => (),
                     _ => return Err(rusqlite::Error::InvalidQuery),
                 }
+                inbox::classify_read_requests(&tx)?;
                 tx.commit()
             }
             _ => Err(rusqlite::Error::InvalidQuery),
