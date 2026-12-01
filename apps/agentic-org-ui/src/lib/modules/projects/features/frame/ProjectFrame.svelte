@@ -109,10 +109,16 @@
 		get project() {
 			return project!;
 		},
-		confirmArchiveStatus: ({ archived, revision }) => {
+		confirmArchiveStatus: (status) => {
+			const { archived, revision } = status;
 			const generation = appSession.sessionGeneration;
-			if (archiveStatus?.generation === generation && archiveStatus.revision >= revision) return;
-			archiveStatus = { archived, revision, generation };
+			const loaded = read.data?.found ? read.data.project : undefined;
+			const current = archiveStatus?.generation === generation ? archiveStatus : undefined;
+			const accepts = (known: typeof status) =>
+				revision > known.revision || (revision === known.revision && archived === known.archived);
+			if (!loaded || !accepts(loaded) || (current && !accepts(current))) return false;
+			if (current?.revision !== revision) archiveStatus = { archived, revision, generation };
+			return true;
 		},
 		reload: () => read.reload(),
 		setToolbarControls: (controls) => {

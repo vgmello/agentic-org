@@ -108,6 +108,7 @@ function mapSnoozedChatInboxItem(
 		rawSource: rawKind === 'request' ? 'ask' : 'mailbox',
 		item: {
 			id: reference,
+			...(existing?.fromOpenInbox ? { fromOpenInbox: true } : {}),
 			snoozedChatMessageId: id,
 			kind,
 			source: existing?.source ?? (rawKind === 'request' ? 'Chat ask' : 'Chat message'),

@@ -26,6 +26,8 @@ export type InboxWorkspaceFamiliarity = WorkspaceFamiliarity;
 export type InboxExternalAuthMeta = PendingExternalAuthView;
 
 export interface InboxItem {
+	/** The owner-only unified Inbox supplied this item's data. */
+	fromOpenInbox?: true;
 	attachments?: AttachmentMeta[];
 	id: string;
 	kind: InboxKind;

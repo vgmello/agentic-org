@@ -107,6 +107,7 @@ function buildInboxRows(
 		return {
 			id: `inbox:${item.id}`,
 			...(conversationId ? { conversationId } : {}),
+			...(item.fromOpenInbox ? { fromOpenInbox: true } : {}),
 			...(openMailbox ? { openMailbox } : {}),
 			...(snoozedChatMessageId ? { snoozedChatMessageId } : {}),
 			at: item.handled?.at ?? item.created_at,

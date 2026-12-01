@@ -124,6 +124,7 @@ describe('createHttpInboxApi (real InboxListResult wire schema)', () => {
 
 		expect(http.read).toHaveBeenCalledWith(INBOX_PATH);
 		expect(items).toHaveLength(4);
+		expect(items.every((item) => item.fromOpenInbox)).toBe(true);
 		expect(items[0]).toMatchObject({
 			id: 'off-1:msg:ask-1',
 			kind: 'approval',
@@ -441,6 +442,8 @@ describe('createHttpInboxApi (real InboxListResult wire schema)', () => {
 		expect(items).toHaveLength(4);
 		expect(items[0].snoozeable).toBe(true);
 		expect(items[1].snoozeable).toBe(false);
+		expect(items[2].fromOpenInbox).toBeUndefined();
+		expect(items[3].fromOpenInbox).toBeUndefined();
 		expect(items[2]).toMatchObject({
 			id: 'chat:msg:snz-1',
 			title: 'Follow up on gateway TLS rotation',

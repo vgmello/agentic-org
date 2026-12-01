@@ -252,6 +252,7 @@ function mapWireInboxItem(
 		rawSource,
 		item: {
 			id: reference,
+			fromOpenInbox: true,
 			...(attachments.length ? { attachments } : {}),
 			kind,
 			source: sourceLabel(rawSource, kind),

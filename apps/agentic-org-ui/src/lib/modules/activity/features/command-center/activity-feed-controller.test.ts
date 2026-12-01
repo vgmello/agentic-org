@@ -264,7 +264,7 @@ describe('ActivityFeedController race & disposal guards', () => {
 	});
 
 	it.each(['feed', 'direct'])(
-		'applies a definitive Inbox refusal from the %s during overlapping reads',
+		'applies a definitive owner Inbox refusal from the %s during overlapping reads',
 		async (via) => {
 			const reference = 'hq:msg:m1';
 			const coverage = { references: [reference] };
@@ -272,10 +272,14 @@ describe('ActivityFeedController race & disposal guards', () => {
 				...sampleRow(`inbox:${reference}`),
 				kind: 'conversation' as const,
 				openMailbox: { reference },
+				fromOpenInbox: true as const,
 				href: { path: '/chat?m=m1', label: 'Open' }
 			};
 			const work = sampleRow('work');
-			const visible = { rows: [mailboxRow, work], more: 0, openMailbox: coverage };
+			const reviewRow = { ...sampleRow('inbox:hq:review:r1'), fromOpenInbox: true as const };
+			const approvalRow = { ...sampleRow('inbox:hq:tool:p1'), fromOpenInbox: true as const };
+			const rows = [mailboxRow, reviewRow, approvalRow, work];
+			const visible = { rows, more: 0, openMailbox: coverage };
 			const mailbox: InboxItem = {
 				id: reference,
 				kind: 'question',
@@ -285,14 +289,20 @@ describe('ActivityFeedController race & disposal guards', () => {
 				why: 'Preview',
 				created_at: mailboxRow.at,
 				actions: [],
-				state: 'open'
+				state: 'open',
+				fromOpenInbox: true
 			};
-			const unrelated = { ...mailbox, id: 'hq:review:r1' };
+			const review = { ...mailbox, id: 'hq:review:r1', title: 'Private review' };
+			const approval = { ...mailbox, id: 'hq:tool:p1', title: 'Private tool approval' };
+			const unrelated = { ...mailbox, id: 'external:auth:a1', fromOpenInbox: undefined };
+			const items = [mailbox, review, approval, unrelated];
 			const deny = deferred<void>();
 			const pending = deferred<ActivityFeedResult>();
 			const deniedFeed = deferred<ActivityFeedResult>();
+			const pendingDirect = deferred<InboxItem[]>();
 			const refused = { references: [], denied: true };
 			let directRefusal = false;
+			let directSource = Promise.resolve(items);
 			let source = Promise.resolve<ActivityFeedResult>(visible);
 			const ctrl = new ActivityFeedController({
 				activityApi: {
@@ -311,7 +321,7 @@ describe('ActivityFeedController race & disposal guards', () => {
 							throw new Error('Inbox access revoked');
 						}
 						onMailbox?.(coverage);
-						return [mailbox, unrelated];
+						return directSource;
 					}
 				},
 				getOrganizationId: () => 'org-a',
@@ -323,13 +333,15 @@ describe('ActivityFeedController race & disposal guards', () => {
 			ctrl.fetchInbox('org-a', true);
 			ctrl.fetchMainFeed('org-a', { kind: 'all' }, true);
 			await vi.waitFor(() => {
-				expect(ctrl.activityRows).toEqual([mailboxRow, work]);
-				expect(ctrl.directInboxItems).toEqual([mailbox, unrelated]);
+				expect(ctrl.activityRows).toEqual(rows);
+				expect(ctrl.directInboxItems).toEqual(items);
 			});
 			if (via === 'direct') {
 				directRefusal = true;
 				ctrl.fetchInbox('org-a', false);
 			} else {
+				directSource = pendingDirect.promise;
+				ctrl.fetchInbox('org-a', false);
 				ctrl.fetchDecisionFeed('org-a', { kind: 'decision' }, true);
 			}
 			source = pending.promise;
@@ -339,17 +351,22 @@ describe('ActivityFeedController race & disposal guards', () => {
 				expect(ctrl.activityRows).toEqual([work]);
 				expect(ctrl.directInboxItems).toEqual([unrelated]);
 			});
-			pending.resolve(visible);
-			await pending.promise;
-			expect(ctrl.activityRows).toEqual([work]);
+			const refreshedWork = { ...work, text: 'Independently refreshed Work' };
+			const refreshedExternal = { ...unrelated, title: 'Independently refreshed approval' };
+			pending.resolve({ ...visible, rows: [mailboxRow, reviewRow, approvalRow, refreshedWork] });
+			pendingDirect.resolve([mailbox, review, approval, refreshedExternal]);
+			await vi.waitFor(() => {
+				expect(ctrl.activityRows).toEqual([refreshedWork]);
+				expect(ctrl.directInboxItems).toEqual([via === 'feed' ? refreshedExternal : unrelated]);
+			});
 
 			source = Promise.resolve(visible);
 			ctrl.fetchMainFeed('org-a', { kind: 'all' }, false);
-			await vi.waitFor(() => expect(ctrl.activityRows).toEqual([mailboxRow, work]));
+			await vi.waitFor(() => expect(ctrl.activityRows).toEqual(rows));
 			if (via === 'feed') {
 				deniedFeed.resolve({ rows: [], more: 0 });
 				await vi.waitFor(() => expect(ctrl.decisionPhase).toBe('ready'));
-				expect(ctrl.activityRows).toEqual([mailboxRow, work]);
+				expect(ctrl.activityRows).toEqual(rows);
 			}
 		}
 	);

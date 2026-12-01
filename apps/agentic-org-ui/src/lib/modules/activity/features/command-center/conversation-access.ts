@@ -9,6 +9,7 @@ import {
 import type { ActivityRow } from '../../types';
 
 export interface InboxPruning {
+	openInbox: boolean;
 	mailbox: boolean;
 	snoozedChat: boolean;
 }
@@ -22,6 +23,7 @@ export class ConversationAccess {
 	private latestListing = 0;
 	private deniedThrough = 0;
 	private latestMailbox = 0;
+	private openInboxDeniedThrough = 0;
 	private mailboxReferences = new Set<string>();
 	private mailboxCoveredAfterMs: number | undefined;
 	private latestSnoozed = 0;
@@ -34,6 +36,7 @@ export class ConversationAccess {
 			this.allowed.clear();
 			this.latestListing = 0;
 			this.latestMailbox = 0;
+			this.openInboxDeniedThrough = this.sequence;
 			this.latestSnoozed = 0;
 			this.latestSnoozedObservation = 0;
 			this.snoozedMessageIds.clear();
@@ -71,6 +74,8 @@ export class ConversationAccess {
 		snoozedChat?: SnoozedChatCoverage
 	): InboxPruning | undefined {
 		const mailbox = this.reconcileMailbox(read, openMailbox);
+		const openInbox = openMailbox?.denied === true;
+		if (openInbox) this.openInboxDeniedThrough = this.sequence;
 		if (snoozedChat?.messageIds.length) {
 			// The adapter sees these IDs before Activity filters and caps displayed rows.
 			this.latestSnoozedObservation = Math.max(read, this.latestSnoozedObservation);
@@ -83,7 +88,7 @@ export class ConversationAccess {
 			this.latestSnoozed = read;
 			this.snoozedMessageIds = new Set(snoozedChat.messageIds);
 		}
-		return mailbox || snoozed ? { mailbox, snoozedChat: snoozed } : undefined;
+		return mailbox || snoozed ? { openInbox, mailbox, snoozedChat: snoozed } : undefined;
 	}
 
 	private reconcileMailbox(read: number, coverage?: OpenMailboxCoverage): boolean {
@@ -110,6 +115,7 @@ export class ConversationAccess {
 	keepsRow(row: ActivityRow, pruning?: InboxPruning): boolean {
 		return (
 			this.allows(rowConversationId(row)) &&
+			(!pruning?.openInbox || !row.fromOpenInbox) &&
 			(!pruning?.mailbox || this.mailboxLists(row.openMailbox)) &&
 			(!pruning?.snoozedChat || this.snoozedLists(row.snoozedChatMessageId))
 		);
@@ -118,6 +124,7 @@ export class ConversationAccess {
 	keepsInboxItem(item: InboxItem, pruning?: InboxPruning): boolean {
 		return (
 			this.allows(inboxConversationId(item)) &&
+			(!pruning?.openInbox || !item.fromOpenInbox) &&
 			(!pruning?.mailbox || this.mailboxLists(openMailboxRecord(item))) &&
 			(!pruning?.snoozedChat || this.snoozedLists(item.snoozedChatMessageId))
 		);
@@ -143,6 +150,7 @@ export class ConversationAccess {
 		const incoming = rows.filter((row) => {
 			const conversationId = rowConversationId(row);
 			return (
+				(!row.fromOpenInbox || read > this.openInboxDeniedThrough) &&
 				(!row.openMailbox || read >= this.latestMailbox) &&
 				this.acceptsSnoozed(read, row.snoozedChatMessageId) &&
 				(!conversationId || (ids?.has(conversationId) && this.allows(conversationId)))
@@ -154,6 +162,7 @@ export class ConversationAccess {
 
 	mergeInbox(read: number, items: InboxItem[], current: InboxItem[] = []): InboxItem[] {
 		const shouldCarry = (item: InboxItem) =>
+			(item.fromOpenInbox === true && read <= this.openInboxDeniedThrough) ||
 			(Boolean(openMailboxRecord(item)) && read < this.latestMailbox) ||
 			(Boolean(inboxConversationId(item)) && !this.isFresh(read));
 		const incoming = items.filter(

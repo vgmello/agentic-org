@@ -80,6 +80,8 @@ export interface ActivityRow {
 	thread?: ActivityThreadTarget & { with: string };
 	/** Canonical conversation for an Inbox-derived chat row without a thread opener. */
 	conversationId?: string;
+	/** This row contains data from the owner-only unified Inbox. */
+	fromOpenInbox?: true;
 	openMailbox?: { reference: string; createdAtMs?: number };
 	/** Canonical ID for a projection of the Snoozed Chat Inbox. */
 	snoozedChatMessageId?: string;

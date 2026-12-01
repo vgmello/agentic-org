@@ -704,6 +704,38 @@ test(
 		await expect(archivedNotice).toHaveCount(0);
 		await shot(page, 'project-files-live-unarchived');
 
+		const title = page.getByLabel('Title (optional)');
+		const description = page.getByLabel('Description', { exact: true });
+		const choose = page.getByRole('button', { name: 'Choose file' });
+		await title.fill('Keep the active draft');
+		await description.fill('Keep the staged file details');
+		for (const mode of [
+			'project-files-archived',
+			'project-files-archived,project-files-unarchived'
+		]) {
+			await changeAccess(mode, true, true);
+			await expect(archivedBadge).toHaveCount(0);
+			await expect(choose).toBeEnabled();
+			await expect(editOwn).toBeEnabled();
+			await expect(title).toHaveValue('Keep the active draft');
+			await expect(description).toHaveValue('Keep the staged file details');
+		}
+
+		const writesBeforeStaleCheck = attemptedWrites.length;
+		await changeAccess('project-files-archived', false);
+		await page.locator('input[type=file]').setInputFiles(upload);
+		await expect(staged).toHaveAttribute('data-status', 'error');
+		await expect(retryAccess).toBeEnabled();
+		await expect(title).toHaveValue('Keep the active draft');
+		await expect(description).toHaveValue('Keep the staged file details');
+		expect(attemptedWrites).toHaveLength(writesBeforeStaleCheck);
+		await changeAccess('project-files-member,project-files-unarchived', false);
+		await retryAccess.click();
+		await page.getByRole('button', { name: 'Retry draft.docx' }).click();
+		await expect(staged).toHaveAttribute('data-status', 'ready');
+		await expect(title).toHaveValue('Keep the active draft');
+		expect(attemptedWrites).toHaveLength(writesBeforeStaleCheck + 1);
+
 		await changeAccess('project-files-rearchived', true, true);
 		await expect(archivedBadge).toBeVisible();
 		await expect(add).toHaveCount(0);
@@ -713,5 +745,14 @@ test(
 		await expect(add).toHaveCount(0);
 		await expect(editOwn).toHaveCount(0);
 		await expect(otherRow.getByTestId('download-attachment')).toBeVisible();
+
+		// On entry the loaded frame is newer than the first access reply.
+		await visit(
+			page,
+			`/projects/${projectId}/files?mock=project-files-member,project-files-unarchived,project-files-older-access`
+		);
+		await expect(choose).toBeEnabled();
+		await expect(editOwn).toBeEnabled();
+		await expect(archivedBadge).toHaveCount(0);
 	}
 );

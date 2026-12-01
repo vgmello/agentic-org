@@ -37,6 +37,7 @@
 		organizationId: string,
 		projectId: string,
 		signal: AbortSignal,
+		purpose: 'watch' | 'preflight',
 		onConfirmed?: (writer: Writer) => void
 	): Promise<{ writer: Writer; position?: ProjectFileAccess['position'] } | undefined> {
 		const requestRevision = revision;
@@ -55,7 +56,10 @@
 			unavailable = requestedScope;
 			return;
 		}
-		if (result) frame.confirmArchiveStatus(result);
+		if (result && !frame.confirmArchiveStatus(result)) {
+			if (purpose === 'preflight') unavailable = requestedScope;
+			return;
+		}
 		const writer =
 			!frame.project.archived && result?.writer?.sessionGeneration === appSession.sessionGeneration
 				? result.writer
@@ -71,7 +75,7 @@
 		const result =
 			checking === scope
 				? undefined
-				: await readAccess(scope, frame.organizationId, projectId, signal);
+				: await readAccess(scope, frame.organizationId, projectId, signal, 'preflight');
 		signal.throwIfAborted();
 		if (!result) throw new Error('Project file access could not be checked.');
 		return result.writer;
@@ -91,17 +95,24 @@
 				revision += 1;
 				checking = requestedScope;
 				let focusWorkspace: typeof workspace;
-				void readAccess(requestedScope, organizationId, projectId, request.signal, (writer) => {
-					if (
-						from &&
-						document.activeElement === from &&
-						writer &&
-						writer.employeeId === projectWriter?.employeeId &&
-						writer.owner === projectWriter?.owner
-					) {
-						focusWorkspace = workspace;
+				void readAccess(
+					requestedScope,
+					organizationId,
+					projectId,
+					request.signal,
+					'watch',
+					(writer) => {
+						if (
+							from &&
+							document.activeElement === from &&
+							writer &&
+							writer.employeeId === projectWriter?.employeeId &&
+							writer.owner === projectWriter?.owner
+						) {
+							focusWorkspace = workspace;
+						}
 					}
-				}).then((result) => {
+				).then((result) => {
 					if (pending !== request || request.signal.aborted || requestedScope !== scope) return;
 					pending = undefined;
 					checking = undefined;

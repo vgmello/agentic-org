@@ -352,11 +352,13 @@ export const projectsApi: ProjectsApi = {
 		const { r, s, e } = await projectRow(organizationId, projectId);
 		signal.throwIfAborted();
 		window.dispatchEvent(new Event('mock-project-files-access-read'));
+		const stale = on('project-files-older-access');
+		const archived = r.archived || stale;
 		return {
-			writer: fileWriter(r.archived),
+			writer: fileWriter(archived),
 			position: s.position,
-			archived: r.archived,
-			revision: e.revision
+			archived,
+			revision: stale ? e.revision - 1 : e.revision
 		};
 	},
 
