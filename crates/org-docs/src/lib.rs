@@ -141,18 +141,10 @@ pub fn parse(text: &str) -> Result<Doc<'_>, FrontMatterError> {
             body: text,
         });
     };
-    let mut at = 0;
-    let (front, body) = loop {
-        let line_end = rest[at..].find('\n').map(|n| at + n + 1);
-        let line = &rest[at..line_end.unwrap_or(rest.len())];
-        if line.trim_end_matches(['\r', '\n']) == "---" {
-            break (&rest[..at], &rest[line_end.unwrap_or(rest.len())..]);
-        }
-        match line_end {
-            Some(next) => at = next,
-            None => return Err(error(&[], Reason::Unclosed)),
-        }
-    };
+    let (fence_start, fence_end) =
+        closing_fence(rest).ok_or_else(|| error(&[], Reason::Unclosed))?;
+    let front = &rest[..fence_start];
+    let body = &rest[fence_end..];
     if front.len() > MAX_FRONT_MATTER_BYTES {
         return Err(error(&[], Reason::TooLarge));
     }
@@ -191,6 +183,18 @@ fn strip_fence(text: &str) -> Option<&str> {
         .or_else(|| text.strip_prefix("---\r\n"))
 }
 
+fn closing_fence(rest: &str) -> Option<(usize, usize)> {
+    let mut start = 0;
+    for line in rest.split_inclusive('\n') {
+        let end = start + line.len();
+        if matches!(line, "---" | "---\n" | "---\r\n") {
+            return Some((start, end));
+        }
+        start = end;
+    }
+    None
+}
+
 enum Segment {
     Key(String),
     Index(usize),
@@ -200,6 +204,11 @@ fn render(path: &[Segment]) -> String {
     let mut out = String::new();
     for segment in path {
         match segment {
+            Segment::Key(key) if key.is_empty() || key.contains(['.', '[', ']', '"', '\\']) => {
+                out.push('[');
+                out.push_str(&Value::String(key.clone()).to_string());
+                out.push(']');
+            }
             Segment::Key(key) if out.is_empty() => out.push_str(key),
             Segment::Key(key) => {
                 out.push('.');
@@ -238,7 +247,12 @@ impl<'a> Walk<'a> {
     }
 
     fn syntax(&self, scan: &ScanError) -> FrontMatterError {
-        error(&self.path, Reason::Syntax(scan.info().to_owned()))
+        // Saphyr exposes the scanner's recursion limit as a message.
+        let reason = match scan.info() {
+            "recursion limit exceeded" => Reason::TooDeep,
+            message => Reason::Syntax(message.to_owned()),
+        };
+        error(&self.path, reason)
     }
 
     /// The whole stream: one document whose root is a mapping (an empty one when blank).
