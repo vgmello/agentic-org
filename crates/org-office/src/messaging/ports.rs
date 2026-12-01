@@ -139,6 +139,28 @@ pub struct ChannelWatchQuery<'a> {
     pub open_questions: &'a [&'a str],
     pub context_limit: usize,
     pub per_origin_limit: usize,
+    /// A global pending budget that preserves the sequence prefix of each origin.
+    pub pending_limit: Option<usize>,
+}
+
+/// Choose how many items to take from each ordered origin without taking any
+/// item before its predecessor. The caller supplies the chronological head order.
+pub fn channel_pending_counts<T>(
+    prefixes: &[Vec<T>],
+    limit: usize,
+    compare: impl Fn(&T, &T) -> std::cmp::Ordering,
+) -> Vec<usize> {
+    let mut counts = vec![0; prefixes.len()];
+    for _ in 0..limit {
+        let next = prefixes
+            .iter()
+            .enumerate()
+            .filter_map(|(origin, rows)| rows.get(counts[origin]).map(|row| (origin, row)))
+            .min_by(|(_, a), (_, b)| compare(a, b));
+        let Some((origin, _)) = next else { break };
+        counts[origin] += 1;
+    }
+    counts
 }
 
 /// The task-completion and clock inputs used to decide which snoozed deliveries can wake.

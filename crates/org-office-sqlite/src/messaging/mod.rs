@@ -202,7 +202,7 @@ fn upgrade_layout_one(db: &Connection) -> rusqlite::Result<()> {
     mailbox::install_participant_order(db)
 }
 
-fn has_context_and_owner_indexes(db: &Connection) -> rusqlite::Result<bool> {
+fn has_owner_unread_index(db: &Connection) -> rusqlite::Result<bool> {
     db.query_row(
         "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name = 'messaging_owner_unread_wire')",
         [],
@@ -212,8 +212,9 @@ fn has_context_and_owner_indexes(db: &Connection) -> rusqlite::Result<bool> {
 
 fn install_additional_query_indexes(db: &Connection) -> rusqlite::Result<()> {
     history::install_sender_order(db)?;
-    if !has_context_and_owner_indexes(db)? {
-        watcher::install_context_blocks(db)?;
+    watcher::install_context_blocks(db)?;
+    inbox::install_unread_expiry(db)?;
+    if !has_owner_unread_index(db)? {
         mailbox::install_owner_unread_order(db)?;
     }
     Ok(())
@@ -226,7 +227,10 @@ fn ensure_query_layout(db: &Connection) -> Result<(), EngineError> {
         };
         match version(db)? {
             QUERY_LAYOUT
-                if has_context_and_owner_indexes(db)? && history::has_sender_order(db)? =>
+                if has_owner_unread_index(db)?
+                    && history::has_sender_order(db)?
+                    && watcher::has_eager_context_blocks(db)?
+                    && inbox::has_unread_expiry(db)? =>
             {
                 inbox::classify_read_requests(db)
             }

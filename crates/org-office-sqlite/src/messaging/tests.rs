@@ -309,6 +309,7 @@ fn watcher_retains_each_origin_prefix_when_context_and_open_asks_are_skipped() {
             open_questions: &[&question],
             context_limit: 2,
             per_origin_limit: 2,
+            pending_limit: None,
         },
     )
     .unwrap();
@@ -329,6 +330,7 @@ fn watcher_retains_each_origin_prefix_when_context_and_open_asks_are_skipped() {
             open_questions: &[&question],
             context_limit: 2,
             per_origin_limit: 2,
+            pending_limit: None,
         },
     )
     .unwrap();
@@ -339,6 +341,29 @@ fn watcher_retains_each_origin_prefix_when_context_and_open_asks_are_skipped() {
             .collect::<Vec<_>>(),
         [20, 80, 140, 180, 120, 160]
     );
+    db.execute(
+        "UPDATE messages SET created_at = '2024-01-01T00:00:00Z'
+          WHERE organization_id = ?1 AND origin_sequence = 180",
+        [ORG],
+    )
+    .unwrap();
+    let bounded = watcher::candidates(
+        &db,
+        ORG,
+        &conv,
+        ChannelWatchQuery {
+            watermarks: &watermarks,
+            open_questions: &[&question],
+            context_limit: 0,
+            per_origin_limit: 2,
+            pending_limit: Some(2),
+        },
+    )
+    .unwrap();
+    assert!(bounded
+        .iter()
+        .map(|message| message.origin_sequence)
+        .eq([140, 120]));
 }
 
 #[test]
@@ -863,8 +888,12 @@ fn recipient_order_upgrade_backfills_existing_delivery_and_ask_state() {
         )
         .unwrap();
         db.execute_batch(
-            "DROP TRIGGER messaging_watcher_context_inversion;
-             DROP TRIGGER messaging_watcher_context_insert;
+            "DROP TRIGGER messaging_unread_expiry_delivery_insert;
+             DROP TRIGGER messaging_unread_expiry_delivery_update;
+             DROP TRIGGER messaging_unread_expiry_message_insert;
+             DROP TRIGGER messaging_unread_expiry_message_update;
+             DROP TABLE messaging_unread_expiry;
+             DROP TRIGGER messaging_watcher_context_insert_eager;
              DROP TRIGGER messaging_watcher_context_update;
              DROP TRIGGER messaging_watcher_context_delete;
              DROP TABLE messaging_watcher_context_blocks;
@@ -1573,6 +1602,7 @@ fn watcher_seeks_to_the_judged_watermark_before_loading_context() {
     let mut costs = Vec::new();
     let mut unordered_costs = Vec::new();
     let mut judged_growth_costs = Vec::new();
+    let mut inversion_costs = Vec::new();
     let conv = conversation_ids().remove(0);
     for size in [400, 10_000] {
         let (mut db, _dir) = fixture(size);
@@ -1588,6 +1618,7 @@ fn watcher_seeks_to_the_judged_watermark_before_loading_context() {
                 open_questions: &[],
                 context_limit: 2,
                 per_origin_limit: 2,
+                pending_limit: None,
             },
         )
         .unwrap();
@@ -1596,7 +1627,7 @@ fn watcher_seeks_to_the_judged_watermark_before_loading_context() {
             sequences,
             [midpoint, midpoint - 20, midpoint + 20, midpoint + 40]
         );
-        costs.push(steps.load(Ordering::Relaxed));
+        costs.push(steps.swap(0, Ordering::Relaxed));
 
         db.execute(
             "UPDATE messages SET created_at = '2024-01-01T00:00:00.000Z'
@@ -1604,7 +1635,7 @@ fn watcher_seeks_to_the_judged_watermark_before_loading_context() {
             [ORG],
         )
         .unwrap();
-        let steps = profile_steps(&mut db);
+        inversion_costs.push(steps.swap(0, Ordering::Relaxed));
         let watermarks = [(format!("{OFFICE}:bench"), 60)].into();
         let messages = watcher::candidates(
             &db,
@@ -1615,6 +1646,7 @@ fn watcher_seeks_to_the_judged_watermark_before_loading_context() {
                 open_questions: &[],
                 context_limit: 2,
                 per_origin_limit: 2,
+                pending_limit: None,
             },
         )
         .unwrap();
@@ -1643,6 +1675,7 @@ fn watcher_seeks_to_the_judged_watermark_before_loading_context() {
                 open_questions: &[],
                 context_limit: 2,
                 per_origin_limit: 2,
+                pending_limit: None,
             },
         )
         .unwrap();
@@ -1656,6 +1689,10 @@ fn watcher_seeks_to_the_judged_watermark_before_loading_context() {
     }
     assert!(costs[1] < costs[0] + 100, "{costs:?}");
     assert!(
+        inversion_costs[1] < inversion_costs[0] + 1_500,
+        "{inversion_costs:?}"
+    );
+    assert!(
         judged_growth_costs[1] < judged_growth_costs[0] + 1_500,
         "{judged_growth_costs:?}"
     );
@@ -1666,9 +1703,10 @@ fn watcher_seeks_to_the_judged_watermark_before_loading_context() {
 }
 
 #[test]
-fn watcher_batches_judged_context_from_retired_origins() {
+fn watcher_batches_judged_and_pending_origins() {
     let conversation = conversation_ids().remove(0);
     let mut statements = Vec::new();
+    let mut active_statements = Vec::new();
     for count in [2_i64, 32] {
         let (mut db, _dir) = fixture(1_000);
         db.execute(
@@ -1712,6 +1750,7 @@ fn watcher_batches_judged_context_from_retired_origins() {
                 open_questions: &[],
                 context_limit: 2,
                 per_origin_limit: 2,
+                pending_limit: None,
             },
         )
         .unwrap();
@@ -1719,10 +1758,34 @@ fn watcher_batches_judged_context_from_retired_origins() {
             .iter()
             .map(|message| message.origin_sequence)
             .eq([980, 20, 1_000]));
-        statements.push(counter.load(Ordering::Relaxed));
+        statements.push(counter.swap(0, Ordering::Relaxed));
+        let pending_watermarks = [(format!("{OFFICE}:bench"), 980)].into();
+        let pending = watcher::candidates(
+            &db,
+            ORG,
+            &conversation,
+            ChannelWatchQuery {
+                watermarks: &pending_watermarks,
+                open_questions: &[],
+                context_limit: 0,
+                per_origin_limit: 2,
+                pending_limit: Some(1),
+            },
+        )
+        .unwrap();
+        assert!(pending
+            .iter()
+            .map(|message| message.origin_sequence)
+            .eq([40]));
+        active_statements.push(counter.load(Ordering::Relaxed));
     }
     assert!(statements[0] > 0);
     assert_eq!(statements[0], statements[1], "{statements:?}");
+    assert!(active_statements[0] > 0);
+    assert_eq!(
+        active_statements[0], active_statements[1],
+        "{active_statements:?}"
+    );
 }
 
 #[test]
@@ -1739,9 +1802,35 @@ fn catchup_skips_long_self_authored_history_before_selecting_the_page() {
         };
         let page = |filter| history::page(&db, ORG, &conversation, filter, false, 2).unwrap();
         let count = |filter| history::count(&db, ORG, &conversation, filter).unwrap();
-        assert!(page(filter).is_empty());
-        assert_eq!(count(filter), 0);
-        let empty_cost = steps.swap(0, Ordering::Relaxed);
+        let top_level = ConversationMessageFilter {
+            top_level_only: true,
+            ..filter
+        };
+        let mut empty_costs = Vec::new();
+        for shape in [filter, top_level] {
+            let (sql, args) =
+                history::sender_key_statement(ORG, &conversation, &caller, shape, false, 2)
+                    .unwrap();
+            let mut statement = db.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
+            let plan = statement
+                .query_map(params_from_iter(args.iter()), |row| row.get::<_, String>(3))
+                .unwrap()
+                .collect::<Result<Vec<_>, _>>()
+                .unwrap();
+            assert!(
+                plan.iter()
+                    .any(|line| line.contains("messaging_history_sender_order")),
+                "{plan:?}"
+            );
+            assert!(
+                !plan.iter().any(|line| line.contains("USE TEMP B-TREE")),
+                "{plan:?}"
+            );
+            steps.store(0, Ordering::Relaxed);
+            assert!(page(shape).is_empty());
+            assert_eq!(count(shape), 0);
+            empty_costs.push(steps.swap(0, Ordering::Relaxed));
+        }
 
         let timestamp = "2030-01-01T00:00:00.000Z";
         db.execute(
@@ -1781,7 +1870,22 @@ fn catchup_skips_long_self_authored_history_before_selecting_the_page() {
         };
         assert!(page(after_time).is_empty());
         assert_eq!(count(after_time), 0);
-        costs.push([empty_cost, steps.load(Ordering::Relaxed)]);
+        empty_costs.push(steps.swap(0, Ordering::Relaxed));
+        db.execute(
+            "UPDATE messages SET thread_root_id = (SELECT id FROM messages
+                 WHERE organization_id = ?1 AND origin_sequence = 40)
+              WHERE organization_id = ?1 AND origin_sequence = 20",
+            [ORG],
+        )
+        .unwrap();
+        steps.store(0, Ordering::Relaxed);
+        assert!(page(top_level)
+            .iter()
+            .map(|message| message.local_seq)
+            .eq([40]));
+        assert_eq!(count(top_level), 1);
+        empty_costs.push(steps.load(Ordering::Relaxed));
+        costs.push(empty_costs);
     }
     for (small, large) in costs[0].iter().zip(&costs[1]) {
         assert!(*large > 0 && *large < small + 1_500, "{costs:?}");
@@ -1918,6 +2022,7 @@ fn idle_watcher_seeks_past_thread_only_replies() {
                 open_questions: &[],
                 context_limit: 2,
                 per_origin_limit: 2,
+                pending_limit: None,
             },
         )
         .unwrap();
@@ -2005,6 +2110,58 @@ fn notification_scan_seeks_past_future_snoozes() {
         costs.push(steps.load(Ordering::Relaxed));
     }
     assert!(costs[1] <= costs[0] + 150, "{costs:?}");
+}
+
+#[test]
+fn unread_peek_seeks_due_expirations_without_scanning_live_deliveries() {
+    let viewer = Id::parse(VIEWER).unwrap();
+    let id = |sequence| format!("01900000-0000-7000-8000-{:012x}", sequence + 1000);
+    let mut costs = Vec::new();
+    for size in [400, 10_000] {
+        let (mut db, _dir) = fixture(size);
+        db.execute(
+            "UPDATE message_recipient_states SET state = 'unread'
+              WHERE organization_id = ?1 AND employee_id = ?2",
+            params![ORG, VIEWER],
+        )
+        .unwrap();
+        db.execute(
+            "UPDATE messages SET expires_at = '2030-01-01T00:00:00.000Z'
+              WHERE organization_id = ?1",
+            [ORG],
+        )
+        .unwrap();
+        let steps = profile_steps(&mut db);
+        let peek = |now| inbox::peek(&db, ORG, &viewer, Some(SENDER), false, now).unwrap();
+        let first = peek("2026-12-01T00:00:01.000Z");
+        assert!(first.expired_ids.is_empty());
+        assert_eq!(first.current.unwrap().local_seq, 1);
+        costs.push(steps.load(Ordering::Relaxed));
+
+        db.execute(
+            "UPDATE messages SET ttl_ms = 8000, expires_at = CASE WHEN origin_sequence = 2
+                 THEN 'legacy malformed value' ELSE '2026-12-01T00:00:00.000Z' END
+              WHERE organization_id = ?1 AND origin_sequence <= 3",
+            [ORG],
+        )
+        .unwrap();
+        db.execute(
+            "UPDATE message_recipient_states SET expired_waiting_person = 1
+              WHERE organization_id = ?1 AND employee_id = ?2 AND origin_sequence = 3",
+            params![ORG, VIEWER],
+        )
+        .unwrap();
+        let grace = peek("2026-12-01T00:00:01.000Z");
+        assert_eq!(grace.expired_ids, [id(2)]);
+        assert_eq!(grace.current.unwrap().local_seq, 1);
+        let due = peek("2026-12-01T00:00:02.000Z");
+        assert_eq!(due.expired_ids, [id(1), id(2)]);
+        assert_eq!(due.current.unwrap().local_seq, 3);
+        let unknown_now = peek("not a time");
+        assert_eq!(unknown_now.expired_ids.len(), 100);
+        assert_eq!(unknown_now.current.unwrap().local_seq, 3);
+    }
+    assert!(costs[0] > 0 && costs[1] < costs[0] + 1_500, "{costs:?}");
 }
 
 #[test]

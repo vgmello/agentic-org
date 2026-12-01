@@ -1,9 +1,9 @@
 //! Indexed per-origin prefixes and judged context for a channel watcher pass.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use org_office::messaging::{
-    ports::{ChannelOrigin, ChannelWatchQuery},
+    ports::{channel_pending_counts, ChannelOrigin, ChannelWatchQuery},
     records::MessageRecord,
 };
 use org_store::{EngineError, Id};
@@ -51,15 +51,31 @@ pub(super) fn install_origin_order(db: &Connection) -> rusqlite::Result<()> {
     ))
 }
 
-/// Chronological seeks for complete origin-sequence ranges. Only origins with
-/// an inversion need this projection. Each level groups ranges of 16 at a time.
+pub(super) fn has_eager_context_blocks(db: &Connection) -> rusqlite::Result<bool> {
+    db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name = 'messaging_watcher_context_insert_eager')",
+        [],
+        |row| row.get(0),
+    )
+}
+
+/// Maintain a fixed number of ranges per post so the first inversion can use
+/// the chronological seeks immediately without rebuilding its history.
 pub(super) fn install_context_blocks(db: &Connection) -> rusqlite::Result<()> {
-    let select = "SELECT m.organization_id, m.conversation_id, o.origin_key, levels.value,
+    if has_eager_context_blocks(db)? {
+        return Ok(());
+    }
+    db.execute_batch(
+        "DROP TRIGGER IF EXISTS messaging_watcher_context_inversion;
+         DROP TRIGGER IF EXISTS messaging_watcher_context_insert;
+         DROP TRIGGER IF EXISTS messaging_watcher_context_update;
+         DROP TRIGGER IF EXISTS messaging_watcher_context_delete;
+         DROP TABLE IF EXISTS messaging_watcher_context_blocks;",
+    )?;
+    let select = "SELECT m.organization_id, m.conversation_id,
+                         m.origin_office_id || ':' || m.origin_incarnation, levels.value,
                          (m.origin_sequence - 1) >> levels.value, m.created_at, m.id
-                    FROM messages m JOIN messaging_unordered_channel_origins o
-                      ON o.organization_id = m.organization_id AND o.conversation_id = m.conversation_id
-                     AND o.origin_key = (m.origin_office_id || ':' || m.origin_incarnation)
-                    CROSS JOIN json_each('[0,4,8,12,16,20,24,28,32,36,40,44,48,52,56,60]') levels
+                    FROM messages m CROSS JOIN json_each('[0,4,8,12,16,20,24,28,32,36,40,44,48,52,56,60]') levels
                    WHERE (m.thread_root_id IS NULL OR m.also_in_channel = 1)";
     let insert = "INSERT OR IGNORE INTO messaging_watcher_context_blocks";
     let put_message =
@@ -75,12 +91,7 @@ pub(super) fn install_context_blocks(db: &Connection) -> rusqlite::Result<()> {
          CREATE INDEX messaging_watcher_context_by_message
            ON messaging_watcher_context_blocks(organization_id, message_id);
          {insert} {select};
-         CREATE TRIGGER messaging_watcher_context_inversion AFTER INSERT ON messaging_unordered_channel_origins
-           BEGIN
-             {insert} {select} AND o.organization_id = new.organization_id
-               AND o.conversation_id = new.conversation_id AND o.origin_key = new.origin_key;
-           END;
-         CREATE TRIGGER messaging_watcher_context_insert AFTER INSERT ON messages
+         CREATE TRIGGER messaging_watcher_context_insert_eager AFTER INSERT ON messages
            BEGIN {put_message} END;
          CREATE TRIGGER messaging_watcher_context_update AFTER UPDATE ON messages
            WHEN (old.organization_id, old.id, old.conversation_id, old.origin_office_id, old.origin_incarnation,
@@ -132,55 +143,28 @@ pub(super) fn origins(
 
 const ORIGIN_SEQUENCE_INDEX: &str = "watchable_messages_by_channel_origin";
 
-fn channel_rows(index: &str) -> String {
-    format!(
-        "SELECT {MSG_SELECT} FROM messages m INDEXED BY {index}
-         LEFT JOIN messaging_local_meta lm ON lm.organization_id = m.organization_id AND lm.message_id = m.id
-         WHERE m.organization_id = ?1 AND m.conversation_id = ?2
-           AND (m.origin_office_id || ':' || m.origin_incarnation) = ?3
-           AND (m.thread_root_id IS NULL OR m.also_in_channel = 1)"
-    )
-}
-
 pub(super) fn candidates(
     db: &Connection,
     scope: &str,
     conversation: &Id,
     query: ChannelWatchQuery<'_>,
 ) -> Result<Vec<MessageRecord>, EngineError> {
-    let pending_sql = format!(
-        "{} AND m.origin_sequence > ?4
-         AND m.id NOT IN (SELECT value FROM json_each(?5))
-         ORDER BY m.origin_sequence LIMIT ?6",
-        channel_rows(ORIGIN_SEQUENCE_INDEX)
-    );
-    let origins = origins(db, scope, conversation)?;
-    let questions = serde_json::to_string(query.open_questions).expect("question IDs serialize");
-    let mut pending = Vec::new();
+    if query.per_origin_limit == 0 || query.pending_limit == Some(0) {
+        return Ok(Vec::new());
+    }
+    let mut pending_origins = Vec::new();
     let mut judged_origins = Vec::new();
-    for origin in origins {
+    for origin in origins(db, scope, conversation)? {
         let key = format!("{}:{}", origin.office_id, origin.incarnation);
         let watermark = query.watermarks.get(&key).copied().unwrap_or_default();
-        let common = || {
-            vec![
-                text(scope),
-                text(conversation.as_str()),
-                text(&key),
-                Value::Integer(i64::try_from(watermark).unwrap_or(i64::MAX)),
-            ]
-        };
-        if origin.sequence > watermark && query.per_origin_limit > 0 {
-            let mut values = common();
-            values.extend([
-                text(&questions),
-                Value::Integer(i64::try_from(query.per_origin_limit).unwrap_or(i64::MAX)),
-            ]);
-            pending.extend(all(db, &pending_sql, values, message_row)?);
+        if origin.sequence > watermark {
+            pending_origins.push((key.clone(), i64::try_from(watermark).unwrap_or(i64::MAX)));
         }
         if watermark > 0 && query.context_limit > 0 {
             judged_origins.push((key, watermark));
         }
     }
+    let mut pending = pending_rows(db, scope, conversation, &pending_origins, query)?;
     if pending.is_empty() {
         return Ok(pending);
     }
@@ -188,6 +172,101 @@ pub(super) fn candidates(
     context.append(&mut pending);
     attach_page_files(db, scope, &mut context)?;
     Ok(context)
+}
+
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+struct PendingKey {
+    created_at: String,
+    office_id: String,
+    sequence: u64,
+    id: String,
+}
+
+fn pending_rows(
+    db: &Connection,
+    scope: &str,
+    conversation: &Id,
+    origins: &[(String, i64)],
+    query: ChannelWatchQuery<'_>,
+) -> Result<Vec<MessageRecord>, EngineError> {
+    if origins.is_empty() {
+        return Ok(Vec::new());
+    }
+    let per_origin_limit = query.pending_limit.map_or(query.per_origin_limit, |limit| {
+        limit.min(query.per_origin_limit)
+    });
+    let keys = all(
+        db,
+        &format!(
+            "WITH windows AS (
+               SELECT json_extract(value, '$[0]') AS origin_key, json_extract(value, '$[1]') AS watermark
+                 FROM json_each(?3)
+             )
+             SELECT w.origin_key, json_extract(candidate.value, '$[0]'), json_extract(candidate.value, '$[1]'),
+                    json_extract(candidate.value, '$[2]'), json_extract(candidate.value, '$[3]')
+               FROM windows w CROSS JOIN json_each((
+                 SELECT json_group_array(json_array(created_at, origin_office_id, origin_sequence, id)) FROM (
+                   SELECT m.created_at, m.origin_office_id, m.origin_sequence, m.id
+                     FROM messages m INDEXED BY {ORIGIN_SEQUENCE_INDEX}
+                    WHERE m.organization_id = ?1 AND m.conversation_id = ?2
+                      AND (m.origin_office_id || ':' || m.origin_incarnation) = w.origin_key
+                      AND (m.thread_root_id IS NULL OR m.also_in_channel = 1)
+                      AND m.origin_sequence > w.watermark
+                      AND m.id NOT IN (SELECT value FROM json_each(?4))
+                    ORDER BY m.origin_sequence LIMIT ?5
+                 )
+               )) candidate"
+        ),
+        vec![
+            text(scope),
+            text(conversation.as_str()),
+            text(&serde_json::json!(origins).to_string()),
+            text(&serde_json::json!(query.open_questions).to_string()),
+            Value::Integer(i64::try_from(per_origin_limit).unwrap_or(i64::MAX)),
+        ],
+        |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                PendingKey {
+                    created_at: row.get(1)?,
+                    office_id: row.get(2)?,
+                    sequence: number(row, 3)?,
+                    id: row.get(4)?,
+                },
+            ))
+        },
+    )?;
+    let mut grouped: BTreeMap<_, Vec<_>> = BTreeMap::new();
+    for (origin, row) in keys {
+        grouped.entry(origin).or_default().push(row);
+    }
+    let mut prefixes: Vec<_> = grouped.into_values().collect();
+    for rows in &mut prefixes {
+        rows.sort_unstable_by(|a, b| (a.sequence, &a.id).cmp(&(b.sequence, &b.id)));
+    }
+    let counts = match query.pending_limit {
+        Some(limit) => channel_pending_counts(&prefixes, limit, Ord::cmp),
+        None => prefixes.iter().map(Vec::len).collect(),
+    };
+    let ids: Vec<_> = prefixes
+        .into_iter()
+        .zip(counts)
+        .flat_map(|(rows, count)| rows.into_iter().take(count).map(|row| row.id))
+        .collect();
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    all(
+        db,
+        &format!(
+            "SELECT {MSG_SELECT} FROM json_each(?2) keys CROSS JOIN messages m
+               ON m.organization_id = ?1 AND m.id = keys.value
+             LEFT JOIN messaging_local_meta lm ON lm.organization_id = m.organization_id AND lm.message_id = m.id
+             ORDER BY keys.key"
+        ),
+        vec![text(scope), text(&serde_json::json!(ids).to_string())],
+        message_row,
+    )
 }
 
 fn judged_context(

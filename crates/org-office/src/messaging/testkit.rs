@@ -240,14 +240,32 @@ impl MessagingTables {
                     .push(m);
             }
         }
-        if pending.is_empty() || query.per_origin_limit == 0 {
+        if pending.is_empty() || query.per_origin_limit == 0 || query.pending_limit == Some(0) {
             return Vec::new();
         }
         context.sort_by(|a, b| (&b.created_at, &b.id).cmp(&(&a.created_at, &a.id)));
         context.truncate(query.context_limit);
-        for mut rows in pending.into_values() {
-            rows.sort_by_key(|m| (m.origin_sequence, m.id.as_str()));
-            context.extend(rows.into_iter().take(query.per_origin_limit));
+        let prefixes: Vec<_> = pending
+            .into_values()
+            .map(|mut rows| {
+                rows.sort_by_key(|m| (m.origin_sequence, m.id.as_str()));
+                rows.truncate(query.per_origin_limit);
+                rows
+            })
+            .collect();
+        let counts = match query.pending_limit {
+            Some(limit) => super::ports::channel_pending_counts(&prefixes, limit, |a, b| {
+                (&a.created_at, &a.origin_office_id, a.origin_sequence, &a.id).cmp(&(
+                    &b.created_at,
+                    &b.origin_office_id,
+                    b.origin_sequence,
+                    &b.id,
+                ))
+            }),
+            None => prefixes.iter().map(Vec::len).collect(),
+        };
+        for (rows, count) in prefixes.into_iter().zip(counts) {
+            context.extend(rows.into_iter().take(count));
         }
         context.into_iter().cloned().collect()
     }

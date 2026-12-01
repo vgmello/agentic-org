@@ -82,6 +82,7 @@ pub(super) fn prepare_pass_snapshot(
         open_questions: &questions,
         context_limit: org_copilot::watcher::MAX_WATCH_CONTEXT_MESSAGES,
         per_origin_limit: org_copilot::watcher::MAX_WATCH_NEW_MESSAGES_PER_PASS,
+        pending_limit: Some(org_copilot::watcher::MAX_WATCH_NEW_MESSAGES_PER_PASS),
     };
     let all_msgs = office
         .messages_in_channel(conversation_id, query)

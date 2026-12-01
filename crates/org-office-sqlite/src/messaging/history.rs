@@ -212,10 +212,7 @@ pub(super) fn filter_attachments(sql: &mut String, attachments: AttachmentFilter
 }
 
 fn can_seek_catchup_sender(filter: ConversationMessageFilter<'_>) -> bool {
-    filter.thread_id.is_none()
-        && !filter.top_level_only
-        && filter.attachments.is_none()
-        && filter.before_sequence.is_none()
+    filter.thread_id.is_none() && filter.attachments.is_none() && filter.before_sequence.is_none()
 }
 
 // Move to the next distinct key with one seek. Even a sender with a long history
@@ -259,10 +256,18 @@ fn sender_window(
             at + 2,
         ));
     }
+    if filter.top_level_only {
+        window.push_str(&format!(
+            " AND EXISTS (SELECT 1 FROM messaging_history_wire_blocks b
+                 WHERE b.organization_id = h.organization_id AND b.message_id = h.message_id
+                   AND b.shift = {} AND (b.page_flags & 4) = 4)",
+            WIRE_BLOCK_SHIFTS[0],
+        ));
+    }
     Ok(window)
 }
 
-fn sender_page_statement(
+pub(super) fn sender_key_statement(
     scope: &str,
     conversation: &Id,
     sender: &Id,
@@ -280,26 +285,58 @@ fn sender_page_statement(
     let cap = args.len();
     let order = if newest { "DESC" } else { "ASC" };
     let sql = format!(
-        "{}, picked AS MATERIALIZED (
-           SELECT json_extract(candidate.value, '$[0]') AS message_id,
-                  json_extract(candidate.value, '$[1]') AS created_at,
-                  json_extract(candidate.value, '$[2]') AS local_seq
+        "{} SELECT json_extract(candidate.value, '$[1]'),
+                  json_extract(candidate.value, '$[2]'), json_extract(candidate.value, '$[0]')
              FROM senders CROSS JOIN json_each((
                SELECT json_group_array(json_array(message_id, created_at, local_seq)) FROM (
                  SELECT h.message_id, h.created_at, h.local_seq {window}
                   ORDER BY h.created_at {order}, h.local_seq {order}, h.message_id {order} LIMIT ?{cap}
                )
-             )) candidate WHERE senders.sender <> ?3
-            ORDER BY created_at {order}, local_seq {order}, message_id {order} LIMIT ?{cap}
-         )
-         SELECT {MSG_SELECT}, {WIRE_SEQUENCE}
-           FROM picked CROSS JOIN messaging_history_order h
-             ON h.organization_id = ?1 AND h.message_id = picked.message_id
-           {MESSAGE_JOIN} {LOCAL_META_JOIN}
-          ORDER BY picked.created_at {order}, picked.local_seq {order}, picked.message_id {order}",
+             )) candidate WHERE senders.sender <> ?3",
         catchup_senders(),
     );
     Ok((sql, args))
+}
+
+fn sender_page(
+    db: &Connection,
+    scope: &str,
+    conversation: &Id,
+    sender: &Id,
+    filter: ConversationMessageFilter<'_>,
+    newest: bool,
+    limit: usize,
+) -> Result<Vec<SequencedMessage>, EngineError> {
+    let (sql, args) = sender_key_statement(scope, conversation, sender, filter, newest, limit)?;
+    let mut keys: Vec<(String, u64, String)> = all(db, &sql, args, |row| {
+        Ok((row.get(0)?, number(row, 1)?, row.get(2)?))
+    })?;
+    keys.sort_unstable();
+    if newest {
+        drop(keys.drain(..keys.len().saturating_sub(limit)));
+    } else {
+        keys.truncate(limit);
+    }
+    if keys.is_empty() {
+        return Ok(Vec::new());
+    }
+    let ids: Vec<_> = keys.into_iter().map(|(_, _, id)| id).collect();
+    let rows = all(
+        db,
+        &format!(
+            "SELECT {MSG_SELECT}, {WIRE_SEQUENCE}
+             FROM json_each(?2) keys CROSS JOIN messaging_history_order h
+               ON h.organization_id = ?1 AND h.message_id = keys.value
+             {MESSAGE_JOIN} {LOCAL_META_JOIN}"
+        ),
+        vec![text(scope), text(&serde_json::json!(ids).to_string())],
+        sequenced_message,
+    )?;
+    let mut by_id: BTreeMap<_, _> = rows
+        .into_iter()
+        .map(|row| (row.message.id.clone(), row))
+        .collect();
+    Ok(ids.iter().filter_map(|id| by_id.remove(id)).collect())
 }
 
 pub(super) fn page_statement(
@@ -309,12 +346,6 @@ pub(super) fn page_statement(
     newest: bool,
     limit: usize,
 ) -> Result<(String, Vec<Value>), EngineError> {
-    if let Some(sender) = filter
-        .skip_sender
-        .filter(|_| can_seek_catchup_sender(filter))
-    {
-        return sender_page_statement(scope, conversation_id, sender, filter, newest, limit);
-    }
     let mut sql = format!("SELECT {MSG_SELECT}, {WIRE_SEQUENCE}");
     let mut args = vec![text(scope), text(conversation_id.as_str())];
     filtered(
@@ -340,8 +371,12 @@ pub(super) fn page(
     newest: bool,
     limit: usize,
 ) -> Result<Vec<SequencedMessage>, EngineError> {
-    let bounded_prefix = wire_prefix(db, scope, conversation_id, filter, newest, limit)?;
-    let mut rows = if let Some(rows) = bounded_prefix {
+    let mut rows = if let Some(sender) = filter
+        .skip_sender
+        .filter(|_| can_seek_catchup_sender(filter))
+    {
+        sender_page(db, scope, conversation_id, sender, filter, newest, limit)?
+    } else if let Some(rows) = wire_prefix(db, scope, conversation_id, filter, newest, limit)? {
         rows
     } else {
         let (sql, args) = page_statement(scope, conversation_id, filter, newest, limit)?;

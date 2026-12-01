@@ -319,6 +319,73 @@ pub(super) fn install_notification_indexes(db: &Connection) -> rusqlite::Result<
     ))
 }
 
+pub(super) fn has_unread_expiry(db: &Connection) -> rusqlite::Result<bool> {
+    db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name = 'messaging_unread_expiry_by_due')",
+        [],
+        |row| row.get(0),
+    )
+}
+
+/// Index canonical deadlines and retain legacy values for exact rechecking.
+pub(super) fn install_unread_expiry(db: &Connection) -> rusqlite::Result<()> {
+    if has_unread_expiry(db)? {
+        return Ok(());
+    }
+    let canonical_ms = CANONICAL_SNOOZE_MS.replace("snoozed_until", "m.expires_at");
+    let select = format!(
+        "SELECT s.organization_id, s.employee_id, s.message_id,
+                coalesce(({canonical_ms}) + min(coalesce(m.ttl_ms, 0) / 4, 2000), -1)
+           FROM message_recipient_states s JOIN messages m
+             ON m.organization_id = s.organization_id AND m.id = s.message_id
+          WHERE s.state = 'unread' AND s.expired_waiting_person = 0 AND m.expires_at IS NOT NULL"
+    );
+    let upsert = "INSERT OR REPLACE INTO messaging_unread_expiry";
+    let put_delivery = format!(
+        "{upsert} {select} AND s.organization_id = new.organization_id
+          AND s.employee_id = new.employee_id AND s.message_id = new.message_id;"
+    );
+    let put_message =
+        format!("{upsert} {select} AND m.organization_id = new.organization_id AND m.id = new.id;");
+    db.execute_batch(&format!(
+        "CREATE TABLE messaging_unread_expiry (
+           organization_id TEXT NOT NULL, employee_id TEXT NOT NULL,
+           message_id TEXT NOT NULL, due_ms INTEGER NOT NULL,
+           PRIMARY KEY (organization_id, employee_id, message_id),
+           FOREIGN KEY (organization_id, message_id, employee_id)
+             REFERENCES message_recipient_states(organization_id, message_id, employee_id)
+             ON DELETE CASCADE ON UPDATE CASCADE
+         ) STRICT, WITHOUT ROWID;
+         INSERT INTO messaging_unread_expiry {select};
+         CREATE INDEX messaging_unread_expiry_by_due
+           ON messaging_unread_expiry(organization_id, employee_id, due_ms, message_id);
+         CREATE INDEX messaging_unread_expiry_by_message
+           ON messaging_unread_expiry(organization_id, message_id);
+         CREATE TRIGGER messaging_unread_expiry_delivery_insert AFTER INSERT ON message_recipient_states
+           WHEN new.state = 'unread' AND new.expired_waiting_person = 0
+           BEGIN {put_delivery} END;
+         CREATE TRIGGER messaging_unread_expiry_delivery_update
+           AFTER UPDATE OF state, expired_waiting_person, organization_id, employee_id, message_id
+           ON message_recipient_states
+           WHEN (old.state, old.expired_waiting_person, old.organization_id, old.employee_id, old.message_id)
+              IS NOT (new.state, new.expired_waiting_person, new.organization_id, new.employee_id, new.message_id)
+           BEGIN
+             DELETE FROM messaging_unread_expiry WHERE organization_id = new.organization_id
+               AND employee_id = new.employee_id AND message_id = new.message_id;
+             {put_delivery}
+           END;
+         CREATE TRIGGER messaging_unread_expiry_message_insert AFTER INSERT ON messages
+           WHEN new.expires_at IS NOT NULL BEGIN {put_message} END;
+         CREATE TRIGGER messaging_unread_expiry_message_update AFTER UPDATE OF expires_at, ttl_ms ON messages
+           WHEN old.expires_at IS NOT new.expires_at OR old.ttl_ms IS NOT new.ttl_ms
+           BEGIN
+             DELETE FROM messaging_unread_expiry
+               WHERE organization_id = old.organization_id AND message_id = old.id;
+             {put_message}
+           END;"
+    ))
+}
+
 pub(super) fn visit_notification_deliveries(
     db: &Connection,
     scope: &str,
@@ -502,14 +569,14 @@ pub(super) fn peek(
     urgent_only: bool,
     now_utc: &str,
 ) -> Result<UnreadPeek, EngineError> {
-    let mut tail = format!("{FROM} AND s.state = 'unread'");
+    let mut filters = String::new();
     let mut args = vec![text(scope), text(employee.as_str()), text(now_utc)];
     if let Some(from) = from {
-        tail.push_str(" AND coalesce(m.sender_employee_id, 'office') = ?4");
+        filters.push_str(" AND coalesce(m.sender_employee_id, 'office') = ?4");
         args.push(text(from));
     }
     if urgent_only {
-        tail.push_str(" AND (m.kind = 'request' OR m.priority IN ('high', 'urgent'))");
+        filters.push_str(" AND (m.kind = 'request' OR m.priority IN ('high', 'urgent'))");
     }
     let expired = "(s.expired_waiting_person = 0 AND m.expires_at IS NOT NULL
        AND (rfc3339_ms(m.expires_at) IS NULL OR rfc3339_ms(?3) IS NULL
@@ -518,7 +585,7 @@ pub(super) fn peek(
     let current = one(
         db,
         &format!(
-            "{}{tail} AND NOT {expired}{order} LIMIT 1",
+            "{}{FROM} AND s.state = 'unread'{filters} AND NOT {expired}{order} LIMIT 1",
             delivery_select()
         ),
         args.clone(),
@@ -526,7 +593,15 @@ pub(super) fn peek(
     )?;
     let expired_ids = all(
         db,
-        &format!("SELECT m.id{tail} AND {expired}{order} LIMIT 100"),
+        &format!(
+            "SELECT m.id FROM messaging_unread_expiry e INDEXED BY messaging_unread_expiry_by_due
+              CROSS JOIN message_recipient_states s ON s.organization_id = e.organization_id
+                AND s.employee_id = e.employee_id AND s.message_id = e.message_id
+              CROSS JOIN messages m ON m.organization_id = e.organization_id AND m.id = e.message_id
+             WHERE e.organization_id = ?1 AND e.employee_id = ?2 AND s.state = 'unread'
+               AND e.due_ms <= coalesce(rfc3339_ms(?3), 9223372036854775807)
+               {filters} AND {expired}{order} LIMIT 100"
+        ),
         args,
         |row| row.get(0),
     )?;
