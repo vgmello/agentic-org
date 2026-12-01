@@ -1,5 +1,6 @@
-//! Thin `org-office` adapter bridging [`ProjectDocsRead`] + `project_docs::access::authorize`
-//! into `org_docs::project_tree::ops`, plus `put_media` image sanitization.
+//! Thin `org-office` adapter bridging document content and directory facts into
+//! `org_docs::project_tree::ops`, through the single `project_docs::access::authorize`
+//! policy. Reads and write decisions share one consistent view.
 
 pub mod put_media;
 
@@ -8,11 +9,11 @@ use org_docs::project_tree::ops::{ProjectTreeView, TreeCaller, TreeMutation, Tre
 use org_store::{Ack, Change, DurablePath, EngineError, Id, Sha256, Timestamp};
 
 use super::access::{authorize, Denied, DocsAccess};
-use super::ports::ProjectDocsRead;
+use super::ports::{ProjectDocsAccessRead, ProjectDocsRead};
 use super::records::{doc_to_raw, entry_to_raw, media_to_raw};
 use crate::organization::records::{time_text, EmployeeStatus};
 
-pub struct TreeViewAdapter<'a, R: ProjectDocsRead>(pub &'a R);
+pub struct TreeViewAdapter<'a, R>(pub &'a R);
 
 fn parse_id(raw: &str) -> Result<Id, String> {
     Id::parse(raw).map_err(|_| format!("invalid id `{raw}`"))
@@ -22,7 +23,7 @@ fn map_err(e: EngineError) -> String {
     e.to_string()
 }
 
-impl<R: ProjectDocsRead> ProjectTreeView for TreeViewAdapter<'_, R> {
+impl<R: ProjectDocsRead + ProjectDocsAccessRead> ProjectTreeView for TreeViewAdapter<'_, R> {
     fn project_doc_entries(&self, project_id: &str) -> Result<Vec<RawDocEntry>, String> {
         Ok(self
             .0
@@ -52,7 +53,7 @@ impl<R: ProjectDocsRead> ProjectTreeView for TreeViewAdapter<'_, R> {
     fn active_employee_exists(&self, emp_id: &str) -> Result<bool, String> {
         Ok(self
             .0
-            .employee(&parse_id(emp_id)?)
+            .docs_employee(&parse_id(emp_id)?)
             .map_err(map_err)?
             .is_some_and(|e| e.status == EmployeeStatus::Active))
     }
@@ -87,7 +88,7 @@ pub(crate) fn to_change(mutation: TreeMutation) -> Result<Change, Denied> {
     Ok(change.reply(mutation.reply))
 }
 
-pub fn run_read<R: ProjectDocsRead, T>(
+pub fn run_read<R: ProjectDocsRead + ProjectDocsAccessRead, T>(
     view: &R,
     caller: &str,
     project: &str,
@@ -97,7 +98,7 @@ pub fn run_read<R: ProjectDocsRead, T>(
     f(&TreeViewAdapter(view), project.id.as_str()).map_err(map_tree_err)
 }
 
-pub fn run_write<R: ProjectDocsRead>(
+pub fn run_write<R: ProjectDocsRead + ProjectDocsAccessRead>(
     view: &R,
     now: Timestamp,
     caller: &str,
@@ -134,3 +135,6 @@ pub fn derive_id(namespace: &str, command_id: &str, now_ms: u64) -> Id {
     );
     Id::parse(&text).expect("a derived UUIDv7 parses")
 }
+
+#[cfg(test)]
+mod tests;
