@@ -1,5 +1,4 @@
 import {
-	downloadAttachment,
 	RASTER_IMAGE_MIMES,
 	type ArtifactStatus,
 	type AttachmentMeta,
@@ -92,7 +91,8 @@ export async function triggerAttachmentDownload(
 	filename: string,
 	signal?: AbortSignal
 ): Promise<void> {
-	const reply = await downloadAttachment(orgId, attachmentId, { signal });
+	const { attachmentBlobCache } = await import('$lib/platform/http/attachment-blob-cache');
+	const reply = await attachmentBlobCache.downloadUncached(orgId, attachmentId, signal);
 	if (reply.status !== 200) {
 		throw new Error('Attachment content was not returned.');
 	}

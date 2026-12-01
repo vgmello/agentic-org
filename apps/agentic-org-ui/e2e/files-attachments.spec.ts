@@ -278,10 +278,15 @@ test(
 		await expect(lightbox).toBeHidden();
 		await expect(page).toHaveURL(projectUrl);
 		await expect(preview).toBeFocused();
+		await preview.click();
+		await expect(lightbox.getByRole('img', { name: 'Project draft' })).toHaveJSProperty(
+			'naturalWidth',
+			1
+		);
 		await page.route(
 			`**/attachments/${projectAttachmentId}`,
 			async (route) => {
-				expect(route.request().headers()['if-none-match']).toBe(etag);
+				expect(route.request().headers()['if-none-match']).toBeUndefined();
 				await route.fulfill({
 					status: 403,
 					json: { error: { code: 'not_authorized', message: 'Image access denied.' } }
@@ -289,7 +294,7 @@ test(
 			},
 			{ times: 1 }
 		);
-		await preview.click();
+		await lightbox.getByRole('button', { name: /^Download / }).click();
 		await expect(lightbox.getByTestId('attachment-image')).toHaveAttribute('data-status', 'error');
 		await expect(lightbox.getByRole('img', { name: 'Project draft' })).toHaveCount(0);
 		await page.keyboard.press('Escape');

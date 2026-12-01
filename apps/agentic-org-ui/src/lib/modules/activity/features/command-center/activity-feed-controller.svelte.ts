@@ -2,7 +2,7 @@ import { createContext } from 'svelte';
 import { activityApi as defaultActivityApi } from '$lib/modules/activity/api';
 import type { ActivityFeedResult, ActivityQuery, ActivityRow } from '$lib/modules/activity/types';
 import { inboxApi as defaultInboxApi } from '$lib/modules/inbox/api';
-import { openMailboxCoverage, type OpenMailboxCoverage } from '../../open-mailbox';
+import type { OpenMailboxCoverage } from '$lib/platform/http/open-mailbox';
 import type { InboxItem } from '$lib/modules/inbox/types';
 import {
 	inboxConversationId,
@@ -178,7 +178,7 @@ export class ActivityFeedController {
 			this.directInboxItems = undefined;
 		}
 		void this.inboxApi
-			.list(id, undefined, (result) => (mailbox = openMailboxCoverage(result)))
+			.list(id, undefined, (coverage) => (mailbox = coverage))
 			.then((items) => {
 				if (seq !== this.inboxLoadSeq || this.isStaleOrg(id)) return;
 				if (this.conversationAccess.reconcileMailbox(read, mailbox)) this.pruneChat(true);

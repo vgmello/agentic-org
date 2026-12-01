@@ -1,4 +1,5 @@
 import { formatUuidV7 } from '$lib/platform/http/clock';
+import { openMailboxCoverage } from '$lib/platform/http/open-mailbox';
 import { decodeAttachmentMetaList } from '$lib/platform/http/attachments-meta';
 import {
 	asApiErrorCode,
@@ -373,10 +374,9 @@ export function createHttpInboxApi({
 				throw unreachableError('The Inbox could not be reached.');
 			}
 			const result = unwrapInboxReply(reply, 'The Inbox could not be loaded.');
-			onOpenInbox?.(result);
+			onOpenInbox?.(openMailboxCoverage(result));
 			const asOf = asStr(result.as_of) ?? now();
-			const rawItems = Array.isArray(result.items) ? result.items : [];
-			const mapped = rawItems
+			const mapped = (Array.isArray(result.items) ? result.items : [])
 				.map((entry) => mapWireInboxItem(entry, asOf))
 				.filter((x): x is { item: InboxItem; rawSource?: string } => x !== undefined);
 			const [nextSnoozedError] = await Promise.all([

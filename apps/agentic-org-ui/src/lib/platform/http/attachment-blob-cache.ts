@@ -244,6 +244,32 @@ export function createAttachmentBlobCache(deps: AttachmentBlobCacheDeps) {
 		return flight;
 	}
 
+	async function downloadUncached(
+		orgId: string,
+		attachmentId: string,
+		signal?: AbortSignal
+	): Promise<DownloadAttachmentResult> {
+		const requestEpoch = epoch;
+		try {
+			const result = await deps.download(orgId, attachmentId, { signal });
+			if (requestEpoch !== epoch) throw new DOMException('Session ended', 'AbortError');
+			signal?.throwIfAborted();
+			return result;
+		} catch (error) {
+			if (requestEpoch === epoch && !signal?.aborted && isDownloadDenied(error)) {
+				const key = `${orgId}:${attachmentId}`;
+				const flight = inFlight.get(key);
+				if (flight) {
+					inFlight.delete(key);
+					flight.aborted = true;
+					flight.controller.abort();
+				}
+				invalidate(key, error);
+			}
+			throw error;
+		}
+	}
+
 	function detachWaiter(key: string, flight: InFlightRequest): void {
 		if (flight.settled) {
 			if (flight.entry) release(key, flight.entry.objectUrl);
@@ -337,6 +363,7 @@ export function createAttachmentBlobCache(deps: AttachmentBlobCacheDeps) {
 	return Object.freeze({
 		acquire,
 		release,
+		downloadUncached,
 		subscribeInvalidation,
 		clear,
 		size: () => entries.size,

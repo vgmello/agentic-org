@@ -1,7 +1,7 @@
 import type { AppError, OrgSnapshot } from '$lib/proto';
 import type { GatewayHttpTransport } from '$lib/platform/http/gateway-errors';
 import type { InboxApi } from '$lib/modules/inbox/api';
-import { openMailboxCoverage, type OpenMailboxCoverage } from './open-mailbox';
+import type { OpenMailboxCoverage } from '$lib/platform/http/open-mailbox';
 import type { InboxItem } from '$lib/modules/inbox/types';
 import type { OrgApi } from '$lib/modules/organization/api';
 import type { WorkItemsApi } from '$lib/modules/workitems/api';
@@ -185,11 +185,7 @@ export function createHttpActivityApi(deps: HttpActivityApiDeps): ActivityApi {
 		let openMailbox: OpenMailboxCoverage | undefined;
 		const [workRes, inboxRes, chatRes] = await Promise.allSettled([
 			deps.workItemsApi.queue(organizationId, { kind: 'organization' }, signal),
-			deps.inboxApi.list(
-				organizationId,
-				signal,
-				(result) => (openMailbox = openMailboxCoverage(result))
-			),
+			deps.inboxApi.list(organizationId, signal, (coverage) => (openMailbox = coverage)),
 			readChatFeed(deps.http, organizationId, scope, signal)
 		]);
 		if (signal?.aborted) signal.throwIfAborted();

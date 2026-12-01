@@ -115,7 +115,7 @@ export interface ActivityPage {
 	authorizedConversationIds?: readonly string[];
 	/** Conversations denied by a message read after the Office listing. */
 	deniedConversationIds?: readonly string[];
-	openMailbox?: import('./open-mailbox').OpenMailboxCoverage;
+	openMailbox?: import('$lib/platform/http/open-mailbox').OpenMailboxCoverage;
 }
 
 export type ActivityFeedResult = Pick<

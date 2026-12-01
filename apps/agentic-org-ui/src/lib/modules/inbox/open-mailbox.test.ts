@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
-import { createHttpInboxApi } from '$lib/modules/inbox/http-api';
-import { openMailboxCoverage, type OpenMailboxCoverage } from './open-mailbox';
+import { openMailboxCoverage, type OpenMailboxCoverage } from '$lib/platform/http/open-mailbox';
+import { createHttpInboxApi } from './http-api';
 
 it('carries Open mailbox evidence alongside the existing message-only Inbox link', async () => {
 	const inbox = createHttpInboxApi({
@@ -27,11 +27,7 @@ it('carries Open mailbox evidence alongside the existing message-only Inbox link
 		}
 	});
 	let coverage: OpenMailboxCoverage | undefined;
-	const items = await inbox.list(
-		'org-a',
-		undefined,
-		(result) => (coverage = openMailboxCoverage(result))
-	);
+	const items = await inbox.list('org-a', undefined, (result) => (coverage = result));
 	expect(items[0]).toMatchObject({ id: 'hq:msg:m1', open: { path: '/chat?m=m1' } });
 	expect(coverage).toEqual({ references: ['hq:msg:m1'] });
 });

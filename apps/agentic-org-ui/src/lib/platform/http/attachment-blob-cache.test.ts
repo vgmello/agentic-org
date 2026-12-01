@@ -7,45 +7,57 @@ function makeBlob(bytes: number, type = 'image/png'): Blob {
 }
 
 describe('attachmentBlobCache', () => {
-	it.each([403, 404])('invalidates held URLs after an authoritative HTTP %i', async (status) => {
-		const image: DownloadAttachmentResult = {
-			status: 200,
-			blob: makeBlob(40),
-			etag: '"allowed"',
-			contentType: 'image/png'
-		};
-		const download = vi.fn<() => Promise<DownloadAttachmentResult>>().mockResolvedValue(image);
-		const revoke = vi.fn();
-		const invalidated = vi.fn();
-		let sequence = 0;
-		const cache = createAttachmentBlobCache({
-			download,
-			createObjectURL: () => `blob:test/${++sequence}`,
-			revokeObjectURL: revoke
-		});
-		const older = await cache.acquire('org-1', 'a1');
-		const latest = await cache.acquire('org-1', 'a1', { revalidate: true });
-		const other = await cache.acquire('org-2', 'a1');
-		const unsubscribe = cache.subscribeInvalidation(older.key, invalidated);
+	it.each([
+		{ status: 403, manualDownload: false },
+		{ status: 404, manualDownload: false },
+		{ status: 403, manualDownload: true },
+		{ status: 404, manualDownload: true }
+	])(
+		'invalidates held URLs after HTTP $status with manualDownload=$manualDownload',
+		async ({ status, manualDownload }) => {
+			const image: DownloadAttachmentResult = {
+				status: 200,
+				blob: makeBlob(40),
+				etag: '"allowed"',
+				contentType: 'image/png'
+			};
+			const download = vi.fn<() => Promise<DownloadAttachmentResult>>().mockResolvedValue(image);
+			const revoke = vi.fn();
+			const invalidated = vi.fn();
+			let sequence = 0;
+			const cache = createAttachmentBlobCache({
+				download,
+				createObjectURL: () => `blob:test/${++sequence}`,
+				revokeObjectURL: revoke
+			});
+			const older = await cache.acquire('org-1', 'a1');
+			const latest = await cache.acquire('org-1', 'a1', { revalidate: true });
+			const other = await cache.acquire('org-2', 'a1');
+			const unsubscribe = cache.subscribeInvalidation(older.key, invalidated);
+			const request = () =>
+				manualDownload
+					? cache.downloadUncached('org-1', 'a1')
+					: cache.acquire('org-1', 'a1', { revalidate: true });
 
-		download.mockRejectedValueOnce({ status: 503 });
-		await expect(cache.acquire('org-1', 'a1', { revalidate: true })).rejects.toEqual({
-			status: 503
-		});
-		expect(revoke).not.toHaveBeenCalled();
-		expect(invalidated).not.toHaveBeenCalled();
+			download.mockRejectedValueOnce({ status: 503 });
+			await expect(request()).rejects.toEqual({
+				status: 503
+			});
+			expect(revoke).not.toHaveBeenCalled();
+			expect(invalidated).not.toHaveBeenCalled();
 
-		const denial = { status };
-		download.mockRejectedValueOnce(denial);
-		await expect(cache.acquire('org-1', 'a1', { revalidate: true })).rejects.toBe(denial);
-		expect(revoke).toHaveBeenCalledTimes(2);
-		expect(revoke).toHaveBeenCalledWith(older.objectUrl);
-		expect(revoke).toHaveBeenCalledWith(latest.objectUrl);
-		expect(invalidated).toHaveBeenCalledExactlyOnceWith(denial);
-		expect((await cache.acquire('org-2', 'a1')).objectUrl).toBe(other.objectUrl);
-		expect((await cache.acquire('org-1', 'a1')).objectUrl).not.toBe(latest.objectUrl);
-		unsubscribe();
-	});
+			const denial = { status };
+			download.mockRejectedValueOnce(denial);
+			await expect(request()).rejects.toBe(denial);
+			expect(revoke).toHaveBeenCalledTimes(2);
+			expect(revoke).toHaveBeenCalledWith(older.objectUrl);
+			expect(revoke).toHaveBeenCalledWith(latest.objectUrl);
+			expect(invalidated).toHaveBeenCalledExactlyOnceWith(denial);
+			expect((await cache.acquire('org-2', 'a1')).objectUrl).toBe(other.objectUrl);
+			expect((await cache.acquire('org-1', 'a1')).objectUrl).not.toBe(latest.objectUrl);
+			unsubscribe();
+		}
+	);
 
 	it('evicts least-recently-used unreferenced entries by maxEntries and maxBytes and revokes their URLs', async () => {
 		let seq = 0;

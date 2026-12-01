@@ -1,5 +1,5 @@
 import { SvelteSet } from 'svelte/reactivity';
-import type { OpenMailboxCoverage } from '../../open-mailbox';
+import type { OpenMailboxCoverage } from '$lib/platform/http/open-mailbox';
 import type { InboxItem } from '$lib/modules/inbox/types';
 import {
 	inboxConversationId,
