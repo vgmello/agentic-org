@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use org_store::{EngineError, Id};
-use rusqlite::{params, OptionalExtension};
+use rusqlite::{params, types::Value, OptionalExtension};
 
 use org_office::messaging::{
     ports::{
@@ -201,6 +201,31 @@ macro_rules! sqlite_messaging_read {
                     local_seq: number(row, 1)?,
                     id: row.get(2)?,
                 }))
+            }
+
+            fn message_position_at_sequence(
+                &self,
+                conversation_id: &Id,
+                sequence: u64,
+            ) -> Result<Option<MessagePosition>, EngineError> {
+                let Ok(sequence) = i64::try_from(sequence) else {
+                    return Ok(None);
+                };
+                let (db, scope) = self.msg_view()?;
+                let mut matching = all(
+                    db,
+                    "SELECT created_at, local_seq, message_id
+                     FROM messaging_history_order INDEXED BY messaging_conversation_by_wire_sequence
+                     WHERE organization_id = ?1 AND conversation_id = ?2 AND wire_seq = ?3
+                     LIMIT 2",
+                    vec![text(scope), text(conversation_id.as_str()), Value::Integer(sequence)],
+                    |row| Ok(MessagePosition {
+                        created_at: row.get(0)?,
+                        local_seq: number(row, 1)?,
+                        id: row.get(2)?,
+                    }),
+                )?;
+                Ok(if matching.len() == 1 { matching.pop() } else { None })
             }
 
             fn thread_authors(&self, conversation_id: &Id, root_id: &str) -> Result<Vec<Id>, EngineError> {

@@ -16,6 +16,7 @@ pub(in crate::messaging) fn install(db: &Connection) -> rusqlite::Result<()> {
            participant_id TEXT NOT NULL,
            wire_seq INTEGER NOT NULL,
            message_id TEXT NOT NULL,
+           thread_id TEXT NOT NULL,
            recipient_state TEXT,
            PRIMARY KEY(organization_id, message_id, participant_id),
            FOREIGN KEY(organization_id, message_id)
@@ -29,13 +30,21 @@ pub(in crate::messaging) fn install(db: &Connection) -> rusqlite::Result<()> {
          CREATE INDEX messaging_mailbox_participants_unsnoozed
            ON messaging_mailbox_participants(organization_id, participant_id, wire_seq, message_id)
            WHERE recipient_state IS NOT 'snoozed';
+         CREATE INDEX messaging_mailbox_participants_thread_by_page
+           ON messaging_mailbox_participants(organization_id, participant_id, thread_id, wire_seq, message_id);
+         CREATE INDEX messaging_mailbox_participants_thread_unread
+           ON messaging_mailbox_participants(organization_id, participant_id, thread_id, wire_seq, message_id)
+           WHERE recipient_state = 'unread' OR recipient_state IS NULL;
+         CREATE INDEX messaging_mailbox_participants_thread_unsnoozed
+           ON messaging_mailbox_participants(organization_id, participant_id, thread_id, wire_seq, message_id)
+           WHERE recipient_state IS NOT 'snoozed';
          CREATE VIEW messaging_mailbox_participant_rows AS
          SELECT h.organization_id,
                 CASE side.is_recipient
                   WHEN 1 THEN coalesce(s.employee_id, m.conversation_id)
                   ELSE coalesce(m.sender_employee_id, 'office')
                 END AS participant_id,
-                h.wire_seq, h.message_id, s.state AS recipient_state
+                h.wire_seq, h.message_id, h.thread_id, s.state AS recipient_state
          FROM messaging_history_order h
          JOIN messages m ON m.organization_id = h.organization_id AND m.id = h.message_id
          {FIRST_RECIPIENT_JOIN}
@@ -49,8 +58,8 @@ pub(in crate::messaging) fn install(db: &Connection) -> rusqlite::Result<()> {
         ("history_insert", "INSERT", ""),
         (
             "history_update",
-            "UPDATE OF wire_seq",
-            "WHEN new.wire_seq IS NOT old.wire_seq",
+            "UPDATE OF wire_seq, thread_id",
+            "WHEN (new.wire_seq, new.thread_id) IS NOT (old.wire_seq, old.thread_id)",
         ),
     ] {
         install_refresh(
@@ -103,6 +112,31 @@ pub(in crate::messaging) fn install(db: &Connection) -> rusqlite::Result<()> {
     Ok(())
 }
 
+pub(in crate::messaging) fn has_thread_order(db: &Connection) -> rusqlite::Result<bool> {
+    db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name = 'messaging_mailbox_participants_thread_by_page')",
+        [],
+        |row| row.get(0),
+    )
+}
+
+pub(in crate::messaging) fn ensure_thread_order(db: &Connection) -> rusqlite::Result<()> {
+    if has_thread_order(db)? {
+        return Ok(());
+    }
+    db.execute_batch(
+        "DROP TRIGGER IF EXISTS messaging_mailbox_participants_history_insert;
+         DROP TRIGGER IF EXISTS messaging_mailbox_participants_history_update;
+         DROP TRIGGER IF EXISTS messaging_mailbox_participants_message;
+         DROP TRIGGER IF EXISTS messaging_mailbox_participants_recipient_insert;
+         DROP TRIGGER IF EXISTS messaging_mailbox_participants_recipient_update;
+         DROP TRIGGER IF EXISTS messaging_mailbox_participants_recipient_delete;
+         DROP VIEW IF EXISTS messaging_mailbox_participant_rows;
+         DROP TABLE IF EXISTS messaging_mailbox_participants;",
+    )?;
+    install(db)
+}
+
 fn install_refresh(
     db: &Connection,
     trigger: &str,
@@ -132,34 +166,39 @@ pub(super) fn headers(
 ) -> Result<Vec<MessageHeader>, EngineError> {
     let (index, filter) = if query.unread_only {
         (
-            " INDEXED BY messaging_mailbox_participants_unread",
+            "unread",
             " AND (h.recipient_state = 'unread' OR h.recipient_state IS NULL)
               AND coalesce(s.state, 'unread') = 'unread'",
         )
     } else if !query.include_snoozed {
         (
-            " INDEXED BY messaging_mailbox_participants_unsnoozed",
+            "unsnoozed",
             " AND h.recipient_state IS NOT 'snoozed' AND s.state IS NOT 'snoozed'",
         )
     } else {
-        (" INDEXED BY messaging_mailbox_participants_by_page", "")
+        ("by_page", "")
+    };
+    let mut values = vec![text(scope), text(participant.as_str())];
+    let (index_prefix, thread_filter) = if let Some(thread) = query.thread_id {
+        values.push(text(thread));
+        (
+            "messaging_mailbox_participants_thread",
+            " AND h.thread_id = ?3",
+        )
+    } else {
+        ("messaging_mailbox_participants", "")
     };
     let sql = format!(
         "SELECT {MSG_SELECT}, h.wire_seq, {}
-         FROM messaging_mailbox_participants h{index}
+         FROM messaging_mailbox_participants h INDEXED BY {index_prefix}_{index}
          CROSS JOIN messages m ON m.organization_id = h.organization_id AND m.id = h.message_id
          {LOCAL_META_JOIN}
          {FIRST_RECIPIENT_JOIN}
          WHERE h.organization_id = ?1 AND h.participant_id = ?2
          AND (coalesce(m.sender_employee_id, 'office') = ?2
               OR coalesce(s.employee_id, m.conversation_id) = ?2)
-         {filter}",
+         {filter}{thread_filter}",
         qualified_state_columns(),
     );
-    page(
-        db,
-        sql,
-        vec![text(scope), text(participant.as_str())],
-        query,
-    )
+    page(db, sql, values, query)
 }

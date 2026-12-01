@@ -167,6 +167,7 @@ fwd_read!(MessagingRead for BoxedTx, BoxedSnapshot {
     mailbox_message(message_id: &str) -> Option<crate::messaging::ports::MailboxMessage>;
     mailbox_reply_for_ask(message_id: &str, responder: &str) -> Option<crate::messaging::ports::MailboxMessage>;
     message_position(conversation_id: &Id, message_id: Option<&str>) -> Option<crate::messaging::ports::MessagePosition>;
+    message_position_at_sequence(conversation_id: &Id, sequence: u64) -> Option<crate::messaging::ports::MessagePosition>;
     thread_authors(conversation_id: &Id, root_id: &str) -> Vec<Id>;
     thread_activity(conversation_id: &Id, roots: &[&str]) -> BTreeMap<String, crate::messaging::ports::ThreadActivity>;
     chat_message_details(message_ids: &[&str]) -> BTreeMap<String, crate::messaging::ports::ChatMessageDetails>;

@@ -246,7 +246,19 @@ fn messaging_query_index_upgrade_preserves_backward_cursors() {
     };
     assert!(older.cursor.is_some());
     let before = fx.list(&sender, older.clone()).unwrap();
-    assert_eq!(ids(&before), [&messages[0], &messages[2]]);
+    assert_eq!(ids(&before), [&messages[3], &messages[0]]);
+    assert!(before.next_cursor.is_some());
+    let oldest = fx
+        .list(
+            &sender,
+            ChatMessagesParams {
+                cursor: before.next_cursor,
+                ..older.clone()
+            },
+        )
+        .unwrap();
+    assert_eq!(ids(&oldest), [&messages[1]]);
+    assert_eq!(oldest.next_cursor, None);
     let mailbox = |store: &OfficeStore, cursor| {
         store
             .read(ListMailboxHeadersRead {
@@ -280,9 +292,12 @@ fn messaging_query_index_upgrade_preserves_backward_cursors() {
         .projection_path();
     let messaging_path = projection.parent().unwrap().join("protected/messaging.db");
     let db = rusqlite::Connection::open(&messaging_path).unwrap();
-    // Reopen a layout-3 database without the new recipient-scope marker first.
-    db.execute_batch("DROP INDEX messaging_recipient_notify_sweep;")
-        .unwrap();
+    // Reopen a layout-3 database missing the recipient and participant index markers.
+    db.execute_batch(
+        "DROP INDEX messaging_recipient_notify_sweep;
+         DROP INDEX messaging_mailbox_participants_thread_by_page;",
+    )
+    .unwrap();
     drop(db);
     fx.store = place.reopen(sqlite_engine());
     assert_eq!(fx.list(&sender, older.clone()).unwrap(), before);

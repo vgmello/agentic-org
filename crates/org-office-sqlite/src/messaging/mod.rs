@@ -228,6 +228,7 @@ fn install_additional_query_indexes(db: &Connection) -> rusqlite::Result<()> {
     watcher::install_context_blocks(db)?;
     unread::install_deadlines(db)?;
     inbox::ensure_recipient_scopes(db)?;
+    mailbox::ensure_participant_thread_order(db)?;
     if !has_owner_unread_index(db)? {
         mailbox::install_owner_unread_order(db)?;
     }
@@ -245,7 +246,8 @@ fn ensure_query_layout(db: &Connection) -> Result<(), EngineError> {
                     && history::has_sender_order(db)?
                     && watcher::has_eager_context_blocks(db)?
                     && unread::has_deadlines(db)?
-                    && inbox::has_recipient_scopes(db)? =>
+                    && inbox::has_recipient_scopes(db)?
+                    && mailbox::has_participant_thread_order(db)? =>
             {
                 inbox::classify_read_requests(db)
             }

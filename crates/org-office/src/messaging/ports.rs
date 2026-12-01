@@ -55,6 +55,7 @@ pub struct ConversationActivity {
 pub struct ConversationMessageFilter<'a> {
     pub after_time: Option<&'a str>,
     pub after_position: Option<&'a MessagePosition>,
+    pub before_position: Option<&'a MessagePosition>,
     pub before_sequence: Option<u64>,
     pub thread_id: Option<&'a str>,
     pub skip_sender: Option<&'a Id>,
@@ -281,6 +282,12 @@ pub trait MessagingRead: ProjectsRead {
         &self,
         conversation_id: &Id,
         message_id: Option<&str>,
+    ) -> Result<Option<MessagePosition>, EngineError>;
+    /// The chronological position of a unique wire sequence in this conversation.
+    fn message_position_at_sequence(
+        &self,
+        conversation_id: &Id,
+        sequence: u64,
     ) -> Result<Option<MessagePosition>, EngineError>;
     /// Employee senders who authored the root or replied in the thread.
     fn thread_authors(&self, conversation_id: &Id, root_id: &str) -> Result<Vec<Id>, EngineError>;

@@ -1398,22 +1398,35 @@ fn profile_steps(db: &mut Connection) -> Arc<AtomicUsize> {
 fn participant_thread_page_seeks_without_enumerating_unrelated_mailbox_history() {
     let viewer = Id::parse(VIEWER).unwrap();
     let sender = Id::parse(SENDER).unwrap();
-    let unrelated = Id::parse(OFFICE).unwrap();
+    let other_sender = Id::parse(OFFICE).unwrap();
     let root = format!("01900000-0000-7000-8000-{:012x}", 1001);
     let mut costs = Vec::new();
     for size in [400, 10_000] {
         let (mut db, _dir) = fixture(size);
+        // The newest items in this thread belong to a different participant.
         db.execute(
-            "UPDATE messages SET thread_root_id = ?2
-             WHERE organization_id = ?1 AND origin_sequence BETWEEN 21 AND 221
-               AND origin_sequence % 20 = 1",
-            params![ORG, root],
+            "INSERT INTO messaging_employees VALUES (?1, ?2)",
+            params![ORG, other_sender.as_str()],
+        )
+        .unwrap();
+        db.execute(
+            "UPDATE messages SET thread_root_id = ?2,
+                 sender_employee_id = CASE WHEN origin_sequence > 221 THEN ?3 ELSE sender_employee_id END
+             WHERE organization_id = ?1 AND origin_sequence >= 21 AND origin_sequence % 20 = 1",
+            params![ORG, root, other_sender.as_str()],
+        )
+        .unwrap();
+        db.execute(
+            "DELETE FROM message_recipient_states
+             WHERE organization_id = ?1 AND employee_id = ?2
+               AND origin_sequence > 221 AND origin_sequence % 20 = 1",
+            params![ORG, VIEWER],
         )
         .unwrap();
         // Publishing the local sequence refreshes the derived thread key.
         db.execute(
             "UPDATE messaging_local_meta SET local_seq = local_seq
-             WHERE organization_id = ?1 AND local_seq BETWEEN 21 AND 221 AND local_seq % 20 = 1",
+             WHERE organization_id = ?1 AND local_seq >= 21 AND local_seq % 20 = 1",
             [ORG],
         )
         .unwrap();
@@ -1425,14 +1438,14 @@ fn participant_thread_page_seeks_without_enumerating_unrelated_mailbox_history()
             thread_id: Some(&root),
             unread_only: false,
             include_snoozed: false,
-            cursor: Some(201),
+            cursor: Some(u64::try_from(size + 1).unwrap()),
             limit: 5,
         };
         let page = mailbox::headers(&db, ORG, query).unwrap();
         costs.push(steps.load(Ordering::Relaxed));
         assert_eq!(
             page.iter().map(|row| row.local_seq).collect::<Vec<_>>(),
-            [181, 161, 141, 121, 101]
+            [221, 201, 181, 161, 141]
         );
         assert_eq!(
             mailbox::headers(
@@ -1446,16 +1459,17 @@ fn participant_thread_page_seeks_without_enumerating_unrelated_mailbox_history()
             .unwrap(),
             page
         );
-        assert!(mailbox::headers(
+        let other_page = mailbox::headers(
             &db,
             ORG,
             MailboxHeaderQuery {
-                participant: Some(&unrelated),
+                participant: Some(&other_sender),
                 ..query
-            }
+            },
         )
-        .unwrap()
-        .is_empty());
+        .unwrap();
+        assert_eq!(other_page.len(), 5);
+        assert!(other_page.iter().all(|row| row.local_seq > 221));
     }
     assert!(costs[1] < costs[0] + 1_500, "{costs:?}");
 }

@@ -7,7 +7,7 @@ use org_office::messaging::{
 };
 use org_proto::msg::MessageLifecycleState;
 use org_store::{EngineError, Id};
-use rusqlite::{functions::FunctionFlags, params, types::Value, Connection, Row};
+use rusqlite::{functions::FunctionFlags, types::Value, Connection, Row};
 
 use super::super::{
     failed,
@@ -384,25 +384,43 @@ pub(super) fn visit_notification_deliveries(
     visit: &mut dyn FnMut(InboxDelivery),
 ) -> Result<(), EngineError> {
     let now_ms = snoozes.now_ms.map(whole).transpose()?;
-    let mut query = || -> rusqlite::Result<()> {
-        let sql = format!(
-            "WITH unread_keys AS (
+    let mut values = vec![
+        text(scope),
+        text(employee.as_str()),
+        Value::Integer(i64::from(snoozes.after_task)),
+        now_ms.unwrap_or(Value::Null),
+    ];
+    // The after-task hot path already includes all unread deliveries. Prepare
+    // only its simple scoped query in that mode.
+    let unread_states = if snoozes.after_task && !urgent_only {
+        format!(
+            "SELECT {STATE_SELECT} FROM message_recipient_states INDEXED BY message_recipient_unread_claim
+               WHERE organization_id = ?1 AND employee_id = ?2 AND state = 'unread'"
+        )
+    } else {
+        values.extend([
+            Value::Integer(i64::from(urgent_only)),
+            text(sweep_before_utc),
+        ]);
+        format!(
+            "SELECT {STATE_SELECT} FROM (
                  SELECT message_id AS candidate_id FROM messaging_recipient_order
                    INDEXED BY messaging_recipient_notify_urgent
-                   WHERE organization_id = ?1 AND employee_id = ?2 AND state = 'unread'
-                     AND notify_urgent = 1 AND (NOT ?3 OR ?5)
+                   WHERE organization_id = ?1 AND employee_id = ?2 AND state = 'unread' AND notify_urgent = 1
                  UNION ALL
                  SELECT message_id FROM messaging_recipient_order INDEXED BY messaging_recipient_notify_sweep
                    WHERE organization_id = ?1 AND employee_id = ?2 AND state = 'unread'
                      AND notify_urgent = 0 AND notify_untriaged = 1
-                     AND NOT ?3 AND NOT ?5 AND notify_created_at COLLATE BINARY < ?6
-             ), eligible AS (
-                 SELECT {STATE_SELECT} FROM message_recipient_states
-                   WHERE organization_id = ?1 AND employee_id = ?2 AND state = 'unread' AND ?3 AND NOT ?5
-                 UNION ALL
-                 SELECT {STATE_SELECT} FROM unread_keys CROSS JOIN message_recipient_states candidate
-                   ON candidate.organization_id = ?1 AND candidate.employee_id = ?2
-                     AND candidate.message_id = unread_keys.candidate_id
+                     AND NOT ?5 AND notify_created_at COLLATE BINARY < ?6
+             ) unread_keys CROSS JOIN message_recipient_states candidate
+                ON candidate.organization_id = ?1 AND candidate.employee_id = ?2
+                  AND candidate.message_id = unread_keys.candidate_id"
+        )
+    };
+    let mut query = || -> rusqlite::Result<()> {
+        let sql = format!(
+            "WITH eligible AS (
+                 {unread_states}
                  UNION ALL
                  SELECT {STATE_SELECT} FROM message_recipient_states INDEXED BY messaging_snooze_after_task
                    WHERE organization_id = ?1 AND employee_id = ?2 AND state = 'snoozed'
@@ -424,17 +442,7 @@ pub(super) fn visit_notification_deliveries(
             delivery_select()
         );
         let mut statement = db.prepare_cached(&sql)?;
-        for row in statement.query_map(
-            params![
-                scope,
-                employee.as_str(),
-                snoozes.after_task,
-                now_ms,
-                urgent_only,
-                sweep_before_utc
-            ],
-            delivery_row,
-        )? {
+        for row in statement.query_map(rusqlite::params_from_iter(values.iter()), delivery_row)? {
             visit(row?);
         }
         Ok(())

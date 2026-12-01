@@ -13,7 +13,10 @@ use super::super::organization::{all, number, one, text};
 use super::rows::{message_row, recipient_state_at, MSG_SELECT, STATE_SELECT};
 
 mod participant_order;
-pub(super) use participant_order::install as install_participant_order;
+pub(super) use participant_order::{
+    ensure_thread_order as ensure_participant_thread_order,
+    has_thread_order as has_participant_thread_order, install as install_participant_order,
+};
 
 const FIRST_RECIPIENT_JOIN: &str = " LEFT JOIN message_recipient_states s
     ON s.organization_id = m.organization_id AND s.message_id = m.id AND s.employee_id = (
@@ -138,7 +141,7 @@ pub(super) fn headers(
     scope: &str,
     query: MailboxHeaderQuery<'_>,
 ) -> Result<Vec<MessageHeader>, EngineError> {
-    if let (None, None, Some(participant)) = (query.inbox, query.thread_id, query.participant) {
+    if let (None, Some(participant)) = (query.inbox, query.participant) {
         return participant_order::headers(db, scope, participant, query);
     }
     let state_columns = qualified_state_columns();
