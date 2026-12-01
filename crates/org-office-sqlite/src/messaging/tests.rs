@@ -1817,9 +1817,13 @@ fn catchup_skips_long_self_authored_history_before_selecting_the_page() {
                 .unwrap()
                 .collect::<Result<Vec<_>, _>>()
                 .unwrap();
+            let sender_index = if shape.top_level_only {
+                "messaging_history_sender_order_top_level"
+            } else {
+                "messaging_history_sender_order"
+            };
             assert!(
-                plan.iter()
-                    .any(|line| line.contains("messaging_history_sender_order")),
+                plan.iter().any(|line| line.contains(sender_index)),
                 "{plan:?}"
             );
             assert!(
@@ -1873,9 +1877,18 @@ fn catchup_skips_long_self_authored_history_before_selecting_the_page() {
         empty_costs.push(steps.swap(0, Ordering::Relaxed));
         db.execute(
             "UPDATE messages SET thread_root_id = (SELECT id FROM messages
-                 WHERE organization_id = ?1 AND origin_sequence = 40)
-              WHERE organization_id = ?1 AND origin_sequence = 20",
-            [ORG],
+                 WHERE organization_id = ?1 AND origin_sequence = 40),
+                 sender_employee_id = ?3, sender_kind = 'employee', sender_office_id = NULL,
+                 also_in_channel = 0
+              WHERE organization_id = ?1 AND conversation_id = ?2 AND origin_sequence != 40",
+            params![ORG, conversation.as_str(), VIEWER],
+        )
+        .unwrap();
+        db.execute(
+            "UPDATE messaging_local_meta SET local_seq = local_seq WHERE organization_id = ?1
+              AND message_id IN (SELECT id FROM messages WHERE organization_id = ?1
+                                 AND conversation_id = ?2)",
+            params![ORG, conversation.as_str()],
         )
         .unwrap();
         steps.store(0, Ordering::Relaxed);
@@ -1885,6 +1898,16 @@ fn catchup_skips_long_self_authored_history_before_selecting_the_page() {
             .eq([40]));
         assert_eq!(count(top_level), 1);
         empty_costs.push(steps.load(Ordering::Relaxed));
+        db.execute(
+            "UPDATE messages SET also_in_channel = 1 WHERE organization_id = ?1 AND origin_sequence = 20",
+            [ORG],
+        )
+        .unwrap();
+        assert!(page(top_level)
+            .iter()
+            .map(|message| message.local_seq)
+            .eq([20, 40]));
+        assert_eq!(count(top_level), 2);
         costs.push(empty_costs);
     }
     for (small, large) in costs[0].iter().zip(&costs[1]) {
@@ -2136,7 +2159,7 @@ fn unread_peek_seeks_due_expirations_without_scanning_live_deliveries() {
         let first = peek("2026-12-01T00:00:01.000Z");
         assert!(first.expired_ids.is_empty());
         assert_eq!(first.current.unwrap().local_seq, 1);
-        costs.push(steps.load(Ordering::Relaxed));
+        let future_cost = steps.load(Ordering::Relaxed);
 
         db.execute(
             "UPDATE messages SET ttl_ms = 8000, expires_at = CASE WHEN origin_sequence = 2
@@ -2160,8 +2183,75 @@ fn unread_peek_seeks_due_expirations_without_scanning_live_deliveries() {
         let unknown_now = peek("not a time");
         assert_eq!(unknown_now.expired_ids.len(), 100);
         assert_eq!(unknown_now.current.unwrap().local_seq, 3);
+        let pre_epoch = peek("1960-01-01T00:00:00.000Z");
+        assert_eq!(pre_epoch.expired_ids, unknown_now.expired_ids);
+        assert_eq!(pre_epoch.current.unwrap().local_seq, 3);
+        db.execute(
+            "UPDATE messages SET expires_at = '1969-12-31T23:59:59.999Z'
+              WHERE organization_id = ?1 AND origin_sequence = 1",
+            [ORG],
+        )
+        .unwrap();
+        let epoch = peek("1970-01-01T00:00:00.000Z");
+        assert_eq!(epoch.expired_ids, [id(1), id(2)]);
+        assert_eq!(epoch.current.unwrap().local_seq, 3);
+
+        db.execute(
+            "UPDATE message_recipient_states SET expired_waiting_person = 0
+              WHERE organization_id = ?1 AND employee_id = ?2 AND origin_sequence = 3",
+            params![ORG, VIEWER],
+        )
+        .unwrap();
+        db.execute(
+            "UPDATE messages SET expires_at = '2026-12-01T00:00:00.000Z' WHERE organization_id = ?1",
+            [ORG],
+        )
+        .unwrap();
+        let expected = (1..=100).map(id).collect::<Vec<_>>();
+        steps.store(0, Ordering::Relaxed);
+        let due = peek("2026-12-01T00:00:02.000Z");
+        assert!(due.current.is_none());
+        assert_eq!(due.expired_ids, expected);
+        let due_cost = steps.load(Ordering::Relaxed);
+
+        let midpoint = i64::try_from(size / 2).unwrap();
+        db.execute(
+            "UPDATE messages SET expires_at = '2030-01-01T00:00:00.000Z'
+              WHERE organization_id = ?1 AND origin_sequence > ?2",
+            params![ORG, midpoint],
+        )
+        .unwrap();
+        steps.store(0, Ordering::Relaxed);
+        let mixed = peek("2026-12-01T00:00:02.000Z");
+        assert_eq!(
+            mixed.current.unwrap().local_seq,
+            u64::try_from(midpoint + 1).unwrap()
+        );
+        assert_eq!(mixed.expired_ids, expected);
+        costs.push([future_cost, due_cost, steps.load(Ordering::Relaxed)]);
+
+        db.execute(
+            "UPDATE messages SET sender_employee_id = ?2, priority = 'high',
+               expires_at = '2026-12-01T00:00:00.000Z'
+              WHERE organization_id = ?1 AND origin_sequence = ?3",
+            params![ORG, VIEWER, midpoint + 1],
+        )
+        .unwrap();
+        let filtered = inbox::peek(
+            &db,
+            ORG,
+            &viewer,
+            Some(VIEWER),
+            true,
+            "2026-12-01T00:00:02.000Z",
+        )
+        .unwrap();
+        assert!(filtered.current.is_none());
+        assert_eq!(filtered.expired_ids, [id(midpoint + 1)]);
     }
-    assert!(costs[0] > 0 && costs[1] < costs[0] + 1_500, "{costs:?}");
+    for (small, large) in costs[0].iter().zip(&costs[1]) {
+        assert!(*small > 0 && *large < small + 1_500, "{costs:?}");
+    }
 }
 
 #[test]

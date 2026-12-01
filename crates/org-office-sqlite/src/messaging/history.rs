@@ -16,11 +16,14 @@ const MESSAGE_JOIN: &str =
 const LOCAL_META_JOIN: &str = " LEFT JOIN messaging_local_meta lm ON lm.organization_id = m.organization_id AND lm.message_id = m.id";
 const WIRE_SEQUENCE: &str = "h.wire_seq";
 const SENDER_ORDER_INDEX: &str = "messaging_history_sender_order";
+const TOP_LEVEL_SENDER_ORDER_INDEX: &str = "messaging_history_sender_order_top_level";
+const TOP_LEVEL_MESSAGE: &str =
+    "(m.thread_root_id IS NULL OR m.thread_root_id = m.id OR m.also_in_channel = 1)";
 
 pub(super) fn has_sender_order(db: &Connection) -> rusqlite::Result<bool> {
     db.query_row(
-        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name = ?1)",
-        [SENDER_ORDER_INDEX],
+        "SELECT count(*) = 2 FROM sqlite_schema WHERE name IN (?1, ?2)",
+        [SENDER_ORDER_INDEX, TOP_LEVEL_SENDER_ORDER_INDEX],
         |row| row.get(0),
     )
 }
@@ -29,6 +32,29 @@ pub(super) fn install_sender_order(db: &Connection) -> rusqlite::Result<()> {
     db.execute_batch(&format!(
         "CREATE INDEX IF NOT EXISTS {SENDER_ORDER_INDEX} ON messaging_history_order
            (organization_id, conversation_id, sender_employee_id, created_at, local_seq, message_id);"
+    ))?;
+    if has_sender_order(db)? {
+        return Ok(());
+    }
+    let index_keys =
+        "organization_id, conversation_id, sender_employee_id, created_at, local_seq, message_id";
+    let top_level = format!(
+        "EXISTS(SELECT 1 FROM messages m WHERE m.organization_id = messaging_history_order.organization_id
+                  AND m.id = messaging_history_order.message_id AND {TOP_LEVEL_MESSAGE})"
+    );
+    let update = format!("UPDATE messaging_history_order SET top_level = {top_level}");
+    db.execute_batch(&format!(
+        "ALTER TABLE messaging_history_order ADD COLUMN top_level INTEGER NOT NULL DEFAULT 0;
+         {update} WHERE {top_level};
+         CREATE INDEX {TOP_LEVEL_SENDER_ORDER_INDEX} ON messaging_history_order ({index_keys})
+           WHERE top_level = 1;
+         CREATE TRIGGER messaging_history_top_level_insert AFTER INSERT ON messaging_history_order
+           BEGIN {update} WHERE organization_id = new.organization_id AND message_id = new.message_id
+               AND {top_level}; END;
+         CREATE TRIGGER messaging_history_top_level_visibility
+           AFTER UPDATE OF thread_root_id, also_in_channel ON messages
+           WHEN new.thread_root_id IS NOT old.thread_root_id OR new.also_in_channel IS NOT old.also_in_channel
+           BEGIN {update} WHERE organization_id = new.organization_id AND message_id = new.id; END;"
     ))
 }
 
@@ -157,9 +183,8 @@ fn filtered(
     }
     if !wire_block {
         if filter.top_level_only {
-            sql.push_str(
-                " AND (m.thread_root_id IS NULL OR m.thread_root_id = m.id OR m.also_in_channel = 1)",
-            );
+            sql.push_str(" AND ");
+            sql.push_str(TOP_LEVEL_MESSAGE);
         }
         for (column, want) in [
             ("has_image", filter.attachments.has_image),
@@ -215,17 +240,28 @@ fn can_seek_catchup_sender(filter: ConversationMessageFilter<'_>) -> bool {
     filter.thread_id.is_none() && filter.attachments.is_none() && filter.before_sequence.is_none()
 }
 
+fn sender_index(top_level_only: bool) -> (&'static str, &'static str) {
+    if top_level_only {
+        (TOP_LEVEL_SENDER_ORDER_INDEX, " AND h.top_level = 1")
+    } else {
+        (SENDER_ORDER_INDEX, "")
+    }
+}
+
 // Move to the next distinct key with one seek. Even a sender with a long history
 // occupies one step, and an empty string is the projected sender of office posts.
-fn catchup_senders() -> String {
+fn catchup_senders(top_level_only: bool) -> String {
+    let (index, visibility) = sender_index(top_level_only);
+    let scope = format!(
+        "FROM messaging_history_order h INDEXED BY {index}
+          WHERE h.organization_id = ?1 AND h.conversation_id = ?2{visibility}"
+    );
     format!(
         "WITH RECURSIVE senders(sender) AS (
-           SELECT (SELECT sender_employee_id FROM messaging_history_order INDEXED BY {SENDER_ORDER_INDEX}
-                    WHERE organization_id = ?1 AND conversation_id = ?2 ORDER BY sender_employee_id LIMIT 1)
+           SELECT (SELECT h.sender_employee_id {scope} ORDER BY h.sender_employee_id LIMIT 1)
            UNION ALL
-           SELECT (SELECT sender_employee_id FROM messaging_history_order INDEXED BY {SENDER_ORDER_INDEX}
-                    WHERE organization_id = ?1 AND conversation_id = ?2 AND sender_employee_id > senders.sender
-                    ORDER BY sender_employee_id LIMIT 1)
+           SELECT (SELECT h.sender_employee_id {scope} AND h.sender_employee_id > senders.sender
+                    ORDER BY h.sender_employee_id LIMIT 1)
              FROM senders WHERE senders.sender IS NOT NULL
          )"
     )
@@ -235,9 +271,11 @@ fn sender_window(
     filter: ConversationMessageFilter<'_>,
     args: &mut Vec<Value>,
 ) -> Result<String, EngineError> {
+    let (index, visibility) = sender_index(filter.top_level_only);
     let mut window = format!(
-        "FROM messaging_history_order h INDEXED BY {SENDER_ORDER_INDEX}
-         WHERE h.organization_id = ?1 AND h.conversation_id = ?2 AND h.sender_employee_id = senders.sender"
+        "FROM messaging_history_order h INDEXED BY {index}
+         WHERE h.organization_id = ?1 AND h.conversation_id = ?2
+           AND h.sender_employee_id = senders.sender{visibility}"
     );
     if let Some(after) = filter.after_time {
         args.push(text(after));
@@ -254,14 +292,6 @@ fn sender_window(
             " AND (h.created_at, h.local_seq, h.message_id) > (?{at}, ?{}, ?{})",
             at + 1,
             at + 2,
-        ));
-    }
-    if filter.top_level_only {
-        window.push_str(&format!(
-            " AND EXISTS (SELECT 1 FROM messaging_history_wire_blocks b
-                 WHERE b.organization_id = h.organization_id AND b.message_id = h.message_id
-                   AND b.shift = {} AND (b.page_flags & 4) = 4)",
-            WIRE_BLOCK_SHIFTS[0],
         ));
     }
     Ok(window)
@@ -293,7 +323,7 @@ pub(super) fn sender_key_statement(
                   ORDER BY h.created_at {order}, h.local_seq {order}, h.message_id {order} LIMIT ?{cap}
                )
              )) candidate WHERE senders.sender <> ?3",
-        catchup_senders(),
+        catchup_senders(filter.top_level_only),
     );
     Ok((sql, args))
 }
@@ -410,9 +440,7 @@ pub(super) fn install_wire_blocks(db: &Connection) -> rusqlite::Result<()> {
     let positions = format!(
         "SELECT h.organization_id, h.message_id, h.conversation_id, h.thread_id,
                 h.created_at, h.local_seq, levels.column1, h.wire_seq >> levels.column1,
-                h.has_image + 2 * h.has_file + CASE
-                    WHEN m.thread_root_id IS NULL OR m.thread_root_id = m.id OR m.also_in_channel = 1
-                    THEN 4 ELSE 0 END
+                h.has_image + 2 * h.has_file + CASE WHEN {TOP_LEVEL_MESSAGE} THEN 4 ELSE 0 END
            FROM messaging_history_order h
            JOIN messages m ON m.organization_id = h.organization_id AND m.id = h.message_id
            CROSS JOIN (VALUES {shifts}) levels"
@@ -658,7 +686,7 @@ pub(super) fn count(
         let sql = format!(
             "{} SELECT coalesce(sum((SELECT count(*) {window})), 0)
                FROM senders WHERE senders.sender <> ?3",
-            catchup_senders(),
+            catchup_senders(filter.top_level_only),
         );
         return Ok(one(db, &sql, args, |row| number(row, 0))?.unwrap_or_default());
     }
