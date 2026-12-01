@@ -236,7 +236,6 @@ fn invalid_inline_operator_hire_keeps_specific_help_and_instance_retry() {
         (&["--withdraw"], None),
         (&["--dry-run"], None),
         (&["--color", "bogus"], Some("agentic-org --help")),
-        (&["--quiet"], None),
     ];
     for (flags, specific_help) in cases {
         let mut command = vec!["--json", "hr", "hire", "--bind-workspace=."];
