@@ -56,7 +56,9 @@ test(
 		const conditionalStatus = browserName === 'webkit' ? 200 : 304;
 		await page.emulateMedia({ reducedMotion: 'reduce' });
 		const requests: { method: string; query: URLSearchParams }[] = [];
-		const commandIds: string[] = [];
+		const privateRegistrations: Record<string, unknown>[] = [];
+		const projectRegistrations: Record<string, unknown>[] = [];
+		let uploads = 0;
 		let file: Record<string, unknown> | undefined;
 		let savedProjectFile: Record<string, unknown> | undefined;
 		let nextUploadId = uploadId;
@@ -64,6 +66,7 @@ test(
 		await page.route(`**${base}/attachments`, async (route) => {
 			expect(route.request().headers()['x-attachment-filename']).toBe('draft.docx');
 			expect(route.request().headers()['x-org-session-proof']).toBeTruthy();
+			uploads++;
 			await route.fulfill({
 				status: 201,
 				json: { result: { ...baseFile, upload_id: nextUploadId } }
@@ -135,14 +138,25 @@ test(
 					target_id: projectId,
 					title: 'Project handover'
 				});
-				savedProjectFile = {
-					...baseFile,
-					id: savedProjectId,
-					title: body.title,
-					scope: 'shared',
-					target_kind: 'project',
-					target_id: projectId
-				};
+				projectRegistrations.push(body);
+				if (projectRegistrations.length === 1) {
+					savedProjectFile = {
+						...baseFile,
+						id: savedProjectId,
+						title: body.title,
+						description: body.description,
+						artifact_status: body.artifact_status,
+						scope: 'shared',
+						target_kind: 'project',
+						target_id: projectId
+					};
+					await route.fulfill({
+						status: 503,
+						json: { error: { code: 'unavailable', message: 'Project save reply was lost.' } }
+					});
+					return;
+				}
+				expect(body).toEqual(projectRegistrations[0]);
 				await route.fulfill({ status: 201, json: { result: { attachment: savedProjectFile } } });
 				return;
 			}
@@ -153,22 +167,24 @@ test(
 					title: 'Private draft'
 				});
 				expect(body).not.toHaveProperty('target_id');
-				commandIds.push(body.command_id);
-				if (commandIds.length === 1) {
+				privateRegistrations.push(body);
+				if (privateRegistrations.length === 1) {
+					file = {
+						...baseFile,
+						id: privateId,
+						scope: 'user_private',
+						target_kind: 'user_private',
+						title: body.title,
+						description: body.description,
+						artifact_status: body.artifact_status
+					};
 					await route.fulfill({
 						status: 503,
-						json: { error: { code: 'unavailable', message: 'Try saving again.' } }
+						json: { error: { code: 'unavailable', message: 'Private save reply was lost.' } }
 					});
 					return;
 				}
-				file = {
-					...baseFile,
-					id: privateId,
-					scope: 'user_private',
-					target_kind: 'user_private',
-					title: body.title,
-					description: ' Draft notes\nSecond line\n'
-				};
+				expect(body).toEqual(privateRegistrations[0]);
 			} else {
 				expect(method).toBe('PATCH');
 				expect(url.pathname.endsWith(privateId)).toBe(true);
@@ -202,14 +218,24 @@ test(
 			.setInputFiles({ name: 'draft.docx', mimeType: mime, buffer: contents });
 		await expect(page.getByTestId('staged-attachment')).toHaveAttribute('data-status', 'ready');
 		await page.getByLabel('Title (optional)').fill('Private draft');
+		await page.getByLabel('Description', { exact: true }).fill(' Draft notes\nSecond line\n');
 		await page.getByRole('button', { name: 'Save file', exact: true }).click();
-		await expect(page.getByRole('alert').filter({ hasText: 'Try saving again.' })).toBeVisible();
-		await page.getByRole('button', { name: 'Save file', exact: true }).click();
+		await expect(
+			page.getByRole('alert').filter({ hasText: 'Private save reply was lost.' })
+		).toBeVisible();
+		await expect(page.getByRole('heading', { name: 'Private draft' })).toHaveCount(0);
+		await expect(page.getByLabel('Title (optional)')).toBeDisabled();
+		await expect(page.getByLabel('Description', { exact: true })).toBeDisabled();
+		await expect(page.getByLabel('Status', { exact: true })).toBeDisabled();
+		await expect(page.getByRole('button', { name: 'Choose file' })).toBeDisabled();
+		await expect(page.getByRole('button', { name: 'Remove draft.docx' })).toBeDisabled();
+		await page.getByRole('button', { name: 'Retry original save', exact: true }).click();
 		await expect(page.getByRole('heading', { name: 'Private draft' })).toBeVisible();
 		await expect(
 			page.getByRole('status').filter({ hasText: 'Saved Private draft.' })
 		).toBeVisible();
-		expect(commandIds).toEqual([commandIds[0], commandIds[0]]);
+		expect(privateRegistrations).toHaveLength(2);
+		expect(uploads).toBe(1);
 
 		await page.getByRole('button', { name: 'Edit details for Private draft', exact: true }).click();
 		await expect(page.getByLabel('Title', { exact: true })).toBeFocused();
@@ -315,8 +341,22 @@ test(
 			.setInputFiles({ name: 'draft.docx', mimeType: mime, buffer: contents });
 		await expect(page.getByTestId('staged-attachment')).toHaveAttribute('data-status', 'ready');
 		await page.getByLabel('Title (optional)').fill('Project handover');
+		await page.getByLabel('Description', { exact: true }).fill('Release notes');
+		await page.getByLabel('Status', { exact: true }).selectOption('review');
 		await page.getByRole('button', { name: 'Save file', exact: true }).click();
+		await expect(
+			page.getByRole('alert').filter({ hasText: 'Project save reply was lost.' })
+		).toBeVisible();
+		await expect(page.getByRole('heading', { name: 'Project handover' })).toHaveCount(0);
+		await expect(page.getByLabel('Title (optional)')).toBeDisabled();
+		await expect(page.getByLabel('Description', { exact: true })).toBeDisabled();
+		await expect(page.getByLabel('Status', { exact: true })).toBeDisabled();
+		await expect(page.getByRole('button', { name: 'Choose file' })).toBeDisabled();
+		await expect(page.getByRole('button', { name: 'Remove draft.docx' })).toBeDisabled();
+		await page.getByRole('button', { name: 'Retry original save', exact: true }).click();
 		await expect(page.getByRole('heading', { name: 'Project handover' })).toBeVisible();
+		expect(projectRegistrations).toHaveLength(2);
+		expect(uploads).toBe(2);
 		expect(
 			requests
 				.filter(({ method }) => method === 'GET')
@@ -388,6 +428,97 @@ test(
 		await lightbox.getByRole('button', { name: /^Download / }).click();
 		await expect(retainedPreview).toHaveAttribute('data-status', 'error');
 		await expect(retainedPreview.getByRole('img')).toHaveCount(0);
+	}
+);
+
+test(
+	'TASK-98.5: an expired registration can replace the upload after exact replay',
+	{ tag: '@webkit' },
+	async ({ page }) => {
+		const registrations: Record<string, unknown>[] = [];
+		let uploads = 0;
+		let reads = 0;
+		let saved: Record<string, unknown> | undefined;
+		await page.route(`**${base}/attachments`, (route) =>
+			route.fulfill({
+				status: 201,
+				json: { result: { ...baseFile, upload_id: ++uploads === 1 ? uploadId : projectUploadId } }
+			})
+		);
+		await page.route(`**${base}/files**`, async (route) => {
+			if (route.request().method() === 'GET') {
+				reads++;
+				return route.fulfill({ json: { result: { attachments: saved ? [saved] : [] } } });
+			}
+			const body = route.request().postDataJSON();
+			registrations.push(body);
+			if (registrations.length === 1) {
+				return route.fulfill({
+					status: 503,
+					json: { error: { code: 'unavailable', message: 'File save could not be reached.' } }
+				});
+			}
+			if (registrations.length === 2 || registrations.length === 3) {
+				expect(body).toEqual(registrations[0]);
+				return route.fulfill({
+					status: 404,
+					json: {
+						error: {
+							code: 'not_found',
+							message:
+								registrations.length === 2 ? 'Organization not found.' : 'attachment not found'
+						}
+					}
+				});
+			}
+			expect(body).toMatchObject({ title: 'Replacement draft', upload_id: projectUploadId });
+			expect(body.command_id).not.toBe(registrations[0].command_id);
+			saved = {
+				...baseFile,
+				id: privateId,
+				scope: 'user_private',
+				target_kind: 'user_private',
+				title: body.title
+			};
+			return route.fulfill({ status: 201, json: { result: { attachment: saved } } });
+		});
+
+		await signInAsAdmin(page, [org]);
+		await enterMockedOrganization(page, org.name);
+		await visit(page, '/files');
+		await expect(page.getByText('No files here yet')).toBeVisible();
+		const fileInput = page.locator('input[type=file]');
+		const upload = { name: 'draft.docx', mimeType: mime, buffer: contents };
+		const title = page.getByLabel('Title (optional)');
+		const staged = page.getByTestId('staged-attachment');
+		const save = page.getByRole('button', { name: 'Save file', exact: true });
+		const retry = page.getByRole('button', { name: 'Retry original save', exact: true });
+		await fileInput.setInputFiles(upload);
+		await expect(staged).toHaveAttribute('data-status', 'ready');
+		await title.fill('Replacement draft');
+		await save.click();
+
+		await retry.click();
+		await expect(
+			page.getByRole('alert').filter({ hasText: 'Organization not found.' })
+		).toBeVisible();
+		await expect(title).toBeDisabled();
+		await expect(staged).toHaveAttribute('data-status', 'ready');
+		await retry.click();
+		await expect(
+			page.getByRole('alert').filter({ hasText: 'Choose the file again.' })
+		).toBeVisible();
+		await expect(staged).toHaveCount(0);
+		await expect(title).toHaveValue('Replacement draft');
+		await expect(title).toBeEnabled();
+		expect(reads).toBeGreaterThanOrEqual(2);
+
+		await fileInput.setInputFiles(upload);
+		await expect(staged).toHaveAttribute('data-status', 'ready');
+		await save.click();
+		await expect(page.getByRole('heading', { name: 'Replacement draft' })).toBeVisible();
+		expect(registrations).toHaveLength(4);
+		expect(uploads).toBe(2);
 	}
 );
 
@@ -473,10 +604,29 @@ test(
 			);
 		}
 
+		const retryAccess = page.getByRole('button', { name: 'Retry access check' });
+		const saveChanges = page.getByRole('button', { name: 'Save changes', exact: true });
 		await editOther.click();
 		await page.getByLabel('Title', { exact: true }).fill('Attempted update');
+		await page.getByLabel('Description', { exact: true }).fill('Unsaved project details');
+		await changeAccess('project-files-access-unavailable', false);
+		await saveChanges.click();
+		await expect(retryAccess).toBeEnabled();
+		await expect(saveChanges).toBeDisabled();
+		await expect(page.getByLabel('Title', { exact: true })).toHaveValue('Attempted update');
+		await expect(page.getByLabel('Description', { exact: true })).toHaveValue(
+			'Unsaved project details'
+		);
+		expect(attemptedWrites).toEqual([]);
+		await changeAccess('', false);
+		await retryAccess.focus();
+		await retryAccess.press('Enter');
+		await expect(saveChanges).toBeEnabled();
+		await expect(page.getByLabel('Title', { exact: true })).toHaveValue('Attempted update');
+		await expect(page.getByLabel('Title', { exact: true })).toBeFocused();
+
 		await changeAccess('viewer', false);
-		await page.getByRole('button', { name: 'Save changes', exact: true }).click();
+		await saveChanges.click();
 		await expect(page.getByRole('heading', { name: 'Edit file details' })).toHaveCount(0);
 		await expect(editOther).toHaveCount(0);
 
@@ -484,15 +634,32 @@ test(
 		await expect(page.getByRole('button', { name: 'Choose file' })).toBeEnabled();
 		await expect(editOwn).toBeEnabled();
 		await expect(editOther).toHaveCount(0);
-		await changeAccess('viewer', false);
-		await page.locator('input[type=file]').setInputFiles({
-			name: 'draft.docx',
-			mimeType: mime,
-			buffer: contents
-		});
-		await expect(add).toHaveCount(0);
-		await expect(page.getByTestId('staged-attachment')).toHaveCount(0);
+		await page.getByLabel('Title (optional)').fill('Binder');
+		await changeAccess('project-files-member,project-files-access-timeout', false);
+		const upload = { name: 'draft.docx', mimeType: mime, buffer: contents };
+		await page.locator('input[type=file]').setInputFiles(upload);
+		const staged = page.getByTestId('staged-attachment');
+		await expect(staged).toHaveAttribute('data-status', 'error');
+		await expect(page.getByLabel('Title (optional)')).toHaveValue('Binder');
+		await expect(retryAccess).toBeEnabled();
 		expect(attemptedWrites).toEqual([]);
+
+		await page.route(`**${base}/attachments`, (route) =>
+			route.fulfill({ status: 201, json: { result: { ...baseFile, upload_id: projectUploadId } } })
+		);
+		await changeAccess('project-files-member', false);
+		await retryAccess.click();
+		await page.getByRole('button', { name: 'Retry draft.docx' }).click();
+		await expect(staged).toHaveAttribute('data-status', 'ready');
+		await expect(page.getByLabel('Title (optional)')).toHaveValue('Binder');
+
+		await page.getByRole('button', { name: 'Remove draft.docx' }).click();
+		await expect(staged).toHaveCount(0);
+		await changeAccess('viewer', false);
+		await page.locator('input[type=file]').setInputFiles(upload);
+		await expect(add).toHaveCount(0);
+		await expect(staged).toHaveCount(0);
+		expect(attemptedWrites).toEqual([expect.stringMatching(/\/attachments$/)]);
 
 		await changeAccess('project-files-member', true);
 		await expect(editOwn).toBeEnabled();

@@ -5,6 +5,7 @@
 	import AttachmentGallery from '$lib/components/attachments/AttachmentGallery.svelte';
 	import { artifactStatusLabel, type StagedAttachment } from '$lib/components/attachments/model';
 	import { selectClass, textareaClass } from '$lib/components/classes';
+	import { returnFocus } from '$lib/components/focus';
 	import Loaded from '$lib/components/Loaded.svelte';
 	import SkeletonRows from '$lib/components/SkeletonRows.svelte';
 	import { Resource } from '$lib/components/resource.svelte';
@@ -17,11 +18,16 @@
 		updateFile,
 		type ArtifactStatus,
 		type AttachmentView,
+		type RegisterFileInput,
 		type UpdateFileInput
 	} from '$lib/platform/http/attachments';
+	import { NotDispatchedError } from '$lib/platform/http/errors';
 	import { toAppError } from '$lib/proto';
 
 	type Writer = { employeeId: string; owner: boolean };
+	type FileSave =
+		| { file: AttachmentView; input: UpdateFileInput }
+		| { file?: undefined; input: RegisterFileInput };
 
 	let {
 		organizationId,
@@ -55,6 +61,8 @@
 	let description = $state('');
 	let status = $state<ArtifactStatus>('final');
 	let busy = $state(false);
+	let pendingRegistration = $state.raw<RegisterFileInput>();
+	const inputsLocked = $derived(busy || !!pendingRegistration);
 	let error = $state('');
 	let notice = $state('');
 	let attempt: { key: string; commandId: string } | undefined;
@@ -67,7 +75,7 @@
 		available &&
 			!busy &&
 			!checkingAccess &&
-			(editing ? canEdit(editing) : canAdd && Boolean(uploadId))
+			(editing ? canEdit(editing) : canAdd && Boolean(pendingRegistration || uploadId))
 	);
 
 	function canWriteFile(writer: Writer | undefined, file: AttachmentView) {
@@ -108,9 +116,14 @@
 
 	onDestroy(() => mutation?.abort());
 
+	export function focusDraft() {
+		return returnFocus(titleInput);
+	}
+
 	function reset() {
 		editing = undefined;
 		attempt = undefined;
+		pendingRegistration = undefined;
 		title = '';
 		description = '';
 		status = 'final';
@@ -118,7 +131,7 @@
 	}
 
 	async function edit(file: AttachmentView, opener: HTMLElement) {
-		if (checkingAccess || !canEdit(file)) return;
+		if (inputsLocked || checkingAccess || !canEdit(file)) return;
 		editOpener = opener;
 		editing = file;
 		title = file.title;
@@ -163,6 +176,7 @@
 	async function reportSaveFailure(
 		err: unknown,
 		file: AttachmentView | undefined,
+		registration: RegisterFileInput | undefined,
 		signal: AbortSignal
 	) {
 		if (signal.aborted) return;
@@ -177,34 +191,58 @@
 			}
 			return;
 		}
+		if (
+			pendingRegistration &&
+			registration === pendingRegistration &&
+			failure.source === 'api' &&
+			failure.code === 'not_found' &&
+			failure.message === 'attachment not found' &&
+			err &&
+			typeof err === 'object' &&
+			'status' in err &&
+			err.status === 404
+		) {
+			// The Office looks up an exact registration before reading the stage. A project
+			// target can also be hidden, so its writer must still be confirmed.
+			try {
+				if (recheckProjectWriter) await authorizeProjectWrite(signal);
+			} catch {
+				if (!signal.aborted) error = failure.message;
+				return;
+			}
+			if (signal.aborted) return;
+			field?.clear();
+			pendingRegistration = undefined;
+			attempt = undefined;
+			cursors = [];
+			error = 'The uploaded file is no longer available. Choose the file again.';
+			await files.reload();
+			return;
+		}
+		if (registration && unconfirmed && !(err instanceof NotDispatchedError)) {
+			pendingRegistration = registration;
+		}
 		error = failure.message;
 	}
 
-	async function save(file: AttachmentView | undefined, metadata: UpdateFileInput) {
-		const key = JSON.stringify([file?.id, uploadId, target, metadata]);
-		if (attempt?.key !== key) attempt = { key, commandId: appSession.newOperationId() };
-		const command_id = attempt.commandId;
+	async function save(operation: FileSave) {
+		const file = operation.file;
 		const request = new AbortController();
 		const { signal } = request;
 		mutation = request;
 		busy = true;
 		error = '';
 		notice = '';
+		let registration: RegisterFileInput | undefined;
 		try {
 			if (recheckProjectWriter) await authorizeProjectWrite(signal, file);
-			const saved = file
-				? await updateFile(organizationId, file.id, { ...metadata, command_id }, signal)
-				: await registerFile(
-						organizationId,
-						{
-							...metadata,
-							target_kind: target.target_kind,
-							target_id: projectId,
-							upload_id: uploadId,
-							command_id
-						},
-						signal
-					);
+			let saved: AttachmentView;
+			if (operation.file) {
+				saved = await updateFile(organizationId, operation.file.id, operation.input, signal);
+			} else {
+				registration = operation.input;
+				saved = await registerFile(organizationId, registration, signal);
+			}
 			if (signal.aborted) return;
 			field?.clear();
 			if (!file) cursors = [];
@@ -212,7 +250,7 @@
 				notice = file ? 'File details saved.' : `Saved ${saved.title || saved.filename}.`;
 			}
 		} catch (err) {
-			await reportSaveFailure(err, file, signal);
+			await reportSaveFailure(err, file, registration, signal);
 		} finally {
 			if (!signal.aborted) busy = false;
 			if (mutation === request) mutation = undefined;
@@ -222,6 +260,7 @@
 	async function submit(event: SubmitEvent) {
 		event.preventDefault();
 		if (!canSubmit) return;
+		if (pendingRegistration) return save({ input: pendingRegistration });
 		const file = editing;
 		const trimmedTitle = title.trim();
 		if (file && !trimmedTitle) {
@@ -239,7 +278,18 @@
 			await finishEdit();
 			return;
 		}
-		await save(file, metadata);
+		const key = JSON.stringify([file?.id, uploadId, target, metadata]);
+		if (attempt?.key !== key) attempt = { key, commandId: appSession.newOperationId() };
+		const input = { ...metadata, command_id: attempt.commandId };
+		if (file) return save({ file, input });
+		await save({
+			input: {
+				...input,
+				target_kind: target.target_kind,
+				target_id: projectId,
+				upload_id: uploadId
+			}
+		});
 	}
 </script>
 
@@ -265,7 +315,7 @@
 						bind:this={field}
 						bind:items={staged}
 						{organizationId}
-						disabled={busy || checkingAccess}
+						disabled={inputsLocked || checkingAccess}
 						beforeUpload={recheckProjectWriter ? authorizeProjectWrite : undefined}
 						maxItems={1}
 						showVisionNote={false}
@@ -281,7 +331,7 @@
 						bind:ref={titleInput}
 						bind:value={title}
 						maxlength={160}
-						disabled={busy}
+						disabled={inputsLocked}
 					/>
 				</div>
 				<div>
@@ -292,7 +342,7 @@
 						rows={2}
 						bind:value={description}
 						maxlength={280}
-						disabled={busy}></textarea>
+						disabled={inputsLocked}></textarea>
 				</div>
 				<div>
 					<label for="{uid}-status" class="text-sm/6 font-medium text-fg">Status</label>
@@ -301,7 +351,7 @@
 							id="{uid}-status"
 							class="appearance-none pe-9 disabled:opacity-50 forced-colors:appearance-auto {selectClass}"
 							bind:value={status}
-							disabled={busy}
+							disabled={inputsLocked}
 						>
 							{#each statuses as option (option)}
 								<option value={option}>{artifactStatusLabel(option)}</option>
@@ -313,10 +363,19 @@
 						/>
 					</div>
 				</div>
+				{#if pendingRegistration}
+					<p class="text-sm/6 text-fg-body">The file save could not be confirmed.</p>
+				{/if}
 				{#if error}<p role="alert" class="text-sm/6 text-danger-text">{error}</p>{/if}
 				<div class="flex flex-wrap gap-2">
 					<Button type="submit" size="sm" disabled={!canSubmit}
-						>{busy ? 'Saving…' : editing ? 'Save changes' : 'Save file'}</Button
+						>{busy
+							? 'Saving…'
+							: pendingRegistration
+								? 'Retry original save'
+								: editing
+									? 'Save changes'
+									: 'Save file'}</Button
 					>
 					{#if editing}<Button
 							type="button"
@@ -354,7 +413,7 @@
 										type="button"
 										size="sm"
 										variant="outline"
-										disabled={busy || checkingAccess || staged.length > 0}
+										disabled={inputsLocked || checkingAccess || staged.length > 0}
 										aria-label="Edit details for {file.title || file.filename}"
 										onclick={(event) => edit(file, event.currentTarget)}>Edit details</Button
 									>

@@ -234,6 +234,12 @@ export function createAttachmentsClient(getRuntime: () => AttachmentsRuntime) {
 				...(input.artifact_status !== undefined ? { artifact_status: input.artifact_status } : {})
 			};
 			const reply = await runtime.submit(path, body, signal);
+			if (reply.status === 404) {
+				throw {
+					...readGatewayAppError(reply.body, 'not_found', 'The file could not be saved.'),
+					status: reply.status
+				};
+			}
 			return unwrapAttachmentView(
 				unwrapGatewayResult(reply, 'The file could not be saved.'),
 				'The file could not be saved.'

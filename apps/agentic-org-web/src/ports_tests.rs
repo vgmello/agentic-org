@@ -644,6 +644,17 @@ fn in_memory_event_bus_and_office_transport_drive_sse_push_lag_resync_and_revoca
         assert!(next_sse_frame(&mut stream)
             .await
             .contains("\"type\":\"ready\""));
+        let bootstrap = next_sse_frame(&mut stream).await;
+        assert!(bootstrap.contains("\"type\":\"resync\""), "{bootstrap}");
+        assert!(
+            bootstrap.contains("\"reason\":\"snapshot_required\""),
+            "{bootstrap}"
+        );
+        assert!(
+            bootstrap.contains("\"feed\":\"organization\""),
+            "{bootstrap}"
+        );
+        assert!(!bootstrap.contains("\"data\""), "{bootstrap}");
         assert!(next_sse_frame(&mut stream)
             .await
             .contains("\"message.state_changed\""));

@@ -2,8 +2,10 @@
 	import FilesWorkspace from '$lib/modules/files/features/workspace/FilesWorkspace.svelte';
 	import { projectsApi, watchProjectFilesAccess } from '$lib/modules/projects/api';
 	import type { ProjectDetail, ProjectFileAccess } from '$lib/modules/projects/types';
+	import { Button } from '$lib/components/ui/button';
 	import { appSession } from '$lib/platform/auth/app-session.svelte';
 	import { projectFrame } from '$lib/platform/workspace/project-frame';
+	import { toAppError } from '$lib/proto';
 
 	type Writer = ProjectDetail['viewer']['files'];
 	const frame = projectFrame<ProjectDetail>();
@@ -13,6 +15,10 @@
 	const frameWriter = $derived(frame.project.viewer.files);
 	let access = $state.raw<{ scope: string; writer: Writer }>();
 	let checking = $state<string>();
+	let unavailable = $state<string>();
+	let workspace = $state<ReturnType<typeof FilesWorkspace>>();
+	let retryAccess = $state<(from: HTMLElement) => void>();
+	const accessUnavailable = $derived(unavailable === scope);
 	let revision = 0;
 	const projectWriter = $derived(
 		access?.scope === scope
@@ -29,24 +35,44 @@
 		requestedScope: string,
 		organizationId: string,
 		projectId: string,
-		signal: AbortSignal
-	): Promise<ProjectFileAccess | undefined> {
+		signal: AbortSignal,
+		onConfirmed?: (writer: Writer) => void
+	): Promise<{ writer: Writer; position?: ProjectFileAccess['position'] } | undefined> {
 		const requestRevision = revision;
-		const result = await projectsApi
-			.fileAccess(organizationId, projectId, signal)
-			.catch(() => undefined);
+		let result: ProjectFileAccess | undefined;
+		let inconclusive = false;
+		try {
+			result = await projectsApi.fileAccess(organizationId, projectId, signal);
+		} catch (err) {
+			const failure = toAppError(err);
+			inconclusive =
+				failure.source !== 'api' ||
+				(failure.code !== 'not_authorized' && failure.code !== 'not_found');
+		}
 		if (signal.aborted || requestRevision !== revision || requestedScope !== scope) return;
+		if (inconclusive) {
+			unavailable = requestedScope;
+			return;
+		}
 		const writer =
 			result?.writer?.sessionGeneration === appSession.sessionGeneration
 				? result.writer
 				: undefined;
+		onConfirmed?.(writer);
+		unavailable = undefined;
 		access = { scope: requestedScope, writer };
-		return result && { ...result, writer };
+		return { writer, position: result?.position };
 	}
 
 	async function verifyProjectWriter(signal: AbortSignal) {
-		if (checking === scope || !appSession.hasSessionPair) return;
-		return (await readAccess(scope, frame.organizationId, frame.project.id, signal))?.writer;
+		if (!appSession.hasSessionPair) return;
+		const result =
+			checking === scope
+				? undefined
+				: await readAccess(scope, frame.organizationId, frame.project.id, signal);
+		signal.throwIfAborted();
+		if (!result) throw new Error('Project file access could not be checked.');
+		return result.writer;
 	}
 
 	function observeAccess(requestedScope: string, organizationId: string, projectId: string) {
@@ -55,31 +81,43 @@
 			let stop: (() => void) | undefined;
 			let seeded = false;
 			let disposed = false;
-			function refresh() {
+			function refresh(from?: HTMLElement) {
 				if (disposed || requestedScope !== scope) return;
 				pending?.abort();
 				const request = new AbortController();
 				pending = request;
 				revision += 1;
 				checking = requestedScope;
-				void readAccess(requestedScope, organizationId, projectId, request.signal).then(
-					(result) => {
-						if (pending !== request || request.signal.aborted || requestedScope !== scope) return;
-						pending = undefined;
-						checking = undefined;
-						if (!stop || (!seeded && result)) {
-							stop?.();
-							seeded = !!result;
-							stop = watchProjectFilesAccess(organizationId, result?.position, refresh);
-						}
+				let focusWorkspace: typeof workspace;
+				void readAccess(requestedScope, organizationId, projectId, request.signal, (writer) => {
+					if (
+						from &&
+						document.activeElement === from &&
+						writer &&
+						writer.employeeId === projectWriter?.employeeId &&
+						writer.owner === projectWriter?.owner
+					) {
+						focusWorkspace = workspace;
 					}
-				);
+				}).then((result) => {
+					if (pending !== request || request.signal.aborted || requestedScope !== scope) return;
+					pending = undefined;
+					checking = undefined;
+					if (!stop || (!seeded && result?.position)) {
+						stop?.();
+						seeded = !!result?.position;
+						stop = watchProjectFilesAccess(organizationId, result?.position, () => refresh());
+					}
+					if (focusWorkspace === workspace) void focusWorkspace?.focusDraft();
+				});
 			}
+			retryAccess = refresh;
 			refresh();
 			return () => {
 				disposed = true;
 				stop?.();
 				pending?.abort();
+				if (retryAccess === refresh) retryAccess = undefined;
 				if (checking === requestedScope) checking = undefined;
 			};
 		};
@@ -94,13 +132,32 @@
 		: undefined}
 >
 	<h2 class="text-base/7 font-semibold text-fg">Project Files</h2>
+	{#if accessUnavailable}
+		<div class="flex flex-wrap items-center gap-3">
+			<p role="alert" class="text-sm/6 text-fg-body">
+				File changes are paused until access can be checked.
+			</p>
+			<Button
+				type="button"
+				size="sm"
+				variant="outline"
+				onclick={(event) => {
+					if (checking !== scope) retryAccess?.(event.currentTarget);
+				}}
+				aria-disabled={checking === scope}
+			>
+				{checking === scope ? 'Checking access…' : 'Retry access check'}
+			</Button>
+		</div>
+	{/if}
 	{#key writeScope}
 		<FilesWorkspace
+			bind:this={workspace}
 			organizationId={frame.organizationId}
 			projectId={frame.project.id}
 			readOnly={frame.project.archived || !!frame.project.stale}
 			{projectWriter}
-			checkingAccess={checking === scope}
+			checkingAccess={checking === scope || accessUnavailable}
 			recheckProjectWriter={verifyProjectWriter}
 		/>
 	{/key}

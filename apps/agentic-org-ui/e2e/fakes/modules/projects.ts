@@ -332,6 +332,12 @@ export const projectsApi: ProjectsApi = {
 	},
 
 	async fileAccess(organizationId, projectId, signal) {
+		if (on('project-files-access-unavailable')) {
+			throw fail('unavailable', 'File access could not be reached.');
+		}
+		if (on('project-files-access-timeout')) {
+			throw fail('timeout', 'File access timed out.');
+		}
 		if (on('project-files-access-retry') && !failedInitialFileAccess) {
 			failedInitialFileAccess = true;
 			throw fail('unavailable', 'Initial file access read failed.');

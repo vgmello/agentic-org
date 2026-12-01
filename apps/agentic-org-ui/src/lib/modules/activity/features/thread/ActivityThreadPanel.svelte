@@ -201,7 +201,7 @@
 						>Reply in Chat</a
 					>
 				{:else if !accessRevoked && phase === 'ready'}
-					Reading as the owner. To weigh in, message {thread?.counterpart.name ?? title}.
+					Read-only. To respond, message {thread?.counterpart.name ?? title}.
 				{/if}
 			</SheetDescription>
 		</SheetHeader>

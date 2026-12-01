@@ -49,6 +49,9 @@ test(
 		await expect(thread.getByText('Milestone one: your part and status please')).toBeVisible();
 		await expect(thread.getByText("This message isn't shared with you.")).toBeVisible();
 		await expect(thread.getByRole('link', { name: 'Reply in Chat' })).toHaveCount(0);
+		await expect(thread.getByTestId('thread-owner-line')).toHaveText(
+			/^Read-only\. To respond, message /
+		);
 		await page.keyboard.press('Escape');
 		await expect(thread).toBeHidden();
 		await expect(opener).toBeFocused();
