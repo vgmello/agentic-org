@@ -283,7 +283,16 @@ fn messaging_query_index_upgrade_preserves_backward_cursors() {
             .unwrap();
     // Reproduce the preceding projection layout without changing its cursor or data digest.
     db.execute_batch(
-        "DROP TRIGGER messaging_recipient_order_delivery_insert;
+        "DROP TRIGGER messaging_watcher_context_inversion;
+         DROP TRIGGER messaging_watcher_context_insert;
+         DROP TRIGGER messaging_watcher_context_update;
+         DROP TRIGGER messaging_watcher_context_delete;
+         DROP TABLE messaging_watcher_context_blocks;
+         DROP TRIGGER messaging_owner_unread_history_insert;
+         DROP TRIGGER messaging_owner_unread_delivery_insert;
+         DROP TRIGGER messaging_owner_unread_delivery_update;
+         DROP TRIGGER messaging_owner_unread_delivery_delete;
+         DROP TRIGGER messaging_recipient_order_delivery_insert;
          DROP TRIGGER messaging_recipient_order_delivery_update;
          DROP TRIGGER messaging_recipient_order_history_insert;
          DROP TRIGGER messaging_recipient_order_history_update;

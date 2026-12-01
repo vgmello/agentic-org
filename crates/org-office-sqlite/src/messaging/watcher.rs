@@ -51,6 +51,48 @@ pub(super) fn install_origin_order(db: &Connection) -> rusqlite::Result<()> {
     ))
 }
 
+/// Chronological seeks for complete origin-sequence ranges. Only origins with
+/// an inversion need this projection. Each level groups ranges of 16 at a time.
+pub(super) fn install_context_blocks(db: &Connection) -> rusqlite::Result<()> {
+    let select = "SELECT m.organization_id, m.conversation_id, o.origin_key, levels.value,
+                         (m.origin_sequence - 1) >> levels.value, m.created_at, m.id
+                    FROM messages m JOIN messaging_unordered_channel_origins o
+                      ON o.organization_id = m.organization_id AND o.conversation_id = m.conversation_id
+                     AND o.origin_key = (m.origin_office_id || ':' || m.origin_incarnation)
+                    CROSS JOIN json_each('[0,4,8,12,16,20,24,28,32,36,40,44,48,52,56,60]') levels
+                   WHERE (m.thread_root_id IS NULL OR m.also_in_channel = 1)";
+    let insert = "INSERT OR IGNORE INTO messaging_watcher_context_blocks";
+    let put_message =
+        format!("{insert} {select} AND m.organization_id = new.organization_id AND m.id = new.id;");
+    let delete_message = "DELETE FROM messaging_watcher_context_blocks
+                            WHERE organization_id = old.organization_id AND message_id = old.id;";
+    db.execute_batch(&format!(
+        "CREATE TABLE messaging_watcher_context_blocks (
+           organization_id TEXT NOT NULL, conversation_id TEXT NOT NULL, origin_key TEXT NOT NULL,
+           shift INTEGER NOT NULL, bucket INTEGER NOT NULL, created_at TEXT NOT NULL, message_id TEXT NOT NULL,
+           PRIMARY KEY (organization_id, conversation_id, origin_key, shift, bucket, created_at, message_id)
+         ) STRICT, WITHOUT ROWID;
+         CREATE INDEX messaging_watcher_context_by_message
+           ON messaging_watcher_context_blocks(organization_id, message_id);
+         {insert} {select};
+         CREATE TRIGGER messaging_watcher_context_inversion AFTER INSERT ON messaging_unordered_channel_origins
+           BEGIN
+             {insert} {select} AND o.organization_id = new.organization_id
+               AND o.conversation_id = new.conversation_id AND o.origin_key = new.origin_key;
+           END;
+         CREATE TRIGGER messaging_watcher_context_insert AFTER INSERT ON messages
+           BEGIN {put_message} END;
+         CREATE TRIGGER messaging_watcher_context_update AFTER UPDATE ON messages
+           WHEN (old.organization_id, old.id, old.conversation_id, old.origin_office_id, old.origin_incarnation,
+                 old.origin_sequence, old.created_at, old.thread_root_id, old.also_in_channel)
+              IS NOT (new.organization_id, new.id, new.conversation_id, new.origin_office_id, new.origin_incarnation,
+                      new.origin_sequence, new.created_at, new.thread_root_id, new.also_in_channel)
+           BEGIN {delete_message} {put_message} END;
+         CREATE TRIGGER messaging_watcher_context_delete AFTER DELETE ON messages
+           BEGIN {delete_message} END;"
+    ))
+}
+
 pub(super) fn origins(
     db: &Connection,
     scope: &str,
@@ -168,29 +210,58 @@ fn judged_context(
     .collect();
     let mut context = Vec::new();
     for (origin, watermark) in origins {
-        let order = if unordered.contains(&origin) {
-            // Seek the judged sequence prefix first. Newer pending messages
-            // stay outside the chronological top-N selection.
-            "m.created_at DESC, m.id DESC"
+        let watermark = i64::try_from(watermark).unwrap_or(i64::MAX);
+        let mut values = vec![text(scope), text(conversation.as_str()), text(&origin)];
+        let sql = if unordered.contains(&origin) {
+            values.push(text(&context_blocks(watermark)));
+            unordered_context_sql()
         } else {
-            "m.origin_sequence DESC"
+            values.push(Value::Integer(watermark));
+            format!(
+                "{} AND m.origin_sequence <= ?4 ORDER BY m.origin_sequence DESC LIMIT ?5",
+                channel_rows(ORIGIN_SEQUENCE_INDEX)
+            )
         };
-        let sql = format!(
-            "{} AND m.origin_sequence <= ?4 ORDER BY {order} LIMIT ?5",
-            channel_rows(ORIGIN_SEQUENCE_INDEX)
-        );
-        context.extend(all(
-            db,
-            &sql,
-            vec![
-                text(scope),
-                text(conversation.as_str()),
-                text(&origin),
-                Value::Integer(i64::try_from(watermark).unwrap_or(i64::MAX)),
-                Value::Integer(i64::try_from(limit).unwrap_or(i64::MAX)),
-            ],
-            message_row,
-        )?);
+        values.push(Value::Integer(i64::try_from(limit).unwrap_or(i64::MAX)));
+        context.extend(all(db, &sql, values, message_row)?);
     }
     Ok(context)
+}
+
+/// Split `[0, watermark)` into complete indexed ranges of zero-based sequences.
+fn context_blocks(watermark: i64) -> String {
+    let mut remaining = watermark as u64;
+    let mut start = 0;
+    let mut blocks = Vec::new();
+    while remaining > 0 {
+        let shift = (63 - remaining.leading_zeros()) / 4 * 4;
+        let size = 1 << shift;
+        blocks.push([u64::from(shift), start >> shift]);
+        start += size;
+        remaining -= size;
+    }
+    serde_json::json!(blocks).to_string()
+}
+
+fn unordered_context_sql() -> String {
+    format!(
+        "WITH picked AS MATERIALIZED (
+           SELECT json_extract(candidate.value, '$[0]') AS message_id,
+                  json_extract(candidate.value, '$[1]') AS created_at
+             FROM json_each(?4) ranges CROSS JOIN json_each((
+               SELECT json_group_array(json_array(message_id, created_at)) FROM (
+                 SELECT message_id, created_at FROM messaging_watcher_context_blocks
+                  WHERE organization_id = ?1 AND conversation_id = ?2 AND origin_key = ?3
+                    AND shift = json_extract(ranges.value, '$[0]')
+                    AND bucket = json_extract(ranges.value, '$[1]')
+                  ORDER BY created_at DESC, message_id DESC LIMIT ?5
+               )
+             )) candidate
+            ORDER BY created_at DESC, message_id DESC LIMIT ?5
+         )
+         SELECT {MSG_SELECT} FROM picked CROSS JOIN messages m
+           ON m.organization_id = ?1 AND m.id = picked.message_id
+         LEFT JOIN messaging_local_meta lm ON lm.organization_id = m.organization_id AND lm.message_id = m.id
+         ORDER BY picked.created_at DESC, picked.message_id DESC"
+    )
 }

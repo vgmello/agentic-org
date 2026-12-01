@@ -353,46 +353,73 @@ fn evaluate_notify_state(
     (None, false)
 }
 
+#[derive(Default)]
+struct NotificationSweep {
+    candidates: Vec<NotifyCandidateOut>,
+    woken_by_conv: BTreeMap<Id, Vec<RecipientStateRecord>>,
+}
+
+impl MailboxCheckNotifyOp {
+    fn collect(
+        &self,
+        view: &impl MessagingRead,
+        snoozes: SnoozeWakeQuery,
+    ) -> Result<NotificationSweep, Refusal> {
+        let mut sweep = NotificationSweep::default();
+        view.visit_notification_deliveries(&self.to_member_id, snoozes, &mut |row| {
+            let mut state = row.delivery;
+            let message = row.message;
+            let (reason, woke) = evaluate_notify_state(
+                &mut state,
+                &message,
+                snoozes,
+                &self.sweep_before_utc,
+                &self.now_utc,
+            );
+            if let Some(reason) = reason.filter(|_| {
+                !self.urgent_only || org_proto::msg::is_urgent(&message.kind, message.priority)
+            }) {
+                sweep.candidates.push(NotifyCandidateOut {
+                    header: to_wire_header(&message, Some(&state), row.local_seq),
+                    reason,
+                });
+            }
+            if woke {
+                sweep
+                    .woken_by_conv
+                    .entry(state.conversation_id.clone())
+                    .or_default()
+                    .push(state);
+            }
+        })
+        .map_err(|_| storage_refusal("list states"))?;
+        Ok(sweep)
+    }
+}
+
 impl StoreOp for MailboxCheckNotifyOp {
     type Out = Result<Result<Vec<NotifyCandidateOut>, ApiError>, StoreError>;
     fn run<E: OfficeEngine>(self, store: &Store<E>) -> Self::Out {
+        let snoozes = SnoozeWakeQuery {
+            after_task: self.after_task,
+            now_ms: crate::time::parse_rfc3339_ms(&self.now_utc),
+        };
+        if let Some(error) = store.status().stopped {
+            return Err(error);
+        }
+        // A sweep without state transitions can return directly from a consistent
+        // snapshot. Recheck actual wakes inside the writer transaction before saving.
+        if let Ok((Ok(sweep), _)) = store.read(|view| Ok(self.collect(view, snoozes))) {
+            if sweep.woken_by_conv.is_empty() {
+                return Ok(Ok(sweep.candidates));
+            }
+        }
         let out = std::sync::Arc::new(std::sync::Mutex::new(None));
         let slot = std::sync::Arc::clone(&out);
         let reply = store.submit(None, false, move |uow| {
+            let sweep = self.collect(uow.view(), snoozes)?;
             let mut change = Change::new(Ack::Committed);
-            let mut candidates = Vec::new();
-            let mut woken_by_conv: BTreeMap<Id, Vec<RecipientStateRecord>> = BTreeMap::new();
-            let snoozes = SnoozeWakeQuery {
-                after_task: self.after_task,
-                now_ms: crate::time::parse_rfc3339_ms(&self.now_utc),
-            };
-            uow.view()
-                .visit_notification_deliveries(&self.to_member_id, snoozes, &mut |row| {
-                    let mut st = row.delivery;
-                    let msg = row.message;
-                    let (reason, woke) = evaluate_notify_state(
-                        &mut st,
-                        &msg,
-                        snoozes,
-                        &self.sweep_before_utc,
-                        &self.now_utc,
-                    );
-                    if woke {
-                        woken_by_conv
-                            .entry(st.conversation_id.clone())
-                            .or_default()
-                            .push(st.clone());
-                    }
-                    let urgent = org_proto::msg::is_urgent(&msg.kind, msg.priority);
-                    if let Some(r) = reason.filter(|_| !self.urgent_only || urgent) {
-                        candidates.push(NotifyCandidateOut {
-                            header: to_wire_header(&msg, Some(&st), row.local_seq),
-                            reason: r,
-                        });
-                    }
-                })
-                .map_err(|_| storage_refusal("list states"))?;
-            for (conv_id, woken) in woken_by_conv {
+            for (conv_id, woken) in sweep.woken_by_conv {
                 change = upsert_states_batch(
                     uow.view(),
                     &self.here.organization_id,
@@ -402,7 +429,7 @@ impl StoreOp for MailboxCheckNotifyOp {
                     change,
                 )?;
             }
-            *slot.lock().unwrap_or_else(|p| p.into_inner()) = Some(candidates);
+            *slot.lock().unwrap_or_else(|p| p.into_inner()) = Some(sweep.candidates);
             Ok(change)
         });
         unwrap_reply(reply, out)

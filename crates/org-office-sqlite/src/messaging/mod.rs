@@ -151,6 +151,7 @@ fn apply_query_layout(db: &Connection) -> rusqlite::Result<()> {
     history::install_wire_blocks(db)?;
     watcher::install_origin_order(db)?;
     mailbox::install_participant_order(db)?;
+    install_context_and_owner_indexes(db)?;
     db.pragma_update(None, "user_version", QUERY_LAYOUT)
 }
 
@@ -201,14 +202,30 @@ fn upgrade_layout_one(db: &Connection) -> rusqlite::Result<()> {
     mailbox::install_participant_order(db)
 }
 
+fn has_context_and_owner_indexes(db: &Connection) -> rusqlite::Result<bool> {
+    db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name = 'messaging_owner_unread_wire')",
+        [],
+        |row| row.get(0),
+    )
+}
+
+fn install_context_and_owner_indexes(db: &Connection) -> rusqlite::Result<()> {
+    if !has_context_and_owner_indexes(db)? {
+        watcher::install_context_blocks(db)?;
+        mailbox::install_owner_unread_order(db)?;
+    }
+    Ok(())
+}
+
 fn ensure_query_layout(db: &Connection) -> Result<(), EngineError> {
     let configure = || -> rusqlite::Result<()> {
         let version = |db: &Connection| {
             db.pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))
         };
         match version(db)? {
-            QUERY_LAYOUT => inbox::classify_read_requests(db),
-            0..=2 => {
+            QUERY_LAYOUT if has_context_and_owner_indexes(db)? => inbox::classify_read_requests(db),
+            0..=QUERY_LAYOUT => {
                 // Another opener may finish the upgrade while we wait for its write lock.
                 let tx = Transaction::new_unchecked(db, TransactionBehavior::Immediate)?;
                 match version(&tx)? {
@@ -227,6 +244,7 @@ fn ensure_query_layout(db: &Connection) -> Result<(), EngineError> {
                     QUERY_LAYOUT => (),
                     _ => return Err(rusqlite::Error::InvalidQuery),
                 }
+                install_context_and_owner_indexes(&tx)?;
                 inbox::classify_read_requests(&tx)?;
                 tx.commit()
             }

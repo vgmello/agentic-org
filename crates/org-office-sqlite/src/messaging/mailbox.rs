@@ -96,6 +96,43 @@ pub(super) fn reply_for_ask(
     )
 }
 
+/// Index the same lifecycle that owner-wide headers show for each message.
+pub(super) fn install_owner_unread_order(db: &Connection) -> rusqlite::Result<()> {
+    let unread = "COALESCE((SELECT s.state FROM message_recipient_states s
+                       WHERE s.organization_id = messaging_history_order.organization_id
+                         AND s.message_id = messaging_history_order.message_id
+                       ORDER BY s.employee_id LIMIT 1), 'unread') = 'unread'";
+    let update = format!("UPDATE messaging_history_order SET owner_unread = ({unread})");
+    let refresh = |record| {
+        format!(
+            "{update} WHERE organization_id = {record}.organization_id AND message_id = {record}.message_id"
+        )
+    };
+    let new_key = refresh("new");
+    let old_key = refresh("old");
+    db.execute_batch(&format!(
+        "ALTER TABLE messaging_history_order
+           ADD COLUMN owner_unread INTEGER NOT NULL DEFAULT 1 CHECK (owner_unread IN (0, 1));
+         {update};
+         CREATE INDEX messaging_owner_unread_wire
+           ON messaging_history_order(organization_id, wire_seq, message_id) WHERE owner_unread = 1;
+         CREATE TRIGGER messaging_owner_unread_history_insert AFTER INSERT ON messaging_history_order
+           BEGIN {new_key}; END;
+         CREATE TRIGGER messaging_owner_unread_delivery_insert AFTER INSERT ON message_recipient_states
+           BEGIN {new_key}; END;
+         CREATE TRIGGER messaging_owner_unread_delivery_delete AFTER DELETE ON message_recipient_states
+           BEGIN {old_key}; END;
+         CREATE TRIGGER messaging_owner_unread_delivery_update
+           AFTER UPDATE OF state, organization_id, message_id, employee_id ON message_recipient_states
+           WHEN (old.state, old.organization_id, old.message_id, old.employee_id)
+              IS NOT (new.state, new.organization_id, new.message_id, new.employee_id)
+           BEGIN
+             {old_key} AND (old.organization_id, old.message_id) IS NOT (new.organization_id, new.message_id);
+             {new_key};
+           END;"
+    ))
+}
+
 pub(super) fn headers(
     db: &Connection,
     scope: &str,
@@ -105,15 +142,18 @@ pub(super) fn headers(
         return participant_order::headers(db, scope, participant, query);
     }
     let state_columns = qualified_state_columns();
-    let history_index = if query.thread_id.is_some() {
-        " INDEXED BY messaging_mailbox_by_thread"
+    let owner_unread = query.unread_only && query.inbox.is_none() && query.thread_id.is_none();
+    let (history_index, messages_join) = if owner_unread {
+        (" INDEXED BY messaging_owner_unread_wire", "CROSS JOIN")
+    } else if query.thread_id.is_some() {
+        (" INDEXED BY messaging_mailbox_by_thread", "JOIN")
     } else {
-        ""
+        ("", "JOIN")
     };
     let mut sql = format!(
         "SELECT {MSG_SELECT}, h.wire_seq, {state_columns}
          FROM messaging_history_order h{history_index}
-         JOIN messages m ON m.organization_id = h.organization_id AND m.id = h.message_id
+         {messages_join} messages m ON m.organization_id = h.organization_id AND m.id = h.message_id
          {LOCAL_META_JOIN}"
     );
     let mut values = vec![text(scope)];
@@ -138,6 +178,9 @@ pub(super) fn headers(
             );
             values.push(text(participant.as_str()));
         }
+    }
+    if owner_unread {
+        sql.push_str(" AND h.owner_unread = 1");
     }
     if query.unread_only {
         sql.push_str(" AND COALESCE(s.state, 'unread') = 'unread'");

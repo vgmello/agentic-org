@@ -831,7 +831,7 @@ fn sparse_inbox_uses_wire_order_for_delivery_only_filters() {
 #[test]
 fn recipient_order_upgrade_backfills_existing_delivery_and_ask_state() {
     let viewer = Id::parse(VIEWER).unwrap();
-    for version in [1, 2] {
+    for version in [1, 2, 3] {
         let (db, dir) = fixture(400);
         db.execute(
             "UPDATE message_recipient_states SET state = CASE origin_sequence
@@ -863,7 +863,22 @@ fn recipient_order_upgrade_backfills_existing_delivery_and_ask_state() {
         )
         .unwrap();
         db.execute_batch(
-            "DROP TRIGGER messaging_recipient_order_delivery_insert;
+            "DROP TRIGGER messaging_watcher_context_inversion;
+             DROP TRIGGER messaging_watcher_context_insert;
+             DROP TRIGGER messaging_watcher_context_update;
+             DROP TRIGGER messaging_watcher_context_delete;
+             DROP TABLE messaging_watcher_context_blocks;
+             DROP TRIGGER messaging_owner_unread_history_insert;
+             DROP TRIGGER messaging_owner_unread_delivery_insert;
+             DROP TRIGGER messaging_owner_unread_delivery_update;
+             DROP TRIGGER messaging_owner_unread_delivery_delete;
+             DROP INDEX messaging_owner_unread_wire;
+             ALTER TABLE messaging_history_order DROP COLUMN owner_unread;",
+        )
+        .unwrap();
+        if version < 3 {
+            db.execute_batch(
+                "DROP TRIGGER messaging_recipient_order_delivery_insert;
              DROP TRIGGER messaging_recipient_order_delivery_update;
              DROP TRIGGER messaging_recipient_order_history_insert;
              DROP TRIGGER messaging_recipient_order_history_update;
@@ -877,8 +892,9 @@ fn recipient_order_upgrade_backfills_existing_delivery_and_ask_state() {
              DROP TABLE messaging_history_wire_blocks;
              DROP INDEX messaging_snooze_due_time;
              DROP INDEX messaging_snooze_after_task;",
-        )
-        .unwrap();
+            )
+            .unwrap();
+        }
         if version == 1 {
             db.execute_batch(
                 "DROP TRIGGER messaging_mailbox_participants_history_insert;
@@ -1389,6 +1405,41 @@ fn unthreaded_participant_pages_seek_by_delivery_sequence_and_lifecycle() {
             );
             measured.push(steps.swap(0, Ordering::Relaxed));
         }
+        db.execute(
+            "UPDATE message_recipient_states SET state = 'done'
+              WHERE organization_id = ?1 AND employee_id = ?2 AND origin_sequence > ?3 - 40",
+            params![ORG, VIEWER, size],
+        )
+        .unwrap();
+        db.execute(
+            "DELETE FROM message_recipient_states
+              WHERE organization_id = ?1 AND employee_id = ?2 AND origin_sequence = 197",
+            params![ORG, VIEWER],
+        )
+        .unwrap();
+        steps.store(0, Ordering::Relaxed);
+        for (cursor, expected) in [(None, &[198, 197][..]), (Some(197), &[196][..])] {
+            let page = mailbox::headers(
+                &db,
+                ORG,
+                MailboxHeaderQuery {
+                    inbox: None,
+                    participant: None,
+                    sender: None,
+                    thread_id: None,
+                    unread_only: true,
+                    include_snoozed: false,
+                    cursor,
+                    limit: 2,
+                },
+            )
+            .unwrap();
+            assert_eq!(
+                page.iter().map(|row| row.local_seq).collect::<Vec<_>>(),
+                expected
+            );
+            measured.push(steps.swap(0, Ordering::Relaxed));
+        }
         assert!(measured.iter().all(|cost| *cost > 0), "{measured:?}");
         costs.push(measured);
     }
@@ -1414,6 +1465,21 @@ fn participant_mailbox_follows_first_recipient_overlap_and_sequence_changes() {
         limit: 1,
     };
     let target = mailbox::headers(&db, ORG, query).unwrap().remove(0).id;
+    let owner_sees_target = || {
+        mailbox::headers(
+            &db,
+            ORG,
+            MailboxHeaderQuery {
+                participant: None,
+                unread_only: true,
+                ..query
+            },
+        )
+        .unwrap()
+        .iter()
+        .any(|header| header.id == target)
+    };
+    assert!(!owner_sees_target());
     let read = |participant, cursor| {
         mailbox::headers(
             &db,
@@ -1438,6 +1504,7 @@ fn participant_mailbox_follows_first_recipient_overlap_and_sequence_changes() {
     .unwrap();
     assert_ne!(read(&viewer, 21)[0].id, target);
     assert_eq!(read(&sender, 21)[0].id, target);
+    assert!(owner_sees_target());
     let memberships: u32 = db
         .query_row(
             "SELECT count(*) FROM messaging_mailbox_participants
@@ -1453,6 +1520,7 @@ fn participant_mailbox_follows_first_recipient_overlap_and_sequence_changes() {
     )
     .unwrap();
     assert_eq!(read(&viewer, 21)[0].id, target);
+    assert!(!owner_sees_target());
     db.execute(
         "DELETE FROM message_recipient_states WHERE organization_id = ?1 AND message_id = ?2 AND employee_id = ?3",
         params![ORG, target, VIEWER],
@@ -1460,6 +1528,7 @@ fn participant_mailbox_follows_first_recipient_overlap_and_sequence_changes() {
     .unwrap();
     assert_ne!(read(&viewer, 21)[0].id, target);
     assert_eq!(read(&conversation, 21)[0].id, target);
+    assert!(owner_sees_target());
     db.execute(
         "UPDATE messaging_local_meta SET local_seq = 125 WHERE organization_id = ?1 AND message_id = ?2",
         params![ORG, target],
@@ -1497,6 +1566,7 @@ fn participant_mailbox_follows_first_recipient_overlap_and_sequence_changes() {
 fn watcher_seeks_to_the_judged_watermark_before_loading_context() {
     let mut costs = Vec::new();
     let mut unordered_costs = Vec::new();
+    let mut judged_growth_costs = Vec::new();
     let conv = conversation_ids().remove(0);
     for size in [400, 10_000] {
         let (mut db, _dir) = fixture(size);
@@ -1547,8 +1617,42 @@ fn watcher_seeks_to_the_judged_watermark_before_loading_context() {
             .map(|message| message.origin_sequence)
             .eq([60, 20, 80, 100]));
         unordered_costs.push(steps.load(Ordering::Relaxed));
+
+        let midpoint_sql = i64::try_from(midpoint).unwrap();
+        db.execute(
+            "UPDATE messages SET created_at = CASE WHEN origin_sequence = ?3
+                    THEN '2050-01-01T00:00:00.000Z' ELSE '2040-01-01T00:00:00.000Z' END
+              WHERE organization_id = ?1 AND origin_sequence IN (20, ?2, ?3)",
+            params![ORG, midpoint_sql - 20, midpoint_sql + 20],
+        )
+        .unwrap();
+        steps.store(0, Ordering::Relaxed);
+        let watermarks = [(format!("{OFFICE}:bench"), midpoint)].into();
+        let messages = watcher::candidates(
+            &db,
+            ORG,
+            &conv,
+            ChannelWatchQuery {
+                watermarks: &watermarks,
+                open_questions: &[],
+                context_limit: 2,
+                per_origin_limit: 2,
+            },
+        )
+        .unwrap();
+        assert!(messages.iter().map(|message| message.origin_sequence).eq([
+            midpoint - 20,
+            20,
+            midpoint + 20,
+            midpoint + 40
+        ]));
+        judged_growth_costs.push(steps.load(Ordering::Relaxed));
     }
     assert!(costs[1] < costs[0] + 100, "{costs:?}");
+    assert!(
+        judged_growth_costs[1] < judged_growth_costs[0] + 1_500,
+        "{judged_growth_costs:?}"
+    );
     assert!(
         unordered_costs[1] < unordered_costs[0] + 100,
         "{unordered_costs:?}"
