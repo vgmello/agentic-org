@@ -530,7 +530,7 @@ impl StoreOp for MeasureDueWriterSelection {
 
 #[test]
 #[ignore = "Run explicitly with --release on an unloaded host for the 2 ms target"]
-fn mailbox_notify_due_selection_p95_at_ten_thousand_messages() {
+fn mailbox_notify_due_write_p95_at_ten_thousand_messages() {
     let place = Place::new();
     let (store, owner, recipient) = seed_org_with_two_people(&place, sqlite_engine());
     let projection = place
@@ -584,33 +584,35 @@ fn mailbox_notify_due_selection_p95_at_ten_thousand_messages() {
     tx.commit().unwrap();
 
     let store = place.reopen(sqlite_engine());
-    let mut selections = Vec::with_capacity(64);
     let mut wakes = Vec::with_capacity(64);
     for sample in 0..72 {
         defer_benchmark_delivery(&store, &recipient, message.as_str());
+        let wake = measure_due_wake(&store, &recipient, message.as_str());
+        if sample >= 8 {
+            wakes.push(wake);
+        }
+    }
+
+    // Run the query probe after the committed samples so it cannot prewarm their data.
+    defer_benchmark_delivery(&store, &recipient, message.as_str());
+    let mut selections = Vec::with_capacity(64);
+    for sample in 0..72 {
         let selection = store.run(MeasureDueWriterSelection {
             recipient: recipient.clone(),
             message: message.clone(),
         });
-        let wake = measure_due_wake(&store, &recipient, message.as_str());
         if sample >= 8 {
             selections.push(selection);
-            wakes.push(wake);
         }
     }
-    selections.sort_unstable();
-    wakes.sort_unstable();
-    let selection_p95 = selections[60];
-    // TASK-106 owns the journal and canonical file costs of the committed wake.
-    eprintln!(
-        "MailboxCheckNotifyOp writer selection p95 {selection_p95:?}; committed wake p95 {:?}",
-        wakes[60]
-    );
-    assert!(
-        selection_p95 < Duration::from_millis(2),
-        "{selection_p95:?}"
-    );
     store.close().unwrap();
+    wakes.sort_unstable();
+    selections.sort_unstable();
+    let (wake_p95, selection_p95) = (wakes[60], selections[60]);
+    eprintln!(
+        "MailboxCheckNotifyOp committed wake p95 {wake_p95:?}, writer selection p95 {selection_p95:?}"
+    );
+    assert!(wake_p95 < Duration::from_millis(2), "{wake_p95:?}");
 }
 
 #[test]

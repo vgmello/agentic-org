@@ -390,12 +390,14 @@ pub(super) fn visit_notification_deliveries(
         Value::Integer(i64::from(snoozes.after_task)),
         now_ms.unwrap_or(Value::Null),
     ];
-    // The after-task hot path already includes all unread deliveries. Prepare
-    // only its simple scoped query in that mode.
+    // These explicitly indexed ranges do not need STAT4 to specialize on the
+    // bound strings. A text expression keeps rebinding from recompiling the
+    // entire compound statement while preserving the index constraints.
+    // The after-task hot path already includes all unread deliveries.
     let unread_states = if snoozes.after_task && !urgent_only {
         format!(
             "SELECT {STATE_SELECT} FROM message_recipient_states INDEXED BY message_recipient_unread_claim
-               WHERE organization_id = ?1 AND employee_id = ?2 AND state = 'unread'"
+               WHERE organization_id = (?1 || '') AND employee_id = (?2 || '') AND state = 'unread'"
         )
     } else {
         values.extend([
@@ -406,14 +408,15 @@ pub(super) fn visit_notification_deliveries(
             "SELECT {STATE_SELECT} FROM (
                  SELECT message_id AS candidate_id FROM messaging_recipient_order
                    INDEXED BY messaging_recipient_notify_urgent
-                   WHERE organization_id = ?1 AND employee_id = ?2 AND state = 'unread' AND notify_urgent = 1
+                   WHERE organization_id = (?1 || '') AND employee_id = (?2 || '')
+                     AND state = 'unread' AND notify_urgent = 1
                  UNION ALL
                  SELECT message_id FROM messaging_recipient_order INDEXED BY messaging_recipient_notify_sweep
-                   WHERE organization_id = ?1 AND employee_id = ?2 AND state = 'unread'
+                   WHERE organization_id = (?1 || '') AND employee_id = (?2 || '') AND state = 'unread'
                      AND notify_urgent = 0 AND notify_untriaged = 1
-                     AND NOT ?5 AND notify_created_at COLLATE BINARY < ?6
+                     AND NOT ?5 AND notify_created_at COLLATE BINARY < (?6 || '')
              ) unread_keys CROSS JOIN message_recipient_states candidate
-                ON candidate.organization_id = ?1 AND candidate.employee_id = ?2
+                ON candidate.organization_id = (?1 || '') AND candidate.employee_id = (?2 || '')
                   AND candidate.message_id = unread_keys.candidate_id"
         )
     };
@@ -423,25 +426,25 @@ pub(super) fn visit_notification_deliveries(
                  {unread_states}
                  UNION ALL
                  SELECT {STATE_SELECT} FROM message_recipient_states INDEXED BY messaging_snooze_after_task
-                   WHERE organization_id = ?1 AND employee_id = ?2 AND state = 'snoozed'
+                   WHERE organization_id = (?1 || '') AND employee_id = (?2 || '') AND state = 'snoozed'
                      AND snooze_after_task = 1 AND ?3 = 1
                  UNION ALL
                  SELECT {STATE_SELECT} FROM (
                    SELECT message_id AS candidate_id
                    FROM messaging_snoozed_order INDEXED BY messaging_snoozed_by_deadline
-                   WHERE organization_id = ?1 AND employee_id = ?2 AND has_deadline = 1
+                   WHERE organization_id = (?1 || '') AND employee_id = (?2 || '') AND has_deadline = 1
                      AND deadline_ms <= coalesce(?4, 9223372036854775807)
                  ) due CROSS JOIN message_recipient_states candidate
-                   ON candidate.organization_id = ?1 AND candidate.employee_id = ?2
+                   ON candidate.organization_id = (?1 || '') AND candidate.employee_id = (?2 || '')
                      AND candidate.message_id = due.candidate_id
                  WHERE NOT ?3 OR candidate.snooze_after_task = 0
                  UNION ALL
                  SELECT {STATE_SELECT} FROM (
                    SELECT message_id AS candidate_id, pending AS deadline_pending
                    FROM messaging_snoozed_order INDEXED BY messaging_snoozed_legacy
-                   WHERE organization_id = ?1 AND employee_id = ?2 AND {legacy}
+                   WHERE organization_id = (?1 || '') AND employee_id = (?2 || '') AND {legacy}
                  ) due CROSS JOIN message_recipient_states candidate
-                   ON candidate.organization_id = ?1 AND candidate.employee_id = ?2
+                   ON candidate.organization_id = (?1 || '') AND candidate.employee_id = (?2 || '')
                      AND candidate.message_id = due.candidate_id
                  WHERE (NOT ?3 OR candidate.snooze_after_task = 0)
                    AND (due.deadline_pending = 0 OR
