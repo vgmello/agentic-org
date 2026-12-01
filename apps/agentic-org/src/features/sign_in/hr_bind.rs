@@ -20,7 +20,21 @@ use crate::error::CliError;
 const BIND_WORKSPACE_FLAG: &str = "--bind-workspace";
 
 pub(super) fn usage_error(message: impl Into<String>) -> CliError {
-    CliError::usage(message).with_help(org_agent_cli::OPERATOR_HIRE_INSTANCE_HINT)
+    with_instance_hint(CliError::usage(message))
+}
+
+pub(super) fn with_instance_hint(mut error: CliError) -> CliError {
+    if let CliError::Usage { help, .. } = &mut error {
+        let hint = org_agent_cli::OPERATOR_HIRE_INSTANCE_HINT;
+        match help {
+            Some(help) => {
+                help.push(' ');
+                help.push_str(hint);
+            }
+            None => *help = Some(hint.to_owned()),
+        }
+    }
+    error
 }
 
 /// Splits `--bind-workspace <dir>` (or `--bind-workspace=<dir>`) out of `hr hire` arguments,
@@ -135,7 +149,7 @@ fn extract_flag_value(args: &[String], target_flag: &str) -> Result<Option<Strin
         }
         if let Some(value) = arg.strip_prefix(&eq_prefix) {
             if found.replace(value.to_owned()).is_some() {
-                return Err(usage_error(format!(
+                return Err(CliError::usage(format!(
                     "{target_flag} is given more than once"
                 )));
             }
@@ -145,9 +159,9 @@ fn extract_flag_value(args: &[String], target_flag: &str) -> Result<Option<Strin
             let value = iter
                 .next()
                 .filter(|value| !value.starts_with("--"))
-                .ok_or_else(|| usage_error(format!("{target_flag} needs a value")))?;
+                .ok_or_else(|| CliError::usage(format!("{target_flag} needs a value")))?;
             if found.replace(value.clone()).is_some() {
-                return Err(usage_error(format!(
+                return Err(CliError::usage(format!(
                     "{target_flag} is given more than once"
                 )));
             }
@@ -173,10 +187,7 @@ fn parse_explicit_format(args: &[String]) -> Result<Option<ExplicitFormat>, CliE
         other => Err(CliError::usage(format!(
             "--format `{other}` is not valid; expected json, yaml or compact"
         ))
-        .with_help(format!(
-            "Pass --format json, --format yaml or --format compact. {}",
-            org_agent_cli::OPERATOR_HIRE_INSTANCE_HINT
-        ))),
+        .with_help("Pass --format json, --format yaml or --format compact.")),
     }
 }
 
@@ -208,7 +219,7 @@ pub(super) fn preflight_hr_bind(
     let explicit_format = parse_explicit_format(hire_args)?;
     if let Some(hire_office) = extract_flag_value(hire_args, "--office-id")? {
         if hire_office.is_empty() {
-            return Err(usage_error("--office-id needs a value"));
+            return Err(CliError::usage("--office-id needs a value"));
         }
         if target_office != Some(hire_office.as_str()) {
             let office_arg = shell_arg(&hire_office);
@@ -253,7 +264,8 @@ pub(super) fn execute_hire_and_bind<T: OfficeTransport + ?Sized>(
         opts.target_office,
         ctx,
         opts.state_root,
-    )?;
+    )
+    .map_err(with_instance_hint)?;
     let effective = resolve_output(pre.explicit_format, opts.shown);
     let json_args = with_json_format(&hire_args);
     let command = org_agent_cli::runtime_table().find("hr", "hire");

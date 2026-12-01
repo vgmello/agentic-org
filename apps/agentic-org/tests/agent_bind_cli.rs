@@ -222,6 +222,52 @@ fn invalid_hire_bind_format_keeps_format_help_and_instance_retry_hint() {
 }
 
 #[test]
+fn invalid_inline_operator_hire_keeps_specific_help_and_instance_retry() {
+    let sandbox = Sandbox::new();
+    let cases: &[(&[&str], Option<&str>)] = &[
+        (
+            &["--office", "first", "--office-id", "second"],
+            Some("then bind on that office"),
+        ),
+        (
+            &["--draft"],
+            Some("Omit --draft to hire and bind in one step"),
+        ),
+        (&["--withdraw"], None),
+        (&["--dry-run"], None),
+        (&["--color", "bogus"], Some("agentic-org --help")),
+        (&["--quiet"], None),
+    ];
+    for (flags, specific_help) in cases {
+        let mut command = vec!["--json", "hr", "hire", "--bind-workspace=."];
+        command.extend_from_slice(flags);
+        let output = sandbox.run(&command);
+        let diagnostic = text(&output.stderr);
+        assert_eq!(output.status.code(), Some(2), "{flags:?}: {diagnostic}");
+        let answer: Value = serde_json::from_slice(&output.stderr).unwrap();
+        assert_eq!(
+            answer["error"]["code"], "cli::usage",
+            "{flags:?}: {diagnostic}"
+        );
+        let Some(help) = answer["error"]["help"].as_str() else {
+            panic!("{flags:?}: missing help in {diagnostic}");
+        };
+        if let Some(specific_help) = specific_help {
+            assert!(help.contains(specific_help), "{flags:?}: {help}");
+        }
+        assert_eq!(
+            help.matches("Use --instance <instance>").count(),
+            1,
+            "{flags:?}: {help}"
+        );
+        assert!(
+            help.contains("--name sets the agent display name"),
+            "{flags:?}: {help}"
+        );
+    }
+}
+
+#[test]
 fn agent_bind_help_usage_errors_and_dry_run_keep_git_repo_clean() {
     let sandbox = Sandbox::new();
     let repo = sandbox.root.join("repo");

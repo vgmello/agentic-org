@@ -270,7 +270,13 @@ fn prepare(words: &[String], ctx: &mut ExecutionContext) -> Result<Selectors, Cl
             CliError::usage(error.message)
         }
     })?;
-    hoist(&scanned, ctx)?;
+    hoist(&scanned, ctx).map_err(|error| {
+        if resource_and_verb(&scanned.forwarded) == Some(("hr", "hire")) {
+            super::hr_bind::with_instance_hint(error)
+        } else {
+            error
+        }
+    })?;
     Ok(scanned)
 }
 
