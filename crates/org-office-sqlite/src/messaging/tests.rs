@@ -579,13 +579,80 @@ fn inbox_thread_pages_seek_the_thread_and_keep_the_recipient_filter() {
         .unwrap();
         assert_eq!(second.len(), 1);
         assert_eq!(second[0].message.id, root);
-        costs.push(steps.load(Ordering::Relaxed));
+        let other_recipient_cost = steps.load(Ordering::Relaxed);
+        db.execute(
+            "UPDATE message_recipient_states SET employee_id = ?2, state = 'done'
+              WHERE organization_id = ?1 AND employee_id = ?3
+                AND origin_sequence >= 92 AND origin_sequence % 20 = 12",
+            params![ORG, VIEWER, SENDER],
+        )
+        .unwrap();
+        let sequences = |query| {
+            inbox::page(&db, ORG, &viewer, query)
+                .unwrap()
+                .into_iter()
+                .map(|row| row.local_seq)
+                .collect::<Vec<_>>()
+        };
+        steps.store(0, Ordering::Relaxed);
+        assert_eq!(sequences(query), [72, 32]);
+        let completed_cost = steps.load(Ordering::Relaxed);
+
+        db.execute(
+            "UPDATE message_recipient_states SET state = 'unread',
+               delivered_because = CASE WHEN origin_sequence = 32 THEN 'mention' ELSE 'thread_reply' END
+              WHERE organization_id = ?1 AND employee_id = ?2
+                AND origin_sequence >= 32 AND origin_sequence % 20 = 12",
+            params![ORG, VIEWER],
+        )
+        .unwrap();
+        db.execute(
+            "UPDATE messages SET sender_employee_id = ?2 WHERE organization_id = ?1 AND origin_sequence = 32",
+            params![ORG, VIEWER],
+        )
+        .unwrap();
+        db.execute(
+            "UPDATE messaging_local_meta SET local_seq = local_seq WHERE organization_id = ?1 AND local_seq = 32",
+            [ORG],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO message_attachments
+               (organization_id, message_id, id, content_ref, media_type, byte_count, content_sha256)
+             SELECT organization_id, id, 'image', 'test-image', 'image/png', 12, printf('%064d', 0)
+               FROM messages WHERE organization_id = ?1 AND origin_sequence = 32",
+            [ORG],
+        )
+        .unwrap();
+        steps.store(0, Ordering::Relaxed);
+        for shape in [
+            InboxQuery {
+                sender: Some(&viewer),
+                ..query
+            },
+            InboxQuery {
+                because: Some(org_proto::chat::DeliveredBecause::Mention),
+                ..query
+            },
+            InboxQuery {
+                attachments: AttachmentFilter {
+                    has_image: Some(true),
+                    has_file: None,
+                },
+                ..query
+            },
+        ] {
+            assert_eq!(sequences(shape), [32]);
+        }
+        costs.push([
+            other_recipient_cost,
+            completed_cost,
+            steps.load(Ordering::Relaxed),
+        ]);
     }
-    // The same bound also catches probing unrelated recent deliveries at either size.
-    assert!(
-        costs.iter().all(|steps| (1..=1_000).contains(steps)),
-        "{costs:?}"
-    );
+    for (small, large) in costs[0].iter().zip(&costs[1]) {
+        assert!(*small > 0 && *large < small + 1_500, "{costs:?}");
+    }
 }
 
 #[test]
@@ -911,6 +978,7 @@ fn recipient_order_upgrade_backfills_existing_delivery_and_ask_state() {
             db.execute_batch(
                 "DROP TRIGGER messaging_recipient_order_delivery_insert;
              DROP TRIGGER messaging_recipient_order_delivery_update;
+             DROP TRIGGER messaging_recipient_order_message_update;
              DROP TRIGGER messaging_recipient_order_history_insert;
              DROP TRIGGER messaging_recipient_order_history_update;
              DROP TRIGGER messaging_recipient_order_ask_insert;
@@ -2106,47 +2174,56 @@ fn notification_scan_hydrates_only_unread_or_eligible_snoozes() {
 
 #[test]
 fn notification_scan_filters_unread_before_hydrating_a_due_sweep() {
-    let (db, _dir) = fixture(10_000);
     let viewer = Id::parse(VIEWER).unwrap();
-    db.execute(
-        "UPDATE messages SET created_at = CASE WHEN origin_sequence IN (4, 5)
-                       THEN '2026-11-28T00:00:00Z' ELSE ?2 END,
-             priority = CASE WHEN origin_sequence = 3 THEN 'high' ELSE 'normal' END
-           WHERE organization_id = ?1",
-        params![ORG, NOW],
-    )
-    .unwrap();
-    db.execute(
-        "UPDATE message_recipient_states
-            SET state = CASE WHEN origin_sequence = 1 THEN 'snoozed' ELSE 'unread' END,
-                snoozed_until = CASE WHEN origin_sequence = 1 THEN ?3 END,
-                triaged_at = CASE WHEN origin_sequence = 4 THEN ?3 END
-          WHERE organization_id = ?1 AND employee_id = ?2",
-        params![ORG, VIEWER, NOW],
-    )
-    .unwrap();
-    let scan = |after_task, urgent_only| {
-        let mut sequences = Vec::new();
-        inbox::visit_notification_deliveries(
-            &db,
-            ORG,
-            &viewer,
-            SnoozeWakeQuery {
-                after_task,
-                now_ms: Some(1_795_910_400_000),
-            },
-            urgent_only,
-            NOW,
-            &mut |row| sequences.push(row.delivery.origin_sequence),
+    let mut costs = Vec::new();
+    for size in [400, 10_000] {
+        let (mut db, _dir) = fixture(size);
+        db.execute(
+            "UPDATE messages SET created_at = CASE WHEN origin_sequence IN (4, 5)
+                           THEN '2026-11-28T00:00:00Z' ELSE ?2 END,
+                 priority = CASE WHEN origin_sequence = 3 THEN 'high' ELSE 'normal' END
+               WHERE organization_id = ?1",
+            params![ORG, NOW],
         )
         .unwrap();
-        sequences.sort_unstable();
-        sequences
-    };
-    assert_eq!(scan(false, false), [1, 3, 5]);
-    assert_eq!(scan(false, true), [1, 3]);
-    assert_eq!(scan(true, true), [1, 3]);
-    assert_eq!(scan(true, false).len(), 10_000);
+        db.execute(
+            "UPDATE message_recipient_states
+                SET state = CASE WHEN origin_sequence = 1 THEN 'snoozed' ELSE 'unread' END,
+                    snoozed_until = CASE WHEN origin_sequence = 1 THEN ?3 END,
+                    triaged_at = CASE WHEN origin_sequence = 4 THEN ?3 END
+              WHERE organization_id = ?1 AND employee_id = ?2",
+            params![ORG, VIEWER, NOW],
+        )
+        .unwrap();
+        let steps = profile_steps(&mut db);
+        let scan = |after_task, urgent_only| {
+            let mut sequences = Vec::new();
+            inbox::visit_notification_deliveries(
+                &db,
+                ORG,
+                &viewer,
+                SnoozeWakeQuery {
+                    after_task,
+                    now_ms: Some(1_795_910_400_000),
+                },
+                urgent_only,
+                NOW,
+                &mut |row| sequences.push(row.delivery.origin_sequence),
+            )
+            .unwrap();
+            sequences.sort_unstable();
+            sequences
+        };
+        assert_eq!(scan(false, false), [1, 3, 5]);
+        let sweep_cost = steps.swap(0, Ordering::Relaxed);
+        assert_eq!(scan(false, true), [1, 3]);
+        assert_eq!(scan(true, true), [1, 3]);
+        costs.push([sweep_cost, steps.load(Ordering::Relaxed)]);
+        assert_eq!(scan(true, false).len(), usize::try_from(size).unwrap());
+    }
+    for (small, large) in costs[0].iter().zip(&costs[1]) {
+        assert!(*small > 0 && *large < small + 1_500, "{costs:?}");
+    }
 }
 
 #[test]
