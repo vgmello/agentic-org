@@ -149,7 +149,10 @@
 	const linkedTargetPending = $derived(
 		chatState ? needsLinkedThread(chatState, root, linkedThreadIn(location.search)) : false
 	);
-	const shownRoot = $derived(linkedTargetPending ? undefined : root);
+	// Only a message-only lookup requires that exact reply before opening its canonical thread.
+	const shownRoot = $derived(
+		location.requiresBoundMessage && linkedTargetPending ? undefined : root
+	);
 	const channelRowLive = (message: ChatMessage): 'off' | undefined =>
 		root && message.thread_root_id === root.id ? 'off' : undefined;
 	const panelKind: ChatPanelKind | undefined = $derived(

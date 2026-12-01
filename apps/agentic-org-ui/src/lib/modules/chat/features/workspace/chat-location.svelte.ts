@@ -3,6 +3,7 @@ import { resolve } from '$app/paths';
 import { page } from '$app/state';
 import { appSession } from '$lib/platform/auth/app-session.svelte';
 import type { ChatState, ChatView } from '$lib/modules/messaging';
+import type { LinkedChatThread } from '$lib/modules/messaging/api';
 import type { ChatApi } from '../../api';
 import { linkedThreadIn, urlLocation } from '../../helpers';
 import type { ChatLocation } from '../../types';
@@ -28,6 +29,7 @@ export class ChatLocationController {
 	#pending = $state.raw<URL>();
 	#settledTitle = $state('Chat');
 	#status = $state<MessageLinkStatus>();
+	#boundMessage = $state.raw<LinkedChatThread>();
 	#target: Target | undefined;
 	#request: AbortController | undefined;
 	#lastSearch: string | undefined;
@@ -53,6 +55,17 @@ export class ChatLocationController {
 	}
 	get status() {
 		return this.#status;
+	}
+	get requiresBoundMessage() {
+		const link = linkedThreadIn(this.search);
+		const bound = this.#boundMessage;
+		return (
+			!!link &&
+			!!bound &&
+			link.conversationId === bound.conversationId &&
+			link.rootId === bound.rootId &&
+			link.messageId === bound.messageId
+		);
 	}
 	get title() {
 		return !this.#pending || page.url.href === this.#pending.href
@@ -149,6 +162,7 @@ export class ChatLocationController {
 			}
 			const loc = urlLocation(this.search);
 			this.open({ ...loc, conversation: link.conversationId, thread: link.rootId }, false);
+			this.#boundMessage = link;
 			this.write(target.id, true);
 			if (linkedThreadIn(this.search)) this.opts.loadLinked();
 		} catch {
