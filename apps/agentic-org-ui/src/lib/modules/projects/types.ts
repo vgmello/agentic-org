@@ -105,7 +105,7 @@ export interface ProjectDetail extends ProjectRow {
 	stale?: StaleCopy;
 }
 
-export interface ProjectFileAccess {
+export interface ProjectFileAccess extends Pick<ProjectDetail, 'archived' | 'revision'> {
 	writer: ProjectDetail['viewer']['files'];
 	position: Position;
 }

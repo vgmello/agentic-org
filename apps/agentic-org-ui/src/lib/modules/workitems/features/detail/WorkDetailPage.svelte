@@ -129,13 +129,12 @@
 	let mounted = true;
 	onDestroy(() => (mounted = false));
 
+	// A temporary loading or error view still belongs to the same comment scope.
+	const isCurrentComment = ({ submission, taskId }: WorkCommentOrigin) =>
+		mounted && submission === commentSubmission && (!task || task.id === taskId);
+
 	function refreshDiscussion(origin?: WorkCommentOrigin) {
-		if (!mounted) return;
-		if (
-			!origin ||
-			(origin.submission === commentSubmission && (!task || task.id === origin.taskId))
-		)
-			void reloadDetail();
+		if (origin ? isCurrentComment(origin) : mounted) void reloadDetail();
 	}
 
 	const documentTitle = $derived.by(() => {
@@ -536,6 +535,7 @@
 							canComment={t.can.edit}
 							stale={isStale}
 							submission={commentSubmission}
+							{isCurrentComment}
 							onsharedchanged={refreshDiscussion}
 						/>
 					{/key}

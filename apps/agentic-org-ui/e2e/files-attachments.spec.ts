@@ -592,15 +592,25 @@ test(
 				attemptedWrites.push(path);
 			}
 		});
-		async function changeAccess(mode: string, notify: boolean) {
+		async function changeAccess(mode: string, notify: boolean, waitForRead = false) {
 			await page.evaluate(
-				({ mode, notify }) => {
+				async ({ mode, notify, waitForRead }) => {
 					const url = new URL(window.location.href);
 					url.searchParams.set('mock', mode);
 					window.history.replaceState(window.history.state, '', url);
+					const read = waitForRead
+						? new Promise<void>((complete) => {
+								window.addEventListener(
+									'mock-project-files-access-read',
+									() => requestAnimationFrame(() => complete()),
+									{ once: true }
+								);
+							})
+						: undefined;
 					if (notify) window.dispatchEvent(new Event('mock-project-files-access-changed'));
+					await read;
 				},
-				{ mode, notify }
+				{ mode, notify, waitForRead }
 			);
 		}
 
@@ -678,14 +688,30 @@ test(
 		await expect(editOwn).toHaveCount(0);
 		await expect(otherRow.getByTestId('download-attachment')).toBeVisible();
 
+		const archivedBadge = page.getByTestId('project-header').getByText('Archived', { exact: true });
+		const archivedNotice = page.getByText('Attachments pilot is archived.', { exact: false });
 		await visit(page, `/projects/${projectId}/files?mock=project-files-archived`);
+		await expect(archivedBadge).toBeVisible();
+		await expect(archivedNotice).toBeVisible();
 		await expect(otherRow).toBeVisible();
 		await expect(add).toHaveCount(0);
 		await expect(editOwn).toHaveCount(0);
-		await changeAccess('project-files-member', true);
+		await changeAccess('project-files-member,project-files-unarchived', true);
 		await expect(add).toBeVisible();
 		await expect(editOwn).toBeEnabled();
 		await expect(editOther).toHaveCount(0);
+		await expect(archivedBadge).toHaveCount(0);
+		await expect(archivedNotice).toHaveCount(0);
 		await shot(page, 'project-files-live-unarchived');
+
+		await changeAccess('project-files-rearchived', true, true);
+		await expect(archivedBadge).toBeVisible();
+		await expect(add).toHaveCount(0);
+		await changeAccess('project-files-member,project-files-unarchived', true, true);
+		await expect(archivedBadge).toBeVisible();
+		await expect(archivedNotice).toBeVisible();
+		await expect(add).toHaveCount(0);
+		await expect(editOwn).toHaveCount(0);
+		await expect(otherRow.getByTestId('download-attachment')).toBeVisible();
 	}
 );

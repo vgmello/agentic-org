@@ -969,3 +969,52 @@ for (const mode of ['create', 'add to existing', 'shared comment'] as const) {
 		}
 	});
 }
+
+test('TASK-98.5: recover a refused comment after the Work detail remounts during replay', async ({
+	page
+}) => {
+	await open(page, '/work/T-A40?mock=attachment-replay-remount');
+	const discussion = page.getByTestId('discussion-section');
+	const input = discussion.getByLabel('Add a shared comment');
+	const text = 'Keep this comment through the detail reload';
+	await input.fill(text);
+	await discussion.getByLabel('Attach files').setInputFiles([
+		{ name: 'expired.txt', mimeType: 'text/plain', buffer: Buffer.from('upload again') },
+		{ name: 'kept.txt', mimeType: 'text/plain', buffer: Buffer.from('keep staged') }
+	]);
+	const expired = discussion.getByTestId('staged-attachment').filter({ hasText: 'expired.txt' });
+	const kept = discussion.getByTestId('staged-attachment').filter({ hasText: 'kept.txt' });
+	await expect(expired).toHaveAttribute('data-status', 'ready');
+	await expect(kept).toHaveAttribute('data-status', 'ready');
+
+	const post = discussion.getByRole('button', { name: 'Post shared comment', exact: true });
+	await post.click();
+	await discussion.getByRole('button', { name: 'Retry comment', exact: true }).click();
+	await expect(discussion.getByRole('button', { name: 'Posting…' })).toBeDisabled();
+	await page.getByRole('textbox', { name: 'Add step', exact: true }).fill('Reload Work details');
+	await page.getByRole('button', { name: 'Add step', exact: true }).click();
+	await expect(page.getByRole('heading', { name: "Couldn't load this work item" })).toBeVisible();
+	await expect(discussion).toHaveCount(0);
+
+	await page.getByRole('button', { name: 'Retry', exact: true }).click();
+	await expect(discussion.getByRole('button', { name: 'Posting…' })).toBeDisabled();
+	await expect(input).toHaveValue(text);
+	await page.getByRole('textbox', { name: 'Add step', exact: true }).fill('Let the replay settle');
+	await page.getByRole('button', { name: 'Add step', exact: true }).click();
+	await expect(input).toBeEnabled();
+	await expect(input).toHaveValue(text);
+	await expect(discussion.getByRole('alert')).toContainText(
+		'Retry or remove the unavailable attachment'
+	);
+	await expect(expired).toHaveAttribute('data-status', 'error');
+	await expect(kept).toHaveAttribute('data-status', 'ready');
+	await expect(post).toBeDisabled();
+
+	await discussion.getByRole('button', { name: 'Retry expired.txt' }).click();
+	await expect(expired).toHaveAttribute('data-status', 'ready');
+	await post.click();
+	const comments = discussion.getByTestId('shared-comments');
+	await expect(comments.getByText(text, { exact: true })).toHaveCount(1);
+	await expect(comments.getByText('expired.txt', { exact: true })).toHaveCount(1);
+	await expect(comments.getByText('kept.txt', { exact: true })).toHaveCount(1);
+});

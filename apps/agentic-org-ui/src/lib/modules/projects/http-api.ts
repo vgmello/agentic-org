@@ -380,7 +380,12 @@ export function createHttpProjectsApi({
 			signal.throwIfAborted();
 			// Resume after this position so a change during the project read reaches the watcher.
 			const record = await readProject(organizationId, projectId, signal);
-			return { writer: projectFileWriter(record, snapshot, caller), position: snapshot.position };
+			return {
+				writer: projectFileWriter(record, snapshot, caller),
+				position: snapshot.position,
+				archived: record.archived,
+				revision: record.revision
+			};
 		},
 
 		async team(

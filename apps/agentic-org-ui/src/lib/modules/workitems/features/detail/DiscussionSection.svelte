@@ -17,8 +17,16 @@
 		operationId: string;
 	}
 
+	interface WorkCommentRecovery {
+		taskId: string;
+		body: string;
+		files: StagedAttachment[];
+		message: string;
+	}
+
 	export class WorkCommentSubmission {
 		attempt = $state.raw<WorkCommentAttempt>();
+		recovery = $state.raw<WorkCommentRecovery>();
 		busy = $state(false);
 		readonly scope: string;
 
@@ -36,10 +44,14 @@
 <script lang="ts">
 	import AttachmentField from '$lib/components/attachments/AttachmentField.svelte';
 	import AttachmentGallery from '$lib/components/attachments/AttachmentGallery.svelte';
-	import { revokeStagedPreviews, stagedUploadIds } from '$lib/components/attachments/model';
+	import {
+		markInterruptedUploads,
+		revokeStagedPreviews,
+		stagedUploadIds
+	} from '$lib/components/attachments/model';
 	import { appSession } from '$lib/platform/auth/app-session.svelte';
 	import { TASK_COMMENT_ATTACHMENTS_MAX } from '$lib/platform/http/attachments';
-	import { onDestroy } from 'svelte';
+	import { onDestroy, untrack } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import { Button } from '$lib/components/ui/button';
 	import { errorClass, mobileButton, textareaClass } from '$lib/components/classes';
@@ -64,6 +76,7 @@
 		canComment = true,
 		stale = false,
 		submission,
+		isCurrentComment,
 		onsharedchanged
 	}: {
 		organizationId: string;
@@ -74,6 +87,7 @@
 		canComment?: boolean;
 		stale?: boolean;
 		submission: WorkCommentSubmission;
+		isCurrentComment: (origin: WorkCommentOrigin) => boolean;
 		onsharedchanged: (origin?: WorkCommentOrigin) => void;
 	} = $props();
 
@@ -86,9 +100,15 @@
 	const split = $derived(splitIdeationComments(comments));
 	const visibleComments = $derived(isDraftIdeation ? comments : split.execution);
 
-	// Shared discussion state
-	let commentBody = $state('');
-	let files = $state.raw<StagedAttachment[]>([]);
+	// A confirmed recovery can outlive this editor. An ordinary draft stays local.
+	const owner = untrack(() => ({ submission, taskId }));
+	let draftBody = $state('');
+	let draftFiles = $state.raw<StagedAttachment[]>([]);
+	const recovery = $derived(
+		submission.recovery?.taskId === taskId ? submission.recovery : undefined
+	);
+	const commentBody = $derived(recovery?.body ?? draftBody);
+	const files = $derived(recovery?.files ?? draftFiles);
 	let attachmentField = $state<ReturnType<typeof AttachmentField>>();
 	const unconfirmedComment = $derived(
 		submission.attempt?.taskId === taskId ? submission.attempt : undefined
@@ -98,17 +118,41 @@
 	let mounted = true;
 	onDestroy(() => {
 		mounted = false;
-		revokeStagedPreviews(files);
+		revokeStagedPreviews(draftFiles);
+		const detached = owner.submission.recovery;
+		if (detached?.taskId === owner.taskId) {
+			revokeStagedPreviews(detached.files);
+			owner.submission.recovery = isCurrentComment(owner)
+				? { ...detached, files: snapshotFiles(markInterruptedUploads(detached.files)) }
+				: undefined;
+		}
 	});
 	const commentBusy = $derived(!!unconfirmedComment && submission.busy);
 	const commentLocked = $derived(!!unconfirmedComment);
 	let commentError = $state<string>();
 	const displayedError = $derived(
 		commentError ??
-			(unconfirmedComment && !commentBusy
-				? 'Comment not confirmed. Retry this comment to recover the original result.'
-				: undefined)
+			(unconfirmedComment
+				? commentBusy
+					? undefined
+					: 'Comment not confirmed. Retry this comment to recover the original result.'
+				: recovery?.message)
 	);
+
+	function snapshotFiles(items: StagedAttachment[]): StagedAttachment[] {
+		return items.map((item) => ({ ...item, previewUrl: undefined }));
+	}
+
+	function setFiles(next: StagedAttachment[]) {
+		if (!mounted) return;
+		if (recovery) submission.recovery = { ...recovery, files: next };
+		else draftFiles = next;
+	}
+
+	function setBody(body: string) {
+		if (recovery) submission.recovery = { ...recovery, body };
+		else draftBody = body;
+	}
 
 	function commentKindLabel(kind: Comment['kind'], isIdeation = false): string {
 		if (isIdeation) return 'Ideation';
@@ -136,9 +180,10 @@
 	function clearComment() {
 		if (attachmentField) attachmentField.clear();
 		else revokeStagedPreviews(files);
-		files = [];
+		draftFiles = [];
+		draftBody = '';
 		if (submission.attempt?.taskId === taskId) submission.attempt = undefined;
-		commentBody = '';
+		if (recovery) submission.recovery = undefined;
 		commentError = undefined;
 	}
 
@@ -152,6 +197,9 @@
 			return;
 		}
 		const current = submission;
+		const origin = { submission: current, taskId };
+		const inScope = isCurrentComment;
+		if (!inScope(origin)) return;
 		const notify = onsharedchanged;
 		const ideation = isDraftIdeation;
 		const attempt = original ?? {
@@ -159,7 +207,7 @@
 			body: ideation ? formatIdeationCommentBody(body) : body,
 			draftBody: commentBody,
 			attachmentIds,
-			files: files.map((item) => ({ ...item, previewUrl: undefined })),
+			files: snapshotFiles(files),
 			operationId: appSession.newOperationId()
 		};
 		current.attempt = attempt;
@@ -170,30 +218,35 @@
 				attachmentIds: attempt.attachmentIds,
 				operationId: attempt.operationId
 			});
-			if (current.attempt !== attempt) return;
+			if (current.attempt !== attempt || !inScope(origin)) return;
 			current.attempt = undefined;
 			if (mounted && submission === current && taskId === attempt.taskId) {
 				clearComment();
 				toast.success(ideation ? 'Ideation comment posted.' : 'Shared comment posted.');
+			} else if (current.recovery?.taskId === attempt.taskId) {
+				revokeStagedPreviews(current.recovery.files);
+				current.recovery = undefined;
 			}
-			notify({ submission: current, taskId: attempt.taskId });
+			notify(origin);
 		} catch (e) {
-			if (current.attempt !== attempt) return;
+			if (current.attempt !== attempt || !inScope(origin)) return;
+			const active = mounted && submission === current && taskId === attempt.taskId;
 			const failure = taskWriteFailure(
 				e,
 				attempt.attachmentIds,
-				files.length ? files : attempt.files
+				active && files.length ? files : attempt.files
 			);
 			if (failure.uncertain) return;
-			const active = mounted && submission === current && taskId === attempt.taskId;
-			if (failure.files ? active : !original) current.attempt = undefined;
-			if (active) {
-				if (failure.files) {
-					files = failure.files;
-					commentBody = attempt.draftBody;
-				}
-				commentError = failure.message;
-			}
+			if (failure.files) {
+				if (active) draftFiles = [];
+				current.recovery = {
+					taskId: attempt.taskId,
+					body: attempt.draftBody,
+					files: failure.files,
+					message: failure.message
+				};
+			} else if (active) commentError = failure.message;
+			if (failure.files || !original) current.attempt = undefined;
 		} finally {
 			if (!current.attempt || current.attempt === attempt) current.busy = false;
 		}
@@ -368,7 +421,7 @@
 						id="{uid}-comment"
 						rows={3}
 						value={unconfirmedComment?.draftBody ?? commentBody}
-						oninput={(event) => (commentBody = event.currentTarget.value)}
+						oninput={(event) => setBody(event.currentTarget.value)}
 						disabled={commentLocked}
 						aria-invalid={displayedError ? 'true' : undefined}
 						aria-describedby={displayedError ? `${uid}-comment-err` : undefined}
@@ -377,7 +430,9 @@
 							: 'Share an update, question or decision…'}
 						class={textareaClass}></textarea>
 					{#if displayedError}
-						<p id="{uid}-comment-err" class={errorClass} role="alert">{displayedError}</p>
+						<p id="{uid}-comment-err" class={errorClass} role="alert">
+							{displayedError}
+						</p>
 					{/if}
 					{#if unconfirmedComment?.attachmentIds.length && files.length === 0}
 						<p class="text-xs/5 text-fg-muted">
@@ -386,7 +441,7 @@
 					{/if}
 					<AttachmentField
 						bind:this={attachmentField}
-						bind:items={files}
+						bind:items={() => files, setFiles}
 						{organizationId}
 						disabled={commentLocked}
 						maxItems={TASK_COMMENT_ATTACHMENTS_MAX}

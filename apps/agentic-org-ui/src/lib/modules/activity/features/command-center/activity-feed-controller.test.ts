@@ -290,15 +290,18 @@ describe('ActivityFeedController race & disposal guards', () => {
 			const unrelated = { ...mailbox, id: 'hq:review:r1' };
 			const deny = deferred<void>();
 			const pending = deferred<ActivityFeedResult>();
+			const deniedFeed = deferred<ActivityFeedResult>();
 			const refused = { references: [], denied: true };
 			let directRefusal = false;
 			let source = Promise.resolve<ActivityFeedResult>(visible);
 			const ctrl = new ActivityFeedController({
 				activityApi: {
-					feed: (_id, query) =>
-						query.kind === 'decision'
-							? deny.promise.then(() => ({ rows: [], more: 0, openMailbox: refused }))
-							: source
+					feed: async (_id, query, _limit, _signal, onMailboxDenied) => {
+						if (query.kind !== 'decision') return source;
+						await deny.promise;
+						onMailboxDenied?.(refused);
+						return deniedFeed.promise;
+					}
 				},
 				inboxApi: {
 					list: async (_id, _signal, onMailbox) => {
@@ -343,6 +346,11 @@ describe('ActivityFeedController race & disposal guards', () => {
 			source = Promise.resolve(visible);
 			ctrl.fetchMainFeed('org-a', { kind: 'all' }, false);
 			await vi.waitFor(() => expect(ctrl.activityRows).toEqual([mailboxRow, work]));
+			if (via === 'feed') {
+				deniedFeed.resolve({ rows: [], more: 0 });
+				await vi.waitFor(() => expect(ctrl.decisionPhase).toBe('ready'));
+				expect(ctrl.activityRows).toEqual([mailboxRow, work]);
+			}
 		}
 	);
 

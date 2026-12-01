@@ -189,10 +189,13 @@ async function projectRow(organizationId: string, projectId: string) {
 			'not_found',
 			"This project isn't in the organization. It may have been removed, or the link is wrong."
 		);
+	const e = extraOf(s, projectId);
+	const rearchived = on('project-files-rearchived');
+	const revisionOffset = rearchived ? 2 : on('project-files-unarchived') ? 1 : 0;
 	return {
 		s,
-		r: on('project-files-archived') ? { ...r, archived: true } : r,
-		e: extraOf(s, projectId)
+		r: rearchived || on('project-files-archived') ? { ...r, archived: true } : r,
+		e: revisionOffset ? { ...e, revision: e.revision + revisionOffset } : e
 	};
 }
 
@@ -346,9 +349,15 @@ export const projectsApi: ProjectsApi = {
 			failedInitialFileAccess = true;
 			throw fail('unavailable', 'Initial file access read failed.');
 		}
-		const { r, s } = await projectRow(organizationId, projectId);
+		const { r, s, e } = await projectRow(organizationId, projectId);
 		signal.throwIfAborted();
-		return { writer: fileWriter(r.archived), position: s.position };
+		window.dispatchEvent(new Event('mock-project-files-access-read'));
+		return {
+			writer: fileWriter(r.archived),
+			position: s.position,
+			archived: r.archived,
+			revision: e.revision
+		};
 	},
 
 	async team(organizationId, projectId) {

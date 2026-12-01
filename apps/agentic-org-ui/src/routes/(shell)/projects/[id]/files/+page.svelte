@@ -9,8 +9,9 @@
 
 	type Writer = ProjectDetail['viewer']['files'];
 	const frame = projectFrame<ProjectDetail>();
+	const projectId = $derived(frame.project.id);
 	const scope = $derived(
-		JSON.stringify([frame.organizationId, frame.project.id, appSession.sessionGeneration])
+		JSON.stringify([frame.organizationId, projectId, appSession.sessionGeneration])
 	);
 	const frameWriter = $derived(frame.project.viewer.files);
 	let access = $state.raw<{ scope: string; writer: Writer }>();
@@ -54,8 +55,9 @@
 			unavailable = requestedScope;
 			return;
 		}
+		if (result) frame.confirmArchiveStatus(result);
 		const writer =
-			result?.writer?.sessionGeneration === appSession.sessionGeneration
+			!frame.project.archived && result?.writer?.sessionGeneration === appSession.sessionGeneration
 				? result.writer
 				: undefined;
 		onConfirmed?.(writer);
@@ -69,7 +71,7 @@
 		const result =
 			checking === scope
 				? undefined
-				: await readAccess(scope, frame.organizationId, frame.project.id, signal);
+				: await readAccess(scope, frame.organizationId, projectId, signal);
 		signal.throwIfAborted();
 		if (!result) throw new Error('Project file access could not be checked.');
 		return result.writer;
@@ -128,7 +130,7 @@
 	aria-label="Project files"
 	class="flex flex-col gap-4 px-4 py-6 sm:px-6 lg:px-8"
 	{@attach appSession.hasSessionPair
-		? observeAccess(scope, frame.organizationId, frame.project.id)
+		? observeAccess(scope, frame.organizationId, projectId)
 		: undefined}
 >
 	<h2 class="text-base/7 font-semibold text-fg">Project Files</h2>
@@ -154,8 +156,8 @@
 		<FilesWorkspace
 			bind:this={workspace}
 			organizationId={frame.organizationId}
-			projectId={frame.project.id}
-			readOnly={!!frame.project.stale || (access?.scope !== scope && frame.project.archived)}
+			{projectId}
+			readOnly={!!frame.project.stale || frame.project.archived}
 			{projectWriter}
 			checkingAccess={checking === scope || accessUnavailable}
 			recheckProjectWriter={verifyProjectWriter}

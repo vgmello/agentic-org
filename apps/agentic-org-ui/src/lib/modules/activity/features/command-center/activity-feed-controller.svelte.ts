@@ -1,5 +1,5 @@
 import { createContext } from 'svelte';
-import { activityApi as defaultActivityApi } from '$lib/modules/activity/api';
+import { activityApi as defaultActivityApi, type ActivityApi } from '$lib/modules/activity/api';
 import type { ActivityFeedResult, ActivityQuery, ActivityRow } from '$lib/modules/activity/types';
 import { inboxApi as defaultInboxApi } from '$lib/modules/inbox/api';
 import type { OpenMailboxCoverage } from '$lib/platform/http/open-mailbox';
@@ -8,11 +8,10 @@ import { ConversationAccess, type InboxPruning } from './conversation-access';
 import { ACTIVITY_FEED_LIMIT, FeedChannel } from './activity-feed-channel.svelte';
 import type { FeedPhase } from './assembly-model';
 
-export { ACTIVITY_FEED_LIMIT };
 export const [getActivityFeed, setActivityFeed] = createContext<ActivityFeedController>();
 
-export interface ActivityFeedApiLike {
-	feed(id: string, query: ActivityQuery, limit: number): Promise<ActivityFeedResult>;
+interface ActivityFeedApiLike {
+	feed(...args: Parameters<ActivityApi['feed']>): Promise<ActivityFeedResult>;
 }
 
 export interface ActivityFeedDeps {
@@ -307,7 +306,10 @@ export class ActivityFeedController {
 		const seq = channel.beginFetch(showLoading);
 		const read = this.conversationAccess.begin(id);
 		void this.activityApi
-			.feed(id, query, ACTIVITY_FEED_LIMIT)
+			.feed(id, query, ACTIVITY_FEED_LIMIT, undefined, (coverage) => {
+				if (this.isStaleOrg(id) || !this.conversationAccess.isInScope(read)) return;
+				this.pruneChat(this.conversationAccess.reconcileInbox(read, coverage));
+			})
 			.then((res) => {
 				if (this.isStaleOrg(id) || !this.conversationAccess.isInScope(read)) return;
 				const current = seq === channel.seq;

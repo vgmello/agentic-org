@@ -496,6 +496,40 @@ describe('createHttpActivityApi', () => {
 		}
 	);
 
+	it.each([403, 404])('delivers Inbox HTTP %s while Work is still pending', async (status) => {
+		const pendingWork = Promise.withResolvers<void>();
+		const http = {
+			read: async (path: string) =>
+				path.endsWith('/inbox')
+					? { status, body: {} }
+					: { status: 200, body: { result: { conversations: [] } } },
+			submit: vi.fn()
+		};
+		const api = createHttpActivityApi({
+			http,
+			orgApi: { view: async () => ({ snapshot: SNAPSHOT }) as never },
+			workItemsApi: {
+				queue: async () => {
+					await pendingWork.promise;
+					return { rows: [TASK_ROW] } as never;
+				}
+			},
+			inboxApi: createHttpInboxApi({ http })
+		});
+		const onRefusal = vi.fn();
+		const feed = api.feed('org-1', { kind: 'all' }, 50, undefined, onRefusal);
+		try {
+			await vi.waitFor(() =>
+				expect(onRefusal).toHaveBeenCalledExactlyOnceWith({ references: [], denied: true })
+			);
+		} finally {
+			pendingWork.resolve();
+		}
+		const page = await feed;
+		expect(page.openMailbox).toBeUndefined();
+		expect(page.rows.map(({ id }) => id)).toEqual(['work:task-1:2']);
+	});
+
 	it.each([403, 404, 503])(
 		'propagates actual Inbox HTTP %s independently of Chat',
 		async (status) => {

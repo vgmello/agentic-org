@@ -1,5 +1,6 @@
 import { appSession } from '$lib/platform/auth/app-session.svelte';
 import { asRec, asStr } from '$lib/platform/http/decode';
+import type { OpenMailboxCoverage } from '$lib/platform/http/open-mailbox';
 import { unavailableCall } from '$lib/platform/unavailable-api';
 import { inboxApi } from '$lib/modules/inbox/api';
 import { orgApi } from '$lib/modules/organization/api';
@@ -15,12 +16,13 @@ import type {
 
 /** The merged, authorized Activity feed (our-org-in-the-app §6, §6.1). */
 export interface ActivityApi {
-	/** Matching rows newest first, `limit` at a time, and how many older ones remain. */
+	/** Matching rows newest first. When supplied, the callback receives Inbox refusal immediately. */
 	feed(
 		organizationId: string,
 		query: ActivityQuery,
 		limit: number,
-		signal?: AbortSignal
+		signal?: AbortSignal,
+		onOpenMailboxDenied?: (coverage: OpenMailboxCoverage) => void
 	): Promise<ActivityPage>;
 	/** The teams, members and projects the filters offer. */
 	options(organizationId: string): Promise<ActivityOptions>;
@@ -123,9 +125,9 @@ const gatewayActivityApi = createHttpActivityApi({
 // Production routes through the signed-in browser gateway and fails closed when signed out.
 // Under `bun run dev:mock`, `e2e/fakes/modules/activity.ts` stands in for this file.
 export const activityApi: ActivityApi = Object.freeze<ActivityApi>({
-	feed: (organizationId, query, limit, signal) =>
+	feed: (organizationId, query, limit, signal, onOpenMailboxDenied) =>
 		signedInSession()
-			? gatewayActivityApi.feed(organizationId, query, limit, signal)
+			? gatewayActivityApi.feed(organizationId, query, limit, signal, onOpenMailboxDenied)
 			: unavailableCall(),
 	options: (organizationId) =>
 		signedInSession() ? gatewayActivityApi.options(organizationId) : unavailableCall(),

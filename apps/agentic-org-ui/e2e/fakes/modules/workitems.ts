@@ -71,12 +71,15 @@ let createUnknownOnce = false;
 let commentUnavailableOnce = false;
 let commentDetailUnavailableFor: string | undefined;
 let attachmentReplay: { operationId: string; ids: string[]; attempts: number } | undefined;
+let heldCommentReplay: { taskId: string; reopened: boolean; refuse: () => void } | undefined;
 
-function failUnavailableAttachmentReplay(
+async function failUnavailableAttachmentReplay(
 	operationId: string | undefined,
-	ids: string[] | undefined
+	ids: string[] | undefined,
+	taskId?: string
 ) {
-	if (!on('attachment-replay-missing') || !operationId || !ids) return;
+	const waitForRemount = taskId && on('attachment-replay-remount');
+	if ((!on('attachment-replay-missing') && !waitForRemount) || !operationId || !ids) return;
 	if (!attachmentReplay) {
 		attachmentReplay = { operationId, ids, attempts: 0 };
 		throw fail('unavailable', 'Connection dropped before the write was dispatched.');
@@ -84,10 +87,17 @@ function failUnavailableAttachmentReplay(
 	if (operationId === attachmentReplay.operationId) {
 		if (JSON.stringify(ids) !== JSON.stringify(attachmentReplay.ids))
 			throw fail('conflict', 'The original upload IDs changed.');
-		if (attachmentReplay.attempts++ === 0) throw fail('not_found', 'Not found.');
-		throw fail('not_found', 'Attachment unavailable.', {
+		const refusal = fail('not_found', 'Attachment unavailable.', {
 			unavailableAttachmentId: attachmentReplay.ids[0]
 		});
+		if (waitForRemount) {
+			commentDetailUnavailableFor = taskId;
+			return new Promise<never>((_, reject) => {
+				heldCommentReplay = { taskId, reopened: false, refuse: () => reject(refusal) };
+			});
+		}
+		if (attachmentReplay.attempts++ === 0) throw fail('not_found', 'Not found.');
+		throw refusal;
 	}
 	if (
 		ids.length !== 2 ||
@@ -1083,6 +1093,14 @@ export const workItemsApi: WorkItemsApi = {
 			commentDetailUnavailableFor = undefined;
 			throw fail('internal', 'Temporary work item read failure.');
 		}
+		if (heldCommentReplay?.taskId === entry.detail.id) {
+			// Leave the replay pending through the first successful read that remounts the editor.
+			if (heldCommentReplay.reopened) {
+				const { refuse } = heldCommentReplay;
+				heldCommentReplay = undefined;
+				refuse();
+			} else heldCommentReplay.reopened = true;
+		}
 		syncDerived(entry);
 		const detail = structuredClone(entry.detail);
 		if (on('viewer')) {
@@ -1124,7 +1142,7 @@ export const workItemsApi: WorkItemsApi = {
 	async create(organizationId, draft) {
 		const prior = createdOps.get(draft.operationId);
 		if (prior) return prior;
-		failUnavailableAttachmentReplay(draft.operationId, draft.attachmentIds);
+		await failUnavailableAttachmentReplay(draft.operationId, draft.attachmentIds);
 		await writeGate();
 		const choices = await loadChoices(organizationId);
 		const project = draft.projectId
@@ -1308,7 +1326,7 @@ export const workItemsApi: WorkItemsApi = {
 		await writeGate();
 		const prior = addToExistingOps.get(change.operationId);
 		if (prior) return prior;
-		failUnavailableAttachmentReplay(change.operationId, change.attachmentIds);
+		await failUnavailableAttachmentReplay(change.operationId, change.attachmentIds);
 		const entry = findEntry(organizationId, taskId);
 		const author = actorFor(organizationId);
 		const attachments = resolveFakeAttachmentMeta(organizationId, change.attachmentIds, author.id);
@@ -1512,7 +1530,7 @@ export const workItemsApi: WorkItemsApi = {
 	async comment(organizationId, taskId, body, options) {
 		const operationId = options?.operationId;
 		if (operationId && commentOps.has(operationId)) return;
-		failUnavailableAttachmentReplay(operationId, options?.attachmentIds);
+		await failUnavailableAttachmentReplay(operationId, options?.attachmentIds, taskId);
 		await writeGate();
 		const entry = findEntry(organizationId, taskId);
 		const author = actorFor(organizationId);

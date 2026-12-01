@@ -92,7 +92,9 @@ describe('createHttpProjectsApi', () => {
 			const { signal } = new AbortController();
 			expect(await api.fileAccess(ORG, PROJ, signal)).toEqual({
 				writer: expected,
-				position: snapshot.position
+				position: snapshot.position,
+				archived,
+				revision: 1
 			});
 			expect(fileViewer).toHaveBeenCalledExactlyOnceWith(ORG);
 			expect(view).toHaveBeenCalledExactlyOnceWith(ORG, signal);

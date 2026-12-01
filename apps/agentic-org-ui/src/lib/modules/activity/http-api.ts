@@ -183,7 +183,13 @@ function buildChatRows(
 export function createHttpActivityApi(deps: HttpActivityApiDeps): ActivityApi {
 	const threadListeners = new Set<(organizationId: string) => void>();
 
-	async function collectRows(organizationId: string, scope: ActivityScope, signal?: AbortSignal) {
+	async function collectRows(
+		organizationId: string,
+		scope: ActivityScope,
+		signal?: AbortSignal,
+		onOpenMailboxDenied?: (coverage: OpenMailboxCoverage) => void
+	) {
+		const generation = deps.sessionGeneration?.();
 		const { snapshot } = await deps.orgApi.view(organizationId, signal);
 		let openMailbox: OpenMailboxCoverage | undefined;
 		let snoozedChat: SnoozedChatCoverage | undefined;
@@ -192,7 +198,13 @@ export function createHttpActivityApi(deps: HttpActivityApiDeps): ActivityApi {
 			deps.inboxApi.list(
 				organizationId,
 				signal,
-				(coverage) => (openMailbox = coverage),
+				(coverage) => {
+					if (coverage?.denied && (signal?.aborted || generation !== deps.sessionGeneration?.())) {
+						return;
+					}
+					if (coverage?.denied && onOpenMailboxDenied) onOpenMailboxDenied(coverage);
+					else openMailbox = coverage;
+				},
 				(coverage) => (snoozedChat = coverage)
 			),
 			readChatFeed(deps.http, organizationId, scope, signal)
@@ -232,7 +244,8 @@ export function createHttpActivityApi(deps: HttpActivityApiDeps): ActivityApi {
 			organizationId: string,
 			query: ActivityQuery,
 			limit: number,
-			signal?: AbortSignal
+			signal?: AbortSignal,
+			onOpenMailboxDenied?: (coverage: OpenMailboxCoverage) => void
 		): Promise<ActivityPage> {
 			const {
 				rows,
@@ -243,7 +256,7 @@ export function createHttpActivityApi(deps: HttpActivityApiDeps): ActivityApi {
 				deniedConversationIds,
 				openMailbox,
 				snoozedChat
-			} = await collectRows(organizationId, query, signal);
+			} = await collectRows(organizationId, query, signal, onOpenMailboxDenied);
 			const matching = rows.filter((row) => matchesQuery(row, query));
 			return {
 				rows: matching.slice(0, limit),
