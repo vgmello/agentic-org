@@ -190,19 +190,19 @@ fn c8_mutual_suspension_deadlock_breaker_resumes_peer_without_human_intervention
         })
         .unwrap();
 
-    // An ordinary message from someone else stays queued as Suspended (WAKE-3).
+    // An ordinary peer message stays queued as Suspended (WAKE-3).
     let blocked = mgr.enqueue_wake(
         &fx.agent_b,
         PendingWakeItem {
             item_id: "other-dm".into(),
             kind: WakeKind::DirectMessage,
-            sender_id: fx.owner_id.clone(),
-            sender_name: "Owner".into(),
+            sender_id: fx.agent_a.clone(),
+            sender_name: "Ada".into(),
             sender_handle: None,
             sender_relation: None,
-            sender_is_person: true,
-            conversation_id: Some("dm-ob".into()),
-            source_id: "msg-ob".into(),
+            sender_is_person: false,
+            conversation_id: Some("dm-ab".into()),
+            source_id: "msg-ab".into(),
             summary: "Just checking in".into(),
             attachment_ids: Vec::new(),
             enqueued_at_ms: now_ms(),
@@ -707,4 +707,102 @@ fn wake_without_execution_config_starts_no_process_and_records_reason_once() {
         .collect();
     assert_eq!(held.len(), 1, "{history}");
     assert!(held[0].contains("EXECUTION_NOT_CONFIGURED"), "{}", held[0]);
+}
+
+fn suspended_on_ask(
+    fx: &WakeFixture,
+    ask_id: &str,
+    opened_at_ms: u64,
+) -> crate::wake::SuspendedStateRecord {
+    crate::wake::SuspendedStateRecord {
+        version: 1,
+        employee_id: fx.agent_b.clone(),
+        session_id: "sess-b-1".into(),
+        runtime_session_id: Some("rsid-b-1".into()),
+        suspended_since: crate::credentials::rfc3339_now(),
+        asks: vec![SuspendedAskEntry {
+            ask_id: ask_id.into(),
+            conversation_id: "dm-ab".into(),
+            question_summary: "Which schema?".into(),
+            waiting_for_member_id: Some(fx.agent_a.clone()),
+            waiting_for_name: Some("Ada".into()),
+            asked_by_subagent: false,
+            opened_at_ms,
+        }],
+        reaped_background_tasks: Vec::new(),
+        pending_resume_answers: Vec::new(),
+        hold_reason: None,
+        held_since_ms: None,
+        updated_at: crate::credentials::rfc3339_now(),
+    }
+}
+
+/// `TASK-333.39`: the owner's DM reaches an agent suspended on a required ask.
+#[test]
+fn owner_dm_reaches_agent_suspended_on_required_ask() {
+    let fx = WakeFixture::new(LOOP_ECHO_SCRIPT);
+    let mgr = fx.make_manager(12, Duration::from_secs(3600), Duration::from_secs(2));
+    mgr.store()
+        .write_suspended_state(&suspended_on_ask(&fx, "ask-b-owner", now_ms()))
+        .unwrap();
+    let outcome = mgr.enqueue_wake(
+        &fx.agent_b,
+        PendingWakeItem {
+            item_id: "owner-dm".into(),
+            kind: WakeKind::DirectMessage,
+            sender_id: fx.owner_id.clone(),
+            sender_name: "Owner".into(),
+            sender_handle: None,
+            sender_relation: None,
+            sender_is_person: true,
+            conversation_id: Some("dm-ob".into()),
+            source_id: "msg-ob".into(),
+            summary: "Stop and report status".into(),
+            attachment_ids: Vec::new(),
+            enqueued_at_ms: now_ms(),
+            session_affinity: None,
+            model_override: None,
+            effort_override: None,
+        },
+    );
+    assert_eq!(outcome, WakeOutcome::Started);
+    assert!(wait_until(
+        || !fx.recorded.turns.lock().unwrap().is_empty(),
+        Duration::from_secs(3)
+    ));
+    assert!(fx.recorded.turns.lock().unwrap()[0].contains("Stop and report status"));
+    mgr.stop_all("done");
+}
+
+/// `TASK-333.39`: an unanswered required ask times out and resumes its asker with `timed_out`.
+#[test]
+fn unanswered_required_ask_times_out_and_resumes_asker() {
+    let fx = WakeFixture::new(LOOP_ECHO_SCRIPT);
+    let mgr = fx.make_manager(12, Duration::from_secs(3600), Duration::from_secs(2));
+    let timeout_ms = crate::wake::REQUIRED_ASK_TIMEOUT.as_millis() as u64;
+    mgr.store()
+        .write_suspended_state(&suspended_on_ask(
+            &fx,
+            "ask-b-late",
+            now_ms() - timeout_ms - 1,
+        ))
+        .unwrap();
+    assert_eq!(mgr.process_due_wakes_for(&fx.agent_b), WakeOutcome::Started);
+    assert!(wait_until(
+        || !fx.recorded.turns.lock().unwrap().is_empty(),
+        Duration::from_secs(3)
+    ));
+    let turn_text = fx.recorded.turns.lock().unwrap()[0].clone();
+    assert!(turn_text.contains("timed_out"), "{turn_text}");
+    assert!(turn_text.contains("ask-b-late"), "{turn_text}");
+    assert_eq!(
+        fx.recorded.resumes.lock().unwrap()[0].as_deref(),
+        Some("rsid-b-1")
+    );
+    assert!(mgr
+        .store()
+        .read_suspended_state(&fx.agent_b)
+        .unwrap()
+        .is_none());
+    mgr.stop_all("done");
 }
