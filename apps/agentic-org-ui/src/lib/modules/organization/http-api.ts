@@ -7,7 +7,7 @@ import {
 } from '$lib/proto';
 import { asRec, optStrs } from '$lib/platform/http/decode';
 import { unavailableCall } from '$lib/platform/unavailable-api';
-import { formatUuidV7 } from '$lib/platform/http/clock';
+import { newUuidV7 } from '$lib/platform/http/clock';
 import {
 	readJsonObject,
 	readOperationId,
@@ -225,9 +225,6 @@ function commandFailureFallback(status: number): ApiErrorCode {
 	return 'unavailable';
 }
 
-const defaultNewId = () =>
-	formatUuidV7(Date.now(), globalThis.crypto.getRandomValues(new Uint8Array(10)));
-
 /**
  * Production HTTP adapter for the organization gateway routes (`/api/v1/organizations/{org}/...`).
  * Never falls back to a browser reducer or sample data.
@@ -235,7 +232,7 @@ const defaultNewId = () =>
 export function createHttpOrgApi({
 	http,
 	instanceId,
-	newId = defaultNewId
+	newId = newUuidV7
 }: {
 	http: OrgHttpTransport;
 	instanceId: () => string | undefined;
