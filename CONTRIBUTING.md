@@ -12,7 +12,7 @@ Quick check before opening a pull request:
 # Rust workspace
 cargo fmt --check
 cargo clippy --locked --workspace --all-targets -- -D warnings
-cargo test --locked --workspace
+scripts/affected-tests.sh --category all
 cargo deny --locked check
 
 # Web UI

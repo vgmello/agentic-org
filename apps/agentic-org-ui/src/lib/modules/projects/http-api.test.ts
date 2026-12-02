@@ -259,6 +259,64 @@ describe('createHttpProjectsApi', () => {
 		});
 	});
 
+	it('refuses a completed create without an ID, then Check status still finds the project', async () => {
+		const submit = vi.fn().mockResolvedValue({
+			status: 200,
+			body: { outcome: 'completed', operation_id: OP, result: {} }
+		});
+		const read = vi
+			.fn()
+			.mockResolvedValueOnce({
+				status: 200,
+				body: {
+					result: { kind: 'org', operation_id: OP, outcome: 'completed', result: { id: PROJ } }
+				}
+			})
+			.mockResolvedValueOnce({
+				status: 200,
+				body: {
+					result: {
+						id: PROJ,
+						number: 2,
+						key: 'P-2',
+						slug: 'ops',
+						name: 'Ops',
+						owner_team_id: NEW_TEAM,
+						contributing_team_ids: [],
+						archived: false,
+						revision: 1
+					}
+				}
+			});
+		const api = createHttpProjectsApi({
+			http: { read, submit },
+			orgApi: {
+				view: vi.fn().mockResolvedValue({ snapshot: SNAPSHOT, sample: false }),
+				command: vi.fn()
+			},
+			instanceId: () => INSTANCE,
+			newId: () => OP_2
+		});
+
+		const draft = {
+			operationId: OP,
+			name: 'Ops',
+			slug: 'ops',
+			owner: { kind: 'new' as const, parentTeamId: ROOT_TEAM },
+			developmentProcessId: null
+		};
+		await expect(api.create(ORG, draft)).rejects.toMatchObject({
+			message: "The change was made but its new ID wasn't returned. Refresh to see it."
+		});
+		expect(read).not.toHaveBeenCalled();
+		expect(await api.createOperation(ORG, OP)).toEqual({
+			state: 'applied',
+			projectId: PROJ,
+			number: 2
+		});
+		expect(read).toHaveBeenLastCalledWith(`/api/v1/organizations/${ORG}/projects/${PROJ}`);
+	});
+
 	it('resolves createOperation via OperationLookup outcome (accepted, completed, rejected) and reuses operation_id on retry', async () => {
 		const ops = [OP, OP_2];
 		const submit = vi

@@ -117,22 +117,26 @@ pub(crate) fn take_clearable_live_handle(
         }))
 }
 
-/// Clears the persisted stall lock, and only when `clear_recovery` (no live handle remains whose
+/// Clears the persisted stall lock when `clear_stalls`, and only when `clear_recovery` (no live handle remains whose
 /// teardown outcome is still unknown, Pass 6) also the persisted `recovery_required` flag and the
 /// `pending-start.v1.json` launch evidence startup recovery would need.
 pub(super) fn clear_persisted_recovery_state(
     mgr: &SessionManager,
     employee_id: &str,
+    clear_stalls: bool,
     clear_recovery: bool,
 ) {
     if clear_recovery {
         let _ = mgr.store.clear_pending_start(employee_id);
     }
     let _ = mgr.store.update_active_turn(employee_id, |persisted| {
-        persisted.consecutive_stalls = 0;
-        persisted.stall_locked = false;
+        if clear_stalls {
+            persisted.consecutive_stalls = 0;
+            persisted.stall_locked = false;
+        }
         if clear_recovery {
             persisted.recovery_required = false;
+            persisted.recovery_reason = None;
         }
         persisted.updated_at = rfc3339_now();
     });
@@ -151,7 +155,7 @@ pub(super) fn clear_stall_lock_impl(
     mgr.authorize_owner_only_inner(actor_member_id, hq_attested_owner)?;
     let _ = mgr.require_agent(employee_id)?;
     match take_clearable_live_handle(mgr, employee_id)? {
-        ClearableHandle::Kept => clear_persisted_recovery_state(mgr, employee_id, false),
+        ClearableHandle::Kept => clear_persisted_recovery_state(mgr, employee_id, true, false),
         found => {
             let slot_guard = StartSlotGuard::new(&mgr.registry, employee_id.to_owned());
             if let ClearableHandle::Removed(old) = found {
@@ -164,7 +168,7 @@ pub(super) fn clear_stall_lock_impl(
                 .unwrap_or_else(|p| p.into_inner())
                 .live
                 .contains_key(employee_id);
-            clear_persisted_recovery_state(mgr, employee_id, !live_handle_remains);
+            clear_persisted_recovery_state(mgr, employee_id, true, !live_handle_remains);
             drop(slot_guard);
         }
     }

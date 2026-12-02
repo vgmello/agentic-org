@@ -174,6 +174,13 @@ pub struct PendingWakeQueueRecord {
     /// crash between wake dispatch and receipt commit never starts a duplicate turn (`TASK-52` P6-#11).
     #[serde(default)]
     pub seen_item_ids: Vec<String>,
+    /// Wakes already retried once after a restart interrupted their turn; a second interruption
+    /// fails closed, so a crash loop cannot reset the allowance (`doc-33` §1, `TASK-333.23`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub interrupted_item_ids: Vec<String>,
+    /// Office notice for the next turn of requeued interrupted wakes; consumed by that turn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub restart_note: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hold_reason: Option<WakeHoldReason>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -190,6 +197,8 @@ impl PendingWakeQueueRecord {
             employee_id: employee_id.to_owned(),
             items: Vec::new(),
             seen_item_ids: Vec::new(),
+            interrupted_item_ids: Vec::new(),
+            restart_note: None,
             hold_reason: None,
             held_since_ms: None,
             retry_after_ms: None,

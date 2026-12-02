@@ -346,7 +346,7 @@ agentic-org task create --project-id "<project_id>" --title "Verify remote CI ch
 
 ---
 
-## Step 6: Zero-SSH Pull-Verified Auto-Updates & Rollback (ADR-0009)
+## Step 6: Zero-SSH Pull-Verified Auto-Updates & Rollback
 
 Tagged releases published by `.github/workflows/release.yml` emit CI-signed per-platform `.tar.gz` bundles alongside a signed `release-pointer.v1.json` + raw 64-byte `release-pointer.v1.sig` manifest. **No private signing keys ever live on HQ or satellite hosts**, and upgrades require **zero SSH/scp pushes**.
 
@@ -372,7 +372,7 @@ agentic-org release rollback --quarantine-current --json
 
 How pull-verified auto-update protects running offices:
 - Verifies `release-pointer.v1.json` + `release-pointer.v1.sig` using the build-pinned Ed25519 trust registry (`org-release`), rejecting non-HTTPS URLs, unknown/duplicate JSON keys, sequence downgrades, and platform/architecture mismatches.
-- Downloads and verifies the bundle archive (streaming SHA-256, `<= 2 GiB`, atomic `0700` staging with `O_NOFOLLOW`, full ADR-0009 inner manifest + payload verification, cross-bound to the pointer) **before** touching any running service or active pin.
+- Downloads and verifies the bundle archive (streaming SHA-256, `<= 2 GiB`, atomic `0700` staging with `O_NOFOLLOW`, full Ed25519 inner manifest + payload verification, cross-bound to the pointer) **before** touching any running service or active pin.
 - Waits for active managed agent turns to finish cleanly (`--drain-timeout`); if turns are still running at the deadline, exits with `busy_timeout` and **zero disruption** to the running release (use `--force` only when intentionally interrupting work).
 - Persists an atomic pre-swap rollback checkpoint, updates the release pin and `launchd`/`systemd` service unit, and probes post-restart health (`hello` + `instance.status`).
 - If post-restart health fails, **automatically rolls back** the pin and service unit to the previous known-good release, verifies rollback health, and quarantines the broken release ID so subsequent checks do not infinite-loop.

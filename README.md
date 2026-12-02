@@ -35,7 +35,7 @@ See [DEVELOPMENT.md](DEVELOPMENT.md) for pinned toolchains (`rust-toolchain.toml
 ```sh
 cargo fmt --check
 cargo clippy --locked --workspace --all-targets -- -D warnings
-cargo test --locked --workspace
+scripts/affected-tests.sh --category all   # affected crates only (never cargo test --workspace locally)
 cargo deny --locked check
 ```
 

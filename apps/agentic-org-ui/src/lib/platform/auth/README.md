@@ -1,10 +1,8 @@
 # Browser session ownership
 
 This module owns the browser's cookie and proof pair for one web origin, as
-[web API v1](../../../../../../docs/design/web-api-v1.md) and
-[ADR-0013](../../../../../../docs/adr/0013-stored-browser-sessions.md) define it. It is
-not yet composed into the application: only its own tests use it. Increment A3
-connects it to sign-in. `agentic-org-web` owns cookies, session authorization and
+`backlog/docs/design/doc-71 - Design-Web-HTTP-API-v1.md` and `ADR-0013` (in parent `agentic-org-project`) define it.
+It is wired into the live application alongside `ADR-0034` authless local-mode detection (`GET /api/v1/access`). `agentic-org-web` owns cookies, session authorization and
 permissions; all HTTP uses the same-origin bounded JSON transport, with no
 local-server fallback.
 
