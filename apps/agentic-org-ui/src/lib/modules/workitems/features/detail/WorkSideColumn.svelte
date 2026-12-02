@@ -31,6 +31,7 @@
 	import WorkIcon from '../../components/WorkIcon.svelte';
 	import TaskCostBlock from '../budgets/TaskCostBlock.svelte';
 	import TaskLabels from './TaskLabels.svelte';
+	import TaskRunLine from './TaskRunLine.svelte';
 
 	let {
 		organizationId,
@@ -131,6 +132,7 @@
 					<span>{TYPE_WORD[task.type]} {task.ref}</span>
 				</dd>
 			</div>
+			{#if task.run}<TaskRunLine run={task.run} />{/if}
 
 			<div class="flex items-baseline justify-between gap-3 py-2">
 				<dt class="text-xs/5 text-fg-muted">Accountable team</dt>
