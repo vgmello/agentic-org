@@ -287,6 +287,10 @@ pub(super) fn handle_event(
         SessionEvent::StartFailed { reason } => {
             state.last_error = Some(format!("start failed: {reason:?}"));
             state.state = SessionState::Stopped;
+            // A failed start ends the run: leave the loop so `finish_pump` -> `finalize_child`
+            // (the pump's teardown path) reaps the child, clears the active turn and settles
+            // the permit, exactly as for stop/crash (TASK-333.2, rules §2).
+            loop_state.stop_requested = true;
         }
         SessionEvent::Usage(usage) => {
             state.backgrounds.record_usage(usage);
