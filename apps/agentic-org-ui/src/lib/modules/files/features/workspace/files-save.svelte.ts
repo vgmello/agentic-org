@@ -4,6 +4,7 @@
 import type { StagedAttachment } from '$lib/components/attachments/model';
 import { Resource } from '$lib/components/resource.svelte';
 import { appSession } from '$lib/platform/auth/app-session.svelte';
+import { drafts } from '$lib/platform/auth/draft-registry';
 import {
 	listFiles,
 	registerFile,
@@ -59,6 +60,7 @@ export class FilesSave {
 	#attempt: { key: string; commandId: string } | undefined;
 	#mutation: AbortController | undefined;
 	#stopSessionEnded: () => void;
+	#stopDraft: () => void;
 	readonly #uploadId = $derived(
 		this.staged[0]?.status === 'ready' ? this.staged[0].uploadId : undefined
 	);
@@ -87,11 +89,16 @@ export class FilesSave {
 		this.#view = view;
 		this.files = new Resource((signal) => this.#list(signal));
 		this.#stopSessionEnded = appSession.onSessionEnded(() => this.dispose());
+		// A held registration or unregistered upload is lost on navigation, so sign-out and account switch ask first.
+		this.#stopDraft = drafts.registerRetained(() =>
+			Boolean(this.pendingRegistration || this.#uploadId)
+		);
 	}
 
 	/** Aborts the save in flight and the list read; the workspace is torn down or its session ended. */
 	dispose() {
 		this.#stopSessionEnded();
+		this.#stopDraft();
 		this.#mutation?.abort();
 		this.files.dispose();
 	}
