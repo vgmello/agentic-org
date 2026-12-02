@@ -230,7 +230,7 @@ fn prep_person_add(
     })
 }
 
-fn prep_person_update(
+pub(super) fn prep_person_update(
     next_id: &mut impl FnMut() -> String,
     input: &Map<String, Value>,
     expected_revision: Option<u64>,

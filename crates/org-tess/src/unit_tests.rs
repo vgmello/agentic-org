@@ -970,3 +970,42 @@ fn task_transition_apply_translation_matches_cli_and_office_parity() {
         assert_eq!(err.code, ErrorCode::InvalidRequest, "{bad}");
     }
 }
+
+/// A person update that changes the manager dry-runs the same `member.set_reports_to` call
+/// apply sends, not raw input the office's strict params would refuse.
+#[test]
+fn person_update_preflight_splits_a_manager_change_like_apply() {
+    let fx = build_ui_route_fixture();
+    let office = fx.svc.office();
+    let person = office
+        .submit_org(
+            &fx.owner,
+            org_office::rules::OrgCommand::MemberAddPerson(org_proto::org::MemberAddPersonParams {
+                command_id: test_uuid(900),
+                name: "Ada Lovelace".into(),
+                contact: None,
+                handle: Some("ada".into()),
+                home_team_id: Some(fx.team_id.clone()),
+            }),
+        )
+        .unwrap()
+        .unwrap()
+        .id
+        .unwrap();
+    let authority = office.caller_authority(&fx.owner).unwrap();
+    let ctx = crate::preflight::PreflightContext {
+        tess_id: &fx.tess,
+        caller_id: &fx.owner,
+        authority: &authority,
+    };
+    let input = serde_json::json!({ "member": person, "reports_to_member_id": fx.owner });
+    let outcome = crate::preflight::preflight_target(
+        &fx.svc,
+        &ctx,
+        "member.update_person",
+        input.as_object().unwrap(),
+        Some(1),
+    )
+    .expect("the manager change passes preflight");
+    assert_eq!(outcome.call, "member.set_reports_to");
+}

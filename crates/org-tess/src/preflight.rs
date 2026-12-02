@@ -585,7 +585,11 @@ fn translate_org_params<'a>(
     input: &Map<String, Value>,
     expected_revision: Option<u64>,
 ) -> Result<(&'a str, Map<String, Value>), ApiError> {
-    let mut params = input.clone();
+    // A person update is one of three calls; split it exactly as apply does.
+    let (call, mut params) = match call {
+        "member.update_person" => crate::apply::person_update_call(input, expected_revision)?,
+        _ => (call, input.clone()),
+    };
     params.remove("command_id");
     params.insert("dry_run".into(), json!(true));
     if let Some(rev) = expected_revision {
@@ -612,8 +616,7 @@ fn translate_org_params<'a>(
                 .entry("member_id")
                 .or_insert_with(|| json!(svc.next_uuid_v7()));
         }
-        "member.update_person"
-        | "member.update_agent"
+        "member.update_agent"
         | "member.move"
         | "member.set_reports_to"
         | "member.set_agent_status"
