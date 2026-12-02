@@ -113,6 +113,25 @@ impl WebTls {
                 read_supplied(cert, key, &self.origin, now).map_err(StartRefusal)?,
                 Source::Supplied,
             ),
+            None if self.origin.as_str() == org_local_ingress::LOCAL_ORIGIN => {
+                let (ca_pem, ca_fp) =
+                    Self::ensure_local_ca(&*self.db, &*self.secrets, now).map_err(StartRefusal)?;
+                let ca_key_name = Name::parse(&org_local_ingress::pki::ca_secret_name(&ca_fp))
+                    .map_err(|_| StartRefusal("invalid local CA secret name".to_owned()))?;
+                let ca_key = self
+                    .secrets
+                    .load(&ca_key_name)
+                    .map_err(|e| StartRefusal(format!("reading the local CA key: {e:?}")))?
+                    .ok_or_else(|| {
+                        StartRefusal("local CA key missing from host secrets".to_owned())
+                    })?;
+                let ca_key_str = key_text(&ca_key)
+                    .ok_or_else(|| StartRefusal("local CA key is not valid UTF-8".to_owned()))?;
+                let leaf = org_local_ingress::pki::mint_leaf(&ca_pem, ca_key_str, now)
+                    .map_err(StartRefusal)?;
+                drop(ca_key);
+                (leaf.checked, Source::LocalCa)
+            }
             None => (make(&self.origin, now).map_err(StartRefusal)?, Source::Made),
         };
         self.install(&checked, source, None).map_err(StartRefusal)?;
@@ -137,9 +156,9 @@ impl WebTls {
                 .ok_or(TlsRefusal::TlsInvalid)
                 .and_then(|key| check(&stored.cert_pem, key, &[&self.origin], Some(now)))
         });
-        drop(key);
         let keep_fp = match (stored.source, verified) {
             (Source::Supplied, Some(Ok(checked))) => {
+                drop(key);
                 log(&format!(
                     "the TLS certificate for {}: {}",
                     self.origin,
@@ -154,7 +173,8 @@ impl WebTls {
                 }
                 checked.pair()
             }
-            (Source::Made, Some(Ok(checked))) if !checked.expiring(now) => {
+            (Source::Made | Source::LocalCa, Some(Ok(checked))) if !checked.expiring(now) => {
+                drop(key);
                 log(&format!(
                     "the TLS certificate for {}: {}",
                     self.origin,
@@ -162,7 +182,28 @@ impl WebTls {
                 ));
                 checked.pair()
             }
+            (Source::LocalCa, verified) => {
+                let why = match verified {
+                    None => "its key is missing from the host's secrets; re-issued by local CA",
+                    Some(Ok(_)) => "fewer than 30 days of its validity remain; renewed (same key)",
+                    Some(Err(_)) => "it no longer verifies; re-issued by local CA",
+                };
+                let existing_leaf_key = key.as_ref().and_then(key_text).map(str::to_owned);
+                drop(key);
+                let checked = self
+                    .renew_local_ca_leaf(stored, existing_leaf_key.as_deref(), now)
+                    .map_err(StartRefusal)?;
+                self.install(&checked, Source::LocalCa, Some(stored))
+                    .map_err(StartRefusal)?;
+                log(&format!(
+                    "the TLS certificate for {}: local CA leaf: {why}: {}",
+                    self.origin,
+                    checked.summary(Source::LocalCa)
+                ));
+                checked.pair()
+            }
             (Source::Made, verified) => {
+                drop(key);
                 let why = match verified {
                     None => "its key is missing from the host's secrets; made again",
                     Some(Ok(_)) => "fewer than 30 days of its validity remain; renewed",
@@ -179,6 +220,7 @@ impl WebTls {
                 checked.pair()
             }
             (Source::Supplied, None) => {
+                drop(key);
                 return Err(StartRefusal(format!(
                     "the supplied TLS key for {} is missing from the host's secrets (the \
                      secrets volume in a container); a supplied key is never made again: \
@@ -187,6 +229,7 @@ impl WebTls {
                 )));
             }
             (Source::Supplied, Some(Err(why))) => {
+                drop(key);
                 log(&format!(
                     "the supplied TLS pair for {} (SHA-256 fingerprint {}) cannot be served: \
                      {}; a supplied pair is never replaced by the instance: the browser is not \
@@ -200,6 +243,110 @@ impl WebTls {
         };
         self.sweep(&keep_fp);
         Ok(())
+    }
+
+    fn renew_local_ca_leaf(
+        &self,
+        stored: &StoredPair,
+        existing_leaf_key: Option<&str>,
+        now: i64,
+    ) -> Result<Checked, String> {
+        let (ca_cert_pem, ca_fp) = org_local_ingress::pki::ca_cert_from_chain(&stored.cert_pem)?;
+        let ca_secret = Name::parse(&org_local_ingress::pki::ca_secret_name(&ca_fp))
+            .map_err(|_| "local CA secret name is invalid".to_owned())?;
+        let ca_key = self
+            .secrets
+            .load(&ca_secret)
+            .map_err(|e| format!("reading local CA key from host secrets: {e:?}"))?
+            .ok_or_else(|| "local CA private key is missing from host secrets".to_owned())?;
+        let ca_key_str =
+            key_text(&ca_key).ok_or_else(|| "local CA private key is not UTF-8".to_owned())?;
+        let leaf = match existing_leaf_key {
+            Some(leaf_key) => org_local_ingress::pki::renew_leaf_with_existing_key(
+                &ca_cert_pem,
+                ca_key_str,
+                leaf_key,
+                now,
+            )
+            .or_else(|_| org_local_ingress::pki::mint_leaf(&ca_cert_pem, ca_key_str, now))?,
+            None => org_local_ingress::pki::mint_leaf(&ca_cert_pem, ca_key_str, now)?,
+        };
+        drop(ca_key);
+        Ok(leaf.checked)
+    }
+
+    /// Ensures a Local Root CA exists in `HostSecrets` (`local-ca.<64hex>`) and returns its
+    /// public PEM certificate and SHA-256 DER fingerprint. Never writes private keys to disk.
+    pub(crate) fn ensure_local_ca(
+        db: &dyn WebTlsStore,
+        secrets: &dyn HostSecrets,
+        now: i64,
+    ) -> Result<(String, [u8; 32]), String> {
+        if let Ok(Some(stored)) = db.web_tls_pair() {
+            if stored.source == Source::LocalCa {
+                if let Ok((ca_pem, ca_fp)) =
+                    org_local_ingress::pki::ca_cert_from_chain(&stored.cert_pem)
+                {
+                    if let Ok(name) = Name::parse(&org_local_ingress::pki::ca_secret_name(&ca_fp)) {
+                        if secrets.load(&name).ok().flatten().is_some() {
+                            return Ok((ca_pem, ca_fp));
+                        }
+                    }
+                }
+            }
+        }
+        let ca = org_local_ingress::pki::mint_local_ca(now)?;
+        let secret_name = Name::parse(&ca.secret_name())
+            .map_err(|_| "local CA secret name is invalid".to_owned())?;
+        let value = Value::new(ca.key_pem.as_bytes().to_vec())
+            .map_err(|e| format!("storing local CA key: {e:?}"))?;
+        secrets
+            .put(&secret_name, &value)
+            .map_err(|e| format!("storing local CA key in host secrets: {e:?}"))?;
+        Ok((ca.cert_pem, ca.fingerprint))
+    }
+
+    /// Mints (or key-preservingly renews) a 3-SAN leaf certificate under the Local Root CA in
+    /// `HostSecrets` and installs it as `Source::LocalCa` in `web_tls_pair`.
+    pub(crate) fn install_local_ca_leaf(
+        db: &dyn WebTlsStore,
+        secrets: &dyn HostSecrets,
+        ca_cert_pem: &str,
+        ca_fp: &[u8; 32],
+        now: i64,
+    ) -> Result<Fingerprint, String> {
+        let ca_secret = Name::parse(&org_local_ingress::pki::ca_secret_name(ca_fp))
+            .map_err(|_| "local CA secret name is invalid".to_owned())?;
+        let ca_key = secrets
+            .load(&ca_secret)
+            .map_err(|e| format!("reading local CA key: {e:?}"))?
+            .ok_or_else(|| "local CA key missing from host secrets".to_owned())?;
+        let ca_key_str = key_text(&ca_key).ok_or_else(|| "local CA key is not UTF-8".to_owned())?;
+        let existing_leaf_key = db
+            .web_tls_pair()
+            .ok()
+            .flatten()
+            .filter(|p| p.source == Source::LocalCa)
+            .and_then(|p| secret_name(&p.pair_fp).ok())
+            .and_then(|n| secrets.load(&n).ok().flatten());
+        let leaf = match existing_leaf_key.as_ref().and_then(key_text) {
+            Some(leaf_key) => org_local_ingress::pki::renew_leaf_with_existing_key(
+                ca_cert_pem,
+                ca_key_str,
+                leaf_key,
+                now,
+            )
+            .or_else(|_| org_local_ingress::pki::mint_leaf(ca_cert_pem, ca_key_str, now))?,
+            None => org_local_ingress::pki::mint_leaf(ca_cert_pem, ca_key_str, now)?,
+        };
+        drop(existing_leaf_key);
+        drop(ca_key);
+        Self::install_for_upgrade(db, secrets, &leaf.checked, Source::LocalCa)
+    }
+
+    /// The origin this `WebTls` instance serves.
+    pub(crate) fn origin(&self) -> &ListenOrigin {
+        &self.origin
     }
 
     /// Installs a verified pair on a plain-HTTP instance that is opting in to HTTPS
@@ -439,15 +586,17 @@ impl WebTls {
         }
     }
 
-    /// Renews the instance's own certificate when fewer than 30 days of it remain at `now`,
-    /// or when its key is missing or it no longer verifies.
+    /// Renews the instance's own certificate (`Made` or `LocalCa`) when fewer than 30 days of
+    /// validity remain at `now`, or when its key is missing or it no longer verifies. For
+    /// `LocalCa`, re-signs using the existing leaf key pair to preserve SPKI pins (`ADR-0045`).
     pub(crate) fn renew_if_expiring(&self, now: i64) -> Result<bool, String> {
         let _writing = crate::sync::lock(&self.writing);
         let stored = self
             .db
             .web_tls_pair()
             .map_err(|e| format!("reading the stored TLS pair: {e:?}"))?;
-        let Some(stored) = stored.filter(|s| s.source == Source::Made) else {
+        let Some(stored) = stored.filter(|s| matches!(s.source, Source::Made | Source::LocalCa))
+        else {
             return Ok(false);
         };
         let key = self
@@ -462,13 +611,28 @@ impl WebTls {
                 return Ok(false);
             }
         }
-        drop(key);
-        let checked = make(&self.origin, now)?;
-        self.install(&checked, Source::Made, Some(&stored))?;
+        let (checked, source) = match stored.source {
+            Source::LocalCa => {
+                let existing_leaf = key.as_ref().and_then(key_text).map(str::to_owned);
+                drop(key);
+                (
+                    self.renew_local_ca_leaf(&stored, existing_leaf.as_deref(), now)?,
+                    Source::LocalCa,
+                )
+            }
+            Source::Made => {
+                drop(key);
+                (make(&self.origin, now)?, Source::Made)
+            }
+            Source::Supplied => return Ok(false),
+        };
+        self.install(&checked, source, Some(&stored))?;
+        *crate::sync::lock(&self.verified) =
+            Some((checked.pair(), checked.not_before(), checked.not_after()));
         log(&format!(
-            "the TLS certificate for {}: the instance's own certificate was renewed: {}",
+            "the TLS certificate for {}: renewed: {}",
             self.origin,
-            checked.summary(Source::Made)
+            checked.summary(source)
         ));
         Ok(true)
     }

@@ -14,7 +14,7 @@
 //! besides the host's own that `host.sock` admits, and for that call only (SIGN-33). A peer
 //! of the host's own user is refused there, whatever its program.
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 
 use org_host_control::admin::{AdminLinkInitialParams, AdminLinkResult};
 use org_host_control::listen::ListenOrigin;
@@ -67,7 +67,7 @@ pub(crate) struct Admin {
     accounts: Arc<dyn HostAccountsStore>,
     links: Arc<dyn OneTimeLinks + Send + Sync>,
     setup_operation: String,
-    origin: ListenOrigin,
+    origin: RwLock<ListenOrigin>,
     policy: AppPolicy,
     presence: Arc<dyn Presence>,
     resetting: AtomicBool,
@@ -138,7 +138,7 @@ impl Admin {
             accounts,
             links,
             setup_operation: setup_operation.to_owned(),
-            origin,
+            origin: RwLock::new(origin),
             policy,
             presence,
             resetting: AtomicBool::new(false),
@@ -156,11 +156,27 @@ impl Admin {
 
     #[cfg(test)]
     pub(crate) fn issues_for(&self, setup_operation: &str, origin: &str) -> bool {
-        self.setup_operation == setup_operation && self.origin.as_str() == origin
+        self.setup_operation == setup_operation
+            && self
+                .origin
+                .read()
+                .unwrap_or_else(|e| e.into_inner())
+                .as_str()
+                == origin
     }
 
-    pub(crate) fn origin(&self) -> &str {
-        self.origin.as_str().trim_end_matches('/')
+    pub(crate) fn origin(&self) -> String {
+        self.origin
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_str()
+            .trim_end_matches('/')
+            .to_owned()
+    }
+
+    /// Updates the browser origin used for newly issued admin links (live Tier-1 <-> Tier-2 swap).
+    pub(crate) fn set_origin(&self, origin: ListenOrigin) {
+        *self.origin.write().unwrap_or_else(|e| e.into_inner()) = origin;
     }
 
     /// The admission of every administrator's host call (`tls.set` too): a local
@@ -343,9 +359,9 @@ impl Admin {
 
     fn format_link(&self, path_prefix: &str, issued: &Issued) -> Result<OneTimeLinkUrl, ApiError> {
         let token = issued.token.encode();
-        let origin = self.origin.as_str().trim_end_matches('/');
+        let origin = self.origin();
         let mut url = String::with_capacity(origin.len() + path_prefix.len() + token.len());
-        url.push_str(origin);
+        url.push_str(&origin);
         url.push_str(path_prefix);
         url.push_str(&token);
         OneTimeLinkUrl::new(url).map_err(unavailable)

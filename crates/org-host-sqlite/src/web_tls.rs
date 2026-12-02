@@ -23,7 +23,7 @@ use super::{Error, HostDb, SqliteResultExt};
 pub(super) const TABLE_DDL: &str = r#"
 CREATE TABLE web_tls_pair (
  id INTEGER PRIMARY KEY CHECK (id = 1),
- source TEXT NOT NULL CHECK (source IN ('made','supplied')),
+ source TEXT NOT NULL CHECK (source IN ('made','supplied','local_ca')),
  cert_pem TEXT NOT NULL CHECK (length(cert_pem) BETWEEN 1 AND 65536),
  pair_fp BLOB NOT NULL CHECK (length(pair_fp) = 32),
  set_at_ms INTEGER NOT NULL
@@ -285,7 +285,10 @@ mod tests {
     fn a_web_tls_table_of_another_shape_refuses_the_open() {
         let (home, db) = sqlite();
         drop(db);
-        let other = super::TABLE_DDL.replace("'made','supplied'", "'made','supplied','found'");
+        let other = super::TABLE_DDL.replace(
+            "'made','supplied','local_ca'",
+            "'made','supplied','local_ca','found'",
+        );
         assert_ne!(other, super::TABLE_DDL);
         raw_db(home.path())
             .execute_batch(&format!("DROP TABLE web_tls_pair; {other};"))

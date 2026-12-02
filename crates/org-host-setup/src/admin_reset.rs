@@ -17,7 +17,7 @@ use super::report::{
     administrator_present, reset_hint, this_instances_link, this_instances_reset_link,
 };
 use super::wire::{connect, connect_verified, registered_with_origin, within};
-use org_host::cli_error::HostCliError;
+use crate::cli_error::HostCliError;
 
 /// What `admin reset` answers when its output is not a terminal (spec §4a.4).
 pub(crate) const NOT_A_TERMINAL: &str = "Run this in a terminal.";

@@ -61,7 +61,13 @@ impl Service {
             local_access::handle_auth_enable(self, authentication, request, connection);
         } else if request.is::<BrowserTlsEnable>() {
             local_access::handle_tls_enable(self, authentication, request, connection);
-        } else if multi_person::dispatch(self, authentication, request, connection) {
+        } else if local_access::dispatch_browser_local_domain(
+            self,
+            authentication,
+            request,
+            connection,
+        ) || multi_person::dispatch(self, authentication, request, connection)
+        {
             return true;
         } else {
             browser_session_op(self, authentication, request, connection);
@@ -212,6 +218,9 @@ fn is_browser_op(request: &Request) -> bool {
         BrowserWebhookGrant, BrowserWebhookOpenChannel, InstanceView, LinkRegister, SessionSignIn,
         SessionValidate,
     };
+    use org_host_control::local_domain::{
+        BrowserLocalDomainDisable, BrowserLocalDomainEnable, BrowserLocalDomainStatus,
+    };
     const METHODS: &[&str] = &[
         LinkRegister::METHOD,
         SessionSignIn::METHOD,
@@ -227,6 +236,9 @@ fn is_browser_op(request: &Request) -> bool {
         BrowserLocalSession::METHOD,
         BrowserAuthEnable::METHOD,
         BrowserTlsEnable::METHOD,
+        BrowserLocalDomainStatus::METHOD,
+        BrowserLocalDomainEnable::METHOD,
+        BrowserLocalDomainDisable::METHOD,
     ];
     METHODS.contains(&request.method.as_str()) || multi_person::is_multi_person_op(request)
 }

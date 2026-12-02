@@ -23,7 +23,7 @@ pub const OUTPUT_CLOSED: &str = "standard output closed";
 
 /// What the terminal's password entry answers when the person cancelled it (Ctrl+C, or
 /// end of input at the prompt); [`HostCliError::password`] makes it a cancellation.
-pub const PASSWORD_CANCELLED: &str = "password entry cancelled";
+pub use org_host::human::PASSWORD_CANCELLED;
 
 /// The class of a [`HostCliError`]; the command line maps each to its exit code.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

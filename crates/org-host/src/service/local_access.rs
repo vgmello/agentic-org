@@ -113,12 +113,12 @@ fn execute_tls_enable(
     let https_listen = build_https_listen(&current, target_hsts)?;
 
     // If the running host already serves HTTPS, rotate certificates live with tls.renew.
-    if let Some(web_tls) = &service.web_tls {
+    if let Some(web_tls) = service.web_tls() {
         let hsts_changed = target_hsts != current.hsts();
         return rotate_live_https(
             service,
             instance,
-            web_tls,
+            &web_tls,
             account_id,
             &https_listen,
             hsts_changed,
@@ -127,13 +127,15 @@ fn execute_tls_enable(
         );
     }
 
-    // Refuse HTTP -> HTTPS upgrade while authless mode is active: restarting onto HTTPS
-    // disables local_authless and would lock the browser out with zero password accounts.
-    if authentication
-        .accounts_store()
-        .local_authless_account()
-        .map_err(|_| ApiError::new(ErrorCode::StorageError, "could not read auth mode"))?
-        .is_some()
+    // Refuse HTTP -> non-local-domain HTTPS upgrade while authless mode is active: restarting
+    // onto off-loopback HTTPS disables local_authless and would lock the browser out with zero
+    // password accounts.
+    if !https_listen.allows_local_authless()
+        && authentication
+            .accounts_store()
+            .local_authless_account()
+            .map_err(|_| ApiError::new(ErrorCode::StorageError, "could not read auth mode"))?
+            .is_some()
     {
         return Err(ApiError::new(
             ErrorCode::Conflict,
@@ -283,4 +285,201 @@ fn build_https_listen(current: &ListenConfig, hsts: Hsts) -> Result<ListenConfig
         .map_err(|_| ApiError::new(ErrorCode::InvalidRequest, "could not build HTTPS listener"))?;
     debug_assert_eq!(listen.scheme(), ListenMode::Https);
     Ok(listen)
+}
+
+/// Handles `host.sock` local-domain operations (`local_domain.{status,prepare,enable,disable}`).
+pub(super) fn dispatch_host_local_domain(
+    service: &Service,
+    request: &Request,
+    connection: &Connection,
+) -> bool {
+    use org_host_control::local_domain::{
+        LocalDomainDisable, LocalDomainEnable, LocalDomainPrepare, LocalDomainStatus,
+    };
+    let is_op = request.is::<LocalDomainStatus>()
+        || request.is::<LocalDomainPrepare>()
+        || request.is::<LocalDomainEnable>()
+        || request.is::<LocalDomainDisable>();
+    if !is_op {
+        return false;
+    }
+    if connection.web_listen().is_some() {
+        connection.send_response(super::reply::not_authorized(request.id));
+        return true;
+    }
+    let reply = if request.is::<LocalDomainStatus>() {
+        request
+            .params::<LocalDomainStatus>()
+            .map_err(|_| ApiError::new(ErrorCode::InvalidRequest, "invalid local_domain.status"))
+            .and_then(|_| execute_local_domain_status(service))
+            .map(|view| ok::<LocalDomainStatus>(request.id, &view))
+    } else if request.is::<LocalDomainPrepare>() {
+        request
+            .params::<LocalDomainPrepare>()
+            .map_err(|_| ApiError::new(ErrorCode::InvalidRequest, "invalid local_domain.prepare"))
+            .and_then(|_| execute_local_domain_prepare(service))
+            .map(|res| ok::<LocalDomainPrepare>(request.id, &res))
+    } else if request.is::<LocalDomainEnable>() {
+        request
+            .params::<LocalDomainEnable>()
+            .map_err(|_| ApiError::new(ErrorCode::InvalidRequest, "invalid local_domain.enable"))
+            .and_then(|p| execute_local_domain_enable(service, p.skip_os_install))
+            .map(|view| ok::<LocalDomainEnable>(request.id, &view))
+    } else {
+        request
+            .params::<LocalDomainDisable>()
+            .map_err(|_| ApiError::new(ErrorCode::InvalidRequest, "invalid local_domain.disable"))
+            .and_then(|p| execute_local_domain_disable(service, p.skip_os_uninstall))
+            .map(|view| ok::<LocalDomainDisable>(request.id, &view))
+    };
+    connection.send_response(reply.unwrap_or_else(|e| Response::error(request.id, e)));
+    true
+}
+
+/// Handles admitted web-connection `browser.local_domain.{status,enable,disable}` operations.
+pub(super) fn dispatch_browser_local_domain(
+    service: &Service,
+    authentication: &Authentication,
+    request: &Request,
+    connection: &Connection,
+) -> bool {
+    use org_host_control::local_domain::{
+        BrowserLocalDomainDisable, BrowserLocalDomainEnable, BrowserLocalDomainStatus,
+    };
+    let is_op = request.is::<BrowserLocalDomainStatus>()
+        || request.is::<BrowserLocalDomainEnable>()
+        || request.is::<BrowserLocalDomainDisable>();
+    if !is_op {
+        return false;
+    }
+    let mut ended = Vec::new();
+    let reply = browser_now_ms().and_then(|now| {
+        if request.is::<BrowserLocalDomainStatus>() {
+            let p = request.params::<BrowserLocalDomainStatus>().map_err(|_| {
+                ApiError::new(ErrorCode::InvalidRequest, "invalid local domain status")
+            })?;
+            let _account =
+                authentication.browser_auth_account(connection, &p.auth, now, &mut ended)?;
+            execute_local_domain_status(service)
+                .map(|view| ok::<BrowserLocalDomainStatus>(request.id, &view))
+        } else if request.is::<BrowserLocalDomainEnable>() {
+            let p = request.params::<BrowserLocalDomainEnable>().map_err(|_| {
+                ApiError::new(ErrorCode::InvalidRequest, "invalid local domain enable")
+            })?;
+            let account =
+                authentication.browser_auth_account(connection, &p.auth, now, &mut ended)?;
+            if !account.admin() {
+                return Err(ApiError::new(
+                    ErrorCode::NotAuthorized,
+                    "administrator required to manage local domain settings",
+                ));
+            }
+            execute_local_domain_enable(service, false)
+                .map(|view| ok::<BrowserLocalDomainEnable>(request.id, &view))
+        } else {
+            let p = request.params::<BrowserLocalDomainDisable>().map_err(|_| {
+                ApiError::new(ErrorCode::InvalidRequest, "invalid local domain disable")
+            })?;
+            let account =
+                authentication.browser_auth_account(connection, &p.auth, now, &mut ended)?;
+            if !account.admin() {
+                return Err(ApiError::new(
+                    ErrorCode::NotAuthorized,
+                    "administrator required to manage local domain settings",
+                ));
+            }
+            execute_local_domain_disable(service, false)
+                .map(|view| ok::<BrowserLocalDomainDisable>(request.id, &view))
+        }
+    });
+    finish_ended_browser_sessions(authentication, connection, ended);
+    connection.send_response(reply.unwrap_or_else(|e| Response::error(request.id, e)));
+    true
+}
+
+fn execute_local_domain_status(
+    service: &Service,
+) -> Result<org_host_control::local_domain::LocalDomainView, ApiError> {
+    let controller = service.local_domain().ok_or_else(|| {
+        ApiError::new(
+            ErrorCode::Unavailable,
+            "local domain controller unavailable",
+        )
+    })?;
+    let active = service.active_listen().or_else(|| {
+        service
+            .instance
+            .as_ref()
+            .and_then(|i| i.browser().ok().flatten())
+    });
+    let tls_store = service.authentication.as_ref().map(|a| a.web_tls_store());
+    Ok(controller.status(active.as_ref(), tls_store.as_deref(), None, Vec::new()))
+}
+
+fn execute_local_domain_prepare(
+    service: &Service,
+) -> Result<org_host_control::local_domain::LocalDomainPrepareResult, ApiError> {
+    let controller = service.local_domain().ok_or_else(|| {
+        ApiError::new(
+            ErrorCode::Unavailable,
+            "local domain controller unavailable",
+        )
+    })?;
+    let auth = service
+        .authentication
+        .as_ref()
+        .ok_or_else(|| ApiError::new(ErrorCode::Unavailable, "host registry unavailable"))?;
+    let tls_store = auth.web_tls_store();
+    let secrets = auth.custody();
+    controller.prepare(&*tls_store, &*secrets)
+}
+
+fn execute_local_domain_enable(
+    service: &Service,
+    skip_os_install: bool,
+) -> Result<org_host_control::local_domain::LocalDomainView, ApiError> {
+    let controller = service.local_domain().ok_or_else(|| {
+        ApiError::new(
+            ErrorCode::Unavailable,
+            "local domain controller unavailable",
+        )
+    })?;
+    let instance = service
+        .instance
+        .as_ref()
+        .ok_or_else(|| ApiError::new(ErrorCode::Unavailable, "instance unavailable"))?;
+    let auth = service
+        .authentication
+        .as_ref()
+        .ok_or_else(|| ApiError::new(ErrorCode::Unavailable, "host registry unavailable"))?;
+    controller.enable(
+        instance,
+        auth.web_tls_store(),
+        auth.custody(),
+        skip_os_install,
+        |listen, tls| service.apply_live_listen_swap(listen, tls),
+    )
+}
+
+fn execute_local_domain_disable(
+    service: &Service,
+    skip_os_uninstall: bool,
+) -> Result<org_host_control::local_domain::LocalDomainView, ApiError> {
+    let controller = service.local_domain().ok_or_else(|| {
+        ApiError::new(
+            ErrorCode::Unavailable,
+            "local domain controller unavailable",
+        )
+    })?;
+    let instance = service
+        .instance
+        .as_ref()
+        .ok_or_else(|| ApiError::new(ErrorCode::Unavailable, "instance unavailable"))?;
+    let tls_store = service.authentication.as_ref().map(|a| a.web_tls_store());
+    controller.disable(
+        instance,
+        tls_store.as_deref(),
+        skip_os_uninstall,
+        |listen, tls| service.apply_live_listen_swap(listen, tls),
+    )
 }

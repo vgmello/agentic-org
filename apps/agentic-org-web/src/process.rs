@@ -399,8 +399,14 @@ pub fn serve(assets: &Path) -> io::Result<()> {
         let line = format!("{}\n", landlock_not_applied_line(reason));
         let _ = io::stderr().write_all(line.as_bytes());
     }
-    let (control, transfer, listener) =
-        local_unix::handoff(confined.stream, confined.enforcement, fatal)?;
+    let handed = local_unix::handoff(confined.stream, confined.enforcement, fatal)?;
+    let local_unix::HandoffListeners {
+        control,
+        transfer,
+        listener,
+        http_redirect,
+        legacy_redirect,
+    } = handed;
     // Concurrency starts only after enforced readiness and the complete handoff.
     // The cache exists before the connection so the reader can apply every
     // `session.ended` event, in arrival order, from the first frame on.
@@ -434,12 +440,10 @@ pub fn serve(assets: &Path) -> io::Result<()> {
     let _ = generation.set(host.generation());
     let fetched = host.fetch_listener().map_err(|_| failure())?;
     let scheme = fetched.listen().ok_or_else(failure)?.0;
-    if scheme != org_host_control::listen::ListenMode::Https {
-        if let Ok(view) =
-            host.request::<org_host_control::browser::InstanceView>(&Default::default())
-        {
-            auth_enabled.store(view.auth_enabled, Ordering::Release);
-        }
+    // Host `InstanceView.auth_enabled` is authoritative for every listen scheme (including
+    // loopback local-domain HTTPS under ADR-0046); defaults fail-closed to `true` on error.
+    if let Ok(view) = host.request::<org_host_control::browser::InstanceView>(&Default::default()) {
+        auth_enabled.store(view.auth_enabled, Ordering::Release);
     }
     let (mode, origin, hsts) = match fetched {
         TlsFetchResult::HttpLoopback { origin, hsts } => (ListenMode::HttpLoopback, origin, hsts),
@@ -484,11 +488,27 @@ pub fn serve(assets: &Path) -> io::Result<()> {
     // Sent exactly once, after HTTP initialization and before the first accept,
     // on the runtime's driving thread while no request is served yet.
     let serving = move || reporting.report_serving().map_err(|_| failure());
+    let http_limits = config.http;
     service::run_web_reporting(
         listener,
         config,
         files,
         move || {
+            if let Some(http80) = http_redirect {
+                crate::transport::redirect::spawn_redirect_listener(
+                    http80,
+                    org_local_ingress::redirect_policy::RedirectListenerKind::Http80,
+                    http_limits,
+                )?;
+            }
+            if let Some(legacy) = legacy_redirect {
+                let port = legacy.local_addr()?.port();
+                crate::transport::redirect::spawn_redirect_listener(
+                    legacy,
+                    org_local_ingress::redirect_policy::RedirectListenerKind::LegacyTier1 { port },
+                    http_limits,
+                )?;
+            }
             let backend = SessionApi::from_ports(
                 Arc::clone(&host),
                 offices,

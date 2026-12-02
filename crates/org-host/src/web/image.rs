@@ -3,6 +3,7 @@
 
 use std::{
     io,
+    net::TcpListener,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
     thread,
@@ -19,6 +20,33 @@ use crate::{
 
 use super::stderr::shown;
 
+/// Pre-bound listeners handed to confined `agentic-org-web` on every supervisor start/restart
+/// (used for ADR-0046 privileged `:443` / `:80` listeners adopted from the FD holder and the
+/// optional legacy Tier-1 redirect listener).
+pub(crate) struct WebListeners {
+    pub primary: TcpListener,
+    pub http_redirect: Option<TcpListener>,
+    pub legacy_redirect: Option<TcpListener>,
+}
+
+impl WebListeners {
+    pub(crate) fn try_clone(&self) -> io::Result<Self> {
+        Ok(Self {
+            primary: self.primary.try_clone()?,
+            http_redirect: self
+                .http_redirect
+                .as_ref()
+                .map(TcpListener::try_clone)
+                .transpose()?,
+            legacy_redirect: self
+                .legacy_redirect
+                .as_ref()
+                .map(TcpListener::try_clone)
+                .transpose()?,
+        })
+    }
+}
+
 pub(crate) struct Configuration {
     pub program: PathBuf,
     pub instance: String,
@@ -29,6 +57,8 @@ pub(crate) struct Configuration {
     pub release: Option<org_host_control::web::WebRelease>,
     /// The `https` listener's pair (`crate::web_tls`); `None` for plain HTTP.
     pub tls: Option<Arc<crate::web_tls::WebTls>>,
+    /// Persistent pre-bound listeners cloned on every start/restart (Tier-2 local-domain ingress).
+    pub held_listeners: Option<WebListeners>,
     /// Invoked when the running web process reports a transient `tls.renew` fetch failure
     /// (`fetch_failed` or `unavailable`), so the host can schedule a bounded re-announcement.
     pub on_renewal_kept: Option<Arc<dyn Fn(&'static str) + Send + Sync>>,

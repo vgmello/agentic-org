@@ -46,11 +46,16 @@ impl<R: io::BufRead> io::BufRead for Counted<R> {
     }
 }
 
-/// The calls a connection admitted as root may make: the greeting every connection
-/// starts with, and `admin.reset`. Everything else is answered `not_authorized` before any
-/// handler sees it.
+/// The calls a connection admitted as root may make: the greeting every connection starts with,
+/// `admin.reset`, and local-domain lifecycle ops (`local_domain.*`, which never expose secrets or
+/// private keys). Everything else is answered `not_authorized` before any handler sees it.
 fn root_may_call(request: &Request) -> bool {
-    request.is::<org_proto::Hello>() || request.is::<org_host_control::admin::AdminReset>()
+    request.is::<org_proto::Hello>()
+        || request.is::<org_host_control::admin::AdminReset>()
+        || request.is::<org_host_control::local_domain::LocalDomainStatus>()
+        || request.is::<org_host_control::local_domain::LocalDomainPrepare>()
+        || request.is::<org_host_control::local_domain::LocalDomainEnable>()
+        || request.is::<org_host_control::local_domain::LocalDomainDisable>()
 }
 
 /// A connection's reader: reads requests until the client goes away or the stream is out of

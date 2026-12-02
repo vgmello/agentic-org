@@ -73,6 +73,18 @@ pub(super) fn preflight() -> Result<PreflightReport, PlatformError> {
     })
 }
 
+pub(super) fn installed_ca_cert_pem() -> Option<String> {
+    use std::io::Read;
+    let file = org_platform::fs::open_nofollow_ro(Path::new(MACOS_CA_PEM_PATH)).ok()?;
+    let mut buf = Vec::new();
+    file.take(64 * 1024 + 1).read_to_end(&mut buf).ok()?;
+    if buf.len() > 64 * 1024 {
+        return None;
+    }
+    let text = String::from_utf8(buf).ok()?;
+    text.contains("BEGIN CERTIFICATE").then_some(text)
+}
+
 pub(super) fn check_port_conflicts() -> Result<Vec<PortConflict>, PlatformError> {
     // Use lsof when available to detect wildcard IPv4/IPv6 listeners on :443 or :80.
     let Ok(output) = Command::new("/usr/sbin/lsof")

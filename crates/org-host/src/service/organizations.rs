@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use org_host_control::browser::{SessionEnded, SessionValidateParams, SESSION_ENDED};
 use org_host_control::journal;
-use org_host_control::listen::ListenMode;
+use org_host_control::listen::ListenConfig;
 use org_host_control::organization::{
     BrowserAuth, Create, List, OpenExisting, OpenPreview, OperationLookup,
 };
@@ -32,9 +32,13 @@ pub(crate) fn dispatch(
     provisioning: Option<&Arc<Provisioning>>,
     push: &mut dyn FnMut(&'static str, Value),
 ) -> Option<Response> {
+    let https: ListenConfig = serde_json::from_str(
+        r#"{"address":"127.0.0.1","port":8443,"scheme":"https","origin":"https://office.example:8443","hsts":"off"}"#,
+    )
+    .expect("valid test HTTPS listener");
     dispatch_with_listen(
         request,
-        web.then_some(ListenMode::Https),
+        web.then_some(&https),
         authentication,
         provisioning,
         push,
@@ -43,7 +47,7 @@ pub(crate) fn dispatch(
 
 pub(crate) fn dispatch_with_listen(
     request: &Request,
-    web_listen: Option<ListenMode>,
+    web_listen: Option<&ListenConfig>,
     authentication: Option<&Authentication>,
     provisioning: Option<&Arc<Provisioning>>,
     push: &mut dyn FnMut(&'static str, Value),
@@ -62,7 +66,7 @@ pub(crate) fn dispatch_with_listen(
 
 fn answer(
     request: &Request,
-    web_listen: Option<ListenMode>,
+    web_listen: Option<&ListenConfig>,
     authentication: Option<&Authentication>,
     provisioning: Option<&Arc<Provisioning>>,
     push: &mut dyn FnMut(&'static str, Value),
@@ -85,7 +89,7 @@ fn answer(
             .and_then(|wall| i64::try_from(wall.as_millis()).ok())
             .ok_or_else(|| ApiError::new(ErrorCode::Unavailable, "clock unavailable"))?;
         if auth.local_authless {
-            if !matches!(listen, ListenMode::HttpLoopback | ListenMode::HttpPublished) {
+            if !listen.allows_local_authless() {
                 return Err(denied());
             }
             let db = authentication.accounts_store();

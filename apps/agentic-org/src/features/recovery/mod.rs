@@ -10,7 +10,7 @@ use crate::host::ReportOut;
 
 pub(crate) fn run(arguments: Vec<String>, _ctx: &mut ExecutionContext) -> Result<(), CliError> {
     let mut out = ReportOut::new(std::io::stdout());
-    org_host::human::recovery(&arguments, &mut out)?;
+    org_host_setup::recovery(&arguments, &mut out)?;
     if out.closed() {
         return Err(ShellError::OutputClosed.into());
     }

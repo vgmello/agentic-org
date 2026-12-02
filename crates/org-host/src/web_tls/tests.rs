@@ -585,3 +585,43 @@ fn an_expired_pair_is_read_once_by_the_gate() {
     ));
     assert_eq!(tls.status(later), org_proto::web::TlsStatus::Missing);
 }
+
+#[test]
+fn local_ca_renews_with_existing_leaf_key_and_preserves_ca_secret_across_sweep() {
+    let f = fixture();
+    let local = origin(org_local_ingress::LOCAL_ORIGIN);
+    let now = wall();
+    let tls = f.start(&local, None, now).unwrap();
+
+    let first = f.stored();
+    assert_eq!(first.source, Source::LocalCa);
+    let (_, ca_fp) = org_local_ingress::pki::ca_cert_from_chain(&first.cert_pem).unwrap();
+    let ca_secret_name = org_local_ingress::pki::ca_secret_name(&ca_fp);
+    assert!(
+        f.secrets.names().contains(&ca_secret_name),
+        "CA private key must be kept in HostSecrets under local-ca.<64hex>"
+    );
+
+    let (initial_chain, initial_key) = tls.fetch().unwrap();
+    let initial_key_pem = initial_key.expose().to_owned();
+
+    // Advance into the 30-day renewal window (370 days into a 397-day leaf).
+    let later = now + 370 * DAY;
+    assert!(tls.renew_if_expiring(later).unwrap());
+
+    let renewed = f.stored();
+    assert_eq!(renewed.source, Source::LocalCa);
+    assert_ne!(renewed.pair_fp, first.pair_fp);
+    let (renewed_chain, renewed_key) = tls.fetch().unwrap();
+    assert_ne!(renewed_chain, initial_chain);
+    assert_eq!(
+        renewed_key.expose(),
+        initial_key_pem,
+        "key-preserving renewal must preserve the leaf key pair and SPKI pin (ADR-0045)"
+    );
+    assert!(
+        f.secrets.names().contains(&ca_secret_name),
+        "WebTls::sweep must NEVER delete local-ca.<64hex>"
+    );
+    assert_eq!(tls.status(later), org_proto::web::TlsStatus::Ok);
+}

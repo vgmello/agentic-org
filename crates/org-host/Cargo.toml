@@ -16,6 +16,7 @@ org-host-auth = { path = "../org-host-auth" }
 org-host-control = { path = "../../crates/org-host-control" }
 org-host-release = { path = "../org-host-release" }
 org-host-tls = { path = "../org-host-tls" }
+org-local-ingress = { path = "../org-local-ingress" }
 org-pki = { path = "../org-pki" }
 org-socket = { path = "../../crates/org-socket" }
 org-proto = { path = "../../crates/org-proto" }

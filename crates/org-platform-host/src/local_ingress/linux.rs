@@ -114,6 +114,28 @@ pub(super) fn preflight() -> Result<PreflightReport, PlatformError> {
     })
 }
 
+pub(super) fn installed_ca_cert_pem() -> Option<String> {
+    for path in [DEBIAN_CA_PATH, RHEL_CA_PATH, ARCH_CA_PATH] {
+        if let Ok(mut file) = open_nofollow_ro(Path::new(path)) {
+            let mut buf = Vec::new();
+            if file
+                .by_ref()
+                .take(64 * 1024 + 1)
+                .read_to_end(&mut buf)
+                .is_ok()
+                && buf.len() <= 64 * 1024
+            {
+                if let Ok(text) = String::from_utf8(buf) {
+                    if text.contains("BEGIN CERTIFICATE") {
+                        return Some(text);
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
 pub(super) fn check_port_conflicts() -> Result<Vec<PortConflict>, PlatformError> {
     let tcp4 = fs::read_to_string("/proc/net/tcp").unwrap_or_default();
     let tcp6 = fs::read_to_string("/proc/net/tcp6").unwrap_or_default();

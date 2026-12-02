@@ -43,6 +43,8 @@ pub enum Source {
     Made,
     /// Supplied by the operator (setup or `tls.set`).
     Supplied,
+    /// Issued by the instance's name-constrained Local Root CA (`https://agentic-org.internal`).
+    LocalCa,
 }
 
 impl Source {
@@ -50,6 +52,7 @@ impl Source {
         match self {
             Source::Made => "made",
             Source::Supplied => "supplied",
+            Source::LocalCa => "local_ca",
         }
     }
 
@@ -57,6 +60,7 @@ impl Source {
         match text {
             "made" => Some(Source::Made),
             "supplied" => Some(Source::Supplied),
+            "local_ca" => Some(Source::LocalCa),
             _ => None,
         }
     }
@@ -66,6 +70,7 @@ impl Source {
         match self {
             Source::Made => "made by this instance",
             Source::Supplied => "supplied by the operator",
+            Source::LocalCa => "issued by the local root CA",
         }
     }
 }

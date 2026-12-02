@@ -97,6 +97,11 @@ pub fn status(bridge_socket_path: &Path) -> Result<PlatformStatus, PlatformError
     native::status(bridge_socket_path)
 }
 
+/// Returns the installed Local Root CA public certificate PEM from the OS trust store, if present.
+pub fn installed_ca_cert_pem() -> Option<String> {
+    native::installed_ca_cert_pem()
+}
+
 /// Adopts the PID 1-activated `:443` and `:80` TCP listeners (`LISTEN_FDS` on Linux,
 /// `launch_activate_socket` on macOS) for `agentic-org domain _fd-holder`.
 pub fn adopt_activated_listeners() -> Result<ActivatedListeners, PlatformError> {

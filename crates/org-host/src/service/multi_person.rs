@@ -85,12 +85,12 @@ fn forbidden(msg: &'static str) -> ApiError {
     ApiError::new(ErrorCode::NotAuthorized, msg)
 }
 
-fn host_origin(service: &Service) -> Result<&str, ApiError> {
+fn host_origin(service: &Service) -> Result<String, ApiError> {
     service
         .admin
         .get()
         .map(|a| a.origin())
-        .or(service.browser_origin.as_deref())
+        .or_else(|| service.browser_origin())
         .ok_or_else(|| ApiError::new(ErrorCode::Unavailable, "web origin unavailable"))
 }
 
@@ -99,7 +99,8 @@ fn build_issued_link(
     path_prefix: &str,
     issued: Issued,
 ) -> Result<IssuedLinkResult, ApiError> {
-    let origin = host_origin(service)?.trim_end_matches('/');
+    let origin = host_origin(service)?;
+    let origin = origin.trim_end_matches('/');
     let token = issued.token.encode();
     let mut raw = String::with_capacity(origin.len() + path_prefix.len() + token.len());
     raw.push_str(origin);

@@ -173,7 +173,7 @@ pub fn run(args: Vec<OsString>) -> u8 {
     // signals itself, nor while the host may read a password or a recovery code: that
     // prompt blocks the signals on its own thread to restore the terminal first, and a
     // handler thread would end the process with echo off.
-    if !matches!(top, TopCommand::Serve(_)) && !top.reads_a_secret() {
+    if !matches!(top, TopCommand::Serve(_) | TopCommand::Domain(_)) && !top.reads_a_secret() {
         org_cli_shell::terminal::install_interrupt_handler();
     }
     match dispatch(top, &explicit, passthrough_meta, &mut ctx) {
@@ -818,6 +818,7 @@ fn dispatch(
         }
         TopCommand::Context(args) => context::run(args, ctx),
         TopCommand::Admin(args) => admin::run(args, ctx),
+        TopCommand::Domain(args) => domain::run(args, ctx),
         TopCommand::Org(args) => match args.office_words() {
             Some(words) => {
                 let (cleaned, _) = hoist_office_words(&words)?;

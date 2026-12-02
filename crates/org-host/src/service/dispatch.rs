@@ -69,9 +69,12 @@ impl Handler for Service {
         if self.recover(&request, connection, received) {
             return;
         }
+        if super::local_access::dispatch_host_local_domain(self, &request, connection) {
+            return;
+        }
         if let Some(reply) = organizations::dispatch_with_listen(
             &request,
-            connection.web_listen().map(|c| c.scheme()),
+            connection.web_listen(),
             self.authentication.as_deref(),
             self.provisioning.as_ref(),
             &mut |name, data| connection.send_event(name, data),

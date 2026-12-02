@@ -34,6 +34,10 @@ pub(super) fn status(_bridge_socket_path: &Path) -> Result<PlatformStatus, Platf
     Err(unsupported())
 }
 
+pub(super) fn installed_ca_cert_pem() -> Option<String> {
+    None
+}
+
 pub(super) fn check_port_conflicts() -> Result<Vec<PortConflict>, PlatformError> {
     Err(unsupported())
 }

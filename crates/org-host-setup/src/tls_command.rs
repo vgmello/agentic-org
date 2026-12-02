@@ -29,7 +29,7 @@ use serde::Serialize;
 
 use super::cli_session::connect_for_secrets;
 use super::wire::registered_with_origin;
-use org_host::cli_error::{refused_by, sign_in_refused, HostCliError};
+use crate::cli_error::{refused_by, sign_in_refused, HostCliError};
 
 /// The command's help.
 pub const HELP: &str = "agentic-org admin tls set --cert <file> --key <file> --login <login> \

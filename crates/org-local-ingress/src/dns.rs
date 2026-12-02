@@ -226,6 +226,116 @@ fn is_agentic_org_internal(labels: &[&[u8]]) -> bool {
         && labels.iter().all(|label| !label.is_empty())
 }
 
+/// Sends a single RFC 1035 `A` query for `domain` to `server` and returns the resolved IPv4
+/// address when the responder answers `NOERROR` with an `IN A` record.
+pub fn probe_a_record(
+    server: SocketAddr,
+    domain: &str,
+    timeout: Duration,
+) -> Result<std::net::Ipv4Addr, String> {
+    let txid: u16 = 0x5A35;
+    let mut query = Vec::with_capacity(64);
+    query.extend_from_slice(&txid.to_be_bytes());
+    query.extend_from_slice(&FLAG_RD.to_be_bytes());
+    query.extend_from_slice(&1u16.to_be_bytes());
+    query.extend_from_slice(&0u16.to_be_bytes());
+    query.extend_from_slice(&0u16.to_be_bytes());
+    query.extend_from_slice(&0u16.to_be_bytes());
+    for label in domain.split('.') {
+        if label.is_empty() || label.len() > 63 {
+            return Err(format!("invalid DNS label in `{domain}`"));
+        }
+        query.push(label.len() as u8);
+        query.extend_from_slice(label.as_bytes());
+    }
+    query.push(0);
+    query.extend_from_slice(&QTYPE_A.to_be_bytes());
+    query.extend_from_slice(&QCLASS_IN.to_be_bytes());
+
+    let sock = UdpSocket::bind("127.0.0.1:0").map_err(|e| format!("bind UDP probe socket: {e}"))?;
+    sock.set_read_timeout(Some(timeout))
+        .map_err(|e| format!("set UDP read timeout: {e}"))?;
+    sock.set_write_timeout(Some(timeout))
+        .map_err(|e| format!("set UDP write timeout: {e}"))?;
+    sock.send_to(&query, server)
+        .map_err(|e| format!("send DNS probe to {server}: {e}"))?;
+
+    let mut resp = [0u8; MAX_PACKET_BYTES];
+    let (n, _) = sock
+        .recv_from(&mut resp)
+        .map_err(|e| format!("no DNS response from {server}: {e}"))?;
+    let pkt = &resp[..n];
+    if pkt.len() < HEADER_LEN {
+        return Err("truncated DNS response header".to_owned());
+    }
+    let resp_id = u16::from_be_bytes([pkt[0], pkt[1]]);
+    if resp_id != txid {
+        return Err(format!("mismatched DNS transaction id: {resp_id:#06x}"));
+    }
+    let flags = u16::from_be_bytes([pkt[2], pkt[3]]);
+    if (flags & FLAG_QR) == 0 {
+        return Err("DNS packet did not have QR=1".to_owned());
+    }
+    let rcode = flags & 0x000F;
+    if rcode != RCODE_NOERROR {
+        return Err(format!("DNS responder returned RCODE={rcode}"));
+    }
+    let ancount = u16::from_be_bytes([pkt[6], pkt[7]]);
+    if ancount == 0 {
+        return Err("DNS responder returned 0 answer records".to_owned());
+    }
+    let (_, qname_end) =
+        parse_qname(pkt, HEADER_LEN).ok_or_else(|| "malformed QNAME in response".to_owned())?;
+    let mut off = qname_end + 4;
+    for _ in 0..ancount {
+        let name_end =
+            skip_response_name(pkt, off).ok_or_else(|| "malformed answer NAME".to_owned())?;
+        if name_end + 10 > pkt.len() {
+            return Err("truncated answer RR header".to_owned());
+        }
+        let rtype = u16::from_be_bytes([pkt[name_end], pkt[name_end + 1]]);
+        let rclass = u16::from_be_bytes([pkt[name_end + 2], pkt[name_end + 3]]);
+        let rdlen = u16::from_be_bytes([pkt[name_end + 8], pkt[name_end + 9]]) as usize;
+        let rdata_start = name_end + 10;
+        let rdata_end = rdata_start + rdlen;
+        if rdata_end > pkt.len() {
+            return Err("truncated answer RDATA".to_owned());
+        }
+        if rtype == QTYPE_A && rclass == QCLASS_IN && rdlen == 4 {
+            return Ok(std::net::Ipv4Addr::new(
+                pkt[rdata_start],
+                pkt[rdata_start + 1],
+                pkt[rdata_start + 2],
+                pkt[rdata_start + 3],
+            ));
+        }
+        off = rdata_end;
+    }
+    Err("DNS response contained no IN A record".to_owned())
+}
+
+/// Skips an RFC 1035 domain name in a response section, allowing standard `0xC0` compression
+/// pointers without following them (bounded, loop-free).
+fn skip_response_name(pkt: &[u8], start: usize) -> Option<usize> {
+    let mut off = start;
+    let mut steps = 0usize;
+    while off < pkt.len() && steps < MAX_NAME_WIRE_LEN {
+        let len = pkt[off];
+        if len == 0 {
+            return Some(off + 1);
+        }
+        if (len & 0xC0) == 0xC0 {
+            return (off + 2 <= pkt.len()).then_some(off + 2);
+        }
+        if (len & 0xC0) != 0 {
+            return None;
+        }
+        off += 1 + (len as usize);
+        steps += 1;
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -365,6 +475,11 @@ mod tests {
         let (n, _) = client.recv_from(&mut reply).unwrap();
         assert_eq!(u16::from_be_bytes([reply[0], reply[1]]), 0x7777);
         assert_eq!(&reply[n - 4..n], &[127, 0, 0, 2]);
+
+        let resolved = probe_a_record(addr, "agentic-org.internal", Duration::from_secs(2))
+            .expect("probe_a_record succeeds");
+        assert_eq!(resolved, std::net::Ipv4Addr::new(127, 0, 0, 2));
+        assert!(probe_a_record(addr, "example.com", Duration::from_secs(2)).is_err());
 
         server.stop();
     }

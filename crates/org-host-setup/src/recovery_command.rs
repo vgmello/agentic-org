@@ -4,18 +4,20 @@
 //! there that fails because the reader went away is [`HostCliError::output_closed`], never a
 //! panic. The recovery code itself is written only to `/dev/tty`. Invalid arguments are
 //! `Usage` errors whose help is the command's help.
-use super::{session, Wire};
 use crate::cli_error::{wire_name, HostCliError};
-use crate::host_log::untrusted;
+use org_host::host_log::untrusted;
+use org_host::human::{self, Wire};
 use org_host_control::{ops, recovery as dto, SessionHandle};
-use org_proto::{Hello, HelloParams, HelloResult};
 use std::{
     collections::BTreeMap,
     fs::{File, OpenOptions},
     io::{IsTerminal, Read, Write},
-    os::unix::{ffi::OsStrExt, fs::OpenOptionsExt, net::UnixStream},
+    os::unix::{ffi::OsStrExt, fs::OpenOptionsExt},
     path::{Path, PathBuf},
 };
+fn session(handle: &SessionHandle) -> SessionHandle {
+    SessionHandle::new(handle.expose().into()).expect("live nonempty handle")
+}
 const HELP: &str = "agentic-org recovery <status|release> [--name NAME] [--org ORGANIZATION_NAME | --org-id ID] [--login LOGIN] [--redeliver] [--package NEW_FILE]\n\
 Use when: inspecting recovery code delivery status (`status`) or releasing and exporting an organization's encrypted public recovery package on this Mac's foreground terminal (`release`).\n\
 Or select an explicit --host-socket PATH --instance-id ID. Collection requires this Mac's foreground terminal and a fresh OS confirmation. REC-1 HQ-loss recovery is unsupported.";
@@ -37,7 +39,9 @@ fn when(ms: Option<i64>) -> String {
     }
 }
 pub(super) fn interactive() -> bool {
-    std::io::stdin().is_terminal() && std::io::stdout().is_terminal() && crate::presence::current()
+    std::io::stdin().is_terminal()
+        && std::io::stdout().is_terminal()
+        && org_platform_host::presence::current().unwrap_or(false)
 }
 fn tty() -> Result<File, String> {
     OpenOptions::new()
@@ -251,7 +255,7 @@ pub(super) fn collect(
     export(&destination, &package_bytes(package, instance, org)?)?;
     writeln!(terminal,"Encrypted public package exported. Copy BOTH the code and this package off HQ. Export alone is not a backup. REC-1 HQ-loss recovery is unsupported.").map_err(error)?;
     let challenge =
-        super::terminal::secret(b"Final code group (hidden): ").map_err(HostCliError::password)?;
+        human::password_prompt("Final code group (hidden): ").map_err(HostCliError::password)?;
     if challenge.expose().as_bytes()
         != result
             .code
@@ -342,11 +346,11 @@ fn recovery_target(options: &BTreeMap<&str, &str>) -> Result<RecoveryTarget, Hos
             }
             (None, None) => {
                 let name = options.get("--name").copied();
-                let paths = super::paths(name)?;
-                let record =
-                    crate::instance::setup::Journal::snapshot(&paths.base, name).map_err(error)?;
+                let paths = human::paths(name)?;
+                let record = org_host::instance::setup::Journal::snapshot(&paths.base, name)
+                    .map_err(error)?;
                 let registry =
-                    crate::instance::registry::Registry::open(&paths.locator, &paths.user_temp)
+                    org_host::instance::registry::Registry::open(&paths.locator, &paths.user_temp)
                         .map_err(error)?;
                 let (instance, temp) = registry.locate(name, &record.input.root).map_err(error)?;
                 if record.instance_id.as_deref() != Some(&instance) {
@@ -468,24 +472,27 @@ pub fn recovery(arguments: &[String], out: &mut dyn Write) -> Result<(), HostCli
         .map(|s| s.to_string())
         .or(default_login)
         .ok_or_else(|| HostCliError::usage("explicit --login required").with_help(HELP))?;
-    let stream = UnixStream::connect(socket).map_err(error)?;
     // Before anything is said to it, and before a password is asked for: this command signs
     // in with a password and collects a recovery secret, and a host known only by its user
     // is sent neither.
-    super::verify_host(&stream)?
-        .may_receive_secrets()
-        .map_err(HostCliError::auth)?;
-    let mut wire = Wire::new(stream)?;
-    let hello: HelloResult = wire
-        .call::<Hello>(
-            &HelloParams::offering(org_host_control::SUPPORTED_API, "agentic-org"),
-            None,
-        )
-        .map_err(error)?;
-    if hello.instance_id.as_deref() != Some(instance.as_str()) {
-        return Err(error(()).into());
-    }
-    let password = super::password().map_err(HostCliError::password)?;
+    let mut verify_err: Option<HostCliError> = None;
+    let mut wire = crate::wire::connect_verified(&socket, &instance, |stream| {
+        match human::verify_host(stream) {
+            Ok(host) => match host.may_receive_secrets() {
+                Ok(()) => Ok(()),
+                Err(msg) => {
+                    verify_err = Some(HostCliError::auth(msg));
+                    Err(String::new())
+                }
+            },
+            Err(msg) => {
+                verify_err = Some(HostCliError::runtime(msg));
+                Err(String::new())
+            }
+        }
+    })
+    .map_err(|_| verify_err.unwrap_or_else(|| HostCliError::runtime(error(()))))?;
+    let password = human::password().map_err(HostCliError::password)?;
     let signed = match wire
         .call_answer::<ops::AccountVerify>(&ops::AccountVerifyParams { login, password }, None)
         .map_err(error)?
