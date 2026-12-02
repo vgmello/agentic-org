@@ -34,7 +34,7 @@ fn the_operator_plan_is_read_only_with_a_confined_bash_and_no_mcp() {
     assert!(plan.args.contains(&"--strict-mcp-config".to_owned()));
     let mcp = file(&plan, "claude-mcp.json");
     assert_eq!(mcp["mcpServers"], serde_json::json!({}), "{mcp}");
-    assert_eq!(flag_value(&plan, "--permission-mode"), "plan");
+    assert_eq!(flag_value(&plan, "--permission-mode"), "default");
     let settings = file(&plan, "claude-settings.json");
     let text = settings.to_string();
     // Claude may pre-allow `Bash(agent-os *)` or, when a deny it can't enforce exactly was

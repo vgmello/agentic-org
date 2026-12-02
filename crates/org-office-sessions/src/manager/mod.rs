@@ -61,6 +61,7 @@ mod operator_home;
 mod reap;
 mod registry_guards;
 mod rpc;
+mod runtime_version;
 mod rust_toolchain;
 mod sandbox_paths;
 mod sandbox_rules;
