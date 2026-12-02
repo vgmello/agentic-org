@@ -235,36 +235,7 @@ impl ChatService {
         };
         match self.office.chat_answer(member, params) {
             Ok(Ok(committed)) => {
-                let satisfied_active_waiter = committed.asker_id.as_deref().is_some_and(|asker| {
-                    self.ask_waiters
-                        .has_active_waiter(asker, &committed.result.ask_id)
-                });
-                self.ask_waiters.notify();
-                if let Some(header) = committed.reply_header.clone() {
-                    self.mailbox.notify_member(&header.to_member_id);
-                    self.live
-                        .publish_live(Live::Received(Box::new(header_only_received(header))));
-                }
-                if committed
-                    .affected_members
-                    .iter()
-                    .any(|m| m == &self.owner_id)
-                {
-                    self.live.record_mailbox_change();
-                }
-                self.watcher
-                    .on_question_closed(&committed.result.ask_id, "answered");
-                crate::federation::sync_native_message_relays(&self.office);
-                self.notify_sat_sync();
-                if let Some(sessions) = &self.sessions {
-                    crate::wake_bridge::on_chat_answer_committed(
-                        &self.office,
-                        sessions,
-                        member,
-                        &committed,
-                        satisfied_active_waiter,
-                    );
-                }
+                self.finish_answer_committed(member, &committed);
                 ok_reply::<ChatAnswer>(request.id, &committed.result)
             }
             Ok(Err(refusal)) => Response::error(request.id, refusal),
@@ -272,6 +243,45 @@ impl ChatService {
                 crate::logged("chat.answer", &error);
                 storage_err(request.id)
             }
+        }
+    }
+
+    /// Everything after an answer commits: waiters, live events, the watcher, relays and the
+    /// asker's wake (`chat.answer`, and a `msg.reply` that answers an ask).
+    pub(super) fn finish_answer_committed(
+        &self,
+        member: &str,
+        committed: &org_office::messaging::asks::AnswerCommitted,
+    ) {
+        let satisfied_active_waiter = committed.asker_id.as_deref().is_some_and(|asker| {
+            self.ask_waiters
+                .has_active_waiter(asker, &committed.result.ask_id)
+        });
+        self.ask_waiters.notify();
+        if let Some(header) = committed.reply_header.clone() {
+            self.mailbox.notify_member(&header.to_member_id);
+            self.live
+                .publish_live(Live::Received(Box::new(header_only_received(header))));
+        }
+        if committed
+            .affected_members
+            .iter()
+            .any(|m| m == &self.owner_id)
+        {
+            self.live.record_mailbox_change();
+        }
+        self.watcher
+            .on_question_closed(&committed.result.ask_id, "answered");
+        crate::federation::sync_native_message_relays(&self.office);
+        self.notify_sat_sync();
+        if let Some(sessions) = &self.sessions {
+            crate::wake_bridge::on_chat_answer_committed(
+                &self.office,
+                sessions,
+                member,
+                committed,
+                satisfied_active_waiter,
+            );
         }
     }
 

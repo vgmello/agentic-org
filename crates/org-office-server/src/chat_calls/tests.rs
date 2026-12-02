@@ -1022,6 +1022,66 @@ fn b7_msg_ask_short_hold_wait_answer_withdraw_and_live_inbox_surfacing() {
     assert_eq!(withdrawn["data"]["reason"], "Resolved");
 }
 
+/// `TASK-333.46`: a plain `msg reply` from the asked member answers a free-text required ask,
+/// and the asker's wake carries the reply body as the answer.
+#[test]
+fn a_plain_reply_answers_a_free_text_required_ask_and_wakes_the_asker() {
+    let _spawn = crate::transfer::tests::without_process_spawn();
+    let fx = LiveOfficeFixture::start();
+    fx.sessions.set_budget_hold(Some("inspect".into()));
+    let ask = Request::new::<org_proto::ask::ChatAsk>(
+        310,
+        &org_proto::ask::ChatAskParams {
+            required: true,
+            ..free_text_ask_req(&uuidv7(0x46a), "owner", None, "Relay status?".into())
+                .params::<org_proto::ask::ChatAsk>()
+                .unwrap()
+        },
+    )
+    .unwrap();
+    let asked = fx.shared.answer_for_test(&ask, &fx.hr_id, false);
+    let Outcome::Result(asked) = asked.outcome else {
+        panic!("{asked:?}");
+    };
+    let ask_id = asked["ask_id"].as_str().unwrap().to_owned();
+
+    let reply = Request::new::<org_proto::msg::MsgReply>(
+        311,
+        &org_proto::msg::MsgReplyParams {
+            id: uuidv7(0x46b),
+            to_id: ask_id.clone(),
+            priority: None,
+            subject: None,
+            body: "Relay is done".into(),
+            meta: Default::default(),
+            attachment_ids: Vec::new(),
+        },
+    )
+    .unwrap();
+    let replied = fx.shared.answer_for_test(&reply, &fx.owner_id, false);
+    assert!(matches!(replied.outcome, Outcome::Result(_)), "{replied:?}");
+
+    let status = fx
+        .office
+        .inspect_ask_status(&fx.hr_id, &ask_id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(status.status, org_proto::ask::AskStatus::Answered);
+    let wakes = fx
+        .sessions
+        .store()
+        .read_pending_wakes(&fx.hr_id)
+        .unwrap()
+        .expect("the asker has a pending wake");
+    let wake = wakes
+        .items
+        .iter()
+        .find(|i| i.source_id == ask_id)
+        .expect("an answer wake for the ask");
+    assert_eq!(wake.kind, org_office_sessions::WakeKind::AskAnswer);
+    assert!(wake.summary.contains("Relay is done"), "{}", wake.summary);
+}
+
 fn sample_yes_no_ask(id: String, to: &str, hold_ms: u64, addressed_to: Option<String>) -> Request {
     Request::new::<org_proto::ask::ChatAsk>(
         301,

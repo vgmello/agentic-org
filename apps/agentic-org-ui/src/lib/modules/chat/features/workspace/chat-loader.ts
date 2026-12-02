@@ -36,6 +36,13 @@ export function createChatSnapshotLoader(opts: {
 	let denialSubscription: { orgId: string; stop: () => void } | undefined;
 	let activeDenials: Set<string> | undefined;
 	let live: { orgId: string; stop: () => void } | undefined;
+	const watching = new AbortController();
+	// Some changes publish no stream frame (read state, mute, channel membership); a return to the tab catches them.
+	globalThis.document?.addEventListener(
+		'visibilitychange',
+		() => document.visibilityState === 'visible' && scheduleLiveReload(),
+		{ signal: watching.signal }
+	);
 
 	function listen(orgId: string, positions: FeedPositions | undefined) {
 		if (live?.orgId === orgId) return;
@@ -163,6 +170,7 @@ export function createChatSnapshotLoader(opts: {
 	function dispose(): void {
 		destroyed = true;
 		loadGen++;
+		watching.abort();
 		activeAbort?.abort();
 		activeAbort = undefined;
 		activeDenials = undefined;

@@ -131,6 +131,7 @@ pub fn inspect_task_with_fields<R: TasksRead>(
         dependent_tasks: deps(sel.dependents, &task_view.dependents)?,
         history: map_vec(sel.history, || view.task_events(&task.id), event_to_wire)?,
         task: task_view,
+        run: None,
     })
 }
 

@@ -13,9 +13,9 @@
 //!   conversation they are an active member of (the owner's own list holds every DM in the
 //!   organization, so membership, not that list, decides a DM). Acting for nobody (a wake),
 //!   she sees channels only, never a DM.
-//! - **One conversation or message** ([`admit`]): marking read, muting, reacting, replying,
-//!   answering or withdrawing an ask and triaging a message act only on a conversation the
-//!   caller sees by the same rule. `dm.open` needs a caller named among its participants,
+//! - **One conversation or message** ([`admit`]): marking read, muting, withdrawing an ask and
+//!   triaging a message act only on a conversation the caller sees by the same rule. Where a
+//!   reply, answer or reaction may go is the partition's rule ([`super::enforce_reply_target`]). `dm.open` needs a caller named among its participants,
 //!   checked before it runs so a refused call opens or reopens nothing, and answers only a DM
 //!   the caller is in.
 //! - **Sends and asks** ([`sends`], `TASK-240`): a message or ask goes only to a conversation
@@ -35,17 +35,17 @@ pub(crate) use files::check_delegated_attachment;
 
 use std::cell::OnceCell;
 
-use org_proto::ask::{ChatAnswer, MsgWithdraw};
+use org_proto::ask::MsgWithdraw;
 use org_proto::chat::{
     ChatChannelSummarize, ChatConversations, ChatInbox, ChatMarkRead, ChatMessages, ChatMute,
-    ChatReact, ConversationKind, ConversationSummary, DmOpen, MsgAccept,
+    ConversationKind, ConversationSummary, DmOpen, MsgAccept,
 };
 use org_proto::hiring::{
     HrHire, HrHireConfirm, HrHireDraft, HrHireInspect, HrHireList, HrHireWithdraw,
 };
 use org_proto::msg::{
-    MessageHeader, MsgDefer, MsgDone, MsgGet, MsgHumanNeedsYou, MsgInbox, MsgList, MsgReply,
-    MsgThreads, MsgUnsnooze,
+    MessageHeader, MsgDefer, MsgDone, MsgGet, MsgHumanNeedsYou, MsgInbox, MsgList, MsgThreads,
+    MsgUnsnooze,
 };
 use org_proto::{ApiError, Call, ErrorCode, Outcome, Request, Response};
 
@@ -168,16 +168,9 @@ fn admit_conversation(
         ChatMute::METHOD => {
             params::<ChatMute>(request).map_or(Ok(()), |p| in_view(&p.conversation_id))
         }
-        ChatReact::METHOD => {
-            params::<ChatReact>(request).map_or(Ok(()), |p| on_message(&p.message_id))
-        }
-        ChatAnswer::METHOD => {
-            params::<ChatAnswer>(request).map_or(Ok(()), |p| on_message(&p.ask_id))
-        }
         MsgWithdraw::METHOD => {
             params::<MsgWithdraw>(request).map_or(Ok(()), |p| on_message(&p.ask_id))
         }
-        MsgReply::METHOD => params::<MsgReply>(request).map_or(Ok(()), |p| on_message(&p.to_id)),
         MsgAccept::METHOD => params::<MsgAccept>(request).map_or(Ok(()), |p| on_message(&p.id)),
         MsgDefer::METHOD => params::<MsgDefer>(request).map_or(Ok(()), |p| on_message(&p.id)),
         MsgDone::METHOD => params::<MsgDone>(request).map_or(Ok(()), |p| on_message(&p.id)),

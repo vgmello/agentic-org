@@ -88,6 +88,19 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"done"}'
         escalated,
         "approval hiding `;id` after Bearer token must escalate to owner (evaluated unredacted), never auto-allow"
     );
+    // The read names the blocker so a reader links to the approval (`TASK-333.44`).
+    let inspected = manager.inspect_session(&owner_id, Some(&emp_id)).unwrap();
+    assert_eq!(
+        inspected.presence,
+        org_proto::directory::MemberPresence::NeedsYou
+    );
+    assert_eq!(
+        inspected.blocker,
+        Some(org_proto::sessions::Blocker::Approval {
+            approval_id: "apr-redact-1".into(),
+            tool: "Bash".into(),
+        })
+    );
 
     // Verify persisted history redacted the bearer token.
     let history_path = manager.store().history_path(&emp_id).unwrap();

@@ -261,14 +261,13 @@
 		syncCompactPanels();
 		media.addEventListener('change', syncCompactPanels);
 		location.openFromUrl();
+		// No timer: the loader's live stream reloads on change/resync and resumes from cursors after a gap.
 		void load();
-		const timer = setInterval(() => void load(), 30_000);
 		return () => {
 			mounted = false;
 			ui.dispose();
 			location.cancel();
 			loader.dispose();
-			clearInterval(timer);
 			media.removeEventListener('change', syncCompactPanels);
 		};
 	});

@@ -463,10 +463,9 @@ impl SessionManager {
             PermitGuard::new(&self.office, self.config.hq_permits.as_deref(), permit);
         // The run acts for the caller of the partition it was launched for, named on this very
         // launch, and for nobody when it has none (`TASK-80.1`).
-        let acting_for = partition.as_ref().and_then(PartitionKey::caller_id);
         let binding = self
             .bindings
-            .issue(&emp_id, &run_id, &session_id, 0, acting_for)
+            .issue(&emp_id, &run_id, &session_id, 0, partition.as_ref())
             .map_err(|_| ApiError::new(ErrorCode::Unavailable, "could not mint session token"))?;
         let binding_file = runtime_dir.join(format!("session-binding-{run_id}.v1"));
         let mut binding_guard = BindingGuard::new(&self.bindings, &emp_id, &run_id, &binding_file);

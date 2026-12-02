@@ -46,7 +46,8 @@
 		recovery_required: 't-red',
 		succeeded: 't-green',
 		failed: 't-red',
-		cancelled: tone.neutral
+		cancelled: tone.neutral,
+		ended: tone.neutral
 	};
 
 	const costText = (t: Turn) =>
@@ -122,11 +123,11 @@
 							</ul>
 						</div>
 						<div class="mt-3 flex flex-wrap items-start gap-x-6 gap-y-2">
-							{#if t.attempts.length === 0}
+							{#if t.attempts.length === 0 && t.state === 'accepted'}
 								<p class="min-w-0 flex-1 basis-72 text-sm/6 text-fg-muted">
 									No attempt yet: the office hasn't started this turn.
 								</p>
-							{:else}
+							{:else if t.attempts.length > 0}
 								<details class="group min-w-0 flex-1 basis-72">
 									<summary
 										class="inline-flex min-h-6 cursor-pointer list-none items-center gap-x-1 rounded-sm text-sm/6 font-semibold text-fg-secondary hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus max-[639px]:min-h-11 [&::-webkit-details-marker]:hidden"
