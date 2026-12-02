@@ -489,8 +489,10 @@ pub(super) fn handle_turn_ended(
     persist_turn_update(ctx, |rec| {
         rec.active = false;
         rec.consecutive_stalls = 0;
+        rec.wakes.clear();
         if failover_blocked_recovery {
             rec.recovery_required = true;
+            rec.recovery_reason = Some("failover blocked after side effects".to_owned());
         }
         let mem_cmds: Vec<String> = ctx
             .bindings

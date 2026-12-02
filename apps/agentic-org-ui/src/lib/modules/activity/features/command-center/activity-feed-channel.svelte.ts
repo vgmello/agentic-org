@@ -1,4 +1,5 @@
 import type { ActivityQuery, ActivityRow } from '$lib/modules/activity/types';
+import { earliestPositions, type FeedPositions } from '$lib/platform/http/event-cursor';
 import type { FeedPhase } from './assembly-model';
 import { mergeFeedPage } from './assembly-stream';
 
@@ -28,6 +29,24 @@ export class ReadGeneration {
 	}
 }
 
+/**
+ * Where a live subscription starts: the earliest positions of the organization's applied loads, so it replays
+ * everything any of them may have missed. A feed missing from any load stays missing (the web resyncs it once); an
+ * offer that is not earlier keeps the same object, so an effect reading `current` does not re-run.
+ */
+export class LiveStart {
+	current = $state.raw<{ organizationId: string; positions: FeedPositions }>();
+
+	/** A settled load's positions, or nothing after a failed load (cursorless when nothing is held yet, then kept). */
+	offer(organizationId: string, positions?: FeedPositions): void {
+		const held =
+			this.current?.organizationId === organizationId ? this.current.positions : undefined;
+		if (!held) this.current = { organizationId, positions: positions ?? {} };
+		else if (positions && earliestPositions(held, positions) !== held)
+			this.current = { organizationId, positions: earliestPositions(held, positions) };
+	}
+}
+
 export class FeedChannel {
 	rows = $state.raw<ActivityRow[] | undefined>(undefined);
 	phase = $state<FeedPhase>('loading');
@@ -40,6 +59,8 @@ export class FeedChannel {
 	pendingReconcile = false;
 	reconnectPendingFetch = false;
 	readonly #reads = new ReadGeneration();
+
+	constructor(private readonly start: LiveStart) {}
 
 	get seq(): number {
 		return this.#reads.seq;
@@ -71,8 +92,9 @@ export class FeedChannel {
 	applySuccess(
 		id: string,
 		query: ActivityQuery,
-		res: { rows: ActivityRow[]; more: number }
+		res: { rows: ActivityRow[]; more: number; positions?: FeedPositions }
 	): boolean {
+		this.start.offer(id, res.positions ?? {});
 		const merged = mergeFeedPage(this.rows, res, query, ACTIVITY_FEED_LIMIT);
 		this.rows = merged.rows;
 		this.more = merged.more;
@@ -85,6 +107,7 @@ export class FeedChannel {
 	}
 
 	applyHardFailure(id: string, showLoading: boolean, err: unknown, fallbackMessage: string): void {
+		this.start.offer(id);
 		this.pendingReconcile = false;
 		this.inFlight = false;
 		this.rows = undefined;

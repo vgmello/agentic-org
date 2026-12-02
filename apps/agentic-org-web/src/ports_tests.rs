@@ -524,6 +524,7 @@ fn in_memory_ports_drive_auth_snapshot_revalidation_and_org_mutation_without_uni
 fn sample_sse_poll_batch() -> org_proto::chat::ChatEventsPollResult {
     org_proto::chat::ChatEventsPollResult {
         org_head_seq: 2,
+        org_epoch: 1,
         live_head_seq: 3,
         live_incarnation: "inc-a".into(),
         presence_head_seq: 5,
@@ -858,5 +859,102 @@ fn a_messaging_cursor_from_another_office_start_gets_a_resync() {
             let text = String::from_utf8(frame.into_data().unwrap().to_vec()).unwrap();
             assert!(!text.contains("message.state_changed"), "{text}");
         }
+    });
+}
+
+/// Opens an organization-feed stream from `cursor` over one office poll batch, then returns
+/// every frame until the stream ends on the office's refusal.
+async fn org_feed_frames(
+    cursor: String,
+    batch: org_proto::chat::ChatEventsPollResult,
+) -> Vec<String> {
+    let host = Arc::new(InMemoryControlPlane::new(|method, _params| match method {
+        "session.sign_in" | "session.validate" => Ok(session_record("S-sse-1")),
+        "organization.list" => Ok(organization_list_result()),
+        _ => Err(Failure::Unavailable),
+    }));
+    let polls = Arc::new(Mutex::new(VecDeque::from([Ok(serde_json::to_value(
+        batch,
+    )
+    .unwrap())])));
+    let offices = Arc::new(InMemoryOfficeTransport::new(
+        move |_auth, _office_id, _method, _params, _opts| {
+            polls.lock().unwrap().pop_front().unwrap_or_else(|| {
+                Err(OfficeFailure::Refused(org_proto::ApiError::new(
+                    org_proto::ErrorCode::NotAuthorized,
+                    "stop polling",
+                )))
+            })
+        },
+        |_auth, _office_id, _method, _params| Ok(None),
+    ));
+    let gateway = build_gateway(host, offices, Arc::new(ChannelEventBus::default()));
+    let (cookie, proof) = sign_in_credentials(&gateway).await;
+    let scope = json!({ "kind": "organization", "instance_id": INSTANCE, "org_id": ORG_ID });
+    let response = gateway
+        .respond(http_request(
+            Method::POST,
+            "/api/v1/events/stream",
+            Some((&cookie, &proof)),
+            Some(json!({ "subscriptions": [
+                { "scope": scope, "feed": "organization", "cursor": cursor },
+            ]})),
+        ))
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let mut stream = response.into_body();
+    let mut frames = Vec::new();
+    while let Ok(Some(Ok(frame))) =
+        tokio::time::timeout(Duration::from_millis(300), stream.frame()).await
+    {
+        frames.push(String::from_utf8(frame.into_data().unwrap().to_vec()).unwrap());
+    }
+    frames
+}
+
+/// An inbox hint on the organization feed carries the organization log cursor it follows.
+#[test]
+fn inbox_changed_frames_carry_the_organization_cursor() {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    rt.block_on(async {
+        let mut batch = sample_sse_poll_batch();
+        batch.inbox_changes = vec![org_proto::inbox::InboxChangedData {
+            counts: Default::default(),
+            as_of: org_proto::inbox::InboxPosition {
+                epoch: "instance".into(),
+                seq: 40,
+            },
+            degraded: Vec::new(),
+        }];
+        let frames = org_feed_frames(format!("org:{ORG_ID}:1:2"), batch).await;
+        let inbox = frames
+            .iter()
+            .find(|f| f.contains("\"inbox.changed\""))
+            .expect("an inbox.changed frame");
+        assert!(
+            inbox.contains(&format!("\"cursor\":\"org:{ORG_ID}:1:2\"")),
+            "{inbox}"
+        );
+    });
+}
+
+/// An organization cursor from another epoch counts a different log: the subscriber reloads.
+#[test]
+fn an_organization_cursor_from_another_epoch_gets_a_resync() {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    rt.block_on(async {
+        let frames = org_feed_frames(format!("org:{ORG_ID}:7:2"), sample_sse_poll_batch()).await;
+        assert!(
+            frames.iter().any(|f| f.contains("\"type\":\"resync\"")
+                && f.contains("\"feed\":\"organization\"")
+                && f.contains("\"snapshot_required\"")),
+            "{frames:?}"
+        );
     });
 }

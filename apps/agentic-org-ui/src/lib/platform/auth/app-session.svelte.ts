@@ -1,5 +1,5 @@
 import { bindAttachmentsRuntime } from '../http/attachments-runtime';
-import { createOperationClock, formatUuidV7 } from '../http/clock';
+import { createOperationClock, newUuidV7 } from '../http/clock';
 import { createEventStreamClient } from '../http/events';
 import { createAuthlessJsonHttp, createGatewayPublicHttp, createJsonHttp } from '../http/json-http';
 import type { AccessView } from '../http/wire';
@@ -31,6 +31,7 @@ function compose() {
 	let activeCaller: string | undefined;
 	let sessionGeneration = $state(0);
 	let sessionEndedListeners: ((caller: string | undefined) => void)[] = [];
+	let stateListeners: ((next: AppSessionState) => void)[] = [];
 	function callerOf(next: AppSessionState): string | undefined {
 		return next.kind === 'signed-in'
 			? `${next.session.instance_id}:${next.session.account.id}`
@@ -84,6 +85,14 @@ function compose() {
 					}
 					operationClock = undefined;
 				}
+				// Last, so listeners see the settled caller and session generation.
+				for (const listener of [...stateListeners]) {
+					try {
+						listener(next);
+					} catch {
+						/* One listener's failure must not skip the others. */
+					}
+				}
 			},
 			accessChanged: (next) => {
 				access = next;
@@ -122,6 +131,13 @@ function compose() {
 				sessionEndedListeners = sessionEndedListeners.filter((entry) => entry !== listener);
 			};
 		},
+		/** Told of every published state, reauth republishes included. Returns the way to stop. */
+		onStateChanged(listener: (next: AppSessionState) => void): () => void {
+			if (!stateListeners.includes(listener)) stateListeners.push(listener);
+			return () => {
+				stateListeners = stateListeners.filter((entry) => entry !== listener);
+			};
+		},
 		controller: get,
 		patch: (path: string, body: unknown, signal?: AbortSignal) => get().patch(path, body, signal),
 		uploadAttachment: (request: Parameters<Controller['uploadAttachment']>[0]) =>
@@ -131,7 +147,7 @@ function compose() {
 		/** Mints a canonical lowercase UUIDv7 calibrated immediately on sign-in/refresh. */
 		newOperationId(): string {
 			if (operationClock) return operationClock.newId();
-			return formatUuidV7(Date.now(), globalThis.crypto.getRandomValues(new Uint8Array(10)));
+			return newUuidV7();
 		},
 		/** Boots once per page load; later callers share the result. A failed boot can be retried. */
 		boot(retry = false): Promise<void> {

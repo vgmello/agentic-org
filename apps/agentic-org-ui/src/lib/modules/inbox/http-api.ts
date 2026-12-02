@@ -1,4 +1,4 @@
-import { formatUuidV7 } from '$lib/platform/http/clock';
+import { newUuidV7 } from '$lib/platform/http/clock';
 import { decodeAttachmentMetaList } from '$lib/platform/http/attachments-meta';
 import {
 	asApiErrorCode,
@@ -14,7 +14,7 @@ import { appendPendingExternalAuth } from './http-external-auth';
 import { appendSnoozedChatItems } from './http-snoozed';
 import { extractMessageId, openMailboxCoverage } from './open-mailbox';
 import type { InboxAction, InboxItem, InboxKind, InboxPerson, InboxRequest } from './types';
-
+import { readFeedPositions } from '$lib/platform/http/event-cursor';
 import { asNum, asRec, asStr, type Rec } from '$lib/platform/http/decode';
 
 const KINDS: ReadonlySet<string> = new Set(['approval', 'question', 'decision', 'problem']);
@@ -26,8 +26,6 @@ const msToIso = (v: unknown): string | undefined => {
 	const n = asNum(v);
 	return n !== undefined ? new Date(n).toISOString() : undefined;
 };
-const defaultNewId = () =>
-	formatUuidV7(Date.now(), globalThis.crypto.getRandomValues(new Uint8Array(10)));
 
 const unreachableError = (message: string): AppError => ({
 	source: 'api',
@@ -274,7 +272,7 @@ function mapWireInboxItem(
 
 export interface HttpInboxApiOptions {
 	http: GatewayHttpTransport;
-	subscribe?: (organizationId: string, onChange: () => void) => () => void;
+	subscribe?: (...args: Parameters<InboxApi['subscribe']>) => () => void;
 	now?: () => string;
 	newId?: () => string;
 }
@@ -287,7 +285,7 @@ export function createHttpInboxApi({
 	http,
 	subscribe,
 	now = () => new Date().toISOString(),
-	newId = defaultNewId
+	newId = newUuidV7
 }: HttpInboxApiOptions): InboxApi {
 	const cachedItems = new Map<string, Map<string, { item: InboxItem; rawSource?: string }>>();
 	const snoozedErrors = new Map<string, string>();
@@ -303,7 +301,7 @@ export function createHttpInboxApi({
 			return snoozedErrors.get(organizationId);
 		},
 
-		async list(organizationId, signal, onOpenInbox, onSnoozedChat) {
+		async list(organizationId, signal, onOpenInbox, onSnoozedChat, onPositions) {
 			const seq = (listSeqByOrg.get(organizationId) ?? 0) + 1;
 			listSeqByOrg.set(organizationId, seq);
 			let reply: GatewayReply;
@@ -317,6 +315,7 @@ export function createHttpInboxApi({
 			if (isRefusalStatus(reply.status)) onOpenInbox?.({ references: [], denied: true });
 			const result = unwrapInboxReply(reply, 'The Inbox could not be loaded.');
 			onOpenInbox?.(openMailboxCoverage(result));
+			onPositions?.(readFeedPositions(result));
 			const asOf = asStr(result.as_of) ?? now();
 			const mapped = (Array.isArray(result.items) ? result.items : [])
 				.map((entry) => mapWireInboxItem(entry, asOf))
@@ -491,17 +490,13 @@ export function createHttpInboxApi({
 			return baseItem;
 		},
 
-		async subscribe(organizationId: string, onChange: () => void): Promise<() => void> {
-			let set = localListeners.get(organizationId);
-			if (!set) {
-				set = new Set();
-				localListeners.set(organizationId, set);
-			}
-			set.add(onChange);
-			const stopStream = subscribe?.(organizationId, onChange) ?? (() => {});
+		async subscribe(organizationId, positions, onChange) {
+			const set = localListeners.get(organizationId) ?? new Set();
+			localListeners.set(organizationId, set.add(onChange));
+			const stopStream = subscribe?.(organizationId, positions, onChange);
 			return () => {
-				set?.delete(onChange);
-				stopStream();
+				set.delete(onChange);
+				stopStream?.();
 			};
 		}
 	});

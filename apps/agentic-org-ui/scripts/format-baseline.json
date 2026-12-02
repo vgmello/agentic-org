@@ -102,7 +102,6 @@
 	"src/lib/csp/policy.test.ts": "sha256:25c4c11a1c53296fd46da7984941ae038bc845c6932a0156e56fdb2ec58a1d61",
 	"src/lib/csp/vite-policy-wiring.test.ts": "sha256:f0a93f0e0f389d5bd7073c8ea6c8357a4e94bca1006eefb9048411e9cfb974b6",
 	"src/lib/modules/copilot/api.ts": "sha256:fcf844c062faa5d27dd329edfe81efd378dded120973700d3f67b73d2173c663",
-	"src/lib/modules/copilot/bug-prefill.test.ts": "sha256:8b5fe2d94b93286ce4a155c8fbd9abe891410d9fa118dbc9ae866ea38a9300f4",
 	"src/lib/modules/copilot/bug-prefill.ts": "sha256:0fa317b130838856e6b203519acf731f93abe4214f7eba4415d2d42ca8c6985a",
 	"src/lib/modules/copilot/check.test.ts": "sha256:77415e8217567e4337472fc77fa8e53c15cb310c49cbf29e411a49d0da244da7",
 	"src/lib/modules/copilot/check.ts": "sha256:c71aea35ecdcb651138385c29f0fbd668aa812c956d414593e116acaae4318ae",

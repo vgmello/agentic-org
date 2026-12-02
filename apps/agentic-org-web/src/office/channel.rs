@@ -322,10 +322,10 @@ pub(super) async fn read_loop<R: AsyncRead + Unpin>(
 pub(super) fn forward_office_event(events: &dyn EventBus, event: &str, frame: &Value) {
     let data = frame.get("data").cloned().unwrap_or(Value::Null);
     if let Some(org_id) = data.get("organization_id").and_then(Value::as_str) {
-        let seq = frame.get("seq").and_then(Value::as_u64).unwrap_or(0);
+        // The frame's `seq` counts the channel, not the organization log, so it is no resume point.
         events.publish(HubEvent::OrganizationChanged {
             org_id: org_id.to_owned(),
-            cursor: format!("org:{org_id}:1:{seq}"),
+            cursor: format!("org:{org_id}:live"),
             event: event.to_owned(),
             data,
         });

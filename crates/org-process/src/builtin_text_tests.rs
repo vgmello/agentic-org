@@ -215,6 +215,7 @@ fn core_rules_cover_the_day_one_contract() {
         "keep running across turns while your session is active",
         "paused, stopped or offboarded",
         "Never poll or sleep in a loop",
+        "Run each `agent-os` command alone",
     ] {
         assert!(
             CORE_RULES.contains(needle),

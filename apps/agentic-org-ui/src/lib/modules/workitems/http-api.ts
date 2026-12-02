@@ -1,15 +1,15 @@
 import type { AppError } from '$lib/proto';
 import type { GatewayHttpTransport } from '$lib/platform/http/gateway-errors';
 import { unavailableCall } from '$lib/platform/unavailable-api';
+import { newUuidV7 } from '$lib/platform/http/clock';
+import { readOperationId } from '$lib/platform/http/wire';
 import type { OrgApi } from '$lib/modules/organization/api';
 import { isOpen, normalizeRef } from './present';
 import { buildChoices, buildViewer, mapTaskDetail, mapTaskLink, mapTaskRow } from './wire-map';
 import {
 	buildClosePayload,
 	buildCreateBody,
-	defaultUuidV7,
 	isWireTaskView,
-	normalizeUuidV7,
 	type PendingIds
 } from './http-api-payloads';
 import { createWorkItemNotesHandlers } from './http-api-notes';
@@ -37,7 +37,7 @@ export function createHttpWorkItemsApi({
 	http,
 	orgApi,
 	viewerContext,
-	newId = defaultUuidV7
+	newId = newUuidV7
 }: {
 	http: GatewayHttpTransport;
 	orgApi: Pick<OrgApi, 'view'>;
@@ -50,8 +50,8 @@ export function createHttpWorkItemsApi({
 		const existing = pendingOps.get(operationId);
 		if (existing) return existing;
 		const created: PendingIds = {
-			commandId: normalizeUuidV7(operationId, newId),
-			entityId: normalizeUuidV7('', newId)
+			commandId: readOperationId(operationId),
+			entityId: newId()
 		};
 		pendingOps.set(operationId, created);
 		return created;
@@ -171,7 +171,7 @@ export function createHttpWorkItemsApi({
 			await postJson(
 				`${orgBase(organizationId)}/tasks/transition`,
 				{
-					command_id: normalizeUuidV7('', newId),
+					command_id: newId(),
 					task: taskId,
 					expected_revision: change.expectedRevision,
 					status: change.status,
@@ -185,7 +185,7 @@ export function createHttpWorkItemsApi({
 			await postJson(
 				`${orgBase(organizationId)}/tasks/update`,
 				{
-					command_id: normalizeUuidV7('', newId),
+					command_id: newId(),
 					task: taskId,
 					expected_revision: change.expectedRevision,
 					priority: change.priority
@@ -198,7 +198,7 @@ export function createHttpWorkItemsApi({
 			await postJson(
 				`${orgBase(organizationId)}/tasks/update`,
 				{
-					command_id: normalizeUuidV7('', newId),
+					command_id: newId(),
 					task: taskId,
 					expected_revision: change.expectedRevision,
 					title: change.title,
@@ -212,7 +212,7 @@ export function createHttpWorkItemsApi({
 			await postJson(
 				`${orgBase(organizationId)}/tasks/assign`,
 				{
-					command_id: normalizeUuidV7('', newId),
+					command_id: newId(),
 					task: taskId,
 					expected_revision: change.expectedRevision,
 					assigned_team_id: change.assignedTeamId,
@@ -230,7 +230,7 @@ export function createHttpWorkItemsApi({
 			const updated = await postJson(
 				`${orgBase(organizationId)}/tasks/update`,
 				{
-					command_id: normalizeUuidV7('', newId),
+					command_id: newId(),
 					task: taskId,
 					expected_revision: change.expectedRevision,
 					priority: change.priority,
@@ -244,7 +244,7 @@ export function createHttpWorkItemsApi({
 			await postJson(
 				`${orgBase(organizationId)}/tasks/assign`,
 				{
-					command_id: normalizeUuidV7('', newId),
+					command_id: newId(),
 					task: taskId,
 					expected_revision: nextRev,
 					assigned_team_id: change.assignedTeamId,
@@ -259,9 +259,9 @@ export function createHttpWorkItemsApi({
 				await postJson(
 					`${orgBase(organizationId)}/tasks/checklist/add`,
 					{
-						command_id: normalizeUuidV7('', newId),
+						command_id: newId(),
 						task: taskId,
-						step_id: normalizeUuidV7('', newId),
+						step_id: newId(),
 						text,
 						required: false
 					},
@@ -276,7 +276,7 @@ export function createHttpWorkItemsApi({
 				await postJson(
 					`${orgBase(organizationId)}/tasks/checklist/check`,
 					{
-						command_id: normalizeUuidV7('', newId),
+						command_id: newId(),
 						task: taskId,
 						step_id: stepId,
 						done: change.done
@@ -288,7 +288,7 @@ export function createHttpWorkItemsApi({
 				await postJson(
 					`${orgBase(organizationId)}/tasks/checklist/edit`,
 					{
-						command_id: normalizeUuidV7('', newId),
+						command_id: newId(),
 						task: taskId,
 						step_id: stepId,
 						required: change.required
@@ -302,7 +302,7 @@ export function createHttpWorkItemsApi({
 			await postJson(
 				`${orgBase(organizationId)}/tasks/checklist/move`,
 				{
-					command_id: normalizeUuidV7('', newId),
+					command_id: newId(),
 					task: taskId,
 					step_id: stepId,
 					position: toIndex
@@ -315,7 +315,7 @@ export function createHttpWorkItemsApi({
 			await postJson(
 				`${orgBase(organizationId)}/tasks/checklist/remove`,
 				{
-					command_id: normalizeUuidV7('', newId),
+					command_id: newId(),
 					task: taskId,
 					step_id: stepId
 				},
@@ -328,9 +328,9 @@ export function createHttpWorkItemsApi({
 			await postJson(
 				`${orgBase(organizationId)}/tasks/comment`,
 				{
-					command_id: ids?.commandId ?? normalizeUuidV7('', newId),
+					command_id: ids?.commandId ?? newId(),
 					task: taskId,
-					comment_id: ids?.entityId ?? normalizeUuidV7('', newId),
+					comment_id: ids?.entityId ?? newId(),
 					body_markdown: body,
 					...(options?.attachmentIds.length ? { attachment_ids: options.attachmentIds } : {})
 				},
@@ -356,9 +356,9 @@ export function createHttpWorkItemsApi({
 			await postJson(
 				`${orgBase(organizationId)}/tasks/comment`,
 				{
-					command_id: normalizeUuidV7('', newId),
+					command_id: newId(),
 					task: taskId,
-					comment_id: normalizeUuidV7('', newId),
+					comment_id: newId(),
 					body_markdown: body
 				},
 				'Could not record fix.'
@@ -370,7 +370,7 @@ export function createHttpWorkItemsApi({
 			await postJson(
 				`${orgBase(organizationId)}/tasks/transition`,
 				{
-					command_id: normalizeUuidV7('', newId),
+					command_id: newId(),
 					task: taskId,
 					expected_revision: change.expectedRevision,
 					status: isFixed ? 'done' : 'todo',
@@ -386,7 +386,7 @@ export function createHttpWorkItemsApi({
 			await postJson(
 				`${orgBase(organizationId)}/tasks/transition`,
 				{
-					command_id: normalizeUuidV7('', newId),
+					command_id: newId(),
 					task: taskId,
 					expected_revision: change.expectedRevision,
 					...payload
@@ -399,7 +399,7 @@ export function createHttpWorkItemsApi({
 			await postJson(
 				`${orgBase(organizationId)}/tasks/transition`,
 				{
-					command_id: normalizeUuidV7('', newId),
+					command_id: newId(),
 					task: taskId,
 					expected_revision: change.expectedRevision,
 					status: 'todo',
@@ -413,7 +413,7 @@ export function createHttpWorkItemsApi({
 			await postJson(
 				`${orgBase(organizationId)}/tasks/transition`,
 				{
-					command_id: normalizeUuidV7('', newId),
+					command_id: newId(),
 					task: taskId,
 					expected_revision: change.expectedRevision,
 					status: 'cancelled',

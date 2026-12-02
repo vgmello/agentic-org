@@ -9,19 +9,19 @@ Versions are pinned in `package.json`; `bun.lock` is the frontend lockfile.
 
 ## Current implementation
 
-| Concern                 | Choice                                                      | Notes                                                                                                                                         |
-| ----------------------- | ----------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| UI framework            | SvelteKit 2 + Svelte 5 runes                                | Static SPA, adapter-static, ssr=false, index.html fallback.                                                                                   |
-| Language                | Strict TypeScript                                           | Wire readers and server adapters arrive with each increment.                                                                                  |
-| Styling                 | Tailwind CSS v4                                             | CSS-first configuration, semantic look tokens in `src/app.css`, and multi-theme stylesheets.                                                  |
-| Components              | shadcn-svelte on Bits UI                                    | Shared MIT-licensed primitives under `src/lib/components/ui` plus custom app components.                                                      |
-| Icons and font          | Lucide (`@lucide/svelte`); bundled Inter Variable           | No remote font dependency (Heroicons / Tailwind Plus are not used).                                                                          |
-| Package manager         | Bun                                                         | Frozen install, check, test and build scripts.                                                                                                |
-| Unit tests              | Vitest                                                      | Domain behavior, test fakes, canonical vectors and platform boundaries.                                                                       |
-| Browser tests           | Playwright (Chromium; WebKit and Firefox for chosen suites) | Product flows use explicit test-owned dev composition; a second project checks the static production release.                                 |
-| Rust                    | Server, CLI and domain workspace members                    | No UI Rust workspace member remains.                                                                                                          |
-| Contracts               | org-proto, mirrored in TypeScript under `src/lib/platform/` | Shared test vectors live in `crates/org-proto/test-vectors` and `crates/org-office/test-vectors`.                                            |
-| Production availability | Shell capability gate and unavailable APIs                  | No native global, query parameter or remembered sample data enables production fakes.                                                         |
+| Concern                 | Choice                                                      | Notes                                                                                                         |
+| ----------------------- | ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| UI framework            | SvelteKit 2 + Svelte 5 runes                                | Static SPA, adapter-static, ssr=false, index.html fallback.                                                   |
+| Language                | Strict TypeScript                                           | Wire readers and server adapters arrive with each increment.                                                  |
+| Styling                 | Tailwind CSS v4                                             | CSS-first configuration, semantic look tokens in `src/app.css`, and multi-theme stylesheets.                  |
+| Components              | shadcn-svelte on Bits UI                                    | Shared MIT-licensed primitives under `src/lib/components/ui` plus custom app components.                      |
+| Icons and font          | Lucide (`@lucide/svelte`); bundled Inter Variable           | No remote font dependency (Heroicons / Tailwind Plus are not used).                                           |
+| Package manager         | Bun                                                         | Frozen install, check, test and build scripts.                                                                |
+| Unit tests              | Vitest                                                      | Domain behavior, test fakes, canonical vectors and platform boundaries.                                       |
+| Browser tests           | Playwright (Chromium; WebKit and Firefox for chosen suites) | Product flows use explicit test-owned dev composition; a second project checks the static production release. |
+| Rust                    | Server, CLI and domain workspace members                    | No UI Rust workspace member remains.                                                                          |
+| Contracts               | org-proto, mirrored in TypeScript under `src/lib/platform/` | Shared test vectors live in `crates/org-proto/test-vectors` and `crates/org-office/test-vectors`.             |
+| Production availability | Shell capability gate and unavailable APIs                  | No native global, query parameter or remembered sample data enables production fakes.                         |
 
 The shell shows every product route as unavailable until its server adapter is
 composed; each increment adds the adapters for its screens. Framework 404s keep the
