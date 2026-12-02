@@ -132,7 +132,7 @@ pub struct OfficePollTarget {
     pub office_id: String,
     pub auth: BrowserAuth,
     pub initial_org_seq: Option<u64>,
-    pub initial_live_seq: Option<u64>,
+    pub initial_live: Option<org_proto::chat::MessagingPosition>,
 }
 
 /// Parses an organization resume cursor (`org:<org_id>:<epoch>:<seq>`) into its `seq`.
@@ -145,10 +145,18 @@ pub fn parse_org_cursor_seq(cursor: &ResumeCursor, org_id: &str) -> Option<u64> 
     }
 }
 
-/// Parses a messaging resume cursor (`msg:<org_id>:<seq>`) into its `seq`.
-pub fn parse_msg_cursor_seq(cursor: &ResumeCursor, org_id: &str) -> Option<u64> {
+/// Parses a messaging resume cursor (`msg:<org_id>:<incarnation>:<seq>`) into its position.
+pub fn parse_msg_cursor(
+    cursor: &ResumeCursor,
+    org_id: &str,
+) -> Option<org_proto::chat::MessagingPosition> {
     match cursor.as_str().split(':').collect::<Vec<_>>().as_slice() {
-        ["msg", org, seq] if *org == org_id => seq.parse().ok(),
+        ["msg", org, incarnation, seq] if *org == org_id && !incarnation.is_empty() => {
+            Some(org_proto::chat::MessagingPosition {
+                incarnation: (*incarnation).to_owned(),
+                seq: seq.parse().ok()?,
+            })
+        }
         _ => None,
     }
 }

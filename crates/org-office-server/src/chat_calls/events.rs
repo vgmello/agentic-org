@@ -149,6 +149,7 @@ impl ChatService {
         Ok(ChatEventsPollResult {
             org_head_seq,
             live_head_seq: head.messages,
+            live_incarnation: self.live.incarnation().to_owned(),
             presence_head_seq: head.presence,
             snapshot_required,
             live_lost,

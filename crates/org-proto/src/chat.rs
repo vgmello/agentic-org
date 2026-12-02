@@ -407,8 +407,16 @@ pub struct ChatConversationsResult {
     /// Organization feed position of this read; subscribe from it to replay later changes.
     pub org_position: crate::org::Position,
     /// Messaging feed position sampled before this read; subscribe from it to replay later
-    /// messages. The office server sets it; the store read leaves it zero.
-    pub messaging_seq: u64,
+    /// messages. The office server sets it; the store read leaves it empty.
+    pub messaging_position: MessagingPosition,
+}
+
+/// A position in the office's in-memory messaging feed. `incarnation` changes on every office
+/// start, so a position from an earlier start is never mistaken for a current one.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MessagingPosition {
+    pub incarnation: String,
+    pub seq: u64,
 }
 
 impl Call for ChatConversations {
@@ -747,6 +755,8 @@ pub struct ChatEventsPollParams {
 pub struct ChatEventsPollResult {
     pub org_head_seq: u64,
     pub live_head_seq: u64,
+    /// The messaging feed's incarnation; `live_head_seq` and `after_live_seq` count within it.
+    pub live_incarnation: String,
     pub presence_head_seq: u64,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub snapshot_required: bool,

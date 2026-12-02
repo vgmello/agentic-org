@@ -660,7 +660,7 @@ fn another_member_never_sees_the_owners_dm_with_her() {
         serde_json::to_value(conversation("chan-1", "channel", &[TESS])).unwrap(),
         serde_json::to_value(conversation("dm-owner-tess", "dm", &["owner", TESS])).unwrap(),
         serde_json::to_value(conversation("dm-b-tess", "dm", &[MEMBER_B, TESS])).unwrap(),
-    ], "org_position": {"epoch": 1, "seq": 1}, "messaging_seq": 0});
+    ], "org_position": {"epoch": 1, "seq": 1}, "messaging_position": {"incarnation": "i", "seq": 0}});
     let request = call("chat.conversations", json!({}));
     let port = conversations_port(acting_for_b());
     let narrowed = scope::narrow(

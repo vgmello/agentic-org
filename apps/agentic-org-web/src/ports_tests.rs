@@ -526,6 +526,7 @@ fn sample_sse_poll_batch() -> org_proto::chat::ChatEventsPollResult {
     org_proto::chat::ChatEventsPollResult {
         org_head_seq: 2,
         live_head_seq: 3,
+        live_incarnation: "inc-a".into(),
         presence_head_seq: 5,
         snapshot_required: false,
         live_lost: false,
@@ -797,5 +798,66 @@ fn control_plane_and_office_ports_enforce_bounds_desync_close_and_isolated_optio
             .unwrap();
         assert!(result.snapshots.is_empty());
         assert_eq!(office.recorded_calls.lock().unwrap().len(), 1);
+    });
+}
+
+/// A messaging cursor from an earlier office start is lost: the subscriber gets a messaging
+/// resync, and the batch counted from the new start is not delivered as if it followed it.
+#[test]
+fn a_messaging_cursor_from_another_office_start_gets_a_resync() {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    rt.block_on(async {
+        let host = Arc::new(InMemoryControlPlane::new(|method, _params| match method {
+            "session.sign_in" | "session.validate" => Ok(session_record("S-sse-1")),
+            "organization.list" => Ok(organization_list_result()),
+            _ => Err(Failure::Unavailable),
+        }));
+        let polls = Arc::new(Mutex::new(VecDeque::from([Ok(serde_json::to_value(
+            sample_sse_poll_batch(),
+        )
+        .unwrap())])));
+        let offices = Arc::new(InMemoryOfficeTransport::new(
+            move |_auth, _office_id, _method, _params, _opts| {
+                polls.lock().unwrap().pop_front().unwrap_or_else(|| {
+                    Err(OfficeFailure::Refused(org_proto::ApiError::new(
+                        org_proto::ErrorCode::NotAuthorized,
+                        "stop polling",
+                    )))
+                })
+            },
+            |_auth, _office_id, _method, _params| Ok(None),
+        ));
+        let gateway = build_gateway(host, offices, Arc::new(ChannelEventBus::default()));
+        let (cookie, proof) = sign_in_credentials(&gateway).await;
+        let scope = json!({ "kind": "organization", "instance_id": INSTANCE, "org_id": ORG_ID });
+        let response = gateway
+            .respond(http_request(
+                Method::POST,
+                "/api/v1/events/stream",
+                Some((&cookie, &proof)),
+                Some(json!({ "subscriptions": [
+                    { "scope": scope, "feed": "organization", "cursor": format!("org:{ORG_ID}:1:2") },
+                    { "scope": scope, "feed": "messaging", "cursor": format!("msg:{ORG_ID}:inc-old:1") },
+                ]})),
+            ))
+            .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let mut stream = response.into_body();
+        assert!(next_sse_frame(&mut stream)
+            .await
+            .contains("\"type\":\"ready\""));
+        let resync = next_sse_frame(&mut stream).await;
+        assert!(resync.contains("\"type\":\"resync\""), "{resync}");
+        assert!(resync.contains("\"feed\":\"messaging\""), "{resync}");
+        // The stale batch's state change is dropped; the stream then ends on the refusal.
+        while let Ok(Some(Ok(frame))) =
+            tokio::time::timeout(Duration::from_millis(300), stream.frame()).await
+        {
+            let text = String::from_utf8(frame.into_data().unwrap().to_vec()).unwrap();
+            assert!(!text.contains("message.state_changed"), "{text}");
+        }
     });
 }

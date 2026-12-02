@@ -32,7 +32,7 @@ pub(super) async fn poll_office_loop(
     tx: mpsc::Sender<StreamInput>,
 ) {
     let mut after_org = target.initial_org_seq;
-    let mut after_live = target.initial_live_seq;
+    let mut after_live = target.initial_live;
     let mut after_presence: Option<u64> = None;
     let mut first = true;
     loop {
@@ -45,7 +45,7 @@ pub(super) async fn poll_office_loop(
         first = false;
         let params = ChatEventsPollParams {
             after_org_seq: after_org,
-            after_live_seq: after_live,
+            after_live_seq: after_live.as_ref().map(|live| live.seq),
             after_presence_seq: after_presence,
             wait_ms,
         };
@@ -63,7 +63,7 @@ pub(super) async fn poll_office_loop(
         else {
             break;
         };
-        let res = match call_res {
+        let mut res = match call_res {
             Ok(res) => res,
             Err(err) => {
                 if is_permanent_poll_denial(&err) {
@@ -79,13 +79,26 @@ pub(super) async fn poll_office_loop(
             }
         };
         let cursorless_bootstrap = after_org.is_none();
-        let live_after = after_live;
+        // Sequences restart with each office start: a position from another start is lost.
+        if after_live
+            .as_ref()
+            .is_some_and(|live| live.incarnation != res.live_incarnation)
+        {
+            res.live_lost = true;
+            res.messages_received.clear();
+            res.message_states.clear();
+            res.inbox_changes.clear();
+        }
+        let live_after = after_live.map(|live| live.seq);
         after_org = if res.snapshot_required || res.org_changes.is_empty() {
             Some(res.org_head_seq)
         } else {
             res.org_changes.last().map(|c| c.position.seq)
         };
-        after_live = Some(res.live_head_seq);
+        after_live = Some(org_proto::chat::MessagingPosition {
+            incarnation: res.live_incarnation.clone(),
+            seq: res.live_head_seq,
+        });
         after_presence = Some(res.presence_head_seq);
         if !emit_poll_result(&target.org_id, cursorless_bootstrap, live_after, res, &tx).await {
             break;
@@ -153,7 +166,7 @@ pub(super) async fn emit_poll_messaging_events(
         let seq = if index == last { live_head_seq } else { start };
         let ev = HubEvent::MessagingEvent {
             org_id: org_id.to_owned(),
-            cursor: format!("msg:{org_id}:{seq}"),
+            cursor: format!("msg:{org_id}:{}:{seq}", res.live_incarnation),
             event: event.to_owned(),
             data,
         };

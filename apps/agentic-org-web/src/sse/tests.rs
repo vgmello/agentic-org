@@ -249,6 +249,7 @@ fn a_cursorless_office_poll_reconciles_organization_access_after_bootstrap() {
         let result = org_proto::chat::ChatEventsPollResult {
             org_head_seq: 4,
             live_head_seq: 3,
+            live_incarnation: "inc-a".into(),
             presence_head_seq: 2,
             snapshot_required: false,
             live_lost: false,
@@ -291,6 +292,7 @@ fn office_poll_activity_changes_become_presence_events() {
         let res = org_proto::chat::ChatEventsPollResult {
             org_head_seq: 1,
             live_head_seq: 0,
+            live_incarnation: "inc-a".into(),
             presence_head_seq: 7,
             snapshot_required: false,
             live_lost: false,
@@ -331,10 +333,16 @@ fn organization_resume_cursor_yields_its_sequence_only_for_the_same_organization
     assert_eq!(parse_org_cursor_seq(&cursor, "org-2"), None);
     let live = ResumeCursor::parse("org:org-1:live".to_owned()).unwrap();
     assert_eq!(parse_org_cursor_seq(&live, "org-1"), None);
-    let msg = ResumeCursor::parse("msg:org-1:7".to_owned()).unwrap();
-    assert_eq!(parse_msg_cursor_seq(&msg, "org-1"), Some(7));
-    assert_eq!(parse_msg_cursor_seq(&msg, "org-2"), None);
-    assert_eq!(parse_msg_cursor_seq(&cursor, "org-1"), None);
+    let msg = ResumeCursor::parse("msg:org-1:inc-a:7".to_owned()).unwrap();
+    assert_eq!(
+        parse_msg_cursor(&msg, "org-1"),
+        Some(org_proto::chat::MessagingPosition {
+            incarnation: "inc-a".into(),
+            seq: 7
+        })
+    );
+    assert_eq!(parse_msg_cursor(&msg, "org-2"), None);
+    assert_eq!(parse_msg_cursor(&cursor, "org-1"), None);
 }
 
 /// Only a batch's last messaging frame carries the poll head, so a reconnect mid-batch replays
@@ -358,6 +366,7 @@ fn a_messaging_batch_advances_its_cursor_only_on_the_last_frame() {
         let res = org_proto::chat::ChatEventsPollResult {
             org_head_seq: 1,
             live_head_seq: 9,
+            live_incarnation: "inc-a".into(),
             presence_head_seq: 0,
             snapshot_required: false,
             live_lost: false,
@@ -375,6 +384,6 @@ fn a_messaging_batch_advances_its_cursor_only_on_the_last_frame() {
                 cursors.push(cursor);
             }
         }
-        assert_eq!(cursors, ["msg:org-1:5", "msg:org-1:9"]);
+        assert_eq!(cursors, ["msg:org-1:inc-a:5", "msg:org-1:inc-a:9"]);
     });
 }

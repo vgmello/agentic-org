@@ -197,7 +197,7 @@ pub fn list_conversations(
     Ok(ChatConversationsResult {
         conversations,
         org_position: crate::structure::snapshot::position(read.generation()?),
-        messaging_seq: 0,
+        messaging_position: Default::default(),
     })
 }
 

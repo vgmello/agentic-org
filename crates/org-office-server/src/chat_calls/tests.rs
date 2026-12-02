@@ -554,7 +554,7 @@ fn a_change_after_the_first_load_replays_from_its_org_position() {
             3,
             &ChatEventsPollParams {
                 after_org_seq: Some(load.org_position.seq),
-                after_live_seq: Some(load.messaging_seq),
+                after_live_seq: Some(load.messaging_position.seq),
                 after_presence_seq: None,
                 wait_ms: None,
             },
@@ -574,7 +574,7 @@ fn a_change_after_the_first_load_replays_from_its_org_position() {
         Request::new::<org_proto::chat::ChatConversations>(4, &Default::default()).unwrap(),
     ))
     .unwrap();
-    assert!(reload.messaging_seq > load.messaging_seq);
+    assert!(reload.messaging_position.seq > load.messaging_position.seq);
     // A messaging cursor beyond the head (a restarted office or a forged cursor) is lost.
     let ahead: org_proto::chat::ChatEventsPollResult = serde_json::from_value(owner(
         5,
@@ -582,7 +582,7 @@ fn a_change_after_the_first_load_replays_from_its_org_position() {
             5,
             &ChatEventsPollParams {
                 after_org_seq: None,
-                after_live_seq: Some(reload.messaging_seq + 1_000),
+                after_live_seq: Some(reload.messaging_position.seq + 1_000),
                 after_presence_seq: None,
                 wait_ms: None,
             },

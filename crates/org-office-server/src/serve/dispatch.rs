@@ -136,13 +136,13 @@ fn answer_inbox_or_operation(
             }
         }
         // Sampled before the read: a message committed during it replays from this seq.
-        let messaging_seq = shared.ports.live.head().messages;
+        let messaging_position = shared.ports.live.messaging_position();
         return Some(match request.params::<org_proto::inbox::InboxList>() {
             Ok(params) => match inbox.list(params) {
                 Ok(result) => Response::ok::<org_proto::inbox::InboxList>(
                     request.id,
                     &org_proto::inbox::InboxListResult {
-                        messaging_seq,
+                        messaging_position,
                         ..result
                     },
                 )

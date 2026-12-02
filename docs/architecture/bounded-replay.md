@@ -55,8 +55,10 @@ First loads (`chat.conversations` in the same read as its data, `inbox.list` bef
 its sources) return `org_position`. A browser subscription whose organization cursor is
 `org:<org_id>:<epoch>:<seq>` from that position replays later changes with no bootstrap
 resync; `ready` echoes the cursor. `chat.conversations` and `inbox.list` also return
-`messaging_seq`, sampled before the read; a messaging cursor `msg:<org_id>:<seq>` replays
-later messages and inbox hints. A subscriber needs both cursors: an organization cursor
+`messaging_position {incarnation, seq}`, sampled before the read; a messaging cursor
+`msg:<org_id>:<incarnation>:<seq>` replays later messages and inbox hints. The in-memory
+messaging sequence restarts with each office start under a new incarnation, so a cursor
+from another incarnation is lost and gets a messaging resync. A subscriber needs both cursors: an organization cursor
 without a messaging one gets a messaging resync, and a messaging cursor beyond the live
 head is treated as lost. Only a poll's last messaging frame carries its head. Only a cursorless subscription gets the fresh-start
 resync.

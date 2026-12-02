@@ -230,7 +230,7 @@ pub struct InboxListResult {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub org_position: Option<crate::org::Position>,
     /// Messaging feed position sampled before this read; the office server sets it.
-    pub messaging_seq: u64,
+    pub messaging_position: crate::chat::MessagingPosition,
 }
 
 pub struct InboxList;

@@ -187,7 +187,7 @@ mod tests {
                     },
                     "as_of": { "epoch": "1", "seq": 2 },
                     "degraded": [],
-                    "messaging_seq": 0
+                    "messaging_position": { "incarnation": "i", "seq": 0 }
                 })),
                 other => panic!("unexpected method `{other}`"),
             }

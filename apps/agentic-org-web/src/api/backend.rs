@@ -90,8 +90,10 @@ pub(super) fn collect_poll_targets(
     auth: BrowserAuth,
 ) -> Vec<sse::OfficePollTarget> {
     // Per organization: the first organization and messaging cursors that parse.
-    let mut by_org: std::collections::BTreeMap<String, (Option<u64>, Option<u64>)> =
-        std::collections::BTreeMap::new();
+    let mut by_org: std::collections::BTreeMap<
+        String,
+        (Option<u64>, Option<org_proto::chat::MessagingPosition>),
+    > = std::collections::BTreeMap::new();
     for sub in &request.subscriptions {
         if let Scope::Organization { org_id, .. } = &sub.scope {
             let entry = by_org.entry(org_id.clone()).or_default();
@@ -101,20 +103,21 @@ pub(super) fn collect_poll_targets(
                     .or_else(|| sse::parse_org_cursor_seq(cursor, org_id));
                 entry.1 = entry
                     .1
-                    .or_else(|| sse::parse_msg_cursor_seq(cursor, org_id));
+                    .take()
+                    .or_else(|| sse::parse_msg_cursor(cursor, org_id));
             }
         }
     }
     by_org
         .into_iter()
-        .filter_map(|(org_id, (initial_org_seq, initial_live_seq))| {
+        .filter_map(|(org_id, (initial_org_seq, initial_live))| {
             let office_id = hq_by_org.get(&org_id)?.clone();
             Some(sse::OfficePollTarget {
                 org_id,
                 office_id,
                 auth: auth.clone(),
                 initial_org_seq,
-                initial_live_seq,
+                initial_live,
             })
         })
         .collect()
