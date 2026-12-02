@@ -306,6 +306,30 @@ describe('createHttpChatApi (real Rust BFF wire shapes)', () => {
 		expect(snapshot.linkedThreadError).toBeUndefined();
 	});
 
+	it('keeps listed conversations when the listing carries its feed positions', async () => {
+		const listing = ok({
+			conversations: [{ id: 'kept', kind: 'channel' }],
+			org_position: { epoch: 1, seq: 4 },
+			messaging_position: { incarnation: 'boot-1', seq: 2 }
+		});
+		const http = makeHttp(
+			{ [`${BASE}/conversations`]: listing },
+			{ [`${BASE}/messages/list`]: () => ok({ messages: [] }) }
+		);
+		const api = createHttpChatApi({ http });
+		const loaded = await api.snapshot(ORG);
+		const denied = vi.fn();
+		const again = await api.snapshot(
+			ORG,
+			undefined,
+			undefined,
+			denied,
+			loaded.listedConversationIds
+		);
+		expect(denied).not.toHaveBeenCalled();
+		expect(again.state.conversations.map(({ id }) => id)).toEqual(['kept']);
+	});
+
 	it('applies a scoped 403 after a newer positive listing and fences its in-flight history', async () => {
 		const refusal = Promise.withResolvers<GatewayReply>();
 		const staleHistory = Promise.withResolvers<GatewayReply>();
