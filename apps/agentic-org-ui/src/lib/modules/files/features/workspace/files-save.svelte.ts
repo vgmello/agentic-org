@@ -90,7 +90,9 @@ export class FilesSave {
 		this.files = new Resource((signal) => this.#list(signal));
 		this.#stopSessionEnded = appSession.onSessionEnded(() => this.dispose());
 		// A held registration or unregistered upload is lost on navigation, so sign-out and account switch ask first.
-		this.#stopDraft = drafts.register(() => Boolean(this.pendingRegistration || this.#uploadId));
+		this.#stopDraft = drafts.registerRetained(() =>
+			Boolean(this.pendingRegistration || this.#uploadId)
+		);
 	}
 
 	/** Aborts the save in flight and the list read; the workspace is torn down or its session ended. */
