@@ -1,5 +1,7 @@
 # Development tooling
 
+> CI is deferred until all v1 features are implemented (owner, 2026-12-02). Local checks are the gate. Statements about CI below describe the workflow configuration, which is not a gate.
+
 Use the Rust toolchain in `rust-toolchain.toml`, Node in `.node-version`, and Bun
 1.4.4. CI uses the same versions. Install UI dependencies with
 `bun install --frozen-lockfile` in `apps/agentic-org-ui`.
