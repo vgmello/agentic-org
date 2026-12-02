@@ -50,7 +50,9 @@
 	import {
 		attachWorkspaceShortcuts,
 		computeRelativeSelectionId,
-		mergeScopeOptions
+		inboxFocusFallback,
+		mergeScopeOptions,
+		recoverInboxFocus
 	} from './triage-workspace-helpers';
 
 	let {
@@ -399,6 +401,7 @@
 			return;
 		}
 		syncUrl({ item: nextId ?? null });
+		if (!destroyed) void tick().then(() => recoverInboxFocus(searchInputEl));
 	}
 
 	async function runItemAction(
@@ -473,13 +476,7 @@
 
 	function restoreSnoozeFocus(event: Event) {
 		event.preventDefault();
-		focusElementFallback(
-			snoozeOpener,
-			document.getElementById('triage-detail-heading'),
-			document.querySelector<HTMLElement>('[data-triage-row]'),
-			searchInputEl,
-			document.getElementById('shell-page-title')
-		);
+		focusElementFallback(snoozeOpener, inboxFocusFallback(searchInputEl));
 	}
 
 	function dismissMobileDetailIfOpen() {
