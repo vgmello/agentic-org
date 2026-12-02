@@ -5,14 +5,21 @@ import type { ResolvedLocationTarget } from './chat-workspace-helpers';
 
 const app = vi.hoisted(() => ({
 	page: { url: new URL('http://localhost/chat'), state: {} as Record<string, unknown> },
-	session: { sessionGeneration: 1 },
+	sessionEnded: new Set<() => void>(),
 	goto: vi.fn(async () => undefined)
 }));
 
 vi.mock('$app/state', () => ({ page: app.page }));
 vi.mock('$app/navigation', () => ({ goto: app.goto }));
 vi.mock('$app/paths', () => ({ resolve: (path: string) => path }));
-vi.mock('$lib/platform/auth/app-session.svelte', () => ({ appSession: app.session }));
+vi.mock('$lib/platform/auth/app-session.svelte', () => ({
+	appSession: {
+		onSessionEnded: (listener: () => void) => {
+			app.sessionEnded.add(listener);
+			return () => app.sessionEnded.delete(listener);
+		}
+	}
+}));
 
 type Lookup = {
 	messageId: string;
@@ -72,7 +79,7 @@ const appliedThreadRoots = (apply: ReturnType<typeof openOn>['apply']) =>
 	apply.mock.calls.map(([target]) => target.threadRoot).filter(Boolean);
 
 beforeEach(() => {
-	app.session.sessionGeneration = 1;
+	app.sessionEnded.clear();
 	app.goto.mockClear();
 });
 
@@ -151,8 +158,10 @@ describe('ChatLocationController message-link lookups', () => {
 	] as const)('ignores a late $outcome after $change', async ({ change, outcome }) => {
 		const { location, lookups, apply, navigate, loadLinked, switchOrganization } =
 			openOn('?m=msg-1');
-		if (change === 'the session ends') app.session.sessionGeneration += 1;
+		const sessionEnds = change === 'the session ends';
+		if (sessionEnds) for (const listener of [...app.sessionEnded]) listener();
 		else switchOrganization('org-b');
+		expect(lookups[0].signal.aborted).toBe(sessionEnds);
 
 		if (outcome === 'answer') lookups[0].reply.resolve({ conversationId: 'c-1', rootId: 'root-1' });
 		else lookups[0].reply.reject(new Error('The office did not answer.'));
@@ -160,7 +169,9 @@ describe('ChatLocationController message-link lookups', () => {
 		expect(appliedThreadRoots(apply)).toEqual([]);
 		expect(navigate).not.toHaveBeenCalled();
 		expect(loadLinked).not.toHaveBeenCalled();
-		expect(location.status).toBe('opening');
+		// Session end cancels the lookup; an organization switch leaves it to the next location.
+		expect(location.status).toBe(sessionEnds ? undefined : 'opening');
+		expect(app.sessionEnded.size).toBe(0);
 	});
 
 	it('reports retry for the current lookup, then retries with a fresh signal and reports missing', async () => {
