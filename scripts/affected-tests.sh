@@ -599,8 +599,11 @@ take_lock() {
   local waited=0 holder
   until mkdir "$lock" 2>/dev/null; do
     holder=$(cat "$lock/owner" 2>/dev/null || true)
-    if [ -n "$holder" ] && ! kill -0 "${holder%% *}" 2>/dev/null; then
-      rm -rf "$lock"  # the holder is gone: a stale lock
+    # Stale: the holder is gone, or a run died before writing its owner a minute ago.
+    if { [ -n "$holder" ] && ! kill -0 "${holder%% *}" 2>/dev/null; } \
+      || { [ -z "$holder" ] && find "$lock" -maxdepth 0 -mmin +1 2>/dev/null | grep -q .; }; then
+      # A rename, so a racing waiter cannot delete a lock taken meanwhile.
+      mv "$lock" "$lock.stale.$$" 2>/dev/null && rm -rf "$lock.stale.$$"
       continue
     fi
     if [ "$waited" -eq 0 ] && [ -n "$holder" ]; then
@@ -609,7 +612,7 @@ take_lock() {
     fi
     sleep 1
   done
-  trap 'rm -rf "$work" "$lock"' EXIT
+  trap 'rm -rf "$work"; [ "$(cat "$lock/owner" 2>/dev/null)" != "$$ $root" ] || rm -rf "$lock"' EXIT
   printf '%s %s\n' "$$" "$root" >"$lock/owner"
 }
 

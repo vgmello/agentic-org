@@ -317,6 +317,16 @@ out=$(cat "$root/locked.out")
 has '+ cargo nextest run' 'lock'
 [ ! -e "$lock" ] || fail "lock: not released"
 
+# A lock without an owner, older than a minute, is stale.
+mkdir "$lock"
+touch -t 200001010000 "$lock"
+status=0
+out=$(cd "$ws" && AFFECTED_TESTS_LOCK=$lock AFFECTED_TESTS_RUNNER=true \
+  "$script" --no-gortex --package alpha 2>&1) || status=$?
+[ "$status" -eq 0 ] || fail "ownerless lock: exit $status"
+has '+ cargo nextest run' 'ownerless lock'
+[ ! -e "$lock" ] || fail "ownerless lock: not released"
+
 # An integration run of a package that spawns workspace programs builds them first.
 run --dry-run --category integration --package alpha
 lacks 'cargo build' 'integration build'
