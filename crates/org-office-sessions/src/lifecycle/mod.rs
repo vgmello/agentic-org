@@ -340,6 +340,7 @@ impl SessionManager {
             self.on_agent_offboarded(employee_id);
             return WakeOutcome::Ignored;
         }
+        self.time_out_required_asks(employee_id, now_ms());
         if let Ok(Some(susp)) = self.store.read_suspended_state(employee_id) {
             if !susp.pending_resume_answers.is_empty() {
                 return self.try_resume_suspended(employee_id);
