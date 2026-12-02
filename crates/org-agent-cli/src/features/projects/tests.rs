@@ -38,10 +38,10 @@ fn a_retried_create_makes_the_same_project_and_owning_team() {
     let mut stub = Stub(Vec::new());
     let (env, code) = run(
         &mut stub,
-        "project create --name Billing --idempotency-key k-7",
+        "project create --name Billing --idempotency-key 0193a5c0-0000-7000-8000-0000000000a4",
     );
     assert_eq!(code, 0, "{env}");
-    let id = derive_uuid_v7("project.create.id", "k-7");
+    let id = derive_uuid_v7("project.create.id", "0193a5c0-0000-7000-8000-0000000000a4");
     assert_eq!(env["data"]["id"], id.as_str());
     assert_eq!(env["data"]["status"], "committed");
     let (method, params) = &stub.0[0];
@@ -49,12 +49,13 @@ fn a_retried_create_makes_the_same_project_and_owning_team() {
     assert_eq!(params["project_id"], id.as_str());
     assert_eq!(
         params["create_team_id"],
-        derive_uuid_v7("project.create.owner_team", "k-7").as_str()
+        derive_uuid_v7(
+            "project.create.owner_team",
+            "0193a5c0-0000-7000-8000-0000000000a4"
+        )
+        .as_str()
     );
-    assert_eq!(
-        params["command_id"],
-        derive_uuid_v7("org-command", "k-7").as_str()
-    );
+    assert_eq!(params["command_id"], "0193a5c0-0000-7000-8000-0000000000a4");
 }
 
 #[test]

@@ -119,7 +119,7 @@ pub(super) fn write_file_render<T: OfficeTransport + ?Sized>(
     request: &Request,
 ) -> Result<Answer, Refusal> {
     reject_dry_run(request)?;
-    let cmd_id = command_id(request, "file-render")?;
+    let cmd_id = command_id(request)?;
     let i = &request.input;
     let from_path = require_str(i, "from")?;
     let format_raw = opt_string(i, "to").unwrap_or_else(|| "pdf".to_owned());
