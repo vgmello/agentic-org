@@ -231,6 +231,88 @@ describe('createHttpInboxApi (real InboxListResult wire schema)', () => {
 		stop();
 	});
 
+	it('sends tool approvals to the agent approvals route, reusing command_id only after an unknown outcome', async () => {
+		const ref = 'off-1:tool_approval:emp-1:ap-7';
+		const call = (label: string, decision: string, extra = {}) => ({
+			type: 'call',
+			label,
+			op: 'member.session_approval',
+			params: { employee_id: 'emp-1', approval_id: 'ap-7', decision },
+			fresh: ['command_id'],
+			...extra
+		});
+		const read = vi.fn<GatewayHttpTransport['read']>(async (path) =>
+			path === INBOX_PATH
+				? ok({
+						items: [
+							{
+								ref,
+								source: 'tool_approval',
+								kind: 'approval',
+								member: 'emp-1',
+								summary: 'Ada requests approval to use Bash',
+								actions: [
+									call('Allow once', 'allow_once'),
+									call('Allow always', 'allow_always'),
+									call('Deny', 'deny', { input: { field: 'reason', max_chars: 500 } }),
+									{ type: 'call', op: 'member.session_approval', params: {}, fresh: [] },
+									{ type: 'open', label: 'Open agent', open: { target: 'member', id: 'emp-1' } }
+								]
+							},
+							{ ref: 'off-1:run:r9', kind: 'approval', summary: 'Unsupported', actions: [] }
+						]
+					})
+				: ok({ pending: [] })
+		);
+		let lose = true;
+		const submit = vi.fn<GatewayHttpTransport['submit']>(async (path) => {
+			if (path.endsWith('/approvals') && lose) {
+				lose = false;
+				throw new Error('connection reset');
+			}
+			return ok({ items: [] });
+		});
+		const api = createHttpInboxApi({ http: { read, submit } });
+		const [item, unsupported] = await api.list(ORG);
+		expect(item.actions).toEqual(['approve', 'deny']);
+		expect(unsupported.actions).toEqual([]);
+
+		const path = `/api/v1/organizations/${ORG}/agents/emp-1/approvals`;
+		await expect(
+			api.act(ORG, ref, { type: 'deny', reason: ' Not on prod ' })
+		).rejects.toMatchObject({
+			code: 'unavailable'
+		});
+		const handled = await api.act(ORG, ref, { type: 'deny', reason: ' Not on prod ' });
+		const approvals = submit.mock.calls.filter(([p]) => p === path).map(([, body]) => body);
+		const commandId = (approvals[0] as { command_id: string }).command_id;
+		expect(commandId).toMatch(
+			/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+		);
+		const deny = {
+			command_id: commandId,
+			approval_id: 'ap-7',
+			decision: 'deny',
+			reason: 'Not on prod'
+		};
+		expect(approvals).toEqual([deny, deny]);
+		expect(handled).toMatchObject({
+			state: 'handled',
+			handled: { outcome: 'Denied: Not on prod' }
+		});
+
+		await api.list(ORG);
+		await api.act(ORG, ref, { type: 'approve' });
+		const approve = submit.mock.lastCall!;
+		expect(approve[0]).toBe(path);
+		expect(approve[1]).toEqual({
+			command_id: expect.stringMatching(/^[0-9a-f-]{36}$/),
+			approval_id: 'ap-7',
+			decision: 'allow_once'
+		});
+		expect((approve[1] as { command_id: string }).command_id).not.toBe(commandId);
+	});
+
 	it('fails closed on non-message references, gateway errors, and signed-out inboxApi', async () => {
 		const http: GatewayHttpTransport = {
 			read: vi.fn().mockResolvedValue({

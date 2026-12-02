@@ -472,6 +472,7 @@
 				"shot.spec.ts",
 				"member-profile.spec.ts",
 				"external-auth.spec.ts",
+				"tool-approvals.spec.ts",
 				"roles.spec.ts",
 				"access.spec.ts",
 				"agent-setup.spec.ts",

@@ -1,4 +1,4 @@
-import type { InboxRequest } from './types';
+import type { InboxAction, InboxRequest } from './types';
 
 export function requestAction(params: {
 	base: string;
@@ -50,4 +50,33 @@ export function requestAction(params: {
 				outcome: 'Dismissed'
 			};
 	}
+}
+
+/** A pending tool approval decoded from the item's `member.session_approval` Call actions. */
+export interface ToolApproval {
+	employeeId: string;
+	approvalId: string;
+	actions: InboxAction[];
+}
+
+/** Maps Approve/Deny to the agent session approval route; other requests are unsupported here. */
+export function approvalAction(params: {
+	base: string;
+	approval: ToolApproval;
+	request: InboxRequest;
+	commandId: string;
+}): { path: string; body: unknown; outcome: string } | undefined {
+	const { base, approval, request, commandId } = params;
+	if (!approval.actions.includes(request.type)) return undefined;
+	const path = `${base}/agents/${encodeURIComponent(approval.employeeId)}/approvals`;
+	const body = { command_id: commandId, approval_id: approval.approvalId };
+	if (request.type === 'approve') {
+		return { path, body: { ...body, decision: 'allow_once' }, outcome: 'Approved' };
+	}
+	if (request.type !== 'deny') return undefined;
+	// The office marks the deny reason optional (`ActionInput.required: false`).
+	const reason = request.reason.trim();
+	return reason
+		? { path, body: { ...body, decision: 'deny', reason }, outcome: `Denied: ${reason}` }
+		: { path, body: { ...body, decision: 'deny' }, outcome: 'Denied' };
 }
