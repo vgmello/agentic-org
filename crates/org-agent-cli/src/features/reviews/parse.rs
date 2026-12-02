@@ -1,6 +1,6 @@
 //! Leaf input/error parsing helpers for the `review` CLI slice (`TASK-92.1`).
 
-use org_command::{Refusal, Request};
+use org_command::Refusal;
 use org_proto::reviews::{
     FindingSeverity, FindingStatus, ReviewSessionMode, ReviewStatus, ReviewTargetKind,
     ReviewVerdict,
@@ -8,11 +8,7 @@ use org_proto::reviews::{
 use org_proto::ErrorCode;
 use serde_json::{Map, Value};
 
-use crate::runtime::input::{command_id, is_set, opt_string, opt_u64};
-
-pub(super) fn cmd_id(request: &Request) -> Result<String, Refusal> {
-    command_id(request)
-}
+use crate::runtime::input::{is_set, opt_string, opt_u64};
 
 pub(super) fn invalid(message: impl Into<String>, hint: &str) -> Refusal {
     Refusal::new(ErrorCode::InvalidRequest, message, hint)
