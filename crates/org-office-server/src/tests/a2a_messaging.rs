@@ -510,6 +510,20 @@ struct ScopedBinding {
     binding: Binding,
 }
 
+impl ScopedBinding {
+    fn cli(&self, args: &[&str]) -> (u8, Value) {
+        let owned: Vec<String> = args.iter().map(|s| (*s).to_owned()).collect();
+        let out = org_agent_cli::execute(&owned, self.binding.clone());
+        let json = serde_json::from_str(&out.stdout).unwrap_or_else(|e| {
+            panic!(
+                "invalid JSON from agent-os {args:?}: {e}\nstdout: {}",
+                out.stdout
+            )
+        });
+        (out.exit_code, json)
+    }
+}
+
 impl Drop for ScopedBinding {
     fn drop(&mut self) {
         self.sessions
@@ -565,17 +579,7 @@ impl LiveOfficeNode {
     }
 
     fn cli(&self, employee_id: &str, args: &[&str]) -> (u8, Value) {
-        let scoped = self.issue_binding(employee_id);
-        let owned: Vec<String> = args.iter().map(|s| (*s).to_owned()).collect();
-        let out = org_agent_cli::execute(&owned, scoped.binding.clone());
-        drop(scoped);
-        let json = serde_json::from_str(&out.stdout).unwrap_or_else(|e| {
-            panic!(
-                "invalid JSON from agent-os {args:?}: {e}\nstdout: {}",
-                out.stdout
-            )
-        });
-        (out.exit_code, json)
+        self.issue_binding(employee_id).cli(args)
     }
 
     fn cli_ok(&self, employee_id: &str, args: &[&str]) -> Value {
@@ -2810,12 +2814,23 @@ fn stop_hq_before_comment_reply(
     observed_commit: std::sync::mpsc::Receiver<String>,
     release_reply: std::sync::mpsc::Sender<()>,
 ) -> String {
+    let binding = sat_node.issue_binding(assignee);
     thread::scope(|scope| {
-        let call = scope.spawn(|| sat_node.cli(assignee, comment));
+        let call = scope.spawn(|| binding.cli(comment));
         let id = observed_commit
             .recv_timeout(Duration::from_secs(10))
             .unwrap();
         // Observe the actual session closing while the durable reply is held.
+        assert!(sat_node.sat_wake.task_comment_session_connected());
+        // The office stops admission before it tears down its existing connection.
+        hq_node
+            .hq_fed
+            .as_ref()
+            .unwrap()
+            .stop_admitting_task_comments();
+        let (exit, refused) = binding.cli(comment);
+        assert_eq!(exit, 1, "{refused}");
+        assert_eq!(refused["error"]["code"], "unavailable", "{refused}");
         assert!(sat_node.sat_wake.task_comment_session_connected());
         let shutdown = scope.spawn(|| drop(hq_node));
         wait_until(

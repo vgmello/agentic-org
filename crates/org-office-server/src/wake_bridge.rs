@@ -1,7 +1,6 @@
 //! Bridge connecting `ChatService` and `who` in `org-office-server` to `SessionManager`
 //! autonomous wake-ups, required-ask suspend/resume, and live presence (`TASK-47`).
 
-use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -303,20 +302,10 @@ pub(crate) fn on_task_comment_committed(
     comment: &TaskCommentWire,
 ) {
     let (task_id, task_key) = task;
-    let Ok(Ok(inspected)) = office.task_inspect(task_id) else {
+    let Ok(Some(context)) = office.task_comment_wake_context(task_id) else {
         return;
     };
-    let mut candidates = BTreeSet::new();
-    if let Some(assignee) = &inspected.task.assignee_id {
-        candidates.insert(assignee.clone());
-    }
-    for watcher in &inspected.watchers {
-        if watcher.watcher_kind == "employee" {
-            if let Some(id) = &watcher.watcher_id {
-                candidates.insert(id.clone());
-            }
-        }
-    }
+    let mut candidates = context.candidate_ids;
     candidates.remove(actor_id);
     if candidates.is_empty() {
         return;
@@ -344,8 +333,7 @@ pub(crate) fn on_task_comment_committed(
     let (sender_name, sender_is_person) = sender_meta(office, actor_id);
     let summary = comment_wake_summary(task_key, comment);
     let attachment_ids: Vec<String> = comment.attachments.iter().map(|a| a.id.clone()).collect();
-    let task_override =
-        org_office_sessions::parse_task_routing_labels_or_default(&inspected.task.labels);
+    let task_override = org_office_sessions::parse_task_routing_labels_or_default(&context.labels);
     let ts = now_ms();
     for target_id in targets {
         let item = PendingWakeItem {

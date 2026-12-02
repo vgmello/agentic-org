@@ -1,4 +1,5 @@
 use std::{
+    collections::BTreeSet,
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc,
@@ -135,6 +136,8 @@ fn routed_comment_checks_current_agent_placement_and_deadline_before_receipts() 
                 "task_id": id(0xa2),
                 "team_id": chain[0],
                 "title": "HQ task",
+                "assignee_id": agent.id,
+                "labels": ["effort:high"],
             }))
             .unwrap(),
         )
@@ -211,6 +214,24 @@ fn routed_comment_checks_current_agent_placement_and_deadline_before_receipts() 
         .0
         .is_none());
 
+    hq.store.fail_next_comment_read();
+    let failed = hq
+        .task_comment_from_satellite(
+            origin.as_str(),
+            agent.id.as_str(),
+            params.clone(),
+            deadline(),
+            Arc::clone(&shutdown),
+        )
+        .unwrap_err();
+    assert!(!failed.is_outcome_unknown());
+    assert!(hq
+        .store
+        .read(ReceiptById(command.clone()))
+        .unwrap()
+        .0
+        .is_none());
+
     hq.store.fail_next_snapshot();
     let (fresh, replayed) = send(&origin, &agent.id, params.clone(), deadline()).unwrap();
     // The writer accepted the comment and returned its receipt without opening a snapshot.
@@ -233,6 +254,18 @@ fn routed_comment_checks_current_agent_placement_and_deadline_before_receipts() 
         .unwrap()
         .unwrap();
     assert_eq!(watch.task.revision, fresh.task.revision + 1);
+    hq.store.fail_next_comment_read();
+    let wake = hq.task_comment_wake_context(&task.id).unwrap().unwrap();
+    assert_eq!(
+        wake.candidate_ids,
+        BTreeSet::from([agent.id.to_string(), hq.owner.to_string()])
+    );
+    assert_eq!(wake.labels, ["effort:high"]);
+    assert_eq!(
+        hq.task_comments(&task.id).unwrap().unwrap_err().code,
+        ErrorCode::StorageError,
+        "the wake read must leave the injected comment read failure untouched"
+    );
     assert_eq!(
         send(&origin, &agent.id, params.clone(), deadline()).unwrap(),
         (fresh.clone(), true),
@@ -360,6 +393,11 @@ fn office_keeps_the_typed_unknown_outcome_after_append() {
         reason: "projection did not commit".to_owned(),
     });
     assert!(unknown.is_outcome_unknown());
+    assert!(OfficeError::storage(StoreError::Stopped {
+        path: None,
+        reason: "the store stopped before answering".to_owned(),
+    })
+    .is_outcome_unknown());
     assert!(
         !OfficeError::storage(StoreError::Append("append failed".to_owned())).is_outcome_unknown()
     );

@@ -68,6 +68,12 @@ impl FederationRuntime {
         self.hq.as_ref().map(federation::HqFederationServer::handle)
     }
 
+    pub(crate) fn stop_admitting_task_comments(&self) {
+        if let Some(hq) = &self.hq {
+            hq.stop_admitting_task_comments();
+        }
+    }
+
     pub(crate) fn stop(self) {
         if let Some(fed) = self.hq {
             fed.stop();

@@ -370,6 +370,23 @@ impl OfficeStore {
         };
         opened.engine.fail_snapshots(1);
     }
+
+    #[cfg(test)]
+    pub(crate) fn fail_next_comment_read(&self) {
+        let OfficeStoreInner::Memory(opened) = &self.0 else {
+            panic!("comment read fault injection requires the memory engine");
+        };
+        opened
+            .store
+            .read(|snapshot| {
+                snapshot
+                    .table::<crate::tasks::testkit::TasksTables>()
+                    .expect("the task projection has been initialized")
+                    .fail_next_comment_read();
+                Ok(())
+            })
+            .unwrap();
+    }
 }
 
 /// The companion stores of the office ([`crate::companion_paths`]): written beside the journal,

@@ -343,13 +343,20 @@ pub(crate) fn serve_office_with_runtimes(req: ServeOfficeRequest<'_>) -> i32 {
     };
     let stopped = Arc::new(AtomicBool::new(false));
     let stop = || {
-        if let Some(fatal) = office.fatal() {
+        let fatal = office.fatal();
+        if fatal.is_none()
+            && !prepared.host_gone.load(Ordering::SeqCst)
+            && !signals::stop_requested()
+        {
+            return false;
+        }
+        prepared.federation_rt.stop_admitting_task_comments();
+        if let Some(fatal) = fatal {
             if !stopped.swap(true, Ordering::SeqCst) {
                 eprintln!("agentic-org-office: {fatal}");
             }
-            return true;
         }
-        prepared.host_gone.load(Ordering::SeqCst) || signals::stop_requested()
+        true
     };
     run_serve_loop(
         &office,

@@ -37,6 +37,7 @@ use crate::tasks::features::{
 };
 use crate::tasks::ops::TaskWriteAuthority;
 use crate::tasks::ports::TasksRead;
+use crate::tasks::query::TaskCommentWakeContext;
 use crate::tasks::records::{OfficeTaskCounterRecord, TaskCommentRecord};
 
 use super::{OfficeEngine, ReadOp, StoreOp};
@@ -394,7 +395,16 @@ impl TaskCommentOp {
         let forwarded = admit.is_some();
         let admit = admit.map(|admit| move |tx: &E::Tx| admit.check(tx));
         let (reply, replayed) = match submit_task_with_admission(store, op, admit, move |uow| {
-            let (change, task, comment, attachments) = cmd.decide(uow)?;
+            let (change, task, comment, attachments) = cmd.decide(uow).map_err(|refusal| {
+                if forwarded && matches!(refusal, Refusal::Rejected(_)) {
+                    let error = decode_refusal(&refusal);
+                    if error.code == ErrorCode::StorageError {
+                        // This failure happened before append. Leave the key free for retry.
+                        return StoreError::Internal(error.message).into();
+                    }
+                }
+                refusal
+            })?;
             let meta: Vec<AttachmentMeta> =
                 attachments.iter().map(AttachmentRecord::to_meta).collect();
             Ok(with_reply(
@@ -583,6 +593,30 @@ impl TaskCommentAdmission {
             ));
         }
         Ok(())
+    }
+}
+
+pub(crate) struct TaskCommentWakeRead(pub(crate) Id);
+
+impl ReadOp for TaskCommentWakeRead {
+    type Out = Option<TaskCommentWakeContext>;
+
+    fn read<S: TasksRead>(self, view: &S) -> Result<Self::Out, StoreError> {
+        let Some(task) = view.task(&self.0)? else {
+            return Ok(None);
+        };
+        let candidate_ids = view
+            .task_watchers(&self.0)?
+            .into_iter()
+            .filter(|watcher| watcher.watcher_kind == "employee")
+            .filter_map(|watcher| watcher.watcher_id)
+            .chain(task.assignee_id)
+            .map(|id| id.to_string())
+            .collect();
+        Ok(Some(TaskCommentWakeContext {
+            candidate_ids,
+            labels: task.labels,
+        }))
     }
 }
 

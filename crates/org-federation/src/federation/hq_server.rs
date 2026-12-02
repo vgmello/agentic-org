@@ -223,8 +223,13 @@ impl HqFederationServer {
         self.shutdown_inner();
     }
 
-    fn shutdown_inner(&mut self) {
+    /// Refuses new comment work and cancels queued admission while accepted work drains.
+    pub fn stop_admitting_task_comments(&self) {
         self.peers.comments.begin_shutdown();
+    }
+
+    fn shutdown_inner(&mut self) {
+        self.stop_admitting_task_comments();
         self.stop.store(true, Ordering::Release);
         self.peers.notify_all();
         if let Some(h) = self.handle.take() {

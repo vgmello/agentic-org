@@ -671,22 +671,22 @@ pub(crate) fn hq_task_comment_handler(
             Ok(Ok(outcome)) => outcome,
             Ok(Err(refusal)) if refusal.code == ErrorCode::StorageError => {
                 return Err(ApiError::new(
-                    ErrorCode::Timeout,
-                    "HQ could not confirm the task comment outcome",
+                    ErrorCode::StorageError,
+                    "HQ previously rejected this task comment operation due to a storage error",
                 ));
             }
             Ok(Err(refusal)) => return Err(refusal),
             Err(error) => {
                 crate::logged(TasksComment::METHOD, &error);
-                let code = if error.is_outcome_unknown() {
-                    ErrorCode::Timeout
+                let refusal = if error.is_outcome_unknown() {
+                    ApiError::new(ErrorCode::Timeout, "HQ may have accepted the task comment")
                 } else {
-                    ErrorCode::StorageError
+                    ApiError::new(
+                        ErrorCode::Unavailable,
+                        "HQ storage could not process the task comment",
+                    )
                 };
-                return Err(ApiError::new(
-                    code,
-                    "HQ could not confirm the task comment outcome",
-                ));
+                return Err(refusal);
             }
         };
         if !replayed {

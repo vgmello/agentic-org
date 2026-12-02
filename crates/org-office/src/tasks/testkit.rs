@@ -32,6 +32,16 @@ pub struct TasksTables {
     watchers: BTreeMap<Id, Vec<TaskWatcherRecord>>,
     links: BTreeMap<Id, Vec<TaskLinkRecord>>,
     events: BTreeMap<Id, BTreeMap<u64, TaskEventRecord>>,
+    #[cfg(test)]
+    fail_comment_read: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+#[cfg(test)]
+impl TasksTables {
+    pub(crate) fn fail_next_comment_read(&self) {
+        self.fail_comment_read
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+    }
 }
 
 impl FamilyTable for TasksTables {
@@ -207,6 +217,12 @@ macro_rules! memory_tasks_read {
             }
 
             fn task_comments(&self, task_id: &Id) -> Result<Vec<TaskCommentRecord>, EngineError> {
+                #[cfg(test)]
+                if self.table::<TasksTables>().is_some_and(|table| {
+                    table.fail_comment_read.swap(false, std::sync::atomic::Ordering::SeqCst)
+                }) {
+                    return Err(EngineError::new("injected comment read failure"));
+                }
                 read(self.table(), |t| {
                     let mut list: Vec<_> = t
                         .comments

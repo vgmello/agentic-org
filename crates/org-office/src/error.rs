@@ -66,15 +66,18 @@ impl OfficeError {
         Self::Storage(Box::new(cause))
     }
 
-    /// The store appended the operation, then stopped because it could not project it.
-    /// The caller can recover the outcome by retrying with the same operation ID.
+    /// The store may have appended the operation without being able to confirm the outcome.
+    /// Retry with the same operation ID to recover it after reopening.
     pub fn is_outcome_unknown(&self) -> bool {
         let Self::Storage(cause) = self else {
             return false;
         };
         matches!(
             cause.downcast_ref::<org_store::StoreError>(),
-            Some(org_store::StoreError::OutcomeUnknown { .. })
+            Some(
+                org_store::StoreError::OutcomeUnknown { .. }
+                    | org_store::StoreError::Stopped { .. }
+            )
         )
     }
 }

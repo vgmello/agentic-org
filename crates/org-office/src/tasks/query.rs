@@ -1,10 +1,11 @@
-//! The read models a `tasks.list` page is built from, as every engine answers them
-//! (`TASK-105`, `ENG-1`): one validated [`TaskListQuery`] whose filters, order, offset and
-//! limit the engine applies itself, the [`TaskListPage`] it answers, the per-task
-//! [`TaskRollup`] a list row shows, and the [`TaskHistoryOutline`] a rebuild checks.
+//! Task projection read models (`TASK-105`, `ENG-1`). The engine applies the filters, sort
+//! order, offset and limit from [`TaskListQuery`] to produce a [`TaskListPage`]. List rows show
+//! a per-task [`TaskRollup`], and projection rebuild checks [`TaskHistoryOutline`].
 //!
 //! A page therefore costs a fixed number of reads, whether the organization holds 10 tasks
 //! or 10,000; nothing here reads storage.
+
+use std::collections::BTreeSet;
 
 use org_proto::tasks::{
     BlockingDependencyWire, ChecklistSection, LabelMatchMode, TaskSortMode, TaskStatus,
@@ -12,6 +13,12 @@ use org_proto::tasks::{
 use org_store::Id;
 
 use super::records::TaskRecord;
+
+/// Task data needed to select and route comment wakes.
+pub struct TaskCommentWakeContext {
+    pub candidate_ids: BTreeSet<String>,
+    pub labels: Vec<String>,
+}
 
 /// Every task status, in the order a status set lists them.
 pub const STATUSES: [TaskStatus; 5] = [

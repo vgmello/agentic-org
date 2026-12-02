@@ -23,6 +23,7 @@ use org_proto::tasks::{
     TasksWatchParams,
 };
 use org_proto::{ApiError, ErrorCode};
+use org_store::Id;
 
 use crate::error::OfficeError;
 use crate::model::OfficeRole;
@@ -31,13 +32,14 @@ use crate::organization::records::OfficeRole as RecordOfficeRole;
 use crate::store::open::task_ops::{
     ResolveHqTaskCommentTarget, TaskAddDependencyOp, TaskAssignOp, TaskChecklistAddOp,
     TaskChecklistCheckOp, TaskChecklistEditOp, TaskChecklistMoveOp, TaskChecklistRemoveOp,
-    TaskCommentFromSatelliteOp, TaskCommentOp, TaskCommentsRead, TaskCreateOp,
+    TaskCommentFromSatelliteOp, TaskCommentOp, TaskCommentWakeRead, TaskCommentsRead, TaskCreateOp,
     TaskDependenciesRead, TaskFinalSummaryOp, TaskHistoryRead, TaskInspectRead, TaskLabelsRead,
     TaskListRead, TaskRemoveDependencyOp, TaskTransitionOp, TaskUnwatchOp, TaskUpdateOp,
     TaskWatchOp,
 };
 use crate::tasks::features::TaskWriteOutcome;
 use crate::tasks::ops::TaskWriteAuthority;
+use crate::tasks::query::TaskCommentWakeContext;
 
 impl Office {
     /// Builds the [`TaskWriteAuthority`] checked atomically inside every task mutation's
@@ -285,6 +287,18 @@ impl Office {
             Err(error) => return Ok(Err(error)),
         };
         self.store.run(op).map_err(storage)
+    }
+
+    /// Reads the task's wake candidates and routing labels from one snapshot.
+    pub fn task_comment_wake_context(
+        &self,
+        task_id: &str,
+    ) -> Result<Option<TaskCommentWakeContext>, OfficeError> {
+        let id = Id::parse(task_id).map_err(|_| OfficeError::Invalid("invalid task ID"))?;
+        self.store
+            .read(TaskCommentWakeRead(id))
+            .map(|(context, _)| context)
+            .map_err(storage)
     }
 
     pub fn task_watch(
