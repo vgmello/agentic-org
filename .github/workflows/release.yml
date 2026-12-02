@@ -232,7 +232,7 @@ jobs:
           pattern: release-*
           path: artifacts
           merge-multiple: true
-      - name: Generate and sign ADR-0009 release pointer manifest
+      - name: Generate and sign release pointer manifest
         env:
           SIGNING_KEY_PEM: ${{ secrets.ORG_RELEASE_SIGNING_KEY_PEM }}
           TRUST_REGISTRY_JSON: ${{ secrets.ORG_RELEASE_TRUST_REGISTRY_JSON }}
