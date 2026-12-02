@@ -99,7 +99,6 @@ fwd_read!(CoreRead for BoxedTx, BoxedSnapshot {
     source_hash(path: &DurablePath) -> Option<Sha256>;
     sources_under(prefix: &DurablePath) -> Vec<DurablePath>;
     receipt(id: &Id) -> Option<Receipt>;
-    list_receipts_by_prefix(prefix: &str) -> Vec<Receipt>;
 });
 
 fwd_read!(OrganizationRead for BoxedTx, BoxedSnapshot {
@@ -133,6 +132,10 @@ fwd_read!(OrganizationRead for BoxedTx, BoxedSnapshot {
     team_counter() -> Option<TeamCounter>;
     team_allocations() -> Vec<TeamAllocation>;
     record_refs() -> Vec<RecordRef>;
+    org_receipts_after(after_seq: u64, limit: usize) -> Vec<Receipt>;
+    org_replay_state() -> crate::organization::replay::ReplayState;
+    hq_office() -> Option<Office>;
+    hired_agent_office(employee: &Id) -> Option<Id>;
 });
 
 fwd_read!(ProcessesRead for BoxedTx, BoxedSnapshot {

@@ -18,6 +18,7 @@ use super::{failed, SqliteSnapshot, SqliteTx};
 use org_office::organization_family::records::{By, Meta};
 
 mod read;
+mod replay;
 mod rows;
 #[cfg(test)]
 mod tests;

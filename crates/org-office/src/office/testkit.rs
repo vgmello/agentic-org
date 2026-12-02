@@ -390,18 +390,27 @@ impl Default for TestSatellite {
 /// `TASK-80.1` lacks it (the shape the HQ-open bootstrap migrates).
 struct ForgetChiefOfStaff {
     path: org_store::DurablePath,
+    operation_id: org_store::Id,
 }
 
 impl crate::store::open::StoreOp for ForgetChiefOfStaff {
     type Out = Result<(), org_store::StoreError>;
 
     fn run<E: crate::store::open::OfficeEngine>(self, store: &org_store::Store<E>) -> Self::Out {
+        let operation = org_store::Operation {
+            id: self.operation_id,
+            kind: "organization.test_remove_chief_of_staff",
+            actor: org_store::Actor::System,
+            fingerprint: org_store::Sha256::of(self.path.as_str().as_bytes()),
+        };
         store
-            .submit(None, true, move |uow| {
-                uow.next(org_store::Stream::Organization)?;
+            .submit(Some(operation), true, move |uow| {
+                let generation = uow.next(org_store::Stream::Organization)?;
                 Ok(org_store::Change::new(org_store::Ack::Durable)
                     .remove(self.path.clone())
-                    .reply(b"{}".to_vec()))
+                    .reply(
+                        serde_json::to_vec(&serde_json::json!({"generation": generation})).unwrap(),
+                    ))
             })
             .map(|_| ())
     }
@@ -438,7 +447,10 @@ impl Office {
         let path = crate::organization::records::employee_path(&chain, tess.kind, &tess.id)
             .map_err(super::storage)?;
         self.store
-            .run(ForgetChiefOfStaff { path })
+            .run(ForgetChiefOfStaff {
+                path,
+                operation_id: org_store::Id::parse(&self.next_uuid_v7()).unwrap(),
+            })
             .map_err(super::storage)
     }
 }

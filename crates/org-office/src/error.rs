@@ -49,6 +49,9 @@ pub enum OfficeError {
     NotFound,
     /// Enrollment has not installed the organization's first materialized snapshot yet.
     SnapshotPending,
+    /// The replay cursor crosses unavailable, missing or duplicate organization history.
+    /// Delivery adapters must request a fresh snapshot, not report a storage outage.
+    SnapshotRequired,
     /// Creation found an office already in the folder (an `office.json` or a creation intent for
     /// another request), or `Office::discard` found a creation intent, an `office.json`, the host's
     /// custody marker or a file it stages one in.
@@ -94,6 +97,7 @@ impl fmt::Display for OfficeError {
             Self::InUse => f.write_str("the office is already running"),
             Self::NotFound => f.write_str("the office does not exist"),
             Self::SnapshotPending => f.write_str("organization snapshot is not available yet"),
+            Self::SnapshotRequired => f.write_str("organization replay requires a fresh snapshot"),
             Self::OfficeExists => f.write_str("the office already exists"),
             Self::CustodyMismatch => f.write_str("protected writer admission requires recovery"),
             Self::Storage(_) => f.write_str("the office could not read or write its storage"),

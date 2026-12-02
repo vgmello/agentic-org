@@ -338,7 +338,7 @@ TeamLimitRequestsList {
     approver_employee_id: Option<String>,
 } => Vec<records::TeamLimitRequest> : |this, read| {
     let Some(actor) = read.employee(&this.actor)? else { return Ok(Vec::new()); };
-    let owner = crate::organization::owner::effective_owner_id(read, &this.owner)?;
+    let owner = this.owner.clone();
     let mut out = Vec::new();
     for req in read.team_limit_requests()? {
         let excluded = this.team_id.as_deref().is_some_and(|t| req.team_id.as_str() != t)
@@ -363,7 +363,7 @@ CheckHrMessageAccess { owner: Id, sender: Id, target: String } => bool : |this, 
         return Ok(true);
     }
     let Some(sender) = employees.iter().find(|e| e.id == this.sender) else { return Ok(false); };
-    let owner = crate::organization::owner::effective_owner_id(read, &this.owner)?;
+    let owner = this.owner.clone();
     crate::organization::authority::may_address_hr(read, &owner, sender)
 });
 

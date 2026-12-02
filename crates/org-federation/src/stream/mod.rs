@@ -21,6 +21,8 @@ pub use self::peer_registry::HqFederationHandle;
 pub use self::peer_registry::HqPeerRegistry;
 #[cfg(not(any(test, feature = "testkit")))]
 pub(crate) use self::peer_registry::HqPeerRegistry;
+#[cfg(any(test, feature = "testkit"))]
+pub(crate) use self::persistent::{flush_satellite_outboxes, PersistentLoopState};
 pub use self::persistent::{run_persistent_satellite_sync, DrainInbound, PersistentSyncHooks};
 pub use self::satellite_rpc::SatRpcContext;
 

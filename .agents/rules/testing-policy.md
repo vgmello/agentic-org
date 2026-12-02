@@ -16,6 +16,9 @@ time on every change. A test earns its place only by protecting something that m
    without the fix, and you show that once.
 5. **An architecture gate** (`crates/org-platform/tests/`, plus `engine_boundary` and
    `dependency_closure`). These are the only tests that may assert on code structure.
+6. **New non-trivial logic** (a branch, a loop, a parser, money or security, or a whole new
+   script or app): one small test or assert-based self-check, per item 15 of the engineering
+   principles in `AGENTS.md`. Trivial changes need none.
 
 ## Do not write
 

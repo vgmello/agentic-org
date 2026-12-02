@@ -51,6 +51,36 @@ fn sat_custody(org_id: &str, sat_office_id: &str) -> Custody {
     }
 }
 
+/// Prepare the complete fixed burst before measuring receiver batching. Production
+/// publication yields by count, bytes or elapsed time and is retried by persistent sessions.
+fn publish_hq_journal(hq: &Office) {
+    hq.sync_store().unwrap();
+    let target = hq.store_for_test().status().confirmed;
+    let mut through = hq.register_replication_consumer("org-sync-hq").unwrap();
+    while through < target {
+        hq.sync_org_journal_to_replication().unwrap();
+        let next = hq
+            .store_for_test()
+            .consumer_watermark("org-sync-hq")
+            .unwrap();
+        assert!(next > through, "publication stalled before {target}");
+        through = next;
+    }
+}
+
+fn publish_satellite_journal(sat: &Office) {
+    sat.sync_store().unwrap();
+    let target = sat.store_for_test().status().confirmed;
+    let consumer = "org-sync-work-outbox";
+    let mut through = sat.register_replication_consumer(consumer).unwrap();
+    while through < target {
+        sat.sync_satellite_work_outbox().unwrap();
+        let next = sat.store_for_test().consumer_watermark(consumer).unwrap();
+        assert!(next > through, "work publication stalled before {target}");
+        through = next;
+    }
+}
+
 #[test]
 fn multi_office_mtls_enrollment_snapshot_offline_convergence_relay_revocation_and_d25_reenroll() {
     let hq = Arc::new(Office::for_test_with_real_ca(TestOffice::sqlite(
@@ -186,7 +216,7 @@ fn multi_office_mtls_enrollment_snapshot_offline_convergence_relay_revocation_an
             .collect();
         // Creates inside HQ's reserved number block are answered `committed` (`ADR-0019`):
         // HQ publishes them once flushed and confirmed.
-        hq.sync_store().unwrap();
+        publish_hq_journal(&hq);
         let journal_head = sat
             .journal_entries_after(0)
             .last()
@@ -220,6 +250,8 @@ fn multi_office_mtls_enrollment_snapshot_offline_convergence_relay_revocation_an
     // 4. Offline phase: satellite creates a REAL canonical task while disconnected; the production
     //    `task_create` writer automatically feeds the durable `org-sync-work-outbox` consumer (H-6)
     //    with zero manual test enqueuing! Also verify satellite budget writes fail closed (M-20).
+    // Finish old inbound-only native pages first: the fresh task itself must auto-enqueue.
+    publish_satellite_journal(&sat);
     let sat_team_id = sat.org_snapshot().unwrap().teams[0].id.clone();
     let offline_task_id = sat.next_uuid_v7();
     let offline_task_cmd = sat.next_uuid_v7();
