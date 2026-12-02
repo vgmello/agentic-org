@@ -655,9 +655,9 @@ fn build(
             ));
         }
         if !is_key(key) {
-            return Err(Problem::from(format!(
-                "--idempotency-key is a lowercase hyphenated UUIDv7."
-            )));
+            return Err(Problem::from(
+                "--idempotency-key is a lowercase hyphenated UUIDv7.".to_owned(),
+            ));
         }
     }
     let if_match = match scanned.option("if-match") {
