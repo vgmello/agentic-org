@@ -168,7 +168,7 @@ fn apply_translator_covers_every_eligible_confirm_required_command() {
             format!("0193a5c0-0000-7000-8000-{seq:012x}")
         };
         let prepared =
-            crate::apply::prepare_apply_rpc(&mut next_id, row.resource, row.verb, &input, rev)
+            crate::translate::prepare_apply_rpc(&mut next_id, row.resource, row.verb, &input, rev)
                 .unwrap_or_else(|| {
                     panic!(
                         "eligible ConfirmRequired command `{}` (call `{}`) missing from org-tess apply translator",
@@ -912,7 +912,7 @@ fn task_transition_apply_translation_matches_cli_and_office_parity() {
             seq += 1;
             format!("0193a5c0-0000-7000-8000-{seq:012x}")
         };
-        crate::apply::prepare_apply_rpc(&mut next_id, "task", "transition", &map, Some(3))
+        crate::translate::prepare_apply_rpc(&mut next_id, "task", "transition", &map, Some(3))
             .expect("task transition route")
     };
 

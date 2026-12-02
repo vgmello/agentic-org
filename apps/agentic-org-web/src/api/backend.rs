@@ -92,7 +92,10 @@ pub(super) fn collect_poll_targets(
     // Per organization: the first organization and messaging cursors that parse.
     let mut by_org: std::collections::BTreeMap<
         String,
-        (Option<u64>, Option<org_proto::chat::MessagingPosition>),
+        (
+            Option<u64>,
+            Option<org_proto::feed_position::MessagingPosition>,
+        ),
     > = std::collections::BTreeMap::new();
     for sub in &request.subscriptions {
         if let Scope::Organization { org_id, .. } = &sub.scope {

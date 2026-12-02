@@ -12,6 +12,7 @@ mod apply;
 mod ports;
 mod preflight;
 mod suggestions;
+mod translate;
 mod turns;
 mod ui;
 #[cfg(test)]
