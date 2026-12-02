@@ -17,6 +17,7 @@ use org_proto::OfficeSecretsKey;
 
 use crate::cloexec::SPAWN_LOCK;
 use crate::host_log;
+use crate::log_lane::{LogLane, SourceBudget};
 use crate::logs::RotatingLog;
 use crate::server_check::{NoAdmission, ServerCheck};
 use crate::sync::lock;
@@ -172,6 +173,8 @@ pub(crate) struct Spawner {
     pub(super) broker: Arc<super::channels::Broker>,
     /// Optional persisted HQ federation config from setup.
     pub(crate) federation: Option<crate::instance::setup::FederationConfig>,
+    /// The host's office log writer: stderr readers only queue to it.
+    pub(crate) lane: LogLane,
     /// Tests only: variables added to every server's environment after the host's own, so a
     /// test can show what the platform refuses there.
     #[cfg(test)]
@@ -480,9 +483,10 @@ impl Spawner {
         };
         // Events come over the rendezvous; stdout carries nothing the host reads.
         drop(stdout);
+        let lane = self.lane.clone();
         thread::Builder::new()
             .name(format!("office-{pid}-err"))
-            .spawn(move || copy_stderr(stderr, &log))?;
+            .spawn(move || copy_stderr(stderr, &lane, &log, &Arc::default()))?;
 
         // Still the image that was checked (no exec since), right before the line.
         if let Err(refusal) = admission.recheck(&running.process) {
@@ -699,21 +703,18 @@ impl Drop for RunningChild {
 }
 
 /// The stderr copier: drains stderr to the end (so the server never blocks on a full pipe),
-/// writing what it can to the log.
-fn copy_stderr(mut stderr: impl Read, log: &Mutex<RotatingLog>) {
+/// queueing what it reads for the log writer without ever waiting on the disk.
+pub(crate) fn copy_stderr(
+    mut stderr: impl Read,
+    lane: &LogLane,
+    log: &Arc<Mutex<RotatingLog>>,
+    budget: &Arc<SourceBudget>,
+) {
     let mut buf = [0u8; 8192];
-    let mut warned = false;
     loop {
         match stderr.read(&mut buf) {
             Ok(0) => return,
-            Ok(n) => {
-                if let Err(e) = lock(log).write(&buf[..n]) {
-                    if !warned {
-                        host_log::log(&format!("couldn't write an office server's log: {e}"));
-                        warned = true;
-                    }
-                }
-            }
+            Ok(n) => lane.offer(log, budget, &buf[..n]),
             Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
             Err(_) => return,
         }

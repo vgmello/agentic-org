@@ -67,6 +67,7 @@ pub mod ids;
 pub mod instance;
 mod keys;
 mod links;
+mod log_lane;
 mod logs;
 mod offices;
 mod peer;

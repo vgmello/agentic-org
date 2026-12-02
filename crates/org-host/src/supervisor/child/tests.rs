@@ -105,3 +105,17 @@ fn missing_host_names_and_no_runtime_folder_are_left_out() {
     let names: Vec<&OsStr> = env.iter().map(|(n, _)| n.as_os_str()).collect();
     assert_eq!(names, [OsStr::new("PATH"), OsStr::new(OFFICE_HOME_ENV)]);
 }
+
+#[test]
+fn a_stalled_log_never_blocks_the_stderr_reader() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = Arc::new(Mutex::new(RotatingLog::new(dir.path(), "H", 1 << 30)));
+    let budget = Arc::default();
+    let lane = LogLane::start();
+    let held = lock(&log); // the disk "stalls": the writer can't take the log
+    let begun = Instant::now();
+    copy_stderr(io::Cursor::new(vec![b'x'; 1 << 20]), &lane, &log, &budget);
+    assert!(begun.elapsed() < Duration::from_secs(1));
+    assert!(budget.dropped() > 0);
+    drop(held);
+}
