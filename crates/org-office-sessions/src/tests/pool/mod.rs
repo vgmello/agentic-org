@@ -214,6 +214,7 @@ impl AgentRuntime for PoolScriptedRuntime {
             enforces_deny_rules: false,
             usage_scope: UsageScope::TurnDelta,
             cost: CostBasis::ListPriceEstimate,
+            enforces_tested_versions: false,
             tested_versions: VersionRange {
                 min: "1.0.0".into(),
                 max: "1.0.0".into(),

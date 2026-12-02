@@ -5,12 +5,13 @@ use org_agent_runtime::{
     Unavailable,
 };
 
-// Pinned to the exact Claude Code version exercised by C1 and the opt-in live smoke test.
-pub(crate) const TESTED_VERSION_MIN: &str = "2.1.311";
-pub(crate) const TESTED_VERSION_MAX: &str = "2.1.311";
+// Live-verified with the office-enforced permission modes (TASK-333.1): 2.1.330 via the
+// opt-in live smoke test, 2.1.334 via a headless start on the EU worker.
+pub(crate) const TESTED_VERSION_MIN: &str = "2.1.330";
+pub(crate) const TESTED_VERSION_MAX: &str = "2.1.334";
 
-const MIN_SEMVER: (u64, u64, u64) = (2, 1, 311);
-const MAX_SEMVER: (u64, u64, u64) = (2, 1, 311);
+const MIN_SEMVER: (u64, u64, u64) = (2, 1, 330);
+const MAX_SEMVER: (u64, u64, u64) = (2, 1, 334);
 
 pub(crate) fn plan_probe(probe: Probe, ctx: &ProbeContext) -> Option<ProbeRun> {
     // `/` is never a private config dir (as for `LaunchContext`); no plan fails closed.

@@ -73,6 +73,7 @@ impl AgentRuntime for CodexRuntime {
             enforces_deny_rules: false,
             usage_scope: UsageScope::TurnDelta,
             cost: CostBasis::None,
+            enforces_tested_versions: false,
             tested_versions: VersionRange {
                 min: TESTED_VERSION_MIN.to_owned(),
                 max: TESTED_VERSION_MAX.to_owned(),

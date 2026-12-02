@@ -8,27 +8,13 @@
 <script lang="ts">
 	import AttachmentField from '$lib/components/attachments/AttachmentField.svelte';
 	import AttachmentGallery from '$lib/components/attachments/AttachmentGallery.svelte';
-	import {
-		markInterruptedUploads,
-		revokeStagedPreviews,
-		stagedUploadIds,
-		type StagedAttachment
-	} from '$lib/components/attachments/model';
-	import { appSession } from '$lib/platform/auth/app-session.svelte';
 	import { TASK_COMMENT_ATTACHMENTS_MAX } from '$lib/platform/http/attachments';
 	import { onDestroy, untrack } from 'svelte';
-	import { toast } from 'svelte-sonner';
 	import { Button } from '$lib/components/ui/button';
 	import { errorClass, mobileButton, textareaClass } from '$lib/components/classes';
-	import { workItemsApi } from '../../api';
-	import { taskWriteFailure } from '../task-write-failure';
 	import { useWorkCommentSubmissions } from '../work-drafts-context';
-	import { WorkCommentSubmission, type WorkCommentOrigin } from './work-comment-submission.svelte';
-	import {
-		cleanCommentDisplayBody,
-		formatIdeationCommentBody,
-		splitIdeationComments
-	} from '../../ideation';
+	import { WorkCommentComposer, type WorkCommentOrigin } from './work-comment-submission.svelte';
+	import { cleanCommentDisplayBody, splitIdeationComments } from '../../ideation';
 	import { when } from '../../present';
 	import type { Comment } from '../../types';
 	import WorkIcon from '../../components/WorkIcon.svelte';
@@ -67,67 +53,38 @@
 	const split = $derived(splitIdeationComments(comments));
 	const visibleComments = $derived(isDraftIdeation ? comments : split.execution);
 
-	const commentSubmissions = useWorkCommentSubmissions();
-	const owner: WorkCommentOrigin = untrack(() => ({ taskId, scope }));
-	const submission = untrack(
-		() => commentSubmissions?.get(organizationId, taskId) ?? new WorkCommentSubmission()
-	);
-	let draftBody = $state('');
-	let draftFiles = $state.raw<StagedAttachment[]>([]);
-	const recovery = $derived(submission.recovery);
-	const unconfirmedComment = $derived(submission.attempt);
-	const commentBody = $derived(recovery?.body ?? draftBody);
-	const files = $derived(
-		recovery?.files ?? (draftFiles.length ? draftFiles : (unconfirmedComment?.files ?? []))
-	);
 	let attachmentField = $state<ReturnType<typeof AttachmentField>>();
-	const attachmentIds = $derived(stagedUploadIds(files));
-	const filesPending = $derived(attachmentIds.length !== files.length);
-	let mounted = true;
-	const view = submission.observeSaved(() => {
-		if (!mounted || !isCurrentComment(owner)) return false;
-		onsharedchanged(owner);
-		return true;
-	});
-	onDestroy(() => {
-		mounted = false;
-		revokeStagedPreviews(draftFiles);
-		const detached = submission.recovery;
-		if (view.release() && detached) {
-			revokeStagedPreviews(detached.files);
-			submission.recovery =
-				isCurrentComment(owner) || commentSubmissions?.contains(submission)
-					? { ...detached, files: snapshotFiles(markInterruptedUploads(detached.files)) }
-					: undefined;
-		}
-	});
-	const commentBusy = $derived(!!unconfirmedComment && submission.busy);
-	const commentLocked = $derived(!!unconfirmedComment);
-	let commentError = $state<string>();
-	const displayedError = $derived(
-		commentError ??
-			submission.attemptError ??
-			(unconfirmedComment
-				? commentBusy
-					? undefined
-					: 'Comment not confirmed. Retry this comment to recover the original result.'
-				: recovery?.message)
+	const comment = untrack(
+		() =>
+			new WorkCommentComposer(
+				{
+					get organizationId() {
+						return organizationId;
+					},
+					get isDraftIdeation() {
+						return isDraftIdeation;
+					},
+					get stale() {
+						return stale;
+					},
+					get canComment() {
+						return canComment;
+					},
+					get field() {
+						return attachmentField;
+					},
+					get isCurrentComment() {
+						return isCurrentComment;
+					},
+					get onsharedchanged() {
+						return onsharedchanged;
+					}
+				},
+				{ taskId, scope },
+				useWorkCommentSubmissions()
+			)
 	);
-
-	function snapshotFiles(items: StagedAttachment[]): StagedAttachment[] {
-		return items.map((item) => ({ ...item, previewUrl: undefined }));
-	}
-
-	function setFiles(next: StagedAttachment[]) {
-		if (!mounted) return;
-		if (recovery) submission.recovery = { ...recovery, files: next };
-		else draftFiles = next;
-	}
-
-	function setBody(body: string) {
-		if (recovery) submission.recovery = { ...recovery, body };
-		else draftBody = body;
-	}
+	onDestroy(() => comment.dispose());
 
 	function commentKindLabel(kind: Comment['kind'], isIdeation = false): string {
 		if (isIdeation) return 'Ideation';
@@ -150,96 +107,6 @@
 		(event.currentTarget as HTMLElement | null)?.parentElement
 			?.querySelector<HTMLButtonElement>(`#${CSS.escape(`${uid}-tab-${targetPane}`)}`)
 			?.focus();
-	}
-
-	function clearComment() {
-		if (!view.owns() || !isCurrentComment(owner)) return;
-		if (attachmentField) attachmentField.clear();
-		else revokeStagedPreviews(files);
-		draftFiles = [];
-		draftBody = '';
-		submission.clearFiles();
-		commentSubmissions?.release(organizationId, taskId, submission);
-		commentError = undefined;
-	}
-
-	async function postComment(event: SubmitEvent) {
-		event.preventDefault();
-		if (
-			commentBusy ||
-			stale ||
-			!canComment ||
-			filesPending ||
-			!view.owns() ||
-			!isCurrentComment(owner)
-		)
-			return;
-		const original = unconfirmedComment;
-		const body = commentBody.trim();
-		if (!original && !body && !attachmentIds.length) {
-			commentError = 'Write a comment first.';
-			return;
-		}
-		const orgId = organizationId;
-		const lease = commentSubmissions?.hold(orgId, owner.taskId, submission);
-		if (commentSubmissions && !lease) return;
-		const notify = onsharedchanged;
-		const ideation = isDraftIdeation;
-		const attempt = original ?? {
-			taskId: owner.taskId,
-			body: ideation ? formatIdeationCommentBody(body) : body,
-			draftBody: commentBody,
-			attachmentIds,
-			files: snapshotFiles(files),
-			operationId: appSession.newOperationId()
-		};
-		const current = () =>
-			submission.attempt === attempt && (lease?.owns() ?? isCurrentComment(owner));
-		const attached = () => mounted && view.owns() && isCurrentComment(owner);
-		submission.attempt = attempt;
-		submission.attemptError = undefined;
-		submission.busy = true;
-		commentError = undefined;
-		try {
-			await workItemsApi.comment(orgId, attempt.taskId, attempt.body, {
-				attachmentIds: attempt.attachmentIds,
-				operationId: attempt.operationId
-			});
-			if (!current()) return;
-			if (attached()) {
-				clearComment();
-				toast.success(ideation ? 'Ideation comment posted.' : 'Shared comment posted.');
-				notify(owner);
-			} else {
-				submission.clearFiles();
-				if (!submission.notifySaved()) notify(owner);
-				lease?.release();
-			}
-		} catch (e) {
-			if (!current()) return;
-			const active = attached();
-			const failure = taskWriteFailure(
-				e,
-				attempt.attachmentIds,
-				active && files.length ? files : attempt.files
-			);
-			if (failure.uncertain) return;
-			const retainedFiles = failure.files ?? (!original && !active ? attempt.files : undefined);
-			if (retainedFiles) {
-				if (active) draftFiles = [];
-				submission.recovery = {
-					body: attempt.draftBody,
-					files: retainedFiles,
-					message: failure.message
-				};
-			} else submission.attemptError = failure.message;
-			if (failure.files || !original) {
-				submission.attempt = undefined;
-				if (!submission.recovery) lease?.release();
-			}
-		} finally {
-			if (!submission.attempt || submission.attempt === attempt) submission.busy = false;
-		}
 	}
 </script>
 
@@ -398,7 +265,10 @@
 			{#if !stale && canComment}
 				<form
 					class="flex flex-col gap-2"
-					onsubmit={postComment}
+					onsubmit={(event) => {
+						event.preventDefault();
+						return comment.post();
+					}}
 					onpaste={(event) => attachmentField?.paste(event)}
 					ondragover={(event) => attachmentField?.dragover(event)}
 					ondrop={(event) => attachmentField?.drop(event)}
@@ -410,48 +280,48 @@
 					<textarea
 						id="{uid}-comment"
 						rows={3}
-						value={unconfirmedComment?.draftBody ?? commentBody}
-						oninput={(event) => setBody(event.currentTarget.value)}
-						disabled={commentLocked}
-						aria-invalid={displayedError ? 'true' : undefined}
-						aria-describedby={displayedError ? `${uid}-comment-err` : undefined}
+						value={comment.attempt?.draftBody ?? comment.body}
+						oninput={(event) => comment.setBody(event.currentTarget.value)}
+						disabled={!!comment.attempt}
+						aria-invalid={comment.error ? 'true' : undefined}
+						aria-describedby={comment.error ? `${uid}-comment-err` : undefined}
 						placeholder={isDraftIdeation
 							? 'Discuss scope, tradeoffs, or open questions before publishing…'
 							: 'Share an update, question or decision…'}
 						class={textareaClass}></textarea>
-					{#if displayedError}
+					{#if comment.error}
 						<p id="{uid}-comment-err" class={errorClass} role="alert">
-							{displayedError}
+							{comment.error}
 						</p>
 					{/if}
 					<AttachmentField
 						bind:this={attachmentField}
-						bind:items={() => files, setFiles}
+						bind:items={() => comment.files, (next) => comment.setFiles(next)}
 						{organizationId}
-						disabled={commentLocked}
+						disabled={!!comment.attempt}
 						maxItems={TASK_COMMENT_ATTACHMENTS_MAX}
 						retainPreviewsOnUnmount
 					/>
 					<div class="flex flex-wrap justify-end gap-2">
-						{#if unconfirmedComment}
+						{#if comment.attempt}
 							<Button
 								type="button"
 								size="sm"
 								variant="outline"
 								class={mobileButton}
-								disabled={commentBusy}
-								onclick={clearComment}>Start a new comment</Button
+								disabled={comment.busy}
+								onclick={() => comment.clear()}>Start a new comment</Button
 							>
 						{/if}
 						<Button
 							type="submit"
 							size="sm"
 							class={mobileButton}
-							disabled={commentBusy || filesPending}
+							disabled={comment.busy || comment.filesPending}
 						>
-							{commentBusy
+							{comment.busy
 								? 'Posting…'
-								: unconfirmedComment
+								: comment.attempt
 									? 'Retry comment'
 									: isDraftIdeation
 										? 'Post ideation comment'

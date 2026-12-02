@@ -372,6 +372,7 @@ impl SessionManager {
             .runtimes
             .resolve_binary(admitted.adapter.as_ref(), None)
             .map_err(|_| ApiError::new(ErrorCode::Unavailable, "agent runtime is unavailable"))?;
+        super::runtime_version::ensure_tested_runtime_version(admitted.adapter.as_ref(), &binary)?;
         let sandbox_plan = self.sandbox_runner.prepare_launch(&SandboxPrepareContext {
             office: &self.office,
             office_socket: &self.config.office_socket,

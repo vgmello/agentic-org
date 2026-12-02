@@ -46,21 +46,27 @@ const RISKY_BUILTIN_TOOLS: &[&str] = &[
 pub(crate) struct ExpectedMode {
     pub(crate) cli_flag: &'static str,
     pub(crate) reported_name: &'static str,
+    /// The office-side mode the plan enforces with tool lists and the approval bridge.
+    pub(crate) enforced: PermissionMode,
 }
 
+/// Claude Code (>= 2.1.3xx) forces its permission mode to `default` whenever
+/// `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` is set, whatever `--permission-mode` or
+/// `--allowedTools` say, and we keep that credential scrub on (S4). So every session launches
+/// in Claude's `default` mode and the office enforces Plan / AcceptEdits itself: Plan
+/// disallows the edit tools, AcceptEdits pre-allows edits inside the workspace, and every
+/// other unlisted call reaches the approval bridge (`--permission-prompt-tool stdio`).
 pub(crate) fn map_permission_mode(mode: PermissionMode) -> Result<ExpectedMode, PlanError> {
     match mode {
         PermissionMode::Ask => Ok(ExpectedMode {
             cli_flag: "manual",
             reported_name: "default",
+            enforced: mode,
         }),
-        PermissionMode::AcceptEdits => Ok(ExpectedMode {
-            cli_flag: "acceptEdits",
-            reported_name: "acceptEdits",
-        }),
-        PermissionMode::Plan => Ok(ExpectedMode {
-            cli_flag: "plan",
-            reported_name: "plan",
+        PermissionMode::AcceptEdits | PermissionMode::Plan => Ok(ExpectedMode {
+            cli_flag: "default",
+            reported_name: "default",
+            enforced: mode,
         }),
         _ => Err(PlanError::Unsupported("permission mode")),
     }
@@ -166,7 +172,13 @@ pub(crate) fn build_headless_plan(
         args.push(format!("--session-id={}", session_id.as_str()));
     }
 
-    append_common_options(&mut args, spec, effort, expanded_tools.as_deref());
+    append_common_options(
+        &mut args,
+        spec,
+        effort,
+        expanded_tools.as_deref(),
+        expected_mode.enforced,
+    );
 
     let mut files = vec![
         PlannedFile {
@@ -288,7 +300,13 @@ pub(crate) fn build_take_over_plan(
         args.push(instructions_path);
     }
 
-    append_common_options(&mut args, spec, effort, expanded_tools.as_deref());
+    append_common_options(
+        &mut args,
+        spec,
+        effort,
+        expanded_tools.as_deref(),
+        expected_mode.enforced,
+    );
 
     let mut files = vec![
         PlannedFile {
@@ -355,6 +373,7 @@ fn append_common_options(
     spec: &SessionSpec,
     effort: Option<&str>,
     expanded_tools: Option<&[String]>,
+    enforced_mode: PermissionMode,
 ) {
     if let Some(model) = &spec.model {
         args.push("--model".to_owned());
@@ -375,13 +394,46 @@ fn append_common_options(
     // Always disallow known risky built-in tools (web access, cron/triggers, worktrees,
     // ToolSearch, etc.) unless explicitly granted in `spec.tools` — including when
     // `spec.tools` is `None`.
-    let disallowed: Vec<&str> = RISKY_BUILTIN_TOOLS
+    let mut disallowed: Vec<&str> = RISKY_BUILTIN_TOOLS
         .iter()
         .copied()
         .filter(|risky| {
             !expanded_tools.is_some_and(|tools| tools.iter().any(|allowed| allowed == *risky))
         })
         .collect();
+    // Office-enforced modes (see `map_permission_mode`): Plan never edits; AcceptEdits
+    // pre-allows edits inside the workspace only, so deny rules and edits elsewhere still win
+    // or reach the approval bridge.
+    match enforced_mode {
+        PermissionMode::Plan => {
+            for tool in CAP_EDIT_DENY_TOOLS {
+                if !disallowed.contains(tool) {
+                    disallowed.push(tool);
+                }
+            }
+        }
+        PermissionMode::AcceptEdits => {
+            let base = spec.workspace.as_str().trim_end_matches('/');
+            // A path the comma/space-separated flag can't carry, or a glob that would match other
+            // folders, gets no pre-allow (narrower).
+            let expressible = !base.is_empty()
+                && !base
+                    .chars()
+                    .any(|c| ",()*?[]{}".contains(c) || c.is_whitespace());
+            let ws = claude_rule_path(base);
+            let allowed: Vec<String> = CAP_EDIT_ALLOW_TOOLS
+                .iter()
+                .filter(|_| expressible)
+                .filter(|tool| expanded_tools.is_none_or(|tools| tools.iter().any(|t| t == *tool)))
+                .map(|tool| format!("{tool}({ws}/**)"))
+                .collect();
+            if !allowed.is_empty() {
+                args.push("--allowedTools".to_owned());
+                args.push(allowed.join(","));
+            }
+        }
+        _ => {}
+    }
     if !disallowed.is_empty() {
         args.push("--disallowedTools".to_owned());
         args.push(disallowed.join(","));

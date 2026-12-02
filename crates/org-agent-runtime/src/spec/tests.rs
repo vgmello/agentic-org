@@ -299,6 +299,7 @@ fn caps(deny_rules: bool, deny_write: bool, deny_read: bool, tools: bool) -> Cap
         enforces_deny_rules: deny_rules,
         usage_scope: crate::UsageScope::TurnDelta,
         cost: crate::CostBasis::None,
+        enforces_tested_versions: false,
         tested_versions: crate::VersionRange {
             min: "1".into(),
             max: "2".into(),
