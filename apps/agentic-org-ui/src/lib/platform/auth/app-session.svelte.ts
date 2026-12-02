@@ -1,5 +1,5 @@
 import { bindAttachmentsRuntime } from '../http/attachments-runtime';
-import { createOperationClock, formatUuidV7 } from '../http/clock';
+import { createOperationClock, newUuidV7 } from '../http/clock';
 import { createEventStreamClient } from '../http/events';
 import { createAuthlessJsonHttp, createGatewayPublicHttp, createJsonHttp } from '../http/json-http';
 import type { AccessView } from '../http/wire';
@@ -131,7 +131,7 @@ function compose() {
 		/** Mints a canonical lowercase UUIDv7 calibrated immediately on sign-in/refresh. */
 		newOperationId(): string {
 			if (operationClock) return operationClock.newId();
-			return formatUuidV7(Date.now(), globalThis.crypto.getRandomValues(new Uint8Array(10)));
+			return newUuidV7();
 		},
 		/** Boots once per page load; later callers share the result. A failed boot can be retried. */
 		boot(retry = false): Promise<void> {
