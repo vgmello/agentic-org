@@ -126,18 +126,17 @@ fn actual_multi_person_invites_password_reset_handovers_and_access_removal() {
         .unwrap()
         .to_owned();
 
-    let team_id = org_host::ids::uuid_v7().unwrap();
     let team_reply = org_mutation(
         address,
         &owner_headers,
         &instance_id,
         &org_id,
         "teams/create",
-        json!({ "team_id": team_id, "name": "Engineering", "owner_team_id": root_team_id }),
+        json!({ "name": "Engineering", "owner_team_id": root_team_id }),
     );
     assert_eq!(team_reply.status, 200, "team create: {}", team_reply.body);
+    let team_id = team_reply.body["result"]["id"].as_str().unwrap().to_owned();
 
-    let sam_member_id = org_host::ids::uuid_v7().unwrap();
     let add_sam = org_mutation(
         address,
         &owner_headers,
@@ -145,7 +144,6 @@ fn actual_multi_person_invites_password_reset_handovers_and_access_removal() {
         &org_id,
         "members/add-person",
         json!({
-            "member_id": sam_member_id,
             "name": "Sam Ortiz",
             "contact": "sam@lumen.test",
             "handle": "sam",
@@ -153,6 +151,7 @@ fn actual_multi_person_invites_password_reset_handovers_and_access_removal() {
         }),
     );
     assert_eq!(add_sam.status, 200, "add Sam: {}", add_sam.body);
+    let sam_member_id = add_sam.body["result"]["id"].as_str().unwrap().to_owned();
 
     // 3. Owner invites Sam, inspects the link, and Sam registers a UUIDv7 account.
     let invite_reply = http(
@@ -383,14 +382,13 @@ fn actual_multi_person_invites_password_reset_handovers_and_access_removal() {
         );
         thread::sleep(Duration::from_millis(100));
     }
-    let sam_team_id = org_host::ids::uuid_v7().unwrap();
     let sam_team = org_mutation(
         address,
         &sam_headers_3,
         &instance_id,
         &org_id,
         "teams/create",
-        json!({ "team_id": sam_team_id, "name": "Design", "owner_team_id": root_team_id }),
+        json!({ "name": "Design", "owner_team_id": root_team_id }),
     );
     assert_eq!(
         sam_team.status, 200,
