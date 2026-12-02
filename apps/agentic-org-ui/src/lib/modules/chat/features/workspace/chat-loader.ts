@@ -1,6 +1,7 @@
 import type { ChatSnapshot, LinkedChatThread } from '$lib/modules/messaging';
 import { toAppError } from '$lib/proto';
 import type { ChatApi } from '../../api';
+import { findChatThreadRoot, needsLinkedThread } from './chat-linked-thread';
 import { removeChatConversation, retainChatHistory } from './chat-snapshot';
 
 export interface ChatSnapshotLoader {
@@ -97,7 +98,16 @@ export function createChatSnapshotLoader(opts: {
 			const message = toAppError(e).message;
 			const retained = previous();
 			if (!retained) opts.onError(message);
-			else if (linkedThread && !denied.has(linkedThread.conversationId))
+			else if (
+				linkedThread &&
+				!denied.has(linkedThread.conversationId) &&
+				// A refresh failure says nothing about a thread the held state already shows.
+				needsLinkedThread(
+					retained.state,
+					findChatThreadRoot(retained.state, linkedThread.conversationId, linkedThread.rootId),
+					linkedThread
+				)
+			)
 				opts.onSnapshot(
 					{
 						...retained,

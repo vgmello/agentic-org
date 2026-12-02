@@ -92,7 +92,10 @@ describe('createChatSnapshotLoader', () => {
 			source: 'inbox'
 		});
 		const conversation = buildChatPlaceUrl(normalized, view, undefined, '');
-		expect(Object.fromEntries(conversation.searchParams)).toEqual({ c: 'conv', source: 'inbox' });
+		expect(Object.fromEntries(conversation.searchParams)).toEqual({
+			c: 'conv',
+			source: 'inbox'
+		});
 	});
 
 	it('keeps Retry scoped to the exact message anchor in a held thread', () => {
@@ -105,6 +108,42 @@ describe('createChatSnapshotLoader', () => {
 		expect(linkedThreadErrorFor(error, '?c=conv&thread=root&m=first')).toBe('Office busy');
 		expect(linkedThreadErrorFor(error, '?c=conv&thread=root&m=second')).toBeUndefined();
 		expect(linkedThreadErrorFor(error, '?c=conv&thread=root')).toBeUndefined();
+	});
+
+	it('keeps the composer when a refresh fails while the open thread is already held', async () => {
+		const root = {
+			id: 'root',
+			conversation_id: 'conv',
+			from: 'sender',
+			kind: 'msg',
+			body: 'root',
+			created_at: '2026-11-25T13:00:00Z'
+		} as const;
+		const held: ChatSnapshot = {
+			sample: false,
+			office_running: true,
+			state: { ...emptyChat(), messages: [root] },
+			listedConversationIds: ['conv']
+		};
+		let snap: ChatSnapshot | undefined;
+		const snapshot = vi
+			.fn<ChatApi['snapshot']>()
+			.mockResolvedValueOnce(held)
+			.mockRejectedValue(new Error('Office busy'));
+		const onSnapshot = vi.fn((next: ChatSnapshot) => (snap = next));
+		const loader = createChatSnapshotLoader({
+			chatApi: { snapshot },
+			getOrganizationId: () => 'org-1',
+			getLinkedThread: () => linkedThreadIn('?c=conv&thread=root'),
+			getSnapshot: () => snap,
+			onSnapshot,
+			onError: vi.fn()
+		});
+		await expect(loader.load()).resolves.toBe(true);
+		onSnapshot.mockClear();
+		await expect(loader.load()).resolves.toBe(false);
+		expect(onSnapshot).not.toHaveBeenCalled();
+		expect(snap?.linkedThreadError).toBeUndefined();
 	});
 
 	it('reports scoped refusals during a failed refresh and fences an aborted refusal', async () => {
@@ -153,7 +192,12 @@ describe('createChatSnapshotLoader', () => {
 			office_running: true,
 			state: {
 				...emptyChat(),
-				conversations: ids.map((id) => ({ id, kind: 'channel', members: [], created_at })),
+				conversations: ids.map((id) => ({
+					id,
+					kind: 'channel',
+					members: [],
+					created_at
+				})),
 				messages: ids.map((id) => ({
 					id: 'message-' + id,
 					conversation_id: id,
@@ -231,7 +275,9 @@ describe('createChatSnapshotLoader', () => {
 				submit: async (_path, body) => {
 					const { conversation } = body as { conversation: string };
 					if (conversation === 'selected' && ++selectedReads === 2) return refusal.promise;
-					return ok({ messages: [{ id: conversation, conversation_id: conversation }] });
+					return ok({
+						messages: [{ id: conversation, conversation_id: conversation }]
+					});
 				}
 			}
 		});
