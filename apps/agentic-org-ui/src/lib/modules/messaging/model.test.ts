@@ -426,6 +426,20 @@ describe('CHAT-10 · the announcement summary', () => {
 	});
 });
 
+describe('TASK-371 · thread replies in the main timeline', () => {
+	it('TASK-371 · a DM thread reply also shows in the DM; a channel thread reply does not', () => {
+		const s = fresh();
+		const dm = s.conversations.find((c) => c.kind === 'dm')!;
+		const reply = s.messages.find(
+			(m) => m.thread_root_id && !m.also_in_channel && m.conversation_id === 'c-release-v1'
+		)!;
+		const dmReply = { ...reply, id: 'dm-reply', conversation_id: dm.id };
+		s.messages.push(dmReply);
+		expect(conversationView(s, ctx, dm.id).shown).toContainEqual(dmReply);
+		expect(conversationView(s, ctx, 'c-release-v1').shown).not.toContainEqual(reply);
+	});
+});
+
 describe('CHAT-11 · mute and digest', () => {
 	const muted = (mode: 'muted' | 'digest') =>
 		run(fresh(), { method: 'chat.mute', conversation_id: 'c-general', member_id: 'sam', mode })

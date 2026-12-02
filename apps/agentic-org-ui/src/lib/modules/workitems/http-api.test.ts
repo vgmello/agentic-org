@@ -57,6 +57,149 @@ const SAMPLE_PROJECTS = [
 	{ id: 'proj-1', number: 1, name: 'Core Platform', owner_team_id: 'team-1', archived: false }
 ];
 
+// Office history changes, shaped as the office writes them (org-office tasks/features/*.rs).
+const HISTORY: [Record<string, unknown>, string, string, string?][] = [
+	[{ type: 'created', known_facts: {} }, 'created', 'created this task'],
+	[
+		{
+			type: 'task_updated',
+			fields: ['title', 'body_markdown', 'labels'],
+			rank_order: 1,
+			labels: []
+		},
+		'edited',
+		'changed the title, description and labels'
+	],
+	[
+		{ type: 'task_updated', fields: ['attachments'], added_attachment_ids: ['a-1'] },
+		'edited',
+		'attached a file'
+	],
+	[
+		{
+			type: 'status_changed',
+			from: 'todo',
+			to: 'blocked',
+			blocked_reason: 'Waiting on keys',
+			note: null
+		},
+		'status',
+		'moved it from To do to Blocked',
+		'Waiting on keys'
+	],
+	[
+		{ type: 'status_changed', from: 'blocked', to: 'done', blocked_reason: null, note: 'Shipped' },
+		'status',
+		'moved it from Blocked to Done',
+		'Shipped'
+	],
+	[
+		{
+			type: 'assignment_changed',
+			from: { assigned_team_id: null, assignee_id: null },
+			to: { assigned_team_id: 'team-1', assignee_id: 'emp-2' }
+		},
+		'assigned',
+		'assigned it to Platform · Kai'
+	],
+	[
+		{
+			type: 'assignment_changed',
+			from: { assigned_team_id: 'team-1', assignee_id: 'emp-2' },
+			to: { assigned_team_id: null, assignee_id: 'gone' }
+		},
+		'assigned',
+		'assigned it to a former member'
+	],
+	[
+		{
+			type: 'assignment_changed',
+			from: { assigned_team_id: 'team-1', assignee_id: null },
+			to: { assigned_team_id: null, assignee_id: null }
+		},
+		'assigned',
+		'unassigned it'
+	],
+	[{ type: 'comment_added', comment_id: 'c-1' }, 'comment', 'posted a shared comment'],
+	[{ type: 'watcher_added', employee_id: 'emp-1' }, 'watched', 'started watching'],
+	[{ type: 'watcher_removed', employee_id: 'emp-1' }, 'watched', 'stopped watching'],
+	[
+		{ type: 'dependency_added', depends_on_task_id: 'x', depends_on_key: 'T-A3' },
+		'linked',
+		'linked T-A3 as a prerequisite'
+	],
+	[
+		{ type: 'dependency_removed', depends_on_task_id: 'x', depends_on_key: 'T-A3' },
+		'linked',
+		'removed the prerequisite T-A3'
+	],
+	[
+		{
+			type: 'checklist_step_added',
+			step_id: 's',
+			section: 'main',
+			index: 1,
+			text: 'Run',
+			required: true
+		},
+		'step',
+		'added a checklist step'
+	],
+	[{ type: 'checklist_step_added', count: 2, steps: [] }, 'step', 'added 2 checklist steps'],
+	[
+		{
+			type: 'checklist_step_checked',
+			step_id: 's',
+			section: 'main',
+			index: 1,
+			text: 'Run',
+			done: true
+		},
+		'step',
+		"checked 'Run'"
+	],
+	[
+		{
+			type: 'checklist_step_checked',
+			step_id: 's',
+			section: 'main',
+			index: 1,
+			text: 'Run',
+			done: false
+		},
+		'step',
+		"unchecked 'Run'"
+	],
+	[
+		{ type: 'checklist_step_checked', count: 3, steps: [], done: true },
+		'step',
+		'checked 3 checklist steps'
+	],
+	[
+		{ type: 'checklist_step_edited', step_id: 's', fields: ['text'], text: 'Run' },
+		'step',
+		'edited a checklist step'
+	],
+	[
+		{ type: 'checklist_step_removed', step_id: 's', text: 'Run' },
+		'step',
+		'removed a checklist step'
+	],
+	[{ type: 'checklist_step_moved', step_id: 's', index: 2 }, 'step', 'reordered a checklist step'],
+	[{ type: 'final_summary_set', final_summary: 'Done.' }, 'summary', 'recorded the outcome'],
+	[
+		{
+			type: 'task_repository_branch_recorded',
+			repository_id: 'r',
+			branch: 'kai/t-a1',
+			integrated_commit: null
+		},
+		'branch',
+		'recorded branch kai/t-a1'
+	],
+	[{ type: 'shiny_future_event' }, 'unknown', 'made a shiny future event change']
+];
+
 const SAMPLE_TASK_WIRE = {
 	id: '0193a5c0-0000-7000-8000-000000000099',
 	key: 'T-A1',
@@ -303,16 +446,14 @@ describe('createHttpWorkItemsApi', () => {
 							attachments: [{ ...attachment, id: '0193a5c0-0000-7000-8000-000000000083' }]
 						}
 					],
-					history: [
-						{
-							task_id: SAMPLE_TASK_WIRE.id,
-							revision: 2,
-							occurred_at: '2026-11-25T11:00:00.000Z',
-							actor_kind: 'person',
-							actor_id: 'emp-1',
-							change: { kind: 'transitioned', to: 'in_progress' }
-						}
-					]
+					history: HISTORY.map(([change], i) => ({
+						task_id: SAMPLE_TASK_WIRE.id,
+						revision: i + 1,
+						occurred_at: '2026-11-25T11:00:00.000Z',
+						actor_kind: 'employee',
+						actor_id: 'emp-1',
+						change
+					}))
 				});
 			},
 			async () => ok({})
@@ -330,10 +471,10 @@ describe('createHttpWorkItemsApi', () => {
 			author: { id: 'emp-2', name: 'Kai', kind: 'agent' },
 			body: 'Working on it.'
 		});
-		expect(detail.activity[0]).toMatchObject({
-			kind: 'status',
-			text: 'moved status to in progress'
-		});
+		// Newest first: revision order reversed.
+		expect(detail.activity.map(({ kind, text, note }) => [kind, text, note])).toEqual(
+			HISTORY.map(([, kind, text, note]) => [kind, text, note]).reverse()
+		);
 	});
 
 	it('preserves a definitive checklist refusal only for a matching typed Office response', async () => {

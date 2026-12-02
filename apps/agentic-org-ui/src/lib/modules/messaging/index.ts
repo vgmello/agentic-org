@@ -16,6 +16,7 @@ export {
 	chatContext,
 	composerState,
 	conversationView,
+	inMainTimeline,
 	dayLabel,
 	handoffOutcome,
 	locate,

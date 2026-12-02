@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
+import { EventStreamError } from '../http/errors';
 import {
-	EventStreamError,
 	type createEventStreamClient,
 	type EventStreamOpenRequest,
 	type EventStreamResult,

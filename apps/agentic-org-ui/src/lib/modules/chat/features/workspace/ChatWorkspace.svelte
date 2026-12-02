@@ -12,6 +12,7 @@
 		chatContext,
 		composerState,
 		conversationView,
+		inMainTimeline,
 		messageRows,
 		pinsIn,
 		parseSearch,
@@ -205,11 +206,7 @@
 						? titleOf(conversation, ctx, ctx.owner)
 						: 'Chat'
 	);
-	const pendingHere = $derived(
-		pending.filter(
-			(p) => p.conversation_id === conversation?.id && (!p.thread_root_id || p.also_in_channel)
-		)
-	);
+	const pendingHere = $derived(pending.filter((p) => inMainTimeline(p, conversation)));
 	const env = $derived<CommandEnv>({
 		projects: (snapshot.projects ?? []).map((p) => ({ id: p.id, name: p.name })),
 		members: ctx.members,
