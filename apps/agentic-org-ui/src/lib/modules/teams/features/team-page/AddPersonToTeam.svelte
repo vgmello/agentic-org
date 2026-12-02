@@ -248,11 +248,7 @@
 						/>
 					</div>
 					{#if handleError}
-						<p
-							id="team-person-handle-error"
-							role="alert"
-							class="{errorClass} [overflow-wrap:anywhere]"
-						>
+						<p id="team-person-handle-error" class="{errorClass} [overflow-wrap:anywhere]">
 							{handleError}
 						</p>
 					{:else}

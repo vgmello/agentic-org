@@ -98,6 +98,7 @@ test('TASK-340: Enter in an empty Name announces the error in New project', asyn
 	await page.getByRole('button', { name: 'New project' }).first().click();
 	const sheet = page.getByRole('dialog', { name: 'New project' });
 	const name = sheet.getByRole('textbox', { name: 'Name' });
+	await expect(sheet.getByRole('button', { name: 'Create project' })).toBeEnabled();
 	await name.press('Enter');
 	await expect(
 		sheet.getByRole('alert').filter({ hasText: 'Enter a name for the project.' })
