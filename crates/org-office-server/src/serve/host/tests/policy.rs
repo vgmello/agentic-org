@@ -669,6 +669,7 @@ fn task140_host_channel_blocking_events_poll_avoids_hol_blocking_and_enforces_re
                 &org_proto::chat::ChatEventsPollResult {
                     org_head_seq: 1,
                     live_head_seq: 0,
+                    live_incarnation: "test".into(),
                     presence_head_seq: 0,
                     snapshot_required: false,
                     live_lost: false,
@@ -811,6 +812,7 @@ fn task140_host_channel_held_events_poll_refuses_offboarded_person() {
                 &org_proto::chat::ChatEventsPollResult {
                     org_head_seq: 2,
                     live_head_seq: 0,
+                    live_incarnation: "test".into(),
                     presence_head_seq: 0,
                     snapshot_required: false,
                     live_lost: false,

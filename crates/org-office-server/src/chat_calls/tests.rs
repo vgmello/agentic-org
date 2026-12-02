@@ -490,6 +490,107 @@ fn b6_subscribe_org_changes_presence_header_only_messages_and_inbox_hints() {
     let _ = sub_thread.join();
 }
 
+/// A first load reports the organization feed position it read. A change committed after that
+/// load, and a message sent after it, replay to a poll from those positions (`TASK-337`).
+#[test]
+fn a_change_after_the_first_load_replays_from_its_org_position() {
+    let fx = LiveOfficeFixture::start();
+    let owner = |id: u64, req: Request| {
+        let resp = fx.shared.answer_for_test(&req, &fx.owner_id, true);
+        let Outcome::Result(value) = resp.outcome else {
+            panic!("request {id} failed: {resp:?}");
+        };
+        value
+    };
+    let load: org_proto::chat::ChatConversationsResult = serde_json::from_value(owner(
+        1,
+        Request::new::<org_proto::chat::ChatConversations>(1, &Default::default()).unwrap(),
+    ))
+    .unwrap();
+    let cmd_id = uuidv7(20);
+    let top_team = fx.office.org_snapshot().unwrap().teams[0].id.clone();
+    owner(
+        2,
+        Request::new::<TeamCreate>(
+            2,
+            &TeamCreateParams {
+                command_id: cmd_id.clone(),
+                team_id: uuidv7(21),
+                name: "Platform".into(),
+                owner_team_id: Some(top_team),
+            },
+        )
+        .unwrap(),
+    );
+    let hr_binding = fx.issue_binding_for(&fx.hr_id);
+    let hr_client = org_client::Client::connect(&fx.socket).unwrap();
+    hr_client
+        .call::<MsgBind>(&MsgBindParams::member_with_token(
+            fx.hr_id.clone(),
+            hr_binding.session_token.clone().unwrap(),
+        ))
+        .unwrap();
+    let msg_id = uuidv7(22);
+    hr_client
+        .call::<ChatSend>(&ChatSendParams {
+            id: msg_id.clone(),
+            to: fx.owner_id.clone(),
+            kind: "msg".into(),
+            priority: None,
+            subject: None,
+            body: "sent during the first load".into(),
+            meta: Meta::new(),
+            reply_to: None,
+            also_in_channel: false,
+            reason: None,
+            attachment_ids: Vec::new(),
+        })
+        .unwrap();
+    let poll: org_proto::chat::ChatEventsPollResult = serde_json::from_value(owner(
+        3,
+        Request::new::<ChatEventsPoll>(
+            3,
+            &ChatEventsPollParams {
+                after_org_seq: Some(load.org_position.seq),
+                after_live_seq: Some(load.messaging_position.seq),
+                after_presence_seq: None,
+                wait_ms: None,
+            },
+        )
+        .unwrap(),
+    ))
+    .unwrap();
+    assert!(!poll.snapshot_required);
+    assert!(poll
+        .org_changes
+        .iter()
+        .any(|c| c.command_id == cmd_id && c.position.seq > load.org_position.seq));
+    assert!(!poll.live_lost);
+    assert!(poll.messages_received.iter().any(|m| m.header.id == msg_id));
+    let reload: org_proto::chat::ChatConversationsResult = serde_json::from_value(owner(
+        4,
+        Request::new::<org_proto::chat::ChatConversations>(4, &Default::default()).unwrap(),
+    ))
+    .unwrap();
+    assert!(reload.messaging_position.seq > load.messaging_position.seq);
+    // A messaging cursor beyond the head (a restarted office or a forged cursor) is lost.
+    let ahead: org_proto::chat::ChatEventsPollResult = serde_json::from_value(owner(
+        5,
+        Request::new::<ChatEventsPoll>(
+            5,
+            &ChatEventsPollParams {
+                after_org_seq: None,
+                after_live_seq: Some(reload.messaging_position.seq + 1_000),
+                after_presence_seq: None,
+                wait_ms: None,
+            },
+        )
+        .unwrap(),
+    ))
+    .unwrap();
+    assert!(ahead.live_lost && ahead.messages_received.is_empty());
+}
+
 #[test]
 fn b6_agent_os_commands_session_attach_and_ack1_latency_over_real_office() {
     let _spawn = crate::transfer::tests::without_process_spawn();
