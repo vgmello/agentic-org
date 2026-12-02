@@ -115,7 +115,7 @@ export function wellFormed(c: OrgCommand) {
 			])
 		: [];
 	if (badCommandId(p.command_id as string | undefined))
-		fail('invalid_request', "The command id isn't a valid ULID.");
+		fail('invalid_request', "The command id isn't a lowercase UUIDv7.");
 	if (idKeys.some((k) => badId(p[k] as string | undefined)) || nested.some((id) => badId(id)))
 		fail('invalid_request', "An id in that request isn't valid.");
 }
