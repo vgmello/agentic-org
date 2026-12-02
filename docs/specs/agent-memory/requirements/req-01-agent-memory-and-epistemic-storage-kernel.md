@@ -1,104 +1,194 @@
-# REQ-01: agent-memory — Standalone Epistemic Storage Kernel & Context Firewall
+# REQ-01: agent-memory - standalone epistemic memory kernel
+
+> **Review status (2026-12-02).** Amended by the architecture review. Every changed requirement is
+> marked `[RC-n]`; the reason and the original wording are in [REVIEW.md §4](../REVIEW.md#4-requirement-change-proposals)
+> (original text in git history, commit `794c28c12`). The owner may reject any amendment. This
+> document states *what* is required; *how* is in the [architecture](../agent-memory-architecture.md)
+> and its companion specs.
 
 ## Overview
 
-Define agent-memory as a standalone, single-binary Rust cognitive memory engine and context-firewall platform that can be embedded into or invoked by any autonomous agent runtime, CLI harness, or multi-agent organization (including agents running on agentic-org). Rather than treating memory as a flat vector store, agent-memory embeds a deterministic, multi-layered cognitive memory kernel backed by a single-file WAL-mode SQLite engine (rusqlite \+ sqlite-vec \+ FTS5). The system governs long-lived agents across multi-year horizons, prevents context pollution via stateless delegates and backward tool-output pruning, enforces sovereign architectural invariants over general LLM parametric weights, defends against untrusted data poisoning, verifies procedural learning via Two-Phase Commit (2PC) and Multi-Armed Bandit (MAB) utility scoring, and automatically audits or evicts stale heuristics across LLM model and framework upgrades.
+agent-memory is a standalone, local-first long-term memory service for autonomous agents: one
+executable and a set of Rust libraries that any agent runtime, CLI harness or multi-agent
+organization can use, including agents running on Agentic Org, which consumes it through a port
+and adapter without agent-memory depending on Agentic Org. It is not a flat vector store: it keeps a
+bi-temporal, provenance-tracked graph of claims with authority levels, delivers declared rules
+reliably, checks proposed actions against them transitively, defends against poisoning by untrusted
+content, verifies procedural learning through staging and outcome-based utility, and quarantines
+stale procedures across model and framework upgrades.
 
-## Core Mechanics
+The default deployment is one embedded SQLite file with lexical and graph retrieval and no external
+service. Vector retrieval, LLM-based extraction and a Postgres backend are optional. `[RC-8]` `[RC-9]`
 
-### 1\. Five-Subsystem Architecture & Rust Concurrency Topology
+## Core requirements
 
-- **Subsystem 1 — Primary Orchestrator & Context Firewall:**  
-  - **Zone 1 (Pinned KV Prefix):** Holds static agent instructions, self-edited Core Working Memory (1,000 to 3,000 tokens), and global Tier 0 Sovereign Invariants at Token 0, followed by prior conversation turns with pruned tool outputs—preserving an 85% to 95% KV prefix-cache hit rate.  
-  - **Pre-Inference Push Gate:** Runs a mandatory sub-2ms check before LLM generation to match candidate entities against Tier 0 Sovereign Invariants, 3-hop ontological dependencies, and active Foresight rules.  
-  - **Zone 2 (Dynamic Tail):** Injects the token-budgeted `<epistemic_memory_context>` XML block (capped at \~2,200 tokens) and `<in_flight_unindexed_turns>` directly ahead of the latest user turn as an ephemeral inference-only envelope. When the turn completes, only the raw user prompt and assistant response are appended to Zone 1 history so stale XML blocks never accumulate across turns.  
-  - **Post-Turn Backward Tool-Output Pruner:** Uses High/Low Token-Watermark Hysteresis (triggering only when live tool tokens exceed `high_watermark_tokens = 8,000` and pruning oldest heavy tool payloads `>= 400 bytes` down to `low_watermark_tokens = 3,000` while protecting the last 2 heavy tool outputs) to replace older `Role::Tool` payloads with sanitized content-addressed SHA-256 pointers (`[Cleared tool_result | sha256=... | lines=...]`) backed by cold blob storage—avoiding per-turn sliding-window mutations that would thrash the Zone 1 KV cache.  
-- **Subsystem 2 — Stateless Execution Delegate Pool:**  
-  - Spawns ephemeral Tokio tasks (`tokio::spawn`) with disposable `Vec<ChatMessage>` buffers for noisy multi-step file searches, diagnostics, and log inspections.  
-  - Absorbs 15,000 to 40,000 raw tool tokens in isolation and returns only a compact (\~300-token) typed JSON/Markdown synthesis to the primary orchestrator.  
-- **Subsystem 3 — In-Flight Turn Ring Buffer & Async MPSC Librarian Actor:**  
-  - Maintains an in-memory `Arc<RwLock<VecDeque<InFlightEpisode>>>` ring buffer backed by a persistent SQLite `episodes` queue table (`extraction_status IN (1=Queued, 2=ProcessingLease, 3=Committed, 4=FailedDeadLetter)`) with 60-second atomic PID lease recovery, guaranteeing immediate read-after-write consistency across both long-lived daemon sessions and stateless CLI invocations.  
-  - Serializes all SQLite write mutations through a dedicated single-writer MPSC actor owning the sole read-write SQLite connection (`PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;`), while concurrent readers pull from a read-only connection pool (`r2d2` / `deadpool-sqlite`).  
-- **Subsystem 4 — Extraction, Audit & Verification Engine:**  
-  - Runs local ONNX embedding (`fastembed` with 384-dim `BGESmallENV15`, or 768-dim `NomicEmbedTextV15` with Matryoshka truncation to 384 dimensions and L2 re-normalization to match `float[384]` `sqlite-vec` tables) and optional top-20 cross-encoder reranking inside `tokio::task::spawn_blocking`.  
-  - Executes cross-scope 3-tier entity resolution across the inherited scope chain \[`session`, `project`, `role`, `global_org`\] (exact canonical/alias lookup \-\> 64-permutation Blake3 MinHash 3-gram Jaccard similarity `>= 0.82` \-\> batched LLM tie-breaking), Retain 4-network extraction, 2PC commit/rollback coordination, Discounted Beta-Bernoulli Bandit updates, and Blind Counterfactual Model-Upgrade Auditing.  
-- **Subsystem 5 — Embedded Single-File SQLite Storage Kernel & Day-0 Indexer:**  
-  - Unifies `nodes`, `node_aliases`, `mem_scenes`, `vec_mem_scenes`, `memory_edges`, `prospective_watchpoints`, `fts_memory_edges`, `vec_memory_edges`, `episodes`, `working_memory_blocks`, and `cold_tool_blobs` in a single `.db` file, with automatic SQLite AFTER INSERT/UPDATE triggers that synchronize active edges and purge expired, invalidated, or tombstoned edges from both FTS5 and sqlite-vec virtual indexes so superseded records never starve top-K KNN recall windows.  
-  - Includes a deterministic Day-0 Static Manifest Indexer that parses `Cargo.toml`, `package.json`, and `ADR/*.md` files on workspace attach to seed initial ontological edges (`DEPENDS_ON`, `REQUIRES_RUNTIME`) and Blake3 file hashes with zero LLM tokens.
+### 1. Scope and subsystems
 
-### 2\. Four-Layer Behavioral Memory Taxonomy
+- **In scope: the memory service.** `[RC-1]`
+  - Storage kernel with a swappable storage port: embedded SQLite (default), in-memory (tests and
+    ephemeral use), Postgres with pgvector (shared and multi-host deployments). `[RC-9]`
+  - Read services: session context (rules and working memory) with a stable content hash, hybrid
+    recall within a token budget, transitive rule-conflict checks, structured listing.
+  - Write services: direct structured writes, transcript retention, corrections, deletion, rules,
+    working memory, watchpoints, outcome feedback.
+  - Ingestion: redaction, a durable episode queue with crash-safe leases, an extraction protocol for
+    external workers, a validator that is the only path from model output to stored memory, entity
+    resolution, staging until verification.
+  - Maintenance: expiry, retention, index rebuilds, re-embedding on model change, entity
+    consolidation, epochs.
+- **Out of scope for the service** `[RC-1]`: running the agent's LLM conversation, assembling its
+  prompt, managing KV caches, pruning a harness's tool outputs, and spawning sub-agents (the earlier
+  "Primary Orchestrator / Context Firewall" and "Stateless Execution Delegate Pool" subsystems).
+  Hosts own these. The service must make prefix-stable prompting easy: the session context block is
+  deterministic and carries an `etag`. An optional context kit (tool-output pruner, cold blob store,
+  bounded blob inspection, prefix builder) may be delivered later as a separate crate.
+- **Concurrency** `[RC-6]`: all writes of a request are atomic; one writer per process; SQLite file
+  locks serialize writers across processes; readers never block; no LLM, embedding or network call
+  inside a write transaction. A retained transcript is searchable by the next request in any
+  process (durable episodes, no in-memory ring buffer, no injection of raw unindexed transcripts
+  into prompts).
+- **Embeddings** `[RC-8]`: optional. When enabled, run locally (default adapter in pure Rust) or
+  through a configured endpoint. Every vector belongs to an identified embedding space (model,
+  weights hash, dimensions, pooling, prefixes, truncation); vectors of different spaces are never
+  compared; a model change triggers a resumable re-embedding with an atomic switch. Models are
+  installed explicitly and verified by hash; nothing is downloaded at build time or first use.
+- **Entity resolution** across the caller's view of banks: exact name or alias, then bounded fuzzy
+  matching (MinHash LSH, Jaccard ≥ 0.82 by default), then the extractor's choice among offered
+  candidates.
+- **Day-0 manifest indexer**: on request, seed a project bank from workspace manifests (Cargo,
+  npm, Python) and ADR titles with structural facts and file content hashes, using real parsers,
+  bounded and path-safe, with zero LLM tokens.
 
-- **Core Working Memory (Pinned KV Prefix RAM):** Backed by `working_memory_blocks` using the Dual-Zone Snapshot & Delta Protocol (`committed_content` frozen in Zone 1 at session start; mid-session edits staged in Zone 2 `<working_memory_session_deltas>` and compacted into Zone 1 on session boundaries or high-watermark pruning) so mid-session self-edits never invalidate the historical KV prefix cache.  
-- **Episodic Memory (Append-Only Event Log):** Backed by the `episodes` table with atomic worker lease acquisition and edge provenance linking (`source_episode_ids_json`).  
-- **Semantic Memory (Bi-Temporal Epistemic Property Graph):** Distilled facts, entity profiles, relationships, and time-bounded Foresight windows tracking real-world validity (`valid_at_ms`, `invalid_at_ms`) and transaction history (`created_at_ms`, `expired_at_ms`).  
-- **Procedural Memory (Outcome-Verified Heuristics & Skills):** Reusable coding patterns, recovery playbooks, and framework recipes tagged with `creator_model_gen`, `stack_version_tag`, and empirical bandit utility scores.
+### 2. Memory layers
 
-### 3\. The 12 Core & Multi-Year Resilience Primitives
+- **Working memory (notes)**: named sections per bank with a committed text and a staged delta.
+  Mid-session edits change only the delta; the committed text (and the context `etag`) changes
+  only on an explicit commit, typically at a session boundary. Set, append, clear and commit are
+  defined; sizes are budgeted. `[RC-1]`
+- **Episodic memory**: append-only, redacted transcripts with per-message source trust, searchable
+  on commit, linked as provenance to every item extracted from them, with a retention period.
+- **Semantic memory**: a bi-temporal graph of claims (facts, preferences, plans) with world-time
+  validity (`valid_from`, `valid_to`) and transaction time (`recorded_at`, `retired_at`), kept as two
+  separate axes (see primitive 1).
+- **Procedural memory**: heuristics tagged with the stack they depend on and the bank epoch in which
+  they were recorded, with outcome-based utility.
 
-1. **Bi-Temporal Property Graph & EverMemOS Foresight Expiry:** Every edge tracks real-world validity (`valid_at_ms`, `invalid_at_ms`) alongside transaction history (`created_at_ms`, `expired_at_ms`). Prospective plans and temporary states (such as deployment freezes) set `is_foresight = 1` and an explicit `invalid_at_ms` boundary so SQLite automatically drops expired temporary states at the index level without requiring a follow-up invalidation turn.  
-2. **Hindsight Four-Network Epistemic Classification:** Separates records into `World` (objective facts), `Experience` (first-person agent execution history), `Opinion` (evolving beliefs/preferences with damped confidence `c in [0.0, 1.0]`), and `Observation` (preference-neutral entity summaries) grouped into online `MemScene` centroid clusters (`O(D)` L2-normalized centroid assimilation).  
-3. **Four-Way Hybrid Reciprocal Rank Fusion (RRF) Recall:** Executes parallel lexical (`FTS5` BM25), semantic (`sqlite-vec` exact SIMD scan), and 2-hop graph traversal passes inside a single SQLite read transaction in under 15ms, weighted by confidence, Foresight priority (`1.15x`), and bandit utility.  
-4. **Defeasible Authority Tiers (Epistemic Precedence Hierarchy):**  
-   - **Tier 0 (`authority_tier = 4`, Sovereign Invariant):** Hard user laws, safety mandates, and architectural bans ("Peanut Allergy" rules). Unconditionally overrides LLM parametric knowledge and is immune to model-upgrade decay or bandit eviction.  
-   - **Tier 1 (`authority_tier = 3`, Environment Fact):** Verified bi-temporal system state and active Foresight intervals.  
-   - **Tier 2 (`authority_tier = 2`, Damped Preference):** Soft stylistic and architectural priors that reinforce or decay with evidence.  
-   - **Tier 3 (`authority_tier = 1`, Procedural Heuristic):** Model-era workarounds and framework patterns subject to model-upgrade quarantine and bandit eviction.  
-5. **Push-Based Pre-Inference Constraint Gating:** Mandatory pre-inference hook matching candidate domain entities against Tier 0 Sovereign Invariants and active Foresight rules before token generation.  
-6. **Transitive Ontological Subsumption ("The New Peanut Detector"):** Links newly introduced libraries, tools, services, or concepts to parent taxonomic nodes (`IS_A`, `CONTAINS`, `REQUIRES_RUNTIME`, `DEPENDS_ON`, `USES_PROTOCOL`). A 3-hop recursive SQLite CTE joins across the active scope chain (session, project, role, global\_org) by both node\_id and normalized canonical entity name so project-scoped dependencies automatically resolve against global\_org Tier 0 Sovereign Invariants (`authority_tier = 4`) and fire a Pre-Action Conflict Interrupt (`<transitive_conflict_alerts>`).  
-7. **Epoch-Tagged Leases & Blind Counterfactual Model-Upgrade Auditing:** Tier 3 heuristics store `creator_model_gen` and `stack_version_tag`. Upon an LLM or framework upgrade, older Tier 3 rows flip to `SuspectStaleEpoch` (`audit_state = 2`). A background Counterfactual Auditor forces the upgraded model to generate a blind zero-shot baseline solution first, evaluates the counterfactual harm delta, and tombstones obsolete workarounds (`DeprecatedByUpgrade`, `audit_state = 3`).  
-8. **Epistemic Trust Rings & Provenance Taint Tracking:** Assigns protection rings to all ingested inputs:  
-   - **Ring 0 (Authenticated Human Principal):** Sole authority able to create, modify, or revoke Tier 0 Sovereign Invariants.  
-   - **Ring 1 (Deterministic System Oracle):** Trusted local compiler, test runner, and git/DB introspection; mutates Tier 1 Environment Facts and drives 2PC commit/abort transitions.  
-   - **Ring 2 (Internal Agent Synthesis):** Capped at Tier 2 Preferences and Tier 3 Procedural Heuristics.  
-   - **Ring 3 (Untrusted External Content):** Web scrapes, external docs, and logs; quarantined from invalidating Ring 0, 1, or 2 state.  
-9. **Two-Phase Commit (2PC) Staging & Multi-Armed Bandit Utility Eviction:**  
-   - **2PC Write Staging:** New Tier 2/3 memories enter SQLite in `StagedProposed` (`lifecycle_state = 1`) bound to `staged_trajectory_id`. They promote to `CommittedActive` (`2`) only when a Ring 1 or Ring 0 verification oracle passes, or roll back to `AbortedRolledBack` (`5`) on failure or timeout.  
-   - **Discounted Beta-Bernoulli Bandit:** Initializes newly committed memories at an optimistic prior (`alpha_0 = 2.0`, `beta_0 = 1.0` \=\> `mu_0 = 0.667`) and decays accumulated evidence toward the uninformative Laplace prior floor (`alpha_base = 1.0`, `beta_base = 1.0`) with decay `gamma = 0.97` and asymmetric loss penalty `kappa = 1.50`: `alpha_m(t) = 1.0 + gamma * (alpha_m(t-1) - 1.0) + a_m * y` and `beta_m(t) = 1.0 + gamma * (beta_m(t-1) - 1.0) + a_m * (1 - y) * kappa`. Tracks effective post-commit sample weight `n_eff = max(0.0, (alpha_m + beta_m) - 3.0)`, multiplies RRF scores by an Upper Confidence Bound (`U_UCB`), demotes underperforming memories (`n_eff >= 2.0` and `mu < 0.45`) to `ProbationDecayed` (`3`), and permanently evicts (`EvictedTombstoned`, `4`) any Tier 2/3 memory where `authority_tier <= 2`, `n_eff >= 4.0`, and the 80% one-sided survival bound `UCB_survive = mu + 0.8416 * sigma < 0.40` (deterministically evicting a failing heuristic on its 3rd consecutive full loss).  
-10. **Merkle / Blake3 File & AST Content-Hash Anchoring:** Attaches `(anchor_file_path, anchor_ast_symbol, anchor_blake3_hash)` pointers to code facts; sub-millisecond filesystem checks during recall detect out-of-band IDE edits.  
-11. **Prospective Memory via Event-Condition-Action (ECA) Watchpoints:** Stores deferred obligations ("next time we touch the billing module, update the rounding mode") as deterministic tripwires keyed on `trigger_entity_id`, `trigger_file_glob`, or `trigger_tool_name`.  
-12. **Four-Level Lexical Scope Chains & Graph Lineage Morphisms:**  
-    - **Lexical Scope Chain:** Partitions `bank_id` across `Global_Org -> Role_Skill -> Project_Workspace -> Ephemeral_Session` with single-query read overlays and Copy-on-Write (CoW) promotion of high-win (`alpha_wins >= 6.0`, `mu >= 0.80`) generalized project heuristics up to reusable `Role_Skill` scope.  
-    - **Graph Lineage Morphisms:** Tracks multi-year architectural refactors via `SPLIT_INTO`, `MERGED_INTO`, and `RENAMED_TO` edges so historical multi-hop queries resolve cleanly across service splits and renames.
+### 3. Primitives
 
-### 4\. Query-Side Benchmark Closers
+1. **Bi-temporal claims and time-bounded expiry.** Superseding a claim (the world changed) ends its
+   validity and keeps it as history; retracting a claim (it was wrong) withdraws it from all
+   non-audit reads. Time-bounded claims (plans, freezes; earlier "Foresight") carry an explicit end
+   and leave current reads the moment it passes, with no write. Current reads never return
+   superseded or retracted claims; history (`as_of`) reads return what was valid at that time.
+2. **Four-network classification** (`world`, `experience`, `opinion`, `observation`) kept as an
+   optional `kind`; opinions carry a confidence in [0, 1] updated by evidence. Online scene
+   (MemScene) clustering is deferred until evaluation shows a benefit. `[RC-16]`
+3. **Hybrid recall.** Lexical, vector (when available) and graph candidates fused by weighted
+   reciprocal rank fusion, adjusted by trust, confidence, utility, status and time-boundedness, with
+   graph expansion seeded from entities in the query and from the top lexical and vector hits.
+   Performance per [architecture §8](../agent-memory-architecture.md#8-scale-envelope-and-performance-budgets). `[RC-5]`
+4. **Authority levels** `[RC-3]`, by precedence: `rule` (earlier Tier 0, "sovereign invariant"),
+   `fact` (Tier 1), `preference` (Tier 2), `heuristic` (Tier 3). Named on the wire; no inverted
+   numbering. Rules are never dropped by a budget, never down-weighted, never quarantined, never
+   evicted.
+5. **Rule delivery and pre-action checks** `[RC-4]`. Every applicable rule is delivered: `always`
+   rules in the session context, `on_match` rules whenever their entities are in play. A
+   deterministic `check` reports conflicts before an action. The service guarantees delivery and
+   checking; it cannot guarantee that a model obeys, so hosts that need enforcement gate on `check`.
+6. **Transitive conflict detection.** A bounded walk (depth ≤ 3) over current structural edges
+   (`IS_A`, `CONTAINS`, `DEPENDS_ON`, `REQUIRES_RUNTIME`, `USES_PROTOCOL`, `MERGED_INTO`,
+   `RENAMED_TO`) from candidate entities, across the caller's view, matching forbid rules by their
+   target (not their subject), returning the path trace. Unknown entities are reported as
+   unresolved, never as safe. Callers may supply proposed edges for entities the memory has not
+   seen.
+7. **Epochs and upgrade quarantine** `[RC-11]`. Each bank has an epoch, bumped on a model or stack
+   upgrade (optionally scoped to a stack such as `svelte@`). Heuristics from older epochs become
+   `suspect`: shown separately and down-weighted until restored, retracted, or judged by an optional
+   counterfactual auditor (blind baseline first, then comparison).
+8. **Trust and provenance** `[RC-2]` `[RC-3]`. Trust classes `principal` (authenticated person) >
+   `system` (deterministic oracle) > `agent` > `external` (untrusted content). Trust comes from the
+   transport and from per-message sources, never from a caller-supplied flag. Only principals write,
+   confirm or retract rules. A writer may supersede or retract only items of equal or lower trust.
+   External content is stored and shown only as fenced, untrusted data, and its structural edges can
+   produce conflict warnings, never blocks. Agents may write facts; their trust label travels with
+   them.
+9. **Staging and utility.** Preferences and heuristics written under a trajectory stay `staged`
+   until the trajectory resolves (success → active; failure, timeout, abandonment → aborted;
+   inactivity TTL default 24 h `[RC-13]`). Utility for preferences and heuristics follows a discounted
+   Beta-Bernoulli model (prior α = 2, β = 1; decay γ = 0.97; loss weight κ = 1.5) fed by explicit
+   feedback and trajectory outcomes on items the caller used; low utility moves an item to
+   probation and then to a reversible eviction (defaults: probation at ≥ 2 observations and mean
+   < 0.45; eviction at ≥ 3 observations and mean + 0.8416·σ < 0.40). Thresholds are calibrated by
+   evaluation.
+10. **Content-hash anchors.** Claims about code may carry a workspace-relative file path, a blake3
+    hash and a symbol label; recall can verify the anchors of the items it returns and mark stale
+    ones.
+11. **Prospective memory (watchpoints).** Deferred obligations fire when an entity, a file glob or a
+    tool is touched, and are completed explicitly.
+12. **Banks, views and lineage** `[RC-12]`. Memory is partitioned into banks (organization, team,
+    project, role, agent, session, user); a request reads an ordered view of banks and writes to
+    banks it is granted. More specific banks win for single-valued predicates; rules apply from any
+    bank in the view. Promotion of verified project heuristics to a role bank is explicit and
+    approved. Lineage edges (`SPLIT_INTO`, `MERGED_INTO`, `RENAMED_TO`) keep history across
+    refactors.
 
-- **Structured SQL Aggregation Escape Hatch:** Pre-retrieval intent classification routes counting, exhaustive listing, and chronological timeline queries to deterministic read-only SQLite aggregations (`COUNT`, `GROUP BY`, `ORDER BY valid_at_ms ASC`) rather than fixed Top-K RRF chunks.  
-- **Two-Stage Relative Temporal Anchor Resolution:** Queries with relative temporal clauses ("the week after the Redis rollback") resolve the anchor timestamp `t_anchor` in Pass 1 and execute bounded window recall `[t_anchor - delta, t_anchor + delta]` in Pass 2\.  
-- **Vector-Seeded Spreading Activation:** Automatically seeds the 2-hop graph CTE from the subject and object endpoints of the top-5 `sqlite-vec` semantic hits when the prompt describes symptoms without explicit entity names.  
-- **Background Connected-Component Entity Consolidation:** Periodic `Reflect` jobs merge fragmented entity aliases (`cosine > 0.88` within the same `entity_kind`) using `MERGED_INTO` lineage edges.
+### 4. Query capabilities `[RC-7]`
 
-### 5\. Standalone CLI Surface (`agent-memory`)
+- **Structured listing, counts and timelines** with filters on authority, subject, predicate, tags,
+  text and validity windows, including a window around a referenced item (replaces natural-language
+  intent routing and the two-pass temporal anchor).
+- **Vector-seeded graph expansion** for symptom-style questions without explicit entity names.
+- **Background entity consolidation** merging duplicate entities through a lineage pointer and a
+  `MERGED_INTO` claim, without rewriting history.
 
-This requirement introduces a dedicated `agent-memory` CLI surface and embeddable Rust library API with on-demand `--schema` introspection:
+### 5. Interfaces `[RC-10]`
 
-- `agent-memory recall --query <text> [--scope <session|project|role|global>] [--token-budget <tokens>] [--at-ms <timestamp>]`: Executes the pre-inference conflict gate, ECA watchpoint tripwire check, Merkle file-hash drift verification, and 4-way RRF recall, returning the framed `<epistemic_memory_context>` payload.  
-- `agent-memory check-conflicts --entities <csv_names>`: Runs the 3-hop recursive CTE ontological subsumption check against Tier 0 Sovereign Invariants and outputs any transitive conflict chains.  
-- `agent-memory retain --episode-file <path> --trust-ring <0|1|2|3> [--trajectory-id <uuid>]`: Enqueues a completed episode into the In-Flight Ring Buffer and async MPSC Librarian for extraction, ontological linking, and 2PC staging.  
-- `agent-memory commit-2pc --trajectory-id <uuid> --verdict <success|failure|timeout>`: Triggers Phase-2 Oracle promotion (`StagedProposed -> CommittedActive`) or rollback (`AbortedRolledBack`) and records attributed bandit win/loss outcomes.  
-- `agent-memory watchpoint add|list|fulfill`: Manages Event-Condition-Action prospective memory tripwires on entities, file globs, and tools.  
-- `agent-memory audit-upgrade --new-model-gen <int> [--stack-tags <csv>]`: Quarantines older Tier 3 procedural heuristics into `SuspectStaleEpoch` and runs the Blind Counterfactual Upgrade Auditor.  
-- `agent-memory bootstrap-manifest --workspace <path>`: Runs the Day-0 Static Manifest Indexer over `Cargo.toml`, `package.json`, and `ADR/*.md` files.  
-- `agent-memory working-memory set|append|compact --section <key> [--content <text>]`: Stages mid-session working memory updates in Zone 2 or folds staged deltas into the pinned Zone-1 snapshot.  
-- `agent-memory inspect-blob --sha256 <hex> [--start-line <n>] [--end-line <m>]`: Rehydrates a bounded slice (capped at 120 lines per call) of a pruned tool result from `cold_tool_blobs`.  
-- `agent-memory daemon [--socket <path>]` / `agent-memory worker --drain`: Runs the persistent Unix socket Librarian daemon or drains queued `episodes` in background CLI auto-drain mode.  
-- `agent-memory bench --suite <longmemeval|beam|compaction|arena> --trace-file <path> [--block-size-tokens <16|64>]`: Runs the deterministic VirtualSimClock evaluation harness and outputs block-aligned KV-Cache Hit Rate (`CHR`), Cost-Weighted Token Load (`CWTL`), Authority-Weighted `NDCG@K`, Sovereign Invariant Recall (`SIR`), Bi-Temporal Purity Score (`BPS`), and `p50/p95/p99` recall latencies.
+- One canonical operation contract with JSON schemas, a closed error model and a versioning policy,
+  exposed through: a Rust library, a one-shot CLI with a JSON envelope (`{ok, data, meta, error}`,
+  exit codes 0/1/2), a stdio JSON-lines server for hosts, an optional Unix-socket server and an
+  optional MCP server. Details: [interfaces](../agent-memory-interfaces.md).
+- The CLI is self-describing: `--help`, `help <op>`, `schema <op>`, `guide`; outputs are stable and
+  small (short refs, compact text rendering, token budgets).
+- Core operations: `context`, `recall`, `check`, `remember`, `retain`, `revise`, `forget`,
+  `feedback`, `trajectory.resolve`, `list`, `get`, `rule.*`, `note.*`, `watch.*`, `bank.*`,
+  `extract.*`, `epoch.bump`, `maintain`, `export`, `import`, `model.*`, `ingest.manifests`,
+  `status`, `hello`, `schema`.
+- Earlier commands map as follows: `recall` and `check-conflicts` → `recall`, `check`; `retain
+  --trust-ring` → `retain` (no trust flag); `commit-2pc` → `trajectory.resolve`; `watchpoint` →
+  `watch.*`; `audit-upgrade` → `epoch.bump` (+ auditor in P4); `bootstrap-manifest` →
+  `ingest.manifests`; `working-memory` → `note.*`; `daemon` and `worker --drain` → `serve` and
+  `worker`; `inspect-blob` → context kit (deferred); `bench` → separate `agent-memory-bench` binary.
+- Data portability: a versioned, streamed export format that moves memory between backends.
 
-### 6\. Verification, Testing & Benchmark Suite
+### 6. Verification
 
-- **Eight Deterministic `cargo test` Canaries (Zero-LLM CI Gate):**  
-  1. *Transitive "New Peanut" Conflict Canary:* Verifies 3-hop recursive CTE interception when a newly proposed tool transitively requires a forbidden Tier 0 runtime.  
-  2. *Foresight Auto-Expiry Canary:* Verifies `1.15x` priority boost before `invalid_at_ms` and zero leakage the millisecond `now_ms` passes expiry.  
-  3. *Bi-Temporal Contradiction & History Audit Canary:* Verifies write-time invalidation of superseded edges (and automatic `FTS5` removal via trigger) alongside point-in-time historical recovery.  
-  4. *Model-Upgrade Quarantine Canary:* Verifies instant transition of older Tier 3 heuristics to `SuspectStaleEpoch` upon model generation bump while Tier 0 Sovereign Invariants remain `ActiveVerified`.  
-  5. *Bandit Three-Loss Eviction & Subject False-Positive Canary:* Verifies deterministic eviction on the 3rd consecutive full loss under the Laplace-floor Bandit model and confirms edges pointing to a protected subject service do not trigger false-positive Tier 0 blocks.  
-  6. *Dual-Zone Working Memory Delta Isolation Canary:* Verifies mid-session working memory edits appear in Zone 2 `<working_memory_session_deltas>` while keeping the pinned Zone-1 snapshot byte-for-byte unchanged until explicit compaction.  
-  7. *Crash-Safe Episode Lease Recovery & Matryoshka L2 Norm Canary:* Verifies 60-second atomic lease recovery after a worker crash, XML escaping in `<in_flight_unindexed_turns>`, and unit L2 re-normalization after 768-to-384 Matryoshka vector truncation.  
-  8. *CompactionBench KV-Prefix Stability & Bi-Temporal Purity Canary:* Verifies `>= 85%` cumulative block-aligned Longest Common Prefix (`LCP_16`) KV-cache hit rate across 20 tool-heavy coding turns and enforces quadratic Bi-Temporal Purity Score (`BPS`) penalties whenever a superseded historical edge leaks into active recall.  
-- **Target KPIs & Benchmarks:** Cuts active prompt footprint by 70% to 90% (3,500 to 7,000 tokens per turn), maintains sub-15ms p95 hybrid retrieval latency at 100k+ nodes, and targets 95%+ recall and action guidance across `LongMemEval-M` (1.5M tokens), `BEAM` (10M tokens), `CompactionBench`, and `MemoryArena`.
+- **Deterministic CI suites with no live LLM** `[RC-15]`: temporal (supersession, retraction,
+  expiry, history), rules and conflicts (transitive paths, subject non-conflicts, external
+  downgrade, unresolved entities), retrieval (graded relevance, regression thresholds), governance
+  (trust caps, injection attempts, utility, epochs, isolation), structured queries; plus interface
+  contract, queue recovery, notes, migration, export/import and crash tests. Gates include rule
+  recall = 1.0, contradiction leakage = 0 for current reads, conflict precision and recall = 1.0.
+  Details: [evaluation](../agent-memory-evaluation.md).
+- **Performance** `[RC-5]`: budgets per operation at 10k, 100k and 1M items, measured on reference
+  hardware at phase exits.
+- **External datasets** (LongMemEval, BEAM, others once confirmed): tracked with retrieval and QA
+  metrics reported separately against baselines; targets set by the owner after a first baseline.
 
-## User Experience & Elegance
+## Experience requirements
 
-- **Zero-Daemon Single-Binary Simplicity:** The entire memory engine compiles directly into the Rust binary with bundled SQLite, `FTS5`, `sqlite-vec`, and local ONNX embeddings (`fastembed`), requiring zero Docker containers, external graph servers, or Python sidecars.  
-- **Invisible Zero-Latency Ingestion:** All entity extraction, ontology linking, opinion confidence updates, and scene clustering execute asynchronously over a bounded single-writer Tokio `mpsc` actor backed by an In-Flight Ring Buffer so user interactions never stall on memory writes.  
-- **Calm, Sovereign Predictability:** Users state a hard architectural rule or preference once and trust that it will never be forgotten after context compaction, never be silently overridden by an LLM's pre-training weights, and never poison future model upgrades with obsolete workarounds.  
-- **Transparent Epistemic Framing:** When an agent blocks a dependency due to a transitive conflict or flags a legacy heuristic after a model upgrade, it cites the exact sovereign rule and transitive path trace (`Candidate -> [REQUIRES_RUNTIME] -> Forbidden_Runtime`), making agent reasoning inspectable and trustworthy.
+- **Single binary, zero required services**: the default build runs from one executable and one
+  SQLite file with no container, graph server, Python sidecar, network access or model download.
+  Heavy capabilities (local embeddings, HTTP extractors, Postgres, MCP) are features and opt-in
+  configuration.
+- **Non-blocking learning**: retaining a transcript returns immediately; extraction runs
+  asynchronously in a worker and never on a read path.
+- **Predictable rules**: a rule stated once by a person is never dropped from delivery, never
+  silently weakened by utility or upgrades, and is checked transitively before actions; rules
+  inferred from conversation are proposals until a person confirms them. `[RC-14]`
+- **Explainable answers**: conflicts cite the rule and the path (`Docling -REQUIRES_RUNTIME->
+  Python_Runtime`); every item carries its trust, bank, validity and provenance; suspect and
+  untrusted content is labelled as such.
+- **Easy for agents**: about ten verbs, self-describing help and schemas, short refs, a compact
+  text form, strict input validation with actionable errors.
+- **Private by default**: secrets are redacted before storage; transcripts expire; anything can be
+  forgotten for good.
