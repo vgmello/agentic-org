@@ -252,22 +252,14 @@ export class ActivityFeedController {
 		showLoading: boolean,
 		err: unknown,
 		isActive: () => boolean,
-		getNextQuery: () => ActivityQuery,
+		catchUp: () => void,
 		fallbackMessage: string
 	): void {
 		if (!showLoading && channel.phase === 'ready') {
 			channel.inFlight = false;
 			if (channel.pendingReconcile && isActive()) {
 				channel.pendingReconcile = false;
-				this.fetchChannel(
-					channel,
-					id,
-					getNextQuery(),
-					false,
-					isActive,
-					getNextQuery,
-					fallbackMessage
-				);
+				catchUp();
 			} else {
 				channel.pendingReconcile = false;
 				channel.catchupFailedOrg = id;
@@ -278,15 +270,7 @@ export class ActivityFeedController {
 		}
 		if (channel.pendingReconcile && isActive()) {
 			channel.pendingReconcile = false;
-			this.fetchChannel(
-				channel,
-				id,
-				getNextQuery(),
-				false,
-				isActive,
-				getNextQuery,
-				fallbackMessage
-			);
+			catchUp();
 			return;
 		}
 		channel.applyHardFailure(id, showLoading, err, fallbackMessage);
@@ -308,6 +292,16 @@ export class ActivityFeedController {
 		const read = this.conversationAccess.begin(id);
 		const reportedDenials: (string | undefined)[] = [];
 		const inScope = () => !this.isStaleOrg(id) && this.conversationAccess.isInScope(read);
+		const catchUp = () =>
+			this.fetchChannel(
+				channel,
+				id,
+				getNextQuery(),
+				false,
+				isActive,
+				getNextQuery,
+				fallbackMessage
+			);
 		const onInboxDenied = (coverage: OpenMailboxCoverage) =>
 			inScope() && this.pruneChat(this.conversationAccess.reconcileInbox(read, coverage));
 		const onChatAccess = (observation: ActivityChatAccess) => {
@@ -329,15 +323,7 @@ export class ActivityFeedController {
 				this.nowMs = Date.now();
 				if (channel.pendingReconcile && isActive()) {
 					channel.pendingReconcile = false;
-					this.fetchChannel(
-						channel,
-						id,
-						getNextQuery(),
-						false,
-						isActive,
-						getNextQuery,
-						fallbackMessage
-					);
+					catchUp();
 				} else {
 					channel.pendingReconcile = false;
 					channel.reconnectPendingFetch = false;
@@ -352,7 +338,7 @@ export class ActivityFeedController {
 					showLoading,
 					err,
 					isActive,
-					getNextQuery,
+					catchUp,
 					fallbackMessage
 				);
 			});
