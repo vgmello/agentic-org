@@ -690,3 +690,80 @@ echo '{{"jsonrpc":"2.0","id":3,"result":{{"stopReason":"end_turn","usage":{{"inp
         "contributing team standard leaked into project task wake: {task_turn}"
     );
 }
+
+#[test]
+fn unconfigured_agent_transcript_redacts_raw_vault_secrets() {
+    let office: Arc<Office> = Arc::new(Office::for_test(TestOffice::default()));
+    let owner_id = office.owner_member_id().to_owned();
+    let snap = office.org_snapshot().unwrap();
+    let hr_agent_id = snap
+        .members
+        .iter()
+        .find(|m| m.kind == org_proto::org::MemberKind::Agent)
+        .expect("built-in HR agent exists")
+        .id
+        .clone();
+    assert!(office.load_agent_execution(&hr_agent_id).unwrap().is_none());
+
+    let conn_id = new_uuid_v7();
+    let req = Request::new::<ProviderConnectionCreate>(
+        1,
+        &ProviderConnectionCreateParams {
+            command_id: new_uuid_v7(),
+            connection_id: conn_id.clone(),
+            default_profile_id: new_uuid_v7(),
+            key: "claude-redact".into(),
+            name: "Claude Redact".into(),
+            provider_type: "anthropic".into(),
+            auth_mode: "api_key".into(),
+            subscription_identity: None,
+            runtime_driver: "claude-code".into(),
+            endpoint_url: None,
+            max_concurrent_turns: 1,
+        },
+    )
+    .unwrap();
+    assert!(matches!(
+        office
+            .dispatch_hiring_rpc(Some(&owner_id), &req)
+            .unwrap()
+            .outcome,
+        org_proto::Outcome::Result(_)
+    ));
+
+    let raw_secret = "opaque-vault-value-778899";
+    let home = office.ensure_private_home(&hr_agent_id).unwrap();
+    let proj_dir = home.join(".claude/projects/-workspace");
+    fs::create_dir_all(&proj_dir).unwrap();
+    fs::write(
+        proj_dir.join("sess-hr-2.jsonl"),
+        format!(
+            r#"{{"type":"user","timestamp":"2026-11-22T04:00:00Z","message":{{"role":"user","content":"token {raw_secret}"}}}}"#
+        ),
+    )
+    .unwrap();
+
+    let sock_dir = tempfile::tempdir().unwrap();
+    let manager = SessionManager::new(
+        Arc::clone(&office),
+        SessionManagerConfig::production(sock_dir.path().join("office.sock")),
+    );
+    manager
+        .enrollment()
+        .vault()
+        .store_wrapped(&conn_id, "anthropic", raw_secret.as_bytes(), None, None)
+        .unwrap();
+    let tx = manager
+        .read_session_transcript(
+            &owner_id,
+            &org_proto::sessions::MemberSessionTranscriptParams {
+                employee_id: Some(hr_agent_id),
+                session_id: Some("sess-hr-2".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let text = serde_json::to_string(&tx).unwrap();
+    assert!(text.contains("token"), "{text}");
+    assert!(!text.contains(raw_secret), "{text}");
+}

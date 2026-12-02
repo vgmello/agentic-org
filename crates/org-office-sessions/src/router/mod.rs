@@ -649,7 +649,7 @@ fn profile_connection_ids(profile: &ModelProfile) -> Vec<&str> {
 }
 
 /// The one unarchived profile with a ready connection here, run on that connection's first
-/// confirmed model in discovery order; `None` when zero or several profiles qualify.
+/// confirmed model by model ID; `None` when zero or several profiles qualify.
 fn sole_ready_profile(office: &Office) -> Result<Option<EffectiveExecution>, ApiError> {
     let now_ms = office.current_time_ms();
     let profiles = office
