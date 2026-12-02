@@ -358,7 +358,7 @@ impl SessionManager {
         let employee = self.require_agent(target)?;
         let home = self.office.agent_private_home_path(employee.id.as_str());
         let live_sid = self.live_runtime_session_id(employee.id.as_str());
-        let secrets = self.active_redaction_secrets(employee.id.as_str());
+        let secrets = self.redaction_secrets()?;
         let refs: Vec<&str> = secrets.iter().map(|s| s.as_str()).collect();
         Ok(crate::transcript::list_agent_sessions(
             employee.id.as_str(),
@@ -418,7 +418,7 @@ impl SessionManager {
                 .map(|n| n as usize)
                 .unwrap_or(crate::transcript::DEFAULT_TRANSCRIPT_LIMIT),
         };
-        let secrets = self.active_redaction_secrets(employee.id.as_str());
+        let secrets = self.redaction_secrets()?;
         let refs: Vec<&str> = secrets.iter().map(|s| s.as_str()).collect();
         crate::transcript::load_agent_transcript(
             employee.id.as_str(),
@@ -433,42 +433,31 @@ impl SessionManager {
         .ok_or_else(|| ApiError::new(ErrorCode::NotFound, "session transcript not found"))
     }
 
-    pub(crate) fn active_redaction_secrets(
-        &self,
-        employee_id: &str,
-    ) -> Vec<zeroize::Zeroizing<String>> {
+    /// Redacts the active tokens plus every connection's vault secrets: a member may have run on
+    /// an earlier credential (unconfigured, then configured, or reconfigured). Fails closed.
+    pub(crate) fn redaction_secrets(&self) -> Result<Vec<zeroize::Zeroizing<String>>, ApiError> {
+        let storage = || ApiError::new(ErrorCode::StorageError, "could not load redaction secrets");
         let mut secrets: Vec<zeroize::Zeroizing<String>> = self
             .bindings
             .active_tokens()
             .into_iter()
             .map(zeroize::Zeroizing::new)
             .collect();
-        // An unconfigured member runs on whichever profile is the sole ready one at launch, which
-        // can change before a later read, so redact every connection's secrets.
-        let conn_ids: Vec<_> = match self.office.load_agent_execution(employee_id) {
-            Ok(Some(exec)) => match self
-                .office
-                .load_model_profile(exec.model_profile_id.as_str())
+        for conn in self
+            .office
+            .load_provider_connections()
+            .map_err(|_| storage())?
+        {
+            if let Some(raw) = self
+                .enrollment
+                .vault()
+                .load_unwrapped(conn.id.as_str())
+                .map_err(|_| storage())?
             {
-                Ok(Some(prof)) => prof
-                    .generated_for_connection_id
-                    .into_iter()
-                    .chain(prof.connection_ids)
-                    .collect(),
-                _ => return secrets,
-            },
-            Ok(None) => match self.office.load_provider_connections() {
-                Ok(conns) => conns.into_iter().map(|c| c.id).collect(),
-                Err(_) => return secrets,
-            },
-            Err(_) => return secrets,
-        };
-        for conn_id in conn_ids {
-            if let Ok(Some(raw)) = self.enrollment.vault().load_unwrapped(conn_id.as_str()) {
                 crate::host_auth::collect_vault_redaction_secrets(&raw, &mut secrets);
             }
         }
-        secrets
+        Ok(secrets)
     }
 
     pub(super) fn live_runtime_session_id(&self, employee_id: &str) -> Option<String> {
