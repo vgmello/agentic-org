@@ -12,8 +12,7 @@ import {
 	extractInboxWorkRefs,
 	extractWorkRefsFromText,
 	filterStreamEntries,
-	formatTelemetryHours,
-	mergeLiveActivityRows
+	formatTelemetryHours
 } from './assembly-model';
 
 const NOW = Date.parse('2026-11-23T12:00:00.000Z');
@@ -1104,105 +1103,6 @@ describe('assembly-model', () => {
 		expect(model.throughput7d.every((d) => d.count === 0)).toBe(true);
 		expect(model.railAgents).toEqual([]);
 		expect(model.needsYouCount).toBe(0);
-	});
-
-	it('merges live activity rows by upsert, filters via matchesQuery, and counts evicted rows in more', () => {
-		const rowRunning: ActivityRow = {
-			id: 'run-1',
-			at: new Date(NOW - 120_000).toISOString(),
-			actor: { id: 'kai', name: 'Kai Sato', kind: 'agent' },
-			kind: 'run',
-			action: 'run',
-			text: 'started run on T-1',
-			teamIds: [],
-			projectIds: ['proj-a'],
-			memberIds: ['kai'],
-			run: {
-				id: 'r1',
-				memberId: 'kai',
-				state: 'running',
-				started_at: new Date(NOW - 120_000).toISOString(),
-				trigger: 'Assigned T-1'
-			}
-		};
-		const rowOlder: ActivityRow = {
-			id: 'work-0',
-			at: new Date(NOW - 300_000).toISOString(),
-			actor: { id: 'ada', name: 'Ada Lovelace', kind: 'agent' },
-			kind: 'work',
-			action: 'task',
-			text: 'created T-0',
-			teamIds: [],
-			projectIds: ['proj-a'],
-			memberIds: ['ada']
-		};
-		const rowSucceeded: ActivityRow = {
-			...rowRunning,
-			at: new Date(NOW - 10_000).toISOString(),
-			text: 'finished run on T-1',
-			run: { ...rowRunning.run!, state: 'succeeded', outcome: 'Done' }
-		};
-		const noisyStatus: ActivityRow = {
-			id: 'status-1',
-			at: new Date(NOW - 5_000).toISOString(),
-			actor: { id: 'kai', name: 'Kai Sato', kind: 'agent' },
-			kind: 'work',
-			action: 'status',
-			text: 'went online',
-			status: true,
-			teamIds: [],
-			projectIds: ['proj-a'],
-			memberIds: ['kai']
-		};
-		const newWork: ActivityRow = {
-			id: 'work-2',
-			at: new Date(NOW - 1_000).toISOString(),
-			actor: { id: 'ada', name: 'Ada Lovelace', kind: 'agent' },
-			kind: 'work',
-			action: 'task-done',
-			text: 'completed T-2',
-			teamIds: [],
-			projectIds: ['proj-a'],
-			memberIds: ['ada']
-		};
-
-		// Upsert replaces run-1 in place; status row is ignored by matchesQuery; limit 2 evicts work-0
-		const merged = mergeLiveActivityRows(
-			[rowRunning, rowOlder],
-			[rowSucceeded, noisyStatus, newWork],
-			{ kind: 'all', project: 'proj-a' },
-			2,
-			0
-		);
-		expect(merged.changed).toBe(true);
-		expect(merged.rows.map((r) => r.id)).toEqual(['work-2', 'run-1']);
-		expect(merged.rows[1].run?.state).toBe('succeeded');
-		expect(merged.more).toBe(1);
-
-		// Buffered older `running` row MUST NOT overwrite a newer terminal `succeeded` snapshot row
-		const snapshotSucceeded: ActivityRow = {
-			...rowSucceeded,
-			at: new Date(NOW - 10_000).toISOString(),
-			run: {
-				...rowSucceeded.run!,
-				state: 'succeeded',
-				ended_at: new Date(NOW - 10_000).toISOString()
-			}
-		};
-		const bufferedOlderRunning: ActivityRow = {
-			...rowRunning,
-			at: new Date(NOW - 10_000).toISOString(),
-			run: { ...rowRunning.run!, state: 'running', ended_at: undefined }
-		};
-		const mergedNoDowngrade = mergeLiveActivityRows(
-			[snapshotSucceeded],
-			[bufferedOlderRunning],
-			{ kind: 'all', project: 'proj-a' },
-			200,
-			0
-		);
-		expect(mergedNoDowngrade.changed).toBe(false);
-		expect(mergedNoDowngrade.rows[0].run?.state).toBe('succeeded');
 	});
 
 	it('derives dedicated Decisions tab stream entries and never falls back to work items when empty', () => {

@@ -44,6 +44,35 @@ describe('FeedChannel state machine', () => {
 		expect(channel.rows?.map((r) => r.id)).toContain('evt-2');
 	});
 
+	it('drops a carried row whose snoozed message is listed again and caps the merged page', () => {
+		const channel = new FeedChannel();
+		channel.beginFetch(true);
+		const snoozed = (id: string, at: string) => ({
+			...makeRow(id, at),
+			snoozedChatMessageId: 'msg-1'
+		});
+		channel.applySuccess('org-1', emptyQuery, {
+			rows: [
+				makeRow('old', '2026-11-27T08:00:00Z'),
+				snoozed('snoozed-old', '2026-11-27T08:01:00Z')
+			],
+			more: 0
+		});
+		const start = Date.parse('2026-11-27T09:00:00Z');
+		const page = Array.from({ length: 199 }, (_, i) =>
+			makeRow(`new-${i}`, new Date(start + i * 1000).toISOString())
+		);
+		channel.beginFetch(false);
+		channel.applySuccess('org-1', emptyQuery, {
+			rows: [...page, snoozed('snoozed-new', '2026-11-27T08:59:00Z')],
+			more: 0
+		});
+		expect(channel.rows).toHaveLength(200);
+		expect(channel.rows?.[0].id).toBe('new-198');
+		expect(channel.rows?.some(({ id }) => id === 'old' || id === 'snoozed-old')).toBe(false);
+		expect(channel.more).toBe(1);
+	});
+
 	it('records hard failures and resets cleanly', () => {
 		const channel = new FeedChannel();
 		channel.beginFetch(false);

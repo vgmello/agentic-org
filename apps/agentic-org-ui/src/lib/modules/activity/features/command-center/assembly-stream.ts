@@ -250,80 +250,30 @@ export function filterStreamEntries(
 	return entries.filter((e) => e.kind === tab);
 }
 
-function isTerminalRunState(state: 'running' | 'succeeded' | 'failed'): boolean {
-	return state === 'succeeded' || state === 'failed';
-}
-
-function compareRunPreference(
-	existingRun: NonNullable<ActivityRow['run']>,
-	incomingRun: NonNullable<ActivityRow['run']>
-): boolean | undefined {
-	const existingTerminal = isTerminalRunState(existingRun.state);
-	const incomingTerminal = isTerminalRunState(incomingRun.state);
-	if (existingTerminal !== incomingTerminal) return incomingTerminal;
-
-	if (existingRun.ended_at && !incomingRun.ended_at) return false;
-	if (!existingRun.ended_at && incomingRun.ended_at) return true;
-	if (existingRun.ended_at && incomingRun.ended_at) {
-		const existingEnd = Date.parse(existingRun.ended_at);
-		const incomingEnd = Date.parse(incomingRun.ended_at);
-		if (!Number.isNaN(existingEnd) && !Number.isNaN(incomingEnd) && incomingEnd !== existingEnd) {
-			return incomingEnd > existingEnd;
-		}
-	}
-	return undefined;
-}
-
-function shouldReplaceActivityRow(existing: ActivityRow, incoming: ActivityRow): boolean {
-	if (existing.run && incoming.run) {
-		const runDecision = compareRunPreference(existing.run, incoming.run);
-		if (runDecision !== undefined) return runDecision;
-	}
-	const existingAt = Date.parse(existing.at);
-	const incomingAt = Date.parse(incoming.at);
-	if (!Number.isNaN(existingAt) && !Number.isNaN(incomingAt) && incomingAt !== existingAt) {
-		return incomingAt > existingAt;
-	}
-	return true;
-}
-
 /**
- * Merges live subscription rows into an existing feed slice via `matchesQuery`, upserting by ID
- * while preserving newer/terminal rows and tracking evicted rows in `more`.
+ * A fresh feed page plus the earlier rows it no longer lists (dropping any that now share a snoozed
+ * chat message with a listed row), newest first and capped at `limit`.
  */
-export function mergeLiveActivityRows(
-	baseRows: readonly ActivityRow[],
-	incomingRows: readonly ActivityRow[],
+export function mergeFeedPage(
+	previous: readonly ActivityRow[] | undefined,
+	page: { rows: readonly ActivityRow[]; more: number },
 	query: ActivityQuery,
-	limit: number,
-	currentMore: number
-): { rows: ActivityRow[]; more: number; changed: boolean } {
-	let rows = [...baseRows];
-	let more = currentMore;
-	let changed = false;
-
-	for (const incoming of incomingRows) {
-		if (!matchesQuery(incoming, query)) continue;
-		const idx = rows.findIndex((r) => r.id === incoming.id);
-		if (idx >= 0) {
-			if (shouldReplaceActivityRow(rows[idx], incoming)) {
-				rows[idx] = incoming;
-				changed = true;
-			}
-		} else {
-			rows.unshift(incoming);
-			changed = true;
-		}
-	}
-
-	if (!changed) return { rows, more, changed: false };
-
-	rows.sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
-	if (rows.length > limit) {
-		more += rows.length - limit;
-		rows = rows.slice(0, limit);
-	}
-	return { rows, more, changed: true };
+	limit: number
+): { rows: ActivityRow[]; more: number } {
+	const ids = new Set(page.rows.map(({ id }) => id));
+	const snoozedIds = new Set(page.rows.map((row) => row.snoozedChatMessageId));
+	const carried =
+		previous?.filter(
+			(row) =>
+				!ids.has(row.id) &&
+				(!row.snoozedChatMessageId || !snoozedIds.has(row.snoozedChatMessageId)) &&
+				matchesQuery(row, query)
+		) ?? [];
+	if (!carried.length) return { rows: [...page.rows], more: page.more };
+	const rows = [...carried.reverse(), ...page.rows].sort(
+		(a, b) => Date.parse(b.at) - Date.parse(a.at)
+	);
+	return { rows: rows.slice(0, limit), more: Math.max(page.more, rows.length - limit) };
 }
 
 /**
