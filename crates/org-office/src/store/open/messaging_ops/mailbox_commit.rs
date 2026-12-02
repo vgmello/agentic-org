@@ -302,7 +302,7 @@ fn commit_new_mailbox_message(
     );
     msg_rec.content_sha256 = msg_rec.compute_content_sha256();
     change = change.create(
-        records::message_path(&conv_id, &msg_rec.id),
+        records::message_path(&conv_id, &msg_rec.id)?,
         records::encode_json(&msg_rec),
     );
     let state_seq = read

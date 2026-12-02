@@ -76,10 +76,7 @@ fn validate_send_sizes(params: &ChatSendParams) -> Result<(), Refusal> {
 }
 
 fn validate_chat_send_inputs(params: &ChatSendParams) -> Result<MessagePriority, Refusal> {
-    if json_string_len(&params.id) > MAX_ID_BYTES
-        || (org_proto::uuid_v7_time_ms(&params.id).is_none()
-            && org_proto::ulid_time_ms(&params.id).is_none())
-    {
+    if json_string_len(&params.id) > MAX_ID_BYTES || !org_proto::is_uuid_v7(&params.id) {
         return Err(refusal(
             ErrorCode::InvalidRequest,
             "message id must be a canonical lowercase UUIDv7",
@@ -363,7 +360,7 @@ fn build_send_commit_change(
         change = change.put(conv_path, encoded);
     }
     change = change.create(
-        records::message_path(&conv.id, &record.id),
+        records::message_path(&conv.id, &record.id)?,
         records::encode_json(&record),
     );
     let reasons = collect_recipient_reasons(
