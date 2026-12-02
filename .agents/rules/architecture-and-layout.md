@@ -62,10 +62,10 @@ The workspace intentionally runs **two distinct CLI contracts**:
 - Shared primitives only under `src/lib/components/ui/` (never domain-specific panels or modals); HTTP/SSE transport only under `src/lib/platform/`.
 - E2E fakes live strictly under `e2e/fakes/` (`vite.config.ts` enforces `productionImportGuard({ mode: 'error' })`).
 
-## 5. Coupling Budgets & Automated CI Gates
+## 5. Coupling Budgets & Mechanical Gates
 
 - **Coupling guardrails:** Aim for efferent coupling `Ce <= 5` (`>7` MUST justify, `>10` MUST design-review); avoid stability inversions `I(source) + 0.30 < I(target)`; **zero circular dependencies** at crate and intra-crate module levels.
-- **Keep all mechanical CI gates green (zero allowlist growth):**
+- **Keep all mechanical gates green locally (zero allowlist growth); they are part of the required local checks:**
   - `cargo test --locked -p org-platform --test file_size_ratchet` (<=800 target / <=1,000 hard cap; `.github/large-files.allow` = 0)
   - `cargo test --locked -p org-platform --test platform_conditionals` (0 platform `cfg` outside `org-platform*`; `.github/platform-conditionals.allow` = 0)
   - `cargo test --locked -p org-platform --test rust_hygiene` (`#![forbid(unsafe_code)]`, reasoned `#[allow]`)

@@ -70,7 +70,7 @@ Build order is in `backlog/docs/doc-5 - v1-Implementation-Plan.md`; `backlog/doc
 2. **Branches and integration:** follow `backlog/docs/processes/doc-20 - Process-Branch-Review-and-Integration.md`.
    - Start feature branches from `origin/v1`. Use separate worktrees for concurrent writers; otherwise work in the current checkout.
    - Keep one active implementation branch per lead; preserve blocked checkpoints and advance independent work.
-   - Development is local: GitHub is remote storage only. CI is deferred until all v1 features are implemented (owner, 2026-12-02); hosted results are informational and are not a merge gate or a work item. Use the required local checks and review below before integrating.
+   - Development is local: GitHub is remote storage only. CI is deferred until all v1 features are implemented (owner, 2026-12-02); any hosted run is informational, never a merge gate, and CI work is never a prerequisite. Local checks and review below are the gate before integrating.
    - Review locally, merge `origin/v1` into your branch, notify other lead sessions, `git merge --no-ff` into `v1` and push. `v1` integrates **all v1 features** (owner, 2026-11-18); no PR or outside reviewer required.
    - Never push to `main` without explicit release instruction; never delete unmerged work. Clean up merged worktrees and local/remote branches per `doc-20` §5.
 3. **Checks and local review:** keep original author context, fix confirmed findings, validate original intent, and obtain a separate fresh final local review for the exact commit before merging.
@@ -80,7 +80,7 @@ Build order is in `backlog/docs/doc-5 - v1-Implementation-Plan.md`; `backlog/doc
 4. **Never write to a user's organization workspace from tests.** Use temporary directories.
 5. **Pull request descriptions are short:** sections **Why**, **What**, **Notes**, **Breaking changes** ("None" when none), <= 2,000 chars total (owner, 2026-11-19).
 6. **Required tools are green before any work starts.** See [Tools for agents](#tools-for-agents).
-7. **There is no legacy: never build backward compatibility** (owner, 2026-12-02). The product has never been deployed or used. Everything is v1 until the owner declares v2; there is no v0, no older data and no older clients. Change formats, protocols, cursors, schemas and contracts in place. Never add migrations, version bumps for old readers, compatibility shims, legacy floors or tests for old inputs, and remove any you find before merging.
+7. **There is no legacy: never design or build backward compatibility** (owner, 2026-12-02; extends Non-Negotiable #14). The product has never been deployed or used. Everything is v1 until the owner declares v2; there is no older data and there are no older clients. Change formats, protocols, cursors, schemas and contracts in place; never add data migrations or version bumps for older stores or readers, compatibility shims, minimum-version floors, or tests for old inputs. Persisted identities still stay stable. Remove any such handling you find in code you change or that your change touches.
 
 ## Tools for agents
 
