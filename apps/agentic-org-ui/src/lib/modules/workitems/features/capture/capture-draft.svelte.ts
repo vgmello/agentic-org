@@ -54,8 +54,8 @@ export class CaptureDraft {
 
 	/**
 	 * Loads what the dialog can file into, then preselects `projectId()` when offered, else a lone team. A newer
-	 * load, `reset`, `dispose` or the session ending aborts it; an answer that arrives once `current()` is false
-	 * (another draft or organization took over) changes nothing.
+	 * load, a scope-changing `reset`, `dispose` or the session ending aborts it; an answer that arrives once
+	 * `current()` is false (another draft or organization took over) changes nothing.
 	 */
 	async loadChoices(
 		load: (signal: AbortSignal) => Promise<Choices>,
@@ -197,7 +197,8 @@ export class CaptureDraft {
 	}
 
 	reset(preserveScope: boolean, projectId: string | null) {
-		this.dispose();
+		// Create-more keeps the scope, so the choices it is still loading stay wanted.
+		if (!preserveScope) this.dispose();
 		this.checklistRecovery = undefined;
 		this.title = '';
 		this.description = '';

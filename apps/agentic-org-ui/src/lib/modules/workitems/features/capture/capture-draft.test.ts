@@ -192,6 +192,25 @@ describe('CaptureDraft choices', () => {
 		expect(sessionEnded.size).toBe(0);
 	});
 
+	it('keeps a choices load running through a create-more reset that keeps the scope', async () => {
+		const draft = new CaptureDraft();
+		const answer = Promise.withResolvers<Choices>();
+		let signal: AbortSignal | undefined;
+		const loading = draft.loadChoices(
+			(s) => {
+				signal = s;
+				return answer.promise;
+			},
+			() => null,
+			() => true
+		);
+		draft.reset(true, null);
+		expect(signal?.aborted).toBe(false);
+		answer.resolve(choices({ teams: [team('kept')] }));
+		await loading;
+		expect(draft.choicesState).not.toBe('loading');
+	});
+
 	it('classifies failures and drops earlier choices', async () => {
 		const draft = new CaptureDraft();
 		draft.choices = choices({ teams: [team('a')] });
