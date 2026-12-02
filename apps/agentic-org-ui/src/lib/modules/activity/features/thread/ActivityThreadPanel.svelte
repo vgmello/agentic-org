@@ -1,8 +1,8 @@
 <!--
   @component
   The Open thread side panel (our-org-in-the-app §6): an authorized thread, read-only. Reading never grants
-  authority to answer: unless the owner is a participant allowed to reply, the panel says "Reading as the
-  owner. To weigh in, message {agent}". A message the owner may not see is named as hidden, not skipped.
+  authority to answer: unless the owner is a participant allowed to reply, the panel says "Read-only. To
+  respond, message {agent}". A message the owner may not see is named as not shared, not skipped.
 -->
 <script lang="ts">
 	import { resolve } from '$app/paths';

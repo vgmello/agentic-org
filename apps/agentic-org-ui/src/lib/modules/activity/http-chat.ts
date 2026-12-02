@@ -1,6 +1,10 @@
 import { decodeAttachmentMetaList, type AttachmentMeta } from '$lib/platform/http/attachments-meta';
 import { asNum, asRec, asStr } from '$lib/platform/http/decode';
-import { unwrapGatewayResult, type GatewayHttpTransport } from '$lib/platform/http/gateway-errors';
+import {
+	isRefusalStatus,
+	unwrapGatewayResult,
+	type GatewayHttpTransport
+} from '$lib/platform/http/gateway-errors';
 import { chatThreadRootId } from '$lib/proto-chat';
 import { toAppError, type AppError } from '$lib/proto';
 import type { ActivityChatAccess, ActivityScope, ActivityThreadTarget } from './types';
@@ -128,7 +132,7 @@ export async function readChatFeed(
 	const convReply = await http.read(`${base}/conversations`, signal, {
 		retainRefusalOnCancel: true
 	});
-	if (convReply.status === 403 || convReply.status === 404) {
+	if (isRefusalStatus(convReply.status)) {
 		onChatAccess?.({ denied: thread?.conversationId });
 		if (!thread) {
 			return {
@@ -181,7 +185,7 @@ export async function readChatFeed(
 				const reply = await http.submit(`${base}/messages/list`, body, signal, {
 					retainRefusalOnCancel: true
 				});
-				if (reply.status === 403 || reply.status === 404) {
+				if (isRefusalStatus(reply.status)) {
 					onChatAccess?.({ denied: conv.id });
 					if (!thread) return { messages: [], denied: true };
 				}
