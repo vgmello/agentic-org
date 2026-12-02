@@ -368,7 +368,7 @@ pub(crate) const OPTIONS: &[CommonOption] = &[
         "idempotency-key",
         Some("key"),
         Applies::Writes,
-        "A key you choose, up to 64 letters, digits and hyphens, for safe retries. Without it the command makes one and reports it in meta.operation_id",
+        "A UUIDv7 you make once per action and reuse on retry. Without it the command makes one and reports it in meta.operation_id",
     ),
     option(
         "if-match",

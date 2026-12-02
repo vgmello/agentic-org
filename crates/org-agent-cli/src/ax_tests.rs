@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use org_command::{Ack, Kind};
 use serde_json::{json, Value};
 
-use crate::runtime::transport::{derive_uuid_v7, OfficeTransport, Refusal, TransportOffice};
+use crate::runtime::transport::{OfficeTransport, Refusal, TransportOffice};
 
 /// Answers each method with a fixed reply and records every call.
 #[derive(Default)]
@@ -205,7 +205,28 @@ fn every_write_declares_its_ack_class_and_durable_is_refused_where_it_cannot_hol
 }
 
 #[test]
-fn a_retried_key_that_is_not_a_uuid_makes_the_same_message_and_command_ids() {
+fn a_key_that_is_not_a_uuid_v7_is_refused_before_sending() {
+    let mut office = Office::with(&[("chat.send", chat_send_reply())]);
+    let (code, envelope) = run(
+        &mut office,
+        &[
+            "msg",
+            "send",
+            "--to",
+            "owner",
+            "--body",
+            "hi",
+            "--idempotency-key",
+            "retry-1",
+        ],
+    );
+    assert_ne!(code, 0);
+    assert_eq!(envelope["error"]["code"], "invalid_request", "{envelope}");
+    assert!(office.0.calls.is_empty(), "nothing was sent");
+}
+
+#[test]
+fn a_retried_uuid_v7_key_is_the_message_and_command_id() {
     let mut office = Office::with(&[("chat.send", chat_send_reply())]);
     for _ in 0..2 {
         let (code, _) = run(
@@ -218,15 +239,15 @@ fn a_retried_key_that_is_not_a_uuid_makes_the_same_message_and_command_ids() {
                 "--body",
                 "hi",
                 "--idempotency-key",
-                "retry-1",
+                "0193a5c0-0000-7000-8000-0000000000a1",
             ],
         );
         assert_eq!(code, 0);
     }
     let ids: Vec<&Value> = office.0.calls.iter().map(|(_, p)| &p["id"]).collect();
     assert_eq!(ids[0], ids[1]);
-    assert_eq!(ids[0], &json!(derive_uuid_v7("msg-message", "retry-1")));
-    // The hiring and organization writes derive their command IDs the same way.
+    assert_eq!(ids[0], &json!("0193a5c0-0000-7000-8000-0000000000a1"));
+    // The hiring and organization writes use the key the same way.
     let mut office = Office::with(&[(
         "member.set_may_hire",
         json!({"id": "0193a5c0-0000-7000-8000-000000000051", "revision": 2, "generation": 3}),
@@ -242,17 +263,17 @@ fn a_retried_key_that_is_not_a_uuid_makes_the_same_message_and_command_ids() {
             "--if-match",
             "1",
             "--idempotency-key",
-            "retry-2",
+            "0193a5c0-0000-7000-8000-0000000000a2",
         ],
     );
     assert_eq!(code, 0, "{envelope}");
     let params = sent(&office, "member.set_may_hire");
-    assert_eq!(
-        params["command_id"],
-        json!(derive_uuid_v7("hiring-command", "retry-2"))
-    );
+    assert_eq!(params["command_id"], "0193a5c0-0000-7000-8000-0000000000a2");
     assert_eq!(params["may_hire"], true);
-    assert_eq!(envelope["meta"]["operation_id"], "retry-2");
+    assert_eq!(
+        envelope["meta"]["operation_id"],
+        "0193a5c0-0000-7000-8000-0000000000a2"
+    );
 }
 
 #[test]

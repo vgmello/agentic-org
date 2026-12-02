@@ -36,7 +36,7 @@ fn dispatch(
 /// The command ID of a repository or worktree write ([`command_id`] in the `git-command`
 /// domain): no dry run, and the same key always gives the same ID.
 fn cmd_id(request: &Request) -> Result<String, Refusal> {
-    command_id(request, "git-command")
+    command_id(request)
 }
 
 #[cfg(test)]

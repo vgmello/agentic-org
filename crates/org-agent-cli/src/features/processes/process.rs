@@ -107,7 +107,7 @@ fn write_process<T: OfficeTransport + ?Sized>(
     request: &Request,
     is_update: bool,
 ) -> Result<Answer, Refusal> {
-    let command_id = command_id(request, "process-write")?;
+    let command_id = command_id(request)?;
     let document_id = if is_update {
         Some(require_str(&request.input, "id")?.to_owned())
     } else {

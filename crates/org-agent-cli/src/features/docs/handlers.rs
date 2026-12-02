@@ -167,7 +167,7 @@ pub(super) fn write_new<T: OfficeTransport + ?Sized>(
     request: &Request,
 ) -> Result<Answer, Refusal> {
     reject_dry_run(request)?;
-    let cmd_id = command_id(request, "doc-new")?;
+    let cmd_id = command_id(request)?;
     let i = &request.input;
     let status = opt_string(i, "status")
         .map(|s| parse_status(&s))
@@ -196,7 +196,7 @@ pub(super) fn write_edit<T: OfficeTransport + ?Sized>(
     request: &Request,
 ) -> Result<Answer, Refusal> {
     reject_dry_run(request)?;
-    let cmd_id = command_id(request, "doc-edit")?;
+    let cmd_id = command_id(request)?;
     let expected_revision = require_if_match(request)?;
     let i = &request.input;
     let project = require_str(i, "project")?.to_owned();
@@ -229,7 +229,7 @@ pub(super) fn write_move<T: OfficeTransport + ?Sized>(
     request: &Request,
 ) -> Result<Answer, Refusal> {
     reject_dry_run(request)?;
-    let cmd_id = command_id(request, "doc-move")?;
+    let cmd_id = command_id(request)?;
     let expected_revision = require_if_match(request)?;
     let i = &request.input;
     let project = require_str(i, "project")?.to_owned();
@@ -255,7 +255,7 @@ pub(super) fn write_delete<T: OfficeTransport + ?Sized>(
     request: &Request,
 ) -> Result<Answer, Refusal> {
     reject_dry_run(request)?;
-    let cmd_id = command_id(request, "doc-delete")?;
+    let cmd_id = command_id(request)?;
     let expected_revision = require_if_match(request)?;
     let i = &request.input;
     let project = require_str(i, "project")?.to_owned();
@@ -278,7 +278,7 @@ pub(super) fn write_put<T: OfficeTransport + ?Sized>(
     request: &Request,
 ) -> Result<Answer, Refusal> {
     reject_dry_run(request)?;
-    let cmd_id = command_id(request, "doc-put")?;
+    let cmd_id = command_id(request)?;
     let i = &request.input;
     let project = require_str(i, "project")?.to_owned();
     let path = require_str(i, "path")?;

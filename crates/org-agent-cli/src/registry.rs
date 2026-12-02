@@ -19,7 +19,7 @@ use crate::features::{
 };
 use crate::runtime::domain::Domain;
 use crate::runtime::help::{self, Guidance};
-use crate::runtime::transport::{refuse_durable, OfficeTransport, TransportOffice};
+use crate::runtime::transport::{refuse_bad_key, refuse_durable, OfficeTransport, TransportOffice};
 
 /// Every slice of the table, in the order dispatch asks them.
 const DOMAINS: &[Domain] = &[
@@ -394,6 +394,7 @@ impl<T: OfficeTransport> Office for TransportOffice<T> {
     fn call(&mut self, request: &Request) -> Result<Answer, Refusal> {
         // A hint left by a call outside this command (a direct call, a bind) is never reported.
         let _ = self.0.take_waiting_messages();
+        refuse_bad_key(request)?;
         let mut answer = execute(&mut self.0, request)?;
         answer.waiting_messages = self.0.take_waiting_messages();
         Ok(answer)

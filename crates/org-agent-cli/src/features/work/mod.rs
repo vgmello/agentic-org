@@ -83,7 +83,7 @@ fn dispatch_task(
 /// The command ID of a task, checklist or note write ([`command_id`] in the `task-command`
 /// domain): no dry run, and the same key always gives the same ID.
 fn cmd_id(request: &Request) -> Result<String, Refusal> {
-    command_id(request, "task-command")
+    command_id(request)
 }
 
 /// The refusal of a task answer this build cannot read.

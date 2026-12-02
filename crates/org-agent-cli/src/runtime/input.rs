@@ -188,11 +188,11 @@ pub(crate) fn require_key(request: &Request) -> Result<(), Refusal> {
     Ok(())
 }
 
-/// The command ID of a write that has no dry run ([`reject_dry_run`]), derived in `domain`
-/// ([`transport::command_id`]): the same key always gives the same ID.
-pub(crate) fn command_id(request: &Request, domain: &str) -> Result<String, Refusal> {
+/// The command ID of a write that has no dry run ([`reject_dry_run`]): its key
+/// ([`transport::command_id`]).
+pub(crate) fn command_id(request: &Request) -> Result<String, Refusal> {
     reject_dry_run(request)?;
-    transport::command_id(request, domain)
+    transport::command_id(request)
 }
 
 /// The ID of the record a create makes: the caller's own in `field` when the command has one,
@@ -273,10 +273,7 @@ pub(crate) fn send_command<T: OfficeTransport + ?Sized>(
         params.insert("dry_run".into(), json!(true));
     } else {
         require_key(request)?;
-        params.insert(
-            "command_id".into(),
-            json!(transport::command_id(request, "org-command")?),
-        );
+        params.insert("command_id".into(), json!(transport::command_id(request)?));
     }
     let raw = transport.call_method(method, Value::Object(params))?;
     let accepted: CommandAccepted = serde_json::from_value(raw).map_err(|_| decode_err(method))?;
@@ -308,7 +305,7 @@ pub(crate) fn send_command<T: OfficeTransport + ?Sized>(
 pub(crate) fn hiring_command_id(request: &Request) -> Result<String, Refusal> {
     reject_dry_run(request)?;
     require_key(request)?;
-    transport::command_id(request, "hiring-command")
+    transport::command_id(request)
 }
 
 /// Sends a hiring-family write whose reply is the office's [`EntityOpResult`], answered with
