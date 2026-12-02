@@ -1,9 +1,7 @@
 # Agentic Org browser UI: tech stack
 
 Agentic Org is a self-hosted Rust server on macOS and Linux; `agentic-org-web` serves
-this static application to browsers. See the
-[static UI and web process design](../../docs/design/rust-browser-bff-and-static-sveltekit.md)
-and [project structure](../../docs/design/project-structure.md).
+this static application to browsers. See `backlog/docs/design/doc-71 - Design-Web-HTTP-API-v1.md` and `backlog/docs/design/doc-68 - Design-v1-Project-Structure.md` in the parent `agentic-org-project` repo.
 
 The application lives in `apps/agentic-org-ui` (package `agentic-org-ui`); the worker is
 `apps/agentic-org-office` (`agentic-org-office`).
@@ -17,12 +15,12 @@ Versions are pinned in `package.json`; `bun.lock` is the frontend lockfile.
 | Language                | Strict TypeScript                                           | Wire readers and server adapters arrive with each increment.                                                                                  |
 | Styling                 | Tailwind CSS v4                                             | CSS-first configuration, semantic look tokens in `src/app.css`, and multi-theme stylesheets.                                                  |
 | Components              | shadcn-svelte on Bits UI                                    | Shared MIT-licensed primitives under `src/lib/components/ui` plus custom app components.                                                      |
-| Icons and font          | Lucide/Heroicons; bundled Inter Variable                    | No remote font dependency.                                                                                                                    |
+| Icons and font          | Lucide (`@lucide/svelte`); bundled Inter Variable           | No remote font dependency (Heroicons / Tailwind Plus are not used).                                                                          |
 | Package manager         | Bun                                                         | Frozen install, check, test and build scripts.                                                                                                |
 | Unit tests              | Vitest                                                      | Domain behavior, test fakes, canonical vectors and platform boundaries.                                                                       |
 | Browser tests           | Playwright (Chromium; WebKit and Firefox for chosen suites) | Product flows use explicit test-owned dev composition; a second project checks the static production release.                                 |
 | Rust                    | Server, CLI and domain workspace members                    | No UI Rust workspace member remains.                                                                                                          |
-| Contracts               | org-proto, mirrored by hand in src/lib/proto.ts             | src/lib/office/wire-shapes.test.ts checks the mirror. Shared vectors live in crates/org-office/test-vectors and crates/org-work/test-vectors. |
+| Contracts               | org-proto, mirrored in TypeScript under `src/lib/platform/` | Shared test vectors live in `crates/org-proto/test-vectors` and `crates/org-office/test-vectors`.                                            |
 | Production availability | Shell capability gate and unavailable APIs                  | No native global, query parameter or remembered sample data enables production fakes.                                                         |
 
 The shell shows every product route as unavailable until its server adapter is
