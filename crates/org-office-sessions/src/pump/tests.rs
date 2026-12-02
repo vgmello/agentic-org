@@ -450,7 +450,8 @@ fn a_partitioned_run_records_its_conversation_usage_and_partition_on_failover() 
     let req = loop_state.failover_pending.as_ref().expect("a failover");
     assert_eq!(req.partition, Some(key));
     assert_eq!(req.acting_for_caller_id(), Some("owner-1"));
-    let stale = super::commands::build_stale_failover_request(&ctx, "queued".into(), Vec::new());
+    let stale =
+        super::build_stale_failover_request(&ctx, "queued".into(), Vec::new(), "warm_route_stale");
     assert_eq!(stale.acting_for_caller_id(), Some("owner-1"));
 }
 

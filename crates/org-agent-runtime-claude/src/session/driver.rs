@@ -151,9 +151,7 @@ impl Session for ClaudeSession {
             Phase::Opening => {
                 self.phase = Phase::Failed;
                 out.push(Output::Event(SessionEvent::StartFailed {
-                    reason: StartFailure::Other {
-                        detail: "Claude stdout closed before initialize response".to_owned(),
-                    },
+                    reason: self.opening_failure("Claude stdout closed before initialize response"),
                 }));
             }
             Phase::Busy => {
@@ -205,9 +203,7 @@ impl Session for ClaudeSession {
         match self.phase {
             Phase::Opening => {
                 out.push(Output::Event(SessionEvent::StartFailed {
-                    reason: StartFailure::Other {
-                        detail: "Claude exited before initialize response".to_owned(),
-                    },
+                    reason: self.opening_failure("Claude exited before initialize response"),
                 }));
             }
             Phase::Busy => {

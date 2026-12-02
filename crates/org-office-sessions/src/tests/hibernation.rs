@@ -75,6 +75,11 @@ impl Session for TrackingScriptedSession {
                     permission_mode: Some("default".into()),
                 })]
             }
+            Some("resume_failed") => vec![Output::Event(SessionEvent::StartFailed {
+                reason: org_agent_runtime::StartFailure::ResumeFailed {
+                    detail: "no conversation".into(),
+                },
+            })],
             Some("session_started") => {
                 let rsid = v
                     .get("rsid")
@@ -706,14 +711,18 @@ fn task133_ac2_rss_budget_evicts_idle_sessions_in_strict_lru_order_and_exposes_s
 
     // Both evicted sessions retain their runtime_session_id for transparent resume.
     assert_eq!(
-        mgr.hibernation
-            .matching_resume_id("emp-idle-oldest", "claude", "h", 0)
+        mgr.store()
+            .take_resumable_session("emp-idle-oldest", "")
+            .unwrap()
+            .map(|e| e.runtime_session_id)
             .as_deref(),
         Some("rs-1")
     );
     assert_eq!(
-        mgr.hibernation
-            .matching_resume_id("emp-idle-mid", "claude", "h", 0)
+        mgr.store()
+            .take_resumable_session("emp-idle-mid", "")
+            .unwrap()
+            .map(|e| e.runtime_session_id)
             .as_deref(),
         Some("rs-2")
     );
@@ -1086,14 +1095,13 @@ fn task133_undrained_background_wakes_and_open_required_asks_block_hibernation()
 }
 
 #[test]
-fn task133_spec_hash_drift_consume_on_attempt_and_stop_all_invalidate_resume() {
+fn task333_35_hibernation_persists_resume_and_explicit_stop_forgets_it() {
     let office = Arc::new(Office::for_test(TestOffice::default()));
     let sock_dir = tempfile::tempdir().unwrap();
     let mut cfg = SessionManagerConfig::production(sock_dir.path().join("office.sock"));
     cfg.resource_limits.idle_hibernation_ttl = Some(Duration::from_secs(5));
     let mgr = SessionManager::new(Arc::clone(&office), cfg);
     let old = Instant::now() - Duration::from_secs(60);
-
     let refs = insert_stub_handle(
         &mgr,
         StubSessionSpec {
@@ -1111,73 +1119,133 @@ fn task133_spec_hash_drift_consume_on_attempt_and_stop_all_invalidate_resume() {
         mgr.hibernate_idle_sessions(Instant::now()),
         vec!["emp-spec".to_owned()]
     );
-
-    // Drifted spec_hash is refused AND consumes the saved resume entry (no poison pill).
+    let saved = mgr
+        .store()
+        .take_resumable_session("emp-spec", "")
+        .unwrap()
+        .unwrap();
     assert_eq!(
-        mgr.hibernation
-            .matching_resume_id("emp-spec", "claude", "hash-v2", 0),
-        None
+        (saved.runtime_session_id.as_str(), saved.spec_hash.as_str()),
+        ("rs-spec-1", "hash-v1")
     );
     assert_eq!(
-        mgr.hibernation
-            .matching_resume_id("emp-spec", "claude", "hash-v1", 0),
-        None,
-        "mismatched resume attempt must consume entry"
-    );
-
-    // Matching spec_hash returns the ID once and consumes it.
-    let refs2 = insert_stub_handle(
-        &mgr,
-        StubSessionSpec {
-            emp_id: "emp-spec-ok",
-            run_id: "r-spec-2",
-            rsid: Some("rs-spec-2"),
-            state: SessionState::Idle,
-            pid: 6102,
-            last_used_at: old,
-            idle_since: Some(old),
-        },
-    );
-    refs2.state.lock().unwrap().spec_hash = "hash-match".into();
-    assert_eq!(
-        mgr.hibernate_idle_sessions(Instant::now()),
-        vec!["emp-spec-ok".to_owned()]
-    );
-    assert_eq!(
-        mgr.hibernation
-            .matching_resume_id("emp-spec-ok", "claude", "hash-match", 0),
-        Some("rs-spec-2".into())
-    );
-    assert_eq!(
-        mgr.hibernation
-            .matching_resume_id("emp-spec-ok", "claude", "hash-match", 0),
+        mgr.store().take_resumable_session("emp-spec", "").unwrap(),
         None
     );
 
-    // `stop_all` clears any remaining hibernated entries.
-    let refs3 = insert_stub_handle(
-        &mgr,
-        StubSessionSpec {
-            emp_id: "emp-stopall",
-            run_id: "r-spec-3",
-            rsid: Some("rs-spec-3"),
-            state: SessionState::Idle,
-            pid: 6103,
-            last_used_at: old,
-            idle_since: Some(old),
-        },
-    );
-    refs3.state.lock().unwrap().spec_hash = "hash-stopall".into();
+    mgr.store()
+        .save_resumable_session("emp-spec", "", saved)
+        .unwrap();
+    let _ = mgr.stop_session("emp-spec", "explicit_owner_stop");
     assert_eq!(
-        mgr.hibernate_idle_sessions(Instant::now()),
-        vec!["emp-stopall".to_owned()]
-    );
-    mgr.stop_all("test_clear");
-    assert_eq!(
-        mgr.hibernation
-            .matching_resume_id("emp-stopall", "claude", "hash-stopall", 0),
+        mgr.store().take_resumable_session("emp-spec", "").unwrap(),
         None
     );
+    mgr.stop_all("test_done");
+}
+
+/// A hibernated agent resumes its conversation after a host restart; a changed launch spec or a
+/// conversation the runtime cannot resume starts fresh with the same message (`TASK-333.35`).
+#[test]
+fn task333_35_wake_resumes_across_restart_and_falls_back_fresh() {
+    let _ = org_platform::process::harden_self();
+    let office = Arc::new(Office::for_test(TestOffice::default()));
+    let owner_id = office.owner_member_id().to_owned();
+    let hr_id = office
+        .org_snapshot()
+        .unwrap()
+        .members
+        .into_iter()
+        .find(|m| m.kind == org_proto::org::MemberKind::Agent)
+        .unwrap()
+        .id;
+    let bin_dir = tempfile::tempdir().unwrap();
+    let marker = bin_dir.path().join("refuse-resume");
+    let script_path = bin_dir.path().join("fake-claude-resume");
+    let rsid = "11111111-2222-4333-8444-666666666666";
+    fs::write(
+        &script_path,
+        format!(
+            "#!/bin/sh\n\
+             if [ -f '{m}' ]; then rm -f '{m}'; echo '{{\"event\":\"resume_failed\"}}'; exit 0; fi\n\
+             echo '{{\"event\":\"ready\"}}'\n\
+             echo '{{\"event\":\"session_started\",\"rsid\":\"{rsid}\"}}'\n\
+             while IFS= read -r line; do\n\
+               echo '{{\"event\":\"reply\",\"text\":\"ok\"}}'\n\
+             done\n",
+            m = marker.display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&script_path, fs::Permissions::from_mode(0o755)).unwrap();
+    let (runtime, observed) = ResumeTrackingRuntime::new();
+    let sock_dir = tempfile::tempdir().unwrap();
+    let manager = || {
+        let mut cfg = SessionManagerConfig::production(sock_dir.path().join("office.sock"));
+        cfg.runtimes.register(
+            Arc::clone(&runtime) as Arc<dyn AgentRuntime>,
+            Some(script_path.clone()),
+        );
+        cfg.resource_limits.idle_hibernation_ttl = Some(Duration::from_secs(60));
+        let mgr = Arc::new(SessionManager::new(Arc::clone(&office), cfg));
+        SessionManager::attach_self(&mgr);
+        mgr
+    };
+    let run = |mgr: &SessionManager, n: u32| {
+        mgr.start_session(
+            &owner_id,
+            &MemberSessionStartParams {
+                command_id: format!("cmd-333-35-{n}"),
+                employee_id: hr_id.clone(),
+                instruction: Some(format!("turn {n}")),
+                workspace: None,
+                resume_runtime_session_id: None,
+                fresh: false,
+                model: None,
+                effort: None,
+            },
+        )
+        .unwrap();
+        wait_for_idle(mgr, &owner_id, &hr_id);
+    };
+    let hibernate = |mgr: &SessionManager| {
+        let later = Instant::now() + Duration::from_secs(120);
+        assert_eq!(mgr.hibernate_idle_sessions(later), vec![hr_id.clone()]);
+    };
+
+    let mgr = manager();
+    run(&mgr, 1);
+    hibernate(&mgr);
+    mgr.shutdown("host_restart");
+    drop(mgr);
+
+    // After the restart the next wake resumes the saved conversation.
+    let mgr = manager();
+    run(&mgr, 2);
+    hibernate(&mgr);
+
+    // A changed launch spec (model, tools, sandbox or masks) starts fresh.
+    let mut saved = mgr
+        .store()
+        .take_resumable_session(&hr_id, "")
+        .unwrap()
+        .unwrap();
+    saved.spec_hash = "changed".into();
+    mgr.store()
+        .save_resumable_session(&hr_id, "", saved)
+        .unwrap();
+    run(&mgr, 3);
+    hibernate(&mgr);
+
+    // A conversation the runtime cannot resume is retried once, fresh.
+    fs::write(&marker, "").unwrap();
+    run(&mgr, 4);
+    let resumed = Some(rsid.to_owned());
+    assert_eq!(
+        *observed.lock().unwrap(),
+        vec![None, resumed.clone(), None, resumed, None]
+    );
+    mgr.stop_all("test_done");
 }
 
 #[test]

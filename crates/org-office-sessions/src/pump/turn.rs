@@ -12,7 +12,8 @@ use crate::turn_attachments::{
     TurnDeliveryScope, MAX_ATTACHMENTS_PER_TURN, MAX_DOC_STAGING_BYTES_PER_TURN,
 };
 
-use super::commands::{build_stale_failover_request, release_active_permit, take_pending_turns};
+use super::build_stale_failover_request;
+use super::commands::{release_active_permit, take_pending_turns};
 use super::events::apply_outputs;
 use super::queue::{merge_queued_turns, QueuedTurn};
 use super::{persist_turn_update, MidTurnStageOutcome, PumpContext, PumpLoopState};
@@ -221,8 +222,12 @@ pub(super) fn dispatch_next_turn(
         PermitCheck::StaleWarm => {
             let (objective, attachment_ids) =
                 merge_queued_turns(take_pending_turns(ctx, loop_state));
-            loop_state.failover_pending =
-                Some(build_stale_failover_request(ctx, objective, attachment_ids));
+            loop_state.failover_pending = Some(build_stale_failover_request(
+                ctx,
+                objective,
+                attachment_ids,
+                "warm_route_stale",
+            ));
             loop_state.stop_requested = true;
             return;
         }

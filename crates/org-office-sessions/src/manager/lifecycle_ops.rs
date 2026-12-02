@@ -289,6 +289,8 @@ pub(super) fn stop_session_impl(
             None
         }
     };
+    // An explicit stop forgets saved conversations: the next start is fresh (`TASK-333.35`).
+    let _ = mgr.store.clear_resumable_sessions(employee_id);
     let Some(handle) = removed else {
         mgr.bindings.revoke(employee_id, None);
         return mgr.idle_view_for(employee_id);
@@ -324,6 +326,9 @@ impl SessionManager {
         reason: &str,
     ) -> Result<bool, ApiError> {
         self.partitions.clear_partition(employee_id, partition);
+        let _ = self
+            .store
+            .take_resumable_session(employee_id, partition.as_str());
         let removed = {
             let mut reg = self.registry.lock().unwrap_or_else(|p| p.into_inner());
             let matches_partition = reg
@@ -386,8 +391,13 @@ pub(super) fn reap_replaced_handle(
     Ok(())
 }
 
-pub(super) fn stop_session_for_shutdown(mgr: &SessionManager, employee_id: &str, reason: &str) {
-    let removed = {
+pub(super) fn stop_session_for_shutdown(
+    mgr: &SessionManager,
+    employee_id: &str,
+    reason: &str,
+    permanent: bool,
+) {
+    let (removed, resume) = {
         let mut reg = mgr.registry.lock().unwrap_or_else(|p| p.into_inner());
         if reg.starting.contains(employee_id) {
             return;
@@ -396,17 +406,24 @@ pub(super) fn stop_session_for_shutdown(mgr: &SessionManager, employee_id: &str,
         if handle.is_some() {
             reg.starting.insert(employee_id.to_owned());
         }
-        handle
+        // A host shutdown keeps an idle conversation for the restart (`TASK-333.35`).
+        let resume = handle.as_ref().filter(|_| permanent).and_then(|h| {
+            super::hibernation::shutdown_resume(mgr, employee_id, h, reg.stop_epoch(employee_id))
+        });
+        (handle, resume)
     };
     if let Some(handle) = removed {
         let _slot_guard = StartSlotGuard::new(&mgr.registry, employee_id.to_owned());
-        let _ = super::reap::reap_live_handle(
+        let reaped = super::reap::reap_live_handle(
             mgr,
             employee_id,
             handle,
             Some(reason),
             super::reap::ReapMode::ShutdownDrain,
         );
+        if let (Some(resume), Ok(reaped)) = (resume, reaped) {
+            resume.save(mgr, employee_id, reaped.view.runtime_session_id);
+        }
     }
 }
 
@@ -418,7 +435,6 @@ pub(super) fn stop_all_inner(mgr: &SessionManager, reason: &str, permanent: bool
             reg.shutting_down = true;
         }
     }
-    mgr.hibernation.clear_all_hibernated();
     if permanent {
         mgr.hibernation.stop_and_join_sweeper();
     }
@@ -428,7 +444,7 @@ pub(super) fn stop_all_inner(mgr: &SessionManager, reason: &str, permanent: bool
             reg.live.keys().cloned().collect()
         };
         for id in ids {
-            stop_session_for_shutdown(mgr, &id, reason);
+            stop_session_for_shutdown(mgr, &id, reason, permanent);
         }
         let bg_handles: Vec<JoinHandle<()>> = {
             let mut reg = mgr.registry.lock().unwrap_or_else(|p| p.into_inner());
