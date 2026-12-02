@@ -533,3 +533,62 @@ fn l3_office_agent_budget_hold_blocks_wake_until_extended_or_cleared() {
     ));
     mgr.stop_all("done");
 }
+
+/// `TASK-333.3`: a held wake backs off per member (2 s doubling, capped) instead of retrying
+/// every loop tick, and a new wake for that member retries at once.
+#[test]
+fn held_wakes_back_off_and_a_new_wake_retries_immediately() {
+    let fx = WakeFixture::new(LOOP_ECHO_SCRIPT);
+    let mgr = Arc::new(fx.make_manager(50, Duration::from_secs(3600), Duration::from_secs(30)));
+    SessionManager::attach_self(&mgr);
+    mgr.set_budget_hold(Some("hold".into()));
+    assert_eq!(
+        mgr.on_task_assigned(&fx.agent_a, &fx.owner_id, "Owner", true, "t-1", "One"),
+        WakeOutcome::Queued {
+            reason: WakeHoldReason::BudgetHold
+        }
+    );
+    let a = fx.agent_a.as_str();
+    let tried = |b: &mut crate::lifecycle::WakeBackoff, now: u64| {
+        mgr.process_due_wakes_with_backoff(b, now)
+            .iter()
+            .any(|id| id == a)
+    };
+    let mut backoff = crate::lifecycle::WakeBackoff::default();
+    let t0 = 1_000_000u64;
+    assert!(
+        tried(&mut backoff, t0),
+        "first pass attempts the held member"
+    );
+    assert_eq!(backoff.delay_ms(a), Some(2_000));
+    assert!(!tried(&mut backoff, t0 + 1_999), "inside the 2 s backoff");
+    assert!(tried(&mut backoff, t0 + 2_000));
+    assert_eq!(backoff.delay_ms(a), Some(4_000), "backoff doubles");
+    assert!(!tried(&mut backoff, t0 + 5_999));
+    assert!(tried(&mut backoff, t0 + 6_000));
+    assert_eq!(backoff.delay_ms(a), Some(8_000));
+
+    // A new wake for the member retries on the next pass, inside its backoff window.
+    let _ = mgr.on_task_assigned(&fx.agent_a, &fx.owner_id, "Owner", true, "t-2", "Two");
+    assert!(
+        tried(&mut backoff, t0 + 6_001),
+        "a new wake retries immediately"
+    );
+    assert_eq!(backoff.delay_ms(a), Some(16_000));
+
+    // The delay is capped at five minutes.
+    let mut now = t0 + 6_001;
+    for _ in 0..12 {
+        now += backoff.delay_ms(a).unwrap();
+        assert!(tried(&mut backoff, now));
+    }
+    assert_eq!(backoff.delay_ms(a), Some(300_000));
+
+    // Lifting the hold retries the member directly; the loop then drops its backoff at once.
+    mgr.set_budget_hold(None);
+    assert!(
+        tried(&mut backoff, now + 1),
+        "a cleared hold ends the backoff"
+    );
+    assert_eq!(backoff.delay_ms(a), None);
+}
