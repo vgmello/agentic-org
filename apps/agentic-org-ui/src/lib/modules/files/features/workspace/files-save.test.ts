@@ -169,6 +169,18 @@ describe('FilesSave', () => {
 		expect(drafts.hasUnsavedText()).toBe(false);
 	});
 
+	it('discards a held registration, unlocks the form and reloads the list', async () => {
+		const { save, field } = await heldRegistration();
+
+		await save.discardHeld();
+
+		expect(save.pendingRegistration).toBeUndefined();
+		expect(save.inputsLocked).toBe(false);
+		expect(field.clear).toHaveBeenCalledOnce();
+		expect(api.listFiles).toHaveBeenCalledTimes(2);
+		expect(drafts.hasUnsavedText()).toBe(false);
+	});
+
 	it('drops a replay refused because its upload is gone once the writer is confirmed, and reloads', async () => {
 		const recheckProjectWriter = vi.fn(async () => ({ employeeId: 'person-1', owner: true }));
 		const { save, field } = await heldRegistration({ recheckProjectWriter });

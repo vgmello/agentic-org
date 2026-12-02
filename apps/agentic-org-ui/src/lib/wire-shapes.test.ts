@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import wire from '../../../../crates/org-proto/test-vectors/office-wire-shapes.json';
 import { API_ERROR_CODES } from '$lib/proto';
@@ -106,6 +107,18 @@ describe('canonical office wire payloads shared with Rust', () => {
 		expectKeys(wire.command_accepted, keys.accepted);
 		expect(wire.command_accepted.status).toBe('committed');
 		expect(wire.command_accepted.position).toEqual({ epoch: 1, seq: 2 });
+	});
+
+	it('mirrors every org_proto::ErrorCode variant, in order', () => {
+		const rust = readFileSync(
+			new URL('../../../../crates/org-proto/src/error.rs', import.meta.url),
+			'utf8'
+		);
+		const body = /pub enum ErrorCode \{([\s\S]*?)\n\}/.exec(rust)?.[1] ?? '';
+		const variants = [...body.matchAll(/^\s*([A-Z]\w*),/gm)].map(([, name]) =>
+			name.replace(/(?<!^)[A-Z]/g, (c) => `_${c}`).toLowerCase()
+		);
+		expect(API_ERROR_CODES).toEqual(variants);
 	});
 
 	it('keeps office and organization payloads without a desktop connection pair', () => {
