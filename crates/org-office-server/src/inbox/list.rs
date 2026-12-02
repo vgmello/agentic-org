@@ -66,6 +66,7 @@ impl Hq {
             as_of,
             degraded: result.totals.degraded,
             org_position,
+            messaging_seq: 0,
         })
     }
 }

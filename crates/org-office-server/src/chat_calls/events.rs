@@ -57,6 +57,16 @@ impl ChatService {
                 false,
             );
         };
+        // A cursor beyond the head (an office restart or a forged cursor) cannot resume.
+        if after > live_head {
+            return (
+                messages_received,
+                message_states,
+                inbox_changes,
+                org_live_seqs,
+                true,
+            );
+        }
         let batch = self.live.since(after, live_head);
         for ev in batch.events {
             match ev {

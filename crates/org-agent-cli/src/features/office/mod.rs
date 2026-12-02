@@ -186,7 +186,8 @@ mod tests {
                         "total": 0
                     },
                     "as_of": { "epoch": "1", "seq": 2 },
-                    "degraded": []
+                    "degraded": [],
+                    "messaging_seq": 0
                 })),
                 other => panic!("unexpected method `{other}`"),
             }

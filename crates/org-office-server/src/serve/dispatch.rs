@@ -135,10 +135,18 @@ fn answer_inbox_or_operation(
                 let _ = mb.release_due_snoozes_for(owner_id);
             }
         }
+        // Sampled before the read: a message committed during it replays from this seq.
+        let messaging_seq = shared.ports.live.head().messages;
         return Some(match request.params::<org_proto::inbox::InboxList>() {
             Ok(params) => match inbox.list(params) {
-                Ok(result) => Response::ok::<org_proto::inbox::InboxList>(request.id, &result)
-                    .unwrap_or_else(|_| internal(request.id)),
+                Ok(result) => Response::ok::<org_proto::inbox::InboxList>(
+                    request.id,
+                    &org_proto::inbox::InboxListResult {
+                        messaging_seq,
+                        ..result
+                    },
+                )
+                .unwrap_or_else(|_| internal(request.id)),
                 Err(error) => Response::error(request.id, error),
             },
             Err(_) => bind_error(

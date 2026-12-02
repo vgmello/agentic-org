@@ -259,7 +259,7 @@ fn a_cursorless_office_poll_reconciles_organization_access_after_bootstrap() {
             activity_changes: Vec::new(),
             inbox_changes: Vec::new(),
         };
-        assert!(office_poll::emit_poll_result("org-1", true, result.clone(), &tx).await);
+        assert!(office_poll::emit_poll_result("org-1", true, None, result.clone(), &tx).await);
         assert!(matches!(
             rx.try_recv().unwrap(),
             StreamInput::Event(HubEvent::OrgResync {
@@ -268,7 +268,7 @@ fn a_cursorless_office_poll_reconciles_organization_access_after_bootstrap() {
                 reason: ResyncReason::SnapshotRequired,
             }) if org_id == "org-1"
         ));
-        assert!(office_poll::emit_poll_result("org-1", false, result, &tx).await);
+        assert!(office_poll::emit_poll_result("org-1", false, Some(3), result, &tx).await);
         assert!(matches!(
             rx.try_recv(),
             Err(mpsc::error::TryRecvError::Empty)
@@ -308,7 +308,7 @@ fn office_poll_activity_changes_become_presence_events() {
             }],
             inbox_changes: Vec::new(),
         };
-        assert!(office_poll::emit_poll_result("org-1", false, res, &tx).await);
+        assert!(office_poll::emit_poll_result("org-1", false, Some(0), res, &tx).await);
         let Some(StreamInput::Event(HubEvent::ActivityChanged {
             org_id,
             cursor,
@@ -335,4 +335,46 @@ fn organization_resume_cursor_yields_its_sequence_only_for_the_same_organization
     assert_eq!(parse_msg_cursor_seq(&msg, "org-1"), Some(7));
     assert_eq!(parse_msg_cursor_seq(&msg, "org-2"), None);
     assert_eq!(parse_msg_cursor_seq(&cursor, "org-1"), None);
+}
+
+/// Only a batch's last messaging frame carries the poll head, so a reconnect mid-batch replays
+/// the unsent rest instead of skipping it.
+#[test]
+fn a_messaging_batch_advances_its_cursor_only_on_the_last_frame() {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    rt.block_on(async {
+        let (tx, mut rx) = mpsc::channel::<StreamInput>(8);
+        let hint = org_proto::inbox::InboxChangedData {
+            counts: Default::default(),
+            as_of: org_proto::inbox::InboxPosition {
+                epoch: "e".into(),
+                seq: 1,
+            },
+            degraded: Vec::new(),
+        };
+        let res = org_proto::chat::ChatEventsPollResult {
+            org_head_seq: 1,
+            live_head_seq: 9,
+            presence_head_seq: 0,
+            snapshot_required: false,
+            live_lost: false,
+            org_changes: Vec::new(),
+            messages_received: Vec::new(),
+            message_states: Vec::new(),
+            presence_changes: Vec::new(),
+            activity_changes: Vec::new(),
+            inbox_changes: vec![hint.clone(), hint],
+        };
+        assert!(office_poll::emit_poll_result("org-1", false, Some(5), res, &tx).await);
+        let mut cursors = Vec::new();
+        while let Ok(StreamInput::Event(ev)) = rx.try_recv() {
+            if let HubEvent::MessagingEvent { cursor, .. } = ev {
+                cursors.push(cursor);
+            }
+        }
+        assert_eq!(cursors, ["msg:org-1:5", "msg:org-1:9"]);
+    });
 }
