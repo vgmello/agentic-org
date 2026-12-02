@@ -102,7 +102,7 @@ async function submitReply(
 	}
 }
 
-export async function safeSubmit(
+async function safeSubmit(
 	http: GatewayHttpTransport,
 	path: string,
 	body: unknown,

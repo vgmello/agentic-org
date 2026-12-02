@@ -2,10 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { GatewayHttpTransport, GatewayReply } from '$lib/platform/http/gateway-errors';
 import { chatApi as reexportedChatApi } from '$lib/modules/chat/api';
 import { createJsonHttp } from '$lib/platform/http/json-http';
-import {
-	createSessionJsonRequests,
-	createSessionSubmit
-} from '$lib/platform/auth/session-http-helpers';
+import { createSessionJsonRequests } from '$lib/platform/auth/session-http-helpers';
 import { chatApi as messagingChatApi } from './api';
 import { createHttpChatApi } from './http-api';
 
@@ -480,7 +477,9 @@ describe('createHttpChatApi (real Rust BFF wire shapes)', () => {
 						{ status, headers: { 'Content-Type': media } }
 					)
 			});
-			const submit = createSessionSubmit((request) => send({ ...request, proof: 'opaque-proof' }));
+			const { submit } = createSessionJsonRequests((request) =>
+				send({ ...request, proof: 'opaque-proof' })
+			);
 			const api = createHttpChatApi({
 				http: {
 					read: async (path) =>

@@ -10,7 +10,7 @@ import { inboxApi as defaultInboxApi } from '$lib/modules/inbox/api';
 import type { OpenMailboxCoverage } from '$lib/platform/http/open-mailbox';
 import type { InboxItem, SnoozedChatCoverage } from '$lib/modules/inbox';
 import { ConversationAccess, type InboxPruning } from './conversation-access';
-import { ACTIVITY_FEED_LIMIT, FeedChannel } from './activity-feed-channel.svelte';
+import { ACTIVITY_FEED_LIMIT, FeedChannel, ReadGeneration } from './activity-feed-channel.svelte';
 import type { FeedPhase } from './assembly-model';
 
 export const [getActivityFeed, setActivityFeed] = createContext<ActivityFeedController>();
@@ -51,19 +51,17 @@ export class ActivityFeedController {
 
 	private readonly activityApi: ActivityFeedApiLike;
 	private readonly inboxApi: Pick<typeof defaultInboxApi, 'list'>;
-	private readonly deps: ActivityFeedDeps;
 
 	private inboxInFlight = false;
 	private pendingInboxReconcile = false;
 	private reconnectPendingInboxSub = false;
 	private reconnectPendingActivitySub = false;
 	private reconnectPendingInboxFetch = false;
-	private inboxLoadSeq = 0;
+	private readonly inboxReads = new ReadGeneration();
 	private shellRefreshSeq = 0;
 	private destroyed = false;
 
-	constructor(deps: ActivityFeedDeps) {
-		this.deps = deps;
+	constructor(private readonly deps: ActivityFeedDeps) {
 		this.activityApi = deps.activityApi ?? defaultActivityApi;
 		this.inboxApi = deps.inboxApi ?? defaultInboxApi;
 	}
@@ -107,10 +105,9 @@ export class ActivityFeedController {
 
 	dispose(): void {
 		this.destroyed = true;
-		this.inboxLoadSeq += 1;
-		this.main.seq += 1;
-		this.decision.seq += 1;
-		this.shellRefreshSeq += 1;
+		this.resetInboxScope();
+		this.main.reset();
+		this.decision.reset();
 	}
 
 	isBannerStillVisible(id: string): boolean {
@@ -163,7 +160,7 @@ export class ActivityFeedController {
 	}
 
 	fetchInbox(id: string, showLoading: boolean): void {
-		const seq = ++this.inboxLoadSeq;
+		const { seq, signal } = this.inboxReads.next();
 		let mailbox: OpenMailboxCoverage | undefined;
 		let snoozed: SnoozedChatCoverage | undefined;
 		const read = this.conversationAccess.begin(id);
@@ -176,9 +173,9 @@ export class ActivityFeedController {
 		const captureMailbox = (coverage?: OpenMailboxCoverage) => (mailbox = coverage);
 		const captureSnoozed = (coverage?: SnoozedChatCoverage) => (snoozed = coverage);
 		void this.inboxApi
-			.list(id, undefined, captureMailbox, captureSnoozed)
+			.list(id, signal, captureMailbox, captureSnoozed)
 			.then((items) => {
-				if (seq !== this.inboxLoadSeq || this.isStaleOrg(id)) return;
+				if (seq !== this.inboxReads.seq || this.isStaleOrg(id)) return;
 				const pruning = this.conversationAccess.reconcileInbox(read, mailbox, snoozed);
 				if (pruning) this.pruneChat(pruning);
 				this.directInboxItems = this.conversationAccess.mergeInbox(
@@ -195,12 +192,12 @@ export class ActivityFeedController {
 			.catch(() => {
 				if (this.isStaleOrg(id) || !this.conversationAccess.isInScope(read)) return;
 				if (mailbox?.denied) this.pruneChat(this.conversationAccess.reconcileInbox(read, mailbox));
-				if (seq !== this.inboxLoadSeq || (!showLoading && this.pendingInboxReconcile)) return;
+				if (seq !== this.inboxReads.seq || (!showLoading && this.pendingInboxReconcile)) return;
 				if (this.directInboxItems === undefined) this.inboxPhase = 'error';
 				if (!showLoading) this.inboxCatchupFailedOrg = id;
 			})
 			.finally(() => {
-				if (seq !== this.inboxLoadSeq || this.isStaleOrg(id)) return;
+				if (seq !== this.inboxReads.seq || this.isStaleOrg(id)) return;
 				this.inboxInFlight = false;
 				if (this.pendingInboxReconcile) {
 					this.pendingInboxReconcile = false;
@@ -219,7 +216,7 @@ export class ActivityFeedController {
 	}
 
 	resetInboxScope(): void {
-		this.inboxLoadSeq += 1;
+		this.inboxReads.cancel();
 		this.shellRefreshSeq += 1;
 		this.inboxInFlight = false;
 		this.pendingInboxReconcile = false;
@@ -308,7 +305,7 @@ export class ActivityFeedController {
 		getNextQuery: () => ActivityQuery,
 		fallbackMessage: string
 	): void {
-		const seq = channel.beginFetch(showLoading);
+		const { seq, signal } = channel.beginFetch(showLoading);
 		const read = this.conversationAccess.begin(id);
 		const reportedDenials: (string | undefined)[] = [];
 		const inScope = () => !this.isStaleOrg(id) && this.conversationAccess.isInScope(read);
@@ -319,7 +316,7 @@ export class ActivityFeedController {
 			if (this.conversationAccess.observeFeed(read, observation, reportedDenials)) this.pruneChat();
 		};
 		void this.activityApi
-			.feed(id, query, ACTIVITY_FEED_LIMIT, undefined, onInboxDenied, onChatAccess)
+			.feed(id, query, ACTIVITY_FEED_LIMIT, signal, onInboxDenied, onChatAccess)
 			.then((res) => {
 				if (!inScope()) return;
 				const current = seq === channel.seq;
@@ -349,7 +346,7 @@ export class ActivityFeedController {
 				}
 			})
 			.catch((err: unknown) => {
-				if (seq !== channel.seq || this.isStaleOrg(id)) return;
+				if (signal.aborted || seq !== channel.seq || this.isStaleOrg(id)) return;
 				this.handleChannelFailure(
 					channel,
 					id,

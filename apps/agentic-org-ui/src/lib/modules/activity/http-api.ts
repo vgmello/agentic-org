@@ -214,9 +214,8 @@ export function createHttpActivityApi(deps: HttpActivityApiDeps): ActivityApi {
 				organizationId,
 				signal,
 				(coverage) => {
-					if (coverage?.denied && (signal?.aborted || generation !== deps.sessionGeneration?.())) {
-						return;
-					}
+					// A refusal the transport kept after a cancel still counts, but never across sessions.
+					if (coverage?.denied && generation !== deps.sessionGeneration?.()) return;
 					if (coverage?.denied && onOpenMailboxDenied) onOpenMailboxDenied(coverage);
 					else openMailbox = coverage;
 				},

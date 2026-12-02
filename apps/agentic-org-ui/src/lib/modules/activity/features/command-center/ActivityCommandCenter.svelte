@@ -243,7 +243,6 @@
 
 	$effect(() => {
 		const id = organizationId;
-		void activeAllQuery;
 		void feed.activitySubRetrySeq;
 		const request = new AbortController();
 		let unsub: (() => void) | undefined;

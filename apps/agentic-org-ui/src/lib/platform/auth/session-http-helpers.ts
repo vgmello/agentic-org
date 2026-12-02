@@ -76,7 +76,7 @@ export function createSessionJsonRequests(
 	};
 }
 
-export function createSessionSubmit(send: (request: SessionSendRequest) => Promise<GatewayReply>) {
+function createSessionSubmit(send: (request: SessionSendRequest) => Promise<GatewayReply>) {
 	return (
 		path: string,
 		body: unknown,

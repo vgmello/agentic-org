@@ -463,6 +463,53 @@ describe('createHttpActivityApi', () => {
 		expect(older.ownerMayReply).toBe(false);
 	});
 
+	it('forwards the feed AbortSignal to every read it starts, down to the HTTP transport', async () => {
+		const { signal } = new AbortController();
+		const seen: [string, AbortSignal | undefined][] = [];
+		const http = {
+			read: async (path: string, readSignal?: AbortSignal) => {
+				seen.push([`GET ${path}`, readSignal]);
+				const result = path.endsWith('/chat/conversations')
+					? { conversations: [{ id: 'c-1', kind: 'channel', members: ['m-1'], is_member: true }] }
+					: { items: [] };
+				return { status: 200, body: { ok: true, result } };
+			},
+			submit: async (path: string, _body: unknown, submitSignal?: AbortSignal) => {
+				seen.push([`POST ${path}`, submitSignal]);
+				return { status: 200, body: { ok: true, result: { messages: [], items: [] } } };
+			}
+		};
+		const api = createHttpActivityApi({
+			http,
+			orgApi: {
+				view: async (_id, viewSignal) => {
+					seen.push(['organization view', viewSignal]);
+					return { snapshot: SNAPSHOT } as never;
+				}
+			},
+			workItemsApi: {
+				queue: async (_id, _scope, queueSignal) => {
+					seen.push(['work queue', queueSignal]);
+					return { rows: [] } as never;
+				}
+			},
+			inboxApi: createHttpInboxApi({ http })
+		});
+
+		await api.feed('org-1', { kind: 'all' }, 50, signal);
+		const requests = seen.map(([label]) => label);
+		expect(requests).toEqual(
+			expect.arrayContaining([
+				'organization view',
+				'work queue',
+				'GET /api/v1/organizations/org-1/inbox',
+				'GET /api/v1/organizations/org-1/chat/conversations',
+				'POST /api/v1/organizations/org-1/chat/messages/list'
+			])
+		);
+		for (const [label, forwarded] of seen) expect(forwarded, label).toBe(signal);
+	});
+
 	it.each([403, 404, 503])(
 		'exposes only definitive inventory refusals as denial evidence (HTTP %s)',
 		async (status) => {
@@ -627,6 +674,54 @@ describe('createHttpActivityApi', () => {
 			});
 			await rejected;
 			expect(denied).toHaveBeenCalledTimes(sessionChanges ? 0 : 1);
+		}
+	);
+
+	it.each([{ sessionChanges: false }, { sessionChanges: true }])(
+		'delivers a cancelled Inbox refusal the transport kept only in the captured session (session changes: $sessionChanges)',
+		async ({ sessionChanges }) => {
+			const readingBody = Promise.withResolvers<void>();
+			const abort = new AbortController();
+			let generation = 1;
+			const send = createJsonHttp({
+				origin: 'http://localhost:4173',
+				timeoutMs: 2000,
+				maxRequestBytes: 1000,
+				maxResponseBytes: 1000,
+				fetch: async () =>
+					new Response(
+						new ReadableStream({ pull: () => readingBody.resolve() }, { highWaterMark: 0 }),
+						{ status: 403, headers: { 'Content-Type': 'application/json' } }
+					)
+			});
+			const json = createSessionJsonRequests((request) =>
+				send({ ...request, proof: 'opaque-proof' })
+			);
+			const api = createHttpActivityApi({
+				http: {
+					read: async () => ({ status: 200, body: { result: { conversations: [] } } }),
+					submit: vi.fn()
+				},
+				orgApi: { view: async () => ({ snapshot: SNAPSHOT }) as never },
+				workItemsApi: { queue: async () => ({ rows: [] }) as never },
+				inboxApi: createHttpInboxApi({
+					http: {
+						read: (path, signal) => json.read(path, signal, { retainRefusalOnCancel: true }),
+						submit: vi.fn()
+					}
+				}),
+				sessionGeneration: () => generation
+			});
+			const onOpenMailboxDenied = vi.fn();
+			const feed = api.feed('org-1', { kind: 'all' }, 50, abort.signal, onOpenMailboxDenied);
+			const rejected = expect(feed).rejects.toHaveProperty('name', 'AbortError');
+			await readingBody.promise;
+			if (sessionChanges) generation++;
+			abort.abort();
+			await rejected;
+			expect(onOpenMailboxDenied.mock.calls).toEqual(
+				sessionChanges ? [] : [[{ references: [], denied: true }]]
+			);
 		}
 	);
 

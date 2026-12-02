@@ -4,6 +4,30 @@ import { mergeLiveActivityRows, type FeedPhase } from './assembly-model';
 
 export const ACTIVITY_FEED_LIMIT = 200;
 
+/** One numbered read at a time. Starting the next read or cancelling aborts the one in flight. */
+export class ReadGeneration {
+	#seq = 0;
+	#controller: AbortController | undefined;
+
+	get seq(): number {
+		return this.#seq;
+	}
+
+	/** Supersedes the current read; its signal goes all the way to the HTTP transport. */
+	next(): { seq: number; signal: AbortSignal } {
+		this.cancel();
+		this.#controller = new AbortController();
+		return { seq: this.#seq, signal: this.#controller.signal };
+	}
+
+	/** Makes the current read stale and aborts its request. */
+	cancel(): void {
+		this.#seq += 1;
+		this.#controller?.abort();
+		this.#controller = undefined;
+	}
+}
+
 export class FeedChannel {
 	rows = $state.raw<ActivityRow[] | undefined>(undefined);
 	phase = $state<FeedPhase>('loading');
@@ -15,10 +39,14 @@ export class FeedChannel {
 	inFlight = false;
 	pendingReconcile = false;
 	reconnectPendingFetch = false;
-	seq = 0;
+	readonly #reads = new ReadGeneration();
+
+	get seq(): number {
+		return this.#reads.seq;
+	}
 
 	reset(): void {
-		this.seq += 1;
+		this.#reads.cancel();
 		this.inFlight = false;
 		this.pendingReconcile = false;
 	}
@@ -27,8 +55,8 @@ export class FeedChannel {
 		this.rows = this.rows?.filter(keep);
 	}
 
-	beginFetch(showLoading: boolean): number {
-		const nextSeq = ++this.seq;
+	beginFetch(showLoading: boolean): { seq: number; signal: AbortSignal } {
+		const read = this.#reads.next();
 		this.inFlight = true;
 		if (showLoading) {
 			this.pendingReconcile = false;
@@ -37,7 +65,7 @@ export class FeedChannel {
 			this.more = 0;
 			this.rows = undefined;
 		}
-		return nextSeq;
+		return read;
 	}
 
 	applySuccess(

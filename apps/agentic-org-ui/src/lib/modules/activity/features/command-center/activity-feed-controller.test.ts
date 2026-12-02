@@ -3,9 +3,15 @@ import type {
 	ActivityChatAccess,
 	ActivityFeedResult,
 	ActivityPage,
+	ActivityQuery,
 	ActivityRow
 } from '$lib/modules/activity/types';
 import type { InboxItem, SnoozedChatCoverage } from '$lib/modules/inbox';
+import { createSessionJsonRequests } from '$lib/platform/auth/session-http-helpers';
+import { createJsonHttp } from '$lib/platform/http/json-http';
+import type { OpenMailboxCoverage } from '$lib/platform/http/open-mailbox';
+import type { OrgSnapshot } from '$lib/proto';
+import { createHttpActivityApi } from '../../http-api';
 import { ActivityFeedController } from './activity-feed-controller.svelte';
 
 function deferred<T>() {
@@ -674,5 +680,330 @@ describe('ActivityFeedController race & disposal guards', () => {
 
 		expect(ctrl.activityRows).toBeUndefined();
 		expect(ctrl.feedPhase).toBe('loading');
+	});
+});
+
+type Deferred<T> = ReturnType<typeof deferred<T>>;
+
+/** A controller whose every feed and Inbox read stays pending until the test settles it. */
+function recordingController() {
+	const feeds: {
+		query: ActivityQuery;
+		signal?: AbortSignal;
+		onInboxDenied?: (coverage: OpenMailboxCoverage) => void;
+		onChatAccess?: (observation: ActivityChatAccess) => void;
+		reply: Deferred<ActivityFeedResult>;
+	}[] = [];
+	const lists: {
+		signal?: AbortSignal;
+		onMailbox?: (coverage: OpenMailboxCoverage | undefined) => void;
+		reply: Deferred<InboxItem[]>;
+	}[] = [];
+	const ctrl = new ActivityFeedController({
+		activityApi: {
+			feed: (_id, query, _limit, signal, onInboxDenied, onChatAccess) => {
+				const reply = deferred<ActivityFeedResult>();
+				feeds.push({ query, signal, onInboxDenied, onChatAccess, reply });
+				return reply.promise;
+			}
+		},
+		inboxApi: {
+			list: (_id, signal, onMailbox) => {
+				const reply = deferred<InboxItem[]>();
+				lists.push({ signal, onMailbox, reply });
+				return reply.promise;
+			}
+		},
+		getOrganizationId: () => 'org-a',
+		getActiveAllQuery: () => ({ kind: 'all' }),
+		getActiveDecisionQuery: () => ({ kind: 'decision' }),
+		isDecisionTabActive: () => true,
+		refreshShell: async () => undefined
+	});
+	return { ctrl, feeds, lists };
+}
+
+const cancelled = () => new DOMException('The read was cancelled.', 'AbortError');
+
+async function settle() {
+	for (let i = 0; i < 6; i += 1) await Promise.resolve();
+}
+
+function expectLiveSignal(signal: AbortSignal | undefined) {
+	expect(signal).toBeInstanceOf(AbortSignal);
+	expect(signal?.aborted).toBe(false);
+}
+
+const chatRow: ActivityRow = {
+	...sampleRow('chat'),
+	kind: 'conversation',
+	thread: { id: 'root', conversationId: 'conv', with: 'Channel' }
+};
+const openInboxItem: InboxItem = {
+	id: 'hq:review:r1',
+	kind: 'question',
+	source: 'Review',
+	title: 'Owner Inbox review',
+	who: chatRow.actor,
+	why: 'Preview',
+	created_at: chatRow.at,
+	actions: [],
+	state: 'open',
+	fromOpenInbox: true
+};
+const externalItem: InboxItem = {
+	...openInboxItem,
+	id: 'external:auth:a1',
+	fromOpenInbox: undefined
+};
+
+describe('ActivityFeedController request cancellation', () => {
+	it('aborts every forwarded feed and Inbox signal on dispose() and ignores how they settle', async () => {
+		const { ctrl, feeds, lists } = recordingController();
+		ctrl.fetchMainFeed('org-a', { kind: 'all' }, true);
+		ctrl.fetchDecisionFeed('org-a', { kind: 'decision' }, true);
+		ctrl.fetchInbox('org-a', true);
+		const signals = [...feeds, ...lists].map(({ signal }) => signal);
+		expect(signals).toHaveLength(3);
+		signals.forEach(expectLiveSignal);
+
+		ctrl.dispose();
+		expect(signals.map((signal) => signal?.aborted)).toEqual([true, true, true]);
+
+		feeds[0].reply.resolve({ rows: [sampleRow('after-dispose')], more: 0 });
+		feeds[1].reply.reject(cancelled());
+		lists[0].reply.reject(cancelled());
+		await settle();
+		expect(ctrl.activityRows).toBeUndefined();
+		expect([ctrl.feedPhase, ctrl.decisionPhase, ctrl.inboxPhase]).toEqual([
+			'loading',
+			'loading',
+			'loading'
+		]);
+		expect(ctrl.decisionError).toBeUndefined();
+	});
+
+	it('aborts a superseded read; its kept refusals still revoke, its answer and failure do not land', async () => {
+		const { ctrl, feeds, lists } = recordingController();
+		ctrl.fetchMainFeed('org-a', { kind: 'all' }, true);
+		feeds[0].reply.resolve({ rows: [chatRow], more: 0, authorizedConversationIds: ['conv'] });
+		await settle();
+		// The grant schedules an Inbox reconcile; let it finish so the next reads are the test's.
+		expect(lists).toHaveLength(1);
+		lists[0].reply.resolve([openInboxItem, externalItem]);
+		await settle();
+		expect(ctrl.allowsConversation('conv')).toBe(true);
+		expect(ctrl.directInboxItems).toEqual([openInboxItem, externalItem]);
+
+		ctrl.fetchMainFeed('org-a', { kind: 'all' }, false);
+		ctrl.fetchMainFeed('org-a', { kind: 'all', project: 'p-1' }, true);
+		ctrl.fetchInbox('org-a', false);
+		ctrl.fetchInbox('org-a', true);
+		const [staleFeed, currentFeed] = feeds.slice(-2);
+		const [staleList, currentList] = lists.slice(-2);
+		expect(currentFeed.query).toEqual({ kind: 'all', project: 'p-1' });
+		expect(staleFeed.signal?.aborted).toBe(true);
+		expectLiveSignal(currentFeed.signal);
+		expect(staleList.signal?.aborted).toBe(true);
+		expectLiveSignal(currentList.signal);
+
+		// Refusals the transport keeps after a cancel still revoke access (fail closed).
+		staleFeed.onChatAccess?.({ denied: 'conv' });
+		expect(ctrl.allowsConversation('conv')).toBe(false);
+		staleFeed.reply.resolve({ rows: [sampleRow('stale')], more: 3, inventoryDenied: true });
+		staleList.onMailbox?.({ references: [], denied: true });
+		staleList.reply.reject(cancelled());
+		await settle();
+		// The aborted read's rows, errors and failures never land.
+		expect(ctrl.activityRows).toBeUndefined();
+		expect([ctrl.feedPhase, ctrl.feedError, ctrl.feedMore]).toEqual(['loading', undefined, 0]);
+		expect(ctrl.inboxPhase).toBe('loading');
+		expect(ctrl.activityCatchupFailedOrg).toBeUndefined();
+		expect(ctrl.inboxCatchupFailedOrg).toBeUndefined();
+
+		// Reads that started before the refusals cannot restore what they withdrew.
+		currentFeed.reply.resolve({ rows: [chatRow], more: 0, authorizedConversationIds: ['conv'] });
+		currentList.reply.resolve([openInboxItem, externalItem]);
+		await settle();
+		expect(ctrl.allowsConversation('conv')).toBe(false);
+		expect(ctrl.activityRows).toEqual([]);
+		expect(ctrl.directInboxItems).toEqual([externalItem]);
+		expect([ctrl.feedPhase, ctrl.inboxPhase]).toEqual(['ready', 'ready']);
+		expect(ctrl.activityCatchupFailedOrg).toBeUndefined();
+		expect(ctrl.inboxCatchupFailedOrg).toBeUndefined();
+	});
+
+	it.each(['before', 'after'])(
+		'shows only the newer Inbox read when a superseded read resolves %s it',
+		async (order) => {
+			const { ctrl, lists } = recordingController();
+			const staleItem = { ...externalItem, id: 'stale:1', title: 'Superseded Inbox answer' };
+			ctrl.fetchInbox('org-a', true);
+			ctrl.fetchInbox('org-a', true);
+			const [stale, current] = lists;
+			expect(stale.signal?.aborted).toBe(true);
+			expectLiveSignal(current.signal);
+
+			if (order === 'before') {
+				stale.reply.resolve([staleItem, openInboxItem]);
+				await settle();
+				expect(ctrl.directInboxItems).toBeUndefined();
+				expect(ctrl.inboxPhase).toBe('loading');
+			}
+			current.reply.resolve([externalItem]);
+			await settle();
+			if (order === 'after') {
+				stale.reply.resolve([staleItem, openInboxItem]);
+				await settle();
+			}
+			expect(ctrl.directInboxItems).toEqual([externalItem]);
+			expect(ctrl.inboxPhase).toBe('ready');
+			expect(lists).toHaveLength(2);
+		}
+	);
+
+	it('prunes on an Inbox refusal kept by a superseded feed read, without failing', async () => {
+		const { ctrl, feeds, lists } = recordingController();
+		const work = sampleRow('work');
+		const openInboxRow: ActivityRow = { ...sampleRow('inbox:hq:review:r1'), fromOpenInbox: true };
+		ctrl.fetchInbox('org-a', true);
+		lists[0].reply.resolve([openInboxItem, externalItem]);
+		ctrl.fetchMainFeed('org-a', { kind: 'all' }, true);
+		feeds[0].reply.resolve({ rows: [openInboxRow, work], more: 0 });
+		await settle();
+		expect(ctrl.activityRows).toEqual([openInboxRow, work]);
+		expect(ctrl.directInboxItems).toEqual([openInboxItem, externalItem]);
+
+		ctrl.fetchMainFeed('org-a', { kind: 'all' }, false);
+		ctrl.fetchMainFeed('org-a', { kind: 'all' }, false);
+		const [superseded, current] = feeds.slice(-2);
+		expect(superseded.signal?.aborted).toBe(true);
+		expectLiveSignal(current.signal);
+
+		superseded.onInboxDenied?.({ references: [], denied: true });
+		superseded.reply.reject(cancelled());
+		await settle();
+		expect(ctrl.activityRows).toEqual([work]);
+		expect(ctrl.directInboxItems).toEqual([externalItem]);
+		expect([ctrl.feedPhase, ctrl.feedError, ctrl.inboxPhase]).toEqual([
+			'ready',
+			undefined,
+			'ready'
+		]);
+		expect(ctrl.activityCatchupFailedOrg).toBeUndefined();
+		expect(ctrl.inboxCatchupFailedOrg).toBeUndefined();
+	});
+
+	it('aborts reads on every scope reset; a kept Inbox refusal prunes but nothing fails', async () => {
+		const { ctrl, feeds, lists } = recordingController();
+		ctrl.fetchInbox('org-a', true);
+		lists[0].reply.resolve([openInboxItem, externalItem]);
+		await settle();
+
+		ctrl.fetchInbox('org-a', false);
+		ctrl.fetchMainFeed('org-a', { kind: 'all' }, false);
+		ctrl.fetchDecisionFeed('org-a', { kind: 'decision' }, false);
+		const signals = [lists[1].signal, feeds[0].signal, feeds[1].signal];
+		signals.forEach(expectLiveSignal);
+		lists[1].onMailbox?.({ references: [], denied: true });
+
+		ctrl.resetInboxScope();
+		ctrl.resetMainScope();
+		ctrl.resetDecisionScope('org-a');
+		expect(signals.map((signal) => signal?.aborted)).toEqual([true, true, true]);
+
+		lists[1].reply.reject(cancelled());
+		feeds[0].reply.reject(cancelled());
+		feeds[1].reply.reject(cancelled());
+		await settle();
+		expect(ctrl.directInboxItems).toEqual([externalItem]);
+		expect([ctrl.inboxPhase, ctrl.feedPhase, ctrl.decisionPhase]).toEqual([
+			'ready',
+			'loading',
+			'loading'
+		]);
+		expect([ctrl.feedError, ctrl.decisionError]).toEqual([undefined, undefined]);
+		expect(ctrl.inboxCatchupFailedOrg).toBeUndefined();
+		expect(ctrl.activityCatchupFailedOrg).toBeUndefined();
+		expect(ctrl.decisionCatchupFailedOrg).toBeUndefined();
+	});
+
+	it('applies a history refusal the real transport keeps after a filter change aborts the read', async () => {
+		const snapshot = {
+			position: { epoch: 1, seq: 1 },
+			teams: [],
+			members: [{ id: 'm-1', name: 'Alex Kim', kind: 'person', owner: true, version: 1 }],
+			projects: [],
+			areas: []
+		} as unknown as OrgSnapshot;
+		let refuseHistory = false;
+		const refusalHeaders = Promise.withResolvers<void>();
+		const send = createJsonHttp({
+			origin: 'http://localhost:4173',
+			timeoutMs: 5000,
+			maxRequestBytes: 10_000,
+			maxResponseBytes: 100_000,
+			fetch: async (url) => {
+				if (new URL(String(url)).pathname.endsWith('/chat/conversations')) {
+					const conversations = [
+						{ id: 'conv', kind: 'channel', members: ['m-1'], is_member: true }
+					];
+					return Response.json({ ok: true, result: { conversations } });
+				}
+				if (!refuseHistory) return Response.json({ ok: true, result: { messages: [] } });
+				// The 403 headers arrive; the body is still streaming when the read is replaced.
+				const body = new ReadableStream(
+					{ pull: () => refusalHeaders.resolve() },
+					{ highWaterMark: 0 }
+				);
+				return new Response(body, {
+					status: 403,
+					headers: { 'Content-Type': 'application/json' }
+				});
+			}
+		});
+		const json = createSessionJsonRequests((request) =>
+			send({ ...request, proof: 'opaque-proof' })
+		);
+		let stallOrganizationView = false;
+		const ctrl = new ActivityFeedController({
+			activityApi: createHttpActivityApi({
+				http: {
+					read: (path, signal) =>
+						json.read(path, signal, {
+							retainRefusalOnCancel: path.endsWith('/chat/conversations')
+						}),
+					submit: (path, body, signal) =>
+						json.submit(path, body, signal, { retainRefusalOnCancel: true })
+				},
+				orgApi: {
+					view: () =>
+						stallOrganizationView
+							? new Promise<never>(() => {})
+							: Promise.resolve({ snapshot } as never)
+				},
+				workItemsApi: { queue: async () => ({ rows: [] }) as never },
+				inboxApi: { list: async () => [] }
+			}),
+			inboxApi: { list: async () => [] },
+			getOrganizationId: () => 'org-1',
+			getActiveAllQuery: () => ({ kind: 'all' }),
+			getActiveDecisionQuery: () => ({ kind: 'decision' }),
+			isDecisionTabActive: () => false,
+			refreshShell: async () => undefined
+		});
+		ctrl.fetchMainFeed('org-1', { kind: 'all' }, true);
+		await vi.waitFor(() => expect(ctrl.allowsConversation('conv')).toBe(true));
+
+		refuseHistory = true;
+		ctrl.fetchMainFeed('org-1', { kind: 'all' }, false);
+		await refusalHeaders.promise;
+		// The replacement read stalls before it lists conversations, so only the kept refusal revokes.
+		stallOrganizationView = true;
+		ctrl.fetchMainFeed('org-1', { kind: 'all', project: 'p-1' }, true);
+		await vi.waitFor(() => expect(ctrl.allowsConversation('conv')).toBe(false));
+		expect([ctrl.feedPhase, ctrl.feedError]).toEqual(['loading', undefined]);
+		expect(ctrl.activityCatchupFailedOrg).toBeUndefined();
+		ctrl.dispose();
 	});
 });

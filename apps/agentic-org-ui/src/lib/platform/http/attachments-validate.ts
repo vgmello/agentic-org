@@ -1,7 +1,6 @@
 import { asNonEmptyStr, asNum, asRec, asStr, type Rec } from './decode';
 import { decodeAttachmentMeta, type AttachmentMeta } from './attachments-meta';
 
-export { decodeAttachmentMeta, decodeAttachmentMetaList } from './attachments-meta';
 export type { ArtifactStatus, AttachmentMeta } from './attachments-meta';
 
 export const ATTACHMENT_IMAGE_MAX_BYTES = 10 * 1024 * 1024;

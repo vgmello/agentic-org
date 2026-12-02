@@ -56,6 +56,9 @@
 	let messageList = $state<HTMLOListElement>();
 	const threadId = $derived(target.id);
 	const conversationId = $derived(target.conversationId);
+	// Revoked access shows the error and never the last thread, without rewriting the loader's state.
+	const shownPhase = $derived(accessRevoked ? 'error' : phase);
+	const shownThread = $derived(accessRevoked ? undefined : thread);
 
 	function revoked(error: AppError) {
 		return error.code === 'not_found' || error.code === 'not_authorized';
@@ -184,12 +187,7 @@
 	}
 
 	$effect(() => {
-		if (!open) return;
-		if (accessRevoked) {
-			thread = undefined;
-			phase = 'error';
-			return;
-		}
+		if (!open || accessRevoked) return;
 		const orgId = organizationId;
 		const selection = { id: threadId, conversationId };
 		const stop = activityApi.onThreadInvalidated(orgId, () => void load(orgId, selection, true));
@@ -212,24 +210,24 @@
 				{accessRevoked ? 'Conversation unavailable' : `Thread with ${title}`}
 			</SheetTitle>
 			<SheetDescription class="text-sm/6" data-testid="thread-owner-line">
-				{#if !accessRevoked && phase === 'ready' && thread?.ownerMayReply}
+				{#if shownPhase === 'ready' && shownThread?.ownerMayReply}
 					You are in this conversation.
 					<a
 						href={resolve(
-							`/chat?c=${encodeURIComponent(target.conversationId)}&thread=${encodeURIComponent(thread.id)}` as '/chat'
+							`/chat?c=${encodeURIComponent(target.conversationId)}&thread=${encodeURIComponent(shownThread.id)}` as '/chat'
 						)}
 						class="rounded-sm font-semibold text-link hover:text-brand-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
 						>Reply in Chat</a
 					>
-				{:else if !accessRevoked && phase === 'ready'}
-					Read-only. To respond, message {thread?.counterpart.name ?? title}.
+				{:else if shownPhase === 'ready'}
+					Read-only. To respond, message {shownThread?.counterpart.name ?? title}.
 				{/if}
 			</SheetDescription>
 		</SheetHeader>
 		<div class="min-h-0 flex-1 overflow-y-auto" {@attach attachModalBack}>
-			{#if !accessRevoked && phase === 'loading'}
+			{#if shownPhase === 'loading'}
 				<SkeletonRows label="the thread" rows={4} avatar />
-			{:else if accessRevoked || phase === 'error'}
+			{:else if shownPhase === 'error'}
 				<ErrorState
 					title="Couldn't load the thread"
 					message={failure ??
@@ -238,8 +236,8 @@
 							: 'The office did not answer. Try again.')}
 					onretry={accessRevoked ? onRefreshAccess : () => load(organizationId, target)}
 				/>
-			{:else if thread}
-				{#if thread.nextCursor !== undefined}
+			{:else if shownThread}
+				{#if shownThread.nextCursor !== undefined}
 					<div class="flex flex-col items-start gap-2 border-b border-line-subtle px-4 py-3">
 						<Button
 							type="button"
@@ -255,7 +253,7 @@
 						{/if}
 					</div>
 				{/if}
-				{#if thread.messages.length === 0}
+				{#if shownThread.messages.length === 0}
 					<p class="px-4 py-8 text-sm/6 text-fg-muted">No messages in this thread yet.</p>
 				{:else}
 					<ol
@@ -264,7 +262,7 @@
 						class="divide-y divide-line-subtle"
 						aria-label="Messages"
 					>
-						{#each thread.messages as message (message.id)}
+						{#each shownThread.messages as message (message.id)}
 							{@const at = new Date(message.at)}
 							<li class="flex gap-x-3 px-4 py-4">
 								<Avatar name={message.from.name} size="sm" class="mt-0.5" />
