@@ -248,6 +248,7 @@ fn a_cursorless_office_poll_reconciles_organization_access_after_bootstrap() {
         let (tx, mut rx) = mpsc::channel::<StreamInput>(2);
         let result = org_proto::chat::ChatEventsPollResult {
             org_head_seq: 4,
+            org_epoch: 1,
             live_head_seq: 3,
             live_incarnation: "inc-a".into(),
             presence_head_seq: 2,
@@ -260,7 +261,17 @@ fn a_cursorless_office_poll_reconciles_organization_access_after_bootstrap() {
             activity_changes: Vec::new(),
             inbox_changes: Vec::new(),
         };
-        assert!(office_poll::emit_poll_result("org-1", true, None, result.clone(), &tx).await);
+        assert!(
+            office_poll::emit_poll_result(
+                "org-1",
+                org_proto::org::Position { epoch: 1, seq: 1 },
+                true,
+                None,
+                result.clone(),
+                &tx
+            )
+            .await
+        );
         assert!(matches!(
             rx.try_recv().unwrap(),
             StreamInput::Event(HubEvent::OrgResync {
@@ -269,7 +280,17 @@ fn a_cursorless_office_poll_reconciles_organization_access_after_bootstrap() {
                 reason: ResyncReason::SnapshotRequired,
             }) if org_id == "org-1"
         ));
-        assert!(office_poll::emit_poll_result("org-1", false, Some(3), result, &tx).await);
+        assert!(
+            office_poll::emit_poll_result(
+                "org-1",
+                org_proto::org::Position { epoch: 1, seq: 1 },
+                false,
+                Some(3),
+                result,
+                &tx
+            )
+            .await
+        );
         assert!(matches!(
             rx.try_recv(),
             Err(mpsc::error::TryRecvError::Empty)
@@ -291,6 +312,7 @@ fn office_poll_activity_changes_become_presence_events() {
         let (tx, mut rx) = mpsc::channel::<StreamInput>(8);
         let res = org_proto::chat::ChatEventsPollResult {
             org_head_seq: 1,
+            org_epoch: 1,
             live_head_seq: 0,
             live_incarnation: "inc-a".into(),
             presence_head_seq: 7,
@@ -310,7 +332,17 @@ fn office_poll_activity_changes_become_presence_events() {
             }],
             inbox_changes: Vec::new(),
         };
-        assert!(office_poll::emit_poll_result("org-1", false, Some(0), res, &tx).await);
+        assert!(
+            office_poll::emit_poll_result(
+                "org-1",
+                org_proto::org::Position { epoch: 1, seq: 1 },
+                false,
+                Some(0),
+                res,
+                &tx
+            )
+            .await
+        );
         let Some(StreamInput::Event(HubEvent::ActivityChanged {
             org_id,
             cursor,
@@ -327,12 +359,15 @@ fn office_poll_activity_changes_become_presence_events() {
 }
 
 #[test]
-fn organization_resume_cursor_yields_its_sequence_only_for_the_same_organization() {
+fn organization_resume_cursor_yields_its_position_only_for_the_same_organization() {
     let cursor = ResumeCursor::parse("org:org-1:1:100".to_owned()).unwrap();
-    assert_eq!(parse_org_cursor_seq(&cursor, "org-1"), Some(100));
-    assert_eq!(parse_org_cursor_seq(&cursor, "org-2"), None);
+    assert_eq!(
+        parse_org_cursor(&cursor, "org-1"),
+        Some(org_proto::org::Position { epoch: 1, seq: 100 })
+    );
+    assert_eq!(parse_org_cursor(&cursor, "org-2"), None);
     let live = ResumeCursor::parse("org:org-1:live".to_owned()).unwrap();
-    assert_eq!(parse_org_cursor_seq(&live, "org-1"), None);
+    assert_eq!(parse_org_cursor(&live, "org-1"), None);
     let msg = ResumeCursor::parse("msg:org-1:inc-a:7".to_owned()).unwrap();
     assert_eq!(
         parse_msg_cursor(&msg, "org-1"),
@@ -365,6 +400,7 @@ fn a_messaging_batch_advances_its_cursor_only_on_the_last_frame() {
         };
         let res = org_proto::chat::ChatEventsPollResult {
             org_head_seq: 1,
+            org_epoch: 1,
             live_head_seq: 9,
             live_incarnation: "inc-a".into(),
             presence_head_seq: 0,
@@ -377,7 +413,17 @@ fn a_messaging_batch_advances_its_cursor_only_on_the_last_frame() {
             activity_changes: Vec::new(),
             inbox_changes: vec![hint.clone(), hint],
         };
-        assert!(office_poll::emit_poll_result("org-1", false, Some(5), res, &tx).await);
+        assert!(
+            office_poll::emit_poll_result(
+                "org-1",
+                org_proto::org::Position { epoch: 1, seq: 1 },
+                false,
+                Some(5),
+                res,
+                &tx
+            )
+            .await
+        );
         let mut cursors = Vec::new();
         while let Ok(StreamInput::Event(ev)) = rx.try_recv() {
             if let HubEvent::MessagingEvent { cursor, .. } = ev {
