@@ -288,20 +288,45 @@ fn plan_keeps_background_tasks_enabled_and_maps_private_config_dir() {
     ] {
         assert!(deny_rules.contains(&rule.as_str()), "missing {rule}");
     }
+}
 
-    // Low 1: --disallowedTools is still emitted when spec.tools is None.
-    let mut unrestricted_tools_spec = sample_spec();
-    unrestricted_tools_spec.tools = None;
-    let (plan_none, _) = runtime
-        .plan_session(&unrestricted_tools_spec, &ctx)
+fn flag_value<'a>(args: &'a [String], flag: &str) -> &'a str {
+    let pos = args.iter().position(|a| a == flag).expect(flag);
+    &args[pos + 1]
+}
+
+/// `TASK-333.34`: a spec without its own tool list gets the runtime-neutral default allowlist
+/// and nothing else, plus the risky-tool denial as defence in depth.
+#[test]
+fn default_session_offers_exactly_the_allowlist() {
+    let mut spec = sample_spec();
+    spec.tools = None;
+    let (plan, _) = ClaudeRuntime::new()
+        .plan_session(&spec, &sample_ctx())
         .expect("plan_session with tools=None");
-    let dis_pos = plan_none
-        .args
-        .iter()
-        .position(|a| a == "--disallowedTools")
-        .expect("--disallowedTools must be emitted even when spec.tools is None");
-    assert!(plan_none.args[dis_pos + 1].contains("WebFetch"));
-    assert!(plan_none.args[dis_pos + 1].contains("CronCreate"));
+    assert_eq!(
+        flag_value(&plan.args, "--tools"),
+        "Bash,Read,Edit,Write,MultiEdit,Glob,Grep,Task,Agent,SendMessage"
+    );
+    let disallowed = flag_value(&plan.args, "--disallowedTools");
+    assert!(disallowed.contains("WebFetch") && disallowed.contains("CronCreate"));
+}
+
+#[test]
+fn default_session_does_not_offer_workflow() {
+    let mut spec = sample_spec();
+    spec.tools = None;
+    let (plan, _) = ClaudeRuntime::new()
+        .plan_session(&spec, &sample_ctx())
+        .unwrap();
+    for name in ["Workflow", "AskUserQuestion", "EnterPlanMode", "WebSearch"] {
+        assert!(
+            !flag_value(&plan.args, "--tools")
+                .split(',')
+                .any(|t| t == name),
+            "{name} offered"
+        );
+    }
 }
 
 /// Every path inside a Claude rule such as `Edit(//dir/**)`, or the bare entry itself.

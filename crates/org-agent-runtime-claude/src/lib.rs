@@ -90,7 +90,7 @@ impl AgentRuntime for ClaudeRuntime {
     ) -> Result<(LaunchPlan, Box<dyn Session>), PlanError> {
         let caps = self.capabilities();
         let (plan, expected_mode, expanded_tools) = build_headless_plan(spec, ctx, &caps)?;
-        let allowed_tools = expanded_tools.map(|tools| tools.into_iter().collect());
+        let allowed_tools = Some(expanded_tools.into_iter().collect());
         let allowed_mcp_servers = spec
             .mcp_servers
             .keys()
