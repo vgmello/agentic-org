@@ -61,6 +61,8 @@ fn production_registry_wires_claude_codex_and_agy_and_refuses_unknown() {
             operator_shell_prefixes: Vec::new(),
         };
         let ctx = LaunchContext {
+            verified_system_run_alias: None,
+            verified_read_deny_coverage: Default::default(),
             runtime_path: PathBuf::from("/bin/true"),
             runtime_version: None,
             runtime_dir: ws.clone(),

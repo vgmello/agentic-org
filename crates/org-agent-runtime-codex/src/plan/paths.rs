@@ -2,6 +2,37 @@
 //! `/var`, `/tmp` and `/etc` are symlinks into `/private`, so a write grant and a deny can
 //! overlap through an alias that the literal paths don't show.
 
+use std::collections::BTreeMap;
+
+use org_agent_runtime::VerifiedSystemRunAlias;
+
+pub(super) fn consolidate_system_socket_denies(
+    entries: &mut BTreeMap<String, &'static str>,
+    evidence: Option<&VerifiedSystemRunAlias>,
+) {
+    let Some(evidence) = evidence else {
+        return;
+    };
+    if entries
+        .iter()
+        .any(|(path, access)| *access == "write" && !evidence.covers_write_root(path))
+    {
+        return;
+    }
+    // Each canonical entry keeps the same hard deny when the launcher proved the alias.
+    for (alias, canonical) in [
+        (
+            "/var/run/dbus/system_bus_socket",
+            "/run/dbus/system_bus_socket",
+        ),
+        ("/var/run/docker.sock", "/run/docker.sock"),
+    ] {
+        if entries.get(alias) == Some(&"none") && entries.get(canonical) == Some(&"none") {
+            entries.remove(alias);
+        }
+    }
+}
+
 fn canonicalize_os_alias(path: &str, is_macos: bool) -> std::borrow::Cow<'_, str> {
     if !is_macos {
         return std::borrow::Cow::Borrowed(path);

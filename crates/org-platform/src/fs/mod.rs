@@ -394,6 +394,13 @@ pub fn has_macos_private_root_aliases() -> bool {
     native::has_macos_private_root_aliases()
 }
 
+/// Whether the system-owned `/var/run` alias resolves directly to `/run` and neither
+/// spelling can be affected by the requested sandbox write roots. Missing or noncanonical
+/// write roots mean that equivalence has not been established.
+pub fn system_run_alias_is_read_only(writable_roots: &[&Path]) -> bool {
+    native::system_run_alias_is_read_only(writable_roots)
+}
+
 /// Whether `path` resolves (following symbolic links) to an existing regular file with at least
 /// one executable bit set (`mode & 0o111 != 0`) and neither setuid nor setgid (`mode & 0o6000 == 0`).
 ///

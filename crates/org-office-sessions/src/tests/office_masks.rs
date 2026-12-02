@@ -652,6 +652,8 @@ fn co_hosted_masks_reach_claude_codex_agy_and_the_approval_bridge_and_the_worksp
         SpecPath::try_from(path.to_str().unwrap()).unwrap()
     };
     let ctx = LaunchContext {
+        verified_system_run_alias: None,
+        verified_read_deny_coverage: Default::default(),
         runtime_path: PathBuf::from("/opt/bin/runtime"),
         runtime_version: None,
         runtime_dir: spec_path(agent_dir.join("runtime")),

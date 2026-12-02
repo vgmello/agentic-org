@@ -121,6 +121,35 @@ pub(super) fn has_macos_private_root_aliases() -> bool {
     false
 }
 
+pub(super) fn system_run_alias_is_read_only(writable_roots: &[&Path]) -> bool {
+    use std::os::unix::fs::MetadataExt;
+
+    let alias = Path::new("/var/run");
+    let canonical_run = Path::new("/run");
+    let is_root_controlled_directory = |path: &Path| {
+        std::fs::symlink_metadata(path)
+            .is_ok_and(|meta| meta.is_dir() && meta.uid() == 0 && meta.mode() & 0o022 == 0)
+    };
+    if ![Path::new("/"), Path::new("/var"), canonical_run]
+        .into_iter()
+        .all(is_root_controlled_directory)
+        || !std::fs::symlink_metadata(alias)
+            .is_ok_and(|meta| meta.file_type().is_symlink() && meta.uid() == 0)
+        || !std::fs::read_link(alias)
+            .is_ok_and(|link| link == canonical_run || link == Path::new("../run"))
+    {
+        return false;
+    }
+    writable_roots.iter().all(|root| {
+        std::fs::canonicalize(root).is_ok_and(|real| {
+            real == *root
+                && [alias, canonical_run]
+                    .into_iter()
+                    .all(|path| !path.starts_with(root) && !root.starts_with(path))
+        })
+    })
+}
+
 /// What the instance-root rules ask of the kernel, so tests can answer for it.
 trait Probe {
     fn flags(&self, file: &File, path: &Path) -> io::Result<libc::c_int>;

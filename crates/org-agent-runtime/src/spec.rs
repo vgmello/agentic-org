@@ -8,7 +8,7 @@ mod policy;
 #[cfg(test)]
 mod tests;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
@@ -339,6 +339,33 @@ pub struct McpServer {
     pub args: Vec<String>,
 }
 
+/// Host evidence for the fixed Linux `/var/run` alias in the local launch mount view.
+///
+/// The trusted launcher verifies that both spellings have the same root-controlled target
+/// and every listed writable root is canonical and cannot change the alias. An adapter
+/// must confirm that the proof covers every write root in its final sandbox profile.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VerifiedSystemRunAlias {
+    writable_roots: BTreeSet<SpecPath>,
+}
+
+impl VerifiedSystemRunAlias {
+    /// Records roots already checked by the trusted local launcher in the child's mount view.
+    pub fn from_verified_writable_roots(writable_roots: BTreeSet<SpecPath>) -> Self {
+        Self { writable_roots }
+    }
+
+    /// Returns the roots the launcher must recheck before spawn or runtime reuse.
+    pub fn writable_roots(&self) -> &BTreeSet<SpecPath> {
+        &self.writable_roots
+    }
+
+    /// Whether the host proof includes this exact write root.
+    pub fn covers_write_root(&self, root: &str) -> bool {
+        SpecPath::try_from(root).is_ok_and(|path| self.writable_roots.contains(&path))
+    }
+}
+
 /// Facts about one run (one process's life) that aren't part of the spec: they change from
 /// run to run, so they're never hashed, and the adapter uses them only to build the plan.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -377,4 +404,9 @@ pub struct LaunchContext {
     /// Never `/` (an adapter refuses one with [`crate::PlanError::InvalidSpec`]) and never a
     /// credential value.
     pub config_dir: Option<SpecPath>,
+    /// Optional local filesystem evidence, unavailable to callers with an unverified mount view.
+    pub verified_system_run_alias: Option<VerifiedSystemRunAlias>,
+    /// Existing canonical files already enclosed by a verified directory deny in the launch view.
+    /// The adapter can use this only when the final profile also forbids access to both paths.
+    pub verified_read_deny_coverage: BTreeMap<SpecPath, SpecPath>,
 }
