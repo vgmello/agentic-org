@@ -88,7 +88,18 @@ export function createChatSnapshotLoader(opts: {
 			if (!isCurrent()) return false;
 			if (routeChanged()) return load();
 			for (const id of denied) snap = removeChatConversation(snap, id);
-			const next = retainChatHistory(previous(), snap, linkedThread);
+			let next = retainChatHistory(previous(), snap, linkedThread);
+			// A failed thread read says nothing about a thread the new state already holds.
+			if (
+				next.linkedThreadError &&
+				linkedThread &&
+				!needsLinkedThread(
+					next.state,
+					findChatThreadRoot(next.state, linkedThread.conversationId, linkedThread.rootId),
+					linkedThread
+				)
+			)
+				next = { ...next, linkedThreadError: undefined };
 			snapshotOrg = orgId;
 			opts.onSnapshot(next, nowIso);
 			return true;

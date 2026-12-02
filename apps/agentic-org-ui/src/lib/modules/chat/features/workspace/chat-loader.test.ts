@@ -146,6 +146,39 @@ describe('createChatSnapshotLoader', () => {
 		expect(snap?.linkedThreadError).toBeUndefined();
 	});
 
+	it('keeps the composer when a refresh lists but cannot read the already held thread', async () => {
+		let failing = false;
+		const ok = (result: unknown) => ({ status: 200, body: { result } });
+		const api = createHttpChatApi({
+			http: {
+				read: async (path) =>
+					path.endsWith('/conversations')
+						? ok({ conversations: [{ id: 'conv' }] })
+						: ok({ channels: [] }),
+				submit: async () =>
+					failing
+						? { status: 503, body: {} }
+						: ok({ messages: [{ id: 'root', conversation_id: 'conv' }] })
+			}
+		});
+		let snap: ChatSnapshot | undefined;
+		const loader = createChatSnapshotLoader({
+			chatApi: api,
+			getOrganizationId: () => 'org-1',
+			getLinkedThread: () => linkedThreadIn('?c=conv&thread=root'),
+			getSnapshot: () => snap,
+			onSnapshot: (next) => (snap = next),
+			onError: vi.fn()
+		});
+		await expect(loader.load()).resolves.toBe(true);
+		failing = true;
+		await expect(loader.load()).resolves.toBe(true);
+		expect(snap?.historyErrors).toHaveProperty('conv');
+		expect(snap?.state.messages.map(({ id }) => id)).toEqual(['root']);
+		expect(snap?.linkedThreadError).toBeUndefined();
+		loader.dispose();
+	});
+
 	it('reports scoped refusals during a failed refresh and fences an aborted refusal', async () => {
 		let deliverStaleRefusal!: (id: string) => void;
 		let finishOld!: (value: ChatSnapshot) => void;
