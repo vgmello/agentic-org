@@ -1313,7 +1313,7 @@ describe('createHttpChatApi (real Rust BFF wire shapes)', () => {
 			code: 'unavailable'
 		});
 		const stop = vi.fn();
-		expect(() => messagingChatApi.subscribe(ORG, stop)()).not.toThrow();
+		expect(() => messagingChatApi.subscribe(ORG, undefined, stop)()).not.toThrow();
 	});
 });
 

@@ -1,5 +1,5 @@
 import { asRec, asStr } from '$lib/platform/http/decode';
-import { readFeedPositions } from '$lib/platform/http/event-cursor';
+import { readFeedPositions, type FeedPositions } from '$lib/platform/http/event-cursor';
 import type { GatewayHttpTransport } from '$lib/platform/http/gateway-errors';
 import type { ChatApi, LinkedChatThread } from './api';
 import {
@@ -429,7 +429,7 @@ export function createHttpChatApi({
 			};
 		},
 
-		subscribe(organizationId, positions, listener): () => void {
+		subscribe(organizationId: string, positions: FeedPositions | undefined, listener: () => void) {
 			let set = localListeners.get(organizationId);
 			if (!set) {
 				set = new Set();

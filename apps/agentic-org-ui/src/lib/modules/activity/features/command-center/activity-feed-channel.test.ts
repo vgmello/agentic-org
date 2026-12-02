@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ActivityQuery, ActivityRow } from '$lib/modules/activity/types';
-import { FeedChannel, ReadGeneration } from './activity-feed-channel.svelte';
+import { FeedChannel, LiveStart, ReadGeneration } from './activity-feed-channel.svelte';
 
 function makeRow(id: string, at: string, kind: ActivityRow['kind'] = 'work'): ActivityRow {
 	return {
@@ -20,7 +20,7 @@ const allQuery: ActivityQuery = { kind: 'all' };
 
 describe('FeedChannel state machine', () => {
 	it('replaces rows the server no longer lists and carries only windowed sources', () => {
-		const channel = new FeedChannel();
+		const channel = new FeedChannel(new LiveStart());
 		const { seq } = channel.beginFetch(true);
 		expect(seq).toBe(1);
 		expect(channel.phase).toBe('loading');
@@ -58,7 +58,7 @@ describe('FeedChannel state machine', () => {
 	});
 
 	it('drops a carried row whose snoozed message is listed again and caps the merged page', () => {
-		const channel = new FeedChannel();
+		const channel = new FeedChannel(new LiveStart());
 		channel.beginFetch(true);
 		const snoozed = (id: string, at: string): ActivityRow => ({
 			...makeRow(id, at, 'conversation'),
@@ -89,7 +89,7 @@ describe('FeedChannel state machine', () => {
 	});
 
 	it('records hard failures and resets cleanly', () => {
-		const channel = new FeedChannel();
+		const channel = new FeedChannel(new LiveStart());
 		channel.beginFetch(false);
 		channel.applyHardFailure('org-1', false, new Error('Offline'), 'Fallback');
 		expect(channel.phase).toBe('error');
@@ -116,7 +116,7 @@ describe('Activity read cancellation', () => {
 	});
 
 	it('aborts the superseded channel read and the current one on reset', () => {
-		const channel = new FeedChannel();
+		const channel = new FeedChannel(new LiveStart());
 		const first = channel.beginFetch(true);
 		const second = channel.beginFetch(false);
 		expect(first.signal.aborted).toBe(true);
@@ -127,5 +127,38 @@ describe('Activity read cancellation', () => {
 		expect(second.signal.aborted).toBe(true);
 		expect(channel.seq).not.toBe(second.seq);
 		expect(channel.inFlight).toBe(false);
+	});
+});
+
+describe('LiveStart', () => {
+	const at = (seq: number) => ({ org: { epoch: 1, seq } });
+
+	it('starts from the first load, keeps its start for later loads and lowers it for an earlier one', () => {
+		const start = new LiveStart();
+		start.offer('org-1', at(5));
+		const first = start.current;
+		expect(first).toEqual({ organizationId: 'org-1', positions: at(5) });
+		start.offer('org-1', at(9));
+		expect(start.current).toBe(first);
+		start.offer('org-1', at(3));
+		expect(start.current).toEqual({ organizationId: 'org-1', positions: at(3) });
+		start.offer('org-2', at(7));
+		expect(start.current).toEqual({ organizationId: 'org-2', positions: at(7) });
+	});
+
+	it('goes cursorless after a failure only when nothing is held, and a start missing a feed never moves', () => {
+		const start = new LiveStart();
+		start.offer('org-1');
+		const cursorless = start.current;
+		expect(cursorless).toEqual({ organizationId: 'org-1', positions: {} });
+		start.offer('org-1', at(2));
+		start.offer('org-1', at(1));
+		expect(start.current).toBe(cursorless);
+
+		const held = new LiveStart();
+		held.offer('org-1', at(4));
+		const kept = held.current;
+		held.offer('org-1');
+		expect(held.current).toBe(kept);
 	});
 });

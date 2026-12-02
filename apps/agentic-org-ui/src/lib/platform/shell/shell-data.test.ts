@@ -8,6 +8,7 @@ import type { OfficeInfo, WorkItemSummary } from '$lib/proto';
 const orgView = vi.fn();
 const workSnapshot = vi.fn();
 const inboxList = vi.fn();
+const inboxSubscribe = vi.fn<(...args: unknown[]) => Promise<() => void>>(async () => () => {});
 
 vi.mock('$lib/modules/organization/api', () => ({
 	orgApi: {
@@ -21,7 +22,8 @@ vi.mock('$lib/modules/work/client', () => ({
 }));
 vi.mock('$lib/modules/inbox/api', () => ({
 	inboxApi: {
-		list: (...args: unknown[]) => inboxList(...args)
+		list: (...args: unknown[]) => inboxList(...args),
+		subscribe: (...args: unknown[]) => inboxSubscribe(...args)
 	}
 }));
 
@@ -490,3 +492,63 @@ function makeParityRows(): ProjectRow[] {
 		}
 	];
 }
+
+describe('ShellData Inbox subscription', () => {
+	const shellFor = (getOrg: () => string) =>
+		new ShellData({
+			getOrganizationId: getOrg,
+			getBaseOffices: () => baseOffices,
+			loadOffices: async (_id, offices) => offices
+		});
+	const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+	it('opens once after the first applied load, from the earlier of the org view and the Inbox read', async () => {
+		const view = { epoch: 3, seq: 10 };
+		orgView.mockResolvedValue({
+			snapshot: { members: [], teams: [], projects: [], position: view }
+		});
+		workSnapshot.mockResolvedValue({ items: [] });
+		const messaging = { incarnation: 'boot-1', seq: 4 };
+		inboxList.mockImplementation(async (...args: unknown[]) => {
+			(args[4] as (p: unknown) => void)({ org: { epoch: 3, seq: 12 }, messaging });
+			return [];
+		});
+		const stop = vi.fn();
+		inboxSubscribe.mockResolvedValueOnce(stop);
+		const shell = shellFor(() => 'org-1');
+
+		const superseded = shell.load('org-1', true);
+		await shell.load('org-1').promise;
+		await superseded.promise;
+		await shell.refresh();
+		expect(inboxSubscribe).toHaveBeenCalledOnce();
+		expect(inboxSubscribe.mock.calls[0].slice(0, 2)).toEqual(['org-1', { org: view, messaging }]);
+
+		const onChange = inboxSubscribe.mock.calls[0][2] as () => void;
+		inboxList.mockClear();
+		onChange();
+		await flush();
+		expect(inboxList).toHaveBeenCalledOnce();
+		shell.dispose();
+		expect(stop).toHaveBeenCalledOnce();
+	});
+
+	it('opens cursorless when the Inbox read fails and reopens for another organization', async () => {
+		let org = 'org-1';
+		orgView.mockResolvedValue({ snapshot: { members: [], teams: [], projects: [] } });
+		workSnapshot.mockResolvedValue({ items: [] });
+		inboxList.mockRejectedValueOnce(new Error('down')).mockResolvedValue([]);
+		const stop = vi.fn();
+		inboxSubscribe.mockResolvedValueOnce(stop);
+		const shell = shellFor(() => org);
+
+		await shell.load('org-1', true).promise;
+		await flush();
+		expect(inboxSubscribe.mock.calls[0].slice(0, 2)).toEqual(['org-1', undefined]);
+		org = 'org-2';
+		await shell.load('org-2', true).promise;
+		expect(stop).toHaveBeenCalledOnce();
+		expect(inboxSubscribe.mock.calls[1][0]).toBe('org-2');
+		shell.dispose();
+	});
+});

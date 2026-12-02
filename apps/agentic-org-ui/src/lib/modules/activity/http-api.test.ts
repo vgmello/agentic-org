@@ -276,7 +276,7 @@ describe('createHttpActivityApi', () => {
 			orgApi: { view: async () => ({ snapshot: SNAPSHOT }) as never },
 			workItemsApi: { queue: async () => ({ rows: [] }) as never },
 			inboxApi: { list: async () => [] },
-			subscribe: (_orgId, callback) => {
+			subscribe: (_orgId, _positions, callback) => {
 				triggerSse = callback;
 				return () => {};
 			}
@@ -296,7 +296,7 @@ describe('createHttpActivityApi', () => {
 		expect(submit).not.toHaveBeenCalled();
 
 		const onChange = vi.fn();
-		const stop = await api.subscribe('org-1', onChange);
+		const stop = await api.subscribe('org-1', undefined, onChange);
 		submit.mockClear();
 		currentMessage = 'live';
 		triggerSse?.();
@@ -395,13 +395,13 @@ describe('createHttpActivityApi', () => {
 			orgApi: { view: async () => ({ snapshot: SNAPSHOT }) as never },
 			workItemsApi: { queue: async () => ({ rows: [] }) as never },
 			inboxApi: { list: async () => [] },
-			subscribe: (_orgId, cb) => {
+			subscribe: (_orgId, _positions, cb) => {
 				triggerSse = cb;
 				return () => {};
 			}
 		});
 		const onChange = vi.fn();
-		const stop = await api.subscribe('org-1', onChange);
+		const stop = await api.subscribe('org-1', undefined, onChange);
 		const ownThread = vi.fn();
 		const otherThread = vi.fn();
 		const unwatchOwn = api.onThreadInvalidated('org-1', ownThread);
@@ -824,7 +824,7 @@ describe('createHttpActivityApi', () => {
 					}) as never
 			},
 			inboxApi: { list: async () => [] },
-			subscribe: (_orgId, cb) => {
+			subscribe: (_orgId, _positions, cb) => {
 				triggerSse = cb;
 				return () => {};
 			}
@@ -835,7 +835,7 @@ describe('createHttpActivityApi', () => {
 		expect(page.rows).toHaveLength(1);
 
 		const onChange = vi.fn();
-		const stop = await api.subscribe('org-1', onChange);
+		const stop = await api.subscribe('org-1', undefined, onChange);
 		rows = [TASK_ROW, { ...TASK_ROW, id: 'task-2', ref: 'T-A2', revision: 1 }];
 		triggerSse?.();
 		expect(onChange).toHaveBeenCalledOnce();
@@ -843,5 +843,30 @@ describe('createHttpActivityApi', () => {
 		expect(updated.rows.map(({ id }) => id)).toContain('work:task-2:1');
 		expect(updated.authorizedConversationIds).toBeUndefined();
 		stop();
+	});
+});
+
+describe('Activity feed positions', () => {
+	it('start from the org view and the earliest messaging position of the shown sources', async () => {
+		const conversations = { conversations: [], messaging_position: { incarnation: 'b', seq: 3 } };
+		const api = createHttpActivityApi({
+			http: {
+				read: async () => ({ status: 200, body: { result: conversations } }),
+				submit: async () => ({ status: 200, body: { result: { messages: [] } } })
+			},
+			orgApi: { view: async () => ({ snapshot: SNAPSHOT }) as never },
+			workItemsApi: { queue: async () => ({ rows: [] }) as never },
+			inboxApi: {
+				list: async (_id, _signal, _open, _snoozed, onPositions) => {
+					onPositions?.({ messaging: { incarnation: 'b', seq: 7 } });
+					return [];
+				}
+			}
+		});
+		const page = await api.feed('org-1', { kind: 'all' }, 50);
+		expect(page.positions).toEqual({
+			org: { epoch: 1, seq: 5 },
+			messaging: { incarnation: 'b', seq: 3 }
+		});
 	});
 });

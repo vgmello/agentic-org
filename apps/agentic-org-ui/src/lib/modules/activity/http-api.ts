@@ -1,5 +1,6 @@
 import type { AppError, OrgSnapshot } from '$lib/proto';
 import type { GatewayHttpTransport } from '$lib/platform/http/gateway-errors';
+import { earliestPositions, type FeedPositions } from '$lib/platform/http/event-cursor';
 import type { InboxApi } from '$lib/modules/inbox/api';
 import type { InboxItem, OpenMailboxCoverage, SnoozedChatCoverage } from '$lib/modules/inbox';
 import type { OrgApi } from '$lib/modules/organization/api';
@@ -31,7 +32,11 @@ export interface HttpActivityApiDeps {
 	inboxApi: Pick<InboxApi, 'list'>;
 	viewerId?: (organizationId: string) => string | undefined;
 	sessionGeneration?: () => number;
-	subscribe?: (organizationId: string, onEvent: (invalidatesChat?: boolean) => void) => () => void;
+	subscribe?: (
+		organizationId: string,
+		positions: FeedPositions | undefined,
+		onEvent: (invalidatesChat?: boolean) => void
+	) => () => void;
 }
 
 function actorMap(snapshot: OrgSnapshot): Map<string, ActivityActor> {
@@ -208,6 +213,7 @@ export function createHttpActivityApi(deps: HttpActivityApiDeps): ActivityApi {
 		ensureCurrent(generation, signal);
 		let openMailbox: OpenMailboxCoverage | undefined;
 		let snoozedChat: SnoozedChatCoverage | undefined;
+		let inboxPositions: FeedPositions = {};
 		const [workRes, inboxRes, chatRes] = await Promise.allSettled([
 			deps.workItemsApi.queue(organizationId, { kind: 'organization' }, signal),
 			deps.inboxApi.list(
@@ -219,7 +225,8 @@ export function createHttpActivityApi(deps: HttpActivityApiDeps): ActivityApi {
 					if (coverage?.denied && onOpenMailboxDenied) onOpenMailboxDenied(coverage);
 					else openMailbox = coverage;
 				},
-				(coverage) => (snoozedChat = coverage)
+				(coverage) => (snoozedChat = coverage),
+				(positions) => (inboxPositions = positions)
 			),
 			readChatFeed(deps.http, organizationId, scope, signal, (observation) => {
 				if (generation === deps.sessionGeneration?.()) onChatAccess?.(observation);
@@ -243,7 +250,16 @@ export function createHttpActivityApi(deps: HttpActivityApiDeps): ActivityApi {
 		if (chat) rows.push(...buildChatRows(chat.conversations, chat.messages, people));
 
 		rows.sort((a, b) => b.at.localeCompare(a.at));
+		// The org view was read before the rest, so its position bounds them all; messaging is bounded by what is shown.
+		const inboxShown = inboxRes.status === 'fulfilled' ? inboxPositions : undefined;
+		const chatShown = chat && !inventoryDenied ? (chat.positions ?? {}) : undefined;
+		const { messaging: messagingStart } =
+			inboxShown && chatShown
+				? earliestPositions(inboxShown, chatShown)
+				: (inboxShown ?? chatShown ?? {});
+		const { position: org } = snapshot;
 		return {
+			positions: { ...(org && { org }), ...(messagingStart && { messaging: messagingStart }) },
 			rows,
 			messaging,
 			openMailbox: inboxRes.status === 'fulfilled' || openMailbox?.denied ? openMailbox : undefined,
@@ -284,7 +300,8 @@ export function createHttpActivityApi(deps: HttpActivityApiDeps): ActivityApi {
 				inventoryDenied,
 				deniedConversationIds,
 				openMailbox,
-				snoozedChat
+				snoozedChat,
+				positions
 			} = await feedReads(
 				JSON.stringify([
 					organizationId,
@@ -317,7 +334,8 @@ export function createHttpActivityApi(deps: HttpActivityApiDeps): ActivityApi {
 				inventoryDenied,
 				deniedConversationIds,
 				openMailbox,
-				snoozedChat
+				snoozedChat,
+				positions
 			};
 		},
 
@@ -417,10 +435,10 @@ export function createHttpActivityApi(deps: HttpActivityApiDeps): ActivityApi {
 			};
 		},
 
-		async subscribe(organizationId, onChange, signal): Promise<() => void> {
+		async subscribe(organizationId, positions, onChange, signal): Promise<() => void> {
 			if (!deps.subscribe || signal?.aborted) return () => {};
 			let stopped = false;
-			const stop = deps.subscribe(organizationId, (invalidatesChat) => {
+			const stop = deps.subscribe(organizationId, positions, (invalidatesChat) => {
 				if (stopped || signal?.aborted) return;
 				if (invalidatesChat) for (const listener of threadListeners) listener(organizationId);
 				onChange();
