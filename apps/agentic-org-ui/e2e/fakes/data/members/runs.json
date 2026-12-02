@@ -82,7 +82,7 @@
 				"by": "sam"
 			},
 			"state": "failed",
-			"failure": "Claude Code isn't signed in on HQ (This Mac). Sign in there, then Run now.",
+			"failure": "Claude Code isn't signed in on HQ (This computer). Sign in there, then Run now.",
 			"attempts": [
 				{
 					"connection": "Anthropic \u00b7 subscription B",

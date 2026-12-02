@@ -239,7 +239,7 @@
 				"turnState": "idle",
 				"generation": 1,
 				"observedAgoS": 15,
-				"reasons": ["Codex isn't signed in on HQ (This Mac). Sign in there with `codex login`."]
+				"reasons": ["Codex isn't signed in on HQ (This computer). Sign in there with `codex login`."]
 			},
 			"supervision": {
 				"health": "Can't start: Codex isn't signed in",

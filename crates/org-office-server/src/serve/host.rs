@@ -347,7 +347,7 @@ pub(crate) fn serve_host_channel_for_test(
     channel_id: &str,
     stopping: &std::sync::atomic::AtomicBool,
 ) {
-    let mut hello = HelloResult::host("test", "This Mac");
+    let mut hello = HelloResult::host("test", "This computer");
     hello.api_version = 2;
     let ctx = HostChannel {
         _channel_id: channel_id.to_owned(),

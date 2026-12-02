@@ -45,7 +45,7 @@ test('B1-05 Part B: identical CSP permits every route, a dialog, a sheet and a t
 			organization_id: id,
 			name: 'HQ',
 			role: 'hq',
-			host: 'This Mac',
+			host: 'This computer',
 			status: 'active'
 		};
 		const org = { id, name: 'CSP Smoke', created_at: new Date().toISOString(), offices: [office] };

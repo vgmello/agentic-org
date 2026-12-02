@@ -10,7 +10,7 @@ export const office = {
 	organization_id: '0193a5c0-0000-7000-8000-000000000001',
 	name: 'HQ',
 	role: 'hq',
-	host: 'This Mac',
+	host: 'This computer',
 	status: 'starting'
 };
 export const organization = {

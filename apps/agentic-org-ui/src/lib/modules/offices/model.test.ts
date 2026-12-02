@@ -28,7 +28,7 @@ const office = (id: string, name: string, over: Partial<OfficeInfo> = {}): Offic
 	organization_id: 'org',
 	name,
 	role: 'satellite',
-	host: 'This Mac',
+	host: 'This computer',
 	status: 'active',
 	...over
 });
@@ -65,8 +65,8 @@ describe('OFC-1 the list order and what each row says', () => {
 		expect(statusInfo('unknown').tone).not.toBe('ok');
 	});
 
-	it('the line under a name: This Mac, invitation, or where it is', () => {
-		expect(secondaryText(hq)).toBe('This Mac');
+	it('the line under a name: This computer, invitation, or where it is', () => {
+		expect(secondaryText(hq)).toBe('This computer');
 		expect(secondaryText(office('i', 'I', { host: 'i.local', status: 'pending' }))).toBe(
 			'invitation'
 		);
@@ -156,7 +156,7 @@ describe('OFC-13 each status has its icon, and a row says everything to a screen
 
 	it('the row label has the name, HQ, where it runs, the status and the agents', () => {
 		expect(rowLabel(hq, 6, true, 'active')).toBe(
-			"Main office, HQ, This Mac (you're here), Online, 6 agents, opens details"
+			"Main office, HQ, This computer (you're here), Online, 6 agents, opens details"
 		);
 		expect(
 			rowLabel(
@@ -170,7 +170,7 @@ describe('OFC-13 each status has its icon, and a row says everything to a screen
 
 	it('leaves the count out while the agents are still being counted', () => {
 		expect(rowLabel(hq, undefined, false, 'active')).toBe(
-			'Main office, HQ, This Mac, Online, opens details'
+			'Main office, HQ, This computer, Online, opens details'
 		);
 	});
 });
@@ -205,7 +205,7 @@ describe('OFC-12 status is never shown stale', () => {
 			"Main office, HQ, Can't reach this office, Unreachable, 1 agent, opens details"
 		);
 		expect(rowLabel(hq, 1, false, 'status_unknown')).toBe(
-			'Main office, HQ, This Mac, Status unknown, 1 agent, opens details'
+			'Main office, HQ, This computer, Status unknown, 1 agent, opens details'
 		);
 	});
 });
@@ -288,8 +288,8 @@ describe('OFC-11..13 why an office stopped', () => {
 		expect(text('unsupported_version')).toBe(
 			"The release components on hq-machine don't match. Run diagnostics and repair the selected instance there."
 		);
-		expect(whyStopped({ ...stopped('unsupported_version'), host: 'This Mac' }, NOW)).toBe(
-			"The release components on This Mac don't match. Run diagnostics and repair the selected instance there."
+		expect(whyStopped({ ...stopped('unsupported_version'), host: 'This computer' }, NOW)).toBe(
+			"The release components on This computer don't match. Run diagnostics and repair the selected instance there."
 		);
 		expect(text('invalid_request')).toBe("It couldn't start because of an internal error");
 		expect(text('in_use')).toContain('still in use');
@@ -330,7 +330,7 @@ describe('OFC-11..13 why an office stopped', () => {
 	it('a stopped row’s label keeps where it runs and puts the reason after the status', () => {
 		const o = office('hq', 'HQ', { role: 'hq', status: 'unavailable' });
 		expect(rowLabel(o, 7, true, 'unavailable', 'it stopped unexpectedly, restarting shortly')).toBe(
-			"HQ, HQ, This Mac (you're here), Stopped: it stopped unexpectedly, restarting shortly, 7 agents, opens details"
+			"HQ, HQ, This computer (you're here), Stopped: it stopped unexpectedly, restarting shortly, 7 agents, opens details"
 		);
 	});
 
@@ -350,7 +350,7 @@ describe('OFC-11..13 why an office stopped', () => {
 			id: 'o1',
 			organization_id: 'org',
 			name: 'HQ',
-			host: 'This Mac',
+			host: 'This computer',
 			status: 'unavailable',
 			status_reason: 'crashed'
 		} as OfficeInfo;
@@ -452,10 +452,10 @@ describe('OFC-11 a live status update from the host', () => {
 
 describe('BUG-81 BUG-25 machine labels and actionable repair targeting', () => {
 	it.each([
-		['This Mac', undefined, 'This Mac'],
-		['This Mac', '/tmp/test-office.sock', 'This Mac'],
+		['This computer', undefined, 'This computer'],
+		['This computer', '/tmp/test-office.sock', 'This computer'],
 		['studio.local', undefined, 'studio.local'],
-		['studio.local', '/tmp/test-office.sock', 'This Mac (reported as studio.local)']
+		['studio.local', '/tmp/test-office.sock', 'This computer (reported as studio.local)']
 	])('keeps host %s with endpoint %s identifiable', (host, endpoint, expected) => {
 		expect(repairLocation(host, endpoint)).toBe(expected);
 		expect(

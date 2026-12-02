@@ -56,7 +56,7 @@
 			"blockers": [
 				{
 					"code": "AUTH_EXPIRED",
-					"reason": "Codex isn't signed in on HQ (This Mac)",
+					"reason": "Codex isn't signed in on HQ (This computer)",
 					"fix": "Sign in there with `codex login`, then the office checks again within a minute."
 				}
 			]
@@ -134,7 +134,7 @@
 			"generation": 1,
 			"observedAgoS": 7200,
 			"readiness": "unknown",
-			"unknownWhy": "HQ (This Mac) hasn't reported Mira's readiness since it restarted 2 h ago.",
+			"unknownWhy": "HQ (This computer) hasn't reported Mira's readiness since it restarted 2 h ago.",
 			"updated": {
 				"byName": "Alex Kim",
 				"agoH": 90

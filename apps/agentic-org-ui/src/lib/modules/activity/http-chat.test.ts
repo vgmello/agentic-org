@@ -44,7 +44,13 @@ it('withdraws only conversations authoritatively denied after the visibility lis
 				const status = statuses.get(conversation);
 				return status
 					? { status, body: {} }
-					: { status: 200, body: { ok: true, result: { messages: [{ id: 'root' }] } } };
+					: {
+							status: 200,
+							body: {
+								ok: true,
+								result: { messages: [{ id: 'root', conversation_id: conversation }] }
+							}
+						};
 			}
 		},
 		'org-a',
@@ -59,11 +65,9 @@ it('withdraws only conversations authoritatively denied after the visibility lis
 it('requires valid conversation history before confirming regained access', async () => {
 	const histories = {
 		empty: [],
-		valid: [{ id: 'legacy' }],
+		valid: [{ id: 'filed', conversation_id: 'valid' }],
 		malformed: [null],
 		mixed: [{ id: 'usable', conversation_id: 'mixed' }, {}],
-		mismatch: [{ id: 'wrong', conversation_id: 'other' }],
-		invalidBinding: [{ id: 'displayable', conversation_id: 123 }],
 		missing: undefined
 	};
 	const conversations = Object.keys(histories).map((id) => ({ id }));
@@ -79,7 +83,32 @@ it('requires valid conversation history before confirming regained access', asyn
 		{}
 	);
 	expect(feed.confirmedHistoryConversationIds).toEqual(['empty', 'valid']);
-	expect(feed.messages.map(({ id }) => id)).toEqual(['legacy', 'usable', 'displayable']);
+	expect(feed.messages.map(({ id }) => id)).toEqual(['filed', 'usable']);
+});
+
+it('files a message only under the conversation its conversation_id names', async () => {
+	const histories = {
+		filed: [{ id: 'filed', conversation_id: 'filed' }],
+		missing: [{ id: 'missing' }],
+		nonString: [{ id: 'non-string', conversation_id: 123 }],
+		mismatched: [{ id: 'mismatched', conversation_id: 'filed' }]
+	};
+	const conversations = Object.keys(histories).map((id) => ({ id }));
+	const feed = await readChatFeed(
+		{
+			read: async () => ({ status: 200, body: { result: { conversations } } }),
+			submit: async (_path, body) => {
+				const { conversation } = body as { conversation: keyof typeof histories };
+				return { status: 200, body: { result: { messages: histories[conversation] } } };
+			}
+		},
+		'org-a',
+		{}
+	);
+	expect(feed.messages.map(({ id, conversationId }) => [id, conversationId])).toEqual([
+		['filed', 'filed']
+	]);
+	expect(feed.confirmedHistoryConversationIds).toEqual(['filed']);
 });
 
 it.each<{ selection: Parameters<typeof readChatFeed>[2]; body: Record<string, unknown> }>([
@@ -122,7 +151,7 @@ it('places each message in its Office thread: thread_id wins over reply_to', asy
 		{ id: 'reply-without-thread-id', reply_to: 'root' },
 		{ id: 'blank-thread', thread_id: '', reply_to: 'root' },
 		{ id: 'unknown-field', thread_root_id: 'root' }
-	];
+	].map((message) => ({ ...message, conversation_id: 'c-1' }));
 	const feed = await readChatFeed(
 		{
 			read: async () => ({ status: 200, body: { result: { conversations: [{ id: 'c-1' }] } } }),

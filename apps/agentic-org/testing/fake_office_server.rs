@@ -985,7 +985,7 @@ fn serve_connection(stream: UnixStream, office: &OfficeFile) {
         let response = if request.is::<Hello>() {
             let result = HelloResult::office(
                 "fake",
-                "This Mac",
+                "This computer",
                 OfficeHello {
                     organization_name: office.org_name.clone(),
                     office: OfficeInfo {
@@ -993,7 +993,7 @@ fn serve_connection(stream: UnixStream, office: &OfficeFile) {
                         organization_id: office.org_id.clone(),
                         name: office.office_name.clone(),
                         role: office.role,
-                        host: "This Mac".into(),
+                        host: "This computer".into(),
                         endpoint: None,
                         status: OfficeStatus::Active,
                         status_reason: None,

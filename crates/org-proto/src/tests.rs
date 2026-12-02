@@ -55,7 +55,7 @@ fn hq() -> OfficeInfo {
         organization_id: "01M6WEQ98NHCE6ZVZWJGWQAJT3".into(),
         name: "HQ".into(),
         role: OfficeRole::Hq,
-        host: "This Mac".into(),
+        host: "This computer".into(),
         endpoint: Some("/tmp/o1/run/3RXF2NS0SH83.sock".into()),
         status: OfficeStatus::Active,
         status_reason: None,
@@ -184,10 +184,10 @@ fn unknown_error_code_and_unknown_fields_are_tolerated() {
 
 #[test]
 fn hello_and_list_wire_shapes() {
-    let hello = HelloResult::host("0.0.0", "This Mac");
+    let hello = HelloResult::host("0.0.0", "This computer");
     let v = serde_json::to_value(Response::ok::<Hello>(1, &hello).unwrap()).unwrap();
     assert_eq!(v["result"]["api_version"], 1);
-    assert_eq!(v["result"]["host"], "This Mac");
+    assert_eq!(v["result"]["host"], "This computer");
     assert!(v["result"].get("office").is_none());
 
     let list = ListOrganizationsResult {
@@ -453,23 +453,23 @@ fn hello_constructors_fill_every_field() {
         office: hq(),
     };
     assert_eq!(
-        HelloResult::host("1.2.3", "This Mac"),
+        HelloResult::host("1.2.3", "This computer"),
         HelloResult {
             api_version: API_VERSION,
             server_version: "1.2.3".into(),
-            host: "This Mac".into(),
+            host: "This computer".into(),
             office: None,
             capabilities: vec![],
             instance_id: None,
         }
     );
     assert_eq!(
-        HelloResult::office("1.2.3", "This Mac", identity.clone())
+        HelloResult::office("1.2.3", "This computer", identity.clone())
             .with_capabilities(vec!["x.y".into()]),
         HelloResult {
             api_version: API_VERSION,
             server_version: "1.2.3".into(),
-            host: "This Mac".into(),
+            host: "This computer".into(),
             office: Some(identity),
             capabilities: vec!["x.y".into()],
             instance_id: None,
@@ -481,7 +481,7 @@ fn hello_constructors_fill_every_field() {
 fn office_server_hello_carries_its_identity() {
     let hello = HelloResult::office(
         "0.0.0",
-        "This Mac",
+        "This computer",
         OfficeHello {
             organization_name: "Acme".into(),
             office: hq(),
@@ -496,7 +496,7 @@ fn office_server_hello_carries_its_identity() {
 
 #[test]
 fn office_fields_default_and_tolerate_unknown_values() {
-    let minimal = json!({"id": "o", "organization_id": "g", "name": "HQ", "host": "This Mac"});
+    let minimal = json!({"id": "o", "organization_id": "g", "name": "HQ", "host": "This computer"});
     let o: OfficeInfo = serde_json::from_value(minimal).unwrap();
     assert_eq!(o.role, OfficeRole::Unknown);
     assert_eq!(o.status, OfficeStatus::Unknown);
@@ -538,7 +538,7 @@ fn office_status_reason_and_next_restart_round_trip_and_are_omitted_when_absent(
         v,
         json!({"id": "01M6WGY1WJCC503RXF2NS0SH83",
             "organization_id": "01M6WEQ98NHCE6ZVZWJGWQAJT3", "name": "HQ", "role": "hq",
-            "host": "This Mac", "status": "offline", "status_reason": "crashed",
+            "host": "This computer", "status": "offline", "status_reason": "crashed",
             "next_restart_at": "2026-11-08T02:10:04.000Z"})
     );
     assert_eq!(
@@ -563,7 +563,7 @@ fn office_status_reason_and_next_restart_round_trip_and_are_omitted_when_absent(
 fn an_office_from_an_older_server_without_the_new_fields_still_decodes() {
     let old = json!({"id": "01M6WGY1WJCC503RXF2NS0SH83",
         "organization_id": "01M6WEQ98NHCE6ZVZWJGWQAJT3", "name": "HQ", "role": "hq",
-        "host": "This Mac", "endpoint": "/tmp/o1/run/3RXF2NS0SH83.sock", "status": "active"});
+        "host": "This computer", "endpoint": "/tmp/o1/run/3RXF2NS0SH83.sock", "status": "active"});
     let o: OfficeInfo = serde_json::from_value(old).unwrap();
     assert_eq!(o, hq());
     assert_eq!(o.status_reason, None);
@@ -627,7 +627,7 @@ fn office_status_changed_event_wire_shape() {
         json!({"event": "office.status_changed", "seq": 7, "data": {"office": {
             "id": "01M6WGY1WJCC503RXF2NS0SH83",
             "organization_id": "01M6WEQ98NHCE6ZVZWJGWQAJT3", "name": "HQ", "role": "hq",
-            "host": "This Mac", "status": "offline", "status_reason": "crashed",
+            "host": "This computer", "status": "offline", "status_reason": "crashed",
             "next_restart_at": "2026-11-08T02:10:04.000Z"}}})
     );
     match serde_json::from_str::<ServerMessage>(&line).unwrap() {
@@ -2239,13 +2239,13 @@ fn project_and_area_commands_are_pinned() {
 #[test]
 fn hello_capabilities_are_additive_and_checked_by_name() {
     // Empty: absent on the wire, so older clients see exactly the old shape.
-    let plain = HelloResult::host("0.0.0", "This Mac");
+    let plain = HelloResult::host("0.0.0", "This computer");
     let v = serde_json::to_value(&plain).unwrap();
     assert!(v.get("capabilities").is_none());
 
     // A server older than the field: it parses, with no capabilities.
     let old: HelloResult = serde_json::from_value(json!({
-        "api_version": 1, "server_version": "0.0.0", "host": "This Mac"
+        "api_version": 1, "server_version": "0.0.0", "host": "This computer"
     }))
     .unwrap();
     assert!(old.capabilities.is_empty());
@@ -2268,13 +2268,13 @@ fn hello_capabilities_are_additive_and_checked_by_name() {
     // hello must always decode: a malformed advisory list never breaks the handshake.
     for bad in [json!(null), json!("office.restart"), json!({"a": 1})] {
         let h: HelloResult = serde_json::from_value(json!({
-            "api_version": 1, "server_version": "0.0.0", "host": "This Mac", "capabilities": bad
+            "api_version": 1, "server_version": "0.0.0", "host": "This computer", "capabilities": bad
         }))
         .unwrap();
         assert!(h.capabilities.is_empty());
     }
     let mixed: HelloResult = serde_json::from_value(json!({
-        "api_version": 1, "server_version": "0.0.0", "host": "This Mac",
+        "api_version": 1, "server_version": "0.0.0", "host": "This computer",
         "capabilities": [1, "office.restart", null, ["x"]]
     }))
     .unwrap();
