@@ -248,7 +248,7 @@ const PRESENCE_TYPE: Type = Type::Enum(&[
     "unable_to_run",
 ]);
 
-const BLOCKER_FIELDS: &[Field] = &[
+pub(crate) const BLOCKER_FIELDS: &[Field] = &[
     Field::required(
         "kind",
         Type::Enum(&["ask", "approval", "stall", "recovery_required"]),

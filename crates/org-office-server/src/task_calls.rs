@@ -188,7 +188,7 @@ impl TaskService {
             }));
         }
         if request.is::<TasksInspect>() {
-            return Some(self.dispatch_inspect(request));
+            return Some(self.dispatch_inspect(member, request));
         }
         if request.is::<TasksUpdate>() {
             return Some(self.run_write::<TasksUpdate>(member, request, |p| {
@@ -490,7 +490,7 @@ impl TaskService {
         );
     }
 
-    fn dispatch_inspect(&self, request: &Request) -> Response {
+    fn dispatch_inspect(&self, member: &str, request: &Request) -> Response {
         let Ok(params) = request.params::<TasksInspect>() else {
             return invalid_params(request.id, TasksInspect::METHOD);
         };
@@ -508,7 +508,7 @@ impl TaskService {
             .task_inspect_with_fields(&params.task, params.fields.clone())
         {
             Ok(Ok(mut result)) => {
-                result.run = self.task_run(&result.task);
+                result.run = self.task_run(member, &result.task);
                 match params.fields.as_deref() {
                     None => ok_reply::<TasksInspect>(request.id, &result),
                     Some(_) => match serde_json::to_value(&result) {
@@ -530,10 +530,10 @@ impl TaskService {
     }
 
     /// The assignee agent's queued run for this task (`TASK-333.44`).
-    fn task_run(&self, task: &TaskView) -> Option<TaskRunView> {
+    fn task_run(&self, member: &str, task: &TaskView) -> Option<TaskRunView> {
         self.sessions
             .as_ref()?
-            .task_run(task.assignee_id.as_deref()?, &task.key)
+            .task_run(member, task.assignee_id.as_deref()?, &task.key)
     }
 }
 
