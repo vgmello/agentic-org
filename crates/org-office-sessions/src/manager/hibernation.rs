@@ -12,6 +12,8 @@ use org_proto::sessions::SessionState;
 use crate::credentials::rfc3339_now;
 
 use super::environment::{clamp_build_concurrency_jobs, default_build_concurrency_jobs};
+use crate::pump::SessionRuntimeState;
+
 use super::{reap_live_handle, LiveSessionHandle, ReapMode, SessionManager, StartSlotGuard};
 
 pub const DEFAULT_IDLE_HIBERNATION_TTL: Duration = Duration::from_secs(15 * 60);
@@ -104,12 +106,56 @@ pub struct OfficeRssSnapshot {
 #[derive(Clone)]
 struct LiveMeta(Option<String>, Option<u32>, Instant, Option<Instant>);
 
-#[derive(Clone)]
-struct SavedResume {
-    runtime_session_id: String,
-    runtime_id: Option<String>,
-    spec_hash: String,
+/// The conversation a reaped idle session leaves for its partition's next cold start.
+pub(super) struct SavedResume {
+    partition: String,
+    entry: crate::recovery::SessionAffinityEntry,
     stop_epoch: u64,
+}
+
+impl SavedResume {
+    /// What an idle `handle` leaves to resume; `None` when its runtime is unknown.
+    pub(super) fn of(
+        handle: &LiveSessionHandle,
+        st: &SessionRuntimeState,
+        stop_epoch: u64,
+    ) -> Option<Self> {
+        Some(Self {
+            partition: handle
+                .partition
+                .as_ref()
+                .map(|k| k.as_str().to_owned())
+                .unwrap_or_default(),
+            entry: crate::recovery::SessionAffinityEntry {
+                runtime_session_id: st.runtime_session_id.clone().unwrap_or_default(),
+                runtime_id: st.runtime_id.clone()?,
+                workspace: st.workspace_spec.clone(),
+                spec_hash: st.spec_hash.clone(),
+                recorded_at: rfc3339_now(),
+            },
+            stop_epoch,
+        })
+    }
+
+    /// Persists the conversation of `emp` unless it has no ID or an explicit stop came after
+    /// the reap began. Returns whether it was saved.
+    pub(super) fn save(
+        mut self,
+        mgr: &SessionManager,
+        emp: &str,
+        reaped_rsid: Option<String>,
+    ) -> bool {
+        if self.entry.runtime_session_id.is_empty() {
+            self.entry.runtime_session_id = reaped_rsid.unwrap_or_default();
+        }
+        let stopped = lock(&mgr.registry).stop_epoch(emp) != self.stop_epoch;
+        !stopped
+            && !self.entry.runtime_session_id.is_empty()
+            && mgr
+                .store
+                .save_resumable_session(emp, &self.partition, self.entry)
+                .is_ok()
+    }
 }
 
 /// `(rss_entry, run_id, last_used_at, idle_since)`
@@ -124,7 +170,6 @@ enum EvictGuard {
 #[derive(Default)]
 pub(crate) struct HibernationState {
     live_meta: Mutex<HashMap<String, LiveMeta>>,
-    hibernated: Mutex<HashMap<String, SavedResume>>,
     hibernated_count: AtomicU64,
     rss_evicted_count: AtomicU64,
     sweeper_started: AtomicBool,
@@ -146,7 +191,6 @@ impl HibernationState {
     pub(crate) fn record_spawned_pid(&self, emp: &str, run: &str, pid: u32, now: Instant) {
         let meta = LiveMeta(Some(run.into()), Some(pid), now, None);
         lock(&self.live_meta).insert(emp.into(), meta);
-        lock(&self.hibernated).remove(emp);
     }
 
     pub(crate) fn note_activity(&self, emp: &str, now: Instant) {
@@ -173,10 +217,6 @@ impl HibernationState {
         lock(&self.live_meta).get(emp).and_then(|meta| meta.1)
     }
 
-    pub(crate) fn clear_all_hibernated(&self) {
-        lock(&self.hibernated).clear();
-    }
-
     pub(crate) fn stop_and_join_sweeper(&self) {
         {
             let mut stop = lock(&self.sweeper_stop.0);
@@ -190,22 +230,6 @@ impl HibernationState {
         {
             let _ = h.join();
         }
-    }
-
-    /// Consumes a preserved resume ID if and only if runtime ID, `spec_hash`, and `stop_epoch`
-    /// still match (never leaving a stale or corrupted entry pinned as a poison pill).
-    pub(crate) fn matching_resume_id(
-        &self,
-        emp: &str,
-        runtime_id: &str,
-        spec_hash: &str,
-        stop_epoch: u64,
-    ) -> Option<String> {
-        let saved = lock(&self.hibernated).remove(emp)?;
-        let matches = saved.stop_epoch == stop_epoch
-            && saved.runtime_id.as_deref() == Some(runtime_id)
-            && saved.spec_hash == spec_hash;
-        matches.then_some(saved.runtime_session_id)
     }
 
     #[cfg(test)]
@@ -397,6 +421,19 @@ fn is_handle_truly_idle(
     )
 }
 
+/// What an idle session stopped by host shutdown leaves for its next cold start after the
+/// restart; a busy one is left to startup recovery.
+pub(super) fn shutdown_resume(
+    mgr: &SessionManager,
+    emp: &str,
+    handle: &LiveSessionHandle,
+    stop_epoch: u64,
+) -> Option<SavedResume> {
+    let (idle, _) = is_handle_truly_idle(mgr, emp, handle);
+    idle.then(|| SavedResume::of(handle, &lock(&handle.state), stop_epoch))
+        .flatten()
+}
+
 fn collect_live_sessions(mgr: &SessionManager, now: Instant, with_rss: bool) -> Vec<Sample> {
     let observed = {
         let reg = lock(&mgr.registry);
@@ -504,12 +541,7 @@ fn take_idle_candidate(
     if !meta_still_eligible(mgr, emp, &st.run_id, guard) {
         return None;
     }
-    let resume = handle.partition.is_none().then(|| SavedResume {
-        runtime_session_id: st.runtime_session_id.clone().unwrap_or_default(),
-        runtime_id: st.runtime_id.clone(),
-        spec_hash: st.spec_hash.clone(),
-        stop_epoch: reg.stop_epoch(emp),
-    });
+    let resume = SavedResume::of(handle, &st, reg.stop_epoch(emp));
     drop(st);
     let removed = reg.live.remove(emp)?;
     reg.starting.insert(emp.to_owned());
@@ -540,17 +572,8 @@ fn hibernate_one_idle(
     let Ok(reaped) = reap_live_handle(mgr, emp, handle, Some(reason), mode) else {
         return false;
     };
-    let preserved = resume_tpl
-        .map(|mut s| {
-            if s.runtime_session_id.is_empty() {
-                s.runtime_session_id = reaped.view.runtime_session_id.unwrap_or_default();
-            }
-            s
-        })
-        .filter(|s| !s.runtime_session_id.is_empty())
-        .map(|s| lock(&mgr.hibernation.hibernated).insert(emp.into(), s))
-        .is_some();
     ctr.fetch_add(1, Ordering::Relaxed);
+    let preserved = resume_tpl.is_some_and(|s| s.save(mgr, emp, reaped.view.runtime_session_id));
     let tokens = mgr.bindings.active_tokens();
     let refs: Vec<&str> = tokens.iter().map(String::as_str).collect();
     let ev = serde_json::json!({

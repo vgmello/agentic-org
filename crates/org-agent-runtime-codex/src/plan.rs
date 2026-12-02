@@ -69,11 +69,9 @@ fn disables_shell_tool(spec: &SessionSpec) -> bool {
     if operator::confines_shell(spec) {
         return false;
     }
-    let disallowed_by_tools = spec.tools.as_ref().is_some_and(|tools| {
-        !tools.iter().any(|t| {
-            let s = t.as_str();
-            s == ToolCapability::Shell.as_rule_token() || s == "shell"
-        })
+    let disallowed_by_tools = !spec.tool_allowlist().iter().any(|t| {
+        let s = t.as_str();
+        s == ToolCapability::Shell.as_rule_token() || s == "shell"
     });
     let denied_by_policy = spec.policy.deny.iter().any(|rule| {
         matches!(rule.scope, RuleScope::Any | RuleScope::CommandPrefix(_))
@@ -98,11 +96,9 @@ fn allows_unscoped_edit(spec: &SessionSpec) -> bool {
 }
 
 fn disables_edit_tool(spec: &SessionSpec) -> bool {
-    let disallowed_by_tools = spec.tools.as_ref().is_some_and(|tools| {
-        !tools.iter().any(|t| {
-            let s = t.as_str();
-            s == ToolCapability::Edit.as_rule_token() || s == "apply_patch"
-        })
+    let disallowed_by_tools = !spec.tool_allowlist().iter().any(|t| {
+        let s = t.as_str();
+        s == ToolCapability::Edit.as_rule_token() || s == "apply_patch"
     });
     let denied_by_policy = spec.policy.deny.iter().any(|rule| {
         matches!(rule.scope, RuleScope::Any)

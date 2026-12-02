@@ -198,6 +198,7 @@ pub use session::{Control, ControlError, Decision, Output, Session, TurnImage, T
 pub use spec::{
     AgentIdentity, LaunchContext, McpServer, PermissionMode, PermissionPolicy, Rule, RuleScope,
     SandboxSpec, SessionKind, SessionSpec, ToolCapability, CAPABILITY_PREFIX,
+    DEFAULT_TOOL_CAPABILITIES,
 };
 pub use token::{
     AgentName, CommandPrefix, EnvName, InvalidValue, McpServerName, PlainId, RuleTool, RuntimeId,

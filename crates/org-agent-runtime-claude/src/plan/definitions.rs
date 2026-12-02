@@ -27,7 +27,7 @@ pub(super) fn build_mcp_json(spec: &SessionSpec) -> Vec<u8> {
         .expect("MCP JSON serialization cannot fail")
 }
 
-pub(super) fn build_agents_json(spec: &SessionSpec, expanded_tools: Option<&[String]>) -> String {
+pub(super) fn build_agents_json(spec: &SessionSpec, expanded_tools: &[String]) -> String {
     let mut def = Map::new();
     def.insert(
         "description".to_owned(),
@@ -37,12 +37,15 @@ pub(super) fn build_agents_json(spec: &SessionSpec, expanded_tools: Option<&[Str
         "prompt".to_owned(),
         Value::String(MAIN_AGENT_PROMPT.to_owned()),
     );
-    if let Some(tools) = expanded_tools {
-        def.insert(
-            "tools".to_owned(),
-            Value::Array(tools.iter().map(|t| Value::String(t.clone())).collect()),
-        );
-    }
+    def.insert(
+        "tools".to_owned(),
+        Value::Array(
+            expanded_tools
+                .iter()
+                .map(|t| Value::String(t.clone()))
+                .collect(),
+        ),
+    );
 
     let mut agents = Map::new();
     agents.insert(spec.agent.name.as_str().to_owned(), Value::Object(def));
