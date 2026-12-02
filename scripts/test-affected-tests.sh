@@ -108,16 +108,16 @@ for category in unit integration perf all; do
 done
 # An explicit gates run always runs the org-platform gates.
 run --dry-run --category gates
-has '+ cargo nextest run --locked --profile gates -p org-platform --test file_size_ratchet --test vsa_structure --test rust_hygiene --test platform_conditionals --test libc_only' 'doc-only gates'
+has '+ cargo nextest run --locked --no-fail-fast --no-tests=pass --profile gates -p org-platform --test file_size_ratchet --test vsa_structure --test rust_hygiene --test platform_conditionals --test libc_only' 'doc-only gates'
 reset
 
 # A private change in one crate selects that crate only.
 printf 'fn more_private() {}\n' >>"$ws/crates/beta/src/lib.rs"
 run --dry-run
 has '  beta (changed)' 'private change'
-has '+ cargo nextest run --locked --profile unit -p beta --lib --bins' 'private change'
+has '+ cargo nextest run --locked --no-fail-fast --no-tests=pass --profile unit -p beta --lib --bins' 'private change'
 lacks 'alpha' 'private change'
-lacks 'cargo test --locked --doc' 'private change: beta has no doctests'
+lacks 'cargo test --locked --no-fail-fast --doc' 'private change: beta has no doctests'
 reset
 
 # A committed change counts as well as an uncommitted one.
@@ -141,8 +141,8 @@ lacks 'beta' 'private change in alpha'
 run --dry-run --dependents
 has '  beta (dependent of alpha)' '--dependents'
 has '  org-office-sessions (dependent of alpha)' '--dependents'
-has '+ cargo nextest run --locked --profile unit -p alpha -p beta -p org-office-sessions --lib --bins' '--dependents'
-has '+ cargo test --locked --doc -p alpha' 'doctests of alpha'
+has '+ cargo nextest run --locked --no-fail-fast --no-tests=pass --profile unit -p alpha -p beta -p org-office-sessions --lib --bins' '--dependents'
+has '+ cargo test --locked --no-fail-fast --doc -p alpha' 'doctests of alpha'
 lacks 'org-office (' '--dependents'
 reset
 
@@ -180,11 +180,11 @@ reset
 # A binary-only package gets no --lib, which cargo refuses for it.
 printf 'fn other() {}\n' >>"$ws/crates/tool/src/main.rs"
 run --dry-run
-has '+ cargo nextest run --locked --profile unit -p tool --bins' 'binary-only package'
+has '+ cargo nextest run --locked --no-fail-fast --no-tests=pass --profile unit -p tool --bins' 'binary-only package'
 lacks '--lib' 'binary-only package'
 printf 'fn private_five() {}\n' >>"$ws/crates/beta/src/lib.rs"
 run --dry-run
-has '+ cargo nextest run --locked --profile unit -p beta -p tool --lib --bins' 'mixed packages'
+has '+ cargo nextest run --locked --no-fail-fast --no-tests=pass --profile unit -p beta -p tool --lib --bins' 'mixed packages'
 reset
 
 # --- Categories --------------------------------------------------------------------------
@@ -192,21 +192,27 @@ reset
 printf 'pub fn api_three() {}\n' >>"$ws/crates/alpha/src/lib.rs"
 printf 'fn private_three() {}\n' >>"$ws/crates/org-office/src/lib.rs"
 run --dry-run --category integration
-has '+ cargo nextest run --locked --profile integration -p alpha -p beta -p org-office -p org-office-sessions --tests' 'integration'
+has '+ cargo nextest run --locked --no-fail-fast --no-tests=pass --profile integration -p alpha -p beta -p org-office -p org-office-sessions --tests' 'integration'
 lacks 'profile unit' 'integration'
 run --dry-run --category gates
-has '+ cargo nextest run --locked --profile gates -p org-platform -p org-office --test file_size_ratchet --test vsa_structure --test rust_hygiene --test platform_conditionals --test libc_only --test engine_boundary' 'gates with org-office'
+has '+ cargo nextest run --locked --no-fail-fast --no-tests=pass --profile gates -p org-platform -p org-office --test file_size_ratchet --test vsa_structure --test rust_hygiene --test platform_conditionals --test libc_only --test engine_boundary' 'gates with org-office'
 run --dry-run --category perf
-has '+ cargo nextest run --locked --profile perf -p org-office-sessions' 'perf'
+has '+ cargo nextest run --locked --no-fail-fast --no-tests=pass --profile perf -p org-office-sessions' 'perf'
 lacks 'profile unit' 'perf'
 run --dry-run --category all
 has '--profile unit -p alpha -p beta -p org-office -p org-office-sessions --lib --bins' 'all: unit'
-has '+ cargo test --locked --doc -p alpha' 'all: doctests'
+has '+ cargo test --locked --no-fail-fast --doc -p alpha' 'all: doctests'
 has '--profile integration -p alpha' 'all: integration'
 has '--profile gates -p org-platform -p org-office' 'all: gates'
 has '--profile perf -p org-office-sessions' 'all: perf'
 [ "$(printf '%s\n' "$out" | grep -c '^+ ')" -eq 5 ] || fail 'all: five commands'
 has 'dry run: nothing ran' 'all'
+# Every nextest step reports all failures (no fail-fast) and passes when it selects no tests.
+[ "$(printf '%s\n' "$out" | grep -c '^+ cargo nextest run')" -eq 4 ] || fail 'all: four nextest steps'
+[ "$(printf '%s\n' "$out" | grep '^+ cargo nextest run' | grep -c -- ' --no-fail-fast ')" -eq 4 ] \
+  || fail 'all: every nextest step has --no-fail-fast'
+[ "$(printf '%s\n' "$out" | grep '^+ cargo nextest run' | grep -c -- ' --no-tests=pass ')" -eq 4 ] \
+  || fail 'all: every nextest step passes with no tests'
 reset
 
 # UI changes print the UI checks, or run them with --category ui.
