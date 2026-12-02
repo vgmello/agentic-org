@@ -306,7 +306,14 @@ fn hq_session_poll_wait(
     state: &HqSessionState<'_>,
     buffered_flush_until: Option<Instant>,
 ) -> Duration {
-    if buffered_flush_until.is_some() || office.has_pending_journal_pipeline() {
+    let publication_pending = state.hello_done
+        && state.peer_org_cursor.is_some()
+        && !state.reader.has_partial_frame()
+        && office.has_pending_replication_publication();
+    if buffered_flush_until.is_some()
+        || office.has_pending_journal_pipeline()
+        || publication_pending
+    {
         Duration::from_millis(5)
     } else if state.reader.has_partial_frame()
         || state.active_snapshot.is_some()

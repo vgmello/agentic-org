@@ -65,7 +65,7 @@ The workspace intentionally runs **two distinct CLI contracts**:
 ## 5. Coupling Budgets & Mechanical Gates
 
 - **Coupling guardrails:** Aim for efferent coupling `Ce <= 5` (`>7` MUST justify, `>10` MUST design-review); avoid stability inversions `I(source) + 0.30 < I(target)`; **zero circular dependencies** at crate and intra-crate module levels.
-- **Keep all mechanical gates green locally (zero allowlist growth); they are part of the required local checks:**
+- **Keep all mechanical gates green locally (zero allowlist growth).** The `org-platform` gates are part of the required local checks for every Rust change; `engine_boundary` and `dependency_closure` run when their crate is impacted:
   - `cargo test --locked -p org-platform --test file_size_ratchet` (<=800 target / <=1,000 hard cap; `.github/large-files.allow` = 0)
   - `cargo test --locked -p org-platform --test platform_conditionals` (0 platform `cfg` outside `org-platform*`; `.github/platform-conditionals.allow` = 0)
   - `cargo test --locked -p org-platform --test rust_hygiene` (`#![forbid(unsafe_code)]`, reasoned `#[allow]`)

@@ -106,6 +106,8 @@ impl SatelliteSyncSession {
 
     /// Pulls and applies any new HQ organization events since our current checkpoint, verifying
     /// initial-snapshot state, hash chain, codec, and typed delta BEFORE mutating files (`TASK-52` H-10).
+    /// HQ publishes one bounded native journal batch before serving available events. Persistent
+    /// sessions repeat pulls/push handling until the native backlog has been published and applied.
     pub fn pull_org_events(&mut self) -> Result<usize, String> {
         if self
             .office
@@ -160,10 +162,24 @@ impl SatelliteSyncSession {
         apply_satellite_org_event_frames(&self.office, &self.hq_peer, std::mem::take(burst))
     }
 
-    /// Pushes all pending local work outbox entries to HQ (draining any un-enqueued local satellite
-    /// task journal entries first, `TASK-52` H-6) and verifies `WorkAck` proof before pruning.
+    /// Publishes one bounded batch of local satellite task journal entries, then pushes the
+    /// queued work outbox to HQ and verifies `WorkAck` proof before pruning (`TASK-52` H-6).
     pub fn flush_work_outbox(&mut self) -> Result<usize, String> {
-        flush_satellite_work_outbox(self)
+        self.publish_work_outbox()?;
+        self.send_work_outbox()
+    }
+
+    /// Publishes one bounded batch of local satellite task journal entries into the work
+    /// outbox, without transport. A failure leaves the consumer watermark in place.
+    pub fn publish_work_outbox(&mut self) -> Result<usize, String> {
+        self.office
+            .sync_satellite_work_outbox()
+            .map_err(|e| format!("failed publishing satellite work outbox: {e}"))
+    }
+
+    /// Pushes the queued work outbox to HQ and verifies `WorkAck` proof before pruning.
+    pub fn send_work_outbox(&mut self) -> Result<usize, String> {
+        send_satellite_work_outbox(self)
     }
 
     /// Flushes all pending cross-office messages from the satellite's durable message outbox to HQ
@@ -404,8 +420,7 @@ fn verify_and_ack_work_change(
     Ok(ack_seq)
 }
 
-fn flush_satellite_work_outbox(session: &mut SatelliteSyncSession) -> Result<usize, String> {
-    let _ = session.office.sync_satellite_work_outbox();
+fn send_satellite_work_outbox(session: &mut SatelliteSyncSession) -> Result<usize, String> {
     let outbox = session
         .office
         .replication()

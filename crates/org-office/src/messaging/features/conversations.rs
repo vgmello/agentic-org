@@ -115,13 +115,10 @@ fn summaries(
         });
     }
     read.load_conversation_children(&mut conversations)?;
-    let (owner, employees) = if conversations.iter().any(|c| c.auto_scope.is_some()) {
-        (
-            crate::organization::owner::effective_owner_id(read, owner)?,
-            read.employees()?,
-        )
+    let employees = if conversations.iter().any(|c| c.auto_scope.is_some()) {
+        read.employees()?
     } else {
-        (owner.clone(), Vec::new())
+        Vec::new()
     };
     let active: Vec<_> = employees
         .iter()
@@ -139,7 +136,7 @@ fn summaries(
                     .project_id
                     .as_ref()
                     .and_then(|id| projects.get(id).copied());
-                members_from_directory(conv, &owner, &active, project)
+                members_from_directory(conv, owner, &active, project)
             } else {
                 Vec::new()
             };

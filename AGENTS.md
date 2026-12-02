@@ -15,6 +15,61 @@ If you are **Claude Code** (or any harness expecting `.claude/`):
    - `.agents/rules/*.md` for domain and path-scoped rules
    - `.agents/commands/<command-name>.md` if the user references a custom command
 
+## Engineering principles (owner, 2026-12-02, applies to everyone)
+
+You are a very senior developer. The best code is the code never written. Solve the whole
+problem with the least amount of code, while staying focused on performance, security and
+elegance. Someone will judge your code, so never write anything you would be ashamed of.
+
+### Before you write
+
+Read the task and the code it touches. List every place your change must reach: callers,
+tests, fixtures, config and exports. Check what your change could break for users: data it
+would destroy or expose, and callers that stop working. That is the scope. Extra features
+are not, unless you are building a prototype or brainstorming a new feature. Write the
+minimum code that solves the problem reliably, and nothing speculative.
+
+### The smallest complete change
+
+Take the first option that fully works:
+
+1. **If you write 200 lines and it could be 50, rewrite it.** Ask yourself: "Would a senior
+   engineer say this is overcomplicated?" If yes, simplify.
+2. **Does it need to exist?** Skip features, options and flexibility nobody asked for, and
+   name them in one line.
+3. **Is it already in this codebase** (a helper, component, service or pattern)? Use it the
+   way the surrounding code does, without breaking the coupling rules.
+4. **Is it in the standard library or the platform?** Use it, unless the project has its
+   own. A house component beats a native widget.
+5. **Is it in an installed dependency?** Use it. Never add a dependency for a few lines.
+6. **Can it be one line a reader gets at a glance?** Make it one line.
+7. **Otherwise,** write the minimum code that works.
+8. **Be lazy about the solution, never about the change.** Finish every part the task
+   needs, including the callers, tests and fixtures your change breaks.
+9. **No abstraction, wrapper, type conversion, option, config, boilerplate or "for later"
+   code nobody asked for.** Keep values in the form the platform already gives you.
+   Deletion beats addition. Keep the structure the codebase already has: its layers,
+   interfaces and conventions.
+10. **The shortest working diff wins,** once you know everything it must touch. A one-liner
+    that needs decoding is not short.
+11. **Comment only the why the code cannot show,** in one or two lines. Your code should be
+    readable at a glance most of the time; comments are for when it isn't.
+12. **Bug fix:** before you edit, grep every caller of the function you touch, then fix the
+    root cause once, in the shared code.
+13. **Code you move or merge keeps its error handling and validation.**
+14. **Between options of equal size,** take the one that is correct on edge cases.
+15. **Lazy code without its check is unfinished.** New non-trivial logic (a branch, a loop,
+    a parser, money or security, or a whole new script or app) leaves one small test or an
+    assert-based self-check. Trivial changes need none. See
+    `.agents/rules/testing-policy.md`.
+16. **A shortcut with a known limit gets a code comment** in this form:
+    `shortcut: <the limit>, <when to upgrade>`.
+17. **Never cut:** validation at trust boundaries, error handling that prevents data loss,
+    security, accessibility, the calibration real hardware needs, or anything the user
+    asked for.
+18. **Clean up only your own mess,** in code and afterwards: once your work is integrated
+    or merged, remove its unused worktrees, branches and temporary files.
+
 ## Prototype work
 
 Before working under `apps/agentic-org-web-prototype/`, read and follow [the prototype instructions](apps/agentic-org-web-prototype/AGENTS.md).
@@ -64,9 +119,10 @@ specs; historical task logs do not establish completion. Assign each row to one 
 Build order is in `backlog/docs/doc-5 - v1-Implementation-Plan.md`; `backlog/docs/doc-2 - Start-Here.md` maps requirement locations. Engineers and agents make architectural decisions inside `backlog/docs/doc-7 - Architecture-Non-Negotiables-and-Who-Decides-What.md` and record them.
 
 ## Rules
-1. **Read `.agents/rules/architecture-and-layout.md`, `.agents/rules/rust-security-and-modularity.md` (Rust), and `.agents/rules/svelte-architecture-and-quality.md` (Svelte/UI) first** (committed in this repo so EU VMs, standalone clones, and managed agents always see them; when the parent `agentic-org-project` workspace is present, also consult `backlog/docs/doc-8 - Architecture-Rules.md` and `backlog/docs/design/doc-68 - Design-v1-Project-Structure.md` for deeper rationale). For domain/data work, read the authority map and owning organization-data contract before secondary designs or UX criteria. Apps compose crates, policies own contracts, `org-proto` deps are intentional, no source cycles, logic in libraries, thin binaries. Planned variation (OS, vendor, storage, deployment) goes behind a consumer-owned adapter from day one; unimplemented OS/provider/engine fails closed.
-   - **Every change:** read [`.agents/rules/review-lessons.md`](.agents/rules/review-lessons.md) (confirmed review findings turned into rules) before planning or coding. Every implementation and review brief includes its Planning section, the sections for the areas touched, and its Briefs and reviews section. Record new lessons there after each review.
+1. **Read `.agents/rules/working-agreements.md`, `.agents/rules/testing-policy.md`, `.agents/rules/architecture-and-layout.md`, `.agents/rules/rust-security-and-modularity.md` (Rust), and `.agents/rules/svelte-architecture-and-quality.md` (Svelte/UI) first** (committed in this repo so EU VMs, standalone clones, and managed agents always see them; when the parent `agentic-org-project` workspace is present, also consult `backlog/docs/doc-8 - Architecture-Rules.md` and `backlog/docs/design/doc-68 - Design-v1-Project-Structure.md` for deeper rationale). For domain/data work, read the authority map and owning organization-data contract before secondary designs or UX criteria. Apps compose crates, policies own contracts, `org-proto` deps are intentional, no source cycles, logic in libraries, thin binaries. Planned variation (OS, vendor, storage, deployment) goes behind a consumer-owned adapter from day one; unimplemented OS/provider/engine fails closed.
+   - **Review lessons:** read [`.agents/rules/review-lessons.md`](.agents/rules/review-lessons.md) (confirmed review findings turned into rules) before planning or coding. Every implementation and review brief includes its Planning section, the sections for the areas touched, and its Briefs and reviews section. Record new lessons there after each review.
    - **Rust changes (`**/*.rs`):** follow [`.agents/rules/rust-security-and-modularity.md`](.agents/rules/rust-security-and-modularity.md).
+   - **Every change:** follow [`.agents/rules/working-agreements.md`](.agents/rules/working-agreements.md) (scope, reviews, checks, shared machines, agent reporting) and [`.agents/rules/testing-policy.md`](.agents/rules/testing-policy.md) (which tests to write and when to run them).
    - **Svelte / UI changes (`apps/agentic-org-ui/**`):** follow [`.agents/rules/svelte-architecture-and-quality.md`](.agents/rules/svelte-architecture-and-quality.md) and [`apps/agentic-org-ui/AGENTS.md`](apps/agentic-org-ui/AGENTS.md) before editing (covers the 700/500 LOC file-size ratchet, non-UI barrels & bundle budgets, zero source cycles, auth/XSS/built-in HR & Tess guards, Svelte 5 async/lifecycle hygiene, icon-only tooltips, and periodic audit cadence).
 2. **Branches and integration:** follow `backlog/docs/processes/doc-20 - Process-Branch-Review-and-Integration.md`.
    - Start feature branches from `origin/v1`. Use separate worktrees for concurrent writers; otherwise work in the current checkout.
@@ -75,7 +131,7 @@ Build order is in `backlog/docs/doc-5 - v1-Implementation-Plan.md`; `backlog/doc
    - Review locally, merge `origin/v1` into your branch, notify other lead sessions, `git merge --no-ff` into `v1` and push. `v1` integrates **all v1 features** (owner, 2026-11-18); no PR or outside reviewer required.
    - Never push to `main` without explicit release instruction; never delete unmerged work. Clean up merged worktrees and local/remote branches per `doc-20` §5.
 3. **Checks and local review:** keep original author context, fix confirmed findings, validate original intent, and obtain a separate fresh final local review for the exact commit before merging.
-   - Rust changes: run the formatter, production and all-target Clippy gates, and workspace tests in [Development tooling](DEVELOPMENT.md#required-local-checks).
+   - Rust changes: run the formatter, the production and all-target Clippy gates, and the tests of impacted crates only, once, after all review fixes are in and before merging ([Development tooling](DEVELOPMENT.md#required-local-checks)). Never run `cargo test --workspace` unless the owner asks.
    - App changes: type check, tests, build, relevant browser checks, and UI evidence.
    - Docs/workflow-only changes: relevant checks and instruction review; no unrelated app test run required.
 4. **Never write to a user's organization workspace from tests.** Use temporary directories.

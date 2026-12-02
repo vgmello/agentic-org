@@ -224,7 +224,6 @@ pub(crate) fn effective_auto_members(
     conv: &ConversationRecord,
     owner: &Id,
 ) -> Result<Vec<Id>, org_store::EngineError> {
-    let owner = crate::organization::owner::effective_owner_id(read, owner)?;
     let employees = read.employees()?;
     let active: Vec<&Employee> = employees
         .iter()
@@ -239,7 +238,7 @@ pub(crate) fn effective_auto_members(
     };
     Ok(members_from_directory(
         conv,
-        &owner,
+        owner,
         &active,
         project.as_ref(),
     ))

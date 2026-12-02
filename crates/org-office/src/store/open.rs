@@ -58,7 +58,8 @@ pub use messaging_ops::{
     FindReplyForAskRead, GetMailboxMessageRead, InspectAskStatusRead,
     ListActiveSnoozeDeadlinesRead, ListChannelsRead, ListConversationsRead, ListMailboxHeadersRead,
     MailboxCheckNotifyOp, MailboxDeferOp, MailboxUnsnoozeOp, MailboxUpdateStateOp, MsgAcceptOp,
-    MsgAskOp, MsgWithdrawOp, OpenOwnerInboxRead, OrgChangesAfterRead, PeekUnreadRead,
+    MsgAskOp, MsgWithdrawOp, OpenOwnerInboxRead, OrgChangesAfterRead, OrgReplayCanResumeRead,
+    PeekUnreadRead,
 };
 #[cfg(any(test, feature = "testkit"))]
 pub use office_store::memory_engine;

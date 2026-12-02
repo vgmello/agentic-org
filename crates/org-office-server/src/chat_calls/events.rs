@@ -20,7 +20,11 @@ impl ChatService {
         match after_org_seq {
             Some(after) if is_owner && after > org_head_seq => Ok((Vec::new(), true)),
             Some(after) if is_owner && after < org_head_seq => {
-                Ok((self.office.org_changes_after(after, 100)?, false))
+                match self.office.org_changes_after(after, 100) {
+                    Ok(changes) => Ok((changes, false)),
+                    Err(org_office::OfficeError::SnapshotRequired) => Ok((Vec::new(), true)),
+                    Err(error) => Err(error),
+                }
             }
             _ => Ok((Vec::new(), false)),
         }
@@ -83,8 +87,8 @@ impl ChatService {
         via_grant: bool,
         params: &org_proto::chat::ChatEventsPollParams,
     ) -> Result<ChatEventsPollResult, org_office::OfficeError> {
-        let snapshot = self.office.org_snapshot()?;
-        let org_head_seq = snapshot.position.seq;
+        let position = self.office.org_position()?;
+        let org_head_seq = position.seq;
         let (mut org_changes, snapshot_required) =
             self.poll_org_changes(is_owner, params.after_org_seq, org_head_seq)?;
         let head = self.live.head();
@@ -107,10 +111,10 @@ impl ChatService {
         if !snapshot_required && !org_live_seqs.is_empty() {
             let safe_position = org_changes.last().map_or_else(
                 || org_proto::org::Position {
-                    epoch: snapshot.position.epoch,
-                    seq: params.after_org_seq.map_or(snapshot.position.seq, |after| {
-                        after.min(snapshot.position.seq)
-                    }),
+                    epoch: position.epoch,
+                    seq: params
+                        .after_org_seq
+                        .map_or(position.seq, |after| after.min(position.seq)),
                 },
                 |last| last.position,
             );
@@ -214,3 +218,6 @@ fn events_poll_has_updates(result: &ChatEventsPollResult) -> bool {
         || !result.activity_changes.is_empty()
         || !result.inbox_changes.is_empty()
 }
+
+#[cfg(test)]
+mod replay_tests;

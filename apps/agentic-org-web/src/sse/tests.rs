@@ -323,3 +323,12 @@ fn office_poll_activity_changes_become_presence_events() {
         assert!(data.get("active_tool_name").is_none());
     });
 }
+
+#[test]
+fn organization_resume_cursor_yields_its_sequence_only_for_the_same_organization() {
+    let cursor = ResumeCursor::parse("org:org-1:1:100".to_owned()).unwrap();
+    assert_eq!(parse_org_cursor_seq(&cursor, "org-1"), Some(100));
+    assert_eq!(parse_org_cursor_seq(&cursor, "org-2"), None);
+    let live = ResumeCursor::parse("org:org-1:live".to_owned()).unwrap();
+    assert_eq!(parse_org_cursor_seq(&live, "org-1"), None);
+}

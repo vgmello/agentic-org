@@ -308,6 +308,8 @@ fn verify_satellite_provision_isolation_reopen_d25_and_revocation(
     let sat_snap = sat.org_snapshot().unwrap();
     assert!(!sat_snap.teams.is_empty());
     assert!(!sat_snap.members.is_empty());
+    // Before HQ's `Hello` records the owner, the satellite infers none from the records.
+    assert!(sat_snap.members.iter().all(|member| !member.owner));
     assert_eq!(
         sat.store_for_test()
             .read(org_office::testkit_support::store_open::OfficesCount)

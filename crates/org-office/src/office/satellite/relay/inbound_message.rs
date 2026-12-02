@@ -415,8 +415,7 @@ fn decide_apply_relayed_message<E: crate::store::open::OfficeEngine>(
         return Err(Refusal::invalid("relayed message already expired"));
     }
     let view = uow.view();
-    let owner = crate::organization::owner::effective_owner_id(view, &req.owner)
-        .map_err(|_| Refusal::invalid("resolve organization owner"))?;
+    let owner = req.owner.clone();
     let employees = view
         .employees()
         .map_err(|_| Refusal::invalid("read employees"))?;
