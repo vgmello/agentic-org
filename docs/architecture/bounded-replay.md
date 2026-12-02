@@ -51,6 +51,11 @@ lookups for agent placement. The owner is never inferred. HQ uses the owner boun
 at creation. A satellite uses the owner recorded from HQ's `Hello`, which must
 carry it; before its first `Hello` a satellite has no owner. Inactive members and
 archived teams retain their removal semantics.
+First loads (`chat.conversations` in the same read as its data, `inbox.list` before
+its sources) return `org_position`. A browser subscription whose organization cursor is
+`org:<org_id>:<epoch>:<seq>` from that position replays later changes with no bootstrap
+resync; `ready` echoes the cursor. Only a cursorless subscription gets the fresh-start
+resync.
 The feed and chat poll head use a generation read instead of building a complete
 organization snapshot. Explicit snapshot requests still build the full snapshot.
 

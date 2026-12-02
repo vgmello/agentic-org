@@ -205,6 +205,7 @@ fn a_maximal_page_of_escaped_control_characters_fits_the_frame_with_its_envelope
             seq: 100,
         },
         degraded: vec!["messages".into(), "work".into()],
+        org_position: None,
     };
     let frame = crate::Response::ok::<InboxList>(9_007_199_254_740_991, &page).unwrap();
     assert!(serde_json::to_vec(&frame).unwrap().len() < crate::MAX_FRAME_BYTES);
@@ -293,6 +294,7 @@ fn last_page_wire_has_no_cursor_key_for_optional_string_clients() {
             seq: 0,
         },
         degraded: vec![],
+        org_position: None,
     };
     let last = serde_json::to_value(&page).unwrap();
     assert!(!last.as_object().unwrap().contains_key("next_cursor"));

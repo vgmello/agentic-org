@@ -404,6 +404,8 @@ pub struct ChatConversationsParams {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChatConversationsResult {
     pub conversations: Vec<ConversationSummary>,
+    /// Organization feed position of this read; subscribe from it to replay later changes.
+    pub org_position: crate::org::Position,
 }
 
 impl Call for ChatConversations {

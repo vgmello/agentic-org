@@ -217,7 +217,8 @@ pub(super) async fn emit_poll_result(
     res: ChatEventsPollResult,
     tx: &mpsc::Sender<StreamInput>,
 ) -> bool {
-    // Cursorless subscribers may have read access before the Office established its baselines.
+    // A cursorless subscriber starts fresh: it may have read before the poll's baselines, so it
+    // reloads once. Clients avoid this by subscribing from a load's `org_position`.
     let needs_org_refresh = cursorless_bootstrap || res.snapshot_required;
     if !emit_poll_resyncs(org_id, needs_org_refresh, res.live_lost, tx).await {
         return false;

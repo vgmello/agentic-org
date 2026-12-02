@@ -39,13 +39,16 @@ impl Hq {
         // The worker reads the organization's committed position (its directory generation)
         // before its sources. If that read fails, retain the last observed position and let
         // each source report its own read failure.
-        if let Some(office) = &self.list_office {
-            match office.org_snapshot() {
-                Ok(snapshot) => self.clock.observe_org_head(snapshot.position.seq),
-                Err(error) => {
-                    crate::logged("inbox.position", &error);
-                }
-            }
+        let org_position = self.list_office.as_ref().and_then(|office| {
+            office
+                .org_position()
+                .inspect_err(|error| {
+                    crate::logged("inbox.position", error);
+                })
+                .ok()
+        });
+        if let Some(position) = org_position {
+            self.clock.observe_org_head(position.seq);
         }
         let as_of = self.clock.as_of();
         let mut result = collect(&sources, &query);
@@ -62,6 +65,7 @@ impl Hq {
             counts: result.totals.counts,
             as_of,
             degraded: result.totals.degraded,
+            org_position,
         })
     }
 }

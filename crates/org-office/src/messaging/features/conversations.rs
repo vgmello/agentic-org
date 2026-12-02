@@ -194,7 +194,10 @@ pub fn list_conversations(
                 || memberships.contains(&conv.id))
     });
     let conversations = summaries(read, all, &projects, viewer, owner, false)?;
-    Ok(ChatConversationsResult { conversations })
+    Ok(ChatConversationsResult {
+        conversations,
+        org_position: crate::structure::snapshot::position(read.generation()?),
+    })
 }
 
 /// Resolves a channel by UUIDv7 ID, `#name`, or plain name (case-insensitive).

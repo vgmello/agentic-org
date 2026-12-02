@@ -492,6 +492,59 @@ fn b6_subscribe_org_changes_presence_header_only_messages_and_inbox_hints() {
     let _ = sub_thread.join();
 }
 
+/// A first load reports the organization feed position it read. A change committed after that
+/// load replays to a poll from the position, with no snapshot required (`TASK-337`).
+#[test]
+fn a_change_after_the_first_load_replays_from_its_org_position() {
+    let fx = LiveOfficeFixture::start();
+    let owner = |id: u64, req: Request| {
+        let resp = fx.shared.answer_for_test(&req, &fx.owner_id, true);
+        let Outcome::Result(value) = resp.outcome else {
+            panic!("request {id} failed: {resp:?}");
+        };
+        value
+    };
+    let load: org_proto::chat::ChatConversationsResult = serde_json::from_value(owner(
+        1,
+        Request::new::<org_proto::chat::ChatConversations>(1, &Default::default()).unwrap(),
+    ))
+    .unwrap();
+    let cmd_id = uuidv7(20);
+    let top_team = fx.office.org_snapshot().unwrap().teams[0].id.clone();
+    owner(
+        2,
+        Request::new::<TeamCreate>(
+            2,
+            &TeamCreateParams {
+                command_id: cmd_id.clone(),
+                team_id: uuidv7(21),
+                name: "Platform".into(),
+                owner_team_id: Some(top_team),
+            },
+        )
+        .unwrap(),
+    );
+    let poll: org_proto::chat::ChatEventsPollResult = serde_json::from_value(owner(
+        3,
+        Request::new::<ChatEventsPoll>(
+            3,
+            &ChatEventsPollParams {
+                after_org_seq: Some(load.org_position.seq),
+                after_live_seq: None,
+                after_presence_seq: None,
+                wait_ms: None,
+            },
+        )
+        .unwrap(),
+    ))
+    .unwrap();
+    assert!(!poll.snapshot_required);
+    assert!(poll
+        .org_changes
+        .iter()
+        .any(|c| c.command_id == cmd_id && c.position.seq > load.org_position.seq));
+}
+
 #[test]
 fn b6_agent_os_commands_session_attach_and_ack1_latency_over_real_office() {
     let _spawn = crate::transfer::tests::without_process_spawn();
