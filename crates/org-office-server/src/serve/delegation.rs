@@ -22,9 +22,16 @@
 //! - **open**: reads and messages any active member may make; still checked against her own
 //!   authority by the method itself, and what a read answers is narrowed to what the caller
 //!   may also see ([`scope`]): a DM is shown only to a participant of it. A call that acts on
-//!   one conversation or message (`dm.open`, sending, asking, marking read, muting, reacting,
-//!   replying, answering, triage) is refused when the caller is not in it; only for the owner
-//!   does a message, ask or answer carry staged files (`TASK-240`).
+//!   one conversation or message (`dm.open`, sending, asking, marking read, muting, triage) is
+//!   refused when the caller is not in it; only for the owner does a message, ask or answer
+//!   carry staged files (`TASK-240`).
+//!
+//! A reply, answer or reaction goes only where the partition her run serves received what it
+//! answers (`TASK-333.38`), so no reply carries another caller's private context: her 1:1 DM
+//! with the person she acts for; an answer to an ask addressed to her by the partition's own
+//! sender (a person's `tess:ask:<id>` or an agent's `tess:dm:<id>`); and, from `tess:wake`,
+//! which holds channel posts only, a reply in a channel she is a member of. Anything else is
+//! refused with where she may reply instead.
 //!
 //! A file bound to a message, an ask or an answer is inspected, read, listed, edited or
 //! re-attached only for a caller in its conversation (`TASK-240`), even for the owner: she is
@@ -67,6 +74,9 @@ pub trait ChiefOfStaffPort: Send + Sync {
     /// The conversation message `message_id` (a chat or mailbox message, or an ask) is in;
     /// `None` for an unknown message.
     fn message_conversation(&self, message_id: &str) -> Result<Option<String>, ApiError>;
+    /// The sender of ask `message_id` and the one member it is addressed to; `None` for any
+    /// other message and for an ask addressed to nobody in particular.
+    fn ask_parties(&self, message_id: &str) -> Result<Option<(String, String)>, ApiError>;
     /// The conversation a file bound to a message, an ask or an answer is in; `None` for any
     /// other file and for an unknown one (`TASK-240`).
     fn attachment_conversation(&self, attachment_id: &str) -> Result<Option<String>, ApiError>;
@@ -89,6 +99,9 @@ pub struct Delegation {
     pub caller_id: Option<String>,
     /// That member's live authority (none at all for an unknown or absent member).
     pub caller: org_office::CallerAuthority,
+    /// The sender whose `tess:dm:<id>` partition the run serves (acting for nobody); `None`
+    /// for every other run.
+    pub dm_sender_id: Option<String>,
 }
 
 /// What a method needs of the member the Chief of Staff acts for.
@@ -238,7 +251,7 @@ const NON_CLI_READ_ONLY: &[&str] = &[
 ];
 
 /// Non-CLI low-risk caller-reply / reaction wire calls outside `CommandTable::rows()`.
-/// Restricted by [`enforce_mutation_policy`] to Tess's 1:1 DM with the active caller.
+/// Restricted by [`enforce_reply_target`] to where her partition may reply.
 const NON_CLI_AUTO_SAFE: &[&str] = &["chat.answer", "chat.react"];
 
 /// The class of `method`. A method named nowhere needs the owner.
@@ -340,11 +353,7 @@ pub(super) fn gate(
         return Err(denied(request.id));
     }
     enforce_method_mutation_policy(request)?;
-    if let Some(caller_id) = delegation.caller_id.as_deref() {
-        enforce_autosafe_target_policy(request, port, member, caller_id)?;
-    } else if is_caller_dm_only_reply(&request.method) {
-        return Err(policy_violation(request.id, &request.method));
-    }
+    enforce_reply_target(request, port, member, &delegation)?;
     scope::admit(request, port, member, &delegation)?;
     Ok(Some(delegation))
 }
@@ -357,61 +366,88 @@ fn enforce_method_mutation_policy(request: &Request) -> Result<(), Response> {
     }
 }
 
-fn enforce_autosafe_target_policy(
-    request: &Request,
-    port: &dyn ChiefOfStaffPort,
-    tess_id: &str,
-    caller_id: &str,
-) -> Result<(), Response> {
-    if mutation_policy_for_rpc(&request.method) == MutationPolicy::AutoSafe
-        && is_caller_dm_only_reply(&request.method)
-        && !targets_caller_direct_dm(request, port, tess_id, caller_id)?
-    {
-        return Err(policy_violation(request.id, &request.method));
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 fn enforce_mutation_policy(
     request: &Request,
     port: &dyn ChiefOfStaffPort,
     tess_id: &str,
-    caller_id: &str,
+    delegation: &Delegation,
 ) -> Result<(), Response> {
     enforce_method_mutation_policy(request)?;
-    enforce_autosafe_target_policy(request, port, tess_id, caller_id)
+    enforce_reply_target(request, port, tess_id, delegation)
 }
 
-fn is_caller_dm_only_reply(method: &str) -> bool {
-    matches!(method, "msg.reply" | "chat.answer" | "chat.react")
-}
-
-/// Verifies that a `msg.reply`, `chat.answer`, or `chat.react` targets a message inside Tess's
-/// 1:1 DM with `caller_id` (exact active participants `{tess_id, caller_id}`, never a channel or
-/// multi-person group DM). Fails closed on malformed parameters, unknown messages, or port errors.
-fn targets_caller_direct_dm(
+/// A `msg.reply`, `chat.answer` or `chat.react` goes only where her run's partition may reply
+/// ([`reply_target_allowed`]); anything else is refused with where she may reply instead.
+fn enforce_reply_target(
     request: &Request,
     port: &dyn ChiefOfStaffPort,
     tess_id: &str,
-    caller_id: &str,
+    delegation: &Delegation,
+) -> Result<(), Response> {
+    if !matches!(
+        request.method.as_str(),
+        "msg.reply" | "chat.answer" | "chat.react"
+    ) || reply_target_allowed(request, port, tess_id, delegation)?
+    {
+        return Ok(());
+    }
+    Err(reply_refused(request.id, &request.method, delegation))
+}
+
+/// Whether the message a reply targets is one her run's partition received: in her 1:1 DM
+/// with the person she acts for; an ask addressed to her by the partition's sender (answered,
+/// not reacted to); or, acting for nobody from `tess:wake`, a post in a channel she is a
+/// member of (answered). Fails closed on malformed parameters and unknown messages.
+fn reply_target_allowed(
+    request: &Request,
+    port: &dyn ChiefOfStaffPort,
+    tess_id: &str,
+    delegation: &Delegation,
 ) -> Result<bool, Response> {
+    let fail = |err| Response::error(request.id, err);
     let Some(message_id) = target_message_id(request) else {
         return Ok(false);
     };
-    let Some(conversation_id) = port
-        .message_conversation(&message_id)
-        .map_err(|err| Response::error(request.id, err))?
-    else {
+    let Some(conversation_id) = port.message_conversation(&message_id).map_err(fail)? else {
         return Ok(false);
     };
-    let conversations = port
-        .visible_conversations(caller_id)
-        .map_err(|err| Response::error(request.id, err))?;
-    Ok(conversations
-        .iter()
-        .find(|c| c.id == conversation_id)
-        .is_some_and(|c| is_exact_one_to_one_dm(c, tess_id, caller_id)))
+    let answering = request.method != "chat.react";
+    let party = delegation
+        .caller_id
+        .as_deref()
+        .or(delegation.dm_sender_id.as_deref());
+    let Some(party) = party else {
+        return Ok(answering && in_member_channel(port, tess_id, &conversation_id).map_err(fail)?);
+    };
+    if let Some(caller_id) = delegation.caller_id.as_deref() {
+        let conversations = port.visible_conversations(caller_id).map_err(fail)?;
+        if conversations
+            .iter()
+            .any(|c| c.id == conversation_id && is_exact_one_to_one_dm(c, tess_id, caller_id))
+        {
+            return Ok(true);
+        }
+    }
+    // An ask reaches the partition of its sender, so only that partition answers it.
+    Ok(answering
+        && port.ask_parties(&message_id).map_err(fail)?
+            == Some((party.to_owned(), tess_id.to_owned())))
+}
+
+/// Whether `conversation_id` is a channel she is an active member of.
+fn in_member_channel(
+    port: &dyn ChiefOfStaffPort,
+    tess_id: &str,
+    conversation_id: &str,
+) -> Result<bool, ApiError> {
+    Ok(port.visible_conversations(tess_id)?.iter().any(|c| {
+        c.id == conversation_id
+            && c.kind == ConversationKind::Channel
+            && c.members
+                .iter()
+                .any(|m| m.employee_id == tess_id && m.left_at.is_none())
+    }))
 }
 
 fn target_message_id(request: &Request) -> Option<String> {
@@ -443,6 +479,28 @@ fn is_exact_one_to_one_dm(
         }
     }
     has_tess && has_caller
+}
+
+/// The refusal of a reply her partition may not make: why, and where she may reply instead.
+fn reply_refused(id: u64, method: &str, delegation: &Delegation) -> Response {
+    let instead = if delegation.caller_id.is_some() {
+        "in your 1:1 DM with the person you act for, or answer an ask they addressed to you"
+    } else if delegation.dm_sender_id.is_some() {
+        "only by answering an ask the member who messaged you addressed to you"
+    } else {
+        "only to a post in a channel you are a member of"
+    };
+    Response::error(
+        id,
+        ApiError::policy_violation(
+            format!(
+                "`{method}` refused: it targets a message this session did not receive, and a reply must stay where its ask or mention came from"
+            ),
+            format!(
+                "From this session reply {instead}. For anything else, propose it with `agent-os suggestion create`."
+            ),
+        ),
+    )
 }
 
 fn policy_violation(id: u64, method: &str) -> Response {

@@ -87,6 +87,11 @@ impl ChiefOfStaffPort for FakePort {
             .map(|(_, conversation)| conversation.clone()))
     }
 
+    fn ask_parties(&self, _message_id: &str) -> Result<Option<(String, String)>, ApiError> {
+        self.fails()?;
+        Ok(None)
+    }
+
     fn attachment_conversation(&self, _attachment_id: &str) -> Result<Option<String>, ApiError> {
         self.fails()?;
         Ok(None)
@@ -123,6 +128,7 @@ fn acting_for(caller: CallerAuthority) -> Delegation {
     Delegation {
         caller_id: Some("caller".into()),
         caller,
+        dm_sender_id: None,
     }
 }
 
@@ -396,6 +402,7 @@ fn lead_of_team_a() -> Delegation {
     Delegation {
         caller_id: Some(LEAD_A.into()),
         caller: member(true),
+        dm_sender_id: None,
     }
 }
 
@@ -403,6 +410,7 @@ fn the_owner() -> Delegation {
     Delegation {
         caller_id: Some("owner".into()),
         caller: owner(),
+        dm_sender_id: None,
     }
 }
 
@@ -534,6 +542,7 @@ fn a_draft_is_confirmed_or_withdrawn_only_by_the_owner_or_the_member_it_was_draf
         let other = Delegation {
             caller_id: Some("lead-a2".into()),
             caller: member(true),
+            dm_sender_id: None,
         };
         assert!(is_denied(&scope::admit(
             &decide("req-lead-a", method),
@@ -627,6 +636,7 @@ fn acting_for_b() -> Delegation {
     Delegation {
         caller_id: Some(MEMBER_B.into()),
         caller: member(false),
+        dm_sender_id: None,
     }
 }
 

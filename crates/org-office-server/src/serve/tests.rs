@@ -3880,6 +3880,7 @@ fn her_run_for_a_deactivated_member_gets_no_whoami_wait_or_subscription() {
         Delegation {
             caller_id: Some("member".into()),
             caller: active.clone(),
+            dm_sender_id: None,
         },
     ));
     let mut office_ports = ports(Box::new(|| Err(SnapshotFailure::Storage)));
@@ -3930,6 +3931,7 @@ fn her_run_for_a_deactivated_member_gets_no_whoami_wait_or_subscription() {
             active: false,
             ..active
         },
+        dm_sender_id: None,
     };
     assert!(denied(&ask(whoami(4))));
     assert!(denied(&ask(wait(5))));
