@@ -15,26 +15,9 @@ export function createdId(id: string | undefined): string {
 	} satisfies AppError;
 }
 
-const CROCKFORD = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
-
-/** A new ULID: 10 characters of time (ms) and 16 of randomness, in Crockford base32. */
-export function newId(now: number = Date.now(), random: () => number = Math.random): string {
-	let time = '';
-	for (let t = now, i = 0; i < 10; i++, t = Math.floor(t / 32)) time = CROCKFORD[t % 32] + time;
-	const bytes = new Uint8Array(16);
-	if (globalThis.crypto?.getRandomValues) globalThis.crypto.getRandomValues(bytes);
-	else bytes.forEach((_, i) => (bytes[i] = Math.floor(random() * 256)));
-	let rand = '';
-	for (const b of bytes) rand += CROCKFORD[b % 32];
-	return time + rand;
-}
-
-/** A canonical lowercase UUIDv7 stable entity identifier accepted by the live organization gateway. */
-export function newStableId(now: number = Date.now()): string {
-	const bytes = new Uint8Array(10);
-	if (globalThis.crypto?.getRandomValues) globalThis.crypto.getRandomValues(bytes);
-	else bytes.forEach((_, i) => (bytes[i] = Math.floor(Math.random() * 256)));
-	return formatUuidV7(now, bytes);
+/** A new lowercase UUIDv7: the client key or stable id format every office field takes. */
+export function newId(now: number = Date.now()): string {
+	return formatUuidV7(now, globalThis.crypto.getRandomValues(new Uint8Array(10)));
 }
 
 import type { AgentProfile, AgentRuntime, AgentStatus, RunMode } from '$lib/proto';

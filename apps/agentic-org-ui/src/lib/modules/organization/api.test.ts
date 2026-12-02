@@ -1,10 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { createMockOrg, type MockStorage } from './mock';
 
-/** A command id is a ULID: 26 uppercase Crockford characters, the first 0 to 7. A short tag is padded into one (I, L, O and U read as 1, 1, 0 and V). */
+/** A command id is a lowercase UUIDv7. A short tag is spelled in hex into its last 12 digits. */
 const cid = (tag: string) =>
-	'0'.repeat(26 - tag.length) +
-	tag.toUpperCase().replace(/[IL]/g, '1').replace(/O/g, '0').replace(/U/g, 'V');
+	'01890a5d-ac96-774b-bcce-' +
+	[...tag]
+		.map((c) => c.charCodeAt(0).toString(16))
+		.join('')
+		.padStart(12, '0')
+		.slice(-12);
 
 const memory = (): MockStorage => {
 	const m = new Map<string, string>();

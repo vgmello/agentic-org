@@ -20,11 +20,11 @@ const team = (s: typeof s0, id: string) => s.teams.find((t) => t.id === id)!;
 const member = (s: typeof s0, id: string) => s.members.find((m) => m.id === id)!;
 
 describe('commands', () => {
-	it('new ids are 26-character ULIDs, sortable by time and different each time', () => {
+	it('new ids are lowercase UUIDv7s, sortable by time and different each time', () => {
 		const a = newId(1_000_000),
 			b = newId(1_000_001);
-		expect(a).toMatch(/^[0-9A-HJKMNP-TV-Z]{26}$/);
-		expect(a.slice(0, 10) < b.slice(0, 10)).toBe(true);
+		expect(a).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+		expect(a.slice(0, 13) < b.slice(0, 13)).toBe(true);
 		expect(newId()).not.toBe(newId());
 	});
 

@@ -8,7 +8,7 @@ import { asRec, asStr } from '$lib/platform/http/decode';
 import { readJsonObject, readOfficeList, readResponse } from '$lib/platform/http/wire';
 import { readOrganizationsList, type OrganizationView } from '$lib/platform/organizations/readers';
 import type { OrgApi } from '$lib/modules/organization/api';
-import { newStableId } from '$lib/modules/organization/commands';
+import { newId } from '$lib/modules/organization/commands';
 import type { AgentSetupApi } from './api';
 import {
 	decodeConnections,
@@ -443,7 +443,7 @@ export function createHttpAgentSetupApi(deps: {
 				reply = await deps.http.submit(
 					`/api/v1/organizations/${encodeURIComponent(organizationId)}/agents/execution`,
 					{
-						command_id: newStableId(),
+						command_id: newId(),
 						employee_id: memberId,
 						...(existing ? { expected_version: edit.expectedRevision } : {}),
 						model_profile_id: edit.profileId,
@@ -476,7 +476,7 @@ export function createHttpAgentSetupApi(deps: {
 				reply = await deps.http.submit(
 					`/api/v1/organizations/${encodeURIComponent(organizationId)}/agents/update`,
 					{
-						command_id: newStableId(),
+						command_id: newId(),
 						member_id: memberId,
 						expected_version: edit.expectedRevision,
 						...(edit.roleId ? { role_id: edit.roleId } : { clear_role_id: true })
