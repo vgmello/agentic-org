@@ -9,7 +9,8 @@ use org_proto::ErrorCode;
 use serde_json::{json, Map, Value};
 
 use super::msg_ask::write_msg_answer;
-use super::{insert_delivery, message_id_for, with_ack};
+use crate::runtime::transport::command_id;
+use super::{insert_delivery, with_ack};
 use crate::runtime::domain::CommandCue;
 use crate::runtime::file_transfer::resolve_attach_ids;
 use crate::runtime::input::{
@@ -42,7 +43,7 @@ pub(super) fn write_msg_send<T: OfficeTransport + ?Sized>(
             "Pass `--body <text>` (or `--input-file <path>`) or attach a file with `--attach <path>`.",
         ));
     }
-    let id = message_id_for(request)?;
+    let id = command_id(request)?;
     let resolved = resolve_attach_ids(transport, &attach, &att_ids, MESSAGE_ATTACHMENTS_MAX)?;
     let mut params = Map::new();
     params.insert("id".into(), Value::String(id));
@@ -115,7 +116,7 @@ pub(super) fn write_msg_reply<T: OfficeTransport + ?Sized>(
             ));
         }
     };
-    let id = message_id_for(request)?;
+    let id = command_id(request)?;
     let resolved = resolve_attach_ids(transport, &attach, &att_ids, MESSAGE_ATTACHMENTS_MAX)?;
     let mut params = Map::new();
     params.insert("id".into(), Value::String(id));

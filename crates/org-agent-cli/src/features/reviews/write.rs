@@ -14,13 +14,13 @@ use serde_json::{json, Map, Value};
 use crate::runtime::domain::CommandCue;
 use crate::runtime::file_transfer::resolve_attach_ids;
 use crate::runtime::input::{
-    encode, entity_id, is_set, opt_str_list, opt_string, require_if_match, require_str,
+    command_id, encode, entity_id, is_set, opt_str_list, opt_string, require_if_match, require_str,
     write_answer,
 };
 use crate::runtime::transport::OfficeTransport;
 
 use super::parse::{
-    cmd_id, invalid, opt_u32, parse_finding_status, parse_session_mode, parse_severity,
+    invalid, opt_u32, parse_finding_status, parse_session_mode, parse_severity,
     parse_target_kind, parse_verdict, unreadable,
 };
 
@@ -38,7 +38,7 @@ pub(super) fn write_review_request<T: OfficeTransport + ?Sized>(
     transport: &mut T,
     request: &Request,
 ) -> Result<Answer, Refusal> {
-    let command_id = cmd_id(request)?;
+    let command_id = command_id(request)?;
     let i = &request.input;
     let target_kind = opt_string(i, "target_kind")
         .map(|s| parse_target_kind(&s))
@@ -81,7 +81,7 @@ pub(super) fn write_review_route<T: OfficeTransport + ?Sized>(
     transport: &mut T,
     request: &Request,
 ) -> Result<Answer, Refusal> {
-    let command_id = cmd_id(request)?;
+    let command_id = command_id(request)?;
     let expected_revision = require_if_match(request)?;
     let i = &request.input;
     let routing = parse_routing(i, true)?.ok_or_else(|| {
@@ -112,7 +112,7 @@ pub(super) fn write_review_finding<T: OfficeTransport + ?Sized>(
     transport: &mut T,
     request: &Request,
 ) -> Result<Answer, Refusal> {
-    let command_id = cmd_id(request)?;
+    let command_id = command_id(request)?;
     let i = &request.input;
     let review = require_str(i, "review")?.to_owned();
     let action = require_str(i, "action")?;
@@ -151,7 +151,7 @@ pub(super) fn write_review_verdict<T: OfficeTransport + ?Sized>(
     transport: &mut T,
     request: &Request,
 ) -> Result<Answer, Refusal> {
-    let command_id = cmd_id(request)?;
+    let command_id = command_id(request)?;
     let i = &request.input;
     let review = require_str(i, "review")?.to_owned();
     let round_number = opt_u32(i, "round")?.ok_or_else(|| {
@@ -195,7 +195,7 @@ pub(super) fn write_review_resubmit<T: OfficeTransport + ?Sized>(
     transport: &mut T,
     request: &Request,
 ) -> Result<Answer, Refusal> {
-    let command_id = cmd_id(request)?;
+    let command_id = command_id(request)?;
     let expected_revision = require_if_match(request)?;
     let i = &request.input;
     let (session_mode, fresh) = parse_session_mode(i)?;
@@ -222,7 +222,7 @@ pub(super) fn write_review_close<T: OfficeTransport + ?Sized>(
     transport: &mut T,
     request: &Request,
 ) -> Result<Answer, Refusal> {
-    let command_id = cmd_id(request)?;
+    let command_id = command_id(request)?;
     let expected_revision = require_if_match(request)?;
     let i = &request.input;
     let params = ReviewCloseParams {

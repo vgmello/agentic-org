@@ -145,7 +145,7 @@ pub fn derive_uuid_v7(domain: &str, key: &str) -> String {
     )
 }
 
-/// The office's ID of the change `request` makes: its UUIDv7 `--idempotency-key` itself
+/// The office's ID of the change `request` makes: its lowercase hyphenated UUIDv7 `--idempotency-key` itself
 /// ([`refuse_bad_key`] refused any other), or a fresh UUIDv7 only without a key (a dry run).
 /// A retry with the same key repeats the ID, so the office answers it from its receipt.
 pub fn command_id(request: &Request) -> Result<String, Refusal> {
@@ -155,13 +155,13 @@ pub fn command_id(request: &Request) -> Result<String, Refusal> {
     }
 }
 
-/// Refuses an `--idempotency-key` that is not a UUIDv7 before anything is sent.
+/// Refuses an `--idempotency-key` that is not a lowercase hyphenated UUIDv7 before anything is sent.
 pub fn refuse_bad_key(request: &Request) -> Result<(), Refusal> {
     match request.idempotency_key.as_deref() {
         Some(key) if !org_proto::is_uuid_v7(key) => Err(Refusal::new(
             ErrorCode::InvalidRequest,
-            "--idempotency-key must be a UUIDv7.",
-            "Nothing was sent. Give a new UUIDv7 per action and reuse it on retry, or omit the flag.",
+            "--idempotency-key must be a lowercase hyphenated UUIDv7.",
+            "Nothing was sent. Give a new lowercase hyphenated UUIDv7 per action and reuse it on retry, or omit the flag.",
         )),
         _ => Ok(()),
     }

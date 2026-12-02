@@ -16,7 +16,7 @@ use org_proto::ErrorCode;
 use serde_json::{json, Map, Value};
 
 use crate::runtime::domain::Domain;
-use crate::runtime::transport::{command_id, write_ack, OfficeTransport, Refusal};
+use crate::runtime::transport::{write_ack, OfficeTransport, Refusal};
 
 /// The messaging slice as the registry composes it.
 pub(crate) const DOMAIN: Domain = Domain {
@@ -72,12 +72,6 @@ fn dispatch_msg(
         "wait" => msg_read::read_msg_wait(transport, request),
         _ => return None,
     })
-}
-
-/// The message's ID: the caller's UUIDv7 key as it is, or the UUIDv7 derived from any other
-/// key, so a retry with the same `--idempotency-key` is the same message and never a second one.
-fn message_id_for(request: &Request) -> Result<String, Refusal> {
-    command_id(request)
 }
 
 /// Who the office reported on and woke for a message or an ask: each recipient's presence when

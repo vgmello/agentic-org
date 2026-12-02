@@ -13,7 +13,8 @@ use org_proto::tasks::{
 use org_proto::{Call, ErrorCode};
 use serde_json::{json, Map, Value};
 
-use super::{cmd_id, unreadable};
+use crate::runtime::input::command_id;
+use super::{unreadable};
 use crate::runtime::domain::CommandCue;
 use crate::runtime::input::{
     entity_id, is_set, opt_bool, opt_str_list, opt_string, opt_u64, require_if_match, require_str,
@@ -373,7 +374,7 @@ pub(super) fn write_checklist_add<T: OfficeTransport + ?Sized>(
     transport: &mut T,
     request: &Request,
 ) -> Result<Answer, Refusal> {
-    let command_id = cmd_id(request)?;
+    let command_id = command_id(request)?;
     let task = require_str(&request.input, "task")?.to_owned();
     let section = opt_section(&request.input, "section")?;
     let required = parse_required_override(&request.input)?;
@@ -428,7 +429,7 @@ pub(super) fn write_checklist_check<T: OfficeTransport + ?Sized>(
     transport: &mut T,
     request: &Request,
 ) -> Result<Answer, Refusal> {
-    let command_id = cmd_id(request)?;
+    let command_id = command_id(request)?;
     let done_flag = opt_bool(&request.input, "done");
     let undone = is_set(&request.input, "undone");
     if undone && done_flag == Some(true) {
@@ -484,7 +485,7 @@ pub(super) fn write_checklist_edit<T: OfficeTransport + ?Sized>(
     transport: &mut T,
     request: &Request,
 ) -> Result<Answer, Refusal> {
-    let command_id = cmd_id(request)?;
+    let command_id = command_id(request)?;
     let task = require_str(&request.input, "task")?.to_owned();
     let text = opt_string(&request.input, "text");
     let required = parse_required_override(&request.input)?;
@@ -537,7 +538,7 @@ pub(super) fn write_checklist_remove<T: OfficeTransport + ?Sized>(
     transport: &mut T,
     request: &Request,
 ) -> Result<Answer, Refusal> {
-    let command_id = cmd_id(request)?;
+    let command_id = command_id(request)?;
     let task = require_str(&request.input, "task")?.to_owned();
     let (params, fallback_ids) = match parse_single_target(request)? {
         SingleTarget::StepId {
@@ -578,7 +579,7 @@ pub(super) fn write_checklist_move<T: OfficeTransport + ?Sized>(
     transport: &mut T,
     request: &Request,
 ) -> Result<Answer, Refusal> {
-    let command_id = cmd_id(request)?;
+    let command_id = command_id(request)?;
     let task = require_str(&request.input, "task")?.to_owned();
     let to_section = opt_section(&request.input, "to_section")?;
     let position = opt_u64(&request.input, "position")?.ok_or_else(|| {

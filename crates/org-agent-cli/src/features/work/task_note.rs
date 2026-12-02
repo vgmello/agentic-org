@@ -15,7 +15,8 @@ use org_proto::projects::{ProjectInspect, ProjectInspectParams, ProjectRecord};
 use org_proto::{Call, ErrorCode};
 use serde_json::{json, Value};
 
-use super::{cmd_id, unreadable};
+use crate::runtime::input::command_id;
+use super::{unreadable};
 use crate::runtime::domain::CommandCue;
 use crate::runtime::input::{
     entity_id, is_set, opt_str_list, opt_string, require_if_match, require_str, write_answer,
@@ -214,7 +215,7 @@ pub(super) fn write_note_add<T: OfficeTransport + ?Sized>(
         .transpose()?
         .unwrap_or(PrivateNoteKind::Note);
     let params = PrivateNoteAddParams {
-        command_id: cmd_id(request)?,
+        command_id: command_id(request)?,
         task,
         project_id,
         note_id: entity_id(request, None, "task-note-add")?,
@@ -342,7 +343,7 @@ pub(super) fn write_note_update<T: OfficeTransport + ?Sized>(
         ));
     }
     let params = PrivateNoteUpdateParams {
-        command_id: cmd_id(request)?,
+        command_id: command_id(request)?,
         note_id: require_str(i, "id")?.to_owned(),
         expected_revision: require_if_match(request)?,
         kind,
@@ -366,7 +367,7 @@ pub(super) fn write_note_remove<T: OfficeTransport + ?Sized>(
     request: &Request,
 ) -> Result<Answer, Refusal> {
     let params = TasksNotesRemoveParams {
-        command_id: cmd_id(request)?,
+        command_id: command_id(request)?,
         note_id: require_str(&request.input, "id")?.to_owned(),
         expected_revision: require_if_match(request)?,
     };
@@ -384,7 +385,7 @@ pub(super) fn write_note_publish<T: OfficeTransport + ?Sized>(
     request: &Request,
 ) -> Result<Answer, Refusal> {
     let params = TasksNotesPublishParams {
-        command_id: cmd_id(request)?,
+        command_id: command_id(request)?,
         note_id: require_str(&request.input, "id")?.to_owned(),
         expected_revision: require_if_match(request)?,
         comment_id: entity_id(request, None, "task-note-publish-comment")?,
