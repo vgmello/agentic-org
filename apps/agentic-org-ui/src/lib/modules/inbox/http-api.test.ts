@@ -256,6 +256,8 @@ describe('createHttpInboxApi (real InboxListResult wire schema)', () => {
 									call('Allow always', 'allow_always'),
 									call('Deny', 'deny', { input: { field: 'reason', max_chars: 500 } }),
 									{ type: 'call', op: 'member.session_approval', params: {}, fresh: [] },
+									call('Proto', '__proto__'),
+									call('Ctor', 'constructor'),
 									{ type: 'open', label: 'Open agent', open: { target: 'member', id: 'emp-1' } }
 								]
 							},

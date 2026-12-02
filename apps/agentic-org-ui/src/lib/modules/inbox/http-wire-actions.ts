@@ -5,10 +5,10 @@ import type { InboxAction, InboxKind } from './types';
 // Decodes an Inbox item's untrusted wire `actions[]` into the actions this client can carry out.
 const ACTIONS: ReadonlySet<string> = new Set(['approve', 'deny', 'reply', 'choose', 'dismiss']);
 
-const APPROVAL_DECISIONS: Readonly<Record<string, InboxAction>> = {
-	allow_once: 'approve',
-	deny: 'deny'
-};
+const APPROVAL_DECISIONS: ReadonlyMap<string, InboxAction> = new Map([
+	['allow_once', 'approve'],
+	['deny', 'deny']
+]);
 
 /** Decodes `member.session_approval` Call actions; malformed entries are dropped. `allow_always` is not offered yet. */
 export function decodeToolApproval(raw: unknown): ToolApproval | undefined {
@@ -20,7 +20,7 @@ export function decodeToolApproval(raw: unknown): ToolApproval | undefined {
 		const params = asRec(r?.params);
 		const employeeId = asStr(params?.employee_id);
 		const approvalId = asStr(params?.approval_id);
-		const action = APPROVAL_DECISIONS[asStr(params?.decision) ?? ''];
+		const action = APPROVAL_DECISIONS.get(asStr(params?.decision) ?? '');
 		const fresh = Array.isArray(r?.fresh) && r.fresh.includes('command_id');
 		if (!employeeId || !approvalId || !action || !fresh) continue;
 		if (found && (found.employeeId !== employeeId || found.approvalId !== approvalId))
