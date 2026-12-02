@@ -554,7 +554,7 @@ fn preflight_org_command(
 ) -> Result<Option<PreflightOutcome>, ApiError> {
     // Dry-run exactly the call apply sends: one translation, so the two never drift.
     let mut next_id = || svc.next_uuid_v7();
-    let Some(prepared) = crate::apply::prepare_apply_rpc(
+    let Some(prepared) = crate::translate::prepare_apply_rpc(
         &mut next_id,
         row.resource,
         row.verb,

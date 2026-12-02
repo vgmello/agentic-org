@@ -95,7 +95,7 @@ pub(super) async fn poll_office_loop(
         } else {
             res.org_changes.last().map(|c| c.position.seq)
         };
-        after_live = Some(org_proto::chat::MessagingPosition {
+        after_live = Some(org_proto::feed_position::MessagingPosition {
             incarnation: res.live_incarnation.clone(),
             seq: res.live_head_seq,
         });
