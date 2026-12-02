@@ -55,11 +55,26 @@ export class ShellData implements ShellDataContext {
 	#leaving = false;
 	#activeAbort: AbortController | undefined;
 	#live: { orgId: string; stop: () => void } | undefined;
+	#untrackSession: () => void;
 	#latestLoad: { seq: number; orgId: string; promise: Promise<ShellRefreshResult> } | undefined =
 		undefined;
 
 	constructor(options: ShellDataOptions) {
 		this.#options = options;
+		// A new session (same-account reauth, cross-tab recovery) leaves the old stream dead: reload and reopen.
+		let session = untrack(() => appSession.state);
+		this.#untrackSession = $effect.root(() => {
+			$effect(() => {
+				const next = appSession.state;
+				untrack(() => {
+					if (next === session) return;
+					session = next;
+					if (!this.#live) return;
+					this.#stopLive();
+					if (next.kind === 'signed-in' && !this.#leaving) void this.refresh();
+				});
+			});
+		});
 	}
 
 	get organizationId(): string {
@@ -289,6 +304,7 @@ export class ShellData implements ShellDataContext {
 
 	dispose(): void {
 		this.#leaving = true;
+		this.#untrackSession();
 		this.#stopLive();
 		this.#activeAbort?.abort();
 		this.#activeAbort = undefined;

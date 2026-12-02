@@ -37,7 +37,7 @@ export class ReadGeneration {
 export class LiveStart {
 	current = $state.raw<{ organizationId: string; positions: FeedPositions }>();
 
-	/** A settled load's positions, or nothing after a failed load (cursorless only until a load succeeds). */
+	/** A settled load's positions, or nothing after a failed load (cursorless when nothing is held yet, then kept). */
 	offer(organizationId: string, positions?: FeedPositions): void {
 		const held =
 			this.current?.organizationId === organizationId ? this.current.positions : undefined;

@@ -1,3 +1,6 @@
+// @vitest-environment vitest-client-environment
+// Svelte's client runtime, so the session effect tracks what it reads.
+import { flushSync } from 'svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { buildHomeProjectHealthOverlays } from '$lib/modules/home/model';
 import type { InboxItem } from '$lib/modules/inbox/types';
@@ -27,6 +30,21 @@ vi.mock('$lib/modules/inbox/api', () => ({
 	}
 }));
 
+vi.mock('$lib/platform/auth/app-session.svelte', async () => {
+	const { SvelteMap } = await import('svelte/reactivity');
+	const session = new SvelteMap<'state', { kind: string }>([['state', { kind: 'signed-in' }]]);
+	return {
+		appSession: {
+			get state() {
+				return session.get('state');
+			},
+			sessionGeneration: 0,
+			setState: (state: { kind: string }) => session.set('state', state)
+		}
+	};
+});
+
+import { appSession } from '$lib/platform/auth/app-session.svelte';
 import { ShellData } from './shell-data.svelte';
 
 const baseOffices: OfficeInfo[] = [
@@ -549,6 +567,35 @@ describe('ShellData Inbox subscription', () => {
 		await shell.load('org-2', true).promise;
 		expect(stop).toHaveBeenCalledOnce();
 		expect(inboxSubscribe.mock.calls[1][0]).toBe('org-2');
+		shell.dispose();
+	});
+});
+
+describe('ShellData session change', () => {
+	it('a new session for the same organization closes the old stream, reloads and reopens', async () => {
+		orgView.mockResolvedValue({ snapshot: { members: [], teams: [], projects: [] } });
+		workSnapshot.mockResolvedValue({ items: [] });
+		inboxList.mockResolvedValue([]);
+		const stop = vi.fn();
+		inboxSubscribe.mockResolvedValueOnce(stop);
+		const shell = new ShellData({
+			getOrganizationId: () => 'org-reauth',
+			getBaseOffices: () => baseOffices,
+			loadOffices: async (_id, offices) => offices
+		});
+		await shell.load('org-reauth', true).promise;
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		const reads = () => inboxList.mock.calls.filter(([id]) => id === 'org-reauth').length;
+		const opens = () => inboxSubscribe.mock.calls.filter(([id]) => id === 'org-reauth').length;
+		expect(opens()).toBe(1);
+
+		// Same-account reauth: a new signed-in state replaces the old one.
+		(appSession as unknown as { setState: (s: object) => void }).setState({ kind: 'signed-in' });
+		flushSync();
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(stop).toHaveBeenCalledOnce();
+		expect(reads()).toBe(2);
+		expect(opens()).toBe(2);
 		shell.dispose();
 	});
 });
