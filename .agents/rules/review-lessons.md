@@ -67,6 +67,11 @@ that slipped through.
    before closing the work.** *Source: TASK-98.5; the audit ran at 28 commits and 8,470 lines,
    against a trigger of 10 commits or 1,500 lines.*
 
+9. **A control that hides or disables itself when activated says where keyboard focus goes next.**
+   Move focus to the control the person needs next, or keep it on a control that stays usable; never
+   let it fall to `<body>`. *Source: TASK-340; the review caught focus lost when Discard removed
+   itself, and the manual pass found the same loss on the Files pager and Save.*
+
 ## Rust and data
 
 1. **Before merging `v1` into a branch, list each contract either side changed and keep one test
@@ -87,6 +92,12 @@ that slipped through.
    (`crates/org-office-server/src/chat_calls/tests.rs`) failed while the whole crate's tests ran
    in parallel during the TASK-98.5 closeout and passed in isolation.*
 
+5. **A change to a response the UI decodes greps the UI's readers and runs their tests before it
+   merges.** Adding, removing or renaming a field counts. Check decoders, exact-shape checks and e2e
+   fakes. *Source: the TASK-337 backend half added `org_position` and `messaging_position` to the
+   Chat conversations listing; the UI accepted only a single-key body, so Chat could not load on
+   `v1` until a hotfix.*
+
 ## Briefs and reviews
 
 1. **Every implementation brief lists** the area rules, the relevant sections of this file, the
@@ -106,3 +117,8 @@ that slipped through.
    checks machine load and the writer's progress if the writer is still running 30 minutes after
    its last commit. *Source: TASK-331; the writer committed within minutes and then spent about 1h45m on
    check reruns on an overloaded Mac.*
+7. **Browser checks in briefs name the exact tests.** Give test titles or `-g` filters for the
+   changed flows, use `--workers=2`, and check `uptime` first. Compare a failing test with `v1` one
+   test at a time; never rerun whole files as a baseline. *Source: TASK-332 U2; a brief that said
+   "find the specs" ran 306 cases on a loaded Mac, produced 119 load failures and cost about 35
+   minutes.*
