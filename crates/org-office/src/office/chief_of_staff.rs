@@ -116,6 +116,26 @@ impl ReadOp for ReadMessageConversation {
     }
 }
 
+/// Reads who sent ask `message` and the one member it is addressed to.
+struct ReadAskParties {
+    message: String,
+}
+
+impl ReadOp for ReadAskParties {
+    type Out = Option<(String, String)>;
+
+    fn read<S: TasksRead>(self, read: &S) -> Result<Self::Out, StoreError> {
+        Ok(read
+            .message(&self.message)?
+            .filter(|message| message.kind == org_proto::msg::KIND_REQUEST)
+            .and_then(|ask| {
+                let sender = ask.sender_employee_id.as_ref()?.as_str().to_owned();
+                let target = crate::messaging::ask_card::parse_ask_card(&ask)?.addressed_to?;
+                Some((sender, target))
+            }))
+    }
+}
+
 /// Reads the kind of one conversation.
 struct ReadConversationKind {
     conversation: Id,
@@ -240,6 +260,16 @@ impl Office {
     /// for; `None` for an unknown message.
     pub fn message_conversation_id(&self, message_id: &str) -> Result<Option<String>, OfficeError> {
         let op = ReadMessageConversation {
+            message: message_id.to_owned(),
+        };
+        Ok(self.store.read(op).map_err(storage)?.0)
+    }
+
+    /// Who sent ask `message_id` and the one member it is addressed to, so the Chief of Staff
+    /// answers an ask only from the session partition that received it (`TASK-333.38`);
+    /// `None` for any other message and for an ask addressed to nobody in particular.
+    pub fn ask_parties(&self, message_id: &str) -> Result<Option<(String, String)>, OfficeError> {
+        let op = ReadAskParties {
             message: message_id.to_owned(),
         };
         Ok(self.store.read(op).map_err(storage)?.0)

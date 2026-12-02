@@ -160,6 +160,7 @@ impl World {
         Delegation {
             caller_id: Some(caller.to_owned()),
             caller: self.office.caller_authority(caller).unwrap(),
+            dm_sender_id: None,
         }
     }
 
@@ -189,7 +190,10 @@ impl World {
         call: impl FnOnce(&Office, &str, C::Params) -> Result<C::Result, ApiError>,
     ) -> Response {
         let request = self.request::<C>(&params);
-        if let Err(refused) = scope::admit(&request, &self.gate, &self.tess, delegation) {
+        if let Err(refused) =
+            super::enforce_reply_target(&request, &self.gate, &self.tess, delegation)
+                .and_then(|()| scope::admit(&request, &self.gate, &self.tess, delegation))
+        {
             return refused;
         }
         let response = match call(&self.office, &self.tess, params) {
@@ -215,6 +219,7 @@ impl World {
             principal: None,
             params,
         };
+        super::enforce_reply_target(&request, &self.gate, &self.tess, delegation)?;
         scope::admit(&request, &self.gate, &self.tess, delegation)
     }
 }
@@ -233,8 +238,9 @@ fn error_code(response: &Response) -> Option<ErrorCode> {
     }
 }
 
+/// Refused by the scope (`NotAuthorized`) or by the reply rule (`PolicyViolation`).
 fn refused(admitted: &Result<(), Response>) -> bool {
-    matches!(admitted, Err(r) if error_code(r) == Some(ErrorCode::NotAuthorized))
+    matches!(admitted, Err(r) if matches!(error_code(r), Some(ErrorCode::NotAuthorized | ErrorCode::PolicyViolation)))
 }
 
 #[test]
@@ -539,7 +545,7 @@ fn msg_reply_in_another_members_dm_posts_nothing_and_marks_nothing_read() {
                 delegation.caller_id
             )
         });
-        assert_eq!(error_code(&response), Some(ErrorCode::NotAuthorized));
+        assert_eq!(error_code(&response), Some(ErrorCode::PolicyViolation));
     }
     assert_eq!(
         owner_dm_state(),
@@ -662,7 +668,7 @@ fn real_office_mutation_policy_restricts_replies_to_caller_direct_dm_and_blocks_
             params,
         };
         scope::admit(&req, &w.gate, &w.tess, &for_bob)?;
-        super::enforce_mutation_policy(&req, &w.gate, &w.tess, &w.bob)
+        super::enforce_mutation_policy(&req, &w.gate, &w.tess, &for_bob)
     };
 
     // `dm.open` is blocked with PolicyViolation when Tess acts for Bob.
@@ -733,4 +739,140 @@ fn search_query_is_never_admitted_for_chief_of_staff_even_for_the_owner() {
             delegation.caller_id
         );
     }
+}
+
+/// `TASK-333.38`: a reply goes out from the partition that received what it answers. An agent's
+/// `tess:dm:<id>` partition answers that sender's ask to her and nothing else; `tess:wake`
+/// replies in a channel she is a member of; a channel she is not in is refused with why and
+/// where she may reply instead. (Bob stands in for the agent: the partition, not the sender's
+/// kind, decides.)
+#[test]
+fn tess_answers_a_senders_ask_from_its_partition_and_replies_in_member_channels_only() {
+    use org_proto::ask::{AskQuestion, AskQuestionType, ChatAskParams};
+    use org_proto::chat::ChatChannelCreateParams;
+
+    let w = world();
+    let alice = add_person(&w.office, "Alice", "alice");
+    let ask = w
+        .office
+        .msg_ask(
+            &w.bob,
+            ChatAskParams {
+                id: next_id(),
+                to: w.tess.clone(),
+                body: None,
+                subject: Some("Status?".into()),
+                questions: vec![AskQuestion {
+                    id: "q1".into(),
+                    question_type: AskQuestionType::FreeText,
+                    prompt: "Where is the release?".into(),
+                    options: Vec::new(),
+                    allow_multiple: false,
+                    optional: false,
+                    default_value: None,
+                }],
+                required: false,
+                wait_ms: None,
+                hold_ms: None,
+                blocks: None,
+                approval: false,
+                addressed_to: Some(w.tess.clone()),
+                meta: Default::default(),
+                attachment_ids: Vec::new(),
+            },
+        )
+        .unwrap()
+        .unwrap()
+        .message
+        .id
+        .to_string();
+    let channel_post = |name: &str, members: Vec<String>| {
+        let chan = w
+            .office
+            .create_channel(
+                &w.owner,
+                ChatChannelCreateParams {
+                    id: None,
+                    name: name.into(),
+                    members,
+                },
+            )
+            .unwrap()
+            .unwrap()
+            .channel
+            .id;
+        w.office
+            .chat_send(
+                &w.bob,
+                ChatSendParams {
+                    id: next_id(),
+                    to: chan,
+                    kind: "msg".into(),
+                    priority: None,
+                    subject: None,
+                    body: "@tess where is the release?".into(),
+                    attachment_ids: Vec::new(),
+                    meta: Default::default(),
+                    reply_to: None,
+                    also_in_channel: false,
+                    reason: None,
+                },
+            )
+            .unwrap()
+            .unwrap()
+            .message
+            .id
+            .to_string()
+    };
+    let eng_post = channel_post("eng", vec![w.owner.clone(), w.bob.clone(), w.tess.clone()]);
+    let ops_post = channel_post("ops", vec![w.owner.clone(), w.bob.clone()]);
+
+    let partition_of = |sender: Option<&str>| Delegation {
+        dm_sender_id: sender.map(str::to_owned),
+        ..Delegation::default()
+    };
+    let reply = |delegation: &Delegation, method: &str, target: &str| {
+        let params = match method {
+            "chat.answer" => json!({"ask_id": target, "answers": []}),
+            _ => json!({"id": next_id(), "to_id": target, "body": "On track"}),
+        };
+        let req = Request {
+            id: 7,
+            method: method.into(),
+            principal: None,
+            params,
+        };
+        super::enforce_mutation_policy(&req, &w.gate, &w.tess, delegation)?;
+        scope::admit(&req, &w.gate, &w.tess, delegation)
+    };
+
+    // Bob's partition answers Bob's ask to her, by either call.
+    let bob_partition = partition_of(Some(&w.bob));
+    for method in ["chat.answer", "msg.reply"] {
+        reply(&bob_partition, method, &ask).unwrap_or_else(|r| panic!("{method}: {r:?}"));
+    }
+    // No other partition answers it: not another sender's, not the shared wake.
+    for other in [partition_of(Some(&alice)), partition_of(None)] {
+        let err = reply(&other, "chat.answer", &ask).unwrap_err();
+        assert_eq!(error_code(&err), Some(ErrorCode::PolicyViolation));
+    }
+
+    // The wake replies in #eng, which she is in; Bob's partition may not post there.
+    reply(&partition_of(None), "msg.reply", &eng_post).unwrap();
+    let err = reply(&bob_partition, "msg.reply", &eng_post).unwrap_err();
+    assert_eq!(error_code(&err), Some(ErrorCode::PolicyViolation));
+
+    // #ops is refused with the reason and where she may reply instead.
+    let err = reply(&partition_of(None), "msg.reply", &ops_post).unwrap_err();
+    let Outcome::Error(err) = err.outcome else {
+        unreachable!()
+    };
+    assert_eq!(err.code, ErrorCode::PolicyViolation);
+    assert!(err.message.contains("did not receive"), "{}", err.message);
+    assert!(
+        err.hint()
+            .unwrap_or("")
+            .contains("a channel you are a member of"),
+        "{err:?}"
+    );
 }

@@ -275,6 +275,18 @@ impl SessionManager {
             if let Some(mut susp) = maybe_susp {
                 susp.asks.retain(|a| a.ask_id != ask_id);
                 if susp.asks.is_empty() && susp.pending_resume_answers.is_empty() {
+                    // The record holds the suspended conversation; hand it to the next cold
+                    // start so it resumes rather than starting fresh (`TASK-333.47`).
+                    if let Some(entry) = susp.runtime_session_id.as_deref().and_then(|rsid| {
+                        self.store
+                            .lookup_session_affinity(asker_id, rsid)
+                            .ok()
+                            .flatten()
+                    }) {
+                        self.store
+                            .save_resumable_session(asker_id, "", entry)
+                            .map_err(|e| format!("failed saving resumable session: {e}"))?;
+                    }
                     self.store
                         .clear_suspended_state(asker_id)
                         .map_err(|e| format!("failed clearing suspended state: {e}"))?;

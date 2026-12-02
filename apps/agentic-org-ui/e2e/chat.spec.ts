@@ -679,3 +679,37 @@ test('CHAT Wave 4B: inline find + quick DM, Members quick-DM, Back closes Member
 	await expect(membersPanel).toBeHidden();
 	await expect(title(page)).not.toHaveText('#general');
 });
+
+test('Chat idle: Chat does not reload its snapshot on a timer', async ({ page }) => {
+	await page.clock.install();
+	await open(page);
+	await expect(side(page).getByRole('link').first()).toBeVisible();
+	// Let the fake's scheduled sample reply (a real change) land before counting.
+	await page.clock.runFor(10_000);
+	await page.evaluate(async () => {
+		// Count snapshots on the fake Chat API singleton the UI composes.
+		const modulePath = '/e2e/fakes/modules/chat.ts';
+		const { chatApi } = await import(modulePath);
+		const snapshot = chatApi.snapshot.bind(chatApi);
+		const w = window as unknown as { __snapshotReads: number };
+		w.__snapshotReads = 0;
+		chatApi.snapshot = (...args: unknown[]) => (w.__snapshotReads++, snapshot(...args));
+	});
+	await page.clock.runFor(65_000);
+	expect(
+		await page.evaluate(() => (window as unknown as { __snapshotReads: number }).__snapshotReads)
+	).toBe(0);
+
+	// Some changes publish no frame (read state, mute, channel membership); returning to the tab catches them.
+	await page.evaluate(() => {
+		Object.defineProperty(document, 'visibilityState', {
+			configurable: true,
+			get: () => 'visible'
+		});
+		document.dispatchEvent(new Event('visibilitychange'));
+	});
+	await page.clock.runFor(1_000);
+	expect(
+		await page.evaluate(() => (window as unknown as { __snapshotReads: number }).__snapshotReads)
+	).toBe(1);
+});
