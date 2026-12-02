@@ -1,10 +1,9 @@
-import { NotDispatchedError } from '../http/errors';
-import {
-	EventStreamError,
-	type createEventStreamClient,
-	type EventStreamHandle,
-	type EventStreamHandlers,
-	type Subscription
+import { EventStreamError, NotDispatchedError } from '../http/errors';
+import type {
+	createEventStreamClient,
+	EventStreamHandle,
+	EventStreamHandlers,
+	Subscription
 } from '../http/events';
 import { WireDecodeError } from '../http/wire';
 import type { SessionRecord } from './session-record';

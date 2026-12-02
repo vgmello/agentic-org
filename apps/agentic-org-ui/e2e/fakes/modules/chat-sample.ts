@@ -450,7 +450,11 @@ function seedExtraDmMessages(add: AddFn, owner: string, at: (m: number) => strin
 			answer: { by: owner, at: at(60 * 3 - 8), option_id: 'flag' }
 		}
 	);
-	add('c-dm-sam', owner, 'reply', 60 * 3 - 8, 'Behind a flag');
+	const flag = add('c-dm-sam', owner, 'reply', 60 * 3 - 8, 'Behind a flag');
+	// Agents answer a DM in its thread; the DM still shows the answer inline (TASK-371).
+	add('c-dm-sam', 'sam', 'reply', 60 * 3 - 9, 'Flag is in. Rolling out to staff first.', {
+		thread_root_id: flag
+	});
 	// An open ask from the owner to Sam so Withdraw… can be exercised directly.
 	add('c-dm-sam', owner, 'request', 15, 'Should we cut the beta tag tonight or tomorrow morning?', {
 		addressed_to: 'sam',

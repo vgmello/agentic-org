@@ -1,6 +1,7 @@
 import type { Member, OrgSnapshot, Team } from '$lib/proto';
 import { decodeAttachmentMetaList } from '$lib/platform/http/attachments-meta';
 import { isOpen } from './present';
+import { describeChange } from './task-history';
 import type { PrivateNote } from './private-note-types';
 import type {
 	ActivityEvent,
@@ -278,44 +279,15 @@ function mapComments(raw: WireTaskComment[] | undefined, lookup: OrgLookup): Com
 		}));
 }
 
-const EVENT_TEXT_MAP: Record<string, [string, string]> = {
-	created: ['created', 'created this work item'],
-	updated: ['edited', 'updated task fields'],
-	transitioned: ['status', 'changed status'],
-	assigned: ['assigned', 'updated assignment'],
-	commented: ['comment', 'posted a shared comment'],
-	checklist_added: ['step', 'added a checklist step'],
-	checklist_checked: ['step', 'updated a checklist step'],
-	checklist_edited: ['step', 'edited a checklist step'],
-	checklist_removed: ['step', 'removed a checklist step'],
-	checklist_moved: ['step', 'reordered checklist steps']
-};
-
-function describeEvent(change: Record<string, unknown> | undefined): {
-	kind: string;
-	text: string;
-	note?: string;
-} {
-	const rawKind = typeof change?.kind === 'string' ? change.kind : 'unknown';
-	const mapped = EVENT_TEXT_MAP[rawKind];
-	const note = typeof change?.note === 'string' && change.note ? change.note : undefined;
-	if (!mapped) return { kind: rawKind, text: 'updated this item', ...(note ? { note } : {}) };
-	const [kind, baseText] = mapped;
-	if (rawKind === 'transitioned' && typeof change?.to === 'string') {
-		return {
-			kind,
-			text: `moved status to ${change.to.replace('_', ' ')}`,
-			...(note ? { note } : {})
-		};
-	}
-	return { kind, text: baseText, ...(note ? { note } : {}) };
-}
-
-function mapActivity(raw: WireTaskEvent[] | undefined, lookup: OrgLookup): ActivityEvent[] {
+function mapActivity(
+	raw: WireTaskEvent[] | undefined,
+	taskType: TaskType,
+	lookup: OrgLookup
+): ActivityEvent[] {
 	return [...(raw ?? [])]
 		.sort((a, b) => b.revision - a.revision)
 		.map((ev) => {
-			const desc = describeEvent(ev.change);
+			const desc = describeChange(ev.change, taskType, lookup);
 			return {
 				id: `${ev.task_id}:${ev.revision}`,
 				at: ev.occurred_at ?? new Date().toISOString(),
@@ -437,7 +409,7 @@ export function mapTaskDetail(
 		steps,
 		comments: mapComments(inspect.comments, lookup),
 		attachments: decodeAttachmentMetaList(inspect.attachments),
-		activity: mapActivity(inspect.history, lookup),
+		activity: mapActivity(inspect.history, row.type, lookup),
 		output: mapOutputFiles(inspect.task),
 		completion: null,
 		fixes: dependsOn.filter((t) => t.type === 'bug'),

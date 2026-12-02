@@ -1,6 +1,6 @@
 import { bindAttachmentsRuntime } from '../http/attachments-runtime';
 import { createOperationClock, newUuidV7 } from '../http/clock';
-import { createEventStreamClient } from '../http/events';
+import { createLazyEventStreamClient } from '../http/lazy-event-stream';
 import { createAuthlessJsonHttp, createGatewayPublicHttp, createJsonHttp } from '../http/json-http';
 import type { AccessView } from '../http/wire';
 import { createSessionController, type SessionState } from './session-controller';
@@ -52,7 +52,7 @@ function compose() {
 		const options = { origin: location.origin, ...LIMITS };
 		const http = createJsonHttp(options);
 		const authlessHttp = createAuthlessJsonHttp(options);
-		const eventStream = createEventStreamClient({ origin: location.origin });
+		const eventStream = createLazyEventStreamClient({ origin: location.origin });
 		controller = createSessionController({
 			store: createSessionStore(indexedDB),
 			gateway: createSessionGateway(createGatewayPublicHttp(options), http, authlessHttp),

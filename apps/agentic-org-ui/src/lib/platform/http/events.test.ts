@@ -1,8 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
-import { NotDispatchedError } from './errors';
+import { EventStreamError, NotDispatchedError } from './errors';
 import {
 	EVENTS_STREAM_PATH,
-	EventStreamError,
 	createEventStreamClient,
 	readSseFrames,
 	type EventFrame,
