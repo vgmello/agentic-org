@@ -157,17 +157,14 @@ fn a_conflicting_team_rename_answers_the_current_revision_to_retry_with() {
 fn team_limit_and_hiring_rights_are_revisioned_hiring_writes() {
     let mut stub = Stub::new();
     let line =
-        format!("team set-limit --team {CORE} --max-members 12 --if-match 2 --idempotency-key k-1");
+        format!("team set-limit --team {CORE} --max-members 12 --if-match 2 --idempotency-key 0193a5c0-0000-7000-8000-0000000000a3");
     let (env, code) = run(&mut stub, &line);
     assert_eq!(code, 0, "{env}");
     assert_eq!(env["meta"]["revision"], 4);
     let (method, params) = &stub.calls[0];
     assert_eq!(method, "team.set_max_members");
     assert_eq!(params["max_members"], 12);
-    assert_eq!(
-        params["command_id"],
-        crate::runtime::transport::derive_uuid_v7("hiring-command", "k-1")
-    );
+    assert_eq!(params["command_id"], "0193a5c0-0000-7000-8000-0000000000a3");
 
     let line = format!("member set-hiring --member {ADA} --allow --revoke --if-match 1");
     let (env, code) = run(&mut stub, &line);
@@ -195,7 +192,7 @@ fn team_limit_request_list_and_decide_commands_encode_params_and_validate_flags(
     let mut stub = Stub::new();
     let req_id = "0193a5c0-0000-7000-8000-000000000099";
     let line = format!(
-        "team request-limit --team {CORE} --max-members 12 --reason Expanding --request-id {req_id} --idempotency-key lr-1"
+        "team request-limit --team {CORE} --max-members 12 --reason Expanding --request-id {req_id} --idempotency-key 0193a5c0-0000-7000-8000-0000000000a8"
     );
     let (env, code) = run(&mut stub, &line);
     assert_eq!(code, 0, "{env}");

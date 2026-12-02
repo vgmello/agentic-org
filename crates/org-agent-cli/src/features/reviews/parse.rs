@@ -11,7 +11,7 @@ use serde_json::{Map, Value};
 use crate::runtime::input::{command_id, is_set, opt_string, opt_u64};
 
 pub(super) fn cmd_id(request: &Request) -> Result<String, Refusal> {
-    command_id(request, "review-command")
+    command_id(request)
 }
 
 pub(super) fn invalid(message: impl Into<String>, hint: &str) -> Refusal {

@@ -178,12 +178,12 @@ fn cli_15_task_and_checklist_commands_dispatch_with_task_77_fields() {
     assert_eq!(out3.exit_code, 0, "stdout: {}", out3.stdout);
     assert_eq!(office.0.seen[2].0, "tasks.checklist.add");
 
-    // Idempotency retry derives deterministic command_id and task_id even for non-UUID keys.
+    // A retry with the same key repeats command_id and task_id.
     let retry_args: Vec<String> = [
         "task",
         "create",
         "--idempotency-key",
-        "retry-key-42",
+        "0193a5c0-0000-7000-8000-0000000000a6",
         "--title",
         "Retryable",
     ]
@@ -236,7 +236,7 @@ fn cli_15_task_and_checklist_commands_dispatch_with_task_77_fields() {
         "note",
         "add",
         "--idempotency-key",
-        "note-key-1",
+        "0193a5c0-0000-7000-8000-0000000000a7",
         "--task",
         "T-A1",
         "--text",

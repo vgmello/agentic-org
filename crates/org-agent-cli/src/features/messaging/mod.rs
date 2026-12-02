@@ -77,7 +77,7 @@ fn dispatch_msg(
 /// The message's ID: the caller's UUIDv7 key as it is, or the UUIDv7 derived from any other
 /// key, so a retry with the same `--idempotency-key` is the same message and never a second one.
 fn message_id_for(request: &Request) -> Result<String, Refusal> {
-    command_id(request, "msg-message")
+    command_id(request)
 }
 
 /// Who the office reported on and woke for a message or an ask: each recipient's presence when

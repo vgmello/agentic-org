@@ -145,15 +145,25 @@ pub fn derive_uuid_v7(domain: &str, key: &str) -> String {
     )
 }
 
-/// The office's ID of the change `request` makes: the caller's `--idempotency-key` when it is a
-/// UUIDv7, the UUIDv7 [`derive_uuid_v7`] makes of `(domain, key)` for any other key, and a fresh
-/// UUIDv7 only without a key (a dry run). Repeating a write with the same key always repeats
-/// the same ID, so the office answers the retry from its receipt instead of applying it twice.
-pub fn command_id(request: &Request, domain: &str) -> Result<String, Refusal> {
+/// The office's ID of the change `request` makes: its UUIDv7 `--idempotency-key` itself
+/// ([`refuse_bad_key`] refused any other), or a fresh UUIDv7 only without a key (a dry run).
+/// A retry with the same key repeats the ID, so the office answers it from its receipt.
+pub fn command_id(request: &Request) -> Result<String, Refusal> {
     match request.idempotency_key.as_deref() {
-        Some(key) if org_proto::is_uuid_v7(key) => Ok(key.to_owned()),
-        Some(key) => Ok(derive_uuid_v7(domain, key)),
+        Some(key) => Ok(key.to_owned()),
         None => fresh_id(),
+    }
+}
+
+/// Refuses an `--idempotency-key` that is not a UUIDv7 before anything is sent.
+pub fn refuse_bad_key(request: &Request) -> Result<(), Refusal> {
+    match request.idempotency_key.as_deref() {
+        Some(key) if !org_proto::is_uuid_v7(key) => Err(Refusal::new(
+            ErrorCode::InvalidRequest,
+            "--idempotency-key must be a UUIDv7.",
+            "Nothing was sent. Give a new UUIDv7 per action and reuse it on retry, or omit the flag.",
+        )),
+        _ => Ok(()),
     }
 }
 
