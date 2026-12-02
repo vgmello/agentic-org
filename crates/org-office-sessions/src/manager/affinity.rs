@@ -317,30 +317,35 @@ impl super::SessionManager {
                 capabilities: adapter.capabilities(),
             },
         );
+        // A cold start always consumes its partition's saved conversation, so a stale one can
+        // never outlive a fresh start; a failover switch leaves it for the next start.
+        let saved = (!opts.is_failover_switch)
+            .then(|| {
+                let partition = opts.partition.as_ref().map_or("", |k| k.as_str());
+                self.store
+                    .take_resumable_session(emp_id, partition)
+                    .ok()
+                    .flatten()
+            })
+            .flatten();
         let effective = if let Some(explicit) = resume_res.effective_resume {
             Some(explicit)
-        } else if opts.force_fresh || resume_res.fallback_notice.is_some() {
+        } else if opts.force_fresh
+            || resume_res.fallback_notice.is_some()
+            || opts.resume_runtime_session_id.is_some()
+        {
             None
         } else {
-            self.resolve_hibernated_resume_id(emp_id, &runtime_id, spec_hash, opts)
+            // Only the exact same runtime, workspace and launch spec (model, tools, sandbox and
+            // masks) resumes; anything else starts fresh (`TASK-333.35`).
+            saved
+                .filter(|s| {
+                    s.runtime_id == runtime_id
+                        && s.workspace == workspace_spec_str
+                        && s.spec_hash == spec_hash
+                })
+                .map(|s| s.runtime_session_id)
         };
         (effective, resume_res.fallback_notice)
-    }
-
-    fn resolve_hibernated_resume_id(
-        &self,
-        emp_id: &str,
-        runtime_id: &str,
-        spec_hash: &str,
-        opts: &super::warm::LaunchRouteOpts<'_>,
-    ) -> Option<String> {
-        if opts.resume_runtime_session_id.is_some()
-            || opts.partition.is_some()
-            || opts.is_failover_switch
-        {
-            return None;
-        }
-        self.hibernation
-            .matching_resume_id(emp_id, runtime_id, spec_hash, opts.start_stop_epoch)
     }
 }

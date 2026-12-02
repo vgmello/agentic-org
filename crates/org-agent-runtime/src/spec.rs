@@ -100,7 +100,7 @@ pub struct SessionSpec {
     /// MCP servers the office provides, by name. Only these load: the adapter turns off every
     /// server from the user's own config, or refuses the spec if it can't. Often empty.
     pub mcp_servers: BTreeMap<McpServerName, McpServer>,
-    /// The tools the agent may use, or `None` for the runtime's default set. `Some(vec![])`
+    /// The tools the agent may use, or `None` for [`DEFAULT_TOOL_CAPABILITIES`]. `Some(vec![])`
     /// means no tools at all. A restriction: an adapter whose runtime can't limit tools drops
     /// it, and says so with [`crate::Capabilities::enforces_tool_allowlist`]. A v1 field, so
     /// its key must be present (as `null` for `None`): a stored spec that lost it must not
@@ -219,7 +219,29 @@ impl SessionSpec {
             mode => mode,
         }
     }
+
+    /// The built-in tools this session may use: [`tools`](Self::tools), or
+    /// [`DEFAULT_TOOL_CAPABILITIES`] when it is `None`. MCP tools are configured separately.
+    pub fn tool_allowlist(&self) -> Vec<ToolName> {
+        self.tools.clone().unwrap_or_else(|| {
+            DEFAULT_TOOL_CAPABILITIES
+                .iter()
+                .map(|cap| cap.to_tool_name())
+                .collect()
+        })
+    }
 }
+
+/// Every session's built-in tools unless its spec lists its own (`TASK-333.34`): each unused
+/// tool definition costs prompt tokens on every cold turn, so everything else (plan mode,
+/// questions, workflows, web, cron, ...) is off. Sub-agents stay on (ADR-0025).
+pub const DEFAULT_TOOL_CAPABILITIES: &[ToolCapability] = &[
+    ToolCapability::Shell,
+    ToolCapability::Read,
+    ToolCapability::Edit,
+    ToolCapability::Search,
+    ToolCapability::Subagent,
+];
 
 /// Decodes a path that may not be `/` (a workspace).
 fn not_root<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<SpecPath, D::Error> {
