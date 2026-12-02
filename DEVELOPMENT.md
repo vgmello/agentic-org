@@ -27,8 +27,9 @@ gitleaks git --redact
 (owner, 2026-12-02). Affected packages are every workspace package the change touches
 (commits since the merge-base with `origin/v1`, staged, unstaged and untracked files), plus
 their direct dependents when a public API changed (an added or removed `pub` line under
-`src/`, or a changed `Cargo.toml`) or with `--dependents`. Files outside every package, such
-as docs and scripts, select no Rust tests. Workspace Clippy above still compiles everything.
+`src/`, or a changed `Cargo.toml`) or with `--dependents`. A file a package compiles in with
+`include_str!` or `include_bytes!` selects that package too. Other files outside every
+package, such as docs and scripts, select no Rust tests. Workspace Clippy above still compiles everything.
 
 - **While iterating:** `scripts/affected-tests.sh --category unit` for the changed crates.
 - **Before merging:** once, after all review fixes are in,
@@ -53,7 +54,8 @@ packages and the exact commands without running them, and `--help` lists the oth
 UI changes print the UI checks below; `--category ui` runs them. For `unit` and `integration`
 the script asks Gortex, when it is installed and answers within 5 seconds
 (`AFFECTED_TESTS_GORTEX_TIMEOUT`), which tests cover the changed symbols, and runs only those
-when every changed symbol maps to a test; otherwise, or with `--no-gortex`, it runs every test
+when every changed Rust file has changed symbols that all map to tests; otherwise (a non-Rust
+change, an unmapped symbol, a slow or stale index), or with `--no-gortex`, it runs every test
 of the selected packages. A new test with a wall-clock budget joins the `perf` filterset in
 `.config/nextest.toml` (all of its copies; `scripts/test-affected-tests.sh` checks that they
 match). `scripts/test-affected-tests.sh` runs the script's self-test.
@@ -123,7 +125,8 @@ nobody runs `cargo test --workspace` by hand unless the owner asks.
 - fetches `origin/v1` and fast-forwards the checkout, refusing one that is dirty or not on `v1`;
 - builds in its own target directory, so it never contends with a development checkout's;
 - runs every test except `perf` with nextest (`--profile scheduled`, no fail-fast), then the
-  doctests, then the `perf` tests serially (`--profile scheduled-perf`);
+  doctests, then the `perf` tests serially (`--profile scheduled-perf`); a test still running
+  after 10 minutes is killed;
 - writes JUnit reports, logs and `summary.json` to
   `~/.local/state/agentic-org/full-tests/runs/<UTC timestamp>/` and keeps the newest 20 runs
   (`--keep`);
@@ -131,9 +134,10 @@ nobody runs `cargo test --workspace` by hand unless the owner asks.
   failing test, of type `bug`, labelled `test-failure` and the crate (and `perf` for a
   performance-budget test), with the `v1` commit, a redacted failure excerpt of at most 2 KB,
   the log folder and the acceptance criterion "The test passes on v1, or is fixed or removed
-  with a reason". A `Full-test key` line in the description identifies the test: while its bug
-  is open, a new failure appends a note to it instead of filing another, and a pass appends one
-  note saying so. The script never closes a bug.
+  with a reason". A `Full-test key` line in the description identifies the test (a doctest
+  without its line number): while its bug is open, a failure appends a note to it instead of
+  filing another, at most once a day or when the test fails again after passing, and a pass
+  appends one note saying so. The script never closes a bug.
 
 It exits non-zero only for an infrastructure error (checkout, build, Backlog). `--dry-run`
 prints the commands; with `--junit`, `--perf-junit` or `--doctest-log` result files it also

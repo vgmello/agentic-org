@@ -11,7 +11,6 @@ script="$here/affected-tests.sh"
 root=$(mktemp -d "${TMPDIR:-/tmp}/affected-tests-test.XXXXXX")
 root=$(cd "$root" && pwd -P)
 trap 'rm -rf "$root"' EXIT
-export AFFECTED_TESTS_NO_GORTEX=1
 
 fail() {
   printf 'FAIL: %s\n' "$1" >&2
@@ -34,7 +33,7 @@ lacks() {
 # Runs the script in the fixture workspace; the output is in $out, the exit status in $status.
 run() {
   status=0
-  out=$(cd "$ws" && "$script" "$@" 2>&1) || status=$?
+  out=$(cd "$ws" && "$script" --no-gortex "$@" 2>&1) || status=$?
 }
 
 crate() {
@@ -52,6 +51,8 @@ crate() {
 #   beta               depends on alpha
 #   org-office-sessions dev-depends on alpha; holds perf tests (named in the perf profile)
 #   org-office         depends on nothing; its engine_boundary gate joins the gates
+#   tool               a binary-only package
+# beta and org-office-sessions compile in files from outside their folders.
 ws=$root/ws
 mkdir -p "$ws/docs" "$ws/.config" "$ws/apps/agentic-org-ui/src"
 printf '[workspace]\nmembers = ["crates/*"]\nresolver = "2"\n' >"$ws/Cargo.toml"
@@ -61,6 +62,19 @@ printf '/// ```\n/// alpha::api();\n/// ```\npub fn documented() {}\n' >>"$ws/cr
 crate beta 'alpha = { path = "../alpha" }' ''
 crate org-office-sessions '' 'alpha = { path = "../alpha" }'
 crate org-office '' ''
+mkdir -p "$ws/crates/tool/src" "$ws/shared"
+printf '[package]\nname = "tool"\nversion = "0.0.0"\nedition = "2021"\n' >"$ws/crates/tool/Cargo.toml"
+printf 'fn main() {}\n' >"$ws/crates/tool/src/main.rs"
+cat >>"$ws/crates/beta/src/lib.rs" <<'RS'
+pub const SCHEMA: &str = include_str!(
+    "../../../docs/schema.sql"
+);
+RS
+cat >>"$ws/crates/org-office-sessions/src/lib.rs" <<'RS'
+const VECTORS: &[u8] = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../shared/vectors.json"));
+RS
+printf 'create table t (x);\n' >"$ws/docs/schema.sql"
+printf '{}\n' >"$ws/shared/vectors.json"
 printf '# Docs\n' >"$ws/docs/guide.md"
 printf 'x\n' >"$ws/apps/agentic-org-ui/src/app.ts"
 cp "$repo/.config/nextest.toml" "$ws/.config/nextest.toml"
@@ -152,6 +166,27 @@ run --dry-run
 has '  alpha (changed, public API changed)' 'manifest change'
 reset
 
+# A file compiled in with include_str!/include_bytes! selects the package that includes it.
+printf 'create table u (y);\n' >>"$ws/docs/schema.sql"
+run --dry-run --category all
+has '  beta (includes docs/schema.sql)' 'include_str! of a relative path'
+lacks 'alpha' 'include_str! of a relative path'
+reset
+printf '{"a":1}\n' >"$ws/shared/vectors.json"
+run --dry-run
+has '  org-office-sessions (includes shared/vectors.json)' 'include_bytes! of CARGO_MANIFEST_DIR'
+reset
+
+# A binary-only package gets no --lib, which cargo refuses for it.
+printf 'fn other() {}\n' >>"$ws/crates/tool/src/main.rs"
+run --dry-run
+has '+ cargo nextest run --locked --profile unit -p tool --bins' 'binary-only package'
+lacks '--lib' 'binary-only package'
+printf 'fn private_five() {}\n' >>"$ws/crates/beta/src/lib.rs"
+run --dry-run
+has '+ cargo nextest run --locked --profile unit -p beta -p tool --lib --bins' 'mixed packages'
+reset
+
 # --- Categories --------------------------------------------------------------------------
 
 printf 'pub fn api_three() {}\n' >>"$ws/crates/alpha/src/lib.rs"
@@ -202,30 +237,44 @@ request = json.loads(sys.argv[sys.argv.index("--json") + 1])
 if mode == "slow":
     time.sleep(30)
 if request["operation"] == "detect":
+    symbols = [] if mode == "nosymbol" else [{"id": "ws/crates/beta/src/lib.rs::private",
+                                             "file_path": "ws/crates/beta/src/lib.rs",
+                                             "kind": "function", "name": "private"}]
     print(json.dumps({"freshness": {"exact": True}, "changed_files": ["ws/crates/beta/src/lib.rs"],
-                      "changed_symbols": [{"id": "ws/crates/beta/src/lib.rs::private",
-                                           "file_path": "ws/crates/beta/src/lib.rs",
-                                           "kind": "function", "name": "private"}]}))
+                      "changed_symbols": symbols}))
 else:
+    name = "x'); rm -rf /; ('" if mode == "badname" else "covers_private"
     print(json.dumps({"test_targets": [{"file": "ws/crates/beta/src/tests.rs",
-                                        "functions": ["covers_private"]}],
-                      "uncovered": [] if mode == "covered" else ["ws/crates/beta/src/lib.rs::private"]}))
+                                        "functions": [name]}],
+                      "uncovered": [] if mode != "uncovered" else ["ws/crates/beta/src/lib.rs::private"]}))
 PY
 chmod +x "$root/bin/gortex"
 printf 'fn private_four() {}\n' >>"$ws/crates/beta/src/lib.rs"
 status=0
-out=$(cd "$ws" && env -u AFFECTED_TESTS_NO_GORTEX PATH="$root/bin:$PATH" "$script" --dry-run 2>&1) || status=$?
+out=$(cd "$ws" && env PATH="$root/bin:$PATH" "$script" --dry-run 2>&1) || status=$?
 has 'gortex: narrowed to 1 mapped tests' 'gortex narrowing'
 has "--lib --bins -E '(package(beta) & test(/(^|::)covers_private\$/))'" 'gortex filter'
-out=$(cd "$ws" && env -u AFFECTED_TESTS_NO_GORTEX PATH="$root/bin:$PATH" "$script" --dry-run --category all 2>&1)
+out=$(cd "$ws" && env PATH="$root/bin:$PATH" "$script" --dry-run --category all 2>&1)
 lacks ' -E ' 'gortex never narrows all'
-out=$(cd "$ws" && env -u AFFECTED_TESTS_NO_GORTEX FAKE_GORTEX_MODE=uncovered PATH="$root/bin:$PATH" "$script" --dry-run 2>&1)
+out=$(cd "$ws" && env FAKE_GORTEX_MODE=uncovered PATH="$root/bin:$PATH" "$script" --dry-run 2>&1)
 has 'fell back to whole packages (1 changed symbols have no mapped test)' 'gortex uncovered'
 lacks ' -E ' 'gortex uncovered'
 printf 'fn more() {}\n' >>"$ws/crates/alpha/src/lib.rs"
-out=$(cd "$ws" && env -u AFFECTED_TESTS_NO_GORTEX PATH="$root/bin:$PATH" "$script" --dry-run 2>&1)
+out=$(cd "$ws" && env PATH="$root/bin:$PATH" "$script" --dry-run 2>&1)
 has 'Gortex did not see the change to crates/alpha/src/lib.rs' 'gortex missed a file'
-out=$(cd "$ws" && env -u AFFECTED_TESTS_NO_GORTEX FAKE_GORTEX_MODE=slow AFFECTED_TESTS_GORTEX_TIMEOUT=1 PATH="$root/bin:$PATH" "$script" --dry-run 2>&1)
+git -C "$ws" checkout -q -- crates/alpha
+out=$(cd "$ws" && env FAKE_GORTEX_MODE=nosymbol PATH="$root/bin:$PATH" "$script" --dry-run 2>&1)
+has 'no changed symbol reported in crates/beta/src/lib.rs' 'gortex reports no symbol'
+out=$(cd "$ws" && env FAKE_GORTEX_MODE=badname PATH="$root/bin:$PATH" "$script" --dry-run 2>&1)
+has 'fell back to whole packages (unexpected test name from Gortex)' 'gortex bad name'
+if printf '%s\n' "$out" | grep '^+ ' | grep -q 'rm -rf'; then
+  fail 'gortex bad name reached the command'
+fi
+printf 'data\n' >"$ws/crates/beta/data.txt"
+out=$(cd "$ws" && env PATH="$root/bin:$PATH" "$script" --dry-run 2>&1)
+has 'fell back to whole packages (non-Rust change crates/beta/data.txt)' 'gortex non-Rust change'
+rm "$ws/crates/beta/data.txt"
+out=$(cd "$ws" && env FAKE_GORTEX_MODE=slow AFFECTED_TESTS_GORTEX_TIMEOUT=1 PATH="$root/bin:$PATH" "$script" --dry-run 2>&1)
 has 'fell back to whole packages (no answer within 1s)' 'gortex timeout'
 reset
 
@@ -266,6 +315,8 @@ for gate in ("org-office::engine_boundary", "org-host::engine_boundary",
     assert "binary_id(%s)" % gate in gates, gate
     assert "binary_id(%s)" % gate in squash(profiles["integration"]["default-filter"]), gate
 assert profiles["scheduled"]["fail-fast"] is False
+for name in ("scheduled", "scheduled-perf"):
+    assert profiles[name]["slow-timeout"]["terminate-after"] >= 1, name
 PY
 
 printf 'ok\n'

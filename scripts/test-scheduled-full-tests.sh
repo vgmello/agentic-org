@@ -82,7 +82,7 @@ elif args[:2] == ["task", "create"]:
     task = {"id": "TASK-%d" % (len(tasks) + 1), "title": args[2], "type": option("--type"),
             "status": "To Do", "labels": option("--labels").split(","),
             "description": option("--description"), "acceptanceCriteria": [option("--ac")],
-            "implementationNotes": ""}
+            "implementationNotes": option("--notes", "")}
     tasks.append(task)
     save()
     print("Created " + task["id"])
@@ -184,7 +184,7 @@ has 'results: 6 tests, 4 failed' 'dry run'
 has "would create bug 'Test failure: messaging::delivers_once in org-office-sqlite'" 'dry run'
 has "would create bug 'Test failure: office::tests::crashes in org-office'" 'dry run: crash'
 has "would create bug 'Perf budget failure: binding::external::tests::hot_path_external_verification_is_sub_millisecond in org-office-sessions' labels=test-failure,org-office-sessions,perf" 'dry run: perf'
-has "would create bug 'Test failure: crates/org-proto/src/retired.rs - retired (line 8) in org-proto'" 'dry run: doctest'
+has "would create bug 'Test failure: crates/org-proto/src/retired.rs - retired in org-proto'" 'dry run: doctest'
 [ "$(count_tasks)" -eq 0 ] || fail 'dry run created tasks'
 if grep -qE '^task (create|edit)' "$calls"; then fail 'dry run wrote to Backlog'; fi
 
@@ -212,18 +212,32 @@ printf '%s\n' "$out" | grep -qx -- '---' && fail 'a standalone --- line'
 size=$(printf '%s' "$out" | wc -c | tr -d ' ')
 [ "$size" -lt 3000 ] || fail "description is $size bytes"
 out=$(task_field 'retired.rs' description)
-has 'Full-test key: `org-proto::doctest crates/org-proto/src/retired.rs - retired (line 8)`' 'doctest key'
+has 'Full-test key: `org-proto::doctest crates/org-proto/src/retired.rs - retired`' 'doctest key'
 has 'cannot find value' 'doctest excerpt'
 
-# --- Second run: the same failures update the open bugs ----------------------------------
+# --- Later runs: the same failures update the open bugs, at most once a day --------------
 
-run --junit "$root/fail.xml" "${fixture_args[@]}"
+# Lines added above the failing doctest keep its key.
+sed 's/(line 8)/(line 12)/g' "$root/doctests.log" >"$root/doctests-moved.log"
+run --junit "$root/fail.xml" --commit 0123456789abcdef0123456789abcdef01234567 \
+  --backlog-root "$project" --state-dir "$state" --doctest-log "$root/doctests-moved.log" \
+  --perf-junit "$root/perf.xml"
 [ "$status" -eq 0 ] || fail "second run: exit $status"
 [ "$(count_tasks)" -eq 4 ] || fail 'second run created duplicates'
+lacks 'append note' 'second run within a day'
 id=$(task_field 'messaging::delivers_once' id)
-has "append note to $id (still failing)" 'second run'
 out=$(task_field 'messaging::delivers_once' implementationNotes)
-has 'v1 0123456789ab: FAILS' 'failure note'
+has 'v1 0123456789ab: FAILS' 'failure note at creation'
+FULL_TESTS_STAMP=20991231T000000Z run --junit "$root/fail.xml" "${fixture_args[@]}"
+has "append note to $id (still failing)" 'a day later'
+
+# Several doctests of one item are numbered in line order.
+sed 's|web/mod.rs - web (line 247) - compile fail \.\.\. ok|retired.rs - retired (line 20) ... FAILED|' \
+  "$root/doctests.log" >"$root/doctests-two.log"
+run --dry-run --junit "$root/pass.xml" --commit 0123456789abcdef0123456789abcdef01234567 \
+  --backlog-root "$project" --state-dir "$state" --doctest-log "$root/doctests-two.log"
+has 'retired #1 in org-proto' 'first doctest of an item'
+has 'retired #2 in org-proto' 'second doctest of an item'
 
 # --- The test passes: one note, once -----------------------------------------------------
 
@@ -238,7 +252,7 @@ out=$(task_field 'messaging::delivers_once' status)
 # It fails again: a new note on the same bug, not a new bug.
 run --junit "$root/fail.xml" "${fixture_args[@]}"
 [ "$(count_tasks)" -eq 4 ] || fail 'a returning failure created a duplicate'
-has "append note to $id (still failing)" 'returning failure'
+has "append note to $id (failing again)" 'returning failure'
 
 # A bug in Done is not open: a new failure files a new bug.
 python3 - "$tasks" <<'PY'

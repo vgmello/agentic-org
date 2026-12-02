@@ -114,7 +114,8 @@ if ! take_lock; then
 fi
 trap 'rm -rf "$lock"' EXIT
 
-stamp=$(date -u +%Y%m%dT%H%M%SZ)
+# FULL_TESTS_STAMP lets the self-test move the clock.
+stamp=${FULL_TESTS_STAMP:-$(date -u +%Y%m%dT%H%M%SZ)}
 run_dir=$state_dir/runs/$stamp
 mkdir -p "$run_dir/logs"
 printf 'full-tests: run %s, results in %s\n' "$stamp" "$run_dir"

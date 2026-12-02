@@ -14,16 +14,19 @@ key finds the open bug of a test again in later runs.
 from __future__ import annotations
 
 import argparse
+import datetime
 import json
 import os
 import re
 import subprocess
 import sys
 import xml.etree.ElementTree as ET
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 KEY_LINE = re.compile(r"^Full-test key: `([^`]+)`\s*$", re.M)
-STATE_LINE = re.compile(r"^- \S+ v1 \S+: (FAILS|passes)\b", re.M)
+STATE_LINE = re.compile(r"^- (\S+) v1 \S+: (FAILS|passes)\b", re.M)
+STAMP = "%Y%m%dT%H%M%SZ"
+NOTE_INTERVAL = datetime.timedelta(hours=24)
 EXCERPT_BYTES = 2000
 AC = "The test passes on v1, or is fixed or removed with a reason"
 
@@ -41,10 +44,8 @@ class Result:
 @dataclass
 class Bug:
     id: str
-    title: str
     key: str | None
     notes: str
-    labels: list[str] = field(default_factory=list)
 
 
 # --- Results ---------------------------------------------------------------------------
@@ -115,6 +116,16 @@ def read_doctests(path: str, crate_packages: dict[str, str]) -> list[Result]:
     for r in results:
         if r.failed:
             r.output = "\n".join(outputs.get((r.package, r.test), []))
+    # The key leaves out "(line N)", so lines added above a doctest keep its key; several
+    # doctests of one item are numbered in line order.
+    named: dict[tuple[str, str], list[Result]] = {}
+    for r in results:
+        named.setdefault((r.package, re.sub(r"\s*\(line \d+\)", "", r.test)), []).append(r)
+    for (package, name), group in named.items():
+        group.sort(key=lambda r: int((re.search(r"\(line (\d+)\)", r.test) or [0, 0])[1]))
+        for index, r in enumerate(group, 1):
+            r.test = name if len(group) == 1 else f"{name} #{index}"
+            r.key = f"{package}::doctest {r.test}"
     return results
 
 
@@ -210,18 +221,17 @@ class Backlog:
                 view = json.loads(self.run(["task", "view", task["id"], "--json"],
                                            write=False))["task"]
                 m = KEY_LINE.search(view.get("description") or "")
-                bugs.append(Bug(id=view["id"], title=view.get("title", ""),
-                                key=m.group(1) if m else None,
-                                notes=view.get("implementationNotes") or "",
-                                labels=view.get("labels") or []))
+                bugs.append(Bug(id=view["id"], key=m.group(1) if m else None,
+                                notes=view.get("implementationNotes") or ""))
             nxt = listed.get("nextSkip")
             if nxt is None or nxt <= skip:
                 return bugs
             skip = nxt
 
-    def create(self, title: str, description: str, labels: list[str]) -> None:
+    def create(self, title: str, description: str, labels: list[str], notes: str) -> None:
         self.run(["task", "create", title, "--type", "bug", "--labels", ",".join(labels),
-                  "--description", description, "--ac", AC, "--plain"], write=True)
+                  "--description", description, "--ac", AC, "--notes", notes, "--plain"],
+                 write=True)
         self.actions.append("create bug %r labels=%s" % (title, ",".join(labels)))
 
     def note(self, bug: Bug, text: str, why: str) -> None:
@@ -229,9 +239,20 @@ class Backlog:
         self.actions.append("append note to %s (%s): %s" % (bug.id, why, text))
 
 
-def last_state(notes: str) -> str | None:
+def last_state(notes: str) -> tuple[str | None, str | None]:
+    """The stamp and state (FAILS or passes) of the newest state line in `notes`."""
     states = STATE_LINE.findall(notes)
-    return states[-1] if states else None
+    return states[-1] if states else (None, None)
+
+
+def due(stamp: str, since: str | None) -> bool:
+    """Whether a day has passed since the `since` stamp (always, when it is unreadable)."""
+    try:
+        then = datetime.datetime.strptime(since or "", STAMP)
+        now = datetime.datetime.strptime(stamp, STAMP)
+    except ValueError:
+        return True
+    return now - then >= NOTE_INTERVAL
 
 
 def sync(results: list[Result], backlog: Backlog, commit: str, stamp: str, run_dir: str) -> None:
@@ -245,7 +266,12 @@ def sync(results: list[Result], backlog: Backlog, commit: str, stamp: str, run_d
     for key, r in sorted(failing.items()):
         state_line = f"- {stamp} v1 {short}: FAILS (log: {log})"
         if key in by_key:
-            backlog.note(by_key[key], state_line, "still failing")
+            # One note a day for a test that keeps failing; at once when it fails again.
+            since, state = last_state(by_key[key].notes)
+            if state != "FAILS":
+                backlog.note(by_key[key], state_line, "failing again")
+            elif due(stamp, since):
+                backlog.note(by_key[key], state_line, "still failing")
             continue
         kind = "Perf budget failure" if r.perf else "Test failure"
         title = f"{kind}: {r.test} in {r.package}"
@@ -266,10 +292,10 @@ def sync(results: list[Result], backlog: Backlog, commit: str, stamp: str, run_d
             excerpt(r.output),
             "```",
         ])
-        backlog.create(title, description, labels)
+        backlog.create(title, description, labels, state_line)
 
     for bug in bugs:
-        if bug.key in passing and last_state(bug.notes) != "passes":
+        if bug.key in passing and last_state(bug.notes)[1] != "passes":
             backlog.note(bug, f"- {stamp} v1 {short}: passes (log: {log})", "passes now")
 
 

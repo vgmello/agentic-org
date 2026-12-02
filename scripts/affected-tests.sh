@@ -80,10 +80,6 @@ case "$category" in
   *) die "unknown category: $category (unit, integration, gates, perf, ui or all)" ;;
 esac
 
-if [ -n "${AFFECTED_TESTS_NO_GORTEX:-}" ]; then
-  use_gortex=0
-fi
-
 root=$(git rev-parse --show-toplevel 2>/dev/null) || die "run inside a git checkout"
 cd "$root"
 
@@ -122,6 +118,7 @@ cargo metadata --no-deps --format-version 1 >"$work/metadata.json" 2>"$work/meta
 # Prints, one per line:
 #   PKG <name> <reason>     a selected package and why
 #   DOC <name>              a selected package whose library has doctests
+#   LIB <name>              a selected package with a library target
 #   UI <path>               a changed path in apps/agentic-org-ui
 #   RUST <path>             a changed path that feeds the gates (Rust, manifests, gate lists)
 #   WORKSPACE <path>        a changed workspace-wide build input
@@ -180,6 +177,34 @@ for path in changed:
     reasons.setdefault(name, set()).add("changed")
     if path.endswith(".rs") or path.endswith("Cargo.toml"):
         out.append("RUST " + path)
+
+# Files a package compiles in from outside its folder: include_str!/include_bytes! of a
+# literal path (relative to the including file) or of
+# concat!(env!("CARGO_MANIFEST_DIR"), "...") (relative to the package).
+INCLUDE = re.compile(r'include_(?:str|bytes)!\s*\(\s*(?:"([^"]+)"|concat!\s*\(\s*'
+                     r'env!\s*\(\s*"CARGO_MANIFEST_DIR"\s*\)\s*,\s*"([^"]+)"\s*\))')
+
+def includers():
+    """Workspace-relative included path -> packages that include it."""
+    table = {}
+    for name, (rel, _, _) in packages.items():
+        for directory, subdirs, files in os.walk(rel or "."):
+            subdirs[:] = [d for d in subdirs if d not in ("target", "node_modules", ".git")]
+            for file in files:
+                path = os.path.join(directory, file)
+                if not file.endswith(".rs") or owner(os.path.normpath(path)) != name:
+                    continue
+                for m in INCLUDE.finditer(open(path, errors="replace").read()):
+                    base = directory if m.group(1) else rel
+                    target = os.path.normpath(os.path.join(base, (m.group(1) or m.group(2)).lstrip("/")))
+                    table.setdefault(target, set()).add(name)
+    return table
+
+included = includers()
+for path in changed:
+    for name in included.get(os.path.normpath(path), ()):
+        if name != owner(path):
+            reasons.setdefault(name, set()).add("includes " + path)
 
 def public_api_changed(name):
     """Whether a change to `name` may affect its dependents: a `pub` item line added or
@@ -256,6 +281,8 @@ for name in sorted(reasons):
     out.append("PKG %s %s" % (name, ", ".join(sorted(reasons[name]))))
     if has_doctests(name):
         out.append("DOC " + name)
+    if packages[name][1]:
+        out.append("LIB " + name)
 print("\n".join(out))
 PY
 
@@ -264,6 +291,7 @@ unknown=$(sed -n 's/^UNKNOWN //p' "$work/selection")
 
 packages=$(sed -n 's/^PKG \([^ ]*\) .*/\1/p' "$work/selection")
 doctest_packages=$(sed -n 's/^DOC //p' "$work/selection")
+library_packages=$(sed -n 's/^LIB //p' "$work/selection")
 ui_changed=$(grep -c '^UI ' "$work/selection" || true)
 rust_changed=$(grep -c '^RUST ' "$work/selection" || true)
 workspace_inputs=$(sed -n 's/^WORKSPACE //p' "$work/selection")
@@ -290,11 +318,12 @@ if [ "$category" = unit ] || [ "$category" = integration ]; then
     gortex_note="not used (gortex not installed)"
   else
     if python3 - "$merge_base" "${AFFECTED_TESTS_GORTEX_TIMEOUT:-5}" "$work/metadata.json" \
-      "$packages" "$work/changed.sorted" >"$work/gortex" 2>"$work/gortex.err" <<'PY'; then
+      "$packages" "$work/changed.sorted" "$work/selection" >"$work/gortex" 2>"$work/gortex.err" <<'PY'; then
 import json, os, re, subprocess, sys, time
 
 merge_base, limit, metadata_path = sys.argv[1], float(sys.argv[2]), sys.argv[3]
-selected, changed_path = sys.argv[4].split(), sys.argv[5]
+selected, changed_path, selection_path = sys.argv[4].split(), sys.argv[5], sys.argv[6]
+NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_:]*$")
 deadline = time.monotonic() + limit
 TEST_PATH = re.compile(r"(^|/)(tests|[^/]+_tests|[^/]+-tests)(/|\.rs$)")
 
@@ -340,6 +369,16 @@ def package_of(path):
             best = name
     return best
 
+changed = [line.strip() for line in open(changed_path) if line.strip()]
+# Gortex maps Rust symbols only: a package that compiles in a changed file, or a non-Rust
+# change inside a package, runs whole.
+for line in open(selection_path):
+    if line.startswith("PKG ") and "includes " in line:
+        fallback("%s compiles in a changed file" % line.split()[1])
+for path in changed:
+    if package_of(path) and not path.endswith(".rs") and os.path.exists(path):
+        fallback("non-Rust change " + path)
+
 detect = call({"operation": "detect", "source": {"scope": "compare"},
                "options": {"base_ref": merge_base, "limit": 1000}})
 if not detect.get("freshness", {}).get("exact", False):
@@ -348,11 +387,14 @@ if detect.get("_truncated_by_budget"):
     fallback("changed-symbol list truncated")
 # Every changed Rust file must be in Gortex's change set (it may not see uncommitted edits).
 seen = {local(p) for p in detect.get("changed_files") or []}
-for line in open(changed_path):
-    path = line.strip()
-    if path.endswith(".rs") and package_of(path) and path not in seen and os.path.exists(path):
-        fallback("Gortex did not see the change to " + path)
 symbols = detect.get("changed_symbols") or []
+with_symbols = {local(s.get("file_path", "")) for s in symbols}
+for path in changed:
+    if path.endswith(".rs") and package_of(path):
+        if path not in seen and os.path.exists(path):
+            fallback("Gortex did not see the change to " + path)
+        if path not in with_symbols:
+            fallback("no changed symbol reported in " + path)
 if not symbols:
     fallback("no changed symbols reported")
 
@@ -376,11 +418,20 @@ if ids:
         for function in target.get("functions") or []:
             tests.add((name, function))
 tests = {t for t in tests if t[0] in selected}
+for name, function in tests:
+    # Names reach a nextest filterset in a shell command: accept identifiers only.
+    if not NAME.match(function):
+        print("affected-tests: unexpected test name from Gortex: %r" % function[:80],
+              file=sys.stderr)
+        fallback("unexpected test name from Gortex")
 if not tests:
     fallback("no covering tests in the selected packages")
 for name, function in sorted(tests):
     print("TEST %s %s" % (name, function))
 PY
+      if [ -s "$work/gortex.err" ]; then
+        cat "$work/gortex.err" >&2
+      fi
       if grep -q '^FALLBACK ' "$work/gortex"; then
         gortex_note="fell back to whole packages ($(sed -n 's/^FALLBACK //p' "$work/gortex"))"
       else
@@ -416,7 +467,12 @@ package_flags() {
 add_unit() {
   [ -n "$packages" ] || return 0
   local cmd
-  cmd="cargo nextest run --locked --profile unit$(package_flags $packages) --lib --bins"
+  # cargo refuses --lib when no selected package has a library.
+  cmd="cargo nextest run --locked --profile unit$(package_flags $packages)"
+  if [ -n "$library_packages" ]; then
+    cmd="$cmd --lib"
+  fi
+  cmd="$cmd --bins"
   if [ -n "$gortex_filter" ] && [ "$category" = unit ]; then
     cmd="$cmd -E '$gortex_filter'"
   fi
