@@ -15,6 +15,7 @@
 	import ShieldCheck from '@lucide/svelte/icons/shield-check';
 	import StatusPill from '$lib/components/StatusPill.svelte';
 	import { tone } from '$lib/components/pills';
+	import { inboxFocusFallback, recoverInboxFocus } from './triage-workspace-helpers';
 	import {
 		FAMILIARITY_TONE_KEY,
 		buildMemberNameMap,
@@ -88,33 +89,6 @@
 		currentRequestId = requestId;
 	}
 
-	function isVisibleFocusable(el: HTMLElement | null | undefined): el is HTMLElement {
-		return Boolean(el && el.isConnected && el.getClientRects().length > 0);
-	}
-
-	function inboxFocusFallback(): HTMLElement | null {
-		if (typeof document === 'undefined') return null;
-		const candidates = [
-			document.getElementById('triage-detail-heading'),
-			document.querySelector<HTMLElement>('[data-triage-row]'),
-			document.getElementById('shell-page-title')
-		];
-		return candidates.find(isVisibleFocusable) ?? document.getElementById('shell-page-title');
-	}
-
-	function recoverFocusIfStranded() {
-		if (typeof document === 'undefined' || !document.querySelector('.triage-workspace')) return;
-		const active = document.activeElement;
-		if (
-			!active ||
-			active === document.body ||
-			active === document.documentElement ||
-			!active.isConnected
-		) {
-			inboxFocusFallback()?.focus({ preventScroll: true });
-		}
-	}
-
 	async function openApproveDialog(from: HTMLElement | null) {
 		if (isBuiltIn || expired) return;
 		const startRequestId = meta.request_id;
@@ -154,8 +128,8 @@
 		);
 		if (!updated) return;
 		await tick();
-		recoverFocusIfStranded();
-		setTimeout(recoverFocusIfStranded, 0);
+		recoverInboxFocus();
+		setTimeout(recoverInboxFocus, 0);
 	}
 </script>
 
@@ -255,7 +229,7 @@
 		pendingCandidates={[pendingView]}
 		{membersById}
 		{opener}
-		fallback={inboxFocusFallback}
+		fallback={() => inboxFocusFallback()}
 		onApproved={handleApproved}
 	/>
 {/if}

@@ -141,6 +141,32 @@ impl FailoverRequest {
             .and_then(crate::partition::PartitionKey::caller_id)
     }
 }
+/// A relaunch of the same input on the same route (`warm_route_stale`, `resume_failed`).
+pub(super) fn build_stale_failover_request(
+    ctx: &PumpContext,
+    objective: String,
+    attachment_ids: Vec<String>,
+    reason: &'static str,
+) -> FailoverRequest {
+    FailoverRequest {
+        employee_id: ctx.employee_id.clone(),
+        failed_run_id: ctx.run_id.clone(),
+        failed_connection_id: ctx.connection_id.clone().unwrap_or_default(),
+        objective,
+        attachment_ids,
+        workspace: ctx.workspace.clone(),
+        task_ref: ctx.task_ref.clone(),
+        tried_connections: Vec::new(),
+        oauth_refresh_attempted: false,
+        oauth_token_fp: ctx.oauth_token_fp.clone(),
+        reason,
+        rate_limit_resets_at: None,
+        stop_epoch: ctx.stop_epoch,
+        partition: ctx.partition_key(),
+        turn_override: ctx.turn_override.clone(),
+    }
+}
+
 pub(crate) type FailoverHook = Arc<dyn Fn(FailoverRequest) + Send + Sync>;
 /// Returns `true` when this session's confinement plan is stale and requires a cold recycle
 /// before serving another warm turn (`TASK-166`, `TASK-233`).

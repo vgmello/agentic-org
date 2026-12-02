@@ -183,7 +183,11 @@ impl SessionManager {
         emp_id: &str,
         partition: Option<&PartitionKey>,
     ) -> Option<PartitionTurn> {
-        partition.map(|key| self.partitions.begin_turn(emp_id, key))
+        let turn = self.partitions.begin_turn(emp_id, partition?);
+        if turn.rotated {
+            let _ = self.store.take_resumable_session(emp_id, turn.key.as_str());
+        }
+        Some(turn)
     }
 
     fn snapshot_warm_handle(&self, emp_id: &str) -> Result<Option<WarmHandleSnapshot>, ApiError> {
