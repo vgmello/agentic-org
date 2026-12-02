@@ -13,7 +13,7 @@ const mine: BugFields = {
 	area: 'general',
 	expected: 'my expectation',
 	steps: 'my steps',
-	environment: 'This Mac (HQ) · Agentic Org 0.1'
+	environment: 'This computer (HQ) · Agentic Org 0.1'
 };
 const draft = (extra: Partial<BugDraft> = {}): BugDraft => ({ title: 'Save fails', what_happened: 'Nothing happens.', severity: 'major', ...extra });
 
@@ -37,7 +37,7 @@ describe('prefillFromDraft', () => {
 
 	it('leaves what the draft does not say as the person (or the app) had it', () => {
 		const f = prefillFromDraft(mine, draft(), areas, limits);
-		expect([f.expected, f.steps, f.environment, f.area]).toEqual(['my expectation', 'my steps', 'This Mac (HQ) · Agentic Org 0.1', 'general']);
+		expect([f.expected, f.steps, f.environment, f.area]).toEqual(['my expectation', 'my steps', 'This computer (HQ) · Agentic Org 0.1', 'general']);
 	});
 
 	it('takes optional parts when the draft has them, steps as one string', () => {

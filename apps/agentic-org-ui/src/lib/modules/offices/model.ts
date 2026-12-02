@@ -10,12 +10,12 @@ import type {
 	StatusUpdate
 } from '$lib/proto';
 
-const THIS_MAC = 'This Mac';
+const THIS_COMPUTER = 'This computer';
 
 export const isHq = (o: OfficeInfo) => o.role === 'hq';
 // On this Mac: it has a local endpoint (the host label is the fallback).
 export const isHere = (o: Pick<OfficeInfo, 'host' | 'endpoint'>) =>
-	!!o.endpoint || o.host === THIS_MAC;
+	!!o.endpoint || o.host === THIS_COMPUTER;
 
 /** The owner-facing word for an office's role: an unrecognised role is never described as HQ or as an office that keeps a copy. */
 export function roleInfo(o: OfficeInfo): { label: string; description: string } {
@@ -158,10 +158,10 @@ export function unplacedAgents(s: OrgSnapshot, offices: OfficeInfo[]): Member[] 
 	);
 }
 
-/** "This Mac", "invitation" or where it runs: the line under an office's name (OFC-1). */
+/** "This computer", "invitation" or where it runs: the line under an office's name (OFC-1). */
 export function secondaryText(o: OfficeInfo): string {
 	if (o.status === 'pending') return 'invitation';
-	if (isHere(o)) return THIS_MAC;
+	if (isHere(o)) return THIS_COMPUTER;
 	return o.host;
 }
 
@@ -243,7 +243,7 @@ export const repairReasonCopy = {
 /** Repair prose shares the local machine label while retaining a differing reported host for diagnosis. */
 export function repairLocation(host: string, endpoint?: string): string {
 	if (!isHere({ host, endpoint })) return host;
-	return host === THIS_MAC ? THIS_MAC : `${THIS_MAC} (reported as ${host})`;
+	return host === THIS_COMPUTER ? THIS_COMPUTER : `${THIS_COMPUTER} (reported as ${host})`;
 }
 
 /** A new pending deadline is sampled once; another office or a repeated report cannot move that sample. */

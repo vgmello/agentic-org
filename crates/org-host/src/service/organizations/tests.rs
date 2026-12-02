@@ -87,7 +87,7 @@ impl Hq for FakeHq {
         assert_eq!(bootstrap.creator.employee_id, first.owner_member_id);
         let office = serde_json::from_value(serde_json::json!({
             "id": first.office.office_id, "organization_id": first.org_id, "name": "HQ",
-            "role": "hq", "host": "This Mac", "endpoint": "/private/office.sock",
+            "role": "hq", "host": "This computer", "endpoint": "/private/office.sock",
             "status": "offline",
         }))
         .unwrap();

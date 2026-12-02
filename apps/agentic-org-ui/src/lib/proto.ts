@@ -26,7 +26,7 @@ export interface OfficeInfo {
 	organization_id: string;
 	name: string;
 	role?: OfficeRole;
-	/** Where it runs, for display: "This Mac" or a machine name. */
+	/** Where it runs, for display: "This computer" or a machine name. */
 	host: string;
 	/** How to reach it from this machine, when it is on this machine. */
 	endpoint?: string;
@@ -53,7 +53,7 @@ export interface OfficeHello {
 export interface HelloResult {
 	api_version: number;
 	server_version: string;
-	/** The machine, for display: "This Mac". */
+	/** The machine, for display: "This computer". */
 	host: string;
 	/** Absent when this machine's host answers. */
 	office?: OfficeHello;
@@ -112,22 +112,31 @@ export const API_ERROR_CODES = [
 	'snapshot_required',
 	'expired',
 	'clock_skew',
-	'operation_reused',
 	'unknown_recipient',
 	'not_authorized',
 	'unavailable',
 	// The host is still starting (its startup discards are running): retry shortly.
 	'not_ready',
-	// org_proto::work (ada/proto-work-p1 @ 495ccff): the connection is not bound to a member; a write over the size limit;
-	// required checklist steps are not done.
-	'not_bound',
-	'too_large',
-	'checklist_incomplete',
-	'rate_limited',
 	'timeout',
+	// A write over the size limit; the connection is not bound to a member; required checklist
+	// steps are not done.
+	'too_large',
+	'not_bound',
+	'checklist_incomplete',
+	// `hello` offered no version the server speaks; it closes the connection.
+	'unsupported_version',
+	'operation_reused',
+	// A reserved organization create was cancelled or abandoned.
+	'cancelled',
+	'rate_limited',
 	// The protocol has the call; this office does not serve it yet. Not temporary: unlike
 	// `unavailable`, a retry against the same build answers the same.
 	'unsupported',
+	// A server-enforced mutation policy refused the write. Permanent: a retry answers the same.
+	'policy_violation',
+	'copilot_unavailable',
+	'copilot_failed',
+	'copilot_busy',
 	'unknown'
 ] as const;
 export type ApiErrorCode = (typeof API_ERROR_CODES)[number];

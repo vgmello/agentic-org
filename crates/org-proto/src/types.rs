@@ -29,7 +29,7 @@ pub struct OfficeInfo {
     /// Missing means unknown, never assumed HQ.
     #[serde(default)]
     pub role: OfficeRole,
-    /// Where the office runs, for display, e.g. "This Mac" or a machine name.
+    /// Where the office runs, for display, e.g. "This computer" or a machine name.
     pub host: String,
     /// How to reach it from this machine: a local socket path, when it's on this machine.
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -3,7 +3,7 @@ use std::path::Path;
 use std::time::Duration;
 
 fn context() -> HostChannel {
-    let mut hello = HelloResult::host("test", "This Mac")
+    let mut hello = HelloResult::host("test", "This computer")
         .with_instance_id("0190a5d2-7c3e-7a01-8b2c-3d4e5f607182");
     hello.api_version = 2;
     HostChannel {

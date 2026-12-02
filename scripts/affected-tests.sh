@@ -618,14 +618,22 @@ take_lock() {
 
 # Integration tests spawn other workspace programs from the target folder they were built
 # in; nextest builds only the selected packages' own, so build the ones they look for.
-if [ "$category" = integration ] || [ "$category" = all ]; then
-  for name in agentic-org agentic-org-web agentic-org-office agent-os org-host; do
+# org-host's unit tests spawn them too, plus its examples (recording_worker, fake_web).
+build="cargo build --locked --bins -p agentic-org -p agentic-org-web -p agentic-org-office -p agent-os"
+if has_package org-host; then
+  commands=("$build -p org-host --examples" "${commands[@]}")
+elif [ "$category" = integration ] || [ "$category" = all ]; then
+  for name in agentic-org agentic-org-web agentic-org-office agent-os; do
     if has_package "$name"; then
-      commands=("cargo build --locked --bins -p agentic-org -p agentic-org-web -p agentic-org-office -p agent-os" "${commands[@]}")
+      commands=("$build" "${commands[@]}")
       break
     fi
   done
 fi
+
+# Bypass any rustc wrapper: an sccache rustc once hung at 0% CPU for 47 minutes holding the
+# lock, and the incremental target folder already gives the reuse sccache would.
+export RUSTC_WRAPPER=
 
 [ "$dry_run" -eq 1 ] || take_lock
 runner=${AFFECTED_TESTS_RUNNER:-eval}  # the self-test replaces the commands with `true`

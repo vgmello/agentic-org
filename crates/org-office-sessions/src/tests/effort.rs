@@ -37,6 +37,17 @@ fn rpc<C: org_proto::Call>(office: &Office, owner: &str, params: &C::Params) {
 
 /// A ready Claude connection and its generated profile: `(connection, profile)`.
 fn ready_connection(office: &Office, owner: &str, key: &str, identity: &str) -> (String, String) {
+    ready_connection_with(office, owner, key, identity, &[MODEL])
+}
+
+/// Like [`ready_connection`], reporting `models` in that order.
+fn ready_connection_with(
+    office: &Office,
+    owner: &str,
+    key: &str,
+    identity: &str,
+    models: &[&str],
+) -> (String, String) {
     let connection = new_uuid_v7();
     let profile = new_uuid_v7();
     rpc::<ProviderConnectionCreate>(
@@ -79,12 +90,15 @@ fn ready_connection(office: &Office, owner: &str, key: &str, identity: &str) -> 
                 auth_signed_in: Some(true),
                 observed_subscription_identity: Some(identity.into()),
                 operator_attested_subscription: true,
-                models: vec![org_proto::providers::DiscoveredModelInput {
-                    model_id: MODEL.into(),
-                    driver_model_id: MODEL.into(),
-                    entitlement: org_proto::providers::DiscoveredModelEntitlement::Confirmed,
-                    capabilities_json: "{}".into(),
-                }],
+                models: models
+                    .iter()
+                    .map(|&m| org_proto::providers::DiscoveredModelInput {
+                        model_id: m.into(),
+                        driver_model_id: m.into(),
+                        entitlement: org_proto::providers::DiscoveredModelEntitlement::Confirmed,
+                        capabilities_json: "{}".into(),
+                    })
+                    .collect(),
                 issue_code: None,
                 ttl_seconds: Some(300),
             },
@@ -762,19 +776,53 @@ fn default_adapter_route_fails_closed_on_unverified_model_override() {
 }
 
 #[test]
-fn unconfigured_agent_uses_the_sole_ready_profile_and_is_refused_with_two() {
-    let a = hired_agent(None);
-    let unconfigured = new_uuid_v7();
-    let route = a.admit_for(&unconfigured).unwrap();
+fn tess_uses_the_sole_ready_profile_on_its_first_reported_model_and_is_refused_with_two() {
+    let office = Arc::new(Office::for_test(TestOffice::default()));
+    let owner = office.owner_member_id().to_owned();
+    office.ensure_chief_of_staff().unwrap();
+    let tess = office.chief_of_staff().unwrap().expect("Tess").id;
+    let tess = tess.as_str();
+    assert!(office.load_agent_execution(tess).unwrap().is_none());
+    // The operator lists Sonnet first; Haiku would win a sort by model ID.
+    let haiku = "claude-haiku-4-5";
+    let (connection, profile) = ready_connection_with(
+        &office,
+        &owner,
+        "claude",
+        "dev@example.com",
+        &[MODEL, haiku],
+    );
+    let a = Agent {
+        office,
+        owner,
+        agent: tess.to_owned(),
+        connection,
+        profile,
+    };
+    let route = a.admit();
     assert_eq!(route.connection_id.as_deref(), Some(a.connection.as_str()));
     assert_eq!(route.model_token.as_ref().map(Token::as_str), Some(MODEL));
     assert_eq!(route.preset, PermissionPreset::SafeAsk);
+    let readiness = a
+        .office
+        .agent_readiness_get(
+            &a.owner,
+            org_proto::providers::AgentReadinessGetParams {
+                employee_id: tess.to_owned(),
+                task_id: None,
+            },
+        )
+        .unwrap()
+        .unwrap();
+    assert!(readiness.ready, "{readiness:?}");
+    assert_eq!(readiness.model_id.as_deref(), Some(MODEL));
+    assert_eq!(
+        readiness.model_profile_id.as_deref(),
+        Some(a.profile.as_str())
+    );
 
     ready_connection(&a.office, &a.owner, "claude-second", "second@example.com");
-    let err = a
-        .admit_for(&unconfigured)
-        .err()
-        .expect("two ready profiles");
+    let err = a.admit_for(tess).err().expect("two ready profiles");
     assert!(err.message.contains("EXECUTION_NOT_CONFIGURED"), "{err:?}");
     assert!(
         err.message.contains("agent-os agent execution-set"),

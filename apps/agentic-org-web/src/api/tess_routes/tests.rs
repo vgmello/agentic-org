@@ -87,7 +87,7 @@ impl FakeControlPlane {
                         "organization_id": ORG_ID,
                         "name": "HQ",
                         "role": "hq",
-                        "host": "This Mac",
+                        "host": "This computer",
                         "status": "active"
                     }],
                     "recovery": "acknowledged"

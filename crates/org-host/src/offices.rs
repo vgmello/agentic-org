@@ -1,4 +1,4 @@
-//! This Mac's offices: the catalog joined with supervision. Answers what the service needs
+//! This computer's offices: the catalog joined with supervision. Answers what the service needs
 //! (organizations, offices, their status and endpoints), runs `organization.create`, and
 //! discards unfinished creates.
 //!
@@ -38,7 +38,7 @@ mod join;
 pub(crate) use join::{has_active_pending_join, stop_pending_join_for_office, SatelliteJoinSpec};
 
 /// Where an office on this Mac runs, for display.
-pub(crate) const THIS_MAC: &str = "This Mac";
+pub(crate) const THIS_COMPUTER: &str = "This computer";
 
 /// How many startup discards run at once.
 const STARTUP_DISCARDS_AT_ONCE: usize = 4;
@@ -433,7 +433,7 @@ impl Offices {
             organization_id: office.org_id.clone(),
             name: office.office_name.clone(),
             role: office.role,
-            host: THIS_MAC.to_owned(),
+            host: THIS_COMPUTER.to_owned(),
             endpoint,
             status: state.status,
             status_reason: state.reason.filter(|_| down),

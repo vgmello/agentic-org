@@ -6,8 +6,8 @@
 </script>
 
 {#if isHere(office)}
-	This Mac{#if office.host !== 'This Mac'}&#32;(reported as&#32;<code class="font-mono break-all"
-			>{office.host}</code
+	This computer{#if office.host !== 'This computer'}&#32;(reported as&#32;<code
+			class="font-mono break-all">{office.host}</code
 		>){/if}
 {:else}
 	<code class="font-mono break-all">{office.host}</code>

@@ -56,7 +56,7 @@ test(
 		await expect(dialog.getByTestId('drafted-tag-bug-steps')).toHaveCount(0);
 		await expect(dialog.getByLabel('Area')).toHaveValue('atlas-general');
 		// The app's own environment line is not overwritten by a draft that doesn't have one.
-		await expect(dialog.getByLabel('Environment')).toHaveValue(/^This Mac \(HQ\)/);
+		await expect(dialog.getByLabel('Environment')).toHaveValue(/^This computer \(HQ\)/);
 		await expect(bugRows(page)).toHaveCount(0);
 		await shot(page, 'report-dialog-drafted');
 

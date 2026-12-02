@@ -7,7 +7,7 @@ use org_host_control::{
 };
 use org_proto::{ApiError, Call, ErrorCode, Request, Response};
 
-use crate::offices::THIS_MAC;
+use crate::offices::THIS_COMPUTER;
 use crate::peer::Received;
 
 use super::browser::web_reports_serving;
@@ -181,5 +181,5 @@ impl OpenOperation {
 
 /// Host control names its immutable registered instance and advertises no retired calls.
 fn hello(instance_id: &str) -> HelloResult {
-    HelloResult::host(env!("CARGO_PKG_VERSION"), THIS_MAC).with_instance_id(instance_id)
+    HelloResult::host(env!("CARGO_PKG_VERSION"), THIS_COMPUTER).with_instance_id(instance_id)
 }

@@ -122,12 +122,14 @@ impl ProviderPoolStore for SqliteProviderPoolStore {
         connection_id: &str,
     ) -> Result<Vec<OfficeConnectionModel>, OfficeError> {
         let conn = self.lock_db();
+        // `save_observation` replaces a connection's rows in one transaction, so rowid order is
+        // the order the operator reported them in.
         let mut stmt = conn
             .prepare_cached(
                 "SELECT organization_id, office_id, connection_id, model_id, driver_model_id, \
                  entitlement, capabilities_json, observed_at, valid_until \
                  FROM office_connection_models WHERE organization_id=?1 AND office_id=?2 AND connection_id=?3 \
-                 ORDER BY model_id",
+                 ORDER BY rowid",
             )
             .map_err(OfficeError::storage)?;
         let rows = stmt

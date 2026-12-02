@@ -234,7 +234,7 @@ pub(crate) fn acquire_warm_permit_for_office_with_override(
     expected_route_digest: Option<&str>,
     turn_override: Option<&super::TurnModelOverride>,
 ) -> WarmPermitOutcome {
-    let exec = match super::effective_execution(office, employee_id) {
+    let exec = match office.effective_execution(employee_id) {
         Ok(Some(exec)) => exec,
         Ok(None) => {
             return warm_conflict("EXECUTION_DISABLED: agent execution configuration missing")

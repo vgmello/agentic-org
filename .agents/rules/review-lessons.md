@@ -94,3 +94,15 @@ that slipped through.
 2. **Every review brief gives** the diff, the requirements and these rules, never the author's
    conclusions.
 3. **Scoped reviews of a single fix also check the six audit dimensions** for the files they touch.
+4. **Reproduce before you brief.** Run the failing test, or a one-command reproduction, and read
+   the actual error before you write the plan. A reported cause is a hypothesis. *Source: TASK-339;
+   AS-10 failed because built-in agents have no actions menu, not because of the reported selector
+   collision.*
+5. **When a brief points at an existing pattern, name the exact function and check its side effects
+   before pointing the brief at it.** Similar helpers often differ in one effect. *Source: TASK-340; `drafts.register` also
+   changes the SIGN-15 re-sign-in copy, while `registerRetained` only feeds the leave prompts, so
+   the review needed a fix round.*
+6. **Briefs give the exact check commands and ask for the report as soon as they pass.** The lead
+   checks machine load and the writer's progress if the writer is still running 30 minutes after
+   its last commit. *Source: TASK-331; the writer committed within minutes and then spent about 1h45m on
+   check reruns on an overloaded Mac.*
