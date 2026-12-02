@@ -61,17 +61,24 @@ export class ShellData implements ShellDataContext {
 
 	constructor(options: ShellDataOptions) {
 		this.#options = options;
-		// A new session (same-account reauth, cross-tab recovery) leaves the old stream dead: reload and reopen.
-		let session = untrack(() => appSession.state);
+		// A new session (reauth, cross-tab recovery) leaves the old stream dead: reload and reopen. A pending reauth
+		// keeps the same session object, so its repeated publishes do nothing; signing out only stops the stream.
+		const signedIn = (state: typeof appSession.state) =>
+			state.kind === 'signed-in' && !state.reauth ? state.session : undefined;
+		let session = untrack(() => signedIn(appSession.state));
 		this.#untrackSession = $effect.root(() => {
 			$effect(() => {
-				const next = appSession.state;
+				const state = appSession.state;
 				untrack(() => {
-					if (next === session) return;
+					const next = signedIn(state);
+					if (state.kind === 'signed-out') this.#stopLive();
+					if (!next || next === session) return;
+					const changed = session !== undefined;
 					session = next;
-					if (!this.#live) return;
+					// Any load started (even one still in flight) must be redone under the new session.
+					if (!changed || !this.#latestLoad || this.#leaving) return;
 					this.#stopLive();
-					if (next.kind === 'signed-in' && !this.#leaving) void this.refresh();
+					void this.refresh();
 				});
 			});
 		});
