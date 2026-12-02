@@ -110,7 +110,8 @@ pub(crate) fn classify(db: &Connection) -> rusqlite::Result<()> {
     Ok(())
 }
 
-/// Every matching message ID in page order, from the same indexed keys as the pages it fingerprints.
+/// Every matching snoozed message ID in page order, from the same indexed keys as the pages it
+/// fingerprints. The projection holds only snoozed deliveries, so `query.state` is not consulted.
 pub(super) fn order_ids(
     db: &Connection,
     scope: &str,

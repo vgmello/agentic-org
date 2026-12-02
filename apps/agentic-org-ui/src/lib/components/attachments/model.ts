@@ -26,6 +26,11 @@ export function isRasterImage(mimeType: string): boolean {
 	return RASTER_SET.has(mimeType.split(';', 1)[0].trim().toLowerCase());
 }
 
+/** The staging limit notice, singular for a one-file field. */
+export function attachmentLimitMessage(maxItems: number): string {
+	return `You can attach up to ${maxItems} ${maxItems === 1 ? 'file' : 'files'}.`;
+}
+
 export function formatBytes(bytes: number): string {
 	if (!Number.isFinite(bytes) || bytes < 0) return '0 B';
 	if (bytes < 1024) return `${Math.round(bytes)} B`;

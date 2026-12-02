@@ -573,7 +573,9 @@ macro_rules! memory_messaging_read {
             }
 
             fn snoozed_inbox_order(&self, employee_id: &Id, query: InboxQuery<'_>) -> Result<Vec<String>, EngineError> {
-                let all = InboxQuery { cursor: None, limit: usize::MAX, ..query };
+                let all = InboxQuery {
+                    state: Some(MessageLifecycleState::Snoozed), cursor: None, limit: usize::MAX, ..query
+                };
                 read(self.table(), |t| {
                     t.inbox_page(employee_id, all).into_iter().map(|row| row.message.id).collect()
                 })

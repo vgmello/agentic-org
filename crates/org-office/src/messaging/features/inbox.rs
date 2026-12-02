@@ -109,14 +109,20 @@ pub fn list_chat_inbox(
     let storage = |_| ApiError::new(ErrorCode::StorageError, "failed to read inbox");
     let page = read.inbox_page(caller, query).map_err(storage)?;
     let snoozed = params.state == Some(MessageLifecycleState::Snoozed);
-    // The same read snapshot serves the page and its fingerprint.
-    let snoozed_snapshot = if snoozed {
-        let ids = read.snoozed_inbox_order(caller, query).map_err(storage)?;
-        Some(snoozed_fingerprint(&ids))
-    } else {
-        None
-    };
     let more = page.len() > limit;
+    // An unpaged first page is the whole ordered list. Otherwise the same read
+    // snapshot lists every matching ID for the fingerprint.
+    let snoozed_snapshot = match (snoozed, params.cursor.unwrap_or(0), more) {
+        (false, _, _) => None,
+        (true, 0, false) => {
+            let ids: Vec<_> = page.iter().map(|row| row.message.id.clone()).collect();
+            Some(snoozed_fingerprint(&ids))
+        }
+        (true, _, _) => {
+            let ids = read.snoozed_inbox_order(caller, query).map_err(storage)?;
+            Some(snoozed_fingerprint(&ids))
+        }
+    };
     let items: Vec<_> = page.into_iter().take(limit).map(inbox_item).collect();
     let next_cursor = if !more {
         None

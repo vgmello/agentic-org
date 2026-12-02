@@ -19,6 +19,7 @@
 	import { toAppError } from '$lib/proto';
 	import { useAttachmentOrgId } from './context';
 	import {
+		attachmentLimitMessage,
 		extractClipboardFiles,
 		formatBytes,
 		isRasterImage,
@@ -193,7 +194,7 @@
 
 		for (const file of list) {
 			if (current.length >= maxItems) {
-				errors.push(`You can attach up to ${maxItems} files.`);
+				errors.push(attachmentLimitMessage(maxItems));
 				break;
 			}
 			const check = validateAttachmentFile(file);

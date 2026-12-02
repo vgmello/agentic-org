@@ -1103,9 +1103,54 @@ fn snoozed_order_matches_every_offset_page_and_ignores_the_cursor() {
         params![ORG, VIEWER],
     )
     .unwrap();
+    // After snoozing, every ninth message gets another sender and messages 32 and 52 join
+    // message 12's thread, so the snoozed projection must follow its history updates.
+    db.execute_batch(&format!(
+        "UPDATE messages SET sender_employee_id = '{VIEWER}'
+           WHERE organization_id = '{ORG}' AND origin_sequence <= 150 AND origin_sequence % 9 = 0;
+         UPDATE messages SET thread_root_id = (SELECT id FROM messages
+             WHERE organization_id = '{ORG}' AND origin_sequence = 12)
+           WHERE organization_id = '{ORG}' AND origin_sequence IN (32, 52);
+         UPDATE messaging_local_meta SET local_seq = local_seq WHERE organization_id = '{ORG}';"
+    ))
+    .unwrap();
+    // Images on every fourth message and documents on odd multiples of five never overlap.
+    // Message 8 also carries a document, so one message has both kinds.
+    db.execute(
+        "INSERT INTO message_attachments
+            (organization_id, message_id, id, content_ref, media_type, byte_count, content_sha256)
+         SELECT organization_id, id, 'file', 'test-file',
+           CASE WHEN origin_sequence % 4 = 0 THEN 'image/png' ELSE 'application/pdf' END,
+           12, printf('%064d',0)
+           FROM messages WHERE organization_id = ?1 AND origin_sequence <= 150
+            AND (origin_sequence % 4 = 0 OR origin_sequence % 10 = 5)
+         UNION ALL
+         SELECT organization_id, id, 'document', 'test-document', 'application/pdf', 12,
+           printf('%064d',0) FROM messages WHERE organization_id = ?1 AND origin_sequence = 8",
+        [ORG],
+    )
+    .unwrap();
+    // Another employee's snoozed deliveries of the same messages stay out of the viewer's order.
+    db.execute(
+        "INSERT INTO message_recipient_states
+           (organization_id,message_id,conversation_id,employee_id,state,snoozed_until,updated_at,
+            owner_office_id,origin_incarnation,origin_sequence,org_epoch,org_sequence)
+         SELECT organization_id,id,conversation_id,?2,'snoozed','2026-12-01T00:00:00Z',?3,?4,
+           'bench',origin_sequence,1,1 FROM messages
+          WHERE organization_id = ?1 AND origin_sequence <= 30",
+        params![ORG, SENDER, NOW, OFFICE],
+    )
+    .unwrap();
     snoozed::classify(&db).unwrap();
     let viewer = Id::parse(VIEWER).unwrap();
     let sender = Id::parse(SENDER).unwrap();
+    let thread = db
+        .query_row(
+            "SELECT id FROM messages WHERE organization_id = ?1 AND origin_sequence = 12",
+            [ORG],
+            |row| row.get::<_, String>(0),
+        )
+        .unwrap();
     let every = InboxQuery {
         state: Some(MessageLifecycleState::Snoozed),
         limit: 40,
@@ -1117,7 +1162,34 @@ fn snoozed_order_matches_every_offset_page_and_ignores_the_cursor() {
         limit: 7,
         ..every
     };
-    for (query, expected) in [(every, 150), (mentions, 50)] {
+    let without_files = InboxQuery {
+        attachments: AttachmentFilter::new(Some(false), Some(false)),
+        limit: 9,
+        ..every
+    };
+    let images = InboxQuery {
+        attachments: AttachmentFilter::new(Some(true), None),
+        limit: 8,
+        ..every
+    };
+    let documents = InboxQuery {
+        attachments: AttachmentFilter::new(None, Some(true)),
+        limit: 4,
+        ..every
+    };
+    let one_thread = InboxQuery {
+        thread_id: Some(&thread),
+        limit: 1,
+        ..every
+    };
+    for (query, expected) in [
+        (every, 150),
+        (mentions, 34),
+        (without_files, 98),
+        (images, 37),
+        (documents, 16),
+        (one_thread, 3),
+    ] {
         let mut paged = Vec::new();
         loop {
             let cursor = Some(paged.len() as u64);
@@ -1125,7 +1197,9 @@ fn snoozed_order_matches_every_offset_page_and_ignores_the_cursor() {
             if page.is_empty() {
                 break;
             }
+            assert!(page.len() <= query.limit);
             paged.extend(page.into_iter().map(|row| row.message.id));
+            assert!(paged.len() <= expected);
         }
         assert_eq!(paged.len(), expected);
         let shifted = InboxQuery {
@@ -1138,6 +1212,19 @@ fn snoozed_order_matches_every_offset_page_and_ignores_the_cursor() {
             paged
         );
     }
+    assert_eq!(
+        snoozed::order_ids(&db, ORG, &sender, every).unwrap().len(),
+        30
+    );
+    // The projection holds only snoozed deliveries, whatever state the query names.
+    let unread = InboxQuery {
+        state: Some(MessageLifecycleState::Unread),
+        ..every
+    };
+    assert_eq!(
+        snoozed::order_ids(&db, ORG, &viewer, unread).unwrap(),
+        snoozed::order_ids(&db, ORG, &viewer, every).unwrap()
+    );
 }
 
 #[test]

@@ -1308,6 +1308,75 @@ fn wait_for_state_and_inbox_hint(
 }
 
 #[test]
+fn snoozed_fingerprint_matches_on_whole_and_offset_pages() {
+    let _spawn = crate::transfer::tests::without_process_spawn();
+    let fx = LiveOfficeFixture::start();
+    let mut ids = Vec::new();
+    for n in 0..3u16 {
+        let id = uuidv7(830 + n);
+        let send = Request::new::<ChatSend>(
+            610 + u64::from(n),
+            &ChatSendParams {
+                id: id.clone(),
+                to: "owner".into(),
+                kind: "msg".into(),
+                priority: None,
+                subject: Some(format!("Snoozed {n}")),
+                body: "Later".into(),
+                meta: Meta::new(),
+                reply_to: None,
+                also_in_channel: false,
+                reason: None,
+                attachment_ids: Vec::new(),
+            },
+        )
+        .unwrap();
+        let sent = fx.shared.answer_for_test(&send, &fx.hr_id, false);
+        assert!(matches!(sent.outcome, Outcome::Result(_)), "{sent:?}");
+        let defer = Request::new::<org_proto::msg::MsgDefer>(
+            620 + u64::from(n),
+            &org_proto::msg::MsgDeferParams {
+                id: id.clone(),
+                until: org_proto::msg::SnoozeTarget::Until {
+                    // Deadline order (2, 0, 1) matches neither ID nor sequence order.
+                    at: future_rfc3339([720_000, 780_000, 660_000][usize::from(n)]),
+                },
+                note: None,
+            },
+        )
+        .unwrap();
+        let deferred = fx.shared.answer_for_test(&defer, &fx.owner_id, true);
+        assert!(
+            matches!(deferred.outcome, Outcome::Result(_)),
+            "{deferred:?}"
+        );
+        ids.push(id);
+    }
+    let page = |cursor, limit| {
+        let params = org_proto::chat::ChatInboxParams {
+            state: Some(org_proto::msg::MessageLifecycleState::Snoozed),
+            cursor,
+            limit,
+            ..Default::default()
+        };
+        chat_inbox_page(&fx, &fx.owner_id, true, &params)
+    };
+    // A whole first page hashes its own rows. Partial and offset pages read the full order.
+    let whole = page(None, None);
+    let page_ids: Vec<_> = whole.items.iter().map(|item| item.id.clone()).collect();
+    assert_eq!(page_ids, [ids[2].clone(), ids[0].clone(), ids[1].clone()]);
+    assert_eq!(whole.next_cursor, None);
+    let partial = page(None, Some(1));
+    assert_eq!(partial.next_cursor, Some(1));
+    let offset = page(Some(1), None);
+    let offset_ids: Vec<_> = offset.items.iter().map(|item| item.id.clone()).collect();
+    assert_eq!(offset_ids, page_ids[1..]);
+    assert!(whole.snoozed_snapshot.is_some());
+    assert_eq!(whole.snoozed_snapshot, partial.snoozed_snapshot);
+    assert_eq!(whole.snoozed_snapshot, offset.snoozed_snapshot);
+}
+
+#[test]
 fn task81_snooze_unsnooze_resurface_access_and_live_hints() {
     let _spawn = crate::transfer::tests::without_process_spawn();
     let fx = LiveOfficeFixture::start();
