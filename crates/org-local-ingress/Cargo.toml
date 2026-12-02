@@ -1,0 +1,39 @@
+[package]
+name = "org-local-ingress"
+description = "Portable local domain and HTTPS ingress primitives (RFC 1035 responder, constrained local CA/leaf PKI, SCM_RIGHTS FD bridge, redirect policy, bootstrap contract) for ADR-0046."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[features]
+default = ["pki"]
+pki = [
+  "dep:org-host-control",
+  "dep:org-host-tls",
+  "dep:rcgen",
+  "dep:ring",
+  "dep:sha2",
+  "dep:time",
+  "dep:x509-parser",
+  "dep:zeroize",
+]
+
+[dependencies]
+org-socket = { path = "../org-socket" }
+serde.workspace = true
+
+org-host-control = { path = "../org-host-control", optional = true }
+org-host-tls = { path = "../org-host-tls", optional = true }
+rcgen = { version = "=0.14.10", default-features = false, features = ["crypto", "ring", "pem"], optional = true }
+ring = { version = "=0.17.14", optional = true }
+sha2 = { workspace = true, optional = true }
+time = { version = "=0.3.55", default-features = false, features = ["std"], optional = true }
+x509-parser = { version = "=0.18.1", default-features = false, optional = true }
+zeroize = { version = "=1.9.1", optional = true }
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

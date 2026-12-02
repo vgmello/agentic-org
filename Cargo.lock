@@ -1896,6 +1896,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "org-local-ingress"
+version = "0.0.0"
+dependencies = [
+ "org-host-control",
+ "org-host-tls",
+ "org-socket",
+ "rcgen",
+ "ring",
+ "serde",
+ "sha2",
+ "tempfile",
+ "time",
+ "x509-parser",
+ "zeroize",
+]
+
+[[package]]
 name = "org-mailbox"
 version = "0.0.0"
 dependencies = [
@@ -2113,6 +2130,8 @@ dependencies = [
  "org-platform",
  "security-framework",
  "security-framework-sys",
+ "serde",
+ "serde_json",
  "sha2",
  "tempfile",
 ]
