@@ -80,9 +80,12 @@ impl Office {
                 crate::organization::features::NOT_AUTHORIZED,
             )));
         }
-        let op = match wire::parse_command(member, &command, || {
-            self.store.read(TopTeamId).map(|(team, _)| team)
-        })
+        let op = match wire::parse_command(
+            member,
+            &command,
+            || self.mint_id(),
+            || self.store.read(TopTeamId).map(|(team, _)| team),
+        )
         .map_err(storage)?
         {
             Ok(op) => op,
@@ -186,9 +189,12 @@ impl Office {
                 crate::organization::features::NOT_AUTHORIZED,
             )));
         }
-        let op = match wire::parse_check_command(member, &command, || {
-            self.store.read(TopTeamId).map(|(team, _)| team)
-        })
+        let op = match wire::parse_check_command(
+            member,
+            &command,
+            || self.mint_id(),
+            || self.store.read(TopTeamId).map(|(team, _)| team),
+        )
         .map_err(storage)?
         {
             Ok(op) => op,

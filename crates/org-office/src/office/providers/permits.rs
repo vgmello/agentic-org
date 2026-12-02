@@ -398,7 +398,7 @@ fn op_acquire_turn_permit_for(
     let now_ms = office.monotonic_now_ms();
     let req = PermitAcquireRequest {
         organization_id: office.info.org_id.clone(),
-        permit_id: office.next_uuid_v7(),
+        permit_id: office.mint_id().to_string(),
         connection_id: connection_id.to_owned(),
         office_id: target_office_id.to_owned(),
         employee_id: employee_id.to_owned(),

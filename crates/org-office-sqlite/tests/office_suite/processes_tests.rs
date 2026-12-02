@@ -159,55 +159,53 @@ fn seed_fixture(engine: EngineChoice) -> ProcessFixture {
     let owner = office.owner_member_id().to_owned();
     let root_team = office.org_snapshot().unwrap().teams[0].id.clone();
 
-    let owning_team = next_uuid();
-    office
+    let owning_team = office
         .submit_org(
             &owner,
             OrgCommand::TeamCreate(TeamCreateParams {
                 command_id: next_uuid(),
-                team_id: owning_team.clone(),
                 name: "Platform".into(),
                 owner_team_id: Some(root_team.clone()),
             }),
         )
         .unwrap()
+        .unwrap()
+        .id
         .unwrap();
 
-    let child_team = next_uuid();
-    office
+    let child_team = office
         .submit_org(
             &owner,
             OrgCommand::TeamCreate(TeamCreateParams {
                 command_id: next_uuid(),
-                team_id: child_team.clone(),
                 name: "Platform Core".into(),
                 owner_team_id: Some(owning_team.clone()),
             }),
         )
         .unwrap()
+        .unwrap()
+        .id
         .unwrap();
 
-    let contributing_team = next_uuid();
-    office
+    let contributing_team = office
         .submit_org(
             &owner,
             OrgCommand::TeamCreate(TeamCreateParams {
                 command_id: next_uuid(),
-                team_id: contributing_team.clone(),
                 name: "Design Ops".into(),
                 owner_team_id: Some(root_team.clone()),
             }),
         )
         .unwrap()
+        .unwrap()
+        .id
         .unwrap();
 
-    let project_id = next_uuid();
-    office
+    let project_id = office
         .submit_org(
             &owner,
             OrgCommand::ProjectCreate(ProjectCreateParams {
                 command_id: next_uuid(),
-                project_id: project_id.clone(),
                 name: "Checkout".into(),
                 key: None,
                 description: None,
@@ -218,12 +216,13 @@ fn seed_fixture(engine: EngineChoice) -> ProcessFixture {
                 integration_branch: None,
                 slug: Some("checkout".into()),
                 owner_team_id: Some(owning_team.clone()),
-                create_team_id: None,
                 parent_team_id: None,
                 contributing_team_ids: vec![contributing_team.clone()],
             }),
         )
         .unwrap()
+        .unwrap()
+        .id
         .unwrap();
 
     let owning_agent = seed_agent(&office, &owner, &owning_team, "Owner Bot", "owner-bot");
@@ -805,18 +804,19 @@ fn projectless_task_resolves_accountable_team_and_archived_team_refuses_writes()
     assert_eq!(missing.code, ErrorCode::NotFound);
 
     // Archived team refuses writes.
-    let empty_team = next_uuid();
-    fx.office
+    let empty_team = fx
+        .office
         .submit_org(
             &fx.owner,
             OrgCommand::TeamCreate(TeamCreateParams {
                 command_id: next_uuid(),
-                team_id: empty_team.clone(),
                 name: "Temp Team".into(),
                 owner_team_id: Some(fx.root_team.clone()),
             }),
         )
         .unwrap()
+        .unwrap()
+        .id
         .unwrap();
     fx.office
         .submit_org(

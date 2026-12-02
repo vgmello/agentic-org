@@ -39,18 +39,22 @@ const originallyNormal = new Set<TitleCase>([
 const originalWrap = (kind: TitleCase): 'normal' | 'anywhere' =>
 	originallyNormal.has(kind) ? 'normal' : 'anywhere';
 
+// The browser mock HQ mints a created team's id from its command id, so these name the teams.
+export const SPARE_TEAM = '01900000-0000-7000-8000-00000000a001';
+export const CHILD_TEAM = '01900000-0000-7000-8000-00000000a002';
+
 /** A top-level team with nothing in it, which Delete accepts. */
 export async function createSpareTeam(page: Page) {
-	await page.evaluate(async () => {
+	await page.evaluate(async (command_id) => {
 		const saved = JSON.parse(localStorage.getItem('agentic-org.mock.connections') ?? '[]');
 		const id = saved[saved.length - 1].organization.id as string;
 		await (
 			window as unknown as { __mockOrgChange: (id: string, command: object) => Promise<unknown> }
 		).__mockOrgChange(id, {
 			method: 'team.create',
-			params: { team_id: 'title-spare', name: 'Spare' }
+			params: { command_id, name: 'Spare' }
 		});
-	});
+	}, SPARE_TEAM);
 }
 
 export async function createDialogOrganization(page: Page, width: number) {

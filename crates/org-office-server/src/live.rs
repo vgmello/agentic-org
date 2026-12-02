@@ -111,8 +111,8 @@ impl LiveEvents {
     }
 
     /// The current messaging position, for a load to return before it reads.
-    pub(crate) fn messaging_position(&self) -> org_proto::chat::MessagingPosition {
-        org_proto::chat::MessagingPosition {
+    pub(crate) fn messaging_position(&self) -> org_proto::feed_position::MessagingPosition {
+        org_proto::feed_position::MessagingPosition {
             incarnation: self.incarnation.clone(),
             seq: self.head().messages,
         }

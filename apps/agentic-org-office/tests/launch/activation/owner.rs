@@ -109,7 +109,7 @@ fn snapshot(caller: &mut Caller) -> org_proto::org::OrgSnapshot {
         .unwrap()
 }
 
-/// `team.create` of the team `TEAM` under the top team.
+/// `team.create` of a team under the top team.
 fn team(
     caller: &mut Caller,
     command: &str,
@@ -117,14 +117,20 @@ fn team(
 ) -> Result<org_proto::org::CommandAccepted, ApiError> {
     caller.call::<org_proto::org::TeamCreate>(&org_proto::org::TeamCreateParams {
         command_id: command.into(),
-        team_id: TEAM.into(),
         name: name.into(),
         owner_team_id: Some(TOP_TEAM.into()),
     })
 }
 
-fn platform(snapshot: &org_proto::org::OrgSnapshot) -> Option<&org_proto::org::Team> {
-    snapshot.teams.iter().find(|team| team.id == TEAM)
+/// The team `accepted` created.
+fn platform<'a>(
+    snapshot: &'a org_proto::org::OrgSnapshot,
+    accepted: &org_proto::org::CommandAccepted,
+) -> Option<&'a org_proto::org::Team> {
+    snapshot
+        .teams
+        .iter()
+        .find(|team| accepted.id.as_ref() == Some(&team.id))
 }
 
 #[test]
@@ -249,7 +255,6 @@ fn only_the_grant_bound_owner_changes_the_organization_and_what_it_changed_survi
     let garbled = client
         .call::<org_proto::org::TeamCreate>(&org_proto::org::TeamCreateParams {
             command_id: "not a ulid".into(),
-            team_id: String::new(),
             name: String::new(),
             owner_team_id: None,
         })
@@ -284,7 +289,6 @@ fn only_the_grant_bound_owner_changes_the_organization_and_what_it_changed_survi
     let top_level = owner
         .call::<org_proto::org::TeamCreate>(&org_proto::org::TeamCreateParams {
             command_id: command_id(3),
-            team_id: "019a8928-1337-7456-8456-0123456789b2".into(),
             name: "Elsewhere".into(),
             owner_team_id: None,
         })
@@ -301,7 +305,7 @@ fn only_the_grant_bound_owner_changes_the_organization_and_what_it_changed_survi
             .call::<org_proto::OperationGet>(&get(&command))
             .unwrap(),
         org_proto::OperationOutcome::Committed {
-            result: serde_json::to_value(accepted).unwrap(),
+            result: serde_json::to_value(&accepted).unwrap(),
         }
     );
     let reader = Client::connect(socket(&world)).unwrap();
@@ -323,7 +327,7 @@ fn only_the_grant_bound_owner_changes_the_organization_and_what_it_changed_survi
         org_proto::OperationOutcome::Rejected { refusal }
     );
     let after = snapshot(&mut owner);
-    assert_eq!(platform(&after).unwrap().name, "Platform");
+    assert_eq!(platform(&after, &accepted).unwrap().name, "Platform");
     assert_eq!(after.teams.len(), 3);
     drop((client, reader, owner));
     first.stop();
@@ -336,7 +340,7 @@ fn only_the_grant_bound_owner_changes_the_organization_and_what_it_changed_survi
             .call::<org_proto::OperationGet>(&get(&command))
             .unwrap(),
         org_proto::OperationOutcome::Committed {
-            result: serde_json::to_value(accepted).unwrap(),
+            result: serde_json::to_value(&accepted).unwrap(),
         }
     );
     assert_eq!(snapshot(&mut owner), after);
@@ -366,7 +370,7 @@ fn a_committed_team_survives_killing_the_worker_after_its_answer() {
     let mut again = live(&world);
     let mut owner = again.caller(Some(&owner_id));
     let after = snapshot(&mut owner);
-    assert_eq!(platform(&after).unwrap().name, "Platform");
+    assert_eq!(platform(&after, &accepted).unwrap().name, "Platform");
     assert_eq!(team(&mut owner, &command, "Platform").unwrap(), accepted);
     assert!(world.writer.head().unwrap().ordinal >= confirmed.ordinal);
     drop(owner);
@@ -483,10 +487,9 @@ fn calls_only_the_old_tables_served_answer_unsupported_through_the_real_worker()
     let owner_id = seeded(&world);
     let mut live = live(&world);
     let mut owner = live.caller(Some(&owner_id));
-    assert_eq!(
-        team(&mut owner, &command_id(1), "Platform").unwrap().status,
-        org_proto::org::CommandStatus::Committed
-    );
+    let created = team(&mut owner, &command_id(1), "Platform").unwrap();
+    assert_eq!(created.status, org_proto::org::CommandStatus::Committed);
+    let team_id = created.id.unwrap();
 
     // No agent of this office can bind until agents are hired through HR (B2): the
     // creation's HR lead has no office yet. The agent's side of these calls is covered in
@@ -600,7 +603,7 @@ fn calls_only_the_old_tables_served_answer_unsupported_through_the_real_worker()
                 command_id: command_id(7),
                 project_team_id: command_id(12),
                 project_id: command_id(13),
-                team_id: TEAM.into(),
+                team_id: team_id.clone(),
             })
             .unwrap_err()
             .code,
@@ -631,7 +634,7 @@ fn calls_only_the_old_tables_served_answer_unsupported_through_the_real_worker()
     let renamed = owner
         .call::<TeamRename>(&TeamRenameParams {
             command_id: command_id(8),
-            team_id: TEAM.into(),
+            team_id: team_id.clone(),
             name: "Renamed".into(),
             expected_version: 1,
         })

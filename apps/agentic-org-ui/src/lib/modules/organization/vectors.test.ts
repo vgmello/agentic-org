@@ -29,14 +29,14 @@ const cmd = (step: Step, n: number): OrgCommand =>
 	({
 		method: step.method,
 		params: {
-			command_id: `01ARZ3NDEKTSV4RRFFQ69G5F${String(n).padStart(2, '0')}`,
+			command_id: `01890a5d-ac96-774b-bcce-b302099a80${String(n).padStart(2, '0')}`,
 			...step.params
 		}
 	}) as OrgCommand;
 
 describe('shared organization command cases', () => {
 	it('runs every canonical single-home-team organization scenario', () => {
-		expect(cases).toHaveLength(221);
+		expect(cases).toHaveLength(213);
 	});
 	it('projects the shared seed without legacy memberships', () => {
 		const sample = sampleOrg('office-1');

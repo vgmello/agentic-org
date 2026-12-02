@@ -362,14 +362,12 @@ fn add_person(office: &Office, owner: &str, name: &str) -> String {
     use org_office::rules::OrgCommand;
     use org_proto::org::MemberAddPersonParams;
 
-    let id = new_uuid_v7();
     let team = office.org_snapshot().unwrap().teams[0].id.clone();
     office
         .submit_org(
             owner,
             OrgCommand::MemberAddPerson(MemberAddPersonParams {
                 command_id: new_uuid_v7(),
-                member_id: id.clone(),
                 name: name.to_owned(),
                 handle: Some(name.to_lowercase()),
                 home_team_id: Some(team),
@@ -377,8 +375,9 @@ fn add_person(office: &Office, owner: &str, name: &str) -> String {
             }),
         )
         .unwrap()
-        .unwrap();
-    id
+        .unwrap()
+        .id
+        .unwrap()
 }
 
 /// Inspect, list, transcript and stop RPCs naming `target`, each with a fresh `command_id`.

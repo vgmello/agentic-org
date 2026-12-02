@@ -155,7 +155,7 @@ impl SatelliteSyncSession {
         bytes: &[u8],
         stop: Option<&AtomicBool>,
     ) -> Result<bool, String> {
-        let request_id = self.office.next_uuid_v7();
+        let request_id = self.office.mint_id().to_string();
         self.write_frame(&SyncFrame::BlobHasRequest {
             request_id: request_id.clone(),
             org_id: self.office.info().org_id.clone(),
@@ -190,7 +190,7 @@ impl SatelliteSyncSession {
     ) -> Result<Vec<u8>, PullFailure> {
         let mut assembler = BlobAssembler::new(content_sha256, byte_count, BLOB_TRANSFER_MAX_BYTES)
             .map_err(|e| PullFailure::Corrupt(e.to_string()))?;
-        let request_id = self.office.next_uuid_v7();
+        let request_id = self.office.mint_id().to_string();
         self.write_frame(&SyncFrame::BlobFetchRequest {
             request_id: request_id.clone(),
             org_id: self.office.info().org_id.clone(),

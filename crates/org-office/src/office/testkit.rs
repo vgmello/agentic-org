@@ -456,7 +456,7 @@ impl Office {
         self.store
             .run(ForgetChiefOfStaff {
                 path,
-                operation_id: org_store::Id::parse(&self.next_uuid_v7()).unwrap(),
+                operation_id: self.mint_id(),
             })
             .map_err(super::storage)
     }

@@ -233,7 +233,7 @@ pub(super) fn evaluate_in_memory(
             ))
         }
     };
-    let mut next_id = || office.next_uuid_v7();
+    let mut next_id = || office.mint_id().to_string();
     let res = evaluate_budget(
         agg,
         &effective,

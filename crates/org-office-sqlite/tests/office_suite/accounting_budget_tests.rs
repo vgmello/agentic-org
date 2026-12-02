@@ -113,13 +113,11 @@ fn seed_agent(office: &Office, owner: &str, team_id: &str, name: &str, handle: &
 }
 
 fn seed_person(office: &Office, owner: &str, team_id: &str, name: &str, handle: &str) -> String {
-    let member_id = next_uuid();
     office
         .submit_org(
             owner,
             OrgCommand::MemberAddPerson(MemberAddPersonParams {
                 command_id: next_uuid(),
-                member_id: member_id.clone(),
                 name: name.into(),
                 handle: Some(handle.into()),
                 home_team_id: Some(team_id.into()),
@@ -127,8 +125,9 @@ fn seed_person(office: &Office, owner: &str, team_id: &str, name: &str, handle: 
             }),
         )
         .unwrap()
-        .unwrap();
-    member_id
+        .unwrap()
+        .id
+        .unwrap()
 }
 
 fn seed_team_and_project(
@@ -138,26 +137,24 @@ fn seed_team_and_project(
     team_name: &str,
     project_name: &str,
 ) -> (String, String) {
-    let team_id = next_uuid();
-    office
+    let team_id = office
         .submit_org(
             owner,
             OrgCommand::TeamCreate(TeamCreateParams {
                 command_id: next_uuid(),
-                team_id: team_id.clone(),
                 name: team_name.into(),
                 owner_team_id: Some(root_team.into()),
             }),
         )
         .unwrap()
+        .unwrap()
+        .id
         .unwrap();
-    let project_id = next_uuid();
-    office
+    let project_id = office
         .submit_org(
             owner,
             OrgCommand::ProjectCreate(ProjectCreateParams {
                 command_id: next_uuid(),
-                project_id: project_id.clone(),
                 name: project_name.into(),
                 key: None,
                 description: None,
@@ -168,12 +165,13 @@ fn seed_team_and_project(
                 integration_branch: None,
                 slug: None,
                 owner_team_id: Some(team_id.clone()),
-                create_team_id: None,
                 parent_team_id: None,
                 contributing_team_ids: vec![],
             }),
         )
         .unwrap()
+        .unwrap()
+        .id
         .unwrap();
     (team_id, project_id)
 }

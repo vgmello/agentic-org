@@ -98,6 +98,7 @@ pub mod directory;
 pub mod docs;
 pub mod external_auth;
 pub mod federation;
+pub mod feed_position;
 pub mod frame;
 pub mod git;
 pub mod github;

@@ -609,13 +609,11 @@ fn task126_approval_bridge_blocks_canonical_deny_bypasses_trailing_slash_symlink
 }
 
 fn add_test_non_owner(office: &Office, owner_id: &str, team_id: &str) -> String {
-    let member_id = new_uuid_v7();
     office
         .submit_org(
             owner_id,
             org_office::rules::OrgCommand::MemberAddPerson(org_proto::org::MemberAddPersonParams {
                 command_id: new_uuid_v7(),
-                member_id: member_id.clone(),
                 name: "Bob NonOwner".into(),
                 contact: None,
                 handle: Some("bob-nonowner".into()),
@@ -623,8 +621,9 @@ fn add_test_non_owner(office: &Office, owner_id: &str, team_id: &str) -> String 
             }),
         )
         .unwrap()
-        .unwrap();
-    member_id
+        .unwrap()
+        .id
+        .unwrap()
 }
 
 fn wait_for_pending_approvals(

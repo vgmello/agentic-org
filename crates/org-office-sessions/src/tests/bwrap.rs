@@ -50,22 +50,23 @@ fn task166_bwrap_deny_dirs_fail_closed_and_precreate_unstarted_siblings_and_git_
     assert!(office.folder().join("git-credentials").is_dir());
     // Cross-team sibling directories along the team hierarchy are pre-created (`TASK-166`).
     let root_team_id = office.org_snapshot().unwrap().teams[0].id.clone();
-    let child_team_a = new_uuid_v7();
-    let child_team_b = new_uuid_v7();
-    for (tid, name) in [(&child_team_a, "Team A"), (&child_team_b, "Team B")] {
+    let create = |name: &str| {
         office
             .submit_org(
                 &me,
                 org_office::rules::OrgCommand::TeamCreate(org_proto::org::TeamCreateParams {
                     command_id: new_uuid_v7(),
-                    team_id: tid.clone(),
                     name: name.into(),
                     owner_team_id: Some(root_team_id.clone()),
                 }),
             )
             .unwrap()
-            .unwrap();
-    }
+            .unwrap()
+            .id
+            .unwrap()
+    };
+    let child_team_a = create("Team A");
+    let child_team_b = create("Team B");
     let (emp_a, _) = hire_agent_with_runtime(
         &office,
         &me,

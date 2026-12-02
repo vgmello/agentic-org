@@ -1448,6 +1448,8 @@ fn committed() -> Result<Result<CommandAccepted, ApiError>, String> {
     Ok(Ok(CommandAccepted {
         status: CommandStatus::Committed,
         position: Some(Position { epoch: 1, seq: 2 }),
+        id: None,
+        owner_team_id: None,
     }))
 }
 
@@ -1607,7 +1609,6 @@ impl Client {
                 id,
                 &TeamCreateParams {
                     command_id: "01ARZ3NDEKTSV4RRFFQ69G5FAV".into(),
-                    team_id: "T1".into(),
                     name: "Platform".into(),
                     owner_team_id: None,
                 },

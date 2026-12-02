@@ -105,8 +105,8 @@ concern below has **one** implementation, and every call site goes through it:
 - **Logging and redaction.** Each crate has one redacting choke-point. All text that comes
   from outside the process goes through it before it is logged, persisted, returned in an
   error or sent over the wire. That covers subprocess stdout/stderr, provider and git
-  output, error chains, transcripts and headers. Example: `org-office-sessions`'
-  `src/redact.rs` (`redact_text`, `redact_json`). Extend the choke-point; never add
+  output, error chains, transcripts and headers. Example: shared `crates/org-redact` (`redact_text`, `redact_json`) and `org-office-sessions`'s
+  live-secret wrapper. Extend the choke-point; never add
   a local `replace`/regex scrub beside it.
 - **Live-handle and process teardown.** One function reaps a live session or process handle
   and releases its slots. Everything that can end a handle calls that one function: stop,

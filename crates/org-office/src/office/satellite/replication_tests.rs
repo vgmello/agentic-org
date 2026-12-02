@@ -61,8 +61,8 @@ fn satellite_work_outbox_filter_accepts_only_valid_local_work_entries() {
         .task_create(
             &owner,
             TasksCreateParams {
-                command_id: office.next_uuid_v7(),
-                task_id: office.next_uuid_v7(),
+                command_id: office.mint_id().to_string(),
+                task_id: office.mint_id().to_string(),
                 team_id: Some(team_id.clone()),
                 assigned_team_id: None,
                 project_id: None,
@@ -87,8 +87,8 @@ fn satellite_work_outbox_filter_accepts_only_valid_local_work_entries() {
         .unwrap()
         .unwrap();
     let existing_a_id = created.task.id;
-    let local_b_id = office.next_uuid_v7();
-    let other_id = office.next_uuid_v7();
+    let local_b_id = office.mint_id().to_string();
+    let other_id = office.mint_id().to_string();
 
     let local_b: BTreeSet<String> = ["B".to_owned()].into_iter().collect();
     let local_a: BTreeSet<String> = ["A".to_owned()].into_iter().collect();
@@ -101,7 +101,7 @@ fn satellite_work_outbox_filter_accepts_only_valid_local_work_entries() {
     let p_counter = counter_path(&office.identity.office_id);
     let p_task_b = task_md_path(&team, &b).unwrap();
     let p_ev_b = event_path(&b, 1);
-    let p_cmt_b = comment_path(&team, &b, &Id::parse(&office.next_uuid_v7()).unwrap()).unwrap();
+    let p_cmt_b = comment_path(&team, &b, &office.mint_id()).unwrap();
     let p_chk_b = checklist_path(&team, &b).unwrap();
     let p_task_a = task_md_path(&team, &a).unwrap();
     let p_chk_a = checklist_path(&team, &a).unwrap();

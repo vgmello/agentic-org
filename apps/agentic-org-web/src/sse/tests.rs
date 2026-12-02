@@ -336,7 +336,7 @@ fn organization_resume_cursor_yields_its_sequence_only_for_the_same_organization
     let msg = ResumeCursor::parse("msg:org-1:inc-a:7".to_owned()).unwrap();
     assert_eq!(
         parse_msg_cursor(&msg, "org-1"),
-        Some(org_proto::chat::MessagingPosition {
+        Some(org_proto::feed_position::MessagingPosition {
             incarnation: "inc-a".into(),
             seq: 7
         })

@@ -199,9 +199,9 @@ Any other key, a control character or an over-long value makes it invalid (exit 
 - `agentic-org admin tls set --cert <file> --key <file> --login <login> [--name <instance>] [--yes]`
   Install or replace the instance's browser HTTPS certificate pair without restarting the host.
   **Use when:** installing or rotating a supplied PEM certificate chain and unencrypted private key on an HTTPS instance (instances start on plain HTTP by default; enable opt-in HTTPS in-app via `POST /api/v1/instance/tls` or via `"scheme": "https"` in setup config per ADR-0033).
-- `agentic-org recovery status|release [--name <instance>] [--org <name> | --org-id <id>] [--login <login>] [--redeliver] [--package <file>]`
+- `agentic-org recovery status|release [--name <instance>] [--org <name> | --org-id <id>] [--login <login>] [--redeliver] [--package <file>]` *(v2-deferred per Owner D24 / `ADR-0007` & `ADR-0011`)*
   The protected organization recovery client; recovery codes are read from the controlling terminal only.
-  **Use when:** checking or releasing an organization's recovery package as its administrator.
+  **Use when:** checking or releasing an organization's recovery package once v2 escrow recovery is enabled.
 
 ### Organizations (`org`)
 
@@ -411,7 +411,7 @@ Contract rules every command follows:
 
 - **Output format & structured JSON input.** `--json` (bare switch, before or after the command) selects JSON output; `--format json|yaml|compact` picks an explicit format; `AGENT_OS_FORMAT` sets the default when neither flag is given (managed agent runtimes receive `AGENT_OS_FORMAT=json`). Structured JSON request bodies use `--input-json <object>` (or `--input-file` / `--stdin` with `--input-format json|yaml`).
 - **Lists are pages.** Every list takes `--limit` (1 to 200, default 20) and `--cursor`; `meta.next_cursor` names the next page and, on counted lists, `meta.total` counts every match (`msg inbox` reports no total, and `msg list` reports one only for a `--since-read` or `--after-id` read, whose `meta.next_cursor` is the message the next page starts after).
-- **Acknowledgements are truthful.** `--schema` shows each write's `ack`. Organization, HR, project, task, checklist, note, review, process and `repo register|attach` writes are always `durable`; messages, channels, status lines, `repo fetch|push` and `worktree prepare` are `committed`, and `--durable` on them is refused (`unsupported`) before anything is sent.
+- **Acknowledgements are truthful.** `--schema` shows each write's `ack`. Organization, HR, project, task, checklist, note, review, process and `repo register|attach` writes are always `durable`; messages, channels, status lines, `repo fetch|push` and `worktree prepare` are `committed` in the current implementation, and `--durable` on them is refused (`unsupported`) before anything is sent *(planned `--durable` opt-in per `ADR-0014` d4)*.
 - **Retries are safe.** A write's office ID is the `--idempotency-key` when it is a UUIDv7 and a UUIDv7 derived from any other key, so the same key always names the same change. `unavailable`, `not_ready` and `timeout` failures of a write carry the key in `error.retry_with`.
 - **Office error details reach you.** `error.retry_after_ms` (with `rate_limited`) and `error.field` / `error.rule` (an input that broke a rule) are printed when the office reports them.
 - **Yes-or-no flags take no value.** Write the flag to turn its meaning on: `member set-hiring --allow` or `--revoke`, `process create|update --non-overridable`.

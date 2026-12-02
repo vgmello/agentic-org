@@ -98,14 +98,12 @@ fn world() -> World {
 
 /// Adds an active person to the organization's first team: their member ID.
 fn add_person(office: &Office, name: &str, handle: &str) -> String {
-    let member = next_id();
     let team = office.org_snapshot().unwrap().teams[0].id.clone();
     office
         .submit_org(
             office.owner_member_id(),
             OrgCommand::MemberAddPerson(MemberAddPersonParams {
                 command_id: next_id(),
-                member_id: member.clone(),
                 name: name.into(),
                 handle: Some(handle.into()),
                 home_team_id: Some(team),
@@ -113,8 +111,9 @@ fn add_person(office: &Office, name: &str, handle: &str) -> String {
             }),
         )
         .unwrap()
-        .unwrap();
-    member
+        .unwrap()
+        .id
+        .unwrap()
 }
 
 /// Opens `from`'s DM with `to` and sends one message into it: `(conversation, message)`.

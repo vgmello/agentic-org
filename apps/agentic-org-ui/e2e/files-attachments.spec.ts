@@ -845,3 +845,48 @@ test(
 		await expect(archivedBadge).toHaveCount(0);
 	}
 );
+
+test('TASK-340: keyboard paging and saving keep focus on a control and announce the page', async ({
+	page
+}) => {
+	const file = (n: number) => ({
+		...baseFile,
+		id: `0193a5c0-0000-7000-8000-0000000001${n}0`,
+		scope: 'user_private',
+		target_kind: 'user_private',
+		title: `File ${n}`
+	});
+	await page.route(`**${base}/attachments`, (route) =>
+		route.fulfill({ status: 201, json: { result: { ...baseFile, upload_id: uploadId } } })
+	);
+	await page.route(`**${base}/files**`, async (route) => {
+		if (route.request().method() !== 'GET') {
+			return route.fulfill({ status: 201, json: { result: { attachment: file(3) } } });
+		}
+		const second = new URL(route.request().url()).searchParams.get('cursor') === 'page-2';
+		return route.fulfill({
+			json: {
+				result: second
+					? { attachments: [file(2)] }
+					: { attachments: [file(1)], next_cursor: 'page-2' }
+			}
+		});
+	});
+	await signInAsAdmin(page, [org]);
+	await enterMockedOrganization(page, org.name);
+	await visit(page, '/files');
+	const pages = page.getByRole('navigation', { name: 'File pages' });
+	await pages.getByRole('button', { name: 'Next' }).focus();
+	await page.keyboard.press('Enter');
+	await expect(page.getByRole('heading', { name: 'File 2' })).toBeVisible();
+	await expect(page.getByRole('status').filter({ hasText: 'Page 2 of files' })).toBeAttached();
+	await expect(pages.getByRole('button', { name: 'Previous' })).toBeFocused();
+
+	await page
+		.locator('input[type=file]')
+		.setInputFiles({ name: 'draft.docx', mimeType: mime, buffer: contents });
+	await expect(page.getByTestId('staged-attachment')).toHaveAttribute('data-status', 'ready');
+	await page.getByRole('button', { name: 'Save file', exact: true }).focus();
+	await page.keyboard.press('Enter');
+	await expect(page.getByRole('status').filter({ hasText: 'Saved File 3.' })).toBeFocused();
+});

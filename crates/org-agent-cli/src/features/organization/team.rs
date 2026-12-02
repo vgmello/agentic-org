@@ -147,14 +147,12 @@ fn write_team_create<T: OfficeTransport + ?Sized>(
     request: &Request,
 ) -> Result<Answer, Refusal> {
     let name = require_str(request, "name")?;
-    let team_id = entity_id(request, Some("team_id"), "team.create")?;
     let mut params = Map::new();
-    params.insert("team_id".into(), json!(team_id));
     params.insert("name".into(), json!(name));
     if let Some(parent) = opt_str(request, "parent_team_id") {
         params.insert("owner_team_id".into(), json!(parent));
     }
-    send_write(transport, request, "team.create", params, &team_id, None)
+    send_write(transport, request, "team.create", params, "", None)
 }
 
 fn write_team_update<T: OfficeTransport + ?Sized>(

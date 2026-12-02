@@ -57,7 +57,7 @@ pub(super) fn op_cost_usage_correct(
             recorded_at: &recorded_at,
             recorded_by_kind: "employee",
             recorded_by_id: Some(caller.id.as_str().to_owned()),
-            default_id: office.next_uuid_v7(),
+            default_id: office.mint_id().to_string(),
         },
         &parent,
         &params,

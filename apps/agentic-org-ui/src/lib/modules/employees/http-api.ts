@@ -1,5 +1,5 @@
 import type { OrgApi } from '$lib/modules/organization/api';
-import { newStableId } from '$lib/modules/organization/commands';
+import { newId } from '$lib/modules/organization/commands';
 import {
 	unwrapGatewayResult,
 	type GatewayHttpTransport,
@@ -456,7 +456,7 @@ export function createHttpEmployeesApi(deps: {
 			input: { reason: string; homeTeamId: string; requestId?: string }
 		): Promise<HireRequest> {
 			const choices = await loadChoices(organizationId);
-			const requestId = input.requestId ?? newStableId();
+			const requestId = input.requestId ?? newId();
 			const defaultOffice = choices.offices[0]?.id;
 			const defaultProfile = choices.profiles[0];
 			let reply: GatewayReply;
@@ -464,7 +464,7 @@ export function createHttpEmployeesApi(deps: {
 				reply = await deps.http.submit(
 					`/api/v1/organizations/${encodeURIComponent(organizationId)}/hires`,
 					{
-						command_id: newStableId(),
+						command_id: newId(),
 						request_id: requestId,
 						home_team_id: input.homeTeamId,
 						reason: input.reason.trim(),
@@ -510,13 +510,13 @@ export function createHttpEmployeesApi(deps: {
 			organizationId: string,
 			input: { requestId?: string; reason: string; proposal: HireProposal }
 		): Promise<HireRequest> {
-			const employeeId = newStableId();
+			const employeeId = newId();
 			if (input.requestId) {
 				const existing = await loadHireRequest(organizationId, input.requestId);
 				const reply = await deps.http.submit(
 					`/api/v1/organizations/${encodeURIComponent(organizationId)}/hires/confirm`,
 					{
-						command_id: newStableId(),
+						command_id: newId(),
 						request_id: input.requestId,
 						employee_id: existing.employeeId ?? employeeId,
 						expected_version: existing.revision
@@ -526,11 +526,11 @@ export function createHttpEmployeesApi(deps: {
 				return loadHireRequest(organizationId, input.requestId);
 			}
 
-			const requestId = newStableId();
+			const requestId = newId();
 			const reply = await deps.http.submit(
 				`/api/v1/organizations/${encodeURIComponent(organizationId)}/hires/direct`,
 				{
-					command_id: newStableId(),
+					command_id: newId(),
 					request_id: requestId,
 					employee_id: employeeId,
 					home_team_id: input.proposal.homeTeamId,
@@ -548,7 +548,7 @@ export function createHttpEmployeesApi(deps: {
 			const reply = await deps.http.submit(
 				`/api/v1/organizations/${encodeURIComponent(organizationId)}/hires/withdraw`,
 				{
-					command_id: newStableId(),
+					command_id: newId(),
 					request_id: requestId,
 					expected_version: existing.revision,
 					closed_reason: 'Withdrawn by hirer'
@@ -562,9 +562,9 @@ export function createHttpEmployeesApi(deps: {
 			const reply = await deps.http.submit(
 				`/api/v1/organizations/${encodeURIComponent(organizationId)}/hires/confirm`,
 				{
-					command_id: newStableId(),
+					command_id: newId(),
 					request_id: requestId,
-					employee_id: existing.employeeId ?? newStableId(),
+					employee_id: existing.employeeId ?? newId(),
 					expected_version: existing.revision
 				}
 			);

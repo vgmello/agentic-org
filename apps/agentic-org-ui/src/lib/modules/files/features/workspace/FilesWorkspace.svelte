@@ -34,6 +34,8 @@
 	const statuses: ArtifactStatus[] = ['draft', 'review', 'final', 'superseded', 'archived'];
 	let field = $state<ReturnType<typeof AttachmentField>>();
 	let titleInput = $state<HTMLInputElement | null>(null);
+	let noticeText = $state<HTMLElement | null>(null);
+	let pageStatus = $state('');
 	let editOpener: HTMLElement | undefined;
 	const save = new FilesSave({
 		get organizationId() {
@@ -86,9 +88,21 @@
 		titleInput?.focus();
 	}
 
-	function submit(event: SubmitEvent) {
+	// The pressed control is disabled while the request runs; once it settles, focus returns to it or a usable neighbour.
+	async function submit(event: SubmitEvent) {
 		event.preventDefault();
-		return save.submit();
+		const opener = (event.submitter ?? document.activeElement) as HTMLElement | null;
+		pageStatus = '';
+		await save.submit();
+		await returnFocus(opener, { fallback: () => noticeText ?? titleInput });
+	}
+
+	async function changePage(button: HTMLElement, cursor?: string) {
+		await save.changePage(cursor);
+		pageStatus = `Page ${save.cursors.length + 1} of files`;
+		await returnFocus(button, {
+			fallback: () => button.parentElement?.querySelector('button:not([disabled])') ?? null
+		});
 	}
 </script>
 
@@ -197,7 +211,15 @@
 			</form>
 		{/if}
 
-		{#if save.notice}<p role="status" class="text-sm/6 text-fg-body">{save.notice}</p>{/if}
+		{#if save.notice}<p
+				bind:this={noticeText}
+				role="status"
+				tabindex="-1"
+				class="text-sm/6 text-fg-body focus:outline-none"
+			>
+				{save.notice}
+			</p>{/if}
+		<p class="sr-only" role="status">{pageStatus}</p>
 
 		<Loaded
 			resource={files}
@@ -246,14 +268,14 @@
 					size="sm"
 					variant="outline"
 					disabled={save.busy || files.reloading || !save.cursors.length}
-					onclick={() => save.changePage()}>Previous</Button
+					onclick={(event) => changePage(event.currentTarget)}>Previous</Button
 				>
 				<Button
 					type="button"
 					size="sm"
 					variant="outline"
 					disabled={save.busy || files.reloading || !files.data?.next_cursor}
-					onclick={() => save.changePage(files.data?.next_cursor)}>Next</Button
+					onclick={(event) => changePage(event.currentTarget, files.data?.next_cursor)}>Next</Button
 				>
 			</nav>
 		{/if}

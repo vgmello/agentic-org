@@ -324,6 +324,10 @@ export interface CommandAccepted {
 	status: CommandStatus;
 	/** Set when `status` is `committed`. */
 	position?: Position;
+	/** The office-minted ID of the entity a create made. */
+	id?: string;
+	/** The owning team a project create made for it. */
+	owner_team_id?: string;
 }
 
 /** Everything the org chart needs, as of `position` (`org.snapshot`). */

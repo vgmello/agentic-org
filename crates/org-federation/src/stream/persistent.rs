@@ -161,7 +161,7 @@ fn bootstrap_connected_session(
         .sync_status()
         .is_ok_and(|s| s.initial_snapshot_required)
     {
-        let op_id = office.next_uuid_v7();
+        let op_id = office.mint_id().to_string();
         session.sync_initial_snapshot(&op_id)?;
         if let Some(wake) = &hooks.feed_wake {
             wake.notify();

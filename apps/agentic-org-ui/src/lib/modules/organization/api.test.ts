@@ -1,10 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { createMockOrg, type MockStorage } from './mock';
 
-/** A command id is a ULID: 26 uppercase Crockford characters, the first 0 to 7. A short tag is padded into one (I, L, O and U read as 1, 1, 0 and V). */
+/** A command id is a lowercase UUIDv7. A short tag is spelled in hex into its last 12 digits. */
 const cid = (tag: string) =>
-	'0'.repeat(26 - tag.length) +
-	tag.toUpperCase().replace(/[IL]/g, '1').replace(/O/g, '0').replace(/U/g, 'V');
+	'01890a5d-ac96-774b-bcce-' +
+	[...tag]
+		.map((c) => c.charCodeAt(0).toString(16))
+		.join('')
+		.padStart(12, '0')
+		.slice(-12);
 
 const memory = (): MockStorage => {
 	const m = new Map<string, string>();
@@ -48,7 +52,7 @@ describe('the mock office’s organization', () => {
 		const first = make(storage);
 		const accepted = await first.command('org-1', {
 			method: 'team.create',
-			params: { team_id: 't-new', name: 'Ops' }
+			params: { name: 'Ops' }
 		});
 		expect(accepted.status).toBe('committed');
 		expect((await make(storage).view('org-1')).snapshot.teams.map((t) => t.name)).toContain('Ops');
@@ -58,7 +62,7 @@ describe('the mock office’s organization', () => {
 		const org = make();
 		const command = {
 			method: 'team.create',
-			params: { command_id: cid('C1'), team_id: 't-new', name: 'Ops' }
+			params: { command_id: cid('C1'), name: 'Ops' }
 		} as const;
 		const a = await org.command('org-1', command);
 		const b = await org.command('org-1', command);
@@ -73,7 +77,7 @@ describe('the mock office’s organization', () => {
 		const org = make();
 		const before = await org.view('org-1');
 		await expect(
-			org.command('org-1', { method: 'team.create', params: { team_id: 'x', name: 'design' } })
+			org.command('org-1', { method: 'team.create', params: { name: 'design' } })
 		).rejects.toMatchObject({ source: 'api', code: 'already_exists' });
 		expect(await org.view('org-1')).toEqual(before);
 	});
@@ -82,7 +86,7 @@ describe('the mock office’s organization', () => {
 		const storage = memory();
 		const a = createMockOrg(async () => 'o', { storage });
 		const b = createMockOrg(async () => 'o', { storage });
-		await a.command('a', { method: 'team.create', params: { team_id: 'x', name: 'Only in A' } });
+		await a.command('a', { method: 'team.create', params: { name: 'Only in A' } });
 		expect((await b.view('b')).snapshot.teams.map((t) => t.name)).not.toContain('Only in A');
 	});
 });
@@ -92,15 +96,16 @@ describe('the mock office’s command handling, like HQ’s', () => {
 		const org = make();
 		const c = {
 			method: 'team.create',
-			params: { command_id: cid('R1'), team_id: 'ops', name: 'Ops', owner_team_id: 'later' }
+			params: { command_id: cid('R1'), name: 'Ops', owner_team_id: cid('L1') }
 		} as const;
 		await expect(org.command('org-1', c)).rejects.toMatchObject({ code: 'not_found' });
-		await org.command('org-1', {
+		const later = await org.command('org-1', {
 			method: 'team.create',
-			params: { team_id: 'later', name: 'Later' }
+			params: { command_id: cid('L1'), name: 'Later' }
 		});
+		expect(later.id).toBe(cid('L1'));
 		await expect(org.command('org-1', c)).rejects.toMatchObject({ code: 'not_found' }); // the answer stands
-		expect((await org.view('org-1')).snapshot.teams.some((t) => t.id === 'ops')).toBe(false);
+		expect((await org.view('org-1')).snapshot.teams.some((t) => t.name === 'Ops')).toBe(false);
 		await expect(
 			org.command('org-1', { ...c, params: { ...c.params, command_id: cid('R2') } })
 		).resolves.toMatchObject({ status: 'committed' });
@@ -110,30 +115,27 @@ describe('the mock office’s command handling, like HQ’s', () => {
 		const org = make();
 		await org.command('org-1', {
 			method: 'team.create',
-			params: { command_id: cid('S1'), team_id: 'a', name: 'A' }
+			params: { command_id: cid('S1'), name: 'A' }
 		});
 		await expect(
 			org.command('org-1', {
 				method: 'team.create',
-				params: { command_id: cid('S1'), team_id: 'b', name: 'B' }
+				params: { command_id: cid('S1'), name: 'B' }
 			})
 		).rejects.toMatchObject({ code: 'invalid_request' });
-		expect((await org.view('org-1')).snapshot.teams.some((t) => t.id === 'b')).toBe(false);
+		expect((await org.view('org-1')).snapshot.teams.some((t) => t.name === 'B')).toBe(false);
 	});
 
 	it('answers commands sent together one at a time, so none is lost', async () => {
 		const storage = memory();
 		const org = make(storage);
 		await Promise.all(
-			['a', 'b', 'c'].map((id) =>
-				org.command('org-1', {
-					method: 'team.create',
-					params: { team_id: id, name: id.toUpperCase() }
-				})
+			['A', 'B', 'C'].map((name) =>
+				org.command('org-1', { method: 'team.create', params: { name } })
 			)
 		);
-		const teams = (await make(storage).view('org-1')).snapshot.teams.map((t) => t.id);
-		expect(teams).toEqual(expect.arrayContaining(['a', 'b', 'c']));
+		const teams = (await make(storage).view('org-1')).snapshot.teams.map((t) => t.name);
+		expect(teams).toEqual(expect.arrayContaining(['A', 'B', 'C']));
 		expect((await org.view('org-1')).snapshot.position.seq).toBe(4);
 	});
 
@@ -145,7 +147,7 @@ describe('the mock office’s command handling, like HQ’s', () => {
 		await expect(
 			org.command('org-1', {
 				method: 'team.create',
-				params: { command_id: cid('CONSTRUCTOR'), team_id: 'z', name: 'Z' }
+				params: { command_id: cid('CONSTRUCTOR'), name: 'Z' }
 			})
 		).resolves.toMatchObject({ status: 'committed' });
 	});
@@ -158,7 +160,7 @@ describe('the mock office’s command handling, like HQ’s', () => {
 			}
 		};
 		await expect(
-			make(full).command('org-1', { method: 'team.create', params: { team_id: 'a', name: 'A' } })
+			make(full).command('org-1', { method: 'team.create', params: { name: 'A' } })
 		).rejects.toMatchObject({ source: 'app', code: 'internal' });
 	});
 });
@@ -210,13 +212,13 @@ describe('the browser mock keeps its history bounded, like the Rust mock HQ', ()
 		const org = make(storage);
 		const first = {
 			method: 'team.create',
-			params: { command_id: cid('F0'), team_id: 't0', name: 'T0' }
+			params: { command_id: cid('F0'), name: 'T0' }
 		} as const;
 		await org.command('org-1', first);
 		for (let n = 1; n <= 1000; n++)
 			await org.command('org-1', {
 				method: 'team.create',
-				params: { command_id: cid(`F${n}`), team_id: `t${n}`, name: `T${n}` }
+				params: { command_id: cid(`F${n}`), name: `T${n}` }
 			});
 		await expect(org.command('org-1', first)).rejects.toMatchObject({ code: 'already_exists' });
 		expect(storage.getItem('agentic-org.mock.org.org-1')!.length).toBeLessThan(2_000_000);
@@ -228,13 +230,13 @@ describe('the browser mock keeps its history bounded, like the Rust mock HQ', ()
 		await expect(
 			org.command('org-1', {
 				method: 'team.create',
-				params: { team_id: 'big', name: 'x'.repeat(20_000) }
+				params: { name: 'x'.repeat(20_000) }
 			})
 		).rejects.toMatchObject({ code: 'invalid_request' });
 		await expect(
 			org.command('org-1', {
 				method: 'team.create',
-				params: { command_id: '', team_id: 'z', name: 'Z' }
+				params: { command_id: '', name: 'Z' }
 			})
 		).rejects.toMatchObject({ code: 'invalid_request' });
 		expect(storage.getItem('agentic-org.mock.org.org-1')).toBeNull();
@@ -243,8 +245,8 @@ describe('the browser mock keeps its history bounded, like the Rust mock HQ', ()
 	it('an empty organization keeps its changes for the session, and nothing in storage', async () => {
 		const storage = memory();
 		const org = createMockOrg(async () => 'o', { empty: () => true, storage });
-		await org.command('org-1', { method: 'team.create', params: { team_id: 'a', name: 'A' } });
-		expect((await org.view('org-1')).snapshot.teams.map((t) => t.id)).toEqual(['a']);
+		await org.command('org-1', { method: 'team.create', params: { name: 'A' } });
+		expect((await org.view('org-1')).snapshot.teams.map((t) => t.name)).toEqual(['A']);
 		expect(storage.getItem('agentic-org.mock.org.org-1')).toBeNull();
 	});
 
@@ -260,7 +262,7 @@ describe('the browser mock keeps its history bounded, like the Rust mock HQ', ()
 		await expect(
 			make(storage).command('org-1', {
 				method: 'team.create',
-				params: { command_id: cid('X'), team_id: 'n', name: 'N' }
+				params: { command_id: cid('X'), name: 'N' }
 			})
 		).resolves.toMatchObject({ status: 'committed' });
 	});
@@ -272,13 +274,13 @@ describe('the browser mock agrees with the Rust mock on the edges', () => {
 		await expect(
 			org.command('org-1', {
 				method: 'team.create',
-				params: { team_id: 'w', name: '名'.repeat(6000) }
+				params: { name: '名'.repeat(6000) }
 			})
 		).rejects.toMatchObject({ code: 'invalid_request' });
 		await expect(
 			org.command('org-1', {
 				method: 'team.create',
-				params: { team_id: 'a', name: 'a'.repeat(60) }
+				params: { name: 'a'.repeat(60) }
 			})
 		).resolves.toMatchObject({ status: 'committed' });
 	});
@@ -293,7 +295,7 @@ describe('the browser mock agrees with the Rust mock on the edges', () => {
 		await expect(
 			org.command('missing', {
 				method: 'team.create',
-				params: { command_id: '', team_id: 'a', name: 'A' }
+				params: { command_id: '', name: 'A' }
 			})
 		).rejects.toMatchObject({ code: 'not_found' });
 	});
@@ -309,7 +311,7 @@ describe('the browser mock agrees with the Rust mock on the edges', () => {
 		await expect(
 			make(storage).command('org-1', {
 				method: 'team.create',
-				params: { command_id: cid('Q'), team_id: 'q', name: 'Q' }
+				params: { command_id: cid('Q'), name: 'Q' }
 			})
 		).resolves.toMatchObject({ status: 'committed' });
 		storage.setItem(
@@ -322,7 +324,7 @@ describe('the browser mock agrees with the Rust mock on the edges', () => {
 		);
 		await make(storage).command('org-1', {
 			method: 'team.create',
-			params: { command_id: cid('Z'), team_id: 'z', name: 'Z' }
+			params: { command_id: cid('Z'), name: 'Z' }
 		});
 		expect(JSON.parse(storage.getItem('agentic-org.mock.org.org-1')!).order).toEqual([cid('Z')]);
 	});
@@ -340,10 +342,10 @@ describe('null means not given, as on the wire', () => {
 		).toBeUndefined();
 		await org.command('org-1', {
 			method: 'team.create',
-			params: { team_id: 'top', name: 'Top', owner_team_id: null as unknown as undefined }
+			params: { name: 'Top', owner_team_id: null as unknown as undefined }
 		});
 		expect(
-			(await org.view('org-1')).snapshot.teams.find((t) => t.id === 'top')?.owner_team_id
+			(await org.view('org-1')).snapshot.teams.find((t) => t.name === 'Top')?.owner_team_id
 		).toBeUndefined();
 	});
 });

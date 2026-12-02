@@ -583,20 +583,21 @@ fn command_id(n: u64) -> String {
     id(0x1000 + n).to_string()
 }
 
-fn params(command: u64, team: u64, parent: Option<u64>) -> TeamCreateParams {
-    TeamCreateParams {
+/// The `team.create` params numbered `command`, and `team`: the ID the office mints for it.
+fn params(command: u64, team: u64, parent: Option<u64>) -> (TeamCreateParams, u64) {
+    let params = TeamCreateParams {
         command_id: command_id(command),
-        team_id: id(team).to_string(),
         name: format!("Team {team:x}"),
         owner_team_id: parent.map(|parent| id(parent).to_string()),
-    }
+    };
+    (params, team)
 }
 
 /// `team.create` from `member`, as the office will answer it.
 fn wire_create(
     store: &OfficeStore,
     member: &str,
-    params: &TeamCreateParams,
+    (params, team): &(TeamCreateParams, u64),
 ) -> Result<CommandAccepted, ApiError> {
     let run = |request: wire::TeamCreateRequest| {
         store.run(CreateTeamOp {
@@ -607,7 +608,7 @@ fn wire_create(
             command: request.command,
         })
     };
-    wire::team_create(member, params, run).expect("the store answers")
+    wire::team_create(member, params, id(*team), run).expect("the store answers")
 }
 
 fn code(answer: Result<CommandAccepted, ApiError>) -> ErrorCode {
@@ -704,19 +705,18 @@ fn team_create_answers_committed_and_a_retry_gets_the_same_answer() {
         let committed = CommandAccepted {
             status: CommandStatus::Committed,
             position: Some(position(2)),
+            id: Some(id(0x21).to_string()),
+            owner_team_id: None,
         };
-        assert_eq!(answer, Ok(committed), "{engine:?}");
-        // The same command again: the same answer, and nothing new.
-        assert_eq!(wire_create(&store, &creator, &request), Ok(committed));
+        assert_eq!(answer, Ok(committed.clone()), "{engine:?}");
+        // The same command again, though the office mints another ID: the same answer, and
+        // nothing new.
+        let retry = (request.0.clone(), 0x22);
+        assert_eq!(wire_create(&store, &creator, &retry), Ok(committed.clone()));
         assert_eq!(store.read(DirectoryGeneration).unwrap().0, 2, "{engine:?}");
         // Another payload with that command ID: operation_reused only.
-        let mut other = params(1, 0x22, Some(TOP_TEAM));
-        assert_eq!(
-            code(wire_create(&store, &creator, &other)),
-            ErrorCode::OperationReused
-        );
-        other = params(1, 0x21, Some(TOP_TEAM));
-        other.name = "Renamed".into();
+        let mut other = params(1, 0x21, Some(TOP_TEAM));
+        other.0.name = "Renamed".into();
         assert_eq!(
             code(wire_create(&store, &creator, &other)),
             ErrorCode::OperationReused
@@ -753,20 +753,18 @@ fn team_create_refusals_carry_the_protocols_codes() {
         let store = place.create(engine.clone());
         create_organization(&store, 1).unwrap();
         let creator = id(CREATOR).to_string();
-        let ask = |member: &str, request: TeamCreateParams| wire_create(&store, member, &request);
+        let ask =
+            |member: &str, request: (TeamCreateParams, u64)| wire_create(&store, member, &request);
 
         assert_eq!(
             code(ask(&creator, params(2, 0x21, Some(0x99)))),
             ErrorCode::NotFound
         );
         let mut bad_id = params(3, 0x21, Some(TOP_TEAM));
-        bad_id.command_id = "01arz3ndektsv4rrffq69g5fav".into();
+        bad_id.0.command_id = "01arz3ndektsv4rrffq69g5fav".into();
         assert_eq!(code(ask(&creator, bad_id)), ErrorCode::InvalidRequest);
-        let mut ulid_team = params(4, 0x21, Some(TOP_TEAM));
-        ulid_team.team_id = "01ARZ3NDEKTSV4RRFFQ69G5FAV".into();
-        assert_eq!(code(ask(&creator, ulid_team)), ErrorCode::InvalidRequest);
         let mut unnamed = params(5, 0x21, Some(TOP_TEAM));
-        unnamed.name = " padded ".into();
+        unnamed.0.name = " padded ".into();
         assert_eq!(code(ask(&creator, unnamed)), ErrorCode::InvalidName);
         // The ID of another record.
         let taken = params(6, HR, Some(TOP_TEAM));
@@ -813,7 +811,8 @@ fn only_the_owner_creates_a_team_even_under_a_team_another_person_leads() {
         let store = place.create(engine.clone());
         create_organization(&store, 1).unwrap();
         let creator = id(CREATOR).to_string();
-        let ask = |member: &str, request: TeamCreateParams| wire_create(&store, member, &request);
+        let ask =
+            |member: &str, request: (TeamCreateParams, u64)| wire_create(&store, member, &request);
         assert!(ask(&creator, params(1, 0x21, Some(TOP_TEAM))).is_ok());
         // A person in team 0x21, then made its lead.
         put_person(

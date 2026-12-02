@@ -555,7 +555,7 @@ fn append_answer_reply_message(
     };
     reply.content_sha256 = reply.compute_content_sha256();
     change = change.create(
-        records::message_path(&ask.conversation_id, &reply.id),
+        records::message_path(&ask.conversation_id, &reply.id)?,
         records::encode_json(&reply),
     );
     let mut reasons = BTreeMap::new();

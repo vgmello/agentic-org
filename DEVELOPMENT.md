@@ -64,7 +64,7 @@ CI runs the same workspace Clippy and tests on macOS and Linux, with no package
 excluded (`.github/workflows/ci.yml`). On Linux the host starts office workers since
 increment X2 of the implementation plan (`backlog/docs/doc-5 - v1-Implementation-Plan.md` in parent `agentic-org-project`), keeps a
 release build's secrets in a checked directory since X3 and confines the web process
-since X4; the systemd service and the container follow in X5. `agentic-org serve` and
+since X4; the systemd service and container landed in X5. `agentic-org serve` and
 `setup` refuse to run as root, so run the tests as an ordinary user. A development
 host admits a worker executable that its group can write only when that group is the
 user's own private group (the default of an Ubuntu account with a umask of `002`);

@@ -24,13 +24,11 @@ fn office_metrics_rpc_enforces_owner_only_and_aggregates_telemetry() {
     let root_team = office.org_snapshot().unwrap().teams[0].id.clone();
 
     // Add a non-owner person.
-    let person_id = new_uuid_v7();
-    office
+    let person_id = office
         .submit_org(
             &owner,
             OrgCommand::MemberAddPerson(MemberAddPersonParams {
                 command_id: new_uuid_v7(),
-                member_id: person_id.clone(),
                 name: "Teammate".into(),
                 handle: Some("teammate".into()),
                 home_team_id: Some(root_team.clone()),
@@ -38,6 +36,8 @@ fn office_metrics_rpc_enforces_owner_only_and_aggregates_telemetry() {
             }),
         )
         .unwrap()
+        .unwrap()
+        .id
         .unwrap();
 
     // Hire an agent.

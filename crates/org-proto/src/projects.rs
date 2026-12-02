@@ -67,14 +67,11 @@ impl Call for ProjectInspect {
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProjectCreateWebParams {
-    pub project_id: String,
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub slug: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owner_team_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub create_team_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent_team_id: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -84,11 +81,9 @@ pub struct ProjectCreateWebParams {
 impl std::fmt::Debug for ProjectCreateWebParams {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ProjectCreateWebParams")
-            .field("project_id", &self.project_id)
             .field("name", &"<redacted>")
             .field("slug", &self.slug.as_ref().map(|_| "<redacted>"))
             .field("owner_team_id", &self.owner_team_id)
-            .field("create_team_id", &self.create_team_id)
             .field("parent_team_id", &self.parent_team_id)
             .field("contributing_team_ids", &self.contributing_team_ids)
             .finish()

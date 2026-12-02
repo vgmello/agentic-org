@@ -34,7 +34,7 @@ pub(super) fn op_cost_price_set(
         &now,
         "employee",
         Some(caller.id.as_str().to_owned()),
-        office.next_uuid_v7(),
+        office.mint_id().to_string(),
     ) {
         Ok(p) => p,
         Err(e) => return Ok(Err(e)),
@@ -107,7 +107,7 @@ pub(super) fn op_record_usage_internal(
         recorded_at: &recorded_at,
         recorded_by_kind,
         recorded_by_id,
-        default_id: office.next_uuid_v7(),
+        default_id: office.mint_id().to_string(),
     };
     if let Some(existing) = existing {
         // Match replays against the saved record's price-table valuation so later price updates

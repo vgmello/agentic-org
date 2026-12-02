@@ -12,7 +12,7 @@ use org_proto::org::{MemberAddPersonParams, TeamCreateParams};
 use org_proto::{ApiError, Call, CallError, ErrorCode, Request};
 use org_store::{testkit::identity, Ack, Change, Id, Stream};
 
-use super::{engines, Site, CREATOR, HR, TEAM_A, TOP_TEAM};
+use super::{engines, Site, CREATOR, HR, TOP_TEAM};
 use org_office::organization_family::{
     chief_of_staff_id,
     features::HIRE_DENIED,
@@ -29,7 +29,6 @@ const AGENT_3: &str = "01900000-0000-7000-8000-000000000233";
 const REQ_1: &str = "01900000-0000-7000-8000-000000000221";
 const REQ_2: &str = "01900000-0000-7000-8000-000000000222";
 const REQ_3: &str = "01900000-0000-7000-8000-000000000223";
-const PERSON_TESS: &str = "01900000-0000-7000-8000-000000000241";
 
 fn cmd_id(n: u32) -> String {
     let ms = org_office::organization_family::testkit::CREATION_AT.0;
@@ -61,9 +60,10 @@ fn call_c2<C: Call>(
     }
 }
 
-fn org_write(office: &Office, actor: &str, cmd: OrgCommand) {
+/// The command's answer must commit; the ID of the entity it created, if any.
+fn org_write(office: &Office, actor: &str, cmd: OrgCommand) -> Option<String> {
     let reply = office.submit_org(actor, cmd).expect("store ok");
-    assert!(reply.is_ok(), "{reply:?}");
+    reply.expect("committed").id
 }
 
 fn hire(office: &Office, actor: &str, n: u32, ids: (&str, &str), team: &str) -> ApiError {
@@ -216,24 +216,27 @@ fn the_bootstrap_takes_another_handle_when_a_person_holds_tess() {
         let site = Site::new();
         let office = site.provision(engine.clone()).unwrap();
         office.store_for_test().run(ForgetTess);
-        org_write(
+        let person_tess = org_write(
             &office,
             CREATOR,
             OrgCommand::MemberAddPerson(MemberAddPersonParams {
                 command_id: cmd_id(1),
-                member_id: PERSON_TESS.into(),
                 name: "Tess Human".into(),
                 handle: Some("tess".into()),
                 home_team_id: Some(TOP_TEAM.into()),
                 contact: None,
             }),
-        );
+        )
+        .unwrap();
         let ensured = office
             .ensure_chief_of_staff()
             .unwrap()
             .expect("provisioned");
         assert_eq!(ensured.handle, "chief-of-staff", "{engine:?}");
-        let person = office.load_employee(PERSON_TESS).unwrap().expect("person");
+        let person = office
+            .load_employee(person_tess.as_str())
+            .unwrap()
+            .expect("person");
         assert_eq!((person.handle.as_str(), person.builtin_key), ("tess", None));
         // The open-time bootstrap of a reopened office is a no-op too.
         office.close().unwrap();
@@ -265,16 +268,16 @@ fn tess_is_never_offboarded_or_moved_and_never_sets_her_own_hiring() {
             .message
             .contains("the built-in Chief of Staff cannot be offboarded"));
 
-        org_write(
+        let team_a = org_write(
             &office,
             CREATOR,
             OrgCommand::TeamCreate(TeamCreateParams {
                 command_id: cmd_id(11),
-                team_id: TEAM_A.into(),
                 name: "Platform".into(),
                 owner_team_id: Some(TOP_TEAM.into()),
             }),
-        );
+        )
+        .unwrap();
         let moved = call_c2::<AgentMove>(
             &office,
             CREATOR,
@@ -282,7 +285,7 @@ fn tess_is_never_offboarded_or_moved_and_never_sets_her_own_hiring() {
                 command_id: cmd_id(12),
                 member_id: tess.clone(),
                 expected_version: 1,
-                to_team_id: TEAM_A.into(),
+                to_team_id: team_a.as_str().into(),
             },
         )
         .unwrap_err();
@@ -331,23 +334,23 @@ fn tess_hires_into_any_team_only_while_the_owner_leaves_may_hire_on() {
         let site = Site::new();
         let office = site.provision(engine.clone()).unwrap();
         let tess = tess_id();
-        org_write(
+        let team_a = org_write(
             &office,
             CREATOR,
             OrgCommand::TeamCreate(TeamCreateParams {
                 command_id: cmd_id(20),
-                team_id: TEAM_A.into(),
                 name: "Platform".into(),
                 owner_team_id: Some(TOP_TEAM.into()),
             }),
-        );
+        )
+        .unwrap();
         // A sub-team she does not lead: org-wide authority, through the normal hire flow.
         assert!(
-            hired(&hire(&office, &tess, 21, (REQ_1, AGENT_1), TEAM_A)),
+            hired(&hire(&office, &tess, 21, (REQ_1, AGENT_1), team_a.as_str())),
             "{engine:?}"
         );
         let agent = office.load_employee(AGENT_1).unwrap().expect("hired");
-        assert_eq!(agent.home_team_id.as_str(), TEAM_A);
+        assert_eq!(agent.home_team_id.as_str(), team_a.as_str());
         assert!(!agent.may_hire, "a new agent never starts with may_hire");
 
         // An ordinary agent with may_hire but no team to lead stays bounded.
@@ -362,7 +365,7 @@ fn tess_hires_into_any_team_only_while_the_owner_leaves_may_hire_on() {
             },
         )
         .unwrap();
-        let bounded = hire(&office, AGENT_1, 23, (REQ_2, AGENT_2), TEAM_A);
+        let bounded = hire(&office, AGENT_1, 23, (REQ_2, AGENT_2), team_a.as_str());
         assert_eq!(
             (bounded.code, bounded.message.as_str()),
             (ErrorCode::NotAuthorized, HIRE_DENIED)
@@ -374,13 +377,13 @@ fn tess_hires_into_any_team_only_while_the_owner_leaves_may_hire_on() {
             CREATOR,
             &TeamSetMaxMembersParams {
                 command_id: cmd_id(24),
-                team_id: TEAM_A.into(),
+                team_id: team_a.as_str().into(),
                 expected_version: 1,
                 max_members: 1,
             },
         )
         .unwrap();
-        let full = hire(&office, &tess, 25, (REQ_2, AGENT_2), TEAM_A);
+        let full = hire(&office, &tess, 25, (REQ_2, AGENT_2), team_a.as_str());
         assert_eq!(full.code, ErrorCode::InvalidRequest, "{full:?}");
         assert!(full.message.contains("max_members"));
 

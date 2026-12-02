@@ -129,7 +129,7 @@ pub(super) fn publish(
         .attachment_attach(
             actor,
             AttachmentAttachParams {
-                command_id: office.next_uuid_v7(),
+                command_id: office.mint_id().to_string(),
                 upload_id: Some(upload_id),
                 source_attachment_id: None,
                 target_kind: AttachmentTargetKind::Organization,
@@ -504,7 +504,7 @@ fn federation_never_gives_a_satellite_private_bytes_by_attachment_id_or_digest()
         .attachment_attach(
             &owner,
             AttachmentAttachParams {
-                command_id: net.hq.next_uuid_v7(),
+                command_id: net.hq.mint_id().to_string(),
                 upload_id: Some(staged),
                 source_attachment_id: None,
                 target_kind: AttachmentTargetKind::UserPrivate,
@@ -550,7 +550,7 @@ fn federation_never_gives_a_satellite_private_bytes_by_attachment_id_or_digest()
     );
     // Announcing a shared file that names the private bytes: HQ only asks its shared store.
     let probe = AttachmentRecord {
-        id: Id::parse(&sat.next_uuid_v7()).unwrap(),
+        id: sat.mint_id(),
         target_kind: AttachmentTargetKind::Organization,
         target_id: None,
         content_sha256: ContentHash::parse(&private.content_sha256).unwrap(),
@@ -582,7 +582,7 @@ fn federation_never_gives_a_satellite_private_bytes_by_attachment_id_or_digest()
     );
     // A private record never ships to HQ.
     let as_private = AttachmentRecord {
-        id: Id::parse(&sat.next_uuid_v7()).unwrap(),
+        id: sat.mint_id(),
         target_kind: AttachmentTargetKind::UserPrivate,
         target_id: Some(Id::parse(&owner).unwrap()),
         ..probe.clone()
@@ -620,7 +620,7 @@ fn federation_hq_binds_nothing_from_chunks_that_are_out_of_order_or_do_not_verif
     let sat = Arc::clone(net.sat(0));
     let bytes = b"bytes the satellite claims".to_vec();
     let record = AttachmentRecord {
-        id: Id::parse(&sat.next_uuid_v7()).unwrap(),
+        id: sat.mint_id(),
         target_kind: AttachmentTargetKind::Organization,
         target_id: None,
         content_sha256: ContentHash::of(&bytes),

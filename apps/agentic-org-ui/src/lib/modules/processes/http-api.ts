@@ -1,5 +1,5 @@
 import type { OrgApi } from '$lib/modules/organization/api';
-import { newStableId } from '$lib/modules/organization/commands';
+import { newId } from '$lib/modules/organization/commands';
 import {
 	unwrapGatewayResult,
 	type GatewayHttpTransport,
@@ -247,7 +247,7 @@ export function createHttpProcessesApi(deps: {
 		let reply: GatewayReply;
 		try {
 			reply = await deps.http.submit(path, {
-				command_id: newStableId(),
+				command_id: newId(),
 				...(documentId ? { document_id: documentId } : {}),
 				kind: draft.kind,
 				scope: scopeFromDraft(draft),

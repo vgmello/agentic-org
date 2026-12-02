@@ -9,7 +9,7 @@
 //   stale (HQ unreachable: the last copy, changes refused) · conflict (the first save meets a newer revision)
 //   save-fails (writes fail) · create-unknown (the first New project is applied, but its answer is lost)
 import { orgApi } from '$lib/modules/organization/api';
-import { newId } from '$lib/modules/organization/commands';
+import { createdId, newId } from '$lib/modules/organization/commands';
 import { appSession } from '$lib/platform/auth/app-session.svelte';
 import { unavailableCall } from '$lib/platform/unavailable-api';
 import type { OrgSnapshot, Position } from '$lib/proto';
@@ -450,17 +450,17 @@ export const projectsApi: ProjectsApi = {
 					field: 'owner'
 				});
 		} else {
-			teamId = newId();
 			if (s.teams.some((t) => t.name.toLowerCase() === name.toLowerCase()))
 				throw fail(
 					'already_exists',
 					`There's already a team called ${name}. Choose it as an existing team, or name the project differently.`,
 					{ field: 'owner' }
 				);
-			await command(organizationId, {
+			const made = await command(organizationId, {
 				method: 'team.create',
-				params: { team_id: teamId, name, owner_team_id: draft.owner.parentTeamId }
+				params: { name, owner_team_id: draft.owner.parentTeamId }
 			});
+			teamId = createdId(made.id);
 		}
 		const projectId = newId();
 		await command(organizationId, {

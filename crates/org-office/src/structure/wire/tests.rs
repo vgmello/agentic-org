@@ -5,7 +5,6 @@ use super::*;
 fn params() -> TeamCreateParams {
     TeamCreateParams {
         command_id: id(0x01).to_string(),
-        team_id: id(0x21).to_string(),
         name: "Core".into(),
         owner_team_id: Some(id(0x11).to_string()),
     }
@@ -20,7 +19,7 @@ fn reply(outcome: Outcome, bytes: &[u8]) -> Result<Reply, StoreError> {
 
 #[test]
 fn the_request_is_the_mapped_operation_the_member_and_the_command() {
-    let request = team_create_request(id(0x12).as_str(), &params()).unwrap();
+    let request = team_create_request(id(0x12).as_str(), &params(), id(0x21)).unwrap();
     let expected = TeamCreateRequest {
         operation_id: id(0x01),
         by: Actor::Employee(id(0x12)),
@@ -38,7 +37,7 @@ fn a_request_that_cannot_be_one_is_answered_without_the_store() {
     let member = id(0x12).to_string();
     let refused = |params: TeamCreateParams, member: &str| {
         let ran = std::cell::Cell::new(false);
-        let answer = team_create(member, &params, |_| {
+        let answer = team_create(member, &params, id(0x21), |_| {
             ran.set(true);
             Err(StoreError::Internal("not run".into()))
         });
@@ -50,7 +49,10 @@ fn a_request_that_cannot_be_one_is_answered_without_the_store() {
         ..params()
     };
     assert_eq!(
-        team_create_request(&member, &top).unwrap().command.parent,
+        team_create_request(&member, &top, id(0x21))
+            .unwrap()
+            .command
+            .parent,
         None
     );
     let lower = TeamCreateParams {
@@ -58,11 +60,6 @@ fn a_request_that_cannot_be_one_is_answered_without_the_store() {
         ..params()
     };
     assert_eq!(refused(lower, &member), ErrorCode::InvalidRequest);
-    let team = TeamCreateParams {
-        team_id: "Team".into(),
-        ..params()
-    };
-    assert_eq!(refused(team, &member), ErrorCode::InvalidRequest);
     let parent = TeamCreateParams {
         owner_team_id: Some("01ARZ3NDEKTSV4RRFFQ69G5FAV".into()),
         ..params()
@@ -84,6 +81,8 @@ fn each_answer_of_the_store_has_its_protocol_answer() {
     let accepted = CommandAccepted {
         status: CommandStatus::Committed,
         position: Some(snapshot::position(7)),
+        id: Some(id(0x21).to_string()),
+        owner_team_id: None,
     };
     assert_eq!(committed, Ok(Ok(accepted)));
 
@@ -98,6 +97,8 @@ fn each_answer_of_the_store_has_its_protocol_answer() {
         Ok(Ok(CommandAccepted {
             status: CommandStatus::Committed,
             position: Some(snapshot::position(8)),
+            id: Some(id(0x21).to_string()),
+            owner_team_id: None,
         }))
     );
 
@@ -168,18 +169,18 @@ fn parse_command_validates_all_wired_operations_and_defers_default_home_team_rea
     let cmd_id = id(0x01).to_string();
     let no_read =
         || -> Result<Option<Id>, StoreError> { panic!("default_home_team should not be queried") };
+    let mint = || id(0x31);
 
     // Invalid header on MemberAddPerson must NOT call default_home_team().
     let bad_add = OrgCommand::MemberAddPerson(MemberAddPersonParams {
         command_id: "bad".into(),
-        member_id: id(0x31).to_string(),
         name: "Ada".into(),
         contact: None,
         handle: None,
         home_team_id: None,
     });
     assert_eq!(
-        parse_command(&actor, &bad_add, no_read)
+        parse_command(&actor, &bad_add, mint, no_read)
             .unwrap()
             .unwrap_err()
             .code,
@@ -189,13 +190,12 @@ fn parse_command_validates_all_wired_operations_and_defers_default_home_team_rea
     // Omitted handle and home_team_id fall back cleanly.
     let fallback_add = OrgCommand::MemberAddPerson(MemberAddPersonParams {
         command_id: cmd_id.clone(),
-        member_id: id(0x31).to_string(),
         name: "Ada Lovelace".into(),
         contact: Some("ada@example.test".into()),
         handle: None,
         home_team_id: None,
     });
-    match parse_command(&actor, &fallback_add, || Ok(Some(id(0x11))))
+    match parse_command(&actor, &fallback_add, mint, || Ok(Some(id(0x11))))
         .unwrap()
         .unwrap()
     {
@@ -217,7 +217,7 @@ fn parse_command_validates_all_wired_operations_and_defers_default_home_team_rea
         clear_contact: true,
     });
     assert_eq!(
-        parse_command(&actor, &both, no_read)
+        parse_command(&actor, &both, mint, no_read)
             .unwrap()
             .unwrap_err()
             .code,
@@ -231,7 +231,10 @@ fn parse_command_validates_all_wired_operations_and_defers_default_home_team_rea
         contact: None,
         clear_contact: true,
     });
-    match parse_command(&actor, &clear, no_read).unwrap().unwrap() {
+    match parse_command(&actor, &clear, mint, no_read)
+        .unwrap()
+        .unwrap()
+    {
         WireOp::UpdatePerson(req) => {
             assert_eq!(req.command.name.as_deref(), Some("Ada"));
             assert_eq!(req.command.contact, Edit::Clear);
@@ -246,7 +249,7 @@ fn parse_command_validates_all_wired_operations_and_defers_default_home_team_rea
         expected_version: 2,
         title_in_team: None,
     });
-    match parse_command(&actor, &clear_title, no_read)
+    match parse_command(&actor, &clear_title, mint, no_read)
         .unwrap()
         .unwrap()
     {
@@ -259,7 +262,10 @@ fn parse_command_validates_all_wired_operations_and_defers_default_home_team_rea
         expected_version: 2,
         reports_to_member_id: None,
     });
-    match parse_command(&actor, &clear_mgr, no_read).unwrap().unwrap() {
+    match parse_command(&actor, &clear_mgr, mint, no_read)
+        .unwrap()
+        .unwrap()
+    {
         WireOp::UpdatePerson(req) => assert_eq!(req.command.manager, Edit::Clear),
         other => panic!("unexpected op: {other:?}"),
     }
@@ -274,7 +280,7 @@ fn parse_command_validates_all_wired_operations_and_defers_default_home_team_rea
         title_in_team: Some("Lead".into()),
     });
     assert_eq!(
-        parse_command(&actor, &move_with_title, no_read)
+        parse_command(&actor, &move_with_title, mint, no_read)
             .unwrap()
             .unwrap_err()
             .code,
