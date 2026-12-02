@@ -445,25 +445,17 @@ describe('the agent actions', () => {
 		});
 	});
 
-	it('changes how an agent runs, and a schedule only goes with scheduled', async () => {
+	it('changes how an agent runs', async () => {
 		const api = make();
-		await setRunMode(api, 'sam', 'scheduled', {
-			spec: 'weekdays at 9',
-			time_zone: 'Europe/Lisbon'
-		});
-		expect((await api.snapshot()).members.find((m) => m.id === 'sam')?.agent).toMatchObject({
-			run_mode: 'scheduled',
-			schedule: { spec: 'weekdays at 9' }
-		});
 		await setRunMode(api, 'sam', 'always_on');
-		const a = (await api.snapshot()).members.find((m) => m.id === 'sam')!.agent!;
-		expect(a.run_mode).toBe('always_on');
-		expect(a.schedule).toBeUndefined();
+		expect((await api.snapshot()).members.find((m) => m.id === 'sam')?.agent?.run_mode).toBe(
+			'always_on'
+		);
 		await setRunMode(api, 'sam', undefined);
 		expect(
 			(await api.snapshot()).members.find((m) => m.id === 'sam')?.agent?.run_mode
 		).toBeUndefined();
-		await expect(setRunMode(api, 'sam', 'scheduled')).rejects.toMatchObject({
+		await expect(setRunMode(api, 'sam', 'unknown')).rejects.toMatchObject({
 			code: 'invalid_request'
 		});
 	});

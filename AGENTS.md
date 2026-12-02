@@ -131,7 +131,7 @@ Build order is in `backlog/docs/doc-5 - v1-Implementation-Plan.md`; `backlog/doc
    - Review locally, merge `origin/v1` into your branch, notify other lead sessions, `git merge --no-ff` into `v1` and push. `v1` integrates **all v1 features** (owner, 2026-11-18); no PR or outside reviewer required.
    - Never push to `main` without explicit release instruction; never delete unmerged work. Clean up merged worktrees and local/remote branches per `doc-20` §5.
 3. **Checks and local review:** keep original author context, fix confirmed findings, validate original intent, and obtain a separate fresh final local review for the exact commit before merging.
-   - Rust changes: run the formatter, the production and all-target Clippy gates, and the tests of impacted crates only, once, after all review fixes are in and before merging ([Development tooling](DEVELOPMENT.md#required-local-checks)). Never run `cargo test --workspace` unless the owner asks.
+   - Rust changes: run the formatter and the production and all-target Clippy gates (workspace Clippy still compiles everything). Run tests only through `scripts/affected-tests.sh`, on affected code only, by category: while iterating, `--category unit` for the changed crates; once before merging, after all review fixes are in, `--category all` ([Development tooling](DEVELOPMENT.md#required-local-checks)). The full workspace suite runs only on the 5-hour schedule (`scripts/scheduled-full-tests.sh`), which files each failure as a Backlog bug; never run `cargo test --workspace` unless the owner asks.
    - App changes: type check, tests, build, relevant browser checks, and UI evidence.
    - Docs/workflow-only changes: relevant checks and instruction review; no unrelated app test run required.
 4. **Never write to a user's organization workspace from tests.** Use temporary directories.
@@ -159,7 +159,7 @@ Start the agent (Claude Code or Codex) at the repository root for all work, incl
 | mcp-language-server (*Codex only*) | Codex bridge to Rust, TypeScript and Svelte LSPs (`.codex/config.toml`) | `go install github.com/isaacphi/mcp-language-server@v0.1.1` |
 | typescript-language-server with TypeScript 6 | TS navigation (Claude Code LSP; Codex `typescript_lsp`); TS 7 has no `tsserver` | `npm i -g typescript-language-server@6.1.0 typescript@6.0.3` |
 | python3 | repository schema and verification scripts | install Python 3 |
-| cargo-deny 0.20.2, Gitleaks 8.30.1 | required local checks | Homebrew on macOS; see `DEVELOPMENT.md` |
+| cargo-deny 0.20.2, cargo-nextest 0.9.152, Gitleaks 8.30.1 | required local checks; nextest runs the test categories of `scripts/affected-tests.sh` | Homebrew on macOS; see `DEVELOPMENT.md` |
 | playwright-cli | browser skill | `bun add --global --exact @playwright/cli@0.1.24` |
 | Required skills | the skills below (Claude Code loads via `.claude -> .agents` symlink) | committed in `.agents/skills/`; run `ln -s .agents .claude` if `.claude` is missing |
 

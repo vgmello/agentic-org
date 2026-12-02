@@ -1,13 +1,6 @@
 // What the agent screens say and decide, as pure functions (our-org-in-the-app §5, §9; agent-run-modes-ux §0):
 // words for a profile's runtime, run mode and status, and what offboarding an agent does, named before it happens.
-import type {
-	AgentProfile,
-	AgentRuntime,
-	Member,
-	OrgSnapshot,
-	RunMode,
-	Schedule
-} from '$lib/proto';
+import type { AgentProfile, AgentRuntime, Member, OrgSnapshot, RunMode } from '$lib/proto';
 import { byName, teamsOfMember } from './model';
 import { managerOf } from './reporting';
 
@@ -30,8 +23,7 @@ export const RUN_MODES = [
 		id: 'on_call',
 		label: 'On call',
 		help: "Sleeps until it's needed: a message, a task or Run now."
-	},
-	{ id: 'scheduled', label: 'Scheduled', help: "Wakes on a schedule, and when it's needed." }
+	}
 ] as const;
 
 /** What ends a run: a mirror of the defaults HQ applies to every agent (U20, ada's agent-sessions design). The profile has no fields for them, so they are shown, not edited; change them here if HQ's defaults change. */
@@ -44,7 +36,7 @@ export const RUN_LIMITS = {
 /** The limits in words for a mode, or '' when nothing ends a run by itself (a person starts the agent). */
 export function runLimitsText(mode: string): string {
 	const stop = `a run stops after ${RUN_LIMITS.busyMinutesAtHome} minutes of work in its home, or ${RUN_LIMITS.busyHoursOnATask} hours on a task.`;
-	if (mode === 'on_call' || mode === 'scheduled')
+	if (mode === 'on_call')
 		return `Defaults for all agents: it goes back to sleep after ${RUN_LIMITS.idleMinutes} minutes with nothing to do; ${stop}`;
 	if (mode === 'always_on') return `Defaults for all agents: ${stop}`;
 	return '';
@@ -55,10 +47,6 @@ export function runModeLabel(mode: RunMode | undefined): string {
 	if (mode === undefined) return 'Started by a person';
 	return RUN_MODES.find((m) => m.id === mode)?.label ?? 'Run mode not recognised';
 }
-
-/** "Weekdays at 9 (Europe/Lisbon)". */
-export const scheduleLabel = (s: Schedule | undefined): string =>
-	s && s.spec ? `${s.spec}${s.time_zone ? ` (${s.time_zone})` : ''}` : '';
 
 /** Whether the agent is paused: it won't be started or woken, and messages and tasks wait (DEAL-3). */
 export const isPaused = (m: Member): boolean => m.agent?.status === 'paused';

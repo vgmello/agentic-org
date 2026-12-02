@@ -1062,7 +1062,6 @@ fn profile() -> AgentProfile {
         runtime: AgentRuntime::ClaudeCode,
         model: None,
         run_mode: None,
-        schedule: None,
         home: Some("/Users/me/agents/river".into()),
         messaging_name: "river".into(),
         status: AgentStatus::Active,
@@ -1575,36 +1574,24 @@ fn member_offboard_params_are_pinned() {
 }
 
 #[test]
-fn run_mode_and_schedule_wire_shapes_are_pinned() {
-    let scheduled = AgentProfile {
+fn run_mode_wire_shapes_are_pinned() {
+    let on_call = AgentProfile {
         model: Some("claude-sonnet-5-5".into()),
-        run_mode: Some(RunMode::Scheduled),
-        schedule: Some(Schedule {
-            spec: "weekdays at 9".into(),
-            time_zone: "Europe/Lisbon".into(),
-        }),
+        run_mode: Some(RunMode::OnCall),
         ..profile()
     };
-    let v = serde_json::to_value(&scheduled).unwrap();
+    let v = serde_json::to_value(&on_call).unwrap();
     assert_eq!(v["model"], "claude-sonnet-5-5");
-    assert_eq!(v["run_mode"], "scheduled");
-    assert_eq!(
-        v["schedule"],
-        json!({"spec": "weekdays at 9", "time_zone": "Europe/Lisbon"})
-    );
-    assert_eq!(
-        serde_json::from_value::<AgentProfile>(v).unwrap(),
-        scheduled
-    );
-    // Not set: nothing on the wire, and an older record reads as None.
+    assert_eq!(v["run_mode"], "on_call");
+    assert_eq!(serde_json::from_value::<AgentProfile>(v).unwrap(), on_call);
+    // Not set: nothing on the wire, and a record without them reads as None.
     let v = serde_json::to_value(profile()).unwrap();
-    for key in ["model", "run_mode", "schedule", "offboarded_at"] {
+    for key in ["model", "run_mode", "offboarded_at"] {
         assert!(v.get(key).is_none(), "{key} was sent for a plain agent");
     }
     for (wire, want) in [
         ("always_on", RunMode::AlwaysOn),
         ("on_call", RunMode::OnCall),
-        ("scheduled", RunMode::Scheduled),
     ] {
         assert_eq!(serde_json::to_value(want).unwrap(), json!(wire));
         assert_eq!(
@@ -1651,11 +1638,7 @@ fn set_run_mode_and_the_new_update_fields_are_pinned() {
             command_id: "01C".into(),
             member_id: "a1".into(),
             expected_version: 3,
-            run_mode: Some(RunMode::Scheduled),
-            schedule: Some(Schedule {
-                spec: "daily at 6".into(),
-                time_zone: "UTC".into(),
-            }),
+            run_mode: Some(RunMode::OnCall),
         },
     )
     .unwrap();
@@ -1663,21 +1646,9 @@ fn set_run_mode_and_the_new_update_fields_are_pinned() {
         set.params,
         json!({
             "command_id": "01C", "member_id": "a1", "expected_version": 3,
-            "run_mode": "scheduled", "schedule": {"spec": "daily at 6", "time_zone": "UTC"},
+            "run_mode": "on_call",
         })
     );
-    let always = Request::new::<MemberSetRunMode>(
-        2,
-        &MemberSetRunModeParams {
-            command_id: "01C".into(),
-            member_id: "a1".into(),
-            expected_version: 4,
-            run_mode: Some(RunMode::AlwaysOn),
-            schedule: None,
-        },
-    )
-    .unwrap();
-    assert!(always.params.get("schedule").is_none());
     // Left out = "not office-run": a person starts the agent.
     let cleared = Request::new::<MemberSetRunMode>(
         3,
@@ -1686,7 +1657,6 @@ fn set_run_mode_and_the_new_update_fields_are_pinned() {
             member_id: "a1".into(),
             expected_version: 5,
             run_mode: None,
-            schedule: None,
         },
     )
     .unwrap();
@@ -1752,32 +1722,6 @@ fn a_member_carries_when_hq_created_it_and_older_records_without_it_still_read()
         .unwrap()
         .get("created_at")
         .is_none());
-}
-
-#[test]
-fn schedule_limits_are_pinned() {
-    assert_eq!(AGENT_TIME_ZONE_MAX_CHARS, 64);
-}
-
-#[test]
-fn a_schedule_missing_a_field_still_reads_so_a_newer_writer_cannot_break_older_readers() {
-    let schedule: Schedule = serde_json::from_value(json!({"time_zone": "UTC"})).unwrap();
-    assert_eq!(schedule.spec, "");
-    let schedule: Schedule = serde_json::from_value(json!({"spec": "daily", "future": 1})).unwrap();
-    assert_eq!(schedule.time_zone, "");
-    // Inside a whole member too.
-    let profile: AgentProfile = serde_json::from_value(json!({
-        "role": "r", "title": "t", "runtime": "codex", "messaging_name": "x",
-        "status": "active", "run_mode": "scheduled", "schedule": {},
-    }))
-    .unwrap();
-    assert_eq!(
-        profile.schedule,
-        Some(Schedule {
-            spec: String::new(),
-            time_zone: String::new()
-        })
-    );
 }
 
 #[test]

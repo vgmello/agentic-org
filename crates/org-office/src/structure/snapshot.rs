@@ -152,7 +152,6 @@ pub(crate) fn member(
             model: exec.map(|cfg| cfg.model_id.clone()),
             // Runtime presence and run-mode status lines stay unset until B6.
             run_mode: None,
-            schedule: None,
             home: None,
             messaging_name: record.handle.clone(),
             status,

@@ -676,7 +676,7 @@ describe('agent commands: what is stored', () => {
 		expect(member(s2, '01JC0000000000000000000CAM').agent).not.toHaveProperty('model');
 	});
 
-	it('pausing and the run mode change the profile and the version; a schedule only goes with scheduled', () => {
+	it('pausing and the run mode change the profile and the version', () => {
 		let s = applyCommand(
 			s0,
 			withId({
@@ -693,13 +693,12 @@ describe('agent commands: what is stored', () => {
 				params: {
 					member_id: 'sam',
 					expected_version: 2,
-					run_mode: 'scheduled',
-					schedule: { spec: ' daily ', time_zone: 'UTC' }
+					run_mode: 'always_on'
 				}
 			}),
 			ctx
 		);
-		expect(member(s, 'sam').agent?.schedule?.spec).toBe('daily');
+		expect(member(s, 'sam').agent?.run_mode).toBe('always_on');
 		s = applyCommand(
 			s,
 			withId({
@@ -708,7 +707,7 @@ describe('agent commands: what is stored', () => {
 			}),
 			ctx
 		);
-		expect(member(s, 'sam').agent).not.toHaveProperty('schedule');
+		expect(member(s, 'sam').agent?.run_mode).toBe('on_call');
 		expect(member(s, 'sam').version).toBe(4);
 	});
 
