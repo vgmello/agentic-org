@@ -20,22 +20,21 @@ pub(super) fn ensure_tested_runtime_version(
     adapter: &dyn AgentRuntime,
     binary: &Path,
 ) -> Result<(), ApiError> {
+    let caps = adapter.capabilities();
+    if !caps.enforces_tested_versions {
+        return Ok(());
+    }
     let ctx = ProbeContext::new(binary.to_path_buf());
     let Some(ProbeRun::OneShot(plan)) = adapter.plan_probe(Probe::Version, &ctx) else {
         return Ok(());
     };
-    // A version probe never needs agent or office authority: start from an empty env.
+    // A version probe needs no authority or home: only the adapter's own env additions.
     let mut cmd = Command::new(&plan.program);
     cmd.args(&plan.args)
         .env_clear()
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
-    for name in ["HOME", "PATH"] {
-        if let Some(value) = std::env::var_os(name) {
-            cmd.env(name, value);
-        }
-    }
     for (name, value) in &plan.env_add {
         cmd.env(name.as_str(), value);
     }
@@ -67,8 +66,11 @@ pub(super) fn ensure_tested_runtime_version(
         in_tested_range: Some(false),
     } = adapter.parse_probe(Probe::Version, &output)
     {
-        let range = adapter.capabilities().tested_versions;
-        let installed: String = raw.chars().take(64).collect();
+        let range = caps.tested_versions;
+        let installed: String = org_redact::redact_text(&raw, &[])
+            .chars()
+            .take(64)
+            .collect();
         return Err(ApiError::new(
             ErrorCode::Unavailable,
             format!(
@@ -87,15 +89,28 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
 
     use org_agent_runtime_claude::ClaudeRuntime;
+    use org_agent_runtime_codex::CodexRuntime;
 
     use super::*;
+
+    fn fake_cli(dir: &Path, version: &str) -> std::path::PathBuf {
+        let fake = dir.join("cli");
+        std::fs::write(&fake, format!("#!/bin/sh\necho '{version}'\n")).unwrap();
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        fake
+    }
+
+    #[test]
+    fn an_out_of_range_codex_still_launches() {
+        let dir = tempfile::tempdir().unwrap();
+        let fake = fake_cli(dir.path(), "codex-cli 9.9.9");
+        ensure_tested_runtime_version(&CodexRuntime::new(), &fake).unwrap();
+    }
 
     #[test]
     fn an_out_of_range_installed_version_is_refused_before_launch() {
         let dir = tempfile::tempdir().unwrap();
-        let fake = dir.path().join("claude");
-        std::fs::write(&fake, "#!/bin/sh\necho '9.9.9 (Claude Code)'\n").unwrap();
-        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let fake = fake_cli(dir.path(), "9.9.9 (Claude Code)");
         let err = ensure_tested_runtime_version(&ClaudeRuntime::new(), &fake).unwrap_err();
         assert_eq!(err.code, ErrorCode::Unavailable);
         assert!(err.message.contains("9.9.9"), "{}", err.message);

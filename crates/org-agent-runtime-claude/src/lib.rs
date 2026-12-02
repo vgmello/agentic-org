@@ -75,6 +75,7 @@ impl AgentRuntime for ClaudeRuntime {
             enforces_deny_rules: false,
             usage_scope: UsageScope::TurnDelta,
             cost: CostBasis::ListPriceEstimate,
+            enforces_tested_versions: true,
             tested_versions: VersionRange {
                 min: TESTED_VERSION_MIN.to_owned(),
                 max: TESTED_VERSION_MAX.to_owned(),

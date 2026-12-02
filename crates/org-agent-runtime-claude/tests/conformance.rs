@@ -2550,4 +2550,26 @@ fn plan_mode_launches_in_default_with_scrub_and_disallows_edit_tools() {
         );
     }
     assert!(!plan.args.iter().any(|a| a == "--allowedTools"));
+
+    // AcceptEdits pre-allows edits in the workspace only; a workspace path with glob or
+    // separator characters gets no pre-allow, so it can never match other folders.
+    spec.permission_mode = PermissionMode::AcceptEdits;
+    // Without deny lists Claude can't enforce, so AcceptEdits isn't narrowed to Ask.
+    spec.tools = None;
+    spec.policy.deny.clear();
+    spec.sandbox.deny_write.clear();
+    spec.sandbox.deny_read.clear();
+    let allowed = |spec: &SessionSpec| {
+        let (plan, _) = ClaudeRuntime::new()
+            .plan_session(spec, &sample_ctx())
+            .unwrap();
+        let at = plan.args.iter().position(|a| a == "--allowedTools")?;
+        Some(plan.args[at + 1].clone())
+    };
+    let ws = spec.workspace.as_str().to_owned();
+    assert!(allowed(&spec).unwrap().contains(&format!("Edit(/{ws}/**)")));
+    for bad in ["*", "?", "[x]", "{a,b}", " x"] {
+        spec.workspace = sp(&format!("{ws}{bad}"));
+        assert_eq!(allowed(&spec), None, "workspace suffix {bad:?}");
+    }
 }

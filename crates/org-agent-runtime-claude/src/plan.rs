@@ -414,11 +414,12 @@ fn append_common_options(
         }
         PermissionMode::AcceptEdits => {
             let base = spec.workspace.as_str().trim_end_matches('/');
-            // A path the comma/space-separated flag can't carry gets no pre-allow (narrower).
+            // A path the comma/space-separated flag can't carry, or a glob that would match other
+            // folders, gets no pre-allow (narrower).
             let expressible = !base.is_empty()
                 && !base
                     .chars()
-                    .any(|c| c == ',' || c == '(' || c == ')' || c.is_whitespace());
+                    .any(|c| ",()*?[]{}".contains(c) || c.is_whitespace());
             let ws = claude_rule_path(base);
             let allowed: Vec<String> = CAP_EDIT_ALLOW_TOOLS
                 .iter()
