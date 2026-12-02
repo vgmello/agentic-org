@@ -52,6 +52,7 @@ export interface WireTaskView {
 	updated_by_id?: string | null;
 	checklist_total?: number;
 	checklist_done?: number;
+	labels?: string[];
 }
 
 export interface WireChecklistStep {

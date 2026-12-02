@@ -2,7 +2,7 @@ import { afterEach, expect, test, vi } from 'vitest';
 import { ChecklistWriteRefusal } from '../../checklist-write-refusal';
 import { workItemsApi } from '../../api';
 import type { TaskRow } from '../../types';
-import { persistDraftSteps, scheduleSimilarSearch } from './capture-helpers';
+import { buildCapturePayload, persistDraftSteps, scheduleSimilarSearch } from './capture-helpers';
 
 vi.mock('../../api', () => ({ workItemsApi: { similar: vi.fn(), addSteps: vi.fn() } }));
 
@@ -81,4 +81,25 @@ test('keeps a rejected step and its reason alongside any unsent steps', async ()
 		steps: ['unsent']
 	});
 	expect(addSteps).toHaveBeenCalledTimes(2);
+});
+
+test('sends typed labels lowercased and deduplicated in the create payload', () => {
+	const payload = buildCapturePayload({
+		operationId: 'op-1',
+		type: 'task',
+		title: 'Route a turn',
+		description: '',
+		whatHappened: '',
+		expected: '',
+		steps: '',
+		environment: '',
+		chosenProjectId: '',
+		effectiveTeamId: 'team-1',
+		assignedTeamId: '',
+		assigneeId: '',
+		priority: 'normal',
+		severity: null,
+		labels: ' Backend, effort:high backend,,'
+	});
+	expect(payload.labels).toEqual(['backend', 'effort:high']);
 });

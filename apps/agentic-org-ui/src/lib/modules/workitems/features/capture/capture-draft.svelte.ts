@@ -32,6 +32,7 @@ export class CaptureDraft {
 	chosenTeamId = $state('');
 	assignedTeamId = $state('');
 	assigneeId = $state('');
+	labels = $state('');
 	createMore = $state(false);
 	draftSteps = $state<string[]>([]);
 	stepInput = $state('');
@@ -132,7 +133,8 @@ export class CaptureDraft {
 			assignedTeamId,
 			assigneeId,
 			priority,
-			severity
+			severity,
+			labels
 		} = this;
 		return {
 			...buildCapturePayload({
@@ -150,6 +152,7 @@ export class CaptureDraft {
 				assigneeId,
 				priority,
 				severity,
+				labels,
 				fixesTaskId,
 				relatesToTaskId
 			}),
@@ -208,6 +211,7 @@ export class CaptureDraft {
 		this.environment = '';
 		this.severity = null;
 		this.priority = 'normal';
+		this.labels = '';
 		if (!preserveScope) {
 			this.chosenProjectId = projectId ?? '';
 			this.chosenTeamId = '';
@@ -219,6 +223,11 @@ export class CaptureDraft {
 		this.mentionedIds = [];
 		this.addAttempt = undefined;
 		this.operationId = newId();
+	}
+
+	clearErrors() {
+		this.fieldErrors = {};
+		this.formError = undefined;
 	}
 
 	observeSaved(listener: (message: string) => void): () => void {

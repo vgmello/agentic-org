@@ -413,6 +413,16 @@ export function rowSpeech(r: TaskRow): string {
 export const STEP_MAX = 200;
 
 /** Pasted or typed text becomes steps: one per non-empty line (CHK-2). */
+/** Comma- or space-separated labels, lowercased and deduplicated; the server owns the character rules. */
+export const parseLabels = (text: string) => [
+	...new Set(
+		text
+			.split(/[,\s]+/)
+			.map((l) => l.trim().toLowerCase())
+			.filter(Boolean)
+	)
+];
+
 export const splitSteps = (text: string) =>
 	text
 		.split(/\r?\n/)

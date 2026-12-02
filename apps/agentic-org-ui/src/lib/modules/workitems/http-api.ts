@@ -194,6 +194,19 @@ export function createHttpWorkItemsApi({
 			);
 		},
 
+		async setLabels(organizationId, taskId, change): Promise<void> {
+			await postJson(
+				`${orgBase(organizationId)}/tasks/update`,
+				{
+					command_id: newId(),
+					task: taskId,
+					expected_revision: change.expectedRevision,
+					labels: change.labels
+				},
+				'Could not update labels.'
+			);
+		},
+
 		async edit(organizationId, taskId, change): Promise<void> {
 			await postJson(
 				`${orgBase(organizationId)}/tasks/update`,
