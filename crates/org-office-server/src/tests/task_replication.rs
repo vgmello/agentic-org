@@ -20,9 +20,9 @@ use crate::federation::SatelliteSyncSession;
 use crate::federation_stream::SatSyncWake;
 
 fn add_step(office: &Office, actor: &str, task: &str, text: &str) -> String {
-    let step = office.next_uuid_v7();
+    let step = office.mint_id().to_string();
     let params: TasksChecklistAddParams = serde_json::from_value(serde_json::json!({
-        "command_id": office.next_uuid_v7(), "task": task,
+        "command_id": office.mint_id().to_string(), "task": task,
         "step_id": step, "text": text, "required": false,
     }))
     .unwrap();
@@ -31,9 +31,9 @@ fn add_step(office: &Office, actor: &str, task: &str, text: &str) -> String {
 }
 
 fn comment(office: &Office, actor: &str, task: &str, text: &str) -> String {
-    let comment = office.next_uuid_v7();
+    let comment = office.mint_id().to_string();
     let params: TasksCommentParams = serde_json::from_value(serde_json::json!({
-        "command_id": office.next_uuid_v7(), "task": task,
+        "command_id": office.mint_id().to_string(), "task": task,
         "comment_id": comment, "body_markdown": text,
     }))
     .unwrap();
@@ -85,7 +85,7 @@ fn a_paged_snapshot_brings_an_hq_tasks_child_only_history_past_the_satellites() 
     ];
     f.hq.sync_store().unwrap();
     session
-        .sync_initial_snapshot(&f.sat.next_uuid_v7())
+        .sync_initial_snapshot(&f.sat.mint_id().to_string())
         .expect("the snapshot applies");
 
     assert_eq!(inspect(&f.sat, &task).task.revision, 5);

@@ -53,7 +53,7 @@ impl SessionManager {
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .insert(PendingInsert {
-                request_id: self.office.next_uuid_v7(),
+                request_id: self.office.mint_id().to_string(),
                 employee_id: emp_id,
                 pubkey_ed25519_b64: params.pubkey_ed25519_b64.trim(),
                 workspace_label: &label,

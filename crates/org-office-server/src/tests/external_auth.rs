@@ -447,7 +447,7 @@ fn external_agent_lifecycle_over_the_real_office_socket() {
     ok_value(grant_call::<AgentOffboard>(
         &w,
         &AgentOffboardParams {
-            command_id: w.office.next_uuid_v7(),
+            command_id: w.office.mint_id().to_string(),
             member_id: w.ada.clone(),
             expected_version: version,
         },
@@ -1036,12 +1036,12 @@ fn one_step_bind_refuses_unauthorized_callers_and_chief_of_staff_closed() {
 
     let w = world();
     let team_id = w.office.org_snapshot().unwrap().teams[0].id.clone();
-    let alice_id = w.office.next_uuid_v7();
+    let alice_id = w.office.mint_id().to_string();
     w.office
         .submit_org(
             &w.owner,
             org_office::rules::OrgCommand::MemberAddPerson(MemberAddPersonParams {
-                command_id: w.office.next_uuid_v7(),
+                command_id: w.office.mint_id().to_string(),
                 member_id: alice_id.clone(),
                 name: "Alice".into(),
                 handle: Some("alice".into()),
@@ -1064,7 +1064,7 @@ fn one_step_bind_refuses_unauthorized_callers_and_chief_of_staff_closed() {
     ok_value(grant_call::<org_proto::hiring::MemberSetMayHire>(
         &w,
         &org_proto::hiring::MemberSetMayHireParams {
-            command_id: w.office.next_uuid_v7(),
+            command_id: w.office.mint_id().to_string(),
             member_id: alice_id.clone(),
             expected_version: alice_version,
             may_hire: false,
@@ -1250,7 +1250,7 @@ fn one_step_bind_refuses_unauthorized_callers_and_chief_of_staff_closed() {
     ok_value(grant_call::<org_proto::hiring::AgentSetStatus>(
         &w,
         &org_proto::hiring::AgentSetStatusParams {
-            command_id: w.office.next_uuid_v7(),
+            command_id: w.office.mint_id().to_string(),
             member_id: w.ben.clone(),
             expected_version: ben_version,
             paused: true,
@@ -1288,7 +1288,7 @@ fn one_step_bind_refuses_unauthorized_callers_and_chief_of_staff_closed() {
     ok_value(grant_call::<AgentOffboard>(
         &w,
         &AgentOffboardParams {
-            command_id: w.office.next_uuid_v7(),
+            command_id: w.office.mint_id().to_string(),
             member_id: w.ben.clone(),
             expected_version: ben_version2,
         },
@@ -1350,12 +1350,12 @@ fn one_step_bind_succeeds_for_non_owner_operators_warm_idle_sessions_and_full_pe
     let state_root = tmp.path().join("state");
 
     // 1. Authorized non-owner operator with `may_hire = true` succeeds on `@ada`.
-    let hirer_id = w.office.next_uuid_v7();
+    let hirer_id = w.office.mint_id().to_string();
     w.office
         .submit_org(
             &w.owner,
             org_office::rules::OrgCommand::MemberAddPerson(MemberAddPersonParams {
-                command_id: w.office.next_uuid_v7(),
+                command_id: w.office.mint_id().to_string(),
                 member_id: hirer_id.clone(),
                 name: "Hirer".into(),
                 handle: Some("hirer".into()),
@@ -1385,12 +1385,12 @@ fn one_step_bind_succeeds_for_non_owner_operators_warm_idle_sessions_and_full_pe
     assert_eq!(code, 0, "hirer-bound workspace must authenticate: {who}");
 
     // 2. Authorized non-owner team lead (with `may_hire = false`!) succeeds on their team's agent.
-    let lead_id = w.office.next_uuid_v7();
+    let lead_id = w.office.mint_id().to_string();
     w.office
         .submit_org(
             &w.owner,
             org_office::rules::OrgCommand::MemberAddPerson(MemberAddPersonParams {
-                command_id: w.office.next_uuid_v7(),
+                command_id: w.office.mint_id().to_string(),
                 member_id: lead_id.clone(),
                 name: "Lead".into(),
                 handle: Some("lead".into()),
@@ -1412,7 +1412,7 @@ fn one_step_bind_succeeds_for_non_owner_operators_warm_idle_sessions_and_full_pe
     ok_value(grant_call::<org_proto::hiring::MemberSetMayHire>(
         &w,
         &org_proto::hiring::MemberSetMayHireParams {
-            command_id: w.office.next_uuid_v7(),
+            command_id: w.office.mint_id().to_string(),
             member_id: lead_id.clone(),
             expected_version: lead_version,
             may_hire: false,
@@ -1422,7 +1422,7 @@ fn one_step_bind_succeeds_for_non_owner_operators_warm_idle_sessions_and_full_pe
         .submit_org(
             &w.owner,
             org_office::rules::OrgCommand::TeamSetLead(TeamSetLeadParams {
-                command_id: w.office.next_uuid_v7(),
+                command_id: w.office.mint_id().to_string(),
                 team_id: team.id.clone(),
                 expected_version: team.version,
                 lead_member_id: Some(lead_id.clone()),
@@ -1510,7 +1510,7 @@ fn one_step_bind_succeeds_for_non_owner_operators_warm_idle_sessions_and_full_pe
         .start_session(
             &w.owner,
             &MemberSessionStartParams {
-                command_id: w.office.next_uuid_v7(),
+                command_id: w.office.mint_id().to_string(),
                 employee_id: w.ada.clone(),
                 instruction: Some("warm up".into()),
                 workspace: None,
@@ -1806,15 +1806,15 @@ fn task210_host_channel_agent_sessions_end_to_end_authorized_and_accurate_refusa
 
     // Add two live people: Carol (granted may_hire -> authorized operator) and Dave (no hiring/lead
     // authority -> unauthorized live person).
-    let carol = w.office.next_uuid_v7();
-    let dave = w.office.next_uuid_v7();
+    let carol = w.office.mint_id().to_string();
+    let dave = w.office.mint_id().to_string();
     for (id, name, handle) in [(&carol, "Carol", "carol"), (&dave, "Dave", "dave")] {
         w.office
             .submit_org(
                 &w.owner,
                 org_office::rules::OrgCommand::MemberAddPerson(
                     org_proto::org::MemberAddPersonParams {
-                        command_id: w.office.next_uuid_v7(),
+                        command_id: w.office.mint_id().to_string(),
                         member_id: id.clone(),
                         name: name.into(),
                         handle: Some(handle.into()),
@@ -1829,7 +1829,7 @@ fn task210_host_channel_agent_sessions_end_to_end_authorized_and_accurate_refusa
     let revoke_dave_hire = Request::new::<org_proto::hiring::MemberSetMayHire>(
         1,
         &org_proto::hiring::MemberSetMayHireParams {
-            command_id: w.office.next_uuid_v7(),
+            command_id: w.office.mint_id().to_string(),
             member_id: dave.clone(),
             expected_version: 1,
             may_hire: false,
@@ -2048,8 +2048,8 @@ fn seed_byoa_search_fixtures(
     ok_value(grant_call::<TasksNotesAdd>(
         w,
         &PrivateNoteAddParams {
-            command_id: w.office.next_uuid_v7(),
-            note_id: w.office.next_uuid_v7(),
+            command_id: w.office.mint_id().to_string(),
+            note_id: w.office.mint_id().to_string(),
             task: None,
             project_id: None,
             kind: PrivateNoteKind::Note,
@@ -2066,7 +2066,7 @@ fn seed_byoa_search_fixtures(
         ok_value(grant_call::<ChatSend>(
             w,
             &ChatSendParams {
-                id: w.office.next_uuid_v7(),
+                id: w.office.mint_id().to_string(),
                 to,
                 kind: "msg".into(),
                 priority: None,
@@ -2085,7 +2085,7 @@ fn seed_byoa_search_fixtures(
     ok_value(grant_call::<ChatChannelCreate>(
         w,
         &ChatChannelCreateParams {
-            id: Some(w.office.next_uuid_v7()),
+            id: Some(w.office.mint_id().to_string()),
             name: "byoa-public-search".into(),
             members: vec![],
         },
@@ -2284,8 +2284,8 @@ fn external_byoa_agent_cannot_set_or_modify_task_routing_labels() {
         let err = client::call::<TasksCreate>(
             &conn,
             &TasksCreateParams {
-                command_id: w.office.next_uuid_v7(),
-                task_id: w.office.next_uuid_v7(),
+                command_id: w.office.mint_id().to_string(),
+                task_id: w.office.mint_id().to_string(),
                 team_id: Some(root_team.clone()),
                 project_id: None,
                 assigned_team_id: None,
@@ -2316,8 +2316,8 @@ fn external_byoa_agent_cannot_set_or_modify_task_routing_labels() {
     let created = client::call::<TasksCreate>(
         &conn,
         &TasksCreateParams {
-            command_id: w.office.next_uuid_v7(),
-            task_id: w.office.next_uuid_v7(),
+            command_id: w.office.mint_id().to_string(),
+            task_id: w.office.mint_id().to_string(),
             team_id: Some(root_team),
             project_id: None,
             assigned_team_id: None,
@@ -2343,7 +2343,7 @@ fn external_byoa_agent_cannot_set_or_modify_task_routing_labels() {
 
     // 3. Owner via verified grant attaches `effort:low`.
     let owner_patch: TasksUpdateParams = serde_json::from_value(json!({
-        "command_id": w.office.next_uuid_v7(),
+        "command_id": w.office.mint_id().to_string(),
         "task": created.task.key,
         "expected_revision": created.task.revision,
         "add_labels": ["effort:low"],
@@ -2360,7 +2360,7 @@ fn external_byoa_agent_cannot_set_or_modify_task_routing_labels() {
         json!({ "labels": ["backend"] }),
     ] {
         let mut obj = patch.as_object().unwrap().clone();
-        obj.insert("command_id".into(), json!(w.office.next_uuid_v7()));
+        obj.insert("command_id".into(), json!(w.office.mint_id().to_string()));
         obj.insert("task".into(), json!(owner_updated.task.key));
         obj.insert(
             "expected_revision".into(),
@@ -2373,7 +2373,7 @@ fn external_byoa_agent_cannot_set_or_modify_task_routing_labels() {
 
     // 5. External BYOA agent CAN still add ordinary non-routing labels while preserving `effort:low`.
     let ok_patch: TasksUpdateParams = serde_json::from_value(json!({
-        "command_id": w.office.next_uuid_v7(),
+        "command_id": w.office.mint_id().to_string(),
         "task": owner_updated.task.key,
         "expected_revision": owner_updated.task.revision,
         "add_labels": ["frontend"],

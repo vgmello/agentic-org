@@ -27,6 +27,7 @@ mod dod;
 mod folder;
 mod git;
 mod hiring;
+mod ids;
 pub(crate) mod import;
 mod intent;
 mod invitations;

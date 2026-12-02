@@ -87,7 +87,7 @@ fn attach_params(
     upload: String,
 ) -> AttachmentAttachParams {
     AttachmentAttachParams {
-        command_id: office.mint_attachment_id(),
+        command_id: office.mint_id().to_string(),
         upload_id: Some(upload),
         source_attachment_id: None,
         target_kind: kind,
@@ -190,7 +190,7 @@ fn attachment_replay_returns_not_found_without_a_stage_or_receipt() {
     let params = attach_params(
         &office,
         AttachmentTargetKind::UserPrivate,
-        office.mint_attachment_id(),
+        office.mint_id().to_string(),
     );
     let result = office.attachment_attach(&owner, params).unwrap();
     assert_eq!(result.unwrap_err().code, ErrorCode::NotFound);

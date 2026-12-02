@@ -147,7 +147,7 @@ fn finalize_joined_satellite_sync(
             return None;
         }
     };
-    let op_id = office_arc.next_uuid_v7();
+    let op_id = office_arc.mint_id().to_string();
     if let Err(reason) = session.sync_initial_snapshot(&op_id) {
         let _ = fail(control, FailCode::StorageError, &reason);
         return None;

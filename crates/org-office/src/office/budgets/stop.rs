@@ -122,7 +122,7 @@ fn execute_task_budget_stop(
             operation_id: params.operation_id.clone(),
             actor_id: caller.id.as_str().to_owned(),
             task_id: tid,
-            task_command_id: office.next_uuid_v7(),
+            task_command_id: office.mint_id().to_string(),
             task_command_fingerprint: None,
             request_hash: req_hash,
             reason: params.reason.clone(),

@@ -85,9 +85,9 @@ fn org(office: &Office, owner: &str, command: OrgCommand) {
 }
 
 fn create_team(office: &Office, owner: &str, name: &str, parent: &str) -> String {
-    let team_id = office.next_uuid_v7();
+    let team_id = office.mint_id().to_string();
     let params = TeamCreateParams {
-        command_id: office.next_uuid_v7(),
+        command_id: office.mint_id().to_string(),
         team_id: team_id.clone(),
         name: name.into(),
         owner_team_id: Some(parent.into()),
@@ -103,9 +103,9 @@ fn team_version(office: &Office, team: &str) -> u64 {
 
 /// A task in `team` with a body large enough that the tasks outweigh the organization core.
 fn create_task(office: &Office, actor: &str, team: &str, title: &str) -> String {
-    let task_id = office.next_uuid_v7();
+    let task_id = office.mint_id().to_string();
     let params: TasksCreateParams = serde_json::from_value(serde_json::json!({
-        "command_id": office.next_uuid_v7(), "task_id": task_id, "team_id": team,
+        "command_id": office.mint_id().to_string(), "task_id": task_id, "team_id": team,
         "title": title, "body_markdown": "A moved team's task. ".repeat(60),
     }))
     .unwrap();
@@ -115,8 +115,8 @@ fn create_task(office: &Office, actor: &str, team: &str, title: &str) -> String 
 
 fn comment(office: &Office, actor: &str, task: &str) {
     let params: TasksCommentParams = serde_json::from_value(serde_json::json!({
-        "command_id": office.next_uuid_v7(), "task": task,
-        "comment_id": office.next_uuid_v7(), "body_markdown": "Before the move.",
+        "command_id": office.mint_id().to_string(), "task": task,
+        "comment_id": office.mint_id().to_string(), "body_markdown": "Before the move.",
     }))
     .unwrap();
     office.task_comment(actor, params).unwrap().unwrap();
@@ -243,7 +243,7 @@ fn before_the_move(
     let teams = Teams { top, b, c, d };
     let person = add_person(hq, owner, "Moved Lead", "moved-lead", &teams.b);
     let lead = TeamSetLeadParams {
-        command_id: hq.next_uuid_v7(),
+        command_id: hq.mint_id().to_string(),
         team_id: teams.b.clone(),
         expected_version: team_version(hq, &teams.b),
         lead_member_id: Some(person.clone()),
@@ -280,7 +280,7 @@ fn before_the_move(
 fn lead_by_a_newcomer(hq: &Office, owner: &str, teams: &Teams) -> String {
     let newcomer = add_person(hq, owner, "New Lead", "new-lead", &teams.b);
     let lead = TeamSetLeadParams {
-        command_id: hq.next_uuid_v7(),
+        command_id: hq.mint_id().to_string(),
         team_id: teams.b.clone(),
         expected_version: team_version(hq, &teams.b),
         lead_member_id: Some(newcomer.clone()),
@@ -291,7 +291,7 @@ fn lead_by_a_newcomer(hq: &Office, owner: &str, teams: &Teams) -> String {
 
 fn move_b_under_d(hq: &Office, owner: &str, teams: &Teams) {
     let params = TeamMoveParams {
-        command_id: hq.next_uuid_v7(),
+        command_id: hq.mint_id().to_string(),
         team_id: teams.b.clone(),
         expected_version: team_version(hq, &teams.b),
         owner_team_id: Some(teams.d.clone()),
@@ -426,7 +426,7 @@ fn a_moved_team_reaches_a_satellite_by_snapshot(batches: Batches, suffix: u8) {
     );
     let limit = batch_limit(&f.hq, batches);
 
-    let op = f.sat.next_uuid_v7();
+    let op = f.sat.mint_id().to_string();
     sync_initial_snapshot_in_batches(&mut session, &op, limit)
         .unwrap_or_else(|e| panic!("{batches:?}: the snapshot applies: {e}"));
     f.sat.sync_store().unwrap();
@@ -508,9 +508,9 @@ fn employee_revision(office: &Office, employee: &str) -> u64 {
 }
 
 fn add_person(office: &Office, owner: &str, name: &str, handle: &str, team: &str) -> String {
-    let member_id = office.next_uuid_v7();
+    let member_id = office.mint_id().to_string();
     let add = MemberAddPersonParams {
-        command_id: office.next_uuid_v7(),
+        command_id: office.mint_id().to_string(),
         member_id: member_id.clone(),
         name: name.into(),
         handle: Some(handle.into()),
@@ -523,7 +523,7 @@ fn add_person(office: &Office, owner: &str, name: &str, handle: &str, team: &str
 
 fn write_document(office: &Office, owner: &str, kind: DocumentKindWire, team: &str) -> String {
     let params = ProcessWriteParams {
-        command_id: office.next_uuid_v7(),
+        command_id: office.mint_id().to_string(),
         document_id: None,
         kind,
         scope: ProcessScopeWire::Team {
@@ -560,7 +560,7 @@ fn members_before_the_moves(
     let teams = Teams { top, b, c, d };
     let lead = add_person(hq, owner, "Moved Lead", "moved-lead", &teams.b);
     let set_lead = TeamSetLeadParams {
-        command_id: hq.next_uuid_v7(),
+        command_id: hq.mint_id().to_string(),
         team_id: teams.b.clone(),
         expected_version: team_version(hq, &teams.b),
         lead_member_id: Some(lead.clone()),
@@ -602,10 +602,10 @@ fn members_before_the_moves(
 
 fn move_person(hq: &Office, owner: &str, person: &str, to: &str) {
     let params = MemberMoveParams {
-        command_id: hq.next_uuid_v7(),
+        command_id: hq.mint_id().to_string(),
         membership_id: person.into(),
         expected_version: employee_revision(hq, person),
-        new_membership_id: hq.next_uuid_v7(),
+        new_membership_id: hq.mint_id().to_string(),
         to_team_id: to.into(),
         title_in_team: None,
     };
@@ -614,7 +614,7 @@ fn move_person(hq: &Office, owner: &str, person: &str, to: &str) {
 
 fn move_agent(hq: &Office, owner: &str, agent: &str, to: &str) {
     let params = AgentMoveParams {
-        command_id: hq.next_uuid_v7(),
+        command_id: hq.mint_id().to_string(),
         member_id: agent.into(),
         expected_version: employee_revision(hq, agent),
         to_team_id: to.into(),
@@ -691,7 +691,7 @@ fn moved_members_reach_a_satellite_by_snapshot(moves: Moves, batches: Batches, s
     make_moves(&f, &members, moves);
     let limit = batch_limit(&f.hq, batches);
 
-    let op = f.sat.next_uuid_v7();
+    let op = f.sat.mint_id().to_string();
     sync_initial_snapshot_in_batches(&mut session, &op, limit)
         .unwrap_or_else(|e| panic!("{moves:?} {batches:?}: the snapshot applies: {e}"));
     f.sat.sync_store().unwrap();

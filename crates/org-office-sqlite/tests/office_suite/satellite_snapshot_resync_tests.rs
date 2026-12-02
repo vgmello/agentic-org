@@ -155,7 +155,7 @@ impl SatelliteHarness {
                     org_id,
                     org_name: hq.info().org_name.clone(),
                 },
-                operation_id: hq.next_uuid_v7(),
+                operation_id: hq.mint_id().to_string(),
                 hq_office_id: hq.info().office_id.clone(),
                 hq_addresses: tok.hq_addresses,
                 epoch: approved.epoch,
@@ -223,11 +223,11 @@ fn call_hiring<C: Call>(office: &Office, actor: &str, params: &C::Params) -> C::
 }
 
 fn create_team(hq: &Office, owner: &str, name: &str, parent: &str) -> String {
-    let team_id = hq.next_uuid_v7();
+    let team_id = hq.mint_id().to_string();
     hq.submit_org(
         owner,
         OrgCommand::TeamCreate(TeamCreateParams {
-            command_id: hq.next_uuid_v7(),
+            command_id: hq.mint_id().to_string(),
             team_id: team_id.clone(),
             name: name.into(),
             owner_team_id: Some(parent.into()),
@@ -239,14 +239,14 @@ fn create_team(hq: &Office, owner: &str, name: &str, parent: &str) -> String {
 }
 
 fn create_provider_and_profile(hq: &Office, owner: &str, auth_mode: &str) -> (String, String) {
-    let conn_id = hq.next_uuid_v7();
-    let profile_id = hq.next_uuid_v7();
+    let conn_id = hq.mint_id().to_string();
+    let profile_id = hq.mint_id().to_string();
     let sub = (auth_mode == "subscription_cli").then(|| format!("sub-{conn_id}"));
     call_hiring::<ProviderConnectionCreate>(
         hq,
         owner,
         &ProviderConnectionCreateParams {
-            command_id: hq.next_uuid_v7(),
+            command_id: hq.mint_id().to_string(),
             connection_id: conn_id.clone(),
             default_profile_id: profile_id.clone(),
             key: format!("prov-{auth_mode}"),
@@ -285,13 +285,13 @@ fn hire_agent(
     name: &str,
     handle: &str,
 ) -> (String, String) {
-    let request_id = hq.next_uuid_v7();
-    let employee_id = hq.next_uuid_v7();
+    let request_id = hq.mint_id().to_string();
+    let employee_id = hq.mint_id().to_string();
     let out = call_hiring::<HrHire>(
         hq,
         owner,
         &HrHireParams {
-            command_id: hq.next_uuid_v7(),
+            command_id: hq.mint_id().to_string(),
             request_id: request_id.clone(),
             employee_id: employee_id.clone(),
             home_team_id: team_id.into(),
@@ -311,12 +311,12 @@ fn create_withdrawn_hire(
     profile_id: &str,
     handle: &str,
 ) -> String {
-    let request_id = hq.next_uuid_v7();
+    let request_id = hq.mint_id().to_string();
     call_hiring::<HrHireDraft>(
         hq,
         owner,
         &HrHireDraftParams {
-            command_id: hq.next_uuid_v7(),
+            command_id: hq.mint_id().to_string(),
             request_id: request_id.clone(),
             home_team_id: team_id.into(),
             role_id: None,
@@ -328,7 +328,7 @@ fn create_withdrawn_hire(
         hq,
         owner,
         &HrHireWithdrawParams {
-            command_id: hq.next_uuid_v7(),
+            command_id: hq.mint_id().to_string(),
             request_id: request_id.clone(),
             expected_version: 1,
             closed_reason: "Position cancelled".into(),
@@ -345,13 +345,13 @@ fn create_failed_hire(
     profile_id: &str,
     handle: &str,
 ) -> String {
-    let request_id = hq.next_uuid_v7();
-    let employee_id = hq.next_uuid_v7();
+    let request_id = hq.mint_id().to_string();
+    let employee_id = hq.mint_id().to_string();
     call_hiring::<HrHireDraft>(
         hq,
         owner,
         &HrHireDraftParams {
-            command_id: hq.next_uuid_v7(),
+            command_id: hq.mint_id().to_string(),
             request_id: request_id.clone(),
             home_team_id: team_id.into(),
             role_id: None,
@@ -363,7 +363,7 @@ fn create_failed_hire(
         hq,
         owner,
         &HrHireConfirmParams {
-            command_id: hq.next_uuid_v7(),
+            command_id: hq.mint_id().to_string(),
             request_id: request_id.clone(),
             employee_id,
             expected_version: 1,
@@ -375,7 +375,7 @@ fn create_failed_hire(
         hq,
         owner,
         &HrHireWithdrawParams {
-            command_id: hq.next_uuid_v7(),
+            command_id: hq.mint_id().to_string(),
             request_id: request_id.clone(),
             expected_version: 2,
             closed_reason: "Provisioning aborted".into(),
@@ -496,12 +496,12 @@ fn apply_multi_chunk_snapshot(hq: &Office, sat: &Office, max_page_bytes: usize) 
     let (org_core, later_tiers) = group_snapshot_batches(incoming, superseded);
 
     if !org_core.is_empty() {
-        sat.apply_replicated_snapshot_batch(&sat.next_uuid_v7(), org_core, BTreeMap::new())
+        sat.apply_replicated_snapshot_batch(&sat.mint_id().to_string(), org_core, BTreeMap::new())
             .unwrap();
     }
     for (_, chunk) in later_tiers {
         if !chunk.is_empty() {
-            sat.apply_replicated_snapshot_batch(&sat.next_uuid_v7(), chunk, BTreeMap::new())
+            sat.apply_replicated_snapshot_batch(&sat.mint_id().to_string(), chunk, BTreeMap::new())
                 .unwrap();
         }
     }
@@ -512,8 +512,12 @@ fn apply_multi_chunk_snapshot(hq: &Office, sat: &Office, max_page_bytes: usize) 
         .map(|p| (p, None))
         .collect();
     if !stale_deletes.is_empty() {
-        sat.apply_replicated_snapshot_batch(&sat.next_uuid_v7(), stale_deletes, BTreeMap::new())
-            .unwrap();
+        sat.apply_replicated_snapshot_batch(
+            &sat.mint_id().to_string(),
+            stale_deletes,
+            BTreeMap::new(),
+        )
+        .unwrap();
     }
     sat.sync_store().unwrap();
     exported.total_pages
@@ -573,13 +577,13 @@ fn full_state_snapshot_resync_with_terminal_hire_requests_succeeds_on_both_engin
             .map(|(p, b)| (p, Some(b)))
             .collect();
         fx.sat
-            .apply_replicated_state_files(&fx.sat.next_uuid_v7(), initial_files.clone())
+            .apply_replicated_state_files(&fx.sat.mint_id().to_string(), initial_files.clone())
             .unwrap_or_else(|e| panic!("{engine:?}: initial snapshot apply failed: {e}"));
         assert_eq!(list_hires(&fx.sat).len(), 3, "{engine:?}");
 
         // 2. Re-sending the exact same full snapshot in a single batch must succeed cleanly.
         fx.sat
-            .apply_replicated_state_files(&fx.sat.next_uuid_v7(), initial_files)
+            .apply_replicated_state_files(&fx.sat.mint_id().to_string(), initial_files)
             .unwrap_or_else(|e| panic!("{engine:?}: full single-batch resync failed: {e}"));
 
         // 3. Re-sending the full snapshot via multi-page chunked batches must also succeed cleanly.
@@ -680,7 +684,7 @@ fn standalone_move_agent_multi_chunk_snapshot_resync_succeeds_on_both_engines() 
             &fx.hq,
             &fx.owner,
             &AgentMoveParams {
-                command_id: fx.hq.next_uuid_v7(),
+                command_id: fx.hq.mint_id().to_string(),
                 member_id: agent_id.clone(),
                 expected_version: current_rev,
                 to_team_id: team_d.clone(),
@@ -901,7 +905,11 @@ fn assert_tampered_terminal_hires_rejected(
             })
             .collect();
         let err = sat
-            .apply_replicated_snapshot_batch(&sat.next_uuid_v7(), tampered_batch, BTreeMap::new())
+            .apply_replicated_snapshot_batch(
+                &sat.mint_id().to_string(),
+                tampered_batch,
+                BTreeMap::new(),
+            )
             .expect_err(&format!(
                 "{engine:?} ({label}): mutating terminal hire request must fail closed"
             ));
@@ -948,7 +956,7 @@ fn snapshot_resync_mutating_terminal_hire_request_fails_closed_on_both_engines()
             .map(|(p, b)| (p, Some(b)))
             .collect();
         fx.sat
-            .apply_replicated_state_files(&fx.sat.next_uuid_v7(), base_snapshot.clone())
+            .apply_replicated_state_files(&fx.sat.mint_id().to_string(), base_snapshot.clone())
             .unwrap();
 
         let hired_before = load_hire(&fx.sat, &req_hired).unwrap();

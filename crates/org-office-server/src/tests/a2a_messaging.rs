@@ -515,7 +515,7 @@ impl LiveOfficeNode {
                 )
             )
         });
-        let run_id = format!("run-a2a-{}", self.office.next_uuid_v7());
+        let run_id = format!("run-a2a-{}", self.office.mint_id());
         let token = self
             .sessions
             .bindings()
@@ -590,12 +590,12 @@ impl Drop for LiveOfficeNode {
 }
 
 pub(super) fn setup_provider_on_hq(hq: &Office, owner: &str) -> (String, String) {
-    let conn_id = hq.next_uuid_v7();
-    let profile_id = hq.next_uuid_v7();
+    let conn_id = hq.mint_id().to_string();
+    let profile_id = hq.mint_id().to_string();
     let req = Request::new::<ProviderConnectionCreate>(
         1,
         &ProviderConnectionCreateParams {
-            command_id: hq.next_uuid_v7(),
+            command_id: hq.mint_id().to_string(),
             connection_id: conn_id.clone(),
             default_profile_id: profile_id.clone(),
             key: "a2a-claude".into(),
@@ -623,7 +623,7 @@ pub(super) fn bind_provider_on_office(office: &Office, actor: &str, conn_id: &st
         .provider_binding_set(
             actor,
             org_proto::providers::ProviderBindingSetParams {
-                operation_id: office.next_uuid_v7(),
+                operation_id: office.mint_id().to_string(),
                 connection_id: conn_id.to_owned(),
                 expected_revision: None,
                 auth_context_ref: "vault://a2a-claude".into(),
@@ -668,9 +668,9 @@ pub(super) fn hire_agent_at(
     let req = Request::new::<HrHire>(
         2,
         &HrHireParams {
-            command_id: hq.next_uuid_v7(),
-            request_id: hq.next_uuid_v7(),
-            employee_id: hq.next_uuid_v7(),
+            command_id: hq.mint_id().to_string(),
+            request_id: hq.mint_id().to_string(),
+            employee_id: hq.mint_id().to_string(),
             home_team_id: team_id.to_owned(),
             role_id: None,
             proposal: HireProposalWire {
@@ -782,7 +782,7 @@ pub(super) fn enroll_satellite(
                     org_id: org_id.clone(),
                     org_name: hq.info().org_name.clone(),
                 },
-                operation_id: hq.next_uuid_v7(),
+                operation_id: hq.mint_id().to_string(),
                 hq_office_id: enrolled.hq_office_id,
                 hq_addresses: vec![hq_addr.to_owned()],
                 epoch: enrolled.epoch,
@@ -798,7 +798,8 @@ pub(super) fn enroll_satellite(
         .unwrap(),
     );
     let mut sess = SatelliteSyncSession::connect(Arc::clone(&sat)).unwrap();
-    sess.sync_initial_snapshot(&hq.next_uuid_v7()).unwrap();
+    sess.sync_initial_snapshot(&hq.mint_id().to_string())
+        .unwrap();
     (sat_dir, sat)
 }
 
@@ -1079,7 +1080,7 @@ fn cross_office_a2a_hq_satellite_and_sat_to_sat_end_to_end() {
         .provider_binding_set(
             &ben,
             org_proto::providers::ProviderBindingSetParams {
-                operation_id: sat1.next_uuid_v7(),
+                operation_id: sat1.mint_id().to_string(),
                 connection_id: conn_id.clone(),
                 expected_revision: None,
                 auth_context_ref: "vault://nope".into(),
@@ -1094,7 +1095,7 @@ fn cross_office_a2a_hq_satellite_and_sat_to_sat_end_to_end() {
         .provider_connection_update(
             sat1.owner_member_id(),
             org_proto::providers::ProviderConnectionUpdateParams {
-                command_id: sat1.next_uuid_v7(),
+                command_id: sat1.mint_id().to_string(),
                 connection_id: conn_id.clone(),
                 expected_version: 1,
                 name: Some("Forbidden".into()),
@@ -1663,7 +1664,7 @@ fn relayed_handoff_accept_enforces_placement_addressing_validation_and_tiebreak(
         );
         let relay_id = format!("accept-{msg_id}-{}", case.actor);
         let err = hq
-            .apply_relayed_messaging_files(case.origin, &relay_id, &hq.next_uuid_v7(), files)
+            .apply_relayed_messaging_files(case.origin, &relay_id, &hq.mint_id().to_string(), files)
             .expect_err(&format!(
                 "expected refusal for origin={} actor={} ts={:?}",
                 case.origin, case.actor, case.ts
@@ -1706,7 +1707,7 @@ fn relayed_handoff_accept_enforces_placement_addressing_validation_and_tiebreak(
     hq.apply_relayed_messaging_files(
         &sat1_id,
         &format!("accept-{multi_id}-{cy}"),
-        &hq.next_uuid_v7(),
+        &hq.mint_id().to_string(),
         cy_later,
     )
     .unwrap();
@@ -1721,7 +1722,7 @@ fn relayed_handoff_accept_enforces_placement_addressing_validation_and_tiebreak(
     hq.apply_relayed_messaging_files(
         &sat1_id,
         &format!("accept-{multi_id}-{ben}"),
-        &hq.next_uuid_v7(),
+        &hq.mint_id().to_string(),
         ben_first,
     )
     .unwrap();
@@ -1782,7 +1783,7 @@ fn chat_reply_enforces_oversize_snooze_clear_offboarded_dm_and_thread_mention_wa
         .chat_reply(
             &ada,
             org_proto::msg::MsgReplyParams {
-                id: hq.next_uuid_v7(),
+                id: hq.mint_id().to_string(),
                 to_id: huge_id,
                 priority: None,
                 subject: None,
@@ -1866,7 +1867,7 @@ fn chat_reply_enforces_oversize_snooze_clear_offboarded_dm_and_thread_mention_wa
     let offboard_req = Request::new::<org_proto::hiring::AgentOffboard>(
         3,
         &org_proto::hiring::AgentOffboardParams {
-            command_id: hq.next_uuid_v7(),
+            command_id: hq.mint_id().to_string(),
             member_id: ben.clone(),
             expected_version: 1,
         },
@@ -1881,7 +1882,7 @@ fn chat_reply_enforces_oversize_snooze_clear_offboarded_dm_and_thread_mention_wa
         .chat_reply(
             &ada,
             org_proto::msg::MsgReplyParams {
-                id: hq.next_uuid_v7(),
+                id: hq.mint_id().to_string(),
                 to_id: dm_id,
                 priority: None,
                 subject: None,
@@ -1960,7 +1961,7 @@ fn assert_proxied_session_ops_succeed(
     let clear_req = Request::new::<org_proto::sessions::MemberSessionClearStall>(
         505,
         &org_proto::sessions::MemberSessionClearStallParams {
-            command_id: hq.next_uuid_v7(),
+            command_id: hq.mint_id().to_string(),
             employee_id: ben.to_owned(),
         },
     )
@@ -2001,7 +2002,7 @@ fn assert_proxied_session_auth_and_disconnect(
     let agent_clear = Request::new::<org_proto::sessions::MemberSessionClearStall>(
         507,
         &org_proto::sessions::MemberSessionClearStallParams {
-            command_id: hq.next_uuid_v7(),
+            command_id: hq.mint_id().to_string(),
             employee_id: ben.to_owned(),
         },
     )
@@ -2067,8 +2068,8 @@ fn task140_persistent_mtls_low_latency_and_task143_hq_session_proxy_end_to_end()
     let team_req = Request::new::<org_proto::org::TeamCreate>(
         501,
         &org_proto::org::TeamCreateParams {
-            command_id: hq.next_uuid_v7(),
-            team_id: hq.next_uuid_v7(),
+            command_id: hq.mint_id().to_string(),
+            team_id: hq.mint_id().to_string(),
             name: "InstantPush".into(),
             owner_team_id: Some(team_id.clone()),
         },
@@ -2158,9 +2159,9 @@ fn task192_satellite_worktree_prepare_and_push_on_hq_task_preserves_persistent_s
     run_git(&seed, &["remote", "add", "origin", bare.to_str().unwrap()]);
     run_git(&seed, &["push", "origin", "main"]);
 
-    let project_id = hq.next_uuid_v7();
+    let project_id = hq.mint_id().to_string();
     let proj_params: ProjectCreateParams = serde_json::from_value(serde_json::json!({
-        "command_id": hq.next_uuid_v7(),
+        "command_id": hq.mint_id().to_string(),
         "project_id": project_id,
         "name": "Core",
         "slug": "core",
@@ -2178,11 +2179,11 @@ fn task192_satellite_worktree_prepare_and_push_on_hq_task_preserves_persistent_s
         Arc::clone(&hq),
         Arc::new(LiveEvents::for_owner(Box::new(|| {}), owner.clone())),
     );
-    let repo_id = hq.next_uuid_v7();
+    let repo_id = hq.mint_id().to_string();
     let reg_req = Request::new::<RepoRegister>(
         1,
         &RepoRegisterParams {
-            command_id: hq.next_uuid_v7(),
+            command_id: hq.mint_id().to_string(),
             repository_id: repo_id.clone(),
             key: Some("sat-repo".into()),
             kind: RepositoryKindWire::Local,
@@ -2199,7 +2200,7 @@ fn task192_satellite_worktree_prepare_and_push_on_hq_task_preserves_persistent_s
     let att_req = Request::new::<RepoAttach>(
         2,
         &RepoAttachParams {
-            command_id: hq.next_uuid_v7(),
+            command_id: hq.mint_id().to_string(),
             project: project_id.clone(),
             repository: repo_id.clone(),
             integration_branch: "main".into(),
@@ -2216,8 +2217,8 @@ fn task192_satellite_worktree_prepare_and_push_on_hq_task_preserves_persistent_s
         .task_create(
             &owner,
             TasksCreateParams {
-                command_id: hq.next_uuid_v7(),
-                task_id: hq.next_uuid_v7(),
+                command_id: hq.mint_id().to_string(),
+                task_id: hq.mint_id().to_string(),
                 team_id: Some(team_id.clone()),
                 assigned_team_id: None,
                 project_id: Some(project_id.clone()),
@@ -2255,7 +2256,7 @@ fn task192_satellite_worktree_prepare_and_push_on_hq_task_preserves_persistent_s
     let direct_err = sat1
         .record_task_repository_branch(
             &ben,
-            &sat1.next_uuid_v7(),
+            &sat1.mint_id().to_string(),
             &task_id_parsed,
             &repo_id_parsed,
             "task/T-A1-forbidden".into(),
@@ -2276,7 +2277,7 @@ fn task192_satellite_worktree_prepare_and_push_on_hq_task_preserves_persistent_s
     let prep_req = Request::new::<WorktreePrepare>(
         3,
         &WorktreePrepareParams {
-            command_id: sat1.next_uuid_v7(),
+            command_id: sat1.mint_id().to_string(),
             task: task_id.clone(),
             repository: "sat-repo".into(),
             base_branch: None,
@@ -2338,7 +2339,7 @@ fn task192_satellite_worktree_prepare_and_push_on_hq_task_preserves_persistent_s
     hq.task_transition(
         &owner,
         TasksTransitionParams {
-            command_id: hq.next_uuid_v7(),
+            command_id: hq.mint_id().to_string(),
             task: task_id.clone(),
             expected_revision: 1,
             status: TaskStatus::Done,
@@ -2417,8 +2418,8 @@ fn assert_sat_owned_worktree_syncs_to_hq(
         .task_create(
             ben,
             TasksCreateParams {
-                command_id: sat1.next_uuid_v7(),
-                task_id: sat1.next_uuid_v7(),
+                command_id: sat1.mint_id().to_string(),
+                task_id: sat1.mint_id().to_string(),
                 team_id: Some(team_id.to_owned()),
                 assigned_team_id: None,
                 project_id: Some(project_id.to_owned()),
@@ -2446,7 +2447,7 @@ fn assert_sat_owned_worktree_syncs_to_hq(
     let sat_prep_req = Request::new::<WorktreePrepare>(
         5,
         &WorktreePrepareParams {
-            command_id: sat1.next_uuid_v7(),
+            command_id: sat1.mint_id().to_string(),
             task: sat_task_id.clone(),
             repository: "sat-repo".into(),
             base_branch: None,
@@ -2499,8 +2500,8 @@ fn assert_sat_worktree_rejects_hq_durable_conflicts(
         hq.task_create(
             owner,
             TasksCreateParams {
-                command_id: hq.next_uuid_v7(),
-                task_id: hq.next_uuid_v7(),
+                command_id: hq.mint_id().to_string(),
+                task_id: hq.mint_id().to_string(),
                 team_id: Some(team_id.to_owned()),
                 assigned_team_id: None,
                 project_id: Some(project_id.to_owned()),
@@ -2530,7 +2531,7 @@ fn assert_sat_worktree_rejects_hq_durable_conflicts(
     let integrated_tid = org_store::Id::parse(&integrated_task.task.id).unwrap();
     hq.record_task_repository_branch(
         owner,
-        &hq.next_uuid_v7(),
+        &hq.mint_id().to_string(),
         &integrated_tid,
         repo_id_parsed,
         format!(
@@ -2544,7 +2545,7 @@ fn assert_sat_worktree_rejects_hq_durable_conflicts(
     let overwrite_err = hq
         .record_task_repository_branch(
             owner,
-            &hq.next_uuid_v7(),
+            &hq.mint_id().to_string(),
             &integrated_tid,
             repo_id_parsed,
             format!("task/{}-other", integrated_task.task.key),
@@ -2558,7 +2559,7 @@ fn assert_sat_worktree_rejects_hq_durable_conflicts(
     let mismatched_tid = org_store::Id::parse(&mismatched_task.task.id).unwrap();
     hq.record_task_repository_branch(
         owner,
-        &hq.next_uuid_v7(),
+        &hq.mint_id().to_string(),
         &mismatched_tid,
         repo_id_parsed,
         format!("task/{}-custom-hq-branch", mismatched_task.task.key),
@@ -2587,7 +2588,7 @@ fn assert_sat_worktree_rejects_hq_durable_conflicts(
         let req = Request::new::<WorktreePrepare>(
             req_id,
             &WorktreePrepareParams {
-                command_id: sat1.next_uuid_v7(),
+                command_id: sat1.mint_id().to_string(),
                 task: conflict_tid.clone(),
                 repository: "sat-repo".into(),
                 base_branch: None,
@@ -2708,7 +2709,7 @@ fn task141_satellite_agent_addresses_owner_by_handle_and_receives_reply() {
     let reply_req = Request::new::<MsgReply>(
         2,
         &MsgReplyParams {
-            id: hq.next_uuid_v7(),
+            id: hq.mint_id().to_string(),
             to_id: dm_id.clone(),
             subject: None,
             body: "ack from HQ owner".into(),
@@ -2786,9 +2787,9 @@ fn hire_agent_reporting_to_none(
     let req = Request::new::<HrHire>(
         2,
         &HrHireParams {
-            command_id: hq.next_uuid_v7(),
-            request_id: hq.next_uuid_v7(),
-            employee_id: hq.next_uuid_v7(),
+            command_id: hq.mint_id().to_string(),
+            request_id: hq.mint_id().to_string(),
+            employee_id: hq.mint_id().to_string(),
             home_team_id: team_id.to_owned(),
             role_id: None,
             proposal: HireProposalWire {
@@ -2827,11 +2828,11 @@ fn add_person_on_hq(
     name: &str,
     handle: &str,
 ) -> String {
-    let id = hq.next_uuid_v7();
+    let id = hq.mint_id().to_string();
     let req = Request::new::<org_proto::org::MemberAddPerson>(
         20,
         &org_proto::org::MemberAddPersonParams {
-            command_id: hq.next_uuid_v7(),
+            command_id: hq.mint_id().to_string(),
             member_id: id.clone(),
             name: name.into(),
             contact: None,
@@ -2914,7 +2915,7 @@ fn task141_satellite_tracks_owner_handover_across_reconnect_and_offline_restart(
     let upd_team = Request::new::<TeamSetLead>(
         22,
         &TeamSetLeadParams {
-            command_id: hq.next_uuid_v7(),
+            command_id: hq.mint_id().to_string(),
             team_id: team_id.clone(),
             expected_version: team_rev,
             lead_member_id: Some(charlie.clone()),
@@ -3038,7 +3039,7 @@ fn verify_post_handover_convergence_and_offline_restart(
     let deact = Request::new::<MemberRemove>(
         23,
         &MemberRemoveParams {
-            command_id: hq_bob.next_uuid_v7(),
+            command_id: hq_bob.mint_id().to_string(),
             member_id: alice.to_owned(),
             expected_version: alice_ver,
         },

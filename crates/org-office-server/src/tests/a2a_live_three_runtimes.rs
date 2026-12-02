@@ -219,7 +219,7 @@ fn allow_claude_control_request(stdin: &mut std::process::ChildStdin, v: &Value)
 fn run_claude_live_turn(env: &RuntimeEnv<'_>, prompt: &str) -> String {
     wait_for_idle_session(env.node, env.employee_id);
     let claude_bin = find_on_path("claude");
-    let run_id = format!("live-claude-{}", env.node.office.next_uuid_v7());
+    let run_id = format!("live-claude-{}", env.node.office.mint_id());
     let sess_id = format!("sess-claude-{}", env.handle);
     let binding = env
         .node
@@ -412,7 +412,7 @@ fn handle_codex_live_frame(
 
 fn run_codex_live_turn(env: &RuntimeEnv<'_>, prompt: &str) -> String {
     wait_for_idle_session(env.node, env.employee_id);
-    let run_id = format!("live-codex-{}", env.node.office.next_uuid_v7());
+    let run_id = format!("live-codex-{}", env.node.office.mint_id());
     let sess_id = format!("sess-codex-{}", env.handle);
     let binding = env
         .node
@@ -461,7 +461,7 @@ fn run_codex_live_turn(env: &RuntimeEnv<'_>, prompt: &str) -> String {
 fn run_agy_live_turn(env: &RuntimeEnv<'_>, prompt: &str) -> String {
     wait_for_idle_session(env.node, env.employee_id);
     let agy_bin = find_on_path("agy");
-    let run_id = format!("live-agy-{}", env.node.office.next_uuid_v7());
+    let run_id = format!("live-agy-{}", env.node.office.mint_id());
     let sess_id = format!("sess-agy-{}", env.handle);
     let binding = env
         .node
@@ -624,7 +624,7 @@ fn live_three_runtimes_claude_codex_and_agy_cross_office_a2a_ring() {
         .chat_send(
             &owner,
             ChatSendParams {
-                id: hq.next_uuid_v7(),
+                id: hq.mint_id().to_string(),
                 to: "claude-ada".into(),
                 kind: "msg".into(),
                 priority: None,

@@ -65,12 +65,12 @@ fn staged(office: &Office, actor: &str, name: &str, bytes: &[u8]) -> String {
 }
 
 fn add_person(hq: &Office, owner: &str, name: &str, handle: &str) -> String {
-    let member = hq.next_uuid_v7();
+    let member = hq.mint_id().to_string();
     let team = hq.org_snapshot().unwrap().teams[0].id.clone();
     hq.submit_org(
         owner,
         OrgCommand::MemberAddPerson(MemberAddPersonParams {
-            command_id: hq.next_uuid_v7(),
+            command_id: hq.mint_id().to_string(),
             member_id: member.clone(),
             name: name.into(),
             handle: Some(handle.into()),
@@ -89,7 +89,7 @@ fn answer_file(hq: &Office, owner: &str, whom: &str, bytes: &[u8]) -> String {
         .msg_ask(
             owner,
             ChatAskParams {
-                id: hq.next_uuid_v7(),
+                id: hq.mint_id().to_string(),
                 to: whom.into(),
                 body: Some("Which draft?".into()),
                 subject: None,
@@ -149,7 +149,7 @@ fn federation_serves_a_satellite_the_file_of_an_hq_message_or_answer_and_never_a
         .chat_send(
             &owner,
             ChatSendParams {
-                id: hq.next_uuid_v7(),
+                id: hq.mint_id().to_string(),
                 to: "ben".into(),
                 kind: "msg".into(),
                 priority: None,
@@ -207,7 +207,7 @@ fn federation_serves_a_satellite_the_file_of_an_hq_message_or_answer_and_never_a
         .attachment_attach(
             &owner,
             AttachmentAttachParams {
-                command_id: hq.next_uuid_v7(),
+                command_id: hq.mint_id().to_string(),
                 upload_id: Some(secret),
                 source_attachment_id: None,
                 target_kind: AttachmentTargetKind::UserPrivate,
