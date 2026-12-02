@@ -75,6 +75,8 @@ fn vendor_spec(runtime: &str, mode: PermissionMode) -> SessionSpec {
 
 fn vendor_ctx(binary: &str, resume: Option<&str>) -> LaunchContext {
     LaunchContext {
+        verified_system_run_alias: None,
+        verified_read_deny_coverage: Default::default(),
         runtime_path: PathBuf::from(format!("/usr/local/bin/{binary}")),
         runtime_version: None,
         runtime_dir: sp("/office/agents/acp-dev/runtime"),

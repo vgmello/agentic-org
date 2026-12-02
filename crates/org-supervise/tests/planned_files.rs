@@ -16,6 +16,8 @@ fn path(p: &Path) -> SpecPath {
 
 fn context(root: &Path) -> LaunchContext {
     LaunchContext {
+        verified_system_run_alias: None,
+        verified_read_deny_coverage: Default::default(),
         runtime_path: "/bin/cat".into(),
         runtime_version: None,
         runtime_dir: path(root),

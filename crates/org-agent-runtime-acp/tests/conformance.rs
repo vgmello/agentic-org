@@ -77,6 +77,8 @@ fn sample_spec() -> SessionSpec {
 
 fn sample_ctx() -> LaunchContext {
     LaunchContext {
+        verified_system_run_alias: None,
+        verified_read_deny_coverage: Default::default(),
         runtime_path: PathBuf::from("/usr/local/bin/agy"),
         runtime_version: Some("1.5.17".to_owned()),
         runtime_dir: sp("/office/agents/ada/runtime"),

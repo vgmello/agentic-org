@@ -97,12 +97,13 @@ pub(super) fn require_disk(_dir: &File, _path: &Path) -> Result<(), FilesystemRe
 
 pub(super) use super::beneath::{open_regular_beneath, write_regular_beneath};
 pub(super) use super::shared::{
-    create_owner_only_dir, create_owner_only_dir_all, create_symlink, effective_uid,
-    ensure_symlink_at, is_safe_executable_file, open_nofollow_ro, open_or_create_owner_only_child,
-    open_owner_only_child, open_owner_only_dir, remove_symlink_at, resolve_safe_executable_file,
-    set_owner_only_dir, set_owner_read_only_dir, set_owner_read_only_dir_handle,
-    verify_owner_only_ancestors, verify_owner_only_dir, verify_owner_only_file,
-    write_owner_only_file, write_owner_read_only_file, write_owner_read_only_file_at,
+    create_owner_only_child, create_owner_only_dir, create_owner_only_dir_all, create_symlink,
+    effective_uid, ensure_symlink_at, entry_name, is_safe_executable_file, open_nofollow_ro,
+    open_or_create_owner_only_child, open_owner_only_child, open_owner_only_dir,
+    remove_empty_child, remove_symlink_at, resolve_safe_executable_file, set_owner_only_dir,
+    set_owner_read_only_dir, set_owner_read_only_dir_handle, verify_owner_only_ancestors,
+    verify_owner_only_dir, verify_owner_only_file, write_owner_only_file,
+    write_owner_read_only_file, write_owner_read_only_file_at,
 };
 
 pub(super) fn paths_case_insensitive_by_default() -> bool {
@@ -111,6 +112,10 @@ pub(super) fn paths_case_insensitive_by_default() -> bool {
 
 pub(super) fn has_macos_private_root_aliases() -> bool {
     true
+}
+
+pub(super) fn system_run_alias_is_read_only(_writable_roots: &[&std::path::Path]) -> bool {
+    false
 }
 
 #[cfg(test)]
