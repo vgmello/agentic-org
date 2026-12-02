@@ -4,6 +4,7 @@ import { emptyOrg, sampleOrg } from '$lib/modules/organization/sample';
 import { createMockChat } from '../../../../e2e/fakes/modules/chat';
 import { minutesAfter, NOW } from './testkit';
 import type { ChatCall } from './types';
+import { chatSender, type ChatApi } from './api';
 
 const orgOf = (empty = false): Pick<OrgApi, 'view'> => ({
 	view: async () => ({ snapshot: empty ? emptyOrg() : sampleOrg('office-1'), sample: true })
@@ -140,5 +141,22 @@ describe('the mock chat office', () => {
 		expect((await api.snapshot('b')).state.messages.some((m) => m.body === 'only in a')).toBe(
 			false
 		);
+	});
+});
+
+describe('chatSender', () => {
+	it('sends a chat message with a lowercase UUIDv7 id, the only form the office accepts', async () => {
+		const command = vi.fn(async () => ({ id: 'm1', conversation_id: 'c1' }));
+		await chatSender({ command } as unknown as ChatApi)('o')({
+			method: 'msg.send',
+			conversation_id: 'c1',
+			kind: 'msg',
+			body: 'hi'
+		});
+		expect((command.mock.calls[0] as unknown[])[1]).toMatchObject({
+			change_id: expect.stringMatching(
+				/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+			)
+		});
 	});
 });

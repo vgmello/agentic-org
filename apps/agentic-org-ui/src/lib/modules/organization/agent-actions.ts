@@ -1,6 +1,6 @@
 import { isBuiltInAgent, toAppError } from '$lib/proto';
 import type { AgentRuntime, AppError, Member, RunMode } from '$lib/proto';
-import { newStableId } from './commands';
+import { newId } from './commands';
 import type { OrgSession } from './session';
 
 export interface StepResult {
@@ -52,7 +52,7 @@ export async function addAgent(
 	input: NewAgentInput,
 	teamName: (id: string) => string = (id) => id
 ): Promise<NewAgentResult> {
-	const memberId = newStableId();
+	const memberId = newId();
 	const created = await attempt(`Add ${input.name}`, () =>
 		api.command({
 			method: 'member.add_agent',
@@ -91,7 +91,7 @@ export async function addAgent(
 					params: {
 						membership_id: me.id,
 						expected_version: me.version,
-						new_membership_id: newStableId(),
+						new_membership_id: newId(),
 						to_team_id: teamId
 					}
 				});
@@ -248,7 +248,7 @@ export async function moveMemberToTeam(
 		params: {
 			membership_id: current.id,
 			expected_version: current.version,
-			new_membership_id: newStableId(),
+			new_membership_id: newId(),
 			to_team_id: toTeamId
 		}
 	});
@@ -270,7 +270,7 @@ export async function moveMemberToTeam(
 				params: {
 					membership_id: now.id,
 					expected_version: now.version,
-					new_membership_id: newStableId(),
+					new_membership_id: newId(),
 					to_team_id: fromTeamId
 				}
 			});

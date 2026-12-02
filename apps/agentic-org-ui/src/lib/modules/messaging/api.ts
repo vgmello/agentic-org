@@ -42,7 +42,7 @@ export interface ChatApi {
 	subscribeConversationDenials?(organizationId: string, listener: (id: string) => void): () => void;
 }
 
-/** A call without its change id, which `chatSender` adds (one fresh ULID per call). */
+/** A call without its change id, which `chatSender` adds (one fresh UUIDv7 per call). */
 export type ChatDraft = ChatCall extends infer C
 	? C extends unknown
 		? Omit<C, 'change_id'>

@@ -10,7 +10,7 @@ import { readJsonObject, readOfficeList, readResponse } from '$lib/platform/http
 import { readOrganizationsList, type OrganizationView } from '$lib/platform/organizations/readers';
 import { unavailableCall } from '$lib/platform/unavailable-api';
 import type { OrgApi } from '$lib/modules/organization/api';
-import { newStableId } from '$lib/modules/organization/commands';
+import { newId } from '$lib/modules/organization/commands';
 import { readRoleRecordWithId } from '$lib/modules/roles/wire';
 import type { WorkItemsApi } from '$lib/modules/workitems/api';
 import type { TaskRow } from '$lib/modules/workitems/types';
@@ -43,7 +43,7 @@ export function createHttpMembersApi({
 	orgApi,
 	workItemsApi,
 	session,
-	newEntityId = newStableId
+	newEntityId = newId
 }: {
 	http: GatewayHttpTransport;
 	orgApi: Pick<OrgApi, 'view' | 'command'>;

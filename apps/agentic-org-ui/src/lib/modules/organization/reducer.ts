@@ -79,9 +79,9 @@ const ID_MAX = 64;
 const AGENT_TEXT_MAX = 200;
 // eslint-disable-next-line no-control-regex
 const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
-/** A command id is a ULID in its canonical form: 26 uppercase Crockford characters, the first 0 to 7 (HQ keeps each answer under it). */
-const ULID = /^[0-7][0-9A-HJKMNP-TV-Z]{25}$/;
-export const badCommandId = (id: string | undefined) => id !== undefined && !ULID.test(id);
+/** A command id is a lowercase UUIDv7, as HQ requires (it keeps each answer under it). */
+const UUID_V7 = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+export const badCommandId = (id: string | undefined) => id !== undefined && !UUID_V7.test(id);
 export const badId = (id: string | undefined) =>
 	id !== undefined && (id === '' || [...id].length > ID_MAX || CONTROL.test(id));
 const badText = (t: string | undefined) =>
@@ -115,7 +115,7 @@ export function wellFormed(c: OrgCommand) {
 			])
 		: [];
 	if (badCommandId(p.command_id as string | undefined))
-		fail('invalid_request', "The command id isn't a valid ULID.");
+		fail('invalid_request', "The command id isn't a lowercase UUIDv7.");
 	if (idKeys.some((k) => badId(p[k] as string | undefined)) || nested.some((id) => badId(id)))
 		fail('invalid_request', "An id in that request isn't valid.");
 }
