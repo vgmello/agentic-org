@@ -40,7 +40,8 @@ function decodeBlocker(
 		case 'approval': {
 			const approval = asNonEmptyStr(r.approval_id);
 			const tool = asNonEmptyStr(r.tool);
-			// The Inbox item reference is `{office}:tool_approval:{member}:{approval}` (approvals_source.rs).
+			// shortcut: rebuilds approvals_source.rs's Inbox reference `{office}:tool_approval:{member}:{approval}`;
+			// use run.blocker.inbox_ref once the backend sends it (TASK-376).
 			const office = agent?.office_id;
 			if (!approval || !tool) return undefined;
 			return office
