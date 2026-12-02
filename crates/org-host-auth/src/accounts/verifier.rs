@@ -44,7 +44,7 @@ impl Verifier {
 impl Drop for Verifier {
     fn drop(&mut self) {
         let mut bytes = std::mem::take(&mut self.0).into_bytes();
-        crate::secrets::zero(&mut bytes);
+        org_proto::zero_bytes(&mut bytes);
         #[cfg(test)]
         tests::observe_clear(&bytes);
     }

@@ -3,7 +3,7 @@
 //! `org-host`; `org-host-sqlite/tests/conformance.rs` runs the exact same 7 cases against
 //! SQLite `HostDb`.
 
-use super::memory::MemoryAccounts;
+use crate::accounts::store::memory::MemoryAccounts;
 use crate::hostdb::memory::MemoryHostStore;
 use crate::test_support::conformance::accounts::{self, AccountStoreCase, INSTANCE, NOW};
 

@@ -202,8 +202,8 @@ pub fn the_digest_is_bound_to_the_instance_and_kind(
     let token = Token::parse(&"A".repeat(43)).unwrap();
     let here = LinkDigest::of(INSTANCE, REG, &token);
     assert_ne!(here, LinkDigest::of(OTHER_INSTANCE, REG, &token));
-    assert_eq!(here.0, digest(INSTANCE, REG.as_str(), &token.0));
-    assert_ne!(here.0, digest(INSTANCE, "invitation", &token.0));
+    assert_eq!(here.0, digest(INSTANCE, REG.as_str(), token.raw_bytes()));
+    assert_ne!(here.0, digest(INSTANCE, "invitation", token.raw_bytes()));
     // Fixed vector: SHA-256 over length-prefixed domain, instance and kind, then
     // the 32 zero token bytes.
     let mut input = Vec::new();
@@ -311,7 +311,7 @@ pub fn token_text_round_trips_and_debug_hides_it() {
         let text = token.encode();
         assert_eq!(text.len(), 43);
         assert!(text.bytes().all(|b| ALPHABET.contains(&b)));
-        assert_eq!(Token::parse(&text).unwrap().0, token.0);
+        assert_eq!(Token::parse(&text).unwrap().raw_bytes(), token.raw_bytes());
         assert_eq!(format!("{token:?}"), "Token(..)");
     }
 }

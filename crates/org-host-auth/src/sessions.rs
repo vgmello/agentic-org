@@ -20,10 +20,8 @@
 
 use sha2::{Digest as _, Sha256};
 
-#[cfg(test)]
-pub(crate) mod contract_tests;
-#[cfg(test)]
-pub(crate) mod memory;
+#[cfg(any(test, feature = "test-support"))]
+pub mod memory;
 
 /// Host-wide bound on stored browser sessions (D8). Expired sessions are reaped
 /// before a new one is refused.
@@ -146,7 +144,7 @@ impl NewSession {
         origin: Origin,
     ) -> Result<Self, StoreError> {
         Ok(Self {
-            id: crate::ids::uuid_v7().map_err(|_| StoreError::Unavailable)?,
+            id: crate::uuid_v7().map_err(|_| StoreError::Unavailable)?,
             account_id: account_id.to_owned(),
             cookie,
             proof,

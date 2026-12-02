@@ -16,12 +16,12 @@ struct Row {
     state: &'static str,
 }
 
-pub(crate) struct MemoryLinks {
+pub struct MemoryLinks {
     instance_id: String,
     rows: Mutex<Vec<Row>>,
 }
 impl MemoryLinks {
-    pub(crate) fn new(instance_id: &str) -> Self {
+    pub fn new(instance_id: &str) -> Self {
         Self {
             instance_id: instance_id.to_owned(),
             rows: Mutex::new(Vec::new()),

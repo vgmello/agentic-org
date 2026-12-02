@@ -32,12 +32,12 @@ struct State {
     high_ms: i64,
 }
 
-pub(crate) struct MemoryAccounts {
+pub struct MemoryAccounts {
     links: MemoryLinks,
     state: Mutex<State>,
 }
 impl MemoryAccounts {
-    pub(crate) fn new(instance_id: &str, clock_high_ms: i64) -> Self {
+    pub fn new(instance_id: &str, clock_high_ms: i64) -> Self {
         Self {
             links: MemoryLinks::new(instance_id),
             state: Mutex::new(State {
@@ -48,11 +48,11 @@ impl MemoryAccounts {
         }
     }
     /// The registration links this store redeems.
-    pub(crate) fn links(&self) -> &MemoryLinks {
+    pub fn links(&self) -> &MemoryLinks {
         &self.links
     }
     /// Tests only: revokes an account, as an administrator would.
-    pub(crate) fn revoke(&self, account_id: &AccountId) {
+    pub fn revoke(&self, account_id: &AccountId) {
         let mut state = self.state.lock().unwrap();
         for account in &mut state.accounts {
             if account.account_id == *account_id {

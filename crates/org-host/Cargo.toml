@@ -8,10 +8,11 @@ publish.workspace = true
 
 [features]
 # Exposes fixtures only to the agentic-org composition integration tests.
-test-support = ["org-host-tls/test-support", "org-host-release/test-support"]
+test-support = ["org-host-auth/test-support", "org-host-tls/test-support", "org-host-release/test-support"]
 
 [dependencies]
 argon2.workspace = true
+org-host-auth = { path = "../org-host-auth" }
 org-host-control = { path = "../../crates/org-host-control" }
 org-host-release = { path = "../org-host-release" }
 org-host-tls = { path = "../org-host-tls" }
@@ -32,11 +33,10 @@ serde_json.workspace = true
 sha2.workspace = true
 hmac.workspace = true
 libc.workspace = true
-caseless = "=0.2.2"
-unicode-normalization = "=0.1.26"
 ring = "=0.17.14"
 
 [dev-dependencies]
+org-host-auth = { path = "../org-host-auth", features = ["test-support"] }
 org-host-tls = { path = "../org-host-tls", features = ["test-support"] }
 # Test locations and the flush steps the platform counted (`dirs::testing`, `fs::testing`).
 org-platform = { path = "../org-platform", features = ["test-support"] }

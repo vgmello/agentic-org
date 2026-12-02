@@ -3,10 +3,10 @@
 //! `org-host`; `org-host-sqlite/tests/conformance.rs` runs the exact same 14 cases against
 //! SQLite `HostDb`.
 
-use super::memory::MemorySessions;
-use super::BrowserSessions;
 use crate::accounts::verifier::Verifier;
 use crate::hostdb::memory::MemoryHostStore;
+use crate::sessions::memory::MemorySessions;
+use crate::sessions::BrowserSessions;
 use crate::test_support::conformance::sessions::{self, ALICE, BOB, INSTANCE, NOW, PHC};
 
 fn memory_host_store() -> MemoryHostStore {

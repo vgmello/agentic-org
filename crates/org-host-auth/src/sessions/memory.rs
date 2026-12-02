@@ -23,12 +23,12 @@ struct State {
 
 /// Sessions held in memory. Like the registry's foreign key, only accounts
 /// named at construction can hold a session.
-pub(crate) struct MemorySessions {
+pub struct MemorySessions {
     accounts: BTreeSet<String>,
     state: Mutex<State>,
 }
 impl MemorySessions {
-    pub(crate) fn new(accounts: &[&str], clock_high_ms: i64) -> Self {
+    pub fn new(accounts: &[&str], clock_high_ms: i64) -> Self {
         Self {
             accounts: accounts.iter().map(|a| (*a).to_owned()).collect(),
             state: Mutex::new(State {

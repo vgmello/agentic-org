@@ -18,10 +18,8 @@ use super::rules::Username;
 use crate::accounts::verifier::Verifier;
 use crate::links::{Refused, Token};
 
-#[cfg(test)]
-mod contract_tests;
-#[cfg(test)]
-pub(crate) mod memory;
+#[cfg(any(test, feature = "test-support"))]
+pub mod memory;
 
 /// The per-login key's delay ceiling: 15 minutes (the existing schedule).
 pub const LOGIN_DELAY_CAP_MS: i64 = 900_000;
@@ -111,7 +109,7 @@ pub struct NewAccount {
 }
 impl NewAccount {
     pub fn new(username: Username, verifier: Verifier) -> Result<Self, StoreError> {
-        let id = crate::ids::uuid_v7().map_err(|_| StoreError::Unavailable)?;
+        let id = crate::uuid_v7().map_err(|_| StoreError::Unavailable)?;
         Ok(Self {
             account_id: AccountId::parse(&id).map_err(|_| StoreError::Unavailable)?,
             username,

@@ -17,15 +17,13 @@ use ring::rand::{SecureRandom as _, SystemRandom};
 use sha2::{Digest as _, Sha256};
 use zeroize::{Zeroize as _, Zeroizing};
 
-#[cfg(test)]
-mod contract_tests;
-#[cfg(test)]
-pub(crate) mod memory;
+#[cfg(any(test, feature = "test-support"))]
+pub mod memory;
 
 /// How long a registration link stays redeemable.
 pub const REGISTRATION_TTL_MS: i64 = 24 * 60 * 60 * 1000;
 const DOMAIN: &[u8] = b"agentic-org/link/v1";
-pub(crate) const TOKEN_BYTES: usize = 32;
+pub const TOKEN_BYTES: usize = 32;
 /// Unpadded base64url length of `TOKEN_BYTES`.
 const TOKEN_TEXT_LEN: usize = 43;
 const SUBJECT_MAX: usize = 128;
@@ -75,7 +73,7 @@ impl Subject {
 
 /// The link secret. It is returned once, to the caller that issued it, and is
 /// never stored or logged. Its bytes are zeroed when it is dropped.
-pub struct Token(pub(crate) [u8; TOKEN_BYTES]);
+pub struct Token([u8; TOKEN_BYTES]);
 impl Drop for Token {
     fn drop(&mut self) {
         self.0.zeroize();
@@ -83,7 +81,7 @@ impl Drop for Token {
 }
 impl zeroize::ZeroizeOnDrop for Token {}
 impl Token {
-    pub(crate) fn generate() -> io::Result<Self> {
+    pub fn generate() -> io::Result<Self> {
         let mut bytes = [0u8; TOKEN_BYTES];
         SystemRandom::new()
             .fill(&mut bytes)
@@ -106,6 +104,10 @@ impl Token {
     pub fn encode(&self) -> Zeroizing<String> {
         base64url_encode(&self.0)
     }
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn raw_bytes(&self) -> &[u8; TOKEN_BYTES] {
+        &self.0
+    }
 }
 impl std::fmt::Debug for Token {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -122,10 +124,15 @@ impl LinkDigest {
     /// 32 raw token bytes and every `len` a 4-byte big-endian byte count. The
     /// length prefixes give every variable field an explicit boundary.
     pub fn of(instance_id: &str, kind: LinkKind, token: &Token) -> Self {
-        Self(digest(instance_id, kind.as_str(), &token.0))
+        Self(digest_inner(instance_id, kind.as_str(), &token.0))
     }
 }
-pub(crate) fn digest(instance_id: &str, kind: &str, token: &[u8; TOKEN_BYTES]) -> [u8; 32] {
+#[cfg(any(test, feature = "test-support"))]
+pub fn digest(instance_id: &str, kind: &str, token: &[u8; TOKEN_BYTES]) -> [u8; 32] {
+    digest_inner(instance_id, kind, token)
+}
+
+fn digest_inner(instance_id: &str, kind: &str, token: &[u8; TOKEN_BYTES]) -> [u8; 32] {
     let mut hash = Sha256::new();
     for field in [DOMAIN, instance_id.as_bytes(), kind.as_bytes()] {
         // Fields are bounded far below 4 GiB: the domain and kind are constants
@@ -215,7 +222,7 @@ pub fn issue_with(
     store: impl FnOnce(NewLink<'_>) -> Result<bool, Error>,
 ) -> Result<Option<Issued>, Error> {
     let token = Token::generate()?;
-    let link_id = crate::ids::uuid_v7()?;
+    let link_id = crate::uuid_v7()?;
     let expires_at_ms = now_ms.checked_add(kind.ttl_ms()).ok_or(Error::Invalid)?;
     let stored = store(NewLink {
         link_id: &link_id,
@@ -354,8 +361,7 @@ pub fn redeem_rule(state: &str, expires_at_ms: i64, now_ms: i64) -> Result<(), R
     }
 }
 
-pub(crate) const ALPHABET: &[u8; 64] =
-    b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+pub const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
 fn base64url_encode(bytes: &[u8]) -> Zeroizing<String> {
     // Exact capacity, so the buffer never reallocates and leaves no unzeroed copy.
@@ -373,7 +379,7 @@ fn base64url_encode(bytes: &[u8]) -> Zeroizing<String> {
 }
 /// Strict unpadded base64url: a partial final group must leave its unused low
 /// bits zero (canonical form), so each byte string has exactly one spelling.
-pub(crate) fn base64url_decode(text: &str) -> Option<Zeroizing<Vec<u8>>> {
+pub fn base64url_decode(text: &str) -> Option<Zeroizing<Vec<u8>>> {
     if text.len() % 4 == 1 {
         return None;
     }

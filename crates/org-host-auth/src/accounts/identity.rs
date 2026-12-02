@@ -87,7 +87,7 @@ mod tests {
     #[test]
     fn checked_login_keys_follow_every_pinned_normalization_vector() {
         let vectors: serde_json::Value = serde_json::from_str(include_str!(
-            "../../../../crates/org-host-control/test-vectors/journal.json"
+            "../../../org-host-control/test-vectors/journal.json"
         ))
         .unwrap();
         for case in vectors["login_normalization"].as_array().unwrap() {

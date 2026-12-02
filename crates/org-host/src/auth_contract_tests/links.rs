@@ -3,9 +3,9 @@
 //! `org-host`; `org-host-sqlite/tests/conformance.rs` runs the exact same 16 cases against
 //! SQLite `HostDb`.
 
-use super::memory::MemoryLinks;
-use super::OneTimeLinks;
 use crate::hostdb::memory::MemoryHostStore;
+use crate::links::memory::MemoryLinks;
+use crate::links::OneTimeLinks;
 use crate::test_support::conformance::links::{self, INSTANCE, NOW, OTHER_INSTANCE};
 
 /// Runs `case` against both in-memory adapters for `INSTANCE`.

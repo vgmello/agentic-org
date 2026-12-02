@@ -1761,10 +1761,10 @@ name = "org-host"
 version = "0.0.0"
 dependencies = [
  "argon2",
- "caseless",
  "hmac",
  "libc",
  "opentelemetry-otlp",
+ "org-host-auth",
  "org-host-control",
  "org-host-release",
  "org-host-tls",
@@ -1785,6 +1785,20 @@ dependencies = [
  "sha2",
  "syn 2.0.119",
  "tempfile",
+ "zeroize",
+]
+
+[[package]]
+name = "org-host-auth"
+version = "0.0.0"
+dependencies = [
+ "argon2",
+ "caseless",
+ "org-platform",
+ "org-proto",
+ "ring",
+ "serde_json",
+ "sha2",
  "unicode-normalization",
  "zeroize",
 ]
