@@ -8,7 +8,7 @@ import type {
 import type { OrgApi } from './api';
 import { ready, type OrgCommand, type OrgCommandInput } from './commands';
 import { normalizeKinds } from './model';
-import { applyCommand, badId } from './reducer';
+import { applyCommand, badId, createdIdOf } from './reducer';
 import { emptyOrg, sampleOrg } from './sample';
 
 export interface MockStorage {
@@ -127,9 +127,10 @@ const evaluateCommand = (
 			now: new Date().toISOString(),
 			offices: [officeId]
 		}); // throws HQ's error
+		const id = createdIdOf(command);
 		return {
 			snapshot: next,
-			result: { accepted: { status: 'committed', position: next.position } }
+			result: { accepted: { status: 'committed', position: next.position, ...(id ? { id } : {}) } }
 		};
 	} catch (e) {
 		if (!(e && typeof e === 'object' && 'code' in e && 'source' in e)) throw e;

@@ -161,10 +161,13 @@ describe('createHttpProjectsApi', () => {
 	});
 
 	it('creates a project with UUIDv7 operation_id (even from ULID draft id) and reads back HQ number', async () => {
-		const ids = [PROJ, NEW_TEAM];
 		const submit = vi.fn().mockResolvedValue({
 			status: 200,
-			body: { outcome: 'completed', operation_id: OP, result: {} }
+			body: {
+				outcome: 'completed',
+				operation_id: OP,
+				result: { id: PROJ, owner_team_id: NEW_TEAM }
+			}
 		});
 		const read = vi.fn().mockResolvedValue({
 			status: 200,
@@ -189,8 +192,7 @@ describe('createHttpProjectsApi', () => {
 				command: vi.fn()
 			},
 			instanceId: () => INSTANCE,
-			newId: () => OP,
-			newEntityId: () => ids.shift()!
+			newId: () => OP
 		});
 
 		const created = await api.create(ORG, {
@@ -201,16 +203,11 @@ describe('createHttpProjectsApi', () => {
 			developmentProcessId: null
 		});
 		expect(created).toEqual({ projectId: PROJ, number: 1 });
+		expect(read).toHaveBeenCalledWith(`/api/v1/organizations/${ORG}/projects/${PROJ}`);
 		expect(submit).toHaveBeenCalledWith(`/api/v1/organizations/${ORG}/projects`, {
 			operation_id: OP,
 			scope: { kind: 'organization', instance_id: INSTANCE, org_id: ORG },
-			params: {
-				project_id: PROJ,
-				name: 'Checkout',
-				slug: 'checkout',
-				create_team_id: NEW_TEAM,
-				parent_team_id: ROOT_TEAM
-			}
+			params: { name: 'Checkout', slug: 'checkout', parent_team_id: ROOT_TEAM }
 		});
 	});
 
@@ -262,8 +259,7 @@ describe('createHttpProjectsApi', () => {
 		});
 	});
 
-	it('resolves createOperation via OperationLookup outcome (accepted, completed, rejected) and reuses create_team_id on retry', async () => {
-		const ids = [PROJ, NEW_TEAM, '0193a5c0-0000-7000-8000-000000000009'];
+	it('resolves createOperation via OperationLookup outcome (accepted, completed, rejected) and reuses operation_id on retry', async () => {
 		const ops = [OP, OP_2];
 		const submit = vi
 			.fn()
@@ -278,7 +274,9 @@ describe('createHttpProjectsApi', () => {
 			})
 			.mockResolvedValueOnce({
 				status: 200,
-				body: { result: { kind: 'org', operation_id: OP, outcome: 'completed', result: {} } }
+				body: {
+					result: { kind: 'org', operation_id: OP, outcome: 'completed', result: { id: PROJ } }
+				}
 			})
 			.mockResolvedValueOnce({
 				status: 200,
@@ -314,8 +312,7 @@ describe('createHttpProjectsApi', () => {
 				command: vi.fn()
 			},
 			instanceId: () => INSTANCE,
-			newId: () => ops.shift()!,
-			newEntityId: () => ids.shift()!
+			newId: () => ops.shift()!
 		});
 
 		const draft = {
@@ -326,7 +323,7 @@ describe('createHttpProjectsApi', () => {
 			developmentProcessId: null
 		};
 		await expect(api.create(ORG, draft)).rejects.toMatchObject({ code: OUTCOME_UNKNOWN });
-		// Retry under the same operationId reuses operation_id, project_id, and create_team_id.
+		// Retry under the same draft operationId reuses operation_id and params.
 		await expect(api.create(ORG, draft)).rejects.toMatchObject({ code: OUTCOME_UNKNOWN });
 		expect(submit.mock.calls[0]).toEqual(submit.mock.calls[1]);
 

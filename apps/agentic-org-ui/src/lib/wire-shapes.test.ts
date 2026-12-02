@@ -23,7 +23,7 @@ const exact =
 	) =>
 		keys;
 const keys = {
-	accepted: exact<CommandAccepted>()(['status', 'position']),
+	accepted: exact<CommandAccepted>()(['status', 'position', 'id', 'owner_team_id']),
 	office: exact<OfficeInfo>()([
 		'id',
 		'organization_id',
@@ -104,7 +104,7 @@ describe('canonical office wire payloads shared with Rust', () => {
 	it('keeps API errors and command outcomes independent of desktop wrappers', () => {
 		expect(Object.keys(wire.api_error).sort()).toEqual(['code', 'message']);
 		expect(API_ERROR_CODES).toContain(wire.api_error.code);
-		expectKeys(wire.command_accepted, keys.accepted);
+		expectKeys(wire.command_accepted, keys.accepted, ['id', 'owner_team_id']);
 		expect(wire.command_accepted.status).toBe('committed');
 		expect(wire.command_accepted.position).toEqual({ epoch: 1, seq: 2 });
 	});

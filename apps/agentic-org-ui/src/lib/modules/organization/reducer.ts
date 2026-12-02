@@ -294,6 +294,13 @@ function detach(s: OrgSnapshot, id: string, manager: string | undefined): OrgSna
 	return { ...s, teams, members };
 }
 
+/** The id HQ mints for what a create makes: this fake engine reuses the create's unique command id. */
+export function createdIdOf(c: OrgCommand): string | undefined {
+	return c.method === 'team.create' || c.method === 'member.add_person'
+		? c.params.command_id
+		: undefined;
+}
+
 /** Apply a command. Returns the next snapshot with its position advanced by one. */
 export function applyCommand(
 	s: OrgSnapshot,
@@ -429,7 +436,6 @@ function applyTeamCommand(s: OrgSnapshot, c: TeamCmd): OrgSnapshot {
 			const p = c.params;
 			if (p.owner_team_id !== undefined) team(s, p.owner_team_id);
 			const name = checkedName(p.name);
-			if (s.teams.some((t) => t.id === p.team_id)) fail('already_exists', 'That team id is taken.');
 			if (siblingTaken(s, p.owner_team_id, name))
 				fail('already_exists', `There's already a team called ${name} here.`);
 			return {
@@ -437,7 +443,7 @@ function applyTeamCommand(s: OrgSnapshot, c: TeamCmd): OrgSnapshot {
 				teams: [
 					...s.teams,
 					{
-						id: p.team_id,
+						id: p.command_id,
 						name,
 						version: 1,
 						...(p.owner_team_id !== undefined ? { owner_team_id: p.owner_team_id } : {})
@@ -600,13 +606,10 @@ function applyMemberAddPerson(
 ): OrgSnapshot {
 	if (p.home_team_id !== undefined) team(s, p.home_team_id);
 	checkText(p.contact);
-	checkNewMemberId(p.member_id);
 	const name = checkedName(p.name);
-	if (s.members.some((m) => m.id === p.member_id))
-		fail('already_exists', 'That person id is taken.');
 	if (handleTaken(s, name)) fail('already_exists', `${name} is already taken as a name here.`);
 	const person: Member = {
-		id: p.member_id,
+		id: p.command_id,
 		kind: 'person',
 		name,
 		version: 1,
