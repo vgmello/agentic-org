@@ -8,6 +8,7 @@
 	import Info from '@lucide/svelte/icons/info';
 	import Unplug from '@lucide/svelte/icons/unplug';
 	import Callout from '$lib/components/Callout.svelte';
+	import { Button } from '$lib/components/ui/button';
 	import { useAttachmentOrgId } from '$lib/components/attachments/context';
 	import { subscribeAttachmentsSessionEnded } from '$lib/platform/http/attachments-runtime';
 	import {
@@ -28,6 +29,8 @@
 	import type { PendingMessage } from '../../types';
 	import { jumpToLatestMessage, type FeedScrollState } from './chat-scroll';
 	import type { ChatMessageActions } from './chat-workspace-actions';
+	import type { MessageLinkStatus } from './chat-location.svelte';
+	import ChatMessageLinkNotice from './ChatMessageLinkNotice.svelte';
 	import ConversationHeader from './ConversationHeader.svelte';
 	import MessageFeed from './MessageFeed.svelte';
 
@@ -67,6 +70,13 @@
 		highlight,
 		typing,
 		compose,
+		leaveMissingThread,
+		messageLinkStatus,
+		onRetryMessageLink,
+		checkingLinkedThread,
+		linkedThreadError,
+		historyError,
+		onRetryHistory,
 		cannotRun,
 		pendingHere,
 		actions,
@@ -116,6 +126,13 @@
 		highlight: string | undefined;
 		typing: string | undefined;
 		compose: ComposerState | undefined;
+		leaveMissingThread?: () => void;
+		messageLinkStatus?: MessageLinkStatus;
+		onRetryMessageLink: () => void;
+		checkingLinkedThread: boolean;
+		linkedThreadError?: string;
+		historyError?: string;
+		onRetryHistory: () => Promise<void>;
 		cannotRun: readonly string[];
 		pendingHere: PendingMessage[];
 		actions: ChatMessageActions;
@@ -249,6 +266,17 @@
 		</Callout>
 	{/if}
 
+	{#if historyError && !leaveMissingThread}
+		<Callout role="status" data-testid="chat-history-error" class="mx-4 mb-3">
+			<div class="flex flex-wrap items-center justify-between gap-2">
+				<p>{historyError}</p>
+				<Button type="button" variant="outline" size="sm" onclick={() => void onRetryHistory()}>
+					Retry messages
+				</Button>
+			</div>
+		</Callout>
+	{/if}
+
 	<MessageFeed
 		bind:listEl
 		{searching}
@@ -303,7 +331,33 @@
 		</div>
 	{/if}
 
-	{#if conversation && !searching}
+	{#if messageLinkStatus}
+		<ChatMessageLinkNotice status={messageLinkStatus} onRetry={onRetryMessageLink} />
+	{:else if leaveMissingThread && checkingLinkedThread}
+		<Callout role="status" data-testid="chat-thread-loading" class="mx-4 mb-3">
+			Opening thread…
+		</Callout>
+	{:else if linkedThreadError}
+		<Callout role="status" data-testid="chat-thread-retry" class="mx-4 mb-3">
+			<div class="flex flex-wrap items-center justify-between gap-2">
+				<p>{linkedThreadError}</p>
+				<Button type="button" variant="outline" size="sm" onclick={() => void onRetryHistory()}>
+					Retry
+				</Button>
+			</div>
+		</Callout>
+	{:else if leaveMissingThread}
+		<Callout role="status" data-testid="chat-thread-unavailable" class="mx-4 mb-3">
+			<div class="flex flex-wrap items-center justify-between gap-2">
+				<p>This thread is unavailable.</p>
+				{#if conversation}
+					<Button type="button" variant="outline" size="sm" onclick={() => leaveMissingThread?.()}>
+						Continue in conversation
+					</Button>
+				{/if}
+			</div>
+		</Callout>
+	{:else if conversation && !searching}
 		<div class="px-5 pb-1 text-xs/5 text-fg-muted" aria-live="polite" data-testid="typing">
 			{typing ?? ' '}
 		</div>

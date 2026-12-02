@@ -187,6 +187,38 @@ describe('modal-back legacy (!window.navigation) path', () => {
 		unregister();
 	});
 
+	it('closes stacked modals in order and skips one removed underneath them', async () => {
+		const before = 'http://localhost/teams';
+		const current = 'http://localhost/activity';
+		const env = await setup(before, { 'sveltekit:history': 1 });
+		env.setEntry(current, { 'sveltekit:history': 2 }, 2);
+		env.noteModalBackNavigation();
+		const outer = vi.fn();
+		const removed = vi.fn();
+		const top = vi.fn();
+		const stopOuter = env.registerModalBack(outer);
+		const stopRemoved = env.registerModalBack(removed);
+		const stopTop = env.registerModalBack(top);
+		stopRemoved();
+
+		function returnFromBack() {
+			expect(env.dispatchPopState(before, { 'sveltekit:history': 1 }).stopped).toBe(true);
+			env.flushRaf();
+			expect(env.dispatchPopState(current, { 'sveltekit:history': 2 }).stopped).toBe(true);
+			env.flushRaf();
+		}
+
+		returnFromBack();
+		expect(top).toHaveBeenCalledOnce();
+		expect(outer).not.toHaveBeenCalled();
+		stopTop();
+		returnFromBack();
+		expect(outer).toHaveBeenCalledOnce();
+		expect(removed).not.toHaveBeenCalled();
+		stopOuter();
+		expect(env.dispatchPopState(before, { 'sveltekit:history': 1 }).stopped).toBe(false);
+	});
+
 	it('handles open modal -> Forward -> Back cleanly by advancing modal baseline', async () => {
 		const env = await setup('http://localhost/projects', { 'sveltekit:history': 1 }, 1);
 		env.setEntry('http://localhost/work', { 'sveltekit:history': 2 }, 2);

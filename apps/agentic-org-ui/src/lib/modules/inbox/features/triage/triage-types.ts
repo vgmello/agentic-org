@@ -127,6 +127,13 @@ export interface TriageItem {
 	};
 }
 
+export function queueProjectLabel(item: TriageItem): string {
+	const count = item.inboxItem?.attachments?.length;
+	return count
+		? `${item.projectName} · ${count} ${count === 1 ? 'attachment' : 'attachments'}`
+		: item.projectName;
+}
+
 export interface TriageFilterOptions {
 	tab: TriageTab;
 	urgentOnly: boolean;

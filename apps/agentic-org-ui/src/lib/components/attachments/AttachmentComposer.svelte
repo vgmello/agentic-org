@@ -19,6 +19,7 @@
 	import { toAppError } from '$lib/proto';
 	import { useAttachmentOrgId } from './context';
 	import {
+		attachmentLimitMessage,
 		extractClipboardFiles,
 		formatBytes,
 		isRasterImage,
@@ -36,6 +37,7 @@
 		attachButton,
 		retainPreviewsOnUnmount = false,
 		showVisionNote = true,
+		beforeUpload,
 		onItemsChange
 	}: {
 		items?: StagedAttachment[];
@@ -47,6 +49,7 @@
 		/** Keep preview blob: URLs alive on unmount when a parent DraftStore owns their lifecycle. */
 		retainPreviewsOnUnmount?: boolean;
 		showVisionNote?: boolean;
+		beforeUpload?: (signal: AbortSignal) => Promise<void>;
 		onItemsChange?: (next: StagedAttachment[]) => void;
 	} = $props();
 
@@ -133,6 +136,10 @@
 		const controller = new AbortController();
 		controllers[localId] = controller;
 		try {
+			if (beforeUpload) {
+				await beforeUpload(controller.signal);
+				if (controller.signal.aborted || uploadScope !== resetKey) return;
+			}
 			const uploaded = await uploadAttachment(targetOrgId, file, {
 				filename,
 				signal: controller.signal
@@ -187,7 +194,7 @@
 
 		for (const file of list) {
 			if (current.length >= maxItems) {
-				errors.push(`Up to ${maxItems} attachments are allowed per message.`);
+				errors.push(attachmentLimitMessage(maxItems));
 				break;
 			}
 			const check = validateAttachmentFile(file);
@@ -228,6 +235,7 @@
 	}
 
 	export function retry(localId: string): void {
+		if (disabled) return;
 		const target = items.find((entry) => entry.localId === localId);
 		if (!target || !target.file || !orgId) return;
 		patchItem(localId, (entry) => ({ ...entry, status: 'uploading', error: undefined }));
@@ -235,6 +243,7 @@
 	}
 
 	export async function remove(localId: string): Promise<void> {
+		if (disabled) return;
 		const index = items.findIndex((entry) => entry.localId === localId);
 		if (index < 0) return;
 		const key = resetKey;
@@ -331,6 +340,7 @@
 									type="button"
 									class="inline-flex shrink-0 items-center justify-center text-fg-muted hover:text-fg [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11 {focusClass}"
 									aria-label="Retry {item.filename}"
+									{disabled}
 									onclick={() => retry(item.localId)}
 								>
 									<RotateCw class="size-3.5" aria-hidden="true" />
@@ -345,6 +355,7 @@
 							data-attachment-id={item.localId}
 							class="inline-flex shrink-0 items-center justify-center text-fg-muted hover:text-fg [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11 {focusClass}"
 							aria-label="Remove {item.filename}"
+							{disabled}
 							onclick={() => void remove(item.localId)}
 						>
 							<HeroIcon class="text-current" variant="mini" name="x-mark" />

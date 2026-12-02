@@ -165,6 +165,7 @@ fwd_read!(MessagingRead for BoxedTx, BoxedSnapshot {
     conversation_message_page(conversation_id: &Id, filter: crate::messaging::ports::ConversationMessageFilter<'_>, newest: bool, limit: usize) -> Vec<crate::messaging::ports::SequencedMessage>;
     count_conversation_messages(conversation_id: &Id, filter: crate::messaging::ports::ConversationMessageFilter<'_>) -> u64;
     inbox_page(employee_id: &Id, query: crate::messaging::ports::InboxQuery<'_>) -> Vec<crate::messaging::ports::InboxDelivery>;
+    snoozed_inbox_order(employee_id: &Id, query: crate::messaging::ports::InboxQuery<'_>) -> Vec<String>;
     owner_inbox_page(owner: &Id, limit: usize) -> Vec<crate::messaging::ports::InboxDelivery>;
     mailbox_headers(query: crate::messaging::ports::MailboxHeaderQuery<'_>) -> Vec<org_proto::msg::MessageHeader>;
     mailbox_message(message_id: &str) -> Option<crate::messaging::ports::MailboxMessage>;

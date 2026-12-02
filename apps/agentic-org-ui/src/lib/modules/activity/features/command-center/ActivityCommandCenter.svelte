@@ -17,7 +17,7 @@
 	import ActivityProjectToolbar from './ActivityProjectToolbar.svelte';
 	import ActivityStreamPanel from './ActivityStreamPanel.svelte';
 	import AssemblyLineMatrix from './AssemblyLineMatrix.svelte';
-	import { ActivityFeedController } from './activity-feed-controller.svelte';
+	import { ActivityFeedController, setActivityFeed } from './activity-feed-controller.svelte';
 	import {
 		attachPanelEscapeListener,
 		buildExtraLineEvents,
@@ -116,7 +116,6 @@
 			fallbackTarget?.focus();
 		}
 	}
-
 	const feed = new ActivityFeedController({
 		getOrganizationId: () => organizationId,
 		getActiveAllQuery: () => activeAllQuery,
@@ -125,7 +124,7 @@
 		refreshShell: () => shellData.refresh(),
 		onBannerMayDismiss: restoreFocusIfBannerDismissing
 	});
-
+	setActivityFeed(feed);
 	const inboxItems = $derived(feed.inboxPhase === 'ready' ? (feed.directInboxItems ?? []) : []);
 	const inboxSubFailed = $derived(feed.inboxSubFailedOrg === organizationId);
 	const activitySubFailed = $derived(feed.activitySubFailedOrg === organizationId);
@@ -245,24 +244,22 @@
 	$effect(() => {
 		const id = organizationId;
 		void feed.activitySubRetrySeq;
-		let cancelled = false;
+		const request = new AbortController();
 		let unsub: (() => void) | undefined;
 		void activityApi
-			.subscribe(id, (row) => {
-				if (!cancelled) feed.handleLiveRow(row);
-			})
+			.subscribe(id, () => feed.onActivityChanged(id), request.signal)
 			.then((stop) => {
-				if (cancelled) stop();
+				if (request.signal.aborted) stop();
 				else {
 					unsub = stop;
 					feed.onActivitySubscribed(id);
 				}
 			})
 			.catch(() => {
-				if (!cancelled) feed.onActivitySubscribeFailed(id);
+				if (!request.signal.aborted) feed.onActivitySubscribeFailed(id);
 			});
 		return () => {
-			cancelled = true;
+			request.abort();
 			unsub?.();
 		};
 	});
@@ -437,28 +434,30 @@
 					/>
 				{:else}
 					<div class="activity-stream-pad">
-						<ActivityStreamPanel
-							entries={mergedStreamEntries}
-							{decisionEntries}
-							needsYouCount={model.streamNeedsYouCount}
-							openInboxCount={feed.inboxPhase === 'ready' ? model.openInboxCount : 0}
-							actionableWorkCount={workPhase === 'ready' ? model.actionableWorkCount : 0}
-							bottleneck={model.bottleneck}
-							bind:activeFilter={streamFilter}
-							showTabs={false}
-							projectScope={isProjectMode}
-							nowMs={feed.nowMs}
-							feedPhase={feed.feedPhase}
-							feedError={feed.feedError}
-							feedMore={feed.feedMore}
-							decisionPhase={feed.decisionPhase}
-							decisionError={feed.decisionError}
-							decisionMore={feed.decisionMore}
-							inboxPhase={feed.inboxPhase}
-							{workPhase}
-							onRetry={() => feed.retryFeed()}
-							onRetryDecisions={() => feed.retryDecisions()}
-						/>
+						{#key organizationId}
+							<ActivityStreamPanel
+								entries={mergedStreamEntries}
+								{decisionEntries}
+								needsYouCount={model.streamNeedsYouCount}
+								openInboxCount={feed.inboxPhase === 'ready' ? model.openInboxCount : 0}
+								actionableWorkCount={workPhase === 'ready' ? model.actionableWorkCount : 0}
+								bottleneck={model.bottleneck}
+								bind:activeFilter={streamFilter}
+								showTabs={false}
+								projectScope={isProjectMode}
+								nowMs={feed.nowMs}
+								feedPhase={feed.feedPhase}
+								feedError={feed.feedError}
+								feedMore={feed.feedMore}
+								decisionPhase={feed.decisionPhase}
+								decisionError={feed.decisionError}
+								decisionMore={feed.decisionMore}
+								inboxPhase={feed.inboxPhase}
+								{workPhase}
+								onRetry={() => feed.retryFeed()}
+								onRetryDecisions={() => feed.retryDecisions()}
+							/>
+						{/key}
 					</div>
 				{/if}
 			</div>

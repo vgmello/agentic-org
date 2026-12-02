@@ -1,5 +1,7 @@
 import { appSession } from '$lib/platform/auth/app-session.svelte';
+import { organizationFeedCursor, organizationFeedPosition } from '$lib/platform/http/event-cursor';
 import { unavailableCall } from '$lib/platform/unavailable-api';
+import type { Position } from '$lib/proto';
 import { orgApi } from '$lib/modules/organization/api';
 import { workItemsApi } from '$lib/modules/workitems/api';
 import { createHttpProjectsApi } from './http-api';
@@ -10,6 +12,7 @@ import type {
 	NewProject,
 	ProcessPreview,
 	ProjectDetail,
+	ProjectFileAccess,
 	ProjectsOverview,
 	ProjectTeamView,
 	RepositoryChoice,
@@ -25,6 +28,11 @@ import type {
 export interface ProjectsApi {
 	list(organizationId: string, signal?: AbortSignal): Promise<ProjectsOverview>;
 	project(organizationId: string, projectId: string, signal?: AbortSignal): Promise<ProjectDetail>;
+	fileAccess(
+		organizationId: string,
+		projectId: string,
+		signal: AbortSignal
+	): Promise<ProjectFileAccess>;
 	team(organizationId: string, projectId: string, signal?: AbortSignal): Promise<ProjectTeamView>;
 	/** Newest first. */
 	activity(
@@ -94,6 +102,34 @@ function signedInSession() {
 	return appSession.state.kind === 'signed-in' ? appSession.state.session : undefined;
 }
 
+/**
+ * Watches the organization feed for anything that may change Project Files write access. `onInvalidated` gets the
+ * new log position for an organization change, nothing for a resync, and nothing once ready when no `position` was
+ * known to resume from. Returns the unsubscribe.
+ */
+export function watchProjectFilesAccess(
+	organizationId: string,
+	position: Position | undefined,
+	onInvalidated: (position?: Position) => void
+) {
+	const session = signedInSession();
+	if (!session) return () => {};
+	return appSession.controller().subscribeEvents(
+		[
+			{
+				scope: { kind: 'organization', instance_id: session.instance_id, org_id: organizationId },
+				feed: 'organization',
+				...(position && { cursor: organizationFeedCursor(organizationId, position) })
+			}
+		],
+		{
+			onChange: ({ cursor }) => onInvalidated(organizationFeedPosition(organizationId, cursor)),
+			onResync: () => onInvalidated(),
+			onReady: position ? undefined : () => onInvalidated()
+		}
+	);
+}
+
 const gatewayProjectsApi = createHttpProjectsApi({
 	http: {
 		read: (path, signal) => appSession.controller().read(path, signal),
@@ -102,6 +138,11 @@ const gatewayProjectsApi = createHttpProjectsApi({
 	orgApi,
 	workItemsApi,
 	instanceId: () => signedInSession()?.instance_id,
+	fileViewer: (organizationId) => ({
+		employeeId: signedInSession()?.organizations.find((org) => org.org_id === organizationId)
+			?.employee_id,
+		sessionGeneration: appSession.sessionGeneration
+	}),
 	newId: () => appSession.newOperationId()
 });
 
@@ -112,6 +153,8 @@ export const projectsApi: ProjectsApi = Object.freeze<ProjectsApi>({
 		signedInSession() ? gatewayProjectsApi.list(orgId, signal) : unavailableCall(),
 	project: (orgId, id, signal) =>
 		signedInSession() ? gatewayProjectsApi.project(orgId, id, signal) : unavailableCall(),
+	fileAccess: (orgId, id, signal) =>
+		signedInSession() ? gatewayProjectsApi.fileAccess(orgId, id, signal) : unavailableCall(),
 	team: (orgId, id, signal) =>
 		signedInSession() ? gatewayProjectsApi.team(orgId, id, signal) : unavailableCall(),
 	activity: (orgId, id, signal) =>

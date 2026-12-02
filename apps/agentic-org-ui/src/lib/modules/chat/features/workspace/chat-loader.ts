@@ -1,6 +1,7 @@
-import type { ChatSnapshot } from '$lib/modules/messaging/types';
+import type { ChatSnapshot, LinkedChatThread } from '$lib/modules/messaging';
 import { toAppError } from '$lib/proto';
 import type { ChatApi } from '../../api';
+import { removeChatConversation, retainChatHistory } from './chat-snapshot';
 
 export interface ChatSnapshotLoader {
 	load: () => Promise<boolean>;
@@ -13,17 +14,38 @@ export interface ChatSnapshotLoader {
  * Prevents out-of-order responses and post-unmount state writes.
  */
 export function createChatSnapshotLoader(opts: {
-	chatApi: ChatApi;
+	chatApi: Pick<ChatApi, 'snapshot' | 'subscribeConversationDenials'>;
 	getOrganizationId: () => string;
-	hasSnapshot: () => boolean;
+	getLinkedThread?: () => LinkedChatThread | undefined;
+	getSnapshot: () => ChatSnapshot | undefined;
 	onSnapshot: (snapshot: ChatSnapshot, nowIso: string) => void;
+	onConversationDenied?: (id: string) => void;
 	onError: (message: string) => void;
+	onCheckingLinkedThread?: (checking: boolean) => void;
 	debounceMs?: number;
 }): ChatSnapshotLoader {
 	let destroyed = false;
 	let loadGen = 0;
+	let snapshotOrg: string | undefined;
 	let debounceTimer: ReturnType<typeof setTimeout> | undefined;
 	let activeAbort: AbortController | undefined;
+	let denialSubscription: { orgId: string; stop: () => void } | undefined;
+	let activeDenials: Set<string> | undefined;
+
+	function withdraw(id: string) {
+		if (activeDenials?.has(id)) return;
+		activeDenials?.add(id);
+		opts.onConversationDenied?.(id);
+	}
+
+	function subscribeConversationDenials(orgId: string) {
+		if (denialSubscription?.orgId === orgId) return;
+		denialSubscription?.stop();
+		const stop = opts.chatApi.subscribeConversationDenials?.(orgId, (id) => {
+			if (!destroyed && orgId === opts.getOrganizationId()) withdraw(id);
+		});
+		denialSubscription = stop ? { orgId, stop } : undefined;
+	}
 
 	async function load(): Promise<boolean> {
 		if (destroyed) return false;
@@ -32,30 +54,64 @@ export function createChatSnapshotLoader(opts: {
 		activeAbort = controller;
 		const gen = ++loadGen;
 		const orgId = opts.getOrganizationId();
+		const denied = new Set<string>();
+		activeDenials = denied;
+		subscribeConversationDenials(orgId);
+		const linkedThread = opts.getLinkedThread?.();
+		const previous = () => (snapshotOrg === orgId ? opts.getSnapshot() : undefined);
+		opts.onCheckingLinkedThread?.(linkedThread !== undefined);
+		const isCurrent = () =>
+			!destroyed &&
+			!controller.signal.aborted &&
+			gen === loadGen &&
+			orgId === opts.getOrganizationId();
+		const routeChanged = () => {
+			const currentThread = opts.getLinkedThread?.();
+			return (
+				linkedThread?.conversationId !== currentThread?.conversationId ||
+				linkedThread?.rootId !== currentThread?.rootId ||
+				linkedThread?.messageId !== currentThread?.messageId
+			);
+		};
 		try {
 			const nowIso = new Date().toISOString();
-			const snap = await opts.chatApi.snapshot(orgId, controller.signal);
-			if (
-				destroyed ||
-				controller.signal.aborted ||
-				gen !== loadGen ||
-				orgId !== opts.getOrganizationId()
-			)
-				return false;
-			opts.onSnapshot(snap, nowIso);
+			let snap = await opts.chatApi.snapshot(
+				orgId,
+				controller.signal,
+				linkedThread,
+				(id) => {
+					if (isCurrent()) withdraw(id);
+				},
+				previous()?.listedConversationIds
+			);
+			if (!isCurrent()) return false;
+			if (routeChanged()) return load();
+			for (const id of denied) snap = removeChatConversation(snap, id);
+			const next = retainChatHistory(previous(), snap, linkedThread);
+			snapshotOrg = orgId;
+			opts.onSnapshot(next, nowIso);
 			return true;
 		} catch (e) {
-			if (
-				destroyed ||
-				controller.signal.aborted ||
-				gen !== loadGen ||
-				orgId !== opts.getOrganizationId()
-			)
-				return false;
-			if (!opts.hasSnapshot()) opts.onError(toAppError(e).message);
+			if (!isCurrent()) return false;
+			if (routeChanged()) return load();
+			const message = toAppError(e).message;
+			const retained = previous();
+			if (!retained) opts.onError(message);
+			else if (linkedThread && !denied.has(linkedThread.conversationId))
+				opts.onSnapshot(
+					{
+						...retained,
+						linkedThreadError: { ...linkedThread, message }
+					},
+					new Date().toISOString()
+				);
 			return false;
 		} finally {
-			if (activeAbort === controller) activeAbort = undefined;
+			if (activeAbort === controller) {
+				activeAbort = undefined;
+				activeDenials = undefined;
+				opts.onCheckingLinkedThread?.(false);
+			}
 		}
 	}
 
@@ -73,6 +129,9 @@ export function createChatSnapshotLoader(opts: {
 		loadGen++;
 		activeAbort?.abort();
 		activeAbort = undefined;
+		activeDenials = undefined;
+		denialSubscription?.stop();
+		denialSubscription = undefined;
 		clearTimeout(debounceTimer);
 		debounceTimer = undefined;
 	}

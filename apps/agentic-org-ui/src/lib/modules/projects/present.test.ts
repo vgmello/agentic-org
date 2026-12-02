@@ -83,7 +83,7 @@ describe('projectTabs (PKG-15)', () => {
 		]);
 	});
 
-	it('shows only the served tabs today (PRJ-1)', () => {
+	it('shows the served tabs, including Files, and routes to the Files tab (PRJ-1)', () => {
 		const tabs = projectTabs({
 			developmentProcess: null,
 			processTabs: [],
@@ -100,8 +100,10 @@ describe('projectTabs (PKG-15)', () => {
 			'Features',
 			'Releases',
 			'Docs',
+			'Files',
 			'Settings'
 		]);
+		expect(tabAt('/projects/beacon/files', 'beacon', tabs).id).toBe('files');
 	});
 
 	it('finds the tab of a path, Overview for anything else', () => {

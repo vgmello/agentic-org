@@ -29,7 +29,7 @@ function compose() {
 	let booted: Promise<void> | undefined;
 	let operationClock: ReturnType<typeof createOperationClock> | undefined;
 	let activeCaller: string | undefined;
-	let sessionGeneration = 0;
+	let sessionGeneration = $state(0);
 	let sessionEndedListeners: ((caller: string | undefined) => void)[] = [];
 	function callerOf(next: AppSessionState): string | undefined {
 		return next.kind === 'signed-in'

@@ -52,6 +52,14 @@ interface InFlightRequest {
 	promise: Promise<CacheEntry>;
 }
 
+type InvalidationListener = (error: unknown) => void;
+
+function downloadStatus(error: unknown): unknown {
+	return typeof error === 'object' && error !== null && 'status' in error
+		? error.status
+		: undefined;
+}
+
 const DEFAULT_MAX_ENTRIES = 100;
 const DEFAULT_MAX_BYTES = 50 * 1024 * 1024;
 const abortError = (signal: AbortSignal): unknown =>
@@ -66,8 +74,8 @@ const toHandle = (entry: CacheEntry): CachedBlobHandle => ({
 
 /**
  * Bounded ref-counted LRU cache of authenticated attachment `blob:` URLs.
- * Never revokes an in-use URL (`refs > 0`), deduplicates concurrent in-flight fetches,
- * supports `If-None-Match` (`304`) reuse, and revokes all URLs immediately on session end.
+ * Retains in-use URLs during normal replacement and eviction. Authorization denials
+ * and session end revoke URLs immediately. Concurrent fetches and `304` responses reuse bytes.
  */
 export function createAttachmentBlobCache(deps: AttachmentBlobCacheDeps) {
 	const createUrl = deps.createObjectURL ?? ((blob: Blob) => URL.createObjectURL(blob));
@@ -77,10 +85,19 @@ export function createAttachmentBlobCache(deps: AttachmentBlobCacheDeps) {
 	const now = deps.now ?? (() => Date.now());
 
 	const entries = new Map<string, CacheEntry>();
-	const retired = new Map<string, number>();
+	const retired = new Map<string, { key: string; refs: number }>();
 	const inFlight = new Map<string, InFlightRequest>();
+	const downloadsInFlight = new Map<string, Set<AbortController>>();
+	const invalidationListeners = new Map<string, Set<InvalidationListener>>();
 	let totalBytes = 0;
 	let epoch = 0;
+
+	function shouldInvalidate(error: unknown, requestEpoch: number): boolean {
+		if (requestEpoch !== epoch) return false;
+		const status = downloadStatus(error);
+		// Closing a consumer does not undo a denial observed during the same session.
+		return status === 401 || status === 403 || status === 404;
+	}
 
 	function touch(entry: CacheEntry) {
 		entry.lastUsed = now();
@@ -105,9 +122,67 @@ export function createAttachmentBlobCache(deps: AttachmentBlobCacheDeps) {
 		entries.delete(key);
 		totalBytes = Math.max(0, totalBytes - prev.bytes);
 		if (prev.refs > 0) {
-			retired.set(prev.objectUrl, (retired.get(prev.objectUrl) ?? 0) + prev.refs);
+			retired.set(prev.objectUrl, {
+				key,
+				refs: (retired.get(prev.objectUrl)?.refs ?? 0) + prev.refs
+			});
 		} else {
 			revokeUrl(prev.objectUrl);
+		}
+	}
+
+	function subscribeInvalidation(key: string, listener: InvalidationListener): () => void {
+		const listeners = invalidationListeners.get(key) ?? new Set<InvalidationListener>();
+		listeners.add(listener);
+		invalidationListeners.set(key, listeners);
+		return () => {
+			listeners.delete(listener);
+			if (listeners.size === 0) invalidationListeners.delete(key);
+		};
+	}
+
+	function invalidate(key: string, error: unknown) {
+		if (downloadStatus(error) === 401) {
+			// The binary transport has already exhausted proof recovery for this session.
+			invalidateSession(error);
+			return;
+		}
+		const flight = inFlight.get(key);
+		if (flight) {
+			inFlight.delete(key);
+			flight.aborted = true;
+			flight.controller.abort();
+		}
+		const downloads = downloadsInFlight.get(key);
+		downloadsInFlight.delete(key);
+		for (const controller of downloads ?? []) controller.abort();
+		const current = entries.get(key);
+		if (current) {
+			entries.delete(key);
+			totalBytes = Math.max(0, totalBytes - current.bytes);
+			revokeUrl(current.objectUrl);
+		}
+		for (const [url, entry] of retired) {
+			if (entry.key !== key) continue;
+			retired.delete(url);
+			revokeUrl(url);
+		}
+		notifyInvalidation(key, error);
+	}
+
+	function invalidateSession(error: unknown) {
+		const subscribedKeys = [...invalidationListeners.keys()];
+		clear();
+		for (const key of subscribedKeys) notifyInvalidation(key, error);
+	}
+
+	function notifyInvalidation(key: string, error: unknown) {
+		for (const listener of invalidationListeners.get(key) ?? []) {
+			try {
+				listener(error);
+			} catch {
+				// A failed status callback must not leave the other mounted images visible.
+			}
 		}
 	}
 
@@ -183,11 +258,54 @@ export function createAttachmentBlobCache(deps: AttachmentBlobCacheDeps) {
 			}
 			return finish(res);
 		};
-		flight.promise = run().finally(() => {
-			if (inFlight.get(key) === flight) inFlight.delete(key);
-		});
+		flight.promise = run()
+			.catch((error: unknown) => {
+				if (shouldInvalidate(error, requestEpoch)) {
+					invalidate(key, error);
+				}
+				throw error;
+			})
+			.finally(() => {
+				if (inFlight.get(key) === flight) inFlight.delete(key);
+			});
 		flight.promise.catch(() => {});
 		return flight;
+	}
+
+	async function downloadUncached(
+		orgId: string,
+		attachmentId: string,
+		consume: (result: DownloadAttachmentResult) => void,
+		signal?: AbortSignal
+	): Promise<void> {
+		signal?.throwIfAborted();
+		const requestEpoch = epoch;
+		const key = `${orgId}:${attachmentId}`;
+		const controller = new AbortController();
+		const abort = () => controller.abort(signal?.reason);
+		const downloads = downloadsInFlight.get(key) ?? new Set<AbortController>();
+		downloads.add(controller);
+		downloadsInFlight.set(key, downloads);
+		signal?.addEventListener('abort', abort, { once: true });
+		try {
+			const result = await deps
+				.download(orgId, attachmentId, { signal: controller.signal })
+				.catch((error: unknown) => {
+					if (shouldInvalidate(error, requestEpoch)) {
+						invalidate(key, error);
+					}
+					throw error;
+				});
+			controller.signal.throwIfAborted();
+			// Use the bytes in the same turn as the authorization check, before any other denial can run.
+			consume(result);
+		} finally {
+			signal?.removeEventListener('abort', abort);
+			downloads.delete(controller);
+			if (downloads.size === 0 && downloadsInFlight.get(key) === downloads) {
+				downloadsInFlight.delete(key);
+			}
+		}
 	}
 
 	function detachWaiter(key: string, flight: InFlightRequest): void {
@@ -246,6 +364,9 @@ export function createAttachmentBlobCache(deps: AttachmentBlobCacheDeps) {
 			}
 			if (waitEpoch !== epoch) throw new DOMException('Session ended', 'AbortError');
 			if (entries.get(key) === entry) touch(entry);
+			else if (retired.get(entry.objectUrl)?.key !== key) {
+				throw new DOMException('Attachment access ended', 'AbortError');
+			}
 			return toHandle(entry);
 		} finally {
 			if (onAbort && signal) signal.removeEventListener('abort', onAbort);
@@ -253,13 +374,12 @@ export function createAttachmentBlobCache(deps: AttachmentBlobCacheDeps) {
 	}
 
 	function release(key: string, objectUrl?: string): void {
-		if (objectUrl && retired.has(objectUrl)) {
-			const left = Math.max(0, (retired.get(objectUrl) ?? 1) - 1);
-			if (left === 0) {
+		const previous = objectUrl ? retired.get(objectUrl) : undefined;
+		if (objectUrl && previous?.key === key) {
+			previous.refs--;
+			if (previous.refs === 0) {
 				retired.delete(objectUrl);
 				revokeUrl(objectUrl);
-			} else {
-				retired.set(objectUrl, left);
 			}
 			return;
 		}
@@ -273,6 +393,10 @@ export function createAttachmentBlobCache(deps: AttachmentBlobCacheDeps) {
 		epoch++;
 		for (const flight of inFlight.values()) flight.controller.abort();
 		inFlight.clear();
+		for (const downloads of downloadsInFlight.values()) {
+			for (const controller of downloads) controller.abort();
+		}
+		downloadsInFlight.clear();
 		for (const entry of entries.values()) revokeUrl(entry.objectUrl);
 		entries.clear();
 		for (const url of retired.keys()) revokeUrl(url);
@@ -280,10 +404,14 @@ export function createAttachmentBlobCache(deps: AttachmentBlobCacheDeps) {
 		totalBytes = 0;
 	}
 
-	const unsubscribe = deps.onSessionEnded?.(() => clear());
+	const unsubscribe = deps.onSessionEnded?.(() =>
+		invalidateSession(new Error('Sign in again to view attachments.'))
+	);
 	return Object.freeze({
 		acquire,
 		release,
+		downloadUncached,
+		subscribeInvalidation,
 		clear,
 		size: () => entries.size,
 		totalBytes: () => totalBytes,

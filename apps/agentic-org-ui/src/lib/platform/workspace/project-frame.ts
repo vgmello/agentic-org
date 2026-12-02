@@ -18,6 +18,8 @@ export interface ProjectFrameContext<TProject extends ProjectFrameProject = Proj
 	readonly projectId: string;
 	/** The project as the frame last read it; tabs render only once it has loaded. */
 	readonly project: TProject;
+	/** Applies a scoped archive status. Returns false for stale or contradictory observations. */
+	confirmArchiveStatus(status: { archived: boolean; revision: number }): boolean;
 	/** Re-reads the project (after a change made in a tab), keeping what is shown until the answer arrives. */
 	reload(): Promise<void>;
 	/** Optional view-specific controls rendered inside the project toolbar (e.g. Project Activity). */

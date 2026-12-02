@@ -572,6 +572,15 @@ macro_rules! memory_messaging_read {
                 read(self.table(), |t| t.inbox_page(employee_id, query))
             }
 
+            fn snoozed_inbox_order(&self, employee_id: &Id, query: InboxQuery<'_>) -> Result<Vec<String>, EngineError> {
+                let all = InboxQuery {
+                    state: Some(MessageLifecycleState::Snoozed), cursor: None, limit: usize::MAX, ..query
+                };
+                read(self.table(), |t| {
+                    t.inbox_page(employee_id, all).into_iter().map(|row| row.message.id).collect()
+                })
+            }
+
             fn owner_inbox_page(&self, owner: &Id, limit: usize) -> Result<Vec<InboxDelivery>, EngineError> {
                 let candidates = self.inbox_page(owner, InboxQuery {
                     state: None, because: None, sender: None, thread_id: None, attachments: Default::default(),

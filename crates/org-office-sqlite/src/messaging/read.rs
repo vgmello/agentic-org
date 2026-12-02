@@ -149,6 +149,11 @@ macro_rules! sqlite_messaging_read {
                 super::inbox::page(db, scope, employee_id, query)
             }
 
+            fn snoozed_inbox_order(&self, employee_id: &Id, query: InboxQuery<'_>) -> Result<Vec<String>, EngineError> {
+                let (db, scope) = self.msg_view()?;
+                super::snoozed::order_ids(db, scope, employee_id, query)
+            }
+
             fn owner_inbox_page(&self, owner: &Id, limit: usize) -> Result<Vec<InboxDelivery>, EngineError> {
                 let (db, scope) = self.msg_view()?;
                 super::inbox::owner_page(db, scope, owner, limit)

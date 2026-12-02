@@ -592,6 +592,10 @@ pub struct ChatInboxParams {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChatInboxResult {
     pub items: Vec<ChatInboxItem>,
+    /// Fingerprint of the full ordered matching ID list before a Snoozed page is cut.
+    /// Matching fingerprints let clients combine offset pages to prove absence.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snoozed_snapshot: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next_cursor: Option<u64>,
 }

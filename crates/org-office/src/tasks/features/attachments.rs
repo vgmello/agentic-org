@@ -44,9 +44,10 @@ pub struct PreparedTaskFile {
 #[derive(Clone, Default, Debug)]
 pub struct PreparedTaskFiles {
     pub files: Vec<PreparedTaskFile>,
-    /// True when a named upload/source ID was absent before the decision ran: an exact retry
-    /// still replays from its receipt, while a fresh commit refuses with `not_found`.
+    /// An exact retry still replays its receipt before a fresh operation can refuse a source.
     pub missing: bool,
+    /// For create and comment, identify the unavailable caller-supplied source.
+    pub unavailable_source: Option<String>,
 }
 
 impl PreparedTaskFiles {
@@ -63,6 +64,15 @@ impl PreparedTaskFiles {
         command_id: &str,
         at: &str,
     ) -> Result<Vec<AttachmentRecord>, Refusal> {
+        if let Some(source_id) = &self.unavailable_source {
+            let mut error = org_proto::ApiError::new(ErrorCode::NotFound, "attachment not found")
+                .with_hint(source_id);
+            error.field = Some("attachment_ids".into());
+            error.rule = Some("attachment_source_unavailable".into());
+            return Err(Refusal::rejected(
+                serde_json::to_vec(&error).expect("a task attachment refusal encodes"),
+            ));
+        }
         if self.missing {
             return Err(refuse(ErrorCode::NotFound, "attachment not found"));
         }

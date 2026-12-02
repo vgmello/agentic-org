@@ -10,10 +10,12 @@
 	import Inbox from '@lucide/svelte/icons/inbox';
 	import RotateCcw from '@lucide/svelte/icons/rotate-ccw';
 	import { formatSnoozeReturn } from './snooze-presets';
+	import { rowStateOf, rowStateLabelOf } from './triage-row-state';
 	import {
 		highlightSegments,
 		isDeniedOutcome,
 		queueSummaryLabel,
+		queueProjectLabel,
 		type TriageGroup,
 		type TriageItem,
 		type TriageOrder,
@@ -58,20 +60,6 @@
 	const countLabel = $derived(
 		visibleCount === 1 ? '1 item in view' : `${visibleCount} items in view`
 	);
-
-	function rowStateOf(item: TriageItem): 'handled' | 'snoozed' | 'urgent' | 'pending' {
-		if (item.state === 'handled') return 'handled';
-		if (item.state === 'snoozed') return 'snoozed';
-		return item.urgent ? 'urgent' : 'pending';
-	}
-
-	function rowStateLabelOf(item: TriageItem): string {
-		const state = rowStateOf(item);
-		if (state === 'handled') return 'Handled';
-		if (state === 'snoozed') return 'Snoozed';
-		if (state === 'urgent') return 'Urgent';
-		return item.typeLabel;
-	}
 </script>
 
 {#snippet highlighted(text: string)}
@@ -231,7 +219,7 @@
 									</span>
 
 									<span class="triage-meta">
-										<span>{@render highlighted(item.projectName)}</span>
+										<span>{@render highlighted(queueProjectLabel(item))}</span>
 										{#if item.state === 'handled' && item.handled}
 											<span class={['triage-outcome', denied ? 'is-denied' : 'is-ok']}>
 												{item.handled.outcome}

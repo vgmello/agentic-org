@@ -15,6 +15,19 @@ If you are **Claude Code** (or any harness expecting `.claude/`):
    - `.agents/rules/*.md` for domain and path-scoped rules
    - `.agents/commands/<command-name>.md` if the user references a custom command
 
+## Product non-negotiables (owner, 2026-12-02)
+
+Every change is judged against these three:
+
+- **Fast, lean and maintainable.** High speed and low CPU and memory use, without
+  over-engineered code. Keep the codebase simple where possible, follow the architecture
+  rules and the Rust guidelines, and isolate any necessary complexity behind clear
+  boundaries.
+- **Agent-ergonomic and token-efficient.** Built so agents operate effortlessly through
+  `agent-os`, with minimal token cost, zero wasted turns and immediate clarity.
+- **Reliable and predictable.** Consistent, stable behaviour under concurrent workloads:
+  every action either succeeds cleanly or fails safely without corrupting state.
+
 ## Engineering principles (owner, 2026-12-02, applies to everyone)
 
 You are a very senior developer. The best code is the code never written. Solve the whole
@@ -120,6 +133,7 @@ Build order is in `backlog/docs/doc-5 - v1-Implementation-Plan.md`; `backlog/doc
 
 ## Rules
 1. **Read `.agents/rules/working-agreements.md`, `.agents/rules/testing-policy.md`, `.agents/rules/architecture-and-layout.md`, `.agents/rules/rust-security-and-modularity.md` (Rust), and `.agents/rules/svelte-architecture-and-quality.md` (Svelte/UI) first** (committed in this repo so EU VMs, standalone clones, and managed agents always see them; when the parent `agentic-org-project` workspace is present, also consult `backlog/docs/doc-8 - Architecture-Rules.md` and `backlog/docs/design/doc-68 - Design-v1-Project-Structure.md` for deeper rationale). For domain/data work, read the authority map and owning organization-data contract before secondary designs or UX criteria. Apps compose crates, policies own contracts, `org-proto` deps are intentional, no source cycles, logic in libraries, thin binaries. Planned variation (OS, vendor, storage, deployment) goes behind a consumer-owned adapter from day one; unimplemented OS/provider/engine fails closed.
+   - **Review lessons:** read [`.agents/rules/review-lessons.md`](.agents/rules/review-lessons.md) (confirmed review findings turned into rules) before planning or coding. Every implementation and review brief includes its Planning section, the sections for the areas touched, and its Briefs and reviews section. Record new lessons there after each review.
    - **Rust changes (`**/*.rs`):** follow [`.agents/rules/rust-security-and-modularity.md`](.agents/rules/rust-security-and-modularity.md).
    - **Every change:** follow [`.agents/rules/working-agreements.md`](.agents/rules/working-agreements.md) (scope, reviews, checks, shared machines, agent reporting) and [`.agents/rules/testing-policy.md`](.agents/rules/testing-policy.md) (which tests to write and when to run them).
    - **Svelte / UI changes (`apps/agentic-org-ui/**`):** follow [`.agents/rules/svelte-architecture-and-quality.md`](.agents/rules/svelte-architecture-and-quality.md) and [`apps/agentic-org-ui/AGENTS.md`](apps/agentic-org-ui/AGENTS.md) before editing (covers the 700/500 LOC file-size ratchet, non-UI barrels & bundle budgets, zero source cycles, auth/XSS/built-in HR & Tess guards, Svelte 5 async/lifecycle hygiene, icon-only tooltips, and periodic audit cadence).
