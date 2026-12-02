@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { organizationFeedCursor, organizationFeedPosition } from './event-cursor';
+import {
+	earliestPositions,
+	isResumeCursor,
+	messagingFeedCursor,
+	messagingFeedPosition,
+	organizationFeedCursor,
+	organizationFeedPosition,
+	readFeedPositions,
+	resumeFeeds
+} from './event-cursor';
 
 describe('organization feed cursor', () => {
 	it('encodes a position in the gateway layout and reads it back', () => {
@@ -50,5 +59,74 @@ describe('organization feed cursor', () => {
 		expect(organizationFeedPosition('org-1', `org:org-1:${unsafe}:1`)).toBeUndefined();
 		expect(organizationFeedPosition('org-1', `org:org-1:1:${unsafe}`)).toBeUndefined();
 		expect(organizationFeedPosition('org-1', `org:org-1:1:${'9'.repeat(400)}`)).toBeUndefined();
+	});
+});
+
+const org = { kind: 'organization', instance_id: 'i-1', org_id: 'org-1' } as const;
+
+describe('messaging feed cursor', () => {
+	it('round-trips and refuses foreign or malformed cursors', () => {
+		const cursor = messagingFeedCursor('org-1', { incarnation: 'boot-7', seq: 9 });
+		expect(cursor).toBe('msg:org-1:boot-7:9');
+		expect(messagingFeedPosition('org-1', cursor)).toEqual({ incarnation: 'boot-7', seq: 9 });
+		expect(messagingFeedPosition('org-2', cursor)).toBeUndefined();
+		expect(messagingFeedPosition('org-1', 'msg:org-1::9')).toBeUndefined();
+	});
+});
+
+describe('readFeedPositions', () => {
+	it('reads valid positions and drops invalid ones', () => {
+		expect(
+			readFeedPositions({
+				org_position: { epoch: 2, seq: 41 },
+				messaging_position: { incarnation: 'boot-7', seq: 9 }
+			})
+		).toEqual({ org: { epoch: 2, seq: 41 }, messaging: { incarnation: 'boot-7', seq: 9 } });
+		expect(readFeedPositions({ messaging_position: { incarnation: '', seq: 9 } })).toEqual({});
+		expect(
+			readFeedPositions({
+				org_position: { epoch: 2, seq: 2 ** 53 },
+				messaging_position: { incarnation: 'a:b', seq: 1 }
+			})
+		).toEqual({});
+		expect(readFeedPositions(null)).toEqual({});
+	});
+});
+
+describe('earliestPositions', () => {
+	const held = { org: { epoch: 2, seq: 5 }, messaging: { incarnation: 'b', seq: 5 } };
+	it('keeps the held start by identity when the offer is not earlier', () => {
+		expect(
+			earliestPositions(held, {
+				org: { epoch: 2, seq: 6 },
+				messaging: { incarnation: 'b', seq: 7 }
+			})
+		).toBe(held);
+		const missing = {};
+		expect(earliestPositions(missing, held)).toBe(missing);
+	});
+	it('lowers to an earlier offer and drops a feed from another incarnation', () => {
+		expect(
+			earliestPositions(held, {
+				org: { epoch: 1, seq: 99 },
+				messaging: { incarnation: 'c', seq: 1 }
+			})
+		).toEqual({ org: { epoch: 1, seq: 99 } });
+	});
+});
+
+describe('resumeFeeds and isResumeCursor', () => {
+	it('puts cursors only on the organization and messaging subscriptions', () => {
+		expect(resumeFeeds(org, { org: { epoch: 2, seq: 41 } })).toEqual([
+			{ scope: org, feed: 'organization', cursor: 'org:org-1:2:41' },
+			{ scope: org, feed: 'messaging' }
+		]);
+	});
+	it('accepts only resumable organization and messaging cursors', () => {
+		expect(isResumeCursor(org, 'organization', 'org:org-1:2:41')).toBe(true);
+		expect(isResumeCursor(org, 'organization', 'inbox:org-1:5')).toBe(false);
+		expect(isResumeCursor(org, 'messaging', 'msg:org-1:b:3')).toBe(true);
+		expect(isResumeCursor(org, 'messaging', 'msg:org-1:3')).toBe(false);
+		expect(isResumeCursor(org, 'presence', 'org:org-1:live')).toBe(true);
 	});
 });
