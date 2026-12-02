@@ -148,7 +148,15 @@ pub(super) async fn dispatch_project_create(
         Err(OfficeFailure::BeforeDispatch(error)) => {
             Err(mutation_setup_failure(error, op_id.clone()))
         }
-        Err(_) => Err(mutation(
+        // Dispatched: the office may have committed it, so the outcome is unknown (504) and
+        // the client retries with the same operation ID.
+        Err(OfficeFailure::Transport) => Err(mutation(
+            MutationOutcome::<org_proto::Empty>::Unknown {
+                operation_id: op_id.clone(),
+            },
+            false,
+        )),
+        Err(OfficeFailure::Refused(_)) => Err(mutation(
             MutationOutcome::<org_proto::Empty>::Rejected {
                 operation_id: op_id.clone(),
                 error: WebError::new(WebErrorCode::Unavailable, "Service unavailable."),

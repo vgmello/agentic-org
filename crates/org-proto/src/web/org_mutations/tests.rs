@@ -193,7 +193,7 @@ fn shared_native_replies_preserve_commit_uncertainty_and_authority_boundaries() 
                 assert_eq!(wire, case["expect"]["wire"], "{}", case["name"]);
                 assert!(!wire.to_string().contains("PRIVATE_NATIVE_MARKER"));
                 // The same browser JSON must also pass the core inbound reader.
-                let decoded: MutationOutcome<Empty> = serde_json::from_value(wire).unwrap();
+                let decoded: MutationOutcome<OrgResult> = serde_json::from_value(wire).unwrap();
                 assert_eq!(
                     json!(decoded.http_status(true)),
                     case["expect"]["http_status"]
