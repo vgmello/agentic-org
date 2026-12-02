@@ -31,6 +31,7 @@ function compose() {
 	let activeCaller: string | undefined;
 	let sessionGeneration = $state(0);
 	let sessionEndedListeners: ((caller: string | undefined) => void)[] = [];
+	let stateListeners: ((next: AppSessionState) => void)[] = [];
 	function callerOf(next: AppSessionState): string | undefined {
 		return next.kind === 'signed-in'
 			? `${next.session.instance_id}:${next.session.account.id}`
@@ -65,6 +66,7 @@ function compose() {
 				const previousCaller = activeCaller;
 				const nextCaller = callerOf(next);
 				state = next;
+				for (const listener of [...stateListeners]) listener(next);
 				if (next.kind === 'signed-in') {
 					if (previousCaller && nextCaller && previousCaller !== nextCaller) {
 						notifySessionEnded(previousCaller);
@@ -120,6 +122,13 @@ function compose() {
 			if (!sessionEndedListeners.includes(listener)) sessionEndedListeners.push(listener);
 			return () => {
 				sessionEndedListeners = sessionEndedListeners.filter((entry) => entry !== listener);
+			};
+		},
+		/** Told of every published state, reauth republishes included. Returns the way to stop. */
+		onStateChanged(listener: (next: AppSessionState) => void): () => void {
+			stateListeners.push(listener);
+			return () => {
+				stateListeners = stateListeners.filter((entry) => entry !== listener);
 			};
 		},
 		controller: get,

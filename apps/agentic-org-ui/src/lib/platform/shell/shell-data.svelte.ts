@@ -55,7 +55,7 @@ export class ShellData implements ShellDataContext {
 	#leaving = false;
 	#activeAbort: AbortController | undefined;
 	#live: { orgId: string; stop: () => void } | undefined;
-	#untrackSession: () => void;
+	#stopSessionWatch: () => void;
 	#latestLoad: { seq: number; orgId: string; promise: Promise<ShellRefreshResult> } | undefined =
 		undefined;
 
@@ -65,22 +65,17 @@ export class ShellData implements ShellDataContext {
 		// keeps the same session object, so its repeated publishes do nothing; signing out only stops the stream.
 		const signedIn = (state: typeof appSession.state) =>
 			state.kind === 'signed-in' && !state.reauth ? state.session : undefined;
-		let session = untrack(() => signedIn(appSession.state));
-		this.#untrackSession = $effect.root(() => {
-			$effect(() => {
-				const state = appSession.state;
-				untrack(() => {
-					const next = signedIn(state);
-					if (state.kind === 'signed-out') this.#stopLive();
-					if (!next || next === session) return;
-					const changed = session !== undefined;
-					session = next;
-					// Any load started (even one still in flight) must be redone under the new session.
-					if (!changed || !this.#latestLoad || this.#leaving) return;
-					this.#stopLive();
-					void this.refresh();
-				});
-			});
+		let session = signedIn(appSession.state);
+		this.#stopSessionWatch = appSession.onStateChanged((state) => {
+			const next = signedIn(state);
+			if (state.kind === 'signed-out') this.#stopLive();
+			if (!next || next === session) return;
+			const changed = session !== undefined;
+			session = next;
+			// Any load started (even one still in flight) must be redone under the new session.
+			if (!changed || !this.#latestLoad || this.#leaving) return;
+			this.#stopLive();
+			void this.refresh();
 		});
 	}
 
@@ -311,7 +306,7 @@ export class ShellData implements ShellDataContext {
 
 	dispose(): void {
 		this.#leaving = true;
-		this.#untrackSession();
+		this.#stopSessionWatch();
 		this.#stopLive();
 		this.#activeAbort?.abort();
 		this.#activeAbort = undefined;

@@ -1,6 +1,3 @@
-// @vitest-environment vitest-client-environment
-// Svelte's client runtime, so the session effect tracks what it reads.
-import { flushSync } from 'svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { buildHomeProjectHealthOverlays } from '$lib/modules/home/model';
 import type { InboxItem } from '$lib/modules/inbox/types';
@@ -30,16 +27,23 @@ vi.mock('$lib/modules/inbox/api', () => ({
 	}
 }));
 
-vi.mock('$lib/platform/auth/app-session.svelte', async () => {
-	const { SvelteMap } = await import('svelte/reactivity');
-	const session = new SvelteMap<'state', object>([['state', { kind: 'loading' }]]);
+vi.mock('$lib/platform/auth/app-session.svelte', () => {
+	let state: object = { kind: 'loading' };
+	const listeners = new Set<(next: object) => void>();
 	return {
 		appSession: {
 			get state() {
-				return session.get('state');
+				return state;
 			},
 			sessionGeneration: 0,
-			setState: (state: object) => session.set('state', state)
+			onStateChanged: (listener: (next: object) => void) => {
+				listeners.add(listener);
+				return () => listeners.delete(listener);
+			},
+			setState: (next: object) => {
+				state = next;
+				for (const listener of listeners) listener(next);
+			}
 		}
 	};
 });
@@ -575,7 +579,6 @@ describe('ShellData session change', () => {
 	const setState = (state: object) =>
 		(appSession as unknown as { setState: (s: object) => void }).setState(state);
 	const settle = async () => {
-		flushSync();
 		await new Promise((resolve) => setTimeout(resolve, 0));
 	};
 	const reads = () => inboxList.mock.calls.filter(([id]) => id === 'org-reauth').length;
