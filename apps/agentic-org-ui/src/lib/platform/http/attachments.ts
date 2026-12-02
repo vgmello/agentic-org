@@ -234,7 +234,8 @@ export function createAttachmentsClient(getRuntime: () => AttachmentsRuntime) {
 				...(input.artifact_status !== undefined ? { artifact_status: input.artifact_status } : {})
 			};
 			const reply = await runtime.submit(path, body, signal);
-			if (reply.status === 400 || reply.status === 404 || reply.status === 422) {
+			// Every refusal carries its HTTP status: Files tells an ended session (401) from a refusal (403).
+			if (reply.status !== 200 && reply.status !== 201) {
 				throw {
 					...readGatewayAppError(
 						reply.body,

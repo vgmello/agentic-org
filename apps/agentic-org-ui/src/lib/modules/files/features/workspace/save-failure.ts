@@ -28,7 +28,7 @@ type RegistrationFailure =
 	 */
 	| { kind: 'refused'; missing: boolean };
 
-/** Settle the held registration after `sent` (undefined when the save failed before dispatch) failed with `err`. */
+/** Settle the held registration after `sent` (undefined when nothing was registered, e.g. an update) failed with `err`. */
 export function settleRegistrationFailure(
 	err: unknown,
 	sent: RegisterFileInput | undefined,
@@ -36,10 +36,14 @@ export function settleRegistrationFailure(
 ): RegistrationFailure {
 	const failure = toAppError(err);
 	const unconfirmed = isUnconfirmedSave(failure);
+	const status = err && typeof err === 'object' && 'status' in err ? err.status : undefined;
+	// A 401 ended the session before anything was dispatched: replay the same command after sign-in.
 	const refused =
-		failure.source === 'api' && !unconfirmed && !RETRY_LATER_CODES.includes(failure.code);
+		failure.source === 'api' &&
+		!unconfirmed &&
+		!RETRY_LATER_CODES.includes(failure.code) &&
+		status !== 401;
 	if (pending !== undefined && sent === pending && refused) {
-		const status = err && typeof err === 'object' && 'status' in err ? err.status : undefined;
 		return { kind: 'refused', missing: failure.code === 'not_found' && status === 404 };
 	}
 	if (sent && unconfirmed && !(err instanceof NotDispatchedError))

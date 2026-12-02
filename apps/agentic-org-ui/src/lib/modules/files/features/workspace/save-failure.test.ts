@@ -16,4 +16,14 @@ describe('settleRegistrationFailure', () => {
 			missing: true
 		});
 	});
+
+	it('keeps holding a replayed registration when the session ended (401), so sign-in can replay it', () => {
+		const pending: RegisterFileInput = {
+			command_id: 'cmd-1',
+			target_kind: 'user_private',
+			upload_id: 'upload-1'
+		};
+		const ended = { source: 'api', code: 'not_authorized', message: 'Sign in again.', status: 401 };
+		expect(settleRegistrationFailure(ended, pending, pending)).toEqual({ kind: 'kept', pending });
+	});
 });
