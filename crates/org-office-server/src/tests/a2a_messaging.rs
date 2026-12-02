@@ -2069,7 +2069,6 @@ fn task140_persistent_mtls_low_latency_and_task143_hq_session_proxy_end_to_end()
         501,
         &org_proto::org::TeamCreateParams {
             command_id: hq.mint_id().to_string(),
-            team_id: hq.mint_id().to_string(),
             name: "InstantPush".into(),
             owner_team_id: Some(team_id.clone()),
         },
@@ -2159,22 +2158,23 @@ fn task192_satellite_worktree_prepare_and_push_on_hq_task_preserves_persistent_s
     run_git(&seed, &["remote", "add", "origin", bare.to_str().unwrap()]);
     run_git(&seed, &["push", "origin", "main"]);
 
-    let project_id = hq.mint_id().to_string();
     let proj_params: ProjectCreateParams = serde_json::from_value(serde_json::json!({
         "command_id": hq.mint_id().to_string(),
-        "project_id": project_id,
         "name": "Core",
         "slug": "core",
         "owner_team_id": team_id,
         "contributing_team_ids": [],
     }))
     .unwrap();
-    hq.submit_org(
-        &owner,
-        org_office::rules::OrgCommand::ProjectCreate(proj_params),
-    )
-    .unwrap()
-    .unwrap();
+    let project_id = hq
+        .submit_org(
+            &owner,
+            org_office::rules::OrgCommand::ProjectCreate(proj_params),
+        )
+        .unwrap()
+        .unwrap()
+        .id
+        .unwrap();
     let hq_git = GitService::new(
         Arc::clone(&hq),
         Arc::new(LiveEvents::for_owner(Box::new(|| {}), owner.clone())),
@@ -2828,12 +2828,10 @@ fn add_person_on_hq(
     name: &str,
     handle: &str,
 ) -> String {
-    let id = hq.mint_id().to_string();
     let req = Request::new::<org_proto::org::MemberAddPerson>(
         20,
         &org_proto::org::MemberAddPersonParams {
             command_id: hq.mint_id().to_string(),
-            member_id: id.clone(),
             name: name.into(),
             contact: None,
             handle: Some(handle.into()),
@@ -2842,11 +2840,10 @@ fn add_person_on_hq(
     )
     .unwrap();
     let resp = hq_node.shared.answer_for_test(&req, owner, true);
-    assert!(
-        matches!(resp.outcome, Outcome::Result(_)),
-        "add person {handle} failed: {resp:?}"
-    );
-    id
+    match resp.outcome {
+        Outcome::Result(v) => v["id"].as_str().unwrap().to_owned(),
+        Outcome::Error(e) => panic!("add person {handle} failed: {e:?}"),
+    }
 }
 
 fn hq_inbox_has(hq_node: &LiveOfficeNode, member_id: &str, msg_id: &str) -> bool {

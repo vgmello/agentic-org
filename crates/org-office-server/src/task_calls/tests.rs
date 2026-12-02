@@ -789,13 +789,11 @@ fn task_service_serves_default_definitions_of_done_the_closing_gate_and_final_su
     );
 
     // A project that opts out of the organization's default.
-    let project = uuid(3010);
-    office
+    let project = office
         .submit_org(
             &owner,
             OrgCommand::ProjectCreate(ProjectCreateParams {
                 command_id: uuid(3011),
-                project_id: project.clone(),
                 name: "Ledger".into(),
                 key: None,
                 description: None,
@@ -806,12 +804,13 @@ fn task_service_serves_default_definitions_of_done_the_closing_gate_and_final_su
                 integration_branch: None,
                 slug: None,
                 owner_team_id: Some(root_team.clone()),
-                create_team_id: None,
                 parent_team_id: None,
                 contributing_team_ids: vec![],
             }),
         )
         .unwrap()
+        .unwrap()
+        .id
         .unwrap();
     let opt_out = ProjectDefaultDodSetParams {
         command_id: uuid(3012),

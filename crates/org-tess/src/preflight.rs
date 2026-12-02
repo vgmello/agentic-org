@@ -595,34 +595,19 @@ fn translate_org_params<'a>(
     }
     let mut wire_method = call;
     match call {
-        "team.create" => {
-            params
-                .entry("team_id")
-                .or_insert_with(|| json!(svc.next_uuid_v7()));
-            rename_key(&mut params, "parent_team_id", "owner_team_id");
-        }
+        "team.create" => rename_key(&mut params, "parent_team_id", "owner_team_id"),
         "team.rename" => wire_method = translate_team_update(&mut params)?,
         "team.move" => {
             rename_key(&mut params, "team", "team_id");
             rename_key(&mut params, "parent_team_id", "owner_team_id");
         }
         "team.delete" => rename_key(&mut params, "team", "team_id"),
-        "project.create" => {
-            params
-                .entry("project_id")
-                .or_insert_with(|| json!(svc.next_uuid_v7()));
-            if !params.contains_key("owner_team_id") {
-                params
-                    .entry("create_team_id")
-                    .or_insert_with(|| json!(svc.next_uuid_v7()));
-            }
-        }
         "project.add_team" => {
             params
                 .entry("project_team_id")
                 .or_insert_with(|| json!(svc.next_uuid_v7()));
         }
-        "member.add_person" | "member.add_agent" => {
+        "member.add_agent" => {
             params
                 .entry("member_id")
                 .or_insert_with(|| json!(svc.next_uuid_v7()));

@@ -552,7 +552,7 @@ fn host_keeps_operation_result_refusals_distinct_from_channel_authority_refusals
     for (method, params, message) in [
         (
             "team.create",
-            json!({"command_id":"01ARZ3NDEKTSV4RRFFQ69G5FAV","team_id":"team","name":"Team"}),
+            json!({"command_id":"01ARZ3NDEKTSV4RRFFQ69G5FAV","name":"Team"}),
             "org operation refusal",
         ),
         (

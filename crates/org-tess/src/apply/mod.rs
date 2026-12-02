@@ -163,7 +163,7 @@ pub(super) struct PreparedRpc {
 pub(super) enum OutputShape {
     Passthrough,
     OrgAccepted {
-        target_id: String,
+        target_id: Option<String>,
     },
     TaskRow,
     TaskComment,
@@ -408,7 +408,7 @@ fn shape_output(method: &str, shape: OutputShape, raw: Value) -> Result<Value, A
     match shape {
         OutputShape::Passthrough => Ok(raw),
         OutputShape::OrgAccepted { target_id } => {
-            translate_org::shape_org_accepted(method, &target_id, raw)
+            translate_org::shape_org_accepted(method, target_id.as_deref(), raw)
         }
         OutputShape::TaskRow => translate_work::shape_task_row(method, raw),
         OutputShape::TaskComment => translate_work::shape_task_comment(method, raw),

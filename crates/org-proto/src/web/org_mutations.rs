@@ -158,7 +158,6 @@ macro_rules! mutations {
 
 mutations! {
     TeamCreate, TeamCreateParams, TeamCreate, TeamCreateParams, "team.create" {
-        team_id: String,
         name: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         owner_team_id: Option<String>,
@@ -199,7 +198,6 @@ mutations! {
         title_in_team: Option<String>,
     };
     MemberAddPerson, MemberAddPersonParams, MemberAddPerson, MemberAddPersonParams, "member.add_person" {
-        member_id: String,
         name: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         contact: Option<String>,

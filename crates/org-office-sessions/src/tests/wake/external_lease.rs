@@ -499,26 +499,26 @@ fn login_requests_validate_key_label_and_agent() {
 /// its lead, unable to hire, nobody's manager.
 fn bystander(fx: &WakeFixture) -> String {
     let root = fx.office.org_snapshot().unwrap().teams[0].id.clone();
-    let team = next_id();
-    fx.office
+    let team = fx
+        .office
         .submit_org(
             &fx.owner_id,
             org_office::rules::OrgCommand::TeamCreate(org_proto::org::TeamCreateParams {
                 command_id: next_id(),
-                team_id: team.clone(),
                 name: "Elsewhere".into(),
                 owner_team_id: Some(root),
             }),
         )
         .unwrap()
+        .unwrap()
+        .id
         .unwrap();
-    let person = next_id();
-    fx.office
+    let person = fx
+        .office
         .submit_org(
             &fx.owner_id,
             org_office::rules::OrgCommand::MemberAddPerson(org_proto::org::MemberAddPersonParams {
                 command_id: next_id(),
-                member_id: person.clone(),
                 name: "Bystander".into(),
                 handle: Some("bystander".into()),
                 home_team_id: Some(team),
@@ -526,6 +526,8 @@ fn bystander(fx: &WakeFixture) -> String {
             }),
         )
         .unwrap()
+        .unwrap()
+        .id
         .unwrap();
     // A new person may hire by default: take that away.
     let version = fx

@@ -18,7 +18,8 @@ use crate::organization::{
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize)]
 pub struct AddPerson {
-    /// Minted by the caller, so a retry names the same person.
+    /// Minted by the office outside the retry fingerprint: a retry answers the first ID.
+    #[serde(skip_serializing)]
     pub id: Id,
     pub handle: String,
     pub name: String,

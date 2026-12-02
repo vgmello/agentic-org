@@ -12,13 +12,11 @@ use org_proto::hiring::{
 use org_proto::org::{MemberAddPersonParams, OrgChange, TeamCreateParams, TeamSetLeadParams};
 use org_proto::{ApiError, Call, CallError, ErrorCode, Request};
 
-use super::{engines, Site, CREATOR, HR, TEAM_A, TEAM_B, TOP_TEAM};
+use super::{engines, Site, CREATOR, HR, TOP_TEAM};
 use org_office::organization_family::{chief_of_staff_id, records::BuiltinKey};
 use org_office::rules::OrgCommand;
 use org_office::Office;
 
-const LEAD: &str = "01900000-0000-7000-8000-000000000301";
-const LEAD_A: &str = "01900000-0000-7000-8000-000000000302";
 const REQ_B: &str = "01900000-0000-7000-8000-000000000311";
 
 fn cmd_id(n: u32) -> String {
@@ -51,35 +49,35 @@ fn call_c2<C: Call>(
     }
 }
 
-fn org_write(office: &Office, cmd: OrgCommand) {
+fn org_write(office: &Office, cmd: OrgCommand) -> Option<String> {
     let reply = office.submit_org(CREATOR, cmd).expect("store ok");
-    assert!(reply.is_ok(), "{reply:?}");
+    reply.expect("committed").id
 }
 
-fn add_person(office: &Office, n: u32, id: &str, handle: &str, team: &str) {
+fn add_person(office: &Office, n: u32, handle: &str, team: &str) -> String {
     org_write(
         office,
         OrgCommand::MemberAddPerson(MemberAddPersonParams {
             command_id: cmd_id(n),
-            member_id: id.into(),
             name: format!("Person {handle}"),
             handle: Some(handle.into()),
             home_team_id: Some(team.into()),
             contact: None,
         }),
-    );
+    )
+    .expect("the minted member")
 }
 
-fn add_team(office: &Office, n: u32, id: &str, name: &str) {
+fn add_team(office: &Office, n: u32, name: &str) -> String {
     org_write(
         office,
         OrgCommand::TeamCreate(TeamCreateParams {
             command_id: cmd_id(n),
-            team_id: id.into(),
             name: name.into(),
             owner_team_id: Some(TOP_TEAM.into()),
         }),
-    );
+    )
+    .expect("the minted team")
 }
 
 fn set_lead(office: &Office, n: u32, team: &str, lead: &str) {
@@ -140,13 +138,8 @@ fn the_bootstrap_takes_a_numbered_handle_when_every_preferred_one_is_held() {
         let office = site.provision(engine.clone()).unwrap();
         office.forget_chief_of_staff_for_test().unwrap();
         assert_eq!(office.chief_of_staff().unwrap(), None);
-        let holders = [
-            ("01900000-0000-7000-8000-000000000321", "tess"),
-            ("01900000-0000-7000-8000-000000000322", "chief-of-staff"),
-            ("01900000-0000-7000-8000-000000000323", "tess-cos"),
-        ];
-        for (n, (id, handle)) in (1..).zip(holders) {
-            add_person(&office, n, id, handle, TOP_TEAM);
+        for (n, handle) in (1..).zip(["tess", "chief-of-staff", "tess-cos"]) {
+            add_person(&office, n, handle, TOP_TEAM);
         }
         // Every preferred handle is held: she still arrives, on the first numbered one,
         // rather than the bootstrap being refused for good.
@@ -172,12 +165,12 @@ fn only_the_owner_manages_a_built_in_member_not_even_the_lead_of_her_team() {
         let office = site.provision(engine.clone()).unwrap();
         let tess = tess_id();
         // A person who is not the owner leads Team #1, where Tess and the HR lead live.
-        add_person(&office, 10, LEAD, "lena", TOP_TEAM);
-        set_lead(&office, 11, TOP_TEAM, LEAD);
+        let lead = add_person(&office, 10, "lena", TOP_TEAM);
+        set_lead(&office, 11, TOP_TEAM, lead.as_str());
 
         let toggled = call_c2::<MemberSetMayHire>(
             &office,
-            LEAD,
+            lead.as_str(),
             &MemberSetMayHireParams {
                 command_id: cmd_id(12),
                 member_id: tess.clone(),
@@ -190,7 +183,7 @@ fn only_the_owner_manages_a_built_in_member_not_even_the_lead_of_her_team() {
         for target in [tess.as_str(), HR] {
             let edited = call_c2::<AgentUpdate>(
                 &office,
-                LEAD,
+                lead.as_str(),
                 &update(13, target, revision(&office, target)),
             )
             .unwrap_err();
@@ -198,7 +191,7 @@ fn only_the_owner_manages_a_built_in_member_not_even_the_lead_of_her_team() {
         }
         let reconfigured = call_c2::<AgentExecutionSet>(
             &office,
-            LEAD,
+            lead.as_str(),
             &AgentExecutionSetParams {
                 command_id: cmd_id(14),
                 employee_id: tess.clone(),
@@ -216,24 +209,24 @@ fn only_the_owner_manages_a_built_in_member_not_even_the_lead_of_her_team() {
         assert_eq!(reconfigured.code, ErrorCode::NotAuthorized);
         // Moving, pausing and offboarding a built-in member are refused as not hers to do
         // before any rule about built-ins is weighed, like every other management call.
-        add_team(&office, 17, TEAM_A, "Platform");
+        let team_a = add_team(&office, 17, "Platform");
         for (n, target) in [(20, tess.as_str()), (30, HR)] {
             let version = revision(&office, target);
             let moved = call_c2::<AgentMove>(
                 &office,
-                LEAD,
+                lead.as_str(),
                 &AgentMoveParams {
                     command_id: cmd_id(n),
                     member_id: target.into(),
                     expected_version: version,
-                    to_team_id: TEAM_A.into(),
+                    to_team_id: team_a.as_str().into(),
                 },
             )
             .unwrap_err();
             assert_eq!(moved.code, ErrorCode::NotAuthorized, "move {target}");
             let paused = call_c2::<AgentSetStatus>(
                 &office,
-                LEAD,
+                lead.as_str(),
                 &AgentSetStatusParams {
                     command_id: cmd_id(n + 1),
                     member_id: target.into(),
@@ -245,7 +238,7 @@ fn only_the_owner_manages_a_built_in_member_not_even_the_lead_of_her_team() {
             assert_eq!(paused.code, ErrorCode::NotAuthorized, "pause {target}");
             let offboarded = call_c2::<AgentOffboard>(
                 &office,
-                LEAD,
+                lead.as_str(),
                 &AgentOffboardParams {
                     command_id: cmd_id(n + 2),
                     member_id: target.into(),
@@ -293,30 +286,36 @@ fn a_lead_may_hire_through_tess_only_into_the_teams_they_may_hire_into() {
     for engine in engines() {
         let site = Site::new();
         let office = site.provision(engine.clone()).unwrap();
-        add_team(&office, 20, TEAM_A, "Platform");
-        add_team(&office, 21, TEAM_B, "Design");
-        add_person(&office, 22, LEAD_A, "lea", TEAM_A);
-        set_lead(&office, 23, TEAM_A, LEAD_A);
+        let team_a = add_team(&office, 20, "Platform");
+        let team_b = add_team(&office, 21, "Design");
+        let lead_a = add_person(&office, 22, "lea", team_a.as_str());
+        set_lead(&office, 23, team_a.as_str(), lead_a.as_str());
         call_c2::<MemberSetMayHire>(
             &office,
             CREATOR,
             &MemberSetMayHireParams {
                 command_id: cmd_id(24),
-                member_id: LEAD_A.into(),
-                expected_version: revision(&office, LEAD_A),
+                member_id: lead_a.as_str().into(),
+                expected_version: revision(&office, lead_a.as_str()),
                 may_hire: true,
             },
         )
         .unwrap();
         // The lead hires anywhere (`may_hire_anywhere`), but only into their own team.
-        assert!(office.caller_authority(LEAD_A).unwrap().may_hire);
+        assert!(office.caller_authority(lead_a.as_str()).unwrap().may_hire);
         assert!(
-            office.caller_may_hire_into(LEAD_A, TEAM_A).unwrap(),
+            office
+                .caller_may_hire_into(lead_a.as_str(), team_a.as_str())
+                .unwrap(),
             "{engine:?}"
         );
-        assert!(!office.caller_may_hire_into(LEAD_A, TEAM_B).unwrap());
-        assert!(!office.caller_may_hire_into(LEAD_A, TOP_TEAM).unwrap());
-        for team in [TEAM_A, TEAM_B, TOP_TEAM] {
+        assert!(!office
+            .caller_may_hire_into(lead_a.as_str(), team_b.as_str())
+            .unwrap());
+        assert!(!office
+            .caller_may_hire_into(lead_a.as_str(), TOP_TEAM)
+            .unwrap());
+        for team in [team_a.as_str(), team_b.as_str(), TOP_TEAM] {
             assert!(office.caller_may_hire_into(CREATOR, team).unwrap());
             assert!(!office.caller_may_hire_into(HR, team).unwrap());
             assert!(!office.caller_may_hire_into("not-an-id", team).unwrap());
@@ -329,7 +328,7 @@ fn a_lead_may_hire_through_tess_only_into_the_teams_they_may_hire_into() {
             &HrHireDraftParams {
                 command_id: cmd_id(25),
                 request_id: REQ_B.into(),
-                home_team_id: TEAM_B.into(),
+                home_team_id: team_b.as_str().into(),
                 role_id: None,
                 proposal: HireProposalWire {
                     name: "Bot".into(),
@@ -344,9 +343,9 @@ fn a_lead_may_hire_through_tess_only_into_the_teams_they_may_hire_into() {
             .delegated_hire_scope(REQ_B)
             .unwrap()
             .expect("on record");
-        assert_eq!(scope.home_team_id, TEAM_B);
+        assert_eq!(scope.home_team_id, team_b.as_str());
         assert_eq!(scope.requested_by_employee_id, CREATOR);
-        assert_eq!(office.delegated_hire_scope(LEAD_A).unwrap(), None);
+        assert_eq!(office.delegated_hire_scope(lead_a.as_str()).unwrap(), None);
         assert_eq!(office.delegated_hire_scope("../etc").unwrap(), None);
     }
 }

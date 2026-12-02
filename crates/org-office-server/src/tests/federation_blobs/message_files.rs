@@ -65,13 +65,11 @@ fn staged(office: &Office, actor: &str, name: &str, bytes: &[u8]) -> String {
 }
 
 fn add_person(hq: &Office, owner: &str, name: &str, handle: &str) -> String {
-    let member = hq.mint_id().to_string();
     let team = hq.org_snapshot().unwrap().teams[0].id.clone();
     hq.submit_org(
         owner,
         OrgCommand::MemberAddPerson(MemberAddPersonParams {
             command_id: hq.mint_id().to_string(),
-            member_id: member.clone(),
             name: name.into(),
             handle: Some(handle.into()),
             home_team_id: Some(team),
@@ -79,8 +77,9 @@ fn add_person(hq: &Office, owner: &str, name: &str, handle: &str) -> String {
         }),
     )
     .unwrap()
-    .unwrap();
-    member
+    .unwrap()
+    .id
+    .unwrap()
 }
 
 /// At HQ, the owner asks `whom` and they answer with `bytes`: the answer's attachment ID.

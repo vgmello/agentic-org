@@ -215,12 +215,10 @@ fn assert_subscribe_org_changes_and_replay(
     client_reader: &mut BufReader<UnixStream>,
 ) -> String {
     let cmd_id = uuidv7(10);
-    let team_id = uuidv7(11);
     let team_req = Request::new::<TeamCreate>(
         10,
         &TeamCreateParams {
             command_id: cmd_id.clone(),
-            team_id,
             name: "Platform".into(),
             owner_team_id: Some(snap.teams[0].id.clone()),
         },
@@ -646,12 +644,10 @@ fn b6_non_owner_grant_caller_cannot_read_other_members_private_messages() {
     let top_team = snap.teams[0].id.clone();
 
     // Add a non-owner person (`bob`).
-    let bob_id = uuidv7(90);
     let add_bob = Request::new::<org_proto::org::MemberAddPerson>(
         90,
         &org_proto::org::MemberAddPersonParams {
             command_id: uuidv7(91),
-            member_id: bob_id.clone(),
             name: "Bob".into(),
             contact: None,
             handle: Some("bob".into()),
@@ -660,10 +656,10 @@ fn b6_non_owner_grant_caller_cannot_read_other_members_private_messages() {
     )
     .unwrap();
     let add_resp = fx.shared.answer_for_test(&add_bob, &fx.owner_id, true);
-    assert!(
-        matches!(add_resp.outcome, Outcome::Result(_)),
-        "{add_resp:?}"
-    );
+    let Outcome::Result(added) = add_resp.outcome else {
+        panic!("member.add_person failed: {add_resp:?}");
+    };
+    let bob_id = added["id"].as_str().unwrap().to_owned();
 
     // Owner sends a private DM to HR.
     let secret_msg_id = uuidv7(92);
@@ -2004,7 +2000,6 @@ fn task140_chat_events_poll_wakes_immediately_on_commit_and_respects_timeout() {
         913,
         &TeamCreateParams {
             command_id: uuidv7(91),
-            team_id: uuidv7(92),
             name: "PushWakeTeam".into(),
             owner_team_id: Some(root_team),
         },
@@ -2086,12 +2081,10 @@ fn task98_member_events_poll_resyncs_without_replaying_owner_changes() {
         let mut caller = ChannelCaller::new(client).with_grant(grant(&fx.owner_id));
         assert_eq!(caller.hello()["result"]["api_version"], 2);
         let root_team = fx.office.org_snapshot().unwrap().teams[0].id.clone();
-        let person_id = uuidv7(94);
         let person = caller.call(
             MemberAddPerson::METHOD,
             serde_json::to_value(MemberAddPersonParams {
                 command_id: uuidv7(95),
-                member_id: person_id.clone(),
                 name: "Browser Member".into(),
                 contact: None,
                 handle: Some("browser-member".into()),
@@ -2099,10 +2092,10 @@ fn task98_member_events_poll_resyncs_without_replaying_owner_changes() {
             })
             .unwrap(),
         );
-        assert!(
-            person.get("result").is_some(),
-            "member.add_person failed: {person}"
-        );
+        let person_id = person["result"]["id"]
+            .as_str()
+            .unwrap_or_else(|| panic!("member.add_person failed: {person}"))
+            .to_owned();
 
         caller = caller.with_grant(grant(&person_id));
         let boot = poll(&mut caller, None, None);
@@ -2115,7 +2108,6 @@ fn task98_member_events_poll_resyncs_without_replaying_owner_changes() {
             TeamCreate::METHOD,
             serde_json::to_value(TeamCreateParams {
                 command_id: command_id.clone(),
-                team_id: uuidv7(97),
                 name: "Files access test".into(),
                 owner_team_id: Some(root_team),
             })
@@ -2189,12 +2181,10 @@ fn task103_events_poll_streams_coalesced_agent_activity_and_keeps_tess_detail_fo
         .id
         .to_string();
     let top_team = fx.office.org_snapshot().unwrap().teams[0].id.clone();
-    let bob = uuidv7(93);
     let add_bob = Request::new::<org_proto::org::MemberAddPerson>(
         93,
         &org_proto::org::MemberAddPersonParams {
             command_id: uuidv7(94),
-            member_id: bob.clone(),
             name: "Bob".into(),
             contact: None,
             handle: Some("bob".into()),
@@ -2202,12 +2192,14 @@ fn task103_events_poll_streams_coalesced_agent_activity_and_keeps_tess_detail_fo
         },
     )
     .unwrap();
-    assert!(matches!(
-        fx.shared
-            .answer_for_test(&add_bob, &fx.owner_id, true)
-            .outcome,
-        Outcome::Result(_)
-    ));
+    let Outcome::Result(added) = fx
+        .shared
+        .answer_for_test(&add_bob, &fx.owner_id, true)
+        .outcome
+    else {
+        panic!("member.add_person failed");
+    };
+    let bob = added["id"].as_str().unwrap().to_owned();
     let boot = events_poll_as(&fx, &fx.owner_id, &ChatEventsPollParams::default());
     let cursors = ChatEventsPollParams {
         after_org_seq: Some(boot.org_head_seq),

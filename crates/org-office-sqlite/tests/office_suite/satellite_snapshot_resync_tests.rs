@@ -223,19 +223,18 @@ fn call_hiring<C: Call>(office: &Office, actor: &str, params: &C::Params) -> C::
 }
 
 fn create_team(hq: &Office, owner: &str, name: &str, parent: &str) -> String {
-    let team_id = hq.mint_id().to_string();
     hq.submit_org(
         owner,
         OrgCommand::TeamCreate(TeamCreateParams {
             command_id: hq.mint_id().to_string(),
-            team_id: team_id.clone(),
             name: name.into(),
             owner_team_id: Some(parent.into()),
         }),
     )
     .unwrap()
-    .unwrap();
-    team_id
+    .unwrap()
+    .id
+    .unwrap()
 }
 
 fn create_provider_and_profile(hq: &Office, owner: &str, auth_mode: &str) -> (String, String) {

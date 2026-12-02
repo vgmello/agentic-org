@@ -300,19 +300,19 @@ fn build_ui_route_fixture() -> UiRouteFixture {
     let team_id = office.org_snapshot().unwrap().teams[0].id.clone();
     let office_id = office.info().office_id.clone();
 
-    let project_id = test_uuid(101);
     let proj_params: ProjectCreateParams = serde_json::from_value(serde_json::json!({
         "command_id": test_uuid(102),
-        "project_id": project_id,
         "name": "Checkout",
         "slug": "checkout",
         "owner_team_id": team_id,
         "contributing_team_ids": [],
     }))
     .unwrap();
-    office
+    let project_id = office
         .submit_org(&owner, OrgCommand::ProjectCreate(proj_params))
         .unwrap()
+        .unwrap()
+        .id
         .unwrap();
     let project_key = office.inspect_project(&project_id).unwrap().unwrap().key;
 

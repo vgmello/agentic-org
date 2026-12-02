@@ -76,7 +76,7 @@ fn all_thirteen_operations_map_to_their_typed_native_call_with_every_optional_fi
 fn shared_optional_fields_and_strict_decode_matrix() {
     let vectors = fixture(
         include_str!("../../../test-vectors/v2/gateway/org-mutation-inputs.json"),
-        208,
+        204,
     );
     let scope: Scope = serde_json::from_value(vectors["route_scope"].clone()).unwrap();
     let cases = vectors["cases"].as_array().unwrap();
@@ -135,7 +135,10 @@ fn shared_optional_fields_and_strict_decode_matrix() {
                 .filter(|case| case["operation"] == op.name() && case["group"] == group)
                 .count()
         };
-        assert_eq!(selected("strict_params"), 8, "{}", op.name());
+        // A create carries no entity ID, so it has no missing- or wrong-type-ID case.
+        let creates = matches!(op, OrgOperation::TeamCreate | OrgOperation::MemberAddPerson);
+        let strict = if creates { 6 } else { 8 };
+        assert_eq!(selected("strict_params"), strict, "{}", op.name());
         assert_eq!(selected("strict_envelope"), 1, "{}", op.name());
         assert!(
             matches!(selected("invalid_version"), 0 | 5),
@@ -217,7 +220,7 @@ fn validated_mutation_debug_elides_business_values() {
     let body = json!({
         "operation_id":"01a1c554-5200-7000-8000-000000000006",
         "scope":scope,
-        "params":{"member_id":"member", "name":"PRIVATE_PERSON", "contact":"PRIVATE_CONTACT"},
+        "params":{"name":"PRIVATE_PERSON", "contact":"PRIVATE_CONTACT"},
     });
     let command = OrgOperation::MemberAddPerson
         .decode(&serde_json::to_vec(&body).unwrap(), &scope)

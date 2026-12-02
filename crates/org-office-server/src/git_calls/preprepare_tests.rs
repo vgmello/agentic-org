@@ -451,35 +451,35 @@ fn build_harness(fake_claude: Option<PathBuf>, wire_sessions_on_tasks: bool) -> 
     let owner = office.owner_member_id().to_owned();
     let root_team = office.org_snapshot().unwrap().teams[0].id.clone();
 
-    let team_id = test_uuid(10);
-    let project_id = test_uuid(11);
-    office
+    let team_id = office
         .submit_org(
             &owner,
             org_office::rules::OrgCommand::TeamCreate(TeamCreateParams {
                 command_id: test_uuid(12),
-                team_id: team_id.clone(),
                 name: "Backend".into(),
                 owner_team_id: Some(root_team),
             }),
         )
         .unwrap()
+        .unwrap()
+        .id
         .unwrap();
     let proj_params: ProjectCreateParams = serde_json::from_value(serde_json::json!({
         "command_id": test_uuid(13),
-        "project_id": project_id,
         "name": "Core",
         "slug": "core",
         "owner_team_id": team_id,
         "contributing_team_ids": [],
     }))
     .unwrap();
-    office
+    let project_id = office
         .submit_org(
             &owner,
             org_office::rules::OrgCommand::ProjectCreate(proj_params),
         )
         .unwrap()
+        .unwrap()
+        .id
         .unwrap();
 
     let (self_agent, self_conn) = hire_sandboxed_agent(&office, &owner, &team_id, "self-eng", 100);
@@ -698,14 +698,13 @@ fn task135_auto_preprepare_fails_closed_on_unauthorized_closed_projectless_and_b
     let h = build_harness(None, false);
 
     // Seed a human employee to verify human assignees are skipped.
-    let human_id = test_uuid(500);
     let root_team = h.office.org_snapshot().unwrap().teams[0].id.clone();
-    h.office
+    let human_id = h
+        .office
         .submit_org(
             &h.owner,
             org_office::rules::OrgCommand::MemberAddPerson(MemberAddPersonParams {
                 command_id: test_uuid(501),
-                member_id: human_id.clone(),
                 name: "Human Dev".into(),
                 handle: Some("humandev".into()),
                 home_team_id: Some(root_team.clone()),
@@ -713,6 +712,8 @@ fn task135_auto_preprepare_fails_closed_on_unauthorized_closed_projectless_and_b
             }),
         )
         .unwrap()
+        .unwrap()
+        .id
         .unwrap();
 
     // Create task assigned to `self_agent` via Office directly (bypassing TaskService auto-hook).

@@ -188,18 +188,19 @@ fn multi_office_mtls_enrollment_snapshot_offline_convergence_relay_revocation_an
         // mTLS: HQ publishes from its `ARCH-03` journal consumer and satellite applies the typed
         // `OrgDeltaPayload` into its own `org-store` so `org_snapshot().teams` reflects it (F2)!
         let team_cmd_id = hq.mint_id().to_string();
-        let team_id = hq.mint_id().to_string();
-        hq.submit_org(
-            &owner,
-            org_office::rules::OrgCommand::TeamCreate(org_proto::org::TeamCreateParams {
-                command_id: team_cmd_id,
-                team_id: team_id.clone(),
-                name: "Replicated Engineering".into(),
-                owner_team_id: None,
-            }),
-        )
-        .unwrap()
-        .unwrap();
+        let team_id = hq
+            .submit_org(
+                &owner,
+                org_office::rules::OrgCommand::TeamCreate(org_proto::org::TeamCreateParams {
+                    command_id: team_cmd_id,
+                    name: "Replicated Engineering".into(),
+                    owner_team_id: None,
+                }),
+            )
+            .unwrap()
+            .unwrap()
+            .id
+            .unwrap();
         let pulled = session.pull_org_events().unwrap();
         assert!(pulled >= 1);
         assert!(sat.sync_status().unwrap().seq >= 1);

@@ -1036,13 +1036,12 @@ fn one_step_bind_refuses_unauthorized_callers_and_chief_of_staff_closed() {
 
     let w = world();
     let team_id = w.office.org_snapshot().unwrap().teams[0].id.clone();
-    let alice_id = w.office.mint_id().to_string();
-    w.office
+    let alice_id = w
+        .office
         .submit_org(
             &w.owner,
             org_office::rules::OrgCommand::MemberAddPerson(MemberAddPersonParams {
                 command_id: w.office.mint_id().to_string(),
-                member_id: alice_id.clone(),
                 name: "Alice".into(),
                 handle: Some("alice".into()),
                 home_team_id: Some(team_id),
@@ -1050,6 +1049,8 @@ fn one_step_bind_refuses_unauthorized_callers_and_chief_of_staff_closed() {
             }),
         )
         .unwrap()
+        .unwrap()
+        .id
         .unwrap();
     // Newly added people start with `may_hire = true`; revoke it so Alice has no authority over Ada.
     let alice_version = w
@@ -1350,13 +1351,12 @@ fn one_step_bind_succeeds_for_non_owner_operators_warm_idle_sessions_and_full_pe
     let state_root = tmp.path().join("state");
 
     // 1. Authorized non-owner operator with `may_hire = true` succeeds on `@ada`.
-    let hirer_id = w.office.mint_id().to_string();
-    w.office
+    let hirer_id = w
+        .office
         .submit_org(
             &w.owner,
             org_office::rules::OrgCommand::MemberAddPerson(MemberAddPersonParams {
                 command_id: w.office.mint_id().to_string(),
-                member_id: hirer_id.clone(),
                 name: "Hirer".into(),
                 handle: Some("hirer".into()),
                 home_team_id: Some(team.id.clone()),
@@ -1364,6 +1364,8 @@ fn one_step_bind_succeeds_for_non_owner_operators_warm_idle_sessions_and_full_pe
             }),
         )
         .unwrap()
+        .unwrap()
+        .id
         .unwrap();
     let mut hirer_transport = GrantTransport::new(&w, &hirer_id);
     let bound_hirer = bind_workspace(
@@ -1385,13 +1387,12 @@ fn one_step_bind_succeeds_for_non_owner_operators_warm_idle_sessions_and_full_pe
     assert_eq!(code, 0, "hirer-bound workspace must authenticate: {who}");
 
     // 2. Authorized non-owner team lead (with `may_hire = false`!) succeeds on their team's agent.
-    let lead_id = w.office.mint_id().to_string();
-    w.office
+    let lead_id = w
+        .office
         .submit_org(
             &w.owner,
             org_office::rules::OrgCommand::MemberAddPerson(MemberAddPersonParams {
                 command_id: w.office.mint_id().to_string(),
-                member_id: lead_id.clone(),
                 name: "Lead".into(),
                 handle: Some("lead".into()),
                 home_team_id: Some(team.id.clone()),
@@ -1399,6 +1400,8 @@ fn one_step_bind_succeeds_for_non_owner_operators_warm_idle_sessions_and_full_pe
             }),
         )
         .unwrap()
+        .unwrap()
+        .id
         .unwrap();
     let lead_version = w
         .office
@@ -1806,16 +1809,13 @@ fn task210_host_channel_agent_sessions_end_to_end_authorized_and_accurate_refusa
 
     // Add two live people: Carol (granted may_hire -> authorized operator) and Dave (no hiring/lead
     // authority -> unauthorized live person).
-    let carol = w.office.mint_id().to_string();
-    let dave = w.office.mint_id().to_string();
-    for (id, name, handle) in [(&carol, "Carol", "carol"), (&dave, "Dave", "dave")] {
+    let create = |name: &str, handle: &str| {
         w.office
             .submit_org(
                 &w.owner,
                 org_office::rules::OrgCommand::MemberAddPerson(
                     org_proto::org::MemberAddPersonParams {
                         command_id: w.office.mint_id().to_string(),
-                        member_id: id.clone(),
                         name: name.into(),
                         handle: Some(handle.into()),
                         home_team_id: Some(team_id.clone()),
@@ -1824,8 +1824,12 @@ fn task210_host_channel_agent_sessions_end_to_end_authorized_and_accurate_refusa
                 ),
             )
             .unwrap()
-            .unwrap();
-    }
+            .unwrap()
+            .id
+            .unwrap()
+    };
+    let carol = create("Carol", "carol");
+    let dave = create("Dave", "dave");
     let revoke_dave_hire = Request::new::<org_proto::hiring::MemberSetMayHire>(
         1,
         &org_proto::hiring::MemberSetMayHireParams {

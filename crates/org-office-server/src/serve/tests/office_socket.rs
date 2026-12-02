@@ -222,7 +222,6 @@ fn refused_principal_bind_preserves_binding_held_calls_and_subscription_generati
         assert_eq!(event["data"]["position"]["seq"], index as u64 + 2);
         let params = serde_json::to_value(TeamCreateParams {
             command_id: "01ARZ3NDEKTSV4RRFFQ69G5FAV".into(),
-            team_id: "T1".into(),
             name: "Platform".into(),
             owner_team_id: None,
         })

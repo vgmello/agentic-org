@@ -77,23 +77,22 @@ impl Teams {
     }
 }
 
-fn org(office: &Office, owner: &str, command: OrgCommand) {
+/// The command commits; the ID of the entity it created, if any.
+fn org(office: &Office, owner: &str, command: OrgCommand) -> Option<String> {
     office
         .submit_org(owner, command)
         .unwrap()
-        .unwrap_or_else(|refusal| panic!("refused: {refusal:?}"));
+        .unwrap_or_else(|refusal| panic!("refused: {refusal:?}"))
+        .id
 }
 
 fn create_team(office: &Office, owner: &str, name: &str, parent: &str) -> String {
-    let team_id = office.mint_id().to_string();
     let params = TeamCreateParams {
         command_id: office.mint_id().to_string(),
-        team_id: team_id.clone(),
         name: name.into(),
         owner_team_id: Some(parent.into()),
     };
-    org(office, owner, OrgCommand::TeamCreate(params));
-    team_id
+    org(office, owner, OrgCommand::TeamCreate(params)).unwrap()
 }
 
 fn team_version(office: &Office, team: &str) -> u64 {
@@ -508,17 +507,14 @@ fn employee_revision(office: &Office, employee: &str) -> u64 {
 }
 
 fn add_person(office: &Office, owner: &str, name: &str, handle: &str, team: &str) -> String {
-    let member_id = office.mint_id().to_string();
     let add = MemberAddPersonParams {
         command_id: office.mint_id().to_string(),
-        member_id: member_id.clone(),
         name: name.into(),
         handle: Some(handle.into()),
         home_team_id: Some(team.into()),
         contact: None,
     };
-    org(office, owner, OrgCommand::MemberAddPerson(add));
-    member_id
+    org(office, owner, OrgCommand::MemberAddPerson(add)).unwrap()
 }
 
 fn write_document(office: &Office, owner: &str, kind: DocumentKindWire, team: &str) -> String {

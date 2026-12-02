@@ -507,7 +507,6 @@ fn in_memory_ports_drive_auth_snapshot_revalidation_and_org_mutation_without_uni
                         "operation_id": OP_ID,
                         "scope": { "kind": "organization", "instance_id": INSTANCE, "org_id": ORG_ID },
                         "params": {
-                            "team_id": "0193a5c0-0000-7000-8000-000000000099",
                             "name": "Core"
                         }
                     })),

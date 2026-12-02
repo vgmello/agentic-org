@@ -100,7 +100,6 @@ pub(in crate::api) async fn execute_project_create(
     };
     let auth = api.auth(&pair);
     let native = org_proto::org::ProjectCreateParams {
-        project_id: params.project_id,
         name: params.name,
         key: None,
         description: None,
@@ -111,7 +110,6 @@ pub(in crate::api) async fn execute_project_create(
         integration_branch: None,
         slug: params.slug,
         owner_team_id: params.owner_team_id,
-        create_team_id: params.create_team_id,
         parent_team_id: params.parent_team_id,
         contributing_team_ids: params.contributing_team_ids,
         command_id: op_id.as_str().to_owned(),
