@@ -627,6 +627,15 @@ if [ "$category" = integration ] || [ "$category" = all ]; then
   done
 fi
 
+# org-host tests spawn its examples (recording_worker, fake_web); nextest does not build them.
+if has_package org-host && { [ "$category" = unit ] || [ "$category" = integration ] || [ "$category" = all ]; }; then
+  commands=("cargo build --locked -p org-host --examples" "${commands[@]}")
+fi
+
+# Bypass any rustc wrapper: an sccache rustc once hung at 0% CPU for 47 minutes holding the
+# lock, and the incremental target folder already gives the reuse sccache would.
+export RUSTC_WRAPPER=
+
 [ "$dry_run" -eq 1 ] || take_lock
 runner=${AFFECTED_TESTS_RUNNER:-eval}  # the self-test replaces the commands with `true`
 failed=0

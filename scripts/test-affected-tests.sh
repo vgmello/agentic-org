@@ -337,6 +337,14 @@ printf 'fn main() {}\n' >"$ws/crates/agentic-org/src/main.rs"
 run --dry-run --category integration --package agentic-org
 has '+ cargo build --locked --bins -p agentic-org -p agentic-org-web' 'integration build'
 
+# A unit run of org-host builds the examples its tests spawn.
+mkdir -p "$ws/crates/org-host/src"
+printf '[package]\nname = "org-host"\nversion = "0.0.0"\nedition = "2021"\n' \
+  >"$ws/crates/org-host/Cargo.toml"
+: >"$ws/crates/org-host/src/lib.rs"
+run --dry-run --category unit --package org-host
+has '+ cargo build --locked -p org-host --examples' 'org-host examples build'
+
 # --- nextest.toml ------------------------------------------------------------------------
 
 # Every copy of the perf filterset is the same expression, the profiles exist, and the perf
