@@ -30,6 +30,7 @@
 	import type { AssignmentConflict, Choices, Priority, TaskDetail } from '../../types';
 	import WorkIcon from '../../components/WorkIcon.svelte';
 	import TaskCostBlock from '../budgets/TaskCostBlock.svelte';
+	import TaskLabels from './TaskLabels.svelte';
 
 	let {
 		organizationId,
@@ -230,6 +231,8 @@
 					{/if}
 				</dd>
 			</div>
+
+			<TaskLabels {organizationId} {task} editable={task.can.edit && !stale} {onchanged} />
 
 			{#if task.effort !== null}
 				<div class="flex items-baseline justify-between gap-3 py-2">

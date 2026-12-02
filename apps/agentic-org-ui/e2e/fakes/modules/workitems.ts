@@ -276,6 +276,7 @@ function buildSeedStore(): Map<string, StoredTask> {
 			type: raw.type as TaskDetail['type'],
 			title: raw.title,
 			description: raw.description,
+			labels: [],
 			status: raw.status as TaskDetail['status'],
 			priority: raw.priority as TaskDetail['priority'],
 			severity: raw.severity as TaskDetail['severity'],
@@ -591,6 +592,7 @@ function buildPocStore(): Map<string, StoredTask> {
 			type: itemType,
 			title: w.title,
 			description,
+			labels: [],
 			status,
 			priority: itemPriority,
 			severity: itemSeverity,
@@ -1180,6 +1182,7 @@ export const workItemsApi: WorkItemsApi = {
 			type: draft.type,
 			title: draft.title.trim(),
 			description: draft.description.trim(),
+			labels: draft.labels ?? [],
 			status: 'todo',
 			priority: draft.priority,
 			severity: draft.type === 'bug' ? draft.severity : null,
@@ -1390,6 +1393,19 @@ export const workItemsApi: WorkItemsApi = {
 		}
 		entry.detail.priority = change.priority;
 		pushEvent(entry, 'priority', `changed priority to ${change.priority}`);
+	},
+
+	async setLabels(organizationId, taskId, change) {
+		await writeGate();
+		const entry = findEntry(organizationId, taskId);
+		if (change.expectedRevision !== entry.detail.revision) {
+			throw fail(
+				'conflict',
+				'This work item changed while you were updating it. Reload and try again.'
+			);
+		}
+		entry.detail.labels = change.labels;
+		pushEvent(entry, 'labels', `set labels to ${change.labels.join(', ') || 'none'}`);
 	},
 
 	async edit(organizationId, taskId, change) {
