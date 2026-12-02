@@ -340,7 +340,8 @@ describe('createHttpWorkItemsApi', () => {
 			assignedTeamId: 'team-1',
 			assigneeId: 'emp-2',
 			priority: 'urgent',
-			severity: null
+			severity: null,
+			labels: ['backend', 'model:gpt-5']
 		} as const satisfies Parameters<typeof api.create>[1];
 		await expect(api.create('org-1', draft)).rejects.toMatchObject({ code: 'unavailable' });
 		await expect(api.create('org-1', draft)).rejects.toMatchObject({
@@ -358,6 +359,26 @@ describe('createHttpWorkItemsApi', () => {
 		expect(payload.project_id).toBe('proj-1');
 		expect(payload.priority).toBe('urgent');
 		expect(payload.attachment_ids).toEqual(['0193a5c0-0000-7000-8000-000000000081']);
+		expect(payload.labels).toEqual(['backend', 'model:gpt-5']);
+	});
+
+	it('replaces the whole label set at the expected revision with a fresh command ID', async () => {
+		const { api, submit } = makeApi(
+			async () => ok({}),
+			async () => ok({})
+		);
+		await api.setLabels('org-1', 'task-1', { labels: ['effort:high'], expectedRevision: 4 });
+		await api.setLabels('org-1', 'task-1', { labels: [], expectedRevision: 5 });
+		const [[path, first], [, second]] = submit.mock.calls as [string, Record<string, unknown>][];
+		expect(path).toBe('/api/v1/organizations/org-1/tasks/update');
+		expect(first).toEqual({
+			command_id: expect.stringMatching(UUID_V7_RE),
+			task: 'task-1',
+			expected_revision: 4,
+			labels: ['effort:high']
+		});
+		expect(second).toMatchObject({ expected_revision: 5, labels: [] });
+		expect(second.command_id).not.toBe(first.command_id);
 	});
 
 	it('exposes an unavailable upload only for the exact submitted ID and structured Work refusal', async () => {
@@ -424,7 +445,7 @@ describe('createHttpWorkItemsApi', () => {
 			async (path) => {
 				if (path.includes('/projects')) return ok({ projects: SAMPLE_PROJECTS });
 				return ok({
-					task: SAMPLE_TASK_WIRE,
+					task: { ...SAMPLE_TASK_WIRE, labels: ['backend', 'effort:high'] },
 					attachments: [attachment, attachment, { id: 'invalid' }],
 					checklist: [
 						{
@@ -461,6 +482,7 @@ describe('createHttpWorkItemsApi', () => {
 
 		const detail = await api.task('org-1', 'T-A1');
 		expect(detail.steps).toHaveLength(1);
+		expect(detail.labels).toEqual(['backend', 'effort:high']);
 		expect(detail.attachments?.map((file) => file.id)).toEqual([attachment.id]);
 		expect(detail.comments[0].attachments?.[0]).toMatchObject({
 			id: '0193a5c0-0000-7000-8000-000000000083',

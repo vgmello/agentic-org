@@ -155,7 +155,8 @@
 			expected.trim() ||
 			steps.trim() ||
 			draftSteps.length ||
-			files.length
+			files.length ||
+			draft.labels.trim()
 		)
 	);
 	const bugSubmitDisabledReason = $derived(getBugSubmitDisabledReason(type, title, whatHappened));
@@ -222,8 +223,7 @@
 		descField?.resetMentions();
 		checklistField?.resetError();
 		similar = [];
-		draft.fieldErrors = {};
-		draft.formError = undefined;
+		draft.clearErrors();
 	}
 
 	function resetOnOpen(event: Event) {
@@ -308,8 +308,7 @@
 
 	async function sendToTessAsync() {
 		if (draftLocked || choicesUnavailable || type === 'bug' || files.length) return;
-		draft.fieldErrors = {};
-		draft.formError = undefined;
+		draft.clearErrors();
 		const nextErrors = validateCaptureDraft({ type, title, whatHappened, effectiveTeamId });
 		if (Object.keys(nextErrors).length > 0) {
 			draft.fieldErrors = nextErrors;
@@ -363,8 +362,7 @@
 		event?.preventDefault();
 		if (busy || addingId || checking) return;
 		if (!retry && (unknownOpId || choicesUnavailable || filesPending)) return;
-		draft.fieldErrors = {};
-		draft.formError = undefined;
+		draft.clearErrors();
 
 		const nextErrors = retry
 			? {}
@@ -617,6 +615,7 @@
 					bind:priority={draft.priority}
 					bind:assignedTeamId={draft.assignedTeamId}
 					bind:assigneeId={draft.assigneeId}
+					bind:labels={draft.labels}
 					bind:teamSelect
 				/>
 

@@ -3,7 +3,7 @@ import { newId } from '$lib/modules/organization/commands';
 import { UNAVAILABLE_MESSAGE } from '$lib/platform/unavailable-api';
 import { toAppError } from '$lib/proto';
 import { workItemsApi } from '../../api';
-import { taskHref, titleError } from '../../present';
+import { parseLabels, taskHref, titleError } from '../../present';
 import type { Choices, NewTask, Priority, Severity, TaskRow, TaskType } from '../../types';
 
 import { ChecklistWriteRefusal } from '../../checklist-write-refusal';
@@ -75,6 +75,7 @@ export function buildCapturePayload(input: {
 	assigneeId: string;
 	priority: Priority;
 	severity: Severity | null;
+	labels: string;
 	fixesTaskId?: string;
 	relatesToTaskId?: string;
 }): NewTask {
@@ -100,6 +101,7 @@ export function buildCapturePayload(input: {
 		assigneeId: input.assigneeId || null,
 		priority: input.priority,
 		severity: input.type === 'bug' ? input.severity : null,
+		labels: parseLabels(input.labels),
 		...bugFields,
 		...(input.fixesTaskId ? { fixesTaskId: input.fixesTaskId } : {}),
 		...(input.relatesToTaskId ? { relatesToTaskId: input.relatesToTaskId } : {})

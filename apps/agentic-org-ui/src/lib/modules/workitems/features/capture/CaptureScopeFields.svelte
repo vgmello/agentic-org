@@ -1,8 +1,9 @@
 <!--
   @component
-  Project, accountable team, priority, assigned team, and assignee selectors for CaptureDialog.
+  Project, accountable team, priority, assigned team, assignee and labels fields for CaptureDialog.
 -->
 <script lang="ts">
+	import { Input } from '$lib/components/ui/input';
 	import { Label } from '$lib/components/ui/label';
 	import { errorClass, selectClass } from '$lib/components/classes';
 	import { PRIORITIES, PRIORITY_WORD } from '../../present';
@@ -21,6 +22,7 @@
 		priority = $bindable<Priority>('normal'),
 		assignedTeamId = $bindable(''),
 		assigneeId = $bindable(''),
+		labels = $bindable(''),
 		teamSelect = $bindable<HTMLSelectElement | null>(null)
 	}: {
 		uid: string;
@@ -35,6 +37,7 @@
 		priority: Priority;
 		assignedTeamId: string;
 		assigneeId: string;
+		labels: string;
 		teamSelect: HTMLSelectElement | null;
 	} = $props();
 </script>
@@ -133,4 +136,17 @@
 			{/each}
 		</select>
 	</div>
+</div>
+
+<div>
+	<Label for="{uid}-labels" class="block text-sm/6 font-medium text-fg">Labels (optional)</Label>
+	<Input
+		id="{uid}-labels"
+		bind:value={labels}
+		{disabled}
+		placeholder="backend, effort:high"
+		aria-describedby="{uid}-labels-hint"
+		class="mt-1.5"
+	/>
+	<p id="{uid}-labels-hint" class="mt-1 text-xs/5 text-fg-muted">Separate with commas.</p>
 </div>

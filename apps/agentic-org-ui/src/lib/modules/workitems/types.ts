@@ -304,6 +304,7 @@ export interface TaskPermissions {
 export interface TaskDetail extends TaskRow {
 	attachments?: AttachmentMeta[];
 	description: string;
+	labels: string[];
 	feature: { id: string; ref: string; title: string } | null;
 	milestone: { id: string; name: string } | null;
 	resolution: Resolution | null;
@@ -441,6 +442,7 @@ export interface NewTask {
 	assigneeId: string | null;
 	priority: Priority;
 	severity: Severity | null;
+	labels?: string[];
 	bug?: { whatHappened: string; expected: string; steps: string; environment: string };
 	/** A fix task: its authored `fixes` link points at this bug. */
 	fixesTaskId?: string;
