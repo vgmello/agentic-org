@@ -16,6 +16,8 @@ import type { WorkItemsApi } from '$lib/modules/workitems/api';
 import type { TaskRow } from '$lib/modules/workitems/types';
 import type { MembersApi } from './api';
 import {
+	decodeAgentBlocker,
+	decodeAgentPresence,
 	decodeSessionTurn,
 	mapMemberRow,
 	parseLinkResult,
@@ -141,17 +143,39 @@ export function createHttpMembersApi({
 		return map;
 	}
 
+	/** The agent's presence and blocker from its session read; nothing when unreadable (a person has none). */
+	async function readAgentStatus(
+		organizationId: string,
+		memberId: string,
+		signal?: AbortSignal
+	): Promise<Pick<MemberProfile, 'presence' | 'blocker'>> {
+		const path = `/api/v1/organizations/${encodeURIComponent(organizationId)}/agents/${encodeURIComponent(memberId)}/session`;
+		try {
+			const reply = await (signal ? http.read(path, signal) : http.read(path));
+			if (reply.status !== 200) return {};
+			const result = unwrapGatewayResult(reply, 'Agent session could not be loaded.');
+			const presence = decodeAgentPresence(result.presence);
+			const blocker = decodeAgentBlocker(result.blocker);
+			return { ...(presence ? { presence } : {}), ...(blocker ? { blocker } : {}) };
+		} catch (err) {
+			if (signal?.aborted) throw err;
+			return {};
+		}
+	}
+
 	async function loadProfile(
 		organizationId: string,
 		memberId: string,
 		signal?: AbortSignal
 	): Promise<MemberProfile> {
-		const [{ snapshot }, accessById, org, workRows, officeNames] = await Promise.all([
+		// The session read runs alongside the rest; a person's fails and is ignored.
+		const [{ snapshot }, accessById, org, workRows, officeNames, agentStatus] = await Promise.all([
 			orgApi.view(organizationId, signal),
 			readAccessMap(organizationId, signal),
 			readOrgView(organizationId, signal),
 			safeWorkRows(organizationId, signal),
-			readOfficeNames(organizationId, signal)
+			readOfficeNames(organizationId, signal),
+			readAgentStatus(organizationId, memberId, signal)
 		]);
 		const member = snapshot.members.find((m) => m.id === memberId);
 		if (!member) {
@@ -193,6 +217,7 @@ export function createHttpMembersApi({
 		};
 		return {
 			...row,
+			...(member.kind === 'agent' ? agentStatus : {}),
 			...(currentTask ? { workingOn: currentTask, currentTask } : {}),
 			openWork,
 			...(member.agent?.title ? { title: member.agent.title } : {}),

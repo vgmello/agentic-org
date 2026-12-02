@@ -1,5 +1,6 @@
 // Words for the member screens, as pure functions: presence, turn states, who started a turn, durations and ages.
 import type {
+	AgentBlocker,
 	AttemptOutcome,
 	MemberRow,
 	Presence,
@@ -37,6 +38,7 @@ export const PRESENCE: Record<
 	working: { word: 'Working', tone: 'indigo' },
 	waiting_answer: { word: 'Waiting for an answer', tone: 'gray' },
 	paused: { word: 'Paused', tone: 'gray' },
+	unable_to_run: { word: 'Unable to run', tone: 'amber' },
 	available: { word: 'Available', tone: 'green' },
 	offline: { word: 'Offline', tone: 'gray' },
 	unknown: { word: 'Status unknown', tone: 'gray' }
@@ -53,6 +55,33 @@ export const rowPresence = (m: Pick<MemberRow, 'presence'>): Presence | undefine
 export function headerPresence(m: Pick<MemberRow, 'presence' | 'kind'>): Presence | undefined {
 	if (m.presence && m.presence.id !== 'unknown') return m.presence;
 	return m.kind === 'agent' ? { id: 'unknown' } : undefined;
+}
+
+/** What an agent waits on, in words, with a link to where it is resolved when there is one. */
+export function blockerLine(
+	b: AgentBlocker,
+	agent: { id: string; officeId?: string },
+	nameOf: (memberId: string) => string | undefined
+): { text: string; link?: { href: string; label: string } } {
+	switch (b.kind) {
+		case 'approval': {
+			// The office's Inbox reference for a tool approval (`approvals_source.rs`); Inbox only selects by it.
+			const ref = agent.officeId && `${agent.officeId}:tool_approval:${agent.id}:${b.approvalId}`;
+			const href = ref ? `/inbox?item=${encodeURIComponent(ref)}` : '/inbox';
+			return {
+				text: `Waiting on approval for ${b.tool}`,
+				link: { href, label: 'Review in Inbox' }
+			};
+		}
+		case 'ask': {
+			const who = (b.targetMemberId && nameOf(b.targetMemberId)) || 'someone';
+			return { text: `Waiting for an answer from ${who}` };
+		}
+		case 'stall':
+			return { text: 'Stalled' };
+		case 'recovery_required':
+			return { text: `Needs recovery: ${b.reason}` };
+	}
 }
 
 export const kindWord = (kind: MemberRow['kind']) => (kind === 'agent' ? 'Agent' : 'Person');
