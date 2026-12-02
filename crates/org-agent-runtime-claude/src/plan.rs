@@ -419,7 +419,7 @@ fn append_common_options(
             let expressible = !base.is_empty()
                 && !base
                     .chars()
-                    .any(|c| ",()*?[]{}".contains(c) || c.is_whitespace());
+                    .any(|c| ",()*?[]{}\\".contains(c) || c.is_whitespace());
             let ws = claude_rule_path(base);
             let allowed: Vec<String> = CAP_EDIT_ALLOW_TOOLS
                 .iter()

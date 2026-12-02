@@ -2568,7 +2568,7 @@ fn plan_mode_launches_in_default_with_scrub_and_disallows_edit_tools() {
     };
     let ws = spec.workspace.as_str().to_owned();
     assert!(allowed(&spec).unwrap().contains(&format!("Edit(/{ws}/**)")));
-    for bad in ["*", "?", "[x]", "{a,b}", " x"] {
+    for bad in ["*", "?", "[x]", "{a,b}", " x", "\\x"] {
         spec.workspace = sp(&format!("{ws}{bad}"));
         assert_eq!(allowed(&spec), None, "workspace suffix {bad:?}");
     }
