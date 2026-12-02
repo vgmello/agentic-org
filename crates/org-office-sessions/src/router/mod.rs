@@ -8,7 +8,7 @@ use std::sync::Arc;
 use org_agent_runtime::{AgentRuntime, Token};
 use org_office::organization_family::features::validate_endpoint_url;
 use org_office::organization_family::records::{
-    PermissionPreset, ProviderAuthMode, ProviderConnection, ReasoningEffort,
+    ModelProfile, PermissionPreset, ProviderAuthMode, ProviderConnection, ReasoningEffort,
 };
 use org_office::providers::PermitAcquireOutcome;
 use org_office::Office;
@@ -455,7 +455,7 @@ fn admit_default_adapter_route(
     if adapter.host_profile().uses_host_oauth_token_injection {
         return Err(ApiError::new(
             ErrorCode::Conflict,
-            "EXECUTION_NOT_CONFIGURED: agent has no execution configuration with a ready provider connection and credential; assign a model profile with an enrolled provider connection",
+            "EXECUTION_NOT_CONFIGURED: agent has no execution configuration and the organization has no single ready model profile; set one with `agent-os agent execution-set`",
         ));
     }
     let effort = override_effort
@@ -503,49 +503,12 @@ pub(crate) fn select_and_admit_route(
     } = req;
     let override_model = turn_override.and_then(|o| o.model.as_deref());
     let override_effort = turn_override.and_then(|o| o.effort);
-    let exec = office
-        .load_agent_execution(employee_id)
-        .map_err(|_| ApiError::new(ErrorCode::StorageError, "could not load execution config"))?;
-    let Some(cfg) = exec else {
+    let Some(exec) = effective_execution(office, employee_id)? else {
         return admit_default_adapter_route(runtimes, override_model, override_effort);
     };
-    if !cfg.enabled {
-        return Err(ApiError::new(
-            ErrorCode::Conflict,
-            "EXECUTION_DISABLED: agent execution configuration is disabled",
-        ));
-    }
-    let Some(profile) = office
-        .load_model_profile(cfg.model_profile_id.as_str())
-        .map_err(|_| ApiError::new(ErrorCode::StorageError, "could not load model profile"))?
-    else {
-        return Err(ApiError::new(
-            ErrorCode::Conflict,
-            "PROFILE_NOT_FOUND: assigned model profile does not exist",
-        ));
-    };
-    if profile.archived {
-        return Err(ApiError::new(
-            ErrorCode::Conflict,
-            "PROFILE_ARCHIVED: assigned model profile is archived",
-        ));
-    }
-
-    let ordered_ids: Vec<&str> = if profile.connection_ids.is_empty() {
-        profile
-            .generated_for_connection_id
-            .iter()
-            .map(|id| id.as_str())
-            .collect()
-    } else {
-        profile
-            .connection_ids
-            .iter()
-            .map(|id| id.as_str())
-            .collect()
-    };
-    let effective_model_id = override_model.unwrap_or(&cfg.model_id);
-    let effective_effort = override_effort.or(cfg.effort);
+    let ordered_ids = profile_connection_ids(&exec.profile);
+    let effective_model_id = override_model.unwrap_or(&exec.model_id);
+    let effective_effort = override_effort.or(exec.effort);
     let fallback_refresh = crate::host_auth::VaultRefreshCoordinator::noop();
     let walk = RouteWalkCtx {
         office,
@@ -556,10 +519,10 @@ pub(crate) fn select_and_admit_route(
         employee_id,
         task_id,
         model_id: effective_model_id,
-        profile_key: &profile.key,
-        preset: cfg.permission_preset,
+        profile_key: &exec.profile.key,
+        preset: exec.preset,
         effort: effective_effort,
-        exec_rev: cfg.meta.revision,
+        exec_rev: exec.revision,
         is_failover_switch,
         now_ms: office.current_time_ms(),
         excluded: excluded_connections,
@@ -619,12 +582,163 @@ fn exhausted_pool_error(
     )
 }
 
+/// The execution a member runs with: its own configuration or, when it has none, the
+/// organization's single ready model profile on this office (read-only; nothing is persisted).
+pub(super) struct EffectiveExecution {
+    pub profile: ModelProfile,
+    pub model_id: String,
+    pub preset: PermissionPreset,
+    pub effort: Option<ReasoningEffort>,
+    pub revision: u64,
+}
+
+pub(super) fn effective_execution(
+    office: &Office,
+    employee_id: &str,
+) -> Result<Option<EffectiveExecution>, ApiError> {
+    let exec = office
+        .load_agent_execution(employee_id)
+        .map_err(|_| ApiError::new(ErrorCode::StorageError, "could not load execution config"))?;
+    let Some(cfg) = exec else {
+        return sole_ready_profile(office);
+    };
+    if !cfg.enabled {
+        return Err(ApiError::new(
+            ErrorCode::Conflict,
+            "EXECUTION_DISABLED: agent execution configuration is disabled",
+        ));
+    }
+    let Some(profile) = office
+        .load_model_profile(cfg.model_profile_id.as_str())
+        .map_err(|_| ApiError::new(ErrorCode::StorageError, "could not load model profile"))?
+    else {
+        return Err(ApiError::new(
+            ErrorCode::Conflict,
+            "PROFILE_NOT_FOUND: assigned model profile does not exist",
+        ));
+    };
+    if profile.archived {
+        return Err(ApiError::new(
+            ErrorCode::Conflict,
+            "PROFILE_ARCHIVED: assigned model profile is archived",
+        ));
+    }
+    Ok(Some(EffectiveExecution {
+        profile,
+        model_id: cfg.model_id,
+        preset: cfg.permission_preset,
+        effort: cfg.effort,
+        revision: cfg.meta.revision,
+    }))
+}
+
+fn profile_connection_ids(profile: &ModelProfile) -> Vec<&str> {
+    if profile.connection_ids.is_empty() {
+        profile
+            .generated_for_connection_id
+            .iter()
+            .map(|id| id.as_str())
+            .collect()
+    } else {
+        profile
+            .connection_ids
+            .iter()
+            .map(|id| id.as_str())
+            .collect()
+    }
+}
+
+/// The one unarchived profile with a ready connection here, run on that connection's first
+/// confirmed model in discovery order; `None` when zero or several profiles qualify.
+fn sole_ready_profile(office: &Office) -> Result<Option<EffectiveExecution>, ApiError> {
+    let now_ms = office.current_time_ms();
+    let profiles = office
+        .load_model_profiles()
+        .map_err(|_| ApiError::new(ErrorCode::StorageError, "could not load model profiles"))?;
+    let mut found = None;
+    for profile in profiles.into_iter().filter(|p| !p.archived) {
+        let Some(model_id) = first_ready_model(office, &profile, now_ms)? else {
+            continue;
+        };
+        let exec = EffectiveExecution {
+            profile,
+            model_id,
+            preset: PermissionPreset::SafeAsk,
+            effort: None,
+            revision: 0,
+        };
+        if found.replace(exec).is_some() {
+            return Ok(None);
+        }
+    }
+    Ok(found)
+}
+
+fn first_ready_model(
+    office: &Office,
+    profile: &ModelProfile,
+    now_ms: u64,
+) -> Result<Option<String>, ApiError> {
+    for cid in profile_connection_ids(profile) {
+        let conn = office.load_provider_connection(cid).map_err(|_| {
+            ApiError::new(
+                ErrorCode::StorageError,
+                "could not load provider connection",
+            )
+        })?;
+        let Some(conn) = conn.filter(|c| c.enabled && !c.archived) else {
+            continue;
+        };
+        if connection_ready(office, &conn, now_ms)?.is_err() {
+            continue;
+        }
+        let models = office.load_connection_models(cid).map_err(|_| {
+            ApiError::new(ErrorCode::StorageError, "could not load connection models")
+        })?;
+        if let Some(m) = models
+            .into_iter()
+            .find(|m| m.entitlement == DiscoveredModelEntitlement::Confirmed && !m.is_stale(now_ms))
+        {
+            return Ok(Some(m.model_id));
+        }
+    }
+    Ok(None)
+}
+
 fn check_local_readiness(
     office: &Office,
     conn: &ProviderConnection,
     target_model: &str,
     now_ms: u64,
 ) -> Result<Result<(u64, String, bool), &'static str>, ApiError> {
+    let binding_rev = match connection_ready(office, conn, now_ms)? {
+        Ok(rev) => rev,
+        Err(reason) => return Ok(Err(reason)),
+    };
+    let cid = conn.id.as_str();
+    let models = office
+        .load_connection_models(cid)
+        .map_err(|_| ApiError::new(ErrorCode::StorageError, "could not load connection models"))?;
+    let matched = models.into_iter().find(|m| {
+        m.model_id == target_model
+            && m.entitlement == DiscoveredModelEntitlement::Confirmed
+            && !m.is_stale(now_ms)
+    });
+    match matched {
+        Some(m) => {
+            let vision = crate::turn_attachments::model_supports_vision(&m.capabilities_json);
+            Ok(Ok((binding_rev, m.driver_model_id, vision)))
+        }
+        None => Ok(Err("MODEL_UNVERIFIED")),
+    }
+}
+
+/// Binding and readiness state of a connection on this office; `Ok(rev)` when ready.
+fn connection_ready(
+    office: &Office,
+    conn: &ProviderConnection,
+    now_ms: u64,
+) -> Result<Result<u64, &'static str>, ApiError> {
     let cid = conn.id.as_str();
     let binding = office
         .load_connection_binding(cid)
@@ -646,21 +760,7 @@ fn check_local_readiness(
             _ => "STATE_STALE",
         }));
     }
-    let models = office
-        .load_connection_models(cid)
-        .map_err(|_| ApiError::new(ErrorCode::StorageError, "could not load connection models"))?;
-    let matched = models.into_iter().find(|m| {
-        m.model_id == target_model
-            && m.entitlement == DiscoveredModelEntitlement::Confirmed
-            && !m.is_stale(now_ms)
-    });
-    match matched {
-        Some(m) => {
-            let vision = crate::turn_attachments::model_supports_vision(&m.capabilities_json);
-            Ok(Ok((binding.revision, m.driver_model_id, vision)))
-        }
-        None => Ok(Err("MODEL_UNVERIFIED")),
-    }
+    Ok(Ok(binding.revision))
 }
 
 fn finalize_admitted_connection(

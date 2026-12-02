@@ -645,6 +645,24 @@ fn wake_without_execution_config_starts_no_process_and_records_reason_once() {
     };
     let hired: org_proto::hiring::HireOpResult = serde_json::from_value(val).unwrap();
     let agent = hired.employee_id.unwrap();
+    // Sign the only connection out so no ready profile can stand in for the missing config.
+    let conn = fx.office.load_provider_connections().unwrap().remove(0);
+    fx.office
+        .provider_connection_refresh(
+            &fx.owner_id,
+            org_proto::providers::ProviderConnectionRefreshParams {
+                connection_id: conn.id.as_str().to_owned(),
+                driver_version: Some("1.0.0".into()),
+                auth_signed_in: Some(false),
+                observed_subscription_identity: None,
+                operator_attested_subscription: false,
+                models: Vec::new(),
+                issue_code: None,
+                ttl_seconds: Some(300),
+            },
+        )
+        .unwrap()
+        .unwrap();
 
     let mut reg = RuntimeRegistry::production();
     reg.register(
