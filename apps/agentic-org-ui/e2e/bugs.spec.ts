@@ -29,7 +29,9 @@ test(
 		await page.getByRole('button', { name: 'Report a bug' }).click();
 		const dialog = page.getByRole('dialog', { name: 'Report a bug' });
 		await expect(dialog.getByRole('radio', { checked: true })).toHaveCount(0);
-		await expect(dialog.getByLabel('Environment')).toHaveValue(/^This Mac \(HQ\) · Agentic Org \d/);
+		await expect(dialog.getByLabel('Environment')).toHaveValue(
+			/^This computer \(HQ\) · Agentic Org \d/
+		);
 		await expect(dialog.getByTestId('goes-to')).toHaveText(
 			'Goes to: Alex Kim, who triages new bugs.'
 		);

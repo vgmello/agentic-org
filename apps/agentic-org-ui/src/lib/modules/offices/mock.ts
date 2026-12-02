@@ -24,7 +24,7 @@ const ORGANIZATIONS_KEY = 'agentic-org.mock.organizations';
 const HELLO: HelloResult = {
 	api_version: 1,
 	server_version: '0.0.0-mock',
-	host: 'This Mac',
+	host: 'This computer',
 	capabilities: ['office.status_changed', 'office.restart']
 };
 
@@ -34,7 +34,7 @@ const hqOffice = (organizationId: string): OfficeInfo => {
 		organization_id: organizationId,
 		name: 'HQ',
 		role: 'hq',
-		host: 'This Mac',
+		host: 'This computer',
 		status: 'active'
 	};
 	const stopped =

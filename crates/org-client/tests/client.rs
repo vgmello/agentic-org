@@ -97,7 +97,7 @@ impl Fake {
 }
 
 fn hello_result(api_version: u32) -> HelloResult {
-    let mut hello = HelloResult::host("9.9.9", "This Mac");
+    let mut hello = HelloResult::host("9.9.9", "This computer");
     hello.api_version = api_version;
     hello
 }
@@ -108,7 +108,7 @@ fn office(id: &str, endpoint: Option<&str>) -> OfficeInfo {
         organization_id: "01ARZ3NDEKTSV4RRFFQ69G5FAV".into(),
         name: "HQ".into(),
         role: OfficeRole::Hq,
-        host: "This Mac".into(),
+        host: "This computer".into(),
         endpoint: endpoint.map(str::to_owned),
         status: OfficeStatus::Active,
         status_reason: None,

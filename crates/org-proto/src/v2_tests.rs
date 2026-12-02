@@ -222,12 +222,12 @@ fn hello_params_default_to_v1_and_stay_compatible() {
 
 #[test]
 fn hello_result_carries_instance_id_only_when_set() {
-    let v1 = HelloResult::host("0.0.0", "This Mac");
+    let v1 = HelloResult::host("0.0.0", "This computer");
     assert!(serde_json::to_value(&v1)
         .unwrap()
         .get("instance_id")
         .is_none());
-    let v2 = HelloResult::host("0.0.0", "This Mac")
+    let v2 = HelloResult::host("0.0.0", "This computer")
         .with_instance_id("0190a5d2-7c3e-7a01-8b2c-3d4e5f6071a1");
     let wire = serde_json::to_value(&v2).unwrap();
     assert_eq!(wire["instance_id"], "0190a5d2-7c3e-7a01-8b2c-3d4e5f6071a1");

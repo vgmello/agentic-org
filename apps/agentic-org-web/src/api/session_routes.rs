@@ -515,8 +515,17 @@ fn decode_mut<B: serde::de::DeserializeOwned>(
     command_id: impl FnOnce(&B) -> &str,
     wrap: impl FnOnce(B) -> SessionCall,
 ) -> Result<PreparedCall<Call>, ApiReply> {
-    let body: B = serde_json::from_slice(bytes).map_err(|_| invalid())?;
+    let body: B = serde_json::from_slice(bytes).map_err(|_| missing_command_id(bytes))?;
     prepare_mut(body, bytes.len(), command_id, wrap)
+}
+
+/// A body without a string `command_id` names that field, as a malformed one does.
+fn missing_command_id(bytes: &[u8]) -> ApiReply {
+    let raw: Option<serde_json::Value> = serde_json::from_slice(bytes).ok();
+    match raw.as_ref().and_then(|v| v.get("command_id")?.as_str()) {
+        Some(_) => invalid(),
+        None => organizations::host_operation_id("").map_or_else(bad_input, |_| invalid()),
+    }
 }
 
 /// [`decode_mut`] for a body its route already decoded (and checked), `len` bytes long.

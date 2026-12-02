@@ -34,7 +34,7 @@ fn hello_names_the_host_and_no_office() {
         .unwrap();
     assert_eq!(hello.api_version, API_VERSION);
     assert_eq!(hello.server_version, env!("CARGO_PKG_VERSION"));
-    assert_eq!(hello.host, "This Mac");
+    assert_eq!(hello.host, "This computer");
     assert_eq!(hello.office, None);
     assert_eq!(hello.instance_id.as_deref(), Some(home.instance_id()));
     assert!(hello.capabilities.is_empty());
@@ -92,7 +92,7 @@ fn a_malformed_hello_is_invalid_request_and_an_empty_one_is_v1() {
         };
         let hello: HelloResult = serde_json::from_value(result).unwrap();
         assert_eq!(hello.api_version, API_VERSION, "{line}");
-        assert_eq!(hello.host, "This Mac", "{line}");
+        assert_eq!(hello.host, "This computer", "{line}");
     }
     host.shutdown();
 }

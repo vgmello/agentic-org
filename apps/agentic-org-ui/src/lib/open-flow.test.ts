@@ -25,7 +25,7 @@ const office = (over: Partial<OfficeInfo> = {}): OfficeInfo => ({
 	organization_id: 'org',
 	name: 'HQ',
 	role: 'hq',
-	host: 'This Mac',
+	host: 'This computer',
 	status: 'active',
 	...over
 });
