@@ -701,24 +701,35 @@ impl SessionManager {
             self.office.durable_root(),
             &self.office.info().office_id,
         );
-        // No session of this process holds a permit yet; earlier-generation ones are orphaned.
-        for permit_id in self
-            .office
-            .previous_incarnation_turn_permits()
-            .unwrap_or_default()
-        {
-            crate::router::release_turn_permit_any(
-                &self.office,
-                self.config.hq_permits.as_deref(),
-                &permit_id,
-            );
-        }
         let report = self.store.recover_on_startup(oracle)?;
+        self.release_dead_holders_permits(&report.exited);
         *self
             .startup_recovery
             .lock()
             .unwrap_or_else(|p| p.into_inner()) = report.clone();
         Ok(report)
+    }
+
+    /// Releases this office's turn permits from an earlier coordinator generation whose holder's
+    /// processes startup recovery proved exited; any other one stays `release_pending` and keeps
+    /// counting (`doc-88` §6, `TASK-333.21`).
+    fn release_dead_holders_permits(&self, exited: &[String]) {
+        let permits = match self.office.previous_incarnation_turn_permits() {
+            Ok(permits) => permits,
+            Err(error) => {
+                eprintln!("agentic-org-office: startup turn-permit scan failed: {error}");
+                return;
+            }
+        };
+        for (permit_id, employee_id) in permits {
+            if exited.contains(&employee_id) {
+                crate::router::release_turn_permit_any(
+                    &self.office,
+                    self.config.hq_permits.as_deref(),
+                    &permit_id,
+                );
+            }
+        }
     }
 
     /// Returns pending startup resume actions computed during [`Self::recover_on_startup`].
