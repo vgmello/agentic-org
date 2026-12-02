@@ -436,6 +436,7 @@ test('TASK-98.5: definitive file validation lets the same upload be corrected', 
 }) => {
 	const registrations: Record<string, unknown>[] = [];
 	let uploads = 0;
+	let reads = 0;
 	let saved: Record<string, unknown> | undefined;
 	await page.route(`**${base}/attachments`, (route) =>
 		route
@@ -449,11 +450,12 @@ test('TASK-98.5: definitive file validation lets the same upload be corrected', 
 	);
 	await page.route(`**${base}/files**`, async (route) => {
 		if (route.request().method() === 'GET') {
+			reads++;
 			return route.fulfill({ json: { result: { attachments: saved ? [saved] : [] } } });
 		}
 		const body = route.request().postDataJSON();
 		registrations.push(body);
-		if (registrations.length <= 2) {
+		if (registrations.length <= 2 || registrations.length === 5) {
 			return route.fulfill({
 				status: 503,
 				json: { error: { code: 'unavailable', message: 'Save could not be confirmed.' } }
@@ -519,6 +521,22 @@ test('TASK-98.5: definitive file validation lets the same upload be corrected', 
 		command_id: expect.not.stringMatching(String(registrations[0].command_id))
 	});
 	expect(uploads).toBe(1);
+
+	// Discarding a held save by keyboard returns focus to the unlocked title and reloads the list.
+	await page
+		.locator('input[type=file]')
+		.setInputFiles({ name: 'scrap.docx', mimeType: mime, buffer: contents });
+	await expect(staged).toHaveAttribute('data-status', 'ready');
+	await title.fill('Scrap');
+	await save.click();
+	await expect(title).toBeDisabled();
+	const discard = page.getByRole('button', { name: 'Discard', exact: true });
+	const readsBefore = reads;
+	await discard.focus();
+	await page.keyboard.press('Enter');
+	await expect(title).toBeFocused();
+	await expect(discard).toHaveCount(0);
+	await expect.poll(() => reads).toBeGreaterThan(readsBefore);
 });
 
 test(
