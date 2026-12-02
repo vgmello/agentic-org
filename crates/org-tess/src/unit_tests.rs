@@ -971,10 +971,10 @@ fn task_transition_apply_translation_matches_cli_and_office_parity() {
     }
 }
 
-/// A person update that changes the manager dry-runs the same `member.set_reports_to` call
-/// apply sends, not raw input the office's strict params would refuse.
+/// Preflight dry-runs exactly the call apply sends: a person update split into
+/// `member.set_reports_to`, a create proposed at a revision, and a person move.
 #[test]
-fn person_update_preflight_splits_a_manager_change_like_apply() {
+fn org_preflight_checks_the_call_apply_sends() {
     let fx = build_ui_route_fixture();
     let office = fx.svc.office();
     let person = office
@@ -998,14 +998,32 @@ fn person_update_preflight_splits_a_manager_change_like_apply() {
         caller_id: &fx.owner,
         authority: &authority,
     };
-    let input = serde_json::json!({ "member": person, "reports_to_member_id": fx.owner });
-    let outcome = crate::preflight::preflight_target(
-        &fx.svc,
-        &ctx,
-        "member.update_person",
-        input.as_object().unwrap(),
-        Some(1),
-    )
-    .expect("the manager change passes preflight");
-    assert_eq!(outcome.call, "member.set_reports_to");
+    let preflight = |command: &str, input: serde_json::Value, revision: Option<u64>| {
+        let row = crate::preflight::resolve_target_command(command).unwrap();
+        crate::preflight::preflight_target(&fx.svc, &ctx, row, input.as_object().unwrap(), revision)
+            .unwrap_or_else(|e| panic!("{command}: {e:?}"))
+            .call
+    };
+    let manager = serde_json::json!({ "member": person, "reports_to_member_id": fx.owner });
+    assert_eq!(
+        preflight("person update", manager, Some(1)),
+        "member.set_reports_to"
+    );
+    let create = serde_json::json!({ "name": "Platform", "parent_team_id": fx.team_id });
+    assert_eq!(preflight("team create", create, Some(1)), "team.create");
+    let other_team = office
+        .submit_org(
+            &fx.owner,
+            org_office::rules::OrgCommand::TeamCreate(org_proto::org::TeamCreateParams {
+                command_id: test_uuid(901),
+                name: "Design".into(),
+                owner_team_id: Some(fx.team_id.clone()),
+            }),
+        )
+        .unwrap()
+        .unwrap()
+        .id
+        .unwrap();
+    let moved = serde_json::json!({ "member": person, "to_team_id": other_team });
+    assert_eq!(preflight("person move", moved, Some(1)), "member.move");
 }

@@ -12,18 +12,6 @@
 
 mod translate_checklist;
 
-/// The one office call a person update is (profile, reporting manager or team title), with its
-/// params, as apply sends it; preflight dry-runs the same call.
-pub(crate) fn person_update_call(
-    input: &Map<String, Value>,
-    expected_revision: Option<u64>,
-) -> Result<(&'static str, Map<String, Value>), ApiError> {
-    let prepared = translate_org::prep_person_update(&mut String::new, input, expected_revision)?;
-    match prepared.params {
-        Value::Object(params) => Ok((prepared.method, params)),
-        _ => Err(invalid("a person update has object params")),
-    }
-}
 mod translate_docs;
 mod translate_msg;
 mod translate_org;
@@ -254,7 +242,7 @@ pub(crate) fn handle_apply(
     let preflight = preflight_target(
         svc,
         &preflight_ctx,
-        row.call,
+        row,
         &reserved.input,
         effective_revision,
     )?;
