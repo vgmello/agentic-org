@@ -95,7 +95,8 @@ export type TurnState =
 	| 'recovery_required'
 	| 'succeeded'
 	| 'failed'
-	| 'cancelled';
+	| 'cancelled'
+	| 'ended';
 
 /** The execution view (employee-supervision-ux §1): what was asked for, what actually ran and where. */
 export interface ExecutionView {

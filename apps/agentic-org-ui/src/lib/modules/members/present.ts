@@ -66,7 +66,8 @@ export const TURN_STATE: Record<TurnState | 'idle', string> = {
 	recovery_required: 'Recovery required',
 	succeeded: 'Succeeded',
 	failed: 'Failed',
-	cancelled: 'Cancelled'
+	cancelled: 'Cancelled',
+	ended: 'Ended'
 };
 
 export const ATTEMPT_OUTCOME: Record<AttemptOutcome, string> = {
