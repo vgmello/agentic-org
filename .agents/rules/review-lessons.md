@@ -99,10 +99,10 @@ that slipped through.
    AS-10 failed because built-in agents have no actions menu, not because of the reported selector
    collision.*
 5. **When a brief points at an existing pattern, name the exact function and check its side effects
-   first.** Similar helpers often differ in one effect. *Source: TASK-340; `drafts.register` also
+   before pointing the brief at it.** Similar helpers often differ in one effect. *Source: TASK-340; `drafts.register` also
    changes the SIGN-15 re-sign-in copy, while `registerRetained` only feeds the leave prompts, so
    the review needed a fix round.*
 6. **Briefs give the exact check commands and ask for the report as soon as they pass.** The lead
-   checks machine load and the writer's progress when it is still running 30 minutes after its
-   commits. *Source: TASK-331; the writer committed within minutes and then spent about 1h45m on
+   checks machine load and the writer's progress if the writer is still running 30 minutes after
+   its last commit. *Source: TASK-331; the writer committed within minutes and then spent about 1h45m on
    check reruns on an overloaded Mac.*
