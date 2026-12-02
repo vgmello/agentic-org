@@ -344,9 +344,10 @@ describe('createHttpChatApi (real Rust BFF wire shapes)', () => {
 		const status = api.status(ORG, 'old');
 		await vi.waitFor(() => expect(selectedReads).toBe(3));
 		refusal.resolve({ status: 403, body: {} });
-		await expect(mounted).rejects.toMatchObject({ code: 'unavailable' });
-		expect(onDenied).toHaveBeenCalledExactlyOnceWith('selected');
 		staleHistory.resolve(selected);
+		// The superseded mounted read restarts once and commits only the fresh authorized history.
+		expect((await mounted).state.messages.map(({ id }) => id)).toEqual(['old', 'other']);
+		expect(onDenied).toHaveBeenCalledExactlyOnceWith('selected');
 		await expect(status).resolves.toEqual({ state: 'not_found' });
 		expect(onWithdrawal).toHaveBeenCalledExactlyOnceWith('selected');
 		const fresh = await api.snapshot(ORG);
@@ -391,7 +392,11 @@ describe('createHttpChatApi (real Rust BFF wire shapes)', () => {
 
 			unsubscribe();
 			refusal.resolve({ status: 403, body: {} });
-			await expect(pending).rejects.toMatchObject({ code: 'unavailable' });
+			await expect(pending).resolves.toMatchObject(
+				reader === 'shell snapshot'
+					? { listedConversationIds: ['selected', 'independent'] }
+					: { state: 'not_found' }
+			);
 			expect(first).toHaveBeenCalledExactlyOnceWith('selected');
 			expect(second).toHaveBeenCalledExactlyOnceWith('selected');
 			expect(stopped).not.toHaveBeenCalled();
@@ -790,7 +795,7 @@ describe('createHttpChatApi (real Rust BFF wire shapes)', () => {
 		stopOld();
 	});
 
-	it('applies a newer delivery read omission when it supersedes a mounted listing refresh', async () => {
+	it('restarts a mounted listing refresh once when an overlapping status read supersedes it', async () => {
 		const complete = ok({ conversations: [{ id: 'known', kind: 'group_dm' }] });
 		const delayed = Promise.withResolvers<GatewayReply>();
 		const read = vi.fn<GatewayHttpTransport['read']>();
@@ -819,7 +824,10 @@ describe('createHttpChatApi (real Rust BFF wire shapes)', () => {
 		);
 		await api.status(ORG, 'unknown-change');
 		delayed.resolve(complete);
-		await expect(mounted).rejects.toMatchObject({ code: 'unavailable' });
+		await expect(mounted).resolves.toMatchObject({
+			listedConversationIds: [],
+			state: { conversations: [] }
+		});
 		expect(denied).toHaveBeenCalledExactlyOnceWith('known');
 		expect(subscriber).toHaveBeenCalledExactlyOnceWith('known');
 	});
@@ -847,7 +855,7 @@ describe('createHttpChatApi (real Rust BFF wire shapes)', () => {
 		expect((await api.snapshot(ORG)).state.messages.map(({ id }) => id)).toEqual(['m1']);
 		read.mockReturnValueOnce(pending.promise);
 		const grant = api.snapshot(ORG);
-		const grantRejected = expect(grant).rejects.toMatchObject({ code: 'unavailable' });
+		const granted = expect(grant).resolves.toMatchObject({ state: { messages: [{ id: 'm1' }] } });
 
 		older.resolve({ status, body: {} });
 		await expect(refusal).rejects.toMatchObject({ source: 'api' });
@@ -855,7 +863,7 @@ describe('createHttpChatApi (real Rust BFF wire shapes)', () => {
 		expect(subscriber.mock.calls).toEqual(denied.mock.calls);
 		expect(unrelated).not.toHaveBeenCalled();
 		pending.resolve(visible);
-		await grantRejected;
+		await granted;
 		expect((await api.snapshot(ORG)).state.messages.map(({ id }) => id)).toEqual(['m1']);
 	});
 

@@ -254,7 +254,10 @@ describe('createChatSnapshotLoader', () => {
 		expect(current?.state.messages.map(({ id }) => id)).toEqual(['selected', 'independent']);
 
 		refusal.resolve({ status: 404, body: {} });
-		await expect(shell).rejects.toMatchObject({ code: 'unavailable' });
+		// The superseded shell read restarts once; its fresh history does not re-notify the mount.
+		await expect(shell).resolves.toMatchObject({
+			listedConversationIds: ['selected', 'independent']
+		});
 		expect(withdraw).toHaveBeenCalledExactlyOnceWith('selected');
 		expect(current?.state.conversations.map(({ id }) => id)).toEqual(['independent']);
 		expect(current?.state.messages.map(({ id }) => id)).toEqual(['independent']);
