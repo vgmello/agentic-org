@@ -66,7 +66,6 @@ function compose() {
 				const previousCaller = activeCaller;
 				const nextCaller = callerOf(next);
 				state = next;
-				for (const listener of [...stateListeners]) listener(next);
 				if (next.kind === 'signed-in') {
 					if (previousCaller && nextCaller && previousCaller !== nextCaller) {
 						notifySessionEnded(previousCaller);
@@ -85,6 +84,14 @@ function compose() {
 						activeCaller = undefined;
 					}
 					operationClock = undefined;
+				}
+				// Last, so listeners see the settled caller and session generation.
+				for (const listener of [...stateListeners]) {
+					try {
+						listener(next);
+					} catch {
+						/* One listener's failure must not skip the others. */
+					}
 				}
 			},
 			accessChanged: (next) => {
@@ -126,7 +133,7 @@ function compose() {
 		},
 		/** Told of every published state, reauth republishes included. Returns the way to stop. */
 		onStateChanged(listener: (next: AppSessionState) => void): () => void {
-			stateListeners.push(listener);
+			if (!stateListeners.includes(listener)) stateListeners.push(listener);
 			return () => {
 				stateListeners = stateListeners.filter((entry) => entry !== listener);
 			};
