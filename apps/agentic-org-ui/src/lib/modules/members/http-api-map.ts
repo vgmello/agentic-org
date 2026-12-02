@@ -110,12 +110,16 @@ export function decodeSessionTurn(item: unknown): Turn | undefined {
 	const r = item as Record<string, unknown>;
 	const id = readOptString(r.session_id);
 	if (!id) return undefined;
+	const startedAt = readOptString(r.started_at) ?? new Date(0).toISOString();
+	// SessionSummaryView carries only `is_live`; any session that is not live is past,
+	// ending at its transcript's last write.
+	const live = r.is_live === true;
 	return {
 		id,
-		startedAt: readOptString(r.started_at) ?? new Date(0).toISOString(),
+		startedAt,
+		...(live ? {} : { endedAt: readOptString(r.updated_at) ?? startedAt }),
 		startedBy: { kind: 'run' },
-		// SessionSummaryView carries only `is_live`; any session that is not live is past.
-		state: r.is_live === true ? 'running' : 'ended',
+		state: live ? 'running' : 'ended',
 		attempts: [],
 		hasLog: false
 	};

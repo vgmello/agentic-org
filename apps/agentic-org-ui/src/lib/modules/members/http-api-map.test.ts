@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { decodeSessionTurn } from './http-api-map';
+import { durationFact } from './present';
 
 // Shape of org_proto::sessions::SessionSummaryView (member.session_list); it carries no state.
 const view = (over: Record<string, unknown>) => ({
@@ -19,5 +20,12 @@ describe('decodeSessionTurn', () => {
 		['is_live not a boolean', { is_live: 'yes' }, 'ended']
 	])('%s', (_name, over, state) => {
 		expect(decodeSessionTurn(view(over))?.state).toBe(state);
+	});
+
+	it('a past session ends at its last write and never reads as running or unstarted', () => {
+		const turn = decodeSessionTurn(view({ is_live: false, updated_at: '2026-12-01T10:05:00Z' }))!;
+		expect(turn.endedAt).toBe('2026-12-01T10:05:00Z');
+		const text = durationFact(turn, Date.parse('2026-12-02T10:00:00Z'));
+		expect(text).not.toMatch(/running|hasn't started|waiting/);
 	});
 });
