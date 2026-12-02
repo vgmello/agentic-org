@@ -15,11 +15,13 @@ took days of review loops, full test runs and contention between agents.
 
 - **Every change gets one fresh, independent review of its final diff before it merges.**
 - **The review blocks only on correctness regressions, security problems or data loss that
-  the change introduces.** Everything else (style, nice-to-have, pre-existing issues)
+  the change introduces, or that make a required local check or architecture gate fail.**
+  Everything else (style, nice-to-have, pre-existing issues)
   becomes a follow-up Backlog task.
-- **If the review blocks,** fix the blocker and review only that fix. Don't start another
-  full review cycle.
-- **Implementers don't spawn their own reviewers.** The lead arranges the one review.
+- **If the review blocks,** fix the blocker, then have a fresh reviewer check only that
+  fix commit. Don't repeat the full review of the unchanged diff.
+- **A delegated implementer does not start reviews.** The lead (or you, if you work alone)
+  arranges the one fresh review.
 
 ## Checks
 
@@ -28,15 +30,17 @@ Follow [testing-policy.md](testing-policy.md) and
 
 - **Iterating:** run the tests of the code you changed.
 - **Before merging:** run the affected crates' tests once, plus workspace Clippy and the
-  gates.
+  gates: the `org-platform` gate tests listed in `DEVELOPMENT.md` (Required local checks), plus
+  `engine_boundary` (`org-office`, `org-host`) and `dependency_closure`
+  (`agentic-org-web`) when their crate is affected.
 - **Never** run the whole test suite per change.
 - **CI is deferred** until all v1 features are implemented. GitHub is remote storage, and
   local checks are the gate.
 
 ## Shared machines and agents
 
-- **At most two or three agents work at the same time,** and only one heavy `cargo` build
-  or test job runs on a machine at once.
+- **At most two source writers at a time** (up to three agents counting a reviewer), and
+  only one heavy `cargo` build or test job runs on a machine at once.
 - **Stop only processes you started,** by process ID or your own worktree path. Never run
   broad `pkill` patterns.
 - **Reuse a few long-lived worktrees.** Clean up a worktree, its branches and its
@@ -48,7 +52,9 @@ Follow [testing-policy.md](testing-policy.md) and
 
 ## Model and effort for delegated work
 
-Pick by difficulty, not size. If unsure between two rows, use the higher one.
+Pick by difficulty, not size. If unsure between two rows, use the higher one. When the agent-kit
+overlay is attached, its active profile (`.agents/agent-kit/policy/model-routing.json`) names
+the concrete models.
 
 | Work | Model and effort |
 | --- | --- |
@@ -63,8 +69,11 @@ Pick by difficulty, not size. If unsure between two rows, use the higher one.
 - **There is no legacy** (`AGENTS.md` rule 7). Change formats, protocols and contracts in
   place.
 - **Clients send an idempotency key; the office mints entity IDs.** A create request carries
-  one client-generated UUIDv7 idempotency key, its command ID. The office mints the entity
+  one client-generated idempotency key, its command ID (UUIDv7 is the target format; some
+  wire command IDs are still ULIDs, see the parent repo's
+  `backlog/docs/organization-data/doc-80 - Organization-Data-06-—-Identity-and-Numbering.md`). The office mints the entity
   ID (task, team, member and so on) and returns it. A repeated key returns the original
   result; a changed payload under the same key is refused as `operation_reused`. Never add a
   client-chosen entity ID for creation. Existing ones are being audited and removed; this
-  owner decision supersedes the data contract's older "client-supplied stable ID" wording.
+  owner decision supersedes doc-80's "a stable ID supplied by the client makes retries of the
+  same creation idempotent" in the parent repo's `backlog/docs/organization-data/`.

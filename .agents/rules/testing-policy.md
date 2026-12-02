@@ -14,8 +14,8 @@ time on every change. A test earns its place only by protecting something that m
    redaction or secrets.
 4. **A regression that actually happened:** exactly one test per fixed bug. It must fail
    without the fix, and you show that once.
-5. **An architecture gate** under `crates/org-platform/tests/`. These are the only tests
-   that may assert on code structure.
+5. **An architecture gate** (`crates/org-platform/tests/`, plus `engine_boundary` and
+   `dependency_closure`). These are the only tests that may assert on code structure.
 
 ## Do not write
 
@@ -39,8 +39,9 @@ Tests fall into four categories:
 
 - **unit:** library and binary tests (`kind(lib)`, `kind(bin)`).
 - **integration:** `tests/` targets (`kind(test)`).
-- **gates:** the `org-platform` architecture tests, plus `engine_boundary` and
-  `dependency_closure` when their crate is affected.
+- **gates:** the `org-platform` gate tests listed in `DEVELOPMENT.md` (Required local
+  checks), plus `engine_boundary` (`org-office`, `org-host`) and `dependency_closure`
+  (`agentic-org-web`) when their crate is affected.
 - **perf:** tests with a wall-clock budget. They always run alone and serially, never
   alongside other builds.
 
@@ -51,7 +52,8 @@ When each category runs:
   Affected means every crate the change touches, plus its direct dependents when it changes
   a public API. Workspace Clippy still compiles everything. See
   [`DEVELOPMENT.md`](../../DEVELOPMENT.md#required-local-checks).
-- **Whole workspace:** never run `cargo test --workspace` for a change. The full suite runs
-  on a schedule, about every 5 hours, and files each failure as a bug.
+- **Whole workspace:** never run `cargo test --workspace` for a change. The owner runs the full
+  suite on a schedule (about every 5 hours; the scheduled job is being added) and each failure
+  is filed as a Backlog bug.
 
 A reviewer may reject a test that breaks this policy, just as it would reject wrong code.
