@@ -470,7 +470,10 @@ export const KNOWN_EVENT_KINDS = new Set([
 	'declined',
 	'merged',
 	'budget',
-	'linked'
+	'linked',
+	'watched',
+	'summary',
+	'branch'
 ]);
 
 export function activityKindLabel(kind: string): string {
