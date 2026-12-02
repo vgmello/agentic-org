@@ -640,12 +640,12 @@
 			{/snippet}
 		</Loaded>
 	</Tooltip.Provider>
-
 	<CaptureDialog
 		bind:open={captureOpen}
 		{organizationId}
 		initialType={captureType}
 		{projectId}
+		parkInQueue
 		oncreated={reloadQueue}
 		onadded={reloadQueue}
 	/>

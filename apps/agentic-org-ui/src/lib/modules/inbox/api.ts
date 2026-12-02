@@ -1,12 +1,18 @@
 import { appSession } from '$lib/platform/auth/app-session.svelte';
 import { unavailableCall } from '$lib/platform/unavailable-api';
 import { createHttpInboxApi } from './http-api';
-import type { InboxItem, InboxRequest } from './types';
+import type { OpenMailboxCoverage } from './open-mailbox';
+import type { InboxItem, InboxRequest, SnoozedChatCoverage } from './types';
 
 /** The owner's unified Inbox (our-org-in-the-app §6.1): one item per source, cleared when its source resolves. */
 export interface InboxApi {
-	/** Every item, open and handled, in no particular order. */
-	list(organizationId: string, signal?: AbortSignal): Promise<InboxItem[]>;
+	/** Every visible item, with optional coverage reported separately for each Chat Inbox source. */
+	list(
+		organizationId: string,
+		signal?: AbortSignal,
+		onOpenInbox?: (coverage: OpenMailboxCoverage | undefined) => void,
+		onSnoozedChat?: (coverage: SnoozedChatCoverage | undefined) => void
+	): Promise<InboxItem[]>;
 	/**
 	 * Does what the owner asked, through the item's source. Resolves with the item as it now is (handled).
 	 * Rejects with the source's own reason when it refuses; the item then stays open.
@@ -56,8 +62,9 @@ function subscribeInboxFeeds(organizationId: string, onChange: () => void): () =
 
 const gatewayInboxApi = createHttpInboxApi({
 	http: {
-		read: (path, signal) => appSession.controller().read(path, signal),
-		submit: (path, body, signal) => appSession.controller().submit(path, body, signal)
+		read: (path, signal, options) => appSession.controller().read(path, signal, options),
+		submit: (path, body, signal, options) =>
+			appSession.controller().submit(path, body, signal, options)
 	},
 	subscribe: subscribeInboxFeeds,
 	newId: () => appSession.newOperationId()
@@ -69,8 +76,7 @@ const gatewayInboxApi = createHttpInboxApi({
  * Under `bun run dev:mock`, `e2e/fakes/modules/inbox.ts` stands in for this file.
  */
 export const inboxApi: InboxApi = Object.freeze<InboxApi>({
-	list: (organizationId, signal) =>
-		signedInSession() ? gatewayInboxApi.list(organizationId, signal) : unavailableCall(),
+	list: (...args) => (signedInSession() ? gatewayInboxApi.list(...args) : unavailableCall()),
 	act: (organizationId, itemId, request) =>
 		signedInSession() ? gatewayInboxApi.act(organizationId, itemId, request) : unavailableCall(),
 	defer: (organizationId, itemId, untilIso, note) =>

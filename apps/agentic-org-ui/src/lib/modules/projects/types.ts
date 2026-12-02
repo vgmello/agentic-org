@@ -4,7 +4,7 @@
 // organization-unique slug HQ registered, `ownerTeam` is the required `owner_team_id`, `developmentProcess` the
 // optional `development_process_id`. Task counts use the five task statuses (work-items-ux): never `in_review`.
 import type { ActivityEntry, ConversationRow, MemberRef, TeamRef } from '$lib/modules/members';
-import type { StaleCopy } from '$lib/proto';
+import type { Position, StaleCopy } from '$lib/proto';
 
 export type { ActivityEntry, ConversationRow, StaleCopy, TeamRef };
 
@@ -98,8 +98,16 @@ export interface ProjectDetail extends ProjectRow {
 	processTabs: ProcessTab[];
 	repositories: ProjectRepository[];
 	/** The owner or a lead in the owning team's lead chain changes a project (development-processes §3). */
-	viewer: { canEdit: boolean };
+	viewer: {
+		canEdit: boolean;
+		files?: { employeeId: string; owner: boolean; sessionGeneration: number };
+	};
 	stale?: StaleCopy;
+}
+
+export interface ProjectFileAccess extends Pick<ProjectDetail, 'archived' | 'revision'> {
+	writer: ProjectDetail['viewer']['files'];
+	position: Position;
 }
 
 /** A person or agent on the project's teams (Team tab). */

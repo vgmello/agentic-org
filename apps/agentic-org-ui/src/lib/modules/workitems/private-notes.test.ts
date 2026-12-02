@@ -7,7 +7,7 @@ import {
 	isNoteEdited,
 	privateNoteCountLabel
 } from './private-notes';
-import type { PrivateNote } from './types';
+import type { PrivateNote } from './private-note-types';
 
 function makeNote(overrides: Partial<PrivateNote> = {}): PrivateNote {
 	return {

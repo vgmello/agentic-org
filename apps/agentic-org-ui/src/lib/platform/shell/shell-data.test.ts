@@ -83,6 +83,51 @@ describe('ShellData inboxLoadedOrganizationId', () => {
 		expect(shell.inboxLoadedOrganizationId).toBeUndefined();
 	});
 
+	it('withdraws owner Inbox records immediately and fences already-started shell hydrations', async () => {
+		orgView.mockResolvedValue({ snapshot: { members: [], teams: [], projects: [] } });
+		workSnapshot.mockResolvedValue({ items: [] });
+		const ownerItem = {
+			id: 'hq:review:r1',
+			state: 'open',
+			fromOpenInbox: true,
+			attachments: [{ filename: 'owner-plan.png' }]
+		} as unknown as InboxItem;
+		const independent = { id: 'external:auth:a1', state: 'open' } as InboxItem;
+		inboxList.mockResolvedValueOnce([ownerItem, independent]);
+
+		const shell = new ShellData({
+			getOrganizationId: () => 'org-1',
+			getBaseOffices: () => baseOffices,
+			loadOffices: async (_id, offices) => offices
+		});
+		await shell.load('org-1', true).promise;
+		expect(shell.inboxItems).toEqual([ownerItem, independent]);
+
+		const refused = Promise.withResolvers<InboxItem[]>();
+		const pending = Promise.withResolvers<InboxItem[]>();
+		let reportRefusal: (() => void) | undefined;
+		inboxList.mockImplementationOnce((_id, _signal, onOpenInbox) => {
+			reportRefusal = () => onOpenInbox?.({ references: [], denied: true });
+			return refused.promise;
+		});
+		inboxList.mockReturnValueOnce(pending.promise);
+		const older = shell.refresh();
+		const newer = shell.refresh();
+		reportRefusal?.();
+		expect(shell.inboxItems).toEqual([independent]);
+
+		const refreshed = { ...independent, title: 'Updated authorized approval' };
+		pending.resolve([ownerItem, refreshed]);
+		await newer;
+		expect(shell.inboxItems).toEqual([refreshed]);
+		refused.reject(new Error('Owner Inbox access revoked'));
+		await older;
+
+		inboxList.mockResolvedValueOnce([ownerItem, refreshed]);
+		await shell.refresh();
+		expect(shell.inboxItems).toEqual([ownerItem, refreshed]);
+	});
+
 	it('forwards AbortSignal to all 4 shell loaders and aborts superseded or cancelled loads', async () => {
 		const orgSignals: (AbortSignal | undefined)[] = [];
 		const workSignals: (AbortSignal | undefined)[] = [];

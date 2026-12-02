@@ -78,6 +78,7 @@ pub(super) async fn poll_office_loop(
                 continue;
             }
         };
+        let cursorless_bootstrap = after_org.is_none();
         after_org = if res.snapshot_required || res.org_changes.is_empty() {
             Some(res.org_head_seq)
         } else {
@@ -85,7 +86,7 @@ pub(super) async fn poll_office_loop(
         };
         after_live = Some(res.live_head_seq);
         after_presence = Some(res.presence_head_seq);
-        if !emit_poll_result(&target.org_id, res, &tx).await {
+        if !emit_poll_result(&target.org_id, cursorless_bootstrap, res, &tx).await {
             break;
         }
     }
@@ -212,10 +213,13 @@ pub(super) async fn emit_poll_inbox_and_presence(
 
 pub(super) async fn emit_poll_result(
     org_id: &str,
+    cursorless_bootstrap: bool,
     res: ChatEventsPollResult,
     tx: &mpsc::Sender<StreamInput>,
 ) -> bool {
-    if !emit_poll_resyncs(org_id, res.snapshot_required, res.live_lost, tx).await {
+    // Cursorless subscribers may have read access before the Office established its baselines.
+    let needs_org_refresh = cursorless_bootstrap || res.snapshot_required;
+    if !emit_poll_resyncs(org_id, needs_org_refresh, res.live_lost, tx).await {
         return false;
     }
     for change in res.org_changes {

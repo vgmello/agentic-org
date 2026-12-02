@@ -16,6 +16,7 @@ import {
 	DEFAULT_ACCESS,
 	SIGN_OUT_ENDED,
 	UpdateRequiredError,
+	createSessionJsonRequests,
 	matches,
 	readSessionErrorReason,
 	sameAccount,
@@ -609,14 +610,11 @@ export function createSessionController({
 				if (refusal) throw refusal;
 			});
 		},
-		read: (path: string, signal?: AbortSignal) => send({ method: 'GET', path, signal }),
 		/**
-		 * One POST with the current pair. The caller owns idempotency: its body carries the
-		 * operation ID. Like `read`, it is sent again only after a 401 (which proves it was not
-		 * admitted) and only when another tab has already rotated this account's proof.
+		 * JSON reads and submits use the current pair. A POST body carries its own operation ID.
+		 * Retry only after a 401 proves no dispatch and another tab has rotated the proof.
 		 */
-		submit: (path: string, body: unknown, signal?: AbortSignal) =>
-			send({ method: 'POST', path, body, signal }),
+		...createSessionJsonRequests(send),
 		/** One PATCH with the current caller auth (pair or local-authless). */
 		patch: (path: string, body: unknown, signal?: AbortSignal) =>
 			send({ method: 'PATCH', path, body, signal }),

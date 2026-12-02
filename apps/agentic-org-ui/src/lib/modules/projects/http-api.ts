@@ -21,6 +21,7 @@ import {
 	inferProjectField,
 	isMemberActive,
 	isProjectRecord,
+	projectFileWriter,
 	normalizeUuidV7,
 	teamPath,
 	teamRef,
@@ -35,6 +36,7 @@ import type {
 	CreateOutcome,
 	NewProject,
 	ProjectDetail,
+	ProjectFileAccess,
 	ProjectMember,
 	ProjectTeamView,
 	ProjectsOverview,
@@ -58,6 +60,7 @@ export function createHttpProjectsApi({
 	orgApi,
 	workItemsApi,
 	instanceId,
+	fileViewer,
 	newId = defaultUuidV7,
 	newEntityId = newStableId
 }: {
@@ -65,6 +68,7 @@ export function createHttpProjectsApi({
 	orgApi: Pick<OrgApi, 'view' | 'command'>;
 	workItemsApi?: Pick<WorkItemsApi, 'queue'>;
 	instanceId: () => string | undefined;
+	fileViewer?: (organizationId: string) => { employeeId?: string; sessionGeneration: number };
 	newId?: () => string;
 	newEntityId?: () => string;
 }): ProjectsApi {
@@ -346,6 +350,7 @@ export function createHttpProjectsApi({
 			projectId: string,
 			signal?: AbortSignal
 		): Promise<ProjectDetail> {
+			const caller = fileViewer?.(organizationId);
 			const [record, view, workRows] = await Promise.all([
 				readProject(organizationId, projectId, signal),
 				orgApi.view(organizationId, signal),
@@ -361,7 +366,37 @@ export function createHttpProjectsApi({
 				releases: 0,
 				processTabs: [],
 				repositories: [],
-				viewer: { canEdit: true }
+				viewer: { canEdit: true, files: projectFileWriter(record, view.snapshot, caller) }
+			};
+		},
+
+		async fileAccess(
+			organizationId: string,
+			projectId: string,
+			signal: AbortSignal
+		): Promise<ProjectFileAccess> {
+			const caller = fileViewer?.(organizationId);
+			const { snapshot: before } = await orgApi.view(organizationId, signal);
+			signal.throwIfAborted();
+			const record = await readProject(organizationId, projectId, signal);
+			const { snapshot } = await orgApi.view(organizationId, signal);
+			signal.throwIfAborted();
+			// Project policy and team membership must describe the same Office position.
+			if (
+				snapshot.position.epoch !== before.position.epoch ||
+				snapshot.position.seq !== before.position.seq
+			) {
+				throw {
+					source: 'api',
+					code: 'unavailable',
+					message: 'Project file access changed during the check.'
+				} satisfies AppError;
+			}
+			return {
+				writer: projectFileWriter(record, snapshot, caller),
+				position: snapshot.position,
+				archived: record.archived,
+				revision: record.revision
 			};
 		},
 

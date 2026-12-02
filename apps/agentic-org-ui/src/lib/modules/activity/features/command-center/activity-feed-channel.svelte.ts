@@ -1,7 +1,32 @@
+import { SvelteSet } from 'svelte/reactivity';
 import type { ActivityQuery, ActivityRow } from '$lib/modules/activity/types';
 import { mergeLiveActivityRows, type FeedPhase } from './assembly-model';
 
 export const ACTIVITY_FEED_LIMIT = 200;
+
+/** One numbered read at a time. Starting the next read or cancelling aborts the one in flight. */
+export class ReadGeneration {
+	#seq = 0;
+	#controller: AbortController | undefined;
+
+	get seq(): number {
+		return this.#seq;
+	}
+
+	/** Supersedes the current read; its signal goes all the way to the HTTP transport. */
+	next(): { seq: number; signal: AbortSignal } {
+		this.cancel();
+		this.#controller = new AbortController();
+		return { seq: this.#seq, signal: this.#controller.signal };
+	}
+
+	/** Makes the current read stale and aborts its request. */
+	cancel(): void {
+		this.#seq += 1;
+		this.#controller?.abort();
+		this.#controller = undefined;
+	}
+}
 
 export class FeedChannel {
 	rows = $state.raw<ActivityRow[] | undefined>(undefined);
@@ -11,23 +36,28 @@ export class FeedChannel {
 	retrySeq = $state(0);
 	catchupFailedOrg = $state<string | undefined>(undefined);
 
-	buffered: ActivityRow[] = [];
 	inFlight = false;
 	pendingReconcile = false;
 	reconnectPendingFetch = false;
-	seq = 0;
+	readonly #reads = new ReadGeneration();
 
-	reset(): void {
-		this.seq += 1;
-		this.inFlight = false;
-		this.pendingReconcile = false;
-		this.buffered = [];
+	get seq(): number {
+		return this.#reads.seq;
 	}
 
-	beginFetch(showLoading: boolean, preserveBuffer: boolean): number {
-		const nextSeq = ++this.seq;
+	reset(): void {
+		this.#reads.cancel();
+		this.inFlight = false;
+		this.pendingReconcile = false;
+	}
+
+	filterRows(keep: (row: ActivityRow) => boolean): void {
+		this.rows = this.rows?.filter(keep);
+	}
+
+	beginFetch(showLoading: boolean): { seq: number; signal: AbortSignal } {
+		const read = this.#reads.next();
 		this.inFlight = true;
-		if (!preserveBuffer) this.buffered = [];
 		if (showLoading) {
 			this.pendingReconcile = false;
 			this.phase = 'loading';
@@ -35,7 +65,7 @@ export class FeedChannel {
 			this.more = 0;
 			this.rows = undefined;
 		}
-		return nextSeq;
+		return read;
 	}
 
 	applySuccess(
@@ -43,16 +73,17 @@ export class FeedChannel {
 		query: ActivityQuery,
 		res: { rows: ActivityRow[]; more: number }
 	): boolean {
-		const merged = mergeLiveActivityRows(
-			res.rows,
-			this.buffered,
-			query,
-			ACTIVITY_FEED_LIMIT,
-			res.more
-		);
-		this.buffered = [];
+		const ids = new SvelteSet(res.rows.map(({ id }) => id));
+		const snoozedIds = new SvelteSet(res.rows.map((row) => row.snoozedChatMessageId));
+		const carried =
+			this.rows?.filter(
+				(row) =>
+					!ids.has(row.id) &&
+					(!row.snoozedChatMessageId || !snoozedIds.has(row.snoozedChatMessageId))
+			) ?? [];
+		const merged = mergeLiveActivityRows(res.rows, carried, query, ACTIVITY_FEED_LIMIT, 0);
 		this.rows = merged.rows;
-		this.more = merged.more;
+		this.more = Math.max(res.more, merged.more);
 		this.phase = 'ready';
 		this.error = undefined;
 		const clearedCatchup = this.catchupFailedOrg === id;
@@ -61,50 +92,13 @@ export class FeedChannel {
 		return clearedCatchup;
 	}
 
-	applySoftCatchupFailure(query: ActivityQuery): boolean {
-		const merged = mergeLiveActivityRows(
-			this.rows ?? [],
-			this.buffered,
-			query,
-			ACTIVITY_FEED_LIMIT,
-			this.more
-		);
-		this.buffered = [];
-		if (merged.changed) {
-			this.rows = merged.rows;
-			this.more = merged.more;
-		}
-		this.inFlight = false;
-		return merged.changed;
-	}
-
 	applyHardFailure(id: string, showLoading: boolean, err: unknown, fallbackMessage: string): void {
 		this.pendingReconcile = false;
-		this.buffered = [];
 		this.inFlight = false;
 		this.rows = undefined;
 		this.more = 0;
 		this.phase = 'error';
 		this.error = err instanceof Error && err.message ? err.message : fallbackMessage;
 		if (!showLoading) this.catchupFailedOrg = id;
-	}
-
-	applyLiveRow(row: ActivityRow, query: ActivityQuery): boolean {
-		if (this.inFlight) {
-			this.buffered.push(row);
-			return false;
-		}
-		if (this.phase !== 'ready') return false;
-		const merged = mergeLiveActivityRows(
-			this.rows ?? [],
-			[row],
-			query,
-			ACTIVITY_FEED_LIMIT,
-			this.more
-		);
-		if (!merged.changed) return false;
-		this.rows = merged.rows;
-		this.more = merged.more;
-		return true;
 	}
 }

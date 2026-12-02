@@ -1,10 +1,10 @@
 //! Deadline-ordered keys for the protected snoozed inbox projection.
 
 use org_office::messaging::{ports::InboxQuery, records::delivered_because_str};
-use org_store::Id;
+use org_store::{EngineError, Id};
 use rusqlite::{types::Value, Connection};
 
-use super::super::organization::text;
+use super::super::organization::{all, text};
 
 // A numeric deadline sorts before text in SQLite. An undated row sorts last.
 const ORDER: &str = "has_deadline DESC, deadline_key, wire_seq DESC, message_id DESC";
@@ -108,6 +108,28 @@ pub(crate) fn classify(db: &Connection) -> rusqlite::Result<()> {
     )?
     .execute([])?;
     Ok(())
+}
+
+/// Every matching snoozed message ID in page order, from the same indexed keys as the pages it
+/// fingerprints. The projection holds only snoozed deliveries, so `query.state` is not consulted.
+pub(super) fn order_ids(
+    db: &Connection,
+    scope: &str,
+    employee: &Id,
+    query: InboxQuery<'_>,
+) -> Result<Vec<String>, EngineError> {
+    let every = InboxQuery {
+        cursor: None,
+        limit: usize::MAX,
+        ..query
+    };
+    let (keys, values) = page_keys(scope, employee, every);
+    all(
+        db,
+        &format!("{keys} SELECT message_id FROM page ORDER BY {ORDER}"),
+        values,
+        |row| row.get(0),
+    )
 }
 
 /// Select indexed keys while preserving the offset in the public snoozed cursor.

@@ -447,6 +447,8 @@ fi
 # --- Commands ----------------------------------------------------------------------------
 
 commands=()   # one shell-quoted command per entry, run with eval
+# Every step reports all failures, and a step that selects no tests passes.
+nextest="cargo nextest run --locked --no-fail-fast --no-tests=pass"
 ui_commands=(
   "cd apps/agentic-org-ui && bun run lint"
   "cd apps/agentic-org-ui && bun run format:check"
@@ -468,7 +470,7 @@ add_unit() {
   [ -n "$packages" ] || return 0
   local cmd
   # cargo refuses --lib when no selected package has a library.
-  cmd="cargo nextest run --locked --profile unit$(package_flags $packages)"
+  cmd="$nextest --profile unit$(package_flags $packages)"
   if [ -n "$library_packages" ]; then
     cmd="$cmd --lib"
   fi
@@ -479,7 +481,7 @@ add_unit() {
   commands+=("$cmd")
   # nextest does not run doctests; cargo test does, for the packages that have them.
   if [ -n "$doctest_packages" ] && [ -z "$gortex_filter" ]; then
-    commands+=("cargo test --locked --doc$(package_flags $doctest_packages)")
+    commands+=("cargo test --locked --no-fail-fast --doc$(package_flags $doctest_packages)")
   fi
 }
 
@@ -487,7 +489,7 @@ add_unit() {
 add_integration() {
   [ -n "$packages" ] || return 0
   local cmd
-  cmd="cargo nextest run --locked --profile integration$(package_flags $packages) --tests"
+  cmd="$nextest --profile integration$(package_flags $packages) --tests"
   if [ -n "$gortex_filter" ] && [ "$category" = integration ]; then
     cmd="$cmd -E '$gortex_filter'"
   fi
@@ -495,7 +497,7 @@ add_integration() {
 }
 
 add_gates() {
-  local cmd="cargo nextest run --locked --profile gates -p org-platform"
+  local cmd="$nextest --profile gates -p org-platform"
   local tests=" --test file_size_ratchet --test vsa_structure --test rust_hygiene"
   tests="$tests --test platform_conditionals --test libc_only"
   if has_package org-office || has_package org-host; then
@@ -526,7 +528,7 @@ add_perf() {
     fi
   done
   [ -n "$selected" ] || return 0
-  commands+=("cargo nextest run --locked --profile perf$(package_flags $selected)")
+  commands+=("$nextest --profile perf$(package_flags $selected)")
 }
 
 gates_wanted() {

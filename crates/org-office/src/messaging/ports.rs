@@ -265,6 +265,13 @@ pub trait MessagingRead: ProjectsRead {
         employee_id: &Id,
         query: InboxQuery<'_>,
     ) -> Result<Vec<InboxDelivery>, EngineError>;
+    /// Every snoozed message ID matching `query`'s filters, in snoozed page order.
+    /// Its state, cursor and limit are ignored.
+    fn snoozed_inbox_order(
+        &self,
+        employee_id: &Id,
+        query: InboxQuery<'_>,
+    ) -> Result<Vec<String>, EngineError>;
     fn owner_inbox_page(&self, owner: &Id, limit: usize)
         -> Result<Vec<InboxDelivery>, EngineError>;
     fn mailbox_headers(

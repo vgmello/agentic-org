@@ -44,6 +44,12 @@
 		'focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus';
 </script>
 
+{#snippet pageItem(label: string, path: '/preferences' | '/files' | '/welcome')}
+	<DropdownMenu.Item class="min-h-9 max-[639px]:min-h-11" onSelect={() => goto(resolve(path))}
+		>{label}</DropdownMenu.Item
+	>
+{/snippet}
+
 <DropdownMenu.Root onOpenChange={(next) => onOpenChange?.(next)}>
 	<Tooltip.Root disabled={!compact}>
 		<Tooltip.Trigger>
@@ -109,10 +115,8 @@
 		align="start"
 		class="w-60 bg-surface ring-line"
 	>
-		<DropdownMenu.Item
-			class="min-h-9 max-[639px]:min-h-11"
-			onSelect={() => goto(resolve('/preferences'))}>Your preferences</DropdownMenu.Item
-		>
+		{@render pageItem('Your preferences', '/preferences')}
+		{#if appSession.hasSessionPair}{@render pageItem('My Private Files', '/files')}{/if}
 		<DropdownMenu.CheckboxItem
 			checked={uiPrefs.showTessPill}
 			onCheckedChange={(checked) => uiPrefs.setShowTessPill(Boolean(checked))}
@@ -133,10 +137,7 @@
 			</DropdownMenu.Item>
 		{/if}
 		<DropdownMenu.Separator class="bg-surface-overlay" />
-		<DropdownMenu.Item
-			class="min-h-9 max-[639px]:min-h-11"
-			onSelect={() => goto(resolve('/welcome'))}>Switch organization</DropdownMenu.Item
-		>
+		{@render pageItem('Switch organization', '/welcome')}
 		<DropdownMenu.Item class="min-h-9 max-[639px]:min-h-11" onSelect={() => (aboutOpen = true)}
 			>About</DropdownMenu.Item
 		>

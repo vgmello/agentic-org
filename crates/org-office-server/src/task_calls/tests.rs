@@ -2,8 +2,8 @@ use super::*;
 use org_office::TestOffice;
 use org_proto::tasks::{
     LabelMatchMode, PatchField, TaskSortMode, TaskStatus, TaskStatusScope,
-    TasksAddDependencyParams, TasksAssignParams, TasksCreateParams, TasksInspectParams,
-    TasksListParams, TasksTransitionParams,
+    TasksAddDependencyParams, TasksAssignParams, TasksCommentParams, TasksCreateParams,
+    TasksInspectParams, TasksListParams, TasksTransitionParams,
 };
 use org_proto::Outcome;
 
@@ -2013,4 +2013,175 @@ fn routing_label_update_fails_closed_on_future_revision_or_missing_task() {
         panic!("expected Conflict for person future expected_revision with routing add_labels");
     };
     assert_eq!(err.code, ErrorCode::Conflict);
+}
+
+#[test]
+fn task_attachment_retries_reconcile_receipts_before_reporting_unavailable_sources() {
+    use org_proto::attachments::{
+        AttachmentAttachParams, AttachmentTargetKind, AttachmentUploadBeginParams,
+        AttachmentUploadChunkParams, AttachmentUploadRef,
+    };
+
+    let office = Office::for_test(TestOffice::default());
+    let owner = office.owner_member_id();
+    let org = office.org_snapshot().unwrap();
+    let active_agent = org
+        .members
+        .iter()
+        .find(|member| member.id != owner)
+        .unwrap();
+    let staged = || {
+        let file = office
+            .attachment_upload_begin(
+                owner,
+                AttachmentUploadBeginParams {
+                    filename: "notes.txt".into(),
+                    mime_type: "text/plain".into(),
+                    byte_count: 7,
+                },
+            )
+            .unwrap()
+            .unwrap()
+            .upload
+            .upload_id;
+        office
+            .attachment_upload_chunk(
+                owner,
+                AttachmentUploadChunkParams {
+                    upload_id: file.clone(),
+                    offset: 0,
+                    data_base64: "bm90ZXMuCg==".into(),
+                },
+            )
+            .unwrap()
+            .unwrap();
+        office
+            .attachment_upload_commit(
+                owner,
+                AttachmentUploadRef {
+                    upload_id: file.clone(),
+                },
+            )
+            .unwrap()
+            .unwrap();
+        file
+    };
+    let assert_unavailable = |error: org_proto::ApiError, id: &str| {
+        assert_eq!(error.code, ErrorCode::NotFound);
+        assert_eq!(error.message, "attachment not found");
+        assert_eq!(error.field.as_deref(), Some("attachment_ids"));
+        assert_eq!(error.rule.as_deref(), Some("attachment_source_unavailable"));
+        assert_eq!(error.hint(), Some(id));
+    };
+
+    let upload = staged();
+    let mut create = serde_json::from_value::<TasksCreateParams>(serde_json::json!({
+        "command_id": uuid(17001),
+        "task_id": uuid(17002),
+        "team_id": org.teams[0].id,
+        "type": "task",
+        "title": "Work with staged evidence",
+        "body_markdown": "",
+        "attachment_ids": [upload]
+    }))
+    .unwrap();
+    let task = office
+        .task_create(owner, create.clone())
+        .unwrap()
+        .unwrap()
+        .task;
+    let replay = office.task_create(owner, create.clone()).unwrap().unwrap();
+    assert!(replay.replayed);
+    assert_eq!(replay.task.id, task.id);
+    let absent = create.attachment_ids[0].clone();
+    create.title.push('!');
+    assert_eq!(
+        office
+            .task_create(owner, create.clone())
+            .unwrap()
+            .unwrap_err()
+            .code,
+        ErrorCode::OperationReused
+    );
+    create.command_id = uuid(17003);
+    create.task_id = uuid(17004);
+    assert_unavailable(
+        office
+            .task_create(owner, create.clone())
+            .unwrap()
+            .unwrap_err(),
+        &absent,
+    );
+
+    let mut comment = TasksCommentParams {
+        command_id: uuid(17005),
+        task: task.id,
+        comment_id: uuid(17006),
+        body_markdown: "Evidence attached".into(),
+        attachment_ids: vec![staged()],
+    };
+    let (posted, replayed) = office
+        .task_comment(owner, comment.clone())
+        .unwrap()
+        .unwrap();
+    assert!(!replayed);
+    let (replay, replayed) = office
+        .task_comment(owner, comment.clone())
+        .unwrap()
+        .unwrap();
+    assert!(replayed);
+    assert_eq!(replay.comment.id, posted.comment.id);
+    assert_eq!(
+        office
+            .task_comment(&active_agent.id, comment.clone())
+            .unwrap()
+            .unwrap_err()
+            .code,
+        ErrorCode::OperationReused
+    );
+    comment.command_id = uuid(17007);
+    comment.comment_id = uuid(17008);
+    assert_unavailable(
+        office
+            .task_comment(owner, comment.clone())
+            .unwrap()
+            .unwrap_err(),
+        &comment.attachment_ids[0],
+    );
+
+    let private = office
+        .attachment_attach(
+            owner,
+            AttachmentAttachParams {
+                command_id: uuid(17009),
+                upload_id: Some(staged()),
+                source_attachment_id: None,
+                target_kind: AttachmentTargetKind::UserPrivate,
+                target_id: None,
+                title: None,
+                description: None,
+                artifact_status: None,
+            },
+        )
+        .unwrap()
+        .unwrap()
+        .attachment
+        .id;
+    for (n, id) in [absent, private].into_iter().enumerate() {
+        comment.command_id = uuid(17010 + n as u64);
+        comment.attachment_ids = vec![id.clone()];
+        assert_unavailable(
+            office
+                .task_comment(&active_agent.id, comment.clone())
+                .unwrap()
+                .unwrap_err(),
+            &id,
+        );
+    }
+
+    comment.command_id = uuid(17012);
+    comment.task = uuid(17013);
+    let missing_task = office.task_comment(owner, comment).unwrap().unwrap_err();
+    assert_eq!(missing_task.code, ErrorCode::NotFound);
+    assert!(missing_task.hint().is_none());
 }

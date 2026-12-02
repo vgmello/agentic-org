@@ -65,10 +65,6 @@
 			"why": "not yet run on WebKit (BUG-169b)"
 		},
 		{
-			"spec": "chat-bugs.spec.ts",
-			"why": "not yet run on WebKit (BUG-169b)"
-		},
-		{
 			"spec": "chat-default-font.spec.ts",
 			"why": "not yet run on WebKit (BUG-169b)"
 		},
@@ -496,6 +492,7 @@
 		"projects-work": {
 			"specs": [
 				"projects.spec.ts",
+				"files-attachments.spec.ts",
 				"docs-features-releases.spec.ts",
 				"work.spec.ts",
 				"tasks.spec.ts",
@@ -506,6 +503,8 @@
 			"sources": [
 				"src/routes/(shell)/projects/**",
 				"src/lib/modules/projects/**",
+				"src/routes/(shell)/files/**",
+				"src/lib/modules/files/**",
 				"src/routes/(shell)/work/**",
 				"src/lib/modules/organization/projects*",
 				"src/lib/modules/organization/team-edit*",

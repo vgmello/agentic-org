@@ -13,7 +13,8 @@
 	import ConfirmDialog from '$lib/components/ConfirmDialog.svelte';
 	import { Resource } from '$lib/components/resource.svelte';
 	import { Button } from '$lib/components/ui/button';
-	import { errorClass, mobileButton, textareaClass } from '$lib/components/classes';
+	import { errorClass, mobileButton } from '$lib/components/classes';
+	import PrivateNoteEditor from './PrivateNoteEditor.svelte';
 	import { workItemsApi } from '../../api';
 	import { when } from '../../present';
 	import {
@@ -25,7 +26,7 @@
 		isNoteEdited,
 		privateNoteCountLabel
 	} from '../../private-notes';
-	import type { PrivateNote, PrivateNotesFeed } from '../../types';
+	import type { PrivateNote, PrivateNotesFeed } from '../../private-note-types';
 	import WorkIcon from '../../components/WorkIcon.svelte';
 
 	let {
@@ -438,9 +439,8 @@
 												<label for="{uid}-edit-{note.id}" class="sr-only">
 													Edit private note
 												</label>
-												<textarea
+												<PrivateNoteEditor
 													id="{uid}-edit-{note.id}"
-													rows={3}
 													bind:value={editingNote.body}
 													oninput={() => {
 														if (editingNote) editingNote.operationId = newId();
@@ -449,7 +449,7 @@
 													disabled={editBusy || notesRead.reloading}
 													aria-invalid={editError ? 'true' : undefined}
 													aria-describedby={editError ? `${uid}-edit-err-${note.id}` : undefined}
-													class={textareaClass}></textarea>
+												/>
 												{#if editError}
 													<div
 														id="{uid}-edit-err-{note.id}"
@@ -549,9 +549,8 @@
 				<label for="{uid}-note" class="text-xs/5 font-medium text-fg">
 					Add a private note (hidden from agents)
 				</label>
-				<textarea
+				<PrivateNoteEditor
 					id="{uid}-note"
-					rows={3}
 					bind:value={noteBody}
 					oninput={() => {
 						if (noteError) noteError = undefined;
@@ -561,7 +560,7 @@
 					aria-invalid={noteError ? 'true' : undefined}
 					aria-describedby={noteError ? `${uid}-note-err` : undefined}
 					placeholder="Working notes visible to you and people who can read this task, hidden from agents…"
-					class={textareaClass}></textarea>
+				/>
 				{#if noteError}
 					<p id="{uid}-note-err" class={errorClass} role="alert">{noteError}</p>
 				{/if}

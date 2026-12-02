@@ -1,15 +1,15 @@
 {
-	"lastPassSha": "b3cfef434",
-	"lastPassDate": "2026-11-28",
+	"lastPassSha": "61c8a2828",
+	"lastPassDate": "2026-11-30",
 	"auditor": "claude-opus-5-5 (xhigh)",
-	"overall": 9.2,
+	"overall": 9.17,
 	"scores": {
-		"security": 9.3,
-		"reactivity": 9.4,
+		"security": 9.4,
+		"reactivity": 9.2,
 		"architecture": 9.2,
-		"bundle": 9.0,
-		"designA11y": 9.2,
-		"maintainability": 9.1
+		"bundle": 9.1,
+		"designA11y": 9.1,
+		"maintainability": 9.0
 	},
 	"cadence": {
 		"maxUiCommits": 10,

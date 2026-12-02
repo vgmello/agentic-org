@@ -5,10 +5,653 @@ import { visit } from './ready';
 import { shot } from './shot';
 import { enterMockedOrganization } from './mock-organization';
 
+const evidenceImage = Buffer.from(
+	'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC',
+	'base64'
+);
+
 async function open(page: Page, url = '/work') {
 	await enterMockedOrganization(page, 'Lumen Labs');
 	await visit(page, url);
 }
+
+test('TASK-98.5: post a shared comment containing only a file and download it', async ({
+	page
+}) => {
+	await open(page, '/work/T-A40');
+	const discussion = page.getByTestId('discussion-section');
+	await discussion.getByLabel('Attach files').setInputFiles({
+		name: 'shared-evidence.txt',
+		mimeType: 'text/plain',
+		buffer: Buffer.from('Shared task evidence')
+	});
+	await expect(discussion.getByTestId('staged-attachment')).toHaveAttribute('data-status', 'ready');
+	await discussion.getByRole('button', { name: 'Post shared comment', exact: true }).click();
+	const attachment = discussion
+		.getByTestId('document-attachment-chip')
+		.filter({ hasText: 'shared-evidence.txt' });
+	await expect(attachment).toBeVisible();
+	const download = page.waitForEvent('download');
+	await attachment.getByTestId('download-attachment').click();
+	expect((await download).suggestedFilename()).toBe('shared-evidence.txt');
+});
+
+test('TASK-98.5: reopen an unconfirmed task after queue navigation and retry the original save', async ({
+	page
+}) => {
+	await open(page, '/work?mock=create-unknown');
+	const newTask = page.getByRole('button', { name: 'New task' });
+	await newTask.click();
+	const dialog = page.getByRole('dialog', { name: /New task/ });
+	await dialog.getByLabel('Title').fill('Check the attachment preview');
+	await dialog.getByLabel('Accountable team').selectOption('platform');
+	await dialog.getByLabel('Attach files').setInputFiles({
+		name: 'evidence.png',
+		mimeType: 'image/png',
+		buffer: evidenceImage
+	});
+	await expect(dialog.getByTestId('staged-attachment')).toHaveAttribute('data-status', 'ready');
+	const preview = dialog.getByRole('img', { name: 'evidence.png' });
+	await expect(preview).toHaveJSProperty('naturalWidth', 1);
+
+	await dialog.getByRole('button', { name: 'Create task' }).click();
+	await expect(dialog.getByRole('button', { name: 'Retry save' })).toBeVisible();
+	await dialog.getByRole('button', { name: 'Cancel' }).click();
+	await expect(dialog).toBeHidden();
+	await newTask.click();
+	await expect(preview).toHaveJSProperty('naturalWidth', 1);
+	await dialog.getByRole('button', { name: 'Cancel' }).click();
+	await page.getByRole('link', { name: 'Lumen Labs home' }).click();
+	await expect(page).toHaveURL(/\/home$/);
+	await page.getByRole('link', { name: 'Work', exact: true }).click();
+	await expect(page).toHaveURL(/\/work$/);
+	await newTask.click();
+	await expect(dialog.getByLabel('Title')).toHaveValue('Check the attachment preview');
+	await expect(dialog.getByLabel('Title')).toBeDisabled();
+	await expect(preview).toHaveJSProperty('naturalWidth', 1);
+	await dialog.getByRole('button', { name: 'Discard attempt' }).click();
+	const discard = page.getByRole('dialog', { name: 'Discard this save attempt?' });
+	await discard.getByRole('button', { name: 'Cancel' }).click();
+	await expect(discard).toBeHidden();
+	await dialog.getByRole('button', { name: 'Retry save' }).click();
+	await expect(dialog).toBeHidden();
+	await expect(page.getByText('Task T-A60 saved.', { exact: true })).toBeVisible();
+});
+
+test('TASK-98.5: save a checklist with a Work create that stays in capture', async ({ page }) => {
+	await open(page);
+	await page.getByRole('button', { name: 'New task' }).click();
+	const dialog = page.getByRole('dialog', { name: /New task/ });
+	await dialog.getByLabel('Title').fill('Review the release checklist');
+	await dialog.getByLabel('Accountable team').selectOption('platform');
+	await dialog.getByLabel('Acceptance criteria (optional)').fill('Confirm the attached steps');
+	await dialog.getByRole('button', { name: 'Create task' }).click();
+	await expect(dialog).toBeHidden();
+	await expect(page.getByText('Task T-A60 saved.', { exact: true })).toBeVisible();
+
+	await visit(page, '/work/T-A60');
+	await expect(page.getByTestId('checklist-section')).toContainText('Confirm the attached steps');
+});
+
+test('TASK-98.5: preserve the unconfirmed checklist step and only offer unsent steps to copy', async ({
+	page
+}) => {
+	await open(page);
+	await page.evaluate(async () => {
+		const path = '/e2e/fakes/modules/workitems.ts';
+		const { workItemsApi } = (await import(path)) as typeof import('./fakes/modules/workitems');
+		const addSteps = workItemsApi.addSteps;
+		workItemsApi.addSteps = async (orgId, taskId, texts) => {
+			for (const text of texts) {
+				await addSteps(orgId, taskId, [text]);
+				if (text === 'Check the reply') throw new Error('Checklist response lost');
+			}
+		};
+	});
+
+	await page.getByRole('button', { name: 'New task' }).click();
+	const create = page.getByRole('dialog', { name: /New task/ });
+	await create.getByLabel('Title').fill('Check partial capture');
+	await create.getByLabel('Accountable team').selectOption('platform');
+	const steps = create.getByLabel('Acceptance criteria (optional)');
+	for (const text of ['Verify the saved step', 'Check the reply', 'Save the remaining step']) {
+		await steps.fill(text);
+		await steps.press('Enter');
+	}
+	await create.getByRole('button', { name: 'Create task' }).press('Enter');
+	const recovery = page.getByRole('dialog', { name: 'Checklist for T-A60' });
+	await expect(recovery.getByText('Check the reply', { exact: true })).toBeVisible();
+	await expect(recovery.getByRole('textbox', { name: 'Unsaved checklist steps' })).toHaveValue(
+		'Save the remaining step'
+	);
+	await expect(recovery.getByText('Verify the saved step', { exact: true })).toHaveCount(0);
+	await recovery.getByRole('link', { name: 'Open T-A60' }).click();
+	const checklist = page.getByTestId('checklist-section');
+	await expect(checklist.getByText('Verify the saved step', { exact: true })).toHaveCount(1);
+	await expect(checklist.getByText('Check the reply', { exact: true })).toHaveCount(1);
+	await expect(checklist.getByText('Save the remaining step', { exact: true })).toHaveCount(0);
+});
+
+test('TASK-98.5: edit a definitively refused checklist step before adding it', async ({ page }) => {
+	await open(page);
+	const invalid = 'x'.repeat(201);
+	await page.evaluate(async (invalidText) => {
+		const fakePath = '/e2e/fakes/modules/workitems.ts';
+		const httpPath = '/src/lib/modules/workitems/http-api.ts';
+		const { workItemsApi } = (await import(fakePath)) as typeof import('./fakes/modules/workitems');
+		const { createHttpWorkItemsApi } = (await import(
+			httpPath
+		)) as typeof import('../src/lib/modules/workitems/http-api');
+		const addSteps = workItemsApi.addSteps;
+		const unexpected = async () => {
+			throw new Error('Unexpected Work checklist read');
+		};
+		const refused = createHttpWorkItemsApi({
+			http: {
+				read: unexpected,
+				submit: async () => ({
+					status: 413,
+					body: {
+						error: { code: 'too_large', message: 'checklist step text exceeds 200 characters' }
+					}
+				})
+			},
+			orgApi: { view: unexpected },
+			viewerContext: () => undefined
+		});
+		workItemsApi.addSteps = (orgId, taskId, texts) =>
+			texts.includes(invalidText)
+				? refused.addSteps(orgId, taskId, texts)
+				: addSteps(orgId, taskId, texts);
+	}, invalid);
+	const newTask = page.getByRole('button', { name: 'New task' });
+	await newTask.click();
+	const capture = page.getByRole('dialog', { name: /New task/ });
+	await capture.getByLabel('Title').fill('Review the refused step');
+	await capture.getByLabel('Accountable team').selectOption('platform');
+	await capture.getByLabel('Acceptance criteria (optional)').fill(invalid);
+	await capture.getByRole('button', { name: 'Create task' }).press('Enter');
+	const recovery = page.getByRole('dialog', { name: 'Checklist for T-A60' });
+	await expect(
+		recovery.getByText('checklist step text exceeds 200 characters', { exact: true })
+	).toBeVisible();
+	await expect(recovery.getByText('Unconfirmed checklist step', { exact: true })).toHaveCount(0);
+	const rejected = recovery.getByRole('textbox', { name: 'Rejected checklist step' });
+	await expect(rejected).toHaveValue(invalid);
+	await rejected.fill('Use a shorter step');
+	await recovery.getByText('Close', { exact: true }).click();
+	await newTask.click();
+	await expect(rejected).toHaveValue('Use a shorter step');
+	await recovery.getByRole('link', { name: 'Open T-A60' }).click();
+	const add = page.getByRole('textbox', { name: 'Add step', exact: true });
+	await add.fill('Use a shorter step');
+	await add.press('Enter');
+	await expect(
+		page.getByTestId('checklist-section').getByText('Use a shorter step', { exact: true })
+	).toHaveCount(1);
+});
+
+test('TASK-98.5: add recovered checklist steps on the saved request', async ({ page }) => {
+	await open(page);
+	await page.evaluate(async () => {
+		const path = '/e2e/fakes/modules/workitems.ts';
+		const { workItemsApi } = (await import(path)) as typeof import('./fakes/modules/workitems');
+		const addSteps = workItemsApi.addSteps;
+		workItemsApi.addSteps = (orgId, taskId, texts) => {
+			if (texts.includes('Review the unknown step')) throw new Error('Checklist response lost');
+			return addSteps(orgId, taskId, texts);
+		};
+	});
+	await page.getByRole('tab', { name: /^Requests/ }).click();
+	await page.getByRole('button', { name: 'New request', exact: true }).click();
+	const capture = page.getByRole('dialog', { name: /New request/ });
+	await capture.getByLabel('Title').fill('Recover steps on a saved request');
+	await capture.getByLabel('Accountable team').selectOption('platform');
+	const steps = capture.getByLabel('Acceptance criteria (optional)');
+	await steps.fill('Review the unknown step');
+	await steps.press('Enter');
+	await steps.fill('Add only the unsent request step');
+	await capture.getByRole('button', { name: 'Save request', exact: true }).press('Enter');
+	const recovery = page.getByRole('dialog', { name: 'Checklist for T-A60' });
+	await expect(recovery.getByRole('textbox', { name: 'Unsaved checklist steps' })).toHaveValue(
+		'Add only the unsent request step'
+	);
+	await recovery.getByRole('link', { name: 'Open T-A60' }).click();
+	await expect(
+		page.getByRole('heading', { name: /Recover steps on a saved request/ })
+	).toBeVisible();
+	const add = page.getByRole('textbox', { name: 'Add step', exact: true });
+	await expect(add).toBeVisible();
+	await add.fill('Add only the unsent request step');
+	await add.press('Enter');
+	await expect(
+		page
+			.getByTestId('checklist-section')
+			.getByText('Add only the unsent request step', { exact: true })
+	).toHaveCount(1);
+});
+
+test('TASK-98.5: retry an unconfirmed text-only create with its original operation', async ({
+	page
+}) => {
+	await open(page, '/work?mock=create-unavailable');
+	await page.getByRole('button', { name: 'New task' }).click();
+	const dialog = page.getByRole('dialog', { name: /New task/ });
+	await dialog.getByLabel('Title').fill('Confirm once after a lost response');
+	await dialog.getByLabel('Accountable team').selectOption('platform');
+	await dialog.getByRole('button', { name: 'Create task' }).click();
+
+	const retry = dialog.getByRole('button', { name: 'Retry save' });
+	await expect(retry).toBeVisible();
+	await expect(dialog.getByLabel('Title')).toBeDisabled();
+	await retry.click();
+	await expect(dialog).toBeHidden();
+	await expect(page.getByText('Task T-A60 saved.', { exact: true })).toBeVisible();
+});
+
+test('TASK-98.5: retry the same shared comment and release its offscreen image', async ({
+	page
+}) => {
+	await open(page, '/work/T-A40?mock=comment-unavailable');
+	const discussion = page.getByTestId('discussion-section');
+	const input = discussion.getByLabel('Add a shared comment');
+	await input.fill('Confirm the original comment once');
+	await discussion.getByLabel('Attach files').setInputFiles({
+		name: 'review-evidence.png',
+		mimeType: 'image/png',
+		buffer: evidenceImage
+	});
+	await expect(discussion.getByTestId('staged-attachment')).toHaveAttribute('data-status', 'ready');
+	await discussion.getByRole('button', { name: 'Post shared comment', exact: true }).click();
+
+	const retry = discussion.getByRole('button', { name: 'Retry comment' });
+	await expect(retry).toBeVisible();
+	await expect(input).toBeDisabled();
+	await expect(discussion.getByRole('button', { name: 'Start a new comment' })).toBeVisible();
+	await page.getByRole('textbox', { name: 'Add step', exact: true }).fill('Refresh the work item');
+	await page.getByRole('button', { name: 'Add step', exact: true }).click();
+	await expect(page.getByRole('heading', { name: "Couldn't load this work item" })).toBeVisible();
+	await expect(discussion).toHaveCount(0);
+	await page.getByRole('button', { name: 'Retry', exact: true }).click();
+	await expect(retry).toBeVisible();
+	await expect(input).toHaveValue('Confirm the original comment once');
+	await shot(page, 'work-comment-retry-after-refresh', { context: discussion });
+	await retry.click();
+	const comments = discussion.getByTestId('shared-comments');
+	await expect(
+		comments.getByText('Confirm the original comment once', { exact: true })
+	).toHaveCount(1);
+
+	const image = comments.getByTestId('attachment-image');
+	await image.scrollIntoViewIfNeeded();
+	await expect(image).toHaveAttribute('data-status', 'ready');
+	await page.getByRole('heading', { name: /Split the checkout service/ }).scrollIntoViewIfNeeded();
+	await expect(image).toHaveAttribute('data-status', 'loading');
+});
+
+type CommentCalls = Parameters<typeof import('./fakes/modules/workitems').workItemsApi.comment>[];
+
+test('TASK-98.5: retry the exact shared comment after leaving its task', async ({ page }) => {
+	await open(page, '/work/T-A40');
+	await page.evaluate(async () => {
+		const path = '/e2e/fakes/modules/workitems.ts';
+		const { workItemsApi } = (await import(path)) as typeof import('./fakes/modules/workitems');
+		const comment = workItemsApi.comment;
+		const calls: CommentCalls = [];
+		(window as typeof window & { __commentCalls: CommentCalls }).__commentCalls = calls;
+		workItemsApi.comment = async (...args) => {
+			calls.push(structuredClone(args));
+			await comment(...args);
+			if (calls.length === 1)
+				throw { source: 'api', code: 'unavailable', message: 'Comment response lost.' };
+		};
+	});
+	const discussion = page.getByTestId('discussion-section');
+	await discussion
+		.getByLabel('Add a shared comment')
+		.fill('Keep the original comment across routes');
+	await discussion.getByLabel('Attach files').setInputFiles({
+		name: 'navigation-evidence.png',
+		mimeType: 'image/png',
+		buffer: evidenceImage
+	});
+	await expect(discussion.getByTestId('staged-attachment')).toHaveAttribute('data-status', 'ready');
+	await discussion.getByRole('button', { name: 'Post shared comment', exact: true }).click();
+	const retry = discussion.getByRole('button', { name: 'Retry comment' });
+	await expect(retry).toBeVisible();
+
+	await page.getByRole('link', { name: 'Lumen Labs home' }).click();
+	await expect(page).toHaveURL(/\/home$/);
+	await page.getByRole('link', { name: 'Work', exact: true }).click();
+	await expect(page).toHaveURL(/\/work$/);
+	await page.getByRole('tab', { name: /^Tasks/ }).click();
+	await selectSavedFilter(page, 'all');
+	await page
+		.getByRole('link', { name: /Split the checkout service/ })
+		.first()
+		.click();
+	await page.getByRole('link', { name: 'Open full page for T-A40' }).click();
+	await expect(page).toHaveURL(/\/work\/T-A40$/);
+	expect(
+		await page.evaluate(
+			() => (window as typeof window & { __commentCalls?: CommentCalls }).__commentCalls?.length
+		)
+	).toBe(1);
+	await expect(retry).toBeVisible();
+	await expect(discussion.getByLabel('Add a shared comment')).toHaveValue(
+		'Keep the original comment across routes'
+	);
+	await retry.click();
+	await expect(retry).toHaveCount(0);
+	const calls = await page.evaluate(
+		() => (window as typeof window & { __commentCalls: CommentCalls }).__commentCalls
+	);
+	expect(calls).toHaveLength(2);
+	expect(calls[1]).toEqual(calls[0]);
+	expect(calls[0][3]?.attachmentIds).toHaveLength(1);
+	const comments = discussion.getByTestId('shared-comments');
+	await expect(
+		comments.getByText('Keep the original comment across routes', { exact: true })
+	).toHaveCount(1);
+	await expect(comments.getByTestId('attachment-image')).toHaveCount(1);
+});
+
+test('TASK-98.5: reopen and retry the same comment on a matching bug', async ({ page }) => {
+	await open(page, '/work?mock=add-existing-unavailable');
+	async function openComposer() {
+		await page.keyboard.press('ControlOrMeta+k');
+		await page.getByRole('option', { name: /^New task\b/ }).click();
+	}
+	await openComposer();
+	await page
+		.getByRole('dialog', { name: /New task/ })
+		.getByText('Bug', { exact: true })
+		.click();
+	const dialog = page.getByRole('dialog', { name: /Report a bug/ });
+	const title = dialog.getByLabel('Title');
+	const report = 'Pay button clips on phone';
+	await title.fill(report);
+	await dialog.getByLabel('Attach files').setInputFiles({
+		name: 'matching-bug.png',
+		mimeType: 'image/png',
+		buffer: evidenceImage
+	});
+	const preview = dialog.getByRole('img', { name: 'matching-bug.png' });
+	await expect(preview).toHaveJSProperty('naturalWidth', 1);
+	const match = dialog
+		.getByTestId('similar-items')
+		.getByRole('listitem')
+		.filter({ hasText: 'T-A42' });
+	await match.getByRole('button', { name: 'This is the same bug' }).click();
+
+	const retry = dialog.getByRole('button', { name: 'Retry save' });
+	await expect(retry).toBeVisible();
+	await expect(title).toBeDisabled();
+	await dialog.getByRole('button', { name: 'Cancel' }).click();
+	await expect(dialog).toBeHidden();
+	await openComposer();
+	await expect(preview).toHaveJSProperty('naturalWidth', 1);
+	await shot(page, 'work-retry-existing-comment', { context: dialog });
+	await retry.click();
+	await expect(dialog).toBeHidden();
+	await expect(page).toHaveURL(/\/work\/T-A42/);
+	const comments = page.getByTestId('shared-comments');
+	await expect(comments.getByText(report, { exact: true })).toHaveCount(1);
+	await expect(comments.getByTestId('attachment-image')).toHaveCount(1);
+});
+
+type AddToExistingArgs = Parameters<
+	typeof import('./fakes/modules/workitems').workItemsApi.addToExisting
+>;
+type HeldDuplicateReport = {
+	ready: Promise<void>;
+	release: () => void;
+	calls: AddToExistingArgs[];
+};
+
+test('TASK-98.5: keep a pending duplicate report locked across queue navigation and replay it once', async ({
+	page
+}) => {
+	await open(page, '/work?mock=add-existing-unavailable');
+	await page.evaluate(async () => {
+		const path = '/e2e/fakes/modules/workitems.ts';
+		const { workItemsApi } = (await import(path)) as typeof import('./fakes/modules/workitems');
+		const add = workItemsApi.addToExisting;
+		const ready = Promise.withResolvers<void>();
+		const gate = Promise.withResolvers<void>();
+		const hold: HeldDuplicateReport = { ready: ready.promise, release: gate.resolve, calls: [] };
+		(window as typeof window & { __heldReport: HeldDuplicateReport }).__heldReport = hold;
+		workItemsApi.addToExisting = async (...args) => {
+			hold.calls.push(structuredClone(args));
+			if (hold.calls.length > 1) return add(...args);
+			try {
+				return await add(...args);
+			} finally {
+				ready.resolve();
+				await gate.promise;
+			}
+		};
+	});
+
+	async function reportBug() {
+		await page
+			.getByRole('tablist', { name: 'Work', exact: true })
+			.getByRole('tab', { name: /^Bugs/ })
+			.click();
+		await page.getByRole('button', { name: 'Report bug', exact: true }).click();
+	}
+
+	await reportBug();
+	const dialog = page.getByRole('dialog', { name: /Report a bug/ });
+	const report = 'Pay button clips on phone';
+	await dialog.getByLabel('Title').fill(report);
+	await dialog.getByLabel('Attach files').setInputFiles({
+		name: 'pending-report.png',
+		mimeType: 'image/png',
+		buffer: evidenceImage
+	});
+	const preview = dialog.getByRole('img', { name: 'pending-report.png' });
+	await expect(preview).toHaveJSProperty('naturalWidth', 1);
+	await dialog
+		.getByTestId('similar-items')
+		.getByRole('listitem')
+		.filter({ hasText: 'T-A42' })
+		.getByRole('button', { name: 'This is the same bug' })
+		.click();
+	await page.evaluate(
+		() => (window as typeof window & { __heldReport: HeldDuplicateReport }).__heldReport.ready
+	);
+	await page
+		.getByRole('link', { name: 'Lumen Labs home', includeHidden: true })
+		.evaluate((link) => (link as HTMLAnchorElement).click());
+	await expect(page).toHaveURL(/\/home$/);
+	await page.getByRole('link', { name: 'Work', exact: true }).click();
+	await reportBug();
+
+	await expect(dialog.getByLabel('Title')).toHaveValue(report);
+	await expect(dialog.getByLabel('Title')).toBeDisabled();
+	await expect(dialog.getByRole('button', { name: 'Retry save' })).toHaveCount(0);
+	await expect(preview).toHaveJSProperty('naturalWidth', 1);
+	await page.evaluate(() =>
+		(window as typeof window & { __heldReport: HeldDuplicateReport }).__heldReport.release()
+	);
+	await dialog.getByRole('button', { name: 'Retry save' }).click();
+	await expect(page).toHaveURL(/\/work\/T-A42/);
+
+	const calls = await page.evaluate(
+		() => (window as typeof window & { __heldReport: HeldDuplicateReport }).__heldReport.calls
+	);
+	expect(calls).toHaveLength(2);
+	expect(calls[1]).toEqual(calls[0]);
+	expect(calls[0][2].attachmentIds).toHaveLength(1);
+	const comments = page.getByTestId('shared-comments');
+	await expect(comments.getByText(report, { exact: true })).toHaveCount(1);
+	await expect(comments.getByTestId('attachment-image')).toHaveCount(1);
+});
+
+test('TASK-98.5: switching organizations while away clears the parked Work capture', async ({
+	page
+}) => {
+	await open(page, '/work?mock=create-unavailable');
+	const newTask = page.getByRole('button', { name: 'New task' });
+	await newTask.click();
+	const capture = page.getByRole('dialog', { name: /New task/ });
+	await capture.getByLabel('Title').fill('Lumen-only pending capture');
+	await capture.getByLabel('Accountable team').selectOption('platform');
+	await capture.getByRole('button', { name: 'Create task' }).click();
+	await expect(capture.getByRole('button', { name: 'Retry save' })).toBeVisible();
+	await capture.getByRole('button', { name: 'Cancel' }).click();
+	await page.getByRole('link', { name: 'Lumen Labs home' }).click();
+	await expect(page).toHaveURL(/\/home$/);
+
+	for (const name of ['Northwind Labs', 'Lumen Labs']) {
+		await page.getByTestId('org-switcher').click();
+		await page.getByRole('menuitem', { name: new RegExp(name) }).press('Enter');
+		await expect(page.getByRole('link', { name: `${name} home` })).toBeVisible();
+	}
+	await page.getByRole('link', { name: 'Work', exact: true }).click();
+	await newTask.click();
+	await expect(capture.getByLabel('Title')).toHaveValue('');
+	await expect(capture.getByLabel('Title')).toBeEditable();
+	await expect(capture.getByRole('button', { name: 'Retry save' })).toHaveCount(0);
+});
+
+test('TASK-98.5: switching organizations clears the global Work capture attempt', async ({
+	page
+}) => {
+	await open(page, '/work?mock=create-unavailable');
+	async function openGlobalTask() {
+		await page.keyboard.press('ControlOrMeta+k');
+		await page.getByRole('option', { name: /^New task\b/ }).click();
+	}
+
+	await openGlobalTask();
+	const capture = page.getByRole('dialog', { name: /New task/ });
+	await capture.getByLabel('Title').fill('Original organization draft');
+	await capture.getByLabel('Accountable team').selectOption('platform');
+	await capture.getByRole('button', { name: 'Create task' }).click();
+	await expect(capture.getByRole('button', { name: 'Retry save' })).toBeVisible();
+	await capture.getByRole('button', { name: 'Cancel' }).click();
+	await expect(capture).toBeHidden();
+
+	await page.getByTestId('org-switcher').click();
+	await page.getByRole('menuitem', { name: /Northwind Labs/ }).click();
+	await expect(page.getByRole('link', { name: 'Northwind Labs home' })).toBeVisible();
+	await openGlobalTask();
+
+	await expect(capture.getByLabel('Title')).toBeEditable();
+	await expect(capture.getByLabel('Title')).toHaveValue('');
+	await expect(capture.getByRole('button', { name: 'Retry save' })).toHaveCount(0);
+});
+
+type HeldCapture = { ready: Promise<void>; release: () => void; stepWrites: number };
+
+test('TASK-98.5: preserve unsaved checklist steps when Work create finishes away from capture', async ({
+	page,
+	context,
+	browserName
+}) => {
+	if (browserName === 'chromium') {
+		await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+	} else {
+		// Playwright cannot grant clipboard permissions in native WebKit.
+		await page.addInitScript(() => {
+			let clipboardText = '';
+			Object.defineProperty(navigator, 'clipboard', {
+				value: {
+					async writeText(text: string) {
+						clipboardText = text;
+					},
+					async readText() {
+						return clipboardText;
+					}
+				}
+			});
+		});
+	}
+	await open(page);
+	await page.evaluate(async () => {
+		const path = '/e2e/fakes/modules/workitems.ts';
+		const { workItemsApi } = (await import(path)) as typeof import('./fakes/modules/workitems');
+		const create = workItemsApi.create;
+		const addSteps = workItemsApi.addSteps;
+		const ready = Promise.withResolvers<void>();
+		const gate = Promise.withResolvers<void>();
+		const capture = { ready: ready.promise, release: gate.resolve, stepWrites: 0 };
+		(window as typeof window & { __heldCapture: HeldCapture }).__heldCapture = capture;
+		workItemsApi.create = async (...args) => {
+			const created = await create(...args);
+			ready.resolve();
+			await gate.promise;
+			return created;
+		};
+		workItemsApi.addSteps = (...args) => {
+			capture.stepWrites++;
+			return addSteps(...args);
+		};
+	});
+	const newTask = page.getByRole('button', { name: 'New task' });
+	await newTask.click();
+	const dialog = page.getByRole('dialog', { name: /New task/ });
+	await dialog.getByLabel('Title').fill('A save that finishes after leaving');
+	await dialog.getByLabel('Accountable team').selectOption('platform');
+	await dialog
+		.getByLabel('Acceptance criteria (optional)')
+		.fill('Write only while capture is open');
+	await dialog.getByRole('button', { name: 'Create task' }).click();
+	await page.evaluate(
+		() => (window as typeof window & { __heldCapture: HeldCapture }).__heldCapture.ready
+	);
+
+	await page
+		.getByRole('link', { name: 'Lumen Labs home', includeHidden: true })
+		.evaluate((link) => (link as HTMLAnchorElement).click());
+	await expect(page).toHaveURL(/\/home$/);
+	await expect(dialog).toBeHidden();
+
+	const stepWrites = await page.evaluate(async () => {
+		const capture = (window as typeof window & { __heldCapture: HeldCapture }).__heldCapture;
+		capture.release();
+		await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+		return capture.stepWrites;
+	});
+	expect(stepWrites).toBe(0);
+	await expect(page.getByText(/Task T-A\d+ saved\./)).toHaveCount(0);
+
+	await page.getByRole('link', { name: 'Work', exact: true }).click();
+	await newTask.click();
+	const recovered = page.getByRole('dialog', { name: 'Checklist for T-A60' });
+	await expect(
+		recovered.getByRole('status').filter({ hasText: 'T-A60 was created' })
+	).toBeVisible();
+	const unsaved = recovered.getByRole('textbox', { name: 'Unsaved checklist steps' });
+	await expect(unsaved).toHaveValue('Write only while capture is open');
+	await expect(recovered.getByRole('button', { name: /^Create|Retry save/ })).toHaveCount(0);
+	await shot(page, 'work-checklist-recovery');
+	await recovered.getByRole('button', { name: 'Copy steps' }).click();
+	expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
+		'Write only while capture is open'
+	);
+	await recovered.getByRole('link', { name: 'Open T-A60' }).click();
+	await expect(page).toHaveURL(/\/work\/T-A60$/);
+	await expect(
+		page.getByRole('heading', { name: /A save that finishes after leaving/ })
+	).toBeVisible();
+	expect(
+		await page.evaluate(
+			() => (window as typeof window & { __heldCapture: HeldCapture }).__heldCapture.stepWrites
+		)
+	).toBe(0);
+	const add = page.getByRole('textbox', { name: 'Add step', exact: true });
+	await add.fill('Write only while capture is open');
+	await add.press('Enter');
+	await expect(page.getByText('Write only while capture is open', { exact: true })).toBeVisible();
+	expect(
+		await page.evaluate(
+			() => (window as typeof window & { __heldCapture: HeldCapture }).__heldCapture.stepWrites
+		)
+	).toBe(1);
+});
 
 async function selectSavedFilter(page: Page, id: string) {
 	await page.getByTestId('work-filter-btn').click();
@@ -231,6 +874,85 @@ test('BUG page (/work/T-A42): provenance, triage, create fix task, verify still 
 	await reopenDialog.getByLabel('Note').fill('Separate root cause from T-A45.');
 	await reopenDialog.getByRole('button', { name: 'Reopen' }).click();
 	await expect(page.getByTestId('reopen-count')).toContainText('Reopened 2');
+});
+
+test('TASK-98.5: keep a fix task recovery under its original bug after navigation', async ({
+	page
+}) => {
+	await open(page, '/work/T-A42');
+	await expect(page.getByTestId('bug-fix-section')).toBeVisible();
+	await page.evaluate(async () => {
+		const path = '/e2e/fakes/modules/workitems.ts';
+		const { workItemsApi } = (await import(path)) as typeof import('./fakes/modules/workitems');
+		const create = workItemsApi.create;
+		const addSteps = workItemsApi.addSteps;
+		const ready = Promise.withResolvers<void>();
+		const gate = Promise.withResolvers<void>();
+		const hold: HeldCapture = { ready: ready.promise, release: gate.resolve, stepWrites: 0 };
+		(window as typeof window & { __heldCapture: HeldCapture }).__heldCapture = hold;
+		workItemsApi.create = async (...args) => {
+			const result = await create(...args);
+			ready.resolve();
+			await gate.promise;
+			return result;
+		};
+		workItemsApi.addSteps = (...args) => {
+			hold.stepWrites++;
+			return addSteps(...args);
+		};
+	});
+	const fix = page.getByRole('button', { name: 'Create fix task', exact: true });
+	await fix.click();
+	const capture = page.getByRole('dialog', { name: /Create fix task/ });
+	await capture.getByLabel('Title').fill('Fix the checkout layout');
+	await expect(capture.getByTestId('derived-accountable-team')).toBeVisible();
+	await capture.getByLabel('Acceptance criteria (optional)').fill('Check the 320px layout');
+	await capture.getByRole('button', { name: 'Create task' }).press('Enter');
+	await page.evaluate(
+		() => (window as typeof window & { __heldCapture: HeldCapture }).__heldCapture.ready
+	);
+
+	async function navigate(path: string) {
+		await page.evaluate(async (href) => {
+			const path = '/e2e/fakes/modules/workitems.ts';
+			const { gotoWorkTestRoute } = (await import(
+				path
+			)) as typeof import('./fakes/modules/workitems');
+			await gotoWorkTestRoute(href);
+		}, path);
+	}
+
+	await navigate('/home');
+	await expect(page.getByRole('main', { name: 'Home' })).toBeVisible();
+	await page.evaluate(() =>
+		(window as typeof window & { __heldCapture: HeldCapture }).__heldCapture.release()
+	);
+	await navigate('/work');
+	await page.getByRole('button', { name: 'New task' }).click();
+	const queue = page.getByRole('dialog', { name: /New task/ });
+	await expect(queue.getByLabel('Title')).toHaveValue('');
+	await queue.getByRole('button', { name: 'Cancel' }).click();
+
+	await navigate('/work/T-A45');
+	await fix.click();
+	await expect(capture.getByLabel('Title')).toHaveValue('');
+	await capture.getByRole('button', { name: 'Cancel' }).click();
+	await navigate('/work/T-A42');
+	await expect(page).toHaveURL(/\/work\/T-A42$/);
+	await fix.click();
+	const recovery = page.getByRole('dialog', { name: 'Checklist for T-A60' });
+	await expect(recovery.getByRole('textbox', { name: 'Unsaved checklist steps' })).toHaveValue(
+		'Check the 320px layout'
+	);
+	await expect(recovery.getByRole('link', { name: 'Open T-A60' })).toHaveAttribute(
+		'href',
+		'/work/T-A60'
+	);
+	expect(
+		await page.evaluate(
+			() => (window as typeof window & { __heldCapture: HeldCapture }).__heldCapture.stepWrites
+		)
+	).toBe(0);
 });
 
 test('REQUEST page (/work/T-A43 and /work/T-A49): editable Approve and create preview, scoper refusal, Decline/Merge', async ({
@@ -650,4 +1372,132 @@ test('WORK-board Wave 4A regressions: older-Done search keeps Done lane + live a
 	await expect(page.getByRole('tooltip')).toBeVisible();
 	await page.keyboard.press('Escape');
 	await expect(page.getByRole('tooltip')).toBeHidden();
+});
+
+for (const mode of ['create', 'add to existing', 'shared comment'] as const) {
+	test(`TASK-98.5: recover ${mode} after an exact replay loses one staged attachment`, async ({
+		page
+	}) => {
+		const isDiscussion = mode === 'shared comment';
+		await open(page, `/work${isDiscussion ? '/T-A40' : ''}?mock=attachment-replay-missing`);
+		if (mode === 'create') {
+			await page.getByRole('button', { name: 'New task' }).click();
+		} else if (mode === 'add to existing') {
+			await page.keyboard.press('ControlOrMeta+k');
+			await page.getByRole('option', { name: /^New task\b/ }).click();
+			await page
+				.getByRole('dialog', { name: /New task/ })
+				.getByText('Bug', { exact: true })
+				.click();
+		}
+		const editor = isDiscussion
+			? page.getByTestId('discussion-section')
+			: page.getByRole('dialog', { name: mode === 'create' ? /New task/ : /Report a bug/ });
+		const draft = editor.getByLabel(isDiscussion ? 'Add a shared comment' : 'Title');
+		const text = mode === 'add to existing' ? 'Pay button clips on phone' : 'Keep this Work draft';
+		await draft.fill(text);
+		if (mode === 'create') await editor.getByLabel('Accountable team').selectOption('platform');
+
+		await editor.getByLabel('Attach files').setInputFiles([
+			{ name: 'unavailable.txt', mimeType: 'text/plain', buffer: Buffer.from('replace me') },
+			{ name: 'retained.txt', mimeType: 'text/plain', buffer: Buffer.from('keep me') }
+		]);
+		const unavailable = editor
+			.getByTestId('staged-attachment')
+			.filter({ hasText: 'unavailable.txt' });
+		const retained = editor.getByTestId('staged-attachment').filter({ hasText: 'retained.txt' });
+		await expect(unavailable).toHaveAttribute('data-status', 'ready');
+		await expect(retained).toHaveAttribute('data-status', 'ready');
+
+		const submit =
+			mode === 'add to existing'
+				? editor
+						.getByTestId('similar-items')
+						.getByRole('listitem')
+						.filter({ hasText: 'T-A42' })
+						.getByRole('button', { name: 'This is the same bug' })
+				: editor.getByRole('button', {
+						name: isDiscussion ? 'Post shared comment' : 'Create task',
+						exact: true
+					});
+		const retry = editor.getByRole('button', {
+			name: isDiscussion ? 'Retry comment' : 'Retry save'
+		});
+		await submit.click();
+		await expect(draft).toBeDisabled();
+		await retry.click();
+		await expect(editor.getByRole('alert')).toContainText('Not found.');
+		await expect(draft).toBeDisabled();
+		await retry.click();
+		await expect(editor.getByRole('alert')).toContainText(
+			'Retry or remove the unavailable attachment'
+		);
+		await expect(draft).toBeEnabled();
+		await expect(draft).toHaveValue(text);
+		await expect(unavailable).toHaveAttribute('data-status', 'error');
+		await expect(retained).toHaveAttribute('data-status', 'ready');
+		await expect(submit).toBeDisabled();
+
+		await editor.getByRole('button', { name: 'Retry unavailable.txt' }).click();
+		await expect(unavailable).toHaveAttribute('data-status', 'ready');
+		await submit.click();
+		if (mode === 'create') {
+			await expect(editor).toBeHidden();
+			await expect(page.getByText('Task T-A60 saved.', { exact: true })).toBeVisible();
+		} else {
+			const comments = page.getByTestId('shared-comments');
+			await expect(comments.getByText(text, { exact: true })).toHaveCount(1);
+			await expect(comments.getByText('unavailable.txt', { exact: true })).toHaveCount(1);
+			await expect(comments.getByText('retained.txt', { exact: true })).toHaveCount(1);
+		}
+	});
+}
+
+test('TASK-98.5: recover a refused comment after the Work detail remounts during replay', async ({
+	page
+}) => {
+	await open(page, '/work/T-A40?mock=attachment-replay-remount');
+	const discussion = page.getByTestId('discussion-section');
+	const input = discussion.getByLabel('Add a shared comment');
+	const text = 'Keep this comment through the detail reload';
+	await input.fill(text);
+	await discussion.getByLabel('Attach files').setInputFiles([
+		{ name: 'expired.txt', mimeType: 'text/plain', buffer: Buffer.from('upload again') },
+		{ name: 'kept.txt', mimeType: 'text/plain', buffer: Buffer.from('keep staged') }
+	]);
+	const expired = discussion.getByTestId('staged-attachment').filter({ hasText: 'expired.txt' });
+	const kept = discussion.getByTestId('staged-attachment').filter({ hasText: 'kept.txt' });
+	await expect(expired).toHaveAttribute('data-status', 'ready');
+	await expect(kept).toHaveAttribute('data-status', 'ready');
+
+	const post = discussion.getByRole('button', { name: 'Post shared comment', exact: true });
+	await post.click();
+	await discussion.getByRole('button', { name: 'Retry comment', exact: true }).click();
+	await expect(discussion.getByRole('button', { name: 'Posting…' })).toBeDisabled();
+	await page.getByRole('textbox', { name: 'Add step', exact: true }).fill('Reload Work details');
+	await page.getByRole('button', { name: 'Add step', exact: true }).click();
+	await expect(page.getByRole('heading', { name: "Couldn't load this work item" })).toBeVisible();
+	await expect(discussion).toHaveCount(0);
+
+	await page.getByRole('button', { name: 'Retry', exact: true }).click();
+	await expect(discussion.getByRole('button', { name: 'Posting…' })).toBeDisabled();
+	await expect(input).toHaveValue(text);
+	await page.getByRole('textbox', { name: 'Add step', exact: true }).fill('Let the replay settle');
+	await page.getByRole('button', { name: 'Add step', exact: true }).click();
+	await expect(input).toBeEnabled();
+	await expect(input).toHaveValue(text);
+	await expect(discussion.getByRole('alert')).toContainText(
+		'Retry or remove the unavailable attachment'
+	);
+	await expect(expired).toHaveAttribute('data-status', 'error');
+	await expect(kept).toHaveAttribute('data-status', 'ready');
+	await expect(post).toBeDisabled();
+
+	await discussion.getByRole('button', { name: 'Retry expired.txt' }).click();
+	await expect(expired).toHaveAttribute('data-status', 'ready');
+	await post.click();
+	const comments = discussion.getByTestId('shared-comments');
+	await expect(comments.getByText(text, { exact: true })).toHaveCount(1);
+	await expect(comments.getByText('expired.txt', { exact: true })).toHaveCount(1);
+	await expect(comments.getByText('kept.txt', { exact: true })).toHaveCount(1);
 });

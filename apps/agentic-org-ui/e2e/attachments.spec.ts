@@ -205,6 +205,23 @@ test(
 		await search.fill('has:file');
 		await expect(page.getByTestId('message').filter({ hasText: 'Spec attached' })).toBeVisible();
 
+		// A final 401 after proof recovery must remove pixels that are already mounted.
+		await search.fill('has:image');
+		await imageTrigger.click();
+		await expect(lightbox.locator('img')).toHaveAttribute('src', /^blob:/);
+		await page.evaluate(async () => {
+			const { getAttachmentsRuntime } = await import('/e2e/fakes/attachments-runtime.ts');
+			getAttachmentsRuntime().downloadAttachment = async () => ({
+				status: 401,
+				errorBody: { error: { code: 'reauth_required', message: 'Sign in again.' } }
+			});
+		});
+		await lightbox.getByRole('button', { name: /^Download / }).click();
+		await expect(lightbox.getByTestId('attachment-image')).toHaveAttribute('data-status', 'error');
+		await expect(lightbox.locator('img')).toHaveCount(0);
+		await expect(imageTile.getByTestId('attachment-image')).toHaveAttribute('data-status', 'error');
+		await expect(imageTile.locator('img')).toHaveCount(0);
+
 		const capturedViolations = await page.evaluate(
 			() => (window as unknown as { __cspViolations?: string[] }).__cspViolations ?? []
 		);

@@ -318,6 +318,8 @@ fn narrow_conversations(
         }
         ChatInbox::METHOD => rewrite::<ChatInbox>(response, |r| {
             r.items.retain(|item| sees(&item.conversation_id));
+            // The token covers the underlying caller's full result, across every offset.
+            r.snoozed_snapshot = None;
             Some(true)
         }),
         ChatChannelSummarize::METHOD => {

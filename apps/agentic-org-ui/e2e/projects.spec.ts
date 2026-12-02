@@ -140,6 +140,7 @@ test(
 			'Features',
 			'Releases',
 			'Docs',
+			'Files',
 			'Settings'
 		]);
 		await expect(tabs(page).first()).toHaveAttribute('aria-current', 'page');

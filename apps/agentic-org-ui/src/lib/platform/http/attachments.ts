@@ -173,11 +173,12 @@ export function createAttachmentsClient(getRuntime: () => AttachmentsRuntime) {
 				signal: opts?.signal
 			});
 			if ('errorBody' in reply) {
-				throw readGatewayAppError(
+				const error = readGatewayAppError(
 					reply.errorBody,
 					gatewayStatusCode(reply.status),
 					'The attachment could not be downloaded.'
 				);
+				throw { ...error, status: reply.status };
 			}
 			if (reply.status === 304) return { status: 304, etag: reply.etag };
 			return {
@@ -233,6 +234,17 @@ export function createAttachmentsClient(getRuntime: () => AttachmentsRuntime) {
 				...(input.artifact_status !== undefined ? { artifact_status: input.artifact_status } : {})
 			};
 			const reply = await runtime.submit(path, body, signal);
+			// Every refusal carries its HTTP status: Files tells an ended session (401) from a refusal (403).
+			if (reply.status !== 200 && reply.status !== 201) {
+				throw {
+					...readGatewayAppError(
+						reply.body,
+						gatewayStatusCode(reply.status),
+						'The file could not be saved.'
+					),
+					status: reply.status
+				};
+			}
 			return unwrapAttachmentView(
 				unwrapGatewayResult(reply, 'The file could not be saved.'),
 				'The file could not be saved.'

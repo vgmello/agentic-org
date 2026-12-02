@@ -3,9 +3,23 @@ import { readJsonObject, readResponse } from './wire';
 
 export type GatewayReply = { status: number; body: unknown };
 
+/** Per-call transport options. Absent means the default for every field. */
+export interface GatewayRequestOptions {
+	/**
+	 * Keep a 403/404 whose status arrived before the caller cancelled. Only an adapter that treats
+	 * that refusal as access evidence sets it, on the exact call that does so.
+	 */
+	retainRefusalOnCancel?: boolean;
+}
+
 export interface GatewayHttpTransport {
-	read(path: string, signal?: AbortSignal): Promise<GatewayReply>;
-	submit(path: string, body: unknown, signal?: AbortSignal): Promise<GatewayReply>;
+	read(path: string, signal?: AbortSignal, options?: GatewayRequestOptions): Promise<GatewayReply>;
+	submit(
+		path: string,
+		body: unknown,
+		signal?: AbortSignal,
+		options?: GatewayRequestOptions
+	): Promise<GatewayReply>;
 	patch?(path: string, body: unknown, signal?: AbortSignal): Promise<GatewayReply>;
 }
 

@@ -1249,26 +1249,26 @@ fn open_owner_inbox_count(fx: &LiveOfficeFixture) -> u64 {
     page.counts.total
 }
 
-fn chat_inbox_ids(
+fn chat_inbox_ids(fx: &LiveOfficeFixture, member: &str, is_owner: bool) -> Vec<String> {
+    chat_inbox_page(fx, member, is_owner, &Default::default())
+        .items
+        .into_iter()
+        .map(|i| i.id)
+        .collect()
+}
+
+fn chat_inbox_page(
     fx: &LiveOfficeFixture,
     member: &str,
     is_owner: bool,
-    state: Option<org_proto::msg::MessageLifecycleState>,
-) -> Vec<String> {
-    let req = Request::new::<org_proto::chat::ChatInbox>(
-        598,
-        &org_proto::chat::ChatInboxParams {
-            state,
-            ..Default::default()
-        },
-    )
-    .unwrap();
+    params: &org_proto::chat::ChatInboxParams,
+) -> org_proto::chat::ChatInboxResult {
+    let req = Request::new::<org_proto::chat::ChatInbox>(598, params).unwrap();
     let resp = fx.shared.answer_for_test(&req, member, is_owner);
     let Outcome::Result(val) = resp.outcome else {
         panic!("chat.inbox failed: {resp:?}");
     };
-    let page: org_proto::chat::ChatInboxResult = serde_json::from_value(val).unwrap();
-    page.items.into_iter().map(|i| i.id).collect()
+    serde_json::from_value(val).unwrap()
 }
 
 fn future_rfc3339(offset_ms: u64) -> String {
@@ -1305,6 +1305,75 @@ fn wait_for_state_and_inbox_hint(
     }
     assert!(got_state, "missing message.state_changed={expected_state}");
     assert!(got_hint, "missing inbox.changed total={expected_total}");
+}
+
+#[test]
+fn snoozed_fingerprint_matches_on_whole_and_offset_pages() {
+    let _spawn = crate::transfer::tests::without_process_spawn();
+    let fx = LiveOfficeFixture::start();
+    let mut ids = Vec::new();
+    for n in 0..3u16 {
+        let id = uuidv7(830 + n);
+        let send = Request::new::<ChatSend>(
+            610 + u64::from(n),
+            &ChatSendParams {
+                id: id.clone(),
+                to: "owner".into(),
+                kind: "msg".into(),
+                priority: None,
+                subject: Some(format!("Snoozed {n}")),
+                body: "Later".into(),
+                meta: Meta::new(),
+                reply_to: None,
+                also_in_channel: false,
+                reason: None,
+                attachment_ids: Vec::new(),
+            },
+        )
+        .unwrap();
+        let sent = fx.shared.answer_for_test(&send, &fx.hr_id, false);
+        assert!(matches!(sent.outcome, Outcome::Result(_)), "{sent:?}");
+        let defer = Request::new::<org_proto::msg::MsgDefer>(
+            620 + u64::from(n),
+            &org_proto::msg::MsgDeferParams {
+                id: id.clone(),
+                until: org_proto::msg::SnoozeTarget::Until {
+                    // Deadline order (2, 0, 1) matches neither ID nor sequence order.
+                    at: future_rfc3339([720_000, 780_000, 660_000][usize::from(n)]),
+                },
+                note: None,
+            },
+        )
+        .unwrap();
+        let deferred = fx.shared.answer_for_test(&defer, &fx.owner_id, true);
+        assert!(
+            matches!(deferred.outcome, Outcome::Result(_)),
+            "{deferred:?}"
+        );
+        ids.push(id);
+    }
+    let page = |cursor, limit| {
+        let params = org_proto::chat::ChatInboxParams {
+            state: Some(org_proto::msg::MessageLifecycleState::Snoozed),
+            cursor,
+            limit,
+            ..Default::default()
+        };
+        chat_inbox_page(&fx, &fx.owner_id, true, &params)
+    };
+    // A whole first page hashes its own rows. Partial and offset pages read the full order.
+    let whole = page(None, None);
+    let page_ids: Vec<_> = whole.items.iter().map(|item| item.id.clone()).collect();
+    assert_eq!(page_ids, [ids[2].clone(), ids[0].clone(), ids[1].clone()]);
+    assert_eq!(whole.next_cursor, None);
+    let partial = page(None, Some(1));
+    assert_eq!(partial.next_cursor, Some(1));
+    let offset = page(Some(1), None);
+    let offset_ids: Vec<_> = offset.items.iter().map(|item| item.id.clone()).collect();
+    assert_eq!(offset_ids, page_ids[1..]);
+    assert!(whole.snoozed_snapshot.is_some());
+    assert_eq!(whole.snoozed_snapshot, partial.snoozed_snapshot);
+    assert_eq!(whole.snoozed_snapshot, offset.snoozed_snapshot);
 }
 
 #[test]
@@ -1401,15 +1470,20 @@ fn task81_snooze_unsnooze_resurface_access_and_live_hints() {
         "{deferred:?}"
     );
     assert_eq!(open_owner_inbox_count(&fx), 0);
-    assert!(chat_inbox_ids(&fx, &fx.owner_id, true, None).is_empty());
+    assert!(chat_inbox_ids(&fx, &fx.owner_id, true).is_empty());
+    let mut snoozed_params = org_proto::chat::ChatInboxParams {
+        state: Some(org_proto::msg::MessageLifecycleState::Snoozed),
+        ..Default::default()
+    };
+    let snoozed_first = chat_inbox_page(&fx, &fx.owner_id, true, &snoozed_params);
+    assert_eq!(snoozed_first.items[0].id, msg_id);
+    assert!(snoozed_first.snoozed_snapshot.is_some());
+    snoozed_params.cursor = Some(1);
+    let snoozed_offset = chat_inbox_page(&fx, &fx.owner_id, true, &snoozed_params);
+    assert!(snoozed_offset.items.is_empty());
     assert_eq!(
-        chat_inbox_ids(
-            &fx,
-            &fx.owner_id,
-            true,
-            Some(org_proto::msg::MessageLifecycleState::Snoozed),
-        ),
-        vec![msg_id.clone()]
+        snoozed_first.snoozed_snapshot,
+        snoozed_offset.snoozed_snapshot
     );
     wait_for_state_and_inbox_hint(&mut reader, "snoozed", 0);
 
@@ -1431,8 +1505,13 @@ fn task81_snooze_unsnooze_resurface_access_and_live_hints() {
     );
     assert_eq!(open_owner_inbox_count(&fx), 1);
     assert_eq!(
-        chat_inbox_ids(&fx, &fx.owner_id, true, None),
+        chat_inbox_ids(&fx, &fx.owner_id, true),
         vec![msg_id.clone()]
+    );
+    let snoozed_after_exit = chat_inbox_page(&fx, &fx.owner_id, true, &snoozed_params);
+    assert_ne!(
+        snoozed_offset.snoozed_snapshot,
+        snoozed_after_exit.snoozed_snapshot
     );
     wait_for_state_and_inbox_hint(&mut reader, "unread", 1);
 
@@ -1455,7 +1534,7 @@ fn task81_snooze_unsnooze_resurface_access_and_live_hints() {
         .unwrap();
     assert_eq!(released, 1);
     assert_eq!(open_owner_inbox_count(&fx), 1);
-    assert_eq!(chat_inbox_ids(&fx, &fx.owner_id, true, None), vec![msg_id]);
+    assert_eq!(chat_inbox_ids(&fx, &fx.owner_id, true), vec![msg_id]);
     wait_for_state_and_inbox_hint(&mut reader, "unread", 1);
 
     sub_stop.store(true, Ordering::SeqCst);
@@ -1960,6 +2039,134 @@ fn events_poll_as(
         panic!("chat.events_poll failed for {member}");
     };
     serde_json::from_value(val).unwrap()
+}
+
+#[test]
+fn task98_member_events_poll_resyncs_without_replaying_owner_changes() {
+    use crate::test_support::{signed_grant, ChannelCaller};
+    use org_proto::org::{MemberAddPerson, MemberAddPersonParams};
+    use org_proto::Call as _;
+
+    const CHANNEL_ID: &str = "project-files-poll";
+    let fx = LiveOfficeFixture::start();
+    let (server, client) = UnixStream::pair().unwrap();
+    client
+        .set_read_timeout(Some(Duration::from_secs(3)))
+        .unwrap();
+    let grant = |member: &str| {
+        let office = fx.office.info();
+        signed_grant(
+            member,
+            &office.org_id,
+            &office.office_id,
+            CHANNEL_ID,
+            "poll-session",
+        )
+    };
+    let poll = |caller: &mut ChannelCaller, after_org_seq, after_live_seq| {
+        let response = caller.call(
+            ChatEventsPoll::METHOD,
+            serde_json::to_value(ChatEventsPollParams {
+                after_org_seq,
+                after_live_seq,
+                ..ChatEventsPollParams::default()
+            })
+            .unwrap(),
+        );
+        serde_json::from_value::<org_proto::chat::ChatEventsPollResult>(response["result"].clone())
+            .unwrap_or_else(|_| panic!("chat.events_poll failed: {response}"))
+    };
+
+    let stopping = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        let (shared, stopping) = (&fx.shared, &stopping);
+        scope.spawn(move || {
+            serve::serve_host_channel_for_test(server, shared, CHANNEL_ID, stopping)
+        });
+        let mut caller = ChannelCaller::new(client).with_grant(grant(&fx.owner_id));
+        assert_eq!(caller.hello()["result"]["api_version"], 2);
+        let root_team = fx.office.org_snapshot().unwrap().teams[0].id.clone();
+        let person_id = uuidv7(94);
+        let person = caller.call(
+            MemberAddPerson::METHOD,
+            serde_json::to_value(MemberAddPersonParams {
+                command_id: uuidv7(95),
+                member_id: person_id.clone(),
+                name: "Browser Member".into(),
+                contact: None,
+                handle: Some("browser-member".into()),
+                home_team_id: Some(root_team.clone()),
+            })
+            .unwrap(),
+        );
+        assert!(
+            person.get("result").is_some(),
+            "member.add_person failed: {person}"
+        );
+
+        caller = caller.with_grant(grant(&person_id));
+        let boot = poll(&mut caller, None, None);
+        assert!(!boot.snapshot_required);
+        assert!(boot.org_changes.is_empty());
+
+        let command_id = uuidv7(96);
+        caller = caller.with_grant(grant(&fx.owner_id));
+        let updated = caller.call(
+            TeamCreate::METHOD,
+            serde_json::to_value(TeamCreateParams {
+                command_id: command_id.clone(),
+                team_id: uuidv7(97),
+                name: "Files access test".into(),
+                owner_team_id: Some(root_team),
+            })
+            .unwrap(),
+        );
+        let head = updated["result"]["position"]["seq"]
+            .as_u64()
+            .unwrap_or_else(|| panic!("team.create failed: {updated}"));
+        assert!(head > boot.org_head_seq);
+
+        let owner = poll(
+            &mut caller,
+            Some(boot.org_head_seq),
+            Some(boot.live_head_seq),
+        );
+        assert!(!owner.snapshot_required);
+        assert!(owner
+            .org_changes
+            .iter()
+            .any(|change| change.command_id == command_id));
+
+        caller = caller.with_grant(grant(&person_id));
+        for after in [boot.org_head_seq, head + 1] {
+            let member = poll(&mut caller, Some(after), Some(boot.live_head_seq));
+            assert_eq!(member.org_head_seq, head);
+            assert!(member.snapshot_required);
+            assert!(member.org_changes.is_empty());
+        }
+        let current = poll(&mut caller, Some(head), Some(owner.live_head_seq));
+        assert!(!current.snapshot_required);
+        assert!(current.org_changes.is_empty());
+    });
+
+    let request = Request::new::<ChatEventsPoll>(
+        931,
+        &ChatEventsPollParams {
+            after_org_seq: Some(0),
+            ..ChatEventsPollParams::default()
+        },
+    )
+    .unwrap();
+    let Outcome::Result(result) = fx
+        .shared
+        .answer_for_test(&request, &fx.hr_id, false)
+        .outcome
+    else {
+        panic!("bound agent chat.events_poll failed");
+    };
+    let ungranted: org_proto::chat::ChatEventsPollResult = serde_json::from_value(result).unwrap();
+    assert!(!ungranted.snapshot_required);
+    assert!(ungranted.org_changes.is_empty());
 }
 
 /// Agents' coarse live activity streams over `chat.events_poll` (the web's `presence` feed):

@@ -95,6 +95,7 @@ impl Office {
             &params.attachment_ids,
             TASK_ATTACHMENTS_MAX,
             "a task",
+            true,
         )? {
             Ok(files) => files,
             Err(refusal) => return Ok(Err(refusal)),
@@ -129,6 +130,7 @@ impl Office {
             &params.add_attachments,
             TASK_ATTACHMENTS_MAX,
             "a task",
+            false,
         )? {
             Ok(files) => files,
             Err(refusal) => return Ok(Err(refusal)),
@@ -202,6 +204,7 @@ impl Office {
             &params.attachment_ids,
             TASK_COMMENT_ATTACHMENTS_MAX,
             "a task comment",
+            true,
         )? {
             Ok(files) => files,
             Err(refusal) => return Ok(Err(refusal)),

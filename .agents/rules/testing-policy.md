@@ -27,7 +27,11 @@ time on every change. A test earns its place only by protecting something that m
 - **Near-duplicate matrices.** One representative case per behaviour; add a case only when
   it exercises a different code path.
 - **Tests that pin internals:** private helpers, exact log text, internal call order or
-  intermediate data shapes. Test the outcome, not how it was reached.
+  intermediate data shapes. Test the outcome, not how it was reached. Exception (owner,
+  2026-12-02): every Svelte `.svelte.ts` controller keeps the sibling test file that
+  [`svelte-architecture-and-quality.md`](svelte-architecture-and-quality.md) §7 requires:
+  stale answers ignored, superseded calls cancelled through their `AbortSignal`, and
+  `appSession.onSessionEnded()` cleanup. It tests those outcomes, not other internals.
 - **Tests that restate the type system or the compiler,** for example that a struct
   serializes its own fields.
 - **Speculative tests** for behaviour no task requires.

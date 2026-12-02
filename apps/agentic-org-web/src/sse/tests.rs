@@ -238,6 +238,44 @@ fn a_stream_without_the_presence_feed_never_gets_agent_activity() {
     });
 }
 
+#[test]
+fn a_cursorless_office_poll_reconciles_organization_access_after_bootstrap() {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    rt.block_on(async {
+        let (tx, mut rx) = mpsc::channel::<StreamInput>(2);
+        let result = org_proto::chat::ChatEventsPollResult {
+            org_head_seq: 4,
+            live_head_seq: 3,
+            presence_head_seq: 2,
+            snapshot_required: false,
+            live_lost: false,
+            org_changes: Vec::new(),
+            messages_received: Vec::new(),
+            message_states: Vec::new(),
+            presence_changes: Vec::new(),
+            activity_changes: Vec::new(),
+            inbox_changes: Vec::new(),
+        };
+        assert!(office_poll::emit_poll_result("org-1", true, result.clone(), &tx).await);
+        assert!(matches!(
+            rx.try_recv().unwrap(),
+            StreamInput::Event(HubEvent::OrgResync {
+                org_id,
+                feed: Feed::Organization,
+                reason: ResyncReason::SnapshotRequired,
+            }) if org_id == "org-1"
+        ));
+        assert!(office_poll::emit_poll_result("org-1", false, result, &tx).await);
+        assert!(matches!(
+            rx.try_recv(),
+            Err(mpsc::error::TryRecvError::Empty)
+        ));
+    });
+}
+
 /// An office poll's activity changes become presence-feed events at the poll's presence head,
 /// exactly as the office scoped them (no tool detail added or kept back here).
 #[test]
@@ -270,7 +308,7 @@ fn office_poll_activity_changes_become_presence_events() {
             }],
             inbox_changes: Vec::new(),
         };
-        assert!(office_poll::emit_poll_result("org-1", res, &tx).await);
+        assert!(office_poll::emit_poll_result("org-1", false, res, &tx).await);
         let Some(StreamInput::Event(HubEvent::ActivityChanged {
             org_id,
             cursor,

@@ -24,6 +24,8 @@
 		imgClass,
 		alt,
 		retryable = true,
+		lazy = false,
+		revalidate = false,
 		retryToken = 0,
 		onStatusChange
 	}: {
@@ -34,6 +36,8 @@
 		alt?: string;
 		/** Render an inline Retry button on load error. Set false when wrapped inside an outer button. */
 		retryable?: boolean;
+		lazy?: boolean;
+		revalidate?: boolean;
 		/** External retry counter (incremented by parent sibling controls when retryable is false). */
 		retryToken?: number;
 		onStatusChange?: (status: AttachmentImageStatus) => void;
@@ -64,9 +68,8 @@
 		untrack(() => onStatusChange?.(next.kind));
 	}
 
-	function loadAttachmentBlob(targetOrgId: string, targetId: string, attempt: number) {
+	function loadAttachmentBlob(targetOrgId: string, targetId: string, revalidate: boolean) {
 		return () => {
-			void attempt;
 			const key = `${targetOrgId}:${targetId}`;
 			if (!targetOrgId || !targetId) {
 				setLoadState({ kind: 'error', key, message: 'Image unavailable.' });
@@ -84,11 +87,21 @@
 			let acquiredKey: string | undefined;
 			let acquiredUrl: string | undefined;
 			let active = true;
+			let invalidated = false;
 			setLoadState({ kind: 'loading', key });
+			const unsubscribe = attachmentBlobCache.subscribeInvalidation(key, (error) => {
+				invalidated = true;
+				setLoadState({
+					kind: 'error',
+					key,
+					message: toAppError(error).message || 'Image unavailable.'
+				});
+			});
 
-			void attachmentBlobCache.acquire(targetOrgId, targetId, { signal: controller.signal }).then(
+			const options = { signal: controller.signal, revalidate };
+			void attachmentBlobCache.acquire(targetOrgId, targetId, options).then(
 				(handle) => {
-					if (!active) {
+					if (!active || invalidated) {
 						attachmentBlobCache.release(handle.key, handle.objectUrl);
 						return;
 					}
@@ -97,7 +110,7 @@
 					setLoadState({ kind: 'ready', key, url: handle.objectUrl });
 				},
 				(err: unknown) => {
-					if (!active || controller.signal.aborted) return;
+					if (!active || invalidated || controller.signal.aborted) return;
 					const appErr = toAppError(err);
 					if (appErr.code === 'not_authorized' && !hasAttachmentSessionPair()) {
 						setLoadState({ kind: 'authless', key, message: appErr.message });
@@ -113,6 +126,7 @@
 
 			return () => {
 				active = false;
+				unsubscribe();
 				controller.abort();
 				if (acquiredKey) {
 					attachmentBlobCache.release(acquiredKey, acquiredUrl);
@@ -121,13 +135,51 @@
 		};
 	}
 
-	const blobAttachment = $derived(loadAttachmentBlob(orgId, attachmentId, loadAttempt));
+	function watchBlob(
+		targetOrg: string,
+		targetId: string,
+		attempt: number,
+		observeVisibility: boolean,
+		revalidate: boolean
+	) {
+		void attempt;
+		const load = loadAttachmentBlob(targetOrg, targetId, revalidate);
+		return (node: HTMLElement) => {
+			if (!observeVisibility || typeof IntersectionObserver === 'undefined') return load();
+			let visible = false;
+			let active = true;
+			let release: ReturnType<typeof load>;
+			const reset = () => setLoadState({ kind: 'loading', key: `${targetOrg}:${targetId}` });
+			reset();
+			const observer = new IntersectionObserver(
+				([entry]) => {
+					if (!active || !entry || entry.isIntersecting === visible) return;
+					visible = entry.isIntersecting;
+					if (visible) release = load();
+					else {
+						reset();
+						release?.();
+						release = undefined;
+					}
+				},
+				{ rootMargin: '128px' }
+			);
+			observer.observe(node);
+			return () => {
+				active = false;
+				observer.disconnect();
+				release?.();
+			};
+		};
+	}
+
+	const blobAttachment = $derived(watchBlob(orgId, attachmentId, loadAttempt, lazy, revalidate));
 </script>
 
 <div
 	{@attach blobAttachment}
 	class={cn('relative overflow-hidden rounded-md bg-surface-raised', className)}
-	style={loadState.kind === 'loading' ? aspectStyle : undefined}
+	style={!lazy && loadState.kind === 'loading' ? aspectStyle : undefined}
 	data-testid="attachment-image"
 	data-attachment-id={attachmentId}
 	data-status={loadState.kind}
@@ -144,7 +196,7 @@
 		/>
 	{:else if loadState.kind === 'loading'}
 		<div
-			class="flex min-h-24 w-full items-center justify-center bg-surface-overlay animate-pulse motion-reduce:animate-none"
+			class="flex h-full min-h-24 w-full items-center justify-center bg-surface-overlay animate-pulse motion-reduce:animate-none"
 			role="status"
 			aria-label="Loading {altText}"
 		>

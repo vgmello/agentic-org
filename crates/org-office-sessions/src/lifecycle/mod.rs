@@ -21,6 +21,7 @@ mod asks;
 mod drain;
 mod hooks;
 mod usage;
+mod wake_backoff;
 mod wake_queue;
 mod wake_turn;
 
@@ -32,6 +33,7 @@ pub(crate) use drain::{
     WarmPermitAcquirer,
 };
 use usage::flush_pending_usage;
+pub(crate) use wake_backoff::WakeBackoff;
 
 struct DispatchWakeGuard {
     set: Arc<Mutex<HashSet<String>>>,
@@ -481,7 +483,8 @@ impl SessionManager {
 }
 
 /// Spawns a lightweight background wake-retry thread that sleeps in short 50ms slices so
-/// office shutdown is never blocked (`Low #15`, `WAKE-4`, `LIVE-3`).
+/// office shutdown is never blocked (`Low #15`, `WAKE-4`, `LIVE-3`). Held members back off per
+/// [`WakeBackoff`] (`TASK-333.3`).
 pub fn spawn_wake_retry_loop(
     manager: Arc<SessionManager>,
     stopping: Arc<std::sync::atomic::AtomicBool>,
@@ -492,8 +495,9 @@ pub fn spawn_wake_retry_loop(
     std::thread::Builder::new()
         .name("org-wake-retry".into())
         .spawn(move || {
+            let mut backoff = WakeBackoff::default();
             while !stopping.load(std::sync::atomic::Ordering::SeqCst) {
-                manager.process_due_wakes();
+                manager.process_due_wakes_backoff_now(&mut backoff);
                 let mut slept = Duration::ZERO;
                 while slept < interval && !stopping.load(std::sync::atomic::Ordering::SeqCst) {
                     let step = slice.min(interval.saturating_sub(slept));

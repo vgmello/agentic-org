@@ -104,13 +104,13 @@ export function createHttpWorkItemsApi({
 			return buildChoices(lookup, projects);
 		},
 
-		async similar(organizationId, query): Promise<TaskRow[]> {
+		async similar(organizationId, query, signal): Promise<TaskRow[]> {
 			const params = new URLSearchParams({ type: query.type, q: query.text, limit: '3' });
 			if (query.projectId) params.set('project_id', query.projectId);
 			else if (query.teamId) params.set('team_id', query.teamId);
 			const [tasks, { lookup }] = await Promise.all([
-				readTasks(organizationId, params),
-				loadLookup(organizationId)
+				readTasks(organizationId, params, signal),
+				loadLookup(organizationId, signal)
 			]);
 			return tasks
 				.map((t) => mapTaskRow(t, lookup))
@@ -136,7 +136,6 @@ export function createHttpWorkItemsApi({
 				buildCreateBody(draft, ids),
 				'The work item could not be created.'
 			);
-			pendingOps.delete(draft.operationId);
 			if (!isWireTaskView(res.task)) {
 				throw {
 					source: 'api',
@@ -144,6 +143,7 @@ export function createHttpWorkItemsApi({
 					message: 'The created work item could not be read.'
 				} satisfies AppError;
 			}
+			pendingOps.delete(draft.operationId);
 			return { id: res.task.id, ref: res.task.key };
 		},
 
@@ -157,7 +157,8 @@ export function createHttpWorkItemsApi({
 					command_id: ids.commandId,
 					task: taskId,
 					comment_id: ids.entityId,
-					body_markdown: change.text
+					body_markdown: change.text,
+					...(change.attachmentIds?.length ? { attachment_ids: change.attachmentIds } : {})
 				},
 				'Could not add to the existing work item.'
 			);
@@ -264,7 +265,8 @@ export function createHttpWorkItemsApi({
 						text,
 						required: false
 					},
-					'Could not add checklist step.'
+					'Could not add checklist step.',
+					'checklist-add'
 				);
 			}
 		},
@@ -321,17 +323,20 @@ export function createHttpWorkItemsApi({
 			);
 		},
 
-		async comment(organizationId, taskId, body): Promise<void> {
+		async comment(organizationId, taskId, body, options): Promise<void> {
+			const ids = options ? resolveIds(options.operationId) : undefined;
 			await postJson(
 				`${orgBase(organizationId)}/tasks/comment`,
 				{
-					command_id: normalizeUuidV7('', newId),
+					command_id: ids?.commandId ?? normalizeUuidV7('', newId),
 					task: taskId,
-					comment_id: normalizeUuidV7('', newId),
-					body_markdown: body
+					comment_id: ids?.entityId ?? normalizeUuidV7('', newId),
+					body_markdown: body,
+					...(options?.attachmentIds.length ? { attachment_ids: options.attachmentIds } : {})
 				},
 				'Could not post comment.'
 			);
+			if (options) pendingOps.delete(options.operationId);
 		},
 
 		...notesHandlers,

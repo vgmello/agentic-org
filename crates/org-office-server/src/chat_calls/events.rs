@@ -100,6 +100,14 @@ impl ChatService {
                 params.after_live_seq,
                 head.messages,
             );
+        // A live organization hint already invalidates member views. Otherwise use a data-free resync.
+        let snapshot_required = snapshot_required
+            || (via_grant
+                && !is_owner
+                && org_live_seqs.is_empty()
+                && params
+                    .after_org_seq
+                    .is_some_and(|after| after != org_head_seq));
         if !snapshot_required && !org_live_seqs.is_empty() {
             let safe_position = org_changes.last().map_or_else(
                 || org_proto::org::Position {

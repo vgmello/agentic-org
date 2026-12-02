@@ -53,6 +53,16 @@ fn inbox_item(row: InboxDelivery) -> ChatInboxItem {
     }
 }
 
+/// Fingerprint the full ordered snoozed ID list so clients can prove offset pages share it.
+fn snoozed_fingerprint(ids: &[String]) -> String {
+    let mut ordered_ids = Vec::new();
+    for id in ids {
+        ordered_ids.extend_from_slice(&(id.len() as u64).to_le_bytes());
+        ordered_ids.extend_from_slice(id.as_bytes());
+    }
+    org_sync_proto::blob_digest(&ordered_ids)
+}
+
 pub fn list_chat_inbox(
     read: &impl MessagingRead,
     owner: &Id,
@@ -82,30 +92,41 @@ pub fn list_chat_inbox(
         None => None,
     };
     let limit = limit as usize;
-    let page = read
-        .inbox_page(
-            caller,
-            InboxQuery {
-                state: params
-                    .state
-                    .or_else(|| (!params.include_all).then_some(MessageLifecycleState::Unread)),
-                because: params.because,
-                sender: from_filter.as_ref(),
-                thread_id: params.thread_id.as_deref(),
-                attachments: org_proto::attachments::AttachmentFilter::new(
-                    params.has_image,
-                    params.has_file,
-                ),
-                cursor: params.cursor,
-                limit: limit + 1,
-            },
-        )
-        .map_err(|_| ApiError::new(ErrorCode::StorageError, "failed to read inbox"))?;
+    let query = InboxQuery {
+        state: params
+            .state
+            .or_else(|| (!params.include_all).then_some(MessageLifecycleState::Unread)),
+        because: params.because,
+        sender: from_filter.as_ref(),
+        thread_id: params.thread_id.as_deref(),
+        attachments: org_proto::attachments::AttachmentFilter::new(
+            params.has_image,
+            params.has_file,
+        ),
+        cursor: params.cursor,
+        limit: limit + 1,
+    };
+    let storage = |_| ApiError::new(ErrorCode::StorageError, "failed to read inbox");
+    let page = read.inbox_page(caller, query).map_err(storage)?;
+    let snoozed = params.state == Some(MessageLifecycleState::Snoozed);
     let more = page.len() > limit;
+    // An unpaged first page is the whole ordered list. Otherwise the same read
+    // snapshot lists every matching ID for the fingerprint.
+    let snoozed_snapshot = match (snoozed, params.cursor.unwrap_or(0), more) {
+        (false, _, _) => None,
+        (true, 0, false) => {
+            let ids: Vec<_> = page.iter().map(|row| row.message.id.clone()).collect();
+            Some(snoozed_fingerprint(&ids))
+        }
+        (true, _, _) => {
+            let ids = read.snoozed_inbox_order(caller, query).map_err(storage)?;
+            Some(snoozed_fingerprint(&ids))
+        }
+    };
     let items: Vec<_> = page.into_iter().take(limit).map(inbox_item).collect();
     let next_cursor = if !more {
         None
-    } else if params.state == Some(MessageLifecycleState::Snoozed) {
+    } else if snoozed {
         Some(
             params
                 .cursor
@@ -115,5 +136,9 @@ pub fn list_chat_inbox(
     } else {
         items.last().map(|item| item.local_seq)
     };
-    Ok(ChatInboxResult { items, next_cursor })
+    Ok(ChatInboxResult {
+        items,
+        snoozed_snapshot,
+        next_cursor,
+    })
 }

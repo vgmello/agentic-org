@@ -1,4 +1,5 @@
 import type { AppError } from '$lib/proto';
+import { asRec, asStr } from '$lib/platform/http/decode';
 import type { OrgApi } from '$lib/modules/organization/api';
 import {
 	gatewayStatusCode,
@@ -8,13 +9,20 @@ import {
 	type GatewayReply
 } from '$lib/platform/http/gateway-errors';
 import { inferTaskField, isWireProject, isWireTaskView } from './http-api-payloads';
-import {
-	buildOrgLookup,
-	type OrgLookup,
-	type WireProject,
-	type WireTaskInspect,
-	type WireTaskView
-} from './wire-map';
+import { buildOrgLookup, type OrgLookup } from './wire-map';
+import type { WireProject, WireTaskInspect, WireTaskView } from './wire-types';
+
+import { ChecklistWriteRefusal } from './checklist-write-refusal';
+
+const CHECKLIST_REFUSAL_STATUS: Partial<Record<string, number>> = {
+	invalid_request: 400,
+	not_authorized: 403,
+	not_found: 404,
+	already_exists: 409,
+	conflict: 409,
+	expired: 410,
+	too_large: 413
+};
 
 export function orgBase(orgId: string): string {
 	return `/api/v1/organizations/${encodeURIComponent(orgId)}`;
@@ -39,7 +47,8 @@ export function createWorkItemTransport(http: GatewayHttpTransport, orgApi: Pick
 	async function postJson(
 		path: string,
 		body: Record<string, unknown>,
-		fallbackMessage: string
+		fallbackMessage: string,
+		op?: 'checklist-add'
 	): Promise<Record<string, unknown>> {
 		let reply: GatewayReply;
 		try {
@@ -49,6 +58,28 @@ export function createWorkItemTransport(http: GatewayHttpTransport, orgApi: Pick
 		}
 		if (reply.status !== 200) {
 			const err = readGatewayAppError(reply.body, gatewayStatusCode(reply.status), fallbackMessage);
+			const detail = asRec(asRec(reply.body)?.error);
+			if (
+				op === 'checklist-add' &&
+				err.source === 'api' &&
+				detail?.code === err.code &&
+				asStr(detail?.message)?.trim() &&
+				CHECKLIST_REFUSAL_STATUS[err.code] === reply.status
+			) {
+				throw new ChecklistWriteRefusal(err.code, err.message);
+			}
+			const uploadId = asStr(detail?.hint);
+			if (
+				reply.status === 404 &&
+				detail?.code === 'not_found' &&
+				detail.field === 'attachment_ids' &&
+				detail.rule === 'attachment_source_unavailable' &&
+				uploadId &&
+				Array.isArray(body.attachment_ids) &&
+				body.attachment_ids.includes(uploadId)
+			) {
+				throw { ...err, unavailableAttachmentId: uploadId };
+			}
 			const field = inferTaskField(err);
 			throw field ? { ...err, field } : err;
 		}
