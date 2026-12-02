@@ -343,7 +343,7 @@ printf '[package]\nname = "org-host"\nversion = "0.0.0"\nedition = "2021"\n' \
   >"$ws/crates/org-host/Cargo.toml"
 : >"$ws/crates/org-host/src/lib.rs"
 run --dry-run --category unit --package org-host
-has '+ cargo build --locked -p org-host --examples' 'org-host examples build'
+has '+ cargo build --locked --bins -p agentic-org -p agentic-org-web -p agentic-org-office -p agent-os -p org-host --examples' 'org-host build'
 
 # --- nextest.toml ------------------------------------------------------------------------
 
