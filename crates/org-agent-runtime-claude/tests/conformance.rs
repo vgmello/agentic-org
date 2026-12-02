@@ -306,10 +306,12 @@ fn default_session_offers_exactly_the_allowlist() {
         .expect("plan_session with tools=None");
     assert_eq!(
         flag_value(&plan.args, "--tools"),
-        "Bash,Read,Edit,Write,MultiEdit,Glob,Grep,Task,Agent,SendMessage"
+        "Bash,Read,Edit,Write,MultiEdit,Glob,Grep,Task,Agent"
     );
     let disallowed = flag_value(&plan.args, "--disallowedTools");
     assert!(disallowed.contains("WebFetch") && disallowed.contains("CronCreate"));
+    // ADR-0025 decision 11: no messaging between sessions.
+    assert!(disallowed.split(',').any(|t| t == "SendMessage"));
 }
 
 #[test]

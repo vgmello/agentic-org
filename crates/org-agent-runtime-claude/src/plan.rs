@@ -79,8 +79,7 @@ const CAP_SEARCH_TOOLS: &[&str] = &["Glob", "Grep"];
 const CAP_EDIT_ALLOW_TOOLS: &[&str] = &["Edit", "Write", "MultiEdit"];
 const CAP_EDIT_DENY_TOOLS: &[&str] = &["Edit", "Write", "MultiEdit", "NotebookEdit"];
 const CAP_SHELL_TOOLS: &[&str] = &["Bash"];
-// `SendMessage` continues a sub-agent the session started (ADR-0025).
-const CAP_SUBAGENT_TOOLS: &[&str] = &["Task", "Agent", "SendMessage"];
+const CAP_SUBAGENT_TOOLS: &[&str] = &["Task", "Agent"];
 
 fn capability_tools(cap: ToolCapability, kind: RuleKind) -> Option<&'static [&'static str]> {
     match cap {
