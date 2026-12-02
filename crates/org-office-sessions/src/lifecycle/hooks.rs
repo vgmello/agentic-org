@@ -421,9 +421,7 @@ pub(super) fn commit_mid_turn_delivered(
             } else {
                 if queue.items.is_empty() {
                     // Retain `seen_item_ids` across mid-turn drain for `TASK-52` P7-#12 idempotency.
-                    queue.hold_reason = None;
-                    queue.held_since_ms = None;
-                    queue.retry_after_ms = None;
+                    queue.clear_hold();
                 }
                 queue.updated_at = rfc3339_now();
                 if store.write_pending_wakes_redacted(&queue, &refs).is_ok() {

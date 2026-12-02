@@ -186,6 +186,7 @@ impl Supervisor {
             images: child::Images::new(Arc::clone(&config.server_check), config.program.clone()),
             broker: Arc::new(channels::Broker::new(instance.into(), runtime)),
             federation: config.federation.clone(),
+            lane: crate::log_lane::LogLane::start(),
             #[cfg(test)]
             extra_env: Vec::new(),
         };

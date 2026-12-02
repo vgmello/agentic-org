@@ -285,6 +285,12 @@ pub(super) fn handle_event(
             }
         }
         SessionEvent::StartFailed { reason } => {
+            org_observability::emit(
+                org_observability::Event::SessionStartFailed,
+                &ctx.employee_id,
+                Some(&ctx.run_id),
+                reason.kind(),
+            );
             state.last_error = Some(format!("start failed: {reason:?}"));
             state.state = SessionState::Stopped;
             // A failed start ends the run: leave the loop so `finish_pump` -> `finalize_child`

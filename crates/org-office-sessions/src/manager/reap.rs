@@ -67,6 +67,16 @@ pub(crate) fn reap_live_handle(
             cleared_approvals,
         )
     };
+    org_observability::emit(
+        org_observability::Event::SessionReap,
+        employee_id,
+        run_id.as_deref(),
+        if needs_recovery {
+            "recovery_required"
+        } else {
+            "stopped"
+        },
+    );
     if cleared_approvals {
         mgr.notify_approval_changed();
     }

@@ -557,6 +557,7 @@ pub(crate) fn start_session_manager_with_runtimes(
     socket: &Path,
     runtimes: org_office_sessions::RuntimeRegistry,
 ) -> Arc<org_office_sessions::SessionManager> {
+    org_observability::install_stderr_lines();
     let mut cfg =
         org_office_sessions::SessionManagerConfig::with_runtimes(socket.to_path_buf(), runtimes);
     if office.info().role == org_office::OfficeRole::Satellite {

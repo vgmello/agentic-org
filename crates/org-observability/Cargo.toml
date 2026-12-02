@@ -1,0 +1,16 @@
+[package]
+name = "org-observability"
+description = "Observability facade: fixed office events, their diag.v1 stderr lines and the host's relay. No SDK, network or file access."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+opentelemetry.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true

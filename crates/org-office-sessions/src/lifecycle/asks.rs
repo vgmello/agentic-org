@@ -457,9 +457,7 @@ impl SessionManager {
                 continue;
             }
             if queue.items.is_empty() {
-                queue.hold_reason = None;
-                queue.held_since_ms = None;
-                queue.retry_after_ms = None;
+                queue.clear_hold();
             }
             queue.updated_at = rfc3339_now();
             self.store

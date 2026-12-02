@@ -9,6 +9,7 @@ publish.workspace = true
 base64.workspace = true
 libc.workspace = true
 org-agent-runtime = { path = "../org-agent-runtime" }
+org-observability = { path = "../org-observability" }
 org-office = { path = "../org-office" }
 org-pki = { path = "../org-pki" }
 org-platform = { path = "../org-platform" }

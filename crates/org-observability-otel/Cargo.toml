@@ -1,0 +1,21 @@
+[package]
+name = "org-observability-otel"
+description = "Installs the OpenTelemetry SDK behind the observability facade: batch export of org.* events and spans to given exporters. No network of its own."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+opentelemetry.workspace = true
+opentelemetry_sdk.workspace = true
+opentelemetry-appender-tracing.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+opentelemetry_sdk = { workspace = true, features = ["testing"] }
+org-observability = { path = "../org-observability" }
+
+[lints]
+workspace = true

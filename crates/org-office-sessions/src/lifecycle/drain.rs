@@ -246,7 +246,7 @@ pub(super) fn acquire_live_handle_permit(
         crate::router::WarmPermitOutcome::Granted(p) => Ok(Some(p)),
         crate::router::WarmPermitOutcome::StaleWarm => Err(LivePermitError::Stale),
         crate::router::WarmPermitOutcome::Unavailable { .. } => {
-            Err(LivePermitError::Hold(WakeHoldReason::AdmissionRefused))
+            refused(employee_id, WakeHoldReason::AdmissionRefused)
         }
         crate::router::WarmPermitOutcome::Refused(err) => {
             let reason = if err.message.starts_with("BUDGET_HELD") {
@@ -254,9 +254,22 @@ pub(super) fn acquire_live_handle_permit(
             } else {
                 WakeHoldReason::AdmissionRefused
             };
-            Err(LivePermitError::Hold(reason))
+            refused(employee_id, reason)
         }
     }
+}
+
+fn refused(
+    employee_id: &str,
+    reason: WakeHoldReason,
+) -> Result<Option<(String, u64)>, LivePermitError> {
+    org_observability::emit(
+        org_observability::Event::AdmissionRefused,
+        employee_id,
+        None,
+        reason.as_str(),
+    );
+    Err(LivePermitError::Hold(reason))
 }
 
 /// Turn-end drain of queued wakes into the live warm session (`TASK-115`, `TASK-170`).
@@ -539,9 +552,7 @@ pub(crate) fn remove_claimed_wakes(
         return has_remaining_mid_turn;
     }
     if queue.items.is_empty() {
-        queue.hold_reason = None;
-        queue.held_since_ms = None;
-        queue.retry_after_ms = None;
+        queue.clear_hold();
     }
     queue.updated_at = rfc3339_now();
     let _ = store.write_pending_wakes_redacted(&queue, redaction_tokens);
