@@ -1,0 +1,31 @@
+<!--
+  @component
+  What an agent waits on, as text with a real link where it is resolved (TASK-374): never colour alone.
+-->
+<script lang="ts">
+	import { resolve } from '$app/paths';
+	import { profileContext } from './context.svelte';
+	import { blockerLine } from '../../present';
+	import type { AgentBlocker } from '../../types';
+
+	let { blocker }: { blocker: AgentBlocker } = $props();
+
+	const ctx = profileContext();
+	const line = $derived(
+		blockerLine(
+			blocker,
+			{ id: ctx.profile.id, officeId: ctx.profile.office?.id },
+			(id) => ctx.snapshot.members.find((m) => m.id === id)?.name
+		)
+	);
+</script>
+
+<p class="text-xs/5 text-fg-secondary" data-testid="agent-blocker">
+	{line.text}{#if line.link}
+		—
+		<a
+			href={resolve(line.link.href as '/inbox')}
+			class="rounded-sm text-link hover:text-brand-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+			>{line.link.label}</a
+		>{/if}
+</p>

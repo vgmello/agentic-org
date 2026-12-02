@@ -77,6 +77,12 @@ export interface WorkItemsApi {
 		taskId: string,
 		change: { priority: Priority; expectedRevision: number }
 	): Promise<void>;
+	/** Replaces the task's whole label set. */
+	setLabels(
+		organizationId: string,
+		taskId: string,
+		change: { labels: string[]; expectedRevision: number }
+	): Promise<void>;
 	edit(
 		organizationId: string,
 		taskId: string,
@@ -251,6 +257,7 @@ export const workItemsApi: WorkItemsApi = Object.freeze<WorkItemsApi>({
 	addToExisting: guarded('addToExisting'),
 	setStatus: guarded('setStatus'),
 	setPriority: guarded('setPriority'),
+	setLabels: guarded('setLabels'),
 	edit: guarded('edit'),
 	assign: guarded('assign'),
 	triage: guarded('triage'),

@@ -16,11 +16,11 @@ use org_proto::private_notes::{
 };
 use org_proto::tasks::{
     OrganizationDefaultDodGet, OrganizationDefaultDodSet, ProjectDefaultDodSet,
-    TaskInspectSelection, TasksAddDependency, TasksAssign, TasksChecklistAdd, TasksChecklistCheck,
-    TasksChecklistEdit, TasksChecklistMove, TasksChecklistRemove, TasksComment, TasksComments,
-    TasksCreate, TasksDependencies, TasksFinalSummary, TasksHistory, TasksInspect, TasksLabels,
-    TasksList, TasksMutationResult, TasksRemoveDependency, TasksTransition, TasksUnwatch,
-    TasksUpdate, TasksWatch,
+    TaskInspectSelection, TaskRunView, TaskView, TasksAddDependency, TasksAssign,
+    TasksChecklistAdd, TasksChecklistCheck, TasksChecklistEdit, TasksChecklistMove,
+    TasksChecklistRemove, TasksComment, TasksComments, TasksCreate, TasksDependencies,
+    TasksFinalSummary, TasksHistory, TasksInspect, TasksLabels, TasksList, TasksMutationResult,
+    TasksRemoveDependency, TasksTransition, TasksUnwatch, TasksUpdate, TasksWatch,
 };
 use org_proto::{ApiError, Call, ErrorCode, Outcome, Request, Response};
 
@@ -188,7 +188,7 @@ impl TaskService {
             }));
         }
         if request.is::<TasksInspect>() {
-            return Some(self.dispatch_inspect(request));
+            return Some(self.dispatch_inspect(member, request));
         }
         if request.is::<TasksUpdate>() {
             return Some(self.run_write::<TasksUpdate>(member, request, |p| {
@@ -490,7 +490,7 @@ impl TaskService {
         );
     }
 
-    fn dispatch_inspect(&self, request: &Request) -> Response {
+    fn dispatch_inspect(&self, member: &str, request: &Request) -> Response {
         let Ok(params) = request.params::<TasksInspect>() else {
             return invalid_params(request.id, TasksInspect::METHOD);
         };
@@ -507,26 +507,33 @@ impl TaskService {
             .office
             .task_inspect_with_fields(&params.task, params.fields.clone())
         {
-            Ok(Ok(result)) => match params.fields.as_deref() {
-                None => ok_reply::<TasksInspect>(request.id, &result),
-                Some(_) => match serde_json::to_value(&result) {
-                    Ok(val) => {
-                        let pruned = prune_inspect_value(val, selection);
-                        Response {
+            Ok(Ok(mut result)) => {
+                result.run = self.task_run(member, &result.task);
+                match params.fields.as_deref() {
+                    None => ok_reply::<TasksInspect>(request.id, &result),
+                    Some(_) => match serde_json::to_value(&result) {
+                        Ok(val) => Response {
                             id: request.id,
-                            outcome: Outcome::Result(pruned),
+                            outcome: Outcome::Result(prune_inspect_value(val, selection)),
                             waiting_messages: None,
-                        }
-                    }
-                    Err(_) => storage_err(request.id),
-                },
-            },
+                        },
+                        Err(_) => storage_err(request.id),
+                    },
+                }
+            }
             Ok(Err(refusal)) => Response::error(request.id, refusal),
             Err(error) => {
                 crate::logged(TasksInspect::METHOD, &error);
                 storage_err(request.id)
             }
         }
+    }
+
+    /// The assignee agent's queued run for this task (`TASK-333.44`).
+    fn task_run(&self, member: &str, task: &TaskView) -> Option<TaskRunView> {
+        self.sessions
+            .as_ref()?
+            .task_run(member, task.assignee_id.as_deref()?, &task.key)
     }
 }
 

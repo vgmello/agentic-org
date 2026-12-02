@@ -143,6 +143,21 @@ const TASK_INSPECT_OUTPUT: &[Field] = &[
         "Direct downstream dependent summaries",
     ),
     Field::optional("history", Type::List(&EVENT_TYPE), "Immutable task history"),
+    Field::optional(
+        "run",
+        Type::Object(RUN_FIELDS),
+        "The assignee agent's run queued for this task",
+    ),
+];
+
+const RUN_FIELDS: &[Field] = &[
+    Field::required("member_id", Type::String, "Assignee agent"),
+    Field::required("state", Type::Enum(&["queued", "blocked"]), "Run state"),
+    Field::optional(
+        "blocker",
+        Type::Object(crate::session::BLOCKER_FIELDS),
+        "What blocks it; only for a caller allowed to read the agent's session",
+    ),
 ];
 
 const TASK_DEPS_OUTPUT: &[Field] = &[

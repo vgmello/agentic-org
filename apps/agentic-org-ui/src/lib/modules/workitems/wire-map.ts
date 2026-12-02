@@ -1,5 +1,6 @@
 import type { Member, OrgSnapshot, Team } from '$lib/proto';
 import { decodeAttachmentMetaList } from '$lib/platform/http/attachments-meta';
+import { asStrList } from '$lib/platform/http/decode';
 import { isOpen } from './present';
 import { describeChange } from './task-history';
 import type { PrivateNote } from './private-note-types';
@@ -402,6 +403,7 @@ export function mapTaskDetail(
 	return {
 		...row,
 		description: inspect.task.body_markdown ?? '',
+		labels: asStrList(inspect.task.labels),
 		feature: null,
 		milestone: null,
 		resolution: mapResolution(inspect.task.resolution),
