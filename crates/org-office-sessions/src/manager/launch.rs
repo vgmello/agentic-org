@@ -636,6 +636,7 @@ impl SessionManager {
                     consecutive_stalls: persisted_stalls,
                     stall_locked: false,
                     recovery_required: false,
+                    wakes: Vec::new(),
                     active: true,
                     updated_at: rfc3339_now(),
                 };

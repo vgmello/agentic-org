@@ -411,6 +411,7 @@ fn task166_recycle_stale_warm_handle_fails_closed_and_updates_existing_active_tu
             consecutive_stalls: 0,
             stall_locked: false,
             recovery_required: false,
+            wakes: Vec::new(),
             active: true,
             updated_at: "2026-11-26T00:00:00Z".into(),
         })

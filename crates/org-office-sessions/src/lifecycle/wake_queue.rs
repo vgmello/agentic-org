@@ -439,6 +439,38 @@ impl SessionManager {
         }
     }
 
+    /// Puts the wakes an interrupted turn had taken back at the head of the queue, once, and
+    /// returns how many (`ADR-0030` d8, `TASK-333.23`).
+    pub(crate) fn requeue_interrupted_wakes(&self, emp_id: &str) -> usize {
+        let _lock = self.employee_locks.lock(emp_id);
+        let Ok(Some(turn)) = self.store.read_active_turn(emp_id) else {
+            return 0;
+        };
+        let mut queue = self
+            .store
+            .read_pending_wakes(emp_id)
+            .ok()
+            .flatten()
+            .unwrap_or_else(|| PendingWakeQueueRecord::empty(emp_id));
+        let wakes: Vec<_> = turn
+            .wakes
+            .into_iter()
+            .filter(|w| !queue.items.iter().any(|q| q.item_id == w.item_id))
+            .collect();
+        let requeued = wakes.len();
+        if requeued > 0 {
+            queue.items.splice(0..0, wakes);
+            queue.updated_at = rfc3339_now();
+            self.write_wakes_redacted(&queue);
+        }
+        // Taken only after the queue holds them, so a failed write never loses a wake.
+        let _ = self.store.update_active_turn(emp_id, |rec| {
+            rec.active = false;
+            rec.wakes.clear();
+        });
+        requeued
+    }
+
     pub(super) fn record_quota_start_locked(&self, emp_id: &str, ts: u64) {
         let window_ms = self.config.wake_window.as_millis() as u64;
         let mut quota = self

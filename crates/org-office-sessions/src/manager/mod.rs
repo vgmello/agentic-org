@@ -19,7 +19,8 @@ use org_proto::{ApiError, ErrorCode, Response};
 
 use crate::binding::RunBindingRegistry;
 use crate::credentials::{
-    random_hex, CliEnrollmentDriver, CredentialVault, EnrollmentDriver, EnrollmentManager,
+    random_hex, rfc3339_now, CliEnrollmentDriver, CredentialVault, EnrollmentDriver,
+    EnrollmentManager,
 };
 use crate::preset::PresetConfig;
 use crate::pump::{PumpCommand, SessionRuntimeState};
@@ -703,6 +704,28 @@ impl SessionManager {
         );
         let report = self.store.recover_on_startup(oracle)?;
         self.release_dead_holders_permits(&report.exited);
+        // Proven gone and resumable: the agent recovers by itself and its wakes run again.
+        for action in &report.actions {
+            if let RecoveryAction::Resume {
+                employee_id,
+                attempt,
+                ..
+            } = action
+            {
+                let requeued = self.requeue_interrupted_wakes(employee_id);
+                lifecycle_ops::clear_persisted_recovery_state(self, employee_id, true);
+                let _ = self.store.append_history(
+                    employee_id,
+                    &serde_json::json!({
+                        "type": "restart_recovered",
+                        "attempt": attempt,
+                        "requeued_wakes": requeued,
+                        "at": rfc3339_now(),
+                    }),
+                    &[],
+                );
+            }
+        }
         *self
             .startup_recovery
             .lock()

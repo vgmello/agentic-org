@@ -25,6 +25,7 @@ fn recovery_handles_clean_resume_unprovable_exit_resume_cap_and_stall_lock() {
         consecutive_stalls: 0,
         stall_locked: false,
         recovery_required: false,
+        wakes: Vec::new(),
         active: true,
         updated_at: "2026-11-21T00:00:00.000Z".into(),
     };
@@ -142,6 +143,7 @@ fn recovery_reports_locked_or_recovery_required_on_subsequent_restarts() {
         consecutive_stalls: 3,
         stall_locked: true,
         recovery_required: false,
+        wakes: Vec::new(),
         active: false,
         updated_at: "2026-11-21T00:00:00.000Z".into(),
     };
@@ -181,6 +183,7 @@ fn session_store_update_active_turn_serializes_concurrent_writers() {
         consecutive_stalls: 0,
         stall_locked: false,
         recovery_required: false,
+        wakes: Vec::new(),
         active: true,
         updated_at: "2026-11-21T00:00:00.000Z".into(),
     };

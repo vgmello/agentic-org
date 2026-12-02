@@ -70,6 +70,10 @@ pub struct ActiveTurnRecord {
     pub stall_locked: bool,
     #[serde(default)]
     pub recovery_required: bool,
+    /// Wakes this turn took off the queue; startup recovery requeues them once when the turn was
+    /// interrupted (`TASK-333.23`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub wakes: Vec<crate::wake::PendingWakeItem>,
     pub active: bool,
     pub updated_at: String,
 }
