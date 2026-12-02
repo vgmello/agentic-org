@@ -8,7 +8,7 @@ import { STATUS_WORD, TYPE_WORD, taskHref } from '$lib/modules/workitems/present
 import type { TaskRow } from '$lib/modules/workitems/types';
 import type { ActivityApi } from './api';
 import { matchesQuery } from './filter';
-import { inboxConversationId, openMailboxRecord } from './conversation-identity';
+import { chatRowId, inboxConversationId, openMailboxRecord } from './conversation-identity';
 import { readChatFeed, type WireConversation, type WireMessage } from './http-chat';
 import { createSameTaskReads } from './same-task-reads';
 import type {
@@ -161,7 +161,7 @@ function buildChatRows(
 			thread: threadId
 		});
 		return {
-			id: `chat:${msg.id}`,
+			id: chatRowId(msg.id),
 			at: msg.at,
 			actor,
 			kind: 'conversation',

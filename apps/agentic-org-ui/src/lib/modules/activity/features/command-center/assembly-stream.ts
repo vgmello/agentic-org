@@ -1,4 +1,5 @@
 import { badgeInitials as initialsOf } from '$lib/format';
+import { isWindowedRow } from '$lib/modules/activity/conversation-identity';
 import { matchesQuery } from '$lib/modules/activity/filter';
 import type { ActivityKind, ActivityQuery, ActivityRow } from '$lib/modules/activity/types';
 import { KIND_WORD } from '$lib/modules/activity/types';
@@ -251,8 +252,9 @@ export function filterStreamEntries(
 }
 
 /**
- * A fresh feed page plus the earlier rows it no longer lists (dropping any that now share a snoozed
- * chat message with a listed row), newest first and capped at `limit`.
+ * A fresh feed page plus the earlier windowed rows it no longer lists (dropping any that now share a
+ * snoozed chat message with a listed row), newest first and capped at `limit`. Every other source is
+ * listed in full, so the page replaces its earlier rows.
  */
 export function mergeFeedPage(
 	previous: readonly ActivityRow[] | undefined,
@@ -265,6 +267,7 @@ export function mergeFeedPage(
 	const carried =
 		previous?.filter(
 			(row) =>
+				isWindowedRow(row) &&
 				!ids.has(row.id) &&
 				(!row.snoozedChatMessageId || !snoozedIds.has(row.snoozedChatMessageId)) &&
 				matchesQuery(row, query)
