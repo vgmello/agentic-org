@@ -190,6 +190,6 @@ pub trait Sources {
 /// makes no randomness itself. It asks for a key only for a write that is not a dry run and has
 /// no `--idempotency-key`, after the command line is read and before the office is called.
 pub trait KeySource {
-    /// A new key no earlier call used: 1 to 64 letters, digits and hyphens.
+    /// A new key no earlier call used: a lowercase hyphenated UUIDv7.
     fn new_key(&mut self) -> String;
 }

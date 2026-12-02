@@ -23,7 +23,8 @@ pub const MAX_YAML_INPUT_BYTES: usize = org_docs::MAX_FRONT_MATTER_BYTES;
 /// Environment variable selecting the default output format across `agent-os` and `agentic-org`.
 pub const OUTPUT_FORMAT_ENV: &str = "AGENT_OS_FORMAT";
 
-/// Whether `key` is an idempotency key: 1 to 64 letters, digits and hyphens.
+/// Whether `key` is an idempotency key. The format is a lowercase hyphenated UUIDv7; this check only
+/// bounds it to 1 to 64 letters, digits and hyphens.
 pub(crate) fn is_key(key: &str) -> bool {
     (1..=MAX_KEY_LEN).contains(&key.len())
         && key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
@@ -655,7 +656,7 @@ fn build(
         }
         if !is_key(key) {
             return Err(Problem::from(format!(
-                "--idempotency-key is 1 to {MAX_KEY_LEN} letters, digits and hyphens."
+                "--idempotency-key is a lowercase hyphenated UUIDv7 (at most {MAX_KEY_LEN} letters, digits and hyphens)."
             )));
         }
     }
