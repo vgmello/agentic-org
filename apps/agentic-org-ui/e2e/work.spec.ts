@@ -96,6 +96,8 @@ test('TASK-98.5: save a checklist with a Work create that stays in capture', asy
 test('TASK-371: label a task on create, then add and remove labels by keyboard', async ({
 	page
 }) => {
+	const pageErrors: string[] = [];
+	page.on('pageerror', (e) => pageErrors.push(e.message));
 	await open(page);
 	await page.getByRole('button', { name: 'New task' }).click();
 	const dialog = page.getByRole('dialog', { name: /New task/ });
@@ -125,6 +127,7 @@ test('TASK-371: label a task on create, then add and remove labels by keyboard',
 
 	await page.reload();
 	await expect(chips).toHaveText(['effort:high', 'model:gpt-5']);
+	expect(pageErrors).toEqual([]);
 });
 
 test('TASK-98.5: preserve the unconfirmed checklist step and only offer unsent steps to copy', async ({

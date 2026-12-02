@@ -43,7 +43,7 @@
 
 	const REFUSAL: Record<string, string> = {
 		invalid_request:
-			'Use lowercase letters and digits, with . _ : / - inside, up to 64 characters each.',
+			'Labels use lowercase letters and digits, with . _ : / - inside, up to 64 characters. Use at most one model:<id> label with a valid model ID, and one effort: label (low, medium, high, xhigh or max).',
 		too_large: 'A task can have at most 64 labels.',
 		conflict: 'This task changed. Reload to see its latest labels.'
 	};
@@ -63,7 +63,7 @@
 			return true;
 		} catch (e) {
 			const failure = toAppError(e);
-			error = REFUSAL[failure.code] ?? failure.message;
+			error = REFUSAL[failure.code] ?? "Couldn't save labels. Try again.";
 			return false;
 		} finally {
 			busy = false;
