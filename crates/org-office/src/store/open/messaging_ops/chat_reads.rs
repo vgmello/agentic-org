@@ -6,7 +6,7 @@ use org_proto::chat::{
     ChatChannelsParams, ChatChannelsResult, ChatConversationsParams, ChatConversationsResult,
     ChatInboxParams, ChatInboxResult, ChatMessagesParams, ChatMessagesResult,
 };
-use org_proto::msg::{MessageHeader, MessageLifecycleState};
+use org_proto::msg::MessageHeader;
 use org_proto::ApiError;
 use org_store::{Id, StoreError};
 
@@ -14,12 +14,11 @@ use crate::messaging::{
     asks::{self, AskCard},
     features::{self, to_wire_header, ChannelCatchup},
     files,
+    ports::{ChannelOrigin, ChannelWatchQuery},
     records::{ConversationRecord, MessageRecord},
 };
 use crate::store::open::ReadOp;
 use crate::tasks::ports::TasksRead;
-
-use super::mailbox_commit::resolve_local_seq;
 
 pub struct InspectAskStatusRead {
     pub owner: Id,
@@ -61,52 +60,26 @@ impl ReadOp for OpenOwnerInboxRead {
     type Out = Vec<OwnerInboxEntry>;
     fn read<S: TasksRead>(self, snapshot: &S) -> Result<Self::Out, StoreError> {
         let owner = crate::organization::owner::effective_owner_id(snapshot, &self.owner)?;
-        let mut entries = Vec::new();
-        for st in snapshot.recipient_states_for_employee(&owner)? {
-            if st.state == MessageLifecycleState::Done {
-                continue;
-            }
-            let Some(msg) = snapshot.message(&st.message_id)? else {
-                continue;
-            };
-            let card = asks::parse_ask_card(&msg);
-            // Snoozed messages (including snoozed asks) stay hidden from active Inbox and
-            // excluded from active badge counts until `snoozed_until` or early un-snooze (`TASK-81`).
-            let include = match &card {
-                Some(_) => {
-                    asks::is_open_ask_card(snapshot, &msg)
-                        && matches!(
-                            st.state,
-                            MessageLifecycleState::Unread | MessageLifecycleState::Read
-                        )
+        let rows = snapshot.owner_inbox_page(&owner, self.limit)?;
+        Ok(rows
+            .into_iter()
+            .map(|row| {
+                let msg = row.message;
+                let header = to_wire_header(&msg, Some(&row.delivery), row.local_seq);
+                let card = asks::parse_ask_card(&msg);
+                let attachments = files::metas(
+                    &msg.attachments,
+                    &msg.created_at,
+                    msg.sender_employee_id.as_ref(),
+                );
+                OwnerInboxEntry {
+                    header,
+                    body: msg.body_markdown,
+                    card,
+                    attachments,
                 }
-                None => st.state == MessageLifecycleState::Unread,
-            };
-            if !include {
-                continue;
-            }
-            let seq = resolve_local_seq(snapshot, &msg)?;
-            let header = to_wire_header(&msg, Some(&st), seq);
-            let attachments = files::metas(
-                &msg.attachments,
-                &msg.created_at,
-                msg.sender_employee_id.as_ref(),
-            );
-            entries.push(OwnerInboxEntry {
-                header,
-                body: msg.body_markdown,
-                card,
-                attachments,
-            });
-        }
-        entries.sort_by(|a, b| {
-            b.header
-                .local_seq
-                .cmp(&a.header.local_seq)
-                .then_with(|| b.header.id.cmp(&a.header.id))
-        });
-        entries.truncate(self.limit);
-        Ok(entries)
+            })
+            .collect())
     }
 }
 
@@ -246,16 +219,27 @@ impl ReadOp for ChannelCatchupRead {
     }
 }
 
-/// Reads all messages in a conversation for the office-local channel watcher (`WATCH-3/7`).
-pub struct ChannelMessagesRawRead {
+/// Reads bounded candidates for the office-local channel watcher (`WATCH-3/7`).
+pub struct ChannelMessagesRawRead<'a> {
     pub conversation_id: Id,
+    pub query: ChannelWatchQuery<'a>,
 }
 
-impl ReadOp for ChannelMessagesRawRead {
+impl ReadOp for ChannelMessagesRawRead<'_> {
     type Out = Vec<MessageRecord>;
 
     fn read<S: TasksRead>(self, snapshot: &S) -> Result<Self::Out, StoreError> {
-        Ok(snapshot.messages_in_conversation(&self.conversation_id)?)
+        Ok(snapshot.channel_watch_messages(&self.conversation_id, self.query)?)
+    }
+}
+
+pub struct ChannelOriginsRead(pub Id);
+
+impl ReadOp for ChannelOriginsRead {
+    type Out = Vec<ChannelOrigin>;
+
+    fn read<S: TasksRead>(self, snapshot: &S) -> Result<Self::Out, StoreError> {
+        Ok(snapshot.channel_origins(&self.0)?)
     }
 }
 

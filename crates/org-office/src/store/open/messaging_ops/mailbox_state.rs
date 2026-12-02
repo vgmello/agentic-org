@@ -9,12 +9,12 @@ use org_store::{Ack, Change, Id, OfficeIdentity, Refusal, Store, StoreError};
 
 use crate::messaging::{
     features::to_wire_header,
-    ports::MessagingRead,
+    ports::{MessagingRead, SnoozeWakeQuery},
     records::{MessageRecord, RecipientStateRecord},
 };
 use crate::store::open::{OfficeEngine, StoreOp};
 
-use super::mailbox_commit::{resolve_local_seq, upsert_state_change, upsert_states_batch};
+use super::mailbox_commit::{upsert_state_change, upsert_states_batch};
 use super::{storage_refusal, unwrap_reply};
 
 #[derive(Debug, Clone)]
@@ -195,9 +195,9 @@ fn run_local_state_op<E: OfficeEngine>(
             .recipient_state(&inp.id, &inp.to_member_id)
             .map_err(|_| storage_refusal("read state"))?
             .ok_or_else(not_found_refusal)?;
-        let msg = uow
+        let (msg, local_seq) = uow
             .view()
-            .message(&inp.id)
+            .message_with_local_seq(&inp.id)
             .map_err(|_| storage_refusal("read message"))?
             .ok_or_else(not_found_refusal)?;
         if enforce_expiry_guard {
@@ -216,7 +216,7 @@ fn run_local_state_op<E: OfficeEngine>(
                 change,
             )?;
         }
-        let seq = resolve_local_seq(uow.view(), &msg).map_err(|_| storage_refusal("local_seq"))?;
+        let seq = local_seq.unwrap_or(msg.origin_sequence);
         *slot.lock().unwrap_or_else(|p| p.into_inner()) =
             Some(to_wire_header(&msg, Some(&st), seq));
         Ok(change)
@@ -284,9 +284,9 @@ impl StoreOp for MailboxUnsnoozeOp {
                 .recipient_state(&inp.id, &inp.to_member_id)
                 .map_err(|_| storage_refusal("read state"))?
                 .ok_or_else(not_found_refusal)?;
-            let msg = uow
+            let (msg, local_seq) = uow
                 .view()
-                .message(&inp.id)
+                .message_with_local_seq(&inp.id)
                 .map_err(|_| storage_refusal("read message"))?
                 .ok_or_else(not_found_refusal)?;
             apply_unsnooze_record(&mut st, inp)?;
@@ -298,8 +298,7 @@ impl StoreOp for MailboxUnsnoozeOp {
                 st.clone(),
                 Change::new(Ack::Committed),
             )?;
-            let seq =
-                resolve_local_seq(uow.view(), &msg).map_err(|_| storage_refusal("local_seq"))?;
+            let seq = local_seq.unwrap_or(msg.origin_sequence);
             *slot.lock().unwrap_or_else(|p| p.into_inner()) =
                 Some(to_wire_header(&msg, Some(&st), seq));
             Ok(change)
@@ -326,41 +325,25 @@ pub struct MailboxCheckNotifyOp {
 fn evaluate_notify_state(
     st: &mut RecipientStateRecord,
     msg: &MessageRecord,
-    after_task: bool,
+    snoozes: SnoozeWakeQuery,
     sweep_before_utc: &str,
     now_utc: &str,
 ) -> (Option<NotifyReason>, bool) {
     let urgent = org_proto::msg::is_urgent(&msg.kind, msg.priority);
     if st.state == MessageLifecycleState::Snoozed {
-        // Per TriageStore::check_notify contract, an unreadable snoozed_until releases as due.
-        let time_due = st.snoozed_until.as_deref().is_some_and(|at| {
-            match (
-                crate::time::parse_rfc3339_ms(at),
-                crate::time::parse_rfc3339_ms(now_utc),
-            ) {
-                (Some(a), Some(n)) => a <= n,
-                _ => true,
-            }
-        });
-        let task_due = after_task && st.snooze_after_task;
-        if time_due || task_due {
+        if let Some(reason) = snoozes.reason(st.snoozed_until.as_deref(), st.snooze_after_task) {
             st.state = MessageLifecycleState::Unread;
             st.triage_generation = st.triage_generation.saturating_add(1);
             st.snoozed_until = None;
             st.snooze_after_task = false;
             st.snooze_note = None;
             st.updated_at = now_utc.to_owned();
-            let reason = if time_due {
-                NotifyReason::Due
-            } else {
-                NotifyReason::AfterTask
-            };
             return (Some(reason), true);
         }
         return (None, false);
     }
     if st.state == MessageLifecycleState::Unread {
-        if after_task || urgent {
+        if snoozes.after_task || urgent {
             return (Some(NotifyReason::New), false);
         }
         if st.triaged_at.is_none() && msg.created_at.as_str() < sweep_before_utc {
@@ -370,51 +353,80 @@ fn evaluate_notify_state(
     (None, false)
 }
 
+#[derive(Default)]
+struct NotificationSweep {
+    candidates: Vec<NotifyCandidateOut>,
+    woken_by_conv: BTreeMap<Id, Vec<RecipientStateRecord>>,
+}
+
+impl MailboxCheckNotifyOp {
+    fn collect(
+        &self,
+        view: &impl MessagingRead,
+        snoozes: SnoozeWakeQuery,
+    ) -> Result<NotificationSweep, Refusal> {
+        let mut sweep = NotificationSweep::default();
+        let mut visit = |row: crate::messaging::ports::InboxDelivery| {
+            let mut state = row.delivery;
+            let message = row.message;
+            let (reason, woke) = evaluate_notify_state(
+                &mut state,
+                &message,
+                snoozes,
+                &self.sweep_before_utc,
+                &self.now_utc,
+            );
+            if let Some(reason) = reason.filter(|_| {
+                !self.urgent_only || org_proto::msg::is_urgent(&message.kind, message.priority)
+            }) {
+                sweep.candidates.push(NotifyCandidateOut {
+                    header: to_wire_header(&message, Some(&state), row.local_seq),
+                    reason,
+                });
+            }
+            if woke {
+                sweep
+                    .woken_by_conv
+                    .entry(state.conversation_id.clone())
+                    .or_default()
+                    .push(state);
+            }
+        };
+        view.visit_notification_deliveries(
+            &self.to_member_id,
+            snoozes,
+            self.urgent_only,
+            &self.sweep_before_utc,
+            &mut visit,
+        )
+        .map_err(|_| storage_refusal("list states"))?;
+        Ok(sweep)
+    }
+}
+
 impl StoreOp for MailboxCheckNotifyOp {
     type Out = Result<Result<Vec<NotifyCandidateOut>, ApiError>, StoreError>;
     fn run<E: OfficeEngine>(self, store: &Store<E>) -> Self::Out {
+        let snoozes = SnoozeWakeQuery {
+            after_task: self.after_task,
+            now_ms: crate::time::parse_rfc3339_ms(&self.now_utc),
+        };
+        if let Some(error) = store.status().stopped {
+            return Err(error);
+        }
+        // A sweep without state transitions can return directly from a consistent
+        // snapshot. Recheck actual wakes inside the writer transaction before saving.
+        if let Ok((Ok(sweep), _)) = store.read(|view| Ok(self.collect(view, snoozes))) {
+            if sweep.woken_by_conv.is_empty() {
+                return Ok(Ok(sweep.candidates));
+            }
+        }
         let out = std::sync::Arc::new(std::sync::Mutex::new(None));
         let slot = std::sync::Arc::clone(&out);
         let reply = store.submit(None, false, move |uow| {
-            let states = uow
-                .view()
-                .recipient_states_for_employee(&self.to_member_id)
-                .map_err(|_| storage_refusal("list states"))?;
+            let sweep = self.collect(uow.view(), snoozes)?;
             let mut change = Change::new(Ack::Committed);
-            let mut candidates = Vec::new();
-            let mut woken_by_conv: BTreeMap<Id, Vec<RecipientStateRecord>> = BTreeMap::new();
-            for mut st in states {
-                let Some(msg) = uow
-                    .view()
-                    .message(&st.message_id)
-                    .map_err(|_| storage_refusal("read msg"))?
-                else {
-                    continue;
-                };
-                let (reason, woke) = evaluate_notify_state(
-                    &mut st,
-                    &msg,
-                    self.after_task,
-                    &self.sweep_before_utc,
-                    &self.now_utc,
-                );
-                if woke {
-                    woken_by_conv
-                        .entry(st.conversation_id.clone())
-                        .or_default()
-                        .push(st.clone());
-                }
-                let urgent = org_proto::msg::is_urgent(&msg.kind, msg.priority);
-                if let Some(r) = reason.filter(|_| !self.urgent_only || urgent) {
-                    let seq = resolve_local_seq(uow.view(), &msg)
-                        .map_err(|_| storage_refusal("local_seq"))?;
-                    candidates.push(NotifyCandidateOut {
-                        header: to_wire_header(&msg, Some(&st), seq),
-                        reason: r,
-                    });
-                }
-            }
-            for (conv_id, woken) in woken_by_conv {
+            for (conv_id, woken) in sweep.woken_by_conv {
                 change = upsert_states_batch(
                     uow.view(),
                     &self.here.organization_id,
@@ -424,7 +436,7 @@ impl StoreOp for MailboxCheckNotifyOp {
                     change,
                 )?;
             }
-            *slot.lock().unwrap_or_else(|p| p.into_inner()) = Some(candidates);
+            *slot.lock().unwrap_or_else(|p| p.into_inner()) = Some(sweep.candidates);
             Ok(change)
         });
         unwrap_reply(reply, out)

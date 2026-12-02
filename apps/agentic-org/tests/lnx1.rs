@@ -308,9 +308,15 @@ fn the_real_host_starts_the_real_worker_under_custody_and_its_socket_answers() {
         .expect("its HQ")
         .to_owned();
 
-    // The create completed with its HQ active: the host started it under the writer custody
-    // it reserved for it.
-    assert_eq!(created["offices"][0]["status"], "active", "{created}");
+    // Organization creation can finish while its HQ worker is starting.
+    // The real socket check below still requires the worker to become ready.
+    assert!(
+        matches!(
+            created["offices"][0]["status"].as_str(),
+            Some("starting" | "active")
+        ),
+        "{created}"
+    );
     let log = world.host_log();
     assert!(!log.contains("couldn't start the server"), "{log}");
     assert!(!log.contains("refused office server"), "{log}");

@@ -2,6 +2,8 @@
 //! `projects`, `project_contributing_teams`, `reference_counters`, `reference_allocations`,
 //! and `record_refs` tables.
 
+use std::collections::BTreeMap;
+
 use org_store::{EngineError, Id};
 use rusqlite::{types::Value, Connection, Row};
 
@@ -85,6 +87,52 @@ fn attach_contributing_teams(
     Ok(project)
 }
 
+fn attach_children_to_project_list(
+    db: &Connection,
+    scope: &str,
+    projects: &mut [Project],
+) -> Result<(), EngineError> {
+    if projects.is_empty() {
+        return Ok(());
+    }
+    let positions: BTreeMap<_, _> = projects
+        .iter()
+        .enumerate()
+        .map(|(index, project)| (project.id.clone(), index))
+        .collect();
+    for (project_id, team_id) in all(
+        db,
+        "SELECT project_id, team_id FROM project_contributing_teams
+         WHERE organization_id = ?1 ORDER BY project_id, team_id",
+        vec![text(scope)],
+        |row| Ok((id(row, 0)?, id(row, 1)?)),
+    )? {
+        if let Some(&index) = positions.get(&project_id) {
+            projects[index].contributing_team_ids.push(team_id);
+        }
+    }
+    for (project_id, link) in all(
+        db,
+        "SELECT project_id, repository_id, integration_branch FROM project_repositories
+         WHERE organization_id = ?1 ORDER BY project_id, repository_id",
+        vec![text(scope)],
+        |row| {
+            Ok((
+                id(row, 0)?,
+                ProjectRepositoryLink {
+                    repository_id: id(row, 1)?,
+                    integration_branch: row.get(2)?,
+                },
+            ))
+        },
+    )? {
+        if let Some(&index) = positions.get(&project_id) {
+            projects[index].repositories.push(link);
+        }
+    }
+    Ok(())
+}
+
 fn counter_row(row: &Row<'_>) -> rusqlite::Result<ProjectCounter> {
     Ok(ProjectCounter {
         organization_id: id(row, 0)?,
@@ -161,11 +209,7 @@ macro_rules! sqlite_projects_read {
                      WHERE organization_id = ?1 ORDER BY number, id"
                 );
                 let mut rows = all(db, &sql, vec![text(scope)], project_row)?;
-                for project in &mut rows {
-                    project.contributing_team_ids =
-                        load_contributing_teams(db, scope, &project.id)?;
-                    project.repositories = load_project_repositories(db, scope, &project.id)?;
-                }
+                attach_children_to_project_list(db, scope, &mut rows)?;
                 Ok(rows)
             }
 

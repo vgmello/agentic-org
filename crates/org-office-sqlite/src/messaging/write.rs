@@ -27,6 +27,7 @@ use super::mirror::{
     ensure_auto_conversation_membership, ensure_employee, ensure_office, ensure_org,
     ensure_project, ensure_team,
 };
+use super::rows::{memberships, pins};
 use super::MsgView;
 
 fn put_message_meta_and_attachments(
@@ -61,7 +62,116 @@ fn put_message_meta_and_attachments(
                 .map_or(Value::Null, text),
         ],
     )?;
-    put_message_files(db, scope, record)?;
+    let has_existing_files = existing_seq.is_some()
+        || db
+            .prepare_cached(
+                "SELECT EXISTS(SELECT 1 FROM message_attachments
+                 WHERE organization_id = ?1 AND message_id = ?2)",
+            )
+            .and_then(|mut stmt| stmt.query_row(params![scope, &record.id], |row| row.get(0)))
+            .map_err(|error| failed(db, "checking existing message attachments", &error))?;
+    if has_existing_files || !record.attachments.is_empty() {
+        put_message_files(db, scope, record)?;
+    }
+    Ok(())
+}
+
+fn put_conversation_memberships(
+    db: &Connection,
+    scope: &str,
+    record: &ConversationRecord,
+) -> Result<(), EngineError> {
+    if record.auto_scope.is_some() && record.memberships.is_empty() {
+        run(
+            db,
+            "DELETE FROM conversation_memberships \
+             WHERE organization_id = ?1 AND conversation_id = ?2 \
+               AND employee_id NOT IN ( \
+                 SELECT employee_id FROM message_recipient_states \
+                 WHERE organization_id = ?1 AND conversation_id = ?2 \
+               )",
+            vec![text(scope), text(record.id.as_str())],
+        )?;
+        run(
+            db,
+            "INSERT OR IGNORE INTO conversation_memberships \
+               (organization_id, conversation_id, employee_id, joined_at, left_at) \
+             SELECT organization_id, conversation_id, employee_id, MIN(updated_at), NULL \
+             FROM message_recipient_states \
+             WHERE organization_id = ?1 AND conversation_id = ?2 \
+             GROUP BY organization_id, conversation_id, employee_id",
+            vec![text(scope), text(record.id.as_str())],
+        )?;
+    } else {
+        let known: Vec<_> = memberships(db, scope, &[&record.id])?
+            .into_iter()
+            .map(|(_, row)| row)
+            .collect();
+        let mut expected: Vec<_> = record.memberships.iter().collect();
+        expected.sort_by(|a, b| a.employee_id.cmp(&b.employee_id));
+        if known.iter().eq(expected) {
+            return Ok(());
+        }
+        run(
+            db,
+            "DELETE FROM conversation_memberships \
+             WHERE organization_id = ?1 AND conversation_id = ?2",
+            vec![text(scope), text(record.id.as_str())],
+        )?;
+        for m in &record.memberships {
+            ensure_employee(db, scope, m.employee_id.as_str())?;
+            put(
+                db,
+                "conversation_memberships",
+                "organization_id, conversation_id, employee_id, joined_at, left_at",
+                3,
+                vec![
+                    text(scope),
+                    text(record.id.as_str()),
+                    text(m.employee_id.as_str()),
+                    text(&m.joined_at),
+                    m.left_at.as_deref().map_or(Value::Null, text),
+                ],
+            )?;
+        }
+    }
+    Ok(())
+}
+
+fn put_conversation_pins(
+    db: &Connection,
+    scope: &str,
+    record: &ConversationRecord,
+) -> Result<(), EngineError> {
+    let known: Vec<_> = pins(db, scope, &[&record.id])?
+        .into_iter()
+        .map(|(_, row)| row)
+        .collect();
+    let mut expected: Vec<_> = record.pins.iter().collect();
+    expected.sort_by(|a, b| (&a.pinned_at, &a.message_id).cmp(&(&b.pinned_at, &b.message_id)));
+    if known.iter().eq(expected) {
+        return Ok(());
+    }
+    run(
+        db,
+        "DELETE FROM messaging_pins WHERE organization_id = ?1 AND conversation_id = ?2",
+        vec![text(scope), text(record.id.as_str())],
+    )?;
+    for pin in &record.pins {
+        put(
+            db,
+            "messaging_pins",
+            "organization_id, conversation_id, message_id, pinned_by, pinned_at",
+            3,
+            vec![
+                text(scope),
+                text(record.id.as_str()),
+                text(&pin.message_id),
+                text(pin.pinned_by.as_str()),
+                text(&pin.pinned_at),
+            ],
+        )?;
+    }
     Ok(())
 }
 
@@ -98,72 +208,8 @@ impl MessagingWrite for SqliteTx {
             2,
             values,
         )?;
-        if record.auto_scope.is_some() && record.memberships.is_empty() {
-            run(
-                db,
-                "DELETE FROM conversation_memberships \
-                 WHERE organization_id = ?1 AND conversation_id = ?2 \
-                   AND employee_id NOT IN ( \
-                     SELECT employee_id FROM message_recipient_states \
-                     WHERE organization_id = ?1 AND conversation_id = ?2 \
-                   )",
-                vec![text(scope), text(record.id.as_str())],
-            )?;
-            run(
-                db,
-                "INSERT OR IGNORE INTO conversation_memberships \
-                   (organization_id, conversation_id, employee_id, joined_at, left_at) \
-                 SELECT organization_id, conversation_id, employee_id, MIN(updated_at), NULL \
-                 FROM message_recipient_states \
-                 WHERE organization_id = ?1 AND conversation_id = ?2 \
-                 GROUP BY organization_id, conversation_id, employee_id",
-                vec![text(scope), text(record.id.as_str())],
-            )?;
-        } else {
-            run(
-                db,
-                "DELETE FROM conversation_memberships \
-                 WHERE organization_id = ?1 AND conversation_id = ?2",
-                vec![text(scope), text(record.id.as_str())],
-            )?;
-            for m in &record.memberships {
-                ensure_employee(db, scope, m.employee_id.as_str())?;
-                put(
-                    db,
-                    "conversation_memberships",
-                    "organization_id, conversation_id, employee_id, joined_at, left_at",
-                    3,
-                    vec![
-                        text(scope),
-                        text(record.id.as_str()),
-                        text(m.employee_id.as_str()),
-                        text(&m.joined_at),
-                        m.left_at.as_deref().map_or(Value::Null, text),
-                    ],
-                )?;
-            }
-        }
-        run(
-            db,
-            "DELETE FROM messaging_pins WHERE organization_id = ?1 AND conversation_id = ?2",
-            vec![text(scope), text(record.id.as_str())],
-        )?;
-        for pin in &record.pins {
-            put(
-                db,
-                "messaging_pins",
-                "organization_id, conversation_id, message_id, pinned_by, pinned_at",
-                3,
-                vec![
-                    text(scope),
-                    text(record.id.as_str()),
-                    text(&pin.message_id),
-                    text(pin.pinned_by.as_str()),
-                    text(&pin.pinned_at),
-                ],
-            )?;
-        }
-        Ok(())
+        put_conversation_memberships(db, scope, record)?;
+        put_conversation_pins(db, scope, record)
     }
 
     fn remove_conversation(&mut self, conv_id: &Id) -> Result<(), EngineError> {
