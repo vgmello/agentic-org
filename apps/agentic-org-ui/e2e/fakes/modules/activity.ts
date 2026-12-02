@@ -370,7 +370,7 @@ export const activityApi: ActivityApi = {
 		window.addEventListener('mock-activity-thread-invalidated', listener);
 		return () => window.removeEventListener('mock-activity-thread-invalidated', listener);
 	},
-	async subscribe(organizationId, onChange, signal) {
+	async subscribe(organizationId, _positions, onChange, signal) {
 		const { state } = await load(organizationId);
 		signal?.throwIfAborted();
 		const listener = () => {

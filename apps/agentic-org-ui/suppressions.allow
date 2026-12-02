@@ -79,7 +79,7 @@ src/lib/utils.ts eslint=2 svelte=0 effect=0
 src/routes/(onboarding)/create/+page.svelte eslint=0 svelte=0 effect=1
 src/routes/(onboarding)/security/+page.svelte eslint=0 svelte=0 effect=1
 src/routes/(onboarding)/welcome/+page.svelte eslint=1 svelte=0 effect=1
-src/routes/(shell)/+layout.svelte eslint=0 svelte=0 effect=6
+src/routes/(shell)/+layout.svelte eslint=0 svelte=0 effect=5
 src/routes/(shell)/home/+page.svelte eslint=0 svelte=0 effect=2
 src/routes/(shell)/inbox/+page.svelte eslint=0 svelte=0 effect=2
 src/routes/(shell)/insights/+page.svelte eslint=0 svelte=0 effect=1

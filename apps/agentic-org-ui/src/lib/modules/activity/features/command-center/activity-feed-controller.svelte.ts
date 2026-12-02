@@ -9,7 +9,13 @@ import type {
 import { inboxApi as defaultInboxApi } from '$lib/modules/inbox/api';
 import type { InboxItem, OpenMailboxCoverage, SnoozedChatCoverage } from '$lib/modules/inbox';
 import { ConversationAccess, type InboxPruning } from './conversation-access';
-import { ACTIVITY_FEED_LIMIT, FeedChannel, ReadGeneration } from './activity-feed-channel.svelte';
+import type { FeedPositions } from '$lib/platform/http/event-cursor';
+import {
+	ACTIVITY_FEED_LIMIT,
+	FeedChannel,
+	LiveStart,
+	ReadGeneration
+} from './activity-feed-channel.svelte';
 import type { FeedPhase } from './assembly-model';
 
 export const [getActivityFeed, setActivityFeed] = createContext<ActivityFeedController>();
@@ -30,8 +36,11 @@ export interface ActivityFeedDeps {
 }
 
 export class ActivityFeedController {
-	private readonly main = new FeedChannel();
-	private readonly decision = new FeedChannel();
+	/** Live subscriptions open once these hold a start for the organization. */
+	readonly inboxStart = new LiveStart();
+	readonly activityStart = new LiveStart();
+	private readonly main = new FeedChannel(this.activityStart);
+	private readonly decision = new FeedChannel(this.activityStart);
 	private readonly conversationAccess = new ConversationAccess();
 
 	directInboxItems = $state.raw<InboxItem[] | undefined>(undefined);
@@ -162,6 +171,7 @@ export class ActivityFeedController {
 		const { seq, signal } = this.inboxReads.next();
 		let mailbox: OpenMailboxCoverage | undefined;
 		let snoozed: SnoozedChatCoverage | undefined;
+		let positions: FeedPositions = {};
 		const read = this.conversationAccess.begin(id);
 		this.inboxInFlight = true;
 		if (showLoading) {
@@ -172,9 +182,10 @@ export class ActivityFeedController {
 		const captureMailbox = (coverage?: OpenMailboxCoverage) => (mailbox = coverage);
 		const captureSnoozed = (coverage?: SnoozedChatCoverage) => (snoozed = coverage);
 		void this.inboxApi
-			.list(id, signal, captureMailbox, captureSnoozed)
+			.list(id, signal, captureMailbox, captureSnoozed, (p) => (positions = p))
 			.then((items) => {
 				if (seq !== this.inboxReads.seq || this.isStaleOrg(id)) return;
+				this.inboxStart.offer(id, positions);
 				const pruning = this.conversationAccess.reconcileInbox(read, mailbox, snoozed);
 				if (pruning) this.pruneChat(pruning);
 				this.directInboxItems = this.conversationAccess.mergeInbox(
@@ -192,6 +203,7 @@ export class ActivityFeedController {
 				if (this.isStaleOrg(id) || !this.conversationAccess.isInScope(read)) return;
 				if (mailbox?.denied) this.pruneChat(this.conversationAccess.reconcileInbox(read, mailbox));
 				if (seq !== this.inboxReads.seq || (!showLoading && this.pendingInboxReconcile)) return;
+				this.inboxStart.offer(id);
 				if (this.directInboxItems === undefined) this.inboxPhase = 'error';
 				if (!showLoading) this.inboxCatchupFailedOrg = id;
 			})
@@ -233,9 +245,7 @@ export class ActivityFeedController {
 			this.inboxSubFailedOrg = undefined;
 			this.deps.onBannerMayDismiss?.(id);
 		}
-		if (this.reconnectingOrg === id) this.reconnectPendingInboxFetch = true;
 		this.reconnectPendingInboxSub = false;
-		this.scheduleInboxReconcile(id);
 		this.maybeFinishReconnect(id);
 	}
 
@@ -252,22 +262,14 @@ export class ActivityFeedController {
 		showLoading: boolean,
 		err: unknown,
 		isActive: () => boolean,
-		getNextQuery: () => ActivityQuery,
+		catchUp: () => void,
 		fallbackMessage: string
 	): void {
 		if (!showLoading && channel.phase === 'ready') {
 			channel.inFlight = false;
 			if (channel.pendingReconcile && isActive()) {
 				channel.pendingReconcile = false;
-				this.fetchChannel(
-					channel,
-					id,
-					getNextQuery(),
-					false,
-					isActive,
-					getNextQuery,
-					fallbackMessage
-				);
+				catchUp();
 			} else {
 				channel.pendingReconcile = false;
 				channel.catchupFailedOrg = id;
@@ -278,15 +280,7 @@ export class ActivityFeedController {
 		}
 		if (channel.pendingReconcile && isActive()) {
 			channel.pendingReconcile = false;
-			this.fetchChannel(
-				channel,
-				id,
-				getNextQuery(),
-				false,
-				isActive,
-				getNextQuery,
-				fallbackMessage
-			);
+			catchUp();
 			return;
 		}
 		channel.applyHardFailure(id, showLoading, err, fallbackMessage);
@@ -308,6 +302,16 @@ export class ActivityFeedController {
 		const read = this.conversationAccess.begin(id);
 		const reportedDenials: (string | undefined)[] = [];
 		const inScope = () => !this.isStaleOrg(id) && this.conversationAccess.isInScope(read);
+		const catchUp = () =>
+			this.fetchChannel(
+				channel,
+				id,
+				getNextQuery(),
+				false,
+				isActive,
+				getNextQuery,
+				fallbackMessage
+			);
 		const onInboxDenied = (coverage: OpenMailboxCoverage) =>
 			inScope() && this.pruneChat(this.conversationAccess.reconcileInbox(read, coverage));
 		const onChatAccess = (observation: ActivityChatAccess) => {
@@ -324,20 +328,12 @@ export class ActivityFeedController {
 				if (!current) return;
 				if (access.granted) this.scheduleInboxReconcile(id);
 				const rows = this.conversationAccess.feedRows(read, res.rows, access.visible);
-				const authorized = { rows, more: res.more };
+				const authorized = { rows, more: res.more, positions: res.positions };
 				if (channel.applySuccess(id, query, authorized)) this.deps.onBannerMayDismiss?.(id);
 				this.nowMs = Date.now();
 				if (channel.pendingReconcile && isActive()) {
 					channel.pendingReconcile = false;
-					this.fetchChannel(
-						channel,
-						id,
-						getNextQuery(),
-						false,
-						isActive,
-						getNextQuery,
-						fallbackMessage
-					);
+					catchUp();
 				} else {
 					channel.pendingReconcile = false;
 					channel.reconnectPendingFetch = false;
@@ -352,7 +348,7 @@ export class ActivityFeedController {
 					showLoading,
 					err,
 					isActive,
-					getNextQuery,
+					catchUp,
 					fallbackMessage
 				);
 			});
@@ -426,7 +422,6 @@ export class ActivityFeedController {
 			this.activitySubFailedOrg = undefined;
 			this.deps.onBannerMayDismiss?.(id);
 		}
-		this.onActivityChanged(id);
 		this.reconnectPendingActivitySub = false;
 		this.maybeFinishReconnect(id);
 	}

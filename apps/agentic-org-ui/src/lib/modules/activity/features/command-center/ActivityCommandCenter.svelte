@@ -9,6 +9,7 @@
 	import { accountZone } from '$lib/modules/preferences';
 	import type { ReleaseMilestone } from '$lib/modules/releases/types';
 	import { useShellData } from '$lib/platform/workspace/shell-data-context';
+	import { openLive } from '$lib/platform/workspace/live-subscription';
 	import type { OrgSnapshot } from '$lib/proto';
 	import ActivityDockControls from './ActivityDockControls.svelte';
 	import ActivityLiveBanner from './ActivityLiveBanner.svelte';
@@ -201,26 +202,16 @@
 	$effect(() => {
 		const id = organizationId;
 		void feed.inboxSubRetrySeq;
-		let cancelled = false;
-		let unsub: (() => void) | undefined;
-		void inboxApi
-			.subscribe(id, () => {
-				if (!cancelled) feed.scheduleInboxReconcile(id);
-			})
-			.then((stop) => {
-				if (cancelled) stop();
-				else {
-					unsub = stop;
-					feed.onInboxSubscribed(id);
-				}
-			})
-			.catch(() => {
-				if (!cancelled) feed.onInboxSubscribeFailed(id);
-			});
-		return () => {
-			cancelled = true;
-			unsub?.();
-		};
+		const start = feed.inboxStart.current;
+		if (start?.organizationId !== id) return;
+		return openLive(
+			(signal) =>
+				inboxApi.subscribe(id, start.positions, () => {
+					if (!signal.aborted) feed.scheduleInboxReconcile(id);
+				}),
+			() => feed.onInboxSubscribed(id),
+			() => feed.onInboxSubscribeFailed(id)
+		);
 	});
 
 	$effect(() => {
@@ -244,24 +235,14 @@
 	$effect(() => {
 		const id = organizationId;
 		void feed.activitySubRetrySeq;
-		const request = new AbortController();
-		let unsub: (() => void) | undefined;
-		void activityApi
-			.subscribe(id, () => feed.onActivityChanged(id), request.signal)
-			.then((stop) => {
-				if (request.signal.aborted) stop();
-				else {
-					unsub = stop;
-					feed.onActivitySubscribed(id);
-				}
-			})
-			.catch(() => {
-				if (!request.signal.aborted) feed.onActivitySubscribeFailed(id);
-			});
-		return () => {
-			request.abort();
-			unsub?.();
-		};
+		const start = feed.activityStart.current;
+		if (start?.organizationId !== id) return;
+		return openLive(
+			(signal) =>
+				activityApi.subscribe(id, start.positions, () => feed.onActivityChanged(id), signal),
+			() => feed.onActivitySubscribed(id),
+			() => feed.onActivitySubscribeFailed(id)
+		);
 	});
 
 	const model = $derived(

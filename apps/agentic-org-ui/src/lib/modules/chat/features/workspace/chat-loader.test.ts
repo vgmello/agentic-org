@@ -18,6 +18,8 @@ function fakeSnap(rev: string): ChatSnapshot {
 	} as unknown as ChatSnapshot;
 }
 
+const noSubscribe = () => () => {};
+
 describe('createChatSnapshotLoader', () => {
 	it('discards an old linked thread if the URL changes before the initial snapshot', async () => {
 		let finishOld!: (snapshot: ChatSnapshot) => void;
@@ -29,7 +31,7 @@ describe('createChatSnapshotLoader', () => {
 			.mockResolvedValueOnce(current);
 		const onSnapshot = vi.fn();
 		const loader = createChatSnapshotLoader({
-			chatApi: { snapshot },
+			chatApi: { snapshot, subscribe: noSubscribe },
 			getOrganizationId: () => 'org-1',
 			getLinkedThread: () => ({ conversationId: 'conversation', rootId }),
 			getSnapshot: () => undefined,
@@ -54,7 +56,7 @@ describe('createChatSnapshotLoader', () => {
 			.mockResolvedValueOnce(current);
 		const onSnapshot = vi.fn();
 		const loader = createChatSnapshotLoader({
-			chatApi: { snapshot },
+			chatApi: { snapshot, subscribe: noSubscribe },
 			getOrganizationId: () => 'org-1',
 			getLinkedThread: () => linkedThreadIn(search),
 			getSnapshot: () => undefined,
@@ -132,7 +134,7 @@ describe('createChatSnapshotLoader', () => {
 			.mockRejectedValue(new Error('Office busy'));
 		const onSnapshot = vi.fn((next: ChatSnapshot) => (snap = next));
 		const loader = createChatSnapshotLoader({
-			chatApi: { snapshot },
+			chatApi: { snapshot, subscribe: noSubscribe },
 			getOrganizationId: () => 'org-1',
 			getLinkedThread: () => linkedThreadIn('?c=conv&thread=root'),
 			getSnapshot: () => snap,
@@ -238,7 +240,7 @@ describe('createChatSnapshotLoader', () => {
 		const onSnapshot = vi.fn();
 		const onError = vi.fn();
 		const loader = createChatSnapshotLoader({
-			chatApi: { snapshot },
+			chatApi: { snapshot, subscribe: noSubscribe },
 			getOrganizationId: () => 'org-1',
 			getSnapshot: () => current,
 			onConversationDenied,
@@ -299,7 +301,7 @@ describe('createChatSnapshotLoader', () => {
 		const onConversationDenied = vi.fn();
 		const onSnapshot = vi.fn();
 		const loader = createChatSnapshotLoader({
-			chatApi: { snapshot, subscribeConversationDenials },
+			chatApi: { snapshot, subscribe: noSubscribe, subscribeConversationDenials },
 			getOrganizationId: () => orgId,
 			getSnapshot: () => history,
 			onConversationDenied,
@@ -400,7 +402,7 @@ describe('createChatSnapshotLoader', () => {
 
 		const received: ChatSnapshot[] = [];
 		const loader = createChatSnapshotLoader({
-			chatApi: { snapshot },
+			chatApi: { snapshot, subscribe: noSubscribe },
 			getOrganizationId: () => 'org-1',
 			getSnapshot: () => received.at(-1),
 			onSnapshot: (s) => received.push(s),
@@ -426,5 +428,45 @@ describe('createChatSnapshotLoader', () => {
 		loader.scheduleLiveReload();
 		await new Promise((r) => setTimeout(r, 25));
 		expect(snapshot).toHaveBeenCalledTimes(2);
+	});
+
+	it('subscribes once, after the first applied load and from its positions, and stops on org change and dispose', async () => {
+		let orgId = 'org-1';
+		const positions = { org: { epoch: 2, seq: 41 } };
+		const stale = Promise.withResolvers<ChatSnapshot>();
+		const snapshot = vi
+			.fn<ChatApi['snapshot']>()
+			.mockReturnValueOnce(stale.promise)
+			.mockResolvedValueOnce({ ...fakeSnap('v1'), positions })
+			.mockResolvedValueOnce(fakeSnap('v2'))
+			.mockRejectedValueOnce(new Error('down'));
+		const stops: ReturnType<typeof vi.fn>[] = [];
+		const subscribe = vi.fn<ChatApi['subscribe']>(() => {
+			const stop = vi.fn();
+			stops.push(stop);
+			return stop;
+		});
+		const loader = createChatSnapshotLoader({
+			chatApi: { snapshot, subscribe },
+			getOrganizationId: () => orgId,
+			getSnapshot: () => undefined,
+			onSnapshot: vi.fn(),
+			onError: vi.fn()
+		});
+
+		const superseded = loader.load();
+		await loader.load();
+		stale.resolve({ ...fakeSnap('old'), positions: {} });
+		await superseded;
+		expect(subscribe).toHaveBeenCalledExactlyOnceWith('org-1', positions, expect.any(Function));
+		await loader.load();
+		expect(subscribe).toHaveBeenCalledOnce();
+
+		orgId = 'org-2';
+		await loader.load();
+		expect(stops[0]).toHaveBeenCalledOnce();
+		expect(subscribe).toHaveBeenLastCalledWith('org-2', undefined, expect.any(Function));
+		loader.dispose();
+		expect(stops[1]).toHaveBeenCalledOnce();
 	});
 });

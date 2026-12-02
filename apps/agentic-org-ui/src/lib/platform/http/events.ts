@@ -1,4 +1,5 @@
 import { NotDispatchedError } from './errors';
+import { isResumeCursor } from './event-cursor';
 import {
 	SESSION_PROOF_HEADER,
 	WireDecodeError,
@@ -90,10 +91,7 @@ class SseLimitError extends Error {
 }
 
 class HandlerErrorBox {
-	readonly cause: unknown;
-	constructor(cause: unknown) {
-		this.cause = cause;
-	}
+	constructor(readonly cause: unknown) {}
 }
 
 const utf8Encoder = new TextEncoder();
@@ -395,7 +393,8 @@ function recordCursorEntry(
 ) {
 	if (feed === 'unknown') return;
 	try {
-		cursors.set(subscriptionKey(readScope(scope), feed), cursor);
+		const known = readScope(scope);
+		if (isResumeCursor(known, feed, cursor)) cursors.set(subscriptionKey(known, feed), cursor);
 	} catch {
 		// Unknown scopes are already normalized to unsupported in readEventFrame.
 	}
