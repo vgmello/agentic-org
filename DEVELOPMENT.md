@@ -234,5 +234,5 @@ unavailable. Browser-agent snapshots and local
 session state belong in ignored `.playwright-cli/` or `.playwright/` directories.
 Newly installed skills are available to an agent from its next turn.
 
-`cargo-nextest` is optional for local test selection and reporting. It does not
-replace the repository's required `cargo test --workspace` gate.
+`cargo-nextest` is optional for local test selection and reporting. Use it to run the
+impacted crates' tests; the whole-workspace suite is not a per-change gate.
