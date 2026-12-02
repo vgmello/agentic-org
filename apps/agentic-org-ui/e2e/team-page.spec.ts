@@ -174,6 +174,16 @@ test(
 	}
 );
 
+test('TASK-340: Enter in an empty Name announces the error in Add a person', async ({ page }) => {
+	await openTeam(page, '/teams/web/members', 'Web');
+	await page.getByRole('button', { name: 'Add a person' }).click();
+	const person = page.getByRole('dialog', { name: 'Add person' });
+	await person.getByLabel('Name').press('Enter');
+	await expect(person.getByRole('alert').filter({ hasText: /name/i })).toBeVisible();
+	await expect(person.getByLabel('Name')).toBeFocused();
+	await expect(person.getByLabel('Name')).toHaveAttribute('aria-invalid', 'true');
+});
+
 test('TEAM-LIVE: a change made elsewhere shows on the open team page without a reload', async ({
 	page
 }) => {

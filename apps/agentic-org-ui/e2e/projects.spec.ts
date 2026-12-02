@@ -93,6 +93,18 @@ test(
 	}
 );
 
+test('TASK-340: Enter in an empty Name announces the error in New project', async ({ page }) => {
+	await open(page);
+	await page.getByRole('button', { name: 'New project' }).first().click();
+	const sheet = page.getByRole('dialog', { name: 'New project' });
+	const name = sheet.getByRole('textbox', { name: 'Name' });
+	await name.press('Enter');
+	await expect(
+		sheet.getByRole('alert').filter({ hasText: 'Enter a name for the project.' })
+	).toBeVisible();
+	await expect(name).toBeFocused();
+});
+
 test('PROJ-2: a taken name is refused on its field, and an existing team can be chosen', async ({
 	page
 }) => {

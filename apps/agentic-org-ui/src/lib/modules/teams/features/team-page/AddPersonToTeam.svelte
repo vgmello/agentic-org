@@ -220,7 +220,9 @@
 							handleRefusal = undefined;
 						}}
 					/>
-					{#if nameError}<p id="team-person-name-error" class={errorClass}>{nameError}</p>{/if}
+					{#if nameError}<p id="team-person-name-error" role="alert" class={errorClass}>
+							{nameError}
+						</p>{/if}
 				</div>
 
 				<div>
@@ -246,7 +248,11 @@
 						/>
 					</div>
 					{#if handleError}
-						<p id="team-person-handle-error" class="{errorClass} [overflow-wrap:anywhere]">
+						<p
+							id="team-person-handle-error"
+							role="alert"
+							class="{errorClass} [overflow-wrap:anywhere]"
+						>
 							{handleError}
 						</p>
 					{:else}
