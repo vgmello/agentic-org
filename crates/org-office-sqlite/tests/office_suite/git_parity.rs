@@ -49,19 +49,19 @@ fn run_parity_suite(engine: EngineChoice) {
         .unwrap();
     assert_eq!(repo.key.as_deref(), Some("backend"));
 
-    let project_id = uuid(20);
     let proj_params: ProjectCreateParams = serde_json::from_value(serde_json::json!({
         "command_id": uuid(21),
-        "project_id": project_id,
         "name": "Alpha",
         "slug": "alpha",
         "owner_team_id": root_team,
         "contributing_team_ids": [],
     }))
     .unwrap();
-    office
+    let project_id = office
         .submit_org(&owner, OrgCommand::ProjectCreate(proj_params))
         .unwrap()
+        .unwrap()
+        .id
         .unwrap();
     let link = office
         .attach_project_repository(&owner, &uuid(22), "alpha", "backend", "main".into())

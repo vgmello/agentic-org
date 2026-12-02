@@ -175,8 +175,7 @@ impl Office {
     ) -> Result<SatelliteRegistered, OfficeError> {
         let sat_id = Id::parse(office_id)
             .map_err(|_| OfficeError::Invalid("invalid satellite office_id"))?;
-        let op_id = Id::parse(&self.next_uuid_v7())
-            .map_err(|_| OfficeError::Invalid("generated operation id"))?;
+        let op_id = self.mint_id();
         let op = RegisterSatelliteOfficeOp {
             operation_id: op_id,
             here: self.identity.clone(),

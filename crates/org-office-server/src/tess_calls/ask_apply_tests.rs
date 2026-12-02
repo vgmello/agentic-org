@@ -122,13 +122,11 @@ fn call_ctx<C: Call>(
 }
 
 fn add_person(office: &Office, owner: &str, team_id: &str, name: &str, handle: &str) -> String {
-    let id = next_id();
     office
         .submit_org(
             owner,
             OrgCommand::MemberAddPerson(MemberAddPersonParams {
                 command_id: next_id(),
-                member_id: id.clone(),
                 name: name.into(),
                 handle: Some(handle.into()),
                 home_team_id: Some(team_id.into()),
@@ -136,8 +134,9 @@ fn add_person(office: &Office, owner: &str, team_id: &str, name: &str, handle: &
             }),
         )
         .unwrap()
-        .unwrap();
-    id
+        .unwrap()
+        .id
+        .unwrap()
 }
 
 fn build_real_apply_executor(

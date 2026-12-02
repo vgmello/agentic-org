@@ -260,8 +260,9 @@ pub(crate) fn write_answer(request: &Request, data: Value, revision: Option<u64>
 }
 
 /// Sends an organization command (`team.*`, `member.*`, `project.create`) whose reply is the
-/// office's [`CommandAccepted`], answering `{id, status, position}` for `target_id`. A dry run is
-/// sent as one (`dry_run`); any other write carries the command ID of its key.
+/// office's [`CommandAccepted`], answering `{id, status, position}` for `target_id`, or for the
+/// ID the office minted when `target_id` is empty (a create), plus any `owner_team_id` it made.
+/// A dry run is sent as one (`dry_run`); any other write carries the command ID of its key.
 pub(crate) fn send_command<T: OfficeTransport + ?Sized>(
     transport: &mut T,
     request: &Request,
@@ -284,7 +285,13 @@ pub(crate) fn send_command<T: OfficeTransport + ?Sized>(
         _ => return Err(decode_err(method)),
     };
     let mut data = Map::new();
-    data.insert("id".into(), json!(target_id));
+    let id = Some(target_id).filter(|id| !id.is_empty());
+    if let Some(id) = id.or(accepted.id.as_deref()) {
+        data.insert("id".into(), json!(id));
+    }
+    if let Some(team) = &accepted.owner_team_id {
+        data.insert("owner_team_id".into(), json!(team));
+    }
     data.insert("status".into(), json!(status));
     if let Some(pos) = &accepted.position {
         data.insert(

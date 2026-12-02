@@ -132,7 +132,7 @@ fn prepare_office_runtime(
     let live = Arc::new(live::LiveEvents::for_office(
         Box::new(move || live_wake.notify()),
         office.owner_member_id().to_owned(),
-        office.next_uuid_v7(),
+        office.mint_id().into(),
     ));
     let session_manager = start_session_manager_with_runtimes(Arc::clone(office), socket, runtimes);
     let inbox = match hq_inbox_with_sessions(Arc::clone(office), Some(Arc::clone(&session_manager)))

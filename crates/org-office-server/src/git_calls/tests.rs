@@ -63,42 +63,37 @@ fn real_office_register_attach_prepare_commit_and_push_end_to_end() {
 
     let uuid = |n: u64| format!("018bce83-1200-7000-8000-{n:012x}");
     let root_team = office.org_snapshot().unwrap().teams[0].id.clone();
-    let project_id = uuid(201);
-    let team_id = uuid(202);
-    let child_member_id = uuid(205);
-    let outsider_team_id = uuid(206);
-    let outsider_member_id = uuid(207);
-
-    let _ = office
+    let team_id = office
         .submit_org(
             &owner,
             org_office::rules::OrgCommand::TeamCreate(TeamCreateParams {
                 command_id: uuid(200),
-                team_id: team_id.clone(),
                 name: "Platform".into(),
                 owner_team_id: Some(root_team.clone()),
             }),
         )
         .unwrap()
+        .unwrap()
+        .id
         .unwrap();
-    let _ = office
+    let outsider_team_id = office
         .submit_org(
             &owner,
             org_office::rules::OrgCommand::TeamCreate(TeamCreateParams {
                 command_id: uuid(208),
-                team_id: outsider_team_id.clone(),
                 name: "Design".into(),
                 owner_team_id: Some(root_team.clone()),
             }),
         )
         .unwrap()
+        .unwrap()
+        .id
         .unwrap();
-    let _ = office
+    let child_member_id = office
         .submit_org(
             &owner,
             org_office::rules::OrgCommand::MemberAddPerson(MemberAddPersonParams {
                 command_id: uuid(209),
-                member_id: child_member_id.clone(),
                 name: "Dev One".into(),
                 handle: Some("dev1".into()),
                 home_team_id: Some(team_id.clone()),
@@ -106,13 +101,14 @@ fn real_office_register_attach_prepare_commit_and_push_end_to_end() {
             }),
         )
         .unwrap()
+        .unwrap()
+        .id
         .unwrap();
-    let _ = office
+    let outsider_member_id = office
         .submit_org(
             &owner,
             org_office::rules::OrgCommand::MemberAddPerson(MemberAddPersonParams {
                 command_id: uuid(210),
-                member_id: outsider_member_id.clone(),
                 name: "Outsider".into(),
                 handle: Some("out1".into()),
                 home_team_id: Some(outsider_team_id.clone()),
@@ -120,23 +116,26 @@ fn real_office_register_attach_prepare_commit_and_push_end_to_end() {
             }),
         )
         .unwrap()
+        .unwrap()
+        .id
         .unwrap();
 
     let proj_params: ProjectCreateParams = serde_json::from_value(serde_json::json!({
         "command_id": uuid(203),
-        "project_id": project_id,
         "name": "Core",
         "slug": "core",
         "owner_team_id": team_id,
         "contributing_team_ids": [],
     }))
     .unwrap();
-    let _ = office
+    let project_id = office
         .submit_org(
             &owner,
             org_office::rules::OrgCommand::ProjectCreate(proj_params),
         )
         .unwrap()
+        .unwrap()
+        .id
         .unwrap();
 
     // Non-owner cannot register a repository (even probing nonexistent local path gets NotAuthorized).

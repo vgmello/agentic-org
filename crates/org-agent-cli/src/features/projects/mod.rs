@@ -81,18 +81,13 @@ fn write_project_create<T: OfficeTransport + ?Sized>(
     request: &Request,
 ) -> Result<Answer, Refusal> {
     let name = require_str(request, "name")?;
-    let project_id = entity_id(request, Some("project_id"), "project.create.id")?;
     let mut params = Map::new();
-    params.insert("project_id".into(), json!(project_id));
     params.insert("name".into(), json!(name));
     if let Some(slug) = opt_str(request, "slug") {
         params.insert("slug".into(), json!(slug));
     }
     if let Some(owner_team) = opt_str(request, "owner_team_id") {
         params.insert("owner_team_id".into(), json!(owner_team));
-    } else {
-        let create_team = entity_id(request, Some("create_team_id"), "project.create.owner_team")?;
-        params.insert("create_team_id".into(), json!(create_team));
     }
     if let Some(parent_team) = opt_str(request, "parent_team_id") {
         params.insert("parent_team_id".into(), json!(parent_team));
@@ -100,7 +95,7 @@ fn write_project_create<T: OfficeTransport + ?Sized>(
     if let Some(contrib) = request.input.get("contributing_team_ids") {
         params.insert("contributing_team_ids".into(), contrib.clone());
     }
-    send_command(transport, request, "project.create", params, &project_id)
+    send_command(transport, request, "project.create", params, "")
 }
 
 fn write_project_add_team<T: OfficeTransport + ?Sized>(

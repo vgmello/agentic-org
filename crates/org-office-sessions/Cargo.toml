@@ -38,6 +38,8 @@ org-agent-runtime-codex = { path = "../org-agent-runtime-codex" }
 org-command = { path = "../org-command" }
 org-command-catalogue = { path = "../org-command-catalogue" }
 org-office = { path = "../org-office", features = ["testkit"] }
+# A durable office store, so a test can restart the office on the same data (`TASK-333.21`).
+org-office-sqlite = { path = "../org-office-sqlite" }
 org-process = { path = "../org-process" }
 org-redact = { path = "../org-redact", features = ["testkit"] }
 tempfile.workspace = true

@@ -136,12 +136,10 @@ fn world(engine: EngineChoice) -> World {
     let f = seed_fixture(engine.clone());
     let office = &f.office;
     let team = office.org_snapshot().unwrap().teams[0].id.clone();
-    let project = next_uuid();
-    ok(office.submit_org(
+    let project = ok(office.submit_org(
         &f.owner,
         OrgCommand::ProjectCreate(ProjectCreateParams {
             command_id: next_uuid(),
-            project_id: project.clone(),
             name: "Quokka Platform".into(),
             key: None,
             description: None,
@@ -152,11 +150,12 @@ fn world(engine: EngineChoice) -> World {
             integration_branch: None,
             slug: None,
             owner_team_id: Some(team.clone()),
-            create_team_id: None,
             parent_team_id: None,
             contributing_team_ids: vec![],
         }),
-    ));
+    ))
+    .id
+    .unwrap();
     let zebra_task = task(office, &f.owner, "Migrate the zebra index", |p| {
         p.project_id = Some(project.clone());
         p.assignee_id = Some(f.agent_b.clone());

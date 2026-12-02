@@ -9,12 +9,13 @@ use org_proto::ErrorCode;
 use serde_json::{json, Map, Value};
 
 use super::msg_ask_input::questions;
-use super::{insert_delivery, message_id_for, with_ack, AskOutcomeRef};
+use super::{insert_delivery, with_ack, AskOutcomeRef};
 use crate::runtime::domain::CommandCue;
 use crate::runtime::file_transfer::resolve_attach_ids;
 use crate::runtime::input::{
     decode_err, insert_opt, opt_bool, opt_str, opt_str_list, opt_u64, reject_dry_run, require_str,
 };
+use crate::runtime::transport::command_id;
 use crate::runtime::transport::OfficeTransport;
 
 /// `Use when:` guidance of each `msg` command here.
@@ -74,7 +75,7 @@ pub(super) fn write_msg_ask<T: OfficeTransport + ?Sized>(
     reject_dry_run(request)?;
     let to = require_str(request, "to")?;
     let questions = questions(request)?;
-    let id = message_id_for(request)?;
+    let id = command_id(request)?;
     let wait_ms = opt_u64(request, "wait_ms")?;
     let hold_ms = opt_u64(request, "hold_ms")?
         .unwrap_or(MAX_SHORT_HOLD_MS)

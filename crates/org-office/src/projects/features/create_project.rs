@@ -28,6 +28,7 @@ use super::ProjectFeature;
 pub enum OwnerTeamChoice {
     /// Create a new team named after the project under `parent_team_id` (or `TEAM-1` when `None`).
     CreateDefault {
+        #[serde(skip_serializing)]
         team_id: Id,
         parent_team_id: Option<Id>,
     },
@@ -37,7 +38,8 @@ pub enum OwnerTeamChoice {
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize)]
 pub struct CreateProject {
-    /// Caller-minted project UUIDv7.
+    /// Minted by the office outside the retry fingerprint: a retry answers the first ID.
+    #[serde(skip_serializing)]
     pub id: Id,
     pub name: String,
     /// Optional explicit lowercase slug; derived from `name` and deduplicated when `None`.

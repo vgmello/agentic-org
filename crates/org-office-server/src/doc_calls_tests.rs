@@ -27,19 +27,20 @@ fn uuid(n: u64) -> String {
     format!("018bce83-1200-7000-8000-{n:012x}")
 }
 
-fn team(office: &Office, owner: &str, id: &str, name: &str, parent: &str) {
+fn team(office: &Office, owner: &str, name: &str, parent: &str) -> String {
     office
         .submit_org(
             owner,
             org_office::rules::OrgCommand::TeamCreate(TeamCreateParams {
                 command_id: uuid(9_000 + u64::from(name.len() as u32)),
-                team_id: id.into(),
                 name: name.into(),
                 owner_team_id: Some(parent.into()),
             }),
         )
         .unwrap()
-        .unwrap();
+        .unwrap()
+        .id
+        .unwrap()
 }
 
 fn hire(office: &Office, owner: &str, id: &str, team_id: &str, handle: &str, n: u64) {
@@ -76,16 +77,13 @@ fn seed(engine: EngineChoice) -> Seeded {
     let office = Office::for_test(TestOffice { engine });
     let owner = office.owner_member_id().to_owned();
     let root = office.org_snapshot().unwrap().teams[0].id.clone();
-    let (platform, finance) = (uuid(1), uuid(2));
-    team(&office, &owner, &platform, "Platform", &root);
-    team(&office, &owner, &finance, "Finance Team", &root);
-    let project = uuid(3);
-    office
+    let platform = team(&office, &owner, "Platform", &root);
+    let finance = team(&office, &owner, "Finance Team", &root);
+    let project = office
         .submit_org(
             &owner,
             org_office::rules::OrgCommand::ProjectCreate(ProjectCreateParams {
                 command_id: uuid(4),
-                project_id: project.clone(),
                 name: "Checkout".into(),
                 key: None,
                 description: None,
@@ -96,12 +94,13 @@ fn seed(engine: EngineChoice) -> Seeded {
                 integration_branch: None,
                 slug: Some("checkout".into()),
                 owner_team_id: Some(platform.clone()),
-                create_team_id: None,
                 parent_team_id: None,
                 contributing_team_ids: vec![],
             }),
         )
         .unwrap()
+        .unwrap()
+        .id
         .unwrap();
     let (member_agent, outsider_agent) = (uuid(5), uuid(6));
     hire(

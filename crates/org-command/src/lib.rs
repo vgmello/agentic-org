@@ -184,7 +184,7 @@ fn ensure_idempotency_key(
         let refusal = Refusal::new(
             ErrorCode::Unavailable,
             format!("`{program}` could not make an idempotency key for this change."),
-            "Nothing was sent. Give a key yourself with --idempotency-key: a UUIDv7.",
+            "Nothing was sent. Give a key yourself with --idempotency-key: a lowercase hyphenated UUIDv7.",
         );
         return Err(failed(&refusal, false));
     }

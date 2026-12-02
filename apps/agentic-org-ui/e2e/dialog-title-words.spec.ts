@@ -1,6 +1,8 @@
 import { expect, test } from '@playwright/test';
 import {
+	CHILD_TEAM,
 	openTitle,
+	SPARE_TEAM,
 	titles,
 	titleFlow,
 	titleText,
@@ -103,16 +105,16 @@ test(
 			return saved[saved.length - 1].organization.id as string;
 		});
 		await page.evaluate(
-			(id) =>
+			([id, command_id, owner_team_id]) =>
 				(
 					window as unknown as {
 						__mockOrgChange: (id: string, command: object) => Promise<unknown>;
 					}
 				).__mockOrgChange(id, {
 					method: 'team.create',
-					params: { team_id: 'title-child', name: 'Child team', owner_team_id: 'title-spare' }
+					params: { command_id, name: 'Child team', owner_team_id }
 				}),
-			organizationId
+			[organizationId, CHILD_TEAM, SPARE_TEAM]
 		);
 		await expect(title).toHaveText("Can't delete Spare");
 		await titleText(page, dialog, "Can't delete Spare");
@@ -120,16 +122,16 @@ test(
 		await wordGeometry(dialog);
 		await shot(page, 'title-b-live-refusal');
 		await page.evaluate(
-			(id) =>
+			([id, team_id]) =>
 				(
 					window as unknown as {
 						__mockOrgChange: (id: string, command: object) => Promise<unknown>;
 					}
 				).__mockOrgChange(id, {
 					method: 'team.delete',
-					params: { team_id: 'title-child', expected_version: 1 }
+					params: { team_id, expected_version: 1 }
 				}),
-			organizationId
+			[organizationId, CHILD_TEAM]
 		);
 		await expect(title).toHaveText('Delete Spare?');
 		await titleText(page, dialog, 'Delete Spare?');

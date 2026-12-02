@@ -103,7 +103,7 @@ impl Office {
         if params.byte_count > media.max_bytes() {
             return Ok(Err(media::too_large(media)));
         }
-        let upload_id = self.mint_attachment_id();
+        let upload_id = self.mint_id().to_string();
         let require_acting_for = self.is_chief_of_staff_fail_closed(&caller.employee_id);
         let begun = self.attachments.staging.begin(&NewUpload {
             upload_id: &upload_id,

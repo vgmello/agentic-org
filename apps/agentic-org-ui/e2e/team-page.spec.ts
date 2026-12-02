@@ -182,11 +182,7 @@ test('TEAM-LIVE: a change made elsewhere shows on the open team page without a r
 	await expect(members).toContainText('2 of');
 	await orgChange(page, {
 		method: 'member.add_person',
-		params: {
-			member_id: '01JC00000000000000000000R1',
-			name: 'Rae Lindgren',
-			home_team_id: 'web'
-		}
+		params: { name: 'Rae Lindgren', home_team_id: 'web' }
 	});
 	// No reload: the page re-read the team when the organization changed.
 	await expect(members).toContainText('Rae Lindgren');
@@ -320,7 +316,7 @@ for (const removal of ['Archive', 'Delete'] as const)
 		// Someone adds a team under Temp after the dialog checked; live blocker re-check blocks removal in place (§7.10).
 		await orgChange(page, {
 			method: 'team.create',
-			params: { team_id: 'temp-child', name: 'Child', owner_team_id: temp }
+			params: { name: 'Child', owner_team_id: temp }
 		});
 		await expect(dialog.getByRole('button', { name: `${removal} Temp` })).toHaveCount(0);
 		await expect(dialog).toContainText('Temp still has 1 child team.');

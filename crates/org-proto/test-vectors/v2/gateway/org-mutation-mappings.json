@@ -20,7 +20,6 @@
           "org_id": "01M72N8MG00000000000000003"
         },
         "params": {
-          "team_id": "01M72N8MG00000000000000007",
           "name": "Platform",
           "owner_team_id": "01M72N8MG00000000000000008"
         }
@@ -29,7 +28,6 @@
         "method": "team.create",
         "params": {
           "command_id": "01a1c554-5200-7000-8000-000000000006",
-          "team_id": "01M72N8MG00000000000000007",
           "name": "Platform",
           "owner_team_id": "01M72N8MG00000000000000008"
         }
@@ -218,7 +216,6 @@
           "org_id": "01M72N8MG00000000000000003"
         },
         "params": {
-          "member_id": "01M72N8MG00000000000000009",
           "name": "Pat",
           "contact": "pat@example.test",
           "handle": "pat",
@@ -229,7 +226,6 @@
         "method": "member.add_person",
         "params": {
           "command_id": "01a1c554-5200-7000-8000-000000000006",
-          "member_id": "01M72N8MG00000000000000009",
           "name": "Pat",
           "contact": "pat@example.test",
           "handle": "pat",

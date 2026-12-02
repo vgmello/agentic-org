@@ -24,7 +24,8 @@ use serde_json::Value;
 
 use super::hq_context::{resolve_hq_office, revalidate_and_resolve_hq};
 use super::{
-    failure, invalid, not_found, result, unavailable, Call, CallerAuth, Route, SessionApi,
+    dispatched_unknown, failure, invalid, not_found, prepared_call, result, unavailable, Call,
+    CallerAuth, Route, SessionApi,
 };
 use crate::host::Failure;
 use crate::office::OfficeFailure;
@@ -534,7 +535,7 @@ pub(super) fn prepare(route: TaskRoute, bytes: &[u8]) -> Result<PreparedCall<Cal
             TaskCall::SetProjectDefaultDod(c, o, Box::new(decode(bytes)?))
         }
     };
-    Ok(PreparedCall::read(Call::Tasks(call), bytes.len()))
+    Ok(prepared_call(Call::Tasks(call), bytes))
 }
 
 async fn run_office<C: org_proto::Call>(
@@ -573,6 +574,7 @@ async fn run_office<C: org_proto::Call>(
     }
     match reply {
         Ok(res) => result(res),
+        Err(OfficeFailure::Transport) if !is_read => dispatched_unknown(params),
         Err(OfficeFailure::Refused(error)) => {
             match task_attachment_refusal(C::METHOD, params, &error) {
                 Some(reply) => reply,

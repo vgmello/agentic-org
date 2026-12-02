@@ -154,9 +154,9 @@ fn derive_handle(name: &str) -> String {
 pub fn team_create_request(
     member: &str,
     params: &TeamCreateParams,
+    team: Id,
 ) -> Result<TeamCreateRequest, ApiError> {
     let (operation_id, by) = parse_header(member, &params.command_id)?;
-    let team = require_id(&params.team_id, "team_id")?;
     let parent = params
         .owner_team_id
         .as_deref()
@@ -246,14 +246,11 @@ fn team_delete_request(
 fn add_person_request(
     member: &str,
     params: &MemberAddPersonParams,
+    id: Id,
     default_home_team: impl FnOnce() -> Result<Option<Id>, StoreError>,
 ) -> Result<Result<StructureRequest<AddPerson>, ApiError>, StoreError> {
     let (operation_id, by) = match parse_header(member, &params.command_id) {
         Ok(header) => header,
-        Err(err) => return Ok(Err(err)),
-    };
-    let id = match require_id(&params.member_id, "member_id") {
-        Ok(id) => id,
         Err(err) => return Ok(Err(err)),
     };
     let home_team = match &params.home_team_id {
@@ -388,13 +385,14 @@ fn remove_person_request(
 pub fn parse_check_command(
     member: &str,
     command: &OrgCommand,
+    mint: impl FnMut() -> Id,
     default_home_team: impl FnOnce() -> Result<Option<Id>, StoreError>,
 ) -> Result<Result<WireOp, ApiError>, StoreError> {
     if !command.command_id().is_empty() {
         return Ok(Err(invalid("dry_run must not carry a command_id")));
     }
     let patched = with_placeholder_command_id(command);
-    parse_command(member, &patched, default_home_team)
+    parse_command(member, &patched, mint, default_home_team)
 }
 
 fn with_placeholder_command_id(command: &OrgCommand) -> OrgCommand {
@@ -428,9 +426,9 @@ fn with_placeholder_command_id(command: &OrgCommand) -> OrgCommand {
 fn project_create_request(
     member: &str,
     params: &ProjectCreateParams,
+    mut mint: impl FnMut() -> Id,
 ) -> Result<StructureRequest<CreateProject>, ApiError> {
     let (operation_id, by) = parse_header(member, &params.command_id)?;
-    let id = require_id(&params.project_id, "project_id")?;
     if params.repo.is_some() || params.integration_branch.is_some() {
         return Err(invalid(
             "project repositories and integration branches are not supported in B3",
@@ -446,13 +444,8 @@ fn project_create_request(
             "legacy project.create fields (key, description, teams, general_area_id, general_area_name) are not supported in B3",
         ));
     }
-    let owner_team = match (&params.owner_team_id, &params.create_team_id) {
-        (Some(_), Some(_)) => {
-            return Err(invalid(
-                "specify either owner_team_id or create_team_id, not both",
-            ));
-        }
-        (Some(existing), None) => {
+    let owner_team = match &params.owner_team_id {
+        Some(existing) => {
             if params.parent_team_id.is_some() {
                 return Err(invalid(
                     "parent_team_id is only allowed when creating a new owning team",
@@ -460,19 +453,14 @@ fn project_create_request(
             }
             OwnerTeamChoice::Existing(require_id(existing, "owner_team_id")?)
         }
-        (None, Some(new_team)) => OwnerTeamChoice::CreateDefault {
-            team_id: require_id(new_team, "create_team_id")?,
+        None => OwnerTeamChoice::CreateDefault {
+            team_id: mint(),
             parent_team_id: params
                 .parent_team_id
                 .as_deref()
                 .map(|p| require_id(p, "parent_team_id"))
                 .transpose()?,
         },
-        (None, None) => {
-            return Err(invalid(
-                "either owner_team_id (existing team) or create_team_id (default owning team) is required",
-            ));
-        }
     };
     let mut contributing_team_ids = Vec::with_capacity(params.contributing_team_ids.len());
     for tid in &params.contributing_team_ids {
@@ -482,7 +470,7 @@ fn project_create_request(
         operation_id,
         by,
         command: CreateProject {
-            id,
+            id: mint(),
             name: params.name.clone(),
             slug: params.slug.clone(),
             owner_team,
@@ -529,21 +517,22 @@ fn project_remove_team_request(
     })
 }
 
-/// Decodes any implemented [`OrgCommand`] into a typed [`WireOp`]. Unbuilt HR
-/// commands return `unsupported`.
+/// Decodes any implemented [`OrgCommand`] into a typed [`WireOp`]; `mint` gives the ID of
+/// any entity it creates. Unbuilt HR commands return `unsupported`.
 pub fn parse_command(
     member: &str,
     command: &OrgCommand,
+    mut mint: impl FnMut() -> Id,
     default_home_team: impl FnOnce() -> Result<Option<Id>, StoreError>,
 ) -> Result<Result<WireOp, ApiError>, StoreError> {
     let mapped = match command {
-        OrgCommand::TeamCreate(p) => team_create_request(member, p).map(WireOp::CreateTeam),
+        OrgCommand::TeamCreate(p) => team_create_request(member, p, mint()).map(WireOp::CreateTeam),
         OrgCommand::TeamRename(p) => team_rename_request(member, p).map(WireOp::UpdateTeam),
         OrgCommand::TeamSetLead(p) => team_set_lead_request(member, p).map(WireOp::UpdateTeam),
         OrgCommand::TeamMove(p) => team_move_request(member, p).map(WireOp::MoveTeam),
         OrgCommand::TeamDelete(p) => team_delete_request(member, p).map(WireOp::ArchiveTeam),
         OrgCommand::MemberAddPerson(p) => {
-            add_person_request(member, p, default_home_team)?.map(WireOp::AddPerson)
+            add_person_request(member, p, mint(), default_home_team)?.map(WireOp::AddPerson)
         }
         OrgCommand::MemberUpdatePerson(p) => {
             update_person_request(member, p).map(WireOp::UpdatePerson)
@@ -557,7 +546,7 @@ pub fn parse_command(
             remove_person_request(member, p).map(WireOp::DeactivatePerson)
         }
         OrgCommand::ProjectCreate(p) => {
-            project_create_request(member, p).map(WireOp::CreateProject)
+            project_create_request(member, p, mint).map(WireOp::CreateProject)
         }
         OrgCommand::ProjectAddTeam(p) => {
             project_add_team_request(member, p).map(WireOp::AddProjectTeam)
@@ -609,10 +598,37 @@ fn invalid_store_error(reason: String) -> ApiError {
     ApiError::new(code, reason)
 }
 
+/// The committed answer naming `id`, the entity the command made or changed.
+fn committed(generation: u64, id: &Id, owner_team_id: Option<&Id>) -> CommandAccepted {
+    CommandAccepted {
+        status: CommandStatus::Committed,
+        position: Some(snapshot::position(generation)),
+        id: Some(id.to_string()),
+        owner_team_id: owner_team_id.map(Id::to_string),
+    }
+}
+
+fn team_created(bytes: &[u8]) -> Option<CommandAccepted> {
+    let c = serde_json::from_slice::<TeamCreated>(bytes).ok()?;
+    Some(committed(c.generation, &c.id, None))
+}
+
+fn project_created(bytes: &[u8]) -> Option<CommandAccepted> {
+    let c = serde_json::from_slice::<ProjectCreated>(bytes).ok()?;
+    // Only an owning team the office made is news to the caller.
+    let made = c.created_team_number.map(|_| &c.owner_team_id);
+    Some(committed(c.generation, &c.id, made))
+}
+
+fn changed(bytes: &[u8]) -> Option<CommandAccepted> {
+    let c = serde_json::from_slice::<Changed>(bytes).ok()?;
+    Some(committed(c.generation, &c.id, None))
+}
+
 fn decode_answer(
     label: &str,
     answer: Result<Reply, StoreError>,
-    generation_of: impl FnOnce(&[u8]) -> Option<u64>,
+    accepted_of: impl FnOnce(&[u8]) -> Option<CommandAccepted>,
 ) -> Result<Result<CommandAccepted, ApiError>, StoreError> {
     let reply = match answer {
         Ok(reply) => reply,
@@ -625,13 +641,7 @@ fn decode_answer(
     };
     let unreadable = || StoreError::Internal(format!("an unreadable {label} reply"));
     match reply.outcome {
-        Outcome::Completed => {
-            let generation = generation_of(&reply.bytes).ok_or_else(unreadable)?;
-            Ok(Ok(CommandAccepted {
-                status: CommandStatus::Committed,
-                position: Some(snapshot::position(generation)),
-            }))
-        }
+        Outcome::Completed => Ok(Ok(accepted_of(&reply.bytes).ok_or_else(unreadable)?)),
         Outcome::Rejected => {
             let rejected: OrgRejection =
                 serde_json::from_slice(&reply.bytes).map_err(|_| unreadable())?;
@@ -655,6 +665,8 @@ pub fn checked_answer(
         Outcome::Completed => Ok(Ok(CommandAccepted {
             status: CommandStatus::Checked,
             position: None,
+            id: None,
+            owner_team_id: None,
         })),
         Outcome::Rejected => {
             let rejected: OrgRejection =
@@ -669,19 +681,10 @@ pub fn operation_outcome_from_receipt(receipt: &Receipt) -> Result<OperationOutc
     let unreadable = || StoreError::Internal("an unreadable organization receipt".into());
     match receipt.outcome {
         Outcome::Completed => {
-            let generation = serde_json::from_slice::<TeamCreated>(&receipt.reply)
-                .map(|c| c.generation)
-                .or_else(|_| {
-                    serde_json::from_slice::<ProjectCreated>(&receipt.reply).map(|c| c.generation)
-                })
-                .or_else(|_| {
-                    serde_json::from_slice::<Changed>(&receipt.reply).map(|c| c.generation)
-                })
-                .map_err(|_| unreadable())?;
-            let accepted = CommandAccepted {
-                status: CommandStatus::Committed,
-                position: Some(snapshot::position(generation)),
-            };
+            let accepted = team_created(&receipt.reply)
+                .or_else(|| project_created(&receipt.reply))
+                .or_else(|| changed(&receipt.reply))
+                .ok_or_else(unreadable)?;
             let result = serde_json::to_value(accepted).map_err(|_| unreadable())?;
             Ok(OperationOutcome::Committed { result })
         }
@@ -699,22 +702,14 @@ pub fn operation_outcome_from_receipt(receipt: &Receipt) -> Result<OperationOutc
 pub fn team_create_answer(
     answer: Result<Reply, StoreError>,
 ) -> Result<Result<CommandAccepted, ApiError>, StoreError> {
-    decode_answer("team.create", answer, |bytes| {
-        serde_json::from_slice::<TeamCreated>(bytes)
-            .ok()
-            .map(|c| c.generation)
-    })
+    decode_answer("team.create", answer, team_created)
 }
 
 /// The protocol's answer to `project.create` from the store's.
 pub fn project_create_answer(
     answer: Result<Reply, StoreError>,
 ) -> Result<Result<CommandAccepted, ApiError>, StoreError> {
-    decode_answer("project.create", answer, |bytes| {
-        serde_json::from_slice::<ProjectCreated>(bytes)
-            .ok()
-            .map(|c| c.generation)
-    })
+    decode_answer("project.create", answer, project_created)
 }
 
 /// The protocol's answer to any organization mutation returning [`Changed`].
@@ -722,21 +717,18 @@ pub fn changed_answer(
     label: &str,
     answer: Result<Reply, StoreError>,
 ) -> Result<Result<CommandAccepted, ApiError>, StoreError> {
-    decode_answer(label, answer, |bytes| {
-        serde_json::from_slice::<Changed>(bytes)
-            .ok()
-            .map(|c| c.generation)
-    })
+    decode_answer(label, answer, changed)
 }
 
-/// `team.create` from `member`: the request, run by `run` (the office's store), and the
-/// protocol's answer.
+/// `team.create` from `member` naming the minted `team`: the request, run by `run` (the
+/// office's store), and the protocol's answer.
 pub fn team_create(
     member: &str,
     params: &TeamCreateParams,
+    team: Id,
     run: impl FnOnce(TeamCreateRequest) -> Result<Reply, StoreError>,
 ) -> Result<Result<CommandAccepted, ApiError>, StoreError> {
-    match team_create_request(member, params) {
+    match team_create_request(member, params, team) {
         Ok(request) => team_create_answer(run(request)),
         Err(refusal) => Ok(Err(refusal)),
     }

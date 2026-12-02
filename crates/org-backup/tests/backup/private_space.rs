@@ -85,7 +85,7 @@ fn private_file(office: &Office, actor: &str, bytes: &[u8]) -> AttachmentView {
         .attachment_attach(
             actor,
             AttachmentAttachParams {
-                command_id: office.next_uuid_v7(),
+                command_id: office.mint_id().to_string(),
                 upload_id: Some(upload_id),
                 source_attachment_id: None,
                 target_kind: AttachmentTargetKind::UserPrivate,

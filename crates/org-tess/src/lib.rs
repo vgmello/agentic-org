@@ -18,7 +18,7 @@ mod ui;
 mod unit_tests;
 mod viewport;
 
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
 use org_office::{CallerAuthority, Office, OfficeError};
@@ -83,7 +83,6 @@ pub struct TessService {
     runtime: Option<Arc<dyn TessRuntimePort>>,
     suggestions: Mutex<SuggestionStore>,
     turns: TurnHub,
-    id_seq: AtomicU64,
 }
 
 impl TessService {
@@ -100,7 +99,6 @@ impl TessService {
             runtime: None,
             suggestions: Mutex::new(SuggestionStore::default()),
             turns: TurnHub::default(),
-            id_seq: AtomicU64::new(1),
         }
     }
 
@@ -260,25 +258,8 @@ impl TessService {
         self.office.current_time_ms()
     }
 
-    /// Generates a canonical lowercase UUIDv7 using the office clock and a monotonic sequence.
     pub(crate) fn next_uuid_v7(&self) -> String {
-        let ms = self.now_ms();
-        let seq = self.id_seq.fetch_add(1, Ordering::Relaxed);
-        let mut bytes = [0u8; 16];
-        bytes[0..6].copy_from_slice(&ms.to_be_bytes()[2..8]);
-        bytes[6] = 0x70 | ((seq >> 8) as u8 & 0x0f);
-        bytes[7] = (seq & 0xff) as u8;
-        bytes[8] = 0x80 | ((seq >> 56) as u8 & 0x3f);
-        bytes[9..16].copy_from_slice(&seq.to_be_bytes()[1..8]);
-        let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
-        format!(
-            "{}-{}-{}-{}-{}",
-            &hex[0..8],
-            &hex[8..12],
-            &hex[12..16],
-            &hex[16..20],
-            &hex[20..32]
-        )
+        self.office.mint_id().to_string()
     }
 
     fn resolve_context(&self, member_id: &str) -> Result<CallerContext, ApiError> {

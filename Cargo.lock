@@ -2017,6 +2017,7 @@ dependencies = [
  "org-command-catalogue",
  "org-observability",
  "org-office",
+ "org-office-sqlite",
  "org-pki",
  "org-platform",
  "org-process",

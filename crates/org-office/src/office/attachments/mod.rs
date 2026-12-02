@@ -19,11 +19,9 @@ mod shipping;
 mod tasks;
 mod upload;
 
-use std::sync::atomic::{AtomicU64, Ordering};
-
 use org_proto::attachments::AttachmentTargetKind;
 use org_proto::{ApiError, ErrorCode};
-use org_store::{Id, Sha256};
+use org_store::Id;
 
 use super::{storage, Office};
 use crate::attachments::records::AttachmentRecord;
@@ -36,8 +34,6 @@ use crate::store::open::attachment_ops::{AttachmentById, PrincipalRead, Resource
 
 /// A call's outcome: the answer, the caller's refusal, or a storage failure.
 type Answer<T> = Result<Result<T, ApiError>, OfficeError>;
-
-static ID_SEQUENCE: AtomicU64 = AtomicU64::new(1);
 
 /// The office's snapshot as the policy's source of facts.
 struct OfficeFacts<'a>(&'a Office);
@@ -110,36 +106,6 @@ fn record_ref(record: &AttachmentRecord) -> ResourceRef {
 impl Office {
     fn attachment_now_ms(&self) -> u64 {
         self.monotonic_now_ms()
-    }
-
-    /// A new canonical UUIDv7 for an upload or an attachment. Not a capability: every use is
-    /// authorized by the policy, so the ID only has to be unique.
-    fn mint_attachment_id(&self) -> String {
-        let now = self.attachment_now_ms();
-        let seq = ID_SEQUENCE.fetch_add(1, Ordering::Relaxed);
-        let entropy = {
-            use std::hash::{BuildHasher, Hasher};
-            let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
-            hasher.write_u64(seq);
-            hasher.write_u64(now);
-            hasher.finish()
-        };
-        let seed = format!("{}:{now}:{seq}:{entropy}", self.info.office_id);
-        let hash = Sha256::of(seed.as_bytes());
-        let mut bytes = [0u8; 16];
-        bytes[0..6].copy_from_slice(&now.to_be_bytes()[2..8]);
-        bytes[6..16].copy_from_slice(&hash.as_bytes()[0..10]);
-        bytes[6] = 0x70 | (bytes[6] & 0x0f);
-        bytes[8] = 0x80 | (bytes[8] & 0x3f);
-        let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
-        format!(
-            "{}-{}-{}-{}-{}",
-            &hex[0..8],
-            &hex[8..12],
-            &hex[12..16],
-            &hex[16..20],
-            &hex[20..32]
-        )
     }
 
     fn is_satellite(&self) -> bool {

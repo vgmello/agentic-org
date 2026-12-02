@@ -200,7 +200,7 @@ fn begin_hq_snapshot_transfer(
         );
         return Err(ok);
     };
-    let nonce = peer.office.next_uuid_v7();
+    let nonce = peer.office.mint_id().to_string();
     let staging_dir = peer
         .office
         .runtime_root()
