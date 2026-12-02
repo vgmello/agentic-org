@@ -73,6 +73,12 @@
 		return returnFocus(titleInput);
 	}
 
+	// Discard removes the focused button; the unlocked title field takes focus once it renders.
+	function discard() {
+		void save.discardHeld();
+		void tick().then(() => titleInput?.focus());
+	}
+
 	async function edit(file: AttachmentView, opener: HTMLElement) {
 		if (!save.edit(file)) return;
 		editOpener = opener;
@@ -158,8 +164,8 @@
 				</div>
 				{#if save.pendingRegistration}
 					<p class="text-sm/6 text-fg-body">
-						The file save could not be confirmed. Retry it, or discard it. If it was saved, it
-						appears in the list.
+						The file save could not be confirmed. Retry it, or discard it: if it was saved, it
+						appears in the list once discarded.
 					</p>
 				{/if}
 				{#if save.error}<p role="alert" class="text-sm/6 text-danger-text">{save.error}</p>{/if}
@@ -184,7 +190,7 @@
 							type="button"
 							size="sm"
 							variant="outline"
-							onclick={save.discardHeld}
+							onclick={discard}
 							disabled={save.busy}>Discard</Button
 						>{/if}
 				</div>
