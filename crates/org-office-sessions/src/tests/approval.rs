@@ -90,7 +90,10 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"done"}'
     );
     // The read names the blocker so a reader links to the approval (`TASK-333.44`).
     let inspected = manager.inspect_session(&owner_id, Some(&emp_id)).unwrap();
-    assert_eq!(inspected.presence, org_proto::sessions::Presence::Blocked);
+    assert_eq!(
+        inspected.presence,
+        org_proto::directory::MemberPresence::NeedsYou
+    );
     assert_eq!(
         inspected.blocker,
         Some(org_proto::sessions::Blocker::Approval {

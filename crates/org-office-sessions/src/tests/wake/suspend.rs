@@ -64,7 +64,10 @@ fn c6_required_ask_suspends_on_turn_end_survives_restart_and_resumes_same_sessio
         .unwrap();
     assert_eq!(inspected.session.state, SessionState::Suspended);
     assert_eq!(inspected.session.suspended_on_asks, vec!["ask-req-1"]);
-    assert_eq!(inspected.presence, org_proto::sessions::Presence::Blocked);
+    assert_eq!(
+        inspected.presence,
+        org_proto::directory::MemberPresence::WaitingForAnswer
+    );
     assert_eq!(
         inspected.blocker,
         Some(org_proto::sessions::Blocker::Ask {

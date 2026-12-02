@@ -9,7 +9,6 @@ use std::time::Duration;
 use org_office::directory::MemberRuntime;
 use org_office::organization_family::records::{Employee, EmployeeKind, EmployeeStatus};
 use org_proto::directory::{MemberPresence, RecipientPresence};
-use org_proto::sessions::SessionState;
 
 use crate::credentials::now_ms;
 use crate::manager::{set_waiting_messages_count, SessionManager};
@@ -465,14 +464,14 @@ impl SessionManager {
         let reg = self.registry.lock().unwrap_or_else(|p| p.into_inner());
         let handle = reg.live.get(employee_id)?;
         let state = handle.state.lock().unwrap_or_else(|p| p.into_inner());
-        let presence = match state.state {
-            SessionState::Starting | SessionState::Running => MemberPresence::Busy,
-            SessionState::WaitingApproval => MemberPresence::NeedsYou,
-            SessionState::StallLocked | SessionState::RecoveryRequired => {
-                MemberPresence::UnableToRun
-            }
-            _ => return None,
-        };
+        let presence = org_proto::sessions::agent_presence(state.state, None);
+        // Suspended and idle fall through to the durable checks, which carry the status line.
+        if matches!(
+            presence,
+            MemberPresence::Available | MemberPresence::WaitingForAnswer
+        ) {
+            return None;
+        }
         Some(MemberRuntime {
             presence,
             last_seen_at: state.suspended_since.clone(),

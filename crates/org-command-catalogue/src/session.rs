@@ -240,7 +240,13 @@ const SESSION_INSPECT_OUTPUT: &[Field] = &[
     ),
 ];
 
-const PRESENCE_TYPE: Type = Type::Enum(&["idle", "working", "blocked", "offline"]);
+const PRESENCE_TYPE: Type = Type::Enum(&[
+    "available",
+    "busy",
+    "needs_you",
+    "waiting_for_answer",
+    "unable_to_run",
+]);
 
 const BLOCKER_FIELDS: &[Field] = &[
     Field::required(
@@ -365,7 +371,7 @@ pub const INSPECT_COMMANDS: &[Command] = &[
         errors: READ_ERRORS,
         example: Example {
             input: "{}",
-            output: r#"{"session":{"employee_id":"0193a5c0-0000-7000-8000-000000000003","office_id":"0193a5c0-0000-7000-8000-000000000001","state":"running","private_home":"/tmp/home","same_user_isolation_notice":"notice","permission_preset":"safe_ask","sandbox_enabled":true,"consecutive_stalls":0,"stall_locked":false,"recovery_required":false,"usage":{"input_tokens":0,"output_tokens":0,"cache_read_tokens":0,"subagent_invocations":0}},"accepted_commands_count":0,"spec_hash":"0123456789abcdef","presence":"working"}"#,
+            output: r#"{"session":{"employee_id":"0193a5c0-0000-7000-8000-000000000003","office_id":"0193a5c0-0000-7000-8000-000000000001","state":"running","private_home":"/tmp/home","same_user_isolation_notice":"notice","permission_preset":"safe_ask","sandbox_enabled":true,"consecutive_stalls":0,"stall_locked":false,"recovery_required":false,"usage":{"input_tokens":0,"output_tokens":0,"cache_read_tokens":0,"subagent_invocations":0}},"accepted_commands_count":0,"spec_hash":"0123456789abcdef","presence":"busy"}"#,
         },
     },
     Command {

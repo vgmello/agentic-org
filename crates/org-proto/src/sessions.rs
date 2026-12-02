@@ -9,6 +9,7 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 
 use crate::calls::Call;
+use crate::directory::MemberPresence;
 
 // ---------------------------------------------------------------------------
 // Session lifecycle & inspection records
@@ -178,16 +179,6 @@ impl MemberActivityChangedData {
 /// The largest steer text `member.session_steer` takes, in UTF-8 bytes: one fenced message body.
 pub const MAX_STEER_TEXT_BYTES: usize = 2_048;
 
-/// One word for what an agent is doing now (`TASK-333.44`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Presence {
-    Idle,
-    Working,
-    Blocked,
-    Offline,
-}
-
 /// What an agent is blocked on, with the ID a reader links to (`TASK-333.44`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -231,19 +222,28 @@ impl SessionView {
         })
     }
 
-    /// Presence and blocker together, so every read derives them the same way. A stopped
-    /// session is offline.
-    pub fn status(&self) -> (Presence, Option<Blocker>) {
+    /// Presence and blocker together, so every read derives them the same way.
+    pub fn status(&self) -> (MemberPresence, Option<Blocker>) {
         let blocker = self.blocker();
-        let presence = match self.state {
-            _ if blocker.is_some() => Presence::Blocked,
-            SessionState::Starting | SessionState::Running | SessionState::Stopping => {
-                Presence::Working
-            }
-            SessionState::Stopped => Presence::Offline,
-            _ => Presence::Idle,
-        };
-        (presence, blocker)
+        (agent_presence(self.state, blocker.as_ref()), blocker)
+    }
+}
+
+/// The one mapping from an agent's session state and blocker to its directory presence
+/// (`TASK-333.44`); `who`, the session read and the task read all use it.
+pub fn agent_presence(state: SessionState, blocker: Option<&Blocker>) -> MemberPresence {
+    match (blocker, state) {
+        (Some(Blocker::Ask { .. }), _) => MemberPresence::WaitingForAnswer,
+        (Some(Blocker::Approval { .. }), _) | (None, SessionState::WaitingApproval) => {
+            MemberPresence::NeedsYou
+        }
+        (Some(Blocker::Stall | Blocker::RecoveryRequired { .. }), _)
+        | (None, SessionState::StallLocked | SessionState::RecoveryRequired) => {
+            MemberPresence::UnableToRun
+        }
+        (None, SessionState::Suspended) => MemberPresence::WaitingForAnswer,
+        (None, SessionState::Starting | SessionState::Running) => MemberPresence::Busy,
+        (None, _) => MemberPresence::Available,
     }
 }
 
@@ -251,7 +251,7 @@ impl SessionView {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionInspectResult {
     pub session: SessionView,
-    pub presence: Presence,
+    pub presence: MemberPresence,
     /// Absent when the agent is not blocked.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub blocker: Option<Blocker>,
@@ -604,7 +604,7 @@ pub struct SessionSummaryView {
     pub preview: Option<String>,
     /// Live row only: the session's presence and blocker (`TASK-333.44`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub presence: Option<Presence>,
+    pub presence: Option<MemberPresence>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub blocker: Option<Blocker>,
 }
