@@ -27,31 +27,19 @@ export interface WireMessage {
 	conversationId: string;
 	from: string;
 	fromName?: string;
-	fromKind?: 'agent' | 'person';
 	kind: string;
 	body?: string;
 	at: string;
 	threadRootId?: string;
 	alsoInChannel: boolean;
-	folded?: boolean;
-}
-
-function asIso(v: unknown): string {
-	if (typeof v === 'string' && v) return v;
-	if (typeof v === 'number' && Number.isFinite(v)) return new Date(v).toISOString();
-	return new Date(0).toISOString();
 }
 
 function extractMemberIds(raw: unknown): string[] {
 	if (!Array.isArray(raw)) return [];
 	const out: string[] = [];
 	for (const entry of raw) {
-		if (typeof entry === 'string') {
-			if (entry) out.push(entry);
-			continue;
-		}
 		const rec = asRec(entry);
-		const id = asStr(rec?.employee_id) ?? asStr(rec?.id);
+		const id = asStr(rec?.employee_id);
 		if (id && !asStr(rec?.left_at)) out.push(id);
 	}
 	return out;
@@ -61,18 +49,13 @@ function decodeConversation(raw: unknown): WireConversation | undefined {
 	const r = asRec(raw);
 	const id = asStr(r?.id);
 	if (!r || !id) return undefined;
-	const auto = asRec(r.auto);
-	const projectId =
-		asStr(r.project_id) ?? (auto?.type === 'project' ? asStr(auto.project_id) : undefined);
-	const teamId = asStr(r.team_id) ?? (auto?.type === 'team' ? asStr(auto.team_id) : undefined);
-	const members = Array.isArray(r.members)
-		? extractMemberIds(r.members)
-		: extractMemberIds(r.participants);
+	const projectId = asStr(r.project_id);
+	const teamId = asStr(r.team_id);
 	return {
 		id,
 		kind: asStr(r.kind) ?? 'dm',
 		name: asStr(r.name),
-		members,
+		members: extractMemberIds(r.members),
 		lastMessageAt: asStr(r.last_message_at) ?? '',
 		hasMessages: Boolean(asStr(r.last_message_id)),
 		isMember: typeof r.is_member === 'boolean' ? r.is_member : undefined,
@@ -81,41 +64,25 @@ function decodeConversation(raw: unknown): WireConversation | undefined {
 	};
 }
 
-function decodeMessage(raw: unknown, fallbackConvId: string): WireMessage | undefined {
+/** Decodes an Office `ChatMessageView`; a row without its string `conversation_id` is malformed. */
+function decodeMessage(raw: unknown): WireMessage | undefined {
 	const r = asRec(raw);
 	const id = asStr(r?.id);
-	if (!r || !id) return undefined;
-	const senderRec = asRec(r.from) ?? asRec(r.sender);
-	const senderKind = asStr(r.sender_kind);
-	const from =
-		senderKind === 'office' || senderKind === 'system'
-			? 'office'
-			: (asStr(r.sender_employee_id) ??
-				asStr(r.from) ??
-				asStr(r.sender_id) ??
-				asStr(senderRec?.id) ??
-				asStr(r.sender_display_name) ??
-				'unknown');
-	const fromName = asStr(r.sender_display_name) ?? asStr(senderRec?.name) ?? asStr(r.sender_name);
-	const fromKind =
-		senderRec?.kind === 'person' || senderKind === 'person'
-			? 'person'
-			: senderRec?.kind === 'agent' || senderKind === 'agent' || senderKind === 'employee'
-				? 'agent'
-				: undefined;
+	const conversationId = asStr(r?.conversation_id);
+	if (!r || !id || !conversationId) return undefined;
+	const from = r.sender_kind === 'office' ? 'office' : (asStr(r.sender_employee_id) ?? 'unknown');
+	const fromName = asStr(r.sender_display_name);
 	return {
 		id,
-		conversationId: asStr(r.conversation_id) ?? fallbackConvId,
+		conversationId,
 		from,
 		...(fromName ? { fromName } : {}),
-		...(fromKind ? { fromKind } : {}),
 		kind: asStr(r.kind) ?? 'msg',
 		body: asStr(r.body),
-		at: asIso(r.created_at ?? r.at ?? r.timestamp_ms),
+		at: asStr(r.created_at) || new Date(0).toISOString(),
 		attachments: decodeAttachmentMetaList(r.attachments),
 		threadRootId: chatThreadRootId(r),
-		alsoInChannel: r.also_in_channel === true,
-		folded: Boolean(r.folded)
+		alsoInChannel: r.also_in_channel === true
 	};
 }
 
@@ -201,16 +168,12 @@ export async function readChatFeed(
 					(thread.cursor === undefined || cursor < thread.cursor)
 						? cursor
 						: undefined;
+				// A malformed row or one filed under another conversation is dropped and leaves
+				// this conversation's history unconfirmed.
 				const messages = (items ?? [])
-					.map((item) => decodeMessage(item, conv.id))
+					.map((item) => decodeMessage(item))
 					.filter((m): m is WireMessage => m?.conversationId === conv.id);
-				const historyConfirmed =
-					items !== undefined &&
-					messages.length === items.length &&
-					items.every((item) => {
-						const conversationId = asRec(item)?.conversation_id;
-						return conversationId === undefined || conversationId === conv.id;
-					});
+				const historyConfirmed = items !== undefined && messages.length === items.length;
 				return { messages, historyConfirmed, nextCursor };
 			} catch (err) {
 				if (signal?.aborted || thread) throw err;

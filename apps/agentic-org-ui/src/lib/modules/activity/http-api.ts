@@ -140,7 +140,7 @@ function buildChatRows(
 	const convById = new Map(conversations.map((c) => [c.id, c]));
 	const byMessage = new Map<string, WireMessage>();
 	for (const msg of messages) {
-		if (msg.folded || (msg.threadRootId && !msg.alsoInChannel)) continue;
+		if (msg.threadRootId && !msg.alsoInChannel) continue;
 		byMessage.set(msg.id, msg);
 	}
 	const recent = [...byMessage.values()].sort((a, b) => b.at.localeCompare(a.at)).slice(0, 80);
@@ -151,7 +151,7 @@ function buildChatRows(
 		const actor = resolveActor(
 			people,
 			msg.from,
-			msg.fromName ? { id: msg.from, name: msg.fromName, kind: msg.fromKind ?? 'agent' } : undefined
+			msg.fromName ? { id: msg.from, name: msg.fromName, kind: 'agent' } : undefined
 		);
 		const action: ActivityAction = msg.kind === 'announcement' ? 'broadcast' : 'message';
 		const threadId = msg.threadRootId ?? msg.id;
@@ -393,7 +393,7 @@ export function createHttpActivityApi(deps: HttpActivityApiDeps): ActivityApi {
 					from: resolveActor(
 						people,
 						m.from,
-						m.fromName ? { id: m.from, name: m.fromName, kind: m.fromKind ?? 'agent' } : undefined
+						m.fromName ? { id: m.from, name: m.fromName, kind: 'agent' } : undefined
 					),
 					body: m.body,
 					...(m.attachments.length ? { attachments: m.attachments } : {})

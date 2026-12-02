@@ -19,6 +19,8 @@ const SNAPSHOT: OrgSnapshot = {
 	areas: []
 };
 
+const member = (employee_id: string) => ({ employee_id, joined_at: '2026-11-25T09:00:00Z' });
+
 const TASK_ROW: TaskRow = {
 	id: 'task-1',
 	ref: 'T-A1',
@@ -84,11 +86,17 @@ describe('createHttpActivityApi', () => {
 											id: 'c-1',
 											kind: 'channel',
 											name: 'general',
-											members: ['m-1', 'm-2'],
+											members: [member('m-1'), member('m-2')],
 											is_member: true,
-											auto: { type: 'project', project_id: 'proj-1' }
+											auto_scope: 'project',
+											project_id: 'proj-1'
 										},
-										{ id: 'c-2', kind: 'dm', members: ['m-2', 'm-3'], is_member: false }
+										{
+											id: 'c-2',
+											kind: 'dm',
+											members: [member('m-2'), member('m-3')],
+											is_member: false
+										}
 									]
 								}
 							}
@@ -109,7 +117,7 @@ describe('createHttpActivityApi', () => {
 												id: 'agent-dm',
 												conversation_id: 'c-2',
 												thread_id: 'agent-dm',
-												from: 'm-2',
+												sender_employee_id: 'm-2',
 												body: 'Handoff complete.',
 												created_at: '2026-11-25T10:30:00Z'
 											}
@@ -128,7 +136,7 @@ describe('createHttpActivityApi', () => {
 											id: 'msg-1',
 											thread_id: 'msg-1',
 											conversation_id: 'c-1',
-											from: 'm-2',
+											sender_employee_id: 'm-2',
 											kind: 'announcement',
 											body: 'Build passed on Linux x86_64.',
 											attachments: [attachment],
@@ -136,15 +144,17 @@ describe('createHttpActivityApi', () => {
 										},
 										{
 											id: 'reply-1',
+											conversation_id: 'c-1',
 											thread_id: 'msg-1',
-											from: 'm-1',
+											sender_employee_id: 'm-1',
 											body: 'Acknowledged.',
 											created_at: '2026-11-25T14:05:00Z'
 										},
 										{
 											id: 'msg-2',
+											conversation_id: 'c-1',
 											thread_id: 'msg-2',
-											from: 'm-2',
+											sender_employee_id: 'm-2',
 											body: 'Separate topic.',
 											created_at: '2026-11-25T11:00:00Z'
 										}
@@ -245,7 +255,14 @@ describe('createHttpActivityApi', () => {
 					result: {
 						messages:
 							conversation === 'latest'
-								? [{ id: currentMessage, from: 'm-2', created_at: newest.last_message_at }]
+								? [
+										{
+											id: currentMessage,
+											conversation_id: conversation,
+											sender_employee_id: 'm-2',
+											created_at: newest.last_message_at
+										}
+									]
 								: []
 					}
 				}
@@ -294,9 +311,10 @@ describe('createHttpActivityApi', () => {
 	it('keeps attachments on top-level posts with independent row IDs and canonical thread targets', async () => {
 		const message = (id: string, threadId = id, alsoInChannel = false) => ({
 			id,
+			conversation_id: 'c-1',
 			thread_id: threadId,
 			also_in_channel: alsoInChannel,
-			from: 'm-2',
+			sender_employee_id: 'm-2',
 			body: id,
 			attachments: [{ id, filename: `${id}.pdf`, mime_type: 'application/pdf', byte_count: 21 }],
 			created_at: '2026-11-25T14:00:00Z'
@@ -404,8 +422,9 @@ describe('createHttpActivityApi', () => {
 	it('passes a backward cursor and AbortSignal on the same canonical thread', async () => {
 		const message = (id: string) => ({
 			id,
+			conversation_id: 'c-1',
 			thread_id: 'root',
-			from: 'm-2',
+			sender_employee_id: 'm-2',
 			created_at: '2026-11-25T14:00:00Z'
 		});
 		const submit = vi.fn(async (_path: string, body: unknown, signal?: AbortSignal) => {
@@ -473,7 +492,11 @@ describe('createHttpActivityApi', () => {
 			read: async (path: string, readSignal?: AbortSignal) => {
 				seen.push([`GET ${path}`, readSignal]);
 				const result = path.endsWith('/chat/conversations')
-					? { conversations: [{ id: 'c-1', kind: 'channel', members: ['m-1'], is_member: true }] }
+					? {
+							conversations: [
+								{ id: 'c-1', kind: 'channel', members: [member('m-1')], is_member: true }
+							]
+						}
 					: { items: [] };
 				return { status: 200, body: { ok: true, result } };
 			},
