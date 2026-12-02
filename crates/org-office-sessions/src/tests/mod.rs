@@ -188,6 +188,12 @@ impl Session for ScriptedSession {
                     }),
                 ]
             }
+            // The runtime refuses the session before ready (e.g. a permission-mode mismatch).
+            Some("start_failed") => vec![Output::Event(SessionEvent::StartFailed {
+                reason: org_agent_runtime::StartFailure::Other {
+                    detail: "scripted start failure".into(),
+                },
+            })],
             Some("reply") => {
                 let text = val["text"].as_str().unwrap_or("").to_owned();
                 vec![
