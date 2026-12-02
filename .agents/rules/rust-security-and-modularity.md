@@ -207,8 +207,10 @@ cargo fmt --all
 CARGO_BUILD_JOBS=2 cargo clippy --locked -p <crate> --all-targets -- -D warnings
 CARGO_BUILD_JOBS=2 cargo test --locked -p org-platform --test file_size_ratchet
 CARGO_BUILD_JOBS=2 cargo test --locked -p org-platform --test platform_conditionals
-CARGO_BUILD_JOBS=2 cargo test --locked -p <crate>
-# When .github/large-files.allow changed (CI's large-files-list job):
+# Per commit: only the tests of the code you changed. The impacted crates' full tests
+# run once, after all review fixes, before merging (DEVELOPMENT.md).
+CARGO_BUILD_JOBS=2 cargo test --locked -p <crate> --lib
+# When .github/large-files.allow changed (the deferred large-files-list CI job):
 FILE_SIZE_RATCHET_BASE=$(git merge-base HEAD origin/v1) CARGO_BUILD_JOBS=2 \
   cargo test --locked -p org-platform --test file_size_ratchet -- --include-ignored
 ```
