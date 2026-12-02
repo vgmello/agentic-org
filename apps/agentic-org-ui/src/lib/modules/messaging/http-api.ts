@@ -190,8 +190,9 @@ export function createHttpChatApi({
 		const candidateIds = new Set([...priorIds, ...listedIds]);
 		const reconcileDenialFences = () => {
 			for (const [id, through] of cache.deniedThrough) {
-				if (seq > through) cache.deniedThrough.delete(id);
-				else if (candidateIds.has(id)) withdrawConversation(id);
+				// A restart reuses an older listing sequence, so only a newer listing lifts a fence.
+				if (listingSeq > through) cache.deniedThrough.delete(id);
+				else if (seq <= through && candidateIds.has(id)) withdrawConversation(id);
 			}
 		};
 		cache.listing = { seq: listingSeq, ids: listedIds };

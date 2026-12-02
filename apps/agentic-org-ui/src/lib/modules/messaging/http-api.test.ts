@@ -1316,3 +1316,50 @@ describe('createHttpChatApi (real Rust BFF wire shapes)', () => {
 		expect(() => messagingChatApi.subscribe(ORG, stop)()).not.toThrow();
 	});
 });
+
+describe('createHttpChatApi denial fences across restarts', () => {
+	it('keeps a denial fence for an overlapping reader when a superseded read restarts', async () => {
+		const pending: { conv: string; d: PromiseWithResolvers<GatewayReply> }[] = [];
+		const ok = (result: unknown): GatewayReply => ({ status: 200, body: { ok: true, result } });
+		const denied: GatewayReply = {
+			status: 403,
+			body: { ok: false, error: { code: 'forbidden', message: 'no' } }
+		};
+		const page = (c: string) => ok({ messages: [{ id: `m-${c}`, conversation_id: c }] });
+		const settle = () => new Promise((r) => setTimeout(r, 0));
+		let auto = false;
+		const api = createHttpChatApi({
+			http: {
+				read: async (path) =>
+					path.endsWith('/conversations')
+						? ok({ conversations: [{ id: 'x' }, { id: 'y' }] })
+						: ok({ channels: [] }),
+				submit: (_p, body) => {
+					const d = Promise.withResolvers<GatewayReply>();
+					const conv = (body as { conversation: string }).conversation;
+					pending.push({ conv, d });
+					if (auto) d.resolve(conv === 'x' ? denied : page(conv));
+					return d.promise;
+				}
+			}
+		});
+		const a = api.snapshot(ORG);
+		await settle();
+		const b = api.snapshot(ORG);
+		await settle();
+		expect(pending.map((p) => p.conv)).toEqual(['x', 'y', 'x', 'y']);
+		pending[2].d.resolve(page('x')); // B read x before access was withdrawn
+		await settle();
+		pending[0].d.resolve(denied); // A's read of x is refused: x is fenced
+		pending[1].d.resolve(page('y'));
+		await settle();
+		await settle();
+		auto = true; // A's restart lists again; its reads resolve on issue
+		pending[3].d.resolve(page('y'));
+		const snapB = await b;
+		expect(snapB.state.conversations.map((c) => c.id)).toEqual(['y']);
+		expect(snapB.state.messages.map((m) => m.id)).toEqual(['m-y']);
+		for (const p of pending.slice(4)) p.d.resolve(p.conv === 'x' ? denied : page(p.conv));
+		await a.catch(() => undefined);
+	});
+});
