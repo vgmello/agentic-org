@@ -178,12 +178,99 @@ impl MemberActivityChangedData {
 /// The largest steer text `member.session_steer` takes, in UTF-8 bytes: one fenced message body.
 pub const MAX_STEER_TEXT_BYTES: usize = 2_048;
 
+/// One word for what an agent is doing now (`TASK-333.44`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Presence {
+    Idle,
+    Working,
+    Blocked,
+    Offline,
+}
+
+/// What an agent is blocked on, with the ID a reader links to (`TASK-333.44`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Blocker {
+    /// Waiting on a required ask; the target is `None` when the office has no member for it.
+    Ask {
+        target_member_id: Option<String>,
+        ask_id: String,
+    },
+    Approval {
+        approval_id: String,
+        tool: String,
+    },
+    Stall,
+    RecoveryRequired {
+        reason: String,
+    },
+}
+
+impl SessionView {
+    /// The one authoritative blocker, most severe first: recovery, stall, approval, ask.
+    pub fn blocker(&self) -> Option<Blocker> {
+        if self.recovery_required {
+            let reason = self.last_error.clone();
+            return Some(Blocker::RecoveryRequired {
+                reason: reason.unwrap_or_else(|| "the last turn was interrupted".to_owned()),
+            });
+        }
+        if self.stall_locked {
+            return Some(Blocker::Stall);
+        }
+        if let Some(a) = self.pending_approvals.first() {
+            return Some(Blocker::Approval {
+                approval_id: a.approval_id.clone(),
+                tool: a.tool.clone(),
+            });
+        }
+        self.suspended_on_asks.first().map(|ask_id| Blocker::Ask {
+            target_member_id: self.waiting_for_member_id.clone(),
+            ask_id: ask_id.clone(),
+        })
+    }
+
+    /// Presence and blocker together, so every read derives them the same way. A stopped
+    /// session is offline.
+    pub fn status(&self) -> (Presence, Option<Blocker>) {
+        let blocker = self.blocker();
+        let presence = match self.state {
+            _ if blocker.is_some() => Presence::Blocked,
+            SessionState::Starting | SessionState::Running | SessionState::Stopping => {
+                Presence::Working
+            }
+            SessionState::Stopped => Presence::Offline,
+            _ => Presence::Idle,
+        };
+        (presence, blocker)
+    }
+}
+
 /// Result of `member.session_inspect` (also backing `agent-os session inspect` / CLI-9).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionInspectResult {
     pub session: SessionView,
+    pub presence: Presence,
+    /// Absent when the agent is not blocked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blocker: Option<Blocker>,
     pub accepted_commands_count: u64,
     pub spec_hash: String,
+}
+
+impl SessionInspectResult {
+    /// Derives `presence` and `blocker` from `session`, so they never disagree with it.
+    pub fn new(session: SessionView, accepted_commands_count: u64, spec_hash: String) -> Self {
+        let (presence, blocker) = session.status();
+        Self {
+            presence,
+            blocker,
+            session,
+            accepted_commands_count,
+            spec_hash,
+        }
+    }
 }
 
 /// One effective permission grant or deny rule returned by `member.session_grants` (CLI-10).
@@ -515,6 +602,11 @@ pub struct SessionSummaryView {
     pub subagent_count: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preview: Option<String>,
+    /// Live row only: the session's presence and blocker (`TASK-333.44`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub presence: Option<Presence>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blocker: Option<Blocker>,
 }
 
 /// Result of `member.session_list`.

@@ -64,6 +64,14 @@ fn c6_required_ask_suspends_on_turn_end_survives_restart_and_resumes_same_sessio
         .unwrap();
     assert_eq!(inspected.session.state, SessionState::Suspended);
     assert_eq!(inspected.session.suspended_on_asks, vec!["ask-req-1"]);
+    assert_eq!(inspected.presence, org_proto::sessions::Presence::Blocked);
+    assert_eq!(
+        inspected.blocker,
+        Some(org_proto::sessions::Blocker::Ask {
+            target_member_id: Some(fx.owner_id.clone()),
+            ask_id: "ask-req-1".into(),
+        })
+    );
     let orig_rsid = inspected.session.runtime_session_id.clone();
     assert!(orig_rsid.is_some());
 

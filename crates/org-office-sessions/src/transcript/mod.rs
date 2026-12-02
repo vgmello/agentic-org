@@ -144,6 +144,8 @@ pub fn list_agent_sessions(
             size_bytes: item.size_bytes,
             subagent_count: item.subagent_files.len() as u32,
             preview,
+            presence: None,
+            blocker: None,
         };
         redact::redact_summary(&mut view, active_secrets);
         sessions.push(view);
