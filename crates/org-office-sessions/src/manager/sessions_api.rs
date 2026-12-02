@@ -443,19 +443,26 @@ impl SessionManager {
             .into_iter()
             .map(zeroize::Zeroizing::new)
             .collect();
-        let Ok(Some(exec)) = self.office.load_agent_execution(employee_id) else {
-            return secrets;
+        // An unconfigured member runs on whichever profile is the sole ready one at launch, which
+        // can change before a later read, so redact every connection's secrets.
+        let conn_ids: Vec<_> = match self.office.load_agent_execution(employee_id) {
+            Ok(Some(exec)) => match self
+                .office
+                .load_model_profile(exec.model_profile_id.as_str())
+            {
+                Ok(Some(prof)) => prof
+                    .generated_for_connection_id
+                    .into_iter()
+                    .chain(prof.connection_ids)
+                    .collect(),
+                _ => return secrets,
+            },
+            Ok(None) => match self.office.load_provider_connections() {
+                Ok(conns) => conns.into_iter().map(|c| c.id).collect(),
+                Err(_) => return secrets,
+            },
+            Err(_) => return secrets,
         };
-        let Ok(Some(prof)) = self
-            .office
-            .load_model_profile(exec.model_profile_id.as_str())
-        else {
-            return secrets;
-        };
-        let conn_ids = prof
-            .generated_for_connection_id
-            .iter()
-            .chain(prof.connection_ids.iter());
         for conn_id in conn_ids {
             if let Ok(Some(raw)) = self.enrollment.vault().load_unwrapped(conn_id.as_str()) {
                 crate::host_auth::collect_vault_redaction_secrets(&raw, &mut secrets);
