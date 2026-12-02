@@ -135,14 +135,15 @@
 		};
 	}
 
+	// `_attempt` is read only by the `$derived` call below: a new retry attempt yields a new
+	// attachment function, so `{@attach}` tears down the old load and starts a fresh one.
 	function watchBlob(
 		targetOrg: string,
 		targetId: string,
-		attempt: number,
+		_attempt: number,
 		observeVisibility: boolean,
 		revalidate: boolean
 	) {
-		void attempt;
 		const load = loadAttachmentBlob(targetOrg, targetId, revalidate);
 		return (node: HTMLElement) => {
 			if (!observeVisibility || typeof IntersectionObserver === 'undefined') return load();
