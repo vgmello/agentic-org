@@ -6,6 +6,7 @@
 //! resume when `(same_runtime && same_workspace && same_spec_hash)` still holds (guarding
 //! runtimes with `resume_ignores_cwd: true` / `resume_applies_instructions: false`).
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 
@@ -36,6 +37,10 @@ pub struct SessionAffinityRecord {
     pub employee_id: String,
     #[serde(default)]
     pub entries: Vec<SessionAffinityEntry>,
+    /// The conversation each partition (`""` when unpartitioned) resumes on its next cold start,
+    /// saved when its idle session hibernates or the host shuts down (`TASK-333.35`).
+    #[serde(default)]
+    pub resumable: BTreeMap<String, SessionAffinityEntry>,
     pub updated_at: String,
 }
 
@@ -45,6 +50,7 @@ impl SessionAffinityRecord {
             version: 1,
             employee_id: employee_id.to_owned(),
             entries: Vec::new(),
+            resumable: BTreeMap::new(),
             updated_at: rfc3339_now(),
         }
     }
@@ -70,13 +76,68 @@ impl SessionStore {
         if entry.runtime_session_id.trim().is_empty() {
             return Ok(());
         }
+        self.update_affinity(employee_id, |record| {
+            record.upsert(entry);
+            true
+        })
+    }
+
+    /// Saves the conversation `partition` resumes on its next cold start.
+    pub fn save_resumable_session(
+        &self,
+        employee_id: &str,
+        partition: &str,
+        entry: SessionAffinityEntry,
+    ) -> io::Result<()> {
+        if entry.runtime_session_id.trim().is_empty() {
+            return Ok(());
+        }
+        self.update_affinity(employee_id, |record| {
+            record.resumable.insert(partition.to_owned(), entry);
+            true
+        })
+    }
+
+    /// Removes and returns the conversation saved for `partition`: one start consumes it, so a
+    /// refused or failed resume is never retried.
+    pub fn take_resumable_session(
+        &self,
+        employee_id: &str,
+        partition: &str,
+    ) -> io::Result<Option<SessionAffinityEntry>> {
+        let mut taken = None;
+        self.update_affinity(employee_id, |record| {
+            taken = record.resumable.remove(partition);
+            taken.is_some()
+        })?;
+        Ok(taken)
+    }
+
+    /// Forgets every saved conversation of `employee_id` (an explicit stop starts fresh).
+    pub fn clear_resumable_sessions(&self, employee_id: &str) -> io::Result<()> {
+        self.update_affinity(employee_id, |record| {
+            let had = !record.resumable.is_empty();
+            record.resumable.clear();
+            had
+        })
+    }
+
+    /// Applies `f` to the employee's record and writes it back when `f` reports a change.
+    fn update_affinity(
+        &self,
+        employee_id: &str,
+        f: impl FnOnce(&mut SessionAffinityRecord) -> bool,
+    ) -> io::Result<()> {
         let _guard = self.lock.lock().unwrap_or_else(|p| p.into_inner());
         let dir = self.employee_dir(employee_id)?;
-        ensure_owner_dirs_synced(&self.sessions_root, &dir)?;
         let path = self.session_affinity_path(employee_id)?;
         let mut record = read_optional_json::<SessionAffinityRecord>(&path)?
             .unwrap_or_else(|| SessionAffinityRecord::empty(employee_id));
-        record.upsert(entry);
+        if !f(&mut record) {
+            return Ok(());
+        }
+        record.updated_at = rfc3339_now();
+        ensure_owner_dirs_synced(&self.sessions_root, &dir)?;
         write_atomic_json_durable(&path, &record)
     }
 

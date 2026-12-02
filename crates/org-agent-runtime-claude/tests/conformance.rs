@@ -2573,3 +2573,28 @@ fn plan_mode_launches_in_default_with_scrub_and_disallows_edit_tools() {
         assert_eq!(allowed(&spec), None, "workspace suffix {bad:?}");
     }
 }
+
+/// An exit before the handshake of a resumed launch reports `ResumeFailed`, so the office starts
+/// fresh; a fresh launch's early exit stays `Other` (`TASK-333.35`).
+#[test]
+fn early_exit_of_resumed_launch_is_resume_failed() {
+    let runtime = ClaudeRuntime::new();
+    let spec = sample_spec();
+    let now = Instant::now();
+    let exit = ExitInfo {
+        code: Some(1),
+        signal: None,
+    };
+    let mut ctx = sample_ctx();
+    ctx.resume = ctx.new_session_id.take();
+    for (ctx, resumed) in [(ctx, true), (sample_ctx(), false)] {
+        let (_, mut session) = runtime.plan_session(&spec, &ctx).unwrap();
+        let _ = session.start(now);
+        let out = session.on_exit(exit.clone(), now);
+        assert!(out.iter().any(|o| match o {
+            Output::Event(SessionEvent::StartFailed { reason }) =>
+                matches!(reason, StartFailure::ResumeFailed { .. }) == resumed,
+            _ => false,
+        }));
+    }
+}

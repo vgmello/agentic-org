@@ -293,6 +293,19 @@ pub(super) fn handle_event(
             );
             state.last_error = Some(format!("start failed: {reason:?}"));
             state.state = SessionState::Stopped;
+            // A conversation that cannot be resumed is retried once as a fresh session with the
+            // same input: the relaunch never resumes, its saved ID was consumed (`TASK-333.35`).
+            if matches!(reason, org_agent_runtime::StartFailure::ResumeFailed { .. }) {
+                let turns = loop_state.take_queued_turns();
+                state.dequeue_turns(turns.len());
+                let (objective, attachment_ids) = merge_queued_turns(turns);
+                loop_state.failover_pending = Some(super::commands::build_stale_failover_request(
+                    ctx,
+                    objective,
+                    attachment_ids,
+                    "resume_failed",
+                ));
+            }
             // A failed start ends the run: leave the loop so `finish_pump` -> `finalize_child`
             // (the pump's teardown path) reaps the child, clears the active turn and settles
             // the permit, exactly as for stop/crash (TASK-333.2, rules §2).

@@ -221,8 +221,12 @@ pub(super) fn dispatch_next_turn(
         PermitCheck::StaleWarm => {
             let (objective, attachment_ids) =
                 merge_queued_turns(take_pending_turns(ctx, loop_state));
-            loop_state.failover_pending =
-                Some(build_stale_failover_request(ctx, objective, attachment_ids));
+            loop_state.failover_pending = Some(build_stale_failover_request(
+                ctx,
+                objective,
+                attachment_ids,
+                "warm_route_stale",
+            ));
             loop_state.stop_requested = true;
             return;
         }

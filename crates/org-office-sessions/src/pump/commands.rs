@@ -41,6 +41,7 @@ pub(super) fn build_stale_failover_request(
     ctx: &PumpContext,
     objective: String,
     attachment_ids: Vec<String>,
+    reason: &'static str,
 ) -> FailoverRequest {
     FailoverRequest {
         employee_id: ctx.employee_id.clone(),
@@ -53,7 +54,7 @@ pub(super) fn build_stale_failover_request(
         tried_connections: Vec::new(),
         oauth_refresh_attempted: false,
         oauth_token_fp: ctx.oauth_token_fp.clone(),
-        reason: "warm_route_stale",
+        reason,
         rate_limit_resets_at: None,
         stop_epoch: ctx.stop_epoch,
         partition: ctx.partition_key(),
@@ -147,8 +148,12 @@ pub(super) fn finalize_drained_stop(
         Some(true) if loop_state.has_queued_turns() => {
             let (objective, attachment_ids) =
                 merge_queued_turns(take_pending_turns(ctx, loop_state));
-            loop_state.failover_pending =
-                Some(build_stale_failover_request(ctx, objective, attachment_ids));
+            loop_state.failover_pending = Some(build_stale_failover_request(
+                ctx,
+                objective,
+                attachment_ids,
+                "warm_route_stale",
+            ));
         }
         Some(_) => {
             loop_state.failover_pending = None;
