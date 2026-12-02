@@ -17,7 +17,7 @@ Every automated claim below is verified fail-closed by `src/lib/platform/tooling
 | --- | --- | --- |
 | New / unlisted production files (tracked or untracked) | **`<= 500` lines** | `file-size-ratchet.test.ts` (vs. `merge-base origin/v1`) |
 | Existing legacy files `501–700` lines | **may never grow** | `file-size-ratchet.test.ts` (base comparison) |
-| Legacy files `> 700` lines (`large-files.allow`) | **`0` entries** (shrink-only; never re-add) | `file-size-ratchet.test.ts` + CI `ui-large-files-list` |
+| Legacy files `> 700` lines (`large-files.allow`) | **`0` entries** (shrink-only; never re-add) | `file-size-ratchet.test.ts` (run locally; also the deferred CI `ui-large-files-list` job) |
 | Plain `.css` imports (incl. `?inline`/`?raw`) & `<style>@import` outside `src/lib/styles/**` & root `+layout.svelte` | **banned** (breaks Svelte CSS scoping & `css_unused_selector`) | `eslint.config.js` + `file-size-ratchet.test.ts` |
 
 - Count includes `<style>` blocks (`\n` count + trailing line). Never move `<style>` into an imported `.css` file to dodge the cap.
