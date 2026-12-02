@@ -9,10 +9,11 @@ use org_proto::sessions::SessionState;
 use crate::instructions::{compose_turn_objective, TurnTrigger};
 
 use super::approval::{apply_approval_resolution, notify_approval_changed, record_stop_note};
+use super::build_stale_failover_request;
 use super::controls::{request_interrupt, steer};
 use super::events::apply_outputs;
 use super::queue::{merge_queued_turns, QueuedTurn};
-use super::{FailoverRequest, PumpCommand, PumpContext, PumpLoopState};
+use super::{PumpCommand, PumpContext, PumpLoopState};
 
 pub(super) fn release_active_permit(ctx: &PumpContext) {
     let taken = ctx
@@ -34,31 +35,6 @@ pub(super) fn mark_active_permit_release_pending(ctx: &PumpContext) {
     if let (Some((permit_id, _)), Some(cb)) = (taken, ctx.hooks.on_permit_release_pending.as_ref())
     {
         cb(&permit_id);
-    }
-}
-
-pub(super) fn build_stale_failover_request(
-    ctx: &PumpContext,
-    objective: String,
-    attachment_ids: Vec<String>,
-    reason: &'static str,
-) -> FailoverRequest {
-    FailoverRequest {
-        employee_id: ctx.employee_id.clone(),
-        failed_run_id: ctx.run_id.clone(),
-        failed_connection_id: ctx.connection_id.clone().unwrap_or_default(),
-        objective,
-        attachment_ids,
-        workspace: ctx.workspace.clone(),
-        task_ref: ctx.task_ref.clone(),
-        tried_connections: Vec::new(),
-        oauth_refresh_attempted: false,
-        oauth_token_fp: ctx.oauth_token_fp.clone(),
-        reason,
-        rate_limit_resets_at: None,
-        stop_epoch: ctx.stop_epoch,
-        partition: ctx.partition_key(),
-        turn_override: ctx.turn_override.clone(),
     }
 }
 

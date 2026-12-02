@@ -2590,7 +2590,7 @@ fn early_exit_of_resumed_launch_is_resume_failed() {
     for (ctx, resumed) in [(ctx, true), (sample_ctx(), false)] {
         let (_, mut session) = runtime.plan_session(&spec, &ctx).unwrap();
         let _ = session.start(now);
-        let out = session.on_exit(exit.clone(), now);
+        let out = session.on_exit(exit, now);
         assert!(out.iter().any(|o| match o {
             Output::Event(SessionEvent::StartFailed { reason }) =>
                 matches!(reason, StartFailure::ResumeFailed { .. }) == resumed,

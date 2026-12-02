@@ -299,7 +299,7 @@ pub(super) fn handle_event(
                 let turns = loop_state.take_queued_turns();
                 state.dequeue_turns(turns.len());
                 let (objective, attachment_ids) = merge_queued_turns(turns);
-                loop_state.failover_pending = Some(super::commands::build_stale_failover_request(
+                loop_state.failover_pending = Some(super::build_stale_failover_request(
                     ctx,
                     objective,
                     attachment_ids,
