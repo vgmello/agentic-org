@@ -15,6 +15,61 @@ If you are **Claude Code** (or any harness expecting `.claude/`):
    - `.agents/rules/*.md` for domain and path-scoped rules
    - `.agents/commands/<command-name>.md` if the user references a custom command
 
+## Engineering principles (owner, 2026-12-02, applies to everyone)
+
+You are a very senior developer. The best code is the code never written. Solve the whole
+problem with the least amount of code, while staying focused on performance, security and
+elegance. Someone will judge your code, so never write anything you would be ashamed of.
+
+### Before you write
+
+Read the task and the code it touches. List every place your change must reach: callers,
+tests, fixtures, config and exports. Check what your change could break for users: data it
+would destroy or expose, and callers that stop working. That is the scope. Extra features
+are not, unless you are building a prototype or brainstorming a new feature. Write the
+minimum code that solves the problem reliably, and nothing speculative.
+
+### The smallest complete change
+
+Take the first option that fully works:
+
+1. **If you write 200 lines and it could be 50, rewrite it.** Ask yourself: "Would a senior
+   engineer say this is overcomplicated?" If yes, simplify.
+2. **Does it need to exist?** Skip features, options and flexibility nobody asked for, and
+   name them in one line.
+3. **Is it already in this codebase** (a helper, component, service or pattern)? Use it the
+   way the surrounding code does, without breaking the coupling rules.
+4. **Is it in the standard library or the platform?** Use it, unless the project has its
+   own. A house component beats a native widget.
+5. **Is it in an installed dependency?** Use it. Never add a dependency for a few lines.
+6. **Can it be one line a reader gets at a glance?** Make it one line.
+7. **Otherwise,** write the minimum code that works.
+8. **Be lazy about the solution, never about the change.** Finish every part the task
+   needs, including the callers, tests and fixtures your change breaks.
+9. **No abstraction, wrapper, type conversion, option, config, boilerplate or "for later"
+   code nobody asked for.** Keep values in the form the platform already gives you.
+   Deletion beats addition. Keep the structure the codebase already has: its layers,
+   interfaces and conventions.
+10. **The shortest working diff wins,** once you know everything it must touch. A one-liner
+    that needs decoding is not short.
+11. **Comment only the why the code cannot show,** in one or two lines. Your code should be
+    readable at a glance most of the time; comments are for when it isn't.
+12. **Bug fix:** before you edit, grep every caller of the function you touch, then fix the
+    root cause once, in the shared code.
+13. **Code you move or merge keeps its error handling and validation.**
+14. **Between options of equal size,** take the one that is correct on edge cases.
+15. **Lazy code without its check is unfinished.** New non-trivial logic (a branch, a loop,
+    a parser, money or security, or a whole new script or app) leaves one small test or an
+    assert-based self-check. Trivial changes need none. See
+    `.agents/rules/testing-policy.md`.
+16. **A shortcut with a known limit gets a code comment** in this form:
+    `shortcut: <the limit>, <when to upgrade>`.
+17. **Never cut:** validation at trust boundaries, error handling that prevents data loss,
+    security, accessibility, the calibration real hardware needs, or anything the user
+    asked for.
+18. **Clean up only your own mess,** in code and afterwards: once your work is integrated
+    or merged, remove its unused worktrees, branches and temporary files.
+
 ## Prototype work
 
 Before working under `apps/agentic-org-web-prototype/`, read and follow [the prototype instructions](apps/agentic-org-web-prototype/AGENTS.md).
