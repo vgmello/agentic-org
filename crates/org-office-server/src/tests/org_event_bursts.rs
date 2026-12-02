@@ -100,15 +100,48 @@ pub(super) fn create_task(office: &Office, actor: &str, team_id: &str, title: &s
     task_id
 }
 
+/// Prepares all events through a fixed native boundary for receiver/snapshot assertions.
+/// Ordinary publication ticks may yield after one entry, including a filtered entry.
+pub(super) fn publish_hq_journal(hq: &Office) {
+    hq.sync_store().unwrap();
+    let target = hq.store_for_test().status().confirmed;
+    let mut through = hq.register_replication_consumer("org-sync-hq").unwrap();
+    while through < target {
+        hq.sync_org_journal_to_replication().unwrap();
+        let next = hq
+            .store_for_test()
+            .consumer_watermark("org-sync-hq")
+            .unwrap();
+        assert!(
+            next > through,
+            "journal publication made no progress toward {target}"
+        );
+        through = next;
+    }
+}
+
 /// HQ publishes its committed journal and returns its events after `after`. A task create
 /// inside the office's reserved number block is answered `committed` (`ADR-0019`): HQ
 /// publishes it once it is flushed and confirmed, which the sync waits for.
 pub(super) fn hq_events_after(hq: &Office, after: Position) -> Vec<OrgEvent> {
-    hq.sync_store().unwrap();
-    hq.sync_org_journal_to_replication().unwrap();
+    publish_hq_journal(hq);
     hq.replication()
         .org_events_after(after.epoch.get(), after.seq)
         .unwrap()
+}
+
+/// Prepares all local work through a fixed native boundary before outbox assertions.
+pub(super) fn publish_satellite_journal(sat: &Office) {
+    sat.sync_store().unwrap();
+    let target = sat.store_for_test().status().confirmed;
+    let consumer = "org-sync-work-outbox";
+    let mut through = sat.register_replication_consumer(consumer).unwrap();
+    while through < target {
+        sat.sync_satellite_work_outbox().unwrap();
+        let next = sat.store_for_test().consumer_watermark(consumer).unwrap();
+        assert!(next > through, "work publication stalled before {target}");
+        through = next;
+    }
 }
 
 pub(super) fn sat_position(sat: &Office) -> Position {

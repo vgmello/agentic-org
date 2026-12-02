@@ -44,7 +44,7 @@ impl ReadOp for ReadCallerAuthority {
         let Some(caller) = read.employee(&self.caller)? else {
             return Ok(CallerAuthority::default());
         };
-        let owner = crate::organization::owner::effective_owner_id(read, &self.owner)?;
+        let owner = self.owner.clone();
         let active = caller.status == EmployeeStatus::Active;
         Ok(CallerAuthority {
             active,
@@ -70,7 +70,7 @@ impl ReadOp for ReadCallerMayHireInto {
         let Some(caller) = read.employee(&self.caller)? else {
             return Ok(false);
         };
-        let owner = crate::organization::owner::effective_owner_id(read, &self.owner)?;
+        let owner = self.owner.clone();
         authority::may_hire_into(read, &owner, &caller, &self.team)
     }
 }
@@ -140,7 +140,7 @@ impl ReadOp for ReadMemberReference {
     type Out = Option<String>;
 
     fn read<S: TasksRead>(self, read: &S) -> Result<Self::Out, StoreError> {
-        let owner = crate::organization::owner::effective_owner_id(read, &self.owner)?;
+        let owner = self.owner.clone();
         let employees = read.employees()?;
         Ok(
             crate::messaging::access::resolve_employee(&employees, &owner, &self.reference)

@@ -34,7 +34,7 @@ pub use mailbox_state::{
     LocalTransitionInput, MailboxCheckNotifyOp, MailboxDeferOp, MailboxUnsnoozeOp,
     MailboxUpdateStateOp, NotifyCandidateOut,
 };
-pub use org_feed::OrgChangesAfterRead;
+pub use org_feed::{OrgChangesAfterRead, OrgReplayCanResumeRead};
 
 fn storage_refusal(msg: &str) -> Refusal {
     api_refusal(ErrorCode::StorageError, msg)

@@ -26,14 +26,14 @@ impl OfficeOrgFeed {
 impl OrgFeed for OfficeOrgFeed {
     fn head(&self) -> Result<Position, String> {
         self.office
-            .org_snapshot()
-            .map(|s| s.position)
+            .org_position()
             .map_err(|e| crate::logged("feed.head", &e))
     }
 
     fn can_resume_from(&self, after: Position) -> Result<bool, String> {
-        let head = self.head()?;
-        Ok(after.epoch == head.epoch && after.seq <= head.seq)
+        self.office
+            .can_resume_org_changes(after)
+            .map_err(|e| crate::logged("feed.can_resume_from", &e))
     }
 
     fn changes_after(&self, after: Position, limit: usize) -> Result<Vec<OrgChangedData>, String> {
@@ -50,3 +50,6 @@ impl OrgFeed for OfficeOrgFeed {
         self.wake.wait(seen, timeout)
     }
 }
+
+#[cfg(test)]
+mod tests;

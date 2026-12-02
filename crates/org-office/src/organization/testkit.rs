@@ -20,6 +20,8 @@ use super::{
     },
 };
 
+mod replay;
+
 /// The family's tables in the memory engine, mirroring SQLite's immutability and
 /// registered-subscription triggers so dual-engine parity holds under test.
 #[derive(Clone, Default, Debug)]
@@ -191,6 +193,18 @@ macro_rules! map_read {
 macro_rules! memory_read {
     ($($view:ty),+) => {$(
         impl OrganizationRead for $view {
+            fn org_receipts_after(&self, after_seq: u64, limit: usize) -> Result<Vec<org_store::Receipt>, EngineError> {
+                Ok(replay::page(self.receipts()?, after_seq, limit))
+            }
+            fn org_replay_state(&self) -> Result<super::replay::ReplayState, EngineError> {
+                Ok(replay::state(self.receipts()?, self.generation()?))
+            }
+            fn hq_office(&self) -> Result<Option<Office>, EngineError> {
+                read(self.table(), |t| t.offices.values().find(|office| office.role == super::records::OfficeRole::Hq).cloned())
+            }
+            fn hired_agent_office(&self, employee: &Id) -> Result<Option<Id>, EngineError> {
+                read(self.table(), |t| replay::hired_agent_office(t, employee))
+            }
             fn organization(&self) -> Result<Option<Organization>, EngineError> { read(self.table(), |t| t.organization.clone()) }
             fn repositories(&self) -> Result<Vec<Repository>, EngineError> { read(self.table(), |t| t.repositories.clone()) }
             fn office_codes(&self) -> Result<Vec<OfficeCode>, EngineError> { read(self.table(), |t| t.office_codes.clone()) }

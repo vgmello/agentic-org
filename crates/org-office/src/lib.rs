@@ -56,6 +56,7 @@ pub mod organization_family {
     };
     pub use crate::organization::projector::OrganizationFiles;
     pub use crate::organization::records;
+    pub use crate::organization::replay;
     #[cfg(any(test, feature = "testkit"))]
     pub use crate::organization::testkit;
     /// The native protocol's side: `org.snapshot` from the records and organization commands

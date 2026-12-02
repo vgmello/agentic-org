@@ -247,7 +247,20 @@ impl MemoryTx {
     }
 }
 
+impl MemoryTx {
+    /// Receipt evidence for family-specific test adapters; never a production read port.
+    pub fn receipts(&self) -> Result<impl Iterator<Item = &Receipt>, EngineError> {
+        self.alive()?;
+        Ok(self.state.receipts.values())
+    }
+}
+
 impl MemorySnapshot {
+    /// Receipt evidence for family-specific test adapters; never a production read port.
+    pub fn receipts(&self) -> Result<impl Iterator<Item = &Receipt>, EngineError> {
+        Ok(self.0.receipts.values())
+    }
+
     pub fn table<T: FamilyTable>(&self) -> Option<&T> {
         self.0.table()
     }
@@ -268,18 +281,6 @@ impl CoreRead for MemorySnapshot {
 
     fn receipt(&self, id: &Id) -> Result<Option<Receipt>, EngineError> {
         Ok(self.0.receipts.get(id).cloned())
-    }
-
-    fn list_receipts_by_prefix(&self, prefix: &str) -> Result<Vec<Receipt>, EngineError> {
-        let mut out: Vec<Receipt> = self
-            .0
-            .receipts
-            .values()
-            .filter(|r| r.kind.starts_with(prefix))
-            .cloned()
-            .collect();
-        out.sort_by(|a, b| a.ordinal.cmp(&b.ordinal).then_with(|| a.id.cmp(&b.id)));
-        Ok(out)
     }
 }
 
@@ -302,19 +303,6 @@ impl CoreRead for MemoryTx {
     fn receipt(&self, id: &Id) -> Result<Option<Receipt>, EngineError> {
         self.alive()?;
         Ok(self.state.receipts.get(id).cloned())
-    }
-
-    fn list_receipts_by_prefix(&self, prefix: &str) -> Result<Vec<Receipt>, EngineError> {
-        self.alive()?;
-        let mut out: Vec<Receipt> = self
-            .state
-            .receipts
-            .values()
-            .filter(|r| r.kind.starts_with(prefix))
-            .cloned()
-            .collect();
-        out.sort_by(|a, b| a.ordinal.cmp(&b.ordinal).then_with(|| a.id.cmp(&b.id)));
-        Ok(out)
     }
 }
 

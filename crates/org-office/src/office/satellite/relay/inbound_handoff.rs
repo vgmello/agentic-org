@@ -114,8 +114,7 @@ fn decide_apply_relayed_handoff_accept(
     use crate::organization::records::EmployeeStatus;
     use org_store::{Ack, Change, Refusal};
 
-    let owner = crate::organization::owner::effective_owner_id(view, &req.owner)
-        .map_err(|_| Refusal::invalid("resolve organization owner"))?;
+    let owner = req.owner.clone();
     let employees = view
         .employees()
         .map_err(|_| Refusal::invalid("read employees"))?;

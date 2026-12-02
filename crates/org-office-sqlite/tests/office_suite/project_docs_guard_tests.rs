@@ -25,6 +25,24 @@ use org_office::projects::records::{encode_project, project_path};
 use org_office::testkit_support::store_open::{EngineChoice, OfficeEngine, StoreOp};
 use org_office::TestSatellite;
 
+/// Exercise every payload through the fixed confirmed boundary, even when a tick yields.
+fn publish_hq_journal(office: &org_office::Office) -> usize {
+    office.sync_store().unwrap();
+    let target = office.store_for_test().status().confirmed;
+    let mut through = office.register_replication_consumer("org-sync-hq").unwrap();
+    let mut published = 0;
+    while through < target {
+        published += office.sync_org_journal_to_replication().unwrap();
+        let next = office
+            .store_for_test()
+            .consumer_watermark("org-sync-hq")
+            .unwrap();
+        assert!(next > through, "publication stalled before {target}");
+        through = next;
+    }
+    published
+}
+
 /// A `side` x `side` PNG of incompressible noise: its sanitized copy is about `3 * side²` bytes.
 fn noise_png(side: u32) -> Vec<u8> {
     let mut state: u32 = 0x9e37_79b9;
@@ -310,7 +328,7 @@ fn media_and_the_index_stay_inside_one_org_sync_payload_or_are_too_large() {
     assert!(near.len() <= DOC_MEDIA_MAX_BYTES);
     let kept = ok(put(media_params(&fx.project, "near.png", &near))).media;
     assert!(kept.bytes <= DOC_MEDIA_MAX_BYTES as u64);
-    assert!(fx.office.sync_org_journal_to_replication().unwrap() > 0);
+    assert!(publish_hq_journal(&fx.office) > 0);
 
     // Documents with long titles and summaries until the index would pass 256 KiB.
     let mut created = 0usize;
@@ -334,7 +352,7 @@ fn media_and_the_index_stay_inside_one_org_sync_payload_or_are_too_large() {
     let on_disk = std::fs::metadata(index_file(&fx)).unwrap().len();
     assert!(on_disk <= INDEX_MAX_BYTES as u64, "{on_disk}");
     assert_eq!(index(&fx, &fx.owner).documents.len(), created);
-    assert!(fx.office.sync_org_journal_to_replication().unwrap() > 0);
+    assert!(publish_hq_journal(&fx.office) > 0);
     let fx = reopen(fx).expect("the capped tree rebuilds");
     assert_eq!(index(&fx, &fx.owner).documents.len(), created);
     fx.office.close().unwrap();
