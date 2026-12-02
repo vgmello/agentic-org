@@ -515,7 +515,6 @@ fn a_change_after_the_first_load_replays_from_its_org_position() {
             2,
             &TeamCreateParams {
                 command_id: cmd_id.clone(),
-                team_id: uuidv7(21),
                 name: "Platform".into(),
                 owner_team_id: Some(top_team),
             },
