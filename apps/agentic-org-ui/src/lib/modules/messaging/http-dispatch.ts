@@ -50,7 +50,8 @@ export function conversationListingIds(result: Rec): Set<string> {
 	const ids = new Set<string>();
 	// The Office contract is an unpaginated inventory. Unrecognized or broken shapes
 	// cannot establish that an earlier conversation was withdrawn.
-	if (Array.isArray(result.conversations) && Object.keys(result).length === 1) {
+	const known = ['conversations', 'org_position', 'messaging_position'];
+	if (Array.isArray(result.conversations) && Object.keys(result).every((k) => known.includes(k))) {
 		for (const entry of result.conversations) {
 			const record = asRec(entry);
 			const id = asStr(record?.id);

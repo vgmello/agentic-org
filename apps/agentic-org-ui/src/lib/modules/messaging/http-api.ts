@@ -1,4 +1,5 @@
 import { asRec, asStr } from '$lib/platform/http/decode';
+import { readFeedPositions } from '$lib/platform/http/event-cursor';
 import type { GatewayHttpTransport } from '$lib/platform/http/gateway-errors';
 import type { ChatApi, LinkedChatThread } from './api';
 import {
@@ -19,7 +20,7 @@ import type { ChatAccepted, ChatCall, ChatCallStatus, ChatRefusal, ChatSnapshot 
 
 export interface HttpChatApiOptions {
 	http: GatewayHttpTransport;
-	subscribe?: (organizationId: string, listener: () => void) => () => void;
+	subscribe?: ChatApi['subscribe'];
 	viewerId?: (organizationId: string) => string | undefined;
 	sessionGeneration?: () => number;
 }
@@ -164,16 +165,25 @@ export function createHttpChatApi({
 			}
 			throw CONVERSATIONS_CHANGED;
 		};
-		const [convRes, chanRes] = await Promise.all([
-			safeRead(http, `${base}/conversations`, 'Conversations could not be loaded.', signal, () =>
-				denyInventory(knownConversationIds ?? [], notifyDenial)
-			),
-			safeRead(http, `${base}/channels`, 'Channels could not be loaded.', signal).catch((err) => {
-				if (signal?.aborted) throw err;
-				return { channels: [] };
-			})
-		]);
+		// Channels are read after the conversations so the conversations' feed positions cover them.
+		const convRes = await safeRead(
+			http,
+			`${base}/conversations`,
+			'Conversations could not be loaded.',
+			signal,
+			() => denyInventory(knownConversationIds ?? [], notifyDenial)
+		);
+		const chanRes = await safeRead(
+			http,
+			`${base}/channels`,
+			'Channels could not be loaded.',
+			signal
+		).catch((err) => {
+			if (signal?.aborted) throw err;
+			return { channels: [] };
+		});
 		ensureCurrent();
+		const positions = readFeedPositions(convRes);
 		const listedIds = conversationListingIds(convRes);
 		const { conversations, joinedIds, readAt, lastReadByConv, pinnedIds } = mergeConversations(
 			convRes,
@@ -305,6 +315,7 @@ export function createHttpChatApi({
 			sample: false,
 			office_running: true,
 			listedConversationIds: [...listedIds],
+			positions,
 			...optField('directory', directory),
 			...optField('linkedThreadError', linkedThreadError),
 			...(failed.size ? { historyErrors: Object.fromEntries(failed) } : {})
@@ -418,14 +429,14 @@ export function createHttpChatApi({
 			};
 		},
 
-		subscribe(organizationId: string, listener: () => void): () => void {
+		subscribe(organizationId, positions, listener): () => void {
 			let set = localListeners.get(organizationId);
 			if (!set) {
 				set = new Set();
 				localListeners.set(organizationId, set);
 			}
 			set.add(listener);
-			const stopStream = subscribe?.(organizationId, listener) ?? (() => {});
+			const stopStream = subscribe?.(organizationId, positions, listener) ?? (() => {});
 			return () => {
 				set?.delete(listener);
 				stopStream();

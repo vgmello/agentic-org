@@ -265,14 +265,12 @@
 		media.addEventListener('change', syncCompactPanels);
 		location.openFromUrl();
 		void load();
-		const stop = chatApi.subscribe(organizationId, () => loader.scheduleLiveReload());
 		const timer = setInterval(() => void load(), 30_000);
 		return () => {
 			mounted = false;
 			ui.dispose();
 			location.cancel();
 			loader.dispose();
-			stop();
 			clearInterval(timer);
 			media.removeEventListener('change', syncCompactPanels);
 		};

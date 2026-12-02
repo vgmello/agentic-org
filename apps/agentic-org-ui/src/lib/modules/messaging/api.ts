@@ -1,6 +1,7 @@
 import { appSession } from '$lib/platform/auth/app-session.svelte';
 import { unavailableCall } from '$lib/platform/unavailable-api';
 import { newId } from '$lib/modules/organization/commands';
+import { resumeFeeds, type FeedPositions } from '$lib/platform/http/event-cursor';
 import { createHttpChatApi } from './http-api';
 import type {
 	ChatAccepted,
@@ -34,8 +35,12 @@ export interface ChatApi {
 	): Promise<LinkedChatThread | undefined>;
 	/** Rejects with the error the office gave (a `ChatRefusal`, which `toAppError` passes through). */
 	command(organizationId: string, call: ChatCall): Promise<ChatAccepted>;
-	/** Calls `listener` whenever the conversations change. Returns the way to stop. */
-	subscribe(organizationId: string, listener: () => void): () => void;
+	/** Calls `listener` whenever the conversations change after `positions` (a snapshot's). Returns the way to stop. */
+	subscribe(
+		organizationId: string,
+		positions: FeedPositions | undefined,
+		listener: () => void
+	): () => void;
 	/** What became of a call whose answer was lost, by its change id (`msg.status`, CHAT-40). */
 	status(organizationId: string, changeId: string): Promise<ChatCallStatus>;
 	/** Reports confirmed conversation withdrawals from shared Chat snapshots in this organization. */
@@ -60,7 +65,11 @@ function signedInSession() {
 	return appSession.state.kind === 'signed-in' ? appSession.state.session : undefined;
 }
 
-function subscribeMessagingFeeds(organizationId: string, listener: () => void): () => void {
+function subscribeMessagingFeeds(
+	organizationId: string,
+	positions: FeedPositions | undefined,
+	listener: () => void
+): () => void {
 	const session = signedInSession();
 	if (!session) return () => {};
 	const scope = {
@@ -68,17 +77,12 @@ function subscribeMessagingFeeds(organizationId: string, listener: () => void): 
 		instance_id: session.instance_id,
 		org_id: organizationId
 	};
-	return appSession.controller().subscribeEvents(
-		[
-			{ scope, feed: 'messaging' },
-			{ scope, feed: 'presence' },
-			{ scope, feed: 'organization' }
-		],
-		{
+	return appSession
+		.controller()
+		.subscribeEvents([...resumeFeeds(scope, positions), { scope, feed: 'presence' }], {
 			onChange: () => listener(),
 			onResync: () => listener()
-		}
-	);
+		});
 }
 
 const gatewayChatApi = createHttpChatApi({
@@ -116,8 +120,8 @@ export const chatApi: ChatApi = Object.freeze<ChatApi>({
 		signedInSession()
 			? gatewayChatApi.subscribeConversationDenials(organizationId, listener)
 			: () => {},
-	subscribe: (organizationId, listener) =>
-		signedInSession() ? gatewayChatApi.subscribe(organizationId, listener) : () => {}
+	subscribe: (organizationId, positions, listener) =>
+		signedInSession() ? gatewayChatApi.subscribe(organizationId, positions, listener) : () => {}
 });
 
 export const sender = chatSender(chatApi);

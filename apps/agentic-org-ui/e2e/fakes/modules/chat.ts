@@ -229,7 +229,7 @@ export function createMockChat(
 			);
 			return run;
 		},
-		subscribe(organizationId, listener) {
+		subscribe(organizationId, _positions, listener) {
 			const set = listeners.get(organizationId) ?? new Set();
 			set.add(listener);
 			listeners.set(organizationId, set);
