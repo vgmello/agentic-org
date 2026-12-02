@@ -15,7 +15,7 @@ import {
 	type NewAgentResult,
 	type StepResult
 } from './agent-actions';
-import { newStableId } from './commands';
+import { createdId, newStableId } from './commands';
 import { membersOfTeam } from './model';
 import type { OrgSession } from './session';
 
@@ -53,13 +53,14 @@ export async function createTeam(
 	input: NewTeamInput,
 	nameOf: (id: string) => string = (id) => id
 ): Promise<NewTeamResult> {
-	const teamId = newStableId();
-	const created = await attempt(`Create ${input.name}`, () =>
-		api.command({
+	let teamId = '';
+	const created = await attempt(`Create ${input.name}`, async () => {
+		const reply = await api.command({
 			method: 'team.create',
-			params: { team_id: teamId, name: input.name, owner_team_id: input.ownerTeamId }
-		})
-	);
+			params: { name: input.name, owner_team_id: input.ownerTeamId }
+		});
+		teamId = createdId(reply.id);
+	});
 	if (created.error) return { teamId, created, steps: [] };
 
 	const steps: StepResult[] = [];
@@ -274,19 +275,19 @@ export async function addPerson(
 	input: NewPersonInput,
 	teamName: (id: string) => string = (id) => id
 ): Promise<NewPersonResult> {
-	const memberId = newStableId();
+	let memberId = '';
 	const homeTeamId = input.teamIds[0];
-	const created = await attempt(`Add ${input.name}`, () =>
-		api.command({
+	const created = await attempt(`Add ${input.name}`, async () => {
+		const reply = await api.command({
 			method: 'member.add_person',
 			params: {
-				member_id: memberId,
 				name: input.name,
 				contact: input.contact || undefined,
 				...(homeTeamId ? { home_team_id: homeTeamId } : {})
 			}
-		})
-	);
+		});
+		memberId = createdId(reply.id);
+	});
 	if (created.error) return { memberId, created, steps: [] };
 	const steps: StepResult[] = [];
 	for (const teamId of input.teamIds.slice(1)) {

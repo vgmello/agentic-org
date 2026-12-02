@@ -132,10 +132,10 @@ describe('createHttpOrgApi', () => {
 			{
 				input: {
 					method: 'team.create',
-					params: { team_id: TEAM, name: 'Platform', owner_team_id: PARENT }
+					params: { name: 'Platform', owner_team_id: PARENT }
 				},
 				route: 'teams/create',
-				params: { team_id: TEAM, name: 'Platform', owner_team_id: PARENT }
+				params: { name: 'Platform', owner_team_id: PARENT }
 			},
 			{
 				input: {
@@ -181,7 +181,6 @@ describe('createHttpOrgApi', () => {
 				input: {
 					method: 'member.add_person',
 					params: {
-						member_id: MEMBER,
 						name: 'Ada',
 						contact: 'ada@example.test',
 						handle: 'ada',
@@ -190,7 +189,6 @@ describe('createHttpOrgApi', () => {
 				},
 				route: 'members/add-person',
 				params: {
-					member_id: MEMBER,
 					name: 'Ada',
 					contact: 'ada@example.test',
 					handle: 'ada',
@@ -272,6 +270,14 @@ describe('createHttpOrgApi', () => {
 				params: item.params
 			});
 		}
+		// The office-minted id comes back; a non-string field from the wire is ignored.
+		submit.mockResolvedValueOnce({
+			status: 200,
+			body: { outcome: 'completed', operation_id: OP, result: { id: TEAM, owner_team_id: 7 } }
+		});
+		await expect(
+			api.command(ORG, { method: 'team.create', params: { command_id: OP, name: 'Platform' } })
+		).resolves.toEqual({ status: 'committed', id: TEAM });
 	});
 
 	it('mints canonical lowercase UUIDv7 via calibrated clock when command_id is omitted and rejects ULIDs', async () => {
@@ -352,7 +358,7 @@ describe('createHttpOrgApi', () => {
 		await expect(
 			api.command(ORG, {
 				method: 'team.create',
-				params: { command_id: OP, team_id: TEAM, name: 'Platform', owner_team_id: PARENT }
+				params: { command_id: OP, name: 'Platform', owner_team_id: PARENT }
 			})
 		).rejects.toEqual({
 			source: 'api',

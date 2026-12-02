@@ -57,12 +57,10 @@ fn task103_turn_controls_reach_the_session_manager_under_the_person_and_tess_pol
         .id
         .to_string();
     let top_team = fx.office.org_snapshot().unwrap().teams[0].id.clone();
-    let bob = uuidv7(120);
     let add_bob = Request::new::<org_proto::org::MemberAddPerson>(
         120,
         &org_proto::org::MemberAddPersonParams {
             command_id: uuidv7(121),
-            member_id: bob.clone(),
             name: "Bob".into(),
             contact: None,
             handle: Some("bob".into()),
@@ -70,12 +68,14 @@ fn task103_turn_controls_reach_the_session_manager_under_the_person_and_tess_pol
         },
     )
     .unwrap();
-    assert!(matches!(
-        fx.shared
-            .answer_for_test(&add_bob, &fx.owner_id, true)
-            .outcome,
-        Outcome::Result(_)
-    ));
+    let Outcome::Result(added) = fx
+        .shared
+        .answer_for_test(&add_bob, &fx.owner_id, true)
+        .outcome
+    else {
+        panic!("member.add_person failed");
+    };
+    let bob = added["id"].as_str().unwrap().to_owned();
 
     for (n, control) in [interrupt as fn(u16, &str) -> Request, steer]
         .into_iter()

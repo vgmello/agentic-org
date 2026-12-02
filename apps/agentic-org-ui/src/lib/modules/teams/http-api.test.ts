@@ -60,7 +60,7 @@ describe('createHttpTeamsApi', () => {
 			view: vi.fn().mockResolvedValue({ snapshot: SNAPSHOT, sample: false }),
 			command: vi.fn()
 		};
-		const api = createHttpTeamsApi({ http, orgApi, newEntityId: () => ADA });
+		const api = createHttpTeamsApi({ http, orgApi });
 
 		const rows = await api.list(ORG);
 		expect(rows).toHaveLength(2);
@@ -95,7 +95,7 @@ describe('createHttpTeamsApi', () => {
 	});
 
 	it('adds a person with explicit handle/home team, sets optional manager, and tags handle conflicts', async () => {
-		const command = vi.fn().mockResolvedValue({ status: 'committed' });
+		const command = vi.fn().mockResolvedValue({ status: 'committed', id: ADA });
 		const view = vi.fn().mockResolvedValue({
 			snapshot: {
 				...SNAPSHOT,
@@ -115,8 +115,7 @@ describe('createHttpTeamsApi', () => {
 		});
 		const api = createHttpTeamsApi({
 			http: { read: vi.fn(), submit: vi.fn() },
-			orgApi: { view, command },
-			newEntityId: () => ADA
+			orgApi: { view, command }
 		});
 
 		const added = await api.addPerson(ORG, {
@@ -130,7 +129,6 @@ describe('createHttpTeamsApi', () => {
 		expect(command).toHaveBeenNthCalledWith(1, ORG, {
 			method: 'member.add_person',
 			params: {
-				member_id: ADA,
 				name: 'Ada Lovelace',
 				handle: 'ada',
 				home_team_id: ENG,

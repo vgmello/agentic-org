@@ -49,26 +49,24 @@ fn task135_per_repo_vault_credential_lifecycle_isolation_and_fail_closed_securit
 
     // Add a non-owner member to verify owner-only authorization.
     let root_team = office.org_snapshot().unwrap().teams[0].id.clone();
-    let team_id = uuid(10);
-    let non_owner = uuid(11);
-    let _ = office
+    let team_id = office
         .submit_org(
             &owner,
             org_office::rules::OrgCommand::TeamCreate(TeamCreateParams {
                 command_id: uuid(12),
-                team_id: team_id.clone(),
                 name: "Workers".into(),
                 owner_team_id: Some(root_team),
             }),
         )
         .unwrap()
+        .unwrap()
+        .id
         .unwrap();
-    let _ = office
+    let non_owner = office
         .submit_org(
             &owner,
             org_office::rules::OrgCommand::MemberAddPerson(MemberAddPersonParams {
                 command_id: uuid(13),
-                member_id: non_owner.clone(),
                 name: "Worker One".into(),
                 handle: Some("worker1".into()),
                 home_team_id: Some(team_id),
@@ -76,6 +74,8 @@ fn task135_per_repo_vault_credential_lifecycle_isolation_and_fail_closed_securit
             }),
         )
         .unwrap()
+        .unwrap()
+        .id
         .unwrap();
 
     let repo_a_id = uuid(101);

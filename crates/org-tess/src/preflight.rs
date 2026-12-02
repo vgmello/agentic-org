@@ -160,10 +160,11 @@ pub(super) fn resolve_target_command(raw: &str) -> Result<&'static Command, ApiE
 pub(super) fn preflight_target(
     svc: &TessService,
     ctx: &PreflightContext<'_>,
-    call: &str,
+    row: &Command,
     input: &Map<String, Value>,
     expected_revision: Option<u64>,
 ) -> Result<PreflightOutcome, ApiError> {
+    let call = row.call;
     enforce_delegation_access(svc, ctx.authority, call)?;
     preflight_attachments(svc, ctx, input)?;
     if call.starts_with("hr.hire") {
@@ -175,8 +176,7 @@ pub(super) fn preflight_target(
     if is_messaging_target_call(call) {
         return preflight_messaging(svc, ctx, call, input);
     }
-    if let Some(outcome) =
-        preflight_org_command(svc, ctx.caller_id, call, input, expected_revision)?
+    if let Some(outcome) = preflight_org_command(svc, ctx.caller_id, row, input, expected_revision)?
     {
         enforce_delegation_access(svc, ctx.authority, &outcome.call)?;
         return Ok(outcome);
@@ -548,21 +548,36 @@ fn preflight_task(
 fn preflight_org_command(
     svc: &TessService,
     caller_id: &str,
-    call: &str,
+    row: &Command,
     input: &Map<String, Value>,
     expected_revision: Option<u64>,
 ) -> Result<Option<PreflightOutcome>, ApiError> {
-    let (wire_method, params) = translate_org_params(svc, call, input, expected_revision)?;
+    // Dry-run exactly the call apply sends: one translation, so the two never drift.
+    let mut next_id = || svc.next_uuid_v7();
+    let Some(prepared) = crate::apply::prepare_apply_rpc(
+        &mut next_id,
+        row.resource,
+        row.verb,
+        input,
+        expected_revision,
+    )
+    .transpose()?
+    else {
+        return Ok(None);
+    };
+    let Value::Object(mut params) = prepared.params else {
+        return Ok(None);
+    };
+    params.remove("command_id");
+    params.insert("dry_run".into(), json!(true));
     let synthetic = Request {
         id: 0,
-        method: wire_method.to_owned(),
+        method: prepared.method.to_owned(),
         principal: None,
         params: Value::Object(params),
     };
-    let parsed = match OrgCommand::parse_request(&synthetic) {
-        Ok(Some(parsed)) => parsed,
-        Ok(None) => return Ok(None),
-        Err(err) => return Err(err),
+    let Some(parsed) = OrgCommand::parse_request(&synthetic)? else {
+        return Ok(None);
     };
     svc.office()
         .check_org(caller_id, parsed.command)
@@ -574,105 +589,7 @@ fn preflight_org_command(
             )
         })??;
     Ok(Some(PreflightOutcome::ok(
-        wire_method,
+        prepared.method,
         "organization dry-run preflight passed",
     )))
-}
-
-fn translate_org_params<'a>(
-    svc: &TessService,
-    call: &'a str,
-    input: &Map<String, Value>,
-    expected_revision: Option<u64>,
-) -> Result<(&'a str, Map<String, Value>), ApiError> {
-    let mut params = input.clone();
-    params.remove("command_id");
-    params.insert("dry_run".into(), json!(true));
-    if let Some(rev) = expected_revision {
-        params
-            .entry("expected_version")
-            .or_insert_with(|| json!(rev));
-    }
-    let mut wire_method = call;
-    match call {
-        "team.create" => {
-            params
-                .entry("team_id")
-                .or_insert_with(|| json!(svc.next_uuid_v7()));
-            rename_key(&mut params, "parent_team_id", "owner_team_id");
-        }
-        "team.rename" => wire_method = translate_team_update(&mut params)?,
-        "team.move" => {
-            rename_key(&mut params, "team", "team_id");
-            rename_key(&mut params, "parent_team_id", "owner_team_id");
-        }
-        "team.delete" => rename_key(&mut params, "team", "team_id"),
-        "project.create" => {
-            params
-                .entry("project_id")
-                .or_insert_with(|| json!(svc.next_uuid_v7()));
-            if !params.contains_key("owner_team_id") {
-                params
-                    .entry("create_team_id")
-                    .or_insert_with(|| json!(svc.next_uuid_v7()));
-            }
-        }
-        "project.add_team" => {
-            params
-                .entry("project_team_id")
-                .or_insert_with(|| json!(svc.next_uuid_v7()));
-        }
-        "member.add_person" | "member.add_agent" => {
-            params
-                .entry("member_id")
-                .or_insert_with(|| json!(svc.next_uuid_v7()));
-        }
-        "member.update_person"
-        | "member.update_agent"
-        | "member.move"
-        | "member.set_reports_to"
-        | "member.set_agent_status"
-        | "member.offboard"
-        | "member.remove" => rename_key(&mut params, "member", "member_id"),
-        _ => {}
-    }
-    Ok((wire_method, params))
-}
-
-fn translate_team_update(params: &mut Map<String, Value>) -> Result<&'static str, ApiError> {
-    rename_key(params, "team", "team_id");
-    let has_name = params.contains_key("name");
-    let has_lead = params.contains_key("lead_member_id");
-    let clear_lead = params
-        .remove("clear_lead")
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false);
-    if has_name && (has_lead || clear_lead) {
-        return Err(ApiError::new(
-            ErrorCode::InvalidRequest,
-            "rename and lead change cannot be combined in one team update",
-        ));
-    }
-    if has_lead && clear_lead {
-        return Err(ApiError::new(
-            ErrorCode::InvalidRequest,
-            "`lead_member_id` and `clear_lead` cannot both be set",
-        ));
-    }
-    if has_name {
-        Ok("team.rename")
-    } else if has_lead || clear_lead {
-        Ok("team.set_lead")
-    } else {
-        Err(ApiError::new(
-            ErrorCode::InvalidRequest,
-            "team update requires `name`, `lead_member_id`, or `clear_lead`",
-        ))
-    }
-}
-
-fn rename_key(params: &mut Map<String, Value>, from: &str, to: &str) {
-    if let Some(val) = params.remove(from) {
-        params.insert(to.into(), val);
-    }
 }

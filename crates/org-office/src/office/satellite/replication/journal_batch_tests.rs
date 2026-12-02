@@ -42,7 +42,7 @@ impl StoreOp for AppendReceipt {
 
 fn append_receipts(office: &Office, count: usize) {
     for _ in 0..count {
-        let id = Id::parse(&office.next_uuid_v7()).unwrap();
+        let id = office.mint_id();
         let reply = office.store.run(AppendReceipt(id)).unwrap();
         assert_eq!(reply.outcome, Outcome::Completed);
     }
@@ -50,11 +50,11 @@ fn append_receipts(office: &Office, count: usize) {
 }
 
 fn append_team(office: &Office) -> String {
-    let team_id = Id::parse(&office.next_uuid_v7()).unwrap();
+    let team_id = office.mint_id();
     let reply = office
         .store
         .run(CreateTeamOp {
-            operation_id: Id::parse(&office.next_uuid_v7()).unwrap(),
+            operation_id: office.mint_id(),
             here: office.identity.clone(),
             owner: office.owner.clone(),
             by: Actor::Employee(office.owner.clone()),

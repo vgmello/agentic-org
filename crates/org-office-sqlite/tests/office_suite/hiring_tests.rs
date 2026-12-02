@@ -25,7 +25,7 @@ use org_proto::org::{
 };
 use org_proto::{ApiError, Call, CallError, ErrorCode, Request};
 
-use super::{engines, Site, CREATOR, HR, TEAM_A, TEAM_B, TOP_TEAM};
+use super::{engines, Site, CREATOR, HR, TOP_TEAM};
 use org_office::organization_family::features::HIRE_DENIED;
 use org_office::rules::OrgCommand;
 use org_office::Office;
@@ -39,7 +39,6 @@ const REQ_3: &str = "01900000-0000-7000-8000-000000000123";
 const AGENT_1: &str = "01900000-0000-7000-8000-000000000131";
 const AGENT_2: &str = "01900000-0000-7000-8000-000000000132";
 const AGENT_3: &str = "01900000-0000-7000-8000-000000000133";
-const PERSON_ADA: &str = "01900000-0000-7000-8000-000000000141";
 
 fn cmd_id(n: u32) -> String {
     let ms = org_office::organization_family::testkit::CREATION_AT.0;
@@ -71,9 +70,10 @@ fn snapshot(office: &Office) -> OrgSnapshot {
     office.org_snapshot().expect("snapshot")
 }
 
-fn org_write(office: &Office, actor: &str, cmd: OrgCommand) {
+/// The command's answer must commit; the ID of the entity it created, if any.
+fn org_write(office: &Office, actor: &str, cmd: OrgCommand) -> Option<String> {
     let reply = office.submit_org(actor, cmd).expect("store ok");
-    assert!(reply.is_ok(), "{reply:?}");
+    reply.expect("committed").id
 }
 
 fn base_proposal(name: &str, handle: &str) -> HireProposalWire {
@@ -332,18 +332,18 @@ fn c2_authorization_hire_1_through_6_and_hr_message_guard() {
         let office = site.provision(engine.clone()).unwrap();
 
         // Add person Ada (default may_hire = true) and hire Agent 1 (default may_hire = false).
-        org_write(
+        let person_ada = org_write(
             &office,
             CREATOR,
             OrgCommand::MemberAddPerson(MemberAddPersonParams {
                 command_id: cmd_id(10),
-                member_id: PERSON_ADA.into(),
                 name: "Ada".into(),
                 handle: Some("ada".into()),
                 home_team_id: Some(TOP_TEAM.into()),
                 contact: None,
             }),
-        );
+        )
+        .unwrap();
         let hired = call_c2::<HrHire>(
             &office,
             CREATOR,
@@ -397,7 +397,7 @@ fn c2_authorization_hire_1_through_6_and_hr_message_guard() {
             .unwrap()
             .is_err());
         assert!(office
-            .check_hr_message_allowed(AGENT_1, PERSON_ADA)
+            .check_hr_message_allowed(AGENT_1, person_ada.as_str())
             .unwrap()
             .is_ok());
 
@@ -486,19 +486,19 @@ fn c2_authorization_hire_1_through_6_and_hr_message_guard() {
             CREATOR,
             &MemberSetMayHireParams {
                 command_id: cmd_id(17),
-                member_id: PERSON_ADA.into(),
+                member_id: person_ada.as_str().into(),
                 expected_version: 1,
                 may_hire: false,
             },
         )
         .unwrap();
         assert!(office
-            .check_hr_message_allowed(PERSON_ADA, "hr")
+            .check_hr_message_allowed(person_ada.as_str(), "hr")
             .unwrap()
             .is_err());
         let ada_denied = call_c2::<HrHireDraft>(
             &office,
-            PERSON_ADA,
+            person_ada.as_str(),
             &HrHireDraftParams {
                 command_id: cmd_id(18),
                 request_id: REQ_3.into(),
@@ -575,26 +575,26 @@ fn c2_agent_lifecycle_move_team_relocation_and_hr_protection() {
         let site = Site::new();
         let office = site.provision(engine.clone()).unwrap();
 
-        org_write(
+        let team_a = org_write(
             &office,
             CREATOR,
             OrgCommand::TeamCreate(TeamCreateParams {
                 command_id: cmd_id(30),
-                team_id: TEAM_A.into(),
                 name: "Platform".into(),
                 owner_team_id: Some(TOP_TEAM.into()),
             }),
-        );
-        org_write(
+        )
+        .unwrap();
+        let team_b = org_write(
             &office,
             CREATOR,
             OrgCommand::TeamCreate(TeamCreateParams {
                 command_id: cmd_id(31),
-                team_id: TEAM_B.into(),
                 name: "Data".into(),
                 owner_team_id: Some(TOP_TEAM.into()),
             }),
-        );
+        )
+        .unwrap();
         call_c2::<ProviderConnectionCreate>(
             &office,
             CREATOR,
@@ -620,7 +620,7 @@ fn c2_agent_lifecycle_move_team_relocation_and_hr_protection() {
                 command_id: cmd_id(33),
                 request_id: REQ_1.into(),
                 employee_id: AGENT_1.into(),
-                home_team_id: TEAM_A.into(),
+                home_team_id: team_a.as_str().into(),
                 role_id: None,
                 proposal: base_proposal("Atlas", "atlas"),
                 reason: "Platform lead".into(),
@@ -680,9 +680,9 @@ fn c2_agent_lifecycle_move_team_relocation_and_hr_protection() {
             CREATOR,
             OrgCommand::TeamMove(TeamMoveParams {
                 command_id: cmd_id(36),
-                team_id: TEAM_A.into(),
+                team_id: team_a.as_str().into(),
                 expected_version: 1,
-                owner_team_id: Some(TEAM_B.into()),
+                owner_team_id: Some(team_b.as_str().into()),
             }),
         );
         // MoveAgent to TEAM_B moves profile.md and execution.md.
@@ -693,7 +693,7 @@ fn c2_agent_lifecycle_move_team_relocation_and_hr_protection() {
                 command_id: cmd_id(37),
                 member_id: AGENT_1.into(),
                 expected_version: 2,
-                to_team_id: TEAM_B.into(),
+                to_team_id: team_b.as_str().into(),
             },
         )
         .unwrap();
@@ -704,7 +704,7 @@ fn c2_agent_lifecycle_move_team_relocation_and_hr_protection() {
             CREATOR,
             OrgCommand::TeamSetLead(TeamSetLeadParams {
                 command_id: cmd_id(38),
-                team_id: TEAM_B.into(),
+                team_id: team_b.as_str().into(),
                 expected_version: 1,
                 lead_member_id: Some(AGENT_1.into()),
             }),
@@ -773,7 +773,7 @@ fn c2_agent_lifecycle_move_team_relocation_and_hr_protection() {
         )
         .unwrap();
         let snap = snapshot(&office);
-        let team_b = snap.teams.iter().find(|t| t.id == TEAM_B).unwrap();
+        let team_b = snap.teams.iter().find(|t| t.id == team_b.as_str()).unwrap();
         assert!(team_b.lead_member_id.is_none(), "offboard clears team lead");
 
         // Delete runtime/ and rebuild after MoveTeam + MoveAgent + OffboardAgent!
@@ -795,30 +795,27 @@ fn c2_agent_lifecycle_move_team_relocation_and_hr_protection() {
     }
 }
 
-const TEAM_C: &str = "01900000-0000-7000-8000-000000000023";
 const AGENT_4: &str = "01900000-0000-7000-8000-000000000134";
 const REQ_4: &str = "01900000-0000-7000-8000-000000000124";
 
-fn setup_three_teams(office: &Office) {
-    for (i, (tid, name, parent)) in [
-        (TEAM_A, "Engineering", TOP_TEAM),
-        (TEAM_B, "Marketing", TOP_TEAM),
-        (TEAM_C, "Backend", TEAM_A),
-    ]
-    .into_iter()
-    .enumerate()
-    {
+/// Teams A and B under the top team, and C under A.
+fn setup_three_teams(office: &Office) -> [String; 3] {
+    let create = |n, name: &str, parent: &str| {
         org_write(
             office,
             CREATOR,
             OrgCommand::TeamCreate(TeamCreateParams {
-                command_id: cmd_id(200 + i as u32),
-                team_id: tid.into(),
+                command_id: cmd_id(n),
                 name: name.into(),
                 owner_team_id: Some(parent.into()),
             }),
-        );
-    }
+        )
+        .unwrap()
+    };
+    let team_a = create(200, "Engineering", TOP_TEAM);
+    let team_b = create(201, "Marketing", TOP_TEAM);
+    let team_c = create(202, "Backend", &team_a);
+    [team_a, team_b, team_c]
 }
 
 fn quick_hire(
@@ -854,47 +851,65 @@ fn c2_hire_2_whitespace_hire_4_hire_7_and_cross_subtree_move() {
     for engine in engines() {
         let site = Site::new();
         let office = site.provision(engine.clone()).unwrap();
-        setup_three_teams(&office);
-        org_write(
+        let teams = setup_three_teams(&office);
+        let [team_a, team_b, team_c] = teams.each_ref().map(String::as_str);
+        let person_ada = org_write(
             &office,
             CREATOR,
             OrgCommand::MemberAddPerson(MemberAddPersonParams {
                 command_id: cmd_id(210),
-                member_id: PERSON_ADA.into(),
                 name: "Ada".into(),
                 handle: Some("ada".into()),
-                home_team_id: Some(TEAM_A.into()),
+                home_team_id: Some(team_a.into()),
                 contact: None,
             }),
-        );
+        )
+        .unwrap();
         org_write(
             &office,
             CREATOR,
             OrgCommand::TeamSetLead(TeamSetLeadParams {
                 command_id: cmd_id(211),
-                team_id: TEAM_A.into(),
+                team_id: team_a.into(),
                 expected_version: 1,
-                lead_member_id: Some(PERSON_ADA.into()),
+                lead_member_id: Some(person_ada.as_str().into()),
             }),
         );
         // HIRE-4: Ada leads TEAM_A so cannot hire into unrelated sibling TEAM_B.
         assert_eq!(
-            quick_hire(&office, PERSON_ADA, 212, REQ_1, AGENT_1, TEAM_B, "mkt")
-                .unwrap_err()
-                .code,
+            quick_hire(
+                &office,
+                person_ada.as_str(),
+                212,
+                REQ_1,
+                AGENT_1,
+                team_b,
+                "mkt"
+            )
+            .unwrap_err()
+            .code,
             ErrorCode::NotAuthorized
         );
-        quick_hire(&office, PERSON_ADA, 213, REQ_1, AGENT_1, TEAM_A, "director").unwrap();
+        quick_hire(
+            &office,
+            person_ada.as_str(),
+            213,
+            REQ_1,
+            AGENT_1,
+            team_a,
+            "director",
+        )
+        .unwrap();
         // Cross-subtree MoveAgent by Team A lead to Team B is refused.
         assert_eq!(
             call_c2::<AgentMove>(
                 &office,
-                PERSON_ADA,
+                person_ada.as_str(),
                 &AgentMoveParams {
                     command_id: cmd_id(214),
                     member_id: AGENT_1.into(),
                     expected_version: 1,
-                    to_team_id: TEAM_B.into(),
+                    to_team_id: team_b.into(),
                 },
             )
             .unwrap_err()
@@ -912,17 +927,17 @@ fn c2_hire_2_whitespace_hire_4_hire_7_and_cross_subtree_move() {
                 ErrorCode::NotAuthorized
             );
         }
-        verify_hire_7_ancestor_director(&office);
+        verify_hire_7_ancestor_director(&office, team_a, team_c);
     }
 }
 
-fn verify_hire_7_ancestor_director(office: &Office) {
+fn verify_hire_7_ancestor_director(office: &Office, team_a: &str, team_c: &str) {
     org_write(
         office,
         CREATOR,
         OrgCommand::TeamSetLead(TeamSetLeadParams {
             command_id: cmd_id(215),
-            team_id: TEAM_A.into(),
+            team_id: team_a.into(),
             expected_version: 2,
             lead_member_id: Some(AGENT_1.into()),
         }),
@@ -938,25 +953,25 @@ fn verify_hire_7_ancestor_director(office: &Office) {
         },
     )
     .unwrap();
-    quick_hire(office, AGENT_1, 217, REQ_2, AGENT_2, TEAM_C, "sublead").unwrap();
+    quick_hire(office, AGENT_1, 217, REQ_2, AGENT_2, team_c, "sublead").unwrap();
     org_write(
         office,
         CREATOR,
         OrgCommand::TeamSetLead(TeamSetLeadParams {
             command_id: cmd_id(218),
-            team_id: TEAM_C.into(),
+            team_id: team_c.into(),
             expected_version: 1,
             lead_member_id: Some(AGENT_2.into()),
         }),
     );
     assert_eq!(
-        quick_hire(office, AGENT_2, 219, REQ_3, AGENT_3, TEAM_C, "worker")
+        quick_hire(office, AGENT_2, 219, REQ_3, AGENT_3, team_c, "worker")
             .unwrap_err()
             .code,
         ErrorCode::NotAuthorized
     );
     assert_eq!(
-        quick_hire(office, AGENT_1, 220, REQ_3, AGENT_3, TEAM_C, "worker")
+        quick_hire(office, AGENT_1, 220, REQ_3, AGENT_3, team_c, "worker")
             .unwrap()
             .state,
         "hired"
@@ -1082,18 +1097,18 @@ fn verify_bounds_role_lookup_and_giveup(office: &Office) {
 }
 
 fn verify_confirm_after_hirer_revoked(office: &Office) {
-    org_write(
+    let person_ada = org_write(
         office,
         CREATOR,
         OrgCommand::MemberAddPerson(MemberAddPersonParams {
             command_id: cmd_id(320),
-            member_id: PERSON_ADA.into(),
             name: "Ada".into(),
             handle: Some("ada".into()),
             home_team_id: Some(TOP_TEAM.into()),
             contact: None,
         }),
-    );
+    )
+    .unwrap();
     org_write(
         office,
         CREATOR,
@@ -1101,12 +1116,12 @@ fn verify_confirm_after_hirer_revoked(office: &Office) {
             command_id: cmd_id(321),
             team_id: TOP_TEAM.into(),
             expected_version: 1,
-            lead_member_id: Some(PERSON_ADA.into()),
+            lead_member_id: Some(person_ada.as_str().into()),
         }),
     );
     call_c2::<HrHireDraft>(
         office,
-        PERSON_ADA,
+        person_ada.as_str(),
         &HrHireDraftParams {
             command_id: cmd_id(322),
             request_id: REQ_1.into(),
@@ -1126,7 +1141,7 @@ fn verify_confirm_after_hirer_revoked(office: &Office) {
         CREATOR,
         &MemberSetMayHireParams {
             command_id: cmd_id(323),
-            member_id: PERSON_ADA.into(),
+            member_id: person_ada.as_str().into(),
             expected_version: 1,
             may_hire: false,
         },
@@ -1135,7 +1150,7 @@ fn verify_confirm_after_hirer_revoked(office: &Office) {
     assert_eq!(
         call_c2::<HrHireConfirm>(
             office,
-            PERSON_ADA,
+            person_ada.as_str(),
             &HrHireConfirmParams {
                 command_id: cmd_id(324),
                 request_id: REQ_1.into(),
@@ -1411,9 +1426,6 @@ fn an_existing_open_agent_home_is_made_owner_only_and_a_linked_one_is_refused() 
     assert_eq!(mode(&outside), 0o755, "a linked home is never followed");
 }
 
-const PERSON_BOB: &str = "01900000-0000-7000-8000-000000000142";
-const PERSON_EVE: &str = "01900000-0000-7000-8000-000000000143";
-const TEAM_SUB: &str = "01900000-0000-7000-8000-000000000024";
 const LIMIT_REQ_1: &str = "01900000-0000-7000-8000-000000000201";
 const LIMIT_REQ_2: &str = "01900000-0000-7000-8000-000000000202";
 const LIMIT_REQ_3: &str = "01900000-0000-7000-8000-000000000203";
@@ -1432,48 +1444,46 @@ fn task210_team_limit_request_approval_denial_hierarchy_relocation_and_parity() 
 
         // Build hierarchy: TOP_TEAM -> TEAM_A (lead = PERSON_ADA) -> TEAM_SUB (lead = AGENT_1)
         // plus sibling TEAM_B (lead = PERSON_BOB) and unprivileged PERSON_EVE in TEAM_B.
-        for (n, tid, name, parent) in [
-            (500, TEAM_A, "Platform", TOP_TEAM),
-            (501, TEAM_SUB, "Runtime", TEAM_A),
-            (502, TEAM_B, "Design", TOP_TEAM),
-        ] {
+        let create = |n, name: &str, parent: &str| {
             org_write(
                 &office,
                 CREATOR,
                 OrgCommand::TeamCreate(TeamCreateParams {
                     command_id: cmd_id(n),
-                    team_id: tid.into(),
                     name: name.into(),
                     owner_team_id: Some(parent.into()),
                 }),
-            );
-        }
-        for (n, pid, name, handle, home) in [
-            (503, PERSON_ADA, "Ada", "ada", TEAM_A),
-            (504, PERSON_BOB, "Bob", "bob", TEAM_B),
-            (505, PERSON_EVE, "Eve", "eve", TEAM_B),
-        ] {
+            )
+            .unwrap()
+        };
+        let team_a = create(500, "Platform", TOP_TEAM);
+        let team_sub = create(501, "Runtime", team_a.as_str());
+        let team_b = create(502, "Design", TOP_TEAM);
+        let create = |n, name: &str, handle: &str, home: &str| {
             org_write(
                 &office,
                 CREATOR,
                 OrgCommand::MemberAddPerson(MemberAddPersonParams {
                     command_id: cmd_id(n),
-                    member_id: pid.into(),
                     name: name.into(),
                     handle: Some(handle.into()),
                     home_team_id: Some(home.into()),
                     contact: None,
                 }),
-            );
-        }
+            )
+            .unwrap()
+        };
+        let person_ada = create(503, "Ada", "ada", team_a.as_str());
+        let person_bob = create(504, "Bob", "bob", team_b.as_str());
+        let person_eve = create(505, "Eve", "eve", team_b.as_str());
         org_write(
             &office,
             CREATOR,
             OrgCommand::TeamSetLead(TeamSetLeadParams {
                 command_id: cmd_id(506),
-                team_id: TEAM_A.into(),
+                team_id: team_a.as_str().into(),
                 expected_version: 1,
-                lead_member_id: Some(PERSON_ADA.into()),
+                lead_member_id: Some(person_ada.as_str().into()),
             }),
         );
         org_write(
@@ -1481,9 +1491,9 @@ fn task210_team_limit_request_approval_denial_hierarchy_relocation_and_parity() 
             CREATOR,
             OrgCommand::TeamSetLead(TeamSetLeadParams {
                 command_id: cmd_id(507),
-                team_id: TEAM_B.into(),
+                team_id: team_b.as_str().into(),
                 expected_version: 1,
-                lead_member_id: Some(PERSON_BOB.into()),
+                lead_member_id: Some(person_bob.as_str().into()),
             }),
         );
         call_c2::<HrHire>(
@@ -1493,7 +1503,7 @@ fn task210_team_limit_request_approval_denial_hierarchy_relocation_and_parity() 
                 command_id: cmd_id(508),
                 request_id: REQ_1.into(),
                 employee_id: AGENT_1.into(),
-                home_team_id: TEAM_SUB.into(),
+                home_team_id: team_sub.as_str().into(),
                 role_id: None,
                 proposal: HireProposalWire {
                     name: "Lead Bot".into(),
@@ -1509,21 +1519,21 @@ fn task210_team_limit_request_approval_denial_hierarchy_relocation_and_parity() 
             CREATOR,
             OrgCommand::TeamSetLead(TeamSetLeadParams {
                 command_id: cmd_id(509),
-                team_id: TEAM_SUB.into(),
+                team_id: team_sub.as_str().into(),
                 expected_version: 1,
                 lead_member_id: Some(AGENT_1.into()),
             }),
         );
 
         // Unauthorized requester (non-lead Eve, wrong-team lead Bob) fails closed.
-        for (n, actor) in [(510, PERSON_EVE), (511, PERSON_BOB)] {
+        for (n, actor) in [(510, person_eve.as_str()), (511, person_bob.as_str())] {
             let err = call_c2::<TeamLimitRequestCreate>(
                 &office,
                 actor,
                 &TeamLimitRequestCreateParams {
                     command_id: cmd_id(n),
                     request_id: LIMIT_REQ_1.into(),
-                    team_id: TEAM_SUB.into(),
+                    team_id: team_sub.as_str().into(),
                     requested_max_members: 10,
                     reason: "Need more agents".into(),
                 },
@@ -1540,7 +1550,7 @@ fn task210_team_limit_request_approval_denial_hierarchy_relocation_and_parity() 
                 &TeamLimitRequestCreateParams {
                     command_id: cmd_id(n),
                     request_id: LIMIT_REQ_1.into(),
-                    team_id: TEAM_SUB.into(),
+                    team_id: team_sub.as_str().into(),
                     requested_max_members: bad_limit,
                     reason: "Invalid".into(),
                 },
@@ -1556,31 +1566,31 @@ fn task210_team_limit_request_approval_denial_hierarchy_relocation_and_parity() 
             &TeamLimitRequestCreateParams {
                 command_id: cmd_id(516),
                 request_id: LIMIT_REQ_1.into(),
-                team_id: TEAM_SUB.into(),
+                team_id: team_sub.as_str().into(),
                 requested_max_members: 12,
                 reason: "Adding specialists".into(),
             },
         )
         .unwrap();
         assert_eq!(created.state, "pending");
-        assert_eq!(created.approver_employee_id, PERSON_ADA);
+        assert_eq!(created.approver_employee_id, person_ada.as_str());
         assert_eq!(created.revision, 1);
         assert!(created.team_revision.is_none());
 
         // Visibility scoping: unrelated Eve sees nothing; requester, Ada, and owner see it.
         let eve_list: TeamLimitRequestListResult = call_c2::<TeamLimitRequestList>(
             &office,
-            PERSON_EVE,
+            person_eve.as_str(),
             &TeamLimitRequestListParams::default(),
         )
         .unwrap();
         assert!(eve_list.requests.is_empty(), "unrelated caller leaked reqs");
-        for viewer in [AGENT_1, PERSON_ADA, CREATOR] {
+        for viewer in [AGENT_1, person_ada.as_str(), CREATOR] {
             let seen: TeamLimitRequestListResult = call_c2::<TeamLimitRequestList>(
                 &office,
                 viewer,
                 &TeamLimitRequestListParams {
-                    team_id: Some(TEAM_SUB.into()),
+                    team_id: Some(team_sub.as_str().into()),
                     state: Some("pending".into()),
                     approver_employee_id: None,
                 },
@@ -1591,7 +1601,11 @@ fn task210_team_limit_request_approval_denial_hierarchy_relocation_and_parity() 
         }
 
         // Unauthorized approvers (agent self-approval, sibling lead Bob, Eve) fail closed.
-        for (n, actor) in [(517, AGENT_1), (518, PERSON_BOB), (519, PERSON_EVE)] {
+        for (n, actor) in [
+            (517, AGENT_1),
+            (518, person_bob.as_str()),
+            (519, person_eve.as_str()),
+        ] {
             let err = call_c2::<TeamLimitRequestDecide>(
                 &office,
                 actor,
@@ -1610,7 +1624,7 @@ fn task210_team_limit_request_approval_denial_hierarchy_relocation_and_parity() 
         // Stale expected_version fails with Conflict.
         let stale = call_c2::<TeamLimitRequestDecide>(
             &office,
-            PERSON_ADA,
+            person_ada.as_str(),
             &TeamLimitRequestDecideParams {
                 command_id: cmd_id(520),
                 request_id: LIMIT_REQ_1.into(),
@@ -1625,7 +1639,7 @@ fn task210_team_limit_request_approval_denial_hierarchy_relocation_and_parity() 
         // Parent team lead Ada approves -> team.max_members rises to 12 atomically!
         let approved = call_c2::<TeamLimitRequestDecide>(
             &office,
-            PERSON_ADA,
+            person_ada.as_str(),
             &TeamLimitRequestDecideParams {
                 command_id: cmd_id(521),
                 request_id: LIMIT_REQ_1.into(),
@@ -1642,7 +1656,7 @@ fn task210_team_limit_request_approval_denial_hierarchy_relocation_and_parity() 
             snapshot(&office)
                 .teams
                 .iter()
-                .find(|t| t.id == TEAM_SUB)
+                .find(|t| t.id == team_sub.as_str())
                 .unwrap()
                 .version,
             3
@@ -1654,7 +1668,7 @@ fn task210_team_limit_request_approval_denial_hierarchy_relocation_and_parity() 
             &TeamLimitRequestCreateParams {
                 command_id: cmd_id(530),
                 request_id: LIMIT_REQ_4.into(),
-                team_id: TEAM_SUB.into(),
+                team_id: team_sub.as_str().into(),
                 requested_max_members: 12,
                 reason: "Check new limit".into(),
             },
@@ -1689,29 +1703,29 @@ fn task210_team_limit_request_approval_denial_hierarchy_relocation_and_parity() 
             CREATOR,
             OrgCommand::MemberSetReportsTo(MemberSetReportsToParams {
                 command_id: cmd_id(523),
-                member_id: PERSON_ADA.into(),
+                member_id: person_ada.as_str().into(),
                 expected_version: 1,
-                reports_to_member_id: Some(PERSON_BOB.into()),
+                reports_to_member_id: Some(person_bob.as_str().into()),
             }),
         );
         let req2 = call_c2::<TeamLimitRequestCreate>(
             &office,
-            PERSON_ADA,
+            person_ada.as_str(),
             &TeamLimitRequestCreateParams {
                 command_id: cmd_id(524),
                 request_id: LIMIT_REQ_2.into(),
-                team_id: TEAM_A.into(),
+                team_id: team_a.as_str().into(),
                 requested_max_members: 15,
                 reason: "Grow Platform".into(),
             },
         )
         .unwrap();
-        assert_eq!(req2.approver_employee_id, PERSON_BOB);
+        assert_eq!(req2.approver_employee_id, person_bob.as_str());
 
         // Person requester cannot self-approve their own request!
         let self_approve = call_c2::<TeamLimitRequestDecide>(
             &office,
-            PERSON_ADA,
+            person_ada.as_str(),
             &TeamLimitRequestDecideParams {
                 command_id: cmd_id(525),
                 request_id: LIMIT_REQ_2.into(),
@@ -1726,7 +1740,7 @@ fn task210_team_limit_request_approval_denial_hierarchy_relocation_and_parity() 
         // Reporting manager Bob denies -> closed without changing TEAM_A max_members (still 7).
         let denied = call_c2::<TeamLimitRequestDecide>(
             &office,
-            PERSON_BOB,
+            person_bob.as_str(),
             &TeamLimitRequestDecideParams {
                 command_id: cmd_id(526),
                 request_id: LIMIT_REQ_2.into(),
@@ -1742,7 +1756,7 @@ fn task210_team_limit_request_approval_denial_hierarchy_relocation_and_parity() 
             snapshot(&office)
                 .teams
                 .iter()
-                .find(|t| t.id == TEAM_A)
+                .find(|t| t.id == team_a.as_str())
                 .unwrap()
                 .version,
             2,
@@ -1751,11 +1765,11 @@ fn task210_team_limit_request_approval_denial_hierarchy_relocation_and_parity() 
         // Proves TEAM_A's durable max_members is still 6 after denial.
         let still_6 = call_c2::<TeamLimitRequestCreate>(
             &office,
-            PERSON_ADA,
+            person_ada.as_str(),
             &TeamLimitRequestCreateParams {
                 command_id: cmd_id(531),
                 request_id: LIMIT_REQ_3.into(),
-                team_id: TEAM_A.into(),
+                team_id: team_a.as_str().into(),
                 requested_max_members: 6,
                 reason: "Check unchanged limit".into(),
             },
@@ -1772,11 +1786,11 @@ fn task210_team_limit_request_approval_denial_hierarchy_relocation_and_parity() 
         // -> routed to CREATOR (owner).
         let req3 = call_c2::<TeamLimitRequestCreate>(
             &office,
-            PERSON_BOB,
+            person_bob.as_str(),
             &TeamLimitRequestCreateParams {
                 command_id: cmd_id(527),
                 request_id: LIMIT_REQ_3.into(),
-                team_id: TEAM_B.into(),
+                team_id: team_b.as_str().into(),
                 requested_max_members: 9,
                 reason: "Design growth".into(),
             },
@@ -1791,7 +1805,7 @@ fn task210_team_limit_request_approval_denial_hierarchy_relocation_and_parity() 
             &TeamLimitRequestCreateParams {
                 command_id: cmd_id(528),
                 request_id: LIMIT_REQ_4.into(),
-                team_id: TEAM_SUB.into(),
+                team_id: team_sub.as_str().into(),
                 requested_max_members: 16,
                 reason: "Pre-move request".into(),
             },
@@ -1802,9 +1816,9 @@ fn task210_team_limit_request_approval_denial_hierarchy_relocation_and_parity() 
             CREATOR,
             OrgCommand::TeamMove(TeamMoveParams {
                 command_id: cmd_id(529),
-                team_id: TEAM_SUB.into(),
+                team_id: team_sub.as_str().into(),
                 expected_version: 3,
-                owner_team_id: Some(TEAM_B.into()),
+                owner_team_id: Some(team_b.as_str().into()),
             }),
         );
         drop(office);
@@ -1814,7 +1828,7 @@ fn task210_team_limit_request_approval_denial_hierarchy_relocation_and_parity() 
             &reopened,
             CREATOR,
             &TeamLimitRequestListParams {
-                team_id: Some(TEAM_SUB.into()),
+                team_id: Some(team_sub.as_str().into()),
                 state: None,
                 approver_employee_id: None,
             },
@@ -1846,42 +1860,41 @@ fn task210_full_team_hire_and_move_surface_actionable_hints_without_leaking_unau
         let site = Site::new();
         let office = site.provision(engine.clone()).unwrap();
 
-        for (n, tid, name, parent) in [
-            (600, TEAM_A, "Platform", TOP_TEAM),
-            (601, TEAM_SUB, "Platform Sub", TEAM_A),
-            (602, TEAM_B, "Secret Sibling", TOP_TEAM),
-        ] {
+        let create = |n, name: &str, parent: &str| {
             org_write(
                 &office,
                 CREATOR,
                 OrgCommand::TeamCreate(TeamCreateParams {
                     command_id: cmd_id(n),
-                    team_id: tid.into(),
                     name: name.into(),
                     owner_team_id: Some(parent.into()),
                 }),
-            );
-        }
-        org_write(
+            )
+            .unwrap()
+        };
+        let team_a = create(600, "Platform", TOP_TEAM);
+        let team_sub = create(601, "Platform Sub", team_a.as_str());
+        let team_b = create(602, "Secret Sibling", TOP_TEAM);
+        let person_ada = org_write(
             &office,
             CREATOR,
             OrgCommand::MemberAddPerson(MemberAddPersonParams {
                 command_id: cmd_id(603),
-                member_id: PERSON_ADA.into(),
                 name: "Ada".into(),
                 handle: Some("ada".into()),
-                home_team_id: Some(TEAM_A.into()),
+                home_team_id: Some(team_a.as_str().into()),
                 contact: None,
             }),
-        );
+        )
+        .unwrap();
         org_write(
             &office,
             CREATOR,
             OrgCommand::TeamSetLead(TeamSetLeadParams {
                 command_id: cmd_id(604),
-                team_id: TEAM_A.into(),
+                team_id: team_a.as_str().into(),
                 expected_version: 1,
-                lead_member_id: Some(PERSON_ADA.into()),
+                lead_member_id: Some(person_ada.as_str().into()),
             }),
         );
         call_c2::<MemberSetMayHire>(
@@ -1889,7 +1902,7 @@ fn task210_full_team_hire_and_move_surface_actionable_hints_without_leaking_unau
             CREATOR,
             &MemberSetMayHireParams {
                 command_id: cmd_id(605),
-                member_id: PERSON_ADA.into(),
+                member_id: person_ada.as_str().into(),
                 expected_version: 1,
                 may_hire: true,
             },
@@ -1901,7 +1914,7 @@ fn task210_full_team_hire_and_move_surface_actionable_hints_without_leaking_unau
             CREATOR,
             &TeamSetMaxMembersParams {
                 command_id: cmd_id(606),
-                team_id: TEAM_A.into(),
+                team_id: team_a.as_str().into(),
                 expected_version: 2,
                 max_members: 1,
             },
@@ -1916,7 +1929,7 @@ fn task210_full_team_hire_and_move_surface_actionable_hints_without_leaking_unau
                 command_id: cmd_id(607),
                 request_id: REQ_1.into(),
                 employee_id: AGENT_1.into(),
-                home_team_id: TEAM_A.into(),
+                home_team_id: team_a.as_str().into(),
                 role_id: None,
                 proposal: HireProposalWire {
                     name: "Bot One".into(),
@@ -1939,11 +1952,11 @@ fn task210_full_team_hire_and_move_surface_actionable_hints_without_leaking_unau
             "owner sees open sibling: {hint}"
         );
         assert!(
-            hint.contains(&format!("team create --parent-team-id {TEAM_A}")),
+            hint.contains(&format!("team create --parent-team-id {team_a}")),
             "expected sub-team command: {hint}"
         );
         assert!(
-            hint.contains(&format!("team set-limit --team {TEAM_A}")),
+            hint.contains(&format!("team set-limit --team {team_a}")),
             "expected direct set-limit command: {hint}"
         );
 
@@ -1951,11 +1964,11 @@ fn task210_full_team_hire_and_move_surface_actionable_hints_without_leaking_unau
         //    (`Platform Sub`), NEVER the unauthorized sibling team (`Secret Sibling`)!
         let ada_draft_err = call_c2::<HrHireDraft>(
             &office,
-            PERSON_ADA,
+            person_ada.as_str(),
             &HrHireDraftParams {
                 command_id: cmd_id(608),
                 request_id: REQ_2.into(),
-                home_team_id: TEAM_A.into(),
+                home_team_id: team_a.as_str().into(),
                 role_id: None,
                 proposal: HireProposalWire {
                     name: "Bot Two".into(),
@@ -1973,13 +1986,13 @@ fn task210_full_team_hire_and_move_surface_actionable_hints_without_leaking_unau
             "lead should see open sub-team in her subtree: {ada_hint}"
         );
         assert!(
-            !ada_hint.contains("Secret Sibling") && !ada_hint.contains(TEAM_B),
+            !ada_hint.contains("Secret Sibling") && !ada_hint.contains(team_b.as_str()),
             "must NEVER leak unauthorized sibling team to non-owner lead: {ada_hint}"
         );
         assert!(ada_hint.contains(&format!(
-            "Ask the organization owner to create a sub-team: `team create --parent-team-id {TEAM_A}"
+            "Ask the organization owner to create a sub-team: `team create --parent-team-id {team_a}"
         )));
-        assert!(ada_hint.contains(&format!("team request-limit --team {TEAM_A}")));
+        assert!(ada_hint.contains(&format!("team request-limit --team {team_a}")));
 
         // 3. Moving an existing agent from TEAM_SUB into full TEAM_A also returns actionable hint.
         call_c2::<HrHire>(
@@ -1989,14 +2002,14 @@ fn task210_full_team_hire_and_move_surface_actionable_hints_without_leaking_unau
                 command_id: cmd_id(609),
                 request_id: REQ_3.into(),
                 employee_id: AGENT_2.into(),
-                home_team_id: TEAM_SUB.into(),
+                home_team_id: team_sub.as_str().into(),
                 role_id: None,
                 proposal: HireProposalWire {
                     name: "Mover".into(),
                     handle: "mover".into(),
                     ..HireProposalWire::default()
                 },
-                reason: "Will try moving into full TEAM_A".into(),
+                reason: "Will try moving into full team_a.as_str()".into(),
             },
         )
         .unwrap();
@@ -2007,7 +2020,7 @@ fn task210_full_team_hire_and_move_surface_actionable_hints_without_leaking_unau
                 command_id: cmd_id(610),
                 member_id: AGENT_2.into(),
                 expected_version: 1,
-                to_team_id: TEAM_A.into(),
+                to_team_id: team_a.as_str().into(),
             },
         )
         .unwrap_err();
@@ -2018,8 +2031,8 @@ fn task210_full_team_hire_and_move_surface_actionable_hints_without_leaking_unau
             move_hint.contains("Teams with open capacity:") && move_hint.contains("Platform Sub"),
             "{move_hint}"
         );
-        assert!(move_hint.contains(&format!("team create --parent-team-id {TEAM_A}")));
-        assert!(move_hint.contains(&format!("team set-limit --team {TEAM_A}")));
+        assert!(move_hint.contains(&format!("team create --parent-team-id {team_a}")));
+        assert!(move_hint.contains(&format!("team set-limit --team {team_a}")));
     }
 }
 
@@ -2031,7 +2044,6 @@ fn task210_full_team_hire_and_move_surface_actionable_hints_without_leaking_unau
 /// - Approved `team.limit_request.decide` emits `OrgChange::TeamUpserted` on `OrgFeed`.
 #[test]
 fn task210_limit_request_stale_reports_to_owner_submit_and_org_feed() {
-    const PERSON_CAROL: &str = "01900000-0000-7000-8000-000000000777";
     const LIMIT_REQ_A: &str = "01900000-0000-7000-8000-000000000771";
     const LIMIT_REQ_B: &str = "01900000-0000-7000-8000-000000000772";
     const LIMIT_REQ_C: &str = "01900000-0000-7000-8000-000000000773";
@@ -2039,44 +2051,45 @@ fn task210_limit_request_stale_reports_to_owner_submit_and_org_feed() {
     for engine in engines() {
         let site = Site::new();
         let office = site.provision(engine.clone()).unwrap();
-        for (n, tid, name) in [(700, TEAM_A, "Alpha"), (701, TEAM_B, "Beta")] {
+        let create = |n, name: &str| {
             org_write(
                 &office,
                 CREATOR,
                 OrgCommand::TeamCreate(TeamCreateParams {
                     command_id: cmd_id(n),
-                    team_id: tid.into(),
                     name: name.into(),
                     owner_team_id: Some(TOP_TEAM.into()),
                 }),
-            );
-        }
-        for (n, mid, name, handle, team) in [
-            (702, PERSON_ADA, "Ada", "ada", TEAM_A),
-            (703, PERSON_BOB, "Bob", "bob", TEAM_B),
-            (704, PERSON_CAROL, "Carol", "carol", TEAM_B),
-        ] {
+            )
+            .unwrap()
+        };
+        let team_a = create(700, "Alpha");
+        let team_b = create(701, "Beta");
+        let create = |n, name: &str, handle: &str, team: &str| {
             org_write(
                 &office,
                 CREATOR,
                 OrgCommand::MemberAddPerson(MemberAddPersonParams {
                     command_id: cmd_id(n),
-                    member_id: mid.into(),
                     name: name.into(),
                     handle: Some(handle.into()),
                     home_team_id: Some(team.into()),
                     contact: None,
                 }),
-            );
-        }
+            )
+            .unwrap()
+        };
+        let person_ada = create(702, "Ada", "ada", team_a.as_str());
+        let person_bob = create(703, "Bob", "bob", team_b.as_str());
+        let person_carol = create(704, "Carol", "carol", team_b.as_str());
         org_write(
             &office,
             CREATOR,
             OrgCommand::TeamSetLead(TeamSetLeadParams {
                 command_id: cmd_id(705),
-                team_id: TEAM_A.into(),
+                team_id: team_a.as_str().into(),
                 expected_version: 1,
-                lead_member_id: Some(PERSON_ADA.into()),
+                lead_member_id: Some(person_ada.as_str().into()),
             }),
         );
         // 1. Owner cannot submit a self-limit request on a team they lead (`TOP_TEAM`).
@@ -2113,18 +2126,18 @@ fn task210_limit_request_stale_reports_to_owner_submit_and_org_feed() {
             CREATOR,
             OrgCommand::MemberSetReportsTo(MemberSetReportsToParams {
                 command_id: cmd_id(708),
-                member_id: PERSON_ADA.into(),
+                member_id: person_ada.as_str().into(),
                 expected_version: 1,
-                reports_to_member_id: Some(PERSON_BOB.into()),
+                reports_to_member_id: Some(person_bob.as_str().into()),
             }),
         );
         call_c2::<TeamLimitRequestCreate>(
             &office,
-            PERSON_ADA,
+            person_ada.as_str(),
             &TeamLimitRequestCreateParams {
                 command_id: cmd_id(709),
                 request_id: LIMIT_REQ_A.into(),
-                team_id: TEAM_A.into(),
+                team_id: team_a.as_str().into(),
                 requested_max_members: 10,
                 reason: "Switch manager test".into(),
             },
@@ -2135,15 +2148,15 @@ fn task210_limit_request_stale_reports_to_owner_submit_and_org_feed() {
             CREATOR,
             OrgCommand::MemberSetReportsTo(MemberSetReportsToParams {
                 command_id: cmd_id(710),
-                member_id: PERSON_ADA.into(),
+                member_id: person_ada.as_str().into(),
                 expected_version: 2,
-                reports_to_member_id: Some(PERSON_CAROL.into()),
+                reports_to_member_id: Some(person_carol.as_str().into()),
             }),
         );
         // Former manager Bob must now be refused; live manager Carol succeeds and emits TeamUpserted.
         let bob_err = call_c2::<TeamLimitRequestDecide>(
             &office,
-            PERSON_BOB,
+            person_bob.as_str(),
             &TeamLimitRequestDecideParams {
                 command_id: cmd_id(711),
                 request_id: LIMIT_REQ_A.into(),
@@ -2161,7 +2174,7 @@ fn task210_limit_request_stale_reports_to_owner_submit_and_org_feed() {
             .map_or(0, |c| c.position.seq);
         call_c2::<TeamLimitRequestDecide>(
             &office,
-            PERSON_CAROL,
+            person_carol.as_str(),
             &TeamLimitRequestDecideParams {
                 command_id: cmd_id(712),
                 request_id: LIMIT_REQ_A.into(),
@@ -2178,7 +2191,7 @@ fn task210_limit_request_stale_reports_to_owner_submit_and_org_feed() {
                 .any(|ev| ev.changes.iter().any(|c| matches!(
                     c,
                     org_proto::org::OrgChange::TeamUpserted { team }
-                        if team.id == TEAM_A && team.version == 3
+                        if team.id == team_a.as_str() && team.version == 3
                 ))),
             "approved limit decision must emit TeamUpserted on OrgFeed: {new_changes:?}"
         );
@@ -2186,11 +2199,11 @@ fn task210_limit_request_stale_reports_to_owner_submit_and_org_feed() {
         // 3. Ada opens LIMIT_REQ_B, then loses TEAM_A lead and reports to Bob -> Bob MUST be refused.
         call_c2::<TeamLimitRequestCreate>(
             &office,
-            PERSON_ADA,
+            person_ada.as_str(),
             &TeamLimitRequestCreateParams {
                 command_id: cmd_id(713),
                 request_id: LIMIT_REQ_B.into(),
-                team_id: TEAM_A.into(),
+                team_id: team_a.as_str().into(),
                 requested_max_members: 14,
                 reason: "Removed lead test".into(),
             },
@@ -2201,7 +2214,7 @@ fn task210_limit_request_stale_reports_to_owner_submit_and_org_feed() {
             CREATOR,
             OrgCommand::TeamSetLead(TeamSetLeadParams {
                 command_id: cmd_id(714),
-                team_id: TEAM_A.into(),
+                team_id: team_a.as_str().into(),
                 expected_version: 3,
                 lead_member_id: None,
             }),
@@ -2211,14 +2224,14 @@ fn task210_limit_request_stale_reports_to_owner_submit_and_org_feed() {
             CREATOR,
             OrgCommand::MemberSetReportsTo(MemberSetReportsToParams {
                 command_id: cmd_id(715),
-                member_id: PERSON_ADA.into(),
+                member_id: person_ada.as_str().into(),
                 expected_version: 3,
-                reports_to_member_id: Some(PERSON_BOB.into()),
+                reports_to_member_id: Some(person_bob.as_str().into()),
             }),
         );
         let stale_bob = call_c2::<TeamLimitRequestDecide>(
             &office,
-            PERSON_BOB,
+            person_bob.as_str(),
             &TeamLimitRequestDecideParams {
                 command_id: cmd_id(716),
                 request_id: LIMIT_REQ_B.into(),
@@ -2238,12 +2251,12 @@ fn task210_limit_request_stale_reports_to_owner_submit_and_org_feed() {
                 command_id: cmd_id(717),
                 request_id: REQ_1.into(),
                 employee_id: AGENT_1.into(),
-                home_team_id: TEAM_A.into(),
+                home_team_id: team_a.as_str().into(),
                 role_id: None,
                 proposal: HireProposalWire {
                     name: "Lead Bot".into(),
                     handle: "leadbot".into(),
-                    reports_to_employee_id: Some(PERSON_BOB.into()),
+                    reports_to_employee_id: Some(person_bob.as_str().into()),
                     ..HireProposalWire::default()
                 },
                 reason: "Agent lead".into(),
@@ -2255,7 +2268,7 @@ fn task210_limit_request_stale_reports_to_owner_submit_and_org_feed() {
             CREATOR,
             OrgCommand::TeamSetLead(TeamSetLeadParams {
                 command_id: cmd_id(718),
-                team_id: TEAM_A.into(),
+                team_id: team_a.as_str().into(),
                 expected_version: 4,
                 lead_member_id: Some(AGENT_1.into()),
             }),
@@ -2266,7 +2279,7 @@ fn task210_limit_request_stale_reports_to_owner_submit_and_org_feed() {
             &TeamLimitRequestCreateParams {
                 command_id: cmd_id(719),
                 request_id: LIMIT_REQ_C.into(),
-                team_id: TEAM_A.into(),
+                team_id: team_a.as_str().into(),
                 requested_max_members: 18,
                 reason: "Offboarded lead test".into(),
             },
@@ -2284,7 +2297,7 @@ fn task210_limit_request_stale_reports_to_owner_submit_and_org_feed() {
         .unwrap();
         let offboard_bob = call_c2::<TeamLimitRequestDecide>(
             &office,
-            PERSON_BOB,
+            person_bob.as_str(),
             &TeamLimitRequestDecideParams {
                 command_id: cmd_id(721),
                 request_id: LIMIT_REQ_C.into(),

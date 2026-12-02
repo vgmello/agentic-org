@@ -39,9 +39,7 @@ fn write_person_add<T: OfficeTransport + ?Sized>(
     request: &Request,
 ) -> Result<Answer, Refusal> {
     let name = require_str(request, "name")?;
-    let member_id = entity_id(request, Some("member_id"), "member.add_person")?;
     let mut params = Map::new();
-    params.insert("member_id".into(), json!(member_id));
     params.insert("name".into(), json!(name));
     if let Some(handle) = opt_str(request, "handle") {
         params.insert("handle".into(), json!(handle));
@@ -52,14 +50,7 @@ fn write_person_add<T: OfficeTransport + ?Sized>(
     if let Some(contact) = opt_str(request, "contact") {
         params.insert("contact".into(), json!(contact));
     }
-    send_write(
-        transport,
-        request,
-        "member.add_person",
-        params,
-        &member_id,
-        None,
-    )
+    send_write(transport, request, "member.add_person", params, "", None)
 }
 
 fn person_update_params(

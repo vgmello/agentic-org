@@ -1,8 +1,19 @@
 // The organization commands (crates/org-proto/src/org.rs): what the UI asks HQ to change. Every command
-// carries a client-made `command_id` (a ULID; a retry with the same id gets the same answer) and
-// client-made ids for anything it creates, and the `expected_version` of what it edits.
+// carries a client-made `command_id` (a retry with the same id gets the same answer) and the
+// `expected_version` of what it edits. HQ mints the id of anything a create makes and returns it.
 
 import { formatUuidV7 } from '$lib/platform/http/clock';
+import type { AppError } from '$lib/proto';
+
+/** The id HQ minted for a create; a completed create without one is refused rather than guessed. */
+export function createdId(id: string | undefined): string {
+	if (id) return id;
+	throw {
+		source: 'api',
+		code: 'unavailable',
+		message: "The change was made but its new ID wasn't returned. Refresh to see it."
+	} satisfies AppError;
+}
 
 const CROCKFORD = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
 
@@ -31,7 +42,7 @@ import type { AgentProfile, AgentRuntime, AgentStatus, RunMode } from '$lib/prot
 type C<M extends string, P> = { method: M; params: { command_id: string } & P };
 
 export type OrgCommand =
-	| C<'team.create', { team_id: string; name: string; owner_team_id?: string }>
+	| C<'team.create', { name: string; owner_team_id?: string }>
 	| C<'team.rename', { team_id: string; expected_version: number; name: string }>
 	| C<'team.move', { team_id: string; expected_version: number; owner_team_id?: string }>
 	| C<'team.set_lead', { team_id: string; expected_version: number; lead_member_id?: string }>
@@ -39,7 +50,7 @@ export type OrgCommand =
 	| C<'team.set_title', { membership_id: string; expected_version: number; title_in_team?: string }>
 	| C<
 			'member.add_person',
-			{ member_id: string; name: string; contact?: string; handle?: string; home_team_id?: string }
+			{ name: string; contact?: string; handle?: string; home_team_id?: string }
 	  >
 	| C<
 			'member.update_person',

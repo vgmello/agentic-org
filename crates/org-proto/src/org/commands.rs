@@ -24,12 +24,19 @@ pub enum CommandStatus {
 }
 
 /// The answer to every organization command. An error response means HQ rejected it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CommandAccepted {
     pub status: CommandStatus,
     /// Set when `status` is `committed`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub position: Option<Position>,
+    /// The office-minted ID of the entity a create made (team, person or project). A retry
+    /// with the same `command_id` returns the same ID.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    /// The office-minted owning team a `project.create` without `owner_team_id` made.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_team_id: Option<String>,
 }
 
 macro_rules! command {
@@ -39,6 +46,7 @@ macro_rules! command {
 
         #[doc = concat!("Params of `", $method, "`.")]
         #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+        #[serde(deny_unknown_fields)]
         pub struct $params {
             /// Client-made: an uppercase Crockford ULID, 26 characters (`invalid_request`
             /// otherwise). A retry with the same id and params gets the stored answer, refusals
@@ -57,11 +65,10 @@ macro_rules! command {
 }
 
 command!(
-    /// `team.create`. `team_id` is client-made. Errors: `invalid_name`, `already_exists` (a
-    /// sibling has the name, ignoring case, or the id is taken), `not_found` (no such owner
-    /// team).
+    /// `team.create`. The office mints the team ID and answers it as `id`. Errors:
+    /// `invalid_name`, `already_exists` (a sibling has the name, ignoring case), `not_found`
+    /// (no such owner team).
     TeamCreate, "team.create", TeamCreateParams {
-        team_id: String,
         name: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         owner_team_id: Option<String>,
@@ -115,15 +122,14 @@ command!(
     }
 );
 command!(
-    /// `member.add_person`. `member_id` is client-made and must be [`is_valid_member_id`]
-    /// (`invalid_request`). Agents are added with `member.add_agent` instead.
+    /// `member.add_person`. The office mints the member ID and answers it as `id`. Agents are
+    /// added with `member.add_agent` instead.
     /// Errors: `invalid_request`, `invalid_name` (also a name that
     /// [`is_shaped_like_an_address`]), `already_exists`
-    /// (the id is taken, or the name is already another member's handle: an agent's
+    /// (the name is already another member's handle: an agent's
     /// `messaging_name`, [`OWNER_HANDLE`] or [`OFFICE_HANDLE`], ignoring case; people's names
     /// also clash with each other, but not with the owner's display name).
     MemberAddPerson, "member.add_person", MemberAddPersonParams {
-        member_id: String,
         name: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         contact: Option<String>,
@@ -344,7 +350,8 @@ command!(
     /// `project.create`: the project, its General area (`general_area_id`, client-made, named
     /// `general_area_name` or "General", owned by the first team in `teams` or by none) and its
     /// project-team links, in one `org.changed` (`project_upserted`, `area_upserted`,
-    /// `project_team_added`). `project_id` and the link ids are client-made.
+    /// `project_team_added`). The office mints the project ID and answers it as `id`; the link
+    /// ids are client-made.
     ///
     /// `key` absent: HQ derives one from the name. Take its ASCII letters and digits,
     /// lowercased, and keep the first 3; then prefix `p` if that doesn't start with a letter
@@ -361,7 +368,6 @@ command!(
     /// a reserved prefix), `invalid_name` (the name or the area name), `already_exists` (an id,
     /// the key, or the name ignoring case).
     ProjectCreate, "project.create", ProjectCreateParams {
-        project_id: String,
         name: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         key: Option<String>,
@@ -381,12 +387,10 @@ command!(
         #[serde(default, skip_serializing_if = "Option::is_none")]
         slug: Option<String>,
         /// Existing active team accountable for the project (B3). When omitted, HQ creates a
-        /// new owning team named after the project under `parent_team_id` (default `TEAM-1`).
+        /// new owning team named after the project under `parent_team_id` (default `TEAM-1`)
+        /// and answers its ID as `owner_team_id`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         owner_team_id: Option<String>,
-        /// Caller-minted UUIDv7 for the new owning team when `owner_team_id` is omitted (B3).
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        create_team_id: Option<String>,
         /// Optional parent team for the newly created owning team (defaults to `TEAM-1`, B3).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         parent_team_id: Option<String>,

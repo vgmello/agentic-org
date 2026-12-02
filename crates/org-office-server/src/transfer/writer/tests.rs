@@ -19,7 +19,6 @@ fn team_create(n: u64) -> OrgCommand {
     let lo = (now_ms & 0xffff) as u16;
     OrgCommand::TeamCreate(TeamCreateParams {
         command_id: format!("{hi:08x}-{lo:04x}-7000-8000-{n:012x}"),
-        team_id: format!("01900000-0000-7000-8000-{n:012x}"),
         name: format!("Team {n}"),
         owner_team_id: Some(TOP_TEAM.into()),
     })

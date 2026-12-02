@@ -71,13 +71,11 @@ fn harness() -> Harness {
         .to_string();
     let team_id = office.org_snapshot().unwrap().teams[0].id.clone();
 
-    let bob = next_id();
-    office
+    let bob = office
         .submit_org(
             &owner,
             OrgCommand::MemberAddPerson(MemberAddPersonParams {
                 command_id: next_id(),
-                member_id: bob.clone(),
                 name: "Bob".into(),
                 handle: Some("bob".into()),
                 home_team_id: Some(team_id.clone()),
@@ -85,6 +83,8 @@ fn harness() -> Harness {
             }),
         )
         .unwrap()
+        .unwrap()
+        .id
         .unwrap();
 
     let task = office
@@ -774,18 +774,19 @@ fn p1_2_p2_5_p2_7_preflight_blocks_hire_bypass_owner_drift_cross_dm_builtins_and
     let h = harness();
 
     // Create a disjoint sibling team (`team_b`), make Bob lead of `h.team_id` only.
-    let team_b = next_id();
-    h.office
+    let team_b = h
+        .office
         .submit_org(
             &h.owner,
             OrgCommand::TeamCreate(TeamCreateParams {
                 command_id: next_id(),
-                team_id: team_b.clone(),
                 name: "Beta".into(),
                 owner_team_id: None,
             }),
         )
         .unwrap()
+        .unwrap()
+        .id
         .unwrap();
     let team_a_ver = h
         .office
@@ -1603,14 +1604,12 @@ fn p1_4_p2_6_suggestion_store_enforces_size_control_chars_list_cap_and_caller_is
     let h_cap = harness();
     let mut callers = vec![h_cap.owner.clone(), h_cap.bob.clone()];
     for i in 0..7 {
-        let member = next_id();
-        h_cap
+        let member = h_cap
             .office
             .submit_org(
                 &h_cap.owner,
                 OrgCommand::MemberAddPerson(MemberAddPersonParams {
                     command_id: next_id(),
-                    member_id: member.clone(),
                     name: format!("Caller {i}"),
                     handle: Some(format!("caller{i}")),
                     home_team_id: Some(h_cap.team_id.clone()),
@@ -1618,6 +1617,8 @@ fn p1_4_p2_6_suggestion_store_enforces_size_control_chars_list_cap_and_caller_is
                 }),
             )
             .unwrap()
+            .unwrap()
+            .id
             .unwrap();
         callers.push(member);
     }
@@ -1777,18 +1778,19 @@ fn pass3_non_tess_dm_fails_closed_and_builtin_move_status_rejected() {
     // P2-A: Built-in agents (Tess, HR) must also be rejected for `agent move`, `agent pause`,
     // and `agent resume` during preflight (matching `agent_lifecycle.rs`).
     h.set_acting(Some(&h.owner));
-    let dest_team = next_id();
-    h.office
+    let dest_team = h
+        .office
         .submit_org(
             &h.owner,
             OrgCommand::TeamCreate(TeamCreateParams {
                 command_id: next_id(),
-                team_id: dest_team.clone(),
                 name: "TargetTeam".into(),
                 owner_team_id: None,
             }),
         )
         .unwrap()
+        .unwrap()
+        .id
         .unwrap();
     let hr_id = h
         .office

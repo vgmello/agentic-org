@@ -102,20 +102,19 @@ fn options(engine: EngineChoice) -> Options {
 }
 
 fn team(office: &Office, owner: &str, name: &str, parent: &str) -> String {
-    let id = next_uuid();
     office
         .submit_org(
             owner,
             OrgCommand::TeamCreate(TeamCreateParams {
                 command_id: next_uuid(),
-                team_id: id.clone(),
                 name: name.into(),
                 owner_team_id: Some(parent.into()),
             }),
         )
         .unwrap()
-        .unwrap();
-    id
+        .unwrap()
+        .id
+        .unwrap()
 }
 
 fn project(
@@ -126,13 +125,11 @@ fn project(
     team: &str,
     with: &[&str],
 ) -> String {
-    let id = next_uuid();
     office
         .submit_org(
             owner,
             OrgCommand::ProjectCreate(ProjectCreateParams {
                 command_id: next_uuid(),
-                project_id: id.clone(),
                 name: name.into(),
                 key: None,
                 description: None,
@@ -143,14 +140,14 @@ fn project(
                 integration_branch: None,
                 slug: Some(slug.into()),
                 owner_team_id: Some(team.into()),
-                create_team_id: None,
                 parent_team_id: None,
                 contributing_team_ids: with.iter().map(|t| (*t).to_owned()).collect(),
             }),
         )
         .unwrap()
-        .unwrap();
-    id
+        .unwrap()
+        .id
+        .unwrap()
 }
 
 fn hire_agent(office: &Office, owner: &str, team_id: &str, name: &str, handle: &str) -> String {
@@ -261,13 +258,11 @@ fn fixture(engine: EngineChoice) -> Fx {
         )
         .unwrap()
         .unwrap();
-    let person = next_uuid();
-    office
+    let person = office
         .submit_org(
             &owner,
             OrgCommand::MemberAddPerson(MemberAddPersonParams {
                 command_id: next_uuid(),
-                member_id: person.clone(),
                 name: "Ada".into(),
                 handle: Some("ada".into()),
                 home_team_id: Some(outsider.clone()),
@@ -275,6 +270,8 @@ fn fixture(engine: EngineChoice) -> Fx {
             }),
         )
         .unwrap()
+        .unwrap()
+        .id
         .unwrap();
     let owning_agent = hire_agent(&office, &owner, &owning_team, "Owner Bot", "owner-bot");
     let contributing_agent = hire_agent(&office, &owner, &contributing, "Sec Bot", "sec-bot");

@@ -341,7 +341,7 @@ pub(super) fn fetch_and_stage_snapshot_pages(
     session: &mut SatelliteSyncSession,
     cp: &org_sync::organization::OrgCheckpoint,
 ) -> Result<StagedSnapshotImport, String> {
-    let nonce = session.office.next_uuid_v7();
+    let nonce = session.office.mint_id().to_string();
     let import_root = session.office.runtime_root().join("snapshot-import");
     // Reconcile any abandoned import directories left by an interrupted/killed satellite restart
     // BEFORE opening a new staging directory (`TASK-52` P22-#3).

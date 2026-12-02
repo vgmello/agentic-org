@@ -10,7 +10,6 @@ const PERSON_ADD_INPUT: &[Field] = &[
     Field::optional("handle", Type::String, "Addressing handle"),
     Field::optional("home_team_id", Type::String, "Home team UUIDv7"),
     Field::optional("contact", Type::String, "Contact information"),
-    Field::optional("member_id", Type::String, "Caller-supplied person UUIDv7"),
 ];
 
 const PERSON_UPDATE_INPUT: &[Field] = &[

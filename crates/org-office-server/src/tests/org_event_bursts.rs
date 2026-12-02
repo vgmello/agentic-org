@@ -67,12 +67,12 @@ pub(super) fn fixture(name: &str, suffix: u8) -> Fixture {
 }
 
 pub(super) fn create_task(office: &Office, actor: &str, team_id: &str, title: &str) -> String {
-    let task_id = office.next_uuid_v7();
+    let task_id = office.mint_id().to_string();
     office
         .task_create(
             actor,
             TasksCreateParams {
-                command_id: office.next_uuid_v7(),
+                command_id: office.mint_id().to_string(),
                 task_id: task_id.clone(),
                 team_id: Some(team_id.to_owned()),
                 project_id: None,
@@ -423,7 +423,7 @@ fn a_retry_the_self_echo_filter_trims_is_a_new_operation_and_converges() {
     // E10: HQ creates T2. E11: the satellite's update of T1 to rev 2, echoed by HQ.
     let t2 = create_task(&f.hq, &f.owner, &f.hq_team, "T2");
     let update: TasksUpdateParams = serde_json::from_value(serde_json::json!({
-        "command_id": f.sat.next_uuid_v7(),
+        "command_id": f.sat.mint_id().to_string(),
         "task": t1,
         "expected_revision": 1,
         "title": "T1 rev 2",

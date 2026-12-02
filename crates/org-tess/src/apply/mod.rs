@@ -11,6 +11,7 @@
 //! - Transitions to `SuggestionStatus::Applied` atomically (single-use; replay returns `Conflict`).
 
 mod translate_checklist;
+
 mod translate_docs;
 mod translate_msg;
 mod translate_org;
@@ -163,7 +164,7 @@ pub(super) struct PreparedRpc {
 pub(super) enum OutputShape {
     Passthrough,
     OrgAccepted {
-        target_id: String,
+        target_id: Option<String>,
     },
     TaskRow,
     TaskComment,
@@ -241,7 +242,7 @@ pub(crate) fn handle_apply(
     let preflight = preflight_target(
         svc,
         &preflight_ctx,
-        row.call,
+        row,
         &reserved.input,
         effective_revision,
     )?;
@@ -408,7 +409,7 @@ fn shape_output(method: &str, shape: OutputShape, raw: Value) -> Result<Value, A
     match shape {
         OutputShape::Passthrough => Ok(raw),
         OutputShape::OrgAccepted { target_id } => {
-            translate_org::shape_org_accepted(method, &target_id, raw)
+            translate_org::shape_org_accepted(method, target_id.as_deref(), raw)
         }
         OutputShape::TaskRow => translate_work::shape_task_row(method, raw),
         OutputShape::TaskComment => translate_work::shape_task_comment(method, raw),

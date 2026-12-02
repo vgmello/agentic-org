@@ -494,41 +494,39 @@ fn seed_project_task_wake_fixture(
     };
     use org_proto::tasks::TasksCreateParams;
 
-    let owning_team = new_uuid_v7();
-    office
+    let owning_team = office
         .submit_org(
             owner_id,
             OrgCommand::TeamCreate(TeamCreateParams {
                 command_id: new_uuid_v7(),
-                team_id: owning_team.clone(),
                 name: "Payments".into(),
                 owner_team_id: Some(root_team_id.to_owned()),
             }),
         )
         .unwrap()
+        .unwrap()
+        .id
         .unwrap();
 
-    let contrib_team = new_uuid_v7();
-    office
+    let contrib_team = office
         .submit_org(
             owner_id,
             OrgCommand::TeamCreate(TeamCreateParams {
                 command_id: new_uuid_v7(),
-                team_id: contrib_team.clone(),
                 name: "QA Guild".into(),
                 owner_team_id: Some(root_team_id.to_owned()),
             }),
         )
         .unwrap()
+        .unwrap()
+        .id
         .unwrap();
 
-    let project_id = new_uuid_v7();
-    office
+    let project_id = office
         .submit_org(
             owner_id,
             OrgCommand::ProjectCreate(ProjectCreateParams {
                 command_id: new_uuid_v7(),
-                project_id: project_id.clone(),
                 name: "Ledger".into(),
                 key: None,
                 description: None,
@@ -539,12 +537,13 @@ fn seed_project_task_wake_fixture(
                 integration_branch: None,
                 slug: Some("ledger".into()),
                 owner_team_id: Some(owning_team.clone()),
-                create_team_id: None,
                 parent_team_id: None,
                 contributing_team_ids: vec![contrib_team.clone()],
             }),
         )
         .unwrap()
+        .unwrap()
+        .id
         .unwrap();
 
     let (contrib_agent_id, conn_id) = hire_agent_with_runtime(

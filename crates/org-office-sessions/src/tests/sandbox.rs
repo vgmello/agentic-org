@@ -320,18 +320,18 @@ fn task126_nested_team_hierarchy_and_readonly_preset_enforce_strict_isolation() 
     let parent_team_id = office.org_snapshot().unwrap().teams[0].id.clone();
 
     // Create child team T2 under parent team T1.
-    let child_team_id = new_uuid_v7();
-    office
+    let child_team_id = office
         .submit_org(
             &owner_id,
             org_office::rules::OrgCommand::TeamCreate(org_proto::org::TeamCreateParams {
                 command_id: new_uuid_v7(),
-                team_id: child_team_id.clone(),
                 name: "Sub Team".into(),
                 owner_team_id: Some(parent_team_id.clone()),
             }),
         )
         .unwrap()
+        .unwrap()
+        .id
         .unwrap();
 
     let hire_in = |team_id: &str, name: &str, handle: &str| -> String {

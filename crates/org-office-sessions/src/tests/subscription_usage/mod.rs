@@ -125,26 +125,24 @@ impl SubUsageFixture {
         let snap = office.org_snapshot().expect("snapshot");
         let root_team = snap.teams[0].id.clone();
 
-        let team_id = next_uuid();
-        office
+        let team_id = office
             .submit_org(
                 &owner,
                 org_office::rules::OrgCommand::TeamCreate(TeamCreateParams {
                     command_id: next_uuid(),
-                    team_id: team_id.clone(),
                     name: "Core".into(),
                     owner_team_id: Some(root_team),
                 }),
             )
             .unwrap()
+            .unwrap()
+            .id
             .unwrap();
-        let pm = next_uuid();
-        office
+        let pm = office
             .submit_org(
                 &owner,
                 org_office::rules::OrgCommand::MemberAddPerson(MemberAddPersonParams {
                     command_id: next_uuid(),
-                    member_id: pm.clone(),
                     name: "PM".into(),
                     handle: Some("pm".into()),
                     home_team_id: Some(team_id.clone()),
@@ -152,6 +150,8 @@ impl SubUsageFixture {
                 }),
             )
             .unwrap()
+            .unwrap()
+            .id
             .unwrap();
         let team_ver = office
             .org_snapshot()
@@ -178,7 +178,6 @@ impl SubUsageFixture {
                 &owner,
                 org_office::rules::OrgCommand::ProjectCreate(ProjectCreateParams {
                     command_id: next_uuid(),
-                    project_id: next_uuid(),
                     name: "Alpha".into(),
                     key: None,
                     description: None,
@@ -189,20 +188,17 @@ impl SubUsageFixture {
                     integration_branch: None,
                     slug: Some("alpha".into()),
                     owner_team_id: Some(team_id.clone()),
-                    create_team_id: None,
                     parent_team_id: None,
                     contributing_team_ids: Vec::new(),
                 }),
             )
             .unwrap()
             .unwrap();
-        let member = next_uuid();
-        office
+        let member = office
             .submit_org(
                 &owner,
                 org_office::rules::OrgCommand::MemberAddPerson(MemberAddPersonParams {
                     command_id: next_uuid(),
-                    member_id: member.clone(),
                     name: "Dev".into(),
                     handle: Some("dev".into()),
                     home_team_id: Some(team_id),
@@ -210,6 +206,8 @@ impl SubUsageFixture {
                 }),
             )
             .unwrap()
+            .unwrap()
+            .id
             .unwrap();
 
         let transport = MockTransport::new();

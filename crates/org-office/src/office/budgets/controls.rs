@@ -160,7 +160,7 @@ pub(super) fn op_budget_extend_once(
     let cov = office.accounting.coverage_summary(&office.info.org_id)?;
     let regressed = period_watermark_regressed(office, &agg)?;
     let incomplete_streams = cov.incomplete_streams.saturating_add(u64::from(regressed));
-    let mut next_id = || office.next_uuid_v7();
+    let mut next_id = || office.mint_id().to_string();
     if let Err(e) = apply_extend_once(
         &mut agg,
         ExtendOnceRequest {

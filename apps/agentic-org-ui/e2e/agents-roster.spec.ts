@@ -211,7 +211,7 @@ test('§7.1: a person added elsewhere appears in the open directory without a re
 			window as unknown as { __mockOrgChange: (id: string, command: object) => Promise<unknown> }
 		).__mockOrgChange(id, {
 			method: 'member.add_person',
-			params: { member_id: '01JC00000000000000000000Y1', name: 'Yara Example' }
+			params: { name: 'Yara Example' }
 		});
 	});
 	// The page was not reloaded: the filter choice made before the add is still in place.

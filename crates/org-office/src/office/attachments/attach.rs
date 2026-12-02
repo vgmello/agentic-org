@@ -466,7 +466,7 @@ impl Office {
         };
         let now = format_rfc3339_ms(self.attachment_now_ms());
         let record = AttachmentRecord {
-            id: Id::parse(&self.mint_attachment_id())
+            id: Id::parse(&self.mint_id().to_string())
                 .map_err(|_| OfficeError::Invalid("a minted attachment id"))?,
             target_kind: target.kind,
             target_id: target.id,

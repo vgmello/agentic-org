@@ -23,10 +23,7 @@ use org_office::{
     EngineChoice, Key, Office, OfficeError,
 };
 
-use super::{
-    creation_id, engines, folders, names, team_create, tree, Site, CREATOR, HR, TEAM_A, TEAM_B,
-    TOP_TEAM,
-};
+use super::{creation_id, engines, folders, names, team_create, tree, Site, CREATOR, HR, TOP_TEAM};
 
 #[test]
 fn creation_lays_out_the_same_durable_folders_on_every_engine() {
@@ -155,7 +152,7 @@ fn deleting_the_runtime_folder_rebuilds_an_equal_projection() {
     let office = site
         .provision(EngineChoice::Sqlite(org_office_sqlite::sqlite_backend()))
         .unwrap();
-    let answer = office.submit_org(CREATOR, team_create(1, TEAM_A, TOP_TEAM));
+    let answer = office.submit_org(CREATOR, team_create(1, TOP_TEAM));
     assert_eq!(answer.unwrap().unwrap().status, CommandStatus::Committed);
     let (dump, snapshot) = (office.dump(), office.org_snapshot().unwrap());
     office.close().unwrap();
@@ -175,15 +172,16 @@ fn an_answered_team_survives_a_kill_and_only_a_close_is_a_clean_stop() {
     for engine in engines() {
         let site = Site::new();
         let office = site.provision(engine.clone()).unwrap();
-        let answered = office.submit_org(CREATOR, team_create(1, TEAM_A, TOP_TEAM));
+        let answered = office.submit_org(CREATOR, team_create(1, TOP_TEAM));
         let answered = answered.unwrap().unwrap();
         site.killed(office);
 
         let office = site.open(engine.clone()).unwrap();
         assert!(!office.stopped_cleanly(), "{engine:?}");
         let teams = office.org_snapshot().unwrap().teams;
-        assert!(teams.iter().any(|team| team.id == TEAM_A), "{engine:?}");
-        let again = office.submit_org(CREATOR, team_create(1, TEAM_A, TOP_TEAM));
+        let team = answered.id.as_deref().expect("the minted team");
+        assert!(teams.iter().any(|t| t.id == team), "{engine:?}");
+        let again = office.submit_org(CREATOR, team_create(1, TOP_TEAM));
         assert_eq!(again.unwrap(), Ok(answered), "{engine:?}");
         office.close().unwrap();
 
@@ -354,7 +352,7 @@ fn fatal_reports_a_flush_error() {
         assert_eq!(office.fatal(), None);
         site.faults
             .arm(CrashPoint::FlushError(FlushSite::Segment), 1);
-        let refused = office.submit_org(CREATOR, team_create(1, TEAM_A, TOP_TEAM));
+        let refused = office.submit_org(CREATOR, team_create(1, TOP_TEAM));
         assert!(refused.is_err(), "{engine:?}: {refused:?}");
         let fatal = office.fatal().expect("stopped");
         assert!(fatal.starts_with("the office store stopped: "), "{fatal}");
@@ -440,7 +438,6 @@ fn dry_run_command_id_window_and_operation_lookup_enforce_b2_rules() {
                 CREATOR,
                 OrgCommand::TeamCreate(TeamCreateParams {
                     command_id: String::new(),
-                    team_id: TEAM_A.into(),
                     name: "Dry Team".into(),
                     owner_team_id: Some(TOP_TEAM.into()),
                 }),
@@ -457,7 +454,6 @@ fn dry_run_command_id_window_and_operation_lookup_enforce_b2_rules() {
                 CREATOR,
                 OrgCommand::TeamCreate(TeamCreateParams {
                     command_id: expired_id.clone(),
-                    team_id: TEAM_A.into(),
                     name: "Too Old".into(),
                     owner_team_id: Some(TOP_TEAM.into()),
                 }),
@@ -480,7 +476,6 @@ fn dry_run_command_id_window_and_operation_lookup_enforce_b2_rules() {
                 CREATOR,
                 OrgCommand::TeamCreate(TeamCreateParams {
                     command_id: committed_id.clone(),
-                    team_id: TEAM_A.into(),
                     name: "Platform".into(),
                     owner_team_id: Some(TOP_TEAM.into()),
                 }),
@@ -492,7 +487,7 @@ fn dry_run_command_id_window_and_operation_lookup_enforce_b2_rules() {
         assert_eq!(
             looked,
             OperationOutcome::Committed {
-                result: serde_json::to_value(committed).unwrap(),
+                result: serde_json::to_value(&committed).unwrap(),
             }
         );
         assert_eq!(
@@ -510,7 +505,6 @@ fn dry_run_command_id_window_and_operation_lookup_enforce_b2_rules() {
                 CREATOR,
                 OrgCommand::TeamCreate(TeamCreateParams {
                     command_id: rejected_id.clone(),
-                    team_id: TEAM_B.into(),
                     name: "   ".into(),
                     owner_team_id: Some(TOP_TEAM.into()),
                 }),

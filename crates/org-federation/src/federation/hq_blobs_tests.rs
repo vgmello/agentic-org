@@ -28,7 +28,7 @@ fn upload(
     quiet_for: Duration,
 ) -> HqBlobUpload {
     let record = AttachmentRecord {
-        id: Id::parse(&office.next_uuid_v7()).unwrap(),
+        id: office.mint_id(),
         target_kind: AttachmentTargetKind::Organization,
         target_id: None,
         content_sha256: ContentHash::of(BYTES),

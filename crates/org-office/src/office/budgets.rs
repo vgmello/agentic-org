@@ -215,7 +215,7 @@ fn push_budget_event(
     };
     agg.events.push(BudgetEventRecord {
         organization_id: office.info.org_id.clone(),
-        id: office.next_uuid_v7(),
+        id: office.mint_id().to_string(),
         budget_id: agg.budget.id.clone(),
         period_id,
         operation_id: operation_id.to_owned(),
