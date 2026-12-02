@@ -132,6 +132,15 @@ fn reopened_with_input_closed(_child: &ForkChild, _held: &UnixStream) -> i32 {
 }
 
 fn main() {
+    // cargo-nextest lists a test binary with `--list --format terse`, once more with
+    // `--ignored`, and then runs each listed test by name: this binary is one test.
+    let arguments: Vec<String> = std::env::args().skip(1).collect();
+    if arguments.iter().any(|argument| argument == "--list") {
+        if !arguments.iter().any(|argument| argument == "--ignored") {
+            println!("single_threaded_fork: test");
+        }
+        return;
+    }
     let parent = std::process::id();
     let ran = tempfile::NamedTempFile::new().unwrap();
     let mark = |what: &str| {
