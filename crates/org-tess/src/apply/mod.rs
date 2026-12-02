@@ -10,23 +10,17 @@
 //!   direct typed RPC translation under the human caller's own `via_grant: true` authority.
 //! - Transitions to `SuggestionStatus::Applied` atomically (single-use; replay returns `Conflict`).
 
-mod translate_checklist;
-
-mod translate_docs;
-mod translate_msg;
-mod translate_org;
-mod translate_work;
-
 use org_command_catalogue::{Command, IfMatch};
 use org_proto::tess::{
     SuggestionApplyParams, SuggestionApplyReceipt, SuggestionApplyResult, SuggestionAttribution,
     SuggestionView,
 };
 use org_proto::{format_rfc3339_ms, ApiError, ErrorCode, Outcome, Request};
-use serde_json::{Map, Value};
+use serde_json::Value;
 
 use crate::ports::ApplyExecFn;
 use crate::preflight::{preflight_target, resolve_target_command, PreflightContext};
+use crate::translate::{prepare_apply_rpc, shape_output, unreadable};
 use crate::{unavailable, CallerContext, TessService};
 
 /// Maximum RPC sub-calls permitted while executing a single applied proposal.
@@ -151,36 +145,6 @@ impl<'a> ApplyExecContext<'a> {
             Outcome::Error(err) => Err(err),
         }
     }
-}
-
-/// Prepared wire RPC call and response normalizer for one applied suggestion.
-pub(super) struct PreparedRpc {
-    pub method: &'static str,
-    pub params: Value,
-    pub shape: OutputShape,
-}
-
-/// Normalizes a raw office RPC result into the canonical receipt shape expected by callers.
-pub(super) enum OutputShape {
-    Passthrough,
-    OrgAccepted {
-        target_id: Option<String>,
-    },
-    TaskRow,
-    TaskComment,
-    Checklist {
-        fallback_ids: Vec<String>,
-        removed: bool,
-    },
-    MsgSend,
-    MsgAsk,
-    MsgWithdraw,
-    MsgDone,
-    MsgDefer,
-    MsgUnsnooze,
-    ChannelCreate,
-    ChannelMembership,
-    ChannelMarkRead,
 }
 
 pub(crate) fn handle_apply(
@@ -329,22 +293,6 @@ pub(crate) fn reconcile_revision(
     Ok(stored.or(caller))
 }
 
-pub(crate) fn prepare_apply_rpc(
-    next_id: &mut impl FnMut() -> String,
-    resource: &str,
-    verb: &str,
-    input: &Map<String, Value>,
-    expected_revision: Option<u64>,
-) -> Option<Result<PreparedRpc, ApiError>> {
-    translate_org::try_prepare(next_id, resource, verb, input, expected_revision)
-        .or_else(|| translate_work::try_prepare(next_id, resource, verb, input, expected_revision))
-        .or_else(|| {
-            translate_checklist::try_prepare(next_id, resource, verb, input, expected_revision)
-        })
-        .or_else(|| translate_docs::try_prepare(next_id, resource, verb, input, expected_revision))
-        .or_else(|| translate_msg::try_prepare(next_id, resource, verb, input))
-}
-
 fn execute_command_as_human(
     svc: &TessService,
     caller_id: &str,
@@ -403,30 +351,6 @@ fn execute_command_as_human(
     }
     let raw = ctx.call(prepared.method, prepared.params)?;
     shape_output(prepared.method, prepared.shape, raw)
-}
-
-fn shape_output(method: &str, shape: OutputShape, raw: Value) -> Result<Value, ApiError> {
-    match shape {
-        OutputShape::Passthrough => Ok(raw),
-        OutputShape::OrgAccepted { target_id } => {
-            translate_org::shape_org_accepted(method, target_id.as_deref(), raw)
-        }
-        OutputShape::TaskRow => translate_work::shape_task_row(method, raw),
-        OutputShape::TaskComment => translate_work::shape_task_comment(method, raw),
-        OutputShape::Checklist {
-            fallback_ids,
-            removed,
-        } => translate_checklist::shape_receipt(method, raw, &fallback_ids, removed),
-        OutputShape::MsgSend => translate_msg::shape_msg_send(raw),
-        OutputShape::MsgAsk => translate_msg::shape_msg_ask(raw),
-        OutputShape::MsgWithdraw => translate_msg::shape_msg_withdraw(raw),
-        OutputShape::MsgDone => translate_msg::shape_msg_done(raw),
-        OutputShape::MsgDefer => translate_msg::shape_msg_defer(raw),
-        OutputShape::MsgUnsnooze => translate_msg::shape_msg_unsnooze(raw),
-        OutputShape::ChannelCreate => translate_msg::shape_channel_create(raw),
-        OutputShape::ChannelMembership => translate_msg::shape_channel_membership(method, raw),
-        OutputShape::ChannelMarkRead => translate_msg::shape_channel_mark_read(raw),
-    }
 }
 
 fn build_receipt(
@@ -538,71 +462,5 @@ pub(crate) fn extract_entity_link(call: &str, data: &Value) -> (Option<String>, 
     match extract_work_or_chat_link(call, data).or_else(|| extract_org_entity_link(call, data)) {
         Some((href, label)) => (Some(href), Some(label)),
         None => (None, None),
-    }
-}
-
-// --- Shared pure input helpers for apply translators ---
-
-pub(super) fn invalid(msg: impl Into<String>) -> ApiError {
-    ApiError::new(ErrorCode::InvalidRequest, msg)
-}
-
-pub(super) fn unreadable(method: &str) -> ApiError {
-    ApiError::new(
-        ErrorCode::Unavailable,
-        format!("office returned an unreadable `{method}` reply"),
-    )
-}
-
-pub(super) fn opt_str<'a>(input: &'a Map<String, Value>, key: &str) -> Option<&'a str> {
-    input.get(key).and_then(Value::as_str)
-}
-
-pub(super) fn opt_string(input: &Map<String, Value>, key: &str) -> Option<String> {
-    opt_str(input, key).map(str::to_owned)
-}
-
-pub(super) fn require_str<'a>(
-    input: &'a Map<String, Value>,
-    key: &str,
-) -> Result<&'a str, ApiError> {
-    opt_str(input, key).ok_or_else(|| invalid(format!("missing required `{key}`")))
-}
-
-pub(super) fn opt_bool(input: &Map<String, Value>, key: &str) -> Option<bool> {
-    input.get(key).and_then(Value::as_bool)
-}
-
-pub(super) fn is_set(input: &Map<String, Value>, key: &str) -> bool {
-    opt_bool(input, key).unwrap_or(false)
-}
-
-pub(super) fn opt_u64(input: &Map<String, Value>, key: &str) -> Result<Option<u64>, ApiError> {
-    match input.get(key) {
-        None | Some(Value::Null) => Ok(None),
-        Some(v) => v
-            .as_u64()
-            .map(Some)
-            .ok_or_else(|| invalid(format!("`{key}` must be a non-negative integer"))),
-    }
-}
-
-pub(super) fn opt_str_list(input: &Map<String, Value>, key: &str) -> Option<Vec<String>> {
-    input.get(key).and_then(Value::as_array).map(|items| {
-        items
-            .iter()
-            .filter_map(Value::as_str)
-            .map(str::to_owned)
-            .collect()
-    })
-}
-
-pub(super) fn require_rev(expected_revision: Option<u64>) -> Result<u64, ApiError> {
-    expected_revision.ok_or_else(|| invalid("this update requires `expected_revision`"))
-}
-
-pub(super) fn insert_opt(map: &mut Map<String, Value>, key: &str, val: Option<&str>) {
-    if let Some(val) = val {
-        map.insert(key.into(), Value::String(val.to_owned()));
     }
 }

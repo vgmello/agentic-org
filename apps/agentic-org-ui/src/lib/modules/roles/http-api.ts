@@ -6,7 +6,7 @@ import {
 	type GatewayHttpTransport
 } from '$lib/platform/http/gateway-errors';
 import type { OrgApi } from '$lib/modules/organization/api';
-import { newStableId } from '$lib/modules/organization/commands';
+import { newId } from '$lib/modules/organization/commands';
 import { createAttemptKey, createRoleGatewayHelper, updateAttemptKey } from './http-attempts';
 import {
 	buildFallbackRole,
@@ -61,8 +61,8 @@ export function createHttpRolesApi({
 	sessionScope,
 	sessionGeneration,
 	isAttemptRetained,
-	newEntityId = () => newStableId(),
-	newCommandId = () => newStableId()
+	newEntityId = () => newId(),
+	newCommandId = () => newId()
 }: {
 	http: GatewayHttpTransport;
 	orgApi: Pick<OrgApi, 'view'>;

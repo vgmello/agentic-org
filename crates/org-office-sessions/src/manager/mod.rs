@@ -19,7 +19,8 @@ use org_proto::{ApiError, ErrorCode, Response};
 
 use crate::binding::RunBindingRegistry;
 use crate::credentials::{
-    random_hex, CliEnrollmentDriver, CredentialVault, EnrollmentDriver, EnrollmentManager,
+    random_hex, rfc3339_now, CliEnrollmentDriver, CredentialVault, EnrollmentDriver,
+    EnrollmentManager,
 };
 use crate::preset::PresetConfig;
 use crate::pump::{PumpCommand, SessionRuntimeState};
@@ -664,10 +665,14 @@ impl SessionManager {
             return;
         }
         let method_owned = method.to_owned();
-        let _ = self.store.update_active_turn(employee_id, |rec| {
+        if let Err(error) = self.store.update_active_turn(employee_id, |rec| {
             rec.accepted_commands.push(method_owned);
             rec.updated_at = crate::credentials::rfc3339_now();
-        });
+        }) {
+            eprintln!(
+                "agentic-org-office: could not record accepted command for {employee_id}: {error}"
+            );
+        }
     }
 
     #[cfg(test)]
@@ -703,6 +708,45 @@ impl SessionManager {
         );
         let report = self.store.recover_on_startup(oracle)?;
         self.release_dead_holders_permits(&report.exited);
+        // Proven gone and resumable: the agent recovers by itself and its wakes run again.
+        for action in &report.actions {
+            if let RecoveryAction::Resume {
+                employee_id,
+                attempt,
+                ..
+            } = action
+            {
+                let entry = match self.requeue_interrupted_wakes(employee_id) {
+                    Ok(requeued) => {
+                        lifecycle_ops::clear_persisted_recovery_state(
+                            self,
+                            employee_id,
+                            false,
+                            true,
+                        );
+                        serde_json::json!({
+                            "type": "restart_recovered",
+                            "attempt": attempt,
+                            "requeued_wakes": requeued,
+                            "at": rfc3339_now(),
+                        })
+                    }
+                    Err(reason) => {
+                        let _ = self.store.update_active_turn(employee_id, |rec| {
+                            rec.active = false;
+                            rec.recovery_required = true;
+                            rec.recovery_reason = Some(reason.clone());
+                        });
+                        serde_json::json!({
+                            "type": "restart_recovery_refused",
+                            "reason": reason,
+                            "at": rfc3339_now(),
+                        })
+                    }
+                };
+                let _ = self.store.append_history(employee_id, &entry, &[]);
+            }
+        }
         *self
             .startup_recovery
             .lock()

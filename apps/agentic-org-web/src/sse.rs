@@ -131,17 +131,18 @@ pub struct OfficePollTarget {
     pub org_id: String,
     pub office_id: String,
     pub auth: BrowserAuth,
-    pub initial_org_seq: Option<u64>,
-    pub initial_live: Option<org_proto::chat::MessagingPosition>,
+    pub initial_org: Option<org_proto::org::Position>,
+    pub initial_live: Option<org_proto::feed_position::MessagingPosition>,
 }
 
-/// Parses an organization resume cursor (`org:<org_id>:<epoch>:<seq>`) into its `seq`.
-pub fn parse_org_cursor_seq(cursor: &ResumeCursor, org_id: &str) -> Option<u64> {
-    let parts: Vec<&str> = cursor.as_str().split(':').collect();
-    if parts.len() == 4 && parts[0] == "org" && parts[1] == org_id {
-        parts[3].parse::<u64>().ok()
-    } else {
-        None
+/// Parses an organization resume cursor (`org:<org_id>:<epoch>:<seq>`) into its log position.
+pub fn parse_org_cursor(cursor: &ResumeCursor, org_id: &str) -> Option<org_proto::org::Position> {
+    match cursor.as_str().split(':').collect::<Vec<_>>().as_slice() {
+        ["org", org, epoch, seq] if *org == org_id => Some(org_proto::org::Position {
+            epoch: epoch.parse().ok()?,
+            seq: seq.parse().ok()?,
+        }),
+        _ => None,
     }
 }
 
@@ -149,10 +150,10 @@ pub fn parse_org_cursor_seq(cursor: &ResumeCursor, org_id: &str) -> Option<u64> 
 pub fn parse_msg_cursor(
     cursor: &ResumeCursor,
     org_id: &str,
-) -> Option<org_proto::chat::MessagingPosition> {
+) -> Option<org_proto::feed_position::MessagingPosition> {
     match cursor.as_str().split(':').collect::<Vec<_>>().as_slice() {
         ["msg", org, incarnation, seq] if *org == org_id && !incarnation.is_empty() => {
-            Some(org_proto::chat::MessagingPosition {
+            Some(org_proto::feed_position::MessagingPosition {
                 incarnation: (*incarnation).to_owned(),
                 seq: seq.parse().ok()?,
             })

@@ -411,9 +411,11 @@ pub(super) fn commit_mid_turn_delivered(
     {
         let _guard = employee_locks.lock(emp_id);
         if let Ok(Some(mut queue)) = store.read_pending_wakes(emp_id) {
-            queue
-                .items
-                .retain(|i| !claimed.contains(i.item_id.as_str()));
+            let (taken, kept) = std::mem::take(&mut queue.items)
+                .into_iter()
+                .partition(|i| claimed.contains(i.item_id.as_str()));
+            queue.items = kept;
+            super::drain::note_turn_wakes(store, emp_id, taken);
             if queue.items.is_empty() && queue.seen_item_ids.is_empty() {
                 if store.clear_pending_wakes(emp_id).is_ok() {
                     set_waiting_messages_count(waiting_messages, emp_id, 0);

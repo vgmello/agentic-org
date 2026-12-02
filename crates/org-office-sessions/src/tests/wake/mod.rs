@@ -35,6 +35,7 @@ mod external_lease;
 mod lock_scope;
 mod mid_turn;
 mod queue;
+mod restart;
 mod suspend;
 mod task_processes;
 mod turn_controls;

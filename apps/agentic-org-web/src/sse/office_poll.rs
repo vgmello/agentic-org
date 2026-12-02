@@ -31,7 +31,7 @@ pub(super) async fn poll_office_loop(
     target: OfficePollTarget,
     tx: mpsc::Sender<StreamInput>,
 ) {
-    let mut after_org = target.initial_org_seq;
+    let mut after_org = target.initial_org;
     let mut after_live = target.initial_live;
     let mut after_presence: Option<u64> = None;
     let mut first = true;
@@ -44,7 +44,7 @@ pub(super) async fn poll_office_loop(
         let wait_ms = (!first).then_some(OFFICE_EVENT_WAIT_MS);
         first = false;
         let params = ChatEventsPollParams {
-            after_org_seq: after_org,
+            after_org_seq: after_org.map(|org| org.seq),
             after_live_seq: after_live.as_ref().map(|live| live.seq),
             after_presence_seq: after_presence,
             wait_ms,
@@ -79,6 +79,11 @@ pub(super) async fn poll_office_loop(
             }
         };
         let cursorless_bootstrap = after_org.is_none();
+        // A position from another organization epoch is lost: its sequence counts a different log.
+        if after_org.is_some_and(|org| org.epoch != res.org_epoch) {
+            res.snapshot_required = true;
+            res.org_changes.clear();
+        }
         // Sequences restart with each office start: a position from another start is lost.
         if after_live
             .as_ref()
@@ -90,17 +95,29 @@ pub(super) async fn poll_office_loop(
             res.inbox_changes.clear();
         }
         let live_after = after_live.map(|live| live.seq);
-        after_org = if res.snapshot_required || res.org_changes.is_empty() {
-            Some(res.org_head_seq)
-        } else {
-            res.org_changes.last().map(|c| c.position.seq)
+        let org = match res.org_changes.last() {
+            Some(change) if !res.snapshot_required => change.position,
+            _ => org_proto::org::Position {
+                epoch: res.org_epoch,
+                seq: res.org_head_seq,
+            },
         };
-        after_live = Some(org_proto::chat::MessagingPosition {
+        after_org = Some(org);
+        after_live = Some(org_proto::feed_position::MessagingPosition {
             incarnation: res.live_incarnation.clone(),
             seq: res.live_head_seq,
         });
         after_presence = Some(res.presence_head_seq);
-        if !emit_poll_result(&target.org_id, cursorless_bootstrap, live_after, res, &tx).await {
+        if !emit_poll_result(
+            &target.org_id,
+            org,
+            cursorless_bootstrap,
+            live_after,
+            res,
+            &tx,
+        )
+        .await
+        {
             break;
         }
     }
@@ -179,6 +196,7 @@ pub(super) async fn emit_poll_messaging_events(
 
 pub(super) async fn emit_poll_inbox_and_presence(
     org_id: &str,
+    org: org_proto::org::Position,
     presence_head_seq: u64,
     inbox_changes: Vec<org_proto::inbox::InboxChangedData>,
     presence_changes: Vec<org_proto::directory::MemberPresenceChangedData>,
@@ -187,7 +205,7 @@ pub(super) async fn emit_poll_inbox_and_presence(
 ) -> bool {
     for inbox in inbox_changes {
         let data = serde_json::to_value(&inbox).unwrap_or(Value::Null);
-        let cursor = format!("inbox:{org_id}:{}", inbox.as_of.seq);
+        let cursor = format!("org:{org_id}:{}:{}", org.epoch, org.seq);
         let ev_org = HubEvent::OrganizationChanged {
             org_id: org_id.to_owned(),
             cursor,
@@ -226,6 +244,7 @@ pub(super) async fn emit_poll_inbox_and_presence(
 
 pub(super) async fn emit_poll_result(
     org_id: &str,
+    org: org_proto::org::Position,
     cursorless_bootstrap: bool,
     live_after: Option<u64>,
     mut res: ChatEventsPollResult,
@@ -268,6 +287,7 @@ pub(super) async fn emit_poll_result(
     }
     emit_poll_inbox_and_presence(
         org_id,
+        org,
         res.presence_head_seq,
         res.inbox_changes,
         res.presence_changes,

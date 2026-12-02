@@ -873,7 +873,7 @@ impl StoreOp for InjectMessage {
         let rec = self.0;
         store.submit(None, false, move |_uow| {
             Ok(Change::new(Ack::Committed).create(
-                records::message_path(&rec.conversation_id, &rec.id),
+                records::message_path(&rec.conversation_id, &rec.id)?,
                 records::encode_json(&rec),
             ))
         })

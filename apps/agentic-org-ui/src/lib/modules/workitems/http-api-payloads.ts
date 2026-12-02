@@ -1,6 +1,4 @@
 import type { AppError } from '$lib/proto';
-import { formatUuidV7 } from '$lib/platform/http/clock';
-import { readOperationId } from '$lib/platform/http/wire';
 import { normalizeRef } from './present';
 import type { WirePrivateNote, WireProject, WireTaskView } from './wire-types';
 import type { CloseAs, NewTask, TaskField, TaskStatus } from './types';
@@ -8,18 +6,6 @@ import type { CloseAs, NewTask, TaskField, TaskStatus } from './types';
 export interface PendingIds {
 	commandId: string;
 	entityId: string;
-}
-
-export function defaultUuidV7(): string {
-	return formatUuidV7(Date.now(), globalThis.crypto.getRandomValues(new Uint8Array(10)));
-}
-
-export function normalizeUuidV7(candidate: string, fallback: () => string): string {
-	try {
-		return readOperationId(candidate);
-	} catch {
-		return readOperationId(fallback());
-	}
 }
 
 export function inferTaskField(error: AppError): TaskField | undefined {

@@ -373,7 +373,7 @@ fn decide_apply_relayed_origin_close(
         change = change.create(conversation_path(&conv_rec.id), encode_json(&conv_rec));
     }
     if create_ask {
-        change = change.create(message_path(&req.cid, &ask_msg.id), encode_json(&ask_msg));
+        change = change.create(message_path(&req.cid, &ask_msg.id)?, encode_json(&ask_msg));
     }
     let path = participant_answer_path(&req.cid, &req.emp_id, &req.ask_id);
     change = change.put(path, encode_json(&req.answer));
