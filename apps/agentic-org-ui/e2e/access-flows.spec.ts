@@ -178,6 +178,40 @@ test('Access §4a.2: invited /register supports account creation and Sign in ins
 	]);
 });
 
+test('Access §4a.5: sign-in opens the remembered organization on Home, else the organization list (OPEN-1)', async ({
+	page
+}) => {
+	const org1 = organizationView({
+		id: 'org-alpha',
+		name: 'Alpha Studio',
+		created_at: '2026-11-18T00:00:00Z',
+		recovery: 'acknowledged'
+	});
+	await newAuthCase(page, { authEnabled: true, organizations: [org1] });
+	const signIn = async () => {
+		await visit(page, '/sign-in');
+		await page.getByLabel('Username').fill('admin');
+		await page.getByLabel('Password', { exact: true }).fill('private-password');
+		await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+	};
+	// A fresh browser remembers no organization: the list.
+	await signIn();
+	await expect(page).toHaveURL(/\/welcome$/);
+	// The shell's office connection comes from the mocked office.
+	await enterMockedOrganization(page, 'Alpha Studio');
+	await visit(page, '/welcome');
+	await page.getByRole('button', { name: 'Open Alpha Studio' }).click();
+	await expect(page).toHaveURL(/\/home$/);
+
+	// Sign out from the organization list; the remembered organization survives it.
+	await visit(page, '/welcome');
+	await page.getByRole('button', { name: /admin/i }).click();
+	await page.getByRole('button', { name: 'Sign out' }).click();
+	await expect(page).toHaveURL(/\/sign-in/);
+	await signIn();
+	await expect(page).toHaveURL(/\/home$/);
+});
+
 test('Access §4a.4: Change password works from AccountMenu, Preferences, and Security settings', async ({
 	page
 }) => {

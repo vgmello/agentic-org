@@ -53,7 +53,7 @@
 	function destination() {
 		const target = safeReturnTarget(page.url.searchParams.get('next'), page.url.origin);
 		if (target) return target;
-		return appSession.authEnabled ? '/welcome' : '/';
+		return '/';
 	}
 
 	/**

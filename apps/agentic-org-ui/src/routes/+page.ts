@@ -30,7 +30,7 @@ async function listOrganizations(): Promise<ListedOrganizations | undefined> {
 
 // The instance URL:
 // - Signed out -> /sign-in (SIGN-1).
-// - Signed in with a selected organization that exists on this instance -> /teams (live shell).
+// - Signed in with a selected organization that exists on this instance -> /home.
 // - Local authless HQ with zero organizations -> /create (ADR-0034).
 // - Otherwise -> /welcome.
 export async function load() {
@@ -45,7 +45,7 @@ export async function load() {
 			accountId: appSession.state.session.account.id
 		});
 		if (selected && listed.ids.includes(selected)) {
-			redirect(307, '/teams');
+			redirect(307, '/home');
 		}
 		if (!appSession.authEnabled && listed.ids.length === 0 && listed.creatingCount === 0) {
 			redirect(307, '/create');
