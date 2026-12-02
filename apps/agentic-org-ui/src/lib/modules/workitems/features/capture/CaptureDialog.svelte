@@ -33,7 +33,6 @@
 	import {
 		buildExistingComment,
 		captureDiscardHeading,
-		classifyChoicesError,
 		formatCaptureHeading,
 		formatCaptureSubmitLabel,
 		formatCreatedToast,
@@ -170,30 +169,15 @@
 			: null
 	);
 
-	async function loadChoices() {
+	function loadChoices() {
 		const owner = draft;
 		const orgId = organizationId;
 		const generation = appSession.sessionGeneration;
-		const stillOpen = () => draft === owner && inCaptureScope(orgId, generation);
-		owner.choicesState = 'loading';
-		owner.choicesMessage = '';
-		try {
-			const loaded = await workItemsApi.choices(orgId);
-			if (!stillOpen()) return;
-			owner.choices = loaded;
-			owner.choicesState = 'ready';
-			if (projectId && loaded.projects.some((p) => p.id === projectId)) {
-				owner.chosenProjectId = projectId;
-			} else if (!chosenProjectId && !chosenTeamId && loaded.teams.length === 1) {
-				owner.chosenTeamId = loaded.teams[0].id;
-			}
-		} catch (e) {
-			if (!stillOpen()) return;
-			const classified = classifyChoicesError(e);
-			owner.choices = null;
-			owner.choicesState = classified.state;
-			owner.choicesMessage = classified.message;
-		}
+		return owner.loadChoices(
+			() => workItemsApi.choices(orgId),
+			() => projectId,
+			() => draft === owner && inCaptureScope(orgId, generation)
+		);
 	}
 
 	const stopSessionEnd = appSession.onSessionEnded(() => {

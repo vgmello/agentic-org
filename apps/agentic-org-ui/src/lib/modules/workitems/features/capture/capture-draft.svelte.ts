@@ -10,6 +10,7 @@ import type { Choices, Priority, Severity, TaskType } from '../../types';
 import {
 	buildCapturePayload,
 	buildExistingComment,
+	classifyChoicesError,
 	type ChecklistRemainder,
 	type ChoicesState
 } from './capture-helpers';
@@ -48,6 +49,37 @@ export class CaptureDraft {
 	formError = $state<string | undefined>();
 	checklistRecovery = $state.raw<{ taskRef: string } & ChecklistRemainder>();
 	#savedListener?: (message: string) => void;
+
+	/**
+	 * Loads what the dialog can file into, then preselects `projectId()` when offered, else a lone team. An answer
+	 * that arrives once `current()` is false (another draft, organization or session took over) changes nothing.
+	 */
+	async loadChoices(
+		load: () => Promise<Choices>,
+		projectId: () => string | null,
+		current: () => boolean
+	) {
+		this.choicesState = 'loading';
+		this.choicesMessage = '';
+		try {
+			const loaded = await load();
+			if (!current()) return;
+			this.choices = loaded;
+			this.choicesState = 'ready';
+			const preferred = projectId();
+			if (preferred && loaded.projects.some((p) => p.id === preferred)) {
+				this.chosenProjectId = preferred;
+			} else if (!this.chosenProjectId && !this.chosenTeamId && loaded.teams.length === 1) {
+				this.chosenTeamId = loaded.teams[0].id;
+			}
+		} catch (e) {
+			if (!current()) return;
+			const classified = classifyChoicesError(e);
+			this.choices = null;
+			this.choicesState = classified.state;
+			this.choicesMessage = classified.message;
+		}
+	}
 
 	get checklistInput() {
 		return [...this.draftSteps, ...splitSteps(this.stepInput)];

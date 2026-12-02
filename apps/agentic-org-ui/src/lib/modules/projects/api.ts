@@ -1,4 +1,5 @@
 import { appSession } from '$lib/platform/auth/app-session.svelte';
+import { organizationFeedCursor, organizationFeedPosition } from '$lib/platform/http/event-cursor';
 import { unavailableCall } from '$lib/platform/unavailable-api';
 import type { Position } from '$lib/proto';
 import { orgApi } from '$lib/modules/organization/api';
@@ -101,6 +102,11 @@ function signedInSession() {
 	return appSession.state.kind === 'signed-in' ? appSession.state.session : undefined;
 }
 
+/**
+ * Watches the organization feed for anything that may change Project Files write access. `onInvalidated` gets the
+ * new log position for an organization change, nothing for a resync, and nothing once ready when no `position` was
+ * known to resume from. Returns the unsubscribe.
+ */
 export function watchProjectFilesAccess(
 	organizationId: string,
 	position: Position | undefined,
@@ -108,25 +114,16 @@ export function watchProjectFilesAccess(
 ) {
 	const session = signedInSession();
 	if (!session) return () => {};
-	const prefix = `org:${organizationId}:`;
-	function positionFromCursor(cursor: string): Position | undefined {
-		if (!cursor.startsWith(prefix)) return;
-		const match = /^(\d+):(\d+)$/.exec(cursor.slice(prefix.length));
-		if (!match) return;
-		const epoch = Number(match[1]);
-		const seq = Number(match[2]);
-		if (Number.isSafeInteger(epoch) && Number.isSafeInteger(seq)) return { epoch, seq };
-	}
 	return appSession.controller().subscribeEvents(
 		[
 			{
 				scope: { kind: 'organization', instance_id: session.instance_id, org_id: organizationId },
 				feed: 'organization',
-				...(position && { cursor: `org:${organizationId}:${position.epoch}:${position.seq}` })
+				...(position && { cursor: organizationFeedCursor(organizationId, position) })
 			}
 		],
 		{
-			onChange: ({ cursor }) => onInvalidated(positionFromCursor(cursor)),
+			onChange: ({ cursor }) => onInvalidated(organizationFeedPosition(organizationId, cursor)),
 			onResync: () => onInvalidated(),
 			onReady: position ? undefined : () => onInvalidated()
 		}
