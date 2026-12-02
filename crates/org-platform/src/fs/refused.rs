@@ -181,6 +181,10 @@ pub(super) fn has_macos_private_root_aliases() -> bool {
     false
 }
 
+pub(super) fn system_run_alias_is_read_only(_writable_roots: &[&std::path::Path]) -> bool {
+    false
+}
+
 pub(super) fn is_safe_executable_file(_path: &Path) -> bool {
     false
 }

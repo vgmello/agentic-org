@@ -555,6 +555,7 @@ fn build_profile_fs_entries(
 
     insert_filtered_entries(&mut fs_entries, deny_entries, deny_entries);
     insert_filtered_entries(&mut fs_entries, config_dir_entries, deny_entries);
+    paths::consolidate_system_socket_denies(&mut fs_entries);
     fs_entries
 }
 

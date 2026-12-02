@@ -2,6 +2,8 @@
 //! `/var`, `/tmp` and `/etc` are symlinks into `/private`, so a write grant and a deny can
 //! overlap through an alias that the literal paths don't show.
 
+use std::{collections::BTreeMap, path::Path};
+
 fn canonicalize_os_alias(path: &str, is_macos: bool) -> std::borrow::Cow<'_, str> {
     if !is_macos {
         return std::borrow::Cow::Borrowed(path);
@@ -68,9 +70,69 @@ pub(super) fn paths_overlap_via_alias_only(path: &str, base: &str) -> bool {
     )
 }
 
+pub(super) fn consolidate_system_socket_denies(entries: &mut BTreeMap<String, &'static str>) {
+    let writable_roots: Vec<_> = entries
+        .iter()
+        .filter(|(_, access)| **access == "write")
+        .map(|(path, _)| Path::new(path))
+        .collect();
+    if org_platform::fs::system_run_alias_is_read_only(&writable_roots) {
+        remove_duplicate_system_socket_denies(entries);
+    }
+}
+
+fn remove_duplicate_system_socket_denies(entries: &mut BTreeMap<String, &'static str>) {
+    // Only remove a second spelling of a deny that stays in the final profile.
+    for (alias, canonical) in [
+        (
+            "/var/run/dbus/system_bus_socket",
+            "/run/dbus/system_bus_socket",
+        ),
+        ("/var/run/docker.sock", "/run/docker.sock"),
+    ] {
+        if entries.get(alias) == Some(&"none") && entries.get(canonical) == Some(&"none") {
+            entries.remove(alias);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{path_is_same_or_under_for_os, paths_overlap_via_alias_only_for_os};
+    use super::{
+        consolidate_system_socket_denies, path_is_same_or_under_for_os,
+        paths_overlap_via_alias_only_for_os, remove_duplicate_system_socket_denies, BTreeMap,
+    };
+
+    #[test]
+    fn consolidating_fixed_socket_aliases_requires_the_equivalent_deny() {
+        let mut entries = BTreeMap::from([
+            ("/var/run/docker.sock".into(), "none"),
+            ("/run/docker.sock".into(), "none"),
+            ("/var/run/dbus/system_bus_socket".into(), "none"),
+            ("/run/dbus/system_bus_socket".into(), "read"),
+            ("/var/run/separate".into(), "none"),
+        ]);
+        remove_duplicate_system_socket_denies(&mut entries);
+        assert_eq!(entries.get("/run/docker.sock"), Some(&"none"));
+        assert!(!entries.contains_key("/var/run/docker.sock"));
+        assert_eq!(
+            entries.get("/var/run/dbus/system_bus_socket"),
+            Some(&"none")
+        );
+        assert_eq!(entries.get("/var/run/separate"), Some(&"none"));
+    }
+
+    #[test]
+    fn a_writable_ancestor_keeps_both_socket_denies() {
+        let mut entries = BTreeMap::from([
+            ("/var".into(), "write"),
+            ("/var/run/docker.sock".into(), "none"),
+            ("/run/docker.sock".into(), "none"),
+        ]);
+        let original = entries.clone();
+        consolidate_system_socket_denies(&mut entries);
+        assert_eq!(entries, original);
+    }
 
     #[test]
     fn linux_keeps_var_and_private_var_disjoint_while_macos_detects_alias_overlap() {
