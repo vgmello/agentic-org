@@ -8,7 +8,7 @@
 use std::env;
 use std::time::Duration;
 
-use opentelemetry_otlp::{LogExporter, SpanExporter, WithExportConfig};
+use opentelemetry_otlp::{LogExporter, SpanExporter, WithExportConfig, WithHttpConfig};
 pub use org_observability_otel::OtelGuard;
 
 use crate::host_log;
@@ -44,14 +44,28 @@ pub fn start_from_env() -> Option<OtelGuard> {
         ));
         return None;
     }
+    // No proxy: `HTTP_PROXY`/`ALL_PROXY` could otherwise route the token off-host.
+    let client = match reqwest::blocking::Client::builder()
+        .no_proxy()
+        .timeout(EXPORT_TIMEOUT)
+        .build()
+    {
+        Ok(client) => client,
+        Err(e) => {
+            host_log::log(&format!("telemetry off: {e}"));
+            return None;
+        }
+    };
     // No `with_endpoint`: the exporters read the variable and append `/v1/logs`, `/v1/traces`.
     let started = LogExporter::builder()
         .with_http()
+        .with_http_client(client.clone())
         .with_timeout(EXPORT_TIMEOUT)
         .build()
         .and_then(|logs| {
             let spans = SpanExporter::builder()
                 .with_http()
+                .with_http_client(client)
                 .with_timeout(EXPORT_TIMEOUT)
                 .build()?;
             Ok((logs, spans))

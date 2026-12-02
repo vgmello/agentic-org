@@ -1778,6 +1778,7 @@ dependencies = [
  "org-redact",
  "org-socket",
  "proc-macro2",
+ "reqwest",
  "ring",
  "serde",
  "serde_json",
