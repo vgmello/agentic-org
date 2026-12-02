@@ -98,6 +98,23 @@ impl Office {
         self.providers.release_permit(permit_id)
     }
 
+    /// `(permit_id, employee_id)` of this office's unreleased turn permits issued by an earlier
+    /// coordinator generation (`TASK-333.21`); permits held by other offices are never listed.
+    pub fn previous_incarnation_turn_permits(&self) -> Result<Vec<(String, String)>, OfficeError> {
+        let snap =
+            self.providers
+                .quota_snapshot(&self.info.org_id, None, self.monotonic_now_ms())?;
+        Ok(snap
+            .permits
+            .into_iter()
+            .filter(|p| {
+                p.office_id == self.info.office_id
+                    && p.coordinator_generation < snap.coordinator_generation
+            })
+            .map(|p| (p.id, p.employee_id))
+            .collect())
+    }
+
     pub fn record_connection_cooldown_internal(
         &self,
         connection_id: &str,

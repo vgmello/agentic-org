@@ -17,7 +17,7 @@ done
 "#;
 
 /// Replies at once, except to a turn naming `HOLD_UNTIL_GATE`, which waits for `gate`.
-fn gated_script(gate: &std::path::Path) -> String {
+pub(super) fn gated_script(gate: &std::path::Path) -> String {
     format!(
         r#"#!/bin/sh
 echo '{{"kind":"ready"}}'
@@ -76,7 +76,7 @@ fn warm_sends_that_finish_at_once_never_leave_the_session_busy() {
 }
 
 /// Two agents share a single-slot pool; returns `(holder, waiter)`.
-fn single_slot_pair(office: &Office, owner: &str) -> (String, String) {
+pub(super) fn single_slot_pair(office: &Office, owner: &str) -> (String, String) {
     let conn = create_connection_and_bind(
         office,
         owner,

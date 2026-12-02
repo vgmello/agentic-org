@@ -95,6 +95,8 @@ pub enum RecoveryAction {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RecoveryReport {
     pub actions: Vec<RecoveryAction>,
+    /// Employees whose prior pending-start and active-turn processes this pass proved exited.
+    pub exited: Vec<String>,
 }
 
 /// Abstraction over proving whether a prior run's processes are gone (real `org-supervise`
