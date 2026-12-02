@@ -33,8 +33,8 @@ and to every create or mutation call.
 
 ## Why one key per action is enough
 
-Each client is bound to one office: the browser through its gateway, and `agent-os` through
-its office binding. A retry therefore always returns to the office that holds the receipt.
+Each client is bound to one office: the browser through its gateway, `agent-os` through its
+office binding, and the operator CLI through its selected instance and office. A retry therefore always returns to the office that holds the receipt.
 
 ## Status
 
