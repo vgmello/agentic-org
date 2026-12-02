@@ -191,8 +191,19 @@ impl SessionManager {
         let emp_id = employee.id.as_str();
         let (matching, partition) = self.claim_one_partition(employee, matching);
         let person_triggered = matching.iter().any(|i| i.sender_is_person);
-        let Ok(objective) = compose_wake_turn(&self.office, emp_id, &matching, &susp.asks, None)
-        else {
+        let restart_note = self
+            .store
+            .read_pending_wakes(emp_id)
+            .ok()
+            .flatten()
+            .and_then(|q| q.restart_note);
+        let Ok(objective) = compose_wake_turn(
+            &self.office,
+            emp_id,
+            &matching,
+            &susp.asks,
+            restart_note.as_deref(),
+        ) else {
             return self.hold_refused_batch(emp_id, &matching[0], ts, None);
         };
         {
@@ -482,15 +493,16 @@ impl SessionManager {
                 .extend(wakes.iter().map(|w| w.item_id.clone()));
             let excess = queue.interrupted_item_ids.len().saturating_sub(512);
             queue.interrupted_item_ids.drain(..excess);
+            // Commands are recorded only after they ran, so the list can miss a real effect.
             let accepted = if turn.accepted_commands.is_empty() {
-                "none recorded".to_owned()
+                "none confirmed".to_owned()
             } else {
                 turn.accepted_commands.join("; ")
             };
             queue.restart_note = Some(format!(
                 "Office notice: your previous turn was interrupted by an office restart at {}. \
-                 agent-os commands the office already accepted in it: {accepted}. \
-                 Check the current state before repeating any action.",
+                 The office could not confirm which actions completed before the restart. \
+                 Accepted so far: {accepted}. Check current state before repeating any action.",
                 rfc3339_now()
             ));
             queue.items.splice(0..0, wakes);

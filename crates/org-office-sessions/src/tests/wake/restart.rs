@@ -58,7 +58,8 @@ fn a_restart_mid_turn_recovers_the_agent_and_retries_its_wake_once() {
     assert_eq!(turns.len(), 2, "{turns:?}");
     assert!(turns[1].contains("Interrupted DM"), "{turns:?}");
     assert!(
-        turns[1].contains("interrupted by an office restart"),
+        turns[1].contains("could not confirm which actions completed")
+            && turns[1].contains("Accepted so far: none confirmed"),
         "{turns:?}"
     );
     kill_mid_turn(&after, &fx.owner_id, &fx.agent_a);

@@ -665,10 +665,14 @@ impl SessionManager {
             return;
         }
         let method_owned = method.to_owned();
-        let _ = self.store.update_active_turn(employee_id, |rec| {
+        if let Err(error) = self.store.update_active_turn(employee_id, |rec| {
             rec.accepted_commands.push(method_owned);
             rec.updated_at = crate::credentials::rfc3339_now();
-        });
+        }) {
+            eprintln!(
+                "agentic-org-office: could not record accepted command for {employee_id}: {error}"
+            );
+        }
     }
 
     #[cfg(test)]
