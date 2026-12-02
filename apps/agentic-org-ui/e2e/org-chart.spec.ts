@@ -82,12 +82,22 @@ test(
 		expect(ids).toHaveLength(12);
 		await expect(reportsOf(page, 'avery')).toHaveCount(3);
 		await expect(reportsOf(page, 'sam')).toHaveCount(3);
-		// No zoom, Fit, chart search or team and people canvases (TEAM-11).
-		for (const gone of [/Fit/, /Zoom/, /View/, /Search members/])
-			await expect(page.getByRole('main').getByRole('button', { name: gone })).toHaveCount(0);
-		await expect(page.getByRole('tab')).toHaveCount(0);
 	}
 );
+
+test('TEAM-11: the chart opens on the canvas with fit, zoom, jump search and the Teams and People views', async ({
+	page
+}) => {
+	await openChart(page, '/teams/org-chart', false);
+	const main = page.getByRole('main');
+	for (const name of ['Fit view', 'Zoom in', 'Zoom out'])
+		await expect(main.getByRole('button', { name, exact: true })).toBeVisible();
+	await expect(main.getByRole('searchbox', { name: 'Jump to team' })).toBeVisible();
+	const view = main.getByRole('group', { name: 'Org chart view' });
+	await expect(view.getByRole('button', { name: 'Teams' })).toHaveAttribute('aria-pressed', 'true');
+	await view.getByRole('button', { name: 'People' }).click();
+	await expect(main.getByRole('searchbox', { name: 'Jump to person or agent' })).toBeVisible();
+});
 
 test('REPORT-2 TEAM-12 PEOPLE-6: a node says its kind in words, handle, home team, reports, and an agent its office', async ({
 	page
@@ -344,7 +354,7 @@ test.describe('states', () => {
 		await expect(page.getByRole('heading', { name: "Couldn't load the org chart" })).toBeVisible();
 		await expect(page.getByText("HQ didn't answer.")).toBeVisible();
 		await expect(page.getByRole('button', { name: /Retry|Try again/ })).toBeVisible();
-		await expect(tree(page)).toHaveCount(0);
+		await expect(page.getByRole('group', { name: 'Chart layout' })).toHaveCount(0);
 	});
 
 	test('unavailable invents nothing and offers no actions that need the chart', async ({
