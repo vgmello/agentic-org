@@ -21,8 +21,8 @@
 		type RegisterFileInput,
 		type UpdateFileInput
 	} from '$lib/platform/http/attachments';
-	import { NotDispatchedError } from '$lib/platform/http/errors';
 	import { toAppError } from '$lib/proto';
+	import { isUnconfirmedSave, settleRegistrationFailure } from './save-failure';
 
 	type Writer = { employeeId: string; owner: boolean };
 	type FileSave =
@@ -181,56 +181,40 @@
 	) {
 		if (signal.aborted) return;
 		const failure = toAppError(err);
-		const unconfirmed =
-			failure.source !== 'api' ||
-			['timeout', 'unavailable', 'storage_error', 'unknown'].includes(failure.code);
-		if (file?.scope === 'user_private' && unconfirmed) {
+		if (file?.scope === 'user_private' && isUnconfirmedSave(failure)) {
 			if (await reloadAfterSave(signal)) {
 				error =
 					'Save could not be confirmed. Reopen the file to review its latest details before editing again.';
 			}
 			return;
 		}
-		const replay = pendingRegistration && registration === pendingRegistration;
-		const httpStatus = err && typeof err === 'object' && 'status' in err ? err.status : undefined;
-		if (
-			replay &&
-			failure.source === 'api' &&
-			failure.code === 'not_found' &&
-			failure.message === 'attachment not found' &&
-			httpStatus === 404
-		) {
-			// The Office looks up an exact registration before reading the stage. A project
-			// target can also be hidden, so its writer must still be confirmed.
-			try {
-				if (recheckProjectWriter) await authorizeProjectWrite(signal);
-			} catch {
-				if (!signal.aborted) error = failure.message;
-				return;
-			}
-			if (signal.aborted) return;
-			field?.clear();
-			pendingRegistration = undefined;
-			attempt = undefined;
-			cursors = [];
-			error = 'The uploaded file is no longer available. Choose the file again.';
-			await files.reload();
+		const outcome = settleRegistrationFailure(err, registration, pendingRegistration);
+		if (outcome.kind === 'kept') {
+			pendingRegistration = outcome.pending;
+			error = failure.message;
 			return;
 		}
-		if (
-			replay &&
-			failure.source === 'api' &&
-			failure.code === 'invalid_request' &&
-			(httpStatus === 400 || httpStatus === 422)
-		) {
-			pendingRegistration = undefined;
-			attempt = undefined;
+		let message = failure.message;
+		let missingUpload = false;
+		if (outcome.missing) {
+			// A 404 covers a missing upload and a hidden project target, so the writer must still be confirmed.
+			try {
+				if (recheckProjectWriter) await authorizeProjectWrite(signal);
+				missingUpload = true;
+				message = 'The uploaded file is no longer available. Choose the file again.';
+			} catch (recheck) {
+				message = toAppError(recheck).message;
+			}
+			if (signal.aborted) return;
 		}
-
-		if (registration && unconfirmed && !(err instanceof NotDispatchedError)) {
-			pendingRegistration = registration;
+		if (missingUpload) {
+			field?.clear();
+			cursors = [];
 		}
-		error = failure.message;
+		pendingRegistration = undefined;
+		attempt = undefined;
+		error = message;
+		if (outcome.missing) await files.reload();
 	}
 
 	async function save(operation: FileSave) {

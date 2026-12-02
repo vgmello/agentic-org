@@ -1,0 +1,19 @@
+import { describe, expect, it } from 'vitest';
+import type { RegisterFileInput } from '$lib/platform/http/attachments';
+import { settleRegistrationFailure } from './save-failure';
+
+describe('settleRegistrationFailure', () => {
+	it('stops holding a replayed registration the Office answered 404 not_found, whatever its text', () => {
+		const pending: RegisterFileInput = {
+			command_id: 'cmd-1',
+			target_kind: 'project',
+			target_id: 'project-1',
+			upload_id: 'upload-1'
+		};
+		const refused = { source: 'api', code: 'not_found', message: 'project not found', status: 404 };
+		expect(settleRegistrationFailure(refused, pending, pending)).toEqual({
+			kind: 'refused',
+			missing: true
+		});
+	});
+});

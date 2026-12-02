@@ -522,7 +522,7 @@ test('TASK-98.5: definitive file validation lets the same upload be corrected', 
 });
 
 test(
-	'TASK-98.5: an expired registration can replace the upload after exact replay',
+	'TASK-98.5: a replayed 404 lets the upload be replaced whatever its text',
 	{ tag: '@webkit' },
 	async ({ page }) => {
 		const registrations: Record<string, unknown>[] = [];
@@ -548,17 +548,12 @@ test(
 					json: { error: { code: 'unavailable', message: 'File save could not be reached.' } }
 				});
 			}
-			if (registrations.length === 2 || registrations.length === 3) {
+			if (registrations.length === 2) {
 				expect(body).toEqual(registrations[0]);
+				// The Office's 404 text says nothing about why; the UI must not depend on it.
 				return route.fulfill({
 					status: 404,
-					json: {
-						error: {
-							code: 'not_found',
-							message:
-								registrations.length === 2 ? 'Organization not found.' : 'attachment not found'
-						}
-					}
+					json: { error: { code: 'not_found', message: 'Organization not found.' } }
 				});
 			}
 			expect(body).toMatchObject({ title: 'Replacement draft', upload_id: projectUploadId });
@@ -590,12 +585,6 @@ test(
 
 		await retry.click();
 		await expect(
-			page.getByRole('alert').filter({ hasText: 'Organization not found.' })
-		).toBeVisible();
-		await expect(title).toBeDisabled();
-		await expect(staged).toHaveAttribute('data-status', 'ready');
-		await retry.click();
-		await expect(
 			page.getByRole('alert').filter({ hasText: 'Choose the file again.' })
 		).toBeVisible();
 		await expect(staged).toHaveCount(0);
@@ -607,7 +596,7 @@ test(
 		await expect(staged).toHaveAttribute('data-status', 'ready');
 		await save.click();
 		await expect(page.getByRole('heading', { name: 'Replacement draft' })).toBeVisible();
-		expect(registrations).toHaveLength(4);
+		expect(registrations).toHaveLength(3);
 		expect(uploads).toBe(2);
 	}
 );
