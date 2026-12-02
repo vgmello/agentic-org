@@ -17,10 +17,20 @@ CARGO_BUILD_JOBS=2 cargo clippy --locked --workspace --all-targets --keep-going 
 CARGO_BUILD_JOBS=2 cargo clippy --locked --workspace --release --lib --bins --message-format=short -- -D clippy::too_many_lines
 CARGO_BUILD_JOBS=2 cargo clippy --locked --workspace --release --lib --bins --keep-going --message-format=short -- \
   -D clippy::undocumented_unsafe_blocks -D clippy::allow_attributes_without_reason
-CARGO_BUILD_JOBS=2 cargo test --locked --workspace
+# Impacted tests only (see below): one -p per impacted crate
+CARGO_BUILD_JOBS=2 cargo test --locked -p <impacted-crate> [-p <impacted-crate> ...]
+CARGO_BUILD_JOBS=2 cargo test --locked -p org-platform --test file_size_ratchet --test vsa_structure \
+  --test rust_hygiene --test platform_conditionals --test libc_only
 cargo deny --locked check
 gitleaks git --redact
 ```
+
+**Tests run once, on impacted crates only** (owner, 2026-12-02). Impacted crates are every
+crate the change touches, plus its direct dependents when it changes a public API; the
+workspace Clippy gates above compile everything else. Run tests once, after all review
+fixes are in, immediately before merging; while iterating on review findings, run only the
+tests of the code you changed. Never run `cargo test --workspace` unless the owner asks for
+it. Timing-budget tests run alone, never alongside other builds.
 
 CI runs the same workspace Clippy and tests on macOS and Linux, with no package
 excluded (`.github/workflows/ci.yml`). On Linux the host starts office workers since
@@ -154,7 +164,7 @@ the `unsafe` block explaining why its preconditions hold. Use a narrowly scoped
 `#[expect(lint_name, reason = "...")]` for unconditional exceptions (or
 `allow(..., reason = "...")` when a lint fires only on a subset of
 targets/profiles), and remove expectations when they no longer apply.
-`crates/org-platform/tests/rust_hygiene.rs` (run in workspace tests) enforces
+`crates/org-platform/tests/rust_hygiene.rs` (one of the required `org-platform` gates) enforces
 cross-platform `allow` reasons, `write_volatile` confinement and unsafe
 confinement (a missing `forbid` or any `unsafe` outside the platform crates
 beyond its exact, shrink-only `ALLOWED_UNSAFE` entries fails) via

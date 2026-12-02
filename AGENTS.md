@@ -74,7 +74,7 @@ Build order is in `backlog/docs/doc-5 - v1-Implementation-Plan.md`; `backlog/doc
    - Review locally, merge `origin/v1` into your branch, notify other lead sessions, `git merge --no-ff` into `v1` and push. `v1` integrates **all v1 features** (owner, 2026-11-18); no PR or outside reviewer required.
    - Never push to `main` without explicit release instruction; never delete unmerged work. Clean up merged worktrees and local/remote branches per `doc-20` §5.
 3. **Checks and local review:** keep original author context, fix confirmed findings, validate original intent, and obtain a separate fresh final local review for the exact commit before merging.
-   - Rust changes: run the formatter, production and all-target Clippy gates, and workspace tests in [Development tooling](DEVELOPMENT.md#required-local-checks).
+   - Rust changes: run the formatter, the production and all-target Clippy gates, and the tests of impacted crates only, once, after all review fixes are in and before merging ([Development tooling](DEVELOPMENT.md#required-local-checks)). Never run `cargo test --workspace` unless the owner asks.
    - App changes: type check, tests, build, relevant browser checks, and UI evidence.
    - Docs/workflow-only changes: relevant checks and instruction review; no unrelated app test run required.
 4. **Never write to a user's organization workspace from tests.** Use temporary directories.
