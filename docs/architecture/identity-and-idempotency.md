@@ -35,8 +35,9 @@ and to every create or mutation call.
 - **Retry against a different office.** A receipt lives only in the office that accepted
   the request, so a retry routed elsewhere would create a duplicate. Route retries to the
   same office. This only matters once several offices accept writes (milestone 3).
-- **Receipt expiry.** A retry after the receipt retention window (about 29 days) creates a
-  new entity.
+- **Key age limit.** A key older than about 29 days (the admission window) may be refused
+  as `expired`; a retry after that needs a new action with a new key. Receipts are kept 30
+  days, and a known key replays its stored answer.
 
 ## Status
 
