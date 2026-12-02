@@ -76,4 +76,5 @@ the concrete models.
   result; a changed payload under the same key is refused as `operation_reused`. Never add a
   client-chosen entity ID for creation. Existing ones are being audited and removed; this
   owner decision supersedes doc-80's "a stable ID supplied by the client makes retries of the
-  same creation idempotent" in the parent repo's `backlog/docs/organization-data/`.
+  same creation idempotent" in the parent repo's `backlog/docs/organization-data/`. Full rule:
+  [`docs/architecture/identity-and-idempotency.md`](../../docs/architecture/identity-and-idempotency.md).
