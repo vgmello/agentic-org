@@ -592,11 +592,45 @@ if [ "$dry_run" -eq 0 ] && [ "$category" != ui ] \
   die "this checkout has no .config/nextest.toml, which defines the categories"
 fi
 
+# One heavy run per machine, across worktrees: parallel runs only contend for the CPU.
+# macOS has no flock, so the lock is a directory holding the owner's pid and worktree.
+lock=${AFFECTED_TESTS_LOCK:-${XDG_RUNTIME_DIR:-/tmp}/agentic-org-affected-tests.lock}
+take_lock() {
+  local waited=0 holder
+  until mkdir "$lock" 2>/dev/null; do
+    holder=$(cat "$lock/owner" 2>/dev/null || true)
+    if [ -n "$holder" ] && ! kill -0 "${holder%% *}" 2>/dev/null; then
+      rm -rf "$lock"  # the holder is gone: a stale lock
+      continue
+    fi
+    if [ "$waited" -eq 0 ] && [ -n "$holder" ]; then
+      printf 'affected-tests: waiting for the run of pid %s in %s\n' "${holder%% *}" "${holder#* }"
+      waited=1
+    fi
+    sleep 1
+  done
+  trap 'rm -rf "$work" "$lock"' EXIT
+  printf '%s %s\n' "$$" "$root" >"$lock/owner"
+}
+
+# Integration tests spawn other workspace programs from the target folder they were built
+# in; nextest builds only the selected packages' own, so build the ones they look for.
+if [ "$category" = integration ] || [ "$category" = all ]; then
+  for name in agentic-org agentic-org-web agentic-org-office agent-os org-host; do
+    if has_package "$name"; then
+      commands=("cargo build --locked --bins -p agentic-org -p agentic-org-web -p agentic-org-office -p agent-os" "${commands[@]}")
+      break
+    fi
+  done
+fi
+
+[ "$dry_run" -eq 1 ] || take_lock
+runner=${AFFECTED_TESTS_RUNNER:-eval}  # the self-test replaces the commands with `true`
 failed=0
 for cmd in "${commands[@]}"; do
   printf '+ %s\n' "$cmd"
   if [ "$dry_run" -eq 0 ]; then
-    if ! (eval "$cmd"); then
+    if ! ($runner "$cmd"); then
       failed=$((failed + 1))
     fi
   fi

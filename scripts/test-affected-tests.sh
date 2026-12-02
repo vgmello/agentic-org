@@ -293,6 +293,40 @@ run --dry-run --category timing
 run --dry-run --base no-such-ref
 [ "$status" -eq 2 ] || fail "unknown base: exit $status"
 
+# --- Machine-wide lock -------------------------------------------------------------------
+
+# A second run waits while a live process holds the lock, then breaks it once that process
+# is gone, and releases its own lock on exit. The commands are replaced with `true`.
+lock=$root/lock
+mkdir "$lock"
+sleep 30 &
+holder=$!
+printf '%s /elsewhere\n' "$holder" >"$lock/owner"
+(cd "$ws" && AFFECTED_TESTS_LOCK=$lock AFFECTED_TESTS_RUNNER=true \
+  "$script" --no-gortex --package alpha >"$root/locked.out" 2>&1) &
+waiter=$!
+sleep 2
+out=$(cat "$root/locked.out")
+kill -0 "$waiter" 2>/dev/null || fail "lock: the second run did not wait"
+has "waiting for the run of pid $holder in /elsewhere" 'lock'
+lacks '+ cargo' 'lock'
+kill "$holder"
+wait "$holder" 2>/dev/null || true
+wait "$waiter" || fail "lock: the second run failed"
+out=$(cat "$root/locked.out")
+has '+ cargo nextest run' 'lock'
+[ ! -e "$lock" ] || fail "lock: not released"
+
+# An integration run of a package that spawns workspace programs builds them first.
+run --dry-run --category integration --package alpha
+lacks 'cargo build' 'integration build'
+mkdir -p "$ws/crates/agentic-org/src"
+printf '[package]\nname = "agentic-org"\nversion = "0.0.0"\nedition = "2021"\n' \
+  >"$ws/crates/agentic-org/Cargo.toml"
+printf 'fn main() {}\n' >"$ws/crates/agentic-org/src/main.rs"
+run --dry-run --category integration --package agentic-org
+has '+ cargo build --locked --bins -p agentic-org -p agentic-org-web' 'integration build'
+
 # --- nextest.toml ------------------------------------------------------------------------
 
 # Every copy of the perf filterset is the same expression, the profiles exist, and the perf
