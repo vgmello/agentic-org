@@ -1,6 +1,4 @@
 import type { AppError, Member, OrgSnapshot, Team } from '$lib/proto';
-import { formatUuidV7 } from '$lib/platform/http/clock';
-import { readOperationId } from '$lib/platform/http/wire';
 import type { TeamRef } from '$lib/modules/members';
 import { emptyBugCounts, emptyTaskCounts, type ProjectWorkTotals } from './live-hydration';
 import type { ProjectDetail, ProjectField, ProjectRow, ProjectTeamEntry } from './types';
@@ -115,16 +113,4 @@ export function inferProjectField(error: AppError): ProjectField | undefined {
 	if (msg.includes('team')) return 'owner';
 	if (error.code === 'invalid_name' || msg.includes('name')) return 'name';
 	return undefined;
-}
-
-export function defaultUuidV7(): string {
-	return formatUuidV7(Date.now(), globalThis.crypto.getRandomValues(new Uint8Array(10)));
-}
-
-export function normalizeUuidV7(candidate: string, fallback: () => string): string {
-	try {
-		return readOperationId(candidate);
-	} catch {
-		return readOperationId(fallback());
-	}
 }

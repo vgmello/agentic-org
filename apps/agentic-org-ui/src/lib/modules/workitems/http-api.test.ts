@@ -187,7 +187,7 @@ describe('createHttpWorkItemsApi', () => {
 		);
 
 		const draft = {
-			operationId: '01JNOTAUUIDV7ULIDVALUE1234',
+			operationId: '0193a5c0-0000-7000-8000-0000000000a1',
 			attachmentIds: ['0193a5c0-0000-7000-8000-000000000081'],
 			type: 'task',
 			title: 'Ship work composer',
@@ -252,7 +252,10 @@ describe('createHttpWorkItemsApi', () => {
 					}
 				})
 		);
-		const comment = { operationId: 'original', attachmentIds: [upload] };
+		const comment = {
+			operationId: '0193a5c0-0000-7000-8000-0000000000a2',
+			attachmentIds: [upload]
+		};
 		await expect(api.comment('org-1', 'T-A1', 'Keep this', comment)).rejects.not.toHaveProperty(
 			'unavailableAttachmentId'
 		);
@@ -387,7 +390,7 @@ describe('createHttpWorkItemsApi', () => {
 		expect(feed.notes[0]).toMatchObject({ body: 'Private scratchpad', mine: true });
 		const added = await api.addNote('org-1', 'T-A1', {
 			body: 'Private scratchpad',
-			operationId: 'op-1'
+			operationId: '0193a5c0-0000-7000-8000-0000000000a3'
 		});
 		expect(added.id).toBe(noteWire.id);
 

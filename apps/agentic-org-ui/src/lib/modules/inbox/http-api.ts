@@ -1,4 +1,4 @@
-import { formatUuidV7 } from '$lib/platform/http/clock';
+import { newUuidV7 } from '$lib/platform/http/clock';
 import { decodeAttachmentMetaList } from '$lib/platform/http/attachments-meta';
 import {
 	asApiErrorCode,
@@ -26,8 +26,6 @@ const msToIso = (v: unknown): string | undefined => {
 	const n = asNum(v);
 	return n !== undefined ? new Date(n).toISOString() : undefined;
 };
-const defaultNewId = () =>
-	formatUuidV7(Date.now(), globalThis.crypto.getRandomValues(new Uint8Array(10)));
 
 const unreachableError = (message: string): AppError => ({
 	source: 'api',
@@ -287,7 +285,7 @@ export function createHttpInboxApi({
 	http,
 	subscribe,
 	now = () => new Date().toISOString(),
-	newId = defaultNewId
+	newId = newUuidV7
 }: HttpInboxApiOptions): InboxApi {
 	const cachedItems = new Map<string, Map<string, { item: InboxItem; rawSource?: string }>>();
 	const snoozedErrors = new Map<string, string>();
