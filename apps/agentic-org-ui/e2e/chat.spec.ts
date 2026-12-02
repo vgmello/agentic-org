@@ -679,3 +679,24 @@ test('CHAT Wave 4B: inline find + quick DM, Members quick-DM, Back closes Member
 	await expect(membersPanel).toBeHidden();
 	await expect(title(page)).not.toHaveText('#general');
 });
+
+test('Chat idle: Chat does not reload its snapshot on a timer', async ({ page }) => {
+	await page.clock.install();
+	await open(page);
+	await expect(side(page).getByRole('link').first()).toBeVisible();
+	// Let the fake's scheduled sample reply (a real change) land before counting.
+	await page.clock.runFor(10_000);
+	await page.evaluate(async () => {
+		// Chat's snapshot reads the organization through this shared fake; count those reads.
+		const modulePath = '/e2e/fakes/org-api.ts';
+		const { orgApi } = await import(modulePath);
+		const view = orgApi.view.bind(orgApi);
+		const w = window as unknown as { __snapshotReads: number };
+		w.__snapshotReads = 0;
+		orgApi.view = (id: string) => (w.__snapshotReads++, view(id));
+	});
+	await page.clock.runFor(65_000);
+	expect(
+		await page.evaluate(() => (window as unknown as { __snapshotReads: number }).__snapshotReads)
+	).toBe(0);
+});
