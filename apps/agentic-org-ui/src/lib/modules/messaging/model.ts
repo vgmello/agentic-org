@@ -7,6 +7,7 @@ export {
 	chatMembers,
 	clockTime,
 	conversationView,
+	inMainTimeline,
 	dayLabel,
 	foldedWords,
 	mentionsOf,
