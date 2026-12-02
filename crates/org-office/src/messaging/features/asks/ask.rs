@@ -424,7 +424,7 @@ fn commit_ask_record(
         change = change.put(conv_path, encoded);
     }
     change = change.create(
-        records::message_path(&conv.id, &record.id),
+        records::message_path(&conv.id, &record.id)?,
         records::encode_json(&record),
     );
     let (change, recipients) = append_send_recipient_states(

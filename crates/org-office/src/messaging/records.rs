@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 use org_proto::attachments::ArtifactStatus;
 use org_proto::chat::{AutoScope, ConversationKind, DeliveredBecause, MuteMode, ReactionKind};
 use org_proto::msg::{MessageLifecycleState, MessagePriority, Meta};
-use org_store::{DurablePath, Id, Sha256};
+use org_store::{DurablePath, Id, Sha256, StoreError};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -505,11 +505,11 @@ pub fn conversation_path(conversation_id: &Id) -> DurablePath {
     .expect("valid conversation path")
 }
 
-pub fn message_path(conversation_id: &Id, message_id: &str) -> DurablePath {
+/// Fallible: a message ID is caller text, and only some IDs can name a file.
+pub fn message_path(conversation_id: &Id, message_id: &str) -> Result<DurablePath, StoreError> {
     DurablePath::parse(&format!(
         "messaging/conversations/{conversation_id}/messages/{message_id}.json"
     ))
-    .expect("valid message path")
 }
 
 pub fn participant_state_path(conversation_id: &Id, employee_id: &Id) -> DurablePath {

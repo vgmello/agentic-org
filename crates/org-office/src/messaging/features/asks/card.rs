@@ -23,10 +23,7 @@ use super::{decode_ask_answer_file, AskCard};
 pub(super) fn validate_ask_inputs(
     params: &ChatAskParams,
 ) -> Result<(Vec<AskQuestion>, u64, String), Refusal> {
-    if json_string_len(&params.id) > MAX_ID_BYTES
-        || (org_proto::uuid_v7_time_ms(&params.id).is_none()
-            && org_proto::ulid_time_ms(&params.id).is_none())
-    {
+    if json_string_len(&params.id) > MAX_ID_BYTES || !org_proto::is_uuid_v7(&params.id) {
         return Err(refusal(
             ErrorCode::InvalidRequest,
             "ask id must be a canonical lowercase UUIDv7",
