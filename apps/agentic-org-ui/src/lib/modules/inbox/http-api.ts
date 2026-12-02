@@ -9,16 +9,16 @@ import {
 } from '$lib/platform/http/gateway-errors';
 import type { AppError } from '$lib/proto';
 import type { InboxApi } from './api';
-import { requestAction } from './http-actions';
+import { approvalAction, requestAction, type ToolApproval } from './http-actions';
+import { decodeToolApproval, mapActions } from './http-wire-actions';
 import { appendPendingExternalAuth } from './http-external-auth';
 import { appendSnoozedChatItems } from './http-snoozed';
 import { extractMessageId, openMailboxCoverage } from './open-mailbox';
-import type { InboxAction, InboxItem, InboxKind, InboxPerson, InboxRequest } from './types';
+import type { InboxItem, InboxKind, InboxPerson, InboxRequest } from './types';
 import { readFeedPositions } from '$lib/platform/http/event-cursor';
 import { asNum, asRec, asStr, type Rec } from '$lib/platform/http/decode';
 
 const KINDS: ReadonlySet<string> = new Set(['approval', 'question', 'decision', 'problem']);
-const ACTIONS: ReadonlySet<string> = new Set(['approve', 'deny', 'reply', 'choose', 'dismiss']);
 
 const optField = <K extends string, V>(key: K, value: V | undefined): Partial<Record<K, V>> =>
 	value === undefined ? {} : ({ [key]: value } as Partial<Record<K, V>>);
@@ -118,81 +118,6 @@ function extractOpenFromActions(raw: unknown, reference: string): InboxItem['ope
 		: undefined;
 }
 
-function deriveCallAction(
-	action: Rec,
-	source: string | undefined,
-	kind: InboxKind,
-	hasChoiceIds: boolean,
-	hasBareOptions: boolean
-): InboxAction | undefined {
-	const op = asStr(action.op);
-	const params = asRec(action.params);
-	if (op === 'msg.done' || op === 'chat.done') return 'dismiss';
-	if (op === 'msg.reply' || op === 'chat.reply') return 'reply';
-	if (op === 'msg.answer' || op === 'chat.answer') {
-		const optId = asStr(params?.option_id);
-		if (optId === 'approve') return 'approve';
-		if (optId === 'reject' || optId === 'deny') return 'deny';
-		if (kind === 'approval' || source === 'approval') return 'approve';
-		if (hasChoiceIds) return 'choose';
-		return hasBareOptions ? undefined : 'reply';
-	}
-	return undefined;
-}
-
-function deriveFallbackActions(
-	source: string | undefined,
-	kind: InboxKind,
-	hasChoiceIds: boolean,
-	hasBareOptions: boolean
-): InboxAction[] {
-	if (source === 'approval' || kind === 'approval') return ['approve', 'deny'];
-	if (source === 'mailbox') return ['reply'];
-	if (source === 'ask' || kind === 'question' || kind === 'decision') {
-		if (hasChoiceIds) return ['choose'];
-		return hasBareOptions ? [] : ['reply'];
-	}
-	return [];
-}
-
-function addUnique(list: InboxAction[], action: InboxAction | undefined) {
-	if (action && !list.includes(action)) list.push(action);
-}
-
-function mapActions(params: {
-	raw: unknown;
-	source: string | undefined;
-	kind: InboxKind;
-	hasChoiceIds: boolean;
-	hasBareOptions: boolean;
-	dismissable: boolean;
-	state: 'open' | 'snoozed' | 'handled';
-}): InboxAction[] {
-	const { raw, source, kind, hasChoiceIds, hasBareOptions, dismissable, state } = params;
-	if (state === 'handled') return [];
-	const out: InboxAction[] = [];
-	const entries = Array.isArray(raw) ? raw : [];
-	for (const item of entries) {
-		if (typeof item === 'string') {
-			const word = item === 'reject' ? 'deny' : item;
-			if (ACTIONS.has(word)) addUnique(out, word as InboxAction);
-			continue;
-		}
-		const rec = asRec(item);
-		if (asStr(rec?.type) === 'call') {
-			addUnique(out, deriveCallAction(rec!, source, kind, hasChoiceIds, hasBareOptions));
-		}
-	}
-	if (out.length === 0) {
-		for (const action of deriveFallbackActions(source, kind, hasChoiceIds, hasBareOptions)) {
-			addUnique(out, action);
-		}
-	}
-	if (kind === 'approval' && out.includes('approve')) addUnique(out, 'deny');
-	if (dismissable) addUnique(out, 'dismiss');
-	return out;
-}
-
 function sourceLabel(source: string | undefined, kind: InboxKind): string {
 	if (!source) return kind === 'approval' ? 'Approval' : 'Chat ask';
 	if (source === 'approval') return 'Chat approval';
@@ -216,10 +141,7 @@ function mapHandled(
 	};
 }
 
-function mapWireInboxItem(
-	raw: unknown,
-	fallbackIso: string
-): { item: InboxItem; rawSource?: string } | undefined {
+function mapWireInboxItem(raw: unknown, fallbackIso: string): CachedItem | undefined {
 	const r = asRec(raw);
 	const reference = asStr(r?.ref) ?? asStr(r?.reference);
 	const summary = asStr(r?.summary);
@@ -230,19 +152,27 @@ function mapWireInboxItem(
 		r.state === 'handled' ? 'handled' : r.state === 'snoozed' ? 'snoozed' : 'open';
 	const rawSource = asStr(r.source);
 	const choices = mapChoices(r.options);
-	const actions = mapActions({
-		raw: r.actions,
-		source: rawSource,
-		kind,
-		hasChoiceIds: !!choices?.length,
-		hasBareOptions: hasRawStringOptions(r.options),
-		dismissable: r.dismissable === true,
-		state
-	});
+	const approval = state === 'handled' ? undefined : decodeToolApproval(r.actions);
+	const chatBacked = Boolean(extractMessageId(reference));
+	// Only offer actions act() can carry out: chat-backed items or a decoded tool approval.
+	const actions =
+		approval?.actions ??
+		(!chatBacked
+			? []
+			: mapActions({
+					raw: r.actions,
+					source: rawSource,
+					kind,
+					hasChoiceIds: !!choices?.length,
+					hasBareOptions: hasRawStringOptions(r.options),
+					dismissable: r.dismissable === true,
+					state
+				}));
 	const recordedCreatedAt = msToIso(r.created_at_ms);
 	const attachments = decodeAttachmentMetaList(r.attachments);
 	return {
 		rawSource,
+		...optField('approval', approval),
 		item: {
 			id: reference,
 			fromOpenInbox: true,
@@ -261,7 +191,7 @@ function mapWireInboxItem(
 			actions,
 			...optField('choices', choices),
 			...optField('open', extractOpenFromActions(r.actions, reference)),
-			snoozeable: Boolean(extractMessageId(reference)),
+			snoozeable: chatBacked,
 			state,
 			...optField('snoozed_until', asStr(r.snoozed_until)),
 			...optField('snooze_note', asStr(r.snooze_note) || undefined),
@@ -269,6 +199,8 @@ function mapWireInboxItem(
 		}
 	};
 }
+
+type CachedItem = { item: InboxItem; rawSource?: string; approval?: ToolApproval };
 
 export interface HttpInboxApiOptions {
 	http: GatewayHttpTransport;
@@ -287,10 +219,12 @@ export function createHttpInboxApi({
 	now = () => new Date().toISOString(),
 	newId = newUuidV7
 }: HttpInboxApiOptions): InboxApi {
-	const cachedItems = new Map<string, Map<string, { item: InboxItem; rawSource?: string }>>();
+	const cachedItems = new Map<string, Map<string, CachedItem>>();
 	const snoozedErrors = new Map<string, string>();
 	const listSeqByOrg = new Map<string, number>();
 	const localListeners = new Map<string, Set<() => void>>();
+	// Tool-approval command IDs kept for a retry of the same attempt after an unknown outcome.
+	const unsettledIds = new Map<string, string>();
 
 	function notify(orgId: string) {
 		for (const listener of localListeners.get(orgId) ?? []) listener();
@@ -319,7 +253,7 @@ export function createHttpInboxApi({
 			const asOf = asStr(result.as_of) ?? now();
 			const mapped = (Array.isArray(result.items) ? result.items : [])
 				.map((entry) => mapWireInboxItem(entry, asOf))
-				.filter((x): x is { item: InboxItem; rawSource?: string } => x !== undefined);
+				.filter((x): x is CachedItem => x !== undefined);
 			const [{ error: nextSnoozedError, coverage: snoozedChatCoverage }] = await Promise.all([
 				appendSnoozedChatItems(
 					{ http, unwrapInboxReply, extractMessageId },
@@ -343,29 +277,38 @@ export function createHttpInboxApi({
 
 		async act(organizationId: string, itemId: string, request: InboxRequest): Promise<InboxItem> {
 			const msgId = extractMessageId(itemId);
-			if (!msgId) {
+			const base = `/api/v1/organizations/${encodeURIComponent(organizationId)}`;
+			const cached = cachedItems.get(organizationId)?.get(itemId);
+			const approval = cached?.approval;
+			const attemptKey = JSON.stringify([organizationId, itemId, request]);
+			const commandId = approval ? (unsettledIds.get(attemptKey) ?? newId()) : '';
+			const action = approval
+				? approvalAction({ base, approval, request, commandId })
+				: msgId
+					? requestAction({
+							base,
+							msgId,
+							request,
+							rawSource: cached?.rawSource,
+							choices: cached?.item.choices,
+							newId
+						})
+					: undefined;
+			if (!action) {
 				throw {
 					source: 'api',
 					code: 'unsupported',
 					message: 'This inbox item cannot be acted on from the browser yet.'
 				} satisfies AppError;
 			}
-			const base = `/api/v1/organizations/${encodeURIComponent(organizationId)}`;
-			const cached = cachedItems.get(organizationId)?.get(itemId);
-			const action = requestAction({
-				base,
-				msgId,
-				request,
-				rawSource: cached?.rawSource,
-				choices: cached?.item.choices,
-				newId
-			});
 			let reply: GatewayReply;
 			try {
 				reply = await http.submit(action.path, action.body);
 			} catch {
+				if (approval) unsettledIds.set(attemptKey, commandId);
 				throw unreachableError('The Inbox action could not be reached.');
 			}
+			unsettledIds.delete(attemptKey);
 			unwrapInboxReply(reply, 'The Inbox action was refused.');
 
 			const updated: InboxItem = cached

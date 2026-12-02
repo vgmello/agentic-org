@@ -174,3 +174,31 @@ export function attachWorkspaceShortcuts(
 		node.removeEventListener('inbox:show-categories', onShowCategories);
 	};
 }
+
+/** Where Inbox focus goes when its control disappears: detail heading, first row, search, page title. */
+export function inboxFocusFallback(search?: HTMLElement | null): HTMLElement | null {
+	if (typeof document === 'undefined') return null;
+	const candidates = [
+		document.getElementById('triage-detail-heading'),
+		document.querySelector<HTMLElement>('[data-triage-row]'),
+		search,
+		document.getElementById('shell-page-title')
+	];
+	const visible = (el: HTMLElement | null | undefined): el is HTMLElement =>
+		Boolean(el?.isConnected && el.getClientRects().length > 0);
+	return candidates.find(visible) ?? document.getElementById('shell-page-title');
+}
+
+/** Moves focus to `inboxFocusFallback` only when it sits on `<body>` or a removed element. */
+export function recoverInboxFocus(search?: HTMLElement | null) {
+	if (typeof document === 'undefined' || !document.querySelector('.triage-workspace')) return;
+	const active = document.activeElement;
+	if (
+		active &&
+		active !== document.body &&
+		active !== document.documentElement &&
+		active.isConnected
+	)
+		return;
+	inboxFocusFallback(search)?.focus({ preventScroll: true });
+}
