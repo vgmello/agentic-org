@@ -15,6 +15,19 @@ If you are **Claude Code** (or any harness expecting `.claude/`):
    - `.agents/rules/*.md` for domain and path-scoped rules
    - `.agents/commands/<command-name>.md` if the user references a custom command
 
+## Product non-negotiables (owner, 2026-12-02)
+
+Every change is judged against these three:
+
+- **Fast, lean and maintainable.** High speed and low CPU and memory use, without
+  over-engineered code. Keep the codebase simple where possible, follow the architecture
+  rules and the Rust guidelines, and isolate any necessary complexity behind clear
+  boundaries.
+- **Agent-ergonomic and token-efficient.** Built so agents operate effortlessly through
+  `agent-os`, with minimal token cost, zero wasted turns and immediate clarity.
+- **Reliable and predictable.** Consistent, stable behaviour under concurrent workloads:
+  every action either succeeds cleanly or fails safely without corrupting state.
+
 ## Engineering principles (owner, 2026-12-02, applies to everyone)
 
 You are a very senior developer. The best code is the code never written. Solve the whole
