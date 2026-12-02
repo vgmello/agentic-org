@@ -618,6 +618,16 @@ pub enum MarkEvidence {
     Unreadable,
 }
 
+/// Start order of an opaque start identity of this system, matching
+/// [`JobObservation::order`]: a later start compares greater or equal. `None` if the
+/// value is not a start identity of this system.
+pub fn start_order(started: &str) -> Option<(u64, u64)> {
+    match started.split_once(':') {
+        Some((sec, usec)) => Some((sec.parse().ok()?, usec.parse().ok()?)),
+        None => Some((started.parse().ok()?, 0)),
+    }
+}
+
 /// One process in a complete snapshot of the user's processes.
 #[derive(Clone, Debug)]
 pub struct ProcessObservation {

@@ -266,3 +266,38 @@ fn session_store_update_active_turn_serializes_concurrent_writers() {
     assert_eq!(final_rec.runtime_session_id.as_deref(), Some("rs-final"));
     assert_eq!(final_rec.objective, "obj-19");
 }
+
+#[test]
+fn an_unreadable_same_user_process_blocks_exit_proof_only_if_it_may_be_the_run() {
+    use org_platform::process::{MarkEvidence, ProcessIdentity, ProcessObservation};
+    let unreadable = |started: Option<&str>| ProcessObservation {
+        pid: 4242,
+        identity: started.map(|started| ProcessIdentity {
+            pid: 4242,
+            started: started.into(),
+            boot: "boot-1".into(),
+        }),
+        parent: None,
+        group: 4242,
+        session: 4242,
+        uid: 1000,
+        credentials_safe: false,
+        zombie: false,
+        mark: MarkEvidence::Unreadable,
+    };
+    let blocks = |obs: &ProcessObservation| {
+        crate::recovery::blocks_exit_proof(obs, "m-1", Some(99999), Some("500"))
+    };
+    // `systemd --user` or `sshd-session`, started before the run: neither it nor a child.
+    assert!(!blocks(&unreadable(Some("499"))));
+    assert!(blocks(&unreadable(Some("500"))));
+    assert!(blocks(&unreadable(Some("501"))));
+    assert!(blocks(&unreadable(None)));
+    // An unknown run start proves nothing.
+    assert!(crate::recovery::blocks_exit_proof(
+        &unreadable(Some("1")),
+        "m-1",
+        Some(99999),
+        None
+    ));
+}
