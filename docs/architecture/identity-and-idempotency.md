@@ -23,21 +23,18 @@ and to every create or mutation call.
   either creates the entity or returns the original answer, so exactly one entity exists.
 - **Definite refusal** (validation error, not authorized): the action is over. A corrected
   resubmission is a new action with a new key.
-- **The user edits after a lost reply:** keep the key. If the office answers
-  `operation_reused`, show that the earlier attempt may already exist and let the user
-  discard the draft. Never silently create a second entity.
+- **`operation_reused` (the key was already used with a different payload):** treat it like an
+  edit conflict. Refetch the entity's current state, show the user what changed, and let them
+  reapply their edit as a new action with a new key against the latest version. Never
+  silently create a second entity.
 - **Create flows with follow-up steps** (for example a team create followed by member
   moves) use the ID returned by the create, and run the follow-ups only after the create is
   confirmed.
 
-## Known gaps
+## Why one key per action is enough
 
-- **Retry against a different office.** A receipt lives only in the office that accepted
-  the request, so a retry routed elsewhere would create a duplicate. Route retries to the
-  same office. This only matters once several offices accept writes (milestone 3).
-- **Key age limit.** A key older than about 29 days (the admission window) may be refused
-  as `expired`; a retry after that needs a new action with a new key. Receipts are kept 30
-  days, and a known key replays its stored answer.
+Each client is bound to one office: the browser through its gateway, and `agent-os` through
+its office binding. A retry therefore always returns to the office that holds the receipt.
 
 ## Status
 
@@ -45,8 +42,8 @@ An audit on 2026-12-02 found 17 of 98 entry points conforming. The parent repo r
 `backlog/docs/reports/doc-121`.
 
 The main work, in order:
-1. Return created IDs in every create response. Team, person and project creates currently
-   return only a status.
+1. Every create response returns the created ID (owner decision). Team, person and project
+   creates currently return only a status.
 2. Move task, comment, team, person and message creation to office-minted IDs.
 3. `agent-os` uses UUIDv7 keys and stops deriving entity IDs from them.
 4. Remove wire fields the office ignores.
