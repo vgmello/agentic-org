@@ -69,7 +69,7 @@ that slipped through.
 
 9. **A control that hides or disables itself when activated says where keyboard focus goes next.**
    Move focus to the control the person needs next, or keep it on a control that stays usable; never
-   let it fall to `<body>`. *Source: TASK-340; the review caught focus lost when Discard removed
+   let it fall to `<body>` (complements the overlay focus rule in §6). *Source: TASK-340; the review caught focus lost when Discard removed
    itself, and the manual pass found the same loss on the Files pager and Save.*
 
 ## Rust and data
