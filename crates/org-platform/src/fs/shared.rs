@@ -466,6 +466,31 @@ pub(super) fn open_owner_only_child(
     Ok(child)
 }
 
+pub(super) fn create_owner_only_child(
+    dir: &File,
+    name: &OsStr,
+    expected_uid: u32,
+) -> io::Result<File> {
+    let cname = entry_name(name)?;
+    // SAFETY: the open descriptor and the plain NUL-terminated name outlive mkdirat.
+    if unsafe { libc::mkdirat(dir.as_raw_fd(), cname.as_ptr(), 0o700) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    open_owner_only_child(dir, name, expected_uid).inspect_err(|_| {
+        let _ = remove_empty_child(dir, name);
+    })
+}
+
+pub(super) fn remove_empty_child(dir: &File, name: &OsStr) -> io::Result<()> {
+    let cname = entry_name(name)?;
+    // SAFETY: the descriptor and plain NUL-terminated name outlive unlinkat. AT_REMOVEDIR
+    // refuses non-directories and nonempty directories.
+    if unsafe { libc::unlinkat(dir.as_raw_fd(), cname.as_ptr(), libc::AT_REMOVEDIR) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
 pub(super) fn open_or_create_owner_only_child(
     dir: &File,
     name: &OsStr,

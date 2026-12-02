@@ -179,6 +179,9 @@ fn the_operator_preset_makes_an_operator_spec_that_codex_runs_with_a_confined_sh
         .as_ref()
         .is_some_and(|t| t.contains(&ToolCapability::Shell.to_tool_name())));
     let ctx = LaunchContext {
+        verified_system_run_alias: None,
+        verified_read_deny_coverage: Default::default(),
+        verified_worktree_hooks: None,
         runtime_path: PathBuf::from("/usr/local/bin/codex"),
         runtime_version: None,
         runtime_dir: SpecPath::try_from("/office/agents/tess/runtime").unwrap(),

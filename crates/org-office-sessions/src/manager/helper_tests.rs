@@ -183,6 +183,9 @@ fn prune_nonexistent_bwrap_denies_drops_absent_paths_and_preserves_policy_enforc
     std::fs::create_dir_all(&runtime_dir).unwrap();
     std::fs::create_dir_all(&tmpdir).unwrap();
     let ctx = LaunchContext {
+        verified_system_run_alias: None,
+        verified_read_deny_coverage: Default::default(),
+        verified_worktree_hooks: None,
         runtime_path: PathBuf::from("/usr/local/bin/claude"),
         runtime_version: None,
         runtime_dir: SpecPath::try_from(runtime_dir.to_str().unwrap()).unwrap(),
@@ -658,6 +661,9 @@ fn agy_read_only_dirs_mounts_release_store_and_toolchain_subdirs_never_cargo_roo
         operator_shell_prefixes: Vec::new(),
     };
     let ctx = LaunchContext {
+        verified_system_run_alias: None,
+        verified_read_deny_coverage: Default::default(),
+        verified_worktree_hooks: None,
         runtime_path: PathBuf::from("/usr/local/bin/agy"),
         runtime_version: None,
         runtime_dir: SpecPath::try_from(rt_dir.to_str().unwrap()).unwrap(),
@@ -930,6 +936,9 @@ fn bwrap_pruned_claude_plan_has_no_double_globstar_and_no_concrete_sibling_globs
         );
     }
     let ctx = LaunchContext {
+        verified_system_run_alias: None,
+        verified_read_deny_coverage: Default::default(),
+        verified_worktree_hooks: None,
         runtime_path: PathBuf::from("/usr/local/bin/claude"),
         runtime_version: None,
         runtime_dir: sp(&runtime_dir),
@@ -1140,6 +1149,9 @@ impl CredentialDenyFixture {
         config_dir: Option<SpecPath>,
     ) -> LaunchContext {
         LaunchContext {
+            verified_system_run_alias: None,
+            verified_read_deny_coverage: Default::default(),
+            verified_worktree_hooks: None,
             runtime_path: PathBuf::from(bin),
             runtime_version: None,
             runtime_dir: Self::sp(&self.rt_dir),
