@@ -33,6 +33,8 @@ pub struct RuntimeHostProfile {
     /// Unix-socket path filtering is unavailable, requiring absent-path deny pruning and sibling
     /// directory masks.
     pub uses_mount_mask_sandbox: bool,
+    /// Whether the adapter can use verified local evidence for the fixed system run alias.
+    pub uses_verified_system_run_alias: bool,
     /// Whether this runtime's sandbox requires explicit read-only directory mounts (e.g.
     /// `--add-dir`) for `agent-os`, the office socket folder, and host Rust toolchain caches.
     pub needs_explicit_sandbox_ro_dirs: bool,

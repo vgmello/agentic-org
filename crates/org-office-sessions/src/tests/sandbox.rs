@@ -273,6 +273,7 @@ fn task126_worktree_sandbox_grants_protect_git_metadata_and_compile_cleanly_for_
         operator_shell_prefixes: Vec::new(),
     };
     let ctx = LaunchContext {
+        verified_system_run_alias: None,
         runtime_path: std::path::PathBuf::from("/usr/bin/true"),
         runtime_version: Some("0.172.0".into()),
         runtime_dir: SpecPath::try_from(rt_dir.path().canonicalize().unwrap().to_str().unwrap())
@@ -427,6 +428,7 @@ fn task126_nested_team_hierarchy_and_readonly_preset_enforce_strict_isolation() 
         ro.sandbox.writable_roots
     );
     let ctx = LaunchContext {
+        verified_system_run_alias: None,
         runtime_path: std::path::PathBuf::from("/usr/bin/true"),
         runtime_version: Some("1.0.0".into()),
         runtime_dir: SpecPath::try_from(rt_dir.path().canonicalize().unwrap().to_str().unwrap())

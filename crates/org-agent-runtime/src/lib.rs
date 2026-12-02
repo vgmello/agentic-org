@@ -197,7 +197,8 @@ pub use runtime::{AgentRuntime, OperatorRulesLayout, PlanError, RuntimeHostProfi
 pub use session::{Control, ControlError, Decision, Output, Session, TurnImage, TurnImageSource};
 pub use spec::{
     AgentIdentity, LaunchContext, McpServer, PermissionMode, PermissionPolicy, Rule, RuleScope,
-    SandboxSpec, SessionKind, SessionSpec, ToolCapability, CAPABILITY_PREFIX,
+    SandboxSpec, SessionKind, SessionSpec, ToolCapability, VerifiedSystemRunAlias,
+    CAPABILITY_PREFIX,
 };
 pub use token::{
     AgentName, CommandPrefix, EnvName, InvalidValue, McpServerName, PlainId, RuleTool, RuntimeId,

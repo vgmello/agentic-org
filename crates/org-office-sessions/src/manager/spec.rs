@@ -68,6 +68,7 @@ pub(super) fn build_launch_context(
         SessionId::try_from(session_id).ok()
     };
     Ok(LaunchContext {
+        verified_system_run_alias: None,
         runtime_path,
         runtime_version: None,
         runtime_dir: canonical_or_spec(runtime_dir)?,
@@ -318,7 +319,7 @@ impl super::SessionManager {
         admitted: &mut AdmittedRoute,
         binary: PathBuf,
         workspace: &LaunchWorkspace,
-        sandbox_plan: SandboxPlan,
+        mut sandbox_plan: SandboxPlan,
         opts: &LaunchRouteOpts<'_>,
     ) -> Result<RuntimeInvocationPlan, ApiError> {
         let emp_id = employee.id.as_str();
@@ -368,7 +369,7 @@ impl super::SessionManager {
             &spec_hash,
             opts,
         );
-        let ctx = build_launch_context(
+        let mut ctx = build_launch_context(
             binary,
             &dirs.runtime_dir,
             &dirs.tmpdir,
@@ -377,6 +378,8 @@ impl super::SessionManager {
             host_profile.host_config_subdir,
             allow_host_auth,
         )?;
+        self.sandbox_runner
+            .prepare_launch_context(&mut sandbox_plan, &spec, &mut ctx);
         let (mut plan, session) = admitted
             .adapter
             .plan_session(&spec, &ctx)

@@ -169,6 +169,7 @@ fn live_fake_acp_stdio_lifecycle_passes_for_agy_gemini_kimi_and_pi() {
         let bin = write_executable(&root, bin_name, &fake_acp_server_script(id, expected_mode));
         let spec = build_spec(id, &ws);
         let ctx = LaunchContext {
+            verified_system_run_alias: None,
             runtime_path: bin,
             runtime_version: None,
             runtime_dir: SpecPath::try_from(rt_dir.to_str().unwrap()).unwrap(),

@@ -236,6 +236,7 @@ impl Agent {
 
 fn launch_ctx() -> LaunchContext {
     LaunchContext {
+        verified_system_run_alias: None,
         runtime_path: PathBuf::from("/opt/bin/runtime"),
         runtime_version: None,
         runtime_dir: SpecPath::try_from("/office/agents/deep/runtime").unwrap(),

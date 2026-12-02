@@ -424,6 +424,7 @@ mod plan_unit_tests {
 
     fn minimal_ctx(bin: &str) -> LaunchContext {
         LaunchContext {
+            verified_system_run_alias: None,
             runtime_path: PathBuf::from(bin),
             runtime_version: None,
             runtime_dir: SpecPath::try_from("/runtime/agent-1").unwrap(),

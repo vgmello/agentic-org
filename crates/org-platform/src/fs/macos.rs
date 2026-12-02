@@ -113,6 +113,10 @@ pub(super) fn has_macos_private_root_aliases() -> bool {
     true
 }
 
+pub(super) fn system_run_alias_is_read_only(_writable_roots: &[&std::path::Path]) -> bool {
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

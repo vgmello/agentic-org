@@ -80,6 +80,7 @@ fn sample_spec() -> SessionSpec {
 
 fn sample_ctx() -> org_agent_runtime::LaunchContext {
     org_agent_runtime::LaunchContext {
+        verified_system_run_alias: None,
         runtime_path: PathBuf::from("/opt/homebrew/bin/claude"),
         runtime_version: Some("2.1.311".to_owned()),
         runtime_dir: sp("/office/agents/ada/runtime"),
@@ -812,6 +813,7 @@ fn parses_version_and_auth_probes_and_prepares_via_org_supervise() {
     spec.workspace = sp(ws.to_str().unwrap());
     spec.sandbox.writable_roots = vec![sp(ws.to_str().unwrap())];
     let ctx = org_agent_runtime::LaunchContext {
+        verified_system_run_alias: None,
         runtime_path: PathBuf::from("/bin/cat"),
         runtime_version: Some("2.1.311".to_owned()),
         runtime_dir: sp(rt.to_str().unwrap()),
@@ -1194,6 +1196,7 @@ fn live_smoke_initialize_handshake_with_real_claude() {
     spec.sandbox.deny_read.clear();
     spec.sandbox.allowed_unix_sockets.clear();
     let ctx = org_agent_runtime::LaunchContext {
+        verified_system_run_alias: None,
         runtime_path: claude_real.clone(),
         runtime_version: None,
         runtime_dir: sp(rt.to_str().unwrap()),

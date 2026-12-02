@@ -121,6 +121,7 @@ impl AgentRuntime for CodexRuntime {
             host_credential_files: &[],
             uses_host_oauth_token_injection: false,
             uses_mount_mask_sandbox: false,
+            uses_verified_system_run_alias: true,
             needs_explicit_sandbox_ro_dirs: false,
             sandbox_settings_file: None,
         }

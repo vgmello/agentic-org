@@ -235,6 +235,7 @@ mod tests {
 
     fn ctx() -> LaunchContext {
         LaunchContext {
+            verified_system_run_alias: None,
             runtime_path: PathBuf::from("/usr/local/bin/runtime"),
             runtime_version: None,
             runtime_dir: p("/office/agents/a1/runtime"),

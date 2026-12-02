@@ -88,6 +88,7 @@ pub fn operator_spec(runtime: &str) -> SessionSpec {
 /// A launch context for [`operator_spec`], with the runtime at `runtime_path`.
 pub fn operator_ctx(runtime_path: &str) -> LaunchContext {
     LaunchContext {
+        verified_system_run_alias: None,
         runtime_path: PathBuf::from(runtime_path),
         runtime_version: None,
         runtime_dir: sp("/office/agents/tess/runtime"),

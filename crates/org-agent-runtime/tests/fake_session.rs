@@ -783,6 +783,7 @@ fn spec() -> SessionSpec {
 
 fn ctx() -> LaunchContext {
     LaunchContext {
+        verified_system_run_alias: None,
         runtime_path: PathBuf::from("/opt/echo/bin/echo-agent"),
         runtime_version: Some("1.0".into()),
         runtime_dir: SpecPath::try_from("/office/agents/echo/runtime").unwrap(),

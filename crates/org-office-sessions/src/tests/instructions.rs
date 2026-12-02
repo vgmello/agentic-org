@@ -383,6 +383,7 @@ fn planned_prompt(
         operator_shell_prefixes: Vec::new(),
     };
     let ctx = LaunchContext {
+        verified_system_run_alias: None,
         runtime_path: PathBuf::from("/bin/true"),
         runtime_version: None,
         runtime_dir: ws.clone(),
