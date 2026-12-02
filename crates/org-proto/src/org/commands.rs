@@ -46,6 +46,7 @@ macro_rules! command {
 
         #[doc = concat!("Params of `", $method, "`.")]
         #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+        #[serde(deny_unknown_fields)]
         pub struct $params {
             /// Client-made: an uppercase Crockford ULID, 26 characters (`invalid_request`
             /// otherwise). A retry with the same id and params gets the stored answer, refusals

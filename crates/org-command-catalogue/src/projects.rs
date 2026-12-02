@@ -61,11 +61,6 @@ const PROJECT_CREATE_INPUT: &[Field] = &[
         "Existing accountable owning team UUIDv7",
     ),
     Field::optional(
-        "create_team_id",
-        Type::String,
-        "Caller-supplied UUIDv7 for the default new owning team",
-    ),
-    Field::optional(
         "parent_team_id",
         Type::String,
         "Parent team UUIDv7 for a newly created owning team",
@@ -75,7 +70,6 @@ const PROJECT_CREATE_INPUT: &[Field] = &[
         Type::List(&STRING_TYPE),
         "Contributing team UUIDv7s",
     ),
-    Field::optional("project_id", Type::String, "Caller-supplied project UUIDv7"),
 ];
 
 const PROJECT_ADD_TEAM_INPUT: &[Field] = &[

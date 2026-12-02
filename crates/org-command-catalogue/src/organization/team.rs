@@ -27,7 +27,6 @@ const TEAM_INSPECT_OUTPUT: &[Field] = &[
 const TEAM_CREATE_INPUT: &[Field] = &[
     Field::required("name", Type::String, "New team name"),
     Field::optional("parent_team_id", Type::String, "Parent team UUIDv7"),
-    Field::optional("team_id", Type::String, "Caller-supplied team UUIDv7"),
 ];
 
 const TEAM_UPDATE_INPUT: &[Field] = &[
