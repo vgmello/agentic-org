@@ -4,6 +4,7 @@ import type { OpenMailboxCoverage } from '$lib/modules/inbox';
 import { inboxApi } from '$lib/modules/inbox/api';
 import { orgApi } from '$lib/modules/organization/api';
 import { workItemsApi } from '$lib/modules/workitems/api';
+import { resumeFeeds, type FeedPositions } from '$lib/platform/http/event-cursor';
 import { createHttpActivityApi } from './http-api';
 import type {
 	ActivityChatAccess,
@@ -40,6 +41,7 @@ export interface ActivityApi {
 	/** Invalidation for a scoped refresh through the same feed path as an initial read. */
 	subscribe(
 		organizationId: string,
+		positions: FeedPositions | undefined,
 		onChange: () => void,
 		signal?: AbortSignal
 	): Promise<() => void>;
@@ -51,6 +53,7 @@ function signedInSession() {
 
 function subscribeActivityFeeds(
 	organizationId: string,
+	positions: FeedPositions | undefined,
 	onEvent: (invalidatesChat: boolean) => void
 ): () => void {
 	const session = signedInSession();
@@ -62,8 +65,7 @@ function subscribeActivityFeeds(
 	};
 	const officeId = session.organizations.find((o) => o.org_id === organizationId)?.office_ids[0];
 	const subscriptions = [
-		{ scope: orgScope, feed: 'organization' as const },
-		{ scope: orgScope, feed: 'messaging' as const },
+		...resumeFeeds(orgScope, positions),
 		...(officeId
 			? ([
 					{
@@ -130,8 +132,6 @@ export const activityApi: ActivityApi = Object.freeze<ActivityApi>({
 			: unavailableCall(),
 	onThreadInvalidated: (organizationId, onInvalidated) =>
 		gatewayActivityApi.onThreadInvalidated(organizationId, onInvalidated),
-	subscribe: (organizationId, onChange, signal) =>
-		signedInSession()
-			? gatewayActivityApi.subscribe(organizationId, onChange, signal)
-			: unavailableCall()
+	subscribe: (...args) =>
+		signedInSession() ? gatewayActivityApi.subscribe(...args) : unavailableCall()
 });

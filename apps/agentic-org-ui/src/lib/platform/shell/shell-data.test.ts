@@ -8,6 +8,7 @@ import type { OfficeInfo, WorkItemSummary } from '$lib/proto';
 const orgView = vi.fn();
 const workSnapshot = vi.fn();
 const inboxList = vi.fn();
+const inboxSubscribe = vi.fn<(...args: unknown[]) => Promise<() => void>>(async () => () => {});
 
 vi.mock('$lib/modules/organization/api', () => ({
 	orgApi: {
@@ -21,10 +22,33 @@ vi.mock('$lib/modules/work/client', () => ({
 }));
 vi.mock('$lib/modules/inbox/api', () => ({
 	inboxApi: {
-		list: (...args: unknown[]) => inboxList(...args)
+		list: (...args: unknown[]) => inboxList(...args),
+		subscribe: (...args: unknown[]) => inboxSubscribe(...args)
 	}
 }));
 
+vi.mock('$lib/platform/auth/app-session.svelte', () => {
+	let state: object = { kind: 'loading' };
+	const listeners = new Set<(next: object) => void>();
+	return {
+		appSession: {
+			get state() {
+				return state;
+			},
+			sessionGeneration: 0,
+			onStateChanged: (listener: (next: object) => void) => {
+				listeners.add(listener);
+				return () => listeners.delete(listener);
+			},
+			setState: (next: object) => {
+				state = next;
+				for (const listener of listeners) listener(next);
+			}
+		}
+	};
+});
+
+import { appSession } from '$lib/platform/auth/app-session.svelte';
 import { ShellData } from './shell-data.svelte';
 
 const baseOffices: OfficeInfo[] = [
@@ -490,3 +514,122 @@ function makeParityRows(): ProjectRow[] {
 		}
 	];
 }
+
+describe('ShellData Inbox subscription', () => {
+	const shellFor = (getOrg: () => string) =>
+		new ShellData({
+			getOrganizationId: getOrg,
+			getBaseOffices: () => baseOffices,
+			loadOffices: async (_id, offices) => offices
+		});
+	const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+	it('opens once after the first applied load, from the earlier of the org view and the Inbox read', async () => {
+		const view = { epoch: 3, seq: 10 };
+		orgView.mockResolvedValue({
+			snapshot: { members: [], teams: [], projects: [], position: view }
+		});
+		workSnapshot.mockResolvedValue({ items: [] });
+		const messaging = { incarnation: 'boot-1', seq: 4 };
+		inboxList.mockImplementation(async (...args: unknown[]) => {
+			(args[4] as (p: unknown) => void)({ org: { epoch: 3, seq: 12 }, messaging });
+			return [];
+		});
+		const stop = vi.fn();
+		inboxSubscribe.mockResolvedValueOnce(stop);
+		const shell = shellFor(() => 'org-1');
+
+		const superseded = shell.load('org-1', true);
+		await shell.load('org-1').promise;
+		await superseded.promise;
+		await shell.refresh();
+		expect(inboxSubscribe).toHaveBeenCalledOnce();
+		expect(inboxSubscribe.mock.calls[0].slice(0, 2)).toEqual(['org-1', { org: view, messaging }]);
+
+		const onChange = inboxSubscribe.mock.calls[0][2] as () => void;
+		inboxList.mockClear();
+		onChange();
+		await flush();
+		expect(inboxList).toHaveBeenCalledOnce();
+		shell.dispose();
+		expect(stop).toHaveBeenCalledOnce();
+	});
+
+	it('opens cursorless when the Inbox read fails and reopens for another organization', async () => {
+		let org = 'org-1';
+		orgView.mockResolvedValue({ snapshot: { members: [], teams: [], projects: [] } });
+		workSnapshot.mockResolvedValue({ items: [] });
+		inboxList.mockRejectedValueOnce(new Error('down')).mockResolvedValue([]);
+		const stop = vi.fn();
+		inboxSubscribe.mockResolvedValueOnce(stop);
+		const shell = shellFor(() => org);
+
+		await shell.load('org-1', true).promise;
+		await flush();
+		expect(inboxSubscribe.mock.calls[0].slice(0, 2)).toEqual(['org-1', undefined]);
+		org = 'org-2';
+		await shell.load('org-2', true).promise;
+		expect(stop).toHaveBeenCalledOnce();
+		expect(inboxSubscribe.mock.calls[1][0]).toBe('org-2');
+		shell.dispose();
+	});
+});
+
+describe('ShellData session change', () => {
+	const setState = (state: object) =>
+		(appSession as unknown as { setState: (s: object) => void }).setState(state);
+	const settle = async () => {
+		await new Promise((resolve) => setTimeout(resolve, 0));
+	};
+	const reads = () => inboxList.mock.calls.filter(([id]) => id === 'org-reauth').length;
+	const opens = () => inboxSubscribe.mock.calls.filter(([id]) => id === 'org-reauth').length;
+
+	it('repeated reauth publishes for one session neither refresh nor reopen', async () => {
+		orgView.mockResolvedValue({ snapshot: { members: [], teams: [], projects: [] } });
+		workSnapshot.mockResolvedValue({ items: [] });
+		inboxList.mockResolvedValue([]);
+		const session = {};
+		setState({ kind: 'signed-in', session });
+		await settle();
+		const shell = new ShellData({
+			getOrganizationId: () => 'org-reauth',
+			getBaseOffices: () => baseOffices,
+			loadOffices: async (_id, offices) => offices
+		});
+		await shell.load('org-reauth', true).promise;
+		await settle();
+		const before = [reads(), opens()];
+		setState({ kind: 'signed-in', session, reauth: 'session_ended' });
+		await settle();
+		setState({ kind: 'signed-in', session, reauth: 'session_ended' });
+		await settle();
+		expect([reads(), opens()]).toEqual(before);
+		shell.dispose();
+	});
+
+	it('a new session for the same organization closes the old stream, reloads and reopens', async () => {
+		orgView.mockResolvedValue({ snapshot: { members: [], teams: [], projects: [] } });
+		workSnapshot.mockResolvedValue({ items: [] });
+		inboxList.mockResolvedValue([]);
+		const stop = vi.fn();
+		inboxSubscribe.mockResolvedValueOnce(stop);
+		setState({ kind: 'signed-in', session: {} });
+		await settle();
+		const shell = new ShellData({
+			getOrganizationId: () => 'org-reauth',
+			getBaseOffices: () => baseOffices,
+			loadOffices: async (_id, offices) => offices
+		});
+		await shell.load('org-reauth', true).promise;
+		await settle();
+		const before = [reads(), opens()];
+
+		setState({ kind: 'signed-in', session: {} });
+		await settle();
+		expect(stop).toHaveBeenCalledOnce();
+		expect([reads(), opens()]).toEqual([before[0] + 1, before[1] + 1]);
+		shell.dispose();
+		setState({ kind: 'loading' });
+		setState({ kind: 'loading' });
+	});
+});

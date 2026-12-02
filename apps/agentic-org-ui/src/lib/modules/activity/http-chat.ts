@@ -1,5 +1,6 @@
 import { decodeAttachmentMetaList, type AttachmentMeta } from '$lib/platform/http/attachments-meta';
 import { asNum, asRec, asStr } from '$lib/platform/http/decode';
+import { readFeedPositions } from '$lib/platform/http/event-cursor';
 import {
 	isRefusalStatus,
 	unwrapGatewayResult,
@@ -110,7 +111,8 @@ export async function readChatFeed(
 				authorizedConversationIds: [],
 				confirmedHistoryConversationIds: [],
 				deniedConversationIds: [],
-				nextCursor: undefined
+				nextCursor: undefined,
+				positions: undefined
 			};
 		}
 	}
@@ -196,6 +198,7 @@ export async function readChatFeed(
 			.filter((_conv, index) => lists[index]?.historyConfirmed)
 			.map(({ id }) => id),
 		deniedConversationIds: [...denied],
-		nextCursor: lists[0]?.nextCursor
+		nextCursor: lists[0]?.nextCursor,
+		positions: readFeedPositions(convResult)
 	};
 }

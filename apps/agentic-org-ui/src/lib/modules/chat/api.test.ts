@@ -32,7 +32,7 @@ describe('production chatApi fails closed until backend messaging routes land', 
 	});
 
 	it('subscribe returns a no-op unsubscribe handle', () => {
-		const stop = chatApi.subscribe('org-1', () => undefined);
+		const stop = chatApi.subscribe('org-1', undefined, () => undefined);
 		expect(() => stop()).not.toThrow();
 	});
 });

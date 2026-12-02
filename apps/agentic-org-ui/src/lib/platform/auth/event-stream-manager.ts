@@ -44,20 +44,10 @@ function captureCursors(
 	});
 }
 
-async function emitResync(subscriptions: readonly Subscription[], handlers: EventStreamHandlers) {
-	const first = subscriptions[0];
-	if (!first || !handlers.onResync) return;
-	await handlers.onResync({
-		type: 'resync',
-		scope: first.scope,
-		feed: first.feed,
-		reason: 'snapshot_required'
-	});
-}
-
 /**
  * Manages active SSE event streams for a session controller: tracks open handles so sign-out,
- * session end, and disposal abort every stream, and reconnects transient drops with saved cursors.
+ * session end, and disposal abort every stream, and reconnects transient drops with saved cursors. A reconnect adds no
+ * resync of its own: the web replays from each saved cursor, or resyncs a feed it cannot resume.
  */
 export function createEventStreamManager(
 	eventStream: ReturnType<typeof createEventStreamClient> | undefined,
@@ -78,7 +68,6 @@ export function createEventStreamManager(
 
 		let stopped = false;
 		let attempt = 0;
-		let reconnecting = false;
 		let handle: EventStreamHandle | undefined;
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		const cursors = new Map<number, string>();
@@ -97,7 +86,6 @@ export function createEventStreamManager(
 
 		const queueReconnect = (immediate = false) => {
 			if (stopped || auth.isDisposed() || !auth.isSignedIn()) return;
-			reconnecting = true;
 			const delay = immediate
 				? 0
 				: Math.min(INITIAL_BACKOFF_MS * 2 ** Math.min(attempt, 5), MAX_BACKOFF_MS);
@@ -128,14 +116,11 @@ export function createEventStreamManager(
 			if (stopped || auth.isDisposed() || !auth.isSignedIn()) return;
 			const expected = auth.currentRecord();
 			if (!expected && auth.authEnabled()) return;
-			const wasReconnect = reconnecting;
 			const wrappedHandlers: EventStreamHandlers = {
 				...handlers,
 				onReady: async (frame) => {
 					attempt = 0;
-					reconnecting = false;
 					await handlers.onReady?.(frame);
-					if (wasReconnect) await emitResync(subscriptions, handlers);
 				}
 			};
 			try {

@@ -148,6 +148,7 @@ impl ChatService {
             .unwrap_or_default();
         Ok(ChatEventsPollResult {
             org_head_seq,
+            org_epoch: position.epoch,
             live_head_seq: head.messages,
             live_incarnation: self.live.incarnation().to_owned(),
             presence_head_seq: head.presence,

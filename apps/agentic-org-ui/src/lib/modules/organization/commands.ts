@@ -2,7 +2,7 @@
 // carries a client-made `command_id` (a retry with the same id gets the same answer) and the
 // `expected_version` of what it edits. HQ mints the id of anything a create makes and returns it.
 
-import { formatUuidV7 } from '$lib/platform/http/clock';
+import { newUuidV7 } from '$lib/platform/http/clock';
 import type { AppError } from '$lib/proto';
 
 /** The id HQ minted for a create; a completed create without one is refused rather than guessed. */
@@ -16,9 +16,7 @@ export function createdId(id: string | undefined): string {
 }
 
 /** A new lowercase UUIDv7: the client key or stable id format every office field takes. */
-export function newId(now: number = Date.now()): string {
-	return formatUuidV7(now, globalThis.crypto.getRandomValues(new Uint8Array(10)));
-}
+export const newId = newUuidV7;
 
 import type { AgentProfile, AgentRuntime, AgentStatus, RunMode } from '$lib/proto';
 

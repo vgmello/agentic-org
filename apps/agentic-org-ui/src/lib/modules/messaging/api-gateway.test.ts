@@ -1,9 +1,12 @@
 import { expect, it, vi } from 'vitest';
 import type { GatewayHttpTransport } from '$lib/platform/http/gateway-errors';
+import type { EventStreamHandlers, Subscription } from '$lib/platform/http/events';
 
 const controller = vi.hoisted(() => ({
 	read: vi.fn<GatewayHttpTransport['read']>(),
-	submit: vi.fn<GatewayHttpTransport['submit']>()
+	submit: vi.fn<GatewayHttpTransport['submit']>(),
+	subscribeEvents:
+		vi.fn<(subs: readonly Subscription[], handlers: EventStreamHandlers) => () => void>()
 }));
 
 vi.mock('$lib/platform/auth/app-session.svelte', () => ({
@@ -37,4 +40,39 @@ it('hands each Chat read its transport options unchanged', async () => {
 			{ retainRefusalOnCancel: true }
 		]
 	]);
+});
+
+it('subscribes from the positions its first load reports, so a change made during that load still arrives', async () => {
+	const ok = (result: unknown) => ({ status: 200, body: { result } });
+	controller.read.mockImplementation(async (path) =>
+		path.endsWith('/conversations')
+			? ok({
+					conversations: [],
+					org_position: { epoch: 2, seq: 41 },
+					messaging_position: { incarnation: 'boot-7', seq: 9 }
+				})
+			: ok({ channels: [] })
+	);
+	controller.subscribeEvents.mockReturnValue(() => {});
+	const snap = await chatApi.snapshot('org-1');
+	const listener = vi.fn();
+	chatApi.subscribe('org-1', snap.positions, listener);
+
+	const [subscriptions, handlers] = controller.subscribeEvents.mock.calls[0];
+	const scope = { kind: 'organization', instance_id: 'instance-1', org_id: 'org-1' };
+	expect(subscriptions).toEqual([
+		{ scope, feed: 'organization', cursor: 'org:org-1:2:41' },
+		{ scope, feed: 'messaging', cursor: 'msg:org-1:boot-7:9' },
+		{ scope, feed: 'presence' }
+	]);
+	// The web replays what was committed after those positions, that is, during the load.
+	await handlers.onChange?.({
+		type: 'change',
+		scope,
+		feed: 'messaging',
+		cursor: 'msg:org-1:boot-7:10',
+		event: 'message.received',
+		data: {}
+	});
+	expect(listener).toHaveBeenCalledOnce();
 });
