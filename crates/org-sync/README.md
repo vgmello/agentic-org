@@ -48,11 +48,9 @@ Authority verifiers sign exactly `authority_record_preimage_v1`, including the r
 epoch, sequence and digest. The raw organization payload cap derives from the encoded
 frame limit and leaves room for base64 and metadata.
 
-Protocol negotiation uses the replicated organization level. Raising that level requires
-the current registry, including HQ, and support from every office active in the last
-30 days. A returning office on an older level must upgrade before it can resume. The published profile table
-fixes each level's wire/schema and codec bounds. Production has only level 1, wire/schema
-1, and the two native v1 codecs; injected level 2 is confined to test fixtures.
+The replicated organization level selects a published profile, which fixes the exact
+codec versions that level accepts; any other version is refused. Production has only
+level 1 and the two native v1 codecs; injected level 2 is confined to test fixtures.
 
 ## Adapter conformance
 
@@ -61,7 +59,7 @@ The `testkit` feature provides an in-memory writer with injected failures and
 `testkit::conformance::organization_adapter`, which native adapters can run with real
 codec payloads. The checks cover gaps, rollback, restart, duplicate ACKs, and native
 application counts. The core fixtures also cover signature and peer refusal, epoch
-fencing, bootstrap, snapshot install, and version negotiation.
+fencing, bootstrap, snapshot install, and exact codec versions.
 
 At the crate level, excluding standard and third-party libraries, `org-sync` depends
 only on `org-sync-proto`, which has no outgoing workspace dependencies. Native adapters

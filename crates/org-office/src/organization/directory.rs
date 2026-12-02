@@ -44,7 +44,7 @@ pub trait RuntimeView {
     fn runtime_of(&self, member_id: &str) -> Option<MemberRuntime>;
 }
 
-/// Nothing is live: everyone reads as offline (or asleep, for an on-call agent).
+/// Nothing is live: people read as offline; agents read as available, or paused.
 pub struct NothingLive;
 
 impl RuntimeView for NothingLive {
