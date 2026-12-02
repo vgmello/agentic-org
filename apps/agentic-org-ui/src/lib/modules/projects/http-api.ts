@@ -8,7 +8,7 @@ import {
 } from '$lib/platform/http/gateway-errors';
 import { unavailableCall } from '$lib/platform/unavailable-api';
 import type { OrgApi } from '$lib/modules/organization/api';
-import { createdId, newStableId } from '$lib/modules/organization/commands';
+import { createdId } from '$lib/modules/organization/commands';
 import { asRec, asNonEmptyStr } from '$lib/platform/http/decode';
 import type { WorkItemsApi } from '$lib/modules/workitems/api';
 import type { TaskRow } from '$lib/modules/workitems/types';
@@ -60,7 +60,7 @@ export function createHttpProjectsApi({
 	instanceId,
 	fileViewer,
 	newId = defaultUuidV7,
-	newEntityId = newStableId
+	newEntityId = defaultUuidV7
 }: {
 	http: GatewayHttpTransport;
 	orgApi: Pick<OrgApi, 'view' | 'command'>;

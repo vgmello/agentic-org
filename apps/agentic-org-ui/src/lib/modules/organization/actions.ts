@@ -15,7 +15,7 @@ import {
 	type NewAgentResult,
 	type StepResult
 } from './agent-actions';
-import { createdId, newStableId } from './commands';
+import { createdId, newId } from './commands';
 import { membersOfTeam } from './model';
 import type { OrgSession } from './session';
 
@@ -80,7 +80,7 @@ export async function createTeam(
 				params: {
 					membership_id: m.id,
 					expected_version: m.version,
-					new_membership_id: newStableId(),
+					new_membership_id: newId(),
 					to_team_id: teamId
 				}
 			});
@@ -207,7 +207,7 @@ export function moveTargets(s: OrgSnapshot, team: Team): Team[] {
 export const addProjectTeam = (api: OrgSession, projectId: string, teamId: string) =>
 	api.command({
 		method: 'project.add_team',
-		params: { project_team_id: newStableId(), project_id: projectId, team_id: teamId }
+		params: { project_team_id: newId(), project_id: projectId, team_id: teamId }
 	});
 
 /**
@@ -305,7 +305,7 @@ export async function addPerson(
 					params: {
 						membership_id: me.id,
 						expected_version: me.version,
-						new_membership_id: newStableId(),
+						new_membership_id: newId(),
 						to_team_id: teamId
 					}
 				});

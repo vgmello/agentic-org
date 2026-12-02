@@ -33,7 +33,7 @@
 	import { appSession } from '$lib/platform/auth/app-session.svelte';
 	import { drafts } from '$lib/platform/auth/draft-registry';
 	import { registerModalBack } from '$lib/platform/workspace/modal-back';
-	import { newStableId } from '$lib/modules/organization/commands';
+	import { newId } from '$lib/modules/organization/commands';
 	import { rolesApi } from '../../api';
 	import {
 		NOTHING_TO_SAVE,
@@ -121,7 +121,7 @@
 		expectedRevision = kept?.expectedRevision ?? role?.revision ?? 0;
 		latest = kept?.latest;
 		conflictMessage = kept?.conflictMessage ?? '';
-		attemptId = kept?.attemptId ?? newStableId();
+		attemptId = kept?.attemptId ?? newId();
 		hasUncertainAttempt = kept?.hasUncertainAttempt ?? false;
 		restored = !!kept;
 		errors = {};
@@ -266,7 +266,7 @@
 			latest = newer;
 			expectedRevision = newer.revision;
 			conflictMessage = err.message;
-			attemptId = newStableId();
+			attemptId = newId();
 			hasUncertainAttempt = false;
 			// The notice is at the top of the sheet, away from Save: bring it into view and read it.
 			setTimeout(() => document.getElementById('role-conflict')?.focus(), 0);
@@ -288,7 +288,7 @@
 		failure = undefined;
 		const saveSlot = slot;
 		const wasCreating = !editing;
-		const currentAttempt = attemptId || (attemptId = newStableId());
+		const currentAttempt = attemptId || (attemptId = newId());
 		try {
 			const saved = editing
 				? await rolesApi.update(organizationId, editing.id, {

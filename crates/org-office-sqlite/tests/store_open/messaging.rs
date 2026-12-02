@@ -110,6 +110,42 @@ fn explicit_message_handle_selects_the_same_dm_as_the_employee_id() {
     }
 }
 
+/// TASK-333.22: a canonical ULID passed the send check but is upper case, which no durable
+/// path allows, so building the message path panicked the decision.
+#[test]
+fn chat_send_refuses_a_message_id_that_cannot_name_a_file() {
+    for engine in engines() {
+        let place = Place::new();
+        let (store, owner, ada) = seed_org_with_two_people(&place, engine);
+        let refused = store
+            .run(ChatSendOp {
+                here: identity(),
+                owner: owner.clone(),
+                caller: owner.clone(),
+                params: ChatSendParams {
+                    id: "01ARZ3NDEKTSV4RRFFQ69G5FAV".into(),
+                    to: ada.as_str().to_owned(),
+                    kind: "msg".into(),
+                    priority: None,
+                    subject: None,
+                    body: "hello".into(),
+                    meta: Meta::new(),
+                    reply_to: None,
+                    also_in_channel: false,
+                    reason: None,
+                    attachment_ids: Vec::new(),
+                },
+                org_seq: 1,
+                now_utc: "2026-11-21T12:00:00.000Z".into(),
+                files: org_office::messaging::files::MessageFiles::none(),
+            })
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(refused.code, ErrorCode::InvalidRequest);
+        store.close().unwrap();
+    }
+}
+
 #[test]
 fn engine_independent_messaging_conversations_channels_mentions_reactions_and_rebuild() {
     for engine in engines() {

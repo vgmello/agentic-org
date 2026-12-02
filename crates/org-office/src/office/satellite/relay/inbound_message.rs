@@ -486,7 +486,7 @@ fn decide_apply_relayed_message<E: crate::store::open::OfficeEngine>(
         }
         ConvWriteMode::None => {}
     }
-    change = change.create(message_path(&conv.id, &req.msg.id), encode_json(&req.msg));
+    change = change.create(message_path(&conv.id, &req.msg.id)?, encode_json(&req.msg));
     let (change, answered_ask, closed_ask_id) =
         attach_relayed_ask_answer(view, &rctx, req.incoming_answer.as_ref(), change)?;
     let assigned_local_seq = view.message_local_seq(&req.msg.id).ok().flatten();
