@@ -517,6 +517,55 @@ fn an_approval_never_closes_a_connection_already_bound_with_the_new_lease() {
     assert!(new_conn.call_raw("who", json!({})).is_err());
 }
 
+#[test]
+fn a_replaced_managed_run_cannot_reuse_its_bound_connection() {
+    let w = world();
+    let registry = w.node.sessions.bindings();
+    let worker_pid = std::process::id() as libc::pid_t;
+    let first = registry
+        .issue(&w.ada, "run-first", "sess-first", worker_pid, None)
+        .unwrap();
+    let old = bound_client(&w, &w.ada, first.expose_token());
+    assert!(old.call_raw("who", json!({})).is_ok());
+
+    let second = registry
+        .issue(&w.ada, "run-second", "sess-second", worker_pid, None)
+        .unwrap();
+    let current = bound_client(&w, &w.ada, second.expose_token());
+    assert!(old.call_raw("who", json!({})).is_err());
+    assert!(current.call_raw("who", json!({})).is_ok());
+}
+
+#[test]
+fn delayed_approval_cleanup_preserves_a_newer_external_connection() {
+    let w = world();
+    let (_, request) = login(&w, "ada");
+    let earlier = w
+        .node
+        .sessions
+        .external_approve(
+            &w.owner,
+            &MemberExternalApproveParams {
+                command_id: None,
+                code: request.approval_code.clone().into(),
+                ttl_secs: None,
+                takeover: false,
+            },
+        )
+        .unwrap();
+    let (_, later_session, later_token) = signed_in(&w, "ada");
+    assert_ne!(earlier.session_id, later_session);
+    let live = bound_client(&w, &w.ada, &later_token);
+    assert!(live.call_raw("who", json!({})).is_ok());
+
+    crate::serve::close_after_approval(&w.node.shared, &earlier);
+
+    assert!(
+        live.call_raw("who", json!({})).is_ok(),
+        "delayed cleanup must preserve the newer lease's bound connection"
+    );
+}
+
 /// B5a: a caller that opens a fresh connection for every sign-in call never meets the
 /// per-connection budget; the office-wide budget stops it, per kind of call.
 #[test]

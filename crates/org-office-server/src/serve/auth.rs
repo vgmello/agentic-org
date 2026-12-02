@@ -45,6 +45,8 @@ pub(crate) enum Binding {
     /// owner acts through a verified grant on a host channel, for that one call; an agent binds on
     /// the office socket without one.
     Member { id: String, via_grant: bool },
+    /// Bound with the peer-verified token of a specific managed run.
+    Managed { id: String, run_id: String },
     /// Bound as an agent through an external (BYOA) lease's fast token (`TASK-137`): `id` is the
     /// agent, `session_id` the lease, and `authority` the port that granted it. Never via a grant;
     /// limited to collaboration calls.
@@ -76,7 +78,9 @@ impl Binding {
     /// The member the connection acts as, if it is bound as one.
     pub(super) fn member(&self) -> Option<&str> {
         match self {
-            Binding::Member { id, .. } | Binding::External { id, .. } => Some(id),
+            Binding::Member { id, .. }
+            | Binding::Managed { id, .. }
+            | Binding::External { id, .. } => Some(id),
             Binding::Anonymous => None,
         }
     }

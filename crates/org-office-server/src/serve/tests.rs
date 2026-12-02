@@ -4013,6 +4013,10 @@ impl org_office_sessions::RunBindingVerifier for CustomMockVerifier {
         employee_id == self.managed_binding.employee_id && self.active.load(Ordering::SeqCst)
     }
 
+    fn has_active_run(&self, employee_id: &str, run_id: &str) -> bool {
+        run_id == self.managed_binding.run_id && self.has_active(employee_id)
+    }
+
     fn has_active_external(&self, employee_id: &str, session_id: &str) -> bool {
         employee_id == self.managed_binding.employee_id
             && session_id == "ext-sess-custom"

@@ -283,6 +283,15 @@ impl RunBindingRegistry {
             .contains_key(employee_id)
     }
 
+    /// Whether this exact managed run still holds its employee's binding.
+    fn has_active_run(&self, employee_id: &str, run_id: &str) -> bool {
+        self.inner
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .get(employee_id)
+            .is_some_and(|binding| binding.run_id == run_id)
+    }
+
     /// Collects all active session tokens, managed and external, so output/log redaction can
     /// scrub them (`ENROLL-3`).
     pub fn active_tokens(&self) -> Vec<String> {

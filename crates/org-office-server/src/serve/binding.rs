@@ -17,6 +17,11 @@ pub(super) fn lookup_live_binding(
     control: &Control,
 ) -> Option<Lookup> {
     let run_revoked = match binding {
+        Binding::Managed { id, run_id } => shared
+            .ports
+            .run_binding_verifier
+            .as_ref()
+            .is_none_or(|verifier| !verifier.has_active_run(id, run_id)),
         Binding::External {
             id,
             session_id,
@@ -161,9 +166,9 @@ fn verify_member_binding(
         Ok(VerifiedRunBinding::Managed(active))
             if active.employee_id == found.id && !active.is_external() =>
         {
-            Some(Binding::Member {
+            Some(Binding::Managed {
                 id: found.id.clone(),
-                via_grant: false,
+                run_id: active.run_id,
             })
         }
         Ok(VerifiedRunBinding::External {

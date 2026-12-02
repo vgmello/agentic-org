@@ -98,6 +98,9 @@ pub trait RunBindingVerifier: Send + Sync {
     /// Whether `employee_id` currently holds an active managed run binding.
     fn has_active(&self, employee_id: &str) -> bool;
 
+    /// Whether the verified managed run still holds the employee's binding.
+    fn has_active_run(&self, employee_id: &str, run_id: &str) -> bool;
+
     /// Whether `employee_id` currently holds an active external lease binding for `session_id`.
     /// Defaults to `false` (fail closed) for verifiers that only verify managed runs.
     fn has_active_external(&self, _employee_id: &str, _session_id: &str) -> bool {
@@ -159,6 +162,10 @@ impl RunBindingVerifier for LocalPeerPidVerifier {
 
     fn has_active(&self, employee_id: &str) -> bool {
         self.registry.has_active(employee_id)
+    }
+
+    fn has_active_run(&self, employee_id: &str, run_id: &str) -> bool {
+        self.registry.has_active_run(employee_id, run_id)
     }
 
     fn has_active_external(&self, employee_id: &str, session_id: &str) -> bool {

@@ -176,6 +176,7 @@ pub(super) fn status_set(request: &Request, shared: &Shared, binding: &Binding) 
             id,
             via_grant: false,
         }
+        | Binding::Managed { id, .. }
         | Binding::External { id, .. } => id,
         Binding::Member { .. } => {
             return bind_error(

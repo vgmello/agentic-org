@@ -377,7 +377,8 @@ pub(super) fn resume_rpc(
     };
     let session_mode = match binding {
         Binding::External { .. } => Some(org_proto::external_auth::SessionMode::External),
-        Binding::Member {
+        Binding::Managed { .. }
+        | Binding::Member {
             via_grant: false, ..
         } => Some(org_proto::external_auth::SessionMode::Managed),
         Binding::Member {
