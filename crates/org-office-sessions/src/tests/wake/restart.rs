@@ -63,6 +63,10 @@ fn a_restart_mid_turn_recovers_the_agent_and_retries_its_wake_once() {
         after.process_due_wakes_for(&fx.agent_a),
         WakeOutcome::Started
     );
+    assert!(wait_until(
+        || fx.recorded.turns.lock().unwrap().len() >= 2,
+        Duration::from_secs(8)
+    ));
     let turns = fx.recorded.turns.lock().unwrap().clone();
     assert_eq!(turns.len(), 2, "{turns:?}");
     assert!(turns[1].contains("Interrupted DM"), "{turns:?}");
