@@ -1,4 +1,5 @@
 import type { ChatSnapshot, LinkedChatThread } from '$lib/modules/messaging';
+import type { FeedPositions } from '$lib/platform/http/event-cursor';
 import { toAppError } from '$lib/proto';
 import type { ChatApi } from '../../api';
 import { findChatThreadRoot, needsLinkedThread } from './chat-linked-thread';
@@ -12,10 +13,12 @@ export interface ChatSnapshotLoader {
 
 /**
  * Monotonic, debounced snapshot loader for ChatWorkspace (P1-5, TASK-226).
- * Prevents out-of-order responses and post-unmount state writes.
+ * Prevents out-of-order responses and post-unmount state writes. Owns the live subscription: it opens after the
+ * organization's first settled load, from that load's positions (cursorless after a failure), so nothing committed
+ * during the load is missed and nothing reloads without a change.
  */
 export function createChatSnapshotLoader(opts: {
-	chatApi: Pick<ChatApi, 'snapshot' | 'subscribeConversationDenials'>;
+	chatApi: Pick<ChatApi, 'snapshot' | 'subscribe' | 'subscribeConversationDenials'>;
 	getOrganizationId: () => string;
 	getLinkedThread?: () => LinkedChatThread | undefined;
 	getSnapshot: () => ChatSnapshot | undefined;
@@ -32,6 +35,12 @@ export function createChatSnapshotLoader(opts: {
 	let activeAbort: AbortController | undefined;
 	let denialSubscription: { orgId: string; stop: () => void } | undefined;
 	let activeDenials: Set<string> | undefined;
+	let live: { orgId: string; stop: () => void } | undefined;
+
+	function listen(orgId: string, positions: FeedPositions | undefined) {
+		if (live?.orgId === orgId) return;
+		live = { orgId, stop: opts.chatApi.subscribe(orgId, positions, scheduleLiveReload) };
+	}
 
 	function withdraw(id: string) {
 		if (activeDenials?.has(id)) return;
@@ -55,6 +64,10 @@ export function createChatSnapshotLoader(opts: {
 		activeAbort = controller;
 		const gen = ++loadGen;
 		const orgId = opts.getOrganizationId();
+		if (live && live.orgId !== orgId) {
+			live.stop();
+			live = undefined;
+		}
 		const denied = new Set<string>();
 		activeDenials = denied;
 		subscribeConversationDenials(orgId);
@@ -102,10 +115,12 @@ export function createChatSnapshotLoader(opts: {
 				next = { ...next, linkedThreadError: undefined };
 			snapshotOrg = orgId;
 			opts.onSnapshot(next, nowIso);
+			listen(orgId, snap.positions);
 			return true;
 		} catch (e) {
 			if (!isCurrent()) return false;
 			if (routeChanged()) return load();
+			listen(orgId, undefined);
 			const message = toAppError(e).message;
 			const retained = previous();
 			if (!retained) opts.onError(message);
@@ -153,6 +168,8 @@ export function createChatSnapshotLoader(opts: {
 		activeDenials = undefined;
 		denialSubscription?.stop();
 		denialSubscription = undefined;
+		live?.stop();
+		live = undefined;
 		clearTimeout(debounceTimer);
 		debounceTimer = undefined;
 	}

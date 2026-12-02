@@ -93,7 +93,7 @@ pub(super) fn collect_poll_targets(
     let mut by_org: std::collections::BTreeMap<
         String,
         (
-            Option<u64>,
+            Option<org_proto::org::Position>,
             Option<org_proto::feed_position::MessagingPosition>,
         ),
     > = std::collections::BTreeMap::new();
@@ -101,9 +101,7 @@ pub(super) fn collect_poll_targets(
         if let Scope::Organization { org_id, .. } = &sub.scope {
             let entry = by_org.entry(org_id.clone()).or_default();
             if let Some(cursor) = &sub.cursor {
-                entry.0 = entry
-                    .0
-                    .or_else(|| sse::parse_org_cursor_seq(cursor, org_id));
+                entry.0 = entry.0.or_else(|| sse::parse_org_cursor(cursor, org_id));
                 entry.1 = entry
                     .1
                     .take()
@@ -113,13 +111,13 @@ pub(super) fn collect_poll_targets(
     }
     by_org
         .into_iter()
-        .filter_map(|(org_id, (initial_org_seq, initial_live))| {
+        .filter_map(|(org_id, (initial_org, initial_live))| {
             let office_id = hq_by_org.get(&org_id)?.clone();
             Some(sse::OfficePollTarget {
                 org_id,
                 office_id,
                 auth: auth.clone(),
-                initial_org_seq,
+                initial_org,
                 initial_live,
             })
         })

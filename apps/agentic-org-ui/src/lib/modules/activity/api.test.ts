@@ -32,7 +32,7 @@ import { activityApi } from './api';
 it('listens for office messaging invalidations on the gateway organization scope', async () => {
 	const onInvalidated = vi.fn();
 	const unwatch = activityApi.onThreadInvalidated('org-1', onInvalidated);
-	const stop = await activityApi.subscribe('org-1', vi.fn());
+	const stop = await activityApi.subscribe('org-1', undefined, vi.fn());
 	const [subscriptions, handlers] = subscribeEvents.mock.calls[0];
 	const scope = { kind: 'organization', instance_id: 'instance-1', org_id: 'org-1' } as const;
 	expect(subscriptions.filter(({ feed }) => feed === 'messaging')).toEqual([

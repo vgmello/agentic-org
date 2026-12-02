@@ -18,3 +18,9 @@ export function chatThreadRootId(message: Readonly<Record<string, unknown>>): st
 	const root = text(message.thread_id) ?? text(message.reply_to);
 	return root === message.id ? undefined : root;
 }
+
+/** A position in an office's messaging log (`org_proto::chat::MessagingPosition`), valid only within `incarnation`. */
+export interface MessagingPosition {
+	incarnation: string;
+	seq: number;
+}

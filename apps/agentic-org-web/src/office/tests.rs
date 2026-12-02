@@ -207,7 +207,7 @@ fn multiplexed_channel_works_over_in_memory_duplex_streams_and_forwards_events_t
                 ..
             } => {
                 assert_eq!(org_id, "org-duplex");
-                assert_eq!(cursor, "org:org-duplex:1:42");
+                assert_eq!(cursor, "org:org-duplex:live");
                 assert_eq!(event, "team.created");
             }
             other => panic!("unexpected event: {other:?}"),

@@ -125,6 +125,8 @@ export interface ActivityPage {
 	deniedConversationIds?: readonly string[];
 	openMailbox?: import('$lib/modules/inbox').OpenMailboxCoverage;
 	snoozedChat?: import('$lib/modules/inbox').SnoozedChatCoverage;
+	/** The earliest feed positions the rows cover; subscribe from them to miss nothing. */
+	positions?: import('$lib/platform/http/event-cursor').FeedPositions;
 }
 
 /** An authorized inventory or a refusal. An undefined denied ID means the whole inventory. */
@@ -140,6 +142,7 @@ export type ActivityFeedResult = Pick<
 	| 'deniedConversationIds'
 	| 'openMailbox'
 	| 'snoozedChat'
+	| 'positions'
 >;
 
 export interface ActivityOptions {

@@ -50,7 +50,7 @@ describe('the mock chat office', () => {
 			schedule: (run) => void later.push(run)
 		});
 		const changed = vi.fn();
-		api.subscribe('o', changed);
+		api.subscribe('o', undefined, changed);
 		const accepted = await api.command('o', send('c-dm-ines', 'hello'));
 		expect(accepted.woke).toEqual(['ines']);
 		expect(changed).toHaveBeenCalledTimes(1);
@@ -70,7 +70,7 @@ describe('the mock chat office', () => {
 	it('subscribers stop being told after they unsubscribe', async () => {
 		const api = createMockChat(orgOf(), { now: () => NOW, schedule: () => undefined });
 		const changed = vi.fn();
-		const stop = api.subscribe('o', changed);
+		const stop = api.subscribe('o', undefined, changed);
 		stop();
 		await api.command('o', send('c-general', 'x'));
 		expect(changed).not.toHaveBeenCalled();

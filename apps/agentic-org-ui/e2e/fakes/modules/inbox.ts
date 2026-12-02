@@ -269,7 +269,7 @@ export const inboxApi: InboxApi = {
 		notify(organizationId);
 		return structuredClone(item);
 	},
-	async subscribe(organizationId, onChange) {
+	async subscribe(organizationId, _positions, onChange) {
 		await load(organizationId);
 		let set = listenersByOrg.get(organizationId);
 		if (!set) {

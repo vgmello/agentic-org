@@ -746,6 +746,8 @@ pub struct ChatEventsPollParams {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChatEventsPollResult {
     pub org_head_seq: u64,
+    /// The organization log's epoch; `org_head_seq` and `after_org_seq` count within it.
+    pub org_epoch: u64,
     pub live_head_seq: u64,
     /// The messaging feed's incarnation; `live_head_seq` and `after_live_seq` count within it.
     pub live_incarnation: String,

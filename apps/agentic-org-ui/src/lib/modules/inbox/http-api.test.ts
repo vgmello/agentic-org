@@ -33,6 +33,23 @@ describe('createHttpInboxApi (real InboxListResult wire schema)', () => {
 		]);
 	});
 
+	it("reports the read's feed positions and subscribes from the positions it is given", async () => {
+		const read = vi.fn<GatewayHttpTransport['read']>(async (path) =>
+			path === INBOX_PATH
+				? ok({ items: [], org_position: { epoch: 1, seq: 7 } })
+				: ok({ pending: [] })
+		);
+		const submit = vi.fn<GatewayHttpTransport['submit']>(async () => ok({ items: [] }));
+		const subscribe = vi.fn(() => () => {});
+		const api = createHttpInboxApi({ http: { read, submit }, subscribe });
+		const onPositions = vi.fn();
+		await api.list(ORG, undefined, undefined, undefined, onPositions);
+		expect(onPositions).toHaveBeenCalledExactlyOnceWith({ org: { epoch: 1, seq: 7 } });
+		const onChange = vi.fn();
+		await api.subscribe(ORG, onPositions.mock.calls[0][0], onChange);
+		expect(subscribe).toHaveBeenCalledExactlyOnceWith(ORG, { org: { epoch: 1, seq: 7 } }, onChange);
+	});
+
 	it('decodes real wire ref, as_of object, degraded[], tagged actions, and bare string options safely', async () => {
 		const http: GatewayHttpTransport = {
 			read: vi.fn().mockResolvedValue(
@@ -204,7 +221,7 @@ describe('createHttpInboxApi (real InboxListResult wire schema)', () => {
 			newId: () => '0193a5c0-0000-7000-8000-000000000099'
 		});
 		const onChange = vi.fn();
-		const stop = await api.subscribe(ORG, onChange);
+		const stop = await api.subscribe(ORG, undefined, onChange);
 
 		await api.list(ORG);
 
@@ -349,7 +366,7 @@ describe('createHttpInboxApi (real InboxListResult wire schema)', () => {
 			source: 'api',
 			code: 'unavailable'
 		});
-		await expect(inboxApi.subscribe(ORG, () => undefined)).rejects.toMatchObject({
+		await expect(inboxApi.subscribe(ORG, undefined, () => undefined)).rejects.toMatchObject({
 			source: 'api',
 			code: 'unavailable'
 		});

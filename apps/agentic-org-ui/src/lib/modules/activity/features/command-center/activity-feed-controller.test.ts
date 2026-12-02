@@ -1006,3 +1006,53 @@ describe('ActivityFeedController request cancellation', () => {
 		ctrl.dispose();
 	});
 });
+
+describe('ActivityFeedController live starts', () => {
+	const flush = async () => {
+		for (let i = 0; i < 5; i++) await Promise.resolve();
+	};
+
+	it('takes live starts only from applied loads and reloads nothing when a subscription opens', async () => {
+		const staleFeed = deferred<ActivityFeedResult>();
+		const feed = vi
+			.fn<(id: string) => Promise<ActivityFeedResult>>()
+			.mockReturnValueOnce(staleFeed.promise)
+			.mockResolvedValue({ rows: [], more: 0, positions: { org: { epoch: 1, seq: 8 } } });
+		const list = vi.fn(
+			async (
+				_id: string,
+				_signal?: AbortSignal,
+				_open?: unknown,
+				_snoozed?: unknown,
+				onPositions?: (p: object) => void
+			) => {
+				onPositions?.({ org: { epoch: 1, seq: 6 } });
+				return [];
+			}
+		);
+		const ctrl = new ActivityFeedController({
+			activityApi: { feed },
+			inboxApi: { list },
+			getOrganizationId: () => 'org-1',
+			getActiveAllQuery: () => ({ kind: 'all' }),
+			getActiveDecisionQuery: () => ({ kind: 'decision' }),
+			isDecisionTabActive: () => false,
+			refreshShell: async () => undefined
+		});
+
+		ctrl.fetchMainFeed('org-1', { kind: 'all' }, true);
+		ctrl.fetchMainFeed('org-1', { kind: 'all' }, true);
+		ctrl.fetchInbox('org-1', true);
+		await flush();
+		staleFeed.resolve({ rows: [], more: 0, positions: { org: { epoch: 1, seq: 1 } } });
+		await flush();
+		expect(ctrl.activityStart.current?.positions).toEqual({ org: { epoch: 1, seq: 8 } });
+		expect(ctrl.inboxStart.current?.positions).toEqual({ org: { epoch: 1, seq: 6 } });
+
+		ctrl.onInboxSubscribed('org-1');
+		ctrl.onActivitySubscribed('org-1');
+		await flush();
+		expect(list).toHaveBeenCalledOnce();
+		expect(feed).toHaveBeenCalledTimes(2);
+	});
+});

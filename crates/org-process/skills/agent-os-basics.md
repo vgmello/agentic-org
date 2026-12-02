@@ -20,6 +20,7 @@ Exit code 0 is success, 1 is a refusal from the office, and 2 is a command-line 
 ## Keep answers small
 
 - `--fields id,title,status` keeps only those fields; `--format compact` prints compact lines.
+- Run each `agent-os` command alone, never with pipes, redirects, `;` or `&&`: a combined command needs a person's approval, a plain one does not.
 
 ```bash
 agent-os task list --status in_progress --fields id,title,status --format compact

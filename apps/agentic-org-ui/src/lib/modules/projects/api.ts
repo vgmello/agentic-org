@@ -142,8 +142,7 @@ const gatewayProjectsApi = createHttpProjectsApi({
 		employeeId: signedInSession()?.organizations.find((org) => org.org_id === organizationId)
 			?.employee_id,
 		sessionGeneration: appSession.sessionGeneration
-	}),
-	newId: () => appSession.newOperationId()
+	})
 });
 
 // Production projects API backed by `/api/v1/organizations/{org}/projects`.
