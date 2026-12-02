@@ -592,3 +592,97 @@ fn held_wakes_back_off_and_a_new_wake_retries_immediately() {
     );
     assert_eq!(backoff.delay_ms(a), None);
 }
+
+/// TASK-333.11: a member with no execution configuration is refused before any process starts,
+/// and the refusal reason is recorded once per hold, not once per retry.
+#[test]
+fn wake_without_execution_config_starts_no_process_and_records_reason_once() {
+    let fx = WakeFixture::new(LOOP_ECHO_SCRIPT);
+    let snap = fx.office.org_snapshot().unwrap();
+    let marker = fx._bin_dir.path().join("launched");
+    let claude_bin = fx._bin_dir.path().join("claude");
+    fs::write(
+        &claude_bin,
+        format!("#!/bin/sh\ntouch '{}'\n", marker.display()),
+    )
+    .unwrap();
+    fs::set_permissions(&claude_bin, fs::Permissions::from_mode(0o755)).unwrap();
+    let req = Request::new::<HrHire>(
+        2,
+        &HrHireParams {
+            command_id: next_id(),
+            request_id: next_id(),
+            employee_id: next_id(),
+            home_team_id: snap.teams[0].id.clone(),
+            role_id: None,
+            proposal: HireProposalWire {
+                name: "Hal".into(),
+                handle: "hal".into(),
+                title: Some("Recruiter".into()),
+                focus: None,
+                role_text: None,
+                title_in_team: None,
+                reports_to_employee_id: Some(fx.owner_id.clone()),
+                office_id: None,
+                model_profile_id: None,
+                model_id: None,
+                permission_preset: None,
+                tools_config: Vec::new(),
+                system_prompt_markdown: None,
+                body: None,
+                effort: None,
+            },
+            reason: "No execution config".into(),
+        },
+    )
+    .unwrap();
+    let resp = fx
+        .office
+        .dispatch_hiring_rpc(Some(&fx.owner_id), &req)
+        .unwrap();
+    let org_proto::Outcome::Result(val) = resp.outcome else {
+        panic!("hire failed: {resp:?}");
+    };
+    let hired: org_proto::hiring::HireOpResult = serde_json::from_value(val).unwrap();
+    let agent = hired.employee_id.unwrap();
+
+    let mut reg = RuntimeRegistry::production();
+    reg.register(
+        Arc::new(org_agent_runtime_claude::ClaudeRuntime::new()),
+        Some(claude_bin),
+    );
+    let mut cfg = SessionManagerConfig::production(fx._sock_dir.path().join("office.sock"));
+    cfg.runtimes = reg;
+    let mgr = SessionManager::new(Arc::clone(&fx.office), cfg);
+    let wake = |id: &str| PendingWakeItem {
+        item_id: id.into(),
+        kind: WakeKind::Handoff,
+        sender_id: fx.owner_id.clone(),
+        sender_name: "Owner".into(),
+        sender_handle: None,
+        sender_relation: None,
+        sender_is_person: true,
+        conversation_id: None,
+        source_id: id.into(),
+        summary: "Hire someone".into(),
+        attachment_ids: Vec::new(),
+        enqueued_at_ms: now_ms(),
+        session_affinity: None,
+        model_override: None,
+        effort_override: None,
+    };
+    let refused = WakeOutcome::Queued {
+        reason: WakeHoldReason::AdmissionRefused,
+    };
+    assert_eq!(mgr.enqueue_wake(&agent, wake("w-1")), refused);
+    assert_eq!(mgr.enqueue_wake(&agent, wake("w-2")), refused);
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(!marker.exists(), "no runtime process may start");
+    let history = fs::read_to_string(mgr.store().history_path(&agent).unwrap()).unwrap();
+    let held: Vec<&str> = history
+        .lines()
+        .filter(|l| l.contains("\"wake_held\""))
+        .collect();
+    assert_eq!(held.len(), 1, "{history}");
+    assert!(held[0].contains("EXECUTION_NOT_CONFIGURED"), "{}", held[0]);
+}

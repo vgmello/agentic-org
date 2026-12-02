@@ -451,6 +451,13 @@ fn admit_default_adapter_route(
     let adapter = runtimes
         .default_adapter()
         .ok_or_else(|| ApiError::new(ErrorCode::Unavailable, "agent runtime is unavailable"))?;
+    // Without a provider route this adapter gets no injected token and would start signed out.
+    if adapter.host_profile().uses_host_oauth_token_injection {
+        return Err(ApiError::new(
+            ErrorCode::Conflict,
+            "EXECUTION_NOT_CONFIGURED: agent has no execution configuration with a ready provider connection and credential; assign a model profile with an enrolled provider connection",
+        ));
+    }
     let effort = override_effort
         .map(|e| Token::try_from(e.as_str()))
         .transpose()

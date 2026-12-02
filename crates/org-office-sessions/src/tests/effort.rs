@@ -733,8 +733,8 @@ fn default_adapter_route_fails_closed_on_unverified_model_override() {
     assert_eq!(err.code, org_proto::ErrorCode::InvalidRequest);
     assert!(err.message.contains("MODEL_UNVERIFIED"), "{err:?}");
 
-    // Default (no model override) still admits the default adapter cleanly.
-    let admitted = select_and_admit_route(AdmitRouteRequest {
+    // Without an override the token-injected default adapter is refused, never started signed out.
+    let err = select_and_admit_route(AdmitRouteRequest {
         office: &office,
         vault: &vault,
         runtimes: &runtimes,
@@ -746,8 +746,9 @@ fn default_adapter_route_fails_closed_on_unverified_model_override() {
         excluded_connections: &excluded,
         turn_override: None,
     })
-    .expect("default adapter without model override succeeds");
-    assert_eq!(admitted.model_token, None);
+    .err()
+    .expect("unconfigured agent has no credential for the default adapter");
+    assert!(err.message.contains("EXECUTION_NOT_CONFIGURED"), "{err:?}");
 }
 
 #[test]
