@@ -157,7 +157,10 @@
 					</div>
 				</div>
 				{#if save.pendingRegistration}
-					<p class="text-sm/6 text-fg-body">The file save could not be confirmed.</p>
+					<p class="text-sm/6 text-fg-body">
+						The file save could not be confirmed. Retry it, or discard it. If it was saved, it
+						appears in the list.
+					</p>
 				{/if}
 				{#if save.error}<p role="alert" class="text-sm/6 text-danger-text">{save.error}</p>{/if}
 				<div class="flex flex-wrap gap-2">
@@ -176,6 +179,13 @@
 							variant="outline"
 							onclick={save.finishEdit}
 							disabled={save.busy}>Cancel</Button
+						>{/if}
+					{#if save.pendingRegistration}<Button
+							type="button"
+							size="sm"
+							variant="outline"
+							onclick={save.discardHeld}
+							disabled={save.busy}>Discard</Button
 						>{/if}
 				</div>
 			</form>

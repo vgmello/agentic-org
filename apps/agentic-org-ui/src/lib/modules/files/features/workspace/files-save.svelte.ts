@@ -162,6 +162,18 @@ export class FilesSave {
 		await this.#view.editFinished();
 	};
 
+	/** Drops the held registration and its upload; the reload shows it if the Office did apply it. */
+	discardHeld = async () => {
+		if (this.busy) return;
+		this.#view.field?.clear();
+		this.staged = [];
+		this.cursors = [];
+		this.pendingRegistration = undefined;
+		this.#attempt = undefined;
+		this.error = '';
+		await this.files.reload();
+	};
+
 	async changePage(cursor?: string) {
 		this.cursors = cursor ? [...this.cursors, cursor] : this.cursors.slice(0, -1);
 		await this.files.reload();
