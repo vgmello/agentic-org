@@ -46,7 +46,8 @@
 		recovery_required: 't-red',
 		succeeded: 't-green',
 		failed: 't-red',
-		cancelled: tone.neutral
+		cancelled: tone.neutral,
+		ended: tone.neutral
 	};
 
 	const costText = (t: Turn) =>
