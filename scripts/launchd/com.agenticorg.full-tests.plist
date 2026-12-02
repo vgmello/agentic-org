@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  The scheduled full test run, every 5 hours (scripts/scheduled-full-tests.sh).
+  A template: install it with the commands in DEVELOPMENT.md ("Scheduled full test run"),
+  which replace @HOME@ and @PATH@. launchd starts jobs with a minimal PATH, so @PATH@ must
+  reach cargo, cargo-nextest, git, python3, node and backlog.
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.agenticorg.full-tests</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/bash</string>
+    <string>@HOME@/projects/agentic-org/repos/agentic-org/scripts/scheduled-full-tests.sh</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>@PATH@</string>
+    <key>ORG_PROJECT_ROOT</key>
+    <string>@HOME@/projects/agentic-org</string>
+    <key>CARGO_BUILD_JOBS</key>
+    <string>2</string>
+  </dict>
+  <key>StartInterval</key>
+  <integer>18000</integer>
+  <key>RunAtLoad</key>
+  <false/>
+  <key>ProcessType</key>
+  <string>Background</string>
+  <key>LowPriorityIO</key>
+  <true/>
+  <key>Nice</key>
+  <integer>10</integer>
+  <key>StandardOutPath</key>
+  <string>@HOME@/.local/state/agentic-org/full-tests/launchd.log</string>
+  <key>StandardErrorPath</key>
+  <string>@HOME@/.local/state/agentic-org/full-tests/launchd.log</string>
+</dict>
+</plist>

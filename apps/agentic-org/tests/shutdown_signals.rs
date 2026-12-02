@@ -33,6 +33,14 @@ fn main() {
         child(args[2].parse().unwrap());
         return;
     }
+    // cargo-nextest lists a test binary with `--list --format terse`, once more with
+    // `--ignored`, and then runs each listed test by name: this binary is one test.
+    if args.iter().any(|arg| arg == "--list") {
+        if !args.iter().any(|arg| arg == "--ignored") {
+            println!("shutdown_signals: test");
+        }
+        return;
+    }
     let mut failures = Vec::new();
     for ignored in [false, true] {
         for signal in [libc::SIGINT, libc::SIGTERM] {
