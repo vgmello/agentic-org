@@ -70,6 +70,9 @@ pub struct ActiveTurnRecord {
     pub stall_locked: bool,
     #[serde(default)]
     pub recovery_required: bool,
+    /// Why recovery needs a person beyond an unproven exit; startup never clears it by itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recovery_reason: Option<String>,
     /// Wakes this turn took off the queue; startup recovery requeues them once when the turn was
     /// interrupted (`TASK-333.23`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

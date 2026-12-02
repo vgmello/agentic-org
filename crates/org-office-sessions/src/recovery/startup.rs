@@ -97,6 +97,7 @@ impl SessionStore {
                 stall_locked: false,
                 recovery_required: true,
                 wakes: Vec::new(),
+                recovery_reason: None,
                 active: false,
                 updated_at: rfc3339_now(),
             },
@@ -204,6 +205,12 @@ impl SessionStore {
                 reason: "session requires stall clearance".to_owned(),
             });
         }
+        if let Some(reason) = turn.recovery_reason {
+            return Ok(RecoveryAction::RecoveryRequired {
+                employee_id: employee_id.to_owned(),
+                reason,
+            });
+        }
         if !gone {
             return self.mark_recovery_required(
                 employee_id,
@@ -265,6 +272,7 @@ impl SessionStore {
                 stall_locked: false,
                 recovery_required: true,
                 wakes: Vec::new(),
+                recovery_reason: None,
                 active: false,
                 updated_at: rfc3339_now(),
             },

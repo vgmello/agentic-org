@@ -712,18 +712,35 @@ impl SessionManager {
                 ..
             } = action
             {
-                let requeued = self.requeue_interrupted_wakes(employee_id);
-                lifecycle_ops::clear_persisted_recovery_state(self, employee_id, true);
-                let _ = self.store.append_history(
-                    employee_id,
-                    &serde_json::json!({
-                        "type": "restart_recovered",
-                        "attempt": attempt,
-                        "requeued_wakes": requeued,
-                        "at": rfc3339_now(),
-                    }),
-                    &[],
-                );
+                let entry = match self.requeue_interrupted_wakes(employee_id) {
+                    Ok(requeued) => {
+                        lifecycle_ops::clear_persisted_recovery_state(
+                            self,
+                            employee_id,
+                            false,
+                            true,
+                        );
+                        serde_json::json!({
+                            "type": "restart_recovered",
+                            "attempt": attempt,
+                            "requeued_wakes": requeued,
+                            "at": rfc3339_now(),
+                        })
+                    }
+                    Err(reason) => {
+                        let _ = self.store.update_active_turn(employee_id, |rec| {
+                            rec.active = false;
+                            rec.recovery_required = true;
+                            rec.recovery_reason = Some(reason.clone());
+                        });
+                        serde_json::json!({
+                            "type": "restart_recovery_refused",
+                            "reason": reason,
+                            "at": rfc3339_now(),
+                        })
+                    }
+                };
+                let _ = self.store.append_history(employee_id, &entry, &[]);
             }
         }
         *self

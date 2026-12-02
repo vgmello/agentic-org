@@ -33,20 +33,7 @@ fn a_restart_mid_turn_recovers_the_agent_and_retries_its_wake_once() {
         effort_override: None,
     };
     assert_eq!(mgr.enqueue_wake(&fx.agent_a, wake), WakeOutcome::Started);
-    assert!(wait_until(
-        || mgr
-            .inspect_session(&fx.owner_id, Some(&fx.agent_a))
-            .ok()
-            .is_some_and(|r| r.session.state == SessionState::Running),
-        Duration::from_secs(4)
-    ));
-    // The host dies mid-turn: the turn's durable record needs recovery, as when killed.
-    mgr.registry.lock().unwrap().live[&fx.agent_a]
-        .state
-        .lock()
-        .unwrap()
-        .recovery_required = true;
-    mgr.shutdown("host restart");
+    kill_mid_turn(&mgr, &fx.owner_id, &fx.agent_a);
     drop(mgr);
 
     let after = fx.make_manager(12, Duration::from_secs(3600), Duration::from_secs(2));
@@ -70,5 +57,44 @@ fn a_restart_mid_turn_recovers_the_agent_and_retries_its_wake_once() {
     let turns = fx.recorded.turns.lock().unwrap().clone();
     assert_eq!(turns.len(), 2, "{turns:?}");
     assert!(turns[1].contains("Interrupted DM"), "{turns:?}");
-    after.stop_all("test-end");
+    assert!(
+        turns[1].contains("interrupted by an office restart"),
+        "{turns:?}"
+    );
+    kill_mid_turn(&after, &fx.owner_id, &fx.agent_a);
+
+    // The same wake interrupted again fails closed instead of looping.
+    let third = fx.make_manager(12, Duration::from_secs(3600), Duration::from_secs(2));
+    third
+        .recover_on_startup_with(&FixedOracle(Ok(true)))
+        .unwrap();
+    let rec = third
+        .store()
+        .read_active_turn(&fx.agent_a)
+        .unwrap()
+        .unwrap();
+    assert!(rec.recovery_required);
+    assert!(rec.recovery_reason.unwrap().contains("dm-1"));
+    assert_ne!(
+        third.process_due_wakes_for(&fx.agent_a),
+        WakeOutcome::Started
+    );
+    third.stop_all("test-end");
+}
+
+/// The host dies mid-turn: the turn's durable record needs recovery, as when killed.
+fn kill_mid_turn(mgr: &SessionManager, owner: &str, agent: &str) {
+    assert!(wait_until(
+        || mgr
+            .inspect_session(owner, Some(agent))
+            .ok()
+            .is_some_and(|r| r.session.state == SessionState::Running),
+        Duration::from_secs(4)
+    ));
+    mgr.registry.lock().unwrap().live[agent]
+        .state
+        .lock()
+        .unwrap()
+        .recovery_required = true;
+    mgr.shutdown("host restart");
 }

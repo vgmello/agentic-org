@@ -441,7 +441,13 @@ pub(super) fn claim_live_drain_batch(
     }
     // The same turn input as a fresh start: the tasks' must-follow rules travel with it, and a
     // batch they cannot travel with stays queued instead of reaching the agent without them.
-    let Ok(objective) = compose_wake_turn(&ctx.office, employee_id, &queue.items, &[]) else {
+    let Ok(objective) = compose_wake_turn(
+        &ctx.office,
+        employee_id,
+        &queue.items,
+        &[],
+        queue.restart_note.as_deref(),
+    ) else {
         queue.set_hold(WakeHoldReason::AdmissionRefused, ts, None);
         let _ = ctx.store.write_pending_wakes_redacted(&queue, &refs);
         return None;
@@ -547,6 +553,10 @@ pub(crate) fn remove_claimed_wakes(
         .into_iter()
         .partition(|i| claimed.contains(&i.item_id));
     queue.items = kept;
+    if !taken.is_empty() {
+        // The turn that took these wakes carried the restart notice.
+        queue.restart_note = None;
+    }
     note_turn_wakes(store, emp_id, taken);
     let has_remaining_mid_turn = queue.items.iter().any(|i| i.kind.is_mid_turn_eligible());
     if queue.items.is_empty() && queue.seen_item_ids.is_empty() {
