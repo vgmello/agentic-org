@@ -701,6 +701,18 @@ impl SessionManager {
             self.office.durable_root(),
             &self.office.info().office_id,
         );
+        // No session of this process holds a permit yet; earlier-generation ones are orphaned.
+        for permit_id in self
+            .office
+            .previous_incarnation_turn_permits()
+            .unwrap_or_default()
+        {
+            crate::router::release_turn_permit_any(
+                &self.office,
+                self.config.hq_permits.as_deref(),
+                &permit_id,
+            );
+        }
         let report = self.store.recover_on_startup(oracle)?;
         *self
             .startup_recovery
