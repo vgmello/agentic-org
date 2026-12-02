@@ -814,6 +814,7 @@ fn messaging_pass1_security_mentions_reactions_snooze_and_org_changes_regression
                 limit: 100,
             })
             .unwrap();
+        let org_changes = org_changes.expect("complete organization replay history");
         assert!(!org_changes.is_empty(), "{engine:?}");
         for ev in &org_changes {
             assert!(

@@ -127,8 +127,7 @@ fn check_ask_recovery_entitlement(
         &req.ctx.hq_office_id,
         req.incoming_conv.as_ref(),
     )?;
-    let owner = crate::organization::owner::effective_owner_id(view, &req.owner)
-        .map_err(|_| Refusal::invalid("resolve organization owner"))?;
+    let owner = req.owner.clone();
     ensure_local_office_entitled(view, &conv, &owner, &req.ctx, &req.here.office_id)?;
     Ok(false)
 }
@@ -339,8 +338,7 @@ fn decide_apply_relayed_origin_close(
         conversation_path, encode_json, message_path, participant_answer_path,
     };
     use org_store::{Ack, Change, Refusal};
-    let owner = crate::organization::owner::effective_owner_id(view, &req.owner)
-        .map_err(|_| Refusal::invalid("resolve organization owner"))?;
+    let owner = req.owner.clone();
     let (ask_msg, conv_to_create, create_ask) = resolve_origin_close_ask(view, req, &owner)?;
     let is_withdrawal = crate::messaging::asks::decode_ask_answer_file(&req.answer)
         .1

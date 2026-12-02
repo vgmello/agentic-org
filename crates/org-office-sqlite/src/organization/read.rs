@@ -25,6 +25,24 @@ use org_office::organization_family::{
 macro_rules! sqlite_read {
     ($($view:ty),+) => {$(
         impl OrganizationRead for $view {
+            fn org_receipts_after(&self, after_seq: u64, limit: usize) -> Result<Vec<org_store::Receipt>, EngineError> {
+                super::replay::page(self.db(), after_seq, limit)
+            }
+
+            fn org_replay_state(&self) -> Result<org_office::organization_family::replay::ReplayState, EngineError> {
+                super::replay::state(self.db(), self.generation()?)
+            }
+
+            fn hq_office(&self) -> Result<Option<Office>, EngineError> {
+                let (db, scope) = self.view()?;
+                super::replay::hq_office(db, scope)
+            }
+
+            fn hired_agent_office(&self, employee: &Id) -> Result<Option<Id>, EngineError> {
+                let (db, scope) = self.view()?;
+                super::replay::hired_agent_office(db, scope, employee)
+            }
+
             fn organization(&self) -> Result<Option<Organization>, EngineError> {
                 let (db, scope) = self.view()?;
                 let sql = format!("SELECT {ORGANIZATION}, {META} FROM organizations WHERE id = ?1");

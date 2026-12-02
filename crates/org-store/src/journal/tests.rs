@@ -4,6 +4,8 @@ use super::*;
 use crate::sequences::MAX_POSITION;
 use crate::testkit::{id, identity, DiskOp, FakeCustody, Faults, Rng, Target};
 
+mod batches;
+
 struct Fixture {
     _dir: tempfile::TempDir,
     root: PathBuf,

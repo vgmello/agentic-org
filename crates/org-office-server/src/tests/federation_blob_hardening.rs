@@ -447,7 +447,7 @@ fn a_read_the_caller_may_not_make_never_asks_hq_for_anything() {
         "text/plain",
         b"only at HQ so far",
     );
-    super::federation_blobs::pull_org_events(&sat);
+    super::federation_blobs::pull_org_events(&net.hq, &sat);
     let remote = CountingRemote::default();
     let pull = BlobPull {
         remote: &remote,

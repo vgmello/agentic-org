@@ -30,7 +30,7 @@ pub struct InspectAskStatusRead {
 impl ReadOp for InspectAskStatusRead {
     type Out = Result<ChatWaitAskResult, ApiError>;
     fn read<S: TasksRead>(self, snapshot: &S) -> Result<Self::Out, StoreError> {
-        let owner = crate::organization::owner::effective_owner_id(snapshot, &self.owner)?;
+        let owner = self.owner.clone();
         Ok(asks::inspect_ask_status(
             snapshot,
             &owner,
@@ -59,7 +59,7 @@ pub struct OpenOwnerInboxRead {
 impl ReadOp for OpenOwnerInboxRead {
     type Out = Vec<OwnerInboxEntry>;
     fn read<S: TasksRead>(self, snapshot: &S) -> Result<Self::Out, StoreError> {
-        let owner = crate::organization::owner::effective_owner_id(snapshot, &self.owner)?;
+        let owner = self.owner.clone();
         let rows = snapshot.owner_inbox_page(&owner, self.limit)?;
         Ok(rows
             .into_iter()
@@ -95,7 +95,7 @@ pub struct ListChannelsRead {
 impl ReadOp for ListChannelsRead {
     type Out = ChatChannelsResult;
     fn read<S: TasksRead>(self, snapshot: &S) -> Result<Self::Out, StoreError> {
-        let owner = crate::organization::owner::effective_owner_id(snapshot, &self.owner)?;
+        let owner = self.owner.clone();
         Ok(features::list_channels(
             snapshot,
             &self.viewer,
@@ -116,7 +116,7 @@ pub struct ListConversationsRead {
 impl ReadOp for ListConversationsRead {
     type Out = ChatConversationsResult;
     fn read<S: TasksRead>(self, snapshot: &S) -> Result<Self::Out, StoreError> {
-        let owner = crate::organization::owner::effective_owner_id(snapshot, &self.owner)?;
+        let owner = self.owner.clone();
         Ok(features::list_conversations(
             snapshot,
             &self.viewer,
@@ -136,7 +136,7 @@ pub struct ChatInboxRead {
 impl ReadOp for ChatInboxRead {
     type Out = Result<ChatInboxResult, ApiError>;
     fn read<S: TasksRead>(self, snapshot: &S) -> Result<Self::Out, StoreError> {
-        let owner = crate::organization::owner::effective_owner_id(snapshot, &self.owner)?;
+        let owner = self.owner.clone();
         Ok(features::list_chat_inbox(
             snapshot,
             &owner,
@@ -156,7 +156,7 @@ pub struct ChatMessagesRead {
 impl ReadOp for ChatMessagesRead {
     type Out = Result<ChatMessagesResult, ApiError>;
     fn read<S: TasksRead>(self, snapshot: &S) -> Result<Self::Out, StoreError> {
-        let owner = crate::organization::owner::effective_owner_id(snapshot, &self.owner)?;
+        let owner = self.owner.clone();
         Ok(features::list_chat_messages(
             snapshot,
             &owner,
@@ -181,7 +181,7 @@ impl ReadOp for ChannelMessagesForCallerRead {
     type Out = Result<(ConversationRecord, Vec<MessageRecord>), ApiError>;
 
     fn read<S: TasksRead>(self, snapshot: &S) -> Result<Self::Out, StoreError> {
-        let owner = crate::organization::owner::effective_owner_id(snapshot, &self.owner)?;
+        let owner = self.owner.clone();
         Ok(features::channel_messages_for_caller(
             snapshot,
             &owner,
@@ -207,7 +207,7 @@ impl ReadOp for ChannelCatchupRead {
     type Out = Result<ChannelCatchup, ApiError>;
 
     fn read<S: TasksRead>(self, snapshot: &S) -> Result<Self::Out, StoreError> {
-        let owner = crate::organization::owner::effective_owner_id(snapshot, &self.owner)?;
+        let owner = self.owner.clone();
         Ok(features::channel_catchup_for_caller(
             snapshot,
             &owner,

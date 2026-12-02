@@ -6,6 +6,9 @@ use std::sync::{
     Arc,
 };
 
+/// Rows, head unavailable, rows unavailable, empty pages, head limit, the first position
+/// replay can resume from (positions below it need a fresh snapshot), `changes_after` calls,
+/// resume check unavailable.
 #[derive(Default)]
 struct Feed(
     Mutex<Vec<OrgChangedData>>,
@@ -13,6 +16,9 @@ struct Feed(
     AtomicBool,
     AtomicBool,
     AtomicU64,
+    AtomicU64,
+    AtomicUsize,
+    AtomicBool,
 );
 impl Feed {
     fn commit(&self, seq: u64) {
@@ -44,6 +50,10 @@ impl OrgFeed for Feed {
             .map_or(Position { epoch: 1, seq: 1 }, |r| r.position))
     }
     fn changes_after(&self, after: Position, limit: usize) -> Result<Vec<OrgChangedData>, String> {
+        self.6.fetch_add(1, Ordering::SeqCst);
+        if after.seq < self.5.load(Ordering::SeqCst) {
+            return Err("organization replay requires a fresh snapshot".into());
+        }
         if self.2.load(Ordering::SeqCst) {
             return Err("rows unavailable".into());
         }
@@ -60,8 +70,11 @@ impl OrgFeed for Feed {
             .cloned()
             .collect())
     }
-    fn can_resume_from(&self, _: Position) -> Result<bool, String> {
-        Ok(true)
+    fn can_resume_from(&self, after: Position) -> Result<bool, String> {
+        if self.7.load(Ordering::SeqCst) {
+            return Err("resume check unavailable".into());
+        }
+        Ok(after.seq >= self.5.load(Ordering::SeqCst))
     }
     fn token(&self) -> u64 {
         0
@@ -277,6 +290,45 @@ fn head_snapshot_bounds_concurrent_commits_and_multiple_pages_share_one_recount(
     hint.poll(&hq, &feed, &live, || now + GAP);
     assert_eq!(events(&live)[1].as_of.seq, 105);
     assert_eq!(counts.reads.load(Ordering::SeqCst), 2);
+}
+
+#[test]
+fn a_replay_gap_recounts_from_the_head_once_instead_of_retrying_every_tick() {
+    let _spawn = crate::transfer::tests::without_process_spawn();
+    let (feed, counts, hq, live, hint) = fixture();
+    for seq in 2..=4 {
+        feed.commit(seq);
+    }
+    // Positions before 3 cannot be replayed: the hint must take a fresh count.
+    feed.5.store(3, Ordering::SeqCst);
+    let now = Instant::now();
+    // An unavailable resume check is transient: the cursor stays and nothing recounts.
+    feed.7.store(true, Ordering::SeqCst);
+    hint.poll(&hq, &feed, &live, || now);
+    assert_eq!(counts.reads.load(Ordering::SeqCst), 0);
+    assert!(events(&live).is_empty());
+    feed.7.store(false, Ordering::SeqCst);
+    hint.poll(&hq, &feed, &live, || now);
+    assert_eq!(
+        counts.reads.load(Ordering::SeqCst),
+        1,
+        "the gap recounts once"
+    );
+    assert_eq!(events(&live).len(), 1);
+    let calls = feed.6.load(Ordering::SeqCst);
+    hint.poll(&hq, &feed, &live, || now + GAP);
+    hint.poll(&hq, &feed, &live, || now + GAP * 2);
+    assert_eq!(
+        feed.6.load(Ordering::SeqCst),
+        calls,
+        "the cursor is at the head, so later ticks do not retry the gap"
+    );
+    assert_eq!(counts.reads.load(Ordering::SeqCst), 1);
+    // Later commits replay normally from the head.
+    feed.commit(5);
+    hint.poll(&hq, &feed, &live, || now + GAP * 3);
+    assert_eq!(counts.reads.load(Ordering::SeqCst), 2);
+    assert_eq!(events(&live).len(), 2);
 }
 
 mod mailbox;
