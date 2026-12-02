@@ -242,10 +242,30 @@ impl PendingWakeQueueRecord {
     pub fn set_hold(&mut self, reason: WakeHoldReason, now_ms: u64, retry_after_ms: Option<u64>) {
         if self.hold_reason != Some(reason) {
             self.held_since_ms = Some(now_ms);
+            org_observability::emit(
+                org_observability::Event::WakeHoldBegin,
+                &self.employee_id,
+                None,
+                reason.as_str(),
+            );
         }
         self.hold_reason = Some(reason);
         self.retry_after_ms = retry_after_ms;
         self.updated_at = rfc3339_now();
+    }
+
+    /// Ends the hold, if any; the caller saves the record.
+    pub fn clear_hold(&mut self) {
+        if let Some(reason) = self.hold_reason.take() {
+            org_observability::emit(
+                org_observability::Event::WakeHoldEnd,
+                &self.employee_id,
+                None,
+                reason.as_str(),
+            );
+        }
+        self.held_since_ms = None;
+        self.retry_after_ms = None;
     }
 }
 

@@ -69,6 +69,7 @@ mod keys;
 mod links;
 mod log_lane;
 mod logs;
+pub mod observability;
 mod offices;
 mod peer;
 pub mod ports;

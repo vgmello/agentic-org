@@ -73,10 +73,11 @@ impl SessionManager {
             ready.pump_ctx,
             ready.meta,
         )?;
-        let view = runtime_state
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .to_view();
+        let (view, run_id) = {
+            let st = runtime_state.lock().unwrap_or_else(|p| p.into_inner());
+            (st.to_view(), st.run_id.clone())
+        };
+        let emp_id = handoff.emp_id.clone();
         register_live_session_or_abort(
             self,
             handoff.emp_id,
@@ -99,6 +100,12 @@ impl SessionManager {
                 pinned_override: handoff.turn_override,
             },
         )?;
+        org_observability::emit(
+            org_observability::Event::SessionStart,
+            &emp_id,
+            run_id.as_deref(),
+            "started",
+        );
         Ok(view)
     }
 

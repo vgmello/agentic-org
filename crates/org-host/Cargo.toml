@@ -22,6 +22,9 @@ org-office-launch = { path = "../../crates/org-office-launch" }
 org-platform = { path = "../org-platform" }
 org-platform-host = { path = "../org-platform-host" }
 org-redact = { path = "../org-redact" }
+org-observability = { path = "../org-observability" }
+org-observability-otel = { path = "../org-observability-otel" }
+opentelemetry-otlp.workspace = true
 serde.workspace = true
 zeroize = "=1.9.1"
 serde_json.workspace = true

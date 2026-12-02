@@ -3,6 +3,7 @@
 //! (its stderr pipe keeps draining) or a reader.
 
 use std::fmt;
+use std::io::{self, Read};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
 use std::sync::{Arc, Mutex};
@@ -18,6 +19,8 @@ const SOURCE_CAP: usize = 256 * 1024;
 const TOTAL_CAP: usize = 8 * 1024 * 1024;
 /// Chunks the queue holds.
 const CHUNKS: usize = 1024;
+/// The longest stderr line the host offers to the observability relay.
+const RELAY_LINE: usize = 512;
 
 /// One source's (one office process's) queued and dropped bytes.
 #[derive(Debug, Default)]
@@ -127,5 +130,75 @@ fn write_all(rx: &Receiver<Chunk>, total: &AtomicUsize) {
                 warned = true;
             }
         }
+    }
+}
+
+/// The stderr copier: drains stderr to the end (so the server never blocks on a full pipe),
+/// queueing what it reads for the log writer without ever waiting on the disk, and relaying
+/// each complete line of office `office_id` to the observability facade, which keeps only
+/// valid `diag.v1` events.
+pub(crate) fn copy_stderr(
+    mut stderr: impl Read,
+    office_id: &str,
+    lane: &LogLane,
+    log: &Arc<Mutex<RotatingLog>>,
+    budget: &Arc<SourceBudget>,
+) {
+    let mut buf = [0u8; 8192];
+    // The current line while it fits a relayable one; `None` skips to the next newline.
+    let mut line = Some(Vec::with_capacity(RELAY_LINE));
+    loop {
+        match stderr.read(&mut buf) {
+            Ok(0) => return,
+            Ok(n) => {
+                lane.offer(log, budget, &buf[..n]);
+                for part in buf[..n].split_inclusive(|&b| b == b'\n') {
+                    let (text, ended) = match part.split_last() {
+                        Some((b'\n', text)) => (text, true),
+                        _ => (part, false),
+                    };
+                    if let Some(l) = line.as_mut().filter(|l| l.len() + text.len() <= RELAY_LINE) {
+                        l.extend_from_slice(text);
+                    } else {
+                        line = None;
+                    }
+                    if ended {
+                        if let Some(l) = &line {
+                            org_observability::relay_line(office_id, l);
+                        }
+                        line = Some(Vec::with_capacity(RELAY_LINE));
+                    }
+                }
+            }
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            Err(_) => return,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use super::*;
+
+    #[test]
+    fn a_stalled_log_never_blocks_the_stderr_reader() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = Arc::new(Mutex::new(RotatingLog::new(dir.path(), "H", 1 << 30)));
+        let budget = Arc::default();
+        let lane = LogLane::start();
+        let held = lock(&log); // the disk "stalls": the writer can't take the log
+        let begun = Instant::now();
+        copy_stderr(
+            io::Cursor::new(vec![b'x'; 1 << 20]),
+            "o",
+            &lane,
+            &log,
+            &budget,
+        );
+        assert!(begun.elapsed() < Duration::from_secs(1));
+        assert!(budget.dropped() > 0);
+        drop(held);
     }
 }

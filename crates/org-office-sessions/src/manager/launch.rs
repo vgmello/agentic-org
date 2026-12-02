@@ -361,6 +361,14 @@ impl SessionManager {
                 is_failover_switch: opts.is_failover_switch,
                 excluded_connections: &opts.excluded_connections,
                 turn_override: Some(&opts.turn_override),
+            })
+            .inspect_err(|_| {
+                org_observability::emit(
+                    org_observability::Event::AdmissionRefused,
+                    emp_id,
+                    None,
+                    "route_refused",
+                );
             })?;
         let mut permit_guard = PermitGuard::new(
             &self.office,
