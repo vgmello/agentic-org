@@ -3,26 +3,30 @@ import type { ChatSnapshot, LinkedChatThread } from '$lib/modules/messaging';
 /**
  * Keeps the previous messages, read marker and senders of each listed conversation whose history
  * read failed in `next`. The linked thread's messages are not kept when `next` read that thread
- * without error. A conversation `next` no longer lists is never kept.
+ * without error, and are kept when only the read of that thread failed. A conversation `next` no
+ * longer lists is never kept.
  */
 export function retainChatHistory(
 	previous: ChatSnapshot | undefined,
 	next: ChatSnapshot,
 	thread?: LinkedChatThread
 ): ChatSnapshot {
-	const errors = next.historyErrors;
-	if (!previous || !errors) return next;
+	const errors = next.historyErrors ?? {};
+	const threadFailed =
+		thread !== undefined &&
+		next.linkedThreadError?.conversationId === thread.conversationId &&
+		next.linkedThreadError.rootId === thread.rootId;
+	if (!previous || (!next.historyErrors && !threadFailed)) return next;
 	const { state } = next;
 	const visible = new Set(state.conversations.map(({ id }) => id));
 	const fresh = new Set(state.messages.map(({ id }) => id));
 	const carried = previous.state.messages.filter((message) => {
 		const id = message.conversation_id;
-		if (!visible.has(id) || !Object.hasOwn(errors, id) || fresh.has(message.id)) return false;
-		return (
-			next.linkedThreadError ||
-			thread?.conversationId !== id ||
-			(message.thread_root_id ?? message.id) !== thread.rootId
-		);
+		if (!visible.has(id) || fresh.has(message.id)) return false;
+		const inThread =
+			thread?.conversationId === id && (message.thread_root_id ?? message.id) === thread.rootId;
+		if (!Object.hasOwn(errors, id)) return threadFailed && inThread;
+		return next.linkedThreadError || !inThread;
 	});
 	const readAt = { ...state.read_at };
 	for (const id of Object.keys(errors)) {

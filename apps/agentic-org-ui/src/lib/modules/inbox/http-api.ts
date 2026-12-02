@@ -3,6 +3,7 @@ import { decodeAttachmentMetaList } from '$lib/platform/http/attachments-meta';
 import {
 	asApiErrorCode,
 	gatewayStatusCode,
+	isRefusalStatus,
 	type GatewayHttpTransport,
 	type GatewayReply
 } from '$lib/platform/http/gateway-errors';
@@ -313,9 +314,7 @@ export function createHttpInboxApi({
 				if (signal?.aborted) throw err;
 				throw unreachableError('The Inbox could not be reached.');
 			}
-			if (reply.status === 403 || reply.status === 404) {
-				onOpenInbox?.({ references: [], denied: true });
-			}
+			if (isRefusalStatus(reply.status)) onOpenInbox?.({ references: [], denied: true });
 			const result = unwrapInboxReply(reply, 'The Inbox could not be loaded.');
 			onOpenInbox?.(openMailboxCoverage(result));
 			const asOf = asStr(result.as_of) ?? now();

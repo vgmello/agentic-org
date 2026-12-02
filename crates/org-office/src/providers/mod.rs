@@ -272,6 +272,7 @@ pub trait ProviderPoolStore: Send + Sync {
         connection_id: &str,
     ) -> Result<Option<OfficeConnectionState>, OfficeError>;
 
+    /// A connection's models in the order the last observation reported them.
     fn list_models(
         &self,
         org_id: &str,

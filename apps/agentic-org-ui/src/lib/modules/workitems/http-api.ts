@@ -99,8 +99,8 @@ export function createHttpWorkItemsApi({
 			return mapTaskDetail(inspect, lookup, buildViewer(lookup, viewerContext(organizationId)));
 		},
 
-		async choices(organizationId: string): Promise<Choices> {
-			const { lookup, projects } = await loadLookup(organizationId);
+		async choices(organizationId: string, signal?: AbortSignal): Promise<Choices> {
+			const { lookup, projects } = await loadLookup(organizationId, signal);
 			return buildChoices(lookup, projects);
 		},
 

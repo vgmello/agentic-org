@@ -18,24 +18,29 @@ pub(super) fn op_agent_readiness(
     if let Err(e) = authorize_agent_readiness(office, actor, &params)? {
         return Ok(Err(e));
     }
-    let Some(exec) = office.load_agent_execution(&params.employee_id)? else {
-        return Ok(Ok(empty_readiness(
-            &params.employee_id,
-            AgentReadinessCode::NoExecutionConfig,
-        )));
+    let Some(cfg) = office.load_agent_execution(&params.employee_id)? else {
+        // No configuration: the member runs on the implicit route when one exists.
+        return match office.implicit_execution() {
+            Ok(Some(exec)) => evaluate(office, params, exec.profile, exec.model_id),
+            Ok(None) => Ok(Ok(empty_readiness(
+                &params.employee_id,
+                AgentReadinessCode::NoExecutionConfig,
+            ))),
+            Err(e) => Ok(Err(e)),
+        };
     };
-    if !exec.enabled {
+    if !cfg.enabled {
         return Ok(Ok(AgentReadinessResult {
             employee_id: params.employee_id,
             ready: false,
             status: AgentReadinessCode::ExecutionDisabled,
-            model_profile_id: Some(exec.model_profile_id.as_str().to_owned()),
-            model_id: Some(exec.model_id),
+            model_profile_id: Some(cfg.model_profile_id.as_str().to_owned()),
+            model_id: Some(cfg.model_id),
             candidates: Vec::new(),
             earliest_cooldown_until: None,
         }));
     }
-    let Some(profile) = office.load_model_profile(exec.model_profile_id.as_str())? else {
+    let Some(profile) = office.load_model_profile(cfg.model_profile_id.as_str())? else {
         return Ok(Ok(empty_readiness(
             &params.employee_id,
             AgentReadinessCode::ProfileArchived,
@@ -47,18 +52,27 @@ pub(super) fn op_agent_readiness(
             ready: false,
             status: AgentReadinessCode::ProfileArchived,
             model_profile_id: Some(profile.id.as_str().to_owned()),
-            model_id: Some(exec.model_id),
+            model_id: Some(cfg.model_id),
             candidates: Vec::new(),
             earliest_cooldown_until: None,
         }));
     }
+    evaluate(office, params, profile, cfg.model_id)
+}
+
+fn evaluate(
+    office: &Office,
+    params: AgentReadinessGetParams,
+    profile: ModelProfile,
+    model_id: String,
+) -> Result<Result<AgentReadinessResult, ApiError>, OfficeError> {
     let holds = office.active_budget_holds(Some(&params.employee_id), params.task_id.as_deref())?;
     let budget_held = !holds.is_empty();
     let now_ms = office.monotonic_now_ms();
     let snapshot = office
         .providers
         .quota_snapshot(&office.info.org_id, None, now_ms)?;
-    let eval = evaluate_pool_candidates(office, &profile, &exec.model_id, &snapshot, now_ms)?;
+    let eval = evaluate_pool_candidates(office, &profile, &model_id, &snapshot, now_ms)?;
 
     let (ready, status) = if budget_held {
         (false, AgentReadinessCode::BudgetHeld)
@@ -76,7 +90,7 @@ pub(super) fn op_agent_readiness(
         ready,
         status,
         model_profile_id: Some(profile.id.as_str().to_owned()),
-        model_id: Some(exec.model_id),
+        model_id: Some(model_id),
         candidates: eval.candidates,
         earliest_cooldown_until: eval.earliest_cooldown,
     }))
@@ -115,16 +129,10 @@ fn evaluate_pool_candidates(
     let mut any_unverified = false;
     let mut any_exhausted = false;
 
-    for (idx, cid) in profile.connection_ids.iter().enumerate() {
+    for (idx, cid) in super::pool_connection_ids(profile).into_iter().enumerate() {
         let priority = (idx as u64) + 1;
-        let cand = evaluate_single_candidate(
-            office,
-            cid.as_str(),
-            priority,
-            target_model,
-            snapshot,
-            now_ms,
-        )?;
+        let cand =
+            evaluate_single_candidate(office, cid, priority, target_model, snapshot, now_ms)?;
         if cand.eligible {
             any_ready = true;
         } else {

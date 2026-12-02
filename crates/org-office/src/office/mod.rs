@@ -69,7 +69,7 @@ pub use self::invitations::{
     InvitationSummaryView, JoinRequestAccepted, JoinRequestParams, PeerSessionGuard,
     RelayAdmission, SatelliteRemovalResult,
 };
-pub use self::providers::OfficePermitSpec;
+pub use self::providers::{pool_connection_ids, EffectiveExecution, OfficePermitSpec};
 pub(crate) use self::satellite::check_replicated_hq_owner;
 #[cfg(any(test, feature = "testkit"))]
 pub mod satellite_testkit {

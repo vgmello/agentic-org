@@ -2,6 +2,7 @@
 // says access may have changed and confirmed with HQ again before each save. Every answer is fenced by a revision,
 // the scope it was asked for and the newest log position already confirmed, so a superseded, torn-down or
 // out-of-order answer never changes what the Files workspace allows.
+import { untrack } from 'svelte';
 import type { Attachment } from 'svelte/attachments';
 import { isAfter } from '$lib/modules/organization/live';
 import { appSession } from '$lib/platform/auth/app-session.svelte';
@@ -189,7 +190,8 @@ export class ProjectFilesAccess {
 				});
 			};
 			this.#retry = refresh;
-			refresh();
+			// The attachment runs in an effect; only the scope (read by `observer`) may restart the watch.
+			untrack(() => refresh());
 			return () => {
 				disposed = true;
 				stop?.();

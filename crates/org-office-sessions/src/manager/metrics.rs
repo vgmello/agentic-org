@@ -168,11 +168,18 @@ impl SessionManager {
         live_rss: Option<u64>,
         office_latencies: &mut Vec<u64>,
     ) -> AgentMetricsView {
-        let exec = self.office.load_agent_execution(emp_id).ok().flatten();
-        let default_model = exec.as_ref().map(|c| c.model_id.clone());
-        let default_effort = exec
-            .as_ref()
-            .and_then(|c| c.effort.map(|e| e.as_str().to_owned()));
+        let (default_model, default_effort) = match self.office.load_agent_execution(emp_id) {
+            Ok(Some(c)) => (Some(c.model_id), c.effort),
+            // No configuration: report the implicit route the member would run on.
+            Ok(None) => self
+                .office
+                .implicit_execution()
+                .ok()
+                .flatten()
+                .map_or((None, None), |e| (Some(e.model_id), e.effort)),
+            Err(_) => (None, None),
+        };
+        let default_effort = default_effort.map(|e| e.as_str().to_owned());
 
         let mut latencies: Vec<u64> = tele
             .map(|t| t.recent_turns.iter().map(|s| s.wall_latency_ms).collect())

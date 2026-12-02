@@ -2,46 +2,90 @@ import { describe, expect, it } from 'vitest';
 import type { ActivityQuery, ActivityRow } from '$lib/modules/activity/types';
 import { FeedChannel, ReadGeneration } from './activity-feed-channel.svelte';
 
-function makeRow(id: string, at: string): ActivityRow {
+function makeRow(id: string, at: string, kind: ActivityRow['kind'] = 'work'): ActivityRow {
 	return {
 		id,
-		organizationId: 'org-1',
 		at,
-		kind: 'task.created',
-		category: 'work',
-		actorId: 'mem-1',
-		actorName: 'Noor',
-		actorKind: 'agent',
-		summary: `Event ${id}`
-	} as unknown as ActivityRow;
+		actor: { id: 'mem-1', name: 'Noor', kind: 'agent' },
+		kind,
+		action: 'message',
+		text: `Event ${id}`,
+		teamIds: [],
+		projectIds: [],
+		memberIds: []
+	};
 }
 
-const emptyQuery = { kind: 'all' } as unknown as ActivityQuery;
+const allQuery: ActivityQuery = { kind: 'all' };
 
 describe('FeedChannel state machine', () => {
-	it('keeps rows outside the rolling page during live reconciliation', () => {
+	it('replaces rows the server no longer lists and carries only windowed sources', () => {
 		const channel = new FeedChannel();
 		const { seq } = channel.beginFetch(true);
 		expect(seq).toBe(1);
 		expect(channel.phase).toBe('loading');
 		expect(channel.inFlight).toBe(true);
 
-		channel.applySuccess('org-1', emptyQuery, {
-			rows: [makeRow('evt-2', '2026-11-27T08:02:00Z')],
+		const olderChat = makeRow('chat:m1', '2026-11-27T08:00:00Z', 'conversation');
+		const listedChat = makeRow('chat:m2', '2026-11-27T08:04:00Z', 'conversation');
+		const mailbox: ActivityRow = {
+			...makeRow('inbox:hq:msg:m3', '2026-11-27T07:59:00Z', 'conversation'),
+			openMailbox: { reference: 'hq:msg:m3' }
+		};
+		channel.applySuccess('org-1', allQuery, {
+			rows: [
+				makeRow('work:T1:1', '2026-11-27T08:01:00Z'),
+				makeRow('inbox:Q1', '2026-11-27T08:02:00Z', 'conversation'),
+				listedChat,
+				olderChat,
+				mailbox
+			],
 			more: 0
 		});
 		channel.beginFetch(false);
 
 		channel.catchupFailedOrg = 'org-1';
-		const cleared = channel.applySuccess('org-1', emptyQuery, {
-			rows: [makeRow('evt-1', '2026-11-27T08:01:00Z')],
+		const updatedWork = makeRow('work:T1:2', '2026-11-27T08:03:00Z');
+		const cleared = channel.applySuccess('org-1', allQuery, {
+			rows: [listedChat, updatedWork],
 			more: 0
 		});
 		expect(cleared).toBe(true);
 		expect(channel.phase).toBe('ready');
 		expect(channel.inFlight).toBe(false);
-		expect(channel.rows?.map((r) => r.id)).toContain('evt-1');
-		expect(channel.rows?.map((r) => r.id)).toContain('evt-2');
+		expect(channel.rows).toEqual([listedChat, updatedWork, olderChat, mailbox]);
+		expect(channel.more).toBe(0);
+	});
+
+	it('drops a carried row whose snoozed message is listed again and caps the merged page', () => {
+		const channel = new FeedChannel();
+		channel.beginFetch(true);
+		const snoozed = (id: string, at: string): ActivityRow => ({
+			...makeRow(id, at, 'conversation'),
+			snoozedChatMessageId: 'msg-1'
+		});
+		channel.applySuccess('org-1', allQuery, {
+			rows: [
+				makeRow('chat:old', '2026-11-27T08:00:00Z', 'conversation'),
+				snoozed('inbox:chat:msg:old', '2026-11-27T08:01:00Z')
+			],
+			more: 0
+		});
+		const start = Date.parse('2026-11-27T09:00:00Z');
+		const page = Array.from({ length: 199 }, (_, i) =>
+			makeRow(`work:new-${i}:1`, new Date(start + i * 1000).toISOString())
+		);
+		channel.beginFetch(false);
+		channel.applySuccess('org-1', allQuery, {
+			rows: [...page, snoozed('inbox:chat:msg:new', '2026-11-27T08:59:00Z')],
+			more: 0
+		});
+		expect(channel.rows).toHaveLength(200);
+		expect(channel.rows?.[0].id).toBe('work:new-198:1');
+		expect(channel.rows?.some(({ id }) => id === 'chat:old' || id === 'inbox:chat:msg:old')).toBe(
+			false
+		);
+		expect(channel.more).toBe(1);
 	});
 
 	it('records hard failures and resets cleanly', () => {
