@@ -37,11 +37,13 @@ import {
 
 const draft = () =>
 	({
+		type: 'bug',
 		clearFiles: vi.fn(),
 		preserveChecklist: vi.fn(),
 		completeWhileAway: vi.fn()
 	}) as unknown as CaptureDraft & {
 		clearFiles: ReturnType<typeof vi.fn>;
+		preserveChecklist: ReturnType<typeof vi.fn>;
 		completeWhileAway: ReturnType<typeof vi.fn>;
 	};
 
@@ -91,5 +93,19 @@ describe('reserveCaptureWrite', () => {
 		expect(write.current()).toBe(false);
 		expect(write.saved('T-1 saved.')).toBe(false);
 		expect(owner.completeWhileAway).toHaveBeenCalledExactlyOnceWith('T-1 saved.');
+	});
+
+	it('reports the created item before checklist recovery takes over the dialog', () => {
+		const oncreated = vi.fn();
+		const owner = draft();
+		const write = reserveCaptureWrite(owner, 'org-1', undefined, () => true, undefined, oncreated)!;
+		const created = { id: 'work-7', ref: 'BUG-7', state: 'applied' };
+
+		expect(write.preserveChecklist(created, { steps: [] })).toBe(false);
+		expect(oncreated).not.toHaveBeenCalled();
+
+		expect(write.preserveChecklist(created, { steps: ['Repro'] })).toBe(true);
+		expect(oncreated).toHaveBeenCalledExactlyOnceWith({ id: 'work-7', ref: 'BUG-7', type: 'bug' });
+		expect(owner.preserveChecklist).toHaveBeenCalledExactlyOnceWith('BUG-7', { steps: ['Repro'] });
 	});
 });

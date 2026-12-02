@@ -344,9 +344,10 @@ describe('createHttpChatApi (real Rust BFF wire shapes)', () => {
 		const status = api.status(ORG, 'old');
 		await vi.waitFor(() => expect(selectedReads).toBe(3));
 		refusal.resolve({ status: 403, body: {} });
-		await expect(mounted).rejects.toMatchObject({ code: 'unavailable' });
-		expect(onDenied).toHaveBeenCalledExactlyOnceWith('selected');
 		staleHistory.resolve(selected);
+		// The superseded mounted read restarts once and commits only the fresh authorized history.
+		expect((await mounted).state.messages.map(({ id }) => id)).toEqual(['old', 'other']);
+		expect(onDenied).toHaveBeenCalledExactlyOnceWith('selected');
 		await expect(status).resolves.toEqual({ state: 'not_found' });
 		expect(onWithdrawal).toHaveBeenCalledExactlyOnceWith('selected');
 		const fresh = await api.snapshot(ORG);
@@ -391,7 +392,11 @@ describe('createHttpChatApi (real Rust BFF wire shapes)', () => {
 
 			unsubscribe();
 			refusal.resolve({ status: 403, body: {} });
-			await expect(pending).rejects.toMatchObject({ code: 'unavailable' });
+			await expect(pending).resolves.toMatchObject(
+				reader === 'shell snapshot'
+					? { listedConversationIds: ['selected', 'independent'] }
+					: { state: 'not_found' }
+			);
 			expect(first).toHaveBeenCalledExactlyOnceWith('selected');
 			expect(second).toHaveBeenCalledExactlyOnceWith('selected');
 			expect(stopped).not.toHaveBeenCalled();
@@ -790,7 +795,7 @@ describe('createHttpChatApi (real Rust BFF wire shapes)', () => {
 		stopOld();
 	});
 
-	it('applies a newer delivery read omission when it supersedes a mounted listing refresh', async () => {
+	it('restarts a mounted listing refresh once when an overlapping status read supersedes it', async () => {
 		const complete = ok({ conversations: [{ id: 'known', kind: 'group_dm' }] });
 		const delayed = Promise.withResolvers<GatewayReply>();
 		const read = vi.fn<GatewayHttpTransport['read']>();
@@ -819,9 +824,45 @@ describe('createHttpChatApi (real Rust BFF wire shapes)', () => {
 		);
 		await api.status(ORG, 'unknown-change');
 		delayed.resolve(complete);
-		await expect(mounted).rejects.toMatchObject({ code: 'unavailable' });
+		await expect(mounted).resolves.toMatchObject({
+			listedConversationIds: [],
+			state: { conversations: [] }
+		});
 		expect(denied).toHaveBeenCalledExactlyOnceWith('known');
 		expect(subscriber).toHaveBeenCalledExactlyOnceWith('known');
+	});
+
+	it('resolves readers that supersede each other without cascading restarts', async () => {
+		const histories: PromiseWithResolvers<GatewayReply>[] = [];
+		const read = vi.fn<GatewayHttpTransport['read']>(async (path) =>
+			path.endsWith('/conversations') ? ok({ conversations: [{ id: 'c' }] }) : ok({ channels: [] })
+		);
+		const submit = vi.fn<GatewayHttpTransport['submit']>(() => {
+			const history = Promise.withResolvers<GatewayReply>();
+			histories.push(history);
+			return history.promise;
+		});
+		const api = createHttpChatApi({ http: { read, submit } });
+		const page = ok({ messages: [{ id: 'm1', conversation_id: 'c' }] });
+		const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+		const first = api.snapshot(ORG);
+		await vi.waitFor(() => expect(histories).toHaveLength(1));
+		const second = api.snapshot(ORG);
+		await vi.waitFor(() => expect(histories).toHaveLength(2));
+		// The second listing supersedes the first, which restarts.
+		histories[0].resolve(page);
+		await vi.waitFor(() => expect(histories).toHaveLength(3));
+		// The restart must not supersede the second read, nor the second the restart.
+		histories[1].resolve(page);
+		await settle();
+		for (const history of histories.slice(2)) {
+			history.resolve(page);
+			await settle();
+		}
+		for (const reader of [first, second])
+			await expect(reader).resolves.toMatchObject({ state: { messages: [{ id: 'm1' }] } });
+		expect(submit).toHaveBeenCalledTimes(3);
+		expect(read.mock.calls.filter(([path]) => path.endsWith('/conversations'))).toHaveLength(3);
 	});
 
 	it.each([403, 404])('withdraws the inventory on a late HTTP %s refusal', async (status) => {
@@ -847,7 +888,7 @@ describe('createHttpChatApi (real Rust BFF wire shapes)', () => {
 		expect((await api.snapshot(ORG)).state.messages.map(({ id }) => id)).toEqual(['m1']);
 		read.mockReturnValueOnce(pending.promise);
 		const grant = api.snapshot(ORG);
-		const grantRejected = expect(grant).rejects.toMatchObject({ code: 'unavailable' });
+		const granted = expect(grant).resolves.toMatchObject({ state: { messages: [{ id: 'm1' }] } });
 
 		older.resolve({ status, body: {} });
 		await expect(refusal).rejects.toMatchObject({ source: 'api' });
@@ -855,7 +896,7 @@ describe('createHttpChatApi (real Rust BFF wire shapes)', () => {
 		expect(subscriber.mock.calls).toEqual(denied.mock.calls);
 		expect(unrelated).not.toHaveBeenCalled();
 		pending.resolve(visible);
-		await grantRejected;
+		await granted;
 		expect((await api.snapshot(ORG)).state.messages.map(({ id }) => id)).toEqual(['m1']);
 	});
 
@@ -1273,5 +1314,52 @@ describe('createHttpChatApi (real Rust BFF wire shapes)', () => {
 		});
 		const stop = vi.fn();
 		expect(() => messagingChatApi.subscribe(ORG, stop)()).not.toThrow();
+	});
+});
+
+describe('createHttpChatApi denial fences across restarts', () => {
+	it('keeps a denial fence for an overlapping reader when a superseded read restarts', async () => {
+		const pending: { conv: string; d: PromiseWithResolvers<GatewayReply> }[] = [];
+		const ok = (result: unknown): GatewayReply => ({ status: 200, body: { ok: true, result } });
+		const denied: GatewayReply = {
+			status: 403,
+			body: { ok: false, error: { code: 'forbidden', message: 'no' } }
+		};
+		const page = (c: string) => ok({ messages: [{ id: `m-${c}`, conversation_id: c }] });
+		const settle = () => new Promise((r) => setTimeout(r, 0));
+		let auto = false;
+		const api = createHttpChatApi({
+			http: {
+				read: async (path) =>
+					path.endsWith('/conversations')
+						? ok({ conversations: [{ id: 'x' }, { id: 'y' }] })
+						: ok({ channels: [] }),
+				submit: (_p, body) => {
+					const d = Promise.withResolvers<GatewayReply>();
+					const conv = (body as { conversation: string }).conversation;
+					pending.push({ conv, d });
+					if (auto) d.resolve(conv === 'x' ? denied : page(conv));
+					return d.promise;
+				}
+			}
+		});
+		const a = api.snapshot(ORG);
+		await settle();
+		const b = api.snapshot(ORG);
+		await settle();
+		expect(pending.map((p) => p.conv)).toEqual(['x', 'y', 'x', 'y']);
+		pending[2].d.resolve(page('x')); // B read x before access was withdrawn
+		await settle();
+		pending[0].d.resolve(denied); // A's read of x is refused: x is fenced
+		pending[1].d.resolve(page('y'));
+		await settle();
+		await settle();
+		auto = true; // A's restart lists again; its reads resolve on issue
+		pending[3].d.resolve(page('y'));
+		const snapB = await b;
+		expect(snapB.state.conversations.map((c) => c.id)).toEqual(['y']);
+		expect(snapB.state.messages.map((m) => m.id)).toEqual(['m-y']);
+		for (const p of pending.slice(4)) p.d.resolve(p.conv === 'x' ? denied : page(p.conv));
+		await a.catch(() => undefined);
 	});
 });

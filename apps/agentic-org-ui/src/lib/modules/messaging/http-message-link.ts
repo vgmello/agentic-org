@@ -1,5 +1,9 @@
 import { asNum, asRec, asStr } from '$lib/platform/http/decode';
-import { unwrapGatewayResult, type GatewayHttpTransport } from '$lib/platform/http/gateway-errors';
+import {
+	isRefusalStatus,
+	unwrapGatewayResult,
+	type GatewayHttpTransport
+} from '$lib/platform/http/gateway-errors';
 import { chatThreadRootId } from '$lib/proto-chat';
 import { mapMessage } from './http-wire';
 import type { LinkedChatThread } from './types';
@@ -30,7 +34,7 @@ export async function resolveChatMessageLink(
 			signal,
 			'conversation' in target ? { retainRefusalOnCancel: true } : undefined
 		);
-		const denied = reply.status === 403 || reply.status === 404;
+		const denied = isRefusalStatus(reply.status);
 		if (denied && 'conversation' in target) onConversationDenied?.(target.conversation);
 		signal.throwIfAborted();
 		if (denied) return;

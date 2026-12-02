@@ -1,6 +1,6 @@
-import { SvelteSet } from 'svelte/reactivity';
 import type { ActivityQuery, ActivityRow } from '$lib/modules/activity/types';
-import { mergeLiveActivityRows, type FeedPhase } from './assembly-model';
+import type { FeedPhase } from './assembly-model';
+import { mergeFeedPage } from './assembly-stream';
 
 export const ACTIVITY_FEED_LIMIT = 200;
 
@@ -73,17 +73,9 @@ export class FeedChannel {
 		query: ActivityQuery,
 		res: { rows: ActivityRow[]; more: number }
 	): boolean {
-		const ids = new SvelteSet(res.rows.map(({ id }) => id));
-		const snoozedIds = new SvelteSet(res.rows.map((row) => row.snoozedChatMessageId));
-		const carried =
-			this.rows?.filter(
-				(row) =>
-					!ids.has(row.id) &&
-					(!row.snoozedChatMessageId || !snoozedIds.has(row.snoozedChatMessageId))
-			) ?? [];
-		const merged = mergeLiveActivityRows(res.rows, carried, query, ACTIVITY_FEED_LIMIT, 0);
+		const merged = mergeFeedPage(this.rows, res, query, ACTIVITY_FEED_LIMIT);
 		this.rows = merged.rows;
-		this.more = Math.max(res.more, merged.more);
+		this.more = merged.more;
 		this.phase = 'ready';
 		this.error = undefined;
 		const clearedCatchup = this.catchupFailedOrg === id;

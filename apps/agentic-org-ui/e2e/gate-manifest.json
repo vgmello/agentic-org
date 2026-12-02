@@ -697,6 +697,7 @@
 			"**/*.md",
 			"e2e-real/**",
 			"src/**/*.{test,spec}.{js,ts}",
+			"vitest-client-environment.ts",
 			"scripts/ui-gate*.ts",
 			"scripts/look-tokens*.ts",
 			".gitignore",

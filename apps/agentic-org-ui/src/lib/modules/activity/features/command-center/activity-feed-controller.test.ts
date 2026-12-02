@@ -75,8 +75,12 @@ describe('ActivityFeedController race & disposal guards', () => {
 
 	it('reconciles live denial and regrant across Activity and Inbox without accepting in-flight evidence', async () => {
 		const target = { id: 'root', conversationId: 'conv', with: 'Channel' };
-		const denied: ActivityRow = { ...sampleRow('denied'), kind: 'conversation', thread: target };
-		const sibling = { ...denied, id: 'sibling', thread: { ...target, id: 'other-root' } };
+		const denied: ActivityRow = {
+			...sampleRow('chat:denied'),
+			kind: 'conversation',
+			thread: target
+		};
+		const sibling = { ...denied, id: 'chat:sibling', thread: { ...target, id: 'other-root' } };
 		const inboxRow = {
 			...sampleRow('inbox-linked'),
 			kind: 'decision' as const,
@@ -84,7 +88,7 @@ describe('ActivityFeedController race & disposal guards', () => {
 		};
 		const otherConversation = {
 			...denied,
-			id: 'other',
+			id: 'chat:other',
 			thread: { ...target, conversationId: 'other' }
 		};
 		const rows = [denied, sibling, otherConversation];
@@ -378,13 +382,13 @@ describe('ActivityFeedController race & disposal guards', () => {
 		await vi.waitFor(() => expect(ctrl.activityRows).toHaveLength(3));
 		ctrl.fetchDecisionFeed('org-a', { kind: 'decision' }, true);
 
-		source = { rows: [], more: 0 };
+		source = { rows: [work], more: 0 };
 		ctrl.onActivityChanged('org-a');
 		await Promise.resolve();
 		expect(ctrl.activityRows).toHaveLength(3);
 
 		source = {
-			rows: [],
+			rows: [work],
 			more: 0,
 			openMailbox: { references: [], coveredAfterMs: openMailbox.createdAtMs - 1 }
 		};
