@@ -28,11 +28,14 @@ pub(super) fn ensure_tested_runtime_version(
     let Some(ProbeRun::OneShot(plan)) = adapter.plan_probe(Probe::Version, &ctx) else {
         return Ok(());
     };
-    // A version probe needs no authority or home: only the adapter's own env additions.
+    // A version probe needs no authority or home: only the office's PATH (so an
+    // `#!/usr/bin/env node` CLI can start) and the adapter's own env additions.
     let mut cmd = Command::new(&plan.program);
-    cmd.args(&plan.args)
-        .env_clear()
-        .stdin(Stdio::null())
+    cmd.args(&plan.args).env_clear();
+    if let Some(path) = std::env::var_os("PATH") {
+        cmd.env("PATH", path);
+    }
+    cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
     for (name, value) in &plan.env_add {
