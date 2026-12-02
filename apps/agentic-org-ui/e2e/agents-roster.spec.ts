@@ -227,7 +227,7 @@ test('§7.4 PEOPLE-5: a former member is listed apart, without presence, account
 	await createOrg(page);
 	// Offboard from the member's profile (More › Offboard…), as a person does.
 	await visit(page, '/members/sam');
-	await page.getByRole('button', { name: /^More/ }).click();
+	await page.getByRole('button', { name: /^More actions for / }).click();
 	await page.getByRole('menuitem', { name: 'Offboard…', exact: true }).click();
 	await page.getByRole('dialog').getByRole('button', { name: 'Offboard', exact: true }).click();
 	await expect(page.getByText('Offboarded Sam Okafor.')).toBeVisible();
@@ -303,7 +303,11 @@ test('retired roster URLs: ?add=1 opens nothing and ?q= no longer filters; /agen
 	await expect(page.getByRole('dialog')).toHaveCount(0);
 	await visit(page, '/teams/members?q=noor');
 	await expect(rows(page)).toHaveCount(12);
-	await expect(page.getByRole('searchbox')).toHaveCount(0);
+	// The only searchbox is the workspace search, and ?q= doesn't fill it: the roster has no filter box.
+	const search = page.getByRole('searchbox');
+	await expect(search).toHaveCount(1);
+	await expect(search).toHaveAccessibleName('Search across the workspace');
+	await expect(search).toHaveValue('');
 });
 
 for (const [width, scale] of [
