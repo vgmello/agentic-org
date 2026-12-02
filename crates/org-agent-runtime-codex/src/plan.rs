@@ -555,6 +555,46 @@ fn build_profile_fs_entries(
 
     insert_filtered_entries(&mut fs_entries, deny_entries, deny_entries);
     insert_filtered_entries(&mut fs_entries, config_dir_entries, deny_entries);
+    for (file, directory) in &ctx.verified_read_deny_coverage {
+        if file == directory || !std::path::Path::new(file.as_str()).starts_with(directory.as_str())
+        {
+            continue;
+        }
+        if fs_entries.get(file.as_str()) == Some(&"none")
+            && fs_entries.get(directory.as_str()) == Some(&"none")
+        {
+            fs_entries.remove(file.as_str());
+        }
+    }
+    if let Some(hooks) = &ctx.verified_worktree_hooks {
+        let pointer = hooks.git_pointer.as_str();
+        let common = hooks.common_hooks.as_str();
+        let legacy = format!("{pointer}/hooks");
+        let is_protected = |path| {
+            fs_entries.get(path) == Some(&"read")
+                || fs_entries
+                    .iter()
+                    .any(|(base, level)| *level == "none" && path_is_same_or_under(path, base))
+        };
+        if pointer == format!("{}/.git", spec.workspace.as_str())
+            && common != legacy
+            && std::path::Path::new(common).file_name() == Some(std::ffi::OsStr::new("hooks"))
+            && fs_entries.get(&legacy) == Some(&"none")
+            && is_protected(pointer)
+            && is_protected(common)
+            && !fs_entries
+                .iter()
+                .any(|(path, level)| *level == "write" && path_is_same_or_under(path, common))
+        {
+            // A read-only regular Git pointer cannot have children. The existing
+            // canonical cache hooks guard enforces the selected repository policy.
+            fs_entries.remove(&legacy);
+        }
+    }
+    paths::consolidate_system_socket_denies(
+        &mut fs_entries,
+        ctx.verified_system_run_alias.as_ref(),
+    );
     fs_entries
 }
 

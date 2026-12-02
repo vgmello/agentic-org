@@ -105,12 +105,13 @@ pub(super) fn require_disk(dir: &File, path: &Path) -> Result<(), FilesystemRefu
 
 pub(super) use super::beneath::{open_regular_beneath, write_regular_beneath};
 pub(super) use super::shared::{
-    create_owner_only_dir, create_owner_only_dir_all, create_symlink, effective_uid,
-    ensure_symlink_at, is_safe_executable_file, open_nofollow_ro, open_or_create_owner_only_child,
-    open_owner_only_child, open_owner_only_dir, remove_symlink_at, resolve_safe_executable_file,
-    set_owner_only_dir, set_owner_read_only_dir, set_owner_read_only_dir_handle,
-    verify_owner_only_ancestors, verify_owner_only_dir, verify_owner_only_file,
-    write_owner_only_file, write_owner_read_only_file, write_owner_read_only_file_at,
+    create_owner_only_child, create_owner_only_dir, create_owner_only_dir_all, create_symlink,
+    effective_uid, ensure_symlink_at, entry_name, is_safe_executable_file, open_nofollow_ro,
+    open_or_create_owner_only_child, open_owner_only_child, open_owner_only_dir,
+    remove_empty_child, remove_symlink_at, resolve_safe_executable_file, set_owner_only_dir,
+    set_owner_read_only_dir, set_owner_read_only_dir_handle, verify_owner_only_ancestors,
+    verify_owner_only_dir, verify_owner_only_file, write_owner_only_file,
+    write_owner_read_only_file, write_owner_read_only_file_at,
 };
 
 pub(super) fn paths_case_insensitive_by_default() -> bool {
@@ -119,6 +120,33 @@ pub(super) fn paths_case_insensitive_by_default() -> bool {
 
 pub(super) fn has_macos_private_root_aliases() -> bool {
     false
+}
+
+pub(super) fn system_run_alias_is_read_only(writable_roots: &[&Path]) -> bool {
+    use std::os::unix::fs::MetadataExt;
+
+    let alias = Path::new("/var/run");
+    let canonical_run = Path::new("/run");
+    let is_root_controlled_directory = |path: &Path| {
+        std::fs::symlink_metadata(path)
+            .is_ok_and(|meta| meta.is_dir() && meta.uid() == 0 && meta.mode() & 0o022 == 0)
+    };
+    if ![Path::new("/"), Path::new("/var"), canonical_run]
+        .into_iter()
+        .all(is_root_controlled_directory)
+        || !std::fs::symlink_metadata(alias)
+            .is_ok_and(|meta| meta.file_type().is_symlink() && meta.uid() == 0)
+        || !std::fs::read_link(alias)
+            .is_ok_and(|link| link == canonical_run || link == Path::new("../run"))
+    {
+        return false;
+    }
+    writable_roots.iter().all(|root| {
+        super::canonical_directory_or_missing(root)
+            && [alias, canonical_run]
+                .into_iter()
+                .all(|path| !path.starts_with(root) && !root.starts_with(path))
+    })
 }
 
 /// What the instance-root rules ask of the kernel, so tests can answer for it.

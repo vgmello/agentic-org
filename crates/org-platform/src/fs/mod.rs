@@ -350,6 +350,33 @@ impl OwnerOnlyDir {
             .map(|dir| Self { dir })
     }
 
+    /// Creates a new owner-only child directory. An existing entry is left untouched.
+    pub fn create_child_noreplace(
+        &self,
+        name: &std::ffi::OsStr,
+        expected_uid: u32,
+    ) -> io::Result<Self> {
+        native::create_owner_only_child(&self.dir, name, expected_uid).map(|dir| Self { dir })
+    }
+
+    /// Removes a plain empty directory entry. Symlinks and nonempty directories are refused.
+    pub fn remove_empty_child(&self, name: &std::ffi::OsStr) -> io::Result<()> {
+        native::remove_empty_child(&self.dir, name)
+    }
+
+    /// Moves one plain child entry to another verified owner-only directory without replacing
+    /// anything at the destination. Both paths are resolved relative to the retained descriptors.
+    pub fn rename_child_noreplace(
+        &self,
+        name: &std::ffi::OsStr,
+        destination: &Self,
+        target: &std::ffi::OsStr,
+    ) -> io::Result<()> {
+        let name = native::entry_name(name)?;
+        let target = native::entry_name(target)?;
+        native::rename_noreplace_at(&self.dir, &name, &destination.dir, &target)
+    }
+
     /// Atomically creates a new `0400` regular file `name` inside this directory: writes `bytes`
     /// to an exclusive `0600` temporary file inside `self`, tightens its inode to `0400` via
     /// `fchmod`, closes it, and publishes it via `rename_noreplace_at`. Never overwrites an
@@ -392,6 +419,41 @@ pub fn paths_case_insensitive_by_default() -> bool {
 /// and `/etc` -> `/private/etc` root aliases.
 pub fn has_macos_private_root_aliases() -> bool {
     native::has_macos_private_root_aliases()
+}
+
+/// Whether an absolute, normalized path is a canonical directory or a missing directory beneath
+/// a canonical directory. A symlink, regular file, or unverified ancestor fails the check.
+///
+/// This is a snapshot of the host namespace. Callers must recheck it before reusing a proof.
+pub fn canonical_directory_or_missing(path: &Path) -> bool {
+    use std::path::Component;
+
+    if !path.is_absolute()
+        || path
+            .components()
+            .any(|component| matches!(component, Component::CurDir | Component::ParentDir))
+        || path.components().collect::<PathBuf>().as_os_str() != path.as_os_str()
+    {
+        return false;
+    }
+    for ancestor in path.ancestors() {
+        match ancestor.symlink_metadata() {
+            Ok(metadata) => {
+                return metadata.is_dir()
+                    && ancestor.canonicalize().is_ok_and(|real| real == ancestor);
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(_) => return false,
+        }
+    }
+    false
+}
+
+/// Whether the system-owned `/var/run` alias resolves directly to `/run` and neither spelling
+/// can be affected by the requested sandbox write roots. Existing roots and missing tails
+/// must resolve under canonical directories.
+pub fn system_run_alias_is_read_only(writable_roots: &[&Path]) -> bool {
+    native::system_run_alias_is_read_only(writable_roots)
 }
 
 /// Whether `path` resolves (following symbolic links) to an existing regular file with at least

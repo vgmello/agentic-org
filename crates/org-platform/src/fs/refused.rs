@@ -145,6 +145,18 @@ pub(super) fn open_owner_only_dir(_path: &Path, _expected_uid: u32) -> io::Resul
     refused()
 }
 
+pub(super) fn entry_name(_: &std::ffi::OsStr) -> io::Result<std::ffi::CString> {
+    refused()
+}
+
+pub(super) fn create_owner_only_child(_: &File, _: &std::ffi::OsStr, _: u32) -> io::Result<File> {
+    refused()
+}
+
+pub(super) fn remove_empty_child(_: &File, _: &std::ffi::OsStr) -> io::Result<()> {
+    refused()
+}
+
 pub(super) fn open_owner_only_child(
     _dir: &File,
     _name: &std::ffi::OsStr,
@@ -178,6 +190,10 @@ pub(super) fn paths_case_insensitive_by_default() -> bool {
 }
 
 pub(super) fn has_macos_private_root_aliases() -> bool {
+    false
+}
+
+pub(super) fn system_run_alias_is_read_only(_writable_roots: &[&std::path::Path]) -> bool {
     false
 }
 

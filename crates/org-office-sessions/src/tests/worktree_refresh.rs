@@ -4,12 +4,13 @@
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use org_office::git::{OfficeGitState, TaskWorkspaceRecord};
+use org_office::git::{OfficeGitState, RepoCacheState, TaskWorkspaceRecord};
+use org_proto::git::CacheStateWire;
 
 use super::*;
 use crate::manager::{
     LocalOsSandbox, PreparedWorktreeNotice, SandboxPlan, SandboxPrepareContext, SandboxRunner,
-    TaskWorktreePreparer, MID_TURN_SANDBOX_REFRESH_HINT,
+    SandboxVerifyContext, TaskWorktreePreparer, MID_TURN_SANDBOX_REFRESH_HINT,
 };
 use crate::wake::WakeKind;
 
@@ -785,6 +786,61 @@ fn assert_worktree_digest_staleness_for_profile(
         .join(format!("{extra_repo}.git"));
     fs::create_dir_all(&extra_cache).unwrap();
     assert!(runner.is_plan_stale(office, self_emp, &plan2));
+
+    let office_id = &office.info().office_id;
+    let mut git_state = OfficeGitState::load(office.runtime_root(), office_id).unwrap();
+    git_state.caches.insert(
+        REPO_1_ID.to_owned(),
+        RepoCacheState {
+            repository_id: REPO_1_ID.to_owned(),
+            state: CacheStateWire::Ready,
+            bare_path: Some(
+                office
+                    .runtime_root()
+                    .join(office_id)
+                    .join(format!("repositories/{REPO_1_ID}.git"))
+                    .display()
+                    .to_string(),
+            ),
+            reason: None,
+        },
+    );
+    git_state.save(office.runtime_root(), office_id).unwrap();
+    let ready = prepare();
+    let verify = SandboxVerifyContext {
+        office,
+        employee_id: self_emp,
+        active_employees: &[],
+    };
+    assert!(runner.verify_before_spawn(&verify, &ready).is_ok());
+
+    let worktree_key =
+        OfficeGitState::workspace_key(&format!("t-self-{label}"), REPO_1_ID, self_emp);
+    git_state
+        .workspaces
+        .get_mut(&worktree_key)
+        .unwrap()
+        .office_id = "another-office".into();
+    git_state.save(office.runtime_root(), office_id).unwrap();
+    assert!(runner.is_plan_stale(office, self_emp, &ready));
+    assert!(runner.verify_before_spawn(&verify, &ready).is_err());
+
+    git_state
+        .workspaces
+        .get_mut(&worktree_key)
+        .unwrap()
+        .office_id = office_id.clone();
+    git_state.caches.get_mut(REPO_1_ID).unwrap().state = CacheStateWire::Failed;
+    git_state.save(office.runtime_root(), office_id).unwrap();
+    assert!(runner.is_plan_stale(office, self_emp, &ready));
+    assert!(runner.verify_before_spawn(&verify, &ready).is_err());
+
+    let cache = git_state.caches.get_mut(REPO_1_ID).unwrap();
+    cache.state = CacheStateWire::Ready;
+    cache.bare_path = None;
+    git_state.save(office.runtime_root(), office_id).unwrap();
+    assert!(runner.is_plan_stale(office, self_emp, &ready));
+    assert!(runner.verify_before_spawn(&verify, &ready).is_err());
 }
 
 #[test]

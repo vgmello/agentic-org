@@ -8,11 +8,16 @@
 
 mod bwrap_isolation;
 mod bwrap_pruning;
+mod deny_coverage;
+mod git_anchor;
+mod linked_git;
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use org_agent_runtime::{RuntimeHostProfile, SessionSpec};
+use org_agent_runtime::{
+    LaunchContext, RuntimeHostProfile, SessionSpec, SpecPath, VerifiedSystemRunAlias,
+};
 use org_office::Office;
 use org_proto::{ApiError, ErrorCode};
 
@@ -21,6 +26,7 @@ use bwrap_isolation::{
     has_unmasked_bwrap_sibling_in_office,
 };
 use bwrap_pruning::{apply_linux_claude_bwrap_pruning, is_linux_bwrap_sandbox};
+use deny_coverage::ReadDenyCoverage;
 
 use super::office_masks::OfficeMasks;
 use super::SessionManager;
@@ -59,6 +65,10 @@ pub struct SandboxPlan {
     office_masks_digest: Option<String>,
     worktree_sandbox_digest: Option<String>,
     prune_absent_denies: bool,
+    uses_verified_filesystem_facts: bool,
+    system_run_alias: Option<VerifiedSystemRunAlias>,
+    read_deny_coverage: ReadDenyCoverage,
+    linked_git: Option<linked_git::LinkedGit>,
 }
 
 impl SandboxPlan {
@@ -73,6 +83,10 @@ impl SandboxPlan {
             office_masks_digest: None,
             worktree_sandbox_digest: None,
             prune_absent_denies,
+            uses_verified_filesystem_facts: false,
+            system_run_alias: None,
+            read_deny_coverage: ReadDenyCoverage::default(),
+            linked_git: None,
         }
     }
 
@@ -189,6 +203,19 @@ pub trait SandboxRunner: Send + Sync {
     /// Applies confinement-specific adjustments (such as absent-path deny pruning) to `spec`.
     fn adapt_session_spec(&self, plan: &SandboxPlan, spec: &mut SessionSpec);
 
+    /// Collects filesystem facts for a direct local launch after its writable paths are known.
+    fn prepare_launch_context(
+        &self,
+        _plan: &mut SandboxPlan,
+        _spec: &SessionSpec,
+        _context: &mut LaunchContext,
+        _managed_home: &Path,
+        _office: &Office,
+        _employee_id: &str,
+    ) -> Result<(), ApiError> {
+        Ok(())
+    }
+
     /// Runs fail-closed confinement verification right before spawning a child or pump thread.
     fn verify_before_spawn(
         &self,
@@ -219,18 +246,18 @@ impl SandboxRunner for LocalOsSandbox {
         if !ctx.sandbox_enabled {
             return Ok(SandboxPlan::unsandboxed());
         }
-        let (plan, track_absent) = if is_linux_bwrap_sandbox(ctx.sandbox_enabled, ctx.host_profile)
-        {
-            let masked = ensure_bwrap_deny_dirs_with(
-                ctx.office,
-                ctx.office_socket,
-                ctx.agent_os_state_roots,
-                ctx.employee_id,
-            )?;
-            (SandboxPlan::linux_bwrap(masked), true)
-        } else {
-            (SandboxPlan::host_native(), false)
-        };
+        let (mut plan, track_absent) =
+            if is_linux_bwrap_sandbox(ctx.sandbox_enabled, ctx.host_profile) {
+                let masked = ensure_bwrap_deny_dirs_with(
+                    ctx.office,
+                    ctx.office_socket,
+                    ctx.agent_os_state_roots,
+                    ctx.employee_id,
+                )?;
+                (SandboxPlan::linux_bwrap(masked), true)
+            } else {
+                (SandboxPlan::host_native(), false)
+            };
         let digest = OfficeMasks::of(ctx.office)
             .topology_digest(track_absent)
             .ok_or_else(|| {
@@ -246,6 +273,7 @@ impl SandboxRunner for LocalOsSandbox {
                 "could not compute worktree sandbox topology",
             ));
         }
+        plan.uses_verified_filesystem_facts = ctx.host_profile.uses_verified_filesystem_facts;
         Ok(plan
             .with_office_masks_digest(Some(digest))
             .with_worktree_sandbox_digest(Some(wt_digest)))
@@ -257,11 +285,80 @@ impl SandboxRunner for LocalOsSandbox {
         }
     }
 
+    fn prepare_launch_context(
+        &self,
+        plan: &mut SandboxPlan,
+        spec: &SessionSpec,
+        context: &mut LaunchContext,
+        managed_home: &Path,
+        office: &Office,
+        employee_id: &str,
+    ) -> Result<(), ApiError> {
+        if !plan.uses_verified_filesystem_facts || !spec.sandbox.enabled {
+            return Ok(());
+        }
+        let roots = spec
+            .sandbox
+            .writable_roots
+            .iter()
+            .chain([&spec.workspace, &context.tmpdir])
+            .cloned()
+            .collect();
+        if !org_platform::confinement::unix_socket_path_filter_supported() {
+            git_anchor::prepare(
+                managed_home,
+                Path::new(spec.workspace.as_str()),
+                Path::new(context.runtime_dir.as_str()),
+            )?;
+            let office_id = &office.info().office_id;
+            let linked = linked_git::capture(
+                office.runtime_root(),
+                office_id,
+                employee_id,
+                &spec.workspace,
+            );
+            context.verified_worktree_hooks = linked
+                .as_ref()
+                .and_then(linked_git::LinkedGit::verified_hooks);
+            plan.linked_git = linked;
+            let coverage = deny_coverage::capture(&spec.sandbox.deny_read, &roots);
+            context.verified_read_deny_coverage = coverage.launch_facts();
+            plan.read_deny_coverage = coverage;
+        }
+        let proof = verify_system_run_alias(&roots)
+            .then(|| VerifiedSystemRunAlias::from_verified_writable_roots(roots));
+        context.verified_system_run_alias = proof.clone();
+        plan.system_run_alias = proof;
+        Ok(())
+    }
+
     fn verify_before_spawn(
         &self,
         ctx: &SandboxVerifyContext<'_>,
         plan: &SandboxPlan,
     ) -> Result<(), ApiError> {
+        if is_system_run_alias_stale(plan) {
+            return Err(ApiError::new(
+                ErrorCode::Conflict,
+                "system run alias changed while preparing launch; retry launch",
+            ));
+        }
+        if plan
+            .linked_git
+            .as_ref()
+            .is_some_and(|linked| !linked.is_current())
+        {
+            return Err(ApiError::new(
+                ErrorCode::Conflict,
+                "registered worktree Git links changed while preparing launch; retry launch",
+            ));
+        }
+        if deny_coverage::is_stale(&plan.read_deny_coverage) {
+            return Err(ApiError::new(
+                ErrorCode::Conflict,
+                "covered sandbox deny paths changed while preparing launch; retry launch",
+            ));
+        }
         if plan.masked_siblings().is_none()
             && plan.office_masks_digest().is_none()
             && plan.worktree_sandbox_digest().is_none()
@@ -300,6 +397,12 @@ impl SandboxRunner for LocalOsSandbox {
             .is_some_and(|masked| has_unmasked_bwrap_sibling_in_office(office, employee_id, masked))
             || is_office_masks_digest_stale(office, plan)
             || is_worktree_sandbox_digest_stale(office, employee_id, plan)
+            || is_system_run_alias_stale(plan)
+            || deny_coverage::is_stale(&plan.read_deny_coverage)
+            || plan
+                .linked_git
+                .as_ref()
+                .is_some_and(|linked| !linked.is_current())
     }
 
     fn enforce_sibling_isolation(
@@ -309,6 +412,20 @@ impl SandboxRunner for LocalOsSandbox {
     ) -> Result<(), ApiError> {
         enforce_bwrap_sibling_isolation(mgr, starting_emp_id)
     }
+}
+
+fn verify_system_run_alias(writable_roots: &BTreeSet<SpecPath>) -> bool {
+    let paths: Vec<_> = writable_roots
+        .iter()
+        .map(|root| Path::new(root.as_str()))
+        .collect();
+    org_platform::fs::system_run_alias_is_read_only(&paths)
+}
+
+fn is_system_run_alias_stale(plan: &SandboxPlan) -> bool {
+    plan.system_run_alias
+        .as_ref()
+        .is_some_and(|proof| !verify_system_run_alias(proof.writable_roots()))
 }
 
 fn is_worktree_sandbox_digest_stale(

@@ -9,7 +9,7 @@ use org_agent_runtime::{
     McpServerName, Output, PathPattern, PermissionMode, PermissionPolicy, PlainId, PlanError,
     Probe, ProbeContext, ProbeOutput, ProbeResult, Rule, RuleScope, RuleTool, RuntimeId,
     SandboxSpec, SessionEvent, SessionId, SessionKind, SessionSpec, SpecPath, StartFailure, Token,
-    TurnOutcome,
+    TurnOutcome, VerifiedSystemRunAlias,
 };
 use org_agent_runtime_codex::CodexRuntime;
 
@@ -79,6 +79,9 @@ fn sample_spec() -> SessionSpec {
 
 fn sample_ctx() -> LaunchContext {
     LaunchContext {
+        verified_system_run_alias: None,
+        verified_read_deny_coverage: Default::default(),
+        verified_worktree_hooks: None,
         runtime_path: PathBuf::from("/opt/homebrew/bin/codex"),
         runtime_version: Some("0.169.0".to_owned()),
         runtime_dir: sp("/office/agents/gpt/runtime"),
@@ -88,6 +91,189 @@ fn sample_ctx() -> LaunchContext {
         resume: None,
         config_dir: Some(sp("/office/agents/gpt/home/codex")),
     }
+}
+
+#[test]
+fn permission_profile_coalesces_only_host_verified_duplicate_none_masks() {
+    let mut spec = sample_spec();
+    spec.sandbox.deny_read.extend([
+        pat("/var/run/docker.sock"),
+        pat("/run/docker.sock"),
+        pat("/var/run/dbus/system_bus_socket"),
+    ]);
+    spec.sandbox
+        .deny_write
+        .push(pat("/run/dbus/system_bus_socket"));
+    let mut ctx = sample_ctx();
+    let profile = |ctx: &LaunchContext| {
+        CodexRuntime::new()
+            .plan_session(&spec, ctx)
+            .unwrap()
+            .0
+            .args
+            .into_iter()
+            .find(|arg| arg.starts_with("permissions.office.filesystem="))
+            .unwrap()
+    };
+
+    let docker = r#""/run/docker.sock"="none""#;
+    let docker_alias = r#""/var/run/docker.sock"="none""#;
+    let dbus_alias = r#""/var/run/dbus/system_bus_socket"="none""#;
+    let unknown = profile(&ctx);
+    assert!(unknown.contains(docker) && unknown.contains(docker_alias));
+
+    ctx.verified_system_run_alias = Some(VerifiedSystemRunAlias::from_verified_writable_roots(
+        [spec.workspace.clone()].into_iter().collect(),
+    ));
+    let missing_tmpdir = profile(&ctx);
+    assert!(missing_tmpdir.contains(docker_alias));
+
+    ctx.verified_system_run_alias = Some(VerifiedSystemRunAlias::from_verified_writable_roots(
+        [spec.workspace.clone(), ctx.tmpdir.clone()]
+            .into_iter()
+            .collect(),
+    ));
+    let verified = profile(&ctx);
+    assert!(verified.contains(docker));
+    assert!(!verified.contains(docker_alias));
+    assert!(verified.contains(dbus_alias));
+}
+
+#[test]
+fn permission_profile_only_coalesces_verified_nested_read_denies() {
+    let parent = "/mock/credential-config";
+    let covered = "/mock/credential-config/current";
+    let unproved = "/mock/credential-config/independent-link";
+    let independent = "/mock/separate-protected";
+    let mut spec = sample_spec();
+    spec.sandbox.deny_read.extend([
+        pat("/mock/credential-config/**"),
+        pat(covered),
+        pat(unproved),
+        pat(independent),
+    ]);
+    let profile = |ctx: &LaunchContext| {
+        CodexRuntime::new()
+            .plan_session(&spec, ctx)
+            .unwrap()
+            .0
+            .args
+            .into_iter()
+            .find(|arg| arg.starts_with("permissions.office.filesystem="))
+            .unwrap()
+    };
+    let mut context = sample_ctx();
+    assert!(profile(&context).contains(covered));
+    context
+        .verified_read_deny_coverage
+        .insert(sp(covered), sp(parent));
+
+    let planned = profile(&context);
+    assert!(planned.contains(r#""/mock/credential-config"="none""#));
+    assert!(!planned.contains(covered));
+    assert!(planned.contains(unproved));
+    assert!(planned.contains(independent));
+}
+
+#[test]
+fn permission_profile_keeps_the_registered_common_hooks_and_pointer_guards() {
+    let mut spec = sample_spec();
+    let pointer = "/work/t-1/.git";
+    let common = "/office/repositories/mock.git/hooks";
+    let legacy = "/work/t-1/.git/hooks";
+    spec.sandbox.deny_read.push(pat("/work/t-1/.git/hooks/**"));
+    spec.sandbox.deny_write.extend([pat(pointer), pat(common)]);
+    let mut context = sample_ctx();
+    let filesystem = |spec: &SessionSpec, ctx: &LaunchContext| {
+        CodexRuntime::new()
+            .plan_session(spec, ctx)
+            .unwrap()
+            .0
+            .args
+            .into_iter()
+            .find(|arg| arg.starts_with("permissions.office.filesystem="))
+            .unwrap()
+    };
+    assert!(filesystem(&spec, &context).contains(legacy));
+    context.verified_worktree_hooks = Some(org_agent_runtime::VerifiedWorktreeHooks {
+        git_pointer: sp(pointer),
+        common_hooks: sp(common),
+    });
+    let actual = filesystem(&spec, &context);
+    assert!(actual.contains(&format!(r#""{pointer}"="read""#)));
+    assert!(actual.contains(&format!(r#""{common}"="read""#)));
+    assert!(!actual.contains(legacy));
+
+    let mut without_common_guard = spec.clone();
+    without_common_guard
+        .sandbox
+        .deny_write
+        .retain(|path| path.as_str() != common);
+    assert!(filesystem(&without_common_guard, &context).contains(legacy));
+
+    let mut descendant_grant = spec.clone();
+    let descendant = "/office/repositories/mock.git/hooks/subdir";
+    descendant_grant.sandbox.writable_roots.push(sp(descendant));
+    let actual = filesystem(&descendant_grant, &context);
+    assert!(!actual.contains(&format!(r#""{descendant}"="write""#)));
+
+    let mut explicit_common_deny = spec.clone();
+    explicit_common_deny.sandbox.deny_read.push(pat(common));
+    let actual = filesystem(&explicit_common_deny, &context);
+    assert!(actual.contains(&format!(r#""{common}"="none""#)));
+    assert!(!actual.contains(legacy));
+
+    spec.sandbox
+        .deny_read
+        .extend([pat("/work/t-1/**"), pat("/office/repositories/mock.git/**")]);
+    let actual = filesystem(&spec, &context);
+    assert!(actual.contains(r#""/work/t-1"="none""#));
+    assert!(actual.contains(r#""/office/repositories/mock.git"="none""#));
+    assert!(!actual.contains(pointer));
+    assert!(!actual.contains(common));
+}
+
+#[test]
+fn registered_git_guard_and_office_directory_coverage_compose() {
+    let mut spec = sample_spec();
+    spec.sandbox.deny_read.extend([
+        pat("/work/t-1/.git/hooks/**"),
+        pat("/mock/host/offices/**"),
+        pat("/mock/host/offices/current/**"),
+        pat("/mock/host/offices/current/credentials"),
+        pat("/mock/independent/credentials"),
+    ]);
+    spec.sandbox.deny_write.extend([
+        pat("/work/t-1/.git"),
+        pat("/office/repositories/mock.git/hooks"),
+    ]);
+    let mut context = sample_ctx();
+    context.verified_worktree_hooks = Some(org_agent_runtime::VerifiedWorktreeHooks {
+        git_pointer: sp("/work/t-1/.git"),
+        common_hooks: sp("/office/repositories/mock.git/hooks"),
+    });
+    context.verified_read_deny_coverage.extend([
+        (sp("/mock/host/offices/current"), sp("/mock/host/offices")),
+        (
+            sp("/mock/host/offices/current/credentials"),
+            sp("/mock/host/offices"),
+        ),
+    ]);
+    let profile = CodexRuntime::new()
+        .plan_session(&spec, &context)
+        .unwrap()
+        .0
+        .args
+        .into_iter()
+        .find(|arg| arg.starts_with("permissions.office.filesystem="))
+        .unwrap();
+    assert!(profile.contains(r#""/work/t-1"="write""#));
+    assert!(profile.contains(r#""/work/t-1/.git"="read""#));
+    assert!(profile.contains(r#""/office/repositories/mock.git/hooks"="read""#));
+    assert!(profile.contains(r#""/mock/host/offices"="none""#));
+    assert!(profile.contains(r#""/mock/independent/credentials"="none""#));
+    assert!(!profile.contains("/work/t-1/.git/hooks"));
+    assert!(!profile.contains("/mock/host/offices/current"));
 }
 
 fn thread_ok_reply(id: &str) -> Vec<u8> {

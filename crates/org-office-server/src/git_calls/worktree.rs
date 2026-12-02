@@ -2,6 +2,7 @@
 //! persisting an isolated task worktree under the repository lock.
 
 use std::collections::BTreeSet;
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -11,6 +12,7 @@ use org_git::{
 };
 use org_office::git::{bare_cache_path, worktree_path, OfficeGitState, TaskWorkspaceRecord};
 use org_office::organization_family::records::Repository;
+use org_platform::fs::{effective_uid, OwnerOnlyDir};
 use org_proto::git::{WorktreePrepareParams, WorktreePrepareResult};
 use org_proto::tasks::TaskStatus;
 use org_proto::{ApiError, ErrorCode};
@@ -281,6 +283,7 @@ pub(super) fn prepare_worktree_locked(
         &ctx.task.id,
         &repo.id,
     );
+    ensure_task_reflog_root(bare_path)?;
     let created = create_worktree(runner, bare_path, &wt_path, &branch, &base_commit, false)?;
     if has_local_task_write {
         if let Err(err) = record_branch_or_rollback(svc, args, &created.worktree_path, &branch) {
@@ -368,6 +371,7 @@ fn try_reuse_workspace(
                 ));
             }
             sanitize_worktree_links(bare_path, &existing.admin_dir_name, &existing_path)?;
+            ensure_task_reflog_root(bare_path)?;
             return Ok(Ok(Ok(PreparedWorktreeOutcome {
                 result: build_prepare_result(
                     existing,
@@ -387,6 +391,22 @@ fn try_reuse_workspace(
         .map(|w| w.branch.clone())
         .collect();
     Ok(Err(taken))
+}
+
+// Native confinement can bind the allowed reflog directory only after it exists.
+fn ensure_task_reflog_root(bare_path: &Path) -> Result<(), GitError> {
+    let map_io = |source| GitError::Io {
+        path: bare_path.join("logs/refs/heads/task"),
+        source,
+    };
+    let uid = effective_uid().map_err(map_io)?;
+    let mut dir = OwnerOnlyDir::open(bare_path, uid).map_err(map_io)?;
+    for name in ["logs", "refs", "heads", "task"] {
+        dir = dir
+            .open_or_create_child(OsStr::new(name), uid)
+            .map_err(map_io)?;
+    }
+    Ok(())
 }
 
 fn persist_prepared_workspace(

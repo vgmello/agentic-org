@@ -43,8 +43,8 @@ pub(crate) fn compute_worktree_sandbox_digest(office: &Office, employee_id: &str
         if ws.employee_id == employee_id && ws.state == "active" {
             targeted_repos.insert(ws.repository_id.as_str());
             self_entries.push(format!(
-                "{}:{}:{}",
-                ws.repository_id, ws.admin_dir_name, ws.worktree_path
+                "{}:{}:{}:{}",
+                ws.office_id, ws.repository_id, ws.admin_dir_name, ws.worktree_path
             ));
         }
     }
@@ -65,8 +65,25 @@ pub(crate) fn compute_worktree_sandbox_digest(office: &Office, employee_id: &str
         &repos_root,
     );
     let peer_admins = collect_digest_peer_admins(&git_state, &targeted_repos, &repos_root);
+    // Linked-worktree launch proofs depend on the cache binding as well as its topology.
+    let targeted_caches: Vec<_> = targeted_repos
+        .iter()
+        .map(|&repo_id| {
+            let binding = git_state.caches.get(repo_id).map(|cache| {
+                (
+                    cache.repository_id.as_str(),
+                    cache.state,
+                    cache.bare_path.as_deref(),
+                )
+            });
+            (repo_id, binding)
+        })
+        .collect();
+    let Ok(cache_bindings) = serde_json::to_string(&targeted_caches) else {
+        return "err".to_owned();
+    };
     let material = format!(
-        "topo={topo_digest}|self={}|repos={}|peers={}",
+        "topo={topo_digest}|self={}|repos={}|peers={}|caches={cache_bindings}",
         self_entries.join(","),
         known_repos.join(","),
         peer_admins.join(",")

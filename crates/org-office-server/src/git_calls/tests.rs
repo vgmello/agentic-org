@@ -274,6 +274,35 @@ fn real_office_register_attach_prepare_commit_and_push_end_to_end() {
         .branch
         .starts_with(&format!("task/{}-", task_out.task.key)));
     assert_eq!(prepared.writable_roots.len(), 5);
+    let reflog_root = prepared
+        .writable_roots
+        .iter()
+        .map(Path::new)
+        .find(|root| root.ends_with("logs/refs/heads/task"))
+        .unwrap();
+    assert!(
+        reflog_root.is_dir(),
+        "fresh cache must provide the writable reflog root"
+    );
+
+    // A worktree prepared by an earlier office build may lack just the empty reflog root.
+    std::fs::remove_dir(reflog_root).unwrap();
+    let reprepared = svc
+        .handle_worktree_prepare(
+            &owner,
+            WorktreePrepareParams {
+                command_id: uuid(490),
+                task: task_out.task.key.clone(),
+                repository: "core-repo".into(),
+                base_branch: None,
+            },
+        )
+        .expect("reuse existing worktree");
+    assert_eq!(reprepared.worktree, prepared.worktree);
+    assert!(
+        reflog_root.is_dir(),
+        "reused cache must provide the writable reflog root"
+    );
 
     // Non-owner outsider cannot see `child_member_id`'s worktree or bare_path.
     let outsider_list = svc
