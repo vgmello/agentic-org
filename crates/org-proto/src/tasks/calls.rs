@@ -362,10 +362,49 @@ pub struct TasksCommentResult {
     pub comment: TaskCommentWire,
 }
 
+/// The identity and revision needed to confirm a comment on the task owner’s journal.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TaskCommentTaskReference {
+    pub id: String,
+    pub key: String,
+    pub revision: u64,
+}
+
+/// A bounded confirmation for a routed comment. Full task details are read separately.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskCommentReceipt {
+    pub task: TaskCommentTaskReference,
+    pub comment: TaskCommentWire,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum TasksCommentRpcResult {
+    Detailed(Box<TasksCommentResult>),
+    Receipt(TaskCommentReceipt),
+}
+
+impl TasksCommentRpcResult {
+    pub fn task_reference(&self) -> (&str, &str, u64) {
+        match self {
+            Self::Detailed(result) => (&result.task.id, &result.task.key, result.task.revision),
+            Self::Receipt(result) => (&result.task.id, &result.task.key, result.task.revision),
+        }
+    }
+
+    pub fn comment(&self) -> &TaskCommentWire {
+        match self {
+            Self::Detailed(result) => &result.comment,
+            Self::Receipt(result) => &result.comment,
+        }
+    }
+}
+
 impl Call for TasksComment {
     const METHOD: &'static str = "tasks.comment";
     type Params = TasksCommentParams;
-    type Result = TasksCommentResult;
+    type Result = TasksCommentRpcResult;
 }
 
 /// `tasks.comments`: list public comments on a task in ascending position order.

@@ -11,11 +11,12 @@ mod inspect_fields;
 mod records;
 
 pub use calls::{
-    ChecklistAddItem, TasksAddDependency, TasksAddDependencyParams, TasksAssign, TasksAssignParams,
-    TasksChecklistAdd, TasksChecklistAddParams, TasksChecklistCheck, TasksChecklistCheckParams,
-    TasksChecklistEdit, TasksChecklistEditParams, TasksChecklistMove, TasksChecklistMoveParams,
-    TasksChecklistRemove, TasksChecklistRemoveParams, TasksChecklistResult, TasksComment,
-    TasksCommentParams, TasksCommentResult, TasksComments, TasksCommentsParams,
+    ChecklistAddItem, TaskCommentReceipt, TaskCommentTaskReference, TasksAddDependency,
+    TasksAddDependencyParams, TasksAssign, TasksAssignParams, TasksChecklistAdd,
+    TasksChecklistAddParams, TasksChecklistCheck, TasksChecklistCheckParams, TasksChecklistEdit,
+    TasksChecklistEditParams, TasksChecklistMove, TasksChecklistMoveParams, TasksChecklistRemove,
+    TasksChecklistRemoveParams, TasksChecklistResult, TasksComment, TasksCommentParams,
+    TasksCommentResult, TasksCommentRpcResult, TasksComments, TasksCommentsParams,
     TasksCommentsResult, TasksCreate, TasksCreateParams, TasksDependencies,
     TasksDependenciesParams, TasksFinalSummary, TasksFinalSummaryParams, TasksHistory,
     TasksHistoryParams, TasksHistoryResult, TasksInspect, TasksInspectParams, TasksLabels,
