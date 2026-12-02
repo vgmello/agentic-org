@@ -4,12 +4,10 @@
 //! Only host crates (`org-host`, `agentic-org`) link `org-platform-host`; `org-platform` stays
 //! strictly `libc`-only (`crates/org-platform/tests/libc_only.rs`).
 
-use std::io::Read;
 use std::path::Path;
 
-use org_platform::fs::open_nofollow_ro;
-
 pub mod render;
+mod spec_file;
 mod types;
 
 #[cfg(target_os = "macos")]
@@ -41,8 +39,6 @@ pub use types::{
     RootApplySpec, UninstallSpec,
 };
 
-const MAX_SPEC_FILE_BYTES: u64 = 64 * 1024;
-
 /// Runs OS preflight checks (init system, split-DNS support, and wildcard `:443`/`:80` conflicts).
 pub fn preflight() -> Result<PreflightReport, PlatformError> {
     native::preflight()
@@ -64,31 +60,11 @@ pub fn uninstall(spec: &UninstallSpec) -> Result<(), PlatformError> {
     native::uninstall(spec)
 }
 
-/// Reads a `0600` JSON [`RootApplySpec`] file safely (`O_NOFOLLOW`, bounded read) and executes
-/// the privileged install/uninstall action as root (`euid == 0`).
+/// Reads a `0600` JSON [`RootApplySpec`] file safely from a verified `0700` parent directory
+/// (`openat` with `O_NOFOLLOW`, `fstat` mode/owner verification, bounded read) and executes the
+/// privileged install/uninstall action as root (`euid == 0`).
 pub fn apply_root_spec_file(path: &Path) -> Result<(), PlatformError> {
-    let file = open_nofollow_ro(path).map_err(|err| {
-        PlatformError::Failed(format!(
-            "failed to open root apply spec {}: {err}",
-            path.display()
-        ))
-    })?;
-    let mut bytes = Vec::new();
-    file.take(MAX_SPEC_FILE_BYTES + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|err| {
-            PlatformError::Failed(format!(
-                "failed to read root apply spec {}: {err}",
-                path.display()
-            ))
-        })?;
-    if bytes.len() as u64 > MAX_SPEC_FILE_BYTES {
-        return Err(PlatformError::Failed(
-            "root apply spec exceeds 64 KiB safety limit".to_owned(),
-        ));
-    }
-    let spec: RootApplySpec = serde_json::from_slice(&bytes)
-        .map_err(|err| PlatformError::Failed(format!("invalid root apply spec JSON: {err}")))?;
+    let spec = spec_file::read_verified_root_spec(path)?;
     native::apply_root_spec(&spec)
 }
 

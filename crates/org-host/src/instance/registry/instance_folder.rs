@@ -110,6 +110,21 @@ impl Instance {
         Ok(tier1)
     }
 
+    /// Restores `browser` and `legacy_browser` in `instance.json` when a live supervisor swap
+    /// fails after persisting the transition, keeping persisted config consistent with runtime.
+    pub fn restore_browser_config(
+        &self,
+        browser: Option<org_host_control::listen::ListenConfig>,
+        legacy_browser: Option<org_host_control::listen::ListenConfig>,
+    ) -> Result<(), Error> {
+        let (mut config, previous) = self.config()?;
+        config.browser = browser;
+        config.legacy_browser = legacy_browser;
+        self.root
+            .publish(CONFIG, &encode(&config)?, Some(&previous))?;
+        Ok(())
+    }
+
     /// Reserved browser listener, if setup configured one.
     pub fn browser(&self) -> Result<Option<org_host_control::listen::ListenConfig>, Error> {
         self.config().map(|(config, _)| config.browser)

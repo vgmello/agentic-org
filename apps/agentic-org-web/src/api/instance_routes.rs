@@ -266,7 +266,7 @@ pub(super) fn execute_local_domain_enable(api: &SessionApi, caller: CallerAuth) 
             auth: api.auth(&caller),
         });
     match reply {
-        Ok(view) => result(view),
+        Ok(view) => local_domain_mutation_reply(view),
         Err(Failure::Denied) => handle_tls_denied(api, caller),
         Err(Failure::Refused(error)) => map_local_domain_refusal(*error),
         Err(error) => failure(error),
@@ -283,11 +283,24 @@ pub(super) fn execute_local_domain_disable(api: &SessionApi, caller: CallerAuth)
             auth: api.auth(&caller),
         });
     match reply {
-        Ok(view) => result(view),
+        Ok(view) => local_domain_mutation_reply(view),
         Err(Failure::Denied) => handle_tls_denied(api, caller),
         Err(Failure::Refused(error)) => map_local_domain_refusal(*error),
         Err(error) => failure(error),
     }
+}
+
+fn local_domain_mutation_reply(view: org_host_control::local_domain::LocalDomainView) -> ApiReply {
+    let status = if view.pending {
+        StatusCode::ACCEPTED
+    } else {
+        StatusCode::OK
+    };
+    ApiReply::json(
+        status,
+        serde_json::to_value(org_proto::web::ReadResponse::Result(view))
+            .expect("local domain view serializes"),
+    )
 }
 
 fn map_local_domain_refusal(error: org_proto::ApiError) -> ApiReply {

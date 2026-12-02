@@ -136,6 +136,15 @@ pub(super) fn render_view(
         ),
         format!("OS CA trust: {}", yes_no(view.os_ca_trusted)),
     ];
+    append_optional_view_lines(view, &mut lines);
+    lines.push(String::new());
+    Ok(ctx.out(&lines.join("\n"))?)
+}
+
+fn append_optional_view_lines(view: &LocalDomainView, lines: &mut Vec<String>) {
+    if view.pending {
+        lines.push("Transition: in progress".to_owned());
+    }
     if let Some(port) = view.redirect_legacy_port {
         lines.push(format!(
             "Legacy Tier-1 redirect: active on 127.0.0.1:{port} (302)"
@@ -147,6 +156,9 @@ pub(super) fn render_view(
     if let Some(fp) = &view.leaf_fingerprint {
         lines.push(format!("Leaf fingerprint: {}", sanitize(fp)));
     }
+    if let Some(err) = &view.last_error {
+        lines.push(format!("Last error: {}", sanitize(err)));
+    }
     if let Some(cmd) = &view.headless_fallback_command {
         lines.push(format!(
             "Privileged OS setup required. Run:\n  {}",
@@ -156,8 +168,6 @@ pub(super) fn render_view(
     for issue in &view.issues {
         lines.push(format!("Note: {}", sanitize(issue)));
     }
-    lines.push(String::new());
-    Ok(ctx.out(&lines.join("\n"))?)
 }
 
 fn yes_no(flag: bool) -> &'static str {
@@ -284,6 +294,8 @@ mod tests {
             os_ca_trusted: false,
             bridge_socket_present: false,
             headless_fallback_command: Some("sudo /usr/local/bin/agentic-org domain enable".into()),
+            pending: false,
+            last_error: None,
             issues: vec!["bad\u{1b}[2Jnote".into()],
         };
         let (mut ctx, streams) = captured(Modes::default(), tty(Some(80)), &[]);

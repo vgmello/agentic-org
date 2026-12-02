@@ -1212,3 +1212,93 @@ fn local_access_and_tls_enable_refused_off_web_and_on_https() {
     drop(http_web);
     offices2.shutdown();
 }
+
+#[test]
+fn local_domain_mutations_on_host_sock_require_admitted_peer() {
+    use org_host_control::local_domain::{
+        LocalDomainDisable, LocalDomainDisableParams, LocalDomainEnable, LocalDomainEnableParams,
+        LocalDomainPrepare, LocalDomainPrepareParams, LocalDomainStatus, LocalDomainStatusParams,
+    };
+
+    let by_code = matches!(
+        crate::test_programs_tests::image_identity(),
+        org_platform_host::admission::ImageIdentity::CodeSignature
+    );
+    let (_auth_root, authentication) = crate::authentication::tests::fixture_without_accounts();
+    let authentication = Arc::new(authentication);
+
+    for install_admin in [false, true] {
+        let home = tempfile::tempdir().unwrap();
+        let controller = Arc::new(crate::local_domain::LocalDomainController::new(home.path()));
+        let mut svc = service(home.path()).with_authentication(Some(Arc::clone(&authentication)));
+        svc.install_local_domain(controller);
+        if install_admin {
+            let policy = crate::app_auth::AppPolicy::new(crate::HOST_SIGNING_ID, None).unwrap();
+            let refusing_admin = Arc::new(crate::admin::Admin::new(
+                authentication.accounts_store(),
+                authentication.links_store(),
+                &crate::ids::uuid_v7().unwrap(),
+                org_host_control::listen::ListenOrigin::parse("http://127.0.0.1:48123").unwrap(),
+                policy,
+                Arc::new(crate::admin::NativePresence),
+            ));
+            assert!(svc.install_admin(refusing_admin));
+        }
+        svc.instance_id = Some(crate::ids::uuid_v7().unwrap());
+        let offices = svc.offices.clone();
+        let (host, peer) = std::os::unix::net::UnixStream::pair().unwrap();
+        let local = control_listener::LocalConnection::start(host, Arc::new(svc)).unwrap();
+        peer.set_read_timeout(Some(std::time::Duration::from_secs(10)))
+            .unwrap();
+        let mut peer = std::io::BufReader::new(peer);
+        exchange::<Hello>(&mut peer, 1, &Default::default())
+            .unwrap()
+            .into_result::<Hello>()
+            .unwrap();
+
+        // Read-only status succeeds on host.sock regardless of admin peer admission.
+        let status = exchange::<LocalDomainStatus>(&mut peer, 2, &LocalDomainStatusParams {})
+            .unwrap()
+            .into_result::<LocalDomainStatus>()
+            .unwrap();
+        assert!(!status.enabled);
+
+        // Before admin is installed: Unavailable fail-closed on every OS.
+        // With refusing admin: NotAuthorized on CodeSignature systems (macOS); on UID-identity
+        // systems (Linux), same-user peer passes admit_peer and reaches the controller check
+        // (Unavailable because this minimal fixture has no attached Instance).
+        let expected_err = if install_admin && by_code {
+            ErrorCode::NotAuthorized
+        } else {
+            ErrorCode::Unavailable
+        };
+        assert!(refused(
+            exchange::<LocalDomainPrepare>(&mut peer, 3, &LocalDomainPrepareParams {}),
+            expected_err
+        ));
+        assert!(refused(
+            exchange::<LocalDomainEnable>(
+                &mut peer,
+                4,
+                &LocalDomainEnableParams {
+                    skip_os_install: true,
+                    expected_ca_fingerprint: None,
+                },
+            ),
+            expected_err
+        ));
+        assert!(refused(
+            exchange::<LocalDomainDisable>(
+                &mut peer,
+                5,
+                &LocalDomainDisableParams {
+                    skip_os_uninstall: true,
+                },
+            ),
+            expected_err
+        ));
+
+        drop(local);
+        offices.shutdown();
+    }
+}

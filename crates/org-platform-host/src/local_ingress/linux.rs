@@ -18,21 +18,21 @@ use std::os::fd::{FromRawFd, OwnedFd, RawFd};
 use std::os::unix::fs::{FileTypeExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use org_platform::fs::{
-    find_safe_executable_in_dirs, open_nofollow_ro, resolve_safe_executable_file,
-    write_owner_only_file,
+    find_safe_executable_in_dirs, find_safe_setuid_root_executable_in_dirs, open_nofollow_ro,
+    resolve_safe_executable_file, write_owner_only_file,
 };
 use org_platform::posix::effective_uid;
 use org_platform::socket::rights;
 
 use super::render::{
-    is_resolv_conf_stub_mode, merge_firefox_policies_json, parse_proc_net_tcp_conflicts,
-    parse_systemd_major_version, remove_from_firefox_policies_json, render_linux_dns_link_service,
-    render_linux_nm_unmanaged_conf, render_linux_service_unit, render_linux_socket_unit,
-    validate_install_spec, LINUX_DNS_LINK, LINUX_FIREFOX_CA_PATH,
+    format_headless_fallback_command, is_resolv_conf_stub_mode, merge_firefox_policies_json,
+    parse_proc_net_tcp_conflicts, parse_systemd_major_version, remove_from_firefox_policies_json,
+    render_linux_dns_link_service, render_linux_nm_unmanaged_conf, render_linux_service_unit,
+    render_linux_socket_unit, validate_install_spec, LINUX_DNS_LINK, LINUX_FIREFOX_CA_PATH,
 };
+use super::spec_file::{safe_remove_bridge_socket, TempSpecFile};
 use super::types::{
     ActivatedListeners, InstallSpec, PlatformError, PlatformStatus, PortConflict, PreflightReport,
     RootApplySpec, UninstallSpec,
@@ -115,25 +115,23 @@ pub(super) fn preflight() -> Result<PreflightReport, PlatformError> {
 }
 
 pub(super) fn installed_ca_cert_pem() -> Option<String> {
-    for path in [DEBIAN_CA_PATH, RHEL_CA_PATH, ARCH_CA_PATH] {
-        if let Ok(mut file) = open_nofollow_ro(Path::new(path)) {
-            let mut buf = Vec::new();
-            if file
-                .by_ref()
-                .take(64 * 1024 + 1)
-                .read_to_end(&mut buf)
-                .is_ok()
-                && buf.len() <= 64 * 1024
-            {
-                if let Ok(text) = String::from_utf8(buf) {
-                    if text.contains("BEGIN CERTIFICATE") {
-                        return Some(text);
-                    }
-                }
-            }
-        }
+    [DEBIAN_CA_PATH, RHEL_CA_PATH, ARCH_CA_PATH]
+        .into_iter()
+        .find_map(|path| read_ca_pem_if_present(Path::new(path)))
+}
+
+fn read_ca_pem_if_present(path: &Path) -> Option<String> {
+    let mut file = open_nofollow_ro(path).ok()?;
+    let mut buf = Vec::new();
+    file.by_ref()
+        .take(64 * 1024 + 1)
+        .read_to_end(&mut buf)
+        .ok()?;
+    if buf.len() > 64 * 1024 {
+        return None;
     }
-    None
+    let text = String::from_utf8(buf).ok()?;
+    text.contains("BEGIN CERTIFICATE").then_some(text)
 }
 
 pub(super) fn check_port_conflicts() -> Result<Vec<PortConflict>, PlatformError> {
@@ -362,12 +360,7 @@ fn apply_uninstall_as_root(spec: &UninstallSpec) -> Result<(), PlatformError> {
 
     uninstall_system_ca()?;
     uninstall_firefox_ca()?;
-
-    if let Ok(meta) = fs::symlink_metadata(&spec.bridge_socket_path) {
-        if meta.file_type().is_socket() {
-            let _ = fs::remove_file(&spec.bridge_socket_path);
-        }
-    }
+    safe_remove_bridge_socket(&spec.bridge_socket_path)?;
     Ok(())
 }
 
@@ -450,7 +443,8 @@ fn elevate_and_apply(
             bin.display()
         ))
     })?;
-    let fallback_cmd = format!("sudo {} domain {cli_action}", canonical_bin.display());
+    let fallback_cmd =
+        format_headless_fallback_command(&canonical_bin, cli_action, spec.instance_name());
 
     let has_display = std::env::var_os("DISPLAY").is_some_and(|v| !v.is_empty())
         || std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty());
@@ -461,9 +455,7 @@ fn elevate_and_apply(
         });
     }
 
-    let Some(pkexec) =
-        find_safe_executable_in_dirs(SYSTEM_BIN_DIRS.into_iter().map(PathBuf::from), "pkexec")
-    else {
+    let Some(pkexec) = find_safe_setuid_root_executable_in_dirs(&SYSTEM_BIN_DIRS, "pkexec") else {
         return Err(PlatformError::HeadlessFallbackRequired {
             command: fallback_cmd,
             reason: "pkexec is not installed".to_owned(),
@@ -491,37 +483,6 @@ fn elevate_and_apply(
                 "privileged setup exited with {code:?}: {stderr}"
             )))
         }
-    }
-}
-
-struct TempSpecFile(PathBuf);
-
-impl TempSpecFile {
-    fn write(spec: &RootApplySpec) -> Result<Self, PlatformError> {
-        let json = serde_json::to_vec(spec)
-            .map_err(|err| PlatformError::Failed(format!("serialize root spec: {err}")))?;
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or(0);
-        let path = std::env::temp_dir().join(format!(
-            "agentic-org-apply-{}-{nanos}.json",
-            std::process::id()
-        ));
-        write_owner_only_file(&path, &json).map_err(|err| {
-            PlatformError::Failed(format!("failed to write temporary root spec: {err}"))
-        })?;
-        Ok(Self(path))
-    }
-
-    fn path(&self) -> &Path {
-        &self.0
-    }
-}
-
-impl Drop for TempSpecFile {
-    fn drop(&mut self) {
-        let _ = fs::remove_file(&self.0);
     }
 }
 

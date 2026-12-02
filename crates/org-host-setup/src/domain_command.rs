@@ -21,9 +21,9 @@ use rustls::pki_types::{CertificateDer, ServerName};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
-use super::account::{account_by_id, account_by_name, as_account, Account};
+use super::account::{account_by_id, account_by_name, as_account, as_account_within, Account};
 use super::output::fail;
-use super::wire::{connect, connect_verified, registered_with_origin, within};
+use super::wire::{connect, registered_with_origin};
 
 const HOST_CALL_TIMEOUT: Duration = Duration::from_secs(30);
 const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
@@ -130,26 +130,26 @@ fn resolve_target(name: Option<&str>, user: Option<&str>) -> Result<TargetInstan
 
 fn call_host<T, F>(target: &TargetInstance, name: Option<&str>, call: F) -> Result<T, HostCliError>
 where
-    T: Send + 'static,
-    F: FnOnce(&mut Wire) -> Result<T, HostCliError> + Send + 'static,
+    T: serde::Serialize + serde::de::DeserializeOwned,
+    F: FnOnce(&mut Wire) -> Result<T, HostCliError>,
 {
     let socket = target.host_socket.clone();
     let instance_id = target.instance_id.clone();
-    let account = target.account;
-    let res = match account {
-        Some(acct) => within(HOST_CALL_TIMEOUT, move || {
-            let mut wire = connect_verified(&socket, &instance_id, |stream| {
-                org_host::human::verify_service_host(stream, acct.uid)
-            })?;
+    match target.account {
+        // When running as root (`sudo agentic-org domain ...`), execute the `host.sock` RPC leg
+        // inside a privilege-dropped child (`as_account_within`) so the client connects as the
+        // service user, matching `expected_uid` and macOS audit-token checks on both OSes.
+        Some(acct) => as_account_within(acct, HOST_CALL_TIMEOUT, move || {
+            let mut wire = connect(&socket, &instance_id).map_err(|why| not_running(name, why))?;
             call(&mut wire).map_err(|err| err.message)
-        }),
+        })
+        .map_err(|why| HostCliError::runtime(org_host::host_log::untrusted(&why))),
         None => {
             let mut wire = connect(&socket, &instance_id)
                 .map_err(|why| HostCliError::runtime(not_running(name, why)))?;
-            return call(&mut wire);
+            call(&mut wire)
         }
-    };
-    res.map_err(|why| HostCliError::runtime(org_host::host_log::untrusted(&not_running(name, why))))
+    }
 }
 
 fn not_running(name: Option<&str>, why: String) -> String {
@@ -217,6 +217,8 @@ fn offline_status_view(target: &TargetInstance, offline_reason: String) -> Local
         os_ca_trusted: os.ca_trusted,
         bridge_socket_present: os.bridge_socket_present,
         headless_fallback_command: None,
+        pending: false,
+        last_error: None,
         issues,
     }
 }
@@ -246,12 +248,15 @@ pub fn domain_enable(
             target_group: prepared.target_group,
             agentic_org_bin,
             bridge_socket_path: PathBuf::from(&prepared.bridge_socket_path),
+            instance_name: name.filter(|n| *n != "default").map(str::to_owned),
         };
         bootstrap::enable(&HostOsPlatform, &spec).map_err(map_platform_error)?;
-        return call_host(&target, name, |wire| {
+        let expected_ca_fingerprint = Some(prepared.ca_fingerprint);
+        return call_host(&target, name, move |wire| {
             wire.call::<LocalDomainEnable>(
                 &LocalDomainEnableParams {
                     skip_os_install: true,
+                    expected_ca_fingerprint,
                 },
                 None,
             )
@@ -263,6 +268,7 @@ pub fn domain_enable(
         wire.call::<LocalDomainEnable>(
             &LocalDomainEnableParams {
                 skip_os_install: false,
+                expected_ca_fingerprint: None,
             },
             None,
         )
@@ -290,6 +296,7 @@ pub fn domain_disable(
         .is_ok();
         let spec = UninstallSpec {
             bridge_socket_path: target.bridge_socket.clone(),
+            instance_name: name.filter(|n| *n != "default").map(str::to_owned),
         };
         bootstrap::disable(&HostOsPlatform, &spec).map_err(map_platform_error)?;
         if host_was_live {

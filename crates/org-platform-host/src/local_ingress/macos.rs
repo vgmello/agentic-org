@@ -16,20 +16,21 @@ use std::fs::{self, Permissions};
 use std::net::{IpAddr, Ipv4Addr, TcpListener};
 use std::os::fd::{FromRawFd, OwnedFd, RawFd};
 use std::os::unix::fs::{FileTypeExt, PermissionsExt};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 use std::ptr;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use org_platform::fs::{resolve_safe_executable_file, write_owner_only_file};
 use org_platform::posix::effective_uid;
 use org_platform::socket::rights;
 
 use super::render::{
+    format_headless_fallback_command, parse_macos_lsof_conflicts, pem_cert_sha1_hex,
     render_macos_boot_plist, render_macos_resolver, render_macos_socket_plist,
     validate_install_spec, MACOS_BOOT_PLIST_PATH, MACOS_CA_PEM_PATH, MACOS_RESOLVER_PATH,
     MACOS_SOCKET_PLIST_PATH, MACOS_SUPPORT_DIR,
 };
+use super::spec_file::{safe_remove_bridge_socket, TempSpecFile};
 use super::types::{
     ActivatedListeners, InstallSpec, PlatformError, PlatformStatus, PortConflict, PreflightReport,
     RootApplySpec, UninstallSpec,
@@ -86,35 +87,16 @@ pub(super) fn installed_ca_cert_pem() -> Option<String> {
 }
 
 pub(super) fn check_port_conflicts() -> Result<Vec<PortConflict>, PlatformError> {
-    // Use lsof when available to detect wildcard IPv4/IPv6 listeners on :443 or :80.
+    // Use lsof field output (`-F cn`) so process names with spaces parse unambiguously.
     let Ok(output) = Command::new("/usr/sbin/lsof")
-        .args(["-nP", "-iTCP:80,443", "-sTCP:LISTEN"])
+        .args(["-nP", "-F", "cn", "-iTCP:80,443", "-sTCP:LISTEN"])
         .output()
     else {
         return Ok(Vec::new());
     };
     let text = String::from_utf8_lossy(&output.stdout);
-    let mut conflicts = Vec::new();
-    for line in text.lines().skip(1) {
-        let fields: Vec<&str> = line.split_whitespace().collect();
-        let Some(name_field) = fields.get(8) else {
-            continue;
-        };
-        for port in [443u16, 80u16] {
-            let wildcard = format!("*:{port}");
-            if *name_field == wildcard {
-                conflicts.push(PortConflict {
-                    port,
-                    address: wildcard,
-                    detail: format!(
-                        "wildcard listener ({}) conflicts with 127.0.0.2:{port}",
-                        fields.first().copied().unwrap_or("unknown")
-                    ),
-                });
-            }
-        }
-    }
-    Ok(conflicts)
+    let own_active = launchctl_job_loaded(SOCKET_LABEL);
+    Ok(parse_macos_lsof_conflicts(&text, own_active))
 }
 
 pub(super) fn install(spec: &InstallSpec) -> Result<(), PlatformError> {
@@ -213,10 +195,19 @@ fn activate_launchd_socket(name: &str, expected_port: u16) -> Result<TcpListener
     // SAFETY: `fds` was allocated by `launch_activate_socket`.
     unsafe { libc::free(fds.cast()) };
 
-    // SAFETY: `adopted` is uniquely owned here; set FD_CLOEXEC before adopting into OwnedFd.
+    // SAFETY: `adopted` is uniquely owned here; reading its descriptor flags is safe.
     let flags = unsafe { libc::fcntl(adopted, libc::F_GETFD) };
-    if flags < 0 || unsafe { libc::fcntl(adopted, libc::F_SETFD, flags | libc::FD_CLOEXEC) } < 0 {
-        // SAFETY: close failed descriptor.
+    if flags < 0 {
+        // SAFETY: `adopted` is an open descriptor exclusively owned by this function.
+        unsafe { libc::close(adopted) };
+        return Err(PlatformError::Failed(format!(
+            "failed to read descriptor flags on launchd socket {name}"
+        )));
+    }
+    // SAFETY: `adopted` is uniquely owned here; setting FD_CLOEXEC prevents descriptor leakage.
+    let set_rc = unsafe { libc::fcntl(adopted, libc::F_SETFD, flags | libc::FD_CLOEXEC) };
+    if set_rc < 0 {
+        // SAFETY: `adopted` is an open descriptor exclusively owned by this function.
         unsafe { libc::close(adopted) };
         return Err(PlatformError::Failed(format!(
             "failed to set FD_CLOEXEC on launchd socket {name}"
@@ -309,20 +300,37 @@ fn apply_uninstall_as_root(spec: &UninstallSpec) -> Result<(), PlatformError> {
     remove_if_exists(Path::new(MACOS_SOCKET_PLIST_PATH))?;
     remove_if_exists(Path::new(MACOS_RESOLVER_PATH))?;
 
-    if Path::new(MACOS_CA_PEM_PATH).exists() {
+    if let Some(ca_pem) = installed_ca_cert_pem() {
+        let _ = Command::new("/usr/bin/security")
+            .args(["remove-trusted-cert", "-d", MACOS_CA_PEM_PATH])
+            .output();
+        if let Some(sha1) = pem_cert_sha1_hex(&ca_pem) {
+            let _ = Command::new("/usr/bin/security")
+                .args([
+                    "delete-certificate",
+                    "-Z",
+                    &sha1,
+                    "/Library/Keychains/System.keychain",
+                ])
+                .output();
+        }
+        remove_if_exists(Path::new(MACOS_CA_PEM_PATH))?;
+    } else if Path::new(MACOS_CA_PEM_PATH).exists() {
         let _ = Command::new("/usr/bin/security")
             .args(["remove-trusted-cert", "-d", MACOS_CA_PEM_PATH])
             .output();
         remove_if_exists(Path::new(MACOS_CA_PEM_PATH))?;
     }
+    let _ = Command::new("/usr/bin/dscacheutil")
+        .arg("-flushcache")
+        .output();
+    let _ = Command::new("/usr/bin/killall")
+        .args(["-HUP", "mDNSResponder"])
+        .output();
     let _ = Command::new("/sbin/ifconfig")
         .args(["lo0", "-alias", "127.0.0.2"])
         .output();
-    if let Ok(meta) = fs::symlink_metadata(&spec.bridge_socket_path) {
-        if meta.file_type().is_socket() {
-            let _ = fs::remove_file(&spec.bridge_socket_path);
-        }
-    }
+    safe_remove_bridge_socket(&spec.bridge_socket_path)?;
     Ok(())
 }
 
@@ -337,7 +345,8 @@ fn elevate_and_apply(
             bin.display()
         ))
     })?;
-    let fallback_cmd = format!("sudo {} domain {cli_action}", canonical_bin.display());
+    let fallback_cmd =
+        format_headless_fallback_command(&canonical_bin, cli_action, spec.instance_name());
 
     if !has_aqua_session() {
         return Err(PlatformError::HeadlessFallbackRequired {
@@ -384,37 +393,6 @@ fn launchctl_job_loaded(label: &str) -> bool {
         .status()
         .map(|s| s.success())
         .unwrap_or(false)
-}
-
-struct TempSpecFile(PathBuf);
-
-impl TempSpecFile {
-    fn write(spec: &RootApplySpec) -> Result<Self, PlatformError> {
-        let json = serde_json::to_vec(spec)
-            .map_err(|err| PlatformError::Failed(format!("serialize root spec: {err}")))?;
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or(0);
-        let path = std::env::temp_dir().join(format!(
-            "agentic-org-apply-{}-{nanos}.json",
-            std::process::id()
-        ));
-        write_owner_only_file(&path, &json).map_err(|err| {
-            PlatformError::Failed(format!("failed to write temporary root spec: {err}"))
-        })?;
-        Ok(Self(path))
-    }
-
-    fn path(&self) -> &Path {
-        &self.0
-    }
-}
-
-impl Drop for TempSpecFile {
-    fn drop(&mut self) {
-        let _ = fs::remove_file(&self.0);
-    }
 }
 
 fn write_root_file(path: &Path, bytes: &[u8], mode: u32) -> Result<(), PlatformError> {

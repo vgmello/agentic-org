@@ -4,7 +4,7 @@
 //! and macOS unit tests exercise Linux systemd/NetworkManager/Firefox/`/proc/net/tcp` logic.
 
 use std::net::{Ipv4Addr, Ipv6Addr};
-use std::path::Path;
+use std::path::{Component, Path};
 
 use serde_json::{json, Map, Value};
 
@@ -47,7 +47,25 @@ pub fn validate_install_spec(spec: &InstallSpec) -> Result<(), PlatformError> {
     validate_account_name(&spec.target_group, "target_group")?;
     validate_abs_safe_path(&spec.agentic_org_bin, "agentic_org_bin")?;
     validate_abs_safe_path(&spec.bridge_socket_path, "bridge_socket_path")?;
+    if let Some(name) = spec.instance_name.as_deref() {
+        validate_account_name(name, "instance_name")?;
+    }
     Ok(())
+}
+
+/// Formats the headless `sudo` fallback command, appending `--name <instance>` whenever the
+/// target instance name is non-default and safe.
+pub fn format_headless_fallback_command(
+    bin: &Path,
+    cli_action: &str,
+    instance_name: Option<&str>,
+) -> String {
+    match instance_name
+        .filter(|n| *n != "default" && validate_account_name(n, "instance_name").is_ok())
+    {
+        Some(name) => format!("sudo {} domain {cli_action} --name {name}", bin.display()),
+        None => format!("sudo {} domain {cli_action}", bin.display()),
+    }
 }
 
 /// Ensures `pem` is a bounded public X.509 certificate PEM and NEVER contains a private key.
@@ -88,8 +106,10 @@ fn validate_account_name(name: &str, field: &str) -> Result<(), PlatformError> {
 }
 
 fn validate_abs_safe_path(path: &Path, field: &str) -> Result<(), PlatformError> {
-    if !path.is_absolute() {
-        return Err(PlatformError::Failed(format!("{field} must be absolute")));
+    if !path.is_absolute() || path.components().any(|c| matches!(c, Component::ParentDir)) {
+        return Err(PlatformError::Failed(format!(
+            "{field} must be absolute without `..` components"
+        )));
     }
     let Some(text) = path.to_str() else {
         return Err(PlatformError::Failed(format!(
@@ -326,53 +346,106 @@ pub fn parse_proc_net_tcp_conflicts(
     tcp6: &str,
     own_socket_active: bool,
 ) -> Vec<PortConflict> {
-    let mut conflicts = Vec::new();
-    for line in tcp4.lines().skip(1) {
-        if let Some((ip, port)) = parse_proc_tcp4_listen_line(line) {
-            if port != 443 && port != 80 {
-                continue;
-            }
-            if ip.is_unspecified() {
-                conflicts.push(PortConflict {
-                    port,
-                    address: format!("{ip}:{port}"),
-                    detail: format!(
-                        "wildcard IPv4 listener on 0.0.0.0:{port} conflicts with 127.0.0.2:{port}"
-                    ),
-                });
-            } else if ip == Ipv4Addr::new(127, 0, 0, 2) && !own_socket_active {
-                conflicts.push(PortConflict {
-                    port,
-                    address: format!("{ip}:{port}"),
-                    detail: format!("another process is already listening on 127.0.0.2:{port}"),
-                });
-            }
-        }
+    let v4 = tcp4
+        .lines()
+        .skip(1)
+        .filter_map(parse_proc_tcp4_listen_line)
+        .filter_map(|(ip, port)| classify_v4_conflict(ip, port, own_socket_active));
+    let v6 = tcp6
+        .lines()
+        .skip(1)
+        .filter_map(parse_proc_tcp6_listen_line)
+        .filter_map(|(ip, port)| classify_v6_conflict(ip, port, own_socket_active));
+    v4.chain(v6).collect()
+}
+
+fn classify_v4_conflict(ip: Ipv4Addr, port: u16, own_socket_active: bool) -> Option<PortConflict> {
+    if port != 443 && port != 80 {
+        return None;
     }
-    for line in tcp6.lines().skip(1) {
-        if let Some((ip, port)) = parse_proc_tcp6_listen_line(line) {
-            if port != 443 && port != 80 {
-                continue;
-            }
-            if ip.is_unspecified() {
-                conflicts.push(PortConflict {
-                    port,
-                    address: format!("[{ip}]:{port}"),
-                    detail: format!(
-                        "wildcard IPv6 listener on [::]:{port} may shadow 127.0.0.2:{port}"
-                    ),
-                });
-            } else if ip.to_ipv4_mapped() == Some(Ipv4Addr::new(127, 0, 0, 2)) && !own_socket_active
-            {
-                conflicts.push(PortConflict {
-                    port,
-                    address: format!("[{ip}]:{port}"),
-                    detail: format!("another process is already listening on 127.0.0.2:{port}"),
-                });
+    if ip.is_unspecified() {
+        return Some(PortConflict {
+            port,
+            address: format!("{ip}:{port}"),
+            detail: format!(
+                "wildcard IPv4 listener on 0.0.0.0:{port} conflicts with 127.0.0.2:{port}"
+            ),
+        });
+    }
+    if ip == Ipv4Addr::new(127, 0, 0, 2) && !own_socket_active {
+        return Some(PortConflict {
+            port,
+            address: format!("{ip}:{port}"),
+            detail: format!("another process is already listening on 127.0.0.2:{port}"),
+        });
+    }
+    None
+}
+
+fn classify_v6_conflict(ip: Ipv6Addr, port: u16, own_socket_active: bool) -> Option<PortConflict> {
+    if port != 443 && port != 80 {
+        return None;
+    }
+    if ip.is_unspecified() {
+        return Some(PortConflict {
+            port,
+            address: format!("[{ip}]:{port}"),
+            detail: format!("wildcard IPv6 listener on [::]:{port} may shadow 127.0.0.2:{port}"),
+        });
+    }
+    if ip.to_ipv4_mapped() == Some(Ipv4Addr::new(127, 0, 0, 2)) && !own_socket_active {
+        return Some(PortConflict {
+            port,
+            address: format!("[{ip}]:{port}"),
+            detail: format!("another process is already listening on 127.0.0.2:{port}"),
+        });
+    }
+    None
+}
+
+/// Parses `lsof -nP -F cn -iTCP:80,443 -sTCP:LISTEN` field output on macOS, handling process
+/// names with spaces and flagging both wildcard (`*:{port}`, `[::]:{port}`, `0.0.0.0:{port}`)
+/// and `127.0.0.2:{port}` listeners (the latter only when `own_socket_active` is `false`).
+pub fn parse_macos_lsof_conflicts(output: &str, own_socket_active: bool) -> Vec<PortConflict> {
+    let mut conflicts = Vec::new();
+    let mut command = "unknown";
+    for line in output.lines() {
+        if let Some(cmd) = line.strip_prefix('c') {
+            command = if cmd.is_empty() { "unknown" } else { cmd };
+        } else if let Some(endpoint) = line.strip_prefix('n') {
+            if let Some(conflict) = classify_lsof_endpoint(command, endpoint, own_socket_active) {
+                conflicts.push(conflict);
             }
         }
     }
     conflicts
+}
+
+fn classify_lsof_endpoint(
+    command: &str,
+    endpoint: &str,
+    own_socket_active: bool,
+) -> Option<PortConflict> {
+    let (host, port_str) = endpoint.rsplit_once(':')?;
+    let port: u16 = port_str.parse().ok()?;
+    if port != 443 && port != 80 {
+        return None;
+    }
+    if matches!(host, "*" | "[::]" | "0.0.0.0") {
+        return Some(PortConflict {
+            port,
+            address: endpoint.to_owned(),
+            detail: format!("wildcard listener ({command}) conflicts with 127.0.0.2:{port}"),
+        });
+    }
+    if host == "127.0.0.2" && !own_socket_active {
+        return Some(PortConflict {
+            port,
+            address: endpoint.to_owned(),
+            detail: format!("another process ({command}) is already listening on 127.0.0.2:{port}"),
+        });
+    }
+    None
 }
 
 fn parse_proc_tcp4_listen_line(line: &str) -> Option<(Ipv4Addr, u16)> {
@@ -472,6 +545,11 @@ pub fn render_macos_socket_plist(spec: &InstallSpec) -> Result<String, PlatformE
            <string>{group}</string>\n\
            <key>RunAtLoad</key>\n\
            <true/>\n\
+           <key>KeepAlive</key>\n\
+           <dict>\n\
+             <key>SuccessfulExit</key>\n\
+             <false/>\n\
+           </dict>\n\
            <key>ProgramArguments</key>\n\
            <array>\n\
              <string>{bin}</string>\n\
@@ -521,6 +599,123 @@ fn xml_escape(input: &str) -> String {
             '\'' => out.push_str("&apos;"),
             _ => out.push(ch),
         }
+    }
+    out
+}
+
+/// Computes the uppercase 40-hex SHA-1 fingerprint of the first PEM `CERTIFICATE` block, as
+/// required by macOS `security delete-certificate -Z <sha1> /Library/Keychains/System.keychain`.
+pub fn pem_cert_sha1_hex(pem: &str) -> Option<String> {
+    const BEGIN: &str = "-----BEGIN CERTIFICATE-----";
+    const END: &str = "-----END CERTIFICATE-----";
+    let start = pem.find(BEGIN)? + BEGIN.len();
+    let rest = &pem[start..];
+    let end = rest.find(END)?;
+    let der = decode_pem_base64(&rest[..end])?;
+    if der.is_empty() {
+        return None;
+    }
+    let digest = sha1_digest(&der);
+    let mut hex = String::with_capacity(40);
+    for byte in digest {
+        use std::fmt::Write;
+        let _ = write!(&mut hex, "{byte:02X}");
+    }
+    Some(hex)
+}
+
+fn decode_pem_base64(input: &str) -> Option<Vec<u8>> {
+    let mut vals = Vec::with_capacity(input.len());
+    let mut padding = 0usize;
+    for byte in input.bytes() {
+        if byte.is_ascii_whitespace() {
+            continue;
+        }
+        if byte == b'=' {
+            padding += 1;
+            continue;
+        }
+        if padding > 0 {
+            return None;
+        }
+        vals.push(base64_value(byte)?);
+    }
+    if !(vals.len() + padding).is_multiple_of(4) || padding > 2 {
+        return None;
+    }
+    let mut out = Vec::with_capacity((vals.len() * 3) / 4);
+    for chunk in vals.chunks(4) {
+        if chunk.len() < 2 {
+            return None;
+        }
+        out.push((chunk[0] << 2) | (chunk[1] >> 4));
+        if chunk.len() >= 3 {
+            out.push((chunk[1] << 4) | (chunk[2] >> 2));
+        }
+        if chunk.len() == 4 {
+            out.push((chunk[2] << 6) | chunk[3]);
+        }
+    }
+    Some(out)
+}
+
+fn base64_value(byte: u8) -> Option<u8> {
+    match byte {
+        b'A'..=b'Z' => Some(byte - b'A'),
+        b'a'..=b'z' => Some(byte - b'a' + 26),
+        b'0'..=b'9' => Some(byte - b'0' + 52),
+        b'+' => Some(62),
+        b'/' => Some(63),
+        _ => None,
+    }
+}
+
+/// FIPS 180-4 SHA-1 used solely to identify a certificate for macOS Keychain deletion (`-Z`).
+pub(super) fn sha1_digest(data: &[u8]) -> [u8; 20] {
+    let mut h: [u32; 5] = [0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0];
+    let bit_len = (data.len() as u64) * 8;
+    let mut msg = data.to_vec();
+    msg.push(0x80);
+    while (msg.len() % 64) != 56 {
+        msg.push(0);
+    }
+    msg.extend_from_slice(&bit_len.to_be_bytes());
+
+    for block in msg.as_chunks::<64>().0 {
+        let mut w = [0u32; 80];
+        for (i, chunk) in block.as_chunks::<4>().0.iter().enumerate() {
+            w[i] = u32::from_be_bytes(*chunk);
+        }
+        for i in 16..80 {
+            w[i] = (w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16]).rotate_left(1);
+        }
+        let [mut a, mut b, mut c, mut d, mut e] = h;
+        for (i, &word) in w.iter().enumerate() {
+            let (f, k) = match i {
+                0..=19 => ((b & c) | ((!b) & d), 0x5A827999u32),
+                20..=39 => (b ^ c ^ d, 0x6ED9EBA1u32),
+                40..=59 => ((b & c) | (b & d) | (c & d), 0x8F1BBCDCu32),
+                _ => (b ^ c ^ d, 0xCA62C1D6u32),
+            };
+            let temp = a
+                .rotate_left(5)
+                .wrapping_add(f)
+                .wrapping_add(e)
+                .wrapping_add(k)
+                .wrapping_add(word);
+            e = d;
+            d = c;
+            c = b.rotate_left(30);
+            b = a;
+            a = temp;
+        }
+        for (slot, delta) in h.iter_mut().zip([a, b, c, d, e]) {
+            *slot = slot.wrapping_add(delta);
+        }
+    }
+    let mut out = [0u8; 20];
+    for (chunk, word) in out.as_chunks_mut::<4>().0.iter_mut().zip(h) {
+        *chunk = word.to_be_bytes();
     }
     out
 }

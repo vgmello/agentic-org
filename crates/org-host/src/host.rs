@@ -296,6 +296,8 @@ impl Host {
         let web_template = web_config.map(|cfg| {
             let announcing = Arc::downgrade(&service);
             let retrying = Arc::downgrade(&service);
+            let swapping = Arc::downgrade(&service);
+            let reading_tls = Arc::downgrade(&service);
             WebSwapTemplate {
                 program: cfg.program,
                 instance: cfg.instance,
@@ -316,6 +318,12 @@ impl Host {
                         svc.schedule_tls_renewal_retry();
                     }
                 }),
+                on_listen_swapped: Arc::new(move |listen, tls| {
+                    if let Some(svc) = swapping.upgrade() {
+                        svc.apply_live_listen_swap(listen, tls);
+                    }
+                }),
+                current_tls: Arc::new(move || reading_tls.upgrade().and_then(|svc| svc.web_tls())),
             }
         });
         let listener = startup_listener(bound, &service, &offices, config.max_connections)?;

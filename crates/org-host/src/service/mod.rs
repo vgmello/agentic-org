@@ -161,7 +161,7 @@ impl Service {
     pub(super) fn local_domain(&self) -> Option<&Arc<LocalDomainController>> {
         self.local_domain.get()
     }
-    pub(super) fn web_tls(&self) -> Option<Arc<crate::web_tls::WebTls>> {
+    pub(crate) fn web_tls(&self) -> Option<Arc<crate::web_tls::WebTls>> {
         self.web_tls
             .read()
             .unwrap_or_else(|e| e.into_inner())
@@ -199,7 +199,7 @@ impl Service {
     }
     /// Atomically updates `active_listen`, `web_tls`, `browser_origin`, and `Admin::origin`
     /// during a live Tier-1 <-> Tier-2 swap.
-    pub(super) fn apply_live_listen_swap(
+    pub(crate) fn apply_live_listen_swap(
         &self,
         listen: ListenConfig,
         web_tls: Option<Arc<crate::web_tls::WebTls>>,

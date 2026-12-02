@@ -659,3 +659,61 @@ pub(super) fn resolve_safe_executable_file(path: &Path) -> Option<PathBuf> {
 pub(super) fn is_safe_executable_file(path: &Path) -> bool {
     resolve_safe_executable_file(path).is_some()
 }
+
+pub(super) fn is_safe_root_dir_meta(is_dir: bool, uid: u32, mode: u32) -> bool {
+    is_dir && uid == 0 && (mode & 0o022) == 0
+}
+
+pub(super) fn is_safe_setuid_root_file_meta(is_file: bool, uid: u32, mode: u32) -> bool {
+    is_file && uid == 0 && (mode & 0o022) == 0 && (mode & 0o111) != 0 && (mode & 0o2000) == 0
+}
+
+fn is_safe_root_parent_chain(dir: &Path) -> bool {
+    if dir.as_os_str().is_empty()
+        || !dir.is_absolute()
+        || dir.components().any(|c| matches!(c, Component::ParentDir))
+    {
+        return false;
+    }
+    let norm = normalize_lstat_path(dir);
+    for ancestor in norm.ancestors() {
+        let Ok(meta) = std::fs::symlink_metadata(ancestor) else {
+            return false;
+        };
+        if !is_safe_root_dir_meta(
+            meta.file_type().is_dir(),
+            meta.uid(),
+            meta.permissions().mode(),
+        ) {
+            return false;
+        }
+    }
+    true
+}
+
+pub(super) fn find_safe_setuid_root_executable_in_dirs(
+    dirs: &[&str],
+    name: &str,
+) -> Option<PathBuf> {
+    if !super::is_single_normal_binary_name(name) {
+        return None;
+    }
+    for raw_dir in dirs {
+        let dir = Path::new(raw_dir);
+        if !is_safe_root_parent_chain(dir) {
+            continue;
+        }
+        let candidate = normalize_lstat_path(&dir.join(name));
+        let Ok(meta) = std::fs::symlink_metadata(&candidate) else {
+            continue;
+        };
+        if is_safe_setuid_root_file_meta(
+            meta.file_type().is_file(),
+            meta.uid(),
+            meta.permissions().mode(),
+        ) {
+            return Some(candidate);
+        }
+    }
+    None
+}

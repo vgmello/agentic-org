@@ -5,13 +5,15 @@ use std::path::{Path, PathBuf};
 
 use super::refused;
 use super::render::{
-    is_resolv_conf_stub_mode, merge_firefox_policies_json, parse_proc_net_tcp_conflicts,
-    parse_systemd_major_version, remove_from_firefox_policies_json, render_linux_dns_link_service,
+    format_headless_fallback_command, is_resolv_conf_stub_mode, merge_firefox_policies_json,
+    parse_macos_lsof_conflicts, parse_proc_net_tcp_conflicts, parse_systemd_major_version,
+    pem_cert_sha1_hex, remove_from_firefox_policies_json, render_linux_dns_link_service,
     render_linux_nm_unmanaged_conf, render_linux_service_unit, render_linux_socket_unit,
-    render_macos_boot_plist, render_macos_resolver, render_macos_socket_plist,
+    render_macos_boot_plist, render_macos_resolver, render_macos_socket_plist, sha1_digest,
     validate_public_ca_pem, LINUX_FIREFOX_CA_PATH, MACOS_SOCKET_PLIST_PATH,
 };
-use super::types::{InstallSpec, PlatformError, UninstallSpec};
+use super::spec_file::{read_verified_root_spec, safe_remove_bridge_socket, TempSpecFile};
+use super::types::{InstallSpec, PlatformError, RootApplySpec, UninstallSpec};
 
 fn sample_spec() -> InstallSpec {
     InstallSpec {
@@ -20,6 +22,7 @@ fn sample_spec() -> InstallSpec {
         target_group: "alice".to_owned(),
         agentic_org_bin: PathBuf::from("/usr/local/bin/agentic-org"),
         bridge_socket_path: PathBuf::from("/run/user/1000/agentic-org/local-ingress.sock"),
+        instance_name: None,
     }
 }
 
@@ -75,6 +78,9 @@ fn macos_plists_serialize_lo0_alias_before_bootstrapping_socket_plist_outside_la
     assert!(boot.contains(MACOS_SOCKET_PLIST_PATH));
 
     let sock = render_macos_socket_plist(&sample_spec()).unwrap();
+    assert!(sock.contains("<key>KeepAlive</key>"));
+    assert!(sock.contains("<key>SuccessfulExit</key>"));
+    assert!(sock.contains("<false/>"));
     assert!(sock.contains("<key>https</key>"));
     assert!(sock.contains("<key>http</key>"));
     assert!(sock.contains("<string>127.0.0.2</string>"));
@@ -205,6 +211,7 @@ fn refusing_adapter_always_fails_closed_with_unsupported() {
     assert!(matches!(
         refused::uninstall(&UninstallSpec {
             bridge_socket_path: PathBuf::from("/tmp/x.sock"),
+            instance_name: None,
         }),
         Err(PlatformError::Unsupported(_))
     ));
@@ -220,4 +227,147 @@ fn refusing_adapter_always_fails_closed_with_unsupported() {
         refused::adopt_activated_listeners(),
         Err(PlatformError::Unsupported(_))
     ));
+}
+
+#[test]
+fn macos_lsof_parser_handles_spaces_wildcards_and_own_socket_state() {
+    let lsof = "\
+p123\n\
+cMy Proxy Server\n\
+f5\n\
+n*:443\n\
+p456\n\
+cControl Center\n\
+f7\n\
+n127.0.0.2:80\n\
+p789\n\
+cnginx\n\
+f9\n\
+n[::]:80\n\
+f10\n\
+n127.0.0.1:443\n";
+    let inactive = parse_macos_lsof_conflicts(lsof, false);
+    assert_eq!(inactive.len(), 3);
+    assert!(inactive
+        .iter()
+        .any(|c| c.port == 443 && c.address == "*:443" && c.detail.contains("My Proxy Server")));
+    assert!(inactive.iter().any(|c| c.port == 80
+        && c.address == "127.0.0.2:80"
+        && c.detail.contains("Control Center")));
+    assert!(inactive
+        .iter()
+        .any(|c| c.port == 80 && c.address == "[::]:80" && c.detail.contains("nginx")));
+
+    let active = parse_macos_lsof_conflicts(lsof, true);
+    assert_eq!(active.len(), 2);
+}
+
+#[test]
+fn pem_cert_sha1_and_headless_fallback_command_format_strictly() {
+    // FIPS 180-4 vector: SHA-1("abc") = A9993E364706816ABA3E25717850C26C9CD0D89D.
+    let digest = sha1_digest(b"abc");
+    let hex: String = digest.iter().map(|b| format!("{b:02X}")).collect();
+    assert_eq!(hex, "A9993E364706816ABA3E25717850C26C9CD0D89D");
+
+    // Base64("abc") == "YWJj"
+    let pem = "-----BEGIN CERTIFICATE-----\nYWJj\n-----END CERTIFICATE-----\n";
+    assert_eq!(
+        pem_cert_sha1_hex(pem).as_deref(),
+        Some("A9993E364706816ABA3E25717850C26C9CD0D89D")
+    );
+    assert!(pem_cert_sha1_hex("not a pem").is_none());
+
+    let bin = Path::new("/usr/local/bin/agentic-org");
+    assert_eq!(
+        format_headless_fallback_command(bin, "enable", None),
+        "sudo /usr/local/bin/agentic-org domain enable"
+    );
+    assert_eq!(
+        format_headless_fallback_command(bin, "enable", Some("default")),
+        "sudo /usr/local/bin/agentic-org domain enable"
+    );
+    assert_eq!(
+        format_headless_fallback_command(bin, "disable", Some("lab")),
+        "sudo /usr/local/bin/agentic-org domain disable --name lab"
+    );
+}
+
+#[test]
+fn spec_file_and_bridge_socket_cleanup_enforce_strict_permissions_and_reject_traversal() {
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::net::UnixListener;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let run_dir = tmp.path().join("run-0700");
+    fs::create_dir(&run_dir).unwrap();
+    fs::set_permissions(&run_dir, fs::Permissions::from_mode(0o700)).unwrap();
+
+    let sock_path = run_dir.join("local-ingress.sock");
+    let mut install = sample_spec();
+    install.bridge_socket_path = sock_path.clone();
+    let spec = RootApplySpec::Install(install);
+
+    // TempSpecFile writes a 0600 regular file inside the private 0700 dir (never /tmp) and
+    // `read_verified_root_spec` accepts it cleanly.
+    let spec_file = TempSpecFile::write(&spec).unwrap();
+    assert_eq!(spec_file.path().parent(), Some(run_dir.as_path()));
+    let mode = fs::symlink_metadata(spec_file.path())
+        .unwrap()
+        .permissions()
+        .mode()
+        & 0o7777;
+    assert_eq!(mode, 0o600);
+    assert_eq!(read_verified_root_spec(spec_file.path()).unwrap(), spec);
+
+    // Loose file permissions (0640) must fail closed.
+    fs::set_permissions(spec_file.path(), fs::Permissions::from_mode(0o640)).unwrap();
+    assert!(read_verified_root_spec(spec_file.path()).is_err());
+    fs::set_permissions(spec_file.path(), fs::Permissions::from_mode(0o600)).unwrap();
+
+    // Symlink spec file must fail closed.
+    let link_spec = run_dir.join("link.json");
+    std::os::unix::fs::symlink(spec_file.path(), &link_spec).unwrap();
+    assert!(read_verified_root_spec(&link_spec).is_err());
+
+    // Loose parent dir (0755) must fail closed.
+    fs::set_permissions(&run_dir, fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(read_verified_root_spec(spec_file.path()).is_err());
+    fs::set_permissions(&run_dir, fs::Permissions::from_mode(0o700)).unwrap();
+
+    // Traversal `..` and shared `/tmp` dir must fail closed.
+    assert!(read_verified_root_spec(&run_dir.join("../run-0700/spec.json")).is_err());
+    let mut bad_tmp = sample_spec();
+    bad_tmp.bridge_socket_path = PathBuf::from("/tmp/local-ingress.sock");
+    assert!(TempSpecFile::write(&RootApplySpec::Install(bad_tmp)).is_err());
+
+    drop(spec_file);
+
+    // Bridge socket removal: rejects wrong basename, `..`, regular files, symlinks, loose parent.
+    assert!(safe_remove_bridge_socket(&run_dir.join("other.sock")).is_err());
+    assert!(safe_remove_bridge_socket(&run_dir.join("../run-0700/local-ingress.sock")).is_err());
+
+    let regular = run_dir.join("local-ingress.sock");
+    fs::write(&regular, b"not-a-socket").unwrap();
+    assert!(safe_remove_bridge_socket(&regular).is_err());
+    assert!(regular.exists());
+    fs::remove_file(&regular).unwrap();
+
+    let victim = tmp.path().join("victim");
+    fs::write(&victim, b"keep").unwrap();
+    std::os::unix::fs::symlink(&victim, &sock_path).unwrap();
+    assert!(safe_remove_bridge_socket(&sock_path).is_err());
+    assert!(victim.exists());
+    fs::remove_file(&sock_path).unwrap();
+
+    // Real Unix socket in non-root 0700 dir is safely removed (unless running tests as uid 0).
+    let listener = UnixListener::bind(&sock_path).unwrap();
+    drop(listener);
+    if org_platform::posix::effective_uid() != 0 {
+        fs::set_permissions(&run_dir, fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(safe_remove_bridge_socket(&sock_path).is_err());
+        fs::set_permissions(&run_dir, fs::Permissions::from_mode(0o700)).unwrap();
+        safe_remove_bridge_socket(&sock_path).unwrap();
+        assert!(!sock_path.exists());
+    }
 }

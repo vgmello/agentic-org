@@ -43,6 +43,7 @@ org-host-tls = { path = "../org-host-tls", features = ["test-support"] }
 org-platform = { path = "../org-platform", features = ["test-support"] }
 # The scripted image check and the children a test names itself (`testing::admission`).
 org-platform-host = { path = "../org-platform-host", features = ["test-support"] }
+rustls = { version = "=0.23.46", default-features = false, features = ["ring", "std"] }
 tempfile.workspace = true
 syn = { version = "=2.0.119", features = ["full", "visit"] }
 proc-macro2 = "=1.0.107"

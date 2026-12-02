@@ -428,31 +428,21 @@ fn is_recovery_help_request(arguments: &[String]) -> bool {
     }
 }
 
-/// `agentic-org recovery <status|release> ...`, saying what it does to `out`.
-pub fn recovery(arguments: &[String], out: &mut dyn Write) -> Result<(), HostCliError> {
-    if is_recovery_help_request(arguments) {
-        return writeln!(out, "{HELP}").map_err(HostCliError::output);
-    }
-    let command = arguments[0].as_str();
-    if !matches!(command, "status" | "release") {
-        return Err(usage());
-    }
-    let (options, redeliver) = recovery_options(command, &arguments[1..])?;
-    // No password collection before terminal/local-console preflight, even for
-    // status sign-in. Native host status itself remains nonsecret/no-dialog.
-    if !interactive() {
-        return Err(HostCliError::usage("use the foreground terminal on this Mac; SSH/noninteractive recovery releases no credentials"));
-    }
-    let RecoveryTarget {
-        instance,
-        socket,
-        default_org,
-        default_login,
-    } = recovery_target(&options)?;
-    let org_name = options.get("--org").map(|s| s.to_string());
+struct RecoveryInputs {
+    org_name: Option<String>,
+    org_id: Option<String>,
+    login: String,
+}
+
+fn parse_recovery_inputs(
+    options: &BTreeMap<&str, &str>,
+    default_org: Option<String>,
+    default_login: Option<String>,
+) -> Result<RecoveryInputs, HostCliError> {
+    let org_name = options.get("--org").map(|s| (*s).to_owned());
     let org_id = options
         .get("--org-id")
-        .map(|s| s.to_string())
+        .map(|s| (*s).to_owned())
         .or(default_org);
     if org_name.is_none() && org_id.is_none() {
         return Err(HostCliError::usage(
@@ -469,14 +459,22 @@ pub fn recovery(arguments: &[String], out: &mut dyn Write) -> Result<(), HostCli
     }
     let login = options
         .get("--login")
-        .map(|s| s.to_string())
+        .map(|s| (*s).to_owned())
         .or(default_login)
         .ok_or_else(|| HostCliError::usage("explicit --login required").with_help(HELP))?;
+    Ok(RecoveryInputs {
+        org_name,
+        org_id,
+        login,
+    })
+}
+
+fn connect_recovery_host(socket: &Path, instance: &str) -> Result<Wire, HostCliError> {
     // Before anything is said to it, and before a password is asked for: this command signs
     // in with a password and collects a recovery secret, and a host known only by its user
     // is sent neither.
     let mut verify_err: Option<HostCliError> = None;
-    let mut wire = crate::wire::connect_verified(&socket, &instance, |stream| {
+    crate::wire::connect_verified(socket, instance, |stream| {
         match human::verify_host(stream) {
             Ok(host) => match host.may_receive_secrets() {
                 Ok(()) => Ok(()),
@@ -491,7 +489,13 @@ pub fn recovery(arguments: &[String], out: &mut dyn Write) -> Result<(), HostCli
             }
         }
     })
-    .map_err(|_| verify_err.unwrap_or_else(|| HostCliError::runtime(error(()))))?;
+    .map_err(|_| verify_err.unwrap_or_else(|| HostCliError::runtime(error(()))))
+}
+
+fn verify_admin_account(
+    wire: &mut Wire,
+    login: String,
+) -> Result<ops::AccountVerifyResult, HostCliError> {
     let password = human::password().map_err(HostCliError::password)?;
     let signed = match wire
         .call_answer::<ops::AccountVerify>(&ops::AccountVerifyParams { login, password }, None)
@@ -515,10 +519,37 @@ pub fn recovery(arguments: &[String], out: &mut dyn Write) -> Result<(), HostCli
         );
         return Err(HostCliError::auth("instance administrator required"));
     }
+    Ok(signed)
+}
+
+/// `agentic-org recovery <status|release> ...`, saying what it does to `out`.
+pub fn recovery(arguments: &[String], out: &mut dyn Write) -> Result<(), HostCliError> {
+    if is_recovery_help_request(arguments) {
+        return writeln!(out, "{HELP}").map_err(HostCliError::output);
+    }
+    let command = arguments[0].as_str();
+    if !matches!(command, "status" | "release") {
+        return Err(usage());
+    }
+    let (options, redeliver) = recovery_options(command, &arguments[1..])?;
+    // No password collection before terminal/local-console preflight, even for
+    // status sign-in. Native host status itself remains nonsecret/no-dialog.
+    if !interactive() {
+        return Err(HostCliError::usage("use the foreground terminal on this Mac; SSH/noninteractive recovery releases no credentials"));
+    }
+    let RecoveryTarget {
+        instance,
+        socket,
+        default_org,
+        default_login,
+    } = recovery_target(&options)?;
+    let inputs = parse_recovery_inputs(&options, default_org, default_login)?;
+    let mut wire = connect_recovery_host(&socket, &instance)?;
+    let signed = verify_admin_account(&mut wire, inputs.login)?;
     // A name is resolved among the organizations this account is linked to, after it
     // signed in; the session is ended whatever the answer.
     // A name the person gave wins over an organization the target supplied.
-    let org = match (org_name, org_id) {
+    let org = match (inputs.org_name, inputs.org_id) {
         (Some(name), _) => resolve_org(&signed.orgs, &name),
         (None, Some(id)) => Ok(id),
         (None, None) => Err(usage()),

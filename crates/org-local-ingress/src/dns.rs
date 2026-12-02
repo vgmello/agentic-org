@@ -234,6 +234,24 @@ pub fn probe_a_record(
     timeout: Duration,
 ) -> Result<std::net::Ipv4Addr, String> {
     let txid: u16 = 0x5A35;
+    let query = build_a_query(txid, domain)?;
+
+    let sock = UdpSocket::bind("127.0.0.1:0").map_err(|e| format!("bind UDP probe socket: {e}"))?;
+    sock.set_read_timeout(Some(timeout))
+        .map_err(|e| format!("set UDP read timeout: {e}"))?;
+    sock.set_write_timeout(Some(timeout))
+        .map_err(|e| format!("set UDP write timeout: {e}"))?;
+    sock.send_to(&query, server)
+        .map_err(|e| format!("send DNS probe to {server}: {e}"))?;
+
+    let mut resp = [0u8; MAX_PACKET_BYTES];
+    let (n, _) = sock
+        .recv_from(&mut resp)
+        .map_err(|e| format!("no DNS response from {server}: {e}"))?;
+    parse_a_response(&resp[..n], txid)
+}
+
+fn build_a_query(txid: u16, domain: &str) -> Result<Vec<u8>, String> {
     let mut query = Vec::with_capacity(64);
     query.extend_from_slice(&txid.to_be_bytes());
     query.extend_from_slice(&FLAG_RD.to_be_bytes());
@@ -251,20 +269,25 @@ pub fn probe_a_record(
     query.push(0);
     query.extend_from_slice(&QTYPE_A.to_be_bytes());
     query.extend_from_slice(&QCLASS_IN.to_be_bytes());
+    Ok(query)
+}
 
-    let sock = UdpSocket::bind("127.0.0.1:0").map_err(|e| format!("bind UDP probe socket: {e}"))?;
-    sock.set_read_timeout(Some(timeout))
-        .map_err(|e| format!("set UDP read timeout: {e}"))?;
-    sock.set_write_timeout(Some(timeout))
-        .map_err(|e| format!("set UDP write timeout: {e}"))?;
-    sock.send_to(&query, server)
-        .map_err(|e| format!("send DNS probe to {server}: {e}"))?;
+fn parse_a_response(pkt: &[u8], txid: u16) -> Result<std::net::Ipv4Addr, String> {
+    let ancount = validate_response_header(pkt, txid)?;
+    let (_, qname_end) =
+        parse_qname(pkt, HEADER_LEN).ok_or_else(|| "malformed QNAME in response".to_owned())?;
+    let mut off = qname_end + 4;
+    for _ in 0..ancount {
+        let (addr, next_off) = parse_answer_rr(pkt, off)?;
+        if let Some(ip) = addr {
+            return Ok(ip);
+        }
+        off = next_off;
+    }
+    Err("DNS response contained no IN A record".to_owned())
+}
 
-    let mut resp = [0u8; MAX_PACKET_BYTES];
-    let (n, _) = sock
-        .recv_from(&mut resp)
-        .map_err(|e| format!("no DNS response from {server}: {e}"))?;
-    let pkt = &resp[..n];
+fn validate_response_header(pkt: &[u8], txid: u16) -> Result<u16, String> {
     if pkt.len() < HEADER_LEN {
         return Err("truncated DNS response header".to_owned());
     }
@@ -284,34 +307,32 @@ pub fn probe_a_record(
     if ancount == 0 {
         return Err("DNS responder returned 0 answer records".to_owned());
     }
-    let (_, qname_end) =
-        parse_qname(pkt, HEADER_LEN).ok_or_else(|| "malformed QNAME in response".to_owned())?;
-    let mut off = qname_end + 4;
-    for _ in 0..ancount {
-        let name_end =
-            skip_response_name(pkt, off).ok_or_else(|| "malformed answer NAME".to_owned())?;
-        if name_end + 10 > pkt.len() {
-            return Err("truncated answer RR header".to_owned());
-        }
-        let rtype = u16::from_be_bytes([pkt[name_end], pkt[name_end + 1]]);
-        let rclass = u16::from_be_bytes([pkt[name_end + 2], pkt[name_end + 3]]);
-        let rdlen = u16::from_be_bytes([pkt[name_end + 8], pkt[name_end + 9]]) as usize;
-        let rdata_start = name_end + 10;
-        let rdata_end = rdata_start + rdlen;
-        if rdata_end > pkt.len() {
-            return Err("truncated answer RDATA".to_owned());
-        }
-        if rtype == QTYPE_A && rclass == QCLASS_IN && rdlen == 4 {
-            return Ok(std::net::Ipv4Addr::new(
-                pkt[rdata_start],
-                pkt[rdata_start + 1],
-                pkt[rdata_start + 2],
-                pkt[rdata_start + 3],
-            ));
-        }
-        off = rdata_end;
+    Ok(ancount)
+}
+
+fn parse_answer_rr(pkt: &[u8], off: usize) -> Result<(Option<std::net::Ipv4Addr>, usize), String> {
+    let name_end =
+        skip_response_name(pkt, off).ok_or_else(|| "malformed answer NAME".to_owned())?;
+    if name_end + 10 > pkt.len() {
+        return Err("truncated answer RR header".to_owned());
     }
-    Err("DNS response contained no IN A record".to_owned())
+    let rtype = u16::from_be_bytes([pkt[name_end], pkt[name_end + 1]]);
+    let rclass = u16::from_be_bytes([pkt[name_end + 2], pkt[name_end + 3]]);
+    let rdlen = u16::from_be_bytes([pkt[name_end + 8], pkt[name_end + 9]]) as usize;
+    let rdata_start = name_end + 10;
+    let rdata_end = rdata_start + rdlen;
+    if rdata_end > pkt.len() {
+        return Err("truncated answer RDATA".to_owned());
+    }
+    let addr = (rtype == QTYPE_A && rclass == QCLASS_IN && rdlen == 4).then(|| {
+        std::net::Ipv4Addr::new(
+            pkt[rdata_start],
+            pkt[rdata_start + 1],
+            pkt[rdata_start + 2],
+            pkt[rdata_start + 3],
+        )
+    });
+    Ok((addr, rdata_end))
 }
 
 /// Skips an RFC 1035 domain name in a response section, allowing standard `0xC0` compression

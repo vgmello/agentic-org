@@ -36,16 +36,22 @@ pub struct InstallSpec {
     pub agentic_org_bin: PathBuf,
     /// Owner-only Unix socket path served by `agentic-org domain _fd-holder`.
     pub bridge_socket_path: PathBuf,
+    /// Optional non-default instance name included in headless `sudo` fallback commands.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instance_name: Option<String>,
 }
 
 /// Inputs passed to the OS adapter for clean teardown.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UninstallSpec {
     pub bridge_socket_path: PathBuf,
+    /// Optional non-default instance name included in headless `sudo` fallback commands.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instance_name: Option<String>,
 }
 
 /// Observed state of the OS-level local-ingress artifacts.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlatformStatus {
     pub dns_configured: bool,
     pub socket_activation_installed: bool,
@@ -297,6 +303,7 @@ mod tests {
             target_group: "alice".to_owned(),
             agentic_org_bin: PathBuf::from("/usr/local/bin/agentic-org"),
             bridge_socket_path: PathBuf::from("/tmp/local-ingress.sock"),
+            instance_name: None,
         }
     }
 

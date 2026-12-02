@@ -625,3 +625,54 @@ fn local_ca_renews_with_existing_leaf_key_and_preserves_ca_secret_across_sweep()
     );
     assert_eq!(tls.status(later), org_proto::web::TlsStatus::Ok);
 }
+
+#[test]
+fn ensure_local_ca_is_idempotent_and_verify_expected_fails_closed_without_minting() {
+    let f = fixture();
+    let now = wall();
+
+    // First call mints CA #1 and persists the Source::LocalCa leaf+CA chain immediately.
+    let (ca1_pem, ca1_fp) = ensure_local_ca(&*f.db, &*f.secrets, now).unwrap();
+    let ca1_display = Fingerprint(ca1_fp).to_string();
+    let stored_after_prepare = f.stored();
+    assert_eq!(stored_after_prepare.source, Source::LocalCa);
+
+    // Repeated calls return the EXACT same CA PEM and fingerprint (zero second CA minted).
+    let (ca2_pem, ca2_fp) = ensure_local_ca(&*f.db, &*f.secrets, now + 5).unwrap();
+    assert_eq!(ca2_fp, ca1_fp);
+    assert_eq!(ca2_pem, ca1_pem);
+    let ca_secret_count = f
+        .secrets
+        .names()
+        .iter()
+        .filter(|n| n.starts_with("local-ca."))
+        .count();
+    assert_eq!(ca_secret_count, 1, "must never mint a second Local Root CA");
+
+    // Expected fingerprint check succeeds on exact match and fails closed on mismatch without
+    // minting another CA.
+    let (verified_pem, verified_fp) =
+        verify_expected_local_ca(&*f.db, &*f.secrets, &ca1_display).unwrap();
+    assert_eq!(verified_fp, ca1_fp);
+    assert_eq!(verified_pem, ca1_pem);
+
+    let wrong = Fingerprint([0u8; 32]).to_string();
+    assert!(verify_expected_local_ca(&*f.db, &*f.secrets, &wrong).is_err());
+    let ca_secret_count_after = f
+        .secrets
+        .names()
+        .iter()
+        .filter(|n| n.starts_with("local-ca."))
+        .count();
+    assert_eq!(ca_secret_count_after, 1);
+
+    // Served leaf verifies under the prepared CA PEM via rustls/webpki.
+    ensure_local_ca_leaf_valid(&*f.db, &*f.secrets, &verified_pem, &verified_fp, now).unwrap();
+    let local = origin(org_local_ingress::LOCAL_ORIGIN);
+    let tls = f.start(&local, None, now).unwrap();
+    let (served_chain, _) = tls.fetch().unwrap();
+    let (chain_ca_pem, chain_ca_fp) =
+        org_local_ingress::pki::ca_cert_from_chain(&served_chain).unwrap();
+    assert_eq!(chain_ca_fp, ca1_fp);
+    assert_eq!(chain_ca_pem.trim(), ca1_pem.trim());
+}

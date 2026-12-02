@@ -31,6 +31,12 @@ pub struct LocalDomainView {
     pub bridge_socket_present: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub headless_fallback_command: Option<String>,
+    /// `true` while an asynchronous browser-triggered local-domain swap is running.
+    #[serde(default)]
+    pub pending: bool,
+    /// Last asynchronous enable/disable transition error, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_error: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub issues: Vec<String>,
 }
@@ -85,6 +91,10 @@ pub struct LocalDomainEnableParams {
     /// (e.g. `sudo agentic-org domain enable` on headless SSH).
     #[serde(default)]
     pub skip_os_install: bool,
+    /// Lowercase 64-hex SHA-256 fingerprint of the prepared Local Root CA installed into OS trust
+    /// stores. When present, `enable` fails closed (`Conflict`) if the stored Local CA differs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_ca_fingerprint: Option<String>,
 }
 
 impl Call for LocalDomainEnable {

@@ -34,12 +34,16 @@ pub struct InstallSpec {
     pub target_group: String,
     pub agentic_org_bin: PathBuf,
     pub bridge_socket_path: PathBuf,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instance_name: Option<String>,
 }
 
 /// Inputs for tearing down OS-level local-ingress artifacts.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UninstallSpec {
     pub bridge_socket_path: PathBuf,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instance_name: Option<String>,
 }
 
 /// Serialized privileged helper specification passed to `agentic-org domain _apply-root --spec`.
@@ -48,6 +52,22 @@ pub struct UninstallSpec {
 pub enum RootApplySpec {
     Install(InstallSpec),
     Uninstall(UninstallSpec),
+}
+
+impl RootApplySpec {
+    pub fn bridge_socket_path(&self) -> &std::path::Path {
+        match self {
+            Self::Install(spec) => &spec.bridge_socket_path,
+            Self::Uninstall(spec) => &spec.bridge_socket_path,
+        }
+    }
+
+    pub fn instance_name(&self) -> Option<&str> {
+        match self {
+            Self::Install(spec) => spec.instance_name.as_deref(),
+            Self::Uninstall(spec) => spec.instance_name.as_deref(),
+        }
+    }
 }
 
 /// Observed state of the OS-level local-ingress artifacts.

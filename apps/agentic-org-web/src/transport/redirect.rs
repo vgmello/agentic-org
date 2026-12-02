@@ -23,6 +23,7 @@ use super::write_stall::WriteStall;
 
 const REDIRECT_CONNECTIONS: usize = 64;
 const REDIRECT_HEADER_TIMEOUT: Duration = Duration::from_secs(5);
+const ACCEPT_ERROR_BACKOFF: Duration = Duration::from_millis(50);
 
 /// Spawns a confined HTTP/1.1 redirect task on the current Tokio runtime for an already-bound
 /// listener received from `org-host` via `SCM_RIGHTS`.
@@ -39,8 +40,13 @@ pub(crate) fn spawn_redirect_listener(
             let Ok(permit) = Arc::clone(&capacity).acquire_owned().await else {
                 break;
             };
-            let Ok((stream, _peer)) = listener.accept().await else {
-                break;
+            let (stream, _peer) = match listener.accept().await {
+                Ok(pair) => pair,
+                Err(_) => {
+                    drop(permit);
+                    tokio::time::sleep(ACCEPT_ERROR_BACKOFF).await;
+                    continue;
+                }
             };
             tokio::spawn(async move {
                 let _permit = permit;

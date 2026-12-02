@@ -22,6 +22,7 @@ use sha2::{Digest as _, Sha256};
 
 #[cfg(any(test, feature = "test-support"))]
 pub mod memory;
+pub mod touch_batch;
 
 /// Host-wide bound on stored browser sessions (D8). Expired sessions are reaped
 /// before a new one is refused.

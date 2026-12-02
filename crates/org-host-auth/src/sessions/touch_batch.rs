@@ -1,23 +1,23 @@
 //! Batched session activity touches (`TASK-38` / A6): coalesces per-session
-//! `last_activity_ms` updates in memory and flushes them in a single SQLite transaction
-//! periodically (and on orderly shutdown / `Drop`) instead of writing SQLite on every
+//! `last_activity_ms` updates in memory and flushes them in a single transaction
+//! periodically (and on orderly shutdown / `Drop`) instead of writing on every
 //! `session.validate` request.
 
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use crate::sessions::BrowserSessions;
+use super::BrowserSessions;
 
 /// Flush coalesced session touches at most every 5 seconds (or when `MAX_PENDING` sessions
 /// accumulate, or on shutdown).
 const FLUSH_INTERVAL: Duration = Duration::from_secs(5);
 const FLUSH_INTERVAL_MS: i64 = 5_000;
 /// Synchronous flush margin near idle expiry (2x `FLUSH_INTERVAL_MS`).
-pub(super) const NEAR_EXPIRY_WINDOW_MS: i64 = 2 * FLUSH_INTERVAL_MS;
+pub const NEAR_EXPIRY_WINDOW_MS: i64 = 2 * FLUSH_INTERVAL_MS;
 const MAX_PENDING: usize = 256;
 
-pub(crate) struct TouchBatcher {
+pub struct TouchBatcher {
     inner: Mutex<State>,
 }
 
@@ -27,8 +27,14 @@ struct State {
     last_flush_ms: Option<i64>,
 }
 
+impl Default for TouchBatcher {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl TouchBatcher {
-    pub(crate) fn new() -> Self {
+    pub fn new() -> Self {
         Self {
             inner: Mutex::new(State {
                 pending: BTreeMap::new(),
@@ -42,7 +48,7 @@ impl TouchBatcher {
     /// `MAX_PENDING`, wall time elapsed `FLUSH_INTERVAL`, or `now_ms` advanced past
     /// `FLUSH_INTERVAL_MS` since the last flush (ensuring `last_activity_ms` is never stale by
     /// more than 5 seconds under either wall or injected clocks).
-    pub(crate) fn record(&self, sessions: &dyn BrowserSessions, session_id: &str, now_ms: i64) {
+    pub fn record(&self, sessions: &dyn BrowserSessions, session_id: &str, now_ms: i64) {
         let flush_batch = {
             let Ok(mut state) = self.inner.lock() else {
                 return;
@@ -69,7 +75,7 @@ impl TouchBatcher {
     }
 
     /// Flush pending touches if `force` is true (shutdown / tests) or `FLUSH_INTERVAL` elapsed.
-    pub(crate) fn flush(&self, sessions: &dyn BrowserSessions, now_ms: i64, force: bool) {
+    pub fn flush(&self, sessions: &dyn BrowserSessions, now_ms: i64, force: bool) {
         let batch = {
             let Ok(mut state) = self.inner.lock() else {
                 return;
@@ -90,7 +96,7 @@ impl TouchBatcher {
     }
 
     /// Drop any buffered touch for ended sessions so they aren't pointlessly re-flushed.
-    pub(crate) fn forget(&self, session_ids: &[&str]) {
+    pub fn forget(&self, session_ids: &[&str]) {
         if session_ids.is_empty() {
             return;
         }
@@ -113,32 +119,23 @@ fn flush_to_store(sessions: &dyn BrowserSessions, batch: BTreeMap<String, i64>, 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::hostdb::memory::MemoryHostStore;
+    use crate::sessions::memory::MemorySessions;
     use crate::sessions::{NewSession, Origin, Scheme, SessionDigest};
 
     #[test]
     fn coalesces_multiple_touches_into_one_batched_flush() {
-        let db = MemoryHostStore::new(&crate::ids::uuid_v7().unwrap(), 1_000);
-        let account = crate::ids::uuid_v7().unwrap();
-        let phc = "$argon2id$v=19$m=65536,t=3,p=1$MDEyMzQ1Njc4OWFiY2RlZg$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
-        db.seed_account(
-            &account,
-            "BatchOwner",
-            &crate::hostdb::journal::Verifier::new(phc.into()).unwrap(),
-            true,
-            1_000,
-        )
-        .unwrap();
+        let account = "01960000-0000-7000-8000-000000000001";
+        let db = MemorySessions::new(&[account], 1_000);
         let origin = Origin::new(Scheme::Http, "127.0.0.1", 7420).unwrap();
         let s1 = NewSession::new(
-            &account,
+            account,
             SessionDigest::cookie(b"c1"),
             SessionDigest::proof(b"p1"),
             origin.clone(),
         )
         .unwrap();
         let s2 = NewSession::new(
-            &account,
+            account,
             SessionDigest::cookie(b"c2"),
             SessionDigest::proof(b"p2"),
             origin.clone(),
@@ -163,7 +160,7 @@ mod tests {
             .unwrap();
         assert_eq!(r1.last_activity_ms, 10_000);
 
-        // Forced flush writes the latest timestamp for each session in one transaction.
+        // Forced flush writes the latest timestamp for each session in one batch.
         batcher.flush(&db, 12_500, true);
         let r1 = db
             .find(

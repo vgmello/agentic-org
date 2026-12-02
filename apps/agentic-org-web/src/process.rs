@@ -384,22 +384,28 @@ pub fn release_root(
         .ok_or_else(|| io::Error::other("missing release root"))
 }
 
-/// Called only by the thin executable before any application concurrency.
-/// The immutable verified release owns `assets`; no request can pick this path.
-pub fn serve(assets: &Path) -> io::Result<()> {
-    confinement::disable_core_dumps()?;
-    let line = first_line(&mut io::stdin().lock())?;
-    let files = crate::release::load(assets, line.release.as_ref())
-        .map_err(|refused| io::Error::other(BuildRefused(refused)))?;
-    let confined =
-        confinement::confine_web(Path::new(&line.rendezvous)).map_err(confinement_refused)?;
-    if let Some(reason) = &confined.landlock_not_applied {
-        // Before the ready line, in one write, so that the host has it when it has
-        // verified the report. A host that does not read it loses only the reason.
-        let line = format!("{}\n", landlock_not_applied_line(reason));
-        let _ = io::stderr().write_all(line.as_bytes());
-    }
-    let handed = local_unix::handoff(confined.stream, confined.enforcement, fatal)?;
+struct WiredWebProcess {
+    host: Arc<dyn ControlPlaneTransport>,
+    offices: Arc<dyn OfficeTransport>,
+    events: Arc<dyn EventBus>,
+    cache: Arc<SessionCache>,
+    auth_enabled: Arc<AtomicBool>,
+    renewals: mpsc::Receiver<()>,
+    listener: std::net::TcpListener,
+    http_redirect: Option<std::net::TcpListener>,
+    legacy_redirect: Option<std::net::TcpListener>,
+}
+
+struct BuiltWebConfig {
+    config: WebConfig,
+    browser_origin: org_host_control::listen::ListenOrigin,
+    scheme: org_host_control::listen::ListenMode,
+}
+
+fn wire_handoff_transports(
+    handed: local_unix::HandoffListeners,
+    instance_id: String,
+) -> io::Result<WiredWebProcess> {
     let local_unix::HandoffListeners {
         control,
         transfer,
@@ -428,7 +434,7 @@ pub fn serve(assets: &Path) -> io::Result<()> {
     let local_host = LocalUnixHostTransport::from_handoff(
         control,
         transfer,
-        line.instance_id,
+        instance_id,
         Arc::new(|| fatal()),
         with_renewals(combined_sink, renewed),
     )?;
@@ -438,6 +444,24 @@ pub fn serve(assets: &Path) -> io::Result<()> {
     ));
     let host: Arc<dyn ControlPlaneTransport> = local_host;
     let _ = generation.set(host.generation());
+    Ok(WiredWebProcess {
+        host,
+        offices,
+        events,
+        cache,
+        auth_enabled,
+        renewals,
+        listener,
+        http_redirect,
+        legacy_redirect,
+    })
+}
+
+fn build_web_config(
+    host: &Arc<dyn ControlPlaneTransport>,
+    auth_enabled: &AtomicBool,
+    renewals: mpsc::Receiver<()>,
+) -> io::Result<BuiltWebConfig> {
     let fetched = host.fetch_listener().map_err(|_| failure())?;
     let scheme = fetched.listen().ok_or_else(failure)?.0;
     // Host `InstanceView.auth_enabled` is authoritative for every listen scheme (including
@@ -461,7 +485,7 @@ pub fn serve(assets: &Path) -> io::Result<()> {
                 PrivateKeyDer::from_pem_slice(key.expose().as_bytes()).map_err(|_| failure())?;
             let tls = Arc::new(TlsCertificates::new(chain, key).map_err(|_| failure())?);
             follow_renewals(
-                Arc::clone(&host),
+                Arc::clone(host),
                 Arc::clone(&tls),
                 (origin.clone(), hsts),
                 renewals,
@@ -483,6 +507,68 @@ pub fn serve(assets: &Path) -> io::Result<()> {
         http: HttpLimits::default(),
         api: ApiLimits::default(),
     };
+    Ok(BuiltWebConfig {
+        config,
+        browser_origin,
+        scheme,
+    })
+}
+
+fn spawn_redirect_listeners(
+    http_redirect: Option<std::net::TcpListener>,
+    legacy_redirect: Option<std::net::TcpListener>,
+    http_limits: HttpLimits,
+) -> io::Result<()> {
+    if let Some(http80) = http_redirect {
+        crate::transport::redirect::spawn_redirect_listener(
+            http80,
+            org_local_ingress::redirect_policy::RedirectListenerKind::Http80,
+            http_limits,
+        )?;
+    }
+    if let Some(legacy) = legacy_redirect {
+        let port = legacy.local_addr()?.port();
+        crate::transport::redirect::spawn_redirect_listener(
+            legacy,
+            org_local_ingress::redirect_policy::RedirectListenerKind::LegacyTier1 { port },
+            http_limits,
+        )?;
+    }
+    Ok(())
+}
+
+/// Called only by the thin executable before any application concurrency.
+/// The immutable verified release owns `assets`; no request can pick this path.
+pub fn serve(assets: &Path) -> io::Result<()> {
+    confinement::disable_core_dumps()?;
+    let line = first_line(&mut io::stdin().lock())?;
+    let files = crate::release::load(assets, line.release.as_ref())
+        .map_err(|refused| io::Error::other(BuildRefused(refused)))?;
+    let confined =
+        confinement::confine_web(Path::new(&line.rendezvous)).map_err(confinement_refused)?;
+    if let Some(reason) = &confined.landlock_not_applied {
+        // Before the ready line, in one write, so that the host has it when it has
+        // verified the report. A host that does not read it loses only the reason.
+        let line = format!("{}\n", landlock_not_applied_line(reason));
+        let _ = io::stderr().write_all(line.as_bytes());
+    }
+    let handed = local_unix::handoff(confined.stream, confined.enforcement, fatal)?;
+    let WiredWebProcess {
+        host,
+        offices,
+        events,
+        cache,
+        auth_enabled,
+        renewals,
+        listener,
+        http_redirect,
+        legacy_redirect,
+    } = wire_handoff_transports(handed, line.instance_id)?;
+    let BuiltWebConfig {
+        config,
+        browser_origin,
+        scheme,
+    } = build_web_config(&host, &auth_enabled, renewals)?;
     watch_stdin(io::stdin(), Arc::clone(&host))?;
     let reporting = Arc::clone(&host);
     // Sent exactly once, after HTTP initialization and before the first accept,
@@ -494,21 +580,7 @@ pub fn serve(assets: &Path) -> io::Result<()> {
         config,
         files,
         move || {
-            if let Some(http80) = http_redirect {
-                crate::transport::redirect::spawn_redirect_listener(
-                    http80,
-                    org_local_ingress::redirect_policy::RedirectListenerKind::Http80,
-                    http_limits,
-                )?;
-            }
-            if let Some(legacy) = legacy_redirect {
-                let port = legacy.local_addr()?.port();
-                crate::transport::redirect::spawn_redirect_listener(
-                    legacy,
-                    org_local_ingress::redirect_policy::RedirectListenerKind::LegacyTier1 { port },
-                    http_limits,
-                )?;
-            }
+            spawn_redirect_listeners(http_redirect, legacy_redirect, http_limits)?;
             let backend = SessionApi::from_ports(
                 Arc::clone(&host),
                 offices,
