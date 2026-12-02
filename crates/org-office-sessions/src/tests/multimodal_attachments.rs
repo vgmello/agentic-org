@@ -340,6 +340,7 @@ impl AgentRuntime for MultimodalScriptedRuntime {
             enforces_deny_rules: false,
             usage_scope: UsageScope::TurnDelta,
             cost: CostBasis::ListPriceEstimate,
+            enforces_tested_versions: false,
             tested_versions: VersionRange {
                 min: "1.0.0".into(),
                 max: "1.0.0".into(),
@@ -1914,6 +1915,7 @@ fn control_send_unsupported_retries_text_only_and_logs_persistent_dispatch_error
                 enforces_deny_rules: false,
                 usage_scope: UsageScope::TurnDelta,
                 cost: CostBasis::ListPriceEstimate,
+                enforces_tested_versions: false,
                 tested_versions: VersionRange {
                     min: "1.0.0".into(),
                     max: "1.0.0".into(),

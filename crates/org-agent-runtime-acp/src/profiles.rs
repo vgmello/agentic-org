@@ -318,6 +318,7 @@ fn profile_capabilities(profile: &'static AcpProfile) -> Capabilities {
         enforces_deny_rules: false,
         usage_scope: UsageScope::TurnDelta,
         cost: CostBasis::None,
+        enforces_tested_versions: false,
         tested_versions: VersionRange {
             min: profile.tested_versions.0.to_owned(),
             max: profile.tested_versions.1.to_owned(),

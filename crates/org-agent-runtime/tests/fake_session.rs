@@ -663,6 +663,7 @@ impl AgentRuntime for EchoRuntime {
             enforces_deny_rules: true,
             usage_scope: UsageScope::TurnDelta,
             cost: CostBasis::None,
+            enforces_tested_versions: false,
             tested_versions: VersionRange {
                 min: "1.0".into(),
                 max: "1.9".into(),

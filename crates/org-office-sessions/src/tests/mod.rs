@@ -298,6 +298,7 @@ impl AgentRuntime for ScriptedRuntime {
             enforces_deny_rules: false,
             usage_scope: UsageScope::TurnDelta,
             cost: CostBasis::ListPriceEstimate,
+            enforces_tested_versions: false,
             tested_versions: VersionRange {
                 min: "1.0.0".into(),
                 max: "1.0.0".into(),
@@ -468,6 +469,14 @@ fn wait_for_reply(manager: &SessionManager, owner_id: &str, agent_id: &str) -> S
 
 fn write_fake_cli(dir: &Path, name: &str, script: &str) -> PathBuf {
     let path = dir.join(name);
+    // Fakes answer the launch-time `--version` probe at once, so they never run their body
+    // (call counters, captures) for it.
+    let script = match script.split_once('\n') {
+        Some((shebang, body)) if shebang.starts_with("#!") => {
+            format!("{shebang}\n[ \"$1\" = --version ] && exit 0\n{body}")
+        }
+        _ => script.to_owned(),
+    };
     fs::write(&path, script).unwrap();
     fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
     path
