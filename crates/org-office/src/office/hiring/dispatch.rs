@@ -223,12 +223,15 @@ impl Office {
                 expected_revision: p.expected_version,
             }),
             AgentExecutionSet => |actor, p| {
-                let preset = match p.permission_preset.as_deref() {
-                    Some(raw) => PermissionPreset::parse(raw).ok_or_else(|| {
-                        ApiError::new(ErrorCode::InvalidRequest, "invalid permission_preset")
-                    })?,
-                    None => PermissionPreset::SafeAsk,
-                };
+                let preset = p
+                    .permission_preset
+                    .as_deref()
+                    .map(|raw| {
+                        PermissionPreset::parse(raw).ok_or_else(|| {
+                            ApiError::new(ErrorCode::InvalidRequest, "invalid permission_preset")
+                        })
+                    })
+                    .transpose()?;
                 self.run_entity_feature(&p.command_id, actor, UpsertAgentExecution {
                     employee_id: parse_id(&p.employee_id, "employee_id")?,
                     expected_revision: p.expected_version,

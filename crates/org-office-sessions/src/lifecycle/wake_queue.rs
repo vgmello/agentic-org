@@ -171,7 +171,7 @@ impl SessionManager {
                     let (reason, retry_after, first) = *hold;
                     queue.set_hold(reason, ts, retry_after);
                     self.write_wakes_redacted(&queue);
-                    self.record_wake_held(emp_id, &first, reason, retry_after);
+                    self.record_wake_held(emp_id, &first, reason, retry_after, None);
                     return WakeOutcome::Queued { reason };
                 }
             };
@@ -192,7 +192,7 @@ impl SessionManager {
         let (matching, partition) = self.claim_one_partition(employee, matching);
         let person_triggered = matching.iter().any(|i| i.sender_is_person);
         let Ok(objective) = compose_wake_turn(&self.office, emp_id, &matching, &susp.asks) else {
-            return self.hold_refused_batch(emp_id, ts);
+            return self.hold_refused_batch(emp_id, &matching[0], ts, None);
         };
         {
             let _lock = self.employee_locks.lock(emp_id);
@@ -215,7 +215,7 @@ impl SessionManager {
         let task_ref = task_refs.first().copied();
         let attachment_ids = crate::wake::collect_wake_attachment_ids(&matching);
         let Ok(turn_override) = crate::wake::extract_wake_model_override(&matching) else {
-            return self.hold_refused_batch(emp_id, ts);
+            return self.hold_refused_batch(emp_id, &matching[0], ts, None);
         };
         match self.spawn_or_send_autonomous_with_affinity(
             employee,
@@ -245,17 +245,35 @@ impl SessionManager {
                 }
                 WakeOutcome::Started
             }
-            Err(_) => self.hold_refused_batch(emp_id, ts),
+            Err(e) => self.hold_refused_batch(emp_id, &matching[0], ts, Some(&e.message)),
         }
     }
 
     /// Keeps a batch the office refused to start (admission, or must-follow processes over
     /// budget) queued under [`WakeHoldReason::AdmissionRefused`] for a later retry.
-    fn hold_refused_batch(&self, emp_id: &str, ts: u64) -> WakeOutcome {
-        self.mark_queue_hold_locked(emp_id, WakeHoldReason::AdmissionRefused, ts, None);
-        WakeOutcome::Queued {
-            reason: WakeHoldReason::AdmissionRefused,
+    /// The first refusal of a hold records its reason once; backoff retries stay silent.
+    fn hold_refused_batch(
+        &self,
+        emp_id: &str,
+        first: &PendingWakeItem,
+        ts: u64,
+        detail: Option<&str>,
+    ) -> WakeOutcome {
+        let reason = WakeHoldReason::AdmissionRefused;
+        let changed = {
+            let _lock = self.employee_locks.lock(emp_id);
+            let Ok(Some(mut queue)) = self.store.read_pending_wakes(emp_id) else {
+                return WakeOutcome::Queued { reason };
+            };
+            let changed = queue.hold_reason != Some(reason);
+            queue.set_hold(reason, ts, None);
+            self.write_wakes_redacted(&queue);
+            changed
+        };
+        if changed {
+            self.record_wake_held(emp_id, first, reason, None, detail);
         }
+        WakeOutcome::Queued { reason }
     }
 
     pub(super) fn try_dispatch_pending_queue(&self, employee: &Employee) -> WakeOutcome {
@@ -300,7 +318,7 @@ impl SessionManager {
                     queue.set_hold(reason, ts, retry_after);
                     self.write_wakes_redacted(&queue);
                     if changed {
-                        self.record_wake_held(emp_id, &first, reason, retry_after);
+                        self.record_wake_held(emp_id, &first, reason, retry_after, None);
                     }
                     if reason == WakeHoldReason::Busy && has_mid_turn_eligible {
                         self.notify_live_pump_pending_wakes(emp_id);
@@ -328,7 +346,7 @@ impl SessionManager {
         queue.items = claimed;
         let person_triggered = queue.has_person_item();
         let Ok(objective) = compose_wake_turn(&self.office, emp_id, &queue.items, &[]) else {
-            return self.hold_refused_batch(emp_id, ts);
+            return self.hold_refused_batch(emp_id, &queue.items[0], ts, None);
         };
         let waited_ms = queue.held_since_ms.map(|since| ts.saturating_sub(since));
         let first = &queue.items[0];
@@ -387,7 +405,7 @@ impl SessionManager {
         let task_ref = task_refs.first().copied();
         let attachment_ids = crate::wake::collect_wake_attachment_ids(&queue.items);
         let Ok(turn_override) = crate::wake::extract_wake_model_override(&queue.items) else {
-            return self.hold_refused_batch(emp_id, ts);
+            return self.hold_refused_batch(emp_id, &queue.items[0], ts, None);
         };
         match self.spawn_or_send_autonomous_with_affinity(
             employee,
@@ -417,7 +435,7 @@ impl SessionManager {
                 }
                 WakeOutcome::Started
             }
-            Err(_) => self.hold_refused_batch(emp_id, ts),
+            Err(e) => self.hold_refused_batch(emp_id, &queue.items[0], ts, Some(&e.message)),
         }
     }
 
@@ -443,20 +461,6 @@ impl SessionManager {
         remove_claimed_wakes(&self.store, &self.waiting_messages, &refs, emp_id, claimed)
     }
 
-    pub(super) fn mark_queue_hold_locked(
-        &self,
-        emp_id: &str,
-        reason: WakeHoldReason,
-        ts: u64,
-        retry_after: Option<u64>,
-    ) {
-        let _lock = self.employee_locks.lock(emp_id);
-        if let Ok(Some(mut queue)) = self.store.read_pending_wakes(emp_id) {
-            queue.set_hold(reason, ts, retry_after);
-            self.write_wakes_redacted(&queue);
-        }
-    }
-
     pub(super) fn write_wakes_redacted(&self, queue: &PendingWakeQueueRecord) {
         let tokens = self.bindings.active_tokens();
         let refs: Vec<&str> = tokens.iter().map(String::as_str).collect();
@@ -469,6 +473,7 @@ impl SessionManager {
         item: &PendingWakeItem,
         reason: WakeHoldReason,
         retry_after_ms: Option<u64>,
+        detail: Option<&str>,
     ) {
         let tokens = self.bindings.active_tokens();
         let refs: Vec<&str> = tokens.iter().map(String::as_str).collect();
@@ -481,6 +486,7 @@ impl SessionManager {
                 "source_id": item.source_id,
                 "reason": reason.as_str(),
                 "retry_after_ms": retry_after_ms,
+                "detail": detail,
                 "at": rfc3339_now(),
             }),
             &refs,

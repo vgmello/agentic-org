@@ -234,18 +234,14 @@ pub(crate) fn acquire_warm_permit_for_office_with_override(
     expected_route_digest: Option<&str>,
     turn_override: Option<&super::TurnModelOverride>,
 ) -> WarmPermitOutcome {
-    let Ok(Some(cfg)) = office.load_agent_execution(employee_id) else {
-        return warm_conflict("EXECUTION_DISABLED: agent execution configuration missing");
+    let exec = match super::effective_execution(office, employee_id) {
+        Ok(Some(exec)) => exec,
+        Ok(None) => {
+            return warm_conflict("EXECUTION_DISABLED: agent execution configuration missing")
+        }
+        Err(err) => return WarmPermitOutcome::Refused(err),
     };
-    if !cfg.enabled {
-        return warm_conflict("EXECUTION_DISABLED: agent execution configuration is disabled");
-    }
-    let Ok(Some(profile)) = office.load_model_profile(cfg.model_profile_id.as_str()) else {
-        return warm_conflict("PROFILE_NOT_FOUND: assigned model profile does not exist");
-    };
-    if profile.archived {
-        return warm_conflict("PROFILE_ARCHIVED: assigned model profile is archived");
-    }
+    let profile = &exec.profile;
     let member_of_profile = profile
         .connection_ids
         .iter()
@@ -263,8 +259,8 @@ pub(crate) fn acquire_warm_permit_for_office_with_override(
     }
     let effective_model = turn_override
         .and_then(|o| o.model.as_deref())
-        .unwrap_or(&cfg.model_id);
-    let effective_effort = turn_override.and_then(|o| o.effort).or(cfg.effort);
+        .unwrap_or(&exec.model_id);
+    let effective_effort = turn_override.and_then(|o| o.effort).or(exec.effort);
     let now_ms = office.current_time_ms();
     let (binding_rev, resolved_model, _supports_vision) =
         match check_local_readiness(office, &conn, effective_model, now_ms) {
@@ -279,7 +275,7 @@ pub(crate) fn acquire_warm_permit_for_office_with_override(
                 binding_rev,
                 &resolved_model,
                 effective_effort,
-                cfg.meta.revision,
+                exec.revision,
                 &wt_digest,
             ) != expected
         {
