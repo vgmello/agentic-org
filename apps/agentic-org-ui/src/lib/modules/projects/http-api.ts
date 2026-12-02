@@ -259,7 +259,7 @@ export function createHttpProjectsApi({
 		if (reply.status === 404) return { state: 'pending' };
 		const result = unwrapGatewayResult(reply, 'Could not check the create request.');
 		const outcome = result.outcome;
-		if (outcome === 'completed' && pending) {
+		if (outcome === 'completed') {
 			pendingCreates.delete(operationId);
 			const record = await readProject(organizationId, projectIdOf(result.result));
 			return { state: 'applied', projectId: record.id, number: record.number };
