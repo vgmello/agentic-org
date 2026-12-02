@@ -7,7 +7,7 @@ const hq: OfficeInfo = {
 	organization_id: 'o',
 	name: 'HQ',
 	role: 'hq',
-	host: 'This Mac',
+	host: 'This computer',
 	status: 'active'
 };
 const sat: OfficeInfo = {

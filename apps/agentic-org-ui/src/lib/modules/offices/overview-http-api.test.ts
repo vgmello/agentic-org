@@ -13,7 +13,7 @@ describe('createHttpOfficesOverviewApi', () => {
 							organization_id: 'org-1',
 							name: 'HQ',
 							role: 'hq',
-							host: 'This Mac',
+							host: 'This computer',
 							status: 'active'
 						},
 						{

@@ -26,7 +26,7 @@ export interface OfficeInfo {
 	organization_id: string;
 	name: string;
 	role?: OfficeRole;
-	/** Where it runs, for display: "This Mac" or a machine name. */
+	/** Where it runs, for display: "This computer" or a machine name. */
 	host: string;
 	/** How to reach it from this machine, when it is on this machine. */
 	endpoint?: string;
@@ -53,7 +53,7 @@ export interface OfficeHello {
 export interface HelloResult {
 	api_version: number;
 	server_version: string;
-	/** The machine, for display: "This Mac". */
+	/** The machine, for display: "This computer". */
 	host: string;
 	/** Absent when this machine's host answers. */
 	office?: OfficeHello;

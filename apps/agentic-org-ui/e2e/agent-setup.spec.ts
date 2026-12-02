@@ -98,7 +98,7 @@ test(
 		await expect(page).toHaveTitle(
 			'Kai Lindqvist · Agent setup · Organization settings · Agentic Org'
 		);
-		await expect(health(page)).toContainText("Codex isn't signed in on HQ (This Mac)");
+		await expect(health(page)).toContainText("Codex isn't signed in on HQ (This computer)");
 		await expect(health(page)).toContainText('codex login');
 		await expect(health(page)).toContainText("gpt-5.1-codex isn't offered by Codex on HQ");
 		await expect(page.getByText('Execution configuration, rev 4')).toBeVisible();

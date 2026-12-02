@@ -234,7 +234,7 @@ mod tests {
             "employee_id": "0193a5c0-0000-7000-8000-000000000006",
             "offices": [{"id": "0193a5c0-0000-7000-8000-000000000002",
                 "organization_id": "0193a5c0-0000-7000-8000-000000000001", "name": "HQ",
-                "role": "hq", "host": "This Mac", "status": "active",
+                "role": "hq", "host": "This computer", "status": "active",
                 "endpoint": "/private/office.sock"}],
             "recovery": "pending", "recovery_code": "0000-0000",
         });

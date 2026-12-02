@@ -14,7 +14,7 @@ fn the_contract_has_its_own_version_space() {
     assert_eq!(SUPPORTED_API, ApiRange { min: 1, max: 1 });
     assert_eq!(Hello::METHOD, "hello");
     // `hello` answers with the instance.
-    let hello = HelloResult::host("0.0.0", "This Mac")
+    let hello = HelloResult::host("0.0.0", "This computer")
         .with_instance_id("0190a5d2-7c3e-7a01-8b2c-3d4e5f6071a1");
     assert_eq!(
         serde_json::to_value(&hello).unwrap()["instance_id"],

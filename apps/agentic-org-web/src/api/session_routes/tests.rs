@@ -58,3 +58,13 @@ fn turn_control_bodies_become_interrupt_and_steer_params_for_the_named_agent() {
     }
     assert!(is_known_agent_action("interrupt") && is_known_agent_action("steer"));
 }
+
+#[test]
+fn a_stop_without_command_id_names_the_field() {
+    let route = SessionRoute::Stop(CallerAuth::LocalAuthless, "org".into(), "a".into());
+    let Err(reply) = calls::prepare(route, br#"{"reason":"done"}"#) else {
+        panic!("a stop without command_id is refused");
+    };
+    let body: serde_json::Value = serde_json::from_slice(reply.body_bytes()).unwrap();
+    assert_eq!(body["error"]["field"], "operation_id", "{body}");
+}

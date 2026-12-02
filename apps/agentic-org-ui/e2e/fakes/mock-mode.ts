@@ -89,7 +89,7 @@ export function pocHqOffice(): OfficeInfo {
 		organization_id: POC_ORG_ID,
 		name: 'HQ',
 		role: 'hq',
-		host: 'This Mac',
+		host: 'This computer',
 		status: 'active'
 	};
 }
