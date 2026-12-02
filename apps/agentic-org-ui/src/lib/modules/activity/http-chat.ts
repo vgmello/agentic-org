@@ -1,6 +1,7 @@
 import { decodeAttachmentMetaList, type AttachmentMeta } from '$lib/platform/http/attachments-meta';
 import { asNum, asRec, asStr } from '$lib/platform/http/decode';
 import { unwrapGatewayResult, type GatewayHttpTransport } from '$lib/platform/http/gateway-errors';
+import { chatThreadRootId } from '$lib/proto-chat';
 import { toAppError, type AppError } from '$lib/proto';
 import type { ActivityChatAccess, ActivityScope, ActivityThreadTarget } from './types';
 
@@ -80,7 +81,6 @@ function decodeMessage(raw: unknown, fallbackConvId: string): WireMessage | unde
 	const r = asRec(raw);
 	const id = asStr(r?.id);
 	if (!r || !id) return undefined;
-	const threadRootId = asStr(r.thread_id) ?? asStr(r.thread_root_id) ?? asStr(r.reply_to);
 	const senderRec = asRec(r.from) ?? asRec(r.sender);
 	const senderKind = asStr(r.sender_kind);
 	const from =
@@ -109,7 +109,7 @@ function decodeMessage(raw: unknown, fallbackConvId: string): WireMessage | unde
 		body: asStr(r.body),
 		at: asIso(r.created_at ?? r.at ?? r.timestamp_ms),
 		attachments: decodeAttachmentMetaList(r.attachments),
-		threadRootId: threadRootId === id ? undefined : threadRootId,
+		threadRootId: chatThreadRootId(r),
 		alsoInChannel: r.also_in_channel === true,
 		folded: Boolean(r.folded)
 	};
@@ -124,7 +124,10 @@ export async function readChatFeed(
 ) {
 	const base = `/api/v1/organizations/${encodeURIComponent(organizationId)}/chat`;
 	const thread = 'conversationId' in selection ? selection : undefined;
-	const convReply = await http.read(`${base}/conversations`, signal);
+	// Both reads below report a 403/404 as access evidence, so it outlives a cancel.
+	const convReply = await http.read(`${base}/conversations`, signal, {
+		retainRefusalOnCancel: true
+	});
 	if (convReply.status === 403 || convReply.status === 404) {
 		onChatAccess?.({ denied: thread?.conversationId });
 		if (!thread) {
@@ -175,7 +178,9 @@ export async function readChatFeed(
 					...(thread ? { thread_id: thread.id } : { top_level_only: true }),
 					...(thread?.cursor !== undefined ? { cursor: thread.cursor } : {})
 				};
-				const reply = await http.submit(`${base}/messages/list`, body, signal);
+				const reply = await http.submit(`${base}/messages/list`, body, signal, {
+					retainRefusalOnCancel: true
+				});
 				if (reply.status === 403 || reply.status === 404) {
 					onChatAccess?.({ denied: conv.id });
 					if (!thread) return { messages: [], denied: true };

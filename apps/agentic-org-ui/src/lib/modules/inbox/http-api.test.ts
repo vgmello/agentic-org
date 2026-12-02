@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { GatewayHttpTransport, GatewayReply } from '$lib/platform/http/gateway-errors';
 import { inboxApi } from './api';
-import { createHttpInboxApi, extractMessageId } from './http-api';
+import { createHttpInboxApi } from './http-api';
 
 const ORG = '0193a5c0-0000-7000-8000-000000000001';
 const INBOX_PATH = `/api/v1/organizations/${ORG}/inbox`;
@@ -17,10 +17,20 @@ function ok(result: unknown): GatewayReply {
 }
 
 describe('createHttpInboxApi (real InboxListResult wire schema)', () => {
-	it('extracts message IDs from inbox refs', () => {
-		expect(extractMessageId('office-1:msg:0193-abc')).toBe('0193-abc');
-		expect(extractMessageId('office-1:run:r-1')).toBeUndefined();
-		expect(extractMessageId('plain-id')).toBeUndefined();
+	it('asks to keep a cancelled refusal only for the unified Inbox read, which reports it as a denial', async () => {
+		const read = vi.fn<GatewayHttpTransport['read']>(async (path) =>
+			path === INBOX_PATH ? ok({ items: [], degraded: [] }) : ok({ pending: [] })
+		);
+		const submit = vi.fn<GatewayHttpTransport['submit']>(async () => ok({ items: [] }));
+		const { signal } = new AbortController();
+		await createHttpInboxApi({ http: { read, submit } }).list(ORG, signal);
+		expect(read.mock.calls).toEqual([
+			[INBOX_PATH, signal, { retainRefusalOnCancel: true }],
+			[`/api/v1/organizations/${ORG}/external-auth/pending`, signal]
+		]);
+		expect(submit.mock.calls).toEqual([
+			[CHAT_INBOX_PATH, { state: 'snoozed', limit: 100 }, signal]
+		]);
 	});
 
 	it('decodes real wire ref, as_of object, degraded[], tagged actions, and bare string options safely', async () => {
@@ -122,7 +132,7 @@ describe('createHttpInboxApi (real InboxListResult wire schema)', () => {
 		const api = createHttpInboxApi({ http, now: () => '2026-11-21T12:00:00Z' });
 		const items = await api.list(ORG);
 
-		expect(http.read).toHaveBeenCalledWith(INBOX_PATH);
+		expect(http.read).toHaveBeenCalledWith(INBOX_PATH, undefined, { retainRefusalOnCancel: true });
 		expect(items).toHaveLength(4);
 		expect(items.every((item) => item.fromOpenInbox)).toBe(true);
 		expect(items[0]).toMatchObject({

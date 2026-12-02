@@ -1,5 +1,6 @@
 import { asNum, asRec, asStr } from '$lib/platform/http/decode';
 import type { GatewayHttpTransport } from '$lib/platform/http/gateway-errors';
+import { chatThreadRootId } from '$lib/proto-chat';
 import type { ChatApi, LinkedChatThread } from './api';
 import {
 	CALL_HANDLERS,
@@ -32,8 +33,7 @@ function isLinkedRoot(raw: unknown, thread: LinkedChatThread): boolean {
 	return (
 		message?.id === thread.rootId &&
 		message.conversation_id === thread.conversationId &&
-		!message.reply_to &&
-		(!message.thread_id || message.thread_id === thread.rootId)
+		chatThreadRootId(message) === undefined
 	);
 }
 
@@ -41,8 +41,7 @@ function isLinkedReply(raw: unknown, thread: LinkedChatThread): boolean {
 	const message = asRec(raw);
 	return (
 		message?.conversation_id === thread.conversationId &&
-		message.thread_id === thread.rootId &&
-		message.id !== thread.rootId
+		chatThreadRootId(message) === thread.rootId
 	);
 }
 
@@ -387,9 +386,9 @@ export function createHttpChatApi({
 			const { ensureActive, denyMessageRead } = scopedRead(organizationId, signal);
 			const link = await resolveChatMessageLink(
 				{
-					submit: (path, body, requestSignal) => {
+					submit: (path, body, requestSignal, options) => {
 						ensureActive();
-						return http.submit(path, body, requestSignal);
+						return http.submit(path, body, requestSignal, options);
 					}
 				},
 				organizationId,

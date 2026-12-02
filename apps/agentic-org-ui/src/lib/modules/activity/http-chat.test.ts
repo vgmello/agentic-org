@@ -1,4 +1,5 @@
 import { expect, it, vi } from 'vitest';
+import type { GatewayHttpTransport } from '$lib/platform/http/gateway-errors';
 import { readChatFeed } from './http-chat';
 
 it('reports a complete authorized inventory before a sibling history settles', async () => {
@@ -79,4 +80,63 @@ it('requires valid conversation history before confirming regained access', asyn
 	);
 	expect(feed.confirmedHistoryConversationIds).toEqual(['empty', 'valid']);
 	expect(feed.messages.map(({ id }) => id)).toEqual(['legacy', 'usable', 'displayable']);
+});
+
+it.each<{ selection: Parameters<typeof readChatFeed>[2]; body: Record<string, unknown> }>([
+	{ selection: {}, body: { top_level_only: true } },
+	{ selection: { conversationId: 'c-1', id: 'root' }, body: { thread_id: 'root' } }
+])(
+	'asks to keep a cancelled refusal on both reads that report it as access evidence ($body)',
+	async ({ selection, body }) => {
+		const read = vi.fn<GatewayHttpTransport['read']>(async () => ({
+			status: 200,
+			body: { result: { conversations: [{ id: 'c-1' }] } }
+		}));
+		const submit = vi.fn<GatewayHttpTransport['submit']>(async () => ({
+			status: 200,
+			body: { result: { messages: [] } }
+		}));
+		const { signal } = new AbortController();
+		await readChatFeed({ read, submit }, 'org-a', selection, signal);
+		const retain = { retainRefusalOnCancel: true };
+		expect(read.mock.calls).toEqual([
+			['/api/v1/organizations/org-a/chat/conversations', signal, retain]
+		]);
+		expect(submit.mock.calls).toEqual([
+			[
+				'/api/v1/organizations/org-a/chat/messages/list',
+				{ conversation: 'c-1', limit: 30, ...body },
+				signal,
+				retain
+			]
+		]);
+	}
+);
+
+it('places each message in its Office thread: thread_id wins over reply_to', async () => {
+	const messages = [
+		{ id: 'root', thread_id: 'root' },
+		// Not written by the Office, but its thread_id still names the message's own thread.
+		{ id: 'own-thread', thread_id: 'own-thread', reply_to: 'root' },
+		{ id: 'nested', thread_id: 'root', reply_to: 'reply' },
+		{ id: 'reply-without-thread-id', reply_to: 'root' },
+		{ id: 'blank-thread', thread_id: '', reply_to: 'root' },
+		{ id: 'unknown-field', thread_root_id: 'root' }
+	];
+	const feed = await readChatFeed(
+		{
+			read: async () => ({ status: 200, body: { result: { conversations: [{ id: 'c-1' }] } } }),
+			submit: async () => ({ status: 200, body: { result: { messages } } })
+		},
+		'org-a',
+		{}
+	);
+	expect(Object.fromEntries(feed.messages.map((m) => [m.id, m.threadRootId]))).toEqual({
+		root: undefined,
+		'own-thread': undefined,
+		nested: 'root',
+		'reply-without-thread-id': 'root',
+		'blank-thread': 'root',
+		'unknown-field': undefined
+	});
 });

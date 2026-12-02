@@ -1,6 +1,10 @@
 import { SvelteSet } from 'svelte/reactivity';
-import type { OpenMailboxCoverage } from '$lib/platform/http/open-mailbox';
-import type { InboxItem, SnoozedChatCoverage } from '$lib/modules/inbox';
+import {
+	OpenInboxFence,
+	type InboxItem,
+	type OpenMailboxCoverage,
+	type SnoozedChatCoverage
+} from '$lib/modules/inbox';
 import {
 	inboxConversationId,
 	openMailboxRecord,
@@ -25,7 +29,7 @@ export class ConversationAccess {
 	private deniedThrough = 0;
 	private readonly conversationDenials = new Map<string, number>();
 	private latestMailbox = 0;
-	private openInboxDeniedThrough = 0;
+	private readonly openInboxFence = new OpenInboxFence();
 	private mailboxReferences = new Set<string>();
 	private mailboxCoveredAfterMs: number | undefined;
 	private latestSnoozed = 0;
@@ -40,7 +44,7 @@ export class ConversationAccess {
 			this.latestListing = 0;
 			this.latestInventory.clear();
 			this.latestMailbox = 0;
-			this.openInboxDeniedThrough = this.sequence;
+			this.openInboxFence.fence(this.sequence);
 			this.latestSnoozed = 0;
 			this.latestSnoozedObservation = 0;
 			this.snoozedMessageIds.clear();
@@ -146,7 +150,7 @@ export class ConversationAccess {
 	): InboxPruning | undefined {
 		const mailbox = this.reconcileMailbox(read, openMailbox);
 		const openInbox = openMailbox?.denied === true;
-		if (openInbox) this.openInboxDeniedThrough = this.sequence;
+		if (openInbox) this.openInboxFence.fence(this.sequence);
 		if (snoozedChat?.messageIds.length) {
 			// The adapter sees these IDs before Activity filters and caps displayed rows.
 			this.latestSnoozedObservation = Math.max(read, this.latestSnoozedObservation);
@@ -221,7 +225,7 @@ export class ConversationAccess {
 		const incoming = rows.filter((row) => {
 			const conversationId = rowConversationId(row);
 			return (
-				(!row.fromOpenInbox || read > this.openInboxDeniedThrough) &&
+				this.openInboxFence.admits(read, row) &&
 				(!row.openMailbox || read >= this.latestMailbox) &&
 				this.acceptsSnoozed(read, row.snoozedChatMessageId) &&
 				(!conversationId ||
@@ -238,7 +242,7 @@ export class ConversationAccess {
 		const shouldCarry = (item: InboxItem) => {
 			const conversationId = inboxConversationId(item);
 			return (
-				(item.fromOpenInbox === true && read <= this.openInboxDeniedThrough) ||
+				!this.openInboxFence.admits(read, item) ||
 				(Boolean(openMailboxRecord(item)) && read < this.latestMailbox) ||
 				(conversationId !== undefined &&
 					(!this.isFresh(read) || !this.isConversationFresh(read, conversationId)))

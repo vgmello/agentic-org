@@ -1,8 +1,7 @@
-import type { ChatSnapshot } from '$lib/modules/messaging/types';
-import type { LinkedChatThread } from '$lib/modules/messaging/api';
+import type { ChatSnapshot, LinkedChatThread } from '$lib/modules/messaging';
 import { toAppError } from '$lib/proto';
 import type { ChatApi } from '../../api';
-import { removeChatConversation, retainChatHistory } from './chat-workspace-helpers';
+import { removeChatConversation, retainChatHistory } from './chat-snapshot';
 
 export interface ChatSnapshotLoader {
 	load: () => Promise<boolean>;

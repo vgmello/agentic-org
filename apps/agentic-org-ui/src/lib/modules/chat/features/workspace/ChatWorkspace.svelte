@@ -36,12 +36,11 @@
 	import { createChatMessageActions } from './chat-workspace-actions';
 	import {
 		findChatThreadRoot,
-		findNewMarkerMessageId,
 		linkedThreadErrorFor,
-		needsLinkedThread,
-		removeChatConversation,
-		scrollMessageIntoView
-	} from './chat-workspace-helpers';
+		needsLinkedThread
+	} from './chat-linked-thread';
+	import { removeChatConversation } from './chat-snapshot';
+	import { findNewMarkerMessageId, scrollMessageIntoView } from './chat-workspace-helpers';
 	import ChatConversationColumn from './ChatConversationColumn.svelte';
 	import ChatSidePanels from './ChatSidePanels.svelte';
 	import ChatWorkspaceDialogs from './ChatWorkspaceDialogs.svelte';

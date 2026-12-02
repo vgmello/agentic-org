@@ -5,11 +5,9 @@ import type { ChatSnapshot } from '$lib/modules/messaging/types';
 import type { ChatApi } from '../../api';
 import { linkedThreadIn } from '../../helpers';
 import { createChatSnapshotLoader } from './chat-loader';
-import {
-	buildChatPlaceUrl,
-	linkedThreadErrorFor,
-	removeChatConversation
-} from './chat-workspace-helpers';
+import { linkedThreadErrorFor } from './chat-linked-thread';
+import { removeChatConversation } from './chat-snapshot';
+import { buildChatPlaceUrl } from './chat-workspace-helpers';
 
 function fakeSnap(rev: string): ChatSnapshot {
 	return {

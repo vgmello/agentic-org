@@ -1,5 +1,4 @@
 import { appSession } from '$lib/platform/auth/app-session.svelte';
-import { asRec, asStr } from '$lib/platform/http/decode';
 import { unavailableCall } from '$lib/platform/unavailable-api';
 import { newId } from '$lib/modules/organization/commands';
 import { createHttpChatApi } from './http-api';
@@ -84,25 +83,9 @@ function subscribeMessagingFeeds(organizationId: string, listener: () => void): 
 
 const gatewayChatApi = createHttpChatApi({
 	http: {
-		read: (path, signal) =>
-			appSession
-				.controller()
-				.read(
-					path,
-					signal,
-					path.endsWith('/chat/conversations') ? { retainRefusalOnCancel: true } : undefined
-				),
-		submit: (path, body, signal) =>
-			appSession
-				.controller()
-				.submit(
-					path,
-					body,
-					signal,
-					path.endsWith('/chat/messages/list') && asStr(asRec(body)?.conversation)
-						? { retainRefusalOnCancel: true }
-						: undefined
-				)
+		read: (path, signal, options) => appSession.controller().read(path, signal, options),
+		submit: (path, body, signal, options) =>
+			appSession.controller().submit(path, body, signal, options)
 	},
 	subscribe: subscribeMessagingFeeds,
 	sessionGeneration: () => appSession.sessionGeneration,

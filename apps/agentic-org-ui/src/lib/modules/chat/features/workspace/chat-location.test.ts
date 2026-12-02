@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { LinkedChatThread } from '$lib/modules/messaging/api';
+import type { LinkedChatThread } from '$lib/modules/messaging';
 import { ChatLocationController } from './chat-location.svelte';
 import type { ResolvedLocationTarget } from './chat-workspace-helpers';
 

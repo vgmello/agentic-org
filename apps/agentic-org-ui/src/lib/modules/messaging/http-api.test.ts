@@ -99,6 +99,77 @@ describe('createHttpChatApi (real Rust BFF wire shapes)', () => {
 		]);
 	});
 
+	it('recognizes a linked root by its own thread_id even when it also names a reply_to', async () => {
+		const message = (id: string, fields: Record<string, string>) => ({
+			id,
+			conversation_id: 'c',
+			body: id,
+			...fields
+		});
+		const http = makeHttp(
+			{ [`${BASE}/conversations`]: ok({ conversations: [{ id: 'c' }] }) },
+			{
+				[`${BASE}/messages/list`]: (body) =>
+					(body as { thread_id?: string }).thread_id
+						? ok({
+								messages: [
+									message('reply', { thread_id: 'root', reply_to: 'root' }),
+									// Office contract: thread_id names the thread; reply_to only the replied-to message.
+									message('root', { thread_id: 'root', reply_to: 'elsewhere' }),
+									message('reply-without-thread-id', { reply_to: 'root' })
+								]
+							})
+						: ok({ messages: [message('recent', {})] })
+			}
+		);
+		const snap = await createHttpChatApi({ http }).snapshot(ORG, undefined, {
+			conversationId: 'c',
+			rootId: 'root'
+		});
+		expect(snap.state.messages.map((m) => [m.id, m.thread_root_id])).toEqual([
+			['root', undefined],
+			['reply', 'root'],
+			['reply-without-thread-id', 'root'],
+			['recent', undefined]
+		]);
+	});
+
+	it('asks to keep a cancelled refusal only on the reads that report it as a denial', async () => {
+		const read = vi.fn<GatewayHttpTransport['read']>(async (path) =>
+			path.endsWith('/conversations') ? ok({ conversations: [{ id: 'c' }] }) : ok({ channels: [] })
+		);
+		const submit = vi.fn<GatewayHttpTransport['submit']>(async (path, body) => {
+			const { thread_id, headers_only } = body as { thread_id?: string; headers_only?: true };
+			if (!path.endsWith('/messages/list')) return ok({ id: 'sent', conversation_id: 'c' });
+			if (headers_only && thread_id) return ok({ conversation_id: 'c', messages: [] });
+			if (headers_only) return ok({ conversation_id: 'c', messages: [{ id: 'link' }] });
+			return ok({ messages: thread_id ? [{ id: 'root', conversation_id: 'c' }] : [] });
+		});
+		const api = createHttpChatApi({ http: { read, submit } });
+		const { signal } = new AbortController();
+		await api.snapshot(ORG, signal, { conversationId: 'c', rootId: 'root' });
+		await api.resolveMessageLink(ORG, 'link', signal);
+		await api.command(ORG, {
+			method: 'msg.send',
+			change_id: 'change-1',
+			conversation_id: 'c',
+			kind: 'msg',
+			body: 'Hello'
+		});
+		const retain = { retainRefusalOnCancel: true };
+		expect(read.mock.calls.map(([path, , options]) => [path, options])).toEqual([
+			[`${BASE}/conversations`, retain],
+			[`${BASE}/channels`, undefined]
+		]);
+		expect(submit.mock.calls.map(([path, body, , options]) => [path, body, options])).toEqual([
+			[`${BASE}/messages/list`, { conversation: 'c', limit: 100 }, retain],
+			[`${BASE}/messages/list`, { conversation: 'c', thread_id: 'root', limit: 100 }, retain],
+			[`${BASE}/messages/list`, { thread_id: 'link', limit: 1, headers_only: true }, undefined],
+			[`${BASE}/messages/list`, { conversation: 'c', limit: 100, headers_only: true }, retain],
+			[`${BASE}/messages`, expect.objectContaining({ body: 'Hello' }), undefined]
+		]);
+	});
+
 	it.each([403, 404])(
 		'withdraws only the conversation denied by the message read (%s)',
 		async (status) => {
@@ -486,8 +557,8 @@ describe('createHttpChatApi (real Rust BFF wire shapes)', () => {
 						path.endsWith('/conversations')
 							? ok({ conversations: [{ id: 'selected' }] })
 							: ok({ channels: [] }),
-					submit: (path, body, signal) =>
-						submit(path, body, signal, { retainRefusalOnCancel: retain })
+					submit: (path, body, signal, options) =>
+						submit(path, body, signal, retain ? options : undefined)
 				}
 			});
 			const listener = vi.fn();
@@ -530,9 +601,9 @@ describe('createHttpChatApi (real Rust BFF wire shapes)', () => {
 			);
 			const api = createHttpChatApi({
 				http: {
-					read: (path, signal) =>
+					read: (path, signal, options) =>
 						path.endsWith('/conversations')
-							? read(path, signal, { retainRefusalOnCancel: true })
+							? read(path, signal, options)
 							: Promise.resolve(ok({ channels: [] })),
 					submit: async () => ok({ messages: [] })
 				}
@@ -843,11 +914,12 @@ describe('createHttpChatApi (real Rust BFF wire shapes)', () => {
 			const denied = vi.fn();
 			const pending = api.snapshot(ORG, undefined, linked, denied);
 			await vi.waitFor(() =>
-				expect(submit).toHaveBeenCalledWith(`${BASE}/messages/list`, {
-					conversation: 'selected',
-					thread_id: 'old',
-					limit: 100
-				})
+				expect(submit).toHaveBeenCalledWith(
+					`${BASE}/messages/list`,
+					{ conversation: 'selected', thread_id: 'old', limit: 100 },
+					undefined,
+					{ retainRefusalOnCancel: true }
+				)
 			);
 			independent.resolve({ status: 503, body: {} });
 			const snap = await pending;

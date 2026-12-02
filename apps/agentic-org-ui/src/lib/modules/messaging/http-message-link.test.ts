@@ -19,8 +19,24 @@ it('resolves an authorized root without paging its conversation', async () => {
 	expect(submit).toHaveBeenCalledExactlyOnceWith(
 		'/api/v1/organizations/org/chat/messages/list',
 		{ thread_id: 'root', limit: 1, headers_only: true },
-		expect.any(AbortSignal)
+		expect.any(AbortSignal),
+		undefined
 	);
+});
+
+it('places probed rows with the shared Office thread rule', async () => {
+	const submit = vi.fn().mockResolvedValue(
+		ok({
+			conversation_id: 'chosen',
+			messages: [{ id: 'reply-without-thread-id', reply_to: 'root', conversation_id: 'chosen' }]
+		})
+	);
+	await expect(resolveChatMessageLink({ submit }, 'org', 'root', signal())).resolves.toEqual({
+		conversationId: 'chosen',
+		rootId: 'root',
+		messageId: 'root'
+	});
+	expect(submit).toHaveBeenCalledOnce();
 });
 
 it('finds an older nested reply by paging only its authorized conversation headers', async () => {
@@ -43,10 +59,12 @@ it('finds an older nested reply by paging only its authorized conversation heade
 		rootId: 'root',
 		messageId: 'nested'
 	});
-	expect(submit.mock.calls.map((call) => call[1])).toEqual([
-		{ thread_id: 'nested', limit: 1, headers_only: true },
-		{ conversation: 'chosen', limit: 100, headers_only: true },
-		{ conversation: 'chosen', cursor: 90, limit: 100, headers_only: true }
+	// Only the conversation pages report a refusal as a denial, so only they keep one after a cancel.
+	const retain = { retainRefusalOnCancel: true };
+	expect(submit.mock.calls.map((call) => [call[1], call[3]])).toEqual([
+		[{ thread_id: 'nested', limit: 1, headers_only: true }, undefined],
+		[{ conversation: 'chosen', limit: 100, headers_only: true }, retain],
+		[{ conversation: 'chosen', cursor: 90, limit: 100, headers_only: true }, retain]
 	]);
 });
 

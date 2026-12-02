@@ -1,7 +1,7 @@
 import { appSession } from '$lib/platform/auth/app-session.svelte';
-import type { OpenMailboxCoverage } from '$lib/platform/http/open-mailbox';
 import { unavailableCall } from '$lib/platform/unavailable-api';
 import { createHttpInboxApi } from './http-api';
+import type { OpenMailboxCoverage } from './open-mailbox';
 import type { InboxItem, InboxRequest, SnoozedChatCoverage } from './types';
 
 /** The owner's unified Inbox (our-org-in-the-app §6.1): one item per source, cleared when its source resolves. */
@@ -62,11 +62,9 @@ function subscribeInboxFeeds(organizationId: string, onChange: () => void): () =
 
 const gatewayInboxApi = createHttpInboxApi({
 	http: {
-		read: (path, signal) =>
-			appSession
-				.controller()
-				.read(path, signal, path.endsWith('/inbox') ? { retainRefusalOnCancel: true } : undefined),
-		submit: (path, body, signal) => appSession.controller().submit(path, body, signal)
+		read: (path, signal, options) => appSession.controller().read(path, signal, options),
+		submit: (path, body, signal, options) =>
+			appSession.controller().submit(path, body, signal, options)
 	},
 	subscribe: subscribeInboxFeeds,
 	newId: () => appSession.newOperationId()

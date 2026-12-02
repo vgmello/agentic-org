@@ -1,5 +1,4 @@
 import { formatUuidV7 } from '$lib/platform/http/clock';
-import { openMailboxCoverage } from '$lib/platform/http/open-mailbox';
 import { decodeAttachmentMetaList } from '$lib/platform/http/attachments-meta';
 import {
 	asApiErrorCode,
@@ -12,6 +11,7 @@ import type { InboxApi } from './api';
 import { requestAction } from './http-actions';
 import { appendPendingExternalAuth } from './http-external-auth';
 import { appendSnoozedChatItems } from './http-snoozed';
+import { extractMessageId, openMailboxCoverage } from './open-mailbox';
 import type { InboxAction, InboxItem, InboxKind, InboxPerson, InboxRequest } from './types';
 
 import { asNum, asRec, asStr, type Rec } from '$lib/platform/http/decode';
@@ -27,12 +27,6 @@ const msToIso = (v: unknown): string | undefined => {
 };
 const defaultNewId = () =>
 	formatUuidV7(Date.now(), globalThis.crypto.getRandomValues(new Uint8Array(10)));
-
-/** Extracts `<msg_id>` from a wire inbox reference (`<office_id>:msg:<msg_id>`). */
-export function extractMessageId(reference: string): string | undefined {
-	const match = /^[^:]+:msg:(.+)$/.exec(reference);
-	return match?.[1] || undefined;
-}
 
 const unreachableError = (message: string): AppError => ({
 	source: 'api',
@@ -314,7 +308,7 @@ export function createHttpInboxApi({
 			let reply: GatewayReply;
 			try {
 				const inboxPath = `/api/v1/organizations/${encodeURIComponent(organizationId)}/inbox`;
-				reply = await (signal ? http.read(inboxPath, signal) : http.read(inboxPath));
+				reply = await http.read(inboxPath, signal, { retainRefusalOnCancel: true });
 			} catch (err) {
 				if (signal?.aborted) throw err;
 				throw unreachableError('The Inbox could not be reached.');

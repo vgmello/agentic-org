@@ -1,8 +1,7 @@
 import type { AppError, OrgSnapshot } from '$lib/proto';
 import type { GatewayHttpTransport } from '$lib/platform/http/gateway-errors';
 import type { InboxApi } from '$lib/modules/inbox/api';
-import type { OpenMailboxCoverage } from '$lib/platform/http/open-mailbox';
-import type { InboxItem, SnoozedChatCoverage } from '$lib/modules/inbox';
+import type { InboxItem, OpenMailboxCoverage, SnoozedChatCoverage } from '$lib/modules/inbox';
 import type { OrgApi } from '$lib/modules/organization/api';
 import type { WorkItemsApi } from '$lib/modules/workitems/api';
 import { STATUS_WORD, TYPE_WORD, taskHref } from '$lib/modules/workitems/present';

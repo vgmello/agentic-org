@@ -1,5 +1,4 @@
-import { isOpenMailboxReference } from '$lib/platform/http/open-mailbox';
-import type { InboxItem } from '$lib/modules/inbox/types';
+import { isOpenMailboxReference, type InboxItem } from '$lib/modules/inbox';
 import { splitSafeHref } from '$lib/platform/http/safe-url';
 import type { ActivityRow } from './types';
 

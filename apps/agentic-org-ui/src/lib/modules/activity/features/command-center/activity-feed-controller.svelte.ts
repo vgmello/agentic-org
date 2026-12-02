@@ -7,8 +7,7 @@ import type {
 	ActivityRow
 } from '$lib/modules/activity/types';
 import { inboxApi as defaultInboxApi } from '$lib/modules/inbox/api';
-import type { OpenMailboxCoverage } from '$lib/platform/http/open-mailbox';
-import type { InboxItem, SnoozedChatCoverage } from '$lib/modules/inbox';
+import type { InboxItem, OpenMailboxCoverage, SnoozedChatCoverage } from '$lib/modules/inbox';
 import { ConversationAccess, type InboxPruning } from './conversation-access';
 import { ACTIVITY_FEED_LIMIT, FeedChannel, ReadGeneration } from './activity-feed-channel.svelte';
 import type { FeedPhase } from './assembly-model';

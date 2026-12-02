@@ -1,4 +1,8 @@
-import type { GatewayHttpTransport, GatewayReply } from '$lib/platform/http/gateway-errors';
+import type {
+	GatewayHttpTransport,
+	GatewayReply,
+	GatewayRequestOptions
+} from '$lib/platform/http/gateway-errors';
 import { asRec, asStr, type Rec } from '$lib/platform/http/decode';
 import type {
 	ChatAccepted,
@@ -77,7 +81,8 @@ export async function safeRead(
 ): Promise<Rec> {
 	let reply: GatewayReply;
 	try {
-		reply = await (signal ? http.read(path, signal) : http.read(path));
+		// A refusal the caller reports as a denial is evidence that outlives a cancel.
+		reply = await http.read(path, signal, onDenied && { retainRefusalOnCancel: true });
 	} catch (err) {
 		if (signal?.aborted) throw err;
 		throw { source: 'api', code: 'unavailable', message: fallbackMessage } satisfies ChatRefusal;
@@ -92,10 +97,11 @@ async function submitReply(
 	path: string,
 	body: unknown,
 	fallbackMessage: string,
-	signal?: AbortSignal
+	signal?: AbortSignal,
+	options?: GatewayRequestOptions
 ): Promise<GatewayReply> {
 	try {
-		return await (signal ? http.submit(path, body, signal) : http.submit(path, body));
+		return await http.submit(path, body, signal, options);
 	} catch (err) {
 		if (signal?.aborted) throw err;
 		throw { source: 'api', code: 'unavailable', message: fallbackMessage } satisfies ChatRefusal;
@@ -122,8 +128,10 @@ export async function readChatMessagesPage(
 	fallbackMessage: string,
 	signal?: AbortSignal
 ): Promise<{ messages: unknown[]; nextCursor: unknown } | undefined> {
-	const reply = await submitReply(http, path, body, fallbackMessage, signal);
 	// A terminal response remains evidence for this conversation after its consumer cancels.
+	const reply = await submitReply(http, path, body, fallbackMessage, signal, {
+		retainRefusalOnCancel: true
+	});
 	if (reply.status === 403 || reply.status === 404) return undefined;
 	signal?.throwIfAborted();
 	const result = unwrapChatReply(reply, fallbackMessage);

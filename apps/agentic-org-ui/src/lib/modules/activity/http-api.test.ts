@@ -337,7 +337,8 @@ describe('createHttpActivityApi', () => {
 		expect(submit).toHaveBeenCalledWith(
 			'/api/v1/organizations/org-1/chat/messages/list',
 			{ conversation: 'c-1', top_level_only: true, limit: 30 },
-			undefined
+			undefined,
+			{ retainRefusalOnCancel: true }
 		);
 		const entries = deriveStreamEntries(SNAPSHOT, page.rows, [], [], new Map(), new Set(), 'm-1');
 		expect(entries).toMatchObject([
@@ -450,12 +451,14 @@ describe('createHttpActivityApi', () => {
 			[
 				'/api/v1/organizations/org-1/chat/messages/list',
 				{ conversation: 'c-1', thread_id: 'root', limit: 30 },
-				signal
+				signal,
+				{ retainRefusalOnCancel: true }
 			],
 			[
 				'/api/v1/organizations/org-1/chat/messages/list',
 				{ conversation: 'c-1', thread_id: 'root', limit: 30, cursor: 51 },
-				signal
+				signal,
+				{ retainRefusalOnCancel: true }
 			]
 		]);
 		expect(older.messages.map(({ id }) => id)).toEqual(['root']);
@@ -646,15 +649,14 @@ describe('createHttpActivityApi', () => {
 			);
 			const api = createHttpActivityApi({
 				http: {
-					read: (path, signal) =>
+					read: (path, signal, options) =>
 						endpoint === 'inventory'
-							? json.read(path, signal, { retainRefusalOnCancel: true })
+							? json.read(path, signal, options)
 							: Promise.resolve({
 									status: 200,
 									body: { result: { conversations: [{ id: 'conv' }] } }
 								}),
-					submit: (path, body, signal) =>
-						json.submit(path, body, signal, { retainRefusalOnCancel: true })
+					submit: (path, body, signal, options) => json.submit(path, body, signal, options)
 				},
 				orgApi: { view: async () => ({ snapshot: SNAPSHOT }) as never },
 				workItemsApi: { queue: async () => ({ rows: [] }) as never },
@@ -706,7 +708,7 @@ describe('createHttpActivityApi', () => {
 				workItemsApi: { queue: async () => ({ rows: [] }) as never },
 				inboxApi: createHttpInboxApi({
 					http: {
-						read: (path, signal) => json.read(path, signal, { retainRefusalOnCancel: true }),
+						read: (path, signal, options) => json.read(path, signal, options),
 						submit: vi.fn()
 					}
 				}),

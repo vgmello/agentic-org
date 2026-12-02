@@ -1,6 +1,5 @@
 import { dayLabel, parseChatLocation } from '$lib/modules/messaging';
-import type { ChatMessage, Conversation } from '$lib/modules/messaging';
-import type { LinkedChatThread } from '$lib/modules/messaging/api';
+import type { ChatMessage, Conversation, LinkedChatThread } from '$lib/modules/messaging';
 import type { OrgSnapshot } from '$lib/proto';
 import { span } from '$lib/modules/work/time';
 import type { ChatLocation, PendingMessage } from './types';

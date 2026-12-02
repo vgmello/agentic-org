@@ -1,7 +1,6 @@
 import { appSession } from '$lib/platform/auth/app-session.svelte';
-import { asRec, asStr } from '$lib/platform/http/decode';
-import type { OpenMailboxCoverage } from '$lib/platform/http/open-mailbox';
 import { unavailableCall } from '$lib/platform/unavailable-api';
+import type { OpenMailboxCoverage } from '$lib/modules/inbox';
 import { inboxApi } from '$lib/modules/inbox/api';
 import { orgApi } from '$lib/modules/organization/api';
 import { workItemsApi } from '$lib/modules/workitems/api';
@@ -96,24 +95,9 @@ function subscribeActivityFeeds(
 
 const gatewayActivityApi = createHttpActivityApi({
 	http: {
-		read: (path, signal) =>
-			appSession
-				.controller()
-				.read(
-					path,
-					signal,
-					path.endsWith('/chat/conversations') ? { retainRefusalOnCancel: true } : undefined
-				),
-		submit: (path, body, signal) => {
-			const history = asRec(body);
-			const scopedHistory =
-				path.endsWith('/chat/messages/list') &&
-				asStr(history?.conversation) &&
-				(asStr(history?.thread_id) || history?.top_level_only === true);
-			return appSession
-				.controller()
-				.submit(path, body, signal, scopedHistory ? { retainRefusalOnCancel: true } : undefined);
-		}
+		read: (path, signal, options) => appSession.controller().read(path, signal, options),
+		submit: (path, body, signal, options) =>
+			appSession.controller().submit(path, body, signal, options)
 	},
 	orgApi,
 	workItemsApi,

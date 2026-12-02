@@ -1,19 +1,16 @@
 import { tick } from 'svelte';
 import { toast } from 'svelte-sonner';
-import type { LinkedChatThread } from '$lib/modules/messaging/api';
 import { toAppError } from '$lib/proto';
 import {
 	locate,
 	repliesTo,
 	type ChatCall,
 	type ChatMessage,
-	type ChatSnapshot,
 	type ChatState,
 	type ChatView
 } from '$lib/modules/messaging';
 import type { ChatApi } from '../../api';
 import type { ChatLocation, PendingMessage } from '../../types';
-import { linkedThreadIn } from '../../helpers';
 import { scrollMessageBelowStickyHeader } from './chat-scroll';
 
 export function buildChatPlaceUrl(
@@ -44,38 +41,6 @@ export interface ResolvedLocationTarget {
 	threadRoot?: string;
 	highlight?: string;
 	unresolvedMessage?: string;
-}
-
-export function findChatThreadRoot(
-	state: ChatState | undefined,
-	conversation: string | undefined,
-	root: string | undefined
-): ChatMessage | undefined {
-	if (!conversation || !root) return undefined;
-	return state?.messages.find(
-		(message) =>
-			message.id === root && message.conversation_id === conversation && !message.thread_root_id
-	);
-}
-
-export function needsLinkedThread(
-	state: ChatState,
-	root: ChatMessage | undefined,
-	thread: LinkedChatThread | undefined
-): boolean {
-	if (!thread) return false;
-	if (!root) return true;
-	const messageId = thread.messageId;
-	return Boolean(
-		messageId &&
-		messageId !== root.id &&
-		!state.messages.some(
-			(message) =>
-				message.id === messageId &&
-				message.conversation_id === thread.conversationId &&
-				message.thread_root_id === thread.rootId
-		)
-	);
 }
 
 export function resolveChatLocation(
@@ -114,87 +79,6 @@ export function resolveChatLocation(
 		query: loc.query ?? '',
 		threadRoot,
 		highlight: found.message?.id
-	};
-}
-
-export function linkedThreadErrorFor(
-	error: ChatSnapshot['linkedThreadError'],
-	search: string
-): string | undefined {
-	const thread = linkedThreadIn(search);
-	return thread &&
-		error?.conversationId === thread.conversationId &&
-		error.rootId === thread.rootId &&
-		error.messageId === thread.messageId
-		? error.message
-		: undefined;
-}
-
-export function retainChatHistory(
-	previous: ChatSnapshot | undefined,
-	next: ChatSnapshot,
-	thread?: LinkedChatThread
-): ChatSnapshot {
-	const errors = next.historyErrors;
-	if (!previous || !errors) return next;
-	const { state } = next;
-	const visible = new Set(state.conversations.map(({ id }) => id));
-	const fresh = new Set(state.messages.map(({ id }) => id));
-	const carried = previous.state.messages.filter((message) => {
-		const id = message.conversation_id;
-		if (!visible.has(id) || !Object.hasOwn(errors, id) || fresh.has(message.id)) return false;
-		return (
-			next.linkedThreadError ||
-			thread?.conversationId !== id ||
-			(message.thread_root_id ?? message.id) !== thread.rootId
-		);
-	});
-	const readAt = { ...state.read_at };
-	for (const id of Object.keys(errors)) {
-		if (visible.has(id) && !readAt[id] && previous.state.read_at[id])
-			readAt[id] = previous.state.read_at[id];
-	}
-	const carriedSenders = new Set(carried.map((message) => message.from));
-	const directory = new Map((next.directory ?? []).map((member) => [member.id, member]));
-	for (const member of previous.directory ?? []) {
-		if (carriedSenders.has(member.id) && !directory.has(member.id))
-			directory.set(member.id, member);
-	}
-	return {
-		...next,
-		directory: [...directory.values()],
-		state: {
-			...state,
-			seq: Math.max(state.seq, previous.state.seq),
-			messages: [...carried, ...state.messages],
-			read_at: readAt
-		}
-	};
-}
-
-export function removeChatConversation(snapshot: ChatSnapshot, id: string): ChatSnapshot {
-	const state = snapshot.state;
-	const readAt = { ...state.read_at };
-	delete readAt[id];
-	const historyErrors = { ...snapshot.historyErrors };
-	delete historyErrors[id];
-	return {
-		...snapshot,
-		listedConversationIds: snapshot.listedConversationIds?.filter((item) => item !== id),
-		historyErrors,
-		linkedThreadError:
-			snapshot.linkedThreadError?.conversationId === id ? undefined : snapshot.linkedThreadError,
-		state: {
-			...state,
-			conversations: state.conversations.filter((item) => item.id !== id),
-			messages: state.messages.filter((item) => item.conversation_id !== id),
-			mutes: state.mutes.filter((item) => item.conversation_id !== id),
-			typing: state.typing.filter((item) => item.conversation_id !== id),
-			read_at: readAt,
-			applied: Object.fromEntries(
-				Object.entries(state.applied).filter(([, receipt]) => receipt.conversation_id !== id)
-			)
-		}
 	};
 }
 

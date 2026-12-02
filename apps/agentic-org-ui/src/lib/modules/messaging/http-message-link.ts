@@ -1,5 +1,6 @@
 import { asNum, asRec, asStr } from '$lib/platform/http/decode';
 import { unwrapGatewayResult, type GatewayHttpTransport } from '$lib/platform/http/gateway-errors';
+import { chatThreadRootId } from '$lib/proto-chat';
 import { mapMessage } from './http-wire';
 import type { LinkedChatThread } from './types';
 
@@ -21,7 +22,14 @@ export async function resolveChatMessageLink(
 		limit: number
 	) => {
 		signal.throwIfAborted();
-		const reply = await http.submit(path, { ...target, limit, headers_only: true }, signal);
+		const body = { ...target, limit, headers_only: true };
+		// Only a conversation page reports its refusal as a denial, which then outlives a cancel.
+		const reply = await http.submit(
+			path,
+			body,
+			signal,
+			'conversation' in target ? { retainRefusalOnCancel: true } : undefined
+		);
 		const denied = reply.status === 403 || reply.status === 404;
 		if (denied && 'conversation' in target) onConversationDenied?.(target.conversation);
 		signal.throwIfAborted();
@@ -42,7 +50,11 @@ export async function resolveChatMessageLink(
 	if (
 		probe.messages.some((value) => {
 			const row = asRec(value);
-			return asStr(row?.conversation_id) === conversationId && asStr(row?.thread_id) === messageId;
+			return (
+				row !== undefined &&
+				asStr(row.conversation_id) === conversationId &&
+				(chatThreadRootId(row) ?? row.id) === messageId
+			);
 		})
 	) {
 		return { conversationId, rootId: messageId, messageId };

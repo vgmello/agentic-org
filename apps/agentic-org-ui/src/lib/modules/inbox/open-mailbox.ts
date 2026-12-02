@@ -2,8 +2,14 @@ import { asNum, asRec, asStr } from '$lib/platform/http/decode';
 
 const OWNER_INBOX_CANDIDATE_LIMIT = 51;
 
+/** Extracts `<msg_id>` from a wire inbox reference (`<office_id>:msg:<msg_id>`). */
+export function extractMessageId(reference: string): string | undefined {
+	const match = /^[^:]+:msg:(.+)$/.exec(reference);
+	return match?.[1] || undefined;
+}
+
 export function isOpenMailboxReference(reference: string): boolean {
-	return /^[^:]+:msg:.+$/.test(reference);
+	return extractMessageId(reference) !== undefined;
 }
 
 /** Raw Open Inbox visibility. A truncated listing covers only rows newer than its last timestamp. */

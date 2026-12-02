@@ -49,6 +49,7 @@ export type {
 	ChatSnapshot,
 	ChatState,
 	Conversation,
+	LinkedChatThread,
 	MuteMode,
 	QuestionAnswer,
 	Reaction

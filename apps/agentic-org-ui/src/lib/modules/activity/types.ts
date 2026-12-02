@@ -123,7 +123,7 @@ export interface ActivityPage {
 	inventoryDenied?: boolean;
 	/** Conversations denied by a message read after the Office listing. */
 	deniedConversationIds?: readonly string[];
-	openMailbox?: import('$lib/platform/http/open-mailbox').OpenMailboxCoverage;
+	openMailbox?: import('$lib/modules/inbox').OpenMailboxCoverage;
 	snoozedChat?: import('$lib/modules/inbox').SnoozedChatCoverage;
 }
 

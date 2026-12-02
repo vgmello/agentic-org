@@ -6,10 +6,9 @@ import type {
 	ActivityQuery,
 	ActivityRow
 } from '$lib/modules/activity/types';
-import type { InboxItem, SnoozedChatCoverage } from '$lib/modules/inbox';
+import type { InboxItem, OpenMailboxCoverage, SnoozedChatCoverage } from '$lib/modules/inbox';
 import { createSessionJsonRequests } from '$lib/platform/auth/session-http-helpers';
 import { createJsonHttp } from '$lib/platform/http/json-http';
-import type { OpenMailboxCoverage } from '$lib/platform/http/open-mailbox';
 import type { OrgSnapshot } from '$lib/proto';
 import { createHttpActivityApi } from '../../http-api';
 import { ActivityFeedController } from './activity-feed-controller.svelte';
@@ -969,12 +968,8 @@ describe('ActivityFeedController request cancellation', () => {
 		const ctrl = new ActivityFeedController({
 			activityApi: createHttpActivityApi({
 				http: {
-					read: (path, signal) =>
-						json.read(path, signal, {
-							retainRefusalOnCancel: path.endsWith('/chat/conversations')
-						}),
-					submit: (path, body, signal) =>
-						json.submit(path, body, signal, { retainRefusalOnCancel: true })
+					read: (path, signal, options) => json.read(path, signal, options),
+					submit: (path, body, signal, options) => json.submit(path, body, signal, options)
 				},
 				orgApi: {
 					view: () =>
