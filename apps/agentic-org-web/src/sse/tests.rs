@@ -331,4 +331,8 @@ fn organization_resume_cursor_yields_its_sequence_only_for_the_same_organization
     assert_eq!(parse_org_cursor_seq(&cursor, "org-2"), None);
     let live = ResumeCursor::parse("org:org-1:live".to_owned()).unwrap();
     assert_eq!(parse_org_cursor_seq(&live, "org-1"), None);
+    let msg = ResumeCursor::parse("msg:org-1:7".to_owned()).unwrap();
+    assert_eq!(parse_msg_cursor_seq(&msg, "org-1"), Some(7));
+    assert_eq!(parse_msg_cursor_seq(&msg, "org-2"), None);
+    assert_eq!(parse_msg_cursor_seq(&cursor, "org-1"), None);
 }

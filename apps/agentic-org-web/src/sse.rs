@@ -132,6 +132,7 @@ pub struct OfficePollTarget {
     pub office_id: String,
     pub auth: BrowserAuth,
     pub initial_org_seq: Option<u64>,
+    pub initial_live_seq: Option<u64>,
 }
 
 /// Parses an organization resume cursor (`org:<org_id>:<epoch>:<seq>`) into its `seq`.
@@ -141,6 +142,14 @@ pub fn parse_org_cursor_seq(cursor: &ResumeCursor, org_id: &str) -> Option<u64> 
         parts[3].parse::<u64>().ok()
     } else {
         None
+    }
+}
+
+/// Parses a messaging resume cursor (`msg:<org_id>:<seq>`) into its `seq`.
+pub fn parse_msg_cursor_seq(cursor: &ResumeCursor, org_id: &str) -> Option<u64> {
+    match cursor.as_str().split(':').collect::<Vec<_>>().as_slice() {
+        ["msg", org, seq] if *org == org_id => seq.parse().ok(),
+        _ => None,
     }
 }
 

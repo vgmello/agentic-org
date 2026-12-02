@@ -493,7 +493,7 @@ fn b6_subscribe_org_changes_presence_header_only_messages_and_inbox_hints() {
 }
 
 /// A first load reports the organization feed position it read. A change committed after that
-/// load replays to a poll from the position, with no snapshot required (`TASK-337`).
+/// load, and a message sent after it, replay to a poll from those positions (`TASK-337`).
 #[test]
 fn a_change_after_the_first_load_replays_from_its_org_position() {
     let fx = LiveOfficeFixture::start();
@@ -524,13 +524,37 @@ fn a_change_after_the_first_load_replays_from_its_org_position() {
         )
         .unwrap(),
     );
+    let hr_binding = fx.issue_binding_for(&fx.hr_id);
+    let hr_client = org_client::Client::connect(&fx.socket).unwrap();
+    hr_client
+        .call::<MsgBind>(&MsgBindParams::member_with_token(
+            fx.hr_id.clone(),
+            hr_binding.session_token.clone().unwrap(),
+        ))
+        .unwrap();
+    let msg_id = uuidv7(22);
+    hr_client
+        .call::<ChatSend>(&ChatSendParams {
+            id: msg_id.clone(),
+            to: fx.owner_id.clone(),
+            kind: "msg".into(),
+            priority: None,
+            subject: None,
+            body: "sent during the first load".into(),
+            meta: Meta::new(),
+            reply_to: None,
+            also_in_channel: false,
+            reason: None,
+            attachment_ids: Vec::new(),
+        })
+        .unwrap();
     let poll: org_proto::chat::ChatEventsPollResult = serde_json::from_value(owner(
         3,
         Request::new::<ChatEventsPoll>(
             3,
             &ChatEventsPollParams {
                 after_org_seq: Some(load.org_position.seq),
-                after_live_seq: None,
+                after_live_seq: Some(load.messaging_seq),
                 after_presence_seq: None,
                 wait_ms: None,
             },
@@ -543,6 +567,8 @@ fn a_change_after_the_first_load_replays_from_its_org_position() {
         .org_changes
         .iter()
         .any(|c| c.command_id == cmd_id && c.position.seq > load.org_position.seq));
+    assert!(!poll.live_lost);
+    assert!(poll.messages_received.iter().any(|m| m.header.id == msg_id));
 }
 
 #[test]

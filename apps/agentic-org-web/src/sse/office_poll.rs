@@ -32,7 +32,7 @@ pub(super) async fn poll_office_loop(
     tx: mpsc::Sender<StreamInput>,
 ) {
     let mut after_org = target.initial_org_seq;
-    let mut after_live: Option<u64> = None;
+    let mut after_live = target.initial_live_seq;
     let mut after_presence: Option<u64> = None;
     let mut first = true;
     loop {

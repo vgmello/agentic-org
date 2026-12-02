@@ -406,6 +406,9 @@ pub struct ChatConversationsResult {
     pub conversations: Vec<ConversationSummary>,
     /// Organization feed position of this read; subscribe from it to replay later changes.
     pub org_position: crate::org::Position,
+    /// Messaging feed position sampled before this read; subscribe from it to replay later
+    /// messages. The office server sets it; the store read leaves it zero.
+    pub messaging_seq: u64,
 }
 
 impl Call for ChatConversations {
