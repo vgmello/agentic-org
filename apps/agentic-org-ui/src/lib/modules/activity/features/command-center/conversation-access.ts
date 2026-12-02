@@ -62,7 +62,7 @@ export class ConversationAccess {
 		return read > this.scopeStartedAfter;
 	}
 
-	isFresh(read: number): boolean {
+	private isFresh(read: number): boolean {
 		return read > this.deniedThrough;
 	}
 
@@ -274,7 +274,7 @@ export class ConversationAccess {
 	}
 
 	/** Returns whether the fresh listing grants access to any previously unavailable conversation. */
-	reconcile(
+	private reconcile(
 		read: number,
 		ids: readonly string[],
 		confirmedHistory: readonly string[] = ids

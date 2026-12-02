@@ -1,4 +1,5 @@
 import { NotDispatchedError } from './errors';
+import { isRefusalStatus } from './gateway-errors';
 import { readRegister, readSignIn } from './wire';
 
 type JsonRequest = {
@@ -180,7 +181,7 @@ function createBoundedJsonHttp(
 						if (controller.signal.aborted) throw controller.signal.reason;
 						throw new Error('Expected JSON');
 					}
-					if (retainRefusalOnCancel && (response.status === 403 || response.status === 404))
+					if (retainRefusalOnCancel && isRefusalStatus(response.status))
 						observedRefusal = { status: response.status, body: undefined };
 					const reader = response.body?.getReader();
 					if (!reader) throw new Error('Missing JSON body');

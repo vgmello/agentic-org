@@ -172,11 +172,10 @@
 	function loadChoices() {
 		const owner = draft;
 		const orgId = organizationId;
-		const generation = appSession.sessionGeneration;
 		return owner.loadChoices(
-			() => workItemsApi.choices(orgId),
+			(signal) => workItemsApi.choices(orgId, signal),
 			() => projectId,
-			() => draft === owner && inCaptureScope(orgId, generation)
+			() => draft === owner && inCaptureScope(orgId)
 		);
 	}
 
@@ -192,6 +191,7 @@
 		stopSessionEnd();
 		stopSaved?.();
 		mounted = false;
+		draft.dispose();
 		if (captureKey === undefined || !captureAttempts?.contains(draft)) draft.clearFiles();
 	});
 
@@ -208,7 +208,7 @@
 		const key = captureKey;
 		const attached = () =>
 			open && draft === owner && captureKey === key && inCaptureScope(orgId, generation);
-		return reserveCaptureWrite(owner, orgId, key, attached, captureAttempts);
+		return reserveCaptureWrite(owner, orgId, key, attached, captureAttempts, oncreated);
 	}
 
 	function clearAttachments() {
@@ -389,7 +389,7 @@
 			if (!current()) return;
 			owner.unconfirmedCreate = undefined;
 			const remainder = await persistDraftSteps(orgId, created.id, stepsToAttach, attached);
-			if (!current() || (remainder && write.preserveChecklist(created.ref, remainder))) return;
+			if (!current() || (remainder && write.preserveChecklist(created, remainder))) return;
 			const message = formatCreatedToast(owner.type, created.ref, owner.choices, owner.assigneeId);
 			if (!write.saved(message)) return;
 			toast.success(message);
@@ -425,7 +425,7 @@
 			if (!current()) return;
 			if (res.state === 'applied') {
 				owner.unconfirmedCreate = undefined;
-				if (write.preserveChecklist(res.ref, { steps: owner.checklistInput })) return;
+				if (write.preserveChecklist(res, { steps: owner.checklistInput })) return;
 				const message = `${TYPE_WORD[owner.type]} ${res.ref} saved.`;
 				if (!write.saved(message)) return;
 				open = false;

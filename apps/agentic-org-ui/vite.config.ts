@@ -63,6 +63,14 @@ export default defineConfig(({ command, mode, isPreview }) => {
 			...(command === 'serve' && mode === 'e2e' && !isPreview ? [testComposition()] : [])
 		],
 		build: { assetsInlineLimit: 0 },
+		// Vitest's client environment (`vitest-client-environment.ts`) must load Svelte's client runtime.
+		...(process.env.VITEST
+			? {
+					environments: {
+						client: { resolve: { conditions: ['module', 'browser', 'development|production'] } }
+					}
+				}
+			: {}),
 		test: { include: ['src/**/*.{test,spec}.{js,ts}'], environment: 'node' }
 	};
 });

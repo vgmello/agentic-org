@@ -29,6 +29,11 @@ export function asApiErrorCode(code: unknown): ApiErrorCode {
 	return typeof code === 'string' && KNOWN_CODES.has(code) ? (code as ApiErrorCode) : 'unknown';
 }
 
+/** A 403 or 404: the gateway refused access to, or hid, the resource. */
+export function isRefusalStatus(status: number): status is 403 | 404 {
+	return status === 403 || status === 404;
+}
+
 export function gatewayStatusCode(status: number): ApiErrorCode {
 	if (status === 401 || status === 403) return 'not_authorized';
 	if (status === 404) return 'not_found';

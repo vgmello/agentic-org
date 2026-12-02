@@ -337,7 +337,7 @@ describe('createHttpActivityApi', () => {
 		expect(submit).toHaveBeenCalledWith(
 			'/api/v1/organizations/org-1/chat/messages/list',
 			{ conversation: 'c-1', top_level_only: true, limit: 30 },
-			undefined,
+			expect.any(AbortSignal),
 			{ retainRefusalOnCancel: true }
 		);
 		const entries = deriveStreamEntries(SNAPSHOT, page.rows, [], [], new Map(), new Set(), 'm-1');
@@ -466,8 +466,8 @@ describe('createHttpActivityApi', () => {
 		expect(older.ownerMayReply).toBe(false);
 	});
 
-	it('forwards the feed AbortSignal to every read it starts, down to the HTTP transport', async () => {
-		const { signal } = new AbortController();
+	it('aborts every read a feed starts, down to the HTTP transport, when its signal aborts', async () => {
+		const caller = new AbortController();
 		const seen: [string, AbortSignal | undefined][] = [];
 		const http = {
 			read: async (path: string, readSignal?: AbortSignal) => {
@@ -491,26 +491,55 @@ describe('createHttpActivityApi', () => {
 				}
 			},
 			workItemsApi: {
-				queue: async (_id, _scope, queueSignal) => {
+				queue: (_id, _scope, queueSignal) => {
 					seen.push(['work queue', queueSignal]);
-					return { rows: [] } as never;
+					return new Promise<never>((_, reject) =>
+						queueSignal?.addEventListener('abort', () => reject(queueSignal.reason))
+					);
 				}
 			},
 			inboxApi: createHttpInboxApi({ http })
 		});
 
-		await api.feed('org-1', { kind: 'all' }, 50, signal);
-		const requests = seen.map(([label]) => label);
-		expect(requests).toEqual(
-			expect.arrayContaining([
-				'organization view',
-				'work queue',
-				'GET /api/v1/organizations/org-1/inbox',
-				'GET /api/v1/organizations/org-1/chat/conversations',
-				'POST /api/v1/organizations/org-1/chat/messages/list'
-			])
+		const pending = api.feed('org-1', { kind: 'all' }, 50, caller.signal);
+		await vi.waitFor(() =>
+			expect(seen.map(([label]) => label)).toEqual(
+				expect.arrayContaining([
+					'organization view',
+					'work queue',
+					'GET /api/v1/organizations/org-1/inbox',
+					'GET /api/v1/organizations/org-1/chat/conversations',
+					'POST /api/v1/organizations/org-1/chat/messages/list'
+				])
+			)
 		);
-		for (const [label, forwarded] of seen) expect(forwarded, label).toBe(signal);
+		caller.abort();
+		await expect(pending).rejects.toThrow();
+		for (const [label, forwarded] of seen) expect(forwarded?.aborted, label).toBe(true);
+	});
+
+	it('serves the main and Decisions feeds started in one task from one collection', async () => {
+		const view = vi.fn(async () => ({ snapshot: SNAPSHOT }) as never);
+		const api = createHttpActivityApi({
+			http: {
+				read: async () => ({ status: 200, body: { ok: true, result: { conversations: [] } } }),
+				submit: async () => ({ status: 200, body: { ok: true, result: { messages: [] } } })
+			},
+			orgApi: { view },
+			workItemsApi: { queue: async () => ({ rows: [TASK_ROW] }) as never },
+			inboxApi: { list: async () => [INBOX_ITEM] }
+		});
+		const main = new AbortController();
+		const [all, decisions] = await Promise.all([
+			api.feed('org-1', { kind: 'all' }, 50, main.signal),
+			api.feed('org-1', { kind: 'decision' }, 50, new AbortController().signal)
+		]);
+		expect(view).toHaveBeenCalledOnce();
+		expect(all.rows.map(({ id }) => id)).toEqual(['work:task-1:2']);
+		expect(decisions.rows.map(({ id }) => id)).toEqual(['inbox:in-1']);
+
+		await api.feed('org-1', { kind: 'all' }, 50);
+		expect(view).toHaveBeenCalledTimes(2);
 	});
 
 	it.each([403, 404, 503])(

@@ -1,7 +1,8 @@
-import type {
-	GatewayHttpTransport,
-	GatewayReply,
-	GatewayRequestOptions
+import {
+	isRefusalStatus,
+	type GatewayHttpTransport,
+	type GatewayReply,
+	type GatewayRequestOptions
 } from '$lib/platform/http/gateway-errors';
 import { asRec, asStr, type Rec } from '$lib/platform/http/decode';
 import type {
@@ -87,7 +88,7 @@ export async function safeRead(
 		if (signal?.aborted) throw err;
 		throw { source: 'api', code: 'unavailable', message: fallbackMessage } satisfies ChatRefusal;
 	}
-	if (reply.status === 403 || reply.status === 404) onDenied?.();
+	if (isRefusalStatus(reply.status)) onDenied?.();
 	signal?.throwIfAborted();
 	return unwrapChatReply(reply, fallbackMessage);
 }
@@ -132,7 +133,7 @@ export async function readChatMessagesPage(
 	const reply = await submitReply(http, path, body, fallbackMessage, signal, {
 		retainRefusalOnCancel: true
 	});
-	if (reply.status === 403 || reply.status === 404) return undefined;
+	if (isRefusalStatus(reply.status)) return undefined;
 	signal?.throwIfAborted();
 	const result = unwrapChatReply(reply, fallbackMessage);
 	if (!Array.isArray(result.messages))

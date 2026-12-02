@@ -133,14 +133,13 @@ export class ChatLocationController {
 		this.#request = request;
 		this.#status = 'opening';
 		const org = this.opts.organizationId();
-		const generation = appSession.sessionGeneration;
+		const stopSessionEnd = appSession.onSessionEnded(() => this.cancel());
 		const current = () => {
 			const loc = urlLocation(this.search);
 			return (
 				this.#request === request &&
 				!request.signal.aborted &&
 				org === this.opts.organizationId() &&
-				generation === appSession.sessionGeneration &&
 				loc.message === target.id &&
 				loc.conversation === target.conversation &&
 				!loc.thread
@@ -160,6 +159,7 @@ export class ChatLocationController {
 		} catch {
 			if (current()) this.#status = 'retry';
 		} finally {
+			stopSessionEnd();
 			if (this.#request === request) this.#request = undefined;
 		}
 	}

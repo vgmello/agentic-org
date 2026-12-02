@@ -8,8 +8,9 @@ import { STATUS_WORD, TYPE_WORD, taskHref } from '$lib/modules/workitems/present
 import type { TaskRow } from '$lib/modules/workitems/types';
 import type { ActivityApi } from './api';
 import { matchesQuery } from './filter';
-import { inboxConversationId, openMailboxRecord } from './conversation-identity';
+import { chatRowId, inboxConversationId, openMailboxRecord } from './conversation-identity';
 import { readChatFeed, type WireConversation, type WireMessage } from './http-chat';
+import { createSameTaskReads } from './same-task-reads';
 import type {
 	ActivityAction,
 	ActivityActor,
@@ -160,7 +161,7 @@ function buildChatRows(
 			thread: threadId
 		});
 		return {
-			id: `chat:${msg.id}`,
+			id: chatRowId(msg.id),
 			at: msg.at,
 			actor,
 			kind: 'conversation',
@@ -255,6 +256,16 @@ export function createHttpActivityApi(deps: HttpActivityApiDeps): ActivityApi {
 		};
 	}
 
+	// A live event refreshes the main and Decisions feeds in one task; they share one collection.
+	const feedReads = createSameTaskReads<
+		Awaited<ReturnType<typeof collectRows>>,
+		{
+			signal?: AbortSignal;
+			onOpenMailboxDenied?: (coverage: OpenMailboxCoverage) => void;
+			onChatAccess?: (observation: ActivityChatAccess) => void;
+		}
+	>();
+
 	return Object.freeze<ActivityApi>({
 		async feed(
 			organizationId: string,
@@ -274,7 +285,27 @@ export function createHttpActivityApi(deps: HttpActivityApiDeps): ActivityApi {
 				deniedConversationIds,
 				openMailbox,
 				snoozedChat
-			} = await collectRows(organizationId, query, signal, onOpenMailboxDenied, onChatAccess);
+			} = await feedReads(
+				JSON.stringify([
+					organizationId,
+					query.team,
+					query.member,
+					query.project,
+					!onOpenMailboxDenied,
+					!onChatAccess
+				]),
+				{ signal, onOpenMailboxDenied, onChatAccess },
+				(shared, callers) =>
+					collectRows(
+						organizationId,
+						query,
+						shared,
+						onOpenMailboxDenied &&
+							((coverage) => callers.forEach((caller) => caller.onOpenMailboxDenied?.(coverage))),
+						onChatAccess &&
+							((observation) => callers.forEach((caller) => caller.onChatAccess?.(observation)))
+					)
+			);
 			const matching = rows.filter((row) => matchesQuery(row, query));
 			return {
 				rows: matching.slice(0, limit),

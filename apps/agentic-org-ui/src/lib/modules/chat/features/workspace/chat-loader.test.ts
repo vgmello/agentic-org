@@ -92,7 +92,10 @@ describe('createChatSnapshotLoader', () => {
 			source: 'inbox'
 		});
 		const conversation = buildChatPlaceUrl(normalized, view, undefined, '');
-		expect(Object.fromEntries(conversation.searchParams)).toEqual({ c: 'conv', source: 'inbox' });
+		expect(Object.fromEntries(conversation.searchParams)).toEqual({
+			c: 'conv',
+			source: 'inbox'
+		});
 	});
 
 	it('keeps Retry scoped to the exact message anchor in a held thread', () => {
@@ -105,6 +108,115 @@ describe('createChatSnapshotLoader', () => {
 		expect(linkedThreadErrorFor(error, '?c=conv&thread=root&m=first')).toBe('Office busy');
 		expect(linkedThreadErrorFor(error, '?c=conv&thread=root&m=second')).toBeUndefined();
 		expect(linkedThreadErrorFor(error, '?c=conv&thread=root')).toBeUndefined();
+	});
+
+	it('keeps the composer when a refresh fails while the open thread is already held', async () => {
+		const root = {
+			id: 'root',
+			conversation_id: 'conv',
+			from: 'sender',
+			kind: 'msg',
+			body: 'root',
+			created_at: '2026-11-25T13:00:00Z'
+		} as const;
+		const held: ChatSnapshot = {
+			sample: false,
+			office_running: true,
+			state: { ...emptyChat(), messages: [root] },
+			listedConversationIds: ['conv']
+		};
+		let snap: ChatSnapshot | undefined;
+		const snapshot = vi
+			.fn<ChatApi['snapshot']>()
+			.mockResolvedValueOnce(held)
+			.mockRejectedValue(new Error('Office busy'));
+		const onSnapshot = vi.fn((next: ChatSnapshot) => (snap = next));
+		const loader = createChatSnapshotLoader({
+			chatApi: { snapshot },
+			getOrganizationId: () => 'org-1',
+			getLinkedThread: () => linkedThreadIn('?c=conv&thread=root'),
+			getSnapshot: () => snap,
+			onSnapshot,
+			onError: vi.fn()
+		});
+		await expect(loader.load()).resolves.toBe(true);
+		onSnapshot.mockClear();
+		await expect(loader.load()).resolves.toBe(false);
+		expect(onSnapshot).not.toHaveBeenCalled();
+		expect(snap?.linkedThreadError).toBeUndefined();
+	});
+
+	it('keeps the composer when a refresh lists but cannot read the already held thread', async () => {
+		let failing = false;
+		const ok = (result: unknown) => ({ status: 200, body: { result } });
+		const api = createHttpChatApi({
+			http: {
+				read: async (path) =>
+					path.endsWith('/conversations')
+						? ok({ conversations: [{ id: 'conv' }] })
+						: ok({ channels: [] }),
+				submit: async () =>
+					failing
+						? { status: 503, body: {} }
+						: ok({ messages: [{ id: 'root', conversation_id: 'conv' }] })
+			}
+		});
+		let snap: ChatSnapshot | undefined;
+		const loader = createChatSnapshotLoader({
+			chatApi: api,
+			getOrganizationId: () => 'org-1',
+			getLinkedThread: () => linkedThreadIn('?c=conv&thread=root'),
+			getSnapshot: () => snap,
+			onSnapshot: (next) => (snap = next),
+			onError: vi.fn()
+		});
+		await expect(loader.load()).resolves.toBe(true);
+		failing = true;
+		await expect(loader.load()).resolves.toBe(true);
+		expect(snap?.historyErrors).toHaveProperty('conv');
+		expect(snap?.state.messages.map(({ id }) => id)).toEqual(['root']);
+		expect(snap?.linkedThreadError).toBeUndefined();
+		loader.dispose();
+	});
+
+	it('keeps a held older thread when only its thread page fails on refresh', async () => {
+		let failing = false;
+		const ok = (result: unknown) => ({ status: 200, body: { result } });
+		const api = createHttpChatApi({
+			http: {
+				read: async (path) =>
+					path.endsWith('/conversations')
+						? ok({ conversations: [{ id: 'conv' }] })
+						: ok({ channels: [] }),
+				submit: async (_path, body) => {
+					if (!(body as { thread_id?: string }).thread_id)
+						return ok({ messages: [{ id: 'newer', conversation_id: 'conv' }] });
+					if (failing) return { status: 503, body: {} };
+					return ok({
+						messages: [
+							{ id: 'root', conversation_id: 'conv' },
+							{ id: 'reply', conversation_id: 'conv', thread_id: 'root' }
+						]
+					});
+				}
+			}
+		});
+		let snap: ChatSnapshot | undefined;
+		const loader = createChatSnapshotLoader({
+			chatApi: api,
+			getOrganizationId: () => 'org-1',
+			getLinkedThread: () => linkedThreadIn('?c=conv&thread=root'),
+			getSnapshot: () => snap,
+			onSnapshot: (next) => (snap = next),
+			onError: vi.fn()
+		});
+		await expect(loader.load()).resolves.toBe(true);
+		failing = true;
+		await expect(loader.load()).resolves.toBe(true);
+		expect(snap?.historyErrors).toBeUndefined();
+		expect(snap?.state.messages.map(({ id }) => id).sort()).toEqual(['newer', 'reply', 'root']);
+		expect(snap?.linkedThreadError).toBeUndefined();
+		loader.dispose();
 	});
 
 	it('reports scoped refusals during a failed refresh and fences an aborted refusal', async () => {
@@ -153,7 +265,12 @@ describe('createChatSnapshotLoader', () => {
 			office_running: true,
 			state: {
 				...emptyChat(),
-				conversations: ids.map((id) => ({ id, kind: 'channel', members: [], created_at })),
+				conversations: ids.map((id) => ({
+					id,
+					kind: 'channel',
+					members: [],
+					created_at
+				})),
 				messages: ids.map((id) => ({
 					id: 'message-' + id,
 					conversation_id: id,
@@ -231,7 +348,9 @@ describe('createChatSnapshotLoader', () => {
 				submit: async (_path, body) => {
 					const { conversation } = body as { conversation: string };
 					if (conversation === 'selected' && ++selectedReads === 2) return refusal.promise;
-					return ok({ messages: [{ id: conversation, conversation_id: conversation }] });
+					return ok({
+						messages: [{ id: conversation, conversation_id: conversation }]
+					});
 				}
 			}
 		});
@@ -254,7 +373,10 @@ describe('createChatSnapshotLoader', () => {
 		expect(current?.state.messages.map(({ id }) => id)).toEqual(['selected', 'independent']);
 
 		refusal.resolve({ status: 404, body: {} });
-		await expect(shell).rejects.toMatchObject({ code: 'unavailable' });
+		// The superseded shell read restarts once; its fresh history does not re-notify the mount.
+		await expect(shell).resolves.toMatchObject({
+			listedConversationIds: ['selected', 'independent']
+		});
 		expect(withdraw).toHaveBeenCalledExactlyOnceWith('selected');
 		expect(current?.state.conversations.map(({ id }) => id)).toEqual(['independent']);
 		expect(current?.state.messages.map(({ id }) => id)).toEqual(['independent']);

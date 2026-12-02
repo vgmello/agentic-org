@@ -40,7 +40,7 @@
 		normalizeRef,
 		titleError
 	} from '../../present';
-	import type { Choices, CloseAs, TaskDetail, TaskStatus } from '../../types';
+	import type { CloseAs, TaskDetail, TaskStatus } from '../../types';
 	import WorkIcon from '../../components/WorkIcon.svelte';
 	import StatusBadge from '../../components/StatusBadge.svelte';
 	import BudgetChip from '../../components/BudgetChip.svelte';
@@ -99,7 +99,7 @@
 	}
 
 	const taskRead = new Resource<LookupResult>(() => fetchTask());
-	const choicesRead = new Resource<Choices>(() => workItemsApi.choices(organizationId));
+	const choicesRead = new Resource((signal) => workItemsApi.choices(organizationId, signal));
 	const choices = $derived(choicesRead.data ?? null);
 
 	// Edit title/description state

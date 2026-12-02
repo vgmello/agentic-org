@@ -29,8 +29,7 @@ import {
 	deriveDecisionStreamEntries,
 	deriveStreamEntries,
 	filterStreamEntries,
-	groupStreamEntriesByDay,
-	mergeLiveActivityRows
+	groupStreamEntriesByDay
 } from './assembly-stream';
 import type {
 	ActivityCommandCenterModel,
@@ -58,7 +57,6 @@ export {
 	isActionableWorkItem,
 	isExcludedTerminalItem,
 	isPipelineMerged,
-	mergeLiveActivityRows,
 	workItemHref
 };
 
