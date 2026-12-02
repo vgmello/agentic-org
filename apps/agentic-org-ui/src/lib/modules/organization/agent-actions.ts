@@ -1,5 +1,5 @@
 import { isBuiltInAgent, toAppError } from '$lib/proto';
-import type { AgentRuntime, AppError, Member, RunMode, Schedule } from '$lib/proto';
+import type { AgentRuntime, AppError, Member, RunMode } from '$lib/proto';
 import { newStableId } from './commands';
 import type { OrgSession } from './session';
 
@@ -205,12 +205,11 @@ export async function updateAgent(
 	});
 }
 
-/** Change how an agent runs (RUN-1): a mode, with a schedule for a scheduled one; none means a person starts it. */
+/** Change how an agent runs (RUN-1): a mode; none means a person starts it. */
 export async function setRunMode(
 	api: OrgSession,
 	memberId: string,
 	mode: RunMode | undefined,
-	schedule?: Schedule,
 	seenVersion?: number
 ): Promise<void> {
 	const m = await currentMember(api, memberId, seenVersion);
@@ -219,8 +218,7 @@ export async function setRunMode(
 		params: {
 			member_id: memberId,
 			expected_version: m.version,
-			...(mode ? { run_mode: mode } : {}),
-			...(mode === 'scheduled' && schedule ? { schedule } : {})
+			...(mode ? { run_mode: mode } : {})
 		}
 	});
 }

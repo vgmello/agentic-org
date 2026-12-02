@@ -62,6 +62,13 @@ const OFFICE_LOCAL_COMPANIONS: [(&str, CompanionKind); 19] = [
     ("local-execution", CompanionKind::Folder),
     ("invitations", CompanionKind::Folder),
     ("tls", CompanionKind::Folder),
+    // Nothing reads or writes these three files (office Git credentials live under
+    // `<office folder>/git-credentials/`), but they are the explicit office-local `security`
+    // declaration: `office_local_entries` turns them into the `security` folder, which the
+    // agent sandbox pre-creates and masks whole because it holds the CA key
+    // (`ca-key.v1.json`). `security` itself can't be listed here: that would also exclude the
+    // CA key from store rebuilds, which read and check it. Separating sandbox masks from store
+    // exclusions is TASK-329.
     ("security/git-https-helper", CompanionKind::File),
     ("security/git-ssh-key", CompanionKind::File),
     ("security/git-known-hosts", CompanionKind::File),

@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::projects::RepoSpec;
-use super::structure::{AgentProfile, AgentRuntime, AgentStatus, Position, RunMode, Schedule};
+use super::structure::{AgentProfile, AgentRuntime, AgentStatus, Position, RunMode};
 use crate::call::Call;
 
 /// What happened to an organization command.
@@ -184,8 +184,7 @@ command!(
     /// profile's `runtime` must be a known value (`Unknown` and a non-canonical `Other` such as
     /// `Other("codex")` are `invalid_request`), its `status` must be `active` or `paused`
     /// (`Unknown` and `offboarded` are refused: an agent is offboarded with `member.offboard`),
-    /// and `offboarded_at` must be absent. If `run_mode` is `scheduled` a `schedule` is required,
-    /// and otherwise there must be none. Errors: `not_authorized`, `invalid_name` (the name, or a
+    /// and `offboarded_at` must be absent. Errors: `not_authorized`, `invalid_name` (the name, or a
     /// `messaging_name` that breaks its format or [`is_shaped_like_an_address`]),
     /// `invalid_request` (a profile that breaks its limits or rules above, or a `member_id` that
     /// is not [`is_valid_member_id`]), `already_exists` (the id is taken, or `messaging_name` is
@@ -276,21 +275,17 @@ command!(
     }
 );
 command!(
-    /// `member.set_run_mode`: how an agent is run, and when if it is scheduled. App-only (see
-    /// "Who may send what"). `run_mode` is `always_on`, `on_call`, `scheduled`, or left out: left
-    /// out means "not office-run", the agent is started by a person (this is how an agent is
-    /// taken out of the office's control). `Unknown` is `invalid_request`. `schedule` is required
-    /// for `scheduled` and must be absent otherwise (`invalid_request`); its text follows the
-    /// [`Schedule`] rules. Setting the mode an agent already has is accepted. Errors:
-    /// `not_authorized`, `not_found`, `invalid_request` (the member is not an agent, is
+    /// `member.set_run_mode`: how an agent is run. App-only (see "Who may send what").
+    /// `run_mode` is `always_on`, `on_call`, or left out: left out means "not office-run", the
+    /// agent is started by a person (this is how an agent is taken out of the office's control).
+    /// `Unknown` is `invalid_request`. Setting the mode an agent already has is accepted.
+    /// Errors: `not_authorized`, `not_found`, `invalid_request` (the member is not an agent, is
     /// offboarded, or a value breaks the rules above), `conflict`.
     MemberSetRunMode, "member.set_run_mode", MemberSetRunModeParams {
         member_id: String,
         expected_version: u64,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         run_mode: Option<RunMode>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        schedule: Option<Schedule>,
     }
 );
 command!(

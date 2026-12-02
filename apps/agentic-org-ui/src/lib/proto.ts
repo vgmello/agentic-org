@@ -183,13 +183,7 @@ export type AgentRuntime = 'claude_code' | 'codex' | 'antigravity' | { other: st
 /** Whether the agent takes work. `unknown` is never read as working. */
 export type AgentStatus = 'active' | 'paused' | 'offboarded' | 'unknown';
 /** How an agent is run. Missing means a person starts it. */
-export type RunMode = 'always_on' | 'on_call' | 'scheduled' | 'unknown';
-
-/** When a scheduled agent runs. Both may be empty if a newer writer left them out. */
-export interface Schedule {
-	spec: string;
-	time_zone: string;
-}
+export type RunMode = 'always_on' | 'on_call' | 'unknown';
 
 /** Who an agent is and how it runs (`AgentProfile` in org-proto). Set for agents, absent for people. */
 export interface AgentProfile {
@@ -199,7 +193,6 @@ export interface AgentProfile {
 	runtime: AgentRuntime;
 	model?: string;
 	run_mode?: RunMode;
-	schedule?: Schedule;
 	/** An absolute path on the agent's office's machine, shown and never opened by the app. */
 	home?: string;
 	/** The handle agents address it by (`--to <handle>`). */

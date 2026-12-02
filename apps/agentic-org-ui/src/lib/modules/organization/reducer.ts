@@ -13,7 +13,6 @@ import type {
 	ProjectSummary,
 	ProjectTeam,
 	RunMode,
-	Schedule,
 	Team
 } from '$lib/proto';
 import { trimWhiteSpace, validateName } from '$lib/name';
@@ -188,7 +187,6 @@ const isOffboarded = (m: Member) =>
 // ---- an agent's profile (the contract's limits; invalid_request except a messaging name's format) ------------
 
 const HOME_MAX_BYTES = 1024;
-const TIME_ZONE_MAX = 64;
 const bytes = (s: string) => new TextEncoder().encode(s).length;
 
 /** Text as HQ stores it: trimmed, 1 to 200 characters, no control characters. */
@@ -241,30 +239,10 @@ function agentHome(raw: string): string {
 	return raw;
 }
 
-function agentSchedule(sc: Schedule): Schedule {
-	const spec = agentText(sc?.spec ?? '', 'The schedule');
-	const zone = sc?.time_zone ?? '';
-	if (
-		zone === '' ||
-		[...zone].length > TIME_ZONE_MAX ||
-		!zone.split('/').every((part) => /^[A-Za-z0-9_+-]+$/.test(part))
-	)
-		fail('invalid_request', 'The time zone must be a name like Europe/Lisbon.');
-	return { spec, time_zone: zone };
-}
-
-/** A run mode with its schedule: scheduled needs one, any other mode must have none, unknown is refused. */
-function agentRunMode(
-	mode: RunMode | undefined,
-	schedule: Schedule | undefined
-): { run_mode?: RunMode; schedule?: Schedule } {
-	if (mode !== undefined && !['always_on', 'on_call', 'scheduled'].includes(mode))
+/** A run mode: always on, on call, or none (a person starts the agent); unknown is refused. */
+function agentRunMode(mode: RunMode | undefined): { run_mode?: RunMode } {
+	if (mode !== undefined && !['always_on', 'on_call'].includes(mode))
 		fail('invalid_request', 'Choose how the agent is run.');
-	if (mode === 'scheduled') {
-		if (!schedule) fail('invalid_request', 'A scheduled agent needs a schedule.');
-		return { run_mode: mode, schedule: agentSchedule(schedule!) };
-	}
-	if (schedule) fail('invalid_request', 'Only a scheduled agent has a schedule.');
 	return mode === undefined ? {} : { run_mode: mode };
 }
 
@@ -279,7 +257,7 @@ function newProfile(p: AgentProfile): AgentProfile {
 	if (p.status !== 'active' && p.status !== 'paused')
 		fail('invalid_request', 'A new agent is active or paused.');
 	if (p.offboarded_at !== undefined) fail('invalid_request', "A new agent hasn't been offboarded.");
-	const mode = agentRunMode(p.run_mode, p.schedule);
+	const mode = agentRunMode(p.run_mode);
 	const handle = messagingName(p.messaging_name);
 	return {
 		role,
@@ -764,9 +742,9 @@ function applyMemberSetRunMode(
 	const m = member(s, p.member_id);
 	if (m.kind !== 'agent' || !m.agent) fail('invalid_request', "That member isn't an agent.");
 	if (isOffboarded(m)) fail('invalid_request', "An agent who has left isn't run.");
-	const mode = agentRunMode(p.run_mode, p.schedule);
+	const mode = agentRunMode(p.run_mode);
 	fresh(m, p.expected_version, m.name);
-	const rest = without(without(m.agent!, 'run_mode'), 'schedule') as AgentProfile;
+	const rest = without(m.agent!, 'run_mode') as AgentProfile;
 	return { ...s, members: replace(s.members, bump({ ...m, agent: { ...rest, ...mode } })) };
 }
 
