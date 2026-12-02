@@ -32,7 +32,7 @@ pub(super) async fn poll_office_loop(
     tx: mpsc::Sender<StreamInput>,
 ) {
     let mut after_org = target.initial_org_seq;
-    let mut after_live: Option<u64> = None;
+    let mut after_live = target.initial_live;
     let mut after_presence: Option<u64> = None;
     let mut first = true;
     loop {
@@ -45,7 +45,7 @@ pub(super) async fn poll_office_loop(
         first = false;
         let params = ChatEventsPollParams {
             after_org_seq: after_org,
-            after_live_seq: after_live,
+            after_live_seq: after_live.as_ref().map(|live| live.seq),
             after_presence_seq: after_presence,
             wait_ms,
         };
@@ -63,7 +63,7 @@ pub(super) async fn poll_office_loop(
         else {
             break;
         };
-        let res = match call_res {
+        let mut res = match call_res {
             Ok(res) => res,
             Err(err) => {
                 if is_permanent_poll_denial(&err) {
@@ -79,14 +79,28 @@ pub(super) async fn poll_office_loop(
             }
         };
         let cursorless_bootstrap = after_org.is_none();
+        // Sequences restart with each office start: a position from another start is lost.
+        if after_live
+            .as_ref()
+            .is_some_and(|live| live.incarnation != res.live_incarnation)
+        {
+            res.live_lost = true;
+            res.messages_received.clear();
+            res.message_states.clear();
+            res.inbox_changes.clear();
+        }
+        let live_after = after_live.map(|live| live.seq);
         after_org = if res.snapshot_required || res.org_changes.is_empty() {
             Some(res.org_head_seq)
         } else {
             res.org_changes.last().map(|c| c.position.seq)
         };
-        after_live = Some(res.live_head_seq);
+        after_live = Some(org_proto::chat::MessagingPosition {
+            incarnation: res.live_incarnation.clone(),
+            seq: res.live_head_seq,
+        });
         after_presence = Some(res.presence_head_seq);
-        if !emit_poll_result(&target.org_id, cursorless_bootstrap, res, &tx).await {
+        if !emit_poll_result(&target.org_id, cursorless_bootstrap, live_after, res, &tx).await {
             break;
         }
     }
@@ -121,31 +135,39 @@ pub(super) async fn emit_poll_resyncs(
     true
 }
 
+/// Message, state and inbox-hint frames of one poll. Only the last frame carries the poll's head:
+/// earlier frames carry the poll's start, so a reconnect mid-batch replays the rest, never skips it.
 pub(super) async fn emit_poll_messaging_events(
     org_id: &str,
+    live_after: Option<u64>,
     live_head_seq: u64,
-    messages: Vec<org_proto::msg::MessageReceivedData>,
-    states: Vec<org_proto::msg::MessageStateChangedData>,
+    res: &ChatEventsPollResult,
     tx: &mpsc::Sender<StreamInput>,
 ) -> bool {
-    for msg in messages {
-        let data = serde_json::to_value(&msg).unwrap_or(Value::Null);
+    let frames: Vec<(&str, Value)> = res
+        .messages_received
+        .iter()
+        .map(|m| ("message.received", serde_json::to_value(m)))
+        .chain(
+            res.message_states
+                .iter()
+                .map(|s| ("message.state_changed", serde_json::to_value(s))),
+        )
+        .chain(
+            res.inbox_changes
+                .iter()
+                .map(|i| ("inbox.changed", serde_json::to_value(i))),
+        )
+        .map(|(event, data)| (event, data.unwrap_or(Value::Null)))
+        .collect();
+    let last = frames.len().saturating_sub(1);
+    let start = live_after.unwrap_or(live_head_seq).min(live_head_seq);
+    for (index, (event, data)) in frames.into_iter().enumerate() {
+        let seq = if index == last { live_head_seq } else { start };
         let ev = HubEvent::MessagingEvent {
             org_id: org_id.to_owned(),
-            cursor: format!("msg:{org_id}:{live_head_seq}"),
-            event: "message.received".to_owned(),
-            data,
-        };
-        if tx.send(StreamInput::Event(ev)).await.is_err() {
-            return false;
-        }
-    }
-    for state in states {
-        let data = serde_json::to_value(&state).unwrap_or(Value::Null);
-        let ev = HubEvent::MessagingEvent {
-            org_id: org_id.to_owned(),
-            cursor: format!("msg:{org_id}:{live_head_seq}"),
-            event: "message.state_changed".to_owned(),
+            cursor: format!("msg:{org_id}:{}:{seq}", res.live_incarnation),
+            event: event.to_owned(),
             data,
         };
         if tx.send(StreamInput::Event(ev)).await.is_err() {
@@ -166,15 +188,6 @@ pub(super) async fn emit_poll_inbox_and_presence(
     for inbox in inbox_changes {
         let data = serde_json::to_value(&inbox).unwrap_or(Value::Null);
         let cursor = format!("inbox:{org_id}:{}", inbox.as_of.seq);
-        let ev_msg = HubEvent::MessagingEvent {
-            org_id: org_id.to_owned(),
-            cursor: cursor.clone(),
-            event: "inbox.changed".to_owned(),
-            data: data.clone(),
-        };
-        if tx.send(StreamInput::Event(ev_msg)).await.is_err() {
-            return false;
-        }
         let ev_org = HubEvent::OrganizationChanged {
             org_id: org_id.to_owned(),
             cursor,
@@ -214,15 +227,27 @@ pub(super) async fn emit_poll_inbox_and_presence(
 pub(super) async fn emit_poll_result(
     org_id: &str,
     cursorless_bootstrap: bool,
-    res: ChatEventsPollResult,
+    live_after: Option<u64>,
+    mut res: ChatEventsPollResult,
     tx: &mpsc::Sender<StreamInput>,
 ) -> bool {
-    // Cursorless subscribers may have read access before the Office established its baselines.
+    // A cursorless subscriber starts fresh: it may have read before the poll's baselines, so it
+    // reloads once. Clients avoid this by subscribing from a load's `org_position`.
     let needs_org_refresh = cursorless_bootstrap || res.snapshot_required;
-    if !emit_poll_resyncs(org_id, needs_org_refresh, res.live_lost, tx).await {
+    // An organization cursor without a messaging one would start messaging at the head and
+    // miss messages sent during the load, so that subscriber reloads its messaging view once.
+    let live_unanchored = live_after.is_none() && !cursorless_bootstrap;
+    if !emit_poll_resyncs(
+        org_id,
+        needs_org_refresh,
+        res.live_lost || live_unanchored,
+        tx,
+    )
+    .await
+    {
         return false;
     }
-    for change in res.org_changes {
+    for change in std::mem::take(&mut res.org_changes) {
         let cursor = format!(
             "org:{org_id}:{}:{}",
             change.position.epoch, change.position.seq
@@ -238,15 +263,7 @@ pub(super) async fn emit_poll_result(
             return false;
         }
     }
-    if !emit_poll_messaging_events(
-        org_id,
-        res.live_head_seq,
-        res.messages_received,
-        res.message_states,
-        tx,
-    )
-    .await
-    {
+    if !emit_poll_messaging_events(org_id, live_after, res.live_head_seq, &res, tx).await {
         return false;
     }
     emit_poll_inbox_and_presence(

@@ -23,7 +23,7 @@ fn future_values_and_actions_do_not_lose_the_page_or_source_identity() {
         .push(json!({"type":"future", "payload":42}));
     let page: InboxListResult = serde_json::from_value(json!({
         "items":[value], "counts":{"approvals":0,"questions":0,"decisions":0,"problems":0,"total":1,"future":1},
-        "as_of":{"epoch":"instance","seq":1}, "degraded":[]
+        "as_of":{"epoch":"instance","seq":1}, "degraded":[], "messaging_position":{"incarnation":"i","seq":0}
     })).unwrap();
     let row = &page.items[0];
     assert_eq!(row.source, "future_source");
@@ -112,7 +112,7 @@ fn list_and_hint_share_counts_position_and_degraded_without_a_version_bump() {
     assert_eq!(crate::API_VERSION, 1);
     let page: InboxListResult = serde_json::from_value(json!({
         "items":[item()], "counts":{"approvals":2,"questions":3,"decisions":4,"problems":5,"total":16},
-        "as_of":{"epoch":"opaque-instance","seq":99}, "degraded":["messages"]
+        "as_of":{"epoch":"opaque-instance","seq":99}, "degraded":["messages"], "messaging_position":{"incarnation":"i","seq":0}
     })).unwrap();
     let hint = InboxChangedData {
         counts: page.counts.clone(),
@@ -205,6 +205,8 @@ fn a_maximal_page_of_escaped_control_characters_fits_the_frame_with_its_envelope
             seq: 100,
         },
         degraded: vec!["messages".into(), "work".into()],
+        org_position: None,
+        messaging_position: Default::default(),
     };
     let frame = crate::Response::ok::<InboxList>(9_007_199_254_740_991, &page).unwrap();
     assert!(serde_json::to_vec(&frame).unwrap().len() < crate::MAX_FRAME_BYTES);
@@ -270,7 +272,7 @@ fn every_optional_wire_field_omits_none_preserves_some_and_normalizes_null() {
     optional_fields::<InboxListResult>(
         json!({"items":[],
         "counts":{"approvals":0,"questions":0,"decisions":0,"problems":0,"total":0},
-        "as_of":{"epoch":"instance","seq":0},"degraded":[]}),
+        "as_of":{"epoch":"instance","seq":0},"degraded":[],"messaging_position":{"incarnation":"i","seq":0}}),
         &[("next_cursor", json!("opaque"))],
     );
     optional_fields::<Action>(
@@ -293,6 +295,8 @@ fn last_page_wire_has_no_cursor_key_for_optional_string_clients() {
             seq: 0,
         },
         degraded: vec![],
+        org_position: None,
+        messaging_position: Default::default(),
     };
     let last = serde_json::to_value(&page).unwrap();
     assert!(!last.as_object().unwrap().contains_key("next_cursor"));
