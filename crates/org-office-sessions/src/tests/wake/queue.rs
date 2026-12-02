@@ -149,6 +149,8 @@ fn c8_hourly_limit_person_exemption_and_post_restart_pending_wakes() {
             retry_after_ms: Some(now_ms().saturating_sub(10)),
             updated_at: crate::credentials::rfc3339_now(),
             seen_item_ids: Vec::new(),
+            interrupted_item_ids: Vec::new(),
+            restart_note: None,
         })
         .unwrap();
     assert_eq!(
@@ -416,6 +418,8 @@ fn pass1_concurrent_live8_deadlock_process_due_wakes_and_redaction() {
             retry_after_ms: None,
             updated_at: crate::credentials::rfc3339_now(),
             seen_item_ids: Vec::new(),
+            interrupted_item_ids: Vec::new(),
+            restart_note: None,
         })
         .unwrap();
     assert_eq!(mgr.process_due_wakes_for(&fx.agent_b), WakeOutcome::Started);

@@ -14,7 +14,7 @@ use crate::employee_locks::EmployeeLockMap;
 use crate::manager::{set_waiting_messages_count, SandboxRunner, SessionManager, SessionRegistry};
 use crate::pump::PumpCommand;
 use crate::recovery::SessionStore;
-use crate::wake::{WakeHoldReason, WakeQuotaRecord};
+use crate::wake::{PendingWakeItem, WakeHoldReason, WakeQuotaRecord};
 
 use super::wake_turn::{assigned_task_refs, compose_wake_turn, office_budget_held};
 use super::DispatchWakeGuard;
@@ -441,7 +441,13 @@ pub(super) fn claim_live_drain_batch(
     }
     // The same turn input as a fresh start: the tasks' must-follow rules travel with it, and a
     // batch they cannot travel with stays queued instead of reaching the agent without them.
-    let Ok(objective) = compose_wake_turn(&ctx.office, employee_id, &queue.items, &[]) else {
+    let Ok(objective) = compose_wake_turn(
+        &ctx.office,
+        employee_id,
+        &queue.items,
+        &[],
+        queue.restart_note.as_deref(),
+    ) else {
         queue.set_hold(WakeHoldReason::AdmissionRefused, ts, None);
         let _ = ctx.store.write_pending_wakes_redacted(&queue, &refs);
         return None;
@@ -543,7 +549,15 @@ pub(crate) fn remove_claimed_wakes(
     let Ok(Some(mut queue)) = store.read_pending_wakes(emp_id) else {
         return false;
     };
-    queue.items.retain(|i| !claimed.contains(&i.item_id));
+    let (taken, kept) = std::mem::take(&mut queue.items)
+        .into_iter()
+        .partition(|i| claimed.contains(&i.item_id));
+    queue.items = kept;
+    if !taken.is_empty() {
+        // The turn that took these wakes carried the restart notice.
+        queue.restart_note = None;
+    }
+    note_turn_wakes(store, emp_id, taken);
     let has_remaining_mid_turn = queue.items.iter().any(|i| i.kind.is_mid_turn_eligible());
     if queue.items.is_empty() && queue.seen_item_ids.is_empty() {
         if store.clear_pending_wakes(emp_id).is_ok() {
@@ -558,6 +572,13 @@ pub(crate) fn remove_claimed_wakes(
     let _ = store.write_pending_wakes_redacted(&queue, redaction_tokens);
     set_waiting_messages_count(waiting_messages, emp_id, queue.items.len());
     has_remaining_mid_turn
+}
+
+/// Records `taken` on the open turn so startup recovery can requeue them if it is interrupted.
+pub(crate) fn note_turn_wakes(store: &SessionStore, emp_id: &str, taken: Vec<PendingWakeItem>) {
+    if !taken.is_empty() {
+        let _ = store.update_active_turn(emp_id, |rec| rec.wakes.extend(taken));
+    }
 }
 
 pub(super) struct TurnEndDrainCtx {
