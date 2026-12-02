@@ -224,7 +224,7 @@
 			{/snippet}
 		</Loaded>
 		{#if save.cursors.length || files.data?.next_cursor}
-			<div class="flex gap-2" aria-label="File pages">
+			<nav class="flex gap-2" aria-label="File pages">
 				<Button
 					type="button"
 					size="sm"
@@ -239,7 +239,7 @@
 					disabled={save.busy || files.reloading || !files.data?.next_cursor}
 					onclick={() => save.changePage(files.data?.next_cursor)}>Next</Button
 				>
-			</div>
+			</nav>
 		{/if}
 	</div>
 {/if}
