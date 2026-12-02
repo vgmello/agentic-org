@@ -136,12 +136,15 @@ export function createHttpChatApi({
 		signal?: AbortSignal,
 		linkedThread?: LinkedChatThread,
 		onConversationDenied?: (id: string) => void,
-		knownConversationIds?: readonly string[]
+		knownConversationIds?: readonly string[],
+		supersededBy?: number
 	): Promise<ChatSnapshot> {
 		const base = `/api/v1/organizations/${encodeURIComponent(organizationId)}/chat`;
 		const { cache, ensureActive, forget, confirmWithdrawal, denyMessageRead, denyInventory } =
 			scopedRead(organizationId, signal);
 		const seq = ++cache.snapshotSeq;
+		// A restart adopts the listing sequence that superseded it, so it never supersedes others.
+		const listingSeq = supersededBy ?? seq;
 		const denied = new Set<string>();
 		const notifyDenial = (id: string) => {
 			if (denied.has(id)) return;
@@ -151,7 +154,7 @@ export function createHttpChatApi({
 		let superseded = false;
 		const ensureCurrent = () => {
 			ensureActive();
-			if (seq >= cache.listing.seq) return;
+			if (listingSeq >= cache.listing.seq) return;
 			if (!superseded) {
 				superseded = true;
 				// Honor the caller’s known IDs when a newer authoritative listing supersedes this one.
@@ -191,7 +194,7 @@ export function createHttpChatApi({
 				else if (candidateIds.has(id)) withdrawConversation(id);
 			}
 		};
-		cache.listing = { seq, ids: listedIds };
+		cache.listing = { seq: listingSeq, ids: listedIds };
 		reconcileDenialFences();
 		for (const id of priorIds) {
 			if (!listedIds.has(id)) withdrawConversation(id, confirmWithdrawal);
@@ -316,7 +319,10 @@ export function createHttpChatApi({
 			knownConversationIds?: readonly string[]
 		): Promise<ChatSnapshot> {
 			const notified = new Set<string>();
-			const read = () =>
+			const { generation } = currentScope();
+			// Only a fresh read or an inventory denial advances the listing sequence, so each one
+			// restarts every overlapping read at most once and restarts never cascade.
+			const read = (supersededBy?: number): Promise<ChatSnapshot> =>
 				readSnapshot(
 					organizationId,
 					signal,
@@ -326,13 +332,14 @@ export function createHttpChatApi({
 						notified.add(id);
 						onConversationDenied?.(id);
 					},
-					knownConversationIds
-				);
-			// Overlapping reads share one listing sequence; restart once rather than fail the older read.
-			return read().catch((err: unknown) => {
-				if (err !== CONVERSATIONS_CHANGED || signal?.aborted) throw err;
-				return read();
-			});
+					knownConversationIds,
+					supersededBy
+				).catch((err: unknown) => {
+					if (err !== CONVERSATIONS_CHANGED || signal?.aborted) throw err;
+					ensureSession(generation);
+					return read(cacheFor(organizationId).listing.seq);
+				});
+			return read();
 		},
 
 		async resolveMessageLink(

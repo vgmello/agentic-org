@@ -832,6 +832,39 @@ describe('createHttpChatApi (real Rust BFF wire shapes)', () => {
 		expect(subscriber).toHaveBeenCalledExactlyOnceWith('known');
 	});
 
+	it('resolves readers that supersede each other without cascading restarts', async () => {
+		const histories: PromiseWithResolvers<GatewayReply>[] = [];
+		const read = vi.fn<GatewayHttpTransport['read']>(async (path) =>
+			path.endsWith('/conversations') ? ok({ conversations: [{ id: 'c' }] }) : ok({ channels: [] })
+		);
+		const submit = vi.fn<GatewayHttpTransport['submit']>(() => {
+			const history = Promise.withResolvers<GatewayReply>();
+			histories.push(history);
+			return history.promise;
+		});
+		const api = createHttpChatApi({ http: { read, submit } });
+		const page = ok({ messages: [{ id: 'm1', conversation_id: 'c' }] });
+		const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+		const first = api.snapshot(ORG);
+		await vi.waitFor(() => expect(histories).toHaveLength(1));
+		const second = api.snapshot(ORG);
+		await vi.waitFor(() => expect(histories).toHaveLength(2));
+		// The second listing supersedes the first, which restarts.
+		histories[0].resolve(page);
+		await vi.waitFor(() => expect(histories).toHaveLength(3));
+		// The restart must not supersede the second read, nor the second the restart.
+		histories[1].resolve(page);
+		await settle();
+		for (const history of histories.slice(2)) {
+			history.resolve(page);
+			await settle();
+		}
+		for (const reader of [first, second])
+			await expect(reader).resolves.toMatchObject({ state: { messages: [{ id: 'm1' }] } });
+		expect(submit).toHaveBeenCalledTimes(3);
+		expect(read.mock.calls.filter(([path]) => path.endsWith('/conversations'))).toHaveLength(3);
+	});
+
 	it.each([403, 404])('withdraws the inventory on a late HTTP %s refusal', async (status) => {
 		const call = `${BASE}/conversations`;
 		const visible = ok({ conversations: [{ id: 'known', kind: 'group_dm' }] });
