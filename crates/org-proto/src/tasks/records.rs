@@ -283,6 +283,26 @@ pub struct TaskInspectResult {
     pub dependent_tasks: Vec<TaskRefSummary>,
     #[serde(default)]
     pub history: Vec<TaskEventWire>,
+    /// The assignee agent's queued run for this task, when one waits (`TASK-333.44`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub run: Option<TaskRunView>,
+}
+
+/// A run queued for a task's assignee agent: `blocked` (with the blocker) while that agent's
+/// session waits on something, otherwise `queued` (`TASK-333.44`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskRunView {
+    pub member_id: String,
+    pub state: TaskRunState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blocker: Option<crate::sessions::Blocker>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TaskRunState {
+    Queued,
+    Blocked,
 }
 
 /// Directed edge in a task dependency hierarchy (`TASK-77`).

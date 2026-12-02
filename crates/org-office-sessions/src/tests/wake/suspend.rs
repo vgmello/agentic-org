@@ -64,6 +64,27 @@ fn c6_required_ask_suspends_on_turn_end_survives_restart_and_resumes_same_sessio
         .unwrap();
     assert_eq!(inspected.session.state, SessionState::Suspended);
     assert_eq!(inspected.session.suspended_on_asks, vec!["ask-req-1"]);
+    assert_eq!(
+        inspected.presence,
+        org_proto::directory::MemberPresence::WaitingForAnswer
+    );
+    assert_eq!(
+        inspected.blocker,
+        Some(org_proto::sessions::Blocker::Ask {
+            target_member_id: Some(fx.owner_id.clone()),
+            ask_id: "ask-req-1".into(),
+        })
+    );
+    // A task queued behind the ask reads as blocked; only a caller allowed to read the
+    // session sees what blocks it (`TASK-333.44`).
+    // A peer's assignment (a person's would start a turn) waits behind the ask.
+    mgr2.on_task_assigned(&fx.agent_a, &fx.agent_b, "Peer", false, "T-A9", "Ship it");
+    let owner_run = mgr2.task_run(&fx.owner_id, &fx.agent_a, "T-A9").unwrap();
+    assert_eq!(owner_run.state, org_proto::tasks::TaskRunState::Blocked);
+    assert!(owner_run.blocker.is_some());
+    let peer_run = mgr2.task_run(&fx.agent_b, &fx.agent_a, "T-A9").unwrap();
+    assert_eq!(peer_run.state, org_proto::tasks::TaskRunState::Blocked);
+    assert_eq!(peer_run.blocker, None);
     let orig_rsid = inspected.session.runtime_session_id.clone();
     assert!(orig_rsid.is_some());
 
