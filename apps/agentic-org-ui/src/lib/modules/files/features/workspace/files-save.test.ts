@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { StagedAttachment } from '$lib/components/attachments/model';
 import type { AttachmentView, RegisterFileInput } from '$lib/platform/http/attachments';
 
@@ -23,6 +23,7 @@ vi.mock('$lib/platform/auth/app-session.svelte', () => ({
 	}
 }));
 
+import { drafts } from '$lib/platform/auth/draft-registry';
 import { FilesSave, type FilesSaveView } from './files-save.svelte';
 
 const ready: StagedAttachment = {
@@ -59,6 +60,8 @@ function deferred<T>() {
 const settle = () => new Promise((done) => setTimeout(done, 0));
 const signalOf = (call: unknown[] | undefined) => call?.at(-1) as AbortSignal;
 
+const opened: FilesSave[] = [];
+
 function workspace(view: Partial<FilesSaveView> = {}) {
 	const field = { clear: vi.fn() };
 	const editFinished = vi.fn(async () => {});
@@ -70,6 +73,7 @@ function workspace(view: Partial<FilesSaveView> = {}) {
 		editFinished,
 		...view
 	});
+	opened.push(save);
 	return { save, field, editFinished };
 }
 
@@ -92,6 +96,8 @@ beforeEach(() => {
 	session.ids = 0;
 	api.listFiles.mockResolvedValue({ attachments: [] });
 });
+
+afterEach(() => opened.splice(0).forEach((save) => save.dispose()));
 
 describe('FilesSave', () => {
 	it('aborts a superseded page read and ignores its late answer', async () => {
@@ -150,6 +156,15 @@ describe('FilesSave', () => {
 		expect(save.pendingRegistration).toBeUndefined();
 		expect(field.clear).toHaveBeenCalledOnce();
 		expect(save.notice).toBe('Saved Plan.');
+	});
+
+	it('asks before leaving while a registration is held, until the workspace is disposed', async () => {
+		workspace();
+		expect(drafts.hasUnsavedText()).toBe(false);
+		const { save } = await heldRegistration();
+		expect(drafts.hasUnsavedText()).toBe(true);
+		save.dispose();
+		expect(drafts.hasUnsavedText()).toBe(false);
 	});
 
 	it('drops a replay refused because its upload is gone once the writer is confirmed, and reloads', async () => {
