@@ -78,22 +78,51 @@ pub(crate) struct LiveEvents {
     mailbox_changes: AtomicU64,
     org_changes: AtomicU64,
     owner_member_id: Option<String>,
+    incarnation: String,
 }
 
 impl LiveEvents {
     /// `wake` is called after every publish, outside the locks.
     #[cfg(test)]
     pub(crate) fn new(wake: Box<dyn Fn() + Send + Sync>) -> Self {
-        Self::with_owner(wake, None)
+        Self::with_owner(wake, None, "test".into())
     }
 
     /// Creates a live event bus scoped so `inbox.changed` mailbox recount triggers only
     /// advance when `owner_member_id`'s own mailbox changes (`doc-5` B6).
+    #[cfg(test)]
     pub(crate) fn for_owner(wake: Box<dyn Fn() + Send + Sync>, owner_member_id: String) -> Self {
-        Self::with_owner(wake, Some(owner_member_id))
+        Self::with_owner(wake, Some(owner_member_id), "test".into())
     }
 
-    fn with_owner(wake: Box<dyn Fn() + Send + Sync>, owner_member_id: Option<String>) -> Self {
+    /// The office's bus. `incarnation` must be new on every office start: the ring's numbers
+    /// restart with it.
+    pub(crate) fn for_office(
+        wake: Box<dyn Fn() + Send + Sync>,
+        owner_member_id: String,
+        incarnation: String,
+    ) -> Self {
+        Self::with_owner(wake, Some(owner_member_id), incarnation)
+    }
+
+    /// This ring's incarnation; message numbers count within it.
+    pub(crate) fn incarnation(&self) -> &str {
+        &self.incarnation
+    }
+
+    /// The current messaging position, for a load to return before it reads.
+    pub(crate) fn messaging_position(&self) -> org_proto::chat::MessagingPosition {
+        org_proto::chat::MessagingPosition {
+            incarnation: self.incarnation.clone(),
+            seq: self.head().messages,
+        }
+    }
+
+    fn with_owner(
+        wake: Box<dyn Fn() + Send + Sync>,
+        owner_member_id: Option<String>,
+        incarnation: String,
+    ) -> Self {
         Self {
             ring: Mutex::new(Ring {
                 next: 1,
@@ -108,6 +137,7 @@ impl LiveEvents {
             mailbox_changes: AtomicU64::new(0),
             org_changes: AtomicU64::new(0),
             owner_member_id,
+            incarnation,
         }
     }
 
