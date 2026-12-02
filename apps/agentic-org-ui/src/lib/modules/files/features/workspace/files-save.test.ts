@@ -163,6 +163,8 @@ describe('FilesSave', () => {
 		expect(drafts.hasUnsavedText()).toBe(false);
 		const { save } = await heldRegistration();
 		expect(drafts.hasUnsavedText()).toBe(true);
+		// Leave prompts only: the SIGN-15 editable-page copy stays unchanged.
+		expect(drafts.hasEditable()).toBe(false);
 		save.dispose();
 		expect(drafts.hasUnsavedText()).toBe(false);
 	});
