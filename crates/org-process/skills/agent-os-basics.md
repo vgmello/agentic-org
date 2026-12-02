@@ -34,7 +34,7 @@ Put long text in a file and pass `--input-file <path>`, or send structured objec
 agent-os task comment --task <task> --input-file <path>
 ```
 
-- Every write accepts `--idempotency-key <uuidv7>` (omit it and reuse the returned `meta.operation_id` on retry) and `--if-match <revision>` when versioned.
+- Every write accepts `--idempotency-key <uuidv7>` (a lowercase hyphenated UUIDv7) (omit it and reuse the returned `meta.operation_id` on retry) and `--if-match <revision>` when versioned.
 - `--dry-run` works on `team create|update|move|archive`, `person add|update|move|deactivate` and `project create`; other writes refuse it with `unsupported`.
 
 ```bash
