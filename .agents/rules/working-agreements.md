@@ -68,7 +68,8 @@ the concrete models.
 
 - **There is no legacy** (`AGENTS.md` rule 7). Change formats, protocols and contracts in
   place.
-- **Clients send an idempotency key; the office mints entity IDs.** A create request carries
+- **Clients send an idempotency key; the office mints entity IDs.** Full rule:
+  [`docs/architecture/identity-and-idempotency.md`](../../docs/architecture/identity-and-idempotency.md). A create request carries
   one client-generated idempotency key, its command ID (UUIDv7 is the target format; some
   wire command IDs are still ULIDs, see the parent repo's
   `backlog/docs/organization-data/doc-80 - Organization-Data-06-—-Identity-and-Numbering.md`). The office mints the entity
