@@ -312,15 +312,9 @@ fn a_start_in_flight_refuses_another_callers_turn_before_anything_changes() {
     let run = f
         .manager
         .bindings
-        .issue(
-            &f.tess,
-            "run-bea",
-            "sess-bea",
-            0,
-            f.member_key().caller_id(),
-        )
+        .issue(&f.tess, "run-bea", "sess-bea", 0, Some(&f.member_key()))
         .unwrap();
-    assert_eq!(run.acting_for_caller_id.as_deref(), Some(f.member.as_str()));
+    assert_eq!(run.acting_for_caller_id(), Some(f.member.as_str()));
     assert_eq!(
         f.manager.bindings.acting_for_caller_id(&f.tess).as_deref(),
         Some(f.member.as_str())
@@ -615,18 +609,9 @@ fn a_failover_serves_the_failed_runs_partition_and_never_queues_a_members_turn()
     let relaunch = f
         .manager
         .bindings
-        .issue(
-            &f.tess,
-            "run-re",
-            "sess-re",
-            0,
-            opts.partition.as_ref().and_then(PartitionKey::caller_id),
-        )
+        .issue(&f.tess, "run-re", "sess-re", 0, opts.partition.as_ref())
         .unwrap();
-    assert_eq!(
-        relaunch.acting_for_caller_id.as_deref(),
-        Some(f.owner.as_str())
-    );
+    assert_eq!(relaunch.acting_for_caller_id(), Some(f.owner.as_str()));
     f.manager.bindings.revoke(&f.tess, None);
 
     // Contended: the owner's request is never put in the shared queue, where `tess:wake`
