@@ -11,8 +11,8 @@ use org_proto::git::{
 use org_proto::ErrorCode;
 use serde_json::Value;
 
-use crate::runtime::input::command_id;
 use crate::runtime::domain::CommandCue;
+use crate::runtime::input::command_id;
 use crate::runtime::input::{
     call_rpc, entity_id, opt_string, reject_dry_run, require_str, write_answer,
 };

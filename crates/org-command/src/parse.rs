@@ -656,7 +656,7 @@ fn build(
         }
         if !is_key(key) {
             return Err(Problem::from(format!(
-                "--idempotency-key is a lowercase hyphenated UUIDv7 (at most {MAX_KEY_LEN} letters, digits and hyphens)."
+                "--idempotency-key is a lowercase hyphenated UUIDv7."
             )));
         }
     }

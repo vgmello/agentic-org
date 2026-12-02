@@ -1,6 +1,7 @@
 //! The transport contract every feature slice shares: [`OfficeTransport`] (a bound agent socket
-//! or a grant-bound person host channel), the [`TransportOffice`] adapter, the deterministic
-//! entity IDs of a retried create ([`derive_uuid_v7`], [`command_id`], [`entity_id`]), the
+//! or a grant-bound person host channel), the [`TransportOffice`] adapter, the command ID
+//! of a write ([`command_id`], the caller's idempotency key itself), the entity IDs of a retried
+//! create ([`derive_uuid_v7`], [`entity_id`]), the
 //! acknowledgement a write reports ([`write_ack`], [`refuse_durable`]), list pages
 //! ([`parse_cursor`], [`paginate`]) and the hint of a refusal ([`hint_for`]).
 //!

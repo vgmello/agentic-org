@@ -20,8 +20,8 @@ use crate::runtime::input::{
 use crate::runtime::transport::OfficeTransport;
 
 use super::parse::{
-    invalid, opt_u32, parse_finding_status, parse_session_mode, parse_severity,
-    parse_target_kind, parse_verdict, unreadable,
+    invalid, opt_u32, parse_finding_status, parse_session_mode, parse_severity, parse_target_kind,
+    parse_verdict, unreadable,
 };
 
 /// `Use when:` guidance of each write `review` verb.
