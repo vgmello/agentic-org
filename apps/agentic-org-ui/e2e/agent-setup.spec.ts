@@ -68,7 +68,7 @@ test('AS-1, AS-2: the list shows each agent with runtime, model, profile, office
 	);
 });
 
-test('AS-10: the built-in HR lead is listed first as Built-in, and can be paused but not offboarded', async ({
+test('AS-10: the built-in HR lead is listed first as Built-in, and offers no pause or offboard', async ({
 	page
 }) => {
 	await openOrganization(page);
@@ -80,9 +80,8 @@ test('AS-10: the built-in HR lead is listed first as Built-in, and can be paused
 	await rows(page).first().getByRole('link', { name: 'HR lead' }).click();
 	await expect(heading(page)).toHaveText('HR lead');
 	await expect(page.getByText('Agent, built in')).toBeVisible();
-	await page.getByRole('button', { name: /^More/ }).click();
-	await expect(page.getByRole('menuitem', { name: 'Pause…' })).toBeVisible();
-	await expect(page.getByRole('menuitem', { name: 'Offboard…' })).toHaveCount(0);
+	// Built-in agents are immutable (svelte-architecture-and-quality.md §4): no actions menu.
+	await expect(page.getByRole('button', { name: /^More actions/ })).toHaveCount(0);
 });
 
 test(
@@ -240,7 +239,7 @@ test('AS-7: Pause names the effect, shows Paused and stop pending; Resume; Offbo
 }) => {
 	await openOrganization(page);
 	await visit(page, '/settings/agents/juno');
-	await page.getByRole('button', { name: /^More/ }).click();
+	await page.getByRole('button', { name: /^More actions/ }).click();
 	await page.getByRole('menuitem', { name: 'Pause…' }).click();
 	const dialog = page.getByRole('dialog');
 	await expect(dialog).toContainText('HQ will record the request. Juno Park stays in');
@@ -248,14 +247,14 @@ test('AS-7: Pause names the effect, shows Paused and stop pending; Resume; Offbo
 	await expect(dialog).toBeHidden();
 	await expect(health(page)).toContainText('Paused');
 	await expect(page.getByTestId('stop-pending')).toBeVisible();
-	await expect(page.getByRole('button', { name: /^More/ })).toBeFocused();
+	await expect(page.getByRole('button', { name: /^More actions/ })).toBeFocused();
 
-	await page.getByRole('button', { name: /^More/ }).click();
+	await page.getByRole('button', { name: /^More actions/ }).click();
 	await page.getByRole('menuitem', { name: 'Resume' }).click();
 	await expect(page.getByText('Resumed Juno Park.')).toBeVisible();
 	await expect(health(page)).toContainText('Ready');
 
-	await page.getByRole('button', { name: /^More/ }).click();
+	await page.getByRole('button', { name: /^More actions/ }).click();
 	await page.getByRole('menuitem', { name: 'Offboard…' }).click();
 	await expect(dialog).toContainText(
 		"Juno Park's profile and home-team history stay in organization data. The handle stays reserved."
@@ -298,7 +297,7 @@ test('AS-11: loading, error with Retry, empty, unavailable, not found and a read
 	await expect(heading(page)).toHaveText('Noor Haddad');
 	await expect(page.getByRole('button', { name: 'Edit', exact: true })).toHaveCount(0);
 	await expect(page.getByRole('button', { name: 'Change role…' })).toHaveCount(0);
-	await expect(page.getByRole('button', { name: /^More/ })).toHaveCount(0);
+	await expect(page.getByRole('button', { name: /^More actions/ })).toHaveCount(0);
 	await expect(page.getByRole('link', { name: 'View profile' })).toBeVisible();
 });
 
