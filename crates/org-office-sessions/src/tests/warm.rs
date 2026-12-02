@@ -677,18 +677,18 @@ fn task126_org_topology_invalidates_warm_digest_and_expiring_oauth_triggers_stal
         d_zero_0, d_zero_1,
         "hiring sibling agent must invalidate zero-worktree warm digest"
     );
-    let sub_team = new_uuid_v7();
-    office
+    let sub_team = office
         .submit_org(
             &owner_id,
             org_office::rules::OrgCommand::TeamCreate(org_proto::org::TeamCreateParams {
                 command_id: new_uuid_v7(),
-                team_id: sub_team.clone(),
                 name: "New Team".into(),
                 owner_team_id: Some(root_team_id.clone()),
             }),
         )
         .unwrap()
+        .unwrap()
+        .id
         .unwrap();
     let d_zero_2 = crate::router::compute_worktree_sandbox_digest(&office, &emp_a);
     assert_ne!(

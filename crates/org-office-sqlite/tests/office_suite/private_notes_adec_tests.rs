@@ -44,13 +44,12 @@ fn adec_fixture(engine: EngineChoice) -> Adec {
         )
         .unwrap()
         .unwrap();
-    let project = next_uuid();
-    f.office
+    let project = f
+        .office
         .submit_org(
             &f.owner,
             OrgCommand::ProjectCreate(ProjectCreateParams {
                 command_id: next_uuid(),
-                project_id: project.clone(),
                 name: "Decision Capture".into(),
                 key: None,
                 description: None,
@@ -61,12 +60,13 @@ fn adec_fixture(engine: EngineChoice) -> Adec {
                 integration_branch: None,
                 slug: None,
                 owner_team_id: Some(team.id.clone()),
-                create_team_id: None,
                 parent_team_id: None,
                 contributing_team_ids: vec![],
             }),
         )
         .unwrap()
+        .unwrap()
+        .id
         .unwrap();
     let project_task = f
         .office
@@ -622,18 +622,18 @@ fn assert_lead_touches_nothing(a: &Adec, lead: &str, note_id: &str) {
 fn assert_ancestor_lead_touches_nothing(a: &Adec) {
     let office = &a.f.office;
     let top = office.org_snapshot().unwrap().teams[0].id.clone();
-    let child = next_uuid();
-    office
+    let child = office
         .submit_org(
             &a.f.owner,
             OrgCommand::TeamCreate(TeamCreateParams {
                 command_id: next_uuid(),
-                team_id: child.clone(),
                 name: "Delivery".into(),
                 owner_team_id: Some(top),
             }),
         )
         .unwrap()
+        .unwrap()
+        .id
         .unwrap();
     let task = office
         .task_create(

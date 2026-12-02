@@ -8,7 +8,7 @@ import type { TeamsApi } from '../../../src/lib/modules/teams/api';
 import type { TeamDetail, TeamProjectRow, TeamRow } from '../../../src/lib/modules/teams/types';
 import type { OrgSnapshot } from '$lib/proto';
 import { orgApi } from '$lib/modules/organization/api';
-import { newId } from '$lib/modules/organization/commands';
+import { createdId } from '$lib/modules/organization/commands';
 import { unavailableCall } from '$lib/platform/unavailable-api';
 import { POC_ORG_ID } from '../mock-mode';
 import { pocTeamRows } from '../poc-dataset';
@@ -259,17 +259,16 @@ export const teamsApi: TeamsApi = {
 			while (taken(`${handle}-${n}`)) n++;
 			throw handleRefusal('already_exists', `@${handle} is taken. Try @${handle}-${n}.`);
 		}
-		const memberId = newId();
-		await orgApi.command(organizationId, {
+		const added = await orgApi.command(organizationId, {
 			method: 'member.add_person',
 			params: {
-				member_id: memberId,
 				name: person.name.trim(),
 				contact: person.contact || undefined,
 				handle,
 				home_team_id: person.homeTeamId
 			}
 		});
+		const memberId = createdId(added.id);
 		recordHandle(memberId, handle);
 		if (person.reportsToId) {
 			const me = (await snapshotFor(organizationId)).members.find((m) => m.id === memberId)!;

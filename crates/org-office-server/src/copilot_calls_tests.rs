@@ -48,9 +48,9 @@ fn seed_provider_and_profile(office: &Office, owner: &str) {
     let conn_req = Request::new::<ProviderConnectionCreate>(
         1,
         &ProviderConnectionCreateParams {
-            command_id: office.next_uuid_v7(),
-            connection_id: office.next_uuid_v7(),
-            default_profile_id: office.next_uuid_v7(),
+            command_id: office.mint_id().to_string(),
+            connection_id: office.mint_id().to_string(),
+            default_profile_id: office.mint_id().to_string(),
             key: "copilot-conn".into(),
             name: "Copilot Conn".into(),
             provider_type: "anthropic".into(),
@@ -323,13 +323,11 @@ fn copilot_refuses_active_agent_and_offboarded_person_callers() {
 
     // 2. Add a second person, verify they can list features while active, then offboard/remove
     //    them (`Inactive`) and prove both copilot.features and copilot.draft fail closed.
-    let person_id = office.next_uuid_v7();
-    office
+    let person_id = office
         .submit_org(
             &owner,
             OrgCommand::MemberAddPerson(MemberAddPersonParams {
-                command_id: office.next_uuid_v7(),
-                member_id: person_id.clone(),
+                command_id: office.mint_id().to_string(),
                 name: "Bob Former".into(),
                 handle: Some("bob".into()),
                 home_team_id: None,
@@ -337,6 +335,8 @@ fn copilot_refuses_active_agent_and_offboarded_person_callers() {
             }),
         )
         .unwrap()
+        .unwrap()
+        .id
         .unwrap();
     let active_feat = svc
         .dispatch(Some(&person_id), &features_request(12))
@@ -349,7 +349,7 @@ fn copilot_refuses_active_agent_and_offboarded_person_callers() {
         .submit_org(
             &owner,
             OrgCommand::MemberRemove(MemberRemoveParams {
-                command_id: office.next_uuid_v7(),
+                command_id: office.mint_id().to_string(),
                 member_id: person_id.clone(),
                 expected_version: 1,
             }),

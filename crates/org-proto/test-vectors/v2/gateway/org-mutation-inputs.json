@@ -20,7 +20,6 @@
           "org_id": "01M72N8MG00000000000000003"
         },
         "params": {
-          "team_id": "01M72N8MG00000000000000007",
           "name": "Platform"
         }
       },
@@ -30,7 +29,6 @@
           "method": "team.create",
           "params": {
             "command_id": "01a1c554-5200-7000-8000-000000000006",
-            "team_id": "01M72N8MG00000000000000007",
             "name": "Platform"
           }
         }
@@ -51,7 +49,6 @@
           "org_id": "01M72N8MG00000000000000003"
         },
         "params": {
-          "team_id": "01M72N8MG00000000000000007",
           "name": "Platform",
           "owner_team_id": null
         }
@@ -62,7 +59,6 @@
           "method": "team.create",
           "params": {
             "command_id": "01a1c554-5200-7000-8000-000000000006",
-            "team_id": "01M72N8MG00000000000000007",
             "name": "Platform"
           }
         }
@@ -83,7 +79,6 @@
           "org_id": "01M72N8MG00000000000000003"
         },
         "params": {
-          "team_id": "01M72N8MG00000000000000007",
           "name": "Platform",
           "owner_team_id": "01M72N8MG00000000000000008",
           "command_id": "01a1c554-5200-7000-8000-000000000006"
@@ -112,7 +107,6 @@
           "org_id": "01M72N8MG00000000000000003"
         },
         "params": {
-          "team_id": "01M72N8MG00000000000000007",
           "name": "Platform",
           "owner_team_id": "01M72N8MG00000000000000008",
           "command_id": null
@@ -141,7 +135,6 @@
           "org_id": "01M72N8MG00000000000000003"
         },
         "params": {
-          "team_id": "01M72N8MG00000000000000007",
           "name": "Platform",
           "owner_team_id": "01M72N8MG00000000000000008",
           "unexpected_field": "PRIVATE_INPUT_MARKER"
@@ -170,7 +163,6 @@
           "org_id": "01M72N8MG00000000000000003"
         },
         "params": {
-          "team_id": "01M72N8MG00000000000000007",
           "name": "Platform",
           "owner_team_id": "01M72N8MG00000000000000008",
           "home": "/PRIVATE_INPUT_MARKER"
@@ -199,7 +191,6 @@
           "org_id": "01M72N8MG00000000000000003"
         },
         "params": {
-          "team_id": "01M72N8MG00000000000000007",
           "name": "Platform",
           "owner_team_id": "01M72N8MG00000000000000008",
           "home": null
@@ -214,61 +205,6 @@
         }
       },
       "violation": "retired null home"
-    },
-    {
-      "name": "team.create missing team_id",
-      "reader": "Rust",
-      "operation": "team.create",
-      "group": "strict_params",
-      "envelope": {
-        "operation_id": "01a1c554-5200-7000-8000-000000000006",
-        "scope": {
-          "kind": "organization",
-          "instance_id": "01M72N8MG00000000000000001",
-          "org_id": "01M72N8MG00000000000000003"
-        },
-        "params": {
-          "name": "Platform",
-          "owner_team_id": "01M72N8MG00000000000000008"
-        }
-      },
-      "expect": {
-        "valid": false,
-        "http_status": 400,
-        "error": {
-          "code": "invalid_request",
-          "message": "Invalid organization mutation."
-        }
-      },
-      "violation": "missing required"
-    },
-    {
-      "name": "team.create wrong type for team_id",
-      "reader": "Rust",
-      "operation": "team.create",
-      "group": "strict_params",
-      "envelope": {
-        "operation_id": "01a1c554-5200-7000-8000-000000000006",
-        "scope": {
-          "kind": "organization",
-          "instance_id": "01M72N8MG00000000000000001",
-          "org_id": "01M72N8MG00000000000000003"
-        },
-        "params": {
-          "team_id": 42,
-          "name": "Platform",
-          "owner_team_id": "01M72N8MG00000000000000008"
-        }
-      },
-      "expect": {
-        "valid": false,
-        "http_status": 400,
-        "error": {
-          "code": "invalid_request",
-          "message": "Invalid organization mutation."
-        }
-      },
-      "violation": "wrong required type"
     },
     {
       "name": "team.create positional params refused",
@@ -311,7 +247,6 @@
           "org_id": "01M72N8MG00000000000000003"
         },
         "params": {
-          "team_id": "01M72N8MG00000000000000007",
           "name": "Platform",
           "owner_team_id": "01M72N8MG00000000000000008"
         },
@@ -2996,7 +2931,6 @@
           "org_id": "01M72N8MG00000000000000003"
         },
         "params": {
-          "member_id": "01M72N8MG00000000000000009",
           "name": "Pat"
         }
       },
@@ -3006,7 +2940,6 @@
           "method": "member.add_person",
           "params": {
             "command_id": "01a1c554-5200-7000-8000-000000000006",
-            "member_id": "01M72N8MG00000000000000009",
             "name": "Pat"
           }
         }
@@ -3027,7 +2960,6 @@
           "org_id": "01M72N8MG00000000000000003"
         },
         "params": {
-          "member_id": "01M72N8MG00000000000000009",
           "name": "Pat",
           "contact": null
         }
@@ -3038,7 +2970,6 @@
           "method": "member.add_person",
           "params": {
             "command_id": "01a1c554-5200-7000-8000-000000000006",
-            "member_id": "01M72N8MG00000000000000009",
             "name": "Pat"
           }
         }
@@ -3059,7 +2990,6 @@
           "org_id": "01M72N8MG00000000000000003"
         },
         "params": {
-          "member_id": "01M72N8MG00000000000000009",
           "name": "Pat",
           "contact": "pat@example.test",
           "command_id": "01a1c554-5200-7000-8000-000000000006"
@@ -3088,7 +3018,6 @@
           "org_id": "01M72N8MG00000000000000003"
         },
         "params": {
-          "member_id": "01M72N8MG00000000000000009",
           "name": "Pat",
           "contact": "pat@example.test",
           "command_id": null
@@ -3117,7 +3046,6 @@
           "org_id": "01M72N8MG00000000000000003"
         },
         "params": {
-          "member_id": "01M72N8MG00000000000000009",
           "name": "Pat",
           "contact": "pat@example.test",
           "unexpected_field": "PRIVATE_INPUT_MARKER"
@@ -3146,7 +3074,6 @@
           "org_id": "01M72N8MG00000000000000003"
         },
         "params": {
-          "member_id": "01M72N8MG00000000000000009",
           "name": "Pat",
           "contact": "pat@example.test",
           "home": "/PRIVATE_INPUT_MARKER"
@@ -3175,7 +3102,6 @@
           "org_id": "01M72N8MG00000000000000003"
         },
         "params": {
-          "member_id": "01M72N8MG00000000000000009",
           "name": "Pat",
           "contact": "pat@example.test",
           "home": null
@@ -3190,61 +3116,6 @@
         }
       },
       "violation": "retired null home"
-    },
-    {
-      "name": "member.add_person missing member_id",
-      "reader": "Rust",
-      "operation": "member.add_person",
-      "group": "strict_params",
-      "envelope": {
-        "operation_id": "01a1c554-5200-7000-8000-000000000006",
-        "scope": {
-          "kind": "organization",
-          "instance_id": "01M72N8MG00000000000000001",
-          "org_id": "01M72N8MG00000000000000003"
-        },
-        "params": {
-          "name": "Pat",
-          "contact": "pat@example.test"
-        }
-      },
-      "expect": {
-        "valid": false,
-        "http_status": 400,
-        "error": {
-          "code": "invalid_request",
-          "message": "Invalid organization mutation."
-        }
-      },
-      "violation": "missing required"
-    },
-    {
-      "name": "member.add_person wrong type for member_id",
-      "reader": "Rust",
-      "operation": "member.add_person",
-      "group": "strict_params",
-      "envelope": {
-        "operation_id": "01a1c554-5200-7000-8000-000000000006",
-        "scope": {
-          "kind": "organization",
-          "instance_id": "01M72N8MG00000000000000001",
-          "org_id": "01M72N8MG00000000000000003"
-        },
-        "params": {
-          "member_id": 42,
-          "name": "Pat",
-          "contact": "pat@example.test"
-        }
-      },
-      "expect": {
-        "valid": false,
-        "http_status": 400,
-        "error": {
-          "code": "invalid_request",
-          "message": "Invalid organization mutation."
-        }
-      },
-      "violation": "wrong required type"
     },
     {
       "name": "member.add_person positional params refused",
@@ -3287,7 +3158,6 @@
           "org_id": "01M72N8MG00000000000000003"
         },
         "params": {
-          "member_id": "01M72N8MG00000000000000009",
           "name": "Pat",
           "contact": "pat@example.test"
         },

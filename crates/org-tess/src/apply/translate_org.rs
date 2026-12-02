@@ -44,9 +44,11 @@ pub(super) fn try_prepare(
     }
 }
 
+/// `target_id` is `None` for a create: the office mints the ID and answers it (a queued
+/// create has none yet).
 pub(super) fn shape_org_accepted(
     method: &str,
-    target_id: &str,
+    target_id: Option<&str>,
     raw: Value,
 ) -> Result<Value, ApiError> {
     let accepted: CommandAccepted = serde_json::from_value(raw).map_err(|_| unreadable(method))?;
@@ -57,7 +59,9 @@ pub(super) fn shape_org_accepted(
         _ => return Err(unreadable(method)),
     };
     let mut data = Map::new();
-    data.insert("id".into(), json!(target_id));
+    if let Some(id) = target_id.or(accepted.id.as_deref()) {
+        data.insert("id".into(), json!(id));
+    }
     data.insert("status".into(), json!(status));
     if let Some(pos) = &accepted.position {
         data.insert(
@@ -83,10 +87,8 @@ fn prep_team_create(
     input: &Map<String, Value>,
 ) -> Result<PreparedRpc, ApiError> {
     let name = require_str(input, "name")?;
-    let team_id = id_or_new(input, "team_id", next_id);
     let mut params = Map::new();
     params.insert("command_id".into(), json!(next_id()));
-    params.insert("team_id".into(), json!(team_id));
     params.insert("name".into(), json!(name));
     insert_opt(
         &mut params,
@@ -96,7 +98,7 @@ fn prep_team_create(
     Ok(PreparedRpc {
         method: "team.create",
         params: Value::Object(params),
-        shape: OutputShape::OrgAccepted { target_id: team_id },
+        shape: OutputShape::OrgAccepted { target_id: None },
     })
 }
 
@@ -140,7 +142,7 @@ fn prep_team_update(
         method,
         params: Value::Object(params),
         shape: OutputShape::OrgAccepted {
-            target_id: team_id.to_owned(),
+            target_id: Some(team_id.to_owned()),
         },
     })
 }
@@ -162,7 +164,7 @@ fn prep_team_move(
             "owner_team_id": parent,
         }),
         shape: OutputShape::OrgAccepted {
-            target_id: team_id.to_owned(),
+            target_id: Some(team_id.to_owned()),
         },
     })
 }
@@ -182,7 +184,7 @@ fn prep_team_archive(
             "expected_version": expected,
         }),
         shape: OutputShape::OrgAccepted {
-            target_id: team_id.to_owned(),
+            target_id: Some(team_id.to_owned()),
         },
     })
 }
@@ -215,10 +217,8 @@ fn prep_person_add(
     input: &Map<String, Value>,
 ) -> Result<PreparedRpc, ApiError> {
     let name = require_str(input, "name")?;
-    let member_id = id_or_new(input, "member_id", next_id);
     let mut params = Map::new();
     params.insert("command_id".into(), json!(next_id()));
-    params.insert("member_id".into(), json!(member_id));
     params.insert("name".into(), json!(name));
     insert_opt(&mut params, "handle", opt_str(input, "handle"));
     insert_opt(&mut params, "home_team_id", opt_str(input, "home_team_id"));
@@ -226,9 +226,7 @@ fn prep_person_add(
     Ok(PreparedRpc {
         method: "member.add_person",
         params: Value::Object(params),
-        shape: OutputShape::OrgAccepted {
-            target_id: member_id,
-        },
+        shape: OutputShape::OrgAccepted { target_id: None },
     })
 }
 
@@ -288,7 +286,7 @@ fn prep_person_update(
         method,
         params: Value::Object(params),
         shape: OutputShape::OrgAccepted {
-            target_id: member_id.to_owned(),
+            target_id: Some(member_id.to_owned()),
         },
     })
 }
@@ -311,7 +309,7 @@ fn prep_person_move(
             "to_team_id": to_team_id,
         }),
         shape: OutputShape::OrgAccepted {
-            target_id: member_id.to_owned(),
+            target_id: Some(member_id.to_owned()),
         },
     })
 }
@@ -331,7 +329,7 @@ fn prep_person_deactivate(
             "expected_version": expected,
         }),
         shape: OutputShape::OrgAccepted {
-            target_id: member_id.to_owned(),
+            target_id: Some(member_id.to_owned()),
         },
     })
 }
@@ -341,18 +339,15 @@ fn prep_project_create(
     input: &Map<String, Value>,
 ) -> Result<PreparedRpc, ApiError> {
     let name = require_str(input, "name")?;
-    let project_id = id_or_new(input, "project_id", next_id);
     let mut params = Map::new();
     params.insert("command_id".into(), json!(next_id()));
-    params.insert("project_id".into(), json!(project_id));
     params.insert("name".into(), json!(name));
     insert_opt(&mut params, "slug", opt_str(input, "slug"));
-    if let Some(owner_team) = opt_str(input, "owner_team_id") {
-        params.insert("owner_team_id".into(), json!(owner_team));
-    } else {
-        let create_team = id_or_new(input, "create_team_id", next_id);
-        params.insert("create_team_id".into(), json!(create_team));
-    }
+    insert_opt(
+        &mut params,
+        "owner_team_id",
+        opt_str(input, "owner_team_id"),
+    );
     insert_opt(
         &mut params,
         "parent_team_id",
@@ -364,9 +359,7 @@ fn prep_project_create(
     Ok(PreparedRpc {
         method: "project.create",
         params: Value::Object(params),
-        shape: OutputShape::OrgAccepted {
-            target_id: project_id,
-        },
+        shape: OutputShape::OrgAccepted { target_id: None },
     })
 }
 
@@ -386,7 +379,7 @@ fn prep_project_add_team(
             "team_id": team_id,
         }),
         shape: OutputShape::OrgAccepted {
-            target_id: project_team_id,
+            target_id: Some(project_team_id),
         },
     })
 }
@@ -411,7 +404,7 @@ fn prep_project_remove_team(
         method: "project.remove_team",
         params: Value::Object(params),
         shape: OutputShape::OrgAccepted {
-            target_id: project_team_id.to_owned(),
+            target_id: Some(project_team_id.to_owned()),
         },
     })
 }

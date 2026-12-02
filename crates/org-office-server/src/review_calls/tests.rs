@@ -173,22 +173,23 @@ fn setup_fixture() -> ReviewFixture {
     let owner = office.owner_member_id().to_owned();
     let root_team = office.org_snapshot().unwrap().teams[0].id.clone();
 
-    let team_a = uuid(10);
-    let team_b = uuid(11);
-    for (tid, name, cid) in [(&team_a, "Core", 12), (&team_b, "Outsiders", 13)] {
+    let create = |name: &str, cid| {
         office
             .submit_org(
                 &owner,
                 OrgCommand::TeamCreate(TeamCreateParams {
                     command_id: uuid(cid),
-                    team_id: tid.clone(),
                     name: name.into(),
                     owner_team_id: Some(root_team.clone()),
                 }),
             )
             .unwrap()
-            .unwrap();
-    }
+            .unwrap()
+            .id
+            .unwrap()
+    };
+    let team_a = create("Core", 12);
+    let team_b = create("Outsiders", 13);
 
     let conn_id = uuid(20);
     let prof_id = uuid(21);
@@ -215,13 +216,11 @@ fn setup_fixture() -> ReviewFixture {
     let reviewer_agent = hire_agent(&office, &owner, &team_a, &prof_id, 40, "reviewer-bot");
     let outsider_agent = hire_agent(&office, &owner, &team_b, &prof_id, 50, "outsider-bot");
 
-    let project_id = uuid(60);
-    office
+    let project_id = office
         .submit_org(
             &owner,
             OrgCommand::ProjectCreate(ProjectCreateParams {
                 command_id: uuid(61),
-                project_id: project_id.clone(),
                 name: "Review Core".into(),
                 key: None,
                 description: None,
@@ -232,12 +231,13 @@ fn setup_fixture() -> ReviewFixture {
                 integration_branch: None,
                 slug: Some("review-core".into()),
                 owner_team_id: Some(team_a.clone()),
-                create_team_id: None,
                 parent_team_id: None,
                 contributing_team_ids: vec![],
             }),
         )
         .unwrap()
+        .unwrap()
+        .id
         .unwrap();
 
     let task = office
@@ -912,13 +912,12 @@ fn pass1_p0_2_dirty_private_worktree_never_leaked_before_auth() {
         .clone();
 
     // Create Private Project B owned by team_b with its own repo and DIRTY worktree.
-    let proj_b = uuid(300);
-    fx._office
+    let proj_b = fx
+        ._office
         .submit_org(
             &fx.owner,
             OrgCommand::ProjectCreate(ProjectCreateParams {
                 command_id: uuid(301),
-                project_id: proj_b.clone(),
                 name: "Secret B".into(),
                 key: None,
                 description: None,
@@ -929,12 +928,13 @@ fn pass1_p0_2_dirty_private_worktree_never_leaked_before_auth() {
                 integration_branch: None,
                 slug: Some("secret-b".into()),
                 owner_team_id: Some(team_b.clone()),
-                create_team_id: None,
                 parent_team_id: None,
                 contributing_team_ids: vec![],
             }),
         )
         .unwrap()
+        .unwrap()
+        .id
         .unwrap();
     let task_b = fx
         ._office

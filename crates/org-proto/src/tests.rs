@@ -925,6 +925,8 @@ fn commands_carry_command_ids_and_expected_versions() {
         &CommandAccepted {
             status: CommandStatus::Committed,
             position: Some(Position { epoch: 1, seq: 10 }),
+            id: None,
+            owner_team_id: None,
         },
     )
     .unwrap();
@@ -935,6 +937,8 @@ fn commands_carry_command_ids_and_expected_versions() {
     let queued = CommandAccepted {
         status: CommandStatus::Queued,
         position: None,
+        id: None,
+        owner_team_id: None,
     };
     let v = serde_json::to_value(queued).unwrap();
     assert_eq!(v["status"], "queued");
@@ -2113,7 +2117,6 @@ fn project_and_area_commands_are_pinned() {
     pin_params::<ProjectCreate>(
         &ProjectCreateParams {
             command_id: "01C".into(),
-            project_id: "p1".into(),
             name: "Checkout".into(),
             key: Some("chk".into()),
             description: None,
@@ -2127,12 +2130,11 @@ fn project_and_area_commands_are_pinned() {
             integration_branch: None,
             slug: None,
             owner_team_id: None,
-            create_team_id: None,
             parent_team_id: None,
             contributing_team_ids: vec![],
         },
         json!({
-            "command_id": "01C", "project_id": "p1", "name": "Checkout", "key": "chk",
+            "command_id": "01C", "name": "Checkout", "key": "chk",
             "teams": [{"project_team_id": "pt1", "team_id": "t1"}],
             "general_area_id": "ar1", "repo": {"new_local": {}}
         }),
@@ -2140,7 +2142,6 @@ fn project_and_area_commands_are_pinned() {
     pin_params::<ProjectCreate>(
         &ProjectCreateParams {
             command_id: "01C".into(),
-            project_id: "p2".into(),
             name: "Billing".into(),
             key: None,
             description: Some("Invoices.".into()),
@@ -2153,12 +2154,11 @@ fn project_and_area_commands_are_pinned() {
             integration_branch: Some("v1".into()),
             slug: None,
             owner_team_id: None,
-            create_team_id: None,
             parent_team_id: None,
             contributing_team_ids: vec![],
         },
         json!({
-            "command_id": "01C", "project_id": "p2", "name": "Billing",
+            "command_id": "01C", "name": "Billing",
             "description": "Invoices.", "general_area_id": "ar9", "general_area_name": "Core",
             "repo": {"existing_local": {"path": "/Users/me/src/billing"}},
             "integration_branch": "v1"
@@ -2167,7 +2167,7 @@ fn project_and_area_commands_are_pinned() {
     // A repository kind this server doesn't know can't be read: the command is refused.
     let request: Request = serde_json::from_value(json!({
         "id": 1, "method": "project.create", "params": {
-            "command_id": "c", "project_id": "p", "name": "n", "general_area_id": "a",
+            "command_id": "c", "name": "n", "general_area_id": "a",
             "repo": {"new_github": {"owner": "acme"}}
         }
     }))
@@ -2227,6 +2227,8 @@ fn project_and_area_commands_are_pinned() {
         &CommandAccepted {
             status: CommandStatus::Committed,
             position: Some(Position { epoch: 1, seq: 12 }),
+            id: None,
+            owner_team_id: None,
         },
     )
     .unwrap();

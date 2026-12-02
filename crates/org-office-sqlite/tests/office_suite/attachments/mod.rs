@@ -91,30 +91,27 @@ fn options(engine: EngineChoice) -> Options {
 }
 
 fn team(office: &Office, owner: &str, parent: &str, name: &str) -> String {
-    let team_id = next_uuid();
     office
         .submit_org(
             owner,
             OrgCommand::TeamCreate(TeamCreateParams {
                 command_id: next_uuid(),
-                team_id: team_id.clone(),
                 name: name.into(),
                 owner_team_id: Some(parent.into()),
             }),
         )
         .unwrap()
-        .unwrap();
-    team_id
+        .unwrap()
+        .id
+        .unwrap()
 }
 
 fn add_person(office: &Office, owner: &str, team: &str, name: &str, handle: &str) -> String {
-    let member_id = next_uuid();
     office
         .submit_org(
             owner,
             OrgCommand::MemberAddPerson(MemberAddPersonParams {
                 command_id: next_uuid(),
-                member_id: member_id.clone(),
                 name: name.into(),
                 handle: Some(handle.into()),
                 home_team_id: Some(team.into()),
@@ -122,8 +119,9 @@ fn add_person(office: &Office, owner: &str, team: &str, name: &str, handle: &str
             }),
         )
         .unwrap()
-        .unwrap();
-    member_id
+        .unwrap()
+        .id
+        .unwrap()
 }
 
 fn hire_agent(office: &Office, owner: &str, team: &str, name: &str, handle: &str) -> String {
@@ -177,13 +175,11 @@ impl Fixture {
         let root = office.org_snapshot().unwrap().teams[0].id.clone();
         let project_team = team(&office, &owner, &root, "Platform");
         let other_team = team(&office, &owner, &root, "Design");
-        let project = next_uuid();
-        office
+        let project = office
             .submit_org(
                 &owner,
                 OrgCommand::ProjectCreate(ProjectCreateParams {
                     command_id: next_uuid(),
-                    project_id: project.clone(),
                     name: "Checkout".into(),
                     key: None,
                     description: None,
@@ -194,12 +190,13 @@ impl Fixture {
                     integration_branch: None,
                     slug: Some("checkout".into()),
                     owner_team_id: Some(project_team.clone()),
-                    create_team_id: None,
                     parent_team_id: None,
                     contributing_team_ids: vec![],
                 }),
             )
             .unwrap()
+            .unwrap()
+            .id
             .unwrap();
         let person = add_person(&office, &owner, &project_team, "Pat Platform", "pat");
         let other_person = add_person(&office, &owner, &other_team, "Dana Design", "dana");

@@ -8,7 +8,8 @@ import {
 } from '$lib/platform/http/gateway-errors';
 import { unavailableCall } from '$lib/platform/unavailable-api';
 import type { OrgApi } from '$lib/modules/organization/api';
-import { newStableId } from '$lib/modules/organization/commands';
+import { createdId, newStableId } from '$lib/modules/organization/commands';
+import { asRec, asNonEmptyStr } from '$lib/platform/http/decode';
 import type { WorkItemsApi } from '$lib/modules/workitems/api';
 import type { TaskRow } from '$lib/modules/workitems/types';
 import {
@@ -45,11 +46,8 @@ import type {
 
 export type { GatewayProjectRecord } from './http-api-map';
 
-interface PendingCreate {
-	operationId: string;
-	projectId: string;
-	createTeamId?: string;
-}
+/** The project ID the office minted, from a completed create's untrusted `result`. */
+const projectIdOf = (result: unknown) => createdId(asNonEmptyStr(asRec(result)?.id));
 
 /**
  * Production HTTP adapter for `/api/v1/organizations/{org}/projects` and contributor team commands.
@@ -72,7 +70,8 @@ export function createHttpProjectsApi({
 	newId?: () => string;
 	newEntityId?: () => string;
 }): ProjectsApi {
-	const pendingCreates = new Map<string, PendingCreate>();
+	// Draft operation ID -> wire operation ID of a create whose outcome is not known yet.
+	const pendingCreates = new Map<string, string>();
 
 	async function safeWorkRows(organizationId: string, signal?: AbortSignal): Promise<TaskRow[]> {
 		if (!workItemsApi) return [];
@@ -158,36 +157,26 @@ export function createHttpProjectsApi({
 			.sort((a, b) => a.name.localeCompare(b.name));
 	}
 
-	function resolvePendingCreate(draft: NewProject): PendingCreate {
-		const existing = pendingCreates.get(draft.operationId);
-		if (existing) return existing;
-		const created: PendingCreate = {
-			operationId: normalizeUuidV7(draft.operationId, newId),
-			projectId: newEntityId(),
-			...(draft.owner.kind === 'new' ? { createTeamId: newEntityId() } : {})
-		};
-		pendingCreates.set(draft.operationId, created);
-		return created;
+	/** One wire operation ID per draft, so a retry of the same draft is idempotent. */
+	function pendingOperationId(draft: NewProject): string {
+		let operationId = pendingCreates.get(draft.operationId);
+		if (!operationId) {
+			operationId = normalizeUuidV7(draft.operationId, newId);
+			pendingCreates.set(draft.operationId, operationId);
+		}
+		return operationId;
 	}
 
-	function buildCreateParams(draft: NewProject, entry: PendingCreate): Record<string, unknown> {
+	function buildCreateParams(draft: NewProject): Record<string, unknown> {
 		const base: Record<string, unknown> = {
-			project_id: entry.projectId,
 			name: draft.name,
 			...(draft.slug ? { slug: draft.slug } : {})
 		};
-		if (draft.owner.kind === 'existing') {
-			return { ...base, owner_team_id: draft.owner.teamId };
-		}
-		entry.createTeamId ??= newEntityId();
-		return {
-			...base,
-			create_team_id: entry.createTeamId,
-			...(draft.owner.parentTeamId ? { parent_team_id: draft.owner.parentTeamId } : {})
-		};
+		if (draft.owner.kind === 'existing') return { ...base, owner_team_id: draft.owner.teamId };
+		return draft.owner.parentTeamId ? { ...base, parent_team_id: draft.owner.parentTeamId } : base;
 	}
 
-	function assertCreateCompleted(reply: GatewayReply, draftOperationId: string): void {
+	function assertCreateCompleted(reply: GatewayReply, draftOperationId: string): string {
 		const root =
 			reply.body && typeof reply.body === 'object'
 				? (reply.body as Record<string, unknown>)
@@ -200,7 +189,7 @@ export function createHttpProjectsApi({
 			};
 		}
 		pendingCreates.delete(draftOperationId);
-		if (reply.status === 200 && root?.outcome === 'completed') return;
+		if (reply.status === 200 && root?.outcome === 'completed') return projectIdOf(root.result);
 		const err = readGatewayAppError(
 			reply.body,
 			gatewayStatusCode(reply.status),
@@ -222,15 +211,15 @@ export function createHttpProjectsApi({
 				message: 'Sign in to continue.'
 			} satisfies AppError;
 		}
-		const entry = resolvePendingCreate(draft);
+		const operationId = pendingOperationId(draft);
 		let reply: GatewayReply;
 		try {
 			reply = await http.submit(
 				`/api/v1/organizations/${encodeURIComponent(organizationId)}/projects`,
 				{
-					operation_id: entry.operationId,
+					operation_id: operationId,
 					scope: { kind: 'organization', instance_id: instance, org_id: organizationId },
-					params: buildCreateParams(draft, entry)
+					params: buildCreateParams(draft)
 				}
 			);
 		} catch {
@@ -240,8 +229,8 @@ export function createHttpProjectsApi({
 				message: 'The outcome of this request is not confirmed yet.'
 			};
 		}
-		assertCreateCompleted(reply, draft.operationId);
-		const created = await readProject(organizationId, entry.projectId);
+		const projectId = assertCreateCompleted(reply, draft.operationId);
+		const created = await readProject(organizationId, projectId);
 		return { projectId: created.id, number: created.number };
 	}
 
@@ -257,8 +246,8 @@ export function createHttpProjectsApi({
 				message: 'Sign in to continue.'
 			} satisfies AppError;
 		}
-		const entry = pendingCreates.get(operationId);
-		const wireOpId = entry?.operationId ?? operationId;
+		const pending = pendingCreates.get(operationId);
+		const wireOpId = pending ?? operationId;
 		let reply: GatewayReply;
 		try {
 			reply = await http.read(
@@ -270,9 +259,9 @@ export function createHttpProjectsApi({
 		if (reply.status === 404) return { state: 'pending' };
 		const result = unwrapGatewayResult(reply, 'Could not check the create request.');
 		const outcome = result.outcome;
-		if (outcome === 'completed' && entry) {
+		if (outcome === 'completed' && pending) {
 			pendingCreates.delete(operationId);
-			const record = await readProject(organizationId, entry.projectId);
+			const record = await readProject(organizationId, projectIdOf(result.result));
 			return { state: 'applied', projectId: record.id, number: record.number };
 		}
 		if (outcome === 'rejected') {

@@ -93,6 +93,7 @@ struct Fixture {
     svc: GitService,
     owner: String,
     dev: String,
+    project: String,
 }
 
 fn fixture(cooldown: Duration) -> Fixture {
@@ -104,13 +105,11 @@ fn fixture(cooldown: Duration) -> Fixture {
     let mut svc = GitService::new(Arc::clone(&office), live);
     svc.fetch_gate = FetchGate::new(cooldown);
     let root_team = office.org_snapshot().unwrap().teams[0].id.clone();
-    let dev = uuid(205);
-    office
+    let dev = office
         .submit_org(
             &owner,
             org_office::rules::OrgCommand::MemberAddPerson(MemberAddPersonParams {
                 command_id: uuid(209),
-                member_id: dev.clone(),
                 name: "Dev One".into(),
                 handle: Some("dev1".into()),
                 home_team_id: Some(root_team.clone()),
@@ -118,28 +117,32 @@ fn fixture(cooldown: Duration) -> Fixture {
             }),
         )
         .unwrap()
+        .unwrap()
+        .id
         .unwrap();
     let project: ProjectCreateParams = serde_json::from_value(serde_json::json!({
         "command_id": uuid(203),
-        "project_id": uuid(201),
         "name": "Core",
         "slug": "core",
         "owner_team_id": root_team,
         "contributing_team_ids": [],
     }))
     .unwrap();
-    office
+    let project_id = office
         .submit_org(
             &owner,
             org_office::rules::OrgCommand::ProjectCreate(project),
         )
         .unwrap()
+        .unwrap()
+        .id
         .unwrap();
     Fixture {
         office,
         svc,
         owner,
         dev,
+        project: project_id,
     }
 }
 
@@ -191,7 +194,7 @@ impl Fixture {
                     task_id: uuid(411),
                     team_id: Some(root_team),
                     assigned_team_id: None,
-                    project_id: Some(uuid(201)),
+                    project_id: Some(self.project.clone()),
                     task_type: Some("task".into()),
                     work_type: None,
                     title: "Use fresh origin branches".into(),

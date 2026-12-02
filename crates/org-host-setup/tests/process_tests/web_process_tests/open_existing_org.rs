@@ -172,18 +172,17 @@ fn seed_source_org_into_git(bare_repo: &Path) -> (String, String, String, String
         .unwrap()
         .to_owned();
 
-    let platform_team_id = org_host::ids::uuid_v7().unwrap();
     let mk_team = org_mutation(
         address,
         &headers,
         &instance_id,
         &org_id,
         "teams/create",
-        json!({ "team_id": platform_team_id, "name": "Platform", "owner_team_id": root_team_id }),
+        json!({ "name": "Platform", "owner_team_id": root_team_id }),
     );
     assert_eq!(mk_team.status, 200, "create team: {}", mk_team.body);
+    let platform_team_id = mk_team.body["result"]["id"].as_str().unwrap().to_owned();
 
-    let sam_member_id = org_host::ids::uuid_v7().unwrap();
     let add_sam = org_mutation(
         address,
         &headers,
@@ -191,7 +190,6 @@ fn seed_source_org_into_git(bare_repo: &Path) -> (String, String, String, String
         &org_id,
         "members/add-person",
         json!({
-            "member_id": sam_member_id,
             "name": "Sam",
             "contact": "sam@solaris.test",
             "handle": "sam",
@@ -199,8 +197,8 @@ fn seed_source_org_into_git(bare_repo: &Path) -> (String, String, String, String
         }),
     );
     assert_eq!(add_sam.status, 200, "add Sam: {}", add_sam.body);
+    let sam_member_id = add_sam.body["result"]["id"].as_str().unwrap().to_owned();
 
-    let project_id = org_host::ids::uuid_v7().unwrap();
     let proj_op = org_host::ids::uuid_v7().unwrap();
     let mk_proj = http(
         address,
@@ -211,7 +209,6 @@ fn seed_source_org_into_git(bare_repo: &Path) -> (String, String, String, String
             "operation_id": proj_op,
             "scope": { "kind": "organization", "instance_id": instance_id, "org_id": org_id },
             "params": {
-                "project_id": project_id,
                 "name": "Apollo",
                 "owner_team_id": platform_team_id
             }
@@ -219,6 +216,7 @@ fn seed_source_org_into_git(bare_repo: &Path) -> (String, String, String, String
         .to_string(),
     );
     assert_eq!(mk_proj.status, 200, "create project: {}", mk_proj.body);
+    assert!(mk_proj.body["result"]["id"].is_string(), "{}", mk_proj.body);
 
     stop(host, &base);
 
@@ -472,14 +470,13 @@ fn assert_restored_state_and_mutate(
         .iter()
         .any(|p| p["name"] == "Apollo" && p["slug"] == "apollo"));
 
-    let new_team_id = org_host::ids::uuid_v7().unwrap();
     let mutated = org_mutation(
         address,
         headers,
         instance_id,
         org_id,
         "teams/create",
-        json!({ "team_id": new_team_id, "name": "Reliability", "owner_team_id": root_team_id }),
+        json!({ "name": "Reliability", "owner_team_id": root_team_id }),
     );
     assert_eq!(mutated.status, 200, "mutate reopened org: {}", mutated.body);
 }

@@ -38,13 +38,11 @@ impl Fixture {
         let office = Arc::new(Office::for_test(TestOffice::default()));
         let owner = office.owner_member_id().to_owned();
         let root = office.org_snapshot().unwrap().teams[0].id.clone();
-        let member = new_uuid_v7();
-        office
+        let member = office
             .submit_org(
                 &owner,
                 OrgCommand::MemberAddPerson(MemberAddPersonParams {
                     command_id: new_uuid_v7(),
-                    member_id: member.clone(),
                     name: "Bea".into(),
                     handle: Some("bea".into()),
                     home_team_id: Some(root),
@@ -52,6 +50,8 @@ impl Fixture {
                 }),
             )
             .unwrap()
+            .unwrap()
+            .id
             .unwrap();
         let tess = office
             .chief_of_staff()

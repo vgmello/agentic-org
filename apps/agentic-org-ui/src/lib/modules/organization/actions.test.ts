@@ -54,6 +54,26 @@ describe('TEAM-5 creating a team with its members and lead', () => {
 		expect(names(membersOfTeam(s, r.teamId))).toEqual(['Mira Castillo', 'Quinn Adeyemi']);
 	});
 
+	it('adds the members and sets the lead on the id HQ minted for the team', async () => {
+		const base = make();
+		const sent: { method: string; params: Record<string, unknown> }[] = [];
+		const minted = await base.command({ method: 'team.create', params: { name: 'Minted' } });
+		const api = {
+			...base,
+			command: async (c: Parameters<typeof base.command>[0]) => {
+				sent.push(c);
+				return c.method === 'team.create' ? minted : base.command(c);
+			}
+		};
+		const r = await createTeam(api, { name: 'QA', memberIds: ['quinn'], leadId: 'quinn' });
+		expect(r.teamId).toBe(minted.id);
+		expect(sent.map((c) => c.params.to_team_id ?? c.params.team_id)).toEqual([
+			undefined,
+			minted.id,
+			minted.id
+		]);
+	});
+
 	it('a duplicate sibling name fails the team and tries nothing else', async () => {
 		const api = make();
 		const r = await createTeam(api, { name: 'design', memberIds: ['quinn'] });

@@ -36,7 +36,7 @@ const cmd = (step: Step, n: number): OrgCommand =>
 
 describe('shared organization command cases', () => {
 	it('runs every canonical single-home-team organization scenario', () => {
-		expect(cases).toHaveLength(221);
+		expect(cases).toHaveLength(213);
 	});
 	it('projects the shared seed without legacy memberships', () => {
 		const sample = sampleOrg('office-1');
