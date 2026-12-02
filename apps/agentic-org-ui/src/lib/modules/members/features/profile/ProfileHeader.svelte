@@ -24,6 +24,7 @@
 	import { fact, factsList, factsWrap } from '../../components/facts';
 	import { headerPresence, kindWord, reportedText, rowPresence } from '../../present';
 	import type { MemberProfile } from '../../types';
+	import BlockerLine from './BlockerLine.svelte';
 	import type { ProfileAction } from './context.svelte';
 	import SectionMenu from './SectionMenu.svelte';
 	import { tabStrip, tabStripFade } from './tab-strip';
@@ -156,6 +157,7 @@
 						{#if p.canSignIn}<StatusPill label="Can sign in" />{/if}
 					</div>
 				{/if}
+				{#if active && p.blocker}<BlockerLine blocker={p.blocker} />{/if}
 				<!-- A pending-turn check that failed: quiet, in place; the page and any open dialog stay. -->
 				<p class={['text-xs/5 text-fg-muted', refreshFailed && 'mt-1']} role="status">
 					{refreshFailed ? "Couldn't refresh; checking again." : ''}
