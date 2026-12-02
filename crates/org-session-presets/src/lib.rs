@@ -87,8 +87,14 @@ pub fn build_session_policy(
     // No trailing whitespace so Claude Code emits `Bash(agent-os *)` instead of dropping the rule.
     let agent_os_prefix =
         CommandPrefix::try_from("agent-os").expect("static agent-os command prefix is valid");
+    // `agent-os` is pre-allowed in every mode: the office binds it to this session's own member
+    // (the run binding), so it can't act beyond the agent's grants. Compound commands don't match.
+    let agent_os_rule = cap_rule(
+        ToolCapability::Shell,
+        RuleScope::CommandPrefix(agent_os_prefix.clone()),
+    );
     let (permission_mode, allow_rules, allowed_tools) = match preset {
-        PermissionPreset::SafeAsk => (PermissionMode::Ask, Vec::new(), None),
+        PermissionPreset::SafeAsk => (PermissionMode::Ask, vec![agent_os_rule], None),
         // The Chief of Staff's preset is the read-only one, its shell confined to `agent-os`
         // natively on every runtime (`operator_shell_prefixes`, `TASK-80.1`).
         PermissionPreset::ReadOnly | PermissionPreset::OperatorSandboxed => (
@@ -96,10 +102,7 @@ pub fn build_session_policy(
             vec![
                 cap_rule(ToolCapability::Read, RuleScope::Any),
                 cap_rule(ToolCapability::Search, RuleScope::Any),
-                cap_rule(
-                    ToolCapability::Shell,
-                    RuleScope::CommandPrefix(agent_os_prefix.clone()),
-                ),
+                agent_os_rule,
             ],
             Some(vec![
                 ToolCapability::Read.to_tool_name(),
@@ -113,10 +116,7 @@ pub fn build_session_policy(
                 cap_rule(ToolCapability::Read, RuleScope::Any),
                 cap_rule(ToolCapability::Search, RuleScope::Any),
                 cap_rule(ToolCapability::Edit, RuleScope::Any),
-                cap_rule(
-                    ToolCapability::Shell,
-                    RuleScope::CommandPrefix(agent_os_prefix.clone()),
-                ),
+                agent_os_rule,
             ],
             None,
         ),
