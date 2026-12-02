@@ -1,7 +1,18 @@
 import type { AppError, Member, OrgSnapshot, Team } from '$lib/proto';
 import { unwrapGatewayResult, type GatewayReply } from '$lib/platform/http/gateway-errors';
 import type { OrganizationView } from '$lib/platform/organizations/readers';
-import type { EmployeeStatus, MemberRow, Placement, SignInLink, TeamRef, Turn } from './types';
+import { asRec, asStr } from '$lib/platform/http/decode';
+import type {
+	AgentBlocker,
+	EmployeeStatus,
+	MemberRow,
+	Placement,
+	Presence,
+	PresenceId,
+	SignInLink,
+	TeamRef,
+	Turn
+} from './types';
 
 export interface GatewayAccessEntry {
 	member_id: string;
@@ -101,6 +112,48 @@ export function mapMemberRow(
 	return row;
 }
 
+// The directory `MemberPresence` words an agent session reports (org-proto `agent_presence`, plus paused).
+const WIRE_PRESENCE: Record<string, PresenceId> = {
+	available: 'available',
+	busy: 'working',
+	needs_you: 'needs_you',
+	waiting_for_answer: 'waiting_answer',
+	unable_to_run: 'unable_to_run',
+	paused: 'paused'
+};
+
+/** A session read's `presence` word; an unknown word makes no claim. */
+export function decodeAgentPresence(value: unknown): Presence | undefined {
+	const id = typeof value === 'string' ? WIRE_PRESENCE[value] : undefined;
+	return id ? { id } : undefined;
+}
+
+/** A session read's `blocker`; absent, malformed or an unknown kind is ignored, never guessed. */
+export function decodeAgentBlocker(value: unknown): AgentBlocker | undefined {
+	const r = asRec(value);
+	switch (r?.kind) {
+		case 'ask': {
+			const askId = asStr(r.ask_id);
+			const target = asStr(r.target_member_id);
+			if (!askId) return undefined;
+			return { kind: 'ask', askId, ...(target ? { targetMemberId: target } : {}) };
+		}
+		case 'approval': {
+			const approvalId = asStr(r.approval_id);
+			const tool = asStr(r.tool);
+			return approvalId && tool ? { kind: 'approval', approvalId, tool } : undefined;
+		}
+		case 'stall':
+			return { kind: 'stall' };
+		case 'recovery_required': {
+			const reason = asStr(r.reason);
+			return reason === undefined ? undefined : { kind: 'recovery_required', reason };
+		}
+		default:
+			return undefined;
+	}
+}
+
 function readOptString(value: unknown): string | undefined {
 	return typeof value === 'string' ? value : undefined;
 }
@@ -114,12 +167,14 @@ export function decodeSessionTurn(item: unknown): Turn | undefined {
 	// SessionSummaryView carries only `is_live`; any session that is not live is past,
 	// ending at its transcript's last write.
 	const live = r.is_live === true;
+	const blocker = live ? decodeAgentBlocker(r.blocker) : undefined;
 	return {
 		id,
 		startedAt,
 		...(live ? {} : { endedAt: readOptString(r.updated_at) ?? startedAt }),
 		startedBy: { kind: 'run' },
 		state: live ? 'running' : 'ended',
+		...(blocker ? { blocker } : {}),
 		attempts: [],
 		hasLog: false
 	};
