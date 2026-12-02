@@ -37,7 +37,7 @@ layers.
 
 Tests fall into four categories:
 
-- **unit:** library and binary tests (`kind(lib)`, `kind(bin)`).
+- **unit:** library and binary tests (`kind(lib)`, `kind(bin)`), plus doctests.
 - **integration:** `tests/` targets (`kind(test)`).
 - **gates:** the `org-platform` gate tests listed in `DEVELOPMENT.md` (Required local
   checks), plus `engine_boundary` (`org-office`, `org-host`) and `dependency_closure`
@@ -45,15 +45,19 @@ Tests fall into four categories:
 - **perf:** tests with a wall-clock budget. They always run alone and serially, never
   alongside other builds.
 
+Each category is a cargo-nextest profile in `.config/nextest.toml`. Run tests through
+`scripts/affected-tests.sh`, which selects the affected code and runs it by category.
+
 When each category runs:
 
-- **While iterating:** run only the tests of the code you changed.
-- **Before merging:** run the affected crates' tests once, after all review fixes are in.
-  Affected means every crate the change touches, plus its direct dependents when it changes
-  a public API. Workspace Clippy still compiles everything. See
+- **While iterating:** `scripts/affected-tests.sh --category unit`, the tests of the crates
+  you changed.
+- **Before merging:** `scripts/affected-tests.sh --category all`, once, after all review fixes
+  are in. Affected means every crate the change touches, plus its direct dependents when it
+  changes a public API. Workspace Clippy still compiles everything. See
   [`DEVELOPMENT.md`](../../DEVELOPMENT.md#required-local-checks).
-- **Whole workspace:** never run `cargo test --workspace` for a change. The owner runs the full
-  suite on a schedule (about every 5 hours; the scheduled job is being added) and each failure
-  is filed as a Backlog bug.
+- **Whole workspace:** never run `cargo test --workspace` for a change, unless the owner asks.
+  The full suite runs only on a schedule, about every 5 hours
+  (`scripts/scheduled-full-tests.sh`), and each failing test is filed as a Backlog bug.
 
 A reviewer may reject a test that breaks this policy, just as it would reject wrong code.

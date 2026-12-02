@@ -28,12 +28,15 @@ took days of review loops, full test runs and contention between agents.
 Follow [testing-policy.md](testing-policy.md) and
 [`DEVELOPMENT.md`](../../DEVELOPMENT.md#required-local-checks):
 
-- **Iterating:** run the tests of the code you changed.
-- **Before merging:** run the affected crates' tests once, plus workspace Clippy and the
-  gates: the `org-platform` gate tests listed in `DEVELOPMENT.md` (Required local checks), plus
+- **Iterating:** run the tests of the code you changed
+  (`scripts/affected-tests.sh --category unit`).
+- **Before merging:** run the affected crates' tests once
+  (`scripts/affected-tests.sh --category all`), plus workspace Clippy and the gates: the
+  `org-platform` gate tests listed in `DEVELOPMENT.md` (Required local checks), plus
   `engine_boundary` (`org-office`, `org-host`) and `dependency_closure`
   (`agentic-org-web`) when their crate is affected.
-- **Never** run the whole test suite per change.
+- **Never** run the whole test suite per change; it runs on a 5-hour schedule
+  (`scripts/scheduled-full-tests.sh`) that files failures as Backlog bugs.
 - **CI is deferred** until all v1 features are implemented. GitHub is remote storage, and
   local checks are the gate.
 
