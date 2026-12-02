@@ -929,98 +929,6 @@
       "expect": "invalid_request"
     },
     {
-      "name": "add agent: scheduled without a schedule",
-      "command": {
-        "method": "member.add_agent",
-        "params": {
-          "member_id": "01JC0000000000000000000CAM",
-          "name": "Cameron",
-          "office_id": "office-1",
-          "profile": {
-            "role": "QA engineer",
-            "title": "QA engineer",
-            "runtime": "codex",
-            "messaging_name": "cam",
-            "status": "active",
-            "run_mode": "scheduled"
-          }
-        }
-      },
-      "expect": "invalid_request"
-    },
-    {
-      "name": "add agent: a schedule on an always-on agent",
-      "command": {
-        "method": "member.add_agent",
-        "params": {
-          "member_id": "01JC0000000000000000000CAM",
-          "name": "Cameron",
-          "office_id": "office-1",
-          "profile": {
-            "role": "QA engineer",
-            "title": "QA engineer",
-            "runtime": "codex",
-            "messaging_name": "cam",
-            "status": "active",
-            "run_mode": "always_on",
-            "schedule": {
-              "spec": "daily",
-              "time_zone": "UTC"
-            }
-          }
-        }
-      },
-      "expect": "invalid_request"
-    },
-    {
-      "name": "add agent: scheduled with a schedule",
-      "command": {
-        "method": "member.add_agent",
-        "params": {
-          "member_id": "01JC0000000000000000000CAM",
-          "name": "Cameron",
-          "office_id": "office-1",
-          "profile": {
-            "role": "QA engineer",
-            "title": "QA engineer",
-            "runtime": "codex",
-            "messaging_name": "cam",
-            "status": "active",
-            "run_mode": "scheduled",
-            "schedule": {
-              "spec": "weekdays at 9",
-              "time_zone": "Europe/Lisbon"
-            }
-          }
-        }
-      },
-      "expect": "ok"
-    },
-    {
-      "name": "add agent: a time zone with .. in it",
-      "command": {
-        "method": "member.add_agent",
-        "params": {
-          "member_id": "01JC0000000000000000000CAM",
-          "name": "Cameron",
-          "office_id": "office-1",
-          "profile": {
-            "role": "QA engineer",
-            "title": "QA engineer",
-            "runtime": "codex",
-            "messaging_name": "cam",
-            "status": "active",
-            "run_mode": "scheduled",
-            "schedule": {
-              "spec": "daily",
-              "time_zone": "Europe/../etc"
-            }
-          }
-        }
-      },
-      "expect": "invalid_request"
-    },
-    {
       "name": "add agent: an unknown run mode",
       "command": {
         "method": "member.add_agent",
@@ -1504,34 +1412,6 @@
         "params": {
           "member_id": "sam",
           "expected_version": 1
-        }
-      },
-      "expect": "ok"
-    },
-    {
-      "name": "run mode: scheduled needs a schedule",
-      "command": {
-        "method": "member.set_run_mode",
-        "params": {
-          "member_id": "sam",
-          "expected_version": 1,
-          "run_mode": "scheduled"
-        }
-      },
-      "expect": "invalid_request"
-    },
-    {
-      "name": "run mode: scheduled with one",
-      "command": {
-        "method": "member.set_run_mode",
-        "params": {
-          "member_id": "sam",
-          "expected_version": 1,
-          "run_mode": "scheduled",
-          "schedule": {
-            "spec": "weekdays at 9",
-            "time_zone": "Europe/Lisbon"
-          }
         }
       },
       "expect": "ok"

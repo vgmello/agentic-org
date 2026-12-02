@@ -1,5 +1,5 @@
-//! Organization levels are ordinal gates. Each published level fixes per-dimension ranges;
-//! connection negotiation is bounded by those ranges. Time/membership come from adapters.
+//! Organization levels are ordinal gates. Each published level fixes the codec versions it
+//! accepts. Time/membership come from adapters.
 use org_sync_proto::Codec;
 
 pub const ACTIVE_MS: u64 = 30 * 24 * 60 * 60 * 1000;
@@ -33,8 +33,6 @@ struct CodecSupport {
 
 #[derive(Clone, Copy, Debug)]
 pub struct ProtocolProfile {
-    pub wire: Range,
-    pub schema: Range,
     codecs: &'static [CodecSupport],
 }
 impl ProtocolProfile {
@@ -47,8 +45,6 @@ impl ProtocolProfile {
 }
 const V1: Range = Range { min: 1, max: 1 };
 const LEVEL_ONE: ProtocolProfile = ProtocolProfile {
-    wire: V1,
-    schema: V1,
     codecs: &[
         CodecSupport {
             id: "org.native.changes",
@@ -67,7 +63,7 @@ const LEVEL_ONE: ProtocolProfile = ProtocolProfile {
 };
 
 /// Only released levels are selectable by a production binary. Level two is an injected
-/// test codec/policy fixture; it intentionally keeps every dimension at version one.
+/// test codec/policy fixture; it intentionally keeps every codec at version one.
 pub fn protocol_profile(level: u32) -> Option<&'static ProtocolProfile> {
     match level {
         1 => Some(&LEVEL_ONE),
@@ -81,21 +77,6 @@ pub fn codec_supported(level: u32, codec: &Codec) -> bool {
     protocol_profile(level)
         .and_then(|profile| profile.codec_range(codec.id()))
         .is_some_and(|range| range.supports(codec.version()))
-}
-
-/// Organization-level selection cannot bypass its published profile or raise gate.
-/// Actual wire/schema/codec negotiation uses negotiate_dimension with that profile's range.
-pub fn negotiate(local: Range, remote: Range, organization_level: u32) -> Option<u32> {
-    (protocol_profile(organization_level).is_some()
-        && local.supports(organization_level)
-        && remote.supports(organization_level))
-    .then_some(organization_level)
-}
-
-pub fn negotiate_dimension(local: Range, remote: Range, allowed: Range) -> Option<u32> {
-    let min = local.min.max(remote.min).max(allowed.min);
-    let max = local.max.min(remote.max).min(allowed.max);
-    (min <= max).then_some(max)
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -127,14 +108,7 @@ pub fn may_raise(
 mod tests {
     use super::*;
     #[test]
-    fn fixture_level_does_not_turn_ordinal_two_into_codec_or_wire_version_two() {
-        let offered = Range::new(1, 2).unwrap();
-        let profile = protocol_profile(2).unwrap();
-        assert_eq!(negotiate_dimension(offered, offered, profile.wire), Some(1));
-        assert_eq!(
-            negotiate_dimension(offered, offered, profile.schema),
-            Some(1)
-        );
+    fn fixture_level_does_not_turn_ordinal_two_into_codec_version_two() {
         assert!(codec_supported(2, &Codec::new("conformance", 1).unwrap()));
         assert!(!codec_supported(2, &Codec::new("conformance", 2).unwrap()));
         assert!(!codec_supported(1, &Codec::new("foreign", 1).unwrap()));
@@ -142,21 +116,12 @@ mod tests {
             99,
             &Codec::new("org.native.changes", 1).unwrap()
         ));
-        assert_eq!(
-            negotiate_dimension(Range::new(2, 2).unwrap(), offered, profile.wire),
-            None
-        );
     }
 
     #[test]
-    fn invalid_ranges_and_pairwise_upgrade_cannot_bypass_the_organization_level() {
+    fn invalid_ranges_are_refused() {
         assert!(Range::new(0, 1).is_none());
         assert!(Range::new(2, 1).is_none());
-        let old = Range::new(1, 1).unwrap();
-        let new = Range::new(1, 2).unwrap();
-        assert_eq!(negotiate(new, new, 1), Some(1));
-        assert_eq!(negotiate(old, new, 2), None);
-        assert_eq!(negotiate(new, new, 0), None);
     }
     #[test]
     fn all_active_offices_gate_a_raise_and_an_old_returning_office_must_update() {
@@ -172,7 +137,6 @@ mod tests {
         assert!(!may_raise(1, 2, new.range, now, &[new, old]));
         old.last_seen_ms = 99;
         assert!(may_raise(1, 2, new.range, now, &[new, old]));
-        assert_eq!(negotiate(new.range, old.range, 2), None);
         old.last_seen_ms = now + 1;
         assert!(!may_raise(1, 2, new.range, now, &[new, old]));
         assert!(!may_raise(1, 1, new.range, now, &[new]));

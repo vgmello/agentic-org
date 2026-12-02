@@ -87,7 +87,6 @@ fn agent(id: &str, name: &str, handle: &str, status: AgentStatus, office_id: &st
             runtime: AgentRuntime::ClaudeCode,
             model: None,
             run_mode: None,
-            schedule: None,
             home: None,
             messaging_name: handle.into(),
             status,

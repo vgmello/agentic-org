@@ -26,7 +26,7 @@ export function newStableId(now: number = Date.now()): string {
 	return formatUuidV7(now, bytes);
 }
 
-import type { AgentProfile, AgentRuntime, AgentStatus, RunMode, Schedule } from '$lib/proto';
+import type { AgentProfile, AgentRuntime, AgentStatus, RunMode } from '$lib/proto';
 
 type C<M extends string, P> = { method: M; params: { command_id: string } & P };
 
@@ -92,10 +92,7 @@ export type OrgCommand =
 			'member.set_agent_status',
 			{ member_id: string; expected_version: number; status: AgentStatus }
 	  >
-	| C<
-			'member.set_run_mode',
-			{ member_id: string; expected_version: number; run_mode?: RunMode; schedule?: Schedule }
-	  >
+	| C<'member.set_run_mode', { member_id: string; expected_version: number; run_mode?: RunMode }>
 	| C<'member.offboard', { member_id: string; expected_version: number }>
 	| C<'project.add_team', { project_team_id: string; project_id: string; team_id: string }>
 	| C<
@@ -159,10 +156,9 @@ export function withoutNulls<T extends OrgCommand | OrgCommandInput>(command: T)
 	const clean = (o: Record<string, unknown>) =>
 		Object.fromEntries(Object.entries(o).filter(([, v]) => v !== null));
 	const params = clean(command.params as Record<string, unknown>);
-	// An agent's profile (member.add_agent) and a schedule are nested: their nulls mean "not given" too.
-	for (const key of ['profile', 'schedule'])
-		if (params[key] && typeof params[key] === 'object')
-			params[key] = clean(params[key] as Record<string, unknown>);
+	// An agent's profile (member.add_agent) is nested: its nulls mean "not given" too.
+	if (params.profile && typeof params.profile === 'object')
+		params.profile = clean(params.profile as Record<string, unknown>);
 	return { ...command, params } as T;
 }
 
