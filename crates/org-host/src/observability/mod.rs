@@ -14,6 +14,11 @@ pub use org_observability_otel::OtelGuard;
 use crate::host_log;
 
 const ENDPOINT: &str = "OTEL_EXPORTER_OTLP_ENDPOINT";
+const SIGNAL_ENDPOINTS: [&str; 3] = [
+    "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT",
+    "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT",
+    "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT",
+];
 const EXPORT_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Installs export when `OTEL_EXPORTER_OTLP_ENDPOINT` names a loopback `http://` collector,
@@ -24,6 +29,13 @@ pub fn start_from_env() -> Option<OtelGuard> {
     if env::var("OTEL_SDK_DISABLED").is_ok_and(|v| v.eq_ignore_ascii_case("true"))
         || env::var("ORG_TELEMETRY_MODE").is_ok_and(|v| v == "off")
     {
+        return None;
+    }
+    // Per-signal endpoints override the one checked here, so they could carry the token off-host.
+    if let Some(var) = SIGNAL_ENDPOINTS.iter().find(|v| env::var_os(v).is_some()) {
+        host_log::log(&format!(
+            "telemetry off: {var} is not supported; set only {ENDPOINT}"
+        ));
         return None;
     }
     if !is_loopback_http(&endpoint) {
@@ -67,4 +79,29 @@ fn is_loopback_http(endpoint: &str) -> bool {
         || host
             .parse::<std::net::IpAddr>()
             .is_ok_and(|ip| ip.is_loopback())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_loopback_http;
+
+    #[test]
+    fn only_loopback_http_endpoints_are_accepted() {
+        for ok in [
+            "http://127.0.0.1:8088/api/otel",
+            "http://localhost:4318",
+            "http://[::1]:4318/x",
+        ] {
+            assert!(is_loopback_http(ok), "{ok}");
+        }
+        for bad in [
+            "https://127.0.0.1:4318",
+            "http://collector.example.com:4318",
+            "http://127.0.0.1@evil",
+            "http://127.0.0.1:1@evil.com/",
+            "http://localhost.evil.com",
+        ] {
+            assert!(!is_loopback_http(bad), "{bad}");
+        }
+    }
 }
