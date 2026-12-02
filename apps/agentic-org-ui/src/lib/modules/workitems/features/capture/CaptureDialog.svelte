@@ -172,11 +172,10 @@
 	function loadChoices() {
 		const owner = draft;
 		const orgId = organizationId;
-		const generation = appSession.sessionGeneration;
 		return owner.loadChoices(
-			() => workItemsApi.choices(orgId),
+			(signal) => workItemsApi.choices(orgId, signal),
 			() => projectId,
-			() => draft === owner && inCaptureScope(orgId, generation)
+			() => draft === owner && inCaptureScope(orgId)
 		);
 	}
 
@@ -192,6 +191,7 @@
 		stopSessionEnd();
 		stopSaved?.();
 		mounted = false;
+		draft.dispose();
 		if (captureKey === undefined || !captureAttempts?.contains(draft)) draft.clearFiles();
 	});
 

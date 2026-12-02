@@ -5,7 +5,16 @@ import { OUTCOME_UNKNOWN } from '../../budget';
 import type { Choices } from '../../types';
 import { CaptureDraft, type CapturePayload } from './capture-draft.svelte';
 
+const sessionEnded = vi.hoisted(() => new Set<() => void>());
 vi.mock('../../api', () => ({ workItemsApi: {} }));
+vi.mock('$lib/platform/auth/app-session.svelte', () => ({
+	appSession: {
+		onSessionEnded: (listener: () => void) => {
+			sessionEnded.add(listener);
+			return () => sessionEnded.delete(listener);
+		}
+	}
+}));
 
 const team = (id: string) => ({ id, name: `Team ${id}`, path: id });
 const project = (id: string, teamId: string) => ({
@@ -127,6 +136,60 @@ describe('CaptureDraft choices', () => {
 		await failing;
 		expect(draft.choicesState).toBe('loading');
 		expect(draft.choicesMessage).toBe('');
+	});
+
+	it('aborts a superseded load and lets only the newer answer land', async () => {
+		const draft = new CaptureDraft();
+		const signals: AbortSignal[] = [];
+		const answers: PromiseWithResolvers<Choices>[] = [];
+		const load = (signal: AbortSignal) => {
+			signals.push(signal);
+			answers.push(Promise.withResolvers<Choices>());
+			return answers[answers.length - 1].promise;
+		};
+		const older = draft.loadChoices(
+			load,
+			() => null,
+			() => true
+		);
+		const newer = draft.loadChoices(
+			load,
+			() => null,
+			() => true
+		);
+		expect(signals.map(({ aborted }) => aborted)).toEqual([true, false]);
+
+		answers[0].resolve(choices({ teams: [team('stale')] }));
+		await older;
+		expect(draft.choicesState).toBe('loading');
+		answers[1].resolve(choices({ teams: [team('fresh')] }));
+		await newer;
+		expect(draft.chosenTeamId).toBe('fresh');
+	});
+
+	it('aborts the in-flight load when the session ends and on dispose', async () => {
+		const draft = new CaptureDraft();
+		const signals: AbortSignal[] = [];
+		const start = () =>
+			draft.loadChoices(
+				(signal) => {
+					signals.push(signal);
+					return new Promise<Choices>((_, reject) =>
+						signal.addEventListener('abort', () => reject(signal.reason))
+					);
+				},
+				() => null,
+				() => true
+			);
+		const ended = start();
+		for (const listener of [...sessionEnded]) listener();
+		await ended;
+		const disposed = start();
+		draft.dispose();
+		await disposed;
+		expect(signals.map(({ aborted }) => aborted)).toEqual([true, true]);
+		expect(draft.choicesState).toBe('loading');
+		expect(sessionEnded.size).toBe(0);
 	});
 
 	it('classifies failures and drops earlier choices', async () => {

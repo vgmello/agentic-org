@@ -4,6 +4,7 @@ import {
 	type StagedAttachment
 } from '$lib/components/attachments/model';
 import { newId } from '$lib/modules/organization/commands';
+import { appSession } from '$lib/platform/auth/app-session.svelte';
 import { splitSteps } from '../../present';
 import { taskWriteFailure } from '../task-write-failure';
 import type { Choices, Priority, Severity, TaskType } from '../../types';
@@ -49,21 +50,28 @@ export class CaptureDraft {
 	formError = $state<string | undefined>();
 	checklistRecovery = $state.raw<{ taskRef: string } & ChecklistRemainder>();
 	#savedListener?: (message: string) => void;
+	#choicesLoad?: AbortController;
 
 	/**
-	 * Loads what the dialog can file into, then preselects `projectId()` when offered, else a lone team. An answer
-	 * that arrives once `current()` is false (another draft, organization or session took over) changes nothing.
+	 * Loads what the dialog can file into, then preselects `projectId()` when offered, else a lone team. A newer
+	 * load, `reset`, `dispose` or the session ending aborts it; an answer that arrives once `current()` is false
+	 * (another draft or organization took over) changes nothing.
 	 */
 	async loadChoices(
-		load: () => Promise<Choices>,
+		load: (signal: AbortSignal) => Promise<Choices>,
 		projectId: () => string | null,
 		current: () => boolean
 	) {
+		this.dispose();
+		const request = new AbortController();
+		this.#choicesLoad = request;
+		const stopSessionEnd = appSession.onSessionEnded(() => this.dispose());
+		const live = () => !request.signal.aborted && current();
 		this.choicesState = 'loading';
 		this.choicesMessage = '';
 		try {
-			const loaded = await load();
-			if (!current()) return;
+			const loaded = await load(request.signal);
+			if (!live()) return;
 			this.choices = loaded;
 			this.choicesState = 'ready';
 			const preferred = projectId();
@@ -73,12 +81,21 @@ export class CaptureDraft {
 				this.chosenTeamId = loaded.teams[0].id;
 			}
 		} catch (e) {
-			if (!current()) return;
+			if (!live()) return;
 			const classified = classifyChoicesError(e);
 			this.choices = null;
 			this.choicesState = classified.state;
 			this.choicesMessage = classified.message;
+		} finally {
+			stopSessionEnd();
+			if (this.#choicesLoad === request) this.#choicesLoad = undefined;
 		}
+	}
+
+	/** Aborts the in-flight choices load; the dialog calls it on unmount. */
+	dispose() {
+		this.#choicesLoad?.abort();
+		this.#choicesLoad = undefined;
 	}
 
 	get checklistInput() {
@@ -180,6 +197,7 @@ export class CaptureDraft {
 	}
 
 	reset(preserveScope: boolean, projectId: string | null) {
+		this.dispose();
 		this.checklistRecovery = undefined;
 		this.title = '';
 		this.description = '';
