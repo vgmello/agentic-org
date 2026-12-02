@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { GatewayHttpTransport, GatewayReply } from '$lib/platform/http/gateway-errors';
 import { inboxApi } from './api';
-import { createHttpInboxApi, extractMessageId } from './http-api';
+import { createHttpInboxApi } from './http-api';
 
 const ORG = '0193a5c0-0000-7000-8000-000000000001';
 const INBOX_PATH = `/api/v1/organizations/${ORG}/inbox`;
@@ -17,10 +17,20 @@ function ok(result: unknown): GatewayReply {
 }
 
 describe('createHttpInboxApi (real InboxListResult wire schema)', () => {
-	it('extracts message IDs from inbox refs', () => {
-		expect(extractMessageId('office-1:msg:0193-abc')).toBe('0193-abc');
-		expect(extractMessageId('office-1:run:r-1')).toBeUndefined();
-		expect(extractMessageId('plain-id')).toBeUndefined();
+	it('asks to keep a cancelled refusal only for the unified Inbox read, which reports it as a denial', async () => {
+		const read = vi.fn<GatewayHttpTransport['read']>(async (path) =>
+			path === INBOX_PATH ? ok({ items: [], degraded: [] }) : ok({ pending: [] })
+		);
+		const submit = vi.fn<GatewayHttpTransport['submit']>(async () => ok({ items: [] }));
+		const { signal } = new AbortController();
+		await createHttpInboxApi({ http: { read, submit } }).list(ORG, signal);
+		expect(read.mock.calls).toEqual([
+			[INBOX_PATH, signal, { retainRefusalOnCancel: true }],
+			[`/api/v1/organizations/${ORG}/external-auth/pending`, signal]
+		]);
+		expect(submit.mock.calls).toEqual([
+			[CHAT_INBOX_PATH, { state: 'snoozed', limit: 100 }, signal]
+		]);
 	});
 
 	it('decodes real wire ref, as_of object, degraded[], tagged actions, and bare string options safely', async () => {
@@ -122,8 +132,9 @@ describe('createHttpInboxApi (real InboxListResult wire schema)', () => {
 		const api = createHttpInboxApi({ http, now: () => '2026-11-21T12:00:00Z' });
 		const items = await api.list(ORG);
 
-		expect(http.read).toHaveBeenCalledWith(INBOX_PATH);
+		expect(http.read).toHaveBeenCalledWith(INBOX_PATH, undefined, { retainRefusalOnCancel: true });
 		expect(items).toHaveLength(4);
+		expect(items.every((item) => item.fromOpenInbox)).toBe(true);
 		expect(items[0]).toMatchObject({
 			id: 'off-1:msg:ask-1',
 			kind: 'approval',
@@ -260,6 +271,65 @@ describe('createHttpInboxApi (real InboxListResult wire schema)', () => {
 		});
 	});
 
+	it.each([
+		{ scenario: 'one ordered snapshot', complete: true, snapshot: 'a'.repeat(64), offset: 100 },
+		{ scenario: 'changed order', complete: false, snapshot: 'b'.repeat(64), offset: 100 },
+		{ scenario: 'legacy response', complete: false, snapshot: undefined, offset: 100 },
+		{ scenario: 'noncontiguous offset', complete: false, snapshot: 'a'.repeat(64), offset: 101 },
+		{ scenario: 'duplicate across pages', complete: false, snapshot: 'a'.repeat(64), offset: 100 }
+	])(
+		'only confirms Snoozed absence across $scenario',
+		async ({ scenario, complete, snapshot, offset }) => {
+			const firstPageItems = Array.from({ length: 100 }, (_, i) => ({
+				id: `snoozed-${i}`,
+				state: 'snoozed'
+			}));
+			const lastId = scenario === 'duplicate across pages' ? 'snoozed-0' : 'last-snoozed';
+			const submit = vi.fn(async (_path, body: { cursor?: number }) =>
+				body.cursor === undefined
+					? ok({ items: firstPageItems, next_cursor: offset, snoozed_snapshot: 'a'.repeat(64) })
+					: ok({ items: [{ id: lastId, state: 'snoozed' }], snoozed_snapshot: snapshot })
+			);
+			const api = createHttpInboxApi({
+				http: { read: async () => ok({ items: [] }), submit }
+			});
+			const receiveCoverage = vi.fn();
+
+			await api.list(ORG, undefined, undefined, receiveCoverage);
+			expect(receiveCoverage).toHaveBeenCalledOnce();
+			expect(receiveCoverage).toHaveBeenCalledWith({
+				complete,
+				messageIds: [...new Set([...firstPageItems.map(({ id }) => id), lastId])]
+			});
+		}
+	);
+
+	it.each([undefined, 'malformed', 'a'.repeat(64)])(
+		'requires an Office proof on a terminal first Snoozed page (%s)',
+		async (snapshot) => {
+			let items: { id: string; state: string }[] = [];
+			const http: GatewayHttpTransport = {
+				read: async () => ok({ items: [] }),
+				submit: async (path) =>
+					path === CHAT_INBOX_PATH ? ok({ items, snoozed_snapshot: snapshot }) : ok({ items: [] })
+			};
+			const api = createHttpInboxApi({ http });
+			const receiveCoverage = vi.fn();
+			const complete = snapshot === 'a'.repeat(64);
+
+			await api.list(ORG, undefined, undefined, receiveCoverage);
+			expect(receiveCoverage).toHaveBeenLastCalledWith(
+				complete ? { messageIds: [], complete } : undefined
+			);
+			items = [{ id: 'still-snoozed', state: 'snoozed' }];
+			await api.list(ORG, undefined, undefined, receiveCoverage);
+			expect(receiveCoverage).toHaveBeenLastCalledWith({
+				messageIds: ['still-snoozed'],
+				complete
+			});
+		}
+	);
+
 	it('merges paginated snoozed chat items on real { result } envelope, marks non-msg unsnoozeable, surfaces snoozed errors, and routes defer/unsnooze (TASK-81)', async () => {
 		const submit = vi.fn().mockImplementation(async (path: string, body?: { cursor?: number }) => {
 			if (path === CHAT_INBOX_PATH) {
@@ -281,7 +351,15 @@ describe('createHttpInboxApi (real InboxListResult wire schema)', () => {
 								triage_gen: 1,
 								snoozed_until: '2026-11-26T09:00:00.000Z',
 								delivered_because: 'direct',
-								local_seq: 12
+								local_seq: 12,
+								attachments: [
+									{
+										id: 'snoozed-file',
+										filename: 'gateway-notes.txt',
+										mime_type: 'text/plain',
+										byte_count: 32
+									}
+								]
 							}
 						]
 					});
@@ -291,7 +369,7 @@ describe('createHttpInboxApi (real InboxListResult wire schema)', () => {
 						{
 							id: 'snz-1',
 							conversation_id: 'conv-1',
-							thread_id: 'snz-1',
+							thread_id: 'older/root & evidence',
 							from_member_id: 'm-ada',
 							from_display_name: 'Ada',
 							kind: 'msg',
@@ -374,6 +452,8 @@ describe('createHttpInboxApi (real InboxListResult wire schema)', () => {
 		expect(items).toHaveLength(4);
 		expect(items[0].snoozeable).toBe(true);
 		expect(items[1].snoozeable).toBe(false);
+		expect(items[2].fromOpenInbox).toBeUndefined();
+		expect(items[3].fromOpenInbox).toBeUndefined();
 		expect(items[2]).toMatchObject({
 			id: 'chat:msg:snz-1',
 			title: 'Follow up on gateway TLS rotation',
@@ -381,11 +461,15 @@ describe('createHttpInboxApi (real InboxListResult wire schema)', () => {
 			snoozeable: true,
 			snoozed_until: '2026-11-24T09:00:00.000Z',
 			snooze_note: 'After Monday standup',
-			open: { path: '/chat?c=conv-1&m=snz-1', label: 'Open in Chat' }
+			open: {
+				path: '/chat?c=conv-1&m=snz-1&thread=older%2Froot%20%26%20evidence',
+				label: 'Open in Chat'
+			}
 		});
 		expect(items[3]).toMatchObject({
 			id: 'chat:msg:snz-2',
-			state: 'snoozed'
+			state: 'snoozed',
+			attachments: [{ id: 'snoozed-file', filename: 'gateway-notes.txt' }]
 		});
 		expect(api.snoozedError?.(ORG)).toBeUndefined();
 
@@ -416,7 +500,7 @@ describe('createHttpInboxApi (real InboxListResult wire schema)', () => {
 			snooze_note: 'Check after release'
 		});
 
-		// Refresh after deferring a previously cached item upgrades its `/chat?m=...` link with `conversation_id`.
+		// Refresh after deferring upgrades the cached open target using the raw Chat IDs.
 		vi.mocked(http.read).mockResolvedValueOnce(
 			ok({ as_of: { epoch: 1, seq: 13 }, degraded: [], items: [] })
 		);
@@ -449,7 +533,7 @@ describe('createHttpInboxApi (real InboxListResult wire schema)', () => {
 		expect(afterSnoozeRefresh[0]).toMatchObject({
 			id: 'off-1:msg:m-open',
 			state: 'snoozed',
-			open: { path: '/chat?c=conv-open&m=m-open', label: 'Open in Chat' }
+			open: { path: '/chat?c=conv-open&m=m-open&thread=m-open', label: 'Open in Chat' }
 		});
 
 		const restored = await api.unsnooze(ORG, 'chat:msg:snz-1');

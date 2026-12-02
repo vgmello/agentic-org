@@ -1,5 +1,5 @@
 import { dayLabel, parseChatLocation } from '$lib/modules/messaging';
-import type { ChatMessage, Conversation } from '$lib/modules/messaging';
+import type { ChatMessage, Conversation, LinkedChatThread } from '$lib/modules/messaging';
 import type { OrgSnapshot } from '$lib/proto';
 import { span } from '$lib/modules/work/time';
 import type { ChatLocation, PendingMessage } from './types';
@@ -12,6 +12,13 @@ export function urlLocation(search: string): ChatLocation {
 		view: params.get('v') ?? undefined,
 		query: params.get('q') ?? ''
 	};
+}
+
+export function linkedThreadIn(search: string): LinkedChatThread | undefined {
+	const { conversation, thread, message } = urlLocation(search);
+	return conversation && thread
+		? { conversationId: conversation, rootId: thread, ...(message ? { messageId: message } : {}) }
+		: undefined;
 }
 
 export function followsWords(c: Conversation, snapshot: OrgSnapshot): string | undefined {

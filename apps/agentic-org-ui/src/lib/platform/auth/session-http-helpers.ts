@@ -1,3 +1,5 @@
+import type { GatewayReply } from '../http/gateway-errors';
+import type { AuthlessJsonHttpRequest } from '../http/json-http';
 import { readJsonObject, readResponse } from '../http/wire';
 import type { AccessView, SessionGateway, SessionView } from './session-gateway';
 import type { SessionRecord } from './session-record';
@@ -52,9 +54,43 @@ export const DEFAULT_ACCESS: AccessView = Object.freeze({
  */
 export const SIGN_OUT_ENDED: ReadonlySet<number> = new Set([401]);
 
-export type SessionSendRequest = { path: string; signal?: AbortSignal } & (
-	{ method: 'GET' } | { method: 'POST' | 'PATCH'; body: unknown }
-);
+export type SessionSendRequest = AuthlessJsonHttpRequest;
+
+export function createSessionJsonRequests(
+	send: (request: SessionSendRequest) => Promise<GatewayReply>
+) {
+	return {
+		read(
+			path: string,
+			signal?: AbortSignal,
+			options?: Pick<SessionSendRequest, 'retainRefusalOnCancel'>
+		) {
+			return send({
+				method: 'GET',
+				path,
+				signal,
+				...(options?.retainRefusalOnCancel === true ? { retainRefusalOnCancel: true } : {})
+			});
+		},
+		submit: createSessionSubmit(send)
+	};
+}
+
+function createSessionSubmit(send: (request: SessionSendRequest) => Promise<GatewayReply>) {
+	return (
+		path: string,
+		body: unknown,
+		signal?: AbortSignal,
+		options?: Pick<SessionSendRequest, 'retainRefusalOnCancel'>
+	) =>
+		send({
+			method: 'POST',
+			path,
+			body,
+			signal,
+			...(options?.retainRefusalOnCancel === true ? { retainRefusalOnCancel: true } : {})
+		});
+}
 
 export const sameAccount = (a: SessionRecord, b: SessionRecord) =>
 	a.instance_id === b.instance_id && a.account_id === b.account_id;

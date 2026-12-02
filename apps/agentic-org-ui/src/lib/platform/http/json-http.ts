@@ -1,9 +1,12 @@
 import { NotDispatchedError } from './errors';
 import { readRegister, readSignIn } from './wire';
 
-type JsonRequest = { path: string; signal?: AbortSignal } & (
-	{ method: 'GET'; body?: never } | { method: 'POST' | 'PATCH'; body: unknown }
-);
+type JsonRequest = {
+	path: string;
+	signal?: AbortSignal;
+	/** Known read-only callers can consume a received refusal using its status alone. */
+	retainRefusalOnCancel?: boolean;
+} & ({ method: 'GET'; body?: never } | { method: 'POST' | 'PATCH'; body: unknown });
 export type JsonHttpRequest = JsonRequest & { proof: string };
 type JsonHttpOptions = {
 	origin: string;
@@ -101,10 +104,12 @@ function createBoundedJsonHttp(
 		let method: JsonHttpRequest['method'];
 		let signal: AbortSignal | undefined;
 		let sessionProof: string | undefined;
+		let retainRefusalOnCancel: boolean;
 		try {
 			const { path, body, proof } = request;
 			method = request.method;
 			signal = request.signal;
+			retainRefusalOnCancel = request.retainRefusalOnCancel === true;
 			if (authenticated) {
 				assertHeaderProof(proof);
 				sessionProof = proof;
@@ -142,9 +147,11 @@ function createBoundedJsonHttp(
 			throw new NotDispatchedError();
 		}
 		const controller = new AbortController();
-		const cancel = () => controller.abort(new Error('Request cancelled'));
+		const callerCancelled = new Error('Request cancelled');
+		const cancel = () => controller.abort(callerCancelled);
 		signal?.addEventListener('abort', cancel, { once: true });
 		const timer = setTimeout(() => controller.abort(new Error('Request timed out')), timeoutMs);
+		let observedRefusal: { status: 403 | 404; body: undefined } | undefined;
 		let aborted: (() => void) | undefined;
 		const deadline = new Promise<never>((_, reject) => {
 			aborted = () => reject(controller.signal.reason);
@@ -165,16 +172,16 @@ function createBoundedJsonHttp(
 						cache: 'no-store',
 						signal: controller.signal
 					});
-					if (
-						controller.signal.aborted ||
-						!/^application\/(?:[\w.+-]+\+)?json(?:;|$)/i.test(
-							response.headers.get('content-type') ?? ''
-						)
-					) {
+					const isJson = /^application\/(?:[\w.+-]+\+)?json(?:;|$)/i.test(
+						response.headers.get('content-type') ?? ''
+					);
+					if (controller.signal.aborted || !isJson) {
 						void response.body?.cancel().catch(() => {});
 						if (controller.signal.aborted) throw controller.signal.reason;
 						throw new Error('Expected JSON');
 					}
+					if (retainRefusalOnCancel && (response.status === 403 || response.status === 404))
+						observedRefusal = { status: response.status, body: undefined };
 					const reader = response.body?.getReader();
 					if (!reader) throw new Error('Missing JSON body');
 					const cancelBody = () => {
@@ -215,6 +222,7 @@ function createBoundedJsonHttp(
 				})()
 			]);
 		} catch (error) {
+			if (controller.signal.aborted && observedRefusal) return observedRefusal;
 			// The preflight marker is valid only before send, even for a faulty injected fetch/stream.
 			if (error instanceof NotDispatchedError)
 				throw new Error('Request failed after possible dispatch');

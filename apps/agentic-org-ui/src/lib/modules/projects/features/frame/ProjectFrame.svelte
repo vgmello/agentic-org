@@ -26,6 +26,7 @@
 	import { tooltipContentClass } from '$lib/components/classes';
 	import { Resource } from '$lib/components/resource.svelte';
 	import { pageTitle } from '$lib/nav';
+	import { appSession } from '$lib/platform/auth/app-session.svelte';
 	import { projectsApi } from '../../api';
 	import {
 		PROJECTS_URL,
@@ -61,7 +62,20 @@
 	const read = new Resource((signal) =>
 		lookUpProject(() => projectsApi.project(organizationId, projectId, signal))
 	);
-	const project = $derived(read.data?.found ? read.data.project : undefined);
+	let archiveStatus = $state.raw<{ archived: boolean; revision: number; generation: number }>();
+	const project = $derived.by(() => {
+		const loaded = read.data?.found ? read.data.project : undefined;
+		const status = archiveStatus;
+		if (
+			!loaded ||
+			status?.generation !== appSession.sessionGeneration ||
+			status.revision <= loaded.revision ||
+			status.archived === loaded.archived
+		) {
+			return loaded;
+		}
+		return { ...loaded, archived: status.archived };
+	});
 	const tabs = $derived(project ? projectTabs(project) : []);
 	const tab = $derived(project ? tabAt(page.url.pathname, projectId, tabs) : undefined);
 	const title = $derived(
@@ -94,6 +108,17 @@
 		},
 		get project() {
 			return project!;
+		},
+		confirmArchiveStatus: (status) => {
+			const { archived, revision } = status;
+			const generation = appSession.sessionGeneration;
+			const loaded = read.data?.found ? read.data.project : undefined;
+			const current = archiveStatus?.generation === generation ? archiveStatus : undefined;
+			const accepts = (known: typeof status) =>
+				revision > known.revision || (revision === known.revision && archived === known.archived);
+			if (!loaded || !accepts(loaded) || (current && !accepts(current))) return false;
+			if (current?.revision !== revision) archiveStatus = { archived, revision, generation };
+			return true;
 		},
 		reload: () => read.reload(),
 		setToolbarControls: (controls) => {
@@ -189,7 +214,7 @@
 						<p class="mt-1 max-w-3xl text-sm/6 text-fg-muted">{lookup.message}</p>
 					</header>
 				{:else}
-					{@const p = lookup.project}
+					{@const p = project ?? lookup.project}
 					{@const tone = projectBarTone(p.tasks, p.bugs, p.archived)}
 					<div class="section-header project-header">
 						<header

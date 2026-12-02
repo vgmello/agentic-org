@@ -14,8 +14,6 @@ import type {
 	FixHow,
 	NewTask,
 	Priority,
-	PrivateNote,
-	PrivateNotesFeed,
 	Severity,
 	TaskCost,
 	TaskDetail,
@@ -26,6 +24,7 @@ import type {
 	WorkQueue,
 	WorkScope
 } from './types';
+import type { PrivateNote, PrivateNotesFeed } from './private-note-types';
 
 /**
  * What the Work screens read and change (work-items-ux, feature-requests-ux, costs-and-insights-ux §2 and §4). Every
@@ -52,7 +51,8 @@ export interface WorkItemsApi {
 			text: string;
 			projectId: string | null;
 			teamId: string | null;
-		}
+		},
+		signal?: AbortSignal
 	): Promise<TaskRow[]>;
 	/** Finds a task to name as a duplicate original, merge target or fix task; `not_found` when none. */
 	lookup(organizationId: string, ref: string): Promise<TaskLink>;
@@ -64,7 +64,7 @@ export interface WorkItemsApi {
 	addToExisting(
 		organizationId: string,
 		taskId: string,
-		change: { text: string; operationId: string }
+		change: { text: string; operationId: string; attachmentIds?: string[] }
 	): Promise<{ ref: string }>;
 
 	setStatus(
@@ -101,7 +101,12 @@ export interface WorkItemsApi {
 	moveStep(organizationId: string, taskId: string, stepId: string, toIndex: number): Promise<void>;
 	removeStep(organizationId: string, taskId: string, stepId: string): Promise<void>;
 
-	comment(organizationId: string, taskId: string, body: string): Promise<void>;
+	comment(
+		organizationId: string,
+		taskId: string,
+		body: string,
+		options?: { attachmentIds: string[]; operationId: string }
+	): Promise<void>;
 
 	/**
 	 * Separate private-note service (`/api/v1/organizations/{org}/tasks/{task}/private-notes`, PN-01..06).

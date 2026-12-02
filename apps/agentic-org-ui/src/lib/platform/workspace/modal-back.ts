@@ -13,7 +13,7 @@ const HISTORY_INDEX = 'sveltekit:history';
 const MODAL_BACK_SLOT = '__ao_modal_back_slot';
 
 let installed = false;
-let onModalPopState: ((event: PopStateEvent) => void) | undefined;
+const modalPopStates: ((event: PopStateEvent) => void)[] = [];
 let returningTo: { key: string; arrive: () => void } | undefined;
 let legacyReturning: LegacyReturn | undefined;
 let legacyEntries: LegacyEntry[] = [];
@@ -21,6 +21,14 @@ let legacyCursor = -1;
 let legacyHistoryLength = 0;
 let legacySlotSeq = 0;
 let nativeReplaceState: History['replaceState'] | undefined;
+
+function pushModalPopState(handler: (event: PopStateEvent) => void) {
+	modalPopStates.push(handler);
+	return () => {
+		const index = modalPopStates.lastIndexOf(handler);
+		if (index >= 0) modalPopStates.splice(index, 1);
+	};
+}
 
 function sveltekitHistoryIndex(state: unknown): number | undefined {
 	if (typeof state !== 'object' || state === null) return undefined;
@@ -263,7 +271,7 @@ export function installModalBack() {
 	window.addEventListener(
 		'hashchange',
 		() => {
-			if (window.navigation || onModalPopState || legacyReturning) return;
+			if (window.navigation || modalPopStates.length || legacyReturning) return;
 			stampUnindexedFragmentSlot();
 			syncLegacyEntry(currentLegacyEntry(), true);
 		},
@@ -312,8 +320,9 @@ export function installModalBack() {
 				}
 				return;
 			}
-			if (onModalPopState) {
-				onModalPopState(event);
+			const modalPopState = modalPopStates.at(-1);
+			if (modalPopState) {
+				modalPopState(event);
 				return;
 			}
 			if (!window.navigation) {
@@ -419,7 +428,7 @@ export function registerModalBack(close: () => void, options?: { locked?: () => 
 				targetCursor,
 				locked: options?.locked,
 				close: () => {
-					if (onModalPopState === handleLegacyPopState) close();
+					if (modalPopStates.at(-1) === handleLegacyPopState) close();
 				}
 			};
 			legacyReturning = pending;
@@ -429,9 +438,9 @@ export function registerModalBack(close: () => void, options?: { locked?: () => 
 			});
 		}
 
-		onModalPopState = handleLegacyPopState;
+		const stop = pushModalPopState(handleLegacyPopState);
 		return () => {
-			if (onModalPopState === handleLegacyPopState) onModalPopState = undefined;
+			stop();
 			legacyHistoryLength = window.history.length;
 		};
 	}
@@ -476,16 +485,16 @@ export function registerModalBack(close: () => void, options?: { locked?: () => 
 					// A newer navigation can abort the return.
 				} finally {
 					if (returningTo === pending) returningTo = undefined;
-					if (onModalPopState === handlePopState) close();
+					if (modalPopStates.at(-1) === handlePopState) close();
 				}
 			})();
 		});
 	}
 
-	onModalPopState = handlePopState;
+	const stop = pushModalPopState(handlePopState);
 	navigation.addEventListener('navigate', rememberBack);
 	return () => {
 		navigation.removeEventListener('navigate', rememberBack);
-		if (onModalPopState === handlePopState) onModalPopState = undefined;
+		stop();
 	};
 }

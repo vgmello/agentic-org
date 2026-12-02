@@ -77,6 +77,8 @@ function mapActivityRowToStreamEntry(
 			.map((pid) => projectsById.get(pid))
 			.filter((name): name is string => Boolean(name)),
 		preview: row.preview ?? row.run?.outcome ?? row.run?.trigger,
+		...(row.attachments?.length ? { attachments: row.attachments } : {}),
+		...(row.thread ? { thread: row.thread } : {}),
 		at: row.at,
 		tone: rowTone(row, needsYou),
 		href: row.href?.path ?? '/work',

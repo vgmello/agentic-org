@@ -1,5 +1,6 @@
 // Pure presentation and per-author grouping helpers for Private task notes (work-items-ux §7.1, ADR-0031).
-import type { EmployeeRef, PrivateNote } from './types';
+import type { EmployeeRef } from './types';
+import type { PrivateNote } from './private-note-types';
 
 /** Plain-language visibility notice shown in the Private notes pane. */
 export const PRIVATE_NOTES_VISIBILITY_NOTICE =

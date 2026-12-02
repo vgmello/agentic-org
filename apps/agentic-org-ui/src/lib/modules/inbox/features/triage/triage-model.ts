@@ -12,6 +12,7 @@ export {
 	parseInboxCommentsJson,
 	parseTriageTab,
 	queueSummaryLabel,
+	queueProjectLabel,
 	safeWorkListHref,
 	sanitizeOpenHref,
 	type HighlightSegment,
