@@ -50,7 +50,8 @@ that slipped through.
    results; they do not stop the work. *Source: TASK-98.5 audit M4; Activity feed reads kept
    running after unmount.*
 4. **Treat server protocol values as opaque outside the one module that owns them.** Build and
-   parse event cursors only in `platform/http/events`, as the audit's M3 fix recommends. Match
+   parse event cursors only in the platform event code (`platform/http/event-cursor.ts`, beside
+   `events.ts`), as the audit's M3 fix recommends. Match
    structured error `code`, `rule` and `field`, never message text. *Source: TASK-98.5 audit M3 and L4; Files recovery matched
    "attachment not found".*
 5. **Derive, don't sync** (restates §5; the `void x;` ban comes from audit L3). Never write state
