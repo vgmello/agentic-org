@@ -1,4 +1,11 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+
+let navigated: () => void = () => {};
+vi.mock('$app/navigation', () => ({
+	afterNavigate: (callback: () => void) => {
+		navigated = callback;
+	}
+}));
 import { navFold } from './nav-fold.svelte';
 
 function setup(saved: boolean, landed: boolean) {
@@ -47,6 +54,27 @@ describe('navFold', () => {
 		store.onSection = false;
 		expect(fold.shown).toBe(false);
 		store.onSection = true;
+		navigated();
 		expect(fold.shown).toBe(true);
+	});
+
+	it('opens for the visit when navigating to another page of the section after a fold', () => {
+		const { store, fold } = setup(true, true);
+		fold.toggle();
+		expect([fold.shown, store.open]).toEqual([false, false]);
+		navigated();
+		expect([fold.shown, store.open, store.saves]).toEqual([true, false, 1]);
+	});
+
+	it('opens for the visit after a fold, leaving and coming back without reading the fold', () => {
+		const { store, fold } = setup(true, true);
+		fold.toggle();
+		store.onSection = false;
+		navigated();
+		store.onSection = true;
+		navigated();
+		expect(fold.shown).toBe(true);
+		fold.toggle();
+		expect([fold.shown, store.open]).toEqual([false, false]);
 	});
 });

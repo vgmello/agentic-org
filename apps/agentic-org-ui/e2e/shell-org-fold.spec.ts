@@ -50,7 +50,7 @@ test('navigating in-app to an Organization page reveals its link', async ({ page
 	await expect(teams).toBeHidden();
 	await page.keyboard.press('ControlOrMeta+k');
 	const dialog = page.getByRole('dialog', { name: 'Command palette' });
-	await dialog.getByRole('combobox').fill('Teams');
+	await dialog.getByRole('combobox').fill('Go to Teams');
 	await page.keyboard.press('Enter');
 	await expect(page).toHaveURL(/\/teams$/);
 	await expect(teams).toBeVisible();
