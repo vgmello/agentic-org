@@ -114,7 +114,7 @@
 		<div class="space-y-1">
 			{#each results as m (m.id)}
 				{@const c = chatState.conversations.find((x) => x.id === m.conversation_id)}
-				{@render rowFor(m, { where: c ? titleOf(c, ctx, ctx.owner) : undefined, open: true })}
+				{@render rowFor(m, { where: c ? titleOf(c, ctx, ctx.actor) : undefined, open: true })}
 			{:else}
 				<p class="px-2 text-sm/6 text-fg-muted" data-testid="no-results">Nothing matches.</p>
 			{/each}
@@ -123,7 +123,7 @@
 		<div class="space-y-1">
 			{#each bar.mentions as m (m.id)}
 				{@const c = chatState.conversations.find((x) => x.id === m.conversation_id)}
-				{@render rowFor(m, { where: c ? titleOf(c, ctx, ctx.owner) : undefined, open: true })}
+				{@render rowFor(m, { where: c ? titleOf(c, ctx, ctx.actor) : undefined, open: true })}
 			{:else}
 				<p class="px-2 py-8 text-center text-sm/6 text-fg-muted">Nobody has mentioned you.</p>
 			{/each}
@@ -138,7 +138,7 @@
 						onclick={(event) => onopenthread(t.root, event.currentTarget)}
 					>
 						<span class="block text-xs/5 text-fg-muted"
-							>{titleOf(t.conversation, ctx, ctx.owner)} · {nameOf(ctx, t.root.from)}</span
+							>{titleOf(t.conversation, ctx, ctx.actor)} · {nameOf(ctx, t.root.from)}</span
 						>
 						<span class="mt-0.5 block truncate text-sm/6 text-fg"
 							>{t.root.body.trim()
@@ -162,7 +162,7 @@
 	{:else if conversation && convView}
 		{#key conversation.id}
 			<div role="log" aria-label="Messages" aria-live="polite" aria-relevant="additions">
-				{#if !conversation.members.includes(ctx.owner)}
+				{#if !conversation.members.includes(ctx.actor)}
 					<p
 						class="mb-2 rounded-md bg-surface-raised px-3 py-2 text-sm/6 text-fg-secondary"
 						data-testid="reading-as-owner"

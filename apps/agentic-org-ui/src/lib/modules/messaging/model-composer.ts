@@ -20,7 +20,7 @@ export function sendsOnKey(
 }
 
 export interface ComposerState {
-	/** Whether the owner can write here. */
+	/** Whether the viewer can write here. */
 	canWrite: boolean;
 	/** The line under or instead of the box. */
 	note?: string;
@@ -68,7 +68,7 @@ export function composerState(
 	const gone =
 		c.kind === 'dm' ? c.members.map((id) => memberOf(ctx, id)).find((m) => m?.former) : undefined;
 	if (gone) return { canWrite: false, note: `${gone.name} was offboarded.`, wakes: [] };
-	if (!isMember(c, ctx.owner)) {
+	if (!isMember(c, ctx.actor)) {
 		const agent = c.members.map((id) => memberOf(ctx, id)).find((m) => m?.kind === 'agent');
 		return {
 			canWrite: false,
@@ -76,7 +76,7 @@ export function composerState(
 			wakes: []
 		};
 	}
-	const others = c.kind === 'dm' ? c.members.filter((id) => id !== ctx.owner) : [];
+	const others = c.kind === 'dm' ? c.members.filter((id) => id !== ctx.actor) : [];
 	const blocked = cannotRunFor(ctx, c, '', cannotRun);
 	if (blocked.length) return { canWrite: true, note: cannotRunWords(ctx, blocked[0]), wakes: [] };
 	const paused = others.filter((id) => s.presence[id] === 'paused');
@@ -91,7 +91,7 @@ export function composerState(
 
 export function wakesFor(s: ChatState, ctx: ChatContext, c: Conversation, body: string): string[] {
 	if (c.kind === 'dm')
-		return c.members.filter((id) => id !== ctx.owner && s.presence[id] === 'available');
+		return c.members.filter((id) => id !== ctx.actor && s.presence[id] === 'available');
 	return mentionsIn(body, ctx).filter(
 		(id) => memberOf(ctx, id)?.kind === 'agent' && s.presence[id] === 'available'
 	);

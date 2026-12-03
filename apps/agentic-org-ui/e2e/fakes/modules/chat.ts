@@ -17,6 +17,7 @@ import type {
 } from '../../../src/lib/modules/messaging/types';
 import { SAMPLE_DIRECTORY, sampleChatFull } from './chat-sample';
 import { resolveFakeAttachmentMeta } from '../attachments-store';
+import { viewerMemberId } from '../viewer-member';
 
 export { chatSender, type ChatApi, type ChatDraft };
 
@@ -87,6 +88,7 @@ export function createMockChat(
 		const { snapshot } = await org.view(organizationId);
 		return chatContext(snapshot, {
 			now: now(),
+			actor: viewerMemberId(),
 			typing_ms: replyMs + 1200,
 			directory: snapshot.members.length > 1 ? SAMPLE_DIRECTORY : [],
 			...extra
