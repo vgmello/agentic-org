@@ -9,6 +9,7 @@
 	import { tick } from 'svelte';
 	import { resolve } from '$app/paths';
 	import { Tooltip, mergeProps } from 'bits-ui';
+	import ChevronRight from '@lucide/svelte/icons/chevron-right';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import Ellipsis from '@lucide/svelte/icons/ellipsis';
 	import Minus from '@lucide/svelte/icons/minus';
@@ -25,7 +26,10 @@
 		isItemActive,
 		onMoveItem,
 		onTogglePin,
-		onNavigate
+		onNavigate,
+		foldable = false,
+		open = true,
+		onToggleOpen
 	}: {
 		config: PinnableNavSectionConfig<TId>;
 		pinnedIds: readonly TId[];
@@ -34,6 +38,10 @@
 		onMoveItem: (id: TId, beforeId: TId | null, zone: 'pinned' | 'more') => void;
 		onTogglePin: (id: TId) => void;
 		onNavigate?: (event: MouseEvent, href: string) => void;
+		/** Section title becomes a button that folds the list (hidden in the icon rail). */
+		foldable?: boolean;
+		open?: boolean;
+		onToggleOpen?: () => void;
 	} = $props();
 
 	let draggingId = $state<TId | null>(null);
@@ -43,6 +51,7 @@
 	let liveAnnouncement = $state('');
 	const uid = $props.id();
 	const moreListId = `${uid}-more`;
+	const bodyId = `${uid}-body`;
 	let navListEl = $state<HTMLUListElement | null>(null);
 
 	const pinnedItems = $derived(pinnedIds.map((id) => config.meta[id]));
@@ -172,75 +181,76 @@
 
 <div class={collapsed ? 'w-full' : undefined} data-testid={config.sectionTestId}>
 	{#if !collapsed}
-		<div class="exec-nav-label px-2.5 pb-1.5">{config.sectionLabel}</div>
+		{#if foldable}
+			<button
+				type="button"
+				onclick={onToggleOpen}
+				aria-expanded={open}
+				aria-controls={bodyId}
+				aria-label="{open ? 'Collapse' : 'Expand'} {config.sectionLabel.toLowerCase()}"
+				title="{open ? 'Collapse' : 'Expand'} {config.sectionLabel}"
+				data-testid="{config.sectionTestId}-toggle"
+				class="exec-nav-label exec-nav-fold flex w-full items-center justify-between rounded-md px-2.5 pb-1.5 text-left"
+			>
+				<span>{config.sectionLabel}</span>
+				<ChevronRight
+					class={[
+						'size-3.5 shrink-0 transition-transform duration-150 motion-reduce:transition-none',
+						open && 'rotate-90'
+					]}
+					aria-hidden="true"
+				/>
+			</button>
+		{:else}
+			<div class="exec-nav-label px-2.5 pb-1.5">{config.sectionLabel}</div>
+		{/if}
 	{/if}
 	<p class="sr-only" aria-live="polite" aria-atomic="true">{liveAnnouncement}</p>
-	<ul
-		bind:this={navListEl}
-		class={['flex flex-col', collapsed ? 'items-center gap-1' : 'gap-0.5']}
-		{...zoneAttrs('pinned')}
-	>
-		{#each pinnedItems as item (item.id)}
-			{@const NavIcon = item.Icon}
-			{@const active = isItemActive(item)}
-			<li
-				draggable={!collapsed}
-				{...zoneAttrs('pinned', item.id)}
-				ondragstart={(e) => handleDragStart(e, item.id)}
-				ondragover={(e) => handleItemDragOver(e, item.id, 'pinned')}
-				ondrop={(e) => handleItemDrop(e, item.id, 'pinned')}
-				ondragend={clearDrag}
-				class={[
-					'pin-nav-row group relative flex items-center gap-0.5',
-					collapsed && 'justify-center',
-					draggingId === item.id && 'opacity-50',
-					dropHint?.id === item.id && dropHint.edge === 'before' && 'is-drop-before',
-					dropHint?.id === item.id && dropHint.edge === 'after' && 'is-drop-after'
-				]}
-			>
-				<Tooltip.Root disabled={!collapsed}>
-					<Tooltip.Trigger>
-						{#snippet child({ props })}
-							<a
-								{...mergeProps(tooltipLinkProps(props), {
-									onclick: (e: MouseEvent) => onNavigate?.(e, item.href),
-									onkeydown: (e: KeyboardEvent) => handleItemKeydown(e, item.id, 'pinned')
-								})}
-								data-nav-link={item.id}
-								href={resolve(item.href)}
-								aria-current={active ? 'page' : undefined}
-								title={collapsed ? undefined : `${item.label} (drag or Alt+↑/↓ to reorder)`}
-								class={[
-									'exec-nav-item',
-									collapsed ? 'is-rail' : 'min-w-0 flex-1',
-									active && 'is-active'
-								]}
-							>
-								<NavIcon class="size-[18px] shrink-0" aria-hidden="true" />
-								<span class={collapsed ? 'sr-only' : 'truncate'}>{item.label}</span>
-							</a>
-						{/snippet}
-					</Tooltip.Trigger>
-					<Tooltip.Portal>
-						<Tooltip.Content role="tooltip" side="right" sideOffset={6} class={tooltipContentClass}
-							>{item.label}</Tooltip.Content
-						>
-					</Tooltip.Portal>
-				</Tooltip.Root>
-				{#if !collapsed && pinnedItems.length > 1}
-					<Tooltip.Root>
+	<div id={bodyId} hidden={foldable && !collapsed && !open}>
+		<ul
+			bind:this={navListEl}
+			class={['flex flex-col', collapsed ? 'items-center gap-1' : 'gap-0.5']}
+			{...zoneAttrs('pinned')}
+		>
+			{#each pinnedItems as item (item.id)}
+				{@const NavIcon = item.Icon}
+				{@const active = isItemActive(item)}
+				<li
+					draggable={!collapsed}
+					{...zoneAttrs('pinned', item.id)}
+					ondragstart={(e) => handleDragStart(e, item.id)}
+					ondragover={(e) => handleItemDragOver(e, item.id, 'pinned')}
+					ondrop={(e) => handleItemDrop(e, item.id, 'pinned')}
+					ondragend={clearDrag}
+					class={[
+						'pin-nav-row group relative flex items-center gap-0.5',
+						collapsed && 'justify-center',
+						draggingId === item.id && 'opacity-50',
+						dropHint?.id === item.id && dropHint.edge === 'before' && 'is-drop-before',
+						dropHint?.id === item.id && dropHint.edge === 'after' && 'is-drop-after'
+					]}
+				>
+					<Tooltip.Root disabled={!collapsed}>
 						<Tooltip.Trigger>
 							{#snippet child({ props })}
-								<button
-									{...mergeProps(props, {
-										onclick: () => handleTogglePin(item, true)
+								<a
+									{...mergeProps(tooltipLinkProps(props), {
+										onclick: (e: MouseEvent) => onNavigate?.(e, item.href),
+										onkeydown: (e: KeyboardEvent) => handleItemKeydown(e, item.id, 'pinned')
 									})}
-									type="button"
-									aria-label="Move {item.label} to More"
-									class="pin-action-btn flex size-7 shrink-0 items-center justify-center rounded-md opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 [@media(pointer:coarse)]:size-11 [@media(pointer:coarse)]:opacity-100 [@media(width<=720px)]:size-11"
+									data-nav-link={item.id}
+									href={resolve(item.href)}
+									aria-current={active ? 'page' : undefined}
+									title={collapsed ? undefined : `${item.label} (drag or Alt+↑/↓ to reorder)`}
+									class={[
+										'exec-nav-item',
+										collapsed ? 'is-rail' : 'min-w-0 flex-1',
+										active && 'is-active'
+									]}
 								>
-									<Minus class="size-3.5" aria-hidden="true" />
-								</button>
+									<NavIcon class="size-[18px] shrink-0" aria-hidden="true" />
+									<span class={collapsed ? 'sr-only' : 'truncate'}>{item.label}</span>
+								</a>
 							{/snippet}
 						</Tooltip.Trigger>
 						<Tooltip.Portal>
@@ -248,113 +258,139 @@
 								role="tooltip"
 								side="right"
 								sideOffset={6}
-								class={tooltipContentClass}>Move to More</Tooltip.Content
+								class={tooltipContentClass}>{item.label}</Tooltip.Content
 							>
 						</Tooltip.Portal>
 					</Tooltip.Root>
-				{/if}
-			</li>
-		{/each}
-
-		{#if moreItems.length > 0 && collapsed}
-			<PinnableNavRailMoreMenu
-				items={moreItems}
-				ariaLabel={config.moreListAriaLabel}
-				testId="{config.moreToggleTestId}-rail"
-				active={anyMoreActive}
-				{isItemActive}
-			/>
-		{:else if moreItems.length > 0}
-			<li
-				class={['mt-0.5', moreDropActive && 'is-more-drop']}
-				ondragover={(e) => {
-					if (!draggingId) return;
-					e.preventDefault();
-					dropHint = null;
-					moreDropActive = true;
-				}}
-				ondragleave={() => (moreDropActive = false)}
-				ondrop={handleMoreZoneDrop}
-			>
-				<button
-					type="button"
-					onclick={() => (moreUserOpen = !moreOpen)}
-					aria-expanded={moreOpen}
-					aria-controls={moreListId}
-					data-testid={config.moreToggleTestId}
-					class="exec-nav-item w-full"
-				>
-					<Ellipsis class="size-[18px] shrink-0" aria-hidden="true" />
-					<span class="min-w-0 flex-1 truncate text-left">More</span>
-					<ChevronDown
-						class={[
-							'size-3.5 shrink-0 transition-transform duration-150 motion-reduce:transition-none',
-							moreOpen && 'rotate-180'
-						]}
-						aria-hidden="true"
-					/>
-				</button>
-				{#if moreOpen}
-					<ul
-						id={moreListId}
-						data-testid={config.moreListTestId}
-						class="mt-0.5 flex flex-col gap-0.5 pl-3"
-						aria-label={config.moreListAriaLabel}
-						{...zoneAttrs('more')}
-					>
-						{#each moreItems as item (item.id)}
-							{@const MoreIcon = item.Icon}
-							{@const active = isItemActive(item)}
-							<li
-								draggable="true"
-								{...zoneAttrs('more', item.id)}
-								ondragstart={(e) => handleDragStart(e, item.id)}
-								ondragover={(e) => handleItemDragOver(e, item.id, 'more')}
-								ondrop={(e) => handleItemDrop(e, item.id, 'more')}
-								ondragend={clearDrag}
-								class="group flex items-center gap-0.5"
-							>
-								<a
-									data-nav-link={item.id}
-									href={resolve(item.href)}
-									onclick={(e) => onNavigate?.(e, item.href)}
-									aria-current={active ? 'page' : undefined}
-									class={['exec-nav-item min-w-0 flex-1', active && 'is-active']}
+					{#if !collapsed && pinnedItems.length > 1}
+						<Tooltip.Root>
+							<Tooltip.Trigger>
+								{#snippet child({ props })}
+									<button
+										{...mergeProps(props, {
+											onclick: () => handleTogglePin(item, true)
+										})}
+										type="button"
+										aria-label="Move {item.label} to More"
+										class="pin-action-btn flex size-7 shrink-0 items-center justify-center rounded-md opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 [@media(pointer:coarse)]:size-11 [@media(pointer:coarse)]:opacity-100 [@media(width<=720px)]:size-11"
+									>
+										<Minus class="size-3.5" aria-hidden="true" />
+									</button>
+								{/snippet}
+							</Tooltip.Trigger>
+							<Tooltip.Portal>
+								<Tooltip.Content
+									role="tooltip"
+									side="right"
+									sideOffset={6}
+									class={tooltipContentClass}>Move to More</Tooltip.Content
 								>
-									<MoreIcon class="size-[18px] shrink-0" aria-hidden="true" />
-									<span class="truncate">{item.label}</span>
-								</a>
-								<Tooltip.Root>
-									<Tooltip.Trigger>
-										{#snippet child({ props })}
-											<button
-												{...mergeProps(props, {
-													onclick: () => handleTogglePin(item, false)
-												})}
-												type="button"
-												aria-label="Pin {item.label} to {config.sectionLabel}"
-												class="pin-action-btn flex size-7 shrink-0 items-center justify-center rounded-md opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 [@media(pointer:coarse)]:size-11 [@media(pointer:coarse)]:opacity-100 [@media(width<=720px)]:size-11"
+							</Tooltip.Portal>
+						</Tooltip.Root>
+					{/if}
+				</li>
+			{/each}
+
+			{#if moreItems.length > 0 && collapsed}
+				<PinnableNavRailMoreMenu
+					items={moreItems}
+					ariaLabel={config.moreListAriaLabel}
+					testId="{config.moreToggleTestId}-rail"
+					active={anyMoreActive}
+					{isItemActive}
+				/>
+			{:else if moreItems.length > 0}
+				<li
+					class={['mt-0.5', moreDropActive && 'is-more-drop']}
+					ondragover={(e) => {
+						if (!draggingId) return;
+						e.preventDefault();
+						dropHint = null;
+						moreDropActive = true;
+					}}
+					ondragleave={() => (moreDropActive = false)}
+					ondrop={handleMoreZoneDrop}
+				>
+					<button
+						type="button"
+						onclick={() => (moreUserOpen = !moreOpen)}
+						aria-expanded={moreOpen}
+						aria-controls={moreListId}
+						data-testid={config.moreToggleTestId}
+						class="exec-nav-item w-full"
+					>
+						<Ellipsis class="size-[18px] shrink-0" aria-hidden="true" />
+						<span class="min-w-0 flex-1 truncate text-left">More</span>
+						<ChevronDown
+							class={[
+								'size-3.5 shrink-0 transition-transform duration-150 motion-reduce:transition-none',
+								moreOpen && 'rotate-180'
+							]}
+							aria-hidden="true"
+						/>
+					</button>
+					{#if moreOpen}
+						<ul
+							id={moreListId}
+							data-testid={config.moreListTestId}
+							class="mt-0.5 flex flex-col gap-0.5 pl-3"
+							aria-label={config.moreListAriaLabel}
+							{...zoneAttrs('more')}
+						>
+							{#each moreItems as item (item.id)}
+								{@const MoreIcon = item.Icon}
+								{@const active = isItemActive(item)}
+								<li
+									draggable="true"
+									{...zoneAttrs('more', item.id)}
+									ondragstart={(e) => handleDragStart(e, item.id)}
+									ondragover={(e) => handleItemDragOver(e, item.id, 'more')}
+									ondrop={(e) => handleItemDrop(e, item.id, 'more')}
+									ondragend={clearDrag}
+									class="group flex items-center gap-0.5"
+								>
+									<a
+										data-nav-link={item.id}
+										href={resolve(item.href)}
+										onclick={(e) => onNavigate?.(e, item.href)}
+										aria-current={active ? 'page' : undefined}
+										class={['exec-nav-item min-w-0 flex-1', active && 'is-active']}
+									>
+										<MoreIcon class="size-[18px] shrink-0" aria-hidden="true" />
+										<span class="truncate">{item.label}</span>
+									</a>
+									<Tooltip.Root>
+										<Tooltip.Trigger>
+											{#snippet child({ props })}
+												<button
+													{...mergeProps(props, {
+														onclick: () => handleTogglePin(item, false)
+													})}
+													type="button"
+													aria-label="Pin {item.label} to {config.sectionLabel}"
+													class="pin-action-btn flex size-7 shrink-0 items-center justify-center rounded-md opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 [@media(pointer:coarse)]:size-11 [@media(pointer:coarse)]:opacity-100 [@media(width<=720px)]:size-11"
+												>
+													<Plus class="size-3.5" aria-hidden="true" />
+												</button>
+											{/snippet}
+										</Tooltip.Trigger>
+										<Tooltip.Portal>
+											<Tooltip.Content
+												role="tooltip"
+												side="right"
+												sideOffset={6}
+												class={tooltipContentClass}>Pin to {config.sectionLabel}</Tooltip.Content
 											>
-												<Plus class="size-3.5" aria-hidden="true" />
-											</button>
-										{/snippet}
-									</Tooltip.Trigger>
-									<Tooltip.Portal>
-										<Tooltip.Content
-											role="tooltip"
-											side="right"
-											sideOffset={6}
-											class={tooltipContentClass}>Pin to {config.sectionLabel}</Tooltip.Content
-										>
-									</Tooltip.Portal>
-								</Tooltip.Root>
-							</li>
-						{/each}
-					</ul>
-				{/if}
-			</li>
-		{/if}
-	</ul>
+										</Tooltip.Portal>
+									</Tooltip.Root>
+								</li>
+							{/each}
+						</ul>
+					{/if}
+				</li>
+			{/if}
+		</ul>
+	</div>
 </div>
 
 <style>
@@ -402,6 +438,14 @@
 	}
 	.exec-nav-item.is-active :global(svg) {
 		color: var(--exec-accent-ink);
+	}
+	.exec-nav-fold:hover {
+		color: var(--exec-ink);
+	}
+	@media (min-width: 960px) and (pointer: fine) {
+		.exec-nav-item:not(.is-rail) {
+			padding-block: 5px;
+		}
 	}
 	.pin-action-btn {
 		color: var(--exec-muted);

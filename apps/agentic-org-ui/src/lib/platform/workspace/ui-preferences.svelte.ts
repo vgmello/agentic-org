@@ -106,7 +106,8 @@ export const STORAGE_KEYS = {
 	showTessPill: 'agentic-org.ui.showTessPill',
 	archiveAfterDays: 'agentic-org.ui.archiveAfterDays',
 	workspaceNav: 'agentic-org.ui.workspaceNav.v2',
-	orgNav: 'agentic-org.ui.orgNav.v1'
+	orgNav: 'agentic-org.ui.orgNav.v1',
+	orgNavOpen: 'agentic-org.ui.orgNavOpen'
 } as const;
 
 export const ARCHIVE_AFTER_DAYS_OPTIONS = [0, 3, 7, 10, 14, 30] as const;
@@ -155,6 +156,7 @@ export interface UiPrefBootstrap {
 	archiveAfterDays: ArchiveAfterDays;
 	workspaceNav: WorkspaceNavId[];
 	orgNav: OrgNavId[];
+	orgNavOpen: boolean;
 }
 
 /**
@@ -182,6 +184,7 @@ export function resolveInitialPreferences({
 	let storedArchiveDays: string | null = null;
 	let storedWorkspaceNav: string | null = null;
 	let storedOrgNav: string | null = null;
+	let storedOrgNavOpen: string | null = null;
 	try {
 		storedThemeRaw = storage?.getItem(STORAGE_KEYS.theme) ?? null;
 		storedCozyContrast = storage?.getItem(STORAGE_KEYS.cozyHighContrast) ?? null;
@@ -193,6 +196,7 @@ export function resolveInitialPreferences({
 		storedArchiveDays = storage?.getItem(STORAGE_KEYS.archiveAfterDays) ?? null;
 		storedWorkspaceNav = storage?.getItem(STORAGE_KEYS.workspaceNav) ?? null;
 		storedOrgNav = storage?.getItem(STORAGE_KEYS.orgNav) ?? null;
+		storedOrgNavOpen = storage?.getItem(STORAGE_KEYS.orgNavOpen) ?? null;
 	} catch {
 		// Private browsing or blocked storage: fall back safely to defaults.
 	}
@@ -241,7 +245,8 @@ export function resolveInitialPreferences({
 		archiveAfterDays:
 			storedArchiveDays !== null ? normalizeArchiveAfterDays(storedArchiveDays) : 10,
 		workspaceNav,
-		orgNav
+		orgNav,
+		orgNavOpen: storedOrgNavOpen !== '0'
 	};
 }
 
@@ -290,6 +295,7 @@ class UiPreferencesStore {
 	archiveAfterDays = $state<ArchiveAfterDays>(10);
 	workspaceNav = $state<WorkspaceNavId[]>([...DEFAULT_PINNED_WORKSPACE_NAV]);
 	orgNav = $state<OrgNavId[]>([...DEFAULT_PINNED_ORG_NAV]);
+	orgNavOpen = $state(true);
 	#hydrated = false;
 
 	hydrate(search = typeof window !== 'undefined' ? window.location.search : ''): void {
@@ -305,6 +311,7 @@ class UiPreferencesStore {
 		this.archiveAfterDays = resolved.archiveAfterDays;
 		this.workspaceNav = resolved.workspaceNav;
 		this.orgNav = resolved.orgNav;
+		this.orgNavOpen = resolved.orgNavOpen;
 		this.#hydrated = true;
 
 		// Persist explicit URL overrides and auto-migrate persisted 'light' -> 'report'.
@@ -435,6 +442,11 @@ class UiPreferencesStore {
 	toggleOrgPin(id: OrgNavId): void {
 		this.orgNav = toggleOrgNavPin(this.orgNav, id);
 		this.#save(STORAGE_KEYS.orgNav, JSON.stringify(this.orgNav));
+	}
+
+	toggleOrgNavOpen(): void {
+		this.orgNavOpen = !this.orgNavOpen;
+		this.#save(STORAGE_KEYS.orgNavOpen, this.orgNavOpen ? '1' : '0');
 	}
 
 	syncDom(): void {
