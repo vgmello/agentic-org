@@ -1,7 +1,12 @@
 import { appSession } from '$lib/platform/auth/app-session.svelte';
 import { toAppError, type ApiErrorCode } from '$lib/proto';
-import { isTaskKey } from '$lib/modules/messaging/markdown';
-import { workItemsApi, type TaskDetail, type WorkItemsApi } from '$lib/modules/workitems';
+import {
+	isRef,
+	normalizeRef,
+	workItemsApi,
+	type TaskDetail,
+	type WorkItemsApi
+} from '$lib/modules/workitems';
 
 export type ItemPanelState =
 	| { phase: 'idle' }
@@ -27,6 +32,7 @@ export class ItemPanelController {
 	#state = $state.raw<ItemPanelState>({ phase: 'idle' });
 	#request: AbortController | undefined;
 	#key: string | null = null;
+	#org: string | null = null;
 	#disposed = false;
 	readonly #stopSessionWatch: () => void;
 
@@ -43,23 +49,30 @@ export class ItemPanelController {
 		return this.#state;
 	}
 
-	/** Follows `?item=`: a task key, or null when the panel is closed. */
-	open(key: string | null) {
-		if (this.#disposed || key === this.#key) return;
+	/**
+	 * Follows `?item=`: a task key, or null when the panel is closed. The load is keyed by
+	 * (organization, key), so the same key in another organization reloads.
+	 */
+	open(raw: string | null) {
+		if (this.#disposed) return;
+		const org = this.opts.organizationId();
+		if (raw === this.#key && org === this.#org) return;
 		this.#abort();
-		this.#key = key;
-		if (key === null) {
+		this.#key = raw;
+		this.#org = org;
+		if (raw === null) {
 			this.#state = { phase: 'idle' };
 			return;
 		}
-		if (!isTaskKey(key)) {
-			this.#state = { phase: 'not_found', key };
+		if (!isRef(raw)) {
+			this.#state = { phase: 'not_found', key: raw };
 			return;
 		}
+		const key = normalizeRef(raw);
 		const request = new AbortController();
 		this.#request = request;
 		this.#state = { phase: 'loading', key };
-		void this.#load(key, request);
+		void this.#load(org, key, request);
 	}
 
 	dispose() {
@@ -68,11 +81,11 @@ export class ItemPanelController {
 		this.#reset();
 	}
 
-	async #load(key: string, request: AbortController) {
+	async #load(org: string, key: string, request: AbortController) {
 		const api = this.opts.api ?? workItemsApi;
 		let next: ItemPanelState;
 		try {
-			const task = await api.task(this.opts.organizationId(), key, request.signal);
+			const task = await api.task(org, key, request.signal);
 			next = { phase: 'ready', key, task };
 		} catch (e) {
 			const err = toAppError(e);
@@ -94,6 +107,7 @@ export class ItemPanelController {
 	#reset() {
 		this.#abort();
 		this.#key = null;
+		this.#org = null;
 		this.#state = { phase: 'idle' };
 	}
 }

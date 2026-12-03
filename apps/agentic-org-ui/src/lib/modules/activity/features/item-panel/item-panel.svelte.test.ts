@@ -25,8 +25,9 @@ function setup() {
 		(_org: string, ref: string, signal?: AbortSignal) =>
 			new Promise<TaskDetail>((resolve, reject) => calls.push({ ref, signal, resolve, reject }))
 	);
-	const panel = new ItemPanelController({ organizationId: () => 'org-1', api: { task } });
-	return { calls, task, panel };
+	const org = { id: 'org-1' };
+	const panel = new ItemPanelController({ organizationId: () => org.id, api: { task } });
+	return { calls, task, panel, org };
 }
 
 const detail = (ref: string) => ({ ref, title: `Task ${ref}` }) as unknown as TaskDetail;
@@ -53,6 +54,26 @@ describe('ItemPanelController', () => {
 		panel.open('T-A42');
 		panel.open('T-A42');
 		expect(task).toHaveBeenCalledTimes(1);
+	});
+
+	it('reloads the same key when the organization changes', async () => {
+		const { calls, task, panel, org } = setup();
+		panel.open('T-A42');
+		calls[0].resolve(detail('T-A42'));
+		await flush();
+		org.id = 'org-2';
+		panel.open('T-A42');
+		expect(task).toHaveBeenLastCalledWith('org-2', 'T-A42', calls[1].signal);
+		expect(panel.state).toEqual({ phase: 'loading', key: 'T-A42' });
+		calls[1].resolve(detail('T-A42'));
+		await flush();
+		expect(panel.state).toMatchObject({ phase: 'ready', key: 'T-A42' });
+	});
+
+	it('normalizes the case of a typed key', () => {
+		const { task, panel } = setup();
+		panel.open(' t-a42 ');
+		expect(task).toHaveBeenCalledWith('org-1', 'T-A42', expect.anything());
 	});
 
 	it('aborts the previous load when ?item= changes and ignores its late result', async () => {
@@ -102,7 +123,7 @@ describe('ItemPanelController', () => {
 		expect(panel.state).toEqual({ phase: 'idle' });
 	});
 
-	it.each(['bogus', 'T-I1', 'T-A0', 'T-A1 ', 'x T-A1', 'T-A1/../'])(
+	it.each(['bogus', 'T-', 'T-ABCD1', 'x T-A1', 'T-A1/../'])(
 		'treats the invalid key %j as not_found without a request',
 		(key) => {
 			const { task, panel } = setup();

@@ -577,11 +577,6 @@
 	],
 	"allowedCoupling": [
 		{
-			"from": "src/lib/modules/activity/features/item-panel/item-panel.svelte.ts",
-			"to": "src/lib/modules/messaging/markdown.ts",
-			"why": "The Activity item panel accepts ?item= only when it is one office task key, by the one task-key pattern (isTaskKey over CHIP) that chat links use, instead of a copy; item-panel.svelte.test.ts covers valid and invalid keys."
-		},
-		{
 			"from": "e2e/member-presence.spec.ts",
 			"to": "src/routes/(shell)/{chat,work}/+page.svelte",
 			"why": "TASK-376 checks one presence word across Chat, the task Assignee list and the profile; the chat and work specs own those pages, this spec only reads the shared presence store's word on them."
