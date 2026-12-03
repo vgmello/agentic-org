@@ -122,6 +122,16 @@ pub fn parent_pid(pid: libc::pid_t) -> io::Result<Option<libc::pid_t>> {
     native::parent_pid(pid)
 }
 
+/// Whether a process with this PID exists now, whoever owns it (`kill(pid, 0)`). An
+/// out-of-range PID does not exist. Fails closed with the `process` refusal on targets
+/// without an adapter.
+pub fn pid_exists(pid: u32) -> io::Result<bool> {
+    if pid == 0 || pid > i32::MAX as u32 {
+        return Ok(false);
+    }
+    native::pid_exists(pid as libc::pid_t)
+}
+
 /// Resident memory (RSS) in bytes for the single process `pid`, or `None` when `pid` is
 /// invalid, no longer exists, or the target has no adapter (fail closed).
 pub fn process_rss_bytes(pid: u32) -> Option<u64> {

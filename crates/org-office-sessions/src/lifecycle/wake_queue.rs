@@ -460,7 +460,11 @@ impl SessionManager {
     /// Puts the wakes an interrupted turn had taken back at the head of the queue with a restart
     /// notice and returns how many (`ADR-0030` d8, `TASK-333.23`). Refuses, naming the wake, when
     /// one was already retried once; the caller then keeps the turn `recovery_required`.
-    pub(crate) fn requeue_interrupted_wakes(&self, emp_id: &str) -> Result<usize, String> {
+    pub(crate) fn requeue_interrupted_wakes(
+        &self,
+        emp_id: &str,
+        owner_cleared: bool,
+    ) -> Result<usize, String> {
         let _lock = self.employee_locks.lock(emp_id);
         let Ok(Some(turn)) = self.store.read_active_turn(emp_id) else {
             return Ok(0);
@@ -470,9 +474,11 @@ impl SessionManager {
             .read_pending_wakes(emp_id)
             .map_err(|e| format!("pending wakes unreadable: {e}"))?
             .unwrap_or_else(|| PendingWakeQueueRecord::empty(emp_id));
+        // An owner's clear wins over the twice-interrupted guard (`ADR-0030` d9).
         if let Some(again) = turn
             .wakes
             .iter()
+            .filter(|_| !owner_cleared)
             .find(|w| queue.interrupted_item_ids.contains(&w.item_id))
         {
             return Err(format!(

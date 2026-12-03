@@ -5,6 +5,7 @@ use std::io;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::time::Duration;
 
+pub(super) use super::shared::pid_exists;
 use super::{check, invalid, unsupported, ExitFields, Uids};
 
 mod rss;

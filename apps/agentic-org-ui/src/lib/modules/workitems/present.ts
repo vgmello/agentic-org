@@ -422,6 +422,10 @@ export const parseLabels = (text: string) => [
 	)
 ];
 
+/** The Labels input's `aria-describedby`: its hint, plus the error's id only while an error shows. */
+export const labelsDescribedBy = (uid: string, error: string | undefined) =>
+	error ? `${uid}-labels-hint ${uid}-labels-error` : `${uid}-labels-hint`;
+
 /** Pasted or typed text becomes steps: one per non-empty line (CHK-2). */
 export const splitSteps = (text: string) =>
 	text

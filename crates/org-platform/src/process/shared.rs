@@ -44,6 +44,20 @@ pub(super) fn native_mark(bytes: &[u8], prefix: &[u8]) -> MarkEvidence {
     MarkEvidence::Present(value.into())
 }
 
+/// Whether `pid` exists: `kill(pid, 0)` delivers nothing, and `EPERM` still proves a process.
+pub(super) fn pid_exists(pid: libc::pid_t) -> io::Result<bool> {
+    // SAFETY: signal 0 only checks for the process; nothing is delivered.
+    if unsafe { libc::kill(pid, 0) } == 0 {
+        return Ok(true);
+    }
+    let error = io::Error::last_os_error();
+    match error.raw_os_error() {
+        Some(libc::EPERM) => Ok(true),
+        Some(libc::ESRCH) => Ok(false),
+        _ => Err(error),
+    }
+}
+
 /// Sets the soft and the hard core-dump limit of this process to 0. The same call on
 /// macOS and GNU/Linux.
 pub(super) fn no_core_dumps() -> io::Result<()> {

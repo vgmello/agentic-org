@@ -161,7 +161,7 @@ impl SessionStore {
         Ok(report)
     }
 
-    pub(super) fn recover_employee(
+    pub(crate) fn recover_employee(
         &self,
         employee_id: &str,
         oracle: &dyn ProcessExitOracle,
@@ -183,6 +183,10 @@ impl SessionStore {
                 );
             }
             self.clear_pending_start(employee_id)?;
+            if !active.as_ref().is_some_and(|turn| turn.active) {
+                // Gone before any turn was recorded: its turn permit may be released.
+                exited.push(employee_id.to_owned());
+            }
         }
 
         let Some(mut turn) = active else {

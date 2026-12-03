@@ -122,6 +122,40 @@ fn a_planned_restart_mid_turn_retries_its_wake_and_an_unproven_exit_shows_why() 
 }
 
 #[test]
+fn clearing_a_recovery_required_agent_requeues_its_interrupted_wake() {
+    let fx = WakeFixture::new(HANG_SCRIPT);
+    let mgr = fx.make_manager(12, Duration::from_secs(3600), Duration::from_secs(2));
+    assert_eq!(
+        mgr.enqueue_wake(&fx.agent_a, interrupted_dm(&fx.agent_b)),
+        WakeOutcome::Started
+    );
+    kill_mid_turn(&mgr, &fx.owner_id, &fx.agent_a);
+    drop(mgr);
+
+    let after = fx.make_manager(12, Duration::from_secs(3600), Duration::from_secs(2));
+    after
+        .recover_on_startup_with(&FixedOracle(Ok(false)))
+        .unwrap();
+    assert!(
+        after
+            .store()
+            .read_active_turn(&fx.agent_a)
+            .unwrap()
+            .unwrap()
+            .recovery_required
+    );
+    // The owner's clear wins over an unproven exit (`ADR-0030` d9) and keeps the wake.
+    after.clear_stall_lock(&fx.owner_id, &fx.agent_a).unwrap();
+    assert!(wait_until(
+        || fx.recorded.turns.lock().unwrap().len() >= 2,
+        Duration::from_secs(8)
+    ));
+    let turns = fx.recorded.turns.lock().unwrap().clone();
+    assert!(turns[1].contains("Interrupted DM"), "{turns:?}");
+    after.stop_all("test-end");
+}
+
+#[test]
 fn an_explicit_mid_turn_stop_is_not_rerun_after_a_restart() {
     let fx = WakeFixture::new(HANG_SCRIPT);
     let mgr = fx.make_manager(12, Duration::from_secs(3600), Duration::from_secs(2));

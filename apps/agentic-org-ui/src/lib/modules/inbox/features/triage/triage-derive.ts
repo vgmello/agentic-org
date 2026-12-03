@@ -71,7 +71,7 @@ function resolveMemberRole(
 
 function resolveClearsLabel(decision: SpotlightDecision): string {
 	const inbox = decision.inboxItem;
-	if (!inbox) return decision.impact.sub;
+	if (!inbox) return decision.impact?.sub ?? 'Clears when its source is resolved';
 	if (inbox.external_auth) return 'When approved with the terminal code or when it expires';
 	if (inbox.actions.includes('approve') || inbox.actions.includes('deny')) {
 		return 'Only when you approve or deny';

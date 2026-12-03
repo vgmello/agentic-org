@@ -345,6 +345,25 @@ printf '[package]\nname = "org-host"\nversion = "0.0.0"\nedition = "2021"\n' \
 run --dry-run --category unit --package org-host
 has '+ cargo build --locked --bins -p agentic-org -p agentic-org-web -p agentic-org-office -p agent-os -p org-host --examples' 'org-host build'
 
+# An integration run builds the examples of an affected crates/ package and apps/ package.
+mkdir -p "$ws/crates/with-examples/src" "$ws/crates/with-examples/examples" \
+  "$ws/apps/app-examples/src" "$ws/apps/app-examples/examples"
+for pkg in crates/with-examples apps/app-examples; do
+  printf '[package]\nname = "%s"\nversion = "0.0.0"\nedition = "2021"\n' "${pkg#*/}" \
+    >"$ws/$pkg/Cargo.toml"
+  : >"$ws/$pkg/src/lib.rs"
+  printf 'fn main() {}\n' >"$ws/$pkg/examples/demo.rs"
+done
+printf '[workspace]\nmembers = ["crates/*", "apps/app-examples"]\nresolver = "2"\n' >"$ws/Cargo.toml"
+run --dry-run --category integration --package with-examples
+has '+ cargo build --locked -p with-examples --examples' 'crates examples'
+run --dry-run --category integration --package app-examples
+has '+ cargo build --locked -p app-examples --examples' 'apps examples'
+run --dry-run --category integration --package alpha
+lacks 'cargo build --locked -p alpha --examples' 'no examples'
+run --dry-run --category unit --package app-examples
+lacks 'cargo build --locked -p app-examples --examples' 'unit run'
+
 # --- nextest.toml ------------------------------------------------------------------------
 
 # Every copy of the perf filterset is the same expression, the profiles exist, and the perf
