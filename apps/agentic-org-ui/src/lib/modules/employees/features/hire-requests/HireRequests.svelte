@@ -20,7 +20,7 @@
 	import { toAppError } from '$lib/proto';
 	import { appSession } from '$lib/platform/auth/app-session.svelte';
 	import { viewerAccess } from '$lib/platform/auth/viewer-role';
-	import { useShellData } from '$lib/platform/workspace/shell-data-context';
+	import { maybeShellData } from '$lib/platform/workspace/shell-data-context';
 	import { employeesApi } from '../../api';
 	import { pollWhile } from '../../poll.svelte';
 	import {
@@ -35,12 +35,7 @@
 	import type { HireRequest } from '../../types';
 
 	let { organizationId }: { organizationId: string } = $props();
-	let shellData: ReturnType<typeof useShellData> | undefined;
-	try {
-		shellData = useShellData();
-	} catch {
-		shellData = undefined;
-	}
+	const shellData = maybeShellData();
 	const access = $derived(viewerAccess(appSession.state, organizationId, shellData?.snapshot));
 
 	const requests = new Resource(() => employeesApi.hireRequests(organizationId));

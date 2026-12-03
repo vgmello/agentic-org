@@ -27,7 +27,7 @@ export {
 	parseSlash,
 	pinsIn,
 	presenceOf,
-	withPresence,
+	withChatPresence,
 	repliesTo,
 	requiredWords,
 	searchMessages,
