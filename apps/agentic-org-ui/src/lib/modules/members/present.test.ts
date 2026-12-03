@@ -5,6 +5,7 @@ import {
 	durationFact,
 	durationText,
 	headerPresence,
+	isOpen,
 	matchesOutcome,
 	outcomeText,
 	officePlace,
@@ -105,5 +106,15 @@ describe('livePresence', () => {
 		const cleared = livePresence(shown, { kai: 'available' }, {});
 		expect(cleared.currentTaskKey).toBeUndefined();
 		expect(livePresence(cleared, { kai: 'working' }, { kai: 'T-A2' }).currentTaskKey).toBe('T-A2');
+	});
+});
+
+describe('isOpen', () => {
+	it('counts blocked and recovery_required runs as open, not finished ones', () => {
+		expect(isOpen(turn({ state: 'blocked' }))).toBe(true);
+		expect(isOpen(turn({ state: 'recovery_required' }))).toBe(true);
+		expect(matchesOutcome(turn({ state: 'blocked' }), 'open')).toBe(true);
+		expect(isOpen(turn({ state: 'succeeded' }))).toBe(false);
+		expect(isOpen(turn({ state: 'cancelled' }))).toBe(false);
 	});
 });

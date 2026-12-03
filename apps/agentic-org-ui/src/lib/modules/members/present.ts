@@ -106,7 +106,7 @@ export const OUTCOME_FILTERS = [
 ] as const;
 export type OutcomeFilter = (typeof OUTCOME_FILTERS)[number]['id'];
 
-const OPEN: TurnState[] = ['accepted', 'running', 'switching'];
+const OPEN: TurnState[] = ['accepted', 'running', 'switching', 'blocked', 'recovery_required'];
 export const isOpen = (t: Pick<Turn, 'state'>) => OPEN.includes(t.state);
 
 export function matchesOutcome(t: Turn, filter: OutcomeFilter): boolean {

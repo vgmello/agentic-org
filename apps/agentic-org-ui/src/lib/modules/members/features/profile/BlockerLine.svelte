@@ -16,8 +16,7 @@
 </script>
 
 <p class="text-xs/5 text-fg-secondary" data-testid="agent-blocker">
-	{line.text}{#if line.inboxRef}
-		—
+	{line.text}{line.inboxRef ? ' — ' : ''}{#if line.inboxRef}
 		<a
 			href={resolve(`/inbox?item=${encodeURIComponent(line.inboxRef)}` as '/inbox')}
 			class="rounded-sm text-link hover:text-brand-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
