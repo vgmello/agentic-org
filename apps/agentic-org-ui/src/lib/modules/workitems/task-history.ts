@@ -19,6 +19,14 @@ const FIELD_WORD: Record<string, string> = { body_markdown: 'description' };
 
 const status = (raw: unknown) => STATUS_WORD[raw as TaskStatus] ?? String(raw).replace(/_/g, ' ');
 
+function moved(c: Rec): string {
+	const from = asStr(c.from);
+	const to = asStr(c.to);
+	if (from && to) return `moved it from ${status(from)} to ${status(to)}`;
+	if (to) return `moved it to ${status(to)}`;
+	return 'changed its status';
+}
+
 function list(words: string[]): string {
 	return words.length < 2
 		? (words[0] ?? '')
@@ -73,7 +81,7 @@ export function describeChange(raw: unknown, taskType: TaskType, names: Names): 
 		case 'task_updated':
 			return line('edited', updated(c));
 		case 'status_changed':
-			return line('status', `moved it from ${status(c.from)} to ${status(c.to)}`);
+			return line('status', moved(c));
 		case 'assignment_changed':
 			return line('assigned', assigned(c, names));
 		case 'comment_added':
