@@ -1843,6 +1843,46 @@ fn legacy_task_with_malformed_routing_label_still_wakes_assignee_with_default_ov
     assert_eq!(wakes.items[0].source_id, legacy.task.key);
     assert_eq!(wakes.items[0].model_override, None);
     assert_eq!(wakes.items[0].effort_override, None);
+
+    // Closing the task ends its run in the task read and drops the queued wake (`TASK-401`).
+    let inspect = |id: u64| -> org_proto::tasks::TaskInspectResult {
+        let req =
+            Request::new::<TasksInspect>(id, &TasksInspectParams::new(legacy.task.key.clone()))
+                .unwrap();
+        match svc.dispatch(Some(&owner), &req).unwrap().outcome {
+            Outcome::Result(v) => serde_json::from_value(v).unwrap(),
+            Outcome::Error(e) => panic!("inspect failed: {e:?}"),
+        }
+    };
+    let open = inspect(4);
+    assert_eq!(
+        open.run.as_ref().map(|r| r.state),
+        Some(org_proto::tasks::TaskRunState::Queued)
+    );
+    let close_req = Request::new::<TasksTransition>(
+        5,
+        &TasksTransitionParams {
+            command_id: uuid(409),
+            task: legacy.task.key.clone(),
+            expected_revision: open.task.revision,
+            status: TaskStatus::Cancelled,
+            reason: None,
+            blocked_reason: None,
+            waiting_on_owner: None,
+            resolution: None,
+            note: None,
+            done_anyway_reason: None,
+            final_summary: None,
+        },
+    )
+    .unwrap();
+    assert!(matches!(
+        svc.dispatch(Some(&owner), &close_req).unwrap().outcome,
+        Outcome::Result(_)
+    ));
+    assert!(inspect(6).run.is_none());
+    let left = sessions.store().read_pending_wakes(&agent_id).unwrap();
+    assert!(left.is_none_or(|q| q.items.is_empty()));
 }
 
 #[test]

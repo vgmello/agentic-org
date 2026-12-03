@@ -8,7 +8,7 @@ use org_proto::tasks::{TaskRunState, TaskRunSummary, TaskRunView, TaskView};
 use crate::pump::SessionRuntimeState;
 use crate::wake::WakeKind;
 
-use super::SessionManager;
+use super::{set_waiting_messages_count, SessionManager};
 
 impl SessionManager {
     /// The agent's run on `task_key`: `running` (with its activity) while its live turn serves
@@ -45,6 +45,31 @@ impl SessionManager {
             activity_phase: view.activity_phase.filter(|_| serving),
             blocker: blocker.filter(|_| may_read),
         })
+    }
+
+    /// Drops the agent's queued task-assignment wake for `task_key`: the task closed, so the
+    /// wake must not start a turn or show as a queued run.
+    pub fn drop_task_wake(&self, employee_id: &str, task_key: &str) {
+        let _lock = self.employee_locks.lock(employee_id);
+        let Some(mut queue) = self.store.read_pending_wakes(employee_id).ok().flatten() else {
+            return;
+        };
+        let before = queue.items.len();
+        queue
+            .items
+            .retain(|i| !(i.kind == WakeKind::TaskAssignment && i.source_id == task_key));
+        if queue.items.len() == before {
+            return;
+        }
+        let tokens = self.bindings.active_tokens();
+        let refs: Vec<&str> = tokens.iter().map(String::as_str).collect();
+        if self
+            .store
+            .write_pending_wakes_redacted(&queue, &refs)
+            .is_ok()
+        {
+            set_waiting_messages_count(&self.waiting_messages, employee_id, queue.items.len());
+        }
     }
 
     /// Binds the agent's running turn to `task_key`, when the agent starts or comments on a task

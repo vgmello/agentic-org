@@ -437,6 +437,7 @@ impl TaskService {
                     self.live.record_mailbox_change();
                     self.notify_sync();
                     self.maybe_wake_assigned_agent(actor, &outcome);
+                    self.drop_closed_task_wake(&outcome.task);
                 }
                 ok_reply::<C>(request.id, &TasksMutationResult { task: outcome.task })
             }
@@ -445,6 +446,17 @@ impl TaskService {
                 crate::logged(C::METHOD, &error);
                 storage_err(request.id)
             }
+        }
+    }
+
+    /// A closed task leaves no queued wake for its assignee.
+    fn drop_closed_task_wake(&self, task: &TaskView) {
+        if let (true, Some(sessions), Some(assignee)) = (
+            task.status.is_closed(),
+            self.sessions.as_ref(),
+            task.assignee_id.as_deref(),
+        ) {
+            sessions.drop_task_wake(assignee, &task.key);
         }
     }
 
@@ -555,6 +567,9 @@ impl TaskService {
 
     /// The assignee agent's run for this task (`TASK-333.44`, `TASK-333.52`).
     fn task_run(&self, member: &str, task: &TaskView) -> Option<TaskRunView> {
+        if task.status.is_closed() {
+            return None;
+        }
         self.sessions
             .as_ref()?
             .task_run(member, task.assignee_id.as_deref()?, &task.key)
