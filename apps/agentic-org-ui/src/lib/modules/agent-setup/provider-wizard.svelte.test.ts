@@ -98,6 +98,20 @@ describe('ProviderWizard steps', () => {
 		expect(wizard.step).toBe('details');
 	});
 
+	it('hides characters exactly as the server does', () => {
+		const { wizard } = setup(() => Promise.resolve(ok()));
+		fill(wizard);
+		wizard.next();
+		wizard.name = 'Team 👩\u200d💻';
+		expect(wizard.next()).toBe(true);
+		wizard.back();
+		for (const bad of ['a\u2066b', 'a\u206fb', 'a\u{e0041}b', 'a\u200bb']) {
+			wizard.name = bad;
+			expect(wizard.next()).toBe(false);
+			expect(wizard.fieldErrors.name).toBeTruthy();
+		}
+	});
+
 	it('requires the subscription identity that subscription_cli needs, in Details', () => {
 		const { wizard } = setup(() => Promise.resolve(ok()));
 		fill(wizard);
