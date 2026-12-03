@@ -40,8 +40,8 @@ export interface ViewerAccess {
 	administrator: boolean;
 	canAddPerson: boolean;
 	canHire: (teamId?: string) => boolean;
-	/** The role in the account menu: Owner only for the owner. */
-	label: 'Owner' | 'Administrator' | 'Member';
+	/** The role in the account menu: Owner only for the owner. Undefined until the organization snapshot is known. */
+	label: 'Owner' | 'Administrator' | 'Member' | undefined;
 }
 
 /** The one place every surface asks: from the session and the organization's structure. */
@@ -58,6 +58,11 @@ export function viewerAccess(
 		administrator,
 		canAddPerson: canAddPerson(snapshot, id),
 		canHire: (teamId) => canHire(snapshot, id, teamId),
-		label: owner ? 'Owner' : administrator ? 'Administrator' : 'Member'
+		label: !snapshot ? undefined : owner ? 'Owner' : administrator ? 'Administrator' : 'Member'
 	};
+}
+
+/** The account menu's text: "You · Owner", or just "You" while the role is unknown. */
+export function accountMenuText(role: ViewerAccess['label']): string {
+	return role ? `You · ${role}` : 'You';
 }
