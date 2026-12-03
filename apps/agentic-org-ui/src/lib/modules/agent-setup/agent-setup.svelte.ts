@@ -29,7 +29,7 @@ const EMPTY: SetupData = { connections: [], profiles: [], bindings: [] };
  * After the provider wizard creates a connection (`wizard.status === 'created'`) the page calls `reload()`; the
  * controllers stay uncoupled.
  *
- * Note: `createSetupReaders` answers `[]` for a failed call, so `error` is reached only by a reader that throws.
+ * A reader that rejects (the readers throw the structured API error) gives the `error` state with its code.
  */
 export class AgentSetupController {
 	#state = $state.raw<AgentSetupState>({ phase: 'loading' });

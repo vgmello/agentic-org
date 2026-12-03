@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AgentSetupController } from './agent-setup.svelte';
 import type { WireConnection, WireProfile } from './http-wire';
-import type { SetupReaders, WireBinding } from './setup-readers';
+import { createSetupReaders, type SetupReaders, type WireBinding } from './setup-readers';
 
 const sessionEnded = vi.hoisted(() => new Set<() => void>());
 vi.mock('$lib/platform/auth/app-session.svelte', () => ({
@@ -154,5 +154,16 @@ describe('AgentSetupController', () => {
 		calls[0]!.reject({ source: 'api', code: 'not_authorized', message: 'No.' });
 		await flush();
 		expect(controller.state).toEqual({ phase: 'error', code: 'not_authorized', message: 'No.' });
+	});
+
+	it('a failed read through the real readers is an error with the code, not ready and empty', async () => {
+		const readers = createSetupReaders({
+			read: () => Promise.resolve({ status: 403, body: { error: { code: 'not_authorized' } } })
+		});
+		const controller = new AgentSetupController({ organizationId: () => 'org-1', readers });
+		controller.sync();
+		await flush();
+		expect(controller.state).toMatchObject({ phase: 'error', code: 'not_authorized' });
+		expect(controller.connections).toEqual([]);
 	});
 });

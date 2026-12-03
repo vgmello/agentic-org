@@ -62,41 +62,30 @@ export interface SetupReaders {
 	readBindings(organizationId: string, signal?: AbortSignal): Promise<WireBinding[]>;
 }
 
-/** Org-scoped agent-setup list readers. Each answers `[]` when the call fails or is aborted. */
+/**
+ * Org-scoped agent-setup list readers. A failed call rejects with the structured API error (`AppError` with its
+ * `code`), so `[]` means only "the server said there are none". An aborted call rejects too; callers that abort
+ * ignore it.
+ */
 export function createSetupReaders(http: Pick<GatewayHttpTransport, 'read'>): SetupReaders {
 	const base = (organizationId: string) =>
 		`/api/v1/organizations/${encodeURIComponent(organizationId)}`;
 
 	return {
 		async readConnections(organizationId, signal) {
-			try {
-				const reply = await http.read(`${base(organizationId)}/provider-connections`, signal);
-				if (reply.status !== 200) return [];
-				return decodeConnections(unwrapGatewayResult(reply, 'Provider connections failed.'));
-			} catch {
-				return [];
-			}
+			const reply = await http.read(`${base(organizationId)}/provider-connections`, signal);
+			return decodeConnections(unwrapGatewayResult(reply, 'Provider connections failed.'));
 		},
 		async readProfiles(organizationId, signal) {
-			try {
-				const reply = await http.read(`${base(organizationId)}/model-profiles`, signal);
-				if (reply.status !== 200) return [];
-				return decodeProfiles(unwrapGatewayResult(reply, 'Model profiles failed.'));
-			} catch {
-				return [];
-			}
+			const reply = await http.read(`${base(organizationId)}/model-profiles`, signal);
+			return decodeProfiles(unwrapGatewayResult(reply, 'Model profiles failed.'));
 		},
 		async readBindings(organizationId, signal) {
-			try {
-				const reply = await http.read(
-					`${base(organizationId)}/provider-connections/bindings`,
-					signal
-				);
-				if (reply.status !== 200) return [];
-				return decodeBindings(unwrapGatewayResult(reply, 'Provider bindings failed.'));
-			} catch {
-				return [];
-			}
+			const reply = await http.read(
+				`${base(organizationId)}/provider-connections/bindings`,
+				signal
+			);
+			return decodeBindings(unwrapGatewayResult(reply, 'Provider bindings failed.'));
 		}
 	};
 }
