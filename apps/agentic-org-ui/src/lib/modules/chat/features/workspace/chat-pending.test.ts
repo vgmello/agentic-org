@@ -70,9 +70,13 @@ describe('pending message reconciliation', () => {
 	});
 
 	it.each([
-		['a superseded reload leaves the row sending', 'superseded', 'sending'],
+		[
+			'an accepted send with a superseded reload is delivered, not stuck sending',
+			'superseded',
+			'delivered'
+		],
 		['a finished reload without the message marks it unconfirmed', 'ok', 'unknown'],
-		['a failed reload marks it unconfirmed with Check status', 'failed', 'unknown']
+		['an accepted send with a failed reload is delivered', 'failed', 'delivered']
 	] as const)('%s', async (_name, result, status) => {
 		const p = row();
 		const chatApi = {
@@ -90,8 +94,29 @@ describe('pending message reconciliation', () => {
 		expect(p.status).toBe(status);
 	});
 
+	it('a send the office never accepted stays unknown when the command is unavailable', async () => {
+		const p = row();
+		const chatApi = {
+			command: vi.fn(async () => {
+				throw { source: 'api', code: 'unavailable', message: 'offline' };
+			})
+		} as unknown as ChatApi;
+		const reload = vi.fn(async () => 'failed' as const);
+		await deliverPendingMessage({
+			chatApi,
+			organizationId: 'org',
+			p,
+			retry: false,
+			focusPlace: () => '',
+			reload,
+			listEl: () => undefined
+		});
+		expect(p.status).toBe('unknown');
+		expect(p.delivered_id).toBeUndefined();
+	});
+
 	it.each([
-		['superseded', 'checking'],
+		['superseded', 'delivered'],
 		['ok', 'unknown'],
 		['failed', 'delivered']
 	] as const)('after status says applied, a %s reload leaves %s', async (result, status) => {

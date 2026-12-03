@@ -183,9 +183,10 @@ export async function deliverPendingMessage(input: {
 		} satisfies ChatCall);
 		deliveredId = accepted.id;
 		p.delivered_id = accepted.id;
-		// The snapshot drops the row once it holds the server copy. A finished read without the message, or a failed
-		// read, leaves it unconfirmed; a superseded read says nothing (the newer read settles the row).
-		if ((await input.reload()) !== 'superseded') p.status = 'unknown';
+		// The snapshot drops the row once it holds the server copy. The office accepted the send, so a failed or
+		// superseded read (whose newer read may itself fail) is only our refresh failing: the row is delivered, never
+		// stuck on "Sending…". A finished read without the message stays unconfirmed.
+		p.status = (await input.reload()) === 'ok' ? 'unknown' : 'delivered';
 	} catch (e) {
 		const error = toAppError(e);
 		if (error.code === 'unavailable') p.status = 'unknown';
@@ -223,8 +224,7 @@ export async function checkPendingMessageStatus(input: {
 			p.delivered_id = known.accepted.id;
 			// A failed reload must not leave "Checking status…" beside the toast: the office confirmed delivery.
 			const read = await input.reload();
-			if (read === 'ok') p.status = 'unknown';
-			else if (read === 'failed') p.status = 'delivered';
+			p.status = read === 'ok' ? 'unknown' : 'delivered';
 			toast.success('Delivered.');
 		} else {
 			p.status = 'failed';
