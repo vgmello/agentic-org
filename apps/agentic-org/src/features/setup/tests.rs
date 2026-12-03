@@ -285,8 +285,9 @@ fn auto_enable_local_domain_gate_and_sanitized_fallbacks() {
         false,
         Some("default")
     ));
-    assert!(!should_auto_enable_local_domain(true, false, Some("lab")));
+    assert!(should_auto_enable_local_domain(true, false, Some("lab")));
     assert!(!should_auto_enable_local_domain(true, true, None));
+    assert!(!should_auto_enable_local_domain(true, true, Some("lab")));
     assert!(!should_auto_enable_local_domain(false, false, None));
 
     let view = |enabled: bool| LocalDomainView {
@@ -294,6 +295,8 @@ fn auto_enable_local_domain_gate_and_sanitized_fallbacks() {
         domain: "agentic-org.internal".to_owned(),
         origin: "https://agentic-org.internal".to_owned(),
         active_origin: "https://agentic-org.internal".to_owned(),
+        loopback_ip: Some("127.0.0.2".to_owned()),
+        dns_port: Some(15352),
         dns_running: enabled,
         redirect_http_active: enabled,
         redirect_legacy_port: None,
@@ -313,6 +316,7 @@ fn auto_enable_local_domain_gate_and_sanitized_fallbacks() {
     // Already enabled: never invokes enable_fn.
     let mut out = Vec::new();
     run_auto_enable_with(
+        None,
         || Ok(view(true)),
         || panic!("must not prompt when already enabled"),
         &mut out,
@@ -321,20 +325,22 @@ fn auto_enable_local_domain_gate_and_sanitized_fallbacks() {
         .unwrap()
         .contains("https://agentic-org.internal (enabled)"));
 
-    // Cancelled admin prompt: non-fatal fallback message.
+    // Cancelled admin prompt: non-fatal fallback message (with `--name` for named instances).
     let mut out = Vec::new();
     run_auto_enable_with(
+        Some("lab"),
         || Ok(view(false)),
         || Err(HostCliError::cancelled()),
         &mut out,
     );
-    assert!(String::from_utf8(out)
-        .unwrap()
-        .contains("admin prompt cancelled"));
+    let cancelled_text = String::from_utf8(out).unwrap();
+    assert!(cancelled_text.contains("admin prompt cancelled"));
+    assert!(cancelled_text.contains("agentic-org domain enable --name lab"));
 
     // Runtime error with ANSI escape: sanitized on output.
     let mut out = Vec::new();
     run_auto_enable_with(
+        None,
         || Ok(view(false)),
         || Err(HostCliError::runtime("boom \x1b[31mred\x1b[0m")),
         &mut out,
@@ -351,8 +357,76 @@ fn auto_enable_local_domain_gate_and_sanitized_fallbacks() {
     let mut headless = view(false);
     headless.headless_fallback_command =
         Some("sudo /usr/local/bin/agentic-org domain enable".into());
-    run_auto_enable_with(|| Ok(view(false)), || Ok(headless), &mut out);
+    run_auto_enable_with(None, || Ok(view(false)), || Ok(headless), &mut out);
     assert!(String::from_utf8(out)
         .unwrap()
         .contains("sudo /usr/local/bin/agentic-org domain enable"));
+}
+
+#[test]
+fn remote_bind_accept_satellites_and_browser_open_flags_validate_strictly() {
+    use super::run::{should_auto_open_browser, try_open_browser_with};
+
+    let allow = || Ok(());
+    for bad in [
+        &["--remote", "--bind", "0.0.0.0:7420"][..],
+        &["--remote", "--port", "7420"],
+        &["--bind", "0.0.0.0:7420", "--port", "7420"],
+        &["--bind", "0.0.0.0:0"],
+        &["--bind", "not-an-addr"],
+        &["--origin", "https://hq.example.com:7420"],
+        &["--remote", "--origin", "http://hq.example.com:7420"],
+        &["--tls-cert", "/tmp/c.pem", "--tls-key", "/tmp/k.pem"],
+        &["--remote", "--tls-cert", "/tmp/c.pem"],
+        &["--remote", "--tls-key", "/tmp/k.pem"],
+        &["--accept-satellites", "--federation-bind", "0.0.0.0:7443"],
+        &["--non-interactive", "--config", "/tmp/x.json", "--remote"],
+        &[
+            "--non-interactive",
+            "--config",
+            "/tmp/x.json",
+            "--accept-satellites",
+        ],
+        &["--non-interactive", "--config", "/tmp/x.json", "--no-open"],
+    ] {
+        let err = run_as(&args(bad), allow, false, &mut Vec::new()).unwrap_err();
+        assert!(matches!(err, SetupError::Usage(_)), "{bad:?}: {err:?}");
+    }
+
+    assert!(should_auto_open_browser(true, false, true));
+    assert!(!should_auto_open_browser(true, true, true));
+    assert!(!should_auto_open_browser(false, false, true));
+    assert!(!should_auto_open_browser(true, false, false));
+
+    assert!(super::run::is_local_loopback_or_internal_origin(
+        "http://127.0.0.1:7420"
+    ));
+    assert!(super::run::is_local_loopback_or_internal_origin(
+        "https://agentic-org.internal"
+    ));
+    assert!(super::run::is_local_loopback_or_internal_origin(
+        "https://lab.agentic-org.internal"
+    ));
+    assert!(!super::run::is_local_loopback_or_internal_origin(
+        "https://100.64.54.90:7420"
+    ));
+
+    let mut out = Vec::new();
+    try_open_browser_with("https://agentic-org.internal", |_| Ok(()), &mut out);
+    assert!(String::from_utf8(out)
+        .unwrap()
+        .contains("Opened https://agentic-org.internal"));
+
+    let mut out = Vec::new();
+    try_open_browser_with(
+        "https://agentic-org.internal",
+        |_| Err("no display \x1b[31merr\x1b[0m".to_owned()),
+        &mut out,
+    );
+    let text = String::from_utf8(out).unwrap();
+    assert!(!text.contains('\x1b'));
+    assert!(text.contains("Open https://agentic-org.internal manually"));
+    assert!(HELP.contains("--remote"));
+    assert!(HELP.contains("--accept-satellites"));
+    assert!(HELP.contains("--no-open"));
 }

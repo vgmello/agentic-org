@@ -28,7 +28,7 @@ export function sampleChatFull(ctx: ChatContext): ChatState {
 	const extra: ChatMessage[] = Array.from({ length: n }, (_, i) => ({
 		id: `m-memory-${i}`,
 		conversation_id: conversation,
-		from: i % 2 === 0 ? 'sam' : ctx.owner,
+		from: i % 2 === 0 ? 'sam' : ctx.orgOwner,
 		kind: i % 2 === 0 ? 'reply' : 'msg',
 		body: `#${i + 1} ${bodies[i % bodies.length]}`,
 		created_at: new Date(now - (n - i) * 7 * 60_000 - 3 * 24 * 3600_000).toISOString()

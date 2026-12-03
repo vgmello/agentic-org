@@ -1,4 +1,8 @@
-import type { ChatSnapshot, LinkedChatThread } from '$lib/modules/messaging';
+import { appSession } from '$lib/platform/auth/app-session.svelte';
+import { viewerMemberId } from '$lib/platform/auth/viewer-member';
+import type { OrgSnapshot } from '$lib/proto';
+import { chatContext, type ChatSnapshot, type LinkedChatThread } from '$lib/modules/messaging';
+import type { PendingMessage } from '../../types';
 
 /**
  * Keeps the previous messages, read marker and senders of each listed conversation whose history
@@ -77,3 +81,27 @@ export function removeChatConversation(snapshot: ChatSnapshot, id: string): Chat
 		}
 	};
 }
+
+/** Drops the pending rows whose server copy (same command id) is now in the snapshot; nothing else removes them. */
+export function settlePending(
+	pending: PendingMessage[],
+	messages: readonly { id: string }[]
+): PendingMessage[] {
+	const ids = new Set(messages.map((m) => m.id));
+	const kept = pending.filter((p) => !ids.has(p.delivered_id ?? p.change_id));
+	return kept.length === pending.length ? pending : kept;
+}
+
+/** Chat as the signed-in member sees it (TASK-419): owner-only reading applies only when that member is the owner. */
+export const viewerChatContext = (
+	organizationId: string,
+	snapshot: OrgSnapshot,
+	now: string,
+	directory: ChatSnapshot['directory']
+) =>
+	chatContext(snapshot, {
+		now,
+		directory,
+		// An unknown viewer reads as nobody, never as the owner.
+		actor: viewerMemberId(appSession.state, organizationId, snapshot) ?? ''
+	});

@@ -27,6 +27,24 @@ use super::wire::{connect, ready};
 
 const READY_WITHIN: Duration = Duration::from_secs(60);
 
+/// Where a setup record was frozen during this run (`Resumed` = already existed on disk).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum FreezeSource {
+    Resumed,
+    CliRemote,
+    ConfigFile,
+}
+
+impl FreezeSource {
+    fn abandon_on_refusal(self) -> bool {
+        !matches!(self, Self::Resumed)
+    }
+
+    fn is_config_file(self) -> bool {
+        matches!(self, Self::ConfigFile)
+    }
+}
+
 pub(super) fn reserve_setup_instance(
     registry: &Registry,
     journal: &Journal,
@@ -34,7 +52,7 @@ pub(super) fn reserve_setup_instance(
     records: BorrowedFd<'_>,
     name: Option<&str>,
     record: &mut Record,
-    froze_from_file: bool,
+    freeze_source: FreezeSource,
 ) -> Result<(String, PathBuf), String> {
     match &record.instance_id {
         Some(recorded) => {
@@ -113,7 +131,7 @@ pub(super) fn reserve_setup_instance(
                     refused,
                     registry,
                     journal,
-                    froze_from_file,
+                    freeze_source,
                     name,
                     &record.input,
                 )
@@ -225,16 +243,18 @@ pub(super) fn refused_reservation(
     refused: String,
     registry: &Registry,
     journal: &Journal,
-    froze_from_file: bool,
+    freeze_source: FreezeSource,
     name: Option<&str>,
     input: &Input,
 ) -> String {
     let shown = name.unwrap_or("default");
-    let cleanup = froze_from_file.then(|| journal.abandon());
+    let cleanup = freeze_source
+        .abandon_on_refusal()
+        .then(|| journal.abandon());
     let mut said = refused;
     match registry.reserved(name) {
         Ok(false) => {}
-        Ok(true) if froze_from_file => said.push_str(&format!(
+        Ok(true) if freeze_source.is_config_file() => said.push_str(&format!(
             "; instance \"{shown}\" stays reserved with the data folder {} and the address {}: \
              run setup again with a file that keeps both (it may change the credential \
              directory); another data folder or address needs the instance removed, which no \

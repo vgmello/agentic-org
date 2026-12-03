@@ -1,6 +1,7 @@
 // Composer state, mentions, slash commands and turn-into helpers (CHAT-7, CHAT-9, CHAT-14).
-import { isMember, memberOf, mentionsIn, type ChatContext, type ChatMember } from './engine';
+import { memberOf, mentionsIn, type ChatContext, type ChatMember } from './engine';
 import { plain } from './markdown';
+import { nonMemberView } from './model-asks';
 import { nameOf } from './model-sidebar';
 import type { ChatMessage, ChatState, Conversation } from './types';
 
@@ -10,8 +11,17 @@ export const foldText = (t: string) =>
 		.replace(/[\u0300-\u036f]/g, '')
 		.toLowerCase();
 
+/** Whether a keydown in the composer sends: Enter by default, never mid-composition, Shift+Enter is a new line. */
+export function sendsOnKey(
+	e: Pick<KeyboardEvent, 'key' | 'shiftKey' | 'metaKey' | 'ctrlKey' | 'isComposing' | 'keyCode'>,
+	enterSends: boolean
+): boolean {
+	if (e.key !== 'Enter' || e.isComposing || e.keyCode === 229) return false;
+	return e.metaKey || e.ctrlKey || (enterSends && !e.shiftKey);
+}
+
 export interface ComposerState {
-	/** Whether the owner can write here. */
+	/** Whether the viewer can write here. */
 	canWrite: boolean;
 	/** The line under or instead of the box. */
 	note?: string;
@@ -59,15 +69,21 @@ export function composerState(
 	const gone =
 		c.kind === 'dm' ? c.members.map((id) => memberOf(ctx, id)).find((m) => m?.former) : undefined;
 	if (gone) return { canWrite: false, note: `${gone.name} was offboarded.`, wakes: [] };
-	if (!isMember(c, ctx.owner)) {
+	const outside = nonMemberView(ctx, c);
+	if (outside) {
 		const agent = c.members.map((id) => memberOf(ctx, id)).find((m) => m?.kind === 'agent');
-		return {
-			canWrite: false,
-			note: `Reading as the owner. To weigh in, message ${agent?.name ?? 'a member'}.`,
-			wakes: []
-		};
+		const note = outside.owner
+			? `Reading as the owner. To weigh in, message ${agent?.name ?? 'a member'}.`
+			: outside.action === 'join'
+				? 'Join this channel to write here.'
+				: outside.action === 'request'
+					? 'Request an invitation to write here.'
+					: outside.action === 'requested'
+						? 'Invitation requested. You can write once a member adds you.'
+						: "You're not in this conversation.";
+		return { canWrite: false, note, wakes: [] };
 	}
-	const others = c.kind === 'dm' ? c.members.filter((id) => id !== ctx.owner) : [];
+	const others = c.kind === 'dm' ? c.members.filter((id) => id !== ctx.actor) : [];
 	const blocked = cannotRunFor(ctx, c, '', cannotRun);
 	if (blocked.length) return { canWrite: true, note: cannotRunWords(ctx, blocked[0]), wakes: [] };
 	const paused = others.filter((id) => s.presence[id] === 'paused');
@@ -82,7 +98,7 @@ export function composerState(
 
 export function wakesFor(s: ChatState, ctx: ChatContext, c: Conversation, body: string): string[] {
 	if (c.kind === 'dm')
-		return c.members.filter((id) => id !== ctx.owner && s.presence[id] === 'available');
+		return c.members.filter((id) => id !== ctx.actor && s.presence[id] === 'available');
 	return mentionsIn(body, ctx).filter(
 		(id) => memberOf(ctx, id)?.kind === 'agent' && s.presence[id] === 'available'
 	);
@@ -104,13 +120,17 @@ export interface MentionOption {
 	kind: 'agent' | 'person' | 'here';
 }
 
+/** Who the viewer can message or mention: every current member but the viewer (the owner included). */
+export const othersThan = (members: readonly ChatMember[], viewer: string | undefined) =>
+	members.filter((m) => !m.former && m.id !== viewer);
+
 export function mentionOptions(ctx: ChatContext, c: Conversation, query: string): MentionOption[] {
 	const q = foldText(query);
 	const pool =
 		c.kind === 'channel' || c.kind === 'group_dm' ? c.members : ctx.members.map((m) => m.id);
 	const members = pool
 		.map((id) => memberOf(ctx, id))
-		.filter((m): m is ChatMember => !!m && !m.former && !m.owner);
+		.filter((m): m is ChatMember => !!m && !m.former && m.id !== ctx.actor);
 	const hits = members.filter(
 		(m) =>
 			q === '' ||

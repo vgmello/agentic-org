@@ -35,7 +35,9 @@
 		ontaskchanged: () => void;
 	} = $props();
 
-	const costRead = new Resource<TaskCost>(() => workItemsApi.cost(organizationId, taskId));
+	const costRead = new Resource<TaskCost>((signal) =>
+		workItemsApi.cost(organizationId, taskId, signal)
+	);
 	let byAgentOpen = $state(false);
 	let setBudgetOpen = $state(false);
 

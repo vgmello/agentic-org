@@ -1,5 +1,5 @@
 import type { AppError } from '$lib/proto';
-import type { GatewayHttpTransport } from '$lib/platform/http/gateway-errors';
+import { unwrapGatewayResult, type GatewayHttpTransport } from '$lib/platform/http/gateway-errors';
 import { unavailableCall } from '$lib/platform/unavailable-api';
 import { newUuidV7 } from '$lib/platform/http/clock';
 import { readOperationId } from '$lib/platform/http/wire';
@@ -91,10 +91,10 @@ export function createHttpWorkItemsApi({
 			};
 		},
 
-		async task(organizationId: string, ref: string): Promise<TaskDetail> {
+		async task(organizationId: string, ref: string, signal?: AbortSignal): Promise<TaskDetail> {
 			const [inspect, { lookup }] = await Promise.all([
-				inspectRaw(organizationId, ref),
-				loadLookup(organizationId)
+				inspectRaw(organizationId, ref, signal),
+				loadLookup(organizationId, signal)
 			]);
 			return mapTaskDetail(inspect, lookup, buildViewer(lookup, viewerContext(organizationId)));
 		},
@@ -442,7 +442,13 @@ export function createHttpWorkItemsApi({
 		merge: unavailableCall,
 		whyChoices: unavailableCall,
 		linkWhy: unavailableCall,
-		cost: unavailableCall,
+		// Loaded on use so the cost decoder stays out of the shell's first paint.
+		cost: async (organizationId, taskId, signal) =>
+			(await import('./http-api-cost')).createTaskCostRead(http, unwrapGatewayResult)(
+				organizationId,
+				taskId,
+				signal
+			),
 		setBudget: unavailableCall,
 		budgetAction: unavailableCall,
 		budgetOperation: unavailableCall

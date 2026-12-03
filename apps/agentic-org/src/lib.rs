@@ -326,11 +326,11 @@ fn refuse_unsupported_modes(top: &TopCommand, explicit: &ExplicitOutput) -> Resu
 }
 
 /// Whether `TopCommand::Agent(pass)` names one of the operator-local clap verbs
-/// (`agent bind|renew|sessions`) rather than an office command table verb.
+/// (`agent bind|export|import|renew|sessions`) rather than an office command table verb.
 fn is_local_agent_verb(args: &[String]) -> bool {
     matches!(
         args.first().map(String::as_str),
-        Some("bind" | "renew" | "sessions")
+        Some("bind" | "export" | "import" | "renew" | "sessions")
     )
 }
 
@@ -391,7 +391,7 @@ fn office_flag_takes_value(words: &[String], flag_name: &str) -> bool {
 }
 
 /// Whether `sign-in -- <command...>` targets one of the operator-local clap verbs
-/// (`agent bind|renew|sessions`).
+/// (`agent bind|export|import|renew|sessions`).
 fn is_sign_in_local_agent(command: &[String]) -> bool {
     command.first().map(String::as_str) == Some("agent") && is_local_agent_verb(&command[1..])
 }

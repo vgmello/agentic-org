@@ -27,6 +27,7 @@ import {
 	foldedWords,
 	locate,
 	mentionAt,
+	nonMemberView,
 	mentionOptions,
 	mentionsOf,
 	needsYou,
@@ -679,5 +680,40 @@ describe('mentions of the owner', () => {
 	it('the sample org has the owner under the handle owner', () => {
 		expect(org.members.find((m) => m.owner)?.id).toBe('you');
 		expect(ctx.members.find((m) => m.owner)?.handle).toBe('owner');
+	});
+});
+
+describe('a channel the viewer is not in', () => {
+	const s = fresh();
+	const channel = channelNamed(s, 'design-crit');
+	const member = ctxAs('sam');
+	const asOwner = ctxAs('you');
+	it('the owner sees the read-only banner and no Join', () => {
+		expect(channel.members).not.toContain('you');
+		expect(nonMemberView(asOwner, channel)).toEqual({ owner: true, action: 'none' });
+		expect(composerState(s, asOwner, channel, true)).toMatchObject({
+			canWrite: false,
+			note: expect.stringMatching(/^Reading as the owner/)
+		});
+	});
+	it('a plain member sees Join (or Request), never the owner banner, and cannot write', () => {
+		expect(member.orgOwner).toBe('you');
+		expect(channel.members).not.toContain('sam');
+		const open = { ...channel, access: 'open' as const };
+		expect(nonMemberView(member, open)).toEqual({ owner: false, action: 'join' });
+		expect(composerState(s, member, open, true)).toEqual({
+			canWrite: false,
+			note: 'Join this channel to write here.',
+			wakes: []
+		});
+		const invite = { ...channel, access: 'invite' as const };
+		expect(nonMemberView(member, invite)).toEqual({ owner: false, action: 'request' });
+		expect(composerState(s, member, invite, true).note).not.toMatch(/owner/i);
+		expect(nonMemberView(member, { ...invite, invite_requests: ['sam'] })?.action).toBe(
+			'requested'
+		);
+	});
+	it('a member of the channel sees neither', () => {
+		expect(nonMemberView(ctxAs('sam'), { ...channel, members: ['sam'] })).toBeUndefined();
 	});
 });

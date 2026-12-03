@@ -91,16 +91,20 @@ export function applyStreamEventToTurn(turn: TessTurn, event: TessStreamEvent): 
 			return { ...turn, toolCalls: upsertToolCall(turn.toolCalls, event.call) };
 		case 'text.delta':
 			return { ...turn, streamText: `${turn.streamText ?? ''}${event.delta}` };
-		case 'ui.block':
-			if (event.block.kind === 'follow_ups') {
-				return { ...turn, followUps: event.block.prompts.slice(0, 3) };
+		case 'ui.block': {
+			let followUps = turn.followUps;
+			const blocks = [...(turn.blocks ?? [])];
+			for (const block of event.blocks) {
+				if (block.kind === 'follow_ups') followUps = block.prompts.slice(0, 3);
+				else blocks.push(block);
 			}
-			return { ...turn, blocks: [...(turn.blocks ?? []), event.block] };
-		case 'turn.completed':
+			return { ...turn, blocks, followUps };
+		}
+		case 'turn.done':
 			return {
 				...turn,
 				streaming: false,
-				followUps: event.followUps?.length ? event.followUps.slice(0, 3) : turn.followUps
+				followUps: event.followUps.length ? event.followUps.slice(0, 3) : turn.followUps
 			};
 		case 'turn.error':
 			return { ...turn, streaming: false, errorMessage: event.message };

@@ -26,7 +26,7 @@ const mockStore = () =>
 
 const settle = () => new Promise((r) => setTimeout(r, 0));
 
-describe('withPresence', () => {
+describe('withAssigneePresence', () => {
 	beforeEach(() => {
 		vi.resetModules();
 		imports = 0;
@@ -35,27 +35,27 @@ describe('withPresence', () => {
 	});
 
 	it('returns the choices unchanged and loads the store once, then adds presence words', async () => {
-		const { withPresence } = await import('./assignee-presence.svelte');
-		expect(withPresence(choices, 'org-1')).toBe(choices);
-		expect(withPresence(choices, 'org-1')).toBe(choices);
+		const { withAssigneePresence } = await import('./assignee-presence.svelte');
+		expect(withAssigneePresence(choices, 'org-1')).toBe(choices);
+		expect(withAssigneePresence(choices, 'org-1')).toBe(choices);
 		await settle();
 		flushSync();
 		expect(imports).toBe(1);
-		const shown = withPresence(choices, 'org-1');
+		const shown = withAssigneePresence(choices, 'org-1');
 		expect(words).toHaveBeenCalledWith('org-1');
 		expect(shown.employees).toEqual([{ id: 'kai', availability: 'Working' }, { id: 'ana' }]);
 	});
 
 	it('a failed load retries on the next call, not in a loop', async () => {
 		failNext = true;
-		const { withPresence } = await import('./assignee-presence.svelte');
-		expect(withPresence(choices, 'org-1')).toBe(choices);
+		const { withAssigneePresence } = await import('./assignee-presence.svelte');
+		expect(withAssigneePresence(choices, 'org-1')).toBe(choices);
 		await vi.waitFor(() => expect(imports).toBe(1));
 		await settle();
-		expect(withPresence(choices, 'org-1')).toBe(choices);
+		expect(withAssigneePresence(choices, 'org-1')).toBe(choices);
 		await vi.waitFor(() => expect(imports).toBe(2));
 		await settle();
-		expect(withPresence(choices, 'org-1').employees[0]).toEqual({
+		expect(withAssigneePresence(choices, 'org-1').employees[0]).toEqual({
 			id: 'kai',
 			availability: 'Working'
 		});

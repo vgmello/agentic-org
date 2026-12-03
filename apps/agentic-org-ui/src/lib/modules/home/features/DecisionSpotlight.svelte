@@ -9,6 +9,8 @@
 	import { openPersonOnClick } from '$lib/platform/workspace/person-panel.svelte';
 	import { useShellAi } from '$lib/platform/workspace/shell-ai';
 	import HomeDayOne from './HomeDayOne.svelte';
+	import { appSession } from '$lib/platform/auth/app-session.svelte';
+	import { viewerAccess } from '$lib/platform/auth/viewer-role';
 	import { SpotlightController } from './spotlight-controller.svelte';
 	import SpotlightActionBar from './SpotlightActionBar.svelte';
 	import SpotlightContextPanel from './SpotlightContextPanel.svelte';
@@ -38,6 +40,7 @@
 	}: Props = $props();
 
 	const shellAi = useShellAi();
+	const access = $derived(viewerAccess(appSession.state, organizationId, snapshot));
 	const controller = new SpotlightController({
 		getOrgId: () => organizationId,
 		navigate: (href) => goto(resolve(href as '/work')),
@@ -342,6 +345,7 @@
 				nested={Boolean(ariaLabelledby)}
 				sessionHandledCount={controller.sessionHandledCount}
 				lastReceipt={controller.lastReceipt}
+				canManageMembers={access.canHire() || access.canAddPerson}
 			/>
 		</div>
 	{/if}

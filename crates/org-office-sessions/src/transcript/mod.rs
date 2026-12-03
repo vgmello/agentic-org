@@ -28,6 +28,9 @@ use crate::credentials::format_rfc3339_ms;
 use crate::runtime_registry::RuntimeRegistry;
 
 mod discover;
+mod export;
+
+pub use export::{export_agent_conversation, hex};
 
 use discover::{discover_sessions, read_bounded_utf8_with_limit, read_prefix_utf8};
 

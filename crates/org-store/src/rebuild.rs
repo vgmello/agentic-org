@@ -138,12 +138,20 @@ fn projected(office: &str) -> Vec<DurablePath> {
     parsed.map(|p| p.expect("built from known trees")).collect()
 }
 
+/// A runtime artifact under `local/`, such as the read-only `.mcp.json` Claude Code's sandbox
+/// leaves in every folder above an agent workspace (TASK-333.79). Any other unowned path still
+/// fails the rebuild: it may be real data a newer version wrote.
+fn stray_dot_entry(path: &DurablePath) -> bool {
+    path.tree() == Tree::Local && path.components().any(|c| c.starts_with('.'))
+}
+
 /// Rebuilds the projection from the files and the journal and swaps it in.
 ///
 /// It first writes the files of every flushed entry not yet materialized, so the files
 /// hold everything accepted. Then, into a fresh projection beside the live one, it walks
 /// every projected tree in byte order of path, gives each file to the one projector that
-/// owns it and records its hash; a file no family owns is a failure that names the path.
+/// owns it and records its hash; a file no family owns is a failure that names the path,
+/// except a dot-entry under `local/`, which is logged and left out.
 /// It runs every family's `validate`, sets the cursor to the journal's head and installs
 /// the new projection. If anything fails the old projection stays.
 pub fn rebuild<E: Engine>(
@@ -182,7 +190,22 @@ pub(crate) fn rebuild_with<E: Engine>(
         report.files = 0;
         report.skipped.clear();
         for prefix in prefixes {
-            for path in files.walk_excluding(prefix, &projectors.excluded)? {
+            let mut strays = Vec::new();
+            // Under `local/` only: elsewhere an unexpected name may be data a newer version wrote.
+            let collect = (prefix.tree() == Tree::Local).then_some(&mut strays);
+            let paths = files.walk_excluding(prefix, &projectors.excluded, collect)?;
+            for (parent, name) in strays {
+                eprintln!("org-store: warning: the rebuild skipped {parent}/{name:?}: a dot-entry under local/ that no family owns");
+                report.skipped.push(ProjectionError::skippable(
+                    &parent,
+                    format!("left out {name:?}: a dot-entry under local/ that no family owns"),
+                ));
+            }
+            for path in paths {
+                if stray_dot_entry(&path) && projectors.owned(&path).is_err() {
+                    eprintln!("org-store: warning: the rebuild skipped {path}: a dot-entry under local/ that no family owns");
+                    continue;
+                }
                 let Some(bytes) = files.read(&path)? else {
                     return Err(ProjectionError::new(
                         &path,

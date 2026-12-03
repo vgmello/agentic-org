@@ -38,7 +38,7 @@ describe('Edit from the profile carries identity only (PROF-4)', () => {
 			focus: '',
 			handle: 'kai-l'
 		});
-		expect(change).toEqual({ title: 'Platform lead', focus: '', messagingName: 'kai-l' });
+		expect(change).toEqual({ title: 'Platform lead', focus: '' });
 		for (const key of ['runtime', 'model', 'home']) expect(Object.keys(change)).not.toContain(key);
 	});
 	it('requires name, role and title but not focus', () => {

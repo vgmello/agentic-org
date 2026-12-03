@@ -37,7 +37,7 @@ impl crate::turn_attachments::TurnAttachmentResolver for NoopAttachmentResolver 
     }
 }
 
-fn test_pump_ctx(
+pub(super) fn test_pump_ctx(
     dir: &std::path::Path,
     connection_id: Option<String>,
     oauth_expires_at_ms: Option<u64>,
@@ -123,6 +123,7 @@ fn test_pump_ctx(
         attachment_resolver: Arc::new(NoopAttachmentResolver),
         turn_override: Default::default(),
         telemetry: None,
+        carryover: false,
     }
 }
 

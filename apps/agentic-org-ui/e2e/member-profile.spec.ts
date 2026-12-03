@@ -26,7 +26,7 @@ test('MP-1: a recorded home team without a team membership is still the home tea
 		await visit(page, `/members/${who}`);
 		await expect(header(page)).toContainText('Home team Engineering');
 		await expect(header(page)).not.toContainText('No home team on record');
-		await page.getByRole('button', { name: /^More/ }).click();
+		await page.getByRole('button', { name: /^More actions for / }).click();
 		await expect(page.getByRole('menuitem', { name: 'Move home team…' })).toBeVisible();
 		await page.getByRole('menuitem', { name: 'Move home team…' }).click();
 		await expect(page.getByRole('dialog')).toBeVisible();
@@ -40,7 +40,7 @@ test('MP-2: Move home team records the destination and blocks teams they are alr
 	await openOrganization(page);
 	await visit(page, '/members/mira');
 	await expect(header(page)).toContainText('Home team Web');
-	await page.getByRole('button', { name: /^More/ }).click();
+	await page.getByRole('button', { name: /^More actions for / }).click();
 	await page.getByRole('menuitem', { name: 'Move home team…' }).click();
 	const dialog = page.getByRole('dialog');
 	// Single home-team invariant (TASK-17): current home team is disabled; other active teams are selectable.
@@ -56,7 +56,7 @@ test('MP-2: Move home team records the destination and blocks teams they are alr
 
 	// Someone recorded without a membership moves too, and stays moved after a reload.
 	await visit(page, '/members/avery');
-	await page.getByRole('button', { name: /^More/ }).click();
+	await page.getByRole('button', { name: /^More actions for / }).click();
 	await page.getByRole('menuitem', { name: 'Move home team…' }).click();
 	await dialog.getByRole('radio', { name: /^Design/ }).check();
 	await dialog.getByRole('button', { name: 'Move Avery Stone' }).click();
@@ -76,7 +76,7 @@ test('MP-4: a failed check while a run waits keeps the page and what was typed, 
 	await dialog.getByRole('button', { name: 'Run now' }).click();
 	await expect(dialog).toBeHidden();
 	// Start typing in Edit while the page checks in the background.
-	await page.getByRole('button', { name: /^More/ }).click();
+	await page.getByRole('button', { name: /^More actions for / }).click();
 	await page.getByRole('menuitem', { name: 'Edit…' }).click();
 	await dialog.getByLabel(/^Focus/).fill('retries');
 	await expect(page.getByText("Couldn't refresh; checking again.")).toBeVisible({
@@ -250,7 +250,7 @@ test('MP-9: below 640px only the mobile section picker is shown and Member Work 
 	await expect(pauseBtn).toBeHidden();
 	await pauseDialog.getByRole('button', { name: 'Cancel', exact: true }).click();
 	await expect(pauseDialog).toBeHidden();
-	await expect(page.getByRole('button', { name: /^More/ })).toBeFocused();
+	await expect(page.getByRole('button', { name: /^More actions for / })).toBeFocused();
 });
 
 test('MP-BLOCK: an agent waiting on an approval says so and links to its Inbox item', async ({

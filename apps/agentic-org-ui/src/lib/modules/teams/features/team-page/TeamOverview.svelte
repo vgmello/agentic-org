@@ -11,7 +11,7 @@
 	import { resolve } from '$app/paths';
 	import { Resource } from '$lib/components/resource.svelte';
 	import { accountZone, eventTime } from '$lib/modules/preferences';
-	import { useShellData } from '$lib/platform/workspace/shell-data-context';
+	import { maybeShellData } from '$lib/platform/workspace/shell-data-context';
 	import { teamsApi } from '../../api';
 	import { teamHref } from '../../team-page';
 	import { teamPageContext } from './context';
@@ -21,12 +21,7 @@
 
 	const team = teamPageContext();
 
-	let shellData: ReturnType<typeof useShellData> | undefined;
-	try {
-		shellData = useShellData();
-	} catch {
-		shellData = undefined;
-	}
+	const shellData = maybeShellData();
 
 	const work = team.work;
 	const projects = new Resource((s) => teamsApi.projects(team.organizationId, team.teamId, s));

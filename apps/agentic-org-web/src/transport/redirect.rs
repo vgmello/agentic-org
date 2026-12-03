@@ -1,6 +1,6 @@
 //! Confined HTTP-to-HTTPS redirect listener running inside `agentic-org-web` (ADR-0046,
 //! ADR-0008). Parses untrusted HTTP strictly inside Seatbelt/seccomp/Landlock confinement and
-//! delegates every decision to `org_local_ingress::redirect_policy::decide_redirect`.
+//! delegates every decision to `org_local_ingress::redirect_policy::decide_redirect_for_domain`.
 
 use std::convert::Infallible;
 use std::io;
@@ -15,7 +15,9 @@ use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper::{Request, Response, StatusCode};
 use hyper_util::rt::{TokioIo, TokioTimer};
-use org_local_ingress::redirect_policy::{decide_redirect, RedirectDecision, RedirectListenerKind};
+use org_local_ingress::redirect_policy::{
+    decide_redirect_for_domain, RedirectDecision, RedirectListenerKind,
+};
 use tokio::sync::Semaphore;
 
 use super::server::HttpLimits;
@@ -30,11 +32,13 @@ const ACCEPT_ERROR_BACKOFF: Duration = Duration::from_millis(50);
 pub(crate) fn spawn_redirect_listener(
     listener: TcpListener,
     kind: RedirectListenerKind,
+    target_domain: String,
     limits: HttpLimits,
 ) -> io::Result<()> {
     listener.set_nonblocking(true)?;
     let listener = tokio::net::TcpListener::from_std(listener)?;
     let capacity = Arc::new(Semaphore::new(REDIRECT_CONNECTIONS.min(limits.connections)));
+    let target_domain = Arc::new(target_domain);
     tokio::spawn(async move {
         loop {
             let Ok(permit) = Arc::clone(&capacity).acquire_owned().await else {
@@ -48,6 +52,7 @@ pub(crate) fn spawn_redirect_listener(
                     continue;
                 }
             };
+            let domain = Arc::clone(&target_domain);
             tokio::spawn(async move {
                 let _permit = permit;
                 let Ok(stream) = WriteStall::new(stream, limits.write_stall) else {
@@ -61,14 +66,18 @@ pub(crate) fn spawn_redirect_listener(
                     .max_headers(limits.header_count)
                     .timer(TokioTimer::new())
                     .header_read_timeout(REDIRECT_HEADER_TIMEOUT.min(limits.header_timeout));
-                let _ = builder
-                    .serve_connection(
-                        io,
-                        service_fn(move |req: Request<Incoming>| async move {
-                            Ok::<_, Infallible>(redirect_response(&req, kind))
-                        }),
-                    )
-                    .await;
+                let _ =
+                    builder
+                        .serve_connection(
+                            io,
+                            service_fn(move |req: Request<Incoming>| {
+                                let domain = Arc::clone(&domain);
+                                async move {
+                                    Ok::<_, Infallible>(redirect_response(&req, kind, &domain))
+                                }
+                            }),
+                        )
+                        .await;
             });
         }
     });
@@ -78,6 +87,7 @@ pub(crate) fn spawn_redirect_listener(
 fn redirect_response(
     req: &Request<Incoming>,
     kind: RedirectListenerKind,
+    target_domain: &str,
 ) -> Response<Empty<Bytes>> {
     let mut hosts = Vec::new();
     for value in req.headers().get_all(HOST) {
@@ -87,7 +97,13 @@ fn redirect_response(
         hosts.push(text);
     }
     let raw_target = req.uri().to_string();
-    match decide_redirect(req.method().as_str(), &raw_target, &hosts, kind) {
+    match decide_redirect_for_domain(
+        req.method().as_str(),
+        &raw_target,
+        &hosts,
+        kind,
+        target_domain,
+    ) {
         RedirectDecision::Redirect { status, location } => {
             let Ok(status_code) = StatusCode::from_u16(status) else {
                 return plain_status(StatusCode::BAD_REQUEST);
@@ -153,6 +169,7 @@ mod tests {
             spawn_redirect_listener(
                 std_listener,
                 RedirectListenerKind::Http80,
+                org_local_ingress::LOCAL_DOMAIN.to_owned(),
                 HttpLimits::default(),
             )
             .unwrap();
@@ -209,6 +226,7 @@ mod tests {
             spawn_redirect_listener(
                 std_listener,
                 RedirectListenerKind::LegacyTier1 { port },
+                org_local_ingress::LOCAL_DOMAIN.to_owned(),
                 HttpLimits::default(),
             )
             .unwrap();

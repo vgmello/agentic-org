@@ -9,13 +9,6 @@
  */
 
 @font-face {
-	font-family: 'Cozy Inter';
-	src: url('/fonts/cozy-inter.woff2') format('woff2');
-	font-weight: 400 750;
-	font-display: swap;
-}
-
-@font-face {
 	font-family: 'Cozy JetBrains Mono';
 	src: url('/fonts/cozy-jetbrains-mono.woff2') format('woff2');
 	font-weight: 400 650;
@@ -29,9 +22,7 @@
 
 html[data-ui-theme='cozy'] {
 	color-scheme: dark;
-	--cozy-font: 'Cozy Inter', 'Inter Variable', Inter, system-ui, sans-serif;
 	--cozy-mono: 'Cozy JetBrains Mono', 'JetBrains Mono', ui-monospace, monospace;
-	font-family: var(--cozy-font);
 
 	/* Cozy Glass layered warm espresso tokens (lightened to match POC warm studio glass while keeping Svelte emerald CTAs) */
 	--cozy-shell: linear-gradient(155deg, rgba(52, 44, 38, 0.56), rgba(36, 30, 26, 0.64));
@@ -410,10 +401,6 @@ html[data-ui-theme='cozy'][data-cozy-contrast='high'] {
 	--side-panel-surface: #1a1512;
 	--triage-row-hover: rgba(255, 248, 240, 0.12);
 	--triage-row-selected: rgba(39, 87, 83, 0.72);
-}
-
-html[data-ui-theme='cozy'] body {
-	font-family: var(--cozy-font);
 }
 
 html[data-ui-theme='cozy']

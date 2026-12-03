@@ -1153,7 +1153,7 @@ fn note_adec3_autobind_standalone_turn40_recall_update_and_legacy_aliases() {
                         "owner": false,
                         "agent_status": "active",
                         "role_title": "Engineer",
-                        "presence": "online"
+                        "presence": "online", "revision": 1
                     }]
                 })),
                 "tasks.notes.add" => {

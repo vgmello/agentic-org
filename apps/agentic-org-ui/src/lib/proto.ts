@@ -38,7 +38,7 @@ export interface OfficeInfo {
 }
 
 /**
- * What the shell's live status feed sends (`office-status`): the whole list of this Mac's offices (when the feed
+ * What the shell's live status feed sends (`office-status`): the whole list of this computer's offices (when the feed
  * starts and after it reconnects), or one office's updated record (`office.status_changed`).
  */
 export type StatusUpdate =

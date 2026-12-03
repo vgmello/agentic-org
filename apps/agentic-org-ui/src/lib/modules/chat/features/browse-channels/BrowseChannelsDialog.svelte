@@ -28,7 +28,8 @@
 		returnFocus?: () => void;
 		onopen: (conversationId: string) => void;
 		onjoin: (conversationId: string) => Promise<void>;
-		onrequest: (conversationId: string) => Promise<void>;
+		/** Absent when the office cannot take invitation requests: the button is not offered. */
+		onrequest?: (conversationId: string) => Promise<void>;
 	} = $props();
 
 	let busy = $state<string | undefined>();
@@ -103,7 +104,9 @@
 							disabled={!officeRunning || !!busy}
 							onclick={() => run(r.conversation.id, onjoin)}>Join</Button
 						>
-					{:else if r.action === 'request'}
+					{:else if r.action === 'request' && !onrequest}
+						<p class="text-xs/5 text-fg-muted">Ask a member to invite you</p>
+					{:else if r.action === 'request' && onrequest}
 						<Button
 							type="button"
 							size="sm"

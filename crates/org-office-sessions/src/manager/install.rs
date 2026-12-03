@@ -144,6 +144,7 @@ impl SessionManager {
             spawned,
             session,
             lifecycle,
+            carryover,
             ..
         } = prepared;
         let active_permit = Arc::new(Mutex::new(permit));
@@ -203,6 +204,7 @@ impl SessionManager {
             attachment_resolver: Arc::clone(&self.attachment_resolver),
             turn_override: turn_override.clone(),
             telemetry: Some(pump_telemetry),
+            carryover,
         };
         let pre_pump_meta = PrePumpHandleMeta {
             tx: tx.clone(),

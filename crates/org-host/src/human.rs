@@ -225,6 +225,27 @@ pub fn terminal_secret(label: &str) -> Result<zeroize::Zeroizing<String>, Secret
 /// then never touch the account's real `Library` folders. A release build refuses the variable.
 pub const DEV_ACCOUNT_BASE: &str = "ORG_DEV_ACCOUNT_BASE";
 
+/// Resolves this account's setup base directory strictly read-only without creating any
+/// directories (safe to call before root refusal or during dry-run checks).
+pub fn base_dir_readonly() -> Result<PathBuf, String> {
+    if let Some(base) = std::env::var_os(DEV_ACCOUNT_BASE).filter(|b| !b.is_empty()) {
+        if !cfg!(debug_assertions) {
+            return Err(format!(
+                "{DEV_ACCOUNT_BASE} is a development setting; this release build refuses it"
+            ));
+        }
+        let base = PathBuf::from(base);
+        if !base.is_absolute() {
+            return Err(format!("{DEV_ACCOUNT_BASE} must be an absolute path"));
+        }
+        return Ok(base);
+    }
+    let account =
+        crate::home::account_dir().ok_or_else(|| "account home unavailable".to_owned())?;
+    org_platform::dirs::application_base(&account)
+        .map_err(|_| "instance locations are unavailable on this system".to_owned())
+}
+
 /// The instance paths of this account, for setup, `serve --name`, `admin` and `recovery`.
 pub fn paths(name: Option<&str>) -> Result<Paths, String> {
     if let Some(base) = std::env::var_os(DEV_ACCOUNT_BASE).filter(|b| !b.is_empty()) {

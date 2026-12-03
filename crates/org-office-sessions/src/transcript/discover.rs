@@ -5,7 +5,7 @@
 //! adapters supply only pure layout descriptors and metadata extractors via [`TranscriptParser`].
 
 use std::fs::{self, File};
-use std::io::{self, Read};
+use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Component, Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
@@ -410,6 +410,23 @@ pub(super) fn read_prefix_utf8(
     let file = open_safe_regular_file(path, canon_home)?;
     let mut buf = Vec::new();
     file.take(max_bytes).read_to_end(&mut buf)?;
+    Ok(String::from_utf8_lossy(&buf).into_owned())
+}
+
+/// Reads at most the last `max_bytes` of a transcript, from the first whole line on.
+pub(super) fn read_tail_utf8(path: &Path, canon_home: &Path, max_bytes: u64) -> io::Result<String> {
+    let mut file = open_safe_regular_file(path, canon_home)?;
+    let start = file.metadata()?.len().saturating_sub(max_bytes);
+    file.seek(SeekFrom::Start(start))?;
+    let mut buf = Vec::new();
+    file.take(max_bytes).read_to_end(&mut buf)?;
+    if start > 0 {
+        let first_line = buf
+            .iter()
+            .position(|&b| b == b'\n')
+            .map_or(buf.len(), |nl| nl + 1);
+        buf.drain(..first_line);
+    }
     Ok(String::from_utf8_lossy(&buf).into_owned())
 }
 

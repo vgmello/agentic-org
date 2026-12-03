@@ -1,7 +1,7 @@
 //! Pure HTTP-to-HTTPS redirect policy evaluated inside confined `agentic-org-web` (ADR-0046,
 //! ADR-0008). Never runs in unconfined `org-host`.
 
-use crate::LOCAL_ORIGIN;
+use crate::{origin_for_domain, LOCAL_DOMAIN};
 
 /// Upper bound on an accepted origin-form request target.
 pub const MAX_TARGET_LEN: usize = 8 * 1024;
@@ -27,23 +27,34 @@ pub enum RedirectDecision {
     BadRequest,
 }
 
-/// Evaluates the strict ADR-0046 redirect policy for one HTTP request.
-///
-/// Rules:
-/// - `CONNECT` -> `400 Bad Request`.
-/// - Exactly one `Host` header matching the listener's exact allowlist (`agentic-org.internal`
-///   or `agentic-org.internal:80` on `:80`; `127.0.0.1:<port>` or `localhost:<port>` on legacy
-///   Tier-1). Any other `Host` -> `400 Bad Request`.
-/// - Request target must be strict origin-form: starts with `/`, never `//` or `/\`, no CR/LF,
-///   NUL, whitespace, or ASCII control bytes, and `<= MAX_TARGET_LEN`. Otherwise -> `400`.
-/// - `GET` and `HEAD` -> `308 Permanent Redirect` (`:80`) or `302 Found` (legacy Tier-1) to
-///   `https://agentic-org.internal<path_and_query>`.
-/// - Any other HTTP method (`POST`, `PATCH`, `PUT`, `DELETE`, `OPTIONS`, ...) -> `405`.
+/// Evaluates the strict ADR-0046 redirect policy for `agentic-org.internal`.
 pub fn decide_redirect(
     method: &str,
     raw_target: &str,
     host_headers: &[&str],
     kind: RedirectListenerKind,
+) -> RedirectDecision {
+    decide_redirect_for_domain(method, raw_target, host_headers, kind, LOCAL_DOMAIN)
+}
+
+/// Evaluates the strict ADR-0046 / TASK-381 redirect policy for `target_domain`
+/// (`agentic-org.internal` or `<name>.agentic-org.internal`).
+///
+/// Rules:
+/// - `CONNECT` -> `400 Bad Request`.
+/// - Exactly one `Host` header matching the listener's exact allowlist (`<target_domain>` or
+///   `<target_domain>:80` on `:80`; `127.0.0.1:<port>` or `localhost:<port>` on legacy Tier-1).
+/// - Request target must be strict origin-form: starts with `/`, never `//` or `/\`, no CR/LF,
+///   NUL, whitespace, or ASCII control bytes, and `<= MAX_TARGET_LEN`. Otherwise -> `400`.
+/// - `GET` and `HEAD` -> `308 Permanent Redirect` (`:80`) or `302 Found` (legacy Tier-1) to
+///   `https://<target_domain><path_and_query>`.
+/// - Any other HTTP method (`POST`, `PATCH`, `PUT`, `DELETE`, `OPTIONS`, ...) -> `405`.
+pub fn decide_redirect_for_domain(
+    method: &str,
+    raw_target: &str,
+    host_headers: &[&str],
+    kind: RedirectListenerKind,
+    target_domain: &str,
 ) -> RedirectDecision {
     if method.eq_ignore_ascii_case("CONNECT") {
         return RedirectDecision::BadRequest;
@@ -51,7 +62,7 @@ pub fn decide_redirect(
     let [host] = host_headers else {
         return RedirectDecision::BadRequest;
     };
-    if !host_allowed(host, kind) || !is_safe_origin_form_target(raw_target) {
+    if !host_allowed(host, kind, target_domain) || !is_safe_origin_form_target(raw_target) {
         return RedirectDecision::BadRequest;
     }
     match method {
@@ -60,23 +71,26 @@ pub fn decide_redirect(
                 RedirectListenerKind::Http80 => 308,
                 RedirectListenerKind::LegacyTier1 { .. } => 302,
             };
+            let target_origin = origin_for_domain(target_domain);
             RedirectDecision::Redirect {
                 status,
-                location: format!("{LOCAL_ORIGIN}{raw_target}"),
+                location: format!("{target_origin}{raw_target}"),
             }
         }
         _ => RedirectDecision::MethodNotAllowed,
     }
 }
 
-fn host_allowed(host: &str, kind: RedirectListenerKind) -> bool {
-    if host.is_empty() || host.bytes().any(|b| b <= 0x20 || b == 0x7f) {
+fn host_allowed(host: &str, kind: RedirectListenerKind, target_domain: &str) -> bool {
+    if host.is_empty() || target_domain.is_empty() || host.bytes().any(|b| b <= 0x20 || b == 0x7f) {
         return false;
     }
     match kind {
         RedirectListenerKind::Http80 => {
-            host.eq_ignore_ascii_case("agentic-org.internal")
-                || host.eq_ignore_ascii_case("agentic-org.internal:80")
+            host.eq_ignore_ascii_case(target_domain)
+                || host
+                    .strip_suffix(":80")
+                    .is_some_and(|h| h.eq_ignore_ascii_case(target_domain))
         }
         RedirectListenerKind::LegacyTier1 { port } => {
             let Some((name, port_str)) = host.rsplit_once(':') else {
@@ -235,6 +249,48 @@ mod tests {
                 RedirectListenerKind::Http80
             ),
             RedirectDecision::BadRequest
+        );
+    }
+
+    #[test]
+    fn redirects_named_instance_domain_and_rejects_cross_instance_host() {
+        let domain = "lab.agentic-org.internal";
+        assert_eq!(
+            decide_redirect_for_domain(
+                "GET",
+                "/org/1",
+                &["lab.agentic-org.internal"],
+                RedirectListenerKind::Http80,
+                domain,
+            ),
+            RedirectDecision::Redirect {
+                status: 308,
+                location: "https://lab.agentic-org.internal/org/1".to_owned(),
+            }
+        );
+        assert_eq!(
+            decide_redirect_for_domain(
+                "HEAD",
+                "/settings",
+                &["127.0.0.1:7421"],
+                RedirectListenerKind::LegacyTier1 { port: 7421 },
+                domain,
+            ),
+            RedirectDecision::Redirect {
+                status: 302,
+                location: "https://lab.agentic-org.internal/settings".to_owned(),
+            }
+        );
+        assert_eq!(
+            decide_redirect_for_domain(
+                "GET",
+                "/",
+                &["agentic-org.internal"],
+                RedirectListenerKind::Http80,
+                domain,
+            ),
+            RedirectDecision::BadRequest,
+            "default domain host must be rejected on a named instance's :80 redirect"
         );
     }
 }

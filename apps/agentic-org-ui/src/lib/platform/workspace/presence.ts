@@ -25,6 +25,46 @@ export const PRESENCE_WORD: Record<PresenceId, string> = {
 	unknown: 'Status unknown'
 };
 
+export type PresenceTone = 'accent' | 'ok' | 'warn' | 'bad' | 'muted';
+
+/** The one colour per presence word. Every surface (badge, avatar dot, orb rail, person panel) reads this. */
+export const PRESENCE_TONE: Record<PresenceId, PresenceTone> = {
+	needs_you: 'warn',
+	with_you: 'accent',
+	working: 'accent',
+	waiting_answer: 'warn',
+	paused: 'muted',
+	unable_to_run: 'bad',
+	available: 'ok',
+	offline: 'muted',
+	unknown: 'muted'
+};
+
+/** Theme tokens (CSS variables), never raw colours, so every theme carries the map. */
+export const PRESENCE_TONE_VAR: Record<PresenceTone, string> = {
+	accent: 'var(--tone-accent)',
+	ok: 'var(--tone-ok)',
+	warn: 'var(--tone-warn)',
+	bad: 'var(--tone-bad)',
+	muted: 'var(--fg-muted)'
+};
+
+/** The dot colour (a CSS `var(...)`) for a presence word. */
+export const presenceColor = (id: PresenceId): string => PRESENCE_TONE_VAR[PRESENCE_TONE[id]];
+
+/** The presence word an agent-orb state reads as, so the orb's dot uses the one colour map. */
+const ORB_PRESENCE: Record<string, PresenceId> = {
+	working: 'working',
+	thinking: 'working',
+	attention: 'needs_you',
+	idle: 'available',
+	paused: 'paused',
+	offline: 'offline'
+};
+
+export const orbPresenceColor = (orbState: string): string =>
+	presenceColor(ORB_PRESENCE[orbState] ?? 'unknown');
+
 const WIRE: Record<string, PresenceId> = {
 	available: 'available',
 	busy: 'working',
@@ -39,14 +79,23 @@ const WIRE: Record<string, PresenceId> = {
 export const decodePresence = (value: unknown): PresenceId | undefined =>
 	typeof value === 'string' && Object.hasOwn(WIRE, value) ? WIRE[value] : undefined;
 
-/** The presence route's directory cards as words by member id; a card without a known word is left out. */
-export function decodePresenceCards(members: unknown): Record<string, PresenceId> {
-	const words: Record<string, PresenceId> = {};
+/** Live facts by member id: the presence word, and the key of the task the agent's live turn serves. */
+export interface PresenceCards {
+	words: Record<string, PresenceId>;
+	tasks: Record<string, string>;
+}
+
+/** The presence route's directory cards; an unknown word or an absent/empty `current_task_id` is left out. */
+export function decodePresenceCards(members: unknown): PresenceCards {
+	const cards: PresenceCards = { words: {}, tasks: {} };
 	for (const card of asArr(members)) {
 		const r = asRec(card);
 		const id = asNonEmptyStr(r?.id);
+		if (!id) continue;
 		const presence = decodePresence(r?.presence);
-		if (id && presence) words[id] = presence;
+		const task = asNonEmptyStr(r?.current_task_id);
+		if (presence) cards.words[id] = presence;
+		if (task) cards.tasks[id] = task;
 	}
-	return words;
+	return cards;
 }

@@ -52,7 +52,7 @@ export function chatContext(
 		now: init.now,
 		actor: init.actor ?? owner,
 		surface: init.surface ?? 'app',
-		owner,
+		orgOwner: owner,
 		members,
 		teams: s.teams.map((t) => ({
 			id: t.id,
@@ -94,7 +94,7 @@ export function titleOf(c: Conversation, ctx: ChatContext, viewer: string): stri
 export { PRESENCE_WORD };
 
 /** The state with the office's live presence words over the copy's (a real copy carries none). */
-export const withPresence = (
+export const withChatPresence = (
 	s: ChatState,
 	words: Readonly<Record<string, Presence>>
 ): ChatState => ({
@@ -119,7 +119,7 @@ export const muteOf = (s: ChatState, conversationId: string, from: string) =>
 	s.mutes.find((x) => x.conversation_id === conversationId && x.member_id === from)?.mode ?? 'none';
 
 export const waitingOnOwner = (m: ChatMessage, ctx: ChatContext): boolean =>
-	m.addressed_to === ctx.owner &&
+	m.addressed_to === ctx.actor &&
 	((m.kind === 'request' && !m.answer && !m.withdrawn) ||
 		(m.kind === 'handoff' && !m.accepted_by && !m.handed_back));
 
@@ -129,9 +129,9 @@ export const needsYou = (s: ChatState, ctx: ChatContext): ChatMessage[] =>
 		.sort((a, b) => ms(b.created_at) - ms(a.created_at));
 
 const mentionsOwner = (m: ChatMessage, ctx: ChatContext, c: Conversation) =>
-	m.from !== ctx.owner &&
-	(mentionsIn(m.body, ctx).includes(ctx.owner) ||
-		(mentionsHere(m.body) && c.kind === 'channel' && isMember(c, ctx.owner)));
+	m.from !== ctx.actor &&
+	(mentionsIn(m.body, ctx).includes(ctx.actor) ||
+		(mentionsHere(m.body) && c.kind === 'channel' && isMember(c, ctx.actor)));
 
 export function mentionsOf(s: ChatState, ctx: ChatContext): ChatMessage[] {
 	return s.messages
@@ -147,7 +147,7 @@ export interface ThreadSummary {
 	conversation: Conversation;
 	replies: number;
 	last_at: string;
-	/** Replies from others since the owner last read the conversation. */
+	/** Replies from others since the viewer last read the conversation. */
 	new_replies: number;
 }
 
@@ -162,11 +162,11 @@ export function threadsOf(s: ChatState, ctx: ChatContext): ThreadSummary[] {
 		const replies = repliesTo(s, root.id);
 		if (!replies.length) continue;
 		const c = s.conversations.find((x) => x.id === root.conversation_id);
-		if (!c || !isMember(c, ctx.owner)) continue;
+		if (!c || !isMember(c, ctx.actor)) continue;
 		const inIt =
-			root.from === ctx.owner ||
-			replies.some((r) => r.from === ctx.owner || mentionsIn(r.body, ctx).includes(ctx.owner)) ||
-			mentionsIn(root.body, ctx).includes(ctx.owner);
+			root.from === ctx.actor ||
+			replies.some((r) => r.from === ctx.actor || mentionsIn(r.body, ctx).includes(ctx.actor)) ||
+			mentionsIn(root.body, ctx).includes(ctx.actor);
 		if (!inIt) continue;
 		const readAt = ms(s.read_at[c.id] ?? '1970-01-01T00:00:00Z');
 		out.push({
@@ -176,7 +176,7 @@ export function threadsOf(s: ChatState, ctx: ChatContext): ThreadSummary[] {
 			last_at: replies[replies.length - 1].created_at,
 			new_replies: replies.filter(
 				(r) =>
-					r.from !== ctx.owner && ms(r.created_at) > readAt && muteOf(s, c.id, r.from) === 'none'
+					r.from !== ctx.actor && ms(r.created_at) > readAt && muteOf(s, c.id, r.from) === 'none'
 			).length
 		});
 	}
@@ -202,7 +202,7 @@ export function unreadIn(
 	const fresh = s.messages.filter(
 		(m) =>
 			m.conversation_id === c.id &&
-			m.from !== ctx.owner &&
+			m.from !== ctx.actor &&
 			ms(m.created_at) > readAt &&
 			(muteOf(s, c.id, m.from) === 'none' || waitingOnOwner(m, ctx))
 	);
@@ -223,17 +223,17 @@ const rowOf = (s: ChatState, ctx: ChatContext, c: Conversation): ConversationRow
 		c.kind === 'dm'
 			? memberOf(
 					ctx,
-					c.members.find((id) => id !== ctx.owner)
+					c.members.find((id) => id !== ctx.actor)
 				)
 			: undefined;
 	const presence = presenceOf(s, other);
 	return {
 		conversation: c,
-		title: titleOf(c, ctx, ctx.owner),
+		title: titleOf(c, ctx, ctx.actor),
 		...unreadIn(s, ctx, c),
 		...(other ? { other } : {}),
 		...(presence ? { presence } : {}),
-		readingAsOwner: !isMember(c, ctx.owner)
+		readingAsOwner: !isMember(c, ctx.actor)
 	};
 };
 
@@ -243,8 +243,8 @@ const lastAt = (s: ChatState, c: Conversation) =>
 		.reduce((t, m) => Math.max(t, ms(m.created_at)), ms(c.created_at));
 
 export function sidebar(s: ChatState, ctx: ChatContext): Sidebar {
-	const live = s.conversations.filter((c) => !c.archived && canRead(ctx, ctx.owner, c));
-	const mine = live.filter((c) => isMember(c, ctx.owner));
+	const live = s.conversations.filter((c) => !c.archived && canRead(ctx, ctx.actor, c));
+	const mine = live.filter((c) => isMember(c, ctx.actor));
 	const byName = (a: ConversationRow, b: ConversationRow) =>
 		a.title.localeCompare(b.title, undefined, { sensitivity: 'base' });
 	return {
@@ -260,7 +260,7 @@ export function sidebar(s: ChatState, ctx: ChatContext): Sidebar {
 			.sort((a, b) => lastAt(s, b) - lastAt(s, a))
 			.map((c) => rowOf(s, ctx, c)),
 		asOwner: live
-			.filter((c) => !isMember(c, ctx.owner))
+			.filter((c) => !isMember(c, ctx.actor))
 			.map((c) => rowOf(s, ctx, c))
 			.sort(byName)
 	};
@@ -297,7 +297,7 @@ export function conversationView(
 		.sort((a, b) => ms(a.created_at) - ms(b.created_at));
 	const view: ConversationView = { shown: [], muted: [], digests: [] };
 	for (const m of all) {
-		const mode = m.from === ctx.owner ? 'none' : muteOf(s, conversationId, m.from);
+		const mode = m.from === ctx.actor ? 'none' : muteOf(s, conversationId, m.from);
 		if (mode === 'none' || waitingOnOwner(m, ctx)) view.shown.push(m);
 		else if (mode === 'muted') view.muted.push(m);
 		else {
@@ -324,7 +324,7 @@ export function typingWords(
 	const names = typing
 		.filter(
 			(t) =>
-				t.conversation_id === conversationId && ms(t.until) > ms(now) && t.member_id !== ctx.owner
+				t.conversation_id === conversationId && ms(t.until) > ms(now) && t.member_id !== ctx.actor
 		)
 		.map((t) => nameOf(ctx, t.member_id));
 	if (!names.length) return undefined;

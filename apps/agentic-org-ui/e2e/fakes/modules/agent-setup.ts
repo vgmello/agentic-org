@@ -260,7 +260,7 @@ async function detail(organizationId: string, memberId: string): Promise<AgentSe
 		roles: [...roleNames]
 			.map(([id, name]) => ({ id, name }))
 			.sort((a, b) => a.name.localeCompare(b.name)),
-		viewer: { canChange: !on('viewer') }
+		viewer: { canChange: !on('viewer'), canManage: !on('viewer') }
 	};
 }
 

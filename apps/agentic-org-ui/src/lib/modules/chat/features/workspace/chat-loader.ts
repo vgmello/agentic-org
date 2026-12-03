@@ -5,8 +5,11 @@ import type { ChatApi } from '../../api';
 import { findChatThreadRoot, needsLinkedThread } from './chat-linked-thread';
 import { removeChatConversation, retainChatHistory } from './chat-snapshot';
 
+/** How a snapshot read ended: it is what the screen shows, a newer read replaced it, or it failed. */
+export type ChatLoadResult = 'ok' | 'superseded' | 'failed';
+
 export interface ChatSnapshotLoader {
-	load: () => Promise<boolean>;
+	load: () => Promise<ChatLoadResult>;
 	scheduleLiveReload: () => void;
 	dispose: () => void;
 }
@@ -64,8 +67,8 @@ export function createChatSnapshotLoader(opts: {
 		denialSubscription = stop ? { orgId, stop } : undefined;
 	}
 
-	async function load(): Promise<boolean> {
-		if (destroyed) return false;
+	async function load(): Promise<ChatLoadResult> {
+		if (destroyed) return 'superseded';
 		activeAbort?.abort();
 		const controller = new AbortController();
 		activeAbort = controller;
@@ -105,7 +108,7 @@ export function createChatSnapshotLoader(opts: {
 				},
 				previous()?.listedConversationIds
 			);
-			if (!isCurrent()) return false;
+			if (!isCurrent()) return 'superseded';
 			if (routeChanged()) return load();
 			for (const id of denied) snap = removeChatConversation(snap, id);
 			let next = retainChatHistory(previous(), snap, linkedThread);
@@ -123,9 +126,9 @@ export function createChatSnapshotLoader(opts: {
 			snapshotOrg = orgId;
 			opts.onSnapshot(next, nowIso);
 			listen(orgId, snap.positions);
-			return true;
+			return 'ok';
 		} catch (e) {
-			if (!isCurrent()) return false;
+			if (!isCurrent()) return 'superseded';
 			if (routeChanged()) return load();
 			listen(orgId, undefined);
 			const message = toAppError(e).message;
@@ -148,7 +151,7 @@ export function createChatSnapshotLoader(opts: {
 					},
 					new Date().toISOString()
 				);
-			return false;
+			return 'failed';
 		} finally {
 			if (activeAbort === controller) {
 				activeAbort = undefined;

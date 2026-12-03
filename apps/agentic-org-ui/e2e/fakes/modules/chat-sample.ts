@@ -67,7 +67,7 @@ function makeAdder(
 
 function seedBaseConversations(ctx: ChatContext, at: (m: number) => string): Conversation[] {
 	const has = (id: string) => ctx.members.some((m) => m.id === id);
-	const owner = ctx.owner;
+	const owner = ctx.orgOwner;
 	const conversations: Conversation[] = [];
 	const dm = (id: string, members: string[], kind: Conversation['kind'] = 'dm') => {
 		if (members.every(has)) conversations.push({ id, kind, members, created_at: at(60 * 48) });
@@ -109,7 +109,7 @@ function seedBaseMessages(
 	ctx: ChatContext,
 	at: (m: number) => string
 ) {
-	const owner = ctx.owner;
+	const owner = ctx.orgOwner;
 	const general = state.conversations.find((c) => c.auto?.type === 'general')!;
 	const atlas = state.conversations.find(
 		(c) => c.auto?.type === 'project' && c.auto.project_id === 'atlas'
@@ -287,7 +287,7 @@ export function sampleChat(ctx: ChatContext): ChatState {
 
 function seedExtraConversations(ctx: ChatContext, at: (m: number) => string): Conversation[] {
 	const has = (id: string) => ctx.members.some((m) => m.id === id);
-	const owner = ctx.owner;
+	const owner = ctx.orgOwner;
 	const conversations: Conversation[] = [];
 	const dm = (id: string, members: string[]) => {
 		if (members.every(has))
@@ -506,7 +506,7 @@ export function sampleChatFull(ctx: ChatContext): ChatState {
 	const base = sampleChat(ctx);
 	const at = (minutesAgo: number) => new Date(Date.parse(ctx.now) - minutesAgo * MIN).toISOString();
 	const has = (id: string) => ctx.members.some((m) => m.id === id);
-	const owner = ctx.owner;
+	const owner = ctx.orgOwner;
 	const state: ChatState = {
 		...base,
 		conversations: [...base.conversations, ...seedExtraConversations(ctx, at)],

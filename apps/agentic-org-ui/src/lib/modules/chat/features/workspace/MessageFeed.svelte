@@ -11,8 +11,9 @@
 		type MessageRows
 	} from '$lib/modules/messaging';
 	import { MessageRow } from '$lib/modules/messaging/ui';
-	import type { ConversationView, Sidebar } from '$lib/modules/messaging/model';
+	import { nonMemberView, type ConversationView, type Sidebar } from '$lib/modules/messaging/model';
 	import type { ChatState } from '$lib/modules/messaging/types';
+	import NonMemberBar from './NonMemberBar.svelte';
 	import { dayChanged } from '../../helpers';
 	import { trackFeedScroll, type FeedScrollState } from './chat-scroll';
 
@@ -50,6 +51,9 @@
 		channelRowLive,
 		rowFor,
 		undelivered,
+		officeRunning = true,
+		onjoin,
+		onrequest,
 		onopenthread,
 		onScrollStateChange
 	}: {
@@ -71,10 +75,14 @@
 		channelRowLive: (message: ChatMessage) => 'off' | undefined;
 		rowFor: Snippet<[ChatMessage, { where?: string; open?: boolean }?]>;
 		undelivered: Snippet;
+		officeRunning?: boolean;
+		onjoin: () => Promise<void>;
+		onrequest?: () => Promise<void>;
 		onopenthread: (message: ChatMessage, opener: HTMLElement) => void;
 		onScrollStateChange?: (state: FeedScrollState) => void;
 	} = $props();
 
+	const outside = $derived(conversation ? nonMemberView(ctx, conversation) : undefined);
 	const feedVersion = $derived(
 		`${conversation?.id ?? ''}:${convView?.shown.length ?? 0}:${convView?.shown[convView.shown.length - 1]?.id ?? ''}:${highlight ?? ''}`
 	);
@@ -114,7 +122,7 @@
 		<div class="space-y-1">
 			{#each results as m (m.id)}
 				{@const c = chatState.conversations.find((x) => x.id === m.conversation_id)}
-				{@render rowFor(m, { where: c ? titleOf(c, ctx, ctx.owner) : undefined, open: true })}
+				{@render rowFor(m, { where: c ? titleOf(c, ctx, ctx.actor) : undefined, open: true })}
 			{:else}
 				<p class="px-2 text-sm/6 text-fg-muted" data-testid="no-results">Nothing matches.</p>
 			{/each}
@@ -123,7 +131,7 @@
 		<div class="space-y-1">
 			{#each bar.mentions as m (m.id)}
 				{@const c = chatState.conversations.find((x) => x.id === m.conversation_id)}
-				{@render rowFor(m, { where: c ? titleOf(c, ctx, ctx.owner) : undefined, open: true })}
+				{@render rowFor(m, { where: c ? titleOf(c, ctx, ctx.actor) : undefined, open: true })}
 			{:else}
 				<p class="px-2 py-8 text-center text-sm/6 text-fg-muted">Nobody has mentioned you.</p>
 			{/each}
@@ -138,7 +146,7 @@
 						onclick={(event) => onopenthread(t.root, event.currentTarget)}
 					>
 						<span class="block text-xs/5 text-fg-muted"
-							>{titleOf(t.conversation, ctx, ctx.owner)} · {nameOf(ctx, t.root.from)}</span
+							>{titleOf(t.conversation, ctx, ctx.actor)} · {nameOf(ctx, t.root.from)}</span
 						>
 						<span class="mt-0.5 block truncate text-sm/6 text-fg"
 							>{t.root.body.trim()
@@ -162,13 +170,8 @@
 	{:else if conversation && convView}
 		{#key conversation.id}
 			<div role="log" aria-label="Messages" aria-live="polite" aria-relevant="additions">
-				{#if !conversation.members.includes(ctx.owner)}
-					<p
-						class="mb-2 rounded-md bg-surface-raised px-3 py-2 text-sm/6 text-fg-secondary"
-						data-testid="reading-as-owner"
-					>
-						You're reading as the owner. This conversation is read-only.
-					</p>
+				{#if outside}
+					<NonMemberBar view={outside} {officeRunning} {onjoin} {onrequest} />
 				{/if}
 				{#each convView.shown as m, i (m.id)}
 					{#if dayChanged(convView.shown, i, now)}

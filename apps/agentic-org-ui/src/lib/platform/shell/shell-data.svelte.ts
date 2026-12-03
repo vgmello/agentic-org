@@ -13,6 +13,7 @@ import {
 	type ProjectHealthOverlayUpdateOptions
 } from '$lib/platform/workspace/project-health';
 import {
+	maybeShellData,
 	setShellDataContext,
 	useShellData,
 	type ShellDataContext,
@@ -23,7 +24,7 @@ import { owner } from '$lib/modules/organization/model';
 import { needsYou } from '$lib/modules/work/saved';
 import { loadShellWorkItems } from '$lib/modules/workitems/shell-summary';
 
-export { loadShellWorkItems, useShellData, type ShellRefreshResult };
+export { loadShellWorkItems, maybeShellData, useShellData, type ShellRefreshResult };
 
 export interface ShellDataOptions {
 	getOrganizationId: () => string;

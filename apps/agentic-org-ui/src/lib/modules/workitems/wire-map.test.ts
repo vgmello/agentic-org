@@ -51,4 +51,14 @@ describe('task Output', () => {
 		).toMatchObject({ text: 'branch is v1-probe', at: '2026-12-03T09:00:00Z', by: { id: 'a2' } });
 		expect(closed({ resolution: 'Completed' }).completion).toBeNull();
 	});
+
+	it('drops a closing summary whose required fields are missing or wrong-typed', () => {
+		const ok = { text: 'Shipped', at: '2026-12-03T10:00:00Z', by_kind: 'agent', by_id: 'a1' };
+		const bad = (patch: Record<string, unknown>) =>
+			closed({ final_summary: { ...ok, ...patch } as never }).completion;
+		expect(bad({ at: 12345 })).toBeNull();
+		expect(bad({ by_kind: undefined })).toBeNull();
+		expect(bad({ by_id: '' })).toBeNull();
+		expect(bad({})).toMatchObject({ text: 'Shipped', at: ok.at, by: { id: 'a1', kind: 'agent' } });
+	});
 });

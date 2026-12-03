@@ -10,7 +10,6 @@
 	import {
 		type CommandEnv,
 		browseChannels,
-		chatContext,
 		composerState,
 		conversationView,
 		inMainTimeline,
@@ -22,7 +21,7 @@
 		titleOf,
 		typingWords,
 		unreadIn,
-		withPresence,
+		withChatPresence,
 		type ChatMessage,
 		type ChatSnapshot,
 		type ChatView
@@ -42,12 +41,11 @@
 		linkedThreadErrorFor,
 		needsLinkedThread
 	} from './chat-linked-thread';
-	import { removeChatConversation } from './chat-snapshot';
+	import { removeChatConversation, settlePending, viewerChatContext } from './chat-snapshot';
 	import { findNewMarkerMessageId, scrollMessageIntoView } from './chat-workspace-helpers';
 	import ChatConversationColumn from './ChatConversationColumn.svelte';
 	import ChatSidePanels from './ChatSidePanels.svelte';
 	import ChatWorkspaceDialogs from './ChatWorkspaceDialogs.svelte';
-
 	let { organizationId, snapshot }: { organizationId: string; snapshot: OrgSnapshot } = $props();
 
 	const componentId = $props.id();
@@ -58,9 +56,9 @@
 	let now = $state(new Date().toISOString());
 	let inboxCount = $state<number | undefined>();
 	let checkingLinkedThread = $state(false);
-	const ctx = $derived(chatContext(snapshot, { now, directory: chat?.directory }));
+	const ctx = $derived(viewerChatContext(organizationId, snapshot, now, chat?.directory));
 	const cannotRun = $derived(chat?.cannot_run ?? []);
-	const chatState = $derived(chat && withPresence(chat.state, presence.words(organizationId)));
+	const chatState = $derived(chat && withChatPresence(chat.state, presence.words(organizationId)));
 	const rows = $derived(chat ? messageRows(chat.state, ctx) : undefined);
 	const bar = $derived(chatState ? sidebar(chatState, ctx) : undefined);
 	const officeRunning = $derived(chat?.office_running ?? true);
@@ -69,7 +67,7 @@
 	let compactPanels = $state(false);
 	let conversationEl = $state<HTMLElement | undefined>();
 	let panel = $state<{ focusClose: () => void } | undefined>();
-	let dialogs = $state<{ dismissOpenDialogs: () => void } | undefined>();
+	let dialogs = $state<ChatWorkspaceDialogs | undefined>();
 	let query = $state('');
 	let readMarker = $state<string | undefined>();
 	let showMuted = $state(false);
@@ -203,7 +201,7 @@
 				: view.type === 'threads'
 					? 'Threads'
 					: conversation
-						? titleOf(conversation, ctx, ctx.owner)
+						? titleOf(conversation, ctx, ctx.actor)
 						: 'Chat'
 	);
 	const pendingHere = $derived(pending.filter((p) => inMainTimeline(p, conversation)));
@@ -211,7 +209,7 @@
 		projects: (snapshot.projects ?? []).map((p) => ({ id: p.id, name: p.name })),
 		members: ctx.members,
 		conversationTitle:
-			conversation && chatState ? titleOf(conversation, ctx, ctx.owner) : 'this conversation'
+			conversation && chatState ? titleOf(conversation, ctx, ctx.actor) : 'this conversation'
 	});
 	const browseRows = $derived(
 		chatState ? browseChannels(chatState, ctx, snapshot.projects ?? [], snapshot.teams) : []
@@ -231,6 +229,7 @@
 		onSnapshot: (snap, nowIso) => {
 			now = nowIso;
 			chat = snap;
+			pending = settlePending(pending, snap.state.messages);
 			loadError = undefined;
 			if (mounted && !started && snap.state) {
 				location.openFromUrl();
@@ -271,7 +270,6 @@
 			media.removeEventListener('change', syncCompactPanels);
 		};
 	});
-
 	$effect(() => {
 		const search = page.url.search;
 		const pending = location.pending;
@@ -319,7 +317,7 @@
 		getOfficeRunning: () => officeRunning,
 		getListEl: () => listEl,
 		focusPlace: () => `${view.type}:${viewId ?? ''}:${ui.threadRoot ?? ''}`,
-		load,
+		load: () => loader.load(),
 		pushPending: (item) => {
 			pending.push(item);
 			return pending[pending.length - 1];
@@ -453,7 +451,7 @@
 			{ctx}
 			{rows}
 			{now}
-			newAt={findNewMarkerMessageId(readMarker, convView?.shown, ctx.owner)}
+			newAt={findNewMarkerMessageId(readMarker, convView?.shown, ctx.actor)}
 			highlight={ui.highlight}
 			{typing}
 			{compose}
@@ -475,6 +473,7 @@
 			onToggleMembers={ui.toggleMembers}
 			onQueryChange={(value) => location.changeQuery(value)}
 			onOpenThread={ui.openThread}
+			{dialogs}
 			onOpenMessage={openMessage}
 			onRemovePending={removePending}
 		/>

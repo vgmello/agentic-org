@@ -11,7 +11,8 @@
 		type Conversation
 	} from '$lib/modules/messaging';
 	import { ChannelDialog, CommandDialog, NewMessageDialog } from '$lib/modules/messaging/ui';
-	import type { sender } from '../../api';
+	import { channelOps } from '$lib/modules/messaging/channel-edit';
+	import { chatApi, type sender } from '../../api';
 	import BrowseChannelsDialog from '../browse-channels/BrowseChannelsDialog.svelte';
 
 	let {
@@ -89,14 +90,14 @@
 			await send({ method: 'channel.add_member', id: conversation.id, member_id: id });
 		}
 		for (const id of conversation.members.filter(
-			(x) => !r.members.includes(x) && x !== ctx.owner
+			(x) => !r.members.includes(x) && x !== ctx.orgOwner
 		)) {
 			await send({ method: 'channel.remove_member', id: conversation.id, member_id: id });
 		}
 		await load();
 	}
 
-	async function browseJoin(id: string) {
+	export async function browseJoin(id: string) {
 		requireRunningOffice();
 		await send({ method: 'channel.join', id });
 		await load();
@@ -105,7 +106,7 @@
 		onBrowseShow(id);
 	}
 
-	async function browseRequest(id: string) {
+	export async function browseRequest(id: string) {
 		requireRunningOffice();
 		await send({ method: 'channel.request_invitation', id });
 		await load();
@@ -126,6 +127,7 @@
 	bind:open={channelOpen}
 	mode={channelMode}
 	members={ctx.members}
+	viewer={ctx.actor}
 	initialName={channelMode === 'rename' ? (conversation?.name ?? '') : ''}
 	initialMembers={channelMode === 'members' ? (conversation?.members ?? []) : []}
 	onsubmit={channelSubmit}
@@ -135,6 +137,7 @@
 	returnFocus={sidebarDialogMode ? onFinishSidebarDialog : undefined}
 	bind:open={dmOpen}
 	members={ctx.members}
+	viewer={ctx.actor}
 	onsubmit={dmSubmit}
 />
 <BrowseChannelsDialog
@@ -145,7 +148,7 @@
 	returnFocus={onBrowseReturn}
 	onopen={onBrowseShow}
 	onjoin={browseJoin}
-	onrequest={browseRequest}
+	onrequest={channelOps(chatApi).requestInvitation ? browseRequest : undefined}
 />
 <CommandDialog
 	returnFocus={hasCommandOpener ? onReturnCommandFocus : undefined}

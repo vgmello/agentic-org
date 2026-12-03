@@ -42,7 +42,13 @@ function makeProfile(
 		directReports: 0,
 		leads: [],
 		allowHiring: { on: false, canChange: false },
-		viewer: { isSelf: false, isOwnerOrAdmin: false, costVisible: false },
+		viewer: {
+			isSelf: false,
+			isOwner: false,
+			canManageAgent: false,
+			canManageSignIn: false,
+			costVisible: false
+		},
 		...overrides
 	};
 }
@@ -132,7 +138,7 @@ describe('personPanelDataSource', () => {
 		const controller = new AbortController();
 		const result = await personPanelDataSource.loadMember('org-1', 'rowan', controller.signal);
 
-		expect(profileMock).toHaveBeenCalledWith('org-1', 'rowan', controller.signal);
+		expect(profileMock).toHaveBeenCalledWith('org-1', 'rowan', controller.signal, undefined);
 		expect(queueMock).toHaveBeenCalledTimes(1);
 		expect(queueMock).toHaveBeenCalledWith('org-1', { kind: 'organization' }, controller.signal);
 		expect(result.error).toBeUndefined();

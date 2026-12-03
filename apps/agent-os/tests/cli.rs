@@ -192,6 +192,7 @@ fn bound_agent_os_reads_teams_and_directory_over_office_socket() {
                                 reports_to: None,
                                 office: None,
                                 presence: MemberPresence::Offline,
+                                revision: 1,
                                 last_seen_at: None,
                                 status: None,
                                 status_expires_at: None,
@@ -701,7 +702,7 @@ fn session_inspect_grant_list_who_and_run_binding_refusals() {
                             },
                             "accepted_commands_count": 2,
                             "spec_hash": "0123456789abcdef",
-                            "presence": "busy"
+                            "presence": "busy", "revision": 1
                         })),
                         waiting_messages: None,
                     },
@@ -731,7 +732,7 @@ fn session_inspect_grant_list_who_and_run_binding_refusals() {
                                 "owner": false,
                                 "agent_status": "active",
                                 "role_title": "Engineer",
-                                "presence": "busy",
+                                "presence": "busy", "revision": 1,
                                 "teams": []
                             }]
                         })),

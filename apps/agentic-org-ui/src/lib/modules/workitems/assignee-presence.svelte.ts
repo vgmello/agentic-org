@@ -7,7 +7,7 @@ let store = $state.raw<typeof import('$lib/platform/auth/presence-api').memberPr
 let loading = false;
 
 /** The choices with each employee's presence word, where the office reports one. */
-export function withPresence<C extends Choices | null | undefined>(
+export function withAssigneePresence<C extends Choices | null | undefined>(
 	choices: C,
 	organizationId: string
 ): C {
