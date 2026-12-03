@@ -134,7 +134,9 @@
 						<ul role="list" class="{factsList} text-xs/5 text-fg-muted">
 							{#if p.office}
 								<li class={fact}>Runs at {p.office.name}</li>
-								<li class={fact}>{reportedText(p.office.observedAt)}</li>
+								{#if p.office.observedAt}
+									<li class={fact}>{reportedText(p.office.observedAt)}</li>
+								{/if}
 							{:else}
 								<li class={fact}>Unplaced</li>
 							{/if}

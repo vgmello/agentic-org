@@ -153,7 +153,7 @@
 				<dt>Office</dt>
 				<dd>{profile.office ? profile.office.name : 'Unplaced'}</dd>
 			</div>
-			{#if profile.office}
+			{#if profile.office?.observedAt}
 				<div>
 					<dt>Heartbeat</dt>
 					<dd>{reportedText(profile.office.observedAt)}</dd>

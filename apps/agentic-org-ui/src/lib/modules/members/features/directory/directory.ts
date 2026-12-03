@@ -1,7 +1,7 @@
 // The Members directory's rules as pure functions (offices-and-teams-ux §7.0, §7.2, PEOPLE-1, PEOPLE-6, TEAM-4):
 // the All · People · Agents filter, the order rows are listed in, current versus former members, and the words a
 // row shows beside the name.
-import { ageText } from '../../present';
+import { reportedText } from '../../present';
 import type { MemberRow } from '../../types';
 
 export const DIRECTORY_FILTERS = [
@@ -61,7 +61,8 @@ export function placementText(
 	if (row.kind === 'person') return row.contact || undefined;
 	if (row.office === null) return 'Unplaced';
 	if (!row.office) return undefined;
-	return `Runs at ${row.office.name} · ${row.office.observedAt ? `reported ${ageText(row.office.observedAt, now)}` : 'never reported'}`;
+	const reported = reportedText(row.office.observedAt, now);
+	return `Runs at ${row.office.name}${reported ? ` · ${reported}` : ''}`;
 }
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;

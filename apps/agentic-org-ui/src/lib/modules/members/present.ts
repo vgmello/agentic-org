@@ -189,9 +189,9 @@ export function ageText(iso: string | undefined, now = Date.now()): string {
 	return new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
 }
 
-/** "reported 30 s ago", or "never reported" when the office has no observation (never "reported never reported"). */
-export const reportedText = (iso: string | undefined, now = Date.now()): string =>
-	iso ? `reported ${ageText(iso, now)}` : 'never reported';
+/** "reported 30 s ago", or nothing when the office has sent no observation: never a made-up state. */
+export const reportedText = (iso: string | undefined, now = Date.now()): string | undefined =>
+	iso ? `reported ${ageText(iso, now)}` : undefined;
 
 /** 24-hour date and time for a row, e.g. "18 Nov, 09:12". */
 export const whenText = (iso: string) =>

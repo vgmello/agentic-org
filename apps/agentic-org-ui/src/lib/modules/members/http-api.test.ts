@@ -333,6 +333,9 @@ describe('createHttpMembersApi', () => {
 			total: 1,
 			items: [{ id: 't1', ref: 'ORG-1', title: 'Ship profile abort wiring', status: 'in_progress' }]
 		});
+		// Current work comes only from the office's presence `current_task_id`, never from open assignments.
+		expect(profile.currentTask).toBeUndefined();
+		expect(profile.workingOn).toBeUndefined();
 
 		const aborted = new AbortController();
 		aborted.abort();

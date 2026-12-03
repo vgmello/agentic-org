@@ -35,7 +35,7 @@
 	const linkClass =
 		'rounded-sm font-semibold text-link hover:text-brand-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus';
 	const STALE_MS = 5 * 60_000;
-	const stale = (iso: string | undefined) => !iso || Date.now() - Date.parse(iso) > STALE_MS;
+	const stale = (iso: string | undefined) => !!iso && Date.now() - Date.parse(iso) > STALE_MS;
 
 	// What the header doesn't already say (handle, kind, home team and reports to are there): no fact twice.
 	const details = $derived.by(() => {
@@ -95,7 +95,9 @@
 {#snippet office()}
 	{@const o = p.execution?.office}
 	{#if o}
-		{o.name} · placement generation {o.generation} · {reportedText(o.observedAt)}
+		{o.name} · placement generation {o.generation}{o.observedAt
+			? ` · ${reportedText(o.observedAt)}`
+			: ''}
 		{#if stale(o.observedAt)}<span class="block text-xs/5 text-fg-muted"
 				>Last observed state: the office hasn't reported recently, so this may be out of date.</span
 			>{/if}

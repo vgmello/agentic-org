@@ -65,9 +65,9 @@ describe('placementText', () => {
 		expect(placementText({ kind: 'agent' }, NOW)).toBeUndefined();
 	});
 
-	it('says never reported for an office without an observation', () => {
+	it('invents no report time for an office without an observation', () => {
 		expect(placementText({ kind: 'agent', office: { id: 'o', name: 'Lab' } }, NOW)).toBe(
-			'Runs at Lab · never reported'
+			'Runs at Lab'
 		);
 	});
 
