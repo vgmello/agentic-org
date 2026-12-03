@@ -249,6 +249,12 @@ pub(super) const MSG_READ_OUTPUT: &[Field] = &[
     Field::optional("body", Type::String, "Full message body"),
     Field::optional("state", Type::String, "Updated recipient state"),
     Field::optional("created_at", Type::String, "RFC 3339 UTC timestamp"),
+    Field::optional("attachment_count", Type::Integer, "Attached files"),
+    Field::optional(
+        "attachments",
+        Type::Json,
+        "Attached files (id, filename, mime_type, byte_count); fetch with `file fetch --id`",
+    ),
 ];
 
 pub(super) const MSG_LIST_INPUT: &[Field] = &[
@@ -323,6 +329,11 @@ pub(super) const MSG_LIST_ITEM_FIELDS: &[Field] = &[
         "RFC 3339 UTC time of the thread's latest reply",
     ),
     Field::optional("attachment_count", Type::Integer, "Attached files"),
+    Field::optional(
+        "attachments",
+        Type::Json,
+        "Attached files (id, filename, mime_type, byte_count); fetch with `file fetch --id`",
+    ),
 ];
 
 pub(super) const MSG_DONE_INPUT: &[Field] = &[
