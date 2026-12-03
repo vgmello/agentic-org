@@ -16,7 +16,7 @@ use org_proto::docs::DOC_REF_MAX_BYTES;
 use org_proto::{ApiError, ErrorCode};
 use org_store::{EngineError, Id};
 
-use super::ports::ProjectDocsRead;
+use super::ports::ProjectDocsAccessRead;
 use crate::organization::records::{Employee, EmployeeKind, EmployeeStatus};
 use crate::projects::records::Project;
 
@@ -53,6 +53,27 @@ impl From<ApiError> for Denied {
     }
 }
 
+impl Denied {
+    /// Converts into an `org_store::Refusal` (refusals are recorded; storage errors abort).
+    pub fn into_refusal(self) -> org_store::Refusal {
+        match self {
+            Self::Refused(error) => {
+                org_store::Refusal::rejected(serde_json::to_vec(&error).unwrap_or_default())
+            }
+            Self::Storage(error) => org_store::Refusal::from(error),
+        }
+    }
+
+    /// Decodes a rejected write reply back into an [`ApiError`].
+    pub fn decode_rejection(
+        bytes: &[u8],
+        fallback_code: ErrorCode,
+        fallback_msg: &str,
+    ) -> ApiError {
+        serde_json::from_slice(bytes).unwrap_or_else(|_| ApiError::new(fallback_code, fallback_msg))
+    }
+}
+
 /// The one answer for a project that is missing or that the caller may not see.
 pub const PROJECT_NOT_FOUND: &str = "project not found";
 
@@ -63,7 +84,7 @@ pub fn refused(code: ErrorCode, message: impl Into<String>) -> Denied {
 /// Whether `caller` belongs to `project` for its documentation: any person; an agent only
 /// through its home team's chain (the home team and every team above it) holding the
 /// accountable or a contributing team. A home team whose chain is broken admits nothing.
-pub fn may_see<R: ProjectDocsRead>(
+pub fn may_see<R: ProjectDocsAccessRead>(
     view: &R,
     caller: &Employee,
     project: &Project,
@@ -71,7 +92,7 @@ pub fn may_see<R: ProjectDocsRead>(
     if caller.kind == EmployeeKind::Person {
         return Ok(true);
     }
-    let Some(chain) = view.team_chain(&caller.home_team_id)? else {
+    let Some(chain) = view.docs_team_chain(&caller.home_team_id)? else {
         return Ok(false);
     };
     Ok(chain
@@ -80,9 +101,12 @@ pub fn may_see<R: ProjectDocsRead>(
 }
 
 /// The active employee `caller_id` names, or `not_authorized`.
-pub fn active_caller<R: ProjectDocsRead>(view: &R, caller_id: &str) -> Result<Employee, Denied> {
+pub fn active_caller<R: ProjectDocsAccessRead>(
+    view: &R,
+    caller_id: &str,
+) -> Result<Employee, Denied> {
     let employee = match Id::parse(caller_id) {
-        Ok(id) => view.employee(&id)?,
+        Ok(id) => view.docs_employee(&id)?,
         Err(_) => None,
     };
     match employee {
@@ -100,7 +124,7 @@ pub fn active_caller<R: ProjectDocsRead>(view: &R, caller_id: &str) -> Result<Em
 
 /// Decides whether `caller_id` may `access` the tree of the project `project_ref` names
 /// (UUIDv7, `P-<number>` or slug), on `view`.
-pub fn authorize<R: ProjectDocsRead>(
+pub fn authorize<R: ProjectDocsAccessRead>(
     view: &R,
     caller_id: &str,
     project_ref: &str,
@@ -111,7 +135,7 @@ pub fn authorize<R: ProjectDocsRead>(
     if reference.is_empty() || reference.len() > DOC_REF_MAX_BYTES {
         return Err(refused(ErrorCode::InvalidRequest, "project: required"));
     }
-    let project = match view.resolve_project(reference)? {
+    let project = match view.resolve_docs_project(reference)? {
         Some(project) if may_see(view, &caller, &project)? => project,
         _ => return Err(refused(ErrorCode::NotFound, PROJECT_NOT_FOUND)),
     };
@@ -123,3 +147,6 @@ pub fn authorize<R: ProjectDocsRead>(
     }
     Ok(Authorized { caller, project })
 }
+
+#[cfg(test)]
+mod tests;

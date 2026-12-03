@@ -10,6 +10,7 @@ import { unavailableCall } from '$lib/platform/unavailable-api';
 import type { OrgSnapshot } from '$lib/proto';
 import type { AssignableTask, WorkRow, WorkState } from '$lib/modules/members';
 import type { ProjectRow } from '$lib/modules/projects/types';
+import type { PrivateNote } from '../../../src/lib/modules/workitems/private-note-types';
 import type { WorkItemsApi } from '../../../src/lib/modules/workitems/api';
 import { OUTCOME_UNKNOWN, canAllowOnce } from '../../../src/lib/modules/workitems/budget';
 import { normalizeRef } from '../../../src/lib/modules/workitems/present';
@@ -21,7 +22,6 @@ import type {
 	Choices,
 	Comment,
 	EmployeeRef,
-	PrivateNote,
 	ProjectChoice,
 	TaskBudget,
 	TaskCost,
@@ -33,6 +33,7 @@ import type {
 	Viewer,
 	WhyLink
 } from '../../../src/lib/modules/workitems/types';
+import { resolveFakeAttachmentMeta } from '../attachments-store';
 import { mockMode, POC_ORG_ID } from '../mock-mode';
 import { pocOrgSnapshot, pocUsageRecords, pocWorkItems } from '../poc-dataset';
 import seedData from '../data/workitems/tasks.json' with { type: 'json' };
@@ -58,6 +59,8 @@ interface StoredTask {
 const stores = new Map<string, Map<string, StoredTask>>();
 const archivedTeamIds = new Set<string>();
 const createdOps = new Map<string, { id: string; ref: string }>();
+const commentOps = new Set<string>();
+const addToExistingOps = new Map<string, { ref: string }>();
 const budgetOps = new Map<string, { state: 'applied' | 'not_applied'; reason?: string }>();
 const noteOps = new Map<string, PrivateNote | 'deleted' | 'published'>();
 let nextSeq = 60;
@@ -65,6 +68,44 @@ let conflictedOnce = false;
 let noteConflictedOnce = false;
 let budgetUnknownOnce = false;
 let createUnknownOnce = false;
+let commentUnavailableOnce = false;
+let commentDetailUnavailableFor: string | undefined;
+let attachmentReplay: { operationId: string; ids: string[]; attempts: number } | undefined;
+let heldCommentReplay: { taskId: string; reopened: boolean; refuse: () => void } | undefined;
+
+async function failUnavailableAttachmentReplay(
+	operationId: string | undefined,
+	ids: string[] | undefined,
+	taskId?: string
+) {
+	const waitForRemount = taskId && on('attachment-replay-remount');
+	if ((!on('attachment-replay-missing') && !waitForRemount) || !operationId || !ids) return;
+	if (!attachmentReplay) {
+		attachmentReplay = { operationId, ids, attempts: 0 };
+		throw fail('unavailable', 'Connection dropped before the write was dispatched.');
+	}
+	if (operationId === attachmentReplay.operationId) {
+		if (JSON.stringify(ids) !== JSON.stringify(attachmentReplay.ids))
+			throw fail('conflict', 'The original upload IDs changed.');
+		const refusal = fail('not_found', 'Attachment unavailable.', {
+			unavailableAttachmentId: attachmentReplay.ids[0]
+		});
+		if (waitForRemount) {
+			commentDetailUnavailableFor = taskId;
+			return new Promise<never>((_, reject) => {
+				heldCommentReplay = { taskId, reopened: false, refuse: () => reject(refusal) };
+			});
+		}
+		if (attachmentReplay.attempts++ === 0) throw fail('not_found', 'Not found.');
+		throw refusal;
+	}
+	if (
+		ids.length !== 2 ||
+		ids.includes(attachmentReplay.ids[0]) ||
+		!ids.includes(attachmentReplay.ids[1])
+	)
+		throw fail('conflict', 'Only the unavailable attachment should have been replaced.');
+}
 
 function checklistCount(steps: ChecklistStep[]) {
 	return {
@@ -235,6 +276,7 @@ function buildSeedStore(): Map<string, StoredTask> {
 			type: raw.type as TaskDetail['type'],
 			title: raw.title,
 			description: raw.description,
+			labels: [],
 			status: raw.status as TaskDetail['status'],
 			priority: raw.priority as TaskDetail['priority'],
 			severity: raw.severity as TaskDetail['severity'],
@@ -313,7 +355,13 @@ const usePoc = (organizationId: string) => organizationId === POC_ORG_ID;
 const STORAGE_PREFIX = 'agentic-org.mock.workitems.v1.';
 const canPersist = () => {
 	const mode = mockMode().trim();
-	return mode === '' || mode === 'poc' || mode === 'default';
+	return (
+		mode === '' ||
+		mode === 'poc' ||
+		mode === 'default' ||
+		mode === 'add-existing-unavailable' ||
+		mode === 'attachment-replay-missing'
+	);
 };
 const entryOrg = new WeakMap<StoredTask, string>();
 
@@ -544,6 +592,7 @@ function buildPocStore(): Map<string, StoredTask> {
 			type: itemType,
 			title: w.title,
 			description,
+			labels: [],
 			status,
 			priority: itemPriority,
 			severity: itemSeverity,
@@ -1009,6 +1058,12 @@ async function loadChoices(organizationId: string): Promise<Choices> {
 	};
 }
 
+// Preserve the shell document when a pending capture blocks pointer navigation.
+export async function gotoWorkTestRoute(path: string) {
+	const { goto } = await import('$app/navigation');
+	await goto(path);
+}
+
 export const workItemsApi: WorkItemsApi = {
 	async queue(organizationId, scope) {
 		await readGate();
@@ -1042,6 +1097,18 @@ export const workItemsApi: WorkItemsApi = {
 	async task(organizationId, ref) {
 		await readGate();
 		const entry = findEntry(organizationId, ref);
+		if (entry.detail.id === commentDetailUnavailableFor) {
+			commentDetailUnavailableFor = undefined;
+			throw fail('internal', 'Temporary work item read failure.');
+		}
+		if (heldCommentReplay?.taskId === entry.detail.id) {
+			// Leave the replay pending through the first successful read that remounts the editor.
+			if (heldCommentReplay.reopened) {
+				const { refuse } = heldCommentReplay;
+				heldCommentReplay = undefined;
+				refuse();
+			} else heldCommentReplay.reopened = true;
+		}
 		syncDerived(entry);
 		const detail = structuredClone(entry.detail);
 		if (on('viewer')) {
@@ -1083,6 +1150,7 @@ export const workItemsApi: WorkItemsApi = {
 	async create(organizationId, draft) {
 		const prior = createdOps.get(draft.operationId);
 		if (prior) return prior;
+		await failUnavailableAttachmentReplay(draft.operationId, draft.attachmentIds);
 		await writeGate();
 		const choices = await loadChoices(organizationId);
 		const project = draft.projectId
@@ -1114,6 +1182,7 @@ export const workItemsApi: WorkItemsApi = {
 			type: draft.type,
 			title: draft.title.trim(),
 			description: draft.description.trim(),
+			labels: draft.labels ?? [],
 			status: 'todo',
 			priority: draft.priority,
 			severity: draft.type === 'bug' ? draft.severity : null,
@@ -1244,9 +1313,12 @@ export const workItemsApi: WorkItemsApi = {
 
 		const result = { id, ref };
 		createdOps.set(draft.operationId, result);
-		if (on('create-unknown') && !createUnknownOnce) {
+		if ((on('create-unknown') || on('create-unavailable')) && !createUnknownOnce) {
 			createUnknownOnce = true;
-			throw fail(OUTCOME_UNKNOWN, 'Connection dropped before create was confirmed.');
+			throw fail(
+				on('create-unavailable') ? 'unavailable' : OUTCOME_UNKNOWN,
+				'Connection dropped before create was confirmed.'
+			);
 		}
 		return result;
 	},
@@ -1261,16 +1333,27 @@ export const workItemsApi: WorkItemsApi = {
 
 	async addToExisting(organizationId, taskId, change) {
 		await writeGate();
+		const prior = addToExistingOps.get(change.operationId);
+		if (prior) return prior;
+		await failUnavailableAttachmentReplay(change.operationId, change.attachmentIds);
 		const entry = findEntry(organizationId, taskId);
+		const author = actorFor(organizationId);
+		const attachments = resolveFakeAttachmentMeta(organizationId, change.attachmentIds, author.id);
 		entry.detail.comments.push({
 			id: newId(),
 			kind: 'comment',
-			author: actorFor(organizationId),
+			author,
 			at: nowIso(),
-			body: change.text
+			body: change.text,
+			...(attachments.length ? { attachments } : {})
 		});
 		pushEvent(entry, 'comment', 'added a shared comment from duplicate report');
-		return { ref: entry.detail.ref };
+		const result = { ref: entry.detail.ref };
+		addToExistingOps.set(change.operationId, result);
+		if (on('add-existing-unavailable')) {
+			throw fail('unavailable', 'Connection dropped before comment was confirmed.');
+		}
+		return result;
 	},
 
 	async setStatus(organizationId, taskId, change) {
@@ -1310,6 +1393,19 @@ export const workItemsApi: WorkItemsApi = {
 		}
 		entry.detail.priority = change.priority;
 		pushEvent(entry, 'priority', `changed priority to ${change.priority}`);
+	},
+
+	async setLabels(organizationId, taskId, change) {
+		await writeGate();
+		const entry = findEntry(organizationId, taskId);
+		if (change.expectedRevision !== entry.detail.revision) {
+			throw fail(
+				'conflict',
+				'This work item changed while you were updating it. Reload and try again.'
+			);
+		}
+		entry.detail.labels = change.labels;
+		pushEvent(entry, 'labels', `set labels to ${change.labels.join(', ') || 'none'}`);
 	},
 
 	async edit(organizationId, taskId, change) {
@@ -1453,17 +1549,33 @@ export const workItemsApi: WorkItemsApi = {
 		syncDerived(entry);
 	},
 
-	async comment(organizationId, taskId, body) {
+	async comment(organizationId, taskId, body, options) {
+		const operationId = options?.operationId;
+		if (operationId && commentOps.has(operationId)) return;
+		await failUnavailableAttachmentReplay(operationId, options?.attachmentIds, taskId);
 		await writeGate();
 		const entry = findEntry(organizationId, taskId);
+		const author = actorFor(organizationId);
+		const attachments = resolveFakeAttachmentMeta(
+			organizationId,
+			options?.attachmentIds,
+			author.id
+		);
 		entry.detail.comments.push({
 			id: newId(),
 			kind: 'comment',
-			author: actorFor(organizationId),
+			author,
 			at: nowIso(),
-			body
+			body,
+			...(attachments.length ? { attachments } : {})
 		});
 		pushEvent(entry, 'comment', 'posted a shared comment');
+		if (operationId) commentOps.add(operationId);
+		if (on('comment-unavailable') && !commentUnavailableOnce) {
+			commentUnavailableOnce = true;
+			commentDetailUnavailableFor = entry.detail.id;
+			throw fail('unavailable', 'Connection dropped before comment was confirmed.');
+		}
 	},
 
 	async notes(organizationId, taskId) {

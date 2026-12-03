@@ -91,13 +91,17 @@ pub mod ask;
 pub mod attachments;
 pub mod budgets;
 pub mod chat;
+pub mod copilot;
 pub mod costs;
+pub mod delivery;
 pub mod directory;
 pub mod docs;
 pub mod external_auth;
 pub mod federation;
+pub mod feed_position;
 pub mod frame;
 pub mod git;
+pub mod github;
 pub mod hiring;
 pub mod inbox;
 pub mod location;
@@ -107,18 +111,22 @@ pub mod private_notes;
 pub mod processes;
 pub mod projects;
 pub mod providers;
+pub mod resume;
 pub mod retired;
 pub mod reviews;
 pub mod rfc3339;
+pub mod runtimes;
 pub mod search;
 pub mod sessions;
 pub mod tasks;
+pub mod telemetry;
 pub mod tess;
 pub mod tz;
 pub mod web;
 
 mod call;
 mod calls;
+mod conflict;
 mod error;
 mod events;
 mod name;
@@ -136,7 +144,10 @@ pub use calls::{
     OrganizationList, Subscribe, SubscribeParams,
 };
 pub use directory::ManagedHome;
-pub use error::{ApiError, CallError, ErrorCode, ErrorHint};
+pub use error::{
+    ApiError, CallError, ConflictDetail, ConflictEvent, ConflictSummary, ErrorCode, ErrorHint,
+    CONFLICT_MAX_EVENTS, CONFLICT_MAX_EVENTS_BYTES,
+};
 pub use events::{EventKind, OfficeStatusChanged, OfficeStatusChangedData, OrganizationCreated};
 pub use name::{NameError, OrganizationName};
 pub use operation::{OperationGet, OperationGetParams, OperationKind, OperationOutcome};
@@ -145,10 +156,10 @@ pub use org::{
     AgentProfile, AgentProfileInput, AgentRuntime, AgentStatus, Area, CommandAccepted,
     CommandStatus, GithubRepo, Member, MemberKind, OrgChange, OrgChanged, OrgChangedData,
     OrgRejected, OrgRejectedData, OrgSnapshot, OrgSnapshotCall, Position, Project,
-    ProjectCreateTeam, ProjectRepo, ProjectSummary, ProjectTeam, RepoHost, RepoSpec, RunMode,
-    Schedule, Team, AGENT_HOME_MAX_BYTES, AGENT_MESSAGING_NAME_MAX_CHARS, AGENT_TEXT_MAX_CHARS,
-    AGENT_TIME_ZONE_MAX_CHARS, AREA_NAME_MAX_CHARS, ID_MAX_CHARS, MEMBER_ID_CHARS, OFFICE_HANDLE,
-    OWNER_HANDLE, PROJECT_DESCRIPTION_MAX_CHARS, PROJECT_KEY_MAX_CHARS, RESERVED_BRANCH_PREFIXES,
+    ProjectCreateTeam, ProjectRepo, ProjectSummary, ProjectTeam, RepoHost, RepoSpec, RunMode, Team,
+    AGENT_HOME_MAX_BYTES, AGENT_MESSAGING_NAME_MAX_CHARS, AGENT_TEXT_MAX_CHARS,
+    AREA_NAME_MAX_CHARS, ID_MAX_CHARS, MEMBER_ID_CHARS, OFFICE_HANDLE, OWNER_HANDLE,
+    PROJECT_DESCRIPTION_MAX_CHARS, PROJECT_KEY_MAX_CHARS, RESERVED_BRANCH_PREFIXES,
     RESERVED_PROJECT_KEYS, RUN_HANDLE_PREFIX,
 };
 pub use principal::{

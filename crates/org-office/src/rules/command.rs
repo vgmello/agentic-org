@@ -82,15 +82,19 @@ impl OrgCommand {
                 .as_bool()
                 .ok_or_else(|| invalid("dry_run must be a boolean"))?,
         };
+        // `dry_run` is a request flag, not a command field: the params refuse unknown fields.
+        let mut patched = request.clone();
+        if let Some(obj) = patched.params.as_object_mut() {
+            obj.remove("dry_run");
+        }
         if !dry_run {
-            return Self::parse(request).map(|opt| {
+            return Self::parse(&patched).map(|opt| {
                 opt.map(|command| ParsedOrgCommand {
                     command,
                     dry_run: false,
                 })
             });
         }
-        let mut patched = request.clone();
         if let Some(obj) = patched.params.as_object_mut() {
             match obj.get("command_id") {
                 None => {

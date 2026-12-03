@@ -39,32 +39,32 @@ impl std::error::Error for RecordError {}
 
 /// `value` as compact JSON with the keys of every object in byte order, whatever order the
 /// map itself keeps: a file's bytes do not depend on how `serde_json` was built.
-fn write_value(out: &mut String, value: &Value) {
+fn write_value(out: &mut Vec<u8>, value: &Value) {
     match value {
         Value::Object(fields) => {
-            out.push('{');
+            out.push(b'{');
             for (i, (key, value)) in sorted(fields).into_iter().enumerate() {
                 if i > 0 {
-                    out.push(',');
+                    out.push(b',');
                 }
-                out.push_str(&Value::from(key.as_str()).to_string());
-                out.push(':');
+                serde_json::to_writer(&mut *out, key).expect("an object key serializes");
+                out.push(b':');
                 write_value(out, value);
             }
-            out.push('}');
+            out.push(b'}');
         }
         Value::Array(items) => {
-            out.push('[');
+            out.push(b'[');
             for (i, item) in items.iter().enumerate() {
                 if i > 0 {
-                    out.push(',');
+                    out.push(b',');
                 }
                 write_value(out, item);
             }
-            out.push(']');
+            out.push(b']');
         }
         // A scalar always serializes: its numbers are finite.
-        scalar => out.push_str(&scalar.to_string()),
+        scalar => serde_json::to_writer(out, scalar).expect("a JSON scalar serializes"),
     }
 }
 
@@ -75,19 +75,23 @@ fn sorted(fields: &Fields) -> Vec<(&String, &Value)> {
 }
 
 pub fn encode(fields: &Fields) -> Vec<u8> {
-    let mut out = String::new();
+    let mut out = Vec::new();
     for (key, value) in sorted(fields) {
-        out.push_str(key);
-        out.push_str(": ");
+        out.extend_from_slice(key.as_bytes());
+        out.extend_from_slice(b": ");
         write_value(&mut out, value);
-        out.push('\n');
+        out.push(b'\n');
     }
-    out.into_bytes()
+    out
 }
 
 /// Canonical deterministic compact JSON with keys sorted in byte order.
 pub fn canonical_json(value: &Value) -> String {
-    let mut out = String::new();
+    String::from_utf8(canonical_json_bytes(value)).expect("the JSON encoder writes UTF-8")
+}
+
+pub(crate) fn canonical_json_bytes(value: &Value) -> Vec<u8> {
+    let mut out = Vec::new();
     write_value(&mut out, value);
     out
 }
@@ -308,9 +312,18 @@ mod tests {
         );
         // The same bytes `serde_json` writes for a sorted map.
         let sorted: std::collections::BTreeMap<_, _> = outer.iter().collect();
-        let mut plain = String::new();
-        write_value(&mut plain, &Value::Object(outer.clone()));
-        assert_eq!(plain, serde_json::to_string(&sorted).unwrap());
+        assert_eq!(
+            canonical_json(&Value::Object(outer.clone())),
+            serde_json::to_string(&sorted).unwrap()
+        );
+    }
+
+    #[test]
+    fn canonical_bytes_keep_scalar_and_key_escaping() {
+        let value = json!({"é": null, "quote\"": [-12, true, "\n雪\\", 1.25], "a\t": "\u{1}"});
+        let expected = r#"{"a\t":"\u0001","quote\"":[-12,true,"\n雪\\",1.25],"é":null}"#;
+        assert_eq!(canonical_json_bytes(&value), expected.as_bytes());
+        assert_eq!(canonical_json(&value), expected);
     }
 
     #[test]

@@ -1,49 +1,55 @@
 <script lang="ts">
 	import ExecutiveCommandBar from '$lib/platform/shell/ExecutiveCommandBar.svelte';
 	import ExecutiveSidebar from '$lib/platform/shell/ExecutiveSidebar.svelte';
-	import MobileNavigation from '$lib/platform/shell/MobileNavigation.svelte';
+	import MobileHeaderBar from '$lib/platform/shell/MobileHeaderBar.svelte';
 	import ShortcutsDialog from '$lib/platform/shell/ShortcutsDialog.svelte';
-	import { provideNotifications } from '$lib/platform/shell/notifications.svelte';
-	import HomeScrollHint from '$lib/modules/home/features/HomeScrollHint.svelte';
+	import { SidebarDockController } from '$lib/platform/shell/sidebar-dock.svelte';
+	import { provideNotifications } from '$lib/platform/workspace/notifications.svelte';
+	import { personPanel } from '$lib/platform/workspace/person-panel.svelte';
 	import TessPanel from '$lib/modules/tess/TessPanel.svelte';
 	import { createHttpTessApi } from '$lib/modules/tess/api';
 	import { provideTessPanel, TessPanelState } from '$lib/modules/tess/tess-panel.svelte';
-	import { uiPrefs } from '$lib/platform/shell/ui-preferences.svelte';
+	import { uiPrefs } from '$lib/platform/workspace/ui-preferences.svelte';
+	import { captureOverlayOpener } from '$lib/components/focus';
 	import LiveBanner from '$lib/components/LiveBanner.svelte';
 	import { Toaster } from '$lib/components/ui/sonner';
 
 	import { onDestroy, onMount, untrack } from 'svelte';
 	import { afterNavigate, goto, invalidate } from '$app/navigation';
+	import { resolve } from '$app/paths';
 	import { selectDesktopSection } from '$lib/platform/shell/desktop-navigation';
 	import { navigating, page } from '$app/state';
-	import { inboxApi } from '$lib/modules/inbox/api';
 	import { clearInboxDeviceComments } from '$lib/modules/inbox/device-comments';
 	import { orgApi } from '$lib/modules/organization/api';
 	import { noteChanged } from '$lib/modules/organization/live';
 	import { liveState } from '$lib/modules/organization/live-state.svelte';
 	import { areaFor } from '$lib/nav';
 	import { appSession } from '$lib/platform/auth/app-session.svelte';
-	import { focusDestinationHeading } from '$lib/platform/shell/focus-destination';
-	import { noteModalBackNavigation } from '$lib/platform/shell/modal-back';
+	import { focusDestinationHeading } from '$lib/platform/workspace/focus-destination';
+	import { noteModalBackNavigation } from '$lib/platform/workspace/modal-back';
 	import { NavKeyController } from '$lib/platform/shell/nav-keys.svelte';
 	import {
 		createScopedSearchHost,
 		setScopedSearchContext
-	} from '$lib/platform/shell/scoped-search.svelte';
-	import { provideShellAi, type ShellAiAskOptions } from '$lib/platform/shell/shell-ai';
-	import { provideShellCommand } from '$lib/platform/shell/shell-command';
+	} from '$lib/platform/workspace/scoped-search.svelte';
+	import { provideShellAi, type ShellAiAskOptions } from '$lib/platform/workspace/shell-ai';
+	import { provideShellCommand } from '$lib/platform/workspace/shell-command';
 	import { provideShellData } from '$lib/platform/shell/shell-data.svelte';
 	import { provideDraftStore } from '$lib/modules/messaging/drafts/context';
+	import { provideWorkDrafts } from '$lib/modules/workitems/features/work-drafts-context';
 	import { officesApi } from '$lib/modules/offices/api';
 	import { layerOffices } from '$lib/modules/offices/layer';
+	import type PersonSidePanelType from '$lib/modules/shell/features/person-panel/PersonSidePanel.svelte';
+	import type { PersonPanelDataSource } from '$lib/modules/shell/features/person-panel/types';
 
 	let { data, children } = $props();
 	const organizationId = $derived(data.connection.organization.id);
 	const isHome = $derived(page.url.pathname === '/home');
+	const isChat = $derived(page.url.pathname === '/chat' || page.url.pathname.startsWith('/chat/'));
 	const chatDrafts = provideDraftStore(() => organizationId);
 	$effect.pre(() => chatDrafts.syncScope());
 	onDestroy(() => chatDrafts.dispose());
-
+	const workDrafts = provideWorkDrafts(() => organizationId);
 	const tessPanel = provideTessPanel(
 		new TessPanelState(
 			createHttpTessApi({
@@ -55,7 +61,9 @@
 		)
 	);
 	$effect(() => {
+		workDrafts.sync();
 		tessPanel.setOrganization(organizationId);
+		personPanel.setOrganization(organizationId);
 	});
 	onDestroy(() => tessPanel.dispose());
 	const stopCommentCleanup = appSession.onSessionEnded(() => clearInboxDeviceComments());
@@ -63,6 +71,49 @@
 	provideNotifications();
 	let shortcutsOpen = $state(false);
 	let commandBar = $state<ReturnType<typeof ExecutiveCommandBar> | undefined>();
+
+	let PersonPanel = $state.raw<typeof PersonSidePanelType | undefined>(undefined);
+	let personPanelSource = $state.raw<PersonPanelDataSource | undefined>(undefined);
+	let personPanelLoading = false;
+	function fallbackToMemberRoute() {
+		if (leaving || PersonPanel) return;
+		const fallbackId = personPanel.memberId;
+		personPanel.close(false);
+		if (fallbackId) {
+			void goto(resolve(`/members/${encodeURIComponent(fallbackId)}` as '/teams/members'));
+		}
+	}
+
+	async function ensurePersonPanelLoaded() {
+		if ((PersonPanel && personPanelSource) || personPanelLoading) return;
+		personPanelLoading = true;
+		try {
+			const [panelMod, sourceMod] = await Promise.all([
+				import('$lib/modules/shell/features/person-panel/PersonSidePanel.svelte'),
+				import('$lib/platform/shell/person-panel-source')
+			]);
+			if (!leaving) {
+				PersonPanel = panelMod.default;
+				personPanelSource = sourceMod.createPersonPanelDataSource(() =>
+					shellData.personPanelContext()
+				);
+			}
+		} catch {
+			fallbackToMemberRoute();
+		} finally {
+			personPanelLoading = false;
+		}
+	}
+	const stopPersonPanelSession = personPanel.bindSessionEnd((cb) => appSession.onSessionEnded(cb));
+	const stopPersonPanelOpen = personPanel.onOpen(() => {
+		if (!personPanel.opener) personPanel.captureOpener(captureOverlayOpener());
+		void ensurePersonPanelLoaded();
+	});
+	onDestroy(() => {
+		stopPersonPanelSession();
+		stopPersonPanelOpen();
+		personPanel.close(false);
+	});
 
 	provideShellCommand({
 		openPalette(prefill?: string) {
@@ -123,7 +174,8 @@
 		const routeChanged = move.from?.url?.pathname !== move.to?.url?.pathname;
 		if (routeChanged) {
 			navKeys.cancel(false);
-			mobileMenuOpen = false;
+			if (move.type !== 'popstate') mobileMenuOpen = false;
+			personPanel.close(false);
 			tessPanel.noteRouteChange();
 		}
 		if (routeChanged && !move.to?.url?.hash && mainEl) {
@@ -140,18 +192,12 @@
 	let desktopNavigation = $state<HTMLDivElement | null>(null);
 	let mainEl = $state<HTMLElement | null>(null);
 	let mobileMenuOpen = $state(false);
-	let sidebarHovered = $state(false);
-	let sidebarFocused = $state(false);
-	let sidebarMenuOpen = $state(false);
-	let sidebarHoverTimer: ReturnType<typeof setTimeout> | undefined;
-	let sidebarFocusTimer: ReturnType<typeof setTimeout> | undefined;
 	const navKeys = new NavKeyController({
 		onSidebarOpen() {
 			if (typeof window !== 'undefined' && window.innerWidth < 640) {
 				mobileMenuOpen = true;
-			} else if (uiPrefs.navCollapsed) {
-				clearTimeout(sidebarFocusTimer);
-				sidebarFocused = true;
+			} else {
+				sidebarDock.openForKeyMode();
 			}
 		},
 		onSidebarCancel() {
@@ -160,77 +206,17 @@
 			}
 		}
 	});
-	const sidebarPinned = $derived(!uiPrefs.navCollapsed);
-	const sidebarCollapsed = $derived(
-		uiPrefs.navCollapsed &&
-			!sidebarHovered &&
-			!sidebarFocused &&
-			!sidebarMenuOpen &&
-			navKeys.mode !== 'sidebar'
-	);
-
-	function handleSidebarMenuOpenChange(open: boolean) {
-		clearTimeout(sidebarFocusTimer);
-		sidebarMenuOpen = open;
-		if (!open) {
-			// Recompute focus containment after Bits UI focus restoration or outside click settles
-			// without cancelling any pending pointer-leave collapse timer.
-			const syncFocus = () => {
-				if (sidebarMenuOpen) return;
-				const active = document.activeElement;
-				sidebarFocused = Boolean(active instanceof Node && desktopNavigation?.contains(active));
-			};
-			queueMicrotask(syncFocus);
-			requestAnimationFrame(syncFocus);
-		}
-	}
-
-	function handleSidebarEnter() {
-		clearTimeout(sidebarHoverTimer);
-		sidebarHovered = true;
-	}
-	function handleSidebarLeave() {
-		clearTimeout(sidebarHoverTimer);
-		sidebarHoverTimer = setTimeout(() => {
-			sidebarHovered = false;
-		}, 240);
-	}
-	function handleSidebarFocusIn(event: FocusEvent) {
-		const target = event.target;
-		if (target instanceof HTMLElement && target.matches(':focus-visible')) {
-			clearTimeout(sidebarFocusTimer);
-			sidebarFocused = true;
-		}
-	}
-	function handleSidebarFocusOut(event: FocusEvent) {
-		if (sidebarMenuOpen) return;
-		const next = event.relatedTarget;
-		if (next instanceof Node && desktopNavigation?.contains(next)) return;
-		clearTimeout(sidebarFocusTimer);
-		sidebarFocusTimer = setTimeout(() => {
-			if (!sidebarMenuOpen) sidebarFocused = false;
-		}, 160);
-	}
-	function toggleSidebarPin() {
-		clearTimeout(sidebarHoverTimer);
-		clearTimeout(sidebarFocusTimer);
-		uiPrefs.toggleNavCollapsed();
-		if (uiPrefs.navCollapsed) {
-			sidebarHovered = false;
-			sidebarFocused = false;
-		}
-	}
-	onDestroy(() => {
-		clearTimeout(sidebarHoverTimer);
-		clearTimeout(sidebarFocusTimer);
+	const sidebarDock = new SidebarDockController({
+		isSidebarKeyMode: () => navKeys.mode === 'sidebar'
 	});
+	onDestroy(() => sidebarDock.dispose());
 
 	const shellData = provideShellData({
 		getOrganizationId: () => organizationId,
 		getBaseOffices: () => data.connection.organization.offices,
-		loadOffices: (id, baseOffices) =>
+		loadOffices: (id, baseOffices, signal) =>
 			officesApi
-				.overview(id)
+				.overview(id, signal)
 				.then((overview) => layerOffices(baseOffices, overview))
 				.catch(() => baseOffices)
 	});
@@ -265,9 +251,6 @@
 	const liveNotices: Record<string, number> = {};
 	let retryTimer: ReturnType<typeof setTimeout> | undefined;
 	const showPaused = $derived(liveState.paused[organizationId] === true || cannotListen);
-	$effect(() => {
-		if (!showPaused) retrying = false;
-	});
 
 	let stop: (() => void) | undefined;
 	function listen() {
@@ -276,6 +259,7 @@
 				if (notice.kind === 'live') {
 					liveNotices[notice.organization_id] = (liveNotices[notice.organization_id] ?? 0) + 1;
 					liveState.paused[notice.organization_id] = !notice.live;
+					if (notice.live && notice.organization_id === organizationId) retrying = false;
 				} else if (notice.organization_id === organizationId) noteChanged(notice, reload);
 			})
 			.then((unlisten) => {
@@ -283,6 +267,7 @@
 				else {
 					stop = unlisten;
 					cannotListen = false;
+					retrying = false;
 					listening = true;
 				}
 			})
@@ -309,24 +294,6 @@
 		if (cannotListen) listen();
 		void orgApi.retryFeed(organizationId).catch(() => undefined);
 	}
-	$effect(() => {
-		const id = organizationId;
-		let cancelled = false;
-		let stopInbox: (() => void) | undefined;
-		void inboxApi
-			.subscribe(id, () => {
-				if (!cancelled && !leaving) void shellData.refresh();
-			})
-			.then((unsub) => {
-				if (cancelled || leaving) unsub();
-				else stopInbox = unsub;
-			})
-			.catch(() => undefined);
-		return () => {
-			cancelled = true;
-			stopInbox?.();
-		};
-	});
 
 	onMount(() => {
 		listen();
@@ -338,8 +305,9 @@
 	});
 </script>
 
-<!-- The app fills the window edge to edge. -->
-<div class="exec-canvas fixed inset-0 overflow-hidden" {@attach navKeys.attach}>
+<!-- The app fills the window edge to edge. At 200% text (32px root), 960–1279px viewports (< 40rem)
+  reflow the sidebar to a 4rem (128px) rail so page content stays >= 400px without horizontal scroll (SHELL-30). -->
+<div class="exec-canvas fixed inset-0 @container overflow-hidden" {@attach navKeys.attach}>
 	<div class="cozy-room" aria-hidden="true">
 		<div class="cozy-alcove"></div>
 		<div class="cozy-credenza"></div>
@@ -349,46 +317,59 @@
 	<div class="cozy-shell" aria-hidden="true"></div>
 	<div
 		bind:this={desktopNavigation}
+		{@attach sidebarDock.attachReflow}
 		class={[
-			'fixed inset-y-0 z-40 hidden flex-col transition-[width] duration-300 ease-out min-[640px]:flex',
-			sidebarCollapsed ? 'w-[68px]' : 'w-[264px]'
+			'fixed inset-y-0 z-40 hidden flex-col overflow-clip transition-[width] duration-300 ease-out motion-reduce:transition-none min-[640px]:flex @max-[40rem]:transition-none',
+			sidebarDock.collapsed ? 'w-[68px]' : 'w-16 @min-[40rem]:w-[264px]'
 		]}
 	>
 		<ExecutiveSidebar
 			connection={data.connection}
 			needsYouCount={shellData.needsYouCount}
 			projects={shellData.snapshot?.projects ?? []}
-			collapsed={sidebarCollapsed}
-			pinned={sidebarPinned}
+			workItems={shellData.workItems}
+			inboxItems={shellData.inboxItems}
+			projectTeams={shellData.validProjectTeams}
+			projectHealthById={shellData.projectHealthById}
+			collapsed={sidebarDock.collapsed || sidebarDock.textReflowRail}
+			pinned={sidebarDock.pinned}
 			tessOpen={tessPanel.open}
 			offline={showPaused}
 			onOpenSearch={() => commandBar?.openPalette()}
 			onToggleTess={() => tessPanel.toggle(uiPrefs.showTessPill)}
-			onToggleCollapse={toggleSidebarPin}
-			onMenuOpenChange={handleSidebarMenuOpenChange}
-			onPointerEnter={handleSidebarEnter}
-			onPointerLeave={handleSidebarLeave}
-			onFocusIn={handleSidebarFocusIn}
-			onFocusOut={handleSidebarFocusOut}
+			onToggleCollapse={() => sidebarDock.togglePin()}
+			onMenuOpenChange={(open) => sidebarDock.onMenuOpenChange(open, desktopNavigation)}
+			onPointerEnter={() => sidebarDock.onPointerEnter()}
+			onPointerLeave={() => sidebarDock.onPointerLeave()}
+			onFocusIn={(event) => sidebarDock.onFocusIn(event, desktopNavigation)}
+			onFocusOut={(event) => sidebarDock.onFocusOut(event, desktopNavigation)}
 			onNavigate={(event, href) => selectDesktopSection(event, href, goto)}
 		/>
 	</div>
 	<div
 		class={[
-			'exec-shell-main exec-legacy-compat relative z-10 flex h-full flex-col overflow-hidden transition-[padding] duration-300 ease-out',
-			sidebarCollapsed ? 'min-[640px]:pl-[68px]' : 'min-[640px]:pl-[264px]'
+			'exec-shell-main exec-legacy-compat relative z-10 flex h-full flex-col overflow-hidden transition-[padding] duration-300 ease-out motion-reduce:transition-none @max-[40rem]:transition-none',
+			sidebarDock.collapsed
+				? 'min-[640px]:pl-[68px]'
+				: 'min-[640px]:pl-16 min-[640px]:@min-[40rem]:pl-[264px]'
 		]}
 	>
-		<div data-shell-header class="flex shrink-0 items-center gap-2 px-4 min-[640px]:hidden">
-			<MobileNavigation
-				bind:open={mobileMenuOpen}
-				connection={data.connection}
-				needsYouCount={shellData.needsYouCount}
-				projects={shellData.snapshot?.projects ?? []}
-				onWiden={focusDesktopNavigation}
-			/>
-			<span class="text-sm font-semibold">{areaFor(page.url.pathname) ?? 'Agentic Org'}</span>
-		</div>
+		<MobileHeaderBar
+			bind:open={mobileMenuOpen}
+			areaLabel={areaFor(page.url.pathname) ?? 'Agentic Org'}
+			connection={data.connection}
+			needsYouCount={shellData.needsYouCount}
+			projects={shellData.snapshot?.projects ?? []}
+			workItems={shellData.workItems}
+			inboxItems={shellData.inboxItems}
+			projectTeams={shellData.validProjectTeams}
+			projectHealthById={shellData.projectHealthById}
+			tessOpen={tessPanel.open}
+			offline={showPaused}
+			onOpenSearch={() => commandBar?.openPalette()}
+			onToggleTess={() => tessPanel.toggle(uiPrefs.showTessPill)}
+			onWiden={focusDesktopNavigation}
+		/>
 		<ExecutiveCommandBar
 			bind:this={commandBar}
 			connection={data.connection}
@@ -405,9 +386,6 @@
 		/>
 		<div class="relative flex min-h-0 flex-1 flex-row overflow-hidden">
 			<div class="relative flex min-h-0 min-w-0 flex-1 flex-col">
-				{#if isHome}
-					<HomeScrollHint scrollContainer={mainEl} />
-				{/if}
 				<main
 					bind:this={mainEl}
 					tabindex="-1"
@@ -417,14 +395,35 @@
 					{#if showPaused}<div class="shrink-0">
 							<LiveBanner
 								loadedAt={liveState.loadedAt[organizationId]}
-								{retrying}
+								retrying={retrying && showPaused}
 								onretry={retry}
 							/>
 						</div>{/if}
+					{#if isChat}
+						<h1 id="shell-page-title" tabindex="-1" class="sr-only focus:outline-none">Chat</h1>
+					{/if}
 					{@render children()}
 				</main>
 			</div>
 		</div>
+		{#if PersonPanel && personPanelSource}
+			{@const PanelComp = PersonPanel}
+			<PanelComp
+				open={personPanel.isOpen}
+				memberId={personPanel.memberId}
+				openSeq={personPanel.openSeq}
+				opener={personPanel.opener}
+				restoreFocusOnClose={personPanel.restoreFocusOnClose}
+				{organizationId}
+				snapshot={shellData.snapshot}
+				source={personPanelSource}
+				onClose={(restore) => personPanel.close(restore)}
+				onMessageMember={(id) => {
+					personPanel.close(false);
+					void commandBar?.openMemberDm(id);
+				}}
+			/>
+		{/if}
 		<TessPanel
 			panel={tessPanel}
 			{organizationId}

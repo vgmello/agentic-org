@@ -1,6 +1,9 @@
-import type { ChatSnapshot } from '$lib/modules/messaging/types';
+import type { ChatSnapshot, LinkedChatThread } from '$lib/modules/messaging';
+import type { FeedPositions } from '$lib/platform/http/event-cursor';
 import { toAppError } from '$lib/proto';
 import type { ChatApi } from '../../api';
+import { findChatThreadRoot, needsLinkedThread } from './chat-linked-thread';
+import { removeChatConversation, retainChatHistory } from './chat-snapshot';
 
 export interface ChatSnapshotLoader {
 	load: () => Promise<boolean>;
@@ -10,34 +13,148 @@ export interface ChatSnapshotLoader {
 
 /**
  * Monotonic, debounced snapshot loader for ChatWorkspace (P1-5, TASK-226).
- * Prevents out-of-order responses and post-unmount state writes.
+ * Prevents out-of-order responses and post-unmount state writes. Owns the live subscription: it opens after the
+ * organization's first settled load, from that load's positions (cursorless after a failure), so nothing committed
+ * during the load is missed and nothing reloads without a change.
  */
 export function createChatSnapshotLoader(opts: {
-	chatApi: ChatApi;
+	chatApi: Pick<ChatApi, 'snapshot' | 'subscribe' | 'subscribeConversationDenials'>;
 	getOrganizationId: () => string;
-	hasSnapshot: () => boolean;
+	getLinkedThread?: () => LinkedChatThread | undefined;
+	getSnapshot: () => ChatSnapshot | undefined;
 	onSnapshot: (snapshot: ChatSnapshot, nowIso: string) => void;
+	onConversationDenied?: (id: string) => void;
 	onError: (message: string) => void;
+	onCheckingLinkedThread?: (checking: boolean) => void;
 	debounceMs?: number;
 }): ChatSnapshotLoader {
 	let destroyed = false;
 	let loadGen = 0;
+	let snapshotOrg: string | undefined;
 	let debounceTimer: ReturnType<typeof setTimeout> | undefined;
+	let activeAbort: AbortController | undefined;
+	let denialSubscription: { orgId: string; stop: () => void } | undefined;
+	let activeDenials: Set<string> | undefined;
+	let live: { orgId: string; stop: () => void } | undefined;
+	const watching = new AbortController();
+	// Some changes publish no stream frame (read state, mute, channel membership); a return to the tab catches them.
+	globalThis.document?.addEventListener(
+		'visibilitychange',
+		() => document.visibilityState === 'visible' && scheduleLiveReload(),
+		{ signal: watching.signal }
+	);
+
+	function listen(orgId: string, positions: FeedPositions | undefined) {
+		if (live?.orgId === orgId) return;
+		live = { orgId, stop: opts.chatApi.subscribe(orgId, positions, scheduleLiveReload) };
+	}
+
+	function withdraw(id: string) {
+		if (activeDenials?.has(id)) return;
+		activeDenials?.add(id);
+		opts.onConversationDenied?.(id);
+	}
+
+	function subscribeConversationDenials(orgId: string) {
+		if (denialSubscription?.orgId === orgId) return;
+		denialSubscription?.stop();
+		const stop = opts.chatApi.subscribeConversationDenials?.(orgId, (id) => {
+			if (!destroyed && orgId === opts.getOrganizationId()) withdraw(id);
+		});
+		denialSubscription = stop ? { orgId, stop } : undefined;
+	}
 
 	async function load(): Promise<boolean> {
 		if (destroyed) return false;
+		activeAbort?.abort();
+		const controller = new AbortController();
+		activeAbort = controller;
 		const gen = ++loadGen;
 		const orgId = opts.getOrganizationId();
+		if (live && live.orgId !== orgId) {
+			live.stop();
+			live = undefined;
+		}
+		const denied = new Set<string>();
+		activeDenials = denied;
+		subscribeConversationDenials(orgId);
+		const linkedThread = opts.getLinkedThread?.();
+		const previous = () => (snapshotOrg === orgId ? opts.getSnapshot() : undefined);
+		opts.onCheckingLinkedThread?.(linkedThread !== undefined);
+		const isCurrent = () =>
+			!destroyed &&
+			!controller.signal.aborted &&
+			gen === loadGen &&
+			orgId === opts.getOrganizationId();
+		const routeChanged = () => {
+			const currentThread = opts.getLinkedThread?.();
+			return (
+				linkedThread?.conversationId !== currentThread?.conversationId ||
+				linkedThread?.rootId !== currentThread?.rootId ||
+				linkedThread?.messageId !== currentThread?.messageId
+			);
+		};
 		try {
 			const nowIso = new Date().toISOString();
-			const snap = await opts.chatApi.snapshot(orgId);
-			if (destroyed || gen !== loadGen || orgId !== opts.getOrganizationId()) return false;
-			opts.onSnapshot(snap, nowIso);
+			let snap = await opts.chatApi.snapshot(
+				orgId,
+				controller.signal,
+				linkedThread,
+				(id) => {
+					if (isCurrent()) withdraw(id);
+				},
+				previous()?.listedConversationIds
+			);
+			if (!isCurrent()) return false;
+			if (routeChanged()) return load();
+			for (const id of denied) snap = removeChatConversation(snap, id);
+			let next = retainChatHistory(previous(), snap, linkedThread);
+			// A failed thread read says nothing about a thread the new state already holds.
+			if (
+				next.linkedThreadError &&
+				linkedThread &&
+				!needsLinkedThread(
+					next.state,
+					findChatThreadRoot(next.state, linkedThread.conversationId, linkedThread.rootId),
+					linkedThread
+				)
+			)
+				next = { ...next, linkedThreadError: undefined };
+			snapshotOrg = orgId;
+			opts.onSnapshot(next, nowIso);
+			listen(orgId, snap.positions);
 			return true;
 		} catch (e) {
-			if (destroyed || gen !== loadGen) return false;
-			if (!opts.hasSnapshot()) opts.onError(toAppError(e).message);
+			if (!isCurrent()) return false;
+			if (routeChanged()) return load();
+			listen(orgId, undefined);
+			const message = toAppError(e).message;
+			const retained = previous();
+			if (!retained) opts.onError(message);
+			else if (
+				linkedThread &&
+				!denied.has(linkedThread.conversationId) &&
+				// A refresh failure says nothing about a thread the held state already shows.
+				needsLinkedThread(
+					retained.state,
+					findChatThreadRoot(retained.state, linkedThread.conversationId, linkedThread.rootId),
+					linkedThread
+				)
+			)
+				opts.onSnapshot(
+					{
+						...retained,
+						linkedThreadError: { ...linkedThread, message }
+					},
+					new Date().toISOString()
+				);
 			return false;
+		} finally {
+			if (activeAbort === controller) {
+				activeAbort = undefined;
+				activeDenials = undefined;
+				opts.onCheckingLinkedThread?.(false);
+			}
 		}
 	}
 
@@ -53,6 +170,14 @@ export function createChatSnapshotLoader(opts: {
 	function dispose(): void {
 		destroyed = true;
 		loadGen++;
+		watching.abort();
+		activeAbort?.abort();
+		activeAbort = undefined;
+		activeDenials = undefined;
+		denialSubscription?.stop();
+		denialSubscription = undefined;
+		live?.stop();
+		live = undefined;
 		clearTimeout(debounceTimer);
 		debounceTimer = undefined;
 	}

@@ -31,8 +31,10 @@ pub(super) fn stub_live_handle(
         runtime_id: Some("claude".into()),
         runtime_session_id: None,
         private_home: format!("/tmp/home-{emp_id}"),
+        workspace_spec: "/tmp".into(),
         permission_preset: "workspace_edits".into(),
         sandbox_enabled: true,
+        allow_host_auth: false,
         spec_hash: "h".into(),
         watchdog: crate::recovery::StallWatchdog::new(Duration::from_secs(60), Instant::now()),
         recovery_required: false,
@@ -67,8 +69,11 @@ pub(super) fn stub_live_handle(
         workspace: None,
         active_permit: Arc::new(Mutex::new(None)),
         supports_mid_turn: false,
-        bwrap_masked_siblings: None,
+        sandbox_plan: crate::manager::SandboxPlan::host_native(),
         partition: None,
+        active_model: None,
+        active_effort: None,
+        pinned_override: Default::default(),
     };
     (handle, rx)
 }
@@ -87,6 +92,9 @@ fn person_wake(id: &str, sender: &str, summary: &str) -> PendingWakeItem {
         summary: summary.into(),
         attachment_ids: Vec::new(),
         enqueued_at_ms: now_ms(),
+        session_affinity: None,
+        model_override: None,
+        effort_override: None,
     }
 }
 
@@ -140,7 +148,7 @@ fn task170_wake_for_b_completes_while_a_is_blocked_in_hq_permit_rpc_and_a_keeps_
     let locks = Arc::clone(&mgr.employee_locks);
     let registry = Arc::clone(&mgr.registry);
     let acquirer: crate::lifecycle::WarmPermitAcquirer =
-        Arc::new(move |_office, _hq, conn, emp, _task, _digest| {
+        Arc::new(move |_office, _hq, conn, emp, _task, _digest, _override| {
             assert_eq!(conn, "c-a");
             let registry_free = registry.try_lock().is_ok();
             entered_tx

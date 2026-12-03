@@ -420,6 +420,7 @@ fn assert_reopens(world: &World) {
             "0190a5d2-7c3e-7a01-8b2c-3d4e5f607184",
             roots,
             custody,
+            org_office_sqlite::sqlite_backend(),
         ),
         Err(org_office::OfficeError::Invalid(_))
     ));

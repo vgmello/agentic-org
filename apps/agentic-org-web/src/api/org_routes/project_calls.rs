@@ -100,7 +100,6 @@ pub(in crate::api) async fn execute_project_create(
     };
     let auth = api.auth(&pair);
     let native = org_proto::org::ProjectCreateParams {
-        project_id: params.project_id,
         name: params.name,
         key: None,
         description: None,
@@ -111,7 +110,6 @@ pub(in crate::api) async fn execute_project_create(
         integration_branch: None,
         slug: params.slug,
         owner_team_id: params.owner_team_id,
-        create_team_id: params.create_team_id,
         parent_team_id: params.parent_team_id,
         contributing_team_ids: params.contributing_team_ids,
         command_id: op_id.as_str().to_owned(),
@@ -150,7 +148,15 @@ pub(super) async fn dispatch_project_create(
         Err(OfficeFailure::BeforeDispatch(error)) => {
             Err(mutation_setup_failure(error, op_id.clone()))
         }
-        Err(_) => Err(mutation(
+        // Dispatched: the office may have committed it, so the outcome is unknown (504) and
+        // the client retries with the same operation ID.
+        Err(OfficeFailure::Transport) => Err(mutation(
+            MutationOutcome::<org_proto::Empty>::Unknown {
+                operation_id: op_id.clone(),
+            },
+            false,
+        )),
+        Err(OfficeFailure::Refused(_)) => Err(mutation(
             MutationOutcome::<org_proto::Empty>::Rejected {
                 operation_id: op_id.clone(),
                 error: WebError::new(WebErrorCode::Unavailable, "Service unavailable."),

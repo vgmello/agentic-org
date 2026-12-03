@@ -1,0 +1,19 @@
+{
+	"lastPassSha": "3f651ea2d",
+	"lastPassDate": "2026-12-03",
+	"auditor": "claude-opus-5-5 (xhigh)",
+	"overall": 9.08,
+	"scores": {
+		"security": 9.3,
+		"reactivity": 9.1,
+		"architecture": 9.0,
+		"bundle": 9.0,
+		"designA11y": 9.1,
+		"maintainability": 9.0
+	},
+	"cadence": {
+		"maxUiCommits": 10,
+		"maxDaysWithUiChanges": 14,
+		"maxChangedUiLines": 1500
+	}
+}

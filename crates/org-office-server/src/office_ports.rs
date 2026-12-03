@@ -8,9 +8,10 @@ use crate::failure::logged;
 use crate::federation_runtime::HqFederationSlot;
 use crate::session_proxy::build_session_hooks;
 use crate::{
-    attachment_calls, chat_calls, cost_calls, directory, doc_calls, federation_calls, follow,
-    git_calls, live, mailbox_store, org_feed, process_calls, provider_calls, search_calls, serve,
-    task_calls, tess_calls, wake_bridge, watcher,
+    attachment_calls, chat_calls, copilot_calls, cost_calls, directory, doc_calls,
+    federation_calls, follow, git_calls, github_calls, live, mailbox_store, org_feed,
+    process_calls, provider_calls, resume_calls, review_calls, search_calls, serve, task_calls,
+    tess_calls, wake_bridge, watcher,
 };
 use org_office::{Office, OfficeError};
 
@@ -106,6 +107,42 @@ fn snapshot_unavailable_api_error() -> org_proto::ApiError {
         org_proto::ErrorCode::Unavailable,
         "organization snapshot is not available yet",
     )
+}
+
+fn build_attachments_port(
+    office: &Arc<Office>,
+    delegation_gate: &Arc<crate::chief_of_staff_port::ChiefOfStaffGate>,
+    attach_wake: Arc<dyn Fn() + Send + Sync>,
+) -> serve::AttachmentsFn {
+    let o = Arc::clone(office);
+    let del_port = Arc::clone(delegation_gate);
+    Box::new(move |member, delegation, request| {
+        if snapshot_pending(&o) {
+            return Some(org_proto::Response::error(
+                request.id,
+                snapshot_unavailable_api_error(),
+            ));
+        }
+        let check = |att_id: &str| match (member, delegation) {
+            (Some(m), Some(del)) => {
+                serve::delegation::check_delegated_attachment(del_port.as_ref(), m, del, att_id)
+            }
+            _ => Ok(()),
+        };
+        let render_del = delegation.map(|del| attachment_calls::RenderDelegation {
+            caller_id: del.caller_id.as_deref(),
+            check_attachment: &check,
+        });
+        let response =
+            attachment_calls::dispatch_attachment_rpc_delegated(&o, member, render_del, request);
+        if response
+            .as_ref()
+            .is_some_and(|r| attachment_calls::bound_a_file(request, r))
+        {
+            attach_wake();
+        }
+        response
+    })
 }
 
 fn gate_rpc_port<F>(office: &Arc<Office>, inner: F) -> serve::HiringFn
@@ -301,6 +338,66 @@ fn build_read_ports(
 }
 
 /// Composes the office RPC ports passed to `serve::Shared`.
+fn build_tess_port(
+    office: &Arc<Office>,
+    session_manager: &Arc<org_office_sessions::SessionManager>,
+    delegation_gate: &Arc<crate::chief_of_staff_port::ChiefOfStaffGate>,
+) -> serve::TessFn {
+    let draft_gate = Arc::clone(delegation_gate);
+    let tess_sessions = Arc::downgrade(session_manager);
+    let tess_svc = Arc::new(
+        tess_calls::TessService::new(
+            Arc::clone(office),
+            Arc::new(move |member| {
+                tess_sessions
+                    .upgrade()
+                    .and_then(|sessions| sessions.bindings().acting_for_caller_id(member))
+            }),
+        )
+        .with_draft_caller(Arc::new(move |request_id| {
+            use crate::serve::ChiefOfStaffPort;
+            draft_gate.draft_caller(request_id)
+        }))
+        .with_session_manager(Arc::clone(office), Arc::clone(session_manager)),
+    );
+    tess_calls::follow_tess_stream(&tess_svc, office, session_manager.stream_hub());
+    let o = Arc::clone(office);
+    Box::new(move |member, via_grant, stopping, apply_exec, request| {
+        if snapshot_pending(&o) {
+            return Some(org_proto::Response::error(
+                request.id,
+                snapshot_unavailable_api_error(),
+            ));
+        }
+        tess_svc.dispatch_with_context(member, via_grant, stopping, apply_exec, request)
+    })
+}
+
+fn build_resume_port(
+    office: &Arc<Office>,
+    git_svc: &Arc<git_calls::GitService>,
+    mailbox: &Arc<org_mailbox::Mailbox>,
+) -> serve::ResumeFn {
+    let resume_svc = Arc::new(resume_calls::ResumeService::new(
+        Arc::clone(office),
+        Arc::clone(git_svc),
+    ));
+    let o = Arc::clone(office);
+    let mb = Arc::clone(mailbox);
+    Box::new(move |member, session_mode, request| {
+        if snapshot_pending(&o) {
+            return Some(org_proto::Response::error(
+                request.id,
+                snapshot_unavailable_api_error(),
+            ));
+        }
+        if let Some(member) = member {
+            let _ = mb.release_due_snoozes_for(member);
+        }
+        resume_svc.dispatch(member, session_mode, request)
+    })
+}
+
 #[expect(
     clippy::too_many_arguments,
     reason = "composes the office's domain ports, federation handle, and sync wakeups"
@@ -317,6 +414,7 @@ pub(crate) fn build_office_ports(
     sync_wake: Arc<dyn Fn() + Send + Sync>,
 ) -> serve::OfficePorts {
     let session_hooks = build_session_hooks(&office, &session_manager, &hq_fed_slot);
+    live::follow_session_approvals(&live, &session_manager);
     // An upload the Chief of Staff stages names the member her run acts for, and binds only
     // for that member (`TASK-240`). Weak: the session manager already holds the office.
     let runs = Arc::downgrade(&session_manager);
@@ -340,38 +438,47 @@ pub(crate) fn build_office_ports(
     );
     let reads = build_read_ports(&office, &session_manager, &live);
     let attach_wake = Arc::clone(&sync_wake);
+    let repo_locks = Arc::new(org_git::RepoLocks::new());
+    let git_svc = Arc::new(
+        git_calls::GitService::with_locks(
+            Arc::clone(&office),
+            Arc::clone(&live),
+            Arc::clone(&repo_locks),
+        )
+        .with_sessions(Arc::downgrade(&session_manager)),
+    );
+    let github_svc = Arc::new(github_calls::GitHubService::new(
+        Arc::clone(&office),
+        Arc::clone(&live),
+    ));
+    session_manager.set_task_worktree_preparer(
+        Arc::clone(&git_svc) as Arc<dyn org_office_sessions::TaskWorktreePreparer>
+    );
+    let review_wake = Arc::clone(&sync_wake);
     let task_svc = Arc::new(
         task_calls::TaskService::new(
             Arc::clone(&office),
             Arc::clone(&live),
             Some(Arc::clone(&session_manager)),
         )
+        .with_git_service(Arc::clone(&git_svc))
         .with_sync_wake(sync_wake),
     );
-    let git_svc = Arc::new(git_calls::GitService::new(
-        Arc::clone(&office),
-        Arc::clone(&live),
-    ));
+    let resume = build_resume_port(&office, &git_svc, &messaging.mailbox);
+    let review_svc = Arc::new(
+        review_calls::ReviewService::new(
+            Arc::clone(&office),
+            Arc::clone(&live),
+            repo_locks,
+            Some(Arc::clone(&session_manager)),
+        )
+        .with_sync_wake(review_wake),
+    );
     let delegation_gate = Arc::new(crate::chief_of_staff_port::ChiefOfStaffGate::new(
         Arc::clone(&office),
         Arc::clone(&session_manager),
     ));
-    let draft_gate = Arc::clone(&delegation_gate);
-    let tess_sessions = Arc::downgrade(&session_manager);
-    let tess_svc = Arc::new(
-        tess_calls::TessService::new(
-            Arc::clone(&office),
-            Arc::new(move |member| {
-                tess_sessions
-                    .upgrade()
-                    .and_then(|sessions| sessions.bindings().acting_for_caller_id(member))
-            }),
-        )
-        .with_draft_caller(Arc::new(move |request_id| {
-            use crate::serve::ChiefOfStaffPort;
-            draft_gate.draft_caller(request_id)
-        })),
-    );
+    let tess = build_tess_port(&office, &session_manager, &delegation_gate);
     serve::OfficePorts {
         operation_get: {
             let office = Arc::clone(&office);
@@ -386,9 +493,8 @@ pub(crate) fn build_office_ports(
         project_inspect: reads.project_inspect,
         hiring: Some(hiring),
         sessions: Some(session_hooks.sessions),
-        run_binding_verify: Some(session_hooks.run_binding_verify),
-        run_binding_active: Some(session_hooks.run_binding_active),
-        delegation: Some(delegation_gate),
+        run_binding_verifier: Some(session_hooks.run_binding_verifier),
+        delegation: Some(Arc::clone(&delegation_gate) as Arc<dyn serve::ChiefOfStaffPort>),
         external_auth: Some(Arc::new(crate::session_proxy::ExternalAuth(Arc::clone(
             &session_manager,
         )))),
@@ -414,25 +520,31 @@ pub(crate) fn build_office_ports(
         feed: Some(messaging.feed),
         mailbox: Some(messaging.mailbox),
         chat: Some(messaging.chat),
-        tasks: Some(Box::new(move |member, request| {
-            task_svc.dispatch(member, request)
+        tasks: Some(Box::new(move |member, via_grant, request| {
+            task_svc.dispatch_with_grant(member, via_grant, request)
         })),
-        attachments: {
-            let o = Arc::clone(&office);
-            Some(gate_rpc_port(&office, move |member, request| {
-                let response = attachment_calls::dispatch_attachment_rpc(&o, member, request);
-                // A new file binds: a satellite's shipper (and every HQ session) goes now.
-                if response
-                    .as_ref()
-                    .is_some_and(|r| attachment_calls::bound_a_file(request, r))
-                {
-                    attach_wake();
-                }
-                response
-            }))
-        },
+        attachments: Some(build_attachments_port(
+            &office,
+            &delegation_gate,
+            attach_wake,
+        )),
         git: Some(gate_rpc_port(&office, move |member, request| {
             git_svc.dispatch(member, request)
+        })),
+        github: {
+            let o = Arc::clone(&office);
+            Some(Box::new(move |member, via_grant, request| {
+                if snapshot_pending(&o) {
+                    return Some(org_proto::Response::error(
+                        request.id,
+                        snapshot_unavailable_api_error(),
+                    ));
+                }
+                github_svc.dispatch(member, via_grant, request)
+            }))
+        },
+        reviews: Some(gate_rpc_port(&office, move |member, request| {
+            review_svc.dispatch(member, request)
         })),
         processes: {
             let o = Arc::clone(&office);
@@ -450,6 +562,16 @@ pub(crate) fn build_office_ports(
             let o = Arc::clone(&office);
             Some(gate_rpc_port(&office, move |member, request| {
                 search_calls::dispatch_search_rpc(&o, member, request)
+            }))
+        },
+        copilot: {
+            let svc = Arc::new(copilot_calls::CopilotService::new_production(
+                Arc::clone(&office),
+                Some(Arc::clone(&session_manager)),
+                session_manager.runtimes().clone(),
+            ));
+            Some(gate_rpc_port(&office, move |member, request| {
+                svc.dispatch(member, request)
             }))
         },
         costs: {
@@ -486,9 +608,8 @@ pub(crate) fn build_office_ports(
                 )
             }))
         },
-        tess: Some(gate_rpc_port(&office, move |member, request| {
-            tess_svc.dispatch(member, request)
-        })),
+        tess: Some(tess),
+        resume: Some(resume),
         directory: messaging.directory,
         submit,
     }

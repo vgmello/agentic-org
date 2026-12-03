@@ -17,7 +17,7 @@ use org_agent_runtime::{
     StopPlan, StopSignal, StopStep, TurnOutcome, Unavailable, UsageScope, VersionRange,
 };
 use org_office::{
-    CreateInvitationParams, Custody, DataRoots, EngineChoice, Key, NewOffice, Office, OfficeRole,
+    CreateInvitationParams, Custody, DataRoots, Key, NewOffice, Office, OfficeRole,
     SatelliteProvisionSpec, TestOffice,
 };
 use org_office_sessions::{RuntimeRegistry, SessionManager, SessionManagerConfig};
@@ -199,6 +199,10 @@ impl AgentRuntime for RecordingRuntime {
         "claude"
     }
 
+    fn aliases(&self) -> &'static [&'static str] {
+        &["anthropic", "claude-code"]
+    }
+
     fn capabilities(&self) -> Capabilities {
         Capabilities {
             mid_turn_delivery: org_agent_runtime::MidTurnDelivery::None,
@@ -223,6 +227,7 @@ impl AgentRuntime for RecordingRuntime {
             enforces_deny_rules: false,
             usage_scope: UsageScope::TurnDelta,
             cost: CostBasis::ListPriceEstimate,
+            enforces_tested_versions: false,
             tested_versions: VersionRange {
                 min: "1.0.0".into(),
                 max: "1.0.0".into(),
@@ -320,15 +325,14 @@ fn build_test_session_manager(
     fs::write(&script_path, ECHO_RUNTIME_SCRIPT).unwrap();
     fs::set_permissions(&script_path, fs::Permissions::from_mode(0o755)).unwrap();
     let recorded = Arc::new(RecordedTurns::default());
-    let mut reg = RuntimeRegistry::production();
+    let mut reg = RuntimeRegistry::empty();
     reg.register(
         Arc::new(RecordingRuntime {
             recorded: Arc::clone(&recorded),
         }),
         Some(script_path),
     );
-    let mut cfg = SessionManagerConfig::production(socket.to_path_buf());
-    cfg.runtimes = reg;
+    let cfg = SessionManagerConfig::with_runtimes(socket.to_path_buf(), reg);
     let sessions = Arc::new(SessionManager::new(Arc::clone(office), cfg));
     SessionManager::attach_self(&sessions);
     (bin_dir, recorded, sessions)
@@ -359,6 +363,7 @@ impl LiveOfficeNode {
         let channel_watcher = Arc::new(crate::watcher::ChannelWatcher::production(
             Arc::clone(&office),
             Some(Arc::clone(&sessions)),
+            sessions.runtimes().clone(),
         ));
         let sat_wake = Arc::new(SatSyncWake::default());
         let hq_fed_slot: crate::federation_runtime::HqFederationSlot = Arc::default();
@@ -410,7 +415,11 @@ impl LiveOfficeNode {
             None
         };
 
-        let hq_inbox = crate::office_runtime::hq_inbox(Arc::clone(&office)).unwrap();
+        let hq_inbox = crate::office_runtime::hq_inbox_with_sessions(
+            Arc::clone(&office),
+            Some(Arc::clone(&sessions)),
+        )
+        .unwrap();
         let ports = build_office_ports(
             Arc::clone(&office),
             Arc::clone(&sessions),
@@ -506,7 +515,7 @@ impl LiveOfficeNode {
                 )
             )
         });
-        let run_id = format!("run-a2a-{}", self.office.next_uuid_v7());
+        let run_id = format!("run-a2a-{}", self.office.mint_id());
         let token = self
             .sessions
             .bindings()
@@ -527,6 +536,7 @@ impl LiveOfficeNode {
             session_token: Some(token),
             agent_id: Some(employee_id.to_owned()),
             external_state: None,
+            ..Binding::default()
         };
         ScopedBinding {
             sessions: Arc::clone(&self.sessions),
@@ -580,12 +590,12 @@ impl Drop for LiveOfficeNode {
 }
 
 pub(super) fn setup_provider_on_hq(hq: &Office, owner: &str) -> (String, String) {
-    let conn_id = hq.next_uuid_v7();
-    let profile_id = hq.next_uuid_v7();
+    let conn_id = hq.mint_id().to_string();
+    let profile_id = hq.mint_id().to_string();
     let req = Request::new::<ProviderConnectionCreate>(
         1,
         &ProviderConnectionCreateParams {
-            command_id: hq.next_uuid_v7(),
+            command_id: hq.mint_id().to_string(),
             connection_id: conn_id.clone(),
             default_profile_id: profile_id.clone(),
             key: "a2a-claude".into(),
@@ -613,7 +623,7 @@ pub(super) fn bind_provider_on_office(office: &Office, actor: &str, conn_id: &st
         .provider_binding_set(
             actor,
             org_proto::providers::ProviderBindingSetParams {
-                operation_id: office.next_uuid_v7(),
+                operation_id: office.mint_id().to_string(),
                 connection_id: conn_id.to_owned(),
                 expected_revision: None,
                 auth_context_ref: "vault://a2a-claude".into(),
@@ -658,9 +668,9 @@ pub(super) fn hire_agent_at(
     let req = Request::new::<HrHire>(
         2,
         &HrHireParams {
-            command_id: hq.next_uuid_v7(),
-            request_id: hq.next_uuid_v7(),
-            employee_id: hq.next_uuid_v7(),
+            command_id: hq.mint_id().to_string(),
+            request_id: hq.mint_id().to_string(),
+            employee_id: hq.mint_id().to_string(),
             home_team_id: team_id.to_owned(),
             role_id: None,
             proposal: HireProposalWire {
@@ -772,7 +782,7 @@ pub(super) fn enroll_satellite(
                     org_id: org_id.clone(),
                     org_name: hq.info().org_name.clone(),
                 },
-                operation_id: hq.next_uuid_v7(),
+                operation_id: hq.mint_id().to_string(),
                 hq_office_id: enrolled.hq_office_id,
                 hq_addresses: vec![hq_addr.to_owned()],
                 epoch: enrolled.epoch,
@@ -783,11 +793,13 @@ pub(super) fn enroll_satellite(
             Key::from_bytes([0x33 + inc_suffix; 32]),
             sat_roots,
             sat_custody(&org_id, &sat_office_id, inc_suffix),
+            org_office_sqlite::sqlite_backend(),
         )
         .unwrap(),
     );
     let mut sess = SatelliteSyncSession::connect(Arc::clone(&sat)).unwrap();
-    sess.sync_initial_snapshot(&hq.next_uuid_v7()).unwrap();
+    sess.sync_initial_snapshot(&hq.mint_id().to_string())
+        .unwrap();
     (sat_dir, sat)
 }
 
@@ -807,9 +819,9 @@ where
 
 #[test]
 fn same_office_a2a_dm_reply_channel_mentions_ask_and_handoff() {
-    let office = Arc::new(Office::for_test_with_real_ca(TestOffice {
-        engine: EngineChoice::Sqlite,
-    }));
+    let office = Arc::new(Office::for_test_with_real_ca(TestOffice::sqlite(
+        org_office_sqlite::sqlite_backend(),
+    )));
     let owner = office.owner_member_id().to_owned();
     let team_id = office.org_snapshot().unwrap().teams[0].id.clone();
     let hq_id = office.info().office_id.clone();
@@ -954,7 +966,7 @@ fn same_office_a2a_dm_reply_channel_mentions_ask_and_handoff() {
         let args = vec![
             "msg".to_owned(),
             "ask".to_owned(),
-            "--json".to_owned(),
+            "--input-json".to_owned(),
             ask_json,
         ];
         let out = org_agent_cli::execute(&args, ask_binding.binding.clone());
@@ -1027,9 +1039,9 @@ fn same_office_a2a_dm_reply_channel_mentions_ask_and_handoff() {
 
 #[test]
 fn cross_office_a2a_hq_satellite_and_sat_to_sat_end_to_end() {
-    let hq = Arc::new(Office::for_test_with_real_ca(TestOffice {
-        engine: EngineChoice::Sqlite,
-    }));
+    let hq = Arc::new(Office::for_test_with_real_ca(TestOffice::sqlite(
+        org_office_sqlite::sqlite_backend(),
+    )));
     let owner = hq.owner_member_id().to_owned();
     let team_id = hq.org_snapshot().unwrap().teams[0].id.clone();
     let hq_id = hq.info().office_id.clone();
@@ -1068,7 +1080,7 @@ fn cross_office_a2a_hq_satellite_and_sat_to_sat_end_to_end() {
         .provider_binding_set(
             &ben,
             org_proto::providers::ProviderBindingSetParams {
-                operation_id: sat1.next_uuid_v7(),
+                operation_id: sat1.mint_id().to_string(),
                 connection_id: conn_id.clone(),
                 expected_revision: None,
                 auth_context_ref: "vault://nope".into(),
@@ -1083,7 +1095,7 @@ fn cross_office_a2a_hq_satellite_and_sat_to_sat_end_to_end() {
         .provider_connection_update(
             sat1.owner_member_id(),
             org_proto::providers::ProviderConnectionUpdateParams {
-                command_id: sat1.next_uuid_v7(),
+                command_id: sat1.mint_id().to_string(),
                 connection_id: conn_id.clone(),
                 expected_version: 1,
                 name: Some("Forbidden".into()),
@@ -1369,7 +1381,7 @@ fn verify_cross_office_ask_and_answer(
         let args = vec![
             "msg".to_owned(),
             "ask".to_owned(),
-            "--json".to_owned(),
+            "--input-json".to_owned(),
             ask_json,
         ];
         let out = org_agent_cli::execute(&args, ask_binding.binding.clone());
@@ -1437,7 +1449,7 @@ fn verify_cross_office_withdraw_and_handoff(
         "hold_ms": 0
     })
     .to_string();
-    let w_ask = hq_node.cli_ok(ada, &["msg", "ask", "--json", &w_ask_json]);
+    let w_ask = hq_node.cli_ok(ada, &["msg", "ask", "--input-json", &w_ask_json]);
     let w_ask_id = w_ask["ask_id"].as_str().unwrap().to_owned();
     wait_until(
         Duration::from_secs(10),
@@ -1564,9 +1576,9 @@ fn handoff_accept_delta_files(
 
 #[test]
 fn relayed_handoff_accept_enforces_placement_addressing_validation_and_tiebreak() {
-    let hq = Arc::new(Office::for_test_with_real_ca(TestOffice {
-        engine: EngineChoice::Sqlite,
-    }));
+    let hq = Arc::new(Office::for_test_with_real_ca(TestOffice::sqlite(
+        org_office_sqlite::sqlite_backend(),
+    )));
     let owner = hq.owner_member_id().to_owned();
     let team_id = hq.org_snapshot().unwrap().teams[0].id.clone();
     let hq_id = hq.info().office_id.clone();
@@ -1652,7 +1664,7 @@ fn relayed_handoff_accept_enforces_placement_addressing_validation_and_tiebreak(
         );
         let relay_id = format!("accept-{msg_id}-{}", case.actor);
         let err = hq
-            .apply_relayed_messaging_files(case.origin, &relay_id, &hq.next_uuid_v7(), files)
+            .apply_relayed_messaging_files(case.origin, &relay_id, &hq.mint_id().to_string(), files)
             .expect_err(&format!(
                 "expected refusal for origin={} actor={} ts={:?}",
                 case.origin, case.actor, case.ts
@@ -1695,7 +1707,7 @@ fn relayed_handoff_accept_enforces_placement_addressing_validation_and_tiebreak(
     hq.apply_relayed_messaging_files(
         &sat1_id,
         &format!("accept-{multi_id}-{cy}"),
-        &hq.next_uuid_v7(),
+        &hq.mint_id().to_string(),
         cy_later,
     )
     .unwrap();
@@ -1710,7 +1722,7 @@ fn relayed_handoff_accept_enforces_placement_addressing_validation_and_tiebreak(
     hq.apply_relayed_messaging_files(
         &sat1_id,
         &format!("accept-{multi_id}-{ben}"),
-        &hq.next_uuid_v7(),
+        &hq.mint_id().to_string(),
         ben_first,
     )
     .unwrap();
@@ -1754,9 +1766,9 @@ fn relayed_handoff_accept_enforces_placement_addressing_validation_and_tiebreak(
 
 #[test]
 fn chat_reply_enforces_oversize_snooze_clear_offboarded_dm_and_thread_mention_wake() {
-    let hq = Arc::new(Office::for_test(TestOffice {
-        engine: EngineChoice::Sqlite,
-    }));
+    let hq = Arc::new(Office::for_test(TestOffice::sqlite(
+        org_office_sqlite::sqlite_backend(),
+    )));
     let owner = hq.owner_member_id().to_owned();
     let team_id = hq.org_snapshot().unwrap().teams[0].id.clone();
     let hq_id = hq.info().office_id.clone();
@@ -1771,7 +1783,7 @@ fn chat_reply_enforces_oversize_snooze_clear_offboarded_dm_and_thread_mention_wa
         .chat_reply(
             &ada,
             org_proto::msg::MsgReplyParams {
-                id: hq.next_uuid_v7(),
+                id: hq.mint_id().to_string(),
                 to_id: huge_id,
                 priority: None,
                 subject: None,
@@ -1855,7 +1867,7 @@ fn chat_reply_enforces_oversize_snooze_clear_offboarded_dm_and_thread_mention_wa
     let offboard_req = Request::new::<org_proto::hiring::AgentOffboard>(
         3,
         &org_proto::hiring::AgentOffboardParams {
-            command_id: hq.next_uuid_v7(),
+            command_id: hq.mint_id().to_string(),
             member_id: ben.clone(),
             expected_version: 1,
         },
@@ -1870,7 +1882,7 @@ fn chat_reply_enforces_oversize_snooze_clear_offboarded_dm_and_thread_mention_wa
         .chat_reply(
             &ada,
             org_proto::msg::MsgReplyParams {
-                id: hq.next_uuid_v7(),
+                id: hq.mint_id().to_string(),
                 to_id: dm_id,
                 priority: None,
                 subject: None,
@@ -1949,7 +1961,7 @@ fn assert_proxied_session_ops_succeed(
     let clear_req = Request::new::<org_proto::sessions::MemberSessionClearStall>(
         505,
         &org_proto::sessions::MemberSessionClearStallParams {
-            command_id: hq.next_uuid_v7(),
+            command_id: hq.mint_id().to_string(),
             employee_id: ben.to_owned(),
         },
     )
@@ -1990,7 +2002,7 @@ fn assert_proxied_session_auth_and_disconnect(
     let agent_clear = Request::new::<org_proto::sessions::MemberSessionClearStall>(
         507,
         &org_proto::sessions::MemberSessionClearStallParams {
-            command_id: hq.next_uuid_v7(),
+            command_id: hq.mint_id().to_string(),
             employee_id: ben.to_owned(),
         },
     )
@@ -2030,9 +2042,9 @@ fn assert_proxied_session_auth_and_disconnect(
 
 #[test]
 fn task140_persistent_mtls_low_latency_and_task143_hq_session_proxy_end_to_end() {
-    let hq = Arc::new(Office::for_test_with_real_ca(TestOffice {
-        engine: EngineChoice::Sqlite,
-    }));
+    let hq = Arc::new(Office::for_test_with_real_ca(TestOffice::sqlite(
+        org_office_sqlite::sqlite_backend(),
+    )));
     let owner = hq.owner_member_id().to_owned();
     let team_id = hq.org_snapshot().unwrap().teams[0].id.clone();
     let hq_id = hq.info().office_id.clone();
@@ -2056,8 +2068,7 @@ fn task140_persistent_mtls_low_latency_and_task143_hq_session_proxy_end_to_end()
     let team_req = Request::new::<org_proto::org::TeamCreate>(
         501,
         &org_proto::org::TeamCreateParams {
-            command_id: hq.next_uuid_v7(),
-            team_id: hq.next_uuid_v7(),
+            command_id: hq.mint_id().to_string(),
             name: "InstantPush".into(),
             owner_team_id: Some(team_id.clone()),
         },
@@ -2117,9 +2128,9 @@ fn task192_satellite_worktree_prepare_and_push_on_hq_task_preserves_persistent_s
         );
     };
 
-    let hq = Arc::new(Office::for_test_with_real_ca(TestOffice {
-        engine: EngineChoice::Sqlite,
-    }));
+    let hq = Arc::new(Office::for_test_with_real_ca(TestOffice::sqlite(
+        org_office_sqlite::sqlite_backend(),
+    )));
     let owner = hq.owner_member_id().to_owned();
     let team_id = hq.org_snapshot().unwrap().teams[0].id.clone();
     let (_conn_id, profile_id) = setup_provider_on_hq(&hq, &owner);
@@ -2147,31 +2158,32 @@ fn task192_satellite_worktree_prepare_and_push_on_hq_task_preserves_persistent_s
     run_git(&seed, &["remote", "add", "origin", bare.to_str().unwrap()]);
     run_git(&seed, &["push", "origin", "main"]);
 
-    let project_id = hq.next_uuid_v7();
     let proj_params: ProjectCreateParams = serde_json::from_value(serde_json::json!({
-        "command_id": hq.next_uuid_v7(),
-        "project_id": project_id,
+        "command_id": hq.mint_id().to_string(),
         "name": "Core",
         "slug": "core",
         "owner_team_id": team_id,
         "contributing_team_ids": [],
     }))
     .unwrap();
-    hq.submit_org(
-        &owner,
-        org_office::rules::OrgCommand::ProjectCreate(proj_params),
-    )
-    .unwrap()
-    .unwrap();
+    let project_id = hq
+        .submit_org(
+            &owner,
+            org_office::rules::OrgCommand::ProjectCreate(proj_params),
+        )
+        .unwrap()
+        .unwrap()
+        .id
+        .unwrap();
     let hq_git = GitService::new(
         Arc::clone(&hq),
         Arc::new(LiveEvents::for_owner(Box::new(|| {}), owner.clone())),
     );
-    let repo_id = hq.next_uuid_v7();
+    let repo_id = hq.mint_id().to_string();
     let reg_req = Request::new::<RepoRegister>(
         1,
         &RepoRegisterParams {
-            command_id: hq.next_uuid_v7(),
+            command_id: hq.mint_id().to_string(),
             repository_id: repo_id.clone(),
             key: Some("sat-repo".into()),
             kind: RepositoryKindWire::Local,
@@ -2188,7 +2200,7 @@ fn task192_satellite_worktree_prepare_and_push_on_hq_task_preserves_persistent_s
     let att_req = Request::new::<RepoAttach>(
         2,
         &RepoAttachParams {
-            command_id: hq.next_uuid_v7(),
+            command_id: hq.mint_id().to_string(),
             project: project_id.clone(),
             repository: repo_id.clone(),
             integration_branch: "main".into(),
@@ -2205,8 +2217,8 @@ fn task192_satellite_worktree_prepare_and_push_on_hq_task_preserves_persistent_s
         .task_create(
             &owner,
             TasksCreateParams {
-                command_id: hq.next_uuid_v7(),
-                task_id: hq.next_uuid_v7(),
+                command_id: hq.mint_id().to_string(),
+                task_id: hq.mint_id().to_string(),
                 team_id: Some(team_id.clone()),
                 assigned_team_id: None,
                 project_id: Some(project_id.clone()),
@@ -2223,6 +2235,7 @@ fn task192_satellite_worktree_prepare_and_push_on_hq_task_preserves_persistent_s
                 reference_files: Vec::new(),
                 modified_files: Vec::new(),
                 depends_on: Vec::new(),
+                attachment_ids: Vec::new(),
                 details: None,
                 dod: None,
             },
@@ -2243,7 +2256,7 @@ fn task192_satellite_worktree_prepare_and_push_on_hq_task_preserves_persistent_s
     let direct_err = sat1
         .record_task_repository_branch(
             &ben,
-            &sat1.next_uuid_v7(),
+            &sat1.mint_id().to_string(),
             &task_id_parsed,
             &repo_id_parsed,
             "task/T-A1-forbidden".into(),
@@ -2264,7 +2277,7 @@ fn task192_satellite_worktree_prepare_and_push_on_hq_task_preserves_persistent_s
     let prep_req = Request::new::<WorktreePrepare>(
         3,
         &WorktreePrepareParams {
-            command_id: sat1.next_uuid_v7(),
+            command_id: sat1.mint_id().to_string(),
             task: task_id.clone(),
             repository: "sat-repo".into(),
             base_branch: None,
@@ -2326,11 +2339,13 @@ fn task192_satellite_worktree_prepare_and_push_on_hq_task_preserves_persistent_s
     hq.task_transition(
         &owner,
         TasksTransitionParams {
-            command_id: hq.next_uuid_v7(),
+            command_id: hq.mint_id().to_string(),
             task: task_id.clone(),
             expected_revision: 1,
             status: TaskStatus::Done,
+            reason: None,
             blocked_reason: None,
+            waiting_on_owner: None,
             resolution: Some("Merged".into()),
             note: None,
             done_anyway_reason: None,
@@ -2403,8 +2418,8 @@ fn assert_sat_owned_worktree_syncs_to_hq(
         .task_create(
             ben,
             TasksCreateParams {
-                command_id: sat1.next_uuid_v7(),
-                task_id: sat1.next_uuid_v7(),
+                command_id: sat1.mint_id().to_string(),
+                task_id: sat1.mint_id().to_string(),
                 team_id: Some(team_id.to_owned()),
                 assigned_team_id: None,
                 project_id: Some(project_id.to_owned()),
@@ -2421,6 +2436,7 @@ fn assert_sat_owned_worktree_syncs_to_hq(
                 reference_files: Vec::new(),
                 modified_files: Vec::new(),
                 depends_on: Vec::new(),
+                attachment_ids: Vec::new(),
                 details: None,
                 dod: None,
             },
@@ -2431,7 +2447,7 @@ fn assert_sat_owned_worktree_syncs_to_hq(
     let sat_prep_req = Request::new::<WorktreePrepare>(
         5,
         &WorktreePrepareParams {
-            command_id: sat1.next_uuid_v7(),
+            command_id: sat1.mint_id().to_string(),
             task: sat_task_id.clone(),
             repository: "sat-repo".into(),
             base_branch: None,
@@ -2484,8 +2500,8 @@ fn assert_sat_worktree_rejects_hq_durable_conflicts(
         hq.task_create(
             owner,
             TasksCreateParams {
-                command_id: hq.next_uuid_v7(),
-                task_id: hq.next_uuid_v7(),
+                command_id: hq.mint_id().to_string(),
+                task_id: hq.mint_id().to_string(),
                 team_id: Some(team_id.to_owned()),
                 assigned_team_id: None,
                 project_id: Some(project_id.to_owned()),
@@ -2502,6 +2518,7 @@ fn assert_sat_worktree_rejects_hq_durable_conflicts(
                 reference_files: Vec::new(),
                 modified_files: Vec::new(),
                 depends_on: Vec::new(),
+                attachment_ids: Vec::new(),
                 details: None,
                 dod: None,
             },
@@ -2514,7 +2531,7 @@ fn assert_sat_worktree_rejects_hq_durable_conflicts(
     let integrated_tid = org_store::Id::parse(&integrated_task.task.id).unwrap();
     hq.record_task_repository_branch(
         owner,
-        &hq.next_uuid_v7(),
+        &hq.mint_id().to_string(),
         &integrated_tid,
         repo_id_parsed,
         format!(
@@ -2528,7 +2545,7 @@ fn assert_sat_worktree_rejects_hq_durable_conflicts(
     let overwrite_err = hq
         .record_task_repository_branch(
             owner,
-            &hq.next_uuid_v7(),
+            &hq.mint_id().to_string(),
             &integrated_tid,
             repo_id_parsed,
             format!("task/{}-other", integrated_task.task.key),
@@ -2542,7 +2559,7 @@ fn assert_sat_worktree_rejects_hq_durable_conflicts(
     let mismatched_tid = org_store::Id::parse(&mismatched_task.task.id).unwrap();
     hq.record_task_repository_branch(
         owner,
-        &hq.next_uuid_v7(),
+        &hq.mint_id().to_string(),
         &mismatched_tid,
         repo_id_parsed,
         format!("task/{}-custom-hq-branch", mismatched_task.task.key),
@@ -2571,7 +2588,7 @@ fn assert_sat_worktree_rejects_hq_durable_conflicts(
         let req = Request::new::<WorktreePrepare>(
             req_id,
             &WorktreePrepareParams {
-                command_id: sat1.next_uuid_v7(),
+                command_id: sat1.mint_id().to_string(),
                 task: conflict_tid.clone(),
                 repository: "sat-repo".into(),
                 base_branch: None,
@@ -2591,9 +2608,9 @@ fn task141_satellite_agent_addresses_owner_by_handle_and_receives_reply() {
     use org_proto::chat::{ChatInbox, ChatInboxParams, ChatInboxResult};
     use org_proto::msg::{MsgReply, MsgReplyParams};
 
-    let hq = Arc::new(Office::for_test_with_real_ca(TestOffice {
-        engine: EngineChoice::Sqlite,
-    }));
+    let hq = Arc::new(Office::for_test_with_real_ca(TestOffice::sqlite(
+        org_office_sqlite::sqlite_backend(),
+    )));
     let owner = hq.owner_member_id().to_owned();
     let team_id = hq.org_snapshot().unwrap().teams[0].id.clone();
     let (conn_id, profile_id) = setup_provider_on_hq(&hq, &owner);
@@ -2692,7 +2709,7 @@ fn task141_satellite_agent_addresses_owner_by_handle_and_receives_reply() {
     let reply_req = Request::new::<MsgReply>(
         2,
         &MsgReplyParams {
-            id: hq.next_uuid_v7(),
+            id: hq.mint_id().to_string(),
             to_id: dm_id.clone(),
             subject: None,
             body: "ack from HQ owner".into(),
@@ -2770,9 +2787,9 @@ fn hire_agent_reporting_to_none(
     let req = Request::new::<HrHire>(
         2,
         &HrHireParams {
-            command_id: hq.next_uuid_v7(),
-            request_id: hq.next_uuid_v7(),
-            employee_id: hq.next_uuid_v7(),
+            command_id: hq.mint_id().to_string(),
+            request_id: hq.mint_id().to_string(),
+            employee_id: hq.mint_id().to_string(),
             home_team_id: team_id.to_owned(),
             role_id: None,
             proposal: HireProposalWire {
@@ -2811,12 +2828,10 @@ fn add_person_on_hq(
     name: &str,
     handle: &str,
 ) -> String {
-    let id = hq.next_uuid_v7();
     let req = Request::new::<org_proto::org::MemberAddPerson>(
         20,
         &org_proto::org::MemberAddPersonParams {
-            command_id: hq.next_uuid_v7(),
-            member_id: id.clone(),
+            command_id: hq.mint_id().to_string(),
             name: name.into(),
             contact: None,
             handle: Some(handle.into()),
@@ -2825,11 +2840,10 @@ fn add_person_on_hq(
     )
     .unwrap();
     let resp = hq_node.shared.answer_for_test(&req, owner, true);
-    assert!(
-        matches!(resp.outcome, Outcome::Result(_)),
-        "add person {handle} failed: {resp:?}"
-    );
-    id
+    match resp.outcome {
+        Outcome::Result(v) => v["id"].as_str().unwrap().to_owned(),
+        Outcome::Error(e) => panic!("add person {handle} failed: {e:?}"),
+    }
 }
 
 fn hq_inbox_has(hq_node: &LiveOfficeNode, member_id: &str, msg_id: &str) -> bool {
@@ -2869,9 +2883,7 @@ fn task141_satellite_tracks_owner_handover_across_reconnect_and_offline_restart(
     let hq_root = hq_dir.path().canonicalize().unwrap();
     let (hq_initial, hq_roots, hq_custody, hq_key) = Office::for_test_with_real_ca_in(
         &hq_root,
-        TestOffice {
-            engine: EngineChoice::Sqlite,
-        },
+        TestOffice::sqlite(org_office_sqlite::sqlite_backend()),
     );
     let hq = Arc::new(hq_initial);
     let alice = hq.owner_member_id().to_owned();
@@ -2900,7 +2912,7 @@ fn task141_satellite_tracks_owner_handover_across_reconnect_and_offline_restart(
     let upd_team = Request::new::<TeamSetLead>(
         22,
         &TeamSetLeadParams {
-            command_id: hq.next_uuid_v7(),
+            command_id: hq.mint_id().to_string(),
             team_id: team_id.clone(),
             expected_version: team_rev,
             lead_member_id: Some(charlie.clone()),
@@ -2938,6 +2950,7 @@ fn task141_satellite_tracks_owner_handover_across_reconnect_and_offline_restart(
             hq_roots,
             hq_custody,
             &bob,
+            org_office_sqlite::sqlite_backend(),
         )
         .unwrap(),
     );
@@ -3023,7 +3036,7 @@ fn verify_post_handover_convergence_and_offline_restart(
     let deact = Request::new::<MemberRemove>(
         23,
         &MemberRemoveParams {
-            command_id: hq_bob.next_uuid_v7(),
+            command_id: hq_bob.mint_id().to_string(),
             member_id: alice.to_owned(),
             expected_version: alice_ver,
         },
@@ -3094,6 +3107,7 @@ fn assert_sat_offline_restart_keeps_owner(
         &sat1_instance,
         sat1_roots,
         sat1_custody,
+        org_office_sqlite::sqlite_backend(),
     )
     .unwrap();
     let offline_owners: Vec<String> = sat1_reopened
@@ -3128,7 +3142,7 @@ fn verify_sat_owner_ask_and_answer(
         let args = vec![
             "msg".to_owned(),
             "ask".to_owned(),
-            "--json".to_owned(),
+            "--input-json".to_owned(),
             ask_json,
         ];
         let out = org_agent_cli::execute(&args, ask_binding.binding.clone());

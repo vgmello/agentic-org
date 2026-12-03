@@ -12,6 +12,7 @@ use crate::pump::{run_pump, PumpCommand, PumpContext, SessionRuntimeState};
 
 use super::reap::{reap_live_handle, ReapMode};
 use super::registry_guards::STOPPED_WHILE_STARTING;
+use super::sandbox_runner::{SandboxPlan, SandboxVerifyContext};
 use super::spec::build_initial_runtime_state;
 use super::{
     is_admissions_closed, LiveSessionHandle, PreparedSessionLaunch, SessionManager, StartSlotGuard,
@@ -41,6 +42,19 @@ impl SessionManager {
             pump_ctx,
             pre_pump_meta,
         )?;
+        // Record session start BEFORE spawning the pump thread (`StartSlotGuard` guarantees no
+        // prior pump is active and the new pump thread has not started yet), so `record_session_started`
+        // can never race with Turn 1 `on_turn_started` or `Usage` updates (`TASK-136` Pass 3).
+        self.telemetry.record_session_started(
+            &handoff.emp_id,
+            runtime_state
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .runtime_id
+                .as_deref(),
+            handoff.active_model.as_deref(),
+            handoff.active_effort.as_deref(),
+        );
         // Enqueue the initial turn BEFORE starting the pump thread so `run_pump` always sees
         // Turn 1 immediately upon `Ready` without transitioning `Starting -> Idle` prematurely.
         if !handoff.objective.is_empty() || !handoff.attachment_ids.is_empty() {
@@ -59,10 +73,11 @@ impl SessionManager {
             ready.pump_ctx,
             ready.meta,
         )?;
-        let view = runtime_state
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .to_view();
+        let (view, run_id) = {
+            let st = runtime_state.lock().unwrap_or_else(|p| p.into_inner());
+            (st.to_view(), st.run_id.clone())
+        };
+        let emp_id = handoff.emp_id.clone();
         register_live_session_or_abort(
             self,
             handoff.emp_id,
@@ -78,10 +93,19 @@ impl SessionManager {
                 workspace: handoff.workspace_arg,
                 active_permit: handoff.active_permit,
                 supports_mid_turn: handoff.supports_mid_turn,
-                bwrap_masked_siblings: handoff.bwrap_masked_siblings,
+                sandbox_plan: handoff.sandbox_plan,
                 partition: handoff.partition,
+                active_model: handoff.active_model,
+                active_effort: handoff.active_effort,
+                pinned_override: handoff.turn_override,
             },
         )?;
+        org_observability::emit(
+            org_observability::Event::SessionStart,
+            &emp_id,
+            run_id.as_deref(),
+            "started",
+        );
         Ok(view)
     }
 
@@ -97,7 +121,7 @@ impl SessionManager {
             runtime,
             supports_mid_turn,
             model_supports_vision,
-            bwrap_masked_siblings,
+            sandbox_plan,
             connection_id,
             route_digest,
             oauth_expires_at_ms,
@@ -109,6 +133,9 @@ impl SessionManager {
             tried_connections,
             start_stop_epoch,
             partition,
+            active_model,
+            active_effort,
+            turn_override,
             attachments_root,
             binding_file,
             objective,
@@ -123,9 +150,19 @@ impl SessionManager {
             &emp_id,
             route_digest.clone(),
             oauth_expires_at_ms,
-            bwrap_masked_siblings.clone(),
+            sandbox_plan.clone(),
             partition.is_some(),
+            turn_override.clone(),
         );
+        let child_pid = self.hibernation.live_pid(&emp_id);
+        let rss_sampler = Arc::clone(&self.config.resource_limits.memory_sampler);
+        let pump_telemetry = crate::telemetry::PumpTelemetry {
+            collector: Arc::clone(&self.telemetry),
+            sample_rss: Arc::new(move |pid| rss_sampler.process_tree_rss_bytes(pid)),
+            child_pid,
+            active_model: active_model.clone(),
+            active_effort: active_effort.clone(),
+        };
         let pump_ctx = PumpContext {
             employee_id: emp_id.clone(),
             run_id,
@@ -163,6 +200,8 @@ impl SessionManager {
             attachments_root,
             model_supports_vision,
             attachment_resolver: Arc::clone(&self.attachment_resolver),
+            turn_override: turn_override.clone(),
+            telemetry: Some(pump_telemetry),
         };
         let pre_pump_meta = PrePumpHandleMeta {
             tx: tx.clone(),
@@ -173,8 +212,11 @@ impl SessionManager {
             workspace: workspace_arg.clone(),
             active_permit: Arc::clone(&active_permit),
             supports_mid_turn,
-            bwrap_masked_siblings: bwrap_masked_siblings.clone(),
+            sandbox_plan: sandbox_plan.clone(),
             partition: partition.clone(),
+            active_model: active_model.clone(),
+            active_effort: active_effort.clone(),
+            pinned_override: turn_override.clone(),
         };
         let handoff = LaunchInstallHandoff {
             emp_id,
@@ -185,8 +227,11 @@ impl SessionManager {
             workspace_arg,
             active_permit,
             supports_mid_turn,
-            bwrap_masked_siblings,
+            sandbox_plan,
             partition,
+            active_model,
+            active_effort,
+            turn_override,
             objective,
             attachment_ids,
             spawned,
@@ -205,8 +250,11 @@ struct LaunchInstallHandoff {
     workspace_arg: Option<String>,
     active_permit: Arc<Mutex<Option<(String, u64)>>>,
     supports_mid_turn: bool,
-    bwrap_masked_siblings: Option<std::collections::BTreeSet<String>>,
+    sandbox_plan: SandboxPlan,
     partition: Option<crate::partition::PartitionKey>,
+    active_model: Option<String>,
+    active_effort: Option<String>,
+    turn_override: crate::router::TurnModelOverride,
     objective: String,
     attachment_ids: Vec<String>,
     spawned: org_supervise::Spawned,
@@ -222,8 +270,11 @@ pub(crate) struct PrePumpHandleMeta {
     pub(crate) workspace: Option<String>,
     pub(crate) active_permit: Arc<Mutex<Option<(String, u64)>>>,
     pub(crate) supports_mid_turn: bool,
-    pub(crate) bwrap_masked_siblings: Option<std::collections::BTreeSet<String>>,
+    pub(crate) sandbox_plan: SandboxPlan,
     pub(crate) partition: Option<crate::partition::PartitionKey>,
+    pub(crate) active_model: Option<String>,
+    pub(crate) active_effort: Option<String>,
+    pub(crate) pinned_override: crate::router::TurnModelOverride,
 }
 
 pub(super) struct VerifiedPrePump {
@@ -241,14 +292,20 @@ pub(super) fn ensure_pre_pump_isolation(
     pump_ctx: PumpContext,
     meta: PrePumpHandleMeta,
 ) -> Result<VerifiedPrePump, ApiError> {
-    let bwrap_pre_raced = super::bwrap_isolation::verify_bwrap_masked_before_spawn(
-        mgr,
-        emp_id,
-        meta.bwrap_masked_siblings.as_ref(),
-    )
-    .is_err();
+    let active_employees = mgr.active_or_starting_employee_ids();
+    let verify_err = mgr
+        .sandbox_runner
+        .verify_before_spawn(
+            &SandboxVerifyContext {
+                office: &mgr.office,
+                employee_id: emp_id,
+                active_employees: &active_employees,
+            },
+            &meta.sandbox_plan,
+        )
+        .err();
     let shutting_down = is_admissions_closed(mgr);
-    if !shutting_down && !bwrap_pre_raced {
+    if !shutting_down && verify_err.is_none() {
         return Ok(VerifiedPrePump {
             spawned,
             session,
@@ -273,16 +330,12 @@ pub(super) fn ensure_pre_pump_isolation(
             ),
         ));
     }
-    Err(if bwrap_pre_raced {
-        ApiError::new(
-            ErrorCode::Conflict,
-            "a newly started sibling agent was not masked in this sandbox; retry launch",
-        )
-    } else {
-        ApiError::new(
+    Err(match (shutting_down, verify_err) {
+        (false, Some(err)) => err,
+        _ => ApiError::new(
             ErrorCode::Unavailable,
             "office session manager is shutting down",
-        )
+        ),
     })
 }
 
@@ -328,8 +381,11 @@ pub(crate) fn install_unrecovered_pre_pump_handle(
         workspace: meta.workspace,
         active_permit: meta.active_permit,
         supports_mid_turn: meta.supports_mid_turn,
-        bwrap_masked_siblings: meta.bwrap_masked_siblings,
+        sandbox_plan: meta.sandbox_plan,
         partition: meta.partition,
+        active_model: meta.active_model,
+        active_effort: meta.active_effort,
+        pinned_override: meta.pinned_override,
     };
     reg.live.insert(emp_id.to_owned(), handle);
 }
@@ -457,7 +513,7 @@ fn record_aborted_view(mgr: &SessionManager, emp_id: &str, view: SessionView) {
         .insert(emp_id.to_owned(), view);
 }
 
-/// Registers a started handle, or tears it down when admissions closed, a `bwrap` sibling
+/// Registers a started handle, or tears it down when admissions closed, a sandboxed sibling
 /// raced in unmasked, or an explicit stop (pause, offboard, owner stop) was accepted or
 /// refused since the start slot was reserved (`stop_epoch` moved, `TASK-190`). The epoch check,
 /// the insert and the slot release are one `registry` critical section, so a stop either sees
@@ -469,27 +525,28 @@ pub(super) fn register_live_session_or_abort(
     slot: StartSlotGuard<'_>,
     mut handle: LiveSessionHandle,
 ) -> Result<(), ApiError> {
-    let disk_unmasked = handle.bwrap_masked_siblings.as_ref().is_some_and(|masked| {
-        super::bwrap_isolation::has_unmasked_bwrap_sibling_in_office(&mgr.office, &emp_id, masked)
-    });
+    let plan_stale_on_disk =
+        mgr.sandbox_runner
+            .is_plan_stale(&mgr.office, &emp_id, &handle.sandbox_plan);
     let mut reg = mgr.registry.lock().unwrap_or_else(|p| p.into_inner());
-    let bwrap_raced_unmasked = disk_unmasked
-        || handle.bwrap_masked_siblings.as_ref().is_some_and(|masked| {
+    let sandbox_raced_unmasked = plan_stale_on_disk
+        || handle.sandbox_plan.has_unmasked_sibling(
+            &emp_id,
             reg.live
                 .keys()
                 .chain(reg.starting.iter())
-                .any(|other| other != &emp_id && !masked.contains(other))
-        });
+                .map(String::as_str),
+        );
     let stopped_mid_start = reg.stop_epoch(&emp_id) != start_stop_epoch;
-    if reg.draining || reg.shutting_down || bwrap_raced_unmasked || stopped_mid_start {
+    if reg.draining || reg.shutting_down || sandbox_raced_unmasked || stopped_mid_start {
         let shutting_down = reg.draining || reg.shutting_down;
         drop(reg);
-        if (bwrap_raced_unmasked || stopped_mid_start) && !shutting_down {
+        if (sandbox_raced_unmasked || stopped_mid_start) && !shutting_down {
             let (reason, refusal) = if stopped_mid_start {
                 ("explicit_stop_during_start", STOPPED_WHILE_STARTING)
             } else {
                 (
-                    "bwrap_sibling_race_abort",
+                    "sandbox_sibling_race_abort",
                     "a newly started sibling agent was not masked in this sandbox; retry launch",
                 )
             };
@@ -540,16 +597,26 @@ pub(super) fn abort_post_spawn_shutdown(
         reason: "office shutdown".into(),
     });
     let joined_ok = thread.join().is_ok();
-    let (cancelled_run_id, recovery_required, view) = {
+    let (cancelled_run_id, recovery_required, view, cleared_approvals) = {
         let mut st = runtime_state.lock().unwrap_or_else(|p| p.into_inner());
+        let cleared_approvals = !st.pending_approvals.is_empty();
+        st.pending_approvals.clear();
         let recovery_required =
             !joined_ok || st.recovery_required || st.state == SessionState::RecoveryRequired;
         if recovery_required {
             st.recovery_required = true;
             st.state = SessionState::RecoveryRequired;
         }
-        (st.run_id.clone(), recovery_required, st.to_view())
+        (
+            st.run_id.clone(),
+            recovery_required,
+            st.to_view(),
+            cleared_approvals,
+        )
     };
+    if cleared_approvals {
+        mgr.notify_approval_changed();
+    }
     record_aborted_view(mgr, emp_id, view);
     if let Some((pid, _)) = active_permit
         .lock()

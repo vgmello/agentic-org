@@ -1,12 +1,12 @@
 <!--
   @component
-  Footer bar with Create-more toggle, unknown-outcome recovery, Send to Tess, and primary submit for CaptureDialog.
+  Submission feedback and actions for CaptureDialog, including unknown-outcome recovery.
 -->
 <script lang="ts">
 	import Sparkles from '@lucide/svelte/icons/sparkles';
 	import { Button } from '$lib/components/ui/button';
 	import { DialogFooter } from '$lib/components/ui/dialog';
-	import { mobileButton } from '$lib/components/classes';
+	import { helpClass, mobileButton } from '$lib/components/classes';
 	import type { TaskType } from '../../types';
 
 	let {
@@ -14,9 +14,12 @@
 		busy,
 		checking,
 		unknownOpId,
+		replayCreate = false,
 		choicesUnavailable,
 		bugSubmitDisabledReason,
 		submitLabel,
+		tessRoutingLabel,
+		formError,
 		showSendToTess,
 		createMore = $bindable(false),
 		oncancel,
@@ -28,9 +31,12 @@
 		busy: boolean;
 		checking: boolean;
 		unknownOpId: string | undefined;
+		replayCreate?: boolean;
 		choicesUnavailable: boolean;
 		bugSubmitDisabledReason: string | undefined;
 		submitLabel: string;
+		tessRoutingLabel: string | undefined;
+		formError: string | undefined;
 		showSendToTess: boolean;
 		createMore: boolean;
 		oncancel: () => void;
@@ -39,6 +45,26 @@
 		onsendtotess: () => void;
 	} = $props();
 </script>
+
+{#if bugSubmitDisabledReason}
+	<p class={helpClass} data-testid="bug-submit-reason">{bugSubmitDisabledReason}</p>
+{/if}
+
+{#if tessRoutingLabel && !unknownOpId}
+	<p class="flex items-center gap-1.5 text-xs/5 text-fg-muted" data-testid="composer-tess-routing">
+		<Sparkles class="size-3.5 shrink-0 text-brand-text" aria-hidden="true" />
+		<span>{tessRoutingLabel}</span>
+	</p>
+{/if}
+
+{#if formError}
+	<div
+		class="rounded-md bg-danger-emphasis/10 px-3 py-2.5 text-sm/6 text-danger-text ring-1 ring-danger-emphasis/20"
+		role="alert"
+	>
+		{formError}
+	</div>
+{/if}
 
 <DialogFooter class="flex-wrap items-center justify-between gap-3 sm:justify-between">
 	<label class="inline-flex cursor-pointer items-center gap-2 text-xs/5 text-fg-secondary">
@@ -67,11 +93,16 @@
 				type="button"
 				variant="outline"
 				class={mobileButton}
-				disabled={checking}
+				disabled={busy || checking}
 				onclick={ondiscard}>Discard attempt</Button
 			>
-			<Button type="button" class={mobileButton} disabled={checking} onclick={oncheckstatus}>
-				{checking ? 'Checking…' : 'Check status'}
+			<Button
+				type="button"
+				class={mobileButton}
+				disabled={busy || checking}
+				onclick={oncheckstatus}
+			>
+				{checking ? 'Checking…' : replayCreate ? 'Retry save' : 'Check status'}
 			</Button>
 		{:else}
 			{#if type !== 'bug' && showSendToTess}
@@ -132,5 +163,11 @@
 	.work-composer-switch:focus-visible {
 		outline: 2px solid var(--focus);
 		outline-offset: 2px;
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.work-composer-switch,
+		.work-composer-switch::after {
+			transition: none;
+		}
 	}
 </style>

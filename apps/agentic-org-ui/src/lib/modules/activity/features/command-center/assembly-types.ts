@@ -85,6 +85,8 @@ export interface RailAgentRow {
 }
 
 export interface StreamEntry {
+	attachments?: ActivityRow['attachments'];
+	thread?: ActivityRow['thread'];
 	id: string;
 	kind: ActivityKind;
 	kindLabel: string;

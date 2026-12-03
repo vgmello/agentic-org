@@ -15,7 +15,7 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use org_office::{EngineChoice, Office, TestOffice};
+use org_office::{Office, TestOffice};
 use org_proto::chat::ChatSendParams;
 use serde_json::{json, Value};
 
@@ -219,7 +219,7 @@ fn allow_claude_control_request(stdin: &mut std::process::ChildStdin, v: &Value)
 fn run_claude_live_turn(env: &RuntimeEnv<'_>, prompt: &str) -> String {
     wait_for_idle_session(env.node, env.employee_id);
     let claude_bin = find_on_path("claude");
-    let run_id = format!("live-claude-{}", env.node.office.next_uuid_v7());
+    let run_id = format!("live-claude-{}", env.node.office.mint_id());
     let sess_id = format!("sess-claude-{}", env.handle);
     let binding = env
         .node
@@ -412,7 +412,7 @@ fn handle_codex_live_frame(
 
 fn run_codex_live_turn(env: &RuntimeEnv<'_>, prompt: &str) -> String {
     wait_for_idle_session(env.node, env.employee_id);
-    let run_id = format!("live-codex-{}", env.node.office.next_uuid_v7());
+    let run_id = format!("live-codex-{}", env.node.office.mint_id());
     let sess_id = format!("sess-codex-{}", env.handle);
     let binding = env
         .node
@@ -461,7 +461,7 @@ fn run_codex_live_turn(env: &RuntimeEnv<'_>, prompt: &str) -> String {
 fn run_agy_live_turn(env: &RuntimeEnv<'_>, prompt: &str) -> String {
     wait_for_idle_session(env.node, env.employee_id);
     let agy_bin = find_on_path("agy");
-    let run_id = format!("live-agy-{}", env.node.office.next_uuid_v7());
+    let run_id = format!("live-agy-{}", env.node.office.mint_id());
     let sess_id = format!("sess-agy-{}", env.handle);
     let binding = env
         .node
@@ -562,9 +562,9 @@ fn live_three_runtimes_claude_codex_and_agy_cross_office_a2a_ring() {
     let ws_dir = tempfile::tempdir().unwrap();
     let ws = ws_dir.path().canonicalize().unwrap();
 
-    let hq = Arc::new(Office::for_test_with_real_ca(TestOffice {
-        engine: EngineChoice::Sqlite,
-    }));
+    let hq = Arc::new(Office::for_test_with_real_ca(TestOffice::sqlite(
+        org_office_sqlite::sqlite_backend(),
+    )));
     let owner = hq.owner_member_id().to_owned();
     let team_id = hq.org_snapshot().unwrap().teams[0].id.clone();
     let hq_id = hq.info().office_id.clone();
@@ -624,7 +624,7 @@ fn live_three_runtimes_claude_codex_and_agy_cross_office_a2a_ring() {
         .chat_send(
             &owner,
             ChatSendParams {
-                id: hq.next_uuid_v7(),
+                id: hq.mint_id().to_string(),
                 to: "claude-ada".into(),
                 kind: "msg".into(),
                 priority: None,

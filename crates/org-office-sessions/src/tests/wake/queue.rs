@@ -14,6 +14,10 @@ fn c8_busy_agent_coalesces_three_arriving_wakes_into_one_follow_up_turn() {
             employee_id: fx.agent_a.clone(),
             instruction: Some("Initial work".into()),
             workspace: None,
+            resume_runtime_session_id: None,
+            fresh: false,
+            model: None,
+            effort: None,
         },
     )
     .unwrap();
@@ -40,6 +44,9 @@ fn c8_busy_agent_coalesces_three_arriving_wakes_into_one_follow_up_turn() {
                 summary: format!("Queued item {i}"),
                 attachment_ids: Vec::new(),
                 enqueued_at_ms: now_ms(),
+                session_affinity: None,
+                model_override: None,
+                effort_override: None,
             },
         );
         assert_eq!(
@@ -78,6 +85,9 @@ fn c8_hourly_limit_person_exemption_and_post_restart_pending_wakes() {
         summary: format!("Peer ask {id}"),
         attachment_ids: Vec::new(),
         enqueued_at_ms: now_ms(),
+        session_affinity: None,
+        model_override: None,
+        effort_override: None,
     };
 
     assert_eq!(
@@ -130,12 +140,17 @@ fn c8_hourly_limit_person_exemption_and_post_restart_pending_wakes() {
                 summary: "Survives restart".into(),
                 attachment_ids: Vec::new(),
                 enqueued_at_ms: now_ms(),
+                session_affinity: None,
+                model_override: None,
+                effort_override: None,
             }],
             hold_reason: Some(WakeHoldReason::HourlyLimit),
             held_since_ms: Some(now_ms().saturating_sub(2200)),
             retry_after_ms: Some(now_ms().saturating_sub(10)),
             updated_at: crate::credentials::rfc3339_now(),
             seen_item_ids: Vec::new(),
+            interrupted_item_ids: Vec::new(),
+            restart_note: None,
         })
         .unwrap();
     assert_eq!(
@@ -175,22 +190,25 @@ fn c8_mutual_suspension_deadlock_breaker_resumes_peer_without_human_intervention
         })
         .unwrap();
 
-    // An ordinary message from someone else stays queued as Suspended (WAKE-3).
+    // An ordinary peer message stays queued as Suspended (WAKE-3).
     let blocked = mgr.enqueue_wake(
         &fx.agent_b,
         PendingWakeItem {
             item_id: "other-dm".into(),
             kind: WakeKind::DirectMessage,
-            sender_id: fx.owner_id.clone(),
-            sender_name: "Owner".into(),
+            sender_id: fx.agent_a.clone(),
+            sender_name: "Ada".into(),
             sender_handle: None,
             sender_relation: None,
-            sender_is_person: true,
-            conversation_id: Some("dm-ob".into()),
-            source_id: "msg-ob".into(),
+            sender_is_person: false,
+            conversation_id: Some("dm-ab".into()),
+            source_id: "msg-ab".into(),
             summary: "Just checking in".into(),
             attachment_ids: Vec::new(),
             enqueued_at_ms: now_ms(),
+            session_affinity: None,
+            model_override: None,
+            effort_override: None,
         },
     );
     assert_eq!(
@@ -216,6 +234,9 @@ fn c8_mutual_suspension_deadlock_breaker_resumes_peer_without_human_intervention
             summary: "Which auth header format?".into(),
             attachment_ids: Vec::new(),
             enqueued_at_ms: now_ms(),
+            session_affinity: None,
+            model_override: None,
+            effort_override: None,
         },
     );
     assert_eq!(broken, WakeOutcome::Started);
@@ -247,6 +268,10 @@ fn pass1_idle_live_session_accepts_subsequent_wake_and_person_run_clears_stall_l
             employee_id: fx.agent_a.clone(),
             instruction: Some("First turn".into()),
             workspace: None,
+            resume_runtime_session_id: None,
+            fresh: false,
+            model: None,
+            effort: None,
         },
     )
     .unwrap();
@@ -272,6 +297,9 @@ fn pass1_idle_live_session_accepts_subsequent_wake_and_person_run_clears_stall_l
             summary: "Follow up while live idle".into(),
             attachment_ids: Vec::new(),
             enqueued_at_ms: now_ms(),
+            session_affinity: None,
+            model_override: None,
+            effort_override: None,
         },
     );
     assert_eq!(wake, WakeOutcome::Started);
@@ -301,6 +329,9 @@ fn pass1_idle_live_session_accepts_subsequent_wake_and_person_run_clears_stall_l
             summary: "Should stay held".into(),
             attachment_ids: Vec::new(),
             enqueued_at_ms: now_ms(),
+            session_affinity: None,
+            model_override: None,
+            effort_override: None,
         },
     );
     assert_eq!(
@@ -316,6 +347,10 @@ fn pass1_idle_live_session_accepts_subsequent_wake_and_person_run_clears_stall_l
             employee_id: fx.agent_a.clone(),
             instruction: Some("Owner manually resumes stalled agent".into()),
             workspace: None,
+            resume_runtime_session_id: None,
+            fresh: false,
+            model: None,
+            effort: None,
         },
     )
     .expect("person Run must clear stall_locked and start");
@@ -374,12 +409,17 @@ fn pass1_concurrent_live8_deadlock_process_due_wakes_and_redaction() {
                 summary: "Concurrent peer ask".into(),
                 attachment_ids: Vec::new(),
                 enqueued_at_ms: now_ms(),
+                session_affinity: None,
+                model_override: None,
+                effort_override: None,
             }],
             hold_reason: Some(WakeHoldReason::Busy),
             held_since_ms: Some(now_ms().saturating_sub(50)),
             retry_after_ms: None,
             updated_at: crate::credentials::rfc3339_now(),
             seen_item_ids: Vec::new(),
+            interrupted_item_ids: Vec::new(),
+            restart_note: None,
         })
         .unwrap();
     assert_eq!(mgr.process_due_wakes_for(&fx.agent_b), WakeOutcome::Started);
@@ -495,5 +535,274 @@ fn l3_office_agent_budget_hold_blocks_wake_until_extended_or_cleared() {
         || !fx.recorded.turns.lock().unwrap().is_empty(),
         Duration::from_secs(3)
     ));
+    mgr.stop_all("done");
+}
+
+/// `TASK-333.3`: a held wake backs off per member (2 s doubling, capped) instead of retrying
+/// every loop tick, and a new wake for that member retries at once.
+#[test]
+fn held_wakes_back_off_and_a_new_wake_retries_immediately() {
+    let fx = WakeFixture::new(LOOP_ECHO_SCRIPT);
+    let mgr = Arc::new(fx.make_manager(50, Duration::from_secs(3600), Duration::from_secs(30)));
+    SessionManager::attach_self(&mgr);
+    mgr.set_budget_hold(Some("hold".into()));
+    assert_eq!(
+        mgr.on_task_assigned(&fx.agent_a, &fx.owner_id, "Owner", true, "t-1", "One"),
+        WakeOutcome::Queued {
+            reason: WakeHoldReason::BudgetHold
+        }
+    );
+    let a = fx.agent_a.as_str();
+    let tried = |b: &mut crate::lifecycle::WakeBackoff, now: u64| {
+        mgr.process_due_wakes_with_backoff(b, now)
+            .iter()
+            .any(|id| id == a)
+    };
+    let mut backoff = crate::lifecycle::WakeBackoff::default();
+    let t0 = 1_000_000u64;
+    assert!(
+        tried(&mut backoff, t0),
+        "first pass attempts the held member"
+    );
+    assert_eq!(backoff.delay_ms(a), Some(2_000));
+    assert!(!tried(&mut backoff, t0 + 1_999), "inside the 2 s backoff");
+    assert!(tried(&mut backoff, t0 + 2_000));
+    assert_eq!(backoff.delay_ms(a), Some(4_000), "backoff doubles");
+    assert!(!tried(&mut backoff, t0 + 5_999));
+    assert!(tried(&mut backoff, t0 + 6_000));
+    assert_eq!(backoff.delay_ms(a), Some(8_000));
+
+    // A new wake for the member retries on the next pass, inside its backoff window.
+    let _ = mgr.on_task_assigned(&fx.agent_a, &fx.owner_id, "Owner", true, "t-2", "Two");
+    assert!(
+        tried(&mut backoff, t0 + 6_001),
+        "a new wake retries immediately"
+    );
+    assert_eq!(backoff.delay_ms(a), Some(16_000));
+
+    // The delay is capped at five minutes.
+    let mut now = t0 + 6_001;
+    for _ in 0..12 {
+        now += backoff.delay_ms(a).unwrap();
+        assert!(tried(&mut backoff, now));
+    }
+    assert_eq!(backoff.delay_ms(a), Some(300_000));
+
+    // Lifting the hold retries the member directly; the loop then drops its backoff at once.
+    mgr.set_budget_hold(None);
+    assert!(
+        tried(&mut backoff, now + 1),
+        "a cleared hold ends the backoff"
+    );
+    assert_eq!(backoff.delay_ms(a), None);
+}
+
+/// TASK-333.11: a member with no execution configuration is refused before any process starts,
+/// and the refusal reason is recorded once per hold, not once per retry.
+#[test]
+fn wake_without_execution_config_starts_no_process_and_records_reason_once() {
+    let fx = WakeFixture::new(LOOP_ECHO_SCRIPT);
+    let snap = fx.office.org_snapshot().unwrap();
+    let marker = fx._bin_dir.path().join("launched");
+    let claude_bin = fx._bin_dir.path().join("claude");
+    fs::write(
+        &claude_bin,
+        format!("#!/bin/sh\ntouch '{}'\n", marker.display()),
+    )
+    .unwrap();
+    fs::set_permissions(&claude_bin, fs::Permissions::from_mode(0o755)).unwrap();
+    let req = Request::new::<HrHire>(
+        2,
+        &HrHireParams {
+            command_id: next_id(),
+            request_id: next_id(),
+            employee_id: next_id(),
+            home_team_id: snap.teams[0].id.clone(),
+            role_id: None,
+            proposal: HireProposalWire {
+                name: "Hal".into(),
+                handle: "hal".into(),
+                title: Some("Recruiter".into()),
+                focus: None,
+                role_text: None,
+                title_in_team: None,
+                reports_to_employee_id: Some(fx.owner_id.clone()),
+                office_id: None,
+                model_profile_id: None,
+                model_id: None,
+                permission_preset: None,
+                tools_config: Vec::new(),
+                system_prompt_markdown: None,
+                body: None,
+                effort: None,
+            },
+            reason: "No execution config".into(),
+        },
+    )
+    .unwrap();
+    let resp = fx
+        .office
+        .dispatch_hiring_rpc(Some(&fx.owner_id), &req)
+        .unwrap();
+    let org_proto::Outcome::Result(val) = resp.outcome else {
+        panic!("hire failed: {resp:?}");
+    };
+    let hired: org_proto::hiring::HireOpResult = serde_json::from_value(val).unwrap();
+    let agent = hired.employee_id.unwrap();
+    // Sign the only connection out so no ready profile can stand in for the missing config.
+    let conn = fx.office.load_provider_connections().unwrap().remove(0);
+    fx.office
+        .provider_connection_refresh(
+            &fx.owner_id,
+            org_proto::providers::ProviderConnectionRefreshParams {
+                connection_id: conn.id.as_str().to_owned(),
+                driver_version: Some("1.0.0".into()),
+                auth_signed_in: Some(false),
+                observed_subscription_identity: None,
+                operator_attested_subscription: false,
+                models: Vec::new(),
+                issue_code: None,
+                ttl_seconds: Some(300),
+            },
+        )
+        .unwrap()
+        .unwrap();
+
+    let mut reg = RuntimeRegistry::production();
+    reg.register(
+        Arc::new(org_agent_runtime_claude::ClaudeRuntime::new()),
+        Some(claude_bin),
+    );
+    let mut cfg = SessionManagerConfig::production(fx._sock_dir.path().join("office.sock"));
+    cfg.runtimes = reg;
+    let mgr = SessionManager::new(Arc::clone(&fx.office), cfg);
+    let wake = |id: &str| PendingWakeItem {
+        item_id: id.into(),
+        kind: WakeKind::Handoff,
+        sender_id: fx.owner_id.clone(),
+        sender_name: "Owner".into(),
+        sender_handle: None,
+        sender_relation: None,
+        sender_is_person: true,
+        conversation_id: None,
+        source_id: id.into(),
+        summary: "Hire someone".into(),
+        attachment_ids: Vec::new(),
+        enqueued_at_ms: now_ms(),
+        session_affinity: None,
+        model_override: None,
+        effort_override: None,
+    };
+    let refused = WakeOutcome::Queued {
+        reason: WakeHoldReason::AdmissionRefused,
+    };
+    assert_eq!(mgr.enqueue_wake(&agent, wake("w-1")), refused);
+    assert_eq!(mgr.enqueue_wake(&agent, wake("w-2")), refused);
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(!marker.exists(), "no runtime process may start");
+    let history = fs::read_to_string(mgr.store().history_path(&agent).unwrap()).unwrap();
+    let held: Vec<&str> = history
+        .lines()
+        .filter(|l| l.contains("\"wake_held\""))
+        .collect();
+    assert_eq!(held.len(), 1, "{history}");
+    assert!(held[0].contains("EXECUTION_NOT_CONFIGURED"), "{}", held[0]);
+}
+
+fn suspended_on_ask(
+    fx: &WakeFixture,
+    ask_id: &str,
+    opened_at_ms: u64,
+) -> crate::wake::SuspendedStateRecord {
+    crate::wake::SuspendedStateRecord {
+        version: 1,
+        employee_id: fx.agent_b.clone(),
+        session_id: "sess-b-1".into(),
+        runtime_session_id: Some("rsid-b-1".into()),
+        suspended_since: crate::credentials::rfc3339_now(),
+        asks: vec![SuspendedAskEntry {
+            ask_id: ask_id.into(),
+            conversation_id: "dm-ab".into(),
+            question_summary: "Which schema?".into(),
+            waiting_for_member_id: Some(fx.agent_a.clone()),
+            waiting_for_name: Some("Ada".into()),
+            asked_by_subagent: false,
+            opened_at_ms,
+        }],
+        reaped_background_tasks: Vec::new(),
+        pending_resume_answers: Vec::new(),
+        hold_reason: None,
+        held_since_ms: None,
+        updated_at: crate::credentials::rfc3339_now(),
+    }
+}
+
+/// `TASK-333.39`: the owner's DM reaches an agent suspended on a required ask.
+#[test]
+fn owner_dm_reaches_agent_suspended_on_required_ask() {
+    let fx = WakeFixture::new(LOOP_ECHO_SCRIPT);
+    let mgr = fx.make_manager(12, Duration::from_secs(3600), Duration::from_secs(2));
+    mgr.store()
+        .write_suspended_state(&suspended_on_ask(&fx, "ask-b-owner", now_ms()))
+        .unwrap();
+    let outcome = mgr.enqueue_wake(
+        &fx.agent_b,
+        PendingWakeItem {
+            item_id: "owner-dm".into(),
+            kind: WakeKind::DirectMessage,
+            sender_id: fx.owner_id.clone(),
+            sender_name: "Owner".into(),
+            sender_handle: None,
+            sender_relation: None,
+            sender_is_person: true,
+            conversation_id: Some("dm-ob".into()),
+            source_id: "msg-ob".into(),
+            summary: "Stop and report status".into(),
+            attachment_ids: Vec::new(),
+            enqueued_at_ms: now_ms(),
+            session_affinity: None,
+            model_override: None,
+            effort_override: None,
+        },
+    );
+    assert_eq!(outcome, WakeOutcome::Started);
+    assert!(wait_until(
+        || !fx.recorded.turns.lock().unwrap().is_empty(),
+        Duration::from_secs(3)
+    ));
+    assert!(fx.recorded.turns.lock().unwrap()[0].contains("Stop and report status"));
+    mgr.stop_all("done");
+}
+
+/// `TASK-333.39`: an unanswered required ask times out and resumes its asker with `timed_out`.
+#[test]
+fn unanswered_required_ask_times_out_and_resumes_asker() {
+    let fx = WakeFixture::new(LOOP_ECHO_SCRIPT);
+    let mgr = fx.make_manager(12, Duration::from_secs(3600), Duration::from_secs(2));
+    let timeout_ms = crate::wake::REQUIRED_ASK_TIMEOUT.as_millis() as u64;
+    mgr.store()
+        .write_suspended_state(&suspended_on_ask(
+            &fx,
+            "ask-b-late",
+            now_ms() - timeout_ms - 1,
+        ))
+        .unwrap();
+    assert_eq!(mgr.process_due_wakes_for(&fx.agent_b), WakeOutcome::Started);
+    assert!(wait_until(
+        || !fx.recorded.turns.lock().unwrap().is_empty(),
+        Duration::from_secs(3)
+    ));
+    let turn_text = fx.recorded.turns.lock().unwrap()[0].clone();
+    assert!(turn_text.contains("timed_out"), "{turn_text}");
+    assert!(turn_text.contains("ask-b-late"), "{turn_text}");
+    assert_eq!(
+        fx.recorded.resumes.lock().unwrap()[0].as_deref(),
+        Some("rsid-b-1")
+    );
+    assert!(mgr
+        .store()
+        .read_suspended_state(&fx.agent_b)
+        .unwrap()
+        .is_none());
     mgr.stop_all("done");
 }

@@ -28,7 +28,7 @@ test(
 		const hq = rows(page).first();
 		await expect(hq).toContainText('HQ');
 		await expect(hq).toContainText('Online');
-		await expect(hq).toContainText("This Mac (you're here)");
+		await expect(hq).toContainText("This computer (you're here)");
 		await expect(hq).toContainText('7 agents');
 		await expect(page.getByTestId('unplaced-note')).toContainText('Unplaced · 1 agent');
 		await expect(page.getByTestId('unplaced-note')).toContainText('Inês Duarte');
@@ -49,11 +49,11 @@ test(
 		await rows(page).first().getByRole('button').click();
 		const details = page.getByTestId('office-details');
 		await expect(details).toContainText('HQ');
-		await expect(details).toContainText('This Mac');
+		await expect(details).toContainText('This computer');
 		await expect(details).toContainText('Online');
 		await expect(details).toContainText('Sam Okafor'); // an agent placed here
 		await expect(page.getByTestId('sample-data-note-sheet')).toContainText('Sample data'); // the sheet covers the page's note
-		await expect(details).toContainText("This Mac (you're here)");
+		await expect(details).toContainText("This computer (you're here)");
 		await expect(page.getByRole('button', { name: /Remove office/ })).toHaveCount(0); // never on HQ (§6.1)
 		await shot(page, 'offices-details');
 	}
@@ -82,7 +82,7 @@ test('OFC-13: a row’s label says its name, HQ, where it runs, the status and t
 	await openOffices(page);
 	const button = rows(page).first().getByRole('button');
 	await expect(button).toHaveAccessibleName(
-		"HQ, HQ, This Mac (you're here), Online, 7 agents, opens details"
+		"HQ, HQ, This computer (you're here), Online, 7 agents, opens details"
 	);
 	await expect(button).toHaveAttribute('aria-haspopup', 'dialog');
 });
@@ -108,7 +108,7 @@ test(
 		await expect(page.getByTestId('count-skeleton')).toBeVisible();
 		await shot(page, 'of2-count-loading', { context: rows(page).first(), settle: false });
 		await expect(rows(page).first().getByRole('button')).toHaveAccessibleName(
-			/^HQ, HQ, This Mac \(you're here\), [^,]+, opens details$/
+			/^HQ, HQ, This computer \(you're here\), [^,]+, opens details$/
 		); // no count in it yet
 		await expect(page.getByTestId('count-skeleton')).toHaveCount(0, { timeout: 10_000 });
 		await expect(rows(page).first().getByTestId('agent-count')).toContainText('7 agents');
@@ -268,7 +268,7 @@ test('OFC-11: a restart that is pending counts down, and the office reads Stoppe
 	await expect(hq).toContainText(/It stopped unexpectedly\. Restarting in \d+ s/);
 	// The row name contains its visible countdown; the separate live-status announcement stays stable.
 	const label = (await hq.getByRole('button').first().getAttribute('aria-label')) ?? '';
-	expect(label).toContain('This Mac');
+	expect(label).toContain('This computer');
 	expect(label).toContain(await hq.getByTestId('office-location').innerText());
 });
 
@@ -337,7 +337,7 @@ test('OFC-11: a status change the host pushes shows at once, without waiting for
 		organization_id: officeId.replace('office-', ''),
 		name: 'HQ',
 		role: 'hq',
-		host: 'This Mac'
+		host: 'This computer'
 	};
 	const push = (update: object) =>
 		page.evaluate(
@@ -507,14 +507,14 @@ test(
 		const row = rows(page).first();
 		await expect(row).toContainText('Online');
 		await pushOffice(page, {
-			host: 'This Mac',
+			host: 'This computer',
 			status: 'unavailable',
 			status_reason: 'unsupported_version'
 		});
 		await row.getByRole('button').click();
 		const sheet = page.getByRole('dialog');
 		await expect(sheet.getByTestId('office-why')).toHaveText(
-			"The release components on This Mac don't match. Run diagnostics and repair the selected instance there."
+			"The release components on This computer don't match. Run diagnostics and repair the selected instance there."
 		);
 		await expect(sheet.getByTestId('office-why').locator('code')).toHaveCount(0);
 		const show = sheet.getByRole('button', {
@@ -527,7 +527,7 @@ test(
 		await expect(
 			sheet.getByRole('button', { name: 'Hide repair instructions', exact: true })
 		).toBeFocused();
-		await expect(sheet.getByText('On This Mac, run:', { exact: true })).toBeVisible();
+		await expect(sheet.getByText('On This computer, run:', { exact: true })).toBeVisible();
 		await shot(page, 'office-repair-pointer-focus');
 	}
 );
@@ -670,10 +670,9 @@ test(
 	async ({ page, browserName }) => {
 		await openOffices(page);
 		const opener = rows(page).first().getByRole('button');
-		await page
-			.getByRole('navigation', { name: 'Main', exact: true })
-			.getByRole('link', { name: 'Offices', exact: true })
-			.focus();
+		const previouslyFocused = addOffice(page);
+		await previouslyFocused.focus();
+		await expect(previouslyFocused).toBeFocused();
 		// WebKit doesn't focus a button on pointer activation. Exercise the same path in Chromium.
 		if (browserName === 'webkit') await opener.click();
 		else await opener.dispatchEvent('click');
@@ -704,7 +703,7 @@ test(
 	}
 );
 
-for (const host of ['studio-mac.local', 'This Mac']) {
+for (const host of ['studio-mac.local', 'This computer']) {
 	test(
 		`BUG-25: the local endpoint uses the shared machine label with reported host ${host}`,
 		{ tag: '@webkit' },
@@ -712,7 +711,7 @@ for (const host of ['studio-mac.local', 'This Mac']) {
 			await openOffices(page);
 			await expect(rows(page).first()).toContainText('Online');
 			await pushOffice(page, { host, endpoint: '/tmp/test-owned-office.sock' });
-			const location = "This Mac (you're here)";
+			const location = "This computer (you're here)";
 			const row = rows(page).first();
 			await expect(row).toContainText('Online');
 			await expect(row.getByRole('button')).toHaveAccessibleName(
@@ -927,7 +926,7 @@ for (const width of [320, 640, 960, 1280]) {
 				const row = rows(page).first(),
 					trigger = row.getByRole('button');
 				await expect(trigger).toHaveAccessibleName(
-					"HQ, HQ, This Mac (you're here), Online, 7 agents, opens details"
+					"HQ, HQ, This computer (you're here), Online, 7 agents, opens details"
 				);
 				const badge = row.locator('[data-status-icon]');
 				await expect(badge).toHaveText('Online');
@@ -1377,7 +1376,9 @@ for (const width of [320, 640, 960, 1280])
 					await expectFullStatusWord(row);
 				await opener.press('Enter');
 				await expect(page.getByRole('dialog')).toBeVisible();
-				await expect(page.getByTestId('office-details')).toContainText("This Mac (you're here)");
+				await expect(page.getByTestId('office-details')).toContainText(
+					"This computer (you're here)"
+				);
 				await shot(page, `of1-preflight-${width}-${text}-details`, {
 					context: page.getByRole('dialog')
 				});
@@ -1414,7 +1415,7 @@ for (const host of [
 			await openOffices(page);
 			await expect(rows(page).first()).toContainText('Online');
 			await page.addStyleTag({ content: 'html { font-size: 200% !important; }' });
-			const location = `This Mac (reported as ${host})`;
+			const location = `This computer (reported as ${host})`;
 			await pushOffice(page, {
 				host,
 				endpoint: '/tmp/test-owned-office.sock',
@@ -1423,7 +1424,7 @@ for (const host of [
 			});
 			const row = rows(page).first(),
 				opener = row.locator('button[aria-haspopup]');
-			await expect(opener).toHaveAccessibleName(literal("This Mac (you're here)"));
+			await expect(opener).toHaveAccessibleName(literal("This computer (you're here)"));
 			await expect(row).toContainText(`The release components on ${location} don't match.`);
 			await expect(row.locator('code')).toHaveText(host);
 			await expect(row.locator('code')).toHaveCSS('word-break', 'break-all');
@@ -1431,7 +1432,9 @@ for (const host of [
 			await shot(page, 'of1-shared-machine-reported-host-row', { context: row });
 			await opener.press('Enter');
 			const sheet = page.getByRole('dialog');
-			await expect(sheet.getByTestId('office-details')).toContainText("This Mac (you're here)");
+			await expect(sheet.getByTestId('office-details')).toContainText(
+				"This computer (you're here)"
+			);
 			await expect(sheet.getByTestId('office-why')).toContainText(location);
 			await sheet
 				.getByRole('button', { name: 'Show local CLI repair instructions', exact: true })
@@ -1490,7 +1493,7 @@ test(
 		await expect(rows(page).first()).toContainText('Online');
 		const row = rows(page).first();
 		await pushOffice(page, { status: 'active', status_reason: 'unsupported_version' });
-		await expect(row).toContainText("This Mac (you're here)");
+		await expect(row).toContainText("This computer (you're here)");
 		await expect(row).not.toContainText('The release components');
 		await expect(row.locator('code')).toHaveCount(0);
 		await pushOffice(page, { status: 'unavailable', status_reason: 'crashed' });

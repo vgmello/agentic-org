@@ -404,6 +404,11 @@ pub struct ChatConversationsParams {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChatConversationsResult {
     pub conversations: Vec<ConversationSummary>,
+    /// Organization feed position of this read; subscribe from it to replay later changes.
+    pub org_position: crate::org::Position,
+    /// Messaging feed position sampled before this read; subscribe from it to replay later
+    /// messages. The office server sets it; the store read leaves it empty.
+    pub messaging_position: crate::feed_position::MessagingPosition,
 }
 
 impl Call for ChatConversations {
@@ -592,6 +597,10 @@ pub struct ChatInboxParams {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChatInboxResult {
     pub items: Vec<ChatInboxItem>,
+    /// Fingerprint of the full ordered matching ID list before a Snoozed page is cut.
+    /// Matching fingerprints let clients combine offset pages to prove absence.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snoozed_snapshot: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next_cursor: Option<u64>,
 }
@@ -737,7 +746,11 @@ pub struct ChatEventsPollParams {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChatEventsPollResult {
     pub org_head_seq: u64,
+    /// The organization log's epoch; `org_head_seq` and `after_org_seq` count within it.
+    pub org_epoch: u64,
     pub live_head_seq: u64,
+    /// The messaging feed's incarnation; `live_head_seq` and `after_live_seq` count within it.
+    pub live_incarnation: String,
     pub presence_head_seq: u64,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub snapshot_required: bool,

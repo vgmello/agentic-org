@@ -4,7 +4,7 @@ use crate::control_listener::Connection;
 use crate::host_secrets::HostSecrets;
 use crate::host_secrets::{Name, Value};
 use crate::hostdb::lockout::{Outcome, Socket};
-use crate::hostdb::{HostDb, HostDbInit};
+use crate::hostdb::memory::MemoryHostStore;
 use org_host_control::ops::AccountVerifyResult;
 use org_host_control::{Password, SessionHandle};
 use org_proto::ErrorCode;
@@ -65,19 +65,15 @@ fn fixture_seeded(
     std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
     let custody: Arc<dyn HostSecrets> = Arc::new(TestCustody::default());
     let account = crate::ids::generate().unwrap();
-    let init = HostDbInit {
-        instance_id: instance.into(),
-        clock_high_ms: wall_ms().unwrap() as i64,
-    };
-    let db = HostDb::create(root.path(), &*custody, &init).unwrap();
+    let clock_high_ms = wall_ms().unwrap() as i64;
+    let db = Arc::new(MemoryHostStore::new(instance, clock_high_ms));
     let verifier =
         hash_password(&Password::new("synthetic test password".into()).unwrap()).unwrap();
     if seed {
-        db.seed_account(&account, "Owner", &verifier, true, init.clock_high_ms)
+        db.seed_account(&account, "Owner", &verifier, true, clock_high_ms)
             .unwrap();
     }
-    drop(db);
-    let auth = Authentication::open(root.path(), custody, instance).unwrap();
+    let auth = Authentication::with_memory_for_test(db, custody, instance).unwrap();
     (root, auth, Connection::for_test())
 }
 fn login(auth: &Authentication, connection: &Connection) -> AccountVerifyResult {
@@ -264,7 +260,7 @@ fn protected_account_changes_revoke_both_independently_issued_session_grants() {
         assert_eq!(auth.sessions.lock().unwrap().len(), 2);
         // Change the actual protected registry fact after both grants exist.
         // No further sign-in/renewal/authorization request triggers the reaper.
-        auth.sqlite_for_test()
+        auth.memory_for_test()
             .change_authority_fixture(&AccountId::parse(&first.account).unwrap(), revoke)
             .unwrap();
         let auth = Arc::new(auth);
@@ -337,7 +333,7 @@ fn wrong_unknown_revoked_and_changed_passwords_are_uniform_and_pool_is_bounded()
     assert_eq!(a.message, b.message);
     let result = login(&auth, &connection);
     let id = AccountId::parse(&result.account).unwrap();
-    auth.sqlite_for_test()
+    auth.memory_for_test()
         .change_authority_fixture(&id, false)
         .unwrap();
     assert_eq!(
@@ -347,7 +343,7 @@ fn wrong_unknown_revoked_and_changed_passwords_are_uniform_and_pool_is_bounded()
         ErrorCode::NotAuthorized
     );
     let result = login(&auth, &connection);
-    auth.sqlite_for_test()
+    auth.memory_for_test()
         .change_authority_fixture(&id, true)
         .unwrap();
     assert_eq!(
@@ -597,7 +593,7 @@ fn recovery_private_permission_stamp_dies_on_logout_expiry_and_registry_revocati
                 auth.reap();
             }
             _ => {
-                auth.sqlite_for_test()
+                auth.memory_for_test()
                     .change_authority_fixture(&AccountId::parse(&result.account).unwrap(), true)
                     .unwrap();
                 auth.reap();
@@ -748,7 +744,7 @@ fn satellite_operator_channel_survives_reap_while_admin_and_revokes_on_demotion(
         hash_password(&Password::new("synthetic test password".into()).unwrap()).unwrap();
     let second_acct = crate::ids::generate().unwrap();
     let second_id = AccountId::parse(&second_acct).unwrap();
-    let sqlite = auth.sqlite_for_test();
+    let sqlite = auth.memory_for_test();
     sqlite
         .seed_account(&second_acct, "Successor", &verifier, false, 10_000)
         .unwrap();
@@ -805,10 +801,284 @@ fn satellite_operator_channel_survives_reap_while_admin_and_revokes_on_demotion(
         .unwrap();
     assert!(matches!(
         handover,
-        crate::hostdb::sqlite::accounts::multi_person::AdminHandoverOutcome::Transferred
+        crate::hostdb::multi_person::AdminHandoverOutcome::Transferred
     ));
     auth.reap();
     assert!(auth
         .grant(&connection, &signed_in.session, "sat-office", &ch_id)
         .is_err());
+}
+
+#[test]
+fn browser_webhook_channels_are_bounded_per_org_and_isolated_from_session_grants() {
+    use crate::supervisor::channels::tests::{await_closed, in_memory_endpoint_fixture};
+    use org_host_control::browser::{
+        BrowserOpenChannelParams, BrowserOrigin, BrowserSessionGrantParams,
+        BrowserWebhookGrantParams, Digest32,
+    };
+    use org_host_control::organization::BrowserAuth;
+
+    let (_root, auth, connection) = fixture();
+    let signed_in = login(&auth, &connection);
+    link_owner(&auth, &connection, &signed_in.session);
+    let worker = in_memory_endpoint_fixture();
+
+    // Open up to the per-org webhook channel cap (2); a 3rd webhook channel is refused so
+    // webhook bursts can never exhaust MAX_WEB_CHANNELS (24) or starve human browser channels.
+    let (wh_id_1, wh_stream_1, wh_slot_1) = auth
+        .open_webhook_channel(&connection, Arc::clone(&worker.endpoint), "org")
+        .expect("1st webhook channel opens");
+    let (wh_id_2, _wh_stream_2, wh_slot_2) = auth
+        .open_webhook_channel(&connection, Arc::clone(&worker.endpoint), "org")
+        .expect("2nd webhook channel opens");
+    assert!(
+        auth.open_webhook_channel(&connection, Arc::clone(&worker.endpoint), "org")
+            .is_err(),
+        "3rd concurrent webhook channel for the same org must be refused"
+    );
+
+    connection.record_received_slot_for_test(&wh_id_1, wh_slot_1.clone());
+    connection.record_received_slot_for_test(&wh_id_2, wh_slot_2);
+
+    let grant = auth
+        .grant_webhook(
+            &connection,
+            &BrowserWebhookGrantParams {
+                org_id: "org".into(),
+                office_id: "office".into(),
+                channel_id: wh_id_1.clone(),
+            },
+        )
+        .expect("webhook grant succeeds on webhook channel");
+    assert_eq!(
+        grant.grant.claims.member,
+        org_proto::github::WEBHOOK_PRINCIPAL_MEMBER
+    );
+
+    // Human browser channel opens cleanly alongside the capped webhook channels (no starvation).
+    let mut ended = Vec::new();
+    let owner_id = AccountId::parse(&signed_in.account).unwrap();
+    let origin =
+        crate::sessions::Origin::new(crate::sessions::Scheme::Http, "127.0.0.1", 8080).unwrap();
+    auth.start(
+        &owner_id,
+        crate::sessions::SessionDigest([0x11; 32]),
+        crate::sessions::SessionDigest([0x22; 32]),
+        origin,
+        1_000,
+        &mut ended,
+    )
+    .expect("browser session created");
+    let browser_auth = BrowserAuth {
+        cookie_digest: Digest32([0x11; 32]),
+        proof_digest: Digest32([0x22; 32]),
+        origin: BrowserOrigin {
+            scheme: "http".into(),
+            host: "127.0.0.1".into(),
+            port: 8080,
+        },
+        local_authless: false,
+    };
+    let (br_id, _br_stream, br_slot) = auth
+        .open_browser_channel(
+            &connection,
+            &BrowserOpenChannelParams {
+                auth: browser_auth.clone(),
+                office_id: "office".into(),
+            },
+            Arc::clone(&worker.endpoint),
+            "org",
+            1_000,
+            &mut ended,
+        )
+        .expect("browser channel must not be starved by webhook cap");
+    connection.record_received_slot_for_test(&br_id, br_slot);
+
+    // Cross-kind isolation: webhook grants fail on browser channels and browser grants fail on
+    // webhook channels.
+    assert!(auth
+        .grant_webhook(
+            &connection,
+            &BrowserWebhookGrantParams {
+                org_id: "org".into(),
+                office_id: "office".into(),
+                channel_id: br_id,
+            },
+        )
+        .is_err());
+    assert!(auth
+        .grant_browser(
+            &connection,
+            &BrowserSessionGrantParams {
+                auth: browser_auth,
+                office_id: "office".into(),
+                channel_id: wh_id_1,
+            },
+            1_000,
+            &mut ended,
+        )
+        .is_err());
+
+    // Dropping one webhook channel frees its slot for a clean reconnect.
+    drop(wh_stream_1);
+    await_closed(&wh_slot_1);
+    assert!(auth
+        .open_webhook_channel(&connection, Arc::clone(&worker.endpoint), "org")
+        .is_ok());
+}
+
+#[test]
+fn grant_webhook_returns_unavailable_on_dead_slot_or_endpoint_and_denies_unauthorized() {
+    use crate::control_listener::ChannelReceipt;
+    use crate::supervisor::channels::tests::{await_closed, in_memory_endpoint_fixture};
+    use org_host_control::browser::BrowserWebhookGrantParams;
+
+    let (_root, auth, connection) = fixture();
+    let signed_in = login(&auth, &connection);
+    link_owner(&auth, &connection, &signed_in.session);
+    let worker_1 = in_memory_endpoint_fixture();
+
+    let (wh_id_1, wh_stream_1, wh_slot_1) = auth
+        .open_webhook_channel(&connection, Arc::clone(&worker_1.endpoint), "org")
+        .expect("1st webhook channel opens");
+
+    // Unacknowledged live webhook channel is denied fail-closed.
+    assert_eq!(
+        auth.grant_webhook(
+            &connection,
+            &BrowserWebhookGrantParams {
+                org_id: "org".into(),
+                office_id: "office".into(),
+                channel_id: wh_id_1.clone(),
+            },
+        )
+        .unwrap_err()
+        .code,
+        ErrorCode::NotAuthorized
+    );
+
+    connection.record_received_slot_for_test(&wh_id_1, wh_slot_1.clone());
+    assert!(auth
+        .grant_webhook(
+            &connection,
+            &BrowserWebhookGrantParams {
+                org_id: "org".into(),
+                office_id: "office".into(),
+                channel_id: wh_id_1.clone(),
+            },
+        )
+        .is_ok());
+
+    // Unknown channel, wrong org, wrong office, and wrong connection all return NotAuthorized.
+    let other_conn = Connection::for_test();
+    other_conn.record_received_slot_for_test(&wh_id_1, wh_slot_1.clone());
+    for (conn, org, office, ch) in [
+        (&connection, "org", "office", "unknown-channel"),
+        (&connection, "wrong-org", "office", wh_id_1.as_str()),
+        (&connection, "org", "wrong-office", wh_id_1.as_str()),
+        (&other_conn, "org", "office", wh_id_1.as_str()),
+    ] {
+        assert_eq!(
+            auth.grant_webhook(
+                conn,
+                &BrowserWebhookGrantParams {
+                    org_id: org.into(),
+                    office_id: office.into(),
+                    channel_id: ch.into(),
+                },
+            )
+            .unwrap_err()
+            .code,
+            ErrorCode::NotAuthorized,
+            "expected NotAuthorized for ({org}, {office}, {ch})"
+        );
+    }
+
+    // Closing the known webhook channel's slot yields Unavailable (not NotAuthorized), while
+    // preserving non-webhook `channel_received() == false` and still denying mismatched callers.
+    drop(wh_stream_1);
+    await_closed(&wh_slot_1);
+    assert!(!connection.channel_received(&wh_id_1));
+    assert_eq!(connection.channel_receipt(&wh_id_1), ChannelReceipt::Closed);
+    assert_eq!(
+        auth.grant_webhook(
+            &connection,
+            &BrowserWebhookGrantParams {
+                org_id: "org".into(),
+                office_id: "office".into(),
+                channel_id: wh_id_1.clone(),
+            },
+        )
+        .unwrap_err()
+        .code,
+        ErrorCode::Unavailable
+    );
+    for (conn, org, office) in [
+        (&connection, "wrong-org", "office"),
+        (&connection, "org", "wrong-office"),
+        (&other_conn, "org", "office"),
+    ] {
+        assert_eq!(
+            auth.grant_webhook(
+                conn,
+                &BrowserWebhookGrantParams {
+                    org_id: org.into(),
+                    office_id: office.into(),
+                    channel_id: wh_id_1.clone(),
+                },
+            )
+            .unwrap_err()
+            .code,
+            ErrorCode::NotAuthorized
+        );
+    }
+
+    // Failing or dropping the endpoint itself also yields Unavailable for the matching webhook
+    // channel while still returning NotAuthorized for a mismatched office_id.
+    let worker_2 = in_memory_endpoint_fixture();
+    let (wh_id_2, _wh_stream_2, wh_slot_2) = auth
+        .open_webhook_channel(&connection, Arc::clone(&worker_2.endpoint), "org")
+        .expect("2nd webhook channel opens");
+    connection.record_received_slot_for_test(&wh_id_2, wh_slot_2);
+    worker_2.endpoint.fail();
+    assert_eq!(
+        auth.grant_webhook(
+            &connection,
+            &BrowserWebhookGrantParams {
+                org_id: "org".into(),
+                office_id: "office".into(),
+                channel_id: wh_id_2.clone(),
+            },
+        )
+        .unwrap_err()
+        .code,
+        ErrorCode::Unavailable
+    );
+    drop(worker_2);
+    assert_eq!(
+        auth.grant_webhook(
+            &connection,
+            &BrowserWebhookGrantParams {
+                org_id: "org".into(),
+                office_id: "office".into(),
+                channel_id: wh_id_2.clone(),
+            },
+        )
+        .unwrap_err()
+        .code,
+        ErrorCode::Unavailable
+    );
+    assert_eq!(
+        auth.grant_webhook(
+            &connection,
+            &BrowserWebhookGrantParams {
+                org_id: "org".into(),
+                office_id: "wrong-office".into(),
+                channel_id: wh_id_2,
+            },
+        )
+        .unwrap_err()
+        .code,
+        ErrorCode::NotAuthorized
+    );
 }

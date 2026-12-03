@@ -16,7 +16,14 @@ use std::sync::{Arc, Mutex};
 use ring::rand::{SecureRandom, SystemRandom};
 use zeroize::Zeroizing;
 
+use crate::partition::PartitionKey;
+
 mod external;
+mod verifier;
+#[cfg(test)]
+mod verifier_tests;
+
+pub use verifier::{LocalPeerPidVerifier, PeerIdentity, RunBindingVerifier, VerifiedRunBinding};
 
 /// Constant-time equality of two secrets (tokens, code halves) through `subtle`, the audited
 /// constant-time primitive (`ring`'s slice comparison is deprecated and makes no side-channel
@@ -54,11 +61,12 @@ pub struct ActiveRunBinding {
     pub session_id: String,
     pub mode: BindingMode,
     pub accepted_commands: Vec<AcceptedCommandRecord>,
-    /// The member a Chief of Staff run acts for (`TASK-80.1`): set by the office alone, from
-    /// the verified caller that started the run (never from a flag or an RPC parameter), and
-    /// kept in RAM only. The server intersects that member's live authority with the run's on
-    /// every call ([`RunBindingRegistry::acting_for_caller_id`]). `None` for every other run.
-    pub acting_for_caller_id: Option<String>,
+    /// The Chief of Staff partition the run serves (`TASK-80.1`): set by the office alone, from
+    /// the launch it issues for (never from a flag or an RPC parameter), and kept in RAM only.
+    /// It names the member the run acts for, whose live authority the server intersects with
+    /// the run's on every call ([`RunBindingRegistry::acting_for_caller_id`]), and where her
+    /// replies may go (`TASK-333.38`). `None` for every other run.
+    pub partition: Option<PartitionKey>,
 }
 
 impl fmt::Debug for ActiveRunBinding {
@@ -70,7 +78,7 @@ impl fmt::Debug for ActiveRunBinding {
             .field("session_id", &self.session_id)
             .field("mode", &self.mode)
             .field("accepted_commands_len", &self.accepted_commands.len())
-            .field("acting_for_caller_id", &self.acting_for_caller_id)
+            .field("partition", &self.partition)
             .finish()
     }
 }
@@ -86,6 +94,11 @@ impl ActiveRunBinding {
             BindingMode::Managed { root_pid } => Some(root_pid),
             BindingMode::External { .. } => None,
         }
+    }
+
+    /// The member this Chief of Staff run acts for, from its partition.
+    pub fn acting_for_caller_id(&self) -> Option<&str> {
+        self.partition.as_ref().and_then(PartitionKey::caller_id)
     }
 
     /// Whether this binding is an external (BYOA) lease's fast token.
@@ -134,9 +147,9 @@ impl RunBindingRegistry {
         Ok(out)
     }
 
-    /// Issues and stores a new run binding for `employee_id` rooted at `root_pid`, acting for
-    /// `acting_for_caller_id` (`TASK-80.1`): the session manager passes the caller of the very
-    /// launch it issues for (a Chief of Staff run's partition), and `None` for every other run.
+    /// Issues and stores a new run binding for `employee_id` rooted at `root_pid`, serving
+    /// `partition` (`TASK-80.1`): the session manager passes the partition of the very launch it
+    /// issues for (a Chief of Staff run's), and `None` for every other run.
     /// Replaces any older binding for the same `employee_id`.
     pub fn issue(
         &self,
@@ -144,7 +157,7 @@ impl RunBindingRegistry {
         run_id: impl Into<String>,
         session_id: impl Into<String>,
         root_pid: libc::pid_t,
-        acting_for_caller_id: Option<&str>,
+        partition: Option<&PartitionKey>,
     ) -> Result<ActiveRunBinding, String> {
         let token = Self::mint_token()?;
         let binding = ActiveRunBinding {
@@ -154,7 +167,7 @@ impl RunBindingRegistry {
             session_id: session_id.into(),
             mode: BindingMode::Managed { root_pid },
             accepted_commands: Vec::new(),
-            acting_for_caller_id: acting_for_caller_id.map(str::to_owned),
+            partition: partition.cloned(),
         };
         let mut map = self.inner.lock().unwrap_or_else(|p| p.into_inner());
         map.insert(binding.employee_id.clone(), binding.clone());
@@ -164,9 +177,15 @@ impl RunBindingRegistry {
     /// The member `employee_id`'s live managed run acts for, if it holds a live binding that
     /// acts for one (`caller ∩ tess`, `TASK-80.1`).
     pub fn acting_for_caller_id(&self, employee_id: &str) -> Option<String> {
+        self.partition(employee_id)
+            .and_then(|partition| partition.caller_id().map(str::to_owned))
+    }
+
+    /// The Chief of Staff partition `employee_id`'s live managed run serves, if any.
+    pub fn partition(&self, employee_id: &str) -> Option<PartitionKey> {
         let map = self.inner.lock().unwrap_or_else(|p| p.into_inner());
         map.get(employee_id)
-            .and_then(|binding| binding.acting_for_caller_id.clone())
+            .and_then(|binding| binding.partition.clone())
     }
 
     /// Updates the `root_pid` of an issued binding right after the child spawns.

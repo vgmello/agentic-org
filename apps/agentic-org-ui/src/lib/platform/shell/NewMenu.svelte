@@ -21,8 +21,8 @@
 	import { hireUrl } from '$lib/modules/employees/hire';
 	import { newProjectUrl } from '$lib/modules/projects/present';
 	import { taskHref } from '$lib/modules/workitems/present';
-	import { areaCapability } from './capabilities';
-	import { focusDestinationHeading } from './focus-destination';
+	import { areaCapability } from '$lib/platform/workspace/capabilities';
+	import { focusDestinationHeading } from '$lib/platform/workspace/focus-destination';
 	import { useShellData } from './shell-data.svelte';
 	import { chatMembers } from '$lib/modules/messaging/model';
 	import { toAppError } from '$lib/proto';
@@ -48,8 +48,7 @@
 	let menuOpen = $state(false);
 	let trigger = $state<HTMLButtonElement | null>(null);
 	let snapshot = $state.raw<OrgSnapshot | undefined>();
-	let captureOpen = $state(false);
-	let captureMode = $state<'work_item' | 'request'>('work_item');
+	let capture = $state<{ organizationId: string; mode: 'work_item' | 'request'; open: boolean }>();
 	let messageOpen = $state(false);
 	let personOpen = $state(false);
 	let loading = $state(false);
@@ -67,14 +66,15 @@
 			void goto(resolve('/work?new=1' as '/work'));
 			return;
 		}
+		const requestedOrgId = organizationId;
 		loading = true;
 		try {
 			if (!CaptureDialogComp) {
 				const mod = await import('$lib/modules/workitems/features/capture/CaptureDialog.svelte');
 				CaptureDialogComp = mod.default;
 			}
-			captureMode = mode;
-			captureOpen = true;
+			if (requestedOrgId === organizationId)
+				capture = { organizationId: requestedOrgId, mode, open: true };
 		} catch (e) {
 			toast.error("Couldn't open that form", { description: toAppError(e).message });
 			trigger?.focus();
@@ -242,17 +242,19 @@
 	</Tooltip.Provider>
 {/if}
 
-{#if workAvailable && CaptureDialogComp}
-	<CaptureDialogComp
-		bind:open={captureOpen}
-		{organizationId}
-		initialType={captureMode === 'request' ? 'request' : 'task'}
-		allowTypeSwitch={captureMode === 'work_item'}
-		oncreated={(created: { ref: string }) => {
-			void shellData?.refresh();
-			void goto(resolve(taskHref(created.ref) as '/'));
-		}}
-	/>
+{#if workAvailable && CaptureDialogComp && capture?.organizationId === organizationId}
+	{#key capture.organizationId}
+		<CaptureDialogComp
+			bind:open={capture.open}
+			{organizationId}
+			initialType={capture.mode === 'request' ? 'request' : 'task'}
+			allowTypeSwitch={capture.mode === 'work_item'}
+			oncreated={(created: { ref: string }) => {
+				void shellData?.refresh();
+				void goto(resolve(taskHref(created.ref) as '/'));
+			}}
+		/>
+	{/key}
 {/if}
 
 {#if snapshot && NewMessageDialogComp}

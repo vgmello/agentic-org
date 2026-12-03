@@ -2,8 +2,10 @@
 	import HeroIcon from '$lib/components/HeroIcon.svelte';
 	import type { MicroIconName } from '$lib/components/heroicons';
 	import Logo from '$lib/components/Logo.svelte';
+	import AttachmentGallery from '$lib/components/attachments/AttachmentGallery.svelte';
 	import MessageSquareReply from '@lucide/svelte/icons/message-square-reply';
 	import { Button, buttonVariants } from '$lib/components/ui/button';
+	import { ModalTooltip } from '$lib/components/ui/tooltip';
 	import {
 		DropdownMenu,
 		DropdownMenuContent,
@@ -75,7 +77,12 @@
 		onpin?: (m: ChatMessage) => void;
 		onanswer?: (
 			m: ChatMessage,
-			answer: { option_id?: string; text?: string; answers?: QuestionAnswer[] }
+			answer: {
+				option_id?: string;
+				text?: string;
+				answers?: QuestionAnswer[];
+				attachment_ids?: readonly string[];
+			}
 		) => Promise<void> | void;
 		onaccept?: (m: ChatMessage) => Promise<void> | void;
 		onhandback?: (m: ChatMessage, reason: string) => Promise<void> | void;
@@ -102,6 +109,7 @@
 	const toolbar = $derived(hovered || focusWithin || active);
 	const from = $derived(ctx.members.find((m) => m.id === message.from));
 	const replies = $derived(inThread ? [] : rowData.replies);
+	const inlineReply = $derived(!inThread && !!(message.also_in_channel || message.thread_root_id));
 	const folded = $derived(rowData.folded);
 	// Product notices show as System, with no person's affordances and no replies (chat-ux §4.2).
 	const system = $derived(message.from === OFFICE);
@@ -120,7 +128,7 @@
 		REACTIONS.map((r) => ({ ...r, who: message.reactions?.[r.id] ?? [] }))
 	);
 	const metadata = $derived(
-		mark || message.bridge || message.also_in_channel || message.pinned || where || mode !== 'none'
+		mark || message.bridge || inlineReply || message.pinned || where || mode !== 'none'
 	);
 	// An announcement is acknowledged with Seen or Looking, so both stay in reach on it (chat-ux §2).
 	const acknowledge = $derived(
@@ -134,7 +142,7 @@
 				? ids.map((id) => (id === ctx.actor ? 'you' : nameOf(ctx, id).split(' ')[0])).join(', ')
 				: String(ids.length);
 	const details = $derived(
-		message.attachments?.length ||
+		(!card && (message.attachment_meta?.length || message.attachments?.length)) ||
 			hasReactions ||
 			(replies.length && onthread) ||
 			onopen ||
@@ -185,8 +193,7 @@
 						title="Posted from {bridgeName} as {nameOf(ctx, message.from)}, never as the owner"
 						>{bridgeName}</span
 					>{/if}
-				{#if message.also_in_channel}<span class="text-xs/5 text-fg-muted">replied to a thread</span
-					>{/if}
+				{#if inlineReply}<span class="text-xs/5 text-fg-muted">replied to a thread</span>{/if}
 				{#if message.pinned}<span class="text-xs/5 text-fg-muted" title="Pinned">Pinned</span>{/if}
 				{#if where}<span class="text-xs/5 text-fg-muted">{'in ' + where}</span>{/if}
 				{#if mode !== 'none'}<span class="text-xs/5 text-fg-muted"
@@ -197,19 +204,21 @@
 		<div class="col-start-2 min-w-0">
 			{#if card}
 				<div class="mt-1">
-					<AskCard
-						{message}
-						{ctx}
-						{now}
-						{readOnly}
-						{officeRunning}
-						draft={askDraft}
-						onanswer={(a) => onanswer?.(message, a)}
-						onaccept={() => onaccept?.(message)}
-						onhandback={onhandback ? (reason) => onhandback(message, reason) : undefined}
-						onwithdraw={onwithdraw ? (reason) => onwithdraw(message, reason) : undefined}
-						onreplyinthread={inThread ? undefined : (opener) => onthread?.(message, opener)}
-					/>
+					{#key askDraft}
+						<AskCard
+							{message}
+							{ctx}
+							{now}
+							{readOnly}
+							{officeRunning}
+							draft={askDraft}
+							onanswer={(a) => onanswer?.(message, a)}
+							onaccept={() => onaccept?.(message)}
+							onhandback={onhandback ? (reason) => onhandback(message, reason) : undefined}
+							onwithdraw={onwithdraw ? (reason) => onwithdraw(message, reason) : undefined}
+							onreplyinthread={inThread ? undefined : (opener) => onthread?.(message, opener)}
+						/>
+					{/key}
 				</div>
 			{:else}
 				<div class="mt-0.5 min-w-0 [&_a]:whitespace-normal" data-testid="message-body">
@@ -224,9 +233,11 @@
 					{/if}
 				</div>
 			{/if}{#if details}
-				{#if message.attachments?.length}
+				{#if !card && !delivery && message.attachment_meta?.length}
+					<AttachmentGallery attachments={message.attachment_meta} />
+				{:else if !card && message.attachments?.length}
 					<ul class="mt-1 flex flex-wrap gap-1.5" aria-label="Attachments">
-						{#each message.attachments as a (a)}<li
+						{#each message.attachments as a, i (message.attachment_meta?.[i]?.id ?? `${a}-${i}`)}<li
 								class="inline-flex max-w-full items-start gap-x-1 rounded bg-surface-overlay px-2 py-0.5 text-xs/5 text-fg-body"
 							>
 								<HeroIcon class="mt-0.5" variant="micro" name="paper-clip" /><span
@@ -332,33 +343,35 @@
 						if (trigger) onmenu?.(message, open, trigger);
 					}}
 				>
-					<DropdownMenuTrigger bind:ref={trigger}>
-						{#snippet child({ props })}
-							<button
-								{...props}
-								class="{buttonVariants({ variant: 'ghost', size: 'icon-xs' })} {actionFocus}"
-								type="button"
-								aria-label="Actions for {nameOf(ctx, message.from)}'s message, {clockTime(
-									message.created_at
-								)}"
-								data-testid="message-menu"
-								><svg
-									class="size-3"
-									aria-hidden="true"
-									focusable="false"
-									viewBox="0 0 24 24"
-									fill="none"
-									stroke="currentColor"
-									stroke-width="2"
-									stroke-linecap="round"
-									stroke-linejoin="round"
-									><path
-										d="M13 12a1 1 0 1 1-2 0 1 1 0 1 1 2 0Zm7 0a1 1 0 1 1-2 0 1 1 0 1 1 2 0ZM6 12a1 1 0 1 1-2 0 1 1 0 1 1 2 0Z"
-									/></svg
-								></button
-							>
-						{/snippet}
-					</DropdownMenuTrigger>{#if menuOpen}
+					<ModalTooltip label="Message actions" disabled={menuOpen}>
+						<DropdownMenuTrigger bind:ref={trigger}>
+							{#snippet child({ props })}
+								<button
+									{...props}
+									class="{buttonVariants({ variant: 'ghost', size: 'icon-xs' })} {actionFocus}"
+									type="button"
+									aria-label="Actions for {nameOf(ctx, message.from)}'s message, {clockTime(
+										message.created_at
+									)}"
+									data-testid="message-menu"
+									><svg
+										class="size-3"
+										aria-hidden="true"
+										focusable="false"
+										viewBox="0 0 24 24"
+										fill="none"
+										stroke="currentColor"
+										stroke-width="2"
+										stroke-linecap="round"
+										stroke-linejoin="round"
+										><path
+											d="M13 12a1 1 0 1 1-2 0 1 1 0 1 1 2 0Zm7 0a1 1 0 1 1-2 0 1 1 0 1 1 2 0ZM6 12a1 1 0 1 1-2 0 1 1 0 1 1 2 0Z"
+										/></svg
+									></button
+								>
+							{/snippet}
+						</DropdownMenuTrigger>
+					</ModalTooltip>{#if menuOpen}
 						<DropdownMenuContent align="end">
 							{#if system}
 								<DropdownMenuItem disabled>{SYSTEM_NO_REPLY}</DropdownMenuItem>
@@ -420,30 +433,36 @@
 				</DropdownMenu>{#if toolbar}
 					{#if !system}
 						{#each REACTIONS as r (r.id)}
+							<ModalTooltip label={r.label}>
+								<Button
+									class={actionFocus}
+									type="button"
+									variant="ghost"
+									size="icon-xs"
+									aria-label="React {r.label}"
+									disabled={!officeRunning}
+									onclick={() => onreact?.(message, r.id)}
+									><HeroIcon
+										class="text-current"
+										variant="micro"
+										name={reactionIcon[r.id]}
+									/></Button
+								>
+							</ModalTooltip>
+						{/each}
+					{/if}
+					{#if replyable}
+						<ModalTooltip label="Reply in thread">
 							<Button
 								class={actionFocus}
 								type="button"
 								variant="ghost"
 								size="icon-xs"
-								aria-label="React {r.label}"
-								title={r.label}
-								disabled={!officeRunning}
-								onclick={() => onreact?.(message, r.id)}
-								><HeroIcon class="text-current" variant="micro" name={reactionIcon[r.id]} /></Button
+								aria-label="Reply in thread"
+								onclick={(event) => onthread?.(message, event.currentTarget)}
+								><MessageSquareReply aria-hidden="true" /></Button
 							>
-						{/each}
-					{/if}
-					{#if replyable}
-						<Button
-							class={actionFocus}
-							type="button"
-							variant="ghost"
-							size="icon-xs"
-							aria-label="Reply in thread"
-							title="Reply in thread"
-							onclick={(event) => onthread?.(message, event.currentTarget)}
-							><MessageSquareReply aria-hidden="true" /></Button
-						>
+						</ModalTooltip>
 					{/if}
 				{/if}
 			</div>

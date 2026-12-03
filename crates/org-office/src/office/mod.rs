@@ -17,17 +17,17 @@
 //! Nothing here deletes anything under `durable/`.
 
 mod accounting;
-#[cfg(test)]
-mod accounting_budget_tests;
 mod attachments;
 mod budgets;
 mod chief_of_staff;
 mod companions;
 mod creation;
+mod delivery;
 mod dod;
 mod folder;
 mod git;
 mod hiring;
+mod ids;
 pub(crate) mod import;
 mod intent;
 mod invitations;
@@ -36,25 +36,16 @@ mod messaging_catchup;
 mod opening;
 mod org;
 mod private_notes;
-#[cfg(test)]
-mod private_notes_tests;
 mod processes;
 mod project_docs;
-#[cfg(test)]
-mod project_docs_tests;
-#[cfg(test)]
-mod provider_pool_tests;
 mod providers;
 pub(crate) mod recorded;
+mod reviews;
 mod satellite;
-#[cfg(test)]
-mod satellite_tests;
 mod search;
-#[cfg(test)]
-mod search_tests;
 mod tasks;
 #[cfg(any(test, feature = "testkit"))]
-mod testkit;
+pub mod testkit;
 #[cfg(test)]
 mod tests;
 
@@ -79,8 +70,14 @@ pub use self::invitations::{
     InvitationSummaryView, JoinRequestAccepted, JoinRequestParams, PeerSessionGuard,
     RelayAdmission, SatelliteRemovalResult,
 };
-pub use self::providers::OfficePermitSpec;
+pub use self::providers::{pool_connection_ids, EffectiveExecution, OfficePermitSpec};
 pub(crate) use self::satellite::check_replicated_hq_owner;
+#[cfg(any(test, feature = "testkit"))]
+pub mod satellite_testkit {
+    pub use super::satellite::{
+        read_replicated_hq_owner, remove_replicated_hq_owner, write_replicated_hq_owner,
+    };
+}
 pub use self::satellite::{
     classify_replicated_snapshot_path, export_authoritative_state_snapshot_pages,
     is_immutable_state_path, relocated_task_paths, resolve_employee_office,
@@ -98,7 +95,10 @@ use crate::{
     key::Key,
     model::OfficeInfo,
     office_local::{read_ca, CaRecords},
-    store::open::{EngineChoice, OfficeStanding, OfficeStore, StoreConfig},
+    store::{
+        backend::OfficeStorageBackend,
+        open::{EngineChoice, OfficeStanding, OfficeStore, StoreConfig},
+    },
 };
 pub use folder::LOCK_WAIT;
 
@@ -158,28 +158,28 @@ pub(crate) fn tls_dir(durable_root: &Path, office_id: &str) -> PathBuf {
         .join("tls")
 }
 
-/// What the office composes its store from besides the request: production uses SQLite
-/// and the wall clock; tests choose.
+/// What the office composes its store from besides the request: production uses an explicitly
+/// injected SQLite backend and the wall clock; tests choose.
 #[derive(Clone)]
-pub(crate) struct Options {
+pub struct Options {
     pub engine: EngineChoice,
     pub clock: Arc<dyn Clock>,
     #[cfg(any(test, feature = "testkit"))]
     pub testing: crate::store::open::Testing,
     /// Runs once a creation is durable and its files are written, before the final checks
     /// and `office.json`: a test spoils the disk there.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "testkit"))]
     pub before_final_checks: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
 impl Options {
-    fn production() -> Self {
+    pub(crate) fn production(backend: Arc<dyn OfficeStorageBackend>) -> Self {
         Self {
-            engine: EngineChoice::Sqlite,
+            engine: EngineChoice::Sqlite(backend),
             clock: Arc::new(SystemClock),
             #[cfg(any(test, feature = "testkit"))]
             testing: Default::default(),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "testkit"))]
             before_final_checks: None,
         }
     }
@@ -189,11 +189,11 @@ impl Options {
             not(any(test, feature = "testkit")),
             allow(
                 unused_mut,
-                reason = "test and testkit builds populate `config.testing` below"
+                reason = "test and testkit builds attach store testing hooks below"
             )
         )]
         let mut config = StoreConfig::new(
-            self.engine,
+            self.engine.clone(),
             roots.durable.clone(),
             roots.runtime.clone(),
             custody.identity.clone(),
@@ -434,6 +434,19 @@ impl Office {
         &self.durable
     }
 
+    /// Runs a read-only [`ReadOp`] against one consistent projection snapshot.
+    pub fn read_snapshot<R: crate::store::open::ReadOp>(
+        &self,
+        op: R,
+    ) -> Result<R::Out, OfficeError> {
+        Ok(self.store.read(op).map_err(storage)?.0)
+    }
+
+    /// Current monotonic office timestamp in Unix milliseconds.
+    pub fn now_ms(&self) -> u64 {
+        self.monotonic_now_ms()
+    }
+
     /// The canonical UUIDv7 member ID of the organization's current owner (or local satellite
     /// custody ID on a satellite office).
     pub fn owner_member_id(&self) -> &str {
@@ -560,9 +573,28 @@ impl Office {
         self.store.entries_after(ordinal)
     }
 
-    /// Every row of the projection, to compare with another of the same engine.
     #[cfg(any(test, feature = "testkit"))]
     pub fn dump(&self) -> Vec<String> {
         self.store.dump()
+    }
+    #[cfg(any(test, feature = "testkit"))]
+    pub fn store_for_test(&self) -> &OfficeStore {
+        &self.store
+    }
+    #[cfg(any(test, feature = "testkit"))]
+    pub fn accounting_for_test(&self) -> &Arc<dyn crate::accounting::AccountingStore> {
+        &self.accounting
+    }
+    #[cfg(any(test, feature = "testkit"))]
+    pub fn budgets_for_test(&self) -> &Arc<dyn crate::budgets::BudgetStore> {
+        &self.budgets
+    }
+    #[cfg(any(test, feature = "testkit"))]
+    pub fn private_notes_for_test(&self) -> &Arc<dyn crate::private_notes::PrivateNotesStore> {
+        &self.private_notes
+    }
+    #[cfg(any(test, feature = "testkit"))]
+    pub fn retain_test_root(&mut self, root: tempfile::TempDir) {
+        self._test_root = Some(root);
     }
 }

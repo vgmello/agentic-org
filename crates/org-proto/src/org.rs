@@ -98,8 +98,7 @@
 //!   `member.offboard`, `member.remove`) stops being its lead, and the area's version goes up;
 //! - `project.remove_team` moves the leaving team's areas to `areas_to_team_id`, or leaves
 //!   them team-less when it was the project's last team (see [`ProjectRemoveTeam`]);
-//! - `team.delete` leaves the areas it owned team-less, with their leads cleared;
-//! - `area.set_team` clears a lead who isn't in the new team.
+//! - `team.delete` leaves the areas it owned team-less, with their leads cleared.
 
 mod commands;
 mod feed;
@@ -107,17 +106,16 @@ mod projects;
 mod structure;
 
 pub use commands::{
-    AreaCreate, AreaCreateParams, AreaDelete, AreaDeleteParams, AreaRename, AreaRenameParams,
-    AreaSetLead, AreaSetLeadParams, AreaSetTeam, AreaSetTeamParams, CommandAccepted, CommandStatus,
-    MemberAddAgent, MemberAddAgentParams, MemberAddPerson, MemberAddPersonParams, MemberMove,
-    MemberMoveParams, MemberOffboard, MemberOffboardParams, MemberRemove, MemberRemoveParams,
-    MemberSetAgentStatus, MemberSetAgentStatusParams, MemberSetReportsTo, MemberSetReportsToParams,
-    MemberSetRunMode, MemberSetRunModeParams, MemberUpdateAgent, MemberUpdateAgentParams,
-    MemberUpdatePerson, MemberUpdatePersonParams, ProjectAddTeam, ProjectAddTeamParams,
-    ProjectArchive, ProjectArchiveParams, ProjectCreate, ProjectCreateParams, ProjectCreateTeam,
-    ProjectRemoveTeam, ProjectRemoveTeamParams, ProjectUpdate, ProjectUpdateParams, TeamCreate,
-    TeamCreateParams, TeamDelete, TeamDeleteParams, TeamMove, TeamMoveParams, TeamRename,
-    TeamRenameParams, TeamSetLead, TeamSetLeadParams, TeamSetTitle, TeamSetTitleParams,
+    CommandAccepted, CommandStatus, MemberAddAgent, MemberAddAgentParams, MemberAddPerson,
+    MemberAddPersonParams, MemberMove, MemberMoveParams, MemberOffboard, MemberOffboardParams,
+    MemberRemove, MemberRemoveParams, MemberSetAgentStatus, MemberSetAgentStatusParams,
+    MemberSetReportsTo, MemberSetReportsToParams, MemberSetRunMode, MemberSetRunModeParams,
+    MemberUpdateAgent, MemberUpdateAgentParams, MemberUpdatePerson, MemberUpdatePersonParams,
+    ProjectAddTeam, ProjectAddTeamParams, ProjectArchive, ProjectArchiveParams, ProjectCreate,
+    ProjectCreateParams, ProjectCreateTeam, ProjectRemoveTeam, ProjectRemoveTeamParams,
+    ProjectUpdate, ProjectUpdateParams, TeamCreate, TeamCreateParams, TeamDelete, TeamDeleteParams,
+    TeamMove, TeamMoveParams, TeamRename, TeamRenameParams, TeamSetLead, TeamSetLeadParams,
+    TeamSetTitle, TeamSetTitleParams,
 };
 pub use feed::{
     OrgChange, OrgChanged, OrgChangedData, OrgRejected, OrgRejectedData, OrgSnapshot,
@@ -130,8 +128,7 @@ pub use projects::{
 };
 pub use structure::{
     is_shaped_like_an_address, is_valid_id, is_valid_member_id, AgentProfile, AgentProfileInput,
-    AgentRuntime, AgentStatus, Member, MemberKind, Position, RunMode, Schedule, Team,
-    AGENT_HOME_MAX_BYTES, AGENT_MESSAGING_NAME_MAX_CHARS, AGENT_TEXT_MAX_CHARS,
-    AGENT_TIME_ZONE_MAX_CHARS, ID_MAX_CHARS, MEMBER_ID_CHARS, OFFICE_HANDLE, OWNER_HANDLE,
-    RUN_HANDLE_PREFIX,
+    AgentRuntime, AgentStatus, Member, MemberKind, Position, RunMode, Team, AGENT_HOME_MAX_BYTES,
+    AGENT_MESSAGING_NAME_MAX_CHARS, AGENT_TEXT_MAX_CHARS, ID_MAX_CHARS, MEMBER_ID_CHARS,
+    OFFICE_HANDLE, OWNER_HANDLE, RUN_HANDLE_PREFIX,
 };

@@ -41,16 +41,30 @@ Remote Satellite 2 (main-eu — 100.64.0.22, Ubuntu x86_64, no build toolchain)
   ```bash
   sudo apt-get update && sudo apt-get install -y bubblewrap socat
   ```
-- **Required on Ubuntu 24.04 / 26.04 (AppArmor `bwrap-userns-restrict` compatibility):** Ubuntu's default `bwrap-userns-restrict` profile strips capabilities from child processes inside `bwrap`, which blocks Claude Code's `apply-seccomp` helper (`nested userns is capability-restricted`). Enable nested userns for `bwrap` once per Linux host:
-  ```bash
-  echo "kernel.apparmor_restrict_unprivileged_userns = 0" | sudo tee /etc/sysctl.d/99-agentic-org-bwrap.conf
-  sudo sysctl -p /etc/sysctl.d/99-agentic-org-bwrap.conf
-  if [ -f /etc/apparmor.d/bwrap-userns-restrict ]; then
-    sudo mkdir -p /etc/apparmor.d/disable
-    sudo ln -sf /etc/apparmor.d/bwrap-userns-restrict /etc/apparmor.d/disable/bwrap-userns-restrict
-    sudo apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict || true
-  fi
-  ```
+- **Required on Ubuntu 24.04 / 26.04 (scoped AppArmor profile for `bwrap`):** Ubuntu 24.04+ restricts unprivileged user namespaces host-wide (`kernel.apparmor_restrict_unprivileged_userns = 1`), and Ubuntu's stock `bwrap-userns-restrict` profile strips capabilities inside child processes (`unpriv_bwrap`), blocking Claude Code's `apply-seccomp` helper (`nested userns is capability-restricted`).
+  - **Never disable `kernel.apparmor_restrict_unprivileged_userns` globally.** Keeping the sysctl enabled protects every other unprivileged process on the host from kernel user-namespace attack surface.
+  - Instead, install the minimal scoped AppArmor profile restricted exclusively to `/{usr/,}bin/bwrap` (`/etc/apparmor.d/agentic-org-bwrap`, canonical template in [`packaging/apparmor/agentic-org-bwrap`](../packaging/apparmor/agentic-org-bwrap)):
+    ```bash
+    # Recommended: installs /etc/apparmor.d/agentic-org-bwrap (0644), disables
+    # Ubuntu's conflicting bwrap-userns-restrict profile if present, and loads
+    # the scoped profile via apparmor_parser -r:
+    sudo bash scripts/install.sh --install-bwrap-apparmor
+
+    # Verify with agentic-org doctor:
+    agentic-org doctor
+    ```
+  - To inspect or install the profile manually (for example via configuration management), run `bash scripts/install.sh --print-bwrap-apparmor` or install the canonical file directly:
+    ```bash
+    bash scripts/install.sh --print-bwrap-apparmor \
+      | sudo tee /etc/apparmor.d/agentic-org-bwrap >/dev/null
+    sudo chmod 0644 /etc/apparmor.d/agentic-org-bwrap
+    if [ -f /etc/apparmor.d/bwrap-userns-restrict ]; then
+      sudo mkdir -p /etc/apparmor.d/disable
+      sudo ln -sf /etc/apparmor.d/bwrap-userns-restrict /etc/apparmor.d/disable/bwrap-userns-restrict
+      sudo apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict || true
+    fi
+    sudo apparmor_parser -r /etc/apparmor.d/agentic-org-bwrap
+    ```
 - **Not required on remote hosts:** any build toolchain or compiler.
 
 ---
@@ -132,48 +146,37 @@ lsof -iTCP:7420 -iTCP:7443 -sTCP:LISTEN
 
 ## Step 2: Install Prebuilt Binaries on Remote Linux Satellites
 
-Run on each remote Linux host (`worker-eu`, `main-eu`, etc.) — **zero local compilation**.
+Run on each remote Linux host (`worker-eu`, `main-eu`, etc.) — **zero local compilation and zero private signing keys on remote hosts**.
 
-### Option A: Install or upgrade from GitHub Releases
+### Option A (Recommended): Cold install from GitHub Releases, then zero-SSH pull-verified updates
 ```bash
-# Cold install (resolves the latest release automatically when --version is omitted;
-# requires out-of-band verification via --sha256 <64-hex|file> or --pubkey <publisher.pub.pem|trust-registry.json>):
+# 1. One-time cold install (verifies archive via out-of-band --sha256 or --pubkey):
 curl -fsSL https://raw.githubusercontent.com/vgmello/agentic-org/v1/scripts/install.sh \
   | bash -s -- --sha256 "<expected-archive-sha256>" --bin-dir "$HOME/.local/bin"
 
-# Upgrade an already-installed host to the latest release (reuses the trusted installed binary):
-curl -fsSL https://raw.githubusercontent.com/vgmello/agentic-org/v1/scripts/install.sh | bash
+# 2. All subsequent upgrades use built-in pull-verified auto-update (no SSH/scp required):
+agentic-org release check --json
+agentic-org release update --json
 ```
 
-### Option B: Install from a locally staged `.tar.gz` + `.sha256` bundle
-Copy the prebuilt bundle and `scripts/install.sh` to the remote host (e.g. via `scp` over Tailscale):
+### Option B (Air-Gapped / Offline Mirror Only): Install from a locally staged `.tar.gz` + `.sha256` bundle
+For air-gapped hosts without outbound HTTPS access to GitHub Releases, transfer the CI-signed release archive and `.sha256` file through your offline artifact channel and run:
 ```bash
-scp dist/agentic-org-0.1.0-v5-linux-x86_64.tar.gz \
-    dist/agentic-org-0.1.0-v5-linux-x86_64.tar.gz.sha256 \
-    scripts/install.sh \
-    agents@apps-main-eu:~/dist/
+export PATH="$HOME/.local/bin:$PATH"
+agentic-org release verify "$HOME/dist/agentic-org-<release-id>-linux-x86_64.tar.gz" --json
+agentic-org release install "$HOME/dist/agentic-org-<release-id>-linux-x86_64.tar.gz" --json
+agentic-org release status --json
+agentic-org --version
+agent-os --version
 ```
 
-Then install on the remote host (cold installs require explicit `--sha256` or `--pubkey`; subsequent upgrades reuse the installed trusted binary):
-```bash
-ssh agents@apps-main-eu '
-  export PATH="$HOME/.local/bin:$PATH"
-  bash "$HOME/dist/install.sh" \
-    --archive "$HOME/dist/agentic-org-0.1.0-v5-linux-x86_64.tar.gz" \
-    --sha256 "$HOME/dist/agentic-org-0.1.0-v5-linux-x86_64.tar.gz.sha256" \
-    --bin-dir "$HOME/.local/bin"
-  agentic-org release status --json
-  agentic-org --version
-  agent-os --version
-'
-```
-
-What `install.sh` does automatically:
+What `install.sh` / `agentic-org release install` does automatically:
 - Verifies the archive SHA-256 against the `.sha256` checksum file.
 - Tightens Ubuntu User-Private-Group directory permissions (`chmod go-w ~/.local ~/.local/share` and `0700 ~/.local/share/agentic-org`) required for the protected release store.
 - Runs `agentic-org release install` to verify the Ed25519 manifest signature, closed inventory, and executable digests, pinning the release atomically into `~/.local/share/agentic-org/release-store`.
 - Moves each instance's registered `systemd --user` / `launchd` service to the new release: a running service is stopped for the install and started again on the new release (`--no-restart` leaves it stopped), a stopped one stays stopped, and a unit edited by hand is left untouched with the steps to upgrade it.
 - Symlinks `agentic-org` and `agent-os` into `~/.local/bin`.
+- On Linux hosts where `kernel.apparmor_restrict_unprivileged_userns = 1` and `bwrap` is present without an active scoped profile, installs `/etc/apparmor.d/agentic-org-bwrap` automatically when run as root or prints the scoped `sudo` command when run unprivileged (without failing the release install or relaxing the sysctl globally).
 
 ### Initialize the remote host's `systemd --user` service
 ```bash
@@ -343,23 +346,64 @@ agentic-org task create --project-id "<project_id>" --title "Verify remote CI ch
 
 ---
 
-## Step 6: Rolling Upgrades (Zero Re-Enrollment)
+## Step 6: Zero-SSH Pull-Verified Auto-Updates & Rollback
 
-Upgrading a running Linux satellite preserves its enrolled mTLS identity, SQLite database, and hired agents. The installer stops the running service for the install, points its unit's `ExecStart` at the new release and starts it again:
+Tagged releases published by `.github/workflows/release.yml` emit CI-signed per-platform `.tar.gz` bundles alongside a signed `release-pointer.v1.json` + raw 64-byte `release-pointer.v1.sig` manifest. **No private signing keys ever live on HQ or satellite hosts**, and upgrades require **zero SSH/scp pushes**.
+
+### On-demand check, idle-drained update, and rollback (macOS HQ or Linux satellite)
 ```bash
-ssh agents@apps-main-eu '
-  set -euo pipefail
-  export PATH="$HOME/.local/bin:$PATH"
-  bash "$HOME/dist/install.sh" \
-    --archive "$HOME/dist/agentic-org-<new-release-id>-linux-x86_64.tar.gz" \
-    --bin-dir "$HOME/.local/bin"
-  agentic-org release status --json
-  agentic-org service status
-  agentic-org office sync-status --json
-'
+# 1. Check whether a newer signed release is available (read-only, strict HTTPS):
+agentic-org release check --json
+
+# 2. Preview what an update would do without stopping services:
+agentic-org release update --dry-run --json
+
+# 3. Pull-verify, wait for active agent turns to drain, swap services, and verify health:
+agentic-org release update --drain-timeout 180 --health-timeout 60 --json
+
+# 4. Verify active pin and sync convergence:
+agentic-org release status --json
+agentic-org service status
+agentic-org office sync-status --json
+
+# 5. Manually roll back to the previous known-good release if ever needed:
+agentic-org release rollback --quarantine-current --json
 ```
 
-Upgrading from a release whose installed `agentic-org` predates this (its `release install --help` has no `--no-restart`): that CLI cannot install while the service runs, so run `agentic-org service stop --yes` first. `install.sh` then has the newly installed release move the stopped unit to itself, and `agentic-org service start` starts it. Never edit the unit's `ExecStart` by hand: a changed unit is left untouched by every later upgrade.
+How pull-verified auto-update protects running offices:
+- Verifies `release-pointer.v1.json` + `release-pointer.v1.sig` using the build-pinned Ed25519 trust registry (`org-release`), rejecting non-HTTPS URLs, unknown/duplicate JSON keys, sequence downgrades, and platform/architecture mismatches.
+- Downloads and verifies the bundle archive (streaming SHA-256, `<= 2 GiB`, atomic `0700` staging with `O_NOFOLLOW`, full Ed25519 inner manifest + payload verification, cross-bound to the pointer) **before** touching any running service or active pin.
+- Waits for active managed agent turns to finish cleanly (`--drain-timeout`); if turns are still running at the deadline, exits with `busy_timeout` and **zero disruption** to the running release (use `--force` only when intentionally interrupting work).
+- Persists an atomic pre-swap rollback checkpoint, updates the release pin and `launchd`/`systemd` service unit, and probes post-restart health (`hello` + `instance.status`).
+- If post-restart health fails, **automatically rolls back** the pin and service unit to the previous known-good release, verifies rollback health, and quarantines the broken release ID so subsequent checks do not infinite-loop.
+
+### Scheduled unattended updates on Linux satellites (`systemd --user` timer)
+```ini
+# ~/.config/systemd/user/agentic-org-updater.service
+[Unit]
+Description=Agentic Org pull-verified idle-drained auto-updater
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/agentic-org release update --drain-timeout 300 --health-timeout 60 --json
+
+# ~/.config/systemd/user/agentic-org-updater.timer
+[Unit]
+Description=Check for signed Agentic Org updates every 30 minutes
+
+[Timer]
+OnBootSec=5m
+OnUnitActiveSec=30m
+RandomizedDelaySec=120
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+```
+Enable with `systemctl --user daemon-reload && systemctl --user enable --now agentic-org-updater.timer`.
+
+Upgrading from a release whose installed `agentic-org` predates `release update` / `--no-restart`: run `agentic-org service stop --yes` once, install the new release via `scripts/install.sh`, and start the service again (`agentic-org service start`). Never edit the unit's `ExecStart` by hand: a changed unit is left untouched by every later upgrade.
 
 ---
 
@@ -369,28 +413,41 @@ Upgrading from a release whose installed `agentic-org` predates this (its `relea
 - **`release verification: Busy` on `agentic-org release status` or `release install`:** A running `agentic-org serve` holds `store.lock` exclusively. `release install` stops the services `setup` registered by itself; one it left running (a unit edited by hand, named in the error) is stopped with `agentic-org service stop --yes` before installing again.
 - **`service conflict: ... is not a definition this adapter wrote`:** The unit was edited by hand, so `setup` and `release install` never overwrite it. Undo the edit (or remove the unit after `agentic-org service stop --yes`) and run `agentic-org setup` to register the current release again.
 - **Claude Code exits before `initialize` on Linux (`bubblewrap is required for subprocess env scrubbing`):** Install `sudo apt-get install -y bubblewrap socat` on the Linux satellite so Claude Code can enforce `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1` and OS-level sandboxing (plus `socat` for proxying `AGENT_OS_SOCKET` into the sandbox).
+- **`agentic-org doctor` warns on `platform.apparmor_userns` or Claude Code reports `nested userns is capability-restricted` on Ubuntu 24.04+:** Install the minimal scoped `bwrap` AppArmor profile with `sudo bash scripts/install.sh --install-bwrap-apparmor` (writes `/etc/apparmor.d/agentic-org-bwrap` and disables conflicting `bwrap-userns-restrict` while keeping `kernel.apparmor_restrict_unprivileged_userns` enabled host-wide).
 - **macOS `cannot write ~/Library/LaunchAgents/...: Permission denied`:** Fix ownership (`sudo chown "$USER":staff ~/Library/LaunchAgents`) or run HQ in foreground mode via `agentic-org serve --setup <config.json>`.
 - **Satellite cannot reach HQ port `7443`:** Verify HQ is listening (`lsof -iTCP:7443 -sTCP:LISTEN`) and reachable over Tailscale (`nc -vz 100.64.0.10 7443`). Remember HQ starts its mTLS listener after the first organization is created.
 
 ---
 
-## Appendix: Building a Signed Linux Release Package from Source
+## Appendix: CI/CD Release Signing & Pointer Generation (Never on Worker Hosts)
 
-If you are building your own private signed release bundle (instead of downloading from GitHub Releases), run once on a Linux build host (such as `apps-worker-eu` or CI):
+Official signed releases are built and signed exclusively in `.github/workflows/release.yml` using GitHub Actions secrets (`ORG_RELEASE_SIGNING_KEY_PEM` and `ORG_RELEASE_TRUST_REGISTRY_JSON`, plus Apple Developer ID secrets on macOS). **Never generate or store publisher private keys on satellite worker VMs.**
+
+For private self-hosted release pipelines, run signing strictly on an isolated build/release runner:
 
 ```bash
-# 1. Generate a publisher Ed25519 keypair + trust registry (once)
-python3 scripts/release_tool.py keygen --out-dir "$HOME/.config/agentic-org/publisher"
+# 1. Generate a publisher Ed25519 keypair + public trust registry (once, offline / secret store)
+python3 scripts/release_tool.py keygen --out-dir "$PRIVATE_SIGNING_DIR"
 
-# 2. Build static UI (or supply a prebuilt --ui-dir) and compile/sign/package (.tar.gz + .sha256; --deb is for --profile dev only)
+# 2. Build static UI (or supply a prebuilt --ui-dir) and compile/sign/package each platform bundle
 ./scripts/package-release.sh \
   --profile release \
-  --release-id 0.1.0-v1 \
-  --sequence 1 \
-  --signing-key "$HOME/.config/agentic-org/publisher/publisher.key.pem" \
-  --trust-registry "$HOME/.config/agentic-org/publisher/release-trust-registry.json" \
+  --release-id v0.2.0 \
+  --sequence 2 \
+  --signing-key "$PRIVATE_SIGNING_DIR/publisher.key.pem" \
+  --trust-registry "$PRIVATE_SIGNING_DIR/release-trust-registry.json" \
   --ui-dir /path/to/apps/agentic-org-ui/build \
-  --out-dir "$HOME/dist"
+  --out-dir "$RELEASE_ARTIFACTS_DIR"
+
+# 3. Generate and sign release-pointer.v1.json + release-pointer.v1.sig for pull-verified updates
+./scripts/generate-release-pointer.sh \
+  --artifacts-dir "$RELEASE_ARTIFACTS_DIR" \
+  --out-dir "$RELEASE_ARTIFACTS_DIR" \
+  --release-id v0.2.0 \
+  --sequence 2 \
+  --channel stable \
+  --base-url "https://releases.example.com/v0.2.0" \
+  --signing-key "$PRIVATE_SIGNING_DIR/publisher.key.pem"
 ```
 
-Ship the resulting `dist/agentic-org-<id>-linux-x86_64.tar.gz` and `.sha256` (plus `scripts/install.sh`) to any compiler-free Linux host and follow Step 2.
+Publish the resulting `agentic-org-<id>-<platform>-<arch>.tar.gz`, `.sha256`, `release-pointer.v1.json`, and `release-pointer.v1.sig` to your HTTPS release endpoint so hosts can pull-verify via `agentic-org release update`.

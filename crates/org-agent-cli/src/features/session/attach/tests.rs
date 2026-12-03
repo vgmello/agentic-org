@@ -11,10 +11,27 @@ struct StubTransport {
 
 impl OfficeTransport for StubTransport {
     fn call_method(&mut self, method: &str, params: Value) -> Result<Value, org_command::Refusal> {
+        let note_id = params["note_id"]
+            .as_str()
+            .unwrap_or("0193a5c0-0000-7000-8000-000000000400")
+            .to_owned();
         self.calls.push((method.to_owned(), params));
         match method {
             "chat.inbox" => Ok(serde_json::json!({ "items": [] })),
             "status.set" => Ok(serde_json::json!({ "status": "building" })),
+            "tasks.notes.get" => Ok(serde_json::json!({
+                "note": {
+                    "id": note_id,
+                    "task_id": "0193a5c0-0000-7000-8000-000000000100",
+                    "author_id": "0193a5c0-0000-7000-8000-000000000001",
+                    "revision": 1,
+                    "kind": "note",
+                    "body_markdown": "private working draft",
+                    "created_at": "2026-11-27T00:00:00.000Z",
+                    "updated_at": "2026-11-27T00:00:00.000Z",
+                    "editable": true
+                }
+            })),
             _ => Err(org_command::Refusal::new(
                 ErrorCode::UnknownMethod,
                 "stub unknown",
@@ -93,7 +110,7 @@ fn attach_rejects_non_object_options_and_wraps_help_as_single_line_json() {
         r#"{"command":"task note add","input":{"task":"T-A1","text":"plan"}}"#,
     )
     .unwrap();
-    assert_eq!(parsed[0], "task-note");
+    assert_eq!(parsed[0], "note");
     assert_eq!(parsed[1], "add");
 }
 
@@ -242,12 +259,9 @@ fn attach_sources_never_read_standard_input() {
 fn shorthands_mean_the_same_command_in_attach() {
     for (line, words) in [
         (r#"{"command":"who"}"#, vec!["directory", "list"]),
-        (r#"{"command":"boot"}"#, vec!["session", "boot"]),
-        (
-            r#"{"command":"instructions overview"}"#,
-            vec!["session", "boot"],
-        ),
-        (r#"{"command":"task note list"}"#, vec!["task-note", "list"]),
+        (r#"{"command":"context"}"#, vec!["session", "context"]),
+        (r#"{"command":"task note list"}"#, vec!["note", "list"]),
+        (r#"{"command":"task-note list"}"#, vec!["note", "list"]),
     ] {
         let args = parse_line_args(crate::registry::runtime_table(), line).unwrap();
         assert_eq!(&args[..words.len()], words.as_slice(), "{line}");
@@ -257,8 +271,22 @@ fn shorthands_mean_the_same_command_in_attach() {
 #[test]
 fn session_attach_with_a_flag_is_a_usage_refusal() {
     let words = |line: &str| -> Vec<String> { line.split(' ').map(str::to_owned).collect() };
-    assert!(usage_refusal(&words("session attach")).is_none());
-    let refusal = usage_refusal(&words("session attach --limit 5")).expect("refused");
+    assert!(usage_refusal(&words("session attach"), false).is_none());
+    assert!(usage_refusal(&words("session attach"), true).is_none());
+    assert!(usage_refusal(&words("session attach --json"), false).is_none());
+    let dup_leading = usage_refusal(&words("session attach --json"), true).expect("dup refused");
+    assert_eq!(dup_leading.code, ErrorCode::InvalidRequest);
+    assert!(
+        dup_leading.message.contains("twice"),
+        "{}",
+        dup_leading.message
+    );
+    let dup_trailing =
+        usage_refusal(&words("session attach --json --json"), false).expect("dup refused");
+    assert_eq!(dup_trailing.code, ErrorCode::InvalidRequest);
+    let eq_val = usage_refusal(&words("session attach --json=true"), false).expect("val refused");
+    assert_eq!(eq_val.code, ErrorCode::InvalidRequest);
+    let refusal = usage_refusal(&words("session attach --limit 5"), false).expect("refused");
     assert_eq!(refusal.code, ErrorCode::InvalidRequest);
     assert!(refusal.message.contains("--limit 5"), "{}", refusal.message);
     assert!(refusal.hint.contains("--help"), "{}", refusal.hint);
@@ -386,7 +414,13 @@ fn true_is_a_bare_flag_for_yes_or_no_flags_only() {
     let args = parse_line_args(table, line).expect("parsed");
     assert_eq!(
         args,
-        ["status", "set", "--json", r#"{"text":"ok"}"#, "--dry-run"]
+        [
+            "status",
+            "set",
+            "--input-json",
+            r#"{"text":"ok"}"#,
+            "--dry-run"
+        ]
     );
     let mut office = recording();
     let envelopes = attach_lines(&format!("{line}\n"), &mut office);
@@ -414,9 +448,9 @@ fn true_is_a_bare_flag_for_yes_or_no_flags_only() {
         assert_eq!(office.0.calls[0].1["unassigned"], true, "{line}");
     }
     // ...and through a shorthand.
-    let args =
-        parse_line_args(table, r#"{"command":"boot","options":{"offline":true}}"#).expect("parsed");
-    assert_eq!(args, ["session", "boot", "--offline"]);
+    let args = parse_line_args(table, r#"{"command":"context","options":{"offline":true}}"#)
+        .expect("parsed");
+    assert_eq!(args, ["session", "context", "--offline"]);
     // A line naming no command is refused by the table, with its own hint, and sends nothing.
     let mut office = recording();
     let envelopes = attach_lines(
@@ -432,4 +466,77 @@ fn true_is_a_bare_flag_for_yes_or_no_flags_only() {
         envelopes[0]
     );
     assert!(office.0.calls.is_empty());
+}
+
+#[test]
+fn legacy_note_get_aliases_work_and_validate_options_in_attach() {
+    let table = crate::registry::runtime_table();
+    let note_id = "0193a5c0-0000-7000-8000-000000000400";
+
+    // Positive: `note get`, `task-note get`, and `task note get` all rewrite to `note inspect`
+    // and dispatch `tasks.notes.get` in `session attach` identically to one-shot CLI.
+    for cmd in ["note get", "task-note get", "task note get"] {
+        let line = format!(r#"{{"command":"{cmd}","input":{{"id":"{note_id}"}}}}"#);
+        let parsed = parse_line_args(table, &line).expect("parsed");
+        assert_eq!(&parsed[..2], ["note", "inspect"], "{cmd}");
+
+        let mut office = recording();
+        let envelopes = attach_lines(&format!("{line}\n"), &mut office);
+        assert_eq!(envelopes.len(), 1, "{cmd}");
+        assert_eq!(envelopes[0]["ok"], true, "{cmd}: {}", envelopes[0]);
+        assert_eq!(envelopes[0]["data"]["id"], note_id, "{cmd}");
+        assert_eq!(office.0.calls.len(), 1, "{cmd}");
+        assert_eq!(office.0.calls[0].0, "tasks.notes.get", "{cmd}");
+        assert_eq!(office.0.calls[0].1["note_id"], note_id, "{cmd}");
+    }
+
+    // Also via `options` rather than `input`.
+    let mut office = recording();
+    let envelopes = attach_lines(
+        &format!(r#"{{"command":"task-note get","options":{{"id":"{note_id}"}}}}"#),
+        &mut office,
+    );
+    assert_eq!(envelopes[0]["ok"], true, "{}", envelopes[0]);
+    assert_eq!(office.0.calls[0].0, "tasks.notes.get");
+    assert_eq!(office.0.calls[0].1["note_id"], note_id);
+
+    // Negative: because rewrite runs BEFORE `table.command_for(&args)`, value-taking and unknown
+    // boolean flags on `note get` / `task-note get` / `task note get` are refused before dispatch.
+    for (line, expected_msg) in [
+        (
+            r#"{"command":"task-note get","options":{"id":true}}"#,
+            "Option `id` takes a value, not `true`.",
+        ),
+        (
+            r#"{"command":"task note get","options":{"bogus":true}}"#,
+            "Option `bogus` is not a flag of `note inspect`.",
+        ),
+        (
+            r#"{"command":"note get","options":{"help":true}}"#,
+            "`help` is refused in `session attach`",
+        ),
+        (r#"{"command":"note get","input":{}}"#, "required"),
+        (
+            r#"{"command":"task-note get --id 0193a5c0-0000-7000-8000-000000000400"}"#,
+            "`--id` is a flag",
+        ),
+        (
+            r#"{"command":"note frobnicate"}"#,
+            "`note frobnicate` is not a command",
+        ),
+    ] {
+        let mut office = recording();
+        let envelopes = attach_lines(&format!("{line}\n"), &mut office);
+        assert_eq!(envelopes.len(), 1, "{line}");
+        assert_eq!(envelopes[0]["ok"], false, "{line}: {}", envelopes[0]);
+        assert_eq!(envelopes[0]["error"]["code"], "invalid_request", "{line}");
+        assert!(
+            envelopes[0]["error"]["message"]
+                .as_str()
+                .is_some_and(|m| m.contains(expected_msg)),
+            "{line}: expected `{expected_msg}` in {}",
+            envelopes[0]
+        );
+        assert!(office.0.calls.is_empty(), "{line}: must not dispatch RPC");
+    }
 }

@@ -1,19 +1,23 @@
 //! Session start, inspection, listing, transcript reads, grants, and approval decisions.
 
 use org_agent_runtime::Decision;
-use org_office::organization_family::records::Employee;
+use org_office::organization_family::records::{Employee, EmployeeStatus};
+use org_proto::directory::MemberPresence;
 use org_proto::sessions::{
     MemberSessionListParams, MemberSessionStartParams, MemberSessionTranscriptParams,
     SessionGrantsResult, SessionInspectResult, SessionListResult, SessionState,
     SessionTranscriptResult, SessionView,
 };
+use org_proto::tasks::{TaskRunState, TaskRunView};
 use org_proto::{ApiError, ErrorCode};
 
 use crate::credentials::rfc3339_now;
 use crate::partition::PartitionKey;
 use crate::preset::build_grants_summary;
 use crate::pump::PumpCommand;
+use crate::wake::WakeKind;
 
+use super::affinity::{validate_start_affinity_params, WarmReuseControl};
 use super::lifecycle_ops::reap_replaced_handle;
 use super::spec::canonical_or_spec;
 use super::views::overlay_durable_wake_state;
@@ -39,6 +43,11 @@ impl SessionManager {
         params: &MemberSessionStartParams,
     ) -> Result<SessionView, ApiError> {
         self.authorize_owner_or_person_inner(actor_member_id, hq_attested_owner)?;
+        let control = validate_start_affinity_params(params)?;
+        let turn_override = crate::router::validate_turn_override(
+            params.model.as_deref(),
+            params.effort.as_deref(),
+        )?;
         let employee = self.require_active_agent(&params.employee_id)?;
         let emp_id = employee.id.as_str();
         self.check_not_recovery_required(emp_id)?;
@@ -51,12 +60,15 @@ impl SessionManager {
         let objective = params.instruction.as_deref().map(|text| {
             self.objective_text_attested(&employee, actor_member_id, hq_attested_owner, text)
         });
-        let reservation = self.reserve_start_or_send(
+        let reservation = self.reserve_start_or_send_with_control(
             &employee,
             objective.clone(),
+            Vec::new(),
             None,
             params.workspace.as_deref(),
             partition.as_ref(),
+            control,
+            &turn_override,
         )?;
         if let Some(view) = reservation.live_view {
             return Ok(view);
@@ -73,8 +85,22 @@ impl SessionManager {
             &turn_trigger_entry(actor_member_id, &params.command_id, turn),
             &refs,
         );
-        let resume = turn.and_then(|turn| turn.resume_runtime_session_id.as_deref());
-        let opts = LaunchRouteOpts::fresh(resume, None, reservation.start_stop_epoch, partition);
+        let explicit_resume = params.resume_runtime_session_id.as_deref();
+        let resume = if params.fresh {
+            None
+        } else if partition.is_some() {
+            turn.and_then(|turn| turn.resume_runtime_session_id.as_deref())
+        } else {
+            explicit_resume.or_else(|| turn.and_then(|t| t.resume_runtime_session_id.as_deref()))
+        };
+        let opts = LaunchRouteOpts::fresh(
+            resume,
+            None,
+            reservation.start_stop_epoch,
+            partition,
+            turn_override,
+        )
+        .with_affinity(params.fresh, explicit_resume.is_some(), false);
         let prepared = self.prepare_and_spawn_raw(
             &employee,
             params,
@@ -132,6 +158,39 @@ impl SessionManager {
         trigger_entry: serde_json::Value,
         wake_partition: Option<PartitionKey>,
     ) -> Result<SessionView, ApiError> {
+        self.spawn_or_send_autonomous_with_affinity(
+            employee,
+            objective,
+            attachment_ids,
+            resume_runtime_session_id,
+            false,
+            false,
+            false,
+            task_ref,
+            trigger_entry,
+            wake_partition,
+            crate::router::TurnModelOverride::default(),
+        )
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "autonomous session launch with review affinity threads employee, turn payload, resume/fresh controls, task ref, trigger, partition, and model/effort override"
+    )]
+    pub(crate) fn spawn_or_send_autonomous_with_affinity(
+        &self,
+        employee: &Employee,
+        objective: String,
+        attachment_ids: Vec<String>,
+        resume_runtime_session_id: Option<&str>,
+        force_fresh: bool,
+        enforce_affinity_guard: bool,
+        allow_sandbox_spec_change: bool,
+        task_ref: Option<&str>,
+        trigger_entry: serde_json::Value,
+        wake_partition: Option<PartitionKey>,
+        turn_override: crate::router::TurnModelOverride,
+    ) -> Result<SessionView, ApiError> {
         let emp_id = employee.id.as_str();
         self.check_not_blocked(emp_id)?;
         let partition =
@@ -141,14 +200,31 @@ impl SessionManager {
             employee_id: emp_id.to_owned(),
             instruction: Some(objective.clone()),
             workspace: None,
+            resume_runtime_session_id: (!force_fresh)
+                .then(|| resume_runtime_session_id.map(str::to_owned))
+                .flatten(),
+            fresh: force_fresh,
+            model: turn_override.model.clone(),
+            effort: turn_override.effort_str().map(str::to_owned),
         };
-        let reservation = self.reserve_start_or_send_with_attachments(
+        let control = if force_fresh {
+            WarmReuseControl::ForceFresh
+        } else if enforce_affinity_guard {
+            resume_runtime_session_id
+                .map(WarmReuseControl::RequireSession)
+                .unwrap_or(WarmReuseControl::Default)
+        } else {
+            WarmReuseControl::Default
+        };
+        let reservation = self.reserve_start_or_send_with_control(
             employee,
             Some(objective.clone()),
             attachment_ids.clone(),
             task_ref,
             None,
             partition.as_ref(),
+            control,
+            &turn_override,
         )?;
         if let Some(view) = reservation.live_view {
             let tokens = self.bindings.active_tokens();
@@ -162,16 +238,49 @@ impl SessionManager {
         let tokens = self.bindings.active_tokens();
         let refs: Vec<&str> = tokens.iter().map(String::as_str).collect();
         let _ = self.store.append_history(emp_id, &trigger_entry, &refs);
-        let resume = autonomous_resume(
-            reservation.partition_turn.as_ref(),
-            partition.is_some(),
-            resume_runtime_session_id,
+        let resume = if force_fresh {
+            None
+        } else {
+            autonomous_resume(
+                reservation.partition_turn.as_ref(),
+                partition.is_some(),
+                resume_runtime_session_id,
+            )
+        };
+        let opts = LaunchRouteOpts::fresh(
+            resume,
+            task_ref,
+            reservation.start_stop_epoch,
+            partition,
+            turn_override,
+        )
+        .with_affinity(
+            force_fresh,
+            enforce_affinity_guard,
+            allow_sandbox_spec_change,
         );
-        let opts =
-            LaunchRouteOpts::fresh(resume, task_ref, reservation.start_stop_epoch, partition);
         let prepared =
             self.prepare_and_spawn_raw(employee, &params, objective, attachment_ids, opts)?;
         self.install_live_session(prepared, slot)
+    }
+
+    /// Returns an agent's current live or last recorded `runtime_session_id`, used by
+    /// `ReviewService` to stamp session affinity when a reviewer commits a verdict (`TASK-92.1`).
+    pub fn current_runtime_session_id(&self, employee_id: &str) -> Option<String> {
+        {
+            let reg = self.registry.lock().unwrap_or_else(|p| p.into_inner());
+            if let Some(handle) = reg.live.get(employee_id) {
+                let guard = handle.state.lock().unwrap_or_else(|p| p.into_inner());
+                if let Some(rsid) = guard.runtime_session_id.clone() {
+                    return Some(rsid);
+                }
+            }
+        }
+        self.store
+            .read_active_turn(employee_id)
+            .ok()
+            .flatten()
+            .and_then(|r| r.runtime_session_id)
     }
 
     /// Inspects an agent's live or last session (`CLI-9`). Agents may only inspect themselves.
@@ -190,35 +299,91 @@ impl SessionManager {
         employee_id: Option<&str>,
     ) -> Result<SessionInspectResult, ApiError> {
         let target = employee_id.unwrap_or(caller_id);
+        self.authorize_session_read(caller_id, hq_attested_owner, target)?;
+        let employee = self.require_agent(target)?;
+        let accepted = self.bindings.accepted_commands(target).len() as u64;
+        let (view, spec_hash) = self.current_view(employee.id.as_str())?;
+        let mut result = SessionInspectResult::new(view, accepted, spec_hash);
+        result.presence = self.held_presence(&employee, result.presence);
+        Ok(result)
+    }
+
+    /// Who may read an agent's session detail: the agent itself, or an owner or person who
+    /// also passes the Chief of Staff partition guard (`TASK-80.1`).
+    fn authorize_session_read(
+        &self,
+        caller_id: &str,
+        hq_attested_owner: bool,
+        target: &str,
+    ) -> Result<(), ApiError> {
         if target != caller_id {
             self.authorize_owner_or_person_inner(caller_id, hq_attested_owner)?;
             self.authorize_chief_of_staff_target_inner(caller_id, hq_attested_owner, target)?;
         }
-        let employee = self.require_agent(target)?;
-        let accepted = self.bindings.accepted_commands(target).len() as u64;
+        Ok(())
+    }
+
+    /// A paused agent or one held by an external lease reads as `who` shows it.
+    fn held_presence(&self, employee: &Employee, presence: MemberPresence) -> MemberPresence {
+        if employee.status == EmployeeStatus::Paused {
+            MemberPresence::Paused
+        } else if self
+            .external_lease(employee.id.as_str())
+            .is_some_and(|l| l.is_active(crate::credentials::now_ms()))
+        {
+            MemberPresence::Busy
+        } else {
+            presence
+        }
+    }
+
+    /// The live session's view and spec hash, or the idle view with an empty hash.
+    fn current_view(&self, employee_id: &str) -> Result<(SessionView, String), ApiError> {
         if let Some(handle) = self
             .registry
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .live
-            .get(target)
+            .get(employee_id)
         {
             let guard = handle.state.lock().unwrap_or_else(|p| p.into_inner());
             let mut view = guard.to_view();
             let spec_hash = guard.spec_hash.clone();
             drop(guard);
-            overlay_durable_wake_state(&self.store, target, &mut view);
-            return Ok(SessionInspectResult {
-                session: view,
-                accepted_commands_count: accepted,
-                spec_hash,
-            });
+            overlay_durable_wake_state(&self.store, employee_id, &mut view);
+            return Ok((view, spec_hash));
         }
-        let view = self.idle_view_for(employee.id.as_str())?;
-        Ok(SessionInspectResult {
-            session: view,
-            accepted_commands_count: accepted,
-            spec_hash: String::new(),
+        Ok((self.idle_view_for(employee_id)?, String::new()))
+    }
+
+    /// The agent's run queued for `task_key`, if a task-assignment wake for it still waits:
+    /// `blocked` with the session's blocker, else `queued` (`TASK-333.44`). The blocker's IDs,
+    /// tool and reason ride along only for a caller allowed to read that session.
+    pub fn task_run(
+        &self,
+        caller_id: &str,
+        employee_id: &str,
+        task_key: &str,
+    ) -> Option<TaskRunView> {
+        let queue = self.store.read_pending_wakes(employee_id).ok().flatten()?;
+        queue
+            .items
+            .iter()
+            .any(|i| i.kind == WakeKind::TaskAssignment && i.source_id == task_key)
+            .then_some(())?;
+        let blocker = self.current_view(employee_id).ok()?.0.blocker();
+        let state = if blocker.is_some() {
+            TaskRunState::Blocked
+        } else {
+            TaskRunState::Queued
+        };
+        let may_read = self
+            .authorize_session_read(caller_id, false, employee_id)
+            .is_ok();
+        Some(TaskRunView {
+            member_id: employee_id.to_owned(),
+            state,
+            blocker: blocker.filter(|_| may_read),
         })
     }
 
@@ -252,15 +417,22 @@ impl SessionManager {
         let employee = self.require_agent(target)?;
         let home = self.office.agent_private_home_path(employee.id.as_str());
         let live_sid = self.live_runtime_session_id(employee.id.as_str());
-        let secrets = self.active_redaction_secrets(employee.id.as_str());
+        let secrets = self.redaction_secrets()?;
         let refs: Vec<&str> = secrets.iter().map(|s| s.as_str()).collect();
-        Ok(crate::transcript::list_agent_sessions(
+        let mut result = crate::transcript::list_agent_sessions(
             employee.id.as_str(),
             &home,
+            &self.config.runtimes,
             live_sid.as_deref(),
             params.limit,
             &refs,
-        ))
+        );
+        if let Some(row) = result.sessions.iter_mut().find(|s| s.is_live) {
+            let (presence, blocker) = self.current_view(employee.id.as_str())?.0.status();
+            row.presence = Some(self.held_presence(&employee, presence));
+            row.blocker = blocker;
+        }
+        Ok(result)
     }
 
     /// Reads, parses, nests sub-agents (`SUB-6`), filters, and redacts a conversation transcript
@@ -311,11 +483,12 @@ impl SessionManager {
                 .map(|n| n as usize)
                 .unwrap_or(crate::transcript::DEFAULT_TRANSCRIPT_LIMIT),
         };
-        let secrets = self.active_redaction_secrets(employee.id.as_str());
+        let secrets = self.redaction_secrets()?;
         let refs: Vec<&str> = secrets.iter().map(|s| s.as_str()).collect();
         crate::transcript::load_agent_transcript(
             employee.id.as_str(),
             &home,
+            &self.config.runtimes,
             params.session_id.as_deref(),
             live_sid.as_deref(),
             query,
@@ -325,68 +498,31 @@ impl SessionManager {
         .ok_or_else(|| ApiError::new(ErrorCode::NotFound, "session transcript not found"))
     }
 
-    pub(super) fn active_redaction_secrets(
-        &self,
-        employee_id: &str,
-    ) -> Vec<zeroize::Zeroizing<String>> {
+    /// Redacts the active tokens plus every connection's vault secrets: a member may have run on
+    /// an earlier credential (unconfigured, then configured, or reconfigured). Fails closed.
+    pub(crate) fn redaction_secrets(&self) -> Result<Vec<zeroize::Zeroizing<String>>, ApiError> {
+        let storage = || ApiError::new(ErrorCode::StorageError, "could not load redaction secrets");
         let mut secrets: Vec<zeroize::Zeroizing<String>> = self
             .bindings
             .active_tokens()
             .into_iter()
             .map(zeroize::Zeroizing::new)
             .collect();
-        let Ok(exec_opt) = self.office.load_agent_execution(employee_id) else {
-            return secrets;
-        };
-        let Some(exec) = exec_opt else {
-            // Unconfigured agents fall back to Claude host subscription auth (`router.rs`),
-            // so redact host Claude OAuth if present.
-            if let Some(tok) = crate::host_auth::resolve_host_claude_oauth_token() {
-                secrets.push(tok);
-            }
-            return secrets;
-        };
-        let Ok(Some(prof)) = self
+        for conn in self
             .office
-            .load_model_profile(exec.model_profile_id.as_str())
-        else {
-            return secrets;
-        };
-        let mut uses_claude_host_subscription = false;
-        let conn_ids = prof
-            .generated_for_connection_id
-            .iter()
-            .chain(prof.connection_ids.iter());
-        for conn_id in conn_ids {
-            let mut has_vault_secret = false;
-            if let Ok(Some(raw)) = self.enrollment.vault().load_unwrapped(conn_id.as_str()) {
-                if let Ok(text) = std::str::from_utf8(&raw) {
-                    has_vault_secret = true;
-                    secrets.push(zeroize::Zeroizing::new(text.to_owned()));
-                }
-            }
-            if !has_vault_secret && self.is_claude_subscription_connection(conn_id.as_str()) {
-                uses_claude_host_subscription = true;
+            .load_provider_connections()
+            .map_err(|_| storage())?
+        {
+            if let Some(raw) = self
+                .enrollment
+                .vault()
+                .load_unwrapped(conn.id.as_str())
+                .map_err(|_| storage())?
+            {
+                crate::host_auth::collect_vault_redaction_secrets(&raw, &mut secrets);
             }
         }
-        if uses_claude_host_subscription {
-            if let Some(tok) = crate::host_auth::resolve_host_claude_oauth_token() {
-                secrets.push(tok);
-            }
-        }
-        secrets
-    }
-
-    pub(super) fn is_claude_subscription_connection(&self, connection_id: &str) -> bool {
-        let Ok(Some(conn)) = self.office.load_provider_connection(connection_id) else {
-            return false;
-        };
-        conn.auth_mode
-            == org_office::organization_family::records::ProviderAuthMode::SubscriptionCli
-            && matches!(
-                conn.runtime_driver.trim().to_ascii_lowercase().as_str(),
-                "anthropic" | "claude" | "claude-code"
-            )
+        Ok(secrets)
     }
 
     pub(super) fn live_runtime_session_id(&self, employee_id: &str) -> Option<String> {
@@ -468,37 +604,75 @@ impl SessionManager {
     ) -> Result<SessionView, ApiError> {
         self.authorize_owner_only_inner(actor_member_id, hq_attested_owner)?;
         let decision = parse_decision(decision_str, reason)?;
-        let reg = self.registry.lock().unwrap_or_else(|p| p.into_inner());
-        let Some(handle) = reg.live.get(employee_id) else {
-            return Err(ApiError::new(
-                ErrorCode::NotFound,
-                "no live session for this agent",
-            ));
+        let (view, removed) = {
+            let reg = self.registry.lock().unwrap_or_else(|p| p.into_inner());
+            let Some(handle) = reg.live.get(employee_id) else {
+                return Err(ApiError::new(
+                    ErrorCode::NotFound,
+                    "no live session for this agent",
+                ));
+            };
+            let mut guard = handle.state.lock().unwrap_or_else(|p| p.into_inner());
+            let pending = guard
+                .pending_approvals
+                .iter()
+                .find(|p| p.view.approval_id == approval_id)
+                .cloned()
+                .ok_or_else(|| ApiError::new(ErrorCode::NotFound, "approval request not found"))?;
+            let allow_always_tool = resolve_allow_always_tool(decision_str, &pending)?;
+            if handle
+                .tx
+                .send(PumpCommand::AnswerApproval {
+                    approval_id: approval_id.to_owned(),
+                    decision,
+                    allow_always_tool: allow_always_tool.clone(),
+                })
+                .is_err()
+            {
+                return Err(ApiError::new(
+                    ErrorCode::Conflict,
+                    "the agent's session ended before the approval could be delivered",
+                ));
+            }
+            // Remove the approval immediately under the state lock so concurrent reads (`inbox.list`)
+            // and duplicate clicks see the decision right away, while keeping `WaitingApproval` until
+            // the pump delivers `Control::Answer` so mid-turn staging never races ahead of it.
+            let removed = crate::pump::remove_pending_approval_locked(
+                &mut guard,
+                approval_id,
+                allow_always_tool.as_deref(),
+            );
+            (guard.to_view(), removed)
         };
-        let guard = handle.state.lock().unwrap_or_else(|p| p.into_inner());
-        let pending = guard
-            .pending_approvals
-            .iter()
-            .find(|p| p.approval_id == approval_id)
-            .cloned()
-            .ok_or_else(|| ApiError::new(ErrorCode::NotFound, "approval request not found"))?;
-        if decision_str == "allow_always" && pending.escalation != "none" {
-            return Err(ApiError::new(
-                ErrorCode::InvalidRequest,
-                "allow_always is forbidden for escalated approval requests; use allow_once or deny",
-            ));
+        if removed {
+            self.notify_approval_changed();
         }
-        let allow_always_tool = (decision_str == "allow_always" && pending.escalation == "none")
-            .then_some(pending.tool);
-        let view = guard.to_view();
-        drop(guard);
-        let _ = handle.tx.send(PumpCommand::AnswerApproval {
-            approval_id: approval_id.to_owned(),
-            decision,
-            allow_always_tool,
-        });
         Ok(view)
     }
+}
+
+fn resolve_allow_always_tool(
+    decision_str: &str,
+    pending: &crate::pump::PendingApprovalEntry,
+) -> Result<Option<String>, ApiError> {
+    if decision_str != "allow_always" {
+        return Ok(None);
+    }
+    if pending.view.escalation != "none" {
+        return Err(ApiError::new(
+            ErrorCode::InvalidRequest,
+            "allow_always is forbidden for escalated approval requests; use allow_once or deny",
+        ));
+    }
+    let Some(rule_tool) = pending.allow_always_tool.as_ref().filter(|tool| {
+        crate::pump::is_allow_always_eligible(&pending.view.escalation, tool.as_str())
+    }) else {
+        return Err(ApiError::new(
+            ErrorCode::InvalidRequest,
+            "allow_always is forbidden for wildcard, capability, or invalid tool names; use allow_once or deny",
+        ));
+    };
+    Ok(Some(rule_tool.as_str().to_owned()))
 }
 
 pub(super) fn parse_decision(

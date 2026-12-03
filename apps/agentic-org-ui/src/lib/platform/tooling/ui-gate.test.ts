@@ -1221,11 +1221,14 @@ describe('selector', () => {
 		const pw = ['bun', 'x', 'playwright', 'test'];
 		const webkitProjects = ['--project=chromium', '--project=production', '--project=webkit'];
 		const chat = specs
-			.filter((spec) => spec === 'chat.spec.ts' || spec.startsWith('chat-'))
+			.filter(
+				(spec) =>
+					spec === 'attachments.spec.ts' || spec === 'chat.spec.ts' || spec.startsWith('chat-')
+			)
 			.map((spec) => `e2e/${spec.replace(/\./g, '\\.')}$`);
-		expect(chat).toHaveLength(14);
+		expect(chat).toHaveLength(15);
 		const cspChat = chat.filter((file) => !file.includes('chat-followups-default-font'));
-		expect(cspChat).toHaveLength(13);
+		expect(cspChat).toHaveLength(14);
 		const csp = [...pw, '--config', 'playwright.csp.config.ts'];
 		expect(list).toEqual([
 			{
@@ -1514,9 +1517,11 @@ describe('selector', () => {
 			[
 				'e2e/projects\\.spec\\.ts$',
 				'e2e/docs-features-releases\\.spec\\.ts$',
+				'e2e/files-attachments\\.spec\\.ts$',
 				'e2e/work\\.spec\\.ts$',
 				'e2e/tasks\\.spec\\.ts$',
 				'e2e/dialog-block-title\\.spec\\.ts$',
+				'e2e/dialog-focus-webkit\\.spec\\.ts$',
 				'e2e/bugs\\.spec\\.ts$'
 			].sort()
 		);
@@ -1541,12 +1546,9 @@ describe('selector', () => {
 	});
 
 	it('maps the project components to projects-work and refuses an unknown e2e helper', () => {
-		expect(
-			plan(
-				[ui('src/lib/modules/organization/features/project-teams/ProjectTeams.svelte')],
-				manifest
-			).categories
-		).toEqual(['projects-work']);
+		expect(plan([ui('src/lib/modules/organization/projects.ts')], manifest).categories).toEqual([
+			'projects-work'
+		]);
 		expect(classify(ui('e2e/projects-new-helper.ts'), manifest)).toEqual([
 			expect.objectContaining({ kind: 'unknown' })
 		]);

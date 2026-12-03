@@ -147,6 +147,10 @@ impl Office {
     /// generates the CA; with the records an earlier attempt committed, it must verify and
     /// return them unchanged. Returns once the creation is durable and its files are
     /// written, with `office.json` written last.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "public HQ provisioning entry point accepts explicit folder, descriptor, key, binding, roots, custody, backend, and CA material"
+    )]
     pub fn provision_hq(
         folder: impl Into<PathBuf>,
         new: &NewOffice,
@@ -154,18 +158,19 @@ impl Office {
         binding: &Binding,
         roots: DataRoots,
         custody: Custody,
+        backend: std::sync::Arc<dyn crate::store::backend::OfficeStorageBackend>,
         material: impl FnOnce(Option<LocalRecord>) -> Result<LocalRecord, OfficeError>,
     ) -> Result<Office, OfficeError> {
-        let options = Options::production();
-        Self::provision_with(
+        Self::seed_with(
             folder.into(),
             new,
             Some(key),
             binding,
             roots,
             custody,
+            SeedMode::Create,
             material,
-            options,
+            Options::production(backend),
         )
     }
 
@@ -175,7 +180,7 @@ impl Office {
     /// so crash recovery after Entry 1 never requires reaching the remote Git repository again.
     #[expect(
         clippy::too_many_arguments,
-        reason = "public HQ import entry point accepts explicit folder, descriptor, key, binding, roots, custody, recovery, and loader"
+        reason = "public HQ import entry point accepts explicit folder, descriptor, key, binding, roots, custody, backend, loader, and CA material"
     )]
     pub fn import_hq(
         folder: impl Into<PathBuf>,
@@ -184,11 +189,11 @@ impl Office {
         binding: &Binding,
         roots: DataRoots,
         custody: Custody,
+        backend: std::sync::Arc<dyn crate::store::backend::OfficeStorageBackend>,
         load_import: impl FnOnce() -> Result<(ImportedOrganization, Option<Creator>), OfficeError>
             + 'static,
         material: impl FnOnce(Option<LocalRecord>) -> Result<LocalRecord, OfficeError>,
     ) -> Result<Office, OfficeError> {
-        let options = Options::production();
         let office = Self::seed_with(
             folder.into(),
             new,
@@ -198,7 +203,7 @@ impl Office {
             custody,
             SeedMode::Import(Box::new(load_import)),
             material,
-            options,
+            Options::production(backend),
         )?;
         // An organization exported before the built-in Chief of Staff existed gets her now,
         // not at the next open (`TASK-80.1`). Best effort, as at open: a failure leaves the
@@ -209,9 +214,10 @@ impl Office {
 
     #[expect(
         clippy::too_many_arguments,
-        reason = "internal provisioning helper forwards explicit setup inputs to the shared seed path"
+        reason = "testkit provisioning helper forwards explicit setup inputs to the shared seed path"
     )]
-    pub(crate) fn provision_with(
+    #[cfg(any(test, feature = "testkit"))]
+    pub fn provision_with(
         folder: PathBuf,
         new: &NewOffice,
         key: Option<Key>,
@@ -311,7 +317,7 @@ impl Office {
         write_ca_key(&roots.durable, &here.office_id, &ca_key_record)
             .map_err(OfficeError::storage)?;
         remove_staged_ca_key(&roots.durable, &here.office_id).map_err(OfficeError::storage)?;
-        #[cfg(test)]
+        #[cfg(any(test, feature = "testkit"))]
         if let Some(spoil) = &options.before_final_checks {
             spoil();
         }
@@ -319,7 +325,7 @@ impl Office {
         let ca_digest =
             super::satellite::read_ca_digest_for_open(&roots.durable, &info, &info.office_id);
         let companions = super::open_companion_stores(super::CompanionOpenSpec {
-            engine: options.engine,
+            engine: &options.engine,
             roots: &roots,
             info: &info,
             identity: &here,

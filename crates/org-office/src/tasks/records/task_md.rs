@@ -6,6 +6,7 @@
 use std::collections::BTreeMap;
 
 use org_docs::{MAX_FRONT_MATTER_BYTES, MAX_SOURCE_BODY_BYTES};
+use org_proto::attachments::{AttachmentTargetKind, TASK_ATTACHMENTS_MAX};
 use org_proto::tasks::{
     TaskPriority, TaskStatus, WorkType, TASK_DONE_ANYWAY_REASON_MAX_CHARS,
     TASK_FINAL_SUMMARY_MAX_CHARS,
@@ -13,22 +14,25 @@ use org_proto::tasks::{
 use org_store::Id;
 use serde_json::{json, Map, Value};
 
+use super::attachments::{encode_attachments, read_attachments};
 use super::{
-    is_valid_office_code, normalize_file_paths, normalize_labels, DoneAnywayRecord,
-    FinalSummaryRecord, TaskDetailsRecord, TaskLinkRecord, TaskMeta, TaskRecord,
+    is_valid_office_code, normalize_file_paths, normalize_labels, validate_blocked_reason,
+    DoneAnywayRecord, FinalSummaryRecord, TaskDetailsRecord, TaskLinkRecord, TaskMeta, TaskRecord,
     TaskRepositoryRecord, SCHEMA_VERSION,
 };
+use crate::attachments::records::AttachmentRecord;
 use crate::organization::records::{
     is_stable_id,
     yaml::{self, Fields, Reader},
     RecordError,
 };
 
-/// A decoded `task.md`: the task and its typed links.
+/// A decoded `task.md`: the task, its typed links, and its task-scoped attachments.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct TaskDoc {
     pub task: TaskRecord,
     pub links: Vec<TaskLinkRecord>,
+    pub attachments: Vec<AttachmentRecord>,
 }
 
 fn id_value(id: Option<&Id>) -> Value {
@@ -123,7 +127,11 @@ fn repository_fields(task: &TaskRecord, fields: &mut Fields) {
 }
 
 /// The front matter of `task.md`: also the `known_facts` of a task's creation event.
-pub fn task_fields(task: &TaskRecord, links: &[TaskLinkRecord]) -> Fields {
+pub fn task_fields(
+    task: &TaskRecord,
+    links: &[TaskLinkRecord],
+    attachments: &[AttachmentRecord],
+) -> Fields {
     let meta = &task.meta;
     let mut fields = Fields::new();
     let mut put = |key: &str, value: Value| {
@@ -158,6 +166,8 @@ pub fn task_fields(task: &TaskRecord, links: &[TaskLinkRecord]) -> Fields {
     put("severity", text_value(task.severity.as_deref()));
     put("resolution", text_value(task.resolution.as_deref()));
     put("blocked_reason", text_value(task.blocked_reason.as_deref()));
+    put("blocked_since", text_value(task.blocked_since.as_deref()));
+    put("waiting_on_owner", json!(task.waiting_on_owner));
     put(
         "rank_order",
         task.rank_order.map_or(Value::Null, |n| json!(n)),
@@ -181,16 +191,24 @@ pub fn task_fields(task: &TaskRecord, links: &[TaskLinkRecord]) -> Fields {
         "details",
         task.details.as_ref().map_or(Value::Null, details_fields),
     );
-    // Reserved for task attachments (`TASK-98.4`): always written, empty until supported.
-    put("attachments", json!([]));
+    put("attachments", encode_attachments(attachments));
     repository_fields(task, &mut fields);
     final_summary_fields(task.final_summary.as_ref(), &mut fields);
     fields
 }
 
 /// The bytes of `task.md`, or why they would not fit the `selected-task-resources/1` bounds.
-pub fn encode_task_md(task: &TaskRecord, links: &[TaskLinkRecord]) -> Result<Vec<u8>, String> {
-    let fields = task_fields(task, links);
+pub fn encode_task_md(
+    task: &TaskRecord,
+    links: &[TaskLinkRecord],
+    attachments: &[AttachmentRecord],
+) -> Result<Vec<u8>, String> {
+    if attachments.len() > TASK_ATTACHMENTS_MAX {
+        return Err(format!(
+            "a task carries at most {TASK_ATTACHMENTS_MAX} attachments"
+        ));
+    }
+    let fields = task_fields(task, links, attachments);
     let front = yaml::encode(&fields);
     if front.len() > MAX_FRONT_MATTER_BYTES {
         return Err(format!(
@@ -427,6 +445,53 @@ fn parse_with<T>(
     parse(text).ok_or_else(|| reader.error(key, format!("`{text}` is not a known value")))
 }
 
+fn read_blocking_fields(
+    r: &mut Reader,
+) -> Result<(Option<String>, Option<String>, bool), RecordError> {
+    let blocked_reason = r.optional_text("blocked_reason")?;
+    let blocked_since = if r.has("blocked_since") {
+        r.optional_text("blocked_since")?
+    } else {
+        None
+    };
+    let waiting_on_owner = if r.has("waiting_on_owner") {
+        r.flag("waiting_on_owner")?
+    } else {
+        false
+    };
+    Ok((blocked_reason, blocked_since, waiting_on_owner))
+}
+
+fn validate_blocking_invariants(task: &mut TaskRecord) -> Result<(), RecordError> {
+    if task.status != TaskStatus::Blocked {
+        if task.blocked_reason.is_some() {
+            return Err(RecordError::new(
+                "blocked_reason",
+                "only a blocked task carries blocked_reason",
+            ));
+        }
+        if task.blocked_since.is_some() {
+            return Err(RecordError::new(
+                "blocked_since",
+                "only a blocked task carries blocked_since",
+            ));
+        }
+        if task.waiting_on_owner {
+            return Err(RecordError::new(
+                "waiting_on_owner",
+                "only a blocked task may set waiting_on_owner",
+            ));
+        }
+        return Ok(());
+    }
+    if let Some(reason) = task.blocked_reason.take() {
+        let trimmed = validate_blocked_reason(&reason)
+            .map_err(|err| RecordError::new("blocked_reason", err.message))?;
+        task.blocked_reason = Some(trimmed);
+    }
+    Ok(())
+}
+
 /// The task and links `task.md` holds, strictly: every field once, none unknown.
 pub fn decode_task_md(bytes: &[u8]) -> Result<TaskDoc, RecordError> {
     let (mut r, body) = yaml::decode_source_document(bytes)?;
@@ -446,16 +511,17 @@ pub fn decode_task_md(bytes: &[u8]) -> Result<TaskDoc, RecordError> {
     if task_type.is_empty() {
         return Err(r.error("type", "empty"));
     }
-    let work_type = match r.optional_text("work_type")? {
-        None => None,
-        Some(text) => Some(parse_with(&r, "work_type", &text, WorkType::parse)?),
-    };
+    let work_type = r
+        .optional_text("work_type")?
+        .map(|text| parse_with(&r, "work_type", &text, WorkType::parse))
+        .transpose()?;
     let status = r.text("status")?;
     let priority = r.text("priority")?;
     let labels = r.strings("labels")?;
     let reference_files = r.strings("reference_files")?;
     let modified_files = r.strings("modified_files")?;
-    let task = TaskRecord {
+    let (blocked_reason, blocked_since, waiting_on_owner) = read_blocking_fields(&mut r)?;
+    let mut task = TaskRecord {
         team_id: stable(&mut r, "team_id")?,
         assigned_team_id: optional_stable(&mut r, "assigned_team_id")?,
         project_id: optional_stable(&mut r, "project_id")?,
@@ -469,7 +535,9 @@ pub fn decode_task_md(bytes: &[u8]) -> Result<TaskDoc, RecordError> {
         effort: r.optional_number("effort")?,
         severity: r.optional_text("severity")?,
         resolution: r.optional_text("resolution")?,
-        blocked_reason: r.optional_text("blocked_reason")?,
+        blocked_reason,
+        blocked_since,
+        waiting_on_owner,
         rank_order: r.optional_number("rank_order")?,
         labels: normalized(&r, "labels", labels, normalize_labels)?,
         reference_files: normalized(&r, "reference_files", reference_files, |l| {
@@ -494,14 +562,20 @@ pub fn decode_task_md(bytes: &[u8]) -> Result<TaskDoc, RecordError> {
         let reason = "a projectless task has no feature or milestone";
         return Err(RecordError::new("project_id", reason));
     }
+    validate_blocking_invariants(&mut task)?;
     let links = read_links(&mut r, &task.id)?;
-    // Omitted reads as none; any attachment fails closed until `TASK-98.4`.
-    if r.has("attachments") && !r.strings("attachments").is_ok_and(|a| a.is_empty()) {
-        let reason = "task attachments are not supported by this office yet";
-        return Err(RecordError::new("attachments", reason));
-    }
+    let attachments = read_attachments(
+        &mut r,
+        AttachmentTargetKind::Task,
+        &task.id,
+        TASK_ATTACHMENTS_MAX,
+    )?;
     r.finish()?;
-    Ok(TaskDoc { task, links })
+    Ok(TaskDoc {
+        task,
+        links,
+        attachments,
+    })
 }
 
 #[cfg(test)]

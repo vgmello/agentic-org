@@ -45,9 +45,9 @@ The workspace intentionally runs **two distinct CLI contracts**:
 
 - Prefer **`application -> domain module -> feature/use case`** for business workflows.
 - **Journaled `org-office` domain families** follow one uniform VSA shape:
-  `<family>/{mod.rs, records.rs, ports.rs, projector.rs, features/<op>.rs, testkit.rs}` + SQLite adapter in `crates/org-office/src/store/sqlite/<family>.rs`.
+  `<family>/{mod.rs, records.rs, ports.rs, projector.rs, features/<op>.rs, testkit.rs}` + SQLite adapter in `crates/org-office-sqlite/src/<family>.rs`.
   - Never import another domain's `features::*` across domain boundaries (share narrow public capabilities or small domain-neutral helpers instead).
-  - Never put `rusqlite` or raw SQL outside `crates/org-office/src/store/sqlite/` or `crates/org-host/src/hostdb/sqlite/` (`engine_boundary.rs`).
+  - Never put `rusqlite` or raw SQL outside `crates/org-office-sqlite/src/` or `crates/org-host-sqlite/src/` (`engine_boundary.rs`).
 - **Keep leaf contracts and hexagonal adapters native (do NOT force into `features/`):**
   - Wire/protocol contracts (`org-proto`, `org-sync-proto`, `org-host-control`, `org-office-launch`) stay flat domain-schema leaves (`I ≈ 0.00`).
   - OS & vendor runtime adapters (`org-platform`, `org-platform-host`, `org-agent-runtime`, `org-agent-runtime-{claude,codex,agy}`, `org-socket`, `org-client`, `org-git`) stay capability-per-module hexagonal adapters.
@@ -62,14 +62,15 @@ The workspace intentionally runs **two distinct CLI contracts**:
 - Shared primitives only under `src/lib/components/ui/` (never domain-specific panels or modals); HTTP/SSE transport only under `src/lib/platform/`.
 - E2E fakes live strictly under `e2e/fakes/` (`vite.config.ts` enforces `productionImportGuard({ mode: 'error' })`).
 
-## 5. Coupling Budgets & Automated CI Gates
+## 5. Coupling Budgets & Mechanical Gates
 
 - **Coupling guardrails:** Aim for efferent coupling `Ce <= 5` (`>7` MUST justify, `>10` MUST design-review); avoid stability inversions `I(source) + 0.30 < I(target)`; **zero circular dependencies** at crate and intra-crate module levels.
-- **Keep all mechanical CI gates green (zero allowlist growth):**
+- **Keep all mechanical gates green locally (zero allowlist growth).** They are the `gates` test category (`scripts/affected-tests.sh --category gates`): the `org-platform` gates always run; `engine_boundary` and `dependency_closure` run when their crate is affected:
   - `cargo test --locked -p org-platform --test file_size_ratchet` (<=800 target / <=1,000 hard cap; `.github/large-files.allow` = 0)
   - `cargo test --locked -p org-platform --test platform_conditionals` (0 platform `cfg` outside `org-platform*`; `.github/platform-conditionals.allow` = 0)
   - `cargo test --locked -p org-platform --test rust_hygiene` (`#![forbid(unsafe_code)]`, reasoned `#[allow]`)
   - `cargo test --locked -p org-platform --test libc_only`
   - `cargo test --locked -p org-office --test engine_boundary` and `-p org-host --test engine_boundary`
   - `cargo test --locked -p agentic-org-web --test dependency_closure`
-  - `cargo test --locked -p org-platform --test vsa_structure` *(ships with `TASK-213`: CLI VSA boundaries + workspace intra-crate module-cycle ratchet + `org-office` cross-domain reach-in ratchet + module layout: no `include!`, no `#[path]` outside the declaring module's directory, no ungated module under a test-reserved name, no crate-module glob import outside the crate root)*
+  - `cargo test --locked -p org-platform --test vsa_structure` *(CLI VSA boundaries + workspace intra-crate module-cycle ratchet + `org-office` cross-domain reach-in ratchet + module layout: no `include!`, no `#[path]` outside the declaring module's directory, no ungated module under a test-reserved name, no crate-module glob import outside the crate root)*
+  - `PYTHONDONTWRITEBYTECODE=1 python3 .github/scripts/check_architecture_health.py` *(workspace crate coupling, LOC ceilings, and architectural health check — `TASK-234`)*

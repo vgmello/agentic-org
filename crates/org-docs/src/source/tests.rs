@@ -74,6 +74,20 @@ fn six_edits_preserve_all_other_bytes_including_markers_and_numeric_spellings() 
 }
 
 #[test]
+fn scalar_edit_uses_the_same_closing_fence_as_the_parser() {
+    let source = "---\n---\r\r\na: 1\n---\nbody";
+    let doc = SourceDoc::parse(source).unwrap();
+    assert_eq!(doc.body(), "body");
+    let edited = doc
+        .replace(&[RootScalarEdit {
+            key: "a",
+            value: ScalarValue::Integer(2),
+        }])
+        .unwrap();
+    assert_eq!(edited, "---\n---\r\r\na: 2\n---\nbody");
+}
+
+#[test]
 fn unsupported_mutable_representations_remain_intact() {
     let cases = [
         SOURCE.replace("revision: 1 # revision comment", "revision: # implicit null"),

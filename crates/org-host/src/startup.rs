@@ -1,9 +1,9 @@
 //! The steps of a host start: the server check, `host.sock`, the key store, the app policy,
 //! authentication, the catalog, the web listener's TLS pair and the web process.
 
+use std::io;
 use std::path::Path;
 use std::sync::Arc;
-use std::{fs, io};
 
 use org_platform_host::credentials::ReleaseRoot;
 
@@ -79,7 +79,11 @@ pub(super) fn startup_keys(
     instance: &Option<instance::registry::Instance>,
     dev_key_dir: Option<&Path>,
     release_directory: Option<&ReleaseRoot>,
+    injected_keys: Option<Arc<dyn keys::OfficeSecretsKeys>>,
 ) -> Result<Arc<dyn keys::OfficeSecretsKeys>, HostError> {
+    if let Some(keys) = injected_keys {
+        return Ok(keys);
+    }
     let keys = keys::store_for(
         dev_key_dir,
         instance
@@ -138,54 +142,77 @@ pub(super) fn startup_app_policy(config: &Config, selected: bool) -> Result<AppP
     Ok(app)
 }
 
+fn open_startup_custody(
+    instance: &instance::registry::Instance,
+    custody: &mut Option<Arc<dyn host_secrets::HostSecrets>>,
+    dev_key_dir: Option<&Path>,
+    release_directory: Option<&ReleaseRoot>,
+) -> Result<Arc<dyn host_secrets::HostSecrets>, HostError> {
+    if let Some(custody) = custody.take() {
+        return Ok(custody);
+    }
+    host_secrets::store_for(
+        dev_key_dir,
+        instance.root(),
+        instance.id(),
+        code_signing::own_signing,
+        release_directory,
+    )
+    .map_err(|_| HostError::Io {
+        context: "opening protected account custody",
+        source: io::Error::other("protected custody unavailable"),
+    })
+}
+
 pub(super) fn startup_authentication(
     layout: &Layout,
     instance: &Option<instance::registry::Instance>,
     custody: &mut Option<Arc<dyn host_secrets::HostSecrets>>,
+    injected_store: Option<Arc<dyn crate::hostdb::HostStore>>,
+    store_opener: Option<Arc<dyn crate::ports::HostStoreOpener>>,
     dev_key_dir: Option<&Path>,
     release_directory: Option<&ReleaseRoot>,
 ) -> Result<Option<Arc<crate::authentication::Authentication>>, HostError> {
-    let authentication = if let Some(instance) = instance {
-        match fs::symlink_metadata(layout.home.join("host-registry.db")) {
-            Ok(_) => {
-                let custody = match custody.take() {
-                    Some(custody) => custody,
-                    None => host_secrets::store_for(
-                        dev_key_dir,
-                        instance.root(),
-                        instance.id(),
-                        code_signing::own_signing,
-                        release_directory,
-                    )
-                    .map_err(|_| HostError::Io {
-                        context: "opening protected account custody",
-                        source: io::Error::other("protected custody unavailable"),
-                    })?,
-                };
-                Some(Arc::new(
-                    crate::authentication::Authentication::open(
-                        &layout.home,
-                        custody,
-                        instance.id(),
-                    )
-                    .map_err(|_| HostError::Io {
-                        context: "opening protected account registry",
-                        source: io::Error::other("protected registry unavailable"),
-                    })?,
-                ))
-            }
-            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
-            Err(source) => {
-                return Err(HostError::Io {
-                    context: "checking protected account registry",
-                    source,
-                })
-            }
-        }
-    } else {
-        None
+    let Some(instance) = instance else {
+        return Ok(None);
     };
-    Ok(authentication)
+    if let Some(store) = injected_store {
+        let custody = open_startup_custody(instance, custody, dev_key_dir, release_directory)?;
+        let auth = crate::authentication::Authentication::with_store(store, custody, instance.id())
+            .map_err(|_| HostError::Io {
+                context: "opening protected account registry",
+                source: io::Error::other("protected registry unavailable"),
+            })?;
+        return Ok(Some(Arc::new(auth)));
+    }
+    let Some(opener) = store_opener else {
+        return Ok(None);
+    };
+    let exists = opener
+        .exists(&layout.home)
+        .map_err(|source| HostError::Io {
+            context: "checking protected account registry",
+            source,
+        })?;
+    if !exists {
+        return Ok(None);
+    }
+    let custody = open_startup_custody(instance, custody, dev_key_dir, release_directory)?;
+    let store = opener
+        .open(&layout.home, &*custody)
+        .map_err(|error| HostError::Io {
+            context: "opening protected account registry",
+            source: io::Error::other(match error {
+                crate::hostdb::Error::Outdated => crate::hostdb::sessions::OUTDATED,
+                _ => "protected registry unavailable",
+            }),
+        })?;
+    let auth = crate::authentication::Authentication::with_store(store, custody, instance.id())
+        .map_err(|_| HostError::Io {
+            context: "opening protected account registry",
+            source: io::Error::other("protected registry unavailable"),
+        })?;
+    Ok(Some(Arc::new(auth)))
 }
 
 pub(super) fn startup_catalog(
@@ -198,8 +225,7 @@ pub(super) fn startup_catalog(
     })?;
     let protected_offices = match authentication {
         Some(auth) => auth
-            .provisioning_storage()
-            .0
+            .provisioning_store()
             .provisioning_offices()
             .map_err(|_| HostError::Io {
                 context: "reading protected provisioning reservations",
@@ -242,10 +268,9 @@ pub(super) fn startup_web_tls(
         }
     };
     let now = web_tls::now().ok_or_else(|| refused("the clock is unavailable".into()))?;
-    let (db, secrets) = authentication.provisioning_storage();
     web_tls::WebTls::start(
-        db,
-        secrets,
+        authentication.web_tls_store(),
+        authentication.custody(),
         listen.origin().clone(),
         supplied
             .as_ref()
@@ -290,6 +315,7 @@ pub(super) fn startup_web(
         check,
         critical_paths,
         tls,
+        held_listeners: None,
         on_renewal_kept: None,
     }))
 }
@@ -322,10 +348,14 @@ pub(super) fn startup_protected_services(
     };
     let provisioning = match (instance, authentication, &writers) {
         (Some(instance), Some(authentication), Some(writers)) => {
-            let (db, custody) = authentication.provisioning_storage();
+            let stores = provisioning::ProvisioningStores {
+                provisioning: authentication.provisioning_store(),
+                accounts: authentication.accounts_store(),
+                recovery: authentication.recovery_store(),
+            };
             Some(Arc::new(provisioning::Provisioning::new(
-                db,
-                custody,
+                stores,
+                authentication.custody(),
                 Arc::clone(keys),
                 Arc::clone(writers),
                 instance.id(),
@@ -341,23 +371,17 @@ pub(super) fn startup_protected_services(
     })
 }
 
-/// Activates local authless onboarding mode (ADR-0034) on a brand-new local HTTP instance
-/// that has zero accounts and zero issued registration links.
+/// Activates local authless onboarding mode (ADR-0034 / ADR-0046) on a brand-new local
+/// instance whose listener allows local authless access (`ListenConfig::allows_local_authless`)
+/// and that has zero accounts and zero issued registration links.
 pub(super) fn maybe_init_local_authless(
     instance: Option<&instance::registry::Instance>,
     authentication: Option<&Arc<crate::authentication::Authentication>>,
 ) {
-    let is_local_http = instance
+    let allows_authless = instance
         .and_then(|i| i.browser().ok().flatten())
-        .is_some_and(|l| match l.scheme() {
-            org_host_control::listen::ListenMode::HttpLoopback => true,
-            org_host_control::listen::ListenMode::HttpPublished => matches!(
-                l.origin().host().to_string().as_str(),
-                "127.0.0.1" | "[::1]" | "::1" | "localhost"
-            ),
-            org_host_control::listen::ListenMode::Https => false,
-        });
-    if !is_local_http {
+        .is_some_and(|l| l.allows_local_authless());
+    if !allows_authless {
         return;
     }
     let Some(auth) = authentication else {
@@ -370,8 +394,7 @@ pub(super) fn maybe_init_local_authless(
     else {
         return;
     };
-    let (db, _) = auth.provisioning_storage();
-    if let Err(err) = db.init_local_authless_if_empty(now_ms) {
+    if let Err(err) = auth.accounts_store().init_local_authless_if_empty(now_ms) {
         host_log::log(&format!(
             "could not initialize local authless onboarding mode ({err:?}); authentication remains enforced"
         ));

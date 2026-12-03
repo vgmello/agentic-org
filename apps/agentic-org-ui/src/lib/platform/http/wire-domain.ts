@@ -249,18 +249,13 @@ const runtime: Reader<'claude_code' | 'codex' | 'antigravity' | 'unknown' | { ot
 		return { other: text(field(fields(value), 'other')) };
 	return 'unknown';
 };
-const scheduleReader = object({
-	spec: defaulted(text, () => ''),
-	time_zone: defaulted(text, () => '')
-});
 const agentReader = object({
 	role: text,
 	title: text,
 	focus: optional(text),
 	runtime,
 	model: optional(text),
-	run_mode: optional(openWord(['always_on', 'on_call', 'scheduled'] as const)),
-	schedule: optional(scheduleReader),
+	run_mode: optional(openWord(['always_on', 'on_call'] as const)),
 	home: optional(text),
 	messaging_name: text,
 	status: openWord(['active', 'paused', 'offboarded'] as const),

@@ -17,7 +17,7 @@ static TMP_RO_FILE_SEQ: AtomicU64 = AtomicU64::new(1);
 
 /// Strips trailing `/` and `/.` so POSIX `lstat(2)` inspects the final path component itself
 /// rather than dereferencing a symlinked directory (`TASK-167`, `TASK-168`).
-fn normalize_lstat_path(path: &Path) -> PathBuf {
+pub(super) fn normalize_lstat_path(path: &Path) -> PathBuf {
     path.components().collect()
 }
 
@@ -385,7 +385,7 @@ pub(super) fn verify_owner_only_file(
 }
 
 /// One plain path component (no `/`, `.`, `..`, or NUL) as a C string for an `*at` call.
-fn entry_name(name: &OsStr) -> io::Result<CString> {
+pub(super) fn entry_name(name: &OsStr) -> io::Result<CString> {
     let bytes = name.as_bytes();
     if bytes.is_empty() || bytes == b"." || bytes == b".." || bytes.contains(&b'/') {
         return Err(io::Error::new(
@@ -512,15 +512,16 @@ pub(super) fn open_or_create_owner_only_child(
     Ok(child)
 }
 
-enum EntryKind {
+pub(super) enum EntryKind {
     Missing,
+    Regular,
     Symlink,
     Directory,
     Other,
 }
 
 /// `fstatat(AT_SYMLINK_NOFOLLOW)` of one name inside `dir`.
-fn entry_kind_at(dir: &File, name: &CStr) -> io::Result<EntryKind> {
+pub(super) fn entry_kind_at(dir: &File, name: &CStr) -> io::Result<EntryKind> {
     let mut stat = std::mem::MaybeUninit::<libc::stat>::uninit();
     // SAFETY: `stat` is writable storage for one `stat` structure, `name` is NUL-terminated and
     // outlives the call, and the flag keeps a final symbolic link from being followed.
@@ -543,7 +544,9 @@ fn entry_kind_at(dir: &File, name: &CStr) -> io::Result<EntryKind> {
     // SAFETY: `fstatat` returned success, so it initialized `stat`.
     let stat = unsafe { stat.assume_init() };
     let kind = stat.st_mode & libc::S_IFMT;
-    Ok(if kind == libc::S_IFLNK {
+    Ok(if kind == libc::S_IFREG {
+        EntryKind::Regular
+    } else if kind == libc::S_IFLNK {
         EntryKind::Symlink
     } else if kind == libc::S_IFDIR {
         EntryKind::Directory
@@ -579,7 +582,7 @@ fn read_link_at(dir: &File, name: &CStr) -> io::Result<Vec<u8>> {
 }
 
 /// `unlinkat` of one non-directory name inside `dir`.
-fn unlink_at(dir: &File, name: &CStr) -> io::Result<()> {
+pub(super) fn unlink_at(dir: &File, name: &CStr) -> io::Result<()> {
     // SAFETY: `dir` is an open directory descriptor and `name` is NUL-terminated and outlives
     // the call; flag `0` never removes a directory.
     if unsafe { libc::unlinkat(dir.as_raw_fd(), name.as_ptr(), 0) } != 0 {
@@ -602,7 +605,7 @@ pub(super) fn ensure_symlink_at(
     })?;
     match entry_kind_at(dir, &cname)? {
         EntryKind::Directory => return Ok(SymlinkOutcome::RealDirectory),
-        EntryKind::Other => {
+        EntryKind::Regular | EntryKind::Other => {
             return Err(io::Error::new(
                 io::ErrorKind::AlreadyExists,
                 "the entry is neither a symbolic link nor a directory",
@@ -631,6 +634,86 @@ pub(super) fn remove_symlink_at(dir: &File, name: &OsStr) -> io::Result<bool> {
             unlink_at(dir, &cname)?;
             Ok(true)
         }
-        EntryKind::Missing | EntryKind::Directory | EntryKind::Other => Ok(false),
+        EntryKind::Missing | EntryKind::Regular | EntryKind::Directory | EntryKind::Other => {
+            Ok(false)
+        }
     }
+}
+
+pub(super) fn resolve_safe_executable_file(path: &Path) -> Option<PathBuf> {
+    if path.as_os_str().is_empty() {
+        return None;
+    }
+    let canonical = std::fs::canonicalize(path).ok()?;
+    let meta = std::fs::symlink_metadata(&canonical).ok()?;
+    if !meta.file_type().is_file() {
+        return None;
+    }
+    let mode = meta.permissions().mode();
+    if (mode & 0o111) == 0 || (mode & 0o6000) != 0 {
+        return None;
+    }
+    Some(canonical)
+}
+
+pub(super) fn is_safe_executable_file(path: &Path) -> bool {
+    resolve_safe_executable_file(path).is_some()
+}
+
+pub(super) fn is_safe_root_dir_meta(is_dir: bool, uid: u32, mode: u32) -> bool {
+    is_dir && uid == 0 && (mode & 0o022) == 0
+}
+
+pub(super) fn is_safe_setuid_root_file_meta(is_file: bool, uid: u32, mode: u32) -> bool {
+    is_file && uid == 0 && (mode & 0o022) == 0 && (mode & 0o111) != 0 && (mode & 0o2000) == 0
+}
+
+fn is_safe_root_parent_chain(dir: &Path) -> bool {
+    if dir.as_os_str().is_empty()
+        || !dir.is_absolute()
+        || dir.components().any(|c| matches!(c, Component::ParentDir))
+    {
+        return false;
+    }
+    let norm = normalize_lstat_path(dir);
+    for ancestor in norm.ancestors() {
+        let Ok(meta) = std::fs::symlink_metadata(ancestor) else {
+            return false;
+        };
+        if !is_safe_root_dir_meta(
+            meta.file_type().is_dir(),
+            meta.uid(),
+            meta.permissions().mode(),
+        ) {
+            return false;
+        }
+    }
+    true
+}
+
+pub(super) fn find_safe_setuid_root_executable_in_dirs(
+    dirs: &[&str],
+    name: &str,
+) -> Option<PathBuf> {
+    if !super::is_single_normal_binary_name(name) {
+        return None;
+    }
+    for raw_dir in dirs {
+        let dir = Path::new(raw_dir);
+        if !is_safe_root_parent_chain(dir) {
+            continue;
+        }
+        let candidate = normalize_lstat_path(&dir.join(name));
+        let Ok(meta) = std::fs::symlink_metadata(&candidate) else {
+            continue;
+        };
+        if is_safe_setuid_root_file_meta(
+            meta.file_type().is_file(),
+            meta.uid(),
+            meta.permissions().mode(),
+        ) {
+            return Some(candidate);
+        }
+    }
+    None
 }

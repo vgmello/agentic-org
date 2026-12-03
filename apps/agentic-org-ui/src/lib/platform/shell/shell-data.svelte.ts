@@ -1,90 +1,41 @@
-import { createContext, untrack } from 'svelte';
-import type { ItemStatus, OfficeInfo, OrgSnapshot, WorkItemSummary } from '$lib/proto';
+import { untrack } from 'svelte';
+import type { OfficeInfo, OrgSnapshot, ProjectTeam, WorkItemSummary } from '$lib/proto';
 import { inboxApi } from '$lib/modules/inbox/api';
-import type { InboxItem } from '$lib/modules/inbox/types';
+import { OpenInboxFence, withoutOpenInbox } from '$lib/modules/inbox/open-inbox-fence';
+import { appSession } from '$lib/platform/auth/app-session.svelte';
+import { earliestPositions, type FeedPositions } from '$lib/platform/http/event-cursor';
+import { openLive } from '$lib/platform/workspace/live-subscription';
+import type { InboxItem } from '$lib/platform/workspace/inbox-types';
+import {
+	mergeProjectHealthOverlayMap,
+	stripVolatileOverlayMap,
+	type ProjectHealthOverlay,
+	type ProjectHealthOverlayUpdateOptions
+} from '$lib/platform/workspace/project-health';
+import {
+	setShellDataContext,
+	useShellData,
+	type ShellDataContext,
+	type ShellRefreshResult
+} from '$lib/platform/workspace/shell-data-context';
 import { orgApi } from '$lib/modules/organization/api';
 import { owner } from '$lib/modules/organization/model';
-import { workApi } from '$lib/modules/work/client';
 import { needsYou } from '$lib/modules/work/saved';
-import { workItemsApi } from '$lib/modules/workitems/api';
-import type { TaskRow } from '$lib/modules/workitems/types';
-import { areaCapability } from './capabilities';
+import { loadShellWorkItems } from '$lib/modules/workitems/shell-summary';
 
-function summaryStatus(row: TaskRow): ItemStatus {
-	if (row.type === 'bug') {
-		if (row.status === 'done' || row.status === 'cancelled') return 'closed';
-		if (row.awaitingVerification) return 'fixed';
-		if (row.needsMe?.source === 'critical') return 'new';
-		return row.status;
-	}
-	if (row.type === 'request') {
-		if (row.status === 'done') return 'approved';
-		if (row.status === 'cancelled') return row.merged ? 'merged' : 'declined';
-		if (row.needsMe?.source === 'approval') return 'scoped';
-		return row.status;
-	}
-	return row.status === 'cancelled' ? 'closed' : row.status;
-}
-
-function rowToSummary(row: TaskRow): WorkItemSummary {
-	const numMatch = /\d+$/.exec(row.ref);
-	return {
-		id: row.id,
-		short_id: row.ref,
-		kind: row.type,
-		number: numMatch ? Number(numMatch[0]) : 0,
-		title: row.title,
-		status: summaryStatus(row),
-		...(row.type === 'task' && row.status === 'cancelled' ? { resolution: 'cancelled' } : {}),
-		priority: row.priority,
-		severity: row.severity ?? undefined,
-		project_id: row.project?.id,
-		assignee_id: row.assignee?.id,
-		created_by: row.reporter.id,
-		created_at: row.createdAt,
-		updated_at: row.updatedAt,
-		blocked_reason: row.blockedReason ?? undefined,
-		severity_confirmed: row.type === 'bug',
-		fixes: [],
-		fixed_by: [],
-		checklist: {
-			total: row.checklist.total,
-			done: row.checklist.done,
-			required_left: row.checklist.requiredLeft
-		},
-		done_anyway: false,
-		owner_office_id: '',
-		generation: 1,
-		reopen_count: row.reopenCount,
-		version: row.revision,
-		deleted: false
-	};
-}
-
-export async function loadShellWorkItems(organizationId: string): Promise<WorkItemSummary[]> {
-	if (areaCapability('/work').available) {
-		try {
-			const queue = await workItemsApi.queue(organizationId, { kind: 'organization' });
-			return queue.rows.map(rowToSummary);
-		} catch {
-			// Fall back to legacy workApi when workItemsApi is unavailable.
-		}
-	}
-	return (await workApi.snapshot(organizationId)).items;
-}
-
-export interface ShellRefreshResult {
-	inboxUpdated: boolean;
-	workUpdated: boolean;
-}
+export { loadShellWorkItems, useShellData, type ShellRefreshResult };
 
 export interface ShellDataOptions {
 	getOrganizationId: () => string;
 	getBaseOffices: () => OfficeInfo[];
-	loadOffices: (organizationId: string, baseOffices: OfficeInfo[]) => Promise<OfficeInfo[]>;
+	loadOffices: (
+		organizationId: string,
+		baseOffices: OfficeInfo[],
+		signal?: AbortSignal
+	) => Promise<OfficeInfo[]>;
 }
 
-export class ShellData {
+export class ShellData implements ShellDataContext {
 	readonly #options: ShellDataOptions;
 
 	snapshot = $state.raw<OrgSnapshot | undefined>(undefined);
@@ -94,16 +45,38 @@ export class ShellData {
 	inboxItems = $state.raw<InboxItem[]>([]);
 	inboxLoadedOrganizationId = $state<string | undefined>(undefined);
 	#layeredOffices = $state.raw<OfficeInfo[]>([]);
+	#rawProjectHealthById = $state.raw<Readonly<Record<string, ProjectHealthOverlay>>>({});
 	loaded = $state(false);
 	loadedOrganizationId = $state<string | undefined>(undefined);
 
 	#loadSeq = 0;
+	readonly #openInbox = new OpenInboxFence();
+	#volatileOverlayLoadSeq = -1;
 	#leaving = false;
+	#activeAbort: AbortController | undefined;
+	#live: { orgId: string; stop: () => void } | undefined;
+	#stopSessionWatch: () => void;
 	#latestLoad: { seq: number; orgId: string; promise: Promise<ShellRefreshResult> } | undefined =
 		undefined;
 
 	constructor(options: ShellDataOptions) {
 		this.#options = options;
+		// A new session (reauth, cross-tab recovery) leaves the old stream dead: reload and reopen. A pending reauth
+		// keeps the same session object, so its repeated publishes do nothing; signing out only stops the stream.
+		const signedIn = (state: typeof appSession.state) =>
+			state.kind === 'signed-in' && !state.reauth ? state.session : undefined;
+		let session = signedIn(appSession.state);
+		this.#stopSessionWatch = appSession.onStateChanged((state) => {
+			const next = signedIn(state);
+			if (state.kind === 'signed-out') this.#stopLive();
+			if (!next || next === session) return;
+			const changed = session !== undefined;
+			session = next;
+			// Any load started (even one still in flight) must be redone under the new session.
+			if (!changed || !this.#latestLoad || this.#leaving) return;
+			this.#stopLive();
+			void this.refresh();
+		});
 	}
 
 	get organizationId(): string {
@@ -122,56 +95,199 @@ export class ShellData {
 		return this.#layeredOffices.length > 0 ? this.#layeredOffices : this.#options.getBaseOffices();
 	}
 
+	readonly #knownTeamLookup = $derived.by((): Readonly<Record<string, true>> | undefined => {
+		const snap = this.snapshot;
+		if (!snap) return undefined;
+		const lookup: Record<string, true> = {};
+		for (const team of snap.teams) lookup[team.id] = true;
+		return lookup;
+	});
+
+	readonly validProjectTeams = $derived.by((): readonly ProjectTeam[] | undefined => {
+		const snap = this.snapshot;
+		const lookup = this.#knownTeamLookup;
+		if (!snap || !lookup) return undefined;
+		return (snap.project_teams ?? []).filter((pt) => Boolean(lookup[pt.team_id]));
+	});
+
+	readonly projectHealthById = $derived.by((): Readonly<Record<string, ProjectHealthOverlay>> => {
+		const raw = this.#rawProjectHealthById;
+		const lookup = this.#knownTeamLookup;
+		if (!lookup) return raw;
+		const filtered: Record<string, ProjectHealthOverlay> = {};
+		for (const [id, overlay] of Object.entries(raw)) {
+			if (overlay.teamIds === undefined) {
+				filtered[id] = overlay;
+			} else {
+				filtered[id] = Object.freeze({
+					...overlay,
+					teamIds: Object.freeze(overlay.teamIds.filter((teamId) => Boolean(lookup[teamId])))
+				});
+			}
+		}
+		return Object.freeze(filtered);
+	});
+
+	personPanelContext() {
+		const id = this.organizationId;
+		return {
+			organizationId: id,
+			snapshot: this.snapshot,
+			workItems: this.workItems,
+			workLoaded: this.loaded && this.loadedOrganizationId === id && this.workError === undefined
+		};
+	}
+
+	setProjectHealthOverlays(
+		organizationId: string,
+		overlays: Readonly<Record<string, ProjectHealthOverlay>>,
+		options?: ProjectHealthOverlayUpdateOptions
+	): void {
+		if (this.#leaving || organizationId !== this.organizationId) return;
+		this.#volatileOverlayLoadSeq = this.#loadSeq;
+		this.#rawProjectHealthById = mergeProjectHealthOverlayMap(
+			this.#rawProjectHealthById,
+			overlays,
+			options
+		);
+	}
+
+	clearVolatileProjectHealthCounts(organizationId = this.organizationId): void {
+		if (this.#leaving || organizationId !== this.organizationId) return;
+		this.#volatileOverlayLoadSeq = -1;
+		this.#rawProjectHealthById = stripVolatileOverlayMap(this.#rawProjectHealthById);
+	}
+
+	#resetFields(): void {
+		this.snapshot = undefined;
+		this.workItems = [];
+		this.workError = undefined;
+		this.inboxItems = [];
+		this.inboxLoadedOrganizationId = undefined;
+		this.#layeredOffices = [];
+		this.#rawProjectHealthById = {};
+		this.#volatileOverlayLoadSeq = -1;
+		this.loaded = false;
+		this.loadedOrganizationId = undefined;
+	}
+
+	#applyLoadResults(
+		id: string,
+		seq: number,
+		baseOffices: OfficeInfo[],
+		settled: [
+			PromiseSettledResult<{ snapshot: OrgSnapshot }>,
+			PromiseSettledResult<WorkItemSummary[]>,
+			PromiseSettledResult<InboxItem[]>,
+			PromiseSettledResult<OfficeInfo[]>
+		]
+	): ShellRefreshResult {
+		const [orgRes, workRes, inboxRes, officesRes] = settled;
+		if (orgRes.status === 'fulfilled') this.snapshot = orgRes.value.snapshot;
+		const workUpdated = workRes.status === 'fulfilled';
+		if (workUpdated) {
+			this.workItems = workRes.value;
+			this.workError = undefined;
+			if (seq > this.#volatileOverlayLoadSeq) {
+				this.#rawProjectHealthById = stripVolatileOverlayMap(this.#rawProjectHealthById);
+				this.#volatileOverlayLoadSeq = -1;
+			}
+		} else {
+			this.workError = workRes.reason;
+			this.workErrorSeq += 1;
+		}
+		const inboxUpdated = inboxRes.status === 'fulfilled';
+		if (inboxUpdated) {
+			this.inboxItems = this.#openInbox.admit(seq, inboxRes.value);
+			this.inboxLoadedOrganizationId = id;
+		}
+		this.#layeredOffices = officesRes.status === 'fulfilled' ? officesRes.value : baseOffices;
+		this.loadedOrganizationId = id;
+		this.loaded = true;
+		return { inboxUpdated, workUpdated };
+	}
+
+	/**
+	 * Opens the organization's Inbox subscription after its first settled load, from the earliest position that load's
+	 * data covers: the org view and the Inbox read run in parallel, and either may be older. Cursorless after a failure.
+	 */
+	#listen(
+		id: string,
+		view: PromiseSettledResult<{ snapshot: OrgSnapshot }>,
+		inbox?: FeedPositions
+	) {
+		if (this.#live?.orgId === id) return;
+		const org = view.status === 'fulfilled' ? view.value.snapshot.position : undefined;
+		const positions = inbox && earliestPositions(inbox, { org, messaging: inbox.messaging });
+		const stop = openLive((signal) =>
+			inboxApi.subscribe(id, positions, () => {
+				if (!signal.aborted && !this.#leaving) void this.refresh();
+			})
+		);
+		this.#live = { orgId: id, stop };
+	}
+
+	#stopLive(): void {
+		this.#live?.stop();
+		this.#live = undefined;
+	}
+
+	#awaitSuperseded(id: string, seq: number): Promise<ShellRefreshResult> {
+		const winning = this.#latestLoad;
+		if (winning && winning.orgId === id && winning.seq > seq) {
+			return winning.promise;
+		}
+		return Promise.resolve({ inboxUpdated: false, workUpdated: false });
+	}
+
 	load(
 		id = this.organizationId,
 		reset = false
 	): { promise: Promise<ShellRefreshResult>; cancel: () => void } {
+		this.#activeAbort?.abort();
+		const controller = new AbortController();
+		this.#activeAbort = controller;
 		const seq = ++this.#loadSeq;
+		const generation = untrack(() => appSession.sessionGeneration);
 		let cancelled = false;
-		if (reset) {
-			this.snapshot = undefined;
-			this.workItems = [];
-			this.workError = undefined;
-			this.inboxItems = [];
-			this.inboxLoadedOrganizationId = undefined;
-			this.#layeredOffices = [];
-			this.loaded = false;
-			this.loadedOrganizationId = undefined;
-		}
+		let inboxPositions: FeedPositions | undefined;
+		if (this.#live && this.#live.orgId !== id) this.#stopLive();
+		if (reset) this.#resetFields();
 		const baseOffices = untrack(() => this.#options.getBaseOffices());
 		const promise: Promise<ShellRefreshResult> = Promise.allSettled([
-			orgApi.view(id),
-			loadShellWorkItems(id),
-			inboxApi.list(id),
-			this.#options.loadOffices(id, baseOffices)
-		]).then(async ([orgRes, workRes, inboxRes, officesRes]): Promise<ShellRefreshResult> => {
-			if (this.#leaving || cancelled) return { inboxUpdated: false, workUpdated: false };
-			if (seq !== this.#loadSeq) {
-				// If superseded by a newer load for the same org, await and return the winning load's publication result.
-				const winning = this.#latestLoad;
-				if (winning && winning.orgId === id && winning.seq > seq) {
-					return await winning.promise;
-				}
+			orgApi.view(id, controller.signal),
+			loadShellWorkItems(id, controller.signal),
+			inboxApi.list(
+				id,
+				controller.signal,
+				(coverage) => {
+					if (
+						!coverage?.denied ||
+						this.#leaving ||
+						id !== this.organizationId ||
+						generation !== appSession.sessionGeneration
+					) {
+						return;
+					}
+					this.#openInbox.fence(this.#loadSeq);
+					this.inboxItems = withoutOpenInbox(this.inboxItems);
+				},
+				undefined,
+				(positions) => (inboxPositions = positions)
+			),
+			this.#options.loadOffices(id, baseOffices, controller.signal)
+		]).then(async (settled): Promise<ShellRefreshResult> => {
+			if (this.#activeAbort === controller) this.#activeAbort = undefined;
+			if (this.#leaving || cancelled || generation !== appSession.sessionGeneration) {
 				return { inboxUpdated: false, workUpdated: false };
 			}
-			if (orgRes.status === 'fulfilled') this.snapshot = orgRes.value.snapshot;
-			const workUpdated = workRes.status === 'fulfilled';
-			if (workUpdated) {
-				this.workItems = workRes.value;
-				this.workError = undefined;
-			} else {
-				this.workError = workRes.reason;
-				this.workErrorSeq += 1;
+			if (controller.signal.aborted || seq !== this.#loadSeq) {
+				return await this.#awaitSuperseded(id, seq);
 			}
-			const inboxUpdated = inboxRes.status === 'fulfilled';
-			if (inboxUpdated) {
-				this.inboxItems = inboxRes.value;
-				this.inboxLoadedOrganizationId = id;
-			}
-			this.#layeredOffices = officesRes.status === 'fulfilled' ? officesRes.value : baseOffices;
-			this.loadedOrganizationId = id;
-			this.loaded = true;
-			return { inboxUpdated, workUpdated };
+			const result = this.#applyLoadResults(id, seq, baseOffices, settled);
+			const inboxRead = settled[2].status === 'fulfilled' ? inboxPositions : undefined;
+			this.#listen(id, settled[0], inboxRead);
+			return result;
 		});
 		// Retain #latestLoad until overwritten by a newer load or dispose() so slower superseded loads can read its result.
 		this.#latestLoad = { seq, orgId: id, promise };
@@ -179,6 +295,7 @@ export class ShellData {
 			promise,
 			cancel: () => {
 				cancelled = true;
+				controller.abort();
 			}
 		};
 	}
@@ -189,17 +306,17 @@ export class ShellData {
 
 	dispose(): void {
 		this.#leaving = true;
+		this.#stopSessionWatch();
+		this.#stopLive();
+		this.#activeAbort?.abort();
+		this.#activeAbort = undefined;
 		this.#latestLoad = undefined;
 		this.inboxLoadedOrganizationId = undefined;
 	}
 }
 
-const [getShellDataContext, setShellDataContext] = createContext<ShellData>();
-
 export function provideShellData(options: ShellDataOptions): ShellData {
-	return setShellDataContext(new ShellData(options));
-}
-
-export function useShellData(): ShellData {
-	return getShellDataContext();
+	const data = new ShellData(options);
+	setShellDataContext(data);
+	return data;
 }

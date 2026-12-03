@@ -220,6 +220,9 @@ impl AgentRuntime for ControlsRuntime {
     fn binary_name(&self) -> &'static str {
         "turn-controls-scripted"
     }
+    fn aliases(&self) -> &'static [&'static str] {
+        &["anthropic", "claude-code"]
+    }
     fn capabilities(&self) -> Capabilities {
         Capabilities {
             mid_turn_delivery: match self.mode {
@@ -247,6 +250,7 @@ impl AgentRuntime for ControlsRuntime {
             enforces_deny_rules: false,
             usage_scope: UsageScope::TurnDelta,
             cost: CostBasis::ListPriceEstimate,
+            enforces_tested_versions: false,
             tested_versions: VersionRange {
                 min: "1.0.0".into(),
                 max: "1.0.0".into(),
@@ -359,6 +363,10 @@ fn start(mgr: &SessionManager, fx: &WakeFixture, instruction: &str) -> SessionVi
             employee_id: fx.agent_a.clone(),
             instruction: Some(instruction.into()),
             workspace: None,
+            resume_runtime_session_id: None,
+            fresh: false,
+            model: None,
+            effort: None,
         },
     )
     .unwrap()
@@ -381,14 +389,16 @@ fn wait_running_tool(mgr: &SessionManager, fx: &WakeFixture) {
     );
 }
 
-fn wait_idle(mgr: &SessionManager, fx: &WakeFixture) {
+fn wait_for_turn_settlement(mgr: &SessionManager, fx: &WakeFixture) {
+    // The pump publishes idle while handling the event, then releases the permit in its loop.
     assert!(
         wait_until(
-            || view(mgr, fx).state == SessionState::Idle,
+            || view(mgr, fx).state == SessionState::Idle && permit_and_queue(mgr, fx) == (None, 0),
             Duration::from_secs(5)
         ),
-        "the session never went idle: {:?}",
-        view(mgr, fx)
+        "the turn never settled: {:?}, permit and queue: {:?}",
+        view(mgr, fx),
+        permit_and_queue(mgr, fx)
     );
 }
 
@@ -440,7 +450,7 @@ fn a_native_steer_reaches_the_running_turn_without_an_interrupt_or_a_relaunch() 
         "Use the staging database instead",
     )
     .unwrap();
-    wait_idle(&mgr, &fx);
+    wait_for_turn_settlement(&mgr, &fx);
 
     let steers = rec.steers.lock().unwrap().clone();
     assert_eq!(steers.len(), 1, "delivered natively, once");
@@ -547,7 +557,7 @@ fn a_step_hook_steer_interrupts_then_sends_ahead_of_queued_turns_on_the_warm_pro
     assert!(rec.turns()[2].contains("Ordinary follow-up"));
     wait_running_tool(&mgr, &fx);
     mgr.interrupt_session(&fx.agent_a).unwrap();
-    wait_idle(&mgr, &fx);
+    wait_for_turn_settlement(&mgr, &fx);
     let after = view(&mgr, &fx);
     assert_eq!(rec.interrupts(), 3);
     assert_eq!(rec.launches(), 1);
@@ -596,7 +606,7 @@ fn an_explicit_interrupt_idles_the_warm_session_and_never_fails_over() {
         .unwrap();
 
     mgr.interrupt_session(&fx.agent_a).unwrap();
-    wait_idle(&mgr, &fx);
+    wait_for_turn_settlement(&mgr, &fx);
     let after = view(&mgr, &fx);
     assert_eq!(after.run_id, run_id, "no failover relaunch");
     assert!(!after.recovery_required, "{after:?}");
@@ -683,6 +693,9 @@ fn a_staged_wake_is_never_delivered_into_a_turn_being_interrupted() {
         summary: "Check the deploy after this".into(),
         attachment_ids: Vec::new(),
         enqueued_at_ms: now_ms(),
+        session_affinity: None,
+        model_override: None,
+        effort_override: None,
     };
     assert_eq!(
         mgr.enqueue_wake(&fx.agent_a, dm),
@@ -720,14 +733,12 @@ fn add_person(office: &Office, owner: &str, name: &str) -> String {
     use org_office::rules::OrgCommand;
     use org_proto::org::MemberAddPersonParams;
 
-    let id = next_id();
     let team = office.org_snapshot().unwrap().teams[0].id.clone();
     office
         .submit_org(
             owner,
             OrgCommand::MemberAddPerson(MemberAddPersonParams {
                 command_id: next_id(),
-                member_id: id.clone(),
                 name: name.to_owned(),
                 handle: Some(name.to_lowercase()),
                 home_team_id: Some(team),
@@ -735,8 +746,9 @@ fn add_person(office: &Office, owner: &str, name: &str) -> String {
             }),
         )
         .unwrap()
-        .unwrap();
-    id
+        .unwrap()
+        .id
+        .unwrap()
 }
 
 fn interrupt_rpc(target: &str) -> Request {
@@ -825,7 +837,7 @@ fn only_persons_may_interrupt_or_steer_and_only_the_owner_on_the_chief_of_staff(
 
     // Any active person controls an ordinary agent's turn.
     rpc_outcome(&mgr, &bob, &steer_rpc(&fx.agent_a, "Bob says: use staging")).unwrap();
-    wait_idle(&mgr, &fx);
+    wait_for_turn_settlement(&mgr, &fx);
     let steers = rec.steers.lock().unwrap().clone();
     assert_eq!(steers.len(), 1);
     assert!(
@@ -836,7 +848,7 @@ fn only_persons_may_interrupt_or_steer_and_only_the_owner_on_the_chief_of_staff(
     start(&mgr, &fx, "More work");
     wait_running_tool(&mgr, &fx);
     rpc_outcome(&mgr, &bob, &interrupt_rpc(&fx.agent_a)).unwrap();
-    wait_idle(&mgr, &fx);
+    wait_for_turn_settlement(&mgr, &fx);
     assert_eq!(rec.interrupts(), 1);
 
     // Tess serves the owner's private partitions: only the owner may interrupt or steer her.
@@ -878,6 +890,9 @@ fn a_steer_is_fenced_untrusted_data_that_cannot_break_out_of_its_notice() {
         summary: hostile.into(),
         attachment_ids: Vec::new(),
         enqueued_at_ms: 0,
+        session_affinity: None,
+        model_override: None,
+        effort_override: None,
     };
     let (notice, turn) = crate::wake::compose_person_steer(&steer);
     for text in [&notice, &turn] {

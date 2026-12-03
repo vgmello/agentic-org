@@ -234,6 +234,22 @@ impl<E: Engine> Store<E> {
             .map_err(StoreError::Journal)
     }
 
+    /// Reads one contiguous journal page after `ordinal`, capped by `through`, the
+    /// flushed boundary and the entry/byte budgets. A first frame over the byte budget
+    /// is returned alone, bounded by the journal's maximum accepted entry size.
+    pub fn entries_after_contiguous_batch(
+        &self,
+        ordinal: u64,
+        through: u64,
+        max_entries: std::num::NonZeroUsize,
+        max_bytes: std::num::NonZeroUsize,
+    ) -> Result<Vec<Arc<Entry>>, StoreError> {
+        self.core
+            .journal
+            .after_contiguous_batch(ordinal, through, max_entries, max_bytes)
+            .map_err(StoreError::Journal)
+    }
+
     /// Syncs the store and runs `f(materialized_ordinal)` while holding `materialization_lock` so
     /// no files under `durable/state/` are mutated while capturing a consistent snapshot (`TASK-52` H-11).
     pub fn with_consistent_materialized<R>(

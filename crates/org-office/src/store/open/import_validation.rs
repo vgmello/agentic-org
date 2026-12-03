@@ -1,13 +1,15 @@
 //! Validation of imported organization `state/` files against the shared-state production
-//! projectors on a disposable private SQLite projection (`TASK-39` / R1, `TASK-97`).
+//! projectors on a disposable private projection (`TASK-39` / R1, `TASK-97`).
 
 use org_store::{Id, Projector, StoreError};
 
-use super::super::sqlite::SqliteEngine;
+use super::super::{backend::OfficeStorageBackend, erased::DynOfficeEngine};
 use super::OfficeEngine;
 use crate::{
+    attachments::projector::AttachmentFiles, delivery::projector::DeliveryFiles,
     organization::projector::OrganizationFiles, processes::projector::ProcessFiles,
-    projects::projector::ProjectFiles, tasks::projector::TaskFiles,
+    project_docs::projector::ProjectDocFiles, projects::projector::ProjectFiles,
+    reviews::files::ReviewFiles, tasks::projector::TaskFiles,
 };
 
 fn structure_doc_id_from_path(path: &org_store::DurablePath) -> Option<Id> {
@@ -28,13 +30,18 @@ fn apply_imported_to_engine<E: OfficeEngine>(
     use org_store::{CorePort, ProjectionError, Sha256};
 
     // Mount every shared `state/` family projector (`OrganizationFiles`, `ProjectFiles`,
-    // `TaskFiles`, `ProcessFiles`). Non-Git families (`MessagingFiles`, `OfficeLocalFiles`)
-    // stay intentionally excluded so private/local files smuggled into Git fail closed (`TASK-97`).
+    // `TaskFiles`, `ProcessFiles`, `AttachmentFiles`). Non-Git families (`MessagingFiles`,
+    // `OfficeLocalFiles`) stay intentionally excluded so private/local files smuggled into Git
+    // fail closed (`TASK-97`).
     let projectors: Vec<Box<dyn Projector<E>>> = vec![
         Box::new(OrganizationFiles::new(organization_id.clone())),
         Box::new(ProjectFiles::new(organization_id.clone())),
         Box::new(TaskFiles::shared(organization_id.clone())),
         Box::new(ProcessFiles::new()),
+        Box::new(AttachmentFiles::new()),
+        Box::new(ProjectDocFiles),
+        Box::new(DeliveryFiles),
+        Box::new(ReviewFiles::shared()),
     ];
     engine
         .replace(&mut |tx| {
@@ -95,12 +102,13 @@ fn apply_imported_to_engine<E: OfficeEngine>(
 }
 
 /// Validates a complete map of imported `state/` files against all shared-state production
-/// projectors (`OrganizationFiles`, `ProjectFiles`, `TaskFiles`, `ProcessFiles`) and SQLite
+/// projectors (`OrganizationFiles`, `ProjectFiles`, `TaskFiles`, `ProcessFiles`) and engine
 /// constraints using a disposable private projection database (`TASK-39` / R1, `TASK-97`).
 /// Any invalid or unrecognized file fails closed with its exact path and reason.
 pub(crate) fn validate_imported_files(
     organization_id: &Id,
     files: &std::collections::BTreeMap<org_store::DurablePath, Vec<u8>>,
+    backend: &dyn OfficeStorageBackend,
 ) -> Result<crate::organization::import::ValidatedImport, crate::organization::import::ImportError>
 {
     use crate::organization::import::{
@@ -112,9 +120,10 @@ pub(crate) fn validate_imported_files(
     use org_store::Engine;
 
     let dir = PrivateTempDir::create("org-validate")?;
-    let engine = SqliteEngine::open(&dir.path().join("validate.db"))
-        .map_err(|e| ImportError::Storage(e.to_string()))?
-        .for_organization(organization_id);
+    let adapter = backend
+        .open_validation_engine(&dir.path().join("validate.db"), organization_id)
+        .map_err(|e| ImportError::Storage(e.to_string()))?;
+    let engine = DynOfficeEngine::new(adapter);
     apply_imported_to_engine(&engine, organization_id, files)?;
 
     let snap = engine

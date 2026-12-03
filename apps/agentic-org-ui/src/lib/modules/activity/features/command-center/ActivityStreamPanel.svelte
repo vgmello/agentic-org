@@ -9,6 +9,9 @@
 	import { accountZone, eventTime } from '$lib/modules/preferences';
 	import ActivityStreamBottleneck from './ActivityStreamBottleneck.svelte';
 	import ActivityStreamRow from './ActivityStreamRow.svelte';
+	import ActivityStreamThread, {
+		type ActivityStreamThreadSelection
+	} from './ActivityStreamThread.svelte';
 	import {
 		filterStreamEntries,
 		groupStreamEntriesByDay,
@@ -106,6 +109,7 @@
 	);
 
 	const expandedRuns = new SvelteSet<string>();
+	let threadSelection = $state.raw<ActivityStreamThreadSelection>();
 
 	function toggleRunLog(id: string) {
 		if (expandedRuns.has(id)) expandedRuns.delete(id);
@@ -295,6 +299,7 @@
 									when={entryTimestamp(entry.at)}
 									isExpanded={expandedRuns.has(entry.id)}
 									onToggleRunLog={toggleRunLog}
+									onOpenThread={(selection) => (threadSelection = selection)}
 								/>
 							{/each}
 						</ol>
@@ -304,6 +309,10 @@
 		{/if}
 	</div>
 </section>
+
+{#if threadSelection}
+	<ActivityStreamThread selection={threadSelection} onClose={() => (threadSelection = undefined)} />
+{/if}
 
 <style>
 	.stream-panel {

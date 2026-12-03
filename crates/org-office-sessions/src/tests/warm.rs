@@ -130,20 +130,43 @@ fn task126_warm_permit_turns_stale_on_execution_config_revision_change_and_401_r
         office.durable_root().to_path_buf(),
         info.org_id.clone(),
         info.office_id.clone(),
-        None,
+        Some([0x33u8; 32]),
     );
+    let future_exp = crate::credentials::now_ms() + 3_600_000;
+    let initial_envelope = serde_json::json!({
+        "access_token": "sk-ant-oat01-warm-vault-token",
+        "refresh_token": "rt-warm-1",
+        "expires_at_ms": future_exp,
+    })
+    .to_string();
+    vault
+        .store_wrapped(
+            &conn_id,
+            "anthropic",
+            initial_envelope.as_bytes(),
+            None,
+            None,
+        )
+        .unwrap();
     let excluded = std::collections::HashSet::new();
     let admitted = crate::router::select_and_admit_route(crate::router::AdmitRouteRequest {
         office: &office,
         vault: &vault,
         runtimes: &registry,
         hq_permits: None,
+        oauth_refresh: None,
         employee_id: &agent_id,
         task_id: None,
         is_failover_switch: false,
         excluded_connections: &excluded,
+        turn_override: None,
     })
     .unwrap();
+    assert_eq!(admitted.oauth_expires_at_ms, Some(future_exp));
+    assert_eq!(
+        admitted.oauth_token_fp.as_deref(),
+        Some(crate::host_auth::oauth_token_fingerprint("sk-ant-oat01-warm-vault-token").as_str())
+    );
     let digest_v1 = admitted.route_digest_suffix.clone();
     if let Some((pid, _)) = admitted.permit {
         let _ = office.release_turn_permit(&pid);
@@ -208,10 +231,12 @@ fn task126_warm_permit_turns_stale_on_execution_config_revision_change_and_401_r
         vault: &vault,
         runtimes: &registry,
         hq_permits: None,
+        oauth_refresh: None,
         employee_id: &agent_id,
         task_id: None,
         is_failover_switch: false,
         excluded_connections: &excluded,
+        turn_override: None,
     })
     .unwrap();
     let digest_v2 = admitted_v2.route_digest_suffix.clone();
@@ -265,10 +290,12 @@ fn task126_warm_permit_turns_stale_on_execution_config_revision_change_and_401_r
             vault: &vault,
             runtimes: &registry,
             hq_permits: None,
+            oauth_refresh: None,
             employee_id: &agent_id,
             task_id: None,
             is_failover_switch: false,
             excluded_connections: &excluded,
+            turn_override: None,
         })
         .unwrap();
     let digest_corrupt = admitted_corrupt.route_digest_suffix.clone();
@@ -290,20 +317,43 @@ fn task126_warm_permit_turns_stale_on_execution_config_revision_change_and_401_r
         "corrupt git-state.json must never match stored err digest on warm permit acquisition"
     );
 
-    // Verify `claude-code` runtime_driver is eligible for host subscription OAuth refresh.
-    let mut mgr_cfg = SessionManagerConfig::production(office.durable_root().join("sock"));
-    let fake_bin = tempfile::tempdir().unwrap();
-    let fake_claude = fake_bin.path().join("claude");
-    std::fs::write(&fake_claude, "#!/bin/sh\nexit 0\n").unwrap();
-    mgr_cfg.runtimes.register(
-        Arc::new(org_agent_runtime_claude::ClaudeRuntime::new()),
-        Some(fake_claude.clone()),
+    // TASK-132: revoking the vault credential on a Claude `subscription_cli` connection MUST fail
+    // closed with actionable `AUTH_EXPIRED` status and mark `vault_credential_missing`, never
+    // borrowing ambient personal host credentials.
+    vault.revoke(&conn_id).unwrap();
+    let missing_err = crate::router::select_and_admit_route(crate::router::AdmitRouteRequest {
+        office: &office,
+        vault: &vault,
+        runtimes: &registry,
+        hq_permits: None,
+        oauth_refresh: None,
+        employee_id: &agent_id,
+        task_id: None,
+        is_failover_switch: false,
+        excluded_connections: &excluded,
+        turn_override: None,
+    })
+    .err()
+    .expect("missing vault credential on claude subscription_cli must fail closed");
+    assert_eq!(missing_err.code, org_proto::ErrorCode::NotAuthorized);
+    assert!(
+        missing_err.message.contains("AUTH_EXPIRED")
+            && missing_err.message.contains("vault")
+            && missing_err.message.contains("agentic-org"),
+        "missing vault error must be actionable: {}",
+        missing_err.message
     );
-    let mgr = SessionManager::new(Arc::clone(&office), mgr_cfg);
+    let state_after_missing = office
+        .load_connection_state(&conn_id)
+        .unwrap()
+        .expect("connection state recorded");
     assert_eq!(
-        crate::manager::is_host_claude_subscription_refresh_eligible(&mgr, &conn_id),
-        Some(fake_claude.canonicalize().unwrap()),
-        "claude-code subscription_cli connection must be eligible for host OAuth refresh"
+        state_after_missing.status,
+        org_proto::providers::ConnectionReadinessStatus::AuthExpired
+    );
+    assert_eq!(
+        state_after_missing.issue_code.as_deref(),
+        Some("vault_credential_missing")
     );
 
     // Verify classify_turn_failover_reason covers SignedOut, Failed reason, non-claude exclusion, and length cap.
@@ -402,8 +452,10 @@ fn task126_recycle_stale_warm_handle_atomicity_and_stale_failover_non_drop() {
         runtime_id: Some("claude".into()),
         runtime_session_id: None,
         private_home: "/tmp/home".into(),
+        workspace_spec: "/tmp".into(),
         permission_preset: "autonomous_sandboxed".into(),
         sandbox_enabled: true,
+        allow_host_auth: false,
         spec_hash: "h".into(),
         watchdog: crate::recovery::StallWatchdog::new(Duration::from_secs(60), Instant::now()),
         recovery_required: false,
@@ -443,8 +495,11 @@ fn task126_recycle_stale_warm_handle_atomicity_and_stale_failover_non_drop() {
                 workspace: None,
                 active_permit: Arc::clone(&permit),
                 supports_mid_turn: false,
-                bwrap_masked_siblings: None,
+                sandbox_plan: crate::manager::SandboxPlan::host_native(),
                 partition: None,
+                active_model: None,
+                active_effort: None,
+                pinned_override: Default::default(),
             },
         );
     }
@@ -525,6 +580,7 @@ fn task126_recycle_stale_warm_handle_atomicity_and_stale_failover_non_drop() {
             rate_limit_resets_at: None,
             stop_epoch: 0,
             partition: None,
+            turn_override: Default::default(),
         },
     );
     {
@@ -621,18 +677,18 @@ fn task126_org_topology_invalidates_warm_digest_and_expiring_oauth_triggers_stal
         d_zero_0, d_zero_1,
         "hiring sibling agent must invalidate zero-worktree warm digest"
     );
-    let sub_team = new_uuid_v7();
-    office
+    let sub_team = office
         .submit_org(
             &owner_id,
             org_office::rules::OrgCommand::TeamCreate(org_proto::org::TeamCreateParams {
                 command_id: new_uuid_v7(),
-                team_id: sub_team.clone(),
                 name: "New Team".into(),
                 owner_team_id: Some(root_team_id.clone()),
             }),
         )
         .unwrap()
+        .unwrap()
+        .id
         .unwrap();
     let d_zero_2 = crate::router::compute_worktree_sandbox_digest(&office, &emp_a);
     assert_ne!(
@@ -686,7 +742,14 @@ fn task126_org_topology_invalidates_warm_digest_and_expiring_oauth_triggers_stal
         Arc::clone(&office),
         SessionManagerConfig::production(office.durable_root().join("sock")),
     );
-    let hooks = mgr.build_pump_hooks(&emp_a, "digest".into(), Some(1), None, false);
+    let hooks = mgr.build_pump_hooks(
+        &emp_a,
+        "digest".into(),
+        Some(1),
+        crate::manager::SandboxPlan::host_native(),
+        false,
+        Default::default(),
+    );
     let acquire = hooks.on_permit_acquire.expect("permit acquire hook");
     let err = acquire("conn-1", None).expect_err("expiring OAuth must fail warm permit acquire");
     assert!(

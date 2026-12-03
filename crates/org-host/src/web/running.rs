@@ -22,7 +22,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use org_host_control::web::{WebFd, WebFirstLine, WebHandoff, WebReadyForSecrets, WEB_HANDOFF_FDS};
+use org_host_control::web::{WebFd, WebFirstLine, WebHandoff, WebReadyForSecrets};
 use org_platform_host::admission::{Child, ChildEnv, ImageRefusal, SpawnRefused};
 
 use crate::{
@@ -205,9 +205,19 @@ impl Running {
             .may_spawn()
             .map_err(refused("the pre-spawn check"))?;
         // Validated configuration is frozen before bind. No port-zero substitution.
-        let listener = match held {
-            Some(listener) => listener,
-            None => bind(&config.listen).map_err(os_failed("bind the browser listener"))?,
+        let (listener, http_redirect, legacy_redirect) = match (&config.held_listeners, held) {
+            (Some(held_set), _) => {
+                let cloned = held_set
+                    .try_clone()
+                    .map_err(os_failed("clone pre-bound local-ingress listeners"))?;
+                (cloned.primary, cloned.http_redirect, cloned.legacy_redirect)
+            }
+            (None, Some(listener)) => (listener, None, None),
+            (None, None) => (
+                bind(&config.listen).map_err(os_failed("bind the browser listener"))?,
+                None,
+                None,
+            ),
         };
         let bound = listener
             .local_addr()
@@ -324,12 +334,21 @@ impl Running {
             ))
         })?;
         let (transfer, child) = transfer_pair().map_err(os_failed("create the transfer pair"))?;
-        send_handoff(&mut stream, &child, &listener, until)
-            .map_err(os_failed("send the descriptor handoff"))?;
+        send_handoff(
+            &mut stream,
+            &child,
+            &listener,
+            http_redirect.as_ref(),
+            legacy_redirect.as_ref(),
+            until,
+        )
+        .map_err(os_failed("send the descriptor handoff"))?;
         check_ack(&line(&mut receiver, until, stop, "handoff ACK")?)?;
         drop(receiver);
         drop(child);
         drop(listener);
+        drop(http_redirect);
+        drop(legacy_redirect);
         drop(rendezvous);
         stream
             .set_write_timeout(None)
@@ -386,20 +405,43 @@ pub(super) fn transfer_pair() -> io::Result<(UnixDatagram, UnixDatagram)> {
     Ok((transfer, child))
 }
 
-/// One [`WebHandoff`] line, then one `sendmsg` with the host.sock marker and
-/// exactly [`WEB_HANDOFF_FDS`] in order: the transfer end, then the listener.
+/// One [`WebHandoff`] line, then one `sendmsg` with the host.sock marker and the declared
+/// descriptors in order: transfer, primary listener, and optional confined redirect listeners.
 pub(super) fn send_handoff(
     stream: &mut UnixStream,
     child: &UnixDatagram,
     listener: &TcpListener,
+    http_redirect: Option<&TcpListener>,
+    legacy_redirect: Option<&TcpListener>,
     until: Instant,
 ) -> io::Result<()> {
-    let fds = WEB_HANDOFF_FDS.map(|fd| match fd {
-        WebFd::Transfer => child.as_fd(),
-        WebFd::Listener => listener.as_fd(),
-    });
+    let handoff = WebHandoff {
+        http_redirect: http_redirect.is_some(),
+        legacy_redirect: legacy_redirect.is_some(),
+    };
+    let mut fds = Vec::with_capacity(4);
+    for fd in handoff.fds() {
+        match fd {
+            WebFd::Transfer => fds.push(child.as_fd()),
+            WebFd::Listener => fds.push(listener.as_fd()),
+            WebFd::HttpRedirect => {
+                fds.push(
+                    http_redirect
+                        .expect("present when http_redirect is true")
+                        .as_fd(),
+                );
+            }
+            WebFd::LegacyRedirect => {
+                fds.push(
+                    legacy_redirect
+                        .expect("present when legacy_redirect is true")
+                        .as_fd(),
+                );
+            }
+        }
+    }
     stream.set_write_timeout(Some(WAIT))?;
-    org_proto::frame::write_message(stream, &WebHandoff).map_err(invalid)?;
+    org_proto::frame::write_message(stream, &handoff).map_err(invalid)?;
     org_socket::rights::send(
         stream.as_fd(),
         &[org_host_control::ops::HOST_SOCK_MARKER],

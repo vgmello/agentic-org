@@ -91,6 +91,7 @@ impl World {
             activation::INSTANCE,
             roots,
             custody,
+            org_office_sqlite::sqlite_backend(),
         )
         .unwrap()
     }
@@ -772,8 +773,6 @@ fn command_id(n: u8) -> String {
 
 /// The creation's home team: the organization's top team.
 const TOP_TEAM: &str = "019a8928-1337-7456-8456-0123456789ae";
-/// The team the cases create under it.
-const TEAM: &str = "019a8928-1337-7456-8456-0123456789b1";
 
 fn team_create(
     client: &Client,
@@ -782,7 +781,6 @@ fn team_create(
 ) -> Result<org_proto::org::CommandAccepted, org_client::ClientError> {
     client.call::<org_proto::org::TeamCreate>(&org_proto::org::TeamCreateParams {
         command_id: command.into(),
-        team_id: TEAM.into(),
         name: name.into(),
         owner_team_id: Some(TOP_TEAM.into()),
     })

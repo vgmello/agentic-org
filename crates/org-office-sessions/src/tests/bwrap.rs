@@ -50,22 +50,23 @@ fn task166_bwrap_deny_dirs_fail_closed_and_precreate_unstarted_siblings_and_git_
     assert!(office.folder().join("git-credentials").is_dir());
     // Cross-team sibling directories along the team hierarchy are pre-created (`TASK-166`).
     let root_team_id = office.org_snapshot().unwrap().teams[0].id.clone();
-    let child_team_a = new_uuid_v7();
-    let child_team_b = new_uuid_v7();
-    for (tid, name) in [(&child_team_a, "Team A"), (&child_team_b, "Team B")] {
+    let create = |name: &str| {
         office
             .submit_org(
                 &me,
                 org_office::rules::OrgCommand::TeamCreate(org_proto::org::TeamCreateParams {
                     command_id: new_uuid_v7(),
-                    team_id: tid.clone(),
                     name: name.into(),
                     owner_team_id: Some(root_team_id.clone()),
                 }),
             )
             .unwrap()
-            .unwrap();
-    }
+            .unwrap()
+            .id
+            .unwrap()
+    };
+    let child_team_a = create("Team A");
+    let child_team_b = create("Team B");
     let (emp_a, _) = hire_agent_with_runtime(
         &office,
         &me,
@@ -242,6 +243,10 @@ fn task166_panicking_bwrap_reap_persists_without_existing_file_and_blocks_stop_a
                 employee_id: hr_agent_id.clone(),
                 instruction: Some("bypass?".into()),
                 workspace: None,
+                resume_runtime_session_id: None,
+                fresh: false,
+                model: None,
+                effort: None,
             },
         )
         .unwrap_err();
@@ -305,6 +310,10 @@ fn task166_start_and_recycle_fail_closed_on_panicking_stale_bwrap_and_stop_all_d
                 employee_id: hr_agent_id.clone(),
                 instruction: Some("trigger stale recycle".into()),
                 workspace: None,
+                resume_runtime_session_id: None,
+                fresh: false,
+                model: None,
+                effort: None,
             },
         )
         .unwrap_err();
@@ -403,6 +412,8 @@ fn task166_recycle_stale_warm_handle_fails_closed_and_updates_existing_active_tu
             consecutive_stalls: 0,
             stall_locked: false,
             recovery_required: false,
+            wakes: Vec::new(),
+            recovery_reason: None,
             active: true,
             updated_at: "2026-11-26T00:00:00Z".into(),
         })
@@ -423,7 +434,7 @@ fn task166_recycle_stale_warm_handle_fails_closed_and_updates_existing_active_tu
         &mgr,
         &hr_agent_id,
         "run-a",
-        "bwrap_sibling_topology_changed",
+        "sandbox_topology_changed",
     ));
     let bg_handles = std::mem::take(&mut mgr.registry.lock().unwrap().bg_workers);
     for h in bg_handles {
@@ -580,8 +591,13 @@ fn task166_unrecovered_pre_pump_abort_persists_and_blocks_sibling_isolation() {
             workspace: None,
             active_permit: handle.active_permit,
             supports_mid_turn: false,
-            bwrap_masked_siblings: Some(std::collections::BTreeSet::new()),
+            sandbox_plan: crate::manager::SandboxPlan::linux_bwrap(
+                std::collections::BTreeSet::new(),
+            ),
             partition: None,
+            active_model: None,
+            active_effort: None,
+            pinned_override: Default::default(),
         },
     );
 

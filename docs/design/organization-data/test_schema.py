@@ -272,6 +272,40 @@ class DraftSchemaTests(unittest.TestCase):
             self.db.execute(f'SELECT * FROM "{name}" LIMIT 0')
         self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(), [])
 
+    def test_messaging_hot_indexes_have_the_expected_columns_and_predicates(self):
+        messaging = database("messaging-schema.sql")
+        self.addCleanup(messaging.close)
+        indexes = (
+            ("messages_by_thread", ("organization_id", "thread_root_id", "created_at"),
+             "thread_root_id is not null"),
+            ("messages_by_reply_to", ("organization_id", "reply_to_message_id"),
+             "reply_to_message_id is not null"),
+            ("message_recipient_states_by_origin",
+             ("organization_id", "owner_office_id", "origin_incarnation", "origin_sequence"), ""),
+            ("message_recipient_states_by_conv_emp_state",
+             ("organization_id", "conversation_id", "employee_id", "state"), ""),
+            ("message_recipient_states_active",
+             ("organization_id", "employee_id", "state", "snoozed_until"),
+             "state in ('unread','snoozed')"),
+            ("message_recipient_unread_claim",
+             ("organization_id", "employee_id", "origin_sequence", "message_id"), "state = 'unread'"),
+            ("message_recipient_snooze_deadlines", ("organization_id", "message_id", "employee_id"),
+             "state = 'snoozed' and snoozed_until is not null"),
+            ("conversation_read_markers_by_viewer", ("organization_id", "viewer_employee_id"), ""),
+        )
+        for name, columns, predicate in indexes:
+            with self.subTest(index=name):
+                actual_columns = messaging.execute(
+                    "SELECT name FROM pragma_index_info(?) ORDER BY seqno", (name,)
+                )
+                self.assertEqual(tuple(row[0] for row in actual_columns), columns)
+                definition = messaging.execute(
+                    "SELECT sql FROM sqlite_schema WHERE type = 'index' AND name = ?", (name,)
+                ).fetchone()
+                self.assertIsNotNone(definition)
+                actual_predicate = " ".join(definition[0].lower().split()).partition(" where ")[2]
+                self.assertEqual(actual_predicate, predicate)
+
     def test_diagram_columns_match_their_owning_database(self):
         private = database("private-notes-schema.sql")
         self.addCleanup(private.close)
@@ -734,6 +768,9 @@ class DraftSchemaTests(unittest.TestCase):
         self.turn("finished", "succeeded")
         self.turn("resumed", "failed", started_by_kind="resume")
         self.turn("bg-wake", "succeeded", started_by_kind="background_wake")
+        self.turn("rev-req", "succeeded", started_by_kind="review_requested", started_by_employee_id="reporter")
+        self.turn("rev-verdict", "succeeded", started_by_kind="review_verdict", started_by_employee_id="ana")
+        self.turn("rev-reply", "succeeded", started_by_kind="review_reply", started_by_employee_id="reporter")
         self.process("old", "gone")
         self.process("live", "starting")
         self.db.commit()
@@ -1463,6 +1500,46 @@ class GapPreservationTests(unittest.TestCase):
         with self.assertRaises(sqlite3.IntegrityError):
             self.db.execute("UPDATE tasks SET status='closed'")
         self.db.rollback()
+
+    def test_task_blocking_columns_enforce_bounds_and_blocked_status_invariant(self):
+        """TASK-84: blocked_reason (1..=1000 chars, multiline), blocked_since, waiting_on_owner."""
+        columns = [row[1] for row in self.db.execute("PRAGMA table_info(tasks)")]
+        for col in ("blocked_reason", "blocked_since", "waiting_on_owner"):
+            self.assertIn(col, columns)
+        # Default waiting_on_owner is 0.
+        self.assertEqual(
+            self.db.execute("SELECT waiting_on_owner FROM tasks WHERE id='task'").fetchone()[0],
+            0,
+        )
+        # Valid explicit block with multiline reason and owner-actionable flag.
+        self.db.execute(
+            "UPDATE tasks SET status='blocked', blocked_reason=?, blocked_since=?, waiting_on_owner=1 WHERE id='task'",
+            ("Line 1\nLine 2\t" + "a" * 980, "2026-11-27T10:00:00.000Z"),
+        )
+        self.db.commit()
+        # Refuses whitespace-only and >1000 char blocked_reason.
+        for bad_reason in ("", "   ", "\n\t\r ", "x" * 1001):
+            with self.subTest(bad_reason=len(bad_reason)), self.assertRaises(sqlite3.IntegrityError):
+                self.db.execute("UPDATE tasks SET blocked_reason=? WHERE id='task'", (bad_reason,))
+            self.db.rollback()
+        # Refuses non-boolean waiting_on_owner.
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute("UPDATE tasks SET waiting_on_owner=2 WHERE id='task'")
+        self.db.rollback()
+        # Refuses leaving blocked while leaving blocked_reason, blocked_since, or waiting_on_owner set.
+        for bad_unblock in (
+            "UPDATE tasks SET status='in_progress', blocked_since=NULL, waiting_on_owner=0 WHERE id='task'",
+            "UPDATE tasks SET status='in_progress', blocked_reason=NULL, waiting_on_owner=0 WHERE id='task'",
+            "UPDATE tasks SET status='in_progress', blocked_reason=NULL, blocked_since=NULL WHERE id='task'",
+        ):
+            with self.subTest(stmt=bad_unblock), self.assertRaises(sqlite3.IntegrityError):
+                self.db.execute(bad_unblock)
+            self.db.rollback()
+        # Atomic unblock clears all three.
+        self.db.execute(
+            "UPDATE tasks SET status='in_progress', blocked_reason=NULL, blocked_since=NULL, waiting_on_owner=0 WHERE id='task'"
+        )
+        self.db.commit()
 
     def test_milestone_and_release_are_done_when_their_tasks_are(self):
         common = dict(organization_id="org", schema_version=1, revision=1)
@@ -2201,6 +2278,39 @@ class ProcessPackageAndDocumentationTests(unittest.TestCase):
             self.refused(lambda: self.hire("bad", **fields))
         self.refused(lambda: self.hire("twice", state="hired", employee_id="marlowe", **confirmed))
 
+    def test_team_limit_requests_enforce_bounds_state_parity_and_terminal_immutability(self):
+        base = dict(organization_id="org", id="tlr-1", schema_version=1, revision=1, state="pending",
+                    team_id="payments", requested_by_employee_id="ana", approver_employee_id="reporter",
+                    current_max_members=6, requested_max_members=12, reason="Growth",
+                    created_at="2026-11-27T10:00:00Z", updated_at="2026-11-27T10:00:00Z")
+        insert(self.db, "team_limit_requests", **base)
+        self.db.commit()
+        # Pending -> approved transition is allowed; subsequent updates are refused by trigger.
+        self.db.execute(
+            "UPDATE team_limit_requests SET state='approved', revision=2, decided_by_employee_id='reporter', "
+            "decided_at='2026-11-27T10:05:00Z', decision_reason='Approved', updated_at='2026-11-27T10:05:00Z' "
+            "WHERE organization_id='org' AND id='tlr-1'"
+        )
+        self.db.commit()
+        with self.assertRaisesRegex(sqlite3.IntegrityError, "terminal team limit request is immutable"):
+            self.db.execute(
+                "UPDATE team_limit_requests SET decision_reason='tampered' WHERE organization_id='org' AND id='tlr-1'"
+            )
+        self.db.rollback()
+        # Invalid bounds & pending/decided null-parity CHECKs fail closed.
+        for bad in (
+            dict(id="tlr-le", current_max_members=6, requested_max_members=6),
+            dict(id="tlr-max", current_max_members=6, requested_max_members=101),
+            dict(id="tlr-empty-reason", reason=""),
+            dict(id="tlr-pend-decider", state="pending", decided_by_employee_id="reporter"),
+            dict(id="tlr-pend-reason", state="pending", decision_reason="premature"),
+            dict(id="tlr-app-missing", state="approved"),
+            dict(id="tlr-bad-state", state="withdrawn"),
+        ):
+            row = dict(base)
+            row.update(bad)
+            self.refused(lambda r=row: insert(self.db, "team_limit_requests", **r))
+
     def test_a_task_is_in_the_releases_of_its_milestone_and_of_release_contents(self):
         for release in ("r1", "r2"):
             insert(self.db, "releases", organization_id="org", id=release, schema_version=1, revision=1,
@@ -2530,6 +2640,12 @@ class ProcessPackageAndDocumentationTests(unittest.TestCase):
             (self.db, "hire_requests_by_team_state",
              "SELECT id FROM hire_requests WHERE organization_id=? AND home_team_id=? AND state=?",
              ("org", "payments", "hiring")),
+            (self.db, "team_limit_requests_by_team_state",
+             "SELECT id FROM team_limit_requests WHERE organization_id=? AND team_id=? AND state=?",
+             ("org", "payments", "pending")),
+            (self.db, "team_limit_requests_by_approver",
+             "SELECT id FROM team_limit_requests WHERE organization_id=? AND approver_employee_id=? AND state=?",
+             ("org", "reporter", "pending")),
             (self.db, "usage_by_release_time",
              "SELECT id FROM usage_records WHERE organization_id=? AND release_id=? ORDER BY occurred_at",
              ("org", "rel")),
@@ -2897,6 +3013,158 @@ class ProcessPackageAndDocumentationTests(unittest.TestCase):
                         with self.subTest(schema=sql_file.name, generated=col_ref):
                             self.assertIn(col_ref, coverage,
                                           f"ENG-5: generated column {col_ref} from {sql_file.name} missing in doc-74 schema coverage")
+
+    def test_universal_reviews_strict_tables_triggers_and_indexes(self):
+        seed_task(self.db)
+        expected_tables = (
+            "office_review_counters",
+            "reviews",
+            "review_rounds",
+            "review_reviewers",
+            "review_findings",
+            "review_finding_replies",
+            "review_events",
+        )
+        for tbl in expected_tables:
+            row = self.db.execute(
+                "SELECT sql FROM sqlite_schema WHERE type='table' AND name=?", (tbl,)
+            ).fetchone()
+            self.assertIsNotNone(row, f"missing table {tbl}")
+            self.assertTrue(row[0].rstrip().endswith("STRICT"), f"{tbl} must be STRICT")
+
+        insert(self.db, "office_review_counters", organization_id="org",
+               office_id="numbering-a", office_code="A", next_number=2)
+        oid1 = "a" * 40
+        oid2 = "b" * 40
+        sha = "c" * 64
+        insert(self.db, "reviews", organization_id="org", id="rev-1",
+               office_id="numbering-a", office_code="A", number=1,
+               schema_version=1, revision=1, project_id="project", task_id="task",
+               target_kind="code", repository_id="org-repository", branch="task/T-A42",
+               kind_slug="code-review", category_slug="security",
+               title="Review login fix", body_markdown="Please review.",
+               independent=1, status="open", current_round=1, session_mode="fresh",
+               guidance_refs_json='["doc-35"]', criteria_json='["No secrets"]',
+               created_by="reporter",
+               created_at="2026-11-27T10:00:00.000Z", updated_at="2026-11-27T10:00:00.000Z")
+        insert(self.db, "review_rounds", organization_id="org", review_id="rev-1",
+               round_number=1, base_oid=oid1, head_oid=oid2, session_mode="fresh",
+               submitted_by="reporter", submitted_at="2026-11-27T10:00:00.000Z", note_markdown="")
+        insert(self.db, "review_reviewers", organization_id="org", review_id="rev-1",
+               round_number=1, reviewer_id="ana", routing="explicit",
+               session_mode="fresh", assigned_by="reporter",
+               assigned_at="2026-11-27T10:00:00.000Z", removed=0)
+        insert(self.db, "review_findings", organization_id="org", id="find-1",
+               review_id="rev-1", number=1, round_number=1, author_id="ana",
+               severity="blocker", status="open", anchor_kind="file_line",
+               anchor_json=canonical({
+                   "kind": "file_line", "path": "src/auth.rs",
+                   "start_line": 10, "end_line": 12, "anchor_snippet_sha256": sha,
+               }),
+               body_markdown="Token logged.", attachment_ids_json="[]", revision=1,
+               created_at="2026-11-27T10:05:00.000Z", updated_at="2026-11-27T10:05:00.000Z")
+        insert(self.db, "review_finding_replies", organization_id="org", id="rep-1",
+               finding_id="find-1", review_id="rev-1", round_number=1, author_id="reporter",
+               body_markdown="Fixed.", set_status="resolved", attachment_ids_json="[]",
+               created_at="2026-11-27T10:10:00.000Z")
+        insert(self.db, "review_events", organization_id="org", review_id="rev-1",
+               revision=1, event_type="review_requested", actor_id="reporter",
+               operation_id="op-1", payload_json='{"round":1}', payload_sha256=sha,
+               created_at="2026-11-27T10:00:00.000Z")
+        self.db.commit()
+
+        # Generated display key RV-<OFFICE_CODE><N>.
+        key = self.db.execute("SELECT key FROM reviews WHERE id='rev-1'").fetchone()[0]
+        self.assertEqual(key, "RV-A1")
+
+        # Monotonic counter cannot decrease.
+        assert_refused(self, self.db, "office review counter cannot decrease",
+                       "UPDATE office_review_counters SET next_number=1 WHERE office_code='A'")
+
+        # Independent review refuses assigning the author as reviewer (INSERT, reviewer UPDATE,
+        # and reviews.independent / reviews.created_by UPDATE — P1-5).
+        assert_refused(self, self.db, "independent review forbids assigning the author or round submitter as reviewer",
+                       lambda: insert(self.db, "review_reviewers", organization_id="org",
+                                      review_id="rev-1", round_number=1, reviewer_id="reporter",
+                                      routing="explicit", session_mode="fresh",
+                                      assigned_by="reporter", assigned_at="2026-11-27T10:01:00.000Z",
+                                      removed=0))
+        assert_refused(self, self.db, "independent review forbids assigning the author or round submitter as reviewer",
+                       "UPDATE reviews SET created_by='ana' WHERE id='rev-1'")
+        insert(self.db, "reviews", organization_id="org", id="rev-2",
+               office_id="numbering-a", office_code="A", number=2,
+               schema_version=1, revision=1, project_id="project", task_id="task",
+               target_kind="task", kind_slug="self-check",
+               title="Self check", body_markdown="Self review.",
+               independent=0, status="open", current_round=1, session_mode="warm",
+               guidance_refs_json="[]", criteria_json="[]", created_by="reporter",
+               created_at="2026-11-27T10:00:00.000Z", updated_at="2026-11-27T10:00:00.000Z")
+        insert(self.db, "review_rounds", organization_id="org", review_id="rev-2",
+               round_number=1, session_mode="warm", submitted_by="reporter",
+               submitted_at="2026-11-27T10:00:00.000Z", note_markdown="")
+        insert(self.db, "review_reviewers", organization_id="org", review_id="rev-2",
+               round_number=1, reviewer_id="reporter", routing="explicit",
+               session_mode="warm", assigned_by="reporter",
+               assigned_at="2026-11-27T10:00:00.000Z", removed=0)
+        self.db.commit()
+        assert_refused(self, self.db, "independent review forbids assigning the author or round submitter as reviewer",
+                       "UPDATE reviews SET independent=1, session_mode='fresh' WHERE id='rev-2'")
+        assert_refused(self, self.db, "independent review forbids assigning the author or round submitter as reviewer",
+                       "UPDATE review_reviewers SET review_id='rev-1' WHERE review_id='rev-2' AND reviewer_id='reporter'")
+
+        # Immutability triggers on review_rounds, review_finding_replies, and review_events
+        # (including INSERT OR REPLACE with recursive_triggers ON and OFF).
+        for table, update_sql, msg in (
+            ("review_rounds", "UPDATE review_rounds SET note_markdown='tampered'", "review rounds are immutable"),
+            ("review_finding_replies", "UPDATE review_finding_replies SET body_markdown='tampered'", "review finding replies are immutable"),
+            ("review_events", "UPDATE review_events SET event_type='tampered'", "review events are immutable"),
+        ):
+            assert_refused(self, self.db, msg, update_sql)
+            assert_refused(self, self.db, "must be retained", f"DELETE FROM {table}")
+            assert_refused(self, self.db, msg, f"INSERT OR REPLACE INTO {table} SELECT * FROM {table}")
+            self.db.execute("PRAGMA recursive_triggers = OFF")
+            try:
+                assert_refused(self, self.db, msg, f"INSERT OR REPLACE INTO {table} SELECT * FROM {table}")
+            finally:
+                self.db.execute("PRAGMA recursive_triggers = ON")
+
+        # Anchor kind mismatch in review_findings is rejected.
+        assert_refused(self, self.db, "CHECK constraint failed", lambda: insert(
+            self.db, "review_findings", organization_id="org", id="find-bad",
+            review_id="rev-1", number=2, round_number=1, author_id="ana",
+            severity="minor", status="open", anchor_kind="file_line",
+            anchor_json='{"kind":"general"}', body_markdown="Mismatch.",
+            attachment_ids_json="[]", revision=1,
+            created_at="2026-11-27T10:06:00.000Z", updated_at="2026-11-27T10:06:00.000Z"))
+
+        # Empty reply without set_status is rejected.
+        assert_refused(self, self.db, "CHECK constraint failed", lambda: insert(
+            self.db, "review_finding_replies", organization_id="org", id="rep-bad",
+            finding_id="find-1", review_id="rev-1", round_number=1, author_id="reporter",
+            body_markdown="", set_status=None, attachment_ids_json="[]",
+            created_at="2026-11-27T10:11:00.000Z"))
+
+        # Hot-path review indexes resolve cleanly in EXPLAIN QUERY PLAN.
+        for idx, sql, params in (
+            ("reviews_by_project_status",
+             "SELECT id FROM reviews WHERE organization_id=? AND project_id=? AND status=? ORDER BY updated_at DESC",
+             ("org", "project", "open")),
+            ("reviews_by_task",
+             "SELECT id FROM reviews WHERE organization_id=? AND task_id=?",
+             ("org", "task")),
+            ("review_reviewers_by_reviewer",
+             "SELECT review_id FROM review_reviewers WHERE organization_id=? AND reviewer_id=? AND removed=0",
+             ("org", "ana")),
+            ("review_findings_by_review_status",
+             "SELECT id FROM review_findings WHERE organization_id=? AND review_id=? AND status='open'",
+             ("org", "rev-1")),
+            ("review_finding_replies_by_finding",
+             "SELECT id FROM review_finding_replies WHERE organization_id=? AND finding_id=? ORDER BY created_at",
+             ("org", "find-1")),
+        ):
+            plan = "\n".join(r[3] for r in self.db.execute(f"EXPLAIN QUERY PLAN {sql}", params).fetchall())
+            self.assertIn(idx, plan, f"{idx} not used: {plan}")
+        self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(), [])
 
 
 if __name__ == "__main__":

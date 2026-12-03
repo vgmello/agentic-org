@@ -24,7 +24,8 @@ use serde_json::Value;
 
 use super::hq_context::{resolve_hq_office, revalidate_and_resolve_hq};
 use super::{
-    failure, invalid, not_found, result, unavailable, Call, CallerAuth, Route, SessionApi,
+    dispatched_unknown, failure, invalid, not_found, prepared_call, result, unavailable, Call,
+    CallerAuth, Route, SessionApi,
 };
 use crate::host::Failure;
 use crate::office::OfficeFailure;
@@ -42,7 +43,7 @@ pub enum TaskRoute {
     Comments(CallerAuth, String, String),
     Watch(CallerAuth, String),
     Unwatch(CallerAuth, String),
-    History(CallerAuth, String, String),
+    History(CallerAuth, String, TasksHistoryParams),
     Dependencies(CallerAuth, String, String),
     AddDependency(CallerAuth, String),
     RemoveDependency(CallerAuth, String),
@@ -69,7 +70,7 @@ pub enum TaskCall {
     Comments(CallerAuth, String, String),
     Watch(CallerAuth, String, TasksWatchParams),
     Unwatch(CallerAuth, String, TasksUnwatchParams),
-    History(CallerAuth, String, String),
+    History(CallerAuth, String, TasksHistoryParams),
     Dependencies(CallerAuth, String, String),
     AddDependency(CallerAuth, String, TasksAddDependencyParams),
     RemoveDependency(CallerAuth, String, TasksRemoveDependencyParams),
@@ -137,55 +138,176 @@ fn decode_query_value(raw: &str) -> Result<String, ApiReply> {
     String::from_utf8(out).map_err(|_| invalid())
 }
 
-fn parse_list_query(query: Option<&str>) -> Result<TasksListParams, ApiReply> {
-    let mut params = TasksListParams::default();
+fn parse_bool_query(raw: &str) -> Result<bool, ApiReply> {
+    match raw {
+        "true" | "1" => Ok(true),
+        "false" | "0" => Ok(false),
+        _ => Err(invalid()),
+    }
+}
+
+fn claim_scalar<'a>(seen: &mut Vec<&'a str>, key: &'a str) -> Result<(), ApiReply> {
+    if seen.contains(&key) {
+        return Err(invalid());
+    }
+    seen.push(key);
+    Ok(())
+}
+
+fn parse_history_query(task: &str, query: Option<&str>) -> Result<TasksHistoryParams, ApiReply> {
+    let mut params = TasksHistoryParams::new(task);
     let Some(q) = query.filter(|s| !s.is_empty()) else {
         return Ok(params);
     };
+    let mut seen = Vec::new();
     for pair in q.split('&') {
         let Some((k, raw_v)) = pair.split_once('=') else {
             return Err(invalid());
         };
         let v = decode_query_value(raw_v)?;
         match k {
-            "type" => params.task_type = Some(v),
-            "status" => params.status = Some(TaskStatus::parse(&v).ok_or_else(invalid)?),
-            "team_id" => params.team_id = Some(v),
-            "assigned_team_id" => params.assigned_team_id = Some(v),
-            "assignee_id" => params.assignee_id = Some(v),
-            "project_id" => params.project_id = Some(v),
-            "label" => params.labels.push(v),
-            "labels" => {
-                for item in v.split(',').filter(|s| !s.trim().is_empty()) {
-                    params.labels.push(item.trim().to_owned());
+            "event_type" => {
+                claim_scalar(&mut seen, "event_type")?;
+                let trimmed = v.trim();
+                if trimmed.is_empty() {
+                    return Err(invalid());
                 }
+                params.event_type = Some(trimmed.to_owned());
             }
-            "label_match" => {
-                params.label_match = match v.as_str() {
-                    "all" | "and" => LabelMatchMode::All,
-                    "any" | "or" => LabelMatchMode::Any,
-                    _ => return Err(invalid()),
-                };
+            "blocks_only" => {
+                claim_scalar(&mut seen, "blocks_only")?;
+                params.blocks_only = parse_bool_query(&v)?;
             }
-            "depends_on" => params.depends_on = Some(v),
-            "dependent_of" => params.dependent_of = Some(v),
-            "q" | "query" => params.query = Some(v),
-            "sort" => {
-                params.sort = match v.as_str() {
-                    "order" => TaskSortMode::Order,
-                    "number" => TaskSortMode::Number,
-                    "updated_desc" => TaskSortMode::UpdatedDesc,
-                    _ => return Err(invalid()),
-                };
-            }
-            "limit" => params.limit = Some(v.parse::<u32>().map_err(|_| invalid())?),
-            // `TASK-105`: the office validates `done_since` as RFC 3339 and refuses it otherwise.
-            "status_scope" => {
-                params.status_scope = Some(TaskStatusScope::parse(&v).ok_or_else(invalid)?);
-            }
-            "done_since" => params.done_since = Some(v),
             _ => return Err(invalid()),
         }
+    }
+    if params.blocks_only
+        && params
+            .event_type
+            .as_deref()
+            .is_some_and(|kind| kind != "status_changed")
+    {
+        return Err(invalid());
+    }
+    Ok(params)
+}
+
+fn apply_list_query_param(
+    params: &mut TasksListParams,
+    seen: &mut Vec<&'static str>,
+    key: &str,
+    v: String,
+) -> Result<(), ApiReply> {
+    match key {
+        "label" => params.labels.push(v),
+        "labels" => {
+            for item in v.split(',').filter(|s| !s.trim().is_empty()) {
+                params.labels.push(item.trim().to_owned());
+            }
+        }
+        "type" => {
+            claim_scalar(seen, "type")?;
+            params.task_type = Some(v);
+        }
+        "status" => {
+            claim_scalar(seen, "status")?;
+            params.status = Some(TaskStatus::parse(&v).ok_or_else(invalid)?);
+        }
+        "team_id" => {
+            claim_scalar(seen, "team_id")?;
+            params.team_id = Some(v);
+        }
+        "assigned_team_id" => {
+            claim_scalar(seen, "assigned_team_id")?;
+            params.assigned_team_id = Some(v);
+        }
+        "assignee_id" => {
+            claim_scalar(seen, "assignee_id")?;
+            params.assignee_id = Some(v);
+        }
+        "project_id" => {
+            claim_scalar(seen, "project_id")?;
+            params.project_id = Some(v);
+        }
+        "label_match" => {
+            claim_scalar(seen, "label_match")?;
+            params.label_match = match v.as_str() {
+                "all" | "and" => LabelMatchMode::All,
+                "any" | "or" => LabelMatchMode::Any,
+                _ => return Err(invalid()),
+            };
+        }
+        "depends_on" => {
+            claim_scalar(seen, "depends_on")?;
+            params.depends_on = Some(v);
+        }
+        "dependent_of" => {
+            claim_scalar(seen, "dependent_of")?;
+            params.dependent_of = Some(v);
+        }
+        "q" | "query" => {
+            claim_scalar(seen, "query")?;
+            params.query = Some(v);
+        }
+        "sort" => {
+            claim_scalar(seen, "sort")?;
+            params.sort = match v.as_str() {
+                "order" => TaskSortMode::Order,
+                "number" => TaskSortMode::Number,
+                "updated_desc" => TaskSortMode::UpdatedDesc,
+                _ => return Err(invalid()),
+            };
+        }
+        "limit" => {
+            claim_scalar(seen, "limit")?;
+            params.limit = Some(v.parse::<u32>().map_err(|_| invalid())?);
+        }
+        "offset" => {
+            claim_scalar(seen, "offset")?;
+            params.offset = Some(v.parse::<u64>().map_err(|_| invalid())?);
+        }
+        // `TASK-105`: strict RFC 3339 validation matching `org-office`.
+        "status_scope" => {
+            claim_scalar(seen, "status_scope")?;
+            params.status_scope = Some(TaskStatusScope::parse(&v).ok_or_else(invalid)?);
+        }
+        "done_since" => {
+            claim_scalar(seen, "done_since")?;
+            let trimmed = v.trim();
+            if org_proto::parse_rfc3339_ms(trimmed).is_none() {
+                return Err(invalid());
+            }
+            params.done_since = Some(trimmed.to_owned());
+        }
+        // `TASK-84`: two-kind blocking filters (`ready` and `dependency_blocked`).
+        "ready" => {
+            claim_scalar(seen, "ready")?;
+            params.ready = parse_bool_query(&v)?;
+        }
+        "dependency_blocked" => {
+            claim_scalar(seen, "dependency_blocked")?;
+            params.dependency_blocked = parse_bool_query(&v)?;
+        }
+        _ => return Err(invalid()),
+    }
+    Ok(())
+}
+
+fn parse_list_query(query: Option<&str>) -> Result<TasksListParams, ApiReply> {
+    let mut params = TasksListParams::default();
+    let Some(q) = query.filter(|s| !s.is_empty()) else {
+        return Ok(params);
+    };
+    let mut seen = Vec::new();
+    for pair in q.split('&') {
+        let Some((k, raw_v)) = pair.split_once('=') else {
+            return Err(invalid());
+        };
+        let v = decode_query_value(raw_v)?;
+        apply_list_query_param(&mut params, &mut seen, k, v)?;
+    }
+    if params.ready && (params.dependency_blocked || params.done_since.is_some()) {
+        return Err(invalid());
     }
     Ok(params)
 }
@@ -195,11 +317,13 @@ fn parse_labels_query(query: Option<&str>) -> Result<TasksLabelsParams, ApiReply
     let Some(q) = query.filter(|s| !s.is_empty()) else {
         return Ok(params);
     };
+    let mut seen = Vec::new();
     for pair in q.split('&') {
         let Some((k, raw_v)) = pair.split_once('=') else {
             return Err(invalid());
         };
         if matches!(k, "q" | "query") {
+            claim_scalar(&mut seen, "query")?;
             params.query = Some(decode_query_value(raw_v)?);
         } else {
             return Err(invalid());
@@ -286,13 +410,23 @@ pub(super) fn try_route(
                 (*task).to_owned(),
             )))
         })()),
+        ["tasks", task, "history"] if is_get => Some((|| {
+            let pair = api.caller_auth(request)?;
+            valid_org_id(org)?;
+            valid_task_ref(task)?;
+            let params = parse_history_query(task, request.uri.query())?;
+            Ok(Route::Tasks(TaskRoute::History(
+                pair,
+                org.to_owned(),
+                params,
+            )))
+        })()),
         ["tasks", task, sub] if is_get && !query => Some((|| {
             let pair = api.caller_auth(request)?;
             valid_org_id(org)?;
             valid_task_ref(task)?;
             let route = match *sub {
                 "comments" => TaskRoute::Comments(pair, org.to_owned(), (*task).to_owned()),
-                "history" => TaskRoute::History(pair, org.to_owned(), (*task).to_owned()),
                 "dependencies" => TaskRoute::Dependencies(pair, org.to_owned(), (*task).to_owned()),
                 _ => return Err(not_found()),
             };
@@ -401,7 +535,7 @@ pub(super) fn prepare(route: TaskRoute, bytes: &[u8]) -> Result<PreparedCall<Cal
             TaskCall::SetProjectDefaultDod(c, o, Box::new(decode(bytes)?))
         }
     };
-    Ok(PreparedCall::read(Call::Tasks(call), bytes.len()))
+    Ok(prepared_call(Call::Tasks(call), bytes))
 }
 
 async fn run_office<C: org_proto::Call>(
@@ -440,8 +574,48 @@ async fn run_office<C: org_proto::Call>(
     }
     match reply {
         Ok(res) => result(res),
+        Err(OfficeFailure::Transport) if !is_read => dispatched_unknown(params),
+        Err(OfficeFailure::Refused(error)) => {
+            match task_attachment_refusal(C::METHOD, params, &error) {
+                Some(reply) => reply,
+                None => map_office_failure(OfficeFailure::Refused(error)),
+            }
+        }
         Err(err) => map_office_failure(err),
     }
+}
+
+fn task_attachment_refusal(
+    method: &str,
+    params: &impl serde::Serialize,
+    error: &org_proto::ApiError,
+) -> Option<ApiReply> {
+    if !matches!(method, "tasks.create" | "tasks.comment")
+        || error.code != org_proto::ErrorCode::NotFound
+        || error.field.as_deref() != Some("attachment_ids")
+        || error.rule.as_deref() != Some("attachment_source_unavailable")
+    {
+        return None;
+    }
+    let id = error.hint().filter(|id| org_proto::is_uuid_v7(id))?;
+    let request = serde_json::to_value(params).ok()?;
+    if !request["attachment_ids"]
+        .as_array()?
+        .iter()
+        .any(|submitted| submitted.as_str() == Some(id))
+    {
+        return None;
+    }
+    Some(ApiReply::json(
+        StatusCode::NOT_FOUND,
+        serde_json::json!({ "error": {
+            "code": WebErrorCode::NotFound,
+            "message": "Attachment unavailable.",
+            "field": "attachment_ids",
+            "rule": "attachment_source_unavailable",
+            "hint": id,
+        } }),
+    ))
 }
 
 fn map_office_failure(error: OfficeFailure) -> ApiReply {
@@ -482,7 +656,7 @@ pub(super) async fn execute(api: &SessionApi, call: TaskCall) -> ApiReply {
         TaskCall::Create(c, o, p) => run_office::<TasksCreate>(api, c, &o, &p, false).await,
         TaskCall::Labels(c, o, p) => run_office::<TasksLabels>(api, c, &o, &p, true).await,
         TaskCall::Inspect(c, o, task) => {
-            run_office::<TasksInspect>(api, c, &o, &TasksInspectParams { task }, true).await
+            run_office::<TasksInspect>(api, c, &o, &TasksInspectParams::new(task), true).await
         }
         TaskCall::Update(c, o, p) => run_office::<TasksUpdate>(api, c, &o, &p, false).await,
         TaskCall::Transition(c, o, p) => run_office::<TasksTransition>(api, c, &o, &p, false).await,
@@ -493,8 +667,8 @@ pub(super) async fn execute(api: &SessionApi, call: TaskCall) -> ApiReply {
         }
         TaskCall::Watch(c, o, p) => run_office::<TasksWatch>(api, c, &o, &p, false).await,
         TaskCall::Unwatch(c, o, p) => run_office::<TasksUnwatch>(api, c, &o, &p, false).await,
-        TaskCall::History(c, o, task) => {
-            run_office::<TasksHistory>(api, c, &o, &TasksHistoryParams { task }, true).await
+        TaskCall::History(c, o, params) => {
+            run_office::<TasksHistory>(api, c, &o, &params, true).await
         }
         TaskCall::Dependencies(c, o, task) => {
             run_office::<TasksDependencies>(api, c, &o, &TasksDependenciesParams { task }, true)

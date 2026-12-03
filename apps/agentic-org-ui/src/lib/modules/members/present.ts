@@ -37,6 +37,7 @@ export const PRESENCE: Record<
 	working: { word: 'Working', tone: 'indigo' },
 	waiting_answer: { word: 'Waiting for an answer', tone: 'gray' },
 	paused: { word: 'Paused', tone: 'gray' },
+	unable_to_run: { word: 'Unable to run', tone: 'amber' },
 	available: { word: 'Available', tone: 'green' },
 	offline: { word: 'Offline', tone: 'gray' },
 	unknown: { word: 'Status unknown', tone: 'gray' }
@@ -66,7 +67,8 @@ export const TURN_STATE: Record<TurnState | 'idle', string> = {
 	recovery_required: 'Recovery required',
 	succeeded: 'Succeeded',
 	failed: 'Failed',
-	cancelled: 'Cancelled'
+	cancelled: 'Cancelled',
+	ended: 'Ended'
 };
 
 export const ATTEMPT_OUTCOME: Record<AttemptOutcome, string> = {

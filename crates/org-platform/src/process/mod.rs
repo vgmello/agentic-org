@@ -122,6 +122,24 @@ pub fn parent_pid(pid: libc::pid_t) -> io::Result<Option<libc::pid_t>> {
     native::parent_pid(pid)
 }
 
+/// Resident memory (RSS) in bytes for the single process `pid`, or `None` when `pid` is
+/// invalid, no longer exists, or the target has no adapter (fail closed).
+pub fn process_rss_bytes(pid: u32) -> Option<u64> {
+    if pid == 0 {
+        return None;
+    }
+    native::process_rss_bytes(pid)
+}
+
+/// Total resident memory (RSS) in bytes for `root_pid` and its live descendant processes, or
+/// `None` when `root_pid` is invalid, no longer exists, or the target has no adapter (fail closed).
+pub fn process_tree_rss_bytes(root_pid: u32) -> Option<u64> {
+    if root_pid == 0 {
+        return None;
+    }
+    native::process_tree_rss_bytes(root_pid)
+}
+
 /// Whether `pid` is `ancestor` or a live descendant of `ancestor` by walking parent PIDs
 /// through the kernel (`proc_pidinfo` on macOS, `/proc/<pid>/stat` on Linux).
 /// Probes `pid` first so dead PIDs return `Ok(false)` and targets without an adapter fail closed.
@@ -598,6 +616,16 @@ pub enum MarkEvidence {
     /// The environment could not be read completely and unchanged, or it sets the
     /// variable to conflicting values or to one that is not UTF-8.
     Unreadable,
+}
+
+/// Start order of an opaque start identity of this system, matching
+/// [`JobObservation::order`]: a later start compares greater or equal. `None` if the
+/// value is not a start identity of this system.
+pub fn start_order(started: &str) -> Option<(u64, u64)> {
+    match started.split_once(':') {
+        Some((sec, usec)) => Some((sec.parse().ok()?, usec.parse().ok()?)),
+        None => Some((started.parse().ok()?, 0)),
+    }
 }
 
 /// One process in a complete snapshot of the user's processes.

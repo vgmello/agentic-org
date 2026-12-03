@@ -13,11 +13,13 @@ use serde::{Deserialize, Serialize};
 
 use crate::credentials::{is_safe_id, rfc3339_now};
 
+mod affinity_store;
 mod external_store;
 mod startup;
 mod usage_store;
 mod wake_store;
 
+pub use affinity_store::{SessionAffinityEntry, SessionAffinityRecord};
 pub use usage_store::{
     DeferredUsageEntry, RejectedUsageEntry, UsageCaptureState, UsageWatermarkRecord,
 };
@@ -68,6 +70,13 @@ pub struct ActiveTurnRecord {
     pub stall_locked: bool,
     #[serde(default)]
     pub recovery_required: bool,
+    /// Why recovery needs a person beyond an unproven exit; startup never clears it by itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recovery_reason: Option<String>,
+    /// Wakes this turn took off the queue; startup recovery requeues them once when the turn was
+    /// interrupted (`TASK-333.23`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub wakes: Vec<crate::wake::PendingWakeItem>,
     pub active: bool,
     pub updated_at: String,
 }
@@ -93,6 +102,8 @@ pub enum RecoveryAction {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RecoveryReport {
     pub actions: Vec<RecoveryAction>,
+    /// Employees whose prior pending-start and active-turn processes this pass proved exited.
+    pub exited: Vec<String>,
 }
 
 /// Abstraction over proving whether a prior run's processes are gone (real `org-supervise`
@@ -111,7 +122,8 @@ pub trait ProcessExitOracle: Send + Sync {
 
 /// Production oracle backed by `org_platform::process::RecoveryScan`.
 /// Fails closed if any live process carries `mark`, matches `(pid, started_identity)`,
-/// or has an unreadable environment mark (`MarkEvidence::Unreadable`).
+/// or has an unreadable environment mark (`MarkEvidence::Unreadable`) and did not
+/// provably start before the run.
 #[derive(Debug, Default)]
 pub struct NativeProcessExitOracle;
 
@@ -131,21 +143,36 @@ impl ProcessExitOracle for NativeProcessExitOracle {
         }
         let deadline = Instant::now() + Duration::from_secs(2);
         let processes = scan.snapshot(deadline)?;
-        for proc_obs in processes {
-            if matches_process_identity(&proc_obs, pid, started_identity) {
-                return Ok(false);
-            }
-            match &proc_obs.mark {
-                org_platform::process::MarkEvidence::Present(value) if value == mark => {
-                    return Ok(false);
-                }
-                org_platform::process::MarkEvidence::Unreadable => {
-                    return Ok(false);
-                }
-                _ => {}
-            }
+        Ok(!processes
+            .iter()
+            .any(|obs| blocks_exit_proof(obs, mark, pid, started_identity)))
+    }
+}
+
+/// Whether one live process keeps the run from being proven exited. An unreadable mark
+/// is ignored only for a process that provably started before the run: it can be
+/// neither the run's process nor a descendant that inherited the mark.
+pub(crate) fn blocks_exit_proof(
+    obs: &org_platform::process::ProcessObservation,
+    mark: &str,
+    pid: Option<u32>,
+    started_identity: Option<&str>,
+) -> bool {
+    use org_platform::process::{start_order, MarkEvidence};
+    if matches_process_identity(obs, pid, started_identity) {
+        return true;
+    }
+    match &obs.mark {
+        MarkEvidence::Present(value) => value == mark,
+        MarkEvidence::Absent => false,
+        MarkEvidence::Unreadable => {
+            let run = started_identity.and_then(start_order);
+            let seen = obs
+                .identity
+                .as_ref()
+                .and_then(|id| start_order(&id.started));
+            !matches!((seen, run), (Some(seen), Some(run)) if seen < run)
         }
-        Ok(true)
     }
 }
 
@@ -201,46 +228,44 @@ impl SessionStore {
         Ok(self.sessions_root.join(employee_id))
     }
 
+    fn employee_file(&self, employee_id: &str, name: &str) -> io::Result<PathBuf> {
+        Ok(self.employee_dir(employee_id)?.join(name))
+    }
+
     pub fn pending_start_path(&self, employee_id: &str) -> io::Result<PathBuf> {
-        Ok(self
-            .employee_dir(employee_id)?
-            .join("pending-start.v1.json"))
+        self.employee_file(employee_id, "pending-start.v1.json")
     }
 
     pub fn active_turn_path(&self, employee_id: &str) -> io::Result<PathBuf> {
-        Ok(self.employee_dir(employee_id)?.join("active-turn.v1.json"))
+        self.employee_file(employee_id, "active-turn.v1.json")
     }
 
     pub fn history_path(&self, employee_id: &str) -> io::Result<PathBuf> {
-        Ok(self.employee_dir(employee_id)?.join("history.jsonl"))
+        self.employee_file(employee_id, "history.jsonl")
     }
 
     pub fn pending_wakes_path(&self, employee_id: &str) -> io::Result<PathBuf> {
-        Ok(self
-            .employee_dir(employee_id)?
-            .join("pending-wakes.v1.json"))
+        self.employee_file(employee_id, "pending-wakes.v1.json")
     }
 
     pub fn suspended_state_path(&self, employee_id: &str) -> io::Result<PathBuf> {
-        Ok(self
-            .employee_dir(employee_id)?
-            .join("suspended-asks.v1.json"))
+        self.employee_file(employee_id, "suspended-asks.v1.json")
     }
 
     pub fn wake_quota_path(&self, employee_id: &str) -> io::Result<PathBuf> {
-        Ok(self.employee_dir(employee_id)?.join("wake-quota.v1.json"))
+        self.employee_file(employee_id, "wake-quota.v1.json")
     }
 
     pub fn usage_capture_path(&self, employee_id: &str) -> io::Result<PathBuf> {
-        Ok(self
-            .employee_dir(employee_id)?
-            .join("usage-capture.v1.json"))
+        self.employee_file(employee_id, "usage-capture.v1.json")
     }
 
     pub fn rejected_usage_path(&self, employee_id: &str) -> io::Result<PathBuf> {
-        Ok(self
-            .employee_dir(employee_id)?
-            .join("rejected-usage.v1.json"))
+        self.employee_file(employee_id, "rejected-usage.v1.json")
+    }
+
+    pub fn session_affinity_path(&self, employee_id: &str) -> io::Result<PathBuf> {
+        self.employee_file(employee_id, "session-affinity.v1.json")
     }
 }
 
@@ -370,32 +395,18 @@ fn ensure_owner_dirs(path: &Path) -> io::Result<()> {
 }
 
 fn write_atomic_json<T: Serialize + ?Sized>(path: &Path, value: &T) -> io::Result<()> {
-    let bytes = serde_json::to_vec_pretty(value).map_err(io::Error::other)?;
-    let mut suffix = [0u8; 8];
-    SystemRandom::new()
-        .fill(&mut suffix)
-        .map_err(|_| io::Error::other("system entropy unavailable"))?;
-    let hex: String = suffix.iter().map(|b| format!("{b:02x}")).collect();
-    let parent = path
-        .parent()
-        .ok_or_else(|| io::Error::other("path has no parent"))?;
-    let tmp = parent.join(format!(".session.{hex}.tmp"));
-    let mut file = OpenOptions::new()
-        .create_new(true)
-        .write(true)
-        .mode(0o600)
-        .open(&tmp)?;
-    if let Err(err) = file.write_all(&bytes).and_then(|()| file.sync_all()) {
-        let _ = fs::remove_file(&tmp);
-        return Err(err);
-    }
-    drop(file);
-    fs::rename(&tmp, path).inspect_err(|_| {
-        let _ = fs::remove_file(&tmp);
-    })
+    write_atomic_json_inner(path, value, false)
 }
 
 fn write_atomic_json_durable<T: Serialize + ?Sized>(path: &Path, value: &T) -> io::Result<()> {
+    write_atomic_json_inner(path, value, true)
+}
+
+fn write_atomic_json_inner<T: Serialize + ?Sized>(
+    path: &Path,
+    value: &T,
+    durable: bool,
+) -> io::Result<()> {
     let bytes = serde_json::to_vec_pretty(value).map_err(io::Error::other)?;
     let mut suffix = [0u8; 8];
     SystemRandom::new()
@@ -411,10 +422,14 @@ fn write_atomic_json_durable<T: Serialize + ?Sized>(path: &Path, value: &T) -> i
         .write(true)
         .mode(0o600)
         .open(&tmp)?;
-    if let Err(err) = file
-        .write_all(&bytes)
-        .and_then(|()| org_platform::fs::full_sync(&file))
-    {
+    let write_res = file.write_all(&bytes).and_then(|()| {
+        if durable {
+            org_platform::fs::full_sync(&file)
+        } else {
+            file.sync_all()
+        }
+    });
+    if let Err(err) = write_res {
         let _ = fs::remove_file(&tmp);
         return Err(err);
     }
@@ -422,7 +437,10 @@ fn write_atomic_json_durable<T: Serialize + ?Sized>(path: &Path, value: &T) -> i
     fs::rename(&tmp, path).inspect_err(|_| {
         let _ = fs::remove_file(&tmp);
     })?;
-    sync_dir(parent)
+    if durable {
+        sync_dir(parent)?;
+    }
+    Ok(())
 }
 
 fn read_optional_json<T: for<'de> Deserialize<'de>>(path: &Path) -> io::Result<Option<T>> {

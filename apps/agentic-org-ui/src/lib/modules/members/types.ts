@@ -25,6 +25,7 @@ export type PresenceId =
 	| 'working'
 	| 'waiting_answer'
 	| 'paused'
+	| 'unable_to_run'
 	| 'available'
 	| 'offline'
 	| 'unknown';
@@ -34,6 +35,9 @@ export interface Presence {
 	/** Who it waits on and for how long: "from Ana · 12 min". */
 	detail?: string;
 }
+
+import type { AgentBlocker } from '$lib/platform/workspace/agent-blocker';
+export type { AgentBlocker };
 
 /** Employment status (`status` in profile.md), separate from observed presence (§7.0). */
 export type EmployeeStatus = 'active' | 'paused' | 'inactive';
@@ -64,6 +68,8 @@ export interface MemberRow {
 	status: EmployeeStatus;
 	/** The organization's owner: a person, shown once with an Owner badge (§7.2). */
 	owner: boolean;
+	/** Built-in agent identifier ('hr' | 'chief_of_staff'), set by HQ when built-in. */
+	builtinKey?: string;
 	/** A person with an account (§7.4). Never true for an agent. */
 	canSignIn: boolean;
 	/** Omitted while unknown. People have one only while actually online. */
@@ -93,7 +99,8 @@ export type TurnState =
 	| 'recovery_required'
 	| 'succeeded'
 	| 'failed'
-	| 'cancelled';
+	| 'cancelled'
+	| 'ended';
 
 /** The execution view (employee-supervision-ux §1): what was asked for, what actually ran and where. */
 export interface ExecutionView {
@@ -121,6 +128,8 @@ export interface Supervision {
 }
 
 export interface MemberProfile extends MemberRow {
+	/** Agents: what the live session waits on, from the session read; absent when nothing blocks. */
+	blocker?: AgentBlocker;
 	title?: string;
 	focus?: string;
 	/** "Hired 8 Nov · hired by Sam Ortiz" (APPR-5). Absent for people and the built-in HR lead. */
@@ -130,6 +139,16 @@ export interface MemberProfile extends MemberRow {
 	/** Allow hiring for the teams it leads (§7.1). */
 	allowHiring: { on: boolean; canChange: boolean; reason?: string };
 	currentTask?: WorkRef;
+	/** Open work assigned to this member derived from the same profile load (avoids duplicate queue calls). */
+	openWork?: {
+		total: number;
+		items: readonly {
+			id: string;
+			ref: string;
+			title: string;
+			status: 'todo' | 'in_progress' | 'blocked';
+		}[];
+	};
 	supervision?: Supervision;
 	execution?: ExecutionView;
 	/** The open turn, when one exists: a second Run is Busy (RUN-4). */
@@ -187,6 +206,8 @@ export interface Turn {
 	endedAt?: string;
 	startedBy: { kind: StartedByKind; by?: MemberRef; byViewer?: boolean; ref?: string };
 	state: TurnState;
+	/** The live session's blocker; only the live run carries one. */
+	blocker?: AgentBlocker;
 	/** The agent's one-line summary. */
 	summary?: string;
 	failure?: string;

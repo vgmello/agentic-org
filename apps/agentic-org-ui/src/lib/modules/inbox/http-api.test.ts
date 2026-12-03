@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { GatewayHttpTransport, GatewayReply } from '$lib/platform/http/gateway-errors';
+import { appSession } from '$lib/platform/auth/app-session.svelte';
 import { inboxApi } from './api';
-import { createHttpInboxApi, extractMessageId } from './http-api';
+import { createHttpInboxApi } from './http-api';
 
 const ORG = '0193a5c0-0000-7000-8000-000000000001';
 const INBOX_PATH = `/api/v1/organizations/${ORG}/inbox`;
@@ -17,10 +18,37 @@ function ok(result: unknown): GatewayReply {
 }
 
 describe('createHttpInboxApi (real InboxListResult wire schema)', () => {
-	it('extracts message IDs from inbox refs', () => {
-		expect(extractMessageId('office-1:msg:0193-abc')).toBe('0193-abc');
-		expect(extractMessageId('office-1:run:r-1')).toBeUndefined();
-		expect(extractMessageId('plain-id')).toBeUndefined();
+	it('asks to keep a cancelled refusal only for the unified Inbox read, which reports it as a denial', async () => {
+		const read = vi.fn<GatewayHttpTransport['read']>(async (path) =>
+			path === INBOX_PATH ? ok({ items: [], degraded: [] }) : ok({ pending: [] })
+		);
+		const submit = vi.fn<GatewayHttpTransport['submit']>(async () => ok({ items: [] }));
+		const { signal } = new AbortController();
+		await createHttpInboxApi({ http: { read, submit } }).list(ORG, signal);
+		expect(read.mock.calls).toEqual([
+			[INBOX_PATH, signal, { retainRefusalOnCancel: true }],
+			[`/api/v1/organizations/${ORG}/external-auth/pending`, signal]
+		]);
+		expect(submit.mock.calls).toEqual([
+			[CHAT_INBOX_PATH, { state: 'snoozed', limit: 100 }, signal]
+		]);
+	});
+
+	it("reports the read's feed positions and subscribes from the positions it is given", async () => {
+		const read = vi.fn<GatewayHttpTransport['read']>(async (path) =>
+			path === INBOX_PATH
+				? ok({ items: [], org_position: { epoch: 1, seq: 7 } })
+				: ok({ pending: [] })
+		);
+		const submit = vi.fn<GatewayHttpTransport['submit']>(async () => ok({ items: [] }));
+		const subscribe = vi.fn(() => () => {});
+		const api = createHttpInboxApi({ http: { read, submit }, subscribe });
+		const onPositions = vi.fn();
+		await api.list(ORG, undefined, undefined, undefined, onPositions);
+		expect(onPositions).toHaveBeenCalledExactlyOnceWith({ org: { epoch: 1, seq: 7 } });
+		const onChange = vi.fn();
+		await api.subscribe(ORG, onPositions.mock.calls[0][0], onChange);
+		expect(subscribe).toHaveBeenCalledExactlyOnceWith(ORG, { org: { epoch: 1, seq: 7 } }, onChange);
 	});
 
 	it('decodes real wire ref, as_of object, degraded[], tagged actions, and bare string options safely', async () => {
@@ -122,8 +150,9 @@ describe('createHttpInboxApi (real InboxListResult wire schema)', () => {
 		const api = createHttpInboxApi({ http, now: () => '2026-11-21T12:00:00Z' });
 		const items = await api.list(ORG);
 
-		expect(http.read).toHaveBeenCalledWith(INBOX_PATH);
+		expect(http.read).toHaveBeenCalledWith(INBOX_PATH, undefined, { retainRefusalOnCancel: true });
 		expect(items).toHaveLength(4);
+		expect(items.every((item) => item.fromOpenInbox)).toBe(true);
 		expect(items[0]).toMatchObject({
 			id: 'off-1:msg:ask-1',
 			kind: 'approval',
@@ -193,7 +222,7 @@ describe('createHttpInboxApi (real InboxListResult wire schema)', () => {
 			newId: () => '0193a5c0-0000-7000-8000-000000000099'
 		});
 		const onChange = vi.fn();
-		const stop = await api.subscribe(ORG, onChange);
+		const stop = await api.subscribe(ORG, undefined, onChange);
 
 		await api.list(ORG);
 
@@ -218,6 +247,161 @@ describe('createHttpInboxApi (real InboxListResult wire schema)', () => {
 		expect(submit).toHaveBeenLastCalledWith(DONE_PATH, { id: 'm-mail' });
 		expect(onChange).toHaveBeenCalledTimes(4);
 		stop();
+	});
+
+	it('labels every wire source in words', async () => {
+		const sources = ['org', 'reviews', 'tool_approval', 'mailbox', 'mystery'];
+		const read = vi.fn<GatewayHttpTransport['read']>(async (path) =>
+			path === INBOX_PATH
+				? ok({
+						items: sources.map((source) => ({
+							ref: `off-1:${source}:1`,
+							source,
+							kind: 'decision',
+							summary: source
+						}))
+					})
+				: ok({ pending: [] })
+		);
+		const api = createHttpInboxApi({ http: { read, submit: vi.fn() } });
+		expect((await api.list(ORG)).map((i) => i.source)).toEqual([
+			'Organization',
+			'Review',
+			'Tool approval',
+			'Chat message',
+			'Decision'
+		]);
+	});
+
+	it('sends tool approvals to the agent approvals route, reusing command_id only after an unknown outcome', async () => {
+		const ref = 'off-1:tool_approval:emp-1:ap-7';
+		const call = (label: string, decision: string, extra = {}) => ({
+			type: 'call',
+			label,
+			op: 'member.session_approval',
+			params: { employee_id: 'emp-1', approval_id: 'ap-7', decision },
+			fresh: ['command_id'],
+			...extra
+		});
+		const read = vi.fn<GatewayHttpTransport['read']>(async (path) =>
+			path === INBOX_PATH
+				? ok({
+						items: [
+							{
+								ref,
+								source: 'tool_approval',
+								kind: 'approval',
+								member: 'emp-1',
+								summary: 'Ada requests approval to use Bash',
+								actions: [
+									call('Allow once', 'allow_once'),
+									call('Allow always', 'allow_always'),
+									call('Deny', 'deny', { input: { field: 'reason', max_chars: 500 } }),
+									{ type: 'call', op: 'member.session_approval', params: {}, fresh: [] },
+									call('Proto', '__proto__'),
+									call('Ctor', 'constructor'),
+									{ type: 'open', label: 'Open agent', open: { target: 'member', id: 'emp-1' } }
+								]
+							},
+							{ ref: 'off-1:run:r9', kind: 'approval', summary: 'Unsupported', actions: [] }
+						]
+					})
+				: ok({ pending: [] })
+		);
+		let lose = true;
+		const submit = vi.fn<GatewayHttpTransport['submit']>(async (path) => {
+			if (path.endsWith('/approvals') && lose) {
+				lose = false;
+				throw new Error('connection reset');
+			}
+			return ok({ items: [] });
+		});
+		const api = createHttpInboxApi({ http: { read, submit } });
+		const [item, unsupported] = await api.list(ORG);
+		expect(item.actions).toEqual(['approve', 'deny']);
+		expect(item.source).toBe('Tool approval');
+		expect(unsupported.actions).toEqual([]);
+		expect(unsupported.source).toBe('Approval');
+
+		const path = `/api/v1/organizations/${ORG}/agents/emp-1/approvals`;
+		await expect(
+			api.act(ORG, ref, { type: 'deny', reason: ' Not on prod ' })
+		).rejects.toMatchObject({
+			code: 'unavailable'
+		});
+		const handled = await api.act(ORG, ref, { type: 'deny', reason: ' Not on prod ' });
+		const approvals = submit.mock.calls.filter(([p]) => p === path).map(([, body]) => body);
+		const commandId = (approvals[0] as { command_id: string }).command_id;
+		expect(commandId).toMatch(
+			/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+		);
+		const deny = {
+			command_id: commandId,
+			approval_id: 'ap-7',
+			decision: 'deny',
+			reason: 'Not on prod'
+		};
+		expect(approvals).toEqual([deny, deny]);
+		expect(handled).toMatchObject({
+			state: 'handled',
+			handled: { outcome: 'Denied: Not on prod' }
+		});
+
+		await api.list(ORG);
+		await api.act(ORG, ref, { type: 'approve' });
+		const approve = submit.mock.lastCall!;
+		expect(approve[0]).toBe(path);
+		expect(approve[1]).toEqual({
+			command_id: expect.stringMatching(/^[0-9a-f-]{36}$/),
+			approval_id: 'ap-7',
+			decision: 'allow_once'
+		});
+		expect((approve[1] as { command_id: string }).command_id).not.toBe(commandId);
+	});
+
+	it('forgets an unsettled tool-approval command_id when the session ends', async () => {
+		let ended: (() => void) | undefined;
+		vi.spyOn(appSession, 'onSessionEnded').mockImplementationOnce((listener) => {
+			ended = () => listener(undefined);
+			return () => {};
+		});
+		const ref = 'off-1:tool_approval:emp-1:ap-7';
+		const read = vi.fn<GatewayHttpTransport['read']>(async (path) =>
+			path === INBOX_PATH
+				? ok({
+						items: [
+							{
+								ref,
+								source: 'tool_approval',
+								kind: 'approval',
+								member: 'emp-1',
+								summary: 'Ada requests approval to use Bash',
+								actions: [
+									{
+										type: 'call',
+										label: 'Allow once',
+										op: 'member.session_approval',
+										params: { employee_id: 'emp-1', approval_id: 'ap-7', decision: 'allow_once' },
+										fresh: ['command_id']
+									}
+								]
+							}
+						]
+					})
+				: ok({ pending: [] })
+		);
+		const submit = vi.fn<GatewayHttpTransport['submit']>(async () => {
+			throw new Error('connection reset');
+		});
+		const api = createHttpInboxApi({ http: { read, submit } });
+		await api.list(ORG);
+		await expect(api.act(ORG, ref, { type: 'approve' })).rejects.toBeTruthy();
+		ended!();
+		await expect(api.act(ORG, ref, { type: 'approve' })).rejects.toBeTruthy();
+		const [first, second] = submit.mock.calls.map(
+			([, b]) => (b as { command_id: string }).command_id
+		);
+		expect(second).not.toBe(first);
 	});
 
 	it('fails closed on non-message references, gateway errors, and signed-out inboxApi', async () => {
@@ -254,11 +438,70 @@ describe('createHttpInboxApi (real InboxListResult wire schema)', () => {
 			source: 'api',
 			code: 'unavailable'
 		});
-		await expect(inboxApi.subscribe(ORG, () => undefined)).rejects.toMatchObject({
+		await expect(inboxApi.subscribe(ORG, undefined, () => undefined)).rejects.toMatchObject({
 			source: 'api',
 			code: 'unavailable'
 		});
 	});
+
+	it.each([
+		{ scenario: 'one ordered snapshot', complete: true, snapshot: 'a'.repeat(64), offset: 100 },
+		{ scenario: 'changed order', complete: false, snapshot: 'b'.repeat(64), offset: 100 },
+		{ scenario: 'legacy response', complete: false, snapshot: undefined, offset: 100 },
+		{ scenario: 'noncontiguous offset', complete: false, snapshot: 'a'.repeat(64), offset: 101 },
+		{ scenario: 'duplicate across pages', complete: false, snapshot: 'a'.repeat(64), offset: 100 }
+	])(
+		'only confirms Snoozed absence across $scenario',
+		async ({ scenario, complete, snapshot, offset }) => {
+			const firstPageItems = Array.from({ length: 100 }, (_, i) => ({
+				id: `snoozed-${i}`,
+				state: 'snoozed'
+			}));
+			const lastId = scenario === 'duplicate across pages' ? 'snoozed-0' : 'last-snoozed';
+			const submit = vi.fn(async (_path, body: { cursor?: number }) =>
+				body.cursor === undefined
+					? ok({ items: firstPageItems, next_cursor: offset, snoozed_snapshot: 'a'.repeat(64) })
+					: ok({ items: [{ id: lastId, state: 'snoozed' }], snoozed_snapshot: snapshot })
+			);
+			const api = createHttpInboxApi({
+				http: { read: async () => ok({ items: [] }), submit }
+			});
+			const receiveCoverage = vi.fn();
+
+			await api.list(ORG, undefined, undefined, receiveCoverage);
+			expect(receiveCoverage).toHaveBeenCalledOnce();
+			expect(receiveCoverage).toHaveBeenCalledWith({
+				complete,
+				messageIds: [...new Set([...firstPageItems.map(({ id }) => id), lastId])]
+			});
+		}
+	);
+
+	it.each([undefined, 'malformed', 'a'.repeat(64)])(
+		'requires an Office proof on a terminal first Snoozed page (%s)',
+		async (snapshot) => {
+			let items: { id: string; state: string }[] = [];
+			const http: GatewayHttpTransport = {
+				read: async () => ok({ items: [] }),
+				submit: async (path) =>
+					path === CHAT_INBOX_PATH ? ok({ items, snoozed_snapshot: snapshot }) : ok({ items: [] })
+			};
+			const api = createHttpInboxApi({ http });
+			const receiveCoverage = vi.fn();
+			const complete = snapshot === 'a'.repeat(64);
+
+			await api.list(ORG, undefined, undefined, receiveCoverage);
+			expect(receiveCoverage).toHaveBeenLastCalledWith(
+				complete ? { messageIds: [], complete } : undefined
+			);
+			items = [{ id: 'still-snoozed', state: 'snoozed' }];
+			await api.list(ORG, undefined, undefined, receiveCoverage);
+			expect(receiveCoverage).toHaveBeenLastCalledWith({
+				messageIds: ['still-snoozed'],
+				complete
+			});
+		}
+	);
 
 	it('merges paginated snoozed chat items on real { result } envelope, marks non-msg unsnoozeable, surfaces snoozed errors, and routes defer/unsnooze (TASK-81)', async () => {
 		const submit = vi.fn().mockImplementation(async (path: string, body?: { cursor?: number }) => {
@@ -281,7 +524,15 @@ describe('createHttpInboxApi (real InboxListResult wire schema)', () => {
 								triage_gen: 1,
 								snoozed_until: '2026-11-26T09:00:00.000Z',
 								delivered_because: 'direct',
-								local_seq: 12
+								local_seq: 12,
+								attachments: [
+									{
+										id: 'snoozed-file',
+										filename: 'gateway-notes.txt',
+										mime_type: 'text/plain',
+										byte_count: 32
+									}
+								]
 							}
 						]
 					});
@@ -291,7 +542,7 @@ describe('createHttpInboxApi (real InboxListResult wire schema)', () => {
 						{
 							id: 'snz-1',
 							conversation_id: 'conv-1',
-							thread_id: 'snz-1',
+							thread_id: 'older/root & evidence',
 							from_member_id: 'm-ada',
 							from_display_name: 'Ada',
 							kind: 'msg',
@@ -374,6 +625,8 @@ describe('createHttpInboxApi (real InboxListResult wire schema)', () => {
 		expect(items).toHaveLength(4);
 		expect(items[0].snoozeable).toBe(true);
 		expect(items[1].snoozeable).toBe(false);
+		expect(items[2].fromOpenInbox).toBeUndefined();
+		expect(items[3].fromOpenInbox).toBeUndefined();
 		expect(items[2]).toMatchObject({
 			id: 'chat:msg:snz-1',
 			title: 'Follow up on gateway TLS rotation',
@@ -381,11 +634,15 @@ describe('createHttpInboxApi (real InboxListResult wire schema)', () => {
 			snoozeable: true,
 			snoozed_until: '2026-11-24T09:00:00.000Z',
 			snooze_note: 'After Monday standup',
-			open: { path: '/chat?c=conv-1&m=snz-1', label: 'Open in Chat' }
+			open: {
+				path: '/chat?c=conv-1&m=snz-1&thread=older%2Froot%20%26%20evidence',
+				label: 'Open in Chat'
+			}
 		});
 		expect(items[3]).toMatchObject({
 			id: 'chat:msg:snz-2',
-			state: 'snoozed'
+			state: 'snoozed',
+			attachments: [{ id: 'snoozed-file', filename: 'gateway-notes.txt' }]
 		});
 		expect(api.snoozedError?.(ORG)).toBeUndefined();
 
@@ -416,7 +673,7 @@ describe('createHttpInboxApi (real InboxListResult wire schema)', () => {
 			snooze_note: 'Check after release'
 		});
 
-		// Refresh after deferring a previously cached item upgrades its `/chat?m=...` link with `conversation_id`.
+		// Refresh after deferring upgrades the cached open target using the raw Chat IDs.
 		vi.mocked(http.read).mockResolvedValueOnce(
 			ok({ as_of: { epoch: 1, seq: 13 }, degraded: [], items: [] })
 		);
@@ -449,7 +706,7 @@ describe('createHttpInboxApi (real InboxListResult wire schema)', () => {
 		expect(afterSnoozeRefresh[0]).toMatchObject({
 			id: 'off-1:msg:m-open',
 			state: 'snoozed',
-			open: { path: '/chat?c=conv-open&m=m-open', label: 'Open in Chat' }
+			open: { path: '/chat?c=conv-open&m=m-open&thread=m-open', label: 'Open in Chat' }
 		});
 
 		const restored = await api.unsnooze(ORG, 'chat:msg:snz-1');

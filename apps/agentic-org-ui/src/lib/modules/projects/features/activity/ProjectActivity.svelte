@@ -7,20 +7,22 @@
   view-specific Display/Filter controls on the project toolbar via ProjectFrameContext.
 -->
 <script lang="ts">
+	import { provideAttachmentOrgId } from '$lib/components/attachments/context';
 	import { Resource } from '$lib/components/resource.svelte';
-	import { ActivityCommandCenter } from '$lib/modules/activity';
+	import { ActivityCommandCenter } from '$lib/modules/activity/ui';
 	import { releasesApi } from '$lib/modules/releases/api';
 	import type { ReleaseDetail, ReleaseRow } from '$lib/modules/releases/types';
-	import { useShellData } from '$lib/platform/shell/shell-data.svelte';
+	import { useShellData } from '$lib/platform/workspace/shell-data-context';
 	import type { OrgSnapshot } from '$lib/proto';
 	import { projectsApi } from '../../api';
 	import { projectFrame } from '../frame/context';
 
 	const frame = projectFrame();
+	provideAttachmentOrgId(() => frame.organizationId);
 	const shellData = useShellData();
 
-	const activityRead = new Resource(() =>
-		projectsApi.activity(frame.organizationId, frame.projectId)
+	const activityRead = new Resource((signal) =>
+		projectsApi.activity(frame.organizationId, frame.projectId, signal)
 	);
 	const releasesRead = new Resource(() => releasesApi.list(frame.organizationId, frame.projectId));
 
@@ -90,7 +92,7 @@
 	organizationId={frame.organizationId}
 	organizationName={frame.project.name}
 	snapshot={effectiveSnapshot}
-	lockedProjectId={frame.projectId}
+	lockedProjectId={frame.project.id}
 	{scopedTeamIds}
 	releaseMilestones={releaseDetail?.milestones ?? []}
 	extraProjectActivity={activityRead.data ?? []}

@@ -16,7 +16,8 @@ use crate::pump::PumpCommand;
 use crate::recovery::SessionStore;
 use crate::wake::{
     compose_required_ask_resume_objective, PendingAskAnswer, PendingWakeItem, SuspendedAskEntry,
-    SuspendedStateRecord, WakeHoldReason, WakeKind, WakeOutcome,
+    SuspendedStateRecord, WakeHoldReason, WakeKind, WakeOutcome, REQUIRED_ASK_TIMED_OUT_ANSWER,
+    REQUIRED_ASK_TIMEOUT,
 };
 
 use super::DispatchWakeGuard;
@@ -232,7 +233,10 @@ impl SessionManager {
             source_id: ask_id.to_owned(),
             summary: format!("Question: {question_summary}\nAnswer: {answer_summary}"),
             attachment_ids: attachment_ids.to_vec(),
+            session_affinity: None,
             enqueued_at_ms: now_ms(),
+            model_override: None,
+            effort_override: None,
         };
         self.enqueue_wake_durable(asker_id, item)
     }
@@ -271,6 +275,18 @@ impl SessionManager {
             if let Some(mut susp) = maybe_susp {
                 susp.asks.retain(|a| a.ask_id != ask_id);
                 if susp.asks.is_empty() && susp.pending_resume_answers.is_empty() {
+                    // The record holds the suspended conversation; hand it to the next cold
+                    // start so it resumes rather than starting fresh (`TASK-333.47`).
+                    if let Some(entry) = susp.runtime_session_id.as_deref().and_then(|rsid| {
+                        self.store
+                            .lookup_session_affinity(asker_id, rsid)
+                            .ok()
+                            .flatten()
+                    }) {
+                        self.store
+                            .save_resumable_session(asker_id, "", entry)
+                            .map_err(|e| format!("failed saving resumable session: {e}"))?;
+                    }
                     self.store
                         .clear_suspended_state(asker_id)
                         .map_err(|e| format!("failed clearing suspended state: {e}"))?;
@@ -287,6 +303,57 @@ impl SessionManager {
         // The asker's lock is released first: the sweep below takes each employee's lock in turn
         // and never nests two employee locks (`TASK-170`).
         self.prune_pending_wake_source_durable(ask_id)
+    }
+
+    /// Records a `timed_out` result for each of a suspended agent's required asks open longer
+    /// than [`REQUIRED_ASK_TIMEOUT`], so the next resume wakes it with that result
+    /// (`TASK-333.39`). The record is durable, so a restart keeps it; the ask stays open.
+    pub(super) fn time_out_required_asks(&self, employee_id: &str, now: u64) {
+        let timeout_ms = REQUIRED_ASK_TIMEOUT.as_millis() as u64;
+        let expired = |susp: &SuspendedStateRecord| -> Vec<SuspendedAskEntry> {
+            susp.asks
+                .iter()
+                .filter(|a| now.saturating_sub(a.opened_at_ms) >= timeout_ms)
+                .cloned()
+                .collect()
+        };
+        // Lock-free check first: this runs on every retry tick for every employee.
+        if !matches!(self.store.read_suspended_state(employee_id), Ok(Some(s)) if !expired(&s).is_empty())
+        {
+            return;
+        }
+        let _lock = self.employee_locks.lock(employee_id);
+        let Ok(Some(susp)) = self.store.read_suspended_state(employee_id) else {
+            return;
+        };
+        for ask in expired(&susp) {
+            remove_open_required_ask(&self.open_required_asks, employee_id, &ask.ask_id);
+            let recorded = record_suspended_ask_answer_locked(
+                &self.store,
+                &self.bindings,
+                employee_id,
+                &ask.ask_id,
+                "",
+                REQUIRED_ASK_TIMED_OUT_ANSWER,
+                ("office", false),
+                &[],
+            );
+            if recorded.is_err() {
+                continue;
+            }
+            let tokens = self.bindings.active_tokens();
+            let refs: Vec<&str> = tokens.iter().map(String::as_str).collect();
+            let _ = self.store.append_history(
+                employee_id,
+                &serde_json::json!({
+                    "type": "ask_timed_out",
+                    "ask_id": ask.ask_id,
+                    "waiting_for_member_id": ask.waiting_for_member_id,
+                    "at": rfc3339_now(),
+                }),
+                &refs,
+            );
+        }
     }
 
     pub(super) fn try_resume_suspended(&self, employee_id: &str) -> WakeOutcome {
@@ -454,9 +521,7 @@ impl SessionManager {
                 continue;
             }
             if queue.items.is_empty() {
-                queue.hold_reason = None;
-                queue.held_since_ms = None;
-                queue.retry_after_ms = None;
+                queue.clear_hold();
             }
             queue.updated_at = rfc3339_now();
             self.store

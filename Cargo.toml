@@ -6,21 +6,36 @@ members = [
   "crates/org-host-control",
   "crates/org-client",
   "crates/org-command",
+  "crates/org-command-catalogue",
   "crates/org-store",
+  "crates/org-media",
+  "crates/org-accounting",
+  "crates/org-budgets",
+  "crates/org-reviews",
   "crates/org-office",
+  "crates/org-office-sqlite",
   "crates/org-office-launch",
+  "crates/org-redact",
+  "crates/org-observability",
+  "crates/org-observability-otel",
+  "crates/org-session-instructions",
+  "crates/org-session-presets",
+  "crates/org-subscription-usage",
   "crates/org-turn-attachments",
   "crates/org-office-sessions",
   "crates/org-tess",
+  "crates/org-channel-watcher",
+  "crates/org-federation",
   "crates/org-office-server",
   "crates/org-agent-cli",
   "crates/org-mailbox",
   "crates/org-docs",
   "crates/org-git",
+  "crates/org-github",
   "crates/org-process",
   "crates/org-copilot",
   "crates/org-agent-runtime",
-  "crates/org-agent-runtime-agy",
+  "crates/org-agent-runtime-acp",
   "crates/org-agent-runtime-claude",
   "crates/org-agent-runtime-codex",
   "crates/org-supervise",
@@ -32,11 +47,18 @@ members = [
   "crates/org-sync-proto",
   "apps/agentic-org-office",
   "crates/org-host",
+  "crates/org-host-auth",
+  "crates/org-host-release",
+  "crates/org-host-sqlite",
+  "crates/org-host-setup",
+  "crates/org-host-tls",
+  "crates/org-local-ingress",
   "apps/agentic-org",
   "apps/agent-os",
   "apps/agentic-org-web",
   "crates/org-cli-shell",
   "crates/org-backup",
+  "crates/org-doc-render",
 ]
 # Root checks cover every retained server, CLI and domain member.
 default-members = [
@@ -45,21 +67,36 @@ default-members = [
   "crates/org-host-control",
   "crates/org-client",
   "crates/org-command",
+  "crates/org-command-catalogue",
   "crates/org-store",
+  "crates/org-media",
+  "crates/org-accounting",
+  "crates/org-budgets",
+  "crates/org-reviews",
   "crates/org-office",
+  "crates/org-office-sqlite",
   "crates/org-office-launch",
+  "crates/org-redact",
+  "crates/org-observability",
+  "crates/org-observability-otel",
+  "crates/org-session-instructions",
+  "crates/org-session-presets",
+  "crates/org-subscription-usage",
   "crates/org-turn-attachments",
   "crates/org-office-sessions",
   "crates/org-tess",
+  "crates/org-channel-watcher",
+  "crates/org-federation",
   "crates/org-office-server",
   "crates/org-agent-cli",
   "crates/org-mailbox",
   "crates/org-docs",
   "crates/org-git",
+  "crates/org-github",
   "crates/org-process",
   "crates/org-copilot",
   "crates/org-agent-runtime",
-  "crates/org-agent-runtime-agy",
+  "crates/org-agent-runtime-acp",
   "crates/org-agent-runtime-claude",
   "crates/org-agent-runtime-codex",
   "crates/org-supervise",
@@ -71,11 +108,18 @@ default-members = [
   "crates/org-sync-proto",
   "apps/agentic-org-office",
   "crates/org-host",
+  "crates/org-host-auth",
+  "crates/org-host-release",
+  "crates/org-host-sqlite",
+  "crates/org-host-setup",
+  "crates/org-host-tls",
+  "crates/org-local-ingress",
   "apps/agentic-org",
   "apps/agent-os",
   "apps/agentic-org-web",
   "crates/org-cli-shell",
   "crates/org-backup",
+  "crates/org-doc-render",
 ]
 
 [workspace.package]
@@ -132,12 +176,30 @@ owo-colors = "=4.4.0"
 tabled = { version = "=0.22.0", default-features = false, features = ["std", "ansi"] }
 terminal_size = "=0.4.4"
 thiserror = "=2.0.21"
-# Attachment image sanitization (`crates/org-office` only; TASK-98.1, ADR-0037): pure-Rust
-# decoders and encoders for exactly PNG, JPEG, WebP and GIF. No default features: no C codecs,
-# no threads (rayon), no other formats.
+# Attachment image sanitization (`crates/org-media` `sanitize` feature; TASK-98.1, TASK-252, ADR-0037):
+# pure-Rust decoders and encoders for exactly PNG, JPEG, WebP and GIF. No default features: no C
+# codecs, no threads (rayon), no other formats.
 image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
 # Bounded inflate for attachment validation (PDF object streams, OOXML `[Content_Types].xml`).
 flate2 = { version = "=1.1.11", default-features = false, features = ["rust_backend"] }
+# Pure-Rust Markdown/HTML+CSS -> PDF renderer (`crates/org-doc-render` only; TASK-98.7).
+# Both `ironpress = "=1.7.0"` (`arrayref` BSD-2-Clause via `resvg`/`tiny-skia`) and full
+# `typst = "=0.15.1"` (BSD-2-Clause/0BSD/LLVM-exception + `quick-xml` RUSTSEC-2026-0194/0195)
+# fail unmodified `deny.toml`; we compose Typst's pure-Rust `pdf-writer` (MIT/Apache-2.0) with
+# `pulldown-cmark` (MIT) and workspace `scraper` + `image` behind `DocumentRenderer`.
+pdf-writer = "=0.15.0"
+pulldown-cmark = { version = "=0.13.6", default-features = false }
+# Host-only OTLP export (TASK-333.7, doc-115): the office emits through `org-observability`
+# (no SDK, no network); only the host links the SDK and a blocking HTTP client. No TLS
+# (loopback http only) and no `internal-logs`, so the exporter can't log into itself.
+tracing = { version = "=0.1.44", default-features = false, features = ["std"] }
+tracing-subscriber = { version = "=0.3.23", default-features = false, features = ["registry", "std"] }
+opentelemetry = { version = "=0.33.1", default-features = false, features = ["trace", "logs"] }
+opentelemetry_sdk = { version = "=0.33.1", default-features = false, features = ["trace", "logs"] }
+opentelemetry-appender-tracing = { version = "=0.33.1", default-features = false }
+# Built by the host itself so the exporters' transport ignores proxy variables.
+reqwest = { version = "=0.13.5", default-features = false, features = ["blocking"] }
+opentelemetry-otlp = { version = "=0.33.1", default-features = false, features = ["http-proto", "reqwest-blocking-client", "trace", "logs"] }
 toml = { version = "=1.2.3", default-features = false, features = ["std", "serde", "parse"] }
 
 # Debug builds keep line tables only: panics and backtraces still name every function, file

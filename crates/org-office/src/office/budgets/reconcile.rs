@@ -69,11 +69,13 @@ fn block_task_for_budget(office: &Office, task_id: &str) -> Result<(), OfficeErr
         match office.task_transition(
             office.owner.as_str(),
             TasksTransitionParams {
-                command_id: office.next_uuid_v7(),
+                command_id: office.mint_id().to_string(),
                 task: task_id.to_owned(),
                 expected_revision: inspected.task.revision,
                 status: TaskStatus::Blocked,
+                reason: None,
                 blocked_reason: Some("Budget reached".into()),
+                waiting_on_owner: None,
                 resolution: None,
                 note: Some("Task blocked because its budget was reached.".into()),
                 done_anyway_reason: None,
@@ -167,7 +169,7 @@ fn rotate_stop_intent_command(
     agg: &mut BudgetAggregate,
     intent: &mut PendingStopIntent,
 ) -> Result<(), OfficeError> {
-    intent.task_command_id = office.next_uuid_v7();
+    intent.task_command_id = office.mint_id().to_string();
     intent.task_command_fingerprint = None;
     agg.pending_stop = Some(intent.clone());
     if let Err(err) = save_budget_aggregate(office, agg)? {
@@ -250,7 +252,9 @@ fn execute_or_reconcile_stop_intent(
             task: intent.task_id.clone(),
             expected_revision: inspected.task.revision,
             status: TaskStatus::Cancelled,
+            reason: None,
             blocked_reason: None,
+            waiting_on_owner: None,
             resolution: Some(
                 intent
                     .reason

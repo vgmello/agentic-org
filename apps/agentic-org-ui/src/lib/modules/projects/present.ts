@@ -25,6 +25,7 @@ export type TabId =
 	| 'features'
 	| 'releases'
 	| 'docs'
+	| 'files'
 	| 'team'
 	| 'activity'
 	| 'conversations'
@@ -49,6 +50,7 @@ export interface ServedTabs {
 	features: boolean;
 	releases: boolean;
 	docs: boolean;
+	files?: boolean;
 	insights: boolean;
 	settings: boolean;
 }
@@ -59,6 +61,7 @@ export const SERVED: ServedTabs = {
 	features: true,
 	releases: true,
 	docs: true,
+	files: true,
 	insights: true,
 	settings: true
 };
@@ -66,7 +69,7 @@ export const SERVED: ServedTabs = {
 /**
  * The tab bar (Prototype Release 53728c05 + development-processes §4):
  * Overview, Activity, Work, Insights, Conversations, Team first; then any development process tabs,
- * Features and Releases when held (or no process) and not provided by the process, Docs, and Settings last.
+ * Features and Releases when held (or no process) and not provided by the process, Docs, Files, and Settings last.
  * Nothing about tabs is stored on the project.
  */
 export function projectTabs(
@@ -98,6 +101,7 @@ export function projectTabs(
 	if (served.releases && needsReleases)
 		tabs.push({ id: 'releases', label: 'Releases', path: 'releases' });
 	if (served.docs) tabs.push({ id: 'docs', label: 'Docs', path: 'docs' });
+	if (served.files) tabs.push({ id: 'files', label: 'Files', path: 'files' });
 	if (served.settings) tabs.push({ id: 'settings', label: 'Settings', path: 'settings' });
 	return tabs;
 }

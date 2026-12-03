@@ -26,7 +26,7 @@ export interface OfficeVersion {
 	id: string;
 	name: string;
 	role: 'hq' | 'satellite';
-	/** The machine or instance it runs on, as HQ names it: "This Mac", "build-box.local". */
+	/** The machine or instance it runs on, as HQ names it: "This computer", "build-box.local". */
 	host: string;
 	/**
 	 * The local name of the instance it runs in on that machine (`default` when it has none), or null when HQ doesn't

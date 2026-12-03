@@ -1,9 +1,12 @@
+use std::io::{Error, ErrorKind};
 use std::path::PathBuf;
 
 use org_client::ClientError;
 use org_proto::ErrorCode;
 
-use super::{map_client_error, read_binding_file_token, Binding, MAX_BINDING_FILE_BYTES};
+use super::{
+    map_client_error, map_connect_error, read_binding_file_token, Binding, MAX_BINDING_FILE_BYTES,
+};
 use crate::runtime::transport::hint_for;
 
 #[test]
@@ -19,6 +22,27 @@ fn a_timeout_says_to_retry_with_the_same_idempotency_key() {
 }
 
 #[test]
+fn a_socket_permission_failure_points_to_the_session_sandbox() {
+    let refusal = map_connect_error(
+        ClientError::Io(Error::new(ErrorKind::PermissionDenied, "private OS detail")),
+        None,
+    );
+    assert_eq!(refusal.code, ErrorCode::Unavailable);
+    assert_eq!(
+        refusal.message,
+        "Permission denied while opening the bound office connection."
+    );
+    assert!(refusal.hint.contains("session sandbox"));
+
+    let missing = map_connect_error(
+        ClientError::NotRunning(Error::from(ErrorKind::ConnectionRefused)),
+        None,
+    );
+    assert_eq!(missing.code, ErrorCode::NotFound);
+    assert!(missing.hint.contains("office is active"));
+}
+
+#[test]
 fn binding_debug_redacts_session_token() {
     let binding = Binding {
         socket: Some(PathBuf::from("/tmp/office.sock")),
@@ -27,6 +51,7 @@ fn binding_debug_redacts_session_token() {
         session_token: Some("super-secret-session-token".into()),
         agent_id: Some("0190a5d2-7c3e-7a01-8b2c-3d4e5f6071a1".into()),
         external_state: None,
+        ..Binding::default()
     };
     let rendered = format!("{binding:?}");
     assert!(
@@ -83,5 +108,72 @@ fn binding_file_refuses_dangling_links_directories_trailing_slashes_and_blank_fi
     assert_eq!(
         read_binding_file_token(full.to_str().unwrap()).map(|t| t.len()),
         Some(MAX_BINDING_FILE_BYTES as usize)
+    );
+}
+
+#[test]
+fn conflict_api_error_populates_retry_with_and_error_conflict() {
+    use org_proto::{ApiError, ConflictDetail, ConflictEvent, ConflictSummary};
+
+    let detail = ConflictDetail {
+        expected_revision: 2,
+        current_revision: 4,
+        changed_sections: vec!["title".into(), "checklist".into()],
+        events_since: vec![ConflictEvent {
+            revision: 3,
+            occurred_at: Some("2026-11-27T10:00:00.000Z".into()),
+            actor_kind: "employee".into(),
+            actor_id: None,
+            change: serde_json::json!({"type": "task_updated", "fields": ["title"]}),
+        }],
+        events_truncated: false,
+        omitted_events: 0,
+        reread_recommended: false,
+        current_summary: Some(ConflictSummary {
+            key: Some("T-A1".into()),
+            title: "Latest".into(),
+            status: "todo".into(),
+            priority: "normal".into(),
+            assignee_id: None,
+            assigned_team_id: None,
+            checklist_total: 1,
+            checklist_done: 0,
+            ac_total: 1,
+            ac_done: 0,
+            dod_total: 0,
+            dod_done: 0,
+            work_steps_total: 0,
+            work_steps_done: 0,
+            comment_count: 0,
+            watcher_count: 0,
+        }),
+    };
+    let refusal = map_client_error(ClientError::Api(ApiError::conflict(
+        "revision conflict: expected 2, current is 4",
+        detail.clone(),
+    )));
+    assert_eq!(refusal.code, ErrorCode::Conflict);
+    assert_eq!(
+        refusal
+            .retry_with
+            .as_ref()
+            .and_then(|m| m.get("if-match"))
+            .and_then(|v| v.as_u64()),
+        Some(4)
+    );
+    assert_eq!(refusal.conflict(), Some(&detail));
+    assert!(refusal.hint.contains("--if-match 4"), "{}", refusal.hint);
+    assert!(!refusal.hint.contains("re-inspect"), "{}", refusal.hint);
+
+    let mut reread = detail;
+    reread.reread_recommended = true;
+    let reread_refusal = map_client_error(ClientError::Api(ApiError::conflict(
+        "revision conflict: expected 2, current is 4",
+        reread,
+    )));
+    assert!(
+        reread_refusal.hint.contains("re-inspect"),
+        "{}",
+        reread_refusal.hint
     );
 }

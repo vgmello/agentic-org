@@ -101,12 +101,12 @@ test('UPD-1 to UPD-5: the instance, its update check, every office and how to up
 		'agentic-org upgrade --name default'
 	);
 	await expect(page.getByRole('heading', { level: 3, name: 'How to update' })).toBeVisible();
-	await expect(page.getByText('On the HQ machine (This Mac), run:')).toBeVisible();
+	await expect(page.getByText('On the HQ machine (This computer), run:')).toBeVisible();
 	await expect(page.getByTestId('upgrade-effects')).toContainText('You stay signed in.');
 
 	await expect(offices(page)).toHaveCount(4);
 	await expect(offices(page).nth(0)).toContainText('HQ');
-	await expect(offices(page).nth(0)).toContainText('This Mac · Version 0.2.0');
+	await expect(offices(page).nth(0)).toContainText('This computer · Version 0.2.0');
 	await expect(offices(page).nth(1)).toContainText('Build box');
 	await expect(offices(page).nth(1)).toContainText('Version 0.1.0');
 	await expect(offices(page).nth(1)).toContainText('Needs update');

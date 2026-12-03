@@ -1,37 +1,29 @@
 // The organization commands (crates/org-proto/src/org.rs): what the UI asks HQ to change. Every command
-// carries a client-made `command_id` (a ULID; a retry with the same id gets the same answer) and
-// client-made ids for anything it creates, and the `expected_version` of what it edits.
+// carries a client-made `command_id` (a retry with the same id gets the same answer) and the
+// `expected_version` of what it edits. HQ mints the id of anything a create makes and returns it.
 
-import { formatUuidV7 } from '$lib/platform/http/clock';
+import { newUuidV7 } from '$lib/platform/http/clock';
+import type { AppError } from '$lib/proto';
 
-const CROCKFORD = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
-
-/** A new ULID: 10 characters of time (ms) and 16 of randomness, in Crockford base32. */
-export function newId(now: number = Date.now(), random: () => number = Math.random): string {
-	let time = '';
-	for (let t = now, i = 0; i < 10; i++, t = Math.floor(t / 32)) time = CROCKFORD[t % 32] + time;
-	const bytes = new Uint8Array(16);
-	if (globalThis.crypto?.getRandomValues) globalThis.crypto.getRandomValues(bytes);
-	else bytes.forEach((_, i) => (bytes[i] = Math.floor(random() * 256)));
-	let rand = '';
-	for (const b of bytes) rand += CROCKFORD[b % 32];
-	return time + rand;
+/** The id HQ minted for a create; a completed create without one is refused rather than guessed. */
+export function createdId(id: string | undefined): string {
+	if (id) return id;
+	throw {
+		source: 'api',
+		code: 'unavailable',
+		message: "The change was made but its new ID wasn't returned. Refresh to see it."
+	} satisfies AppError;
 }
 
-/** A canonical lowercase UUIDv7 stable entity identifier accepted by the live organization gateway. */
-export function newStableId(now: number = Date.now()): string {
-	const bytes = new Uint8Array(10);
-	if (globalThis.crypto?.getRandomValues) globalThis.crypto.getRandomValues(bytes);
-	else bytes.forEach((_, i) => (bytes[i] = Math.floor(Math.random() * 256)));
-	return formatUuidV7(now, bytes);
-}
+/** A new lowercase UUIDv7: the client key or stable id format every office field takes. */
+export const newId = newUuidV7;
 
-import type { AgentProfile, AgentRuntime, AgentStatus, RunMode, Schedule } from '$lib/proto';
+import type { AgentProfile, AgentRuntime, AgentStatus, RunMode } from '$lib/proto';
 
 type C<M extends string, P> = { method: M; params: { command_id: string } & P };
 
 export type OrgCommand =
-	| C<'team.create', { team_id: string; name: string; owner_team_id?: string }>
+	| C<'team.create', { name: string; owner_team_id?: string }>
 	| C<'team.rename', { team_id: string; expected_version: number; name: string }>
 	| C<'team.move', { team_id: string; expected_version: number; owner_team_id?: string }>
 	| C<'team.set_lead', { team_id: string; expected_version: number; lead_member_id?: string }>
@@ -39,7 +31,7 @@ export type OrgCommand =
 	| C<'team.set_title', { membership_id: string; expected_version: number; title_in_team?: string }>
 	| C<
 			'member.add_person',
-			{ member_id: string; name: string; contact?: string; handle?: string; home_team_id?: string }
+			{ name: string; contact?: string; handle?: string; home_team_id?: string }
 	  >
 	| C<
 			'member.update_person',
@@ -92,10 +84,7 @@ export type OrgCommand =
 			'member.set_agent_status',
 			{ member_id: string; expected_version: number; status: AgentStatus }
 	  >
-	| C<
-			'member.set_run_mode',
-			{ member_id: string; expected_version: number; run_mode?: RunMode; schedule?: Schedule }
-	  >
+	| C<'member.set_run_mode', { member_id: string; expected_version: number; run_mode?: RunMode }>
 	| C<'member.offboard', { member_id: string; expected_version: number }>
 	| C<'project.add_team', { project_team_id: string; project_id: string; team_id: string }>
 	| C<
@@ -159,10 +148,9 @@ export function withoutNulls<T extends OrgCommand | OrgCommandInput>(command: T)
 	const clean = (o: Record<string, unknown>) =>
 		Object.fromEntries(Object.entries(o).filter(([, v]) => v !== null));
 	const params = clean(command.params as Record<string, unknown>);
-	// An agent's profile (member.add_agent) and a schedule are nested: their nulls mean "not given" too.
-	for (const key of ['profile', 'schedule'])
-		if (params[key] && typeof params[key] === 'object')
-			params[key] = clean(params[key] as Record<string, unknown>);
+	// An agent's profile (member.add_agent) is nested: its nulls mean "not given" too.
+	if (params.profile && typeof params.profile === 'object')
+		params.profile = clean(params.profile as Record<string, unknown>);
 	return { ...command, params } as T;
 }
 

@@ -12,13 +12,17 @@ use org_office::Office;
 use org_proto::tasks::{TaskInspectResult, TasksChecklistAddParams, TasksCommentParams};
 use org_store::{DurablePath, Files};
 
-use super::org_event_bursts::{create_task, files_of, fixture, hq_events_after, sat_position};
+use super::org_event_bursts::{
+    create_task, files_of, fixture, hq_events_after, publish_hq_journal, sat_position,
+};
+use crate::federation::testkit::PersistentOutboxPass;
 use crate::federation::SatelliteSyncSession;
+use crate::federation_stream::SatSyncWake;
 
 fn add_step(office: &Office, actor: &str, task: &str, text: &str) -> String {
-    let step = office.next_uuid_v7();
+    let step = office.mint_id().to_string();
     let params: TasksChecklistAddParams = serde_json::from_value(serde_json::json!({
-        "command_id": office.next_uuid_v7(), "task": task,
+        "command_id": office.mint_id().to_string(), "task": task,
         "step_id": step, "text": text, "required": false,
     }))
     .unwrap();
@@ -27,9 +31,9 @@ fn add_step(office: &Office, actor: &str, task: &str, text: &str) -> String {
 }
 
 fn comment(office: &Office, actor: &str, task: &str, text: &str) -> String {
-    let comment = office.next_uuid_v7();
+    let comment = office.mint_id().to_string();
     let params: TasksCommentParams = serde_json::from_value(serde_json::json!({
-        "command_id": office.next_uuid_v7(), "task": task,
+        "command_id": office.mint_id().to_string(), "task": task,
         "comment_id": comment, "body_markdown": text,
     }))
     .unwrap();
@@ -69,7 +73,7 @@ fn a_paged_snapshot_brings_an_hq_tasks_child_only_history_past_the_satellites() 
         comment(&f.hq, &f.owner, &task, "Before"),
     ];
     // Committed changes are published once flushed.
-    f.hq.sync_store().unwrap();
+    publish_hq_journal(&f.hq);
     let mut session = SatelliteSyncSession::connect(Arc::clone(&f.sat)).unwrap();
     session.pull_org_events().unwrap();
     assert_eq!(inspect(&f.sat, &task).task.revision, 3);
@@ -81,7 +85,7 @@ fn a_paged_snapshot_brings_an_hq_tasks_child_only_history_past_the_satellites() 
     ];
     f.hq.sync_store().unwrap();
     session
-        .sync_initial_snapshot(&f.sat.next_uuid_v7())
+        .sync_initial_snapshot(&f.sat.mint_id().to_string())
         .expect("the snapshot applies");
 
     assert_eq!(inspect(&f.sat, &task).task.revision, 5);
@@ -153,5 +157,144 @@ fn an_hq_echo_of_a_child_only_change_never_rewrites_a_later_local_one() {
     session.pull_org_events().unwrap();
     assert_eq!(children(&f.hq, &task).0, both);
     assert_eq!(inspect(&f.hq, &task).task.revision, 3);
+    f.server.stop();
+}
+
+/// The satellite's work-publication consumer.
+const WORK_CONSUMER: &str = "org-sync-work-outbox";
+
+/// Replaces a consumer's watermark file with a directory, so every watermark write fails
+/// until [`Self::restore`]. The in-memory watermark stays where it was.
+struct BlockedWatermark {
+    file: std::path::PathBuf,
+    saved: std::path::PathBuf,
+}
+
+impl BlockedWatermark {
+    fn new(office: &Office, consumer: &str) -> Self {
+        let file = office
+            .durable_root()
+            .join("recovery/offices")
+            .join(&office.info().office_id)
+            .join("journals/acceptance")
+            .join(office.journal_incarnation())
+            .join("consumers")
+            .join(format!("{consumer}.json"));
+        let saved = file.with_extension("w08-saved");
+        std::fs::rename(&file, &saved).unwrap();
+        std::fs::create_dir(&file).unwrap();
+        Self { file, saved }
+    }
+
+    fn restore(self) {
+        std::fs::remove_dir(&self.file).unwrap();
+        std::fs::rename(&self.saved, &self.file).unwrap();
+    }
+}
+
+#[test]
+fn work_flush_surfaces_native_publication_failure_before_transport_and_retries() {
+    let f = fixture("Publication Failure", 53);
+    let sat_team = f.sat.org_snapshot().unwrap().teams[0].id.clone();
+    super::org_event_bursts::publish_satellite_journal(&f.sat);
+    let consumer = WORK_CONSUMER;
+    let before = f.sat.register_replication_consumer(consumer).unwrap();
+    let mut session = SatelliteSyncSession::connect(Arc::clone(&f.sat)).unwrap();
+    // Block before the write: a task write publishes inline once its entry is confirmed.
+    let blocked = BlockedWatermark::new(&f.sat, consumer);
+    let task = create_task(&f.sat, &f.owner, &sat_team, "Retry publication");
+    f.sat.sync_store().unwrap();
+    assert!(f.sat.has_pending_replication_publication());
+    let failure = session.flush_work_outbox();
+    blocked.restore();
+
+    assert!(failure
+        .unwrap_err()
+        .contains("failed publishing satellite work outbox"));
+    assert_eq!(
+        f.sat.store_for_test().consumer_watermark(consumer),
+        Some(before)
+    );
+    assert!(f.sat.has_pending_replication_publication());
+    assert!(f.hq.task_inspect(&task).unwrap().is_err());
+
+    // Publication may have reached durable replication storage before the failed
+    // consumer write. Retry must reuse its marker, then transmit the task once.
+    assert_eq!(session.flush_work_outbox().unwrap(), 1);
+    assert_eq!(inspect(&f.hq, &task).task.id, task);
+    f.server.stop();
+}
+
+#[test]
+fn a_persistent_session_keeps_sending_queued_work_while_publication_fails() {
+    let f = fixture("Persistent Publication", 55);
+    let sat_team = f.sat.org_snapshot().unwrap().teams[0].id.clone();
+    let queued = create_task(&f.sat, &f.owner, &sat_team, "Queued before the failure");
+    // Published through the boundary, the task waits in the work outbox, not yet sent.
+    super::org_event_bursts::publish_satellite_journal(&f.sat);
+    assert!(f.hq.task_inspect(&queued).unwrap().is_err());
+    let mut session = SatelliteSyncSession::connect(Arc::clone(&f.sat)).unwrap();
+    let wake = SatSyncWake::default();
+    let mut pass = PersistentOutboxPass::new(&wake);
+
+    let blocked = BlockedWatermark::new(&f.sat, WORK_CONSUMER);
+    let later = create_task(
+        &f.sat,
+        &f.owner,
+        &sat_team,
+        "Written while publication fails",
+    );
+    f.sat.sync_store().unwrap();
+    let result = pass.run(&mut session, &f.sat, &wake);
+    blocked.restore();
+    // The failure is local: the session survives and the queued task still reaches HQ.
+    result.expect("a work publication failure must not end the session");
+    assert_eq!(inspect(&f.hq, &queued).task.id, queued);
+    assert!(f.sat.has_pending_replication_publication());
+
+    // A wake retries publication at once instead of after the backoff: the watermark
+    // reaches the confirmed journal, and the later task is on HQ.
+    wake.notify();
+    pass.run(&mut session, &f.sat, &wake).unwrap();
+    assert!(!f.sat.has_pending_replication_publication());
+    assert_eq!(inspect(&f.hq, &later).task.id, later);
+    f.server.stop();
+}
+
+#[test]
+fn a_full_work_outbox_holds_publication_back_until_hq_acknowledges_work() {
+    let f = fixture("Outbox Backpressure", 54);
+    let sat_team = f.sat.org_snapshot().unwrap().teams[0].id.clone();
+    super::org_event_bursts::publish_satellite_journal(&f.sat);
+    let max = org_sync::work::MAX_PENDING;
+    let codec = org_sync_proto::Codec::new("org.native.changes", 1).unwrap();
+    let filler: Vec<Arc<[u8]>> = (0..max).map(|_| Arc::from(&b"x"[..])).collect();
+    let queued = f
+        .sat
+        .replication()
+        .publish_satellite_work_entries(codec, "filler", filler, "filler-incarnation", 1, 0)
+        .unwrap();
+    assert_eq!(queued, max);
+
+    let task = create_task(&f.sat, &f.owner, &sat_team, "Waits for room");
+    f.sat.sync_store().unwrap();
+    // A full outbox is backpressure, not a publication error: nothing is published and
+    // the consumer watermark stays before the task, so a later tick publishes it.
+    assert!(f.sat.has_pending_replication_publication());
+    assert_eq!(f.sat.sync_satellite_work_outbox().unwrap(), 0);
+    let outbox = f.sat.replication().load_work_outbox().unwrap();
+    assert_eq!(outbox.pending().len(), max);
+    assert!(f.sat.has_pending_replication_publication());
+
+    // Once HQ has acknowledged the queue there is room, and the next tick publishes the task.
+    f.sat
+        .replication()
+        .ack_work_through(outbox.last_seq())
+        .unwrap();
+    assert_eq!(f.sat.sync_satellite_work_outbox().unwrap(), 1);
+    assert!(!f.sat.has_pending_replication_publication());
+    let outbox = f.sat.replication().load_work_outbox().unwrap();
+    assert_eq!(outbox.pending().len(), 1);
+    assert_eq!(outbox.pending()[0].record_id, task);
     f.server.stop();
 }

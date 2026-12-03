@@ -5,7 +5,9 @@
   Reopen (requires note), and Block (requires reason).
 -->
 <script lang="ts">
+	import { tick } from 'svelte';
 	import { toast } from 'svelte-sonner';
+	import { focusIsFree } from '$lib/components/focus';
 	import { toAppError } from '$lib/proto';
 	import { Button } from '$lib/components/ui/button';
 	import {
@@ -44,7 +46,7 @@
 		initialCloseKind?: CloseAs['as'];
 		reopenOpen: boolean;
 		blockOpen: boolean;
-		onchanged: () => void;
+		onchanged: () => unknown;
 	} = $props();
 
 	const uid = $props.id();
@@ -66,28 +68,32 @@
 	let blockBusy = $state(false);
 	let blockError = $state<string | undefined>();
 
-	$effect(() => {
-		if (closeOpen) {
-			closeKind = initialCloseKind;
-			duplicateRef = '';
-			closeReason = '';
-			closeError = undefined;
-		}
-	});
+	function resetCloseOnOpen() {
+		closeKind = initialCloseKind;
+		duplicateRef = '';
+		closeReason = '';
+		closeError = undefined;
+	}
 
-	$effect(() => {
-		if (reopenOpen) {
-			reopenNote = '';
-			reopenError = undefined;
-		}
-	});
+	function resetReopenOnOpen() {
+		reopenNote = '';
+		reopenError = undefined;
+	}
 
-	$effect(() => {
-		if (blockOpen) {
-			blockReason = task.blockedReason ?? '';
-			blockError = undefined;
-		}
-	});
+	function resetBlockOnOpen() {
+		blockReason = task.blockedReason ?? '';
+		blockError = undefined;
+	}
+
+	// The status select or the dialog's opener can leave the page after the reload; never leave focus on <body> (UI #9).
+	async function changedThenFocus() {
+		await onchanged();
+		await tick();
+		if (!focusIsFree()) return;
+		const select = document.querySelector<HTMLElement>('[data-testid="detail-status-select"]');
+		if (select) select.focus();
+		else document.querySelector<HTMLElement>('#work-detail-heading, #work-detail-title')?.focus();
+	}
 
 	async function submitClose(event: SubmitEvent) {
 		event.preventDefault();
@@ -127,7 +133,7 @@
 			});
 			closeOpen = false;
 			toast.success(`Closed ${task.ref}.`);
-			onchanged();
+			void changedThenFocus();
 		} catch (e) {
 			closeError = toAppError(e).message;
 		} finally {
@@ -152,7 +158,7 @@
 			});
 			reopenOpen = false;
 			toast.success(`Reopened ${task.ref}.`);
-			onchanged();
+			void changedThenFocus();
 		} catch (e) {
 			reopenError = toAppError(e).message;
 		} finally {
@@ -178,7 +184,7 @@
 			});
 			blockOpen = false;
 			toast.success(`Marked ${task.ref} as Blocked.`);
-			onchanged();
+			void changedThenFocus();
 		} catch (e) {
 			blockError = toAppError(e).message;
 		} finally {
@@ -189,7 +195,10 @@
 
 <!-- Close as… modal -->
 <Dialog bind:open={closeOpen} onOpenChange={(n) => !n && closeBusy && (closeOpen = true)}>
-	<DialogContent class="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-md">
+	<DialogContent
+		onOpenAutoFocus={resetCloseOnOpen}
+		class="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-md"
+	>
 		<DialogHeader>
 			<DialogTitle text="Close {task.ref}" />
 			<DialogDescription>
@@ -264,7 +273,10 @@
 
 <!-- Reopen modal -->
 <Dialog bind:open={reopenOpen} onOpenChange={(n) => !n && reopenBusy && (reopenOpen = true)}>
-	<DialogContent class="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-md">
+	<DialogContent
+		onOpenAutoFocus={resetReopenOnOpen}
+		class="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-md"
+	>
 		<DialogHeader>
 			<DialogTitle text="Reopen {task.ref}" />
 			<DialogDescription>
@@ -302,7 +314,10 @@
 
 <!-- Block modal -->
 <Dialog bind:open={blockOpen} onOpenChange={(n) => !n && blockBusy && (blockOpen = true)}>
-	<DialogContent class="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-md">
+	<DialogContent
+		onOpenAutoFocus={resetBlockOnOpen}
+		class="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-md"
+	>
 		<DialogHeader>
 			<DialogTitle text="Block {task.ref}" />
 			<DialogDescription>Explain what is blocking this work.</DialogDescription>

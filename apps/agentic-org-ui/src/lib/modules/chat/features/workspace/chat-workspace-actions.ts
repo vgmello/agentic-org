@@ -6,6 +6,7 @@ import {
 	turnForm,
 	type ChatContext,
 	type ChatMessage,
+	type ChatState,
 	type CommandEnv,
 	type CommandForm,
 	type Conversation,
@@ -28,6 +29,7 @@ export interface ChatActionDeps {
 	getOrganizationId: () => string;
 	getSend: () => ReturnType<typeof sender>;
 	getCtx: () => ChatContext;
+	getChatState?: () => ChatState | undefined;
 	getEnv: () => CommandEnv;
 	getOfficeRunning: () => boolean;
 	getListEl: () => HTMLElement | undefined;
@@ -37,6 +39,7 @@ export interface ChatActionDeps {
 	removePending: (key: number) => void;
 	openCommandForm: (form: CommandForm | { error: string }) => boolean;
 	onTurnHeld: (messageId: string, opener: HTMLElement) => void;
+	onSelectConversation?: (id: string) => void;
 }
 
 export function createChatMessageActions(deps: ChatActionDeps) {
@@ -95,11 +98,17 @@ export function createChatMessageActions(deps: ChatActionDeps) {
 
 	async function submit(
 		text: string,
-		options: { alsoInChannel: boolean; attachments: string[]; asMessage?: boolean },
+		options: {
+			alsoInChannel: boolean;
+			attachments: string[];
+			attachmentIds?: string[];
+			attachmentMeta?: ChatMessage['attachment_meta'];
+			asMessage?: boolean;
+		},
 		c: Conversation,
 		thread?: string
 	): Promise<boolean> {
-		const slash = options.asMessage ? undefined : parseSlash(text);
+		const slash = options.asMessage || text.trim() === '' ? undefined : parseSlash(text);
 		if (slash) {
 			if (!slash.ok) {
 				toast.error(slash.message);
@@ -115,6 +124,8 @@ export function createChatMessageActions(deps: ChatActionDeps) {
 			also_in_channel: thread && options.alsoInChannel ? true : undefined,
 			body: text.trim(),
 			attachments: options.attachments,
+			attachment_ids: options.attachmentIds?.length ? options.attachmentIds : undefined,
+			attachment_meta: options.attachmentMeta?.length ? options.attachmentMeta : undefined,
 			status: 'sending'
 		});
 		void deliver(pushed);
@@ -151,7 +162,12 @@ export function createChatMessageActions(deps: ChatActionDeps) {
 
 	async function answer(
 		m: ChatMessage,
-		a: { option_id?: string; text?: string; answers?: QuestionAnswer[] }
+		a: {
+			option_id?: string;
+			text?: string;
+			answers?: QuestionAnswer[];
+			attachment_ids?: readonly string[];
+		}
 	) {
 		const origin = document.activeElement;
 		const area = origin?.closest('[data-focus-scope]');
@@ -189,6 +205,26 @@ export function createChatMessageActions(deps: ChatActionDeps) {
 		}
 	};
 
+	const openDm = async (memberId: string) => {
+		const owner = deps.getCtx().owner;
+		const existing = deps
+			.getChatState?.()
+			?.conversations.find(
+				(c) =>
+					c.kind === 'dm' &&
+					c.members.length === 2 &&
+					c.members.includes(owner) &&
+					c.members.includes(memberId)
+			);
+		if (existing) {
+			deps.onSelectConversation?.(existing.id);
+			return;
+		}
+		if (!deps.getOfficeRunning()) return;
+		const accepted = await act({ method: 'dm.open', members: [memberId] });
+		if (accepted?.conversation_id) deps.onSelectConversation?.(accepted.conversation_id);
+	};
+
 	return {
 		act,
 		deliver,
@@ -204,7 +240,8 @@ export function createChatMessageActions(deps: ChatActionDeps) {
 		handBack,
 		withdraw,
 		removeMember,
-		archiveChannel
+		archiveChannel,
+		openDm
 	};
 }
 

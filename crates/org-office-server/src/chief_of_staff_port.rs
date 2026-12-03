@@ -64,7 +64,13 @@ impl ChiefOfStaffPort for ChiefOfStaffGate {
         if self.chief_of_staff_id()? != Some(member) {
             return Ok(None);
         }
-        let caller_id = self.sessions.bindings().acting_for_caller_id(member);
+        let partition = self.sessions.bindings().partition(member);
+        let caller_id = partition
+            .as_ref()
+            .and_then(|p| p.caller_id().map(str::to_owned));
+        let dm_sender_id = partition
+            .as_ref()
+            .and_then(|p| p.dm_sender_id().map(str::to_owned));
         let caller = match caller_id.as_deref() {
             Some(caller) => self.office.caller_authority(caller).map_err(|error| {
                 crate::logged("chief_of_staff.caller_authority", &error);
@@ -72,7 +78,11 @@ impl ChiefOfStaffPort for ChiefOfStaffGate {
             })?,
             None => org_office::CallerAuthority::default(),
         };
-        Ok(Some(Delegation { caller_id, caller }))
+        Ok(Some(Delegation {
+            caller_id,
+            caller,
+            dm_sender_id,
+        }))
     }
 
     fn caller_may_hire_into(&self, caller: &str, team_id: &str) -> Result<bool, ApiError> {
@@ -116,6 +126,13 @@ impl ChiefOfStaffPort for ChiefOfStaffGate {
                 crate::logged("chief_of_staff.message_conversation", &error);
                 unavailable()
             })
+    }
+
+    fn ask_parties(&self, message_id: &str) -> Result<Option<(String, String)>, ApiError> {
+        self.office.ask_parties(message_id).map_err(|error| {
+            crate::logged("chief_of_staff.ask_parties", &error);
+            unavailable()
+        })
     }
 
     fn attachment_conversation(&self, attachment_id: &str) -> Result<Option<String>, ApiError> {

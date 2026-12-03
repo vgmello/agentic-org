@@ -16,6 +16,9 @@ use super::args::{config, parse_args, Build};
 /// process ends at once (`org_host::stop`).
 pub(super) const STOP_LIMIT: Duration = Duration::from_millis(2400);
 
+/// How long the stop waits for batched telemetry to leave.
+const TELEMETRY_FLUSH: Duration = Duration::from_millis(250);
+
 /// What a `serve` run did.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Served {
@@ -49,6 +52,8 @@ pub(super) fn run_as(
     org_platform::process::owner_only_umask();
     // Before any thread exists, so every thread inherits the mask.
     let signals = ShutdownSignals::block().map_err(|e| format!("blocking signals: {e}"))?;
+    // After the mask, so the exporter's threads inherit it; unset, nothing is installed.
+    let telemetry = org_host::observability::start_from_env();
     let registered = args.name.is_some() || args.setup.is_some();
     let name = args.name.clone();
     let setup = args.setup.clone();
@@ -88,7 +93,7 @@ pub(super) fn run_as(
             org_host::stop::end_process(&line)
         },
     )?;
-    serve_until_stopped(
+    let served = serve_until_stopped(
         &stop,
         // The foreground mode: set the instance up from the file if it is not set up yet.
         // Its report goes to standard output; a reader that went away (`| head`) does not
@@ -104,15 +109,18 @@ pub(super) fn run_as(
         |held| {
             config.browser_listener = held;
             if registered {
-                Host::start_registered(config, name.as_deref())
+                org_host_sqlite::start_registered(config, name.as_deref())
             } else {
                 Host::start(config)
             }
             .map_err(|e| e.to_string())
         },
         Host::shutdown_from,
-    )
-    .map(|()| Served::Stopped)
+    );
+    if let Some(telemetry) = telemetry {
+        telemetry.shutdown(TELEMETRY_FLUSH);
+    }
+    served.map(|()| Served::Stopped)
 }
 
 /// What `serve` does once its stop is watched: `setup` (the foreground mode's, or nothing),

@@ -14,6 +14,7 @@
 use std::{
     collections::{BTreeMap, VecDeque},
     io,
+    num::NonZeroUsize,
     ops::Range,
     path::{Path, PathBuf},
     sync::{
@@ -317,6 +318,50 @@ impl Journal {
                 return Err(JournalError::MissingPredecessor { ordinal: expected });
             }
             expected = expected.saturating_add(1);
+        }
+        Ok(entries)
+    }
+
+    /// One contiguous page after `ordinal`, through at most `through` and the flushed
+    /// boundary. Seeks in retained history before cloning at most `max_entries` entries.
+    ///
+    /// `max_bytes` budgets stored frames. A first entry larger than that budget is returned
+    /// alone so a valid entry cannot stall catch-up; every entry is at most [`MAX_ENTRY_BYTES`].
+    /// A required entry missing from retention is an error, including an empty retained tail.
+    pub fn after_contiguous_batch(
+        &self,
+        ordinal: u64,
+        through: u64,
+        max_entries: NonZeroUsize,
+        max_bytes: NonZeroUsize,
+    ) -> Result<Vec<Arc<Entry>>, JournalError> {
+        let inner = self.inner();
+        let through = through.min(inner.flushed);
+        if ordinal >= through {
+            return Ok(Vec::new());
+        }
+        let start = inner
+            .retained
+            .partition_point(|entry| entry.ordinal() <= ordinal);
+        let mut retained = inner.retained.range(start..);
+        let mut expected = ordinal + 1;
+        let mut entries = Vec::new();
+        let mut bytes = 0usize;
+        while entries.len() < max_entries.get() {
+            let entry = retained
+                .next()
+                .filter(|entry| entry.ordinal() == expected)
+                .ok_or(JournalError::MissingPredecessor { ordinal: expected })?;
+            let next_bytes = bytes.saturating_add(entry.stored().len());
+            if !entries.is_empty() && next_bytes > max_bytes.get() {
+                break;
+            }
+            entries.push(Arc::clone(entry));
+            bytes = next_bytes;
+            if expected == through || bytes >= max_bytes.get() {
+                break;
+            }
+            expected += 1;
         }
         Ok(entries)
     }

@@ -5,7 +5,7 @@
 use crate::instructions::{cited_command_lines, verify_command_references};
 
 fn problems(text: &str) -> Vec<String> {
-    verify_command_references(text, &org_agent_cli::table())
+    verify_command_references(text, &org_command_catalogue::table())
 }
 
 fn assert_fails(text: &str, why: &str) {
@@ -30,10 +30,10 @@ fn the_four_audited_inaccuracies_fail_the_guard() {
         "`agent-os msg ask --prompt <text> --subject <text>`",
         "`to` is required",
     );
-    // `task transition` takes --blocked-reason, and requires --if-match.
+    // `task transition` takes --reason (and aliases --blocked-reason/--note), never --why, and requires --if-match.
     assert_fails(
-        "`agent-os task transition --task <ref> --status blocked --reason <text> --if-match <rev>`",
-        "--reason is not a flag of `task transition`",
+        "`agent-os task transition --task <ref> --status blocked --why <text> --if-match <rev>`",
+        "--why is not a flag of `task transition`",
     );
     assert_fails(
         "`agent-os task transition --task <ref> --status <status>`",
@@ -47,17 +47,28 @@ fn the_four_audited_inaccuracies_fail_the_guard() {
     // Their corrections hold.
     for good in [
         "`agent-os channel summarize --channel <ch> --question <text>`",
-        "`agent-os task transition --task <ref> --status blocked --blocked-reason <text> --if-match <rev>`",
-        r#"`agent-os msg ask --to @<handle> --json '{"questions":[{"id":"q1","question_type":"yes_no","prompt":"Ship?"}]}'`"#,
+        "`agent-os task transition --task <ref> --status blocked --reason <text> --if-match <rev>`",
+        "`agent-os task transition --task <ref> --status blocked --blocked-reason <text> --waiting-on owner --if-match <rev>`",
+        r#"`agent-os msg ask --to @<handle> --input-json '{"questions":[{"id":"q1","question_type":"yes_no","prompt":"Ship?"}]}'`"#,
         "`agent-os msg ask --to @<handle> --prompt <text> --question-type choice --option <id>=<label> --default-value <id>`",
         "`agent-os member set-hiring --member <id> --allow --if-match <rev>`",
         "`agent-os process create --kind standard --title <t> --non-overridable --input-file <path>`",
-        "`agent-os boot --format yaml`",
-        "`agent-os instructions overview --offline`",
+        "`agent-os context --format yaml`",
+        "`agent-os session context --offline`",
         "`agent-os team create --name <name> --dry-run`",
     ] {
         assert!(problems(good).is_empty(), "{good}: {:#?}", problems(good));
     }
+    // Legacy `boot` and `instructions overview` shorthands are removed cleanly (zero shims).
+    assert_fails("`agent-os boot --format yaml`", "`boot` is not a resource");
+    assert_fails(
+        "`agent-os instructions overview --offline`",
+        "`instructions` is not a resource",
+    );
+    assert_fails(
+        "`agent-os session boot --offline`",
+        "`session boot` is not a command",
+    );
 }
 
 #[test]
@@ -117,7 +128,7 @@ agent-os msg inbox --state unread | head -5
 not a command line
 ```
 ";
-    let cited = cited_command_lines(text, &org_agent_cli::table());
+    let cited = cited_command_lines(text, &org_command_catalogue::table());
     assert_eq!(cited.len(), 7, "{cited:#?}");
     assert!(
         !cited
@@ -166,7 +177,7 @@ fn aliases_help_grammar_and_attach_are_understood() {
 fn json_placeholders_keep_every_key_and_type_so_unknown_fields_and_wrong_types_fail() {
     // A placeholder leaf never hides the field it sits in.
     assert_fails(
-        r#"`agent-os task list --json '{"nonexistent":"<x>"}'`"#,
+        r#"`agent-os task list --input-json '{"nonexistent":"<x>"}'`"#,
         "`nonexistent` is not a field",
     );
     assert_fails(
@@ -174,16 +185,16 @@ fn json_placeholders_keep_every_key_and_type_so_unknown_fields_and_wrong_types_f
         "`nonexistent` is not a field",
     );
     assert_fails(
-        r#"`agent-os task list --json='{"status":"<s>","bogus":{"deep":"<x>"}}'`"#,
+        r#"`agent-os task list --input-json='{"status":"<s>","bogus":{"deep":"<x>"}}'`"#,
         "`bogus` is not a field",
     );
     // A literal of the wrong type still fails next to placeholders.
     assert_fails(
-        r#"`agent-os task list --json '{"status":"finished","query":"<q>"}'`"#,
+        r#"`agent-os task list --input-json '{"status":"finished","query":"<q>"}'`"#,
         "`status` must be one of",
     );
     assert_fails(
-        r#"`agent-os msg wait --json '{"timeout_ms":"many"}'`"#,
+        r#"`agent-os msg wait --input-json '{"timeout_ms":"many"}'`"#,
         "`timeout_ms` must be a whole number",
     );
     assert_fails(
@@ -192,14 +203,14 @@ fn json_placeholders_keep_every_key_and_type_so_unknown_fields_and_wrong_types_f
     );
     // JSON that is not JSON is not waved through either.
     assert_fails(
-        "`agent-os msg wait --json '{\"timeout_ms\": <n>}'`",
-        "--json",
+        "`agent-os msg wait --input-json '{\"timeout_ms\": <n>}'`",
+        "--input-json",
     );
     // Placeholder leaves become values of their declared types; a bare placeholder is `{}`.
     for good in [
-        r#"`agent-os task list --json '{"status":"<status>","exclude_status":["<status>"],"labels":["<label>"]}'`"#,
-        r#"`agent-os task list --json '{"labels":"<labels>","label_match":"<mode>"}'`"#,
-        "`agent-os task list --json '<json>'`",
+        r#"`agent-os task list --input-json '{"status":"<status>","exclude_status":["<status>"],"labels":["<label>"]}'`"#,
+        r#"`agent-os task list --input-json '{"labels":"<labels>","label_match":"<mode>"}'`"#,
+        "`agent-os task list --input-json '<json>'`",
         "```text\n{\"command\":\"msg wait\",\"input\":{\"timeout_ms\":\"<n>\"}}\n```",
     ] {
         assert!(problems(good).is_empty(), "{good}: {:#?}", problems(good));
@@ -262,14 +273,14 @@ fn attach_lines_are_held_to_the_rules_session_attach_applies_first() {
     }
     // A value that looks like a flag stays that option's value, as attach passes it inline.
     assert_fails(
-        "```text\n{\"command\":\"boot\",\"options\":{\"offline\":\"--format=yaml\"}}\n```",
+        "```text\n{\"command\":\"context\",\"options\":{\"offline\":\"--format=yaml\"}}\n```",
         "yes-or-no",
     );
     // Scalars and booleans become flags as attach makes them; a JSON example without
     // `command` is not an attach line.
     for good in [
         "```text\n{\"command\":\"task list\",\"options\":{\"status\":\"todo\",\"exclude_status\":\"done\",\"format\":\"json\",\"limit\":null}}\n```",
-        "```text\n{\"command\":\"boot\",\"options\":{\"offline\":true}}\n```",
+        "```text\n{\"command\":\"context\",\"options\":{\"offline\":true}}\n```",
         "```text\n{\"questions\":[{\"id\":\"q1\"}]}\n```",
     ] {
         assert!(problems(good).is_empty(), "{good}: {:#?}", problems(good));

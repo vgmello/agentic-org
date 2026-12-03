@@ -44,7 +44,7 @@ pub trait RuntimeView {
     fn runtime_of(&self, member_id: &str) -> Option<MemberRuntime>;
 }
 
-/// Nothing is live: everyone reads as offline (or asleep, for an on-call or scheduled agent).
+/// Nothing is live: people read as offline; agents read as available, or paused.
 pub struct NothingLive;
 
 impl RuntimeView for NothingLive {
@@ -76,9 +76,9 @@ pub fn handle_of(member: &Member) -> Option<String> {
     }
 }
 
-/// The comparison key of a handle: the lower-cased handle/messaging_name, or name key of
-/// a person.
-fn handle_key(member: &Member) -> Option<String> {
+/// The comparison key of a stored handle. Bare addressing also accepts
+/// the historical name key for people who have no handle.
+fn handle_key(member: &Member, allow_person_name: bool) -> Option<String> {
     if let Some(handle) = member
         .handle
         .as_deref()
@@ -93,7 +93,8 @@ fn handle_key(member: &Member) -> Option<String> {
     match (&member.kind, &member.agent) {
         (MemberKind::Agent, Some(agent)) => Some(agent.messaging_name.to_lowercase()),
         (MemberKind::Agent, None) => None,
-        _ => Some(name_key(&member.name)),
+        _ if allow_person_name => Some(name_key(&member.name)),
+        _ => None,
     }
 }
 
@@ -111,7 +112,8 @@ pub struct AmbiguousHandle;
 
 /// The member `id_or_handle` names, as messaging addresses them (the input is trimmed, as HQ
 /// compares handles trimmed): `owner` (any case) first, then an exact id, then a handle ignoring
-/// case. The member is returned as stored, an offboarded agent included (its handle stays
+/// case. An explicit `@handle` matches only an actual handle. The member is returned as stored,
+/// an offboarded agent included (its handle stays
 /// reserved): the caller decides what a status means. `office` is reserved and names no one.
 /// `Err` when two members have the handle.
 pub fn resolve_member<'a>(
@@ -119,6 +121,15 @@ pub fn resolve_member<'a>(
     id_or_handle: &str,
 ) -> Result<Option<&'a Member>, AmbiguousHandle> {
     let wanted = trim_address(id_or_handle);
+    if let Some(handle) = wanted.strip_prefix('@') {
+        if handle.is_empty()
+            || handle.eq_ignore_ascii_case(OWNER_HANDLE)
+            || handle.eq_ignore_ascii_case(OFFICE_HANDLE)
+        {
+            return Ok(None);
+        }
+        return resolve_handle(snapshot, handle, false);
+    }
     if wanted.eq_ignore_ascii_case(OWNER_HANDLE) {
         // Two owners cannot be told apart: fail closed rather than pick one.
         let mut owners = snapshot.members.iter().filter(|m| m.owner);
@@ -133,12 +144,19 @@ pub fn resolve_member<'a>(
     if let Some(by_id) = snapshot.members.iter().find(|m| m.id == wanted) {
         return Ok(Some(by_id));
     }
-    // Compared as stored handles are keyed (lower-cased); `wanted` is already trimmed.
+    resolve_handle(snapshot, wanted, true)
+}
+
+fn resolve_handle<'a>(
+    snapshot: &'a OrgSnapshot,
+    wanted: &str,
+    allow_person_name: bool,
+) -> Result<Option<&'a Member>, AmbiguousHandle> {
     let key = wanted.to_lowercase();
     let mut named = snapshot
         .members
         .iter()
-        .filter(|m| handle_key(m).is_some_and(|k| k == key));
+        .filter(|m| handle_key(m, allow_person_name).is_some_and(|k| k == key));
     match (named.next(), named.next()) {
         (found, None) => Ok(found),
         (_, Some(_)) => Err(AmbiguousHandle),

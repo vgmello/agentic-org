@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
+import { EventStreamError } from '../http/errors';
 import {
-	EventStreamError,
 	type createEventStreamClient,
 	type EventStreamOpenRequest,
 	type EventStreamResult,
@@ -66,7 +66,7 @@ describe('createEventStreamManager', () => {
 		expect(closeB).toHaveBeenCalledTimes(1);
 	});
 
-	it('reconnects on ended with saved cursor and emits onResync after reconnect ready', async () => {
+	it('reconnects on ended from the saved cursor and adds no resync of its own', async () => {
 		const first = deferred<EventStreamResult>();
 		const second = deferred<EventStreamResult>();
 		const calls: EventStreamOpenRequest[] = [];
@@ -113,7 +113,7 @@ describe('createEventStreamManager', () => {
 			type: 'ready',
 			subscriptions: [{ scope: SCOPE, feed: 'messaging', cursor: 'cur-10' }]
 		});
-		expect(onResync).toHaveBeenCalledTimes(1);
+		expect(onResync).not.toHaveBeenCalled();
 		stop();
 	});
 

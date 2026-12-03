@@ -1,79 +1,32 @@
 //! The `ApiBackend` implementation: routing, preparing, dispatching and executing every `/api/v1`
 //! call, and the live-event stream.
 
-use super::account_routes;
-use super::attachment_routes;
-use super::bad_input;
-use super::chat_routes;
-use super::cost_routes;
-use super::create_outcome;
-use super::doc_routes;
-use super::failure;
-use super::git_routes;
-use super::hiring_routes;
-use super::instance_routes;
-use super::instance_routes::CallerAuth;
-use super::instance_view;
-use super::invalid;
-use super::mutation;
-use super::not_found;
-use super::note_routes;
-use super::office_routes;
-use super::open_routes;
-use super::org_routes;
-use super::organization_view;
-use super::process_routes;
-use super::provider_routes;
-use super::result;
-use super::search_routes;
-use super::session_routes;
-use super::task_routes;
-use super::unavailable;
-use super::view;
-use super::Call;
-use super::CliApprovalDecideBody;
-use super::Credentials;
-use super::EmptyBody;
-use super::RegisterBody;
-use super::Route;
-use super::SessionApi;
-use super::SignInBody;
-use crate::body::stream::StreamedBody;
-use crate::body::BusinessBody;
+use super::{
+    account_routes, attachment_routes, bad_input, chat_routes, copilot_routes, cost_routes,
+    create_outcome, delivery_routes, doc_routes, external_auth_routes, failure, git_routes,
+    github_routes, hiring_routes, instance_routes, instance_routes::CallerAuth, instance_view,
+    invalid, mutation, not_found, note_routes, office_routes, open_routes, org_routes,
+    organization_view, process_routes, provider_routes, result, review_routes, search_routes,
+    session_routes, task_routes, tess_routes, unavailable, view, Call, CliApprovalDecideBody,
+    Credentials, EmptyBody, RegisterBody, Route, SessionApi, SignInBody,
+};
+use crate::body::{stream::StreamedBody, BusinessBody};
 use crate::host::Failure;
 use crate::path::RequestPath;
-use crate::service::ApiBackend;
-use crate::service::ApiReply;
-use crate::service::AsyncDispatch;
-use crate::service::PreparedCall;
-use crate::service::WebReply;
+use crate::service::{ApiBackend, ApiReply, AsyncDispatch, PreparedCall, WebReply};
 use crate::sse;
-use hyper::http::request::Parts;
-use hyper::Method;
-use hyper::StatusCode;
-use org_host_control::browser::BrowserSessionEnd;
-use org_host_control::browser::BrowserSessionEndParams;
-use org_host_control::browser::InstanceView;
-use org_host_control::browser::LinkRegister;
-use org_host_control::browser::LinkRegisterParams;
-use org_host_control::browser::SessionSignIn;
-use org_host_control::browser::SessionSignInParams;
-use org_host_control::organization as host_org;
-use org_host_control::organization::BrowserAuth;
-use org_proto::web as gateway;
-use org_proto::web::organizations;
-use org_proto::web::organizations::CreatingOrganization;
-use org_proto::web::organizations::SelectedCreateRequest;
-use org_proto::web::organizations::SelectedOrganizationList;
-use org_proto::web::CreateState;
-use org_proto::web::MutationOutcome;
-use org_proto::web::OperationId;
-use org_proto::web::OperationKind;
-use org_proto::web::OperationLookup;
-use org_proto::web::Scope;
-use org_proto::web::StreamRequest;
-use org_proto::web::Version;
-use org_proto::web::WebErrorCode;
+use hyper::{http::request::Parts, Method, StatusCode};
+use org_host_control::browser::{
+    BrowserSessionEnd, BrowserSessionEndParams, InstanceView, LinkRegister, LinkRegisterParams,
+    SessionSignIn, SessionSignInParams,
+};
+use org_host_control::organization::{self as host_org, BrowserAuth};
+use org_proto::web::{
+    self as gateway,
+    organizations::{self, CreatingOrganization, SelectedOrganizationList},
+    CreateState, MutationOutcome, OperationId, OperationKind, OperationLookup, Scope,
+    StreamRequest, Version, WebErrorCode,
+};
 use std::collections::BTreeSet;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
@@ -136,29 +89,36 @@ pub(super) fn collect_poll_targets(
     hq_by_org: &std::collections::BTreeMap<String, String>,
     auth: BrowserAuth,
 ) -> Vec<sse::OfficePollTarget> {
-    let mut by_org: std::collections::BTreeMap<String, Option<u64>> =
-        std::collections::BTreeMap::new();
+    // Per organization: the first organization and messaging cursors that parse.
+    let mut by_org: std::collections::BTreeMap<
+        String,
+        (
+            Option<org_proto::org::Position>,
+            Option<org_proto::feed_position::MessagingPosition>,
+        ),
+    > = std::collections::BTreeMap::new();
     for sub in &request.subscriptions {
         if let Scope::Organization { org_id, .. } = &sub.scope {
-            let parsed = sub
-                .cursor
-                .as_ref()
-                .and_then(|c| sse::parse_org_cursor_seq(c, org_id));
-            let entry = by_org.entry(org_id.clone()).or_insert(None);
-            if entry.is_none() && parsed.is_some() {
-                *entry = parsed;
+            let entry = by_org.entry(org_id.clone()).or_default();
+            if let Some(cursor) = &sub.cursor {
+                entry.0 = entry.0.or_else(|| sse::parse_org_cursor(cursor, org_id));
+                entry.1 = entry
+                    .1
+                    .take()
+                    .or_else(|| sse::parse_msg_cursor(cursor, org_id));
             }
         }
     }
     by_org
         .into_iter()
-        .filter_map(|(org_id, initial_org_seq)| {
+        .filter_map(|(org_id, (initial_org, initial_live))| {
             let office_id = hq_by_org.get(&org_id)?.clone();
             Some(sse::OfficePollTarget {
                 org_id,
                 office_id,
                 auth: auth.clone(),
-                initial_org_seq,
+                initial_org,
+                initial_live,
             })
         })
         .collect()
@@ -172,6 +132,7 @@ impl ApiBackend for SessionApi {
         // HEAD is GET without the body (`into_http` drops it), as `Allow` advertises.
         let get = matches!(request.method, Method::GET | Method::HEAD) && !query;
         let post = request.method == Method::POST && !query;
+        let patch = request.method == Method::PATCH && !query;
         let segments: Vec<&str> = path.segments().iter().map(String::as_str).collect();
         Ok(match segments.as_slice() {
             ["api", "v1", "version"] if get => Route::Version,
@@ -190,7 +151,10 @@ impl ApiBackend for SessionApi {
             ["api", "v1", "account", "password"] if post => Route::Account(
                 account_routes::AccountRoute::ChangePassword(self.caller_auth(request)?),
             ),
-            ["api", "v1", "account", "preferences"] if post => Route::Account(
+            ["api", "v1", "account", "preferences"] if get => Route::Account(
+                account_routes::AccountRoute::PreferencesGet(self.caller_auth(request)?),
+            ),
+            ["api", "v1", "account", "preferences"] if post || patch => Route::Account(
                 account_routes::AccountRoute::PreferencesSet(self.caller_auth(request)?),
             ),
             ["api", "v1", "instance", "admin", "handover"] if post => Route::Account(
@@ -206,6 +170,15 @@ impl ApiBackend for SessionApi {
             }
             ["api", "v1", "instance", "tls"] if post => {
                 Route::EnableTls(self.caller_auth(request)?)
+            }
+            ["api", "v1", "instance", "local-domain"] if get => {
+                Route::LocalDomainStatus(self.caller_auth(request)?)
+            }
+            ["api", "v1", "instance", "local-domain", "enable"] if post => {
+                Route::LocalDomainEnable(self.caller_auth(request)?)
+            }
+            ["api", "v1", "instance", "local-domain", "disable"] if post => {
+                Route::LocalDomainDisable(self.caller_auth(request)?)
             }
             ["api", "v1", "session"] if get => Route::Session(self.caller_auth(request)?),
             ["api", "v1", "session", "sign-out"] if post => {
@@ -248,6 +221,9 @@ impl ApiBackend for SessionApi {
             | ["api", "v1", "instance"]
             | ["api", "v1", "instance", "auth", "enable"]
             | ["api", "v1", "instance", "tls"]
+            | ["api", "v1", "instance", "local-domain"]
+            | ["api", "v1", "instance", "local-domain", "enable"]
+            | ["api", "v1", "instance", "local-domain", "disable"]
             | ["api", "v1", "session", "sign-in"]
             | ["api", "v1", "links", "register"]
             | ["api", "v1", "links", "inspect"]
@@ -276,6 +252,21 @@ impl ApiBackend for SessionApi {
                 return instance_routes::prepare_auth_enable(peer, pair, bytes);
             }
             Route::EnableTls(caller) => return instance_routes::prepare_tls_enable(caller, bytes),
+            Route::LocalDomainStatus(caller) => {
+                empty().map(|()| Call::LocalDomainStatus(caller))?
+            }
+            Route::LocalDomainEnable(caller) => {
+                if !bytes.is_empty() {
+                    serde_json::from_slice::<EmptyBody>(bytes).map_err(|_| invalid())?;
+                }
+                Call::LocalDomainEnable(caller)
+            }
+            Route::LocalDomainDisable(caller) => {
+                if !bytes.is_empty() {
+                    serde_json::from_slice::<EmptyBody>(bytes).map_err(|_| invalid())?;
+                }
+                Call::LocalDomainDisable(caller)
+            }
             Route::Session(pair) => empty().map(|()| Call::Session(pair))?,
             Route::Organizations(pair) => empty().map(|()| Call::Organizations(pair))?,
             Route::OrgSnapshot(pair, org) => empty().map(|()| Call::OrgSnapshot(pair, org))?,
@@ -293,17 +284,7 @@ impl ApiBackend for SessionApi {
                 return org_routes::prepare_office_restart(self, pair, org, office, bytes);
             }
             Route::OrgMutation(pair, org, op) => {
-                let scope = Scope::Organization {
-                    instance_id: self.host.instance().to_owned(),
-                    org_id: org.clone(),
-                };
-                let command = op.decode(bytes, &scope).map_err(bad_input)?;
-                let id = command.operation_id().clone();
-                return Ok(PreparedCall::mutation(
-                    Call::OrgMutation(pair, org, command),
-                    id,
-                    bytes.len(),
-                ));
+                return org_routes::prepare_org_mutation(self, pair, org, op, bytes);
             }
             Route::OrgOperation(pair, org, id) => {
                 empty().map(|()| Call::OrgOperation(pair, org, id))?
@@ -324,31 +305,7 @@ impl ApiBackend for SessionApi {
             Route::Instance(pair) => empty().map(|()| Call::Instance(pair))?,
             Route::Operation(pair, id) => empty().map(|()| Call::Operation(pair, id))?,
             Route::CreateOrganization(pair) => {
-                // The operation id's format is decided first and named, then the envelope,
-                // its scope and the payload's rules: all before any host call.
-                let raw: serde_json::Value =
-                    serde_json::from_slice(bytes).map_err(|_| invalid())?;
-                // A missing id, or one that is not a string, is named the same way.
-                let id = raw
-                    .get("operation_id")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or_default();
-                let id = organizations::host_operation_id(id).map_err(bad_input)?;
-                let request: SelectedCreateRequest =
-                    gateway::decode_request(bytes).map_err(|_| invalid())?;
-                let instance = Scope::Instance {
-                    instance_id: self.host.instance().to_owned(),
-                };
-                request
-                    .scope
-                    .check_target(&instance)
-                    .map_err(|_| invalid())?;
-                let plan = request.params.plan().map_err(bad_input)?;
-                return Ok(PreparedCall::mutation(
-                    Call::CreateOrganization(pair, id.clone(), plan),
-                    id,
-                    bytes.len(),
-                ));
+                return org_routes::prepare_create_organization(self, pair, bytes);
             }
             Route::SignOut(pair) => {
                 serde_json::from_slice::<EmptyBody>(bytes).map_err(|_| invalid())?;
@@ -375,13 +332,19 @@ impl ApiBackend for SessionApi {
             Route::Tasks(route) => return task_routes::prepare(route, bytes),
             Route::Notes(route) => return note_routes::prepare(route, bytes),
             Route::Git(route) => return git_routes::prepare(route, bytes),
+            Route::GitHub(route) => return github_routes::prepare(route, bytes),
             Route::Process(route) => return process_routes::prepare(route, bytes),
             Route::Docs(route) => return doc_routes::prepare(route, bytes),
+            Route::Delivery(route) => return delivery_routes::prepare(route, bytes),
             Route::Search(route) => return search_routes::prepare(route, bytes),
+            Route::Copilot(route) => return copilot_routes::prepare(route, bytes),
             Route::Cost(route) => return cost_routes::prepare(route, bytes),
             Route::Provider(route) => return provider_routes::prepare(route, bytes),
             Route::OfficeFederation(route) => return office_routes::prepare(route, bytes),
             Route::Attachments(route) => return attachment_routes::prepare(route, bytes),
+            Route::Tess(route) => return tess_routes::prepare(route, bytes),
+            Route::ExternalAuth(route) => return external_auth_routes::prepare(route, bytes),
+            Route::Reviews(route) => return review_routes::prepare(route, bytes),
         };
         Ok(PreparedCall::read(call, bytes.len()))
     }
@@ -499,6 +462,12 @@ impl ApiBackend for SessionApi {
                 ),
                 streaming: false,
             },
+            Call::GitHub(call) => AsyncDispatch::Async {
+                future: Box::pin(async move {
+                    WebReply::Json(github_routes::execute(&self, call).await)
+                }),
+                streaming: false,
+            },
             Call::Process(call) => AsyncDispatch::Async {
                 future: Box::pin(async move {
                     WebReply::Json(process_routes::execute(&self, call).await)
@@ -511,11 +480,31 @@ impl ApiBackend for SessionApi {
                 ),
                 streaming: false,
             },
+            Call::Delivery(call) => AsyncDispatch::Async {
+                future: Box::pin(async move {
+                    WebReply::Json(delivery_routes::execute(&self, call).await)
+                }),
+                streaming: false,
+            },
             Call::Search(call) => AsyncDispatch::Async {
                 future: Box::pin(async move {
                     WebReply::Json(search_routes::execute(&self, call).await)
                 }),
                 streaming: false,
+            },
+            Call::Copilot(call) => match call.timeout() {
+                Some(timeout) => AsyncDispatch::AsyncBounded {
+                    future: Box::pin(async move {
+                        WebReply::Json(copilot_routes::execute(&self, call).await)
+                    }),
+                    timeout,
+                },
+                None => AsyncDispatch::Async {
+                    future: Box::pin(async move {
+                        WebReply::Json(copilot_routes::execute(&self, call).await)
+                    }),
+                    streaming: false,
+                },
             },
             Call::Cost(call) => AsyncDispatch::Async {
                 future: Box::pin(
@@ -537,6 +526,22 @@ impl ApiBackend for SessionApi {
             },
             Call::Attachments(call) => AsyncDispatch::Async {
                 future: Box::pin(attachment_routes::execute(self, call)),
+                streaming: false,
+            },
+            Call::Tess(call) => AsyncDispatch::Async {
+                streaming: tess_routes::is_streaming(&call),
+                future: Box::pin(tess_routes::execute(self, call)),
+            },
+            Call::ExternalAuth(call) => AsyncDispatch::Async {
+                future: Box::pin(async move {
+                    WebReply::Json(external_auth_routes::execute(&self, call).await)
+                }),
+                streaming: false,
+            },
+            Call::Reviews(call) => AsyncDispatch::Async {
+                future: Box::pin(async move {
+                    WebReply::Json(review_routes::execute(&self, call).await)
+                }),
                 streaming: false,
             },
             other => AsyncDispatch::Sync(other),
@@ -568,18 +573,47 @@ impl ApiBackend for SessionApi {
             Call::EnableTls(caller, input) => {
                 instance_routes::execute_tls_enable(self, caller, input)
             }
+            Call::LocalDomainStatus(caller) => {
+                instance_routes::execute_local_domain_status(self, caller)
+            }
+            Call::LocalDomainEnable(caller) => {
+                instance_routes::execute_local_domain_enable(self, caller)
+            }
+            Call::LocalDomainDisable(caller) => {
+                instance_routes::execute_local_domain_disable(self, caller)
+            }
             Call::Account(call) => account_routes::execute(self, call),
             Call::OpenOrg(call) => open_routes::execute(self, call),
-            Call::Hiring(_) => unreachable!("Call::Hiring is dispatched asynchronously"),
-            Call::Sessions(_) => unreachable!("Call::Sessions is dispatched asynchronously"),
-            Call::Chat(_) => unreachable!("Call::Chat is dispatched asynchronously"),
-            Call::Tasks(_) | Call::Notes(_) => unreachable!("dispatched asynchronously"),
-            Call::Git(_) | Call::Search(_) => unreachable!("dispatched asynchronously"),
-            Call::Process(_) | Call::Docs(_) => unreachable!("dispatched asynchronously"),
-            Call::Cost(_) => unreachable!("Call::Cost is dispatched asynchronously"),
-            Call::Provider(_) => unreachable!("Call::Provider is dispatched asynchronously"),
-            Call::OfficeFederation(_) | Call::Attachments(_) => {
-                unreachable!("office federation and attachment calls dispatch asynchronously")
+            Call::Hiring(_)
+            | Call::Sessions(_)
+            | Call::Chat(_)
+            | Call::Tasks(_)
+            | Call::Notes(_)
+            | Call::Git(_)
+            | Call::GitHub(_)
+            | Call::Search(_)
+            | Call::Copilot(_)
+            | Call::Process(_)
+            | Call::Docs(_)
+            | Call::Delivery(_)
+            | Call::Cost(_)
+            | Call::Provider(_)
+            | Call::OfficeFederation(_)
+            | Call::Attachments(_)
+            | Call::Tess(_)
+            | Call::ExternalAuth(_)
+            | Call::Reviews(_)
+            | Call::OrgSnapshot(_, _)
+            | Call::OrgProjects(_, _, _)
+            | Call::OrgProjectInspect(_, _, _)
+            | Call::OrgProjectCreate(_, _, _, _)
+            | Call::OrgOffices(_, _)
+            | Call::OfficeRestart(_, _, _, _)
+            | Call::OrgMutation(_, _, _)
+            | Call::OrgOperation(_, _, _)
+            | Call::EventsStream(_, _)
+            | Call::CliApprovalDecide(_, _, _) => {
+                unreachable!("office RPCs and SSE streams dispatch asynchronously")
             }
             Call::Session(pair) => match self
                 .validate(pair)
@@ -665,63 +699,7 @@ impl ApiBackend for SessionApi {
                     true,
                 )
             }
-            Call::OrgSnapshot(_, _)
-            | Call::OrgProjects(_, _, _)
-            | Call::OrgProjectInspect(_, _, _)
-            | Call::OrgProjectCreate(_, _, _, _)
-            | Call::OrgOffices(_, _)
-            | Call::OfficeRestart(_, _, _, _)
-            | Call::OrgMutation(_, _, _)
-            | Call::OrgOperation(_, _, _)
-            | Call::EventsStream(_, _)
-            | Call::CliApprovalDecide(_, _, _) => {
-                unreachable!("office RPCs and SSE streams dispatch asynchronously")
-            }
-            Call::Operation(pair, id) => {
-                let reply = self.validate(pair).and_then(|_| {
-                    self.host.request::<host_org::OperationLookup>(
-                        &host_org::OperationLookupParams {
-                            auth: self.auth(&pair),
-                            operation_id: id.as_str().to_owned(),
-                        },
-                    )
-                });
-                let outcome = match reply {
-                    Err(e @ (Failure::Denied | Failure::NotFound | Failure::Unavailable)) => {
-                        return failure(e)
-                    }
-                    // A refused lookup is the lookup's own error, never a stored refusal
-                    // of the create: `expired` is 410, anything else is unavailable. (The
-                    // host looks a known operation up at any age and answers `not_found`
-                    // for any other, so it sends no `expired` here today.)
-                    Err(Failure::Refused(error)) => {
-                        return if error.code == org_proto::ErrorCode::Expired {
-                            ApiReply::error(
-                                StatusCode::GONE,
-                                WebErrorCode::Expired,
-                                "This operation is too old to look up.",
-                            )
-                        } else {
-                            unavailable()
-                        };
-                    }
-                    stated => create_outcome(&id, stated),
-                };
-                let state = match &outcome {
-                    Ok(MutationOutcome::Accepted { .. }) => Some(CreateState::Reserved),
-                    Ok(MutationOutcome::Completed { .. }) => Some(CreateState::Linked),
-                    Ok(MutationOutcome::Rejected { .. }) => None,
-                    _ => return unavailable(),
-                };
-                match outcome {
-                    Ok(outcome) => result(OperationLookup::Outcome {
-                        kind: OperationKind::Host,
-                        state,
-                        outcome,
-                    }),
-                    Err(e) => failure(e),
-                }
-            }
+            Call::Operation(pair, id) => execute_operation(self, pair, id),
             Call::SignOut(pair) => {
                 // The host deletes the record and pushes `session.ended` before this
                 // reply; the event sink drops the cache entry on the reader thread.
@@ -773,5 +751,48 @@ impl ApiBackend for SessionApi {
                 })
             }
         }
+    }
+}
+
+fn execute_operation(api: &SessionApi, pair: CallerAuth, id: OperationId) -> ApiReply {
+    let reply = api.validate(pair).and_then(|_| {
+        api.host
+            .request::<host_org::OperationLookup>(&host_org::OperationLookupParams {
+                auth: api.auth(&pair),
+                operation_id: id.as_str().to_owned(),
+            })
+    });
+    let outcome = match reply {
+        Err(e @ (Failure::Denied | Failure::NotFound | Failure::Unavailable)) => return failure(e),
+        // A refused lookup is the lookup's own error, never a stored refusal
+        // of the create: `expired` is 410, anything else is unavailable. (The
+        // host looks a known operation up at any age and answers `not_found`
+        // for any other, so it sends no `expired` here today.)
+        Err(Failure::Refused(error)) => {
+            return if error.code == org_proto::ErrorCode::Expired {
+                ApiReply::error(
+                    StatusCode::GONE,
+                    WebErrorCode::Expired,
+                    "This operation is too old to look up.",
+                )
+            } else {
+                unavailable()
+            };
+        }
+        stated => create_outcome(&id, stated),
+    };
+    let state = match &outcome {
+        Ok(MutationOutcome::Accepted { .. }) => Some(CreateState::Reserved),
+        Ok(MutationOutcome::Completed { .. }) => Some(CreateState::Linked),
+        Ok(MutationOutcome::Rejected { .. }) => None,
+        _ => return unavailable(),
+    };
+    match outcome {
+        Ok(outcome) => result(OperationLookup::Outcome {
+            kind: OperationKind::Host,
+            state,
+            outcome,
+        }),
+        Err(e) => failure(e),
     }
 }

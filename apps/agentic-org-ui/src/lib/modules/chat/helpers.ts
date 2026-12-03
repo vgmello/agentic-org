@@ -1,5 +1,5 @@
 import { dayLabel, parseChatLocation } from '$lib/modules/messaging';
-import type { ChatMessage, Conversation } from '$lib/modules/messaging';
+import type { ChatMessage, Conversation, LinkedChatThread } from '$lib/modules/messaging';
 import type { OrgSnapshot } from '$lib/proto';
 import { span } from '$lib/modules/work/time';
 import type { ChatLocation, PendingMessage } from './types';
@@ -12,6 +12,13 @@ export function urlLocation(search: string): ChatLocation {
 		view: params.get('v') ?? undefined,
 		query: params.get('q') ?? ''
 	};
+}
+
+export function linkedThreadIn(search: string): LinkedChatThread | undefined {
+	const { conversation, thread, message } = urlLocation(search);
+	return conversation && thread
+		? { conversationId: conversation, rootId: thread, ...(message ? { messageId: message } : {}) }
+		: undefined;
 }
 
 export function followsWords(c: Conversation, snapshot: OrgSnapshot): string | undefined {
@@ -44,8 +51,9 @@ export function copyFreshness(copyAt: string | undefined, now: string): string |
 }
 
 export function isTextInputTarget(field: EventTarget | null): boolean {
-	if (field instanceof HTMLTextAreaElement) return field.value !== '';
-	if (field instanceof HTMLInputElement) {
+	if (typeof HTMLTextAreaElement !== 'undefined' && field instanceof HTMLTextAreaElement)
+		return field.value !== '';
+	if (typeof HTMLInputElement !== 'undefined' && field instanceof HTMLInputElement) {
 		return /^(text|search|email|url|tel|password|number)$/.test(field.type) && field.value !== '';
 	}
 	return false;
@@ -61,7 +69,8 @@ export function pendingToMessage(p: PendingMessage, ownerId: string, now: string
 		kind: 'msg',
 		body: p.body,
 		created_at: now,
-		attachments: p.attachments
+		attachments: p.attachments,
+		...(p.attachment_meta?.length ? { attachment_meta: p.attachment_meta } : {})
 	};
 }
 

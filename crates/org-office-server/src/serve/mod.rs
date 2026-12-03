@@ -57,6 +57,8 @@ pub(super) use host::HostChannel;
 
 #[cfg(test)]
 pub(crate) use self::connection::serve_grant_bound_stream_for_test;
+#[cfg(test)]
+pub(crate) use self::host::serve_host_channel_for_test;
 
 /// Most `msg.wait` calls held at once on one connection; more get `unavailable`.
 pub(crate) const MAX_HELD: usize = org_proto::msg::MAX_HELD_CALLS_PER_CONNECTION;
@@ -124,13 +126,6 @@ pub type HiringFn = Box<dyn Fn(Option<&str>, &Request) -> Option<Response> + Sen
 /// Dispatches C3 agent session, grant, and provider CLI enrollment RPCs.
 pub type SessionsFn = Box<dyn Fn(Option<&str>, &Request) -> Option<Response> + Send + Sync>;
 
-/// Verifies a managed agent's per-run `AGENT_OS_SESSION_TOKEN` and peer PID ancestry (`CLI-12`, `SUB-3`).
-pub type RunBindingVerifyFn =
-    Box<dyn Fn(&str, Option<&str>, Option<libc::pid_t>) -> bool + Send + Sync>;
-
-/// Checks whether a bound managed agent still has an active run binding on this office.
-pub type RunBindingActiveFn = Box<dyn Fn(&str) -> bool + Send + Sync>;
-
 /// Records an accepted `agent-os` command for a bound managed run (`ADR-0030` decision 8).
 pub type RecordCommandFn = Box<dyn Fn(&str, &str) + Send + Sync>;
 
@@ -153,14 +148,24 @@ pub type ChatFn = Box<
         + Sync,
 >;
 
-/// Dispatches B4/B5/B4b unified `tasks.*` RPCs (`TASK-49`, `TASK-77`).
-pub type TasksFn = Box<dyn Fn(Option<&str>, &Request) -> Option<Response> + Send + Sync>;
+/// Dispatches B4/B5/B4b unified `tasks.*` RPCs (`TASK-49`, `TASK-77`), carrying whether the
+/// caller acted through a verified person/owner grant (`via_grant`, `TASK-136`).
+pub type TasksFn = Box<dyn Fn(Option<&str>, bool, &Request) -> Option<Response> + Send + Sync>;
 
-/// Dispatches the nine chunked `attachment.*` RPCs (`TASK-98.1`).
-pub type AttachmentsFn = Box<dyn Fn(Option<&str>, &Request) -> Option<Response> + Send + Sync>;
+/// Dispatches the ten chunked `attachment.*` RPCs (`TASK-98.1`, `TASK-98.7`), carrying any active
+/// Chief-of-Staff delegation context into `attachment.render` for caller-scoped buffers and
+/// post-assembly `caller ∩ tess` attachment checks.
+pub type AttachmentsFn =
+    Box<dyn Fn(Option<&str>, Option<&Delegation>, &Request) -> Option<Response> + Send + Sync>;
 
 /// Dispatches C7 repository, worktree, and Git push RPCs (`TASK-51`).
 pub type GitFn = Box<dyn Fn(Option<&str>, &Request) -> Option<Response> + Send + Sync>;
+
+/// Dispatches GitHub App integration (`github.*`) RPCs (`TASK-272`).
+pub type GitHubFn = Box<dyn Fn(Option<&str>, bool, &Request) -> Option<Response> + Send + Sync>;
+
+/// Dispatches universal `review.*` RPCs (`TASK-92.1`).
+pub type ReviewsFn = Box<dyn Fn(Option<&str>, &Request) -> Option<Response> + Send + Sync>;
 
 /// Dispatches C5 organization processes, standards, and built-in skills RPCs (`TASK-44`).
 pub type ProcessesFn = Box<dyn Fn(Option<&str>, &Request) -> Option<Response> + Send + Sync>;
@@ -171,14 +176,38 @@ pub type DocsFn = Box<dyn Fn(Option<&str>, &Request) -> Option<Response> + Send 
 /// Dispatches unified cross-entity `search.query` (`TASK-91`).
 pub type SearchFn = Box<dyn Fn(Option<&str>, &Request) -> Option<Response> + Send + Sync>;
 
+/// Dispatches `copilot.features` and `copilot.draft` (`TASK-60` AC #3).
+pub type CopilotFn = Box<dyn Fn(Option<&str>, &Request) -> Option<Response> + Send + Sync>;
+
 /// Dispatches L2/L3 usage, cost accounting, and budget RPCs (`TASK-53`).
 pub type CostsFn = Box<dyn Fn(Option<&str>, &Request) -> Option<Response> + Send + Sync>;
 
 /// Dispatches L4 provider connection pools, bindings, model discovery, readiness, and quota RPCs (`TASK-54`).
 pub type ProvidersFn = Box<dyn Fn(Option<&str>, &Request) -> Option<Response> + Send + Sync>;
 
-/// Dispatches Chief of Staff (Tess) `suggestion.*` and `ui.present` RPCs (`TASK-80.4`).
-pub type TessFn = Box<dyn Fn(Option<&str>, &Request) -> Option<Response> + Send + Sync>;
+/// Dispatches Chief of Staff (Tess) `suggestion.*`, `ui.present`, and `tess.*` RPCs (`TASK-80.4`).
+pub type TessFn = Box<
+    dyn Fn(
+            Option<&str>,
+            bool,
+            &std::sync::atomic::AtomicBool,
+            Option<&org_tess::ApplyExecFn<'_>>,
+            &Request,
+        ) -> Option<Response>
+        + Send
+        + Sync,
+>;
+
+/// Dispatches the one-call `agent.resume` dashboard RPC (`TASK-220`).
+pub type ResumeFn = Box<
+    dyn Fn(
+            Option<&str>,
+            Option<org_proto::external_auth::SessionMode>,
+            &Request,
+        ) -> Option<Response>
+        + Send
+        + Sync,
+>;
 
 /// What the connections ask of the office.
 pub struct OfficePorts {
@@ -187,8 +216,8 @@ pub struct OfficePorts {
     pub project_inspect: ProjectInspectFn,
     pub hiring: Option<HiringFn>,
     pub sessions: Option<SessionsFn>,
-    pub run_binding_verify: Option<RunBindingVerifyFn>,
-    pub run_binding_active: Option<RunBindingActiveFn>,
+    /// Verifies managed agent run bindings and checks active liveness (`CLI-12`, `SUB-3`, `TASK-233`).
+    pub run_binding_verifier: Option<Arc<dyn org_office_sessions::RunBindingVerifier>>,
     /// The Chief of Staff's delegation, intersected with her own authority on every call she
     /// makes and on what it answers (`TASK-80.1`). `None`: no member is gated.
     pub delegation: Option<Arc<dyn ChiefOfStaffPort>>,
@@ -221,6 +250,10 @@ pub struct OfficePorts {
     pub attachments: Option<AttachmentsFn>,
     /// C7 repository, worktree, and Git push dispatcher (`TASK-51`).
     pub git: Option<GitFn>,
+    /// GitHub App integration (`github.*`) dispatcher (`TASK-272`).
+    pub github: Option<GitHubFn>,
+    /// Universal `review.*` dispatcher (`TASK-92.1`).
+    pub reviews: Option<ReviewsFn>,
     /// C5 organization processes, standards, and built-in skills dispatcher (`TASK-44`).
     pub processes: Option<ProcessesFn>,
     /// The project documentation tree's `docs.*` dispatcher (`TASK-55`). `None`: they answer
@@ -229,6 +262,8 @@ pub struct OfficePorts {
     /// Unified cross-entity search (`TASK-91`). `None`: `search.query` answers
     /// `unknown_method`.
     pub search: Option<SearchFn>,
+    /// Smart drafting copilot (`copilot.features`, `copilot.draft`; `TASK-60` AC #3).
+    pub copilot: Option<CopilotFn>,
     /// L2/L3 usage, cost accounting, and budget controls dispatcher (`TASK-53`).
     pub costs: Option<CostsFn>,
     /// L4 provider pools, office bindings, discovery, readiness, and quota dispatcher (`TASK-54`).
@@ -237,6 +272,8 @@ pub struct OfficePorts {
     pub federation: Option<ProvidersFn>,
     /// Chief of Staff (Tess) `suggestion.*` and `ui.present` dispatcher (`TASK-80.4`).
     pub tess: Option<TessFn>,
+    /// One-call agent wake/resume dashboard (`agent.resume`, `TASK-220`).
+    pub resume: Option<ResumeFn>,
     /// Who a `msg.bind` names.
     pub directory: Arc<dyn MemberDirectory + Send + Sync>,
 }

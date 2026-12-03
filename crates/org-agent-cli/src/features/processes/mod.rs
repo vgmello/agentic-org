@@ -1,5 +1,5 @@
-//! The processes slice: `process` and `skill` (C5, `TASK-44`), each command's row, guidance and
-//! handler in its resource's file.
+//! The processes slice: `process` and `skill` (C5, `TASK-44`), with handlers and guidance in
+//! each resource's file and declarative rows in `org_command_catalogue::processes`.
 
 mod process;
 mod process_inspect;
@@ -11,24 +11,18 @@ use org_proto::ErrorCode;
 use crate::runtime::domain::Domain;
 use crate::runtime::transport::{OfficeTransport, Refusal};
 
+pub(crate) use skill::{OFFLINE_SKILL_CAVEAT, OFFLINE_SKILL_MODE};
+
 /// The processes slice as the registry composes it.
 pub(crate) const DOMAIN: Domain = Domain {
-    commands: &[process::COMMANDS, process_inspect::COMMANDS, skill::COMMANDS],
+    commands: org_command_catalogue::processes::ALL,
     resources: &[
         ("process", "listing, inspecting (including `--why` inheritance), creating, or updating org/team/project processes and standards."),
-        ("skill", "discovering and reading built-in `agent-os` product skills on demand."),
+        ("skill", "discovering and reading live organization/project and built-in `agent-os` operational skills on demand (pass `--offline` for built-ins without an office)."),
     ],
     cues: &[process::CUES, process_inspect::CUES, skill::CUES],
     dispatch,
 };
-
-const READ_ERRORS: &[ErrorCode] = &[
-    ErrorCode::InvalidRequest,
-    ErrorCode::NotBound,
-    ErrorCode::NotFound,
-    ErrorCode::NotAuthorized,
-    ErrorCode::Unavailable,
-];
 
 fn dispatch(
     transport: &mut dyn OfficeTransport,

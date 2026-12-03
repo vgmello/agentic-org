@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-use org_office::{Custody, DataRoots, EngineChoice, Key, Office, TestOffice};
+use org_office::{Custody, DataRoots, Key, Office, TestOffice};
 use org_proto::hiring::{HireProposalWire, HrHire, HrHireParams};
 use org_proto::{Outcome, Request};
 use serde::de::DeserializeOwned;
@@ -51,27 +51,25 @@ impl Org {
         let root = tmp.path().canonicalize().expect("a real path");
         let (office, roots, custody, key) = Office::for_test_with_real_ca_in(
             &root,
-            TestOffice {
-                engine: EngineChoice::Sqlite,
-            },
+            TestOffice::sqlite(org_office_sqlite::sqlite_backend()),
         );
         let owner = office.owner_member_id().to_owned();
         let team = office.org_snapshot().unwrap().teams[0].id.clone();
         let agent = hire(&office, &owner, &team);
-        let task_id = office.next_uuid_v7();
+        let task_id = office.mint_id().to_string();
         ok(office.task_create(
             &owner,
             params(json!({
-                "command_id": office.next_uuid_v7(), "task_id": task_id, "team_id": team,
+                "command_id": office.mint_id().to_string(), "task_id": task_id, "team_id": team,
                 "assignee_id": agent, "title": "Rotate the signing keys",
                 "body_markdown": "Carefully.", "labels": ["security"],
             })),
         ));
-        let note_id = office.next_uuid_v7();
+        let note_id = office.mint_id().to_string();
         answer(office.task_note_add(
             &agent,
             params(json!({
-                "command_id": office.next_uuid_v7(), "task": task_id, "note_id": note_id,
+                "command_id": office.mint_id().to_string(), "task": task_id, "note_id": note_id,
                 "body_markdown": "private plan: rotate the HSM first",
             })),
         ));
@@ -80,14 +78,14 @@ impl Org {
         ok(office.chat_send(
             &owner,
             params(json!({
-                "id": office.next_uuid_v7(), "to": conversation, "kind": "msg",
+                "id": office.mint_id().to_string(), "to": conversation, "kind": "msg",
                 "body": "please start with the staging keys",
             })),
         ));
         answer(office.budget_set(
             &owner,
             params(json!({
-                "operation_id": office.next_uuid_v7(), "scope_kind": "task", "task_id": task_id,
+                "operation_id": office.mint_id().to_string(), "scope_kind": "task", "task_id": task_id,
                 "period_kind": "lifetime", "unit": "micro_usd", "limit_amount": 25000,
                 "reason": "initial cap",
             })),
@@ -145,6 +143,7 @@ impl Org {
             self.custody.identity.instance_id.as_str(),
             self.roots.clone(),
             self.custody.clone(),
+            org_office_sqlite::sqlite_backend(),
         )
         .expect("the office opens")
     }
@@ -174,12 +173,12 @@ impl Org {
 }
 
 fn hire(office: &Office, owner: &str, team: &str) -> String {
-    let employee_id = office.next_uuid_v7();
+    let employee_id = office.mint_id().to_string();
     let request = Request::new::<HrHire>(
         1,
         &HrHireParams {
-            command_id: office.next_uuid_v7(),
-            request_id: office.next_uuid_v7(),
+            command_id: office.mint_id().to_string(),
+            request_id: office.mint_id().to_string(),
             employee_id: employee_id.clone(),
             home_team_id: team.into(),
             role_id: None,

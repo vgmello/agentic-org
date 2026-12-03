@@ -65,6 +65,9 @@ pub enum AgentRuntime {
     ClaudeCode,
     Codex,
     Antigravity,
+    Gemini,
+    Kimi,
+    Pi,
     /// Any other runtime, by name (1 to [`AGENT_TEXT_MAX_CHARS`] characters).
     Other(String),
     /// Missing or not known to this build.
@@ -81,6 +84,9 @@ impl<'de> Deserialize<'de> for AgentRuntime {
                 "claude_code" => AgentRuntime::ClaudeCode,
                 "codex" => AgentRuntime::Codex,
                 "antigravity" => AgentRuntime::Antigravity,
+                "gemini" => AgentRuntime::Gemini,
+                "kimi" => AgentRuntime::Kimi,
+                "pi" => AgentRuntime::Pi,
                 _ => AgentRuntime::Unknown,
             },
             serde_json::Value::Object(map) => match map.get("other") {
@@ -140,8 +146,6 @@ pub enum RunMode {
     AlwaysOn,
     /// Started when there is something for it to do.
     OnCall,
-    /// Started on a schedule (see [`Schedule`]); a scheduled agent must have one.
-    Scheduled,
     /// Missing or not known to this build.
     #[default]
     Unknown,
@@ -154,29 +158,9 @@ impl<'de> Deserialize<'de> for RunMode {
         Ok(match value.as_str() {
             Some("always_on") => RunMode::AlwaysOn,
             Some("on_call") => RunMode::OnCall,
-            Some("scheduled") => RunMode::Scheduled,
             _ => RunMode::Unknown,
         })
     }
-}
-
-/// When a [`RunMode::Scheduled`] agent runs. Kept as two validated strings for now, so the
-/// shape can grow (a structured form, an end date) without breaking readers.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Schedule {
-    /// What to run when: plain words ("weekdays at 9") or a cron-like expression. HQ trims it,
-    /// then checks it is 1 to [`AGENT_TEXT_MAX_CHARS`] characters with no control characters,
-    /// and stores it as trimmed. It does not interpret it: the office that runs the agent does,
-    /// and shows a spec it can't read. Empty only if a newer writer left it out.
-    #[serde(default)]
-    pub spec: String,
-    /// The IANA time zone the spec is in, e.g. `Europe/Lisbon`. 1 to
-    /// [`AGENT_TIME_ZONE_MAX_CHARS`] characters: ASCII letters, digits, `_`, `+`, `-` and `/`,
-    /// as `/`-separated names with no empty name, no leading or trailing `/`, and no `.` or
-    /// `..` (so it can never name a path). It is only ever looked up by a time-zone library,
-    /// never joined to a file path. Empty only if a newer writer left it out.
-    #[serde(default)]
-    pub time_zone: String,
 }
 
 /// The word that always addresses the organization's owner (ADR-0003). It is reserved: no
@@ -240,12 +224,9 @@ pub fn is_valid_id(id: &str) -> bool {
 /// The longest `messaging_name`, in characters.
 pub const AGENT_MESSAGING_NAME_MAX_CHARS: usize = 64;
 
-/// The longest `role`, `title`, `focus`, `model`, `Other` runtime name, `schedule.spec`, and
-/// `contact` and `title_in_team`, in characters (after trimming).
+/// The longest `role`, `title`, `focus`, `model`, `Other` runtime name, and `contact` and
+/// `title_in_team`, in characters (after trimming).
 pub const AGENT_TEXT_MAX_CHARS: usize = 200;
-
-/// The longest `schedule.time_zone`, in characters.
-pub const AGENT_TIME_ZONE_MAX_CHARS: usize = 64;
 
 /// The longest `home`, in bytes.
 pub const AGENT_HOME_MAX_BYTES: usize = 1024;
@@ -276,11 +257,6 @@ pub struct AgentProfile {
     /// with `member.set_run_mode`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run_mode: Option<RunMode>,
-    /// When a scheduled agent runs. HQ keeps it present exactly when `run_mode` is `scheduled`;
-    /// readers must not rely on that (a mode this build can't read is `Unknown`, and it may
-    /// come with or without a schedule).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub schedule: Option<Schedule>,
     /// Where the agent's files are: an absolute path on its office's machine, at most
     /// [`AGENT_HOME_MAX_BYTES`] bytes, with no control characters (NUL included) and no `..`
     /// component; HQ refuses anything else with `invalid_request`. Clients show it and never
@@ -341,8 +317,6 @@ pub struct AgentProfileInput {
     pub model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run_mode: Option<RunMode>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub schedule: Option<Schedule>,
     /// Retired: the office manages the home. Always `None`.
     #[serde(default, skip_serializing, deserialize_with = "crate::retired::home")]
     pub home: Option<crate::retired::Retired>,
@@ -363,7 +337,6 @@ impl From<AgentProfileInput> for AgentProfile {
             runtime: input.runtime,
             model: input.model,
             run_mode: input.run_mode,
-            schedule: input.schedule,
             home: None,
             messaging_name: input.messaging_name,
             status: input.status,

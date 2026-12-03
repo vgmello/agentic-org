@@ -26,7 +26,7 @@ export interface OfficeInfo {
 	organization_id: string;
 	name: string;
 	role?: OfficeRole;
-	/** Where it runs, for display: "This Mac" or a machine name. */
+	/** Where it runs, for display: "This computer" or a machine name. */
 	host: string;
 	/** How to reach it from this machine, when it is on this machine. */
 	endpoint?: string;
@@ -53,7 +53,7 @@ export interface OfficeHello {
 export interface HelloResult {
 	api_version: number;
 	server_version: string;
-	/** The machine, for display: "This Mac". */
+	/** The machine, for display: "This computer". */
 	host: string;
 	/** Absent when this machine's host answers. */
 	office?: OfficeHello;
@@ -112,20 +112,31 @@ export const API_ERROR_CODES = [
 	'snapshot_required',
 	'expired',
 	'clock_skew',
-	'operation_reused',
 	'unknown_recipient',
 	'not_authorized',
 	'unavailable',
 	// The host is still starting (its startup discards are running): retry shortly.
 	'not_ready',
-	// org_proto::work (ada/proto-work-p1 @ 495ccff): the connection is not bound to a member; a write over the size limit;
-	// required checklist steps are not done.
-	'not_bound',
+	'timeout',
+	// A write over the size limit; the connection is not bound to a member; required checklist
+	// steps are not done.
 	'too_large',
+	'not_bound',
 	'checklist_incomplete',
+	// `hello` offered no version the server speaks; it closes the connection.
+	'unsupported_version',
+	'operation_reused',
+	// A reserved organization create was cancelled or abandoned.
+	'cancelled',
+	'rate_limited',
 	// The protocol has the call; this office does not serve it yet. Not temporary: unlike
 	// `unavailable`, a retry against the same build answers the same.
 	'unsupported',
+	// A server-enforced mutation policy refused the write. Permanent: a retry answers the same.
+	'policy_violation',
+	'copilot_unavailable',
+	'copilot_failed',
+	'copilot_busy',
 	'unknown'
 ] as const;
 export type ApiErrorCode = (typeof API_ERROR_CODES)[number];
@@ -181,13 +192,7 @@ export type AgentRuntime = 'claude_code' | 'codex' | 'antigravity' | { other: st
 /** Whether the agent takes work. `unknown` is never read as working. */
 export type AgentStatus = 'active' | 'paused' | 'offboarded' | 'unknown';
 /** How an agent is run. Missing means a person starts it. */
-export type RunMode = 'always_on' | 'on_call' | 'scheduled' | 'unknown';
-
-/** When a scheduled agent runs. Both may be empty if a newer writer left them out. */
-export interface Schedule {
-	spec: string;
-	time_zone: string;
-}
+export type RunMode = 'always_on' | 'on_call' | 'unknown';
 
 /** Who an agent is and how it runs (`AgentProfile` in org-proto). Set for agents, absent for people. */
 export interface AgentProfile {
@@ -197,7 +202,6 @@ export interface AgentProfile {
 	runtime: AgentRuntime;
 	model?: string;
 	run_mode?: RunMode;
-	schedule?: Schedule;
 	/** An absolute path on the agent's office's machine, shown and never opened by the app. */
 	home?: string;
 	/** The handle agents address it by (`--to <handle>`). */
@@ -233,20 +237,37 @@ export interface Member {
 	version: number;
 }
 
+export function isBuiltInHandle(
+	kind: MemberKind | undefined,
+	handle?: string | null,
+	role?: string | null,
+	builtinKey?: string | null
+): boolean {
+	if (kind !== 'agent') return false;
+	if (typeof builtinKey === 'string' && builtinKey.length > 0) {
+		return builtinKey === 'hr' || builtinKey === 'chief_of_staff';
+	}
+	const h = (handle ?? '').trim().toLowerCase().replace(/^@/, '');
+	const r = (role ?? '').trim().toLowerCase();
+	if (h === 'hr' || h === 'chief-of-staff' || h === 'tess-cos' || /^tess-cos-\d+$/.test(h)) {
+		return true;
+	}
+	if (h === 'tess' && (r === '' || r.includes('chief of staff'))) return true;
+	return false;
+}
+
 /**
  * True for built-in organization agents (HR and Chief of Staff / Tess) that cannot be renamed,
  * offboarded, or deleted while the organization exists (TASK-80.1, doc-78).
  */
 export function isBuiltInAgent(member: Member | undefined): boolean {
-	if (!member || member.kind !== 'agent') return false;
-	if (typeof member.builtin_key === 'string' && member.builtin_key.length > 0) {
-		return member.builtin_key === 'hr' || member.builtin_key === 'chief_of_staff';
-	}
-	const handle = (member.handle ?? member.agent?.messaging_name ?? '').trim().toLowerCase();
-	const role = (member.agent?.role ?? '').trim().toLowerCase();
-	if (handle === 'hr') return true;
-	if (handle === 'tess' && role.includes('chief of staff')) return true;
-	return false;
+	if (!member) return false;
+	return isBuiltInHandle(
+		member.kind,
+		member.handle ?? member.agent?.messaging_name,
+		member.agent?.role,
+		member.builtin_key
+	);
 }
 
 /** A team working on a project. Usually one per project; several teams can share one. */
@@ -303,6 +324,10 @@ export interface CommandAccepted {
 	status: CommandStatus;
 	/** Set when `status` is `committed`. */
 	position?: Position;
+	/** The office-minted ID of the entity a create made. */
+	id?: string;
+	/** The owning team a project create made for it. */
+	owner_team_id?: string;
 }
 
 /** Everything the org chart needs, as of `position` (`org.snapshot`). */

@@ -12,7 +12,7 @@ use serde::Serialize;
 use super::{
     authority::{
         admit_active_employee, check_team_capacity, is_owner, is_person_ancestor_lead,
-        may_manage_employee,
+        may_manage_employee, CapacityOp,
     },
     changed, invalid,
     shared::{
@@ -287,7 +287,7 @@ impl Feature for MoveAgent {
                     ),
                 );
             }
-            check_team_capacity(view, &team)?;
+            check_team_capacity(view, owner, &admitted.actor, &team, CapacityOp::Move)?;
         }
         check_revision(agent.meta.revision, self.expected_revision)?;
         if team.id == agent.home_team_id {
@@ -471,7 +471,8 @@ pub struct UpsertAgentExecution {
     pub model_profile_id: Id,
     pub model_id: String,
     pub tools_config: Vec<String>,
-    pub permission_preset: PermissionPreset,
+    /// `None` keeps the current preset; a first set defaults to `safe_ask`.
+    pub permission_preset: Option<PermissionPreset>,
     /// Left out of the operation fingerprint when `None`, so a retry from before `TASK-181`
     /// still matches its receipt.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -547,7 +548,10 @@ impl Feature for UpsertAgentExecution {
             model_profile_id: self.model_profile_id.clone(),
             model_id: self.model_id.clone(),
             tools_config: self.tools_config.clone(),
-            permission_preset: self.permission_preset,
+            permission_preset: self
+                .permission_preset
+                .or(existing.as_ref().map(|prior| prior.permission_preset))
+                .unwrap_or(PermissionPreset::SafeAsk),
             effort: self.effort,
             enabled: self.enabled,
             meta,

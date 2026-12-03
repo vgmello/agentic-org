@@ -48,6 +48,19 @@ pub enum StartFailure {
 }
 
 impl StartFailure {
+    /// The failure's kind as a fixed word, without its free-text details.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            StartFailure::AgentMismatch { .. } => "agent_mismatch",
+            StartFailure::ModeMismatch { .. } => "mode_mismatch",
+            StartFailure::ResumeFailed { .. } => "resume_failed",
+            StartFailure::AuthRequired => "auth_required",
+            StartFailure::ProtocolTimeout => "protocol_timeout",
+            StartFailure::Other { .. } => "other",
+            StartFailure::Unknown => "unknown",
+        }
+    }
+
     pub(super) fn redact(&mut self, f: &mut dyn FnMut(&mut String)) {
         match self {
             StartFailure::AgentMismatch {

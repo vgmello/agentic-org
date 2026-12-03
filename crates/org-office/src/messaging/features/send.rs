@@ -10,6 +10,7 @@ use org_proto::ErrorCode;
 use org_store::{Ack, Change, Engine, Id, OfficeIdentity, Refusal, UnitOfWork};
 
 use crate::messaging::{
+    auto_channels::effective_auto_members,
     files::{check_message_files, Binding, MessageFiles, MESSAGE_SCOPE},
     mentions::{extract_mentions, MentionScan},
     ports::{MessagingRead, MessagingWrite},
@@ -21,13 +22,12 @@ use crate::messaging::{
 use crate::organization::ports::OrganizationRead;
 use crate::organization::records::Employee;
 
-use super::auto_channels::effective_auto_members;
 use super::messages::to_wire_header;
 use super::recipients::{
     append_send_recipient_states, build_mention_candidates, collect_recipient_reasons,
     resolve_send_target,
 };
-use super::{check_hr_access, is_active_employee, refusal};
+use super::{check_hr_access, is_addressable_employee, refusal};
 
 /// Output of committing a `chat.send` message on `org-store`, including the exact headers
 /// to emit as `message.received` live events (header-only!) and the recipient employee IDs
@@ -76,10 +76,7 @@ fn validate_send_sizes(params: &ChatSendParams) -> Result<(), Refusal> {
 }
 
 fn validate_chat_send_inputs(params: &ChatSendParams) -> Result<MessagePriority, Refusal> {
-    if json_string_len(&params.id) > MAX_ID_BYTES
-        || (org_proto::uuid_v7_time_ms(&params.id).is_none()
-            && org_proto::ulid_time_ms(&params.id).is_none())
-    {
+    if json_string_len(&params.id) > MAX_ID_BYTES || !org_proto::is_uuid_v7(&params.id) {
         return Err(refusal(
             ErrorCode::InvalidRequest,
             "message id must be a canonical lowercase UUIDv7",
@@ -128,8 +125,8 @@ fn check_chat_send_replay(
     priority: MessagePriority,
     now_utc: &str,
 ) -> Result<Option<(Change, ChatSendCommitted)>, Refusal> {
-    let Some(existing) = read
-        .message(&params.id)
+    let Some((existing, local_seq)) = read
+        .message_with_local_seq(&params.id)
         .map_err(|_| refusal(ErrorCode::StorageError, "failed to read message"))?
     else {
         return Ok(None);
@@ -173,10 +170,6 @@ fn check_chat_send_replay(
         .thread_root_id
         .clone()
         .unwrap_or_else(|| existing.id.clone());
-    let local_seq = read
-        .message_local_seq(&existing.id)
-        .map_err(|_| refusal(ErrorCode::StorageError, "failed to read local_seq"))?
-        .unwrap_or(existing.origin_sequence);
     let conversation_kind = read
         .conversation(&existing.conversation_id)
         .ok()
@@ -189,7 +182,7 @@ fn check_chat_send_replay(
                 id: existing.id.clone(),
                 conversation_id: existing.conversation_id.as_str().to_owned(),
                 thread_id,
-                local_seq,
+                local_seq: local_seq.unwrap_or(existing.origin_sequence),
                 origin_seq: existing.origin_sequence,
                 mentions: scan.resolved,
                 unmatched_mentions: scan.unmatched,
@@ -367,7 +360,7 @@ fn build_send_commit_change(
         change = change.put(conv_path, encoded);
     }
     change = change.create(
-        records::message_path(&conv.id, &record.id),
+        records::message_path(&conv.id, &record.id)?,
         records::encode_json(&record),
     );
     let reasons = collect_recipient_reasons(
@@ -440,7 +433,7 @@ where
         .map_err(|_| refusal(ErrorCode::StorageError, "failed to read employees"))?;
     let sender = employees
         .iter()
-        .find(|e| e.id == *caller && is_active_employee(e))
+        .find(|e| e.id == *caller && is_addressable_employee(e))
         .ok_or_else(|| refusal(ErrorCode::NotBound, "sender is not an active employee"))?;
 
     if let Some(replayed) = check_chat_send_replay(

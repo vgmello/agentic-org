@@ -4,6 +4,8 @@
 
 pub(crate) mod auth;
 pub(crate) mod budget;
+pub(crate) mod docs;
+pub(crate) mod files;
 pub(crate) mod git;
 pub(crate) mod hiring;
 pub(crate) mod messaging;
@@ -12,6 +14,8 @@ pub(crate) mod organization;
 pub(crate) mod processes;
 pub(crate) mod projects;
 pub(crate) mod providers;
+pub(crate) mod reviews;
+pub(crate) mod search;
 pub(crate) mod session;
 pub(crate) mod tess;
 pub(crate) mod work;

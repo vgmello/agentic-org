@@ -5,9 +5,11 @@
 use clap::{Args, CommandFactory, Parser, Subcommand, ValueEnum};
 use org_cli_shell::context::{ColorMode, Modes};
 
-use crate::args::PassArgs;
-use crate::features::{admin, backup, completion, context, office, org, project, provider};
-use crate::features::{release, service, sign_in, status};
+use crate::args::{FormatArg, PassArgs};
+use crate::features::{
+    admin, backup, completion, context, diagnostics, domain, instance, office, org, project,
+};
+use crate::features::{provider, release, repo, service, sign_in, status};
 
 const ABOUT: &str = "Agentic Org\n\
 Use when: operating a computer's Agentic Org host, organizations, offices, or signed-in \
@@ -61,6 +63,15 @@ pub(crate) struct GlobalArgs {
     /// Print only IDs, one per line
     #[arg(short, long, global = true, conflicts_with = "json")]
     pub(crate) quiet: bool,
+    /// Output format (overrides AGENT_OS_FORMAT): json, compact, yaml, tsv or table
+    #[arg(
+        long,
+        global = true,
+        value_enum,
+        value_name = "FORMAT",
+        conflicts_with = "quiet"
+    )]
+    pub(crate) format: Option<FormatArg>,
     /// Never prompt; fail instead when a value or a confirmation is missing
     #[arg(long, global = true)]
     pub(crate) no_input: bool,
@@ -101,6 +112,10 @@ pub(crate) enum TopCommand {
     /// Use when: issuing a fresh admin registration link or rotating an HTTPS certificate pair.
     #[command(verbatim_doc_comment)]
     Admin(admin::AdminArgs),
+    /// Manage the Main HQ local HTTPS domain (https://agentic-org.internal)
+    /// Use when: enabling, disabling, checking, or diagnosing local trusted HTTPS domain ingress.
+    #[command(verbatim_doc_comment)]
+    Domain(domain::DomainArgs),
     /// Create, list or inspect organizations on this host
     /// Use when: creating an HQ organization from a Git repo or listing visible organizations.
     #[command(verbatim_doc_comment)]
@@ -133,6 +148,10 @@ pub(crate) enum TopCommand {
     /// Use when: managing the OS background service created by `agentic-org setup`.
     #[command(verbatim_doc_comment)]
     Service(service::ServiceArgs),
+    /// Inspect or repair an instance's root binding (`instance rebind`)
+    /// Use when: repairing an instance whose root directory moved to a new inode after a copy or restore.
+    #[command(verbatim_doc_comment)]
+    Instance(instance::InstanceArgs),
     /// Protected organization recovery: status and release of the recovery package
     /// Use when: checking or releasing an organization's recovery package as its administrator.
     #[command(verbatim_doc_comment, disable_help_flag = true)]
@@ -141,6 +160,22 @@ pub(crate) enum TopCommand {
     /// Use when: checking which instance and office commands act on before running them.
     #[command(verbatim_doc_comment)]
     Status(status::StatusArgs),
+    /// Show recent secret-redacted host and office operational logs
+    /// Use when: inspecting recent host or office stderr logs safely without leaking tokens or keys.
+    #[command(verbatim_doc_comment)]
+    Logs(diagnostics::LogsArgs),
+    /// Run read-only host, runtime, security, and organization-state integrity diagnostics
+    /// Use when: diagnosing host permissions, registry markers, sockets, AppArmor, or durable org state.
+    #[command(verbatim_doc_comment)]
+    Doctor(diagnostics::DoctorArgs),
+    /// Build a deterministic, secret-redacted JSON diagnostic bundle
+    /// Use when: collecting shareable troubleshooting diagnostics without exposing keys or databases.
+    #[command(verbatim_doc_comment)]
+    Support(diagnostics::SupportArgs),
+    /// Cleanly uninstall an instance and clear host-registry.created
+    /// Use when: removing a stopped instance's runtime, setup, and registry markers before a fresh setup.
+    #[command(verbatim_doc_comment)]
+    Uninstall(diagnostics::UninstallArgs),
     /// Print the shell completion script
     /// Use when: enabling <TAB> completion of commands, flags, instances and organizations.
     #[command(verbatim_doc_comment)]
@@ -157,7 +192,7 @@ pub(crate) enum TopCommand {
     /// Use when: hiring new agents onto HQ or a remote satellite office from the terminal (optionally binding a local workspace in one step).
     #[command(verbatim_doc_comment, disable_help_flag = true)]
     Hr(PassArgs),
-    /// Inspect or manage hired agents (agent inspect|update|pause|offboard|bind|approve|revoke|...)
+    /// Inspect or manage hired agents (agent inspect|update|pause|offboard|bind|approve|renew|sessions|revoke|...)
     /// Use when: checking agent status, execution settings, lifecycle state, or external workspace bindings/sign-ins.
     #[command(verbatim_doc_comment, disable_help_flag = true)]
     Agent(PassArgs),
@@ -185,8 +220,8 @@ pub(crate) enum TopCommand {
     /// Use when: reviewing or changing who belongs to the organization.
     #[command(verbatim_doc_comment, disable_help_flag = true)]
     Member(PassArgs),
-    /// Manage repositories, fetch origin branches and push task branches (repo register|list|attach|status|fetch|push)
-    /// Use when: registering/attaching Git repos, checking office cache status, fetching newly pushed origin branches, or pushing branches.
+    /// Manage repositories, scoped vault credentials, GitHub App bindings, fetch origin branches and push task branches (repo register|list|attach|status|fetch|push|set-credential|credential-status|revoke-credential|github)
+    /// Use when: registering/attaching Git repos, storing per-repo office vault HTTPS tokens or wrapped GitHub App credentials, checking office cache status, fetching newly pushed origin branches, or pushing branches.
     #[command(verbatim_doc_comment, disable_help_flag = true)]
     Repo(PassArgs),
     /// List or prepare isolated task worktrees (worktree list|prepare)
@@ -201,10 +236,23 @@ pub(crate) enum TopCommand {
     /// Use when: adding, checking, editing, removing, or reordering task checklist steps.
     #[command(verbatim_doc_comment, disable_help_flag = true)]
     Checklist(PassArgs),
-    /// Private task notes (task-note add|list|get|update|remove|publish; alias `task note`)
-    /// Use when: recording private task notes or publishing a copy as a public task comment.
-    #[command(verbatim_doc_comment, disable_help_flag = true, name = "task-note")]
-    TaskNote(PassArgs),
+    /// Private notes, plans and decisions (note add|list|inspect|update|remove|publish; aliases `task-note`, `task note`)
+    /// Use when: recording private working notes, plans or decisions, recalling them, or publishing a copy as a public task comment.
+    #[command(
+        verbatim_doc_comment,
+        disable_help_flag = true,
+        name = "note",
+        alias = "task-note"
+    )]
+    Note(PassArgs),
+    /// Universal reviews (review request|list|inspect|diff|route|finding|verdict|resubmit|close)
+    /// Use when: requesting, inspecting, diffing, routing, judging, resubmitting, or closing code, doc, task, or artifact reviews.
+    #[command(verbatim_doc_comment, disable_help_flag = true)]
+    Review(PassArgs),
+    /// Search tasks, processes, projects, directory, messages or private notes (search query)
+    /// Use when: finding tasks, processes, messages, people or your private notes by full-text query.
+    #[command(verbatim_doc_comment, disable_help_flag = true)]
+    Search(PassArgs),
     /// Agent and person sessions (session ...)
     /// Use when: inspecting or ending sessions on an office.
     #[command(verbatim_doc_comment, disable_help_flag = true)]
@@ -246,7 +294,9 @@ impl TopCommand {
             Self::Worktree(p) => ("worktree", p),
             Self::Task(p) => ("task", p),
             Self::Checklist(p) => ("checklist", p),
-            Self::TaskNote(p) => ("task-note", p),
+            Self::Note(p) => ("note", p),
+            Self::Review(p) => ("review", p),
+            Self::Search(p) => ("search", p),
             Self::Session(p) => ("session", p),
             Self::Grant(p) => ("grant", p),
             Self::Process(p) => ("process", p),
@@ -257,6 +307,37 @@ impl TopCommand {
         Some((name, &pass.args))
     }
 
+    /// Mutable counterpart of [`Self::office_resource`] for hoisting post-subcommand output flags
+    /// (`--json`, `-q`, `--format`) before dispatching over the signed-in office channel.
+    pub(crate) fn office_resource_mut(&mut self) -> Option<(&'static str, &mut Vec<String>)> {
+        let (name, pass) = match self {
+            Self::Msg(p) => ("msg", p),
+            Self::Channel(p) => ("channel", p),
+            Self::Hr(p) => ("hr", p),
+            Self::Agent(p) => ("agent", p),
+            Self::Team(p) => ("team", p),
+            Self::Role(p) => ("role", p),
+            Self::Person(p) => ("person", p),
+            Self::Who(p) => ("who", p),
+            Self::Directory(p) => ("directory", p),
+            Self::Member(p) => ("member", p),
+            Self::Repo(p) => ("repo", p),
+            Self::Worktree(p) => ("worktree", p),
+            Self::Task(p) => ("task", p),
+            Self::Checklist(p) => ("checklist", p),
+            Self::Note(p) => ("note", p),
+            Self::Review(p) => ("review", p),
+            Self::Search(p) => ("search", p),
+            Self::Session(p) => ("session", p),
+            Self::Grant(p) => ("grant", p),
+            Self::Process(p) => ("process", p),
+            Self::Skill(p) => ("skill", p),
+            Self::Budget(p) => ("budget", p),
+            _ => return None,
+        };
+        Some((name, &mut pass.args))
+    }
+
     /// `--yes` of a destructive command.
     fn yes(&self) -> bool {
         match self {
@@ -264,7 +345,9 @@ impl TopCommand {
             Self::Context(args) => args.yes(),
             Self::Admin(args) => args.yes(),
             Self::Service(args) => args.yes(),
+            Self::Instance(args) => args.yes(),
             Self::Restore(args) => args.yes(),
+            Self::Uninstall(args) => args.yes(),
             _ => false,
         }
     }
@@ -281,6 +364,11 @@ impl TopCommand {
             Self::Provider(args) => args.reads_a_secret(),
             Self::Backup(args) => args.reads_a_secret(),
             Self::Restore(args) => args.reads_a_secret(),
+            Self::Repo(pass) => repo::reads_a_secret(&pass.args),
+            Self::SignIn(args) => {
+                args.command().first().map(String::as_str) == Some("repo")
+                    && repo::reads_a_secret(&args.command()[1..])
+            }
             _ => false,
         }
     }
@@ -292,6 +380,7 @@ impl Cli {
         Modes {
             json: self.global.json,
             quiet: self.global.quiet,
+            format: self.global.format.map(FormatArg::into_shell),
             dry_run: self.global.dry_run,
             no_input: self.global.no_input,
             yes: self.command.as_ref().is_some_and(TopCommand::yes),
@@ -301,6 +390,7 @@ impl Cli {
                 ColorArg::Never => ColorMode::Never,
             },
             no_color: self.global.no_color,
+            ignore_env_format: false,
         }
     }
 }

@@ -9,13 +9,17 @@ use org_proto::ApiError;
 
 use crate::wake::{compose_coalesced_wake_objective, PendingWakeItem, SuspendedAskEntry, WakeKind};
 
-/// The distinct, non-empty task references of the batch's task assignments, in queue order.
+/// The distinct, non-empty task references of the batch's task assignments and sandbox-refresh
+/// continuations, in queue order (used for task-scoped budget holds, Turn-2 route admission, and
+/// task process context).
 pub(super) fn assigned_task_refs(items: &[PendingWakeItem]) -> Vec<&str> {
     let mut refs: Vec<&str> = Vec::new();
     for item in items {
         let task_ref = item.source_id.as_str();
-        if item.kind == WakeKind::TaskAssignment
-            && !task_ref.is_empty()
+        if matches!(
+            item.kind,
+            WakeKind::TaskAssignment | WakeKind::SandboxRefresh
+        ) && !task_ref.is_empty()
             && !refs.contains(&task_ref)
         {
             refs.push(task_ref);
@@ -38,7 +42,7 @@ pub(super) fn office_budget_held(office: &Office, employee_id: &str, task_refs: 
     }
 }
 
-/// The turn input for `items` (with the asks still open): the fenced objective, then what the
+/// The turn input for `items` (with the asks still open, after any restart notice): the fenced objective, then what the
 /// chain of every distinct task the batch assigns changes about the agent's standing processes.
 ///
 /// Fails closed: when the must-follow documents exceed the instruction budget, or the processes
@@ -48,8 +52,12 @@ pub(super) fn compose_wake_turn(
     employee_id: &str,
     items: &[PendingWakeItem],
     still_open_asks: &[SuspendedAskEntry],
+    restart_note: Option<&str>,
 ) -> Result<String, ApiError> {
-    let objective = compose_coalesced_wake_objective(items, still_open_asks);
+    let mut objective = compose_coalesced_wake_objective(items, still_open_asks);
+    if let Some(note) = restart_note {
+        objective = format!("{note}\n\n{objective}");
+    }
     let task_refs = assigned_task_refs(items);
     Ok(
         match crate::manager::task_process_context(office, employee_id, &task_refs)? {

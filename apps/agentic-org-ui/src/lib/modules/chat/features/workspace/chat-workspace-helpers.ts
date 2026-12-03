@@ -11,20 +11,25 @@ import {
 } from '$lib/modules/messaging';
 import type { ChatApi } from '../../api';
 import type { ChatLocation, PendingMessage } from '../../types';
+import { scrollMessageBelowStickyHeader } from './chat-scroll';
 
 export function buildChatPlaceUrl(
 	baseUrl: URL,
 	view: ChatView,
 	threadRoot: string | undefined,
 	query: string,
-	messageId?: string
+	messageId?: string,
+	requireMessage = false
 ): URL {
 	const next = new URL(baseUrl);
-	for (const key of ['c', 'm', 'thread', 'v', 'q']) next.searchParams.delete(key);
+	for (const key of ['c', 'm', 'thread', 'focus', 'v', 'q']) next.searchParams.delete(key);
 	if (view.type === 'conversation') next.searchParams.set('c', view.id);
 	else next.searchParams.set('v', view.type);
 	if (threadRoot) next.searchParams.set('thread', threadRoot);
-	if (messageId) next.searchParams.set('m', messageId);
+	if (messageId) {
+		next.searchParams.set('m', messageId);
+		if (threadRoot && requireMessage) next.searchParams.set('focus', 'message');
+	}
 	if (query.trim()) next.searchParams.set('q', query);
 	return next;
 }
@@ -35,35 +40,40 @@ export interface ResolvedLocationTarget {
 	query: string;
 	threadRoot?: string;
 	highlight?: string;
+	unresolvedMessage?: string;
 }
 
 export function resolveChatLocation(
 	chatState: ChatState,
 	loc: ChatLocation
 ): ResolvedLocationTarget {
-	const found = locate(chatState, loc);
+	let found = locate(chatState, loc);
+	// An explicit thread belongs to its requested conversation, even with a conflicting anchor.
+	if (loc.thread && loc.conversation && found.conversation?.id !== loc.conversation)
+		found = locate(chatState, { conversation: loc.conversation });
+	if (loc.message && !loc.thread && !found.message) {
+		return { view: { type: 'mentions' }, query: loc.query ?? '', unresolvedMessage: loc.message };
+	}
 	if (!found.conversation) {
+		if (loc.thread && loc.conversation) {
+			return {
+				view: { type: 'conversation', id: loc.conversation },
+				query: loc.query ?? '',
+				threadRoot: loc.thread
+			};
+		}
 		if (loc.view === 'needs') return { redirectInbox: true, view: { type: 'mentions' }, query: '' };
 		const general = chatState.conversations.find((c) => c.auto?.type === 'general');
 		const view: ChatView =
 			loc.view === 'mentions' || loc.view === 'threads' || !general
 				? { type: loc.view === 'threads' ? 'threads' : 'mentions' }
 				: { type: 'conversation', id: general.id };
-		return { view, query: loc.query ?? '' };
+		return { view, query: loc.query ?? '', threadRoot: loc.thread };
 	}
-	let threadRoot: string | undefined;
-	if (found.thread) threadRoot = found.thread.id;
-	else if (found.message && repliesTo(chatState, found.message.id).length)
-		threadRoot = found.message.id;
-	if (
-		loc.thread &&
-		chatState.messages.some(
-			(m) =>
-				m.id === loc.thread && m.conversation_id === found.conversation!.id && !m.thread_root_id
-		)
-	) {
-		threadRoot = loc.thread;
-	}
+	const threadRoot =
+		loc.thread ??
+		found.message?.thread_root_id ??
+		(found.message && repliesTo(chatState, found.message.id).length ? found.message.id : undefined);
 	return {
 		view: { type: 'conversation', id: found.conversation.id },
 		query: loc.query ?? '',
@@ -72,13 +82,11 @@ export function resolveChatLocation(
 	};
 }
 
-export function scrollMessageIntoView(messageId: string | undefined): void {
-	if (!messageId) return;
-	void tick().then(() =>
-		document
-			.querySelector(`[data-id="${CSS.escape(messageId)}"]`)
-			?.scrollIntoView({ block: 'center' })
-	);
+export function scrollMessageIntoView(
+	messageId: string | undefined,
+	listEl?: HTMLElement | (() => HTMLElement | undefined)
+): void {
+	scrollMessageBelowStickyHeader(listEl, messageId);
 }
 
 export function computeQueryNavigation(
@@ -169,7 +177,8 @@ export async function deliverPendingMessage(input: {
 			also_in_channel: p.also_in_channel,
 			kind: 'msg',
 			body: p.body,
-			attachments: p.attachments.length ? p.attachments : undefined
+			attachments: p.attachments.length ? p.attachments : undefined,
+			attachment_ids: p.attachment_ids?.length ? p.attachment_ids : undefined
 		} satisfies ChatCall);
 		deliveredId = accepted.id;
 		input.removePending(p.key);

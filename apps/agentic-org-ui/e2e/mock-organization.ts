@@ -13,7 +13,7 @@ function hqOffice(organizationId: string, stopped: string | null): OfficeInfo {
 		organization_id: organizationId,
 		name: 'HQ',
 		role: 'hq',
-		host: 'This Mac',
+		host: 'This computer',
 		status: 'active'
 	};
 	if (stopped === 'crashed') return { ...base, status: 'unavailable', status_reason: 'crashed' };

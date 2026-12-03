@@ -50,26 +50,26 @@ fn standard(fx: &WakeFixture, scope: ProcessScopeWire, key: &str, body: &str) {
 
 fn project_task(fx: &WakeFixture, name: &str) -> ProjectTask {
     let root = fx.office.org_snapshot().unwrap().teams[0].id.clone();
-    let team = next_id();
-    fx.office
+    let team = fx
+        .office
         .submit_org(
             &fx.owner_id,
             OrgCommand::TeamCreate(TeamCreateParams {
                 command_id: next_id(),
-                team_id: team.clone(),
                 name: format!("{name} Owners"),
                 owner_team_id: Some(root),
             }),
         )
         .unwrap()
+        .unwrap()
+        .id
         .unwrap();
-    let project_id = next_id();
-    fx.office
+    let project_id = fx
+        .office
         .submit_org(
             &fx.owner_id,
             OrgCommand::ProjectCreate(ProjectCreateParams {
                 command_id: next_id(),
-                project_id: project_id.clone(),
                 name: name.to_owned(),
                 key: None,
                 description: None,
@@ -80,12 +80,13 @@ fn project_task(fx: &WakeFixture, name: &str) -> ProjectTask {
                 integration_branch: None,
                 slug: Some(name.to_lowercase()),
                 owner_team_id: Some(team.clone()),
-                create_team_id: None,
                 parent_team_id: None,
                 contributing_team_ids: vec![],
             }),
         )
         .unwrap()
+        .unwrap()
+        .id
         .unwrap();
     let upper = name.to_uppercase();
     let owner_sentinel = format!("{upper}_OWNING_TEAM_SENTINEL");
@@ -130,6 +131,7 @@ fn project_task(fx: &WakeFixture, name: &str) -> ProjectTask {
                 depends_on: vec![],
                 details: None,
                 dod: None,
+                attachment_ids: vec![],
             },
         )
         .unwrap()
@@ -156,7 +158,7 @@ fn overflow(fx: &WakeFixture, task: &ProjectTask) {
 }
 
 fn granted() -> crate::lifecycle::WarmPermitAcquirer {
-    Arc::new(|_office, _hq, _conn, _emp, _task, _digest| {
+    Arc::new(|_office, _hq, _conn, _emp, _task, _digest, _override| {
         WarmPermitOutcome::Granted(("permit-a".into(), 7))
     })
 }

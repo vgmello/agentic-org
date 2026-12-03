@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 use org_store::{Engine, EngineError, Id};
 
+use crate::attachments::ports::{AttachmentsRead, AttachmentsWrite};
 use crate::messaging::ports::{MessagingRead, MessagingWrite};
 use crate::processes::ports::{ProcessesRead, ProcessesWrite};
 
@@ -13,8 +14,40 @@ use super::records::{
     TaskEventRecord, TaskLinkRecord, TaskRecord, TaskWatcherRecord,
 };
 
+/// Resolves the task references a query or operation names, without unrelated domain reads.
+pub trait TaskLookup {
+    /// Resolves a canonical UUIDv7 ID or office-coded `T-<CODE><N>` reference.
+    fn resolve_task(&self, reference: &str) -> Result<Option<TaskRecord>, EngineError>;
+}
+
+/// The read capabilities consumed by `tasks.list`: reference lookup, one page and its rollups.
+pub trait TaskListRead: TaskLookup {
+    /// Filters, orders, counts and pages in the engine; does not load every task into the feature.
+    fn task_page(&self, query: &TaskListQuery) -> Result<TaskListPage, EngineError>;
+    /// Reads rollups for the whole page at once. Missing IDs use the default rollup.
+    fn task_rollups(&self, ids: &[Id]) -> Result<BTreeMap<Id, TaskRollup>, EngineError>;
+}
+
+/// Existing engine views supply the narrow lookup through the same reference-resolution policy.
+impl<T: TasksRead + ?Sized> TaskLookup for T {
+    fn resolve_task(&self, reference: &str) -> Result<Option<TaskRecord>, EngineError> {
+        TasksRead::resolve_task(self, reference)
+    }
+}
+
+/// Existing engine views retain their indexed page and batched rollup implementations.
+impl<T: TasksRead + ?Sized> TaskListRead for T {
+    fn task_page(&self, query: &TaskListQuery) -> Result<TaskListPage, EngineError> {
+        TasksRead::task_page(self, query)
+    }
+
+    fn task_rollups(&self, ids: &[Id]) -> Result<BTreeMap<Id, TaskRollup>, EngineError> {
+        TasksRead::task_rollups(self, ids)
+    }
+}
+
 /// Read-only queries over the tasks projection (Memory and SQLite, `ENG-1`).
-pub trait TasksRead: MessagingRead + ProcessesRead {
+pub trait TasksRead: MessagingRead + ProcessesRead + AttachmentsRead {
     fn task(&self, id: &Id) -> Result<Option<TaskRecord>, EngineError>;
     fn task_by_key(
         &self,
@@ -36,6 +69,9 @@ pub trait TasksRead: MessagingRead + ProcessesRead {
     fn office_task_counters(&self) -> Result<Vec<OfficeTaskCounterRecord>, EngineError>;
     fn checklist_steps(&self, task_id: &Id) -> Result<Vec<ChecklistStepRecord>, EngineError>;
     fn task_comments(&self, task_id: &Id) -> Result<Vec<TaskCommentRecord>, EngineError>;
+    /// Resolves one task comment by its UUIDv7 ID (`TASK-98.4`).
+    fn task_comment_by_id(&self, comment_id: &Id)
+        -> Result<Option<TaskCommentRecord>, EngineError>;
     fn task_watchers(&self, task_id: &Id) -> Result<Vec<TaskWatcherRecord>, EngineError>;
     /// Outgoing typed links authored on `task_id` (including `kind = "depends_on"`).
     fn task_links_from(&self, task_id: &Id) -> Result<Vec<TaskLinkRecord>, EngineError>;
@@ -55,6 +91,11 @@ pub trait TasksRead: MessagingRead + ProcessesRead {
     /// Every task's history outline, by task ID, read at once for a rebuild's checks
     /// (`TASK-105`, `doc-79`). Tasks with no history are absent.
     fn task_history_outlines(&self) -> Result<BTreeMap<Id, TaskHistoryOutline>, EngineError>;
+    /// Whether canonical feature `feature_id` exists in `project_id` (`TASK-55`).
+    fn feature_in_project(&self, project_id: &Id, feature_id: &Id) -> Result<bool, EngineError>;
+    /// Whether release milestone `milestone_id` exists in `project_id` (`TASK-55`).
+    fn milestone_in_project(&self, project_id: &Id, milestone_id: &Id)
+        -> Result<bool, EngineError>;
 
     /// Resolves a task by canonical UUIDv7 ID or office-coded `T-<CODE><N>` reference.
     fn resolve_task(&self, reference: &str) -> Result<Option<TaskRecord>, EngineError> {
@@ -75,7 +116,7 @@ pub trait TasksRead: MessagingRead + ProcessesRead {
 }
 
 /// Write operations on the tasks projection inside a transaction.
-pub trait TasksWrite: TasksRead + MessagingWrite + ProcessesWrite {
+pub trait TasksWrite: TasksRead + MessagingWrite + ProcessesWrite + AttachmentsWrite {
     fn put_task(&mut self, record: &TaskRecord) -> Result<(), EngineError>;
     fn remove_task(&mut self, id: &Id) -> Result<(), EngineError>;
     fn put_office_task_counter(

@@ -16,7 +16,6 @@ use org_proto::costs::{
     CostUsageRecordParams, CostUsageRecordResult,
 };
 use org_proto::ApiError;
-use org_store::Sha256;
 
 use self::access::{list_pm_project_ids, require_active_member_for, require_owner_for};
 use self::corrections::op_cost_usage_correct;
@@ -31,7 +30,6 @@ use crate::organization::records::Employee;
 
 use super::Office;
 
-static UUID_SEQ: AtomicU64 = AtomicU64::new(1);
 static SUBSCRIPTION_ATTEMPT_SEQ: AtomicU64 = AtomicU64::new(1);
 
 impl Office {
@@ -44,10 +42,6 @@ impl Office {
             }
         }
         SUBSCRIPTION_ATTEMPT_SEQ.fetch_add(1, Ordering::SeqCst)
-    }
-    /// Mints a valid canonical lowercase RFC 9562 UUIDv7 using monotonic ms + counter + office hash.
-    pub fn next_uuid_v7(&self) -> String {
-        mint_uuid_v7(self)
     }
 
     pub(crate) fn require_active_member(
@@ -145,8 +139,9 @@ impl Office {
         &self,
         connection_id: &str,
     ) -> Result<Option<StoredSubscriptionUsageSnapshot>, OfficeError> {
-        self.accounting
-            .get_subscription_usage(&self.info.org_id, connection_id)
+        Ok(self
+            .accounting
+            .get_subscription_usage(&self.info.org_id, connection_id)?)
     }
 
     /// `cost.subscription_usage.list` without live vault metadata (fallback when no session manager).
@@ -181,37 +176,4 @@ impl Office {
             .map(|s| (s.connection_id, s.collected_at))
             .collect())
     }
-}
-
-fn mint_uuid_v7(office: &Office) -> String {
-    let now_ms = office.monotonic_now_ms();
-    let seq = UUID_SEQ.fetch_add(1, Ordering::Relaxed);
-    let seed = format!("{}:{now_ms}:{seq}", office.info.office_id);
-    let hash = Sha256::of(seed.as_bytes());
-    let mut bytes = [0u8; 16];
-    bytes[0] = ((now_ms >> 40) & 0xff) as u8;
-    bytes[1] = ((now_ms >> 32) & 0xff) as u8;
-    bytes[2] = ((now_ms >> 24) & 0xff) as u8;
-    bytes[3] = ((now_ms >> 16) & 0xff) as u8;
-    bytes[4] = ((now_ms >> 8) & 0xff) as u8;
-    bytes[5] = (now_ms & 0xff) as u8;
-    // 12-bit monotonic sequence in version-7 field.
-    bytes[6] = 0x70 | (((seq >> 8) & 0x0f) as u8);
-    bytes[7] = (seq & 0xff) as u8;
-    bytes[8..16].copy_from_slice(&hash.as_bytes()[0..8]);
-    bytes[8] = (bytes[8] & 0x3f) | 0x80;
-    format_uuid_bytes(&bytes)
-}
-
-fn format_uuid_bytes(b: &[u8; 16]) -> String {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut out = String::with_capacity(36);
-    for (idx, &byte) in b.iter().enumerate() {
-        if matches!(idx, 4 | 6 | 8 | 10) {
-            out.push('-');
-        }
-        out.push(HEX[(byte >> 4) as usize] as char);
-        out.push(HEX[(byte & 0x0f) as usize] as char);
-    }
-    out
 }

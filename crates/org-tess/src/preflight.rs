@@ -4,7 +4,7 @@
 mod hiring;
 mod messaging;
 
-use org_agent_cli::{Command, MutationPolicy};
+use org_command_catalogue::{Command, MutationPolicy};
 use org_office::organization_family::records::EmployeeKind;
 use org_office::rules::OrgCommand;
 use org_office::CallerAuthority;
@@ -12,14 +12,16 @@ use org_proto::{ApiError, ErrorCode, Request};
 use serde_json::{json, Map, Value};
 
 use self::hiring::preflight_hire;
-use self::messaging::{is_messaging_target_call, preflight_messaging};
+use self::messaging::{
+    caller_visible_conversations, is_messaging_target_call, preflight_messaging,
+};
 use super::{unavailable, DelegationAccess as Access, TessService};
 
 /// Uniform refusal text for missing or cross-team hire requests (prevents existence oracles).
 pub(super) const HIRE_NOT_VISIBLE: &str = "hire request not found or not visible to caller";
 
 /// V1 allowlisted target RPC methods that Tess may propose for human confirmation.
-const ALLOWED_SUGGESTION_CALLS: &[&str] = &[
+pub(crate) const ALLOWED_SUGGESTION_CALLS: &[&str] = &[
     "chat.ask",
     "chat.channel_create",
     "chat.channel_join",
@@ -114,7 +116,7 @@ pub(super) fn resolve_target_command(raw: &str) -> Result<&'static Command, ApiE
             "`command` must name a target `<resource> <verb>` command",
         ));
     }
-    let table = org_agent_cli::runtime_table();
+    let table = org_command_catalogue::runtime_table();
     let expanded = table.expand(&words);
     let [resource, verb] = expanded.as_ref() else {
         return Err(ApiError::new(
@@ -158,11 +160,13 @@ pub(super) fn resolve_target_command(raw: &str) -> Result<&'static Command, ApiE
 pub(super) fn preflight_target(
     svc: &TessService,
     ctx: &PreflightContext<'_>,
-    call: &str,
+    row: &Command,
     input: &Map<String, Value>,
     expected_revision: Option<u64>,
 ) -> Result<PreflightOutcome, ApiError> {
+    let call = row.call;
     enforce_delegation_access(svc, ctx.authority, call)?;
+    preflight_attachments(svc, ctx, input)?;
     if call.starts_with("hr.hire") {
         return preflight_hire(svc, ctx, call, input, expected_revision);
     }
@@ -172,8 +176,7 @@ pub(super) fn preflight_target(
     if is_messaging_target_call(call) {
         return preflight_messaging(svc, ctx, call, input);
     }
-    if let Some(outcome) =
-        preflight_org_command(svc, ctx.caller_id, call, input, expected_revision)?
+    if let Some(outcome) = preflight_org_command(svc, ctx.caller_id, row, input, expected_revision)?
     {
         enforce_delegation_access(svc, ctx.authority, &outcome.call)?;
         return Ok(outcome);
@@ -213,6 +216,126 @@ fn enforce_delegation_access(
         )),
         Access::Open | Access::CallerOwner | Access::CallerHires => Ok(()),
     }
+}
+
+fn has_non_empty_value(val: &Value) -> bool {
+    match val {
+        Value::Null => false,
+        Value::String(s) => !s.trim().is_empty(),
+        Value::Array(items) => !items.is_empty(),
+        _ => true,
+    }
+}
+
+fn collect_attachment_ids(input: &Map<String, Value>) -> Result<Vec<String>, ApiError> {
+    let mut ids = Vec::new();
+    for key in [
+        "attachment_id",
+        "attachment_ids",
+        "add_attachment",
+        "add_attachments",
+    ] {
+        let Some(val) = input.get(key) else {
+            continue;
+        };
+        match val {
+            Value::Null => {}
+            Value::String(s) if !s.trim().is_empty() => ids.push(s.trim().to_owned()),
+            Value::Array(items) => {
+                for item in items {
+                    let Some(s) = item.as_str().map(str::trim).filter(|s| !s.is_empty()) else {
+                        return Err(ApiError::new(
+                            ErrorCode::InvalidRequest,
+                            format!("`{key}` entries must be non-empty attachment IDs"),
+                        ));
+                    };
+                    ids.push(s.to_owned());
+                }
+            }
+            _ => {
+                return Err(ApiError::new(
+                    ErrorCode::InvalidRequest,
+                    format!("`{key}` must be an attachment ID string or array of strings"),
+                ));
+            }
+        }
+    }
+    Ok(ids)
+}
+
+/// Enforces `caller ∩ tess` attachment isolation on `suggestion.create` and `suggestion.apply`
+/// (Grade-A Security P1-3): forbids proposing raw local file paths (`attach`) and verifies every
+/// referenced attachment ID is readable by both caller and Tess and (when conversation-scoped)
+/// belongs to a conversation visible to both.
+fn preflight_attachments(
+    svc: &TessService,
+    ctx: &PreflightContext<'_>,
+    input: &Map<String, Value>,
+) -> Result<(), ApiError> {
+    if input.get("attach").is_some_and(has_non_empty_value) {
+        return Err(ApiError::new(
+            ErrorCode::InvalidRequest,
+            "local file paths (`attach`) cannot be proposed in suggestions; reference an authorized `attachment_id` instead",
+        ));
+    }
+    let ids = collect_attachment_ids(input)?;
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let mut visible_convs = None;
+    for id in ids {
+        svc.office()
+            .attachment_inspect(
+                ctx.caller_id,
+                org_proto::attachments::AttachmentInspectParams {
+                    attachment_id: id.clone(),
+                },
+            )
+            .map_err(|e| {
+                unavailable(
+                    "tess_calls.attachment_inspect",
+                    &e,
+                    "unable to inspect attachment",
+                )
+            })??;
+        svc.office()
+            .attachment_inspect(
+                ctx.tess_id,
+                org_proto::attachments::AttachmentInspectParams {
+                    attachment_id: id.clone(),
+                },
+            )
+            .map_err(|e| {
+                unavailable(
+                    "tess_calls.attachment_inspect",
+                    &e,
+                    "unable to inspect attachment",
+                )
+            })??;
+        let conv_id = svc.office().attachment_conversation_id(&id).map_err(|e| {
+            unavailable(
+                "tess_calls.attachment_conversation",
+                &e,
+                "unable to verify attachment conversation scope",
+            )
+        })?;
+        if let Some(conv_id) = conv_id {
+            let visible = match visible_convs.as_ref() {
+                Some(list) => list,
+                None => {
+                    let list = caller_visible_conversations(svc, ctx.caller_id, ctx.tess_id)?;
+                    visible_convs.insert(list)
+                }
+            };
+            if !visible.iter().any(|c| c.id == conv_id) {
+                return Err(ApiError::new(
+                    ErrorCode::NotAuthorized,
+                    "referenced attachment is outside caller and Chief of Staff visibility",
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 fn preflight_agent_target(
@@ -358,7 +481,11 @@ fn preflight_task(
     expected_revision: Option<u64>,
 ) -> Result<PreflightOutcome, ApiError> {
     if call == "tasks.create" {
-        if let Some(project) = input.get("project").and_then(Value::as_str) {
+        if let Some(project) = input
+            .get("project_id")
+            .or_else(|| input.get("project"))
+            .and_then(Value::as_str)
+        {
             svc.office().inspect_project(project).map_err(|e| {
                 unavailable(
                     "tess_calls.inspect_project",
@@ -367,7 +494,11 @@ fn preflight_task(
                 )
             })??;
         }
-        if let Some(team) = input.get("team").and_then(Value::as_str) {
+        if let Some(team) = input
+            .get("team_id")
+            .or_else(|| input.get("team"))
+            .and_then(Value::as_str)
+        {
             let snap = svc.office().org_snapshot().map_err(|e| {
                 unavailable(
                     "tess_calls.org_snapshot",
@@ -417,21 +548,36 @@ fn preflight_task(
 fn preflight_org_command(
     svc: &TessService,
     caller_id: &str,
-    call: &str,
+    row: &Command,
     input: &Map<String, Value>,
     expected_revision: Option<u64>,
 ) -> Result<Option<PreflightOutcome>, ApiError> {
-    let (wire_method, params) = translate_org_params(svc, call, input, expected_revision)?;
+    // Dry-run exactly the call apply sends: one translation, so the two never drift.
+    let mut next_id = || svc.next_uuid_v7();
+    let Some(prepared) = crate::translate::prepare_apply_rpc(
+        &mut next_id,
+        row.resource,
+        row.verb,
+        input,
+        expected_revision,
+    )
+    .transpose()?
+    else {
+        return Ok(None);
+    };
+    let Value::Object(mut params) = prepared.params else {
+        return Ok(None);
+    };
+    params.remove("command_id");
+    params.insert("dry_run".into(), json!(true));
     let synthetic = Request {
         id: 0,
-        method: wire_method.to_owned(),
+        method: prepared.method.to_owned(),
         principal: None,
         params: Value::Object(params),
     };
-    let parsed = match OrgCommand::parse_request(&synthetic) {
-        Ok(Some(parsed)) => parsed,
-        Ok(None) => return Ok(None),
-        Err(err) => return Err(err),
+    let Some(parsed) = OrgCommand::parse_request(&synthetic)? else {
+        return Ok(None);
     };
     svc.office()
         .check_org(caller_id, parsed.command)
@@ -443,105 +589,7 @@ fn preflight_org_command(
             )
         })??;
     Ok(Some(PreflightOutcome::ok(
-        wire_method,
+        prepared.method,
         "organization dry-run preflight passed",
     )))
-}
-
-fn translate_org_params<'a>(
-    svc: &TessService,
-    call: &'a str,
-    input: &Map<String, Value>,
-    expected_revision: Option<u64>,
-) -> Result<(&'a str, Map<String, Value>), ApiError> {
-    let mut params = input.clone();
-    params.remove("command_id");
-    params.insert("dry_run".into(), json!(true));
-    if let Some(rev) = expected_revision {
-        params
-            .entry("expected_version")
-            .or_insert_with(|| json!(rev));
-    }
-    let mut wire_method = call;
-    match call {
-        "team.create" => {
-            params
-                .entry("team_id")
-                .or_insert_with(|| json!(svc.next_uuid_v7()));
-            rename_key(&mut params, "parent_team_id", "owner_team_id");
-        }
-        "team.rename" => wire_method = translate_team_update(&mut params)?,
-        "team.move" => {
-            rename_key(&mut params, "team", "team_id");
-            rename_key(&mut params, "parent_team_id", "owner_team_id");
-        }
-        "team.delete" => rename_key(&mut params, "team", "team_id"),
-        "project.create" => {
-            params
-                .entry("project_id")
-                .or_insert_with(|| json!(svc.next_uuid_v7()));
-            if !params.contains_key("owner_team_id") {
-                params
-                    .entry("create_team_id")
-                    .or_insert_with(|| json!(svc.next_uuid_v7()));
-            }
-        }
-        "project.add_team" => {
-            params
-                .entry("project_team_id")
-                .or_insert_with(|| json!(svc.next_uuid_v7()));
-        }
-        "member.add_person" | "member.add_agent" => {
-            params
-                .entry("member_id")
-                .or_insert_with(|| json!(svc.next_uuid_v7()));
-        }
-        "member.update_person"
-        | "member.update_agent"
-        | "member.move"
-        | "member.set_reports_to"
-        | "member.set_agent_status"
-        | "member.offboard"
-        | "member.remove" => rename_key(&mut params, "member", "member_id"),
-        _ => {}
-    }
-    Ok((wire_method, params))
-}
-
-fn translate_team_update(params: &mut Map<String, Value>) -> Result<&'static str, ApiError> {
-    rename_key(params, "team", "team_id");
-    let has_name = params.contains_key("name");
-    let has_lead = params.contains_key("lead_member_id");
-    let clear_lead = params
-        .remove("clear_lead")
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false);
-    if has_name && (has_lead || clear_lead) {
-        return Err(ApiError::new(
-            ErrorCode::InvalidRequest,
-            "rename and lead change cannot be combined in one team update",
-        ));
-    }
-    if has_lead && clear_lead {
-        return Err(ApiError::new(
-            ErrorCode::InvalidRequest,
-            "`lead_member_id` and `clear_lead` cannot both be set",
-        ));
-    }
-    if has_name {
-        Ok("team.rename")
-    } else if has_lead || clear_lead {
-        Ok("team.set_lead")
-    } else {
-        Err(ApiError::new(
-            ErrorCode::InvalidRequest,
-            "team update requires `name`, `lead_member_id`, or `clear_lead`",
-        ))
-    }
-}
-
-fn rename_key(params: &mut Map<String, Value>, from: &str, to: &str) {
-    if let Some(val) = params.remove(from) {
-        params.insert(to.into(), val);
-    }
 }

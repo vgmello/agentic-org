@@ -47,7 +47,19 @@ impl Hint {
         if let Ok(upto) = feed.head() {
             while state.org < upto {
                 let Ok(batch) = feed.changes_after(state.org, 100) else {
-                    eprintln!("agentic-org-office: inbox organization feed unavailable");
+                    if feed.can_resume_from(state.org) == Ok(false) {
+                        // Replay cannot cross this history. The hint needs only fresh totals,
+                        // so recount from the head once instead of retrying every tick.
+                        eprintln!(
+                            "agentic-org-office: inbox organization replay needs a fresh \
+                             snapshot; recounting from the head"
+                        );
+                        hq.clock.changed();
+                        state.org = upto;
+                        changed = true;
+                    } else {
+                        eprintln!("agentic-org-office: inbox organization feed unavailable");
+                    }
                     break;
                 };
                 let mut advanced = false;

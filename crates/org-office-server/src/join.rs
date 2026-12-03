@@ -6,14 +6,23 @@ use std::sync::Arc;
 
 use crate::failure::{emit, fail, fail_with};
 use crate::launch::{self, Launch};
-use crate::office_runtime::{admit, first_line, serve_office, socket_path};
+use crate::office_runtime::{
+    admit, first_line, serve_office_with_runtimes, socket_path, ServeOfficeRequest,
+};
 use crate::startup::Control;
 use crate::{federation, transfer};
-use org_office::{Office, OfficeError};
+use org_office::{Office, OfficeError, OfficeStorageBackend};
 use org_office_launch::{office_dir, FailCode, FirstLine, OfficeFile, ServerEvent};
+use org_office_sessions::RuntimeRegistry;
 use org_proto::OfficeRole;
 
-pub(crate) fn join_and_serve(mut control: Control, home: &Path, runtime: &Path) -> i32 {
+pub(crate) fn join_and_serve(
+    mut control: Control,
+    home: &Path,
+    runtime: &Path,
+    runtimes: RuntimeRegistry,
+    backend: Arc<dyn OfficeStorageBackend>,
+) -> i32 {
     let (message, from_host) = match first_line(&mut control, FirstLine::Join, None) {
         Ok(first) => first,
         Err(code) => return code,
@@ -29,19 +38,21 @@ pub(crate) fn join_and_serve(mut control: Control, home: &Path, runtime: &Path) 
         Ok(admitted) => admitted,
         Err(code) => return code,
     };
-    let Some(office) = run_join_enrollment_and_sync(&mut control, &folder, &join, &token, admitted)
+    let Some(office) =
+        run_join_enrollment_and_sync(&mut control, &folder, &join, &token, admitted, backend)
     else {
         return 1;
     };
-    serve_office(
+    serve_office_with_runtimes(ServeOfficeRequest {
         control,
         transfer,
         from_host,
         runtime,
         office,
-        join.auth,
-        join.instance,
-    )
+        auth: join.auth,
+        instance: join.instance,
+        runtimes,
+    })
 }
 
 fn validate_join_launch(
@@ -83,6 +94,7 @@ fn run_join_enrollment_and_sync(
     join: &launch::Join,
     token: &org_pki::invitation::InvitationToken,
     admitted: crate::transfer::Admitted,
+    backend: Arc<dyn OfficeStorageBackend>,
 ) -> Option<Office> {
     let (req_id, local_key) =
         match load_or_create_pending_joining_key(folder, &token.org_id, &join.office_id, &join.key)
@@ -109,7 +121,7 @@ fn run_join_enrollment_and_sync(
         }
     };
     let office = match open_or_provision_joined_satellite(
-        folder, join, token, enrolled, &local_key, admitted,
+        folder, join, token, enrolled, &local_key, admitted, backend,
     ) {
         Ok(o) => Arc::new(o),
         Err(e) => {
@@ -135,7 +147,7 @@ fn finalize_joined_satellite_sync(
             return None;
         }
     };
-    let op_id = office_arc.next_uuid_v7();
+    let op_id = office_arc.mint_id().to_string();
     if let Err(reason) = session.sync_initial_snapshot(&op_id) {
         let _ = fail(control, FailCode::StorageError, &reason);
         return None;
@@ -193,6 +205,7 @@ fn open_or_provision_joined_satellite(
     enrolled: federation::EnrolledCertificateBundle,
     local_key: &org_pki::SigningKey,
     admitted: transfer::Admitted,
+    backend: Arc<dyn OfficeStorageBackend>,
 ) -> Result<Office, OfficeError> {
     if join.re_enroll {
         let opened = Office::open_as_owner(
@@ -202,6 +215,7 @@ fn open_or_provision_joined_satellite(
             admitted.roots,
             admitted.custody,
             &admitted.admission.owner_member,
+            backend,
         )?;
         opened.re_enroll_satellite(org_office::SatelliteReEnrollSpec {
             org_id: token.org_id.clone(),
@@ -235,6 +249,7 @@ fn open_or_provision_joined_satellite(
             join.key.clone(),
             admitted.roots,
             admitted.custody,
+            backend,
         )
     }
 }

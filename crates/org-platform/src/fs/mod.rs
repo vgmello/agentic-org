@@ -43,6 +43,8 @@ mod refused;
 use refused as native;
 
 #[cfg(any(target_os = "macos", all(target_os = "linux", target_env = "gnu")))]
+mod beneath;
+#[cfg(any(target_os = "macos", all(target_os = "linux", target_env = "gnu")))]
 mod shared;
 
 #[cfg(all(
@@ -249,6 +251,22 @@ pub fn open_nofollow_ro(path: &Path) -> io::Result<File> {
     native::open_nofollow_ro(path)
 }
 
+/// Open a regular file at `relative` beneath canonical directory `root` without following any
+/// intermediate or leaf symbolic link (`openat` with `O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC`) and
+/// verify `S_ISREG` on the opened handle. Every unsupported target fails closed.
+pub fn open_regular_beneath(root: &Path, relative: &Path) -> io::Result<File> {
+    native::open_regular_beneath(root, relative)
+}
+
+/// Atomically write `bytes` to a regular file at `relative` beneath canonical directory `root`
+/// (mode `0600`) without following `root` or any intermediate or leaf symbolic link: inspects
+/// existing entries via `fstatat(AT_SYMLINK_NOFOLLOW)`, stages into an exclusive `0600` sibling
+/// temporary file with RAII cleanup on error, and publishes via `rename_noreplace_at` /
+/// `renameat`. Every unsupported target fails closed.
+pub fn write_regular_beneath(root: &Path, relative: &Path, bytes: &[u8]) -> io::Result<()> {
+    native::write_regular_beneath(root, relative, bytes)
+}
+
 /// Create a symbolic link at `link` pointing to `original`. Every unsupported target fails closed.
 pub fn create_symlink(original: &Path, link: &Path) -> io::Result<()> {
     native::create_symlink(original, link)
@@ -374,4 +392,60 @@ pub fn paths_case_insensitive_by_default() -> bool {
 /// and `/etc` -> `/private/etc` root aliases.
 pub fn has_macos_private_root_aliases() -> bool {
     native::has_macos_private_root_aliases()
+}
+
+/// Whether `path` resolves (following symbolic links) to an existing regular file with at least
+/// one executable bit set (`mode & 0o111 != 0`) and neither setuid nor setgid (`mode & 0o6000 == 0`).
+///
+/// Fails closed (`false`) on missing paths, dangling/looping symlinks, directories, FIFOs,
+/// devices, non-executable files, setuid/setgid binaries, or unsupported targets.
+pub fn is_safe_executable_file(path: &Path) -> bool {
+    native::is_safe_executable_file(path)
+}
+
+/// Resolves `path` to its canonical path if and only if [`is_safe_executable_file`] accepts it.
+pub fn resolve_safe_executable_file(path: &Path) -> Option<PathBuf> {
+    native::resolve_safe_executable_file(path)
+}
+
+/// Searches absolute directories in `dirs` for a single plain executable name `binary`, returning
+/// the canonical path of the first candidate that passes [`is_safe_executable_file`].
+///
+/// Rejects empty, multi-segment, traversal (`.`, `..`), slash, backslash, or NUL-bearing `binary`
+/// names and skips empty or non-absolute directories so the current working directory is never
+/// probed.
+pub fn find_safe_executable_in_dirs(
+    dirs: impl IntoIterator<Item = PathBuf>,
+    binary: &str,
+) -> Option<PathBuf> {
+    if !is_single_normal_binary_name(binary) {
+        return None;
+    }
+    dirs.into_iter()
+        .filter(|dir| !dir.as_os_str().is_empty() && dir.is_absolute())
+        .find_map(|dir| resolve_safe_executable_file(&dir.join(binary)))
+}
+
+/// Searches absolute, non-symlink, root-owned, non-group/world-writable directories in `dirs` for
+/// a single plain executable `name` (such as `pkexec`), accepting a regular file owned by `uid 0`
+/// with an executable bit set and `(mode & 0o022) == 0`.
+///
+/// Permits setuid-root (`0o4000`) while still rejecting symlinks, setgid (`0o2000`), writable
+/// binaries or parent directories, non-root ownership, traversal names, and unsupported targets.
+pub fn find_safe_setuid_root_executable_in_dirs(dirs: &[&str], name: &str) -> Option<PathBuf> {
+    if !is_single_normal_binary_name(name) {
+        return None;
+    }
+    native::find_safe_setuid_root_executable_in_dirs(dirs, name)
+}
+
+fn is_single_normal_binary_name(binary: &str) -> bool {
+    if binary.is_empty() || binary.contains('/') || binary.contains('\\') || binary.contains('\0') {
+        return false;
+    }
+    let mut components = Path::new(binary).components();
+    matches!(
+        (components.next(), components.next()),
+        (Some(std::path::Component::Normal(_)), None)
+    )
 }

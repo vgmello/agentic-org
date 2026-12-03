@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import wire from '../../../../crates/org-proto/test-vectors/office-wire-shapes.json';
 import { API_ERROR_CODES } from '$lib/proto';
@@ -22,7 +23,7 @@ const exact =
 	) =>
 		keys;
 const keys = {
-	accepted: exact<CommandAccepted>()(['status', 'position']),
+	accepted: exact<CommandAccepted>()(['status', 'position', 'id', 'owner_team_id']),
 	office: exact<OfficeInfo>()([
 		'id',
 		'organization_id',
@@ -67,7 +68,6 @@ const keys = {
 		'runtime',
 		'model',
 		'run_mode',
-		'schedule',
 		'home',
 		'messaging_name',
 		'status',
@@ -104,9 +104,21 @@ describe('canonical office wire payloads shared with Rust', () => {
 	it('keeps API errors and command outcomes independent of desktop wrappers', () => {
 		expect(Object.keys(wire.api_error).sort()).toEqual(['code', 'message']);
 		expect(API_ERROR_CODES).toContain(wire.api_error.code);
-		expectKeys(wire.command_accepted, keys.accepted);
+		expectKeys(wire.command_accepted, keys.accepted, ['id', 'owner_team_id']);
 		expect(wire.command_accepted.status).toBe('committed');
 		expect(wire.command_accepted.position).toEqual({ epoch: 1, seq: 2 });
+	});
+
+	it('mirrors every org_proto::ErrorCode variant, in order', () => {
+		const rust = readFileSync(
+			new URL('../../../../crates/org-proto/src/error.rs', import.meta.url),
+			'utf8'
+		);
+		const body = /pub enum ErrorCode \{([\s\S]*?)\n\}/.exec(rust)?.[1] ?? '';
+		const variants = [...body.matchAll(/^\s*([A-Z]\w*),/gm)].map(([, name]) =>
+			name.replace(/(?<!^)[A-Z]/g, (c) => `_${c}`).toLowerCase()
+		);
+		expect(API_ERROR_CODES).toEqual(variants);
 	});
 
 	it('keeps office and organization payloads without a desktop connection pair', () => {
@@ -120,7 +132,7 @@ describe('canonical office wire payloads shared with Rust', () => {
 		expect(wire.snapshot).not.toHaveProperty('memberships');
 		const agent = wire.snapshot.members.find((member) => member.kind === 'agent');
 		expectKeys(agent, keys.member, ['role_id', 'contact', 'owner', 'builtin_key', 'created_at']);
-		expectKeys(agent?.agent, keys.profile, ['focus', 'model', 'schedule', 'home', 'offboarded_at']);
+		expectKeys(agent?.agent, keys.profile, ['focus', 'model', 'home', 'offboarded_at']);
 		expectKeys(wire.snapshot.teams[0], keys.team, ['owner_team_id']);
 		expectKeys(wire.snapshot.projects[0], keys.project, [
 			'description',

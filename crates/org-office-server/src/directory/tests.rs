@@ -29,3 +29,57 @@ fn an_ambiguous_handle_or_an_unreadable_projection_fails_closed() {
     }));
     assert!(failing.resolve_member("owner").is_err());
 }
+
+#[test]
+fn plain_mailbox_send_resolves_only_an_actual_explicit_handle() {
+    use org_mailbox::testkit::fixture::{
+        members, msg_id, ManualClock, ADA_ID, INCARNATION, NOW_MS, OFFICE_ID, REMY_ID,
+    };
+    use org_mailbox::testkit::InMemoryStore;
+    use org_mailbox::{Mailbox, MailboxError, MessageStore, NoMessageEvents, OfficeIdentity};
+    use org_proto::msg::MsgSendParams;
+
+    let office = Office::for_test(TestOffice::default());
+    let mut snapshot = office.org_snapshot().unwrap();
+    snapshot.members = members();
+    let directory = Arc::new(OfficeDirectory::new(Box::new(move || Ok(snapshot.clone()))));
+    let store = Arc::new(InMemoryStore::new());
+    let mailbox = Mailbox::new(
+        store.clone(),
+        directory,
+        OfficeIdentity {
+            office_id: OFFICE_ID.into(),
+            incarnation: INCARNATION.into(),
+            is_hq: true,
+        },
+        Arc::new(ManualClock::new(NOW_MS)),
+        Arc::new(NoMessageEvents),
+    );
+    let send = |number, target: &str| {
+        mailbox.send(
+            ADA_ID,
+            MsgSendParams {
+                id: msg_id(number),
+                to: target.into(),
+                kind: "msg".into(),
+                priority: None,
+                subject: None,
+                body: "Dogfood handle fixture".into(),
+                meta: Default::default(),
+                reply_to: None,
+                attachment_ids: Vec::new(),
+            },
+        )
+    };
+    for (number, target) in [(1, REMY_ID), (2, "@ReMy")] {
+        let result = send(number, target).unwrap();
+        let stored = store.get_message(&result.id).unwrap().unwrap();
+        assert_eq!(stored.message.header.to_member_id, REMY_ID);
+    }
+    for (number, target) in [(3, "@pat"), (4, "@owner"), (5, "@office")] {
+        assert!(matches!(
+            send(number, target),
+            Err(MailboxError::UnknownRecipient)
+        ));
+    }
+}

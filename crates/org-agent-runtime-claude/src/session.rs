@@ -92,6 +92,9 @@ pub(crate) struct ClaudeSession {
     /// Staged non-destructive mid-turn delivery `(delivery_id, text)` injected on the next
     /// in-band `PostToolUse` `hook_callback` (`doc-101`, `ADR-0035`).
     staged_mid_turn: Option<(String, String)>,
+    /// Launched with `--resume`: an exit before the handshake means the conversation could not
+    /// be resumed, so the office starts a fresh one.
+    pub(crate) resumed: bool,
 }
 
 impl ClaudeSession {
@@ -123,6 +126,17 @@ impl ClaudeSession {
             streaming_message_id: None,
             turn_model: None,
             staged_mid_turn: None,
+            resumed: false,
+        }
+    }
+
+    /// Why a run that ended before its handshake failed to start.
+    fn opening_failure(&self, detail: &str) -> StartFailure {
+        let detail = detail.to_owned();
+        if self.resumed {
+            StartFailure::ResumeFailed { detail }
+        } else {
+            StartFailure::Other { detail }
         }
     }
 

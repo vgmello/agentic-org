@@ -1,18 +1,6 @@
-<!--
-  @component
-  The role editor (roles-ux §1): a side sheet for a new role, the HR lead's draft, an edit or a fix. Name, optional
-  key and the Markdown body. Openers call `start(mode)`. An edit sends the revision the person saw; a conflict keeps
-  every input, shows the newer version and names the effect of saving again ("Save over rev N"). A key that a
-  development process in use names is read-only, with the reason (decision 7). Refusals show on their field and
-  focus it. Saving with nothing changed says so and adds no revision.
-  Back with the sheet open closes the sheet only (app-shell-ux §6) and, like Escape, Close or leaving the page,
-  keeps the typed text for when the same editor opens again (§6a keep input). Cancel discards it.
-  Layout: from 640 px the fields scroll between a fixed header and footer; below 640 px the whole sheet scrolls as
-  one, so at large text the footer never sits over a field (§6a, §2).
--->
+<!-- @component Role editor side sheet (roles-ux §1, app-shell-ux §6). -->
 <script lang="ts" module>
 	import type { Role, RoleDraft } from '../../types';
-
 	export type EditorMode =
 		| { kind: 'new'; draft?: RoleDraft; fromHr?: boolean }
 		| { kind: 'edit'; role: Role; employeeCount: number };
@@ -29,6 +17,7 @@
 		textareaClass
 	} from '$lib/components/classes';
 	import { Button } from '$lib/components/ui/button';
+	import { ModalTooltip } from '$lib/components/ui/tooltip';
 	import { Input } from '$lib/components/ui/input';
 	import { Label } from '$lib/components/ui/label';
 	import {
@@ -43,8 +32,8 @@
 	import { toAppError } from '$lib/proto';
 	import { appSession } from '$lib/platform/auth/app-session.svelte';
 	import { drafts } from '$lib/platform/auth/draft-registry';
-	import { registerModalBack } from '$lib/platform/shell/modal-back';
-	import { newStableId } from '$lib/modules/organization/commands';
+	import { registerModalBack } from '$lib/platform/workspace/modal-back';
+	import { newId } from '$lib/modules/organization/commands';
 	import { rolesApi } from '../../api';
 	import {
 		NOTHING_TO_SAVE,
@@ -132,7 +121,7 @@
 		expectedRevision = kept?.expectedRevision ?? role?.revision ?? 0;
 		latest = kept?.latest;
 		conflictMessage = kept?.conflictMessage ?? '';
-		attemptId = kept?.attemptId ?? newStableId();
+		attemptId = kept?.attemptId ?? newId();
 		hasUncertainAttempt = kept?.hasUncertainAttempt ?? false;
 		restored = !!kept;
 		errors = {};
@@ -277,7 +266,7 @@
 			latest = newer;
 			expectedRevision = newer.revision;
 			conflictMessage = err.message;
-			attemptId = newStableId();
+			attemptId = newId();
 			hasUncertainAttempt = false;
 			// The notice is at the top of the sheet, away from Save: bring it into view and read it.
 			setTimeout(() => document.getElementById('role-conflict')?.focus(), 0);
@@ -299,7 +288,7 @@
 		failure = undefined;
 		const saveSlot = slot;
 		const wasCreating = !editing;
-		const currentAttempt = attemptId || (attemptId = newStableId());
+		const currentAttempt = attemptId || (attemptId = newId());
 		try {
 			const saved = editing
 				? await rolesApi.update(organizationId, editing.id, {
@@ -374,25 +363,24 @@
 		onOpenAutoFocus={openFocus}
 	>
 		<SheetHeader class="shrink-0 border-b border-line">
-			<!-- When Close doesn't fit beside the title (narrow, large text) it wraps above it, and the title
-				 keeps the full width. -->
 			<div class="flex flex-wrap-reverse items-start justify-end gap-x-3 gap-y-2">
 				<SheetTitle
 					class="min-w-0 flex-1 basis-[200px] text-base/7 font-semibold text-fg [overflow-wrap:anywhere]"
 					>{title}</SheetTitle
 				>
-				<SheetClose>
-					{#snippet child({ props })}
-						<Button
-							variant="ghost"
-							size="icon"
-							class="-my-1 -mr-1.5 shrink-0 text-fg-muted hover:text-fg max-[639px]:size-11"
-							title="Close"
-							{...props}
-							><MiniIcon name="xMark" class="size-5" /><span class="sr-only">Close</span></Button
-						>
-					{/snippet}
-				</SheetClose>
+				<ModalTooltip label="Close" side="left" class="-my-1 -mr-1.5 shrink-0">
+					<SheetClose>
+						{#snippet child({ props })}
+							<Button
+								variant="ghost"
+								size="icon"
+								class="text-fg-muted hover:text-fg max-[639px]:size-11"
+								{...props}
+								><MiniIcon name="xMark" class="size-5" /><span class="sr-only">Close</span></Button
+							>
+						{/snippet}
+					</SheetClose>
+				</ModalTooltip>
 			</div>
 			<SheetDescription class="text-sm/6 text-fg-muted">
 				A role describes an employee's work for teammates. It grants no tools, budgets or authority.

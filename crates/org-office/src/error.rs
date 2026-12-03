@@ -2,6 +2,39 @@ use std::error::Error;
 use std::fmt;
 
 pub use org_proto::NameError;
+use org_proto::{ApiError, ErrorCode};
+use org_store::{Id, Refusal};
+
+/// Encodes an [`ApiError`] as a recorded store [`Refusal::Rejected`].
+pub(crate) fn api_refusal(code: ErrorCode, message: impl Into<String>) -> Refusal {
+    let payload = ApiError::new(code, message);
+    Refusal::rejected(serde_json::to_vec(&payload).expect("ApiError serializes"))
+}
+
+/// Decodes a store [`Refusal`] carrying a serialized [`ApiError`], falling back to `fallback`.
+pub(crate) fn decode_api_refusal(refusal: &Refusal, fallback: &str) -> ApiError {
+    match refusal {
+        Refusal::Rejected(bytes) => serde_json::from_slice::<ApiError>(bytes)
+            .unwrap_or_else(|_| ApiError::new(ErrorCode::InvalidRequest, fallback)),
+        Refusal::Invalid(err) => ApiError::new(ErrorCode::InvalidRequest, err.to_string()),
+    }
+}
+
+/// Encodes a storage-layer error as a recorded [`ErrorCode::StorageError`] refusal.
+pub(crate) fn storage_api_refusal(context: &str, err: impl fmt::Display) -> Refusal {
+    api_refusal(ErrorCode::StorageError, format!("{context}: {err}"))
+}
+
+/// Validates that `raw` is a canonical lowercase UUIDv7 and parses it into an [`Id`].
+pub(crate) fn parse_uuid_v7_refusal(raw: &str, field: &str) -> Result<Id, Refusal> {
+    if !org_proto::is_uuid_v7(raw) {
+        return Err(api_refusal(
+            ErrorCode::InvalidRequest,
+            format!("{field} must be a canonical lowercase UUIDv7"),
+        ));
+    }
+    Id::parse(raw).map_err(|_| api_refusal(ErrorCode::InvalidRequest, format!("invalid {field}")))
+}
 
 #[derive(Debug)]
 pub enum OfficeError {
@@ -16,6 +49,9 @@ pub enum OfficeError {
     NotFound,
     /// Enrollment has not installed the organization's first materialized snapshot yet.
     SnapshotPending,
+    /// The replay cursor crosses unavailable, missing or duplicate organization history.
+    /// Delivery adapters must request a fresh snapshot, not report a storage outage.
+    SnapshotRequired,
     /// Creation found an office already in the folder (an `office.json` or a creation intent for
     /// another request), or `Office::discard` found a creation intent, an `office.json`, the host's
     /// custody marker or a file it stages one in.
@@ -29,8 +65,26 @@ pub enum OfficeError {
 }
 
 impl OfficeError {
-    pub(crate) fn storage(cause: impl Error + Send + Sync + 'static) -> Self {
+    pub fn storage(cause: impl Error + Send + Sync + 'static) -> Self {
         Self::Storage(Box::new(cause))
+    }
+}
+
+impl From<org_accounting::AccountingError> for OfficeError {
+    fn from(error: org_accounting::AccountingError) -> Self {
+        match error {
+            org_accounting::AccountingError::Invalid(why) => Self::Invalid(why),
+            org_accounting::AccountingError::Storage(cause) => Self::Storage(cause),
+        }
+    }
+}
+
+impl From<org_budgets::BudgetError> for OfficeError {
+    fn from(error: org_budgets::BudgetError) -> Self {
+        match error {
+            org_budgets::BudgetError::Invalid(why) => Self::Invalid(why),
+            org_budgets::BudgetError::Storage(cause) => Self::Storage(cause),
+        }
     }
 }
 
@@ -43,6 +97,7 @@ impl fmt::Display for OfficeError {
             Self::InUse => f.write_str("the office is already running"),
             Self::NotFound => f.write_str("the office does not exist"),
             Self::SnapshotPending => f.write_str("organization snapshot is not available yet"),
+            Self::SnapshotRequired => f.write_str("organization replay requires a fresh snapshot"),
             Self::OfficeExists => f.write_str("the office already exists"),
             Self::CustodyMismatch => f.write_str("protected writer admission requires recovery"),
             Self::Storage(_) => f.write_str("the office could not read or write its storage"),

@@ -412,6 +412,16 @@ export function rowSpeech(r: TaskRow): string {
 
 export const STEP_MAX = 200;
 
+/** Comma- or space-separated labels, lowercased and deduplicated; the server owns the character rules. */
+export const parseLabels = (text: string) => [
+	...new Set(
+		text
+			.split(/[,\s]+/)
+			.map((l) => l.trim().toLowerCase())
+			.filter(Boolean)
+	)
+];
+
 /** Pasted or typed text becomes steps: one per non-empty line (CHK-2). */
 export const splitSteps = (text: string) =>
 	text
@@ -470,7 +480,10 @@ export const KNOWN_EVENT_KINDS = new Set([
 	'declined',
 	'merged',
 	'budget',
-	'linked'
+	'linked',
+	'watched',
+	'summary',
+	'branch'
 ]);
 
 export function activityKindLabel(kind: string): string {

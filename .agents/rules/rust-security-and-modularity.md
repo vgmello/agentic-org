@@ -28,7 +28,7 @@ the rules that apply inside a crate.
 | Target for a production `.rs` file | **800 lines or fewer** |
 | Hard cap for a production `.rs` file | **1,000 lines** |
 | Files over the cap when the rule was written | listed in `.github/large-files.allow`; **a listed file may only shrink** |
-| Enforced by | `crates/org-platform/tests/file_size_ratchet.rs` (CI: `rust` job and `large-files-list` job) |
+| Enforced by | `crates/org-platform/tests/file_size_ratchet.rs` (run locally; also wired into the deferred `rust` and `large-files-list` CI jobs) |
 
 **What counts as a line.** Every line of the file, as `wc -l` counts it (plus a final
 line with no newline). Nothing is parsed or stripped. Inline `#[cfg(test)] mod tests { .. }`
@@ -64,7 +64,7 @@ count, so the list always says what is left. The ratchet test fails when:
 - a listed file is at 1,000 lines or fewer, or no longer exists. Delete its line.
 - the list is unsorted, repeats a path, lacks its comment header, lists test code, or is malformed.
 
-The `large-files-list` CI job compares the list with the commit where the branch left `v1`.
+The shrink-only check (`FILE_SIZE_RATCHET_BASE`, also the deferred `large-files-list` CI job) compares the list with the commit where the branch left `v1`.
 It fails when a count rises, or when a path is added that isn't a rename. A renamed or moved
 file may show up under its new path at no more than its old count. It pairs one-to-one with a
 removed entry whose file is gone. Lines removed from a file that still exists never pay for a
@@ -92,7 +92,7 @@ lines. Mechanical chunking (`part2.rs`, `helpers2.rs`, `misc.rs`) and moving cod
 cargo test --locked -p org-platform --test file_size_ratchet
 # The current counts over the cap, in the list's format:
 FILE_SIZE_RATCHET_PRINT=1 cargo test -p org-platform --test file_size_ratchet -- --nocapture
-# What CI's shrink-only job runs:
+# The shrink-only check (run it locally):
 FILE_SIZE_RATCHET_BASE=$(git merge-base HEAD origin/v1) \
   cargo test --locked -p org-platform --test file_size_ratchet -- --include-ignored
 ```
@@ -105,8 +105,8 @@ concern below has **one** implementation, and every call site goes through it:
 - **Logging and redaction.** Each crate has one redacting choke-point. All text that comes
   from outside the process goes through it before it is logged, persisted, returned in an
   error or sent over the wire. That covers subprocess stdout/stderr, provider and git
-  output, error chains, transcripts and headers. Example: `org-office-sessions`'
-  `src/redact.rs` (`redact_text`, `redact_json`). Extend the choke-point; never add
+  output, error chains, transcripts and headers. Example: shared `crates/org-redact` (`redact_text`, `redact_json`) and `org-office-sessions`'s
+  live-secret wrapper. Extend the choke-point; never add
   a local `replace`/regex scrub beside it.
 - **Live-handle and process teardown.** One function reaps a live session or process handle
   and releases its slots. Everything that can end a handle calls that one function: stop,
@@ -207,8 +207,10 @@ cargo fmt --all
 CARGO_BUILD_JOBS=2 cargo clippy --locked -p <crate> --all-targets -- -D warnings
 CARGO_BUILD_JOBS=2 cargo test --locked -p org-platform --test file_size_ratchet
 CARGO_BUILD_JOBS=2 cargo test --locked -p org-platform --test platform_conditionals
-CARGO_BUILD_JOBS=2 cargo test --locked -p <crate>
-# When .github/large-files.allow changed (CI's large-files-list job):
+# Per commit: the unit category of the changed crates. The full affected run
+# (scripts/affected-tests.sh --category all) happens once, after all review fixes, before merging.
+CARGO_BUILD_JOBS=2 scripts/affected-tests.sh --category unit
+# When .github/large-files.allow changed (the deferred large-files-list CI job):
 FILE_SIZE_RATCHET_BASE=$(git merge-base HEAD origin/v1) CARGO_BUILD_JOBS=2 \
   cargo test --locked -p org-platform --test file_size_ratchet -- --include-ignored
 ```

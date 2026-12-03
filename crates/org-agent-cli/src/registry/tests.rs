@@ -3,11 +3,12 @@
 
 use std::collections::BTreeSet;
 
-use org_command::{Answer, IfMatch, Kind, Office, Request, Type, CATALOGUE_LIMIT};
+use org_command::{Answer, IfMatch, Kind, MutationPolicy, Office, Request, Type, CATALOGUE_LIMIT};
+use org_command_catalogue::shared::DIRECTORY_CARD_FIELDS;
+use org_command_catalogue::POLICY_OVERRIDES;
 use serde_json::{json, Value};
 
 use super::*;
-use crate::runtime::card::DIRECTORY_CARD_FIELDS;
 use crate::runtime::domain::{command_cue, resource_cue};
 use crate::runtime::transport::{OfficeTransport, TransportOffice};
 use crate::SESSION_ATTACH_HELP;
@@ -93,7 +94,7 @@ fn every_write_command_honors_dry_run_without_live_side_effects() {
         checked += 1;
         let mut args = vec![cmd.resource.to_owned(), cmd.verb.to_owned()];
         if !cmd.input.is_empty() {
-            args.push("--json".to_owned());
+            args.push("--input-json".to_owned());
             args.push(cmd.example.input.to_owned());
         }
         args.push("--dry-run".to_owned());
@@ -206,11 +207,11 @@ fn words(line: &str) -> Vec<String> {
 fn each_shorthand_becomes_its_command_and_keeps_the_rest_of_the_line() {
     for (line, expected) in [
         ("who --team Core", "directory list --team Core"),
-        ("boot --format yaml", "session boot --format yaml"),
-        ("instructions overview --offline", "session boot --offline"),
-        ("task note add --task T-A1", "task-note add --task T-A1"),
+        ("context --format yaml", "session context --format yaml"),
+        ("task-note add --task T-A1", "note add --task T-A1"),
+        ("task note add --task T-A1", "note add --task T-A1"),
         ("who --help", "directory list --help"),
-        ("boot --schema", "session boot --schema"),
+        ("context --schema", "session context --schema"),
     ] {
         assert_eq!(
             normalize_args(&words(line)).as_ref(),
@@ -224,10 +225,12 @@ fn each_shorthand_becomes_its_command_and_keeps_the_rest_of_the_line() {
 fn anything_else_is_left_as_it_is() {
     for line in [
         "task list",
-        "session boot",
+        "session context",
+        "boot",
+        "instructions overview",
         "instructions",
         "task notes",
-        "msg send --to who --body boot",
+        "msg send --to who --body context",
         "",
     ] {
         let args = words(line);
@@ -457,14 +460,23 @@ fn every_agent_os_help_tier_and_alias_includes_use_when_guidance() {
 #[test]
 fn the_table_has_every_row_of_every_slice_once_and_dispatch_owns_each() {
     let live = table();
+    let domain_rows: usize = DOMAINS
+        .iter()
+        .flat_map(|domain| domain.commands.iter().copied())
+        .map(<[_]>::len)
+        .sum();
+    assert_eq!(live.rows().len(), domain_rows);
     assert_eq!(
         live.rows().len(),
-        rows().iter().map(|r| r.len()).sum::<usize>()
+        org_command_catalogue::rows()
+            .iter()
+            .map(|r| r.len())
+            .sum::<usize>()
     );
     assert_eq!(
         live.rows().len(),
-        119,
-        "the agent-os catalogue has 119 commands"
+        148,
+        "the agent-os catalogue has 148 commands"
     );
     // Every row reaches its slice's dispatch, which sends the office its call: none falls
     // through to `not wired`.
@@ -488,6 +500,7 @@ fn the_table_has_every_row_of_every_slice_once_and_dispatch_owns_each() {
             idempotency_key: Some("k".into()),
             if_match: Some(1),
             durable: false,
+            fields: None,
         };
         if let Err(refusal) = execute(&mut Answering, &request) {
             assert!(
@@ -522,6 +535,7 @@ fn a_hint_from_a_call_outside_the_command_is_never_reported_with_it() {
         idempotency_key: None,
         if_match: None,
         durable: false,
+        fields: None,
     };
     let mut office = TransportOffice(Hinting(Some(99)));
     let answer = office.call(&request).unwrap();
@@ -551,9 +565,9 @@ fn mutation_policy_classifies_every_command_and_every_override_targets_a_live_ro
         ("ui", "present"),
         ("status", "set"),
         ("status", "clear"),
-        ("task-note", "add"),
-        ("task-note", "update"),
-        ("task-note", "remove"),
+        ("note", "add"),
+        ("note", "update"),
+        ("note", "remove"),
         ("msg", "reply"),
     ] {
         assert_eq!(

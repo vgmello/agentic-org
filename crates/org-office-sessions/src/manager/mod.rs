@@ -19,7 +19,8 @@ use org_proto::{ApiError, ErrorCode, Response};
 
 use crate::binding::RunBindingRegistry;
 use crate::credentials::{
-    random_hex, CliEnrollmentDriver, CredentialVault, EnrollmentDriver, EnrollmentManager,
+    random_hex, rfc3339_now, CliEnrollmentDriver, CredentialVault, EnrollmentDriver,
+    EnrollmentManager,
 };
 use crate::preset::PresetConfig;
 use crate::pump::{PumpCommand, SessionRuntimeState};
@@ -39,42 +40,48 @@ use crate::wake::{
     DEFAULT_SUSPEND_GRACE, DEFAULT_WAKE_WINDOW,
 };
 
+mod affinity;
 #[cfg(test)]
 mod agent_os_sandbox_tests;
 #[cfg(test)]
 mod agy_socket_mount_tests;
+mod approvals;
 mod auth_guards;
-mod bwrap_isolation;
 mod chief_of_staff;
 mod environment;
 mod failover;
 #[cfg(test)]
 mod helper_tests;
+mod hibernation;
 mod install;
 mod launch;
 mod lifecycle_ops;
+mod metrics;
 mod office_masks;
 mod operator_home;
 mod reap;
 mod registry_guards;
 mod rpc;
+mod runtime_version;
 mod rust_toolchain;
 mod sandbox_paths;
 mod sandbox_rules;
+mod sandbox_runner;
 mod sessions_api;
 mod spec;
 mod turn_controls;
 mod views;
 mod warm;
+mod worktree_refresh;
 
-pub(crate) use bwrap_isolation::has_unmasked_bwrap_sibling_in_office;
-#[cfg(test)]
-pub(crate) use bwrap_isolation::{enforce_bwrap_sibling_isolation, ensure_bwrap_deny_dirs};
+pub use approvals::{ApprovalChangeHook, PendingToolApproval};
 pub(crate) use environment::task_process_context;
 #[cfg(test)]
-pub(crate) use failover::{
-    failover_route_opts, is_host_claude_subscription_refresh_eligible, requeue_contended_failover,
-    run_failover_relaunch,
+pub(crate) use environment::SessionEnvInput;
+#[cfg(test)]
+pub(crate) use failover::{failover_route_opts, requeue_contended_failover, run_failover_relaunch};
+pub use hibernation::{
+    OfficeRssSnapshot, OsMemorySampler, ProcessMemorySampler, ResourceLimitsConfig, SessionRssEntry,
 };
 #[cfg(test)]
 pub(crate) use install::{install_unrecovered_pre_pump_handle, PrePumpHandleMeta};
@@ -82,9 +89,22 @@ pub(crate) use install::{install_unrecovered_pre_pump_handle, PrePumpHandleMeta}
 pub(crate) use lifecycle_ops::{take_clearable_live_handle, ClearableHandle};
 #[cfg(test)]
 pub(crate) use operator_home::clean_operator_rules;
-pub(crate) use reap::{reap_live_handle, ReapMode};
+pub(crate) use reap::{reap_live_handle, recycle_stale_warm_handle_in, ReapMode};
+use registry_guards::BgSpawnGuard;
+pub(crate) use registry_guards::StartSlotGuard;
 #[cfg(test)]
-pub(crate) use rust_toolchain::host_rust_dir_env_from;
+pub(crate) use rust_toolchain::{
+    append_rust_toolchain_env, host_rust_dir_env_from, RustToolchainEnvInput,
+};
+#[cfg(test)]
+pub(crate) use sandbox_runner::{
+    enforce_bwrap_sibling_isolation_for_test as enforce_bwrap_sibling_isolation,
+    ensure_bwrap_deny_dirs,
+};
+pub use sandbox_runner::{
+    LocalOsSandbox, SandboxConfinementMode, SandboxPlan, SandboxPrepareContext, SandboxRunner,
+    SandboxVerifyContext,
+};
 #[cfg(test)]
 pub(crate) use sessions_api::autonomous_resume;
 #[cfg(test)]
@@ -93,6 +113,10 @@ pub(crate) use spec::effective_approval_writable_roots_from;
 pub(crate) use spec::{build_session_spec, ModelChoice};
 #[cfg(test)]
 pub(crate) use warm::StartReservation;
+pub use worktree_refresh::{
+    PreparedWorktreeNotice, TaskWorktreePreparer, WorktreeSandboxRefreshOutcome,
+    MID_TURN_SANDBOX_REFRESH_HINT,
+};
 
 /// Configuration for [`SessionManager`].
 #[derive(Clone)]
@@ -109,23 +133,26 @@ pub struct SessionManagerConfig {
     pub enrollment_driver: Arc<dyn EnrollmentDriver>,
     pub subscription_usage_collector: Arc<dyn SubscriptionUsageCollector>,
     pub hq_permits: Option<Arc<dyn crate::router::HqPermitCoordinator>>,
-    /// The live `agent-os` command table builder for standing instructions; `production` takes
-    /// the one the composition root installed ([`crate::instructions::install_command_catalogue`]).
+    /// The live `agent-os` command table builder for standing instructions; `with_runtimes` takes
+    /// the static catalogue ([`crate::instructions::installed_command_catalogue`]).
     /// Without one, the instructions' command catalogue section lists no commands.
     pub command_catalogue: Option<crate::instructions::CommandCatalogue>,
     /// The account's `agent-os` external sign-in state folders (workspace keys, fast tokens):
     /// every managed sandbox denies them and a Linux `bwrap` launch masks them (`TASK-137`).
-    /// `production` resolves them from `HOME` ([`sandbox_rules::agent_os_state_roots_from`]);
+    /// `with_runtimes` resolves them from `HOME` ([`sandbox_rules::agent_os_state_roots_from`]);
     /// this crate's unit tests start with none, so no test writes under the real account.
     pub agent_os_state_roots: Vec<PathBuf>,
     /// Optional consumer-owned attachment payload resolver (`TASK-98.3`). When `None`, defaults to
-    /// [`crate::turn_attachments::LocalOfficeAttachmentResolver`]; satellites wire a
+    /// [`crate::turn_attachments_adapter::LocalOfficeAttachmentResolver`]; satellites wire a
     /// federation-backed resolver in `org-office-server`.
     pub attachment_resolver: Option<Arc<dyn crate::turn_attachments::TurnAttachmentResolver>>,
+    /// Per-office idle hibernation TTL, resident RSS ceiling, and child build concurrency (`TASK-133`).
+    pub resource_limits: ResourceLimitsConfig,
 }
 
 impl SessionManagerConfig {
-    pub fn production(office_socket: PathBuf) -> Self {
+    /// Builds a production configuration with explicitly injected runtime adapters (`TASK-255`).
+    pub fn with_runtimes(office_socket: PathBuf, runtimes: RuntimeRegistry) -> Self {
         Self {
             office_socket,
             helper_dir: None,
@@ -135,7 +162,7 @@ impl SessionManagerConfig {
             wake_window: DEFAULT_WAKE_WINDOW,
             suspend_grace: DEFAULT_SUSPEND_GRACE,
             mid_turn_limits: MidTurnLimits::default(),
-            runtimes: RuntimeRegistry::production(),
+            runtimes,
             enrollment_driver: Arc::new(CliEnrollmentDriver),
             subscription_usage_collector: Arc::new(ProviderSubscriptionUsageCollector::production()),
             hq_permits: None,
@@ -149,7 +176,13 @@ impl SessionManagerConfig {
                 )
             },
             attachment_resolver: None,
+            resource_limits: ResourceLimitsConfig::from_env(),
         }
+    }
+
+    #[cfg(test)]
+    pub fn production(office_socket: PathBuf) -> Self {
+        Self::with_runtimes(office_socket, RuntimeRegistry::production())
     }
 }
 
@@ -163,12 +196,14 @@ pub(crate) struct LiveSessionHandle {
     pub workspace: Option<String>,
     pub active_permit: Arc<Mutex<Option<(String, u64)>>>,
     pub supports_mid_turn: bool,
-    /// Set of sibling employee IDs whose directories were pre-created and masked when this
-    /// session launched under Linux Claude `bwrap` (`TASK-166`). `None` for non-bwrap sessions.
-    pub bwrap_masked_siblings: Option<std::collections::BTreeSet<String>>,
+    /// Opaque confinement plan produced by [`SandboxRunner::prepare_launch`] (`TASK-233`).
+    pub sandbox_plan: SandboxPlan,
     /// The Chief of Staff partition this process serves, and so the caller its run acts for
     /// (`TASK-80.1`); `None` for every other agent.
     pub partition: Option<crate::partition::PartitionKey>,
+    pub active_model: Option<String>,
+    pub active_effort: Option<String>,
+    pub pinned_override: crate::router::TurnModelOverride,
 }
 
 #[derive(Default)]
@@ -198,54 +233,28 @@ impl SessionRegistry {
         let epoch = self.stop_epochs.entry(employee_id.to_owned()).or_insert(0);
         *epoch = epoch.saturating_add(1);
     }
-}
 
-struct BgSpawnGuard<'a> {
-    registry: &'a Mutex<SessionRegistry>,
-}
-
-impl Drop for BgSpawnGuard<'_> {
-    fn drop(&mut self) {
-        let mut reg = self.registry.lock().unwrap_or_else(|p| p.into_inner());
-        reg.bg_spawning = reg.bg_spawning.saturating_sub(1);
-    }
-}
-
-pub(crate) struct StartSlotGuard<'a> {
-    registry: &'a Mutex<SessionRegistry>,
-    employee_id: String,
-    armed: bool,
-}
-
-impl<'a> StartSlotGuard<'a> {
-    pub(crate) fn new(registry: &'a Mutex<SessionRegistry>, employee_id: String) -> Self {
-        Self {
-            registry,
-            employee_id,
-            armed: true,
+    /// Whether `employee_id` has a live *managed* turn (starting, running or awaiting approval,
+    /// or an unmanaged socket binding) while the caller already holds `registry`.
+    pub(crate) fn has_active_managed_turn(
+        &self,
+        bindings: &RunBindingRegistry,
+        employee_id: &str,
+    ) -> bool {
+        if self.starting.contains(employee_id) {
+            return true;
         }
-    }
-
-    /// Releases the slot inside the `registry` critical section the caller already holds, so
-    /// registering a handle and releasing its start slot are one atomic step (`TASK-190`).
-    pub(crate) fn release_locked(mut self, reg: &mut SessionRegistry) {
-        reg.starting.remove(&self.employee_id);
-        self.armed = false;
-    }
-
-    /// Keeps the slot reserved for the next owner (a warm send handing over to a cold start).
-    pub(crate) fn keep_reserved(mut self) {
-        self.armed = false;
-    }
-}
-
-impl Drop for StartSlotGuard<'_> {
-    fn drop(&mut self) {
-        if !self.armed {
-            return;
+        if let Some(handle) = self.live.get(employee_id) {
+            let state = handle.state.lock().unwrap_or_else(|p| p.into_inner());
+            return matches!(
+                state.state,
+                org_proto::sessions::SessionState::Starting
+                    | org_proto::sessions::SessionState::Running
+                    | org_proto::sessions::SessionState::WaitingApproval
+            );
         }
-        let mut reg = self.registry.lock().unwrap_or_else(|p| p.into_inner());
-        reg.starting.remove(&self.employee_id);
+        // Only treat an unmanaged socket binding (no SessionManager pump) as active (`High #1`).
+        bindings.has_active(employee_id)
     }
 }
 
@@ -292,7 +301,8 @@ struct PlannedSessionLaunch {
     runtime: Arc<dyn org_agent_runtime::AgentRuntime>,
     supports_mid_turn: bool,
     model_supports_vision: bool,
-    bwrap_masked_siblings: Option<std::collections::BTreeSet<String>>,
+    allow_host_auth: bool,
+    sandbox_plan: SandboxPlan,
     connection_id: Option<String>,
     route_digest: String,
     oauth_expires_at_ms: Option<u64>,
@@ -305,13 +315,18 @@ struct PlannedSessionLaunch {
     start_stop_epoch: u64,
     /// The Chief of Staff partition the run serves; its caller is the one the run acts for.
     partition: Option<crate::partition::PartitionKey>,
+    active_model: Option<String>,
+    active_effort: Option<String>,
+    turn_override: crate::router::TurnModelOverride,
     home: PathBuf,
     workspace_real: PathBuf,
+    workspace_spec: String,
     runtime_dir: PathBuf,
     attachments_root: PathBuf,
     tmpdir: PathBuf,
     preset_cfg: PresetConfig,
     spec_hash: String,
+    fallback_notice: Option<String>,
     auth_env: Vec<(OsString, OsString)>,
     ctx: LaunchContext,
     plan: org_agent_runtime::LaunchPlan,
@@ -326,7 +341,8 @@ struct PreparedSessionLaunch {
     runtime: Arc<dyn org_agent_runtime::AgentRuntime>,
     supports_mid_turn: bool,
     model_supports_vision: bool,
-    bwrap_masked_siblings: Option<std::collections::BTreeSet<String>>,
+    allow_host_auth: bool,
+    sandbox_plan: SandboxPlan,
     connection_id: Option<String>,
     route_digest: String,
     oauth_expires_at_ms: Option<u64>,
@@ -341,7 +357,11 @@ struct PreparedSessionLaunch {
     start_stop_epoch: u64,
     /// The Chief of Staff partition the run serves (`TASK-80.1`).
     partition: Option<crate::partition::PartitionKey>,
+    active_model: Option<String>,
+    active_effort: Option<String>,
+    turn_override: crate::router::TurnModelOverride,
     home: PathBuf,
+    workspace_spec: String,
     attachments_root: PathBuf,
     tmpdir: PathBuf,
     binding_file: PathBuf,
@@ -409,6 +429,7 @@ pub type WatchNoticeProvider = Arc<dyn Fn(&str) -> Vec<String> + Send + Sync>;
 pub struct SessionManager {
     pub(crate) office: Arc<Office>,
     pub(crate) config: SessionManagerConfig,
+    pub(crate) sandbox_runner: Arc<dyn SandboxRunner>,
     pub(crate) attachment_resolver: Arc<dyn crate::turn_attachments::TurnAttachmentResolver>,
     pub(crate) store: SessionStore,
     pub(crate) bindings: RunBindingRegistry,
@@ -419,6 +440,7 @@ pub struct SessionManager {
     /// Every run's post-redaction coarse live activity (`TASK-103`).
     pub(crate) stream_hub: crate::stream_hub::SessionStreamHub,
     enrollment: EnrollmentManager,
+    pub(crate) vault_oauth_refresh: crate::host_auth::VaultRefreshCoordinator,
     pub(crate) registry: Arc<Mutex<SessionRegistry>>,
     pub(crate) last_states: Arc<Mutex<HashMap<String, SessionView>>>,
     pub(crate) open_required_asks: Arc<Mutex<HashMap<String, Vec<SuspendedAskEntry>>>>,
@@ -427,7 +449,11 @@ pub struct SessionManager {
     pub(crate) dispatching_wakes: Arc<Mutex<HashSet<String>>>,
     pub(crate) waiting_messages: Arc<Mutex<HashMap<String, Arc<AtomicU32>>>>,
     pub(crate) mid_turn_rates: Arc<Mutex<HashMap<String, MidTurnRateTracker>>>,
+    pub(crate) hibernation: hibernation::HibernationState,
+    pub(crate) telemetry: Arc<crate::telemetry::TelemetryCollector>,
+    pub(crate) task_worktree_preparer: Mutex<Option<Arc<dyn TaskWorktreePreparer>>>,
     watch_notice_provider: Mutex<Option<WatchNoticeProvider>>,
+    pub(crate) approval_change_hook: Arc<Mutex<Option<ApprovalChangeHook>>>,
     startup_recovery: Mutex<RecoveryReport>,
     command_cache: Mutex<HashMap<(String, String, String), CachedRpcResponse>>,
     self_ref: Mutex<Option<std::sync::Weak<SessionManager>>>,
@@ -435,6 +461,14 @@ pub struct SessionManager {
 
 impl SessionManager {
     pub fn new(office: Arc<Office>, config: SessionManagerConfig) -> Self {
+        Self::with_sandbox_runner(office, config, Arc::new(LocalOsSandbox))
+    }
+
+    pub fn with_sandbox_runner(
+        office: Arc<Office>,
+        config: SessionManagerConfig,
+        sandbox_runner: Arc<dyn SandboxRunner>,
+    ) -> Self {
         let info = office.info();
         let store = SessionStore::new(office.durable_root(), &info.office_id);
         let key = office.secrets_key().map(|k| *k.expose_bytes());
@@ -457,13 +491,16 @@ impl SessionManager {
             config.enrollment_timeout,
         );
         let attachment_resolver = config.attachment_resolver.clone().unwrap_or_else(|| {
-            Arc::new(crate::turn_attachments::LocalOfficeAttachmentResolver::new(
-                Arc::clone(&office),
-            ))
+            Arc::new(
+                crate::turn_attachments_adapter::LocalOfficeAttachmentResolver::new(Arc::clone(
+                    &office,
+                )),
+            )
         });
         Self {
             office,
             config,
+            sandbox_runner,
             attachment_resolver,
             store,
             bindings: RunBindingRegistry::new(),
@@ -471,6 +508,7 @@ impl SessionManager {
             external: crate::external::ExternalAuthState::default(),
             stream_hub: crate::stream_hub::SessionStreamHub::new(),
             enrollment,
+            vault_oauth_refresh: crate::host_auth::VaultRefreshCoordinator::noop(),
             registry: Arc::new(Mutex::new(SessionRegistry::default())),
             last_states: Arc::new(Mutex::new(HashMap::new())),
             open_required_asks: Arc::new(Mutex::new(HashMap::new())),
@@ -479,7 +517,11 @@ impl SessionManager {
             dispatching_wakes: Arc::new(Mutex::new(HashSet::new())),
             waiting_messages: Arc::new(Mutex::new(HashMap::new())),
             mid_turn_rates: Arc::new(Mutex::new(HashMap::new())),
+            hibernation: hibernation::HibernationState::default(),
+            telemetry: Arc::new(crate::telemetry::TelemetryCollector::new()),
+            task_worktree_preparer: Mutex::new(None),
             watch_notice_provider: Mutex::new(None),
+            approval_change_hook: Arc::new(Mutex::new(None)),
             startup_recovery: Mutex::new(RecoveryReport::default()),
             command_cache: Mutex::new(HashMap::new()),
             self_ref: Mutex::new(None),
@@ -490,6 +532,7 @@ impl SessionManager {
     /// waiting agents (`LIVE-2`) and relaunch on the next pool connection (`doc-88` §7).
     pub fn attach_self(this: &Arc<Self>) {
         *this.self_ref.lock().unwrap_or_else(|p| p.into_inner()) = Some(Arc::downgrade(this));
+        Self::maybe_start_resource_sweeper(this);
     }
 
     pub(crate) fn weak_self(&self) -> Option<std::sync::Weak<Self>> {
@@ -507,6 +550,16 @@ impl SessionManager {
 
     pub fn bindings(&self) -> &RunBindingRegistry {
         &self.bindings
+    }
+
+    /// Registered runtime adapters configured on this session manager.
+    pub fn runtimes(&self) -> &RuntimeRegistry {
+        &self.config.runtimes
+    }
+
+    /// Bounded in-memory per-turn & per-session efficiency telemetry collector (`TASK-136`).
+    pub fn telemetry(&self) -> &crate::telemetry::TelemetryCollector {
+        &self.telemetry
     }
 
     /// Returns the lock-free per-employee `AtomicU32` counter tracking pending wakes/messages
@@ -612,10 +665,14 @@ impl SessionManager {
             return;
         }
         let method_owned = method.to_owned();
-        let _ = self.store.update_active_turn(employee_id, |rec| {
+        if let Err(error) = self.store.update_active_turn(employee_id, |rec| {
             rec.accepted_commands.push(method_owned);
             rec.updated_at = crate::credentials::rfc3339_now();
-        });
+        }) {
+            eprintln!(
+                "agentic-org-office: could not record accepted command for {employee_id}: {error}"
+            );
+        }
     }
 
     #[cfg(test)]
@@ -650,11 +707,73 @@ impl SessionManager {
             &self.office.info().office_id,
         );
         let report = self.store.recover_on_startup(oracle)?;
+        self.release_dead_holders_permits(&report.exited);
+        // Proven gone and resumable: the agent recovers by itself and its wakes run again.
+        for action in &report.actions {
+            if let RecoveryAction::Resume {
+                employee_id,
+                attempt,
+                ..
+            } = action
+            {
+                let entry = match self.requeue_interrupted_wakes(employee_id) {
+                    Ok(requeued) => {
+                        lifecycle_ops::clear_persisted_recovery_state(
+                            self,
+                            employee_id,
+                            false,
+                            true,
+                        );
+                        serde_json::json!({
+                            "type": "restart_recovered",
+                            "attempt": attempt,
+                            "requeued_wakes": requeued,
+                            "at": rfc3339_now(),
+                        })
+                    }
+                    Err(reason) => {
+                        let _ = self.store.update_active_turn(employee_id, |rec| {
+                            rec.active = false;
+                            rec.recovery_required = true;
+                            rec.recovery_reason = Some(reason.clone());
+                        });
+                        serde_json::json!({
+                            "type": "restart_recovery_refused",
+                            "reason": reason,
+                            "at": rfc3339_now(),
+                        })
+                    }
+                };
+                let _ = self.store.append_history(employee_id, &entry, &[]);
+            }
+        }
         *self
             .startup_recovery
             .lock()
             .unwrap_or_else(|p| p.into_inner()) = report.clone();
         Ok(report)
+    }
+
+    /// Releases this office's turn permits from an earlier coordinator generation whose holder's
+    /// processes startup recovery proved exited; any other one stays `release_pending` and keeps
+    /// counting (`doc-88` §6, `TASK-333.21`).
+    fn release_dead_holders_permits(&self, exited: &[String]) {
+        let permits = match self.office.previous_incarnation_turn_permits() {
+            Ok(permits) => permits,
+            Err(error) => {
+                eprintln!("agentic-org-office: startup turn-permit scan failed: {error}");
+                return;
+            }
+        };
+        for (permit_id, employee_id) in permits {
+            if exited.contains(&employee_id) {
+                crate::router::release_turn_permit_any(
+                    &self.office,
+                    self.config.hq_permits.as_deref(),
+                    &permit_id,
+                );
+            }
+        }
     }
 
     /// Returns pending startup resume actions computed during [`Self::recover_on_startup`].
@@ -735,18 +854,4 @@ pub(crate) fn set_waiting_messages_count(
 fn next_entropy_hex(bytes_len: usize) -> Result<String, ApiError> {
     random_hex(bytes_len)
         .map_err(|_| ApiError::new(ErrorCode::Unavailable, "system entropy unavailable"))
-}
-
-fn next_uuid_v4() -> Result<String, ApiError> {
-    use ring::rand::{SecureRandom, SystemRandom};
-    let mut b = [0_u8; 16];
-    SystemRandom::new()
-        .fill(&mut b)
-        .map_err(|_| ApiError::new(ErrorCode::Unavailable, "system entropy unavailable"))?;
-    b[6] = (b[6] & 0x0f) | 0x40;
-    b[8] = (b[8] & 0x3f) | 0x80;
-    Ok(format!(
-        "{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
-        b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7], b[8], b[9], b[10], b[11], b[12], b[13], b[14], b[15]
-    ))
 }

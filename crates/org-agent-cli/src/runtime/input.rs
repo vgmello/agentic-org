@@ -4,7 +4,7 @@
 //!
 //! Each reader takes the [`Request`] or its input object alike ([`Input`]).
 
-use org_command::{Ack, Answer, Field, Refusal, Request, Status, Type};
+use org_command::{Ack, Answer, Refusal, Request};
 use org_proto::hiring::EntityOpResult;
 use org_proto::org::{CommandAccepted, CommandStatus};
 use org_proto::{Call, ErrorCode};
@@ -188,11 +188,11 @@ pub(crate) fn require_key(request: &Request) -> Result<(), Refusal> {
     Ok(())
 }
 
-/// The command ID of a write that has no dry run ([`reject_dry_run`]), derived in `domain`
-/// ([`transport::command_id`]): the same key always gives the same ID.
-pub(crate) fn command_id(request: &Request, domain: &str) -> Result<String, Refusal> {
+/// The command ID of a write that has no dry run ([`reject_dry_run`]): its key
+/// ([`transport::command_id`]).
+pub(crate) fn command_id(request: &Request) -> Result<String, Refusal> {
     reject_dry_run(request)?;
-    transport::command_id(request, domain)
+    transport::command_id(request)
 }
 
 /// The ID of the record a create makes: the caller's own in `field` when the command has one,
@@ -252,41 +252,17 @@ pub(crate) fn call_rpc<C: Call, T: OfficeTransport + ?Sized>(
 /// declares ([`write_ack`]) and the revision it made.
 pub(crate) fn write_answer(request: &Request, data: Value, revision: Option<u64>) -> Answer {
     Answer {
-        data,
-        status: Status::Completed,
         operation_id: request.idempotency_key.clone(),
         ack: Some(write_ack(request)),
         revision,
-        next_cursor: None,
-        waiting_messages: None,
-        total: None,
+        ..Answer::completed(data)
     }
 }
 
-/// An organization log position, as an organization command's answer carries it.
-pub(crate) const POSITION_FIELDS: &[Field] = &[
-    Field::required("epoch", Type::Integer, "Organization log epoch"),
-    Field::required("seq", Type::Integer, "Organization log sequence"),
-];
-
-/// The answer of [`send_command`], as its rows declare it.
-pub(crate) const MUTATION_OUTPUT: &[Field] = &[
-    Field::required("id", Type::String, "Target entity UUIDv7"),
-    Field::required(
-        "status",
-        Type::Enum(&["committed", "checked", "queued"]),
-        "Office command acknowledgement status",
-    ),
-    Field::optional(
-        "position",
-        Type::Object(POSITION_FIELDS),
-        "Committed organization position",
-    ),
-];
-
 /// Sends an organization command (`team.*`, `member.*`, `project.create`) whose reply is the
-/// office's [`CommandAccepted`], answering `{id, status, position}` for `target_id`. A dry run is
-/// sent as one (`dry_run`); any other write carries the command ID of its key.
+/// office's [`CommandAccepted`], answering `{id, status, position}` for `target_id`, or for the
+/// ID the office minted when `target_id` is empty (a create), plus any `owner_team_id` it made.
+/// A dry run is sent as one (`dry_run`); any other write carries the command ID of its key.
 pub(crate) fn send_command<T: OfficeTransport + ?Sized>(
     transport: &mut T,
     request: &Request,
@@ -298,10 +274,7 @@ pub(crate) fn send_command<T: OfficeTransport + ?Sized>(
         params.insert("dry_run".into(), json!(true));
     } else {
         require_key(request)?;
-        params.insert(
-            "command_id".into(),
-            json!(transport::command_id(request, "org-command")?),
-        );
+        params.insert("command_id".into(), json!(transport::command_id(request)?));
     }
     let raw = transport.call_method(method, Value::Object(params))?;
     let accepted: CommandAccepted = serde_json::from_value(raw).map_err(|_| decode_err(method))?;
@@ -312,7 +285,13 @@ pub(crate) fn send_command<T: OfficeTransport + ?Sized>(
         _ => return Err(decode_err(method)),
     };
     let mut data = Map::new();
-    data.insert("id".into(), json!(target_id));
+    let id = Some(target_id).filter(|id| !id.is_empty());
+    if let Some(id) = id.or(accepted.id.as_deref()) {
+        data.insert("id".into(), json!(id));
+    }
+    if let Some(team) = &accepted.owner_team_id {
+        data.insert("owner_team_id".into(), json!(team));
+    }
     data.insert("status".into(), json!(status));
     if let Some(pos) = &accepted.position {
         data.insert(
@@ -333,15 +312,8 @@ pub(crate) fn send_command<T: OfficeTransport + ?Sized>(
 pub(crate) fn hiring_command_id(request: &Request) -> Result<String, Refusal> {
     reject_dry_run(request)?;
     require_key(request)?;
-    transport::command_id(request, "hiring-command")
+    transport::command_id(request)
 }
-
-/// The answer of [`send_entity_write`], as its rows declare it.
-pub(crate) const ENTITY_OP_OUTPUT: &[Field] = &[
-    Field::required("id", Type::String, "Target entity UUIDv7"),
-    Field::required("revision", Type::Integer, "Committed record revision"),
-    Field::required("generation", Type::Integer, "Organization store generation"),
-];
 
 /// Sends a hiring-family write whose reply is the office's [`EntityOpResult`], answered with
 /// the revision it made.
@@ -400,6 +372,21 @@ pub(crate) fn parse_ttl(text: &str) -> Result<u64, Refusal> {
                 "Pass --ttl like 90m, 24h or 7d.",
             )
         })
+}
+
+/// Rewrites legacy `note get ...` (from `task-note get` / `task note get`) to `note inspect ...`
+/// after shorthand alias expansion, preserving backward compatibility without extra catalogue bytes.
+pub(crate) fn rewrite_note_args(args: &[String]) -> Option<Vec<String>> {
+    if args.first().map(String::as_str) == Some("note")
+        && args.get(1).map(String::as_str) == Some("get")
+    {
+        let mut rewritten = Vec::with_capacity(args.len());
+        rewritten.push("note".to_owned());
+        rewritten.push("inspect".to_owned());
+        rewritten.extend_from_slice(&args[2..]);
+        return Some(rewritten);
+    }
+    None
 }
 
 #[cfg(test)]

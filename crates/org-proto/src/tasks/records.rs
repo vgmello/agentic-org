@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::{ChecklistSection, TaskPriority, TaskStatus, WorkType};
+use crate::attachments::AttachmentMeta;
 
 /// Why a task was completed with required checklist steps unticked, and which steps
 /// (`TASK-88`, `task_details.done_anyway_json`). The office sets it when `tasks.transition`
@@ -83,6 +84,20 @@ pub struct TaskRefSummary {
     pub rank_order: Option<u64>,
 }
 
+/// One unmet direct upstream `depends_on` prerequisite blocking a task (`TASK-84`).
+/// Any direct prerequisite whose status is not `done` blocks downstream work until it reaches
+/// `done` or the dependency edge is removed; `cancelled` flags cancelled prerequisites so
+/// callers see immediately that the blocker will not complete on its own.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BlockingDependencyWire {
+    pub id: String,
+    pub key: String,
+    pub title: String,
+    pub status: TaskStatus,
+    #[serde(default)]
+    pub cancelled: bool,
+}
+
 /// One checklist step attached to a task. `position` is 0-based within its `section`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChecklistStepWire {
@@ -109,7 +124,11 @@ pub struct TaskCommentWire {
     pub position: u64,
     pub author_id: String,
     pub created_at: String,
+    #[serde(default)]
     pub body_markdown: String,
+    /// Files attached to this comment (`TASK-98.4`, max 10).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<AttachmentMeta>,
 }
 
 /// One watcher entry on a task.
@@ -162,6 +181,7 @@ pub struct TaskView {
     pub status: TaskStatus,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub assignee_id: Option<String>,
+    #[serde(default)]
     pub body_markdown: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub feature_id: Option<String>,
@@ -176,6 +196,20 @@ pub struct TaskView {
     pub resolution: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub blocked_reason: Option<String>,
+    /// RFC 3339 start of the current continuous explicit `blocked` span (`TASK-84`).
+    /// Preserved across in-place `blocked -> blocked` updates; cleared on unblock.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blocked_since: Option<String>,
+    /// Opt-in flag marking an explicit `blocked` task as waiting on owner action (`TASK-84`).
+    #[serde(default)]
+    pub waiting_on_owner: bool,
+    /// Derived dependency-block state (`TASK-84`): true when any direct `depends_on` prerequisite
+    /// is not `done`. Auto-clears as soon as all prerequisites reach `done`.
+    #[serde(default)]
+    pub dependency_blocked: bool,
+    /// Unmet direct upstream `depends_on` prerequisites (status != `done`), ordered by key (`TASK-84`).
+    #[serde(default)]
+    pub unmet_blocking_dependencies: Vec<BlockingDependencyWire>,
     /// First-class numeric rank/order index (`TASK-77`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rank_order: Option<u64>,
@@ -230,16 +264,45 @@ pub struct TaskView {
     pub watcher_count: u64,
 }
 
-/// Full inspected task with checklist, comments, watchers, history, and dependency summaries.
+/// Full inspected task with checklist, comments, attachments, watchers, history, and dependency summaries.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TaskInspectResult {
     pub task: TaskView,
+    #[serde(default)]
     pub checklist: Vec<ChecklistStepWire>,
+    #[serde(default)]
     pub comments: Vec<TaskCommentWire>,
+    /// Files attached directly to the task (`TASK-98.4`, max 20).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<AttachmentMeta>,
+    #[serde(default)]
     pub watchers: Vec<TaskWatcherWire>,
+    #[serde(default)]
     pub depends_on_tasks: Vec<TaskRefSummary>,
+    #[serde(default)]
     pub dependent_tasks: Vec<TaskRefSummary>,
+    #[serde(default)]
     pub history: Vec<TaskEventWire>,
+    /// The assignee agent's queued run for this task, when one waits (`TASK-333.44`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub run: Option<TaskRunView>,
+}
+
+/// A run queued for a task's assignee agent: `blocked` (with the blocker) while that agent's
+/// session waits on something, otherwise `queued` (`TASK-333.44`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskRunView {
+    pub member_id: String,
+    pub state: TaskRunState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blocker: Option<crate::sessions::Blocker>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TaskRunState {
+    Queued,
+    Blocked,
 }
 
 /// Directed edge in a task dependency hierarchy (`TASK-77`).

@@ -33,13 +33,14 @@ use org_sync_proto::SyncFrame;
 
 use super::a2a_messaging::wait_until;
 use super::federation_blobs::{exchange, files_under, inspect, publish, read_rpc, Net};
-use crate::federation::{ship_blob_outbox, SatelliteSyncSession};
+use crate::federation::SatelliteSyncSession;
 use crate::federation_stream::SatSyncWake;
+use org_federation::testkit::{flush_blob_outbox, read_blob_reply, ship_blob_outbox};
 
 /// The record satellite `sat` would ship for an organization-wide file of `owner`'s.
 fn org_record(sat: &Office, owner: &str, filename: &str, bytes: &[u8]) -> AttachmentRecord {
     AttachmentRecord {
-        id: Id::parse(&sat.next_uuid_v7()).unwrap(),
+        id: sat.mint_id(),
         target_kind: AttachmentTargetKind::Organization,
         target_id: None,
         content_sha256: ContentHash::of(bytes),
@@ -187,7 +188,9 @@ fn a_snapshot_from_hq_keeps_an_unshipped_satellite_file_which_the_shipper_then_d
     // HQ's state is authoritative: a snapshot reconciles the satellite's state to it, and HQ
     // has never heard of this file.
     let mut session = SatelliteSyncSession::connect(Arc::clone(&sat)).unwrap();
-    session.sync_initial_snapshot(&sat.next_uuid_v7()).unwrap();
+    session
+        .sync_initial_snapshot(&sat.mint_id().to_string())
+        .unwrap();
     drop(session);
     assert_eq!(
         inspect(&sat, &owner, &file.id).unwrap().content_sha256,
@@ -307,7 +310,7 @@ fn a_retried_attach_on_a_satellite_enqueues_nothing_more_and_the_outbox_drains_t
     let staged_mode = std::fs::metadata(&staged).unwrap().permissions().mode();
     let staged_files = saved_files(&staged);
 
-    let command = sat.next_uuid_v7();
+    let command = sat.mint_id().to_string();
     let first = attach(&sat, &owner, &command, Some(&upload_id), None);
     assert_eq!(sat.attachment_outbox_len().unwrap(), 1);
     assert!(!staged.exists());
@@ -320,7 +323,7 @@ fn a_retried_attach_on_a_satellite_enqueues_nothing_more_and_the_outbox_drains_t
     assert!(!staged.exists(), "the replay removes the left-over upload");
 
     // A copy bound from the file itself, its command retried twice: one more entry only.
-    let command = sat.next_uuid_v7();
+    let command = sat.mint_id().to_string();
     let copy = attach(&sat, &owner, &command, None, Some(&first.id));
     assert_ne!(copy.id, first.id);
     for _ in 0..2 {
@@ -354,14 +357,14 @@ fn the_shipper_stops_within_a_read_slice_and_ships_nothing_once_stopped() {
     });
     // HQ never answers a request it was never sent: without the stop this waits 60 s.
     let started = Instant::now();
-    assert!(session.read_blob_reply("never-sent", Some(&*stop)).is_err());
+    assert!(read_blob_reply(&mut session, "never-sent", Some(&*stop)).is_err());
     let waited = started.elapsed();
     stopper.join().unwrap();
     assert!(waited < Duration::from_secs(3), "{waited:?}");
 
     // Stopped before it begins, a pass ships nothing and keeps every file.
     publish(&sat, &net.owner, "kept.txt", "text/plain", b"still waiting");
-    assert!(session.flush_blob_outbox(1 << 30, Some(&*stop)).is_err());
+    assert!(flush_blob_outbox(&mut session, 1 << 30, Some(&*stop)).is_err());
     assert_eq!(sat.attachment_outbox_len().unwrap(), 1);
     assert!(ship_blob_outbox(&sat, Some(&*stop), 1 << 30).is_err());
     assert_eq!(sat.attachment_outbox_len().unwrap(), 1);
@@ -446,7 +449,7 @@ fn a_read_the_caller_may_not_make_never_asks_hq_for_anything() {
         "text/plain",
         b"only at HQ so far",
     );
-    super::federation_blobs::pull_org_events(&sat);
+    super::federation_blobs::pull_org_events(&net.hq, &sat);
     let remote = CountingRemote::default();
     let pull = BlobPull {
         remote: &remote,
@@ -465,7 +468,7 @@ fn a_read_the_caller_may_not_make_never_asks_hq_for_anything() {
         .unwrap()
         .unwrap_err()
     };
-    let stranger = sat.next_uuid_v7();
+    let stranger = sat.mint_id().to_string();
     for (actor, id, offset, max, code) in [
         // Not a member of the organization.
         (

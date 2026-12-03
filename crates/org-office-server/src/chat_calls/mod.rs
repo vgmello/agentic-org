@@ -238,8 +238,15 @@ impl ChatService {
             return Some(self.handle_watching_model_set(member, via_grant, request));
         }
         if request.is::<ChatConversations>() {
+            // Sampled before the read: a message committed during it replays from this seq.
+            let messaging_position = self.live.messaging_position();
             return Some(run_call::<ChatConversations>(request, |p| {
-                self.office.list_conversations(member, p)
+                self.office.list_conversations(member, p).map(|res| {
+                    res.map(|r| org_proto::chat::ChatConversationsResult {
+                        messaging_position,
+                        ..r
+                    })
+                })
             }));
         }
         None

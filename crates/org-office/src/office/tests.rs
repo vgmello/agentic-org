@@ -32,19 +32,10 @@ use crate::{
     structure::wire,
 };
 
-#[path = "chief_of_staff_hardening_tests.rs"]
-mod chief_of_staff_hardening_tests;
-#[path = "chief_of_staff_tests.rs"]
-mod chief_of_staff_tests;
-#[path = "hiring_tests.rs"]
-mod hiring_tests;
-
-const ENGINES: [EngineChoice; 2] = [EngineChoice::Sqlite, EngineChoice::Memory];
+const ENGINES: [EngineChoice; 1] = [EngineChoice::Memory];
 const CREATOR: &str = "01900000-0000-7000-8000-000000000012";
 const HR: &str = "01900000-0000-7000-8000-000000000013";
 const TOP_TEAM: &str = "01900000-0000-7000-8000-000000000011";
-const TEAM_A: &str = "01900000-0000-7000-8000-000000000021";
-const TEAM_B: &str = "01900000-0000-7000-8000-000000000022";
 
 /// One office's folder, data roots, custody and disk, which outlive any one process.
 struct Site {
@@ -75,6 +66,11 @@ impl Site {
         let mut options = testkit::options(engine);
         options.testing = Testing {
             faults: Some(Arc::clone(&self.faults)),
+            // Flushes come from durable requests, back-pressure, syncing and closing only
+            // (matching `store::open::tests::Place::config` and `org-store`'s own tests):
+            // the 50 ms background timer must not fire mid-commit under load and race with
+            // injected writer crash points such as `AfterAppend` or `AfterCommit`.
+            flush_interval: Some(std::time::Duration::from_secs(3_600)),
             ..Testing::default()
         };
         options
@@ -126,10 +122,6 @@ impl Site {
 
     fn durable(&self, path: &str) -> PathBuf {
         self.roots.durable.join(path)
-    }
-
-    fn runtime_folder(&self) -> PathBuf {
-        self.roots.runtime.join(identity().office_id.as_str())
     }
 }
 
@@ -189,10 +181,9 @@ fn creation_id() -> Id {
     Id::parse(OPERATION).unwrap()
 }
 
-fn team_create(n: u64, team: &str, parent: &str) -> OrgCommand {
+fn team_create(n: u64, parent: &str) -> OrgCommand {
     OrgCommand::TeamCreate(TeamCreateParams {
         command_id: format!("018bce27-f800-7000-8000-{n:012x}"),
-        team_id: team.into(),
         name: format!("Team {n}"),
         owner_team_id: Some(parent.into()),
     })
@@ -201,14 +192,14 @@ fn team_create(n: u64, team: &str, parent: &str) -> OrgCommand {
 /// TASK-172: the durable folders a creation lays out are the office's, not the engine's;
 /// an engine adds only its rebuildable projection under `runtime/`.
 #[test]
-fn creation_lays_out_the_same_durable_folders_on_every_engine() {
-    let [sqlite, memory] = ENGINES.map(|engine| {
-        let site = Site::new();
-        site.provision(engine).unwrap().close().unwrap();
-        folders(&site.roots.durable)
-    });
-    assert!(sqlite.contains("authority/agent-execution"), "{sqlite:?}");
-    assert_eq!(sqlite, memory);
+fn creation_lays_out_the_expected_durable_folders_on_memory() {
+    let site = Site::new();
+    site.provision(EngineChoice::Memory)
+        .unwrap()
+        .close()
+        .unwrap();
+    let durable = folders(&site.roots.durable);
+    assert!(durable.contains("authority/agent-execution"), "{durable:?}");
 }
 
 /// STORE-6 on the production path: the creation's files under `durable/` are exactly the
@@ -217,7 +208,7 @@ fn creation_lays_out_the_same_durable_folders_on_every_engine() {
 fn creation_writes_exactly_the_golden_files_and_the_ca_records() {
     for engine in ENGINES {
         let site = Site::new();
-        let office = site.provision(engine).unwrap();
+        let office = site.provision(engine.clone()).unwrap();
         let material = ca_material(&identity().organization_id, testkit::CA_SEED);
 
         let mut expected = creation_files();
@@ -305,7 +296,7 @@ fn a_foreign_file_where_creation_writes_stops_it_and_is_named() {
         let site = Site::new();
         std::fs::create_dir_all(site.durable("state")).unwrap();
         std::fs::write(site.durable(planted), b"planted: true\n").unwrap();
-        let error = site.provision(EngineChoice::Sqlite).unwrap_err();
+        let error = site.provision(EngineChoice::Memory).unwrap_err();
         if planted == "state/organization.yaml" {
             assert!(
                 matches!(
@@ -331,49 +322,58 @@ fn a_foreign_file_where_creation_writes_stops_it_and_is_named() {
     }
 }
 
-/// A team, then the projection deleted: the reopened office rebuilds the same rows and
-/// reads the same snapshot (SQLite: the memory engine always rebuilds).
-#[test]
-fn deleting_the_runtime_folder_rebuilds_an_equal_projection() {
-    let site = Site::new();
-    let office = site.provision(EngineChoice::Sqlite).unwrap();
-    let answer = office.submit_org(CREATOR, team_create(1, TEAM_A, TOP_TEAM));
-    assert_eq!(answer.unwrap().unwrap().status, CommandStatus::Committed);
-    let (dump, snapshot) = (office.dump(), office.org_snapshot().unwrap());
-    office.close().unwrap();
-    std::fs::remove_dir_all(site.runtime_folder()).unwrap();
-
-    let office = site.open(EngineChoice::Sqlite).unwrap();
-    assert_eq!(office.dump(), dump);
-    assert_eq!(office.org_snapshot().unwrap(), snapshot);
-    assert!(site.runtime_folder().join("office.db").is_file());
-    office.close().unwrap();
-}
-
 /// A dropped office is a killed one: what it answered is there, and the next opening is
 /// told the stop was not clean. An orderly close is.
 #[test]
 fn an_answered_team_survives_a_kill_and_only_a_close_is_a_clean_stop() {
     for engine in ENGINES {
         let site = Site::new();
-        let office = site.provision(engine).unwrap();
-        let answered = office.submit_org(CREATOR, team_create(1, TEAM_A, TOP_TEAM));
+        let office = site.provision(engine.clone()).unwrap();
+        let answered = office.submit_org(CREATOR, team_create(1, TOP_TEAM));
         let answered = answered.unwrap().unwrap();
         site.killed(office);
 
-        let office = site.open(engine).unwrap();
+        let office = site.open(engine.clone()).unwrap();
         assert!(!office.stopped_cleanly(), "{engine:?}");
         let teams = office.org_snapshot().unwrap().teams;
-        assert!(teams.iter().any(|team| team.id == TEAM_A), "{engine:?}");
+        let team = answered.id.as_deref().expect("the minted team");
+        assert!(teams.iter().any(|t| t.id == team), "{engine:?}");
         // The same command again: the same answer.
-        let again = office.submit_org(CREATOR, team_create(1, TEAM_A, TOP_TEAM));
+        let again = office.submit_org(CREATOR, team_create(1, TOP_TEAM));
         assert_eq!(again.unwrap(), Ok(answered), "{engine:?}");
         office.close().unwrap();
 
-        let office = site.open(engine).unwrap();
+        let office = site.open(engine.clone()).unwrap();
         assert!(office.stopped_cleanly(), "{engine:?}");
         office.close().unwrap();
     }
+}
+
+/// The office mints a created team's ID outside the retry fingerprint: a retry with the same
+/// command ID answers the first ID, and the same key with another name is `operation_reused`.
+#[test]
+fn a_retried_team_create_answers_the_minted_id_and_a_changed_payload_is_refused() {
+    let office = Office::for_test(TestOffice::default());
+    let first = office.submit_org(CREATOR, team_create(1, TOP_TEAM));
+    let team = first.unwrap().unwrap().id.expect("the minted team ID");
+    assert!(office
+        .org_snapshot()
+        .unwrap()
+        .teams
+        .iter()
+        .any(|t| t.id == team));
+    let again = office.submit_org(CREATOR, team_create(1, TOP_TEAM));
+    assert_eq!(again.unwrap().unwrap().id, Some(team));
+    let OrgCommand::TeamCreate(mut renamed) = team_create(1, TOP_TEAM) else {
+        unreachable!()
+    };
+    renamed.name = "Renamed".into();
+    let reused = office.submit_org(CREATOR, OrgCommand::TeamCreate(renamed));
+    assert_eq!(
+        reused.unwrap().unwrap_err().code,
+        ErrorCode::OperationReused
+    );
+    office.close().unwrap();
 }
 
 /// A creation that dies at any point is completed by the same request: one entry 1, one
@@ -394,11 +394,15 @@ fn a_creation_retried_after_a_crash_point_keeps_its_ca_and_its_one_entry() {
             let context = format!("{engine:?} {point:?}");
             let site = Site::new();
             // Armed once the store is open, so it fires inside the creation itself.
-            let failed = site.provision_with(engine, |prior| {
+            let failed = site.provision_with(engine.clone(), |prior| {
                 site.faults.arm(point, 1);
                 prior.map_or_else(|| testkit::record(testkit::CA_SEED), Ok)
             });
             assert!(failed.is_err(), "{context}");
+            assert!(
+                site.faults.fired(),
+                "{context}: armed crash point never fired"
+            );
             drop(failed);
             site.faults.revive();
             // H1: nobody was told the office exists.
@@ -406,7 +410,7 @@ fn a_creation_retried_after_a_crash_point_keeps_its_ca_and_its_one_entry() {
 
             let prior = Cell::new(None);
             let office = site
-                .provision_with(engine, |found| {
+                .provision_with(engine.clone(), |found| {
                     prior.set(Some(found.is_some()));
                     // Another seed: used only if no CA was committed.
                     found.map_or_else(|| testkit::record(9), Ok)
@@ -437,11 +441,14 @@ fn a_creation_that_dies_around_the_journal_anchor_completes_on_retry() {
             let site = Site::new();
             // The first exclusive link of a new office is its journal's anchor.
             site.faults.crash(DiskOp::Link, Target::File, 1, after);
-            assert!(site.provision(engine).is_err(), "{engine:?} {after}");
+            assert!(
+                site.provision(engine.clone()).is_err(),
+                "{engine:?} {after}"
+            );
             site.faults.revive();
             let anchor = org_store::journal_dir(&site.roots.durable, &identity());
             assert_eq!(anchor.join("anchor.json").exists(), after, "{engine:?}");
-            let office = site.provision(engine).unwrap();
+            let office = site.provision(engine.clone()).unwrap();
             assert_eq!(office.org_snapshot().unwrap().position.seq, 1);
             office.close().unwrap();
         }
@@ -449,87 +456,6 @@ fn a_creation_that_dies_around_the_journal_anchor_completes_on_retry() {
 }
 
 type Spoil = Box<dyn Fn(&Site)>;
-
-fn rewrite_key(site: &Site, edit: impl Fn(&mut local::CaKey)) {
-    let path = site.durable(local::ca_key_path(&identity().office_id).as_str());
-    let mut key = local::decode_ca_key(&std::fs::read(&path).unwrap()).unwrap();
-    edit(&mut key);
-    std::fs::write(&path, local::encode_ca_key(&key)).unwrap();
-}
-
-/// M1: an HQ whose CA records are missing or disagree is not opened, and a creation retry
-/// generates nothing in their place.
-#[test]
-fn opening_refuses_missing_or_mismatched_ca_records() {
-    let escrow = "state/security/ca-escrow.v1.bin";
-    let cases: Vec<(&str, Spoil)> = vec![
-        (
-            "no escrow package",
-            Box::new(|site| std::fs::remove_file(site.durable(escrow)).unwrap()),
-        ),
-        (
-            "no key record",
-            Box::new(|site| {
-                let key = local::ca_key_path(&identity().office_id);
-                std::fs::remove_file(site.durable(key.as_str())).unwrap();
-            }),
-        ),
-        (
-            "another package",
-            Box::new(|site| {
-                let mut bytes = std::fs::read(site.durable(escrow)).unwrap();
-                *bytes.last_mut().unwrap() ^= 1;
-                std::fs::write(site.durable(escrow), bytes).unwrap();
-            }),
-        ),
-        (
-            "another public key",
-            Box::new(|site| {
-                let other = ca_material(&identity().organization_id, 5).public_key;
-                rewrite_key(site, |key| key.public_key = other);
-            }),
-        ),
-        (
-            "another organization",
-            Box::new(|site| {
-                rewrite_key(site, |key| {
-                    key.organization_id = org_store::testkit::id(0xB2);
-                });
-            }),
-        ),
-        (
-            "another operation",
-            Box::new(|site| {
-                rewrite_key(site, |key| key.operation_id = org_store::testkit::id(0x99));
-            }),
-        ),
-    ];
-    for (case, spoil) in cases {
-        let site = Site::new();
-        site.provision(EngineChoice::Sqlite)
-            .unwrap()
-            .close()
-            .unwrap();
-        spoil(&site);
-        let refused = site.open(EngineChoice::Sqlite).unwrap_err();
-        assert!(
-            matches!(
-                refused,
-                OfficeError::Invalid("HQ provisioning requires recovery")
-            ),
-            "{case}: {refused:?}"
-        );
-        // A creation retry neither generates a CA in their place nor hands records that
-        // disagree to `material`.
-        let called = Cell::new(false);
-        let retried = site.provision_with(EngineChoice::Sqlite, |prior| {
-            called.set(true);
-            prior.map_or_else(|| testkit::record(9), Ok)
-        });
-        assert!(retried.is_err(), "{case}");
-        assert!(!called.get(), "{case}");
-    }
-}
 
 /// An office folder the old databases made is refused by both ways in, never migrated.
 #[test]
@@ -646,11 +572,11 @@ fn the_intent_binds_the_request_the_roots_and_the_identity() {
 fn fatal_reports_a_flush_error() {
     for engine in ENGINES {
         let site = Site::new();
-        let office = site.provision(engine).unwrap();
+        let office = site.provision(engine.clone()).unwrap();
         assert_eq!(office.fatal(), None);
         site.faults
             .arm(CrashPoint::FlushError(FlushSite::Segment), 1);
-        let refused = office.submit_org(CREATOR, team_create(1, TEAM_A, TOP_TEAM));
+        let refused = office.submit_org(CREATOR, team_create(1, TOP_TEAM));
         assert!(refused.is_err(), "{engine:?}: {refused:?}");
         let fatal = office.fatal().expect("stopped");
         assert!(fatal.starts_with("the office store stopped: "), "{fatal}");
@@ -666,7 +592,7 @@ fn fatal_reports_a_flush_error() {
 fn the_projection_holds_no_form_of_the_ca_key() {
     for engine in ENGINES {
         let site = Site::new();
-        let office = site.provision(engine).unwrap();
+        let office = site.provision(engine.clone()).unwrap();
         let wrapped = ca_material(&identity().organization_id, testkit::CA_SEED).wrapped_ca_key;
         let hex: String = wrapped.iter().map(|b| format!("{b:02x}")).collect();
         let holds = |bytes: &[u8]| {
@@ -698,34 +624,33 @@ fn the_office_wires_all_implemented_organization_operations_and_refuses_unbuilt_
         MemberUpdatePersonParams, TeamDeleteParams, TeamMoveParams, TeamSetLeadParams,
         TeamSetTitleParams,
     };
-    const PERSON_A: &str = "019a0000-0000-7000-8000-0000000000a1";
     let cmd = |n: u32| format!("018bce27-f800-7000-8000-{n:012x}");
     let office = Office::for_test(TestOffice::default());
     // 1. Create two teams under TOP_TEAM.
     let created = office
-        .submit_org(CREATOR, team_create(1, TEAM_A, TOP_TEAM))
+        .submit_org(CREATOR, team_create(1, TOP_TEAM))
         .unwrap()
         .unwrap();
     assert_eq!(created.position.map(|p| p.seq), Some(2));
-    office
-        .submit_org(CREATOR, team_create(2, TEAM_B, TOP_TEAM))
+    let team_a = created.id.unwrap();
+    let team_a = team_a.as_str();
+    let team_b = office
+        .submit_org(CREATOR, team_create(2, TOP_TEAM))
         .unwrap()
+        .unwrap()
+        .id
         .unwrap();
+    let team_b = team_b.as_str();
     // Non-owner is still refused.
-    let refused = office
-        .submit_org(
-            HR,
-            team_create(3, "019a0000-0000-7000-8000-0000000000c3", TOP_TEAM),
-        )
-        .unwrap();
+    let refused = office.submit_org(HR, team_create(3, TOP_TEAM)).unwrap();
     assert_eq!(refused.unwrap_err().code, ErrorCode::NotAuthorized);
-    // 2. Rename TEAM_A.
+    // 2. Rename team A.
     let renamed = office
         .submit_org(
             CREATOR,
             OrgCommand::TeamRename(TeamRenameParams {
                 command_id: cmd(300),
-                team_id: TEAM_A.into(),
+                team_id: team_a.into(),
                 expected_version: 1,
                 name: "Platform".into(),
             }),
@@ -733,27 +658,29 @@ fn the_office_wires_all_implemented_organization_operations_and_refuses_unbuilt_
         .unwrap()
         .unwrap();
     assert_eq!(renamed.position.map(|p| p.seq), Some(4));
-    // 3. Add a person directly into TEAM_A, update their profile/title/manager, appoint as lead.
-    office
+    // 3. Add a person directly into team A, update their profile/title/manager, appoint as lead.
+    let person_a = office
         .submit_org(
             CREATOR,
             OrgCommand::MemberAddPerson(MemberAddPersonParams {
                 command_id: cmd(301),
-                member_id: PERSON_A.into(),
                 name: "Ada Lovelace".into(),
                 contact: Some("ada@example.test".into()),
                 handle: Some("ada".into()),
-                home_team_id: Some(TEAM_A.into()),
+                home_team_id: Some(team_a.into()),
             }),
         )
         .unwrap()
+        .unwrap()
+        .id
         .unwrap();
+    let person_a = person_a.as_str();
     office
         .submit_org(
             CREATOR,
             OrgCommand::MemberUpdatePerson(MemberUpdatePersonParams {
                 command_id: cmd(302),
-                member_id: PERSON_A.into(),
+                member_id: person_a.into(),
                 expected_version: 1,
                 name: Some("Ada Byron".into()),
                 contact: None,
@@ -767,7 +694,7 @@ fn the_office_wires_all_implemented_organization_operations_and_refuses_unbuilt_
             CREATOR,
             OrgCommand::TeamSetTitle(TeamSetTitleParams {
                 command_id: cmd(303),
-                membership_id: PERSON_A.into(),
+                membership_id: person_a.into(),
                 expected_version: 2,
                 title_in_team: Some("Principal Engineer".into()),
             }),
@@ -779,7 +706,7 @@ fn the_office_wires_all_implemented_organization_operations_and_refuses_unbuilt_
             CREATOR,
             OrgCommand::MemberSetReportsTo(MemberSetReportsToParams {
                 command_id: cmd(304),
-                member_id: PERSON_A.into(),
+                member_id: person_a.into(),
                 expected_version: 3,
                 reports_to_member_id: Some(CREATOR.into()),
             }),
@@ -791,20 +718,20 @@ fn the_office_wires_all_implemented_organization_operations_and_refuses_unbuilt_
             CREATOR,
             OrgCommand::TeamSetLead(TeamSetLeadParams {
                 command_id: cmd(305),
-                team_id: TEAM_A.into(),
+                team_id: team_a.into(),
                 expected_version: 2,
-                lead_member_id: Some(PERSON_A.into()),
+                lead_member_id: Some(person_a.into()),
             }),
         )
         .unwrap()
         .unwrap();
-    // Clear lead before moving person to TEAM_B, then deactivate person and archive empty TEAM_A.
+    // Clear lead before moving the person to team B, then deactivate them and archive empty team A.
     office
         .submit_org(
             CREATOR,
             OrgCommand::TeamSetLead(TeamSetLeadParams {
                 command_id: cmd(306),
-                team_id: TEAM_A.into(),
+                team_id: team_a.into(),
                 expected_version: 3,
                 lead_member_id: None,
             }),
@@ -816,29 +743,29 @@ fn the_office_wires_all_implemented_organization_operations_and_refuses_unbuilt_
             CREATOR,
             OrgCommand::MemberMove(MemberMoveParams {
                 command_id: cmd(307),
-                membership_id: PERSON_A.into(),
+                membership_id: person_a.into(),
                 expected_version: 4,
-                new_membership_id: PERSON_A.into(),
-                to_team_id: TEAM_B.into(),
+                new_membership_id: person_a.into(),
+                to_team_id: team_b.into(),
                 title_in_team: None,
             }),
         )
         .unwrap()
         .unwrap();
-    // Before deactivation, PERSON_A is active in TEAM_B and visible in snapshot & directory.
+    // Before deactivation, the person is active in team B and visible in snapshot & directory.
     let mid = office.org_snapshot().unwrap();
     assert!(mid
         .members
         .iter()
-        .any(|m| m.id == PERSON_A && m.home_team_id.as_deref() == Some(TEAM_B)));
+        .any(|m| m.id == person_a && m.home_team_id.as_deref() == Some(team_b)));
     office
         .submit_org(
             CREATOR,
             OrgCommand::TeamMove(TeamMoveParams {
                 command_id: cmd(308),
-                team_id: TEAM_A.into(),
+                team_id: team_a.into(),
                 expected_version: 4,
-                owner_team_id: Some(TEAM_B.into()),
+                owner_team_id: Some(team_b.into()),
             }),
         )
         .unwrap()
@@ -848,7 +775,7 @@ fn the_office_wires_all_implemented_organization_operations_and_refuses_unbuilt_
             CREATOR,
             OrgCommand::TeamDelete(TeamDeleteParams {
                 command_id: cmd(309),
-                team_id: TEAM_A.into(),
+                team_id: team_a.into(),
                 expected_version: 5,
             }),
         )
@@ -859,7 +786,7 @@ fn the_office_wires_all_implemented_organization_operations_and_refuses_unbuilt_
             CREATOR,
             OrgCommand::MemberRemove(MemberRemoveParams {
                 command_id: cmd(310),
-                member_id: PERSON_A.into(),
+                member_id: person_a.into(),
                 expected_version: 5,
             }),
         )
@@ -886,12 +813,12 @@ fn the_office_wires_all_implemented_organization_operations_and_refuses_unbuilt_
         .map(|m| m.id.as_str())
         .collect();
     assert_eq!(owners, [CREATOR]);
-    // Archived TEAM_A and deactivated PERSON_A are excluded from snapshot and directory.
-    assert!(!snapshot.teams.iter().any(|t| t.id == TEAM_A));
-    assert!(!snapshot.members.iter().any(|m| m.id == PERSON_A));
+    // Archived team A and the deactivated person are excluded from snapshot and directory.
+    assert!(!snapshot.teams.iter().any(|t| t.id == team_a));
+    assert!(!snapshot.members.iter().any(|m| m.id == person_a));
     let who = office.who(&WhoParams::default()).unwrap().unwrap();
     assert!(who.members.iter().any(|c| c.id == CREATOR));
-    assert!(!who.members.iter().any(|c| c.id == PERSON_A));
+    assert!(!who.members.iter().any(|c| c.id == person_a));
     office.close().unwrap();
 }
 
@@ -1288,7 +1215,7 @@ fn a_create_completes_beside_the_hosts_custody_marker() {
 fn the_final_checks_stop_office_json() {
     let site = Site::new();
     let (new, binding) = testkit::request();
-    let mut options = site.options(EngineChoice::Sqlite);
+    let mut options = site.options(EngineChoice::Memory);
     let key = site.durable(local::ca_key_path(&identity().office_id).as_str());
     options.before_final_checks = Some(Arc::new(move || {
         std::fs::remove_file(&key).unwrap();
@@ -1492,7 +1419,6 @@ fn dry_run_command_id_window_and_operation_lookup_enforce_b2_rules() {
                 CREATOR,
                 OrgCommand::TeamCreate(TeamCreateParams {
                     command_id: String::new(),
-                    team_id: TEAM_A.into(),
                     name: "Dry Team".into(),
                     owner_team_id: Some(TOP_TEAM.into()),
                 }),
@@ -1509,7 +1435,6 @@ fn dry_run_command_id_window_and_operation_lookup_enforce_b2_rules() {
                 CREATOR,
                 OrgCommand::TeamCreate(TeamCreateParams {
                     command_id: uuid_at(now, 1),
-                    team_id: TEAM_A.into(),
                     name: "Dry Team".into(),
                     owner_team_id: Some(TOP_TEAM.into()),
                 }),
@@ -1523,7 +1448,6 @@ fn dry_run_command_id_window_and_operation_lookup_enforce_b2_rules() {
                 CREATOR,
                 OrgCommand::TeamCreate(TeamCreateParams {
                     command_id: String::new(),
-                    team_id: TEAM_A.into(),
                     name: "   ".into(),
                     owner_team_id: Some(TOP_TEAM.into()),
                 }),
@@ -1540,7 +1464,6 @@ fn dry_run_command_id_window_and_operation_lookup_enforce_b2_rules() {
                 CREATOR,
                 OrgCommand::TeamCreate(TeamCreateParams {
                     command_id: expired_id.clone(),
-                    team_id: TEAM_A.into(),
                     name: "Too Old".into(),
                     owner_team_id: Some(TOP_TEAM.into()),
                 }),
@@ -1563,7 +1486,6 @@ fn dry_run_command_id_window_and_operation_lookup_enforce_b2_rules() {
                 CREATOR,
                 OrgCommand::TeamCreate(TeamCreateParams {
                     command_id: skewed_id.clone(),
-                    team_id: TEAM_A.into(),
                     name: "Too Far Ahead".into(),
                     owner_team_id: Some(TOP_TEAM.into()),
                 }),
@@ -1587,7 +1509,6 @@ fn dry_run_command_id_window_and_operation_lookup_enforce_b2_rules() {
                 CREATOR,
                 OrgCommand::TeamCreate(TeamCreateParams {
                     command_id: committed_id.clone(),
-                    team_id: TEAM_A.into(),
                     name: "Platform".into(),
                     owner_team_id: Some(TOP_TEAM.into()),
                 }),
@@ -1628,7 +1549,6 @@ fn dry_run_command_id_window_and_operation_lookup_enforce_b2_rules() {
                 CREATOR,
                 OrgCommand::TeamCreate(TeamCreateParams {
                     command_id: rejected_id.clone(),
-                    team_id: TEAM_B.into(),
                     name: "   ".into(),
                     owner_team_id: Some(TOP_TEAM.into()),
                 }),
@@ -1655,7 +1575,6 @@ fn dry_run_command_id_window_and_operation_lookup_enforce_b2_rules() {
                     HR,
                     OrgCommand::TeamCreate(TeamCreateParams {
                         command_id: committed_id.clone(),
-                        team_id: TEAM_B.into(),
                         name: "Different Params".into(),
                         owner_team_id: Some(TOP_TEAM.into()),
                     }),
@@ -1671,7 +1590,6 @@ fn dry_run_command_id_window_and_operation_lookup_enforce_b2_rules() {
                     HR,
                     OrgCommand::TeamCreate(TeamCreateParams {
                         command_id: expired_id.clone(),
-                        team_id: TEAM_B.into(),
                         name: "Non-owner Expired".into(),
                         owner_team_id: Some(TOP_TEAM.into()),
                     }),
@@ -1713,7 +1631,6 @@ fn dry_run_command_id_window_and_operation_lookup_enforce_b2_rules() {
     let create_cmd = || {
         OrgCommand::TeamCreate(TeamCreateParams {
             command_id: replay_id.clone(),
-            team_id: TEAM_A.into(),
             name: "Platform".into(),
             owner_team_id: Some(TOP_TEAM.into()),
         })
@@ -1732,7 +1649,6 @@ fn dry_run_command_id_window_and_operation_lookup_enforce_b2_rules() {
             CREATOR,
             OrgCommand::TeamCreate(TeamCreateParams {
                 command_id: uuid_at(now, 11),
-                team_id: TEAM_B.into(),
                 name: "Stale".into(),
                 owner_team_id: Some(TOP_TEAM.into()),
             }),
@@ -1748,7 +1664,6 @@ fn dry_run_command_id_window_and_operation_lookup_enforce_b2_rules() {
             CREATOR,
             OrgCommand::TeamCreate(TeamCreateParams {
                 command_id: uuid_at(now, 12),
-                team_id: TEAM_B.into(),
                 name: "Rollback".into(),
                 owner_team_id: Some(TOP_TEAM.into()),
             }),

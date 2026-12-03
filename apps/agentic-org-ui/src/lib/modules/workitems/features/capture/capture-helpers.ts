@@ -1,9 +1,12 @@
 import { toast } from 'svelte-sonner';
+import { newId } from '$lib/modules/organization/commands';
 import { UNAVAILABLE_MESSAGE } from '$lib/platform/unavailable-api';
 import { toAppError } from '$lib/proto';
 import { workItemsApi } from '../../api';
-import { taskHref, titleError } from '../../present';
-import type { Choices, NewTask, Priority, Severity, TaskType } from '../../types';
+import { parseLabels, taskHref, titleError } from '../../present';
+import type { Choices, NewTask, Priority, Severity, TaskRow, TaskType } from '../../types';
+
+import { ChecklistWriteRefusal } from '../../checklist-write-refusal';
 
 export type ChoicesState = 'loading' | 'ready' | 'unavailable' | 'unsupported' | 'error';
 
@@ -72,6 +75,7 @@ export function buildCapturePayload(input: {
 	assigneeId: string;
 	priority: Priority;
 	severity: Severity | null;
+	labels: string;
 	fixesTaskId?: string;
 	relatesToTaskId?: string;
 }): NewTask {
@@ -97,6 +101,7 @@ export function buildCapturePayload(input: {
 		assigneeId: input.assigneeId || null,
 		priority: input.priority,
 		severity: input.type === 'bug' ? input.severity : null,
+		labels: parseLabels(input.labels),
 		...bugFields,
 		...(input.fixesTaskId ? { fixesTaskId: input.fixesTaskId } : {}),
 		...(input.relatesToTaskId ? { relatesToTaskId: input.relatesToTaskId } : {})
@@ -131,17 +136,67 @@ export function buildExistingCommentText(input: {
 	return parts.filter(Boolean).join('\n\n') || input.title.trim();
 }
 
+export function buildExistingComment(
+	taskId: string,
+	input: Parameters<typeof buildExistingCommentText>[0],
+	attachmentIds: string[]
+) {
+	return { taskId, text: buildExistingCommentText(input), attachmentIds, operationId: newId() };
+}
+
+export function scheduleSimilarSearch(
+	organizationId: string,
+	query: Parameters<typeof workItemsApi.similar>[1],
+	onRows: (rows: TaskRow[]) => void
+) {
+	const controller = new AbortController();
+	async function readMatches() {
+		try {
+			const rows = await workItemsApi.similar(organizationId, query, controller.signal);
+			if (!controller.signal.aborted) onRows(rows);
+		} catch {
+			// Suggestions stay empty when the lookup fails.
+		}
+	}
+	const timer = setTimeout(() => void readMatches(), 180);
+	return () => {
+		clearTimeout(timer);
+		controller.abort();
+	};
+}
+
+export function captureDiscardHeading(type: TaskType, unconfirmed: boolean, checklist: boolean) {
+	if (checklist) return 'Discard this checklist draft?';
+	if (unconfirmed) return 'Discard this save attempt?';
+	if (type === 'bug') return 'Discard this bug report?';
+	return `Discard this unsaved ${type === 'request' ? 'request' : 'task'}?`;
+}
+
+export interface ChecklistRemainder {
+	steps: string[];
+	unconfirmedStep?: string;
+	rejectedStep?: { text: string; reason: string };
+}
+
 export async function persistDraftSteps(
 	organizationId: string,
 	taskId: string,
-	pending: string[]
-): Promise<void> {
-	if (pending.length === 0) return;
-	try {
-		await workItemsApi.addSteps(organizationId, taskId, pending);
-	} catch {
-		toast.warning('Task created, but checklist steps could not be attached.');
+	pending: string[],
+	canSend: () => boolean = () => true
+): Promise<ChecklistRemainder | undefined> {
+	for (const [index, text] of pending.entries()) {
+		if (!canSend()) return { steps: pending.slice(index) };
+		try {
+			await workItemsApi.addSteps(organizationId, taskId, [text]);
+		} catch (error) {
+			const steps = pending.slice(index + 1);
+			if (error instanceof ChecklistWriteRefusal)
+				return { rejectedStep: { text, reason: error.message }, steps };
+			// A dispatched write with no acknowledgement may already have saved the step.
+			return { unconfirmedStep: text, steps };
+		}
 	}
+	return undefined;
 }
 
 export async function runTessIntakeBackground(input: {
@@ -169,7 +224,8 @@ export async function runTessIntakeBackground(input: {
 }): Promise<void> {
 	try {
 		const created = await workItemsApi.create(input.organizationId, input.payload);
-		await persistDraftSteps(input.organizationId, created.id, input.stepsToAttach);
+		if (await persistDraftSteps(input.organizationId, created.id, input.stepsToAttach))
+			toast.warning('Task created, but checklist steps could not be attached.');
 		const isDraft = input.mode === 'draft';
 		const summary = isDraft
 			? `${input.capturedTitle} · Ready for Draft ideation`

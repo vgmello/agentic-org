@@ -38,7 +38,7 @@ struct Binding {
 
 /// The one format check for an instance ID: canonical lowercase UUIDv7 text (non-negotiable 4).
 /// A ULID, the earlier form, and uppercase hex are refused.
-pub(crate) fn valid_instance_id(id: &str) -> bool {
+pub fn valid_instance_id(id: &str) -> bool {
     org_proto::is_uuid_v7(id)
 }
 
@@ -142,6 +142,8 @@ struct Config {
     office_temp_handles: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     browser: Option<org_host_control::listen::ListenConfig>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    legacy_browser: Option<org_host_control::listen::ListenConfig>,
 }
 
 fn office_handles<'de, D: serde::Deserializer<'de>>(
@@ -170,7 +172,6 @@ fn office_handles<'de, D: serde::Deserializer<'de>>(
 }
 
 impl Config {
-    #[cfg_attr(not(test), expect(dead_code, reason = "rebind awaits its signed CLI"))]
     fn validate_rebind(&self, binding: &Binding, actual: Identity) -> Result<(), Error> {
         if self.binding.identity != binding.identity && self.binding.identity != actual {
             return Err(Error::RebindRecoveryRequired {
@@ -220,21 +221,21 @@ fn encode(value: &impl Serialize) -> Result<Vec<u8>, Error> {
 }
 
 /// Per-OS-user instance location only, never account credentials or office data.
-pub(crate) struct Registry {
+pub struct Registry {
     directory: Directory,
     user_temp: Directory,
 }
 
 /// A reserved/opened instance, holding the actual full root's exclusive inode lock.
-pub(crate) struct Instance {
+pub struct Instance {
     root: Directory,
     binding: Binding,
     user_temp: Directory,
 }
 
 /// Managed roots prepared while the instance owns its full-root lock.
-pub(crate) struct InstancePaths {
-    pub(crate) office_home: PathBuf,
+pub struct InstancePaths {
+    pub office_home: PathBuf,
     #[cfg_attr(
         not(test),
         expect(dead_code, reason = "nothing reads the agents root yet")
@@ -243,15 +244,25 @@ pub(crate) struct InstancePaths {
 }
 
 /// Confirmation is bound to these values. It must use OS presence or an interactive TTY.
-#[cfg_attr(not(test), expect(dead_code, reason = "rebind awaits its signed CLI"))]
-pub(crate) struct RebindPreview {
+pub struct RebindPreview {
     binding: Binding,
     actual: Identity,
 }
 
-#[cfg_attr(not(test), expect(dead_code, reason = "rebind awaits its signed CLI"))]
 impl RebindPreview {
-    pub(crate) fn description(&self) -> String {
+    pub fn name(&self) -> &str {
+        self.binding.name.as_str()
+    }
+
+    pub fn instance_id(&self) -> &str {
+        &self.binding.id
+    }
+
+    pub fn root(&self) -> &Path {
+        &self.binding.root
+    }
+
+    pub fn description(&self) -> String {
         format!(
             "Rebind instance {} ({}) at {:?}: {:?} -> {:?}",
             self.binding.name.as_str(),
@@ -263,7 +274,6 @@ impl RebindPreview {
     }
 }
 
-#[cfg_attr(not(test), expect(dead_code, reason = "rebind awaits its signed CLI"))]
 struct RebindSnapshot {
     phase: Phase,
     config: ControlFile,
@@ -277,10 +287,10 @@ impl Registry {
         self.directory.lock_file_within(LOCK, LOCK_WAIT)
     }
 
-    /// Library use case only until agentic-org can expose the signed/interactive CLI.
-    /// Preflight and confirmation hold no locks. Revalidation takes registry, then root.
-    #[cfg_attr(not(test), expect(dead_code, reason = "rebind awaits its signed CLI"))]
-    pub(crate) fn rebind(
+    /// Rebinds an instance's recorded directory identity after a copy or restore onto a new
+    /// filesystem inode. Preflight and confirmation hold no locks; revalidation takes registry,
+    /// then root.
+    pub fn rebind(
         &self,
         name: Option<&str>,
         confirm: impl FnOnce(&RebindPreview) -> Result<(), Error>,
@@ -288,7 +298,6 @@ impl Registry {
         self.rebind_after_config(name, confirm, || Ok(()))
     }
 
-    #[cfg_attr(not(test), expect(dead_code, reason = "rebind awaits its signed CLI"))]
     fn rebind_after_config(
         &self,
         name: Option<&str>,
@@ -365,7 +374,7 @@ impl Registry {
     }
 
     /// Only the final directory may be created; callers resolve the trusted account base.
-    pub(crate) fn open(path: &Path, user_temp: &Path) -> Result<Self, Error> {
+    pub fn open(path: &Path, user_temp: &Path) -> Result<Self, Error> {
         let user_temp = Directory::open(user_temp, false)?;
         temp::validate_base(&user_temp)?;
         let path = absolute(path)?;
@@ -388,7 +397,7 @@ impl Registry {
 
     /// Startup re-creates all recorded instance folders before sessions build deny lists.
     /// The returned canonical paths are a snapshot taken under the locator lock.
-    pub(crate) fn restore_temp_folders(&self) -> Result<Vec<PathBuf>, Error> {
+    pub fn restore_temp_folders(&self) -> Result<Vec<PathBuf>, Error> {
         let lock = self.lock()?;
         let (locator, _previous) = self.load()?;
         self.user_temp.verify()?;
@@ -406,7 +415,7 @@ impl Registry {
     ///
     /// The registry lock serializes name/ID publication; the returned instance holds
     /// its root lock independently, so unrelated instances can run concurrently.
-    pub(crate) fn reserve(&self, name: Option<&str>, root: &Path) -> Result<Instance, Error> {
+    pub fn reserve(&self, name: Option<&str>, root: &Path) -> Result<Instance, Error> {
         let name = Name::parse(name)?;
         let path = absolute(root)?;
         self.directory.verify()?;
@@ -475,7 +484,7 @@ impl Registry {
     /// Whether the locator binds a reservation to `name`, read under the locator's lock:
     /// the durable evidence a failed setup reports, whatever that setup got to before it
     /// failed (X5 review, fourth round, P2-7).
-    pub(crate) fn reserved(&self, name: Option<&str>) -> Result<bool, Error> {
+    pub fn reserved(&self, name: Option<&str>) -> Result<bool, Error> {
         let name = Name::parse(name)?;
         let lock = self.lock()?;
         let (locator, _) = self.load()?;
@@ -485,18 +494,14 @@ impl Registry {
 
     /// Read-only routing to an already reserved instance while its writer owns
     /// the root lock. This does not create/repair/promote a root or grant access.
-    pub(crate) fn locate(
-        &self,
-        name: Option<&str>,
-        path: &Path,
-    ) -> Result<(String, PathBuf), Error> {
+    pub fn locate(&self, name: Option<&str>, path: &Path) -> Result<(String, PathBuf), Error> {
         let (id, temp, _) = self.locate_with_browser(name, path)?;
         Ok((id, temp))
     }
 
     /// Like [`locate`](Self::locate), also returning the active saved browser listener
     /// from `instance.json` (which reflects any opt-in HTTPS upgrade or HSTS change).
-    pub(crate) fn locate_with_browser(
+    pub fn locate_with_browser(
         &self,
         name: Option<&str>,
         path: &Path,
@@ -540,7 +545,7 @@ impl Registry {
     /// The browser ports registered instances saved, with each instance's name. An entry
     /// whose root or configuration cannot be read is skipped: setup uses this only to
     /// avoid choosing a port another instance already owns.
-    pub(crate) fn saved_browser_ports(&self) -> Result<Vec<(String, u16)>, Error> {
+    pub fn saved_browser_ports(&self) -> Result<Vec<(String, u16)>, Error> {
         let lock = self.lock()?;
         let (locator, _) = self.load()?;
         let mut ports = Vec::new();
@@ -688,6 +693,7 @@ impl Registry {
             binding: entry.binding.clone(),
             office_temp_handles: BTreeMap::new(),
             browser: None,
+            legacy_browser: None,
         };
         match root.read(CONFIG, MAX_BYTES)? {
             Some(bytes) => {

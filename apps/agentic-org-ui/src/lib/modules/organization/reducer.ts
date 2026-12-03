@@ -13,7 +13,6 @@ import type {
 	ProjectSummary,
 	ProjectTeam,
 	RunMode,
-	Schedule,
 	Team
 } from '$lib/proto';
 import { trimWhiteSpace, validateName } from '$lib/name';
@@ -80,9 +79,9 @@ const ID_MAX = 64;
 const AGENT_TEXT_MAX = 200;
 // eslint-disable-next-line no-control-regex
 const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
-/** A command id is a ULID in its canonical form: 26 uppercase Crockford characters, the first 0 to 7 (HQ keeps each answer under it). */
-const ULID = /^[0-7][0-9A-HJKMNP-TV-Z]{25}$/;
-export const badCommandId = (id: string | undefined) => id !== undefined && !ULID.test(id);
+/** A command id is a lowercase UUIDv7, as HQ requires (it keeps each answer under it). */
+const UUID_V7 = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+export const badCommandId = (id: string | undefined) => id !== undefined && !UUID_V7.test(id);
 export const badId = (id: string | undefined) =>
 	id !== undefined && (id === '' || [...id].length > ID_MAX || CONTROL.test(id));
 const badText = (t: string | undefined) =>
@@ -116,7 +115,7 @@ export function wellFormed(c: OrgCommand) {
 			])
 		: [];
 	if (badCommandId(p.command_id as string | undefined))
-		fail('invalid_request', "The command id isn't a valid ULID.");
+		fail('invalid_request', "The command id isn't a lowercase UUIDv7.");
 	if (idKeys.some((k) => badId(p[k] as string | undefined)) || nested.some((id) => badId(id)))
 		fail('invalid_request', "An id in that request isn't valid.");
 }
@@ -188,7 +187,6 @@ const isOffboarded = (m: Member) =>
 // ---- an agent's profile (the contract's limits; invalid_request except a messaging name's format) ------------
 
 const HOME_MAX_BYTES = 1024;
-const TIME_ZONE_MAX = 64;
 const bytes = (s: string) => new TextEncoder().encode(s).length;
 
 /** Text as HQ stores it: trimmed, 1 to 200 characters, no control characters. */
@@ -241,30 +239,10 @@ function agentHome(raw: string): string {
 	return raw;
 }
 
-function agentSchedule(sc: Schedule): Schedule {
-	const spec = agentText(sc?.spec ?? '', 'The schedule');
-	const zone = sc?.time_zone ?? '';
-	if (
-		zone === '' ||
-		[...zone].length > TIME_ZONE_MAX ||
-		!zone.split('/').every((part) => /^[A-Za-z0-9_+-]+$/.test(part))
-	)
-		fail('invalid_request', 'The time zone must be a name like Europe/Lisbon.');
-	return { spec, time_zone: zone };
-}
-
-/** A run mode with its schedule: scheduled needs one, any other mode must have none, unknown is refused. */
-function agentRunMode(
-	mode: RunMode | undefined,
-	schedule: Schedule | undefined
-): { run_mode?: RunMode; schedule?: Schedule } {
-	if (mode !== undefined && !['always_on', 'on_call', 'scheduled'].includes(mode))
+/** A run mode: always on, on call, or none (a person starts the agent); unknown is refused. */
+function agentRunMode(mode: RunMode | undefined): { run_mode?: RunMode } {
+	if (mode !== undefined && !['always_on', 'on_call'].includes(mode))
 		fail('invalid_request', 'Choose how the agent is run.');
-	if (mode === 'scheduled') {
-		if (!schedule) fail('invalid_request', 'A scheduled agent needs a schedule.');
-		return { run_mode: mode, schedule: agentSchedule(schedule!) };
-	}
-	if (schedule) fail('invalid_request', 'Only a scheduled agent has a schedule.');
 	return mode === undefined ? {} : { run_mode: mode };
 }
 
@@ -279,7 +257,7 @@ function newProfile(p: AgentProfile): AgentProfile {
 	if (p.status !== 'active' && p.status !== 'paused')
 		fail('invalid_request', 'A new agent is active or paused.');
 	if (p.offboarded_at !== undefined) fail('invalid_request', "A new agent hasn't been offboarded.");
-	const mode = agentRunMode(p.run_mode, p.schedule);
+	const mode = agentRunMode(p.run_mode);
 	const handle = messagingName(p.messaging_name);
 	return {
 		role,
@@ -314,6 +292,13 @@ function detach(s: OrgSnapshot, id: string, manager: string | undefined): OrgSna
 		return bump(manager ? { ...rest, reports_to_member_id: manager } : rest);
 	});
 	return { ...s, teams, members };
+}
+
+/** The id HQ mints for what a create makes: this fake engine reuses the create's unique command id. */
+export function createdIdOf(c: OrgCommand): string | undefined {
+	return c.method === 'team.create' || c.method === 'member.add_person'
+		? c.params.command_id
+		: undefined;
 }
 
 /** Apply a command. Returns the next snapshot with its position advanced by one. */
@@ -451,7 +436,6 @@ function applyTeamCommand(s: OrgSnapshot, c: TeamCmd): OrgSnapshot {
 			const p = c.params;
 			if (p.owner_team_id !== undefined) team(s, p.owner_team_id);
 			const name = checkedName(p.name);
-			if (s.teams.some((t) => t.id === p.team_id)) fail('already_exists', 'That team id is taken.');
 			if (siblingTaken(s, p.owner_team_id, name))
 				fail('already_exists', `There's already a team called ${name} here.`);
 			return {
@@ -459,7 +443,7 @@ function applyTeamCommand(s: OrgSnapshot, c: TeamCmd): OrgSnapshot {
 				teams: [
 					...s.teams,
 					{
-						id: p.team_id,
+						id: p.command_id,
 						name,
 						version: 1,
 						...(p.owner_team_id !== undefined ? { owner_team_id: p.owner_team_id } : {})
@@ -622,13 +606,10 @@ function applyMemberAddPerson(
 ): OrgSnapshot {
 	if (p.home_team_id !== undefined) team(s, p.home_team_id);
 	checkText(p.contact);
-	checkNewMemberId(p.member_id);
 	const name = checkedName(p.name);
-	if (s.members.some((m) => m.id === p.member_id))
-		fail('already_exists', 'That person id is taken.');
 	if (handleTaken(s, name)) fail('already_exists', `${name} is already taken as a name here.`);
 	const person: Member = {
-		id: p.member_id,
+		id: p.command_id,
 		kind: 'person',
 		name,
 		version: 1,
@@ -764,9 +745,9 @@ function applyMemberSetRunMode(
 	const m = member(s, p.member_id);
 	if (m.kind !== 'agent' || !m.agent) fail('invalid_request', "That member isn't an agent.");
 	if (isOffboarded(m)) fail('invalid_request', "An agent who has left isn't run.");
-	const mode = agentRunMode(p.run_mode, p.schedule);
+	const mode = agentRunMode(p.run_mode);
 	fresh(m, p.expected_version, m.name);
-	const rest = without(without(m.agent!, 'run_mode'), 'schedule') as AgentProfile;
+	const rest = without(m.agent!, 'run_mode') as AgentProfile;
 	return { ...s, members: replace(s.members, bump({ ...m, agent: { ...rest, ...mode } })) };
 }
 

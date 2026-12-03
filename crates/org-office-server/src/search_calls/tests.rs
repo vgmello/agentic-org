@@ -32,7 +32,10 @@ fn answer(response: &Response) -> SearchQueryResult {
 
 #[test]
 fn search_query_answers_a_bound_member_on_both_engines() {
-    for engine in [EngineChoice::Memory, EngineChoice::Sqlite] {
+    for engine in [
+        EngineChoice::Memory,
+        EngineChoice::Sqlite(org_office_sqlite::sqlite_backend()),
+    ] {
         let office = Office::for_test(TestOffice { engine });
         let owner = office.owner_member_id().to_owned();
         let params = SearchQueryParams {
@@ -71,7 +74,7 @@ fn search_query_refuses_the_unbound_the_unknown_and_malformed_params() {
     assert_eq!(code(&unknown), Some(ErrorCode::NotAuthorized));
     for params in [
         json!({"q": "hr", "sql": "1=1"}),
-        json!({"q": "hr", "types": ["document"]}),
+        json!({"q": "hr", "types": ["unknown_search_type"]}),
         json!({"q": "hr", "limit": -1}),
         json!({"types": ["task"]}),
         json!("hr"),

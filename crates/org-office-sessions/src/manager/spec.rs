@@ -1,11 +1,12 @@
-//! Session spec, launch context, initial runtime state, approval writable roots, and Linux Claude
-//! `bwrap` deny pruning (`TASK-144`).
+//! Session spec, launch context, initial runtime state, and approval writable roots.
 
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use org_agent_runtime::{
-    AgentIdentity, AgentName, LaunchContext, PathPattern, RuntimeId, SandboxSpec, SessionId,
+    AgentIdentity, AgentName, LaunchContext, LaunchPlan, PlanError, RuntimeId, Session, SessionId,
     SessionKind, SessionSpec, SpecPath, Token,
 };
 use org_office::organization_family::records::{Employee, PermissionPreset};
@@ -16,35 +17,22 @@ use crate::instructions::StandingInstructions;
 use crate::preset::PresetConfig;
 use crate::pump::SessionRuntimeState;
 use crate::recovery::StallWatchdog;
-use crate::subagents::BackgroundRegistry;
+use crate::router::AdmittedRoute;
+use crate::subagents::{
+    build_general_subagent_definition, write_subagent_definition, BackgroundRegistry,
+};
 
-use super::environment::{office_env_names, sanitize_agent_name};
+use super::affinity::next_uuid_v4;
+use super::environment::{
+    apply_build_concurrency_env, assemble_launch_env, office_env_names, resolve_workspace,
+    sanitize_agent_name,
+};
+use super::operator_home::ensure_operator_home;
+use super::registry_guards::ensure_not_stopped_since;
 use super::rust_toolchain::canonicalize_with_tail;
-use super::PreparedSessionLaunch;
-
-pub(super) fn is_linux_claude_bwrap(sandbox_enabled: bool, runtime_id: &str) -> bool {
-    sandbox_enabled
-        && runtime_id == "claude"
-        && !org_platform::confinement::unix_socket_path_filter_supported()
-}
-
-pub(super) fn apply_linux_claude_bwrap_pruning(spec: &mut SessionSpec) {
-    // Keep `preset_cfg.policy.deny` 100% complete in `SessionManager` (enforced by
-    // `decide_escalation_with_roots` over `--permission-mode manual` on every tool call),
-    // while pruning absent concrete paths from Linux Claude's `spec.sandbox` and
-    // `spec.policy.deny` so Claude 2.1.x `@anthropic-ai/sandbox-runtime` (`bwrap`), which
-    // merges `permissions.deny` into `bwrap` mounts, never materializes permanent 0-byte
-    // `0444` files on the host (`TASK-144`).
-    if prune_nonexistent_bwrap_denies(&mut spec.sandbox, &mut spec.policy) {
-        // Pin approval-bridge mediation explicitly whenever any policy deny rule is pruned:
-        // never rely on `capabilities().enforces_deny_rules` or surviving deny count to clear
-        // `permissions.allow` or downgrade `AcceptEdits -> Ask`.
-        spec.policy.allow.clear();
-        if spec.permission_mode == org_agent_runtime::PermissionMode::AcceptEdits {
-            spec.permission_mode = org_agent_runtime::PermissionMode::Ask;
-        }
-    }
-}
+use super::sandbox_runner::SandboxPlan;
+use super::warm::LaunchRouteOpts;
+use super::{next_entropy_hex, PlannedSessionLaunch, PreparedSessionLaunch};
 
 /// The model and reasoning effort a session runs with, as runtime tokens from the admitted
 /// route (`TASK-181`). `None` keeps the runtime's default for that setting.
@@ -52,35 +40,6 @@ pub(super) fn apply_linux_claude_bwrap_pruning(spec: &mut SessionSpec) {
 pub(crate) struct ModelChoice {
     pub(crate) model: Option<Token>,
     pub(crate) effort: Option<Token>,
-}
-
-#[expect(
-    clippy::too_many_arguments,
-    reason = "launch spec builder takes runtime, employee, model choice, workspace, read-only dirs, instructions, preset, and bwrap flag"
-)]
-pub(super) fn build_session_spec_for_launch(
-    runtime: RuntimeId,
-    employee: &Employee,
-    choice: ModelChoice,
-    workspace: SpecPath,
-    read_only_dirs: Vec<SpecPath>,
-    instructions: StandingInstructions,
-    preset_cfg: &PresetConfig,
-    linux_claude_bwrap: bool,
-) -> Result<SessionSpec, ApiError> {
-    let mut spec = build_session_spec(
-        runtime,
-        employee,
-        choice,
-        workspace,
-        read_only_dirs,
-        instructions,
-        preset_cfg,
-    )?;
-    if linux_claude_bwrap {
-        apply_linux_claude_bwrap_pruning(&mut spec);
-    }
-    Ok(spec)
 }
 
 pub(super) fn compute_launch_spec_hash(spec: &SessionSpec, route_digest_suffix: &str) -> String {
@@ -97,7 +56,7 @@ pub(super) fn build_launch_context(
     tmpdir: &Path,
     session_id: &str,
     resume_runtime_session_id: Option<&str>,
-    runtime_name: &str,
+    host_config_subdir: Option<&str>,
     allow_host_auth: bool,
 ) -> Result<LaunchContext, ApiError> {
     let resume = resume_runtime_session_id.and_then(|raw| SessionId::try_from(raw).ok());
@@ -116,7 +75,7 @@ pub(super) fn build_launch_context(
         office_env_names: office_env_names(),
         new_session_id,
         resume,
-        config_dir: crate::host_auth::host_config_dir_for(runtime_name, allow_host_auth),
+        config_dir: crate::host_auth::host_config_dir_for(host_config_subdir, allow_host_auth),
     })
 }
 
@@ -156,91 +115,6 @@ pub(crate) fn build_session_spec(
     })
 }
 
-/// `raw` without its trailing directory glob: any run of `/**` (a malformed `dir/**/**`
-/// included, `TASK-190`), or else one `/*`.
-fn strip_dir_glob_suffix(raw: &str) -> &str {
-    let mut stripped = raw;
-    while let Some(shorter) = stripped.strip_suffix("/**") {
-        stripped = shorter;
-    }
-    if stripped.len() == raw.len() {
-        return raw.strip_suffix("/*").unwrap_or(raw);
-    }
-    stripped
-}
-
-pub(super) fn pattern_exists_for_bwrap(pat: &PathPattern) -> bool {
-    let raw = pat.as_str();
-    let stripped = strip_dir_glob_suffix(raw);
-    let prefix = if stripped.is_empty() { "/" } else { stripped };
-    if prefix.contains('*') || prefix.contains('?') || prefix.contains('[') {
-        return true;
-    }
-    std::fs::symlink_metadata(prefix).is_ok()
-}
-
-/// Normalizes a concrete existing directory glob (`<dir>/**` or `<dir>/*` with no internal
-/// wildcards) into `<dir>` for Linux Claude `bwrap` so `@anthropic-ai/sandbox-runtime` mounts
-/// `--tmpfs <dir>` atomically at the directory boundary instead of traversing inside `<dir>` and
-/// following symlinks (such as a sibling agent's `.cargo/registry` or `.rustup`, `TASK-163`).
-pub(super) fn normalize_bwrap_concrete_dir_pattern(pat: &PathPattern) -> (PathPattern, bool) {
-    let raw = pat.as_str();
-    let stripped = strip_dir_glob_suffix(raw);
-    if stripped.len() == raw.len()
-        || stripped.is_empty()
-        || stripped.contains('*')
-        || stripped.contains('?')
-        || stripped.contains('[')
-    {
-        return (pat.clone(), false);
-    }
-    if std::fs::symlink_metadata(stripped).is_ok_and(|m| m.file_type().is_dir()) {
-        if let Ok(normalized) = PathPattern::try_from(stripped) {
-            return (normalized, true);
-        }
-    }
-    (pat.clone(), false)
-}
-
-/// Drops non-existent concrete paths from Linux Claude `bwrap` `sandbox.deny_read`,
-/// `sandbox.deny_write`, and `policy.deny` `RuleScope::Path` entries (`TASK-144`), and normalizes
-/// concrete existing directory globs (`dir/**` -> `dir`) on `deny_read`, `deny_write` and
-/// `policy.deny` so `@anthropic-ai/sandbox-runtime` never traverses symlinks inside denied
-/// sibling agent homes (`TASK-163`, `TASK-190`). Returns `true` if any `policy.deny` rule was pruned or normalized. Callers must
-/// leave `preset_cfg.policy.deny` untouched so `SessionManager`'s approval bridge
-/// (`decide_escalation_with_roots`) retains 100% coverage of absent/future and glob paths.
-pub(crate) fn prune_nonexistent_bwrap_denies(
-    sandbox: &mut SandboxSpec,
-    policy: &mut org_agent_runtime::PermissionPolicy,
-) -> bool {
-    sandbox.deny_read.retain(pattern_exists_for_bwrap);
-    for pat in &mut sandbox.deny_read {
-        let (norm, _) = normalize_bwrap_concrete_dir_pattern(pat);
-        *pat = norm;
-    }
-    sandbox.deny_write.retain(pattern_exists_for_bwrap);
-    for pat in &mut sandbox.deny_write {
-        let (norm, _) = normalize_bwrap_concrete_dir_pattern(pat);
-        *pat = norm;
-    }
-    let before = policy.deny.len();
-    policy.deny.retain(|rule| match &rule.scope {
-        org_agent_runtime::RuleScope::Path(pat) => pattern_exists_for_bwrap(pat),
-        _ => true,
-    });
-    let mut modified = policy.deny.len() < before;
-    for rule in &mut policy.deny {
-        if let org_agent_runtime::RuleScope::Path(pat) = &mut rule.scope {
-            let (norm, changed) = normalize_bwrap_concrete_dir_pattern(pat);
-            if changed {
-                *pat = norm;
-                modified = true;
-            }
-        }
-    }
-    modified
-}
-
 pub(super) fn canonical_or_spec(path: &Path) -> Result<SpecPath, ApiError> {
     let resolved = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
     let text = resolved.display().to_string();
@@ -266,8 +140,10 @@ pub(super) fn build_initial_runtime_state(
             .as_ref()
             .map(|s| s.as_str().to_owned()),
         private_home: prepared.home.display().to_string(),
+        workspace_spec: prepared.workspace_spec.clone(),
         permission_preset: prepared.preset_cfg.preset.as_str().to_owned(),
         sandbox_enabled: prepared.preset_cfg.sandbox.enabled,
+        allow_host_auth: prepared.allow_host_auth,
         spec_hash: prepared.spec_hash.clone(),
         watchdog: StallWatchdog::from_persisted(
             stall_timeout,
@@ -324,4 +200,307 @@ pub(crate) fn effective_approval_writable_roots_from(
         roots.push(spec);
     }
     roots
+}
+
+impl super::SessionManager {
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "session spec assembly combines employee, runtime adapter, model choice, paths, preset, and sandbox plan"
+    )]
+    pub(super) fn assemble_launch_spec(
+        &self,
+        employee: &Employee,
+        adapter: &dyn org_agent_runtime::AgentRuntime,
+        choice: ModelChoice,
+        route_digest_suffix: &str,
+        home: &Path,
+        workspace_real: &Path,
+        workspace_spec: SpecPath,
+        attachments_root: &Path,
+        preset_cfg: &PresetConfig,
+        sandbox_plan: &super::sandbox_runner::SandboxPlan,
+    ) -> Result<(SessionSpec, String), ApiError> {
+        let instructions = self.build_instructions(employee, home, workspace_real, preset_cfg)?;
+        let mut read_only_dirs = self.collect_session_read_only_dirs(
+            adapter,
+            home,
+            workspace_real,
+            preset_cfg.sandbox.enabled,
+        );
+        Self::append_attachments_read_only_dir(&mut read_only_dirs, attachments_root);
+        let mut spec = build_session_spec(
+            adapter.id(),
+            employee,
+            choice,
+            workspace_spec,
+            read_only_dirs,
+            instructions,
+            preset_cfg,
+        )?;
+        self.sandbox_runner
+            .adapt_session_spec(sandbox_plan, &mut spec);
+        let spec_hash = compute_launch_spec_hash(&spec, route_digest_suffix);
+        Ok((spec, spec_hash))
+    }
+
+    pub(super) fn prepare_launch_workspace(
+        &self,
+        employee: &Employee,
+        workspace: Option<&str>,
+        task_ref: Option<&str>,
+        start_stop_epoch: u64,
+    ) -> Result<LaunchWorkspace, ApiError> {
+        let emp_id = employee.id.as_str();
+        // A stop that overtook this start while its watch notices were read skips admission,
+        // disk setup and the spawn (registration re-checks atomically, `TASK-190`).
+        ensure_not_stopped_since(&self.registry, emp_id, start_stop_epoch)?;
+        // Reclaim overdue idle warm sessions and enforce any office RSS budget before launching
+        // a new supervised runtime process (`TASK-133`).
+        self.sweep_resource_limits();
+        // Before creating this agent's runtime directory or session-binding token on disk,
+        // ensure no already-running sandboxed sibling lacks isolation for `emp_id` (`TASK-166`).
+        self.sandbox_runner
+            .enforce_sibling_isolation(self, emp_id)?;
+        let home = self
+            .office
+            .ensure_private_home(emp_id)
+            .map_err(|_| ApiError::new(ErrorCode::StorageError, "could not prepare agent home"))?;
+        let workspace_real = resolve_workspace(&home, workspace)?;
+        ensure_operator_home(employee, &home, &workspace_real, &self.config.runtimes)?;
+        let workspace_spec = canonical_or_spec(&workspace_real)?;
+        // Auto-pre-prepare any repository-linked task worktrees BEFORE route admission (which
+        // hashes `worktree_sandbox_digest`) and BEFORE sandbox planning so Turn 1 always launches
+        // with exact least-privilege bare-cache grants (`TASK-135` AC #4).
+        if let Some(task_ref) = task_ref {
+            self.preprepare_task_worktrees(emp_id, &[task_ref]);
+        }
+        Ok(LaunchWorkspace {
+            home,
+            workspace_real,
+            workspace_spec,
+        })
+    }
+
+    fn prepare_launch_runtime_dirs(
+        &self,
+        employee: &Employee,
+        admitted_preset: PermissionPreset,
+        sandbox_enabled: bool,
+        workspace_spec: &SpecPath,
+        active_host_config_subdir: Option<&str>,
+    ) -> Result<PreparedLaunchDirs, ApiError> {
+        let emp_id = employee.id.as_str();
+        let mut preset_cfg = self.build_employee_preset_cfg_for_runtime(
+            emp_id,
+            PermissionPreset::effective_for(employee.builtin_key, admitted_preset),
+            sandbox_enabled,
+            workspace_spec,
+            true,
+            active_host_config_subdir,
+        )?;
+        let (runtime_dir, tmpdir) = self.prepare_run_dirs(emp_id)?;
+        let attachments_root = crate::turn_attachments::attachments_root(&runtime_dir);
+        Self::append_attachments_write_denies(&mut preset_cfg, &attachments_root);
+        let subagent_def =
+            build_general_subagent_definition(preset_cfg.allowed_tools.as_deref(), None);
+        let _ = write_subagent_definition(&runtime_dir, &subagent_def);
+        Ok(PreparedLaunchDirs {
+            runtime_dir,
+            tmpdir,
+            attachments_root,
+            preset_cfg,
+        })
+    }
+
+    pub(super) fn plan_runtime_invocation(
+        &self,
+        employee: &Employee,
+        admitted: &mut AdmittedRoute,
+        binary: PathBuf,
+        workspace: &LaunchWorkspace,
+        sandbox_plan: SandboxPlan,
+        opts: &LaunchRouteOpts<'_>,
+    ) -> Result<RuntimeInvocationPlan, ApiError> {
+        let emp_id = employee.id.as_str();
+        let host_profile = admitted.adapter.host_profile();
+        let allow_host_auth = crate::host_auth::allows_host_subscription_auth(
+            &admitted.auth_env,
+            admitted.auth_mode,
+            host_profile.uses_host_oauth_token_injection,
+        );
+        let active_host_config_subdir = allow_host_auth
+            .then_some(host_profile.host_config_subdir)
+            .flatten();
+        let dirs = self.prepare_launch_runtime_dirs(
+            employee,
+            admitted.preset,
+            admitted.sandbox_enabled,
+            &workspace.workspace_spec,
+            active_host_config_subdir,
+        )?;
+        let model_token = admitted.model_token.take();
+        let effort_token = admitted.effort.take();
+        let active_model = model_token.as_ref().map(|t| t.as_str().to_owned());
+        let active_effort = effort_token.as_ref().map(|t| t.as_str().to_owned());
+        let (spec, spec_hash) = self.assemble_launch_spec(
+            employee,
+            admitted.adapter.as_ref(),
+            ModelChoice {
+                model: model_token,
+                effort: effort_token,
+            },
+            &admitted.route_digest_suffix,
+            &workspace.home,
+            &workspace.workspace_real,
+            workspace.workspace_spec.clone(),
+            &dirs.attachments_root,
+            &dirs.preset_cfg,
+            &sandbox_plan,
+        )?;
+        let run_id = format!("run-{}", next_entropy_hex(10)?);
+        let session_id = next_uuid_v4()?;
+        let mark_str = format!("m-{}", next_entropy_hex(12)?);
+        let workspace_spec_str = workspace.workspace_spec.as_str().to_owned();
+        let (effective_resume, fallback_notice) = self.resolve_effective_resume_for_launch(
+            emp_id,
+            admitted.adapter.as_ref(),
+            &workspace_spec_str,
+            &spec_hash,
+            opts,
+        );
+        let ctx = build_launch_context(
+            binary,
+            &dirs.runtime_dir,
+            &dirs.tmpdir,
+            &session_id,
+            effective_resume.as_deref(),
+            host_profile.host_config_subdir,
+            allow_host_auth,
+        )?;
+        let (mut plan, session) = admitted
+            .adapter
+            .plan_session(&spec, &ctx)
+            .map_err(|err| map_plan_session_error(admitted.adapter.id().as_str(), err))?;
+        let mut launch_env = assemble_launch_env(
+            std::mem::take(&mut admitted.auth_env),
+            std::mem::take(&mut admitted.endpoint_env),
+        );
+        apply_build_concurrency_env(
+            &mut plan,
+            &mut launch_env,
+            self.config.resource_limits.build_concurrency_jobs,
+        );
+        Ok(RuntimeInvocationPlan {
+            run_id,
+            session_id,
+            mark_str,
+            active_model,
+            active_effort,
+            allow_host_auth,
+            sandbox_plan,
+            workspace_spec: workspace_spec_str,
+            dirs,
+            spec_hash,
+            fallback_notice,
+            auth_env: launch_env,
+            ctx,
+            plan,
+            session,
+        })
+    }
+}
+
+pub(super) struct LaunchWorkspace {
+    pub(super) home: PathBuf,
+    pub(super) workspace_real: PathBuf,
+    pub(super) workspace_spec: SpecPath,
+}
+
+struct PreparedLaunchDirs {
+    runtime_dir: PathBuf,
+    tmpdir: PathBuf,
+    attachments_root: PathBuf,
+    preset_cfg: PresetConfig,
+}
+
+pub(super) struct RuntimeInvocationPlan {
+    run_id: String,
+    session_id: String,
+    mark_str: String,
+    active_model: Option<String>,
+    active_effort: Option<String>,
+    allow_host_auth: bool,
+    sandbox_plan: SandboxPlan,
+    workspace_spec: String,
+    dirs: PreparedLaunchDirs,
+    spec_hash: String,
+    fallback_notice: Option<String>,
+    auth_env: Vec<(OsString, OsString)>,
+    ctx: LaunchContext,
+    plan: LaunchPlan,
+    session: Box<dyn Session>,
+}
+
+fn map_plan_session_error(runtime_id: &str, err: PlanError) -> ApiError {
+    match err {
+        PlanError::Unsupported("effort") => ApiError::new(
+            ErrorCode::InvalidRequest,
+            format!(
+                "runtime `{runtime_id}` does not support a separate reasoning effort override; omit `effort` and select an effort-specific model id instead"
+            ),
+        ),
+        _ => ApiError::new(ErrorCode::Unavailable, "runtime rejected session spec"),
+    }
+}
+
+pub(super) fn assemble_planned_session_launch(
+    employee: &Employee,
+    admitted: AdmittedRoute,
+    permit: Option<(String, u64)>,
+    workspace: LaunchWorkspace,
+    workspace_arg: Option<String>,
+    opts: LaunchRouteOpts<'_>,
+    invocation: RuntimeInvocationPlan,
+) -> PlannedSessionLaunch {
+    PlannedSessionLaunch {
+        emp_id: employee.id.as_str().to_owned(),
+        employee_name: employee.name.clone(),
+        employee_handle: employee.handle.clone(),
+        run_id: invocation.run_id,
+        session_id: invocation.session_id,
+        mark_str: invocation.mark_str,
+        runtime_id: admitted.adapter.id().as_str().to_owned(),
+        runtime: Arc::clone(&admitted.adapter),
+        supports_mid_turn: admitted.adapter.capabilities().supports_mid_turn_delivery(),
+        model_supports_vision: admitted.model_supports_vision,
+        allow_host_auth: invocation.allow_host_auth,
+        sandbox_plan: invocation.sandbox_plan,
+        connection_id: admitted.connection_id,
+        route_digest: admitted.route_digest_suffix,
+        oauth_expires_at_ms: admitted.oauth_expires_at_ms,
+        oauth_token_fp: admitted.oauth_token_fp,
+        oauth_refresh_attempted: opts.oauth_refresh_attempted,
+        workspace_arg,
+        permit,
+        task_ref: opts.task_ref.map(str::to_owned),
+        tried_connections: opts.tried_connections,
+        start_stop_epoch: opts.start_stop_epoch,
+        partition: opts.partition,
+        active_model: invocation.active_model,
+        active_effort: invocation.active_effort,
+        turn_override: opts.turn_override,
+        home: workspace.home,
+        workspace_real: workspace.workspace_real,
+        workspace_spec: invocation.workspace_spec,
+        runtime_dir: invocation.dirs.runtime_dir,
+        attachments_root: invocation.dirs.attachments_root,
+        tmpdir: invocation.dirs.tmpdir,
+        preset_cfg: invocation.dirs.preset_cfg,
+        spec_hash: invocation.spec_hash,
+        fallback_notice: invocation.fallback_notice,
+        auth_env: invocation.auth_env,
+        ctx: invocation.ctx,
+        plan: invocation.plan,
+        session: invocation.session,
+    }
 }

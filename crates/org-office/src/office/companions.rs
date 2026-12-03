@@ -20,7 +20,7 @@ pub(super) struct CompanionStores {
 }
 
 pub(super) struct CompanionOpenSpec<'a> {
-    pub engine: EngineChoice,
+    pub engine: &'a EngineChoice,
     pub roots: &'a DataRoots,
     pub info: &'a OfficeInfo,
     pub identity: &'a OfficeIdentity,

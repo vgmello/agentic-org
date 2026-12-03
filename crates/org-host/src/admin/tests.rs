@@ -4,34 +4,11 @@
 use std::os::unix::fs::PermissionsExt;
 
 use super::*;
-use crate::hostdb::{HostDb, HostDbInit};
+use crate::hostdb::memory::MemoryHostStore;
 
 const INSTANCE: &str = "0190a5d2-7c3e-7a01-8b2c-3d4e5f6071b0";
 pub(crate) const OPERATION: &str = "01890a5d-ac96-774b-bcce-b302099a8057";
 const PHC: &str = "$argon2id$v=19$m=65536,t=3,p=1$MDEyMzQ1Njc4OWFiY2RlZg$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
-
-struct NoSecrets;
-impl crate::host_secrets::HostSecrets for NoSecrets {
-    fn put(
-        &self,
-        _: &crate::host_secrets::Name,
-        _: &crate::host_secrets::Value,
-    ) -> Result<(), crate::host_secrets::Error> {
-        Ok(())
-    }
-    fn load(
-        &self,
-        _: &crate::host_secrets::Name,
-    ) -> Result<Option<crate::host_secrets::Value>, crate::host_secrets::Error> {
-        Ok(None)
-    }
-    fn delete(&self, _: &crate::host_secrets::Name) -> Result<(), crate::host_secrets::Error> {
-        Ok(())
-    }
-    fn list(&self) -> Result<Vec<crate::host_secrets::Name>, crate::host_secrets::Error> {
-        Ok(Vec::new())
-    }
-}
 
 struct Refusing;
 impl Presence for Refusing {
@@ -43,34 +20,36 @@ impl Presence for Refusing {
     }
 }
 
-/// An administrator service over a fresh temp registry, bound to [`OPERATION`]; its presence
+/// An administrator service over an in-memory registry, bound to [`OPERATION`]; its presence
 /// check refuses.
 pub(crate) fn admin() -> (tempfile::TempDir, Admin) {
     let (home, _db, admin) = admin_with_db();
     (home, admin)
 }
 
-fn admin_with_db() -> (tempfile::TempDir, Arc<HostDb>, Admin) {
+fn admin_with_db() -> (tempfile::TempDir, Arc<MemoryHostStore>, Admin) {
     let home = tempfile::tempdir().unwrap();
     std::fs::set_permissions(home.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
-    let init = HostDbInit {
-        instance_id: INSTANCE.into(),
-        clock_high_ms: 1,
-    };
-    let db = Arc::new(HostDb::create(home.path(), &NoSecrets, &init).unwrap());
+    let db = Arc::new(MemoryHostStore::new(INSTANCE, 1));
     let policy = AppPolicy::new(crate::HOST_SIGNING_ID, None).unwrap();
     let origin = ListenOrigin::parse("http://127.0.0.1:7420").unwrap();
-    let store: Arc<dyn HostStore> = db.clone();
-    let admin = Admin::new(store, OPERATION, origin, policy, Arc::new(Refusing));
+    let admin = Admin::new(
+        db.clone(),
+        db.clone(),
+        OPERATION,
+        origin,
+        policy,
+        Arc::new(Refusing),
+    );
     (home, db, admin)
 }
 
 /// The registry behind `admin`, for tests outside this module.
-pub(crate) fn registry(admin: &Admin) -> &Arc<dyn HostStore> {
-    &admin.db
+pub(crate) fn registry(admin: &Admin) -> &Arc<dyn OneTimeLinks + Send + Sync> {
+    &admin.links
 }
 
-fn seed_administrator(db: &HostDb) {
+fn seed_administrator(db: &MemoryHostStore) {
     db.seed_account(
         "01J00000000000000000000003",
         "Sage",
@@ -115,7 +94,7 @@ fn the_initial_link_is_issued_once_and_a_replay_has_no_secret() {
     }
     // Still refused once the first link is used.
     assert!(admin
-        .db
+        .links
         .consume(LinkKind::Registration, &first, now + 2)
         .unwrap()
         .is_ok());
@@ -170,7 +149,7 @@ fn reset_issues_password_link_while_initial_refuses_when_administrator_exists() 
     // Registration links remain untouched.
     assert_eq!(
         admin
-            .db
+            .links
             .pending(LinkKind::Registration, &subject(), 1)
             .unwrap(),
         None
@@ -193,7 +172,7 @@ fn reset_requires_local_presence_and_confirmation() {
     assert_eq!(error.code, ErrorCode::NotAuthorized);
     assert_eq!(
         admin
-            .db
+            .links
             .pending(LinkKind::Registration, &subject(), 1)
             .unwrap(),
         None
@@ -208,7 +187,12 @@ fn reset_replaces_the_previous_link_and_only_the_newest_redeems() {
     let (second, _) = token(admin.reset_with(true, |_| Ok(())).unwrap());
     let (third, _) = token(admin.reset_with(true, |_| Ok(())).unwrap());
     let later = wall().unwrap() + 1;
-    let consume = |t: &str| admin.db.consume(LinkKind::Registration, t, later).unwrap();
+    let consume = |t: &str| {
+        admin
+            .links
+            .consume(LinkKind::Registration, t, later)
+            .unwrap()
+    };
     assert_eq!(consume(&initial), Err(crate::links::Refused::Cancelled));
     assert_eq!(consume(&second), Err(crate::links::Refused::Cancelled));
     assert!(consume(&third).is_ok());
@@ -232,7 +216,7 @@ fn a_dialog_that_sees_a_new_administrator_issues_nothing() {
     assert!(matches!(answer, AdminLinkResult::AdministratorPresent));
     assert_eq!(
         admin
-            .db
+            .links
             .pending(LinkKind::Registration, &subject(), 1)
             .unwrap(),
         None
@@ -244,7 +228,7 @@ fn a_reset_refused_for_an_administrator_keeps_the_pending_link() {
     let (_home, db, admin) = admin_with_db();
     let (_, _) = token(admin.reset_with(true, |_| Ok(())).unwrap());
     let before = admin
-        .db
+        .links
         .pending(LinkKind::Registration, &subject(), 1)
         .unwrap()
         .expect("pending link");
@@ -258,7 +242,7 @@ fn a_reset_refused_for_an_administrator_keeps_the_pending_link() {
     // The administrator check and the replacement share one transaction: a refused reset
     // neither cancels the pending link nor writes a new one.
     let after = admin
-        .db
+        .links
         .pending(LinkKind::Registration, &subject(), 1)
         .unwrap()
         .expect("still pending");
@@ -269,24 +253,24 @@ fn a_reset_refused_for_an_administrator_keeps_the_pending_link() {
 fn issue_unless_administrator_checks_and_writes_together() {
     let (_home, db, admin) = admin_with_db();
     let first = admin
-        .db
+        .accounts
         .issue_unless_administrator(LinkKind::Registration, &subject(), 10)
         .unwrap()
         .expect("issued with no administrator");
     let second = admin
-        .db
+        .accounts
         .issue_unless_administrator(LinkKind::Registration, &subject(), 20)
         .unwrap()
         .expect("replaces the pending link");
     assert_ne!(first.link_id, second.link_id);
     seed_administrator(&db);
     assert!(admin
-        .db
+        .accounts
         .issue_unless_administrator(LinkKind::Registration, &subject(), 30)
         .unwrap()
         .is_none());
     let pending = admin
-        .db
+        .links
         .pending(LinkKind::Registration, &subject(), 31)
         .unwrap()
         .expect("unchanged");
@@ -371,7 +355,8 @@ fn where_a_peer_is_named_by_its_user_alone_only_root_resets_the_administrator() 
     // The host's own user, with a presence adapter that approves everything.
     let (home, admin) = self::admin();
     let approving = Admin::new(
-        Arc::clone(&admin.db),
+        Arc::clone(&admin.accounts),
+        Arc::clone(&admin.links),
         OPERATION,
         ListenOrigin::parse("http://127.0.0.1:7420").unwrap(),
         AppPolicy::new(crate::HOST_SIGNING_ID, None).unwrap(),
@@ -385,7 +370,7 @@ fn where_a_peer_is_named_by_its_user_alone_only_root_resets_the_administrator() 
         assert!(error.message.contains("by root"), "{}", error.message);
         assert_eq!(
             admin
-                .db
+                .links
                 .pending(LinkKind::Registration, &subject(), 1)
                 .unwrap(),
             None,

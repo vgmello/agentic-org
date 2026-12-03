@@ -21,11 +21,18 @@ pub use filters::{
 };
 pub(crate) use identity::{
     check_replicated_hq_owner, read_active_identity_binding, read_ca_digest_for_open, read_intent,
+};
+#[cfg(any(test, feature = "testkit"))]
+pub use identity::{
+    read_replicated_hq_owner, remove_replicated_hq_owner, write_replicated_hq_owner,
+};
+#[cfg(not(any(test, feature = "testkit")))]
+pub(crate) use identity::{
     read_replicated_hq_owner, remove_replicated_hq_owner, write_replicated_hq_owner,
 };
 pub use identity::{SatelliteFederationConfig, SatelliteTlsIdentity};
-pub(crate) use placement::has_local_task_write_authority;
 pub use placement::resolve_employee_office;
+pub(crate) use placement::{has_local_task_write_authority, hq_removed_offices_if_multi_office};
 pub use relay::{
     PendingMessageJournalBatch, PendingMessageJournalEntry, RelayedAskAnswer, RelayedAskWithdrawal,
     RelayedMessageOutcome, RelayedRecipientWake,
@@ -51,7 +58,7 @@ pub fn is_immutable_state_path(path: &str) -> bool {
     ) || matches!(
         crate::messaging::records::kind_of(&dp),
         Some(crate::messaging::records::Kind::Message(_, _))
-    )
+    ) || crate::reviews::files::parse_path(&dp).is_some()
 }
 
 #[cfg(test)]

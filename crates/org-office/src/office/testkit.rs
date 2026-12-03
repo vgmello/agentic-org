@@ -23,14 +23,23 @@ use crate::{
 };
 
 /// The creation request's canonical UUIDv7 operation ID.
-pub(crate) const OPERATION: &str = "01563e3a-b5d3-7d67-9931-87bee64c0af5";
+pub const OPERATION: &str = "01563e3a-b5d3-7d67-9931-87bee64c0af5";
 /// The CA material's seed.
-pub(crate) const CA_SEED: u8 = 1;
+pub const CA_SEED: u8 = 1;
 
 /// What [`Office::for_test`] makes.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct TestOffice {
     pub engine: EngineChoice,
+}
+
+impl TestOffice {
+    /// Builds a [`TestOffice`] configured with an explicitly injected SQLite storage backend.
+    pub fn sqlite(backend: Arc<dyn crate::store::backend::OfficeStorageBackend>) -> Self {
+        Self {
+            engine: EngineChoice::Sqlite(backend),
+        }
+    }
 }
 
 impl Default for TestOffice {
@@ -43,7 +52,7 @@ impl Default for TestOffice {
 
 /// The request of the suite's creation: the office and organization of
 /// `org_store::testkit::identity`, with `creation_command`'s records.
-pub(crate) fn request() -> (NewOffice, Binding) {
+pub fn request() -> (NewOffice, Binding) {
     let command = creation_command();
     let prepared = PreparedV1 {
         plan: PlanV1 {
@@ -80,7 +89,7 @@ pub(crate) fn request() -> (NewOffice, Binding) {
 }
 
 /// The CA record the suite's creation commits, made from `seed`.
-pub(crate) fn record(seed: u8) -> Result<LocalRecord, OfficeError> {
+pub fn record(seed: u8) -> Result<LocalRecord, OfficeError> {
     let here = identity();
     let material = ca_material(&here.organization_id, seed);
     LocalRecord::new(
@@ -94,7 +103,7 @@ pub(crate) fn record(seed: u8) -> Result<LocalRecord, OfficeError> {
 
 /// The office folder and data roots under `root`. The roots are made, as the host makes
 /// them when it reserves the office's custody.
-pub(crate) fn places(root: &Path) -> (std::path::PathBuf, DataRoots) {
+pub fn places(root: &Path) -> (std::path::PathBuf, DataRoots) {
     let here = identity();
     let folder = root.join("home/offices").join(here.office_id.as_str());
     let data = root.join("data").join(here.organization_id.as_str());
@@ -108,19 +117,18 @@ pub(crate) fn places(root: &Path) -> (std::path::PathBuf, DataRoots) {
     (folder, roots)
 }
 
-pub(crate) fn custody(authority: Arc<FakeCustody>) -> Custody {
+pub fn custody(authority: Arc<FakeCustody>) -> Custody {
     Custody {
         identity: identity(),
         authority: authority as Arc<dyn WriterAuthority>,
     }
 }
 
-pub(crate) fn options(engine: EngineChoice) -> Options {
+pub fn options(engine: EngineChoice) -> Options {
     Options {
         engine,
         clock: Arc::new(FixedClock(CREATION_AT)),
         testing: Default::default(),
-        #[cfg(test)]
         before_final_checks: None,
     }
 }
@@ -130,23 +138,30 @@ impl Office {
     pub fn for_test(spec: TestOffice) -> Office {
         let dir = tempfile::tempdir().expect("a temporary directory");
         let root = dir.path().canonicalize().expect("a real path");
-        let (folder, roots) = places(&root);
+        let (mut office, ..) = Self::for_test_in(&root, spec);
+        office._test_root = Some(dir);
+        office
+    }
+
+    /// Like [`Self::for_test`], rooted in a caller-owned directory and returning the
+    /// `(DataRoots, Custody, Key)` needed to reopen it via [`Office::open_with`] and [`options`].
+    pub fn for_test_in(root: &Path, spec: TestOffice) -> (Office, DataRoots, Custody, Key) {
+        let (folder, roots) = places(root);
         let (new, binding) = request();
         let custody = custody(Arc::new(FakeCustody::new()));
         let key = Key::from_bytes([7; 32]);
-        let mut office = Office::provision_with(
+        let office = Office::provision_with(
             folder,
             &new,
-            Some(key),
+            Some(key.clone()),
             &binding,
-            roots,
-            custody,
+            roots.clone(),
+            custody.clone(),
             |prior| prior.map_or_else(|| record(CA_SEED), Ok),
             options(spec.engine),
         )
         .expect("a test office");
-        office._test_root = Some(dir);
-        office
+        (office, roots, custody, key)
     }
 
     /// Like [`Self::for_test`], but provisions a real P-256 Org CA signing key wrapped under the
@@ -218,6 +233,7 @@ pub struct TestSatellite {
     pub office: Office,
     /// The HQ office the satellite is bound to.
     pub hq_office_id: String,
+    engine: EngineChoice,
     folder: std::path::PathBuf,
     roots: DataRoots,
     custody: Custody,
@@ -234,8 +250,14 @@ impl TestSatellite {
     }
 
     /// A satellite of the organization `org` whose HQ is the office `hq`, so an HQ test
-    /// office's replicated `state/` applies onto it.
+    /// office's replicated `state/` applies onto it. Runs on `EngineChoice::Memory` by default
+    /// (matching [`TestOffice::default`]); use [`Self::joined_to_with_engine`] to select SQLite.
     pub fn joined_to(org: &str, hq: &str) -> Self {
+        Self::joined_to_with_engine(org, hq, EngineChoice::Memory)
+    }
+
+    /// Like [`Self::joined_to`], selecting the storage engine explicitly.
+    pub fn joined_to_with_engine(org: &str, hq: &str, engine: EngineChoice) -> Self {
         use org_pki::cert::{
             build_org_ca_cert, issue_satellite_cert_from_pubkey, sign_satellite_key_pop,
             IssueSatelliteCertParams,
@@ -285,7 +307,9 @@ impl TestSatellite {
         )
         .expect("a satellite certificate");
         let key = Key::from_bytes([0x5a; 32]);
-        let office = Office::provision_satellite(
+        let mut opts = options(engine.clone());
+        opts.clock = Arc::new(org_store::SystemClock);
+        let office = Office::provision_satellite_with(
             folder.clone(),
             super::SatelliteProvisionSpec {
                 new: NewOffice {
@@ -306,11 +330,14 @@ impl TestSatellite {
             key.clone(),
             roots.clone(),
             custody.clone(),
+            opts,
+            true,
         )
         .expect("a test satellite");
         Self {
             office,
             hq_office_id: hq.into(),
+            engine,
             folder,
             roots,
             custody,
@@ -325,6 +352,7 @@ impl TestSatellite {
         let Self {
             office,
             hq_office_id,
+            engine,
             folder,
             roots,
             custody,
@@ -335,17 +363,21 @@ impl TestSatellite {
         std::fs::remove_dir_all(&roots.runtime).expect("the runtime root goes");
         std::fs::create_dir_all(&roots.runtime).expect("a fresh runtime root");
         let instance = custody.identity.instance_id.to_string();
-        let office = Office::open(
+        let mut opts = options(engine.clone());
+        opts.clock = Arc::new(org_store::SystemClock);
+        let office = Office::open_with(
             folder.clone(),
             Some(key.clone()),
             &instance,
             roots.clone(),
             custody.clone(),
+            opts,
         )
         .expect("the satellite reopens");
         Self {
             office,
             hq_office_id,
+            engine,
             folder,
             roots,
             custody,
@@ -365,18 +397,27 @@ impl Default for TestSatellite {
 /// `TASK-80.1` lacks it (the shape the HQ-open bootstrap migrates).
 struct ForgetChiefOfStaff {
     path: org_store::DurablePath,
+    operation_id: org_store::Id,
 }
 
 impl crate::store::open::StoreOp for ForgetChiefOfStaff {
     type Out = Result<(), org_store::StoreError>;
 
     fn run<E: crate::store::open::OfficeEngine>(self, store: &org_store::Store<E>) -> Self::Out {
+        let operation = org_store::Operation {
+            id: self.operation_id,
+            kind: "organization.test_remove_chief_of_staff",
+            actor: org_store::Actor::System,
+            fingerprint: org_store::Sha256::of(self.path.as_str().as_bytes()),
+        };
         store
-            .submit(None, true, move |uow| {
-                uow.next(org_store::Stream::Organization)?;
+            .submit(Some(operation), true, move |uow| {
+                let generation = uow.next(org_store::Stream::Organization)?;
                 Ok(org_store::Change::new(org_store::Ack::Durable)
                     .remove(self.path.clone())
-                    .reply(b"{}".to_vec()))
+                    .reply(
+                        serde_json::to_vec(&serde_json::json!({"generation": generation})).unwrap(),
+                    ))
             })
             .map(|_| ())
     }
@@ -413,7 +454,10 @@ impl Office {
         let path = crate::organization::records::employee_path(&chain, tess.kind, &tess.id)
             .map_err(super::storage)?;
         self.store
-            .run(ForgetChiefOfStaff { path })
+            .run(ForgetChiefOfStaff {
+                path,
+                operation_id: self.mint_id(),
+            })
             .map_err(super::storage)
     }
 }

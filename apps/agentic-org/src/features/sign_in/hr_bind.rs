@@ -19,6 +19,24 @@ use crate::error::CliError;
 
 const BIND_WORKSPACE_FLAG: &str = "--bind-workspace";
 
+pub(super) fn usage_error(message: impl Into<String>) -> CliError {
+    with_instance_hint(CliError::usage(message))
+}
+
+pub(super) fn with_instance_hint(mut error: CliError) -> CliError {
+    if let CliError::Usage { help, .. } = &mut error {
+        let hint = org_agent_cli::OPERATOR_HIRE_INSTANCE_HINT;
+        match help {
+            Some(help) => {
+                help.push(' ');
+                help.push_str(hint);
+            }
+            None => *help = Some(hint.to_owned()),
+        }
+    }
+    error
+}
+
 /// Splits `--bind-workspace <dir>` (or `--bind-workspace=<dir>`) out of `hr hire` arguments,
 /// ignoring values of other flags and anything after `--`.
 pub(super) fn split_bind_workspace(
@@ -52,7 +70,7 @@ pub(super) fn split_bind_workspace(
         if arg == BIND_WORKSPACE_FLAG {
             let value = iter
                 .next()
-                .ok_or_else(|| CliError::usage("--bind-workspace needs a value"))?;
+                .ok_or_else(|| usage_error("--bind-workspace needs a value"))?;
             set_workspace(&mut workspace, value)?;
             continue;
         }
@@ -68,10 +86,10 @@ pub(super) fn split_bind_workspace(
 
 fn set_workspace(slot: &mut Option<PathBuf>, value: &str) -> Result<(), CliError> {
     if value.is_empty() {
-        return Err(CliError::usage("--bind-workspace needs a directory path"));
+        return Err(usage_error("--bind-workspace needs a directory path"));
     }
     if slot.replace(PathBuf::from(value)).is_some() {
-        return Err(CliError::usage("--bind-workspace is given more than once"));
+        return Err(usage_error("--bind-workspace is given more than once"));
     }
     Ok(())
 }
@@ -106,8 +124,9 @@ fn resolve_output(explicit: Option<ExplicitFormat>, shown: Shown) -> EffectiveOu
         Some(ExplicitFormat::Compact) => EffectiveOutput::Compact,
         None => match shown {
             Shown::Quiet => EffectiveOutput::Quiet,
-            Shown::Rendered => EffectiveOutput::Rendered,
+            Shown::Rendered | Shown::Tsv => EffectiveOutput::Rendered,
             Shown::Json | Shown::AsWritten => EffectiveOutput::Json,
+            Shown::Yaml => EffectiveOutput::Yaml,
             Shown::Compact => EffectiveOutput::Compact,
         },
     }
@@ -139,6 +158,7 @@ fn extract_flag_value(args: &[String], target_flag: &str) -> Result<Option<Strin
         if arg == target_flag {
             let value = iter
                 .next()
+                .filter(|value| !value.starts_with("--"))
                 .ok_or_else(|| CliError::usage(format!("{target_flag} needs a value")))?;
             if found.replace(value.clone()).is_some() {
                 return Err(CliError::usage(format!(
@@ -244,7 +264,8 @@ pub(super) fn execute_hire_and_bind<T: OfficeTransport + ?Sized>(
         opts.target_office,
         ctx,
         opts.state_root,
-    )?;
+    )
+    .map_err(with_instance_hint)?;
     let effective = resolve_output(pre.explicit_format, opts.shown);
     let json_args = with_json_format(&hire_args);
     let command = org_agent_cli::runtime_table().find("hr", "hire");

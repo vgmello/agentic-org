@@ -1,8 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
-import { NotDispatchedError } from './errors';
+import { EventStreamError, NotDispatchedError } from './errors';
 import {
 	EVENTS_STREAM_PATH,
-	EventStreamError,
 	createEventStreamClient,
 	readSseFrames,
 	type EventFrame,
@@ -154,15 +153,26 @@ describe('createEventStreamClient', () => {
 			const payload = [
 				sseLine({
 					type: 'ready',
-					subscriptions: [{ scope: ORG_SCOPE, feed: 'organization', cursor: 'org:3:0' }]
+					subscriptions: [
+						{ scope: ORG_SCOPE, feed: 'organization', cursor: 'org:01M72N8MG00000000000000003:3:0' }
+					]
 				}),
 				sseLine({
 					type: 'change',
 					scope: ORG_SCOPE,
 					feed: 'organization',
-					cursor: 'org:3:1',
+					cursor: 'org:01M72N8MG00000000000000003:3:1',
 					event: 'team.created',
 					data: { team_id: 't1' }
+				}),
+				// An inbox hint on the organization feed carries a cursor no stream can resume from.
+				sseLine({
+					type: 'change',
+					scope: ORG_SCOPE,
+					feed: 'organization',
+					cursor: 'inbox:01M72N8MG00000000000000003:5',
+					event: 'inbox.changed',
+					data: {}
 				}),
 				sseLine({ type: 'heartbeat', server_time_ms: 1794312000000 }),
 				sseLine({
@@ -228,12 +238,14 @@ describe('createEventStreamClient', () => {
 
 		const result = await handle.closed;
 		expect(result.reason).toBe('session_ended');
-		expect(handle.cursor(ORG_SCOPE, 'organization')).toBe('org:3:1');
+		expect(handle.cursor(ORG_SCOPE, 'organization')).toBe('org:01M72N8MG00000000000000003:3:1');
 		expect(seen).toEqual([
 			'frame:ready',
-			'ready:org:3:0',
+			'ready:org:01M72N8MG00000000000000003:3:0',
 			'frame:change',
-			'change:team.created:org:3:1',
+			'change:team.created:org:01M72N8MG00000000000000003:3:1',
+			'frame:change',
+			'change:inbox.changed:inbox:01M72N8MG00000000000000003:5',
 			'frame:heartbeat',
 			'heartbeat:1794312000000',
 			'frame:resync',
@@ -255,7 +267,13 @@ describe('createEventStreamClient', () => {
 					enc.encode(
 						sseLine({
 							type: 'ready',
-							subscriptions: [{ scope: ORG_SCOPE, feed: 'organization', cursor: 'org:3:live' }]
+							subscriptions: [
+								{
+									scope: ORG_SCOPE,
+									feed: 'organization',
+									cursor: 'org:01M72N8MG00000000000000003:3:7'
+								}
+							]
 						})
 					)
 				);
@@ -288,7 +306,7 @@ describe('createEventStreamClient', () => {
 
 		const result = await handle.closed;
 		expect(result.reason).toBe('aborted');
-		expect(handle.cursor(ORG_SCOPE, 'organization')).toBe('org:3:live');
+		expect(handle.cursor(ORG_SCOPE, 'organization')).toBe('org:01M72N8MG00000000000000003:3:7');
 		expect(cancelled).toBe(true);
 
 		let closeCancelled = false;
@@ -298,7 +316,13 @@ describe('createEventStreamClient', () => {
 					enc.encode(
 						sseLine({
 							type: 'ready',
-							subscriptions: [{ scope: ORG_SCOPE, feed: 'organization', cursor: 'org:3:close' }]
+							subscriptions: [
+								{
+									scope: ORG_SCOPE,
+									feed: 'organization',
+									cursor: 'org:01M72N8MG00000000000000003:4:2'
+								}
+							]
 						})
 					)
 				);
@@ -326,7 +350,7 @@ describe('createEventStreamClient', () => {
 		});
 		const closeResult = await handleRef.closed;
 		expect(closeResult.reason).toBe('aborted');
-		expect(handleRef.cursor(ORG_SCOPE, 'organization')).toBe('org:3:close');
+		expect(handleRef.cursor(ORG_SCOPE, 'organization')).toBe('org:01M72N8MG00000000000000003:4:2');
 		expect(closeCancelled).toBe(true);
 	});
 

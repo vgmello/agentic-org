@@ -1,4 +1,9 @@
-import type { GatewayHttpTransport, GatewayReply } from '$lib/platform/http/gateway-errors';
+import {
+	isRefusalStatus,
+	type GatewayHttpTransport,
+	type GatewayReply,
+	type GatewayRequestOptions
+} from '$lib/platform/http/gateway-errors';
 import { asRec, asStr, type Rec } from '$lib/platform/http/decode';
 import type {
 	ChatAccepted,
@@ -18,9 +23,17 @@ import {
 	unwrapChatReply,
 	type DirectoryEntry
 } from './http-wire';
+import {
+	attachmentFilterFields,
+	attachmentIdsField,
+	type MessageAttachmentFilter
+} from './http-wire-attachments';
 
 export interface CacheState {
-	reactions: Map<string, Partial<Record<Reaction, string[]>>>;
+	snapshotSeq: number;
+	listing: { seq: number; ids: Set<string> };
+	deniedThrough: Map<string, number>;
+	reactions: Map<string, { conversationId: string; values: Partial<Record<Reaction, string[]>> }>;
 	lastMessageByConv: Map<string, string>;
 	applied: Map<string, ChatAccepted>;
 	mutes: Map<string, Mute>;
@@ -33,33 +46,114 @@ export interface DispatchContext {
 	viewerId?: string;
 }
 
+export function conversationListingIds(result: Rec): Set<string> {
+	const ids = new Set<string>();
+	// The Office contract is an unpaginated inventory. Unrecognized or broken shapes
+	// cannot establish that an earlier conversation was withdrawn.
+	// The listing also carries the feed positions of its read (TASK-337).
+	const known = ['conversations', 'org_position', 'messaging_position'];
+	if (Array.isArray(result.conversations) && Object.keys(result).every((k) => known.includes(k))) {
+		for (const entry of result.conversations) {
+			const record = asRec(entry);
+			const id = asStr(record?.id);
+			const kind = record?.kind;
+			if (
+				!id ||
+				id.trim() !== id ||
+				ids.has(id) ||
+				(kind !== undefined && kind !== 'dm' && kind !== 'group_dm' && kind !== 'channel')
+			)
+				break;
+			ids.add(id);
+		}
+		if (ids.size === result.conversations.length) return ids;
+	}
+	throw {
+		source: 'api',
+		code: 'unavailable',
+		message: 'Conversations could not be loaded.'
+	} satisfies ChatRefusal;
+}
+
 export async function safeRead(
 	http: GatewayHttpTransport,
 	path: string,
-	fallbackMessage: string
+	fallbackMessage: string,
+	signal?: AbortSignal,
+	onDenied?: () => void
 ): Promise<Rec> {
 	let reply: GatewayReply;
 	try {
-		reply = await http.read(path);
-	} catch {
+		// A refusal the caller reports as a denial is evidence that outlives a cancel.
+		reply = await http.read(path, signal, onDenied && { retainRefusalOnCancel: true });
+	} catch (err) {
+		if (signal?.aborted) throw err;
 		throw { source: 'api', code: 'unavailable', message: fallbackMessage } satisfies ChatRefusal;
 	}
+	if (isRefusalStatus(reply.status)) onDenied?.();
+	signal?.throwIfAborted();
 	return unwrapChatReply(reply, fallbackMessage);
 }
 
-export async function safeSubmit(
+async function submitReply(
 	http: GatewayHttpTransport,
 	path: string,
 	body: unknown,
-	fallbackMessage: string
-): Promise<Rec> {
-	let reply: GatewayReply;
+	fallbackMessage: string,
+	signal?: AbortSignal,
+	options?: GatewayRequestOptions
+): Promise<GatewayReply> {
 	try {
-		reply = await http.submit(path, body);
-	} catch {
+		return await http.submit(path, body, signal, options);
+	} catch (err) {
+		if (signal?.aborted) throw err;
 		throw { source: 'api', code: 'unavailable', message: fallbackMessage } satisfies ChatRefusal;
 	}
-	return unwrapChatReply(reply, fallbackMessage);
+}
+
+async function safeSubmit(
+	http: GatewayHttpTransport,
+	path: string,
+	body: unknown,
+	fallbackMessage: string,
+	signal?: AbortSignal
+): Promise<Rec> {
+	return unwrapChatReply(
+		await submitReply(http, path, body, fallbackMessage, signal),
+		fallbackMessage
+	);
+}
+
+export async function readChatMessagesPage(
+	http: GatewayHttpTransport,
+	path: string,
+	body: unknown,
+	fallbackMessage: string,
+	signal?: AbortSignal
+): Promise<{ messages: unknown[]; nextCursor: unknown } | undefined> {
+	// A terminal response remains evidence for this conversation after its consumer cancels.
+	const reply = await submitReply(http, path, body, fallbackMessage, signal, {
+		retainRefusalOnCancel: true
+	});
+	if (isRefusalStatus(reply.status)) return undefined;
+	signal?.throwIfAborted();
+	const result = unwrapChatReply(reply, fallbackMessage);
+	if (!Array.isArray(result.messages))
+		throw { source: 'api', code: 'unavailable', message: fallbackMessage } satisfies ChatRefusal;
+	return { messages: result.messages, nextCursor: result.next_cursor };
+}
+
+export function forgetConversation(cache: CacheState, conversationId: string): void {
+	cache.lastMessageByConv.delete(conversationId);
+	for (const [id, entry] of cache.reactions) {
+		if (entry.conversationId === conversationId) cache.reactions.delete(id);
+	}
+	for (const [id, receipt] of cache.applied) {
+		if (receipt.conversation_id === conversationId) cache.applied.delete(id);
+	}
+	for (const [id, mute] of cache.mutes) {
+		if (mute.conversation_id === conversationId) cache.mutes.delete(id);
+	}
 }
 
 async function dispatchAsk(
@@ -78,7 +172,8 @@ async function dispatchAsk(
 			...optField('addressed_to', call.addressed_to),
 			...optField('required', call.required),
 			...optField('blocks', call.blocks),
-			...optField('approval', call.approval)
+			...optField('approval', call.approval),
+			...attachmentIdsField(call.attachment_ids)
 		},
 		'The ask could not be sent.'
 	);
@@ -109,13 +204,33 @@ async function dispatchOrdinaryMessage(
 			...optField('reply_to', call.thread_root_id ?? call.reply_to),
 			...optField('also_in_channel', call.also_in_channel || undefined),
 			...optField('reason', call.reason),
-			...optField('meta', Object.keys(meta).length ? meta : undefined)
+			...optField('meta', Object.keys(meta).length ? meta : undefined),
+			...attachmentIdsField(call.attachment_ids)
 		},
 		'The message could not be sent.'
 	);
 	return {
 		id: asStr(res.id) ?? call.change_id,
 		conversation_id: asStr(res.conversation_id) ?? call.conversation_id
+	};
+}
+
+export function buildMessageListBody(
+	conversation: string,
+	limit = 100,
+	filter?: MessageAttachmentFilter
+): Rec {
+	return { conversation, limit, ...attachmentFilterFields(filter) };
+}
+
+export function buildChatInboxBody(
+	params: { include_all?: boolean; limit?: number; cursor?: number } & MessageAttachmentFilter = {}
+): Rec {
+	return {
+		...optField('include_all', params.include_all || undefined),
+		...optField('limit', params.limit),
+		...optField('cursor', params.cursor),
+		...attachmentFilterFields(params)
 	};
 }
 
@@ -137,11 +252,29 @@ export const CALL_HANDLERS: Partial<{ [M in ChatCall['method']]: CallHandler<M> 
 				ask_id: call.ask_id,
 				...optField('answers', call.answers),
 				...optField('option_id', call.option_id),
-				...optField('text', call.text)
+				...optField('text', call.text),
+				...attachmentIdsField(call.attachment_ids)
 			},
 			'The answer could not be recorded.'
 		);
 		return { id: asStr(res.ask_id) ?? call.ask_id, conversation_id: asStr(res.conversation_id) };
+	},
+	'msg.reply': async ({ base, http }, call) => {
+		const res = await safeSubmit(
+			http,
+			`${base}/reply`,
+			{
+				id: call.change_id,
+				to_id: call.to_id,
+				body: call.body,
+				...attachmentIdsField(call.attachment_ids)
+			},
+			'The reply could not be sent.'
+		);
+		return {
+			id: asStr(res.id) ?? call.change_id,
+			conversation_id: asStr(res.conversation_id)
+		};
 	},
 	'chat.withdraw': async ({ base, http }, call) => {
 		const res = await safeSubmit(
@@ -162,7 +295,7 @@ export const CALL_HANDLERS: Partial<{ [M in ChatCall['method']]: CallHandler<M> 
 		return { id: asStr(res.id) ?? call.message_id };
 	},
 	'chat.react': async ({ base, http, cache, viewerId }, call) => {
-		const current = cache.reactions.get(call.message_id)?.[call.reaction] ?? [];
+		const current = cache.reactions.get(call.message_id)?.values[call.reaction] ?? [];
 		const remove = viewerId ? current.includes(viewerId) : false;
 		await safeSubmit(
 			http,
@@ -267,10 +400,15 @@ export function collectMessages(
 	cache: CacheState,
 	pinnedIds: ReadonlySet<string>,
 	lastReadByConv: ReadonlyMap<string, string>,
-	readAt: Record<string, string>
+	readAt: Record<string, string>,
+	failed: ReadonlyMap<string, string>
 ) {
-	cache.reactions.clear();
-	cache.lastMessageByConv.clear();
+	for (const [id, entry] of cache.reactions) {
+		if (!failed.has(entry.conversationId)) cache.reactions.delete(id);
+	}
+	for (const id of cache.lastMessageByConv.keys()) {
+		if (!failed.has(id)) cache.lastMessageByConv.delete(id);
+	}
 	const messages: ChatMessage[] = [];
 	const dirMap = new Map<string, DirectoryEntry>();
 	let maxSeq = 0;
@@ -282,8 +420,11 @@ export function collectMessages(
 			messages.push(mapped.message);
 			maxSeq = Math.max(maxSeq, mapped.seq);
 			if (mapped.message.reactions)
-				cache.reactions.set(mapped.message.id, mapped.message.reactions);
-			cache.lastMessageByConv.set(convId, mapped.message.id);
+				cache.reactions.set(mapped.message.id, {
+					conversationId: convId,
+					values: mapped.message.reactions
+				});
+			if (!failed.has(convId)) cache.lastMessageByConv.set(convId, mapped.message.id);
 			if (readMsgId && mapped.message.id === readMsgId && !readAt[convId]) {
 				readAt[convId] = mapped.message.created_at;
 			}

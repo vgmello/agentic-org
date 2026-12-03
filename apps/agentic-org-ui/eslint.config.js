@@ -176,8 +176,8 @@ const LEGACY_LOCAL_STORAGE_FILES = [
 	'src/lib/modules/work/features/tasks/TasksBoard.svelte',
 	'src/lib/modules/workitems/filters.ts',
 	'src/lib/platform/organizations/selection.ts',
-	'src/lib/platform/shell/shortcuts.ts',
-	'src/lib/platform/shell/ui-preferences.svelte.ts'
+	'src/lib/platform/workspace/shortcuts.ts',
+	'src/lib/platform/workspace/ui-preferences.svelte.ts'
 ];
 
 /** Caller-scoped device storage modules permitted to use localStorage + sessionStorage. */
@@ -188,6 +188,7 @@ const LEGACY_SESSION_STORAGE_FILES = ['src/lib/modules/workitems/archive.ts'];
 
 /** Sole transport choke-points permitted to call raw browser fetch() and use SESSION_PROOF_HEADER. */
 const HTTP_TRANSPORT_FILES = [
+	'src/lib/platform/auth/session-binary.ts',
 	'src/lib/platform/auth/session-controller.ts',
 	'src/lib/platform/http/events.ts',
 	'src/lib/platform/http/json-http.ts'

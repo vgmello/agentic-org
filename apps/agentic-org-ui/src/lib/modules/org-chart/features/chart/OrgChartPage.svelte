@@ -1,10 +1,10 @@
 <!--
   @component
-  Teams › Org chart (offices-and-teams-ux §7.1, §7.8, §7.10): who reports to whom. The owner bar on top, then one
+  Teams › Org chart (offices-and-teams-ux §7.1, §7.8, §7.10): who reports to whom. The owner bar on top, then the chart; its outline is the
   vertical reporting tree drawn from explicit reporting lines only, under "No explicit manager". Every active
   employee appears once. Actions: Add a person and Hire an agent in the header; Change manager… and Move home team…
-  in each node's menu; Hand over ownership… on the owner bar for the owner. No zoom, no chart search, no team canvas:
-  team hierarchy lives in the Teams index.
+  in each node's menu; Hand over ownership… on the owner bar for the owner. Opens on the interactive canvas (Teams view);
+  the Chart layout toggle switches to the reporting outline.
   States: loading (shaped like the page), unavailable (said in place), error with Retry, empty, ready. Live changes
   (`invalidate('app:org')`, counted by the route as `loads`) re-read in place, keeping the shown tree, what is
   collapsed and focus.
@@ -21,8 +21,8 @@
 	import { Resource } from '$lib/components/resource.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import { hireUrl } from '$lib/modules/employees';
-	import { MoveHomeTeamDialog } from '$lib/modules/members';
-	import { AddPersonToTeam } from '$lib/modules/teams';
+	import { MoveHomeTeamDialog } from '$lib/modules/members/ui';
+	import { AddPersonToTeam } from '$lib/modules/teams/ui';
 	import type { Connection, OrgSnapshot } from '$lib/proto';
 	import { orgChartApi } from '../../api';
 	import { TREE_KEYS, treeMove } from '../../keyboard';

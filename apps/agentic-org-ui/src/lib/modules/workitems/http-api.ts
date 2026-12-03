@@ -1,37 +1,19 @@
 import type { AppError } from '$lib/proto';
-import {
-	gatewayStatusCode,
-	readGatewayAppError,
-	unwrapGatewayResult,
-	type GatewayHttpTransport,
-	type GatewayReply
-} from '$lib/platform/http/gateway-errors';
+import type { GatewayHttpTransport } from '$lib/platform/http/gateway-errors';
 import { unavailableCall } from '$lib/platform/unavailable-api';
+import { newUuidV7 } from '$lib/platform/http/clock';
+import { readOperationId } from '$lib/platform/http/wire';
 import type { OrgApi } from '$lib/modules/organization/api';
 import { isOpen, normalizeRef } from './present';
-import {
-	buildChoices,
-	buildOrgLookup,
-	buildViewer,
-	mapTaskDetail,
-	mapTaskLink,
-	mapTaskRow,
-	type OrgLookup,
-	type WireProject,
-	type WireTaskInspect,
-	type WireTaskView
-} from './wire-map';
+import { buildChoices, buildViewer, mapTaskDetail, mapTaskLink, mapTaskRow } from './wire-map';
 import {
 	buildClosePayload,
 	buildCreateBody,
-	defaultUuidV7,
-	inferTaskField,
-	isWireProject,
 	isWireTaskView,
-	normalizeUuidV7,
 	type PendingIds
 } from './http-api-payloads';
 import { createWorkItemNotesHandlers } from './http-api-notes';
+import { createWorkItemTransport, orgBase } from './http-api-transport';
 import type { WorkItemsApi } from './api';
 import type {
 	AssignmentChange,
@@ -55,7 +37,7 @@ export function createHttpWorkItemsApi({
 	http,
 	orgApi,
 	viewerContext,
-	newId = defaultUuidV7
+	newId = newUuidV7
 }: {
 	http: GatewayHttpTransport;
 	orgApi: Pick<OrgApi, 'view'>;
@@ -68,102 +50,17 @@ export function createHttpWorkItemsApi({
 		const existing = pendingOps.get(operationId);
 		if (existing) return existing;
 		const created: PendingIds = {
-			commandId: normalizeUuidV7(operationId, newId),
-			entityId: normalizeUuidV7('', newId)
+			commandId: readOperationId(operationId),
+			entityId: newId()
 		};
 		pendingOps.set(operationId, created);
 		return created;
 	}
 
-	function orgBase(orgId: string): string {
-		return `/api/v1/organizations/${encodeURIComponent(orgId)}`;
-	}
-
-	async function readJson(path: string, fallbackMessage: string): Promise<Record<string, unknown>> {
-		let reply: GatewayReply;
-		try {
-			reply = await http.read(path);
-		} catch {
-			throw { source: 'api', code: 'unavailable', message: fallbackMessage } satisfies AppError;
-		}
-		return unwrapGatewayResult(reply, fallbackMessage);
-	}
-
-	async function postJson(
-		path: string,
-		body: Record<string, unknown>,
-		fallbackMessage: string
-	): Promise<Record<string, unknown>> {
-		let reply: GatewayReply;
-		try {
-			reply = await http.submit(path, body);
-		} catch {
-			throw { source: 'api', code: 'unavailable', message: fallbackMessage } satisfies AppError;
-		}
-		if (reply.status !== 200) {
-			const err = readGatewayAppError(reply.body, gatewayStatusCode(reply.status), fallbackMessage);
-			const field = inferTaskField(err);
-			throw field ? { ...err, field } : err;
-		}
-		return unwrapGatewayResult(reply, fallbackMessage);
-	}
-
-	async function readProjects(organizationId: string): Promise<WireProject[]> {
-		try {
-			const res = await readJson(
-				`${orgBase(organizationId)}/projects?include_archived=true`,
-				'Projects could not be loaded.'
-			);
-			return Array.isArray(res.projects) ? res.projects.filter(isWireProject) : [];
-		} catch {
-			return [];
-		}
-	}
-
-	async function loadLookup(organizationId: string): Promise<{
-		lookup: OrgLookup;
-		projects: WireProject[];
-	}> {
-		const [view, projects] = await Promise.all([
-			orgApi.view(organizationId),
-			readProjects(organizationId)
-		]);
-		return { lookup: buildOrgLookup(view.snapshot, projects), projects };
-	}
-
-	async function readTasks(
-		organizationId: string,
-		params?: URLSearchParams
-	): Promise<WireTaskView[]> {
-		const qs = params?.toString();
-		const res = await readJson(
-			`${orgBase(organizationId)}/tasks${qs ? `?${qs}` : ''}`,
-			'Work items could not be loaded.'
-		);
-		if (!Array.isArray(res.tasks)) {
-			throw {
-				source: 'api',
-				code: 'unavailable',
-				message: 'The tasks response could not be read.'
-			} satisfies AppError;
-		}
-		return res.tasks.filter(isWireTaskView);
-	}
-
-	async function inspectRaw(organizationId: string, refOrId: string): Promise<WireTaskInspect> {
-		const res = await readJson(
-			`${orgBase(organizationId)}/tasks/${encodeURIComponent(refOrId)}`,
-			'The work item could not be loaded.'
-		);
-		if (!isWireTaskView(res.task)) {
-			throw {
-				source: 'api',
-				code: 'unavailable',
-				message: 'The work item could not be read.'
-			} satisfies AppError;
-		}
-		return res as unknown as WireTaskInspect;
-	}
+	const { readJson, postJson, loadLookup, readTasks, inspectRaw } = createWorkItemTransport(
+		http,
+		orgApi
+	);
 
 	const notesHandlers = createWorkItemNotesHandlers({
 		orgBase,
@@ -176,12 +73,16 @@ export function createHttpWorkItemsApi({
 	});
 
 	return Object.freeze<WorkItemsApi>({
-		async queue(organizationId: string, scope: WorkScope): Promise<WorkQueue> {
+		async queue(
+			organizationId: string,
+			scope: WorkScope,
+			signal?: AbortSignal
+		): Promise<WorkQueue> {
 			const params = new URLSearchParams();
 			if (scope.kind === 'project') params.set('project_id', scope.projectId);
 			const [tasks, { lookup }] = await Promise.all([
-				readTasks(organizationId, params),
-				loadLookup(organizationId)
+				readTasks(organizationId, params, signal),
+				loadLookup(organizationId, signal)
 			]);
 			return {
 				rows: tasks.map((t) => mapTaskRow(t, lookup)),
@@ -198,18 +99,18 @@ export function createHttpWorkItemsApi({
 			return mapTaskDetail(inspect, lookup, buildViewer(lookup, viewerContext(organizationId)));
 		},
 
-		async choices(organizationId: string): Promise<Choices> {
-			const { lookup, projects } = await loadLookup(organizationId);
+		async choices(organizationId: string, signal?: AbortSignal): Promise<Choices> {
+			const { lookup, projects } = await loadLookup(organizationId, signal);
 			return buildChoices(lookup, projects);
 		},
 
-		async similar(organizationId, query): Promise<TaskRow[]> {
+		async similar(organizationId, query, signal): Promise<TaskRow[]> {
 			const params = new URLSearchParams({ type: query.type, q: query.text, limit: '3' });
 			if (query.projectId) params.set('project_id', query.projectId);
 			else if (query.teamId) params.set('team_id', query.teamId);
 			const [tasks, { lookup }] = await Promise.all([
-				readTasks(organizationId, params),
-				loadLookup(organizationId)
+				readTasks(organizationId, params, signal),
+				loadLookup(organizationId, signal)
 			]);
 			return tasks
 				.map((t) => mapTaskRow(t, lookup))
@@ -235,7 +136,6 @@ export function createHttpWorkItemsApi({
 				buildCreateBody(draft, ids),
 				'The work item could not be created.'
 			);
-			pendingOps.delete(draft.operationId);
 			if (!isWireTaskView(res.task)) {
 				throw {
 					source: 'api',
@@ -243,6 +143,7 @@ export function createHttpWorkItemsApi({
 					message: 'The created work item could not be read.'
 				} satisfies AppError;
 			}
+			pendingOps.delete(draft.operationId);
 			return { id: res.task.id, ref: res.task.key };
 		},
 
@@ -256,7 +157,8 @@ export function createHttpWorkItemsApi({
 					command_id: ids.commandId,
 					task: taskId,
 					comment_id: ids.entityId,
-					body_markdown: change.text
+					body_markdown: change.text,
+					...(change.attachmentIds?.length ? { attachment_ids: change.attachmentIds } : {})
 				},
 				'Could not add to the existing work item.'
 			);
@@ -269,7 +171,7 @@ export function createHttpWorkItemsApi({
 			await postJson(
 				`${orgBase(organizationId)}/tasks/transition`,
 				{
-					command_id: normalizeUuidV7('', newId),
+					command_id: newId(),
 					task: taskId,
 					expected_revision: change.expectedRevision,
 					status: change.status,
@@ -283,7 +185,7 @@ export function createHttpWorkItemsApi({
 			await postJson(
 				`${orgBase(organizationId)}/tasks/update`,
 				{
-					command_id: normalizeUuidV7('', newId),
+					command_id: newId(),
 					task: taskId,
 					expected_revision: change.expectedRevision,
 					priority: change.priority
@@ -292,11 +194,24 @@ export function createHttpWorkItemsApi({
 			);
 		},
 
+		async setLabels(organizationId, taskId, change): Promise<void> {
+			await postJson(
+				`${orgBase(organizationId)}/tasks/update`,
+				{
+					command_id: newId(),
+					task: taskId,
+					expected_revision: change.expectedRevision,
+					labels: change.labels
+				},
+				'Could not update labels.'
+			);
+		},
+
 		async edit(organizationId, taskId, change): Promise<void> {
 			await postJson(
 				`${orgBase(organizationId)}/tasks/update`,
 				{
-					command_id: normalizeUuidV7('', newId),
+					command_id: newId(),
 					task: taskId,
 					expected_revision: change.expectedRevision,
 					title: change.title,
@@ -310,7 +225,7 @@ export function createHttpWorkItemsApi({
 			await postJson(
 				`${orgBase(organizationId)}/tasks/assign`,
 				{
-					command_id: normalizeUuidV7('', newId),
+					command_id: newId(),
 					task: taskId,
 					expected_revision: change.expectedRevision,
 					assigned_team_id: change.assignedTeamId,
@@ -328,7 +243,7 @@ export function createHttpWorkItemsApi({
 			const updated = await postJson(
 				`${orgBase(organizationId)}/tasks/update`,
 				{
-					command_id: normalizeUuidV7('', newId),
+					command_id: newId(),
 					task: taskId,
 					expected_revision: change.expectedRevision,
 					priority: change.priority,
@@ -342,7 +257,7 @@ export function createHttpWorkItemsApi({
 			await postJson(
 				`${orgBase(organizationId)}/tasks/assign`,
 				{
-					command_id: normalizeUuidV7('', newId),
+					command_id: newId(),
 					task: taskId,
 					expected_revision: nextRev,
 					assigned_team_id: change.assignedTeamId,
@@ -357,13 +272,14 @@ export function createHttpWorkItemsApi({
 				await postJson(
 					`${orgBase(organizationId)}/tasks/checklist/add`,
 					{
-						command_id: normalizeUuidV7('', newId),
+						command_id: newId(),
 						task: taskId,
-						step_id: normalizeUuidV7('', newId),
+						step_id: newId(),
 						text,
 						required: false
 					},
-					'Could not add checklist step.'
+					'Could not add checklist step.',
+					'checklist-add'
 				);
 			}
 		},
@@ -373,7 +289,7 @@ export function createHttpWorkItemsApi({
 				await postJson(
 					`${orgBase(organizationId)}/tasks/checklist/check`,
 					{
-						command_id: normalizeUuidV7('', newId),
+						command_id: newId(),
 						task: taskId,
 						step_id: stepId,
 						done: change.done
@@ -385,7 +301,7 @@ export function createHttpWorkItemsApi({
 				await postJson(
 					`${orgBase(organizationId)}/tasks/checklist/edit`,
 					{
-						command_id: normalizeUuidV7('', newId),
+						command_id: newId(),
 						task: taskId,
 						step_id: stepId,
 						required: change.required
@@ -399,7 +315,7 @@ export function createHttpWorkItemsApi({
 			await postJson(
 				`${orgBase(organizationId)}/tasks/checklist/move`,
 				{
-					command_id: normalizeUuidV7('', newId),
+					command_id: newId(),
 					task: taskId,
 					step_id: stepId,
 					position: toIndex
@@ -412,7 +328,7 @@ export function createHttpWorkItemsApi({
 			await postJson(
 				`${orgBase(organizationId)}/tasks/checklist/remove`,
 				{
-					command_id: normalizeUuidV7('', newId),
+					command_id: newId(),
 					task: taskId,
 					step_id: stepId
 				},
@@ -420,17 +336,20 @@ export function createHttpWorkItemsApi({
 			);
 		},
 
-		async comment(organizationId, taskId, body): Promise<void> {
+		async comment(organizationId, taskId, body, options): Promise<void> {
+			const ids = options ? resolveIds(options.operationId) : undefined;
 			await postJson(
 				`${orgBase(organizationId)}/tasks/comment`,
 				{
-					command_id: normalizeUuidV7('', newId),
+					command_id: ids?.commandId ?? newId(),
 					task: taskId,
-					comment_id: normalizeUuidV7('', newId),
-					body_markdown: body
+					comment_id: ids?.entityId ?? newId(),
+					body_markdown: body,
+					...(options?.attachmentIds.length ? { attachment_ids: options.attachmentIds } : {})
 				},
 				'Could not post comment.'
 			);
+			if (options) pendingOps.delete(options.operationId);
 		},
 
 		...notesHandlers,
@@ -450,9 +369,9 @@ export function createHttpWorkItemsApi({
 			await postJson(
 				`${orgBase(organizationId)}/tasks/comment`,
 				{
-					command_id: normalizeUuidV7('', newId),
+					command_id: newId(),
 					task: taskId,
-					comment_id: normalizeUuidV7('', newId),
+					comment_id: newId(),
 					body_markdown: body
 				},
 				'Could not record fix.'
@@ -464,7 +383,7 @@ export function createHttpWorkItemsApi({
 			await postJson(
 				`${orgBase(organizationId)}/tasks/transition`,
 				{
-					command_id: normalizeUuidV7('', newId),
+					command_id: newId(),
 					task: taskId,
 					expected_revision: change.expectedRevision,
 					status: isFixed ? 'done' : 'todo',
@@ -480,7 +399,7 @@ export function createHttpWorkItemsApi({
 			await postJson(
 				`${orgBase(organizationId)}/tasks/transition`,
 				{
-					command_id: normalizeUuidV7('', newId),
+					command_id: newId(),
 					task: taskId,
 					expected_revision: change.expectedRevision,
 					...payload
@@ -493,7 +412,7 @@ export function createHttpWorkItemsApi({
 			await postJson(
 				`${orgBase(organizationId)}/tasks/transition`,
 				{
-					command_id: normalizeUuidV7('', newId),
+					command_id: newId(),
 					task: taskId,
 					expected_revision: change.expectedRevision,
 					status: 'todo',
@@ -507,7 +426,7 @@ export function createHttpWorkItemsApi({
 			await postJson(
 				`${orgBase(organizationId)}/tasks/transition`,
 				{
-					command_id: normalizeUuidV7('', newId),
+					command_id: newId(),
 					task: taskId,
 					expected_revision: change.expectedRevision,
 					status: 'cancelled',

@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use crate::live::LiveEvents;
 use org_git::{AllowedProtocol, GitCredential, GitError};
-use org_office::{EngineChoice, Office, TestOffice};
+use org_office::{Office, TestOffice};
 use org_proto::git::{
     CacheStateWire, GitPushParams, RepoAttachParams, RepoRegisterParams, RepoStatusParams,
     RepositoryKindWire, WorktreeListParams, WorktreePrepareParams,
@@ -51,9 +51,9 @@ fn seed_bare_origin(dir: &Path) -> PathBuf {
 
 #[test]
 fn real_office_register_attach_prepare_commit_and_push_end_to_end() {
-    let office = Arc::new(Office::for_test(TestOffice {
-        engine: EngineChoice::Sqlite,
-    }));
+    let office = Arc::new(Office::for_test(TestOffice::sqlite(
+        org_office_sqlite::sqlite_backend(),
+    )));
     let owner = office.owner_member_id().to_owned();
     let live = Arc::new(LiveEvents::for_owner(Box::new(|| {}), owner.clone()));
     let svc = GitService::new(Arc::clone(&office), live);
@@ -63,42 +63,37 @@ fn real_office_register_attach_prepare_commit_and_push_end_to_end() {
 
     let uuid = |n: u64| format!("018bce83-1200-7000-8000-{n:012x}");
     let root_team = office.org_snapshot().unwrap().teams[0].id.clone();
-    let project_id = uuid(201);
-    let team_id = uuid(202);
-    let child_member_id = uuid(205);
-    let outsider_team_id = uuid(206);
-    let outsider_member_id = uuid(207);
-
-    let _ = office
+    let team_id = office
         .submit_org(
             &owner,
             org_office::rules::OrgCommand::TeamCreate(TeamCreateParams {
                 command_id: uuid(200),
-                team_id: team_id.clone(),
                 name: "Platform".into(),
                 owner_team_id: Some(root_team.clone()),
             }),
         )
         .unwrap()
+        .unwrap()
+        .id
         .unwrap();
-    let _ = office
+    let outsider_team_id = office
         .submit_org(
             &owner,
             org_office::rules::OrgCommand::TeamCreate(TeamCreateParams {
                 command_id: uuid(208),
-                team_id: outsider_team_id.clone(),
                 name: "Design".into(),
                 owner_team_id: Some(root_team.clone()),
             }),
         )
         .unwrap()
+        .unwrap()
+        .id
         .unwrap();
-    let _ = office
+    let child_member_id = office
         .submit_org(
             &owner,
             org_office::rules::OrgCommand::MemberAddPerson(MemberAddPersonParams {
                 command_id: uuid(209),
-                member_id: child_member_id.clone(),
                 name: "Dev One".into(),
                 handle: Some("dev1".into()),
                 home_team_id: Some(team_id.clone()),
@@ -106,13 +101,14 @@ fn real_office_register_attach_prepare_commit_and_push_end_to_end() {
             }),
         )
         .unwrap()
+        .unwrap()
+        .id
         .unwrap();
-    let _ = office
+    let outsider_member_id = office
         .submit_org(
             &owner,
             org_office::rules::OrgCommand::MemberAddPerson(MemberAddPersonParams {
                 command_id: uuid(210),
-                member_id: outsider_member_id.clone(),
                 name: "Outsider".into(),
                 handle: Some("out1".into()),
                 home_team_id: Some(outsider_team_id.clone()),
@@ -120,23 +116,26 @@ fn real_office_register_attach_prepare_commit_and_push_end_to_end() {
             }),
         )
         .unwrap()
+        .unwrap()
+        .id
         .unwrap();
 
     let proj_params: ProjectCreateParams = serde_json::from_value(serde_json::json!({
         "command_id": uuid(203),
-        "project_id": project_id,
         "name": "Core",
         "slug": "core",
         "owner_team_id": team_id,
         "contributing_team_ids": [],
     }))
     .unwrap();
-    let _ = office
+    let project_id = office
         .submit_org(
             &owner,
             org_office::rules::OrgCommand::ProjectCreate(proj_params),
         )
         .unwrap()
+        .unwrap()
+        .id
         .unwrap();
 
     // Non-owner cannot register a repository (even probing nonexistent local path gets NotAuthorized).
@@ -240,6 +239,7 @@ fn real_office_register_attach_prepare_commit_and_push_end_to_end() {
                 reference_files: vec![],
                 modified_files: vec![],
                 depends_on: vec![],
+                attachment_ids: vec![],
                 details: None,
                 dod: None,
             },
@@ -312,6 +312,7 @@ fn real_office_register_attach_prepare_commit_and_push_end_to_end() {
                 reference_files: vec![],
                 modified_files: vec![],
                 depends_on: vec![],
+                attachment_ids: vec![],
                 details: None,
                 dod: None,
             },
@@ -373,7 +374,9 @@ fn real_office_register_attach_prepare_commit_and_push_end_to_end() {
                 task: task_out.task.key.clone(),
                 status: TaskStatus::Done,
                 resolution: Some("fixed".into()),
+                reason: None,
                 blocked_reason: None,
+                waiting_on_owner: None,
                 note: None,
                 expected_revision: current_rev,
                 done_anyway_reason: None,
@@ -439,6 +442,7 @@ fn real_office_register_attach_prepare_commit_and_push_end_to_end() {
                 reference_files: vec![],
                 modified_files: vec![],
                 depends_on: vec![],
+                attachment_ids: vec![],
                 details: None,
                 dod: None,
             },
@@ -665,12 +669,46 @@ fn git_stderr_redaction_and_strict_ssh_host_validation() {
         "benign task-123 corrupted: {redacted}"
     );
     assert!(
-        redacted.contains("HTTPS://<redacted>@github.com/org/repo.git?"),
+        redacted.contains("HTTPS://[REDACTED]@github.com/org/repo.git?"),
         "{redacted}"
     );
     let utf8_boundary = format!("{}ééé", "a".repeat(511));
     let truncated = scrub_git_log_text(&utf8_boundary);
     assert!(truncated.ends_with("...[truncated]"), "{truncated}");
+    assert!(
+        truncated.len() <= 512,
+        "truncated exceeds 512 bytes: {}",
+        truncated.len()
+    );
+
+    // Adversarial redaction checks via `org_redact` choke-point + Git env scrubbing:
+    // multi-byte UTF-8 straddling the truncation cut, mixed-case headers/env vars, multiple
+    // secrets on one line, and unterminated PEM blocks failing closed.
+    let utf8_cut = format!("{}é{}", "a".repeat(497), "b".repeat(30));
+    let cut_out = scrub_git_log_text(&utf8_cut);
+    assert!(cut_out.ends_with("...[truncated]"), "{cut_out}");
+    assert!(
+        cut_out.len() <= 512,
+        "cut_out exceeds 512 bytes: {}",
+        cut_out.len()
+    );
+
+    let adversarial = "authorization: bearer MIXED_CASE_TOK1 cookie: sid=COOKIE_SECRET_2\n\
+        git_ssh_command=ssh -i /home/u/.ssh/id_ed25519\n\
+        GIT_ASKPASS=/tmp/secret-askpass.sh\n\
+        json_payload=\"ok\\nGIT_ASKPASS=/tmp/escaped-askpass.sh\"\n\
+        -----BEGIN RSA PRIVATE KEY-----\nUNTERMINATED_KEY_MATERIAL_NEVER_LEAKS";
+    let adv_out = scrub_git_log_text(adversarial);
+    for secret in [
+        "MIXED_CASE_TOK1",
+        "COOKIE_SECRET_2",
+        "id_ed25519",
+        "secret-askpass.sh",
+        "escaped-askpass.sh",
+        "UNTERMINATED_KEY_MATERIAL_NEVER_LEAKS",
+    ] {
+        assert!(!adv_out.contains(secret), "leaked `{secret}` in: {adv_out}");
+    }
 
     // Strict SSH authority validation rejects ambiguous `@`, userinfo `:`, query, bad port, `+22`.
     for bad_ssh in [

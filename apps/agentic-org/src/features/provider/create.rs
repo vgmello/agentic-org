@@ -5,7 +5,7 @@ use org_cli_shell::context::ExecutionContext;
 
 use crate::args::{InstanceArgs, LoginArgs, OrgArg};
 use crate::error::CliError;
-use org_host::setup_flow::ProviderCreateInput;
+use org_host_setup::ProviderCreateInput;
 use serde_json::json;
 
 use crate::selection;
@@ -21,10 +21,10 @@ pub(crate) struct CreateArgs {
     /// Its unique key
     #[arg(long)]
     pub(super) key: String,
-    /// The provider type (for example anthropic, openai, google)
+    /// The provider type (for example anthropic, openai, google, moonshot, pi)
     #[arg(long = "provider", value_name = "PROVIDER")]
     pub(super) provider_type: String,
-    /// The runtime driver (for example claude, codex, agy)
+    /// The runtime driver (for example claude, codex, agy, gemini, kimi, pi)
     #[arg(long = "runtime", value_name = "RUNTIME")]
     pub(super) runtime_driver: String,
     /// How it authenticates
@@ -79,11 +79,8 @@ pub(super) fn run(args: CreateArgs, ctx: &mut ExecutionContext) -> Result<(), Cl
         return Ok(ctx.render_dry_run(&summary, &plan)?);
     }
     let target = selection::select(args.instance.name.as_deref(), None)?;
-    let created = org_host::setup_flow::provider_create(
-        target.instance(),
-        args.login.login.as_deref(),
-        &input,
-    )?;
+    let created =
+        org_host_setup::provider_create(target.instance(), args.login.login.as_deref(), &input)?;
     let json = view::json(&created)?;
     view::detail(ctx, &json, &json, "connection_id", &FIELDS)?;
     ctx.success(&format!(

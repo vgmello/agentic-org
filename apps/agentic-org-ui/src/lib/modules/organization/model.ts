@@ -225,7 +225,7 @@ export function normalizeKinds(s: OrgSnapshot): OrgSnapshot {
 
 const RUNTIMES = new Set(['claude_code', 'codex', 'antigravity', 'unknown']);
 const STATUSES = new Set(['active', 'paused', 'offboarded']);
-const RUN_MODES = new Set(['always_on', 'on_call', 'scheduled']);
+const RUN_MODES = new Set(['always_on', 'on_call']);
 
 /** One member as the app reads it: an unknown kind, and an agent's unknown runtime, status or run mode, become `unknown`. */
 function normalizeMember(m: Member): Member {

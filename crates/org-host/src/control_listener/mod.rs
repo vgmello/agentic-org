@@ -27,7 +27,7 @@ mod connections;
 mod outbound;
 mod request;
 mod serve;
-pub(crate) use connection::{Connection, DescriptorError, ServingReport};
+pub(crate) use connection::{ChannelReceipt, Connection, DescriptorError, ServingReport};
 #[cfg(test)]
 pub(crate) use connections::LocalConnection;
 pub(crate) use connections::WebConnection;
@@ -261,7 +261,9 @@ fn accept_loop(
         let (connection, queue) = Connection::new(for_writer, Accepted::sample(&stream));
         if admitted == Admitted::Root {
             connection.mark_root_authority();
-            host_log::log("admitted root on host.sock, for admin.reset only");
+            host_log::log(
+                "admitted root on host.sock, for admin.reset and local_domain operations",
+            );
         }
         let reader = {
             let (handler, connection) = (Arc::clone(handler), Arc::clone(&connection));

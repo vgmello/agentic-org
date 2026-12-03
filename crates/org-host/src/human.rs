@@ -1,6 +1,6 @@
 //! Native protected recovery client. No task/adoption or browser composition.
 use crate::instance::setup::Paths;
-use org_host_control::{ops, Password, SessionHandle};
+use org_host_control::{ops, Password};
 use org_proto::{Call, Principal, Response};
 use org_socket::rights::{ReceiveError, StreamReceiver};
 use std::path::PathBuf;
@@ -15,13 +15,13 @@ fn unavailable() -> String {
 }
 /// Exclusive byte/descriptor reader. No buffered ordinary reader can consume
 /// SCM_RIGHTS. Fatal ancillary truncation requires process termination.
-pub(crate) struct Wire {
+pub struct Wire {
     write: UnixStream,
     read: StreamReceiver,
     id: u64,
 }
 impl Wire {
-    pub(crate) fn new(stream: UnixStream) -> Result<Self, String> {
+    pub fn new(stream: UnixStream) -> Result<Self, String> {
         stream.set_nonblocking(false).map_err(|_| unavailable())?;
         stream
             .set_write_timeout(Some(Duration::from_secs(30)))
@@ -51,7 +51,7 @@ impl Wire {
             }
         }
     }
-    pub(crate) fn receive_office_channel(&mut self) -> Result<UnixStream, String> {
+    pub fn receive_office_channel(&mut self) -> Result<UnixStream, String> {
         let deadline = Instant::now() + Duration::from_secs(30);
         let (marker, mut fds) = self.byte_until(1, deadline)?;
         if marker != ops::HOST_SOCK_MARKER || fds.len() != 1 {
@@ -69,7 +69,7 @@ impl Wire {
         Ok(stream)
     }
 
-    pub(crate) fn call<C: Call>(
+    pub fn call<C: Call>(
         &mut self,
         params: &C::Params,
         principal: Option<&Principal>,
@@ -80,7 +80,7 @@ impl Wire {
 
     /// [`Wire::call`], with the code of a refusal the host answered kept: `Ok(Err(code))`.
     /// Only its code: an error's message is the host's and is not shown.
-    pub(crate) fn call_answer<C: Call>(
+    pub fn call_answer<C: Call>(
         &mut self,
         params: &C::Params,
         principal: Option<&Principal>,
@@ -128,7 +128,12 @@ impl Wire {
             .map_err(|_| unavailable())?;
         drop(bytes);
         let mut raw = Encoded(Vec::new());
-        let wait = if C::METHOD == ops::RecoveryRelease::METHOD {
+        let wait = if matches!(
+            C::METHOD,
+            ops::RecoveryRelease::METHOD
+                | org_host_control::local_domain::LocalDomainEnable::METHOD
+                | org_host_control::local_domain::LocalDomainDisable::METHOD
+        ) {
             120
         } else {
             30
@@ -168,12 +173,17 @@ impl Wire {
         }
     }
 }
-fn session(handle: &SessionHandle) -> SessionHandle {
-    SessionHandle::new(handle.expose().into()).expect("live nonempty handle")
+/// What the terminal's password entry answers when the person cancelled it (Ctrl+C, or
+/// end of input at the prompt).
+pub const PASSWORD_CANCELLED: &str = "password entry cancelled";
+
+pub fn password() -> Result<Password, String> {
+    terminal::password()
 }
 
-pub(crate) fn password() -> Result<Password, String> {
-    terminal::password()
+/// Reads a hidden secret from `/dev/tty` with a custom prompt label.
+pub fn password_prompt(label: &str) -> Result<Password, String> {
+    terminal::secret(label.as_bytes())
 }
 
 /// Why [`terminal_secret`] returned no secret.
@@ -188,7 +198,7 @@ pub enum SecretEntryError {
 impl std::fmt::Display for SecretEntryError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Cancelled => f.write_str(crate::cli_error::PASSWORD_CANCELLED),
+            Self::Cancelled => f.write_str(PASSWORD_CANCELLED),
             Self::Unavailable(why) => f.write_str(why),
         }
     }
@@ -202,7 +212,7 @@ impl std::error::Error for SecretEntryError {}
 /// zeroed when dropped.
 pub fn terminal_secret(label: &str) -> Result<zeroize::Zeroizing<String>, SecretEntryError> {
     let secret = terminal::secret(label.as_bytes()).map_err(|why| {
-        if why == crate::cli_error::PASSWORD_CANCELLED {
+        if why == PASSWORD_CANCELLED {
             SecretEntryError::Cancelled
         } else {
             SecretEntryError::Unavailable(why)
@@ -216,7 +226,7 @@ pub fn terminal_secret(label: &str) -> Result<zeroize::Zeroizing<String>, Secret
 pub const DEV_ACCOUNT_BASE: &str = "ORG_DEV_ACCOUNT_BASE";
 
 /// The instance paths of this account, for setup, `serve --name`, `admin` and `recovery`.
-pub(crate) fn paths(name: Option<&str>) -> Result<Paths, String> {
+pub fn paths(name: Option<&str>) -> Result<Paths, String> {
     if let Some(base) = std::env::var_os(DEV_ACCOUNT_BASE).filter(|b| !b.is_empty()) {
         if !cfg!(debug_assertions) {
             return Err(format!(
@@ -264,7 +274,5 @@ fn user_temp(account: &std::path::Path) -> Result<PathBuf, String> {
     })
 }
 mod host;
-pub(crate) use host::{host_is_named_by_user_alone, verify_host, verify_service_host};
-mod recovery;
-pub use recovery::recovery;
+pub use host::{host_is_named_by_user_alone, verify_host, verify_service_host, VerifiedHost};
 mod terminal;

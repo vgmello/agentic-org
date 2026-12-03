@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::{MutationOutcome, OperationId, Scope, WebError, WebErrorCode, MAX_SAFE_INTEGER};
-use crate::{org, Call, Empty, Request};
+use crate::{org, Call, Request};
 
 /// Browser versions share one nonnegative JavaScript-safe range; native versions remain u64.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
@@ -158,7 +158,6 @@ macro_rules! mutations {
 
 mutations! {
     TeamCreate, TeamCreateParams, TeamCreate, TeamCreateParams, "team.create" {
-        team_id: String,
         name: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         owner_team_id: Option<String>,
@@ -199,7 +198,6 @@ mutations! {
         title_in_team: Option<String>,
     };
     MemberAddPerson, MemberAddPersonParams, MemberAddPerson, MemberAddPersonParams, "member.add_person" {
-        member_id: String,
         name: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         contact: Option<String>,
@@ -274,6 +272,16 @@ impl fmt::Debug for OrgMutation {
     }
 }
 
+/// A completed organization mutation's result: the entity the office created or changed, and
+/// the owning team a `project.create` made.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OrgResult {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_team_id: Option<String>,
+}
+
 /// Safe diagnostics for composition logging; never contains the native result or business data.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OrgReplyIssue {
@@ -302,7 +310,7 @@ struct NativeRefusal {
 #[derive(Debug)]
 pub enum OrgReplyClassification {
     Outcome {
-        outcome: MutationOutcome<Empty>,
+        outcome: MutationOutcome<OrgResult>,
         issue: Option<OrgReplyIssue>,
     },
     NeedsAuthorizationRecheck,
@@ -343,7 +351,10 @@ pub fn classify_org_reply(
                     OrgReplyClassification::Outcome {
                         outcome: MutationOutcome::Completed {
                             operation_id,
-                            result: Empty {},
+                            result: OrgResult {
+                                id: accepted.id,
+                                owner_team_id: accepted.owner_team_id,
+                            },
                         },
                         issue: None,
                     }
@@ -398,7 +409,10 @@ pub fn classify_org_reply(
                 | WebErrorCode::TooLarge
                 | WebErrorCode::ChecklistIncomplete
                 | WebErrorCode::UnsupportedVersion
-                | WebErrorCode::RateLimited => OrgReplyClassification::Outcome {
+                | WebErrorCode::RateLimited
+                | WebErrorCode::CopilotUnavailable
+                | WebErrorCode::CopilotFailed
+                | WebErrorCode::CopilotBusy => OrgReplyClassification::Outcome {
                     outcome: MutationOutcome::Rejected {
                         operation_id,
                         error: WebError::new(

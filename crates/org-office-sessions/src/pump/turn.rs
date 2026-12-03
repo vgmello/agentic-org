@@ -4,25 +4,25 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use org_agent_runtime::{Control, ControlError, ImageInputMode, MidTurnDelivery, Output};
-use org_office::attachments::DeliveryScope;
 use org_proto::sessions::SessionState;
 
 use crate::credentials::{now_ms, rfc3339_now};
 use crate::turn_attachments::{
     prepare_turn_attachments, purge_turn_dir, PrepareTurnAttachmentsRequest, PreparedTurnInput,
-    MAX_ATTACHMENTS_PER_TURN, MAX_DOC_STAGING_BYTES_PER_TURN,
+    TurnDeliveryScope, MAX_ATTACHMENTS_PER_TURN, MAX_DOC_STAGING_BYTES_PER_TURN,
 };
 
-use super::commands::{build_stale_failover_request, release_active_permit, take_pending_turns};
+use super::build_stale_failover_request;
+use super::commands::{release_active_permit, take_pending_turns};
 use super::events::apply_outputs;
 use super::queue::{merge_queued_turns, QueuedTurn};
 use super::{persist_turn_update, MidTurnStageOutcome, PumpContext, PumpLoopState};
 
-fn delivery_scope(ctx: &PumpContext) -> DeliveryScope {
+fn delivery_scope(ctx: &PumpContext) -> TurnDeliveryScope {
     ctx.partition
         .as_ref()
         .map(|p| p.key().delivery_scope())
-        .unwrap_or(DeliveryScope::None)
+        .unwrap_or(TurnDeliveryScope::None)
 }
 
 fn stage_entropy_hex() -> String {
@@ -158,7 +158,7 @@ pub(super) fn ensure_permit_for_turn(
     if loop_state.turns_dispatched > 0
         && ctx
             .hooks
-            .is_bwrap_topology_stale
+            .is_sandbox_topology_stale
             .as_ref()
             .is_some_and(|check| check())
     {
@@ -222,8 +222,12 @@ pub(super) fn dispatch_next_turn(
         PermitCheck::StaleWarm => {
             let (objective, attachment_ids) =
                 merge_queued_turns(take_pending_turns(ctx, loop_state));
-            loop_state.failover_pending =
-                Some(build_stale_failover_request(ctx, objective, attachment_ids));
+            loop_state.failover_pending = Some(build_stale_failover_request(
+                ctx,
+                objective,
+                attachment_ids,
+                "warm_route_stale",
+            ));
             loop_state.stop_requested = true;
             return;
         }
@@ -257,6 +261,9 @@ pub(super) fn dispatch_next_turn(
         Ok(outs) => {
             loop_state.turn_active = true;
             loop_state.turns_dispatched = next_seq;
+            if let Some(t) = ctx.telemetry.as_ref() {
+                t.on_turn_started(&ctx.employee_id);
+            }
             loop_state.in_flight_delivery = None;
             loop_state.in_flight_delivery_staged_id = None;
             loop_state.mid_turn_staged_ids.clear();

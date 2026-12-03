@@ -10,8 +10,9 @@
 //!
 //! Organization content stays in office databases: the catalog is the folders under `<home>/offices/` that hold
 //! a valid `office.json` (`catalog`). It talks to its servers only through
-//! `org-office-launch`, and never depends on `org-office`. The private `hostdb` stores the
-//! host's registry in plain SQLite; organization databases remain in office servers.
+//! `org-office-launch`, and never depends on `org-office`. Host persistence stays behind
+//! storage-agnostic traits in `ports::host_store` (with SQLite implemented in `org-host-sqlite`);
+//! organization databases remain in office servers.
 //!
 //! It holds every office's secrets key (`keys`): it creates each one, keeps it in its key store
 //! (in release builds the system's protected store: the Data Protection keychain on macOS, the
@@ -41,32 +42,33 @@ compile_error!(
      development app, the trust-changing arguments). Build it without debug assertions."
 );
 
-mod accounts;
+pub(crate) use org_host_auth::{accounts, links, sessions};
 mod admin;
 mod app_auth;
 mod authentication;
 mod broadcast;
-mod browser_listener;
+pub mod browser_listener;
 mod catalog;
-mod cli_error;
 mod clock;
 mod cloexec;
 mod code_signing;
 mod config;
 mod control_listener;
-mod credential_store_root;
+pub mod credential_store_root;
 mod error;
-mod home;
+pub mod home;
 mod host;
-mod host_log;
+pub mod host_log;
 mod host_secrets;
 mod hostdb;
 pub mod human;
-mod ids;
-mod instance;
+pub mod ids;
+pub mod instance;
 mod keys;
-mod links;
+pub mod local_domain;
+mod log_lane;
 mod logs;
+pub mod observability;
 mod offices;
 mod peer;
 pub mod ports;
@@ -75,12 +77,10 @@ mod provisioning;
 mod recovery;
 mod recovery_permission;
 mod registered;
-pub mod release;
+pub use org_host_release as release;
 mod secrets;
 mod server_check;
 mod service;
-mod sessions;
-pub mod setup_flow;
 pub mod signals;
 mod startup;
 pub mod stop;
@@ -88,41 +88,31 @@ mod supervisor;
 mod sync;
 mod timings;
 mod web;
-mod web_tls;
+pub mod web_tls;
 mod writer;
 
 #[cfg(test)]
-mod test_programs;
-// Real-process tests (debug builds only).
-#[cfg(all(test, debug_assertions))]
-mod enc1_process_tests;
-#[cfg(all(test, debug_assertions))]
-mod https_process_tests;
-#[cfg(all(test, debug_assertions))]
-mod web_process_tests;
+mod auth_contract_tests;
+#[cfg(test)]
+mod test_programs_tests;
 
 pub use config::{
     default_office_home, default_release_store_dir, default_server_program, harden_process, Config,
 };
 #[cfg(all(feature = "test-support", debug_assertions))]
-pub use host::start_instance_for_test;
+pub use host::start_instance_for_test_with_ports;
 pub use host::Host;
+pub use ports::{HostPorts, HostStoreOpener};
 
-#[cfg(all(feature = "test-support", debug_assertions))]
+#[cfg(any(test, all(feature = "test-support", debug_assertions)))]
 pub mod test_support;
 
 pub use crate::app_auth::APP_BUNDLE_ID;
-pub use crate::server_check::OFFICE_SIGNING_ID;
-pub use crate::server_check::WEB_SIGNING_ID;
-
-/// The host's own signing identifier (ADR-0003 §2.1), for the bundle's signing of
-/// the agentic-org executable in host mode. The signing identifier remains stable
-/// across the executable migration; agent-os must never receive this entitlement.
-pub const HOST_SIGNING_ID: &str = "com.vgmello.agentic-org.org-office-host";
 pub use crate::error::HostError;
 pub use crate::logs::DEFAULT_LOG_MAX_BYTES;
 pub use crate::timings::Timings;
 pub use crate::web::BrowserListener;
+pub use org_host_release::signing::{HOST_SIGNING_ID, OFFICE_SIGNING_ID, WEB_SIGNING_ID};
 
 /// The office server's program name, looked for next to the host's own executable.
 pub const SERVER_PROGRAM_NAME: &str = "agentic-org-office";

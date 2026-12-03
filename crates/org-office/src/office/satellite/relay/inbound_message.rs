@@ -282,6 +282,7 @@ pub(super) fn relayed_wake_kind_for_message(
 fn attach_relayed_recipient_states(
     view: &impl crate::messaging::ports::MessagingRead,
     ctx: &RelayedRecipientCtx<'_>,
+    assigned_local_seq: Option<u64>,
     mut change: org_store::Change,
 ) -> Result<(org_store::Change, RelayedRecipientDeliveries), org_store::Refusal> {
     use crate::messaging::features::{
@@ -315,15 +316,11 @@ fn attach_relayed_recipient_states(
                 && crate::messaging::asks::is_open_ask_card(view, root)
         })
         .and_then(|root| root.sender_employee_id.map(|id| id.as_str().to_owned()));
-    let local_seq = view
-        .message_local_seq(&ctx.msg.id)
-        .ok()
-        .flatten()
-        .unwrap_or_else(|| {
-            view.max_local_seq()
-                .ok()
-                .map_or(ctx.msg.origin_sequence, |s| s.saturating_add(1))
-        });
+    let local_seq = assigned_local_seq.unwrap_or_else(|| {
+        view.max_local_seq()
+            .ok()
+            .map_or(ctx.msg.origin_sequence, |s| s.saturating_add(1))
+    });
     let mut local_agent_recipients = Vec::new();
     let mut local_recipient_wakes = Vec::new();
     let mut local_delivered_headers = Vec::new();
@@ -418,8 +415,7 @@ fn decide_apply_relayed_message<E: crate::store::open::OfficeEngine>(
         return Err(Refusal::invalid("relayed message already expired"));
     }
     let view = uow.view();
-    let owner = crate::organization::owner::effective_owner_id(view, &req.owner)
-        .map_err(|_| Refusal::invalid("resolve organization owner"))?;
+    let owner = req.owner.clone();
     let employees = view
         .employees()
         .map_err(|_| Refusal::invalid("read employees"))?;
@@ -442,8 +438,8 @@ fn decide_apply_relayed_message<E: crate::store::open::OfficeEngine>(
         active_members: &active_members,
         msg: &req.msg,
     };
-    if let Some(existing_msg) = view
-        .message(&req.msg.id)
+    if let Some((existing_msg, local_seq)) = view
+        .message_with_local_seq(&req.msg.id)
         .map_err(|_| Refusal::invalid("read existing message"))?
     {
         if existing_msg.content_sha256 != req.msg.content_sha256 {
@@ -456,7 +452,7 @@ fn decide_apply_relayed_message<E: crate::store::open::OfficeEngine>(
             Change::new(Ack::Durable),
         )?;
         let (_, delivered) =
-            attach_relayed_recipient_states(view, &rctx, Change::new(Ack::Durable))?;
+            attach_relayed_recipient_states(view, &rctx, local_seq, Change::new(Ack::Durable))?;
         let outcome = RelayedMessageOutcome {
             message_id: req.msg.id.clone(),
             conversation_id: conv.id.as_str().to_owned(),
@@ -490,10 +486,12 @@ fn decide_apply_relayed_message<E: crate::store::open::OfficeEngine>(
         }
         ConvWriteMode::None => {}
     }
-    change = change.create(message_path(&conv.id, &req.msg.id), encode_json(&req.msg));
+    change = change.create(message_path(&conv.id, &req.msg.id)?, encode_json(&req.msg));
     let (change, answered_ask, closed_ask_id) =
         attach_relayed_ask_answer(view, &rctx, req.incoming_answer.as_ref(), change)?;
-    let (change, delivered) = attach_relayed_recipient_states(view, &rctx, change)?;
+    let assigned_local_seq = view.message_local_seq(&req.msg.id).ok().flatten();
+    let (change, delivered) =
+        attach_relayed_recipient_states(view, &rctx, assigned_local_seq, change)?;
     let outcome = RelayedMessageOutcome {
         message_id: req.msg.id.clone(),
         conversation_id: conv.id.as_str().to_owned(),

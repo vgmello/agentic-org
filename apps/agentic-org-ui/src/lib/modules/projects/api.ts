@@ -1,5 +1,7 @@
 import { appSession } from '$lib/platform/auth/app-session.svelte';
+import { organizationFeedCursor, organizationFeedPosition } from '$lib/platform/http/event-cursor';
 import { unavailableCall } from '$lib/platform/unavailable-api';
+import type { Position } from '$lib/proto';
 import { orgApi } from '$lib/modules/organization/api';
 import { workItemsApi } from '$lib/modules/workitems/api';
 import { createHttpProjectsApi } from './http-api';
@@ -10,6 +12,7 @@ import type {
 	NewProject,
 	ProcessPreview,
 	ProjectDetail,
+	ProjectFileAccess,
 	ProjectsOverview,
 	ProjectTeamView,
 	RepositoryChoice,
@@ -23,11 +26,20 @@ import type {
  * field carries `field` (a `ProjectField`) so the form shows it there. Every change is one accepted operation at HQ.
  */
 export interface ProjectsApi {
-	list(organizationId: string): Promise<ProjectsOverview>;
-	project(organizationId: string, projectId: string): Promise<ProjectDetail>;
-	team(organizationId: string, projectId: string): Promise<ProjectTeamView>;
+	list(organizationId: string, signal?: AbortSignal): Promise<ProjectsOverview>;
+	project(organizationId: string, projectId: string, signal?: AbortSignal): Promise<ProjectDetail>;
+	fileAccess(
+		organizationId: string,
+		projectId: string,
+		signal: AbortSignal
+	): Promise<ProjectFileAccess>;
+	team(organizationId: string, projectId: string, signal?: AbortSignal): Promise<ProjectTeamView>;
 	/** Newest first. */
-	activity(organizationId: string, projectId: string): Promise<ActivityEntry[]>;
+	activity(
+		organizationId: string,
+		projectId: string,
+		signal?: AbortSignal
+	): Promise<ActivityEntry[]>;
 	/** Only the threads the viewer may read (PRJ-2). */
 	conversations(organizationId: string, projectId: string): Promise<ConversationRow[]>;
 	/** Active teams a project may name, with path and reference. */
@@ -90,6 +102,34 @@ function signedInSession() {
 	return appSession.state.kind === 'signed-in' ? appSession.state.session : undefined;
 }
 
+/**
+ * Watches the organization feed for anything that may change Project Files write access. `onInvalidated` gets the
+ * new log position for an organization change, nothing for a resync, and nothing once ready when no `position` was
+ * known to resume from. Returns the unsubscribe.
+ */
+export function watchProjectFilesAccess(
+	organizationId: string,
+	position: Position | undefined,
+	onInvalidated: (position?: Position) => void
+) {
+	const session = signedInSession();
+	if (!session) return () => {};
+	return appSession.controller().subscribeEvents(
+		[
+			{
+				scope: { kind: 'organization', instance_id: session.instance_id, org_id: organizationId },
+				feed: 'organization',
+				...(position && { cursor: organizationFeedCursor(organizationId, position) })
+			}
+		],
+		{
+			onChange: ({ cursor }) => onInvalidated(organizationFeedPosition(organizationId, cursor)),
+			onResync: () => onInvalidated(),
+			onReady: position ? undefined : () => onInvalidated()
+		}
+	);
+}
+
 const gatewayProjectsApi = createHttpProjectsApi({
 	http: {
 		read: (path, signal) => appSession.controller().read(path, signal),
@@ -98,18 +138,26 @@ const gatewayProjectsApi = createHttpProjectsApi({
 	orgApi,
 	workItemsApi,
 	instanceId: () => signedInSession()?.instance_id,
-	newId: () => appSession.newOperationId()
+	fileViewer: (organizationId) => ({
+		employeeId: signedInSession()?.organizations.find((org) => org.org_id === organizationId)
+			?.employee_id,
+		sessionGeneration: appSession.sessionGeneration
+	})
 });
 
 // Production projects API backed by `/api/v1/organizations/{org}/projects`.
 // Under `bun run dev:mock`, e2e/fakes/modules/projects.ts stands in for this file.
 export const projectsApi: ProjectsApi = Object.freeze<ProjectsApi>({
-	list: (orgId) => (signedInSession() ? gatewayProjectsApi.list(orgId) : unavailableCall()),
-	project: (orgId, id) =>
-		signedInSession() ? gatewayProjectsApi.project(orgId, id) : unavailableCall(),
-	team: (orgId, id) => (signedInSession() ? gatewayProjectsApi.team(orgId, id) : unavailableCall()),
-	activity: (orgId, id) =>
-		signedInSession() ? gatewayProjectsApi.activity(orgId, id) : unavailableCall(),
+	list: (orgId, signal) =>
+		signedInSession() ? gatewayProjectsApi.list(orgId, signal) : unavailableCall(),
+	project: (orgId, id, signal) =>
+		signedInSession() ? gatewayProjectsApi.project(orgId, id, signal) : unavailableCall(),
+	fileAccess: (orgId, id, signal) =>
+		signedInSession() ? gatewayProjectsApi.fileAccess(orgId, id, signal) : unavailableCall(),
+	team: (orgId, id, signal) =>
+		signedInSession() ? gatewayProjectsApi.team(orgId, id, signal) : unavailableCall(),
+	activity: (orgId, id, signal) =>
+		signedInSession() ? gatewayProjectsApi.activity(orgId, id, signal) : unavailableCall(),
 	conversations: (orgId, id) =>
 		signedInSession() ? gatewayProjectsApi.conversations(orgId, id) : unavailableCall(),
 	teamChoices: (orgId) =>

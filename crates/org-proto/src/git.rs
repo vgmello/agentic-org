@@ -3,6 +3,7 @@
 //! and office Git push (`TASK-51`, `TASK-173`, `C7`, `doc-35`, `FC-103`, `FC-139`, `FC-140`).
 
 use serde::{Deserialize, Serialize};
+use zeroize::Zeroize;
 
 use crate::Call;
 
@@ -222,11 +223,23 @@ pub struct WorktreePrepareParams {
     pub base_branch: Option<String>,
 }
 
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorktreePrepareResult {
     pub worktree: WorktreeRecordWire,
     pub writable_roots: Vec<String>,
     pub fixed_write_denies: Vec<String>,
+    /// `true` when the caller's active sandboxed session launched before this worktree existed
+    /// and needs a post-turn sandbox recycle (automatically scheduled by the office) before
+    /// OS-sandboxed `git` commands can access the bare cache (`TASK-160`).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub sandbox_refresh_required: bool,
+    /// Actionable guidance returned when `sandbox_refresh_required` is `true` (`TASK-160`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sandbox_refresh_hint: Option<String>,
 }
 
 /// `git.push` params (`doc-35` G1, `doc-28` §3.6 `repo push`). Branch is never caller-supplied.
@@ -244,6 +257,70 @@ pub struct GitPushResult {
     pub repository_id: String,
     pub branch: String,
     pub commit: String,
+}
+
+/// Non-secret status view of an office's scoped Git credential for one repository (`TASK-135`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RepoCredentialView {
+    pub office_id: String,
+    pub repository_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repository_key: Option<String>,
+    pub configured: bool,
+    /// Credential source (`"vault"`, `"host_helper"`, `"host_ssh"`, or `None`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+    /// Canonical repository URL scope the credential is bound to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope_url: Option<String>,
+    /// Non-secret HTTP username (e.g. `"x-access-token"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub username: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated_at: Option<String>,
+}
+
+/// `repo.credential_set` params: owner stores an encrypted per-repository scoped HTTPS token in
+/// this office's local credential vault (outside `durable/`, `runtime/`, and every agent home).
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RepoCredentialSetParams {
+    /// Repository UUIDv7 or key.
+    pub repository: String,
+    /// Optional HTTP username (defaults to `"x-access-token"` when omitted).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub username: Option<String>,
+    /// Scoped repository HTTPS personal access token or fine-grained token. Zeroized on drop.
+    pub token: String,
+}
+
+impl Drop for RepoCredentialSetParams {
+    fn drop(&mut self) {
+        self.token.zeroize();
+    }
+}
+
+impl std::fmt::Debug for RepoCredentialSetParams {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RepoCredentialSetParams")
+            .field("repository", &self.repository)
+            .field("username", &self.username)
+            .field("token", &"<redacted>")
+            .finish()
+    }
+}
+
+/// `repo.credential_status` params: inspect non-secret repository credential configuration on this office.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RepoCredentialStatusParams {
+    /// Repository UUIDv7 or key.
+    pub repository: String,
+}
+
+/// `repo.credential_revoke` params: remove a per-repository scoped HTTPS token from this office's vault.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RepoCredentialRevokeParams {
+    /// Repository UUIDv7 or key.
+    pub repository: String,
 }
 
 pub struct RepoRegister;
@@ -300,4 +377,25 @@ impl Call for GitPush {
     const METHOD: &'static str = "git.push";
     type Params = GitPushParams;
     type Result = GitPushResult;
+}
+
+pub struct RepoCredentialSet;
+impl Call for RepoCredentialSet {
+    const METHOD: &'static str = "repo.credential_set";
+    type Params = RepoCredentialSetParams;
+    type Result = RepoCredentialView;
+}
+
+pub struct RepoCredentialStatus;
+impl Call for RepoCredentialStatus {
+    const METHOD: &'static str = "repo.credential_status";
+    type Params = RepoCredentialStatusParams;
+    type Result = RepoCredentialView;
+}
+
+pub struct RepoCredentialRevoke;
+impl Call for RepoCredentialRevoke {
+    const METHOD: &'static str = "repo.credential_revoke";
+    type Params = RepoCredentialRevokeParams;
+    type Result = RepoCredentialView;
 }

@@ -1,13 +1,12 @@
-//! The messaging slice: `msg` (12 verbs), `channel` (5, with the `TASK-99` catch-up ladder) and
-//! `status` (2) (B6, `TASK-45`), each command's row, guidance and handler in its file; the
-//! field schema the `msg` files share is in [`schema`].
+//! The messaging slice: `msg` (12 verbs), `channel` (6, with the `TASK-99` catch-up ladder) and
+//! `status` (2) (B6, `TASK-45`), with handlers and guidance in each file and declarative rows in
+//! `org_command_catalogue::messaging`.
 
 mod channel;
 mod msg_ask;
 mod msg_ask_input;
 mod msg_read;
 mod msg_send;
-mod schema;
 mod status;
 
 use org_command::{Answer, CommandTable, Request};
@@ -17,17 +16,11 @@ use org_proto::ErrorCode;
 use serde_json::{json, Map, Value};
 
 use crate::runtime::domain::Domain;
-use crate::runtime::transport::{command_id, write_ack, OfficeTransport, Refusal};
+use crate::runtime::transport::{write_ack, OfficeTransport, Refusal};
 
 /// The messaging slice as the registry composes it.
 pub(crate) const DOMAIN: Domain = Domain {
-    commands: &[
-        msg_send::COMMANDS,
-        msg_ask::COMMANDS,
-        msg_read::COMMANDS,
-        channel::COMMANDS,
-        status::COMMANDS,
-    ],
+    commands: org_command_catalogue::messaging::ALL,
     resources: &[
         ("channel", "listing visible channels and what is new in them, joining/leaving manual channels, marking a channel read, or summarizing channel Q&A and catch-ups."),
         ("msg", "sending DMs or channel posts, asking structured questions, triaging your inbox, or waiting for replies."),
@@ -79,12 +72,6 @@ fn dispatch_msg(
         "wait" => msg_read::read_msg_wait(transport, request),
         _ => return None,
     })
-}
-
-/// The message's ID: the caller's UUIDv7 key as it is, or the UUIDv7 derived from any other
-/// key, so a retry with the same `--idempotency-key` is the same message and never a second one.
-fn message_id_for(request: &Request) -> Result<String, Refusal> {
-    command_id(request, "msg-message")
 }
 
 /// Who the office reported on and woke for a message or an ask: each recipient's presence when

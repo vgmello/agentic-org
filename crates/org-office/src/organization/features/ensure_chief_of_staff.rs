@@ -21,7 +21,6 @@ use super::{
 };
 use crate::organization::{
     chief_of_staff::{chief_of_staff_id, chief_of_staff_record, free_handle},
-    owner::effective_owner_id,
     ports::{OrganizationRead, TeamDependents},
     records::{self, BuiltinKey, By, Meta, OfficeRole, Team},
 };
@@ -63,12 +62,11 @@ impl Feature for EnsureChiefOfStaff {
         if !office.is_some_and(|office| office.role == OfficeRole::Hq) {
             return invalid("only HQ changes the organization's structure");
         }
-        let owner = effective_owner_id(view, owner)?;
         let attributed = match by {
             Actor::System => By::System,
             Actor::Employee(actor) => {
                 let actor = view.employee(actor)?;
-                if !actor.is_some_and(|actor| is_owner(&owner, &actor)) {
+                if !actor.is_some_and(|actor| is_owner(owner, &actor)) {
                     return invalid(NOT_AUTHORIZED);
                 }
                 By::Employee(owner.clone())
@@ -82,7 +80,7 @@ impl Feature for EnsureChiefOfStaff {
             let message = format!("the Chief of Staff is already {}", tess.id);
             return reject(RejectCode::AlreadyExists, message);
         }
-        let Some(team) = home_team(view, &employees, &owner)? else {
+        let Some(team) = home_team(view, &employees, owner)? else {
             return reject(
                 RejectCode::NotFound,
                 "no active top-level team for the Chief of Staff",

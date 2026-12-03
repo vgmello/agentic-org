@@ -59,7 +59,8 @@ impl Service {
         let name = self.instance_name.get().cloned().ok_or_else(|| {
             ApiError::new(ErrorCode::Unavailable, "the instance view is unavailable")
         })?;
-        let auth_enabled = self.web_tls.is_some()
+        let web_tls = self.web_tls();
+        let auth_enabled = !self.allows_local_authless_listen()
             || self
                 .authentication
                 .as_ref()
@@ -71,7 +72,7 @@ impl Service {
             web_status: *crate::sync::lock(&self.gateway),
             administrator: self.administrator()?,
             auth_enabled,
-            tls: self.web_tls.as_ref().map(|tls| {
+            tls: web_tls.as_ref().map(|tls| {
                 crate::web_tls::now()
                     .map_or(org_proto::web::TlsStatus::Missing, |now| tls.status(now))
             }),
@@ -114,7 +115,7 @@ impl Service {
                     "only the instance's administrator sets its TLS pair",
                 ));
             }
-            let tls = self.web_tls.as_ref().ok_or_else(|| {
+            let tls = self.web_tls().ok_or_else(|| {
                 ApiError::new(
                     ErrorCode::Unavailable,
                     "this instance's listener is not https; it has no TLS pair",
@@ -159,29 +160,31 @@ impl Service {
         let answer = match snapshot.scheme() {
             ListenMode::HttpLoopback => TlsFetchResult::HttpLoopback { origin, hsts },
             ListenMode::HttpPublished => TlsFetchResult::HttpPublished { origin, hsts },
-            ListenMode::Https => match self.web_tls.as_deref().map(|tls| tls.fetch_for(&origin)) {
-                Some(Ok((cert, key))) => TlsFetchResult::Https {
-                    cert,
-                    key,
-                    origin,
-                    hsts,
-                },
-                Some(Err(Unservable::Failure(failure))) => {
-                    connection.send_response(ok::<TlsFetch>(
-                        request.id,
-                        &TlsFetchResult::Unavailable(failure),
-                    ));
-                    return;
+            ListenMode::Https => {
+                match self.web_tls().as_deref().map(|tls| tls.fetch_for(&origin)) {
+                    Some(Ok((cert, key))) => TlsFetchResult::Https {
+                        cert,
+                        key,
+                        origin,
+                        hsts,
+                    },
+                    Some(Err(Unservable::Failure(failure))) => {
+                        connection.send_response(ok::<TlsFetch>(
+                            request.id,
+                            &TlsFetchResult::Unavailable(failure),
+                        ));
+                        return;
+                    }
+                    Some(Err(Unservable::Missing | Unservable::NotValid | Unservable::Storage))
+                    | None => {
+                        connection.send_response(Response::error(
+                            request.id,
+                            ApiError::new(ErrorCode::StorageError, "the TLS pair cannot be read"),
+                        ));
+                        return;
+                    }
                 }
-                Some(Err(Unservable::Missing | Unservable::NotValid | Unservable::Storage))
-                | None => {
-                    connection.send_response(Response::error(
-                        request.id,
-                        ApiError::new(ErrorCode::StorageError, "the TLS pair cannot be read"),
-                    ));
-                    return;
-                }
-            },
+            }
         };
         connection.note_listener_fetched();
         if matches!(answer, TlsFetchResult::Https { .. }) {
@@ -243,7 +246,7 @@ impl Service {
         let Some(authentication) = &self.authentication else {
             return Ok(Administrator::None);
         };
-        match authentication.provisioning_storage().0.has_administrator() {
+        match authentication.accounts_store().has_administrator() {
             Ok(true) => Ok(Administrator::Present),
             Ok(false) => Ok(Administrator::None),
             Err(_) => Err(ApiError::new(

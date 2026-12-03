@@ -7,7 +7,7 @@
 
 use std::env;
 use std::fmt;
-use std::io::Read as _;
+use std::io::{ErrorKind, Read as _};
 use std::path::{Path, PathBuf};
 
 use org_client::ClientError;
@@ -31,6 +31,10 @@ pub const SESSION_TOKEN_ENV: &str = "AGENT_OS_SESSION_TOKEN";
 pub const BINDING_FILE_ENV: &str = "AGENT_OS_BINDING_FILE";
 /// Environment variable naming the bound agent's employee ID (`doc-28` §2.8).
 pub const AGENT_ID_ENV: &str = "AGENT_OS_AGENT_ID";
+/// Optional environment variable naming the active run's task key or UUIDv7 (`TASK-111`).
+pub const TASK_ENV: &str = "AGENT_OS_TASK";
+/// Optional environment variable naming the active run's project key, slug or UUIDv7 (`TASK-111`).
+pub const PROJECT_ENV: &str = "AGENT_OS_PROJECT";
 
 const MAX_BINDING_FILE_BYTES: u64 = 4096;
 
@@ -42,6 +46,10 @@ pub struct Binding {
     pub runtime_dir: Option<PathBuf>,
     pub session_token: Option<String>,
     pub agent_id: Option<String>,
+    /// Active task key or UUIDv7 from the run environment (`AGENT_OS_TASK`), if any.
+    pub active_task: Option<String>,
+    /// Active project key, slug or UUIDv7 from the run environment (`AGENT_OS_PROJECT`), if any.
+    pub active_project: Option<String>,
     /// The state folder of a signed-in external workspace (`TASK-137`): its token is refreshed
     /// by challenge-response when stale or refused.
     pub external_state: Option<PathBuf>,
@@ -58,6 +66,8 @@ impl fmt::Debug for Binding {
                 &self.session_token.as_ref().map(|_| "<redacted>"),
             )
             .field("agent_id", &self.agent_id)
+            .field("active_task", &self.active_task)
+            .field("active_project", &self.active_project)
             .field("external_state", &self.external_state)
             .finish()
     }
@@ -87,6 +97,8 @@ impl Binding {
             runtime_dir,
             session_token,
             agent_id: non_empty(AGENT_ID_ENV),
+            active_task: non_empty(TASK_ENV),
+            active_project: non_empty(PROJECT_ENV),
             external_state: None,
         }
     }
@@ -116,7 +128,7 @@ fn read_binding_file_token(path: &str) -> Option<String> {
 
 /// Whether the process environment asks for an office binding: it names a session token or a
 /// binding file, even one that cannot be read. Such a caller is bound: a command that could run
-/// without the office fails closed instead (`session boot`).
+/// without the office fails closed instead (`session context`).
 pub fn env_requests_binding() -> bool {
     [SESSION_TOKEN_ENV, BINDING_FILE_ENV]
         .iter()
@@ -132,44 +144,88 @@ pub(crate) fn map_connect_error(error: ClientError, office_id: Option<&str>) -> 
             format!("Office `{target}` is not running or its socket was not found."),
             "Check that the office is active and AGENT_OS_OFFICE / AGENT_OS_SOCKET is correct.",
         ),
+        ClientError::Io(error) if error.kind() == ErrorKind::PermissionDenied => Refusal::new(
+            ErrorCode::Unavailable,
+            "Permission denied while opening the bound office connection.",
+            "Ask the office operator to check the session sandbox and the permissions on the bound office socket.",
+        ),
         other => map_client_error(other),
     }
 }
 
 /// The refusal of an office error, with everything the office said in its structured fields:
-/// `retry_after_ms` for `rate_limited`, and the `field` and `rule` an input failed. The one
+/// `retry_after_ms` for `rate_limited`, `field` and `rule` an input failed, and `conflict`
+/// (with `retry_with.if-match`) for optimistic-concurrency conflicts (`TASK-90`). The one
 /// mapping for `agent-os` and for `agentic-org`'s grant-bound channel alike.
 pub fn api_refusal(api: org_proto::ApiError) -> Refusal {
-    let hint = if let Some(server_hint) = api.hint.map(|h| h.0).filter(|h| !h.trim().is_empty()) {
-        server_hint
-    } else {
-        match (api.code, api.retry_after_ms, &api.field, &api.rule) {
-            (ErrorCode::NotAuthorized, ..) if api.message.contains("Ask your team lead.") => {
-                "Ask your team lead.".to_owned()
-            }
-            (ErrorCode::RateLimited, Some(after), ..) => format!(
-                "Wait {after} ms (error.retry_after_ms), then retry the command with the same flags."
-            ),
-            (_, _, Some(field), Some(rule)) => format!(
-                "Fix `{field}`: it does not meet the `{rule}` rule (error.field, error.rule). Then retry."
-            ),
-            (_, _, Some(field), None) => {
-                format!("Fix `{field}` (error.field), then retry.")
-            }
-            (code, ..) => hint_for(code).to_owned(),
-        }
-    };
-    let details =
-        (api.retry_after_ms.is_some() || api.field.is_some() || api.rule.is_some()).then(|| {
-            Box::new(RefusalDetails {
-                retry_after_ms: api.retry_after_ms,
-                field: api.field,
-                rule: api.rule,
-            })
-        });
+    let conflict = api.conflict_detail().cloned();
+    let hint = api_refusal_hint(&api, conflict.as_ref());
+    let retry_with = conflict.as_ref().map(|c| {
+        let mut map = serde_json::Map::new();
+        map.insert("if-match".into(), serde_json::json!(c.current_revision));
+        map
+    });
+    let details = (api.retry_after_ms.is_some()
+        || api.field.is_some()
+        || api.rule.is_some()
+        || conflict.is_some())
+    .then(|| {
+        Box::new(RefusalDetails {
+            retry_after_ms: api.retry_after_ms,
+            field: api.field,
+            rule: api.rule,
+            conflict,
+        })
+    });
     Refusal {
+        retry_with,
         details,
         ..Refusal::new(api.code, api.message, hint)
+    }
+}
+
+fn api_refusal_hint(
+    api: &org_proto::ApiError,
+    conflict: Option<&org_proto::ConflictDetail>,
+) -> String {
+    if let Some(server_hint) = api.hint().filter(|h| !h.trim().is_empty()) {
+        return server_hint.to_owned();
+    }
+    match (api.code, api.retry_after_ms, &api.field, &api.rule, conflict) {
+        (ErrorCode::NotAuthorized, ..) if api.message.contains("Ask your team lead.") => {
+            "Ask your team lead.".to_owned()
+        }
+        (ErrorCode::NotAuthorized, ..) if api.message.contains("1:1 direct message") => {
+            "To hand a file to one person, send it in a 1:1 direct message with --attach."
+                .to_owned()
+        }
+        (ErrorCode::Conflict, _, _, _, Some(c)) => format_conflict_hint(c),
+        (ErrorCode::RateLimited, Some(after), ..) => format!(
+            "Wait {after} ms (error.retry_after_ms), then retry the command with the same flags."
+        ),
+        (_, _, Some(field), Some(rule), _) => format!(
+            "Fix `{field}`: it does not meet the `{rule}` rule (error.field, error.rule). Then retry."
+        ),
+        (_, _, Some(field), None, _) => format!("Fix `{field}` (error.field), then retry."),
+        (code, ..) => hint_for(code).to_owned(),
+    }
+}
+
+fn format_conflict_hint(conflict: &org_proto::ConflictDetail) -> String {
+    let rev = conflict.current_revision;
+    let changed = if conflict.changed_sections.is_empty() {
+        String::new()
+    } else {
+        format!(" (changed: {})", conflict.changed_sections.join(", "))
+    };
+    if conflict.reread_recommended {
+        format!(
+            "Record is now at revision {rev}{changed}; review error.conflict.events_since, re-inspect, and retry with --if-match {rev}."
+        )
+    } else {
+        format!(
+            "Record is now at revision {rev}{changed}; review error.conflict.events_since and retry with --if-match {rev}."
+        )
     }
 }
 

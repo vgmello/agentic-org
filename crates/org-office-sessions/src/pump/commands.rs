@@ -8,11 +8,12 @@ use org_proto::sessions::SessionState;
 
 use crate::instructions::{compose_turn_objective, TurnTrigger};
 
-use super::approval::{apply_approval_resolution, record_stop_note};
+use super::approval::{apply_approval_resolution, notify_approval_changed, record_stop_note};
+use super::build_stale_failover_request;
 use super::controls::{request_interrupt, steer};
 use super::events::apply_outputs;
 use super::queue::{merge_queued_turns, QueuedTurn};
-use super::{FailoverRequest, PumpCommand, PumpContext, PumpLoopState};
+use super::{PumpCommand, PumpContext, PumpLoopState};
 
 pub(super) fn release_active_permit(ctx: &PumpContext) {
     let taken = ctx
@@ -34,29 +35,6 @@ pub(super) fn mark_active_permit_release_pending(ctx: &PumpContext) {
     if let (Some((permit_id, _)), Some(cb)) = (taken, ctx.hooks.on_permit_release_pending.as_ref())
     {
         cb(&permit_id);
-    }
-}
-
-pub(super) fn build_stale_failover_request(
-    ctx: &PumpContext,
-    objective: String,
-    attachment_ids: Vec<String>,
-) -> FailoverRequest {
-    FailoverRequest {
-        employee_id: ctx.employee_id.clone(),
-        failed_run_id: ctx.run_id.clone(),
-        failed_connection_id: ctx.connection_id.clone().unwrap_or_default(),
-        objective,
-        attachment_ids,
-        workspace: ctx.workspace.clone(),
-        task_ref: ctx.task_ref.clone(),
-        tried_connections: Vec::new(),
-        oauth_refresh_attempted: false,
-        oauth_token_fp: ctx.oauth_token_fp.clone(),
-        reason: "warm_route_stale",
-        rate_limit_resets_at: None,
-        stop_epoch: ctx.stop_epoch,
-        partition: ctx.partition_key(),
     }
 }
 
@@ -82,7 +60,10 @@ pub(super) fn drain_commands(
                 decision,
                 allow_always_tool,
             } => {
-                apply_approval_resolution(&ctx.state, &approval_id, allow_always_tool.as_deref());
+                if apply_approval_resolution(&ctx.state, &approval_id, allow_always_tool.as_deref())
+                {
+                    notify_approval_changed(ctx);
+                }
                 // Wake mid-turn staging once pending approvals clear (`doc-101` §4A).
                 if ctx
                     .state
@@ -129,8 +110,8 @@ pub(super) fn merge_stop_preserve(current: Option<bool>, reason: &str) -> Option
         "warm_route_stale"
             | "oauth_token_expiring"
             | "pool_reroute"
-            | "bwrap_sibling_isolation_refresh"
-            | "bwrap_sibling_topology_changed"
+            | "sandbox_isolation_refresh"
+            | "sandbox_topology_changed"
     ))
 }
 
@@ -143,8 +124,12 @@ pub(super) fn finalize_drained_stop(
         Some(true) if loop_state.has_queued_turns() => {
             let (objective, attachment_ids) =
                 merge_queued_turns(take_pending_turns(ctx, loop_state));
-            loop_state.failover_pending =
-                Some(build_stale_failover_request(ctx, objective, attachment_ids));
+            loop_state.failover_pending = Some(build_stale_failover_request(
+                ctx,
+                objective,
+                attachment_ids,
+                "warm_route_stale",
+            ));
         }
         Some(_) => {
             loop_state.failover_pending = None;

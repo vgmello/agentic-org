@@ -19,6 +19,12 @@ fn production_registry_wires_claude_codex_and_agy_and_refuses_unknown() {
         ("agy", "agy"),
         ("antigravity", "agy"),
         ("google", "agy"),
+        ("gemini", "gemini"),
+        ("gemini-cli", "gemini"),
+        ("kimi", "kimi"),
+        ("moonshot", "kimi"),
+        ("pi", "pi"),
+        ("pi-acp", "pi"),
     ] {
         let adapter = reg.resolve(alias).expect("adapter resolves");
         assert_eq!(adapter.id().as_str(), expected_id);
@@ -67,7 +73,13 @@ fn production_registry_wires_claude_codex_and_agy_and_refuses_unknown() {
         let (plan, _) = adapter
             .plan_session(&spec, &ctx)
             .expect("built adapter plans session");
-        assert!(!plan.args.is_empty());
+        assert_eq!(plan.stdio, org_agent_runtime::Stdio::Piped);
+        if expected_id != "pi" {
+            assert!(
+                !plan.args.is_empty(),
+                "{expected_id} should pass ACP/CLI args"
+            );
+        }
     }
     assert!(matches!(
         reg.resolve("nonexistent-runtime"),
@@ -180,6 +192,10 @@ printf '{"kind":"reply","text":"Completed in %s with token=%s"}\n' "$pwd_now" "$
                 employee_id: agent_id.clone(),
                 instruction: Some("Say hello from your private home.".into()),
                 workspace: None,
+                resume_runtime_session_id: None,
+                fresh: false,
+                model: None,
+                effort: None,
             },
         )
         .expect("session started");
@@ -525,6 +541,10 @@ printf '{"kind":"reply","text":"reply-two"}\n'
                 employee_id: agent_id.clone(),
                 instruction: Some("first objective".into()),
                 workspace: None,
+                resume_runtime_session_id: None,
+                fresh: false,
+                model: None,
+                effort: None,
             },
         )
         .unwrap();
@@ -561,6 +581,10 @@ printf '{"kind":"reply","text":"reply-two"}\n'
                 employee_id: agent_id.clone(),
                 instruction: Some("second objective".into()),
                 workspace: None,
+                resume_runtime_session_id: None,
+                fresh: false,
+                model: None,
+                effort: None,
             },
         )
         .unwrap();
@@ -601,9 +625,103 @@ printf '{"kind":"reply","text":"reply-two"}\n'
                 employee_id: agent_id.clone(),
                 instruction: Some("third objective after exit".into()),
                 workspace: None,
+                resume_runtime_session_id: None,
+                fresh: false,
+                model: None,
+                effort: None,
             },
         )
         .unwrap();
     assert_eq!(respawned.employee_id, agent_id);
     let _ = manager.stop_session(&agent_id, "cleanup");
+}
+
+/// TASK-333.2: a runtime-reported start failure ends the run through the pump's teardown path.
+/// The still-running child is reaped and the active turn is cleared; the session records the
+/// start failure.
+#[test]
+fn start_failed_reaps_child_and_clears_active_turn() {
+    let _ = org_platform::process::harden_self();
+    let office: Arc<Office> = Arc::new(Office::for_test(TestOffice::default()));
+    let owner_id = office.owner_member_id().to_owned();
+    let root_team_id = office.org_snapshot().unwrap().teams[0].id.clone();
+    let (agent_id, _conn_id) = hire_agent_with_runtime(
+        &office,
+        &owner_id,
+        &root_team_id,
+        "anthropic",
+        "claude-code",
+        "failstart",
+        "claude-sonnet-4-6",
+    );
+
+    let bin_dir = tempfile::tempdir().unwrap();
+    let pid_file = bin_dir.path().join("child.pid");
+    // Reports the start failure, then keeps running like the stuck Claude child did.
+    let script = format!(
+        "#!/bin/sh\necho $$ > '{}'\necho '{{\"kind\":\"start_failed\"}}'\nexec sleep 600\n",
+        pid_file.display()
+    );
+    let script_path = write_fake_cli(bin_dir.path(), "scripted-agent", &script);
+    let mut registry = RuntimeRegistry::production();
+    registry.register(Arc::new(ScriptedRuntime), Some(script_path));
+    let sock_dir = tempfile::tempdir().unwrap();
+    let mut cfg = SessionManagerConfig::production(sock_dir.path().join("office.sock"));
+    cfg.runtimes = registry;
+    cfg.helper_dir = Some(bin_dir.path().to_path_buf());
+    let manager = SessionManager::new(Arc::clone(&office), cfg);
+
+    manager
+        .start_session(
+            &owner_id,
+            &MemberSessionStartParams {
+                command_id: new_uuid_v7(),
+                employee_id: agent_id.clone(),
+                instruction: Some("Say hello".into()),
+                workspace: None,
+                resume_runtime_session_id: None,
+                fresh: false,
+                model: None,
+                effort: None,
+            },
+        )
+        .expect("session launched");
+
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let mut reaped = false;
+    while Instant::now() < deadline {
+        let turn_cleared = manager
+            .store()
+            .read_active_turn(&agent_id)
+            .unwrap()
+            .is_none_or(|rec| !rec.active);
+        let child_gone = fs::read_to_string(&pid_file).is_ok_and(|pid| {
+            !std::process::Command::new("kill")
+                .args(["-0", pid.trim()])
+                .stderr(std::process::Stdio::null())
+                .status()
+                .unwrap()
+                .success()
+        });
+        if turn_cleared && child_gone {
+            reaped = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(
+        reaped,
+        "failed start left a running child or an active turn"
+    );
+    let rec = manager.store().read_active_turn(&agent_id).unwrap();
+    assert!(rec.is_none_or(|r| !r.active && !r.recovery_required));
+    let view = manager
+        .inspect_session(&owner_id, Some(&agent_id))
+        .unwrap()
+        .session;
+    assert_eq!(view.state, SessionState::Stopped);
+    assert!(view
+        .last_error
+        .as_deref()
+        .is_some_and(|e| e.starts_with("start failed")));
 }

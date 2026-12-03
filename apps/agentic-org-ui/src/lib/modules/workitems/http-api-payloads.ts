@@ -1,25 +1,11 @@
 import type { AppError } from '$lib/proto';
-import { formatUuidV7 } from '$lib/platform/http/clock';
-import { readOperationId } from '$lib/platform/http/wire';
 import { normalizeRef } from './present';
-import type { WirePrivateNote, WireProject, WireTaskView } from './wire-map';
+import type { WirePrivateNote, WireProject, WireTaskView } from './wire-types';
 import type { CloseAs, NewTask, TaskField, TaskStatus } from './types';
 
 export interface PendingIds {
 	commandId: string;
 	entityId: string;
-}
-
-export function defaultUuidV7(): string {
-	return formatUuidV7(Date.now(), globalThis.crypto.getRandomValues(new Uint8Array(10)));
-}
-
-export function normalizeUuidV7(candidate: string, fallback: () => string): string {
-	try {
-		return readOperationId(candidate);
-	} catch {
-		return readOperationId(fallback());
-	}
 }
 
 export function inferTaskField(error: AppError): TaskField | undefined {
@@ -111,6 +97,8 @@ export function buildCreateBody(draft: NewTask, ids: PendingIds): Record<string,
 	if (draft.assignedTeamId) body.assigned_team_id = draft.assignedTeamId;
 	if (draft.assigneeId) body.assignee_id = draft.assigneeId;
 	if (draft.severity) body.severity = draft.severity;
+	if (draft.labels?.length) body.labels = draft.labels;
+	if (draft.attachmentIds?.length) body.attachment_ids = draft.attachmentIds;
 	if (dependsOn.length > 0) body.depends_on = dependsOn;
 	if (details) body.details = details;
 	return body;

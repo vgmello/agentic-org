@@ -94,12 +94,28 @@ struct PreparedOfficeRuntime {
 }
 
 /// HQ's inbox over `office`, with every source registered here, in the composition root: the
-/// organization (the inbox's own), the mailbox and the budget. `inbox` imports neither
-/// `mailbox_store` nor `cost_calls`; both implement its `Source` contract.
+/// organization (the inbox's own), the mailbox, the budget, and (when a session manager is
+/// supplied) live pending tool approvals (`TASK-102`). `inbox` imports neither `mailbox_store`
+/// nor `cost_calls`; both implement its `Source` contract.
+#[cfg(test)]
 pub(crate) fn hq_inbox(office: Arc<Office>) -> std::io::Result<inbox::Hq> {
+    hq_inbox_with_sessions(office, None)
+}
+
+pub(crate) fn hq_inbox_with_sessions(
+    office: Arc<Office>,
+    sessions: Option<Arc<org_office_sessions::SessionManager>>,
+) -> std::io::Result<inbox::Hq> {
     let mailbox = crate::mailbox_store::MailboxInboxSource::new(Arc::clone(&office));
     let budget = crate::cost_calls::BudgetInboxSource::new(Arc::clone(&office));
-    inbox::Hq::new(office, vec![Arc::new(mailbox), Arc::new(budget)])
+    let mut sources: Vec<Arc<dyn inbox::Source>> = vec![Arc::new(mailbox), Arc::new(budget)];
+    if let Some(sessions) = sessions {
+        sources.push(Arc::new(inbox::PendingApprovalsInboxSource::new(
+            Arc::clone(&office),
+            sessions,
+        )));
+    }
+    inbox::Hq::new(office, sources)
 }
 
 fn prepare_office_runtime(
@@ -109,16 +125,21 @@ fn prepare_office_runtime(
     socket: &Path,
     auth: serve::LaunchAuth,
     from_host: Lifetime,
+    runtimes: org_office_sessions::RuntimeRegistry,
 ) -> Option<PreparedOfficeRuntime> {
     let wake = Arc::new(org_feed::FeedWake::new());
     let live_wake = Arc::clone(&wake);
-    let live = Arc::new(live::LiveEvents::for_owner(
+    let live = Arc::new(live::LiveEvents::for_office(
         Box::new(move || live_wake.notify()),
         office.owner_member_id().to_owned(),
+        office.mint_id().into(),
     ));
-    let inbox = match hq_inbox(Arc::clone(office)) {
+    let session_manager = start_session_manager_with_runtimes(Arc::clone(office), socket, runtimes);
+    let inbox = match hq_inbox_with_sessions(Arc::clone(office), Some(Arc::clone(&session_manager)))
+    {
         Ok(inbox) => inbox,
         Err(error) => {
+            session_manager.shutdown("inbox initialization failed");
             eprintln!("agentic-org-office: inbox clock initialization failed: {error}");
             log_causes(&error);
             let _ = std::fs::remove_file(socket);
@@ -130,7 +151,6 @@ fn prepare_office_runtime(
             return None;
         }
     };
-    let session_manager = start_session_manager(Arc::clone(office), socket);
     let channel_watcher = start_channel_watcher(Arc::clone(office), &session_manager);
     let sat_sync_wake = Arc::new(SatSyncWake::default());
     let hq_fed_slot: HqFederationSlot = Arc::default();
@@ -224,8 +244,20 @@ fn prepare_office_runtime(
     })
 }
 
+pub(crate) struct ServeOfficeRequest<'a> {
+    pub(crate) control: Control,
+    pub(crate) transfer: Option<startup::Transfer>,
+    pub(crate) from_host: Lifetime,
+    pub(crate) runtime: &'a Path,
+    pub(crate) office: Office,
+    pub(crate) auth: serve::LaunchAuth,
+    pub(crate) instance: String,
+    pub(crate) runtimes: org_office_sessions::RuntimeRegistry,
+}
+
+#[cfg(test)]
 pub(crate) fn serve_office(
-    mut control: Control,
+    control: Control,
     transfer: Option<startup::Transfer>,
     from_host: Lifetime,
     runtime: &Path,
@@ -233,6 +265,29 @@ pub(crate) fn serve_office(
     auth: serve::LaunchAuth,
     instance: String,
 ) -> i32 {
+    serve_office_with_runtimes(ServeOfficeRequest {
+        control,
+        transfer,
+        from_host,
+        runtime,
+        office,
+        auth,
+        instance,
+        runtimes: org_office_sessions::RuntimeRegistry::empty(),
+    })
+}
+
+pub(crate) fn serve_office_with_runtimes(req: ServeOfficeRequest<'_>) -> i32 {
+    let ServeOfficeRequest {
+        mut control,
+        transfer,
+        from_host,
+        runtime,
+        office,
+        auth,
+        instance,
+        runtimes,
+    } = req;
     let info = office.info().clone();
     let office = Arc::new(office);
     let socket = match socket_path(runtime, &info.office_id) {
@@ -259,9 +314,15 @@ pub(crate) fn serve_office(
         }
     };
     signals::install();
-    let Some(mut prepared) =
-        prepare_office_runtime(&mut control, &office, &info, &socket, auth, from_host)
-    else {
+    let Some(mut prepared) = prepare_office_runtime(
+        &mut control,
+        &office,
+        &info,
+        &socket,
+        auth,
+        from_host,
+        runtimes,
+    ) else {
         return 1;
     };
     announce_ready(&mut control, &socket, &mut prepared.shared);
@@ -327,8 +388,11 @@ fn run_serve_loop(
         Arc::clone(&wake_stop),
         std::time::Duration::from_secs(2),
     );
-    let readiness_thread =
-        provider_refresh::spawn_readiness_refresh_loop(Arc::clone(office), Arc::clone(&wake_stop));
+    let readiness_thread = provider_refresh::spawn_readiness_refresh_loop(
+        Arc::clone(office),
+        Arc::clone(&wake_stop),
+        session_manager.runtimes().clone(),
+    );
     let snooze_thread = shared.mailbox().map(|mailbox| {
         let stop_flag = Arc::clone(&wake_stop);
         std::thread::Builder::new()
@@ -424,6 +488,7 @@ fn start_channel_watcher(
     let channel_watcher = Arc::new(watcher::ChannelWatcher::production(
         office,
         Some(Arc::clone(session_manager)),
+        session_manager.runtimes().clone(),
     ));
     let notices_watcher = Arc::downgrade(&channel_watcher);
     session_manager.set_watch_notice_provider(Arc::new(move |emp_id| {
@@ -451,33 +516,51 @@ impl org_office_sessions::TurnAttachmentResolver for SatelliteAttachmentResolver
     fn resolve_for_turn(
         &self,
         employee_id: &str,
-        delivery_scope: &org_office::attachments::DeliveryScope,
+        delivery_scope: &org_office_sessions::TurnDeliveryScope,
         attachment_id: &str,
         remaining_staging_budget: u64,
     ) -> Result<
-        Result<org_office::attachments::DeliveryAttachmentPayload, org_proto::ApiError>,
-        org_office::OfficeError,
+        Result<org_office_sessions::TurnDeliveryAttachment, org_proto::ApiError>,
+        org_office_sessions::TurnAttachmentResolveError,
     > {
         let remote = federation::HqBlobRemote::new(Arc::clone(&self.office));
         let pull = org_office::attachments::remote::BlobPull {
             remote: &remote,
             cache_max_bytes: federation::blob_cache_max_bytes(),
         };
-        self.office.attachment_read_for_delivery_with(
-            employee_id,
-            attachment_id,
-            delivery_scope,
-            remaining_staging_budget,
-            Some(pull),
+        let office_scope = org_office_sessions::to_office_delivery_scope(delivery_scope);
+        org_office_sessions::map_office_delivery_result(
+            self.office.attachment_read_for_delivery_with(
+                employee_id,
+                attachment_id,
+                &office_scope,
+                remaining_staging_budget,
+                Some(pull),
+            ),
         )
     }
 }
 
+#[cfg(test)]
 pub(crate) fn start_session_manager(
     office: Arc<Office>,
     socket: &Path,
 ) -> Arc<org_office_sessions::SessionManager> {
-    let mut cfg = org_office_sessions::SessionManagerConfig::production(socket.to_path_buf());
+    start_session_manager_with_runtimes(
+        office,
+        socket,
+        org_office_sessions::RuntimeRegistry::empty(),
+    )
+}
+
+pub(crate) fn start_session_manager_with_runtimes(
+    office: Arc<Office>,
+    socket: &Path,
+    runtimes: org_office_sessions::RuntimeRegistry,
+) -> Arc<org_office_sessions::SessionManager> {
+    org_observability::install_stderr_lines();
+    let mut cfg =
+        org_office_sessions::SessionManagerConfig::with_runtimes(socket.to_path_buf(), runtimes);
     if office.info().role == org_office::OfficeRole::Satellite {
         cfg.hq_permits = Some(Arc::new(federation::SatelliteHqPermitCoordinator::new(
             Arc::clone(&office),

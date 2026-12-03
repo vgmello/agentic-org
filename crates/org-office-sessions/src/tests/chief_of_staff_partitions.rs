@@ -38,13 +38,11 @@ impl Fixture {
         let office = Arc::new(Office::for_test(TestOffice::default()));
         let owner = office.owner_member_id().to_owned();
         let root = office.org_snapshot().unwrap().teams[0].id.clone();
-        let member = new_uuid_v7();
-        office
+        let member = office
             .submit_org(
                 &owner,
                 OrgCommand::MemberAddPerson(MemberAddPersonParams {
                     command_id: new_uuid_v7(),
-                    member_id: member.clone(),
                     name: "Bea".into(),
                     handle: Some("bea".into()),
                     home_team_id: Some(root),
@@ -52,6 +50,8 @@ impl Fixture {
                 }),
             )
             .unwrap()
+            .unwrap()
+            .id
             .unwrap();
         let tess = office
             .chief_of_staff()
@@ -73,8 +73,20 @@ impl Fixture {
             Some(PathBuf::from("/nonexistent/codex")),
         );
         runtimes.register(
-            Arc::new(org_agent_runtime_agy::AgyRuntime::new()),
+            Arc::new(org_agent_runtime_acp::AgyRuntime::new()),
             Some(PathBuf::from("/nonexistent/agy")),
+        );
+        runtimes.register(
+            Arc::new(org_agent_runtime_acp::GeminiRuntime::new()),
+            Some(PathBuf::from("/nonexistent/gemini")),
+        );
+        runtimes.register(
+            Arc::new(org_agent_runtime_acp::KimiRuntime::new()),
+            Some(PathBuf::from("/nonexistent/kimi")),
+        );
+        runtimes.register(
+            Arc::new(org_agent_runtime_acp::PiRuntime::new()),
+            Some(PathBuf::from("/nonexistent/pi-acp")),
         );
         cfg.runtimes = runtimes;
         let manager = Arc::new(SessionManager::new(Arc::clone(&office), cfg));
@@ -169,6 +181,9 @@ impl Fixture {
             summary: "Bea: what is the owner planning?".into(),
             attachment_ids: Vec::new(),
             enqueued_at_ms: now_ms(),
+            session_affinity: None,
+            model_override: None,
+            effort_override: None,
         }
     }
 
@@ -199,8 +214,10 @@ fn stub_handle(
         runtime_id: Some("claude".into()),
         runtime_session_id: conversation.map(str::to_owned),
         private_home: "/tmp/tess-home".into(),
+        workspace_spec: "/tmp".into(),
         permission_preset: "operator_sandboxed".into(),
         sandbox_enabled: true,
+        allow_host_auth: false,
         spec_hash: "h".into(),
         watchdog: StallWatchdog::new(Duration::from_secs(60), Instant::now()),
         recovery_required: false,
@@ -235,8 +252,11 @@ fn stub_handle(
         workspace: None,
         active_permit: Arc::new(Mutex::new(None)),
         supports_mid_turn: true,
-        bwrap_masked_siblings: None,
+        sandbox_plan: crate::manager::SandboxPlan::host_native(),
         partition,
+        active_model: None,
+        active_effort: None,
+        pinned_override: Default::default(),
     };
     (handle, rx)
 }
@@ -292,15 +312,9 @@ fn a_start_in_flight_refuses_another_callers_turn_before_anything_changes() {
     let run = f
         .manager
         .bindings
-        .issue(
-            &f.tess,
-            "run-bea",
-            "sess-bea",
-            0,
-            f.member_key().caller_id(),
-        )
+        .issue(&f.tess, "run-bea", "sess-bea", 0, Some(&f.member_key()))
         .unwrap();
-    assert_eq!(run.acting_for_caller_id.as_deref(), Some(f.member.as_str()));
+    assert_eq!(run.acting_for_caller_id(), Some(f.member.as_str()));
     assert_eq!(
         f.manager.bindings.acting_for_caller_id(&f.tess).as_deref(),
         Some(f.member.as_str())
@@ -448,13 +462,23 @@ fn an_autonomous_turn_resumes_only_her_wake_partitions_conversation() {
 fn a_wake_never_drains_into_or_joins_a_members_live_turn() {
     let f = Fixture::new();
     // Her runs get no mid-turn delivery at all; other agents' do.
-    let hers = f
-        .manager
-        .build_pump_hooks(&f.tess, String::new(), None, None, true);
+    let hers = f.manager.build_pump_hooks(
+        &f.tess,
+        String::new(),
+        None,
+        crate::manager::SandboxPlan::host_native(),
+        true,
+        Default::default(),
+    );
     assert!(hers.stage_mid_turn_wakes.is_none() && hers.on_mid_turn_delivered.is_none());
-    let others = f
-        .manager
-        .build_pump_hooks(&f.tess, String::new(), None, None, false);
+    let others = f.manager.build_pump_hooks(
+        &f.tess,
+        String::new(),
+        None,
+        crate::manager::SandboxPlan::host_native(),
+        false,
+        Default::default(),
+    );
     assert!(others.stage_mid_turn_wakes.is_some());
 
     // The owner's turn is running: Bea's DM waits, and nothing reaches the owner's process.
@@ -485,7 +509,7 @@ fn a_wake_never_drains_into_or_joins_a_members_live_turn() {
         .unwrap()
         .state = SessionState::Idle;
     let acquirer: crate::lifecycle::WarmPermitAcquirer =
-        Arc::new(|_, _, _, _, _, _| panic!("a drain into her process never gets this far"));
+        Arc::new(|_, _, _, _, _, _, _| panic!("a drain into her process never gets this far"));
     crate::lifecycle::drain_into_live_pump_with_acquirer(&f.manager, &f.tess, acquirer);
     assert_eq!(sent_turns(&drained(&rx)), 0);
     assert_eq!(f.queued(), ["w-1"]);
@@ -505,9 +529,14 @@ fn her_turn_end_starts_a_queued_dm_in_its_senders_partition_never_in_the_owners_
     f.manager.store.write_pending_wakes(&queue).unwrap();
     f.manager.partitions.begin_turn(&f.tess, &f.owner_key());
 
-    let hooks = f
-        .manager
-        .build_pump_hooks(&f.tess, String::new(), None, None, true);
+    let hooks = f.manager.build_pump_hooks(
+        &f.tess,
+        String::new(),
+        None,
+        crate::manager::SandboxPlan::host_native(),
+        true,
+        Default::default(),
+    );
     (hooks.on_turn_ended.expect("the hook"))(&f.tess);
 
     // The dispatch switches partitions: the owner's idle process is stopped, never sent to.
@@ -564,6 +593,7 @@ fn failover(f: &Fixture, partition: Option<PartitionKey>) -> FailoverRequest {
         rate_limit_resets_at: None,
         stop_epoch: 0,
         partition,
+        turn_override: Default::default(),
     }
 }
 
@@ -579,18 +609,9 @@ fn a_failover_serves_the_failed_runs_partition_and_never_queues_a_members_turn()
     let relaunch = f
         .manager
         .bindings
-        .issue(
-            &f.tess,
-            "run-re",
-            "sess-re",
-            0,
-            opts.partition.as_ref().and_then(PartitionKey::caller_id),
-        )
+        .issue(&f.tess, "run-re", "sess-re", 0, opts.partition.as_ref())
         .unwrap();
-    assert_eq!(
-        relaunch.acting_for_caller_id.as_deref(),
-        Some(f.owner.as_str())
-    );
+    assert_eq!(relaunch.acting_for_caller_id(), Some(f.owner.as_str()));
     f.manager.bindings.revoke(&f.tess, None);
 
     // Contended: the owner's request is never put in the shared queue, where `tess:wake`
@@ -709,6 +730,9 @@ fn wake_item(
         summary: summary.into(),
         attachment_ids: Vec::new(),
         enqueued_at_ms: now_ms(),
+        session_affinity: None,
+        model_override: None,
+        effort_override: None,
     }
 }
 

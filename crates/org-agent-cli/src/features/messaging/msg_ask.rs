@@ -1,279 +1,22 @@
 //! Asks: asking, withdrawing, answering and accepting, with their outcome fields.
 
-use org_command::{
-    Ack, Answer, Command, Example, Field, IfMatch, Kind, Refusal, Request, Status, Type,
-};
+use org_command::{Answer, Refusal, Request, Status};
 use org_proto::ask::{
     AskStatus, ChatAnswerResult, ChatAskResult, MsgWithdrawResult, MAX_SHORT_HOLD_MS,
 };
+use org_proto::attachments::MESSAGE_ATTACHMENTS_MAX;
 use org_proto::ErrorCode;
-use serde_json::{Map, Value};
+use serde_json::{json, Map, Value};
 
 use super::msg_ask_input::questions;
-use super::schema::{RECIPIENT_PRESENCE_FIELD, STRING_TYPE, WOKE_AGENTS_FIELD, WRITE_ERRORS};
-use super::{insert_delivery, message_id_for, with_ack, AskOutcomeRef};
+use super::{insert_delivery, with_ack, AskOutcomeRef};
 use crate::runtime::domain::CommandCue;
+use crate::runtime::file_transfer::resolve_attach_ids;
 use crate::runtime::input::{
-    decode_err, insert_opt, opt_bool, opt_str, opt_u64, reject_dry_run, require_str,
+    decode_err, insert_opt, opt_bool, opt_str, opt_str_list, opt_u64, reject_dry_run, require_str,
 };
+use crate::runtime::transport::command_id;
 use crate::runtime::transport::OfficeTransport;
-
-const ASK_OPTION_FIELDS: &[Field] = &[
-    Field::required("id", Type::String, "Unique option ID"),
-    Field::required("label", Type::String, "Short option label"),
-    Field::optional(
-        "description",
-        Type::String,
-        "Optional one-line option description",
-    ),
-];
-
-const ASK_OPTION_TYPE: Type = Type::Object(ASK_OPTION_FIELDS);
-
-const ASK_QUESTION_FIELDS: &[Field] = &[
-    Field::required("id", Type::String, "Unique question ID"),
-    Field::required(
-        "question_type",
-        Type::Enum(&["choice", "yes_no", "free_text"]),
-        "Question component type",
-    ),
-    Field::required("prompt", Type::String, "Question prompt text"),
-    Field::optional(
-        "options",
-        Type::List(&ASK_OPTION_TYPE),
-        "Choice options (1..=6)",
-    ),
-    Field::optional(
-        "allow_multiple",
-        Type::Boolean,
-        "Multi-select checkboxes for choice questions",
-    ),
-    Field::optional(
-        "default_value",
-        Type::String,
-        "Optional default option ID or yes/no",
-    ),
-    Field::optional(
-        "optional",
-        Type::Boolean,
-        "Whether the question may be skipped",
-    ),
-];
-
-const ASK_QUESTION_TYPE: Type = Type::Object(ASK_QUESTION_FIELDS);
-
-const MSG_ASK_INPUT: &[Field] = &[
-    Field::required(
-        "to",
-        Type::String,
-        "Recipient member ID, handle, owner, or #channel",
-    ),
-    Field::optional(
-        "body",
-        Type::String,
-        "Optional intro body (defaults to first question prompt)",
-    ),
-    Field::optional("subject", Type::String, "Optional short subject"),
-    Field::optional(
-        "questions",
-        Type::List(&ASK_QUESTION_TYPE),
-        "1 to 8 typed questions (choice, yes_no, free_text); or ask one with --prompt",
-    ),
-    Field::optional(
-        "prompt",
-        Type::String,
-        "One question's text, instead of a questions array",
-    ),
-    Field::optional(
-        "question_type",
-        Type::Enum(&["choice", "yes_no", "free_text"]),
-        "With --prompt: the question's type (default choice with --option, else free_text)",
-    ),
-    Field::optional(
-        "option",
-        Type::List(&STRING_TYPE),
-        "With --prompt: one choice, as <id> or <id>=<label> (repeat for each)",
-    ),
-    Field::optional(
-        "default_value",
-        Type::String,
-        "With --prompt: the default option ID, or yes or no",
-    ),
-    Field::optional(
-        "required",
-        Type::Boolean,
-        "True when the agent cannot continue without the answer (ADR-0020)",
-    ),
-    Field::optional(
-        "wait_ms",
-        Type::Integer,
-        "Total bounded wait duration in ms (default 600000, max 3600000)",
-    ),
-    Field::optional(
-        "hold_ms",
-        Type::Integer,
-        "Short-hold duration for this command in ms (capped at 90000)",
-    ),
-    Field::optional(
-        "blocks",
-        Type::String,
-        "Optional work ref blocked by this ask",
-    ),
-    Field::optional(
-        "approval",
-        Type::Boolean,
-        "True for a person-only approval card",
-    ),
-    Field::optional(
-        "addressed_to",
-        Type::String,
-        "Optional explicit responder member ID or handle inside a channel",
-    ),
-];
-
-const MSG_ASK_OUTPUT: &[Field] = &[
-    Field::required(
-        "status",
-        Type::Enum(&[
-            "answered",
-            "waiting",
-            "timed_out",
-            "required_pending",
-            "withdrawn",
-        ]),
-        "Current ask status after the short hold",
-    ),
-    Field::required("ask_id", Type::String, "Ask message UUIDv7"),
-    Field::required("conversation_id", Type::String, "Conversation UUIDv7"),
-    Field::required("thread_id", Type::String, "Thread root message ID"),
-    Field::required("local_seq", Type::Integer, "Local office sequence"),
-    Field::required("origin_seq", Type::Integer, "Origin office sequence"),
-    Field::optional(
-        "wait_until",
-        Type::String,
-        "RFC 3339 UTC bounded wait deadline",
-    ),
-    Field::optional(
-        "remaining_ms",
-        Type::Integer,
-        "Milliseconds left before wait_until",
-    ),
-    Field::optional(
-        "answer",
-        Type::String,
-        "Recorded answer JSON when status is answered",
-    ),
-    Field::optional(
-        "watched",
-        Type::Boolean,
-        "Whether the channel question watcher opened a watch (ADR-0024)",
-    ),
-    Field::optional(
-        "watch_not_started_reason",
-        Type::String,
-        "Why a channel watch was not opened (e.g. no_watching_model, watch_limit_reached)",
-    ),
-    Field::optional(
-        "withdrawal",
-        Type::String,
-        "Withdrawal JSON when status is withdrawn",
-    ),
-    Field::optional(
-        "defaults",
-        Type::String,
-        "Default answers JSON on non-required timeout (never populated for required asks)",
-    ),
-    Field::optional(
-        "required_notice",
-        Type::String,
-        "Wind-down notice when a required ask reaches required_pending",
-    ),
-    RECIPIENT_PRESENCE_FIELD,
-    WOKE_AGENTS_FIELD,
-];
-
-const MSG_WITHDRAW_INPUT: &[Field] = &[
-    Field::required("id", Type::String, "Ask message UUIDv7 to withdraw"),
-    Field::optional("reason", Type::String, "Optional withdrawal reason"),
-];
-
-const MSG_WITHDRAW_OUTPUT: &[Field] = &[
-    Field::required("ask_id", Type::String, "Withdrawn ask UUIDv7"),
-    Field::required("conversation_id", Type::String, "Conversation UUIDv7"),
-    Field::required("by", Type::String, "Employee UUIDv7 who withdrew the ask"),
-    Field::required("at", Type::String, "RFC 3339 UTC timestamp"),
-    Field::optional("reason", Type::String, "Optional withdrawal reason"),
-];
-
-const MSG_ACCEPT_INPUT: &[Field] = &[
-    Field::required("id", Type::String, "Handoff message ID to accept"),
-    Field::optional("reason", Type::String, "Optional acceptance note"),
-];
-
-const MSG_ACCEPT_OUTPUT: &[Field] = &[
-    Field::required("id", Type::String, "Accepted handoff message ID"),
-    Field::required("accepted_by", Type::String, "Accepting employee UUIDv7"),
-    Field::required("accepted_at", Type::String, "RFC 3339 UTC timestamp"),
-    Field::optional("reason", Type::String, "Optional acceptance note"),
-];
-
-/// The `msg ask`, `msg withdraw` and `msg accept` rows.
-pub(super) const COMMANDS: &[Command] = &[
-    Command {
-        resource: "msg",
-        verb: "ask",
-        summary: "Send structured ask (bounded wait)",
-        call: "chat.ask",
-        kind: Kind::Write {
-            ack: Ack::Committed,
-            if_match: IfMatch::No,
-        },
-        input: MSG_ASK_INPUT,
-        content_field: None,
-        output: MSG_ASK_OUTPUT,
-        errors: WRITE_ERRORS,
-        example: Example {
-            input: r#"{"to":"owner","prompt":"Target environment?","question_type":"choice","option":["dev=Dev","prod=Prod"],"default_value":"dev"}"#,
-            output: r#"{"status":"waiting","ask_id":"0193a5c0-0000-7000-8000-000000000105","conversation_id":"0193a5c0-0000-7000-8000-000000000100","thread_id":"0193a5c0-0000-7000-8000-000000000105","local_seq":5,"origin_seq":5,"wait_until":"2026-11-21T12:10:00.000Z","remaining_ms":510000,"recipient_presence":[{"member_id":"0193a5c0-0000-7000-8000-000000000002","presence":"online"}],"woke_agents":[]}"#,
-        },
-    },
-    Command {
-        resource: "msg",
-        verb: "withdraw",
-        summary: "Withdraw open structured ask",
-        call: "msg.withdraw",
-        kind: Kind::Write {
-            ack: Ack::Committed,
-            if_match: IfMatch::No,
-        },
-        input: MSG_WITHDRAW_INPUT,
-        content_field: None,
-        output: MSG_WITHDRAW_OUTPUT,
-        errors: WRITE_ERRORS,
-        example: Example {
-            input: r#"{"id":"0193a5c0-0000-7000-8000-000000000105","reason":"No longer needed"}"#,
-            output: r#"{"ask_id":"0193a5c0-0000-7000-8000-000000000105","conversation_id":"0193a5c0-0000-7000-8000-000000000100","by":"0193a5c0-0000-7000-8000-000000000004","at":"2026-11-21T12:03:00.000Z","reason":"No longer needed"}"#,
-        },
-    },
-    Command {
-        resource: "msg",
-        verb: "accept",
-        summary: "Accept a handoff addressed to you",
-        call: "msg.accept",
-        kind: Kind::Write {
-            ack: Ack::Committed,
-            if_match: IfMatch::No,
-        },
-        input: MSG_ACCEPT_INPUT,
-        content_field: None,
-        output: MSG_ACCEPT_OUTPUT,
-        errors: WRITE_ERRORS,
-        example: Example {
-            input: r#"{"id":"0193a5c0-0000-7000-8000-000000000101","reason":"Taking ownership"}"#,
-            output: r#"{"id":"0193a5c0-0000-7000-8000-000000000101","accepted_by":"0193a5c0-0000-7000-8000-000000000004","accepted_at":"2026-11-21T12:02:00.000Z","reason":"Taking ownership"}"#,
-        },
-    },
-];
 
 /// `Use when:` guidance of each `msg` command here.
 pub(super) const CUES: &[CommandCue] = &[
@@ -332,11 +75,21 @@ pub(super) fn write_msg_ask<T: OfficeTransport + ?Sized>(
     reject_dry_run(request)?;
     let to = require_str(request, "to")?;
     let questions = questions(request)?;
-    let id = message_id_for(request)?;
+    let id = command_id(request)?;
+    let wait_ms = opt_u64(request, "wait_ms")?;
+    let hold_ms = opt_u64(request, "hold_ms")?
+        .unwrap_or(MAX_SHORT_HOLD_MS)
+        .min(MAX_SHORT_HOLD_MS);
+    let attach = opt_str_list(request, "attach").unwrap_or_default();
+    let att_ids = opt_str_list(request, "attachment_id").unwrap_or_default();
+    let resolved = resolve_attach_ids(transport, &attach, &att_ids, MESSAGE_ATTACHMENTS_MAX)?;
     let mut params = Map::new();
     params.insert("id".into(), Value::String(id));
     params.insert("to".into(), Value::String(to.to_owned()));
     params.insert("questions".into(), questions);
+    if !resolved.ids.is_empty() {
+        params.insert("attachment_ids".into(), json!(resolved.ids));
+    }
     insert_opt(&mut params, "body", opt_str(request, "body"));
     insert_opt(&mut params, "subject", opt_str(request, "subject"));
     insert_opt(&mut params, "blocks", opt_str(request, "blocks"));
@@ -351,15 +104,18 @@ pub(super) fn write_msg_ask<T: OfficeTransport + ?Sized>(
     if opt_bool(request, "approval").unwrap_or(false) {
         params.insert("approval".into(), Value::Bool(true));
     }
-    if let Some(wait_ms) = opt_u64(request, "wait_ms")? {
+    if let Some(wait_ms) = wait_ms {
         params.insert("wait_ms".into(), Value::from(wait_ms));
     }
-    let hold_ms = opt_u64(request, "hold_ms")?
-        .unwrap_or(MAX_SHORT_HOLD_MS)
-        .min(MAX_SHORT_HOLD_MS);
     params.insert("hold_ms".into(), Value::from(hold_ms));
     let timeout = std::time::Duration::from_millis(hold_ms) + org_client::DEFAULT_TIMEOUT;
-    let raw = transport.call_method_with_timeout("chat.ask", Value::Object(params), timeout)?;
+    let raw = match transport.call_method_with_timeout("chat.ask", Value::Object(params), timeout) {
+        Ok(raw) => raw,
+        Err(err) => {
+            resolved.abort_staged(transport);
+            return Err(err);
+        }
+    };
     let res: ChatAskResult = serde_json::from_value(raw).map_err(|_| decode_err("chat.ask"))?;
     let mut obj = Map::new();
     obj.insert("ask_id".into(), Value::String(res.ask_id));
@@ -454,8 +210,37 @@ pub(super) fn write_msg_answer<T: OfficeTransport + ?Sized>(
             ));
         }
     }
+    let existing_att_ids = existing_answer_attachment_ids(&params)?;
+    let attach = opt_str_list(request, "attach").unwrap_or_default();
+    let att_ids = opt_str_list(request, "attachment_id").unwrap_or_default();
+    let total_att = existing_att_ids
+        .len()
+        .saturating_add(attach.len())
+        .saturating_add(att_ids.len());
+    if total_att > MESSAGE_ATTACHMENTS_MAX {
+        return Err(Refusal::new(
+            ErrorCode::TooLarge,
+            format!(
+                "At most {MESSAGE_ATTACHMENTS_MAX} attachments are allowed here (got {total_att})."
+            ),
+            "Attach fewer files and retry.",
+        ));
+    }
+    let remaining_cap = MESSAGE_ATTACHMENTS_MAX.saturating_sub(existing_att_ids.len());
+    let resolved = resolve_attach_ids(transport, &attach, &att_ids, remaining_cap)?;
+    if !resolved.ids.is_empty() {
+        let mut combined = existing_att_ids;
+        combined.extend(resolved.ids.iter().cloned());
+        params.insert("attachment_ids".into(), json!(combined));
+    }
     params.insert("ask_id".into(), Value::String(ask_id.to_owned()));
-    let raw = transport.call_method("chat.answer", Value::Object(params))?;
+    let raw = match transport.call_method("chat.answer", Value::Object(params)) {
+        Ok(raw) => raw,
+        Err(err) => {
+            resolved.abort_staged(transport);
+            return Err(err);
+        }
+    };
     let res: ChatAnswerResult =
         serde_json::from_value(raw).map_err(|_| decode_err("chat.answer"))?;
     let mut obj = Map::new();
@@ -466,6 +251,31 @@ pub(super) fn write_msg_answer<T: OfficeTransport + ?Sized>(
         Value::String(serde_json::to_string(&res.answer).unwrap_or_default()),
     );
     Ok(with_ack(Answer::completed(Value::Object(obj)), request))
+}
+
+fn existing_answer_attachment_ids(params: &Map<String, Value>) -> Result<Vec<String>, Refusal> {
+    match params.get("attachment_ids") {
+        None | Some(Value::Null) => Ok(Vec::new()),
+        Some(Value::Array(arr)) => {
+            let mut ids = Vec::with_capacity(arr.len());
+            for item in arr {
+                let Some(id) = item.as_str() else {
+                    return Err(Refusal::new(
+                        ErrorCode::InvalidRequest,
+                        "`--answer` `attachment_ids` entries must be strings.",
+                        "Pass an array of attachment UUIDv7 strings in `attachment_ids`.",
+                    ));
+                };
+                ids.push(id.to_owned());
+            }
+            Ok(ids)
+        }
+        Some(_) => Err(Refusal::new(
+            ErrorCode::InvalidRequest,
+            "`--answer` `attachment_ids` must be an array of attachment UUIDv7 strings.",
+            "Pass an array of attachment UUIDv7 strings or omit `attachment_ids`.",
+        )),
+    }
 }
 
 pub(super) fn write_msg_accept<T: OfficeTransport + ?Sized>(

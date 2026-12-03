@@ -1,6 +1,8 @@
 //! Real-binary integration tests for `agent-os` on `org-command`.
 
+use std::fs::{self, Permissions};
 use std::io::BufReader;
+use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixListener;
 use std::process::Command;
 use std::thread;
@@ -18,6 +20,7 @@ fn bin() -> Command {
         .env_remove("ORG_OFFICE_HOME")
         .env_remove("AGENT_OS_SESSION_TOKEN")
         .env_remove("AGENT_OS_AGENT_ID")
+        .env_remove("AGENT_OS_FORMAT")
         // No signed-in workspace of the account running the tests is ever picked up.
         .env("AGENT_OS_STATE_DIR", "/nonexistent/agent-os-test-state");
     cmd
@@ -234,6 +237,42 @@ fn bound_agent_os_reads_teams_and_directory_over_office_socket() {
     assert_eq!(env["data"]["handle"], "owner");
 
     server.join().unwrap();
+}
+
+#[test]
+fn a_selected_office_with_a_denied_runtime_directory_reports_permission_denied() {
+    let dir = tempfile::Builder::new()
+        .prefix("aos-denied")
+        .tempdir()
+        .unwrap();
+    let office_sockets = dir.path().join("o");
+    fs::create_dir(&office_sockets).unwrap();
+    let permissions = fs::metadata(dir.path()).unwrap().permissions();
+    fs::set_permissions(dir.path(), Permissions::from_mode(0o600)).unwrap();
+    let access = fs::metadata(&office_sockets);
+    // An elevated test account may traverse the directory despite its mode.
+    let output = access.is_err().then(|| {
+        bin()
+            .arg("whoami")
+            .env("AGENT_OS_OFFICE", "0193a5c0-0000-7000-8000-0000000000aa")
+            .env("AGENT_OS_RUNTIME_DIR", dir.path())
+            .env("AGENT_OS_SESSION_TOKEN", "session-token-fixture")
+            .output()
+    });
+    fs::set_permissions(dir.path(), permissions).unwrap();
+    let Some(output) = output else {
+        return;
+    };
+    assert_eq!(
+        access.unwrap_err().kind(),
+        std::io::ErrorKind::PermissionDenied
+    );
+    let output = output.unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let envelope: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(envelope["error"]["code"], "unavailable");
+    let hint = envelope["error"]["hint"].as_str().unwrap();
+    assert!(hint.contains("session sandbox"), "{envelope}");
 }
 
 #[test]
@@ -661,7 +700,8 @@ fn session_inspect_grant_list_who_and_run_binding_refusals() {
                                 }
                             },
                             "accepted_commands_count": 2,
-                            "spec_hash": "0123456789abcdef"
+                            "spec_hash": "0123456789abcdef",
+                            "presence": "busy"
                         })),
                         waiting_messages: None,
                     },
@@ -691,7 +731,7 @@ fn session_inspect_grant_list_who_and_run_binding_refusals() {
                                 "owner": false,
                                 "agent_status": "active",
                                 "role_title": "Engineer",
-                                "presence": "working",
+                                "presence": "busy",
                                 "teams": []
                             }]
                         })),
@@ -799,4 +839,463 @@ fn session_inspect_grant_list_who_and_run_binding_refusals() {
     assert_eq!(env["error"]["code"], "not_authorized");
 
     server.join().unwrap();
+}
+
+#[test]
+fn task_223_offline_builtin_skills_unbound_and_fail_closed_without_flag() {
+    // 1. Unbound `skill list --offline` succeeds without any office binding or socket.
+    let list = bin().args(["skill", "list", "--offline"]).output().unwrap();
+    assert_eq!(
+        list.status.code(),
+        Some(0),
+        "stdout={} stderr={}",
+        String::from_utf8_lossy(&list.stdout),
+        String::from_utf8_lossy(&list.stderr)
+    );
+    let env: Value = serde_json::from_slice(&list.stdout).unwrap();
+    assert_eq!(env["ok"], true);
+    assert_eq!(env["data"]["mode"], "offline_builtin_only");
+    assert_eq!(env["data"]["org_skills_included"], false);
+    assert!(env["data"]["caveat"]
+        .as_str()
+        .is_some_and(|c| !c.is_empty() && c.to_ascii_lowercase().contains("organization")));
+    assert_eq!(env["meta"]["total"], org_agent_cli::SKILL_INDEX.len());
+    let skills = env["data"]["skills"].as_array().unwrap();
+    assert_eq!(skills.len(), org_agent_cli::SKILL_INDEX.len().min(20));
+    assert_eq!(skills[0]["key"], "agent-os-basics");
+    assert_eq!(skills[0]["source"], "built_in");
+
+    // 2. Category filtering, pagination, and YAML format work offline.
+    let filtered = bin()
+        .args([
+            "skill",
+            "list",
+            "--offline",
+            "--category",
+            "product_guide",
+            "--limit",
+            "2",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(filtered.status.code(), Some(0));
+    let fenv: Value = serde_json::from_slice(&filtered.stdout).unwrap();
+    assert_eq!(fenv["data"]["mode"], "offline_builtin_only");
+    assert_eq!(fenv["data"]["org_skills_included"], false);
+    assert_eq!(fenv["data"]["skills"].as_array().unwrap().len(), 2);
+    assert_eq!(fenv["meta"]["next_cursor"], "2");
+    assert!(fenv["meta"]["total"].as_u64().unwrap() >= 2);
+
+    let yaml = bin()
+        .args([
+            "skill",
+            "list",
+            "--offline",
+            "--category",
+            "chief_of_staff",
+            "--format",
+            "yaml",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(yaml.status.code(), Some(0));
+    let yaml_text = String::from_utf8(yaml.stdout).unwrap();
+    assert!(
+        yaml_text.contains("mode: offline_builtin_only"),
+        "{yaml_text}"
+    );
+    assert!(
+        yaml_text.contains("org_skills_included: false"),
+        "{yaml_text}"
+    );
+    assert!(yaml_text.contains("key: tess-workflows"), "{yaml_text}");
+
+    let bad_cat = bin()
+        .args(["skill", "list", "--offline", "--category", "invalid-cat"])
+        .output()
+        .unwrap();
+    assert_eq!(bad_cat.status.code(), Some(2));
+    let benv: Value = serde_json::from_slice(&bad_cat.stdout).unwrap();
+    assert_eq!(benv["ok"], false);
+    assert_eq!(benv["error"]["code"], "invalid_request");
+
+    // 3. Unbound `skill read --offline --name <valid>` returns body + explicit partial-scope metadata.
+    let read = bin()
+        .args(["skill", "read", "--offline", "--name", "agent-os-basics"])
+        .output()
+        .unwrap();
+    assert_eq!(
+        read.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&read.stdout)
+    );
+    let renv: Value = serde_json::from_slice(&read.stdout).unwrap();
+    assert_eq!(renv["ok"], true);
+    assert_eq!(renv["data"]["key"], "agent-os-basics");
+    assert_eq!(renv["data"]["source"], "built_in");
+    assert_eq!(renv["data"]["mode"], "offline_builtin_only");
+    assert_eq!(renv["data"]["org_skills_included"], false);
+    assert!(renv["data"]["caveat"]
+        .as_str()
+        .is_some_and(|c| !c.is_empty()));
+    assert!(renv["data"]["body_markdown"]
+        .as_str()
+        .is_some_and(|body| !body.trim().is_empty()));
+
+    // 4. Unknown skill name in offline mode returns clean NotFound with helpful hint.
+    let missing = bin()
+        .args(["skill", "read", "--offline", "--name", "does-not-exist"])
+        .output()
+        .unwrap();
+    assert_eq!(missing.status.code(), Some(1));
+    let menv: Value = serde_json::from_slice(&missing.stdout).unwrap();
+    assert_eq!(menv["ok"], false);
+    assert_eq!(menv["error"]["code"], "not_found");
+    assert!(menv["error"]["hint"]
+        .as_str()
+        .unwrap()
+        .contains("skill list --offline"));
+
+    // 5. Unbound `skill list` and `skill read` without `--offline` fail closed with helpful hints.
+    for args in [
+        &["skill", "list"][..],
+        &["skill", "read", "--name", "agent-os-basics"],
+    ] {
+        let out = bin().args(args).output().unwrap();
+        assert_eq!(out.status.code(), Some(1), "{args:?}");
+        let env: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(env["ok"], false);
+        assert_eq!(env["error"]["code"], "not_authorized");
+        let hint = env["error"]["hint"].as_str().unwrap();
+        assert!(
+            hint.contains("--offline") && hint.contains("agent-os login"),
+            "{args:?}: {hint}"
+        );
+    }
+}
+
+fn spawn_mock_skill_office(sock: &std::path::Path, connections: usize) -> thread::JoinHandle<()> {
+    use org_proto::processes::{
+        SkillCategoryWire, SkillList, SkillListResult, SkillRead, SkillReadResult, SkillSummaryWire,
+    };
+
+    let listener = UnixListener::bind(sock).unwrap();
+    thread::spawn(move || {
+        for _ in 0..connections {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            while let Ok(Some(line)) = frame::read_line(&mut reader) {
+                let req: Request = serde_json::from_slice(&line).unwrap();
+                let resp = if req.is::<Hello>() {
+                    let hello: HelloResult = serde_json::from_value(serde_json::json!({
+                        "api_version": 2,
+                        "server_version": "test",
+                        "capabilities": []
+                    }))
+                    .unwrap();
+                    Response::ok::<Hello>(req.id, &hello).unwrap()
+                } else if req.is::<SkillList>() {
+                    Response::ok::<SkillList>(
+                        req.id,
+                        &SkillListResult {
+                            skills: vec![
+                                SkillSummaryWire {
+                                    key: "agent-os-basics".into(),
+                                    title: "Using agent-os".into(),
+                                    description: "Basics".into(),
+                                    source: "built_in".into(),
+                                    category: Some(SkillCategoryWire::Workflow),
+                                },
+                                SkillSummaryWire {
+                                    key: "org-deploy-runbook".into(),
+                                    title: "Org Deploy Runbook".into(),
+                                    description: "Live org-pushed deploy guide.".into(),
+                                    source: "organization".into(),
+                                    category: Some(SkillCategoryWire::Workflow),
+                                },
+                            ],
+                        },
+                    )
+                    .unwrap()
+                } else if req.is::<SkillRead>() {
+                    Response::ok::<SkillRead>(
+                        req.id,
+                        &SkillReadResult {
+                            key: "org-deploy-runbook".into(),
+                            title: "Org Deploy Runbook".into(),
+                            description: "Live org-pushed deploy guide.".into(),
+                            source: "organization".into(),
+                            category: Some(SkillCategoryWire::Workflow),
+                            body_markdown: "# Org Deploy\nRun smoke checks.".into(),
+                        },
+                    )
+                    .unwrap()
+                } else {
+                    panic!("unexpected method: {}", req.method);
+                };
+                frame::write_message(&mut stream, &resp).unwrap();
+            }
+        }
+    })
+}
+
+#[test]
+fn task_223_bound_online_skill_parity_unchanged() {
+    let dir = tempfile::Builder::new()
+        .prefix("aos-skl")
+        .tempdir()
+        .unwrap();
+    let sock = dir.path().join("office.sock");
+    let server = spawn_mock_skill_office(&sock, 2);
+
+    let online_list = bin()
+        .args(["skill", "list"])
+        .env("AGENT_OS_SOCKET", &sock)
+        .env("AGENT_OS_SESSION_TOKEN", "session-token-fixture")
+        .output()
+        .unwrap();
+    assert_eq!(online_list.status.code(), Some(0));
+    let env: Value = serde_json::from_slice(&online_list.stdout).unwrap();
+    assert_eq!(env["ok"], true);
+    let items = env["data"].as_array().expect("online list stays an array");
+    assert_eq!(items.len(), 2);
+    assert_eq!(items[1]["key"], "org-deploy-runbook");
+    assert_eq!(items[1]["source"], "organization");
+
+    let online_read = bin()
+        .args(["skill", "read", "--name", "org-deploy-runbook"])
+        .env("AGENT_OS_SOCKET", &sock)
+        .env("AGENT_OS_SESSION_TOKEN", "session-token-fixture")
+        .output()
+        .unwrap();
+    assert_eq!(online_read.status.code(), Some(0));
+    let env: Value = serde_json::from_slice(&online_read.stdout).unwrap();
+    assert_eq!(env["data"]["key"], "org-deploy-runbook");
+    assert_eq!(env["data"]["source"], "organization");
+    assert!(env["data"].get("mode").is_none());
+    assert!(env["data"].get("org_skills_included").is_none());
+    assert!(env["data"].get("caveat").is_none());
+
+    server.join().unwrap();
+}
+
+#[test]
+fn task_223_bound_explicit_offline_bypasses_socket_and_preserves_scope() {
+    let dir = tempfile::Builder::new()
+        .prefix("aos-skl")
+        .tempdir()
+        .unwrap();
+    // Unbound/missing socket path with session token set: explicit `--offline` must never dial it.
+    let dead_sock = dir.path().join("closed-office.sock");
+
+    let bound_offline_list = bin()
+        .args(["skill", "list", "--offline"])
+        .env("AGENT_OS_SOCKET", &dead_sock)
+        .env("AGENT_OS_SESSION_TOKEN", "session-token-fixture")
+        .output()
+        .unwrap();
+    assert_eq!(bound_offline_list.status.code(), Some(0));
+    let env: Value = serde_json::from_slice(&bound_offline_list.stdout).unwrap();
+    assert_eq!(env["data"]["mode"], "offline_builtin_only");
+    assert_eq!(env["data"]["org_skills_included"], false);
+    assert!(env["data"]["caveat"]
+        .as_str()
+        .is_some_and(|c| !c.is_empty()));
+
+    let bound_offline_read = bin()
+        .args([
+            "skill",
+            "read",
+            "--offline",
+            "--name",
+            "agent-os-basics",
+            "--fields",
+            "key,body_markdown",
+        ])
+        .env("AGENT_OS_SOCKET", &dead_sock)
+        .env("AGENT_OS_SESSION_TOKEN", "session-token-fixture")
+        .output()
+        .unwrap();
+    assert_eq!(bound_offline_read.status.code(), Some(0));
+    let env: Value = serde_json::from_slice(&bound_offline_read.stdout).unwrap();
+    assert_eq!(env["data"]["key"], "agent-os-basics");
+    assert_eq!(env["data"]["mode"], "offline_builtin_only");
+    assert_eq!(env["data"]["org_skills_included"], false);
+    assert!(env["data"]["caveat"]
+        .as_str()
+        .is_some_and(|c| !c.is_empty()));
+}
+
+#[test]
+fn task_212_agent_os_format_precedence_and_json_before_after_subcommand() {
+    // 1. AGENT_OS_FORMAT=yaml shapes offline context and offline skill list.
+    let yaml_ctx = bin()
+        .args(["context", "--offline"])
+        .env("AGENT_OS_FORMAT", " yaml ")
+        .output()
+        .unwrap();
+    assert_eq!(yaml_ctx.status.code(), Some(0));
+    let yaml_text = String::from_utf8(yaml_ctx.stdout).unwrap();
+    assert!(yaml_text.starts_with("ok: true\n"), "{yaml_text}");
+
+    let compact_ctx = bin()
+        .args(["context", "--offline"])
+        .env("AGENT_OS_FORMAT", "COMPACT")
+        .output()
+        .unwrap();
+    assert_eq!(compact_ctx.status.code(), Some(0));
+    let compact_text = String::from_utf8(compact_ctx.stdout).unwrap();
+    assert!(!compact_text.starts_with('{'), "{compact_text}");
+
+    // 2. Explicit --json before OR after subcommand overrides AGENT_OS_FORMAT=yaml.
+    for args in [
+        &["--json", "context", "--offline"][..],
+        &["context", "--offline", "--json"],
+        &["--json", "skill", "list", "--offline"],
+        &["skill", "list", "--offline", "--json"],
+    ] {
+        let out = bin()
+            .args(args)
+            .env("AGENT_OS_FORMAT", "yaml")
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(0), "{args:?}");
+        let env: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(env["ok"], true, "{args:?}");
+    }
+
+    // 3. Explicit --format overrides AGENT_OS_FORMAT (even an invalid one).
+    let override_bad = bin()
+        .args(["context", "--offline", "--format", "yaml"])
+        .env("AGENT_OS_FORMAT", "invalid-format")
+        .output()
+        .unwrap();
+    assert_eq!(override_bad.status.code(), Some(0));
+    assert!(String::from_utf8(override_bad.stdout)
+        .unwrap()
+        .starts_with("ok: true\n"));
+
+    // 4. Invalid AGENT_OS_FORMAT without explicit CLI flag exits 2 cleanly.
+    let bad_env = bin()
+        .args(["context", "--offline"])
+        .env("AGENT_OS_FORMAT", "table")
+        .output()
+        .unwrap();
+    assert_eq!(bad_env.status.code(), Some(2));
+    let env: Value = serde_json::from_slice(&bad_env.stdout).unwrap();
+    assert_eq!(env["ok"], false);
+    assert_eq!(env["error"]["code"], "invalid_request");
+    assert!(env["error"]["message"]
+        .as_str()
+        .is_some_and(|m| m.contains("AGENT_OS_FORMAT")));
+
+    // 5. `--input-json` carries structured JSON input cleanly alongside `--json` output.
+    let input_json = bin()
+        .args([
+            "--json",
+            "skill",
+            "list",
+            "--input-json",
+            r#"{"offline":true,"category":"chief_of_staff"}"#,
+        ])
+        .env("AGENT_OS_FORMAT", "yaml")
+        .output()
+        .unwrap();
+    assert_eq!(input_json.status.code(), Some(0));
+    let env: Value = serde_json::from_slice(&input_json.stdout).unwrap();
+    assert_eq!(env["ok"], true);
+    assert_eq!(env["data"]["mode"], "offline_builtin_only");
+
+    // 6. P1-5: lifecycle verbs (`login`, `whoami`, `logout`, `exec`) and `session attach` accept
+    //    bare `--json` before OR after the verb (exit 0 for help, exit 1 when unbound/offline —
+    //    never exit 2 unknown-flag usage error).
+    for help_args in [
+        &["--json", "whoami", "--help"][..],
+        &["whoami", "--json", "--help"],
+        &["--json", "logout", "--help"],
+        &["logout", "--json", "--help"],
+        &["--json", "login", "--help"],
+        &["login", "--json", "--help"],
+        &["--json", "exec", "--help"],
+        &["exec", "--json", "--help"],
+        &["--json", "session", "attach", "--help"],
+        &["session", "attach", "--json", "--help"],
+    ] {
+        let out = bin().args(help_args).output().unwrap();
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{help_args:?}: {}",
+            String::from_utf8_lossy(&out.stdout)
+        );
+    }
+
+    let tmp_cwd = tempfile::tempdir().unwrap();
+    let dead_sock = tmp_cwd.path().join("no-office.sock");
+    for unbound_args in [
+        &["--json", "whoami"][..],
+        &["whoami", "--json"],
+        &["--json", "logout"],
+        &["logout", "--json"],
+        &[
+            "--json",
+            "login",
+            "--as",
+            "@ada",
+            "--socket",
+            dead_sock.to_str().unwrap(),
+        ],
+        &[
+            "login",
+            "--as",
+            "@ada",
+            "--socket",
+            dead_sock.to_str().unwrap(),
+            "--json",
+        ],
+        &[
+            "--json",
+            "exec",
+            "--as",
+            "@ada",
+            "--socket",
+            dead_sock.to_str().unwrap(),
+            "--",
+            "echo",
+            "--json",
+        ],
+        &[
+            "exec",
+            "--as",
+            "@ada",
+            "--socket",
+            dead_sock.to_str().unwrap(),
+            "--json",
+            "--",
+            "echo",
+            "--json",
+        ],
+        &["--json", "session", "attach"],
+        &["session", "attach", "--json"],
+    ] {
+        let out = bin()
+            .args(unbound_args)
+            .current_dir(tmp_cwd.path())
+            .env("XDG_STATE_HOME", tmp_cwd.path().join("state"))
+            .output()
+            .unwrap();
+        assert_eq!(
+            out.status.code(),
+            Some(1),
+            "{unbound_args:?} must fail with refusal (1), not usage (2): {}",
+            String::from_utf8_lossy(&out.stdout)
+        );
+        let env: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(env["ok"], false, "{unbound_args:?}");
+        assert_ne!(
+            env["error"]["code"], "invalid_request",
+            "{unbound_args:?}: {env}"
+        );
+    }
 }

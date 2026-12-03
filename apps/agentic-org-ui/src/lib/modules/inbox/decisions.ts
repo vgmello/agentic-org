@@ -4,7 +4,7 @@ import { sender, workApi } from '$lib/modules/work';
 import { workItemsApi } from '$lib/modules/workitems/api';
 import { taskHref } from '$lib/modules/workitems/present';
 import type { Priority, Severity } from '$lib/modules/workitems/types';
-import { areaCapability } from '$lib/platform/shell/capabilities';
+import { areaCapability } from '$lib/platform/workspace/capabilities';
 import { inboxApi } from './api';
 import type { SpotlightDecision } from './spotlight';
 
@@ -27,6 +27,13 @@ async function executeInboxDecision(
 				choice: decision.secondaryAction.choiceId
 			});
 			return { message: `Recorded “${decision.secondaryAction.label}”.` };
+		}
+		if (
+			decision.secondaryAction?.kind === 'open_work' &&
+			inboxItem.open?.path &&
+			!/^\/work\/[^/?#]+/.test(inboxItem.open.path)
+		) {
+			return { message: '', navigateTo: inboxItem.open.path };
 		}
 		return { message: '', navigateTo: decision.detailHref };
 	}

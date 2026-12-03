@@ -55,7 +55,7 @@ fn hq() -> OfficeInfo {
         organization_id: "01M6WEQ98NHCE6ZVZWJGWQAJT3".into(),
         name: "HQ".into(),
         role: OfficeRole::Hq,
-        host: "This Mac".into(),
+        host: "This computer".into(),
         endpoint: Some("/tmp/o1/run/3RXF2NS0SH83.sock".into()),
         status: OfficeStatus::Active,
         status_reason: None,
@@ -184,10 +184,10 @@ fn unknown_error_code_and_unknown_fields_are_tolerated() {
 
 #[test]
 fn hello_and_list_wire_shapes() {
-    let hello = HelloResult::host("0.0.0", "This Mac");
+    let hello = HelloResult::host("0.0.0", "This computer");
     let v = serde_json::to_value(Response::ok::<Hello>(1, &hello).unwrap()).unwrap();
     assert_eq!(v["result"]["api_version"], 1);
-    assert_eq!(v["result"]["host"], "This Mac");
+    assert_eq!(v["result"]["host"], "This computer");
     assert!(v["result"].get("office").is_none());
 
     let list = ListOrganizationsResult {
@@ -453,23 +453,23 @@ fn hello_constructors_fill_every_field() {
         office: hq(),
     };
     assert_eq!(
-        HelloResult::host("1.2.3", "This Mac"),
+        HelloResult::host("1.2.3", "This computer"),
         HelloResult {
             api_version: API_VERSION,
             server_version: "1.2.3".into(),
-            host: "This Mac".into(),
+            host: "This computer".into(),
             office: None,
             capabilities: vec![],
             instance_id: None,
         }
     );
     assert_eq!(
-        HelloResult::office("1.2.3", "This Mac", identity.clone())
+        HelloResult::office("1.2.3", "This computer", identity.clone())
             .with_capabilities(vec!["x.y".into()]),
         HelloResult {
             api_version: API_VERSION,
             server_version: "1.2.3".into(),
-            host: "This Mac".into(),
+            host: "This computer".into(),
             office: Some(identity),
             capabilities: vec!["x.y".into()],
             instance_id: None,
@@ -481,7 +481,7 @@ fn hello_constructors_fill_every_field() {
 fn office_server_hello_carries_its_identity() {
     let hello = HelloResult::office(
         "0.0.0",
-        "This Mac",
+        "This computer",
         OfficeHello {
             organization_name: "Acme".into(),
             office: hq(),
@@ -496,7 +496,7 @@ fn office_server_hello_carries_its_identity() {
 
 #[test]
 fn office_fields_default_and_tolerate_unknown_values() {
-    let minimal = json!({"id": "o", "organization_id": "g", "name": "HQ", "host": "This Mac"});
+    let minimal = json!({"id": "o", "organization_id": "g", "name": "HQ", "host": "This computer"});
     let o: OfficeInfo = serde_json::from_value(minimal).unwrap();
     assert_eq!(o.role, OfficeRole::Unknown);
     assert_eq!(o.status, OfficeStatus::Unknown);
@@ -538,7 +538,7 @@ fn office_status_reason_and_next_restart_round_trip_and_are_omitted_when_absent(
         v,
         json!({"id": "01M6WGY1WJCC503RXF2NS0SH83",
             "organization_id": "01M6WEQ98NHCE6ZVZWJGWQAJT3", "name": "HQ", "role": "hq",
-            "host": "This Mac", "status": "offline", "status_reason": "crashed",
+            "host": "This computer", "status": "offline", "status_reason": "crashed",
             "next_restart_at": "2026-11-08T02:10:04.000Z"})
     );
     assert_eq!(
@@ -563,7 +563,7 @@ fn office_status_reason_and_next_restart_round_trip_and_are_omitted_when_absent(
 fn an_office_from_an_older_server_without_the_new_fields_still_decodes() {
     let old = json!({"id": "01M6WGY1WJCC503RXF2NS0SH83",
         "organization_id": "01M6WEQ98NHCE6ZVZWJGWQAJT3", "name": "HQ", "role": "hq",
-        "host": "This Mac", "endpoint": "/tmp/o1/run/3RXF2NS0SH83.sock", "status": "active"});
+        "host": "This computer", "endpoint": "/tmp/o1/run/3RXF2NS0SH83.sock", "status": "active"});
     let o: OfficeInfo = serde_json::from_value(old).unwrap();
     assert_eq!(o, hq());
     assert_eq!(o.status_reason, None);
@@ -627,7 +627,7 @@ fn office_status_changed_event_wire_shape() {
         json!({"event": "office.status_changed", "seq": 7, "data": {"office": {
             "id": "01M6WGY1WJCC503RXF2NS0SH83",
             "organization_id": "01M6WEQ98NHCE6ZVZWJGWQAJT3", "name": "HQ", "role": "hq",
-            "host": "This Mac", "status": "offline", "status_reason": "crashed",
+            "host": "This computer", "status": "offline", "status_reason": "crashed",
             "next_restart_at": "2026-11-08T02:10:04.000Z"}}})
     );
     match serde_json::from_str::<ServerMessage>(&line).unwrap() {
@@ -925,6 +925,8 @@ fn commands_carry_command_ids_and_expected_versions() {
         &CommandAccepted {
             status: CommandStatus::Committed,
             position: Some(Position { epoch: 1, seq: 10 }),
+            id: None,
+            owner_team_id: None,
         },
     )
     .unwrap();
@@ -935,6 +937,8 @@ fn commands_carry_command_ids_and_expected_versions() {
     let queued = CommandAccepted {
         status: CommandStatus::Queued,
         position: None,
+        id: None,
+        owner_team_id: None,
     };
     let v = serde_json::to_value(queued).unwrap();
     assert_eq!(v["status"], "queued");
@@ -1062,7 +1066,6 @@ fn profile() -> AgentProfile {
         runtime: AgentRuntime::ClaudeCode,
         model: None,
         run_mode: None,
-        schedule: None,
         home: Some("/Users/me/agents/river".into()),
         messaging_name: "river".into(),
         status: AgentStatus::Active,
@@ -1101,6 +1104,9 @@ fn agent_runtime_and_status_tolerate_values_from_a_newer_build() {
         (json!("claude_code"), AgentRuntime::ClaudeCode),
         (json!("codex"), AgentRuntime::Codex),
         (json!("antigravity"), AgentRuntime::Antigravity),
+        (json!("gemini"), AgentRuntime::Gemini),
+        (json!("kimi"), AgentRuntime::Kimi),
+        (json!("pi"), AgentRuntime::Pi),
         (json!({"other": "zed"}), AgentRuntime::Other("zed".into())),
         (json!("some_future_runtime"), AgentRuntime::Unknown),
     ] {
@@ -1572,36 +1578,24 @@ fn member_offboard_params_are_pinned() {
 }
 
 #[test]
-fn run_mode_and_schedule_wire_shapes_are_pinned() {
-    let scheduled = AgentProfile {
+fn run_mode_wire_shapes_are_pinned() {
+    let on_call = AgentProfile {
         model: Some("claude-sonnet-5-5".into()),
-        run_mode: Some(RunMode::Scheduled),
-        schedule: Some(Schedule {
-            spec: "weekdays at 9".into(),
-            time_zone: "Europe/Lisbon".into(),
-        }),
+        run_mode: Some(RunMode::OnCall),
         ..profile()
     };
-    let v = serde_json::to_value(&scheduled).unwrap();
+    let v = serde_json::to_value(&on_call).unwrap();
     assert_eq!(v["model"], "claude-sonnet-5-5");
-    assert_eq!(v["run_mode"], "scheduled");
-    assert_eq!(
-        v["schedule"],
-        json!({"spec": "weekdays at 9", "time_zone": "Europe/Lisbon"})
-    );
-    assert_eq!(
-        serde_json::from_value::<AgentProfile>(v).unwrap(),
-        scheduled
-    );
-    // Not set: nothing on the wire, and an older record reads as None.
+    assert_eq!(v["run_mode"], "on_call");
+    assert_eq!(serde_json::from_value::<AgentProfile>(v).unwrap(), on_call);
+    // Not set: nothing on the wire, and a record without them reads as None.
     let v = serde_json::to_value(profile()).unwrap();
-    for key in ["model", "run_mode", "schedule", "offboarded_at"] {
+    for key in ["model", "run_mode", "offboarded_at"] {
         assert!(v.get(key).is_none(), "{key} was sent for a plain agent");
     }
     for (wire, want) in [
         ("always_on", RunMode::AlwaysOn),
         ("on_call", RunMode::OnCall),
-        ("scheduled", RunMode::Scheduled),
     ] {
         assert_eq!(serde_json::to_value(want).unwrap(), json!(wire));
         assert_eq!(
@@ -1648,11 +1642,7 @@ fn set_run_mode_and_the_new_update_fields_are_pinned() {
             command_id: "01C".into(),
             member_id: "a1".into(),
             expected_version: 3,
-            run_mode: Some(RunMode::Scheduled),
-            schedule: Some(Schedule {
-                spec: "daily at 6".into(),
-                time_zone: "UTC".into(),
-            }),
+            run_mode: Some(RunMode::OnCall),
         },
     )
     .unwrap();
@@ -1660,21 +1650,9 @@ fn set_run_mode_and_the_new_update_fields_are_pinned() {
         set.params,
         json!({
             "command_id": "01C", "member_id": "a1", "expected_version": 3,
-            "run_mode": "scheduled", "schedule": {"spec": "daily at 6", "time_zone": "UTC"},
+            "run_mode": "on_call",
         })
     );
-    let always = Request::new::<MemberSetRunMode>(
-        2,
-        &MemberSetRunModeParams {
-            command_id: "01C".into(),
-            member_id: "a1".into(),
-            expected_version: 4,
-            run_mode: Some(RunMode::AlwaysOn),
-            schedule: None,
-        },
-    )
-    .unwrap();
-    assert!(always.params.get("schedule").is_none());
     // Left out = "not office-run": a person starts the agent.
     let cleared = Request::new::<MemberSetRunMode>(
         3,
@@ -1683,7 +1661,6 @@ fn set_run_mode_and_the_new_update_fields_are_pinned() {
             member_id: "a1".into(),
             expected_version: 5,
             run_mode: None,
-            schedule: None,
         },
     )
     .unwrap();
@@ -1749,32 +1726,6 @@ fn a_member_carries_when_hq_created_it_and_older_records_without_it_still_read()
         .unwrap()
         .get("created_at")
         .is_none());
-}
-
-#[test]
-fn schedule_limits_are_pinned() {
-    assert_eq!(AGENT_TIME_ZONE_MAX_CHARS, 64);
-}
-
-#[test]
-fn a_schedule_missing_a_field_still_reads_so_a_newer_writer_cannot_break_older_readers() {
-    let schedule: Schedule = serde_json::from_value(json!({"time_zone": "UTC"})).unwrap();
-    assert_eq!(schedule.spec, "");
-    let schedule: Schedule = serde_json::from_value(json!({"spec": "daily", "future": 1})).unwrap();
-    assert_eq!(schedule.time_zone, "");
-    // Inside a whole member too.
-    let profile: AgentProfile = serde_json::from_value(json!({
-        "role": "r", "title": "t", "runtime": "codex", "messaging_name": "x",
-        "status": "active", "run_mode": "scheduled", "schedule": {},
-    }))
-    .unwrap();
-    assert_eq!(
-        profile.schedule,
-        Some(Schedule {
-            spec: String::new(),
-            time_zone: String::new()
-        })
-    );
 }
 
 #[test]
@@ -1938,11 +1889,6 @@ fn project_and_area_wire_names_and_limits_are_pinned() {
         (ProjectCreate::METHOD, "project.create"),
         (ProjectUpdate::METHOD, "project.update"),
         (ProjectArchive::METHOD, "project.archive"),
-        (AreaCreate::METHOD, "area.create"),
-        (AreaRename::METHOD, "area.rename"),
-        (AreaSetTeam::METHOD, "area.set_team"),
-        (AreaSetLead::METHOD, "area.set_lead"),
-        (AreaDelete::METHOD, "area.delete"),
     ];
     for (got, want) in names {
         assert_eq!(got, want);
@@ -2171,7 +2117,6 @@ fn project_and_area_commands_are_pinned() {
     pin_params::<ProjectCreate>(
         &ProjectCreateParams {
             command_id: "01C".into(),
-            project_id: "p1".into(),
             name: "Checkout".into(),
             key: Some("chk".into()),
             description: None,
@@ -2185,12 +2130,11 @@ fn project_and_area_commands_are_pinned() {
             integration_branch: None,
             slug: None,
             owner_team_id: None,
-            create_team_id: None,
             parent_team_id: None,
             contributing_team_ids: vec![],
         },
         json!({
-            "command_id": "01C", "project_id": "p1", "name": "Checkout", "key": "chk",
+            "command_id": "01C", "name": "Checkout", "key": "chk",
             "teams": [{"project_team_id": "pt1", "team_id": "t1"}],
             "general_area_id": "ar1", "repo": {"new_local": {}}
         }),
@@ -2198,7 +2142,6 @@ fn project_and_area_commands_are_pinned() {
     pin_params::<ProjectCreate>(
         &ProjectCreateParams {
             command_id: "01C".into(),
-            project_id: "p2".into(),
             name: "Billing".into(),
             key: None,
             description: Some("Invoices.".into()),
@@ -2211,12 +2154,11 @@ fn project_and_area_commands_are_pinned() {
             integration_branch: Some("v1".into()),
             slug: None,
             owner_team_id: None,
-            create_team_id: None,
             parent_team_id: None,
             contributing_team_ids: vec![],
         },
         json!({
-            "command_id": "01C", "project_id": "p2", "name": "Billing",
+            "command_id": "01C", "name": "Billing",
             "description": "Invoices.", "general_area_id": "ar9", "general_area_name": "Core",
             "repo": {"existing_local": {"path": "/Users/me/src/billing"}},
             "integration_branch": "v1"
@@ -2225,7 +2167,7 @@ fn project_and_area_commands_are_pinned() {
     // A repository kind this server doesn't know can't be read: the command is refused.
     let request: Request = serde_json::from_value(json!({
         "id": 1, "method": "project.create", "params": {
-            "command_id": "c", "project_id": "p", "name": "n", "general_area_id": "a",
+            "command_id": "c", "name": "n", "general_area_id": "a",
             "repo": {"new_github": {"owner": "acme"}}
         }
     }))
@@ -2279,68 +2221,14 @@ fn project_and_area_commands_are_pinned() {
         },
         json!({"command_id": "01C", "project_team_id": "pt1", "expected_version": 1}),
     );
-    pin_params::<AreaCreate>(
-        &AreaCreateParams {
-            command_id: "01C".into(),
-            area_id: "ar2".into(),
-            project_id: "p1".into(),
-            name: "Payments".into(),
-            team_id: Some("t1".into()),
-            lead_member_id: Some("a1".into()),
-        },
-        json!({
-            "command_id": "01C", "area_id": "ar2", "project_id": "p1", "name": "Payments",
-            "team_id": "t1", "lead_member_id": "a1"
-        }),
-    );
-    pin_params::<AreaRename>(
-        &AreaRenameParams {
-            command_id: "01C".into(),
-            area_id: "ar1".into(),
-            expected_version: 1,
-            name: "Core".into(),
-        },
-        json!({"command_id": "01C", "area_id": "ar1", "expected_version": 1, "name": "Core"}),
-    );
-    pin_params::<AreaSetTeam>(
-        &AreaSetTeamParams {
-            command_id: "01C".into(),
-            area_id: "ar1".into(),
-            expected_version: 2,
-            team_id: None,
-        },
-        json!({"command_id": "01C", "area_id": "ar1", "expected_version": 2}),
-    );
-    pin_params::<AreaSetLead>(
-        &AreaSetLeadParams {
-            command_id: "01C".into(),
-            area_id: "ar1".into(),
-            expected_version: 2,
-            lead_member_id: Some("a2".into()),
-        },
-        json!({
-            "command_id": "01C", "area_id": "ar1", "expected_version": 2,
-            "lead_member_id": "a2"
-        }),
-    );
-    pin_params::<AreaDelete>(
-        &AreaDeleteParams {
-            command_id: "01C".into(),
-            area_id: "ar2".into(),
-            expected_version: 3,
-            move_open_to_area_id: "ar1".into(),
-        },
-        json!({
-            "command_id": "01C", "area_id": "ar2", "expected_version": 3,
-            "move_open_to_area_id": "ar1"
-        }),
-    );
     // Every one answers CommandAccepted, as T1's commands do.
-    let ok = Response::ok::<AreaCreate>(
+    let ok = Response::ok::<ProjectCreate>(
         1,
         &CommandAccepted {
             status: CommandStatus::Committed,
             position: Some(Position { epoch: 1, seq: 12 }),
+            id: None,
+            owner_team_id: None,
         },
     )
     .unwrap();
@@ -2353,13 +2241,13 @@ fn project_and_area_commands_are_pinned() {
 #[test]
 fn hello_capabilities_are_additive_and_checked_by_name() {
     // Empty: absent on the wire, so older clients see exactly the old shape.
-    let plain = HelloResult::host("0.0.0", "This Mac");
+    let plain = HelloResult::host("0.0.0", "This computer");
     let v = serde_json::to_value(&plain).unwrap();
     assert!(v.get("capabilities").is_none());
 
     // A server older than the field: it parses, with no capabilities.
     let old: HelloResult = serde_json::from_value(json!({
-        "api_version": 1, "server_version": "0.0.0", "host": "This Mac"
+        "api_version": 1, "server_version": "0.0.0", "host": "This computer"
     }))
     .unwrap();
     assert!(old.capabilities.is_empty());
@@ -2382,13 +2270,13 @@ fn hello_capabilities_are_additive_and_checked_by_name() {
     // hello must always decode: a malformed advisory list never breaks the handshake.
     for bad in [json!(null), json!("office.restart"), json!({"a": 1})] {
         let h: HelloResult = serde_json::from_value(json!({
-            "api_version": 1, "server_version": "0.0.0", "host": "This Mac", "capabilities": bad
+            "api_version": 1, "server_version": "0.0.0", "host": "This computer", "capabilities": bad
         }))
         .unwrap();
         assert!(h.capabilities.is_empty());
     }
     let mixed: HelloResult = serde_json::from_value(json!({
-        "api_version": 1, "server_version": "0.0.0", "host": "This Mac",
+        "api_version": 1, "server_version": "0.0.0", "host": "This computer",
         "capabilities": [1, "office.restart", null, ["x"]]
     }))
     .unwrap();

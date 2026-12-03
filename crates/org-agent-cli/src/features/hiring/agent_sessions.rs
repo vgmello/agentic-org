@@ -5,11 +5,9 @@
 //! `agentic-org agent approve <code>`, `agent sessions @<handle>` and `agent revoke @<handle>
 //! [<session_id>]` are accepted as shorthand for the named flags ([`rewrite_positional`]).
 
-use org_command::{
-    Ack, Answer, Command, CommandTable, Example, Field, IfMatch, Kind, Refusal, Request, Type,
-};
+use org_command::{Answer, CommandTable, Refusal, Request};
 use org_proto::external_auth::{
-    MemberExternalApprove, MemberExternalRevoke, MemberExternalSessions,
+    MemberExternalApprove, MemberExternalPending, MemberExternalRevoke, MemberExternalSessions,
 };
 use org_proto::{Call, ErrorCode};
 use serde_json::{json, Map, Value};
@@ -20,152 +18,18 @@ use crate::runtime::input::{committed_answer, opt_str, parse_ttl, reject_dry_run
 use crate::runtime::transport::OfficeTransport;
 
 /// Operator-only `agent` verbs handled directly by `agentic-org` outside the `agent-os` table.
-pub(crate) const OPERATOR_VERBS: &[ExtraVerb] = &[ExtraVerb {
-    resource: "agent",
-    verb: "bind",
-    summary: "Bind a local workspace directly to an agent without an approval code",
-    use_when: "binding a local folder or Git repo to an agent in one operator step (`--member <id> --workspace <dir> [--takeover]`).",
-}];
-
-const ERRORS: &[ErrorCode] = &[
-    ErrorCode::InvalidRequest,
-    ErrorCode::NotFound,
-    ErrorCode::Conflict,
-    ErrorCode::NotAuthorized,
-    ErrorCode::Unavailable,
-];
-
-const SESSION_VIEW: &[Field] = &[
-    Field::required("session_id", Type::String, "External session (lease) ID"),
-    Field::required("employee_id", Type::String, "Agent employee UUIDv7"),
-    Field::optional("handle", Type::String, "Agent handle"),
-    Field::required("workspace_label", Type::String, "Signed-in workspace"),
-    Field::required(
-        "pubkey_fingerprint",
-        Type::String,
-        "Workspace key fingerprint",
-    ),
-    Field::required("approved_by", Type::String, "Approving member UUIDv7"),
-    Field::required("approved_at", Type::String, "Approval timestamp"),
-    Field::required("expires_at", Type::String, "Lease expiry"),
-    Field::optional("revoked_at", Type::String, "Revocation timestamp"),
-    Field::required("active", Type::Boolean, "Whether the lease is active"),
-    Field::optional(
-        "superseded_session_id",
-        Type::String,
-        "Lease this approval replaced",
-    ),
-    Field::optional(
-        "took_over_managed",
-        Type::Boolean,
-        "Whether a live managed turn was parked",
-    ),
-];
-
-const HISTORY_ENTRY: &[Field] = &[
-    Field::required("at", Type::String, "When"),
-    Field::required("event", Type::String, "What happened"),
-    Field::optional("session_id", Type::String, "External session ID"),
-    Field::optional("actor_id", Type::String, "Who acted"),
-    Field::optional("detail", Type::String, "Detail"),
-];
-
-const APPROVE_INPUT: &[Field] = &[
-    Field::required(
-        "code",
-        Type::String,
-        "Approval code printed by `agent-os login`",
-    ),
-    Field::optional("ttl", Type::String, "Lease lifetime (e.g. 8h, 24h, 7d)"),
-    Field::optional(
-        "takeover",
-        Type::Boolean,
-        "Park a live managed turn instead of refusing",
-    ),
-];
-
-const SESSIONS_INPUT: &[Field] = &[
-    Field::required("member", Type::String, "Agent @handle or employee UUIDv7"),
-    Field::optional(
-        "history_limit",
-        Type::Integer,
-        "Most recent history entries, 1 to 200 (default 20; `--limit` works too)",
-    ),
-];
-
-const REVOKE_INPUT: &[Field] = &[
-    Field::required("member", Type::String, "Agent @handle or employee UUIDv7"),
-    Field::optional("session", Type::String, "Only this external session ID"),
-];
-
-const SESSIONS_OUTPUT: &[Field] = &[
-    Field::required("employee_id", Type::String, "Agent employee UUIDv7"),
-    Field::optional("active", Type::Object(SESSION_VIEW), "Active lease"),
-    Field::required(
-        "history",
-        Type::List(&Type::Object(HISTORY_ENTRY)),
-        "Recent sign-in history",
-    ),
-];
-
-const REVOKE_OUTPUT: &[Field] = &[
-    Field::required("employee_id", Type::String, "Agent employee UUIDv7"),
-    Field::required("revoked", Type::Boolean, "Whether a lease was ended"),
-    Field::optional("session_id", Type::String, "Ended external session ID"),
-];
-
-/// The operator rows of the external lifecycle.
-pub(super) const COMMANDS: &[Command] = &[
-    Command {
+pub(crate) const OPERATOR_VERBS: &[ExtraVerb] = &[
+    ExtraVerb {
         resource: "agent",
-        verb: "approve",
-        summary: "Approve an external workspace sign-in",
-        call: "member.external_approve",
-        kind: Kind::Write {
-            ack: Ack::Committed,
-            if_match: IfMatch::No,
-        },
-        input: APPROVE_INPUT,
-        content_field: None,
-        output: SESSION_VIEW,
-        errors: ERRORS,
-        example: Example {
-            input: r#"{"code":"K7QF-9XM2","ttl":"24h"}"#,
-            output: r#"{"session_id":"ext-0193a5c0-0000-7000-8000-000000000070","employee_id":"0193a5c0-0000-7000-8000-000000000051","handle":"ada","workspace_label":"~/src/app","pubkey_fingerprint":"3f9c2a7d10b4e8f1","approved_by":"0193a5c0-0000-7000-8000-000000000001","approved_at":"2026-11-26T10:00:00.000Z","expires_at":"2026-11-27T10:00:00.000Z","active":true}"#,
-        },
+        verb: "bind",
+        summary: "Bind a local workspace directly to an agent without an approval code",
+        use_when: "binding a local folder or Git repo to an agent in one operator step (`--member <id> --workspace <dir> [--takeover]`).",
     },
-    Command {
+    ExtraVerb {
         resource: "agent",
-        verb: "sessions",
-        summary: "List an agent's external sessions",
-        call: "member.external_sessions",
-        kind: Kind::Read,
-        input: SESSIONS_INPUT,
-        content_field: None,
-        output: SESSIONS_OUTPUT,
-        errors: ERRORS,
-        example: Example {
-            input: r#"{"member":"@ada"}"#,
-            output: r#"{"employee_id":"0193a5c0-0000-7000-8000-000000000051","history":[{"at":"2026-11-26T10:00:00.000Z","event":"approved","session_id":"ext-0193a5c0-0000-7000-8000-000000000070"}]}"#,
-        },
-    },
-    Command {
-        resource: "agent",
-        verb: "revoke",
-        summary: "Revoke an agent's external session",
-        call: "member.external_revoke",
-        kind: Kind::Write {
-            ack: Ack::Committed,
-            if_match: IfMatch::No,
-        },
-        input: REVOKE_INPUT,
-        content_field: None,
-        output: REVOKE_OUTPUT,
-        errors: ERRORS,
-        example: Example {
-            input: r#"{"member":"@ada"}"#,
-            output: r#"{"employee_id":"0193a5c0-0000-7000-8000-000000000051","revoked":true,"session_id":"ext-0193a5c0-0000-7000-8000-000000000070"}"#,
-        },
+        verb: "renew",
+        summary: "Extend an agent's active external workspace lease without re-login",
+        use_when: "renewing an active external workspace lease up to 7 days (`--member @<handle> [--ttl 7d]`).",
     },
 ];
 
@@ -265,7 +129,7 @@ fn push_flag_token(
 pub(super) const CUES: &[CommandCue] = &[
     ("agent", "approve", "approving an external workspace's `agent-os login` code so it acts as the agent (`--takeover` parks a live managed turn)."),
     ("agent", "revoke", "ending an agent's external workspace session at once (its connections close and held wakes run again)."),
-    ("agent", "sessions", "checking which external workspace an agent is signed in from, until when, and its sign-in history."),
+    ("agent", "sessions", "checking pending external workspace sign-in requests (`--pending`) or an agent's active external lease and sign-in history."),
 ];
 
 /// Runs `agent approve|sessions|revoke`; `None` for any other `agent` command.
@@ -305,8 +169,36 @@ fn sessions<T: OfficeTransport + ?Sized>(
     transport: &mut T,
     request: &Request,
 ) -> Result<Answer, Refusal> {
+    let pending = request
+        .input
+        .get("pending")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let member = opt_str(request, "member");
+    if pending {
+        if request.input.get("history_limit").is_some() {
+            return Err(Refusal::new(
+                ErrorCode::InvalidRequest,
+                "--history-limit cannot be used with --pending.",
+                "Drop --limit / --history-limit when listing pending sign-in requests.",
+            ));
+        }
+        let mut params = Map::new();
+        if let Some(member) = member {
+            params.insert("employee_id".into(), json!(member));
+        }
+        let raw = transport.call_method(MemberExternalPending::METHOD, Value::Object(params))?;
+        return Ok(Answer::completed(raw));
+    }
+    let member = member.ok_or_else(|| {
+        Refusal::new(
+            ErrorCode::InvalidRequest,
+            "--member is required unless --pending is given.",
+            "Pass --member @<handle>, or pass --pending to list pending sign-in requests.",
+        )
+    })?;
     let mut params = Map::new();
-    params.insert("employee_id".into(), json!(require_str(request, "member")?));
+    params.insert("employee_id".into(), json!(member));
     if let Some(limit) = request.input.get("history_limit") {
         let limit = limit
             .as_u64()

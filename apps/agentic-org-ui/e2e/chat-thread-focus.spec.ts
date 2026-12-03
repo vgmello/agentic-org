@@ -172,3 +172,20 @@ test('Phase 8 (1149b4f1): Cozy Glass keeps Chat and Thread headers translucent a
 		'rgba(0, 0, 0, 0)'
 	);
 });
+
+for (const width of [1440, 320]) {
+	test(`TASK-371: an agent's thread reply shows in the DM without opening the thread at ${width}px`, async ({
+		page
+	}) => {
+		await open(page, width);
+		await visit(page, '/chat?c=c-dm-sam');
+		const reply = page
+			.getByTestId('message-list')
+			.getByTestId('message')
+			.filter({ hasText: 'Flag is in. Rolling out to staff first.' });
+		await expect(reply).toBeVisible();
+		await expect(reply).toContainText('replied to a thread');
+		await expect(page.getByTestId('thread-panel')).toHaveCount(0);
+		await shot(page, `chat-dm-thread-reply-inline-${width}`);
+	});
+}

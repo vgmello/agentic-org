@@ -25,6 +25,8 @@ fn recovery_handles_clean_resume_unprovable_exit_resume_cap_and_stall_lock() {
         consecutive_stalls: 0,
         stall_locked: false,
         recovery_required: false,
+        wakes: Vec::new(),
+        recovery_reason: None,
         active: true,
         updated_at: "2026-11-21T00:00:00.000Z".into(),
     };
@@ -142,6 +144,8 @@ fn recovery_reports_locked_or_recovery_required_on_subsequent_restarts() {
         consecutive_stalls: 3,
         stall_locked: true,
         recovery_required: false,
+        wakes: Vec::new(),
+        recovery_reason: None,
         active: false,
         updated_at: "2026-11-21T00:00:00.000Z".into(),
     };
@@ -157,6 +161,49 @@ fn recovery_reports_locked_or_recovery_required_on_subsequent_restarts() {
         a,
         RecoveryAction::RecoveryRequired { employee_id, .. } if employee_id == "emp-locked"
     )));
+}
+
+#[test]
+fn a_failover_blocked_after_side_effects_stays_recovery_required_after_a_proven_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = SessionStore::new(dir.path(), "office-1");
+    let turn = ActiveTurnRecord {
+        version: 1,
+        employee_id: "emp-failover".into(),
+        run_id: "run-f".into(),
+        session_id: "sess-f".into(),
+        runtime_session_id: None,
+        mark: "m-f".into(),
+        pid: Some(22222),
+        pgid: Some(22222),
+        started_identity: Some("1:1".into()),
+        boot_identity: Some("boot-1".into()),
+        objective: "Side effects".into(),
+        attachment_ids: Vec::new(),
+        accepted_commands: Vec::new(),
+        resume_attempts: 0,
+        consecutive_stalls: 0,
+        stall_locked: false,
+        recovery_required: true,
+        wakes: Vec::new(),
+        recovery_reason: Some("failover blocked after side effects".into()),
+        active: false,
+        updated_at: "2026-11-21T00:00:00.000Z".into(),
+    };
+    store.write_active_turn(&turn).unwrap();
+    let report = store.recover_on_startup(&FixedOracle(Ok(true))).unwrap();
+    assert!(report.actions.iter().any(|a| matches!(
+        a,
+        RecoveryAction::RecoveryRequired { employee_id, reason }
+            if employee_id == "emp-failover" && reason.contains("failover")
+    )));
+    assert!(
+        store
+            .read_active_turn("emp-failover")
+            .unwrap()
+            .unwrap()
+            .recovery_required
+    );
 }
 
 #[test]
@@ -181,6 +228,8 @@ fn session_store_update_active_turn_serializes_concurrent_writers() {
         consecutive_stalls: 0,
         stall_locked: false,
         recovery_required: false,
+        wakes: Vec::new(),
+        recovery_reason: None,
         active: true,
         updated_at: "2026-11-21T00:00:00.000Z".into(),
     };
@@ -216,4 +265,39 @@ fn session_store_update_active_turn_serializes_concurrent_writers() {
     );
     assert_eq!(final_rec.runtime_session_id.as_deref(), Some("rs-final"));
     assert_eq!(final_rec.objective, "obj-19");
+}
+
+#[test]
+fn an_unreadable_same_user_process_blocks_exit_proof_only_if_it_may_be_the_run() {
+    use org_platform::process::{MarkEvidence, ProcessIdentity, ProcessObservation};
+    let unreadable = |started: Option<&str>| ProcessObservation {
+        pid: 4242,
+        identity: started.map(|started| ProcessIdentity {
+            pid: 4242,
+            started: started.into(),
+            boot: "boot-1".into(),
+        }),
+        parent: None,
+        group: 4242,
+        session: 4242,
+        uid: 1000,
+        credentials_safe: false,
+        zombie: false,
+        mark: MarkEvidence::Unreadable,
+    };
+    let blocks = |obs: &ProcessObservation| {
+        crate::recovery::blocks_exit_proof(obs, "m-1", Some(99999), Some("500"))
+    };
+    // `systemd --user` or `sshd-session`, started before the run: neither it nor a child.
+    assert!(!blocks(&unreadable(Some("499"))));
+    assert!(blocks(&unreadable(Some("500"))));
+    assert!(blocks(&unreadable(Some("501"))));
+    assert!(blocks(&unreadable(None)));
+    // An unknown run start proves nothing.
+    assert!(crate::recovery::blocks_exit_proof(
+        &unreadable(Some("1")),
+        "m-1",
+        Some(99999),
+        None
+    ));
 }

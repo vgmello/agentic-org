@@ -1,11 +1,9 @@
 <!--
   @component
   New project (offices-and-teams-ux §7.9, TEAM-8/14, development-processes §3): Name and Slug (suggested from the
-  name until edited); Accountable team, which starts as "New team: <name>" (a team named after the project, made with
-  it in one operation) placed under the organization's top-level team unless the person chooses another place, or an
-  existing team, prefilled from the launching team; and the Development process with what choosing it does. No
-  project is created without a team, and Create waits until the teams are known (its reason beside it, Retry if they
-  can't be read).
+  name until edited); Accountable team, "New team: <name>" (made with the project in one operation, under the
+  top-level team unless the person chooses another place) or an existing team prefilled from the launching team; and
+  the Development process. No project without a team; Create waits for the teams (reason beside it, Retry on failure).
   A refusal shows on its field and focuses it. A lost answer is never sent again blind (work-items-ux §12): the sheet
   says "Couldn't confirm whether <name> was created", keeps the values read-only and offers only Check status, which
   asks HQ by the same operation ID; the ID changes only after a definite refusal. Success is said only after HQ
@@ -33,7 +31,7 @@
 	} from '$lib/components/ui/sheet';
 	import { newId } from '$lib/modules/organization/commands';
 	import { toAppError } from '$lib/proto';
-	import { registerModalBack } from '$lib/platform/shell/modal-back';
+	import { registerModalBack } from '$lib/platform/workspace/modal-back';
 	import { projectsApi } from '../../api';
 	import { OUTCOME_UNKNOWN } from '../../outcome';
 	import { nameProblem, slugFrom, slugProblem } from '../../present';
@@ -288,7 +286,9 @@
 							edited();
 						}}
 					/>
-					{#if nameError}<p id="new-project-name-error" class={errorClass}>{nameError}</p>{/if}
+					{#if nameError}
+						<p id="new-project-name-error" role="alert" class={errorClass}>{nameError}</p>
+					{/if}
 				</div>
 
 				<div>

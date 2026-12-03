@@ -7,6 +7,7 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
+pub mod local;
 mod peer;
 
 /// Nonblocking descriptor passing over Unix sockets (`SCM_RIGHTS`): `org-platform`'s.

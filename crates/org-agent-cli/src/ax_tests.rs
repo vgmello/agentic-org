@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use org_command::{Ack, Kind};
 use serde_json::{json, Value};
 
-use crate::runtime::transport::{derive_uuid_v7, OfficeTransport, Refusal, TransportOffice};
+use crate::runtime::transport::{OfficeTransport, Refusal, TransportOffice};
 
 /// Answers each method with a fixed reply and records every call.
 #[derive(Default)]
@@ -88,14 +88,20 @@ fn every_write_declares_its_ack_class_and_durable_is_refused_where_it_cannot_hol
         .filter(|row| row.ack() == Some(Ack::Committed))
         .map(|row| row.name())
         .collect();
-    // Only what the office does not journal before it answers (with the external lease verbs
-    // of `TASK-137`, which declare their own commit acknowledgement).
+    // Matches ADR-0014 decision 3 and live office durability tiers (`org-office/src/tasks/features/`
+    // commits `task create|comment|watch|unwatch` and `checklist check` at `Ack::Committed`, alongside
+    // messaging/status/git/external-lease/suggestion commands).
     for name in &committed {
         assert!(
             ["msg ", "channel ", "status ", "suggestion "]
                 .iter()
                 .any(|p| name.starts_with(p))
                 || [
+                    "task create",
+                    "task comment",
+                    "task watch",
+                    "task unwatch",
+                    "checklist check",
                     "repo fetch",
                     "repo push",
                     "worktree prepare",
@@ -106,8 +112,30 @@ fn every_write_declares_its_ack_class_and_durable_is_refused_where_it_cannot_hol
             "`{name}` is acknowledged at commit"
         );
     }
-    for durable in [
+    for committed_work in [
         "task create",
+        "task comment",
+        "task watch",
+        "task unwatch",
+        "checklist check",
+    ] {
+        let (resource, verb) = committed_work.split_once(' ').unwrap();
+        assert_eq!(
+            table.find(resource, verb).unwrap().ack(),
+            Some(Ack::Committed),
+            "{committed_work}"
+        );
+    }
+    for durable in [
+        "task update",
+        "task transition",
+        "task assign",
+        "task dep-add",
+        "task dep-remove",
+        "checklist add",
+        "checklist edit",
+        "checklist remove",
+        "checklist move",
         "team create",
         "process create",
         "repo register",
@@ -136,7 +164,7 @@ fn every_write_declares_its_ack_class_and_durable_is_refused_where_it_cannot_hol
     );
     assert_eq!(code, 0, "{envelope}");
     assert_eq!(envelope["meta"]["ack"], "committed");
-    // An always-durable write reports `durable`, with or without the flag.
+    // A committed work write (`task create`) reports `committed` and refuses `--durable` fail-closed.
     let task = json!({"task": {
         "id": "0193a5c0-0000-7000-8000-000000000100", "office_code": "A", "number": 1, "key": "T-A1",
         "revision": 1, "team_id": "0193a5c0-0000-7000-8000-000000000010", "type": "task",
@@ -144,9 +172,31 @@ fn every_write_declares_its_ack_class_and_durable_is_refused_where_it_cannot_hol
         "created_by_kind": "person", "updated_by_kind": "person", "checklist_total": 0,
         "checklist_done": 0, "comment_count": 0, "watcher_count": 0
     }});
+    let mut create_office = Office::with(&[("tasks.create", task.clone())]);
+    let (code, envelope) = run(&mut create_office, &["task", "create", "--title", "T"]);
+    assert_eq!(code, 0, "{envelope}");
+    assert_eq!(envelope["meta"]["ack"], "committed");
+    let mut create_durable_office = Office::with(&[("tasks.create", task.clone())]);
+    let (code, envelope) = run(
+        &mut create_durable_office,
+        &["task", "create", "--title", "T", "--durable"],
+    );
+    assert_eq!(code, 1);
+    assert_eq!(envelope["error"]["code"], "unsupported");
+    assert!(create_durable_office.0.calls.is_empty());
+    // An always-durable write (`task update`) reports `durable`, with or without the flag.
     for extra in [&[][..], &["--durable"]] {
-        let mut office = Office::with(&[("tasks.create", task.clone())]);
-        let mut line = vec!["task", "create", "--title", "T"];
+        let mut office = Office::with(&[("tasks.update", task.clone())]);
+        let mut line = vec![
+            "task",
+            "update",
+            "--task",
+            "T-A1",
+            "--title",
+            "T2",
+            "--if-match",
+            "1",
+        ];
         line.extend_from_slice(extra);
         let (code, envelope) = run(&mut office, &line);
         assert_eq!(code, 0, "{envelope}");
@@ -155,7 +205,28 @@ fn every_write_declares_its_ack_class_and_durable_is_refused_where_it_cannot_hol
 }
 
 #[test]
-fn a_retried_key_that_is_not_a_uuid_makes_the_same_message_and_command_ids() {
+fn a_key_that_is_not_a_uuid_v7_is_refused_before_sending() {
+    let mut office = Office::with(&[("chat.send", chat_send_reply())]);
+    let (code, envelope) = run(
+        &mut office,
+        &[
+            "msg",
+            "send",
+            "--to",
+            "owner",
+            "--body",
+            "hi",
+            "--idempotency-key",
+            "retry-1",
+        ],
+    );
+    assert_ne!(code, 0);
+    assert_eq!(envelope["error"]["code"], "invalid_request", "{envelope}");
+    assert!(office.0.calls.is_empty(), "nothing was sent");
+}
+
+#[test]
+fn a_retried_uuid_v7_key_is_the_message_and_command_id() {
     let mut office = Office::with(&[("chat.send", chat_send_reply())]);
     for _ in 0..2 {
         let (code, _) = run(
@@ -168,15 +239,15 @@ fn a_retried_key_that_is_not_a_uuid_makes_the_same_message_and_command_ids() {
                 "--body",
                 "hi",
                 "--idempotency-key",
-                "retry-1",
+                "0193a5c0-0000-7000-8000-0000000000a1",
             ],
         );
         assert_eq!(code, 0);
     }
     let ids: Vec<&Value> = office.0.calls.iter().map(|(_, p)| &p["id"]).collect();
     assert_eq!(ids[0], ids[1]);
-    assert_eq!(ids[0], &json!(derive_uuid_v7("msg-message", "retry-1")));
-    // The hiring and organization writes derive their command IDs the same way.
+    assert_eq!(ids[0], &json!("0193a5c0-0000-7000-8000-0000000000a1"));
+    // The hiring and organization writes use the key the same way.
     let mut office = Office::with(&[(
         "member.set_may_hire",
         json!({"id": "0193a5c0-0000-7000-8000-000000000051", "revision": 2, "generation": 3}),
@@ -192,17 +263,17 @@ fn a_retried_key_that_is_not_a_uuid_makes_the_same_message_and_command_ids() {
             "--if-match",
             "1",
             "--idempotency-key",
-            "retry-2",
+            "0193a5c0-0000-7000-8000-0000000000a2",
         ],
     );
     assert_eq!(code, 0, "{envelope}");
     let params = sent(&office, "member.set_may_hire");
-    assert_eq!(
-        params["command_id"],
-        json!(derive_uuid_v7("hiring-command", "retry-2"))
-    );
+    assert_eq!(params["command_id"], "0193a5c0-0000-7000-8000-0000000000a2");
     assert_eq!(params["may_hire"], true);
-    assert_eq!(envelope["meta"]["operation_id"], "retry-2");
+    assert_eq!(
+        envelope["meta"]["operation_id"],
+        "0193a5c0-0000-7000-8000-0000000000a2"
+    );
 }
 
 #[test]
@@ -355,7 +426,14 @@ fn msg_ask_builds_one_question_from_scalar_flags_and_never_mixes_the_forms() {
     let questions = r#"{"questions":[{"id":"q1","question_type":"yes_no","prompt":"Ship?"}]}"#;
     for line in [
         &[
-            "msg", "ask", "--to", "owner", "--prompt", "Ship?", "--json", questions,
+            "msg",
+            "ask",
+            "--to",
+            "owner",
+            "--prompt",
+            "Ship?",
+            "--input-json",
+            questions,
         ][..],
         &["msg", "ask", "--to", "owner"],
         &["msg", "ask", "--to", "owner", "--option", "a"],
@@ -442,7 +520,6 @@ fn list_cases() -> Vec<(Vec<&'static str>, &'static str, Value)> {
     let channel = |n: u8| json!({"id": format!("0193a5c0-0000-7000-8000-00000000010{n}"), "kind": "channel", "name": "general", "archived": false, "revision": 1, "created_at": "2026-11-26T00:00:00.000Z", "members": [], "is_member": true});
     let event = |n: u64| json!({"task_id": "0193a5c0-0000-7000-8000-000000000100", "revision": n, "actor_kind": "person", "change": {}, "payload_sha256": "00"});
     let label = |name: &str| json!({"label": name, "task_count": 1});
-    let note = |n: u8| json!({"id": format!("0193a5c0-0000-7000-8000-00000000040{n}"), "task_id": "0193a5c0-0000-7000-8000-000000000100", "author_id": "0193a5c0-0000-7000-8000-000000000001", "revision": 1, "body_markdown": "x", "created_at": "2026-11-26T00:00:00.000Z", "updated_at": "2026-11-26T00:00:00.000Z", "editable": true});
     let skill =
         |key: &str| json!({"key": key, "title": "T", "description": "D", "source": "built_in"});
     let process = |n: u8| {
@@ -472,11 +549,6 @@ fn list_cases() -> Vec<(Vec<&'static str>, &'static str, Value)> {
             vec!["task", "labels"],
             "tasks.labels",
             json!({"labels": [label("a"), label("b")]}),
-        ),
-        (
-            vec!["task", "note", "list", "--task", "T-A1"],
-            "tasks.notes.list",
-            json!({"task_id": "0193a5c0-0000-7000-8000-000000000100", "notes": [note(1), note(2)]}),
         ),
         (
             vec!["skill", "list"],
@@ -684,7 +756,7 @@ fn agent_os_help_opens_with_the_quickstart_of_its_binding_state() {
         lines[1].contains("agent-os login --as @<handle>"),
         "{lines:?}"
     );
-    assert!(lines[2].contains("agent-os boot --offline"), "{lines:?}");
+    assert!(lines[2].contains("agent-os context --offline"), "{lines:?}");
     assert_eq!(lines[4], "", "four lines, then the help");
     let bound = crate::execute(
         &help,
@@ -695,7 +767,7 @@ fn agent_os_help_opens_with_the_quickstart_of_its_binding_state() {
     );
     let lines: Vec<&str> = bound.stdout.lines().take(5).collect();
     assert!(
-        lines[1].contains("agent-os boot --format yaml"),
+        lines[1].contains("agent-os context --format yaml"),
         "{lines:?}"
     );
     assert!(lines[2].contains("context compaction"), "{lines:?}");
@@ -709,15 +781,123 @@ fn agent_os_help_opens_with_the_quickstart_of_its_binding_state() {
 fn shorthands_read_the_same_in_help_and_schema() {
     use crate::runtime::binding::Binding;
     for (short, long) in [
-        ("boot --schema", "session boot --schema"),
+        ("context --schema", "session context --schema"),
+        ("context --help", "session context --help"),
         ("who --schema", "directory list --schema"),
-        ("instructions overview --help", "session boot --help"),
-        ("task note list --schema", "task-note list --schema"),
+        ("task-note list --schema", "note list --schema"),
+        ("task note list --schema", "note list --schema"),
+        ("task-note get --schema", "note inspect --schema"),
+        ("task note get --schema", "note inspect --schema"),
     ] {
         let words = |line: &str| -> Vec<String> { line.split(' ').map(str::to_owned).collect() };
         let a = crate::execute(&words(short), Binding::default());
         let b = crate::execute(&words(long), Binding::default());
         assert_eq!(a, b, "{short}");
         assert_eq!(a.exit_code, 0, "{short}: {}", a.stdout);
+    }
+}
+
+#[test]
+fn agent_os_format_env_precedence_and_json_switch_before_and_after_subcommand() {
+    let words = |line: &[&str]| line.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+    let mut office = Office::with(&[("tasks.list", json!({"tasks": [], "total": 0}))]);
+
+    // 1. AGENT_OS_FORMAT=yaml applies when no CLI flag is passed.
+    let yaml = crate::execute_with_office_and_env(
+        "agent-os",
+        &words(&["task", "list"]),
+        &mut office,
+        Some("YAML"),
+    );
+    assert_eq!(yaml.exit_code, 0, "{}", yaml.stdout);
+    assert!(yaml.stdout.starts_with("ok: true\n"), "{}", yaml.stdout);
+
+    // 2. `--json` before OR after subcommand beats AGENT_OS_FORMAT=yaml.
+    for line in [
+        &["--json", "task", "list"][..],
+        &["task", "list", "--json"],
+        &["--json", "context", "--offline"],
+        &["context", "--offline", "--json"],
+    ] {
+        let out =
+            crate::execute_with_office_and_env("agent-os", &words(line), &mut office, Some("yaml"));
+        assert_eq!(out.exit_code, 0, "{line:?}: {}", out.stdout);
+        let env: Value = serde_json::from_str(&out.stdout).unwrap();
+        assert_eq!(env["ok"], true, "{line:?}");
+    }
+
+    // 3. Offline skills honor AGENT_OS_FORMAT=yaml and explicit `--json` override.
+    let skill_yaml = crate::execute_with_office_and_env(
+        "agent-os",
+        &words(&["skill", "list", "--offline"]),
+        &mut office,
+        Some("yaml"),
+    );
+    assert_eq!(skill_yaml.exit_code, 0, "{}", skill_yaml.stdout);
+    assert!(
+        skill_yaml.stdout.contains("mode: offline_builtin_only"),
+        "{}",
+        skill_yaml.stdout
+    );
+
+    let skill_json = crate::execute_with_office_and_env(
+        "agent-os",
+        &words(&["--json", "skill", "list", "--offline"]),
+        &mut office,
+        Some("yaml"),
+    );
+    assert_eq!(skill_json.exit_code, 0, "{}", skill_json.stdout);
+    let env: Value = serde_json::from_str(&skill_json.stdout).unwrap();
+    assert_eq!(env["data"]["mode"], "offline_builtin_only");
+
+    // 4. Invalid AGENT_OS_FORMAT without explicit flag fails closed with exit 2.
+    let bad = crate::execute_with_office_and_env(
+        "agent-os",
+        &words(&["task", "list"]),
+        &mut office,
+        Some("bogus"),
+    );
+    assert_eq!(bad.exit_code, 2, "{}", bad.stdout);
+    let env: Value = serde_json::from_str(&bad.stdout).unwrap();
+    assert_eq!(env["error"]["code"], "invalid_request");
+
+    // 5. `--input-json` accepts a structured request body alongside `--json` output switch.
+    let both = crate::execute_with_office_and_env(
+        "agent-os",
+        &words(&[
+            "--json",
+            "task",
+            "list",
+            "--input-json",
+            r#"{"status":"todo"}"#,
+        ]),
+        &mut office,
+        Some("yaml"),
+    );
+    assert_eq!(both.exit_code, 0, "{}", both.stdout);
+    let env: Value = serde_json::from_str(&both.stdout).unwrap();
+    assert_eq!(env["ok"], true);
+}
+
+#[test]
+fn unbound_agent_os_hint_directs_local_operators_to_agentic_org_and_external_agents_to_login() {
+    use crate::runtime::binding::Binding;
+
+    for cmd in [&["who"][..], &["task", "list"]] {
+        let args: Vec<String> = cmd.iter().map(|s| (*s).to_owned()).collect();
+        let out = crate::execute(&args, Binding::default());
+        assert_eq!(out.exit_code, 1, "{cmd:?}: {}", out.stdout);
+        let env: Value = serde_json::from_str(&out.stdout).unwrap();
+        assert_eq!(env["ok"], false, "{cmd:?}");
+        assert_eq!(env["error"]["code"], "not_authorized", "{cmd:?}");
+        let hint = env["error"]["hint"].as_str().expect("error hint");
+        assert!(
+            hint.contains("agentic-org"),
+            "unbound hint must direct local human operators to agentic-org: {hint}"
+        );
+        assert!(
+            hint.contains("agent-os login --as @<handle>"),
+            "unbound hint must mention `agent-os login --as @<handle>`: {hint}"
+        );
     }
 }

@@ -47,7 +47,7 @@ impl Provisioning {
             .name("organization-create".into())
             .spawn(move || {
                 let _claim = claim;
-                #[cfg(test)]
+                #[cfg(all(feature = "test-support", debug_assertions))]
                 while this.hold_drives.load(std::sync::atomic::Ordering::Acquire)
                     && !this.stopping()
                 {
@@ -212,7 +212,7 @@ impl Provisioning {
         private(&durable)?;
         private(&runtime)?;
         private(folder)?;
-        self.db
+        self.accounts
             .establish_organization_owner(account, &r.prepared.organization_id, &r.owner_member)
             .map_err(storage)?;
         self.writers

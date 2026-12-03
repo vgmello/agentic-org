@@ -1,8 +1,8 @@
 //! # org-office-sessions: production agent session runner, supervision, and CLI enrollment
 //!
 //! Composes `org-agent-runtime` and its adapters, `org-supervise`, `org-pki::wrap`,
-//! `org-platform::process`, and `org-office` (the `agent-os` command table is injected by the
-//! office binary, see [`install_command_catalogue`]) to implement:
+//! `org-platform::process`, `org-session-instructions`, `org-session-presets`,
+//! `org-subscription-usage`, `org-turn-attachments`, `org-redact`, and `org-office` to implement:
 //! - Headless supervised agent sessions in private `0700` agent homes (`TASK-42` / C3)
 //! - Permission presets, default-on sandbox, and escalation policy (`ADR-0032` §3 / `ENROLL-7`)
 //! - Standing agent instructions in static-to-volatile prefix order, the generated `agent-os`
@@ -22,50 +22,59 @@ pub mod binding;
 pub mod credentials;
 mod employee_locks;
 mod external;
+mod external_sessions;
 mod host_auth;
-pub mod instructions;
+pub(crate) use org_session_instructions as instructions;
 mod lifecycle;
 pub mod manager;
 pub mod partition;
-pub mod preset;
+pub(crate) use org_session_presets as preset;
 mod provenance;
 mod pump;
 pub mod recovery;
-pub mod redact;
+pub(crate) use org_redact as redact;
 pub mod router;
 pub mod runtime_registry;
 pub mod stream_hub;
 pub mod subagents;
-pub mod subscription_usage;
+pub(crate) use org_subscription_usage as subscription_usage;
+pub mod telemetry;
 pub mod transcript;
-pub use org_turn_attachments as turn_attachments;
+pub(crate) use org_turn_attachments as turn_attachments;
+mod turn_attachments_adapter;
 pub mod wake;
 
 pub use binding::{
-    AcceptedCommandRecord, ActiveRunBinding, BindingMode, BindingRejection, RunBindingRegistry,
+    AcceptedCommandRecord, ActiveRunBinding, BindingMode, BindingRejection, LocalPeerPidVerifier,
+    PeerIdentity, RunBindingRegistry, RunBindingVerifier, VerifiedRunBinding,
 };
 pub use credentials::{
     CliEnrollmentDriver, CredentialMetadata, CredentialVault, EnrollmentDriver, EnrollmentManager,
     EnrollmentOutcome, EnrollmentPrompt, EnrollmentVaultError,
 };
 pub use external::{ExternalLeaseRecord, EXTERNAL_LEASE_VERSION};
-pub use instructions::{
-    assemble_standing_instructions, compose_turn_objective, install_command_catalogue,
-    verify_command_references, CommandCatalogue, InstructionInput, StandingInstructions,
-    TurnTrigger, BUILTIN_INSTRUCTIONS_MAX_BYTES, SAME_USER_ISOLATION_NOTICE,
+pub use host_auth::{
+    detect_installed_runtimes, detect_installed_runtimes_from, require_installed_runtime,
+    DetectedRuntime,
 };
 pub use lifecycle::spawn_wake_retry_loop;
-pub use manager::{SessionManager, SessionManagerConfig};
-pub use preset::{
-    build_grants_summary, build_session_policy, decide_escalation, decide_escalation_with_roots,
-    decide_escalation_with_tools, EscalationDisposition, PresetConfig, PresetError,
+pub use manager::{
+    ApprovalChangeHook, LocalOsSandbox, PendingToolApproval, PreparedWorktreeNotice,
+    SandboxConfinementMode, SandboxPlan, SandboxPrepareContext, SandboxRunner,
+    SandboxVerifyContext, SessionManager, SessionManagerConfig, TaskWorktreePreparer,
+    WorktreeSandboxRefreshOutcome, MID_TURN_SANDBOX_REFRESH_HINT,
 };
+pub use pump::is_allow_always_eligible;
 pub use recovery::{
     ActiveTurnRecord, PendingStartRecord, ProcessExitOracle, RecoveryAction, RecoveryReport,
-    SessionStore, StallWatchdog, DEFAULT_STALL_TIMEOUT, MAX_CONSECUTIVE_STALLS,
-    MAX_RESUME_ATTEMPTS,
+    SessionAffinityEntry, SessionStore, StallWatchdog, DEFAULT_STALL_TIMEOUT,
+    MAX_CONSECUTIVE_STALLS, MAX_RESUME_ATTEMPTS,
 };
-pub use router::{HqPermitAcquireSpec, HqPermitCoordinator};
+pub use router::{
+    is_task_routing_label, parse_task_routing_labels, parse_task_routing_labels_or_default,
+    validate_effort_override, validate_model_override, validate_turn_override, HqPermitAcquireSpec,
+    HqPermitCoordinator, TurnModelOverride,
+};
 pub use runtime_registry::{RuntimeRegistry, RuntimeRegistryError};
 pub use stream_hub::{
     SessionActivity, SessionStreamEvent, SessionStreamFrame, SessionStreamHub, SessionStreamKey,
@@ -75,25 +84,24 @@ pub use subagents::{
     build_general_subagent_definition, subset_tools, BackgroundKind, BackgroundRegistry,
     BackgroundTaskState, BackgroundWake, SubagentDefinition,
 };
-pub use subscription_usage::{
-    HttpUsageResponse, ProviderSubscriptionUsageCollector, SubscriptionUsageCollectOutcome,
-    SubscriptionUsageCollectRequest, SubscriptionUsageCollector, SubscriptionUsageTransport,
-    SystemHttpsUsageTransport, UsageTransportError,
+pub use telemetry::{
+    compute_cache_hit_ratio, percentile_u64, AgentTelemetrySnapshot, TelemetryCollector,
+    MAX_RECENT_TURNS_PER_AGENT, MAX_TRACKED_AGENTS,
 };
 pub use turn_attachments::{
-    LocalOfficeAttachmentResolver, TurnAttachmentRef, TurnAttachmentResolver,
-    MAX_DOC_STAGING_BYTES_PER_TURN, MAX_IMAGE_DERIVATIVE_BYTES, MAX_INLINE_IMAGES_PER_TURN,
-    UNTRUSTED_ATTACHMENTS_CLOSE, UNTRUSTED_ATTACHMENTS_OPEN,
+    TurnAttachmentResolveError, TurnAttachmentResolver, TurnDeliveryAttachment, TurnDeliveryScope,
+    MAX_INLINE_IMAGES_PER_TURN,
 };
+pub use turn_attachments_adapter::{map_office_delivery_result, to_office_delivery_scope};
 pub use wake::{
     compose_coalesced_wake_objective, compose_mid_turn_notice_batch, sanitize_untrusted_body,
     MidTurnLimits, MidTurnRateTracker, MidTurnSelection, PendingAskAnswer, PendingWakeItem,
     PendingWakeQueueRecord, SuspendedAskEntry, SuspendedStateRecord, WakeHoldReason, WakeKind,
-    WakeOutcome, WakeQuotaRecord, DEFAULT_HOURLY_WAKE_LIMIT, DEFAULT_MID_TURN_COALESCE_AGENT,
-    DEFAULT_MID_TURN_COALESCE_PERSON, DEFAULT_MID_TURN_HOURLY_AGENT_CAP,
-    DEFAULT_MID_TURN_PER_TURN_AGENT_CAP, DEFAULT_MID_TURN_PER_TURN_HARD_CAP,
-    DEFAULT_MID_TURN_SENDER_COOLDOWN, DEFAULT_SUSPEND_GRACE, DEFAULT_WAKE_WINDOW,
-    MAX_MID_TURN_BATCH_BYTES, MAX_WAKE_ITEM_BODY_BYTES,
+    WakeOutcome, WakeQuotaRecord, WakeSessionAffinity, DEFAULT_HOURLY_WAKE_LIMIT,
+    DEFAULT_MID_TURN_COALESCE_AGENT, DEFAULT_MID_TURN_COALESCE_PERSON,
+    DEFAULT_MID_TURN_HOURLY_AGENT_CAP, DEFAULT_MID_TURN_PER_TURN_AGENT_CAP,
+    DEFAULT_MID_TURN_PER_TURN_HARD_CAP, DEFAULT_MID_TURN_SENDER_COOLDOWN, DEFAULT_SUSPEND_GRACE,
+    DEFAULT_WAKE_WINDOW, MAX_MID_TURN_BATCH_BYTES, MAX_WAKE_ITEM_BODY_BYTES,
 };
 
 #[cfg(test)]

@@ -3,7 +3,10 @@
 // list in memory. `?mock=more` adds four more open items, `?mock=empty` empties the Inbox, `?mock=error` fails
 // the load and `?mock=live` resolves one item "in another client" a few seconds in.
 import { orgApi } from '$lib/modules/organization/api';
+import { appSession } from '$lib/platform/auth/app-session.svelte';
 import type { InboxApi } from '../../../src/lib/modules/inbox/api';
+import { appendPendingExternalAuth } from '../../../src/lib/modules/inbox/http-external-auth';
+import { createHttpInboxApi } from '../../../src/lib/modules/inbox/http-api';
 import type { InboxItem } from '../../../src/lib/modules/inbox/types';
 import { mockLatency, mockMode, POC_ORG_ID } from '../mock-mode';
 import { pocInboxItems } from '../poc-dataset';
@@ -130,6 +133,17 @@ async function load(organizationId: string): Promise<InboxItem[]> {
 	return promise;
 }
 
+// `?mock=tool-approval`: tool approvals come through the real HTTP adapter (e2e/fakes/tool-approval-routes.ts).
+const toolApprovals = createHttpInboxApi({
+	http: {
+		read: (path, signal, options) => appSession.controller().read(path, signal, options),
+		submit: (path, body, signal, options) =>
+			appSession.controller().submit(path, body, signal, options)
+	},
+	newId: () => appSession.newOperationId()
+});
+const isToolApproval = (itemId: string) => itemId.includes(':tool_approval:');
+
 const notify = (organizationId: string) =>
 	listenersByOrg.get(organizationId)?.forEach((listener) => listener());
 
@@ -140,9 +154,32 @@ export const inboxApi: InboxApi = {
 		if (mode.includes('error')) throw new Error('The office did not answer in time.');
 		const all = await load(organizationId);
 		releaseDueSnoozes(all);
-		return structuredClone(mode.includes('empty') ? [] : all);
+		const base = structuredClone(mode.includes('empty') ? [] : all);
+		if (mode.includes('external-auth')) {
+			await appSession.boot();
+			if (appSession.state.kind === 'signed-in') {
+				const extra: { item: InboxItem; rawSource?: string }[] = [];
+				await appendPendingExternalAuth(
+					{ read: (path, signal) => appSession.controller().read(path, signal) },
+					organizationId,
+					new Date().toISOString(),
+					extra
+				);
+				return [...extra.map((entry) => entry.item), ...base];
+			}
+		}
+		if (mode.includes('tool-approval')) {
+			await appSession.boot();
+			return toolApprovals.list(organizationId);
+		}
+		return base;
 	},
 	async act(organizationId, itemId, request) {
+		if (isToolApproval(itemId)) {
+			const handled = await toolApprovals.act(organizationId, itemId, request);
+			notify(organizationId);
+			return handled;
+		}
 		const all = await load(organizationId);
 		await mockLatency();
 		const item = all.find((i) => i.id === itemId);
@@ -232,7 +269,7 @@ export const inboxApi: InboxApi = {
 		notify(organizationId);
 		return structuredClone(item);
 	},
-	async subscribe(organizationId, onChange) {
+	async subscribe(organizationId, _positions, onChange) {
 		await load(organizationId);
 		let set = listenersByOrg.get(organizationId);
 		if (!set) {

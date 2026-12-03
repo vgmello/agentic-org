@@ -23,6 +23,7 @@ fn request(resource: &str, verb: &str, input: Value) -> Request {
         idempotency_key: Some("key-1".into()),
         if_match: None,
         durable: false,
+        fields: None,
     }
 }
 
@@ -78,7 +79,7 @@ fn whole_numbers_are_non_negative_and_null_is_not_given() {
 fn a_dry_run_of_a_write_without_one_is_refused_before_any_id_is_made() {
     let mut req = request("repo", "push", json!({}));
     req.dry_run = true;
-    let refusal = command_id(&req, "git-command").unwrap_err();
+    let refusal = command_id(&req).unwrap_err();
     assert_eq!(refusal.code, ErrorCode::Unsupported);
     assert!(
         refusal.message.contains("`repo push`"),
@@ -92,12 +93,10 @@ fn a_dry_run_of_a_write_without_one_is_refused_before_any_id_is_made() {
 }
 
 #[test]
-fn command_and_entity_ids_repeat_for_the_same_key_and_domain() {
+fn the_key_is_the_command_id_and_entity_ids_repeat_for_it() {
     let req = request("task", "create", json!({"title": "t"}));
-    let a = command_id(&req, "task-command").unwrap();
-    assert_eq!(a, command_id(&req, "task-command").unwrap());
-    assert_ne!(a, command_id(&req, "git-command").unwrap());
-    assert_ne!(a, hiring_command_id(&req).unwrap());
+    assert_eq!(command_id(&req).unwrap(), "key-1");
+    assert_eq!(hiring_command_id(&req).unwrap(), "key-1");
     let given = request(
         "team",
         "create",

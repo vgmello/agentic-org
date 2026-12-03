@@ -2,6 +2,8 @@
 //! files into [`MessagingWrite`], rebuilding identically from disk on `runtime/<office-id>/`
 //! deletion (`doc-90`, `TASK-45`).
 
+use std::collections::BTreeMap;
+
 use org_store::{DurablePath, Engine, Id, ProjectionError, Projector};
 
 use super::{
@@ -116,9 +118,39 @@ impl MessagingFiles {
         )?;
         agree(path, snap.conversation_id == *cid, "conversation_id")?;
         agree(path, snap.employee_id == *eid, "employee_id")?;
-        tx.remove_recipient_states_for_participant(cid, eid)?;
-        for state in snap.states.values() {
-            tx.put_recipient_state(state)?;
+        for (id, state) in &snap.states {
+            agree(path, state.message_id == *id, "state message_id")?;
+            agree(
+                path,
+                state.organization_id == self.organization_id,
+                "state organization_id",
+            )?;
+            agree(path, state.conversation_id == *cid, "state conversation_id")?;
+            agree(path, state.employee_id == *eid, "state employee_id")?;
+        }
+        if snap.states.is_empty() {
+            tx.remove_recipient_states_for_participant(cid, eid)?;
+            return Ok(());
+        }
+
+        let mut existing = tx.recipient_states_for_participant(cid, eid)?;
+        if existing
+            .iter()
+            .any(|state| !snap.states.contains_key(&state.message_id))
+        {
+            // A snapshot may remove a delivery. Keep complete replacement in that case.
+            tx.remove_recipient_states_for_participant(cid, eid)?;
+            existing.clear();
+        }
+        let existing: BTreeMap<_, _> = existing
+            .iter()
+            .map(|state| (&state.message_id, state))
+            .collect();
+        for (index, (id, state)) in snap.states.iter().enumerate() {
+            // The first write also establishes the adapter's automatic membership mirror.
+            if index == 0 || existing.get(id).copied() != Some(state) {
+                tx.put_recipient_state(state)?;
+            }
         }
         Ok(())
     }

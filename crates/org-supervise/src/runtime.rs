@@ -161,6 +161,12 @@ const REVIEWED_ENV_SWITCHES: &[&str] = &[
     "AGY_DISABLE_AUTOUPDATE",
     "AGY_SUBPROCESS_ENV_SCRUB",
     "AGY_CONFIG_DIR",
+    "NO_COLOR",
+    "GEMINI_TELEMETRY_ENABLED",
+    "GEMINI_CLI_HOME",
+    "GEMINI_SYSTEM_MD",
+    "KIMI_SHARE_DIR",
+    "PI_CODING_AGENT_DIR",
 ];
 
 /// The runtime-only lifecycle metadata, retained for the pump/stop layer.
@@ -181,6 +187,16 @@ pub struct RuntimeLaunch {
     pub prepared: PreparedSpawn,
     /// Instructions for the lifecycle layer; preparation does not perform a graceful stop.
     pub lifecycle: Lifecycle,
+}
+
+/// Atomically writes one planned file beneath `runtime_dir` using fd-relative `openat`
+/// (`O_NOFOLLOW | O_EXCL`, mode `0600`) and `renameat`, never following symlinks (`TASK-160`).
+pub fn write_runtime_planned_file(
+    runtime_dir: &Path,
+    rel_path: &Path,
+    contents: &[u8],
+) -> io::Result<()> {
+    files::write_file(runtime_dir, rel_path, contents)
 }
 
 /// Validate a piped launch, install planned files, and retain every lifecycle field.

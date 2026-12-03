@@ -1,6 +1,6 @@
-//! The work slice: `task` (14 verbs), `checklist` (5) and `task-note` (6, shorthand
-//! `task note`) (`TASK-49` `CLI-15`, `TASK-77` B4b), each command's row, guidance and handler in
-//! its file; the task schema the files share is in [`schema`].
+//! The work slice: `task` (14 verbs), `checklist` (6) and `note` (6, aliases
+//! `task-note` / `task note`) (`TASK-49` `CLI-15`, `TASK-77` B4b, `TASK-90`, `TASK-111`),
+//! with handlers and guidance in each file and declarative rows in `org_command_catalogue::work`.
 //!
 //! Each write declares the class the office answers it in (`doc-79`, `ADR-0014`): a create
 //! inside the office's reserved number block, a comment, a watch or unwatch and a checklist
@@ -8,32 +8,25 @@
 //! dependency) or the checklist's steps (add, edit, remove, move) is `durable`.
 
 mod checklist;
-mod schema;
 mod task_note;
 mod task_read;
 mod task_write;
 
-use org_command::{Alias, Answer, CommandTable, Request};
+use org_command::{Answer, CommandTable, Request};
 use org_proto::tasks::TaskView;
 use org_proto::ErrorCode;
 use serde_json::{json, Map, Value};
 
 use crate::runtime::domain::Domain;
-use crate::runtime::input::command_id;
 use crate::runtime::transport::{OfficeTransport, Refusal};
 
 /// The work slice as the registry composes it.
 pub(crate) const DOMAIN: Domain = Domain {
-    commands: &[
-        task_write::COMMANDS,
-        task_read::COMMANDS,
-        checklist::COMMANDS,
-        task_note::COMMANDS,
-    ],
+    commands: org_command_catalogue::work::ALL,
     resources: &[
-        ("checklist", "adding, checking, editing, removing, or reordering steps on a task's checklist."),
+        ("checklist", "listing, adding, checking, editing, removing, or moving steps on a task's checklist."),
+        ("note", "recording private working notes, plans and decisions or publishing a copy as a shared comment (aliases: `task-note`, `task note`)."),
         ("task", "creating, filtering, inspecting, updating, transitioning, assigning, commenting on, or linking task dependencies."),
-        ("task-note", "recording private working notes on a task or publishing a copy as a shared comment (alias: `task note`)."),
     ],
     cues: &[
         task_write::CUES,
@@ -44,9 +37,6 @@ pub(crate) const DOMAIN: Domain = Domain {
     dispatch,
 };
 
-/// `task note <verb>` is `task-note <verb>`.
-pub(crate) const TASK_NOTE_ALIAS: Alias = task_note::TASK_NOTE_ALIAS;
-
 fn dispatch(
     transport: &mut dyn OfficeTransport,
     request: &Request,
@@ -55,9 +45,15 @@ fn dispatch(
     match request.command.resource {
         "task" => dispatch_task(transport, request),
         "checklist" => checklist::try_checklist(transport, request),
-        "task-note" => task_note::try_task_note(transport, request),
+        "note" => task_note::try_task_note(transport, request),
         _ => None,
     }
+}
+
+/// Rewrites legacy `note get ...` (from `task-note get` / `task note get`) to `note inspect ...`
+/// after shorthand alias expansion, preserving backward compatibility without extra catalogue bytes.
+pub(crate) fn rewrite_note_args(_table: &CommandTable, args: &[String]) -> Option<Vec<String>> {
+    crate::runtime::input::rewrite_note_args(args)
 }
 
 fn dispatch_task(
@@ -83,12 +79,6 @@ fn dispatch_task(
     })
 }
 
-/// The command ID of a task, checklist or note write ([`command_id`] in the `task-command`
-/// domain): no dry run, and the same key always gives the same ID.
-fn cmd_id(request: &Request) -> Result<String, Refusal> {
-    command_id(request, "task-command")
-}
-
 /// The refusal of a task answer this build cannot read.
 fn unreadable(e: serde_json::Error) -> Refusal {
     Refusal::new(
@@ -103,9 +93,33 @@ fn task_to_row(t: &TaskView) -> Value {
     m.insert("id".into(), json!(t.id));
     m.insert("key".into(), json!(t.key));
     m.insert("type".into(), json!(t.task_type));
+    if let Some(v) = t.work_type {
+        m.insert("work_type".into(), json!(v));
+    }
     m.insert("title".into(), json!(t.title));
     m.insert("status".into(), json!(t.status));
     m.insert("priority".into(), json!(t.priority));
+    if let Some(v) = t.effort {
+        m.insert("effort".into(), json!(v));
+    }
+    if let Some(ref v) = t.severity {
+        m.insert("severity".into(), json!(v));
+    }
+    if let Some(ref v) = t.resolution {
+        m.insert("resolution".into(), json!(v));
+    }
+    if let Some(ref v) = t.blocked_reason {
+        m.insert("blocked_reason".into(), json!(v));
+    }
+    if let Some(ref v) = t.blocked_since {
+        m.insert("blocked_since".into(), json!(v));
+    }
+    m.insert("waiting_on_owner".into(), json!(t.waiting_on_owner));
+    m.insert("dependency_blocked".into(), json!(t.dependency_blocked));
+    m.insert(
+        "unmet_blocking_dependencies".into(),
+        json!(t.unmet_blocking_dependencies),
+    );
     m.insert("team_id".into(), json!(t.team_id));
     if let Some(ref v) = t.assigned_team_id {
         m.insert("assigned_team_id".into(), json!(v));

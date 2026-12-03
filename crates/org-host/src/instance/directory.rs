@@ -54,7 +54,6 @@ pub(super) struct ControlFile {
 }
 
 impl ControlFile {
-    #[cfg_attr(not(test), expect(dead_code, reason = "rebind awaits its signed CLI"))]
     pub(super) fn same_version(&self, other: &Self) -> Result<bool, Error> {
         Ok(self.bytes == other.bytes && Identity::of(&self.file)? == Identity::of(&other.file)?)
     }
@@ -482,13 +481,13 @@ impl Directory {
 /// folder on the way; made when it is missing, and then removed again when this is dropped,
 /// from its parent's descriptor and only while that name is still the folder this made.
 /// Nothing else is made or removed.
-pub(crate) struct RootProbe {
+pub struct RootProbe {
     root: File,
     made: Option<(File, CString)>,
 }
 
 impl RootProbe {
-    pub(crate) fn open(path: &Path) -> Result<Self, Error> {
+    pub fn open(path: &Path) -> Result<Self, Error> {
         let path = absolute(path)?;
         let (parent_path, name) = match (path.parent(), path.file_name()) {
             (Some(parent), Some(name)) => (parent.to_owned(), cstring(name)?),
@@ -528,7 +527,7 @@ impl RootProbe {
         Ok(probe)
     }
 
-    pub(crate) fn descriptor(&self) -> std::os::fd::BorrowedFd<'_> {
+    pub fn descriptor(&self) -> std::os::fd::BorrowedFd<'_> {
         std::os::fd::AsFd::as_fd(&self.root)
     }
 }

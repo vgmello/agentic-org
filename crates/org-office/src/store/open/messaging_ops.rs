@@ -4,7 +4,7 @@
 use org_proto::{ApiError, ErrorCode};
 use org_store::{Outcome, Refusal, Reply, StoreError};
 
-use crate::messaging::features::decode_refusal;
+use crate::error::{api_refusal, decode_api_refusal};
 
 mod chat_ops;
 mod chat_reads;
@@ -19,8 +19,8 @@ pub use chat_ops::{
     MsgWithdrawOp,
 };
 pub use chat_reads::{
-    ChannelCatchupRead, ChannelMessagesForCallerRead, ChannelMessagesRawRead, ChatInboxRead,
-    ChatMessagesRead, ConversationByIdRead, InspectAskStatusRead, ListChannelsRead,
+    ChannelCatchupRead, ChannelMessagesForCallerRead, ChannelMessagesRawRead, ChannelOriginsRead,
+    ChatInboxRead, ChatMessagesRead, ConversationByIdRead, InspectAskStatusRead, ListChannelsRead,
     ListConversationsRead, OpenOwnerInboxRead, OwnerInboxEntry,
 };
 pub use mailbox_commit::{
@@ -34,12 +34,10 @@ pub use mailbox_state::{
     LocalTransitionInput, MailboxCheckNotifyOp, MailboxDeferOp, MailboxUnsnoozeOp,
     MailboxUpdateStateOp, NotifyCandidateOut,
 };
-pub use org_feed::OrgChangesAfterRead;
+pub use org_feed::{OrgChangesAfterRead, OrgReplayCanResumeRead};
 
 fn storage_refusal(msg: &str) -> Refusal {
-    Refusal::rejected(
-        serde_json::to_vec(&ApiError::new(ErrorCode::StorageError, msg)).expect("serializes"),
-    )
+    api_refusal(ErrorCode::StorageError, msg)
 }
 
 fn unwrap_reply<T>(
@@ -56,6 +54,9 @@ fn unwrap_reply<T>(
                 .ok_or_else(|| StoreError::invalid("missing committed result"))?;
             Ok(Ok(val))
         }
-        Outcome::Rejected => Ok(Err(decode_refusal(&Refusal::Rejected(reply.bytes)))),
+        Outcome::Rejected => Ok(Err(decode_api_refusal(
+            &Refusal::Rejected(reply.bytes),
+            "request refused",
+        ))),
     }
 }

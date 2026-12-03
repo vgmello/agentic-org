@@ -34,6 +34,8 @@ fn task_json(id: &str, code: &str, number: u64, team_id: &str, actor: &str) -> V
         severity: None,
         resolution: None,
         blocked_reason: None,
+        blocked_since: None,
+        waiting_on_owner: false,
         rank_order: None,
         labels: Vec::new(),
         reference_files: Vec::new(),
@@ -43,13 +45,13 @@ fn task_json(id: &str, code: &str, number: u64, team_id: &str, actor: &str) -> V
         final_summary: None,
         meta: TaskMeta::created(&Id::parse(actor).unwrap(), "2026-11-26T00:00:00.000Z"),
     };
-    encode_task_md(&rec, &[]).unwrap()
+    encode_task_md(&rec, &[], &[]).unwrap()
 }
 
 #[test]
 fn satellite_work_outbox_filter_accepts_only_valid_local_work_entries() {
     let office = Office::for_test(TestOffice {
-        engine: EngineChoice::Sqlite,
+        engine: EngineChoice::Memory,
     });
     let owner = office.owner_member_id().to_owned();
     let team_id = office.org_snapshot().unwrap().teams[0].id.clone();
@@ -59,8 +61,8 @@ fn satellite_work_outbox_filter_accepts_only_valid_local_work_entries() {
         .task_create(
             &owner,
             TasksCreateParams {
-                command_id: office.next_uuid_v7(),
-                task_id: office.next_uuid_v7(),
+                command_id: office.mint_id().to_string(),
+                task_id: office.mint_id().to_string(),
                 team_id: Some(team_id.clone()),
                 assigned_team_id: None,
                 project_id: None,
@@ -79,13 +81,14 @@ fn satellite_work_outbox_filter_accepts_only_valid_local_work_entries() {
                 depends_on: Vec::new(),
                 details: None,
                 dod: None,
+                attachment_ids: Vec::new(),
             },
         )
         .unwrap()
         .unwrap();
     let existing_a_id = created.task.id;
-    let local_b_id = office.next_uuid_v7();
-    let other_id = office.next_uuid_v7();
+    let local_b_id = office.mint_id().to_string();
+    let other_id = office.mint_id().to_string();
 
     let local_b: BTreeSet<String> = ["B".to_owned()].into_iter().collect();
     let local_a: BTreeSet<String> = ["A".to_owned()].into_iter().collect();
@@ -98,7 +101,7 @@ fn satellite_work_outbox_filter_accepts_only_valid_local_work_entries() {
     let p_counter = counter_path(&office.identity.office_id);
     let p_task_b = task_md_path(&team, &b).unwrap();
     let p_ev_b = event_path(&b, 1);
-    let p_cmt_b = comment_path(&team, &b, &Id::parse(&office.next_uuid_v7()).unwrap()).unwrap();
+    let p_cmt_b = comment_path(&team, &b, &office.mint_id()).unwrap();
     let p_chk_b = checklist_path(&team, &b).unwrap();
     let p_task_a = task_md_path(&team, &a).unwrap();
     let p_chk_a = checklist_path(&team, &a).unwrap();

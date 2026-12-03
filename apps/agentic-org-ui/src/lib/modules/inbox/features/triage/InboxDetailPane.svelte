@@ -5,8 +5,10 @@
 	import ArrowLeft from '@lucide/svelte/icons/arrow-left';
 	import Inbox from '@lucide/svelte/icons/inbox';
 	import { appendInboxDeviceComment, readInboxDeviceComments } from '../../device-comments';
+	import { openPersonOnClick } from '$lib/platform/workspace/person-panel.svelte';
 	import InboxDetailActivity from './InboxDetailActivity.svelte';
 	import InboxDetailDecisionActions from './InboxDetailDecisionActions.svelte';
+	import InboxDetailDescription from './InboxDetailDescription.svelte';
 	import InboxDetailRequestFields from './InboxDetailRequestFields.svelte';
 	import { formatSnoozeReturn } from './snooze-presets';
 	import { highlightSegments, type InboxCommentEntry, type TriageItem } from './triage-model';
@@ -113,11 +115,8 @@
 	);
 
 	$effect(() => {
-		if (isDenying) {
-			void tick().then(() => denyInputEl?.focus());
-		}
+		if (isDenying) void tick().then(() => denyInputEl?.focus());
 	});
-
 	$effect(() => {
 		void organizationId;
 		void item?.id;
@@ -154,12 +153,17 @@
 		}, 1800);
 	}
 
-	function clampMemberPreview(node: HTMLElement) {
+	let clampRaf: number | undefined;
+	function resetPreviewPosition() {
 		previewFlipAbove = false;
-		previewShiftX = 0;
-		previewShiftY = 0;
+		previewShiftX = previewShiftY = 0;
 		previewMaxHeight = undefined;
-		requestAnimationFrame(() => {
+	}
+	function clampMemberPreview(node: HTMLElement) {
+		resetPreviewPosition();
+		if (clampRaf !== undefined) cancelAnimationFrame(clampRaf);
+		clampRaf = requestAnimationFrame(() => {
+			clampRaf = undefined;
 			if ((!memberHovered && !memberFocused) || previewDismissed) return;
 			const next = computeMemberPreviewClamp(node, readingEl);
 			if (!next) return;
@@ -169,7 +173,6 @@
 			previewMaxHeight = next.maxHeight;
 		});
 	}
-
 	$effect(() => {
 		if ((!memberHovered && !memberFocused) || previewDismissed || !memberNodeEl) return;
 		const node = memberNodeEl;
@@ -179,20 +182,17 @@
 		window.addEventListener('scroll', onViewportChange, { capture: true, passive: true });
 		reading?.addEventListener('scroll', onViewportChange, { passive: true });
 		return () => {
+			if (clampRaf !== undefined) cancelAnimationFrame(clampRaf);
 			window.removeEventListener('resize', onViewportChange);
 			window.removeEventListener('scroll', onViewportChange, { capture: true });
 			reading?.removeEventListener('scroll', onViewportChange);
 		};
 	});
-
 	function memberPreviewTracking(node: HTMLElement) {
 		memberNodeEl = node;
 		const resetPreview = () => {
 			previewDismissed = false;
-			previewFlipAbove = false;
-			previewShiftX = 0;
-			previewShiftY = 0;
-			previewMaxHeight = undefined;
+			resetPreviewPosition();
 		};
 		const onEnter = () => {
 			memberHovered = true;
@@ -217,6 +217,7 @@
 		node.addEventListener('focusin', onFocusIn);
 		node.addEventListener('focusout', onFocusOut);
 		return () => {
+			if (clampRaf !== undefined) cancelAnimationFrame(clampRaf);
 			if (memberNodeEl === node) memberNodeEl = null;
 			node.removeEventListener('pointerenter', onEnter);
 			node.removeEventListener('pointerleave', onLeave);
@@ -301,10 +302,12 @@
 							<a
 								class="triage-from-link"
 								href={resolve(`/members/${encodeURIComponent(item.actorId)}` as '/teams/members')}
-								aria-describedby="triage-from-role-{item.id}"
+								data-person={item.actorId}
+								onclick={(event) => {
+									if (openPersonOnClick(event, item.actorId!)) previewDismissed = true;
+								}}
+								aria-describedby="triage-from-role-{item.id}">{item.actorName}</a
 							>
-								{item.actorName}
-							</a>
 							<span
 								class="triage-from-popover"
 								data-flip-above={previewFlipAbove ? '' : undefined}
@@ -336,11 +339,11 @@
 				</h2>
 			</header>
 
-			{#if item.why}
-				<p class="triage-description">
-					{@render highlighted(item.why)}
-				</p>
-			{/if}
+			<InboxDetailDescription
+				why={item.why}
+				attachments={item.inboxItem?.attachments}
+				{highlighted}
+			/>
 
 			<InboxDetailRequestFields
 				{item}
@@ -546,14 +549,11 @@
 	.triage-detail-title:focus {
 		outline: none;
 	}
-	.triage-detail-title:focus-visible {
+	.triage-detail-title:focus-visible,
+	.triage-back:focus-visible,
+	.triage-from-link:focus-visible {
 		outline: 2px solid var(--focus);
 		outline-offset: 2px;
-	}
-	.triage-description {
-		max-width: 75ch;
-		color: var(--exec-body);
-		overflow-wrap: anywhere;
 	}
 	.triage-ink {
 		color: var(--exec-ink);
@@ -571,11 +571,6 @@
 			min-width: 44px;
 			min-height: 44px;
 		}
-	}
-	.triage-back:focus-visible,
-	.triage-from-link:focus-visible {
-		outline: 2px solid var(--focus);
-		outline-offset: 2px;
 	}
 	@media (forced-colors: active) {
 		.triage-back {

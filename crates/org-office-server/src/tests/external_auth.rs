@@ -10,12 +10,15 @@ use org_agent_cli::external_auth::client::{self, Target};
 use org_agent_cli::external_auth::store::{TokenFile, WorkspaceBinding, WorkspaceState};
 use org_agent_cli::Binding;
 use org_client::Client;
-use org_office::{EngineChoice, Office, TestOffice};
+use org_office::{Office, TestOffice};
 use org_proto::external_auth::{
     AuthExchange, AuthLoginPoll, AuthLoginPollParams, AuthLoginRequest, AuthLoginRequestParams,
     AuthLoginRequestResult, AuthWhoami, ChallengePurpose, ExternalLoginState, ExternalSessionView,
-    MemberExternalApprove, MemberExternalApproveParams, MemberExternalRevoke,
-    MemberExternalRevokeParams, MemberExternalSessions, MemberExternalSessionsParams, SessionMode,
+    MemberExternalApprove, MemberExternalApproveParams, MemberExternalPending,
+    MemberExternalPendingParams, MemberExternalPendingResult, MemberExternalRenew,
+    MemberExternalRenewParams, MemberExternalRevoke, MemberExternalRevokeParams,
+    MemberExternalSessions, MemberExternalSessionsParams, SessionMode, WorkspaceFamiliarity,
+    MAX_LEASE_TTL_SECS,
 };
 use org_proto::hiring::{AgentOffboard, AgentOffboardParams};
 use org_proto::msg::{MsgBind, MsgBindParams};
@@ -34,9 +37,9 @@ struct World {
 }
 
 fn world() -> World {
-    let office = Arc::new(Office::for_test_with_real_ca(TestOffice {
-        engine: EngineChoice::Sqlite,
-    }));
+    let office = Arc::new(Office::for_test_with_real_ca(TestOffice::sqlite(
+        org_office_sqlite::sqlite_backend(),
+    )));
     let owner = office.owner_member_id().to_owned();
     let team_id = office.org_snapshot().unwrap().teams[0].id.clone();
     let hq_id = office.info().office_id.clone();
@@ -88,6 +91,8 @@ fn login(w: &World, member: &str) -> (Zeroizing<Vec<u8>>, AuthLoginRequestResult
             member: member.into(),
             pubkey_ed25519_b64: pubkey,
             workspace_label: "laptop:~/src/app".into(),
+            hostname: None,
+            workspace_path: None,
         },
     )
     .unwrap();
@@ -99,7 +104,7 @@ fn approve(w: &World, code: &str) -> ExternalSessionView {
         w,
         &MemberExternalApproveParams {
             command_id: None,
-            code: code.into(),
+            code: code.to_owned().into(),
             ttl_secs: None,
             takeover: false,
         },
@@ -163,6 +168,7 @@ fn token_binding(w: &World, member: &str, token: &str) -> Binding {
         session_token: Some(token.to_owned()),
         agent_id: Some(member.to_owned()),
         external_state: None,
+        ..Binding::default()
     }
 }
 
@@ -226,7 +232,7 @@ fn wrong_codes_lock_a_sign_in_after_three_attempts() {
             &w,
             &MemberExternalApproveParams {
                 command_id: None,
-                code: flip(i),
+                code: flip(i).into(),
                 ttl_secs: None,
                 takeover: false,
             },
@@ -237,7 +243,7 @@ fn wrong_codes_lock_a_sign_in_after_three_attempts() {
         &w,
         &MemberExternalApproveParams {
             command_id: None,
-            code: request.approval_code.clone(),
+            code: request.approval_code.clone().into(),
             ttl_secs: None,
             takeover: false,
         },
@@ -363,6 +369,7 @@ fn external_agent_lifecycle_over_the_real_office_socket() {
         session_token: Some(token.clone()),
         agent_id: Some(w.ada.clone()),
         external_state: Some(state.dir().to_path_buf()),
+        ..Binding::default()
     };
     let (code, who) = agent_os(&w, workspace.clone(), &["who"]);
     assert_eq!(code, 0, "refresh after token loss: {who}");
@@ -440,7 +447,7 @@ fn external_agent_lifecycle_over_the_real_office_socket() {
     ok_value(grant_call::<AgentOffboard>(
         &w,
         &AgentOffboardParams {
-            command_id: w.office.next_uuid_v7(),
+            command_id: w.office.mint_id().to_string(),
             member_id: w.ada.clone(),
             expected_version: version,
         },
@@ -478,7 +485,7 @@ fn an_approval_never_closes_a_connection_already_bound_with_the_new_lease() {
             &w.owner,
             &MemberExternalApproveParams {
                 command_id: None,
-                code: request.approval_code.clone(),
+                code: request.approval_code.clone().into(),
                 ttl_secs: None,
                 takeover: false,
             },
@@ -524,6 +531,8 @@ fn fresh_connections_cannot_flood_the_sign_in_calls() {
                 member: "@ben".into(),
                 pubkey_ed25519_b64: pubkey,
                 workspace_label: "flood".into(),
+                hostname: None,
+                workspace_path: None,
             },
         ));
     }
@@ -745,6 +754,7 @@ fn binding_from_workspace_state(state: &WorkspaceState) -> Binding {
         session_token: None,
         agent_id: Some(saved.member_id),
         external_state: Some(state.dir().to_path_buf()),
+        ..Binding::default()
     }
 }
 
@@ -1026,13 +1036,12 @@ fn one_step_bind_refuses_unauthorized_callers_and_chief_of_staff_closed() {
 
     let w = world();
     let team_id = w.office.org_snapshot().unwrap().teams[0].id.clone();
-    let alice_id = w.office.next_uuid_v7();
-    w.office
+    let alice_id = w
+        .office
         .submit_org(
             &w.owner,
             org_office::rules::OrgCommand::MemberAddPerson(MemberAddPersonParams {
-                command_id: w.office.next_uuid_v7(),
-                member_id: alice_id.clone(),
+                command_id: w.office.mint_id().to_string(),
                 name: "Alice".into(),
                 handle: Some("alice".into()),
                 home_team_id: Some(team_id),
@@ -1040,6 +1049,8 @@ fn one_step_bind_refuses_unauthorized_callers_and_chief_of_staff_closed() {
             }),
         )
         .unwrap()
+        .unwrap()
+        .id
         .unwrap();
     // Newly added people start with `may_hire = true`; revoke it so Alice has no authority over Ada.
     let alice_version = w
@@ -1054,7 +1065,7 @@ fn one_step_bind_refuses_unauthorized_callers_and_chief_of_staff_closed() {
     ok_value(grant_call::<org_proto::hiring::MemberSetMayHire>(
         &w,
         &org_proto::hiring::MemberSetMayHireParams {
-            command_id: w.office.next_uuid_v7(),
+            command_id: w.office.mint_id().to_string(),
             member_id: alice_id.clone(),
             expected_version: alice_version,
             may_hire: false,
@@ -1240,7 +1251,7 @@ fn one_step_bind_refuses_unauthorized_callers_and_chief_of_staff_closed() {
     ok_value(grant_call::<org_proto::hiring::AgentSetStatus>(
         &w,
         &org_proto::hiring::AgentSetStatusParams {
-            command_id: w.office.next_uuid_v7(),
+            command_id: w.office.mint_id().to_string(),
             member_id: w.ben.clone(),
             expected_version: ben_version,
             paused: true,
@@ -1278,7 +1289,7 @@ fn one_step_bind_refuses_unauthorized_callers_and_chief_of_staff_closed() {
     ok_value(grant_call::<AgentOffboard>(
         &w,
         &AgentOffboardParams {
-            command_id: w.office.next_uuid_v7(),
+            command_id: w.office.mint_id().to_string(),
             member_id: w.ben.clone(),
             expected_version: ben_version2,
         },
@@ -1340,13 +1351,12 @@ fn one_step_bind_succeeds_for_non_owner_operators_warm_idle_sessions_and_full_pe
     let state_root = tmp.path().join("state");
 
     // 1. Authorized non-owner operator with `may_hire = true` succeeds on `@ada`.
-    let hirer_id = w.office.next_uuid_v7();
-    w.office
+    let hirer_id = w
+        .office
         .submit_org(
             &w.owner,
             org_office::rules::OrgCommand::MemberAddPerson(MemberAddPersonParams {
-                command_id: w.office.next_uuid_v7(),
-                member_id: hirer_id.clone(),
+                command_id: w.office.mint_id().to_string(),
                 name: "Hirer".into(),
                 handle: Some("hirer".into()),
                 home_team_id: Some(team.id.clone()),
@@ -1354,6 +1364,8 @@ fn one_step_bind_succeeds_for_non_owner_operators_warm_idle_sessions_and_full_pe
             }),
         )
         .unwrap()
+        .unwrap()
+        .id
         .unwrap();
     let mut hirer_transport = GrantTransport::new(&w, &hirer_id);
     let bound_hirer = bind_workspace(
@@ -1375,13 +1387,12 @@ fn one_step_bind_succeeds_for_non_owner_operators_warm_idle_sessions_and_full_pe
     assert_eq!(code, 0, "hirer-bound workspace must authenticate: {who}");
 
     // 2. Authorized non-owner team lead (with `may_hire = false`!) succeeds on their team's agent.
-    let lead_id = w.office.next_uuid_v7();
-    w.office
+    let lead_id = w
+        .office
         .submit_org(
             &w.owner,
             org_office::rules::OrgCommand::MemberAddPerson(MemberAddPersonParams {
-                command_id: w.office.next_uuid_v7(),
-                member_id: lead_id.clone(),
+                command_id: w.office.mint_id().to_string(),
                 name: "Lead".into(),
                 handle: Some("lead".into()),
                 home_team_id: Some(team.id.clone()),
@@ -1389,6 +1400,8 @@ fn one_step_bind_succeeds_for_non_owner_operators_warm_idle_sessions_and_full_pe
             }),
         )
         .unwrap()
+        .unwrap()
+        .id
         .unwrap();
     let lead_version = w
         .office
@@ -1402,7 +1415,7 @@ fn one_step_bind_succeeds_for_non_owner_operators_warm_idle_sessions_and_full_pe
     ok_value(grant_call::<org_proto::hiring::MemberSetMayHire>(
         &w,
         &org_proto::hiring::MemberSetMayHireParams {
-            command_id: w.office.next_uuid_v7(),
+            command_id: w.office.mint_id().to_string(),
             member_id: lead_id.clone(),
             expected_version: lead_version,
             may_hire: false,
@@ -1412,7 +1425,7 @@ fn one_step_bind_succeeds_for_non_owner_operators_warm_idle_sessions_and_full_pe
         .submit_org(
             &w.owner,
             org_office::rules::OrgCommand::TeamSetLead(TeamSetLeadParams {
-                command_id: w.office.next_uuid_v7(),
+                command_id: w.office.mint_id().to_string(),
                 team_id: team.id.clone(),
                 expected_version: team.version,
                 lead_member_id: Some(lead_id.clone()),
@@ -1453,6 +1466,8 @@ fn one_step_bind_succeeds_for_non_owner_operators_warm_idle_sessions_and_full_pe
             member: "@ada".into(),
             pubkey_ed25519_b64: extra_pubkey,
             workspace_label: "fourth-pending".into(),
+            hostname: None,
+            workspace_path: None,
         },
     )
     .unwrap_err();
@@ -1498,10 +1513,14 @@ fn one_step_bind_succeeds_for_non_owner_operators_warm_idle_sessions_and_full_pe
         .start_session(
             &w.owner,
             &MemberSessionStartParams {
-                command_id: w.office.next_uuid_v7(),
+                command_id: w.office.mint_id().to_string(),
                 employee_id: w.ada.clone(),
                 instruction: Some("warm up".into()),
                 workspace: None,
+                resume_runtime_session_id: None,
+                fresh: false,
+                model: None,
+                effort: None,
             },
         )
         .unwrap();
@@ -1541,4 +1560,831 @@ fn one_step_bind_succeeds_for_non_owner_operators_warm_idle_sessions_and_full_pe
         code, 0,
         "workspace bound over warm idle session must authenticate immediately: {who_warm}"
     );
+}
+
+#[test]
+fn external_renew_and_pending_enforce_human_only_auth_masking_and_familiarity() {
+    let w = world();
+    let tess = w
+        .office
+        .chief_of_staff()
+        .unwrap()
+        .unwrap()
+        .id
+        .as_str()
+        .to_owned();
+
+    // 1. First-time login request from Ada's workstation.
+    let (pkcs8_1, pubkey_1) = client::generate_key().unwrap();
+    let req1 = client::call::<AuthLoginRequest>(
+        &target(&w).connect().unwrap(),
+        &AuthLoginRequestParams {
+            member: "@ada".into(),
+            pubkey_ed25519_b64: pubkey_1.clone(),
+            workspace_label: "~/repo".into(),
+            hostname: Some("dev-mac".into()),
+            workspace_path: Some("/Users/ada/repo".into()),
+        },
+    )
+    .unwrap();
+
+    // 2. Owner sees masked code_prefix (`XXXX-••••`, never secret half) and `first_time`.
+    let pending: MemberExternalPendingResult =
+        serde_json::from_value(ok_value(grant_call::<MemberExternalPending>(
+            &w,
+            &MemberExternalPendingParams { employee_id: None },
+        )))
+        .unwrap();
+    assert_eq!(pending.pending.len(), 1);
+    let p1 = &pending.pending[0];
+    assert_eq!(p1.request_id, req1.request_id);
+    assert_eq!(p1.handle.as_deref(), Some("@ada"));
+    assert_eq!(p1.employee_id, w.ada);
+    assert_eq!(p1.code_prefix, format!("{}-••••", &req1.approval_code[..4]));
+    assert!(!p1.code_prefix.contains(&req1.approval_code[5..]));
+    assert_eq!(p1.hostname.as_deref(), Some("dev-mac"));
+    assert_eq!(p1.workspace_path.as_deref(), Some("/Users/ada/repo"));
+    assert_eq!(p1.workspace_familiarity, WorkspaceFamiliarity::FirstTime);
+    assert!(p1.last_approved_by.is_none() && p1.last_approved_at.is_none());
+
+    // 3. Approve with 1h TTL, exchange fast token, then verify STRICT human-only gate (ADR-0036):
+    // managed agent, external BYOA agent, and Chief of Staff (Tess) MUST ALL fail closed!
+    let view1: ExternalSessionView =
+        serde_json::from_value(ok_value(grant_call::<MemberExternalApprove>(
+            &w,
+            &MemberExternalApproveParams {
+                command_id: None,
+                code: req1.approval_code.clone().into(),
+                ttl_secs: Some(3_600),
+                takeover: false,
+            },
+        )))
+        .unwrap();
+    let ext_token = client::exchange(
+        &target(&w).connect().unwrap(),
+        &signer(&w, &pkcs8_1, &w.ada, &view1.session_id),
+    )
+    .unwrap();
+
+    let renew_req = Request::new::<MemberExternalRenew>(
+        10,
+        &MemberExternalRenewParams {
+            employee_id: "@ada".into(),
+            ttl_secs: Some(MAX_LEASE_TTL_SECS),
+            session_id: None,
+            command_id: None,
+        },
+    )
+    .unwrap();
+    let pending_req = Request::new::<MemberExternalPending>(
+        11,
+        &MemberExternalPendingParams { employee_id: None },
+    )
+    .unwrap();
+
+    // Non-grant agent callers (managed agent, Tess) refused fail-closed.
+    for agent_id in [&w.ada, &w.ben, &tess] {
+        assert_eq!(
+            error_code(&w.node.shared.answer_for_test(&renew_req, agent_id, false)),
+            ErrorCode::NotAuthorized,
+            "agent {agent_id} must be refused member.external_renew"
+        );
+        assert_eq!(
+            error_code(&w.node.shared.answer_for_test(&pending_req, agent_id, false)),
+            ErrorCode::NotAuthorized,
+            "agent {agent_id} must be refused member.external_pending"
+        );
+    }
+
+    // External BYOA agent over real socket refused fail-closed.
+    let ext_conn = target(&w).connect().unwrap();
+    client::bind(&ext_conn, &w.ada, &ext_token.token).unwrap();
+    assert_eq!(
+        client::call::<MemberExternalRenew>(
+            &ext_conn,
+            &MemberExternalRenewParams {
+                employee_id: "@ada".into(),
+                ttl_secs: Some(MAX_LEASE_TTL_SECS),
+                session_id: None,
+                command_id: None,
+            },
+        )
+        .unwrap_err()
+        .code,
+        ErrorCode::NotAuthorized
+    );
+    assert_eq!(
+        client::call::<MemberExternalPending>(
+            &ext_conn,
+            &MemberExternalPendingParams { employee_id: None },
+        )
+        .unwrap_err()
+        .code,
+        ErrorCode::NotAuthorized
+    );
+
+    // 4. Owner renews active lease via grant -> expires_at extended + `renewed` audit entry.
+    let renewed: ExternalSessionView =
+        serde_json::from_value(ok_value(grant_call::<MemberExternalRenew>(
+            &w,
+            &MemberExternalRenewParams {
+                employee_id: "@ada".into(),
+                ttl_secs: Some(MAX_LEASE_TTL_SECS),
+                session_id: Some(view1.session_id.clone()),
+                command_id: None,
+            },
+        )))
+        .unwrap();
+    assert_eq!(renewed.session_id, view1.session_id);
+    assert!(renewed.expires_at > view1.expires_at);
+    let sessions = ok_value(grant_call::<MemberExternalSessions>(
+        &w,
+        &MemberExternalSessionsParams {
+            employee_id: "@ada".into(),
+            limit: Some(20),
+        },
+    ));
+    let events: Vec<&str> = sessions["history"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|e| e["event"].as_str())
+        .collect();
+    assert!(events.contains(&"renewed"), "{events:?}");
+
+    // Revoking causes subsequent renew to fail closed.
+    ok_value(grant_call::<MemberExternalRevoke>(
+        &w,
+        &MemberExternalRevokeParams {
+            command_id: None,
+            employee_id: "@ada".into(),
+            session_id: None,
+        },
+    ));
+    assert_eq!(
+        error_code(&grant_call::<MemberExternalRenew>(
+            &w,
+            &MemberExternalRenewParams {
+                employee_id: "@ada".into(),
+                ttl_secs: Some(3_600),
+                session_id: None,
+                command_id: None,
+            },
+        )),
+        ErrorCode::Conflict
+    );
+
+    // 5. Re-login with SAME key (`returning_known_key`) and NEW key (`returning_new_key`).
+    let req_known = client::call::<AuthLoginRequest>(
+        &target(&w).connect().unwrap(),
+        &AuthLoginRequestParams {
+            member: "@ada".into(),
+            pubkey_ed25519_b64: pubkey_1,
+            workspace_label: "~/repo".into(),
+            hostname: Some("dev-mac".into()),
+            workspace_path: Some("/Users/ada/repo".into()),
+        },
+    )
+    .unwrap();
+    let (_, pubkey_2) = client::generate_key().unwrap();
+    let req_new = client::call::<AuthLoginRequest>(
+        &target(&w).connect().unwrap(),
+        &AuthLoginRequestParams {
+            member: "@ada".into(),
+            pubkey_ed25519_b64: pubkey_2,
+            workspace_label: "~/repo".into(),
+            hostname: Some("dev-mac".into()),
+            workspace_path: Some("/Users/ada/repo".into()),
+        },
+    )
+    .unwrap();
+    let filtered: MemberExternalPendingResult =
+        serde_json::from_value(ok_value(grant_call::<MemberExternalPending>(
+            &w,
+            &MemberExternalPendingParams {
+                employee_id: Some("@ada".into()),
+            },
+        )))
+        .unwrap();
+    assert_eq!(filtered.pending.len(), 2);
+    let known = filtered
+        .pending
+        .iter()
+        .find(|p| p.request_id == req_known.request_id)
+        .unwrap();
+    assert_eq!(
+        known.workspace_familiarity,
+        WorkspaceFamiliarity::ReturningKnownKey
+    );
+    assert_eq!(known.last_approved_by.as_deref(), Some(w.owner.as_str()));
+    assert!(known.last_approved_at.is_some());
+
+    let rotated = filtered
+        .pending
+        .iter()
+        .find(|p| p.request_id == req_new.request_id)
+        .unwrap();
+    assert_eq!(
+        rotated.workspace_familiarity,
+        WorkspaceFamiliarity::ReturningNewKey
+    );
+    assert_eq!(rotated.last_approved_by.as_deref(), Some(w.owner.as_str()));
+    assert!(rotated.last_approved_at.is_some());
+}
+
+/// TASK-210 AC #4 (+ AC #2 host-channel check): signed-in operator calls
+/// `member.external_sessions` (`--member <id>` and `@handle`), `member.external_pending`, and
+/// `member.session_list` over the real host channel with HMAC-signed grants.
+/// Proves authorized owner & authorized manager/hirer succeed, while unauthorized live persons
+/// and non-person grants receive accurate authorization errors + hints (never opaque
+/// `request refused on host channel`).
+#[test]
+fn task210_host_channel_agent_sessions_end_to_end_authorized_and_accurate_refusal() {
+    use std::io::BufReader;
+    use std::os::unix::net::UnixStream;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let w = world();
+    let team_id = w.office.org_snapshot().unwrap().teams[0].id.clone();
+
+    // Add two live people: Carol (granted may_hire -> authorized operator) and Dave (no hiring/lead
+    // authority -> unauthorized live person).
+    let create = |name: &str, handle: &str| {
+        w.office
+            .submit_org(
+                &w.owner,
+                org_office::rules::OrgCommand::MemberAddPerson(
+                    org_proto::org::MemberAddPersonParams {
+                        command_id: w.office.mint_id().to_string(),
+                        name: name.into(),
+                        handle: Some(handle.into()),
+                        home_team_id: Some(team_id.clone()),
+                        contact: None,
+                    },
+                ),
+            )
+            .unwrap()
+            .unwrap()
+            .id
+            .unwrap()
+    };
+    let carol = create("Carol", "carol");
+    let dave = create("Dave", "dave");
+    let revoke_dave_hire = Request::new::<org_proto::hiring::MemberSetMayHire>(
+        1,
+        &org_proto::hiring::MemberSetMayHireParams {
+            command_id: w.office.mint_id().to_string(),
+            member_id: dave.clone(),
+            expected_version: 1,
+            may_hire: false,
+        },
+    )
+    .unwrap();
+    ok_value(
+        w.node
+            .shared
+            .answer_for_test(&revoke_dave_hire, &w.owner, true),
+    );
+
+    // Create one pending external login for Ada so `--pending` returns live data.
+    let (_pkcs8, pending_req) = login(&w, "@ada");
+
+    let (server_stream, client_stream) = UnixStream::pair().unwrap();
+    client_stream
+        .set_read_timeout(Some(Duration::from_secs(3)))
+        .unwrap();
+    let stop = Arc::new(AtomicBool::new(false));
+    let srv_shared = Arc::clone(&w.node.shared);
+    let srv_stop = Arc::clone(&stop);
+    let srv = std::thread::spawn(move || {
+        crate::serve::serve_host_channel_for_test(
+            server_stream,
+            &srv_shared,
+            "host-ch-210",
+            &srv_stop,
+        );
+    });
+    let mut reader = BufReader::new(client_stream);
+
+    // Negotiate host channel v2 hello.
+    org_proto::frame::write_message(
+        reader.get_mut(),
+        &json!({"id": 1, "method": "hello", "params": {"api": {"min": 2, "max": 2}}}),
+    )
+    .unwrap();
+    let hello: Value = org_proto::frame::read_message(&mut reader)
+        .unwrap()
+        .unwrap();
+    assert_eq!(hello["result"]["api_version"], 2);
+
+    let office = &w.node.shared.hello.office.as_ref().unwrap().office;
+    let mut next_id = 2u64;
+    let mut call_as = |member: &str, method: &str, params: Value| -> Value {
+        let mut grant = json!({
+            "account": "acct-1",
+            "member": member,
+            "org_id": office.organization_id,
+            "office_id": office.id,
+            "channel_id": "host-ch-210",
+            "session_id": "sess-210",
+            "exp": u64::MAX,
+            "mac": "00".repeat(32)
+        });
+        crate::test_support::sign_grant(&mut grant);
+        let id = next_id;
+        next_id += 1;
+        let req = Request {
+            id,
+            method: method.into(),
+            params,
+            principal: Some(json!({"grant": grant})),
+        };
+        org_proto::frame::write_message(reader.get_mut(), &req).unwrap();
+        org_proto::frame::read_message(&mut reader)
+            .unwrap()
+            .unwrap()
+    };
+
+    // 1. Authorized owner succeeds on external_sessions (by UUIDv7 AND @handle), external_pending,
+    //    and member.session_list (by UUIDv7 AND @handle).
+    for emp_ref in [w.ada.as_str(), "@ada"] {
+        let res = call_as(
+            &w.owner,
+            MemberExternalSessions::METHOD,
+            json!({"employee_id": emp_ref}),
+        );
+        assert_eq!(res["result"]["employee_id"], w.ada, "{emp_ref}: {res}");
+
+        let list = call_as(
+            &w.owner,
+            org_proto::sessions::MemberSessionList::METHOD,
+            json!({"employee_id": emp_ref}),
+        );
+        assert_eq!(list["result"]["employee_id"], w.ada, "{emp_ref}: {list}");
+    }
+    let pend = call_as(&w.owner, MemberExternalPending::METHOD, json!({}));
+    assert_eq!(
+        pend["result"]["pending"][0]["request_id"],
+        pending_req.request_id
+    );
+
+    // 2. Authorized non-owner operator (Carol with may_hire) succeeds over the host channel.
+    let carol_sessions = call_as(
+        &carol,
+        MemberExternalSessions::METHOD,
+        json!({"employee_id": w.ada}),
+    );
+    assert_eq!(
+        carol_sessions["result"]["employee_id"], w.ada,
+        "{carol_sessions}"
+    );
+    let carol_pend = call_as(
+        &carol,
+        MemberExternalPending::METHOD,
+        json!({"employee_id": w.ada}),
+    );
+    assert_eq!(
+        carol_pend["result"]["pending"][0]["request_id"],
+        pending_req.request_id
+    );
+
+    // 3. Unauthorized live person (Dave) receives an accurate authorization error + hint on
+    //    `member.external_sessions` and filtered `member.external_pending`, NEVER opaque
+    //    `request refused on host channel`.
+    for (method, params) in [
+        (
+            MemberExternalSessions::METHOD,
+            json!({"employee_id": w.ada}),
+        ),
+        (MemberExternalPending::METHOD, json!({"employee_id": w.ada})),
+    ] {
+        let denied = call_as(&dave, method, params);
+        assert_eq!(
+            denied["error"]["code"], "not_authorized",
+            "{method}: {denied}"
+        );
+        assert_ne!(
+            denied["error"]["message"], "request refused on host channel",
+            "{method}: {denied}"
+        );
+        assert!(
+            denied["error"]["message"]
+                .as_str()
+                .is_some_and(|m| m.contains("owner") && m.contains("team lead")),
+            "{method}: {denied}"
+        );
+        assert!(
+            denied["error"]["hint"]
+                .as_str()
+                .is_some_and(|h| !h.is_empty()),
+            "{method} must include hint: {denied}"
+        );
+    }
+
+    // 4. Non-person grant (agent Ada on a host channel) also receives an accurate person-required
+    //    authorization error + hint on agent session reads rather than opaque channel refusal.
+    let agent_denied = call_as(
+        &w.ada,
+        MemberExternalSessions::METHOD,
+        json!({"employee_id": w.ada}),
+    );
+    assert_eq!(
+        agent_denied["error"]["code"], "not_authorized",
+        "{agent_denied}"
+    );
+    assert_ne!(
+        agent_denied["error"]["message"], "request refused on host channel",
+        "{agent_denied}"
+    );
+    assert!(
+        agent_denied["error"]["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("active organization person")),
+        "{agent_denied}"
+    );
+
+    stop.store(true, Ordering::SeqCst);
+    drop(reader);
+    srv.join().unwrap();
+}
+
+/// Seeds private notes (owner, Ada, Ben), a private owner<->Ben DM, and a public channel message
+/// for the BYOA `search.query` isolation regression test. Returns `(ada_note_id, ben_note_id, dm_id)`.
+fn seed_byoa_search_fixtures(
+    w: &World,
+    ada_token: &str,
+    ben_token: &str,
+) -> (String, String, String) {
+    use org_proto::chat::{ChatChannelCreate, ChatChannelCreateParams, ChatSend, ChatSendParams};
+    use org_proto::msg::Meta;
+    use org_proto::private_notes::{PrivateNoteAddParams, PrivateNoteKind, TasksNotesAdd};
+
+    let (code, ada_note) = agent_os(
+        w,
+        token_binding(w, &w.ada, ada_token),
+        &[
+            "note",
+            "add",
+            "--standalone",
+            "--kind",
+            "decision",
+            "--text",
+            "CANARY_PRIV_BOTH CANARY_ADA_ONLY",
+        ],
+    );
+    assert_eq!(code, 0, "ada note add: {ada_note}");
+    let ada_note_id = ada_note["data"]["id"].as_str().unwrap().to_owned();
+
+    let (code, ben_note) = agent_os(
+        w,
+        token_binding(w, &w.ben, ben_token),
+        &[
+            "note",
+            "add",
+            "--standalone",
+            "--text",
+            "CANARY_PRIV_BOTH CANARY_BEN_ONLY",
+        ],
+    );
+    assert_eq!(code, 0, "ben note add: {ben_note}");
+    let ben_note_id = ben_note["data"]["id"].as_str().unwrap().to_owned();
+
+    ok_value(grant_call::<TasksNotesAdd>(
+        w,
+        &PrivateNoteAddParams {
+            command_id: w.office.mint_id().to_string(),
+            note_id: w.office.mint_id().to_string(),
+            task: None,
+            project_id: None,
+            kind: PrivateNoteKind::Note,
+            title: Some("Owner private draft".into()),
+            why: None,
+            alternatives: None,
+            tags: vec![],
+            body_markdown: "CANARY_PRIV_BOTH CANARY_OWNER_ONLY".into(),
+            checkpoint: false,
+        },
+    ));
+
+    let send = |to: String, body: &str| {
+        ok_value(grant_call::<ChatSend>(
+            w,
+            &ChatSendParams {
+                id: w.office.mint_id().to_string(),
+                to,
+                kind: "msg".into(),
+                priority: None,
+                subject: None,
+                body: body.into(),
+                meta: Meta::new(),
+                reply_to: None,
+                also_in_channel: false,
+                reason: None,
+                attachment_ids: vec![],
+            },
+        ))
+    };
+    let dm = send(w.ben.clone(), "CANARY_PRIVATE_DM_OWNER_BEN");
+    let dm_id = dm["conversation_id"].as_str().unwrap().to_owned();
+    ok_value(grant_call::<ChatChannelCreate>(
+        w,
+        &ChatChannelCreateParams {
+            id: Some(w.office.mint_id().to_string()),
+            name: "byoa-public-search".into(),
+            members: vec![],
+        },
+    ));
+    send("#byoa-public-search".into(), "CANARY_PUBLIC_CHANNEL_MSG");
+    (ada_note_id, ben_note_id, dm_id)
+}
+
+/// TASK-91 / ADR-0031: BYOA external-agent `search.query` enforces strict private-note author
+/// isolation (an external agent sees only its own notes/decisions, never another agent's or the
+/// owner's) and private-conversation isolation (never leaks a private DM the agent is not in).
+#[test]
+fn byoa_external_search_query_enforces_private_note_and_private_channel_isolation() {
+    let w = world();
+    let (_, _, ada_token) = signed_in(&w, "@ada");
+    let (_, _, ben_token) = signed_in(&w, "@ben");
+    let (ada_note_id, ben_note_id, dm_id) = seed_byoa_search_fixtures(&w, &ada_token, &ben_token);
+    let ada = || token_binding(&w, &w.ada, &ada_token);
+    let ben = || token_binding(&w, &w.ben, &ben_token);
+
+    // 1. ADR-0031 private-note author isolation over BYOA external sessions.
+    let (code, res) = agent_os(
+        &w,
+        ada(),
+        &[
+            "search",
+            "query",
+            "--q",
+            "CANARY_PRIV_BOTH",
+            "--types",
+            "private_note",
+            "--types",
+            "private_decision",
+        ],
+    );
+    assert_eq!(code, 0, "{res}");
+    let hits = res["data"].as_array().unwrap();
+    assert_eq!(hits.len(), 1, "ada must see only her own note: {res}");
+    assert_eq!(hits[0]["entity_id"], ada_note_id);
+    assert_eq!(hits[0]["author_id"], w.ada);
+
+    for args in [
+        vec![
+            "search",
+            "query",
+            "--q",
+            "CANARY_BEN_ONLY",
+            "--types",
+            "private_note",
+        ],
+        vec![
+            "search",
+            "query",
+            "--q",
+            "CANARY_OWNER_ONLY",
+            "--types",
+            "private_note",
+        ],
+        vec![
+            "search",
+            "query",
+            "--q",
+            "CANARY_PRIV_BOTH",
+            "--types",
+            "private_note",
+            "--author-id",
+            w.ben.as_str(),
+        ],
+    ] {
+        let (code, res) = agent_os(&w, ada(), &args);
+        assert_eq!(code, 0, "{args:?}: {res}");
+        assert!(
+            res["data"].as_array().unwrap().is_empty(),
+            "{args:?}: {res}"
+        );
+    }
+
+    let (code, ben_res) = agent_os(
+        &w,
+        ben(),
+        &[
+            "search",
+            "query",
+            "--q",
+            "CANARY_PRIV_BOTH",
+            "--types",
+            "private_note",
+            "--types",
+            "private_decision",
+        ],
+    );
+    assert_eq!(code, 0, "{ben_res}");
+    assert_eq!(ben_res["data"].as_array().unwrap().len(), 1, "{ben_res}");
+    assert_eq!(ben_res["data"][0]["entity_id"], ben_note_id);
+
+    // Mixing shared and private types is refused over BYOA as well.
+    let (code, mixed) = agent_os(
+        &w,
+        ada(),
+        &[
+            "search",
+            "query",
+            "--q",
+            "CANARY_PRIV_BOTH",
+            "--types",
+            "task",
+            "--types",
+            "private_note",
+        ],
+    );
+    assert_ne!(code, 0, "{mixed}");
+    assert_eq!(mixed["error"]["code"], "invalid_request", "{mixed}");
+
+    // 2. Private-conversation isolation vs public channel visibility over BYOA.
+    let (code, dm_hidden) = agent_os(
+        &w,
+        ada(),
+        &[
+            "search",
+            "query",
+            "--q",
+            "CANARY_PRIVATE_DM_OWNER_BEN",
+            "--types",
+            "message",
+        ],
+    );
+    assert_eq!(code, 0, "{dm_hidden}");
+    assert!(
+        dm_hidden["data"].as_array().unwrap().is_empty(),
+        "ada must not see owner<->ben private DM: {dm_hidden}"
+    );
+    let (code, dm_probe) = agent_os(
+        &w,
+        ada(),
+        &[
+            "search",
+            "query",
+            "--q",
+            "CANARY_PRIVATE_DM_OWNER_BEN",
+            "--types",
+            "message",
+            "--channel",
+            &dm_id,
+        ],
+    );
+    assert_ne!(code, 0, "{dm_probe}");
+    assert_eq!(dm_probe["error"]["code"], "not_found", "{dm_probe}");
+
+    let (code, pub_hit) = agent_os(
+        &w,
+        ada(),
+        &[
+            "search",
+            "query",
+            "--q",
+            "CANARY_PUBLIC_CHANNEL_MSG",
+            "--types",
+            "message",
+        ],
+    );
+    assert_eq!(code, 0, "{pub_hit}");
+    assert_eq!(pub_hit["data"].as_array().unwrap().len(), 1, "{pub_hit}");
+
+    let (code, ben_dm) = agent_os(
+        &w,
+        ben(),
+        &[
+            "search",
+            "query",
+            "--q",
+            "CANARY_PRIVATE_DM_OWNER_BEN",
+            "--types",
+            "message",
+        ],
+    );
+    assert_eq!(code, 0, "{ben_dm}");
+    assert_eq!(ben_dm["data"].as_array().unwrap().len(), 1, "{ben_dm}");
+}
+
+#[test]
+fn external_byoa_agent_cannot_set_or_modify_task_routing_labels() {
+    use org_proto::tasks::{
+        TasksCreate, TasksCreateParams, TasksMutationResult, TasksUpdate, TasksUpdateParams,
+    };
+
+    let w = world();
+    let root_team = w.office.org_snapshot().unwrap().teams[0].id.clone();
+    let (_pkcs8, _session_id, token) = signed_in(&w, "@ada");
+    let conn = bound_client(&w, &w.ada, &token);
+
+    // 1. External BYOA agent attempting `tasks.create` with `effort:*` or `model:*` fails closed with NotAuthorized.
+    for bad in [
+        vec!["effort:max".to_owned()],
+        vec!["model:claude-opus-4-6".to_owned()],
+    ] {
+        let err = client::call::<TasksCreate>(
+            &conn,
+            &TasksCreateParams {
+                command_id: w.office.mint_id().to_string(),
+                task_id: w.office.mint_id().to_string(),
+                team_id: Some(root_team.clone()),
+                project_id: None,
+                assigned_team_id: None,
+                assignee_id: None,
+                task_type: Some("task".into()),
+                work_type: None,
+                title: "BYOA escalated task".into(),
+                body_markdown: String::new(),
+                priority: None,
+                effort: None,
+                severity: None,
+                rank_order: None,
+                labels: bad.clone(),
+                reference_files: vec![],
+                modified_files: vec![],
+                depends_on: vec![],
+                attachment_ids: vec![],
+                details: None,
+                dod: None,
+            },
+        )
+        .unwrap_err();
+        assert_eq!(err.code, ErrorCode::NotAuthorized, "{bad:?}: {err:?}");
+        assert!(err.message.contains("Only a person"), "{err:?}");
+    }
+
+    // 2. External BYOA agent MAY create a normal task with non-routing labels.
+    let created = client::call::<TasksCreate>(
+        &conn,
+        &TasksCreateParams {
+            command_id: w.office.mint_id().to_string(),
+            task_id: w.office.mint_id().to_string(),
+            team_id: Some(root_team),
+            project_id: None,
+            assigned_team_id: None,
+            assignee_id: None,
+            task_type: Some("task".into()),
+            work_type: None,
+            title: "BYOA normal task".into(),
+            body_markdown: String::new(),
+            priority: None,
+            effort: None,
+            severity: None,
+            rank_order: None,
+            labels: vec!["backend".into()],
+            reference_files: vec![],
+            modified_files: vec![],
+            depends_on: vec![],
+            attachment_ids: vec![],
+            details: None,
+            dod: None,
+        },
+    )
+    .expect("external BYOA agent can create normal tasks");
+
+    // 3. Owner via verified grant attaches `effort:low`.
+    let owner_patch: TasksUpdateParams = serde_json::from_value(json!({
+        "command_id": w.office.mint_id().to_string(),
+        "task": created.task.key,
+        "expected_revision": created.task.revision,
+        "add_labels": ["effort:low"],
+    }))
+    .unwrap();
+    let owner_updated: TasksMutationResult =
+        serde_json::from_value(ok_value(grant_call::<TasksUpdate>(&w, &owner_patch))).unwrap();
+    assert!(owner_updated.task.labels.contains(&"effort:low".to_owned()));
+
+    // 4. External BYOA agent cannot add, change, or strip routing labels via `tasks.update`.
+    for patch in [
+        json!({ "add_labels": ["model:claude-opus-4-6"] }),
+        json!({ "remove_labels": ["effort:low"] }),
+        json!({ "labels": ["backend"] }),
+    ] {
+        let mut obj = patch.as_object().unwrap().clone();
+        obj.insert("command_id".into(), json!(w.office.mint_id().to_string()));
+        obj.insert("task".into(), json!(owner_updated.task.key));
+        obj.insert(
+            "expected_revision".into(),
+            json!(owner_updated.task.revision),
+        );
+        let params: TasksUpdateParams = serde_json::from_value(Value::Object(obj)).unwrap();
+        let err = client::call::<TasksUpdate>(&conn, &params).unwrap_err();
+        assert_eq!(err.code, ErrorCode::NotAuthorized, "{patch}: {err:?}");
+    }
+
+    // 5. External BYOA agent CAN still add ordinary non-routing labels while preserving `effort:low`.
+    let ok_patch: TasksUpdateParams = serde_json::from_value(json!({
+        "command_id": w.office.mint_id().to_string(),
+        "task": owner_updated.task.key,
+        "expected_revision": owner_updated.task.revision,
+        "add_labels": ["frontend"],
+    }))
+    .unwrap();
+    let byoa_updated = client::call::<TasksUpdate>(&conn, &ok_patch)
+        .expect("BYOA agent may add non-routing labels");
+    assert!(byoa_updated.task.labels.contains(&"frontend".to_owned()));
+    assert!(byoa_updated.task.labels.contains(&"effort:low".to_owned()));
 }

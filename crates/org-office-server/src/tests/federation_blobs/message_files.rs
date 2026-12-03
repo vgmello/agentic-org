@@ -65,13 +65,11 @@ fn staged(office: &Office, actor: &str, name: &str, bytes: &[u8]) -> String {
 }
 
 fn add_person(hq: &Office, owner: &str, name: &str, handle: &str) -> String {
-    let member = hq.next_uuid_v7();
     let team = hq.org_snapshot().unwrap().teams[0].id.clone();
     hq.submit_org(
         owner,
         OrgCommand::MemberAddPerson(MemberAddPersonParams {
-            command_id: hq.next_uuid_v7(),
-            member_id: member.clone(),
+            command_id: hq.mint_id().to_string(),
             name: name.into(),
             handle: Some(handle.into()),
             home_team_id: Some(team),
@@ -79,8 +77,9 @@ fn add_person(hq: &Office, owner: &str, name: &str, handle: &str) -> String {
         }),
     )
     .unwrap()
-    .unwrap();
-    member
+    .unwrap()
+    .id
+    .unwrap()
 }
 
 /// At HQ, the owner asks `whom` and they answer with `bytes`: the answer's attachment ID.
@@ -89,7 +88,7 @@ fn answer_file(hq: &Office, owner: &str, whom: &str, bytes: &[u8]) -> String {
         .msg_ask(
             owner,
             ChatAskParams {
-                id: hq.next_uuid_v7(),
+                id: hq.mint_id().to_string(),
                 to: whom.into(),
                 body: Some("Which draft?".into()),
                 subject: None,
@@ -140,7 +139,7 @@ fn federation_serves_a_satellite_the_file_of_an_hq_message_or_answer_and_never_a
     let (_, profile) = setup_provider_on_hq(&hq, &owner);
     let sat_id = sat.info().office_id.clone();
     let ben = hire_agent_at(&hq, &owner, &team, &sat_id, &profile, "Ben", "ben");
-    pull_org_events(&sat);
+    pull_org_events(&hq, &sat);
 
     // At HQ the owner sends Ben, placed on the satellite, a file in their DM.
     let bytes = b"OWNER-TO-BEN: the launch brief, for Ben's eyes".to_vec();
@@ -149,7 +148,7 @@ fn federation_serves_a_satellite_the_file_of_an_hq_message_or_answer_and_never_a
         .chat_send(
             &owner,
             ChatSendParams {
-                id: hq.next_uuid_v7(),
+                id: hq.mint_id().to_string(),
                 to: "ben".into(),
                 kind: "msg".into(),
                 priority: None,
@@ -207,7 +206,7 @@ fn federation_serves_a_satellite_the_file_of_an_hq_message_or_answer_and_never_a
         .attachment_attach(
             &owner,
             AttachmentAttachParams {
-                command_id: hq.next_uuid_v7(),
+                command_id: hq.mint_id().to_string(),
                 upload_id: Some(secret),
                 source_attachment_id: None,
                 target_kind: AttachmentTargetKind::UserPrivate,

@@ -1,12 +1,12 @@
 //! Protected selected HQ orchestration. The office owns canonical data; this
 //! adapter owns reservations/custody and uses the existing admitted supervisor.
-#[cfg(test)]
-use crate::hostdb::accounts::Account;
 use crate::hostdb::pending_recovery::{unavailable, Pending};
 use crate::{
     broadcast::Broadcast,
     host_secrets::HostSecrets,
-    hostdb::{provisioning::Reservation, HostStore},
+    hostdb::{
+        provisioning::Reservation, HostAccountsStore, HostStore, ProvisioningStore, RecoveryStore,
+    },
     keys::OfficeSecretsKeys,
     offices::Offices,
     writer::Writers,
@@ -28,8 +28,27 @@ use requests::already_exists;
 #[cfg(test)]
 type RevokeHook = Box<dyn FnOnce(&crate::accounts::identity::AccountId) + Send>;
 
+/// Focused storage ports required by [`Provisioning`].
+pub(crate) struct ProvisioningStores {
+    pub(crate) provisioning: Arc<dyn ProvisioningStore>,
+    pub(crate) accounts: Arc<dyn HostAccountsStore>,
+    pub(crate) recovery: Arc<dyn RecoveryStore>,
+}
+
+impl From<Arc<dyn HostStore>> for ProvisioningStores {
+    fn from(store: Arc<dyn HostStore>) -> Self {
+        Self {
+            provisioning: Arc::clone(&store) as Arc<dyn ProvisioningStore>,
+            accounts: Arc::clone(&store) as Arc<dyn HostAccountsStore>,
+            recovery: store,
+        }
+    }
+}
+
 pub(crate) struct Provisioning {
-    db: Arc<dyn HostStore>,
+    db: Arc<dyn ProvisioningStore>,
+    accounts: Arc<dyn HostAccountsStore>,
+    recovery: Arc<dyn RecoveryStore>,
     custody: Arc<dyn HostSecrets>,
     keys: Arc<dyn OfficeSecretsKeys>,
     writers: Arc<Writers>,
@@ -49,7 +68,7 @@ pub(crate) struct Provisioning {
     drives_started: std::sync::atomic::AtomicUsize,
     /// While set, a creation thread holds its claim and creates nothing until the host
     /// stops.
-    #[cfg(test)]
+    #[cfg(all(feature = "test-support", debug_assertions))]
     hold_drives: std::sync::atomic::AtomicBool,
     /// 1: the next reservation commit fails; 2: the host is lost between staging the code
     /// and the commit, so the staged entry stays.
@@ -122,15 +141,22 @@ impl Provisioning {
     /// The organizations' data roots come from `writers` (its instance root), never from a
     /// caller.
     pub(crate) fn new(
-        db: Arc<dyn HostStore>,
+        stores: impl Into<ProvisioningStores>,
         custody: Arc<dyn HostSecrets>,
         keys: Arc<dyn OfficeSecretsKeys>,
         writers: Arc<Writers>,
         instance: &str,
         office_home: &Path,
     ) -> Self {
+        let ProvisioningStores {
+            provisioning: db,
+            accounts,
+            recovery,
+        } = stores.into();
         Self {
             db,
+            accounts,
+            recovery,
             custody,
             keys,
             writers,
@@ -142,7 +168,7 @@ impl Provisioning {
             stopping: std::sync::atomic::AtomicBool::new(false),
             #[cfg(test)]
             drives_started: std::sync::atomic::AtomicUsize::new(0),
-            #[cfg(test)]
+            #[cfg(all(feature = "test-support", debug_assertions))]
             hold_drives: std::sync::atomic::AtomicBool::new(false),
             web: Broadcast::default(),
             #[cfg(test)]
@@ -237,23 +263,23 @@ impl Provisioning {
             .load(std::sync::atomic::Ordering::Acquire)
     }
     /// Creation threads started from now on wait, holding their claim, until the host stops.
-    #[cfg(test)]
+    #[cfg(all(feature = "test-support", debug_assertions))]
     pub(crate) fn hold_drives(&self) {
         self.hold_drives
             .store(true, std::sync::atomic::Ordering::Release);
     }
     /// The account a browser signed in as `login` acts as, for a test that creates an
     /// organization in the host's process where no web process serves.
-    #[cfg(test)]
-    pub(crate) fn account_for_test(&self, login: &str) -> Account {
+    #[cfg(all(feature = "test-support", debug_assertions))]
+    pub(crate) fn account_for_test(&self, login: &str) -> crate::hostdb::accounts::Account {
         let credentials = self
-            .db
+            .accounts
             .account_credentials(&crate::accounts::identity::LoginKey::new(login).unwrap())
             .unwrap()
             .expect("the account exists");
         let id = crate::accounts::identity::AccountId::parse(credentials.account().account_id())
             .unwrap();
-        self.db.account_authority(&id).unwrap().unwrap()
+        self.accounts.account_authority(&id).unwrap().unwrap()
     }
     #[cfg(test)]
     pub(crate) fn driving_now(&self) -> usize {

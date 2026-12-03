@@ -6,6 +6,7 @@
 	import { resolve } from '$app/paths';
 	import { toast } from 'svelte-sonner';
 	import { toAppError } from '$lib/proto';
+	import AttachmentGallery from '$lib/components/attachments/AttachmentGallery.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import { mobileButton, selectClass } from '$lib/components/classes';
 	import { workItemsApi } from '../../api';
@@ -57,6 +58,16 @@
 		}
 	}
 </script>
+
+{#if task.attachments?.length}
+	<section
+		aria-label="Work item attachments"
+		class="rounded-xl bg-surface-raised p-4 outline-1 -outline-offset-1 outline-line"
+	>
+		<h3 class="text-sm/6 font-semibold text-fg">Attachments</h3>
+		<AttachmentGallery attachments={task.attachments} {organizationId} lazy />
+	</section>
+{/if}
 
 <!-- Output (§9.3) -->
 <section

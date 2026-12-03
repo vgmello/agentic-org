@@ -107,7 +107,15 @@ class TestCrateSizeRatchet(unittest.TestCase):
             root = Path(tmp)
             # 25,000 non-test lines + 6,000 test lines (excluded) => 25,000 non-test LOC -> warn only.
             prod = "pub fn a() {}\n" * 25_000
-            inline_tests = "#[cfg(test)]\nmod tests {\n" + ("    fn t() {}\n" * 6_000) + "}\n"
+            inline_tests = (
+                "#[cfg(test)]\nmod foo_tests;\n"
+                "#[cfg(test)]\nmod tests;\n"
+                "#[cfg(test)]\nmod testkit;\n"
+                "#[cfg(test)]\nmod testkit_helpers;\n"
+                "#[cfg(test)]\nmod inline_t {\n"
+                + ("    fn t() {}\n" * 6_000)
+                + "}\n"
+            )
             _create_workspace(
                 root,
                 ["crates/org-alpha"],
@@ -324,6 +332,7 @@ class TestShrinkOnlyBaseEnforcement(unittest.TestCase):
                 "crates/org-host": (
                     '[package]\nname = "org-host"\nversion = "0.0.0"\n',
                     {
+                        "src/lib.rs": "mod a;\nmod b;\n",
                         "src/a.rs": "use std::os::unix::net::UnixStream;\nfn f(_: UnixStream) {}\n",
                         "src/b.rs": "use std::os::unix::net::UnixStream;\nfn g() {}\n",
                     },
@@ -443,6 +452,7 @@ class TestShrinkOnlyBaseEnforcement(unittest.TestCase):
 
             # Shrink org-host ceiling (45000 -> 44000) and rename/split a.rs (2 -> 1) into a_part.rs (1)
             # while deleting b.rs (1 -> 0): total drops 3 -> 2, no existing path rises -> PASS!
+            _write(root, "crates/org-host/src/lib.rs", "mod a;\nmod a_part;\nmod b;\n")
             _write(root, "crates/org-host/src/a.rs", "use std::os::unix::net::UnixStream;\n")
             _write(root, "crates/org-host/src/a_part.rs", "use std::os::unix::net::UnixStream;\n")
             _write(root, "crates/org-host/src/b.rs", "pub fn clean() {}\n")
@@ -484,17 +494,25 @@ class TestInfraCouplingDetection(unittest.TestCase):
                 root,
                 [
                     "crates/org-office",
-                    "crates/org-host",
+                    "crates/org-office-sqlite",
+                    "crates/org-host-sqlite",
                     "crates/org-platform",
                     "crates/org-socket",
                     "crates/org-client",
                 ],
                 {
+                    "crates/org-office-sqlite": (
+                        '[package]\nname = "org-office-sqlite"\nversion = "0.0.0"\n',
+                        {
+                            "src/lib.rs": "mod conn;\n",
+                            # Allowed inside extracted SQLite adapter crate:
+                            "src/conn.rs": "use rusqlite::Connection;\n",
+                        },
+                    ),
                     "crates/org-office": (
                         '[package]\nname = "org-office"\nversion = "0.0.0"\n',
                         {
-                            # Allowed inside SQLite adapter:
-                            "src/store/sqlite/conn.rs": "use rusqlite::Connection;\n",
+                            "src/lib.rs": "mod domain;\nmod clean;\n",
                             # Violating outside adapter:
                             "src/domain.rs": (
                                 "use rusqlite::Connection;\n"
@@ -521,27 +539,34 @@ class TestInfraCouplingDetection(unittest.TestCase):
                             ),
                         },
                     ),
-                    "crates/org-host": (
-                        '[package]\nname = "org-host"\nversion = "0.0.0"\n',
-                        {"src/hostdb/sqlite/mod.rs": "use rusqlite::Connection;\n"},
+                    "crates/org-host-sqlite": (
+                        '[package]\nname = "org-host-sqlite"\nversion = "0.0.0"\n',
+                        {"src/lib.rs": "use rusqlite::Connection;\n"},
                     ),
                     "crates/org-platform": (
                         '[package]\nname = "org-platform"\nversion = "0.0.0"\n',
                         {
+                            "src/lib.rs": "mod confinement { mod macos; }\n",
                             "src/confinement/macos.rs": (
                                 "use std::os::unix::net::UnixStream;\n"
                                 "extern \"C\" { fn sandbox_init_with_parameters(); }\n"
                                 'const BIN: &str = "sandbox-exec";\n'
-                            )
+                            ),
                         },
                     ),
                     "crates/org-socket": (
                         '[package]\nname = "org-socket"\nversion = "0.0.0"\n',
-                        {"src/peer.rs": "use std::os::unix::net::UnixStream;\n"},
+                        {
+                            "src/lib.rs": "mod peer;\n",
+                            "src/peer.rs": "use std::os::unix::net::UnixStream;\n",
+                        },
                     ),
                     "crates/org-client": (
                         '[package]\nname = "org-client"\nversion = "0.0.0"\n',
-                        {"src/transport.rs": "use std::os::unix::net::UnixStream;\n"},
+                        {
+                            "src/lib.rs": "mod transport;\n",
+                            "src/transport.rs": "use std::os::unix::net::UnixStream;\n",
+                        },
                     ),
                 },
             )
@@ -576,6 +601,91 @@ class TestInfraCouplingDetection(unittest.TestCase):
             )
             res = health.run_health_check(root)
             self.assertTrue(any("Lower its entry" in e for e in res.errors))
+
+    def test_tightened_sandbox_detector_catches_bwrap_and_seatbelt_identifiers_outside_adapters(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _create_workspace(
+                root,
+                [
+                    "crates/org-office-sessions",
+                    "crates/org-agent-runtime-claude",
+                    "apps/agentic-org-web",
+                ],
+                {
+                    "crates/org-office-sessions": (
+                        '[package]\nname = "org-office-sessions"\nversion = "0.0.0"\n',
+                        {
+                            # Designated sandbox adapter: bwrap/Seatbelt identifiers allowed.
+                            "src/manager/sandbox_runner/bwrap_isolation.rs": (
+                                "pub fn ensure_bwrap_deny_dirs() {}\n"
+                                "pub struct SeatbeltProfile;\n"
+                            ),
+                            # Non-adapter file: concrete bwrap/Seatbelt identifiers MUST be caught,
+                            # including mixed-case identifiers that miss case-sensitive triggers.
+                            "src/manager/leaked.rs": (
+                                "pub fn bwrap_foo() {}\n"
+                                "pub struct BwrapIsolation;\n"
+                                "pub struct BWrapRunner;\n"
+                                "pub fn my_bWrap_fn() {}\n"
+                                "pub const BWRAP_BIN: &str = \"x\";\n"
+                                "pub struct SeatbeltProfile;\n"
+                                "pub struct SeatBeltProfile;\n"
+                                "pub fn use_seatBelt() {}\n"
+                                "pub fn seatbelt_rules() {}\n"
+                            ),
+                            # Comments and prose strings mentioning bwrap/seatbelt stay clean.
+                            "src/manager/clean.rs": (
+                                "// bwrap_foo SeatbeltProfile BWRAP_BIN\n"
+                                'pub const DOC: &str = "mentions bwrap and seatbelt prose";\n'
+                                "#[cfg(test)]\nmod tests {\n"
+                                "    fn bwrap_test_only() {}\n"
+                                "    struct SeatbeltMock;\n"
+                                "}\n"
+                            ),
+                        },
+                    ),
+                    "crates/org-agent-runtime-claude": (
+                        '[package]\nname = "org-agent-runtime-claude"\nversion = "0.0.0"\n',
+                        {
+                            "src/plan/sandbox.rs": "pub fn normalize_bwrap_pattern() {}\n",
+                            "src/plan.rs": "pub fn format_bwrap_rule() {}\n",
+                        },
+                    ),
+                    "apps/agentic-org-web": (
+                        '[package]\nname = "agentic-org-web"\nversion = "0.0.0"\n',
+                        {
+                            # Designated web Unix socket adapter: exact file match allowed.
+                            "src/transport/local_unix.rs": (
+                                "use tokio::net::UnixStream;\n"
+                                "pub fn dial(_: UnixStream) {}\n"
+                            ),
+                            # Prefix lookalike file MUST NOT be exempted by exact file entry.
+                            "src/transport/local_unix.rs.extra.rs": (
+                                "use tokio::net::UnixStream;\n"
+                                "pub fn leak(_: UnixStream) {}\n"
+                            ),
+                        },
+                    ),
+                },
+            )
+            res = health.run_health_check(root)
+            self.assertEqual(
+                res.report.coupling_counts[health.SECTION_SANDBOX],
+                {
+                    "crates/org-office-sessions/src/manager/leaked.rs": 9,
+                    "crates/org-agent-runtime-claude/src/plan.rs": 1,
+                },
+            )
+            self.assertEqual(
+                res.report.coupling_counts[health.SECTION_UNIX_SOCKET],
+                {"apps/agentic-org-web/src/transport/local_unix.rs.extra.rs": 2},
+            )
+            self.assertTrue(
+                any("coupling.sandbox" in e and "leaked.rs" in e for e in res.errors)
+            )
 
 
 class TestDeadCodeOnTraitGuard(unittest.TestCase):
@@ -620,7 +730,7 @@ mod tests {
                 {
                     "crates/org-host": (
                         '[package]\nname = "org-host"\nversion = "0.0.0"\n',
-                        {"src/hostdb.rs": src},
+                        {"src/lib.rs": "mod hostdb;\n", "src/hostdb.rs": src},
                     )
                 },
             )
@@ -680,12 +790,12 @@ class TestCargoDagAndLayer0(unittest.TestCase):
                     "crates/org-a": (
                         '[package]\nname = "org-a"\nversion = "0.0.0"\n'
                         '[dependencies]\norg-b = { path = "../org-b" }\n',
-                        {"src/lib.rs": ""},
+                        {"src/lib.rs": "use org_b::B;\n"},
                     ),
                     "crates/org-b": (
                         '[package]\nname = "org-b"\nversion = "0.0.0"\n'
                         '[dependencies]\norg-a = { path = "../org-a" }\n',
-                        {"src/lib.rs": ""},
+                        {"src/lib.rs": "pub struct B;\n#[cfg(test)]\nmod t { use org_a; }\n"},
                     ),
                 },
             )
@@ -733,22 +843,22 @@ class TestCargoDagAndLayer0(unittest.TestCase):
                         '[package]\nname = "org-store"\nversion = "0.0.0"\n'
                         '[dependencies]\norg-platform = { path = "../org-platform" }\n'
                         '[target.\'cfg(unix)\'.dependencies]\noff = { package = "org-office", path = "../org-office" }\n',
-                        {"src/lib.rs": ""},
+                        {"src/lib.rs": "use org_platform::P;\n"},
                     ),
                     "crates/org-command": (
                         '[package]\nname = "org-command"\nversion = "0.0.0"\n'
                         '[dependencies]\norg-proto = { path = "../org-proto" }\n'
                         'org-docs = { path = "../org-docs" }\n',
-                        {"src/lib.rs": ""},
+                        {"src/lib.rs": "use org_proto::A;\nuse org_docs::D;\n"},
                     ),
                     "crates/org-docs": (
                         '[package]\nname = "org-docs"\nversion = "0.0.0"\n',
-                        {"src/lib.rs": ""},
+                        {"src/lib.rs": "pub struct D;\n"},
                     ),
                     "crates/org-office": (
                         '[package]\nname = "org-office"\nversion = "0.0.0"\n'
                         '[dependencies]\norg-proto = { path = "../org-proto" }\n',
-                        {"src/lib.rs": ""},
+                        {"src/lib.rs": "use org_proto::A;\n"},
                     ),
                 },
             )
@@ -851,6 +961,59 @@ class TestCargoDagAndLayer0(unittest.TestCase):
                 f"expected renamed workspace build-dep violation on org-store, got: {res.errors}",
             )
 
+    def test_layer0_includes_redact_sync_proto_host_control_and_office_launch(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _create_workspace(
+                root,
+                [
+                    "crates/org-proto",
+                    "crates/org-redact",
+                    "crates/org-sync-proto",
+                    "crates/org-host-control",
+                    "crates/org-office-launch",
+                    "crates/org-host",
+                ],
+                {
+                    "crates/org-proto": (
+                        '[package]\nname = "org-proto"\nversion = "0.0.0"\n',
+                        {"src/lib.rs": ""},
+                    ),
+                    "crates/org-redact": (
+                        '[package]\nname = "org-redact"\nversion = "0.0.0"\n'
+                        '[dependencies]\norg-host = { path = "../org-host" }\n',
+                        {"src/lib.rs": ""},
+                    ),
+                    "crates/org-sync-proto": (
+                        '[package]\nname = "org-sync-proto"\nversion = "0.0.0"\n'
+                        '[dependencies]\norg-host = { path = "../org-host" }\n',
+                        {"src/lib.rs": ""},
+                    ),
+                    "crates/org-host-control": (
+                        '[package]\nname = "org-host-control"\nversion = "0.0.0"\n'
+                        '[dependencies]\norg-proto = { path = "../org-proto" }\n'
+                        'org-host = { path = "../org-host" }\n',
+                        {"src/lib.rs": ""},
+                    ),
+                    "crates/org-office-launch": (
+                        '[package]\nname = "org-office-launch"\nversion = "0.0.0"\n'
+                        '[dependencies]\norg-proto = { path = "../org-proto" }\n'
+                        'org-host = { path = "../org-host" }\n',
+                        {"src/lib.rs": ""},
+                    ),
+                    "crates/org-host": (
+                        '[package]\nname = "org-host"\nversion = "0.0.0"\n',
+                        {"src/lib.rs": ""},
+                    ),
+                },
+            )
+            res = health.run_health_check(root)
+            for crate in ("org-redact", "org-sync-proto", "org-host-control", "org-office-launch"):
+                self.assertTrue(
+                    any("Layer-0" in e and f"`{crate}`" in e and "`org-host`" in e for e in res.errors),
+                    f"expected Layer-0 violation for {crate}, got: {res.errors}",
+                )
+
 
 class TestTomlFallbackAndCli(unittest.TestCase):
     def test_toml_fallback_parses_workspace_and_dependencies(self) -> None:
@@ -931,6 +1094,249 @@ path = "examples/demo.rs"
                 code2 = health.main(["--repo-root", str(root), "--print-baseline"])
             self.assertEqual(code2, 0)
             self.assertIn("[crate_loc]", out2.getvalue())
+
+
+class TestWorkspaceHygiene(unittest.TestCase):
+    def test_unused_test_only_and_redundant_workspace_deps_detected(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _create_workspace(
+                root,
+                ["crates/org-proto", "crates/org-docs", "crates/org-app"],
+                {
+                    "crates/org-proto": (
+                        '[package]\nname = "org-proto"\nversion = "0.0.0"\n'
+                        "[features]\ntestkit = []\n",
+                        {
+                            "src/lib.rs": (
+                                "#[macro_export]\nmacro_rules! proto_id { () => { 1 }; }\n"
+                            )
+                        },
+                    ),
+                    "crates/org-docs": (
+                        '[package]\nname = "org-docs"\nversion = "0.0.0"\n',
+                        {"src/lib.rs": "pub fn doc() {}\n"},
+                    ),
+                    "crates/org-app": (
+                        '[package]\nname = "org-app"\nversion = "0.0.0"\n'
+                        '[dependencies]\n'
+                        'org-proto = { path = "../org-proto" }\n'
+                        'org-docs = { path = "../org-docs" }\n'
+                        '[dev-dependencies]\n'
+                        'org-proto = { path = "../org-proto", features = ["testkit"] }\n'
+                        'org-docs = { path = "../org-docs" }\n'
+                        'org-app = { path = ".", features = [] }\n',
+                        {
+                            "src/lib.rs": (
+                                "pub fn id() -> i32 { proto_id!() }\n"
+                                "#[cfg(test)]\nmod t { fn x() { org_docs::doc(); } }\n"
+                            )
+                        },
+                    ),
+                },
+            )
+            res = health.run_health_check(root)
+            # org-proto is used via #[macro_export] + feature-activating dev-dep -> clean!
+            self.assertFalse(any("org-proto" in e for e in res.errors), res.errors)
+            # org-app self dev-dep -> clean!
+            self.assertFalse(any("`org-app`" in e for e in res.errors), res.errors)
+            # org-docs is test-only in [dependencies] AND redundant in [dev-dependencies] -> both caught!
+            self.assertTrue(any("only referenced in test code" in e and "`org-docs`" in e for e in res.errors), res.errors)
+            self.assertTrue(any("Redundant workspace dev-dependency" in e and "`org-docs`" in e for e in res.errors), res.errors)
+
+    def test_unused_dev_and_build_deps_and_cargo_bin_exe_recognition(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _create_workspace(
+                root,
+                ["crates/org-proto", "crates/org-docs", "apps/org-bin"],
+                {
+                    "crates/org-proto": (
+                        '[package]\nname = "org-proto"\nversion = "0.0.0"\n',
+                        {"src/lib.rs": "pub fn p() {}\n"},
+                    ),
+                    "crates/org-docs": (
+                        '[package]\nname = "org-docs"\nversion = "0.0.0"\n',
+                        {"src/lib.rs": "pub fn d() {}\n"},
+                    ),
+                    "apps/org-bin": (
+                        '[package]\nname = "org-bin"\nversion = "0.0.0"\n'
+                        '[dev-dependencies]\n'
+                        'org-proto = { path = "../../crates/org-proto" }\n'
+                        'org-docs = { path = "../../crates/org-docs" }\n'
+                        '[build-dependencies]\n'
+                        'org-docs = { path = "../../crates/org-docs" }\n',
+                        {
+                            "build.rs": "fn main() {}\n",
+                            "src/main.rs": "fn main() {}\n",
+                            "tests/smoke.rs": 'const BIN: &str = env!("CARGO_BIN_EXE_org-proto");\n',
+                        },
+                    ),
+                },
+            )
+            res = health.run_health_check(root)
+            self.assertFalse(any("`org-proto`" in e for e in res.errors), res.errors)
+            self.assertTrue(any("Unused workspace dev-dependency" in e and "`org-docs`" in e for e in res.errors), res.errors)
+            self.assertTrue(any("Unused workspace build-dependency" in e and "`org-docs`" in e for e in res.errors), res.errors)
+
+    def test_orphan_rs_files_detected_and_path_inline_include_respected(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _create_workspace(
+                root,
+                ["crates/org-clean"],
+                {
+                    "crates/org-clean": (
+                        '[package]\nname = "org-clean"\nversion = "0.0.0"\n'
+                        '[[test]]\nname = "custom"\npath = "extra/suite.rs"\n',
+                        {
+                            "src/lib.rs": (
+                                "mod sub { mod leaf; }\n"
+                                '#[path = "custom_mod.rs"]\npub(crate) mod aliased;\n'
+                                '#[cfg_attr(target_os = "macos", path = "os_mac.rs")]\n'
+                                '#[cfg_attr(target_os = "linux", path = "os_linux.rs")]\n'
+                                "pub mod platform;\n"
+                                '#[cfg_attr(feature = "alt", path = "alt_impl.rs")]\n'
+                                "mod fallback;\n"
+                                'include!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/manifest_gen.rs"));\n'
+                                'include!(concat!("gen/", "part.rs"));\n'
+                            ),
+                            "src/sub/leaf.rs": "pub fn leaf() {}\n",
+                            "src/custom_mod.rs": "pub fn aliased() {}\n",
+                            "src/os_mac.rs": "pub fn mac() {}\n",
+                            "src/os_linux.rs": "pub fn lin() {}\n",
+                            "src/alt_impl.rs": "pub fn alt() {}\n",
+                            "src/fallback.rs": "pub fn fb() {}\n",
+                            "src/manifest_gen.rs": "pub fn gen1() {}\n",
+                            "src/gen/part.rs": "pub fn gen2() {}\n",
+                            "src/orphan_leftover.rs": "pub fn dead() {}\n",
+                            "extra/suite.rs": "mod helper;\n",
+                            "extra/helper.rs": "pub fn h() {}\n",
+                            "tests/orphan_dir/unused.rs": "pub fn u() {}\n",
+                        },
+                    )
+                },
+            )
+            res = health.run_health_check(root)
+            self.assertEqual(len(res.errors), 2, res.errors)
+            self.assertTrue(any("src/orphan_leftover.rs" in e for e in res.errors), res.errors)
+            self.assertTrue(any("tests/orphan_dir/unused.rs" in e for e in res.errors), res.errors)
+
+    def test_layer0_org_release_upward_dependency_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _create_workspace(
+                root,
+                ["crates/org-release", "crates/org-host"],
+                {
+                    "crates/org-release": (
+                        '[package]\nname = "org-release"\nversion = "0.0.0"\n'
+                        '[dependencies]\norg-host = { path = "../org-host" }\n',
+                        {"src/lib.rs": "pub fn check() { let _ = org_host::H; }\n"},
+                    ),
+                    "crates/org-host": (
+                        '[package]\nname = "org-host"\nversion = "0.0.0"\n',
+                        {"src/lib.rs": "pub const H: u8 = 1;\n"},
+                    ),
+                },
+            )
+            res = health.run_health_check(root)
+            self.assertTrue(
+                any("Layer-0 stability violation" in e and "`org-release`" in e and "`org-host`" in e for e in res.errors),
+                res.errors,
+            )
+
+            _write(
+                root,
+                "crates/org-release/Cargo.toml",
+                '[package]\nname = "org-release"\nversion = "0.0.0"\n',
+            )
+            _write(root, "crates/org-release/src/lib.rs", "pub fn check() {}\n")
+            ok = health.run_health_check(root)
+            self.assertEqual(ok.errors, [])
+            self.assertIn("org-release", ok.layer0_checked)
+
+    def test_cargo_bin_exe_prefix_does_not_mask_unused_dev_dep(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _create_workspace(
+                root,
+                ["apps/agentic-org", "apps/agentic-org-office", "crates/org-consumer"],
+                {
+                    "apps/agentic-org": (
+                        '[package]\nname = "agentic-org"\nversion = "0.0.0"\n',
+                        {"src/main.rs": "fn main() {}\n"},
+                    ),
+                    "apps/agentic-org-office": (
+                        '[package]\nname = "agentic-org-office"\nversion = "0.0.0"\n',
+                        {"src/main.rs": "fn main() {}\n"},
+                    ),
+                    "crates/org-consumer": (
+                        '[package]\nname = "org-consumer"\nversion = "0.0.0"\n'
+                        '[dev-dependencies]\n'
+                        'agentic-org = { path = "../../apps/agentic-org" }\n'
+                        'agentic-org-office = { path = "../../apps/agentic-org-office" }\n',
+                        {
+                            "src/lib.rs": "pub fn c() {}\n",
+                            "tests/smoke.rs": (
+                                'const OFFICE: &str = env!("CARGO_BIN_EXE_agentic-org-office");\n'
+                            ),
+                        },
+                    ),
+                },
+            )
+            res = health.run_health_check(root)
+            self.assertTrue(
+                any("Unused workspace dev-dependency" in e and "`agentic-org`" in e for e in res.errors),
+                res.errors,
+            )
+            self.assertFalse(
+                any("`agentic-org-office`" in e for e in res.errors),
+                res.errors,
+            )
+
+    def test_dev_dep_default_features_target_widening_and_custom_bin_name_not_flagged(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _create_workspace(
+                root,
+                ["crates/org-proto", "crates/org-docs", "apps/org-tool", "crates/org-consumer"],
+                {
+                    "crates/org-proto": (
+                        '[package]\nname = "org-proto"\nversion = "0.0.0"\n',
+                        {"src/lib.rs": "pub fn p() {}\n"},
+                    ),
+                    "crates/org-docs": (
+                        '[package]\nname = "org-docs"\nversion = "0.0.0"\n',
+                        {"src/lib.rs": "pub fn d() {}\n"},
+                    ),
+                    "apps/org-tool": (
+                        '[package]\nname = "org-tool"\nversion = "0.0.0"\n'
+                        '[[bin]]\nname = "custom-cli"\npath = "src/main.rs"\n'
+                        '[dependencies]\n'
+                        'org-proto = { path = "../../crates/org-proto", default-features = false }\n'
+                        '[target.\'cfg(unix)\'.dependencies]\n'
+                        'org-docs = { path = "../../crates/org-docs" }\n'
+                        '[dev-dependencies]\n'
+                        'org-proto = { path = "../../crates/org-proto" }\n'
+                        'org-docs = { path = "../../crates/org-docs" }\n',
+                        {
+                            "src/main.rs": "fn main() { org_proto::p(); org_docs::d(); }\n",
+                        },
+                    ),
+                    "crates/org-consumer": (
+                        '[package]\nname = "org-consumer"\nversion = "0.0.0"\n'
+                        '[dev-dependencies]\n'
+                        'org-tool = { path = "../../apps/org-tool" }\n',
+                        {
+                            "src/lib.rs": "pub fn run() {}\n",
+                            "tests/bin.rs": 'const BIN: &str = env!("CARGO_BIN_EXE_custom-cli");\n',
+                        },
+                    ),
+                },
+            )
+            res = health.run_health_check(root)
+            self.assertEqual(res.errors, [])
 
 
 if __name__ == "__main__":

@@ -8,7 +8,7 @@ publish.workspace = true
 
 [features]
 # `testkit`: the memory ports of the families on the office store and their conformance suites.
-testkit = ["org-store/testkit", "dep:tempfile"]
+testkit = ["org-store/testkit", "org-reviews/testkit", "dep:image", "dep:tempfile"]
 
 [[example]]
 name = "store_latency"
@@ -16,11 +16,15 @@ required-features = ["testkit"]
 
 [dependencies]
 base64.workspace = true
-flate2.workspace = true
-image.workspace = true
+# Only `attachments::testkit::sample_png`: test fixture PNG encoding.
+image = { workspace = true, optional = true }
+org-accounting = { path = "../org-accounting" }
+org-budgets = { path = "../org-budgets" }
 org-docs = { path = "../org-docs" }
+org-media = { path = "../org-media", features = ["sanitize"] }
 org-pki = { path = "../org-pki" }
 org-process = { path = "../org-process" }
+org-reviews = { path = "../org-reviews" }
 org-store = { path = "../org-store" }
 org-sync = { path = "../org-sync" }
 org-sync-proto = { path = "../org-sync-proto" }
@@ -28,15 +32,16 @@ org-proto = { path = "../org-proto" }
 # Only `writer::marker`: the host's custody marker in an office folder.
 org-office-launch = { path = "../org-office-launch" }
 org-platform = { path = "../org-platform" }
-rusqlite.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 # Only the `testkit` suites: each runs its store in a temporary directory.
 tempfile = { workspace = true, optional = true }
 
 [dev-dependencies]
-# The flush steps the platform counted, for the publication evidence tests.
-org-platform = { path = "../org-platform", features = ["test-support"] }
+image.workspace = true
+# Only `examples/store_latency.rs` (benchmarking the SQLite projection via `org-office`'s public seam).
+org-office-sqlite = { path = "../org-office-sqlite" }
+org-reviews = { path = "../org-reviews", features = ["testkit"] }
 org-store = { path = "../org-store", features = ["testkit"] }
 serde_json.workspace = true
 tempfile.workspace = true

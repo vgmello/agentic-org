@@ -13,16 +13,11 @@ fn words(list: &[&str]) -> Vec<String> {
     list.iter().map(|s| (*s).to_owned()).collect()
 }
 
-fn no_catalogue() -> String {
-    String::new()
-}
-
 fn no_briefing(_: &mut dyn OfficeTransport) -> Result<Value, Refusal> {
     Ok(Value::Null)
 }
 
 const HOOKS: LoginHooks = LoginHooks {
-    catalogue: no_catalogue,
     briefing: no_briefing,
 };
 
@@ -97,6 +92,44 @@ fn lifecycle_help_runs_without_a_binding_and_other_verbs_pass_through() {
     assert_eq!(env["error"]["code"], "invalid_request");
     let (_, code) = run(&words(&["exec", "--as", "@ada"])).unwrap();
     assert_eq!(code, 2, "exec without a command is a usage error");
+
+    // P1-5: bare `--json` before OR after lifecycle verbs works cleanly (and `--json` after `--`
+    // in `exec` stays untouched for the wrapped child command).
+    for verb in ["login", "whoami", "logout", "exec"] {
+        for line in [
+            vec!["--json", verb, "--help"],
+            vec![verb, "--json", "--help"],
+        ] {
+            let (stdout, code) = run(&words(&line)).unwrap();
+            assert_eq!(code, 0, "{line:?}: {stdout}");
+            assert!(stdout.starts_with("Usage: agent-os "), "{line:?}: {stdout}");
+        }
+    }
+    let parsed_exec = Flags::parse(
+        &words(&["--as", "@ada", "--json", "--", "claude", "--json"]),
+        &["as", "ttl", "office", "socket"],
+        &["takeover", "json"],
+        "usage",
+    )
+    .unwrap();
+    assert!(parsed_exec.switch("json"));
+    assert_eq!(parsed_exec.rest, words(&["claude", "--json"]));
+
+    // Duplicate `--json` before `--` or `--json=<val>` is refused with exit 2.
+    for bad in [
+        &["--json", "whoami", "--json"][..],
+        &["whoami", "--json", "--json"],
+        &["whoami", "--json=true"],
+        &["--json", "logout", "--json"],
+        &["--json", "login", "--as", "@ada", "--json"],
+        &["--json", "exec", "--as", "@ada", "--json", "--", "true"],
+    ] {
+        let (stdout, code) = run(&words(bad)).unwrap();
+        assert_eq!(code, 2, "{bad:?}: {stdout}");
+        let env: Value = serde_json::from_str(&stdout).unwrap();
+        assert_eq!(env["ok"], false, "{bad:?}");
+        assert_eq!(env["error"]["code"], "invalid_request", "{bad:?}");
+    }
 }
 
 #[test]
@@ -195,4 +228,81 @@ fn top_level_help_lists_the_workspace_sign_in_verbs() {
             out.stdout
         );
     }
+}
+
+#[test]
+fn client_sanitizers_reject_bidi_line_separators_and_omit_oversized_or_unclean_workspace_paths() {
+    use std::path::Path;
+
+    use org_proto::external_auth::MAX_WORKSPACE_PATH_BYTES;
+
+    use super::client::{optional_workspace_path, sanitize_hostname};
+
+    assert_eq!(
+        sanitize_hostname("workstation\n").as_deref(),
+        Some("workstation")
+    );
+    assert_eq!(sanitize_hostname("  mac-1\r\n").as_deref(), Some("mac-1"));
+    for ch in [
+        '\u{2028}', '\u{2029}', '\u{200E}', '\u{200F}', '\u{202A}', '\u{202E}', '\u{2066}',
+        '\u{2069}', '\x1b',
+    ] {
+        assert_eq!(sanitize_hostname(&format!("host{ch}name")), None);
+        assert_eq!(sanitize_hostname(&format!("hostname{ch}")), None);
+    }
+    assert_eq!(sanitize_hostname("host\nname"), None);
+    assert_eq!(sanitize_hostname(&"a".repeat(256)), None);
+
+    assert_eq!(
+        optional_workspace_path(Path::new("/")).as_deref(),
+        Some("/")
+    );
+    assert_eq!(
+        optional_workspace_path(Path::new("/Users/ada/repo")).as_deref(),
+        Some("/Users/ada/repo")
+    );
+    let exact = format!("/{}", "a".repeat(MAX_WORKSPACE_PATH_BYTES - 1));
+    assert_eq!(exact.len(), MAX_WORKSPACE_PATH_BYTES);
+    assert_eq!(
+        optional_workspace_path(Path::new(&exact)).as_deref(),
+        Some(exact.as_str())
+    );
+    let too_long = format!("/{}", "a".repeat(MAX_WORKSPACE_PATH_BYTES));
+    assert_eq!(optional_workspace_path(Path::new(&too_long)), None);
+    let multibyte_too_long = format!("/{}", "é".repeat(MAX_WORKSPACE_PATH_BYTES / 2));
+    assert!(multibyte_too_long.len() > MAX_WORKSPACE_PATH_BYTES);
+    assert_eq!(
+        optional_workspace_path(Path::new(&multibyte_too_long)),
+        None
+    );
+    for bad in [
+        "",
+        "relative/repo",
+        "./repo",
+        "/Users/ada/a/../b",
+        "/Users/ada/./repo",
+        "/Users/ada/repo/",
+        "//",
+        "/Users//ada/repo",
+        "/Users/ada/re\u{202E}po",
+        "/Users/ada/repo\u{2028}",
+    ] {
+        assert_eq!(
+            optional_workspace_path(Path::new(bad)),
+            None,
+            "workspace_path should be omitted: {bad:?}"
+        );
+    }
+}
+
+#[test]
+fn not_signed_in_hint_mentions_both_agent_os_login_and_agentic_org() {
+    let refusal = super::not_signed_in();
+    assert_eq!(refusal.code, ErrorCode::NotAuthorized);
+    assert!(
+        refusal.hint.contains("agent-os login --as @<handle>"),
+        "{}",
+        refusal.hint
+    );
+    assert!(refusal.hint.contains("agentic-org"), "{}", refusal.hint);
 }

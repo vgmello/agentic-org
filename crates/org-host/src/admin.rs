@@ -14,7 +14,7 @@
 //! besides the host's own that `host.sock` admits, and for that call only (SIGN-33). A peer
 //! of the host's own user is refused there, whatever its program.
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 
 use org_host_control::admin::{AdminLinkInitialParams, AdminLinkResult};
 use org_host_control::listen::ListenOrigin;
@@ -23,8 +23,8 @@ use org_proto::{ApiError, ErrorCode};
 
 use crate::app_auth::AppPolicy;
 use crate::control_listener::Connection;
-use crate::hostdb::HostStore;
-use crate::links::{Issued, LinkKind, Subject};
+use crate::hostdb::HostAccountsStore;
+use crate::links::{Issued, LinkKind, OneTimeLinks, Subject};
 use crate::peer::Received;
 
 /// The single subject every registration link is for: the instance's administrator. Setup's
@@ -64,9 +64,10 @@ impl Presence for NativePresence {
 }
 
 pub(crate) struct Admin {
-    db: Arc<dyn HostStore>,
+    accounts: Arc<dyn HostAccountsStore>,
+    links: Arc<dyn OneTimeLinks + Send + Sync>,
     setup_operation: String,
-    origin: ListenOrigin,
+    origin: RwLock<ListenOrigin>,
     policy: AppPolicy,
     presence: Arc<dyn Presence>,
     resetting: AtomicBool,
@@ -126,16 +127,18 @@ fn wall() -> Result<i64, ApiError> {
 
 impl Admin {
     pub(crate) fn new(
-        db: Arc<dyn HostStore>,
+        accounts: Arc<dyn HostAccountsStore>,
+        links: Arc<dyn OneTimeLinks + Send + Sync>,
         setup_operation: &str,
         origin: ListenOrigin,
         policy: AppPolicy,
         presence: Arc<dyn Presence>,
     ) -> Self {
         Self {
-            db,
+            accounts,
+            links,
             setup_operation: setup_operation.to_owned(),
-            origin,
+            origin: RwLock::new(origin),
             policy,
             presence,
             resetting: AtomicBool::new(false),
@@ -153,11 +156,27 @@ impl Admin {
 
     #[cfg(test)]
     pub(crate) fn issues_for(&self, setup_operation: &str, origin: &str) -> bool {
-        self.setup_operation == setup_operation && self.origin.as_str() == origin
+        self.setup_operation == setup_operation
+            && self
+                .origin
+                .read()
+                .unwrap_or_else(|e| e.into_inner())
+                .as_str()
+                == origin
     }
 
-    pub(crate) fn origin(&self) -> &str {
-        self.origin.as_str().trim_end_matches('/')
+    pub(crate) fn origin(&self) -> String {
+        self.origin
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_str()
+            .trim_end_matches('/')
+            .to_owned()
+    }
+
+    /// Updates the browser origin used for newly issued admin links (live Tier-1 <-> Tier-2 swap).
+    pub(crate) fn set_origin(&self, origin: ListenOrigin) {
+        *self.origin.write().unwrap_or_else(|e| e.into_inner()) = origin;
     }
 
     /// The admission of every administrator's host call (`tls.set` too): a local
@@ -251,11 +270,11 @@ impl Admin {
                 "the setup operation does not match this instance",
             ));
         }
-        if self.db.has_administrator().map_err(unavailable)? {
+        if self.accounts.has_administrator().map_err(unavailable)? {
             return Ok(AdminLinkResult::AdministratorPresent);
         }
         match self
-            .db
+            .links
             .issue_first(LinkKind::Registration, &subject()?, now_ms)
             .map_err(unavailable)?
         {
@@ -286,7 +305,7 @@ impl Admin {
                 )
             })?;
         let _resetting = Resetting(&self.resetting);
-        let has_admin = self.db.has_administrator().map_err(unavailable)?;
+        let has_admin = self.accounts.has_administrator().map_err(unavailable)?;
         let reason = if has_admin {
             ConfirmReason::ResetAdminPassword
         } else {
@@ -297,7 +316,7 @@ impl Admin {
         // dialog and one registered meanwhile, refuse rather than switching to password reset.
         if !has_admin {
             return match self
-                .db
+                .accounts
                 .issue_unless_administrator(LinkKind::Registration, &subject()?, wall()?)
                 .map_err(unavailable)?
             {
@@ -306,7 +325,7 @@ impl Admin {
             };
         }
         match self
-            .db
+            .accounts
             .issue_admin_password_reset_link(wall()?)
             .map_err(unavailable)?
         {
@@ -340,9 +359,9 @@ impl Admin {
 
     fn format_link(&self, path_prefix: &str, issued: &Issued) -> Result<OneTimeLinkUrl, ApiError> {
         let token = issued.token.encode();
-        let origin = self.origin.as_str().trim_end_matches('/');
+        let origin = self.origin();
         let mut url = String::with_capacity(origin.len() + path_prefix.len() + token.len());
-        url.push_str(origin);
+        url.push_str(&origin);
         url.push_str(path_prefix);
         url.push_str(&token);
         OneTimeLinkUrl::new(url).map_err(unavailable)

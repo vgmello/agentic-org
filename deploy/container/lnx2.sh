@@ -171,18 +171,12 @@ worker_runs() {
         "$(docker exec "$1" sh -c 'for p in /proc/[0-9]*; do tr "\0" " " < "$p/cmdline" 2>/dev/null; echo; done' || true)"
 }
 worker_serves() { worker_runs "$1" && [ -n "$(worker_socket "$1")" ]; }
-# ulid <container>: an operation ID made now, a ULID with the container's clock.
-ulid() {
-    local milliseconds alphabet timestamp digit
-    milliseconds=$(docker exec "$1" date +%s000)
-    alphabet=0123456789ABCDEFGHJKMNPQRSTVWXYZ
-    timestamp=
-    for _ in $(seq 1 10); do
-        digit=$((milliseconds % 32))
-        timestamp=${alphabet:digit:1}$timestamp
-        milliseconds=$((milliseconds / 32))
-    done
-    echo "${timestamp}0000000000000000"
+# operation_id <container>: a UUIDv7 using the container clock. Each instance creates once.
+operation_id() {
+    local milliseconds timestamp
+    milliseconds=$(docker exec "$1" date +%s000) || return
+    timestamp=$(printf '%012x' "$milliseconds") || return
+    printf '%s-%s-7000-8000-000000000000\n' "${timestamp:0:8}" "${timestamp:8:4}"
 }
 # A listing of every file in the secrets volume with its owner, mode and digest.
 secrets_manifest='cd /secrets && find . -type f ! -name .lock | sort | while read -r f; do
@@ -216,7 +210,7 @@ echo "built $image in $(since "$started") s; size $(docker image inspect -f '{{.
 built=yes
 # The packed `agentic-org` is not a build with the test adapters: such a build takes the
 # development service adapter this variable names; any other refuses it by name.
-seams=$(docker run --rm -e ORG_DEV_SERVICE_DIR=/nonexistent -e ORG_DEV_ACCOUNT_BASE=not-absolute \
+seams=$(docker run --rm -e ORG_DEV_SERVICE_DIR=/nonexistent \
     --entrypoint agentic-org "$image" service status 2>&1 || true)
 has 'ORG_DEV_SERVICE_DIR names a development test service adapter, which this build does not contain' "$seams" ||
     fail "the image's agentic-org is a test-support build: $seams"
@@ -235,8 +229,10 @@ echo "serving $(since "$started") s after docker run"
 # container attached to the same network reaches the plain-HTTP port directly, whatever -p
 # says. Whether a container on another network does depends on the engine: measured, Docker
 # Engine 29.1.3 on Linux isolates the networks, and Docker Desktop 29.9.3 lets a published
-# container port be reached from every network. So the trust boundary until HTTPS (X7) is
-# every container of the Docker host (README.md); this reports which case this engine is.
+# container port be reached from every network. While running default plain HTTP (until
+# opt-in HTTPS is enabled in-app via `POST /api/v1/instance/tls` or `"scheme": "https"` in
+# `setup.json`, ADR-0033 / TASK-62), the trust boundary is every container of the Docker
+# host (README.md); this reports which case this engine is.
 address=$(docker inspect -f "{{(index .NetworkSettings.Networks \"$network\").IPAddress}}" "$tag-a")
 [ -n "$address" ] || fail "the container has no address on $network"
 reach() {
@@ -345,7 +341,7 @@ has 'Every machine that can reach the listen address can reach sign-in and sessi
 has 'web process started, confined by the seccomp filter' "$log" || fail "the web process is not confined by the filter"
 
 say "2. the first registration link: root, naming the service user, at a terminal"
-link=$(docker exec -t -u 0 "$tag-a" agentic-org admin reset --user "$user" | tr -d '\r')
+link=$(docker exec -t -u 0 "$tag-a" agentic-org admin reset --user "$user" --yes | tr -d '\r')
 has 'http://127.0.0.1:8443/register#' "$link" || fail "no registration link: $link"
 echo "a link was printed for http://127.0.0.1:8443/register#<token>"
 if has 'register#' "$(logs "$tag-a")"; then fail "the link reached the container log"; fi
@@ -393,7 +389,7 @@ wait_until "the web process to serve again" answers_http
 session_holds || fail "the browser's session did not survive the restart"
 # The create, as the UI posts it, with the session of step 2; then its operation is looked up
 # until it completed, as the UI does.
-operation=$(ulid "$tag-a")
+operation=$(operation_id "$tag-a")
 code=$(api POST /api/v1/organizations \
     "{\"operation_id\":\"$operation\",\"scope\":{\"kind\":\"instance\",\"instance_id\":\"$id\"},\"params\":{\"name\":\"Acme\",\"slug\":\"acme\",\"organization_repository\":{\"kind\":\"remote\",\"remote_url\":\"https://example.test/acme.git\"},\"state_branch\":\"org/state\"}}" \
     -H "Cookie: $cookie" -H "X-Org-Session-Proof: $proof")
@@ -515,22 +511,13 @@ run "$tag-d" -p "127.0.0.1:$port:8443"
 wait_until "the instance on anonymous volumes to serve" serving "$tag-d"
 echo "serving $(since "$started") s after docker run -d -p 127.0.0.1:$port:8443 <image>"
 docker inspect -f '{{range .Mounts}}{{.Type}} {{.Destination}}{{"\n"}}{{end}}' "$tag-d" | sort | sed 's/^/  /'
-link=$(docker exec -t -u 0 "$tag-d" agentic-org admin reset --user "$user" | tr -d '\r')
+link=$(docker exec -t -u 0 "$tag-d" agentic-org admin reset --user "$user" --yes | tr -d '\r')
 token=$(sed -n 's|.*http://127\.0\.0\.1:8443/register#\([A-Za-z0-9_-]*\).*|\1|p' <<<"$link" | head -n 1)
 [ -n "$token" ] || fail "no registration link on anonymous volumes"
 wait_until "the anonymous instance's web process to serve" answers_http
 signed_in "registration on anonymous volumes" \
     "$(api POST /api/v1/links/register "$(registration "$token")")"
-# The create operation uses a ULID with a current timestamp. This instance submits just one.
-milliseconds=$(docker exec "$tag-d" date +%s000)
-alphabet=0123456789ABCDEFGHJKMNPQRSTVWXYZ
-timestamp=
-for _ in $(seq 1 10); do
-    digit=$((milliseconds % 32))
-    timestamp=${alphabet:digit:1}$timestamp
-    milliseconds=$((milliseconds / 32))
-done
-operation=${timestamp}0000000000000000
+operation=$(operation_id "$tag-d")
 scope=$(instance_id "$tag-d")
 code=$(api POST /api/v1/organizations \
     "{\"operation_id\":\"$operation\",\"scope\":{\"kind\":\"instance\",\"instance_id\":\"$scope\"},\"params\":{\"name\":\"Acme\",\"slug\":\"acme\",\"organization_repository\":{\"kind\":\"remote\",\"remote_url\":\"https://example.test/acme.git\"},\"state_branch\":\"org/state\"}}" \
@@ -580,7 +567,7 @@ run "$tag-hardened" -p "127.0.0.1:$port:8443" --read-only --security-opt no-new-
     --cap-drop ALL --cap-add SETUID --cap-add SETGID --cap-add DAC_OVERRIDE
 wait_until "the hardened instance to serve" serving "$tag-hardened"
 wait_until "the hardened instance's web process to serve" answers_http
-has 'http://127.0.0.1:8443/register#' "$(docker exec -t -u 0 "$tag-hardened" agentic-org admin reset --user "$user")" ||
+has 'http://127.0.0.1:8443/register#' "$(docker exec -t -u 0 "$tag-hardened" agentic-org admin reset --user "$user" --yes)" ||
     fail "root could not get a registration link in the hardened container"
 started=$(now)
 docker stop "$tag-hardened" >/dev/null
@@ -594,7 +581,7 @@ docker rm -v "$tag-hardened" >/dev/null
 run "$tag-no-caps" -p "127.0.0.1:$port:8443" --cap-drop ALL
 wait_until "the instance without capabilities to serve" serving "$tag-no-caps"
 wait_until "the web process without capabilities to serve" answers_http
-if out=$(docker exec -t -u 0 "$tag-no-caps" agentic-org admin reset --user "$user" 2>&1); then
+if out=$(docker exec -t -u 0 "$tag-no-caps" agentic-org admin reset --user "$user" --yes 2>&1); then
     fail "root's reset worked with all capabilities dropped"
 fi
 has 'acting as the service user: Operation not permitted' "$out" || fail "root's reset was refused with: $out"
@@ -685,9 +672,9 @@ run "$tag-r" -v "$tag-rd:/data" -v "$tag-rs:/secrets"
 wait_until "the instance to serve" serving "$tag-r"
 docker stop "$tag-r" >/dev/null
 docker rm -v "$tag-r" >/dev/null
-# The lookup fails: the record names a data folder that is no longer there.
+# The lookup fails. Disable terminal styles so the assertion checks the diagnostic text.
 if out=$(docker run --rm -t -u 0 -v "$tag-rd:/data" -v "$tag-rs:/secrets" --entrypoint /bin/sh "$image" \
-    -c 'rm -rf /data/instance && exec agentic-org admin reset --user agentic' 2>&1); then
+    -c 'rm -rf /data/instance && exec agentic-org --no-color admin reset --user agentic --yes' 2>&1); then
     fail "a reset for an instance without its data folder succeeded: $out"
 fi
 [ -n "$out" ] || fail "the refused reset said nothing"

@@ -17,7 +17,11 @@ use sha2::{Digest, Sha256};
 use crate::accounts::identity::AccountId;
 use crate::control_listener::Connection;
 use crate::host_secrets::HostSecrets;
-use crate::hostdb::{accounts::Account, journal::Verifier, HostDb, HostStore};
+use crate::hostdb::{
+    accounts::Account, journal::Verifier, HostAccountsStore, HostStore, OperationJournalStore,
+    ProvisioningStore, RecoveryStore, WebTlsStore,
+};
+use crate::links::OneTimeLinks;
 
 mod grants;
 mod sign_in;
@@ -36,7 +40,7 @@ const IDLE: Duration = Duration::from_secs(30 * 60);
 pub(crate) struct Authentication {
     db: Arc<dyn HostStore>,
     #[cfg(test)]
-    sqlite_for_test: Option<Arc<HostDb>>,
+    memory_for_test: Option<Arc<crate::hostdb::memory::MemoryHostStore>>,
     // Retain custody lifetime (including the debug store's exclusive lock).
     _custody: Arc<dyn HostSecrets>,
     dummy: Verifier,
@@ -126,7 +130,9 @@ struct Channel {
 struct WebChannel {
     endpoint: Weak<crate::supervisor::channels::Endpoint>,
     organization: String,
+    office: String,
     connection: Weak<AtomicBool>,
+    webhook_only: bool,
     _slot: crate::supervisor::channels::ChannelSlot,
 }
 impl WebChannel {
@@ -187,7 +193,7 @@ pub(super) fn wall_ms() -> Result<u64, ApiError> {
 /// Expired operation journal rows, with their account-create verifiers, go before any request
 /// is admitted. Maintenance only: lookup already refuses expired rows and every journaled write
 /// prunes again, so a failure is logged and the start goes on.
-fn prune_expired_journal(db: &dyn HostStore) {
+fn prune_expired_journal(db: &dyn OperationJournalStore) {
     let pruned = wall_ms()
         .ok()
         .and_then(|wall| i64::try_from(wall).ok())
@@ -248,15 +254,37 @@ fn random_handle() -> Result<SessionHandle, ApiError> {
     .map_err(|_| unavailable())
 }
 impl Authentication {
+    #[cfg(any(test, all(feature = "test-support", debug_assertions)))]
     pub(crate) fn provisioning_storage(&self) -> (Arc<dyn HostStore>, Arc<dyn HostSecrets>) {
         (Arc::clone(&self.db), Arc::clone(&self._custody))
     }
+    pub(crate) fn custody(&self) -> Arc<dyn HostSecrets> {
+        Arc::clone(&self._custody)
+    }
+    pub(crate) fn accounts_store(&self) -> Arc<dyn HostAccountsStore> {
+        Arc::clone(&self.db) as Arc<dyn HostAccountsStore>
+    }
+    pub(crate) fn journal_store(&self) -> Arc<dyn OperationJournalStore> {
+        Arc::clone(&self.db) as Arc<dyn OperationJournalStore>
+    }
+    pub(crate) fn provisioning_store(&self) -> Arc<dyn ProvisioningStore> {
+        Arc::clone(&self.db) as Arc<dyn ProvisioningStore>
+    }
+    pub(crate) fn recovery_store(&self) -> Arc<dyn RecoveryStore> {
+        Arc::clone(&self.db) as Arc<dyn RecoveryStore>
+    }
+    pub(crate) fn web_tls_store(&self) -> Arc<dyn WebTlsStore> {
+        Arc::clone(&self.db) as Arc<dyn WebTlsStore>
+    }
+    pub(crate) fn links_store(&self) -> Arc<dyn OneTimeLinks + Send + Sync> {
+        Arc::clone(&self.db) as Arc<dyn OneTimeLinks + Send + Sync>
+    }
     #[cfg(test)]
-    pub(crate) fn sqlite_for_test(&self) -> Arc<HostDb> {
+    pub(crate) fn memory_for_test(&self) -> Arc<crate::hostdb::memory::MemoryHostStore> {
         Arc::clone(
-            self.sqlite_for_test
+            self.memory_for_test
                 .as_ref()
-                .expect("SQLite test fixture required"),
+                .expect("in-memory test fixture required"),
         )
     }
     /// The name the organization was created with; empty when no create of this host
@@ -386,12 +414,7 @@ impl Authentication {
         instance: &str,
         root: &std::path::Path,
     ) -> std::io::Result<Arc<crate::writer::Writers>> {
-        crate::writer::Writers::open(
-            Arc::clone(&self._custody),
-            Arc::clone(&self.db),
-            instance,
-            root,
-        )
+        crate::writer::Writers::open(self.custody(), self.accounts_store(), instance, root)
     }
     pub(super) fn disconnect(&self, connection: &Connection) {
         let alive = connection.liveness();
@@ -415,27 +438,15 @@ impl Authentication {
             channels.retain(|_, c| !c.connection.ptr_eq(&alive) && c.live());
         }
     }
-    pub(crate) fn open(
-        home: &std::path::Path,
+    #[cfg(test)]
+    pub(crate) fn with_memory_for_test(
+        memory: Arc<crate::hostdb::memory::MemoryHostStore>,
         custody: Arc<dyn HostSecrets>,
         instance: &str,
     ) -> Result<Self, ApiError> {
-        let sqlite = Arc::new(HostDb::open(home, &*custody).map_err(|e| match e {
-            crate::hostdb::Error::Outdated => {
-                ApiError::new(ErrorCode::Unavailable, crate::hostdb::sessions::OUTDATED)
-            }
-            e => storage(e),
-        })?);
-        #[cfg(test)]
-        let sqlite_for_test = Some(Arc::clone(&sqlite));
-        let db: Arc<dyn HostStore> = sqlite;
-        let auth = Self::with_store(db, custody, instance)?;
-        #[cfg(test)]
-        let mut auth = auth;
-        #[cfg(test)]
-        {
-            auth.sqlite_for_test = sqlite_for_test;
-        }
+        let db: Arc<dyn HostStore> = Arc::clone(&memory) as Arc<dyn HostStore>;
+        let mut auth = Self::with_store(db, custody, instance)?;
+        auth.memory_for_test = Some(memory);
         Ok(auth)
     }
     pub(crate) fn with_store(
@@ -455,7 +466,7 @@ impl Authentication {
         Ok(Self {
             db,
             #[cfg(test)]
-            sqlite_for_test: None,
+            memory_for_test: None,
             _custody: custody,
             dummy,
             hashing: AtomicUsize::new(0),
@@ -538,4 +549,4 @@ mod browser;
 mod multi_person;
 #[cfg(test)]
 pub(crate) mod tests;
-mod touch_batch;
+use crate::sessions::touch_batch;

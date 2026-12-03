@@ -15,15 +15,18 @@ use org_proto::private_notes::{
     TasksNotesUpdate,
 };
 use org_proto::tasks::{
-    OrganizationDefaultDodGet, OrganizationDefaultDodSet, ProjectDefaultDodSet, TasksAddDependency,
-    TasksAssign, TasksChecklistAdd, TasksChecklistCheck, TasksChecklistEdit, TasksChecklistMove,
+    OrganizationDefaultDodGet, OrganizationDefaultDodSet, ProjectDefaultDodSet,
+    TaskInspectSelection, TaskRunView, TaskView, TasksAddDependency, TasksAssign,
+    TasksChecklistAdd, TasksChecklistCheck, TasksChecklistEdit, TasksChecklistMove,
     TasksChecklistRemove, TasksComment, TasksComments, TasksCreate, TasksDependencies,
     TasksFinalSummary, TasksHistory, TasksInspect, TasksLabels, TasksList, TasksMutationResult,
     TasksRemoveDependency, TasksTransition, TasksUnwatch, TasksUpdate, TasksWatch,
 };
-use org_proto::{ApiError, Call, ErrorCode, Request, Response};
+use org_proto::{ApiError, Call, ErrorCode, Outcome, Request, Response};
 
 use crate::live::LiveEvents;
+
+mod search_filter;
 
 fn is_task_core_method(request: &Request) -> bool {
     request.is::<TasksCreate>()
@@ -80,11 +83,14 @@ pub(crate) fn is_task_method(request: &Request) -> bool {
         || is_task_dod_method(request)
 }
 
+mod routing_labels;
+
 /// Live task RPC service composed over [`Office`], [`LiveEvents`], and optional [`SessionManager`].
 pub(crate) struct TaskService {
     office: Arc<Office>,
     live: Arc<LiveEvents>,
     sessions: Option<Arc<org_office_sessions::SessionManager>>,
+    git: Option<Arc<crate::git_calls::GitService>>,
     sync_wake: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
@@ -98,8 +104,14 @@ impl TaskService {
             office,
             live,
             sessions,
+            git: None,
             sync_wake: None,
         }
+    }
+
+    pub(crate) fn with_git_service(mut self, git: Arc<crate::git_calls::GitService>) -> Self {
+        self.git = Some(git);
+        self
     }
 
     pub(crate) fn with_sync_wake(mut self, wake: Arc<dyn Fn() + Send + Sync>) -> Self {
@@ -113,7 +125,17 @@ impl TaskService {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn dispatch(&self, member: Option<&str>, request: &Request) -> Option<Response> {
+        self.dispatch_with_grant(member, true, request)
+    }
+
+    pub(crate) fn dispatch_with_grant(
+        &self,
+        member: Option<&str>,
+        via_grant: bool,
+        request: &Request,
+    ) -> Option<Response> {
         if !is_task_method(request) {
             return None;
         }
@@ -137,30 +159,47 @@ impl TaskService {
                 ),
             ));
         }
-        self.dispatch_core(member, request)
+        self.dispatch_core(member, via_grant, request)
             .or_else(|| self.dispatch_collab(member, request))
             .or_else(|| self.dispatch_checklist(member, request))
             .or_else(|| self.dispatch_notes(member, request))
             .or_else(|| self.dispatch_dod(member, request))
     }
 
-    fn dispatch_core(&self, member: &str, request: &Request) -> Option<Response> {
+    fn dispatch_core(&self, member: &str, via_grant: bool, request: &Request) -> Option<Response> {
         if request.is::<TasksCreate>() {
             return Some(self.run_write::<TasksCreate>(member, request, |p| {
+                if let Err(err) = routing_labels::validate_create_routing_labels(
+                    &self.office,
+                    member,
+                    via_grant,
+                    &p.labels,
+                ) {
+                    return Ok(Err(err));
+                }
                 self.office.task_create(member, p)
             }));
         }
         if request.is::<TasksList>() {
-            // Every filter, the order and the page are the office's query (`TASK-105`).
-            return Some(run_call::<TasksList>(request, |p| self.office.task_list(p)));
+            // Structured filters, ordering and paging stay on the office's query (`TASK-105`),
+            // while non-empty `--query` routes through the FTS5 `search.query` index (`TASK-91`).
+            return Some(run_call::<TasksList>(request, |p| {
+                search_filter::list_tasks_with_query(&self.office, member, p)
+            }));
         }
         if request.is::<TasksInspect>() {
-            return Some(run_call::<TasksInspect>(request, |p| {
-                self.office.task_inspect(&p.task)
-            }));
+            return Some(self.dispatch_inspect(member, request));
         }
         if request.is::<TasksUpdate>() {
             return Some(self.run_write::<TasksUpdate>(member, request, |p| {
+                if let Err(err) = routing_labels::validate_update_routing_labels(
+                    &self.office,
+                    member,
+                    via_grant,
+                    &p,
+                ) {
+                    return Ok(Err(err));
+                }
                 self.office.task_update(member, p)
             }));
         }
@@ -236,11 +275,26 @@ impl TaskService {
 
     fn dispatch_collab(&self, member: &str, request: &Request) -> Option<Response> {
         if request.is::<TasksComment>() {
-            return Some(
-                self.run_notifying::<TasksComment>(request, |p| {
-                    self.office.task_comment(member, p)
-                }),
-            );
+            return Some(run_call::<TasksComment>(request, |p| {
+                match self.office.task_comment(member, p)? {
+                    Ok((res, replayed)) => {
+                        if !replayed {
+                            self.live.record_mailbox_change();
+                            self.notify_sync();
+                            if let Some(sessions) = self.sessions.as_ref() {
+                                crate::wake_bridge::on_task_comment_committed(
+                                    &self.office,
+                                    sessions,
+                                    member,
+                                    &res,
+                                );
+                            }
+                        }
+                        Ok(Ok(res))
+                    }
+                    Err(api_err) => Ok(Err(api_err)),
+                }
+            }));
         }
         if request.is::<TasksComments>() {
             return Some(run_call::<TasksComments>(request, |p| {
@@ -261,7 +315,7 @@ impl TaskService {
         }
         if request.is::<TasksHistory>() {
             return Some(run_call::<TasksHistory>(request, |p| {
-                self.office.task_history(&p.task)
+                self.office.task_history_filtered(p)
             }));
         }
         if request.is::<TasksDependencies>() {
@@ -386,6 +440,11 @@ impl TaskService {
         let Some(agent_id) = outcome.newly_assigned_agent.as_ref() else {
             return;
         };
+        // Auto-pre-prepare any repository-linked task worktrees BEFORE waking Turn 1 so the
+        // initial sandbox launch already holds exact doc-35 bare-cache grants (`TASK-135` AC #4).
+        if let Some(git) = self.git.as_ref() {
+            let _ = git.preprepare_task_worktrees_for_assignee(agent_id.as_str(), &outcome.task.id);
+        }
         let Some(sessions) = self.sessions.as_ref() else {
             return;
         };
@@ -417,7 +476,9 @@ impl TaskService {
                     .collect::<Vec<_>>()
             })
             .unwrap_or_default();
-        let _ = sessions.on_task_assigned_with_attachments(
+        let turn_override =
+            org_office_sessions::parse_task_routing_labels_or_default(&outcome.task.labels);
+        let _ = sessions.on_task_assigned_with_overrides(
             agent_id.as_str(),
             actor,
             &actor_name,
@@ -425,8 +486,84 @@ impl TaskService {
             &outcome.task.key,
             &outcome.task.title,
             attachment_ids,
+            turn_override,
         );
     }
+
+    fn dispatch_inspect(&self, member: &str, request: &Request) -> Response {
+        let Ok(params) = request.params::<TasksInspect>() else {
+            return invalid_params(request.id, TasksInspect::METHOD);
+        };
+        let selection = match TaskInspectSelection::try_from_fields(params.fields.as_deref()) {
+            Ok(sel) => sel,
+            Err(msg) => {
+                return Response::error(
+                    request.id,
+                    ApiError::new(org_proto::ErrorCode::InvalidRequest, msg),
+                );
+            }
+        };
+        match self
+            .office
+            .task_inspect_with_fields(&params.task, params.fields.clone())
+        {
+            Ok(Ok(mut result)) => {
+                result.run = self.task_run(member, &result.task);
+                match params.fields.as_deref() {
+                    None => ok_reply::<TasksInspect>(request.id, &result),
+                    Some(_) => match serde_json::to_value(&result) {
+                        Ok(val) => Response {
+                            id: request.id,
+                            outcome: Outcome::Result(prune_inspect_value(val, selection)),
+                            waiting_messages: None,
+                        },
+                        Err(_) => storage_err(request.id),
+                    },
+                }
+            }
+            Ok(Err(refusal)) => Response::error(request.id, refusal),
+            Err(error) => {
+                crate::logged(TasksInspect::METHOD, &error);
+                storage_err(request.id)
+            }
+        }
+    }
+
+    /// The assignee agent's queued run for this task (`TASK-333.44`).
+    fn task_run(&self, member: &str, task: &TaskView) -> Option<TaskRunView> {
+        self.sessions
+            .as_ref()?
+            .task_run(member, task.assignee_id.as_deref()?, &task.key)
+    }
+}
+
+fn prune_inspect_value(mut val: serde_json::Value, sel: TaskInspectSelection) -> serde_json::Value {
+    let Some(obj) = val.as_object_mut() else {
+        return val;
+    };
+    if !sel.body {
+        if let Some(task) = obj
+            .get_mut("task")
+            .and_then(serde_json::Value::as_object_mut)
+        {
+            task.remove("body_markdown");
+        }
+    }
+    let sections = [
+        ("checklist", sel.checklist),
+        ("comments", sel.comments),
+        ("attachments", sel.attachments),
+        ("watchers", sel.watchers),
+        ("depends_on_tasks", sel.depends_on),
+        ("dependent_tasks", sel.dependents),
+        ("history", sel.history),
+    ];
+    for (key, keep) in sections {
+        if !keep {
+            obj.remove(key);
+        }
+    }
+    val
 }
 
 fn run_call<C: Call>(

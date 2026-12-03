@@ -101,6 +101,18 @@ pub(super) fn open_nofollow_ro(_path: &Path) -> io::Result<File> {
     refused()
 }
 
+pub(super) fn open_regular_beneath(_root: &Path, _relative: &Path) -> io::Result<File> {
+    refused()
+}
+
+pub(super) fn write_regular_beneath(
+    _root: &Path,
+    _relative: &Path,
+    _bytes: &[u8],
+) -> io::Result<()> {
+    refused()
+}
+
 pub(super) fn create_symlink(_original: &Path, _link: &Path) -> io::Result<()> {
     refused()
 }
@@ -167,6 +179,21 @@ pub(super) fn paths_case_insensitive_by_default() -> bool {
 
 pub(super) fn has_macos_private_root_aliases() -> bool {
     false
+}
+
+pub(super) fn is_safe_executable_file(_path: &Path) -> bool {
+    false
+}
+
+pub(super) fn resolve_safe_executable_file(_path: &Path) -> Option<std::path::PathBuf> {
+    None
+}
+
+pub(super) fn find_safe_setuid_root_executable_in_dirs(
+    _dirs: &[&str],
+    _name: &str,
+) -> Option<std::path::PathBuf> {
+    None
 }
 
 #[cfg(test)]
@@ -247,6 +274,12 @@ mod tests {
             b"x",
         ));
         assert_refused(super::open_nofollow_ro(&dir.path().join("f")));
+        assert_refused(super::open_regular_beneath(dir.path(), Path::new("f")));
+        assert_refused(super::write_regular_beneath(
+            dir.path(),
+            Path::new("f"),
+            b"x",
+        ));
         assert_refused(super::create_symlink(dir.path(), &dir.path().join("l")));
         assert_refused(super::effective_uid());
         assert_refused(super::verify_owner_only_dir(dir.path(), 0));
@@ -262,6 +295,9 @@ mod tests {
         ));
         assert!(!super::paths_case_insensitive_by_default());
         assert!(!super::has_macos_private_root_aliases());
+        assert!(!super::is_safe_executable_file(&dir.path().join("bin")));
+        assert!(super::resolve_safe_executable_file(&dir.path().join("bin")).is_none());
+        assert!(super::find_safe_setuid_root_executable_in_dirs(&["/usr/bin"], "pkexec").is_none());
     }
 
     #[test]

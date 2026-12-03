@@ -7,11 +7,14 @@
 
 use std::collections::BTreeMap;
 
-use org_store::{CoreRead, DurablePath, Engine, EngineError, Id, StoreError};
+use org_store::{CoreRead, DurablePath, Engine, EngineError, Id, Receipt, StoreError};
+
+use super::replay::ReplayState;
 
 use super::records::{
     AgentExecutionConfig, Employee, HireRequest, ModelProfile, Office, OfficeCode, Organization,
-    ProviderConnection, Repository, Role, Team, TeamAllocation, TeamCounter, WatchingModelSetting,
+    ProviderConnection, Repository, Role, Team, TeamAllocation, TeamCounter, TeamLimitRequest,
+    WatchingModelSetting,
 };
 
 /// The deepest team tree a chain is followed through. A path cannot hold more.
@@ -56,6 +59,9 @@ pub trait OrganizationRead: CoreRead {
     fn hire_request(&self, id: &Id) -> Result<Option<HireRequest>, EngineError>;
     /// In order of ID.
     fn hire_requests(&self) -> Result<Vec<HireRequest>, EngineError>;
+    fn team_limit_request(&self, id: &Id) -> Result<Option<TeamLimitRequest>, EngineError>;
+    /// In order of ID.
+    fn team_limit_requests(&self) -> Result<Vec<TeamLimitRequest>, EngineError>;
     fn agent_execution(
         &self,
         employee_id: &Id,
@@ -74,6 +80,20 @@ pub trait OrganizationRead: CoreRead {
     fn team_allocations(&self) -> Result<Vec<TeamAllocation>, EngineError>;
     /// In order of kind, then ID.
     fn record_refs(&self) -> Result<Vec<RecordRef>, EngineError>;
+
+    /// Completed organization receipts after an exclusive generation, ordered by
+    /// `(generation, ordinal, operation_id)`, excluding creation. The adapter seeks an
+    /// index and reads at most `min(limit, MAX_REPLAY_PAGE + 1)` rows, including lookahead.
+    fn org_receipts_after(&self, after_seq: u64, limit: usize)
+        -> Result<Vec<Receipt>, EngineError>;
+    /// Indexed resume evidence from this view: the head, the floor just below the first
+    /// retained generation, and whether creation occupies generation one.
+    fn org_replay_state(&self) -> Result<ReplayState, EngineError>;
+    /// The one HQ office, without reading the full office directory.
+    fn hq_office(&self) -> Result<Option<Office>, EngineError>;
+    /// The enrolled office selected by a completed hire for this employee. `None`
+    /// preserves the snapshot's HQ fallback, including a proposed office no longer enrolled.
+    fn hired_agent_office(&self, employee: &Id) -> Result<Option<Id>, EngineError>;
 
     /// The code `office` creates task references with: its one code that is not retired.
     fn office_code(&self, office: &Id) -> Result<Option<OfficeCode>, EngineError> {
@@ -122,6 +142,8 @@ pub trait OrganizationWrite: OrganizationRead {
     fn remove_employee(&mut self, id: &Id) -> Result<(), EngineError>;
     fn put_hire_request(&mut self, record: &HireRequest) -> Result<(), EngineError>;
     fn remove_hire_request(&mut self, id: &Id) -> Result<(), EngineError>;
+    fn put_team_limit_request(&mut self, record: &TeamLimitRequest) -> Result<(), EngineError>;
+    fn remove_team_limit_request(&mut self, id: &Id) -> Result<(), EngineError>;
     fn put_agent_execution(&mut self, record: &AgentExecutionConfig) -> Result<(), EngineError>;
     fn remove_agent_execution(&mut self, employee_id: &Id) -> Result<(), EngineError>;
     fn put_provider_connection(&mut self, record: &ProviderConnection) -> Result<(), EngineError>;

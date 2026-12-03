@@ -79,15 +79,6 @@ pub(super) fn stored_from_records(
     }
 }
 
-pub(super) fn resolve_local_seq(
-    read: &impl MessagingRead,
-    msg: &MessageRecord,
-) -> Result<u64, org_store::EngineError> {
-    Ok(read
-        .message_local_seq(&msg.id)?
-        .unwrap_or(msg.origin_sequence))
-}
-
 pub(super) fn upsert_states_batch(
     read: &impl MessagingRead,
     org_id: &Id,
@@ -97,11 +88,10 @@ pub(super) fn upsert_states_batch(
     change: Change,
 ) -> Result<Change, Refusal> {
     let existing = read
-        .recipient_states_for_employee(emp_id)
+        .recipient_states_for_participant(conv_id, emp_id)
         .map_err(|_| storage_refusal("failed to read recipient states"))?;
     let mut map: BTreeMap<String, RecipientStateRecord> = existing
         .into_iter()
-        .filter(|s| s.conversation_id == *conv_id)
         .map(|s| (s.message_id.clone(), s))
         .collect();
     for state in updates {
@@ -120,7 +110,7 @@ pub(super) fn upsert_states_batch(
         .source_hash(&path)
         .map_err(|_| storage_refusal("failed to check snapshot path"))?
         .is_some();
-    let bytes = records::encode_json(&snap);
+    let bytes = snap.encode_canonical();
     Ok(if existed {
         change.put(path, bytes)
     } else {
@@ -144,8 +134,8 @@ fn check_mailbox_replay(
     input: &MailboxCommitInput,
 ) -> Result<Option<MailboxCommitOut>, Refusal> {
     let hdr = &input.message.header;
-    let Some(existing) = read
-        .message(&hdr.id)
+    let Some((existing, local_seq)) = read
+        .message_with_local_seq(&hdr.id)
         .map_err(|_| storage_refusal("read message"))?
     else {
         return Ok(None);
@@ -172,7 +162,7 @@ fn check_mailbox_replay(
     let st = to_id
         .as_ref()
         .and_then(|eid| read.recipient_state(&existing.id, eid).ok().flatten());
-    let seq = resolve_local_seq(read, &existing).map_err(|_| storage_refusal("local_seq"))?;
+    let seq = local_seq.unwrap_or(existing.origin_sequence);
     Ok(Some(MailboxCommitOut {
         inserted: false,
         stored: stored_from_records(&existing, st.as_ref(), seq),
@@ -240,13 +230,10 @@ fn ensure_single_delivery_failed(
     let Some(reply_to) = &hdr.reply_to else {
         return Ok(());
     };
-    let all_msgs = read
-        .all_messages()
-        .map_err(|_| storage_refusal("list messages"))?;
-    if all_msgs.iter().any(|m| {
-        m.kind == KIND_DELIVERY_FAILED
-            && m.reply_to_message_id.as_deref() == Some(reply_to.as_str())
-    }) {
+    if read
+        .has_reply_kind(reply_to, KIND_DELIVERY_FAILED)
+        .map_err(|_| storage_refusal("check delivery failure replies"))?
+    {
         return Err(Refusal::rejected(
             serde_json::to_vec(&ApiError::new(
                 ErrorCode::AlreadyExists,
@@ -315,7 +302,7 @@ fn commit_new_mailbox_message(
     );
     msg_rec.content_sha256 = msg_rec.compute_content_sha256();
     change = change.create(
-        records::message_path(&conv_id, &msg_rec.id),
+        records::message_path(&conv_id, &msg_rec.id)?,
         records::encode_json(&msg_rec),
     );
     let state_seq = read
@@ -462,35 +449,15 @@ impl StoreOp for ClaimMailboxReadOp {
         let out = std::sync::Arc::new(std::sync::Mutex::new(None));
         let slot = std::sync::Arc::clone(&out);
         let reply = store.submit(None, false, move |uow| {
-            let target_state = if let Some(mid) = &self.id {
-                uow.view()
-                    .recipient_state(mid, &self.to_member_id)
-                    .map_err(|_| storage_refusal("read state"))?
-            } else {
-                let mut states = uow
-                    .view()
-                    .recipient_states_for_employee(&self.to_member_id)
-                    .map_err(|_| storage_refusal("list states"))?;
-                states.retain(|s| s.state == MessageLifecycleState::Unread);
-                states.sort_by(|a, b| {
-                    a.origin_sequence
-                        .cmp(&b.origin_sequence)
-                        .then_with(|| a.message_id.cmp(&b.message_id))
-                });
-                states.into_iter().next()
-            };
-            let Some(mut st) = target_state else {
-                *slot.lock().unwrap_or_else(|p| p.into_inner()) = Some(None);
-                return Ok(Change::new(Ack::Committed));
-            };
-            let Some(msg) = uow
+            let Some(row) = uow
                 .view()
-                .message(&st.message_id)
-                .map_err(|_| storage_refusal("read message"))?
+                .claimable_delivery(&self.to_member_id, self.id.as_deref())
+                .map_err(|_| storage_refusal("read delivery"))?
             else {
                 *slot.lock().unwrap_or_else(|p| p.into_inner()) = Some(None);
                 return Ok(Change::new(Ack::Committed));
             };
+            let mut st = row.delivery;
             let mut change = Change::new(Ack::Committed);
             if matches!(
                 st.state,
@@ -511,10 +478,11 @@ impl StoreOp for ClaimMailboxReadOp {
                     change,
                 )?;
             }
-            let seq =
-                resolve_local_seq(uow.view(), &msg).map_err(|_| storage_refusal("local_seq"))?;
-            *slot.lock().unwrap_or_else(|p| p.into_inner()) =
-                Some(Some(stored_from_records(&msg, Some(&st), seq)));
+            *slot.lock().unwrap_or_else(|p| p.into_inner()) = Some(Some(stored_from_records(
+                &row.message,
+                Some(&st),
+                row.local_seq,
+            )));
             Ok(change)
         });
         unwrap_reply(reply, out)

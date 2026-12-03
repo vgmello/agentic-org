@@ -2,11 +2,13 @@
 
 use org_proto::tasks::{TaskStatus, TaskStatusScope, TasksListParams};
 use org_proto::ErrorCode;
-use org_store::{testkit::MemoryEngine, Engine};
+use org_store::EngineError;
 
 use super::{done_since, list_query, normalized_path, statuses};
 use crate::tasks::features::decode_refusal;
+use crate::tasks::ports::TaskLookup;
 use crate::tasks::query::TaskStatusSet;
+use crate::tasks::records::TaskRecord;
 
 use TaskStatus::{Blocked, Cancelled, Done, InProgress, Todo};
 
@@ -32,6 +34,14 @@ fn set(statuses: &[TaskStatus]) -> TaskStatusSet {
 }
 
 const SINCE: Option<&str> = Some("2026-11-20T00:00:00Z");
+
+struct MissingTask;
+
+impl TaskLookup for MissingTask {
+    fn resolve_task(&self, _reference: &str) -> Result<Option<TaskRecord>, EngineError> {
+        Ok(None)
+    }
+}
 
 #[test]
 fn the_status_filters_compose_into_one_set() {
@@ -129,8 +139,7 @@ fn a_modified_file_filter_is_normalized_or_refused() {
 
 #[test]
 fn list_query_refuses_conflicts_and_unknown_dependency_references() {
-    let engine = MemoryEngine::new();
-    let view = engine.snapshot().unwrap();
+    let view = MissingTask;
     let refused = |given: TasksListParams| {
         let refusal = list_query(&view, &given).expect_err("refused");
         decode_refusal(&refusal).code
@@ -157,6 +166,68 @@ fn list_query_refuses_conflicts_and_unknown_dependency_references() {
         }),
         ErrorCode::NotFound
     );
+    assert_eq!(
+        refused(TasksListParams {
+            ready: true,
+            dependency_blocked: true,
+            ..TasksListParams::default()
+        }),
+        ErrorCode::InvalidRequest
+    );
+    assert_eq!(
+        refused(TasksListParams {
+            ready: true,
+            status: Some(Blocked),
+            ..TasksListParams::default()
+        }),
+        ErrorCode::InvalidRequest
+    );
+    assert_eq!(
+        refused(TasksListParams {
+            ready: true,
+            status_scope: Some(TaskStatusScope::Closed),
+            ..TasksListParams::default()
+        }),
+        ErrorCode::InvalidRequest
+    );
+    assert_eq!(
+        refused(TasksListParams {
+            ready: true,
+            done_since: SINCE.map(str::to_owned),
+            ..TasksListParams::default()
+        }),
+        ErrorCode::InvalidRequest
+    );
+    assert_eq!(
+        refused(TasksListParams {
+            ready: true,
+            status_scope: Some(TaskStatusScope::Open),
+            done_since: SINCE.map(str::to_owned),
+            ..TasksListParams::default()
+        }),
+        ErrorCode::InvalidRequest
+    );
+
+    let ready_q = list_query(
+        &view,
+        &TasksListParams {
+            ready: true,
+            ..TasksListParams::default()
+        },
+    )
+    .expect("valid ready query");
+    assert_eq!(ready_q.statuses, set(&[Todo, InProgress]));
+    assert_eq!(ready_q.dependency_blocked, Some(false));
+
+    let dep_q = list_query(
+        &view,
+        &TasksListParams {
+            dependency_blocked: true,
+            ..TasksListParams::default()
+        },
+    )
+    .expect("valid dependency_blocked query");
+    assert_eq!(dep_q.dependency_blocked, Some(true));
 
     let query = list_query(
         &view,

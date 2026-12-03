@@ -93,7 +93,7 @@ fn an_archive_behind_the_offices_journal_is_refused_rather_than_resetting_custod
         .task_create(
             &org.owner,
             serde_json::from_value(json!({
-                "command_id": office.next_uuid_v7(), "task_id": office.next_uuid_v7(),
+                "command_id": office.mint_id().to_string(), "task_id": office.mint_id().to_string(),
                 "team_id": office.org_snapshot().unwrap().teams[0].id,
                 "title": "After the backup",
             }))
@@ -271,7 +271,7 @@ fn accept_a_task(org: &Org, office: &Office, title: &str) {
         .task_create(
             &org.owner,
             serde_json::from_value(json!({
-                "command_id": office.next_uuid_v7(), "task_id": office.next_uuid_v7(),
+                "command_id": office.mint_id().to_string(), "task_id": office.mint_id().to_string(),
                 "team_id": office.org_snapshot().unwrap().teams[0].id, "title": title,
             }))
             .unwrap(),
@@ -312,6 +312,7 @@ fn an_archive_forked_from_the_offices_journal_at_the_same_ordinal_is_refused() {
             identity: org.custody.identity.clone(),
             authority: Arc::new(custody),
         },
+        org_office_sqlite::sqlite_backend(),
     )
     .expect("the office opens at the fork point");
     accept_a_task(&org, &office, "Branch two");

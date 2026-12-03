@@ -53,10 +53,13 @@ impl FamilyTable for TasksTables {
         }
         for (id, t) in &self.tasks {
             lines.push(format!(
-                "task {id} key={} rev={} status={} order={:?} labels={:?}",
+                "task {id} key={} rev={} status={} blocked_reason={:?} blocked_since={:?} waiting_on_owner={} order={:?} labels={:?}",
                 t.key(),
                 t.meta.revision,
                 t.status.as_str(),
+                t.blocked_reason,
+                t.blocked_since,
+                t.waiting_on_owner,
                 t.rank_order,
                 t.labels
             ));
@@ -124,6 +127,34 @@ macro_rules! memory_tasks_read {
                 })
             }
 
+            fn feature_in_project(
+                &self,
+                project_id: &Id,
+                feature_id: &Id,
+            ) -> Result<bool, EngineError> {
+                Ok(self
+                    .table::<crate::delivery::testkit::DeliveryTables>()
+                    .is_some_and(|t| {
+                        t.features
+                            .get(feature_id.as_str())
+                            .is_some_and(|f| f.project_id == project_id.as_str())
+                    }))
+            }
+
+            fn milestone_in_project(
+                &self,
+                project_id: &Id,
+                milestone_id: &Id,
+            ) -> Result<bool, EngineError> {
+                Ok(self
+                    .table::<crate::delivery::testkit::DeliveryTables>()
+                    .is_some_and(|t| {
+                        t.milestones
+                            .get(milestone_id.as_str())
+                            .is_some_and(|m| m.project_id == project_id.as_str())
+                    }))
+            }
+
             fn tasks(&self) -> Result<Vec<TaskRecord>, EngineError> {
                 read(self.table(), |t| {
                     let mut out: Vec<TaskRecord> = t.tasks.values().cloned().collect();
@@ -184,6 +215,17 @@ macro_rules! memory_tasks_read {
                         .unwrap_or_default();
                     list.sort_by_key(|c| c.position);
                     list
+                })
+            }
+
+            fn task_comment_by_id(
+                &self,
+                comment_id: &Id,
+            ) -> Result<Option<TaskCommentRecord>, EngineError> {
+                read(self.table(), |t| {
+                    t.comments
+                        .values()
+                        .find_map(|by_id| by_id.get(comment_id).cloned())
                 })
             }
 

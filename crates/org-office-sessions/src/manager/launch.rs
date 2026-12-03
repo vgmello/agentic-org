@@ -1,11 +1,10 @@
 //! Session launch: admission, route planning, warm reuse checks, and spawn + persist.
 
-use std::collections::BTreeSet;
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 
-use org_office::organization_family::records::{Employee, PermissionPreset};
-use org_proto::sessions::{MemberSessionStartParams, SessionState, SessionView};
+use org_office::organization_family::records::Employee;
+use org_proto::sessions::{MemberSessionStartParams, SessionView};
 use org_proto::{ApiError, ErrorCode};
 use org_supervise::SessionMark;
 
@@ -13,28 +12,25 @@ use crate::credentials::rfc3339_now;
 use crate::partition::{PartitionKey, PartitionTurn};
 use crate::pump::{PumpCommand, SessionRuntimeState};
 use crate::recovery::{ActiveTurnRecord, PendingStartRecord};
-use crate::subagents::{build_general_subagent_definition, write_subagent_definition};
 
-use super::bwrap_isolation::has_unmasked_bwrap_sibling_in_office;
-use super::chief_of_staff::partition_switch_reason;
-use super::environment::{
-    assemble_launch_env, resolve_workspace, write_owner_only_binding_file, SessionEnvInput,
+use super::affinity::{
+    affinity_entry, control_stop_reason, ensure_warm_sandbox_not_stale, is_warm_state_reusable,
+    prepend_fallback_notice, WarmReuseControl,
 };
-use super::operator_home::ensure_operator_home;
+use super::chief_of_staff::partition_switch_reason;
+use super::environment::{write_owner_only_binding_file, SessionEnvInput};
 use super::registry_guards::{
     check_registry_startable, ensure_live_handle_not_recovery_required, ensure_not_stopped_since,
 };
-use super::spec::{
-    build_launch_context, build_session_spec_for_launch, canonical_or_spec,
-    compute_launch_spec_hash, is_linux_claude_bwrap, ModelChoice,
-};
+use super::sandbox_runner::{SandboxPlan, SandboxPrepareContext, SandboxVerifyContext};
+use super::spec::assemble_planned_session_launch;
 use super::warm::{
     dispatch_warm_handle_turn, warm_handle_stop_reason, LaunchRouteOpts, StartReservation,
     WarmFreshness, WarmHandleTurn,
 };
 use super::{
-    next_entropy_hex, next_uuid_v4, BindingGuard, LiveSessionHandle, PermitGuard,
-    PlannedSessionLaunch, PreparedSessionLaunch, SessionManager,
+    BindingGuard, LiveSessionHandle, PermitGuard, PlannedSessionLaunch, PreparedSessionLaunch,
+    SessionManager,
 };
 
 /// Times a start re-plans when its warm handle is replaced while freshness checks run unlocked.
@@ -45,7 +41,7 @@ const MAX_WARM_REVALIDATIONS: usize = 3;
 struct WarmHandleSnapshot {
     state: Arc<Mutex<SessionRuntimeState>>,
     has_connection: bool,
-    bwrap_masked_siblings: Option<BTreeSet<String>>,
+    sandbox_plan: SandboxPlan,
 }
 
 /// What a start does once its warm handle (if any) is re-validated under the lock.
@@ -53,7 +49,7 @@ enum StartDecision {
     LiveView(Box<SessionView>),
     WarmSend(WarmSendTarget),
     Cold {
-        finished: Option<LiveSessionHandle>,
+        finished: Option<Box<LiveSessionHandle>>,
         start_stop_epoch: u64,
     },
 }
@@ -76,6 +72,7 @@ impl SessionManager {
     /// A Chief of Staff turn names its `partition` (`TASK-80.1`): whether the live process
     /// serves it is decided in that same critical section, and the turn is counted in the
     /// partition only once the slot (or the warm send) is this start's.
+    #[cfg(test)]
     pub(crate) fn reserve_start_or_send(
         &self,
         employee: &Employee,
@@ -84,17 +81,23 @@ impl SessionManager {
         requested_workspace: Option<&str>,
         partition: Option<&PartitionKey>,
     ) -> Result<StartReservation, ApiError> {
-        self.reserve_start_or_send_with_attachments(
+        self.reserve_start_or_send_with_control(
             employee,
             objective,
             Vec::new(),
             task_ref,
             requested_workspace,
             partition,
+            WarmReuseControl::Default,
+            &crate::router::TurnModelOverride::default(),
         )
     }
 
-    pub(crate) fn reserve_start_or_send_with_attachments(
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "start reservation coordinates employee, turn payload, workspace, partition, affinity control, and model/effort override"
+    )]
+    pub(super) fn reserve_start_or_send_with_control(
         &self,
         employee: &Employee,
         objective: Option<String>,
@@ -102,6 +105,8 @@ impl SessionManager {
         task_ref: Option<&str>,
         requested_workspace: Option<&str>,
         partition: Option<&PartitionKey>,
+        control: WarmReuseControl<'_>,
+        turn_override: &crate::router::TurnModelOverride,
     ) -> Result<StartReservation, ApiError> {
         let emp_id = employee.id.as_str();
         // Load the lease cache now, so the check under the registry lock below never misses it.
@@ -118,6 +123,8 @@ impl SessionManager {
                 objective.is_some() || !attachment_ids.is_empty(),
                 requested_workspace,
                 partition,
+                control,
+                turn_override,
             )?;
             match decision {
                 None => continue,
@@ -135,7 +142,7 @@ impl SessionManager {
                 }) => {
                     return Ok(StartReservation {
                         live_view: None,
-                        finished_handle: finished,
+                        finished_handle: finished.map(|h| *h),
                         start_stop_epoch,
                         partition_turn: self.begin_partition_turn(emp_id, partition),
                     });
@@ -155,6 +162,7 @@ impl SessionManager {
                             text: objective.unwrap_or_default(),
                             attachment_ids,
                             start_stop_epoch: target.start_stop_epoch,
+                            turn_override,
                         },
                     )?;
                     reservation.partition_turn = partition_turn;
@@ -175,7 +183,11 @@ impl SessionManager {
         emp_id: &str,
         partition: Option<&PartitionKey>,
     ) -> Option<PartitionTurn> {
-        partition.map(|key| self.partitions.begin_turn(emp_id, key))
+        let turn = self.partitions.begin_turn(emp_id, partition?);
+        if turn.rotated {
+            let _ = self.store.take_resumable_session(emp_id, turn.key.as_str());
+        }
+        Some(turn)
     }
 
     fn snapshot_warm_handle(&self, emp_id: &str) -> Result<Option<WarmHandleSnapshot>, ApiError> {
@@ -190,7 +202,7 @@ impl SessionManager {
         Ok(Some(WarmHandleSnapshot {
             state: Arc::clone(&handle.state),
             has_connection: handle.connection_id.is_some(),
-            bwrap_masked_siblings: handle.bwrap_masked_siblings.clone(),
+            sandbox_plan: handle.sandbox_plan.clone(),
         }))
     }
 
@@ -198,9 +210,11 @@ impl SessionManager {
     /// with no lock held.
     fn warm_handle_freshness(&self, emp_id: &str, snap: &WarmHandleSnapshot) -> WarmFreshness {
         WarmFreshness {
-            bwrap_topology_stale: snap.bwrap_masked_siblings.as_ref().is_some_and(|masked| {
-                has_unmasked_bwrap_sibling_in_office(&self.office, emp_id, masked)
-            }),
+            sandbox_topology_stale: self.sandbox_runner.is_plan_stale(
+                &self.office,
+                emp_id,
+                &snap.sandbox_plan,
+            ),
             route_stale: !snap.has_connection
                 && self
                     .office
@@ -213,6 +227,10 @@ impl SessionManager {
 
     /// Re-validates the snapshotted handle by identity under the lock and decides. `None` means
     /// the handle was replaced or removed while unlocked, so the caller plans again.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "re-validates snapshotted warm handle under lock with freshness, workspace, partition, affinity control, and model/effort override"
+    )]
     fn decide_start_or_send(
         &self,
         emp_id: &str,
@@ -221,6 +239,8 @@ impl SessionManager {
         wants_turn: bool,
         requested_workspace: Option<&str>,
         partition: Option<&PartitionKey>,
+        control: WarmReuseControl<'_>,
+        turn_override: &crate::router::TurnModelOverride,
     ) -> Result<Option<StartDecision>, ApiError> {
         let mut reg = self.registry.lock().unwrap_or_else(|p| p.into_inner());
         check_registry_startable(&reg, emp_id)?;
@@ -257,14 +277,27 @@ impl SessionManager {
             Some(key) => partition_switch_reason(&self.partitions, emp_id, handle, &state, key)?,
             None => None,
         };
-        let stop_reason = switch.or_else(|| {
-            warm_handle_stop_reason(handle, requested_workspace, state.state, freshness)
+        let control_stop = control_stop_reason(control, state.state)?;
+        let stop_reason = switch.or(control_stop).or_else(|| {
+            warm_handle_stop_reason(
+                handle,
+                requested_workspace,
+                turn_override,
+                state.state,
+                freshness,
+            )
         });
         if stop_reason.is_none() && is_warm_state_reusable(state.state) {
             if !wants_turn {
                 return Ok(Some(StartDecision::LiveView(Box::new(state.to_view()))));
             }
-            ensure_warm_bwrap_not_stale(freshness.bwrap_topology_stale)?;
+            if handle.pinned_override != *turn_override {
+                return Err(ApiError::new(
+                    ErrorCode::Conflict,
+                    "agent session is busy with a different model or reasoning effort; wait for the current turn to finish or stop the session first",
+                ));
+            }
+            ensure_warm_sandbox_not_stale(freshness.sandbox_topology_stale)?;
             let target = WarmSendTarget {
                 tx: handle.tx.clone(),
                 state: Arc::clone(&handle.state),
@@ -285,7 +318,7 @@ impl SessionManager {
             });
         }
         drop(state);
-        let finished = reg.live.remove(emp_id);
+        let finished = reg.live.remove(emp_id).map(Box::new);
         reg.starting.insert(emp_id.to_owned());
         Ok(Some(StartDecision::Cold {
             finished,
@@ -303,6 +336,7 @@ impl SessionManager {
     ) -> Result<PreparedSessionLaunch, ApiError> {
         let objective = self.prepend_watch_notices(employee.id.as_str(), objective);
         let planned = self.plan_session_launch(employee, params, opts)?;
+        let objective = prepend_fallback_notice(planned.fallback_notice.as_deref(), objective);
         self.issue_and_spawn_launch(objective, attachment_ids, planned)
     }
 
@@ -312,155 +346,70 @@ impl SessionManager {
         params: &MemberSessionStartParams,
         opts: LaunchRouteOpts<'_>,
     ) -> Result<PlannedSessionLaunch, ApiError> {
-        let emp_id = employee.id.as_str().to_owned();
-        // A stop that overtook this start while its watch notices were read skips admission,
-        // disk setup and the spawn (registration re-checks atomically, `TASK-190`).
-        ensure_not_stopped_since(&self.registry, &emp_id, opts.start_stop_epoch)?;
-        // Before creating this agent's runtime directory or session-binding token on disk,
-        // ensure no already-running Linux `bwrap` sibling lacks a mount mask for `emp_id`
-        // (`TASK-166`).
-        super::bwrap_isolation::enforce_bwrap_sibling_isolation(self, &emp_id)?;
-        let home = self
-            .office
-            .ensure_private_home(&emp_id)
-            .map_err(|_| ApiError::new(ErrorCode::StorageError, "could not prepare agent home"))?;
-        let workspace_real = resolve_workspace(&home, params.workspace.as_deref())?;
-        ensure_operator_home(employee, &home, &workspace_real)?;
-        let workspace_spec = canonical_or_spec(&workspace_real)?;
-
-        let admitted = crate::router::select_and_admit_route(crate::router::AdmitRouteRequest {
-            office: &self.office,
-            vault: self.enrollment.vault(),
-            runtimes: &self.config.runtimes,
-            hq_permits: self.config.hq_permits.as_deref(),
-            employee_id: &emp_id,
-            task_id: opts.task_ref,
-            is_failover_switch: opts.is_failover_switch,
-            excluded_connections: &opts.excluded_connections,
-        })?;
+        let emp_id = employee.id.as_str();
+        let workspace = self.prepare_launch_workspace(
+            employee,
+            params.workspace.as_deref(),
+            opts.task_ref,
+            opts.start_stop_epoch,
+        )?;
+        let mut admitted =
+            crate::router::select_and_admit_route(crate::router::AdmitRouteRequest {
+                office: &self.office,
+                vault: self.enrollment.vault(),
+                runtimes: &self.config.runtimes,
+                hq_permits: self.config.hq_permits.as_deref(),
+                oauth_refresh: Some(&self.vault_oauth_refresh),
+                employee_id: emp_id,
+                task_id: opts.task_ref,
+                is_failover_switch: opts.is_failover_switch,
+                excluded_connections: &opts.excluded_connections,
+                turn_override: Some(&opts.turn_override),
+            })
+            .inspect_err(|_| {
+                org_observability::emit(
+                    org_observability::Event::AdmissionRefused,
+                    emp_id,
+                    None,
+                    "route_refused",
+                );
+            })?;
         let mut permit_guard = PermitGuard::new(
             &self.office,
             self.config.hq_permits.as_deref(),
-            admitted.permit,
+            admitted.permit.take(),
         );
         let binary = self
             .config
             .runtimes
             .resolve_binary(admitted.adapter.as_ref(), None)
             .map_err(|_| ApiError::new(ErrorCode::Unavailable, "agent runtime is unavailable"))?;
-
-        let is_linux_claude_bwrap =
-            is_linux_claude_bwrap(admitted.sandbox_enabled, admitted.adapter.id().as_str());
-        let bwrap_masked_siblings = if is_linux_claude_bwrap {
-            Some(super::bwrap_isolation::ensure_bwrap_deny_dirs(
-                self, &emp_id,
-            )?)
-        } else {
-            None
-        };
-
-        let mut preset_cfg = self.build_employee_preset_cfg(
-            &emp_id,
-            PermissionPreset::effective_for(employee.builtin_key, admitted.preset),
-            admitted.sandbox_enabled,
-            &workspace_spec,
-            true,
-        )?;
-        let (runtime_dir, tmpdir) = self.prepare_run_dirs(&emp_id)?;
-        let attachments_root = crate::turn_attachments::attachments_root(&runtime_dir);
-        Self::append_attachments_write_denies(&mut preset_cfg, &attachments_root);
-        let subagent_def =
-            build_general_subagent_definition(preset_cfg.allowed_tools.as_deref(), None);
-        let _ = write_subagent_definition(&runtime_dir, &subagent_def);
-
-        let instructions =
-            self.build_instructions(employee, &home, &workspace_real, &preset_cfg)?;
-        let mut read_only_dirs = self.collect_session_read_only_dirs(
-            admitted.adapter.id(),
-            &home,
-            &workspace_real,
-            preset_cfg.sandbox.enabled,
-        );
-        Self::append_attachments_read_only_dir(&mut read_only_dirs, &attachments_root);
-        let spec = build_session_spec_for_launch(
-            admitted.adapter.id(),
+        super::runtime_version::ensure_tested_runtime_version(admitted.adapter.as_ref(), &binary)?;
+        let sandbox_plan = self.sandbox_runner.prepare_launch(&SandboxPrepareContext {
+            office: &self.office,
+            office_socket: &self.config.office_socket,
+            agent_os_state_roots: &self.config.agent_os_state_roots,
+            employee_id: emp_id,
+            sandbox_enabled: admitted.sandbox_enabled,
+            host_profile: admitted.adapter.host_profile(),
+        })?;
+        let invocation = self.plan_runtime_invocation(
             employee,
-            ModelChoice {
-                model: admitted.model_token,
-                effort: admitted.effort,
-            },
-            workspace_spec,
-            read_only_dirs,
-            instructions,
-            &preset_cfg,
-            is_linux_claude_bwrap,
-        )?;
-        let spec_hash = compute_launch_spec_hash(&spec, &admitted.route_digest_suffix);
-        let run_id = format!("run-{}", next_entropy_hex(10)?);
-        let session_id = next_uuid_v4()?;
-        let mark_str = format!("m-{}", next_entropy_hex(12)?);
-        let allow_host_auth =
-            crate::host_auth::allows_host_subscription_auth(&admitted.auth_env, admitted.auth_mode);
-        let adapter_id = admitted.adapter.id();
-        let runtime_name = adapter_id.as_str();
-        let ctx = build_launch_context(
+            &mut admitted,
             binary,
-            &runtime_dir,
-            &tmpdir,
-            &session_id,
-            opts.resume_runtime_session_id,
-            runtime_name,
-            allow_host_auth,
+            &workspace,
+            sandbox_plan,
+            &opts,
         )?;
-        let (plan, session) = admitted
-            .adapter
-            .plan_session(&spec, &ctx)
-            .map_err(|_| ApiError::new(ErrorCode::Unavailable, "runtime rejected session spec"))?;
-
-        let (launch_env, oauth_expires_at_ms, oauth_token_fp) = assemble_launch_env(
-            admitted.auth_env,
-            admitted.endpoint_env,
-            runtime_name,
-            allow_host_auth,
-            &ctx.runtime_path,
-            &plan,
-        );
-
-        Ok(PlannedSessionLaunch {
-            emp_id,
-            employee_name: employee.name.clone(),
-            employee_handle: employee.handle.clone(),
-            run_id,
-            session_id,
-            mark_str,
-            runtime_id: admitted.adapter.id().as_str().to_owned(),
-            runtime: Arc::clone(&admitted.adapter),
-            supports_mid_turn: admitted.adapter.capabilities().supports_mid_turn_delivery(),
-            model_supports_vision: admitted.model_supports_vision,
-            bwrap_masked_siblings,
-            connection_id: admitted.connection_id,
-            route_digest: admitted.route_digest_suffix,
-            oauth_expires_at_ms,
-            oauth_token_fp,
-            oauth_refresh_attempted: opts.oauth_refresh_attempted,
-            workspace_arg: params.workspace.clone(),
-            permit: permit_guard.take(),
-            task_ref: opts.task_ref.map(str::to_owned),
-            tried_connections: opts.tried_connections,
-            start_stop_epoch: opts.start_stop_epoch,
-            partition: opts.partition,
-            home,
-            workspace_real,
-            runtime_dir,
-            attachments_root,
-            tmpdir,
-            preset_cfg,
-            spec_hash,
-            auth_env: launch_env,
-            ctx,
-            plan,
-            session,
-        })
+        Ok(assemble_planned_session_launch(
+            employee,
+            admitted,
+            permit_guard.take(),
+            workspace,
+            params.workspace.clone(),
+            opts,
+            invocation,
+        ))
     }
 
     pub(super) fn issue_and_spawn_launch(
@@ -480,7 +429,8 @@ impl SessionManager {
             runtime,
             supports_mid_turn,
             model_supports_vision,
-            bwrap_masked_siblings,
+            allow_host_auth,
+            sandbox_plan,
             connection_id,
             route_digest,
             oauth_expires_at_ms,
@@ -492,13 +442,18 @@ impl SessionManager {
             tried_connections,
             start_stop_epoch,
             partition,
+            active_model,
+            active_effort,
+            turn_override,
             home,
             workspace_real,
+            workspace_spec,
             runtime_dir,
             attachments_root,
             tmpdir,
             preset_cfg,
             spec_hash,
+            fallback_notice: _,
             auth_env,
             ctx,
             plan,
@@ -508,16 +463,17 @@ impl SessionManager {
             PermitGuard::new(&self.office, self.config.hq_permits.as_deref(), permit);
         // The run acts for the caller of the partition it was launched for, named on this very
         // launch, and for nobody when it has none (`TASK-80.1`).
-        let acting_for = partition.as_ref().and_then(PartitionKey::caller_id);
         let binding = self
             .bindings
-            .issue(&emp_id, &run_id, &session_id, 0, acting_for)
+            .issue(&emp_id, &run_id, &session_id, 0, partition.as_ref())
             .map_err(|_| ApiError::new(ErrorCode::Unavailable, "could not mint session token"))?;
         let binding_file = runtime_dir.join(format!("session-binding-{run_id}.v1"));
         let mut binding_guard = BindingGuard::new(&self.bindings, &emp_id, &run_id, &binding_file);
         write_owner_only_binding_file(&binding_file, binding.expose_token())?;
+        let agent_base = self.agent_base_dir(&emp_id);
         let env = self.build_environment(SessionEnvInput {
             home: &home,
+            agent_base: Some(&agent_base),
             workspace: &workspace_real,
             tmpdir: &tmpdir,
             employee_id: &emp_id,
@@ -545,12 +501,21 @@ impl SessionManager {
             .flatten()
             .map_or(0, |r| r.consecutive_stalls);
 
-        super::bwrap_isolation::verify_bwrap_masked_before_spawn(
-            self,
-            &emp_id,
-            bwrap_masked_siblings.as_ref(),
+        let active_employees = self.active_or_starting_employee_ids();
+        self.sandbox_runner.verify_before_spawn(
+            &SandboxVerifyContext {
+                office: &self.office,
+                employee_id: &emp_id,
+                active_employees: &active_employees,
+            },
+            &sandbox_plan,
         )?;
         ensure_not_stopped_since(&self.registry, &emp_id, start_stop_epoch)?;
+        let initial_rsid = launch
+            .lifecycle
+            .runtime_session_id
+            .as_ref()
+            .map(|s| s.as_str());
         let spawned = self.spawn_and_persist(
             launch.prepared,
             &emp_id,
@@ -560,12 +525,14 @@ impl SessionManager {
             &objective,
             &attachment_ids,
             persisted_stalls,
-            launch
-                .lifecycle
-                .runtime_session_id
-                .as_ref()
-                .map(|s| s.as_str()),
+            initial_rsid,
         )?;
+        if let Some(rsid) = initial_rsid {
+            let _ = self.store.record_session_affinity(
+                &emp_id,
+                affinity_entry(rsid, &runtime_id, &workspace_spec, &spec_hash),
+            );
+        }
         binding_guard.disarm();
         drop(binding_guard);
 
@@ -577,7 +544,8 @@ impl SessionManager {
             runtime,
             supports_mid_turn,
             model_supports_vision,
-            bwrap_masked_siblings,
+            allow_host_auth,
+            sandbox_plan,
             connection_id,
             route_digest,
             oauth_expires_at_ms,
@@ -589,7 +557,11 @@ impl SessionManager {
             tried_connections,
             start_stop_epoch,
             partition,
+            active_model,
+            active_effort,
+            turn_override,
             home,
+            workspace_spec,
             attachments_root,
             tmpdir,
             binding_file,
@@ -643,6 +615,12 @@ impl SessionManager {
             .record_identity(|ident| {
                 self.bindings
                     .set_root_pid(emp_id, run_id, ident.pid as libc::pid_t);
+                self.hibernation.record_spawned_pid(
+                    emp_id,
+                    run_id,
+                    ident.pid,
+                    std::time::Instant::now(),
+                );
                 let active_turn = ActiveTurnRecord {
                     version: 1,
                     employee_id: emp_id.to_owned(),
@@ -661,6 +639,8 @@ impl SessionManager {
                     consecutive_stalls: persisted_stalls,
                     stall_locked: false,
                     recovery_required: false,
+                    wakes: Vec::new(),
+                    recovery_reason: None,
                     active: true,
                     updated_at: rfc3339_now(),
                 };
@@ -672,25 +652,14 @@ impl SessionManager {
                 ApiError::new(ErrorCode::StorageError, "could not persist child identity")
             })
     }
-}
 
-pub(super) fn ensure_warm_bwrap_not_stale(bwrap_topology_stale: bool) -> Result<(), ApiError> {
-    if bwrap_topology_stale {
-        return Err(ApiError::new(
-            ErrorCode::Conflict,
-            "sandboxed session topology is stale while busy; wait for current turn to finish or stop session first",
-        ));
+    /// Brief unlocked snapshot of currently live or starting employee IDs for confinement checks.
+    pub(super) fn active_or_starting_employee_ids(&self) -> Vec<String> {
+        let reg = self.registry.lock().unwrap_or_else(|p| p.into_inner());
+        reg.live
+            .keys()
+            .chain(reg.starting.iter())
+            .cloned()
+            .collect()
     }
-    Ok(())
-}
-
-pub(super) fn is_warm_state_reusable(state: SessionState) -> bool {
-    !matches!(
-        state,
-        SessionState::Stopped
-            | SessionState::Stopping
-            | SessionState::Suspended
-            | SessionState::StallLocked
-            | SessionState::RecoveryRequired
-    )
 }

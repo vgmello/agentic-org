@@ -1,7 +1,7 @@
 //! # org-agent-runtime: the agent runtime port
 //!
 //! The contract every agent runtime adapter implements (`org-agent-runtime-claude`,
-//! `org-agent-runtime-codex`, `org-agent-runtime-agy`), and the office's session layer
+//! `org-agent-runtime-codex`, `org-agent-runtime-acp`), and the office's session layer
 //! (`org-office-sessions`) drives. See `docs/design/agent-sessions.md`, decision 2.
 //!
 //! **A contract: keep it small, stable, additive-only.** Every change goes through ada
@@ -167,6 +167,8 @@ mod runtime;
 mod session;
 mod spec;
 mod token;
+pub mod toolless;
+pub mod transcript;
 mod usage;
 
 #[cfg(feature = "testkit")]
@@ -191,14 +193,16 @@ pub use probe::{
     DiscoveredModel, ModelEntitlement, Probe, ProbeContext, ProbeOutput, ProbeResult, ProbeRun,
     ProbeSession, ProbeStep, Unavailable,
 };
-pub use runtime::{AgentRuntime, PlanError};
+pub use runtime::{AgentRuntime, OperatorRulesLayout, PlanError, RuntimeHostProfile};
 pub use session::{Control, ControlError, Decision, Output, Session, TurnImage, TurnImageSource};
 pub use spec::{
     AgentIdentity, LaunchContext, McpServer, PermissionMode, PermissionPolicy, Rule, RuleScope,
     SandboxSpec, SessionKind, SessionSpec, ToolCapability, CAPABILITY_PREFIX,
+    DEFAULT_TOOL_CAPABILITIES,
 };
 pub use token::{
     AgentName, CommandPrefix, EnvName, InvalidValue, McpServerName, PlainId, RuleTool, RuntimeId,
     SessionId, Token, ToolName,
 };
+pub use toolless::{ToollessPromptAdapter, ToollessPromptOutput, ToollessPromptUsage};
 pub use usage::{CostBasis, LimitStatus, RateLimit, Usage, UsageScope, Window};

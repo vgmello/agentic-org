@@ -35,6 +35,7 @@ mod external_lease;
 mod lock_scope;
 mod mid_turn;
 mod queue;
+mod restart;
 mod suspend;
 mod task_processes;
 mod turn_controls;
@@ -159,6 +160,10 @@ impl AgentRuntime for WakeScriptedRuntime {
         "wake-scripted"
     }
 
+    fn aliases(&self) -> &'static [&'static str] {
+        &["anthropic", "claude-code"]
+    }
+
     fn capabilities(&self) -> Capabilities {
         Capabilities {
             mid_turn_delivery: org_agent_runtime::MidTurnDelivery::None,
@@ -183,6 +188,7 @@ impl AgentRuntime for WakeScriptedRuntime {
             enforces_deny_rules: false,
             usage_scope: UsageScope::TurnDelta,
             cost: CostBasis::ListPriceEstimate,
+            enforces_tested_versions: false,
             tested_versions: VersionRange {
                 min: "1.0.0".into(),
                 max: "1.0.0".into(),

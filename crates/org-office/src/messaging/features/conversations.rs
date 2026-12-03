@@ -1,40 +1,49 @@
 //! Conversation summaries and listings, including the virtual auto channels.
 
+use std::collections::BTreeMap;
+
 use org_proto::chat::{
     ChatChannelsParams, ChatChannelsResult, ChatConversationsParams, ChatConversationsResult,
     ConversationKind, ConversationMembershipView, ConversationPinView, ConversationSummary,
 };
-use org_proto::msg::MessageLifecycleState;
-use org_store::Id;
+use org_store::{EngineError, Id};
 
-use crate::messaging::{ports::MessagingRead, records::ConversationRecord};
-
-use super::auto_channels::{active_member, effective_auto_members, virtual_auto_channels};
-use super::catchup::{new_messages, watermark_boundary};
+use crate::messaging::{
+    auto_channels::{
+        active_member, conversation_catalog_with_projects, effective_auto_members,
+        is_addressable_employee, members_from_directory,
+    },
+    ports::{ConversationActivity, MessagingRead},
+    records::ConversationRecord,
+};
+use crate::projects::records::Project;
 
 pub(super) fn summarize_conversation(
     read: &impl MessagingRead,
     conv: &ConversationRecord,
     viewer: &Id,
     owner: &Id,
-) -> Result<ConversationSummary, org_store::EngineError> {
-    let states = read.recipient_states_for_employee(viewer)?;
-    let unread_count = states
-        .iter()
-        .filter(|s| s.conversation_id == conv.id && s.state == MessageLifecycleState::Unread)
-        .count() as u64;
-    let marker = read.read_marker(&conv.id, viewer)?;
-    let msgs = read.messages_in_conversation(&conv.id)?;
-    let boundary = watermark_boundary(&msgs, marker.as_ref());
-    let new_message_count = new_messages(&msgs, boundary, viewer).count() as u64;
-    let (last_message_id, last_message_at) = msgs
-        .last()
-        .map(|m| (m.id.clone(), m.created_at.clone()))
-        .unzip();
-    let (last_read_message_id, last_read_at) = marker
-        .map(|m| (m.last_read_message_id, m.read_at))
-        .unwrap_or_default();
-    let effective = effective_auto_members(read, conv, owner)?;
+) -> Result<ConversationSummary, EngineError> {
+    let mut activity = read.conversation_activity(std::slice::from_ref(&conv.id), viewer)?;
+    let effective = if conv.auto_scope.is_some() {
+        effective_auto_members(read, conv, owner)?
+    } else {
+        Vec::new()
+    };
+    Ok(summary(
+        conv,
+        viewer,
+        effective,
+        activity.remove(&conv.id).unwrap_or_default(),
+    ))
+}
+
+fn summary(
+    conv: &ConversationRecord,
+    viewer: &Id,
+    effective: Vec<Id>,
+    activity: ConversationActivity,
+) -> ConversationSummary {
     let is_member = effective.contains(viewer) || active_member(conv, viewer);
 
     let mut members: Vec<ConversationMembershipView> = conv
@@ -58,7 +67,7 @@ pub(super) fn summarize_conversation(
         }
     }
 
-    Ok(ConversationSummary {
+    ConversationSummary {
         id: conv.id.as_str().to_owned(),
         kind: conv.kind,
         name: conv.name.clone(),
@@ -78,28 +87,67 @@ pub(super) fn summarize_conversation(
                 pinned_at: p.pinned_at.clone(),
             })
             .collect(),
-        unread_count,
-        new_message_count,
-        last_read_message_id,
-        last_read_at,
-        last_message_id,
-        last_message_at,
+        unread_count: activity.unread_count,
+        new_message_count: activity.new_message_count,
+        last_read_message_id: activity.last_read_message_id,
+        last_read_at: activity.last_read_at,
+        last_message_id: activity.last_message_id,
+        last_message_at: activity.last_message_at,
         is_member,
-    })
+    }
 }
 
-pub(crate) fn all_conversations_including_auto(
+fn summaries(
     read: &impl MessagingRead,
-    now_utc: &str,
-) -> Result<Vec<ConversationRecord>, org_store::EngineError> {
-    let mut all = read.conversations()?;
-    all.extend(virtual_auto_channels(read, now_utc)?);
-    all.sort_by(|a, b| {
-        a.created_at
-            .cmp(&b.created_at)
-            .then_with(|| a.id.cmp(&b.id))
-    });
-    Ok(all)
+    mut conversations: Vec<ConversationRecord>,
+    projects: &[Project],
+    viewer: &Id,
+    owner: &Id,
+    unread_only: bool,
+) -> Result<Vec<ConversationSummary>, EngineError> {
+    let ids: Vec<Id> = conversations.iter().map(|conv| conv.id.clone()).collect();
+    let mut activity = read.conversation_activity(&ids, viewer)?;
+    if unread_only {
+        conversations.retain(|conv| {
+            activity
+                .get(&conv.id)
+                .is_some_and(|row| row.unread_count > 0 || row.new_message_count > 0)
+        });
+    }
+    read.load_conversation_children(&mut conversations)?;
+    let employees = if conversations.iter().any(|c| c.auto_scope.is_some()) {
+        read.employees()?
+    } else {
+        Vec::new()
+    };
+    let active: Vec<_> = employees
+        .iter()
+        .filter(|e| is_addressable_employee(e))
+        .collect();
+    let projects: BTreeMap<_, _> = projects
+        .iter()
+        .map(|project| (&project.id, project))
+        .collect();
+    Ok(conversations
+        .iter()
+        .map(|conv| {
+            let effective = if conv.auto_scope.is_some() {
+                let project = conv
+                    .project_id
+                    .as_ref()
+                    .and_then(|id| projects.get(id).copied());
+                members_from_directory(conv, owner, &active, project)
+            } else {
+                Vec::new()
+            };
+            summary(
+                conv,
+                viewer,
+                effective,
+                activity.remove(&conv.id).unwrap_or_default(),
+            )
+        })
+        .collect())
 }
 
 pub fn list_channels(
@@ -109,21 +157,11 @@ pub fn list_channels(
     params: &ChatChannelsParams,
     now_utc: &str,
 ) -> Result<ChatChannelsResult, org_store::EngineError> {
-    let all = all_conversations_including_auto(read, now_utc)?;
-    let mut channels = Vec::new();
-    for conv in &all {
-        if conv.kind != ConversationKind::Channel {
-            continue;
-        }
-        if conv.archived && !params.include_archived {
-            continue;
-        }
-        let summary = summarize_conversation(read, conv, viewer, owner)?;
-        if params.unread_only && !summary.has_unread() {
-            continue;
-        }
-        channels.push(summary);
-    }
+    let (mut all, projects) = conversation_catalog_with_projects(read, now_utc, false)?;
+    all.retain(|conv| {
+        conv.kind == ConversationKind::Channel && (params.include_archived || !conv.archived)
+    });
+    let channels = summaries(read, all, &projects, viewer, owner, params.unread_only)?;
     Ok(ChatChannelsResult { channels })
 }
 
@@ -134,20 +172,33 @@ pub fn list_conversations(
     params: &ChatConversationsParams,
     now_utc: &str,
 ) -> Result<ChatConversationsResult, org_store::EngineError> {
-    let all = all_conversations_including_auto(read, now_utc)?;
-    let mut conversations = Vec::new();
-    for conv in &all {
-        if conv.archived && !params.include_archived {
-            continue;
-        }
-        let summary = summarize_conversation(read, conv, viewer, owner)?;
-        let visible =
-            conv.kind == ConversationKind::Channel || summary.is_member || *viewer == *owner;
-        if visible {
-            conversations.push(summary);
-        }
+    let (mut all, projects) = conversation_catalog_with_projects(read, now_utc, false)?;
+    // Private conversations use stored memberships. Check the viewer's
+    // addressability once before including any of those rows in activity reads.
+    let mut memberships = if viewer == owner {
+        Default::default()
+    } else {
+        read.active_conversation_memberships(viewer)?
+    };
+    if !memberships.is_empty()
+        && !read
+            .employee(viewer)?
+            .is_some_and(|employee| is_addressable_employee(&employee))
+    {
+        memberships.clear();
     }
-    Ok(ChatConversationsResult { conversations })
+    all.retain(|conv| {
+        (params.include_archived || !conv.archived)
+            && (conv.kind == ConversationKind::Channel
+                || viewer == owner
+                || memberships.contains(&conv.id))
+    });
+    let conversations = summaries(read, all, &projects, viewer, owner, false)?;
+    Ok(ChatConversationsResult {
+        conversations,
+        org_position: crate::structure::snapshot::position(read.generation()?),
+        messaging_position: Default::default(),
+    })
 }
 
 /// Resolves a channel by UUIDv7 ID, `#name`, or plain name (case-insensitive).

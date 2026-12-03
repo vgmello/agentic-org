@@ -9,9 +9,10 @@
 //   stale (HQ unreachable: the last copy, changes refused) · conflict (the first save meets a newer revision)
 //   save-fails (writes fail) · create-unknown (the first New project is applied, but its answer is lost)
 import { orgApi } from '$lib/modules/organization/api';
-import { newId } from '$lib/modules/organization/commands';
+import { createdId, newId } from '$lib/modules/organization/commands';
+import { appSession } from '$lib/platform/auth/app-session.svelte';
 import { unavailableCall } from '$lib/platform/unavailable-api';
-import type { OrgSnapshot } from '$lib/proto';
+import type { OrgSnapshot, Position } from '$lib/proto';
 import type { ProjectsApi } from '../../../src/lib/modules/projects/api';
 import type {
 	BugCounts,
@@ -188,7 +189,14 @@ async function projectRow(organizationId: string, projectId: string) {
 			'not_found',
 			"This project isn't in the organization. It may have been removed, or the link is wrong."
 		);
-	return { s, r, e: extraOf(s, projectId) };
+	const e = extraOf(s, projectId);
+	const rearchived = on('project-files-rearchived');
+	const revisionOffset = rearchived ? 2 : on('project-files-unarchived') ? 1 : 0;
+	return {
+		s,
+		r: rearchived || on('project-files-archived') ? { ...r, archived: true } : r,
+		e: revisionOffset ? { ...e, revision: e.revision + revisionOffset } : e
+	};
 }
 
 const repositoryOf = (id: string) => data.repositories.find((r) => r.id === id);
@@ -250,6 +258,33 @@ async function setTeams(
 			});
 }
 
+function fileWriter(archived: boolean): ProjectDetail['viewer']['files'] {
+	if (on('viewer') || archived) return;
+	return {
+		employeeId: 'person-1',
+		owner: !on('project-files-member'),
+		sessionGeneration: appSession.sessionGeneration
+	};
+}
+
+let failedInitialFileAccess = false;
+
+export function watchProjectFilesAccess(
+	_organizationId: string,
+	position: Position | undefined,
+	onInvalidated: () => void
+) {
+	if (!position) {
+		let stopped = false;
+		queueMicrotask(() => {
+			if (!stopped) onInvalidated();
+		});
+		return () => (stopped = true);
+	}
+	window.addEventListener('mock-project-files-access-changed', onInvalidated);
+	return () => window.removeEventListener('mock-project-files-access-changed', onInvalidated);
+}
+
 export const projectsApi: ProjectsApi = {
 	async list(organizationId) {
 		await read();
@@ -295,8 +330,37 @@ export const projectsApi: ProjectsApi = {
 						]
 					: [];
 			}),
-			viewer: viewer(),
+			viewer: {
+				...viewer(),
+				files: fileWriter(r.archived)
+			},
 			...stale()
+		};
+	},
+
+	async fileAccess(organizationId, projectId, signal) {
+		if (on('project-files-access-unavailable')) {
+			throw fail('unavailable', 'File access could not be reached.');
+		}
+		if (on('project-files-access-timeout')) {
+			throw fail('timeout', 'File access timed out.');
+		}
+		if (on('project-files-access-retry') && !failedInitialFileAccess) {
+			failedInitialFileAccess = true;
+			throw fail('unavailable', 'Initial file access read failed.');
+		}
+		const { r, s, e } = await projectRow(organizationId, projectId);
+		signal.throwIfAborted();
+		window.dispatchEvent(new Event('mock-project-files-access-read'));
+		const stale = on('project-files-older-access');
+		const archived = r.archived || stale;
+		return {
+			writer: fileWriter(archived),
+			position: on('project-files-older-membership')
+				? { ...s.position, seq: Math.max(0, s.position.seq - 1) }
+				: s.position,
+			archived,
+			revision: stale ? e.revision - 1 : e.revision
 		};
 	},
 
@@ -386,17 +450,17 @@ export const projectsApi: ProjectsApi = {
 					field: 'owner'
 				});
 		} else {
-			teamId = newId();
 			if (s.teams.some((t) => t.name.toLowerCase() === name.toLowerCase()))
 				throw fail(
 					'already_exists',
 					`There's already a team called ${name}. Choose it as an existing team, or name the project differently.`,
 					{ field: 'owner' }
 				);
-			await command(organizationId, {
+			const made = await command(organizationId, {
 				method: 'team.create',
-				params: { team_id: teamId, name, owner_team_id: draft.owner.parentTeamId }
+				params: { name, owner_team_id: draft.owner.parentTeamId }
 			});
+			teamId = createdId(made.id);
 		}
 		const projectId = newId();
 		await command(organizationId, {

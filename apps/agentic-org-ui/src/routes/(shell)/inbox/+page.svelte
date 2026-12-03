@@ -1,14 +1,16 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
 	import { toast } from 'svelte-sonner';
+	import { provideAttachmentOrgId } from '$lib/components/attachments/context';
 	import { pageTitle } from '$lib/nav';
 	import { toAppError } from '$lib/proto';
 	import { owner } from '$lib/modules/organization/model';
-	import { useShellData } from '$lib/platform/shell/shell-data.svelte';
+	import { useShellData } from '$lib/platform/workspace/shell-data-context';
 	import InboxTriageWorkspace from '$lib/modules/inbox/features/triage/InboxTriageWorkspace.svelte';
 
 	let { data } = $props();
 	const organizationId = $derived(data.connection.organization.id);
+	provideAttachmentOrgId(() => organizationId);
 	const snapshot = $derived(data.snapshot);
 	const ownerId = $derived(owner(snapshot)?.id ?? 'owner');
 	const shellData = useShellData();

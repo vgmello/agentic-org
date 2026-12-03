@@ -9,7 +9,6 @@ use std::time::Duration;
 use org_office::directory::MemberRuntime;
 use org_office::organization_family::records::{Employee, EmployeeKind, EmployeeStatus};
 use org_proto::directory::{MemberPresence, RecipientPresence};
-use org_proto::sessions::SessionState;
 
 use crate::credentials::now_ms;
 use crate::manager::{set_waiting_messages_count, SessionManager};
@@ -21,14 +20,19 @@ mod asks;
 mod drain;
 mod hooks;
 mod usage;
+mod wake_backoff;
 mod wake_queue;
 mod wake_turn;
 
 #[cfg(test)]
+pub(crate) use crate::manager::recycle_stale_warm_handle_in;
+#[cfg(test)]
 pub(crate) use drain::{
-    drain_into_live_pump_with_acquirer, recycle_stale_warm_handle_in, WarmPermitAcquirer,
+    drain_into_live_pump_with_acquirer, drain_pending_wakes_into_live_pump_for_test,
+    WarmPermitAcquirer,
 };
 use usage::flush_pending_usage;
+pub(crate) use wake_backoff::WakeBackoff;
 
 struct DispatchWakeGuard {
     set: Arc<Mutex<HashSet<String>>>,
@@ -120,7 +124,7 @@ impl SessionManager {
     /// office state so untrusted callers cannot forge provenance.
     fn enrich_wake_provenance(&self, target: &Employee, item: &mut PendingWakeItem) {
         let sender_emp = self.office.load_employee(&item.sender_id).ok().flatten();
-        let supervisor = item.kind == WakeKind::Recovery
+        let supervisor = matches!(item.kind, WakeKind::Recovery | WakeKind::SandboxRefresh)
             && item.sender_relation.as_deref() == Some("office_supervisor");
         let relation = if supervisor {
             "office_supervisor"
@@ -188,6 +192,35 @@ impl SessionManager {
         task_title: &str,
         attachment_ids: Vec<String>,
     ) -> WakeOutcome {
+        self.on_task_assigned_with_overrides(
+            assignee_id,
+            actor_id,
+            actor_name,
+            actor_is_person,
+            task_id,
+            task_title,
+            attachment_ids,
+            crate::router::TurnModelOverride::default(),
+        )
+    }
+
+    /// Override-aware task assignment wake carrying validated per-task `model` and `effort`
+    /// routing overrides (`TASK-136`).
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "task assignment wake takes assignee, actor metadata, task key/title, attachment ids, and model/effort overrides"
+    )]
+    pub fn on_task_assigned_with_overrides(
+        &self,
+        assignee_id: &str,
+        actor_id: &str,
+        actor_name: &str,
+        actor_is_person: bool,
+        task_id: &str,
+        task_title: &str,
+        attachment_ids: Vec<String>,
+        turn_override: crate::router::TurnModelOverride,
+    ) -> WakeOutcome {
         let item = PendingWakeItem {
             item_id: format!("task:{task_id}:{assignee_id}"),
             kind: WakeKind::TaskAssignment,
@@ -200,7 +233,10 @@ impl SessionManager {
             source_id: task_id.to_owned(),
             summary: format!("Task `{task_id}` assigned to you: {task_title}"),
             attachment_ids,
+            session_affinity: None,
             enqueued_at_ms: now_ms(),
+            effort_override: turn_override.effort_str().map(str::to_owned),
+            model_override: turn_override.model,
         };
         self.enqueue_wake(assignee_id, item)
     }
@@ -246,8 +282,10 @@ impl SessionManager {
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .remove(employee_id);
+        self.telemetry.remove_agent(employee_id);
         let _ = self.store.clear_pending_wakes(employee_id);
         let _ = self.store.clear_suspended_state(employee_id);
+        let _ = self.store.clear_session_affinity(employee_id);
         set_waiting_messages_count(&self.waiting_messages, employee_id, 0);
     }
 
@@ -301,6 +339,7 @@ impl SessionManager {
             self.on_agent_offboarded(employee_id);
             return WakeOutcome::Ignored;
         }
+        self.time_out_required_asks(employee_id, now_ms());
         if let Ok(Some(susp)) = self.store.read_suspended_state(employee_id) {
             if !susp.pending_resume_answers.is_empty() {
                 return self.try_resume_suspended(employee_id);
@@ -418,21 +457,21 @@ impl SessionManager {
     /// both block autonomous wakes, but only a managed turn can be taken over.
     pub(crate) fn has_active_managed_turn(&self, employee_id: &str) -> bool {
         let reg = self.registry.lock().unwrap_or_else(|p| p.into_inner());
-        managed_turn_live_in(&reg, &self.bindings, employee_id)
+        reg.has_active_managed_turn(&self.bindings, employee_id)
     }
 
     fn live_pump_presence(&self, employee_id: &str) -> Option<MemberRuntime> {
         let reg = self.registry.lock().unwrap_or_else(|p| p.into_inner());
         let handle = reg.live.get(employee_id)?;
         let state = handle.state.lock().unwrap_or_else(|p| p.into_inner());
-        let presence = match state.state {
-            SessionState::Starting | SessionState::Running => MemberPresence::Busy,
-            SessionState::WaitingApproval => MemberPresence::NeedsYou,
-            SessionState::StallLocked | SessionState::RecoveryRequired => {
-                MemberPresence::UnableToRun
-            }
-            _ => return None,
-        };
+        let presence = org_proto::sessions::agent_presence(state.state, None);
+        // Suspended and idle fall through to the durable checks, which carry the status line.
+        if matches!(
+            presence,
+            MemberPresence::Available | MemberPresence::WaitingForAnswer
+        ) {
+            return None;
+        }
         Some(MemberRuntime {
             presence,
             last_seen_at: state.suspended_since.clone(),
@@ -443,27 +482,9 @@ impl SessionManager {
     }
 }
 
-/// [`SessionManager::has_active_managed_turn`] for a caller already holding `registry`.
-pub(crate) fn managed_turn_live_in(
-    reg: &crate::manager::SessionRegistry,
-    bindings: &crate::binding::RunBindingRegistry,
-    employee_id: &str,
-) -> bool {
-    if reg.starting.contains(employee_id) {
-        return true;
-    }
-    if let Some(handle) = reg.live.get(employee_id) {
-        let state = handle.state.lock().unwrap_or_else(|p| p.into_inner());
-        return matches!(
-            state.state,
-            SessionState::Starting | SessionState::Running | SessionState::WaitingApproval
-        );
-    }
-    // Only treat an unmanaged socket binding (no SessionManager pump) as active (`High #1`).
-    bindings.has_active(employee_id)
-}
 /// Spawns a lightweight background wake-retry thread that sleeps in short 50ms slices so
-/// office shutdown is never blocked (`Low #15`, `WAKE-4`, `LIVE-3`).
+/// office shutdown is never blocked (`Low #15`, `WAKE-4`, `LIVE-3`). Held members back off per
+/// [`WakeBackoff`] (`TASK-333.3`).
 pub fn spawn_wake_retry_loop(
     manager: Arc<SessionManager>,
     stopping: Arc<std::sync::atomic::AtomicBool>,
@@ -474,8 +495,9 @@ pub fn spawn_wake_retry_loop(
     std::thread::Builder::new()
         .name("org-wake-retry".into())
         .spawn(move || {
+            let mut backoff = WakeBackoff::default();
             while !stopping.load(std::sync::atomic::Ordering::SeqCst) {
-                manager.process_due_wakes();
+                manager.process_due_wakes_backoff_now(&mut backoff);
                 let mut slept = Duration::ZERO;
                 while slept < interval && !stopping.load(std::sync::atomic::Ordering::SeqCst) {
                     let step = slice.min(interval.saturating_sub(slept));

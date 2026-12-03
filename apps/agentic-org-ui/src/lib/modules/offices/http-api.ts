@@ -8,7 +8,7 @@ import {
 	type Organization
 } from '$lib/proto';
 import { unavailableCall } from '$lib/platform/unavailable-api';
-import { formatUuidV7 } from '$lib/platform/http/clock';
+import { newUuidV7 } from '$lib/platform/http/clock';
 import { readJsonObject, readOperationId, readResponse } from '$lib/platform/http/wire';
 import {
 	readOrganizationsList,
@@ -94,9 +94,6 @@ function toConnection(org: Organization): Connection {
 
 const GATEWAY_CAPABILITIES = ['office.status_changed', 'office.restart'];
 
-const defaultNewId = () =>
-	formatUuidV7(Date.now(), globalThis.crypto.getRandomValues(new Uint8Array(10)));
-
 function parseInstanceHello(body: unknown): HelloResult {
 	const envelope = readResponse(body, readJsonObject);
 	if ('error' in envelope) {
@@ -132,7 +129,7 @@ function parseInstanceHello(body: unknown): HelloResult {
 export function createHttpOfficeApi({
 	http,
 	instanceId,
-	newId = defaultNewId,
+	newId = newUuidV7,
 	getSelectedOrganizationId,
 	selectOrganization
 }: {
@@ -142,11 +139,14 @@ export function createHttpOfficeApi({
 	getSelectedOrganizationId: () => string | undefined;
 	selectOrganization: (organizationId: string) => void;
 }): OfficeApi {
-	async function fetchOrganizations(): Promise<Organization[]> {
+	async function fetchOrganizations(signal?: AbortSignal): Promise<Organization[]> {
 		let reply: Reply;
 		try {
-			reply = await http.read('/api/v1/organizations');
-		} catch {
+			reply = await (signal
+				? http.read('/api/v1/organizations', signal)
+				: http.read('/api/v1/organizations'));
+		} catch (err) {
+			if (signal?.aborted) throw err;
 			throw {
 				source: 'api',
 				code: 'unavailable',

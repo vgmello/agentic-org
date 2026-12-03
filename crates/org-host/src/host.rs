@@ -12,7 +12,9 @@ use crate::config::{harden, Config};
 use crate::control_listener::{self, BindError, Listener};
 use crate::error::HostError;
 use crate::home::{HostLock, Layout};
+use crate::local_domain::{LocalDomainController, WebSwapTemplate};
 use crate::offices::Offices;
+use crate::ports::HostPorts;
 use crate::service::Service;
 use crate::startup::{
     instance_error, maybe_init_local_authless, startup_app_policy, startup_authentication,
@@ -20,26 +22,24 @@ use crate::startup::{
     startup_server_check, startup_web, startup_web_tls, ProtectedServices,
 };
 use crate::supervisor::{Supervisor, SupervisorConfig};
-use crate::{
-    host_log, host_secrets, instance, provisioning, recovery, release, sync, web, web_tls,
-    THREAD_END_MARGIN,
-};
+use crate::{host_log, host_secrets, instance, provisioning, recovery, release, THREAD_END_MARGIN};
 
-#[cfg(test)]
+#[cfg(all(feature = "test-support", debug_assertions))]
 use crate::writer;
 
 /// Temporary test entry for the private bootstrap while setup's CLI is gated.
 #[cfg(all(feature = "test-support", debug_assertions))]
-pub fn start_instance_for_test(
+pub fn start_instance_for_test_with_ports(
     config: Config,
     locator: &Path,
     user_temp: &Path,
     name: Option<&str>,
     root: &Path,
+    ports: HostPorts,
 ) -> Result<Host, HostError> {
     let registry =
         instance::registry::Registry::open(locator, user_temp).map_err(instance_error)?;
-    Host::start_instance(config, &registry, name, root)
+    Host::start_instance_with_ports(config, &registry, name, root, ports)
 }
 
 /// A running host. [`Host::shutdown`] (or dropping it) stops it.
@@ -51,13 +51,11 @@ pub struct Host {
     pub(crate) lock: Option<HostLock>,
     pub(crate) instance: Option<Arc<instance::registry::Instance>>,
     pub(crate) authentication_lifecycle: Option<crate::authentication::Lifecycle>,
-    pub(crate) web: Option<web::Supervisor>,
-    /// The renewal of an `https` listener's own certificate while the host runs.
-    pub(crate) tls_renewal: Option<web_tls::Renewal>,
+    pub(crate) local_domain: Arc<LocalDomainController>,
     pub(crate) service: Arc<Service>,
     /// Organization creation, kept to end its threads when the host stops.
     pub(crate) creating: Option<Arc<provisioning::Provisioning>>,
-    #[cfg(test)]
+    #[cfg(all(feature = "test-support", debug_assertions))]
     pub(crate) writers: Option<Arc<writer::Writers>>,
     /// How long the servers get to exit when the host stops.
     pub(crate) shutdown_grace: std::time::Duration,
@@ -70,35 +68,49 @@ impl Host {
     /// first and refuses every valid `host.sock` request. Registered
     /// entry points serve only hello and count-only status, with hello required first.
     pub fn start(config: Config) -> Result<Self, HostError> {
-        Self::start_inner(config, None)
+        Self::start_with_ports(config, HostPorts::default())
+    }
+
+    /// Starts an unregistered host with caller-supplied key custody.
+    ///
+    /// Unregistered hosts have no instance registry; passing `ports.store`, `ports.store_opener`,
+    /// or `ports.secrets` fails closed here — use [`Host::start_registered_with_ports`] to boot
+    /// a registered instance with injected persistence or secret custody ports.
+    pub fn start_with_ports(config: Config, ports: HostPorts) -> Result<Self, HostError> {
+        if ports.store.is_some() || ports.store_opener.is_some() || ports.secrets.is_some() {
+            return Err(HostError::Io {
+                context: "starting unregistered host with injected ports",
+                source: std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "injected HostStore, HostStoreOpener, or HostSecrets require Host::start_registered_with_ports",
+                ),
+            });
+        }
+        Self::start_with(config, None, None, None, ports)
     }
 
     /// Private composition entry for the matching debug test-support adapter.
     #[cfg(all(feature = "test-support", debug_assertions))]
-    fn start_instance(
+    fn start_instance_with_ports(
         config: Config,
         registry: &instance::registry::Registry,
         name: Option<&str>,
         root: &Path,
+        ports: HostPorts,
     ) -> Result<Self, HostError> {
         registry.restore_temp_folders().map_err(instance_error)?;
         let instance = registry.reserve(name, root).map_err(instance_error)?;
-        Self::start_inner(config, Some(instance))
+        Self::start_prepared_with_ports(config, Some(instance), None, ports)
     }
 
-    fn start_inner(
-        config: Config,
-        instance: Option<instance::registry::Instance>,
-    ) -> Result<Self, HostError> {
-        Self::start_prepared(config, instance, None)
-    }
-
-    pub(super) fn start_prepared(
+    #[cfg(all(feature = "test-support", debug_assertions))]
+    pub(crate) fn start_prepared_with_ports(
         config: Config,
         instance: Option<instance::registry::Instance>,
         prepared: Option<(HostLock, Arc<dyn host_secrets::HostSecrets>)>,
+        ports: HostPorts,
     ) -> Result<Self, HostError> {
-        Self::start_with(config, instance, prepared, None)
+        Self::start_with(config, instance, prepared, None, ports)
     }
 
     /// The composition. `release_directory` is the credential directory a registered start
@@ -110,10 +122,19 @@ impl Host {
         instance: Option<instance::registry::Instance>,
         prepared: Option<(HostLock, Arc<dyn host_secrets::HostSecrets>)>,
         release_directory: Option<ReleaseRoot>,
+        ports: HostPorts,
     ) -> Result<Self, HostError> {
+        let HostPorts {
+            store: injected_store,
+            store_opener,
+            secrets: injected_secrets,
+            keys: injected_keys,
+        } = ports;
         harden()?;
         if instance.is_some() {
-            config.admit_runtime_with(release_directory.is_some())?;
+            let has_injected_custody =
+                injected_keys.is_some() && (injected_secrets.is_some() || prepared.is_some());
+            config.admit_runtime_with(release_directory.is_some() || has_injected_custody)?;
         }
         let layout = match &instance {
             Some(instance) => {
@@ -133,10 +154,17 @@ impl Host {
         let dev_key_dir = config.dev_key_dir.as_deref();
         #[cfg(not(debug_assertions))]
         let dev_key_dir = None;
-        let keys = startup_keys(&config, &instance, dev_key_dir, release_directory.as_ref())?;
+        let keys = startup_keys(
+            &config,
+            &instance,
+            dev_key_dir,
+            release_directory.as_ref(),
+            injected_keys,
+        )?;
         layout.check_socket_paths()?;
         layout.prepare()?;
-        let (held, mut custody) = prepared.unzip();
+        let (held, prepared_custody) = prepared.unzip();
+        let mut custody = injected_secrets.or(prepared_custody);
         let lock = match held {
             Some(lock) => lock,
             None => HostLock::acquire(&layout)?,
@@ -152,6 +180,8 @@ impl Host {
             &layout,
             &instance,
             &mut custody,
+            injected_store,
+            store_opener,
             dev_key_dir,
             release_directory.as_ref(),
         )?;
@@ -210,7 +240,7 @@ impl Host {
             supervisor,
             provisioning,
         } = startup_protected_services(&instance, &authentication, supervisor, &keys, &layout)?;
-        #[cfg(not(test))]
+        #[cfg(not(all(feature = "test-support", debug_assertions)))]
         let _ = writers;
         let broadcast = Arc::new(Broadcast::default());
         let offices = Offices::start(
@@ -236,13 +266,17 @@ impl Host {
             ))),
             _ => None,
         };
-        let browser_origin = instance
+        let active_listen = instance.as_ref().and_then(|i| i.browser().ok().flatten());
+        let legacy_listen = instance
             .as_ref()
-            .and_then(|i| i.browser().ok().flatten())
+            .and_then(|i| i.legacy_browser().ok().flatten());
+        let browser_origin = active_listen
+            .as_ref()
             .map(|l| l.origin().as_str().to_owned());
         maybe_init_local_authless(instance.as_ref(), authentication.as_ref());
         let instance = instance.map(Arc::new);
         let creating = provisioning.clone();
+        let local_domain = Arc::new(LocalDomainController::new(&layout.run));
         let service = Arc::new(
             Service::new(
                 Arc::clone(&offices),
@@ -253,28 +287,45 @@ impl Host {
             .with_provisioning(provisioning)
             .with_recovery(recovery)
             .with_web_tls(web_tls.clone())
+            .with_active_listen(active_listen.clone())
             .with_instance(instance.clone())
             .with_browser_origin(browser_origin)
             .with_web_state(Arc::clone(&gateway_state)),
         );
-        let tls_renewal = match web_tls {
-            Some(tls) => {
-                let announcing = Arc::downgrade(&service);
-                Some(
-                    web_tls::Renewal::start(
-                        tls,
-                        web_tls::RENEW_EVERY,
-                        Box::new(move || {
-                            if let Some(service) = announcing.upgrade() {
-                                service.announce_tls_renewal();
-                            }
-                        }),
-                    )
-                    .map_err(io("starting the TLS certificate's renewal"))?,
-                )
+        service.install_local_domain(Arc::clone(&local_domain));
+        let web_template = web_config.map(|cfg| {
+            let announcing = Arc::downgrade(&service);
+            let retrying = Arc::downgrade(&service);
+            let swapping = Arc::downgrade(&service);
+            let reading_tls = Arc::downgrade(&service);
+            WebSwapTemplate {
+                program: cfg.program,
+                instance: cfg.instance,
+                runtime: cfg.runtime,
+                check: cfg.check,
+                critical_paths: cfg.critical_paths,
+                release: cfg.release,
+                gateway_state: Arc::clone(&gateway_state),
+                handler: Arc::clone(&service) as Arc<dyn control_listener::Handler>,
+                eligible: service.web_eligibility(),
+                on_tls_renew: Arc::new(move || {
+                    if let Some(svc) = announcing.upgrade() {
+                        svc.announce_tls_renewal();
+                    }
+                }),
+                on_renewal_kept: Arc::new(move |_| {
+                    if let Some(svc) = retrying.upgrade() {
+                        svc.schedule_tls_renewal_retry();
+                    }
+                }),
+                on_listen_swapped: Arc::new(move |listen, tls| {
+                    if let Some(svc) = swapping.upgrade() {
+                        svc.apply_live_listen_swap(listen, tls);
+                    }
+                }),
+                current_tls: Arc::new(move || reading_tls.upgrade().and_then(|svc| svc.web_tls())),
             }
-            None => None,
-        };
+        });
         let listener = startup_listener(bound, &service, &offices, config.max_connections)?;
         // A create that reserved its identity before the host last stopped continues now,
         // with no client asking; later ones start from the browser's request. This follows
@@ -288,31 +339,9 @@ impl Host {
             .browser_listener
             .take()
             .and_then(|listener| listener.take());
-        let web = web_config.and_then(|mut web_config| {
-            let retrying = Arc::downgrade(&service);
-            web_config.on_renewal_kept = Some(Arc::new(move |_| {
-                if let Some(service) = retrying.upgrade() {
-                    service.schedule_tls_renewal_retry();
-                }
-            }));
-            match web::Supervisor::start(
-                web_config,
-                held,
-                service.clone(),
-                Arc::clone(&gateway_state),
-                service.web_eligibility(),
-            ) {
-                Ok(web) => Some(web),
-                Err(error) => {
-                    *sync::lock(&gateway_state) = org_host_control::WebState::Failed;
-                    host_log::log(&format!(
-                        "browser service not started: {}",
-                        host_log::untrusted(&error.to_string())
-                    ));
-                    None
-                }
-            }
-        });
+        local_domain
+            .start_initial(web_template, active_listen, legacy_listen, web_tls, held)
+            .map_err(io("starting the browser web supervisor"))?;
         Ok(Self {
             _runtime_release: config.runtime_release,
             layout,
@@ -321,17 +350,16 @@ impl Host {
             lock: Some(lock),
             instance,
             authentication_lifecycle,
-            web,
-            tls_renewal,
+            local_domain,
             service,
             creating,
-            #[cfg(test)]
+            #[cfg(all(feature = "test-support", debug_assertions))]
             writers,
             shutdown_grace: config.timings.shutdown_grace,
         })
     }
 
-    #[cfg(test)]
+    #[cfg(all(feature = "test-support", debug_assertions))]
     pub(crate) fn close_writer_channel_for_test(&self, office: &str) -> bool {
         self.writers
             .as_ref()
@@ -383,9 +411,7 @@ impl Host {
         listener.close();
         // Its start or its run ends at once: the control connection (and its sessions)
         // closes, and the web process is killed and reaped.
-        if let Some(web) = &self.web {
-            web.stop();
-        }
+        self.local_domain.stop_web();
         // No creation attempt starts from here on, and none records a link.
         if let Some(creating) = &self.creating {
             creating.halt();
@@ -393,11 +419,7 @@ impl Host {
         // Before joining the listener and the web process's connection: a create still
         // running answers as soon as the supervisor stops its server.
         self.offices.shutdown_by(deadline, until);
-        if let Some(web) = self.web.take() {
-            if !web.join_by(until) {
-                host_log::log("the browser web process's connection did not end with the host");
-            }
-        }
+        self.local_domain.join_by(until);
         if !listener.join_by(until) {
             host_log::log("a request on host.sock did not end with the host");
         }
@@ -409,11 +431,6 @@ impl Host {
         if let Some(lifecycle) = self.authentication_lifecycle.take() {
             if !lifecycle.join_by(until) {
                 host_log::log("the session expiry did not end with the host");
-            }
-        }
-        if let Some(renewal) = self.tls_renewal.take() {
-            if !renewal.join_by(until) {
-                host_log::log("the TLS certificate's renewal did not end with the host");
             }
         }
         if let Ok(meta) = fs::symlink_metadata(&self.layout.host_socket) {

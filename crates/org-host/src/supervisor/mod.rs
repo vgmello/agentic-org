@@ -186,6 +186,7 @@ impl Supervisor {
             images: child::Images::new(Arc::clone(&config.server_check), config.program.clone()),
             broker: Arc::new(channels::Broker::new(instance.into(), runtime)),
             federation: config.federation.clone(),
+            lane: crate::log_lane::LogLane::start(),
             #[cfg(test)]
             extra_env: Vec::new(),
         };
@@ -392,7 +393,7 @@ impl Supervisor {
             .map_err(|_| "office inspector returned an unreadable response".to_owned())
     }
 
-    #[cfg(test)]
+    #[cfg(all(feature = "test-support", debug_assertions))]
     pub(crate) fn kill_office_for_test(&self, office_id: &str) {
         let state = lock(&self.state);
         if let Some(slot) = state.offices.get(office_id) {

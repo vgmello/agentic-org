@@ -152,7 +152,7 @@ fn a_sender_name_cannot_forge_the_verified_badge() {
 
 #[test]
 fn trigger_and_wake_hints_cite_commands_that_hold_against_the_live_table() {
-    let table = org_agent_cli::table();
+    let table = org_command_catalogue::table();
     for trigger in triggers("Body") {
         let text = compose_turn_objective(&trigger);
         let problems = verify_command_references(&text, &table);
@@ -194,6 +194,9 @@ fn wake_item(kind: WakeKind, body: &str) -> PendingWakeItem {
         summary: body.to_owned(),
         attachment_ids: Vec::new(),
         enqueued_at_ms: 1,
+        session_affinity: None,
+        model_override: None,
+        effort_override: None,
     }
 }
 

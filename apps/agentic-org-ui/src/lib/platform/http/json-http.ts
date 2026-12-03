@@ -1,9 +1,13 @@
 import { NotDispatchedError } from './errors';
+import { isRefusalStatus } from './gateway-errors';
 import { readRegister, readSignIn } from './wire';
 
-type JsonRequest = { path: string; signal?: AbortSignal } & (
-	{ method: 'GET'; body?: never } | { method: 'POST'; body: unknown }
-);
+type JsonRequest = {
+	path: string;
+	signal?: AbortSignal;
+	/** Known read-only callers can consume a received refusal using its status alone. */
+	retainRefusalOnCancel?: boolean;
+} & ({ method: 'GET'; body?: never } | { method: 'POST' | 'PATCH'; body: unknown });
 export type JsonHttpRequest = JsonRequest & { proof: string };
 type JsonHttpOptions = {
 	origin: string;
@@ -59,6 +63,9 @@ function assertNoProof(url: URL, proof: string) {
 		throw new NotDispatchedError('Session proof must be supplied only in the header');
 }
 
+const ALLOWED_METHODS: ReadonlySet<string> = new Set(['GET', 'POST', 'PATCH']);
+const BODY_METHODS: ReadonlySet<string> = new Set(['POST', 'PATCH']);
+
 function createBoundedJsonHttp(
 	{
 		origin,
@@ -98,10 +105,12 @@ function createBoundedJsonHttp(
 		let method: JsonHttpRequest['method'];
 		let signal: AbortSignal | undefined;
 		let sessionProof: string | undefined;
+		let retainRefusalOnCancel: boolean;
 		try {
 			const { path, body, proof } = request;
 			method = request.method;
 			signal = request.signal;
+			retainRefusalOnCancel = request.retainRefusalOnCancel === true;
 			if (authenticated) {
 				assertHeaderProof(proof);
 				sessionProof = proof;
@@ -110,8 +119,7 @@ function createBoundedJsonHttp(
 			if (!confined(path, url, origin))
 				throw new NotDispatchedError('Only same-origin API paths are allowed');
 			if (sessionProof !== undefined) assertNoProof(url, sessionProof);
-			if (method !== 'GET' && method !== 'POST')
-				throw new NotDispatchedError('Unsupported HTTP method');
+			if (!ALLOWED_METHODS.has(method)) throw new NotDispatchedError('Unsupported HTTP method');
 			if (method === 'GET' && body !== undefined)
 				throw new NotDispatchedError('GET requests cannot have a body');
 			headers = new Headers({ Accept: 'application/json' });
@@ -128,8 +136,8 @@ function createBoundedJsonHttp(
 								throw new NotDispatchedError('Session proof must be supplied only in the header');
 							return value;
 						});
-			if (method === 'POST' && encoded === undefined)
-				throw new NotDispatchedError('POST requires a JSON body');
+			if (BODY_METHODS.has(method) && encoded === undefined)
+				throw new NotDispatchedError(`${method} requires a JSON body`);
 			if (encoded !== undefined && new TextEncoder().encode(encoded).byteLength > maxRequestBytes)
 				throw new NotDispatchedError('JSON request exceeds its limit');
 			if (encoded !== undefined) headers.set('Content-Type', 'application/json');
@@ -140,9 +148,11 @@ function createBoundedJsonHttp(
 			throw new NotDispatchedError();
 		}
 		const controller = new AbortController();
-		const cancel = () => controller.abort(new Error('Request cancelled'));
+		const callerCancelled = new Error('Request cancelled');
+		const cancel = () => controller.abort(callerCancelled);
 		signal?.addEventListener('abort', cancel, { once: true });
 		const timer = setTimeout(() => controller.abort(new Error('Request timed out')), timeoutMs);
+		let observedRefusal: { status: 403 | 404; body: undefined } | undefined;
 		let aborted: (() => void) | undefined;
 		const deadline = new Promise<never>((_, reject) => {
 			aborted = () => reject(controller.signal.reason);
@@ -163,16 +173,16 @@ function createBoundedJsonHttp(
 						cache: 'no-store',
 						signal: controller.signal
 					});
-					if (
-						controller.signal.aborted ||
-						!/^application\/(?:[\w.+-]+\+)?json(?:;|$)/i.test(
-							response.headers.get('content-type') ?? ''
-						)
-					) {
+					const isJson = /^application\/(?:[\w.+-]+\+)?json(?:;|$)/i.test(
+						response.headers.get('content-type') ?? ''
+					);
+					if (controller.signal.aborted || !isJson) {
 						void response.body?.cancel().catch(() => {});
 						if (controller.signal.aborted) throw controller.signal.reason;
 						throw new Error('Expected JSON');
 					}
+					if (retainRefusalOnCancel && isRefusalStatus(response.status))
+						observedRefusal = { status: response.status, body: undefined };
 					const reader = response.body?.getReader();
 					if (!reader) throw new Error('Missing JSON body');
 					const cancelBody = () => {
@@ -213,6 +223,7 @@ function createBoundedJsonHttp(
 				})()
 			]);
 		} catch (error) {
+			if (controller.signal.aborted && observedRefusal) return observedRefusal;
 			// The preflight marker is valid only before send, even for a faulty injected fetch/stream.
 			if (error instanceof NotDispatchedError)
 				throw new Error('Request failed after possible dispatch');

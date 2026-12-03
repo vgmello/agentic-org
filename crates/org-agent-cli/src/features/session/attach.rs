@@ -15,7 +15,7 @@
 
 use std::io::{self, BufRead, Write};
 
-use org_command::{Command, CommandTable, Office, Refusal, Sources};
+use org_command::{Command, CommandTable, KeySource, Office, Output, Refusal, Sources};
 use org_proto::ErrorCode;
 use serde_json::{Map, Value};
 
@@ -59,13 +59,35 @@ impl Sources for AttachSources {
 /// Runs the `session attach` line loop of `table` over arbitrary `reader`, `writer`, and
 /// `office`. Answers 0 when the input ends or the reader of `writer` goes away (a closed pipe),
 /// and 1 when `writer` fails otherwise.
+#[cfg(test)]
 pub(crate) fn run_attach_loop<R: BufRead, W: Write>(
+    table: &CommandTable,
+    program: &str,
+    reader: R,
+    writer: W,
+    office: &mut dyn Office,
+) -> u8 {
+    run_attach_loop_with(table, program, reader, writer, office, |p, a, s, k, o| {
+        org_command::run(table, p, a, s, k, o)
+    })
+}
+
+/// Runs the `session attach` line loop using `run_cmd` for each parsed command so caller-level
+/// wrappers (such as `registry::run_command` offline skill formatting) apply identically in attach
+/// mode without violating VSA slice isolation.
+pub(crate) fn run_attach_loop_with<R, W, F>(
     table: &CommandTable,
     program: &str,
     reader: R,
     mut writer: W,
     office: &mut dyn Office,
-) -> u8 {
+    mut run_cmd: F,
+) -> u8
+where
+    R: BufRead,
+    W: Write,
+    F: FnMut(&str, &[String], &mut dyn Sources, &mut dyn KeySource, &mut dyn Office) -> Output,
+{
     let mut sources = AttachSources::default();
     let mut keys = UuidV7KeySource;
     for line in reader.lines() {
@@ -77,7 +99,14 @@ pub(crate) fn run_attach_loop<R: BufRead, W: Write>(
             continue;
         }
         let reply = match parse_line_args(table, trimmed) {
-            Ok(args) => run_one(table, program, &args, &mut sources, &mut keys, office),
+            Ok(args) => run_one(
+                &mut run_cmd,
+                program,
+                &args,
+                &mut sources,
+                &mut keys,
+                office,
+            ),
             Err(message) => error_envelope(ErrorCode::InvalidRequest, &message),
         };
         let written = writeln!(writer, "{reply}").and_then(|()| writer.flush());
@@ -90,15 +119,18 @@ pub(crate) fn run_attach_loop<R: BufRead, W: Write>(
     0
 }
 
-fn run_one(
-    table: &CommandTable,
+fn run_one<F>(
+    run_cmd: &mut F,
     program: &str,
     args: &[String],
     sources: &mut AttachSources,
     keys: &mut UuidV7KeySource,
     office: &mut dyn Office,
-) -> String {
-    let out = org_command::run(table, program, args, sources, keys, office);
+) -> String
+where
+    F: FnMut(&str, &[String], &mut dyn Sources, &mut dyn KeySource, &mut dyn Office) -> Output,
+{
+    let out = run_cmd(program, args, sources, keys, office);
     let trimmed = out.stdout.trim_end_matches('\n');
     if !trimmed.contains('\n') && serde_json::from_str::<Value>(trimmed).is_ok() {
         trimmed.to_owned()
@@ -133,12 +165,14 @@ fn parse_line_args(table: &CommandTable, raw: &str) -> Result<Vec<String>, Strin
     if let Some(word) = parts.iter().find(|word| word.starts_with('-')) {
         return Err(command_flag(word));
     }
-    let mut args = table.expand(&parts).into_owned();
+    let expanded = table.expand(&parts);
+    let mut args = crate::runtime::input::rewrite_note_args(&expanded)
+        .unwrap_or_else(|| expanded.into_owned());
     let row = table.command_for(&args);
     if let Some(input) = obj.get("input").filter(|v| !v.is_null()) {
         let json = serde_json::to_string(input)
             .map_err(|_| "Could not serialize `input` as JSON.".to_owned())?;
-        args.push("--json".into());
+        args.push("--input-json".into());
         args.push(json);
     }
     if let Some(opt_val) = obj.get("options").filter(|v| !v.is_null()) {
@@ -260,19 +294,42 @@ pub(crate) fn wants_help(args: &[String]) -> bool {
         .any(|arg| arg == "--help" || arg == "-h")
 }
 
-/// The refusal of `session attach` written with anything after it but `--help`: it reads its
-/// commands from standard input and takes no flag of its own.
-pub(crate) fn usage_refusal(args: &[String]) -> Option<Refusal> {
+/// The refusal of `session attach` written with anything after it besides `--help` or a single
+/// bare `--json` output switch: it reads its commands from standard input and always answers in
+/// JSON.
+pub(crate) fn usage_refusal(args: &[String], leading_json: bool) -> Option<Refusal> {
     let extra = args.get(2..).unwrap_or_default();
-    if extra.is_empty() {
-        return None;
+    let mut json_seen = usize::from(leading_json);
+    let mut rejected = Vec::new();
+    for arg in extra {
+        if arg == "--json" {
+            json_seen += 1;
+        } else if arg.starts_with("--json=") {
+            return Some(Refusal::new(
+                ErrorCode::InvalidRequest,
+                "--json is a yes-or-no flag for JSON output and takes no value.",
+                "Run `agent-os session attach` (or `agent-os --json session attach`) and send one JSON line per command on standard input.",
+            ));
+        } else {
+            rejected.push(arg.as_str());
+        }
     }
-    let named = extra.join(" ");
-    Some(Refusal::new(
-        ErrorCode::InvalidRequest,
-        format!("`session attach` takes no flags, and `{named}` was given."),
-        "Run `agent-os session attach` alone and send one JSON line per command on standard input; `agent-os session attach --help` shows the line format.",
-    ))
+    if !rejected.is_empty() {
+        let named = rejected.join(" ");
+        return Some(Refusal::new(
+            ErrorCode::InvalidRequest,
+            format!("`session attach` takes no flags, and `{named}` was given."),
+            "Run `agent-os session attach` alone and send one JSON line per command on standard input; `agent-os session attach --help` shows the line format.",
+        ));
+    }
+    if json_seen > 1 {
+        return Some(Refusal::new(
+            ErrorCode::InvalidRequest,
+            "--json is given twice.",
+            "Pass --json at most once on `agent-os session attach`.",
+        ));
+    }
+    None
 }
 
 #[cfg(test)]

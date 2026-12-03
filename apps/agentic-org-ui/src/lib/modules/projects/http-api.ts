@@ -1,4 +1,4 @@
-import type { AppError, Member, OrgSnapshot, Team } from '$lib/proto';
+import type { AppError, OrgSnapshot, Team } from '$lib/proto';
 import {
 	gatewayStatusCode,
 	readGatewayAppError,
@@ -6,144 +6,48 @@ import {
 	type GatewayHttpTransport,
 	type GatewayReply
 } from '$lib/platform/http/gateway-errors';
-import { formatUuidV7 } from '$lib/platform/http/clock';
-import { readOperationId } from '$lib/platform/http/wire';
 import { unavailableCall } from '$lib/platform/unavailable-api';
 import type { OrgApi } from '$lib/modules/organization/api';
-import { newStableId } from '$lib/modules/organization/commands';
-import type { TeamRef } from '$lib/modules/members';
+import { createdId } from '$lib/modules/organization/commands';
+import { asRec, asNonEmptyStr } from '$lib/platform/http/decode';
+import { newUuidV7 } from '$lib/platform/http/clock';
+import { readOperationId } from '$lib/platform/http/wire';
 import type { WorkItemsApi } from '$lib/modules/workitems/api';
 import type { TaskRow } from '$lib/modules/workitems/types';
 import {
 	aggregateProjectWork,
 	buildProjectActivity,
-	emptyBugCounts,
-	emptyTaskCounts,
-	readProjectConversations,
-	type ProjectWorkTotals
+	readProjectConversations
 } from './live-hydration';
+import {
+	inferProjectField,
+	isMemberActive,
+	isProjectRecord,
+	projectFileWriter,
+	teamPath,
+	teamRef,
+	toProjectRow,
+	toProjectTeamEntry,
+	ZERO_FEATURES,
+	type GatewayProjectRecord
+} from './http-api-map';
 import { OUTCOME_UNKNOWN } from './outcome';
 import type { ProjectsApi } from './api';
 import type {
 	CreateOutcome,
 	NewProject,
 	ProjectDetail,
-	ProjectField,
+	ProjectFileAccess,
 	ProjectMember,
-	ProjectRow,
-	ProjectTeamEntry,
 	ProjectTeamView,
 	ProjectsOverview,
 	TeamChoice
 } from './types';
 
-export interface GatewayProjectRecord {
-	id: string;
-	number: number;
-	key: string;
-	slug: string;
-	name: string;
-	owner_team_id: string;
-	contributing_team_ids: string[];
-	archived: boolean;
-	revision: number;
-}
+export type { GatewayProjectRecord } from './http-api-map';
 
-const ZERO_FEATURES = Object.freeze({ planned: 0, inProgress: 0, live: 0 });
-
-function teamRef(team: Team | undefined, fallbackId: string): TeamRef {
-	if (!team) return { id: fallbackId, name: fallbackId, ref: '' };
-	return { id: team.id, name: team.name, ref: '' };
-}
-
-function teamPath(team: Team, byId: ReadonlyMap<string, Team>): string {
-	const names: string[] = [];
-	const seen = new Set<string>();
-	let current: Team | undefined = team;
-	while (current && !seen.has(current.id)) {
-		seen.add(current.id);
-		names.unshift(current.name);
-		current = current.owner_team_id ? byId.get(current.owner_team_id) : undefined;
-	}
-	return names.join(' › ');
-}
-
-function isProjectRecord(value: unknown): value is GatewayProjectRecord {
-	if (!value || typeof value !== 'object') return false;
-	const r = value as Partial<GatewayProjectRecord>;
-	return (
-		typeof r.id === 'string' &&
-		typeof r.number === 'number' &&
-		typeof r.slug === 'string' &&
-		typeof r.name === 'string' &&
-		typeof r.owner_team_id === 'string' &&
-		Array.isArray(r.contributing_team_ids) &&
-		typeof r.archived === 'boolean' &&
-		typeof r.revision === 'number'
-	);
-}
-
-function toProjectRow(
-	record: GatewayProjectRecord,
-	teamsById: ReadonlyMap<string, Team>,
-	totals?: ProjectWorkTotals
-): ProjectRow {
-	return {
-		id: record.id,
-		number: record.number,
-		slug: record.slug,
-		name: record.name,
-		ownerTeam: teamRef(teamsById.get(record.owner_team_id), record.owner_team_id),
-		contributors: record.contributing_team_ids.map((id) => teamRef(teamsById.get(id), id)),
-		archived: record.archived,
-		tasks: totals ? { ...totals.tasks } : emptyTaskCounts(),
-		bugs: totals ? { ...totals.bugs } : emptyBugCounts(),
-		developmentProcess: null
-	};
-}
-
-function isMemberActive(m: Member): boolean {
-	return m.agent?.status !== 'offboarded';
-}
-
-function toProjectTeamEntry(
-	teamId: string,
-	teamsById: ReadonlyMap<string, Team>,
-	membersById: ReadonlyMap<string, Member>
-): ProjectTeamEntry {
-	const t = teamsById.get(teamId);
-	const lead = t?.lead_member_id ? membersById.get(t.lead_member_id) : undefined;
-	return {
-		...teamRef(t, teamId),
-		...(lead && isMemberActive(lead) ? { lead: { id: lead.id, name: lead.name } } : {})
-	};
-}
-
-function inferProjectField(error: AppError): ProjectField | undefined {
-	const msg = error.message.toLowerCase();
-	if (msg.includes('slug')) return 'slug';
-	if (msg.includes('team')) return 'owner';
-	if (error.code === 'invalid_name' || msg.includes('name')) return 'name';
-	return undefined;
-}
-
-function defaultUuidV7(): string {
-	return formatUuidV7(Date.now(), globalThis.crypto.getRandomValues(new Uint8Array(10)));
-}
-
-function normalizeUuidV7(candidate: string, fallback: () => string): string {
-	try {
-		return readOperationId(candidate);
-	} catch {
-		return readOperationId(fallback());
-	}
-}
-
-interface PendingCreate {
-	operationId: string;
-	projectId: string;
-	createTeamId?: string;
-}
+/** The project ID the office minted, from a completed create's untrusted `result`. */
+const projectIdOf = (result: unknown) => createdId(asNonEmptyStr(asRec(result)?.id));
 
 /**
  * Production HTTP adapter for `/api/v1/organizations/{org}/projects` and contributor team commands.
@@ -154,35 +58,37 @@ export function createHttpProjectsApi({
 	orgApi,
 	workItemsApi,
 	instanceId,
-	newId = defaultUuidV7,
-	newEntityId = newStableId
+	fileViewer,
+	newEntityId = newUuidV7
 }: {
 	http: GatewayHttpTransport;
 	orgApi: Pick<OrgApi, 'view' | 'command'>;
 	workItemsApi?: Pick<WorkItemsApi, 'queue'>;
 	instanceId: () => string | undefined;
-	newId?: () => string;
+	fileViewer?: (organizationId: string) => { employeeId?: string; sessionGeneration: number };
 	newEntityId?: () => string;
 }): ProjectsApi {
-	const pendingCreates = new Map<string, PendingCreate>();
-
-	async function safeWorkRows(organizationId: string): Promise<TaskRow[]> {
+	async function safeWorkRows(organizationId: string, signal?: AbortSignal): Promise<TaskRow[]> {
 		if (!workItemsApi) return [];
 		try {
-			const queue = await workItemsApi.queue(organizationId, { kind: 'organization' });
+			const queue = await workItemsApi.queue(organizationId, { kind: 'organization' }, signal);
 			return queue.rows;
-		} catch {
+		} catch (err) {
+			if (signal?.aborted) throw err;
 			return [];
 		}
 	}
 
-	async function readProjects(organizationId: string): Promise<GatewayProjectRecord[]> {
+	async function readProjects(
+		organizationId: string,
+		signal?: AbortSignal
+	): Promise<GatewayProjectRecord[]> {
 		let reply: GatewayReply;
+		const path = `/api/v1/organizations/${encodeURIComponent(organizationId)}/projects?include_archived=true`;
 		try {
-			reply = await http.read(
-				`/api/v1/organizations/${encodeURIComponent(organizationId)}/projects?include_archived=true`
-			);
-		} catch {
+			reply = await (signal ? http.read(path, signal) : http.read(path));
+		} catch (err) {
+			if (signal?.aborted) throw err;
 			throw {
 				source: 'api',
 				code: 'unavailable',
@@ -202,14 +108,15 @@ export function createHttpProjectsApi({
 
 	async function readProject(
 		organizationId: string,
-		projectId: string
+		projectId: string,
+		signal?: AbortSignal
 	): Promise<GatewayProjectRecord> {
 		let reply: GatewayReply;
+		const path = `/api/v1/organizations/${encodeURIComponent(organizationId)}/projects/${encodeURIComponent(projectId)}`;
 		try {
-			reply = await http.read(
-				`/api/v1/organizations/${encodeURIComponent(organizationId)}/projects/${encodeURIComponent(projectId)}`
-			);
-		} catch {
+			reply = await (signal ? http.read(path, signal) : http.read(path));
+		} catch (err) {
+			if (signal?.aborted) throw err;
 			throw {
 				source: 'api',
 				code: 'unavailable',
@@ -245,36 +152,16 @@ export function createHttpProjectsApi({
 			.sort((a, b) => a.name.localeCompare(b.name));
 	}
 
-	function resolvePendingCreate(draft: NewProject): PendingCreate {
-		const existing = pendingCreates.get(draft.operationId);
-		if (existing) return existing;
-		const created: PendingCreate = {
-			operationId: normalizeUuidV7(draft.operationId, newId),
-			projectId: newEntityId(),
-			...(draft.owner.kind === 'new' ? { createTeamId: newEntityId() } : {})
-		};
-		pendingCreates.set(draft.operationId, created);
-		return created;
-	}
-
-	function buildCreateParams(draft: NewProject, entry: PendingCreate): Record<string, unknown> {
+	function buildCreateParams(draft: NewProject): Record<string, unknown> {
 		const base: Record<string, unknown> = {
-			project_id: entry.projectId,
 			name: draft.name,
 			...(draft.slug ? { slug: draft.slug } : {})
 		};
-		if (draft.owner.kind === 'existing') {
-			return { ...base, owner_team_id: draft.owner.teamId };
-		}
-		entry.createTeamId ??= newEntityId();
-		return {
-			...base,
-			create_team_id: entry.createTeamId,
-			...(draft.owner.parentTeamId ? { parent_team_id: draft.owner.parentTeamId } : {})
-		};
+		if (draft.owner.kind === 'existing') return { ...base, owner_team_id: draft.owner.teamId };
+		return draft.owner.parentTeamId ? { ...base, parent_team_id: draft.owner.parentTeamId } : base;
 	}
 
-	function assertCreateCompleted(reply: GatewayReply, draftOperationId: string): void {
+	function assertCreateCompleted(reply: GatewayReply): string {
 		const root =
 			reply.body && typeof reply.body === 'object'
 				? (reply.body as Record<string, unknown>)
@@ -286,8 +173,7 @@ export function createHttpProjectsApi({
 				message: 'The outcome of this request is not confirmed yet.'
 			};
 		}
-		pendingCreates.delete(draftOperationId);
-		if (reply.status === 200 && root?.outcome === 'completed') return;
+		if (reply.status === 200 && root?.outcome === 'completed') return projectIdOf(root.result);
 		const err = readGatewayAppError(
 			reply.body,
 			gatewayStatusCode(reply.status),
@@ -309,15 +195,15 @@ export function createHttpProjectsApi({
 				message: 'Sign in to continue.'
 			} satisfies AppError;
 		}
-		const entry = resolvePendingCreate(draft);
+		const operationId = readOperationId(draft.operationId);
 		let reply: GatewayReply;
 		try {
 			reply = await http.submit(
 				`/api/v1/organizations/${encodeURIComponent(organizationId)}/projects`,
 				{
-					operation_id: entry.operationId,
+					operation_id: operationId,
 					scope: { kind: 'organization', instance_id: instance, org_id: organizationId },
-					params: buildCreateParams(draft, entry)
+					params: buildCreateParams(draft)
 				}
 			);
 		} catch {
@@ -327,8 +213,8 @@ export function createHttpProjectsApi({
 				message: 'The outcome of this request is not confirmed yet.'
 			};
 		}
-		assertCreateCompleted(reply, draft.operationId);
-		const created = await readProject(organizationId, entry.projectId);
+		const projectId = assertCreateCompleted(reply);
+		const created = await readProject(organizationId, projectId);
 		return { projectId: created.id, number: created.number };
 	}
 
@@ -344,12 +230,10 @@ export function createHttpProjectsApi({
 				message: 'Sign in to continue.'
 			} satisfies AppError;
 		}
-		const entry = pendingCreates.get(operationId);
-		const wireOpId = entry?.operationId ?? operationId;
 		let reply: GatewayReply;
 		try {
 			reply = await http.read(
-				`/api/v1/operations/org/${encodeURIComponent(wireOpId)}?instance_id=${encodeURIComponent(instance)}&org_id=${encodeURIComponent(organizationId)}`
+				`/api/v1/operations/org/${encodeURIComponent(operationId)}?instance_id=${encodeURIComponent(instance)}&org_id=${encodeURIComponent(organizationId)}`
 			);
 		} catch {
 			return { state: 'pending' };
@@ -357,13 +241,11 @@ export function createHttpProjectsApi({
 		if (reply.status === 404) return { state: 'pending' };
 		const result = unwrapGatewayResult(reply, 'Could not check the create request.');
 		const outcome = result.outcome;
-		if (outcome === 'completed' && entry) {
-			pendingCreates.delete(operationId);
-			const record = await readProject(organizationId, entry.projectId);
+		if (outcome === 'completed') {
+			const record = await readProject(organizationId, projectIdOf(result.result));
 			return { state: 'applied', projectId: record.id, number: record.number };
 		}
 		if (outcome === 'rejected') {
-			pendingCreates.delete(operationId);
 			const err = result.error as { message?: unknown } | undefined;
 			return {
 				state: 'not_applied',
@@ -418,11 +300,11 @@ export function createHttpProjectsApi({
 	}
 
 	return Object.freeze({
-		async list(organizationId: string): Promise<ProjectsOverview> {
+		async list(organizationId: string, signal?: AbortSignal): Promise<ProjectsOverview> {
 			const [records, view, workRows] = await Promise.all([
-				readProjects(organizationId),
-				orgApi.view(organizationId),
-				safeWorkRows(organizationId)
+				readProjects(organizationId, signal),
+				orgApi.view(organizationId, signal),
+				safeWorkRows(organizationId, signal)
 			]);
 			const teamsById = new Map(view.snapshot.teams.map((t) => [t.id, t]));
 			const totals = aggregateProjectWork(workRows);
@@ -432,11 +314,16 @@ export function createHttpProjectsApi({
 			};
 		},
 
-		async project(organizationId: string, projectId: string): Promise<ProjectDetail> {
+		async project(
+			organizationId: string,
+			projectId: string,
+			signal?: AbortSignal
+		): Promise<ProjectDetail> {
+			const caller = fileViewer?.(organizationId);
 			const [record, view, workRows] = await Promise.all([
-				readProject(organizationId, projectId),
-				orgApi.view(organizationId),
-				safeWorkRows(organizationId)
+				readProject(organizationId, projectId, signal),
+				orgApi.view(organizationId, signal),
+				safeWorkRows(organizationId, signal)
 			]);
 			const teamsById = new Map(view.snapshot.teams.map((t) => [t.id, t]));
 			const totals = aggregateProjectWork(workRows);
@@ -448,14 +335,48 @@ export function createHttpProjectsApi({
 				releases: 0,
 				processTabs: [],
 				repositories: [],
-				viewer: { canEdit: true }
+				viewer: { canEdit: true, files: projectFileWriter(record, view.snapshot, caller) }
 			};
 		},
 
-		async team(organizationId: string, projectId: string): Promise<ProjectTeamView> {
+		async fileAccess(
+			organizationId: string,
+			projectId: string,
+			signal: AbortSignal
+		): Promise<ProjectFileAccess> {
+			const caller = fileViewer?.(organizationId);
+			const { snapshot: before } = await orgApi.view(organizationId, signal);
+			signal.throwIfAborted();
+			const record = await readProject(organizationId, projectId, signal);
+			const { snapshot } = await orgApi.view(organizationId, signal);
+			signal.throwIfAborted();
+			// Project policy and team membership must describe the same Office position.
+			if (
+				snapshot.position.epoch !== before.position.epoch ||
+				snapshot.position.seq !== before.position.seq
+			) {
+				throw {
+					source: 'api',
+					code: 'unavailable',
+					message: 'Project file access changed during the check.'
+				} satisfies AppError;
+			}
+			return {
+				writer: projectFileWriter(record, snapshot, caller),
+				position: snapshot.position,
+				archived: record.archived,
+				revision: record.revision
+			};
+		},
+
+		async team(
+			organizationId: string,
+			projectId: string,
+			signal?: AbortSignal
+		): Promise<ProjectTeamView> {
 			const [record, view] = await Promise.all([
-				readProject(organizationId, projectId),
-				orgApi.view(organizationId)
+				readProject(organizationId, projectId, signal),
+				orgApi.view(organizationId, signal)
 			]);
 			const teamsById = new Map(view.snapshot.teams.map((t) => [t.id, t]));
 			const membersById = new Map(view.snapshot.members.map((m) => [m.id, m]));
@@ -468,8 +389,8 @@ export function createHttpProjectsApi({
 			};
 		},
 
-		async activity(organizationId: string, projectId: string) {
-			const rows = await safeWorkRows(organizationId);
+		async activity(organizationId: string, projectId: string, signal?: AbortSignal) {
+			const rows = await safeWorkRows(organizationId, signal);
 			return buildProjectActivity(rows, projectId);
 		},
 

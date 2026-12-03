@@ -87,6 +87,11 @@ impl ChiefOfStaffPort for FakePort {
             .map(|(_, conversation)| conversation.clone()))
     }
 
+    fn ask_parties(&self, _message_id: &str) -> Result<Option<(String, String)>, ApiError> {
+        self.fails()?;
+        Ok(None)
+    }
+
     fn attachment_conversation(&self, _attachment_id: &str) -> Result<Option<String>, ApiError> {
         self.fails()?;
         Ok(None)
@@ -123,6 +128,7 @@ fn acting_for(caller: CallerAuthority) -> Delegation {
     Delegation {
         caller_id: Some("caller".into()),
         caller,
+        dm_sender_id: None,
     }
 }
 
@@ -148,6 +154,8 @@ fn member(may_hire: bool) -> CallerAuthority {
 fn secrets_and_owner_reads_are_never_hers_even_for_the_owner() {
     for method in [
         "chat.read_as_owner",
+        "copilot.features",
+        "copilot.draft",
         "provider.credential_status",
         "provider.enrollment_start",
         "provider.connection.create",
@@ -160,8 +168,21 @@ fn secrets_and_owner_reads_are_never_hers_even_for_the_owner() {
         "member.set_may_hire",
         "member.external_approve",
         "member.external_bind",
+        "member.external_pending",
+        "member.external_renew",
         "git.push",
+        "github.app.configure",
+        "github.app.status",
+        "github.app.revoke",
+        "github.repo.bind",
+        "github.repo.unbind",
+        "github.webhook.ingest",
         "search.query",
+        "suggestion.apply",
+        "tess.ask",
+        "tess.turn_events",
+        "tess.turn_cancel",
+        "tess.session_reset",
     ] {
         assert_eq!(access(method), Access::Never, "{method}");
         assert!(!allowed(access(method), &acting_for(owner())), "{method}");
@@ -328,18 +349,29 @@ fn the_gate_refuses_her_before_any_method_runs_and_leaves_everyone_else_alone() 
     // answers by its own rules: here no cost port is wired at all).
     *port.current.lock().unwrap() = acting_for(owner());
     assert!(!refused("tess", false));
-    // A secret method stays refused even for the owner.
-    let secret = Request {
-        id: 8,
-        method: "provider.credential_status".into(),
-        principal: None,
-        params: serde_json::json!({}),
-    };
-    let response = shared.answer_for_test(&secret, "tess", false);
-    assert!(matches!(
-        response.outcome,
-        org_proto::Outcome::Error(ref e) if e.message == DELEGATION_DENIED
-    ));
+    // A secret or human-only Tess method stays refused even for the owner.
+    for method in [
+        "provider.credential_status",
+        "suggestion.apply",
+        "tess.ask",
+        "member.external_renew",
+        "member.external_pending",
+    ] {
+        let forbidden = Request {
+            id: 8,
+            method: method.into(),
+            principal: None,
+            params: serde_json::json!({}),
+        };
+        let response = shared.answer_for_test(&forbidden, "tess", false);
+        assert!(
+            matches!(
+                response.outcome,
+                org_proto::Outcome::Error(ref e) if e.message == DELEGATION_DENIED
+            ),
+            "{method}"
+        );
+    }
     // The office cannot read who she is: every bound member is refused, never let through.
     port.broken.store(true, Ordering::SeqCst);
     for member in ["tess", "ada"] {
@@ -370,6 +402,7 @@ fn lead_of_team_a() -> Delegation {
     Delegation {
         caller_id: Some(LEAD_A.into()),
         caller: member(true),
+        dm_sender_id: None,
     }
 }
 
@@ -377,6 +410,7 @@ fn the_owner() -> Delegation {
     Delegation {
         caller_id: Some("owner".into()),
         caller: owner(),
+        dm_sender_id: None,
     }
 }
 
@@ -508,6 +542,7 @@ fn a_draft_is_confirmed_or_withdrawn_only_by_the_owner_or_the_member_it_was_draf
         let other = Delegation {
             caller_id: Some("lead-a2".into()),
             caller: member(true),
+            dm_sender_id: None,
         };
         assert!(is_denied(&scope::admit(
             &decide("req-lead-a", method),
@@ -601,6 +636,7 @@ fn acting_for_b() -> Delegation {
     Delegation {
         caller_id: Some(MEMBER_B.into()),
         caller: member(false),
+        dm_sender_id: None,
     }
 }
 
@@ -634,7 +670,7 @@ fn another_member_never_sees_the_owners_dm_with_her() {
         serde_json::to_value(conversation("chan-1", "channel", &[TESS])).unwrap(),
         serde_json::to_value(conversation("dm-owner-tess", "dm", &["owner", TESS])).unwrap(),
         serde_json::to_value(conversation("dm-b-tess", "dm", &[MEMBER_B, TESS])).unwrap(),
-    ]});
+    ], "org_position": {"epoch": 1, "seq": 1}, "messaging_position": {"incarnation": "i", "seq": 0}});
     let request = call("chat.conversations", json!({}));
     let port = conversations_port(acting_for_b());
     let narrowed = scope::narrow(
@@ -689,21 +725,27 @@ fn another_member_never_sees_the_owners_dm_with_her() {
         json!({
             "id": id, "conversation_id": conv, "thread_id": id, "from_member_id": "owner",
             "from_display_name": "Owner", "kind": "msg", "priority": "normal", "urgent": false,
-            "created_at": "2026-01-01T00:00:00.000Z", "state": "unread", "triage_gen": 0,
+            "created_at": "2026-01-01T00:00:00.000Z", "state": "snoozed", "triage_gen": 0,
             "delivered_because": "addressed", "local_seq": 1
         })
     };
-    let inbox = answer(
-        json!({"items": [item("m-1", "dm-owner-tess"), item("m-2", "dm-b-tess"), item("m-3", "chan-1")]}),
-    );
+    let inbox = answer(json!({
+        "items": [item("m-1", "dm-owner-tess"), item("m-2", "dm-b-tess"), item("m-3", "chan-1")],
+        "snoozed_snapshot": "a".repeat(64)
+    }));
     let narrowed = scope::narrow(
-        &call("chat.inbox", json!({})),
+        &call("chat.inbox", json!({"state": "snoozed"})),
         &port,
         TESS,
         &acting_for_b(),
         inbox,
     );
     assert_eq!(result_ids(&narrowed, "items", "id"), ["m-2", "m-3"]);
+
+    let Outcome::Result(result) = &narrowed.outcome else {
+        panic!("chat inbox was refused: {narrowed:?}");
+    };
+    assert!(result.get("snoozed_snapshot").is_none());
 
     // The office cannot say what B sees: refused, never passed through.
     port.broken.store(true, Ordering::SeqCst);
@@ -1108,4 +1150,95 @@ fn p1_1_and_p2_8_dm_open_and_non_direct_dm_replies_return_policy_violation_and_t
             }
         }
     }
+}
+
+#[test]
+fn tess_wake_enforces_mutation_policy_and_blocks_unconfirmed_writes() {
+    use crate::serve::tests::{launch_key, ports, test_info};
+    use crate::serve::SnapshotFailure;
+
+    let _spawn = crate::transfer::tests::without_process_spawn();
+    let dir = tempfile::TempDir::new().unwrap();
+    let port = Arc::new(FakePort::new("tess", Delegation::default()));
+    let mut ports = ports(Box::new(|| Err(SnapshotFailure::Storage)));
+    ports.delegation = Some(Arc::clone(&port) as Arc<dyn ChiefOfStaffPort>);
+    let shared = Shared::new(
+        &test_info(),
+        &dir.path().join("d.sock"),
+        ports,
+        launch_key(),
+    );
+
+    for (method, params) in [
+        ("tasks.create", json!({"title": "Injected"})),
+        ("tasks.update", json!({"task": "T-A1", "title": "Hijacked"})),
+        ("chat.send", json!({"to": "#general", "body": "Injected"})),
+        ("chat.channel_create", json!({"name": "evil"})),
+        (
+            "msg.reply",
+            json!({"id": "1", "to_id": "m-1", "body": "no"}),
+        ),
+        ("chat.answer", json!({"ask_id": "m-1", "answers": []})),
+        (
+            "chat.react",
+            json!({"message_id": "m-1", "reaction": "seen"}),
+        ),
+    ] {
+        let req = Request {
+            id: 99,
+            method: method.into(),
+            principal: None,
+            params,
+        };
+        let resp = shared.answer_for_test(&req, "tess", false);
+        assert!(
+            matches!(
+                resp.outcome,
+                Outcome::Error(ref e) if e.code == ErrorCode::PolicyViolation
+            ),
+            "tess:wake `{method}` must fail closed with PolicyViolation, got {resp:?}"
+        );
+    }
+}
+
+#[test]
+fn office_metrics_is_never_delegated_and_agents_fail_closed() {
+    use crate::serve::tests::{launch_key, ports, test_info};
+    use crate::serve::SnapshotFailure;
+
+    let _spawn = crate::transfer::tests::without_process_spawn();
+    let dir = tempfile::TempDir::new().unwrap();
+    let port = Arc::new(FakePort::new("tess", the_owner()));
+    let mut ports = ports(Box::new(|| Err(SnapshotFailure::Storage)));
+    ports.delegation = Some(Arc::clone(&port) as Arc<dyn ChiefOfStaffPort>);
+    let shared = Shared::new(
+        &test_info(),
+        &dir.path().join("d.sock"),
+        ports,
+        launch_key(),
+    );
+
+    // `office.metrics` is in NEVER so Tess acting for owner must fail closed.
+    let req = Request {
+        id: 101,
+        method: "office.metrics".into(),
+        principal: None,
+        params: json!({}),
+    };
+    let tess_resp = shared.answer_for_test(&req, "tess", false);
+    assert!(
+        matches!(
+            tess_resp.outcome,
+            Outcome::Error(ref e) if e.code == ErrorCode::NotAuthorized
+        ),
+        "Tess must fail closed with NotAuthorized on office.metrics, got {tess_resp:?}"
+    );
+    let agent_resp = shared.answer_for_test(&req, "ordinary-agent", false);
+    assert!(
+        matches!(
+            agent_resp.outcome,
+            Outcome::Error(ref e) if e.code == ErrorCode::NotAuthorized
+        ),
+        "ordinary agent on office socket must fail closed with NotAuthorized on office.metrics, got {agent_resp:?}"
+    );
 }
