@@ -521,7 +521,7 @@ fn only_transient_store_and_registry_failures_are_unreadable() {
             "{fault:?}"
         );
     }
-    for error in [D::Unsafe, D::Version, D::Outdated] {
+    for error in [D::Unsafe, D::Version, D::Outdated(String::new())] {
         assert_eq!(of(registry(error)), AdmitError::Refused);
     }
 }

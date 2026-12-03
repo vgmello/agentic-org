@@ -471,6 +471,7 @@
 				"focus-primitives-default-font.ts",
 				"shot.spec.ts",
 				"member-profile.spec.ts",
+				"member-presence.spec.ts",
 				"external-auth.spec.ts",
 				"tool-approvals.spec.ts",
 				"roles.spec.ts",
@@ -567,6 +568,11 @@
 		}
 	],
 	"allowedCoupling": [
+		{
+			"from": "e2e/member-presence.spec.ts",
+			"to": "src/routes/(shell)/{chat,work}/+page.svelte",
+			"why": "TASK-376 checks one presence word across Chat, the task Assignee list and the profile; the chat and work specs own those pages, this spec only reads the shared presence store's word on them."
+		},
 		{
 			"from": "src/lib/modules/projects/{components/ProcessSelect,features/overview/ProjectOverview}.svelte",
 			"to": "src/lib/modules/processes/index.ts",

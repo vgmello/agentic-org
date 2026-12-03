@@ -2,16 +2,7 @@ import type { AppError, Member, OrgSnapshot, Team } from '$lib/proto';
 import { unwrapGatewayResult, type GatewayReply } from '$lib/platform/http/gateway-errors';
 import type { OrganizationView } from '$lib/platform/organizations/readers';
 import { decodeAgentBlocker } from '$lib/platform/workspace/agent-blocker';
-import type {
-	EmployeeStatus,
-	MemberRow,
-	Placement,
-	Presence,
-	PresenceId,
-	SignInLink,
-	TeamRef,
-	Turn
-} from './types';
+import type { EmployeeStatus, MemberRow, Placement, SignInLink, TeamRef, Turn } from './types';
 
 export interface GatewayAccessEntry {
 	member_id: string;
@@ -109,22 +100,6 @@ export function mapMemberRow(
 	if (manager) row.reportsTo = { id: manager.id, name: manager.name };
 	if (m.contact) row.contact = m.contact;
 	return row;
-}
-
-// The directory `MemberPresence` words an agent session reports (org-proto `agent_presence`, plus paused).
-const WIRE_PRESENCE: Record<string, PresenceId> = {
-	available: 'available',
-	busy: 'working',
-	needs_you: 'needs_you',
-	waiting_for_answer: 'waiting_answer',
-	unable_to_run: 'unable_to_run',
-	paused: 'paused'
-};
-
-/** A session read's `presence` word; an unknown word makes no claim. */
-export function decodeAgentPresence(value: unknown): Presence | undefined {
-	const id = typeof value === 'string' ? WIRE_PRESENCE[value] : undefined;
-	return id ? { id } : undefined;
 }
 
 function readOptString(value: unknown): string | undefined {

@@ -1027,8 +1027,7 @@ async function loadChoices(organizationId: string): Promise<Choices> {
 							id: m.id,
 							name: m.name,
 							kind: m.kind,
-							role: m.agent?.role ?? m.title_in_team,
-							availability: m.agent ? 'Available' : 'Person'
+							role: m.agent?.role ?? m.title_in_team
 						}
 					]
 				: []

@@ -11,11 +11,7 @@
 
 	const ctx = profileContext();
 	const line = $derived(
-		agentBlockerCopy(
-			blocker,
-			{ id: ctx.profile.id, officeId: ctx.profile.office?.id },
-			(id) => ctx.snapshot.members.find((m) => m.id === id)?.name
-		)
+		agentBlockerCopy(blocker, (id) => ctx.snapshot.members.find((m) => m.id === id)?.name)
 	);
 </script>
 

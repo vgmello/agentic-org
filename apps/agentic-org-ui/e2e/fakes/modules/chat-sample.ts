@@ -262,13 +262,13 @@ export function sampleChat(ctx: ChatContext): ChatState {
 	seedBaseMessages(add, state, ctx, at);
 
 	const presence: Record<string, Presence> = {};
-	for (const m of ctx.members) presence[m.id] = m.kind === 'person' ? 'online' : 'offline';
+	for (const m of ctx.members) if (m.kind === 'agent') presence[m.id] = 'offline';
 	Object.assign(presence, {
 		sam: 'working',
-		noor: 'waiting',
+		noor: 'waiting_answer',
 		kai: 'working',
 		mira: 'working',
-		ines: 'asleep',
+		ines: 'available',
 		pax: 'paused',
 		juno: 'offline',
 		leo: 'offline'
@@ -575,8 +575,8 @@ export function sampleChatFull(ctx: ChatContext): ChatState {
 	seedExtraDmMessages(add, owner, at);
 
 	const presence: Record<string, Presence> = { ...state.presence };
-	if (has('quinn')) presence.quinn = 'waiting';
-	if (has('hr')) presence.hr = 'asleep';
+	if (has('quinn')) presence.quinn = 'waiting_answer';
+	if (has('hr')) presence.hr = 'available';
 	const read_at = {
 		...state.read_at,
 		'c-dm-hr': at(60 * 20),
