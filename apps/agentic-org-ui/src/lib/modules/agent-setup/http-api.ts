@@ -10,11 +10,10 @@ import { readOrganizationsList, type OrganizationView } from '$lib/platform/orga
 import type { OrgApi } from '$lib/modules/organization/api';
 import { newId } from '$lib/modules/organization/commands';
 import type { AgentSetupApi } from './api';
+import { createSetupReaders } from './setup-readers';
 import {
-	decodeConnections,
 	decodeExecution,
 	decodeProfileModels,
-	decodeProfiles,
 	decodeReadiness,
 	mapConnectionState,
 	mapReadiness,
@@ -79,29 +78,7 @@ export function createHttpAgentSetupApi(deps: {
 		}
 	}
 
-	async function readConnections(organizationId: string): Promise<WireConnection[]> {
-		try {
-			const reply = await deps.http.read(
-				`/api/v1/organizations/${encodeURIComponent(organizationId)}/provider-connections`
-			);
-			if (reply.status !== 200) return [];
-			return decodeConnections(unwrapGatewayResult(reply, 'Provider connections failed.'));
-		} catch {
-			return [];
-		}
-	}
-
-	async function readProfiles(organizationId: string): Promise<WireProfile[]> {
-		try {
-			const reply = await deps.http.read(
-				`/api/v1/organizations/${encodeURIComponent(organizationId)}/model-profiles`
-			);
-			if (reply.status !== 200) return [];
-			return decodeProfiles(unwrapGatewayResult(reply, 'Model profiles failed.'));
-		} catch {
-			return [];
-		}
-	}
+	const { readConnections, readProfiles } = createSetupReaders(deps.http);
 
 	async function readRoles(organizationId: string): Promise<Ref[]> {
 		try {

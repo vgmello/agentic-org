@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { OrgSnapshot } from '$lib/proto';
 import type { AppSessionState } from './app-session.svelte';
-import { canAddPerson, canHire, viewerAccess } from './viewer-role';
+import { accountMenuText, canAddPerson, canHire, viewerAccess } from './viewer-role';
 
 // owner-1 owns; lead-1 leads Platform, which sits under Eng (led by lead-2); member-1 leads nothing.
 const snapshot = {
@@ -69,5 +69,17 @@ describe('viewerAccess', () => {
 		} as unknown as AppSessionState;
 		expect(viewerAccess(authless, 'org-1', snapshot).owner).toBe(true);
 		expect(viewerAccess(authless, 'org-1', null).owner).toBe(false);
+	});
+});
+
+describe('account menu role label', () => {
+	it('is unknown (no role word) until the snapshot loads, then the right role', () => {
+		const owner = signedIn('owner-1');
+		expect(viewerAccess(owner, 'org-1', null).label).toBeUndefined();
+		expect(accountMenuText(viewerAccess(owner, 'org-1', null).label)).toBe('You');
+		expect(accountMenuText(viewerAccess(owner, 'org-1', snapshot).label)).toBe('You · Owner');
+		expect(viewerAccess(signedIn('member-1', true), 'org-1', null).label).toBeUndefined();
+		expect(viewerAccess(signedIn('member-1', true), 'org-1', snapshot).label).toBe('Administrator');
+		expect(viewerAccess(signedIn('member-1'), 'org-1', snapshot).label).toBe('Member');
 	});
 });
