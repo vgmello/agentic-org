@@ -431,6 +431,20 @@ impl SessionManager {
         for other in &sibling_ids {
             push_glob_pattern(out, &agents_root.join(other));
         }
+        // Any other directory in `agents/` stays masked. Files are skipped: a mask bound to a
+        // file that later vanishes fails every `bwrap` call (TASK-333.73).
+        if let Ok(entries) = std::fs::read_dir(&agents_root) {
+            for entry in entries.flatten() {
+                let name = entry.file_name();
+                let name = name.to_string_lossy();
+                if entry.file_type().is_ok_and(|t| t.is_dir())
+                    && self_employee_id != Some(&*name)
+                    && !sibling_ids.contains(&*name)
+                {
+                    push_exact_pattern(out, &entry.path());
+                }
+            }
+        }
         // `host.sock`, `r/` and `t/` sit in the runtime folder, beside (never inside) the office
         // sockets folder `o/` that holds the office socket.
         if let Some(runtime) = crate::host_auth::office_runtime_dir(&self.config.office_socket) {
@@ -508,8 +522,11 @@ pub(super) fn collect_sibling_agent_ids_in_office(
 ) -> std::collections::BTreeSet<String> {
     let mut ids = std::collections::BTreeSet::new();
     if let Ok(entries) = std::fs::read_dir(agents_root) {
+        // Only real agent directories: the runtime may leave files (`.mcp.json`) or links here.
         for entry in entries.flatten() {
-            if let Some(name) = entry.file_name().to_str() {
+            let name = entry.file_name();
+            let name = name.to_str().filter(|n| org_proto::is_uuid_v7(n));
+            if let (Some(name), true) = (name, entry.file_type().is_ok_and(|t| t.is_dir())) {
                 ids.insert(name.to_owned());
             }
         }

@@ -358,10 +358,13 @@ pub(super) fn resolve_workspace(home: &Path, explicit: Option<&str>) -> Result<P
 pub(crate) fn ensure_owner_only_dir(path: &Path) -> Result<(), ApiError> {
     org_platform::fs::create_owner_only_dir_all(path)
         .and_then(|()| org_platform::fs::set_owner_only_dir(path))
-        .map_err(|_| {
+        .map_err(|e| {
             ApiError::new(
                 ErrorCode::StorageError,
-                "could not create private session directory",
+                format!(
+                    "could not create private session directory {}: {e}",
+                    path.display()
+                ),
             )
         })
 }
