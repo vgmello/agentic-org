@@ -12,6 +12,7 @@
 	import { page } from '$app/state';
 	import ErrorState from '$lib/components/ErrorState.svelte';
 	import type { ItemPanelOpening } from './item-panel-opening';
+	import { workLinkRef } from './work-link-ref';
 
 	let { organizationId, children }: { organizationId: string; children: Snippet } = $props();
 
@@ -40,8 +41,8 @@
 			if (event.defaultPrevented || event.button || event.metaKey || event.ctrlKey) return;
 			if (event.shiftKey || event.altKey || !link || link.target || link.origin !== location.origin)
 				return;
-			const ref = decodeURIComponent(link.pathname.slice(prefix.length));
-			if (!link.pathname.startsWith(prefix) || !ref || ref.includes('/')) return;
+			const ref = workLinkRef(link.pathname, prefix);
+			if (!ref) return;
 			event.preventDefault();
 			opening.pushed = true;
 			opening.opener = link;
