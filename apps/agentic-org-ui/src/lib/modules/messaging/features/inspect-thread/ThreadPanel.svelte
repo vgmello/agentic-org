@@ -74,7 +74,7 @@
 		onreact: (m: ChatMessage, r: Reaction) => void;
 		onturn: (m: ChatMessage, into: 'bug' | 'request' | 'task', opener: HTMLElement) => void;
 		onmute: (m: ChatMessage, mode: MuteMode) => void;
-		onpin: (m: ChatMessage) => void;
+		onpin?: (m: ChatMessage) => void;
 		onanswer: (
 			m: ChatMessage,
 			answer: {

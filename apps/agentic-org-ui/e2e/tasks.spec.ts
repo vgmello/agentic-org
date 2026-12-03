@@ -226,7 +226,7 @@ test('TSK-5: assigning to a paused agent asks first, on the task page and in New
 	await open(page);
 	// Pause an agent first, from its profile (More › Pause…).
 	await visit(page, '/members/noor');
-	await page.getByRole('button', { name: /^More/ }).click();
+	await page.getByRole('button', { name: /^More actions for / }).click();
 	await page.getByRole('menuitem', { name: 'Pause…', exact: true }).click();
 	await page.getByRole('dialog').getByRole('button', { name: 'Pause', exact: true }).click();
 	await expect(page.getByText('Pause requested for Noor Haddad.')).toBeVisible();

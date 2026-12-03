@@ -215,7 +215,12 @@ export interface WorkItemsApi {
 	): Promise<void>;
 	/** Where a budget write whose outcome was unknown stands, by its operation ID. */
 	budgetOperation(organizationId: string, operationId: string): Promise<BudgetOperation>;
+	/** Whether the office can perform this edit; absent means every edit (the mock). */
+	supports?(op: 'askForChanges' | 'merge' | 'linkWhy'): boolean;
 }
+
+/** The edits the browser gateway has no route for yet: the one place the work item UI learns of them. */
+const GATEWAY_UNSUPPORTED = new Set<string>(['askForChanges', 'merge', 'linkWhy']);
 
 function signedInSession() {
 	return appSession.state.kind === 'signed-in' ? appSession.state.session : undefined;
@@ -247,6 +252,7 @@ function guarded<K extends keyof WorkItemsApi>(key: K): WorkItemsApi[K] {
 // Fails closed when signed out; unserved endpoints fail closed inside `gatewayWorkItemsApi`.
 // Under `bun run dev:mock`, e2e/fakes/modules/workitems.ts stands in for this file.
 export const workItemsApi: WorkItemsApi = Object.freeze<WorkItemsApi>({
+	supports: (op) => !GATEWAY_UNSUPPORTED.has(op),
 	queue: guarded('queue'),
 	task: guarded('task'),
 	choices: guarded('choices'),
