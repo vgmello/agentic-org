@@ -6,6 +6,7 @@
 //! again at import with the live vault secrets, sanitized, and fenced as untrusted data when it
 //! is delivered. Its body is never logged.
 
+use org_agent_runtime::carryover::fit_document;
 use org_office::organization_family::records::BuiltinKey;
 use org_proto::conversation::{
     ConversationExportResult, ConversationImportResult, MemberConversationExportParams,
@@ -160,36 +161,54 @@ impl SessionManager {
         })
     }
 
-    /// The pending carry-over of `emp_id` as the opening input of its next turn, before
-    /// `objective`. A record that cannot be read fails the start rather than lose it.
-    // shortcut: if the office restarts mid-turn, the replayed objective is fenced at 64 KiB and
-    // the carry-over is cut; upgrade with slice 3's chunking.
-    pub(super) fn carryover_objective(
+    /// The pending carry-over of `emp_id`. A record that cannot be read fails the start rather
+    /// than lose it.
+    pub(super) fn pending_carryover(
         &self,
         emp_id: &str,
-        objective: &str,
-    ) -> Result<Option<String>, ApiError> {
-        let record = self.store.read_carryover(emp_id).map_err(|_| {
+    ) -> Result<Option<CarryoverRecord>, ApiError> {
+        self.store.read_carryover(emp_id).map_err(|_| {
             ApiError::new(
                 ErrorCode::StorageError,
                 "could not read the imported conversation; import it again",
             )
-        })?;
-        Ok(record.map(|record| {
-            let opening = compose_turn_objective(&TurnTrigger::CarryOver {
-                imported_by: TurnSender {
-                    name: record.imported_by_name,
-                    handle: record.imported_by_handle,
-                    relation: record.imported_by_relation,
-                },
-                document: record.document,
-            });
-            if objective.is_empty() {
-                opening
-            } else {
-                format!("{opening}\n\n{objective}")
-            }
-        }))
+        })
+    }
+
+    /// The opening input of a session that carries `record`, before `objective`. A runtime that
+    /// cuts long openings gets the document trimmed to fit, oldest turns first (`TASK-391.1`).
+    // shortcut: if the office restarts mid-turn, the replayed objective is fenced at 64 KiB and
+    // the carry-over is cut; upgrade with slice 3's chunking.
+    pub(super) fn carryover_objective(
+        record: CarryoverRecord,
+        objective: &str,
+        max_opening_bytes: Option<usize>,
+    ) -> String {
+        let sender = TurnSender {
+            name: record.imported_by_name,
+            handle: record.imported_by_handle,
+            relation: record.imported_by_relation,
+        };
+        let compose = |document: String| {
+            compose_turn_objective(&TurnTrigger::CarryOver {
+                imported_by: sender.clone(),
+                document,
+            })
+        };
+        let document_len = record.document.len();
+        let mut opening = compose(record.document.clone());
+        // The objective, its separator and a notice the launch may still prepend.
+        let rest = objective.len() + 2 + 1024;
+        if let Some(max) = max_opening_bytes.filter(|max| opening.len() + rest > *max) {
+            let frame = opening.len().saturating_sub(document_len);
+            let budget = max.saturating_sub(frame + rest);
+            opening = compose(fit_document(&record.document, budget).into_owned());
+        }
+        if objective.is_empty() {
+            opening
+        } else {
+            format!("{opening}\n\n{objective}")
+        }
     }
 
     fn turn_in_progress(&self, emp_id: &str) -> bool {

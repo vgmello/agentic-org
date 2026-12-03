@@ -203,4 +203,7 @@ pub struct AcpProfile {
     pub stderr_error_prefix: Option<&'static str>,
     /// Sans-I/O conversation transcript parser owned by this vendor profile.
     pub transcript_parser: &'static dyn TranscriptParser,
+    /// Most bytes of an opening message the CLI takes whole (see
+    /// [`org_agent_runtime::AgentRuntime::max_opening_bytes`]).
+    pub max_opening_bytes: Option<usize>,
 }

@@ -143,6 +143,9 @@ pub static AGY_PROFILE: AcpProfile = AcpProfile {
     tested_semver_range: Some(((1, 5, 16), (1, 5, 17))),
     stderr_error_prefix: Some("AGY_ERROR:"),
     transcript_parser: &AGY_TRANSCRIPT_PARSER,
+    // agy keeps the head of a longer prompt and replaces the rest with `<truncated N bytes>`
+    // (seen at ~186 KB on agy 1.5.23); 128 KiB leaves room for its own framing.
+    max_opening_bytes: Some(128 * 1024),
 };
 
 /// Declarative ACP profile for Google Gemini CLI (`gemini --acp`).
@@ -197,6 +200,7 @@ pub static GEMINI_PROFILE: AcpProfile = AcpProfile {
     tested_semver_range: Some(((0, 1, 0), (99, 0, 0))),
     stderr_error_prefix: None,
     transcript_parser: &GEMINI_TRANSCRIPT_PARSER,
+    max_opening_bytes: None,
 };
 
 /// Declarative ACP profile for Moonshot Kimi Code CLI (`kimi acp`).
@@ -246,6 +250,7 @@ pub static KIMI_PROFILE: AcpProfile = AcpProfile {
     tested_semver_range: Some(((0, 1, 0), (99, 0, 0))),
     stderr_error_prefix: None,
     transcript_parser: &KIMI_TRANSCRIPT_PARSER,
+    max_opening_bytes: None,
 };
 
 /// Declarative ACP profile for Pi (`pi-acp`).
@@ -288,6 +293,7 @@ pub static PI_PROFILE: AcpProfile = AcpProfile {
     tested_semver_range: Some(((0, 1, 0), (99, 0, 0))),
     stderr_error_prefix: None,
     transcript_parser: &PI_TRANSCRIPT_PARSER,
+    max_opening_bytes: None,
 };
 
 fn profile_capabilities(profile: &'static AcpProfile) -> Capabilities {
@@ -426,6 +432,10 @@ macro_rules! define_acp_runtime {
 
             fn transcript_parser(&self) -> Option<&dyn TranscriptParser> {
                 Some($profile_static.transcript_parser)
+            }
+
+            fn max_opening_bytes(&self) -> Option<usize> {
+                $profile_static.max_opening_bytes
             }
         }
     };
