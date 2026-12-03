@@ -1229,7 +1229,10 @@ fn local_domain_mutations_on_host_sock_require_admitted_peer() {
 
     for install_admin in [false, true] {
         let home = tempfile::tempdir().unwrap();
-        let controller = Arc::new(crate::local_domain::LocalDomainController::new(home.path()));
+        let controller = Arc::new(crate::local_domain::LocalDomainController::new(
+            home.path(),
+            None,
+        ));
         let mut svc = service(home.path()).with_authentication(Some(Arc::clone(&authentication)));
         svc.install_local_domain(controller);
         if install_admin {

@@ -117,6 +117,42 @@ describe('createEventStreamManager', () => {
 		stop();
 	});
 
+	it('schedules a reconnect when open() throws synchronously instead of escaping', () => {
+		const calls: EventStreamOpenRequest[] = [];
+		const open = vi.fn((req: EventStreamOpenRequest) => {
+			calls.push(req);
+			if (calls.length === 1) throw new Error('not dispatched');
+			return {
+				closed: deferred<EventStreamResult>().promise,
+				close: vi.fn(),
+				cursor: () => undefined
+			};
+		});
+
+		const scheduled: (() => void)[] = [];
+		const manager = createEventStreamManager(
+			{ open } as unknown as ReturnType<typeof createEventStreamClient>,
+			{
+				isSignedIn: () => true,
+				isDisposed: () => false,
+				authEnabled: () => true,
+				currentRecord: () => RECORD_1,
+				recoverRotatedProof: vi.fn()
+			},
+			(fn) => {
+				scheduled.push(fn);
+				return scheduled.length as unknown as ReturnType<typeof setTimeout>;
+			},
+			vi.fn()
+		);
+
+		expect(() => manager.subscribe(SUBS, {})).not.toThrow();
+		expect(scheduled).toHaveLength(1);
+
+		expect(() => scheduled[0]()).not.toThrow();
+		expect(calls).toHaveLength(2);
+	});
+
 	it('recovers rotated proof on 401 and does not reconnect on session_ended', async () => {
 		let current: SessionRecord = RECORD_1;
 		const first = deferred<EventStreamResult>();

@@ -1,7 +1,7 @@
 //! `agentic-org domain` host operations (`enable`, `disable`, `status`, `doctor`, and the
 //! hidden privileged/socket-activation entry points `_apply-root` and `_fd-holder`, ADR-0046).
 
-use std::net::{IpAddr, SocketAddr, TcpStream, ToSocketAddrs};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream, ToSocketAddrs};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -15,7 +15,9 @@ use org_host_control::local_domain::{
     LocalDomainPrepare, LocalDomainPrepareParams, LocalDomainPrepareResult, LocalDomainStatus,
     LocalDomainStatusParams, LocalDomainView,
 };
-use org_local_ingress::bootstrap::{self, DoctorCheck, InstallSpec, PlatformError, UninstallSpec};
+use org_local_ingress::bootstrap::{
+    self, DoctorCheck, InstallSpec, LocalIngressTarget, PlatformError, UninstallSpec,
+};
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, ServerName};
 use serde::Serialize;
@@ -23,7 +25,7 @@ use sha2::{Digest, Sha256};
 
 use super::account::{account_by_id, account_by_name, as_account, as_account_within, Account};
 use super::output::fail;
-use super::wire::{connect, registered_with_origin};
+use super::wire::{connect, registered_with_local_domain};
 
 const HOST_CALL_TIMEOUT: Duration = Duration::from_secs(30);
 const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
@@ -85,10 +87,144 @@ pub(crate) fn domain_service_account(
 
 struct TargetInstance {
     account: Option<Account>,
+    instance_name: Option<String>,
     instance_id: String,
     host_socket: PathBuf,
     bridge_socket: PathBuf,
     origin: String,
+    /// Verified `(loopback_ip, slot, dns_port)` persisted in `instance.json` when this instance
+    /// is currently configured on a local `.internal` domain.
+    persisted_local_slot: Option<(Ipv4Addr, u8, u16)>,
+}
+
+fn fallback_ingress_target(
+    name: Option<&str>,
+    persisted: Option<(Ipv4Addr, u8, u16)>,
+) -> LocalIngressTarget {
+    let named = name.filter(|n| *n != "default").map(str::to_owned);
+    let parsed_domain = org_local_ingress::instance_domain(named.as_deref()).ok();
+    let domain = parsed_domain
+        .clone()
+        .unwrap_or_else(|| org_local_ingress::LOCAL_DOMAIN.to_owned());
+    if let Some((ip, slot, dns_port)) = persisted {
+        return LocalIngressTarget {
+            instance_name: named,
+            domain,
+            loopback_ip: ip,
+            dns_port,
+            slot,
+        };
+    }
+    if let Some(valid_domain) = parsed_domain.as_deref() {
+        if let Some((ip, port)) = org_platform_host::local_ingress::installed_loopback_ip_and_port(
+            valid_domain,
+            named.as_deref(),
+        ) {
+            if let Some(slot) = org_local_ingress::slot_from_loopback_ip(ip) {
+                return LocalIngressTarget {
+                    instance_name: named,
+                    domain,
+                    loopback_ip: ip,
+                    dns_port: port
+                        .unwrap_or_else(|| org_local_ingress::slot_preferred_dns_port(slot)),
+                    slot,
+                };
+            }
+        }
+    }
+    let slot = if named.is_some() {
+        org_local_ingress::FIRST_NAMED_SLOT
+    } else {
+        org_local_ingress::DEFAULT_SLOT
+    };
+    LocalIngressTarget {
+        instance_name: named,
+        domain,
+        loopback_ip: org_local_ingress::slot_loopback_ip(slot),
+        dns_port: org_local_ingress::slot_preferred_dns_port(slot),
+        slot,
+    }
+}
+
+fn ingress_target_from_view(
+    name: Option<&str>,
+    view: &LocalDomainView,
+    persisted: Option<(Ipv4Addr, u8, u16)>,
+) -> LocalIngressTarget {
+    let fallback = fallback_ingress_target(name, persisted);
+    let loopback_ip = view
+        .loopback_ip
+        .as_deref()
+        .and_then(|s| s.parse::<Ipv4Addr>().ok())
+        .unwrap_or(fallback.loopback_ip);
+    let slot = org_local_ingress::slot_from_loopback_ip(loopback_ip).unwrap_or(fallback.slot);
+    let dns_port = view
+        .dns_port
+        .filter(|p| *p > 0)
+        .unwrap_or_else(|| org_local_ingress::slot_preferred_dns_port(slot));
+    let domain = if view.domain.is_empty() {
+        fallback.domain
+    } else {
+        view.domain.clone()
+    };
+    LocalIngressTarget {
+        instance_name: fallback.instance_name,
+        domain,
+        loopback_ip,
+        dns_port,
+        slot,
+    }
+}
+
+/// Resolves the verified `(loopback_ip, slot)` owned by this instance for uninstall teardown.
+/// Never guesses a slot for a named instance so offline teardown cannot remove a sibling's
+/// loopback alias or Linux dummy link.
+fn verified_uninstall_slot(
+    domain: &str,
+    instance_name: Option<&str>,
+    live_view: Option<&LocalDomainView>,
+    persisted: Option<(Ipv4Addr, u8, u16)>,
+) -> Option<(Ipv4Addr, u8)> {
+    if let Some(view) = live_view.filter(|v| v.enabled) {
+        if let Some(ip) = view
+            .loopback_ip
+            .as_deref()
+            .and_then(|s| s.parse::<Ipv4Addr>().ok())
+        {
+            if let Some(slot) = org_local_ingress::slot_from_loopback_ip(ip) {
+                return Some((ip, slot));
+            }
+        }
+    }
+    if let Some((ip, slot, _)) = persisted {
+        return Some((ip, slot));
+    }
+    if let Some((ip, _)) =
+        org_platform_host::local_ingress::installed_loopback_ip_and_port(domain, instance_name)
+    {
+        if let Some(slot) = org_local_ingress::slot_from_loopback_ip(ip) {
+            return Some((ip, slot));
+        }
+    }
+    if instance_name.is_none() {
+        return Some((
+            org_local_ingress::LOOPBACK_IP,
+            org_local_ingress::DEFAULT_SLOT,
+        ));
+    }
+    None
+}
+
+fn to_platform_target(
+    t: &LocalIngressTarget,
+) -> org_platform_host::local_ingress::LocalIngressTarget {
+    org_platform_host::local_ingress::LocalIngressTarget {
+        instance_name: t.instance_name.clone(),
+        domain: t.domain.clone(),
+        loopback_ip: t.loopback_ip,
+        dns_port: t.dns_port,
+        slot: t.slot,
+    }
 }
 
 fn resolve_target(name: Option<&str>, user: Option<&str>) -> Result<TargetInstance, HostCliError> {
@@ -104,16 +240,25 @@ fn resolve_target(name: Option<&str>, user: Option<&str>) -> Result<TargetInstan
     let found = match account {
         Some(acct) => as_account(acct, || {
             let paths = org_host::human::paths(name)?;
-            registered_with_origin(&paths, name)
+            registered_with_local_domain(&paths, name)
         }),
         None => {
             let paths = org_host::human::paths(name)?;
-            registered_with_origin(&paths, name)
+            registered_with_local_domain(&paths, name)
         }
     }
     .map_err(|msg| HostCliError::runtime(org_host::host_log::untrusted(&msg)))?;
 
-    let (_record, instance_id, host_socket, origin) = found;
+    let (_record, instance_id, host_socket, origin, browser, saved_dns_port) = found;
+    let persisted_local_slot = browser.filter(|l| l.is_local_domain()).and_then(|l| {
+        let IpAddr::V4(ip) = l.address() else {
+            return None;
+        };
+        let slot = org_local_ingress::slot_from_loopback_ip(ip)?;
+        let dns_port =
+            saved_dns_port.unwrap_or_else(|| org_local_ingress::slot_preferred_dns_port(slot));
+        Some((ip, slot, dns_port))
+    });
     let runtime_dir = host_socket
         .parent()
         .unwrap_or_else(|| Path::new("/"))
@@ -121,10 +266,12 @@ fn resolve_target(name: Option<&str>, user: Option<&str>) -> Result<TargetInstan
     let bridge_socket = runtime_dir.join(org_local_ingress::FD_BRIDGE_SOCKET_NAME);
     Ok(TargetInstance {
         account,
+        instance_name: name.filter(|n| *n != "default").map(str::to_owned),
         instance_id,
         host_socket,
         bridge_socket,
         origin: origin.as_str().to_owned(),
+        persisted_local_slot,
     })
 }
 
@@ -226,8 +373,10 @@ pub fn domain_status(
 }
 
 fn offline_status_view(target: &TargetInstance, offline_reason: String) -> LocalDomainView {
+    let ingress =
+        fallback_ingress_target(target.instance_name.as_deref(), target.persisted_local_slot);
     let mut issues = vec![format!("host service unreachable: {offline_reason}")];
-    let os = match bootstrap::status(&HostOsPlatform, &target.bridge_socket) {
+    let os = match bootstrap::status(&HostOsPlatform, &ingress, &target.bridge_socket) {
         Ok(st) => st,
         Err(err) => {
             issues.push(err.to_string());
@@ -243,9 +392,11 @@ fn offline_status_view(target: &TargetInstance, offline_reason: String) -> Local
     };
     LocalDomainView {
         enabled: false,
-        domain: org_local_ingress::LOCAL_DOMAIN.to_owned(),
-        origin: org_local_ingress::LOCAL_ORIGIN.to_owned(),
+        domain: ingress.domain.clone(),
+        origin: org_local_ingress::origin_for_domain(&ingress.domain),
         active_origin: target.origin.clone(),
+        loopback_ip: Some(ingress.loopback_ip.to_string()),
+        dns_port: Some(ingress.dns_port),
         dns_running: false,
         redirect_http_active: false,
         redirect_legacy_port: None,
@@ -282,6 +433,10 @@ pub fn domain_enable(
     let agentic_org_bin = std::env::current_exe()
         .and_then(|p| p.canonicalize())
         .map_err(|err| HostCliError::runtime(format!("locating agentic-org: {err}")))?;
+    let loopback_ip = prepared
+        .loopback_ip
+        .parse::<Ipv4Addr>()
+        .map_err(|err| HostCliError::runtime(format!("invalid loopback IP from host: {err}")))?;
     let spec = InstallSpec {
         ca_cert_pem: prepared.ca_cert_pem,
         target_user: prepared.target_user,
@@ -289,6 +444,10 @@ pub fn domain_enable(
         agentic_org_bin,
         bridge_socket_path: PathBuf::from(&prepared.bridge_socket_path),
         instance_name: name.filter(|n| *n != "default").map(str::to_owned),
+        domain: prepared.domain,
+        loopback_ip,
+        dns_port: prepared.dns_port,
+        slot: prepared.slot,
     };
     match bootstrap::enable(&HostOsPlatform, &spec) {
         Ok(_) => {}
@@ -329,6 +488,21 @@ pub fn domain_disable(
     user: Option<&str>,
 ) -> Result<LocalDomainView, HostCliError> {
     let target = resolve_target(name, user)?;
+    let live_view = match call_host_if_reachable(&target, name, |wire| {
+        wire.call::<LocalDomainStatus>(&LocalDomainStatusParams {}, None)
+            .map_err(|err| HostCliError::runtime(fail("reading local-domain status", err)))
+    }) {
+        HostCallOutcome::Answered(Ok(view)) => Some(view),
+        _ => None,
+    };
+    let domain = org_local_ingress::instance_domain(target.instance_name.as_deref())
+        .map_err(HostCliError::usage)?;
+    let verified_slot = verified_uninstall_slot(
+        &domain,
+        target.instance_name.as_deref(),
+        live_view.as_ref(),
+        target.persisted_local_slot,
+    );
     let host_was_live =
         classify_disable_host_outcome(call_host_if_reachable(&target, name, |wire| {
             wire.call::<LocalDomainDisable>(
@@ -341,7 +515,10 @@ pub fn domain_disable(
         }))?;
     let spec = UninstallSpec {
         bridge_socket_path: target.bridge_socket.clone(),
-        instance_name: name.filter(|n| *n != "default").map(str::to_owned),
+        instance_name: target.instance_name.clone(),
+        domain,
+        loopback_ip: verified_slot.map(|(ip, _)| ip),
+        slot: verified_slot.map(|(_, slot)| slot),
     };
     match bootstrap::disable(&HostOsPlatform, &spec) {
         Ok(()) => {}
@@ -385,47 +562,60 @@ pub fn domain_doctor(
     user: Option<&str>,
 ) -> Result<DomainDoctorReport, HostCliError> {
     let instance_label = name.unwrap_or("default").to_owned();
-    let bridge_socket = resolve_target(name, user)
-        .map(|t| t.bridge_socket)
-        .unwrap_or_else(|_| PathBuf::from(org_local_ingress::FD_BRIDGE_SOCKET_NAME));
+    let resolved = resolve_target(name, user).ok();
+    let bridge_socket = resolved
+        .as_ref()
+        .map(|t| t.bridge_socket.clone())
+        .unwrap_or_else(|| PathBuf::from(org_local_ingress::FD_BRIDGE_SOCKET_NAME));
+    let persisted_slot = resolved.as_ref().and_then(|t| t.persisted_local_slot);
+    let ingress_target = resolved
+        .as_ref()
+        .and_then(|t| {
+            match call_host_if_reachable(t, name, |wire| {
+                wire.call::<LocalDomainStatus>(&LocalDomainStatusParams {}, None)
+                    .map_err(|err| HostCliError::runtime(fail("reading local-domain status", err)))
+            }) {
+                HostCallOutcome::Answered(Ok(view)) => {
+                    Some(ingress_target_from_view(name, &view, persisted_slot))
+                }
+                _ => None,
+            }
+        })
+        .unwrap_or_else(|| fallback_ingress_target(name, persisted_slot));
 
-    let mut report = bootstrap::doctor(&HostOsPlatform, &bridge_socket);
-    report.checks.push(check_dns_responder());
-    report.checks.push(check_system_dns_resolution());
-    report.checks.push(check_live_tls_handshake());
+    let mut report = bootstrap::doctor(&HostOsPlatform, &ingress_target, &bridge_socket);
+    report.checks.push(check_dns_responder(&ingress_target));
+    report
+        .checks
+        .push(check_system_dns_resolution(&ingress_target));
+    report
+        .checks
+        .push(check_live_tls_handshake(&ingress_target));
 
     let ok = report.checks.iter().all(|c| c.ok);
     Ok(DomainDoctorReport {
         instance: instance_label,
-        domain: org_local_ingress::LOCAL_DOMAIN.to_owned(),
-        origin: org_local_ingress::LOCAL_ORIGIN.to_owned(),
+        origin: org_local_ingress::origin_for_domain(&ingress_target.domain),
+        domain: ingress_target.domain,
         ok,
         checks: report.checks,
     })
 }
 
-fn check_dns_responder() -> DoctorCheck {
-    let addr = org_local_ingress::dns_listen_addr();
-    match org_local_ingress::dns::probe_a_record(
-        addr,
-        org_local_ingress::LOCAL_DOMAIN,
-        PROBE_TIMEOUT,
-    ) {
-        Ok(ip) if ip == org_local_ingress::LOOPBACK_IP => DoctorCheck {
+fn check_dns_responder(target: &LocalIngressTarget) -> DoctorCheck {
+    let addr = SocketAddr::new(IpAddr::V4(target.loopback_ip), target.dns_port);
+    match org_local_ingress::dns::probe_a_record(addr, &target.domain, PROBE_TIMEOUT) {
+        Ok(ip) if ip == target.loopback_ip => DoctorCheck {
             name: "dns_responder".to_owned(),
             ok: true,
-            detail: format!(
-                "{addr} resolved {} -> {ip}",
-                org_local_ingress::LOCAL_DOMAIN
-            ),
+            detail: format!("{addr} resolved {} -> {ip}", target.domain),
         },
         Ok(ip) => DoctorCheck {
             name: "dns_responder".to_owned(),
             ok: false,
             detail: format!(
                 "{addr} resolved {} to unexpected IP {ip} (expected {})",
-                org_local_ingress::LOCAL_DOMAIN,
-                org_local_ingress::LOOPBACK_IP
+                target.domain, target.loopback_ip
             ),
         },
         Err(err) => DoctorCheck {
@@ -436,23 +626,17 @@ fn check_dns_responder() -> DoctorCheck {
     }
 }
 
-fn check_system_dns_resolution() -> DoctorCheck {
-    let expected = IpAddr::V4(org_local_ingress::LOOPBACK_IP);
-    let target = (
-        org_local_ingress::LOCAL_DOMAIN,
-        org_local_ingress::HTTPS_PORT,
-    );
-    match target.to_socket_addrs() {
+fn check_system_dns_resolution(target: &LocalIngressTarget) -> DoctorCheck {
+    let expected = IpAddr::V4(target.loopback_ip);
+    let lookup = (target.domain.as_str(), org_local_ingress::HTTPS_PORT);
+    match lookup.to_socket_addrs() {
         Ok(addrs) => {
             let ips: Vec<IpAddr> = addrs.map(|a| a.ip()).collect();
             if ips.contains(&expected) {
                 DoctorCheck {
                     name: "dns_resolution".to_owned(),
                     ok: true,
-                    detail: format!(
-                        "OS resolver resolved {} -> {expected}",
-                        org_local_ingress::LOCAL_DOMAIN
-                    ),
+                    detail: format!("OS resolver resolved {} -> {expected}", target.domain),
                 }
             } else {
                 DoctorCheck {
@@ -460,7 +644,7 @@ fn check_system_dns_resolution() -> DoctorCheck {
                     ok: false,
                     detail: format!(
                         "OS resolver returned {ips:?} for {} (expected {expected})",
-                        org_local_ingress::LOCAL_DOMAIN
+                        target.domain
                     ),
                 }
             }
@@ -468,16 +652,15 @@ fn check_system_dns_resolution() -> DoctorCheck {
         Err(err) => DoctorCheck {
             name: "dns_resolution".to_owned(),
             ok: false,
-            detail: format!(
-                "OS resolver could not resolve {}: {err}",
-                org_local_ingress::LOCAL_DOMAIN
-            ),
+            detail: format!("OS resolver could not resolve {}: {err}", target.domain),
         },
     }
 }
 
-fn check_live_tls_handshake() -> DoctorCheck {
-    let Some(ca_pem) = org_platform_host::local_ingress::installed_ca_cert_pem() else {
+fn check_live_tls_handshake(target: &LocalIngressTarget) -> DoctorCheck {
+    let platform_target = to_platform_target(target);
+    let Some(ca_pem) = org_platform_host::local_ingress::installed_ca_cert_pem(&platform_target)
+    else {
         return DoctorCheck {
             name: "tls_handshake".to_owned(),
             ok: false,
@@ -487,21 +670,16 @@ fn check_live_tls_handshake() -> DoctorCheck {
         };
     };
     let addr = SocketAddr::new(
-        IpAddr::V4(org_local_ingress::LOOPBACK_IP),
+        IpAddr::V4(target.loopback_ip),
         org_local_ingress::HTTPS_PORT,
     );
-    match probe_tls_handshake(
-        addr,
-        org_local_ingress::LOCAL_DOMAIN,
-        &ca_pem,
-        PROBE_TIMEOUT,
-    ) {
+    match probe_tls_handshake(addr, &target.domain, &ca_pem, PROBE_TIMEOUT) {
         Ok(fp) => DoctorCheck {
             name: "tls_handshake".to_owned(),
             ok: true,
             detail: format!(
                 "verified TLS handshake to {addr} (SNI={}, leaf sha256={fp})",
-                org_local_ingress::LOCAL_DOMAIN
+                target.domain
             ),
         },
         Err(err) => DoctorCheck {

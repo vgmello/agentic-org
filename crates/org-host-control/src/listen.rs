@@ -186,25 +186,41 @@ impl ListenConfig {
     /// Constructs the canonical Tier-2 local-domain HTTPS [`ListenConfig`]
     /// (`127.0.0.2:443`, `https://agentic-org.internal`).
     pub fn local_domain(hsts: Hsts) -> Self {
-        let origin = ListenOrigin::parse("https://agentic-org.internal")
-            .expect("canonical local domain origin is valid");
-        Self {
-            address: IpAddr::V4(Self::LOCAL_DOMAIN_IP),
+        Self::local_domain_for(Self::LOCAL_DOMAIN_HOST, Self::LOCAL_DOMAIN_IP, hsts)
+            .expect("canonical local domain config is valid")
+    }
+
+    /// Constructs a Tier-2 local-domain HTTPS [`ListenConfig`] for either the default instance
+    /// (`agentic-org.internal` on `127.0.0.2`) or a named instance (`<name>.agentic-org.internal`
+    /// on `127.0.0.<n>`, `n >= 2`).
+    pub fn local_domain_for(
+        domain: &str,
+        ip: Ipv4Addr,
+        hsts: Hsts,
+    ) -> Result<Self, InvalidListenConfig> {
+        if !is_valid_local_domain_host(domain) || !is_local_domain_loopback_ip(ip) {
+            return Err(InvalidListenConfig::Origin(OriginError::InvalidHost));
+        }
+        let origin = ListenOrigin::parse(&format!("https://{domain}"))
+            .map_err(InvalidListenConfig::Origin)?;
+        Ok(Self {
+            address: IpAddr::V4(ip),
             port: 443,
             scheme: ListenMode::Https,
             origin,
             hsts,
-        }
+        })
     }
 
-    /// Whether this listener is strictly the Tier-2 loopback local domain
-    /// (`https://agentic-org.internal` bound on `127.0.0.2:443`).
+    /// Whether this listener is strictly a Tier-2 loopback local domain
+    /// (`https://agentic-org.internal` or `https://<name>.agentic-org.internal` bound on
+    /// `127.0.0.<n>:443` with `n >= 2`).
     pub fn is_local_domain(&self) -> bool {
         self.scheme == ListenMode::Https
-            && self.address == IpAddr::V4(Self::LOCAL_DOMAIN_IP)
+            && matches!(self.address, IpAddr::V4(ip) if is_local_domain_loopback_ip(ip))
             && self.port == 443
             && self.origin.port() == 443
-            && matches!(self.origin.host(), OriginHost::Domain(d) if d == Self::LOCAL_DOMAIN_HOST)
+            && matches!(self.origin.host(), OriginHost::Domain(d) if is_valid_local_domain_host(d))
     }
 
     /// Single choke-point deciding whether local authless mode (ADR-0034 / ADR-0046) may be
@@ -223,6 +239,25 @@ impl ListenConfig {
         }
     }
 
+    /// Whether this origin is strictly a Tier-2 local HTTPS domain (`https://agentic-org.internal`
+    /// or `https://<name>.agentic-org.internal` on port 443).
+    pub fn is_local_domain_origin(origin: &ListenOrigin) -> bool {
+        origin.port() == 443
+            && origin.as_str().starts_with("https://")
+            && matches!(origin.host(), OriginHost::Domain(d) if is_valid_local_domain_host(d))
+    }
+
+    /// Returns the local domain hostname when `origin` is a Tier-2 local HTTPS domain.
+    pub fn local_domain_host(origin: &ListenOrigin) -> Option<&str> {
+        if !Self::is_local_domain_origin(origin) {
+            return None;
+        }
+        match origin.host() {
+            OriginHost::Domain(d) => Some(d.as_str()),
+            _ => None,
+        }
+    }
+
     /// The configuration as it is stored.
     pub fn to_stored(&self) -> StoredListenConfig {
         StoredListenConfig {
@@ -233,6 +268,36 @@ impl ListenConfig {
             hsts: Some(Stored::Value(self.hsts.as_str().to_owned())),
         }
     }
+}
+
+fn is_local_domain_loopback_ip(ip: Ipv4Addr) -> bool {
+    let octets = ip.octets();
+    octets[0] == 127 && octets[1] == 0 && octets[2] == 0 && (2..=254).contains(&octets[3])
+}
+
+fn is_valid_local_domain_host(host: &str) -> bool {
+    if host == ListenConfig::LOCAL_DOMAIN_HOST {
+        return true;
+    }
+    let Some(label) = host.strip_suffix(".agentic-org.internal") else {
+        return false;
+    };
+    !label.is_empty()
+        && label.len() <= 63
+        && !label.contains('.')
+        && label != "apps"
+        && label != "default"
+        && label
+            .as_bytes()
+            .first()
+            .is_some_and(u8::is_ascii_alphanumeric)
+        && label
+            .as_bytes()
+            .last()
+            .is_some_and(u8::is_ascii_alphanumeric)
+        && label
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
 impl Serialize for ListenConfig {

@@ -111,6 +111,8 @@
   {"method":"member.agent_readiness","policy":"serve"},
   {"method":"member.agent_set_status","policy":"serve"},
   {"method":"member.agent_update","policy":"serve"},
+  {"method":"member.conversation_export","policy":"serve"},
+  {"method":"member.conversation_import","policy":"serve"},
   {"method":"member.external_approve","policy":"serve"},
   {"method":"member.external_bind","policy":"serve"},
   {"method":"member.external_pending","policy":"serve"},

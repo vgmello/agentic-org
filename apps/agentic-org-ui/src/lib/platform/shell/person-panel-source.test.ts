@@ -132,7 +132,7 @@ describe('personPanelDataSource', () => {
 		const controller = new AbortController();
 		const result = await personPanelDataSource.loadMember('org-1', 'rowan', controller.signal);
 
-		expect(profileMock).toHaveBeenCalledWith('org-1', 'rowan', controller.signal);
+		expect(profileMock).toHaveBeenCalledWith('org-1', 'rowan', controller.signal, undefined);
 		expect(queueMock).toHaveBeenCalledTimes(1);
 		expect(queueMock).toHaveBeenCalledWith('org-1', { kind: 'organization' }, controller.signal);
 		expect(result.error).toBeUndefined();

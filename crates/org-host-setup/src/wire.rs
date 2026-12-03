@@ -162,25 +162,58 @@ pub fn registered_with_origin(
     ),
     String,
 > {
+    let (record, id, socket, origin, _, _) = registered_with_local_domain(paths, name)?;
+    Ok((record, id, socket, origin))
+}
+
+/// Like [`registered_with_origin`], also returning the persisted active `ListenConfig` and
+/// embedded local-domain DNS port from `instance.json` so offline `domain status|disable|doctor`
+/// commands always read the exact persisted slot rather than guessing.
+#[allow(
+    clippy::type_complexity,
+    reason = "internal tuple unpack in domain_command"
+)]
+pub(super) fn registered_with_local_domain(
+    paths: &Paths,
+    name: Option<&str>,
+) -> Result<
+    (
+        Record,
+        String,
+        PathBuf,
+        org_host_control::listen::ListenOrigin,
+        Option<org_host_control::listen::ListenConfig>,
+        Option<u16>,
+    ),
+    String,
+> {
     let record =
         Journal::snapshot(&paths.base, name).map_err(|e| fail("reading the setup record", e))?;
     let registry = Registry::open(&paths.locator, &paths.user_temp)
         .map_err(|e| fail("opening the instance locator", e))?;
     // A service that is just starting holds the locator's lock for a moment (it reserves
     // its instance again): the registry waits for it rather than failing.
-    let (id, temp, browser) = registry
-        .locate_with_browser(name, &record.input.root)
+    let (id, temp, browser, dns_port) = registry
+        .locate_with_local_domain(name, &record.input.root)
         .map_err(|e| fail("locating the instance", e))?;
     if record.instance_id.as_deref() != Some(id.as_str()) {
         return Err("the instance is not the one setup recorded; run agentic-org setup".into());
     }
     let origin = browser
+        .as_ref()
         .filter(|active| {
             org_host::browser_listener::browser_matches_setup(active, &record.input.listen)
         })
         .map(|active| active.origin().clone())
         .unwrap_or_else(|| record.input.listen.origin().clone());
-    Ok((record, id, temp.join("host.sock"), origin))
+    Ok((
+        record,
+        id,
+        temp.join("host.sock"),
+        origin,
+        browser,
+        dns_port,
+    ))
 }
 
 /// `work` on a thread of its own, waited for until `limit` has passed: then this returns,

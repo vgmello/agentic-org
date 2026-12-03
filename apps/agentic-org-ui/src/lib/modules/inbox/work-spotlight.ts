@@ -51,7 +51,8 @@ export interface SpotlightDecision {
 	backgroundContext: string;
 	auditChecks: string[];
 	risk?: SpotlightCell;
-	impact: SpotlightCell;
+	/** Only present when the source carries it; inbox items have no wire impact field. */
+	impact?: SpotlightCell;
 	proof: SpotlightCell;
 	primaryAction: SpotlightPrimaryAction;
 	secondaryAction?: SpotlightSecondaryAction;

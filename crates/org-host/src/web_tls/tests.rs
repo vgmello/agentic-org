@@ -632,13 +632,20 @@ fn ensure_local_ca_is_idempotent_and_verify_expected_fails_closed_without_mintin
     let now = wall();
 
     // First call mints CA #1 and persists the Source::LocalCa leaf+CA chain immediately.
-    let (ca1_pem, ca1_fp) = ensure_local_ca(&*f.db, &*f.secrets, now).unwrap();
+    let (ca1_pem, ca1_fp) =
+        ensure_local_ca(&*f.db, &*f.secrets, org_local_ingress::LOCAL_DOMAIN, now).unwrap();
     let ca1_display = Fingerprint(ca1_fp).to_string();
     let stored_after_prepare = f.stored();
     assert_eq!(stored_after_prepare.source, Source::LocalCa);
 
     // Repeated calls return the EXACT same CA PEM and fingerprint (zero second CA minted).
-    let (ca2_pem, ca2_fp) = ensure_local_ca(&*f.db, &*f.secrets, now + 5).unwrap();
+    let (ca2_pem, ca2_fp) = ensure_local_ca(
+        &*f.db,
+        &*f.secrets,
+        org_local_ingress::LOCAL_DOMAIN,
+        now + 5,
+    )
+    .unwrap();
     assert_eq!(ca2_fp, ca1_fp);
     assert_eq!(ca2_pem, ca1_pem);
     let ca_secret_count = f
@@ -667,7 +674,15 @@ fn ensure_local_ca_is_idempotent_and_verify_expected_fails_closed_without_mintin
     assert_eq!(ca_secret_count_after, 1);
 
     // Served leaf verifies under the prepared CA PEM via rustls/webpki.
-    ensure_local_ca_leaf_valid(&*f.db, &*f.secrets, &verified_pem, &verified_fp, now).unwrap();
+    ensure_local_ca_leaf_valid(
+        &*f.db,
+        &*f.secrets,
+        &verified_pem,
+        &verified_fp,
+        org_local_ingress::LOCAL_DOMAIN,
+        now,
+    )
+    .unwrap();
     let local = origin(org_local_ingress::LOCAL_ORIGIN);
     let tls = f.start(&local, None, now).unwrap();
     let (served_chain, _) = tls.fetch().unwrap();

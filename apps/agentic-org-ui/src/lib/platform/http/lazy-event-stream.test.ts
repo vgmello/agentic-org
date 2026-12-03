@@ -21,6 +21,40 @@ describe('createLazyEventStreamClient', () => {
 		expect(handle.cursor(scope, 'organization')).toBeUndefined();
 	});
 
+	it('retries the transport import on the next open after a failed load', async () => {
+		let loads = 0;
+		vi.resetModules();
+		vi.doMock('./events', async (importOriginal) => {
+			loads += 1;
+			if (loads === 1) throw new Error('chunk load failed');
+			return importOriginal();
+		});
+		try {
+			const { createLazyEventStreamClient: create } = await import('./lazy-event-stream');
+			const fetch = vi.fn<typeof globalThis.fetch>(
+				(_url, init) =>
+					new Promise((_resolve, reject) =>
+						init?.signal?.addEventListener('abort', () => reject(init.signal?.reason))
+					)
+			);
+			const client = create({ origin: 'http://localhost', fetch });
+			const request = { subscriptions: [{ scope, feed: 'organization' as const }], authless: true };
+
+			await expect(client.open(request).closed).rejects.toThrow();
+			expect(fetch).not.toHaveBeenCalled();
+			expect(loads).toBe(1);
+
+			const retry = client.open(request);
+			await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
+			expect(loads).toBe(2);
+			retry.close();
+			await expect(retry.closed).resolves.toMatchObject({ reason: 'aborted' });
+		} finally {
+			vi.doUnmock('./events');
+			vi.resetModules();
+		}
+	});
+
 	it('opens the stream once the transport loads and closes it', async () => {
 		const fetch = vi.fn<typeof globalThis.fetch>(
 			(_url, init) =>

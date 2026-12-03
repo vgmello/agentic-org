@@ -431,6 +431,20 @@ impl SessionManager {
         for other in &sibling_ids {
             push_glob_pattern(out, &agents_root.join(other));
         }
+        // Any other directory in `agents/` stays masked. Files are skipped: a mask bound to a
+        // file that later vanishes fails every `bwrap` call (TASK-333.73).
+        if let Ok(entries) = std::fs::read_dir(&agents_root) {
+            for entry in entries.flatten() {
+                let name = entry.file_name();
+                let name = name.to_string_lossy();
+                if entry.file_type().is_ok_and(|t| t.is_dir())
+                    && self_employee_id != Some(&*name)
+                    && !sibling_ids.contains(&*name)
+                {
+                    push_exact_pattern(out, &entry.path());
+                }
+            }
+        }
         // `host.sock`, `r/` and `t/` sit in the runtime folder, beside (never inside) the office
         // sockets folder `o/` that holds the office socket.
         if let Some(runtime) = crate::host_auth::office_runtime_dir(&self.config.office_socket) {
@@ -501,6 +515,16 @@ pub(super) fn resolve_employee_team_chain_and_ids_in_office(
     Some((chain, all_team_ids))
 }
 
+/// The employee ID an `agents/` entry is the folder of: a real (unfollowed) directory with a
+/// UUIDv7 name. Runtimes leave other entries there, such as Claude's `.mcp.json` (TASK-333.73).
+pub(super) fn agent_dir_name(entry: &std::fs::DirEntry) -> std::io::Result<Option<String>> {
+    let name = entry.file_name();
+    let Some(name) = name.to_str().filter(|n| org_proto::is_uuid_v7(n)) else {
+        return Ok(None);
+    };
+    Ok(entry.file_type()?.is_dir().then(|| name.to_owned()))
+}
+
 pub(super) fn collect_sibling_agent_ids_in_office(
     office: &org_office::Office,
     agents_root: &Path,
@@ -508,11 +532,11 @@ pub(super) fn collect_sibling_agent_ids_in_office(
 ) -> std::collections::BTreeSet<String> {
     let mut ids = std::collections::BTreeSet::new();
     if let Ok(entries) = std::fs::read_dir(agents_root) {
-        for entry in entries.flatten() {
-            if let Some(name) = entry.file_name().to_str() {
-                ids.insert(name.to_owned());
-            }
-        }
+        ids.extend(
+            entries
+                .flatten()
+                .filter_map(|e| agent_dir_name(&e).ok().flatten()),
+        );
     }
     if let Ok(employees) = office.list_employees() {
         for emp in employees {

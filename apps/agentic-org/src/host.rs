@@ -85,6 +85,7 @@ fn apply(
         terminal: false,
         development_keys,
         configuration: Some(configuration),
+        remote_bind: None,
         federation: None,
     };
     org_host_setup::run(&platform, request, out)
