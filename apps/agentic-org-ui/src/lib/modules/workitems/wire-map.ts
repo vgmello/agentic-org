@@ -89,7 +89,9 @@ export function mapSeverity(raw: string | null | undefined): Severity | null {
 }
 
 export function mapResolution(raw: string | null | undefined): Resolution | null {
-	return raw && VALID_RESOLUTIONS.has(raw as Resolution) ? (raw as Resolution) : null;
+	// The office matches resolution words case-insensitively (`tasks/features/transition.rs`).
+	const word = raw?.trim().toLowerCase();
+	return word && VALID_RESOLUTIONS.has(word as Resolution) ? (word as Resolution) : null;
 }
 
 export function mapEmployeeRef(

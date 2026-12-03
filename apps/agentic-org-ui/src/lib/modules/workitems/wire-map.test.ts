@@ -49,6 +49,6 @@ describe('task Output', () => {
 				}
 			]).completion
 		).toMatchObject({ text: 'branch is v1-probe', at: '2026-12-03T09:00:00Z', by: { id: 'a2' } });
-		expect(closed({ resolution: 'completed' }).completion).toBeNull();
+		expect(closed({ resolution: 'Completed' }).completion).toBeNull();
 	});
 });
