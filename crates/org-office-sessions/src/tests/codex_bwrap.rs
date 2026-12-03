@@ -33,10 +33,11 @@ struct CodexBwrapFixture {
 impl CodexBwrapFixture {
     fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let home = dir.path().join("home");
-        let rt_dir = dir.path().join("rt");
-        let tmp_dir = dir.path().join("tmp");
-        let existing_secret = dir.path().join("existing-secret");
+        let base = dir.path().canonicalize().unwrap();
+        let home = base.join("home");
+        let rt_dir = base.join("rt");
+        let tmp_dir = base.join("tmp");
+        let existing_secret = base.join("existing-secret");
         fs::create_dir_all(&home).unwrap();
         fs::create_dir_all(&rt_dir).unwrap();
         fs::create_dir_all(&tmp_dir).unwrap();
@@ -353,7 +354,7 @@ fn task333_92_codex_bwrap_pruning_preserves_capability_gates_and_fail_closed_den
         );
     }
 
-    // 5. Unsandboxed specs never prune and fail closed (shell disabled, read-only).
+    // 6. Unsandboxed specs never prune and fail closed (shell disabled, read-only).
     let mut unsandboxed_spec = fx.spec(
         "codex",
         false,
@@ -375,7 +376,7 @@ fn task333_92_codex_bwrap_pruning_preserves_capability_gates_and_fail_closed_den
         .iter()
         .any(|a| a == "sandbox_mode=\"read-only\""));
 
-    // 6. Default LinuxBwrap plan (Claude) still narrows allowlist and AcceptEdits -> Ask.
+    // 7. Default LinuxBwrap plan (Claude) still narrows allowlist and AcceptEdits -> Ask.
     let mut claude_spec = fx.spec(
         "claude",
         true,
@@ -389,4 +390,183 @@ fn task333_92_codex_bwrap_pruning_preserves_capability_gates_and_fail_closed_den
     sandbox.adapt_session_spec(&SandboxPlan::linux_bwrap(BTreeSet::new()), &mut claude_spec);
     assert!(claude_spec.policy.allow.is_empty());
     assert_eq!(claude_spec.permission_mode, PermissionMode::Ask);
+}
+
+#[test]
+fn task333_93_bwrap_pruning_canonicalizes_symlinked_ancestors_without_following_leaf_links() {
+    let fx = CodexBwrapFixture::new();
+    let base = fx.home.parent().unwrap();
+    let real_run = base.join("real-run");
+    let linked_var_run = base.join("linked-var-run");
+    fs::create_dir_all(real_run.join("dbus")).unwrap();
+    let real_docker = real_run.join("docker.sock");
+    let real_dbus = real_run.join("dbus/system_bus_socket");
+    fs::write(&real_docker, b"").unwrap();
+    fs::write(&real_dbus, b"").unwrap();
+    org_platform::fs::create_symlink(&real_run, &linked_var_run).unwrap();
+
+    // Leaf symlink inside `real-run` pointing elsewhere (and dangling): must stay unfollowed.
+    let leaf_link = real_run.join("dangling-leaf");
+    org_platform::fs::create_symlink(&base.join("does-not-exist-target"), &leaf_link).unwrap();
+    let linked_ancestor_leaf_link = linked_var_run.join("dangling-leaf");
+
+    let linked_docker_pat =
+        PathPattern::try_from(linked_var_run.join("docker.sock").to_str().unwrap()).unwrap();
+    let real_docker_pat = PathPattern::try_from(real_docker.to_str().unwrap()).unwrap();
+    let linked_dbus_pat = PathPattern::try_from(
+        linked_var_run
+            .join("dbus/system_bus_socket")
+            .to_str()
+            .unwrap(),
+    )
+    .unwrap();
+    let linked_dbus_dir_glob =
+        PathPattern::try_from(format!("{}/dbus/**", linked_var_run.display()).as_str()).unwrap();
+    let linked_leaf_pat =
+        PathPattern::try_from(linked_ancestor_leaf_link.to_str().unwrap()).unwrap();
+
+    let mut spec = fx.spec(
+        "codex",
+        true,
+        PermissionMode::AcceptEdits,
+        vec![
+            cap_any(ToolCapability::Edit),
+            cap_any(ToolCapability::Shell),
+        ],
+        vec![
+            Rule {
+                tool: RuleTool::try_from("*").unwrap(),
+                scope: RuleScope::Path(linked_docker_pat.clone()),
+            },
+            Rule {
+                tool: RuleTool::try_from("*").unwrap(),
+                scope: RuleScope::Path(real_docker_pat.clone()),
+            },
+            Rule {
+                tool: RuleTool::try_from("*").unwrap(),
+                scope: RuleScope::Path(linked_dbus_pat.clone()),
+            },
+            Rule {
+                tool: RuleTool::try_from("*").unwrap(),
+                scope: RuleScope::Path(linked_dbus_dir_glob.clone()),
+            },
+            Rule {
+                tool: RuleTool::try_from("*").unwrap(),
+                scope: RuleScope::Path(linked_leaf_pat.clone()),
+            },
+        ],
+    );
+    spec.sandbox.deny_read.extend([
+        linked_docker_pat.clone(),
+        real_docker_pat.clone(),
+        linked_dbus_pat.clone(),
+        linked_dbus_dir_glob,
+        linked_leaf_pat.clone(),
+    ]);
+    spec.sandbox
+        .deny_write
+        .extend([linked_docker_pat.clone(), real_docker_pat]);
+
+    let codex = org_agent_runtime_codex::CodexRuntime::new();
+    let plan = SandboxPlan::linux_bwrap(BTreeSet::new())
+        .with_narrow_policy_on_prune(!codex.host_profile().keeps_allow_on_mount_mask_prune);
+    LocalOsSandbox.adapt_session_spec(&plan, &mut spec);
+
+    let real_docker_str = real_docker.display().to_string();
+    let real_dbus_str = real_dbus.display().to_string();
+    let real_dbus_dir_str = real_run.join("dbus").display().to_string();
+    let real_leaf_str = leaf_link.display().to_string();
+    assert_eq!(
+        spec.sandbox
+            .deny_read
+            .iter()
+            .filter(|p| p.as_str() == real_docker_str)
+            .count(),
+        1,
+        "symlinked ancestor must resolve and deduplicate in deny_read: {:?}",
+        spec.sandbox.deny_read
+    );
+    assert_eq!(
+        spec.sandbox
+            .deny_write
+            .iter()
+            .filter(|p| p.as_str() == real_docker_str)
+            .count(),
+        1,
+        "symlinked ancestor must resolve and deduplicate in deny_write: {:?}",
+        spec.sandbox.deny_write
+    );
+    assert_eq!(
+        spec.policy
+            .deny
+            .iter()
+            .filter(|r| matches!(&r.scope, RuleScope::Path(p) if p.as_str() == real_docker_str))
+            .count(),
+        1,
+        "symlinked ancestor must resolve and deduplicate in policy.deny: {:?}",
+        spec.policy.deny
+    );
+    assert!(spec
+        .sandbox
+        .deny_read
+        .iter()
+        .all(|p| !p.as_str().contains("linked-var-run")));
+    assert!(spec
+        .sandbox
+        .deny_read
+        .iter()
+        .any(|p| p.as_str() == real_dbus_str));
+    assert!(spec
+        .sandbox
+        .deny_read
+        .iter()
+        .any(|p| p.as_str() == real_dbus_dir_str));
+    assert!(
+        spec.sandbox
+            .deny_read
+            .iter()
+            .any(|p| p.as_str() == real_leaf_str),
+        "leaf symlink must stay unfollowed under canonical ancestor: {:?}",
+        spec.sandbox.deny_read
+    );
+
+    // Ancestor-only normalization on `policy.deny` must still narrow allowlist/AcceptEdits
+    // fail-closed on Claude's default `LinuxBwrap` plan (`narrow_policy_on_prune = true`).
+    let mut claude_ancestor_spec = fx.spec(
+        "claude",
+        true,
+        PermissionMode::AcceptEdits,
+        vec![cap_any(ToolCapability::Read)],
+        Vec::new(),
+    );
+    claude_ancestor_spec.sandbox.deny_read.clear();
+    claude_ancestor_spec.sandbox.deny_write.clear();
+    claude_ancestor_spec.policy.deny = vec![Rule {
+        tool: RuleTool::try_from("*").unwrap(),
+        scope: RuleScope::Path(linked_docker_pat),
+    }];
+    LocalOsSandbox.adapt_session_spec(
+        &SandboxPlan::linux_bwrap(BTreeSet::new()),
+        &mut claude_ancestor_spec,
+    );
+    assert!(claude_ancestor_spec.policy.allow.is_empty());
+    assert_eq!(claude_ancestor_spec.permission_mode, PermissionMode::Ask);
+    assert!(claude_ancestor_spec
+        .policy
+        .deny
+        .iter()
+        .any(|r| matches!(&r.scope, RuleScope::Path(p) if p.as_str() == real_docker_str)));
+
+    let (launch, _) = codex.plan_session(&spec, &fx.codex_ctx()).unwrap();
+    let fs_arg = launch
+        .args
+        .iter()
+        .find(|a| a.starts_with("permissions.office.filesystem="))
+        .expect("office filesystem profile arg");
+    assert!(fs_arg.contains(&format!("\"{real_docker_str}\"=\"none\"")));
+    assert!(fs_arg.contains(&format!("\"{real_dbus_str}\"=\"none\"")));
+    assert!(fs_arg.contains(&format!("\"{real_dbus_dir_str}\"=\"none\"")));
+    assert!(fs_arg.contains(&format!("\"{real_leaf_str}\"=\"none\"")));
+    assert!(!fs_arg.contains("linked-var-run"));
+    assert!(!fs_arg.contains("does-not-exist-target"));
 }
