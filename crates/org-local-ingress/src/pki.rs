@@ -87,12 +87,21 @@ pub fn ca_secret_name(ca_fingerprint: &[u8; 32]) -> String {
 
 /// Mints a new ECDSA P-256 Local Root CA with critical RFC 5280 Name Constraints restricting it
 /// strictly to `agentic-org.internal` (and descendants) with all IPv4/IPv6 ranges excluded.
+/// Mints a new ECDSA P-256 Local Root CA constrained strictly to `agentic-org.internal`.
 pub fn mint_local_ca(now_unix: i64) -> Result<LocalCa, String> {
+    mint_local_ca_for_domain(LOCAL_DOMAIN, now_unix)
+}
+
+/// Mints a new ECDSA P-256 Local Root CA whose X.509 Name Constraints permit ONLY `domain`
+/// (`agentic-org.internal` for `default`, or `<name>.agentic-org.internal` for a named instance)
+/// so sibling instances' CAs are cryptographically isolated from each other and from `default`.
+pub fn mint_local_ca_for_domain(domain: &str, now_unix: i64) -> Result<LocalCa, String> {
     let ca_key =
         KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).map_err(rcgen_err("ca key"))?;
     let not_before = now_unix - BACKDATED_SECS;
     let not_after = not_before + CA_VALIDITY_DAYS * DAY_SECS;
-    let params = build_ca_params(not_before, not_after, random_serial()?, None)?;
+    let cn = ca_common_name_for_domain(domain);
+    let params = build_ca_params(domain, &cn, not_before, not_after, random_serial()?, None)?;
     let cert = params
         .self_signed(&ca_key)
         .map_err(rcgen_err("signing ca"))?;
@@ -104,6 +113,13 @@ pub fn mint_local_ca(now_unix: i64) -> Result<LocalCa, String> {
         key_pem,
         fingerprint,
     })
+}
+
+fn ca_common_name_for_domain(domain: &str) -> String {
+    match domain.strip_suffix(".agentic-org.internal") {
+        Some(slug) if !slug.is_empty() => format!("{CA_COMMON_NAME} ({slug})"),
+        _ => CA_COMMON_NAME.to_owned(),
+    }
 }
 
 /// Returns the 3 DNS SANs covered by a Local-CA-issued leaf for `domain`:
@@ -246,6 +262,8 @@ fn sign_leaf_with_key(
 }
 
 fn build_ca_params(
+    domain: &str,
+    common_name: &str,
     not_before: i64,
     not_after: i64,
     serial: SerialNumber,
@@ -253,7 +271,7 @@ fn build_ca_params(
 ) -> Result<CertificateParams, String> {
     let mut params = CertificateParams::default();
     let mut dn = DistinguishedName::new();
-    dn.push(DnType::CommonName, CA_COMMON_NAME);
+    dn.push(DnType::CommonName, common_name);
     params.distinguished_name = dn;
     params.not_before = unix_to_offset(not_before)?;
     params.not_after = unix_to_offset(not_after)?;
@@ -262,7 +280,7 @@ fn build_ca_params(
     params.key_usages = vec![KeyUsagePurpose::KeyCertSign, KeyUsagePurpose::CrlSign];
     // RFC 5280 §4.2.1.10: DNS name constraints carry NO leading dot.
     params.name_constraints = Some(NameConstraints {
-        permitted_subtrees: vec![GeneralSubtree::DnsName(LOCAL_DOMAIN.to_owned())],
+        permitted_subtrees: vec![GeneralSubtree::DnsName(domain.to_owned())],
         excluded_subtrees: vec![
             GeneralSubtree::IpAddress(CidrSubnet::V4([0; 4], [0; 4])),
             GeneralSubtree::IpAddress(CidrSubnet::V6([0; 16], [0; 16])),
@@ -297,7 +315,28 @@ fn issuer_from_ca_pem(
             ParsedExtension::SubjectKeyIdentifier(id) => Some(id.0.to_vec()),
             _ => None,
         });
+    let cn = parsed
+        .subject()
+        .iter_common_name()
+        .next()
+        .and_then(|attr| attr.as_str().ok())
+        .unwrap_or(CA_COMMON_NAME);
+    let permitted_domain = parsed
+        .extensions()
+        .iter()
+        .find_map(|ext| match ext.parsed_extension() {
+            ParsedExtension::NameConstraints(nc) => nc.permitted_subtrees.as_ref().and_then(|s| {
+                s.iter().find_map(|sub| match &sub.base {
+                    x509_parser::extensions::GeneralName::DNSName(name) => Some(*name),
+                    _ => None,
+                })
+            }),
+            _ => None,
+        })
+        .unwrap_or(LOCAL_DOMAIN);
     let params = build_ca_params(
+        permitted_domain,
+        cn,
         parsed.validity().not_before.timestamp(),
         parsed.validity().not_after.timestamp(),
         SerialNumber::from_slice(parsed.raw_serial()),

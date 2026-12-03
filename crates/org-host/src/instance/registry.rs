@@ -516,6 +516,25 @@ impl Registry {
         ),
         Error,
     > {
+        let (id, temp, browser, _) = self.locate_with_local_domain(name, path)?;
+        Ok((id, temp, browser))
+    }
+
+    /// Like [`locate_with_browser`](Self::locate_with_browser), also returning the persisted
+    /// local-domain embedded DNS UDP port from `instance.json`.
+    pub fn locate_with_local_domain(
+        &self,
+        name: Option<&str>,
+        path: &Path,
+    ) -> Result<
+        (
+            String,
+            PathBuf,
+            Option<org_host_control::listen::ListenConfig>,
+            Option<u16>,
+        ),
+        Error,
+    > {
         let name = Name::parse(name)?;
         let path = absolute(path)?;
         let lock = self.lock()?;
@@ -542,6 +561,7 @@ impl Registry {
             entry.binding.id.clone(),
             entry.binding.temp_folder.clone(),
             config.browser,
+            config.local_domain_dns_port,
         ))
     }
 

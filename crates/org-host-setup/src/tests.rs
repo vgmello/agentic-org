@@ -2184,8 +2184,20 @@ fn a_refused_reservation_says_what_the_locator_holds() {
         listen: loopback(7420).unwrap(),
         federation: None,
     };
-    let said =
-        |file| refused_reservation("disk full".into(), &registry, &journal, file, None, &input);
+    let said = |file| {
+        refused_reservation(
+            "disk full".into(),
+            &registry,
+            &journal,
+            if file {
+                crate::registration::FreezeSource::ConfigFile
+            } else {
+                crate::registration::FreezeSource::Resumed
+            },
+            None,
+            &input,
+        )
+    };
     assert_eq!(said(false), "disk full");
     drop(registry.reserve(None, &input.root).unwrap());
     let interactive = said(false);

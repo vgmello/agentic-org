@@ -30,11 +30,14 @@ pub fn open_url(url: &str) -> Result<(), String> {
     imp::open_url(url)
 }
 
-/// Validates that `url` is a plain `http://` or `https://` URL with no ASCII control characters,
-/// whitespace, or excessive length.
+/// Validates that `url` is a plain ASCII `http://` or `https://` URL with a non-empty authority,
+/// no control characters or whitespace, and bounded length.
 pub fn validate_browser_url(url: &str) -> Result<(), String> {
     if url.is_empty() || url.len() > MAX_URL_BYTES {
         return Err("browser URL is empty or exceeds 2048 bytes".to_owned());
+    }
+    if !url.is_ascii() {
+        return Err("browser URL must contain ASCII characters only".to_owned());
     }
     if !(url.starts_with("http://") || url.starts_with("https://")) {
         return Err("browser URL must start with http:// or https://".to_owned());
@@ -43,7 +46,7 @@ pub fn validate_browser_url(url: &str) -> Result<(), String> {
         .strip_prefix("https://")
         .or_else(|| url.strip_prefix("http://"))
         .unwrap_or("");
-    if after_scheme.is_empty() || after_scheme.starts_with('/') {
+    if after_scheme.is_empty() || after_scheme.starts_with(['/', '?', '#', '@', ':']) {
         return Err("browser URL must include a host".to_owned());
     }
     if url
@@ -66,6 +69,11 @@ mod tests {
         assert!(validate_browser_url("file:///etc/passwd").is_err());
         assert!(validate_browser_url("javascript:alert(1)").is_err());
         assert!(validate_browser_url("https://").is_err());
+        assert!(validate_browser_url("https://?a").is_err());
+        assert!(validate_browser_url("https://#a").is_err());
+        assert!(validate_browser_url("https://@a").is_err());
+        assert!(validate_browser_url("https://:80").is_err());
+        assert!(validate_browser_url("https://agentic-org.internal/\u{202e}x").is_err());
         assert!(validate_browser_url("https://agentic-org.internal/\nopen").is_err());
         assert!(validate_browser_url("https://agentic-org.internal/ bad").is_err());
         let too_long = format!("https://agentic-org.internal/{}", "a".repeat(2048));

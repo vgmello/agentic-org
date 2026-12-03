@@ -259,8 +259,8 @@ fn refusing_adapter_always_fails_closed_with_unsupported() {
             bridge_socket_path: PathBuf::from("/tmp/x.sock"),
             instance_name: None,
             domain: "agentic-org.internal".to_owned(),
-            loopback_ip: Ipv4Addr::new(127, 0, 0, 2),
-            slot: 2,
+            loopback_ip: Some(Ipv4Addr::new(127, 0, 0, 2)),
+            slot: Some(2),
         }),
         Err(PlatformError::Unsupported(_))
     ));
@@ -418,4 +418,97 @@ fn spec_file_and_bridge_socket_cleanup_enforce_strict_permissions_and_reject_tra
         safe_remove_bridge_socket(&sock_path).unwrap();
         assert!(!sock_path.exists());
     }
+}
+
+#[test]
+fn target_and_uninstall_validation_bind_instance_domain_slot_and_deny_unknown_fields() {
+    use super::render::{
+        parse_linux_socket_loopback_ip, parse_macos_resolver_ip_port, validate_target,
+        validate_uninstall_spec,
+    };
+
+    // Valid default and named targets pass.
+    assert!(validate_target(&LocalIngressTarget::default_hq()).is_ok());
+    assert!(validate_target(&LocalIngressTarget {
+        domain: "staging.agentic-org.internal".to_owned(),
+        loopback_ip: Ipv4Addr::new(127, 0, 0, 4),
+        dns_port: 15354,
+        slot: 4,
+        instance_name: Some("staging".to_owned()),
+    })
+    .is_ok());
+
+    // Mismatched instance_name <-> domain <-> slot or unsafe slugs fail closed.
+    for bad in [
+        LocalIngressTarget {
+            domain: "lab.agentic-org.internal".to_owned(),
+            loopback_ip: Ipv4Addr::new(127, 0, 0, 2),
+            dns_port: 15352,
+            slot: 2,
+            instance_name: None,
+        },
+        LocalIngressTarget {
+            domain: "agentic-org.internal".to_owned(),
+            loopback_ip: Ipv4Addr::new(127, 0, 0, 2),
+            dns_port: 15352,
+            slot: 2,
+            instance_name: Some("lab".to_owned()),
+        },
+        LocalIngressTarget {
+            domain: "lab.agentic-org.internal".to_owned(),
+            loopback_ip: Ipv4Addr::new(127, 0, 0, 2),
+            dns_port: 15352,
+            slot: 2,
+            instance_name: Some("lab".to_owned()),
+        },
+        LocalIngressTarget {
+            domain: "lab.agentic-org.internal".to_owned(),
+            loopback_ip: Ipv4Addr::new(127, 0, 0, 3),
+            dns_port: 15353,
+            slot: 3,
+            instance_name: Some("bad..slug".to_owned()),
+        },
+    ] {
+        assert!(validate_target(&bad).is_err(), "must reject {bad:?}");
+    }
+
+    // UninstallSpec accepts omitted (None, None) slot/IP for safe offline cleanup, and rejects half-pairs.
+    assert!(validate_uninstall_spec(&UninstallSpec {
+        bridge_socket_path: PathBuf::from("/tmp/local-ingress.sock"),
+        instance_name: Some("staging".to_owned()),
+        domain: "staging.agentic-org.internal".to_owned(),
+        loopback_ip: None,
+        slot: None,
+    })
+    .is_ok());
+    assert!(validate_uninstall_spec(&UninstallSpec {
+        bridge_socket_path: PathBuf::from("/tmp/local-ingress.sock"),
+        instance_name: Some("staging".to_owned()),
+        domain: "staging.agentic-org.internal".to_owned(),
+        loopback_ip: Some(Ipv4Addr::new(127, 0, 0, 4)),
+        slot: None,
+    })
+    .is_err());
+
+    // Strict deserialization rejects missing required fields and unknown keys.
+    assert!(serde_json::from_str::<RootApplySpec>(
+        r#"{"action":"uninstall","bridge_socket_path":"/tmp/x.sock"}"#
+    )
+    .is_err());
+    assert!(serde_json::from_str::<RootApplySpec>(
+        r#"{"action":"uninstall","bridge_socket_path":"/tmp/x.sock","domain":"agentic-org.internal","extra":1}"#
+    )
+    .is_err());
+
+    // Resolver and systemd socket parsers extract slot 4 cleanly.
+    assert_eq!(
+        parse_macos_resolver_ip_port("nameserver 127.0.0.4\nport 15354\n"),
+        Some((Ipv4Addr::new(127, 0, 0, 4), Some(15354)))
+    );
+    assert_eq!(
+        parse_linux_socket_loopback_ip(
+            "[Socket]\nListenStream=127.0.0.4:443\nListenStream=127.0.0.4:80\n"
+        ),
+        Some(Ipv4Addr::new(127, 0, 0, 4))
+    );
 }

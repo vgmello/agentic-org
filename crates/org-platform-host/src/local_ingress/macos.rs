@@ -1,9 +1,8 @@
-//! macOS local-ingress OS adapter (ADR-0046).
+//! macOS local-ingress OS adapter (ADR-0046 / TASK-381).
 //!
-//! - Split-DNS via `/etc/resolver/agentic-org.internal` (`nameserver 127.0.0.2`, `port 15353`).
-//! - Serialized boot LaunchDaemon (`/Library/LaunchDaemons/com.agentic-org.local-ingress-boot.plist`)
-//!   adds `lo0 alias 127.0.0.2 up` BEFORE bootstrapping the socket-activated plist stored outside
-//!   `/Library/LaunchDaemons` (`/Library/Application Support/agentic-org/com.agentic-org.local-ingress.plist`).
+//! - Split-DNS via `/etc/resolver/<domain>` (`nameserver 127.0.0.<slot>`, `port <15350+slot>`).
+//! - Serialized boot LaunchDaemon adds `lo0 alias 127.0.0.<slot> up` BEFORE bootstrapping the
+//!   per-instance socket-activated plist stored outside `/Library/LaunchDaemons`.
 //! - Adopts launchd sockets `"https"` (`:443`) and `"http"` (`:80`) via `launch_activate_socket`.
 //! - System Keychain CA trust via `/usr/bin/security add-trusted-cert -d -r trustRoot`.
 //! - Elevation via static `/usr/bin/osascript` passing `[bin, spec_path]` through `on run argv`
@@ -30,8 +29,9 @@ use org_platform::socket::rights;
 
 use super::render::{
     format_headless_fallback_command, macos_labels_and_paths, parse_macos_lsof_conflicts,
-    pem_cert_sha1_hex, render_macos_boot_plist, render_macos_resolver, render_macos_socket_plist,
-    validate_install_spec, validate_target, MACOS_SUPPORT_DIR,
+    parse_macos_resolver_ip_port, pem_cert_sha1_hex, render_macos_boot_plist,
+    render_macos_resolver, render_macos_socket_plist, validate_install_spec, validate_target,
+    validate_uninstall_spec, MACOS_SUPPORT_DIR,
 };
 use super::spec_file::{safe_remove_bridge_socket, verified_bridge_owner_uid, TempSpecFile};
 use super::types::{
@@ -88,6 +88,22 @@ pub(super) fn installed_ca_cert_pem(target: &LocalIngressTarget) -> Option<Strin
     text.contains("BEGIN CERTIFICATE").then_some(text)
 }
 
+pub(super) fn installed_loopback_ip_and_port(
+    domain: &str,
+    _instance_name: Option<&str>,
+) -> Option<(std::net::Ipv4Addr, Option<u16>)> {
+    use std::io::Read;
+    if domain.contains('/') || domain.contains("..") {
+        return None;
+    }
+    let resolver_path = format!("/etc/resolver/{domain}");
+    let file = org_platform::fs::open_nofollow_ro(Path::new(&resolver_path)).ok()?;
+    let mut buf = Vec::new();
+    file.take(4096).read_to_end(&mut buf).ok()?;
+    let contents = String::from_utf8(buf).ok()?;
+    parse_macos_resolver_ip_port(&contents)
+}
+
 pub(super) fn check_port_conflicts(
     target: &LocalIngressTarget,
 ) -> Result<Vec<PortConflict>, PlatformError> {
@@ -120,6 +136,7 @@ pub(super) fn install(spec: &InstallSpec) -> Result<(), PlatformError> {
 }
 
 pub(super) fn uninstall(spec: &UninstallSpec) -> Result<(), PlatformError> {
+    validate_uninstall_spec(spec)?;
     let root_spec = RootApplySpec::Uninstall(spec.clone());
     if effective_uid() == 0 {
         apply_root_spec(&root_spec)
@@ -320,8 +337,8 @@ fn apply_install_as_root(spec: &InstallSpec) -> Result<(), PlatformError> {
 }
 
 fn apply_uninstall_as_root(spec: &UninstallSpec) -> Result<(), PlatformError> {
-    let target = spec.target();
-    validate_target(&target)?;
+    validate_uninstall_spec(spec)?;
+    let target = spec.target_for_artifacts();
     let target_uid = verified_bridge_owner_uid(&spec.bridge_socket_path)?;
     let (boot_label, sock_label, boot_plist_path, sock_plist_path, ca_pem_path, resolver_path) =
         macos_labels_and_paths(&target);
@@ -361,10 +378,12 @@ fn apply_uninstall_as_root(spec: &UninstallSpec) -> Result<(), PlatformError> {
     let _ = Command::new("/usr/bin/killall")
         .args(["-HUP", "mDNSResponder"])
         .output();
-    let ip_str = target.loopback_ip.to_string();
-    let _ = Command::new("/sbin/ifconfig")
-        .args(["lo0", "-alias", &ip_str])
-        .output();
+    if let Some(ip) = spec.loopback_ip {
+        let ip_str = ip.to_string();
+        let _ = Command::new("/sbin/ifconfig")
+            .args(["lo0", "-alias", &ip_str])
+            .output();
+    }
     safe_remove_bridge_socket(&spec.bridge_socket_path)?;
     Ok(())
 }

@@ -41,6 +41,13 @@ pub(super) fn installed_ca_cert_pem(_target: &LocalIngressTarget) -> Option<Stri
     None
 }
 
+pub(super) fn installed_loopback_ip_and_port(
+    _domain: &str,
+    _instance_name: Option<&str>,
+) -> Option<(std::net::Ipv4Addr, Option<u16>)> {
+    None
+}
+
 pub(super) fn check_port_conflicts(
     _target: &LocalIngressTarget,
 ) -> Result<Vec<PortConflict>, PlatformError> {

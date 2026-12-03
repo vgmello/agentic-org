@@ -141,7 +141,7 @@ use credentials::{development_folder, development_keys, open_records, preflight}
 pub use org_platform_host::browser_open::{can_open_browser, open_url as open_browser_url};
 use output::{fail, say};
 pub(crate) use protection::{mode_exceptions, protection_report};
-use registration::{reserve_setup_instance, start_registered_setup};
+use registration::{reserve_setup_instance, start_registered_setup, FreezeSource};
 pub(crate) use report::no_service_manager;
 use report::{report_foreground_service, report_setup_summary};
 use request::same_configuration;
@@ -150,14 +150,16 @@ pub use request::{
 };
 pub use wire::instance_office_home;
 
-/// Returns `true` when instance `name` already has a reserved setup record on disk.
+/// Returns `true` when instance `name` already has a fully completed setup record on disk
+/// (instance reserved, service registered, and host registry created). Strictly read-only:
+/// never creates directories, so it is safe to call before root refusal.
 pub fn instance_is_set_up(name: Option<&str>) -> bool {
-    let Ok(paths) = org_host::human::paths(name) else {
+    let Ok(base) = org_host::human::base_dir_readonly() else {
         return false;
     };
-    Journal::snapshot(&paths.base, name)
-        .ok()
-        .is_some_and(|record| record.instance_id.is_some())
+    Journal::snapshot(&base, name).ok().is_some_and(|record| {
+        record.instance_id.is_some() && record.service_registered && record.registry_created
+    })
 }
 
 #[cfg(all(feature = "test-support", debug_assertions))]
@@ -366,10 +368,11 @@ pub(crate) fn run_at(
         )
     };
     // A record without a reserved instance is what an earlier run froze and could not
-    // continue. It pins nothing: a corrected file replaces it (X5 review V1). A record
-    // that names its instance is the instance's configuration and never changes.
-    let existing = match (existing, &configured) {
-        (Some(record), Some(configured))
+    // continue. It pins nothing: a corrected file or remote-bind invocation replaces it
+    // (X5 review V1). A record that names its instance is the instance's configuration and
+    // never changes.
+    let existing = match (existing, &configured, &request.remote_bind) {
+        (Some(record), Some(configured), _)
             if record.instance_id.is_none() && !same_configuration(configured, &record) =>
         {
             journal
@@ -377,11 +380,22 @@ pub(crate) fn run_at(
                 .map_err(|e| fail("replacing an unfinished setup", e))?;
             None
         }
-        (existing, _) => existing,
+        (Some(record), None, Some(remote))
+            if record.instance_id.is_none()
+                && (remote.listen != record.input.listen
+                    || remote.tls != record.tls
+                    || request.federation != record.input.federation) =>
+        {
+            journal
+                .abandon()
+                .map_err(|e| fail("replacing an unfinished setup", e))?;
+            None
+        }
+        (existing, _, _) => existing,
     };
-    // Whether this run froze the record from a file: if a later step of the reservation
-    // refuses, the record is taken away again, so that nothing this run saved remains.
-    let mut froze_from_file = false;
+    // Whether this run froze the record from a file or CLI `--remote`/`--bind`: if a later step
+    // of the reservation refuses, the record is abandoned so nothing this run saved remains.
+    let mut freeze_source = FreezeSource::Resumed;
     // The address of a file's configuration, held from its check until the instance is
     // reserved with it, and beyond (`preflight`).
     let mut held = None;
@@ -441,9 +455,11 @@ pub(crate) fn run_at(
                         .into(),
                 );
             }
-            // The same file again, after a run that froze the record and stopped before it
-            // reserved the instance: asked again, and its address held, as on a first run.
-            if configured.is_some() && record.instance_id.is_none() {
+            // The same file or CLI `--remote`/`--bind` again, after a run that froze the record
+            // and stopped before it reserved the instance: re-preflighted and held as on run 1.
+            if (configured.is_some() || request.remote_bind.is_some())
+                && record.instance_id.is_none()
+            {
                 tls_line = tls_preflight(&record.input, record.tls.as_ref())?;
                 held = Some(preflight(&record.input, records.as_fd())?);
             }
@@ -456,7 +472,7 @@ pub(crate) fn run_at(
             development = development_needed(&configured.input, None)?;
             tls_line = tls_preflight(&configured.input, configured.tls.as_ref())?;
             held = Some(preflight(&configured.input, records.as_fd())?);
-            froze_from_file = true;
+            freeze_source = FreezeSource::ConfigFile;
             journal
                 .freeze_configured(configured, true, pin)
                 .map_err(|e| fail("saving setup", e))?
@@ -482,7 +498,7 @@ pub(crate) fn run_at(
             development = development_needed(&input, None)?;
             tls_line = tls_preflight(&input, remote.tls.as_ref())?;
             held = Some(preflight(&input, records.as_fd())?);
-            froze_from_file = true;
+            freeze_source = FreezeSource::CliRemote;
             journal
                 .freeze_configured(
                     org_host::instance::setup::Configured {
@@ -554,7 +570,7 @@ pub(crate) fn run_at(
         records.as_fd(),
         name,
         &mut record,
-        froze_from_file,
+        freeze_source,
     )?;
     if let Some(credentials) = &record.credentials {
         say(out, format!("Secrets: {}", credentials.display()))?;

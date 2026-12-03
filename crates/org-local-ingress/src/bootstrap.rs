@@ -11,6 +11,7 @@ use crate::{DEFAULT_SLOT, DNS_PORT, LOCAL_DOMAIN, LOOPBACK_IP};
 
 /// Per-instance local-domain identity and slot allocation (`TASK-381`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct LocalIngressTarget {
     /// FQDN served by this instance (`agentic-org.internal` or `<name>.agentic-org.internal`).
     pub domain: String,
@@ -38,19 +39,6 @@ impl LocalIngressTarget {
     }
 }
 
-fn default_domain() -> String {
-    LOCAL_DOMAIN.to_owned()
-}
-fn default_loopback_ip() -> Ipv4Addr {
-    LOOPBACK_IP
-}
-fn default_dns_port() -> u16 {
-    DNS_PORT
-}
-fn default_slot() -> u8 {
-    DEFAULT_SLOT
-}
-
 /// A wildcard or colliding TCP listener detected on `:443` or `:80`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PortConflict {
@@ -70,6 +58,7 @@ pub struct PreflightReport {
 
 /// Inputs passed to the OS adapter to install split-DNS, socket activation, and Local CA trust.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct InstallSpec {
     /// Public Local Root CA certificate PEM (never private keys).
     pub ca_cert_pem: String,
@@ -85,16 +74,12 @@ pub struct InstallSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instance_name: Option<String>,
     /// Target FQDN (`agentic-org.internal` or `<name>.agentic-org.internal`).
-    #[serde(default = "default_domain")]
     pub domain: String,
     /// Dedicated loopback IPv4 (`127.0.0.<slot>`).
-    #[serde(default = "default_loopback_ip")]
     pub loopback_ip: Ipv4Addr,
     /// Embedded UDP DNS port (`15350 + slot` or next free port).
-    #[serde(default = "default_dns_port")]
     pub dns_port: u16,
     /// Slot number (`2` for `default`, `3..=254` for named instances).
-    #[serde(default = "default_slot")]
     pub slot: u8,
 }
 
@@ -112,20 +97,22 @@ impl InstallSpec {
 
 /// Inputs passed to the OS adapter for clean teardown.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct UninstallSpec {
     pub bridge_socket_path: PathBuf,
     /// Optional non-default instance name included in headless `sudo` fallback commands.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instance_name: Option<String>,
     /// Target FQDN (`agentic-org.internal` or `<name>.agentic-org.internal`).
-    #[serde(default = "default_domain")]
     pub domain: String,
-    /// Dedicated loopback IPv4 (`127.0.0.<slot>`).
-    #[serde(default = "default_loopback_ip")]
-    pub loopback_ip: Ipv4Addr,
-    /// Slot number (`2` for `default`, `3..=254` for named instances).
-    #[serde(default = "default_slot")]
-    pub slot: u8,
+    /// Dedicated loopback IPv4 (`127.0.0.<slot>`), present only when verified for this instance
+    /// (never guessed, so offline teardown never removes a sibling's loopback alias or link).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub loopback_ip: Option<Ipv4Addr>,
+    /// Verified slot number (`2` for `default`, `3..=254` for named instances), paired with
+    /// `loopback_ip`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slot: Option<u8>,
 }
 
 /// Observed state of the OS-level local-ingress artifacts.

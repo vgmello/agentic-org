@@ -127,14 +127,16 @@ pub(super) fn install_os_artifacts(
 
 pub(super) fn uninstall_os_artifacts(
     bridge_socket_path: &Path,
-    target: &LocalIngressTarget,
+    domain: String,
+    instance_name: Option<String>,
+    verified_slot: Option<(std::net::Ipv4Addr, u8)>,
 ) -> (Option<String>, Vec<String>) {
     let spec = UninstallSpec {
         bridge_socket_path: bridge_socket_path.to_path_buf(),
-        instance_name: target.instance_name.clone(),
-        domain: target.domain.clone(),
-        loopback_ip: target.loopback_ip,
-        slot: target.slot,
+        instance_name,
+        domain,
+        loopback_ip: verified_slot.map(|(ip, _)| ip),
+        slot: verified_slot.map(|(_, slot)| slot),
     };
     match bootstrap::disable(&HostOsPlatform, &spec) {
         Ok(()) => (None, Vec::new()),

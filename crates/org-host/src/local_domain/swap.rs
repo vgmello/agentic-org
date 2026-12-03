@@ -139,6 +139,8 @@ pub(super) fn target_from_listen(
 }
 
 /// Allocates or reuses the deterministic slot-symmetry [`LocalIngressTarget`] for `instance`.
+/// Always re-verifies any cached `prepared` target against live sibling allocations so a slot
+/// claimed by another instance after a cancelled/failed enable never collides.
 pub(super) fn allocate_instance_target(
     instance: &Instance,
     current: &ListenConfig,
@@ -152,12 +154,14 @@ pub(super) fn allocate_instance_target(
             instance.local_domain_dns_port().ok().flatten(),
         ));
     }
+    let (used_slots, used_ports) = instance.sibling_local_domain_allocations();
     if let Some(cached) = prepared {
-        return Ok(cached.clone());
+        if !used_slots.contains(&cached.slot) && !used_ports.contains(&cached.dns_port) {
+            return Ok(cached.clone());
+        }
     }
     let domain = org_local_ingress::instance_domain(instance_name.as_deref())
         .map_err(|msg| ApiError::new(ErrorCode::Conflict, msg))?;
-    let (used_slots, used_ports) = instance.sibling_local_domain_allocations();
     let used_ips: Vec<std::net::Ipv4Addr> = used_slots
         .into_iter()
         .map(org_local_ingress::slot_loopback_ip)

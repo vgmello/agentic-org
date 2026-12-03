@@ -69,13 +69,9 @@ impl RemoteBind {
         tls_cert: Option<&Path>,
         tls_key: Option<&Path>,
     ) -> Result<Self, String> {
-        Self::parse_with_ip_probe(
-            bind,
-            origin,
-            tls_cert,
-            tls_key,
-            detect_primary_non_loopback_ip,
-        )
+        Self::parse_with_ip_probe(bind, origin, tls_cert, tls_key, |prefer_ipv6| {
+            detect_primary_non_loopback_ip_for(prefer_ipv6)
+        })
     }
 
     pub(crate) fn parse_with_ip_probe(
@@ -83,7 +79,7 @@ impl RemoteBind {
         origin: Option<&str>,
         tls_cert: Option<&Path>,
         tls_key: Option<&Path>,
-        primary_ip: impl FnOnce() -> Option<IpAddr>,
+        primary_ip: impl FnOnce(bool) -> Option<IpAddr>,
     ) -> Result<Self, String> {
         let addr: SocketAddr = bind.trim().parse().map_err(|_| {
             format!(
@@ -113,7 +109,7 @@ impl RemoteBind {
                 }
                 parsed.as_str().to_owned()
             }
-            None => default_https_origin(addr, primary_ip),
+            None => default_https_origin(addr, primary_ip)?,
         };
         let listen: ListenConfig = serde_json::from_value(serde_json::json!({
             "address": addr.ip().to_string(),
@@ -131,42 +127,90 @@ impl RemoteBind {
 }
 
 fn absolutize_cli_path(path: &Path) -> Result<PathBuf, String> {
+    use std::path::Component;
     if path.as_os_str().is_empty() {
         return Err("TLS certificate/key path cannot be empty".to_owned());
     }
-    if path.is_absolute() {
-        return Ok(path.to_path_buf());
+    let joined = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        let cwd = std::env::current_dir()
+            .map_err(|e| format!("resolving relative path {}: {e}", path.display()))?;
+        cwd.join(path)
+    };
+    let mut normalized = PathBuf::new();
+    for component in joined.components() {
+        match component {
+            Component::Prefix(p) => normalized.push(p.as_os_str()),
+            Component::RootDir => normalized.push(component.as_os_str()),
+            Component::CurDir => {}
+            Component::ParentDir => {
+                return Err(format!(
+                    "TLS certificate/key path {} must not contain `..` components",
+                    path.display()
+                ));
+            }
+            Component::Normal(part) => normalized.push(part),
+        }
     }
-    let cwd = std::env::current_dir()
-        .map_err(|e| format!("resolving relative path {}: {e}", path.display()))?;
-    Ok(cwd.join(path))
+    Ok(normalized)
 }
 
-fn default_https_origin(addr: SocketAddr, primary_ip: impl FnOnce() -> Option<IpAddr>) -> String {
+fn default_https_origin(
+    addr: SocketAddr,
+    primary_ip: impl FnOnce(bool) -> Option<IpAddr>,
+) -> Result<String, String> {
     let host_ip = if addr.ip().is_unspecified() {
-        primary_ip()
+        primary_ip(addr.is_ipv6()).ok_or_else(|| {
+            format!(
+                "could not detect a non-loopback IP for --bind {addr}; pass --origin \
+                 https://<host>:{}",
+                addr.port()
+            )
+        })?
     } else {
-        Some(addr.ip())
+        addr.ip()
     };
     let host = match host_ip {
-        Some(IpAddr::V4(v4)) => v4.to_string(),
-        Some(IpAddr::V6(v6)) => format!("[{}]", ipv6_whatwg(&v6)),
-        None => "localhost".to_owned(),
+        IpAddr::V4(v4) => v4.to_string(),
+        IpAddr::V6(v6) => format!("[{}]", ipv6_whatwg(&v6)),
     };
-    if addr.port() == 443 {
+    Ok(if addr.port() == 443 {
         format!("https://{host}")
     } else {
         format!("https://{host}:{}", addr.port())
-    }
+    })
 }
 
-/// Best-effort kernel routing-table probe returning the primary non-loopback IPv4 address (no
-/// packets are transmitted over the wire).
-pub(crate) fn detect_primary_non_loopback_ip() -> Option<IpAddr> {
-    let sock = UdpSocket::bind("0.0.0.0:0").ok()?;
-    sock.connect("1.1.1.1:80").ok()?;
-    let ip = sock.local_addr().ok()?.ip();
-    (!ip.is_loopback() && !ip.is_unspecified()).then_some(ip)
+/// Best-effort kernel routing-table probe returning the primary non-loopback IP address
+/// preferring IPv6 when `prefer_ipv6` is set (no packets are transmitted over the wire).
+pub(crate) fn detect_primary_non_loopback_ip_for(prefer_ipv6: bool) -> Option<IpAddr> {
+    let probes = if prefer_ipv6 {
+        [
+            ("[::]:0", "[2606:4700:4700::1111]:80"),
+            ("0.0.0.0:0", "1.1.1.1:80"),
+        ]
+    } else {
+        [
+            ("0.0.0.0:0", "1.1.1.1:80"),
+            ("[::]:0", "[2606:4700:4700::1111]:80"),
+        ]
+    };
+    for (bind_addr, remote_addr) in probes {
+        let Ok(sock) = UdpSocket::bind(bind_addr) else {
+            continue;
+        };
+        if sock.connect(remote_addr).is_err() {
+            continue;
+        }
+        if let Ok(local) = sock.local_addr() {
+            let ip = local.ip();
+            if !ip.is_loopback() && !ip.is_unspecified() {
+                return Some(ip);
+            }
+        }
+    }
+    None
 }
 
 /// The configuration of non-interactive, offline setup (`setup --non-interactive --config
@@ -262,27 +306,45 @@ mod tests {
     #[test]
     fn remote_bind_enforces_https_mandatory_auth_and_infers_origin() {
         let ip: IpAddr = "100.64.54.90".parse().unwrap();
-        let rb =
-            RemoteBind::parse_with_ip_probe("0.0.0.0:7420", None, None, None, || Some(ip)).unwrap();
+        let rb = RemoteBind::parse_with_ip_probe("0.0.0.0:7420", None, None, None, |_| Some(ip))
+            .unwrap();
         assert_eq!(rb.listen.address(), IpAddr::from([0, 0, 0, 0]));
         assert_eq!(rb.listen.port(), 7420);
         assert_eq!(rb.listen.origin().as_str(), "https://100.64.54.90:7420");
         assert!(!rb.listen.allows_local_authless());
 
+        // Wildcard bind with no --origin and no detectable non-loopback IP must fail closed
+        // instead of silently freezing https://localhost:7420.
+        assert!(
+            RemoteBind::parse_with_ip_probe("0.0.0.0:7420", None, None, None, |_| None).is_err()
+        );
+
+        // Relative `./` paths normalize cleanly without `.` components; `..` is rejected.
         let with_origin = RemoteBind::parse_with_ip_probe(
             "0.0.0.0:7420",
             Some("https://hq.tail.ts.net:7420"),
-            Some(Path::new("/etc/hq/cert.pem")),
-            Some(Path::new("/etc/hq/key.pem")),
-            || None,
+            Some(Path::new("./cert.pem")),
+            Some(Path::new("./key.pem")),
+            |_| None,
         )
         .unwrap();
         assert_eq!(
             with_origin.listen.origin().as_str(),
             "https://hq.tail.ts.net:7420"
         );
-        assert!(with_origin.tls.is_some());
+        let tls = with_origin.tls.as_ref().expect("supplied TLS");
+        assert!(tls.cert.is_absolute());
+        assert!(!tls.cert.to_string_lossy().contains("/./"));
         assert!(!with_origin.listen.allows_local_authless());
+
+        assert!(RemoteBind::parse_with_ip_probe(
+            "0.0.0.0:7420",
+            Some("https://hq.tail.ts.net:7420"),
+            Some(Path::new("../cert.pem")),
+            Some(Path::new("./key.pem")),
+            |_| None,
+        )
+        .is_err());
 
         // Plain http origin and unpaired TLS files must fail closed.
         assert!(RemoteBind::parse_with_ip_probe(
@@ -290,7 +352,7 @@ mod tests {
             Some("http://hq.tail.ts.net:7420"),
             None,
             None,
-            || None
+            |_| None
         )
         .is_err());
         assert!(RemoteBind::parse_with_ip_probe(
@@ -298,9 +360,9 @@ mod tests {
             None,
             Some(Path::new("/etc/hq/cert.pem")),
             None,
-            || None
+            |_| None
         )
         .is_err());
-        assert!(RemoteBind::parse_with_ip_probe("0.0.0.0:0", None, None, None, || None).is_err());
+        assert!(RemoteBind::parse_with_ip_probe("0.0.0.0:0", None, None, None, |_| None).is_err());
     }
 }

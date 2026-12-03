@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 
 /// Per-instance target identity and slot allocation for OS local-ingress adapters (`TASK-381`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct LocalIngressTarget {
     pub domain: String,
     pub loopback_ip: Ipv4Addr,
@@ -32,19 +33,6 @@ impl LocalIngressTarget {
     }
 }
 
-fn default_domain() -> String {
-    "agentic-org.internal".to_owned()
-}
-fn default_loopback_ip() -> Ipv4Addr {
-    Ipv4Addr::new(127, 0, 0, 2)
-}
-fn default_dns_port() -> u16 {
-    15352
-}
-fn default_slot() -> u8 {
-    2
-}
-
 /// A wildcard or colliding TCP listener detected on `:443` or `:80`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PortConflict {
@@ -64,6 +52,7 @@ pub struct PreflightReport {
 
 /// Public inputs for installing OS-level split-DNS, PID 1 socket activation, and CA trust.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct InstallSpec {
     pub ca_cert_pem: String,
     pub target_user: String,
@@ -72,13 +61,9 @@ pub struct InstallSpec {
     pub bridge_socket_path: PathBuf,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instance_name: Option<String>,
-    #[serde(default = "default_domain")]
     pub domain: String,
-    #[serde(default = "default_loopback_ip")]
     pub loopback_ip: Ipv4Addr,
-    #[serde(default = "default_dns_port")]
     pub dns_port: u16,
-    #[serde(default = "default_slot")]
     pub slot: u8,
 }
 
@@ -96,25 +81,34 @@ impl InstallSpec {
 
 /// Inputs for tearing down OS-level local-ingress artifacts.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct UninstallSpec {
     pub bridge_socket_path: PathBuf,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instance_name: Option<String>,
-    #[serde(default = "default_domain")]
     pub domain: String,
-    #[serde(default = "default_loopback_ip")]
-    pub loopback_ip: Ipv4Addr,
-    #[serde(default = "default_slot")]
-    pub slot: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub loopback_ip: Option<Ipv4Addr>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slot: Option<u8>,
 }
 
 impl UninstallSpec {
-    pub fn target(&self) -> LocalIngressTarget {
+    /// Builds a target for instance-keyed artifact paths (units, plists, resolver, CA PEM).
+    /// When `slot`/`loopback_ip` are `None` (unverified offline teardown), loopback/dummy-link
+    /// removal is skipped while instance-keyed files are still safely removed.
+    pub fn target_for_artifacts(&self) -> LocalIngressTarget {
+        let slot = self
+            .slot
+            .unwrap_or(if self.instance_name.is_some() { 3 } else { 2 });
+        let loopback_ip = self
+            .loopback_ip
+            .unwrap_or_else(|| Ipv4Addr::new(127, 0, 0, slot));
         LocalIngressTarget {
             domain: self.domain.clone(),
-            loopback_ip: self.loopback_ip,
-            dns_port: 15350 + u16::from(self.slot),
-            slot: self.slot,
+            loopback_ip,
+            dns_port: 15350 + u16::from(slot),
+            slot,
             instance_name: self.instance_name.clone(),
         }
     }
@@ -122,7 +116,7 @@ impl UninstallSpec {
 
 /// Serialized privileged helper specification passed to `agentic-org domain _apply-root --spec`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "action", rename_all = "snake_case")]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum RootApplySpec {
     Install(InstallSpec),
     Uninstall(UninstallSpec),

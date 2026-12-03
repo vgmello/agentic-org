@@ -395,6 +395,19 @@ fn remote_bind_accept_satellites_and_browser_open_flags_validate_strictly() {
     assert!(!should_auto_open_browser(false, false, true));
     assert!(!should_auto_open_browser(true, false, false));
 
+    assert!(super::run::is_local_loopback_or_internal_origin(
+        "http://127.0.0.1:7420"
+    ));
+    assert!(super::run::is_local_loopback_or_internal_origin(
+        "https://agentic-org.internal"
+    ));
+    assert!(super::run::is_local_loopback_or_internal_origin(
+        "https://lab.agentic-org.internal"
+    ));
+    assert!(!super::run::is_local_loopback_or_internal_origin(
+        "https://100.64.54.90:7420"
+    ));
+
     let mut out = Vec::new();
     try_open_browser_with("https://agentic-org.internal", |_| Ok(()), &mut out);
     assert!(String::from_utf8(out)

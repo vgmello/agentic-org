@@ -276,9 +276,6 @@ pub(super) fn run_as(
     let terminal = std::io::stdout().is_terminal();
     let instance_name = options.get("--name").cloned();
     let is_remote_bind = remote_bind.is_some();
-    let remote_origin = remote_bind
-        .as_ref()
-        .map(|r| r.listen.origin().as_str().to_owned());
     let request = Request {
         name: instance_name.clone(),
         port,
@@ -299,10 +296,17 @@ pub(super) fn run_as(
         federation,
     };
     org_host_setup::run(&platform, request, out).map_err(SetupError::Failed)?;
-    let mut open_url = remote_origin;
+    let initial_status = org_host_setup::domain_status(instance_name.as_deref(), None).ok();
+    let active_origin = initial_status
+        .as_ref()
+        .map(|v| v.active_origin.as_str())
+        .filter(|u| !u.is_empty());
+    let active_is_remote_https =
+        is_remote_bind || active_origin.is_some_and(|u| !is_local_loopback_or_internal_origin(u));
+    let mut open_url: Option<String> = active_origin.map(str::to_owned);
     if should_auto_enable_local_domain(
         can_prompt,
-        flags.no_local_domain || is_remote_bind,
+        flags.no_local_domain || active_is_remote_https,
         instance_name.as_deref(),
     ) {
         if let Some(enabled_origin) = try_enable_local_domain(instance_name.as_deref(), out) {
@@ -311,20 +315,21 @@ pub(super) fn run_as(
     }
     if should_auto_open_browser(
         can_prompt,
-        flags.no_open,
+        flags.no_open || active_is_remote_https,
         org_host_setup::can_open_browser(),
     ) {
-        let target_url = open_url.or_else(|| {
-            org_host_setup::domain_status(instance_name.as_deref(), None)
-                .ok()
-                .map(|v| v.active_origin)
-                .filter(|u| !u.is_empty())
-        });
-        if let Some(url) = target_url {
+        if let Some(url) = open_url.filter(|u| is_local_loopback_or_internal_origin(u)) {
             try_open_browser_with(&url, org_host_setup::open_browser_url, out);
         }
     }
     Ok(SetUp::Done)
+}
+
+pub(super) fn is_local_loopback_or_internal_origin(origin: &str) -> bool {
+    origin.starts_with("http://127.0.0.1:")
+        || origin.starts_with("http://[::1]:")
+        || origin == "https://agentic-org.internal"
+        || (origin.starts_with("https://") && origin.ends_with(".agentic-org.internal"))
 }
 
 pub(super) fn should_auto_enable_local_domain(

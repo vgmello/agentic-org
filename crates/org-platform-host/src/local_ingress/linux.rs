@@ -1,8 +1,9 @@
-//! GNU/Linux local-ingress OS adapter (ADR-0046, live-verified on Ubuntu 26.04 / systemd 259).
+//! GNU/Linux local-ingress OS adapter (ADR-0046 / TASK-381, live-verified on Ubuntu 26.04 /
+//! systemd 259).
 //!
-//! - Split-DNS via reboot-persistent dummy link `agentic-dns0` (`169.254.74.20/32`) routed to
-//!   `127.0.0.2:15353` for `~agentic-org.internal` ONLY (never touches `/etc/hosts` or global
-//!   `resolved.conf.d`).
+//! - Split-DNS via reboot-persistent dummy link `agentic-dns<slot>` (`169.254.74.<slot>/32`)
+//!   routed to `127.0.0.<slot>:<dns_port>` for `~<domain>` ONLY (never touches `/etc/hosts` or
+//!   global `resolved.conf.d`).
 //! - PID 1 socket activation on `127.0.0.2:443` & `127.0.0.2:80` (NO `BindToDevice=lo`),
 //!   launching unprivileged `agentic-org domain _fd-holder`.
 //! - System trust store (Debian/Ubuntu, RHEL/Fedora, Arch) + Firefox Snap `policies.json` merge.
@@ -28,10 +29,10 @@ use org_platform::socket::rights;
 
 use super::render::{
     format_headless_fallback_command, is_resolv_conf_stub_mode, linux_ca_file_stem, linux_dns_link,
-    linux_unit_names, merge_firefox_policies_json, parse_proc_net_tcp_conflicts,
-    parse_systemd_major_version, remove_from_firefox_policies_json, render_linux_dns_link_service,
-    render_linux_nm_unmanaged_conf, render_linux_service_unit, render_linux_socket_unit,
-    validate_install_spec, validate_target,
+    linux_unit_names, merge_firefox_policies_json, parse_linux_socket_loopback_ip,
+    parse_proc_net_tcp_conflicts, parse_systemd_major_version, remove_from_firefox_policies_json,
+    render_linux_dns_link_service, render_linux_nm_unmanaged_conf, render_linux_service_unit,
+    render_linux_socket_unit, validate_install_spec, validate_target, validate_uninstall_spec,
 };
 use super::spec_file::{safe_remove_bridge_socket, TempSpecFile};
 use super::types::{
@@ -123,6 +124,25 @@ pub(super) fn installed_ca_cert_pem(target: &LocalIngressTarget) -> Option<Strin
         .find_map(|path| read_ca_pem_if_present(Path::new(&path)))
 }
 
+pub(super) fn installed_loopback_ip_and_port(
+    domain: &str,
+    instance_name: Option<&str>,
+) -> Option<(Ipv4Addr, Option<u16>)> {
+    let probe = LocalIngressTarget {
+        domain: domain.to_owned(),
+        loopback_ip: Ipv4Addr::new(127, 0, 0, 2),
+        dns_port: 15352,
+        slot: 2,
+        instance_name: instance_name.filter(|n| *n != "default").map(str::to_owned),
+    };
+    let (_, sock_unit_name, _, _) = linux_unit_names(&probe);
+    let mut file = open_nofollow_ro(Path::new(&format!("{SYSTEMD_DIR}/{sock_unit_name}"))).ok()?;
+    let mut buf = Vec::new();
+    file.by_ref().take(8192).read_to_end(&mut buf).ok()?;
+    let contents = String::from_utf8(buf).ok()?;
+    parse_linux_socket_loopback_ip(&contents).map(|ip| (ip, None))
+}
+
 fn read_ca_pem_if_present(path: &Path) -> Option<String> {
     let mut file = open_nofollow_ro(path).ok()?;
     let mut buf = Vec::new();
@@ -164,6 +184,7 @@ pub(super) fn install(spec: &InstallSpec) -> Result<(), PlatformError> {
 }
 
 pub(super) fn uninstall(spec: &UninstallSpec) -> Result<(), PlatformError> {
+    validate_uninstall_spec(spec)?;
     let root_spec = RootApplySpec::Uninstall(spec.clone());
     if effective_uid() == 0 {
         apply_root_spec(&root_spec)
@@ -378,10 +399,9 @@ fn apply_install_as_root(spec: &InstallSpec) -> Result<(), PlatformError> {
 }
 
 fn apply_uninstall_as_root(spec: &UninstallSpec) -> Result<(), PlatformError> {
-    let target = spec.target();
-    validate_target(&target)?;
+    validate_uninstall_spec(spec)?;
+    let target = spec.target_for_artifacts();
     let (dns_unit_name, sock_unit_name, svc_unit_name, nm_name) = linux_unit_names(&target);
-    let link = linux_dns_link(target.slot);
     let _ = run_capture(
         "systemctl",
         &[
@@ -398,8 +418,11 @@ fn apply_uninstall_as_root(spec: &UninstallSpec) -> Result<(), PlatformError> {
     remove_if_exists(Path::new(&format!("{NM_CONF_DIR}/{nm_name}")))?;
 
     let _ = run_capture("systemctl", &["daemon-reload"]);
-    let _ = run_capture("resolvectl", &["revert", &link]);
-    let _ = run_capture("ip", &["link", "del", &link]);
+    if let Some(slot) = spec.slot {
+        let link = linux_dns_link(slot);
+        let _ = run_capture("resolvectl", &["revert", &link]);
+        let _ = run_capture("ip", &["link", "del", &link]);
+    }
     let _ = run_capture("resolvectl", &["flush-caches"]);
 
     uninstall_system_ca(&target)?;

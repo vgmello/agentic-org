@@ -188,7 +188,13 @@ fn infer_hq_federation_addresses(instance_name: Option<&str>) -> Result<Vec<Stri
     let paths = org_host::human::paths(instance_name)?;
     let record = Journal::snapshot(&paths.base, instance_name).ok();
     let fed = record.as_ref().and_then(|r| r.input.federation.as_ref());
-    infer_addresses_from_federation(fed, crate::request::detect_primary_non_loopback_ip())
+    let prefer_ipv6 = fed
+        .and_then(|f| f.bind.parse::<SocketAddr>().ok())
+        .is_some_and(|addr| addr.is_ipv6());
+    infer_addresses_from_federation(
+        fed,
+        crate::request::detect_primary_non_loopback_ip_for(prefer_ipv6),
+    )
 }
 
 pub(crate) fn infer_addresses_from_federation(

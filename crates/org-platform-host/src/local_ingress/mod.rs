@@ -9,6 +9,7 @@ use std::path::Path;
 pub mod render;
 mod spec_file;
 mod types;
+mod validate;
 
 #[cfg(target_os = "macos")]
 mod macos;
@@ -81,6 +82,15 @@ pub fn status(
 /// Returns the installed Local Root CA public certificate PEM from the OS trust store for `target`.
 pub fn installed_ca_cert_pem(target: &LocalIngressTarget) -> Option<String> {
     native::installed_ca_cert_pem(target)
+}
+
+/// Reads the installed loopback IP (and optional DNS port on macOS) from this instance's own OS
+/// split-DNS / socket-activation artifact, returning `None` when not installed.
+pub fn installed_loopback_ip_and_port(
+    domain: &str,
+    instance_name: Option<&str>,
+) -> Option<(std::net::Ipv4Addr, Option<u16>)> {
+    native::installed_loopback_ip_and_port(domain, instance_name)
 }
 
 /// Adopts the PID 1-activated `:443` and `:80` TCP listeners (`LISTEN_FDS` on Linux,

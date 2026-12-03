@@ -588,17 +588,26 @@ impl LocalDomainController {
     ) -> Result<LocalDomainView, ApiError> {
         let prev_listen = check_disable_eligibility(instance)?;
         let prev_dns_port = instance.local_domain_dns_port().ok().flatten();
-        let uninstall_target = if prev_listen.is_local_domain() {
-            target_from_listen(
-                non_default_instance_name(instance),
-                &prev_listen,
-                prev_dns_port,
-            )
+        let instance_name = non_default_instance_name(instance);
+        let uninstall_domain = org_local_ingress::instance_domain(instance_name.as_deref())
+            .unwrap_or_else(|_| org_local_ingress::LOCAL_DOMAIN.to_owned());
+        let verified_slot = if prev_listen.is_local_domain() {
+            let t = target_from_listen(instance_name.clone(), &prev_listen, prev_dns_port);
+            Some((t.loopback_ip, t.slot))
         } else {
             sync::lock(&self.runtime)
                 .active_target
-                .clone()
-                .unwrap_or_else(|| fallback_target_for_name(Some(instance.name())))
+                .as_ref()
+                .map(|t| (t.loopback_ip, t.slot))
+                .or_else(|| {
+                    org_platform_host::local_ingress::installed_loopback_ip_and_port(
+                        &uninstall_domain,
+                        instance_name.as_deref(),
+                    )
+                    .and_then(|(ip, _)| {
+                        org_local_ingress::slot_from_loopback_ip(ip).map(|slot| (ip, slot))
+                    })
+                })
         };
         let tier1 = if prev_listen.is_local_domain() {
             let tpl = self.require_swap_template()?;
@@ -643,7 +652,12 @@ impl LocalDomainController {
         let (headless, issues) = if skip_os_uninstall {
             (None, Vec::new())
         } else {
-            uninstall_os_artifacts(&self.bridge_socket_path, &uninstall_target)
+            uninstall_os_artifacts(
+                &self.bridge_socket_path,
+                uninstall_domain,
+                instance_name,
+                verified_slot,
+            )
         };
         Ok(self.status(Some(&tier1), tls_store, headless, issues))
     }

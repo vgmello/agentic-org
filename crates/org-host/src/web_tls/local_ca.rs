@@ -41,7 +41,7 @@ pub(crate) fn ensure_local_ca(
     if let Some(existing) = existing_local_ca(db, secrets) {
         return Ok(existing);
     }
-    let (ca_cert_pem, ca_fp) = mint_and_store_ca_key(secrets, now)?;
+    let (ca_cert_pem, ca_fp) = mint_and_store_ca_key(secrets, domain, now)?;
     install_local_ca_leaf(db, secrets, &ca_cert_pem, &ca_fp, domain, now)?;
     Ok((ca_cert_pem, ca_fp))
 }
@@ -127,7 +127,7 @@ pub(super) fn mint_initial_local_ca_leaf(
     domain: &str,
     now: i64,
 ) -> Result<Checked, String> {
-    let (ca_pem, ca_fp) = mint_and_store_ca_key(secrets, now)?;
+    let (ca_pem, ca_fp) = mint_and_store_ca_key(secrets, domain, now)?;
     sign_local_ca_leaf(secrets, &ca_pem, &ca_fp, domain, None, now)
 }
 
@@ -154,9 +154,10 @@ fn sign_local_ca_leaf(
 
 fn mint_and_store_ca_key(
     secrets: &dyn HostSecrets,
+    domain: &str,
     now: i64,
 ) -> Result<(String, [u8; 32]), String> {
-    let ca = pki::mint_local_ca(now)?;
+    let ca = pki::mint_local_ca_for_domain(domain, now)?;
     let name = Name::parse(&ca.secret_name()).map_err(|_| "local CA secret name is invalid")?;
     let val = Value::new(ca.key_pem.as_bytes().to_vec())
         .map_err(|e| format!("storing local CA key: {e:?}"))?;
