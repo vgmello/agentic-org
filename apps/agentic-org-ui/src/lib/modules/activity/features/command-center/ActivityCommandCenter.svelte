@@ -28,6 +28,7 @@
 		mergeProjectStreamEntries,
 		moveProjectViewTabFocus,
 		observeScrollOverflow,
+		restoreFocusFromDismissedBanner,
 		scrollPanelByPage
 	} from './activity-project-merge';
 	import {
@@ -106,18 +107,8 @@
 	);
 
 	function restoreFocusIfBannerDismissing(id: string) {
-		if (destroyed || typeof document === 'undefined' || id !== organizationId) return;
-		if (feed.isBannerStillVisible(id)) return;
-		const active = document.activeElement;
-		if (active instanceof HTMLElement && active.closest('.cmd-live-banner')) {
-			const fallbackTarget =
-				active
-					.closest('.cmd-page')
-					?.querySelector<HTMLElement>(
-						'.cmd-status-slot, .assembly-view, .stream-body, .activity-panel-scroll'
-					) ?? document.getElementById('project-view-tab-assembly');
-			fallbackTarget?.focus();
-		}
+		if (!destroyed)
+			restoreFocusFromDismissedBanner(id, organizationId, (v) => feed.isBannerStillVisible(v));
 	}
 	const feed = new ActivityFeedController({
 		getOrganizationId: () => organizationId,
