@@ -1,10 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import type { OrgSnapshot } from '$lib/proto';
 import type { AppSessionState } from './app-session.svelte';
-import { canManageMembers, roleLabel, viewerRole } from './viewer-role';
+import { canAddPerson, canHire, viewerAccess } from './viewer-role';
 
+// owner-1 owns; lead-1 leads Platform, which sits under Eng (led by lead-2); member-1 leads nothing.
 const snapshot = {
-	members: [{ id: 'owner-1', owner: true }, { id: 'member-1' }]
+	members: [{ id: 'owner-1', owner: true }, { id: 'lead-1' }, { id: 'lead-2' }, { id: 'member-1' }],
+	teams: [
+		{ id: 'eng', lead_member_id: 'lead-2' },
+		{ id: 'platform', owner_team_id: 'eng', lead_member_id: 'lead-1' },
+		{ id: 'design' }
+	]
 } as unknown as OrgSnapshot;
 
 const signedIn = (employeeId: string, admin = false): AppSessionState =>
@@ -16,29 +22,52 @@ const signedIn = (employeeId: string, admin = false): AppSessionState =>
 		}
 	}) as unknown as AppSessionState;
 
-describe('viewerRole', () => {
-	it('names the owner only when the signed-in caller is the owner', () => {
-		expect(viewerRole(signedIn('owner-1'), 'org-1', snapshot)).toBe('owner');
-		expect(viewerRole(signedIn('member-1'), 'org-1', snapshot)).toBe('member');
+describe('canAddPerson', () => {
+	it('is the owner only: no administrator or team-lead exception', () => {
+		expect(canAddPerson(snapshot, 'owner-1')).toBe(true);
+		expect(canAddPerson(snapshot, 'lead-1')).toBe(false);
+		expect(canAddPerson(snapshot, 'member-1')).toBe(false);
+		expect(canAddPerson(snapshot, undefined)).toBe(false);
+		expect(canAddPerson(null, 'owner-1')).toBe(false);
+		expect(viewerAccess(signedIn('member-1', true), 'org-1', snapshot).canAddPerson).toBe(false);
+	});
+});
+
+describe('canHire', () => {
+	it('lets the owner hire anywhere and a team lead into the team or below it', () => {
+		expect(canHire(snapshot, 'owner-1')).toBe(true);
+		expect(canHire(snapshot, 'owner-1', 'design')).toBe(true);
+		expect(canHire(snapshot, 'lead-1')).toBe(true);
+		expect(canHire(snapshot, 'lead-1', 'platform')).toBe(true);
+		expect(canHire(snapshot, 'lead-2', 'platform')).toBe(true);
+		expect(canHire(snapshot, 'lead-1', 'eng')).toBe(false);
+		expect(canHire(snapshot, 'lead-1', 'design')).toBe(false);
 	});
 
-	it('names the instance administrator, and a plain member gets no management controls', () => {
-		expect(viewerRole(signedIn('member-1', true), 'org-1', snapshot)).toBe('administrator');
-		expect(canManageMembers('member')).toBe(false);
-		expect(canManageMembers('owner')).toBe(true);
-		expect(roleLabel('member')).toBe('Member');
+	it('refuses an administrator who is not the owner and a plain member', () => {
+		expect(viewerAccess(signedIn('member-1', true), 'org-1', snapshot).canHire()).toBe(false);
+		expect(canHire(snapshot, 'member-1')).toBe(false);
+		expect(canHire(snapshot, undefined)).toBe(false);
+	});
+});
+
+describe('viewerAccess', () => {
+	it('says Owner only for the owner, and reads the caller from the session link', () => {
+		expect(viewerAccess(signedIn('owner-1'), 'org-1', snapshot).label).toBe('Owner');
+		expect(viewerAccess(signedIn('lead-1'), 'org-1', snapshot).label).toBe('Member');
+		expect(viewerAccess(signedIn('lead-1'), 'org-1', snapshot).canHire('platform')).toBe(true);
+		expect(viewerAccess(signedIn('member-1', true), 'org-1', snapshot).label).toBe('Administrator');
+		expect(viewerAccess(signedIn('owner-1'), 'other-org', snapshot).label).toBe('Member');
+		expect(viewerAccess({ kind: 'loading' }, 'org-1', snapshot).canHire()).toBe(false);
 	});
 
-	it('treats an unknown caller or organization as a plain member and local authless as the owner', () => {
-		expect(viewerRole(signedIn('member-1'), 'other-org', snapshot)).toBe('member');
-		expect(viewerRole(signedIn('owner-1'), 'org-1', null)).toBe('member');
-		expect(viewerRole({ kind: 'loading' }, 'org-1', snapshot)).toBe('member');
-		expect(
-			viewerRole(
-				{ kind: 'signed-in', authless: true, session: {} } as unknown as AppSessionState,
-				'org-1',
-				null
-			)
-		).toBe('owner');
+	it('treats local authless as the owner', () => {
+		const authless = {
+			kind: 'signed-in',
+			authless: true,
+			session: {}
+		} as unknown as AppSessionState;
+		expect(viewerAccess(authless, 'org-1', snapshot).owner).toBe(true);
+		expect(viewerAccess(authless, 'org-1', null).owner).toBe(false);
 	});
 });

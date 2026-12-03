@@ -24,6 +24,8 @@
 	import { MoveHomeTeamDialog } from '$lib/modules/members/ui';
 	import { AddPersonToTeam } from '$lib/modules/teams/ui';
 	import type { Connection, OrgSnapshot } from '$lib/proto';
+	import { appSession } from '$lib/platform/auth/app-session.svelte';
+	import { viewerAccess } from '$lib/platform/auth/viewer-role';
 	import { orgChartApi } from '../../api';
 	import { TREE_KEYS, treeMove } from '../../keyboard';
 	import {
@@ -58,6 +60,7 @@
 	} = $props();
 
 	const organizationId = $derived(connection.organization.id);
+	const access = $derived(viewerAccess(appSession.state, organizationId, snapshot));
 	const collapsed = new SvelteSet<string>();
 	let viewMode = $state<'canvas' | 'outline'>('canvas');
 	let seeded = false;
@@ -216,10 +219,12 @@
 	description={explanation}
 >
 	{#snippet actions()}
-		<Button variant="outline" class={mobileButton} href={resolve(hireUrl() as '/')}
-			>Hire an agent</Button
-		>
-		{#if snapshot && topTeamId && chart.state === 'ready'}
+		{#if access.canHire()}
+			<Button variant="outline" class={mobileButton} href={resolve(hireUrl() as '/')}
+				>Hire an agent</Button
+			>
+		{/if}
+		{#if snapshot && topTeamId && chart.state === 'ready' && access.canAddPerson}
 			<span data-add-person class="contents">
 				<AddPersonToTeam {connection} {snapshot} teamId={topTeamId} {onadded} />
 			</span>

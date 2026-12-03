@@ -246,32 +246,39 @@ describe('HomeLiveState', () => {
 		}
 	});
 
-	it('reads a refused Inbox as no decisions, not as unavailable, and keeps a real failure unavailable', async () => {
+	it('reads a refused Inbox as no decisions for a non-owner only; a refused owner still sees the error', async () => {
 		workSnapshot.mockResolvedValue({ items: [] });
-		const live = new HomeLiveState({
-			overview: vi.fn().mockResolvedValue(undefined),
-			layer: (base) => base
-		});
-		inboxList.mockRejectedValueOnce({ source: 'api', code: 'not_authorized', message: 'no' });
-		const cancelMember = live.connect('org-1', baseOffices);
-		try {
-			await flushMicrotasks();
-			expect(live.inboxSettled).toBe(true);
-			expect(live.inboxLoaded).toBe(true);
-			expect(live.inboxItems).toEqual([]);
-		} finally {
-			cancelMember();
-		}
+		const make = (viewerIsOwner: boolean) =>
+			new HomeLiveState({
+				overview: vi.fn().mockResolvedValue(undefined),
+				layer: (base) => base,
+				viewerIsOwner: () => viewerIsOwner
+			});
+		const refused = { source: 'api', code: 'not_authorized', message: 'no' };
+		const run = async (live: ReturnType<typeof make>, org: string) => {
+			const cancel = live.connect(org, baseOffices);
+			try {
+				await flushMicrotasks();
+			} finally {
+				cancel();
+			}
+		};
+		const member = make(false);
+		inboxList.mockRejectedValueOnce(refused);
+		await run(member, 'org-1');
+		expect(member.inboxSettled).toBe(true);
+		expect(member.inboxLoaded).toBe(true);
+		expect(member.inboxItems).toEqual([]);
+		const owner = make(true);
+		inboxList.mockRejectedValueOnce(refused);
+		await run(owner, 'org-2');
+		expect(owner.inboxSettled).toBe(true);
+		expect(owner.inboxLoaded).toBe(false);
+		const down = make(false);
 		inboxList.mockRejectedValueOnce({ source: 'api', code: 'unavailable', message: 'down' });
-		const cancelDown = live.connect('org-2', baseOffices);
-		try {
-			await flushMicrotasks();
-			expect(live.inboxSettled).toBe(true);
-			expect(live.inboxLoaded).toBe(false);
-		} finally {
-			cancelDown();
-			live.destroy();
-		}
+		await run(down, 'org-3');
+		expect(down.inboxLoaded).toBe(false);
+		for (const live of [member, owner, down]) live.destroy();
 	});
 
 	it('forwards an AbortSignal to work, inbox, and offices loads and aborts on cancel, overlap, and destroy', async () => {

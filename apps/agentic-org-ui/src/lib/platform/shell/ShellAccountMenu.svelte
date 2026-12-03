@@ -12,7 +12,7 @@
 	import MiniIcon from '$lib/components/MiniIcon.svelte';
 	import * as DropdownMenu from '$lib/components/ui/dropdown-menu';
 	import { appSession } from '$lib/platform/auth/app-session.svelte';
-	import { viewerRole, roleLabel } from '$lib/platform/auth/viewer-role';
+	import { viewerAccess } from '$lib/platform/auth/viewer-role';
 	import { useShellData } from './shell-data.svelte';
 	import { signOutFlow } from '$lib/platform/auth/sign-out-flow.svelte';
 	import type { Connection } from '$lib/proto';
@@ -33,7 +33,7 @@
 	const shellCommand = useShellCommand();
 	const shellData = useShellData();
 	const role = $derived(
-		roleLabel(viewerRole(appSession.state, connection.organization.id, shellData.snapshot))
+		viewerAccess(appSession.state, connection.organization.id, shellData.snapshot).label
 	);
 	let aboutOpen = $state(false);
 	const canSignOut = $derived(appSession.state.kind === 'signed-in' && appSession.authEnabled);

@@ -25,6 +25,8 @@
 	import { sessionFor } from '$lib/modules/organization/session';
 	import { focusDestinationHeading } from '$lib/platform/workspace/focus-destination';
 	import type { Connection, OrgSnapshot } from '$lib/proto';
+	import { appSession } from '$lib/platform/auth/app-session.svelte';
+	import { viewerAccess } from '$lib/platform/auth/viewer-role';
 	import { teamsApi } from '../../api';
 	import { TEAM_TABS, agentsText, lookUpTeam, peopleText, tabFor, teamHref } from '../../team-page';
 	import TeamDialogs from '../team-actions/TeamDialogs.svelte';
@@ -52,6 +54,7 @@
 	} = $props();
 
 	const organizationId = $derived(connection.organization.id);
+	const access = $derived(viewerAccess(appSession.state, organizationId, snapshot));
 	const session = $derived(sessionFor(orgApi, organizationId));
 	const team = new Resource((signal) =>
 		lookUpTeam(() => teamsApi.team(organizationId, teamId, signal))
@@ -239,14 +242,18 @@
 						{/if}
 						{#if !archived}
 							<div class="section-actions flex flex-wrap items-center gap-2">
-								<Button
-									href={resolve(hireUrl({ teamId: d.team.id }) as '/')}
-									variant="outline"
-									size="sm"
-									class="min-h-9 max-[639px]:min-h-11 [@media(pointer:coarse)]:min-h-11"
-									>Hire an agent</Button
-								>
-								<AddPersonToTeam {connection} {snapshot} teamId={d.team.id} onadded={reload} />
+								{#if access.canHire(d.team.id)}
+									<Button
+										href={resolve(hireUrl({ teamId: d.team.id }) as '/')}
+										variant="outline"
+										size="sm"
+										class="min-h-9 max-[639px]:min-h-11 [@media(pointer:coarse)]:min-h-11"
+										>Hire an agent</Button
+									>
+								{/if}
+								{#if access.canAddPerson}
+									<AddPersonToTeam {connection} {snapshot} teamId={d.team.id} onadded={reload} />
+								{/if}
 								<TeamMenu team={d.team} onaction={(action, t) => dialogs?.open(action, t)} />
 							</div>
 						{/if}

@@ -1,29 +1,63 @@
 import type { OrgSnapshot } from '$lib/proto';
 import type { AppSessionState } from './app-session.svelte';
-
-export type ViewerRole = 'owner' | 'administrator' | 'member';
+import { viewerMemberId } from './viewer-member';
 
 /**
- * The signed-in caller's role in one organization, from the session and the organization's structure:
- * the owner is the member the session links to who holds `owner`; the administrator is the instance's
- * `admin` account. Local authless mode has no account, so its one operator is the owner. Everyone else,
- * and anyone not yet known, is a plain member (UI honesty only: the server enforces).
+ * What the signed-in caller may start, by the server's rules (UI honesty only: the server enforces):
+ * - add a person: the organization owner only, with no administrator exception;
+ * - hire an agent: the owner, or a lead of a team (a lead of a team above it may hire into it).
  */
-export function viewerRole(
+export function isOwner(snapshot: OrgSnapshot | null | undefined, memberId: string | undefined) {
+	return !!memberId && !!snapshot?.members.some((m) => m.id === memberId && m.owner);
+}
+
+export const canAddPerson = isOwner;
+
+/** With `teamId`: may hire into that team (the owner, or a lead of it or of an ancestor). Without: into any team. */
+export function canHire(
+	snapshot: OrgSnapshot | null | undefined,
+	memberId: string | undefined,
+	teamId?: string
+): boolean {
+	if (!snapshot || !memberId) return false;
+	if (isOwner(snapshot, memberId)) return true;
+	if (!teamId) return snapshot.teams.some((t) => t.lead_member_id === memberId);
+	const seen = new Set<string>();
+	for (
+		let team = snapshot.teams.find((t) => t.id === teamId);
+		team && !seen.has(team.id);
+		team = snapshot.teams.find((t) => t.id === team?.owner_team_id)
+	) {
+		if (team.lead_member_id === memberId) return true;
+		seen.add(team.id);
+	}
+	return false;
+}
+
+export interface ViewerAccess {
+	owner: boolean;
+	/** The instance's administrator account (not necessarily the owner). */
+	administrator: boolean;
+	canAddPerson: boolean;
+	canHire: (teamId?: string) => boolean;
+	/** The role in the account menu: Owner only for the owner. */
+	label: 'Owner' | 'Administrator' | 'Member';
+}
+
+/** The one place every surface asks: from the session and the organization's structure. */
+export function viewerAccess(
 	state: AppSessionState,
 	organizationId: string,
 	snapshot: OrgSnapshot | null | undefined
-): ViewerRole {
-	if (state.kind !== 'signed-in') return 'member';
-	if (state.authless) return 'owner';
-	const employeeId = state.session.organizations.find(
-		(o) => o.org_id === organizationId
-	)?.employee_id;
-	const isOwner = !!employeeId && !!snapshot?.members.some((m) => m.id === employeeId && m.owner);
-	if (isOwner) return 'owner';
-	return state.session.admin ? 'administrator' : 'member';
+): ViewerAccess {
+	const id = viewerMemberId(state, organizationId, snapshot);
+	const owner = isOwner(snapshot, id);
+	const administrator = state.kind === 'signed-in' && !state.authless && state.session.admin;
+	return {
+		owner,
+		administrator,
+		canAddPerson: canAddPerson(snapshot, id),
+		canHire: (teamId) => canHire(snapshot, id, teamId),
+		label: owner ? 'Owner' : administrator ? 'Administrator' : 'Member'
+	};
 }
-
-export const canManageMembers = (role: ViewerRole) => role !== 'member';
-export const roleLabel = (role: ViewerRole) =>
-	role === 'owner' ? 'Owner' : role === 'administrator' ? 'Administrator' : 'Member';

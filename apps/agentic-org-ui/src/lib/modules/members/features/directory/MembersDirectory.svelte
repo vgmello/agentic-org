@@ -24,7 +24,7 @@
 	import { membersApi } from '../../api';
 	import { memberPresence } from '$lib/platform/auth/presence-api';
 	import { appSession } from '$lib/platform/auth/app-session.svelte';
-	import { canManageMembers, viewerRole } from '$lib/platform/auth/viewer-role';
+	import { viewerAccess } from '$lib/platform/auth/viewer-role';
 	import { livePresence, rowPresence } from '../../present';
 	import DirectoryRow from './DirectoryRow.svelte';
 	import {
@@ -112,9 +112,7 @@
 		return { active, attention, idle };
 	});
 	// Owner chrome follows the signed-in caller, not the organization's owner; the server still enforces.
-	const canManage = $derived(
-		canManageMembers(viewerRole(appSession.state, organizationId, snapshot))
-	);
+	const access = $derived(viewerAccess(appSession.state, organizationId, snapshot));
 	const hireHref = resolve('/teams/hire' as '/');
 	const actionBtn = `min-h-9 ${mobileButton} [@media(pointer:coarse)]:min-h-11`;
 
@@ -176,7 +174,7 @@
 </script>
 
 {#snippet addPerson(primary: boolean)}
-	{#if snapshot && canManage}<Button
+	{#if snapshot && access.canAddPerson}<Button
 			variant={primary ? 'default' : 'outline'}
 			data-add-person
 			class={actionBtn}
@@ -187,7 +185,8 @@
 {/snippet}
 
 {#snippet hireAgent()}
-	{#if canManage}<Button variant="outline" class={actionBtn} href={hireHref}>Hire an agent</Button
+	{#if access.canHire()}<Button variant="outline" class={actionBtn} href={hireHref}
+			>Hire an agent</Button
 		>{/if}
 {/snippet}
 
