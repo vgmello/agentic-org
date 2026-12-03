@@ -25,5 +25,5 @@
 
 <div class="px-4 pt-4 sm:px-6">
 	<Breadcrumbs items={trail} />
-	<TabsNav label="Agent setup" {tabs} />
+	<TabsNav label="Agent setup" {tabs} pageMenu={false} />
 </div>

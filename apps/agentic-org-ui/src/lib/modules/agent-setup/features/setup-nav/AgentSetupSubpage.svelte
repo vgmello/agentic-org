@@ -1,7 +1,7 @@
 <!--
   @component
-  One Agent setup sub-page (Connections or Runtimes) with its own `AgentSetupController`: synced when the
-  organization changes and once the session has booted, disposed on destroy.
+  One Agent setup sub-page (Connections or Runtimes) with its own `AgentSetupController`: mounted once the session has booted, remounted
+  when the organization changes, disposed on destroy.
 -->
 <script lang="ts">
 	import { onDestroy } from 'svelte';
@@ -24,12 +24,12 @@
 {#if booting}
 	<!-- The page mounts once the session is known. -->
 {:else}
-	<!-- Re-runs when the organization changes: `sync()` reads it. -->
-	<div {@attach () => controller.sync()}>
+	<!-- A new organization remounts the page, whose onMount `sync()` reloads. -->
+	{#key organizationId}
 		{#if page === 'Connections'}
 			<ConnectionsPage {controller} {organizationId} />
 		{:else}
 			<RuntimesPage {controller} />
 		{/if}
-	</div>
+	{/key}
 {/if}
