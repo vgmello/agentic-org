@@ -145,7 +145,8 @@ impl LocalDomainController {
         let dns = DnsServer::start(self.dns_addr)
             .map_err(|e| {
                 host_log::log(&format!(
-                    "local-domain DNS failed to bind 127.0.0.2:5353: {e}"
+                    "local-domain DNS failed to bind {}: {e}",
+                    self.dns_addr
                 ))
             })
             .ok();

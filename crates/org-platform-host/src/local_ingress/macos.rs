@@ -1,6 +1,6 @@
 //! macOS local-ingress OS adapter (ADR-0046).
 //!
-//! - Split-DNS via `/etc/resolver/agentic-org.internal` (`nameserver 127.0.0.2`, `port 5353`).
+//! - Split-DNS via `/etc/resolver/agentic-org.internal` (`nameserver 127.0.0.2`, `port 15353`).
 //! - Serialized boot LaunchDaemon (`/Library/LaunchDaemons/com.agentic-org.local-ingress-boot.plist`)
 //!   adds `lo0 alias 127.0.0.2 up` BEFORE bootstrapping the socket-activated plist stored outside
 //!   `/Library/LaunchDaemons` (`/Library/Application Support/agentic-org/com.agentic-org.local-ingress.plist`).
@@ -13,15 +13,19 @@
 
 use std::ffi::CString;
 use std::fs::{self, Permissions};
+use std::io::IsTerminal;
 use std::net::{IpAddr, Ipv4Addr, TcpListener};
 use std::os::fd::{FromRawFd, OwnedFd, RawFd};
 use std::os::unix::fs::{FileTypeExt, PermissionsExt};
 use std::path::Path;
 use std::process::Command;
 use std::ptr;
+use std::sync::atomic::{AtomicBool, Ordering};
 
-use org_platform::fs::{resolve_safe_executable_file, write_owner_only_file};
-use org_platform::posix::effective_uid;
+use org_platform::fs::{
+    find_safe_setuid_root_executable_in_dirs, resolve_safe_executable_file, write_owner_only_file,
+};
+use org_platform::posix::{account_by_name, effective_uid};
 use org_platform::socket::rights;
 
 use super::render::{
@@ -30,7 +34,7 @@ use super::render::{
     validate_install_spec, MACOS_BOOT_PLIST_PATH, MACOS_CA_PEM_PATH, MACOS_RESOLVER_PATH,
     MACOS_SOCKET_PLIST_PATH, MACOS_SUPPORT_DIR,
 };
-use super::spec_file::{safe_remove_bridge_socket, TempSpecFile};
+use super::spec_file::{safe_remove_bridge_socket, verified_bridge_owner_uid, TempSpecFile};
 use super::types::{
     ActivatedListeners, InstallSpec, PlatformError, PlatformStatus, PortConflict, PreflightReport,
     RootApplySpec, UninstallSpec,
@@ -241,6 +245,12 @@ fn apply_install_as_root(spec: &InstallSpec) -> Result<(), PlatformError> {
         render_macos_resolver().as_bytes(),
         0o644,
     )?;
+    let _ = Command::new("/usr/bin/dscacheutil")
+        .arg("-flushcache")
+        .output();
+    let _ = Command::new("/usr/bin/killall")
+        .args(["-HUP", "mDNSResponder"])
+        .output();
 
     fs::create_dir_all(MACOS_SUPPORT_DIR)
         .map_err(|err| PlatformError::Failed(format!("create {MACOS_SUPPORT_DIR}: {err}")))?;
@@ -249,8 +259,8 @@ fn apply_install_as_root(spec: &InstallSpec) -> Result<(), PlatformError> {
         spec.ca_cert_pem.as_bytes(),
         0o644,
     )?;
-    run_checked(
-        "/usr/bin/security",
+    run_security_in_user_session(
+        lookup_uid_by_name(&spec.target_user),
         &[
             "add-trusted-cert",
             "-d",
@@ -286,10 +296,19 @@ fn apply_install_as_root(spec: &InstallSpec) -> Result<(), PlatformError> {
         "/bin/launchctl",
         &["bootstrap", "system", MACOS_BOOT_PLIST_PATH],
     )?;
-    Ok(())
+    for _ in 0..60 {
+        if launchctl_job_loaded(SOCKET_LABEL) {
+            return Ok(());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    Err(PlatformError::Failed(format!(
+        "launchd socket job {SOCKET_LABEL} did not become loaded within 3s after bootstrapping {MACOS_BOOT_PLIST_PATH}"
+    )))
 }
 
 fn apply_uninstall_as_root(spec: &UninstallSpec) -> Result<(), PlatformError> {
+    let target_uid = verified_bridge_owner_uid(&spec.bridge_socket_path)?;
     let _ = Command::new("/bin/launchctl")
         .args(["bootout", &format!("system/{SOCKET_LABEL}")])
         .output();
@@ -301,9 +320,10 @@ fn apply_uninstall_as_root(spec: &UninstallSpec) -> Result<(), PlatformError> {
     remove_if_exists(Path::new(MACOS_RESOLVER_PATH))?;
 
     if let Some(ca_pem) = installed_ca_cert_pem() {
-        let _ = Command::new("/usr/bin/security")
-            .args(["remove-trusted-cert", "-d", MACOS_CA_PEM_PATH])
-            .output();
+        let _ = run_security_in_user_session(
+            target_uid,
+            &["remove-trusted-cert", "-d", MACOS_CA_PEM_PATH],
+        );
         if let Some(sha1) = pem_cert_sha1_hex(&ca_pem) {
             let _ = Command::new("/usr/bin/security")
                 .args([
@@ -316,9 +336,10 @@ fn apply_uninstall_as_root(spec: &UninstallSpec) -> Result<(), PlatformError> {
         }
         remove_if_exists(Path::new(MACOS_CA_PEM_PATH))?;
     } else if Path::new(MACOS_CA_PEM_PATH).exists() {
-        let _ = Command::new("/usr/bin/security")
-            .args(["remove-trusted-cert", "-d", MACOS_CA_PEM_PATH])
-            .output();
+        let _ = run_security_in_user_session(
+            target_uid,
+            &["remove-trusted-cert", "-d", MACOS_CA_PEM_PATH],
+        );
         remove_if_exists(Path::new(MACOS_CA_PEM_PATH))?;
     }
     let _ = Command::new("/usr/bin/dscacheutil")
@@ -348,7 +369,11 @@ fn elevate_and_apply(
     let fallback_cmd =
         format_headless_fallback_command(&canonical_bin, cli_action, spec.instance_name());
 
-    if !has_aqua_session() {
+    let tty_sudo = (std::io::stdin().is_terminal() && std::io::stderr().is_terminal())
+        .then(|| find_safe_setuid_root_executable_in_dirs(&["/usr/bin"], "sudo"))
+        .flatten();
+    let aqua = has_aqua_session();
+    if tty_sudo.is_none() && !aqua {
         return Err(PlatformError::HeadlessFallbackRequired {
             command: fallback_cmd,
             reason: "no interactive macOS Aqua GUI session available".to_owned(),
@@ -356,6 +381,25 @@ fn elevate_and_apply(
     }
 
     let spec_file = TempSpecFile::write(spec)?;
+    // Interactive macOS Terminal sessions prefer `/usr/bin/sudo` so PAM (`pam_tid.so`) enables
+    // native Touch ID and keeps the caller's Aqua security session intact. Non-TTY callers (such
+    // as the browser UI button) or non-sudoers desktop users fall back to the `osascript` sheet.
+    if let Some(sudo_bin) = tty_sudo {
+        match run_sudo_shielding_sigint(&sudo_bin, &canonical_bin, spec_file.path())? {
+            SudoOutcome::Success => return Ok(()),
+            SudoOutcome::Cancelled => return Err(PlatformError::ElevationCancelled),
+            SudoOutcome::Failed(code) if !aqua => {
+                return Err(PlatformError::Failed(format!(
+                    "sudo privilege elevation failed (exit code {code})"
+                )));
+            }
+            SudoOutcome::Failed(_) => {
+                // Fall through to `osascript` in Aqua (e.g. standard user not in sudoers who can
+                // authenticate with an administrator account in Apple's GUI prompt).
+            }
+        }
+    }
+
     let output = Command::new("/usr/bin/osascript")
         .args(["-e", OSASCRIPT_ELEVATE_SCRIPT, "--"])
         .arg(&canonical_bin)
@@ -390,9 +434,121 @@ fn has_aqua_session() -> bool {
 fn launchctl_job_loaded(label: &str) -> bool {
     Command::new("/bin/launchctl")
         .args(["print", &format!("system/{label}")])
-        .status()
-        .map(|s| s.success())
+        .output()
+        .map(|o| o.status.success())
         .unwrap_or(false)
+}
+
+/// Runs `/usr/bin/security <args>` inside the target user's interactive Aqua session when elevated
+/// from `osascript` (whose detached root session has no GUI access, causing modern macOS
+/// `SecTrustSettingsSetTrustSettings` to deny trust-store updates with "no user interaction was
+/// possible"). When already in Aqua (e.g. `sudo` in Terminal), runs `/usr/bin/security` directly.
+fn run_security_in_user_session(
+    target_uid: Option<u32>,
+    args: &[&str],
+) -> Result<(), PlatformError> {
+    if !has_aqua_session() {
+        if let Some(uid) = target_uid {
+            let uid_str = uid.to_string();
+            let mut full_args = Vec::with_capacity(args.len() + 3);
+            full_args.push("asuser");
+            full_args.push(uid_str.as_str());
+            full_args.push("/usr/bin/security");
+            full_args.extend_from_slice(args);
+            return run_checked("/bin/launchctl", &full_args);
+        }
+    }
+    run_checked("/usr/bin/security", args)
+}
+
+fn lookup_uid_by_name(username: &str) -> Option<u32> {
+    let cname = CString::new(username).ok()?;
+    account_by_name(&cname)
+        .ok()
+        .flatten()
+        .and_then(|entry| (entry.uid != 0).then_some(entry.uid))
+}
+
+static SUDO_GOT_SIGINT: AtomicBool = AtomicBool::new(false);
+
+extern "C" fn record_sudo_sigint(_sig: libc::c_int) {
+    SUDO_GOT_SIGINT.store(true, Ordering::Relaxed);
+}
+
+struct SigintShield {
+    previous: libc::sigaction,
+}
+
+impl SigintShield {
+    fn install() -> Option<Self> {
+        SUDO_GOT_SIGINT.store(false, Ordering::SeqCst);
+        // SAFETY: `libc::sigaction` is a plain C struct where zero-initialization is valid before
+        // populating `sa_sigaction`, `sa_mask`, and `sa_flags`.
+        let mut action: libc::sigaction = unsafe { std::mem::zeroed() };
+        action.sa_sigaction = record_sudo_sigint as *const () as usize;
+        action.sa_flags = 0;
+        // SAFETY: `action.sa_mask` is valid writable storage for `sigemptyset`.
+        unsafe { libc::sigemptyset(&mut action.sa_mask) };
+        // SAFETY: `previous` is an output buffer populated by `libc::sigaction`.
+        let mut previous: libc::sigaction = unsafe { std::mem::zeroed() };
+        // SAFETY: Installs a signal-safe `AtomicBool::store` handler for `SIGINT` while waiting
+        // on `sudo` so `execve` resets `SIGINT` to `SIG_DFL` in `sudo` (allowing `sudo` to restore
+        // TTY echo cleanly on Ctrl+C) while keeping the parent alive to drop `TempSpecFile` and
+        // return `PlatformError::ElevationCancelled`. Restored unconditionally in `Drop`.
+        if unsafe { libc::sigaction(libc::SIGINT, &action, &mut previous) } == 0 {
+            Some(Self { previous })
+        } else {
+            None
+        }
+    }
+}
+
+impl Drop for SigintShield {
+    fn drop(&mut self) {
+        // SAFETY: Restores the exact `sigaction` saved by `SigintShield::install`.
+        unsafe {
+            libc::sigaction(libc::SIGINT, &self.previous, ptr::null_mut());
+        }
+    }
+}
+
+enum SudoOutcome {
+    Success,
+    Cancelled,
+    Failed(i32),
+}
+
+fn run_sudo_shielding_sigint(
+    sudo_bin: &Path,
+    canonical_bin: &Path,
+    spec_path: &Path,
+) -> Result<SudoOutcome, PlatformError> {
+    let _shield = SigintShield::install();
+    let mut child = Command::new(sudo_bin)
+        .arg("--")
+        .arg(canonical_bin)
+        .args(["domain", "_apply-root", "--spec"])
+        .arg(spec_path)
+        .spawn()
+        .map_err(|err| PlatformError::Failed(format!("failed to invoke sudo: {err}")))?;
+    let status = loop {
+        match child.wait() {
+            Ok(status) => break status,
+            Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(err) => {
+                return Err(PlatformError::Failed(format!(
+                    "failed waiting for sudo: {err}"
+                )))
+            }
+        }
+    };
+    if status.success() {
+        return Ok(SudoOutcome::Success);
+    }
+    if SUDO_GOT_SIGINT.load(Ordering::SeqCst) || status.code().is_none() {
+        return Ok(SudoOutcome::Cancelled);
+    }
+    Ok(SudoOutcome::Failed(status.code().unwrap_or(1)))
 }
 
 fn write_root_file(path: &Path, bytes: &[u8], mode: u32) -> Result<(), PlatformError> {
