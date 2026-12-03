@@ -10,22 +10,21 @@
 		DialogTitle
 	} from '$lib/components/ui/dialog';
 	import { isBuiltInAgent, toAppError } from '$lib/proto';
-	import { offboardAgent } from '$lib/modules/organization/actions';
+	import { agentLifecycle } from '$lib/modules/organization/agent-lifecycle-api';
 	import { offboardSummary } from '$lib/modules/organization/agents';
-	import type { OrgSession } from '$lib/modules/organization/session';
 	import type { Member, OrgSnapshot } from '$lib/proto';
 
 	let {
 		open = $bindable(false),
 		agent,
 		snapshot,
-		session,
+		organizationId,
 		ondone
 	}: {
 		open: boolean;
 		agent: Member | undefined;
 		snapshot: OrgSnapshot;
-		session: OrgSession;
+		organizationId: string;
 		ondone: (result: { name: string } | { stale: true }) => void;
 	} = $props();
 
@@ -50,7 +49,7 @@
 		}
 		busy = true;
 		try {
-			await offboardAgent(session, shown.id, shown.version);
+			await agentLifecycle.offboard(organizationId, shown.id, shown.version);
 			open = false;
 			ondone({ name: shown.name });
 		} catch (e) {

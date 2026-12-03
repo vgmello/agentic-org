@@ -1,7 +1,7 @@
 // Edit from the profile changes who an employee is, never how it runs (our-org-in-the-app §5, PROF-4): name, role,
-// title, focus and handle for an agent; name and contact for a person. Runtime, model and the managed home are
+// title and focus for an agent (its handle has no browser route yet and is shown, not edited); name and contact for a person. Runtime, model and the managed home are
 // execution settings with their own revision, changed in Agent setup.
-import type { AgentChange } from '$lib/modules/organization/actions';
+import type { AgentIdentityChange } from '$lib/modules/organization/agent-lifecycle';
 import type { Member } from '$lib/proto';
 
 export interface AgentIdentityForm {
@@ -21,14 +21,13 @@ export const agentIdentityForm = (m: Member): AgentIdentityForm => ({
 });
 
 /** Only what differs from the record, and only identity fields: no runtime, model or home is ever sent. */
-export function agentIdentityChange(m: Member, form: AgentIdentityForm): AgentChange {
+export function agentIdentityChange(m: Member, form: AgentIdentityForm): AgentIdentityChange {
 	const a = m.agent;
-	const change: AgentChange = {};
+	const change: AgentIdentityChange = {};
 	if (form.name.trim() !== m.name) change.name = form.name;
 	if (form.role.trim() !== (a?.role ?? '')) change.role = form.role;
 	if (form.title.trim() !== (a?.title ?? '')) change.title = form.title;
 	if (form.focus.trim() !== (a?.focus ?? '')) change.focus = form.focus;
-	if (form.handle !== (a?.messaging_name ?? '')) change.messagingName = form.handle;
 	return change;
 }
 

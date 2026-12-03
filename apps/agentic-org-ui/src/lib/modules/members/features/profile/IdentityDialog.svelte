@@ -23,8 +23,8 @@
 	import { Input } from '$lib/components/ui/input';
 	import { Label } from '$lib/components/ui/label';
 	import { isBuiltInAgent, toAppError } from '$lib/proto';
-	import { updateAgent, updatePerson } from '$lib/modules/organization/actions';
-	import { messagingNameError } from '$lib/modules/organization/agents';
+	import { agentLifecycle } from '$lib/modules/organization/agent-lifecycle-api';
+	import { updatePerson } from '$lib/modules/organization/actions';
 	import { checkPersonName } from '$lib/modules/organization/people-edit';
 	import type { OrgSession } from '$lib/modules/organization/session';
 	import type { Member, OrgSnapshot } from '$lib/proto';
@@ -40,6 +40,7 @@
 		member,
 		snapshot,
 		session,
+		organizationId,
 		organization,
 		onCloseAutoFocus,
 		ondone
@@ -49,6 +50,7 @@
 		/** The whole organization, former members included: their handles stay taken. */
 		snapshot: OrgSnapshot;
 		session: OrgSession;
+		organizationId: string;
 		organization: string;
 		onCloseAutoFocus?: (event: Event) => void;
 		ondone: (result: { name: string; stale?: boolean }) => void;
@@ -65,12 +67,6 @@
 
 	const isAgent = $derived(member.kind === 'agent');
 	const isBuiltIn = $derived(isBuiltInAgent(member));
-	const oldHandle = $derived(member.agent?.messaging_name ?? '');
-	const handleError = $derived(
-		isAgent && form.handle !== oldHandle
-			? messagingNameError(snapshot, form.handle, member.id)
-			: undefined
-	);
 	const personCheck = $derived(
 		!isAgent ? checkPersonName(snapshot, form.name, organization, member.id) : undefined
 	);
@@ -80,9 +76,7 @@
 	const nameError = $derived(
 		personCheck && !personCheck.ok ? personCheck.message : required(form.name, 'Enter a name.')
 	);
-	const invalid = $derived(
-		isAgent ? agentIdentityMissing(form) || !!handleError : !personCheck?.ok
-	);
+	const invalid = $derived(isAgent ? agentIdentityMissing(form) : !personCheck?.ok);
 
 	function changeOpen(next: boolean) {
 		if (!next && busy) open = true;
@@ -98,12 +92,9 @@
 			let name = before.name;
 			if (isAgent) {
 				const change = agentIdentityChange(before, form);
-				if (isBuiltIn) {
-					delete change.name;
-					delete change.messagingName;
-				}
+				if (isBuiltIn) delete change.name;
 				if (Object.keys(change).length === 0) return void (open = false);
-				await updateAgent(session, before.id, change, before.version);
+				await agentLifecycle.update(organizationId, before.id, change, before.version);
 				name = change.name?.trim() ?? before.name;
 			} else {
 				if (!personCheck?.ok) return;
@@ -192,29 +183,20 @@
 						<span class="font-mono text-sm/6 text-fg-muted" aria-hidden="true">@</span>
 						<Input
 							id="{ids}-handle"
-							bind:value={form.handle}
-							disabled={busy || isBuiltIn}
+							value={form.handle}
+							disabled
 							autocomplete="off"
 							spellcheck={false}
 							class="font-mono {inputClass}"
-							aria-invalid={handleError ? true : undefined}
 							aria-describedby="{ids}-handle-help"
 						/>
 					</div>
 					<div id="{ids}-handle-help">
-						{#if isBuiltIn}
-							<p class={helpClass}>Built-in agent handle is reserved and cannot be changed.</p>
-						{:else if handleError}
-							<p class={errorClass} role="alert">{handleError}</p>
-						{:else if form.handle !== oldHandle && form.handle !== ''}
-							<p class="{helpClass} text-warning-text-strong" data-testid="handle-change-warning">
-								Others reach {member.name} as <code class="font-mono">@{oldHandle}</code> today.
-								After saving they use <code class="font-mono">@{form.handle}</code>, and
-								<code class="font-mono">@{oldHandle}</code> stays reserved.
-							</p>
-						{:else}
-							<p class={helpClass}>How others address {member.name} in messages.</p>
-						{/if}
+						<p class={helpClass}>
+							{isBuiltIn
+								? 'Built-in agent handle is reserved and cannot be changed.'
+								: `How others address ${member.name} in messages. A handle can't be changed from here yet.`}
+						</p>
 					</div>
 				</div>
 			{:else}
