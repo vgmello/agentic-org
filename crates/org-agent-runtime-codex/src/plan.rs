@@ -491,13 +491,29 @@ fn has_ancestor_none_deny(path: &str, deny_entries: &[(String, &'static str)]) -
     })
 }
 
+fn has_strict_ancestor_none_deny(path: &str, deny_entries: &[(String, &'static str)]) -> bool {
+    deny_entries.iter().any(|(deny_base, deny_level)| {
+        *deny_level == "none"
+            && deny_base != "/"
+            && path.trim_end_matches('/') != deny_base.trim_end_matches('/')
+            && path_is_same_or_under(path, deny_base)
+    })
+}
+
 fn insert_filtered_entries(
     fs_entries: &mut BTreeMap<String, &'static str>,
     entries: &[(String, &'static str)],
     deny_entries: &[(String, &'static str)],
+    skip_strict_none_descendants: bool,
 ) {
     for (base, level) in entries {
         if *level == "read" && has_ancestor_none_deny(base, deny_entries) {
+            continue;
+        }
+        if skip_strict_none_descendants
+            && *level == "none"
+            && has_strict_ancestor_none_deny(base, deny_entries)
+        {
             continue;
         }
         insert_narrow_fs(fs_entries, base.clone(), level);
@@ -549,8 +565,8 @@ fn build_profile_fs_entries(
         true
     });
 
-    insert_filtered_entries(&mut fs_entries, deny_entries, deny_entries);
-    insert_filtered_entries(&mut fs_entries, config_dir_entries, deny_entries);
+    insert_filtered_entries(&mut fs_entries, deny_entries, deny_entries, false);
+    insert_filtered_entries(&mut fs_entries, config_dir_entries, deny_entries, true);
     fs_entries
 }
 
