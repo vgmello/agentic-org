@@ -101,7 +101,6 @@
 	const taskRead = new Resource<LookupResult>(() => fetchTask());
 	const choicesRead = new Resource((signal) => workItemsApi.choices(organizationId, signal));
 	const choices = $derived(choicesRead.data ?? null);
-
 	// Edit title/description state
 	let editing = $state(false);
 	let editTitle = $state('');
