@@ -148,15 +148,12 @@ export type TessUiBlock =
 	| { kind: 'navigation'; title?: string; items: TessEntityRow[] }
 	| { kind: 'follow_ups'; prompts: string[] };
 
-/** Mirrors `TessTurnOutcome` (crates/org-proto/src/tess.rs:518). */
-export type TessTurnOutcome = 'completed' | 'interrupted' | 'cancelled' | 'unknown';
-
 export type TessStreamEvent =
 	| { type: 'turn.started'; turnId: string }
 	| { type: 'tool.progress'; call: TessToolCall }
 	| { type: 'text.delta'; delta: string }
 	| { type: 'ui.block'; blocks: TessUiBlock[] }
-	| { type: 'turn.done'; turnId: string; outcome: TessTurnOutcome; followUps: string[] }
+	| { type: 'turn.done'; turnId: string; followUps: string[] }
 	| { type: 'turn.error'; message: string };
 
 export interface TessStreamHandlers {

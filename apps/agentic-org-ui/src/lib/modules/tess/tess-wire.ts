@@ -13,7 +13,6 @@ import type {
 	TessProposalParam,
 	TessStreamEvent,
 	TessToolCall,
-	TessTurnOutcome,
 	TessUiBlock
 } from './types';
 
@@ -33,12 +32,6 @@ function readTone(v: unknown): TessEntityTone | undefined {
 	return v === 'ok' || v === 'warn' || v === 'bad' || v === 'accent' || v === 'muted'
 		? v
 		: undefined;
-}
-
-/** `TessTurnOutcome` (tess.rs:518-524); an unrecognised string is the `#[serde(other)]` case. */
-function readOutcome(v: unknown): TessTurnOutcome | undefined {
-	if (v === 'completed' || v === 'interrupted' || v === 'cancelled') return v;
-	return typeof v === 'string' && v ? 'unknown' : undefined;
 }
 
 function paramValue(v: unknown): string | undefined {
@@ -231,12 +224,10 @@ export function parseTessSseEvent(
 		}
 		case 'turn.done': {
 			const turnId = asStr(r.turn_id);
-			const outcome = readOutcome(r.outcome);
-			if (!turnId || !outcome) return undefined;
+			if (!turnId) return undefined;
 			return {
 				type: 'turn.done',
 				turnId,
-				outcome,
 				followUps: decodeFollowUpPrompts(r.follow_ups)
 			};
 		}

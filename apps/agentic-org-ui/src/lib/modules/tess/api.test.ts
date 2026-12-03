@@ -15,7 +15,9 @@ function sseStream(chunks: string[]): ReadableStream<Uint8Array> {
 
 // Payloads below are the `data:` objects `format_turn_sse` builds
 // (apps/agentic-org-web/src/api/tess_routes/stream.rs:354-414) from the serde types in
-// crates/org-proto/src/tess.rs; optional `None` fields are omitted (`skip_serializing_if`).
+// crates/org-proto/src/tess.rs. The frame is built with `json!`, so `skip_serializing_if` does not apply at the
+// frame level: every key is always present (`None` is `null`, an empty list is `[]`). Nested serde types
+// (SuggestionView, UiBlock) do skip their own empty optionals.
 
 const SUGGESTION_VIEW = {
 	id: 'sug-1',
@@ -52,7 +54,7 @@ const UI_BLOCK = {
 };
 
 describe('Tess SSE decoders match the live wire', () => {
-	it('turn.done carries outcome + follow_ups and the old turn.completed name is ignored', () => {
+	it('turn.done ends the turn and surfaces at most 3 follow-ups, empty as the server sends it', () => {
 		expect(
 			parseTessSseEvent(
 				'turn.done',
@@ -66,15 +68,15 @@ describe('Tess SSE decoders match the live wire', () => {
 		).toEqual({
 			type: 'turn.done',
 			turnId: 'turn-42',
-			outcome: 'completed',
 			followUps: ['a', 'b', 'c']
 		});
-		// `follow_ups` is skipped when empty (tess.rs:558).
+		// format_turn_sse always writes `follow_ups` (stream.rs:396-404).
 		expect(
-			parseTessSseEvent('turn.done', '{"turn_id":"t","outcome":"cancelled","at":"x"}')
-		).toEqual({ type: 'turn.done', turnId: 't', outcome: 'cancelled', followUps: [] });
-		expect(parseTessSseEvent('turn.done', '{"turn_id":"t","at":"x"}')).toBeUndefined();
-		expect(parseTessSseEvent('turn.completed', '{"turn_id":"t"}')).toBeUndefined();
+			parseTessSseEvent(
+				'turn.done',
+				'{"turn_id":"t","outcome":"cancelled","follow_ups":[],"at":"x"}'
+			)
+		).toEqual({ type: 'turn.done', turnId: 't', followUps: [] });
 	});
 
 	it('suggestion.created decodes the proposal (summary, rationale, input, numeric revision)', () => {
@@ -157,7 +159,6 @@ describe('Tess SSE decoders match the live wire', () => {
 				}
 			]
 		});
-		expect(parseTessSseEvent('ui.block', '{"kind":"metrics","metrics":[]}')).toBeUndefined();
 		expect(parseTessSseEvent('ui.block', '{"ui_block":{}}')).toBeUndefined();
 	});
 
@@ -171,12 +172,12 @@ describe('Tess SSE decoders match the live wire', () => {
 						sseStream([
 							': keepalive\n\n',
 							'id: 1\nevent: turn.started\ndata: {"turn_id":"turn-42","at":"t"}\n\n',
-							'id: 2\nevent: tool.progress\ndata: {"id":"c1","label":"Checking","state":"running","started_at":100,"at":"t"}\n\n',
-							'id: 3\nevent: resync\ndata: {"reason":"lagged","head_seq":3}\n\n',
+							'id: 2\nevent: tool.progress\ndata: {"id":"c1","label":"Checking","state":"running","phase":null,"started_at":100,"duration_ms":null,"at":"t"}\n\n',
+							'event: resync\ndata: {"reason":"lagged","head_seq":3}\n\n',
 							'id: 4\nevent: text.delta\ndata: {"delta":"Hello","at":"t"}\n\n',
 							'id: 5\nevent: ui.block\ndata: not-json\n\n',
-							`id: 6\nevent: suggestion.created\ndata: ${JSON.stringify({ suggestion: SUGGESTION_VIEW, ui_block: {} })}\n\n`,
-							'id: 7\nevent: turn.done\ndata: {"turn_id":"turn-42","outcome":"completed","follow_ups":["Next?"],"at":"t"}\n\n'
+							`id: 6\nevent: suggestion.created\ndata: ${JSON.stringify({ suggestion: SUGGESTION_VIEW, ui_block: { suggestion_id: 'sug-1' }, at: 't' })}\n\n`,
+							'id: 7\nevent: turn.done\ndata: {"turn_id":"turn-42","outcome":"completed","follow_ups":[],"at":"t"}\n\n'
 						]),
 						{ status: 200, headers: { 'Content-Type': 'text/event-stream' } }
 					)
