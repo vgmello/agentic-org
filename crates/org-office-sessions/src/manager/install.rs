@@ -61,7 +61,8 @@ impl SessionManager {
             let _ = crate::pump::queue_turn_with_attachments(
                 &runtime_state,
                 &tx,
-                crate::pump::QueuedTurn::new(handoff.objective, handoff.attachment_ids),
+                crate::pump::QueuedTurn::new(handoff.objective, handoff.attachment_ids)
+                    .for_task(ready.pump_ctx.task_ref.as_deref()),
             );
         }
         let thread = spawn_pump_thread(

@@ -198,6 +198,18 @@ pub enum Blocker {
     },
 }
 
+impl Blocker {
+    /// The blocker's `kind` tag, without the IDs it carries.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::Ask { .. } => "ask",
+            Self::Approval { .. } => "approval",
+            Self::Stall => "stall",
+            Self::RecoveryRequired { .. } => "recovery_required",
+        }
+    }
+}
+
 impl SessionView {
     /// The one authoritative blocker, most severe first: recovery, stall, approval, ask.
     pub fn blocker(&self) -> Option<Blocker> {

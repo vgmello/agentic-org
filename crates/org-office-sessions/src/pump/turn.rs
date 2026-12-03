@@ -235,10 +235,11 @@ pub(super) fn dispatch_next_turn(
     }
     let queued = loop_state.pending_turns.remove(0);
     loop_state.front_is_steer = false;
-    ctx.state
-        .lock()
-        .unwrap_or_else(|p| p.into_inner())
-        .dequeue_turns(1);
+    {
+        let mut st = ctx.state.lock().unwrap_or_else(|p| p.into_inner());
+        st.dequeue_turns(1);
+        st.serving_task = queued.task_id.clone();
+    }
     let next_seq = loop_state.turns_dispatched.saturating_add(1);
     let (send_res, mut prepared, retried_text_only) =
         send_turn_with_fallback(ctx, session, &queued, next_seq);
@@ -294,6 +295,7 @@ pub(super) fn dispatch_next_turn(
                 // unless another turn is queued behind it.
                 let mut st = ctx.state.lock().unwrap_or_else(|p| p.into_inner());
                 st.last_error = Some(err_msg);
+                st.serving_task = None;
                 st.settle_idle();
             }
             let note = serde_json::json!({

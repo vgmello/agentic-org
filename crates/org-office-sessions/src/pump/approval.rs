@@ -165,6 +165,7 @@ pub(super) fn begin_pump_teardown(ctx: &PumpContext) {
         guard.pending_approvals.clear();
         // Turns still queued die with the pump (a preserved failover carries its own objective).
         guard.queued_turns = 0;
+        guard.serving_task = None;
         if !matches!(
             guard.state,
             SessionState::StallLocked | SessionState::RecoveryRequired

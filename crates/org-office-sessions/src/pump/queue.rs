@@ -16,6 +16,8 @@ pub(crate) struct QueuedTurn {
     /// Set on a pre-side-effect provider image-rejection retry so the follow-up turn degrades
     /// fail-soft to staged-path text delivery (`TASK-98.3` AC #4).
     pub force_text_only: bool,
+    /// The task this turn serves, set from the task-assignment wake that started it.
+    pub task_id: Option<String>,
 }
 
 impl QueuedTurn {
@@ -24,6 +26,7 @@ impl QueuedTurn {
             text,
             attachment_ids: Vec::new(),
             force_text_only: false,
+            task_id: None,
         }
     }
 
@@ -32,6 +35,14 @@ impl QueuedTurn {
             text,
             attachment_ids: dedup_attachment_ids(attachment_ids),
             force_text_only: false,
+            task_id: None,
+        }
+    }
+
+    pub(crate) fn for_task(self, task_id: Option<&str>) -> Self {
+        Self {
+            task_id: task_id.map(str::to_owned),
+            ..self
         }
     }
 }
