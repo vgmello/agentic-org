@@ -271,3 +271,52 @@ fn a_delivered_carryover_is_cleared_exactly_once_and_a_newer_import_survives() {
     assert!(store.pending_carryover("emp-1").unwrap().is_none());
     assert!(!store.carryover_path("emp-1").unwrap().exists());
 }
+
+#[test]
+fn exporting_a_busy_agent_pages_one_snapshot() {
+    // Over the 1 MiB wire frame, so the export spans many parts.
+    let turns: Vec<String> = (0..12)
+        .map(|i| user(&format!("turn-{i:02} {}", "y".repeat(100 * 1024))))
+        .collect();
+    let f = fixture(&turns);
+    let page = |offset: u64, digest: Option<String>| {
+        call::<MemberConversationExport>(
+            &f,
+            &f.owner,
+            &MemberConversationExportParams {
+                employee_id: f.agent.clone(),
+                offset: Some(offset),
+                digest,
+                ..Default::default()
+            },
+        )
+        .unwrap()
+    };
+    let first = page(0, None);
+    let mut document = first.part.clone();
+    let mut next = first.next_offset;
+    // The agent keeps writing its transcript while the export is paged.
+    let transcript = f
+        .office
+        .ensure_private_home(&f.agent)
+        .unwrap()
+        .join(".claude/projects/-workspace/sess-old.jsonl");
+    while let Some(offset) = next {
+        let mut file = fs::OpenOptions::new()
+            .append(true)
+            .open(&transcript)
+            .unwrap();
+        std::io::Write::write_all(
+            &mut file,
+            format!("\n{}", user("written meanwhile")).as_bytes(),
+        )
+        .unwrap();
+        let part = page(offset, Some(first.digest.clone()));
+        assert_eq!(part.digest, first.digest);
+        document.push_str(&part.part);
+        next = part.next_offset;
+    }
+    assert!(document.len() > 1024 * 1024);
+    assert_eq!(crate::sha256_hex(document.as_bytes()), first.digest);
+    assert!(!document.contains("written meanwhile"));
+}
