@@ -862,6 +862,22 @@ describe('executive home view model', () => {
 		expect(spot[0].projectName).toBe('Agentic Org v1');
 	});
 
+	it('does not invent an impact cell for work-item spotlights', () => {
+		const snap = sampleOrg('hq');
+		const request = makeItem({
+			id: 'w-req-1',
+			short_id: 'R-1',
+			kind: 'request',
+			title: 'Scope the launch',
+			status: 'scoped',
+			project_id: 'atlas',
+			assignee_id: 'you'
+		});
+		const [spot] = deriveDecisionSpotlight([request], snap, 'you');
+		expect(spot.impact).toBeUndefined();
+		expect(JSON.stringify(spot)).not.toMatch(/impact|Unblocks/i);
+	});
+
 	it('does not invent an impact cell for inbox items', () => {
 		const snap = sampleOrg('hq');
 		const spot = deriveDecisionSpotlight([], snap, 'you', Date.parse('2026-11-25T16:00:00Z'), [

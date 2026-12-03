@@ -16,9 +16,9 @@ export interface OfficeApi {
 	peekOrganizations(signal?: AbortSignal): Promise<Organization[]>;
 	/** Ask the host to start an office again (`office.restart`). Rejects with the host's refusal; an office already starting is not an error. */
 	restartOffice(officeId: string): Promise<void>;
-	/** Create an organization on this Mac's host (reached by `ensureRunning`), and remember it. */
+	/** Create an organization on this computer's host (reached by `ensureRunning`), and remember it. */
 	createOrganization(name: string): Promise<Connection>;
-	/** The organizations this Mac already has, each with its offices here (`organization.list`). */
+	/** The organizations this computer already has, each with its offices here (`organization.list`). */
 	listOrganizations(): Promise<Organization[]>;
 	/** Open one of them: remember the connection to its office here. */
 	openOrganization(id: string): Promise<Connection>;

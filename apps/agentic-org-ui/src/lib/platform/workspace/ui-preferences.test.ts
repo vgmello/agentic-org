@@ -3,6 +3,7 @@ import {
 	DEFAULT_PINNED_ORG_NAV,
 	DEFAULT_PINNED_WORKSPACE_NAV,
 	STORAGE_KEYS,
+	UI_FONTS,
 	UI_THEMES,
 	applyUiAttributes,
 	isLightTheme,
@@ -10,7 +11,6 @@ import {
 	moveOrgNavItem,
 	moveWorkspaceNavItem,
 	normalizeOrgNav,
-	normalizeUiTheme,
 	normalizeWorkspaceNav,
 	resolveInitialPreferences,
 	toggleOrgNavPin,
@@ -47,7 +47,7 @@ function fakeRoot(): {
 	};
 }
 
-describe('ui preferences and 7-theme selection', () => {
+describe('ui preferences and 6-theme selection', () => {
 	it('defaults to ocean theme with shortcuts enabled, assembly dividers off, and cozy high contrast off', () => {
 		const resolved = resolveInitialPreferences();
 		expect(resolved.theme).toBe('ocean');
@@ -69,16 +69,8 @@ describe('ui preferences and 7-theme selection', () => {
 		expect(disabled.assemblyDividers).toBe(false);
 	});
 
-	it('reads saved theme from storage across all 7 v6 themes', () => {
-		for (const id of [
-			'ocean',
-			'classic',
-			'graphite',
-			'graphite-light',
-			'cozy',
-			'report',
-			'report-dark'
-		] as const) {
+	it('reads saved theme from storage across all 6 themes', () => {
+		for (const id of ['ocean', 'classic', 'graphite', 'cozy', 'report', 'report-dark'] as const) {
 			const resolved = resolveInitialPreferences({
 				storage: memoryStorage({ [STORAGE_KEYS.theme]: id })
 			});
@@ -105,13 +97,10 @@ describe('ui preferences and 7-theme selection', () => {
 		expect(disabled.cozyHighContrast).toBe(false);
 	});
 
-	it('gives URL query params priority over storage for all 7 themes', () => {
+	it('gives URL query params priority over storage for all 6 themes', () => {
 		const storage = memoryStorage({ [STORAGE_KEYS.theme]: 'ocean' });
 		expect(resolveInitialPreferences({ search: '?theme=graphite', storage }).theme).toBe(
 			'graphite'
-		);
-		expect(resolveInitialPreferences({ search: '?theme=graphite-light', storage }).theme).toBe(
-			'graphite-light'
 		);
 		expect(resolveInitialPreferences({ search: '?theme=cozy', storage }).theme).toBe('cozy');
 		expect(resolveInitialPreferences({ search: '?theme=report', storage }).theme).toBe('report');
@@ -119,20 +108,6 @@ describe('ui preferences and 7-theme selection', () => {
 			'report-dark'
 		);
 		expect(resolveInitialPreferences({ search: '?theme=classic', storage }).theme).toBe('classic');
-	});
-
-	it('auto-migrates persisted or URL light theme cleanly to report', () => {
-		const fromStorage = resolveInitialPreferences({
-			storage: memoryStorage({ [STORAGE_KEYS.theme]: 'light' })
-		});
-		expect(fromStorage.theme).toBe('report');
-
-		const fromUrl = resolveInitialPreferences({
-			search: '?theme=light',
-			storage: memoryStorage({ [STORAGE_KEYS.theme]: 'ocean' })
-		});
-		expect(fromUrl.theme).toBe('report');
-		expect(normalizeUiTheme('light')).toBe('report');
 	});
 
 	it('ignores invalid theme values and malformed favorites JSON safely', () => {
@@ -151,12 +126,11 @@ describe('ui preferences and 7-theme selection', () => {
 		expect(resolved.singleKeyShortcuts).toBe(false);
 	});
 
-	it('validates the 7 theme ids and color schemes strictly', () => {
+	it('validates the 6 theme ids and color schemes strictly', () => {
 		expect(UI_THEMES.map((t) => t.id)).toEqual([
 			'ocean',
 			'classic',
 			'graphite',
-			'graphite-light',
 			'cozy',
 			'report',
 			'report-dark'
@@ -164,7 +138,6 @@ describe('ui preferences and 7-theme selection', () => {
 		expect(isUiTheme('ocean')).toBe(true);
 		expect(isUiTheme('classic')).toBe(true);
 		expect(isUiTheme('graphite')).toBe(true);
-		expect(isUiTheme('graphite-light')).toBe(true);
 		expect(isUiTheme('cozy')).toBe(true);
 		expect(isUiTheme('report')).toBe(true);
 		expect(isUiTheme('report-dark')).toBe(true);
@@ -173,7 +146,6 @@ describe('ui preferences and 7-theme selection', () => {
 		expect(isUiTheme(null)).toBe(false);
 
 		expect(isLightTheme('report')).toBe(true);
-		expect(isLightTheme('graphite-light')).toBe(true);
 		expect(isLightTheme('report-dark')).toBe(false);
 		expect(isLightTheme('ocean')).toBe(false);
 		expect(isLightTheme('classic')).toBe(false);
@@ -195,11 +167,6 @@ describe('ui preferences and 7-theme selection', () => {
 
 		applyUiAttributes(root as unknown as HTMLElement, 'report', false);
 		expect(root.dataset.uiTheme).toBe('report');
-		expect(root.classes.has('light')).toBe(true);
-		expect(root.classes.has('dark')).toBe(false);
-
-		applyUiAttributes(root as unknown as HTMLElement, 'graphite-light', false);
-		expect(root.dataset.uiTheme).toBe('graphite-light');
 		expect(root.classes.has('light')).toBe(true);
 		expect(root.classes.has('dark')).toBe(false);
 
@@ -324,6 +291,19 @@ describe('ui preferences and 7-theme selection', () => {
 		expect(stored.orgNav).toEqual(['settings', 'processes']);
 	});
 
+	it('persists the Organization nav fold state, folded by default', () => {
+		expect(resolveInitialPreferences().orgNavOpen).toBe(false);
+		const closed = resolveInitialPreferences({
+			storage: memoryStorage({ [STORAGE_KEYS.orgNavOpen]: '1' })
+		});
+		expect(closed.orgNavOpen).toBe(true);
+		const before = uiPrefs.orgNavOpen;
+		uiPrefs.toggleOrgNavOpen();
+		expect(uiPrefs.orgNavOpen).toBe(!before);
+		uiPrefs.toggleOrgNavOpen();
+		expect(uiPrefs.orgNavOpen).toBe(before);
+	});
+
 	it('clears org-scoped favoriteProjects from memory and localStorage via clearFavorites()', () => {
 		const removed: string[] = [];
 		const map = new Map<string, string>();
@@ -350,6 +330,51 @@ describe('ui preferences and 7-theme selection', () => {
 			expect(uiPrefs.favoriteProjects).toEqual([]);
 			expect(removed).toContain(STORAGE_KEYS.favorites);
 			expect(map.has(STORAGE_KEYS.favorites)).toBe(false);
+		} finally {
+			Object.defineProperty(globalThis, 'window', { configurable: true, value: prevWindow });
+		}
+	});
+});
+
+describe('font choices', () => {
+	it('offers exactly Inter and Manrope, defaulting to Inter', () => {
+		expect(UI_FONTS.map((f) => f.label)).toEqual(['Inter', 'Manrope']);
+		expect(resolveInitialPreferences({ storage: memoryStorage() }).fontStyle).toBe('inter');
+	});
+
+	it('reads a saved font, lets the URL win, and ignores retired or unknown fonts', () => {
+		const storage = memoryStorage({ [STORAGE_KEYS.fontStyle]: 'manrope' });
+		expect(resolveInitialPreferences({ storage }).fontStyle).toBe('manrope');
+		expect(resolveInitialPreferences({ search: '?font=inter', storage }).fontStyle).toBe('inter');
+		expect(resolveInitialPreferences({ search: '?font=outfit', storage }).fontStyle).toBe(
+			'manrope'
+		);
+		const retired = memoryStorage({ [STORAGE_KEYS.fontStyle]: 'geist' });
+		expect(resolveInitialPreferences({ storage: retired }).fontStyle).toBe('inter');
+	});
+
+	it('applies data-font to the root and persists the choice', () => {
+		const root = fakeRoot();
+		applyUiAttributes(root as unknown as HTMLElement, 'ocean', false, false, 'manrope');
+		expect(root.dataset.font).toBe('manrope');
+		applyUiAttributes(root as unknown as HTMLElement, 'ocean');
+		expect(root.dataset.font).toBe('inter');
+
+		const storage = memoryStorage();
+		const prevWindow = globalThis.window;
+		Object.defineProperty(globalThis, 'window', {
+			configurable: true,
+			value: { localStorage: storage }
+		});
+		try {
+			uiPrefs.setFontStyle('manrope');
+			expect(uiPrefs.fontStyle).toBe('manrope');
+			expect(storage.getItem(STORAGE_KEYS.fontStyle)).toBe('manrope');
+			uiPrefs.setFontStyle('comic' as never);
+			expect(uiPrefs.fontStyle).toBe('manrope');
+			expect(storage.getItem(STORAGE_KEYS.fontStyle)).toBe('manrope');
+			uiPrefs.setFontStyle('inter');
+			expect(storage.getItem(STORAGE_KEYS.fontStyle)).toBe('inter');
 		} finally {
 			Object.defineProperty(globalThis, 'window', { configurable: true, value: prevWindow });
 		}

@@ -157,6 +157,7 @@
 #![warn(missing_docs)]
 
 mod caps;
+pub mod carryover;
 mod event;
 mod line;
 mod path;

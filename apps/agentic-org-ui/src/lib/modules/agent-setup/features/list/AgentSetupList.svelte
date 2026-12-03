@@ -13,6 +13,9 @@
 	import { mobileButton } from '$lib/components/classes';
 	import { Resource } from '$lib/components/resource.svelte';
 	import { Button } from '$lib/components/ui/button';
+	import { appSession } from '$lib/platform/auth/app-session.svelte';
+	import { viewerAccess } from '$lib/platform/auth/viewer-role';
+	import { maybeShellData } from '$lib/platform/workspace/shell-data-context';
 	import { agentSetupApi } from '../../api';
 	import HealthBadge from '../../components/HealthBadge.svelte';
 	import { health, healthText, needsSetupCount } from '../../health';
@@ -38,6 +41,12 @@
 		 */
 		hireHref: string;
 	} = $props();
+
+	const shellData = maybeShellData();
+	/** Hire an agent shows only to those who may hire (the server's rule, not the role label). */
+	const mayHire = $derived(
+		viewerAccess(appSession.state, organizationId, shellData?.snapshot).canHire()
+	);
 
 	const resource = new Resource(() => agentSetupApi.list(organizationId));
 	const agents = $derived(resource.data ? sortAgents(resource.data.agents) : []);
@@ -83,7 +92,7 @@
 		count={resource.data ? agents.length : undefined}
 		countLabel={agentsText(agents.length)}
 		{description}
-		actions={hire}
+		actions={mayHire ? hire : undefined}
 	/>
 </div>
 
@@ -96,7 +105,7 @@
 	isEmpty={(data) => data.agents.length === 0}
 	emptyTitle="No agents yet"
 	emptyDescription="Agents come only from a hire. Once one is hired, how it runs shows here."
-	emptyAction={hire}
+	emptyAction={mayHire ? hire : undefined}
 	rows={6}
 >
 	<div

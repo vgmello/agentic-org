@@ -203,6 +203,8 @@ function mapWireInboxItem(raw: unknown, fallbackIso: string): CachedItem | undef
 			...(recordedCreatedAt ? {} : { created_at_inferred: true }),
 			...optField('expires_at', msToIso(r.expires_at_ms)),
 			actions,
+			// Tool approvals only decode allow_once, so the button names that scope.
+			...(approval?.actions.includes('approve') ? { approve_label: 'Allow once' } : {}),
 			...optField('choices', choices),
 			...optField('open', extractOpenFromActions(r.actions, reference)),
 			snoozeable: chatBacked,

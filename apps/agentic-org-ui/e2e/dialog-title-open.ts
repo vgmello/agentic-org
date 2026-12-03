@@ -134,7 +134,7 @@ export async function openTitle(page: Page, kind: TitleCase, width: number, scal
 		} else {
 			const agent = kind !== 'edit-person';
 			await visit(page, agent ? '/members/sam' : '/members/hana');
-			await page.getByRole('button', { name: /^More/ }).click();
+			await page.getByRole('button', { name: /^More actions for / }).click();
 			const name = (
 				{
 					'edit-person': 'Edit…',

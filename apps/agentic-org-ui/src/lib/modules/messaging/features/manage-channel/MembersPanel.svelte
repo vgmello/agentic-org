@@ -2,6 +2,7 @@
 	import X from '@lucide/svelte/icons/x';
 	import { Tooltip } from 'bits-ui';
 	import { Button } from '$lib/components/ui/button';
+	import { NO_CHANNEL_OPS, type ChannelOps } from '$lib/modules/messaging/channel-edit';
 	import type { ChatContext } from '$lib/modules/messaging/engine';
 	import {
 		muteOf,
@@ -19,6 +20,7 @@
 		chatState,
 		sidebarInline = true,
 		officeRunning = true,
+		ops = NO_CHANNEL_OPS,
 		projectName,
 		onclose,
 		onmute,
@@ -34,6 +36,8 @@
 		/** Whether the conversation list occupies its inline 256px column. */
 		sidebarInline?: boolean;
 		officeRunning?: boolean;
+		/** The channel edits the chat API can perform; the others are not offered. */
+		ops?: ChannelOps;
 		/** What an automatic channel follows, in words: "the Atlas project". */
 		projectName: (c: Conversation) => string | undefined;
 		onclose: () => void;
@@ -74,7 +78,7 @@
 >
 	<div class="flex items-center justify-between gap-3 border-b border-line px-4 py-3">
 		<h2 class="min-w-0 text-sm/6 font-semibold break-words text-fg">
-			{titleOf(conversation, ctx, ctx.owner)}
+			{titleOf(conversation, ctx, ctx.actor)}
 			<span class="font-normal text-fg-muted"
 				>· {members.length} {members.length === 1 ? 'member' : 'members'}</span
 			>
@@ -122,7 +126,9 @@
 					<Avatar name={m.name} kind={m.kind} presence={status} />
 					<div class="min-w-0 flex-1 max-[640px]:basis-[200px]">
 						<p class="truncate text-sm/6 font-semibold text-fg">
-							{m.name}{#if m.owner}<span class="ml-1 font-normal text-fg-muted">(you)</span>{/if}
+							{m.name}{#if m.id === ctx.actor}<span class="ml-1 font-normal text-fg-muted"
+									>(you)</span
+								>{/if}
 						</p>
 						<p class="text-xs/5 break-words text-fg-muted">
 							{m.kind === 'agent' ? 'Agent' : m.owner ? 'Owner' : 'Person'}{#if status}{' · ' +
@@ -142,7 +148,7 @@
 							{#each MODES as o (o.id)}<option value={o.id}>{o.label}</option>{/each}
 						</select>
 					{/if}
-					{#if onmessage && !m.owner && !m.former && conversation.kind !== 'dm'}
+					{#if onmessage && m.id !== ctx.actor && !m.former && conversation.kind !== 'dm'}
 						<Button
 							type="button"
 							variant="ghost"
@@ -154,7 +160,7 @@
 							onclick={() => onmessage(m.id)}>Message</Button
 						>
 					{/if}
-					{#if editable && !m.owner}
+					{#if editable && ops.removeMember && !m.owner}
 						<Button
 							type="button"
 							variant="ghost"
@@ -168,32 +174,32 @@
 				</li>
 			{/each}
 		</ul>
-		{#if editable}
+		{#if editable && (ops.addMember || ops.rename || ops.archive)}
 			<div class="flex flex-wrap gap-2">
-				<Button
-					type="button"
-					size="sm"
-					variant="outline"
-					class="min-h-9 max-[639px]:min-h-11 [@media(pointer:coarse)]:min-h-11"
-					disabled={!officeRunning}
-					onclick={onaddpeople}>Add people…</Button
-				>
-				<Button
-					type="button"
-					size="sm"
-					variant="outline"
-					class="min-h-9 max-[639px]:min-h-11 [@media(pointer:coarse)]:min-h-11"
-					disabled={!officeRunning}
-					onclick={onrename}>Rename…</Button
-				>
-				<Button
-					type="button"
-					size="sm"
-					variant="outline"
-					class="min-h-9 max-[639px]:min-h-11 [@media(pointer:coarse)]:min-h-11"
-					disabled={!officeRunning}
-					onclick={onarchive}>Archive</Button
-				>
+				{#if ops.addMember}<Button
+						type="button"
+						size="sm"
+						variant="outline"
+						class="min-h-9 max-[639px]:min-h-11 [@media(pointer:coarse)]:min-h-11"
+						disabled={!officeRunning}
+						onclick={onaddpeople}>Add people…</Button
+					>{/if}
+				{#if ops.rename}<Button
+						type="button"
+						size="sm"
+						variant="outline"
+						class="min-h-9 max-[639px]:min-h-11 [@media(pointer:coarse)]:min-h-11"
+						disabled={!officeRunning}
+						onclick={onrename}>Rename…</Button
+					>{/if}
+				{#if ops.archive}<Button
+						type="button"
+						size="sm"
+						variant="outline"
+						class="min-h-9 max-[639px]:min-h-11 [@media(pointer:coarse)]:min-h-11"
+						disabled={!officeRunning}
+						onclick={onarchive}>Archive</Button
+					>{/if}
 			</div>
 		{/if}
 		<p class="text-xs/5 text-fg-muted">

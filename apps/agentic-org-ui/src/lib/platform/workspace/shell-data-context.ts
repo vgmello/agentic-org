@@ -42,3 +42,12 @@ export { setShellDataContext };
 export function useShellData(): ShellDataContext {
 	return getShellDataContext();
 }
+
+/** The shell data, or undefined where no shell layout provides it (the context getter throws there). */
+export function maybeShellData(): ShellDataContext | undefined {
+	try {
+		return getShellDataContext();
+	} catch {
+		return undefined;
+	}
+}

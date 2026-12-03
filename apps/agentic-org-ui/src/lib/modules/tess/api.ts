@@ -1,202 +1,14 @@
 import { appSession } from '$lib/platform/auth/app-session.svelte';
-import { asNum, asRec, asStr as rawStr, type Rec } from '$lib/platform/http/decode';
-import { safeInternalPath } from '$lib/platform/http/safe-url';
+import { asRec, type Rec } from '$lib/platform/http/decode';
+import { asStr, parseTessSseEvent, safeAppHref } from './tess-wire';
 import type {
-	TessActionProposal,
 	TessApi,
 	TessAskRequest,
 	TessAskResult,
-	TessEntityRow,
-	TessEntityTone,
-	TessMetricCell,
 	TessProposalApplyResult,
-	TessProposalParam,
-	TessProposalRisk,
 	TessStreamEvent,
-	TessStreamHandlers,
-	TessToolCall,
-	TessUiBlock
+	TessStreamHandlers
 } from './types';
-
-const asStr = (v: unknown): string | undefined => {
-	const s = rawStr(v);
-	return s && s.length > 0 ? s : undefined;
-};
-
-const VALID_TONES = new Set<TessEntityTone>(['ok', 'warn', 'bad', 'accent', 'muted']);
-
-function readTone(v: unknown): TessEntityTone | undefined {
-	const s = asStr(v);
-	return s && VALID_TONES.has(s as TessEntityTone) ? (s as TessEntityTone) : undefined;
-}
-
-function readRisk(v: unknown): TessProposalRisk {
-	const s = asStr(v)?.toLowerCase();
-	if (s === 'high' || s === 'irreversible' || s === 'destructive') return 'high';
-	if (s === 'review' || s === 'medium' || s === 'confirm') return 'review';
-	return 'reversible';
-}
-
-function safeAppHref(raw: unknown): string | undefined {
-	return safeInternalPath(raw, { disallowApi: true });
-}
-
-function decodeParams(raw: unknown): TessProposalParam[] {
-	if (!Array.isArray(raw)) return [];
-	const out: TessProposalParam[] = [];
-	for (const entry of raw) {
-		const rec = asRec(entry);
-		const label = asStr(rec?.label) ?? asStr(rec?.key);
-		const value = asStr(rec?.value);
-		if (label && value !== undefined) out.push({ label, value });
-	}
-	return out;
-}
-
-function decodeProposal(raw: unknown): TessActionProposal | undefined {
-	const r = asRec(raw);
-	const id = asStr(r?.id) ?? asStr(r?.proposal_id);
-	const title = asStr(r?.title);
-	if (!id || !title) return undefined;
-	return {
-		id,
-		kind: asStr(r?.kind) ?? 'action',
-		title,
-		summary: asStr(r?.summary),
-		consequence: asStr(r?.consequence),
-		risk: readRisk(r?.risk),
-		riskLabel: asStr(r?.risk_label) ?? asStr(r?.riskLabel),
-		ctaLabel: asStr(r?.cta_label) ?? asStr(r?.ctaLabel) ?? 'Apply change',
-		parameters: decodeParams(r?.parameters ?? r?.params),
-		editHref: safeAppHref(r?.edit_href ?? r?.editHref),
-		expectedRevision: asStr(r?.expected_revision ?? r?.if_match),
-		status: 'pending'
-	};
-}
-
-function decodeEntityRows(raw: unknown): TessEntityRow[] {
-	if (!Array.isArray(raw)) return [];
-	const rows: TessEntityRow[] = [];
-	for (const entry of raw) {
-		const r = asRec(entry);
-		const title = asStr(r?.title) ?? asStr(r?.name);
-		if (!title) continue;
-		rows.push({
-			id: asStr(r?.id),
-			ref: asStr(r?.ref),
-			title,
-			subtitle: asStr(r?.subtitle) ?? asStr(r?.detail),
-			badge: asStr(r?.badge) ?? asStr(r?.status),
-			tone: readTone(r?.tone),
-			href: safeAppHref(r?.href ?? r?.path)
-		});
-	}
-	return rows;
-}
-
-function decodeMetrics(raw: unknown): TessMetricCell[] {
-	if (!Array.isArray(raw)) return [];
-	const out: TessMetricCell[] = [];
-	for (const entry of raw) {
-		const r = asRec(entry);
-		const label = asStr(r?.label);
-		const value = asStr(r?.value);
-		if (!label || !value) continue;
-		out.push({ label, value, note: asStr(r?.note), tone: readTone(r?.tone) });
-	}
-	return out;
-}
-
-export function decodeUiBlock(raw: unknown): TessUiBlock | undefined {
-	const r = asRec(raw);
-	const kind = asStr(r?.kind);
-	if (kind === 'action_proposal') {
-		const proposal = decodeProposal(r?.proposal ?? r);
-		return proposal ? { kind: 'action_proposal', proposal } : undefined;
-	}
-	if (kind === 'entity_list' || kind === 'navigation') {
-		const items = decodeEntityRows(r?.items);
-		return items.length > 0 ? { kind, title: asStr(r?.title), items } : undefined;
-	}
-	if (kind === 'metrics') {
-		const metrics = decodeMetrics(r?.metrics);
-		return metrics.length > 0 ? { kind: 'metrics', title: asStr(r?.title), metrics } : undefined;
-	}
-	if (kind === 'follow_ups' && Array.isArray(r?.prompts)) {
-		const prompts = r.prompts.filter(
-			(p): p is string => typeof p === 'string' && p.trim().length > 0
-		);
-		return prompts.length > 0 ? { kind: 'follow_ups', prompts: prompts.slice(0, 3) } : undefined;
-	}
-	return undefined;
-}
-
-let fallbackToolSeq = 0;
-
-function decodeToolCall(raw: unknown): TessToolCall | undefined {
-	const r = asRec(raw);
-	const id = asStr(r?.id) ?? asStr(r?.call_id) ?? `tool-${++fallbackToolSeq}`;
-	const label = asStr(r?.label) ?? asStr(r?.summary);
-	if (!label) return undefined;
-	const stateRaw = asStr(r?.state) ?? asStr(r?.status);
-	const state: TessToolCall['state'] =
-		stateRaw === 'done' || stateRaw === 'completed'
-			? 'done'
-			: stateRaw === 'error' || stateRaw === 'failed'
-				? 'error'
-				: 'running';
-	return {
-		id,
-		label,
-		detail: asStr(r?.detail),
-		state,
-		startedAt: asNum(r?.started_at) ?? Date.now(),
-		durationMs: asNum(r?.duration_ms)
-	};
-}
-
-export function parseTessSseEvent(
-	eventType: string,
-	dataText: string
-): TessStreamEvent | undefined {
-	if (!dataText.trim()) return undefined;
-	let parsed: unknown;
-	try {
-		parsed = JSON.parse(dataText);
-	} catch {
-		return eventType === 'text.delta' ? { type: 'text.delta', delta: dataText } : undefined;
-	}
-	const r = asRec(parsed);
-	const type = eventType || asStr(r?.type) || '';
-	if (type === 'turn.started') {
-		return { type: 'turn.started', turnId: asStr(r?.turn_id) ?? '' };
-	}
-	if (type === 'tool.progress') {
-		const call = decodeToolCall(r?.call ?? r);
-		return call ? { type: 'tool.progress', call } : undefined;
-	}
-	if (type === 'text.delta') {
-		const delta =
-			typeof r?.delta === 'string' ? r.delta : typeof r?.text === 'string' ? r.text : '';
-		return delta ? { type: 'text.delta', delta } : undefined;
-	}
-	if (type === 'ui.block') {
-		const block = decodeUiBlock(r?.block ?? r);
-		return block ? { type: 'ui.block', block } : undefined;
-	}
-	if (type === 'turn.completed') {
-		const followUps = Array.isArray(r?.follow_ups)
-			? r.follow_ups
-					.filter((p): p is string => typeof p === 'string' && p.trim().length > 0)
-					.slice(0, 3)
-			: undefined;
-		return { type: 'turn.completed', turnId: asStr(r?.turn_id), followUps };
-	}
-	if (type === 'turn.error' || type === 'error') {
-		return { type: 'turn.error', message: asStr(r?.message) ?? 'Tess encountered an error.' };
-	}
-	return undefined;
-}
 
 export interface TextRefSegment {
 	text: string;
@@ -259,14 +71,14 @@ function unwrapBodyResult(raw: unknown): Rec | undefined {
 	return asRec(root?.result) ?? root;
 }
 
+/** Structured `WebErrorCode` spellings (crates/org-proto/src/web/outcome.rs:139); never message text. */
 function mapApplyErrorCode(
-	status: number,
 	codeRaw?: string
 ): Extract<TessProposalApplyResult, { ok: false }>['code'] {
-	if (status === 409 || codeRaw === 'conflict' || codeRaw === 'stale_revision') return 'conflict';
-	if (status === 403 || codeRaw === 'forbidden') return 'forbidden';
-	if (status === 410 || codeRaw === 'expired') return 'expired';
-	if (status === 404 || status === 501 || status === 503) return 'unavailable';
+	if (codeRaw === 'conflict') return 'conflict';
+	if (codeRaw === 'not_authorized' || codeRaw === 'owner_protected') return 'forbidden';
+	if (codeRaw === 'expired') return 'expired';
+	if (codeRaw === 'unavailable' || codeRaw === 'not_found') return 'unavailable';
 	return 'error';
 }
 
@@ -425,16 +237,20 @@ export function createHttpTessApi(options: HttpTessApiOptions = {}): TessApi {
 		async applyProposal(
 			organizationId: string,
 			proposalId: string,
-			ifMatch?: string
+			expectedRevision?: number
 		): Promise<TessProposalApplyResult> {
 			const path = `/api/v1/organizations/${encodeURIComponent(organizationId)}/tess/proposals/${encodeURIComponent(proposalId)}/apply`;
 			try {
-				const res = await postJson(path, ifMatch ? { if_match: ifMatch } : {});
+				// `ApplyBody.expected_revision: Option<u64>` (apps/agentic-org-web/src/api/tess_routes.rs:63-68).
+				const res = await postJson(
+					path,
+					expectedRevision === undefined ? {} : { expected_revision: expectedRevision }
+				);
 				if (!res.ok) {
 					const err = asRec(asRec(res.body)?.error);
 					return {
 						ok: false,
-						code: mapApplyErrorCode(res.status, asStr(err?.code)),
+						code: mapApplyErrorCode(asStr(err?.code)),
 						message: asStr(err?.message) ?? `Could not apply proposal (${res.status}).`
 					};
 				}

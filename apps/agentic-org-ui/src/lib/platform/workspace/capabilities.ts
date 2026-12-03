@@ -48,7 +48,8 @@ const EXACT_ENABLED_PAGES: ReadonlySet<string> = new Set([
 	'/agents',
 	'/teams/org-chart',
 	'/org-chart',
-	'/projects'
+	'/projects',
+	'/organization'
 ]);
 
 const RESERVED_TEAM_SEGMENTS: ReadonlySet<string> = new Set([

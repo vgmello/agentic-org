@@ -81,7 +81,6 @@ test(
 		await expect(sam).toContainText('Engineering');
 		await expect(sam).toContainText(/Runs at .+ · reported .+ ago/);
 		await expect(sam).toContainText('T-A40');
-		await expect(sam).toContainText('Split the checkout service');
 		await expect(sam.locator('[data-presence]')).toHaveText('Working');
 		await expect(row(page, 'ines')).toContainText('Unplaced');
 		// A person never shows an office (PEOPLE-6), and nobody shows Can sign in without an account.
@@ -334,6 +333,11 @@ for (const [width, scale] of [
 			.filter({ hasText: 'Working on' });
 		if (width === 1440 && scale === 1) await expect(columns).toBeVisible();
 		else await expect(columns).toBeHidden();
+		// A filled Working on cell is the office's current task key, linked to the task.
+		await expect(list(page).getByRole('link', { name: 'T-A40', exact: true })).toHaveAttribute(
+			'href',
+			/\/work\/T-A40$/
+		);
 		expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBe(0);
 		// Every presence pill keeps whole words inside its row: nothing clipped or cut (Kai's is the longest).
 		const pills = await list(page)

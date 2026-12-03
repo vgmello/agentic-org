@@ -35,7 +35,7 @@ const office = (id: string, name: string, over: Partial<OfficeInfo> = {}): Offic
 const hq = office('hq', 'Main office', { role: 'hq' });
 
 describe('OFC-1 the list order and what each row says', () => {
-	it('HQ, this Mac’s offices, other offices A–Z, then invitations', () => {
+	it('HQ, this computer’s offices, other offices A–Z, then invitations', () => {
 		const list = orderOffices([
 			office('i', 'Laptop', { status: 'pending', host: 'laptop.local' }),
 			office('b', 'Build box', { host: 'build.local', status: 'offline' }),
@@ -284,7 +284,7 @@ describe('OFC-11..13 why an office stopped', () => {
 		const text = (r: string) =>
 			whyStopped(stopped(r as OfficeStatusReason, undefined, 'unavailable'), NOW);
 		expect(text('restarts_exhausted')).toBe("It kept stopping, so it won't restart on its own");
-		expect(text('storage_error')).toBe("It can't read or write its data on this Mac");
+		expect(text('storage_error')).toBe("It can't read or write its data on this computer");
 		expect(text('unsupported_version')).toBe(
 			"The release components on hq-machine don't match. Run diagnostics and repair the selected instance there."
 		);
@@ -334,7 +334,7 @@ describe('OFC-11..13 why an office stopped', () => {
 		);
 	});
 
-	it('an office on this Mac never reads Offline: the connected office that the host reports offline is Stopped', () => {
+	it('an office on this computer never reads Offline: the connected office that the host reports offline is Stopped', () => {
 		expect(displayStatus(true, 'up', 'offline')).toBe('unavailable');
 		expect(statusInfo(displayStatus(true, 'up', 'offline')).label).toBe('Stopped');
 	});

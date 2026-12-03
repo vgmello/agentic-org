@@ -1,3 +1,4 @@
+import type { MemberKind } from '$lib/proto';
 import { appSession } from '$lib/platform/auth/app-session.svelte';
 import { unavailableCall } from '$lib/platform/unavailable-api';
 import { orgApi } from '$lib/modules/organization/api';
@@ -24,7 +25,13 @@ import type {
 export interface MembersApi {
 	/** Everyone in the organization, people and agents, former members included. */
 	directory(organizationId: string, signal?: AbortSignal): Promise<MemberRow[]>;
-	profile(organizationId: string, memberId: string, signal?: AbortSignal): Promise<MemberProfile>;
+	/** `kind`, when the caller knows it, lets an agent's session read start at once instead of after the snapshot. */
+	profile(
+		organizationId: string,
+		memberId: string,
+		signal?: AbortSignal,
+		kind?: MemberKind
+	): Promise<MemberProfile>;
 	work(organizationId: string, memberId: string): Promise<WorkRow[]>;
 	conversations(organizationId: string, memberId: string): Promise<ConversationRow[]>;
 	activity(organizationId: string, memberId: string): Promise<ActivityEntry[]>;
@@ -87,8 +94,10 @@ const gatewayMembersApi = createHttpMembersApi({
 export const membersApi: MembersApi = Object.freeze<MembersApi>({
 	directory: (orgId, signal) =>
 		signedInSession() ? gatewayMembersApi.directory(orgId, signal) : unavailableCall(),
-	profile: (orgId, memberId, signal) =>
-		signedInSession() ? gatewayMembersApi.profile(orgId, memberId, signal) : unavailableCall(),
+	profile: (orgId, memberId, signal, kind) =>
+		signedInSession()
+			? gatewayMembersApi.profile(orgId, memberId, signal, kind)
+			: unavailableCall(),
 	work: (orgId, memberId) =>
 		signedInSession() ? gatewayMembersApi.work(orgId, memberId) : unavailableCall(),
 	conversations: (orgId, memberId) =>

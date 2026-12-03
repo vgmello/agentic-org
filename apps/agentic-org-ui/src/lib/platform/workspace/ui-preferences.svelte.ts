@@ -29,8 +29,7 @@ export {
 	type WorkspaceNavId
 };
 
-export type UiTheme =
-	'ocean' | 'classic' | 'graphite' | 'graphite-light' | 'cozy' | 'report' | 'report-dark';
+export type UiTheme = 'ocean' | 'classic' | 'graphite' | 'cozy' | 'report' | 'report-dark';
 export type UiColorScheme = 'dark' | 'light';
 
 export const UI_THEMES: readonly {
@@ -63,14 +62,6 @@ export const UI_THEMES: readonly {
 		scheme: 'dark'
 	},
 	{
-		id: 'graphite-light',
-		label: 'Graphite Light',
-		shortLabel: 'G. Light',
-		description:
-			'Compact matte zinc light theme with white panels, crisp hairlines, monochrome selection, and high-contrast ink buttons.',
-		scheme: 'light'
-	},
-	{
 		id: 'cozy',
 		label: 'Cozy Glass',
 		shortLabel: 'Cozy',
@@ -96,8 +87,25 @@ export const UI_THEMES: readonly {
 	}
 ] as const;
 
+export type UiFontStyle = 'inter' | 'manrope';
+
+/** The supported font choices, in display order; Inter is the default. */
+export const UI_FONTS: readonly { id: UiFontStyle; label: string }[] = [
+	{ id: 'inter', label: 'Inter' },
+	{ id: 'manrope', label: 'Manrope' }
+] as const;
+
+const VALID_FONTS = new Set<UiFontStyle>(UI_FONTS.map((f) => f.id));
+
+export function normalizeUiFontStyle(value: unknown): UiFontStyle | undefined {
+	return typeof value === 'string' && VALID_FONTS.has(value as UiFontStyle)
+		? (value as UiFontStyle)
+		: undefined;
+}
+
 export const STORAGE_KEYS = {
 	theme: 'agentic-org.ui.theme',
+	fontStyle: 'agentic-org.ui.fontStyle',
 	cozyHighContrast: 'agentic-org.ui.cozyHighContrast',
 	navCollapsed: 'agentic-org.ui.navCollapsed',
 	favorites: 'agentic-org.ui.favoriteProjects',
@@ -106,7 +114,8 @@ export const STORAGE_KEYS = {
 	showTessPill: 'agentic-org.ui.showTessPill',
 	archiveAfterDays: 'agentic-org.ui.archiveAfterDays',
 	workspaceNav: 'agentic-org.ui.workspaceNav.v2',
-	orgNav: 'agentic-org.ui.orgNav.v1'
+	orgNav: 'agentic-org.ui.orgNav.v1',
+	orgNavOpen: 'agentic-org.ui.orgNavOpen'
 } as const;
 
 export const ARCHIVE_AFTER_DAYS_OPTIONS = [0, 3, 7, 10, 14, 30] as const;
@@ -127,11 +136,7 @@ export function isUiTheme(value: unknown): value is UiTheme {
 	return typeof value === 'string' && VALID_THEMES.has(value as UiTheme);
 }
 
-/**
- * Migrate retired theme IDs cleanly: `'light'` maps to `'report'`.
- */
-export function normalizeUiTheme(value: unknown): UiTheme | undefined {
-	if (value === 'light') return 'report';
+function normalizeUiTheme(value: unknown): UiTheme | undefined {
 	return isUiTheme(value) ? value : undefined;
 }
 
@@ -146,6 +151,7 @@ export interface StorageLike {
 
 export interface UiPrefBootstrap {
 	theme: UiTheme;
+	fontStyle: UiFontStyle;
 	cozyHighContrast: boolean;
 	navCollapsed: boolean;
 	favoriteProjects: string[];
@@ -155,6 +161,7 @@ export interface UiPrefBootstrap {
 	archiveAfterDays: ArchiveAfterDays;
 	workspaceNav: WorkspaceNavId[];
 	orgNav: OrgNavId[];
+	orgNavOpen: boolean;
 }
 
 /**
@@ -171,8 +178,10 @@ export function resolveInitialPreferences({
 	// Local one-shot query parsing, never mutated or read reactively.
 	const params = new SvelteURLSearchParams(search);
 	const urlTheme = normalizeUiTheme(params.get('theme'));
+	const urlFont = normalizeUiFontStyle(params.get('font'));
 
 	let storedThemeRaw: string | null = null;
+	let storedFont: string | null = null;
 	let storedCozyContrast: string | null = null;
 	let storedCollapsed: string | null = null;
 	let storedFavs: string | null = null;
@@ -182,8 +191,10 @@ export function resolveInitialPreferences({
 	let storedArchiveDays: string | null = null;
 	let storedWorkspaceNav: string | null = null;
 	let storedOrgNav: string | null = null;
+	let storedOrgNavOpen: string | null = null;
 	try {
 		storedThemeRaw = storage?.getItem(STORAGE_KEYS.theme) ?? null;
+		storedFont = storage?.getItem(STORAGE_KEYS.fontStyle) ?? null;
 		storedCozyContrast = storage?.getItem(STORAGE_KEYS.cozyHighContrast) ?? null;
 		storedCollapsed = storage?.getItem(STORAGE_KEYS.navCollapsed) ?? null;
 		storedFavs = storage?.getItem(STORAGE_KEYS.favorites) ?? null;
@@ -193,12 +204,14 @@ export function resolveInitialPreferences({
 		storedArchiveDays = storage?.getItem(STORAGE_KEYS.archiveAfterDays) ?? null;
 		storedWorkspaceNav = storage?.getItem(STORAGE_KEYS.workspaceNav) ?? null;
 		storedOrgNav = storage?.getItem(STORAGE_KEYS.orgNav) ?? null;
+		storedOrgNavOpen = storage?.getItem(STORAGE_KEYS.orgNavOpen) ?? null;
 	} catch {
 		// Private browsing or blocked storage: fall back safely to defaults.
 	}
 
 	const storedTheme = normalizeUiTheme(storedThemeRaw);
 	const theme: UiTheme = urlTheme ?? storedTheme ?? 'ocean';
+	const fontStyle: UiFontStyle = urlFont ?? normalizeUiFontStyle(storedFont) ?? 'inter';
 
 	let favoriteProjects: string[] = [];
 	if (storedFavs) {
@@ -232,6 +245,7 @@ export function resolveInitialPreferences({
 
 	return {
 		theme,
+		fontStyle,
 		cozyHighContrast: storedCozyContrast === '1',
 		navCollapsed: storedCollapsed === '1',
 		favoriteProjects,
@@ -241,7 +255,8 @@ export function resolveInitialPreferences({
 		archiveAfterDays:
 			storedArchiveDays !== null ? normalizeArchiveAfterDays(storedArchiveDays) : 10,
 		workspaceNav,
-		orgNav
+		orgNav,
+		orgNavOpen: storedOrgNavOpen === '1'
 	};
 }
 
@@ -250,11 +265,13 @@ export function applyUiAttributes(
 	root: HTMLElement | undefined,
 	theme: UiTheme,
 	cozyHighContrast = false,
-	assemblyDividers = false
+	assemblyDividers = false,
+	fontStyle: UiFontStyle = 'inter'
 ): void {
 	if (!root) return;
 	root.dataset.uiMode = 'executive';
 	root.dataset.uiTheme = theme;
+	root.dataset.font = fontStyle;
 	if (cozyHighContrast) {
 		root.dataset.cozyContrast = 'high';
 	} else {
@@ -281,6 +298,7 @@ function safeLocalStorage(): StorageLike | undefined {
 
 class UiPreferencesStore {
 	theme = $state<UiTheme>('ocean');
+	fontStyle = $state<UiFontStyle>('inter');
 	cozyHighContrast = $state(false);
 	navCollapsed = $state(false);
 	favoriteProjects = $state<string[]>([]);
@@ -290,12 +308,14 @@ class UiPreferencesStore {
 	archiveAfterDays = $state<ArchiveAfterDays>(10);
 	workspaceNav = $state<WorkspaceNavId[]>([...DEFAULT_PINNED_WORKSPACE_NAV]);
 	orgNav = $state<OrgNavId[]>([...DEFAULT_PINNED_ORG_NAV]);
+	orgNavOpen = $state(false);
 	#hydrated = false;
 
 	hydrate(search = typeof window !== 'undefined' ? window.location.search : ''): void {
 		const storage = safeLocalStorage();
 		const resolved = resolveInitialPreferences({ search, storage });
 		this.theme = resolved.theme;
+		this.fontStyle = resolved.fontStyle;
 		this.cozyHighContrast = resolved.cozyHighContrast;
 		this.navCollapsed = resolved.navCollapsed;
 		this.favoriteProjects = resolved.favoriteProjects;
@@ -305,24 +325,15 @@ class UiPreferencesStore {
 		this.archiveAfterDays = resolved.archiveAfterDays;
 		this.workspaceNav = resolved.workspaceNav;
 		this.orgNav = resolved.orgNav;
+		this.orgNavOpen = resolved.orgNavOpen;
 		this.#hydrated = true;
 
-		// Persist explicit URL overrides and auto-migrate persisted 'light' -> 'report'.
+		// Persist explicit URL overrides.
 		const params = new SvelteURLSearchParams(search);
 		const urlTheme = normalizeUiTheme(params.get('theme'));
-		const storedThemeRaw = (() => {
-			try {
-				return storage?.getItem(STORAGE_KEYS.theme) ?? null;
-			} catch {
-				return null;
-			}
-		})();
-		const storedTheme = normalizeUiTheme(storedThemeRaw);
-		if (urlTheme) {
-			this.#save(STORAGE_KEYS.theme, this.theme);
-		} else if (storedThemeRaw === 'light' && storedTheme === 'report') {
-			this.#save(STORAGE_KEYS.theme, 'report');
-		}
+		if (normalizeUiFontStyle(params.get('font')))
+			this.#save(STORAGE_KEYS.fontStyle, this.fontStyle);
+		if (urlTheme) this.#save(STORAGE_KEYS.theme, this.theme);
 		this.syncDom();
 	}
 
@@ -339,6 +350,14 @@ class UiPreferencesStore {
 		if (!normalized) return;
 		this.theme = normalized;
 		this.#save(STORAGE_KEYS.theme, normalized);
+		this.syncDom();
+	}
+
+	setFontStyle(next: UiFontStyle): void {
+		const normalized = normalizeUiFontStyle(next);
+		if (!normalized) return;
+		this.fontStyle = normalized;
+		this.#save(STORAGE_KEYS.fontStyle, normalized);
 		this.syncDom();
 	}
 
@@ -437,13 +456,19 @@ class UiPreferencesStore {
 		this.#save(STORAGE_KEYS.orgNav, JSON.stringify(this.orgNav));
 	}
 
+	toggleOrgNavOpen(): void {
+		this.orgNavOpen = !this.orgNavOpen;
+		this.#save(STORAGE_KEYS.orgNavOpen, this.orgNavOpen ? '1' : '0');
+	}
+
 	syncDom(): void {
 		if (typeof document === 'undefined') return;
 		applyUiAttributes(
 			document.documentElement,
 			this.theme,
 			this.cozyHighContrast,
-			this.assemblyDividers
+			this.assemblyDividers,
+			this.fontStyle
 		);
 	}
 

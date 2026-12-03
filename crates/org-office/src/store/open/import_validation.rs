@@ -168,7 +168,12 @@ pub(crate) fn validate_imported_files(
     let projects = snap
         .projects()
         .map_err(|e| ImportError::Storage(e.to_string()))?;
-    let mut reserved_handles: Vec<String> = employees.iter().map(|e| e.handle.clone()).collect();
+    // A retired handle stays taken (`TASK-389`).
+    let mut reserved_handles: Vec<String> = employees
+        .iter()
+        .map(|e| e.handle.clone())
+        .chain(org.retired_handles.iter().cloned())
+        .collect();
     reserved_handles.sort();
     reserved_handles.dedup();
     let mut reserved_entity_ids = std::collections::BTreeSet::new();

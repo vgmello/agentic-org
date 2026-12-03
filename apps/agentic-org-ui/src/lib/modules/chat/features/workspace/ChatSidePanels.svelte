@@ -11,11 +11,15 @@
 		type Conversation,
 		type MessageRows
 	} from '$lib/modules/messaging';
+	import { channelOps } from '$lib/modules/messaging/channel-edit';
+	import { chatApi } from '../../api';
 	import { MembersPanel, MessageRow, ThreadPanel } from '$lib/modules/messaging/ui';
 	import { followsWords, pendingToMessage } from '../../helpers';
 	import type { PendingMessage } from '../../types';
 	import PinsPanel from '../pin-message/PinsPanel.svelte';
 	import type { ChatMessageActions } from './chat-workspace-actions';
+
+	const chatOps = channelOps(chatApi);
 
 	let {
 		root,
@@ -102,15 +106,15 @@
 		onreact={actions.react}
 		onturn={actions.turn}
 		onmute={actions.mute}
-		onpin={actions.pin}
+		onpin={chatOps.pin ? actions.pin : undefined}
 		onanswer={actions.answer}
 		onaccept={actions.accept}
-		onhandback={actions.handBack}
+		onhandback={chatOps.handBack ? actions.handBack : undefined}
 		onwithdraw={actions.withdraw}
 	>
 		{#snippet undelivered()}
 			{#each pending.filter((p) => p.thread_root_id === root.id) as p (p.key)}
-				{@const message = pendingToMessage(p, ctx.owner, now)}
+				{@const message = pendingToMessage(p, ctx.actor, now)}
 				<MessageRow
 					{message}
 					{ctx}
@@ -134,6 +138,7 @@
 		{ctx}
 		{chatState}
 		{officeRunning}
+		ops={chatOps}
 		projectName={(c) => followsWords(c, snapshot)}
 		onclose={onCloseMembers}
 		onmute={(id, mode) => actions.muteIn(conversation.id, id, mode)}
@@ -154,6 +159,6 @@
 		{officeRunning}
 		onclose={onClosePins}
 		onshow={onShowPinned}
-		onunpin={actions.pin}
+		onunpin={chatOps.pin ? actions.pin : undefined}
 	/>
 {/if}

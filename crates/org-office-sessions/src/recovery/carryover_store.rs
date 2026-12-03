@@ -1,0 +1,131 @@
+//! The pending conversation carry-over of one agent (`TASK-391`): `carryover.v1.json` (0600,
+//! atomic, written only when an import commits) and the staged import parts, `carryover.part`
+//! (0600), in the agent's session folder, which the sandbox denies to managed agents. The next
+//! start opens a fresh session with it and deletes it once the spawn succeeded.
+
+use std::fs::{self, OpenOptions};
+use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::PathBuf;
+
+use org_proto::conversation::MAX_CARRYOVER_BYTES;
+use serde::{Deserialize, Serialize};
+
+use super::{ensure_owner_dirs_synced, write_atomic_json, SessionStore};
+
+/// Largest record read: the document (sanitized, so at most twice its size escaped) and a few
+/// short fields.
+const MAX_RECORD_BYTES: u64 = 2 * MAX_CARRYOVER_BYTES as u64 + 64 * 1024;
+
+/// A redacted, sanitized document and the office-verified sender who imported it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CarryoverRecord {
+    pub version: u32,
+    pub employee_id: String,
+    pub imported_by_name: String,
+    pub imported_by_handle: Option<String>,
+    pub imported_by_relation: String,
+    pub imported_at: String,
+    pub document: String,
+}
+
+impl SessionStore {
+    pub fn carryover_path(&self, employee_id: &str) -> io::Result<PathBuf> {
+        self.employee_file(employee_id, "carryover.v1.json")
+    }
+
+    /// Whether `employee_id` has a carry-over waiting (a cheap `lstat`).
+    pub fn has_carryover(&self, employee_id: &str) -> bool {
+        self.carryover_path(employee_id)
+            .is_ok_and(|path| fs::symlink_metadata(path).is_ok())
+    }
+
+    /// Atomically replaces `record.employee_id`'s pending carry-over.
+    pub fn write_carryover(&self, record: &CarryoverRecord) -> io::Result<()> {
+        let dir = self.employee_dir(&record.employee_id)?;
+        ensure_owner_dirs_synced(&self.sessions_root, &dir)?;
+        write_atomic_json(&self.carryover_path(&record.employee_id)?, record)
+    }
+
+    /// Reads `employee_id`'s pending carry-over, refusing a link, a non-file, an oversized file
+    /// and a record naming another agent.
+    pub fn read_carryover(&self, employee_id: &str) -> io::Result<Option<CarryoverRecord>> {
+        let path = self.carryover_path(employee_id)?;
+        let file = match org_platform::fs::open_nofollow_ro(&path) {
+            Ok(file) => file,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e),
+        };
+        let mut bytes = Vec::new();
+        file.take(MAX_RECORD_BYTES + 1).read_to_end(&mut bytes)?;
+        if bytes.len() as u64 > MAX_RECORD_BYTES {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "carry-over file is too large",
+            ));
+        }
+        let record: CarryoverRecord = serde_json::from_slice(&bytes)
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+        if record.version != 1 || record.employee_id != employee_id {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "carry-over file is not this agent's",
+            ));
+        }
+        Ok(Some(record))
+    }
+
+    pub fn carryover_part_path(&self, employee_id: &str) -> io::Result<PathBuf> {
+        self.employee_file(employee_id, "carryover.part")
+    }
+
+    /// Appends one import part at `offset` to the staged document (0600, never through a link),
+    /// returning the staged size. Offset 0 starts over; any other offset must equal the staged
+    /// size, so a part out of order is refused (`ErrorKind::InvalidInput`), as is a document
+    /// growing past [`MAX_CARRYOVER_BYTES`].
+    pub fn append_carryover_part(
+        &self,
+        employee_id: &str,
+        offset: u64,
+        part: &[u8],
+    ) -> io::Result<u64> {
+        let dir = self.employee_dir(employee_id)?;
+        ensure_owner_dirs_synced(&self.sessions_root, &dir)?;
+        let mut file = OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(offset == 0)
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(self.carryover_part_path(employee_id)?)?;
+        let staged = file.metadata()?.len();
+        let total = offset.saturating_add(part.len() as u64);
+        if staged != offset || total > MAX_CARRYOVER_BYTES as u64 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "part out of order or document too large",
+            ));
+        }
+        file.seek(SeekFrom::Start(offset))?;
+        file.write_all(part)?;
+        Ok(total)
+    }
+
+    /// Reads and removes the staged import document.
+    pub fn take_carryover_part(&self, employee_id: &str) -> io::Result<Vec<u8>> {
+        let path = self.carryover_part_path(employee_id)?;
+        let file = org_platform::fs::open_nofollow_ro(&path)?;
+        let mut bytes = Vec::new();
+        file.take(MAX_CARRYOVER_BYTES as u64 + 1)
+            .read_to_end(&mut bytes)?;
+        fs::remove_file(&path)?;
+        Ok(bytes)
+    }
+
+    pub fn clear_carryover(&self, employee_id: &str) -> io::Result<()> {
+        match fs::remove_file(self.carryover_path(employee_id)?) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        }
+    }
+}

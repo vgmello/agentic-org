@@ -10,10 +10,11 @@
 	import { focusHeading, neighbourFocus } from '$lib/components/focus';
 	import { OffboardAgentDialog } from '$lib/modules/employees/ui';
 	import { agentsIn, isHq } from '$lib/modules/offices/model';
-	import type { OrgSession } from '$lib/modules/organization/session';
 	import { toAppError } from '$lib/proto';
 	import type { Member, OfficeInfo, OrgSnapshot } from '$lib/proto';
 	import { officesApi } from '../../api';
+	import { officeAdminRights } from '../../gating';
+	import { officeOps } from '../../ops';
 	import type {
 		Invitation,
 		Issued,
@@ -39,10 +40,10 @@
 		placeable,
 		overview,
 		canAddOnInstance,
+		owner,
 		snapshot,
 		countError,
 		sample,
-		session,
 		live,
 		detailsOf,
 		rowButton,
@@ -57,10 +58,11 @@
 		placeable: { id: string; name: string }[];
 		overview: OfficesOverview | undefined;
 		canAddOnInstance: boolean;
+		/** HQ's owner (from the organization snapshot): the only one who may invite or remove an office. */
+		owner: boolean;
 		snapshot: OrgSnapshot | undefined;
 		countError: string | undefined;
 		sample: boolean;
-		session: OrgSession;
 		live: OfficesLive;
 		detailsOf: (id: string) => OfficesOverview['details'][string] | undefined;
 		rowButton: (officeId: string) => HTMLElement | null;
@@ -112,6 +114,10 @@
 	};
 
 	let addOpen = $state(false);
+	// Only HQ's owner may invite or remove an office (`require_hq_owner`), and only when this build can do it.
+	const rights = $derived(officeAdminRights(owner, officesApi));
+	const canInvite = $derived(rights.canInvite);
+	const canRemove = $derived(rights.canRemove);
 	let resumeAdd = $state<PendingAdd | undefined>();
 	let approveOpen = $state(false);
 	let approving = $state<JoinRequest | undefined>();
@@ -227,19 +233,20 @@
 	{sample}
 	here={detailsFor?.id === hereId}
 	details={detailsFor ? detailsOf(detailsFor.id) : undefined}
-	onrename={detailsFor && overview
+	onrename={officeOps(officesApi).rename && detailsFor && overview
 		? async (name) => {
 				await officesApi.renameOffice(orgId, detailsFor.id, name);
 				await reload();
 			}
 		: undefined}
-	onremove={detailsFor && !isHq(detailsFor) && overview ? removeFromSheet : undefined}
+	onremove={detailsFor && !isHq(detailsFor) && overview && canRemove ? removeFromSheet : undefined}
 />
 
 <AddOfficeDialog
 	bind:open={addOpen}
 	organizationId={orgId}
 	{canAddOnInstance}
+	{canInvite}
 	resume={resumeAdd}
 	onchanged={reload}
 	onCloseAutoFocus={(e) => {
@@ -348,7 +355,7 @@
 	bind:open={offboardOpen}
 	agent={offboarding}
 	snapshot={snapshot ?? { position: { epoch: 0, seq: 0 }, teams: [], members: [] }}
-	{session}
+	organizationId={orgId}
 	ondone={async (result) => {
 		if ('name' in result) toast.success(`${result.name} was offboarded.`);
 		await invalidate('app:offices');

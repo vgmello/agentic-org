@@ -37,6 +37,16 @@ pub mod external_auth {
 use features::auth;
 use runtime::help::quickstart;
 
+/// Lowercase hex SHA-256 of `bytes`: the digest a conversation carry-over moves under
+/// (`TASK-391`).
+pub fn sha256_hex(bytes: &[u8]) -> String {
+    use sha2::Digest;
+    sha2::Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
 /// Reads `AGENT_OS_FORMAT` from the process environment (preserving non-UTF-8 as lossy text so
 /// invalid values fail closed instead of being silently ignored).
 fn env_format() -> Option<String> {

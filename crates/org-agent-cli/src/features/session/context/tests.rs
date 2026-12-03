@@ -134,7 +134,7 @@ impl OfficeTransport for Stub {
                 "kind": "agent",
                 "role_title": "Engineer",
                 "teams": [{"id": "0193a5c0-0000-7000-8000-000000000001", "name": "Core"}],
-                "presence": "busy"
+                "presence": "busy", "revision": 1
             }]})),
             "process.effective" => {
                 let entries = self

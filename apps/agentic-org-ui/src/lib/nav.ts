@@ -35,7 +35,8 @@ const OTHER_AREAS: { href: string; name: string }[] = [
 	{ href: '/search', name: 'Search' },
 	{ href: '/preferences', name: 'Your preferences' },
 	{ href: '/files', name: 'My Private Files' },
-	{ href: '/insights', name: 'Insights' }
+	{ href: '/insights', name: 'Insights' },
+	{ href: '/organization', name: 'Organization' }
 ];
 
 const within = (pathname: string, href: string) =>

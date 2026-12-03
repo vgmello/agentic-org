@@ -516,7 +516,7 @@ fn reply_and_list_refuse_flag_combinations_they_would_drop() {
 /// The seven lists that answered everything at once, each with the reply that holds two items
 /// (`task list`, the eighth, pages on the office and is tested on its own).
 fn list_cases() -> Vec<(Vec<&'static str>, &'static str, Value)> {
-    let card = |n: u8| json!({"id": format!("0193a5c0-0000-7000-8000-00000000000{n}"), "name": "A", "kind": "agent", "presence": "busy", "teams": []});
+    let card = |n: u8| json!({"id": format!("0193a5c0-0000-7000-8000-00000000000{n}"), "name": "A", "kind": "agent", "presence": "busy", "revision": 1, "teams": []});
     let channel = |n: u8| json!({"id": format!("0193a5c0-0000-7000-8000-00000000010{n}"), "kind": "channel", "name": "general", "archived": false, "revision": 1, "created_at": "2026-11-26T00:00:00.000Z", "members": [], "is_member": true});
     let event = |n: u64| json!({"task_id": "0193a5c0-0000-7000-8000-000000000100", "revision": n, "actor_kind": "person", "change": {}, "payload_sha256": "00"});
     let label = |name: &str| json!({"label": name, "task_count": 1});

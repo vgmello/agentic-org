@@ -1,5 +1,6 @@
 //! Session and enrollment RPC dispatch, caller authorization, and the accepted-command cache.
 
+use org_proto::conversation::{MemberConversationExport, MemberConversationImport};
 use org_proto::sessions::{
     MemberSessionApprovalDecide, MemberSessionClearStall, MemberSessionGrants,
     MemberSessionInspect, MemberSessionInterrupt, MemberSessionList, MemberSessionStart,
@@ -220,6 +221,20 @@ impl SessionManager {
                 |m, p| self.read_session_transcript_inner(m, hq_attested_owner, &p),
             ));
         }
+        if request.is::<MemberConversationExport>() {
+            return Some(handle_call::<MemberConversationExport>(
+                request,
+                member,
+                |m, p| self.export_conversation_inner(m, hq_attested_owner, &p),
+            ));
+        }
+        if request.is::<MemberConversationImport>() {
+            return Some(handle_call::<MemberConversationImport>(
+                request,
+                member,
+                |m, p| self.import_conversation_inner(m, hq_attested_owner, &p),
+            ));
+        }
         if request.is::<OfficeMetrics>() {
             return Some(handle_call::<OfficeMetrics>(request, member, |m, _p| {
                 self.office_metrics_snapshot_inner(m, hq_attested_owner)
@@ -372,6 +387,8 @@ pub(super) fn is_c3_rpc_method(method: &str) -> bool {
             | "member.session_inspect"
             | "member.session_list"
             | "member.session_transcript"
+            | "member.conversation_export"
+            | "member.conversation_import"
             | "member.session_grants"
             | "member.session_approval"
             | "member.session_clear_stall"

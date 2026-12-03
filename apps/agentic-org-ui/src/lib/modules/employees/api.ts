@@ -47,11 +47,7 @@ const gatewayEmployeesApi = createHttpEmployeesApi({
 		read: (path, signal) => appSession.controller().read(path, signal),
 		submit: (path, body, signal) => appSession.controller().submit(path, body, signal)
 	},
-	orgApi,
-	session: () => {
-		const s = signedInSession();
-		return s ? { accountAdmin: s.admin } : undefined;
-	}
+	orgApi
 });
 
 // Production HR hiring API backed by `/api/v1/organizations/{org}/hires/*`.

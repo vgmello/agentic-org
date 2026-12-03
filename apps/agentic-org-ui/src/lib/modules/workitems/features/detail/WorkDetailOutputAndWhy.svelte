@@ -10,6 +10,7 @@
 	import { Button } from '$lib/components/ui/button';
 	import { mobileButton, selectClass } from '$lib/components/classes';
 	import { workItemsApi } from '../../api';
+	import { workItemOps } from '../../ops';
 	import { when } from '../../present';
 	import type { TaskDetail, WhyLink } from '../../types';
 
@@ -26,6 +27,7 @@
 	} = $props();
 
 	const uid = $props.id();
+	const canLinkWhy = workItemOps(workItemsApi).linkWhy;
 
 	let whyOptions = $state.raw<WhyLink[]>([]);
 	let whyPickerOpen = $state(false);
@@ -127,7 +129,7 @@
 >
 	<div class="flex flex-wrap items-center justify-between gap-2">
 		<h3 id="{uid}-why-heading" class="text-sm/6 font-semibold text-fg">Why</h3>
-		{#if task.can.edit && !stale && !whyPickerOpen}
+		{#if canLinkWhy && task.can.edit && !stale && !whyPickerOpen}
 			<Button type="button" variant="outline" size="sm" class={mobileButton} onclick={openWhyPicker}
 				>Link document…</Button
 			>

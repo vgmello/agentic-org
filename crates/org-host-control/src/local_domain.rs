@@ -16,6 +16,10 @@ pub struct LocalDomainView {
     pub domain: String,
     pub origin: String,
     pub active_origin: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub loopback_ip: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dns_port: Option<u16>,
     pub dns_running: bool,
     pub redirect_http_active: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -51,6 +55,10 @@ pub struct LocalDomainPrepareResult {
     pub bridge_socket_path: String,
     pub target_user: String,
     pub target_group: String,
+    pub domain: String,
+    pub loopback_ip: String,
+    pub dns_port: u16,
+    pub slot: u8,
 }
 
 /// `local_domain.status` (`host.sock` only): inspect live host and OS local-domain state.

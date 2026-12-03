@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
+	livePresence,
 	busyText,
 	durationFact,
 	durationText,
 	headerPresence,
+	isOpen,
 	matchesOutcome,
 	outcomeText,
 	officePlace,
@@ -13,7 +15,7 @@ import {
 	turnDuration,
 	turnLine
 } from './present';
-import type { Turn } from './types';
+import type { MemberRow, Turn } from './types';
 
 const turn = (over: Partial<Turn>): Turn => ({
 	id: 't',
@@ -90,5 +92,29 @@ describe('a requested turn is never called running', () => {
 		expect(officePlace('HQ', undefined)).toBe('HQ');
 		expect(officePlace('HQ', '2026-11-18T09:01:30Z', now)).toBe('HQ · reported 30 s ago');
 		expect(reportedText('2026-11-18T09:01:30Z', now)).toBe('reported 30 s ago');
+	});
+});
+
+describe('livePresence', () => {
+	it('takes the current task key only from presence: shown, cleared, then set again', () => {
+		const row: Pick<MemberRow, 'id' | 'presence' | 'currentTaskKey'> = {
+			id: 'kai',
+			presence: { id: 'working' }
+		};
+		const shown = livePresence(row, { kai: 'working' }, { kai: 'T-A1' });
+		expect(shown.currentTaskKey).toBe('T-A1');
+		const cleared = livePresence(shown, { kai: 'available' }, {});
+		expect(cleared.currentTaskKey).toBeUndefined();
+		expect(livePresence(cleared, { kai: 'working' }, { kai: 'T-A2' }).currentTaskKey).toBe('T-A2');
+	});
+});
+
+describe('isOpen', () => {
+	it('counts blocked and recovery_required runs as open, not finished ones', () => {
+		expect(isOpen(turn({ state: 'blocked' }))).toBe(true);
+		expect(isOpen(turn({ state: 'recovery_required' }))).toBe(true);
+		expect(matchesOutcome(turn({ state: 'blocked' }), 'open')).toBe(true);
+		expect(isOpen(turn({ state: 'succeeded' }))).toBe(false);
+		expect(isOpen(turn({ state: 'cancelled' }))).toBe(false);
 	});
 });
