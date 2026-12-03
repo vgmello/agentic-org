@@ -10,6 +10,15 @@ export const foldText = (t: string) =>
 		.replace(/[\u0300-\u036f]/g, '')
 		.toLowerCase();
 
+/** Whether a keydown in the composer sends: Enter by default, never mid-composition, Shift+Enter is a new line. */
+export function sendsOnKey(
+	e: Pick<KeyboardEvent, 'key' | 'shiftKey' | 'metaKey' | 'ctrlKey' | 'isComposing' | 'keyCode'>,
+	enterSends: boolean
+): boolean {
+	if (e.key !== 'Enter' || e.isComposing || e.keyCode === 229) return false;
+	return e.metaKey || e.ctrlKey || (enterSends && !e.shiftKey);
+}
+
 export interface ComposerState {
 	/** Whether the owner can write here. */
 	canWrite: boolean;
