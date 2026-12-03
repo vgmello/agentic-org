@@ -102,7 +102,7 @@ describe('ProviderWizard steps', () => {
 		const { wizard } = setup(() => Promise.resolve(ok()));
 		fill(wizard);
 		wizard.next();
-		wizard.name = 'Team 👩\u200d💻';
+		wizard.name = 'Team \u{1f469}\u200d\u{1f4bb}';
 		expect(wizard.next()).toBe(true);
 		wizard.back();
 		for (const bad of ['a\u2066b', 'a\u206fb', 'a\u{e0041}b', 'a\u200bb']) {
