@@ -54,8 +54,7 @@ test('T-A293: a message-only lookup that resolves after a sidebar switch leaves 
 			return { conversationId: 'c-release-v1', rootId, messageId: 'm-not-loaded' };
 		};
 	}, root);
-	await dm(page, 'c-dm-sam');
-	await expect(page).toHaveURL(/\?c=c-dm-sam$/);
+	// The thread from deepLink stays open, as on the owner's thread=…&m=…&focus=message URL.
 	await clientLink(page, '/chat?m=m-not-loaded&focus=message');
 	await expect(page).toHaveURL(/[?&]m=m-not-loaded/);
 	await dm(page, 'c-dm-ines');
