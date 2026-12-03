@@ -3,6 +3,7 @@ import {
 	DEFAULT_PINNED_ORG_NAV,
 	DEFAULT_PINNED_WORKSPACE_NAV,
 	STORAGE_KEYS,
+	UI_FONTS,
 	UI_THEMES,
 	applyUiAttributes,
 	isLightTheme,
@@ -353,5 +354,37 @@ describe('ui preferences and 7-theme selection', () => {
 		} finally {
 			Object.defineProperty(globalThis, 'window', { configurable: true, value: prevWindow });
 		}
+	});
+});
+
+describe('font choices', () => {
+	it('offers exactly Inter and Manrope, defaulting to Inter', () => {
+		expect(UI_FONTS.map((f) => f.label)).toEqual(['Inter', 'Manrope']);
+		expect(resolveInitialPreferences({ storage: memoryStorage() }).fontStyle).toBe('inter');
+	});
+
+	it('reads a saved font, lets the URL win, and ignores retired or unknown fonts', () => {
+		const storage = memoryStorage({ [STORAGE_KEYS.fontStyle]: 'manrope' });
+		expect(resolveInitialPreferences({ storage }).fontStyle).toBe('manrope');
+		expect(resolveInitialPreferences({ search: '?font=inter', storage }).fontStyle).toBe('inter');
+		expect(resolveInitialPreferences({ search: '?font=outfit', storage }).fontStyle).toBe(
+			'manrope'
+		);
+		const retired = memoryStorage({ [STORAGE_KEYS.fontStyle]: 'geist' });
+		expect(resolveInitialPreferences({ storage: retired }).fontStyle).toBe('inter');
+	});
+
+	it('applies data-font to the root and persists the choice', () => {
+		const root = fakeRoot();
+		applyUiAttributes(root as unknown as HTMLElement, 'ocean', false, false, 'manrope');
+		expect(root.dataset.font).toBe('manrope');
+		applyUiAttributes(root as unknown as HTMLElement, 'ocean');
+		expect(root.dataset.font).toBe('inter');
+
+		uiPrefs.setFontStyle('manrope');
+		expect(uiPrefs.fontStyle).toBe('manrope');
+		uiPrefs.setFontStyle('comic' as never);
+		expect(uiPrefs.fontStyle).toBe('manrope');
+		uiPrefs.setFontStyle('inter');
 	});
 });
