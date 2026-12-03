@@ -44,11 +44,28 @@ function run(query: string, onOpenDm = vi.fn(), viewerId?: string) {
 
 describe('command palette @ lookup', () => {
 	it('leaves the viewer out of the list', () => {
-		expect(run('@', vi.fn(), 'ines').result.map((e) => e.id)).toEqual(['dm-vera', 'dm-hana']);
+		expect(run('@', vi.fn(), 'ines').result.map((e) => e.id)).toEqual([
+			'dm-owner',
+			'dm-vera',
+			'dm-hana'
+		]);
 	});
 
-	it('lists everyone but the owner and former agents for a bare @', () => {
+	it('includes the owner for a plain member and leaves the viewer out', () => {
+		const ids = run('@', vi.fn(), 'ines').result.map((e) => e.id);
+		expect(ids).toContain('dm-owner');
+		expect(ids).not.toContain('dm-ines');
+	});
+
+	it('leaves the owner out of the owner’s own list', () => {
+		const ids = run('@', vi.fn(), 'owner').result.map((e) => e.id);
+		expect(ids).not.toContain('dm-owner');
+		expect(ids).toContain('dm-ines');
+	});
+
+	it('lists every current member but former agents for a bare @', () => {
 		expect(run('@').result.map((e) => e.label)).toEqual([
+			'Olive Owner',
 			'Vera Lindqvist',
 			'Inês Duarte',
 			'Hana Human'
@@ -56,7 +73,7 @@ describe('command palette @ lookup', () => {
 	});
 
 	it('filters by name, handle, role and title, ignoring case and accents', () => {
-		expect(run('@ve').result.map((e) => e.id)).toEqual(['dm-vera']);
+		expect(run('@vera l').result.map((e) => e.id)).toEqual(['dm-vera']);
 		expect(run('@VERA').result.map((e) => e.id)).toEqual(['dm-vera']);
 		expect(run('@ines').result.map((e) => e.id)).toEqual(['dm-ines']);
 		expect(run('@designer').result.map((e) => e.id)).toEqual(['dm-vera']);
