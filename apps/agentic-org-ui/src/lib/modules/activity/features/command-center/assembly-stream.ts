@@ -1,7 +1,6 @@
 import { badgeInitials as initialsOf } from '$lib/format';
 import { isWindowedRow } from '$lib/modules/activity/conversation-identity';
 import { matchesQuery } from '$lib/modules/activity/filter';
-import { activityRowText } from '$lib/modules/activity/row-text';
 import type { ActivityKind, ActivityQuery, ActivityRow } from '$lib/modules/activity/types';
 import { KIND_WORD } from '$lib/modules/activity/types';
 import type { InboxItem } from '$lib/modules/inbox/types';
@@ -74,7 +73,7 @@ function mapActivityRowToStreamEntry(
 		actorName: row.actor.name,
 		actorInitials: initialsOf(row.actor.name),
 		actorKind: row.actor.kind,
-		text: activityRowText(row),
+		text: row.text,
 		projects: row.projectIds
 			.map((pid) => projectsById.get(pid))
 			.filter((name): name is string => Boolean(name)),

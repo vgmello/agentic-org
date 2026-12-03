@@ -1,5 +1,4 @@
 import { isItemDone, relativeAge } from '$lib/format';
-import { activityRowText } from '$lib/modules/activity';
 import type { ActivityRow } from '$lib/modules/activity/types';
 import { deriveDecisionSpotlight, type SpotlightDecision } from '$lib/modules/inbox/spotlight';
 import { agentsOf, isFormer, memberById, nonOwners } from '$lib/modules/organization/model';
@@ -35,7 +34,7 @@ export function deriveCatchUpDigest(
 	if (activityRows && activityRows.length > 0) {
 		return activityRows.slice(0, 3).map((row): CatchUpRow => ({
 			id: row.id,
-			title: `${row.actor.name} ${activityRowText(row)}`,
+			title: `${row.actor.name} ${row.text}`,
 			detail: row.preview ?? row.run?.outcome ?? row.run?.trigger ?? 'Recorded in Activity',
 			timeLabel: relativeAge(row.at, nowMs),
 			tone: activityRowTone(row),
