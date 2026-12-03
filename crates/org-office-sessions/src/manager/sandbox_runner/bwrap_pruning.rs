@@ -1,5 +1,6 @@
-//! Linux Claude `bwrap` absent-path deny pruning and concrete directory normalization (`TASK-144`,
-//! `TASK-163`, `TASK-190`), co-located inside the `sandbox_runner` local confinement adapter.
+//! Linux `bwrap` absent-path deny pruning and concrete directory normalization (`TASK-144`,
+//! `TASK-163`, `TASK-190`, `TASK-333.92`), co-located inside the `sandbox_runner` local
+//! confinement adapter.
 
 use org_agent_runtime::{
     PathPattern, PermissionMode, PermissionPolicy, RuleScope, RuntimeHostProfile, SandboxSpec,
@@ -12,22 +13,27 @@ pub(super) fn is_linux_bwrap_sandbox(sandbox_enabled: bool, profile: RuntimeHost
         && !org_platform::confinement::unix_socket_path_filter_supported()
 }
 
-pub(crate) fn apply_linux_claude_bwrap_pruning(spec: &mut SessionSpec) {
+pub(crate) fn apply_linux_bwrap_pruning(spec: &mut SessionSpec, narrow_policy: bool) {
     // Keep `preset_cfg.policy.deny` 100% complete in `SessionManager` (enforced by
-    // `decide_escalation_with_roots` over `--permission-mode manual` on every tool call),
-    // while pruning absent concrete paths from Linux Claude's `spec.sandbox` and
-    // `spec.policy.deny` so Claude 2.1.x `@anthropic-ai/sandbox-runtime` (`bwrap`), which
-    // merges `permissions.deny` into `bwrap` mounts, never materializes permanent 0-byte
-    // `0444` files on the host (`TASK-144`).
-    if prune_nonexistent_bwrap_denies(&mut spec.sandbox, &mut spec.policy) {
-        // Pin approval-bridge mediation explicitly whenever any policy deny rule is pruned:
-        // never rely on `capabilities().enforces_deny_rules` or surviving deny count to clear
+    // `decide_escalation_with_roots` on approval-bridge runtimes), while pruning absent concrete
+    // paths from Linux `bwrap` `spec.sandbox` and `spec.policy.deny` so mount-mask sandboxes
+    // (Claude `@anthropic-ai/sandbox-runtime` and Codex Linux `bwrap`) never fail mount setup or
+    // materialize permanent 0-byte `0444` files on the host (`TASK-144`, `TASK-333.92`).
+    if prune_nonexistent_bwrap_denies(&mut spec.sandbox, &mut spec.policy) && narrow_policy {
+        // Pin approval-bridge mediation explicitly whenever any policy deny rule is pruned on
+        // runtimes whose native approval bridge mediates tool calls (Claude): never rely on
+        // `capabilities().enforces_deny_rules` or surviving deny count to clear
         // `permissions.allow` or downgrade `AcceptEdits -> Ask`.
         spec.policy.allow.clear();
         if spec.permission_mode == PermissionMode::AcceptEdits {
             spec.permission_mode = PermissionMode::Ask;
         }
     }
+}
+
+#[cfg(test)]
+pub(crate) fn apply_linux_claude_bwrap_pruning(spec: &mut SessionSpec) {
+    apply_linux_bwrap_pruning(spec, true);
 }
 
 /// `raw` without its trailing directory glob: any run of `/**` (a malformed `dir/**/**`
