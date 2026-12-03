@@ -50,6 +50,7 @@ impl SessionManager {
             Some(&self.config.office_socket),
             std::env::var_os("RUSTUP_HOME"),
             std::env::var_os("CARGO_HOME"),
+            std::env::var_os("BUN_INSTALL"),
             std::env::var_os("HOME"),
             &forbidden,
         )

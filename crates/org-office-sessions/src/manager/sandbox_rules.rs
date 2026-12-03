@@ -134,6 +134,7 @@ pub(crate) fn collect_agy_read_only_dirs(
     office_socket: Option<&Path>,
     rustup_explicit: Option<OsString>,
     cargo_explicit: Option<OsString>,
+    bun_explicit: Option<OsString>,
     host_home: Option<OsString>,
     forbidden: &[PathBuf],
 ) -> Vec<SpecPath> {
@@ -204,21 +205,75 @@ pub(crate) fn collect_agy_read_only_dirs(
         push_office_socket_dir(&mut out, socket, &socket_forbidden, host_home_canon);
     }
     if let Some(cargo) =
-        host_rust_dir_env_from(cargo_explicit, host_home, ".cargo", &non_socket_raw)
+        host_rust_dir_env_from(cargo_explicit, host_home.clone(), ".cargo", &non_socket_raw)
     {
         let cargo_path = Path::new(&cargo);
-        let cargo_canon = canonicalize_with_tail(cargo_path);
-        for sub in ["bin", "registry", "git"] {
-            push_safe_ro_dir(
-                &mut out,
-                &cargo_path.join(sub),
-                &non_socket_forbidden,
-                host_home_canon,
-                std::slice::from_ref(&cargo_canon),
-            );
+        if let Ok(cargo_canon) = cargo_path.canonicalize() {
+            for parts in [&["bin"][..], &["registry"][..], &["git"][..]] {
+                push_safe_contained_ro_subdir(
+                    &mut out,
+                    cargo_path,
+                    &cargo_canon,
+                    parts,
+                    &non_socket_forbidden,
+                    host_home_canon,
+                );
+            }
+        }
+    }
+    if let Some(bun) = host_rust_dir_env_from(bun_explicit, host_home, ".bun", &non_socket_raw) {
+        let bun_path = Path::new(&bun);
+        if let Ok(bun_canon) = bun_path.canonicalize() {
+            for parts in [&["bin"][..], &["install", "cache"][..]] {
+                push_safe_contained_ro_subdir(
+                    &mut out,
+                    bun_path,
+                    &bun_canon,
+                    parts,
+                    &non_socket_forbidden,
+                    host_home_canon,
+                );
+            }
         }
     }
     out
+}
+
+/// Mounts a concrete nested subdirectory strictly inside `root_canon`, refusing any symlink
+/// component along `rel_parts` or any canonicalized target other than `root_canon/<rel_parts>`.
+fn push_safe_contained_ro_subdir(
+    out: &mut Vec<SpecPath>,
+    root_path: &Path,
+    root_canon: &Path,
+    rel_parts: &[&str],
+    forbidden_canon: &[PathBuf],
+    host_home_canon: Option<&Path>,
+) {
+    let mut cur = root_path.to_path_buf();
+    let mut expected = root_canon.to_path_buf();
+    for part in rel_parts {
+        cur.push(part);
+        expected.push(part);
+        let Ok(meta) = std::fs::symlink_metadata(&cur) else {
+            return;
+        };
+        if !meta.file_type().is_dir() {
+            return;
+        }
+    }
+    let Ok(resolved) = cur.canonicalize() else {
+        return;
+    };
+    if resolved != expected {
+        return;
+    }
+    push_safe_ro_dir(
+        out,
+        &resolved,
+        forbidden_canon,
+        host_home_canon,
+        &[root_canon.to_path_buf()],
+    );
 }
 
 pub(super) fn collect_existing_worktree_dirs(

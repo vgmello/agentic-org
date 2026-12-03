@@ -19,10 +19,10 @@ use org_host_setup::Request;
 use crate::host;
 
 pub(crate) const HELP: &str = "Set up this computer's instance and register its service:\n  \
-agentic-org setup [--name <instance>] [--port <port>] [--remote | --bind <IP:port>] [--origin <https://...>] [--tls-cert <path> --tls-key <path>] [--accept-satellites | --federation-bind <IP:port>] [--federation-advertise <host,...>] [--no-local-domain] [--no-open]\n\
+agentic-org setup [--name <instance>] [--port <port>] [--remote | --bind <IP:port>] [--origin <https://...>] [--tls-cert <path> --tls-key <path>] [--accept-satellites | --federation-bind <IP:port>] [--federation-advertise <host,...>] [--local-domain | --no-local-domain] [--no-open]\n\
 Use when: initializing a new Agentic Org instance on this computer, registering its OS background service, exposing remote authenticated HTTPS (--remote / --bind), or enabling HQ mTLS federation for remote satellites (--accept-satellites / --federation-bind).\n\
 Without --name the instance is \"default\" on port 7420; a named instance takes the first free port from 7421.\n\
-Interactive setup also enables https://agentic-org.internal (or https://<name>.agentic-org.internal for named instances) automatically with a single OS admin prompt and opens it in your default browser; pass --no-local-domain or --no-open to skip either step.\n\
+Interactive setup asks whether to enable https://agentic-org.internal (or https://<name>.agentic-org.internal for named instances) or stay on loopback HTTP, and opens the active URL in your default browser; pass --local-domain to enable without asking, --no-local-domain to stay on loopback HTTP, or --no-open to skip opening the browser.\n\
 Pass --remote (shortcut for --bind 0.0.0.0:7420) or --bind <IP:port> to expose the browser UI and API over authenticated HTTPS (optional --origin and paired --tls-cert / --tls-key; skips local .internal domain).\n\
 Pass --accept-satellites (shortcut for --federation-bind 0.0.0.0:7443) or --federation-bind <IP:port> to accept remote satellite offices over mTLS;\n\
 --federation-advertise adds comma-separated DNS/IP SANs (hostnames or IPs without ports) to HQ's federation cert.\n\
@@ -73,7 +73,10 @@ const REFUSED_GLOBALS: [(&str, &str); 5] = [
 /// `--no-input` written among setup's own words: honoured as the global flag is.
 pub(super) const NO_INPUT: &str = "--no-input";
 
-/// Opt out of automatic `https://agentic-org.internal` enablement during interactive setup.
+/// Opt into `https://[name.]agentic-org.internal` without showing the interactive domain wizard.
+const LOCAL_DOMAIN: &str = "--local-domain";
+
+/// Opt out of `https://[name.]agentic-org.internal` and stay on loopback HTTP.
 const NO_LOCAL_DOMAIN: &str = "--no-local-domain";
 
 /// Opt out of automatically opening the active HQ URL in the OS default browser after setup.
@@ -91,6 +94,7 @@ const DEFAULT_SATELLITE_BIND: &str = "0.0.0.0:7443";
 #[derive(Clone, Copy, Default)]
 struct SetupBoolFlags {
     non_interactive: bool,
+    local_domain: bool,
     no_local_domain: bool,
     no_open: bool,
     remote: bool,
@@ -100,9 +104,16 @@ struct SetupBoolFlags {
 pub(crate) fn run(
     arguments: &[String],
     can_prompt: bool,
+    color_stderr: bool,
     out: &mut dyn Write,
 ) -> Result<SetUp, SetupError> {
-    run_as(arguments, org_host::Config::refuse_root, can_prompt, out)
+    run_as_with_color(
+        arguments,
+        org_host::Config::refuse_root,
+        can_prompt,
+        color_stderr,
+        out,
+    )
 }
 
 /// Returns the canonical flag name if any argument is a global flag `setup` refuses.
@@ -147,10 +158,10 @@ fn run_non_interactive(
              --config: the address is in the file",
         ));
     }
-    if flags.no_local_domain || flags.no_open {
+    if flags.local_domain || flags.no_local_domain || flags.no_open {
         return Err(usage(
-            "--no-local-domain and --no-open are not used with --config: non-interactive setup \
-             never enables the local domain or opens a browser",
+            "--local-domain, --no-local-domain, and --no-open are not used with --config: \
+             non-interactive setup never enables the local domain or opens a browser",
         ));
     }
     if flags.accept_satellites
@@ -186,12 +197,23 @@ fn try_non_interactive(
 
 /// [`run`], with the check of who may own an instance and its service given by the caller
 /// (the composition passes the host's root refusal; a test passes its own). `can_prompt`
-/// says whether someone may be asked for the port (the run's `can_prompt`, with
+/// says whether someone may be asked for the port or local domain (the run's `can_prompt`, with
 /// `--no-input` among setup's words honoured).
+#[cfg(test)]
 pub(super) fn run_as(
     arguments: &[String],
     may_run_the_service: impl FnOnce() -> Result<(), String>,
     can_prompt: bool,
+    out: &mut dyn Write,
+) -> Result<SetUp, SetupError> {
+    run_as_with_color(arguments, may_run_the_service, can_prompt, false, out)
+}
+
+fn run_as_with_color(
+    arguments: &[String],
+    may_run_the_service: impl FnOnce() -> Result<(), String>,
+    can_prompt: bool,
+    color_stderr: bool,
     out: &mut dyn Write,
 ) -> Result<SetUp, SetupError> {
     if let Some(flag) = refused_global(arguments) {
@@ -214,6 +236,7 @@ pub(super) fn run_as(
     may_run_the_service()?;
     let flags = SetupBoolFlags {
         non_interactive: arguments.iter().any(|arg| arg == "--non-interactive"),
+        local_domain: arguments.iter().any(|arg| arg == LOCAL_DOMAIN),
         no_local_domain: arguments.iter().any(|arg| arg == NO_LOCAL_DOMAIN),
         no_open: arguments.iter().any(|arg| arg == NO_OPEN),
         remote: arguments.iter().any(|arg| arg == REMOTE),
@@ -226,6 +249,7 @@ pub(super) fn run_as(
                 arg.as_str(),
                 "--non-interactive"
                     | NO_INPUT
+                    | LOCAL_DOMAIN
                     | NO_LOCAL_DOMAIN
                     | NO_OPEN
                     | REMOTE
@@ -251,6 +275,17 @@ pub(super) fn run_as(
     .map_err(SetupError::Usage)?;
     if let Some(done) = try_non_interactive(flags, &options, out)? {
         return Ok(done);
+    }
+    if flags.local_domain && flags.no_local_domain {
+        return Err(usage(
+            "--local-domain and --no-local-domain cannot be used together",
+        ));
+    }
+    if flags.local_domain && (flags.remote || options.contains_key("--bind")) {
+        return Err(usage(
+            "--local-domain is not used with --remote or --bind: remote HTTPS binds directly on \
+             the configured address",
+        ));
     }
     let port = options
         .get("--port")
@@ -300,18 +335,46 @@ pub(super) fn run_as(
     let active_origin = initial_status
         .as_ref()
         .map(|v| v.active_origin.as_str())
-        .filter(|u| !u.is_empty());
-    let active_is_remote_https =
-        is_remote_bind || active_origin.is_some_and(|u| !is_local_loopback_or_internal_origin(u));
-    let mut open_url: Option<String> = active_origin.map(str::to_owned);
-    if should_auto_enable_local_domain(
+        .filter(|u| !u.is_empty())
+        .map(str::to_owned);
+    let active_is_remote_https = is_remote_bind
+        || active_origin
+            .as_deref()
+            .is_some_and(|u| !is_local_loopback_or_internal_origin(u));
+    let mut open_url: Option<String> = active_origin.clone();
+    let domain_action = resolve_local_domain_action(
         can_prompt,
-        flags.no_local_domain || active_is_remote_https,
-        instance_name.as_deref(),
-    ) {
-        if let Some(enabled_origin) = try_enable_local_domain(instance_name.as_deref(), out) {
+        flags.local_domain,
+        flags.no_local_domain,
+        active_is_remote_https,
+    );
+    if domain_action != LocalDomainAction::Skip {
+        let loopback_origin = active_origin
+            .as_deref()
+            .filter(|u| u.starts_with("http://"))
+            .unwrap_or("http://127.0.0.1:7420");
+        let mut stderr = std::io::stderr();
+        if let Some(enabled_origin) = run_local_domain_step_with(
+            DomainStepTarget {
+                instance_name: instance_name.as_deref(),
+                action: domain_action,
+                loopback_origin,
+            },
+            initial_status,
+            |domain_origin, fallback_origin| {
+                ask_local_domain_choice(color_stderr, domain_origin, fallback_origin)
+            },
+            || org_host_setup::domain_enable(instance_name.as_deref(), None),
+            out,
+            &mut stderr,
+        ) {
             open_url = Some(enabled_origin);
         }
+    } else if flags.local_domain && active_is_remote_https {
+        let _ = writeln!(
+            out,
+            "Local domain: skipped (instance is configured for remote HTTPS)."
+        );
     }
     if should_auto_open_browser(
         can_prompt && terminal,
@@ -332,12 +395,44 @@ pub(super) fn is_local_loopback_or_internal_origin(origin: &str) -> bool {
         || (origin.starts_with("https://") && origin.ends_with(".agentic-org.internal"))
 }
 
-pub(super) fn should_auto_enable_local_domain(
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum LocalDomainAction {
+    /// Ask interactively on stderr between `https://<domain>` (default) and loopback HTTP.
+    Prompt,
+    /// Enable `https://<domain>` directly without asking (`--local-domain`).
+    Enable,
+    /// Stay on loopback HTTP (`--no-local-domain`, remote HTTPS, or non-interactive).
+    Skip,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum WizardChoice {
+    EnableLocalDomain,
+    UseLoopback,
+    Cancelled,
+}
+
+pub(super) struct DomainStepTarget<'a> {
+    pub(super) instance_name: Option<&'a str>,
+    pub(super) action: LocalDomainAction,
+    pub(super) loopback_origin: &'a str,
+}
+
+pub(super) fn resolve_local_domain_action(
     can_prompt: bool,
+    local_domain: bool,
     no_local_domain: bool,
-    _instance_name: Option<&str>,
-) -> bool {
-    can_prompt && !no_local_domain
+    active_is_remote_https: bool,
+) -> LocalDomainAction {
+    if active_is_remote_https || no_local_domain {
+        LocalDomainAction::Skip
+    } else if local_domain {
+        LocalDomainAction::Enable
+    } else if can_prompt {
+        LocalDomainAction::Prompt
+    } else {
+        LocalDomainAction::Skip
+    }
 }
 
 pub(super) fn should_auto_open_browser(
@@ -368,40 +463,104 @@ pub(super) fn try_open_browser_with(
     }
 }
 
-fn try_enable_local_domain(instance_name: Option<&str>, out: &mut dyn Write) -> Option<String> {
-    run_auto_enable_with(
-        instance_name,
-        || org_host_setup::domain_status(instance_name, None),
-        || org_host_setup::domain_enable(instance_name, None),
-        out,
-    )
+fn ask_local_domain_choice(
+    color_stderr: bool,
+    domain_origin: &str,
+    loopback_origin: &str,
+) -> WizardChoice {
+    let items = [
+        (
+            WizardChoice::EnableLocalDomain,
+            domain_origin,
+            "By name, no ports, trusted HTTPS. Needs administrator approval once.",
+        ),
+        (
+            WizardChoice::UseLoopback,
+            loopback_origin,
+            "By port. Nothing extra to set up.",
+        ),
+    ];
+    match org_cli_shell::prompt::select_on_stderr(
+        color_stderr,
+        "How should you reach this instance?",
+        &items,
+        Some(WizardChoice::EnableLocalDomain),
+    ) {
+        Ok(choice) => choice,
+        Err(_) => WizardChoice::Cancelled,
+    }
 }
 
-pub(super) fn run_auto_enable_with(
-    instance_name: Option<&str>,
-    status_fn: impl FnOnce() -> Result<org_host_setup::LocalDomainView, org_host_setup::HostCliError>,
+pub(super) fn run_local_domain_step_with(
+    target: DomainStepTarget<'_>,
+    initial_status: Option<org_host_setup::LocalDomainView>,
+    prompt_choice: impl FnOnce(&str, &str) -> WizardChoice,
     enable_fn: impl FnOnce() -> Result<org_host_setup::LocalDomainView, org_host_setup::HostCliError>,
     out: &mut dyn Write,
+    notice_out: &mut dyn Write,
 ) -> Option<String> {
-    let manual_cmd = match instance_name.filter(|n| !n.is_empty() && *n != "default") {
-        Some(name) => format!("agentic-org domain enable --name {}", sanitize(name)),
-        None => "agentic-org domain enable".to_owned(),
+    let named = target
+        .instance_name
+        .filter(|n| !n.is_empty() && *n != "default");
+    let (enable_cmd, disable_cmd) = match named {
+        Some(name) => {
+            let clean = sanitize(name);
+            (
+                format!("agentic-org domain enable --name {clean}"),
+                format!("agentic-org domain disable --name {clean}"),
+            )
+        }
+        None => (
+            "agentic-org domain enable".to_owned(),
+            "agentic-org domain disable".to_owned(),
+        ),
     };
-    let mut target_origin = "https://agentic-org.internal".to_owned();
-    if let Ok(view) = status_fn() {
+    let mut target_domain = match named {
+        Some(name) => format!("{name}.agentic-org.internal"),
+        None => "agentic-org.internal".to_owned(),
+    };
+    let mut target_origin = format!("https://{target_domain}");
+    if let Some(view) = initial_status {
+        if !view.domain.is_empty() {
+            target_domain = view.domain;
+            target_origin = format!("https://{target_domain}");
+        }
         if !view.origin.is_empty() {
-            target_origin = view.origin.clone();
+            target_origin = view.origin;
         }
         if view.enabled {
-            let _ = writeln!(out, "Local domain: {} (enabled)", sanitize(&view.origin));
-            return Some(view.origin);
+            let _ = writeln!(out, "Local domain: {} (enabled)", sanitize(&target_origin));
+            return Some(target_origin);
         }
     }
-    let _ = writeln!(
-        out,
-        "Enabling {} (an OS administrator prompt may appear)...",
-        sanitize(&target_origin)
+    if target.action == LocalDomainAction::Prompt {
+        match prompt_choice(&target_origin, target.loopback_origin) {
+            WizardChoice::EnableLocalDomain => {}
+            WizardChoice::UseLoopback => {
+                let _ = writeln!(
+                    out,
+                    "Local domain: skipped (using {}). Enable anytime with `{enable_cmd}`.",
+                    sanitize(target.loopback_origin)
+                );
+                return None;
+            }
+            WizardChoice::Cancelled => {
+                let _ = writeln!(
+                    out,
+                    "Local domain: skipped (prompt cancelled). Continuing on loopback HTTP; run `{enable_cmd}` anytime."
+                );
+                return None;
+            }
+        }
+    }
+    let notice = org_host_setup::local_domain_elevation_notice(
+        &sanitize(&target_domain),
+        &enable_cmd,
+        &disable_cmd,
     );
+    let _ = writeln!(notice_out, "\n{notice}\n");
+    let _ = notice_out.flush();
+    let _ = writeln!(out, "Enabling {}...", sanitize(&target_origin));
     let _ = out.flush();
     match enable_fn() {
         Ok(view) if view.enabled => {
@@ -422,7 +581,7 @@ pub(super) fn run_auto_enable_with(
                     .unwrap_or_else(|| "not enabled".to_owned());
                 let _ = writeln!(
                     out,
-                    "Local domain: skipped ({}). Continuing on loopback HTTP; run `{manual_cmd}` anytime.",
+                    "Local domain: skipped ({}). Continuing on loopback HTTP; run `{enable_cmd}` anytime.",
                     sanitize(&detail)
                 );
             }
@@ -431,14 +590,14 @@ pub(super) fn run_auto_enable_with(
         Err(err) if err.kind == org_host_setup::HostCliErrorKind::Cancelled => {
             let _ = writeln!(
                 out,
-                "Local domain: skipped (admin prompt cancelled). Continuing on loopback HTTP; run `{manual_cmd}` anytime."
+                "Local domain: skipped (admin prompt cancelled). Continuing on loopback HTTP; run `{enable_cmd}` anytime."
             );
             None
         }
         Err(err) => {
             let _ = writeln!(
                 out,
-                "Local domain: skipped ({}). Continuing on loopback HTTP; run `{manual_cmd}` anytime.",
+                "Local domain: skipped ({}). Continuing on loopback HTTP; run `{enable_cmd}` anytime.",
                 sanitize(&err.message)
             );
             None

@@ -670,3 +670,12 @@ fn systemctl_is_active(unit: &str) -> bool {
         .map(|s| s.success())
         .unwrap_or(false)
 }
+
+pub(super) fn elevation_notice(domain: &str, enable_cmd: &str, disable_cmd: &str) -> String {
+    format!(
+        "Your system will ask for administrator approval next (polkit or sudo).\n\
+         To make https://{domain} work with trusted HTTPS and no port numbers, Agentic Org configures a small local DNS drop-in for {domain}, registers its local HTTPS loopback socket, and trusts a per-instance Local Root CA in your system trust store.\n\
+         Administrator approval is needed only once per instance. Agentic Org never sees your password: your OS handles it.\n\
+         You can change this later with `{enable_cmd}` or `{disable_cmd}` (and in Settings -> Domains)."
+    )
+}

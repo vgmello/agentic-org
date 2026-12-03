@@ -113,6 +113,31 @@ pub fn input(
     restore_cursor(prompt.interact::<String>()).map_err(prompt_error)
 }
 
+/// Presents a single-choice menu on standard error using `cliclack::select`, returning the
+/// chosen item. For callers that already gated promptability (such as `agentic-org setup`).
+/// Draws only on standard error and restores the cursor on exit or cancellation.
+pub fn select_on_stderr<T: Clone + Eq>(
+    color_stderr: bool,
+    message: &str,
+    items: &[(T, &str, &str)],
+    initial: Option<T>,
+) -> Result<T, ShellError> {
+    if items.is_empty() {
+        return Err(ShellError::InvalidArguments {
+            message: format!("no choices available for \"{message}\""),
+        });
+    }
+    console::set_colors_enabled_stderr(color_stderr);
+    let mut prompt = cliclack::select(sanitize(message));
+    for (value, label, hint) in items {
+        prompt = prompt.item(value.clone(), sanitize(label), sanitize(hint));
+    }
+    if let Some(initial) = initial {
+        prompt = prompt.initial_value(initial);
+    }
+    restore_cursor(prompt.interact()).map_err(prompt_error)
+}
+
 fn missing_value(message: &str) -> ShellError {
     ShellError::InvalidArguments {
         message: format!(
@@ -222,5 +247,12 @@ mod tests {
         sync_colors(&context);
         assert!(!console::colors_enabled());
         assert!(!console::colors_enabled_stderr());
+    }
+
+    #[test]
+    fn select_on_stderr_rejects_empty_choices() {
+        let err = select_on_stderr::<bool>(false, "Pick one", &[], None).unwrap_err();
+        assert!(matches!(err, ShellError::InvalidArguments { .. }));
+        assert_eq!(err.exit_code(), EXIT_USAGE);
     }
 }
