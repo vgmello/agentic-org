@@ -23,6 +23,9 @@ pub struct Organization {
     /// The default definition of done a new task copies when neither it nor its project names
     /// one (`TASK-88`). Written only when set.
     pub default_dod: Option<Vec<String>>,
+    /// Every handle a member was renamed away from (`TASK-389`): never given again, so an old
+    /// `@mention` never reaches someone else. Written only when not empty.
+    pub retired_handles: Vec<String>,
     pub meta: Meta,
 }
 
@@ -59,6 +62,9 @@ pub fn encode_organization(record: &Organization) -> Vec<u8> {
     fields.insert("organization_repository_id".into(), json!(repository));
     fields.insert("state_branch".into(), json!(record.state_branch));
     write_default_dod(record.default_dod.as_ref(), &mut fields);
+    if !record.retired_handles.is_empty() {
+        fields.insert("retired_handles".into(), json!(record.retired_handles));
+    }
     yaml::encode(&fields)
 }
 
@@ -72,9 +78,21 @@ pub fn decode_organization(bytes: &[u8]) -> Result<Organization, RecordError> {
         organization_repository_id: id(&mut reader, "organization_repository_id")?,
         state_branch: checked(&mut reader, "state_branch", is_branch, "not a branch name")?,
         default_dod: read_default_dod(&mut reader)?,
+        retired_handles: read_retired_handles(&mut reader)?,
     };
     reader.finish()?;
     Ok(record)
+}
+
+fn read_retired_handles(reader: &mut Reader) -> Result<Vec<String>, RecordError> {
+    if !reader.has("retired_handles") {
+        return Ok(Vec::new());
+    }
+    let handles = reader.strings("retired_handles")?;
+    if handles.is_empty() || !handles.iter().all(|h| super::is_handle(h)) {
+        return Err(reader.error("retired_handles", "not a list of handles"));
+    }
+    Ok(handles)
 }
 
 // ---- repositories.yaml ----

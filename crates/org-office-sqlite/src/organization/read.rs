@@ -119,7 +119,11 @@ macro_rules! sqlite_read {
 
             fn handle_in_use(&self, handle: &str) -> Result<bool, EngineError> {
                 let (db, scope) = self.view()?;
-                let sql = "SELECT 1 FROM employees WHERE organization_id = ?1 AND handle = ?2";
+                // A retired handle stays taken (`TASK-389`).
+                let sql = "SELECT 1 FROM employees WHERE organization_id = ?1 AND handle = ?2 \
+                           UNION ALL SELECT 1 FROM organizations, \
+                           json_each(organizations.retired_handles_json) \
+                           WHERE organizations.id = ?1 AND json_each.value = ?2 LIMIT 1";
                 let found = one(db, sql, vec![text(scope), text(handle)], |_| Ok(()))?;
                 Ok(found.is_some())
             }

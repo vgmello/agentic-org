@@ -356,6 +356,7 @@ fn card(
             },
         }),
         presence,
+        revision: member.version,
         last_seen_at: live.as_ref().and_then(|r| r.last_seen_at.clone()),
         status: live
             .as_ref()

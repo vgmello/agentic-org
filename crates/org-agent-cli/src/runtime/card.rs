@@ -43,6 +43,7 @@ pub(crate) fn card_value(card: &DirectoryCard) -> Value {
         map.insert("role_title".into(), json!(title));
     }
     map.insert("presence".into(), json!(card.presence));
+    map.insert("revision".into(), json!(card.revision));
     map.insert("teams".into(), Value::Array(teams));
     Value::Object(map)
 }
