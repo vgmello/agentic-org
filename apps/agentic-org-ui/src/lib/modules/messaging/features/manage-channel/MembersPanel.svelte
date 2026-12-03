@@ -2,7 +2,7 @@
 	import X from '@lucide/svelte/icons/x';
 	import { Tooltip } from 'bits-ui';
 	import { Button } from '$lib/components/ui/button';
-	import { ALL_CHANNEL_OPS, type ChannelOps } from '$lib/modules/messaging/channel-edit';
+	import { NO_CHANNEL_OPS, type ChannelOps } from '$lib/modules/messaging/channel-edit';
 	import type { ChatContext } from '$lib/modules/messaging/engine';
 	import {
 		muteOf,
@@ -20,7 +20,7 @@
 		chatState,
 		sidebarInline = true,
 		officeRunning = true,
-		ops = ALL_CHANNEL_OPS,
+		ops = NO_CHANNEL_OPS,
 		projectName,
 		onclose,
 		onmute,

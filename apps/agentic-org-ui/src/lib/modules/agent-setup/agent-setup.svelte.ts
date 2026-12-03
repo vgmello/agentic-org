@@ -47,7 +47,7 @@ export class AgentSetupController {
 	);
 
 	constructor(private readonly opts: { organizationId: () => string; readers?: SetupReaders }) {
-		this.#stopSessionWatch = appSession.onSessionEnded(() => this.#abort());
+		this.#stopSessionWatch = appSession.onSessionEnded(() => this.#reset());
 	}
 
 	get state(): AgentSetupState {
@@ -98,6 +98,14 @@ export class AgentSetupController {
 		this.#request = undefined;
 		if (data) this.#data = data;
 		this.#state = failure ?? { phase: 'ready' };
+	}
+
+	/** The session ended: drop the old account's data so the next `sync()` loads again. */
+	#reset(): void {
+		this.#abort();
+		this.#org = null;
+		this.#data = EMPTY;
+		this.#state = { phase: 'loading' };
 	}
 
 	#abort(): void {

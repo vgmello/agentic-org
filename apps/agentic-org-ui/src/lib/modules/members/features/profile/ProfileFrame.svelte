@@ -18,7 +18,8 @@
 	import { Resource } from '$lib/components/resource.svelte';
 	import { pageTitle } from '$lib/nav';
 	import { toAppError } from '$lib/proto';
-	import { offboardAgent, removePerson, setAgentStatus } from '$lib/modules/organization/actions';
+	import { removePerson } from '$lib/modules/organization/actions';
+	import { agentLifecycle } from '$lib/modules/organization/agent-lifecycle-api';
 	import { offboardSummary } from '$lib/modules/organization/agents';
 	import { orgApi } from '$lib/modules/organization/api';
 	import { removePersonSummary } from '$lib/modules/organization/people-edit';
@@ -239,7 +240,7 @@
 		const p = profile.data;
 		if (!p) return;
 		try {
-			await setAgentStatus(session, p.id, 'active', record?.version);
+			await agentLifecycle.setPaused(organizationId, p.id, false, record?.version);
 			const other = (p.supervision?.holds ?? []).filter((h) => !/manual/i.test(h));
 			if (other.length)
 				toast.warning(`Resumed ${p.name}, but it still can't start.`, {
@@ -272,9 +273,9 @@
 	async function pause() {
 		const p = profile.data;
 		if (!p) return;
-		await setAgentStatus(session, p.id, 'paused', shown.version).catch((e) =>
-			refreshOnConflict(e, p.name)
-		);
+		await agentLifecycle
+			.setPaused(organizationId, p.id, true, shown.version)
+			.catch((e) => refreshOnConflict(e, p.name));
 		toast.success(`Pause requested for ${p.name}. Stop pending until the office confirms it.`);
 		reloadOnClose = true;
 	}
@@ -282,7 +283,9 @@
 	async function offboard() {
 		const p = profile.data;
 		if (!p) return;
-		await offboardAgent(session, p.id, shown.version).catch((e) => refreshOnConflict(e, p.name));
+		await agentLifecycle
+			.offboard(organizationId, p.id, shown.version)
+			.catch((e) => refreshOnConflict(e, p.name));
 		toast.success(`Offboarded ${p.name}. The record and handle stay.`);
 		reloadOnClose = true;
 	}

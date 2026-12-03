@@ -42,7 +42,13 @@ function makeProfile(
 		directReports: 0,
 		leads: [],
 		allowHiring: { on: false, canChange: false },
-		viewer: { isSelf: false, isOwner: false, canManageSignIn: false, costVisible: false },
+		viewer: {
+			isSelf: false,
+			isOwner: false,
+			canManageAgent: false,
+			canManageSignIn: false,
+			costVisible: false
+		},
 		...overrides
 	};
 }
