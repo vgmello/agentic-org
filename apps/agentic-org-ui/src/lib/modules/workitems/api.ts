@@ -40,7 +40,7 @@ export interface WorkItemsApi {
 	/** The task projection for a scope: board, list and Needs me read the same rows. */
 	queue(organizationId: string, scope: WorkScope, signal?: AbortSignal): Promise<WorkQueue>;
 	/** Looks a task up by its reference (`T-A42`); one task or `not_found`. */
-	task(organizationId: string, ref: string): Promise<TaskDetail>;
+	task(organizationId: string, ref: string, signal?: AbortSignal): Promise<TaskDetail>;
 	/** Teams, employees and projects a capture or assignment may name. */
 	choices(organizationId: string, signal?: AbortSignal): Promise<Choices>;
 	/** Up to three similar open tasks of `type` in the scope, by title (BUG-3, RQS-13). */
