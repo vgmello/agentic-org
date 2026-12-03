@@ -5,17 +5,11 @@
     --page-header-light: rgb(198 220 248 / .045);
   }
 
-  html[data-theme^="graphite"] {
-    --sidebar-edge-shade: linear-gradient(to left, rgb(0 0 0 / .37), transparent 4px);
-    --sidebar-top-light: rgb(255 255 255 / .12);
-    --sidebar-light-rx: 145%;
-    --sidebar-light-y: -24px;
-    --page-header-light: rgb(255 255 255 / .055);
-
-    & #sidebar::before { box-shadow: inset -1px 0 #38393A; }
-    & #home-toolbar {
-      background-image: linear-gradient(to right, var(--page-header-light), transparent 28rem);
-    }
+  /* Graphite stays strictly matte: no corner wash, recessed shade, or toolbar sheen. */
+  html[data-theme="graphite"] {
+    --sidebar-edge-shade: none;
+    --sidebar-top-light: transparent;
+    --page-header-light: transparent;
   }
 
   html[data-theme="ocean"] {
@@ -1336,22 +1330,22 @@ html[data-theme="report"] .start-tess.is-active { background: #EEF2FF; border-co
   background: var(--gray-900);
   border: 1px solid var(--line);
 }
-html[data-theme^="graphite"] .sidebar-tess-contact:hover { background: #23262c; }
-html[data-theme^="graphite"] .sidebar-tess-contact.is-active {
-  background: #303540;
-  border-color: #626a7b;
+html[data-theme="graphite"] .sidebar-tess-contact:hover { background: var(--hover); }
+html[data-theme="graphite"] .sidebar-tess-contact.is-active {
+  background: var(--graphite-active);
+  border-color: #4c5059;
 }
-html[data-theme^="graphite"] .tess-contact-av {
-  background: #282c35;
-  border-color: #464c5a;
-  color: #e2e6ef;
+html[data-theme="graphite"] .tess-contact-av {
+  background: var(--graphite-raised);
+  border-color: var(--line2);
+  color: var(--gray-300);
 }
-html[data-theme^="graphite"] .tess-contact-star {
-  background: #191b20;
-  color: #e2e6ef;
+html[data-theme="graphite"] .tess-contact-star {
+  background: var(--graphite-rail);
+  color: var(--gray-400);
 }
-html[data-theme^="graphite"] .tess-contact-dot,
-html[data-theme^="graphite"] .tess-contact-av .start-tess-busy { box-shadow: 0 0 0 2px #191b20; }
+html[data-theme="graphite"] .tess-contact-dot,
+html[data-theme="graphite"] .tess-contact-av .start-tess-busy { box-shadow: 0 0 0 2px var(--graphite-rail); }
 html[data-theme="report"] .sidebar-tess-contact { color: #334155; }
 html[data-theme="report"] .sidebar-tess-contact:hover { background: #F4F6F9; }
 html[data-theme="report"] .sidebar-tess-contact.is-active {
@@ -1767,27 +1761,27 @@ html[data-theme="report-dark"] .tess-panel {
   border-color: #56667d;
   border-radius: 12px;
 }
-html[data-theme^="graphite"] .tess-panel,
-html[data-theme^="graphite"] .notif-popover {
-  background: #2c3037;
-  border-color: #525866;
-  border-radius: 12px;
-  box-shadow: 0 24px 60px -10px rgb(0 0 0 / .78), inset 0 1px 0 rgb(255 255 255 / .08);
+html[data-theme="graphite"] .tess-panel,
+html[data-theme="graphite"] .notif-popover {
+  background: var(--graphite-raised);
+  border-color: #42464f;
+  border-radius: 10px;
+  box-shadow: 0 16px 40px -12px rgb(0 0 0 / .62);
 }
-html[data-theme^="graphite"] .tess-panel.is-minimized {
+html[data-theme="graphite"] .tess-panel.is-minimized {
   border-radius: 999px;
-  background: #30353e;
-  border-color: #5a6170;
+  background: var(--graphite-active);
+  border-color: #4c5059;
 }
-html[data-theme^="graphite"] .tess-panel.is-minimized:hover {
-  background: #383e49;
-  border-color: #70788a;
+html[data-theme="graphite"] .tess-panel.is-minimized:hover {
+  background: var(--gray-700);
+  border-color: var(--gray-500);
 }
-html[data-theme^="graphite"] .tess-panel :is(.cmp-tess-who > .ic, .cmp-dock-btn .ic) {
-  color: #e2e6ef;
+html[data-theme="graphite"] .tess-panel :is(.cmp-tess-who > .ic, .cmp-dock-btn .ic) {
+  color: var(--gray-300);
 }
-html[data-theme^="graphite"] .tess-panel .tess-input-capsule {
-  background: #23262c;
+html[data-theme="graphite"] .tess-panel .tess-input-capsule {
+  background: var(--graphite-canvas);
   border-color: #464c58;
 }
 html[data-theme^="graphite"] .tess-panel .tess-input-capsule:focus-within { border-color: #70788a; }
@@ -2726,7 +2720,7 @@ html[data-theme="report"] { --side-panel-shadow: -16px 0 40px -14px rgb(15 23 42
 @media (min-width: 960px) and (max-width: calc(46rem + 264px)) {
   body:not(.nav-collapsed) .work-panel .work-panel-expand.btn { display: none; }
 }
-html[data-theme^="graphite"] :is(.side-panel, .activity-panel, .activity-tools) { --side-panel-surface: #18191a; }
+html[data-theme="graphite"] :is(.side-panel, .activity-panel, .activity-tools) { --side-panel-surface: var(--graphite-canvas); }
 html[data-theme="report"] :is(.side-panel, .activity-panel, .activity-tools) { --side-panel-surface: var(--gray-800); }
 html[data-theme="cozy"] :is(.side-panel, .activity-panel, .activity-tools) { --side-panel-surface: #352b22; }
 html[data-theme="cozy"] body.a11y-mode :is(.side-panel, .activity-panel, .activity-tools) { --side-panel-surface: #1a1512; }
@@ -2779,27 +2773,25 @@ html[data-theme="cozy"] body.a11y-mode :is(.side-panel, .activity-panel, .activi
 }
 
 /* Graphite uses the same matte canvas for work, inbox, and assembly. */
-html[data-theme^="graphite"] { --assembly-surface: transparent; }
-html[data-theme^="graphite"] #content:has(.triage-workspace, .work-header, .activity-main[data-view="assembly"]) { background: #18191a; }
+html[data-theme="graphite"] { --assembly-surface: transparent; }
+html[data-theme="graphite"] #content:has(.triage-workspace, .work-header, .activity-main[data-view="assembly"]) { background: var(--graphite-canvas); }
 
-html[data-theme^="graphite"]:has(.triage-workspace) {
-  --graphite-inbox-line: #262728;
-
+html[data-theme="graphite"]:has(.triage-workspace) {
   & .sidebar {
-    background: #131516;
-    box-shadow: inset -1px 0 var(--graphite-inbox-line);
+    background: var(--graphite-rail);
+    box-shadow: inset -1px 0 var(--line);
   }
   & .triage-queue {
-    --triage-row-hover: #272829;
-    background: linear-gradient(rgb(255 255 255 / .022), transparent 24rem) #1B1C1D;
-    border-inline-end-color: var(--graphite-inbox-line);
+    --triage-row-hover: var(--hover);
+    background: var(--graphite-panel);
+    border-inline-end-color: var(--line);
   }
   & .triage-group h2 { background: transparent; }
   & .triage-item {
     grid-template-columns: 30px minmax(0, 1fr) max-content;
-    column-gap: 10px;
+    column-gap: 12px;
     row-gap: 2px;
-    padding-block: 10px;
+    padding-block: 12px;
   }
   & .triage-person { display: contents; }
   & .triage-person > .av {
@@ -2845,9 +2837,6 @@ html[data-theme^="graphite"]:has(.triage-workspace) {
   & .triage-state-icon[data-state="urgent"] { color: var(--tone-warn-ink); }
   & .triage-state-icon[data-state="handled"] { color: var(--tone-ok-ink); }
   & .triage-meta { grid-column: 2 / -1; padding-inline-start: 0; }
-  @media (min-width: 960px) {
-    & .triage-reading { box-shadow: inset 9px 0 12px -10px rgb(0 0 0 / .7); }
-  }
 }
 
 /* Chat shares the page heading and keeps its conversation navigation. */

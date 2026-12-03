@@ -33,7 +33,7 @@ html:is([data-theme="classic"], [data-theme="report-dark"]) .board {
   --bd-canvas: #1e2939;
   --bd-muted: color-mix(in srgb, var(--gray-400) 75%, var(--gray-300));
 }
-html[data-theme="graphite"] .board { --bd-canvas: #18191a; }
+html[data-theme="graphite"] .board { --bd-canvas: var(--graphite-canvas); }
 /* Cozy: its muted ink takes a lighter step so descriptions hold 4.5:1 on the hover fill too */
 html[data-theme="cozy"] .board {
   --bd-canvas: #2f2721; --bd-card: #3d332b; --bd-card-hover: #443930;
