@@ -11,8 +11,8 @@
 		'rounded bg-surface-overlay px-1.5 py-0.5 font-mono text-xs font-semibold text-fg-bright';
 	const focusRing =
 		'focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand-text';
-	/** Only an office work-item key (`T-A293`, `B-A42`, `R-A12`, legacy `T-12`) opens a work page. */
-	const isWorkKey = (ref: string) => /^[TBR]-(?:[A-Z]{1,3})?\d+$/.test(ref);
+	/** Only an office task key (`T-<1-2 letters, no I/O><n>`, e.g. `T-A293`) opens a work page. */
+	const isWorkKey = (ref: string) => /^T-[A-HJ-NP-Z]{1,2}[1-9]\d*$/.test(ref);
 	const memberOf = (handle: string) => {
 		const h = handle.toLowerCase();
 		return members.find((m) => m.handle.toLowerCase() === h);

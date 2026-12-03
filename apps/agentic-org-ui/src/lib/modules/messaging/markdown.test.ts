@@ -39,11 +39,11 @@ describe('CHAT-14 · messages render Markdown with the safety rules', () => {
 		expect(refs).toEqual(wanted.map((ref) => ({ t: 'chip', ref })));
 		expect(inline('(ac-T-17) and ac-T-17.').filter((x) => x.t === 'chip')).toHaveLength(2);
 	});
-	it('CHAT-14 · office-scoped task, bug and request keys become chips', () => {
-		const wanted = ['T-A293', 'B-A42', 'R-A12', 'T-AB7'];
-		const refs = inline(`See ${wanted.join(', ')} but not T-a293 or T-A.`).filter(
-			(x) => x.t === 'chip'
-		);
+	it('CHAT-14 · only the real office task-key form becomes a new chip', () => {
+		const wanted = ['T-A293', 'T-AB7'];
+		const refs = inline(
+			`See ${wanted.join(', ')} but not T-a293, T-A, R-12, R-A12, T-IO1, T-A01, T-ABC7 or B-A42.`
+		).filter((x) => x.t === 'chip');
 		expect(refs).toEqual(wanted.map((ref) => ({ t: 'chip', ref })));
 	});
 	it('CHAT-14 · mentions are found and a handle inside an address is not one', () => {

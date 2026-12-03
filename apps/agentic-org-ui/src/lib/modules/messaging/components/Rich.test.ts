@@ -12,6 +12,11 @@ it('CHAT-14 · an office work key is a link to its work page', () => {
 	);
 });
 
+it('CHAT-14 · refs that are not office task keys are not links', () => {
+	const { body } = render(Rich, { props: { body: 'B-52, T-12, R-12, T-A01, T-ABC7', members } });
+	expect(body).not.toContain('/work/');
+});
+
 it('CHAT-14 · a known handle opens the person panel and an unknown one stays plain', () => {
 	const { body } = render(Rich, { props: { body: '@ui-lead and @nobody', members } });
 	expect(body).toMatch(/<a[^>]*data-person="m-lead"[^>]*>@ui-lead<\/a>/);
