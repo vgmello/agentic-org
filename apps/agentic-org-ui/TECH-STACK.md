@@ -20,7 +20,7 @@ Versions are pinned in `package.json`; `bun.lock` is the frontend lockfile.
 | Unit tests              | Vitest                                                      | Domain behavior, test fakes, canonical vectors and platform boundaries.                                       |
 | Browser tests           | Playwright (Chromium; WebKit and Firefox for chosen suites) | Product flows use explicit test-owned dev composition; a second project checks the static production release. |
 | Rust                    | Server, CLI and domain workspace members                    | No UI Rust workspace member remains.                                                                          |
-| Contracts               | org-proto, mirrored in TypeScript under `src/lib/platform/` | Shared test vectors live in `crates/org-proto/test-vectors` and `crates/org-office/test-vectors`.             |
+| Contracts               | org-proto, mirrored in TypeScript in `src/lib/proto.ts` | Shared test vectors live in `crates/org-proto/test-vectors` and `crates/org-office/test-vectors`.             |
 | Production availability | Shell capability gate and unavailable APIs                  | No native global, query parameter or remembered sample data enables production fakes.                         |
 
 The shell shows every product route as unavailable until its server adapter is
