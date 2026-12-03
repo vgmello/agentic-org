@@ -13,7 +13,7 @@ export type Inline =
 	| {
 			t: 'chip';
 			ref: string;
-			/** Set when `ref` is an office task key (see `isTaskKey`): it opens a work page. */ work?: true;
+			/** Set when `ref` is an office task key (`CHIP` group 1): it opens a work page. */ work?: true;
 	  }
 	| { t: 'mention'; handle: string };
 
@@ -66,15 +66,10 @@ const MAX_LINK_TEXT = 200;
 const MAX_HREF = 2000;
 const MAX_MENTION = 64;
 
-/** An office task key: `T-<1-2 letters, no I or O><number, no leading zero, up to 6 digits>`, e.g. `T-A293`. The one definition. */
-const TASK_KEY = 'T-[A-HJ-NP-Z]{1,2}[1-9]\\d{0,5}';
-const TASK_KEY_ONLY = new RegExp(`^${TASK_KEY}$`);
-export const isTaskKey = (ref: string): boolean => TASK_KEY_ONLY.test(ref);
-
-const CHIP = new RegExp(
-	`(?:[a-z]{2,4}-[TB]-\\d{1,6}|(?:REQ|AREA)-\\d{1,6}|(?:ADR|FEAT|DEBT)-\\d{4}|${TASK_KEY}|[TB]-\\d{1,6})(?![\\w-])`,
-	'y'
-);
+// Group 1 is an office task key (`T-<1-2 letters, no I or O><n>`, e.g. `T-A293`), the one definition.
+// A literal, not `new RegExp`: a top-level constructor call keeps this module in the Shell bundle.
+const CHIP =
+	/(?:[a-z]{2,4}-[TB]-\d{1,6}|(?:REQ|AREA)-\d{1,6}|(?:ADR|FEAT|DEBT)-\d{4}|(T-[A-HJ-NP-Z]{1,2}[1-9]\d{0,5})|[TB]-\d{1,6})(?![\w-])/y;
 const MENTION = /[a-zA-Z0-9][\w-]{0,63}/y;
 const isWord = (ch: string | undefined) => ch !== undefined && /\w/.test(ch);
 const isWordOrDash = (ch: string | undefined) => ch !== undefined && /[\w-]/.test(ch);
@@ -193,7 +188,7 @@ function scan(text: string, depth: number): Inline[] {
 				emit(i + m[0].length, {
 					t: 'chip',
 					ref: m[0],
-					...(isTaskKey(m[0]) ? { work: true as const } : {})
+					...(m[1] ? { work: true as const } : {})
 				});
 				continue;
 			}
