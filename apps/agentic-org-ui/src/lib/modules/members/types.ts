@@ -36,12 +36,8 @@ export interface Presence {
 	detail?: string;
 }
 
-/** What an agent's session waits on (`Blocker` in org-proto `sessions.rs`), with the ID a reader links to. */
-export type AgentBlocker =
-	| { kind: 'ask'; askId: string; targetMemberId?: string }
-	| { kind: 'approval'; approvalId: string; tool: string }
-	| { kind: 'stall' }
-	| { kind: 'recovery_required'; reason: string };
+import type { AgentBlocker } from '$lib/platform/workspace/agent-blocker';
+export type { AgentBlocker };
 
 /** Employment status (`status` in profile.md), separate from observed presence (§7.0). */
 export type EmployeeStatus = 'active' | 'paused' | 'inactive';

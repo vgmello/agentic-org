@@ -10,7 +10,8 @@ vi.mock('$lib/platform/auth/app-session.svelte', () => ({
 	appSession: {
 		state: { kind: 'signed-in', session: { instance_id: 'instance-1', organizations: [] } },
 		controller: () => controller,
-		newOperationId: () => 'operation-1'
+		newOperationId: () => 'operation-1',
+		onSessionEnded: () => () => {}
 	}
 }));
 
