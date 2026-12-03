@@ -50,7 +50,7 @@ export interface SpotlightDecision {
 	recRiskLabel?: string;
 	backgroundContext: string;
 	auditChecks: string[];
-	risk: SpotlightCell;
+	risk?: SpotlightCell;
 	impact: SpotlightCell;
 	proof: SpotlightCell;
 	primaryAction: SpotlightPrimaryAction;

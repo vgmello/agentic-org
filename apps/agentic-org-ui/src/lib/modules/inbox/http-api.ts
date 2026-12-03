@@ -14,7 +14,13 @@ import { decodeToolApproval, mapActions } from './http-wire-actions';
 import { appendPendingExternalAuth } from './http-external-auth';
 import { appendSnoozedChatItems } from './http-snoozed';
 import { extractMessageId, openMailboxCoverage } from './open-mailbox';
-import type { InboxItem, InboxKind, InboxPerson, InboxRequest } from './types';
+import {
+	KIND_WORD,
+	type InboxItem,
+	type InboxKind,
+	type InboxPerson,
+	type InboxRequest
+} from './types';
 import { readFeedPositions } from '$lib/platform/http/event-cursor';
 import { asNum, asRec, asStr, type Rec } from '$lib/platform/http/decode';
 
@@ -118,15 +124,22 @@ function extractOpenFromActions(raw: unknown, reference: string): InboxItem['ope
 		: undefined;
 }
 
+// The one place wire `source` values become words; unknown sources fall back to the kind.
+const SOURCE_LABELS: Record<string, string> = {
+	approval: 'Chat approval',
+	ask: 'Chat ask',
+	mailbox: 'Chat message',
+	org: 'Organization',
+	reviews: 'Review',
+	tool_approval: 'Tool approval'
+};
+
 function sourceLabel(source: string | undefined, kind: InboxKind): string {
-	if (!source) return kind === 'approval' ? 'Approval' : 'Chat ask';
-	if (source === 'approval') return 'Chat approval';
-	if (source === 'ask') return 'Chat ask';
-	if (source === 'mailbox') return 'Chat message';
-	if (source === 'chat' || source === 'messaging') {
-		return kind === 'approval' ? 'Chat approval' : 'Chat ask';
+	if (source && Object.hasOwn(SOURCE_LABELS, source)) return SOURCE_LABELS[source];
+	if (!source || source === 'chat' || source === 'messaging') {
+		return kind === 'approval' ? (source ? 'Chat approval' : 'Approval') : 'Chat ask';
 	}
-	return source;
+	return KIND_WORD[kind];
 }
 
 function mapHandled(

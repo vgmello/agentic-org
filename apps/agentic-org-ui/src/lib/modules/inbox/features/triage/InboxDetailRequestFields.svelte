@@ -30,21 +30,23 @@
 			<dd>{item.kindDisplay}</dd>
 		</div>
 
-		<div>
-			<dt>Project</dt>
-			<dd>
-				{#if item.projectId}
-					<a
-						class="triage-link"
-						href={resolve(`/projects/${encodeURIComponent(item.projectId)}/work` as '/projects')}
-					>
-						{item.projectName}
-					</a>
-				{:else}
-					<span>{item.projectName}</span>
-				{/if}
-			</dd>
-		</div>
+		{#if item.projectName}
+			<div>
+				<dt>Project</dt>
+				<dd>
+					{#if item.projectId}
+						<a
+							class="triage-link"
+							href={resolve(`/projects/${encodeURIComponent(item.projectId)}/work` as '/projects')}
+						>
+							{item.projectName}
+						</a>
+					{:else}
+						<span>{item.projectName}</span>
+					{/if}
+				</dd>
+			</div>
+		{/if}
 
 		{#if item.teamName}
 			<div>
