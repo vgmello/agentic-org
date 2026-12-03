@@ -4,8 +4,10 @@
 // runtime signs in on the office host.
 //
 // Idempotency (docs/architecture/identity-and-idempotency.md): one command ID per user action, kept for every retry
-// of an unconfirmed submit. The office returns the created connection's id; the ids the wire still asks for
-// (`connection_id`, `default_profile_id`) are minted with the key and so stay the same across retries.
+// of an unconfirmed submit. The office returns the created connection's id.
+// shortcut: the wire still requires client-chosen connection_id/default_profile_id; remove when the backend mints them (raised with @backend-lead).
+//
+// Validation mirrors `check_provider_fields` in crates/org-office/src/organization/features/agent_lifecycle.rs.
 import { newId } from '$lib/modules/organization/commands';
 import { appSession } from '$lib/platform/auth/app-session.svelte';
 import type { GatewayReply } from '$lib/platform/http/gateway-errors';
@@ -59,7 +61,28 @@ const defaultDeps: ProviderWizardDeps = {
 	newId
 };
 
-const KEY_PATTERN = /^[a-z0-9][a-z0-9-]*$/;
+// The server's `records::is_line` (crates/org-office/src/organization/records.rs) with MAX_TEXT_CHARS = 200: one
+// non-empty line, no control or invisible characters. Values are trimmed before sending, so only length and
+// characters are checked here.
+const MAX_TEXT_CHARS = 200;
+const isHidden = (c: number) =>
+	c <= 0x1f ||
+	(c >= 0x7f && c <= 0x9f) ||
+	(c >= 0x200b && c <= 0x200f) ||
+	(c >= 0x2028 && c <= 0x202e) ||
+	(c >= 0x2060 && c <= 0x2064) ||
+	c === 0xfeff;
+const isLine = (text: string) => {
+	const chars = [...text];
+	return (
+		chars.length > 0 &&
+		chars.length <= MAX_TEXT_CHARS &&
+		!chars.some((c) => isHidden(c.codePointAt(0) ?? 0))
+	);
+};
+// agent_lifecycle.rs: max_concurrent_turns must be between 1 and 1000.
+const MAX_TURNS = 1000;
+const LINE_PROBLEM = `Use a single line of at most ${MAX_TEXT_CHARS} characters.`;
 
 interface Attempt {
 	commandId: string;
@@ -243,13 +266,17 @@ export class ProviderWizard {
 			errors.kind = 'Choose a provider.';
 		if (step === 'details') {
 			if (!this.name.trim()) errors.name = 'Enter a display name.';
-			const key = this.key.trim();
-			if (!key) errors.key = 'Enter a key.';
-			else if (!KEY_PATTERN.test(key))
-				errors.key = 'Use lowercase letters, digits and hyphens, starting with a letter or digit.';
+			else if (!isLine(this.name.trim())) errors.name = LINE_PROBLEM;
+			if (!this.key.trim()) errors.key = 'Enter a key.';
+			else if (!isLine(this.key.trim())) errors.key = LINE_PROBLEM;
+			// The wizard always asks for `subscription_cli`, which the server refuses without an identity.
+			if (!this.subscriptionIdentity.trim())
+				errors.subscriptionIdentity = 'Enter the subscription identity the runtime signs in with.';
+			else if (!isLine(this.subscriptionIdentity.trim()))
+				errors.subscriptionIdentity = LINE_PROBLEM;
 			const turns = Number(this.maxConcurrentTurns);
-			if (!Number.isInteger(turns) || turns < 1)
-				errors.maxConcurrentTurns = 'Enter a whole number of at least 1.';
+			if (!Number.isInteger(turns) || turns < 1 || turns > MAX_TURNS)
+				errors.maxConcurrentTurns = `Enter a whole number from 1 to ${MAX_TURNS}.`;
 		}
 		return errors;
 	}

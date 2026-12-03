@@ -42,6 +42,7 @@ function fill(w: ProviderWizard) {
 	w.kind = 'claude';
 	w.name = 'Claude team';
 	w.key = 'claude-team';
+	w.subscriptionIdentity = 'team@example.com';
 }
 function toReview(w: ProviderWizard) {
 	fill(w);
@@ -81,13 +82,32 @@ describe('ProviderWizard steps', () => {
 		wizard.kind = 'codex';
 		expect(wizard.next()).toBe(true);
 		expect(wizard.next()).toBe(false);
-		expect(Object.keys(wizard.fieldErrors).sort()).toEqual(['key', 'name']);
+		expect(Object.keys(wizard.fieldErrors).sort()).toEqual(['key', 'name', 'subscriptionIdentity']);
 		wizard.name = 'Codex';
-		wizard.key = 'Bad Key';
-		wizard.maxConcurrentTurns = '0';
+		wizard.key = 'two\nlines';
+		wizard.maxConcurrentTurns = '1001';
 		expect(wizard.next()).toBe(false);
-		expect(Object.keys(wizard.fieldErrors).sort()).toEqual(['key', 'maxConcurrentTurns']);
+		expect(Object.keys(wizard.fieldErrors).sort()).toEqual([
+			'key',
+			'maxConcurrentTurns',
+			'subscriptionIdentity'
+		]);
+		wizard.maxConcurrentTurns = '0';
+		wizard.next();
+		expect(wizard.fieldErrors.maxConcurrentTurns).toBeTruthy();
 		expect(wizard.step).toBe('details');
+	});
+
+	it('requires the subscription identity that subscription_cli needs, in Details', () => {
+		const { wizard } = setup(() => Promise.resolve(ok()));
+		fill(wizard);
+		wizard.subscriptionIdentity = '   ';
+		wizard.next();
+		expect(wizard.next()).toBe(false);
+		expect(wizard.step).toBe('details');
+		expect(wizard.fieldErrors.subscriptionIdentity).toBeTruthy();
+		wizard.subscriptionIdentity = 'team@example.com';
+		expect(wizard.next()).toBe(true);
 	});
 
 	it('does not submit an incomplete wizard and returns to the first bad step', async () => {
@@ -114,6 +134,7 @@ describe('ProviderWizard submit', () => {
 			provider_type: 'anthropic',
 			runtime_driver: 'claude',
 			auth_mode: 'subscription_cli',
+			subscription_identity: 'team@example.com',
 			max_concurrent_turns: 1
 		});
 		expect(JSON.stringify(calls[0].body)).not.toMatch(/secret|password|token|api_key"/);
