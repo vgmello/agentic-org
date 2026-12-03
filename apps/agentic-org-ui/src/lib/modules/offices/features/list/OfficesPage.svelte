@@ -23,6 +23,7 @@
 	import { sessionFor } from '$lib/modules/organization/session';
 	import type { Connection, OfficeInfo } from '$lib/proto';
 	import { officesApi } from '../../api';
+	import { canAddOnInstanceFor } from './can-add';
 	import { layerOffices, satelliteWhere } from '../../layer';
 	import { withPlacements } from '../../placements';
 	import type { Invitation, OutboxItem } from '../../types';
@@ -161,7 +162,9 @@
 	let retryingItem = $state<string | undefined>();
 	let renewingId = $state<string | undefined>();
 
-	const canAddOnInstance = $derived(overview?.viewer.isAdministrator ?? false);
+	const canAddOnInstance = $derived(
+		canAddOnInstanceFor(overview?.viewer.isAdministrator ?? false, officesApi)
+	);
 	const placeable = $derived(
 		offices.filter((o) => o.status !== 'pending').map((o) => ({ id: o.id, name: o.name }))
 	);

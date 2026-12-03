@@ -30,8 +30,14 @@ export interface BugFieldLimits {
  * draft's choice is only a suggestion, see `applyDraft`). Nothing is reported: the person still
  * presses Report bug.
  */
-export function prefillFromDraft(current: BugFields, draft: BugDraft, areas: { id: string }[], limits: BugFieldLimits): BugFields {
-	const keep = (value: string | undefined, max: number, old: string) => (value?.trim() ? fitTo(value, max).text : old);
+export function prefillFromDraft(
+	current: BugFields,
+	draft: BugDraft,
+	areas: { id: string }[],
+	limits: BugFieldLimits
+): BugFields {
+	const keep = (value: string | undefined, max: number, old: string) =>
+		value?.trim() ? fitTo(value, max).text : old;
 	return {
 		title: fitTo(draft.title, limits.title).text,
 		happened: fitTo(draft.what_happened, limits.text).text,
@@ -45,7 +51,8 @@ export function prefillFromDraft(current: BugFields, draft: BugDraft, areas: { i
 
 /** The names of the fields whose draft was longer than the field allows, so the person is told it was cut. */
 export function clippedFields(draft: BugDraft, limits: BugFieldLimits): string[] {
-	const over = (value: string | undefined, max: number) => (value?.trim() ? fitTo(value, max).clipped : false);
+	const over = (value: string | undefined, max: number) =>
+		value?.trim() ? fitTo(value, max).clipped : false;
 	return [
 		over(draft.title, limits.title) && 'Title',
 		over(draft.what_happened, limits.text) && 'What happened',
@@ -58,14 +65,19 @@ export function clippedFields(draft: BugDraft, limits: BugFieldLimits): string[]
 const SEVERITY_IDS = ['critical', 'major', 'minor', 'trivial'] as const;
 
 /** The draft's severity if it is one of the office's, else none: only a valid one is ever suggested. */
-export const validSeverity = (value: unknown): (typeof SEVERITY_IDS)[number] | undefined => SEVERITY_IDS.find((s) => s === value);
+export const validSeverity = (value: unknown): (typeof SEVERITY_IDS)[number] | undefined =>
+	SEVERITY_IDS.find((s) => s === value);
 
 /**
  * Which fields wear a "Drafted" tag after a draft: the ones already tagged (and not edited since,
  * an edit removes the entry) plus the ones this draft set. A field a later draft leaves alone keeps
  * the earlier draft's text, so it keeps its tag.
  */
-export const markDrafted = (tagged: Partial<BugFields>, keys: (keyof BugFields)[], fields: BugFields): Partial<BugFields> => ({
+export const markDrafted = (
+	tagged: Partial<BugFields>,
+	keys: (keyof BugFields)[],
+	fields: BugFields
+): Partial<BugFields> => ({
 	...tagged,
 	...Object.fromEntries(keys.map((k) => [k, fields[k]]))
 });
@@ -91,7 +103,13 @@ export function applyDraft(
 	draft: BugDraft,
 	areas: { id: string }[],
 	limits: BugFieldLimits
-): { fields: BugFields; before: BugFields; clipped: string[]; drafted: (keyof BugFields)[]; suggestedSeverity: (typeof SEVERITY_IDS)[number] | undefined } {
+): {
+	fields: BugFields;
+	before: BugFields;
+	clipped: string[];
+	drafted: (keyof BugFields)[];
+	suggestedSeverity: (typeof SEVERITY_IDS)[number] | undefined;
+} {
 	return {
 		fields: prefillFromDraft(current, draft, areas, limits),
 		before: before ?? { ...current },
@@ -102,4 +120,5 @@ export function applyDraft(
 }
 
 /** Undo: the person's own fields from before the first draft, or the fields as they are when there was no draft. */
-export const undoDraft = (before: BugFields | undefined, current: BugFields): BugFields => (before ? { ...before } : current);
+export const undoDraft = (before: BugFields | undefined, current: BugFields): BugFields =>
+	before ? { ...before } : current;

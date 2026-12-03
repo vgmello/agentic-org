@@ -9,6 +9,10 @@ export type FeatureFactory<Api extends object> = () => FeatureCapability<Api>;
 export function unavailableFeature<Api extends object>(
 	message = 'This feature is not available yet.'
 ): FeatureFactory<Api> {
-	const capability = Object.freeze({ available: false as const, reason: 'unavailable' as const, message });
+	const capability = Object.freeze({
+		available: false as const,
+		reason: 'unavailable' as const,
+		message
+	});
 	return () => capability;
 }

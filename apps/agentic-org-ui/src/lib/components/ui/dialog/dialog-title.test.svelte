@@ -5,5 +5,7 @@
 </script>
 
 <Dialog>
-	{#if legacy}<DialogTitle>Edit {name}</DialogTitle>{:else}<DialogTitle {text}>Fallback title</DialogTitle>{/if}
+	{#if legacy}<DialogTitle>Edit {name}</DialogTitle>{:else}<DialogTitle {text}
+			>Fallback title</DialogTitle
+		>{/if}
 </Dialog>

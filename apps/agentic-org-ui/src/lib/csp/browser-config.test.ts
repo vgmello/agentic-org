@@ -1,26 +1,38 @@
 import { afterEach, expect, it, vi } from 'vitest';
 
-afterEach(() => { vi.unstubAllEnvs(); vi.resetModules(); });
-it.each(['', '0', '65536', '1.5', 'not-a-port'])('refuses invalid CSP_PW_PORT %s before starting a server', async (value) => {
-	vi.stubEnv('CSP_PW_PORT', value);
+afterEach(() => {
+	vi.unstubAllEnvs();
 	vi.resetModules();
-	await expect(import('../../../playwright.csp.config')).rejects.toThrow('Invalid CSP_PW_PORT');
 });
+it.each(['', '0', '65536', '1.5', 'not-a-port'])(
+	'refuses invalid CSP_PW_PORT %s before starting a server',
+	async (value) => {
+		vi.stubEnv('CSP_PW_PORT', value);
+		vi.resetModules();
+		await expect(import('../../../playwright.csp.config')).rejects.toThrow('Invalid CSP_PW_PORT');
+	}
+);
 it.each([
-	[undefined, 4373], ['4593', 4593], ['4.593e3', 4593], ['65535', 65535]
-] as const)('uses the same normalized CSP origin for server, projects and collector: %s', async (value, port) => {
-	vi.stubEnv('CSP_PW_PORT', value);
-	vi.resetModules();
-	const { default: config } = await import('../../../playwright.csp.config');
-	const collector = await import('../../../e2e-csp/collector');
-	const origin = `http://localhost:${port}`;
-	expect(collector.origin).toBe(origin);
-	expect(config.projects).toHaveLength(7);
-	for (const project of config.projects!) expect(project.use?.baseURL).toBe(origin);
-	const server = Array.isArray(config.webServer) ? config.webServer[0] : config.webServer;
-	expect(server?.url).toBe(`${origin}/__csp-status`);
-	expect(server?.command).toContain(`--port ${port} --strictPort`);
-});
+	[undefined, 4373],
+	['4593', 4593],
+	['4.593e3', 4593],
+	['65535', 65535]
+] as const)(
+	'uses the same normalized CSP origin for server, projects and collector: %s',
+	async (value, port) => {
+		vi.stubEnv('CSP_PW_PORT', value);
+		vi.resetModules();
+		const { default: config } = await import('../../../playwright.csp.config');
+		const collector = await import('../../../e2e-csp/collector');
+		const origin = `http://localhost:${port}`;
+		expect(collector.origin).toBe(origin);
+		expect(config.projects).toHaveLength(7);
+		for (const project of config.projects!) expect(project.use?.baseURL).toBe(origin);
+		const server = Array.isArray(config.webServer) ? config.webServer[0] : config.webServer;
+		expect(server?.url).toBe(`${origin}/__csp-status`);
+		expect(server?.command).toContain(`--port ${port} --strictPort`);
+	}
+);
 it('wires every browser control before its suite, isolates collection and retains the approved limits', async () => {
 	vi.resetModules();
 	const { default: config } = await import('../../../playwright.csp.config');

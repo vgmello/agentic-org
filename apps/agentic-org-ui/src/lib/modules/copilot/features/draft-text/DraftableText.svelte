@@ -9,7 +9,13 @@
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
 	import { Label } from '$lib/components/ui/label';
-	import { copilotApi, copilotFeatures, describeCopilotFailure, offers, type CopilotApi } from '$lib/modules/copilot/api';
+	import {
+		copilotApi,
+		copilotFeatures,
+		describeCopilotFailure,
+		offers,
+		type CopilotApi
+	} from '$lib/modules/copilot/api';
 	import { checkTextRequest, fitTo, undoTarget } from '$lib/modules/copilot/check';
 	import { createDraftFlow, isDrafting, type DraftPhase } from '$lib/modules/copilot/draft-flow';
 	import { COPILOT_LIMITS, type CopilotFeature, type TextDraft } from '$lib/modules/copilot/types';
@@ -94,7 +100,9 @@
 
 	const mode = $derived<'draft' | 'improve'>(value.trim() ? 'improve' : 'draft');
 	const drafting = $derived(isDrafting(phase));
-	const failure = $derived(phase.kind === 'failed' ? describeCopilotFailure(phase.error) : undefined);
+	const failure = $derived(
+		phase.kind === 'failed' ? describeCopilotFailure(phase.error) : undefined
+	);
 
 	let seenKey = untrack(() => resetKey);
 	$effect(() => {
@@ -124,7 +132,12 @@
 	}
 
 	function ask() {
-		const request = { mode, field: label.slice(0, COPILOT_LIMITS.fieldMaxChars), text: value, instruction: instruction.trim() || undefined };
+		const request = {
+			mode,
+			field: label.slice(0, COPILOT_LIMITS.fieldMaxChars),
+			text: value,
+			instruction: instruction.trim() || undefined
+		};
 		requestError = checkTextRequest(request);
 		if (requestError) return;
 		onrun?.();
@@ -164,7 +177,9 @@
 <div class="space-y-2" data-testid="draftable-{id}">
 	<div class="flex items-center justify-between gap-x-3">
 		<div class="flex items-center gap-x-2">
-			<Label for={id}>{label}{#if hint}<span class="font-normal text-fg-muted"> {hint}</span>{/if}</Label>
+			<Label for={id}
+				>{label}{#if hint}<span class="font-normal text-fg-muted"> {hint}</span>{/if}</Label
+			>
 			{#if drafted}<Badge variant="secondary" data-testid="drafted-tag-{id}">Drafted</Badge>{/if}
 		</div>
 		{#if available}
@@ -172,7 +187,7 @@
 				type="button"
 				variant="ghost"
 				size="xs"
-				disabled={disabled}
+				{disabled}
 				aria-expanded={open}
 				aria-controls="{id}-copilot"
 				onclick={toggle}
@@ -194,8 +209,7 @@
 			oninput={typed}
 			class={fieldClass}
 			aria-invalid={error ? true : undefined}
-			aria-describedby={error ? `${id}-error` : undefined}
-		></textarea>
+			aria-describedby={error ? `${id}-error` : undefined}></textarea>
 	{:else}
 		<Input
 			{id}
@@ -217,17 +231,31 @@
 	{#if previous !== undefined && !open}
 		<p class="flex items-center gap-x-2 text-xs/5 text-fg-muted" data-testid="draft-used">
 			Draft used.{#if clipped !== undefined}{' '}Shortened to fit the limit of {clipped} characters.{/if}
-			<button type="button" class="inline-flex items-center gap-x-1 font-semibold text-brand-text underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-focus" onclick={undo} {disabled}>
+			<button
+				type="button"
+				class="inline-flex items-center gap-x-1 font-semibold text-brand-text underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-focus"
+				onclick={undo}
+				{disabled}
+			>
 				<Undo class="size-3" aria-hidden="true" /> Undo
 			</button>
 		</p>
 	{/if}
 
 	{#if available && open}
-		<div id="{id}-copilot" role="group" aria-labelledby="{id}-copilot-title" data-testid="copilot-{id}" class="space-y-3 rounded-lg bg-surface-raised p-4 outline-1 -outline-offset-1 outline-line">
+		<div
+			id="{id}-copilot"
+			role="group"
+			aria-labelledby="{id}-copilot-title"
+			data-testid="copilot-{id}"
+			class="space-y-3 rounded-lg bg-surface-raised p-4 outline-1 -outline-offset-1 outline-line"
+		>
 			<div class="flex items-center justify-between gap-x-3">
-				<p id="{id}-copilot-title" class="text-sm/6 font-semibold text-fg">{mode === 'improve' ? 'Improve this text' : 'Draft this text'}</p>
-				{#if api.sample}<Badge variant="secondary" data-testid="copilot-sample">Sample data</Badge>{/if}
+				<p id="{id}-copilot-title" class="text-sm/6 font-semibold text-fg">
+					{mode === 'improve' ? 'Improve this text' : 'Draft this text'}
+				</p>
+				{#if api.sample}<Badge variant="secondary" data-testid="copilot-sample">Sample data</Badge
+					>{/if}
 			</div>
 
 			{#if phase.kind !== 'ready'}
@@ -241,13 +269,13 @@
 						disabled={drafting}
 						bind:value={instruction}
 						oninput={() => (requestError = undefined)}
-					onkeydown={(e) => {
-						// Inside a form (a dialog), Enter here would submit the whole form.
-						if (e.key === 'Enter' && !e.isComposing) {
-							e.preventDefault();
-							if (!drafting) ask();
-						}
-					}}
+						onkeydown={(e) => {
+							// Inside a form (a dialog), Enter here would submit the whole form.
+							if (e.key === 'Enter' && !e.isComposing) {
+								e.preventDefault();
+								if (!drafting) ask();
+							}
+						}}
 						aria-invalid={requestError ? true : undefined}
 						aria-describedby={requestError ? `${id}-request-error` : undefined}
 					/>
@@ -259,14 +287,24 @@
 
 			<div aria-live="polite">
 				{#if drafting}
-					<p class="flex items-center gap-x-2 text-sm/6 text-fg-secondary"><LoaderCircle class="size-4 animate-spin text-link" aria-hidden="true" /> Drafting…</p>
+					<p class="flex items-center gap-x-2 text-sm/6 text-fg-secondary">
+						<LoaderCircle class="size-4 animate-spin text-link" aria-hidden="true" /> Drafting…
+					</p>
 				{/if}
 				{#if phase.kind === 'ready'}
 					<div class="space-y-2">
 						<p class="text-xs/5 font-semibold text-fg-muted">The copilot proposes</p>
-						<p class="whitespace-pre-wrap rounded-md bg-surface-sunken/60 px-3 py-2 text-sm/6 text-fg" data-testid="copilot-proposal">{phase.response.draft.text}</p>
+						<p
+							class="whitespace-pre-wrap rounded-md bg-surface-sunken/60 px-3 py-2 text-sm/6 text-fg"
+							data-testid="copilot-proposal"
+						>
+							{phase.response.draft.text}
+						</p>
 						{#if phase.response.notes.length > 0}
-							<ul class="list-disc space-y-1 pl-5 text-xs/5 text-fg-muted" data-testid="copilot-notes">
+							<ul
+								class="list-disc space-y-1 pl-5 text-xs/5 text-fg-muted"
+								data-testid="copilot-notes"
+							>
 								{#each phase.response.notes as note, i (i)}<li>{note}</li>{/each}
 							</ul>
 						{/if}
@@ -292,7 +330,9 @@
 						{mode === 'improve' ? 'Improve' : 'Draft'}
 					</Button>
 				{/if}
-				<Button type="button" size="sm" variant="ghost" onclick={close}>{phase.kind === 'ready' ? 'Dismiss' : 'Cancel'}</Button>
+				<Button type="button" size="sm" variant="ghost" onclick={close}
+					>{phase.kind === 'ready' ? 'Dismiss' : 'Cancel'}</Button
+				>
 			</div>
 		</div>
 	{/if}

@@ -11,11 +11,20 @@ function headingText(body: string) {
 	return headings[0][1].replace(/<!--[\s\S]*?-->/g, '').replace(/<\/?span\b[^>]*>/g, '');
 }
 
-for (const text of ['Remove Atlas from Platform', 'two two', ' two  spaces ', '\tMove\nEngineering to…\t', '', 'W'.repeat(40)]) {
+for (const text of [
+	'Remove Atlas from Platform',
+	'two two',
+	' two  spaces ',
+	'\tMove\nEngineering to…\t',
+	'',
+	'W'.repeat(40)
+]) {
 	test(`title text preserves ${JSON.stringify(text)}`, () => {
 		const body = render(Fixture, { props: { text } }).body;
 		expect(headingText(body)).toBe(text);
-		expect([...body.matchAll(/data-slot="dialog-title-word"/g)]).toHaveLength(text.match(/\S+/g)?.length ?? 0);
+		expect([...body.matchAll(/data-slot="dialog-title-word"/g)]).toHaveLength(
+			text.match(/\S+/g)?.length ?? 0
+		);
 	});
 }
 

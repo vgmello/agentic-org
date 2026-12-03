@@ -28,6 +28,8 @@ export interface OfficesApi {
 	placeAgent(organizationId: string, memberId: string, officeId: string): Promise<void>;
 	retryOutbox(organizationId: string, itemId: string): Promise<void>;
 	discardOutbox(organizationId: string, itemId: string): Promise<void>;
+	/** Whether the web gateway can perform this call; absent means every call (the mock engine). */
+	supports?(method: Exclude<keyof OfficesApi, 'supports'>): boolean;
 }
 
 function signedInSession() {
@@ -37,8 +39,15 @@ function signedInSession() {
 const gatewayOfficesOverviewApi = createHttpOfficesOverviewApi({
 	http: {
 		read: (path, signal) => appSession.controller().read(path, signal)
+	},
+	isAdministrator: () => {
+		const state = appSession.state;
+		return state.kind === 'signed-in' && !state.authless && state.session.admin;
 	}
 });
+
+/** The calls with a web route today (`GET /offices`); the rest stay hidden until their routes exist. */
+const ROUTED = new Set<string>(['overview']);
 
 // `overview` reads live offices from `/api/v1/organizations/{org}/offices` when signed in and fails
 // closed when signed out. Remaining office management mutations stay unavailable until their web
@@ -61,5 +70,6 @@ export const officesApi: OfficesApi = {
 	renameOffice: unavailableCall,
 	placeAgent: unavailableCall,
 	retryOutbox: unavailableCall,
-	discardOutbox: unavailableCall
+	discardOutbox: unavailableCall,
+	supports: (method) => ROUTED.has(method)
 };

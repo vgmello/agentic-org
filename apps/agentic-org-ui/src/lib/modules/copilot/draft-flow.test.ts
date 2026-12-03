@@ -1,11 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import type { AppError } from '$lib/proto';
-import { copilotFeatures, describeCopilotFailure, forgetCopilotFeatures, offers, type CopilotApi } from './api';
+import {
+	copilotFeatures,
+	describeCopilotFailure,
+	forgetCopilotFeatures,
+	offers,
+	type CopilotApi
+} from './api';
 import { createDraftFlow, isDrafting, type DraftPhase } from './draft-flow';
 import { createMockCopilot, type CopilotScenario } from './mock';
 import type { BugDraft, CopilotFeature, TextDraft } from './types';
 
-const mock = (scenario: CopilotScenario = 'on', delayMs = 0) => createMockCopilot({ delayMs, scenario });
+const mock = (scenario: CopilotScenario = 'on', delayMs = 0) =>
+	createMockCopilot({ delayMs, scenario });
 const kinds = (phases: DraftPhase<unknown>[]) => phases.map((p) => p.kind);
 
 describe('createDraftFlow', () => {
@@ -32,7 +39,11 @@ describe('createDraftFlow', () => {
 		const phases: DraftPhase<BugDraft>[] = [];
 		await createDraftFlow(api, 'bug.from_sentence', (p) => phases.push(p)).run({ sentence: 'x' });
 		const last = phases.at(-1);
-		expect(last?.kind === 'failed' && last.error).toEqual({ source: 'app', code: 'internal', message: 'boom' });
+		expect(last?.kind === 'failed' && last.error).toEqual({
+			source: 'app',
+			code: 'internal',
+			message: 'boom'
+		});
 	});
 
 	it('ignores a second run in the same tick', async () => {
@@ -79,7 +90,10 @@ describe('which smart buttons show', () => {
 	it('asks once per api, and a failure means none and is asked again next time', async () => {
 		let asked = 0;
 		const real = mock();
-		const api: CopilotApi = { ...real, features: () => (asked++, asked === 1 ? Promise.reject(new Error('down')) : real.features()) };
+		const api: CopilotApi = {
+			...real,
+			features: () => (asked++, asked === 1 ? Promise.reject(new Error('down')) : real.features())
+		};
 		expect(await copilotFeatures(api)).toEqual([]);
 		expect((await copilotFeatures(api)).length).toBe(2);
 		expect((await copilotFeatures(api)).length).toBe(2);
@@ -111,6 +125,8 @@ describe('describeCopilotFailure', () => {
 	});
 
 	it('shows the office’s own words for a request it refused', () => {
-		expect(describeCopilotFailure(err('invalid_request', 'Keep it shorter.')).hint).toBe('Keep it shorter.');
+		expect(describeCopilotFailure(err('invalid_request', 'Keep it shorter.')).hint).toBe(
+			'Keep it shorter.'
+		);
 	});
 });

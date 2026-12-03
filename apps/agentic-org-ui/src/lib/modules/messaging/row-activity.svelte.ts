@@ -5,13 +5,15 @@ export class RowActivity {
 	#entries = $state.raw(new Map<EventTarget, { id: string; owners: ReadonlySet<Owner> }>());
 
 	active(id: string) {
-		return [...this.#entries.values()].some(entry => entry.id === id);
+		return [...this.#entries.values()].some((entry) => entry.id === id);
 	}
 	hold(id: string, opener: EventTarget, owner: Owner) {
 		const owners = new Set(this.#entries.get(opener)?.owners).add(owner);
 		this.#entries = new Map(this.#entries).set(opener, { id, owners });
 	}
-	closeMenu(opener: EventTarget) { this.returning(opener, 'menu'); }
+	closeMenu(opener: EventTarget) {
+		this.returning(opener, 'menu');
+	}
 	returning(opener: EventTarget | undefined, owner: Owner) {
 		const entry = opener && this.#entries.get(opener);
 		if (entry) {
@@ -31,5 +33,7 @@ export class RowActivity {
 		this.returning(opener, owner);
 		this.focused(opener);
 	}
-	clear() { this.#entries = new Map(); }
+	clear() {
+		this.#entries = new Map();
+	}
 }

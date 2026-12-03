@@ -31,12 +31,24 @@ export interface CommandEnv {
 }
 
 const NOT_SAVED = 'Sample data: nothing was saved.';
-const project = (env: CommandEnv, value = ''): CommandField => ({ id: 'project', label: 'Project', kind: 'select', value: value || env.projects[0]?.id || '', options: env.projects.map((p) => ({ value: p.id, label: p.name })), required: true });
-const projectName = (env: CommandEnv, id: string) => env.projects.find((p) => p.id === id)?.name ?? 'the project';
-const person = (env: CommandEnv, handle: string | undefined) => env.members.find((m) => m.handle.toLowerCase() === handle);
+const project = (env: CommandEnv, value = ''): CommandField => ({
+	id: 'project',
+	label: 'Project',
+	kind: 'select',
+	value: value || env.projects[0]?.id || '',
+	options: env.projects.map((p) => ({ value: p.id, label: p.name })),
+	required: true
+});
+const projectName = (env: CommandEnv, id: string) =>
+	env.projects.find((p) => p.id === id)?.name ?? 'the project';
+const person = (env: CommandEnv, handle: string | undefined) =>
+	env.members.find((m) => m.handle.toLowerCase() === handle);
 
 /** The form for a parsed slash command, or the sentence to show when it can't open one. */
-export function commandForm(cmd: Extract<Slash, { ok: true }>, env: CommandEnv): CommandForm | { error: string } {
+export function commandForm(
+	cmd: Extract<Slash, { ok: true }>,
+	env: CommandEnv
+): CommandForm | { error: string } {
 	switch (cmd.name) {
 		case 'bug':
 			return bugForm(env, cmd.rest, '');
@@ -51,14 +63,24 @@ export function commandForm(cmd: Extract<Slash, { ok: true }>, env: CommandEnv):
 			return {
 				command: 'status',
 				title: 'Post the project status',
-				description: 'Posts the live status card here (project-status-ux.md). The card comes with the status feature.',
-				fields: [project(env, env.projects.find((p) => cmd.rest && p.name.toLowerCase().includes(cmd.rest.toLowerCase()))?.id)],
+				description:
+					'Posts the live status card here (project-status-ux.md). The card comes with the status feature.',
+				fields: [
+					project(
+						env,
+						env.projects.find(
+							(p) => cmd.rest && p.name.toLowerCase().includes(cmd.rest.toLowerCase())
+						)?.id
+					)
+				],
 				submit: 'Post status card',
-				done: (v) => `The status card for ${projectName(env, v.project)} would be posted here. ${NOT_SAVED}`
+				done: (v) =>
+					`The status card for ${projectName(env, v.project)} would be posted here. ${NOT_SAVED}`
 			};
 		case 'wake': {
 			const who = person(env, cmd.handle);
-			if (!who || who.kind !== 'agent' || who.former) return { error: `There is no agent @${cmd.handle}.` };
+			if (!who || who.kind !== 'agent' || who.former)
+				return { error: `There is no agent @${cmd.handle}.` };
 			return {
 				command: 'wake',
 				title: `Run ${who.name} now`,
@@ -75,18 +97,40 @@ export function commandForm(cmd: Extract<Slash, { ok: true }>, env: CommandEnv):
 				title: 'Remind me',
 				description: `About ${env.conversationTitle}.`,
 				fields: [
-					{ id: 'when', label: 'When', kind: 'select', value: r ? String(r.ms) : '3600000', options: [['in 30 minutes', 1_800_000], ['in 1 hour', 3_600_000], ['in 2 hours', 7_200_000], ['tomorrow', 86_400_000]].map(([label, ms]) => ({ value: String(ms), label: String(label) })).concat(r && ![1_800_000, 3_600_000, 7_200_000, 86_400_000].includes(r.ms) ? [{ value: String(r.ms), label: `in ${r.ms / 60_000} minutes` }] : []) },
+					{
+						id: 'when',
+						label: 'When',
+						kind: 'select',
+						value: r ? String(r.ms) : '3600000',
+						options: [
+							['in 30 minutes', 1_800_000],
+							['in 1 hour', 3_600_000],
+							['in 2 hours', 7_200_000],
+							['tomorrow', 86_400_000]
+						]
+							.map(([label, ms]) => ({ value: String(ms), label: String(label) }))
+							.concat(
+								r && ![1_800_000, 3_600_000, 7_200_000, 86_400_000].includes(r.ms)
+									? [{ value: String(r.ms), label: `in ${r.ms / 60_000} minutes` }]
+									: []
+							)
+					},
 					{ id: 'what', label: 'About', kind: 'text', value: r ? r.what : cmd.rest }
 				],
 				submit: 'Set reminder',
-				done: (v) => `Reminder set for ${env.conversationTitle}${v.what ? `: ${v.what}` : ''}. ${NOT_SAVED}`
+				done: (v) =>
+					`Reminder set for ${env.conversationTitle}${v.what ? `: ${v.what}` : ''}. ${NOT_SAVED}`
 			};
 		}
 	}
 }
 
 /** Turn into… on a message's ⋯: the same forms, filled from the message. */
-export function turnForm(into: 'bug' | 'request' | 'task', m: ChatMessage, env: CommandEnv): CommandForm {
+export function turnForm(
+	into: 'bug' | 'request' | 'task',
+	m: ChatMessage,
+	env: CommandEnv
+): CommandForm {
 	const { title, body } = turnInto(m, into);
 	if (into === 'bug') return bugForm(env, title, body);
 	if (into === 'request') return requestForm(env, title, body);
@@ -123,7 +167,12 @@ function requestForm(env: CommandEnv, title: string, body: string): CommandForm 
 	};
 }
 
-function taskForm(env: CommandEnv, title: string, body: string, who: ChatMember | undefined): CommandForm {
+function taskForm(
+	env: CommandEnv,
+	title: string,
+	body: string,
+	who: ChatMember | undefined
+): CommandForm {
 	return {
 		command: 'task',
 		title: who ? `Assign a task to ${who.name}` : 'New task',
@@ -131,7 +180,18 @@ function taskForm(env: CommandEnv, title: string, body: string, who: ChatMember 
 		fields: [
 			{ id: 'title', label: 'Title', kind: 'text', value: title, required: true },
 			{ id: 'description', label: 'Description', kind: 'textarea', value: body },
-			{ id: 'assignee', label: 'Assignee', kind: 'select', value: who?.id ?? '', options: [{ value: '', label: 'Unassigned' }, ...env.members.filter((m) => !m.former && !m.owner).map((m) => ({ value: m.id, label: m.name }))] },
+			{
+				id: 'assignee',
+				label: 'Assignee',
+				kind: 'select',
+				value: who?.id ?? '',
+				options: [
+					{ value: '', label: 'Unassigned' },
+					...env.members
+						.filter((m) => !m.former && !m.owner)
+						.map((m) => ({ value: m.id, label: m.name }))
+				]
+			},
 			project(env)
 		],
 		submit: 'Create task',

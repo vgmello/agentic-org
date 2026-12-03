@@ -6,6 +6,10 @@
 	const icon = $derived(heroicons[`${variant}-${name}` as keyof typeof heroicons]);
 </script>
 
-<svg {...icon.attributes} focusable="false" class="inline-block shrink-0 align-middle {icon.size} {className}">
+<svg
+	{...icon.attributes}
+	focusable="false"
+	class="inline-block shrink-0 align-middle {icon.size} {className}"
+>
 	{#each icon.paths as path}<path {...path} />{/each}
 </svg>
