@@ -12,10 +12,8 @@ use std::borrow::Cow;
 use crate::transcript::{ParsedTranscript, TranscriptEntryKind, TranscriptParser};
 
 const TRIMMED_MARKER: &str = "[older turns trimmed]";
-const TRIMMED_SUFFIX: &str = "\n\n[older turns trimmed]";
 const TURN_SEPARATOR: &str = "\n\n### ";
 const SUMMARY: &str = "summary";
-const SUMMARY_HEADING: &str = "### summary\n";
 const HEADER: &str = "# Your previous conversation\n\n\
 This single document is your full previous conversation, carried over from another session or \
 runtime: the latest summary, then every later user and assistant turn as text (tools and \
@@ -77,33 +75,30 @@ pub fn render_carryover(
     fit(summary, turns, budget)
 }
 
-/// `document` (a rendered carry-over) fitted to `budget` bytes the same way it was rendered:
-/// the summary and the newest turns are kept, the oldest turns dropped (`TASK-391.1`).
-pub fn fit_document(document: &str, budget: usize) -> Cow<'_, str> {
-    if document.len() <= budget {
-        return Cow::Borrowed(document);
+/// `document` (a rendered carry-over) cut into consecutive parts of at most `max` bytes, in
+/// order, at turn boundaries where one fits; a turn larger than `max` is cut at a character
+/// boundary (`TASK-391.1`). The parts concatenate back to `document`.
+pub fn split_document(document: &str, max: usize) -> Vec<&str> {
+    // Room for one character of any width, so every part makes progress.
+    let max = max.max(4);
+    let mut parts = Vec::new();
+    let mut rest = document;
+    while rest.len() > max {
+        let mut end = max;
+        while !rest.is_char_boundary(end) {
+            end -= 1;
+        }
+        let cut = rest[..end]
+            .rfind(TURN_SEPARATOR)
+            .filter(|&at| at > 0)
+            .map_or(end, |at| at + 2);
+        parts.push(&rest[..cut]);
+        rest = &rest[cut..];
     }
-    let body = document.strip_prefix(HEADER).unwrap_or(document);
-    // shortcut: a turn whose own text holds a blank line then `### ` splits into two parts here,
-    // so it may lose its head first; upgrade if carry-overs need exact turn bounds.
-    let mut parts: Vec<String> = body
-        .split(TURN_SEPARATOR)
-        .enumerate()
-        .map(|(i, part)| {
-            let part = part.strip_suffix(TRIMMED_SUFFIX).unwrap_or(part);
-            if i == 0 {
-                part.to_owned()
-            } else {
-                format!("### {part}")
-            }
-        })
-        .filter(|part| part != TRIMMED_MARKER)
-        .collect();
-    let summary = parts
-        .first()
-        .is_some_and(|p| p.starts_with(SUMMARY_HEADING))
-        .then(|| parts.remove(0));
-    Cow::Owned(fit(summary, parts, budget).text)
+    if !rest.is_empty() {
+        parts.push(rest);
+    }
+    parts
 }
 
 /// Removes every `<tag …>…</tag>` block whose tag name `injected` accepts; an unclosed tag is
@@ -207,21 +202,15 @@ mod tests {
     }
 
     #[test]
-    fn trimming_keeps_the_summary_and_newest_turns_at_render_and_at_delivery() {
+    fn a_large_document_splits_in_order_at_turn_boundaries_with_the_summary_first() {
         let turn = |i: u32| {
             let kind = if i.is_multiple_of(2) {
                 TranscriptEntryKind::UserMessage
             } else {
                 TranscriptEntryKind::AssistantMessage
             };
-            base_entry(
-                i.to_string(),
-                i,
-                kind,
-                None,
-                None,
-                Some(format!("turn-{i:03} {}", "x".repeat(70 * 1024))),
-            )
+            let text = format!("turn-{i:03} {}", "x".repeat(if i == 5 { 300 * 1024 } else { 30 * 1024 }));
+            base_entry(i.to_string(), i, kind, None, None, Some(text))
         };
         let mut entries = vec![base_entry(
             "s".into(),
@@ -231,34 +220,25 @@ mod tests {
             None,
             Some("SUMMARY".into()),
         )];
-        entries.extend((0..20).map(turn));
+        entries.extend((0..12).map(turn));
         let parsed = ParsedTranscript {
             format_id: "test".into(),
             entries,
             files: Vec::new(),
             usage: Default::default(),
         };
-        // Above the 1 MiB wire frame, so the trim is what keeps it in budget.
-        let budget = 1024 * 1024;
-        let doc = render_carryover(&parsed, &Summarized, budget, &|t| t.to_owned());
-        assert!(
-            doc.text.len() <= budget && doc.dropped > 0,
-            "{}",
-            doc.dropped
-        );
-        assert!(doc
-            .text
-            .contains("### summary\nSUMMARY\n\n[older turns trimmed]"));
-        assert!(doc.text.contains("turn-019") && !doc.text.contains("turn-000"));
+        let doc = render_carryover(&parsed, &Summarized, 4 * 1024 * 1024, &|t| t.to_owned()).text;
+        assert!(doc.len() > 600 * 1024, "{}", doc.len());
 
-        let fitted = fit_document(&doc.text, 200 * 1024);
-        assert!(fitted.len() <= 200 * 1024);
-        assert!(fitted.contains("### summary\nSUMMARY\n\n[older turns trimmed]\n\n### "));
-        assert!(
-            fitted.contains("turn-019")
-                && fitted.contains("turn-018")
-                && !fitted.contains("turn-017")
-        );
-        assert_eq!(fitted.matches(TRIMMED_MARKER).count(), 1);
+        let max = 128 * 1024;
+        let parts = split_document(&doc, max);
+        assert_eq!(parts.concat(), doc);
+        assert!(parts.iter().all(|p| p.len() <= max));
+        assert!(parts[0].contains("### summary\nSUMMARY"));
+        // Turns that fit start a part; only the 300 KiB turn is cut mid-turn.
+        let mid_turn = parts[1..].iter().filter(|p| !p.starts_with("### ")).count();
+        assert_eq!(mid_turn, 2);
+        let order: Vec<usize> = (0..12).map(|i| doc.find(&format!("turn-{i:03}")).unwrap()).collect();
+        assert!(order.windows(2).all(|w| w[0] < w[1]));
     }
 }

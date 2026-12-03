@@ -21,7 +21,7 @@ mod usage_store;
 mod wake_store;
 
 pub use affinity_store::{SessionAffinityEntry, SessionAffinityRecord};
-pub use carryover_store::CarryoverRecord;
+pub use carryover_store::{CarryoverProgress, CarryoverRecord};
 pub use usage_store::{
     DeferredUsageEntry, RejectedUsageEntry, UsageCaptureState, UsageWatermarkRecord,
 };
@@ -259,7 +259,7 @@ pub struct SessionStore {
     >,
     /// Serializes carry-over writes, reads and deletes, and remembers the digest of each
     /// delivered carry-over whose delete failed (`TASK-391.1`).
-    carryover_delivered: Arc<Mutex<std::collections::HashMap<String, String>>>,
+    carryover_delivered: Arc<Mutex<carryover_store::DeliveredCarryovers>>,
 }
 
 impl SessionStore {

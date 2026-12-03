@@ -117,9 +117,12 @@ pub(super) fn flush_outbox(
                     }
                 }
             }
-            Pending::CarryoverSent(digest) => {
+            Pending::CarryoverSent(digest, _, true) => {
+                ctx.store.clear_delivered_carryover(&ctx.employee_id, &digest);
+            }
+            Pending::CarryoverSent(digest, progress, false) => {
                 ctx.store
-                    .clear_delivered_carryover(&ctx.employee_id, &digest);
+                    .advance_carryover(&ctx.employee_id, &digest, progress);
             }
             Pending::Line(_) | Pending::Close => {}
         }

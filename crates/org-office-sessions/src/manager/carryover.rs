@@ -6,7 +6,7 @@
 //! again at import with the live vault secrets, sanitized, and fenced as untrusted data when it
 //! is delivered. Its body is never logged.
 
-use org_agent_runtime::carryover::fit_document;
+use org_agent_runtime::carryover::split_document;
 use org_office::organization_family::records::BuiltinKey;
 use org_proto::conversation::{
     ConversationExportResult, ConversationImportResult, MemberConversationExportParams,
@@ -21,7 +21,8 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 
 use crate::credentials::rfc3339_now;
-use crate::recovery::CarryoverRecord;
+use crate::pump::{CarryoverDelivery, CarryoverPart};
+use crate::recovery::{CarryoverProgress, CarryoverRecord};
 
 use super::SessionManager;
 
@@ -203,12 +204,12 @@ impl SessionManager {
         })
     }
 
-    /// The pending carry-over of `emp_id`. A record that cannot be read fails the start rather
-    /// than lose it.
+    /// The pending carry-over of `emp_id`, its digest and delivered progress. A record that
+    /// cannot be read fails the start rather than lose it.
     pub(super) fn pending_carryover(
         &self,
         emp_id: &str,
-    ) -> Result<Option<(CarryoverRecord, String)>, ApiError> {
+    ) -> Result<Option<(CarryoverRecord, String, CarryoverProgress)>, ApiError> {
         self.store.pending_carryover(emp_id).map_err(|_| {
             ApiError::new(
                 ErrorCode::StorageError,
@@ -217,37 +218,64 @@ impl SessionManager {
         })
     }
 
-    /// The opening input of a session that carries `record`, before an objective of
-    /// `objective_len` bytes. A runtime that cuts long openings gets the document trimmed to
-    /// fit, oldest turns first (`TASK-391.1`).
-    // shortcut: if the office restarts mid-turn, the replayed objective is fenced at 64 KiB and
-    // the carry-over is cut; upgrade with slice 3's chunking.
-    pub(super) fn carryover_opening(
+    /// The opening turns of a session that carries `record`, resuming after `done`: the rest of
+    /// the document in parts that each fit the runtime's opening limit, in order, the last one
+    /// followed by `objective` (`TASK-391.1`). `None` when nothing is left to send.
+    pub(super) fn carryover_delivery(
         record: CarryoverRecord,
-        objective_len: usize,
+        digest: String,
+        done: CarryoverProgress,
+        objective: &str,
         max_opening_bytes: Option<usize>,
-    ) -> String {
+    ) -> Option<CarryoverDelivery> {
         let sender = TurnSender {
             name: record.imported_by_name,
             handle: record.imported_by_handle,
             relation: record.imported_by_relation,
         };
-        let compose = |document: String| {
+        let compose = |document: &str, part: u32, parts: u32| {
             compose_turn_objective(&TurnTrigger::CarryOver {
                 imported_by: sender.clone(),
-                document,
+                document: document.to_owned(),
+                part,
+                parts,
             })
         };
-        let document_len = record.document.len();
-        let mut opening = compose(record.document.clone());
-        // The objective, its separator and a notice the launch may still prepend.
-        let rest = objective_len + 2 + 1024;
-        if let Some(max) = max_opening_bytes.filter(|max| opening.len() + rest > *max) {
-            let frame = opening.len().saturating_sub(document_len);
-            let budget = max.saturating_sub(frame + rest);
-            opening = compose(fit_document(&record.document, budget).into_owned());
-        }
-        opening
+        // A progress that does not fit this document resends it whole rather than skip any.
+        let start = usize::try_from(done.bytes)
+            .ok()
+            .filter(|&at| record.document.is_char_boundary(at))
+            .unwrap_or(0);
+        let done = if start == 0 { CarryoverProgress::default() } else { done };
+        // The frame around a part (with room for long part numbers), the objective and a
+        // notice the launch may still prepend.
+        let overhead = compose("", u32::MAX, u32::MAX).len() + objective.len() + 2 + 1024;
+        let max = max_opening_bytes.map_or(usize::MAX, |max| max.saturating_sub(overhead));
+        let pieces = split_document(&record.document[start..], max);
+        let parts = done.parts + pieces.len() as u32;
+        let mut bytes = done.bytes;
+        let parts = pieces
+            .into_iter()
+            .zip(done.parts + 1..)
+            .map(|(piece, part)| {
+                bytes += piece.len() as u64;
+                let last = part == parts;
+                let text = compose(piece, part, parts);
+                let (text, objective) = match last {
+                    true if !objective.is_empty() => {
+                        (format!("{text}\n\n{objective}"), objective.to_owned())
+                    }
+                    _ => (text, String::new()),
+                };
+                CarryoverPart {
+                    text,
+                    objective,
+                    progress: CarryoverProgress { parts: part, bytes },
+                    last,
+                }
+            })
+            .collect::<std::collections::VecDeque<_>>();
+        (!parts.is_empty()).then_some(CarryoverDelivery { digest, parts })
     }
 
     fn turn_in_progress(&self, emp_id: &str) -> bool {
