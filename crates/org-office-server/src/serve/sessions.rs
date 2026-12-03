@@ -82,6 +82,8 @@ fn is_session_control_method(request: &Request) -> bool {
         || request.is::<MemberSessionGrants>()
         || request.is::<MemberSessionApprovalDecide>()
         || request.is::<MemberSessionClearStall>()
+        || request.is::<org_proto::conversation::MemberConversationExport>()
+        || request.is::<org_proto::conversation::MemberConversationImport>()
 }
 
 fn is_provider_enrollment_method(request: &Request) -> bool {
@@ -179,11 +181,16 @@ fn sessions_rpc(
 }
 
 /// Resolves an `@handle` or handle `employee_id` on session read RPCs (`member.session_list`,
-/// `member.session_inspect`, `member.session_grants`) to its canonical employee UUIDv7.
+/// `member.session_inspect`, `member.session_grants`) and conversation carry-over RPCs to its
+/// canonical employee UUIDv7.
 fn resolve_session_target_handle(request: &Request, shared: &Shared) -> Option<Request> {
     if !matches!(
         request.method.as_str(),
-        "member.session_list" | "member.session_inspect" | "member.session_grants"
+        "member.session_list"
+            | "member.session_inspect"
+            | "member.session_grants"
+            | "member.conversation_export"
+            | "member.conversation_import"
     ) {
         return None;
     }
