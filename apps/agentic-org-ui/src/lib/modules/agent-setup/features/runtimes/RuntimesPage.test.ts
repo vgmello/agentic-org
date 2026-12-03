@@ -4,7 +4,7 @@ import type { AgentSetupController, AgentSetupState } from '../../agent-setup.sv
 import type { WireBinding } from '../../setup-readers';
 import { presentProfiles } from '../../profiles-present';
 import RuntimesPage from './RuntimesPage.svelte';
-import { connectionStatus, readyCountText } from './status';
+import { STATUS_WORD, connectionStatus, readyCountText } from './status';
 
 const connections = [
 	{ id: 'a', name: 'Alpha', runtimeDriver: 'claude', enabled: true },
@@ -23,8 +23,7 @@ describe('RuntimesPage', () => {
 	const profiles = presentProfiles(
 		[{ id: 'p', name: 'Default', connectionIds: ['b', 'gone', 'a'], archived: false }],
 		connections,
-		bindings,
-		{ p: [{ id: 'm1', supporting: 2, ready: 1, stale: false }] }
+		bindings
 	);
 
 	it('keeps the server fallback order and flags the missing connection', () => {
@@ -34,8 +33,8 @@ describe('RuntimesPage', () => {
 		expect(body).toMatch(/data-connection="gone" data-status="missing"/);
 		expect(body).toContain('Missing');
 		expect(body).toContain('1 of 3 connections ready');
-		expect(body).toContain('m1');
-		expect(body).toContain('<ol');
+		expect(body).toContain('<ol role="list"');
+		expect(body).not.toContain('Models');
 	});
 
 	it('shows the empty state', () => {
@@ -56,6 +55,24 @@ describe('RuntimesPage', () => {
 });
 
 describe('status', () => {
+	it('says why a connection is not ready', () => {
+		const rows = presentProfiles(
+			[{ id: 'p', name: 'D', connectionIds: ['a', 'b', 'c', 'd'], archived: false }],
+			['a', 'b', 'c', 'd'].map((id) => ({ id, name: id, runtimeDriver: 'x', enabled: true })),
+			[
+				{ officeId: 'o', connectionId: 'a', status: 'auth_expired', stale: false, modelIds: [] },
+				{ officeId: 'o', connectionId: 'b', status: 'unavailable', stale: false, modelIds: [] },
+				{ officeId: 'o', connectionId: 'c', status: 'ready', stale: true, modelIds: [] }
+			]
+		);
+		expect(rows[0]!.connections.map((c) => STATUS_WORD[connectionStatus(c)])).toEqual([
+			'Sign-in expired',
+			'Unavailable',
+			'Not reported',
+			'Not reported'
+		]);
+	});
+
 	it('maps each connection to a word', () => {
 		const [p] = profiles0();
 		expect(p!.connections.map(connectionStatus)).toEqual(['disabled', 'missing', 'ready']);

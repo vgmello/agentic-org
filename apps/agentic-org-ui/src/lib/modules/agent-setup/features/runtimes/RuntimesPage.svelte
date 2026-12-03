@@ -1,7 +1,7 @@
 <!--
   @component
   Organization settings › Agent runtimes (prototype v6 P6): each model profile with its connections in the server's
-  fallback order (position, name, one readiness word with a shape), the ready count and the models it offers. A
+  fallback order (position, name, one readiness word with a shape) and the ready count. A
   connection the profile names but the list lacks is shown flagged "Missing", never hidden. States: loading, error
   with the structured code and Retry (`controller.reload()`), no profiles. The route owns `controller.sync()` and
   `dispose()`. Left out: detected CLI runtimes (no route yet, TASK-418), verify state and estimates.
@@ -24,11 +24,19 @@
 
 	let { controller }: { controller: AgentSetupController } = $props();
 
+	/** Retry swaps the error for the loading rows, so focus moves to the heading first, never to the body. */
+	function retry() {
+		document.getElementById('agent-runtimes-heading')?.focus();
+		controller.reload();
+	}
+
 	const profiles = $derived(controller.profiles);
 	const state = $derived(controller.state);
 	const TONE: Record<ConnectionStatusKind, string> = {
 		ready: tone.ok,
-		not_ready: tone.neutral,
+		auth_expired: tone.owner,
+		unavailable: tone.neutral,
+		not_reported: tone.neutral,
 		disabled: tone.neutral,
 		missing: tone.owner
 	};
@@ -50,7 +58,8 @@
 	<ErrorState
 		title="Couldn't load agent runtimes"
 		message="{state.message} (code: {state.code})"
-		onretry={() => controller.reload()}
+		level={3}
+		onretry={retry}
 	/>
 {:else if profiles.length === 0}
 	<EmptyState
@@ -76,6 +85,7 @@
 					<p class="mt-2 text-sm/6 text-fg-muted">No connections in this profile.</p>
 				{:else}
 					<ol
+						role="list"
 						aria-label="{profile.name} connections, in the order they are tried"
 						class="mt-2 flex flex-col gap-2"
 					>
@@ -130,27 +140,6 @@
 							</li>
 						{/each}
 					</ol>
-				{/if}
-				{#if profile.models}
-					<div class="mt-3">
-						<p class="text-xs/5 font-semibold text-fg-muted">Models</p>
-						{#if profile.models.length === 0}
-							<p class="text-sm/6 text-fg-muted">No models reported.</p>
-						{:else}
-							<ul role="list" class="mt-1 flex flex-wrap gap-x-4 gap-y-1">
-								{#each profile.models as model (model.id)}
-									<li class="font-mono text-xs/5 text-fg-secondary">
-										{model.id}
-										<span class="font-sans text-fg-muted"
-											>· {model.ready} of {model.supporting} ready{model.stale
-												? ', may be out of date'
-												: ''}</span
-										>
-									</li>
-								{/each}
-							</ul>
-						{/if}
-					</div>
 				{/if}
 			</li>
 		{/each}
