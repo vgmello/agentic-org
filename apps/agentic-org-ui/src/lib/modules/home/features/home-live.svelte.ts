@@ -7,6 +7,7 @@ import type { AgentBudgets, OrganizationCost } from '$lib/modules/costs/types';
 import { homeApi } from '$lib/modules/home/api';
 import type { HomeProject } from '$lib/modules/home/types';
 import { inboxApi } from '$lib/modules/inbox/api';
+import { isInboxRefusedForNonOwner } from '$lib/modules/inbox/access';
 import type { InboxItem } from '$lib/modules/inbox/types';
 import { membersApi } from '$lib/modules/members/api';
 import type { MemberRow } from '$lib/modules/members/types';
@@ -21,9 +22,6 @@ import type {
 	ProjectHealthOverlayUpdateOptions
 } from '$lib/platform/workspace/project-health';
 import { toAppError } from '$lib/proto';
-
-/** The Inbox refused the caller (not authorized): a member with nothing to decide, not an outage. */
-const isNoDecisionsAnswer = (error: unknown) => toAppError(error).code === 'not_authorized';
 
 export interface HomeOfficesAdapter<TOverview = unknown> {
 	overview(organizationId: string, signal?: AbortSignal): Promise<TOverview>;
@@ -208,7 +206,7 @@ export class HomeLiveState<TOverview = unknown> {
 				this.loadedOrganizationId = targetOrgId;
 				this.inboxSettled = true;
 				// A member the Inbox refuses has no decisions to show: that is the empty state, not a failure.
-				if (isNoDecisionsAnswer(error) && !this.#officesAdapter.viewerIsOwner?.()) {
+				if (isInboxRefusedForNonOwner(error, this.#officesAdapter.viewerIsOwner?.() ?? false)) {
 					this.inboxItems = [];
 					this.inboxLoaded = true;
 				}

@@ -381,6 +381,10 @@ fn expiring_twice_commits_exactly_one_notice() {
     let request = expired_ask(&store.inner);
     let commits = || store.commits.load(Ordering::SeqCst);
     let notice = delivery_failed_id(&request, INCARNATION);
+    assert!(
+        org_proto::is_uuid_v7(&notice),
+        "the office refuses other ids"
+    );
 
     assert_eq!(mailbox.notify_expired(&request, NOW_UTC), Ok(()));
     assert_eq!(commits(), 1);
