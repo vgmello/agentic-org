@@ -218,14 +218,16 @@
     </div>
     <div class="cmdk-in-row">
       <svg class="ic ic20" id="cmdk-in-ico" aria-hidden="true"><use href="#i-search"/></svg>
-      <input id="cmdk-input" type="search" placeholder="Type a command, search anything, or ask a question…" autocomplete="off" aria-label="Search, run a command, or ask Tess" role="combobox" aria-autocomplete="list" aria-expanded="true" aria-controls="cmdk-list">
+      <input id="cmdk-input" type="search" placeholder="Type a command, @person to chat, #channel, or search…" autocomplete="off" aria-label="Search, run a command, or ask Tess" role="combobox" aria-autocomplete="list" aria-expanded="true" aria-controls="cmdk-list">
       <button class="cmdk-ask-go" id="cmdk-ask-go" type="button" data-act="cmdk-ai-submit" hidden>Ask</button>
     </div>
     <div class="cmdk-list" id="cmdk-list" role="listbox" aria-label="Commands and search results"></div>
     <div class="cmdk-foot" aria-hidden="true">
       <span id="cmdk-foot-nav"><kbd>↑</kbd><kbd>↓</kbd> Navigate</span>
-      <span><kbd>↵</kbd> Run / Ask</span>
-      <span><kbd id="cmdk-switch-kbd">⌘/</kbd> Switch Search &amp; AI</span>
+      <span><kbd>↵</kbd> Run / Open</span>
+      <span><kbd>@</kbd> Chat</span>
+      <span><kbd>#</kbd> Channel</span>
+      <span><kbd id="cmdk-switch-kbd">⌘/</kbd> Tess</span>
       <span><kbd>Esc</kbd> Close</span>
     </div>
   </div>
