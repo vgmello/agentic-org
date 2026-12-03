@@ -200,6 +200,7 @@
 <Dialog bind:open={closeOpen} onOpenChange={(n) => !n && closeBusy && (closeOpen = true)}>
 	<DialogContent
 		onOpenAutoFocus={resetCloseOnOpen}
+		fallback={titleHeading}
 		class="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-md"
 	>
 		<DialogHeader>
@@ -278,6 +279,7 @@
 <Dialog bind:open={reopenOpen} onOpenChange={(n) => !n && reopenBusy && (reopenOpen = true)}>
 	<DialogContent
 		onOpenAutoFocus={resetReopenOnOpen}
+		fallback={titleHeading}
 		class="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-md"
 	>
 		<DialogHeader>
@@ -319,6 +321,7 @@
 <Dialog bind:open={blockOpen} onOpenChange={(n) => !n && blockBusy && (blockOpen = true)}>
 	<DialogContent
 		onOpenAutoFocus={resetBlockOnOpen}
+		fallback={titleHeading}
 		class="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-md"
 	>
 		<DialogHeader>

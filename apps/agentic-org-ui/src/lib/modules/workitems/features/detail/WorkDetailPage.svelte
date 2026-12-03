@@ -82,6 +82,7 @@
 	}
 
 	const uid = $props.id();
+
 	type LookupResult = { found: true; task: TaskDetail } | { found: false; message: string };
 
 	async function fetchTask(): Promise<LookupResult> {
