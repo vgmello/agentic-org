@@ -3236,10 +3236,24 @@ html:is([data-theme="classic"], [data-theme="report-dark"]) .assembly-table .ass
 }
 html[data-theme="report"] .assembly-chip-agent { color: #334155; }
 .assembly-chip-who {
+  flex: 1 1 auto;
   min-width: 0;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.assembly-chip-time {
+  flex: none;
+  margin-inline-start: auto;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--gray-400);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.assembly-row-time {
+  color: var(--gray-400);
+  font-variant-numeric: tabular-nums;
 }
 .assembly-chip-av {
   position: relative;

@@ -5,7 +5,7 @@ import { closeMenus } from "../shell/actions.js";
 import { bindBoardTips } from "./board-tip.js";
 import { own, route } from "../shell/router.js";
 import { S, WORK_ARCHIVED_STORE, qs } from "../state.js";
-import { SEP, av, displayCheckbox, esc, ic, iconWithTooltip, kindWord, memberIds, mlink, pill, plink, queueHeadline, searchRow, searchToggle, showMenu, toast } from "../ui.js";
+import { SEP, av, displayCheckbox, esc, hash, ic, iconWithTooltip, kindWord, memberIds, mlink, pill, plink, queueHeadline, searchRow, searchToggle, showMenu, toast } from "../ui.js";
 import { savedTaskContext, workDetailContext } from "./task-context.js";
 import { clearFacets, facetValues, filterMenu, hasFacetFilters, matchesFacets, singleValue } from "./work-filter.js";
 import { featureRef, getFeature, getMilestone, getRelease, milestoneRef, releaseRef } from "../plan-data.js";
@@ -1172,11 +1172,53 @@ function workWorkspace(results, items = W, search = "", scope = "") {
   return `${search}<p class="sr-only" id="work-results-status" role="status"></p><div id="work-results"${scope ? ` data-scope="${esc(scope)}"` : ""}>${results}</div>${item ? workDetail(item, parent) : ""}`;
 }
 
-function workDetailFields(w, team, eta, priority) {
+const EFFORT_LABELS = { S: "S · Small", M: "M · Medium", L: "L · Large", XL: "XL · Extra large" };
+
+function workEstimateHours(w) {
+  if (w.etaHours != null) return w.etaHours;
+  if (w.status === "Draft" || w.status === "New" || w.kind === "request") return null;
+  if (w.criteria?.length) return Math.max(1, w.criteria.length * 1.5);
+  return OPEN(w) ? null : 2;
+}
+
+function workEffort(w) {
+  if (w.effort && EFFORT_LABELS[w.effort]) return EFFORT_LABELS[w.effort];
+  const est = workEstimateHours(w);
+  if (est == null) return w.criteria?.length >= 4 ? EFFORT_LABELS.L : EFFORT_LABELS.M;
+  if (est <= 2) return EFFORT_LABELS.S;
+  if (est <= 5) return EFFORT_LABELS.M;
+  if (est <= 9) return EFFORT_LABELS.L;
+  return EFFORT_LABELS.XL;
+}
+
+function workTotalHours(w) {
+  if (w.spentHours != null) return w.spentHours;
+  if (w.status === "Draft" || w.status === "New" || w.status === "To do") return 0;
+  const est = workEstimateHours(w) ?? 2;
+  if (!OPEN(w)) {
+    const variance = 0.85 + ((hash(w.id) % 5) * 0.08);
+    return Math.round(est * variance * 10) / 10;
+  }
+  const doneCrit = w.criteria?.length ? w.criteria.filter((c) => c.done).length / w.criteria.length : 0.45;
+  const frac = Math.min(0.85, Math.max(0.2, doneCrit));
+  return Math.round(est * frac * 10) / 10;
+}
+
+function formatDurationHours(hours) {
+  if (!hours || hours <= 0) return "0m";
+  if (hours < 1) return `${Math.round(hours * 60)}m`;
+  const rounded = Math.round(hours * 10) / 10;
+  return Number.isInteger(rounded) ? `${rounded}h` : `${rounded.toFixed(1)}h`;
+}
+
+function workDetailFields(w, team, eta, priority, totalHoursOverride = null) {
   const attention = showsNeedsYou(w) ? '<span class="work-detail-attention">· Needs you</span>' : "";
   const severity = bugSeverity(w) ? `<div><dt>Severity</dt><dd>${esc(bugSeverity(w))}</dd></div>` : "";
   const teamRow = team ? `<div><dt>Team</dt><dd><a class="alink" href="#/teams/${esc(team)}">${esc(TEAMS[team].name)}</a></dd></div>` : "";
-  const etaRow = eta ? `<div><dt>ETA</dt><dd>${esc(eta)}</dd></div>` : "";
+  const estHours = workEstimateHours(w);
+  const estimateTxt = estHours != null ? formatDurationHours(estHours) : (eta || "TBD");
+  const totalHours = totalHoursOverride != null ? totalHoursOverride : workTotalHours(w);
+  const totalTxt = totalHours > 0 ? formatDurationHours(totalHours) : "—";
   return `<dl class="triage-fields">
           <div><dt>Status</dt><dd>${esc(w.status)}${attention}</dd></div>
           <div><dt>Assignee</dt><dd>${mlink(w.who)}</dd></div>
@@ -1184,7 +1226,9 @@ function workDetailFields(w, team, eta, priority) {
           ${severity}
           <div><dt>Project</dt><dd>${plink(w.proj)}</dd></div>
           ${teamRow}
-          ${etaRow}
+          <div><dt>Effort</dt><dd>${esc(workEffort(w))}</dd></div>
+          <div><dt>Estimate</dt><dd class="tnum">${esc(estimateTxt)}</dd></div>
+          <div><dt>Total time</dt><dd class="tnum" data-work-total-time="${esc(w.id)}">${esc(totalTxt)}</dd></div>
         </dl>`;
 }
 
@@ -1264,7 +1308,7 @@ function workDetailIdeation(w) {
   </section>`;
 }
 
-function workDetail(w, parent) {
+function workDetail(w, parent, opts = {}) {
   const team = workTeam(w), eta = workEta(w);
   const shown = displayedPriority(w);
   const priority = esc(shown.inferred ? `${shown.word} · inferred` : shown.word);
@@ -1290,7 +1334,7 @@ function workDetail(w, parent) {
       ${workDetailContext(w)}
       <section class="triage-context" aria-labelledby="work-detail-context">
         <h3 id="work-detail-context">Work details</h3>
-        ${workDetailFields(w, team, eta, priority)}
+        ${workDetailFields(w, team, eta, priority, opts.totalHours ?? null)}
       </section>
       ${workDetailCriteria(w)}
       ${workDetailSubtasks(w)}
@@ -1809,6 +1853,7 @@ export {
   createWorkTask,
   findWorkItem,
   fitTextarea,
+  formatDurationHours,
   isArchivedWork,
   loadWorkTasks,
   normalizeScopedWorkState,
@@ -1831,10 +1876,13 @@ export {
   visibleWorkItems,
   workCommentPrefix,
   workDetail,
+  workEffort,
+  workEstimateHours,
   workGroups,
   workHref,
   workItemHref,
   workItems,
   workList,
   workSelection,
+  workTotalHours,
 };

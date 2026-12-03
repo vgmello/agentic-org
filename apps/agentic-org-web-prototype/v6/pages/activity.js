@@ -3,7 +3,7 @@ import { currentRelease, featureTasks, projectFeatures, releaseName, releaseTask
 import { own, route } from "../shell/router.js";
 import { qs, S } from "../state.js";
 import { acts, av, displayCheckbox, esc, feed, hash, ic, iconWithTooltip, mlink, plural, projMembers, queueHeadline, showMenu, toast, unhandled } from "../ui.js";
-import { findWorkItem, workDetail, workItemHref } from "./work.js";
+import { findWorkItem, formatDurationHours, workDetail, workItemHref, workTotalHours } from "./work.js";
 
 const ACTIVITY_STAGES = [
   ["queue", "Queue"], ["agents", "Agents"], ["ci", "CI"], ["review", "Human review"], ["merged", "Merged"]
@@ -139,6 +139,19 @@ function assemblyEntryPct(work, stage, progress, initial) {
   return Math.min(99, Math.max(4, Math.round((seed + (1 - seed) * elapsed) * 100)));
 }
 
+function assemblyEntryTotalHours(work, stage, progress) {
+  const base = workTotalHours(work);
+  if (!progress) return base;
+  const seed = assemblyCriteriaSeed(work, stage, progress.initial);
+  const scale = stage === progress.initial ? 1 - seed : 1;
+  const activeDelta = stage === "agents" || stage === "ci"
+    ? Math.max(0, (assemblySimulation.hours - progress.entered) * scale)
+    : Math.max(0, (progress.entered - progress.started) * (1 - assemblyCriteriaSeed(work, progress.initial, progress.initial)));
+  return Math.round((base + activeDelta) * 10) / 10;
+}
+
+const sumEntryHours = (entries) => Math.round(entries.reduce((sum, entry) => sum + (entry.totalHours || 0), 0) * 10) / 10;
+
 function syncAssemblyChipProgress() {
   const layout = document.getElementById("assembly-layout");
   if (!layout) return;
@@ -154,6 +167,17 @@ function syncAssemblyChipProgress() {
     el.dataset.progress = String(pct);
     const pctEl = el.querySelector(".assembly-chip-pct");
     if (pctEl) pctEl.textContent = `${pct}%`;
+    const hrs = assemblyEntryTotalHours(work, stage, progress);
+    const timeTxt = formatDurationHours(hrs);
+    const timeEl = el.querySelector(".assembly-chip-time");
+    if (timeEl) timeEl.textContent = timeTxt;
+    const panelTime = document.querySelector(`[data-work-total-time="${CSS.escape(work.id)}"]`);
+    if (panelTime) panelTime.textContent = timeTxt;
+  }
+  const totalEl = layout.querySelector("[data-assembly-total-time]");
+  if (totalEl) {
+    const snap = assemblySnapshot(true);
+    totalEl.textContent = formatDurationHours(sumEntryHours(snap.entries));
   }
 }
 
@@ -165,7 +189,8 @@ function assemblyProjects(simulated, scope = activityProject()) {
       const progress = simulated ? assemblySimulation.progress.get(work.id) : null;
       const stage = progress?.initial === initial && assemblyCanAdvance(work, review, initial) ? progress.stage : initial;
       const pct = assemblyEntryPct(work, stage, progress, initial);
-      return { work, review, stage, pct };
+      const totalHours = assemblyEntryTotalHours(work, stage, progress);
+      return { work, review, stage, pct, totalHours };
     });
     const groups = assemblyFeatureGroups(id);
     const used = new Set(groups.flatMap(([, ids]) => ids));
@@ -190,34 +215,38 @@ function assemblyProgressBar(done, total, label) {
 }
 function assemblyProgress(entries, label, features) {
   const done = assemblyMerged(entries), pct = assemblyPct(entries);
+  const totalHrs = sumEntryHours(entries);
   const detail = features
     ? ` tasks · ${features.filter((feature) => assemblyMerged(feature.entries) === feature.entries.length).length}/${features.length} features`
     : "";
   const complete = features && entries.length > 0 && done === entries.length ? " · Complete" : "";
-  return `<div class="assembly-progress">${assemblyProgressBar(done, entries.length, label)}<span>${pct}% · ${done}/${entries.length}${detail}${complete}</span></div>`;
+  const timeTxt = totalHrs > 0 ? (features ? ` · ${formatDurationHours(totalHrs)} total` : `<span class="assembly-row-time">${formatDurationHours(totalHrs)} total</span>`) : "";
+  return `<div class="assembly-progress">${assemblyProgressBar(done, entries.length, label)}<span>${pct}% · ${done}/${entries.length}${detail}${complete}${features ? timeTxt : ""}</span>${features ? "" : timeTxt}</div>`;
 }
-function assemblyChipInner(work, stage, pct) {
+function assemblyChipInner(work, stage, pct, totalHours) {
   if (stage !== "agents" && stage !== "ci") return esc(work.id);
   const agentId = assemblyChipAgent(work);
   const fullName = agentId ? M[agentId].name : "";
   const shortName = fullName ? fullName.split(" ")[0] : "";
   const avHtml = shortName ? `<span class="assembly-chip-av" aria-hidden="true">${esc(shortName[0])}</span>` : "";
   const pctHtml = pct !== null ? `<span class="assembly-chip-pct">${pct}%</span>` : "";
-  const agentRow = shortName ? `<span class="assembly-chip-agent">${avHtml}<span class="assembly-chip-who">${esc(shortName)}</span></span>` : "";
+  const timeHtml = totalHours > 0 ? `<span class="assembly-chip-time">${formatDurationHours(totalHours)}</span>` : "";
+  const agentRow = shortName || timeHtml ? `<span class="assembly-chip-agent">${avHtml}<span class="assembly-chip-who">${esc(shortName)}</span>${timeHtml}</span>` : "";
   return `<span class="assembly-chip-top"><span class="assembly-chip-id">${esc(work.id)}</span>${pctHtml}</span>${agentRow}`;
 }
 
 function assemblyChip(entry) {
-  const { work, review, stage, pct = null } = entry;
+  const { work, review, stage, pct = null, totalHours = 0 } = entry;
   const agentId = stage === "agents" || stage === "ci" ? assemblyChipAgent(work) : null;
   const agentNote = agentId ? ` · ${M[agentId].name}` : "";
   const pctNote = pct !== null ? ` (${pct}%)` : "";
-  const title = esc(work.id + " · " + work.title + agentNote + pctNote + (review?.handled ? " · " + review.outcome : ""));
+  const timeNote = totalHours > 0 ? ` · Total time ${formatDurationHours(totalHours)}` : "";
+  const title = esc(work.id + " · " + work.title + agentNote + pctNote + timeNote + (review?.handled ? " · " + review.outcome : ""));
   const progAttrs = pct !== null ? ` data-progress="${pct}" style="--chip-pct:${pct}%"` : "";
   const chip = `class="assembly-chip" data-stage="${stage}" data-assembly-work="${esc(work.id)}"${progAttrs} title="${title}"`;
   const inner = stage === "review" && review && !review.handled
     ? `${ic("flag", "ic14")}${esc(work.id)}`
-    : assemblyChipInner(work, stage, pct);
+    : assemblyChipInner(work, stage, pct, totalHours);
   if (work.sample) return `<span ${chip}>${inner}</span>`;
   return `<a ${chip} href="${esc(workItemHref(work.id))}" aria-haspopup="dialog">${inner}</a>`;
 }
@@ -291,6 +320,7 @@ function assemblyMatrix(projects, entries, counts) {
       <div><dt>Merged</dt><dd>${counts.merged} / ${entries.length}</dd></div>`}
       <div><dt>Agents busy</dt><dd>${busyAgents}</dd></div>
       <div><dt>Needs review</dt><dd class="assembly-review-text">${counts.review}</dd></div>
+      <div><dt>Total time</dt><dd class="tnum" data-assembly-total-time>${formatDurationHours(sumEntryHours(entries))}</dd></div>
       ${cycleMetric}</dl>
     </div>
     <div class="assembly-table-wrap" tabindex="0" role="region" aria-label="Delivery stages, scroll horizontally on smaller screens">
@@ -733,7 +763,11 @@ function activitySidebarPanelHtml(projectId) {
 
 function activityWorkPanel() {
   const { item, parent } = findWorkItem(qs().get("item"));
-  return item ? workDetail(item, parent) : "";
+  if (!item) return "";
+  const progress = assemblySimulation.progress.get(item.id);
+  const { stage } = assemblySource(item);
+  const liveStage = progress?.stage || stage;
+  return workDetail(item, parent, { totalHours: assemblyEntryTotalHours(item, liveStage, progress) });
 }
 
 function pageActivity(projectId = null) {
