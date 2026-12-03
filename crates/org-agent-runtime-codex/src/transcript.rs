@@ -4,6 +4,9 @@
 //! `turn_context`, plus flat `item.*` / `thread.*` JSONL events from `codex exec --json`).
 //! Unrecognized frames are preserved as `TranscriptEntryKind::Raw`.
 
+use std::borrow::Cow;
+
+use org_agent_runtime::carryover::strip_tagged_blocks;
 use org_agent_runtime::transcript::{
     aggregate_file_touches, base_entry, extract_file_event_from_tool, merge_usage, truncate_output,
     ParsedTranscript, TranscriptDiscoveryLayout, TranscriptEntry, TranscriptEntryKind,
@@ -38,6 +41,24 @@ impl TranscriptParser for CodexTranscriptParser {
             .or_else(|| val.get("thread_id"))
             .and_then(Value::as_str)
             .map(ToOwned::to_owned)
+    }
+
+    /// Codex sends the workspace's AGENTS.md, its environment context and its own notices as
+    /// user messages (developer and system items are already notices).
+    fn conversation_text<'a>(&self, entry: &'a TranscriptEntry) -> Option<Cow<'a, str>> {
+        let text = entry.text.as_deref()?;
+        if entry.kind != TranscriptEntryKind::UserMessage {
+            return Some(Cow::Borrowed(text));
+        }
+        if text.starts_with("# AGENTS.md instructions for ") {
+            return None;
+        }
+        Some(strip_tagged_blocks(text, |tag| {
+            matches!(
+                tag,
+                "environment_context" | "user_instructions" | "turn_aborted"
+            )
+        }))
     }
 
     fn parse(&self, raw: &str) -> ParsedTranscript {
@@ -582,4 +603,42 @@ fn extract_codex_token_count(
         },
         is_cumulative,
     ))
+}
+
+#[cfg(test)]
+mod carryover_tests {
+    use org_agent_runtime::carryover::render_carryover;
+
+    use super::*;
+
+    fn message(role: &str, text: &str) -> String {
+        serde_json::json!({"type": "response_item", "payload": {"type": "message", "role": role,
+            "content": [{"type": if role == "assistant" { "output_text" } else { "input_text" }, "text": text}]}})
+        .to_string()
+    }
+
+    #[test]
+    fn carryover_drops_codex_injected_messages() {
+        let raw = [
+            message("developer", "<permissions instructions>injected-0041</permissions instructions>"),
+            message("user", "# AGENTS.md instructions for /work\n\n<INSTRUCTIONS>\ninjected-0042\n</INSTRUCTIONS>"),
+            message("user", "<environment_context>\n  <cwd>/work</cwd>\n  <shell>zsh</shell>\n</environment_context>"),
+            message("user", "fix the login bug"),
+            message("assistant", "Fixed it."),
+            message("user", "<turn_aborted>\ninjected-0043\n</turn_aborted>"),
+        ]
+        .join("\n");
+        let parsed = CODEX_TRANSCRIPT_PARSER.parse(&raw);
+        let doc = render_carryover(&parsed, &CODEX_TRANSCRIPT_PARSER, 1 << 20, &|t| {
+            t.to_owned()
+        })
+        .text;
+        assert!(
+            doc.contains("fix the login bug") && doc.contains("Fixed it."),
+            "{doc}"
+        );
+        for injected in ["injected-004", "/work", "zsh", "<"] {
+            assert!(!doc.contains(injected), "kept {injected}: {doc}");
+        }
+    }
 }
