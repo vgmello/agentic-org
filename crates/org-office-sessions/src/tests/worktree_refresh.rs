@@ -802,8 +802,13 @@ fn task160_sandbox_plan_worktree_digest_detects_staleness_on_host_native_and_lin
     let codex = org_agent_runtime_codex::CodexRuntime::new();
 
     for (label, profile, suffix) in [
-        ("host_native", codex.host_profile(), 10u16),
+        (
+            "host_native",
+            org_agent_runtime::RuntimeHostProfile::default(),
+            10u16,
+        ),
         ("linux_bwrap", claude.host_profile(), 11u16),
+        ("codex_bwrap", codex.host_profile(), 12u16),
     ] {
         assert_worktree_digest_staleness_for_profile(
             &office,
@@ -864,7 +869,11 @@ fn task160_corrupt_git_state_fails_closed_for_worktree_digest() {
     let codex = org_agent_runtime_codex::CodexRuntime::new();
 
     let mut plans = Vec::new();
-    for profile in [codex.host_profile(), claude.host_profile()] {
+    for profile in [
+        org_agent_runtime::RuntimeHostProfile::default(),
+        codex.host_profile(),
+        claude.host_profile(),
+    ] {
         let plan = runner
             .prepare_launch(&SandboxPrepareContext {
                 office: &office,
