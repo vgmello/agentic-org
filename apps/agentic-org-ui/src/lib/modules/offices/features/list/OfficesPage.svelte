@@ -24,7 +24,6 @@
 	import { agentsIn, orderOffices, statusInfo, unplacedAgents } from '$lib/modules/offices/model';
 	import type { Connection, OfficeInfo } from '$lib/proto';
 	import { officesApi } from '../../api';
-	import { officeAdminRights } from '../../gating';
 	import { layerOffices, satelliteWhere } from '../../layer';
 	import { withPlacements } from '../../placements';
 	import type { Invitation, OutboxItem } from '../../types';
@@ -163,10 +162,14 @@
 	let renewingId = $state<string | undefined>();
 
 	const shellData = maybeShellData();
-	const owner = $derived(viewerAccess(appSession.state, orgId, shellData?.snapshot).owner);
+	// Unknown until the snapshot loads (or if it fails): offer the owner's controls; the office refuses a non-owner.
+	const owner = $derived(
+		!shellData?.snapshot || viewerAccess(appSession.state, orgId, shellData.snapshot).owner
+	);
 	const canAddOnInstance = $derived(overview?.viewer.isAdministrator ?? false);
-	// Add office is offered only when one of its two ways can work for this viewer.
-	const canInviteMachine = $derived(officeAdminRights(owner, officesApi).canInvite);
+	// Add office is offered only when this build can perform one of its two ways.
+	const addSupported =
+		(officesApi.supports?.('addOnInstance') ?? true) || (officesApi.supports?.('invite') ?? true);
 	const placeable = $derived(
 		offices.filter((o) => o.status !== 'pending').map((o) => ({ id: o.id, name: o.name }))
 	);
@@ -218,7 +221,7 @@
 		)} agents run. HQ keeps the records and approves new offices; every other office keeps a copy."
 	>
 		{#snippet actions()}
-			{#if extra.state !== 'unavailable' && extra.state !== 'unsupported' && (canAddOnInstance || canInviteMachine)}
+			{#if extra.state !== 'unavailable' && extra.state !== 'unsupported' && addSupported}
 				<Button
 					class="max-[639px]:min-h-11"
 					disabled={!overview}

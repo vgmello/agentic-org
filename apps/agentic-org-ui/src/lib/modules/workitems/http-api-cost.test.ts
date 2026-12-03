@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { unwrapGatewayResult } from '$lib/platform/http/gateway-errors';
 import { createTaskCostRead, decodeTaskCost } from './http-api-cost';
 
 // A `CostQueryResult` as serde writes it (crates/org-proto/src/costs/ledger.rs).
@@ -27,7 +28,11 @@ describe('task cost read', () => {
 	it('POSTs a task-scoped costs/query with the caller signal and decodes the summary', async () => {
 		const submit = vi.fn().mockResolvedValue({ status: 200, body: { result: RUST_RESULT } });
 		const controller = new AbortController();
-		const cost = await createTaskCostRead({ submit })('org 1', 'task-1', controller.signal);
+		const cost = await createTaskCostRead({ submit }, unwrapGatewayResult)(
+			'org 1',
+			'task-1',
+			controller.signal
+		);
 		expect(submit).toHaveBeenCalledWith(
 			'/api/v1/organizations/org%201/costs/query',
 			{ scope_kind: 'task', task_id: 'task-1' },
@@ -65,7 +70,9 @@ describe('task cost read', () => {
 			status: 403,
 			body: { error: { code: 'not_authorized', message: 'anything' } }
 		});
-		await expect(createTaskCostRead({ submit })('org-1', 'task-1')).resolves.toEqual({
+		await expect(
+			createTaskCostRead({ submit }, unwrapGatewayResult)('org-1', 'task-1')
+		).resolves.toEqual({
 			scope: 'state',
 			budget: null
 		});
@@ -76,7 +83,9 @@ describe('task cost read', () => {
 			status: 409,
 			body: { error: { code: 'conflict', message: 'not_authorized' } }
 		});
-		await expect(createTaskCostRead({ submit })('org-1', 'task-1')).rejects.toMatchObject({
+		await expect(
+			createTaskCostRead({ submit }, unwrapGatewayResult)('org-1', 'task-1')
+		).rejects.toMatchObject({
 			code: 'conflict'
 		});
 	});
@@ -86,14 +95,17 @@ describe('task cost read', () => {
 		controller.abort();
 		const aborted = new DOMException('aborted', 'AbortError');
 		await expect(
-			createTaskCostRead({ submit: vi.fn().mockRejectedValue(aborted) })(
+			createTaskCostRead({ submit: vi.fn().mockRejectedValue(aborted) }, unwrapGatewayResult)(
 				'o',
 				't',
 				controller.signal
 			)
 		).rejects.toBe(aborted);
 		await expect(
-			createTaskCostRead({ submit: vi.fn().mockRejectedValue(new Error('x')) })('o', 't')
+			createTaskCostRead(
+				{ submit: vi.fn().mockRejectedValue(new Error('x')) },
+				unwrapGatewayResult
+			)('o', 't')
 		).rejects.toMatchObject({ code: 'unavailable' });
 	});
 });

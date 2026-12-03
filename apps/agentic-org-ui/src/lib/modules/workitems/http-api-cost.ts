@@ -1,11 +1,10 @@
-import { toAppError, type AppError } from '$lib/proto';
+import type { AppError } from '$lib/proto';
 import { asBool, asNum, asRec } from '$lib/platform/http/decode';
-import {
-	unwrapGatewayResult,
-	type GatewayHttpTransport,
-	type GatewayReply
+import type {
+	GatewayHttpTransport,
+	GatewayReply,
+	unwrapGatewayResult
 } from '$lib/platform/http/gateway-errors';
-import { orgBase } from './http-api-transport';
 import type { TaskCost } from './types';
 
 const FALLBACK = 'The task cost could not be loaded.';
@@ -61,8 +60,13 @@ export function decodeTaskCost(result: Record<string, unknown>): TaskCost {
 /**
  * `POST /api/v1/organizations/{org}/costs/query` (`apps/agentic-org-web/src/api/cost_routes.rs`) is a read: the
  * body is `CostQueryParams` with `scope_kind: "task"`, so it takes no operation ID. The signal is the caller's.
+ * `unwrap` is passed in, not imported: this module is loaded on use, and importing the shell's error helpers
+ * from it makes the bundler re-split the shell's first-paint chunks.
  */
-export function createTaskCostRead(http: Pick<GatewayHttpTransport, 'submit'>) {
+export function createTaskCostRead(
+	http: Pick<GatewayHttpTransport, 'submit'>,
+	unwrap: typeof unwrapGatewayResult
+) {
 	return async function readTaskCost(
 		organizationId: string,
 		taskId: string,
@@ -71,7 +75,7 @@ export function createTaskCostRead(http: Pick<GatewayHttpTransport, 'submit'>) {
 		let reply: GatewayReply;
 		try {
 			reply = await http.submit(
-				`${orgBase(organizationId)}/costs/query`,
+				`/api/v1/organizations/${encodeURIComponent(organizationId)}/costs/query`,
 				{ scope_kind: 'task', task_id: taskId },
 				signal
 			);
@@ -81,11 +85,12 @@ export function createTaskCostRead(http: Pick<GatewayHttpTransport, 'submit'>) {
 		}
 		let result: Record<string, unknown>;
 		try {
-			result = unwrapGatewayResult(reply, FALLBACK);
+			result = unwrap(reply, FALLBACK);
 		} catch (err) {
 			// A plain member is refused the cost read (`accounting/access.rs`): no cost view, not an outage.
 			// Decided by the structured code, never the message. The budget state is not served here, so none.
-			if (toAppError(err).code === 'not_authorized') return { scope: 'state', budget: null };
+			if ((err as Partial<AppError>).code === 'not_authorized')
+				return { scope: 'state', budget: null };
 			throw err;
 		}
 		return decodeTaskCost(result);

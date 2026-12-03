@@ -1,5 +1,5 @@
 import type { AppError } from '$lib/proto';
-import type { GatewayHttpTransport } from '$lib/platform/http/gateway-errors';
+import { unwrapGatewayResult, type GatewayHttpTransport } from '$lib/platform/http/gateway-errors';
 import { unavailableCall } from '$lib/platform/unavailable-api';
 import { newUuidV7 } from '$lib/platform/http/clock';
 import { readOperationId } from '$lib/platform/http/wire';
@@ -13,7 +13,6 @@ import {
 	type PendingIds
 } from './http-api-payloads';
 import { createWorkItemNotesHandlers } from './http-api-notes';
-import { createTaskCostRead } from './http-api-cost';
 import { createWorkItemTransport, orgBase } from './http-api-transport';
 import type { WorkItemsApi } from './api';
 import type {
@@ -443,7 +442,13 @@ export function createHttpWorkItemsApi({
 		merge: unavailableCall,
 		whyChoices: unavailableCall,
 		linkWhy: unavailableCall,
-		cost: createTaskCostRead(http),
+		// Loaded on use so the cost decoder stays out of the shell's first paint.
+		cost: async (organizationId, taskId, signal) =>
+			(await import('./http-api-cost')).createTaskCostRead(http, unwrapGatewayResult)(
+				organizationId,
+				taskId,
+				signal
+			),
 		setBudget: unavailableCall,
 		budgetAction: unavailableCall,
 		budgetOperation: unavailableCall

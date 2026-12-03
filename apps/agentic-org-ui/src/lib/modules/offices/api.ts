@@ -7,7 +7,7 @@ import type { AddProgress, Issued, OfficesOverview } from './types';
 /** The office flows beyond the connected office: add, approve, remove, rename, place and the outboxes. */
 export interface OfficesApi {
 	/** Whether this build can perform the call; a control for one that cannot is not shown. Absent: all can. */
-	supports?(method: 'invite' | 'removeOffice'): boolean;
+	supports?(method: 'addOnInstance' | 'invite' | 'removeOffice'): boolean;
 	overview(organizationId: string, signal?: AbortSignal): Promise<OfficesOverview>;
 
 	/** Approves a join with the check code typed at HQ. Rejects `code_mismatch` (with `triesLeft`) or `join_cancelled`. */
