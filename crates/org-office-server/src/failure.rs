@@ -42,12 +42,15 @@ pub(crate) fn fail(control: &mut Control, code: FailCode, message: &str) -> i32 
 }
 
 pub(crate) fn fail_with(control: &mut Control, error: &OfficeError) -> i32 {
-    log_causes(error);
-    // The host logs this message only, so it carries the causes (a path, the OS error) too; they
-    // never hold a key or a token, and the home folder is shown as `~` (TASK-333.79).
+    // The causes (a path, the OS error) go to stderr, the host's log, with the home folder shown
+    // as `~` (TASK-333.79). The failed event can reach a client, so it keeps `Display`, which
+    // never carries a path, SQL or a key.
     let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
-    let message = with_causes(error, home.as_deref().and_then(|h| h.to_str()));
-    fail(control, fail_code(error), &message)
+    eprintln!(
+        "agentic-org-office: {}",
+        with_causes(error, home.as_deref().and_then(|h| h.to_str()))
+    );
+    fail(control, fail_code(error), &error.to_string())
 }
 
 /// `error` and each cause behind it, `: `-joined, with every path that starts at `home` shown
