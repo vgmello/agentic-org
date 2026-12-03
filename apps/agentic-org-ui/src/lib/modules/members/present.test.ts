@@ -6,6 +6,7 @@ import {
 	headerPresence,
 	matchesOutcome,
 	outcomeText,
+	officePlace,
 	reportedText,
 	rowPresence,
 	startedByText,
@@ -84,8 +85,10 @@ describe('a requested turn is never called running', () => {
 		);
 		expect(durationFact({ startedAt: at, state: 'running' }, now)).toBe('running 2 min…');
 	});
-	it('never says "reported never reported"', () => {
-		expect(reportedText(undefined)).toBe('never reported');
+	it('invents no report time when the office sent none', () => {
+		expect(reportedText(undefined)).toBeUndefined();
+		expect(officePlace('HQ', undefined)).toBe('HQ');
+		expect(officePlace('HQ', '2026-11-18T09:01:30Z', now)).toBe('HQ · reported 30 s ago');
 		expect(reportedText('2026-11-18T09:01:30Z', now)).toBe('reported 30 s ago');
 	});
 });
