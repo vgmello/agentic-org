@@ -178,7 +178,6 @@ function buildProposalWire(proposal: HireProposal) {
 export function createHttpEmployeesApi(deps: {
 	http: GatewayHttpTransport;
 	orgApi: Pick<OrgApi, 'view'>;
-	session: () => { accountAdmin: boolean } | undefined;
 }): EmployeesApi {
 	async function readOrgView(organizationId: string): Promise<OrganizationView | undefined> {
 		try {

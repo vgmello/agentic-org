@@ -66,14 +66,23 @@ const WIRE: Record<string, PresenceId> = {
 export const decodePresence = (value: unknown): PresenceId | undefined =>
 	typeof value === 'string' && Object.hasOwn(WIRE, value) ? WIRE[value] : undefined;
 
-/** The presence route's directory cards as words by member id; a card without a known word is left out. */
-export function decodePresenceCards(members: unknown): Record<string, PresenceId> {
-	const words: Record<string, PresenceId> = {};
+/** Live facts by member id: the presence word, and the key of the task the agent's live turn serves. */
+export interface PresenceCards {
+	words: Record<string, PresenceId>;
+	tasks: Record<string, string>;
+}
+
+/** The presence route's directory cards; an unknown word or an absent/empty `current_task_id` is left out. */
+export function decodePresenceCards(members: unknown): PresenceCards {
+	const cards: PresenceCards = { words: {}, tasks: {} };
 	for (const card of asArr(members)) {
 		const r = asRec(card);
 		const id = asNonEmptyStr(r?.id);
+		if (!id) continue;
 		const presence = decodePresence(r?.presence);
-		if (id && presence) words[id] = presence;
+		const task = asNonEmptyStr(r?.current_task_id);
+		if (presence) cards.words[id] = presence;
+		if (task) cards.tasks[id] = task;
 	}
-	return words;
+	return cards;
 }

@@ -37,7 +37,18 @@ describe('presence words', () => {
 				{ presence: 'available' },
 				'junk'
 			])
-		).toEqual({ kai: 'working' });
+		).toEqual({ words: { kai: 'working' }, tasks: {} });
+	});
+
+	it('keeps a current task key only when present and non-empty', () => {
+		expect(
+			decodePresenceCards([
+				{ id: 'kai', presence: 'busy', current_task_id: 'T-A1' },
+				{ id: 'ana', presence: 'available' },
+				{ id: 'leo', presence: 'available', current_task_id: '' },
+				{ id: 'mia', presence: 'teleporting', current_task_id: 'T-A2' }
+			]).tasks
+		).toEqual({ kai: 'T-A1', mia: 'T-A2' });
 	});
 });
 

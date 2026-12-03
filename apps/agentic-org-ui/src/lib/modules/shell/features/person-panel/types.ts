@@ -20,7 +20,6 @@ export interface PersonPanelProfile {
 	isSelf: boolean;
 	presenceLabel?: string;
 	presenceTone?: PersonPanelPresenceTone;
-	currentTaskTitle?: string;
 	homeTeam?: { id: string; name: string };
 	profileHref: string;
 	workTabHref: string;
@@ -45,4 +44,6 @@ export interface PersonPanelDataSource {
 		memberId: string,
 		signal: AbortSignal
 	): Promise<PersonPanelLoadedData>;
+	/** The task the member's live turn serves (its key and link); reactive, read from the template. */
+	currentTask?(organizationId: string, memberId: string): { key: string; href: string } | undefined;
 }

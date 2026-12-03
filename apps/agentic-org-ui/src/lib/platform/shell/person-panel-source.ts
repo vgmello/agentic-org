@@ -1,4 +1,5 @@
 import { membersApi } from '$lib/modules/members/api';
+import { memberPresence } from '$lib/platform/auth/presence-api';
 import { PRESENCE, headerPresence, kindWord, presenceLabel } from '$lib/modules/members/present';
 import type { MemberProfile } from '$lib/modules/members/types';
 import { workItemsApi } from '$lib/modules/workitems/api';
@@ -63,7 +64,6 @@ function mapProfile(profile: MemberProfile, snapshot?: OrgSnapshot): PersonPanel
 		isSelf: profile.viewer.isSelf,
 		presenceLabel: presence ? presenceLabel(presence) : undefined,
 		presenceTone: presenceMeta ? presenceMeta.tone : undefined,
-		currentTaskTitle: profile.currentTask?.title,
 		homeTeam: profile.homeTeam
 			? { id: profile.homeTeam.id, name: profile.homeTeam.name }
 			: undefined,
@@ -219,6 +219,10 @@ export function createPersonPanelDataSource(
 					error: toAppError(err).message || 'Could not load profile.'
 				};
 			}
+		},
+		currentTask(organizationId, memberId) {
+			const key = memberPresence.tasks(organizationId)[memberId];
+			return key ? { key, href: taskHref(key) } : undefined;
 		}
 	};
 }

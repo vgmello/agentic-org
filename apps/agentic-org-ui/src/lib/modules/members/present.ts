@@ -40,13 +40,19 @@ export const PRESENCE: Record<PresenceId, { word: string; tone: PresenceTone }> 
 export const presenceLabel = (p: Presence): string =>
 	p.detail ? `${PRESENCE[p.id].word} ${p.detail}` : PRESENCE[p.id].word;
 
-/** The member with the office's live presence word when the presence feed has one (the session read's otherwise). */
-export function livePresence<T extends Pick<MemberRow, 'id' | 'presence'>>(
+/**
+ * The member with the office's live presence word when the presence feed has one (the session read's otherwise),
+ * and the current task key the feed reports.
+ */
+export function livePresence<T extends Pick<MemberRow, 'id' | 'presence' | 'currentTaskKey'>>(
 	m: T,
-	words: Readonly<Record<string, PresenceId>>
+	words: Readonly<Record<string, PresenceId>>,
+	tasks: Readonly<Record<string, string>>
 ): T {
 	const id = words[m.id];
-	return id && id !== m.presence?.id ? { ...m, presence: { id } } : m;
+	const currentTaskKey = tasks[m.id];
+	if ((!id || id === m.presence?.id) && currentTaskKey === m.currentTaskKey) return m;
+	return { ...m, ...(id ? { presence: { id } } : {}), currentTaskKey };
 }
 
 /** What a row shows: nothing when unknown (rows omit unknown pills, AC-IA08). */
@@ -93,7 +99,7 @@ export const OUTCOME_FILTERS = [
 ] as const;
 export type OutcomeFilter = (typeof OUTCOME_FILTERS)[number]['id'];
 
-const OPEN: TurnState[] = ['accepted', 'running', 'switching'];
+const OPEN: TurnState[] = ['accepted', 'running', 'switching', 'blocked', 'recovery_required'];
 export const isOpen = (t: Pick<Turn, 'state'>) => OPEN.includes(t.state);
 
 export function matchesOutcome(t: Turn, filter: OutcomeFilter): boolean {
