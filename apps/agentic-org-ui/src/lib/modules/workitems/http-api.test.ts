@@ -93,6 +93,9 @@ const HISTORY: [Record<string, unknown>, string, string, string?][] = [
 		'moved it from Blocked to Done',
 		'Shipped'
 	],
+	[{ type: 'status_changed', to: 'done' }, 'status', 'moved it to Done'],
+	[{ type: 'status_changed', from: 'todo' }, 'status', 'changed its status'],
+	[{ type: 'status_changed' }, 'status', 'changed its status'],
 	[
 		{
 			type: 'assignment_changed',
