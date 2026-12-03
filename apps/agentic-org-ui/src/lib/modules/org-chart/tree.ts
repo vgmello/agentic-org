@@ -113,13 +113,23 @@ export function initiallyCollapsed(tree: ReportingTree): string[] {
 		.map((n) => n.employee.id);
 }
 
+/** What keyboard navigation needs of a node: the outline's TreeNode and the canvas's nodes both fit. */
+export interface NavNode {
+	employee: { id: string };
+	children: NavNode[];
+	parentId?: string;
+}
+
 /** The nodes a person can reach now, in drawing order: a collapsed node's reports are skipped. */
-export function visibleOrder(tree: ReportingTree, collapsed: ReadonlySet<string>): TreeNode[] {
-	const out: TreeNode[] = [];
-	const walk = (nodes: TreeNode[]) => {
+export function visibleOrder<N extends NavNode>(
+	tree: { roots: N[] },
+	collapsed: ReadonlySet<string>
+): N[] {
+	const out: N[] = [];
+	const walk = (nodes: N[]) => {
 		for (const n of nodes) {
 			out.push(n);
-			if (!collapsed.has(n.employee.id)) walk(n.children);
+			if (!collapsed.has(n.employee.id)) walk(n.children as N[]);
 		}
 	};
 	walk(tree.roots);
