@@ -43,6 +43,8 @@ export interface ChatApi {
 	): () => void;
 	/** What became of a call whose answer was lost, by its change id (`msg.status`, CHAT-40). */
 	status(organizationId: string, changeId: string): Promise<ChatCallStatus>;
+	/** Whether the office can perform this call; absent means every call (the mock engine). */
+	supports?(method: ChatCall['method']): boolean;
 	/** Reports confirmed conversation withdrawals from shared Chat snapshots in this organization. */
 	subscribeConversationDenials?(organizationId: string, listener: (id: string) => void): () => void;
 }
@@ -116,6 +118,7 @@ export const chatApi: ChatApi = Object.freeze<ChatApi>({
 		signedInSession() ? gatewayChatApi.command(organizationId, call) : unavailableCall(),
 	status: (organizationId, changeId) =>
 		signedInSession() ? gatewayChatApi.status(organizationId, changeId) : unavailableCall(),
+	supports: (method) => gatewayChatApi.supports(method),
 	subscribeConversationDenials: (organizationId, listener) =>
 		signedInSession()
 			? gatewayChatApi.subscribeConversationDenials(organizationId, listener)

@@ -12,6 +12,7 @@
 	import { Label } from '$lib/components/ui/label';
 	import type { ChatMember } from '$lib/modules/messaging/engine';
 	import { channelName } from '$lib/modules/messaging/engine';
+	import { channelCandidates } from '$lib/modules/messaging/channel-edit';
 
 	/**
 	 * Add a channel (name and members), rename one, or choose who is in one (CHAT-2). The owner is always in a channel they
@@ -21,6 +22,7 @@
 		open = $bindable(false),
 		mode,
 		members,
+		viewer,
 		initialName = '',
 		initialMembers = [],
 		onsubmit,
@@ -30,6 +32,8 @@
 		returnFocus?: () => void;
 		mode: 'create' | 'rename' | 'members';
 		members: ChatMember[];
+		/** The signed-in member: already in the channel, so never offered. */
+		viewer?: string;
 		initialName?: string;
 		initialMembers?: string[];
 		onsubmit: (result: { name: string; members: string[] }) => Promise<void>;
@@ -55,7 +59,7 @@
 			? 'Give the channel a name with letters or numbers.'
 			: undefined
 	);
-	const choices = $derived(members.filter((m) => !m.former && !m.owner));
+	const choices = $derived(channelCandidates(members, viewer));
 	const title = $derived(
 		mode === 'create' ? 'Add a channel' : mode === 'rename' ? 'Rename channel' : 'Add people'
 	);

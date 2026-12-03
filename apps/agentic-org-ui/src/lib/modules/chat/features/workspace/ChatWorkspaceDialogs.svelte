@@ -126,6 +126,7 @@
 	bind:open={channelOpen}
 	mode={channelMode}
 	members={ctx.members}
+	viewer={ctx.actor}
 	initialName={channelMode === 'rename' ? (conversation?.name ?? '') : ''}
 	initialMembers={channelMode === 'members' ? (conversation?.members ?? []) : []}
 	onsubmit={channelSubmit}

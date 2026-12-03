@@ -11,6 +11,8 @@
 		type Conversation,
 		type MessageRows
 	} from '$lib/modules/messaging';
+	import { channelOps } from '$lib/modules/messaging/channel-edit';
+	import { chatApi } from '../../api';
 	import { MembersPanel, MessageRow, ThreadPanel } from '$lib/modules/messaging/ui';
 	import { followsWords, pendingToMessage } from '../../helpers';
 	import type { PendingMessage } from '../../types';
@@ -134,6 +136,7 @@
 		{ctx}
 		{chatState}
 		{officeRunning}
+		ops={channelOps(chatApi)}
 		projectName={(c) => followsWords(c, snapshot)}
 		onclose={onCloseMembers}
 		onmute={(id, mode) => actions.muteIn(conversation.id, id, mode)}
