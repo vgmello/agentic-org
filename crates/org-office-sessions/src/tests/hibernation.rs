@@ -1209,6 +1209,7 @@ fn task333_35_wake_resumes_across_restart_and_falls_back_fresh() {
         .id;
     let bin_dir = tempfile::tempdir().unwrap();
     let marker = bin_dir.path().join("refuse-resume");
+    let input_log = bin_dir.path().join("inputs.log");
     let script_path = bin_dir.path().join("fake-claude-resume");
     let rsid = "11111111-2222-4333-8444-666666666666";
     fs::write(
@@ -1219,9 +1220,11 @@ fn task333_35_wake_resumes_across_restart_and_falls_back_fresh() {
              echo '{{\"event\":\"ready\"}}'\n\
              echo '{{\"event\":\"session_started\",\"rsid\":\"{rsid}\"}}'\n\
              while IFS= read -r line; do\n\
+               printf '%s\\n' \"$line\" >> '{l}'\n\
                echo '{{\"event\":\"reply\",\"text\":\"ok\"}}'\n\
              done\n",
-            m = marker.display()
+            m = marker.display(),
+            l = input_log.display()
         ),
     )
     .unwrap();
@@ -1295,6 +1298,11 @@ fn task333_35_wake_resumes_across_restart_and_falls_back_fresh() {
         *observed.lock().unwrap(),
         vec![None, resumed.clone(), None, resumed, None]
     );
+    // The fresh relaunch carries the queued turn and the ADR-0044 fallback notice.
+    let inputs = fs::read_to_string(&input_log).unwrap();
+    let last = inputs.lines().last().unwrap();
+    assert!(last.contains("turn 4"), "{last}");
+    assert!(last.contains("could not be resumed"), "{last}");
     mgr.stop_all("test_done");
 }
 
