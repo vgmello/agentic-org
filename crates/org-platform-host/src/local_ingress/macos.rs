@@ -255,8 +255,8 @@ fn apply_install_as_root(spec: &InstallSpec) -> Result<(), PlatformError> {
         spec.ca_cert_pem.as_bytes(),
         0o644,
     )?;
-    run_checked(
-        "/usr/bin/security",
+    run_security_in_user_session(
+        lookup_uid_by_name(&spec.target_user),
         &[
             "add-trusted-cert",
             "-d",
@@ -312,10 +312,12 @@ fn apply_uninstall_as_root(spec: &UninstallSpec) -> Result<(), PlatformError> {
     remove_if_exists(Path::new(MACOS_SOCKET_PLIST_PATH))?;
     remove_if_exists(Path::new(MACOS_RESOLVER_PATH))?;
 
+    let target_uid = lookup_bridge_owner_uid(&spec.bridge_socket_path);
     if let Some(ca_pem) = installed_ca_cert_pem() {
-        let _ = Command::new("/usr/bin/security")
-            .args(["remove-trusted-cert", "-d", MACOS_CA_PEM_PATH])
-            .output();
+        let _ = run_security_in_user_session(
+            target_uid,
+            &["remove-trusted-cert", "-d", MACOS_CA_PEM_PATH],
+        );
         if let Some(sha1) = pem_cert_sha1_hex(&ca_pem) {
             let _ = Command::new("/usr/bin/security")
                 .args([
@@ -328,9 +330,10 @@ fn apply_uninstall_as_root(spec: &UninstallSpec) -> Result<(), PlatformError> {
         }
         remove_if_exists(Path::new(MACOS_CA_PEM_PATH))?;
     } else if Path::new(MACOS_CA_PEM_PATH).exists() {
-        let _ = Command::new("/usr/bin/security")
-            .args(["remove-trusted-cert", "-d", MACOS_CA_PEM_PATH])
-            .output();
+        let _ = run_security_in_user_session(
+            target_uid,
+            &["remove-trusted-cert", "-d", MACOS_CA_PEM_PATH],
+        );
         remove_if_exists(Path::new(MACOS_CA_PEM_PATH))?;
     }
     let _ = Command::new("/usr/bin/dscacheutil")
@@ -402,9 +405,49 @@ fn has_aqua_session() -> bool {
 fn launchctl_job_loaded(label: &str) -> bool {
     Command::new("/bin/launchctl")
         .args(["print", &format!("system/{label}")])
-        .status()
-        .map(|s| s.success())
+        .output()
+        .map(|o| o.status.success())
         .unwrap_or(false)
+}
+
+/// Runs `/usr/bin/security <args>` inside the target user's interactive Aqua session when elevated
+/// from `osascript` (whose detached root session has no GUI access, causing modern macOS
+/// `SecTrustSettingsSetTrustSettings` to deny trust-store updates with "no user interaction was
+/// possible"). When already in Aqua (e.g. `sudo` in Terminal), runs `/usr/bin/security` directly.
+fn run_security_in_user_session(
+    target_uid: Option<u32>,
+    args: &[&str],
+) -> Result<(), PlatformError> {
+    if !has_aqua_session() {
+        if let Some(uid) = target_uid {
+            let uid_str = uid.to_string();
+            let mut full_args = Vec::with_capacity(args.len() + 3);
+            full_args.push("asuser");
+            full_args.push(uid_str.as_str());
+            full_args.push("/usr/bin/security");
+            full_args.extend_from_slice(args);
+            return run_checked("/bin/launchctl", &full_args);
+        }
+    }
+    run_checked("/usr/bin/security", args)
+}
+
+fn lookup_uid_by_name(username: &str) -> Option<u32> {
+    let output = Command::new("/usr/bin/id")
+        .args(["-u", username])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    String::from_utf8_lossy(&output.stdout).trim().parse().ok()
+}
+
+fn lookup_bridge_owner_uid(bridge_socket_path: &Path) -> Option<u32> {
+    use std::os::unix::fs::MetadataExt;
+    let parent = bridge_socket_path.parent()?;
+    let uid = fs::symlink_metadata(parent).ok()?.uid();
+    (uid != 0).then_some(uid)
 }
 
 fn write_root_file(path: &Path, bytes: &[u8], mode: u32) -> Result<(), PlatformError> {
