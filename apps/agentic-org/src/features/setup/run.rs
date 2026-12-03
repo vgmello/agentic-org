@@ -144,7 +144,7 @@ fn run_non_interactive(
     {
         return Err(usage(
             "--port, --remote, --bind, --origin, --tls-cert, and --tls-key are not used with \
-             --config: the address and TLS settings are in the file",
+             --config: the address is in the file",
         ));
     }
     if flags.no_local_domain || flags.no_open {

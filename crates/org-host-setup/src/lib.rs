@@ -151,9 +151,10 @@ pub use request::{
 pub use wire::instance_office_home;
 
 /// Returns `true` when instance `name` already has a completed setup record on disk
-/// (`Service::Foreground` with a reserved instance ID, or `Service::Registered` with reserved
-/// instance ID, registered service, and created host registry). Strictly read-only: never
-/// creates directories, so it is safe to call before root refusal.
+/// (`Service::Foreground` with a reserved instance ID, `Service::Registered` with registered
+/// service and created host registry, or a reserved instance whose host has already created its
+/// `host-registry.created` marker via `agentic-org serve`). Strictly read-only: never creates
+/// directories, so it is safe to call before root refusal.
 pub fn instance_is_set_up(name: Option<&str>) -> bool {
     let Ok(base) = org_host::human::base_dir_readonly() else {
         return false;
@@ -166,7 +167,8 @@ pub fn instance_is_set_up(name: Option<&str>) -> bool {
 pub(crate) fn record_is_set_up(record: &org_host::instance::setup::Record) -> bool {
     record.instance_id.is_some()
         && (record.input.service == Service::Foreground
-            || (record.service_registered && record.registry_created))
+            || (record.service_registered && record.registry_created)
+            || record.input.root.join("host-registry.created").is_file())
 }
 
 #[cfg(all(feature = "test-support", debug_assertions))]
