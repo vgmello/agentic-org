@@ -18,7 +18,7 @@ use super::cli_context::{self, CliContext};
 use super::cli_session::{approve_on_wire, Target};
 use super::project_command::office_hello;
 use super::wire::registered;
-use org_host::cli_error::{refused_by, HostCliError};
+use crate::cli_error::{refused_by, HostCliError};
 use org_host::human::Wire;
 
 /// Help text for `agentic-org sign-in`.

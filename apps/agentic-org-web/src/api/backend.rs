@@ -171,6 +171,15 @@ impl ApiBackend for SessionApi {
             ["api", "v1", "instance", "tls"] if post => {
                 Route::EnableTls(self.caller_auth(request)?)
             }
+            ["api", "v1", "instance", "local-domain"] if get => {
+                Route::LocalDomainStatus(self.caller_auth(request)?)
+            }
+            ["api", "v1", "instance", "local-domain", "enable"] if post => {
+                Route::LocalDomainEnable(self.caller_auth(request)?)
+            }
+            ["api", "v1", "instance", "local-domain", "disable"] if post => {
+                Route::LocalDomainDisable(self.caller_auth(request)?)
+            }
             ["api", "v1", "session"] if get => Route::Session(self.caller_auth(request)?),
             ["api", "v1", "session", "sign-out"] if post => {
                 Route::SignOut(self.pair(request).map_err(|r| self.clear(r))?)
@@ -212,6 +221,9 @@ impl ApiBackend for SessionApi {
             | ["api", "v1", "instance"]
             | ["api", "v1", "instance", "auth", "enable"]
             | ["api", "v1", "instance", "tls"]
+            | ["api", "v1", "instance", "local-domain"]
+            | ["api", "v1", "instance", "local-domain", "enable"]
+            | ["api", "v1", "instance", "local-domain", "disable"]
             | ["api", "v1", "session", "sign-in"]
             | ["api", "v1", "links", "register"]
             | ["api", "v1", "links", "inspect"]
@@ -240,6 +252,21 @@ impl ApiBackend for SessionApi {
                 return instance_routes::prepare_auth_enable(peer, pair, bytes);
             }
             Route::EnableTls(caller) => return instance_routes::prepare_tls_enable(caller, bytes),
+            Route::LocalDomainStatus(caller) => {
+                empty().map(|()| Call::LocalDomainStatus(caller))?
+            }
+            Route::LocalDomainEnable(caller) => {
+                if !bytes.is_empty() {
+                    serde_json::from_slice::<EmptyBody>(bytes).map_err(|_| invalid())?;
+                }
+                Call::LocalDomainEnable(caller)
+            }
+            Route::LocalDomainDisable(caller) => {
+                if !bytes.is_empty() {
+                    serde_json::from_slice::<EmptyBody>(bytes).map_err(|_| invalid())?;
+                }
+                Call::LocalDomainDisable(caller)
+            }
             Route::Session(pair) => empty().map(|()| Call::Session(pair))?,
             Route::Organizations(pair) => empty().map(|()| Call::Organizations(pair))?,
             Route::OrgSnapshot(pair, org) => empty().map(|()| Call::OrgSnapshot(pair, org))?,
@@ -545,6 +572,15 @@ impl ApiBackend for SessionApi {
             }
             Call::EnableTls(caller, input) => {
                 instance_routes::execute_tls_enable(self, caller, input)
+            }
+            Call::LocalDomainStatus(caller) => {
+                instance_routes::execute_local_domain_status(self, caller)
+            }
+            Call::LocalDomainEnable(caller) => {
+                instance_routes::execute_local_domain_enable(self, caller)
+            }
+            Call::LocalDomainDisable(caller) => {
+                instance_routes::execute_local_domain_disable(self, caller)
             }
             Call::Account(call) => account_routes::execute(self, call),
             Call::OpenOrg(call) => open_routes::execute(self, call),

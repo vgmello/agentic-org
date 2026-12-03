@@ -347,10 +347,9 @@ pub fn create_organization_in_process(
 }
 
 pub fn web_supervisor_ended(host: &Host) -> bool {
-    host.web
-        .as_ref()
+    host.local_domain
+        .web_ended()
         .expect("the web process is supervised")
-        .ended()
 }
 
 pub fn watch_provisioning(host: &Host) -> impl Fn() -> bool {

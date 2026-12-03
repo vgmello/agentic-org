@@ -4,7 +4,8 @@ use org_host_control::ops::{TlsRefusal, TlsSetParams};
 use org_host_control::HostOpResult;
 use org_proto::{ApiError, ErrorCode};
 
-use super::store::{wall_ms, WebTls};
+use super::storage::wall_ms;
+use super::store::WebTls;
 use super::{check, Source};
 use crate::host_log::log;
 use crate::hostdb::journal::Attempt;

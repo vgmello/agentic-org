@@ -272,8 +272,8 @@
 				<span>{currentDecision.kindLabel}</span>
 				<span aria-hidden="true">·</span>
 				<span>{currentDecision.ageLabel}</span>
-				<span aria-hidden="true">·</span>
 				{#if currentDecision.projectId}
+					<span aria-hidden="true">·</span>
 					<a
 						href={resolve(
 							`/projects/${encodeURIComponent(currentDecision.projectId)}/work` as '/projects'
@@ -282,8 +282,6 @@
 					>
 						{currentDecision.projectName}
 					</a>
-				{:else}
-					<span>{currentDecision.projectName}</span>
 				{/if}
 			</div>
 
@@ -299,7 +297,9 @@
 				/>
 
 				<SpotlightRiskStrip
-					cells={[currentDecision.risk, currentDecision.impact, currentDecision.proof]}
+					cells={[currentDecision.risk, currentDecision.impact, currentDecision.proof].filter(
+						(c) => c !== undefined
+					)}
 				/>
 			{/if}
 

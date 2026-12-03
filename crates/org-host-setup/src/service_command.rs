@@ -10,7 +10,7 @@ use super::account::user_name;
 use super::output::fail;
 use super::report::{lingering_report, service_id};
 use super::wire::{connect, registered};
-use org_host::cli_error::HostCliError;
+use crate::cli_error::HostCliError;
 
 /// `agentic-org service start|stop|status`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]

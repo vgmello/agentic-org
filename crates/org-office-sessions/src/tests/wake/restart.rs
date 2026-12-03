@@ -15,24 +15,10 @@ done
 fn a_restart_mid_turn_recovers_the_agent_and_retries_its_wake_once() {
     let fx = WakeFixture::new(HANG_SCRIPT);
     let mgr = fx.make_manager(12, Duration::from_secs(3600), Duration::from_secs(2));
-    let wake = PendingWakeItem {
-        item_id: "dm-1".into(),
-        kind: WakeKind::Handoff,
-        sender_id: fx.agent_b.clone(),
-        sender_name: "Grace".into(),
-        sender_handle: None,
-        sender_relation: None,
-        sender_is_person: false,
-        conversation_id: Some("c1".into()),
-        source_id: "msg-1".into(),
-        summary: "Interrupted DM".into(),
-        attachment_ids: Vec::new(),
-        enqueued_at_ms: now_ms(),
-        session_affinity: None,
-        model_override: None,
-        effort_override: None,
-    };
-    assert_eq!(mgr.enqueue_wake(&fx.agent_a, wake), WakeOutcome::Started);
+    assert_eq!(
+        mgr.enqueue_wake(&fx.agent_a, interrupted_dm(&fx.agent_b)),
+        WakeOutcome::Started
+    );
     kill_mid_turn(&mgr, &fx.owner_id, &fx.agent_a);
     drop(mgr);
 
@@ -81,6 +67,117 @@ fn a_restart_mid_turn_recovers_the_agent_and_retries_its_wake_once() {
         WakeOutcome::Started
     );
     third.stop_all("test-end");
+}
+
+#[test]
+fn a_planned_restart_mid_turn_retries_its_wake_and_an_unproven_exit_shows_why() {
+    let fx = WakeFixture::new(HANG_SCRIPT);
+    let mgr = fx.make_manager(12, Duration::from_secs(3600), Duration::from_secs(2));
+    assert_eq!(
+        mgr.enqueue_wake(&fx.agent_a, interrupted_dm(&fx.agent_b)),
+        WakeOutcome::Started
+    );
+    assert!(wait_until(
+        || mgr
+            .inspect_session(&fx.owner_id, Some(&fx.agent_a))
+            .ok()
+            .is_some_and(|r| r.session.state == SessionState::Running),
+        Duration::from_secs(4)
+    ));
+    // A clean drain: the child is stopped and reaped, but its turn never finished.
+    mgr.shutdown("planned restart");
+    drop(mgr);
+
+    let blocked = fx.make_manager(12, Duration::from_secs(3600), Duration::from_secs(2));
+    blocked
+        .recover_on_startup_with(&FixedOracle(Ok(false)))
+        .unwrap();
+    let view = blocked
+        .inspect_session(&fx.owner_id, Some(&fx.agent_a))
+        .unwrap()
+        .session;
+    assert!(view.recovery_required);
+    assert!(
+        view.last_error
+            .is_some_and(|e| e.contains("could not be verified exited")),
+        "the session read shows why"
+    );
+    drop(blocked);
+
+    let after = fx.make_manager(12, Duration::from_secs(3600), Duration::from_secs(2));
+    after
+        .recover_on_startup_with(&FixedOracle(Ok(true)))
+        .unwrap();
+    assert_eq!(
+        after.process_due_wakes_for(&fx.agent_a),
+        WakeOutcome::Started
+    );
+    assert!(wait_until(
+        || fx.recorded.turns.lock().unwrap().len() >= 2,
+        Duration::from_secs(8)
+    ));
+    let turns = fx.recorded.turns.lock().unwrap().clone();
+    assert!(turns[1].contains("Interrupted DM"), "{turns:?}");
+    after.stop_all("test-end");
+}
+
+#[test]
+fn an_explicit_mid_turn_stop_is_not_rerun_after_a_restart() {
+    let fx = WakeFixture::new(HANG_SCRIPT);
+    let mgr = fx.make_manager(12, Duration::from_secs(3600), Duration::from_secs(2));
+    assert_eq!(
+        mgr.enqueue_wake(&fx.agent_a, interrupted_dm(&fx.agent_b)),
+        WakeOutcome::Started
+    );
+    assert!(wait_until(
+        || mgr
+            .inspect_session(&fx.owner_id, Some(&fx.agent_a))
+            .ok()
+            .is_some_and(|r| r.session.state == SessionState::Running),
+        Duration::from_secs(4)
+    ));
+    mgr.stop_session(&fx.agent_a, "owner stop").unwrap();
+    mgr.shutdown("host restart");
+    drop(mgr);
+
+    let after = fx.make_manager(12, Duration::from_secs(3600), Duration::from_secs(2));
+    after
+        .recover_on_startup_with(&FixedOracle(Ok(true)))
+        .unwrap();
+    assert_ne!(
+        after.process_due_wakes_for(&fx.agent_a),
+        WakeOutcome::Started
+    );
+    let view = after
+        .inspect_session(&fx.owner_id, Some(&fx.agent_a))
+        .unwrap()
+        .session;
+    assert!(
+        !view.recovery_required && view.pending_wake_count == 0,
+        "{view:?}"
+    );
+    assert_eq!(fx.recorded.turns.lock().unwrap().len(), 1);
+    after.stop_all("test-end");
+}
+
+fn interrupted_dm(sender: &str) -> PendingWakeItem {
+    PendingWakeItem {
+        item_id: "dm-1".into(),
+        kind: WakeKind::Handoff,
+        sender_id: sender.to_owned(),
+        sender_name: "Grace".into(),
+        sender_handle: None,
+        sender_relation: None,
+        sender_is_person: false,
+        conversation_id: Some("c1".into()),
+        source_id: "msg-1".into(),
+        summary: "Interrupted DM".into(),
+        attachment_ids: Vec::new(),
+        enqueued_at_ms: now_ms(),
+        session_affinity: None,
+        model_override: None,
+        effort_override: None,
+    }
 }
 
 /// The host dies mid-turn: the turn's durable record needs recovery, as when killed.

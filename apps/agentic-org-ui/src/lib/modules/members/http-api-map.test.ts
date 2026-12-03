@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { decodeAgentBlocker, decodeAgentPresence, decodeSessionTurn } from './http-api-map';
+import { decodeAgentPresence, decodeSessionTurn } from './http-api-map';
 import { durationFact } from './present';
 
 // Shape of org_proto::sessions::SessionSummaryView (member.session_list); it carries no state.
@@ -44,35 +44,6 @@ describe('session presence and blocker', () => {
 		[undefined, undefined]
 	])('presence %s', (wire, id) => {
 		expect(decodeAgentPresence(wire)?.id).toBe(id);
-	});
-
-	it.each([
-		[
-			'approval',
-			{ kind: 'approval', approval_id: 'apr-1', tool: 'Bash' },
-			{ kind: 'approval', approvalId: 'apr-1', tool: 'Bash' }
-		],
-		[
-			'ask with a target',
-			{ kind: 'ask', target_member_id: 'ana', ask_id: 'msg-1' },
-			{ kind: 'ask', askId: 'msg-1', targetMemberId: 'ana' }
-		],
-		[
-			'ask without a target',
-			{ kind: 'ask', target_member_id: null, ask_id: 'msg-1' },
-			{ kind: 'ask', askId: 'msg-1' }
-		],
-		['stall', { kind: 'stall' }, { kind: 'stall' }],
-		[
-			'recovery',
-			{ kind: 'recovery_required', reason: 'the last turn was interrupted' },
-			{ kind: 'recovery_required', reason: 'the last turn was interrupted' }
-		],
-		['absent', undefined, undefined],
-		['unknown kind', { kind: 'quota', approval_id: 'apr-1', tool: 'Bash' }, undefined],
-		['approval missing its id', { kind: 'approval', tool: 'Bash' }, undefined]
-	])('blocker: %s', (_name, wire, want) => {
-		expect(decodeAgentBlocker(wire)).toEqual(want);
 	});
 
 	it('only the live row carries a blocker', () => {

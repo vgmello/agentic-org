@@ -92,6 +92,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "org-host-control",
+ "org-local-ingress",
  "org-office-launch",
  "org-platform",
  "org-proto",
@@ -1761,13 +1762,14 @@ name = "org-host"
 version = "0.0.0"
 dependencies = [
  "argon2",
- "caseless",
  "hmac",
  "libc",
  "opentelemetry-otlp",
+ "org-host-auth",
  "org-host-control",
  "org-host-release",
  "org-host-tls",
+ "org-local-ingress",
  "org-observability",
  "org-observability-otel",
  "org-office-launch",
@@ -1780,11 +1782,26 @@ dependencies = [
  "proc-macro2",
  "reqwest",
  "ring",
+ "rustls",
  "serde",
  "serde_json",
  "sha2",
  "syn 2.0.119",
  "tempfile",
+ "zeroize",
+]
+
+[[package]]
+name = "org-host-auth"
+version = "0.0.0"
+dependencies = [
+ "argon2",
+ "caseless",
+ "org-platform",
+ "org-proto",
+ "ring",
+ "serde_json",
+ "sha2",
  "unicode-normalization",
  "zeroize",
 ]
@@ -1830,6 +1847,7 @@ dependencies = [
  "org-host-control",
  "org-host-setup",
  "org-host-sqlite",
+ "org-local-ingress",
  "org-office-launch",
  "org-platform",
  "org-platform-host",
@@ -1874,6 +1892,23 @@ dependencies = [
  "ring",
  "rustls",
  "serde_json",
+ "sha2",
+ "tempfile",
+ "time",
+ "x509-parser",
+ "zeroize",
+]
+
+[[package]]
+name = "org-local-ingress"
+version = "0.0.0"
+dependencies = [
+ "org-host-control",
+ "org-host-tls",
+ "org-socket",
+ "rcgen",
+ "ring",
+ "serde",
  "sha2",
  "tempfile",
  "time",
@@ -2099,6 +2134,8 @@ dependencies = [
  "org-platform",
  "security-framework",
  "security-framework-sys",
+ "serde",
+ "serde_json",
  "sha2",
  "tempfile",
 ]

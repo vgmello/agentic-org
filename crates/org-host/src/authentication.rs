@@ -549,4 +549,4 @@ mod browser;
 mod multi_person;
 #[cfg(test)]
 pub(crate) mod tests;
-mod touch_batch;
+use crate::sessions::touch_batch;

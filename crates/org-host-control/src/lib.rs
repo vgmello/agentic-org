@@ -58,6 +58,7 @@ pub mod browser_accounts;
 mod browser_auth;
 pub mod journal;
 pub mod listen;
+pub mod local_domain;
 pub mod ops;
 pub mod organization;
 pub mod pem;

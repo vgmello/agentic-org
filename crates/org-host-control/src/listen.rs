@@ -16,7 +16,7 @@
 //! check, not this module's.
 
 use std::fmt;
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv4Addr};
 use std::str::FromStr;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -175,6 +175,52 @@ impl ListenConfig {
 
     pub fn hsts(&self) -> Hsts {
         self.hsts
+    }
+
+    /// Canonical ADR-0046 Main HQ local domain address (`127.0.0.2`).
+    pub const LOCAL_DOMAIN_IP: Ipv4Addr = Ipv4Addr::new(127, 0, 0, 2);
+
+    /// Canonical ADR-0046 Main HQ local domain hostname (`agentic-org.internal`).
+    pub const LOCAL_DOMAIN_HOST: &'static str = "agentic-org.internal";
+
+    /// Constructs the canonical Tier-2 local-domain HTTPS [`ListenConfig`]
+    /// (`127.0.0.2:443`, `https://agentic-org.internal`).
+    pub fn local_domain(hsts: Hsts) -> Self {
+        let origin = ListenOrigin::parse("https://agentic-org.internal")
+            .expect("canonical local domain origin is valid");
+        Self {
+            address: IpAddr::V4(Self::LOCAL_DOMAIN_IP),
+            port: 443,
+            scheme: ListenMode::Https,
+            origin,
+            hsts,
+        }
+    }
+
+    /// Whether this listener is strictly the Tier-2 loopback local domain
+    /// (`https://agentic-org.internal` bound on `127.0.0.2:443`).
+    pub fn is_local_domain(&self) -> bool {
+        self.scheme == ListenMode::Https
+            && self.address == IpAddr::V4(Self::LOCAL_DOMAIN_IP)
+            && self.port == 443
+            && self.origin.port() == 443
+            && matches!(self.origin.host(), OriginHost::Domain(d) if d == Self::LOCAL_DOMAIN_HOST)
+    }
+
+    /// Single choke-point deciding whether local authless mode (ADR-0034 / ADR-0046) may be
+    /// active on this listener:
+    /// - `HttpLoopback` (`127.0.0.1` / `::1`) -> `true`
+    /// - `HttpPublished` with origin host strictly `127.0.0.1` -> `true`
+    /// - `Https` strictly on the loopback local domain (`127.0.0.2:443` / `agentic-org.internal`) -> `true`
+    /// - Any off-loopback or non-local-domain HTTPS listener -> `false` (fail closed).
+    pub fn allows_local_authless(&self) -> bool {
+        match self.scheme {
+            ListenMode::HttpLoopback => true,
+            ListenMode::HttpPublished => {
+                *self.origin.host() == OriginHost::Ipv4(Ipv4Addr::LOCALHOST)
+            }
+            ListenMode::Https => self.is_local_domain(),
+        }
     }
 
     /// The configuration as it is stored.

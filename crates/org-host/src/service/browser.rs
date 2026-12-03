@@ -17,11 +17,7 @@ impl Service {
     /// connection. Each `session.ended` push is written before the reply on the
     /// connection's one ordered writer, after the record's delete.
     pub(super) fn browser_op(&self, request: &Request, connection: &Arc<Connection>) -> bool {
-        use org_host_control::browser::{
-            BrowserAuthEnable, BrowserCliApprovalDecide, BrowserLocalSession, BrowserOfficeRestart,
-            BrowserOpenChannel, BrowserSessionGrant, BrowserTlsEnable, BrowserWebhookGrant,
-            BrowserWebhookOpenChannel, InstanceView,
-        };
+        use org_host_control::browser::InstanceView;
         if !is_browser_op(request) || connection.web_listen().is_none() {
             return false;
         }
@@ -43,6 +39,26 @@ impl Service {
             connection.send_response(not_authorized(request.id));
             return true;
         };
+        if self.dispatch_channel_or_admin_op(authentication, request, connection)
+            || self.dispatch_local_access_op(authentication, request, connection)
+            || multi_person::dispatch(self, authentication, request, connection)
+        {
+            return true;
+        }
+        browser_session_op(self, authentication, request, connection);
+        true
+    }
+
+    fn dispatch_channel_or_admin_op(
+        &self,
+        authentication: &Authentication,
+        request: &Request,
+        connection: &Arc<Connection>,
+    ) -> bool {
+        use org_host_control::browser::{
+            BrowserCliApprovalDecide, BrowserOfficeRestart, BrowserOpenChannel,
+            BrowserSessionGrant, BrowserWebhookGrant, BrowserWebhookOpenChannel,
+        };
         if request.is::<BrowserOpenChannel>() {
             self.open_browser_channel(authentication, request, connection);
         } else if request.is::<BrowserSessionGrant>() {
@@ -55,18 +71,31 @@ impl Service {
             office_ops::restart_browser_office(self, authentication, request, connection);
         } else if request.is::<BrowserCliApprovalDecide>() {
             self.decide_cli_approval(authentication, request, connection);
-        } else if request.is::<BrowserLocalSession>() {
-            local_access::handle_local_session(authentication, request, connection);
-        } else if request.is::<BrowserAuthEnable>() {
-            local_access::handle_auth_enable(self, authentication, request, connection);
-        } else if request.is::<BrowserTlsEnable>() {
-            local_access::handle_tls_enable(self, authentication, request, connection);
-        } else if multi_person::dispatch(self, authentication, request, connection) {
-            return true;
         } else {
-            browser_session_op(self, authentication, request, connection);
+            return false;
         }
         true
+    }
+
+    fn dispatch_local_access_op(
+        &self,
+        authentication: &Authentication,
+        request: &Request,
+        connection: &Arc<Connection>,
+    ) -> bool {
+        use org_host_control::browser::{BrowserAuthEnable, BrowserLocalSession, BrowserTlsEnable};
+        if request.is::<BrowserLocalSession>() {
+            local_access::handle_local_session(authentication, request, connection);
+            true
+        } else if request.is::<BrowserAuthEnable>() {
+            local_access::handle_auth_enable(self, authentication, request, connection);
+            true
+        } else if request.is::<BrowserTlsEnable>() {
+            local_access::handle_tls_enable(self, authentication, request, connection);
+            true
+        } else {
+            local_access::dispatch_browser_local_domain(self, authentication, request, connection)
+        }
     }
     fn open_browser_channel(
         &self,
@@ -212,6 +241,9 @@ fn is_browser_op(request: &Request) -> bool {
         BrowserWebhookGrant, BrowserWebhookOpenChannel, InstanceView, LinkRegister, SessionSignIn,
         SessionValidate,
     };
+    use org_host_control::local_domain::{
+        BrowserLocalDomainDisable, BrowserLocalDomainEnable, BrowserLocalDomainStatus,
+    };
     const METHODS: &[&str] = &[
         LinkRegister::METHOD,
         SessionSignIn::METHOD,
@@ -227,6 +259,9 @@ fn is_browser_op(request: &Request) -> bool {
         BrowserLocalSession::METHOD,
         BrowserAuthEnable::METHOD,
         BrowserTlsEnable::METHOD,
+        BrowserLocalDomainStatus::METHOD,
+        BrowserLocalDomainEnable::METHOD,
+        BrowserLocalDomainDisable::METHOD,
     ];
     METHODS.contains(&request.method.as_str()) || multi_person::is_multi_person_op(request)
 }

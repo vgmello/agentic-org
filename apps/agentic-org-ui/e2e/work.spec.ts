@@ -93,6 +93,22 @@ test('TASK-98.5: save a checklist with a Work create that stays in capture', asy
 	await expect(page.getByTestId('checklist-section')).toContainText('Confirm the attached steps');
 });
 
+test('TASK-374: closing a task by keyboard moves focus to the task title', async ({ page }) => {
+	const errors: string[] = [];
+	page.on('pageerror', (e) => errors.push(e.message));
+	await open(page, '/work/T-A40');
+	const statusSelect = page.getByTestId('detail-status-select');
+	await statusSelect.focus();
+	await statusSelect.selectOption('cancelled');
+	const closeDialog = page.getByRole('dialog', { name: 'Close T-A40' });
+	await closeDialog.getByRole('button', { name: 'Close item' }).focus();
+	await page.keyboard.press('Enter');
+	await expect(closeDialog).toBeHidden();
+	await expect(statusSelect).toHaveCount(0);
+	await expect(page.locator('#work-detail-heading')).toBeFocused();
+	expect(errors).toEqual([]);
+});
+
 test('TASK-371: label a task on create, then add and remove labels by keyboard', async ({
 	page
 }) => {
@@ -1537,4 +1553,38 @@ test('TASK-98.5: recover a refused comment after the Work detail remounts during
 	await expect(comments.getByText(text, { exact: true })).toHaveCount(1);
 	await expect(comments.getByText('expired.txt', { exact: true })).toHaveCount(1);
 	await expect(comments.getByText('kept.txt', { exact: true })).toHaveCount(1);
+});
+
+test('TASK-371: a blocked agent run links its tool approval to the Inbox item', async ({
+	page
+}) => {
+	const pageErrors: string[] = [];
+	page.on('pageerror', (e) => pageErrors.push(e.message));
+	const itemId = 'office-hq:tool_approval:kai:ap-1';
+	await open(page);
+	await page.evaluate(async (id) => {
+		const work =
+			(await import('/e2e/fakes/modules/workitems.ts')) as typeof import('./fakes/modules/workitems');
+		const inbox =
+			(await import('/e2e/fakes/modules/inbox.ts')) as typeof import('./fakes/modules/inbox');
+		const task = work.workItemsApi.task;
+		work.workItemsApi.task = async (orgId, ref) => ({
+			...(await task(orgId, ref)),
+			run: { text: 'Waiting on approval for Bash', inboxRef: id }
+		});
+		const list = inbox.inboxApi.list;
+		inbox.inboxApi.list = async (orgId) => {
+			const items = await list(orgId);
+			return [{ ...items[0], id, title: 'Kai requests approval to use Bash' }, ...items];
+		};
+	}, itemId);
+	await page.getByRole('link', { name: 'Open T-A44' }).click();
+	const run = page.getByTestId('task-run');
+	await expect(run).toContainText('Waiting on approval for Bash');
+	await run.getByRole('link', { name: 'Review in Inbox' }).click();
+	await expect(page).toHaveURL(`/inbox?item=${encodeURIComponent(itemId)}`);
+	await expect(page.locator('#triage-detail-heading')).toHaveText(
+		'Kai requests approval to use Bash'
+	);
+	expect(pageErrors).toEqual([]);
 });
