@@ -1570,11 +1570,7 @@ test('TASK-371: a blocked agent run links its tool approval to the Inbox item', 
 		const task = work.workItemsApi.task;
 		work.workItemsApi.task = async (orgId, ref) => ({
 			...(await task(orgId, ref)),
-			run: {
-				agent: { id: 'kai', name: 'Kai Lindqvist' },
-				state: 'blocked',
-				blocker: { kind: 'approval', tool: 'Bash', inboxItemId: id }
-			}
+			run: { text: 'Waiting on approval for Bash', inboxRef: id }
 		});
 		const list = inbox.inboxApi.list;
 		inbox.inboxApi.list = async (orgId) => {

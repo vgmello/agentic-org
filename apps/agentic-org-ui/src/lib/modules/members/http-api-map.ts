@@ -1,9 +1,8 @@
 import type { AppError, Member, OrgSnapshot, Team } from '$lib/proto';
 import { unwrapGatewayResult, type GatewayReply } from '$lib/platform/http/gateway-errors';
 import type { OrganizationView } from '$lib/platform/organizations/readers';
-import { asRec, asStr } from '$lib/platform/http/decode';
+import { decodeAgentBlocker } from '$lib/platform/workspace/agent-blocker';
 import type {
-	AgentBlocker,
 	EmployeeStatus,
 	MemberRow,
 	Placement,
@@ -126,32 +125,6 @@ const WIRE_PRESENCE: Record<string, PresenceId> = {
 export function decodeAgentPresence(value: unknown): Presence | undefined {
 	const id = typeof value === 'string' ? WIRE_PRESENCE[value] : undefined;
 	return id ? { id } : undefined;
-}
-
-/** A session read's `blocker`; absent, malformed or an unknown kind is ignored, never guessed. */
-export function decodeAgentBlocker(value: unknown): AgentBlocker | undefined {
-	const r = asRec(value);
-	switch (r?.kind) {
-		case 'ask': {
-			const askId = asStr(r.ask_id);
-			const target = asStr(r.target_member_id);
-			if (!askId) return undefined;
-			return { kind: 'ask', askId, ...(target ? { targetMemberId: target } : {}) };
-		}
-		case 'approval': {
-			const approvalId = asStr(r.approval_id);
-			const tool = asStr(r.tool);
-			return approvalId && tool ? { kind: 'approval', approvalId, tool } : undefined;
-		}
-		case 'stall':
-			return { kind: 'stall' };
-		case 'recovery_required': {
-			const reason = asStr(r.reason);
-			return reason === undefined ? undefined : { kind: 'recovery_required', reason };
-		}
-		default:
-			return undefined;
-	}
 }
 
 function readOptString(value: unknown): string | undefined {
