@@ -99,7 +99,7 @@ describe('CHAT-1 · the sidebar', () => {
 		);
 		expect(status).toMatchObject({
 			'Sam Okafor': 'working',
-			'Inês Duarte': 'asleep',
+			'Inês Duarte': 'available',
 			'Pax Moreau': 'paused',
 			'Avery Stone': undefined
 		});
@@ -125,11 +125,11 @@ describe('CHAT-1 · the sidebar', () => {
 });
 
 describe("CHAT-3 · DMs show each member's status", () => {
-	it('CHAT-3 · an unplaced presence reads Offline for an agent and none for a person', () => {
+	it('CHAT-3 · an agent without an office presence word shows none, never Offline', () => {
 		const s = fresh();
 		const row = (id: string) =>
 			sidebar({ ...s, presence: {} }, ctx).dms.find((d) => d.conversation.id === id)!;
-		expect(row('c-dm-sam').presence).toBe('offline');
+		expect(row('c-dm-sam').presence).toBeUndefined();
 		expect(row('c-dm-avery').presence).toBeUndefined();
 	});
 });

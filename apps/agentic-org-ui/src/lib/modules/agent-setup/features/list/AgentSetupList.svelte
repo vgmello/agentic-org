@@ -194,14 +194,14 @@
 							{#if agent.placement}
 								<!-- One line below 640 px, two from 640 px where it has its own column. -->
 								<p class="[overflow-wrap:anywhere]">
-									<span class="text-fg-secondary">{officeText(agent.placement)}</span><span
-										class="text-fg-muted min-[640px]:hidden"
-										aria-hidden="true">&nbsp;·&nbsp;</span
-									><span class="text-xs/5 text-fg-muted min-[640px]:block"
-										>{reported}{#if isStale(agent.placement.observedAt, now)}<span class="sr-only"
-												>, may be out of date</span
-											>{/if}</span
-									>
+									<span class="text-fg-secondary">{officeText(agent.placement)}</span
+									>{#if reported}<span class="text-fg-muted min-[640px]:hidden" aria-hidden="true"
+											>&nbsp;·&nbsp;</span
+										><span class="text-xs/5 text-fg-muted min-[640px]:block"
+											>{reported}{#if isStale(agent.placement.observedAt, now)}<span class="sr-only"
+													>, may be out of date</span
+												>{/if}</span
+										>{/if}
 								</p>
 							{:else}
 								<!-- Health carries the warning (amber, with the reason); the office cell says it in words only. -->
