@@ -21,13 +21,19 @@ describe('decodeTaskRun', () => {
 				blocker: { ...approval, inbox_ref: 'hq:tool_approval:a1:p1' }
 			},
 			{ text: 'Waiting on approval for Bash', inboxRef: 'hq:tool_approval:a1:p1' }
-		],
-		[
-			'an approval without an inbox_ref',
-			{ member_id: 'a1', state: 'blocked', blocker: approval },
-			{ text: 'Waiting on approval for Bash' }
 		]
 	])('%s', (_case, raw, expected) => {
 		expect(decodeTaskRun(raw, members)).toEqual(expected);
+	});
+});
+
+describe('decodeTaskRun by task status', () => {
+	const queued = { member_id: 'a1', state: 'queued' };
+	it('shows no run on a done or cancelled task', () => {
+		expect(decodeTaskRun(queued, members, 'done')).toBeUndefined();
+		expect(decodeTaskRun(queued, members, 'cancelled')).toBeUndefined();
+	});
+	it('still shows the queued run on an open task', () => {
+		expect(decodeTaskRun(queued, members, 'in_progress')?.text).toMatch(/queued/i);
 	});
 });

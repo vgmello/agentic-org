@@ -222,7 +222,10 @@
 				</div>
 			{:else}
 				<div class="mt-0.5 min-w-0 [&_a]:whitespace-normal" data-testid="message-body">
-					<Rich body={expanded ? message.body : long.shown} />{#if long.hidden > 0}
+					<Rich
+						body={expanded ? message.body : long.shown}
+						members={ctx.members}
+					/>{#if long.hidden > 0}
 						<button
 							type="button"
 							class="mt-1 text-sm/6 font-semibold text-brand-text hover:text-brand-text-strong"

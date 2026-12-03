@@ -199,7 +199,12 @@ export function createPersonPanelDataSource(
 			if (signal.aborted) throw abortException();
 			const ctx = getContext?.();
 			try {
-				const profile = await membersApi.profile(organizationId, memberId, signal);
+				const profile = await membersApi.profile(
+					organizationId,
+					memberId,
+					signal,
+					ctx?.snapshot?.members.find((m) => m.id === memberId)?.kind
+				);
 				if (signal.aborted) throw abortException();
 				const { openWork, totalOpenWork, openWorkUnavailable } = await resolveOpenWork(
 					organizationId,

@@ -109,7 +109,8 @@
 			revokeStagedPreviews(draftAttachments[key]);
 			delete draftAttachments[key];
 		}
-		if (!draft && staged.length) {
+		// lastDraft, not the draft prop: during teardown the parent's thread root may already be gone.
+		if (!lastDraft && staged.length) {
 			revokeStagedPreviews(staged);
 			staged = [];
 		}

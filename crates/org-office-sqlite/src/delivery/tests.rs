@@ -47,6 +47,7 @@ fn put_delivery_counter_persists_allocated_at_and_prunes_stale_allocations() {
         organization_repository_id: repo.clone(),
         state_branch: "org/state".into(),
         default_dod: None,
+        retired_handles: Vec::new(),
         meta: meta.clone(),
     })
     .expect("org");

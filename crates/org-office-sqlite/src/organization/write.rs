@@ -36,6 +36,7 @@ impl OrganizationWrite for SqliteTx {
             text(record.organization_repository_id.as_str()),
             text(&record.state_branch),
             default_dod_value(record.default_dod.as_ref()),
+            default_dod_value(Some(&record.retired_handles).filter(|h| !h.is_empty())),
         ];
         meta_values(&record.meta, &mut values)?;
         let columns = format!("{ORGANIZATION}, schema_version, {META}");

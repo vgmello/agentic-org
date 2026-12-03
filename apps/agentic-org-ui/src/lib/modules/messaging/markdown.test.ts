@@ -3,17 +3,48 @@ import { clean, inline, markdown, plain, safeHref, scanStats } from './markdown'
 
 describe('CHAT-14 · messages render Markdown with the safety rules', () => {
 	it('CHAT-14 · bold, italic, code, lists, quotes and fenced code', () => {
-		const blocks = markdown('**Done** and _checked_ with `cargo test`\n\n- one\n- two\n\n> quoted\n\n```\nlet x = 1;\n```');
+		const blocks = markdown(
+			'**Done** and _checked_ with `cargo test`\n\n- one\n- two\n\n> quoted\n\n```\nlet x = 1;\n```'
+		);
 		expect(blocks.map((b) => b.t)).toEqual(['p', 'ul', 'quote', 'code']);
-		expect(blocks[0]).toMatchObject({ inline: [{ t: 'bold' }, { t: 'text', text: ' and ' }, { t: 'italic' }, { t: 'text', text: ' with ' }, { t: 'code', text: 'cargo test' }] });
+		expect(blocks[0]).toMatchObject({
+			inline: [
+				{ t: 'bold' },
+				{ t: 'text', text: ' and ' },
+				{ t: 'italic' },
+				{ t: 'text', text: ' with ' },
+				{ t: 'code', text: 'cargo test' }
+			]
+		});
 		expect(blocks[1]).toMatchObject({ items: [expect.anything(), expect.anything()] });
 		expect(blocks[3]).toEqual({ t: 'code', text: 'let x = 1;' });
 	});
 	it('CHAT-14 · item numbers become chips', () => {
-		const wanted = ['ac-T-17', 'ac-B-15', 'chk-T-12', 'chk-B-7', 'REQ-14', 'AREA-7', 'ADR-0004', 'FEAT-0007', 'DEBT-0012', 'T-12', 'B-3'];
-		const refs = inline(`See ${wanted.join(', ')} but not ADR-4, T12, xT-12 or FEAT-7.`).filter((x) => x.t === 'chip');
+		const wanted = [
+			'ac-T-17',
+			'ac-B-15',
+			'chk-T-12',
+			'chk-B-7',
+			'REQ-14',
+			'AREA-7',
+			'ADR-0004',
+			'FEAT-0007',
+			'DEBT-0012',
+			'T-12',
+			'B-3'
+		];
+		const refs = inline(`See ${wanted.join(', ')} but not ADR-4, T12, xT-12 or FEAT-7.`).filter(
+			(x) => x.t === 'chip'
+		);
 		expect(refs).toEqual(wanted.map((ref) => ({ t: 'chip', ref })));
 		expect(inline('(ac-T-17) and ac-T-17.').filter((x) => x.t === 'chip')).toHaveLength(2);
+	});
+	it('CHAT-14 · only the real office task-key form becomes a new chip', () => {
+		const wanted = ['T-A293', 'T-AB7'];
+		const refs = inline(
+			`See ${wanted.join(', ')} but not T-a293, T-A, R-12, R-A12, T-IO1, T-A01, T-ABC7 or B-A42.`
+		).filter((x) => x.t === 'chip');
+		expect(refs).toEqual(wanted.map((ref) => ({ t: 'chip', ref })));
 	});
 	it('CHAT-14 · mentions are found and a handle inside an address is not one', () => {
 		expect(inline('hi @ada and @sam-2, mail a@b.com').filter((x) => x.t === 'mention')).toEqual([
@@ -23,8 +54,18 @@ describe('CHAT-14 · messages render Markdown with the safety rules', () => {
 	});
 	it('CHAT-14 · only http and https are links', () => {
 		expect(safeHref('https://example.com/a?b=1')).toBe('https://example.com/a?b=1');
-		for (const bad of ['javascript:alert(1)', 'data:text/html,<b>x', 'file:///etc/passwd', 'vbscript:x', '//evil.com', 'not a url']) expect(safeHref(bad)).toBeUndefined();
-		const x = inline('[click](javascript:alert(1)) and [ok](https://example.com) and https://example.org/x.');
+		for (const bad of [
+			'javascript:alert(1)',
+			'data:text/html,<b>x',
+			'file:///etc/passwd',
+			'vbscript:x',
+			'//evil.com',
+			'not a url'
+		])
+			expect(safeHref(bad)).toBeUndefined();
+		const x = inline(
+			'[click](javascript:alert(1)) and [ok](https://example.com) and https://example.org/x.'
+		);
 		expect(x.filter((i) => i.t === 'link')).toEqual([
 			{ t: 'link', href: 'https://example.com/', text: 'ok' },
 			{ t: 'link', href: 'https://example.org/x', text: 'https://example.org/x' }
@@ -41,15 +82,33 @@ describe('CHAT-14 · messages render Markdown with the safety rules', () => {
 		expect(clean('keep\ttabs\nand lines')).toBe('keep\ttabs\nand lines');
 	});
 	it('CHAT-14 · a link whose text is an address that is not where it goes says where it goes', () => {
-		const link = (md: string) => inline(md).find((x) => x.t === 'link') as { host?: string; text: string; href: string };
+		const link = (md: string) =>
+			inline(md).find((x) => x.t === 'link') as { host?: string; text: string; href: string };
 		expect(link('[https://bank.com](https://evil.example/x)').host).toBe('evil.example');
 		expect(link('[bank.com/login](https://evil.example)').host).toBe('evil.example');
 		expect(link('[the docs](https://example.com)').host).toBeUndefined();
 		expect(link('[example.com](https://www.example.com/a)').host).toBeUndefined();
 		expect(link('[https://www.example.com](https://example.com)').host).toBeUndefined();
 	});
-	const SHAPES = ['[', '**', '*a', '_a', '`', '[a](', '[a](http://x', 'http://', '@a', 'ac-T-', '[a]', '[a](b c', '**a*', '_a_a', '[a]('];
-	const sized = (shape: string, chars: number) => shape.repeat(Math.ceil(chars / shape.length)).slice(0, chars);
+	const SHAPES = [
+		'[',
+		'**',
+		'*a',
+		'_a',
+		'`',
+		'[a](',
+		'[a](http://x',
+		'http://',
+		'@a',
+		'ac-T-',
+		'[a]',
+		'[a](b c',
+		'**a*',
+		'_a_a',
+		'[a]('
+	];
+	const sized = (shape: string, chars: number) =>
+		shape.repeat(Math.ceil(chars / shape.length)).slice(0, chars);
 
 	it('CHAT-14 · adversarial lines under the 8 KiB cap are really scanned, and finish at once', () => {
 		// Openers with no closer, the worst case for a scanner. These lines are under MAX_LINE, so scan() runs on every one.
@@ -85,7 +144,10 @@ describe('CHAT-14 · messages render Markdown with the safety rules', () => {
 		for (const shape of SHAPES) {
 			const small = steps(sized(shape, 2000));
 			const large = steps(sized(shape, 8000));
-			expect(large, `shape ${shape}: ${small} steps for 2000 chars, ${large} for 8000`).toBeLessThanOrEqual(small * 4.5 + 20);
+			expect(
+				large,
+				`shape ${shape}: ${small} steps for 2000 chars, ${large} for 8000`
+			).toBeLessThanOrEqual(small * 4.5 + 20);
 			// And a flat ceiling per character, so a constant that grew would show too.
 			expect(large, `shape ${shape}`).toBeLessThanOrEqual(8000 * 8);
 		}
@@ -117,7 +179,9 @@ describe('CHAT-14 · messages render Markdown with the safety rules', () => {
 		expect(t('`a` and ``')).toEqual(['code', 'text']);
 		expect(t('[a](b c)')).toEqual(['text']);
 		expect(t('see http://x.io/a, then')).toEqual(['text', 'link', 'text']);
-		expect(inline('see http://x.io/a, then').find((x) => x.t === 'link')).toMatchObject({ text: 'http://x.io/a' });
+		expect(inline('see http://x.io/a, then').find((x) => x.t === 'link')).toMatchObject({
+			text: 'http://x.io/a'
+		});
 		expect(t('mail me@x.com @ada')).toEqual(['text', 'mention']);
 		expect(t('a\nb')).toEqual(['text', 'text', 'text']);
 	});

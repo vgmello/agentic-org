@@ -34,6 +34,7 @@ pub(super) fn seed_org<E: OrganizationEngine>(tx: &mut E::Tx) {
         organization_repository_id: id(REPO),
         state_branch: "org/state".into(),
         default_dod: None,
+        retired_handles: Vec::new(),
         meta: test_meta(),
     })
     .unwrap();
