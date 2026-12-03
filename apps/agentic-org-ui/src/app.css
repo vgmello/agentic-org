@@ -22,40 +22,20 @@
 }
 
 /*
- * Typography tokens, the same names and values as the v6 prototype (v6/styles/base.css).
- * Font choices are Inter (default) and Manrope, picked in Settings -> Appearance and applied as
- * html[data-font]. Manrope runs lighter, so it overrides the weights.
+ * Typography tokens, the same names and values as the v6 prototype (v6/styles/base.css), used by
+ * the page titles. Font choices are Inter (default) and Manrope, picked in Settings -> Appearance
+ * and applied as html[data-font]. Manrope runs lighter, so it overrides the display weight.
  */
 :root {
 	--font-sans-active: 'Inter Variable', sans-serif;
 	--fw-display: 600;
-	--fw-heading: 600;
-	--fw-kpi: 500;
-	--fw-item: 500;
-	--ls-body: 0em;
 	--ls-display: 0em;
-	--ls-kpi: 0em;
-	--fs-2xs: 0.6875rem;
-	--fs-xs: 0.75rem;
-	--fs-sm: 0.8125rem;
-	--fs-base: 0.875rem;
-	--fs-md: 0.9375rem;
-	--fs-lg: 1.25rem;
 	--fs-xl: clamp(1.5rem, 2.2vw, 1.875rem);
-	--fs-kpi: 2.125rem;
-	--ls-tight: 0em;
-	--ls-snug: 0.005em;
-	--ls-normal: 0.01em;
-	--ls-wide: 0.06em;
 }
 
 html[data-font='manrope'] {
 	--font-sans-active: 'Manrope', sans-serif;
 	--fw-display: 500;
-	--fw-heading: 500;
-	--fw-kpi: 350;
-	--fw-item: 500;
-	--ls-display: 0em;
 }
 
 :root {

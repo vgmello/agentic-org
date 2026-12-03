@@ -360,10 +360,23 @@ describe('font choices', () => {
 		applyUiAttributes(root as unknown as HTMLElement, 'ocean');
 		expect(root.dataset.font).toBe('inter');
 
-		uiPrefs.setFontStyle('manrope');
-		expect(uiPrefs.fontStyle).toBe('manrope');
-		uiPrefs.setFontStyle('comic' as never);
-		expect(uiPrefs.fontStyle).toBe('manrope');
-		uiPrefs.setFontStyle('inter');
+		const storage = memoryStorage();
+		const prevWindow = globalThis.window;
+		Object.defineProperty(globalThis, 'window', {
+			configurable: true,
+			value: { localStorage: storage }
+		});
+		try {
+			uiPrefs.setFontStyle('manrope');
+			expect(uiPrefs.fontStyle).toBe('manrope');
+			expect(storage.getItem(STORAGE_KEYS.fontStyle)).toBe('manrope');
+			uiPrefs.setFontStyle('comic' as never);
+			expect(uiPrefs.fontStyle).toBe('manrope');
+			expect(storage.getItem(STORAGE_KEYS.fontStyle)).toBe('manrope');
+			uiPrefs.setFontStyle('inter');
+			expect(storage.getItem(STORAGE_KEYS.fontStyle)).toBe('inter');
+		} finally {
+			Object.defineProperty(globalThis, 'window', { configurable: true, value: prevWindow });
+		}
 	});
 });

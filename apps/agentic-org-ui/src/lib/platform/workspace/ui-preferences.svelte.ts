@@ -331,7 +331,8 @@ class UiPreferencesStore {
 		// Persist explicit URL overrides.
 		const params = new SvelteURLSearchParams(search);
 		const urlTheme = normalizeUiTheme(params.get('theme'));
-		if (normalizeUiFontStyle(params.get('font'))) this.#save(STORAGE_KEYS.fontStyle, this.fontStyle);
+		if (normalizeUiFontStyle(params.get('font')))
+			this.#save(STORAGE_KEYS.fontStyle, this.fontStyle);
 		if (urlTheme) this.#save(STORAGE_KEYS.theme, this.theme);
 		this.syncDom();
 	}
