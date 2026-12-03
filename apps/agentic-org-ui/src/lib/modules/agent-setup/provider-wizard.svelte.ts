@@ -5,7 +5,7 @@
 //
 // Idempotency (docs/architecture/identity-and-idempotency.md): one command ID per user action, kept for every retry
 // of an unconfirmed submit. The office returns the created connection's id.
-// shortcut: the wire still requires client-chosen connection_id/default_profile_id; remove when the backend mints them (raised with @backend-lead).
+// shortcut: the wire still requires client-chosen connection_id/default_profile_id; remove when the backend mints them (TASK-421, raised with @backend-lead).
 //
 // Validation mirrors `check_provider_fields` in crates/org-office/src/organization/features/agent_lifecycle.rs.
 import { newId } from '$lib/modules/organization/commands';
@@ -65,13 +65,27 @@ const defaultDeps: ProviderWizardDeps = {
 // non-empty line, no control or invisible characters. Values are trimmed before sending, so only length and
 // characters are checked here.
 const MAX_TEXT_CHARS = 200;
+// isHidden is `char::is_control` (Cc: U+0000-001F, U+007F-009F) plus `org_docs::is_invisible_or_break`
+// (crates/org-docs/src/lib.rs). Keep the ranges identical to that function. U+200C-200F stay allowed:
+// emoji sequences (ZWJ) and Persian, Indic and mixed-direction text need them.
 const isHidden = (c: number) =>
 	c <= 0x1f ||
 	(c >= 0x7f && c <= 0x9f) ||
-	(c >= 0x200b && c <= 0x200f) ||
-	(c >= 0x2028 && c <= 0x202e) ||
+	c === 0x115f ||
+	c === 0x1160 ||
+	c === 0x180e ||
+	c === 0x200b ||
+	c === 0x2028 ||
+	c === 0x2029 ||
+	(c >= 0x202a && c <= 0x202e) ||
 	(c >= 0x2060 && c <= 0x2064) ||
-	c === 0xfeff;
+	(c >= 0x2066 && c <= 0x206f) ||
+	c === 0x3164 ||
+	c === 0xfeff ||
+	c === 0xffa0 ||
+	(c >= 0xfff9 && c <= 0xfffb) ||
+	(c >= 0xe0000 && c <= 0xe007f) ||
+	(c >= 0xe0100 && c <= 0xe01ef);
 const isLine = (text: string) => {
 	const chars = [...text];
 	return (
