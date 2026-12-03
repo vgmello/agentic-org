@@ -275,7 +275,7 @@ test('Command bar Cmd+K navigates cleanly and Ask Tess answers live questions wi
 	await expect(tessPanel).toContainText('Offline quick summary · Local data only');
 	await page.keyboard.press('Escape');
 	await expect(tessPanel).toBeHidden();
-	// TODO TASK-407: no caller passes TessPanel's onCloseRestoreFocus, so focus is not restored to the opener yet.
+	await expect(askButton).toBeFocused();
 
 	// Hire page retains its heading, document title and non-dialog form directly from Members.
 	await visit(page, '/teams/members');
