@@ -10,7 +10,7 @@
 	let {
 		cells
 	}: {
-		cells: readonly SpotlightDecision['impact'][];
+		cells: readonly NonNullable<SpotlightDecision['impact']>[];
 	} = $props();
 </script>
 
