@@ -1035,9 +1035,13 @@ function replaceWorkResults(html, focus) {
 /* Closing a task returns focus to the exact link that opened it: the card's title, or a subtask link on its parent
    card; a subtask opened from inside the panel falls back to its parent card */
 function workPanelOpener(root, id) {
-  const results = root.querySelector("#work-results");
-  if (!results || !id) return null;
+  if (!id) return null;
   const shown = (el) => el?.getClientRects().length;
+  const results = root.querySelector("#work-results");
+  if (!results) {
+    const chip = root.querySelector(`#assembly-layout [data-assembly-work="${CSS.escape(id)}"]`);
+    return shown(chip) ? chip : null;
+  }
   const exact = [...results.querySelectorAll(`[data-item="${CSS.escape(id)}"]`)].find(shown);
   if (exact) return exact;
   const { parent } = findWorkItem(id);
@@ -1118,8 +1122,11 @@ function workItemHref(item) {
   const currentRoute = route();
   const [page, entity, tab] = currentRoute;
   const scoped = scopedWorkType(currentRoute);
-  const path = scoped ? `#/${page}/${encodeURIComponent(entity)}${tab ? "/" + tab : ""}` : "#/work";
-  const params = scoped || page === "work" ? qs() : new URLSearchParams();
+  const activity = page === "activity" || (page === "projects" && tab === "activity");
+  const path = scoped || activity
+    ? `#/${page}${entity ? "/" + encodeURIComponent(entity) : ""}${tab ? "/" + tab : ""}`
+    : "#/work";
+  const params = scoped || activity || page === "work" ? qs() : new URLSearchParams();
   if (item) params.set("item", item);
   else params.delete("item");
   return params.size ? `${path}?${params}` : path;
@@ -1823,6 +1830,7 @@ export {
   teamWork,
   visibleWorkItems,
   workCommentPrefix,
+  workDetail,
   workGroups,
   workHref,
   workItemHref,

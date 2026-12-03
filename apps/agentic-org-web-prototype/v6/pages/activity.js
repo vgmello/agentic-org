@@ -1,8 +1,9 @@
 import { IN, M, OPEN, P, W, blockedOnOwner } from "../data.js";
 import { currentRelease, featureTasks, projectFeatures, releaseName, releaseTasks } from "../plan-data.js";
 import { own, route } from "../shell/router.js";
-import { S } from "../state.js";
+import { qs, S } from "../state.js";
 import { acts, av, displayCheckbox, esc, feed, hash, ic, iconWithTooltip, mlink, plural, projMembers, queueHeadline, showMenu, toast, unhandled } from "../ui.js";
+import { findWorkItem, workDetail, workItemHref } from "./work.js";
 
 const ACTIVITY_STAGES = [
   ["queue", "Queue"], ["agents", "Agents"], ["ci", "CI"], ["review", "Human review"], ["merged", "Merged"]
@@ -214,10 +215,11 @@ function assemblyChip(entry) {
   const title = esc(work.id + " · " + work.title + agentNote + pctNote + (review?.handled ? " · " + review.outcome : ""));
   const progAttrs = pct !== null ? ` data-progress="${pct}" style="--chip-pct:${pct}%"` : "";
   const chip = `class="assembly-chip" data-stage="${stage}" data-assembly-work="${esc(work.id)}"${progAttrs} title="${title}"`;
-  if (stage === "review" && review && !review.handled) return `<button ${chip} type="button" data-act="activity-review" data-id="${review.id}" aria-label="Review ${esc(work.id)}">${ic("flag", "ic14")}${esc(work.id)}</button>`;
-  const inner = assemblyChipInner(work, stage, pct);
+  const inner = stage === "review" && review && !review.handled
+    ? `${ic("flag", "ic14")}${esc(work.id)}`
+    : assemblyChipInner(work, stage, pct);
   if (work.sample) return `<span ${chip}>${inner}</span>`;
-  return `<a ${chip} href="#/projects/${work.proj}/work?item=${encodeURIComponent(work.id)}">${inner}</a>`;
+  return `<a ${chip} href="${esc(workItemHref(work.id))}" aria-haspopup="dialog">${inner}</a>`;
 }
 function releaseGates(projectIds) {
   return IN.filter((item) => own(RELEASE_GATES, item.id) && projectIds.includes(item.proj));
@@ -729,6 +731,11 @@ function activitySidebarPanelHtml(projectId) {
       </aside>`;
 }
 
+function activityWorkPanel() {
+  const { item, parent } = findWorkItem(qs().get("item"));
+  return item ? workDetail(item, parent) : "";
+}
+
 function pageActivity(projectId = null) {
   const scope = activityProject();
   const inScope = (record) => scope === "all" || record.proj === scope;
@@ -754,7 +761,7 @@ function pageActivity(projectId = null) {
       </div>
       ${activitySidebarPanelHtml(projectId)}
     </div>
-  </section>`;
+  </section>${activityWorkPanel()}`;
 }
 
 function activityFeedLayout(items, noProj) {
