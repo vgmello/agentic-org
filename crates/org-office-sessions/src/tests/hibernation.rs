@@ -1220,13 +1220,15 @@ fn task333_35_wake_resumes_across_restart_and_falls_back_fresh() {
     hibernate(&mgr);
     mgr.shutdown("host_restart");
     drop(mgr);
+    // A peer's home appearing while the office was down changes only masks (`TASK-333.75`).
+    office.ensure_private_home(&new_uuid_v7()).unwrap();
 
     // After the restart the next wake resumes the saved conversation.
     let mgr = manager();
     run(&mgr, 2);
     hibernate(&mgr);
 
-    // A changed launch spec (model, tools, sandbox or masks) starts fresh.
+    // A changed launch spec (instructions, model, tools or mounts) starts fresh.
     let mut saved = mgr
         .store()
         .take_resumable_session(&hr_id, "")
