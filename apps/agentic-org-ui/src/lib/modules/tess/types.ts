@@ -135,7 +135,7 @@ export interface TessActionProposal {
 	ctaLabel: string;
 	parameters: TessProposalParam[];
 	editHref?: string;
-	expectedRevision?: string;
+	expectedRevision?: number;
 	status: 'pending' | 'applying' | 'applied' | 'dismissed' | 'error';
 	errorMessage?: string;
 	receipt?: TessProposalReceipt;
@@ -148,12 +148,15 @@ export type TessUiBlock =
 	| { kind: 'navigation'; title?: string; items: TessEntityRow[] }
 	| { kind: 'follow_ups'; prompts: string[] };
 
+/** Mirrors `TessTurnOutcome` (crates/org-proto/src/tess.rs:518). */
+export type TessTurnOutcome = 'completed' | 'interrupted' | 'cancelled' | 'unknown';
+
 export type TessStreamEvent =
 	| { type: 'turn.started'; turnId: string }
 	| { type: 'tool.progress'; call: TessToolCall }
 	| { type: 'text.delta'; delta: string }
-	| { type: 'ui.block'; block: TessUiBlock }
-	| { type: 'turn.completed'; turnId?: string; followUps?: string[] }
+	| { type: 'ui.block'; blocks: TessUiBlock[] }
+	| { type: 'turn.done'; turnId: string; outcome: TessTurnOutcome; followUps: string[] }
 	| { type: 'turn.error'; message: string };
 
 export interface TessStreamHandlers {
@@ -187,7 +190,7 @@ export interface TessApi {
 	applyProposal(
 		organizationId: string,
 		proposalId: string,
-		ifMatch?: string
+		expectedRevision?: number
 	): Promise<TessProposalApplyResult>;
 	dismissProposal(organizationId: string, proposalId: string): Promise<boolean>;
 	resetSession(organizationId: string): Promise<boolean>;
