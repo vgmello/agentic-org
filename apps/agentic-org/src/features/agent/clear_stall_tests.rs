@@ -32,10 +32,9 @@ fn clear_stall_sends_member_and_command_id_and_reports_the_result() {
     let (method, params) = &transport.calls[0];
     assert_eq!(method, "member.session_clear_stall");
     assert_eq!(params["employee_id"], "@ada");
-    assert!(params["command_id"]
-        .as_str()
-        .unwrap()
-        .starts_with("clear-stall-"));
+    assert!(org_proto::is_uuid_v7(
+        params["command_id"].as_str().unwrap()
+    ));
     assert!(
         out.stderr.text().contains("Cleared"),
         "{}",

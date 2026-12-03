@@ -182,7 +182,7 @@ fn sessions_rpc(
 }
 
 /// Resolves an `@handle` or handle `employee_id` on session read RPCs (`member.session_list`,
-/// `member.session_inspect`, `member.session_grants`) and conversation carry-over RPCs to its
+/// `member.session_inspect`, `member.session_grants`, `member.session_clear_stall`) and conversation carry-over RPCs to its
 /// canonical employee UUIDv7.
 fn resolve_session_target_handle(request: &Request, shared: &Shared) -> Option<Request> {
     if !matches!(
@@ -192,6 +192,7 @@ fn resolve_session_target_handle(request: &Request, shared: &Shared) -> Option<R
             | "member.session_grants"
             | "member.conversation_export"
             | "member.conversation_import"
+            | "member.session_clear_stall"
     ) {
         return None;
     }

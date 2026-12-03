@@ -23,6 +23,7 @@ pub use org_command::{validate_input, Command, IfMatch, MutationPolicy};
 pub use registry::{catalogue_table, runtime_table, table};
 pub use runtime::binding::{api_refusal, Binding};
 pub use runtime::help::OPERATOR_HIRE_INSTANCE_HINT;
+pub use runtime::keys::try_new_uuid_v7;
 pub use runtime::office::{BoundOffice, WorkspaceConnector};
 pub use runtime::transport::{hint_for, OfficeTransport, Refusal, TransportOffice};
 

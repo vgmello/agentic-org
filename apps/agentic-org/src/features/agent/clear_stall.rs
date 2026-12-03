@@ -94,7 +94,7 @@ fn execute<T: OfficeTransport + ?Sized>(
     ctx: &mut ExecutionContext,
 ) -> Result<(), CliError> {
     let params = MemberSessionClearStallParams {
-        command_id: command_id(),
+        command_id: command_id()?,
         employee_id: member.to_owned(),
     };
     let raw_params =
@@ -114,12 +114,14 @@ fn execute<T: OfficeTransport + ?Sized>(
     Ok(())
 }
 
-/// A per-invocation command ID for the office's replay cache.
-fn command_id() -> String {
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos());
-    format!("clear-stall-{}-{nanos}", std::process::id())
+/// A per-invocation UUIDv7 command ID for the office's replay cache.
+fn command_id() -> Result<String, CliError> {
+    org_agent_cli::try_new_uuid_v7().ok_or_else(|| {
+        CliError::failed(
+            "cli::command_id",
+            "could not generate a command id".to_owned(),
+        )
+    })
 }
 
 #[cfg(test)]

@@ -1907,7 +1907,7 @@ fn task210_host_channel_agent_sessions_end_to_end_authorized_and_accurate_refusa
 
     // 1. Authorized owner succeeds on external_sessions (by UUIDv7 AND @handle), external_pending,
     //    and member.session_list (by UUIDv7 AND @handle).
-    for emp_ref in [w.ada.as_str(), "@ada"] {
+    for (n, emp_ref) in [w.ada.as_str(), "@ada"].into_iter().enumerate() {
         let res = call_as(
             &w.owner,
             MemberExternalSessions::METHOD,
@@ -1921,6 +1921,21 @@ fn task210_host_channel_agent_sessions_end_to_end_authorized_and_accurate_refusa
             json!({"employee_id": emp_ref}),
         );
         assert_eq!(list["result"]["employee_id"], w.ada, "{emp_ref}: {list}");
+
+        // `agentic-org agent clear-stall` sends the operator's `@handle` as-is with a UUIDv7
+        // command id; the real handler must resolve it, not answer `agent not found`.
+        let cleared = call_as(
+            &w.owner,
+            org_proto::sessions::MemberSessionClearStall::METHOD,
+            json!({
+                "employee_id": emp_ref,
+                "command_id": format!("0193a5c0-0000-7000-8000-00000000c1e{n}"),
+            }),
+        );
+        assert_eq!(
+            cleared["result"]["employee_id"], w.ada,
+            "{emp_ref}: {cleared}"
+        );
     }
     let pend = call_as(&w.owner, MemberExternalPending::METHOD, json!({}));
     assert_eq!(
