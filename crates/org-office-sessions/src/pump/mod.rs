@@ -391,14 +391,26 @@ pub(crate) struct PumpContext {
     pub carryover: Option<CarryoverDelivery>,
 }
 
-/// An imported conversation a run delivers in its opening turn (`TASK-391`).
+/// An imported conversation a run delivers as its opening turns, one part each, before any
+/// other turn (`TASK-391.1`).
 #[derive(Debug, Clone)]
 pub struct CarryoverDelivery {
-    /// SHA-256 of the record's document: only that record is cleared once delivered.
+    /// SHA-256 of the record's document: only that record advances or is cleared.
     pub digest: String,
-    /// The opening input it adds to the first turn, removed again if that turn is handed to
-    /// another session before it was sent.
-    pub opening: String,
+    /// The parts still to send, in order; the last one carries the launch's objective.
+    pub parts: std::collections::VecDeque<CarryoverPart>,
+}
+
+#[derive(Debug, Clone)]
+pub struct CarryoverPart {
+    /// The whole turn input.
+    pub text: String,
+    /// The objective this turn carries for replay and failover: the launch's on the last part,
+    /// none on the others, so the document itself is never replayed.
+    pub objective: String,
+    /// The record's progress once this part is written.
+    pub progress: crate::recovery::CarryoverProgress,
+    pub last: bool,
 }
 
 impl PumpContext {
@@ -417,8 +429,9 @@ enum ReaderMsg {
 struct PumpLoopState {
     /// Runtime stdin output not yet accepted by the pipe (`TASK-333.88`).
     outbox: outbox::Outbox,
-    /// The opening turn still carries the imported conversation; cleared once dispatched.
-    carryover_unsent: Option<CarryoverDelivery>,
+    /// Carry-over parts not yet dispatched: they run before every queued turn, and no steer or
+    /// mid-turn wake enters them.
+    carryover: Option<CarryoverDelivery>,
     out_framer: LineFramer,
     err_framer: LineFramer,
     pending_turns: Vec<QueuedTurn>,
@@ -470,7 +483,7 @@ impl PumpLoopState {
     fn new(oauth_refresh_attempted: bool) -> Self {
         Self {
             outbox: outbox::Outbox::default(),
-            carryover_unsent: None,
+            carryover: None,
             out_framer: LineFramer::new(),
             err_framer: LineFramer::new(),
             pending_turns: Vec::new(),
@@ -579,7 +592,7 @@ pub(crate) fn run_pump(
     let out_reader = spawn_pipe_reader(stdout, io_tx.clone(), false);
     let err_reader = spawn_pipe_reader(stderr, io_tx, true);
     let mut loop_state = PumpLoopState::new(ctx.oauth_refresh_attempted);
-    loop_state.carryover_unsent = ctx.carryover.take();
+    loop_state.carryover = ctx.carryover.take();
 
     apply_outputs(
         session.start(Instant::now()),

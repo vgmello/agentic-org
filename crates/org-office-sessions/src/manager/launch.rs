@@ -349,23 +349,25 @@ impl SessionManager {
             opts.force_fresh = true;
         }
         let planned = self.plan_session_launch(employee, params, opts)?;
-        let delivery = carryover.map(|(record, digest)| crate::pump::CarryoverDelivery {
-            digest,
-            opening: Self::carryover_opening(
-                record,
-                objective.len(),
-                planned.runtime.max_opening_bytes(),
-            ),
-        });
-        let objective = match &delivery {
-            Some(d) if objective.is_empty() => d.opening.clone(),
-            Some(d) => format!("{}\n\n{objective}", d.opening),
-            None => objective,
-        };
         let objective = prepend_fallback_notice(planned.fallback_notice.as_deref(), objective);
+        let delivery = carryover.and_then(|(record, digest, done)| {
+            Self::carryover_delivery(
+                record,
+                digest,
+                done,
+                &objective,
+                planned.runtime.max_opening_bytes(),
+            )
+        });
+        // The last carry-over part carries the objective.
+        let objective = if delivery.is_some() {
+            String::new()
+        } else {
+            objective
+        };
         let mut prepared = self.issue_and_spawn_launch(objective, attachment_ids, planned)?;
-        // The pump deletes it once the opening turn is fully written to the runtime, so a
-        // refused start or a failed write keeps it for the next session.
+        // The pump records each part once fully written to the runtime and deletes the record
+        // after the last, so a refused start or a failed write resumes in the next session.
         prepared.carryover = delivery;
         Ok(prepared)
     }

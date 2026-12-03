@@ -26,6 +26,70 @@ struct Fixture {
 }
 
 fn fixture(transcript: &[String]) -> Fixture {
+    fixture_with(transcript, FAKE_CLAUDE, None)
+}
+
+/// Claude, declaring another runtime's opening limit.
+struct Limited(org_agent_runtime_claude::ClaudeRuntime, usize);
+
+impl org_agent_runtime::AgentRuntime for Limited {
+    fn id(&self) -> org_agent_runtime::RuntimeId {
+        self.0.id()
+    }
+    fn binary_name(&self) -> &'static str {
+        self.0.binary_name()
+    }
+    fn capabilities(&self) -> org_agent_runtime::Capabilities {
+        self.0.capabilities()
+    }
+    fn plan_session(
+        &self,
+        spec: &org_agent_runtime::SessionSpec,
+        ctx: &org_agent_runtime::LaunchContext,
+    ) -> Result<(org_agent_runtime::LaunchPlan, Box<dyn org_agent_runtime::Session>), org_agent_runtime::PlanError> {
+        self.0.plan_session(spec, ctx)
+    }
+    fn plan_take_over(
+        &self,
+        spec: &org_agent_runtime::SessionSpec,
+        ctx: &org_agent_runtime::LaunchContext,
+        cols: u16,
+        rows: u16,
+    ) -> Result<org_agent_runtime::LaunchPlan, org_agent_runtime::PlanError> {
+        self.0.plan_take_over(spec, ctx, cols, rows)
+    }
+    fn plan_probe(
+        &self,
+        probe: org_agent_runtime::Probe,
+        ctx: &org_agent_runtime::ProbeContext,
+    ) -> Option<org_agent_runtime::ProbeRun> {
+        self.0.plan_probe(probe, ctx)
+    }
+    fn parse_probe(
+        &self,
+        probe: org_agent_runtime::Probe,
+        out: &org_agent_runtime::ProbeOutput,
+    ) -> org_agent_runtime::ProbeResult {
+        self.0.parse_probe(probe, out)
+    }
+    fn aliases(&self) -> &'static [&'static str] {
+        self.0.aliases()
+    }
+    fn host_profile(&self) -> org_agent_runtime::RuntimeHostProfile {
+        self.0.host_profile()
+    }
+    fn auth_env_var(&self, subscription_cli: bool, secret: &str) -> Option<&'static str> {
+        self.0.auth_env_var(subscription_cli, secret)
+    }
+    fn transcript_parser(&self) -> Option<&dyn org_agent_runtime::transcript::TranscriptParser> {
+        self.0.transcript_parser()
+    }
+    fn max_opening_bytes(&self) -> Option<usize> {
+        Some(self.1)
+    }
+}
+
+fn fixture_with(transcript: &[String], script: &str, max_opening: Option<usize>) -> Fixture {
     let _ = org_platform::process::harden_self();
     let office: Arc<Office> = Arc::new(Office::for_test(TestOffice::default()));
     let owner = office.owner_member_id().to_owned();
@@ -46,12 +110,14 @@ fn fixture(transcript: &[String]) -> Fixture {
     fs::create_dir_all(&projects).unwrap();
     fs::write(projects.join("sess-old.jsonl"), transcript.join("\n")).unwrap();
     let bin_dir = tempfile::tempdir().unwrap();
-    let fake_claude = write_fake_cli(bin_dir.path(), "claude", FAKE_CLAUDE);
+    let fake_claude = write_fake_cli(bin_dir.path(), "claude", script);
     let mut registry = RuntimeRegistry::production();
-    registry.register(
-        Arc::new(org_agent_runtime_claude::ClaudeRuntime::new()),
-        Some(fake_claude),
-    );
+    let claude = org_agent_runtime_claude::ClaudeRuntime::new();
+    let runtime: Arc<dyn org_agent_runtime::AgentRuntime> = match max_opening {
+        Some(max) => Arc::new(Limited(claude, max)),
+        None => Arc::new(claude),
+    };
+    registry.register(runtime, Some(fake_claude));
     let sock_dir = tempfile::tempdir().unwrap();
     let mut cfg = SessionManagerConfig::production(sock_dir.path().join("office.sock"));
     cfg.runtimes = registry;
@@ -319,4 +385,112 @@ fn exporting_a_busy_agent_pages_one_snapshot() {
     assert!(document.len() > 1024 * 1024);
     assert_eq!(crate::sha256_hex(document.as_bytes()), first.digest);
     assert!(!document.contains("written meanwhile"));
+}
+
+#[test]
+fn a_large_carryover_arrives_as_ordered_parts_once_and_resumes_after_a_restart() {
+    use org_agent_runtime::AgentRuntime as _;
+
+    let agy_limit = org_agent_runtime_acp::AgyRuntime::new()
+        .max_opening_bytes()
+        .unwrap();
+    let log = tempfile::tempdir().unwrap();
+    let received = log.path().join("turns");
+    // Answers every turn, logging each input line.
+    let script = format!(
+        r#"#!/bin/sh
+read init_line
+echo '{{"type":"control_response","response":{{"subtype":"success","request_id":"host-1","response":{{"agents":["ada-carry"],"current_permission_mode":"default","pid":1234,"version":"2.1.311"}}}}}}'
+echo '{{"type":"system","subtype":"init","session_id":"00000000-0000-0000-0000-000000000002","permissionMode":"default"}}'
+while IFS= read -r line; do
+  printf '%s\n' "$line" >> '{}'
+  echo '{{"type":"result","subtype":"success","is_error":false,"result":"OK"}}'
+done
+"#,
+        received.display()
+    );
+    let f = fixture_with(&[user("unused")], &script, Some(agy_limit));
+    let document = |tag: &str| {
+        let mut doc = format!("### summary\n{tag}-summary");
+        for i in 0..12 {
+            doc.push_str(&format!("\n\n### user\n{tag}-turn-{i:02} {}", "z".repeat(50 * 1024)));
+        }
+        doc
+    };
+    let record = |doc: String| crate::recovery::CarryoverRecord {
+        version: 1,
+        employee_id: f.agent.clone(),
+        imported_by_name: "Owner".into(),
+        imported_by_handle: None,
+        imported_by_relation: "owner".into(),
+        imported_at: "2026-12-03T00:00:00Z".into(),
+        document: doc,
+    };
+    // Starts a session and waits until the runtime has read the turn carrying `text`.
+    let run = |text: &str| {
+        f.manager
+            .start_session(
+                &f.owner,
+                &MemberSessionStartParams {
+                    command_id: new_uuid_v7(),
+                    employee_id: f.agent.clone(),
+                    instruction: Some(text.into()),
+                    workspace: None,
+                    resume_runtime_session_id: None,
+                    fresh: false,
+                    model: None,
+                    effort: None,
+                },
+            )
+            .expect("session started");
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while !fs::read_to_string(&received).is_ok_and(|t| t.contains(text)) {
+            assert!(Instant::now() < deadline, "{text} never arrived");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let _ = f.manager.stop_session(&f.agent, "next");
+    };
+    let turns = || -> Vec<String> {
+        let all = fs::read_to_string(&received).unwrap_or_default();
+        let _ = fs::remove_file(&received);
+        all.lines().map(str::to_owned).collect()
+    };
+
+    let first = document("a");
+    assert!(first.len() > 600 * 1024);
+    f.manager.store().write_carryover(&record(first)).unwrap();
+    run("final-instruction-391");
+    let sent = turns();
+    let n = sent.len();
+    assert!(n >= 5, "{n} turns");
+    for (i, turn) in sent.iter().enumerate() {
+        assert!(turn.contains(&format!("part {} of {n}", i + 1)), "turn {i}");
+        assert!(turn.len() <= 2 * agy_limit, "turn {i} is {} bytes", turn.len());
+    }
+    assert!(sent[0].contains("a-summary"));
+    assert!(sent[..n - 1].iter().all(|t| t.contains("Reply only OK until the last part")));
+    assert!(sent[n - 1].contains("Context complete; continue."));
+    assert_eq!(sent.concat().matches("final-instruction-391").count(), 1);
+    let order: Vec<usize> = (0..12)
+        .map(|i| sent.iter().position(|t| t.contains(&format!("a-turn-{i:02}"))).unwrap())
+        .collect();
+    assert!(order.windows(2).all(|w| w[0] <= w[1]));
+    assert!(!f.manager.store().has_carryover(&f.agent));
+
+    // A restart after two parts: the progress on disk, read by a fresh store, resumes the next.
+    let second = document("b");
+    let resume_at = second.find("### user\nb-turn-04").unwrap();
+    f.manager.store().write_carryover(&record(second.clone())).unwrap();
+    let digest = crate::sha256_hex(second.as_bytes());
+    crate::recovery::SessionStore::new(f.office.durable_root(), &f.office.info().office_id)
+        .advance_carryover(
+            &f.agent,
+            &digest,
+            crate::recovery::CarryoverProgress { parts: 2, bytes: resume_at as u64 },
+        );
+    run("after-restart");
+    let sent = turns();
+    assert!(sent[0].contains("part 3 of"), "{}", &sent[0][..200]);
+    assert!(sent[0].contains("b-turn-04") && !sent.concat().contains("b-turn-03"));
+    assert!(sent.last().unwrap().contains("after-restart"));
 }

@@ -104,7 +104,13 @@ fn run_big_turn(dir: &Path, script: &str, carryover: bool, during: impl FnOnce()
     let mut ctx = test_pump_ctx(dir, None, None);
     ctx.carryover = carryover.then(|| super::CarryoverDelivery {
         digest: crate::sha256_hex(b"earlier conversation"),
-        opening: String::new(),
+        parts: [super::CarryoverPart {
+            text: "x".repeat(LINE_TEXT_BYTES),
+            objective: String::new(),
+            progress: Default::default(),
+            last: true,
+        }]
+        .into(),
     });
     let (tx, rx) = mpsc::channel();
     assert!(queue_turn_with_attachments(

@@ -32,53 +32,110 @@ pub struct CarryoverRecord {
     pub document: String,
 }
 
+/// How much of a carry-over its parts already delivered (`TASK-391.1`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CarryoverProgress {
+    /// Parts written to a runtime.
+    pub parts: u32,
+    /// Document bytes those parts covered.
+    pub bytes: u64,
+}
+
+/// `carryover-progress.v1.json`: the progress of the record whose document hashes to `digest`.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProgressRecord {
+    digest: String,
+    parts: u32,
+    bytes: u64,
+}
+
+/// What this office process knows was delivered, per agent: the record's digest and how far.
+pub(super) type DeliveredCarryovers = std::collections::HashMap<String, (String, Delivered)>;
+
+#[derive(Debug)]
+pub(super) enum Delivered {
+    Upto(CarryoverProgress),
+    /// Every part was delivered but the record could not be deleted.
+    All,
+}
+
 impl SessionStore {
     pub fn carryover_path(&self, employee_id: &str) -> io::Result<PathBuf> {
         self.employee_file(employee_id, "carryover.v1.json")
     }
 
+    fn progress_path(&self, employee_id: &str) -> io::Result<PathBuf> {
+        self.employee_file(employee_id, "carryover-progress.v1.json")
+    }
+
     /// Whether `employee_id` has an undelivered carry-over waiting (a cheap `lstat`).
     pub fn has_carryover(&self, employee_id: &str) -> bool {
-        !self.delivered().contains_key(employee_id)
+        !matches!(self.delivered().get(employee_id), Some((_, Delivered::All)))
             && self
                 .carryover_path(employee_id)
                 .is_ok_and(|path| fs::symlink_metadata(path).is_ok())
     }
 
-    /// Atomically replaces `record.employee_id`'s pending carry-over.
+    /// Atomically replaces `record.employee_id`'s pending carry-over, with nothing delivered.
     pub fn write_carryover(&self, record: &CarryoverRecord) -> io::Result<()> {
         let mut delivered = self.delivered();
         let dir = self.employee_dir(&record.employee_id)?;
         ensure_owner_dirs_synced(&self.sessions_root, &dir)?;
         write_atomic_json(&self.carryover_path(&record.employee_id)?, record)?;
         delivered.remove(&record.employee_id);
+        let _ = fs::remove_file(self.progress_path(&record.employee_id)?);
         Ok(())
     }
 
-    /// `employee_id`'s undelivered carry-over and its document's digest. A record already
-    /// delivered whose delete failed is deleted now and never returned again.
+    /// `employee_id`'s undelivered carry-over, its document's digest and how much of it was
+    /// already delivered. A record fully delivered whose delete failed is deleted now and never
+    /// returned again.
     pub fn pending_carryover(
         &self,
         employee_id: &str,
-    ) -> io::Result<Option<(CarryoverRecord, String)>> {
+    ) -> io::Result<Option<(CarryoverRecord, String, CarryoverProgress)>> {
         let mut delivered = self.delivered();
         self.discard_abandoned_carryover_part(employee_id);
         let Some(record) = self.read_carryover(employee_id)? else {
             return Ok(None);
         };
         let digest = crate::sha256_hex(record.document.as_bytes());
-        if delivered.get(employee_id) != Some(&digest) {
-            return Ok(Some((record, digest)));
-        }
-        if self.remove_carryover(employee_id).is_ok() {
-            delivered.remove(employee_id);
-        }
-        Ok(None)
+        let progress = match delivered.get(employee_id) {
+            Some((known, Delivered::All)) if *known == digest => {
+                if self.remove_carryover(employee_id).is_ok() {
+                    delivered.remove(employee_id);
+                }
+                return Ok(None);
+            }
+            Some((known, Delivered::Upto(progress))) if *known == digest => *progress,
+            _ => self.read_progress(employee_id, &digest),
+        };
+        Ok(Some((record, digest, progress)))
     }
 
-    /// Deletes `employee_id`'s carry-over once delivered, only if it is still the record whose
-    /// document hashes to `digest`, so an import committed since the start read it is kept. A
-    /// failed delete is remembered so the record is not delivered twice (`TASK-391.1`).
+    /// Records that `progress` of the carry-over hashing to `digest` is delivered, so a later
+    /// start resumes after it (`TASK-391.1`). Kept in memory as well, so a failed write never
+    /// repeats a part while the office runs.
+    pub fn advance_carryover(&self, employee_id: &str, digest: &str, progress: CarryoverProgress) {
+        let mut delivered = self.delivered();
+        delivered.insert(
+            employee_id.to_owned(),
+            (digest.to_owned(), Delivered::Upto(progress)),
+        );
+        let saved = ProgressRecord {
+            digest: digest.to_owned(),
+            parts: progress.parts,
+            bytes: progress.bytes,
+        };
+        if let Ok(path) = self.progress_path(employee_id) {
+            let _ = write_atomic_json(&path, &saved);
+        }
+    }
+
+    /// Deletes `employee_id`'s carry-over once its last part is delivered, only if it is still
+    /// the record whose document hashes to `digest`, so an import committed since the start read
+    /// it is kept. A failed delete is remembered so the record is not delivered twice.
     pub fn clear_delivered_carryover(&self, employee_id: &str, digest: &str) {
         let mut delivered = self.delivered();
         let current = self
@@ -87,14 +144,31 @@ impl SessionStore {
         match current {
             Ok(None) => {}
             Ok(Some(current)) if current != digest => {}
-            _ if self.remove_carryover(employee_id).is_ok() => {}
+            _ if self.remove_carryover(employee_id).is_ok() => {
+                delivered.remove(employee_id);
+            }
             _ => {
-                delivered.insert(employee_id.to_owned(), digest.to_owned());
+                delivered.insert(employee_id.to_owned(), (digest.to_owned(), Delivered::All));
             }
         }
     }
 
-    fn delivered(&self) -> std::sync::MutexGuard<'_, std::collections::HashMap<String, String>> {
+    fn read_progress(&self, employee_id: &str, digest: &str) -> CarryoverProgress {
+        let saved = self
+            .progress_path(employee_id)
+            .and_then(org_platform::fs::open_nofollow_ro)
+            .ok()
+            .and_then(|file| serde_json::from_reader::<_, ProgressRecord>(file.take(4096)).ok());
+        match saved {
+            Some(saved) if saved.digest == digest => CarryoverProgress {
+                parts: saved.parts,
+                bytes: saved.bytes,
+            },
+            _ => CarryoverProgress::default(),
+        }
+    }
+
+    fn delivered(&self) -> std::sync::MutexGuard<'_, DeliveredCarryovers> {
         self.carryover_delivered
             .lock()
             .unwrap_or_else(|p| p.into_inner())
@@ -196,6 +270,7 @@ impl SessionStore {
     }
 
     fn remove_carryover(&self, employee_id: &str) -> io::Result<()> {
+        let _ = fs::remove_file(self.progress_path(employee_id)?);
         match fs::remove_file(self.carryover_path(employee_id)?) {
             Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
             _ => Ok(()),
