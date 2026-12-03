@@ -22,7 +22,7 @@
 		titleOf,
 		typingWords,
 		unreadIn,
-		withPresence,
+		withChatPresence,
 		type ChatMessage,
 		type ChatSnapshot,
 		type ChatView
@@ -60,7 +60,7 @@
 	let checkingLinkedThread = $state(false);
 	const ctx = $derived(chatContext(snapshot, { now, directory: chat?.directory }));
 	const cannotRun = $derived(chat?.cannot_run ?? []);
-	const chatState = $derived(chat && withPresence(chat.state, presence.words(organizationId)));
+	const chatState = $derived(chat && withChatPresence(chat.state, presence.words(organizationId)));
 	const rows = $derived(chat ? messageRows(chat.state, ctx) : undefined);
 	const bar = $derived(chatState ? sidebar(chatState, ctx) : undefined);
 	const officeRunning = $derived(chat?.office_running ?? true);

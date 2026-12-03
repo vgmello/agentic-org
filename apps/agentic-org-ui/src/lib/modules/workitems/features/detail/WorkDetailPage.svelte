@@ -41,6 +41,7 @@
 		titleError
 	} from '../../present';
 	import type { CloseAs, TaskDetail, TaskStatus } from '../../types';
+	import { runCarriesNeedsMe } from '../../task-run';
 	import WorkIcon from '../../components/WorkIcon.svelte';
 	import StatusBadge from '../../components/StatusBadge.svelte';
 	import BudgetChip from '../../components/BudgetChip.svelte';
@@ -306,7 +307,7 @@
 							{t.title}
 						</h2>
 
-						{#if t.needsMe}
+						{#if t.needsMe && !runCarriesNeedsMe(t.run, t.needsMe)}
 							<p class="text-sm/6 text-warning-text-strong" data-testid="detail-needs-me">
 								{t.needsMe.text}
 								{#if t.needsMe.inboxItemId}
@@ -319,7 +320,6 @@
 								{/if}
 							</p>
 						{/if}
-
 						{#if t.status === 'blocked' && t.blockedReason}
 							<p class="text-sm/6 text-danger-text" data-testid="detail-blocked-reason">
 								Blocked: {t.blockedReason}
