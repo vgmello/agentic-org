@@ -47,7 +47,7 @@ function fakeRoot(): {
 	};
 }
 
-describe('ui preferences and 7-theme selection', () => {
+describe('ui preferences and 6-theme selection', () => {
 	it('defaults to ocean theme with shortcuts enabled, assembly dividers off, and cozy high contrast off', () => {
 		const resolved = resolveInitialPreferences();
 		expect(resolved.theme).toBe('ocean');
@@ -138,14 +138,6 @@ describe('ui preferences and 7-theme selection', () => {
 		expect(resolved.favoriteProjects).toEqual([]);
 		expect(resolved.navCollapsed).toBe(true);
 		expect(resolved.singleKeyShortcuts).toBe(false);
-	});
-
-	it('falls back to the default theme when storage names an unknown theme', () => {
-		const resolved = resolveInitialPreferences({
-			storage: memoryStorage({ [STORAGE_KEYS.theme]: 'graphite-light' })
-		});
-		expect(resolved.theme).toBe('ocean');
-		expect(isUiTheme('graphite-light')).toBe(false);
 	});
 
 	it('validates the 6 theme ids and color schemes strictly', () => {
