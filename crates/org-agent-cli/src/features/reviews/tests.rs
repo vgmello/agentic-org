@@ -311,3 +311,24 @@ fn review_finding_and_verdict_support_attachments_and_structured_findings() {
         calls[0].1["findings"][0]["finding_id"].as_str().unwrap()
     ));
 }
+
+#[test]
+fn code_review_request_requires_fmt_and_clippy_checks() {
+    let reply = json!({ "review": sample_review(), "round": sample_round("warm", 1) });
+    let base = ["review", "request", "--title", "T", "--auto-assign"];
+    let (env, code, calls) = run(
+        StubTransport::new(reply.clone()),
+        &[&base[..], &["--checks", "fmt"]].concat(),
+    );
+    assert_ne!(code, 0, "{env}");
+    assert!(env.to_string().contains("`clippy`"), "{env}");
+    assert!(calls.is_empty());
+    let (env, code, calls) = run(
+        StubTransport::new(reply),
+        &[&base[..], &["--checks", "fmt", "--checks", "clippy"]].concat(),
+    );
+    assert_eq!(code, 0, "{env}");
+    assert!(calls[0].1["body_markdown"]
+        .as_str()
+        .is_some_and(|b| b.contains("Checks passed: fmt, clippy")));
+}

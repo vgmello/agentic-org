@@ -34,6 +34,9 @@ pub(super) const CUES: &[CommandCue] = &[
     ("review", "verdict", "submitting a reviewer verdict and optional atomic findings batch on the current round."),
 ];
 
+/// Local checks an agent must report before a code review opens.
+const REQUIRED_CHECKS: [&str; 2] = ["fmt", "clippy"];
+
 pub(super) fn write_review_request<T: OfficeTransport + ?Sized>(
     transport: &mut T,
     request: &Request,
@@ -46,12 +49,26 @@ pub(super) fn write_review_request<T: OfficeTransport + ?Sized>(
         .unwrap_or(ReviewTargetKind::Code);
     let (session_mode, _) = parse_session_mode(i)?;
     let routing = parse_routing(i, false)?;
+    let mut body_markdown = opt_string(i, "body").unwrap_or_default();
+    if target_kind == ReviewTargetKind::Code {
+        let checks = opt_str_list(i, "checks").unwrap_or_default();
+        if let Some(missing) = REQUIRED_CHECKS
+            .iter()
+            .find(|c| !checks.iter().any(|x| x == *c))
+        {
+            return Err(invalid(
+                format!("code review request is missing the `{missing}` check."),
+                "Run cargo fmt --check and cargo clippy, then pass --checks fmt --checks clippy.",
+            ));
+        }
+        body_markdown.push_str(&format!("\n\nChecks passed: {}", checks.join(", ")));
+    }
     let params = ReviewRequestParams {
         command_id,
         review_id: entity_id(request, None, "review-request")?,
         target_kind,
         title: require_str(i, "title")?.to_owned(),
-        body_markdown: opt_string(i, "body").unwrap_or_default(),
+        body_markdown,
         kind_slug: opt_string(i, "kind").unwrap_or_else(|| "code-review".to_owned()),
         category_slug: opt_string(i, "category"),
         project_id: opt_string(i, "project_id"),
