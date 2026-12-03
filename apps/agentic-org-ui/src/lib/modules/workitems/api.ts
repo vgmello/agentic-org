@@ -200,7 +200,7 @@ export interface WorkItemsApi {
 	linkWhy(organizationId: string, taskId: string, documentId: string): Promise<void>;
 
 	/** The Cost and time block: amounts for the owner or project manager, the budget state for everyone else. */
-	cost(organizationId: string, taskId: string): Promise<TaskCost>;
+	cost(organizationId: string, taskId: string, signal?: AbortSignal): Promise<TaskCost>;
 	/** Sets or changes the task's lifetime limit: a positive integer in `unit`. Idempotent on `operationId`. */
 	setBudget(
 		organizationId: string,
@@ -287,7 +287,7 @@ export const workItemsApi: WorkItemsApi = Object.freeze<WorkItemsApi>({
 	merge: unavailableCall,
 	whyChoices: unavailableCall,
 	linkWhy: unavailableCall,
-	cost: unavailableCall,
+	cost: guarded('cost'),
 	setBudget: unavailableCall,
 	budgetAction: unavailableCall,
 	budgetOperation: unavailableCall

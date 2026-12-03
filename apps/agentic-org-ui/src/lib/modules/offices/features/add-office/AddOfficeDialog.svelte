@@ -32,6 +32,7 @@
 		open = $bindable(false),
 		organizationId,
 		canAddOnInstance,
+		canInvite,
 		resume,
 		onchanged,
 		onCloseAutoFocus
@@ -40,6 +41,8 @@
 		organizationId: string;
 		/** Only an owner who is also the administrator is offered On this instance (OFC-7). */
 		canAddOnInstance: boolean;
+		/** Only HQ's owner is offered Invite another machine, and only where the API can issue one. */
+		canInvite: boolean;
 		/** A waiting add whose pending row was chosen: open on its Waiting state. */
 		resume?: PendingAdd | undefined;
 		onchanged: () => void | Promise<void>;
@@ -87,7 +90,7 @@
 			name = '';
 			operationId = undefined;
 			stage = 'form';
-			where = canAddOnInstance ? 'instance' : 'machine';
+			where = canAddOnInstance || !canInvite ? 'instance' : 'machine';
 		}
 		// Stage may transition from a non-form branch (invitation/refused/failed/unchecked) back to the form;
 		// focus the office name input after the DOM flushes so Bits UI does not focus an unmounting node.
@@ -260,9 +263,11 @@
 				<Button type="button" variant="outline" class={mobileButton} onclick={() => (open = false)}
 					>Close</Button
 				>
-				<Button type="button" class={mobileButton} onclick={inviteInstead}
-					>Invite another machine</Button
-				>
+				{#if canInvite}
+					<Button type="button" class={mobileButton} onclick={inviteInstead}
+						>Invite another machine</Button
+					>
+				{/if}
 			</DialogFooter>
 		{:else if stage === 'unchecked'}
 			<p
@@ -339,23 +344,25 @@
 								></span
 							>
 						</label>
-						<label
-							class="flex min-h-9 items-start gap-x-3 text-sm/6 text-fg-secondary max-[639px]:min-h-11"
-						>
-							<input
-								type="radio"
-								name="where"
-								value="machine"
-								bind:group={where}
-								class="mt-1.5 size-4 accent-primary"
-							/>
-							<span
-								><span class="block font-medium text-fg">On another machine</span><span
-									class="block text-xs/5 text-fg-muted"
-									>An invitation you send to it. You approve the join here.</span
-								></span
+						{#if canInvite}
+							<label
+								class="flex min-h-9 items-start gap-x-3 text-sm/6 text-fg-secondary max-[639px]:min-h-11"
 							>
-						</label>
+								<input
+									type="radio"
+									name="where"
+									value="machine"
+									bind:group={where}
+									class="mt-1.5 size-4 accent-primary"
+								/>
+								<span
+									><span class="block font-medium text-fg">On another machine</span><span
+										class="block text-xs/5 text-fg-muted"
+										>An invitation you send to it. You approve the join here.</span
+									></span
+								>
+							</label>
+						{/if}
 					</fieldset>
 				{/if}
 
