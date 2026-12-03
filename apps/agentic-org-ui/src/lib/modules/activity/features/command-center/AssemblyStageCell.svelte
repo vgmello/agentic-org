@@ -46,7 +46,7 @@
 							>
 								<span class="chip-bar-fill" style:width="{chip.progressPct}%"></span>
 							</span>
-							<span class="chip-pct">{chip.progressPct}%</span>
+							<span class="chip-pct" aria-hidden="true">{chip.progressPct}%</span>
 						</span>
 					{/if}
 				</a>

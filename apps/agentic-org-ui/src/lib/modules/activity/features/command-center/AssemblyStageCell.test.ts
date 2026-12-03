@@ -28,7 +28,7 @@ describe('AssemblyStageCell progress', () => {
 		expect(body).toContain('aria-valuemax="100"');
 		expect(body).toContain('aria-valuenow="75"');
 		expect(body).toContain('width: 75%');
-		expect(body).toContain('75%</span>');
+		expect(body).toMatch(/<span class="[^"]*chip-pct[^"]*" aria-hidden="true">75%<\/span>/);
 		expect(body).toContain('>A</span>');
 		expect(body).toContain('Ada');
 	});
