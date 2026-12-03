@@ -13,6 +13,7 @@
 	import { toAppError } from '$lib/proto';
 	import type { Member, OfficeInfo, OrgSnapshot } from '$lib/proto';
 	import { officesApi } from '../../api';
+	import { officeOps } from '../../ops';
 	import type {
 		Invitation,
 		Issued,
@@ -224,7 +225,7 @@
 	{sample}
 	here={detailsFor?.id === hereId}
 	details={detailsFor ? detailsOf(detailsFor.id) : undefined}
-	onrename={detailsFor && overview
+	onrename={officeOps(officesApi).rename && detailsFor && overview
 		? async (name) => {
 				await officesApi.renameOffice(orgId, detailsFor.id, name);
 				await reload();

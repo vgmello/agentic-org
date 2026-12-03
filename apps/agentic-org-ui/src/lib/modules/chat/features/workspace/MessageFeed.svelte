@@ -77,7 +77,7 @@
 		undelivered: Snippet;
 		officeRunning?: boolean;
 		onjoin: () => Promise<void>;
-		onrequest: () => Promise<void>;
+		onrequest?: () => Promise<void>;
 		onopenthread: (message: ChatMessage, opener: HTMLElement) => void;
 		onScrollStateChange?: (state: FeedScrollState) => void;
 	} = $props();

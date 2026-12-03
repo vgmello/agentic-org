@@ -8,13 +8,19 @@ export interface ChannelOps {
 	archive: boolean;
 	addMember: boolean;
 	removeMember: boolean;
+	pin: boolean;
+	handBack: boolean;
+	requestInvitation: boolean;
 }
 
 export const ALL_CHANNEL_OPS: ChannelOps = {
 	rename: true,
 	archive: true,
 	addMember: true,
-	removeMember: true
+	removeMember: true,
+	pin: true,
+	handBack: true,
+	requestInvitation: true
 };
 
 /** The fail-safe default: a caller that does not say what is supported gets no channel controls. */
@@ -22,7 +28,10 @@ export const NO_CHANNEL_OPS: ChannelOps = {
 	rename: false,
 	archive: false,
 	addMember: false,
-	removeMember: false
+	removeMember: false,
+	pin: false,
+	handBack: false,
+	requestInvitation: false
 };
 
 /** An API that does not say what it supports (the e2e mock engine) supports everything. */
@@ -33,7 +42,10 @@ export const channelOps = (api: Pick<ChatApi, 'supports'>): ChannelOps => {
 		rename: can('channel.rename'),
 		archive: can('channel.archive'),
 		addMember: can('channel.add_member'),
-		removeMember: can('channel.remove_member')
+		removeMember: can('channel.remove_member'),
+		pin: can('chat.pin'),
+		handBack: can('chat.hand_back'),
+		requestInvitation: can('channel.request_invitation')
 	};
 };
 

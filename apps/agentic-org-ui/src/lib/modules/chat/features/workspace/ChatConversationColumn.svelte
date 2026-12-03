@@ -25,6 +25,8 @@
 		type Sidebar
 	} from '$lib/modules/messaging';
 	import { Composer, MessageRow } from '$lib/modules/messaging/ui';
+	import { channelOps } from '$lib/modules/messaging/channel-edit';
+	import { chatApi } from '../../api';
 	import { pendingToMessage } from '../../helpers';
 	import type { PendingMessage } from '../../types';
 	import { jumpToLatestMessage, type FeedScrollState } from './chat-scroll';
@@ -33,6 +35,8 @@
 	import ChatMessageLinkNotice from './ChatMessageLinkNotice.svelte';
 	import ConversationHeader from './ConversationHeader.svelte';
 	import MessageFeed from './MessageFeed.svelte';
+
+	const chatOps = channelOps(chatApi);
 
 	let {
 		conversationEl = $bindable<HTMLElement | undefined>(),
@@ -215,10 +219,10 @@
 		onthread={onOpenThread}
 		onturn={actions.turn}
 		onmute={actions.mute}
-		onpin={actions.pin}
+		onpin={chatOps.pin ? actions.pin : undefined}
 		onanswer={actions.answer}
 		onaccept={actions.accept}
-		onhandback={actions.handBack}
+		onhandback={chatOps.handBack ? actions.handBack : undefined}
 		onwithdraw={actions.withdraw}
 		onopen={extra.open ? onOpenMessage : undefined}
 	/>
@@ -302,7 +306,9 @@
 		onopenthread={onOpenThread}
 		{officeRunning}
 		onjoin={() => dialogs?.browseJoin(conversation!.id) ?? Promise.resolve()}
-		onrequest={() => dialogs?.browseRequest(conversation!.id) ?? Promise.resolve()}
+		onrequest={chatOps.requestInvitation
+			? () => dialogs?.browseRequest(conversation!.id) ?? Promise.resolve()
+			: undefined}
 		onScrollStateChange={(next) => (feedScroll = next)}
 	>
 		{#snippet undelivered()}

@@ -28,7 +28,12 @@ export interface OfficesApi {
 	placeAgent(organizationId: string, memberId: string, officeId: string): Promise<void>;
 	retryOutbox(organizationId: string, itemId: string): Promise<void>;
 	discardOutbox(organizationId: string, itemId: string): Promise<void>;
+	/** Whether the office can perform this edit; absent means every edit (the mock). */
+	supports?(op: 'rename'): boolean;
 }
+
+/** The office edits the browser gateway has no route for yet: the one place the Offices UI learns of them. */
+const GATEWAY_UNSUPPORTED = new Set<string>(['rename']);
 
 function signedInSession() {
 	return appSession.state.kind === 'signed-in' ? appSession.state.session : undefined;
@@ -44,6 +49,7 @@ const gatewayOfficesOverviewApi = createHttpOfficesOverviewApi({
 // closed when signed out. Remaining office management mutations stay unavailable until their web
 // routes are wired. Under `bun run dev:mock`, e2e/fakes/modules/offices.ts stands in.
 export const officesApi: OfficesApi = {
+	supports: (op) => !GATEWAY_UNSUPPORTED.has(op),
 	overview: (organizationId, signal) =>
 		signedInSession()
 			? gatewayOfficesOverviewApi.overview(organizationId, signal)

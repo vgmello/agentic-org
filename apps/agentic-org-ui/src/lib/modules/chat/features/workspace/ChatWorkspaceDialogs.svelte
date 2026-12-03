@@ -11,7 +11,8 @@
 		type Conversation
 	} from '$lib/modules/messaging';
 	import { ChannelDialog, CommandDialog, NewMessageDialog } from '$lib/modules/messaging/ui';
-	import type { sender } from '../../api';
+	import { channelOps } from '$lib/modules/messaging/channel-edit';
+	import { chatApi, type sender } from '../../api';
 	import BrowseChannelsDialog from '../browse-channels/BrowseChannelsDialog.svelte';
 
 	let {
@@ -147,7 +148,7 @@
 	returnFocus={onBrowseReturn}
 	onopen={onBrowseShow}
 	onjoin={browseJoin}
-	onrequest={browseRequest}
+	onrequest={channelOps(chatApi).requestInvitation ? browseRequest : undefined}
 />
 <CommandDialog
 	returnFocus={hasCommandOpener ? onReturnCommandFocus : undefined}

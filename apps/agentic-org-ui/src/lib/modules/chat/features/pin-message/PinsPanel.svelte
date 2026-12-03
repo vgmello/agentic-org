@@ -29,7 +29,8 @@
 		officeRunning?: boolean;
 		onclose: () => void;
 		onshow: (m: ChatMessage) => void;
-		onunpin: (m: ChatMessage) => void;
+		/** Absent when the office cannot unpin: the button is not offered. */
+		onunpin?: (m: ChatMessage) => void;
 	} = $props();
 
 	let closeButton = $state<HTMLButtonElement | HTMLAnchorElement | null>(null);
@@ -92,12 +93,12 @@
 						class="text-xs/5 font-semibold text-brand-text hover:text-brand-text-strong"
 						onclick={() => onshow(m)}>Show in conversation</button
 					>
-					<button
-						type="button"
-						class="text-xs/5 text-fg-muted hover:text-fg disabled:opacity-50"
-						disabled={!officeRunning}
-						onclick={() => onunpin(m)}>Unpin</button
-					>
+					{#if onunpin}<button
+							type="button"
+							class="text-xs/5 text-fg-muted hover:text-fg disabled:opacity-50"
+							disabled={!officeRunning}
+							onclick={() => onunpin(m)}>Unpin</button
+						>{/if}
 				</div>
 			</li>
 		{:else}
