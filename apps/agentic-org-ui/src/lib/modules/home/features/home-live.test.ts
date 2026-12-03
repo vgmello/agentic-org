@@ -246,6 +246,34 @@ describe('HomeLiveState', () => {
 		}
 	});
 
+	it('reads a refused Inbox as no decisions, not as unavailable, and keeps a real failure unavailable', async () => {
+		workSnapshot.mockResolvedValue({ items: [] });
+		const live = new HomeLiveState({
+			overview: vi.fn().mockResolvedValue(undefined),
+			layer: (base) => base
+		});
+		inboxList.mockRejectedValueOnce({ source: 'api', code: 'not_authorized', message: 'no' });
+		const cancelMember = live.connect('org-1', baseOffices);
+		try {
+			await flushMicrotasks();
+			expect(live.inboxSettled).toBe(true);
+			expect(live.inboxLoaded).toBe(true);
+			expect(live.inboxItems).toEqual([]);
+		} finally {
+			cancelMember();
+		}
+		inboxList.mockRejectedValueOnce({ source: 'api', code: 'unavailable', message: 'down' });
+		const cancelDown = live.connect('org-2', baseOffices);
+		try {
+			await flushMicrotasks();
+			expect(live.inboxSettled).toBe(true);
+			expect(live.inboxLoaded).toBe(false);
+		} finally {
+			cancelDown();
+			live.destroy();
+		}
+	});
+
 	it('forwards an AbortSignal to work, inbox, and offices loads and aborts on cancel, overlap, and destroy', async () => {
 		const workSignals: AbortSignal[] = [];
 		const inboxSignals: AbortSignal[] = [];
