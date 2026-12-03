@@ -101,10 +101,6 @@
 			"why": "not yet run on WebKit (BUG-169b)"
 		},
 		{
-			"spec": "member-chrome.spec.ts",
-			"why": "new spec; checks which controls a plain member sees, not keyboard behaviour; not yet run on WebKit (BUG-169b)"
-		},
-		{
 			"spec": "production-unavailable.spec.ts",
 			"why": "runs only in the production project, against the static release; the webkit project ignores it"
 		},
