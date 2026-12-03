@@ -2388,3 +2388,42 @@ fn external_byoa_agent_cannot_set_or_modify_task_routing_labels() {
     assert!(byoa_updated.task.labels.contains(&"frontend".to_owned()));
     assert!(byoa_updated.task.labels.contains(&"effort:low".to_owned()));
 }
+
+#[test]
+fn external_agent_reaches_review_calls_through_dispatch_but_not_host_administration() {
+    let w = world();
+    let (_pkcs8, _session_id, token) = signed_in(&w, "@ada");
+    let refusal_text = "may only use collaboration commands";
+    // Review calls pass the external gate: whatever they answer, it is never the external
+    // collaboration-only refusal.
+    for args in [
+        vec!["review", "list"],
+        vec!["review", "inspect", "--review", "RV-A9999"],
+        vec!["review", "diff", "--review", "RV-A9999"],
+        vec![
+            "review",
+            "verdict",
+            "--review",
+            "RV-A9999",
+            "--verdict",
+            "approve",
+        ],
+    ] {
+        let (_, out) = agent_os(&w, token_binding(&w, &w.ada, &token), &args);
+        let message = out["error"]["message"].as_str().unwrap_or_default();
+        assert!(!message.contains(refusal_text), "{args:?}: {out}");
+    }
+    // An unknown review is still refused by the review authorization, not answered.
+    let (code, out) = agent_os(
+        &w,
+        token_binding(&w, &w.ada, &token),
+        &["review", "inspect", "--review", "RV-A9999"],
+    );
+    assert_ne!(code, 0, "{out}");
+    // Non-collaboration methods stay refused for external sessions.
+    for args in [vec!["grant", "list"], vec!["worktree", "list"]] {
+        let (code, out) = agent_os(&w, token_binding(&w, &w.ada, &token), &args);
+        assert_ne!(code, 0, "{args:?}: {out}");
+        assert_eq!(out["error"]["code"], "not_authorized", "{args:?}: {out}");
+    }
+}
