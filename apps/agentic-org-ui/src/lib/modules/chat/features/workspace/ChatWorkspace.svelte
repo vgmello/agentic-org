@@ -319,7 +319,7 @@
 		getOfficeRunning: () => officeRunning,
 		getListEl: () => listEl,
 		focusPlace: () => `${view.type}:${viewId ?? ''}:${ui.threadRoot ?? ''}`,
-		load,
+		load: () => loader.load(),
 		pushPending: (item) => {
 			pending.push(item);
 			return pending[pending.length - 1];

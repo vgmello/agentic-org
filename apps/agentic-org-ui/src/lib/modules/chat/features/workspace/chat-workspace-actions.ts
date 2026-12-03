@@ -34,7 +34,8 @@ export interface ChatActionDeps {
 	getOfficeRunning: () => boolean;
 	getListEl: () => HTMLElement | undefined;
 	focusPlace: () => string;
-	load: () => Promise<void>;
+	/** Resolves true when this read finished current; false when a newer read superseded it or it failed. */
+	load: () => Promise<boolean>;
 	pushPending: (item: PendingMessage) => PendingMessage;
 	removePending: (key: number) => void;
 	openCommandForm: (form: CommandForm | { error: string }) => boolean;

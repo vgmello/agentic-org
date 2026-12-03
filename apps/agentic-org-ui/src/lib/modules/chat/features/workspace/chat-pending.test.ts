@@ -29,7 +29,7 @@ describe('pending message reconciliation', () => {
 
 	it('does not remove the row when the send is accepted; the reload decides', async () => {
 		const p = row();
-		const reload = vi.fn(async () => {});
+		const reload = vi.fn(async () => true);
 		const chatApi = {
 			command: vi.fn(async () => ({ id: 'cmd-1', conversation_id: 'c1' }))
 		} as unknown as ChatApi;
@@ -62,10 +62,30 @@ describe('pending message reconciliation', () => {
 			p,
 			retry: false,
 			focusPlace: () => '',
-			reload: async () => {},
+			reload: async () => true,
 			listEl: () => undefined
 		});
 		expect(p.status).toBe('failed');
 		expect(settlePending([p], [{ id: 'other' }])).toEqual([p]);
+	});
+
+	it.each([
+		['a superseded reload leaves the row sending', false, 'sending'],
+		['a finished reload without the message marks it unconfirmed', true, 'unknown']
+	] as const)('%s', async (_name, finished, status) => {
+		const p = row();
+		const chatApi = {
+			command: vi.fn(async () => ({ id: 'cmd-1', conversation_id: 'c1' }))
+		} as unknown as ChatApi;
+		await deliverPendingMessage({
+			chatApi,
+			organizationId: 'org',
+			p,
+			retry: false,
+			focusPlace: () => '',
+			reload: async () => finished,
+			listEl: () => undefined
+		});
+		expect(p.status).toBe(status);
 	});
 });
