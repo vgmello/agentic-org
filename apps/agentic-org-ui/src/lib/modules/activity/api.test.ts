@@ -19,7 +19,8 @@ vi.mock('$lib/platform/auth/app-session.svelte', () => ({
 				organizations: [{ org_id: 'org-1', office_ids: ['hq'] }]
 			}
 		},
-		controller: () => ({ read, submit, subscribeEvents })
+		controller: () => ({ read, submit, subscribeEvents }),
+		onSessionEnded: () => () => {}
 	}
 }));
 
