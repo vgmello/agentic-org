@@ -6,7 +6,7 @@
   collapsed and 200%-text icon-rail modes.
 -->
 <script lang="ts" generics="TId extends string">
-	import { tick, untrack } from 'svelte';
+	import { tick } from 'svelte';
 	import { resolve } from '$app/paths';
 	import { Tooltip, mergeProps } from 'bits-ui';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
@@ -62,7 +62,7 @@
 	const fold = navFold(
 		() => open,
 		() => onToggleOpen?.(),
-		untrack(() => foldable && config.allIds.some((id) => isItemActive(config.meta[id])))
+		() => foldable && config.allIds.some((id) => isItemActive(config.meta[id]))
 	);
 
 	const anyMoreActive = $derived(moreItems.some((item) => isItemActive(item)));
