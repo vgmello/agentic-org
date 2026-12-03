@@ -63,7 +63,7 @@ const MAX_HREF = 2000;
 const MAX_MENTION = 64;
 
 const CHIP =
-	/(?:[a-z]{2,4}-[TB]-\d{1,6}|(?:REQ|AREA)-\d{1,6}|(?:ADR|FEAT|DEBT)-\d{4}|[TB]-\d{1,6})(?![\w-])/y;
+	/(?:[a-z]{2,4}-[TB]-\d{1,6}|(?:REQ|AREA)-\d{1,6}|(?:ADR|FEAT|DEBT)-\d{4}|[TBR]-[A-Z]{1,3}\d{1,6}|[TB]-\d{1,6})(?![\w-])/y;
 const MENTION = /[a-zA-Z0-9][\w-]{0,63}/y;
 const isWord = (ch: string | undefined) => ch !== undefined && /\w/.test(ch);
 const isWordOrDash = (ch: string | undefined) => ch !== undefined && /[\w-]/.test(ch);

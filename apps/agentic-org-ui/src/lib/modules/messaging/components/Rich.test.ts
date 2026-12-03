@@ -1,0 +1,19 @@
+import { render } from 'svelte/server';
+import { expect, it } from 'vitest';
+import type { ChatMember } from '../rules';
+import Rich from './Rich.svelte';
+
+const members: ChatMember[] = [{ id: 'm-lead', kind: 'agent', name: 'UI Lead', handle: 'ui-lead' }];
+
+it('CHAT-14 · an office work key is a link to its work page', () => {
+	const { body } = render(Rich, { props: { body: 'see T-A293 now', members } });
+	expect(body).toMatch(
+		/<a[^>]*href="[^"]*\/work\/T-A293"[^>]*data-testid="item-chip"[^>]*>T-A293<\/a>/
+	);
+});
+
+it('CHAT-14 · a known handle opens the person panel and an unknown one stays plain', () => {
+	const { body } = render(Rich, { props: { body: '@ui-lead and @nobody', members } });
+	expect(body).toMatch(/<a[^>]*data-person="m-lead"[^>]*>@ui-lead<\/a>/);
+	expect(body).toMatch(/<span[^>]*data-testid="mention">@nobody<\/span>/);
+});
