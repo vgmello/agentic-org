@@ -120,6 +120,7 @@
   {"method":"member.move","policy":"serve"},
   {"method":"member.offboard","policy":"serve"},
   {"method":"member.remove","policy":"serve"},
+  {"method":"member.rename_handle","policy":"serve"},
   {"method":"member.session_approval","policy":"serve"},
   {"method":"member.session_clear_stall","policy":"serve"},
   {"method":"member.session_grants","policy":"serve"},

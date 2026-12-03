@@ -192,6 +192,7 @@ fn bound_agent_os_reads_teams_and_directory_over_office_socket() {
                                 reports_to: None,
                                 office: None,
                                 presence: MemberPresence::Offline,
+                                revision: 1,
                                 last_seen_at: None,
                                 status: None,
                                 status_expires_at: None,

@@ -127,22 +127,51 @@ const MEMBER_SET_MAY_HIRE_INPUT: &[Field] = &[
     ),
 ];
 
+const MEMBER_RENAME_HANDLE_INPUT: &[Field] = &[
+    Field::required("member", Type::String, "Employee UUIDv7"),
+    Field::required(
+        "handle",
+        Type::String,
+        "New handle, never used before in the organization",
+    ),
+];
+
 /// The `member` rows.
-pub const MEMBER_COMMANDS: &[Command] = &[Command {
-    resource: "member",
-    verb: "set-hiring",
-    summary: "Grant or revoke hiring authority",
-    call: "member.set_may_hire",
-    kind: Kind::Write {
-        ack: Ack::Durable,
-        if_match: IfMatch::Required,
+pub const MEMBER_COMMANDS: &[Command] = &[
+    Command {
+        resource: "member",
+        verb: "set-hiring",
+        summary: "Grant or revoke hiring authority",
+        call: "member.set_may_hire",
+        kind: Kind::Write {
+            ack: Ack::Durable,
+            if_match: IfMatch::Required,
+        },
+        input: MEMBER_SET_MAY_HIRE_INPUT,
+        content_field: None,
+        output: ENTITY_OP_OUTPUT,
+        errors: WRITE_ERRORS,
+        example: Example {
+            input: r#"{"member":"0193a5c0-0000-7000-8000-000000000051","allow":true}"#,
+            output: r#"{"id":"0193a5c0-0000-7000-8000-000000000051","revision":7,"generation":11}"#,
+        },
     },
-    input: MEMBER_SET_MAY_HIRE_INPUT,
-    content_field: None,
-    output: ENTITY_OP_OUTPUT,
-    errors: WRITE_ERRORS,
-    example: Example {
-        input: r#"{"member":"0193a5c0-0000-7000-8000-000000000051","allow":true}"#,
-        output: r#"{"id":"0193a5c0-0000-7000-8000-000000000051","revision":7,"generation":11}"#,
+    Command {
+        resource: "member",
+        verb: "rename-handle",
+        summary: "Rename a member's handle in place",
+        call: "member.rename_handle",
+        kind: Kind::Write {
+            ack: Ack::Durable,
+            if_match: IfMatch::Required,
+        },
+        input: MEMBER_RENAME_HANDLE_INPUT,
+        content_field: None,
+        output: ENTITY_OP_OUTPUT,
+        errors: WRITE_ERRORS,
+        example: Example {
+            input: r#"{"member":"0193a5c0-0000-7000-8000-000000000051","handle":"vega"}"#,
+            output: r#"{"id":"0193a5c0-0000-7000-8000-000000000051","revision":8,"generation":12}"#,
+        },
     },
-}];
+];

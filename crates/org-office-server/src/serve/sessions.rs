@@ -45,10 +45,11 @@ fn is_agent_lifecycle_method(request: &Request) -> bool {
 
 fn is_hiring_policy_method(request: &Request) -> bool {
     use org_proto::hiring::{
-        MemberSetMayHire, ModelProfileList, ProviderConnectionCreate, TeamLimitRequestCreate,
-        TeamLimitRequestDecide, TeamLimitRequestList, TeamSetMaxMembers,
+        MemberRenameHandle, MemberSetMayHire, ModelProfileList, ProviderConnectionCreate,
+        TeamLimitRequestCreate, TeamLimitRequestDecide, TeamLimitRequestList, TeamSetMaxMembers,
     };
     request.is::<MemberSetMayHire>()
+        || request.is::<MemberRenameHandle>()
         || request.is::<TeamSetMaxMembers>()
         || request.is::<TeamLimitRequestCreate>()
         || request.is::<TeamLimitRequestDecide>()

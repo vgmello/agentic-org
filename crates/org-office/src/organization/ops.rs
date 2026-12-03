@@ -187,6 +187,7 @@ define_ops!(
     EnsureChiefOfStaff => "organization.ensure_chief_of_staff",
     SetOrganizationDefaultDod => "organization.set_default_dod",
     SetProjectDefaultDod => "organization.set_project_default_dod",
+    RenameHandle => "organization.rename_handle",
 );
 
 /// Which rule refused an admitted change, as the wire contract names its codes.

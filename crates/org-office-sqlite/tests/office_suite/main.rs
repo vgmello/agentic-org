@@ -34,6 +34,7 @@ mod private_notes_tests;
 mod processes_tests;
 mod project_docs_tests;
 mod provider_pool_tests;
+mod rename_handle_tests;
 mod reviews_tests;
 mod satellite_snapshot_resync_tests;
 mod satellite_tests;
