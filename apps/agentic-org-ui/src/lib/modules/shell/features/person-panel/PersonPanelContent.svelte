@@ -333,6 +333,11 @@
 		color: var(--tone-warn-ink);
 		box-shadow: inset 0 0 0 1px var(--tone-warn-ring);
 	}
+	.pp-pill.tone-bad {
+		background: var(--tone-bad-bg);
+		color: var(--tone-bad-ink);
+		box-shadow: inset 0 0 0 1px var(--tone-bad-ring);
+	}
 	.pp-pill.tone-accent {
 		background: var(--tone-accent-bg);
 		color: var(--tone-accent-ink);

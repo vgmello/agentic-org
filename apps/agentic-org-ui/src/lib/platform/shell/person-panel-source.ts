@@ -15,7 +15,6 @@ import {
 import type {
 	PersonPanelDataSource,
 	PersonPanelLoadedData,
-	PersonPanelPresenceTone,
 	PersonPanelProfile,
 	PersonPanelWorkItem
 } from '$lib/modules/shell/features/person-panel/types';
@@ -48,15 +47,6 @@ function summaryStatusLabel(status: ItemStatus): string {
 	return 'To do';
 }
 
-function mapPresenceTone(
-	tone: 'amber' | 'indigo' | 'green' | 'gray' | 'sky'
-): PersonPanelPresenceTone {
-	if (tone === 'green') return 'ok';
-	if (tone === 'amber') return 'warn';
-	if (tone === 'indigo' || tone === 'sky') return 'accent';
-	return 'muted';
-}
-
 function mapProfile(profile: MemberProfile, snapshot?: OrgSnapshot): PersonPanelProfile {
 	const presence = headerPresence(profile);
 	const presenceMeta = presence ? PRESENCE[presence.id] : undefined;
@@ -73,7 +63,7 @@ function mapProfile(profile: MemberProfile, snapshot?: OrgSnapshot): PersonPanel
 		status: profile.status,
 		isSelf: profile.viewer.isSelf,
 		presenceLabel: presence ? presenceLabel(presence) : undefined,
-		presenceTone: presenceMeta ? mapPresenceTone(presenceMeta.tone) : undefined,
+		presenceTone: presenceMeta ? presenceMeta.tone : undefined,
 		homeTeam: profile.homeTeam
 			? { id: profile.homeTeam.id, name: profile.homeTeam.name }
 			: undefined,
