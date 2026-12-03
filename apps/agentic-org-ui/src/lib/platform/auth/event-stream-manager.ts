@@ -122,28 +122,24 @@ export function createEventStreamManager(
 					await handlers.onReady?.(frame);
 				}
 			};
-			try {
-				const nextHandle = eventStream.open({
-					subscriptions: withSavedCursors(subscriptions, cursors),
-					...(expected ? { proof: expected.proof } : { authless: true }),
-					handlers: wrappedHandlers
+			const nextHandle = eventStream.open({
+				subscriptions: withSavedCursors(subscriptions, cursors),
+				...(expected ? { proof: expected.proof } : { authless: true }),
+				handlers: wrappedHandlers
+			});
+			handle = nextHandle;
+			void nextHandle.closed
+				.then((result) => {
+					captureCursors(subscriptions, nextHandle, cursors);
+					if (handle === nextHandle) handle = undefined;
+					if (stopped || result.reason === 'session_ended' || result.reason === 'aborted') return;
+					queueReconnect(false);
+				})
+				.catch((error: unknown) => {
+					captureCursors(subscriptions, nextHandle, cursors);
+					if (handle === nextHandle) handle = undefined;
+					void handleFailure(error, expected);
 				});
-				handle = nextHandle;
-				void nextHandle.closed
-					.then((result) => {
-						captureCursors(subscriptions, nextHandle, cursors);
-						if (handle === nextHandle) handle = undefined;
-						if (stopped || result.reason === 'session_ended' || result.reason === 'aborted') return;
-						queueReconnect(false);
-					})
-					.catch((error: unknown) => {
-						captureCursors(subscriptions, nextHandle, cursors);
-						if (handle === nextHandle) handle = undefined;
-						void handleFailure(error, expected);
-					});
-			} catch {
-				queueReconnect(false);
-			}
 		};
 
 		activeStops.add(stop);
