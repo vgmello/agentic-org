@@ -44,7 +44,7 @@ describe('CHAT-14 · messages render Markdown with the safety rules', () => {
 		const refs = inline(
 			`See ${wanted.join(', ')} but not T-a293, T-A, R-12, R-A12, T-IO1, T-A01, T-ABC7 or B-A42.`
 		).filter((x) => x.t === 'chip');
-		expect(refs).toEqual(wanted.map((ref) => ({ t: 'chip', ref })));
+		expect(refs).toEqual(wanted.map((ref) => ({ t: 'chip', ref, work: true })));
 	});
 	it('CHAT-14 · mentions are found and a handle inside an address is not one', () => {
 		expect(inline('hi @ada and @sam-2, mail a@b.com').filter((x) => x.t === 'mention')).toEqual([
