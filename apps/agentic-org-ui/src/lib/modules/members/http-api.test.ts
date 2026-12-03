@@ -341,4 +341,66 @@ describe('createHttpMembersApi', () => {
 		aborted.abort();
 		await expect(api.profile(ORG, SAM, aborted.signal)).rejects.toThrow();
 	});
+
+	it('reads the agent session only for agents, never for a person', async () => {
+		const AGENT = '0193a5c0-0000-7000-8000-000000000007';
+		const snapshot: OrgSnapshot = {
+			...SNAPSHOT,
+			members: [
+				...SNAPSHOT.members,
+				{ id: AGENT, kind: 'agent', name: 'Bot', handle: 'bot', home_team_id: TEAM_A, version: 1 }
+			]
+		};
+		const read = vi.fn(async (path: string) => ({
+			status: path.endsWith('/session') ? 404 : 200,
+			body: { result: { entries: [], organizations: [], offices: [] } }
+		}));
+		const api = createHttpMembersApi({
+			http: { read, submit: vi.fn() },
+			orgApi: { view: vi.fn().mockResolvedValue({ snapshot, sample: false }), command: vi.fn() },
+			session: () => ({ accountAdmin: true })
+		});
+		const sessionCalls = () =>
+			read.mock.calls.filter(([path]) => String(path).endsWith('/session')).length;
+
+		await api.profile(ORG, SAM);
+		expect(sessionCalls()).toBe(0);
+		await api.profile(ORG, AGENT);
+		expect(sessionCalls()).toBe(1);
+	});
+
+	it('starts the agent session read before the org snapshot arrives when the kind is known', async () => {
+		const AGENT = '0193a5c0-0000-7000-8000-000000000007';
+		const snapshot: OrgSnapshot = {
+			...SNAPSHOT,
+			members: [
+				...SNAPSHOT.members,
+				{ id: AGENT, kind: 'agent', name: 'Bot', handle: 'bot', home_team_id: TEAM_A, version: 1 }
+			]
+		};
+		const read = vi.fn(async (path: string) => ({
+			status: path.endsWith('/session') ? 404 : 200,
+			body: { result: { entries: [], organizations: [], offices: [] } }
+		}));
+		let release!: () => void;
+		const held = new Promise<{ snapshot: OrgSnapshot; sample: boolean }>((resolve) => {
+			release = () => resolve({ snapshot, sample: false });
+		});
+		const api = createHttpMembersApi({
+			http: { read, submit: vi.fn() },
+			orgApi: { view: vi.fn().mockReturnValue(held), command: vi.fn() },
+			session: () => ({ accountAdmin: true })
+		});
+		const sessionCalls = () =>
+			read.mock.calls.filter(([path]) => String(path).endsWith('/session')).length;
+
+		const pending = api.profile(ORG, AGENT, undefined, 'agent');
+		await Promise.resolve();
+		expect(sessionCalls()).toBe(1);
+		release();
+		await pending;
+
+		await api.profile(ORG, SAM, undefined, 'person');
+		expect(sessionCalls()).toBe(1);
+	});
 });

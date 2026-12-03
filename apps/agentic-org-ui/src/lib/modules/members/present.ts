@@ -47,7 +47,6 @@ export const PRESENCE: Record<
 export const presenceLabel = (p: Presence): string =>
 	p.detail ? `${PRESENCE[p.id].word} ${p.detail}` : PRESENCE[p.id].word;
 
-/** What a row shows: nothing when unknown (rows omit unknown pills, AC-IA08). */
 /** The member with the office's live presence word when the presence feed has one (the session read's otherwise). */
 export function livePresence<T extends Pick<MemberRow, 'id' | 'presence'>>(
 	m: T,
@@ -57,6 +56,7 @@ export function livePresence<T extends Pick<MemberRow, 'id' | 'presence'>>(
 	return id && id !== m.presence?.id ? { ...m, presence: { id } } : m;
 }
 
+/** What a row shows: nothing when unknown (rows omit unknown pills, AC-IA08). */
 export const rowPresence = (m: Pick<MemberRow, 'presence'>): Presence | undefined =>
 	m.presence && m.presence.id !== 'unknown' ? m.presence : undefined;
 

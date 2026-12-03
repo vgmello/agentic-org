@@ -222,13 +222,6 @@ function inboxToSpotlight(
 	// Only external-auth items carry risk on the wire; nothing else gets an invented rating.
 	const risk = eaSignals?.risk;
 
-	const impact: SpotlightCell = {
-		label: urgent || item.kind === 'approval' ? 'High impact' : 'Medium impact',
-		sub: `Unblocks ${projectName}`,
-		tone: 'sky',
-		icon: urgent || item.kind === 'approval' ? 'bolt' : 'scale'
-	};
-
 	const proof: SpotlightCell =
 		eaSignals?.proof ??
 		(item.recommendation
@@ -277,7 +270,6 @@ function inboxToSpotlight(
 		backgroundContext: item.why,
 		auditChecks,
 		...(risk ? { risk } : {}),
-		impact,
 		proof,
 		primaryAction,
 		secondaryAction,

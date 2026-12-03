@@ -636,9 +636,13 @@ fi
 if [ "$category" = integration ] || [ "$category" = all ]; then
   for name in $packages; do
     [ "$name" != org-host ] || continue
-    if [ -d "$root/crates/$name/examples" ]; then
-      commands=("cargo build --locked -p $name --examples" "${commands[@]}")
-    fi
+    # App crates (apps/) have examples too (agentic-org-web's csp_harness).
+    for dir in crates apps; do
+      if [ -d "$root/$dir/$name/examples" ]; then
+        commands=("cargo build --locked -p $name --examples" "${commands[@]}")
+        break
+      fi
+    done
   done
 fi
 
