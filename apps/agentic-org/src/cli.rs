@@ -7,7 +7,7 @@ use org_cli_shell::context::{ColorMode, Modes};
 
 use crate::args::{FormatArg, PassArgs};
 use crate::features::{
-    admin, backup, completion, context, diagnostics, instance, office, org, project,
+    admin, backup, completion, context, diagnostics, domain, instance, office, org, project,
 };
 use crate::features::{provider, release, repo, service, sign_in, status};
 
@@ -112,6 +112,10 @@ pub(crate) enum TopCommand {
     /// Use when: issuing a fresh admin registration link or rotating an HTTPS certificate pair.
     #[command(verbatim_doc_comment)]
     Admin(admin::AdminArgs),
+    /// Manage the Main HQ local HTTPS domain (https://agentic-org.internal)
+    /// Use when: enabling, disabling, checking, or diagnosing local trusted HTTPS domain ingress.
+    #[command(verbatim_doc_comment)]
+    Domain(domain::DomainArgs),
     /// Create, list or inspect organizations on this host
     /// Use when: creating an HQ organization from a Git repo or listing visible organizations.
     #[command(verbatim_doc_comment)]

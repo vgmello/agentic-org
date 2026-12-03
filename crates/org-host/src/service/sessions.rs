@@ -67,10 +67,10 @@ impl Service {
                 .admin
                 .get()
                 .map(|a| a.origin())
-                .or(self.browser_origin.as_deref())
+                .or_else(|| self.browser_origin())
                 .ok_or_else(|| ApiError::new(ErrorCode::Unavailable, "web origin unavailable"))?;
             self.cli_approvals
-                .create(instance_id, origin, connection, now)
+                .create(instance_id, &origin, connection, now)
         });
         match result {
             Ok(created) => secret_response(connection, request.id, &created),

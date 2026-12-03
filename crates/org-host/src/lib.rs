@@ -42,14 +42,13 @@ compile_error!(
      development app, the trust-changing arguments). Build it without debug assertions."
 );
 
-mod accounts;
+pub(crate) use org_host_auth::{accounts, links, sessions};
 mod admin;
 mod app_auth;
 mod authentication;
 mod broadcast;
 pub mod browser_listener;
 mod catalog;
-pub mod cli_error;
 mod clock;
 mod cloexec;
 mod code_signing;
@@ -66,7 +65,7 @@ pub mod human;
 pub mod ids;
 pub mod instance;
 mod keys;
-mod links;
+pub mod local_domain;
 mod log_lane;
 mod logs;
 pub mod observability;
@@ -82,7 +81,6 @@ pub use org_host_release as release;
 mod secrets;
 mod server_check;
 mod service;
-mod sessions;
 pub mod signals;
 mod startup;
 pub mod stop;
@@ -93,6 +91,8 @@ mod web;
 pub mod web_tls;
 mod writer;
 
+#[cfg(test)]
+mod auth_contract_tests;
 #[cfg(test)]
 mod test_programs_tests;
 

@@ -142,6 +142,8 @@ struct Config {
     office_temp_handles: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     browser: Option<org_host_control::listen::ListenConfig>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    legacy_browser: Option<org_host_control::listen::ListenConfig>,
 }
 
 fn office_handles<'de, D: serde::Deserializer<'de>>(
@@ -691,6 +693,7 @@ impl Registry {
             binding: entry.binding.clone(),
             office_temp_handles: BTreeMap::new(),
             browser: None,
+            legacy_browser: None,
         };
         match root.read(CONFIG, MAX_BYTES)? {
             Some(bytes) => {

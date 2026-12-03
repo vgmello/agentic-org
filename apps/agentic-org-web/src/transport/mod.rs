@@ -3,6 +3,7 @@
 
 mod linger;
 pub mod local_unix;
+pub(crate) mod redirect;
 mod server;
 pub mod write_stall;
 

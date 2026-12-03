@@ -29,7 +29,7 @@ use super::cli_session::{
     APPROVAL_MAX_WAIT, APPROVAL_POLL_INTERVAL,
 };
 use super::wire::registered;
-use org_host::cli_error::{refused_by, HostCliError};
+use crate::cli_error::{refused_by, HostCliError};
 use org_host::human::Wire;
 
 /// Help text for `agentic-org office`.

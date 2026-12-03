@@ -13,7 +13,7 @@ use org_proto::federation::{
 use org_proto::Call;
 
 use super::project_command::call_office;
-use org_host::cli_error::{office_refused, HostCliError};
+use crate::cli_error::{office_refused, HostCliError};
 
 /// Input for `agentic-org office invite`.
 #[derive(Debug, Clone)]

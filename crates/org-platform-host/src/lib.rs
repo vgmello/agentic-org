@@ -24,6 +24,7 @@ compile_error!("org-platform-host builds only for Unix targets");
 mod account;
 pub mod admission;
 pub mod credentials;
+pub mod local_ingress;
 pub mod names;
 pub mod presence;
 #[cfg(any(test, feature = "test-support"))]

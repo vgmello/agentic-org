@@ -318,13 +318,36 @@ fn listener() -> OwnedFd {
 
 #[test]
 fn handoff_decodes_exactly_the_transfer_then_the_listener() {
-    let (transfer, listener) = descriptors(HOST_SOCK_MARKER, vec![transfer(), listener()]).unwrap();
-    assert!(listener.local_addr().unwrap().ip().is_loopback());
-    assert!(transfer.local_addr().is_ok());
+    use org_host_control::web::WebHandoff;
+    let (transfer_sock, listener_sock, http_redir, legacy_redir) = descriptors(
+        &WebHandoff::basic(),
+        HOST_SOCK_MARKER,
+        vec![transfer(), listener()],
+    )
+    .unwrap();
+    assert!(listener_sock.local_addr().unwrap().ip().is_loopback());
+    assert!(transfer_sock.local_addr().is_ok());
+    assert!(http_redir.is_none());
+    assert!(legacy_redir.is_none());
+
+    let with_redirects = WebHandoff {
+        http_redirect: true,
+        legacy_redirect: true,
+    };
+    let (_, _, http_redir, legacy_redir) = descriptors(
+        &with_redirects,
+        HOST_SOCK_MARKER,
+        vec![transfer(), listener(), listener(), listener()],
+    )
+    .unwrap();
+    assert!(http_redir.is_some());
+    assert!(legacy_redir.is_some());
 }
 
 #[test]
 fn handoff_refuses_any_other_descriptor_count_order_or_marker() {
+    use org_host_control::web::WebHandoff;
+    let basic = WebHandoff::basic();
     for fds in [
         vec![],
         vec![transfer()],
@@ -333,7 +356,7 @@ fn handoff_refuses_any_other_descriptor_count_order_or_marker() {
         vec![listener(), transfer()],
         vec![transfer(), transfer()],
     ] {
-        assert!(descriptors(HOST_SOCK_MARKER, fds).is_err());
+        assert!(descriptors(&basic, HOST_SOCK_MARKER, fds).is_err());
     }
-    assert!(descriptors(HOST_SOCK_MARKER ^ 1, vec![transfer(), listener()]).is_err());
+    assert!(descriptors(&basic, HOST_SOCK_MARKER ^ 1, vec![transfer(), listener()]).is_err());
 }

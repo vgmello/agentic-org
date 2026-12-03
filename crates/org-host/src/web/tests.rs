@@ -121,6 +121,7 @@ fn refused_web_start_never_becomes_ready() {
             critical_paths: vec![],
             release: None,
             tls: None,
+            held_listeners: None,
             on_renewal_kept: None,
         },
         None,
@@ -168,6 +169,7 @@ fn an_admission_refusal_inside_start_keeps_its_cause() {
         critical_paths: vec![],
         release: None,
         tls: None,
+        held_listeners: None,
         on_renewal_kept: None,
     };
     let Err(error) = start(&config, Arc::new(NoOps)) else {
@@ -497,6 +499,8 @@ fn handoff_sends_exactly_the_transfer_end_then_the_listener() {
         &mut host,
         &child,
         &listener,
+        None,
+        None,
         Instant::now() + Duration::from_secs(5),
     )
     .unwrap();
@@ -515,7 +519,7 @@ fn handoff_sends_exactly_the_transfer_end_then_the_listener() {
         header.push(byte);
     }
     let named: WebHandoff = serde_json::from_slice(&header).unwrap();
-    assert_eq!(named, WebHandoff);
+    assert_eq!(named, WebHandoff::basic());
     let header: serde_json::Value = serde_json::from_slice(&header).unwrap();
     assert_eq!(header["fds"], serde_json::json!(["transfer", "listener"]));
 
@@ -812,6 +816,7 @@ fn scripted_config(
         critical_paths: vec![],
         release: None,
         tls: None,
+        held_listeners: None,
         on_renewal_kept: None,
     };
     (dir, config)
@@ -1249,6 +1254,7 @@ fn the_supervisor_refuses_an_https_listener_without_a_stored_pair() {
             critical_paths: vec![],
             release: None,
             tls: None,
+            held_listeners: None,
             on_renewal_kept: None,
         },
         None,
@@ -1353,6 +1359,7 @@ fn startable(dir: &Path) -> Configuration {
         critical_paths: vec![],
         release: None,
         tls: None,
+        held_listeners: None,
         on_renewal_kept: None,
     }
 }
@@ -1971,6 +1978,7 @@ fn unchecked(dir: &Path, program: PathBuf) -> Configuration {
         critical_paths: vec![],
         release: None,
         tls: None,
+        held_listeners: None,
         on_renewal_kept: None,
     }
 }
@@ -2642,6 +2650,7 @@ fn real_web() -> RealWeb {
             critical_paths: vec![root.join("critical")],
             release: None,
             tls: None,
+            held_listeners: None,
             on_renewal_kept: None,
         },
         handler,

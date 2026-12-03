@@ -1,0 +1,27 @@
+[package]
+name = "org-host-auth"
+description = "Engine-independent host account identities, credential rules, one-time links, and browser session contracts."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+# Exposes in-memory contract adapters and link test helpers for conformance suites.
+test-support = []
+
+[dependencies]
+argon2.workspace = true
+caseless = "=0.2.2"
+org-platform = { path = "../org-platform" }
+org-proto = { path = "../org-proto" }
+ring = "=0.17.14"
+sha2.workspace = true
+unicode-normalization = "=0.1.26"
+zeroize = "=1.9.1"
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true

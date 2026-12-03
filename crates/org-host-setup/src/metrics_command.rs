@@ -6,7 +6,7 @@ use org_proto::telemetry::{OfficeMetrics, OfficeMetricsParams, OfficeMetricsResu
 use super::cli_session::{connect_local_peer, end_session, Target};
 use super::project_command::{call_office, OfficeSession};
 use super::wire::registered;
-use org_host::cli_error::{office_refused, HostCliError};
+use crate::cli_error::{office_refused, HostCliError};
 
 /// `agentic-org office metrics [--org <org_id>] [--office <office_id>]` (owner-only).
 pub fn office_metrics(

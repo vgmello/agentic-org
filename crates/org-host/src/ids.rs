@@ -30,27 +30,7 @@ pub fn generate() -> io::Result<String> {
 /// Canonical lowercase UUIDv7 text: selected entity, setup operation, link and instance IDs.
 /// [`generate`] still mints ULIDs for the IDs not yet moved to UUIDv7.
 pub fn uuid_v7() -> io::Result<String> {
-    let ms = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_err(|_| io::Error::other("clock unavailable"))?
-        .as_millis();
-    if ms > 0xffff_ffff_ffff {
-        return Err(io::Error::other("UUID clock exhausted"));
-    }
-    let mut bytes = [0u8; 16];
-    org_platform::confinement::fill_entropy(&mut bytes)?;
-    bytes[..6].copy_from_slice(&(ms as u64).to_be_bytes()[2..]);
-    bytes[6] = (bytes[6] & 0x0f) | 0x70;
-    bytes[8] = (bytes[8] & 0x3f) | 0x80;
-    let h: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
-    Ok(format!(
-        "{}-{}-{}-{}-{}",
-        &h[..8],
-        &h[8..12],
-        &h[12..16],
-        &h[16..20],
-        &h[20..]
-    ))
+    org_host_auth::uuid_v7()
 }
 
 fn encode(ms: u64, random: [u8; 10]) -> String {

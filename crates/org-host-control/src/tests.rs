@@ -634,20 +634,68 @@ fn gateway_rendezvous_lines_have_their_wire_shapes() {
         serde_json::from_value::<WebReadyForSecrets>(json!({"v": 1, "event": "ready"})).is_err()
     );
 
-    // The handoff names the transfer socket, then the listener, and carries no key.
+    // The handoff names the transfer socket, then the listener, optional redirect listeners, and carries no key.
     let wire = json!({"v": 1, "fds": ["transfer", "listener"]});
-    assert_eq!(serde_json::to_value(WebHandoff).unwrap(), wire);
+    assert_eq!(serde_json::to_value(WebHandoff::basic()).unwrap(), wire);
     assert_eq!(
         serde_json::from_value::<WebHandoff>(wire).unwrap(),
-        WebHandoff
+        WebHandoff::basic()
+    );
+    let with_redirects = WebHandoff {
+        http_redirect: true,
+        legacy_redirect: true,
+    };
+    let wire_redirects =
+        json!({"v": 1, "fds": ["transfer", "listener", "http_redirect", "legacy_redirect"]});
+    assert_eq!(
+        serde_json::to_value(with_redirects).unwrap(),
+        wire_redirects
+    );
+    assert_eq!(
+        serde_json::from_value::<WebHandoff>(wire_redirects).unwrap(),
+        with_redirects
     );
     for bad in [
         json!({"v": 1, "fds": ["listener", "transfer"]}),
         json!({"v": 1, "fds": ["transfer"]}),
         json!({"v": 1, "fds": []}),
         json!({"v": 2, "fds": ["transfer", "listener"]}),
+        json!({"v": 1, "fds": ["transfer", "listener", "legacy_redirect", "http_redirect"]}),
+        json!({"v": 1, "fds": ["transfer", "listener", "http_redirect", "http_redirect"]}),
     ] {
         assert!(serde_json::from_value::<WebHandoff>(bad).is_err());
+    }
+}
+
+#[test]
+fn listen_config_allows_local_authless_single_choke_point() {
+    use crate::listen::{Hsts, ListenConfig};
+    let http_loopback: ListenConfig = serde_json::from_str(
+        r#"{"address":"127.0.0.1","port":7420,"scheme":"http_loopback","origin":"http://127.0.0.1:7420","hsts":"off"}"#,
+    )
+    .unwrap();
+    assert!(http_loopback.allows_local_authless());
+    assert!(!http_loopback.is_local_domain());
+
+    let http_published: ListenConfig = serde_json::from_str(
+        r#"{"address":"0.0.0.0","port":7420,"scheme":"http_published","origin":"http://127.0.0.1:7420","hsts":"off"}"#,
+    )
+    .unwrap();
+    assert!(http_published.allows_local_authless());
+
+    let local_domain = ListenConfig::local_domain(Hsts::Off);
+    assert!(local_domain.is_local_domain());
+    assert!(local_domain.allows_local_authless());
+
+    for disallowed in [
+        r#"{"address":"127.0.0.1","port":8443,"scheme":"https","origin":"https://127.0.0.1:8443","hsts":"off"}"#,
+        r#"{"address":"0.0.0.0","port":443,"scheme":"https","origin":"https://agentic-org.internal","hsts":"off"}"#,
+        r#"{"address":"127.0.0.2","port":443,"scheme":"https","origin":"https://office.example","hsts":"off"}"#,
+        r#"{"address":"192.168.1.5","port":8443,"scheme":"https","origin":"https://office.example:8443","hsts":"off"}"#,
+    ] {
+        let cfg: ListenConfig = serde_json::from_str(disallowed).unwrap();
+        assert!(!cfg.is_local_domain(), "{disallowed}");
+        assert!(!cfg.allows_local_authless(), "{disallowed}");
     }
 }
 
@@ -723,7 +771,7 @@ fn gateway_lines_refuse_unknown_fields() {
     })
     .unwrap();
     let mut ready = serde_json::json!({"v": 1, "event": "ready_for_secrets"});
-    let mut handoff = serde_json::to_value(WebHandoff).unwrap();
+    let mut handoff = serde_json::to_value(WebHandoff::basic()).unwrap();
     // Each decodes as written, so each refusal below is the extra key's alone.
     serde_json::from_value::<WebFirstLine>(first.clone()).unwrap();
     serde_json::from_value::<WebReadyForSecrets>(ready.clone()).unwrap();
