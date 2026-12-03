@@ -9,6 +9,7 @@ import {
 	KPI_PILLAR_ORDER,
 	answerExecutiveQuestion,
 	buildHomeProjectHealthOverlays,
+	deriveCatchUpDigest,
 	deriveDecisionSpotlight,
 	deriveExecutiveBrief,
 	deriveFinancialKpi,
@@ -860,6 +861,48 @@ describe('executive home view model', () => {
 		expect(spot[0].actorName).toBe('Main EU Engineer');
 		expect(spot[0].actorInitials).toBe('ME');
 		expect(spot[0].projectName).toBe('Agentic Org v1');
+	});
+
+	it('does not invent an impact cell for work-item spotlights', () => {
+		const snap = sampleOrg('hq');
+		const request = makeItem({
+			id: 'w-req-1',
+			short_id: 'R-1',
+			kind: 'request',
+			title: 'Scope the launch',
+			status: 'scoped',
+			project_id: 'atlas',
+			assignee_id: 'you'
+		});
+		const [spot] = deriveDecisionSpotlight([request], snap, 'you');
+		expect(spot.impact).toBeUndefined();
+		expect(JSON.stringify(spot)).not.toMatch(/impact|Unblocks/i);
+	});
+
+	it('never shows the {link} template token in the catch-up digest', () => {
+		const snap = sampleOrg('hq');
+		const base = {
+			kind: 'run' as const,
+			action: 'run' as const,
+			actor: { id: 'noor', name: 'Noor Haddad', kind: 'agent' as const },
+			at: '2026-11-25T15:55:00Z',
+			teamIds: [],
+			projectIds: [],
+			memberIds: []
+		};
+		const rows = deriveCatchUpDigest([], snap, Date.parse('2026-11-25T16:00:00Z'), [
+			{
+				...base,
+				id: 'a1',
+				text: 'is working on {link}',
+				href: { path: '/work/T-14', label: 'T-14 Checkout page' }
+			},
+			{ ...base, id: 'a2', text: 'finished {link}' }
+		]);
+		expect(rows.map((r) => r.title)).toEqual([
+			'Noor Haddad is working on T-14 Checkout page',
+			'Noor Haddad finished'
+		]);
 	});
 
 	it('does not invent an impact cell for inbox items', () => {
