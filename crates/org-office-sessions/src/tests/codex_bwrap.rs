@@ -420,6 +420,8 @@ fn task333_93_bwrap_pruning_canonicalizes_symlinked_ancestors_without_following_
             .unwrap(),
     )
     .unwrap();
+    let linked_dbus_dir_glob =
+        PathPattern::try_from(format!("{}/dbus/**", linked_var_run.display()).as_str()).unwrap();
     let linked_leaf_pat =
         PathPattern::try_from(linked_ancestor_leaf_link.to_str().unwrap()).unwrap();
 
@@ -446,6 +448,10 @@ fn task333_93_bwrap_pruning_canonicalizes_symlinked_ancestors_without_following_
             },
             Rule {
                 tool: RuleTool::try_from("*").unwrap(),
+                scope: RuleScope::Path(linked_dbus_dir_glob.clone()),
+            },
+            Rule {
+                tool: RuleTool::try_from("*").unwrap(),
                 scope: RuleScope::Path(linked_leaf_pat.clone()),
             },
         ],
@@ -454,11 +460,12 @@ fn task333_93_bwrap_pruning_canonicalizes_symlinked_ancestors_without_following_
         linked_docker_pat.clone(),
         real_docker_pat.clone(),
         linked_dbus_pat.clone(),
+        linked_dbus_dir_glob,
         linked_leaf_pat.clone(),
     ]);
     spec.sandbox
         .deny_write
-        .extend([linked_docker_pat, real_docker_pat]);
+        .extend([linked_docker_pat.clone(), real_docker_pat]);
 
     let codex = org_agent_runtime_codex::CodexRuntime::new();
     let plan = SandboxPlan::linux_bwrap(BTreeSet::new())
@@ -467,6 +474,7 @@ fn task333_93_bwrap_pruning_canonicalizes_symlinked_ancestors_without_following_
 
     let real_docker_str = real_docker.display().to_string();
     let real_dbus_str = real_dbus.display().to_string();
+    let real_dbus_dir_str = real_run.join("dbus").display().to_string();
     let real_leaf_str = leaf_link.display().to_string();
     assert_eq!(
         spec.sandbox
@@ -475,8 +483,28 @@ fn task333_93_bwrap_pruning_canonicalizes_symlinked_ancestors_without_following_
             .filter(|p| p.as_str() == real_docker_str)
             .count(),
         1,
-        "symlinked ancestor must resolve and deduplicate: {:?}",
+        "symlinked ancestor must resolve and deduplicate in deny_read: {:?}",
         spec.sandbox.deny_read
+    );
+    assert_eq!(
+        spec.sandbox
+            .deny_write
+            .iter()
+            .filter(|p| p.as_str() == real_docker_str)
+            .count(),
+        1,
+        "symlinked ancestor must resolve and deduplicate in deny_write: {:?}",
+        spec.sandbox.deny_write
+    );
+    assert_eq!(
+        spec.policy
+            .deny
+            .iter()
+            .filter(|r| matches!(&r.scope, RuleScope::Path(p) if p.as_str() == real_docker_str))
+            .count(),
+        1,
+        "symlinked ancestor must resolve and deduplicate in policy.deny: {:?}",
+        spec.policy.deny
     );
     assert!(spec
         .sandbox
@@ -488,6 +516,11 @@ fn task333_93_bwrap_pruning_canonicalizes_symlinked_ancestors_without_following_
         .deny_read
         .iter()
         .any(|p| p.as_str() == real_dbus_str));
+    assert!(spec
+        .sandbox
+        .deny_read
+        .iter()
+        .any(|p| p.as_str() == real_dbus_dir_str));
     assert!(
         spec.sandbox
             .deny_read
@@ -497,6 +530,28 @@ fn task333_93_bwrap_pruning_canonicalizes_symlinked_ancestors_without_following_
         spec.sandbox.deny_read
     );
 
+    // Ancestor-only normalization on `policy.deny` must still return `modified = true` so
+    // Claude's `narrow_policy` guard narrows allowlist/AcceptEdits fail-closed.
+    let mut claude_only_ancestor = SandboxSpec {
+        enabled: true,
+        writable_roots: Vec::new(),
+        deny_write: Vec::new(),
+        deny_read: Vec::new(),
+        allowed_unix_sockets: Vec::new(),
+    };
+    let mut claude_policy = PermissionPolicy {
+        version: 1,
+        allow: vec![cap_any(ToolCapability::Read)],
+        deny: vec![Rule {
+            tool: RuleTool::try_from("*").unwrap(),
+            scope: RuleScope::Path(linked_docker_pat),
+        }],
+    };
+    assert!(crate::manager::prune_nonexistent_bwrap_denies(
+        &mut claude_only_ancestor,
+        &mut claude_policy,
+    ));
+
     let (launch, _) = codex.plan_session(&spec, &fx.codex_ctx()).unwrap();
     let fs_arg = launch
         .args
@@ -505,6 +560,7 @@ fn task333_93_bwrap_pruning_canonicalizes_symlinked_ancestors_without_following_
         .expect("office filesystem profile arg");
     assert!(fs_arg.contains(&format!("\"{real_docker_str}\"=\"none\"")));
     assert!(fs_arg.contains(&format!("\"{real_dbus_str}\"=\"none\"")));
+    assert!(fs_arg.contains(&format!("\"{real_dbus_dir_str}\"=\"none\"")));
     assert!(fs_arg.contains(&format!("\"{real_leaf_str}\"=\"none\"")));
     assert!(!fs_arg.contains("linked-var-run"));
     assert!(!fs_arg.contains("does-not-exist-target"));

@@ -1,6 +1,6 @@
 //! Linux `bwrap` absent-path deny pruning and concrete directory normalization (`TASK-144`,
-//! `TASK-163`, `TASK-190`, `TASK-333.92`), co-located inside the `sandbox_runner` local
-//! confinement adapter.
+//! `TASK-163`, `TASK-190`, `TASK-333.92`, `TASK-333.93`), co-located inside the `sandbox_runner`
+//! local confinement adapter.
 
 use org_agent_runtime::{
     PathPattern, PermissionMode, PermissionPolicy, RuleScope, RuntimeHostProfile, SandboxSpec,
@@ -91,11 +91,16 @@ fn normalize_bwrap_concrete_pattern(pat: &PathPattern) -> (PathPattern, bool) {
     let resolved_base = match (path.parent(), path.file_name()) {
         (Some(parent), Some(name)) => parent
             .canonicalize()
+            .ok()
             .map(|canon_parent| canon_parent.join(name))
-            .unwrap_or_else(|_| path.to_path_buf()),
+            .filter(|joined| joined.to_str().is_some())
+            .unwrap_or_else(|| path.to_path_buf()),
         _ => path.to_path_buf(),
     };
-    let candidate = format!("{}{suffix}", resolved_base.display());
+    let Some(base_str) = resolved_base.to_str() else {
+        return (pat.clone(), false);
+    };
+    let candidate = format!("{base_str}{suffix}");
     if candidate == raw {
         return (pat.clone(), false);
     }
