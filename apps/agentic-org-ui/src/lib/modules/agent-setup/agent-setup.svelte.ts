@@ -6,7 +6,7 @@ import { presentProfiles, type ProfileDisplay } from './profiles-present';
 import { createSetupReaders, type SetupReaders, type WireBinding } from './setup-readers';
 
 export type AgentSetupState =
-	| { phase: 'loading' }
+	| { phase: 'loading'; failure?: { code: ApiErrorCode | string; message: string } }
 	| { phase: 'ready' }
 	| { phase: 'error'; code: ApiErrorCode | string; message: string };
 
@@ -68,7 +68,15 @@ export class AgentSetupController {
 		this.#org = org;
 		const request = new AbortController();
 		this.#request = request;
-		this.#state = { phase: 'loading' };
+		// A reload that follows a failure keeps it, so the page can leave its error (and Retry) mounted.
+		const prev = this.#state;
+		const failure =
+			prev.phase === 'error'
+				? { code: prev.code, message: prev.message }
+				: prev.phase === 'loading'
+					? prev.failure
+					: undefined;
+		this.#state = failure ? { phase: 'loading', failure } : { phase: 'loading' };
 		void this.#load(org, request);
 	}
 

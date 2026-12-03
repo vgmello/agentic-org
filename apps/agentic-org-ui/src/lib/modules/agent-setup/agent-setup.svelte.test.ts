@@ -156,6 +156,23 @@ describe('AgentSetupController', () => {
 		expect(controller.state).toEqual({ phase: 'error', code: 'not_authorized', message: 'No.' });
 	});
 
+	it('keeps the failure on the loading state while a retry reloads, and drops it once ready', async () => {
+		const { controller, calls } = setup();
+		controller.sync();
+		calls[0]!.reject({ source: 'api', code: 'not_authorized', message: 'No.' });
+		await flush();
+		controller.reload();
+		expect(controller.state).toEqual({
+			phase: 'loading',
+			failure: { code: 'not_authorized', message: 'No.' }
+		});
+		calls[1]!.resolve();
+		await flush();
+		expect(controller.state).toEqual({ phase: 'ready' });
+		controller.reload();
+		expect(controller.state).toEqual({ phase: 'loading' });
+	});
+
 	it('a failed read through the real readers is an error with the code, not ready and empty', async () => {
 		const readers = createSetupReaders({
 			read: () => Promise.resolve({ status: 403, body: { error: { code: 'not_authorized' } } })

@@ -67,4 +67,15 @@ describe('ConnectionsView', () => {
 		expect(body).toContain('code: unavailable');
 		expect(body).toContain('Retry');
 	});
+
+	it('keeps the error and Retry mounted, marked retrying, while a retry reloads', () => {
+		const body = html(
+			{ phase: 'loading', failure: { code: 'unavailable', message: 'Office is down' } },
+			[],
+			true
+		);
+		expect(body).toContain("Couldn't load provider connections");
+		expect(body).toContain('code: unavailable');
+		expect(body).toContain('Retrying…');
+	});
 });

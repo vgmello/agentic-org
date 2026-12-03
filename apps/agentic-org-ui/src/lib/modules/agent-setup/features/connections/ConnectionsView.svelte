@@ -41,6 +41,13 @@
 	} = $props();
 
 	const rows = $derived(sortConnections(connections));
+	const failure = $derived(
+		loadState.phase === 'error'
+			? loadState
+			: loadState.phase === 'loading'
+				? loadState.failure
+				: undefined
+	);
 	const TONE = { ok: tone.ok, owner: tone.owner, bad: tone.bad, neutral: tone.neutral } as const;
 </script>
 
@@ -59,14 +66,16 @@
 	showSearch={false}
 />
 
-{#if loadState.phase === 'loading' && rows.length === 0}
-	<SkeletonRows label="provider connections" rows={4} />
-{:else if loadState.phase === 'error'}
+{#if failure}
+	<!-- Stays mounted while Retry reloads, so focus stays on the Retry button. -->
 	<ErrorState
 		title="Couldn't load provider connections"
-		message="{loadState.message} (code: {loadState.code})"
+		message="{failure.message} (code: {failure.code})"
 		{onretry}
+		retrying={loadState.phase === 'loading'}
 	/>
+{:else if loadState.phase === 'loading' && rows.length === 0}
+	<SkeletonRows label="provider connections" rows={4} />
 {:else if rows.length === 0}
 	<EmptyState
 		title="No provider connections yet"
