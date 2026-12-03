@@ -30,6 +30,9 @@
 		textareaClass
 	} from '$lib/components/classes';
 	import { workItemsApi } from '../../api';
+	import { workItemOps } from '../../ops';
+	import AskChangesDialog from './AskChangesDialog.svelte';
+	import MergeRequestDialog from './MergeRequestDialog.svelte';
 	import { PRIORITY_WORD, STATUS_WORD, linkText, taskHref, when } from '../../present';
 	import type { DraftTask, RequestDetails, TaskDetail } from '../../types';
 
@@ -48,6 +51,7 @@
 	} = $props();
 
 	const uid = $props.id();
+	const ops = workItemOps(workItemsApi);
 
 	// Approve and create preview modal state (RQS-9)
 	let approveOpen = $state(false);
@@ -58,11 +62,9 @@
 
 	// Ask for changes / Decline / Merge modals (RQS-12)
 	let changesOpen = $state(false);
-	let changesComment = $state('');
 	let declineOpen = $state(false);
 	let declineReason = $state('');
 	let mergeOpen = $state(false);
-	let mergeRef = $state('');
 	let actionBusy = $state(false);
 	let actionError = $state<string | undefined>();
 
@@ -132,31 +134,6 @@
 		}
 	}
 
-	async function submitAskChanges(event: SubmitEvent) {
-		event.preventDefault();
-		if (actionBusy || stale) return;
-		if (!changesComment.trim()) {
-			actionError = 'Explain what needs to change.';
-			return;
-		}
-		actionBusy = true;
-		actionError = undefined;
-		try {
-			await workItemsApi.askForChanges(organizationId, task.id, {
-				comment: changesComment.trim(),
-				expectedRevision: task.revision
-			});
-			changesOpen = false;
-			changesComment = '';
-			toast.success(`Returned ${task.ref} to the scoper.`);
-			onchanged();
-		} catch (e) {
-			actionError = toAppError(e).message;
-		} finally {
-			actionBusy = false;
-		}
-	}
-
 	async function submitDecline(event: SubmitEvent) {
 		event.preventDefault();
 		if (actionBusy || stale) return;
@@ -174,32 +151,6 @@
 			declineOpen = false;
 			declineReason = '';
 			toast.success(`Declined ${task.ref}.`);
-			onchanged();
-		} catch (e) {
-			actionError = toAppError(e).message;
-		} finally {
-			actionBusy = false;
-		}
-	}
-
-	async function submitMerge(event: SubmitEvent) {
-		event.preventDefault();
-		if (actionBusy || stale) return;
-		const target = mergeRef.trim().toUpperCase();
-		if (!target) {
-			actionError = 'Enter the target request reference (for example T-A43).';
-			return;
-		}
-		actionBusy = true;
-		actionError = undefined;
-		try {
-			await workItemsApi.merge(organizationId, task.id, {
-				intoRef: target,
-				expectedRevision: task.revision
-			});
-			mergeOpen = false;
-			mergeRef = '';
-			toast.success(`Merged ${task.ref} into ${target}.`);
 			onchanged();
 		} catch (e) {
 			actionError = toAppError(e).message;
@@ -286,25 +237,25 @@
 					>
 						Approve and create…
 					</Button>
-					<Button
+					{#if ops.askForChanges}<Button
+							type="button"
+							variant="outline"
+							size="sm"
+							class={mobileButton}
+							onclick={() => (changesOpen = true)}
+						>
+							Ask for changes…
+						</Button>{/if}
+				{/if}
+				{#if ops.merge}<Button
 						type="button"
 						variant="outline"
 						size="sm"
 						class={mobileButton}
-						onclick={() => ((actionError = undefined), (changesOpen = true))}
+						onclick={() => (mergeOpen = true)}
 					>
-						Ask for changes…
-					</Button>
-				{/if}
-				<Button
-					type="button"
-					variant="outline"
-					size="sm"
-					class={mobileButton}
-					onclick={() => ((actionError = undefined), (mergeOpen = true))}
-				>
-					Merge into…
-				</Button>
+						Merge into…
+					</Button>{/if}
 				<Button
 					type="button"
 					variant="outline"
@@ -489,45 +440,9 @@
 	</DialogContent>
 </Dialog>
 
-<!-- Ask for changes modal -->
-<Dialog bind:open={changesOpen} onOpenChange={(n) => !n && actionBusy && (changesOpen = true)}>
-	<DialogContent class="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-md">
-		<DialogHeader>
-			<DialogTitle text="Ask for changes on {task.ref}" />
-			<DialogDescription
-				>Return the scoping outcome to the scoper with your comment.</DialogDescription
-			>
-		</DialogHeader>
-		<form class="flex flex-col gap-4" onsubmit={submitAskChanges} novalidate>
-			<div>
-				<Label for="{uid}-changes-comment" class="block text-sm/6 font-medium text-fg">
-					What needs to change
-				</Label>
-				<textarea
-					id="{uid}-changes-comment"
-					rows={3}
-					bind:value={changesComment}
-					disabled={actionBusy}
-					class="mt-1.5 {textareaClass}"></textarea>
-				{#if actionError}
-					<p class={errorClass} role="alert">{actionError}</p>
-				{/if}
-			</div>
-			<DialogFooter>
-				<Button
-					type="button"
-					variant="outline"
-					class={mobileButton}
-					disabled={actionBusy}
-					onclick={() => (changesOpen = false)}>Cancel</Button
-				>
-				<Button type="submit" class={mobileButton} disabled={actionBusy}>
-					{actionBusy ? 'Sending…' : 'Ask for changes'}
-				</Button>
-			</DialogFooter>
-		</form>
-	</DialogContent>
-</Dialog>
+{#if ops.askForChanges}
+	<AskChangesDialog bind:open={changesOpen} {organizationId} {task} {stale} {onchanged} />
+{/if}
 
 <!-- Decline request modal -->
 <Dialog bind:open={declineOpen} onOpenChange={(n) => !n && actionBusy && (declineOpen = true)}>
@@ -567,43 +482,6 @@
 	</DialogContent>
 </Dialog>
 
-<!-- Merge into another open request modal -->
-<Dialog bind:open={mergeOpen} onOpenChange={(n) => !n && actionBusy && (mergeOpen = true)}>
-	<DialogContent class="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-md">
-		<DialogHeader>
-			<DialogTitle text="Merge {task.ref} into another request" />
-			<DialogDescription>
-				Closes {task.ref} as Cancelled and links it to the chosen open request.
-			</DialogDescription>
-		</DialogHeader>
-		<form class="flex flex-col gap-4" onsubmit={submitMerge} novalidate>
-			<div>
-				<Label for="{uid}-merge-ref" class="block text-sm/6 font-medium text-fg">
-					Target request reference
-				</Label>
-				<Input
-					id="{uid}-merge-ref"
-					bind:value={mergeRef}
-					placeholder="T-B17"
-					disabled={actionBusy}
-					class="mt-1.5 {inputClass}"
-				/>
-				{#if actionError}
-					<p class={errorClass} role="alert">{actionError}</p>
-				{/if}
-			</div>
-			<DialogFooter>
-				<Button
-					type="button"
-					variant="outline"
-					class={mobileButton}
-					disabled={actionBusy}
-					onclick={() => (mergeOpen = false)}>Cancel</Button
-				>
-				<Button type="submit" class={mobileButton} disabled={actionBusy}>
-					{actionBusy ? 'Merging…' : 'Merge request'}
-				</Button>
-			</DialogFooter>
-		</form>
-	</DialogContent>
-</Dialog>
+{#if ops.merge}
+	<MergeRequestDialog bind:open={mergeOpen} {organizationId} {task} {stale} {onchanged} />
+{/if}

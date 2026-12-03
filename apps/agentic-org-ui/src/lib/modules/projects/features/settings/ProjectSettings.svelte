@@ -11,29 +11,14 @@
 	import { tick, untrack } from 'svelte';
 	import Callout from '$lib/components/Callout.svelte';
 	import ConfirmDialog from '$lib/components/ConfirmDialog.svelte';
-	import {
-		errorClass,
-		helpClass,
-		inputClass,
-		mobileButton,
-		selectClass
-	} from '$lib/components/classes';
-	import { neighbourFocus } from '$lib/components/focus';
-	import { Button } from '$lib/components/ui/button';
+	import { errorClass, helpClass, inputClass, selectClass } from '$lib/components/classes';
 	import { Input } from '$lib/components/ui/input';
 	import { Label } from '$lib/components/ui/label';
 	import { toAppError } from '$lib/proto';
 	import { Resource } from '$lib/components/resource.svelte';
 	import { projectsApi } from '../../api';
 	import { projectOps } from '../../ops';
-	import {
-		CHANGES_PAUSED,
-		VIEW_ONLY,
-		archivedText,
-		branchProblem,
-		nameProblem,
-		slugProblem
-	} from '../../present';
+	import { CHANGES_PAUSED, VIEW_ONLY, archivedText, nameProblem, slugProblem } from '../../present';
 	import type { TeamChoice } from '../../types';
 	import ProcessSelect from '../../components/ProcessSelect.svelte';
 	import { projectFrame } from '../frame/context';
