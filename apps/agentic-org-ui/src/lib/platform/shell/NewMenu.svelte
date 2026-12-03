@@ -30,6 +30,7 @@
 	import { withoutFormer } from '$lib/modules/organization/model';
 	import { appSession } from '$lib/platform/auth/app-session.svelte';
 	import { viewerAccess } from '$lib/platform/auth/viewer-role';
+	import { viewerMemberId } from '$lib/platform/auth/viewer-member';
 	import { sessionFor } from '$lib/modules/organization/session';
 	import type { Connection, OrgSnapshot } from '$lib/proto';
 
@@ -262,7 +263,12 @@
 {/if}
 
 {#if snapshot && NewMessageDialogComp}
-	<NewMessageDialogComp bind:open={messageOpen} members={chatMembers(snapshot)} onsubmit={openDm} />
+	<NewMessageDialogComp
+		bind:open={messageOpen}
+		members={chatMembers(snapshot)}
+		viewer={viewerMemberId(appSession.state, organizationId, snapshot)}
+		onsubmit={openDm}
+	/>
 {/if}
 
 {#if snapshot && AddPersonSheetComp}

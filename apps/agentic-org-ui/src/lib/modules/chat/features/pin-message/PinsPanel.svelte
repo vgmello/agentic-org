@@ -50,7 +50,7 @@
 	<div class="flex items-center justify-between gap-3 border-b border-line px-4 py-3">
 		<h2 class="min-w-0 text-sm/6 font-semibold break-words text-fg">
 			Pinned <span class="font-normal text-fg-muted"
-				>in {titleOf(conversation, ctx, ctx.owner)}</span
+				>in {titleOf(conversation, ctx, ctx.actor)}</span
 			>
 		</h2>
 		<Tooltip.Provider delayDuration={150} ignoreNonKeyboardFocus>
