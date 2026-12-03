@@ -35,8 +35,8 @@ use super::render::{
 };
 use super::spec_file::{safe_remove_bridge_socket, verified_bridge_owner_uid, TempSpecFile};
 use super::types::{
-    ActivatedListeners, InstallSpec, LocalIngressTarget, PlatformError, PlatformStatus,
-    PortConflict, PreflightReport, RootApplySpec, UninstallSpec,
+    ActivatedListeners, ElevationNoticeTiming, InstallSpec, LocalIngressTarget, PlatformError,
+    PlatformStatus, PortConflict, PreflightReport, RootApplySpec, UninstallSpec,
 };
 
 const OSASCRIPT_ELEVATE_SCRIPT: &str = r#"on run argv
@@ -278,11 +278,53 @@ fn activate_launchd_socket(name: &str, expected_port: u16) -> Result<TcpListener
     Ok(listener)
 }
 
+pub(super) fn install_ca_pem_and_trust(
+    ca_pem_path: &Path,
+    ca_cert_pem: &str,
+    trust_fn: impl FnOnce(&Path) -> Result<(), PlatformError>,
+) -> Result<(), PlatformError> {
+    let previous_ca_pem = fs::read(ca_pem_path).ok();
+    write_root_file(ca_pem_path, ca_cert_pem.as_bytes(), 0o644)?;
+    if let Err(err) = trust_fn(ca_pem_path) {
+        match previous_ca_pem {
+            Some(prev) => {
+                let _ = write_root_file(ca_pem_path, &prev, 0o644);
+            }
+            None => {
+                let _ = remove_if_exists(ca_pem_path);
+            }
+        }
+        return Err(err);
+    }
+    Ok(())
+}
+
 fn apply_install_as_root(spec: &InstallSpec) -> Result<(), PlatformError> {
     validate_install_spec(spec)?;
     let target = spec.target();
     let (boot_label, sock_label, boot_plist_path, sock_plist_path, ca_pem_path, resolver_path) =
         macos_labels_and_paths(&target);
+
+    // Trust the Local Root CA in System Keychain FIRST so cancelling the second macOS
+    // authorization prompt leaves zero stray `/etc/resolver` or launchd artifacts behind (and
+    // restores any previously trusted CA PEM on re-enable cancel).
+    fs::create_dir_all(MACOS_SUPPORT_DIR)
+        .map_err(|err| PlatformError::Failed(format!("create {MACOS_SUPPORT_DIR}: {err}")))?;
+    let target_uid = lookup_uid_by_name(&spec.target_user);
+    install_ca_pem_and_trust(Path::new(&ca_pem_path), &spec.ca_cert_pem, |path| {
+        run_security_in_user_session(
+            target_uid,
+            &[
+                "add-trusted-cert",
+                "-d",
+                "-r",
+                "trustRoot",
+                "-k",
+                "/Library/Keychains/System.keychain",
+                path.to_str().unwrap_or(&ca_pem_path),
+            ],
+        )
+    })?;
 
     fs::create_dir_all("/etc/resolver")
         .map_err(|err| PlatformError::Failed(format!("create /etc/resolver: {err}")))?;
@@ -297,22 +339,6 @@ fn apply_install_as_root(spec: &InstallSpec) -> Result<(), PlatformError> {
     let _ = Command::new("/usr/bin/killall")
         .args(["-HUP", "mDNSResponder"])
         .output();
-
-    fs::create_dir_all(MACOS_SUPPORT_DIR)
-        .map_err(|err| PlatformError::Failed(format!("create {MACOS_SUPPORT_DIR}: {err}")))?;
-    write_root_file(Path::new(&ca_pem_path), spec.ca_cert_pem.as_bytes(), 0o644)?;
-    run_security_in_user_session(
-        lookup_uid_by_name(&spec.target_user),
-        &[
-            "add-trusted-cert",
-            "-d",
-            "-r",
-            "trustRoot",
-            "-k",
-            "/Library/Keychains/System.keychain",
-            &ca_pem_path,
-        ],
-    )?;
 
     let socket_plist = render_macos_socket_plist(spec)?;
     let boot_plist = render_macos_boot_plist(&target);
@@ -559,9 +585,22 @@ fn elevate_and_apply(
     )
 }
 
-pub(super) fn elevation_notice(domain: &str, enable_cmd: &str, disable_cmd: &str) -> String {
+pub(super) fn elevation_notice(
+    domain: &str,
+    enable_cmd: &str,
+    disable_cmd: &str,
+    timing: ElevationNoticeTiming,
+) -> String {
+    let lead = match timing {
+        ElevationNoticeTiming::BeforeChoice => format!(
+            "If you choose https://{domain}, macOS will ask for administrator approval next (Touch ID or password)."
+        ),
+        ElevationNoticeTiming::DirectEnable => {
+            "macOS will ask for administrator approval next (Touch ID or password).".to_owned()
+        }
+    };
     format!(
-        "macOS will ask for administrator approval next (Touch ID or password).\n\
+        "{lead}\n\
          To make https://{domain} work with trusted HTTPS and no port numbers, Agentic Org adds one small resolver file (/etc/resolver/{domain}), registers its local HTTPS loopback service, and trusts a per-instance Local Root CA in your System Keychain.\n\
          macOS prompts twice on first setup (once for the local service and DNS, once for Keychain trust) — only once per instance. Agentic Org never sees your password: macOS handles it.\n\
          You can change this later with `{enable_cmd}` or `{disable_cmd}` (and in Settings -> Domains)."

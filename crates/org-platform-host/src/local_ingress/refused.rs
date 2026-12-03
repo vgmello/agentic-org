@@ -3,8 +3,8 @@
 use std::path::Path;
 
 use super::types::{
-    ActivatedListeners, InstallSpec, LocalIngressTarget, PlatformError, PlatformStatus,
-    PortConflict, PreflightReport, RootApplySpec, UninstallSpec,
+    ActivatedListeners, ElevationNoticeTiming, InstallSpec, LocalIngressTarget, PlatformError,
+    PlatformStatus, PortConflict, PreflightReport, RootApplySpec, UninstallSpec,
 };
 
 fn unsupported() -> PlatformError {
@@ -58,9 +58,22 @@ pub(super) fn adopt_activated_listeners() -> Result<ActivatedListeners, Platform
     Err(unsupported())
 }
 
-pub(super) fn elevation_notice(domain: &str, enable_cmd: &str, disable_cmd: &str) -> String {
+pub(super) fn elevation_notice(
+    domain: &str,
+    enable_cmd: &str,
+    disable_cmd: &str,
+    timing: ElevationNoticeTiming,
+) -> String {
+    let lead = match timing {
+        ElevationNoticeTiming::BeforeChoice => format!(
+            "If you choose https://{domain}, your system will ask for administrator approval next."
+        ),
+        ElevationNoticeTiming::DirectEnable => {
+            "Your system will ask for administrator approval next.".to_owned()
+        }
+    };
     format!(
-        "Your system will ask for administrator approval next.\n\
+        "{lead}\n\
          To make https://{domain} work with trusted HTTPS and no port numbers, Agentic Org configures local split-DNS, registers its local HTTPS loopback service, and trusts a per-instance Local Root CA.\n\
          Administrator approval is needed only once per instance. Agentic Org never sees your password: your OS handles it.\n\
          You can change this later with `{enable_cmd}` or `{disable_cmd}` (and in Settings -> Domains)."

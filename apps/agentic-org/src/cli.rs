@@ -9,7 +9,7 @@ use crate::args::{FormatArg, PassArgs};
 use crate::features::{
     admin, backup, completion, context, diagnostics, domain, instance, office, org, project,
 };
-use crate::features::{provider, release, repo, service, sign_in, status};
+use crate::features::{provider, release, repo, service, setup, sign_in, status};
 
 const ABOUT: &str = "Agentic Org\n\
 Use when: operating a computer's Agentic Org host, organizations, offices, or signed-in \
@@ -99,7 +99,7 @@ pub(crate) enum TopCommand {
     /// Set up this computer's instance and register its service
     /// Use when: initializing a new instance, registering its OS service, or enabling HQ mTLS federation.
     #[command(verbatim_doc_comment, disable_help_flag = true)]
-    Setup(PassArgs),
+    Setup(setup::SetupPassArgs),
     /// Sign in from this terminal via a browser approval link (no password)
     /// Use when: authenticating a terminal or running one office command (`-- <cmd...>`) without passwords.
     #[command(verbatim_doc_comment)]

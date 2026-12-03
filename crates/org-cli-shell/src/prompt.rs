@@ -113,6 +113,23 @@ pub fn input(
     restore_cursor(prompt.interact::<String>()).map_err(prompt_error)
 }
 
+/// Asks for a text value on standard error using `cliclack::input`, offering `default` when
+/// the user presses Enter without typing. For callers that already gated promptability
+/// (such as `agentic-org setup`). Draws only on standard error and restores the cursor on exit
+/// or cancellation.
+pub fn input_on_stderr(
+    color_stderr: bool,
+    message: &str,
+    default: Option<&str>,
+) -> Result<String, ShellError> {
+    console::set_colors_enabled_stderr(color_stderr);
+    let mut prompt = cliclack::input(sanitize(message));
+    if let Some(default) = default {
+        prompt = prompt.default_input(&sanitize(default));
+    }
+    restore_cursor(prompt.interact::<String>()).map_err(prompt_error)
+}
+
 /// Presents a single-choice menu on standard error using `cliclack::select`, returning the
 /// chosen item. For callers that already gated promptability (such as `agentic-org setup`).
 /// Draws only on standard error and restores the cursor on exit or cancellation.

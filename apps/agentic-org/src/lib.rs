@@ -660,12 +660,12 @@ fn scan_local_flags(args: &[String], is_value_flag: fn(&str) -> bool) -> Hoisted
 /// Whether `top` is a passthrough host command (`serve`, `setup`, `recovery`) whose
 /// arguments include `-h` or `--help` before `--`.
 fn is_passthrough_host_help(top: &TopCommand) -> bool {
-    let pass = match top {
-        TopCommand::Serve(p) | TopCommand::Setup(p) | TopCommand::Recovery(p) => p,
+    let args = match top {
+        TopCommand::Serve(p) | TopCommand::Recovery(p) => &p.args,
+        TopCommand::Setup(p) => &p.args,
         _ => return false,
     };
-    pass.args
-        .iter()
+    args.iter()
         .take_while(|arg| arg.as_str() != "--")
         .any(|arg| matches!(arg.as_str(), "--help" | "-h"))
 }

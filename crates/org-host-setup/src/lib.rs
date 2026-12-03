@@ -139,7 +139,10 @@ use address::{port_free, saved_ports, tls_preflight};
 pub use admin_reset::{admin_reset, admin_reset_precheck, AdminLink, AdminResetLink};
 use credentials::{development_folder, development_keys, open_records, preflight};
 pub use org_platform_host::browser_open::{can_open_browser, open_url as open_browser_url};
-pub use org_platform_host::local_ingress::elevation_notice as local_domain_elevation_notice;
+pub use org_platform_host::local_ingress::{
+    elevation_notice as local_domain_elevation_notice,
+    ElevationNoticeTiming as LocalDomainNoticeTiming,
+};
 use output::{fail, say};
 pub(crate) use protection::{mode_exceptions, protection_report};
 use registration::{reserve_setup_instance, start_registered_setup, FreezeSource};
