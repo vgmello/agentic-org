@@ -23,6 +23,8 @@
 	import type { ShellAiAskOptions } from '$lib/platform/workspace/shell-ai';
 	import { appSession } from '$lib/platform/auth/app-session.svelte';
 	import { useShellData } from './shell-data.svelte';
+	import { appSession } from '$lib/platform/auth/app-session.svelte';
+	import { viewerAccess } from '$lib/platform/auth/viewer-role';
 	import { isEditableTarget, singleKeyShortcutsOn } from '$lib/platform/workspace/shortcuts';
 	import { uiPrefs } from '$lib/platform/workspace/ui-preferences.svelte';
 	import type CommandPaletteModalType from './CommandPaletteModal.svelte';
@@ -60,6 +62,7 @@
 
 	const shellData = useShellData();
 	const organizationId = $derived(shellData.organizationId);
+	const access = $derived(viewerAccess(appSession.state, organizationId, shellData.snapshot));
 	const isChat = $derived(page.url.pathname === '/chat' || page.url.pathname.startsWith('/chat/'));
 	const openInboxCount = $derived(inboxItems.filter((item) => item.state === 'open').length);
 
@@ -165,7 +168,10 @@
 		void ownerId;
 		if (!open) return [];
 		const baseList: CommandEntry[] = [
-			...buildActionEntries(triggerNewAction),
+			...buildActionEntries(triggerNewAction, {
+				canHire: access.canHire(),
+				canAddPerson: access.canAddPerson
+			}),
 			...buildAskTessEntries(handoffToTess),
 			...buildNavigateEntries(openInboxCount),
 			...buildWorkspaceEntries({

@@ -69,6 +69,57 @@ fn a_restart_mid_turn_recovers_the_agent_and_retries_its_wake_once() {
     third.stop_all("test-end");
 }
 
+/// Two independent restarts minutes apart are not a crash loop: the recovered turn's wake is
+/// retried again instead of holding the agent (`TASK-333.76`).
+#[test]
+fn a_second_restart_after_the_crash_loop_window_retries_the_wake_again() {
+    let fx = WakeFixture::new(HANG_SCRIPT);
+    let mgr = fx.make_manager(12, Duration::from_secs(3600), Duration::from_secs(2));
+    assert_eq!(
+        mgr.enqueue_wake(&fx.agent_a, interrupted_dm(&fx.agent_b)),
+        WakeOutcome::Started
+    );
+    kill_mid_turn(&mgr, &fx.owner_id, &fx.agent_a);
+    drop(mgr);
+
+    let after = fx.make_manager(12, Duration::from_secs(3600), Duration::from_secs(2));
+    after
+        .recover_on_startup_with(&FixedOracle(Ok(true)))
+        .unwrap();
+    assert_eq!(
+        after.process_due_wakes_for(&fx.agent_a),
+        WakeOutcome::Started
+    );
+    kill_mid_turn(&after, &fx.owner_id, &fx.agent_a);
+    // The recovered turn ran past the window before the next restart.
+    let mut queue = after
+        .store()
+        .read_pending_wakes(&fx.agent_a)
+        .unwrap()
+        .unwrap();
+    queue.interrupted_at_ms = queue
+        .interrupted_at_ms
+        .map(|at| at - crate::wake::CRASH_LOOP_WINDOW_MS);
+    after.store().write_pending_wakes(&queue).unwrap();
+    drop(after);
+
+    let third = fx.make_manager(12, Duration::from_secs(3600), Duration::from_secs(2));
+    third
+        .recover_on_startup_with(&FixedOracle(Ok(true)))
+        .unwrap();
+    let rec = third
+        .store()
+        .read_active_turn(&fx.agent_a)
+        .unwrap()
+        .unwrap();
+    assert!(!rec.recovery_required, "{:?}", rec.recovery_reason);
+    assert_eq!(
+        third.process_due_wakes_for(&fx.agent_a),
+        WakeOutcome::Started
+    );
+    third.stop_all("test-end");
+}
+
 #[test]
 fn a_planned_restart_mid_turn_retries_its_wake_and_an_unproven_exit_shows_why() {
     let fx = WakeFixture::new(HANG_SCRIPT);

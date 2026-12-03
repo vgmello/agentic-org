@@ -7,18 +7,17 @@
 	import { owner } from '$lib/modules/organization/model';
 	import { accountZone } from '$lib/modules/preferences';
 	import { appSession } from '$lib/platform/auth/app-session.svelte';
+	import { viewerAccess } from '$lib/platform/auth/viewer-role';
 	import { useShellData } from '$lib/platform/workspace/shell-data-context';
 
 	let { data } = $props();
 	const shellData = useShellData();
 	const organizationId = $derived(data.connection.organization.id);
-	const viewerIsOwner = $derived.by(() => {
-		if (appSession.state.kind !== 'signed-in') return undefined;
-		const ownerId = shellData.snapshot ? owner(shellData.snapshot)?.id : undefined;
-		if (!ownerId) return undefined;
-		const link = appSession.state.session.organizations.find((o) => o.org_id === organizationId);
-		return link?.employee_id === ownerId;
-	});
+	const viewerIsOwner = $derived(
+		appSession.state.kind === 'signed-in' && shellData.snapshot && owner(shellData.snapshot)
+			? viewerAccess(appSession.state, organizationId, shellData.snapshot).owner
+			: undefined
+	);
 	$effect(() => void accountZone.ensure(organizationId));
 </script>
 

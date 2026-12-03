@@ -56,7 +56,7 @@
 
 	const presence = $derived(p.kind === 'agent' ? headerPresence(p) : rowPresence(p));
 	const active = $derived(p.status !== 'inactive');
-	const manage = $derived(p.viewer.isOwnerOrAdmin && active && !!record);
+	const manage = $derived(p.viewer.isOwner && active && !!record);
 	const tabs = $derived(tabsFor(p));
 
 	const linkClass =

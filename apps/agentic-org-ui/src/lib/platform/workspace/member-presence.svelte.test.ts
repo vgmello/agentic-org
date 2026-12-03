@@ -1,7 +1,7 @@
 // @vitest-environment vitest-client-environment
 import { flushSync } from 'svelte';
 import { describe, expect, it, vi } from 'vitest';
-import type { PresenceId } from './presence';
+import type { PresenceCards, PresenceId } from './presence';
 
 import {
 	MemberPresenceStore,
@@ -13,7 +13,7 @@ import {
 function fakeApi() {
 	const lists: Array<{
 		signal: AbortSignal;
-		resolve: (w: Record<string, PresenceId>) => void;
+		resolve: (c: PresenceCards) => void;
 		reject: (e: unknown) => void;
 	}> = [];
 	let feed: PresenceFeedHandlers | undefined;
@@ -36,6 +36,10 @@ function fakeApi() {
 	return { api, lists, unsubscribe, feed: () => feed!, endSession: () => ended!() };
 }
 
+const w = (words: Record<string, PresenceId>, tasks: Record<string, string> = {}) => ({
+	words,
+	tasks
+});
 const settle = () => new Promise((r) => setTimeout(r, 0));
 
 describe('OrgPresence', () => {
@@ -51,12 +55,46 @@ describe('OrgPresence', () => {
 		const org = new OrgPresence('org-1', f.api);
 		org.start();
 		await settle();
-		f.lists[0].resolve({ kai: 'working', ana: 'available' });
+		f.lists[0].resolve(w({ kai: 'working', ana: 'available' }));
 		await settle();
-		expect(org.words).toEqual({ kai: 'working', ana: 'available' });
+		expect(org.cards.words).toEqual({ kai: 'working', ana: 'available' });
 		f.feed().changed('kai', 'needs_you');
 		f.feed().changed('ana', undefined);
-		expect(org.words).toEqual({ kai: 'needs_you' });
+		expect(org.cards.words).toEqual({ kai: 'needs_you' });
+	});
+
+	it('keeps current task keys from the list and presence_changed events', async () => {
+		const f = fakeApi();
+		const org = new OrgPresence('org-1', f.api);
+		org.start();
+		await settle();
+		f.lists[0].resolve(w({ kai: 'working' }, { kai: 'T-A1' }));
+		await settle();
+		expect(org.cards.tasks).toEqual({ kai: 'T-A1' });
+		f.feed().changed('ana', 'working', 'T-A2');
+		f.feed().changed('kai', 'available', undefined);
+		expect(org.cards.tasks).toEqual({ ana: 'T-A2' });
+	});
+
+	it("a list started before an event but resolved after it keeps that member's newer presence and task", async () => {
+		const f = fakeApi();
+		const org = new OrgPresence('org-1', f.api);
+		org.start();
+		await settle();
+		f.feed().changed('kai', 'needs_you', 'T-A9');
+		f.feed().changed('ana', undefined);
+		f.lists[0].resolve(
+			w({ kai: 'working', ana: 'available', bo: 'available' }, { kai: 'T-A1', ana: 'T-A3' })
+		);
+		await settle();
+		expect(org.cards.words).toEqual({ kai: 'needs_you', bo: 'available' });
+		expect(org.cards.tasks).toEqual({ kai: 'T-A9' });
+		// A later list is authoritative again for events that predate it.
+		f.feed().relist();
+		await settle();
+		f.lists[1].resolve(w({ kai: 'working' }, { kai: 'T-A1' }));
+		await settle();
+		expect(org.cards.words).toEqual({ kai: 'working' });
 	});
 
 	it('re-lists on resync, aborting the superseded list and ignoring its late answer', async () => {
@@ -67,10 +105,10 @@ describe('OrgPresence', () => {
 		f.feed().relist();
 		expect(f.lists).toHaveLength(2);
 		expect(f.lists[0].signal.aborted).toBe(true);
-		f.lists[1].resolve({ kai: 'paused' });
-		f.lists[0].resolve({ kai: 'working' });
+		f.lists[1].resolve(w({ kai: 'paused' }));
+		f.lists[0].resolve(w({ kai: 'working' }));
 		await settle();
-		expect(org.words).toEqual({ kai: 'paused' });
+		expect(org.cards.words).toEqual({ kai: 'paused' });
 	});
 
 	it('a failed list claims nothing', async () => {
@@ -78,12 +116,12 @@ describe('OrgPresence', () => {
 		const org = new OrgPresence('org-1', f.api);
 		org.start();
 		await settle();
-		f.lists[0].resolve({ kai: 'working' });
+		f.lists[0].resolve(w({ kai: 'working' }));
 		await settle();
 		f.feed().relist();
 		f.lists[1].reject(new Error('403'));
 		await settle();
-		expect(org.words).toEqual({});
+		expect(org.cards.words).toEqual({});
 	});
 
 	it('stop unsubscribes, aborts the list and drops late events', async () => {
@@ -94,11 +132,11 @@ describe('OrgPresence', () => {
 		org.stop();
 		expect(f.unsubscribe).toHaveBeenCalledOnce();
 		expect(f.lists[0].signal.aborted).toBe(true);
-		f.lists[0].resolve({ kai: 'working' });
+		f.lists[0].resolve(w({ kai: 'working' }));
 		f.feed().changed('kai', 'working');
 		f.feed().relist();
 		await settle();
-		expect(org.words).toEqual({});
+		expect(org.cards.words).toEqual({});
 		expect(f.lists).toHaveLength(1);
 	});
 });
@@ -116,7 +154,7 @@ describe('MemberPresenceStore', () => {
 		flushSync();
 		await settle();
 		expect(f.lists).toHaveLength(1);
-		f.lists[0].resolve({ kai: 'working' });
+		f.lists[0].resolve(w({ kai: 'working' }));
 		await settle();
 		flushSync();
 		expect(seen).toEqual({ kai: 'working' });

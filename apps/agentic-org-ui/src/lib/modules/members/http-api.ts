@@ -10,6 +10,7 @@ import { readJsonObject, readOfficeList, readResponse } from '$lib/platform/http
 import { readOrganizationsList, type OrganizationView } from '$lib/platform/organizations/readers';
 import { unavailableCall } from '$lib/platform/unavailable-api';
 import type { OrgApi } from '$lib/modules/organization/api';
+import { isOwner } from '$lib/platform/auth/viewer-role';
 import { newId } from '$lib/modules/organization/commands';
 import { readRoleRecordWithId } from '$lib/modules/roles/wire';
 import type { WorkItemsApi } from '$lib/modules/workitems/api';
@@ -49,6 +50,7 @@ export function createHttpMembersApi({
 	http: GatewayHttpTransport;
 	orgApi: Pick<OrgApi, 'view' | 'command'>;
 	workItemsApi?: Pick<WorkItemsApi, 'queue'> & Partial<Pick<WorkItemsApi, 'assign'>>;
+	/** The signed-in account: administrators manage sign-in access (the owner checks read the snapshot). */
 	session: () => MembersSessionInfo | undefined;
 	newEntityId?: () => string;
 }): MembersApi {
@@ -211,8 +213,8 @@ export function createHttpMembersApi({
 		const leads = snapshot.teams
 			.filter((t) => t.lead_member_id === memberId)
 			.map((t) => teamRef(t)!);
-		const viewerMember = org?.employee_id ? membersById.get(org.employee_id) : undefined;
-		const isOwnerOrAdmin = Boolean(session()?.accountAdmin || viewerMember?.owner);
+		// Owner only: the server gives administrators no owner powers (viewer-role.ts).
+		const viewerIsOwner = isOwner(snapshot, org?.employee_id);
 		const access = accessById?.get(memberId);
 		const openAssigned = workRows.filter(
 			(w) => w.assignee?.id === memberId && w.status !== 'done' && w.status !== 'cancelled'
@@ -233,12 +235,14 @@ export function createHttpMembersApi({
 			...(member.agent?.title ? { title: member.agent.title } : {}),
 			...(member.agent?.focus ? { focus: member.agent.focus } : {}),
 			leads,
-			allowHiring: { on: false, canChange: isOwnerOrAdmin },
+			allowHiring: { on: false, canChange: viewerIsOwner },
 			...(access?.pending_invite ? { invitePending: { expiresAt: '' } } : {}),
 			viewer: {
 				isSelf: org?.employee_id === memberId,
-				isOwnerOrAdmin,
-				costVisible: isOwnerOrAdmin
+				isOwner: viewerIsOwner,
+				// Sign-in access: the owner or an administrator (multi_person.rs), unlike profile Manage.
+				canManageSignIn: viewerIsOwner || Boolean(session()?.accountAdmin),
+				costVisible: viewerIsOwner
 			}
 		};
 	}
