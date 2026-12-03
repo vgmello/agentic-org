@@ -26,12 +26,14 @@ pub(crate) use reply::secret_response;
 #[cfg(test)]
 pub(crate) use sessions::acknowledge_descriptors;
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock, RwLock};
 
+use org_host_control::listen::ListenConfig;
 use org_host_control::WebState;
 
 use crate::authentication::Authentication;
 use crate::broadcast::Broadcast;
+use crate::local_domain::LocalDomainController;
 use crate::offices::Offices;
 
 pub(crate) struct Service {
@@ -43,19 +45,23 @@ pub(crate) struct Service {
     pub(super) provisioning: Option<Arc<crate::provisioning::Provisioning>>,
     recovery: Option<Arc<crate::recovery::Recovery>>,
     /// The `https` listener's pair: `tls.fetch`, `tls.set` and `instance.view`'s `tls`.
-    /// `None` for a plain HTTP listener.
-    pub(super) web_tls: Option<Arc<crate::web_tls::WebTls>>,
+    /// `None` for a plain HTTP listener. Swapped live during Tier-1 <-> Tier-2 transitions.
+    web_tls: RwLock<Option<Arc<crate::web_tls::WebTls>>>,
+    /// Active browser listener snapshot, updated live during Tier-1 <-> Tier-2 swaps.
+    active_listen: RwLock<Option<ListenConfig>>,
     pub(super) instance: Option<Arc<crate::instance::registry::Instance>>,
     tls_renewal_retries: std::sync::atomic::AtomicUsize,
     /// Installed once by the registered start after composition; until then the admin calls
     /// answer `unavailable`.
-    admin: std::sync::OnceLock<Arc<crate::admin::Admin>>,
+    admin: OnceLock<Arc<crate::admin::Admin>>,
+    /// Installed once by `Host::start_with` for live Tier-1 <-> Tier-2 web swaps.
+    local_domain: OnceLock<Arc<LocalDomainController>>,
     /// The registered instance's browser origin (`http://...` or `https://...`) used when
     /// minting browser-approved CLI sign-in URLs (`cli.approval.create`).
-    browser_origin: Option<String>,
+    browser_origin: RwLock<Option<String>>,
     /// The registered instance's name, installed once by the registered start; until then
     /// `instance.view` answers `unavailable`.
-    instance_name: std::sync::OnceLock<String>,
+    instance_name: OnceLock<String>,
     /// Serializes journaled `office.restart` / `browser.office_restart` lookup -> restart ->
     /// journal write so concurrent retries cannot race into false `Conflict` or duplicate restarts.
     pub(super) office_restarting: std::sync::Mutex<()>,
@@ -85,12 +91,14 @@ impl Service {
             authentication: None,
             provisioning: None,
             recovery: None,
-            web_tls: None,
+            web_tls: RwLock::new(None),
+            active_listen: RwLock::new(None),
             instance: None,
             tls_renewal_retries: std::sync::atomic::AtomicUsize::new(0),
-            admin: std::sync::OnceLock::new(),
-            browser_origin: None,
-            instance_name: std::sync::OnceLock::new(),
+            admin: OnceLock::new(),
+            local_domain: OnceLock::new(),
+            browser_origin: RwLock::new(None),
+            instance_name: OnceLock::new(),
             office_restarting: std::sync::Mutex::new(()),
             tls_upgrading: std::sync::Mutex::new(()),
             cli_approvals: cli_approvals::CliApprovals::new(),
@@ -122,8 +130,15 @@ impl Service {
         self.recovery = recovery;
         self
     }
-    pub(crate) fn with_web_tls(mut self, web_tls: Option<Arc<crate::web_tls::WebTls>>) -> Self {
-        self.web_tls = web_tls;
+    pub(crate) fn with_web_tls(self, web_tls: Option<Arc<crate::web_tls::WebTls>>) -> Self {
+        *self.web_tls.write().unwrap_or_else(|e| e.into_inner()) = web_tls;
+        self
+    }
+    pub(crate) fn with_active_listen(self, listen: Option<ListenConfig>) -> Self {
+        *self
+            .active_listen
+            .write()
+            .unwrap_or_else(|e| e.into_inner()) = listen;
         self
     }
     pub(crate) fn with_instance(
@@ -133,9 +148,75 @@ impl Service {
         self.instance = instance;
         self
     }
-    pub(crate) fn with_browser_origin(mut self, origin: Option<String>) -> Self {
-        self.browser_origin = origin;
+    pub(crate) fn with_browser_origin(self, origin: Option<String>) -> Self {
+        *self
+            .browser_origin
+            .write()
+            .unwrap_or_else(|e| e.into_inner()) = origin;
         self
+    }
+    pub(crate) fn install_local_domain(&self, controller: Arc<LocalDomainController>) {
+        let _ = self.local_domain.set(controller);
+    }
+    pub(super) fn local_domain(&self) -> Option<&Arc<LocalDomainController>> {
+        self.local_domain.get()
+    }
+    pub(crate) fn web_tls(&self) -> Option<Arc<crate::web_tls::WebTls>> {
+        self.web_tls
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+    pub(super) fn active_listen(&self) -> Option<ListenConfig> {
+        self.active_listen
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+    pub(super) fn browser_origin(&self) -> Option<String> {
+        self.browser_origin
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+    /// Single choke-point check for whether the host's active browser listener permits local
+    /// authless access (`ListenConfig::allows_local_authless`).
+    pub(super) fn allows_local_authless_listen(&self) -> bool {
+        if let Some(listen) = self.active_listen() {
+            return listen.allows_local_authless();
+        }
+        if let Some(instance) = &self.instance {
+            return instance
+                .browser()
+                .ok()
+                .flatten()
+                .is_some_and(|l| l.allows_local_authless());
+        }
+        match self.web_tls() {
+            Some(tls) => tls.origin().as_str() == org_local_ingress::LOCAL_ORIGIN,
+            None => true,
+        }
+    }
+    /// Atomically updates `active_listen`, `web_tls`, `browser_origin`, and `Admin::origin`
+    /// during a live Tier-1 <-> Tier-2 swap.
+    pub(crate) fn apply_live_listen_swap(
+        &self,
+        listen: ListenConfig,
+        web_tls: Option<Arc<crate::web_tls::WebTls>>,
+    ) {
+        let origin = listen.origin().clone();
+        *self.web_tls.write().unwrap_or_else(|e| e.into_inner()) = web_tls;
+        *self
+            .active_listen
+            .write()
+            .unwrap_or_else(|e| e.into_inner()) = Some(listen);
+        *self
+            .browser_origin
+            .write()
+            .unwrap_or_else(|e| e.into_inner()) = Some(origin.as_str().to_owned());
+        if let Some(admin) = self.admin.get() {
+            admin.set_origin(origin);
+        }
     }
     #[cfg(all(feature = "test-support", debug_assertions))]
     pub(crate) fn instance_id_for_test(&self) -> Option<&str> {
@@ -143,8 +224,8 @@ impl Service {
     }
 
     #[cfg(any(test, all(feature = "test-support", debug_assertions)))]
-    pub(crate) fn web_tls_for_test(&self) -> Option<&Arc<crate::web_tls::WebTls>> {
-        self.web_tls.as_ref()
+    pub(crate) fn web_tls_for_test(&self) -> Option<Arc<crate::web_tls::WebTls>> {
+        self.web_tls()
     }
     /// The registered host's administrator link calls. Installed at most once.
     #[cfg(any(test, all(feature = "test-support", debug_assertions)))]

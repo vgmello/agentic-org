@@ -30,6 +30,11 @@ const FORBIDDEN: &[&str] = &[
 /// client, or storage crates cannot enter the web process transitively.
 const ALLOWED_WORKSPACE_DEPS: &[&str] = &[
     "org-host-control",
+    // Pure X.509/rustls cert-verification leaf (only depends on `org-host-control`);
+    // enters unified workspace metadata resolve via `org-local-ingress/pki` even though
+    // `agentic-org-web` depends on `org-local-ingress` with `default-features = false`.
+    "org-host-tls",
+    "org-local-ingress",
     "org-office-launch",
     "org-platform",
     "org-proto",

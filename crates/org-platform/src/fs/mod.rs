@@ -426,6 +426,19 @@ pub fn find_safe_executable_in_dirs(
         .find_map(|dir| resolve_safe_executable_file(&dir.join(binary)))
 }
 
+/// Searches absolute, non-symlink, root-owned, non-group/world-writable directories in `dirs` for
+/// a single plain executable `name` (such as `pkexec`), accepting a regular file owned by `uid 0`
+/// with an executable bit set and `(mode & 0o022) == 0`.
+///
+/// Permits setuid-root (`0o4000`) while still rejecting symlinks, setgid (`0o2000`), writable
+/// binaries or parent directories, non-root ownership, traversal names, and unsupported targets.
+pub fn find_safe_setuid_root_executable_in_dirs(dirs: &[&str], name: &str) -> Option<PathBuf> {
+    if !is_single_normal_binary_name(name) {
+        return None;
+    }
+    native::find_safe_setuid_root_executable_in_dirs(dirs, name)
+}
+
 fn is_single_normal_binary_name(binary: &str) -> bool {
     if binary.is_empty() || binary.contains('/') || binary.contains('\\') || binary.contains('\0') {
         return false;

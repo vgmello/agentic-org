@@ -881,6 +881,39 @@ fn duplicate_approval_request_id_replaces_in_place_without_duplicating() {
 }
 
 #[test]
+fn stall_watchdog_does_not_count_time_waiting_for_human_approval() {
+    use org_agent_runtime::SessionEvent;
+
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = test_pump_ctx(dir.path(), None, None);
+    let mut loop_state = PumpLoopState::new(false);
+    super::events::handle_event(
+        &SessionEvent::ApprovalRequested(escalated_request("a-wait-1", "Bash")),
+        &ctx,
+        &mut loop_state,
+    );
+    assert_eq!(ctx.state.lock().unwrap().pending_approvals.len(), 1);
+
+    // Far beyond the 60s timeout while the approval is pending: no stall.
+    let t1 = Instant::now() + Duration::from_secs(600);
+    assert!(!super::approval::check_and_handle_stall(&ctx, t1));
+    assert_eq!(ctx.state.lock().unwrap().pending_approvals.len(), 1);
+
+    // After resolution the timer restarts from the last check, not from turn start.
+    assert!(super::approval::apply_approval_resolution(
+        &ctx.state, "a-wait-1", None
+    ));
+    assert!(!super::approval::check_and_handle_stall(
+        &ctx,
+        t1 + Duration::from_secs(30)
+    ));
+    assert!(super::approval::check_and_handle_stall(
+        &ctx,
+        t1 + Duration::from_secs(61)
+    ));
+}
+
+#[test]
 fn allow_always_rejects_wildcard_capability_tokens_and_invalid_tool_names() {
     let dir = tempfile::tempdir().unwrap();
     let ctx = test_pump_ctx(dir.path(), None, None);

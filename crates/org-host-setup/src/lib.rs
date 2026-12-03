@@ -47,8 +47,18 @@ pub use org_host_control::InvitationTokenSecret;
 
 pub mod auto_update;
 pub mod cli_context;
+pub mod cli_error;
 pub(crate) mod cli_session;
+pub(crate) mod domain_command;
 pub(crate) mod federation_command;
+pub(crate) mod recovery_command;
+pub use domain_command::{
+    domain_apply_root, domain_disable, domain_doctor, domain_enable, domain_fd_holder,
+    domain_status, DomainDoctorReport,
+};
+pub use org_host_control::local_domain::LocalDomainView;
+pub use org_local_ingress::bootstrap::DoctorCheck as DomainDoctorCheck;
+pub use recovery_command::recovery;
 #[cfg(all(feature = "test-support", debug_assertions))]
 pub mod fixture;
 pub(crate) mod metrics_command;
@@ -56,6 +66,9 @@ pub(crate) mod office_command;
 pub(crate) mod org_command;
 #[cfg(any(test, all(feature = "test-support", debug_assertions)))]
 pub mod seed;
+pub use crate::cli_error::{
+    kind_of, office_refused, refused_by, wire_name, HostCliError, HostCliErrorKind, OUTPUT_CLOSED,
+};
 pub use federation_command::{
     office_approve, office_cancel, office_decline, office_invitations, office_invite,
     office_remove, office_sync_status, OfficeInviteInput,
@@ -67,9 +80,6 @@ pub use office_command::{
 };
 pub use org_command::{
     org_create, org_list, validate_create_plan, OrgCreateInput, OrgCreateOutcome, HELP as ORG_HELP,
-};
-pub use org_host::cli_error::{
-    kind_of, office_refused, refused_by, wire_name, HostCliError, HostCliErrorKind, OUTPUT_CLOSED,
 };
 pub(crate) mod project_command;
 pub use project_command::{
@@ -144,7 +154,7 @@ pub mod test_support {
     use std::io::Write;
     use std::time::Duration;
 
-    use org_host::cli_error::HostCliError;
+    use crate::cli_error::HostCliError;
     use org_host::human::Wire;
     use org_host_control::ops::LinkedOrg;
     use org_host_control::SessionHandle;

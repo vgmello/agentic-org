@@ -56,22 +56,43 @@ impl Handler for Service {
             ));
             return;
         }
+        if self.dispatch_authenticated_request(&request, connection, received) {
+            return;
+        }
+        let Some(operation) = OpenOperation::from_method(&request.method) else {
+            connection.send_response(not_authorized(request.id));
+            return;
+        };
+        match operation {
+            OpenOperation::Hello => self.handle_hello(instance_id, &request, connection),
+            OpenOperation::InstanceStatus => {
+                self.handle_instance_status(instance_id, &request, connection)
+            }
+        }
+    }
+}
+
+impl Service {
+    fn dispatch_authenticated_request(
+        &self,
+        request: &Request,
+        connection: &Arc<Connection>,
+        received: Received,
+    ) -> bool {
         if request.is::<org_host_control::ops::TlsFetch>() {
-            self.fetch_tls(&request, connection);
-            return;
+            self.fetch_tls(request, connection);
+            return true;
         }
-        if self.set_tls(&request, connection, received) {
-            return;
-        }
-        if self.administer(&request, connection, received) {
-            return;
-        }
-        if self.recover(&request, connection, received) {
-            return;
+        if self.set_tls(request, connection, received)
+            || self.administer(request, connection, received)
+            || self.recover(request, connection, received)
+            || super::local_access::dispatch_host_local_domain(self, request, connection, received)
+        {
+            return true;
         }
         if let Some(reply) = organizations::dispatch_with_listen(
-            &request,
-            connection.web_listen().map(|c| c.scheme()),
+            request,
+            connection.web_listen(),
             self.authentication.as_deref(),
             self.provisioning.as_ref(),
             &mut |name, data| connection.send_event(name, data),
@@ -82,84 +103,80 @@ impl Handler for Service {
                     .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
             }
             connection.send_response(reply);
-            return;
+            return true;
         }
-        if self.browser_op(&request, connection) {
-            return;
-        }
-        if self.authenticate(&request, connection) {
-            return;
-        }
-        let Some(operation) = OpenOperation::from_method(&request.method) else {
-            connection.send_response(not_authorized(request.id));
+        self.browser_op(request, connection) || self.authenticate(request, connection)
+    }
+
+    fn handle_hello(&self, instance_id: &str, request: &Request, connection: &Arc<Connection>) {
+        let Ok(params) = request.params::<Hello>() else {
+            connection.send_response(params_dont_fit(request.id));
             return;
         };
-        match operation {
-            OpenOperation::Hello => {
-                let Ok(params) = request.params::<Hello>() else {
-                    connection.send_response(params_dont_fit(request.id));
-                    return;
-                };
-                // Host control speaks only version1; every connection is fixed at that version.
-                if !params.api_range().contains(org_host_control::API_VERSION) {
-                    connection.refuse_and_finish(Response::error(
-                        request.id,
-                        ApiError::new(
-                            ErrorCode::UnsupportedVersion,
-                            "no common host control version",
-                        ),
-                    ));
-                    return;
-                }
-                let mut result = hello(instance_id);
-                result.api_version = org_host_control::API_VERSION;
-                connection.complete_hello();
-                // `account.changed` goes to the admitted web connection and to no other.
-                // The hello answer is queued under the same lock that adds the connection,
-                // so no event is written ahead of it.
-                if let (true, Some(provisioning)) = (
-                    connection.web_listen().is_some(),
-                    self.provisioning.as_ref(),
-                ) {
-                    let subscriber: Arc<dyn crate::broadcast::Subscriber> = connection.clone();
-                    provisioning
-                        .web()
-                        .subscribe(Arc::downgrade(&subscriber), || {
-                            connection.send_response(ok::<Hello>(request.id, &result));
-                            true
-                        });
-                    return;
-                }
-                connection.send_response(ok::<Hello>(request.id, &result));
-            }
-            OpenOperation::InstanceStatus => {
-                self.broadcast.snapshot(|| {
-                    connection.send_response(answer::<InstanceStatus>(&request, |_| {
-                        let administrator = self.administrator()?;
-                        let offices = self.offices.offices();
-                        Ok(InstanceStatusResult {
-                            instance_id: instance_id.to_owned(),
-                            mode: InstanceMode::Service,
-                            gateway: WebStatus {
-                                state: *crate::sync::lock(&self.gateway),
-                            },
-                            offices: OfficeCounts {
-                                total: offices.len() as u64,
-                                active: offices
-                                    .iter()
-                                    .filter(|o| o.status == org_proto::OfficeStatus::Active)
-                                    .count() as u64,
-                                failed: offices
-                                    .iter()
-                                    .filter(|o| o.status.requires_operator_action())
-                                    .count() as u64,
-                            },
-                            administrator,
-                        })
-                    }))
-                });
-            }
+        // Host control speaks only version1; every connection is fixed at that version.
+        if !params.api_range().contains(org_host_control::API_VERSION) {
+            connection.refuse_and_finish(Response::error(
+                request.id,
+                ApiError::new(
+                    ErrorCode::UnsupportedVersion,
+                    "no common host control version",
+                ),
+            ));
+            return;
         }
+        let mut result = hello(instance_id);
+        result.api_version = org_host_control::API_VERSION;
+        connection.complete_hello();
+        // `account.changed` goes to the admitted web connection and to no other.
+        // The hello answer is queued under the same lock that adds the connection,
+        // so no event is written ahead of it.
+        if let (true, Some(provisioning)) = (
+            connection.web_listen().is_some(),
+            self.provisioning.as_ref(),
+        ) {
+            let subscriber: Arc<dyn crate::broadcast::Subscriber> = connection.clone();
+            provisioning
+                .web()
+                .subscribe(Arc::downgrade(&subscriber), || {
+                    connection.send_response(ok::<Hello>(request.id, &result));
+                    true
+                });
+            return;
+        }
+        connection.send_response(ok::<Hello>(request.id, &result));
+    }
+
+    fn handle_instance_status(
+        &self,
+        instance_id: &str,
+        request: &Request,
+        connection: &Arc<Connection>,
+    ) {
+        self.broadcast.snapshot(|| {
+            connection.send_response(answer::<InstanceStatus>(request, |_| {
+                let administrator = self.administrator()?;
+                let offices = self.offices.offices();
+                Ok(InstanceStatusResult {
+                    instance_id: instance_id.to_owned(),
+                    mode: InstanceMode::Service,
+                    gateway: WebStatus {
+                        state: *crate::sync::lock(&self.gateway),
+                    },
+                    offices: OfficeCounts {
+                        total: offices.len() as u64,
+                        active: offices
+                            .iter()
+                            .filter(|o| o.status == org_proto::OfficeStatus::Active)
+                            .count() as u64,
+                        failed: offices
+                            .iter()
+                            .filter(|o| o.status.requires_operator_action())
+                            .count() as u64,
+                    },
+                    administrator,
+                })
+            }))
+        });
     }
 }
 

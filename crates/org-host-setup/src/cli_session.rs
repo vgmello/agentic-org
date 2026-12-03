@@ -21,7 +21,7 @@ use org_host::human::Wire;
 
 use super::admin_reset::not_running;
 use super::wire::connect_verified;
-use org_host::cli_error::{refused_by, sign_in_refused, HostCliError};
+use crate::cli_error::{refused_by, sign_in_refused, HostCliError};
 
 /// What office commands need from the person: their password, asked once after the host is verified.
 pub(crate) type AskPassword<'a> = &'a mut dyn FnMut() -> Result<Password, String>;

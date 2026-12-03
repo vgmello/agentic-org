@@ -15,9 +15,7 @@ use std::time::{Duration, Instant};
 
 use org_host_control::{
     ops::HOST_SOCK_MARKER,
-    web::{
-        LandlockEnforcement, LandlockStatus, WebFd, WebHandoff, WebReadyForSecrets, WEB_HANDOFF_FDS,
-    },
+    web::{LandlockEnforcement, LandlockStatus, WebFd, WebHandoff, WebReadyForSecrets},
 };
 use org_office_launch::{
     decode_transfer_record, ChannelKind, TransferRecord, TRANSFER_HEADER_MAX_BYTES,
@@ -73,27 +71,49 @@ fn receive_handoff_byte(
     }
 }
 
-/// Decodes the handoff descriptors exactly as the host sends them: the marker byte
-/// carries [`WEB_HANDOFF_FDS`] in order, `[Transfer, Listener]`, and nothing else.
+/// Typed descriptors validated during [`handoff`] before sending `fds.received`.
+pub(crate) struct HandoffListeners {
+    pub(crate) control: OwnedFd,
+    pub(crate) transfer: OwnedFd,
+    pub(crate) listener: TcpListener,
+    pub(crate) http_redirect: Option<TcpListener>,
+    pub(crate) legacy_redirect: Option<TcpListener>,
+}
+
+/// Decodes the handoff descriptors exactly as [`WebHandoff`] declared them: transfer, primary
+/// listener, and optional confined redirect listeners (`HttpRedirect`, `LegacyRedirect`).
 /// Each descriptor's socket type is checked before any ACK is sent.
 pub(crate) fn handoff_descriptors(
+    handoff: &WebHandoff,
     marker: u8,
     fds: Vec<OwnedFd>,
-) -> io::Result<(LocalDatagram, TcpListener)> {
-    if marker != HOST_SOCK_MARKER || fds.len() != WEB_HANDOFF_FDS.len() {
+) -> io::Result<(
+    LocalDatagram,
+    TcpListener,
+    Option<TcpListener>,
+    Option<TcpListener>,
+)> {
+    let expected = handoff.fds();
+    if marker != HOST_SOCK_MARKER || fds.len() != expected.len() {
         return Err(handoff_failure());
     }
     let mut transfer = None;
     let mut listener = None;
-    for (kind, fd) in WEB_HANDOFF_FDS.into_iter().zip(fds) {
+    let mut http_redirect = None;
+    let mut legacy_redirect = None;
+    for (kind, fd) in expected.into_iter().zip(fds) {
         match kind {
             WebFd::Transfer => transfer = Some(rights::unix_datagram(fd)?),
             WebFd::Listener => listener = Some(rights::tcp_listener(fd)?),
+            WebFd::HttpRedirect => http_redirect = Some(rights::tcp_listener(fd)?),
+            WebFd::LegacyRedirect => legacy_redirect = Some(rights::tcp_listener(fd)?),
         }
     }
     Ok((
         transfer.ok_or_else(handoff_failure)?,
         listener.ok_or_else(handoff_failure)?,
+        http_redirect,
+        legacy_redirect,
     ))
 }
 
@@ -111,7 +131,7 @@ pub(crate) fn handoff(
     mut stream: LocalStream,
     enforcement: Enforcement,
     fatal: fn() -> !,
-) -> io::Result<(OwnedFd, OwnedFd, TcpListener)> {
+) -> io::Result<HandoffListeners> {
     stream.set_write_timeout(Some(HANDOFF_WAIT))?;
     send_handoff_line(&mut stream, &ready_message(enforcement))?;
     let mut receiver = StreamReceiver::new(stream.try_clone()?);
@@ -129,10 +149,11 @@ pub(crate) fn handoff(
         }
         header.push(value);
     }
-    let _: WebHandoff = serde_json::from_slice(&header).map_err(|_| handoff_failure())?;
-    let (marker, fds) =
-        receive_handoff_byte(&mut receiver, WEB_HANDOFF_FDS.len(), until, &fence, fatal)?;
-    let (transfer, listener) = handoff_descriptors(marker, fds)?;
+    let handoff: WebHandoff = serde_json::from_slice(&header).map_err(|_| handoff_failure())?;
+    let expected_count = handoff.fds().len();
+    let (marker, fds) = receive_handoff_byte(&mut receiver, expected_count, until, &fence, fatal)?;
+    let (transfer, listener, http_redirect, legacy_redirect) =
+        handoff_descriptors(&handoff, marker, fds)?;
     // Type checks precede ACK, and sole receiver has consumed exactly through
     // the marker. Its duplicate is dropped before the actor becomes the reader.
     drop(receiver);
@@ -144,7 +165,13 @@ pub(crate) fn handoff(
             "of": "handoff"
         }),
     )?;
-    Ok((stream.into(), transfer.into(), listener))
+    Ok(HandoffListeners {
+        control: stream.into(),
+        transfer: transfer.into(),
+        listener,
+        http_redirect,
+        legacy_redirect,
+    })
 }
 
 /// Zeroizing reply buffer assembled byte-by-byte from the control socket.

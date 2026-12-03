@@ -58,9 +58,81 @@ impl Instance {
         Ok(())
     }
 
+    /// Opt-in local-domain transition (ADR-0046): transitions a Tier-1 loopback HTTP listener to
+    /// `https://agentic-org.internal` (`127.0.0.2:443`), preserving the prior Tier-1 listener in
+    /// `legacy_browser` for confined `302` redirects and clean rollback.
+    pub fn enable_local_domain(
+        &self,
+        listen: &org_host_control::listen::ListenConfig,
+    ) -> Result<Option<org_host_control::listen::ListenConfig>, Error> {
+        use org_host_control::listen::ListenMode;
+        if !listen.is_local_domain() {
+            return Err(Error::Conflict(
+                "local-domain transition requires https://agentic-org.internal on 127.0.0.2:443",
+            ));
+        }
+        let (mut config, previous) = self.config()?;
+        let Some(current) = config.browser.clone() else {
+            return Err(Error::Conflict("no browser listener is reserved"));
+        };
+        if !current.is_local_domain() {
+            if !current.allows_local_authless() || current.scheme() == ListenMode::Https {
+                return Err(Error::Conflict(
+                    "local-domain transition requires a Tier-1 local HTTP listener",
+                ));
+            }
+            config.legacy_browser = Some(current);
+        }
+        config.browser = Some(listen.clone());
+        let legacy = config.legacy_browser.clone();
+        self.root
+            .publish(CONFIG, &encode(&config)?, Some(&previous))?;
+        Ok(legacy)
+    }
+
+    /// Reverts a Tier-2 local-domain listener back to its saved Tier-1 loopback HTTP listener.
+    pub fn disable_local_domain(&self) -> Result<org_host_control::listen::ListenConfig, Error> {
+        let (mut config, previous) = self.config()?;
+        let Some(current) = config.browser.clone() else {
+            return Err(Error::Conflict("no browser listener is reserved"));
+        };
+        if !current.is_local_domain() {
+            return Ok(current);
+        }
+        let Some(tier1) = config.legacy_browser.take() else {
+            return Err(Error::Conflict(
+                "no saved Tier-1 loopback listener to restore",
+            ));
+        };
+        config.browser = Some(tier1.clone());
+        self.root
+            .publish(CONFIG, &encode(&config)?, Some(&previous))?;
+        Ok(tier1)
+    }
+
+    /// Restores `browser` and `legacy_browser` in `instance.json` when a live supervisor swap
+    /// fails after persisting the transition, keeping persisted config consistent with runtime.
+    pub fn restore_browser_config(
+        &self,
+        browser: Option<org_host_control::listen::ListenConfig>,
+        legacy_browser: Option<org_host_control::listen::ListenConfig>,
+    ) -> Result<(), Error> {
+        let (mut config, previous) = self.config()?;
+        config.browser = browser;
+        config.legacy_browser = legacy_browser;
+        self.root
+            .publish(CONFIG, &encode(&config)?, Some(&previous))?;
+        Ok(())
+    }
+
     /// Reserved browser listener, if setup configured one.
     pub fn browser(&self) -> Result<Option<org_host_control::listen::ListenConfig>, Error> {
         self.config().map(|(config, _)| config.browser)
+    }
+
+    /// Prior Tier-1 loopback listener saved while Tier-2 local-domain ingress is enabled.
+    pub fn legacy_browser(&self) -> Result<Option<org_host_control::listen::ListenConfig>, Error> {
+        self.config().map(|(config, _)| config.legacy_browser)
     }
     pub fn id(&self) -> &str {
         &self.binding.id
