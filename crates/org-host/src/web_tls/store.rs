@@ -8,7 +8,7 @@
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use org_host_control::listen::{ListenFailure, ListenOrigin};
+use org_host_control::listen::{ListenConfig, ListenFailure, ListenOrigin};
 use org_host_control::ops::TlsRefusal;
 use org_host_control::TlsPrivateKey;
 
@@ -98,10 +98,15 @@ impl WebTls {
                 read_supplied(cert, key, &self.origin, now).map_err(StartRefusal)?,
                 Source::Supplied,
             ),
-            None if self.origin.as_str() == org_local_ingress::LOCAL_ORIGIN => (
-                mint_initial_local_ca_leaf(&*self.secrets, now).map_err(StartRefusal)?,
-                Source::LocalCa,
-            ),
+            None if ListenConfig::local_domain_host(&self.origin).is_some() => {
+                let domain = ListenConfig::local_domain_host(&self.origin)
+                    .unwrap_or(org_local_ingress::LOCAL_DOMAIN);
+                (
+                    mint_initial_local_ca_leaf(&*self.secrets, domain, now)
+                        .map_err(StartRefusal)?,
+                    Source::LocalCa,
+                )
+            }
             None => (make(&self.origin, now).map_err(StartRefusal)?, Source::Made),
         };
         self.install(&checked, source, None).map_err(StartRefusal)?;
@@ -191,11 +196,21 @@ impl WebTls {
         let existing_leaf_key = key.as_ref().and_then(key_text).map(str::to_owned);
         drop(key);
         let (checked, label) = match stored.source {
-            Source::LocalCa => (
-                renew_local_ca_leaf(&*self.secrets, stored, existing_leaf_key.as_deref(), now)
+            Source::LocalCa => {
+                let domain = ListenConfig::local_domain_host(&self.origin)
+                    .unwrap_or(org_local_ingress::LOCAL_DOMAIN);
+                (
+                    renew_local_ca_leaf(
+                        &*self.secrets,
+                        stored,
+                        domain,
+                        existing_leaf_key.as_deref(),
+                        now,
+                    )
                     .map_err(StartRefusal)?,
-                "local CA leaf",
-            ),
+                    "local CA leaf",
+                )
+            }
             Source::Made => (
                 make(&self.origin, now).map_err(StartRefusal)?,
                 "the instance's own certificate",
@@ -469,8 +484,16 @@ impl WebTls {
             Source::LocalCa => {
                 let existing_leaf = key.as_ref().and_then(key_text).map(str::to_owned);
                 drop(key);
+                let domain = ListenConfig::local_domain_host(&self.origin)
+                    .unwrap_or(org_local_ingress::LOCAL_DOMAIN);
                 (
-                    renew_local_ca_leaf(&*self.secrets, &stored, existing_leaf.as_deref(), now)?,
+                    renew_local_ca_leaf(
+                        &*self.secrets,
+                        &stored,
+                        domain,
+                        existing_leaf.as_deref(),
+                        now,
+                    )?,
                     Source::LocalCa,
                 )
             }

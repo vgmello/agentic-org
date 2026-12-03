@@ -98,3 +98,38 @@ fn a_linked_or_special_invitation_file_is_refused() {
         .unwrap_err();
     assert_eq!(missing.exit_code(), 1, "{missing}");
 }
+
+#[test]
+fn office_join_auto_bootstrap_short_circuits_existing_and_enforces_root_refusal() {
+    use super::join::bootstrap_if_needed;
+
+    // Existing instance: never calls root check or setup.
+    bootstrap_if_needed(
+        || true,
+        || panic!("must not check root when already set up"),
+        || panic!("must not re-run setup when already set up"),
+    )
+    .unwrap();
+
+    // Fresh instance as root: refused before running setup.
+    let err = bootstrap_if_needed(
+        || false,
+        || Err("the service does not run as root".to_owned()),
+        || panic!("must not run setup after root refusal"),
+    )
+    .unwrap_err();
+    assert!(err.to_string().contains("root"), "{err}");
+
+    // Fresh instance as regular user: runs setup once.
+    let mut ran = false;
+    bootstrap_if_needed(
+        || false,
+        || Ok(()),
+        || {
+            ran = true;
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert!(ran);
+}

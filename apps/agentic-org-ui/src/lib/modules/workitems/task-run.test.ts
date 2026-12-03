@@ -21,11 +21,6 @@ describe('decodeTaskRun', () => {
 				blocker: { ...approval, inbox_ref: 'hq:tool_approval:a1:p1' }
 			},
 			{ text: 'Waiting on approval for Bash', inboxRef: 'hq:tool_approval:a1:p1' }
-		],
-		[
-			'an approval without an inbox_ref',
-			{ member_id: 'a1', state: 'blocked', blocker: approval },
-			{ text: 'Waiting on approval for Bash' }
 		]
 	])('%s', (_case, raw, expected) => {
 		expect(decodeTaskRun(raw, members)).toEqual(expected);

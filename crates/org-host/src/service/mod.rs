@@ -193,7 +193,7 @@ impl Service {
                 .is_some_and(|l| l.allows_local_authless());
         }
         match self.web_tls() {
-            Some(tls) => tls.origin().as_str() == org_local_ingress::LOCAL_ORIGIN,
+            Some(tls) => ListenConfig::is_local_domain_origin(tls.origin()),
             None => true,
         }
     }

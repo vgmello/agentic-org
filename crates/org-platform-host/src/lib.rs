@@ -23,6 +23,7 @@ compile_error!("org-platform-host builds only for Unix targets");
 
 mod account;
 pub mod admission;
+pub mod browser_open;
 pub mod credentials;
 pub mod local_ingress;
 pub mod names;

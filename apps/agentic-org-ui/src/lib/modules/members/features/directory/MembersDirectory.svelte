@@ -91,9 +91,8 @@
 	}
 	/** The row tinted for two seconds after it appeared. */
 	let justAdded = $state<string | undefined>();
-	const rows = $derived(
-		(members.data ?? []).map((m) => livePresence(m, memberPresence.words(organizationId)))
-	);
+	const presenceWords = $derived(memberPresence.words(organizationId));
+	const rows = $derived((members.data ?? []).map((m) => livePresence(m, presenceWords)));
 	const view = $derived(directoryView(rows, filter));
 	const workforce = $derived.by(() => {
 		const currentAll = rows.filter((r) => r.status !== 'inactive');

@@ -114,9 +114,11 @@ pub(super) fn render_view(
         format!(
             "DNS responder: {}",
             if view.dns_running {
-                "running (127.0.0.2:15353)"
+                let ip = view.loopback_ip.as_deref().unwrap_or("127.0.0.2");
+                let port = view.dns_port.unwrap_or(15352);
+                format!("running ({}:{port})", sanitize(ip))
             } else {
-                "stopped"
+                "stopped".to_owned()
             }
         ),
         format!(
@@ -283,6 +285,8 @@ mod tests {
             domain: "agentic-org.internal".into(),
             origin: "https://agentic-org.internal".into(),
             active_origin: "http://127.0.0.1:7420".into(),
+            loopback_ip: Some("127.0.0.2".into()),
+            dns_port: Some(15352),
             dns_running: false,
             redirect_http_active: false,
             redirect_legacy_port: None,
