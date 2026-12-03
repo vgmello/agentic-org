@@ -27,6 +27,7 @@
 		teamHref,
 		when
 	} from '../../present';
+	import { withPresence } from '../../assignee-presence.svelte';
 	import type { AssignmentConflict, Choices, Priority, TaskDetail } from '../../types';
 	import WorkIcon from '../../components/WorkIcon.svelte';
 	import TaskCostBlock from '../budgets/TaskCostBlock.svelte';
@@ -326,7 +327,7 @@
 							{task.assignee.name} ({task.assignee.kind}{task.assignee.former ? ' · former' : ''})
 						</option>
 					{/if}
-					{#each choices?.employees ?? [] as emp (emp.id)}
+					{#each withPresence(choices, organizationId)?.employees ?? [] as emp (emp.id)}
 						<option value={emp.id}>
 							{emp.name} ({emp.kind}{emp.availability ? ` · ${emp.availability}` : ''})
 						</option>
