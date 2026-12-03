@@ -354,6 +354,8 @@ fn build_inbox_item(office_id: &str, entry: org_office::OwnerInboxEntry) -> Inbo
                 .chain([open_action])
                 .collect(),
             attachments: entry.attachments,
+            work_ref: None,
+            command_preview: None,
         };
     };
     let mut inline = actions::ask(&header.id, &card);
@@ -399,6 +401,8 @@ fn build_inbox_item(office_id: &str, entry: org_office::OwnerInboxEntry) -> Inbo
         dismissable: !card.required,
         actions: inline,
         attachments: entry.attachments,
+        work_ref: None,
+        command_preview: None,
     }
 }
 

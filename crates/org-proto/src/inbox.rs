@@ -140,6 +140,20 @@ pub struct InboxItem {
     /// The files on the item's message (`TASK-98.2`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<AttachmentMeta>,
+    /// The task the item's session is running (`tool_approval` items only; `TASK-333.42`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub work_ref: Option<WorkRef>,
+    /// Redacted, bounded (~500 chars), single-line preview of the command or tool arguments
+    /// awaiting approval (`tool_approval` items only; `TASK-333.42`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command_preview: Option<String>,
+}
+
+/// A task named on an Inbox item: its office-coded key and title.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkRef {
+    pub key: String,
+    pub title: String,
 }
 
 impl InboxItem {

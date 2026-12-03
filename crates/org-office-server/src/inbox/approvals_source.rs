@@ -11,7 +11,7 @@ use org_office::Office;
 use org_office_sessions::{PendingToolApproval, SessionManager};
 use org_proto::inbox::{
     Action, ActionInput, InboxClears, InboxCounts, InboxItem, InboxKind, InboxState, Open,
-    OpenTarget,
+    OpenTarget, WorkRef,
 };
 use org_proto::sessions::MemberSessionApprovalDecide;
 use org_proto::{ApiError, Call, ErrorCode, Member, MemberKind, OrgSnapshot};
@@ -101,7 +101,8 @@ impl PendingApprovalsInboxSource {
                 counts,
             });
         }
-        let items = collect_filtered_items(&self.office_id, &snapshot, &approvals, query);
+        let items =
+            collect_filtered_items(&self.office, &self.office_id, &snapshot, &approvals, query);
         Ok(SourceRead { items, counts })
     }
 }
@@ -132,7 +133,20 @@ fn ensure_live_owner_in_snapshot(snapshot: &OrgSnapshot, caller_id: &str) -> Res
     ))
 }
 
+/// The task a session served when it asked, titled for display. A task that no longer resolves
+/// yields no ref rather than failing the Inbox read.
+fn work_ref_for(office: &Office, task_key: Option<&str>) -> Option<WorkRef> {
+    let key = task_key?;
+    let inspected = office.task_inspect(key).ok()?.ok()?;
+    let title = sanitize_single_line_display(&org_redact::redact_text(&inspected.task.title, &[]));
+    Some(WorkRef {
+        key: sanitize_single_line_display(&inspected.task.key),
+        title,
+    })
+}
+
 fn collect_filtered_items(
+    office: &Office,
     office_id: &str,
     snapshot: &OrgSnapshot,
     approvals: &[PendingToolApproval],
@@ -150,7 +164,12 @@ fn collect_filtered_items(
         if !matches_scope_filters(snapshot, home_team, query) {
             continue;
         }
-        let item = build_approval_inbox_item(office_id, approval, member);
+        let item = build_approval_inbox_item(
+            office_id,
+            approval,
+            member,
+            work_ref_for(office, approval.task_key.as_deref()),
+        );
         if query.after.is_none_or(|after| after.admits(&item)) && query.admits_files(&item) {
             items.push(item);
         }
@@ -187,6 +206,7 @@ fn build_approval_inbox_item(
     office_id: &str,
     approval: &PendingToolApproval,
     member: Option<&Member>,
+    work_ref: Option<WorkRef>,
 ) -> InboxItem {
     let safe_tool = sanitize_single_line_display(&org_redact::redact_text(&approval.tool, &[]));
     let display_tool = if safe_tool.is_empty() {
@@ -236,6 +256,8 @@ fn build_approval_inbox_item(
         dismissable: false,
         actions: build_approval_actions(approval),
         attachments: Vec::new(),
+        work_ref,
+        command_preview: approval.input_preview.clone(),
     }
 }
 

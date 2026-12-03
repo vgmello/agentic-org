@@ -40,6 +40,32 @@ pub(super) fn persist_turn_update(
 pub(crate) struct PendingApprovalEntry {
     pub view: PendingApprovalView,
     pub allow_always_tool: Option<RuleTool>,
+    /// Redacted, bounded, single-line preview of the tool input (`TASK-333.42`). Kept off the
+    /// wire session view; only the owner Inbox reads it.
+    pub input_preview: Option<String>,
+}
+
+/// Longest preview of a tool's input, in characters.
+pub(crate) const INPUT_PREVIEW_MAX_CHARS: usize = 500;
+
+/// Redacts, flattens to one display-safe line and bounds the tool `input` (the shell command
+/// when it has one, else its JSON).
+pub(crate) fn input_preview(input: &serde_json::Value, active_tokens: &[&str]) -> Option<String> {
+    let raw = match input.get("command").and_then(serde_json::Value::as_str) {
+        Some(command) => command.to_owned(),
+        None if input.is_null() || input.as_object().is_some_and(|o| o.is_empty()) => return None,
+        None => input.to_string(),
+    };
+    let line = sanitize_single_line_display(&redact_text(&raw, active_tokens));
+    if line.is_empty() {
+        return None;
+    }
+    if line.chars().count() <= INPUT_PREVIEW_MAX_CHARS {
+        return Some(line);
+    }
+    let mut cut: String = line.chars().take(INPUT_PREVIEW_MAX_CHARS - 1).collect();
+    cut.push('…');
+    Some(cut)
 }
 
 /// Validates whether `(escalation, tool)` may insert an `allow_always` rule (`TASK-102` P2-1):
@@ -88,6 +114,7 @@ fn build_pending_approval_entry(
             requested_at: format_rfc3339_ms(now_ms()),
         },
         allow_always_tool,
+        input_preview: input_preview(&req.input, active_tokens),
     }
 }
 

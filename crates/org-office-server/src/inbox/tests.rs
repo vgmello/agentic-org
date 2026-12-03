@@ -23,6 +23,8 @@ fn item(reference: &str) -> InboxItem {
         dismissable: false,
         actions: vec![],
         attachments: Vec::new(),
+        work_ref: None,
+        command_preview: None,
     }
 }
 

@@ -95,6 +95,8 @@ impl Source for OrgSource {
                         },
                     }],
                     attachments: Vec::new(),
+                    work_ref: None,
+                    command_preview: None,
                 };
                 if query.after.is_none_or(|after| after.admits(&item)) && query.admits_files(&item)
                 {

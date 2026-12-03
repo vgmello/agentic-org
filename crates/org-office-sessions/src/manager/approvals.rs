@@ -29,6 +29,10 @@ pub struct PendingToolApproval {
     pub reason: Option<String>,
     pub requested_at: String,
     pub allow_always_eligible: bool,
+    /// Key of the task the session was serving when it asked (`TASK-333.42`).
+    pub task_key: Option<String>,
+    /// Redacted, bounded, single-line preview of the tool input (`TASK-333.42`).
+    pub input_preview: Option<String>,
 }
 
 impl PendingToolApproval {
@@ -84,7 +88,8 @@ impl SessionManager {
         let token_refs: Vec<&str> = tokens.iter().map(String::as_str).collect();
         let mut approvals = Vec::new();
         for (employee_id, state) in handles {
-            let Some((office_id, run_id, pending)) = snapshot_waiting_approvals(&state) else {
+            let Some((office_id, run_id, task_key, pending)) = snapshot_waiting_approvals(&state)
+            else {
                 continue;
             };
             for view in pending {
@@ -92,6 +97,7 @@ impl SessionManager {
                     &employee_id,
                     &office_id,
                     run_id.as_deref(),
+                    task_key.as_deref(),
                     view,
                     &token_refs,
                 ));
@@ -106,9 +112,17 @@ impl SessionManager {
     }
 }
 
+/// Office id, run id, serving task key and the pending entries of one waiting session.
+type WaitingApprovals = (
+    String,
+    Option<String>,
+    Option<String>,
+    Vec<PendingApprovalEntry>,
+);
+
 fn snapshot_waiting_approvals(
     state: &std::sync::Mutex<crate::pump::SessionRuntimeState>,
-) -> Option<(String, Option<String>, Vec<PendingApprovalEntry>)> {
+) -> Option<WaitingApprovals> {
     let guard = state.lock().unwrap_or_else(|p| p.into_inner());
     if guard.state != SessionState::WaitingApproval || guard.pending_approvals.is_empty() {
         return None;
@@ -116,6 +130,7 @@ fn snapshot_waiting_approvals(
     Some((
         guard.office_id.clone(),
         guard.run_id.clone(),
+        guard.serving_task.clone(),
         guard.pending_approvals.clone(),
     ))
 }
@@ -124,6 +139,7 @@ fn to_pending_tool_approval(
     employee_id: &str,
     office_id: &str,
     run_id: Option<&str>,
+    task_key: Option<&str>,
     entry: PendingApprovalEntry,
     active_tokens: &[&str],
 ) -> PendingToolApproval {
@@ -148,5 +164,7 @@ fn to_pending_tool_approval(
             .filter(|reason| !reason.is_empty()),
         requested_at: entry.view.requested_at,
         allow_always_eligible,
+        task_key: task_key.map(str::to_owned),
+        input_preview: entry.input_preview,
     }
 }
