@@ -248,3 +248,52 @@ fn the_generation_survives_a_rebuild_and_the_release_of_its_segments() {
         .unwrap();
     assert_eq!(&*next.bytes, b"created e at generation 4");
 }
+
+/// TASK-333.81: a dot-entry under `local/` that no durable path can name (Finder's `.DS_Store`,
+/// a `.Trash` folder) is left out and listed, the folder whole; links and every other unknown
+/// name still fail the rebuild naming the path.
+#[test]
+fn a_rebuild_lists_unnameable_dot_entries_under_local_and_fails_on_links_and_other_names() {
+    let office = Office::new();
+    office.filled();
+    let local_path = format!("local/offices/{}", identity().office_id);
+    let local = office.root.join(&local_path);
+    fs::create_dir_all(local.join(".Trash/x")).unwrap();
+    fs::write(local.join(".Trash/x/Bad"), b"").unwrap();
+    fs::write(local.join(".DS_Store"), b"").unwrap();
+
+    let files = Files::open(&office.root).unwrap();
+    let (journal, _) = Journal::open(&office.root, &identity(), office.custody.as_ref()).unwrap();
+    let families = [office.probe.projector::<MemoryEngine>()];
+    let rebuild_now = || rebuild(&files, &journal, office.engine.as_ref(), &families);
+    let report = rebuild_now().unwrap();
+    let mut skipped: Vec<String> = report.skipped.iter().map(|e| e.reason.clone()).collect();
+    skipped.sort();
+    assert_eq!(skipped.len(), 2, "{skipped:?}");
+    assert!(
+        skipped[0].starts_with("left out `.DS_Store`"),
+        "{skipped:?}"
+    );
+    assert!(skipped[1].starts_with("left out `.Trash`"), "{skipped:?}");
+    assert!(report
+        .skipped
+        .iter()
+        .all(|e| e.path.as_ref().unwrap().as_str() == local_path));
+
+    let cases = [
+        (local.join(".link"), true),
+        (local.join("Foo"), false),
+        (office.root.join("state/.DS_Store"), false),
+    ];
+    fs::create_dir_all(office.root.join("state")).unwrap();
+    for (bad, link) in cases {
+        if link {
+            std::os::unix::fs::symlink(local.join(".DS_Store"), &bad).unwrap();
+        } else {
+            fs::write(&bad, b"").unwrap();
+        }
+        let error = rebuild_now().unwrap_err().to_string();
+        assert!(error.contains(bad.to_str().unwrap()), "{error}");
+        fs::remove_file(&bad).unwrap();
+    }
+}
