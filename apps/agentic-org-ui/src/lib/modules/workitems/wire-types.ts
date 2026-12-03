@@ -101,6 +101,7 @@ export interface WireTaskInspect {
 	depends_on_tasks?: WireTaskRefSummary[];
 	dependent_tasks?: WireTaskRefSummary[];
 	history?: WireTaskEvent[];
+	run?: unknown;
 }
 
 export interface WirePrivateNote {

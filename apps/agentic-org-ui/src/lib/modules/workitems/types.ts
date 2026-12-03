@@ -5,6 +5,7 @@
 // Every type uses the same `T-<office code><number>` reference. `null` means not set or unknown, never zero.
 
 import type { AttachmentMeta } from '$lib/platform/http/attachments';
+import type { TaskRun } from './task-run';
 
 export type TaskType = 'task' | 'bug' | 'request';
 /** One closed list for every type (document 03). */
@@ -325,6 +326,7 @@ export interface TaskDetail extends TaskRow {
 	request?: RequestDetails;
 	can: TaskPermissions;
 	stale?: StaleCopy;
+	run?: TaskRun;
 }
 
 // ---- Cost and time, budgets (costs-and-insights §2, §4; document 17) ----
