@@ -10,7 +10,11 @@ export type Inline =
 	/** `host` is set when the text looks like an address that isn't where the link goes. */
 	| { t: 'link'; href: string; text: string; host?: string }
 	/** An item number: `ac-T-17`, `chk-B-7`, `REQ-14`, `AREA-7`, `ADR-0004`, `FEAT-0007`, `DEBT-0012`, `T-12`, `B-3`. */
-	| { t: 'chip'; ref: string }
+	| {
+			t: 'chip';
+			ref: string;
+			/** Set when `ref` is an office task key (see `isTaskKey`): it opens a work page. */ work?: true;
+	  }
 	| { t: 'mention'; handle: string };
 
 export type Block =
@@ -62,8 +66,15 @@ const MAX_LINK_TEXT = 200;
 const MAX_HREF = 2000;
 const MAX_MENTION = 64;
 
-const CHIP =
-	/(?:[a-z]{2,4}-[TB]-\d{1,6}|(?:REQ|AREA)-\d{1,6}|(?:ADR|FEAT|DEBT)-\d{4}|T-[A-HJ-NP-Z]{1,2}[1-9]\d{0,5}|[TB]-\d{1,6})(?![\w-])/y;
+/** An office task key: `T-<1-2 letters, no I or O><number, no leading zero, up to 6 digits>`, e.g. `T-A293`. The one definition. */
+const TASK_KEY = 'T-[A-HJ-NP-Z]{1,2}[1-9]\\d{0,5}';
+const TASK_KEY_ONLY = new RegExp(`^${TASK_KEY}$`);
+export const isTaskKey = (ref: string): boolean => TASK_KEY_ONLY.test(ref);
+
+const CHIP = new RegExp(
+	`(?:[a-z]{2,4}-[TB]-\\d{1,6}|(?:REQ|AREA)-\\d{1,6}|(?:ADR|FEAT|DEBT)-\\d{4}|${TASK_KEY}|[TB]-\\d{1,6})(?![\\w-])`,
+	'y'
+);
 const MENTION = /[a-zA-Z0-9][\w-]{0,63}/y;
 const isWord = (ch: string | undefined) => ch !== undefined && /\w/.test(ch);
 const isWordOrDash = (ch: string | undefined) => ch !== undefined && /[\w-]/.test(ch);
@@ -179,7 +190,11 @@ function scan(text: string, depth: number): Inline[] {
 			CHIP.lastIndex = i;
 			const m = CHIP.exec(text);
 			if (m) {
-				emit(i + m[0].length, { t: 'chip', ref: m[0] });
+				emit(i + m[0].length, {
+					t: 'chip',
+					ref: m[0],
+					...(isTaskKey(m[0]) ? { work: true as const } : {})
+				});
 				continue;
 			}
 		}
