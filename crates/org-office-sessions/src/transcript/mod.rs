@@ -30,7 +30,7 @@ use crate::runtime_registry::RuntimeRegistry;
 mod discover;
 mod export;
 
-pub use export::{export_agent_conversation, hex};
+pub use export::{render_agent_conversation, RenderedConversation};
 
 use discover::{discover_sessions, read_bounded_utf8_with_limit, read_prefix_utf8};
 
