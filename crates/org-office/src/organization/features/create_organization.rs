@@ -171,6 +171,7 @@ where
         organization_repository_id: command.repository_id.clone(),
         state_branch: command.state_branch.clone(),
         default_dod: None,
+        retired_handles: Vec::new(),
         meta: meta.clone(),
     };
     let repository = Repository {

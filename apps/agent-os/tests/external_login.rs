@@ -202,7 +202,7 @@ fn answer(req: &Request, office: &mut Office) -> Response {
         // The context briefing `login` answers once the workspace is bound.
         let who: WhoResult = serde_json::from_value(serde_json::json!({"members": [{
             "id": ADA, "name": "Ada", "handle": "ada", "kind": "agent", "teams": [],
-            "presence": "online"
+            "presence": "online", "revision": 1
         }]}))
         .unwrap();
         Response::ok::<Who>(id, &who).unwrap()

@@ -91,6 +91,7 @@ fn every_record_reads_back_as_it_was_written() {
         organization_repository_id: id(3),
         state_branch: "org/state".into(),
         default_dod: None,
+        retired_handles: Vec::new(),
         meta: meta(),
     };
     let bytes = encode_organization(&organization);
