@@ -65,8 +65,8 @@ export function answerWords(m: ChatMessage, ctx: ChatContext): string | undefine
 }
 
 export const appOnly = (m: ChatMessage, ctx: ChatContext): boolean =>
-	(m.kind === 'request' && (m.addressed_to === ctx.owner || !!m.approval)) ||
-	(m.kind === 'handoff' && m.addressed_to === ctx.owner);
+	(m.kind === 'request' && (m.addressed_to === ctx.orgOwner || !!m.approval)) ||
+	(m.kind === 'handoff' && m.addressed_to === ctx.orgOwner);
 
 export function outcomeWords(
 	m: ChatMessage,

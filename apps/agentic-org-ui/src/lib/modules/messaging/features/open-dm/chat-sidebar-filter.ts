@@ -1,5 +1,5 @@
 import type { ChatMember } from '$lib/modules/messaging/engine';
-import type { ConversationRow, Sidebar } from '$lib/modules/messaging/model';
+import { othersThan, type ConversationRow, type Sidebar } from '$lib/modules/messaging/model';
 
 export interface FilteredChatSidebar {
 	channels: ConversationRow[];
@@ -12,7 +12,8 @@ export interface FilteredChatSidebar {
 export function filterChatSidebar(
 	bar: Sidebar,
 	members: readonly ChatMember[],
-	rawQuery: string
+	rawQuery: string,
+	viewer: string
 ): FilteredChatSidebar {
 	const q = rawQuery.trim().toLowerCase();
 	if (!q) {
@@ -34,13 +35,8 @@ export function filterChatSidebar(
 	const total = channels.length + dms.length + asOwner.length;
 	const quickDmCandidates =
 		total === 0
-			? members
-					.filter(
-						(m) =>
-							!m.owner &&
-							!m.former &&
-							(m.name.toLowerCase().includes(q) || m.handle.toLowerCase().includes(q))
-					)
+			? othersThan(members, viewer)
+					.filter((m) => m.name.toLowerCase().includes(q) || m.handle.toLowerCase().includes(q))
 					.slice(0, 4)
 			: [];
 	return { channels, dms, asOwner, total, quickDmCandidates };

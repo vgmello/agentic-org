@@ -117,10 +117,10 @@ export function computeQueryNavigation(
 export function findNewMarkerMessageId(
 	readMarker: string | undefined,
 	shown: readonly ChatMessage[] | undefined,
-	ownerId: string
+	viewerId: string
 ): string | undefined {
 	if (!readMarker || !shown) return undefined;
-	return shown.find((m) => m.from !== ownerId && m.created_at > readMarker)?.id;
+	return shown.find((m) => m.from !== viewerId && m.created_at > readMarker)?.id;
 }
 
 export async function restoreTemporaryFocus(

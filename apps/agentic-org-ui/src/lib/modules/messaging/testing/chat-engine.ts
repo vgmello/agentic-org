@@ -109,7 +109,8 @@ function enforceBridgePolicy(call: ChatCall, ctx: ChatContext, actor: ChatMember
 	// A bridge has its own binding, not a person's grant: it can post as a mapped person, never as the owner (decision 11), and it
 	// does three things only: post, react and answer, in the channels chosen for it.
 	if (ctx.surface !== 'bridge') return;
-	if (ctx.actor === ctx.owner) return refuse('not_authorized', 'A bridge never acts as the owner.');
+	if (ctx.actor === ctx.orgOwner)
+		return refuse('not_authorized', 'A bridge never acts as the owner.');
 	if (actor.kind !== 'person')
 		return refuse('not_authorized', 'A bridge acts only as a mapped person, never as an agent.');
 	if (!ctx.bridge?.people.some((p) => p.member_id === ctx.actor))
@@ -188,7 +189,7 @@ function acceptHandoff(
 	if (ctx.actor !== m.addressed_to)
 		return refuse('not_authorized', 'Only the person it is handed to can accept it.');
 	const home = s.conversations.find((x) => x.id === m.conversation_id)!;
-	if (m.addressed_to === ctx.owner && !(ctx.actor === ctx.owner && ctx.surface === 'app'))
+	if (m.addressed_to === ctx.orgOwner && !(ctx.actor === ctx.orgOwner && ctx.surface === 'app'))
 		return refuse(
 			'not_authorized',
 			'Open Agentic Org to accept a hand-off addressed to the owner.'
@@ -275,7 +276,7 @@ function togglePin(
 
 /** Answering or accepting happens where you are: a member (the owner in the app excepted), and a bridge only in its channels. */
 function mustBeIn(ctx: ChatContext, c: Conversation) {
-	if (ctx.actor === ctx.owner && ctx.surface === 'app') return;
+	if (ctx.actor === ctx.orgOwner && ctx.surface === 'app') return;
 	if (ctx.surface === 'bridge' && !bridgeReaches(ctx, c))
 		refuse('not_authorized', 'A bridge reaches only the channels chosen for it.');
 	if (!isMember(c, ctx.actor))
@@ -287,7 +288,7 @@ function mustBeIn(ctx: ChatContext, c: Conversation) {
 
 /** Calls only the owner makes, in the app. */
 function ownerOnly(ctx: ChatContext) {
-	if (ctx.actor !== ctx.owner || ctx.surface !== 'app')
+	if (ctx.actor !== ctx.orgOwner || ctx.surface !== 'app')
 		refuse('not_authorized', 'This is done in the app, by the owner.');
 }
 
@@ -480,7 +481,7 @@ function applyRequestChoices(
 	ctx: ChatContext
 ) {
 	if (call.approval) {
-		if (m.addressed_to !== ctx.owner)
+		if (m.addressed_to !== ctx.orgOwner)
 			return refuse('invalid_request', 'An approval is asked of the owner.');
 		m.approval = true;
 		m.options = APPROVAL_OPTIONS;
@@ -661,8 +662,8 @@ function answer(
 	if (!ask || !c) return refuse('not_found', 'There is no such ask.');
 	closedRefusal(ask, ctx);
 	if (
-		(ask.addressed_to === ctx.owner || ask.approval) &&
-		!(ctx.actor === ctx.owner && ctx.surface === 'app')
+		(ask.addressed_to === ctx.orgOwner || ask.approval) &&
+		!(ctx.actor === ctx.orgOwner && ctx.surface === 'app')
 	)
 		return refuse(
 			'not_authorized',

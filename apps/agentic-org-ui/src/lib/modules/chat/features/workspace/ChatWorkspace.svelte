@@ -10,7 +10,6 @@
 	import {
 		type CommandEnv,
 		browseChannels,
-		chatContext,
 		composerState,
 		conversationView,
 		inMainTimeline,
@@ -42,7 +41,7 @@
 		linkedThreadErrorFor,
 		needsLinkedThread
 	} from './chat-linked-thread';
-	import { removeChatConversation, settlePending } from './chat-snapshot';
+	import { removeChatConversation, settlePending, viewerChatContext } from './chat-snapshot';
 	import { findNewMarkerMessageId, scrollMessageIntoView } from './chat-workspace-helpers';
 	import ChatConversationColumn from './ChatConversationColumn.svelte';
 	import ChatSidePanels from './ChatSidePanels.svelte';
@@ -58,7 +57,7 @@
 	let now = $state(new Date().toISOString());
 	let inboxCount = $state<number | undefined>();
 	let checkingLinkedThread = $state(false);
-	const ctx = $derived(chatContext(snapshot, { now, directory: chat?.directory }));
+	const ctx = $derived(viewerChatContext(organizationId, snapshot, now, chat?.directory));
 	const cannotRun = $derived(chat?.cannot_run ?? []);
 	const chatState = $derived(chat && withChatPresence(chat.state, presence.words(organizationId)));
 	const rows = $derived(chat ? messageRows(chat.state, ctx) : undefined);
@@ -203,7 +202,7 @@
 				: view.type === 'threads'
 					? 'Threads'
 					: conversation
-						? titleOf(conversation, ctx, ctx.owner)
+						? titleOf(conversation, ctx, ctx.actor)
 						: 'Chat'
 	);
 	const pendingHere = $derived(pending.filter((p) => inMainTimeline(p, conversation)));
@@ -211,7 +210,7 @@
 		projects: (snapshot.projects ?? []).map((p) => ({ id: p.id, name: p.name })),
 		members: ctx.members,
 		conversationTitle:
-			conversation && chatState ? titleOf(conversation, ctx, ctx.owner) : 'this conversation'
+			conversation && chatState ? titleOf(conversation, ctx, ctx.actor) : 'this conversation'
 	});
 	const browseRows = $derived(
 		chatState ? browseChannels(chatState, ctx, snapshot.projects ?? [], snapshot.teams) : []
@@ -453,7 +452,7 @@
 			{ctx}
 			{rows}
 			{now}
-			newAt={findNewMarkerMessageId(readMarker, convView?.shown, ctx.owner)}
+			newAt={findNewMarkerMessageId(readMarker, convView?.shown, ctx.actor)}
 			highlight={ui.highlight}
 			{typing}
 			{compose}

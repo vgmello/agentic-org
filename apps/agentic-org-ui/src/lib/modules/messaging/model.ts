@@ -36,6 +36,7 @@ export {
 	applyMention,
 	cannotRunFor,
 	cannotRunWords,
+	othersThan,
 	composerState,
 	mentionAt,
 	mentionOptions,

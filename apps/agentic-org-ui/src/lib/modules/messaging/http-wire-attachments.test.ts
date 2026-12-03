@@ -200,7 +200,7 @@ describe('messaging wire attachments, filters, and attachment-only sends', () =>
 					id: 'c-1',
 					kind: 'channel',
 					name: 'general',
-					members: [ctx.owner, 'sam'],
+					members: [ctx.orgOwner, 'sam'],
 					created_at: NOW
 				}
 			]

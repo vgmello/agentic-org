@@ -300,7 +300,7 @@
 	>
 		{#snippet undelivered()}
 			{#each pendingHere as p (p.key)}
-				{@const message = pendingToMessage(p, ctx.owner, now)}
+				{@const message = pendingToMessage(p, ctx.actor, now)}
 				<MessageRow
 					{message}
 					{ctx}
@@ -364,7 +364,7 @@
 		<Composer
 			placeholder={bridgePreview
 				? 'Read-only in the preview'
-				: `Message ${titleOf(conversation, ctx, ctx.owner)}`}
+				: `Message ${titleOf(conversation, ctx, ctx.actor)}`}
 			canWrite={!!compose?.canWrite && !bridgePreview}
 			note={compose?.note}
 			{cannotRun}

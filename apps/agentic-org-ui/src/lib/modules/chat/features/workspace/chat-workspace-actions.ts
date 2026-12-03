@@ -206,14 +206,14 @@ export function createChatMessageActions(deps: ChatActionDeps) {
 	};
 
 	const openDm = async (memberId: string) => {
-		const owner = deps.getCtx().owner;
+		const viewer = deps.getCtx().actor;
 		const existing = deps
 			.getChatState?.()
 			?.conversations.find(
 				(c) =>
 					c.kind === 'dm' &&
 					c.members.length === 2 &&
-					c.members.includes(owner) &&
+					c.members.includes(viewer) &&
 					c.members.includes(memberId)
 			);
 		if (existing) {

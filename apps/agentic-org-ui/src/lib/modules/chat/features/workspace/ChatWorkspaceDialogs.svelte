@@ -89,7 +89,7 @@
 			await send({ method: 'channel.add_member', id: conversation.id, member_id: id });
 		}
 		for (const id of conversation.members.filter(
-			(x) => !r.members.includes(x) && x !== ctx.owner
+			(x) => !r.members.includes(x) && x !== ctx.orgOwner
 		)) {
 			await send({ method: 'channel.remove_member', id: conversation.id, member_id: id });
 		}
@@ -135,6 +135,7 @@
 	returnFocus={sidebarDialogMode ? onFinishSidebarDialog : undefined}
 	bind:open={dmOpen}
 	members={ctx.members}
+	viewer={ctx.actor}
 	onsubmit={dmSubmit}
 />
 <BrowseChannelsDialog

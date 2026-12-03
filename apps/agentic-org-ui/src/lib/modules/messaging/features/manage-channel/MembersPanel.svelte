@@ -74,7 +74,7 @@
 >
 	<div class="flex items-center justify-between gap-3 border-b border-line px-4 py-3">
 		<h2 class="min-w-0 text-sm/6 font-semibold break-words text-fg">
-			{titleOf(conversation, ctx, ctx.owner)}
+			{titleOf(conversation, ctx, ctx.actor)}
 			<span class="font-normal text-fg-muted"
 				>· {members.length} {members.length === 1 ? 'member' : 'members'}</span
 			>
@@ -122,7 +122,9 @@
 					<Avatar name={m.name} kind={m.kind} presence={status} />
 					<div class="min-w-0 flex-1 max-[640px]:basis-[200px]">
 						<p class="truncate text-sm/6 font-semibold text-fg">
-							{m.name}{#if m.owner}<span class="ml-1 font-normal text-fg-muted">(you)</span>{/if}
+							{m.name}{#if m.id === ctx.actor}<span class="ml-1 font-normal text-fg-muted"
+									>(you)</span
+								>{/if}
 						</p>
 						<p class="text-xs/5 break-words text-fg-muted">
 							{m.kind === 'agent' ? 'Agent' : m.owner ? 'Owner' : 'Person'}{#if status}{' · ' +
@@ -142,7 +144,7 @@
 							{#each MODES as o (o.id)}<option value={o.id}>{o.label}</option>{/each}
 						</select>
 					{/if}
-					{#if onmessage && !m.owner && !m.former && conversation.kind !== 'dm'}
+					{#if onmessage && m.id !== ctx.actor && !m.former && conversation.kind !== 'dm'}
 						<Button
 							type="button"
 							variant="ghost"

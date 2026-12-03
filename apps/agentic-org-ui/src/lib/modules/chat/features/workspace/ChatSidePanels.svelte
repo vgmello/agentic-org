@@ -110,7 +110,7 @@
 	>
 		{#snippet undelivered()}
 			{#each pending.filter((p) => p.thread_root_id === root.id) as p (p.key)}
-				{@const message = pendingToMessage(p, ctx.owner, now)}
+				{@const message = pendingToMessage(p, ctx.actor, now)}
 				<MessageRow
 					{message}
 					{ctx}
