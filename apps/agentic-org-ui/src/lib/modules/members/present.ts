@@ -57,7 +57,7 @@ export function livePresence<T extends Pick<MemberRow, 'id' | 'presence' | 'curr
 	tasks: Readonly<Record<string, string>>
 ): T {
 	const id = words[m.id];
-	const currentTaskKey = tasks[m.id] ?? m.currentTaskKey;
+	const currentTaskKey = tasks[m.id];
 	if ((!id || id === m.presence?.id) && currentTaskKey === m.currentTaskKey) return m;
 	return { ...m, ...(id ? { presence: { id } } : {}), currentTaskKey };
 }

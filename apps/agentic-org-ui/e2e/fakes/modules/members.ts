@@ -309,8 +309,6 @@ export async function rows(organizationId: string): Promise<MemberRow[]> {
 							: null
 						: undefined,
 				reportsTo: boss ? { id: boss.id, name: boss.name } : undefined,
-				// The fixture's `current_task_id`: the office sends one only while an agent's live turn serves a task.
-				currentTaskKey: x.workingOn?.ref,
 				runsOn: m.kind === 'agent' ? x.runsOn : undefined,
 				howItRuns: m.kind === 'agent' ? x.howItRuns : undefined,
 				contact: m.contact ?? x.contact,

@@ -863,8 +863,7 @@ export function pocMemberRows(): MemberRow[] {
 			homeTeam: { id: 'leadership', ref: 'TEAM-1', name: 'Leadership' },
 			office: hq,
 			presence: { id: 'working', detail: 'Re-sequence nav slices for IA v2' },
-			reportsTo: { id: 'you', name: 'You' },
-			currentTaskKey: 'T-112'
+			reportsTo: { id: 'you', name: 'You' }
 		},
 		{
 			id: 'rowan',
@@ -879,8 +878,7 @@ export function pocMemberRows(): MemberRow[] {
 			homeTeam: { id: 'platform', ref: 'TEAM-3', name: 'Platform (Rust)' },
 			office: hq,
 			presence: { id: 'working', detail: 'Custody lock fix ruling' },
-			reportsTo: { id: 'ada', name: 'Ada' },
-			currentTaskKey: 'T-138'
+			reportsTo: { id: 'ada', name: 'Ada' }
 		},
 		{
 			id: 'eden',
@@ -895,8 +893,7 @@ export function pocMemberRows(): MemberRow[] {
 			homeTeam: { id: 'product', ref: 'TEAM-2', name: 'Product & Design' },
 			office: hq,
 			presence: { id: 'working', detail: 'Presence vocabulary across screens' },
-			reportsTo: { id: 'you', name: 'You' },
-			currentTaskKey: 'T-130'
+			reportsTo: { id: 'you', name: 'You' }
 		},
 		{
 			id: 'emery',
@@ -911,8 +908,7 @@ export function pocMemberRows(): MemberRow[] {
 			homeTeam: { id: 'product', ref: 'TEAM-2', name: 'Product & Design' },
 			office: hq,
 			presence: { id: 'working', detail: 'Information architecture v2 prototype' },
-			reportsTo: { id: 'ada', name: 'Ada' },
-			currentTaskKey: 'T-131'
+			reportsTo: { id: 'ada', name: 'Ada' }
 		},
 		{
 			id: 'tomas',
@@ -942,8 +938,7 @@ export function pocMemberRows(): MemberRow[] {
 			homeTeam: { id: 'platform', ref: 'TEAM-3', name: 'Platform (Rust)' },
 			office: hq,
 			presence: { id: 'with_you', detail: 'Codec split 2a.3.2b' },
-			reportsTo: { id: 'ada', name: 'Ada' },
-			currentTaskKey: 'T-121'
+			reportsTo: { id: 'ada', name: 'Ada' }
 		},
 		{
 			id: 'sage',
@@ -958,8 +953,7 @@ export function pocMemberRows(): MemberRow[] {
 			homeTeam: { id: 'platform', ref: 'TEAM-3', name: 'Platform (Rust)' },
 			office: hq,
 			presence: { id: 'working', detail: 'Custody lock fix' },
-			reportsTo: { id: 'ada', name: 'Ada' },
-			currentTaskKey: 'T-118'
+			reportsTo: { id: 'ada', name: 'Ada' }
 		},
 		{
 			id: 'quinn',
@@ -989,8 +983,7 @@ export function pocMemberRows(): MemberRow[] {
 			homeTeam: { id: 'app', ref: 'TEAM-4', name: 'App (Svelte)' },
 			office: hq,
 			presence: { id: 'offline', detail: 'Monthly budget reached' },
-			reportsTo: { id: 'ada', name: 'Ada' },
-			currentTaskKey: 'BUG-84'
+			reportsTo: { id: 'ada', name: 'Ada' }
 		},
 		{
 			id: 'avery',
@@ -1728,3 +1721,14 @@ export function pocUsageRecords(nowMs = POC_USAGE_NOW_MS): PocStoredUsageRecord[
 }
 
 export const POC_HOUR = HOUR;
+
+/** The office's `current_task_id` per POC agent: the task its live turn serves (presence cards only). */
+export const POC_CURRENT_TASKS: Readonly<Record<string, string>> = {
+	ada: 'T-112',
+	rowan: 'T-138',
+	eden: 'T-130',
+	emery: 'T-131',
+	kai: 'T-121',
+	sage: 'T-118',
+	jules: 'BUG-84'
+};

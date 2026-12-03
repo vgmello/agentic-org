@@ -305,8 +305,7 @@
 		text-decoration: none;
 		overflow-wrap: anywhere;
 	}
-	.rail-now-title:hover:not(.is-idle) {
-		color: var(--link);
+	.rail-ref-pill:hover {
 		text-decoration: underline;
 	}
 	.rail-now-title.is-idle {

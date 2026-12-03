@@ -108,9 +108,6 @@
 		color: var(--exec-body, var(--fg-secondary));
 	}
 	.af-task-link {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 6px;
 		font-size: 0.8125rem;
 		color: var(--tone-accent-ink, var(--link));
 		text-decoration: none;
