@@ -52,6 +52,7 @@ export interface WireTaskView {
 	updated_by_id?: string | null;
 	checklist_total?: number;
 	checklist_done?: number;
+	labels?: string[];
 }
 
 export interface WireChecklistStep {
@@ -100,6 +101,7 @@ export interface WireTaskInspect {
 	depends_on_tasks?: WireTaskRefSummary[];
 	dependent_tasks?: WireTaskRefSummary[];
 	history?: WireTaskEvent[];
+	run?: unknown;
 }
 
 export interface WirePrivateNote {

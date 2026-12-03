@@ -97,6 +97,7 @@ export function buildCreateBody(draft: NewTask, ids: PendingIds): Record<string,
 	if (draft.assignedTeamId) body.assigned_team_id = draft.assignedTeamId;
 	if (draft.assigneeId) body.assignee_id = draft.assigneeId;
 	if (draft.severity) body.severity = draft.severity;
+	if (draft.labels?.length) body.labels = draft.labels;
 	if (draft.attachmentIds?.length) body.attachment_ids = draft.attachmentIds;
 	if (dependsOn.length > 0) body.depends_on = dependsOn;
 	if (details) body.details = details;

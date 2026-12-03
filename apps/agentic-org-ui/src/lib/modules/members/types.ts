@@ -25,6 +25,7 @@ export type PresenceId =
 	| 'working'
 	| 'waiting_answer'
 	| 'paused'
+	| 'unable_to_run'
 	| 'available'
 	| 'offline'
 	| 'unknown';
@@ -34,6 +35,13 @@ export interface Presence {
 	/** Who it waits on and for how long: "from Ana · 12 min". */
 	detail?: string;
 }
+
+/** What an agent's session waits on (`Blocker` in org-proto `sessions.rs`), with the ID a reader links to. */
+export type AgentBlocker =
+	| { kind: 'ask'; askId: string; targetMemberId?: string }
+	| { kind: 'approval'; approvalId: string; tool: string }
+	| { kind: 'stall' }
+	| { kind: 'recovery_required'; reason: string };
 
 /** Employment status (`status` in profile.md), separate from observed presence (§7.0). */
 export type EmployeeStatus = 'active' | 'paused' | 'inactive';
@@ -124,6 +132,8 @@ export interface Supervision {
 }
 
 export interface MemberProfile extends MemberRow {
+	/** Agents: what the live session waits on, from the session read; absent when nothing blocks. */
+	blocker?: AgentBlocker;
 	title?: string;
 	focus?: string;
 	/** "Hired 8 Nov · hired by Sam Ortiz" (APPR-5). Absent for people and the built-in HR lead. */
@@ -200,6 +210,8 @@ export interface Turn {
 	endedAt?: string;
 	startedBy: { kind: StartedByKind; by?: MemberRef; byViewer?: boolean; ref?: string };
 	state: TurnState;
+	/** The live session's blocker; only the live run carries one. */
+	blocker?: AgentBlocker;
 	/** The agent's one-line summary. */
 	summary?: string;
 	failure?: string;

@@ -252,3 +252,22 @@ test('MP-9: below 640px only the mobile section picker is shown and Member Work 
 	await expect(pauseDialog).toBeHidden();
 	await expect(page.getByRole('button', { name: /^More/ })).toBeFocused();
 });
+
+test('MP-BLOCK: an agent waiting on an approval says so and links to its Inbox item', async ({
+	page
+}) => {
+	const errors: string[] = [];
+	page.on('pageerror', (e) => errors.push(e.message));
+	await openOrganization(page);
+	await visit(page, '/members/mira');
+	const blocker = header(page).getByTestId('agent-blocker');
+	await expect(blocker).toContainText('Waiting on approval for Bash');
+	const link = blocker.getByRole('link', { name: 'Review in Inbox' });
+	await expect(link).toHaveAttribute(
+		'href',
+		/^\/inbox\?item=[^&]*tool_approval%3Amira%3Aapr-mira-1$/
+	);
+	await link.click();
+	await expect(page).toHaveURL(/\/inbox\?item=.*apr-mira-1/);
+	expect(errors).toEqual([]);
+});

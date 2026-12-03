@@ -17,6 +17,7 @@ import { pocMemberRows } from '../poc-dataset';
 import type { MembersApi } from '../../../src/lib/modules/members/api';
 import { busyText } from '../../../src/lib/modules/members/present';
 import type {
+	AgentBlocker,
 	ExecutionView,
 	MemberProfile,
 	MemberRow,
@@ -45,6 +46,7 @@ type Extra = {
 	handle?: string;
 	canSignIn?: boolean;
 	presence?: { id: string; detail?: string };
+	blocker?: AgentBlocker;
 	allowHiring?: boolean;
 	homeTeamId?: string;
 	contact?: string;
@@ -588,6 +590,7 @@ async function profileOf(organizationId: string, memberId: string): Promise<Memb
 					: undefined
 		},
 		currentTask: row.workingOn,
+		blocker: x.blocker,
 		supervision: supervisionOf(m, x),
 		execution: exec,
 		openTurn: open ? { id: open.id, startedAt: open.startedAt, state: open.state } : undefined,

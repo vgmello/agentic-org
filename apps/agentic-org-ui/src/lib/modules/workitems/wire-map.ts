@@ -1,8 +1,10 @@
 import type { Member, OrgSnapshot, Team } from '$lib/proto';
 import { decodeAttachmentMetaList } from '$lib/platform/http/attachments-meta';
+import { asStrList } from '$lib/platform/http/decode';
 import { isOpen } from './present';
 import { describeChange } from './task-history';
 import type { PrivateNote } from './private-note-types';
+import { decodeTaskRun } from './task-run';
 import type {
 	ActivityEvent,
 	Attribution,
@@ -399,9 +401,11 @@ export function mapTaskDetail(
 	const dependsOn = (inspect.depends_on_tasks ?? []).map(mapTaskLink);
 	const dependents = (inspect.dependent_tasks ?? []).map(mapTaskLink);
 	const canEdit = Boolean(viewer.employee);
+	const run = decodeTaskRun(inspect.run, lookup.membersById);
 	return {
 		...row,
 		description: inspect.task.body_markdown ?? '',
+		labels: asStrList(inspect.task.labels),
 		feature: null,
 		milestone: null,
 		resolution: mapResolution(inspect.task.resolution),
@@ -419,6 +423,7 @@ export function mapTaskDetail(
 		time: mapTaskTime(row),
 		...(row.type === 'bug' ? { bug: mapBugDetails(inspect.task, row, lookup, dependents) } : {}),
 		...(row.type === 'request' ? { request: mapRequestDetails(inspect.task) } : {}),
+		...(run ? { run } : {}),
 		can: {
 			edit: canEdit,
 			triage: canEdit,

@@ -93,6 +93,43 @@ test('TASK-98.5: save a checklist with a Work create that stays in capture', asy
 	await expect(page.getByTestId('checklist-section')).toContainText('Confirm the attached steps');
 });
 
+test('TASK-371: label a task on create, then add and remove labels by keyboard', async ({
+	page
+}) => {
+	const pageErrors: string[] = [];
+	page.on('pageerror', (e) => pageErrors.push(e.message));
+	await open(page);
+	await page.getByRole('button', { name: 'New task' }).click();
+	const dialog = page.getByRole('dialog', { name: /New task/ });
+	await dialog.getByLabel('Title').fill('Route a turn by label');
+	await dialog.getByLabel('Accountable team').selectOption('platform');
+	await dialog.getByLabel('Labels (optional)').fill('Backend, effort:high');
+	await dialog.getByRole('button', { name: 'Create task' }).click();
+	await expect(dialog).toBeHidden();
+
+	await visit(page, '/work/T-A60');
+	const labels = page.getByTestId('task-labels');
+	const chips = labels.getByRole('list', { name: 'Labels' }).getByRole('listitem');
+	await expect(chips).toHaveText(['backend', 'effort:high']);
+
+	await labels.getByLabel('Add labels').fill('model:gpt-5');
+	await labels.getByLabel('Add labels').press('Enter');
+	await expect(chips).toHaveText(['backend', 'effort:high', 'model:gpt-5']);
+	await expect(labels.getByLabel('Add labels')).toHaveValue('');
+	await expect(labels.getByRole('button', { name: 'Add', exact: true })).toBeVisible();
+
+	const removeBackend = labels.getByRole('button', { name: 'Remove label backend' });
+	await removeBackend.focus();
+	await page.keyboard.press('Enter');
+	await expect(chips).toHaveText(['effort:high', 'model:gpt-5']);
+	// Focus moves to the chip that took the removed one's place.
+	await expect(labels.getByRole('button', { name: 'Remove label effort:high' })).toBeFocused();
+
+	await page.reload();
+	await expect(chips).toHaveText(['effort:high', 'model:gpt-5']);
+	expect(pageErrors).toEqual([]);
+});
+
 test('TASK-98.5: preserve the unconfirmed checklist step and only offer unsent steps to copy', async ({
 	page
 }) => {
@@ -1500,4 +1537,42 @@ test('TASK-98.5: recover a refused comment after the Work detail remounts during
 	await expect(comments.getByText(text, { exact: true })).toHaveCount(1);
 	await expect(comments.getByText('expired.txt', { exact: true })).toHaveCount(1);
 	await expect(comments.getByText('kept.txt', { exact: true })).toHaveCount(1);
+});
+
+test('TASK-371: a blocked agent run links its tool approval to the Inbox item', async ({
+	page
+}) => {
+	const pageErrors: string[] = [];
+	page.on('pageerror', (e) => pageErrors.push(e.message));
+	const itemId = 'office-hq:tool_approval:kai:ap-1';
+	await open(page);
+	await page.evaluate(async (id) => {
+		const work =
+			(await import('/e2e/fakes/modules/workitems.ts')) as typeof import('./fakes/modules/workitems');
+		const inbox =
+			(await import('/e2e/fakes/modules/inbox.ts')) as typeof import('./fakes/modules/inbox');
+		const task = work.workItemsApi.task;
+		work.workItemsApi.task = async (orgId, ref) => ({
+			...(await task(orgId, ref)),
+			run: {
+				agent: { id: 'kai', name: 'Kai Lindqvist' },
+				state: 'blocked',
+				blocker: { kind: 'approval', tool: 'Bash', inboxItemId: id }
+			}
+		});
+		const list = inbox.inboxApi.list;
+		inbox.inboxApi.list = async (orgId) => {
+			const items = await list(orgId);
+			return [{ ...items[0], id, title: 'Kai requests approval to use Bash' }, ...items];
+		};
+	}, itemId);
+	await page.getByRole('link', { name: 'Open T-A44' }).click();
+	const run = page.getByTestId('task-run');
+	await expect(run).toContainText('Waiting on approval for Bash');
+	await run.getByRole('link', { name: 'Review in Inbox' }).click();
+	await expect(page).toHaveURL(`/inbox?item=${encodeURIComponent(itemId)}`);
+	await expect(page.locator('#triage-detail-heading')).toHaveText(
+		'Kai requests approval to use Bash'
+	);
+	expect(pageErrors).toEqual([]);
 });

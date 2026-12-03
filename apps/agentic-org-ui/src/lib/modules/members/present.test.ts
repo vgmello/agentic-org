@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+	blockerLine,
 	busyText,
 	durationFact,
 	durationText,
@@ -87,5 +88,33 @@ describe('a requested turn is never called running', () => {
 	it('never says "reported never reported"', () => {
 		expect(reportedText(undefined)).toBe('never reported');
 		expect(reportedText('2026-11-18T09:01:30Z', now)).toBe('reported 30 s ago');
+	});
+});
+
+describe('blockerLine', () => {
+	const agent = { id: 'mira', officeId: 'off-1' };
+	const nameOf = (id: string) => (id === 'ana' ? 'Ana Reyes' : undefined);
+	it.each([
+		[
+			{ kind: 'approval', approvalId: 'apr-1', tool: 'Bash' } as const,
+			'Waiting on approval for Bash',
+			'/inbox?item=off-1%3Atool_approval%3Amira%3Aapr-1'
+		],
+		[
+			{ kind: 'ask', askId: 'm1', targetMemberId: 'ana' } as const,
+			'Waiting for an answer from Ana Reyes',
+			undefined
+		],
+		[{ kind: 'ask', askId: 'm1' } as const, 'Waiting for an answer from someone', undefined],
+		[{ kind: 'stall' } as const, 'Stalled', undefined],
+		[
+			{ kind: 'recovery_required', reason: 'disk full' } as const,
+			'Needs recovery: disk full',
+			undefined
+		]
+	])('%o', (b, text, href) => {
+		const line = blockerLine(b, agent, nameOf);
+		expect(line.text).toBe(text);
+		expect(line.link?.href).toBe(href);
 	});
 });

@@ -126,6 +126,11 @@
 			"presence": {
 				"id": "needs_you"
 			},
+			"blocker": {
+				"kind": "approval",
+				"approvalId": "apr-mira-1",
+				"tool": "Bash"
+			},
 			"workingOn": {
 				"ref": "T-A44",
 				"title": "Decide the retry policy for payments",

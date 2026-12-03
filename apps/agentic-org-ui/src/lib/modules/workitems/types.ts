@@ -5,6 +5,7 @@
 // Every type uses the same `T-<office code><number>` reference. `null` means not set or unknown, never zero.
 
 import type { AttachmentMeta } from '$lib/platform/http/attachments';
+import type { TaskRun } from './task-run';
 
 export type TaskType = 'task' | 'bug' | 'request';
 /** One closed list for every type (document 03). */
@@ -304,6 +305,7 @@ export interface TaskPermissions {
 export interface TaskDetail extends TaskRow {
 	attachments?: AttachmentMeta[];
 	description: string;
+	labels: string[];
 	feature: { id: string; ref: string; title: string } | null;
 	milestone: { id: string; name: string } | null;
 	resolution: Resolution | null;
@@ -324,6 +326,7 @@ export interface TaskDetail extends TaskRow {
 	request?: RequestDetails;
 	can: TaskPermissions;
 	stale?: StaleCopy;
+	run?: TaskRun;
 }
 
 // ---- Cost and time, budgets (costs-and-insights §2, §4; document 17) ----
@@ -441,6 +444,7 @@ export interface NewTask {
 	assigneeId: string | null;
 	priority: Priority;
 	severity: Severity | null;
+	labels?: string[];
 	bug?: { whatHappened: string; expected: string; steps: string; environment: string };
 	/** A fix task: its authored `fixes` link points at this bug. */
 	fixesTaskId?: string;
