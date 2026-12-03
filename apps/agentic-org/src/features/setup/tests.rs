@@ -244,15 +244,32 @@ fn no_input_never_prompts_even_on_a_terminal() {
     ));
     let (ctx, _) = captured(Modes::default(), Terminal::piped(), &[]);
     assert!(!super::may_ask(&ctx, &none), "no terminal");
-    // `--no-input` among setup's words is the global flag, not an unknown argument: the
-    // line is read past it (to the bad port here).
+    // `--no-input` and `--no-local-domain` among setup's words are accepted flags, not unknown
+    // arguments: the line is read past them (to the bad port here).
     let allow = || Ok(());
-    let error = run_as(
-        &args(&["--no-input", "--port", "0"]),
+    for list in [
+        &["--no-input", "--port", "0"][..],
+        &["--no-local-domain", "--port", "0"],
+    ] {
+        let error = run_as(&args(list), allow, false, &mut Vec::new()).unwrap_err();
+        assert!(
+            error.message().contains("--port must be"),
+            "{list:?}: {error:?}"
+        );
+    }
+    let with_cfg = run_as(
+        &args(&[
+            "--non-interactive",
+            "--config",
+            "/tmp/x.json",
+            "--no-local-domain",
+        ]),
         allow,
         false,
         &mut Vec::new(),
     )
     .unwrap_err();
-    assert!(error.message().contains("--port must be"), "{error:?}");
+    assert!(matches!(with_cfg, SetupError::Usage(_)), "{with_cfg:?}");
+    assert!(with_cfg.message().contains("not used with --config"));
+    assert!(HELP.contains("--no-local-domain"));
 }

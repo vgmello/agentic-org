@@ -225,50 +225,38 @@ fn offline_status_view(target: &TargetInstance, offline_reason: String) -> Local
 
 /// Enables `https://agentic-org.internal` local domain ingress.
 ///
-/// When invoked as root (`sudo agentic-org domain enable`), prepares the public Local Root CA
-/// over `host.sock`, applies OS artifacts directly as root, and then instructs the host to
-/// live-swap its web supervisor (`skip_os_install: true`) without restarting `agentic-org-office`.
-/// When invoked as an ordinary user, delegates directly to `host.sock` `local_domain.enable`.
+/// Prepares the public Local Root CA over `host.sock`, applies OS artifacts in the CLI process
+/// (so interactive Touch ID / polkit runs directly in the caller's session with no RPC timeout
+/// and preserves exact `Cancelled` / `PreflightFailed` / `HeadlessFallbackRequired` errors), and
+/// then instructs the host to live-swap its web supervisor (`skip_os_install: true`) without
+/// restarting `agentic-org-office`.
 pub fn domain_enable(
     name: Option<&str>,
     user: Option<&str>,
 ) -> Result<LocalDomainView, HostCliError> {
     let target = resolve_target(name, user)?;
-    if target.account.is_some() {
-        let prepared: LocalDomainPrepareResult = call_host(&target, name, |wire| {
-            wire.call::<LocalDomainPrepare>(&LocalDomainPrepareParams {}, None)
-                .map_err(|err| HostCliError::runtime(fail("preparing local-domain CA", err)))
-        })?;
-        let agentic_org_bin = std::env::current_exe()
-            .and_then(|p| p.canonicalize())
-            .map_err(|err| HostCliError::runtime(format!("locating agentic-org: {err}")))?;
-        let spec = InstallSpec {
-            ca_cert_pem: prepared.ca_cert_pem,
-            target_user: prepared.target_user,
-            target_group: prepared.target_group,
-            agentic_org_bin,
-            bridge_socket_path: PathBuf::from(&prepared.bridge_socket_path),
-            instance_name: name.filter(|n| *n != "default").map(str::to_owned),
-        };
-        bootstrap::enable(&HostOsPlatform, &spec).map_err(map_platform_error)?;
-        let expected_ca_fingerprint = Some(prepared.ca_fingerprint);
-        return call_host(&target, name, move |wire| {
-            wire.call::<LocalDomainEnable>(
-                &LocalDomainEnableParams {
-                    skip_os_install: true,
-                    expected_ca_fingerprint,
-                },
-                None,
-            )
-            .map_err(|err| HostCliError::runtime(fail("enabling local domain", err)))
-        });
-    }
-
-    call_host(&target, name, |wire| {
+    let prepared: LocalDomainPrepareResult = call_host(&target, name, |wire| {
+        wire.call::<LocalDomainPrepare>(&LocalDomainPrepareParams {}, None)
+            .map_err(|err| HostCliError::runtime(fail("preparing local-domain CA", err)))
+    })?;
+    let agentic_org_bin = std::env::current_exe()
+        .and_then(|p| p.canonicalize())
+        .map_err(|err| HostCliError::runtime(format!("locating agentic-org: {err}")))?;
+    let spec = InstallSpec {
+        ca_cert_pem: prepared.ca_cert_pem,
+        target_user: prepared.target_user,
+        target_group: prepared.target_group,
+        agentic_org_bin,
+        bridge_socket_path: PathBuf::from(&prepared.bridge_socket_path),
+        instance_name: name.filter(|n| *n != "default").map(str::to_owned),
+    };
+    bootstrap::enable(&HostOsPlatform, &spec).map_err(map_platform_error)?;
+    let expected_ca_fingerprint = Some(prepared.ca_fingerprint);
+    call_host(&target, name, move |wire| {
         wire.call::<LocalDomainEnable>(
             &LocalDomainEnableParams {
-                skip_os_install: false,
-                expected_ca_fingerprint: None,
+                skip_os_install: true,
+                expected_ca_fingerprint,
             },
             None,
         )
@@ -277,46 +265,35 @@ pub fn domain_enable(
 }
 
 /// Disables `https://agentic-org.internal` ingress, live-swapping back to Tier-1 loopback HTTP
-/// without restarting `agentic-org-office` and removing OS local-ingress artifacts.
+/// without restarting `agentic-org-office` and removing OS local-ingress artifacts in the CLI
+/// process (also allowing OS artifact cleanup when the host service is offline).
 pub fn domain_disable(
     name: Option<&str>,
     user: Option<&str>,
 ) -> Result<LocalDomainView, HostCliError> {
     let target = resolve_target(name, user)?;
-    if target.account.is_some() {
-        let host_was_live = call_host(&target, name, |wire| {
-            wire.call::<LocalDomainDisable>(
-                &LocalDomainDisableParams {
-                    skip_os_uninstall: true,
-                },
-                None,
-            )
-            .map_err(|err| HostCliError::runtime(fail("disabling local domain", err)))
-        })
-        .is_ok();
-        let spec = UninstallSpec {
-            bridge_socket_path: target.bridge_socket.clone(),
-            instance_name: name.filter(|n| *n != "default").map(str::to_owned),
-        };
-        bootstrap::disable(&HostOsPlatform, &spec).map_err(map_platform_error)?;
-        if host_was_live {
-            return domain_status(name, user);
-        }
-        return Ok(offline_status_view(
-            &target,
-            "host was not running; OS artifacts removed".to_owned(),
-        ));
-    }
-
-    call_host(&target, name, |wire| {
+    let host_was_live = call_host(&target, name, |wire| {
         wire.call::<LocalDomainDisable>(
             &LocalDomainDisableParams {
-                skip_os_uninstall: false,
+                skip_os_uninstall: true,
             },
             None,
         )
         .map_err(|err| HostCliError::runtime(fail("disabling local domain", err)))
     })
+    .is_ok();
+    let spec = UninstallSpec {
+        bridge_socket_path: target.bridge_socket.clone(),
+        instance_name: name.filter(|n| *n != "default").map(str::to_owned),
+    };
+    bootstrap::disable(&HostOsPlatform, &spec).map_err(map_platform_error)?;
+    if host_was_live {
+        return domain_status(name, user);
+    }
+    Ok(offline_status_view(
+        &target,
+        "host was not running; OS artifacts removed".to_owned(),
+    ))
 }
 
 /// Runs read-only diagnostics verifying wildcard `:443`/`:80` conflicts, OS prerequisites,

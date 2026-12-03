@@ -1,6 +1,6 @@
 //! macOS local-ingress OS adapter (ADR-0046).
 //!
-//! - Split-DNS via `/etc/resolver/agentic-org.internal` (`nameserver 127.0.0.2`, `port 5353`).
+//! - Split-DNS via `/etc/resolver/agentic-org.internal` (`nameserver 127.0.0.2`, `port 15353`).
 //! - Serialized boot LaunchDaemon (`/Library/LaunchDaemons/com.agentic-org.local-ingress-boot.plist`)
 //!   adds `lo0 alias 127.0.0.2 up` BEFORE bootstrapping the socket-activated plist stored outside
 //!   `/Library/LaunchDaemons` (`/Library/Application Support/agentic-org/com.agentic-org.local-ingress.plist`).
@@ -241,6 +241,12 @@ fn apply_install_as_root(spec: &InstallSpec) -> Result<(), PlatformError> {
         render_macos_resolver().as_bytes(),
         0o644,
     )?;
+    let _ = Command::new("/usr/bin/dscacheutil")
+        .arg("-flushcache")
+        .output();
+    let _ = Command::new("/usr/bin/killall")
+        .args(["-HUP", "mDNSResponder"])
+        .output();
 
     fs::create_dir_all(MACOS_SUPPORT_DIR)
         .map_err(|err| PlatformError::Failed(format!("create {MACOS_SUPPORT_DIR}: {err}")))?;
@@ -286,6 +292,12 @@ fn apply_install_as_root(spec: &InstallSpec) -> Result<(), PlatformError> {
         "/bin/launchctl",
         &["bootstrap", "system", MACOS_BOOT_PLIST_PATH],
     )?;
+    for _ in 0..60 {
+        if launchctl_job_loaded(SOCKET_LABEL) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
     Ok(())
 }
 

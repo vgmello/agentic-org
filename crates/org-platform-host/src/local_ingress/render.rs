@@ -166,7 +166,7 @@ pub fn render_linux_dns_link_service() -> String {
          [Service]\n\
          Type=oneshot\n\
          RemainAfterExit=yes\n\
-         ExecStart=/bin/sh -ec 'ip link show {link} >/dev/null 2>&1 || ip link add {link} type dummy; ip addr replace {cidr} dev {link}; ip link set {link} up; resolvectl dns {link} 127.0.0.2:5353; resolvectl domain {link} ~agentic-org.internal; resolvectl default-route {link} false; resolvectl flush-caches'\n\
+         ExecStart=/bin/sh -ec 'ip link show {link} >/dev/null 2>&1 || ip link add {link} type dummy; ip addr replace {cidr} dev {link}; ip link set {link} up; resolvectl dns {link} 127.0.0.2:15353; resolvectl domain {link} ~agentic-org.internal; resolvectl default-route {link} false; resolvectl flush-caches'\n\
          ExecStop=/bin/sh -c 'resolvectl revert {link} >/dev/null 2>&1 || true; ip link del {link} >/dev/null 2>&1 || true'\n\
          \n\
          [Install]\n\
@@ -404,8 +404,12 @@ fn classify_v6_conflict(ip: Ipv6Addr, port: u16, own_socket_active: bool) -> Opt
 }
 
 /// Parses `lsof -nP -F cn -iTCP:80,443 -sTCP:LISTEN` field output on macOS, handling process
-/// names with spaces and flagging both wildcard (`*:{port}`, `[::]:{port}`, `0.0.0.0:{port}`)
-/// and `127.0.0.2:{port}` listeners (the latter only when `own_socket_active` is `false`).
+/// names with spaces and flagging `127.0.0.2:{port}` listeners when `own_socket_active` is
+/// `false`.
+///
+/// Unlike Linux, BSD/macOS permits specific-IP `127.0.0.2:443` / `:80` listeners to coexist
+/// cleanly with wildcard (`*:443`, `[::]:443`, `0.0.0.0:443`) listeners such as Tailscale's
+/// `IPNExtension`, so wildcard listeners are NOT blocking conflicts on macOS.
 pub fn parse_macos_lsof_conflicts(output: &str, own_socket_active: bool) -> Vec<PortConflict> {
     let mut conflicts = Vec::new();
     let mut command = "unknown";
@@ -430,13 +434,6 @@ fn classify_lsof_endpoint(
     let port: u16 = port_str.parse().ok()?;
     if port != 443 && port != 80 {
         return None;
-    }
-    if matches!(host, "*" | "[::]" | "0.0.0.0") {
-        return Some(PortConflict {
-            port,
-            address: endpoint.to_owned(),
-            detail: format!("wildcard listener ({command}) conflicts with 127.0.0.2:{port}"),
-        });
     }
     if host == "127.0.0.2" && !own_socket_active {
         return Some(PortConflict {
@@ -491,7 +488,7 @@ fn parse_proc_tcp6_listen_line(line: &str) -> Option<(Ipv6Addr, u16)> {
 
 /// Renders `/etc/resolver/agentic-org.internal` for macOS.
 pub fn render_macos_resolver() -> &'static str {
-    "nameserver 127.0.0.2\nport 5353\n"
+    "nameserver 127.0.0.2\nport 15353\n"
 }
 
 /// Renders `/Library/LaunchDaemons/com.agentic-org.local-ingress-boot.plist`, which adds the

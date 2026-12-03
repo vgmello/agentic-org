@@ -1,7 +1,7 @@
 //! GNU/Linux local-ingress OS adapter (ADR-0046, live-verified on Ubuntu 26.04 / systemd 259).
 //!
 //! - Split-DNS via reboot-persistent dummy link `agentic-dns0` (`169.254.74.20/32`) routed to
-//!   `127.0.0.2:5353` for `~agentic-org.internal` ONLY (never touches `/etc/hosts` or global
+//!   `127.0.0.2:15353` for `~agentic-org.internal` ONLY (never touches `/etc/hosts` or global
 //!   `resolved.conf.d`).
 //! - PID 1 socket activation on `127.0.0.2:443` & `127.0.0.2:80` (NO `BindToDevice=lo`),
 //!   launching unprivileged `agentic-org domain _fd-holder`.

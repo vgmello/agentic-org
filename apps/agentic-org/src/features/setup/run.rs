@@ -18,9 +18,10 @@ use org_host_setup::Request;
 use crate::host;
 
 pub(crate) const HELP: &str = "Set up this computer's instance and register its service:\n  \
-agentic-org setup [--name <instance>] [--port <port>] [--federation-bind <IP:port>] [--federation-advertise <host,...>]\n\
+agentic-org setup [--name <instance>] [--port <port>] [--no-local-domain] [--federation-bind <IP:port>] [--federation-advertise <host,...>]\n\
 Use when: initializing a new Agentic Org instance on this computer, registering its OS background service, or enabling HQ mTLS federation for remote satellites (do not use setup flags to enroll a satellite; run `setup` first, then `agentic-org office join`).\n\
 Without --name the instance is \"default\" on port 7420; a named instance takes the first free port from 7421.\n\
+Interactive setup for the default instance also enables https://agentic-org.internal automatically (with a single OS admin prompt) and falls back cleanly to loopback HTTP if skipped or cancelled; pass --no-local-domain to skip it (named instances stay on loopback HTTP unless you run `agentic-org domain enable --name <instance>`).\n\
 Pass --federation-bind (for example 0.0.0.0:7443) to enable HQ mTLS federation for remote satellites;\n\
 --federation-advertise adds comma-separated DNS/IP SANs (hostnames or IPs without ports) to HQ's federation cert.\n\
 Without a terminal, from a file (service mode, data folder, credential directory, \
@@ -70,6 +71,9 @@ const REFUSED_GLOBALS: [(&str, &str); 5] = [
 /// `--no-input` written among setup's own words: honoured as the global flag is.
 pub(super) const NO_INPUT: &str = "--no-input";
 
+/// Opt out of automatic `https://agentic-org.internal` enablement during interactive setup.
+const NO_LOCAL_DOMAIN: &str = "--no-local-domain";
+
 pub(crate) fn run(
     arguments: &[String],
     can_prompt: bool,
@@ -104,12 +108,18 @@ fn is_help_request(arguments: &[String]) -> bool {
 
 fn run_non_interactive(
     options: &BTreeMap<String, String>,
+    no_local_domain: bool,
     file: &str,
     out: &mut dyn Write,
 ) -> Result<SetUp, SetupError> {
     if options.contains_key("--port") {
         return Err(usage(
             "--port is not used with --config: the address is in the file",
+        ));
+    }
+    if no_local_domain {
+        return Err(usage(
+            "--no-local-domain is not used with --config: non-interactive setup never enables the local domain",
         ));
     }
     if options.contains_key("--federation-bind") || options.contains_key("--federation-advertise") {
@@ -129,11 +139,12 @@ fn run_non_interactive(
 
 fn try_non_interactive(
     non_interactive: bool,
+    no_local_domain: bool,
     options: &BTreeMap<String, String>,
     out: &mut dyn Write,
 ) -> Result<Option<SetUp>, SetupError> {
     match (non_interactive, options.get("--config")) {
-        (true, Some(file)) => run_non_interactive(options, file, out).map(Some),
+        (true, Some(file)) => run_non_interactive(options, no_local_domain, file, out).map(Some),
         (true, None) => Err(usage("--non-interactive needs --config <file>")),
         (false, Some(_)) => Err(usage("--config is read only with --non-interactive")),
         (false, None) => Ok(None),
@@ -169,9 +180,15 @@ pub(super) fn run_as(
     // is another command and is not judged here.)
     may_run_the_service()?;
     let non_interactive = arguments.iter().any(|arg| arg == "--non-interactive");
+    let no_local_domain = arguments.iter().any(|arg| arg == NO_LOCAL_DOMAIN);
     let arguments: Vec<String> = arguments
         .iter()
-        .filter(|arg| !matches!(arg.as_str(), "--non-interactive" | NO_INPUT))
+        .filter(|arg| {
+            !matches!(
+                arg.as_str(),
+                "--non-interactive" | NO_INPUT | NO_LOCAL_DOMAIN
+            )
+        })
         .cloned()
         .collect();
     let options = crate::host::options(
@@ -185,7 +202,7 @@ pub(super) fn run_as(
         ],
     )
     .map_err(SetupError::Usage)?;
-    if let Some(done) = try_non_interactive(non_interactive, &options, out)? {
+    if let Some(done) = try_non_interactive(non_interactive, no_local_domain, &options, out)? {
         return Ok(done);
     }
     let port = options
@@ -207,8 +224,9 @@ pub(super) fn run_as(
     let program = host::own_program()?;
     let mut ask = ask_port;
     let terminal = std::io::stdout().is_terminal();
+    let instance_name = options.get("--name").cloned();
     let request = Request {
-        name: options.get("--name").cloned(),
+        name: instance_name.clone(),
         port,
         // Only when someone can be asked: never under `--no-input` or
         // `AGENTIC_ORG_NO_INPUT=1`, even on a terminal (the default port is taken).
@@ -221,9 +239,55 @@ pub(super) fn run_as(
         configuration: None,
         federation,
     };
-    org_host_setup::run(&platform, request, out)
-        .map(|_| SetUp::Done)
-        .map_err(SetupError::Failed)
+    org_host_setup::run(&platform, request, out).map_err(SetupError::Failed)?;
+    let is_default_instance = matches!(instance_name.as_deref(), None | Some("default"));
+    if can_prompt && !no_local_domain && is_default_instance {
+        try_enable_local_domain(instance_name.as_deref(), out);
+    }
+    Ok(SetUp::Done)
+}
+
+fn try_enable_local_domain(instance_name: Option<&str>, out: &mut dyn Write) {
+    if matches!(
+        org_host_setup::domain_status(instance_name, None),
+        Ok(view) if view.enabled
+    ) {
+        let _ = writeln!(out, "Local domain: https://agentic-org.internal (enabled)");
+        return;
+    }
+    let _ = writeln!(
+        out,
+        "Enabling https://agentic-org.internal (an OS administrator prompt may appear)..."
+    );
+    let _ = out.flush();
+    match org_host_setup::domain_enable(instance_name, None) {
+        Ok(view) if view.enabled => {
+            let _ = writeln!(out, "Local domain: {} (enabled)", view.origin);
+        }
+        Ok(view) => {
+            let detail = view
+                .last_error
+                .or_else(|| view.issues.into_iter().next())
+                .unwrap_or_else(|| "not enabled".to_owned());
+            let _ = writeln!(
+                out,
+                "Local domain: skipped ({detail}). Continuing on loopback HTTP; run `agentic-org domain enable` anytime."
+            );
+        }
+        Err(err) if err.kind == org_host_setup::HostCliErrorKind::Cancelled => {
+            let _ = writeln!(
+                out,
+                "Local domain: skipped (admin prompt cancelled). Continuing on loopback HTTP; run `agentic-org domain enable` anytime."
+            );
+        }
+        Err(err) => {
+            let _ = writeln!(
+                out,
+                "Local domain: skipped ({}). Continuing on loopback HTTP; run `agentic-org domain enable` anytime.",
+                err.message
+            );
+        }
+    }
 }
 
 fn parse_federation_flags(
