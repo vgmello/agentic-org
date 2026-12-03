@@ -261,10 +261,10 @@
 	}
 	.work-h1 {
 		color: var(--exec-ink, var(--fg));
-		font-size: clamp(1.375rem, 2.2vw, 1.875rem);
+		font-size: var(--fs-xl);
 		line-height: 1.22;
-		font-weight: 600;
-		letter-spacing: -0.03em;
+		font-weight: var(--fw-display);
+		letter-spacing: var(--ls-display);
 	}
 	.work-h1:focus {
 		outline: none;

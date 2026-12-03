@@ -3,6 +3,7 @@ import {
 	DEFAULT_PINNED_ORG_NAV,
 	DEFAULT_PINNED_WORKSPACE_NAV,
 	STORAGE_KEYS,
+	UI_FONTS,
 	UI_THEMES,
 	applyUiAttributes,
 	isLightTheme,
@@ -329,6 +330,51 @@ describe('ui preferences and 6-theme selection', () => {
 			expect(uiPrefs.favoriteProjects).toEqual([]);
 			expect(removed).toContain(STORAGE_KEYS.favorites);
 			expect(map.has(STORAGE_KEYS.favorites)).toBe(false);
+		} finally {
+			Object.defineProperty(globalThis, 'window', { configurable: true, value: prevWindow });
+		}
+	});
+});
+
+describe('font choices', () => {
+	it('offers exactly Inter and Manrope, defaulting to Inter', () => {
+		expect(UI_FONTS.map((f) => f.label)).toEqual(['Inter', 'Manrope']);
+		expect(resolveInitialPreferences({ storage: memoryStorage() }).fontStyle).toBe('inter');
+	});
+
+	it('reads a saved font, lets the URL win, and ignores retired or unknown fonts', () => {
+		const storage = memoryStorage({ [STORAGE_KEYS.fontStyle]: 'manrope' });
+		expect(resolveInitialPreferences({ storage }).fontStyle).toBe('manrope');
+		expect(resolveInitialPreferences({ search: '?font=inter', storage }).fontStyle).toBe('inter');
+		expect(resolveInitialPreferences({ search: '?font=outfit', storage }).fontStyle).toBe(
+			'manrope'
+		);
+		const retired = memoryStorage({ [STORAGE_KEYS.fontStyle]: 'geist' });
+		expect(resolveInitialPreferences({ storage: retired }).fontStyle).toBe('inter');
+	});
+
+	it('applies data-font to the root and persists the choice', () => {
+		const root = fakeRoot();
+		applyUiAttributes(root as unknown as HTMLElement, 'ocean', false, false, 'manrope');
+		expect(root.dataset.font).toBe('manrope');
+		applyUiAttributes(root as unknown as HTMLElement, 'ocean');
+		expect(root.dataset.font).toBe('inter');
+
+		const storage = memoryStorage();
+		const prevWindow = globalThis.window;
+		Object.defineProperty(globalThis, 'window', {
+			configurable: true,
+			value: { localStorage: storage }
+		});
+		try {
+			uiPrefs.setFontStyle('manrope');
+			expect(uiPrefs.fontStyle).toBe('manrope');
+			expect(storage.getItem(STORAGE_KEYS.fontStyle)).toBe('manrope');
+			uiPrefs.setFontStyle('comic' as never);
+			expect(uiPrefs.fontStyle).toBe('manrope');
+			expect(storage.getItem(STORAGE_KEYS.fontStyle)).toBe('manrope');
+			uiPrefs.setFontStyle('inter');
+			expect(storage.getItem(STORAGE_KEYS.fontStyle)).toBe('inter');
 		} finally {
 			Object.defineProperty(globalThis, 'window', { configurable: true, value: prevWindow });
 		}
