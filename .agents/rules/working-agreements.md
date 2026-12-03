@@ -53,6 +53,13 @@ Follow [testing-policy.md](testing-policy.md) and
   decisions needed), with full logs written to a file.
 - **Agents wait for their own checks** and report once at the end.
 
+## Persisted formats and shared instances
+
+- **Before merging a change to a persisted format** (host database, office database, vault, journal,
+  any schema version), tell the other lead sessions and the EU operator what changes and how a running
+  instance is fixed by hand. There are no migrations before v1 ships (owner, 2026-12-03; TASK-380
+  adds them after v1), so an unannounced change makes the shared EU instance refuse the new build.
+
 ## Model and effort for delegated work
 
 Pick by difficulty, not size. If unsure between two rows, use the higher one. When the agent-kit
