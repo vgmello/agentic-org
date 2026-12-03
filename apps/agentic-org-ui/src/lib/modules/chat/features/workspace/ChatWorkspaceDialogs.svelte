@@ -96,7 +96,7 @@
 		await load();
 	}
 
-	async function browseJoin(id: string) {
+	export async function browseJoin(id: string) {
 		requireRunningOffice();
 		await send({ method: 'channel.join', id });
 		await load();
@@ -105,7 +105,7 @@
 		onBrowseShow(id);
 	}
 
-	async function browseRequest(id: string) {
+	export async function browseRequest(id: string) {
 		requireRunningOffice();
 		await send({ method: 'channel.request_invitation', id });
 		await load();

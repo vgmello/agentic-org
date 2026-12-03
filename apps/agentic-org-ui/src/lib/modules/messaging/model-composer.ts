@@ -1,6 +1,7 @@
 // Composer state, mentions, slash commands and turn-into helpers (CHAT-7, CHAT-9, CHAT-14).
-import { isMember, memberOf, mentionsIn, type ChatContext, type ChatMember } from './engine';
+import { memberOf, mentionsIn, type ChatContext, type ChatMember } from './engine';
 import { plain } from './markdown';
+import { nonMemberView } from './model-asks';
 import { nameOf } from './model-sidebar';
 import type { ChatMessage, ChatState, Conversation } from './types';
 
@@ -68,13 +69,19 @@ export function composerState(
 	const gone =
 		c.kind === 'dm' ? c.members.map((id) => memberOf(ctx, id)).find((m) => m?.former) : undefined;
 	if (gone) return { canWrite: false, note: `${gone.name} was offboarded.`, wakes: [] };
-	if (!isMember(c, ctx.actor)) {
+	const outside = nonMemberView(ctx, c);
+	if (outside) {
 		const agent = c.members.map((id) => memberOf(ctx, id)).find((m) => m?.kind === 'agent');
-		return {
-			canWrite: false,
-			note: `Reading as the owner. To weigh in, message ${agent?.name ?? 'a member'}.`,
-			wakes: []
-		};
+		const note = outside.owner
+			? `Reading as the owner. To weigh in, message ${agent?.name ?? 'a member'}.`
+			: outside.action === 'join'
+				? 'Join this channel to write here.'
+				: outside.action === 'request'
+					? 'Request an invitation to write here.'
+					: outside.action === 'requested'
+						? 'Invitation requested. You can write once a member adds you.'
+						: "You're not in this conversation.";
+		return { canWrite: false, note, wakes: [] };
 	}
 	const others = c.kind === 'dm' ? c.members.filter((id) => id !== ctx.actor) : [];
 	const blocked = cannotRunFor(ctx, c, '', cannotRun);

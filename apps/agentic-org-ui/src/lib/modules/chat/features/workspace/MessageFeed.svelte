@@ -11,8 +11,9 @@
 		type MessageRows
 	} from '$lib/modules/messaging';
 	import { MessageRow } from '$lib/modules/messaging/ui';
-	import type { ConversationView, Sidebar } from '$lib/modules/messaging/model';
+	import { nonMemberView, type ConversationView, type Sidebar } from '$lib/modules/messaging/model';
 	import type { ChatState } from '$lib/modules/messaging/types';
+	import NonMemberBar from './NonMemberBar.svelte';
 	import { dayChanged } from '../../helpers';
 	import { trackFeedScroll, type FeedScrollState } from './chat-scroll';
 
@@ -50,6 +51,9 @@
 		channelRowLive,
 		rowFor,
 		undelivered,
+		officeRunning = true,
+		onjoin,
+		onrequest,
 		onopenthread,
 		onScrollStateChange
 	}: {
@@ -71,10 +75,14 @@
 		channelRowLive: (message: ChatMessage) => 'off' | undefined;
 		rowFor: Snippet<[ChatMessage, { where?: string; open?: boolean }?]>;
 		undelivered: Snippet;
+		officeRunning?: boolean;
+		onjoin: () => Promise<void>;
+		onrequest: () => Promise<void>;
 		onopenthread: (message: ChatMessage, opener: HTMLElement) => void;
 		onScrollStateChange?: (state: FeedScrollState) => void;
 	} = $props();
 
+	const outside = $derived(conversation ? nonMemberView(ctx, conversation) : undefined);
 	const feedVersion = $derived(
 		`${conversation?.id ?? ''}:${convView?.shown.length ?? 0}:${convView?.shown[convView.shown.length - 1]?.id ?? ''}:${highlight ?? ''}`
 	);
@@ -162,13 +170,8 @@
 	{:else if conversation && convView}
 		{#key conversation.id}
 			<div role="log" aria-label="Messages" aria-live="polite" aria-relevant="additions">
-				{#if !conversation.members.includes(ctx.actor)}
-					<p
-						class="mb-2 rounded-md bg-surface-raised px-3 py-2 text-sm/6 text-fg-secondary"
-						data-testid="reading-as-owner"
-					>
-						You're reading as the owner. This conversation is read-only.
-					</p>
+				{#if outside}
+					<NonMemberBar view={outside} {officeRunning} {onjoin} {onrequest} />
 				{/if}
 				{#each convView.shown as m, i (m.id)}
 					{#if dayChanged(convView.shown, i, now)}

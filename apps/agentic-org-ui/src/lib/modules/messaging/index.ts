@@ -11,6 +11,7 @@ export {
 export {
 	SYSTEM_NAME,
 	browseChannels,
+	nonMemberView,
 	cannotRunFor,
 	cannotRunWords,
 	chatContext,
