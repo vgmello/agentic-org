@@ -14,7 +14,6 @@ fn task166_bwrap_deny_dirs_fail_closed_and_precreate_unstarted_siblings_and_git_
     let employees = office.list_employees().unwrap();
     assert!(!employees.is_empty());
     let me = employees[0].id.as_str().to_owned();
-    let unstarted_sibling = "01a212a8-982e-7000-8000-000000000166";
     let office_id = office.info().office_id.clone();
     let office_local = office
         .durable_root()
@@ -120,7 +119,10 @@ fn task166_bwrap_deny_dirs_fail_closed_and_precreate_unstarted_siblings_and_git_
 
     // Fail-closed: if a required deny directory is replaced by a regular file, `ensure_bwrap_deny_dirs`
     // MUST return `Err` instead of silently swallowing it with `let _ = ...`.
-    let tampered = office_local.join("agents").join(unstarted_sibling);
+    let tampered = office_local
+        .join("agents")
+        .join(sibling_ids.iter().next().unwrap());
+    std::fs::remove_dir(&tampered).unwrap();
     std::fs::write(&tampered, b"not-a-dir").unwrap();
     let err = crate::manager::ensure_bwrap_deny_dirs(&mgr, &me).unwrap_err();
     assert_eq!(err.code, org_proto::ErrorCode::StorageError);
