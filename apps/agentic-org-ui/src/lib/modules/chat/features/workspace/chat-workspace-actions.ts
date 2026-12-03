@@ -82,7 +82,6 @@ export function createChatMessageActions(deps: ChatActionDeps) {
 			retry,
 			retryButton,
 			focusPlace: deps.focusPlace,
-			removePending: deps.removePending,
 			reload: deps.load,
 			listEl: deps.getListEl
 		});
@@ -92,7 +91,6 @@ export function createChatMessageActions(deps: ChatActionDeps) {
 			chatApi: deps.chatApi,
 			organizationId: deps.getOrganizationId(),
 			p,
-			removePending: deps.removePending,
 			reload: deps.load
 		});
 

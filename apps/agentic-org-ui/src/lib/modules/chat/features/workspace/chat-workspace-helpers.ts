@@ -158,7 +158,6 @@ export async function deliverPendingMessage(input: {
 	retry: boolean;
 	retryButton?: HTMLElement;
 	focusPlace: () => string;
-	removePending: (key: number) => void;
 	reload: () => Promise<void>;
 	listEl: () => HTMLElement | undefined;
 }): Promise<void> {
@@ -181,8 +180,10 @@ export async function deliverPendingMessage(input: {
 			attachment_ids: p.attachment_ids?.length ? p.attachment_ids : undefined
 		} satisfies ChatCall);
 		deliveredId = accepted.id;
-		input.removePending(p.key);
+		p.delivered_id = accepted.id;
 		await input.reload();
+		// The snapshot drops the row once it holds the server copy; a row still here was not confirmed.
+		p.status = 'unknown';
 	} catch (e) {
 		const error = toAppError(e);
 		if (error.code === 'unavailable') p.status = 'unknown';
@@ -209,7 +210,6 @@ export async function checkPendingMessageStatus(input: {
 	chatApi: ChatApi;
 	organizationId: string;
 	p: PendingMessage;
-	removePending: (key: number) => void;
 	reload: () => Promise<void>;
 }): Promise<void> {
 	const { p } = input;
@@ -217,8 +217,9 @@ export async function checkPendingMessageStatus(input: {
 	try {
 		const known = await input.chatApi.status(input.organizationId, p.change_id);
 		if (known.state === 'applied') {
-			input.removePending(p.key);
+			p.delivered_id = known.accepted.id;
 			await input.reload();
+			p.status = 'unknown';
 			toast.success('Delivered.');
 		} else {
 			p.status = 'failed';

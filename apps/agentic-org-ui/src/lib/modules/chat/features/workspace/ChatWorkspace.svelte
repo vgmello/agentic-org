@@ -42,7 +42,7 @@
 		linkedThreadErrorFor,
 		needsLinkedThread
 	} from './chat-linked-thread';
-	import { removeChatConversation } from './chat-snapshot';
+	import { removeChatConversation, settlePending } from './chat-snapshot';
 	import { findNewMarkerMessageId, scrollMessageIntoView } from './chat-workspace-helpers';
 	import ChatConversationColumn from './ChatConversationColumn.svelte';
 	import ChatSidePanels from './ChatSidePanels.svelte';
@@ -231,6 +231,7 @@
 		onSnapshot: (snap, nowIso) => {
 			now = nowIso;
 			chat = snap;
+			pending = settlePending(pending, snap.state.messages);
 			loadError = undefined;
 			if (mounted && !started && snap.state) {
 				location.openFromUrl();
@@ -271,7 +272,6 @@
 			media.removeEventListener('change', syncCompactPanels);
 		};
 	});
-
 	$effect(() => {
 		const search = page.url.search;
 		const pending = location.pending;

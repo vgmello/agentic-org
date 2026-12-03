@@ -1,4 +1,5 @@
 import type { ChatSnapshot, LinkedChatThread } from '$lib/modules/messaging';
+import type { PendingMessage } from '../../types';
 
 /**
  * Keeps the previous messages, read marker and senders of each listed conversation whose history
@@ -76,4 +77,14 @@ export function removeChatConversation(snapshot: ChatSnapshot, id: string): Chat
 			)
 		}
 	};
+}
+
+/** Drops the pending rows whose server copy (same command id) is now in the snapshot; nothing else removes them. */
+export function settlePending(
+	pending: PendingMessage[],
+	messages: readonly { id: string }[]
+): PendingMessage[] {
+	const ids = new Set(messages.map((m) => m.id));
+	const kept = pending.filter((p) => !ids.has(p.delivered_id ?? p.change_id));
+	return kept.length === pending.length ? pending : kept;
 }
