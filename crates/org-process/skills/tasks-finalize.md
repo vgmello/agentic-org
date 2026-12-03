@@ -54,9 +54,9 @@ agent-os task comment --task <task> --input-file <path>
 Move the task to `done` with the revision you last read:
 
 ```bash
-agent-os task transition --task <task> --status done --if-match <revision>
+agent-os task transition --task <task> --status done --final-summary "<one-line outcome>" --if-match <revision>
 ```
 
-If the work will not be done, use `--status cancelled` and give the reason with `--resolution <text>`.
+Always pass `--final-summary` with a one-line outcome: the task page Output shows it, and a comment alone leaves it reading "No outcome recorded". If the work will not be done, use `--status cancelled` and give the reason with `--final-summary <text>`.
 
 After closing, answer any open messages about the task and stop. Do not keep working on a closed task; open a new one for new work.
