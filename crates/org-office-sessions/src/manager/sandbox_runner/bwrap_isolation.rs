@@ -16,7 +16,8 @@ use super::super::environment::ensure_owner_only_dir;
 use super::super::office_masks::OfficeMasks;
 use super::super::reap::{reap_live_handle, ReapMode};
 use super::super::sandbox_paths::{
-    collect_sibling_agent_ids_in_office, resolve_employee_team_chain_and_ids_in_office,
+    agent_dir_name, collect_sibling_agent_ids_in_office,
+    resolve_employee_team_chain_and_ids_in_office,
 };
 use super::super::sandbox_rules::collect_self_active_admins;
 use super::super::{LiveSessionHandle, SessionManager, StartSlotGuard};
@@ -201,13 +202,12 @@ pub(super) fn has_unmasked_bwrap_sibling_in_office(
     match std::fs::read_dir(&agents_root) {
         Ok(entries) => {
             for entry in entries {
-                let Ok(entry) = entry else {
-                    return true; // Fail closed on per-entry readdir I/O error.
+                // Fail closed on a per-entry readdir or file-type I/O error.
+                let Ok(name) = entry.and_then(|e| agent_dir_name(&e)) else {
+                    return true;
                 };
-                if let Some(name) = entry.file_name().to_str() {
-                    if name != self_employee_id && !masked.contains(name) {
-                        return true;
-                    }
+                if name.is_some_and(|n| n != self_employee_id && !masked.contains(&n)) {
+                    return true;
                 }
             }
         }

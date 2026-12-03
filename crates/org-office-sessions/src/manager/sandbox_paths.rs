@@ -515,6 +515,16 @@ pub(super) fn resolve_employee_team_chain_and_ids_in_office(
     Some((chain, all_team_ids))
 }
 
+/// The employee ID an `agents/` entry is the folder of: a real (unfollowed) directory with a
+/// UUIDv7 name. Runtimes leave other entries there, such as Claude's `.mcp.json` (TASK-333.73).
+pub(super) fn agent_dir_name(entry: &std::fs::DirEntry) -> std::io::Result<Option<String>> {
+    let name = entry.file_name();
+    let Some(name) = name.to_str().filter(|n| org_proto::is_uuid_v7(n)) else {
+        return Ok(None);
+    };
+    Ok(entry.file_type()?.is_dir().then(|| name.to_owned()))
+}
+
 pub(super) fn collect_sibling_agent_ids_in_office(
     office: &org_office::Office,
     agents_root: &Path,
@@ -522,14 +532,11 @@ pub(super) fn collect_sibling_agent_ids_in_office(
 ) -> std::collections::BTreeSet<String> {
     let mut ids = std::collections::BTreeSet::new();
     if let Ok(entries) = std::fs::read_dir(agents_root) {
-        // Only real agent directories: the runtime may leave files (`.mcp.json`) or links here.
-        for entry in entries.flatten() {
-            let name = entry.file_name();
-            let name = name.to_str().filter(|n| org_proto::is_uuid_v7(n));
-            if let (Some(name), true) = (name, entry.file_type().is_ok_and(|t| t.is_dir())) {
-                ids.insert(name.to_owned());
-            }
-        }
+        ids.extend(
+            entries
+                .flatten()
+                .filter_map(|e| agent_dir_name(&e).ok().flatten()),
+        );
     }
     if let Ok(employees) = office.list_employees() {
         for emp in employees {

@@ -785,6 +785,13 @@ fn stray_entries_in_agents_never_block_a_session_start() {
         "{siblings:?}"
     );
     assert!(std::fs::symlink_metadata(&mcp).unwrap().is_dir());
+    let plan = crate::manager::SandboxPlan::linux_bwrap(siblings);
+    assert!(!crate::manager::SandboxRunner::is_plan_stale(
+        &crate::manager::LocalOsSandbox,
+        &office,
+        &me,
+        &plan
+    ));
     let denied = denies(&mgr, &me);
     assert!(denied.contains(&stray.display().to_string()), "{denied:?}");
     assert!(!denied.iter().any(|d| d.contains(".hidden")), "{denied:?}");

@@ -359,12 +359,15 @@ pub(crate) fn ensure_owner_only_dir(path: &Path) -> Result<(), ApiError> {
     org_platform::fs::create_owner_only_dir_all(path)
         .and_then(|()| org_platform::fs::set_owner_only_dir(path))
         .map_err(|e| {
+            let detail = format!("{}: {e}", path.display());
+            // The OS error repeats the path; no shared home-redaction helper exists at this layer.
+            let detail = match std::env::var("HOME") {
+                Ok(home) if !home.is_empty() => detail.replace(&home, "~"),
+                _ => detail,
+            };
             ApiError::new(
                 ErrorCode::StorageError,
-                format!(
-                    "could not create private session directory {}: {e}",
-                    path.display()
-                ),
+                format!("could not create private session directory {detail}"),
             )
         })
 }
