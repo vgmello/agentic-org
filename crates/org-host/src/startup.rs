@@ -203,8 +203,10 @@ pub(super) fn startup_authentication(
         .map_err(|error| HostError::Io {
             context: "opening protected account registry",
             source: io::Error::other(match error {
-                crate::hostdb::Error::Outdated => crate::hostdb::sessions::OUTDATED,
-                _ => "protected registry unavailable",
+                crate::hostdb::Error::Outdated(object) => {
+                    crate::hostdb::sessions::outdated(&object)
+                }
+                _ => "protected registry unavailable".to_string(),
             }),
         })?;
     let auth = crate::authentication::Authentication::with_store(store, custody, instance.id())
