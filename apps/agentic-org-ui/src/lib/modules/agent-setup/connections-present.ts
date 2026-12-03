@@ -1,10 +1,10 @@
 import type { WireConnection } from './http-wire';
-import type { WireBinding } from './setup-readers';
+import type { BindingStatus, WireBinding } from './setup-readers';
 
 export interface OfficeConnectionStatus {
 	officeId: string;
 	/** Server-reported readiness; absent when the server sent no state for this office. */
-	status?: string;
+	status?: BindingStatus;
 	stale?: boolean;
 	modelCount: number;
 }

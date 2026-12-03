@@ -7,19 +7,28 @@ import {
 	type WireProfile
 } from './http-wire';
 
+/** The four values Rust `ConnectionReadinessStatus` sends. */
+export type BindingStatus = 'unknown' | 'ready' | 'auth_expired' | 'unavailable';
+
+const BINDING_STATUSES: readonly string[] = ['unknown', 'ready', 'auth_expired', 'unavailable'];
+
+function asBindingStatus(raw: string | undefined): BindingStatus | undefined {
+	return raw !== undefined && BINDING_STATUSES.includes(raw) ? (raw as BindingStatus) : undefined;
+}
+
 /** One office's binding of a provider connection, as the server reports it. */
 export interface WireBinding {
 	officeId: string;
 	connectionId: string;
-	/** `unknown | ready | auth_expired | unavailable`; absent when the server sent no state. */
-	status?: string;
+	/** Absent when the server sent no state or a value outside the four known ones. */
+	status?: BindingStatus;
 	stale?: boolean;
-	/** Model ids the office discovered through this binding. */
+	/** Usable model ids: `entitlement` is not `denied` and the model is not `stale`. */
 	modelIds: string[];
 }
 
 /** Decodes `provider-connections/bindings`; rows without an office or connection id are dropped. */
-export function decodeBindings(raw: unknown): WireBinding[] {
+function decodeBindings(raw: unknown): WireBinding[] {
 	const rec = asRec(raw);
 	const out: WireBinding[] = [];
 	for (const item of asArr(rec?.bindings)) {
@@ -29,10 +38,12 @@ export function decodeBindings(raw: unknown): WireBinding[] {
 		const connectionId = asStr(binding?.connection_id);
 		if (!r || !officeId || !connectionId) continue;
 		const state = asRec(r.state);
-		const status = asStr(state?.status);
+		const status = asBindingStatus(asStr(state?.status));
 		const stale = asBool(state?.stale);
 		const modelIds = asArr(r.models)
-			.map((m) => asStr(asRec(m)?.model_id))
+			.map((m) => asRec(m))
+			.filter((m) => m && asStr(m.entitlement) !== 'denied' && asBool(m.stale) !== true)
+			.map((m) => asStr(m?.model_id))
 			.filter((id): id is string => id !== undefined);
 		out.push({
 			officeId,

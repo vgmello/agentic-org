@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createSetupReaders, decodeBindings } from './setup-readers';
+import { createSetupReaders } from './setup-readers';
 
 const ORG = '/api/v1/organizations/org-1';
 
@@ -49,11 +49,31 @@ describe('setup readers', () => {
 		expect(r.read.mock.calls[0][0]).toBe(`${ORG}/provider-connections/bindings`);
 	});
 
-	it('drops a malformed binding row and keeps the rest', () => {
-		const out = decodeBindings({
-			bindings: [{ binding: { office_id: 'off-1' }, models: [] }, 'junk', bindingRow]
-		});
+	it('drops a malformed binding row and keeps the rest', async () => {
+		const out = await readers({
+			result: { bindings: [{ binding: { office_id: 'off-1' }, models: [] }, 'junk', bindingRow] }
+		}).readBindings('org-1');
 		expect(out.map((b) => b.connectionId)).toEqual(['conn-1']);
+	});
+
+	it('never forwards a status outside the four server values', async () => {
+		const row = { ...bindingRow, state: { status: 'degraded', stale: false } };
+		const [b] = await readers({ result: { bindings: [row] } }).readBindings('org-1');
+		expect(b).not.toHaveProperty('status');
+	});
+
+	it('counts only usable models: not denied, not stale', async () => {
+		const row = {
+			...bindingRow,
+			models: [
+				{ model_id: 'ok', entitlement: 'confirmed', stale: false },
+				{ model_id: 'unk', entitlement: 'unknown' },
+				{ model_id: 'no', entitlement: 'denied', stale: false },
+				{ model_id: 'old', entitlement: 'confirmed', stale: true }
+			]
+		};
+		const [b] = await readers({ result: { bindings: [row] } }).readBindings('org-1');
+		expect(b?.modelIds).toEqual(['ok', 'unk']);
 	});
 
 	it('passes the abort signal down and answers [] once aborted', async () => {
