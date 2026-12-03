@@ -301,8 +301,8 @@
 		{rowFor}
 		onopenthread={onOpenThread}
 		{officeRunning}
-		onjoin={() => dialogs!.browseJoin(conversation!.id)}
-		onrequest={() => dialogs!.browseRequest(conversation!.id)}
+		onjoin={() => dialogs?.browseJoin(conversation!.id) ?? Promise.resolve()}
+		onrequest={() => dialogs?.browseRequest(conversation!.id) ?? Promise.resolve()}
 		onScrollStateChange={(next) => (feedScroll = next)}
 	>
 		{#snippet undelivered()}
