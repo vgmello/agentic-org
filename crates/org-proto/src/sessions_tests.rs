@@ -146,3 +146,22 @@ fn member_session_start_params_supports_optional_resume_and_fresh() {
     assert_eq!(fresh.resume_runtime_session_id, None);
     assert_eq!(serde_json::to_value(&fresh).unwrap()["fresh"], json!(true));
 }
+
+#[test]
+fn inspect_names_the_clear_stall_command_only_when_recovery_is_required() {
+    let mut view: SessionView = serde_json::from_value(idle_view_json()).unwrap();
+    let ok = SessionInspectResult::new(view.clone(), 0, "h".into());
+    assert_eq!(ok.next_action, None);
+    view.recovery_required = true;
+    let held = SessionInspectResult::new(view.clone(), 0, "h".into());
+    assert_eq!(
+        held.next_action.as_deref(),
+        Some(
+            format!(
+                "agentic-org agent clear-stall --member {}",
+                view.employee_id
+            )
+            .as_str()
+        )
+    );
+}

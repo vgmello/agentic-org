@@ -238,6 +238,11 @@ const SESSION_INSPECT_OUTPUT: &[Field] = &[
         Type::Object(BLOCKER_FIELDS),
         "What the agent is blocked on; absent when it is not blocked",
     ),
+    Field::optional(
+        "next_action",
+        Type::String,
+        "Command that clears the blocker; present when kind is recovery_required",
+    ),
 ];
 
 const PRESENCE_TYPE: Type = Type::Enum(&[

@@ -378,14 +378,17 @@ impl SessionManager {
         if let Ok(Some(rec)) = self.store.read_active_turn(employee_id) {
             if rec.stall_locked || rec.recovery_required {
                 let reason = if rec.stall_locked {
-                    "Unable to run: stall-locked"
+                    "Unable to run: stall-locked".to_owned()
                 } else {
-                    "Unable to run: recovery required"
+                    format!(
+                        "Unable to run: recovery required; run `{}`",
+                        org_proto::sessions::clear_stall_command(employee_id)
+                    )
                 };
                 return Some(MemberRuntime {
                     presence: MemberPresence::UnableToRun,
                     last_seen_at: Some(rec.updated_at),
-                    status: Some(reason.to_owned()),
+                    status: Some(reason),
                     status_expires_at: None,
                     current_task_id: None,
                 });

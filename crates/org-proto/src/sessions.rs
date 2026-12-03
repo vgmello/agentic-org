@@ -279,17 +279,28 @@ pub struct SessionInspectResult {
     /// Absent when the agent is not blocked.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub blocker: Option<Blocker>,
+    /// The command that clears the blocker; set only when recovery is required.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_action: Option<String>,
     pub accepted_commands_count: u64,
     pub spec_hash: String,
+}
+
+/// The operator command that clears a stall lock or recovery hold on `employee_id`.
+pub fn clear_stall_command(employee_id: &str) -> String {
+    format!("agentic-org agent clear-stall --member {employee_id}")
 }
 
 impl SessionInspectResult {
     /// Derives `presence` and `blocker` from `session`, so they never disagree with it.
     pub fn new(session: SessionView, accepted_commands_count: u64, spec_hash: String) -> Self {
         let (presence, blocker) = session.status();
+        let next_action = matches!(blocker, Some(Blocker::RecoveryRequired { .. }))
+            .then(|| clear_stall_command(&session.employee_id));
         Self {
             presence,
             blocker,
+            next_action,
             session,
             accepted_commands_count,
             spec_hash,

@@ -352,6 +352,9 @@ Any other key, a control character or an over-long value makes it invalid (exit 
 - `agentic-org agent import --member <handle|employee_id> --from <file> [--json]`
   Store a document from `agent export` as the opening message of the agent's next session (`member.conversation_import`). That session starts fresh (never resumed) and opens with the document fenced as untrusted data; the stored copy is deleted once it starts. The office redacts the document again with its live secrets. Only the owner or a manager in the agent's reporting chain may import; refused for the Chief of Staff and while the agent runs a turn. The CLI sends it in parts; the office stages them in order and stores the document only when the last part's SHA-256 digest matches. A file over 4 MiB is refused with a hint to export it with a smaller `--max-kb`.
   **Use when:** continuing an agent's previous conversation in a fresh session, on the same or another runtime.
+- `agentic-org agent clear-stall --member <handle|employee_id> [--json]`
+  Clear an agent's stall lock or recovery hold (`member.session_clear_stall`, the same call and owner-only authorization as `POST /api/v1/organizations/{org}/agents/{id}/clear-stall`). `session inspect` shows this verb as `next_action` when the agent is `recovery_required`, and `who` shows it in the agent's status line. The hold stays when a live session handle remains.
+  **Use when:** an agent shows `unable_to_run` with a stall or recovery blocker and its last turn left nothing half-done.
 - `agentic-org agent revoke @<handle> [<session_id>]` (also `--member`, `--session`)
   End an agent's external lease at once: its fast tokens stop working, its connections close, and its held wakes run again as managed turns. Pausing or offboarding the agent revokes it too.
   **Use when:** cutting off an external agent session immediately (a lost laptop, a finished pairing session).
