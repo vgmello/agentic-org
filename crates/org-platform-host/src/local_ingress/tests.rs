@@ -34,7 +34,7 @@ fn linux_systemd_units_match_verified_ubuntu_26_04_contract() {
     assert!(dns.contains("After=systemd-resolved.service"));
     assert!(dns.contains("agentic-dns0"));
     assert!(dns.contains("169.254.74.20/32"));
-    assert!(dns.contains("resolvectl dns agentic-dns0 127.0.0.2:5353"));
+    assert!(dns.contains("resolvectl dns agentic-dns0 127.0.0.2:15353"));
     assert!(dns.contains("resolvectl domain agentic-dns0 ~agentic-org.internal"));
     assert!(dns.contains("resolvectl default-route agentic-dns0 false"));
 
@@ -64,7 +64,7 @@ fn linux_systemd_units_match_verified_ubuntu_26_04_contract() {
 #[test]
 fn macos_plists_serialize_lo0_alias_before_bootstrapping_socket_plist_outside_launchdaemons() {
     let resolver = render_macos_resolver();
-    assert_eq!(resolver, "nameserver 127.0.0.2\nport 5353\n");
+    assert_eq!(resolver, "nameserver 127.0.0.2\nport 15353\n");
 
     let boot = render_macos_boot_plist();
     let alias_pos = boot
@@ -196,6 +196,10 @@ fn systemd_version_resolv_conf_and_pem_validation_fail_closed() {
     let mut bad_spec = sample_spec();
     bad_spec.target_user = "alice\nExecStart=/bin/sh".to_owned();
     assert!(render_linux_service_unit(&bad_spec).is_err());
+    bad_spec.target_user = "-p".to_owned();
+    assert!(render_linux_service_unit(&bad_spec).is_err());
+    bad_spec.target_user = ".hidden".to_owned();
+    assert!(render_linux_service_unit(&bad_spec).is_err());
 }
 
 #[test]
@@ -230,10 +234,10 @@ fn refusing_adapter_always_fails_closed_with_unsupported() {
 }
 
 #[test]
-fn macos_lsof_parser_handles_spaces_wildcards_and_own_socket_state() {
+fn macos_lsof_parser_ignores_wildcards_and_detects_dedicated_loopback_conflicts() {
     let lsof = "\
 p123\n\
-cMy Proxy Server\n\
+cIPNExtension\n\
 f5\n\
 n*:443\n\
 p456\n\
@@ -247,19 +251,13 @@ n[::]:80\n\
 f10\n\
 n127.0.0.1:443\n";
     let inactive = parse_macos_lsof_conflicts(lsof, false);
-    assert_eq!(inactive.len(), 3);
-    assert!(inactive
-        .iter()
-        .any(|c| c.port == 443 && c.address == "*:443" && c.detail.contains("My Proxy Server")));
+    assert_eq!(inactive.len(), 1);
     assert!(inactive.iter().any(|c| c.port == 80
         && c.address == "127.0.0.2:80"
         && c.detail.contains("Control Center")));
-    assert!(inactive
-        .iter()
-        .any(|c| c.port == 80 && c.address == "[::]:80" && c.detail.contains("nginx")));
 
     let active = parse_macos_lsof_conflicts(lsof, true);
-    assert_eq!(active.len(), 2);
+    assert!(active.is_empty());
 }
 
 #[test]

@@ -232,6 +232,9 @@ pub(crate) struct SessionRuntimeState {
     pub queued_turns: usize,
     /// Coarse, ephemeral activity of the running turn (`TASK-103`).
     pub activity: crate::stream_hub::SessionActivity,
+    /// The task key the running turn serves: set at dispatch from its wake, or when the agent
+    /// starts or comments on its own task mid-turn; cleared at turn end (`TASK-333.52`).
+    pub serving_task: Option<String>,
 }
 
 impl SessionRuntimeState {

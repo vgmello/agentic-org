@@ -6,6 +6,7 @@
 	import { toast } from 'svelte-sonner';
 	import { Button } from '$lib/components/ui/button';
 	import { shellApi } from '$lib/modules/shell/api';
+	import { memberPresence as presence } from '$lib/platform/auth/presence-api';
 	import {
 		type CommandEnv,
 		browseChannels,
@@ -21,6 +22,7 @@
 		titleOf,
 		typingWords,
 		unreadIn,
+		withPresence,
 		type ChatMessage,
 		type ChatSnapshot,
 		type ChatView
@@ -58,8 +60,8 @@
 	let checkingLinkedThread = $state(false);
 	const ctx = $derived(chatContext(snapshot, { now, directory: chat?.directory }));
 	const cannotRun = $derived(chat?.cannot_run ?? []);
-	const chatState = $derived(chat?.state);
-	const rows = $derived(chatState ? messageRows(chatState, ctx) : undefined);
+	const chatState = $derived(chat && withPresence(chat.state, presence.words(organizationId)));
+	const rows = $derived(chat ? messageRows(chat.state, ctx) : undefined);
 	const bar = $derived(chatState ? sidebar(chatState, ctx) : undefined);
 	const officeRunning = $derived(chat?.office_running ?? true);
 	const copyAge = $derived(copyFreshness(chat?.copy_at, now));
@@ -77,9 +79,7 @@
 	let chatEl = $state<HTMLElement | undefined>();
 	let heading = $state<HTMLHeadingElement | undefined>();
 	let sidebarToggle = $state<HTMLButtonElement | HTMLAnchorElement | null>(null);
-	let conversationNavigation = $state<
-		{ focusSelected: (preferred?: HTMLElement) => void } | undefined
-	>();
+	let conversationNavigation = $state<ReturnType<typeof ChatSidebar>>();
 	let pending = $state<PendingMessage[]>([]);
 	const ui: ChatOverlayController = new ChatOverlayController({
 		getCompactPanels: () => compactPanels,

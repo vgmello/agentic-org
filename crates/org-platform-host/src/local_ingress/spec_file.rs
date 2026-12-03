@@ -205,6 +205,30 @@ pub(super) fn read_verified_root_spec(path: &Path) -> Result<RootApplySpec, Plat
         .map_err(|err| PlatformError::Failed(format!("invalid root apply spec JSON: {err}")))
 }
 
+/// Validates `path` strictly (`local-ingress.sock` in an absolute path without `..`) and returns
+/// the non-root owner UID of its verified `0700` parent directory (or `Ok(None)` if the parent
+/// directory no longer exists).
+#[cfg(target_os = "macos")]
+pub(super) fn verified_bridge_owner_uid(path: &Path) -> Result<Option<u32>, PlatformError> {
+    let (parent, _cname) = validate_uninstall_bridge_socket_path(path)?;
+    let Some(parent_dir) = open_nofollow_dir_optional(parent, "bridge socket parent")? else {
+        return Ok(None);
+    };
+    let parent_meta = parent_dir
+        .metadata()
+        .map_err(|err| PlatformError::Failed(format!("fstat bridge socket parent dir: {err}")))?;
+    if !parent_meta.file_type().is_dir()
+        || (parent_meta.permissions().mode() & 0o7777) != 0o700
+        || parent_meta.uid() == 0
+    {
+        return Err(PlatformError::Failed(format!(
+            "refusing bridge socket parent {}: must be a non-root 0700 directory",
+            parent.display()
+        )));
+    }
+    Ok(Some(parent_meta.uid()))
+}
+
 /// Validates and safely unlinks `local-ingress.sock` inside a non-root `0700` directory via
 /// descriptor-anchored `fstatat(AT_SYMLINK_NOFOLLOW)` + `unlinkat`.
 pub(super) fn safe_remove_bridge_socket(path: &Path) -> Result<(), PlatformError> {

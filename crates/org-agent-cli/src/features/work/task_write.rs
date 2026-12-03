@@ -385,9 +385,9 @@ pub(super) fn write_task_transition<T: OfficeTransport + ?Sized>(
         blocked_reason,
         waiting_on_owner,
         resolution: opt_string(i, "resolution"),
+        final_summary: opt_string(i, "final_summary"),
         note,
         done_anyway_reason: None,
-        final_summary: None,
     };
     let raw = transport.call_method(TasksTransition::METHOD, json!(params))?;
     let res: TasksMutationResult = serde_json::from_value(raw).map_err(unreadable)?;

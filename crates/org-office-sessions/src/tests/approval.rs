@@ -794,3 +794,128 @@ fn task102_pending_approvals_for_enforces_owner_auth_redacts_and_fires_hook_on_l
 
     assert_approval_lifecycle_transitions(&manager, &owner_id, &emp_id, &hook_hits);
 }
+
+/// `TASK-333.52`: a turn a task-assignment wake started serves that task. Task reads show it
+/// `blocked` on the pending approval (the blocker only for a caller allowed to read the
+/// session), then `running` with its activity, and nothing once the turn ends.
+#[test]
+fn a_task_assignment_turn_reports_its_run_on_task_reads() {
+    use org_proto::tasks::TaskRunState;
+
+    let _ = org_platform::process::harden_self();
+    let office: Arc<Office> = Arc::new(Office::for_test(TestOffice::default()));
+    let owner_id = office.owner_member_id().to_owned();
+    let root_team_id = office.org_snapshot().unwrap().teams[0].id.clone();
+    let hire = |handle: &str| {
+        hire_agent_with_runtime(
+            &office,
+            &owner_id,
+            &root_team_id,
+            "anthropic",
+            "claude",
+            handle,
+            "claude-sonnet-4-6",
+        )
+        .0
+    };
+    let emp_id = hire("ada-run");
+    let peer_id = hire("bob-peer");
+    let bin_dir = tempfile::tempdir().unwrap();
+    let sock_dir = tempfile::tempdir().unwrap();
+    let fake_claude = write_fake_cli(
+        bin_dir.path(),
+        "claude",
+        r#"#!/bin/sh
+read init_line
+echo '{"type":"control_response","response":{"subtype":"success","request_id":"host-1","response":{"agents":["ada-run"],"current_permission_mode":"default","pid":1237,"version":"2.1.311"}}}'
+read user_line
+echo '{"type":"system","subtype":"init","session_id":"00000000-0000-0000-0000-000000000004","permissionMode":"default"}'
+echo '{"type":"control_request","request_id":"apr-run-1","request":{"subtype":"can_use_tool","tool_name":"mystery_tool","input":{}}}'
+read d1
+sleep 2
+echo '{"type":"result","subtype":"success","is_error":false,"result":"done"}'
+read never
+"#,
+    );
+    let mut registry = RuntimeRegistry::production();
+    registry.register(
+        Arc::new(org_agent_runtime_claude::ClaudeRuntime::new()),
+        Some(fake_claude),
+    );
+    let mut cfg = SessionManagerConfig::production(sock_dir.path().join("office.sock"));
+    cfg.runtimes = registry;
+    cfg.helper_dir = Some(bin_dir.path().to_path_buf());
+    let manager = Arc::new(SessionManager::new(Arc::clone(&office), cfg));
+    SessionManager::attach_self(&manager);
+
+    let _ = manager.on_task_assigned(&emp_id, &owner_id, "Owner", true, "T-A1", "Ship it");
+    assert_eq!(wait_for_pending_approvals(&manager, &owner_id, 1).len(), 1);
+    let owner_run = manager.task_run(&owner_id, &emp_id, "T-A1").unwrap();
+    assert_eq!(owner_run.state, TaskRunState::Blocked);
+    assert!(matches!(
+        owner_run.blocker,
+        Some(org_proto::sessions::Blocker::Approval { .. })
+    ));
+    let peer_run = manager.task_run(&peer_id, &emp_id, "T-A1").unwrap();
+    assert_eq!(peer_run.state, TaskRunState::Blocked);
+    assert_eq!(peer_run.blocker, None);
+    assert_eq!(
+        manager
+            .member_runtime_presence(&emp_id)
+            .unwrap()
+            .current_task_id
+            .as_deref(),
+        Some("T-A1")
+    );
+
+    let row = |caller: &str| {
+        let mut rows = vec![task_row("T-A1", &emp_id), task_row("T-A2", &emp_id)];
+        manager.annotate_task_runs(caller, &mut rows);
+        rows.into_iter().map(|r| r.run).collect::<Vec<_>>()
+    };
+    let owner_rows = row(&owner_id);
+    assert_eq!(
+        owner_rows[0].as_ref().unwrap().blocker_kind.as_deref(),
+        Some("approval")
+    );
+    assert_eq!(
+        owner_rows[1], None,
+        "a task the turn does not serve has no run"
+    );
+    let peer_rows = row(&peer_id);
+    assert_eq!(peer_rows[0].as_ref().unwrap().state, TaskRunState::Blocked);
+    assert_eq!(peer_rows[0].as_ref().unwrap().blocker_kind, None);
+
+    manager
+        .decide_approval(&owner_id, &emp_id, "apr-run-1", "allow_once", None)
+        .unwrap();
+    let running = manager.task_run(&peer_id, &emp_id, "T-A1").unwrap();
+    assert_eq!(running.state, TaskRunState::Running);
+    assert!(running.blocker.is_none());
+    assert_eq!(
+        row(&owner_id)[0].as_ref().unwrap().state,
+        TaskRunState::Running
+    );
+
+    let deadline = Instant::now() + Duration::from_secs(6);
+    while manager.task_run(&owner_id, &emp_id, "T-A1").is_some() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    assert!(
+        manager.task_run(&owner_id, &emp_id, "T-A1").is_none(),
+        "turn end clears the run"
+    );
+    manager.stop_all("done");
+}
+
+fn task_row(key: &str, assignee: &str) -> org_proto::tasks::TaskView {
+    serde_json::from_value(serde_json::json!({
+        "id": key, "office_code": "A", "number": 1, "key": key, "revision": 1, "team_id": "t",
+        "type": "task", "title": key, "status": "in_progress", "assignee_id": assignee,
+        "priority": "normal", "labels": [], "reference_files": [], "modified_files": [],
+        "depends_on": [], "dependents": [], "checklist_total": 0, "checklist_done": 0,
+        "comment_count": 0, "watcher_count": 0, "created_by_kind": "employee",
+        "updated_by_kind": "employee"
+    }))
+    .unwrap()
+}

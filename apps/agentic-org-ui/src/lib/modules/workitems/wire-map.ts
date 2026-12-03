@@ -143,12 +143,6 @@ function teamPath(team: Team, byId: ReadonlyMap<string, Team>): string {
 	return names.join(' › ');
 }
 
-function memberAvailability(member: Member): string {
-	if (member.kind === 'person') return 'Available';
-	if (member.agent?.status === 'paused') return 'Paused';
-	return 'Available';
-}
-
 export function buildViewer(
 	lookup: OrgLookup,
 	context: { employeeId?: string; isAdmin: boolean } | undefined
@@ -179,8 +173,7 @@ export function buildChoices(lookup: OrgLookup, projects: WireProject[]): Choice
 			id: m.id,
 			name: m.name,
 			kind: m.kind === 'agent' ? ('agent' as const) : ('person' as const),
-			...(m.agent?.role ? { role: m.agent.role } : {}),
-			availability: memberAvailability(m)
+			...(m.agent?.role ? { role: m.agent.role } : {})
 		}))
 		.sort((a, b) => a.name.localeCompare(b.name));
 	const projectChoices: ProjectChoice[] = projects

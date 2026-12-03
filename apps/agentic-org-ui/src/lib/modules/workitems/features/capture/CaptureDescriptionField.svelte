@@ -145,7 +145,7 @@
 						{/if}
 					</span>
 					<span class="shrink-0 text-[11px]/4 text-fg-muted">
-						{emp.kind} · {emp.availability}
+						{emp.kind}{emp.availability ? ` · ${emp.availability}` : ''}
 					</span>
 				</button>
 			{/each}

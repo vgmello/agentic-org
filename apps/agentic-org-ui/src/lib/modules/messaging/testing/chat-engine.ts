@@ -448,7 +448,7 @@ function send(
 	m.id = newIdOf(s, ctx, 'm');
 	s.messages.push(m);
 
-	// Messaging an asleep agent wakes it, and it shows as typing while it works (CHAT-7).
+	// Messaging an available agent wakes it, and it shows as typing while it works (CHAT-7).
 	const woke: string[] = [];
 	const reached =
 		c.kind === 'dm'
@@ -456,11 +456,11 @@ function send(
 			: mentionsIn(body, ctx).filter((id) => isMember(c, id));
 	for (const id of unique(reached)) {
 		if (id === ctx.actor || !isAgent(ctx, id)) continue;
-		if (s.presence[id] === 'asleep') {
+		if (s.presence[id] === 'available') {
 			s.presence[id] = 'working';
 			woke.push(id);
 		}
-		if (s.presence[id] === 'working' || s.presence[id] === 'waiting') {
+		if (s.presence[id] === 'working' || s.presence[id] === 'waiting_answer') {
 			const until = new Date(ms(ctx.now) + (ctx.typing_ms ?? 4000)).toISOString();
 			s.typing = s.typing.filter((t) => !(t.conversation_id === c.id && t.member_id === id));
 			s.typing.push({ conversation_id: c.id, member_id: id, until });

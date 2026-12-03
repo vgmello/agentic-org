@@ -973,6 +973,7 @@ fn turn_end_drain_reuses_warm_handle_across_two_queued_wakes_with_same_override(
         pending_wake_count: 0,
         pending_wake_reason: None,
         queued_turns: 0,
+        serving_task: None,
         activity: Default::default(),
     }));
     let active_permit = Arc::new(Mutex::new(None));

@@ -12,6 +12,7 @@ export function testComposition(): Plugin {
 		[
 			['platform/shell/capabilities', 'capabilities'],
 			['platform/http/attachments-runtime', 'attachments-runtime'],
+			['platform/auth/presence-api', 'presence-api'],
 			['modules/offices/office-api', 'office-api'],
 			['modules/organization/api', 'org-api'],
 			['modules/work', 'work-api'],

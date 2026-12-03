@@ -736,6 +736,7 @@ fn spawn_stub_bwrap_handle(
         pending_wake_count: 0,
         pending_wake_reason: None,
         queued_turns: 0,
+        serving_task: None,
         activity: Default::default(),
     }));
     (
