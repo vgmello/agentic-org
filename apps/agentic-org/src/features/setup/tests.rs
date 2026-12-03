@@ -316,6 +316,7 @@ fn auto_enable_local_domain_gate_and_sanitized_fallbacks() {
     // Already enabled: never invokes enable_fn.
     let mut out = Vec::new();
     run_auto_enable_with(
+        None,
         || Ok(view(true)),
         || panic!("must not prompt when already enabled"),
         &mut out,
@@ -324,20 +325,22 @@ fn auto_enable_local_domain_gate_and_sanitized_fallbacks() {
         .unwrap()
         .contains("https://agentic-org.internal (enabled)"));
 
-    // Cancelled admin prompt: non-fatal fallback message.
+    // Cancelled admin prompt: non-fatal fallback message (with `--name` for named instances).
     let mut out = Vec::new();
     run_auto_enable_with(
+        Some("lab"),
         || Ok(view(false)),
         || Err(HostCliError::cancelled()),
         &mut out,
     );
-    assert!(String::from_utf8(out)
-        .unwrap()
-        .contains("admin prompt cancelled"));
+    let cancelled_text = String::from_utf8(out).unwrap();
+    assert!(cancelled_text.contains("admin prompt cancelled"));
+    assert!(cancelled_text.contains("agentic-org domain enable --name lab"));
 
     // Runtime error with ANSI escape: sanitized on output.
     let mut out = Vec::new();
     run_auto_enable_with(
+        None,
         || Ok(view(false)),
         || Err(HostCliError::runtime("boom \x1b[31mred\x1b[0m")),
         &mut out,
@@ -354,7 +357,7 @@ fn auto_enable_local_domain_gate_and_sanitized_fallbacks() {
     let mut headless = view(false);
     headless.headless_fallback_command =
         Some("sudo /usr/local/bin/agentic-org domain enable".into());
-    run_auto_enable_with(|| Ok(view(false)), || Ok(headless), &mut out);
+    run_auto_enable_with(None, || Ok(view(false)), || Ok(headless), &mut out);
     assert!(String::from_utf8(out)
         .unwrap()
         .contains("sudo /usr/local/bin/agentic-org domain enable"));

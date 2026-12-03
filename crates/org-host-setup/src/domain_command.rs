@@ -102,8 +102,10 @@ fn fallback_ingress_target(
     persisted: Option<(Ipv4Addr, u8, u16)>,
 ) -> LocalIngressTarget {
     let named = name.filter(|n| *n != "default").map(str::to_owned);
-    let domain = org_local_ingress::instance_domain(named.as_deref())
-        .unwrap_or_else(|_| org_local_ingress::LOCAL_DOMAIN.to_owned());
+    let parsed_domain = org_local_ingress::instance_domain(named.as_deref()).ok();
+    let domain = parsed_domain
+        .clone()
+        .unwrap_or_else(|| org_local_ingress::LOCAL_DOMAIN.to_owned());
     if let Some((ip, slot, dns_port)) = persisted {
         return LocalIngressTarget {
             instance_name: named,
@@ -113,17 +115,21 @@ fn fallback_ingress_target(
             slot,
         };
     }
-    if let Some((ip, port)) =
-        org_platform_host::local_ingress::installed_loopback_ip_and_port(&domain, named.as_deref())
-    {
-        if let Some(slot) = org_local_ingress::slot_from_loopback_ip(ip) {
-            return LocalIngressTarget {
-                instance_name: named,
-                domain,
-                loopback_ip: ip,
-                dns_port: port.unwrap_or_else(|| org_local_ingress::slot_preferred_dns_port(slot)),
-                slot,
-            };
+    if let Some(valid_domain) = parsed_domain.as_deref() {
+        if let Some((ip, port)) = org_platform_host::local_ingress::installed_loopback_ip_and_port(
+            valid_domain,
+            named.as_deref(),
+        ) {
+            if let Some(slot) = org_local_ingress::slot_from_loopback_ip(ip) {
+                return LocalIngressTarget {
+                    instance_name: named,
+                    domain,
+                    loopback_ip: ip,
+                    dns_port: port
+                        .unwrap_or_else(|| org_local_ingress::slot_preferred_dns_port(slot)),
+                    slot,
+                };
+            }
         }
     }
     let slot = if named.is_some() {

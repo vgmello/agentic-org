@@ -314,7 +314,7 @@ pub(super) fn run_as(
         }
     }
     if should_auto_open_browser(
-        can_prompt,
+        can_prompt && terminal,
         flags.no_open || active_is_remote_https,
         org_host_setup::can_open_browser(),
     ) {
@@ -370,6 +370,7 @@ pub(super) fn try_open_browser_with(
 
 fn try_enable_local_domain(instance_name: Option<&str>, out: &mut dyn Write) -> Option<String> {
     run_auto_enable_with(
+        instance_name,
         || org_host_setup::domain_status(instance_name, None),
         || org_host_setup::domain_enable(instance_name, None),
         out,
@@ -377,10 +378,15 @@ fn try_enable_local_domain(instance_name: Option<&str>, out: &mut dyn Write) -> 
 }
 
 pub(super) fn run_auto_enable_with(
+    instance_name: Option<&str>,
     status_fn: impl FnOnce() -> Result<org_host_setup::LocalDomainView, org_host_setup::HostCliError>,
     enable_fn: impl FnOnce() -> Result<org_host_setup::LocalDomainView, org_host_setup::HostCliError>,
     out: &mut dyn Write,
 ) -> Option<String> {
+    let manual_cmd = match instance_name.filter(|n| !n.is_empty() && *n != "default") {
+        Some(name) => format!("agentic-org domain enable --name {}", sanitize(name)),
+        None => "agentic-org domain enable".to_owned(),
+    };
     let mut target_origin = "https://agentic-org.internal".to_owned();
     if let Ok(view) = status_fn() {
         if !view.origin.is_empty() {
@@ -416,7 +422,7 @@ pub(super) fn run_auto_enable_with(
                     .unwrap_or_else(|| "not enabled".to_owned());
                 let _ = writeln!(
                     out,
-                    "Local domain: skipped ({}). Continuing on loopback HTTP; run `agentic-org domain enable` anytime.",
+                    "Local domain: skipped ({}). Continuing on loopback HTTP; run `{manual_cmd}` anytime.",
                     sanitize(&detail)
                 );
             }
@@ -425,14 +431,14 @@ pub(super) fn run_auto_enable_with(
         Err(err) if err.kind == org_host_setup::HostCliErrorKind::Cancelled => {
             let _ = writeln!(
                 out,
-                "Local domain: skipped (admin prompt cancelled). Continuing on loopback HTTP; run `agentic-org domain enable` anytime."
+                "Local domain: skipped (admin prompt cancelled). Continuing on loopback HTTP; run `{manual_cmd}` anytime."
             );
             None
         }
         Err(err) => {
             let _ = writeln!(
                 out,
-                "Local domain: skipped ({}). Continuing on loopback HTTP; run `agentic-org domain enable` anytime.",
+                "Local domain: skipped ({}). Continuing on loopback HTTP; run `{manual_cmd}` anytime.",
                 sanitize(&err.message)
             );
             None

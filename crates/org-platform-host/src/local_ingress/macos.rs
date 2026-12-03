@@ -90,11 +90,14 @@ pub(super) fn installed_ca_cert_pem(target: &LocalIngressTarget) -> Option<Strin
 
 pub(super) fn installed_loopback_ip_and_port(
     domain: &str,
-    _instance_name: Option<&str>,
+    instance_name: Option<&str>,
 ) -> Option<(std::net::Ipv4Addr, Option<u16>)> {
     use std::io::Read;
-    if domain.contains('/') || domain.contains("..") {
-        return None;
+    super::validate::validate_local_domain(domain).ok()?;
+    if let Some(slug) = instance_name.filter(|n| *n != "default") {
+        if !super::validate::is_valid_instance_slug(slug) {
+            return None;
+        }
     }
     let resolver_path = format!("/etc/resolver/{domain}");
     let file = org_platform::fs::open_nofollow_ro(Path::new(&resolver_path)).ok()?;

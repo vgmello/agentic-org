@@ -455,6 +455,16 @@ impl LocalDomainController {
         let tpl = self.require_swap_template()?;
         let cached = sync::lock(&self.runtime).prepared_target.clone();
         let target = allocate_instance_target(instance, &prev_listen, cached.as_ref())?;
+        if skip_os_install {
+            if let Some(prep) = &cached {
+                if &target != prep {
+                    return Err(ApiError::new(
+                        ErrorCode::Conflict,
+                        "prepared local-domain slot was claimed concurrently; re-run local domain enable",
+                    ));
+                }
+            }
+        }
         let now = web_tls::now().ok_or_else(|| unavail("clock unavailable"))?;
         let (ca_cert_pem, ca_fp) = resolve_local_ca(
             &*tls_store,

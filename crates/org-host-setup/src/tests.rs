@@ -2620,3 +2620,79 @@ fn registered_with_origin_tracks_opt_in_https_upgrade_and_ignores_tamper_or_down
         "HTTPS setup record must never downgrade to plain HTTP"
     );
 }
+
+#[test]
+fn base_dir_readonly_matches_application_base_and_record_is_set_up_handles_modes() {
+    if std::env::var_os(org_host::human::DEV_ACCOUNT_BASE)
+        .filter(|v| !v.is_empty())
+        .is_none()
+    {
+        if let Some(account) = org_host::home::account_dir() {
+            if let Ok(expected) = org_platform::dirs::application_base(&account) {
+                assert_eq!(org_host::human::base_dir_readonly().unwrap(), expected);
+            }
+        }
+    }
+
+    let make_record =
+        |service: Service, id: Option<&str>, svc_reg: bool, reg_created: bool| Record {
+            version: 1,
+            input: Input {
+                version: 1,
+                service,
+                root: PathBuf::from("/tmp/agentic-org-test-root"),
+                credentials: None,
+                listen: loopback(7420).unwrap(),
+                federation: None,
+            },
+            offline: false,
+            release: release_pin().unwrap(),
+            setup_operation: "01955555-5555-7555-8555-555555555555".to_owned(),
+            instance_id: id.map(str::to_owned),
+            credentials: None,
+            tls: None,
+            service_registered: svc_reg,
+            registry_created: reg_created,
+            initial_link_issued: false,
+        };
+
+    let id = Some("01955555-5555-7555-8555-555555555556");
+    // Unfinished registered setups must return false so `office join` resumes setup.
+    assert!(!crate::record_is_set_up(&make_record(
+        Service::Registered,
+        None,
+        false,
+        false
+    )));
+    assert!(!crate::record_is_set_up(&make_record(
+        Service::Registered,
+        id,
+        false,
+        false
+    )));
+    assert!(!crate::record_is_set_up(&make_record(
+        Service::Registered,
+        id,
+        true,
+        false
+    )));
+    // Completed registered and foreground setups both return true.
+    assert!(crate::record_is_set_up(&make_record(
+        Service::Registered,
+        id,
+        true,
+        true
+    )));
+    assert!(crate::record_is_set_up(&make_record(
+        Service::Foreground,
+        id,
+        false,
+        false
+    )));
+    assert!(!crate::record_is_set_up(&make_record(
+        Service::Foreground,
+        None,
+        false,
+        false
+    )));
+}

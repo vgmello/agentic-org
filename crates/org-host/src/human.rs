@@ -240,7 +240,10 @@ pub fn base_dir_readonly() -> Result<PathBuf, String> {
         }
         return Ok(base);
     }
-    crate::home::account_dir().ok_or_else(|| "account home unavailable".to_owned())
+    let account =
+        crate::home::account_dir().ok_or_else(|| "account home unavailable".to_owned())?;
+    org_platform::dirs::application_base(&account)
+        .map_err(|_| "instance locations are unavailable on this system".to_owned())
 }
 
 /// The instance paths of this account, for setup, `serve --name`, `admin` and `recovery`.

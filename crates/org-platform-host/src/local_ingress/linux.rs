@@ -4,7 +4,7 @@
 //! - Split-DNS via reboot-persistent dummy link `agentic-dns<slot>` (`169.254.74.<slot>/32`)
 //!   routed to `127.0.0.<slot>:<dns_port>` for `~<domain>` ONLY (never touches `/etc/hosts` or
 //!   global `resolved.conf.d`).
-//! - PID 1 socket activation on `127.0.0.2:443` & `127.0.0.2:80` (NO `BindToDevice=lo`),
+//! - PID 1 socket activation on `127.0.0.<slot>:443` & `127.0.0.<slot>:80` (NO `BindToDevice=lo`),
 //!   launching unprivileged `agentic-org domain _fd-holder`.
 //! - System trust store (Debian/Ubuntu, RHEL/Fedora, Arch) + Firefox Snap `policies.json` merge.
 //! - Elevation: direct when `euid == 0`, `pkexec` when graphical session is present, or
@@ -128,12 +128,18 @@ pub(super) fn installed_loopback_ip_and_port(
     domain: &str,
     instance_name: Option<&str>,
 ) -> Option<(Ipv4Addr, Option<u16>)> {
+    super::validate::validate_local_domain(domain).ok()?;
+    let slug = match instance_name.filter(|n| *n != "default") {
+        Some(s) if super::validate::is_valid_instance_slug(s) => Some(s.to_owned()),
+        Some(_) => return None,
+        None => None,
+    };
     let probe = LocalIngressTarget {
         domain: domain.to_owned(),
         loopback_ip: Ipv4Addr::new(127, 0, 0, 2),
         dns_port: 15352,
         slot: 2,
-        instance_name: instance_name.filter(|n| *n != "default").map(str::to_owned),
+        instance_name: slug,
     };
     let (_, sock_unit_name, _, _) = linux_unit_names(&probe);
     let mut file = open_nofollow_ro(Path::new(&format!("{SYSTEMD_DIR}/{sock_unit_name}"))).ok()?;

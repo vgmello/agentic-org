@@ -150,16 +150,23 @@ pub use request::{
 };
 pub use wire::instance_office_home;
 
-/// Returns `true` when instance `name` already has a fully completed setup record on disk
-/// (instance reserved, service registered, and host registry created). Strictly read-only:
-/// never creates directories, so it is safe to call before root refusal.
+/// Returns `true` when instance `name` already has a completed setup record on disk
+/// (`Service::Foreground` with a reserved instance ID, or `Service::Registered` with reserved
+/// instance ID, registered service, and created host registry). Strictly read-only: never
+/// creates directories, so it is safe to call before root refusal.
 pub fn instance_is_set_up(name: Option<&str>) -> bool {
     let Ok(base) = org_host::human::base_dir_readonly() else {
         return false;
     };
-    Journal::snapshot(&base, name).ok().is_some_and(|record| {
-        record.instance_id.is_some() && record.service_registered && record.registry_created
-    })
+    Journal::snapshot(&base, name)
+        .ok()
+        .is_some_and(|record| record_is_set_up(&record))
+}
+
+pub(crate) fn record_is_set_up(record: &org_host::instance::setup::Record) -> bool {
+    record.instance_id.is_some()
+        && (record.input.service == Service::Foreground
+            || (record.service_registered && record.registry_created))
 }
 
 #[cfg(all(feature = "test-support", debug_assertions))]

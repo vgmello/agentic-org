@@ -182,21 +182,19 @@ fn default_https_origin(
     })
 }
 
-/// Best-effort kernel routing-table probe returning the primary non-loopback IP address
-/// preferring IPv6 when `prefer_ipv6` is set (no packets are transmitted over the wire).
+/// Best-effort kernel routing-table probe returning a non-loopback IP address compatible with
+/// the socket family (`prefer_ipv6 == false` probes strictly IPv4 so `0.0.0.0` never infers an
+/// unreachable IPv6 origin; `prefer_ipv6 == true` probes IPv6 first, then dual-stack IPv4).
 pub(crate) fn detect_primary_non_loopback_ip_for(prefer_ipv6: bool) -> Option<IpAddr> {
-    let probes = if prefer_ipv6 {
-        [
+    let probes: &[(&str, &str)] = if prefer_ipv6 {
+        &[
             ("[::]:0", "[2606:4700:4700::1111]:80"),
             ("0.0.0.0:0", "1.1.1.1:80"),
         ]
     } else {
-        [
-            ("0.0.0.0:0", "1.1.1.1:80"),
-            ("[::]:0", "[2606:4700:4700::1111]:80"),
-        ]
+        &[("0.0.0.0:0", "1.1.1.1:80")]
     };
-    for (bind_addr, remote_addr) in probes {
+    for &(bind_addr, remote_addr) in probes {
         let Ok(sock) = UdpSocket::bind(bind_addr) else {
             continue;
         };

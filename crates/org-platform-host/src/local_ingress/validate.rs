@@ -160,7 +160,7 @@ pub(super) fn is_valid_instance_slug(label: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
-fn validate_local_domain(domain: &str) -> Result<(), PlatformError> {
+pub(super) fn validate_local_domain(domain: &str) -> Result<(), PlatformError> {
     if domain == "agentic-org.internal" {
         return Ok(());
     }

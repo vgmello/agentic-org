@@ -1,6 +1,6 @@
 //! Confined HTTP-to-HTTPS redirect listener running inside `agentic-org-web` (ADR-0046,
 //! ADR-0008). Parses untrusted HTTP strictly inside Seatbelt/seccomp/Landlock confinement and
-//! delegates every decision to `org_local_ingress::redirect_policy::decide_redirect`.
+//! delegates every decision to `org_local_ingress::redirect_policy::decide_redirect_for_domain`.
 
 use std::convert::Infallible;
 use std::io;
