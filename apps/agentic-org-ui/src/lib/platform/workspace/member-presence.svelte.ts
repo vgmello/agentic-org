@@ -4,7 +4,7 @@ import type { PresenceId } from './presence';
 export interface PresenceFeedHandlers {
 	/** One member's new word; undefined when the office sent a word this build doesn't know. */
 	changed: (memberId: string, presence: PresenceId | undefined) => void;
-	/** Events are hints with no replay: list again after a (re)subscription or a resync. */
+	/** Events are hints with no replay: called after every (re)subscription is ready and after a resync, including the first. */
 	relist: () => void;
 }
 
@@ -17,7 +17,7 @@ export interface PresenceApi {
 type Words = Readonly<Record<string, PresenceId>>;
 const NONE: Words = Object.freeze({});
 
-/** One organization's presence: listed, then kept by the feed's events, and listed again after any resubscribe. */
+/** One organization's presence: listed whenever the feed asks (its first ready included), then kept by its events. */
 export class OrgPresence {
 	words: Words = NONE;
 	#list: AbortController | undefined;
@@ -43,7 +43,6 @@ export class OrgPresence {
 			}
 		});
 		this.#stop = stop;
-		void this.#relist();
 	}
 
 	async #relist(): Promise<void> {
