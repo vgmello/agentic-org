@@ -45,7 +45,7 @@ pub(super) fn handle_request(
     deps: &WriteDeps<'_>,
     request_id: u64,
     member: &str,
-    params: ReviewRequestParams,
+    mut params: ReviewRequestParams,
 ) -> Response {
     let pin = if params.target_kind == ReviewTargetKind::Code {
         // Workspaces record the task UUID; resolve a task key (T-A33) to it before matching.
@@ -59,6 +59,10 @@ pub(super) fn handle_request(
             Ok(id) => id,
             Err(refusal) => return Response::error(request_id, refusal),
         };
+        // The store keys reviews by task UUID; never persist a raw task key.
+        if resolved_task_id.is_some() {
+            params.task_id.clone_from(&resolved_task_id);
+        }
         let (Some(repo_id), Some(branch)) =
             (params.repository_id.as_deref(), params.branch.as_deref())
         else {

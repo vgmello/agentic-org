@@ -1587,4 +1587,24 @@ fn review_request_resolves_task_key_to_the_same_worktree_as_the_uuid() {
             "{task}"
         );
     }
+    // Clean worktree: a request by task key succeeds and stores the task UUID, not the key.
+    run_git(&fx.worktree_dir, &["add", "lib.rs"]);
+    run_git(
+        &fx.worktree_dir,
+        &[
+            "-c",
+            "user.name=Author",
+            "-c",
+            "user.email=author@example.test",
+            "commit",
+            "-m",
+            "key lookup",
+        ],
+    );
+    let created = call_ok::<ReviewRequest>(
+        &fx.review_svc,
+        &fx.author_agent,
+        &req(704, 705, &fx.task_key),
+    );
+    assert_eq!(created.review.task_id.as_deref(), Some(fx.task_id.as_str()));
 }
