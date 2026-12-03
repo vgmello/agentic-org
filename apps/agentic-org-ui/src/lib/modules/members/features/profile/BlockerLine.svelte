@@ -17,16 +17,13 @@
 			(id) => ctx.snapshot.members.find((m) => m.id === id)?.name
 		)
 	);
-	const href = $derived(
-		line.inboxRef ? `/inbox?item=${encodeURIComponent(line.inboxRef)}` : '/inbox'
-	);
 </script>
 
 <p class="text-xs/5 text-fg-secondary" data-testid="agent-blocker">
-	{line.text}{#if blocker.kind === 'approval'}
+	{line.text}{#if line.inboxRef}
 		—
 		<a
-			href={resolve(href as '/inbox')}
+			href={resolve(`/inbox?item=${encodeURIComponent(line.inboxRef)}` as '/inbox')}
 			class="rounded-sm text-link hover:text-brand-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
 			>Review in Inbox</a
 		>{/if}

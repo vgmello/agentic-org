@@ -13,6 +13,7 @@ use org_proto::chat::{
     ChatMessages, ChatMessagesParams, ChatMute, ChatMuteParams, ChatReact, ChatReactParams,
     ChatSend, ChatSendParams, DmOpen, DmOpenParams, MsgAccept, MsgAcceptParams,
 };
+use org_proto::directory::{Who, WhoParams};
 use org_proto::inbox::{InboxList, InboxListParams};
 use org_proto::msg::{
     MsgDefer, MsgDeferParams, MsgDone, MsgDoneParams, MsgReply, MsgReplyParams, MsgUnsnooze,
@@ -53,6 +54,7 @@ pub enum ChatRoute {
     Withdraw(CallerAuth, String),
     WaitAsk(CallerAuth, String),
     OwnerInbox(CallerAuth, String),
+    Presence(CallerAuth, String),
 }
 
 pub enum ChatCall {
@@ -78,6 +80,7 @@ pub enum ChatCall {
     Withdraw(CallerAuth, String, MsgWithdrawParams),
     WaitAsk(CallerAuth, String, ChatWaitAskParams),
     OwnerInbox(CallerAuth, String),
+    Presence(CallerAuth, String),
 }
 
 fn valid_org_id(id: &str) -> Result<(), ApiReply> {
@@ -110,6 +113,7 @@ pub(super) fn try_route(
     let is_get = matches!(request.method, Method::GET | Method::HEAD) && !query;
     match tail {
         ["inbox"] if is_get => Some(auth_org(api, request, org, ChatRoute::OwnerInbox)),
+        ["presence"] if is_get => Some(auth_org(api, request, org, ChatRoute::Presence)),
         ["chat", rest @ ..] => route_chat(api, request, org, rest, is_get, post),
         _ => None,
     }
@@ -212,6 +216,10 @@ fn prepare_chat_call(route: ChatRoute, bytes: &[u8]) -> Result<ChatCall, ApiRepl
         ChatRoute::OwnerInbox(c, o) => {
             empty(bytes)?;
             ChatCall::OwnerInbox(c, o)
+        }
+        ChatRoute::Presence(c, o) => {
+            empty(bytes)?;
+            ChatCall::Presence(c, o)
         }
     };
     Ok(call)
@@ -322,6 +330,9 @@ pub(super) async fn execute(api: &SessionApi, call: ChatCall) -> ApiReply {
         ChatCall::Answer(c, o, p) => run_office::<ChatAnswer>(api, c, &o, &p, false).await,
         ChatCall::Withdraw(c, o, p) => run_office::<MsgWithdraw>(api, c, &o, &p, false).await,
         ChatCall::WaitAsk(c, o, p) => run_office::<ChatWaitAsk>(api, c, &o, &p, true).await,
+        ChatCall::Presence(c, o) => {
+            run_office::<Who>(api, c, &o, &WhoParams::default(), true).await
+        }
         ChatCall::OwnerInbox(c, o) => {
             let params = InboxListParams {
                 state: org_proto::inbox::InboxState::Open,
