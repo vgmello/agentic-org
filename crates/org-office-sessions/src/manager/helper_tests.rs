@@ -1240,9 +1240,16 @@ fn claude_sandbox_deny_read_blocks_cross_runtime_host_credentials() {
         .filter_map(serde_json::Value::as_str)
         .collect();
     for expected in &fx.expected_strs {
+        let expected_path = Path::new(expected);
         assert!(
-            claude_deny_read.contains(&expected.as_str()),
-            "Claude sandbox denyRead missing `{expected}`: {claude_deny_read:?}"
+            claude_deny_read.iter().any(|entry| {
+                let entry_path = Path::new(entry);
+                expected_path == entry_path
+                    || (expected_path.starts_with(entry_path)
+                        && std::fs::symlink_metadata(entry_path)
+                            .is_ok_and(|m| m.file_type().is_dir()))
+            }),
+            "Claude sandbox denyRead must cover `{expected}` directly or via a real ancestor dir: {claude_deny_read:?}"
         );
     }
 }

@@ -495,8 +495,8 @@ fn has_strict_ancestor_none_deny(path: &str, deny_entries: &[(String, &'static s
     deny_entries.iter().any(|(deny_base, deny_level)| {
         *deny_level == "none"
             && deny_base != "/"
-            && path.trim_end_matches('/') != deny_base.trim_end_matches('/')
             && path_is_same_or_under(path, deny_base)
+            && !path_is_same_or_under(deny_base, path)
     })
 }
 
