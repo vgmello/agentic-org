@@ -102,6 +102,7 @@ impl Runtime {
             Some(socket),
             toolchain.map(Into::into),
             toolchain.map(Into::into),
+            toolchain.map(Into::into),
             None,
             forbidden,
         )
@@ -170,7 +171,15 @@ fn agy_mounts_exactly_this_offices_own_socket_folder() {
         std::slice::from_ref(&rt.other)
     );
     // No socket (or none configured) mounts nothing.
-    let none = collect_agy_read_only_dirs(&rt.root.join("no-helpers"), None, None, None, None, &[]);
+    let none = collect_agy_read_only_dirs(
+        &rt.root.join("no-helpers"),
+        None,
+        None,
+        None,
+        None,
+        None,
+        &[],
+    );
     assert!(none.is_empty(), "{none:?}");
 }
 

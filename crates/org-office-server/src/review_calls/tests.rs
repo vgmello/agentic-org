@@ -346,6 +346,55 @@ fn setup_fixture() -> ReviewFixture {
 }
 
 #[test]
+fn code_review_request_resolves_worktree_from_task_key_without_repo_or_branch() {
+    let fx = setup_fixture();
+    // Dirty worktree: reaching the dirty refusal proves the active worktree was found.
+    std::fs::write(
+        fx.worktree_dir.join("lib.rs"),
+        "pub fn alpha() -> u32 {\n    3\n}\n",
+    )
+    .unwrap();
+    let key = fx
+        ._office
+        .task_inspect(&fx.task_id)
+        .unwrap()
+        .unwrap()
+        .task
+        .key;
+    for task_ref in [fx.task_id.clone(), key.clone(), key.to_lowercase()] {
+        let req = ReviewRequestParams {
+            command_id: uuid(900),
+            review_id: uuid(901),
+            target_kind: ReviewTargetKind::Code,
+            title: "Key lookup".into(),
+            body_markdown: "x".into(),
+            kind_slug: "code-review".into(),
+            category_slug: None,
+            project_id: None,
+            task_id: Some(task_ref),
+            repository_id: None,
+            branch: None,
+            target_ref: None,
+            base_oid: None,
+            expected_head_oid: None,
+            independent: false,
+            routing: Some(ReviewRoutingSpec {
+                mode: RoutingMode::Explicit,
+                reviewer_ids: vec![fx.reviewer_agent.clone()],
+                team_id: None,
+            }),
+            session_mode: Some(ReviewSessionMode::Warm),
+            guidance_refs: vec![],
+            criteria: vec![],
+        };
+        assert_eq!(
+            call_err::<ReviewRequest>(&fx.review_svc, &fx.author_agent, &req),
+            ErrorCode::Conflict
+        );
+    }
+}
+
+#[test]
 fn code_review_end_to_end_pinning_diffs_anchors_pruning_outsider_isolation_and_wakes() {
     let fx = setup_fixture();
 

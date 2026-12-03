@@ -391,6 +391,135 @@ fn apply_uninstall_as_root(spec: &UninstallSpec) -> Result<(), PlatformError> {
     Ok(())
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ElevationPlan {
+    /// Interactive macOS desktop without terminal sudo: Apple native GUI sheet (Touch ID / password).
+    AquaOnly,
+    /// Interactive macOS desktop in a TTY: native Apple GUI sheet first (Touch ID / Apple Watch
+    /// works out of the box without editing `/etc/pam.d/sudo_local`), falling back to terminal
+    /// `sudo` only if `osascript` itself cannot elevate (never on user cancel or post-elevation
+    /// apply failure).
+    AquaThenSudo,
+    /// Interactive non-Aqua session (e.g. SSH with a TTY): terminal `sudo`.
+    SudoOnly,
+    /// Neither Aqua nor TTY sudo: caller must print the copyable `sudo` command.
+    Headless,
+}
+
+pub(super) fn plan_elevation(aqua: bool, has_tty_sudo: bool) -> ElevationPlan {
+    match (aqua, has_tty_sudo) {
+        (true, false) => ElevationPlan::AquaOnly,
+        (true, true) => ElevationPlan::AquaThenSudo,
+        (false, true) => ElevationPlan::SudoOnly,
+        (false, false) => ElevationPlan::Headless,
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum OsascriptOutcome {
+    Success,
+    Cancelled,
+    /// `osascript` itself could not spawn or obtain authorization (e.g. spawn error or negative
+    /// AppleEvent/SecurityAgent error code): safe to fall back to TTY `sudo` under `AquaThenSudo`.
+    Unavailable(String),
+    /// Elevation succeeded and `_apply-root` returned an error: surface directly without re-prompting.
+    Failed(String),
+}
+
+pub(super) fn classify_osascript_stderr(stderr: &str) -> OsascriptOutcome {
+    let lower = stderr.to_ascii_lowercase();
+    if stderr.contains("(-128)")
+        || stderr.contains("(-60006)")
+        || lower.contains("user canceled")
+        || lower.contains("authorization was canceled")
+    {
+        return OsascriptOutcome::Cancelled;
+    }
+    if has_trailing_negative_applescript_error_code(stderr) {
+        return OsascriptOutcome::Unavailable(stderr.to_owned());
+    }
+    OsascriptOutcome::Failed(stderr.to_owned())
+}
+
+/// Returns `true` only when `stderr` ends with an AppleScript/SecurityAgent negative error code
+/// token `(-<digits>)` (preceded by whitespace or start of string). Post-elevation shell failures
+/// end with a positive exit code like `(1)` even if inner macOS tools logged negative `OSStatus`
+/// codes earlier in the message (e.g. `(-25294) (1)`), so those stay `OsascriptOutcome::Failed`.
+fn has_trailing_negative_applescript_error_code(stderr: &str) -> bool {
+    let trimmed = stderr.trim_end();
+    let Some(without_close) = trimmed.strip_suffix(')') else {
+        return false;
+    };
+    let Some((prefix, digits)) = without_close.rsplit_once("(-") else {
+        return false;
+    };
+    !digits.is_empty()
+        && digits.bytes().all(|b| b.is_ascii_digit())
+        && (prefix.is_empty() || prefix.ends_with(char::is_whitespace))
+}
+
+fn run_osascript_elevate(canonical_bin: &Path, spec_path: &Path) -> OsascriptOutcome {
+    let output = match Command::new("/usr/bin/osascript")
+        .args(["-e", OSASCRIPT_ELEVATE_SCRIPT, "--"])
+        .arg(canonical_bin)
+        .arg(spec_path)
+        .output()
+    {
+        Ok(output) => output,
+        Err(err) => {
+            return OsascriptOutcome::Unavailable(format!("failed to invoke osascript: {err}"));
+        }
+    };
+    if output.status.success() {
+        return OsascriptOutcome::Success;
+    }
+    classify_osascript_stderr(&String::from_utf8_lossy(&output.stderr))
+}
+
+fn map_sudo_outcome(outcome: SudoOutcome) -> Result<(), PlatformError> {
+    match outcome {
+        SudoOutcome::Success => Ok(()),
+        SudoOutcome::Cancelled => Err(PlatformError::ElevationCancelled),
+        SudoOutcome::Failed(code) => Err(PlatformError::Failed(format!(
+            "sudo privilege elevation failed (exit code {code})"
+        ))),
+    }
+}
+
+pub(super) fn execute_elevation_plan(
+    plan: ElevationPlan,
+    fallback_cmd: String,
+    run_osascript: impl FnOnce() -> OsascriptOutcome,
+    run_sudo: impl FnOnce() -> Result<SudoOutcome, PlatformError>,
+) -> Result<(), PlatformError> {
+    match plan {
+        ElevationPlan::Headless => Err(PlatformError::HeadlessFallbackRequired {
+            command: fallback_cmd,
+            reason: "no interactive macOS Aqua GUI session available".to_owned(),
+        }),
+        ElevationPlan::AquaOnly => match run_osascript() {
+            OsascriptOutcome::Success => Ok(()),
+            OsascriptOutcome::Cancelled => Err(PlatformError::ElevationCancelled),
+            OsascriptOutcome::Unavailable(stderr) | OsascriptOutcome::Failed(stderr) => {
+                Err(PlatformError::Failed(format!(
+                    "macOS privilege elevation failed: {}",
+                    stderr.trim()
+                )))
+            }
+        },
+        ElevationPlan::AquaThenSudo => match run_osascript() {
+            OsascriptOutcome::Success => Ok(()),
+            OsascriptOutcome::Cancelled => Err(PlatformError::ElevationCancelled),
+            OsascriptOutcome::Failed(stderr) => Err(PlatformError::Failed(format!(
+                "macOS privilege elevation failed: {}",
+                stderr.trim()
+            ))),
+            OsascriptOutcome::Unavailable(_) => map_sudo_outcome(run_sudo()?),
+        },
+        ElevationPlan::SudoOnly => map_sudo_outcome(run_sudo()?),
+    }
+}
+
 fn elevate_and_apply(
     bin: &Path,
     spec: &RootApplySpec,
@@ -408,8 +537,8 @@ fn elevate_and_apply(
     let tty_sudo = (std::io::stdin().is_terminal() && std::io::stderr().is_terminal())
         .then(|| find_safe_setuid_root_executable_in_dirs(&["/usr/bin"], "sudo"))
         .flatten();
-    let aqua = has_aqua_session();
-    if tty_sudo.is_none() && !aqua {
+    let plan = plan_elevation(has_aqua_session(), tty_sudo.is_some());
+    if plan == ElevationPlan::Headless {
         return Err(PlatformError::HeadlessFallbackRequired {
             command: fallback_cmd,
             reason: "no interactive macOS Aqua GUI session available".to_owned(),
@@ -417,43 +546,26 @@ fn elevate_and_apply(
     }
 
     let spec_file = TempSpecFile::write(spec)?;
-    // Interactive macOS Terminal sessions prefer `/usr/bin/sudo` so PAM (`pam_tid.so`) enables
-    // native Touch ID and keeps the caller's Aqua security session intact. Non-TTY callers (such
-    // as the browser UI button) or non-sudoers desktop users fall back to the `osascript` sheet.
-    if let Some(sudo_bin) = tty_sudo {
-        match run_sudo_shielding_sigint(&sudo_bin, &canonical_bin, spec_file.path())? {
-            SudoOutcome::Success => return Ok(()),
-            SudoOutcome::Cancelled => return Err(PlatformError::ElevationCancelled),
-            SudoOutcome::Failed(code) if !aqua => {
-                return Err(PlatformError::Failed(format!(
-                    "sudo privilege elevation failed (exit code {code})"
-                )));
-            }
-            SudoOutcome::Failed(_) => {
-                // Fall through to `osascript` in Aqua (e.g. standard user not in sudoers who can
-                // authenticate with an administrator account in Apple's GUI prompt).
-            }
-        }
-    }
+    execute_elevation_plan(
+        plan,
+        fallback_cmd,
+        || run_osascript_elevate(&canonical_bin, spec_file.path()),
+        || {
+            let sudo_bin = tty_sudo
+                .as_ref()
+                .ok_or_else(|| PlatformError::Failed("sudo binary unavailable".to_owned()))?;
+            run_sudo_shielding_sigint(sudo_bin, &canonical_bin, spec_file.path())
+        },
+    )
+}
 
-    let output = Command::new("/usr/bin/osascript")
-        .args(["-e", OSASCRIPT_ELEVATE_SCRIPT, "--"])
-        .arg(&canonical_bin)
-        .arg(spec_file.path())
-        .output()
-        .map_err(|err| PlatformError::Failed(format!("failed to invoke osascript: {err}")))?;
-
-    if output.status.success() {
-        return Ok(());
-    }
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    if stderr.contains("(-128)") || stderr.contains("User canceled") {
-        return Err(PlatformError::ElevationCancelled);
-    }
-    Err(PlatformError::Failed(format!(
-        "macOS privilege elevation failed: {}",
-        stderr.trim()
-    )))
+pub(super) fn elevation_notice(domain: &str, enable_cmd: &str, disable_cmd: &str) -> String {
+    format!(
+        "macOS will ask for administrator approval next (Touch ID or password).\n\
+         To make https://{domain} work with trusted HTTPS and no port numbers, Agentic Org adds one small resolver file (/etc/resolver/{domain}), registers its local HTTPS loopback service, and trusts a per-instance Local Root CA in your System Keychain.\n\
+         macOS prompts twice on first setup (once for the local service and DNS, once for Keychain trust) — only once per instance. Agentic Org never sees your password: macOS handles it.\n\
+         You can change this later with `{enable_cmd}` or `{disable_cmd}` (and in Settings -> Domains)."
+    )
 }
 
 fn has_aqua_session() -> bool {
@@ -548,7 +660,7 @@ impl Drop for SigintShield {
     }
 }
 
-enum SudoOutcome {
+pub(super) enum SudoOutcome {
     Success,
     Cancelled,
     Failed(i32),

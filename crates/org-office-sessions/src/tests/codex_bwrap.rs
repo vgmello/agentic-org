@@ -1,0 +1,392 @@
+//! Linux `bwrap` confinement tests for Codex (`TASK-333.92`): verifies that Codex opts into
+//! mount-mask directory pre-creation, sibling staleness tracking, and absent-path deny pruning
+//! while preserving its binary shell/edit capability gates (`AutonomousSandboxed`,
+//! `WorkspaceEdits`) and keeping fail-closed enforcement on `SafeAsk`, `ReadOnly`, explicit shell
+//! denies, unsandboxed specs, and Claude approval-bridge narrowing.
+
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use org_agent_runtime::{
+    CommandPrefix, LaunchContext, PathPattern, PermissionMode, PermissionPolicy, Rule, RuleScope,
+    RuleTool, RuntimeHostProfile, SandboxSpec, ToolCapability,
+};
+
+use super::*;
+use crate::manager::{
+    LocalOsSandbox, SandboxConfinementMode, SandboxPlan, SandboxPrepareContext, SandboxRunner,
+};
+
+struct CodexBwrapFixture {
+    _dir: tempfile::TempDir,
+    home: PathBuf,
+    rt_dir: PathBuf,
+    tmp_dir: PathBuf,
+    existing_secret: PathBuf,
+    absent_hooks: PathPattern,
+    absent_docker: PathPattern,
+    existing_glob: PathPattern,
+}
+
+impl CodexBwrapFixture {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        let rt_dir = dir.path().join("rt");
+        let tmp_dir = dir.path().join("tmp");
+        let existing_secret = dir.path().join("existing-secret");
+        fs::create_dir_all(&home).unwrap();
+        fs::create_dir_all(&rt_dir).unwrap();
+        fs::create_dir_all(&tmp_dir).unwrap();
+        fs::create_dir_all(&existing_secret).unwrap();
+        let absent_hooks =
+            PathPattern::try_from(format!("{}/.git/hooks/**", home.display()).as_str()).unwrap();
+        let absent_docker =
+            PathPattern::try_from("/var/run/nonexistent-docker-333-92.sock").unwrap();
+        let existing_glob =
+            PathPattern::try_from(format!("{}/**", existing_secret.display()).as_str()).unwrap();
+        Self {
+            _dir: dir,
+            home,
+            rt_dir,
+            tmp_dir,
+            existing_secret,
+            absent_hooks,
+            absent_docker,
+            existing_glob,
+        }
+    }
+
+    fn spec(
+        &self,
+        runtime: &str,
+        sandbox_enabled: bool,
+        mode: PermissionMode,
+        allow: Vec<Rule>,
+        extra_deny: Vec<Rule>,
+    ) -> SessionSpec {
+        let ws = SpecPath::try_from(self.home.to_str().unwrap()).unwrap();
+        SessionSpec {
+            runtime: RuntimeId::try_from(runtime).unwrap(),
+            kind: org_agent_runtime::SessionKind::Home {},
+            agent: org_agent_runtime::AgentIdentity {
+                name: org_agent_runtime::AgentName::try_from("eng").unwrap(),
+                description: "Engineer".into(),
+                prompt: "Engineer".into(),
+            },
+            model: None,
+            effort: None,
+            workspace: ws.clone(),
+            read_only_dirs: Vec::new(),
+            instructions: String::new(),
+            repository_instructions: String::new(),
+            permission_mode: mode,
+            policy: PermissionPolicy {
+                version: 1,
+                allow,
+                deny: [
+                    Rule {
+                        tool: RuleTool::try_from("*").unwrap(),
+                        scope: RuleScope::Path(self.absent_hooks.clone()),
+                    },
+                    Rule {
+                        tool: RuleTool::try_from("*").unwrap(),
+                        scope: RuleScope::Path(self.absent_docker.clone()),
+                    },
+                    Rule {
+                        tool: RuleTool::try_from("*").unwrap(),
+                        scope: RuleScope::Path(self.existing_glob.clone()),
+                    },
+                ]
+                .into_iter()
+                .chain(extra_deny)
+                .collect(),
+            },
+            sandbox: SandboxSpec {
+                enabled: sandbox_enabled,
+                writable_roots: if matches!(mode, PermissionMode::Plan) {
+                    Vec::new()
+                } else {
+                    vec![ws]
+                },
+                deny_write: vec![self.absent_hooks.clone(), self.existing_glob.clone()],
+                deny_read: vec![self.absent_docker.clone(), self.existing_glob.clone()],
+                allowed_unix_sockets: Vec::new(),
+            },
+            mcp_servers: Default::default(),
+            tools: None,
+            operator_shell_prefixes: Vec::new(),
+        }
+    }
+
+    fn codex_ctx(&self) -> LaunchContext {
+        LaunchContext {
+            runtime_path: PathBuf::from("/usr/local/bin/codex"),
+            runtime_version: None,
+            runtime_dir: SpecPath::try_from(self.rt_dir.to_str().unwrap()).unwrap(),
+            tmpdir: SpecPath::try_from(self.tmp_dir.to_str().unwrap()).unwrap(),
+            office_env_names: Vec::new(),
+            new_session_id: None,
+            resume: None,
+            config_dir: None,
+        }
+    }
+}
+
+fn cap_any(cap: ToolCapability) -> Rule {
+    Rule {
+        tool: RuleTool::try_from(cap.as_rule_token()).unwrap(),
+        scope: RuleScope::Any,
+    }
+}
+
+#[test]
+fn task333_92_codex_host_profile_selects_linux_bwrap_without_policy_narrowing() {
+    assert!(!RuntimeHostProfile::default().keeps_allow_on_mount_mask_prune);
+    let office = Arc::new(Office::for_test(TestOffice::default()));
+    let sock_dir = office.durable_root().join("run-sock");
+    fs::create_dir_all(&sock_dir).unwrap();
+    let office_socket = sock_dir.join("office.sock");
+    let me = office.owner_member_id().to_owned();
+    let sandbox = LocalOsSandbox;
+    let codex = org_agent_runtime_codex::CodexRuntime::new();
+    let claude = org_agent_runtime_claude::ClaudeRuntime::new();
+
+    let codex_plan = sandbox
+        .prepare_launch(&SandboxPrepareContext {
+            office: &office,
+            office_socket: &office_socket,
+            agent_os_state_roots: &[],
+            employee_id: &me,
+            sandbox_enabled: true,
+            host_profile: codex.host_profile(),
+        })
+        .unwrap();
+    let claude_plan = sandbox
+        .prepare_launch(&SandboxPrepareContext {
+            office: &office,
+            office_socket: &office_socket,
+            agent_os_state_roots: &[],
+            employee_id: &me,
+            sandbox_enabled: true,
+            host_profile: claude.host_profile(),
+        })
+        .unwrap();
+
+    if !org_platform::confinement::unix_socket_path_filter_supported() {
+        assert_eq!(codex_plan.mode(), SandboxConfinementMode::LinuxBwrap);
+        assert!(codex_plan.prunes_absent_denies());
+        assert!(!codex_plan.narrows_policy_on_prune());
+        assert!(codex_plan.masked_siblings().is_some());
+        assert!(office.folder().join("git-credentials").is_dir());
+
+        assert_eq!(claude_plan.mode(), SandboxConfinementMode::LinuxBwrap);
+        assert!(claude_plan.prunes_absent_denies());
+        assert!(claude_plan.narrows_policy_on_prune());
+    } else {
+        assert_eq!(codex_plan.mode(), SandboxConfinementMode::HostNative);
+        assert!(!codex_plan.prunes_absent_denies());
+        assert_eq!(claude_plan.mode(), SandboxConfinementMode::HostNative);
+        assert!(!claude_plan.prunes_absent_denies());
+    }
+
+    let unsandboxed = sandbox
+        .prepare_launch(&SandboxPrepareContext {
+            office: &office,
+            office_socket: &office_socket,
+            agent_os_state_roots: &[],
+            employee_id: &me,
+            sandbox_enabled: false,
+            host_profile: codex.host_profile(),
+        })
+        .unwrap();
+    assert_eq!(unsandboxed.mode(), SandboxConfinementMode::Unsandboxed);
+    assert!(!unsandboxed.prunes_absent_denies());
+}
+
+#[test]
+fn task333_92_codex_bwrap_pruning_preserves_capability_gates_and_fail_closed_denies() {
+    let fx = CodexBwrapFixture::new();
+    let sandbox = LocalOsSandbox;
+    let codex = org_agent_runtime_codex::CodexRuntime::new();
+    let ctx = fx.codex_ctx();
+    let codex_plan = SandboxPlan::linux_bwrap(BTreeSet::new())
+        .with_narrow_policy_on_prune(!codex.host_profile().keeps_allow_on_mount_mask_prune);
+    let existing_exact = fx.existing_secret.display().to_string();
+
+    // 1. AutonomousSandboxed keeps shell + workspace-write while pruning absent paths and
+    //    preserving existing secret masks.
+    let mut auto_spec = fx.spec(
+        "codex",
+        true,
+        PermissionMode::AcceptEdits,
+        vec![
+            cap_any(ToolCapability::Edit),
+            cap_any(ToolCapability::Shell),
+        ],
+        Vec::new(),
+    );
+    sandbox.adapt_session_spec(&codex_plan, &mut auto_spec);
+    assert_eq!(auto_spec.permission_mode, PermissionMode::AcceptEdits);
+    assert_eq!(auto_spec.policy.allow.len(), 2);
+    let (auto_launch, _) = codex.plan_session(&auto_spec, &ctx).unwrap();
+    assert!(
+        !auto_launch
+            .args
+            .iter()
+            .any(|a| a == "features.shell_tool=false"),
+        "AutonomousSandboxed Codex must keep shell enabled: {:?}",
+        auto_launch.args
+    );
+    let auto_fs = auto_launch
+        .args
+        .iter()
+        .find(|a| a.starts_with("permissions.office.filesystem="))
+        .expect("office filesystem profile arg");
+    assert!(auto_fs.contains(&format!("\"{}\"=\"write\"", fx.home.display())));
+    assert!(auto_fs.contains(&format!("\"{existing_exact}\"=\"none\"")));
+    assert!(!auto_fs.contains("nonexistent-docker-333-92.sock"));
+    assert!(!auto_fs.contains(".git/hooks"));
+
+    // 2. WorkspaceEdits keeps workspace-write while keeping shell disabled.
+    let mut edits_spec = fx.spec(
+        "codex",
+        true,
+        PermissionMode::AcceptEdits,
+        vec![cap_any(ToolCapability::Edit)],
+        Vec::new(),
+    );
+    sandbox.adapt_session_spec(&codex_plan, &mut edits_spec);
+    let (edits_launch, _) = codex.plan_session(&edits_spec, &ctx).unwrap();
+    assert!(edits_launch
+        .args
+        .iter()
+        .any(|a| a == "features.shell_tool=false"));
+    let edits_fs = edits_launch
+        .args
+        .iter()
+        .find(|a| a.starts_with("permissions.office.filesystem="))
+        .expect("office filesystem profile arg");
+    assert!(edits_fs.contains(&format!("\"{}\"=\"write\"", fx.home.display())));
+
+    // 3. Explicit CommandPrefix and Any denies survive pruning and disable shell.
+    for extra_deny in [
+        Rule {
+            tool: RuleTool::try_from(ToolCapability::Shell.as_rule_token()).unwrap(),
+            scope: RuleScope::CommandPrefix(CommandPrefix::try_from("rm").unwrap()),
+        },
+        Rule {
+            tool: RuleTool::try_from(ToolCapability::Shell.as_rule_token()).unwrap(),
+            scope: RuleScope::Any,
+        },
+    ] {
+        let mut denied_shell = fx.spec(
+            "codex",
+            true,
+            PermissionMode::AcceptEdits,
+            vec![
+                cap_any(ToolCapability::Edit),
+                cap_any(ToolCapability::Shell),
+            ],
+            vec![extra_deny],
+        );
+        sandbox.adapt_session_spec(&codex_plan, &mut denied_shell);
+        let (denied_launch, _) = codex.plan_session(&denied_shell, &ctx).unwrap();
+        assert!(denied_launch
+            .args
+            .iter()
+            .any(|a| a == "features.shell_tool=false"));
+    }
+
+    // 4. OperatorSandboxed stays read-only with confined operator execpolicy intact after pruning.
+    let mut op_spec = fx.spec(
+        "codex",
+        true,
+        PermissionMode::Plan,
+        vec![cap_any(ToolCapability::Read)],
+        Vec::new(),
+    );
+    op_spec.operator_shell_prefixes = vec![CommandPrefix::try_from("agent-os").unwrap()];
+    op_spec.tools = Some(vec![ToolCapability::Shell.to_tool_name()]);
+    sandbox.adapt_session_spec(&codex_plan, &mut op_spec);
+    assert_eq!(op_spec.operator_shell_prefixes.len(), 1);
+    let (op_launch, _) = codex.plan_session(&op_spec, &ctx).unwrap();
+    assert!(
+        !op_launch
+            .args
+            .iter()
+            .any(|a| a == "features.shell_tool=false"),
+        "OperatorSandboxed Codex must retain confined operator shell: {:?}",
+        op_launch.args
+    );
+    let op_fs = op_launch
+        .args
+        .iter()
+        .find(|a| a.starts_with("permissions.office.filesystem="))
+        .expect("office filesystem profile arg");
+    assert!(!op_fs.contains("=\"write\""));
+    assert!(!op_fs.contains("nonexistent-docker-333-92.sock"));
+    assert!(op_launch
+        .files
+        .iter()
+        .any(|f| f.rel_path.as_str().ends_with("office-operator.rules")));
+
+    // 5. SafeAsk and ReadOnly stay read-only with shell disabled.
+    for mode in [PermissionMode::Ask, PermissionMode::Plan] {
+        let mut ro_spec = fx.spec("codex", true, mode, Vec::new(), Vec::new());
+        sandbox.adapt_session_spec(&codex_plan, &mut ro_spec);
+        let (ro_launch, _) = codex.plan_session(&ro_spec, &ctx).unwrap();
+        assert!(ro_launch
+            .args
+            .iter()
+            .any(|a| a == "features.shell_tool=false"));
+        let ro_fs = ro_launch
+            .args
+            .iter()
+            .find(|a| a.starts_with("permissions.office.filesystem="))
+            .expect("office filesystem profile arg");
+        assert!(
+            !ro_fs.contains("=\"write\""),
+            "mode {mode:?} must emit zero writable roots: {ro_fs}"
+        );
+    }
+
+    // 5. Unsandboxed specs never prune and fail closed (shell disabled, read-only).
+    let mut unsandboxed_spec = fx.spec(
+        "codex",
+        false,
+        PermissionMode::AcceptEdits,
+        vec![
+            cap_any(ToolCapability::Edit),
+            cap_any(ToolCapability::Shell),
+        ],
+        Vec::new(),
+    );
+    sandbox.adapt_session_spec(&SandboxPlan::unsandboxed(), &mut unsandboxed_spec);
+    let (unsandboxed_launch, _) = codex.plan_session(&unsandboxed_spec, &ctx).unwrap();
+    assert!(unsandboxed_launch
+        .args
+        .iter()
+        .any(|a| a == "features.shell_tool=false"));
+    assert!(unsandboxed_launch
+        .args
+        .iter()
+        .any(|a| a == "sandbox_mode=\"read-only\""));
+
+    // 6. Default LinuxBwrap plan (Claude) still narrows allowlist and AcceptEdits -> Ask.
+    let mut claude_spec = fx.spec(
+        "claude",
+        true,
+        PermissionMode::AcceptEdits,
+        vec![
+            cap_any(ToolCapability::Edit),
+            cap_any(ToolCapability::Shell),
+        ],
+        Vec::new(),
+    );
+    sandbox.adapt_session_spec(&SandboxPlan::linux_bwrap(BTreeSet::new()), &mut claude_spec);
+    assert!(claude_spec.policy.allow.is_empty());
+    assert_eq!(claude_spec.permission_mode, PermissionMode::Ask);
+}

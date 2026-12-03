@@ -20,7 +20,7 @@ use bwrap_isolation::{
     enforce_bwrap_sibling_isolation, ensure_bwrap_deny_dirs_with,
     has_unmasked_bwrap_sibling_in_office,
 };
-use bwrap_pruning::{apply_linux_claude_bwrap_pruning, is_linux_bwrap_sandbox};
+use bwrap_pruning::{apply_linux_bwrap_pruning, is_linux_bwrap_sandbox};
 
 use super::office_masks::OfficeMasks;
 use super::SessionManager;
@@ -59,6 +59,7 @@ pub struct SandboxPlan {
     office_masks_digest: Option<String>,
     worktree_sandbox_digest: Option<String>,
     prune_absent_denies: bool,
+    narrow_policy_on_prune: bool,
 }
 
 impl SandboxPlan {
@@ -73,6 +74,7 @@ impl SandboxPlan {
             office_masks_digest: None,
             worktree_sandbox_digest: None,
             prune_absent_denies,
+            narrow_policy_on_prune: prune_absent_denies,
         }
     }
 
@@ -120,6 +122,13 @@ impl SandboxPlan {
         self
     }
 
+    /// Sets whether pruning absent deny paths also clears `spec.policy.allow` and downgrades
+    /// `AcceptEdits -> Ask` (fail-closed default: `true` for `LinuxBwrap`).
+    pub fn with_narrow_policy_on_prune(mut self, narrow: bool) -> Self {
+        self.narrow_policy_on_prune = narrow;
+        self
+    }
+
     /// Selected confinement mode.
     pub const fn mode(&self) -> SandboxConfinementMode {
         self.mode
@@ -143,6 +152,11 @@ impl SandboxPlan {
     /// Whether absent concrete deny paths should be pruned when adapting a session spec.
     pub const fn prunes_absent_denies(&self) -> bool {
         self.prune_absent_denies
+    }
+
+    /// Whether pruning absent deny paths narrows `policy.allow` and `AcceptEdits -> Ask`.
+    pub const fn narrows_policy_on_prune(&self) -> bool {
+        self.narrow_policy_on_prune
     }
 
     /// Pure in-memory check: returns `true` when this plan tracks masked siblings and any sibling
@@ -227,7 +241,9 @@ impl SandboxRunner for LocalOsSandbox {
                 ctx.agent_os_state_roots,
                 ctx.employee_id,
             )?;
-            (SandboxPlan::linux_bwrap(masked), true)
+            let plan = SandboxPlan::linux_bwrap(masked)
+                .with_narrow_policy_on_prune(!ctx.host_profile.keeps_allow_on_mount_mask_prune);
+            (plan, true)
         } else {
             (SandboxPlan::host_native(), false)
         };
@@ -253,7 +269,7 @@ impl SandboxRunner for LocalOsSandbox {
 
     fn adapt_session_spec(&self, plan: &SandboxPlan, spec: &mut SessionSpec) {
         if plan.prunes_absent_denies() {
-            apply_linux_claude_bwrap_pruning(spec);
+            apply_linux_bwrap_pruning(spec, plan.narrows_policy_on_prune());
         }
     }
 

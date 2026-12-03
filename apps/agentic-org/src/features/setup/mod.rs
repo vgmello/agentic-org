@@ -16,7 +16,12 @@ use crate::host::ReportOut;
 /// refusals is a tested contract). Its report is the command's output, on standard output.
 pub(crate) fn run(arguments: &[String], ctx: &mut ExecutionContext) -> Result<(), CliError> {
     let mut out = ReportOut::new(std::io::stdout());
-    match run::run(arguments, may_ask(ctx, arguments), &mut out)? {
+    match run::run(
+        arguments,
+        may_ask(ctx, arguments),
+        ctx.stderr_color(),
+        &mut out,
+    )? {
         run::SetUp::Help => Ok(ctx.out(&format!("{HELP}\n"))?),
         run::SetUp::Done if out.closed() => Err(ShellError::OutputClosed.into()),
         run::SetUp::Done => Ok(()),

@@ -40,6 +40,10 @@ function signedInSession() {
 const gatewayOfficesOverviewApi = createHttpOfficesOverviewApi({
 	http: {
 		read: (path, signal) => appSession.controller().read(path, signal)
+	},
+	isAdministrator: () => {
+		const state = appSession.state;
+		return state.kind === 'signed-in' && !state.authless && state.session.admin;
 	}
 });
 
