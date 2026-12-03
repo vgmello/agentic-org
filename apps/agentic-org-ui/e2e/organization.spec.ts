@@ -28,6 +28,8 @@ test('ORG-OVERVIEW: tiles count the organization and each team links to its page
 	page
 }) => {
 	const errors = await openOverview(page);
+	await expect(page.getByRole('heading', { name: 'Overview', exact: true })).toBeVisible();
+	await expect(page.getByRole('main', { name: 'Organization' })).toBeVisible();
 	const tiles = page.getByRole('region', { name: 'Organization at a glance' });
 	await expect(tiles.getByRole('link', { name: 'Teams' })).toHaveAttribute(
 		'href',

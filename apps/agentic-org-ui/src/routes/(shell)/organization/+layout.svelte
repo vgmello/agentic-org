@@ -7,7 +7,7 @@
 </script>
 
 <div class="section-header org-directory-header">
-	<PageHeader title={data.connection.organization.name} />
+	<PageHeader title={data.connection.organization.name} description="Organization" />
 	<TabsNav
 		label="Organization views"
 		tabs={[{ label: 'Overview', href: '/organization' }]}
