@@ -70,6 +70,13 @@ const MAX_MENTION = 64;
 // A literal, not `new RegExp`: a top-level constructor call keeps this module in the Shell bundle.
 const CHIP =
 	/(?:[a-z]{2,4}-[TB]-\d{1,6}|(?:REQ|AREA)-\d{1,6}|(?:ADR|FEAT|DEBT)-\d{4}|(T-[A-HJ-NP-Z]{1,2}[1-9]\d{0,5})|[TB]-\d{1,6})(?![\w-])/y;
+
+/** Whether `text` is exactly one office task key (`T-A293`), by the one `CHIP` definition. */
+export function isTaskKey(text: string): boolean {
+	CHIP.lastIndex = 0;
+	const m = CHIP.exec(text);
+	return m?.[1] !== undefined && m[0].length === text.length;
+}
 const MENTION = /[a-zA-Z0-9][\w-]{0,63}/y;
 const isWord = (ch: string | undefined) => ch !== undefined && /\w/.test(ch);
 const isWordOrDash = (ch: string | undefined) => ch !== undefined && /[\w-]/.test(ch);

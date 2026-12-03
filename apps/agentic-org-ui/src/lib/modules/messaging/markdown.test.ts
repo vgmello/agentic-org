@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { clean, inline, markdown, plain, safeHref, scanStats } from './markdown';
+import { clean, inline, isTaskKey, markdown, plain, safeHref, scanStats } from './markdown';
 
 describe('CHAT-14 · messages render Markdown with the safety rules', () => {
 	it('CHAT-14 · bold, italic, code, lists, quotes and fenced code', () => {
@@ -184,5 +184,15 @@ describe('CHAT-14 · messages render Markdown with the safety rules', () => {
 		});
 		expect(t('mail me@x.com @ada')).toEqual(['text', 'mention']);
 		expect(t('a\nb')).toEqual(['text', 'text', 'text']);
+	});
+});
+
+describe('isTaskKey', () => {
+	it('accepts exactly one office task key', () => {
+		for (const key of ['T-A42', 'T-AB1234']) expect(isTaskKey(key)).toBe(true);
+	});
+	it('refuses anything else, including a key inside other text', () => {
+		for (const key of ['', 'T-A0', 'T-I1', 'T-A1 ', 'see T-A1', 'T-A1-x', 'B-12', 'REQ-4'])
+			expect(isTaskKey(key)).toBe(false);
 	});
 });
