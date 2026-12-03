@@ -1,4 +1,5 @@
 import { newUuidV7 } from '$lib/platform/http/clock';
+import { appSession } from '$lib/platform/auth/app-session.svelte';
 import { decodeAttachmentMetaList } from '$lib/platform/http/attachments-meta';
 import {
 	asApiErrorCode,
@@ -237,7 +238,9 @@ export function createHttpInboxApi({
 	const listSeqByOrg = new Map<string, number>();
 	const localListeners = new Map<string, Set<() => void>>();
 	// Tool-approval command IDs kept for a retry of the same attempt after an unknown outcome.
+	// Keys hold the user's deny reason, so a sign-out or account switch drops them.
 	const unsettledIds = new Map<string, string>();
+	appSession.onSessionEnded(() => unsettledIds.clear());
 
 	function notify(orgId: string) {
 		for (const listener of localListeners.get(orgId) ?? []) listener();

@@ -15,8 +15,8 @@ import { readRoleRecordWithId } from '$lib/modules/roles/wire';
 import type { WorkItemsApi } from '$lib/modules/workitems/api';
 import type { TaskRow } from '$lib/modules/workitems/types';
 import type { MembersApi } from './api';
+import { decodeAgentBlocker } from '$lib/platform/workspace/agent-blocker';
 import {
-	decodeAgentBlocker,
 	decodeAgentPresence,
 	decodeSessionTurn,
 	mapMemberRow,

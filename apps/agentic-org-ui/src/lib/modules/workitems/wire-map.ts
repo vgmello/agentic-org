@@ -405,7 +405,7 @@ export function mapTaskDetail(
 	return {
 		...row,
 		description: inspect.task.body_markdown ?? '',
-		labels: asStrList(inspect.task.labels),
+		labels: [...new Set(asStrList(inspect.task.labels))],
 		feature: null,
 		milestone: null,
 		resolution: mapResolution(inspect.task.resolution),
