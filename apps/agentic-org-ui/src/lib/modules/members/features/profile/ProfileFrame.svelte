@@ -24,7 +24,9 @@
 	import { removePersonSummary } from '$lib/modules/organization/people-edit';
 	import { sessionFor } from '$lib/modules/organization/session';
 	import type { OrgSnapshot } from '$lib/proto';
+	import { memberPresence } from '$lib/platform/auth/presence-api';
 	import { membersApi } from '../../api';
+	import { livePresence } from '../../present';
 	import type { MemberProfile, RunNowResult } from '../../types';
 	import { runNowNotice } from '../run-now/outcome';
 	import { setProfileContext, type ProfileAction } from './context.svelte';
@@ -337,7 +339,7 @@
 			>
 		{/snippet}
 		{#snippet children(found)}
-			{@const p = found!}
+			{@const p = livePresence(found!, memberPresence.words(organizationId))}
 			<ProfileHeader
 				profile={p}
 				{record}

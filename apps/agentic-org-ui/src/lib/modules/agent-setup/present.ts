@@ -35,9 +35,9 @@ export const isStale = (iso: string | undefined, now = Date.now()) =>
 /** The list's Office cell: the office, or Unplaced. */
 export const officeText = (p: Placement | null) => (p ? p.office.name : 'Unplaced');
 
-/** "reported 2 min ago" / "never reported" under the office. */
+/** "reported 2 min ago" under the office; nothing without a report time. */
 export const reportedText = (p: Placement | null, now = Date.now()) =>
-	p ? (p.observedAt ? `reported ${ageText(p.observedAt, now)}` : 'never reported') : undefined;
+	p?.observedAt ? `reported ${ageText(p.observedAt, now)}` : undefined;
 
 /** The configured runtime(s), in priority order: "Claude Code", "Claude Code, then Codex". */
 export const runtimeText = (e: ExecutionSummary | null) =>

@@ -14,13 +14,17 @@ describe('decodeTaskRun', () => {
 		['a missing member', { state: 'queued' }, undefined],
 		['blocked without a blocker', { member_id: 'a1', state: 'blocked' }, { text: 'Blocked' }],
 		[
-			'an approval with an office',
-			{ member_id: 'a1', state: 'blocked', blocker: approval },
+			'an approval with its inbox_ref',
+			{
+				member_id: 'a1',
+				state: 'blocked',
+				blocker: { ...approval, inbox_ref: 'hq:tool_approval:a1:p1' }
+			},
 			{ text: 'Waiting on approval for Bash', inboxRef: 'hq:tool_approval:a1:p1' }
 		],
 		[
-			'an approval without an office',
-			{ member_id: 'a2', state: 'blocked', blocker: approval },
+			'an approval without an inbox_ref',
+			{ member_id: 'a1', state: 'blocked', blocker: approval },
 			{ text: 'Waiting on approval for Bash' }
 		]
 	])('%s', (_case, raw, expected) => {

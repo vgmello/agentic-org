@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { decodeAgentPresence, decodeSessionTurn } from './http-api-map';
+import { decodeSessionTurn } from './http-api-map';
 import { durationFact } from './present';
 
 // Shape of org_proto::sessions::SessionSummaryView (member.session_list); it carries no state.
@@ -32,20 +32,7 @@ describe('decodeSessionTurn', () => {
 
 // Wire shapes as org_proto::sessions serializes them (`Blocker` is `#[serde(tag = "kind")]`; presence is
 // `MemberPresence` in snake_case).
-describe('session presence and blocker', () => {
-	it.each([
-		['available', 'available'],
-		['busy', 'working'],
-		['needs_you', 'needs_you'],
-		['waiting_for_answer', 'waiting_answer'],
-		['unable_to_run', 'unable_to_run'],
-		['paused', 'paused'],
-		['dreaming', undefined],
-		[undefined, undefined]
-	])('presence %s', (wire, id) => {
-		expect(decodeAgentPresence(wire)?.id).toBe(id);
-	});
-
+describe('session blocker', () => {
 	it('only the live row carries a blocker', () => {
 		const blocker = { kind: 'stall' };
 		expect(decodeSessionTurn(view({ is_live: true, blocker }))?.blocker).toEqual(blocker);

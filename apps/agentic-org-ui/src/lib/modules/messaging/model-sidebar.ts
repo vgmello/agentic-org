@@ -1,6 +1,7 @@
 // Organization context, naming, sidebar, conversation views and times for Chat (CHAT-1..3, CHAT-8..12).
 import type { OrgSnapshot } from '$lib/proto';
 import { isFormer } from '$lib/modules/organization/model';
+import { PRESENCE_WORD } from '$lib/platform/workspace/presence';
 import {
 	canRead,
 	isMember,
@@ -90,18 +91,20 @@ export function titleOf(c: Conversation, ctx: ChatContext, viewer: string): stri
 	return (others.length ? others : c.members).map((id) => nameOf(ctx, id)).join(', ');
 }
 
-export const PRESENCE_WORD: Record<Presence, string> = {
-	working: 'Working',
-	waiting: 'Waiting for an answer',
-	asleep: 'Available',
-	offline: 'Offline',
-	paused: 'Paused',
-	online: 'Online'
-};
+export { PRESENCE_WORD };
 
-/** The presence to show for a member, or none: people have no speculative runtime presence (CHAT-3). */
+/** The state with the office's live presence words over the copy's (a real copy carries none). */
+export const withPresence = (
+	s: ChatState,
+	words: Readonly<Record<string, Presence>>
+): ChatState => ({
+	...s,
+	presence: { ...s.presence, ...words }
+});
+
+/** The office's presence for an agent, or none: unknown is never guessed, and people have no runtime presence (CHAT-3). */
 export const presenceOf = (s: ChatState, member: ChatMember | undefined): Presence | undefined =>
-	member?.kind === 'agent' ? (s.presence[member.id] ?? 'offline') : undefined;
+	member?.kind === 'agent' ? s.presence[member.id] : undefined;
 
 export const KIND_WORD: Record<MessageKind, string> = {
 	msg: 'Message',

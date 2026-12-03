@@ -26,5 +26,5 @@ export function decodeTaskRun(
 	if (r.blocker === undefined || r.blocker === null)
 		return { text: r.state === 'queued' ? queuedText(id, nameOf) : 'Blocked' };
 	const blocker = decodeAgentBlocker(r.blocker);
-	return blocker && agentBlockerCopy(blocker, { id, officeId: members.get(id)?.office_id }, nameOf);
+	return blocker && agentBlockerCopy(blocker, nameOf);
 }

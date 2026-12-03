@@ -36,7 +36,7 @@ describe('words', () => {
 		};
 		expect(officeText(p)).toBe('HQ');
 		expect(reportedText(p, now)).toBe('reported 2 min ago');
-		expect(reportedText({ ...p, observedAt: undefined }, now)).toBe('never reported');
+		expect(reportedText({ ...p, observedAt: undefined }, now)).toBeUndefined();
 		expect(officeText(null)).toBe('Unplaced');
 		expect(reportedText(null, now)).toBeUndefined();
 	});

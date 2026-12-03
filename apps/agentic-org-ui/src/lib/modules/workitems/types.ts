@@ -409,11 +409,11 @@ export interface TeamChoice extends Ref {
 	path: string;
 }
 
-/** An active employee that can receive new assignments, with actual availability (RQS-8). */
+/** An active employee that can receive new assignments, with the office's presence word when known (RQS-8). */
 export interface EmployeeChoice extends EmployeeRef {
 	role?: string;
-	/** "Available", "Working on T-A31", "Paused". Assignment wakes nobody. */
-	availability: string;
+	/** The office's presence word ("Working", "Paused"); absent when unknown. Assignment wakes nobody. */
+	availability?: string;
 }
 
 export interface ProjectChoice extends ProjectRef {
