@@ -26,13 +26,28 @@
 				>
 					{#if stage === 'agents'}
 						<span class="agent-pulse-dot" aria-hidden="true"></span>
-						<span>
-							{chip.shortId}{#if chip.agentFirstName}
-								· {chip.agentFirstName}
-							{/if}
+					{/if}
+					<span>{chip.shortId}</span>
+					{#if chip.agentFirstName}
+						<span class="chip-agent">
+							<span class="chip-initial" aria-hidden="true">{chip.agentFirstName.charAt(0)}</span>
+							{chip.agentFirstName}
 						</span>
-					{:else}
-						{chip.shortId}
+					{/if}
+					{#if chip.progressPct !== undefined}
+						<span class="chip-progress">
+							<span
+								class="chip-bar"
+								role="progressbar"
+								aria-label="{chip.title} progress"
+								aria-valuemin="0"
+								aria-valuemax="100"
+								aria-valuenow={chip.progressPct}
+							>
+								<span class="chip-bar-fill" style:width="{chip.progressPct}%"></span>
+							</span>
+							<span class="chip-pct">{chip.progressPct}%</span>
+						</span>
 					{/if}
 				</a>
 			{/each}
@@ -58,6 +73,7 @@
 		--stage-ring: var(--exec-border-hi);
 		position: relative;
 		display: inline-flex;
+		flex-wrap: wrap;
 		align-items: center;
 		gap: 5px;
 		min-height: 36px;
@@ -103,6 +119,48 @@
 		--stage-bg: var(--exec-ok-bg);
 		--stage-ring: var(--exec-ok-ring);
 	}
+	.chip-agent {
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+		font-weight: 450;
+	}
+	.chip-initial {
+		display: inline-grid;
+		place-items: center;
+		width: 16px;
+		height: 16px;
+		border-radius: 999px;
+		background: var(--stage-ring);
+		font-size: 0.625rem;
+		font-weight: 650;
+		text-transform: uppercase;
+	}
+	.chip-progress {
+		display: flex;
+		flex-basis: 100%;
+		align-items: center;
+		gap: 6px;
+	}
+	.chip-bar {
+		flex: 1;
+		min-width: 48px;
+		height: 4px;
+		border-radius: 999px;
+		background: var(--stage-ring);
+		overflow: hidden;
+	}
+	.chip-bar-fill {
+		display: block;
+		height: 100%;
+		border-radius: inherit;
+		background: var(--stage-color);
+		transition: width 0.3s ease;
+	}
+	.chip-pct {
+		font-variant-numeric: tabular-nums;
+		font-size: 0.6875rem;
+	}
 	.agent-pulse-dot {
 		width: 6px;
 		height: 6px;
@@ -138,7 +196,8 @@
 		.agent-pulse-dot {
 			animation: none;
 		}
-		.assembly-chip {
+		.assembly-chip,
+		.chip-bar-fill {
 			transition: none;
 		}
 	}
