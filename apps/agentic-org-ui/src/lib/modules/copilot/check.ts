@@ -5,15 +5,11 @@ import type { TextImproveInput } from './types';
  * `undefined` when it can go. An empty field with no instruction gives the copilot nothing to
  * write from, so it is not worth a run.
  */
-export function checkTextRequest(
-	input: Pick<TextImproveInput, 'mode' | 'text' | 'instruction'>
-): string | undefined {
+export function checkTextRequest(input: Pick<TextImproveInput, 'mode' | 'text' | 'instruction'>): string | undefined {
 	const text = input.text.trim();
 	const instruction = input.instruction?.trim() ?? '';
-	if (input.mode === 'improve' && !text)
-		return 'There is nothing to improve yet. Write something, or ask for a draft.';
-	if (input.mode === 'draft' && !text && !instruction)
-		return 'Say what it should be about, then ask for a draft.';
+	if (input.mode === 'improve' && !text) return 'There is nothing to improve yet. Write something, or ask for a draft.';
+	if (input.mode === 'draft' && !text && !instruction) return 'Say what it should be about, then ask for a draft.';
 	return undefined;
 }
 
@@ -32,12 +28,6 @@ export function fitTo(text: string, max: number | undefined): { text: string; cl
  * an unedited draft keeps its earlier `previous` (the person's own text), so Undo never restores an
  * earlier draft. A field the person has edited since, or never drafted, is its own text.
  */
-export function undoTarget(
-	previous: string | undefined,
-	value: string,
-	lastApplied: string | undefined
-): string {
-	return previous !== undefined && lastApplied !== undefined && value === lastApplied
-		? previous
-		: value;
+export function undoTarget(previous: string | undefined, value: string, lastApplied: string | undefined): string {
+	return previous !== undefined && lastApplied !== undefined && value === lastApplied ? previous : value;
 }

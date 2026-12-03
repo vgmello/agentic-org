@@ -11,18 +11,9 @@ type ShotOptions = {
 export async function shot(page: Page, name: string, options: ShotOptions = {}) {
 	if (options.settle !== false) {
 		// Finite running transitions settle; looping spinners and paused animations never finish.
-		await page.evaluate(() =>
-			Promise.all(
-				document
-					.getAnimations()
-					.filter(
-						(animation) =>
-							animation.playState === 'running' &&
-							Number.isFinite(animation.effect?.getComputedTiming().endTime)
-					)
-					.map((animation) => animation.finished.catch(() => undefined))
-			)
-		);
+		await page.evaluate(() => Promise.all(document.getAnimations()
+			.filter((animation) => animation.playState === 'running' && Number.isFinite(animation.effect?.getComputedTiming().endTime))
+			.map((animation) => animation.finished.catch(() => undefined))));
 	}
 	await page.screenshot({ path: test.info().outputPath(`${name}.png`), fullPage: true });
 	if (options.context) {

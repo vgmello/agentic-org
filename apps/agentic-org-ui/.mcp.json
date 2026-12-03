@@ -4,7 +4,9 @@
 			"type": "stdio",
 			"command": "node",
 			"env": {},
-			"args": ["./node_modules/@sveltejs/mcp/dist/index.mjs"]
+			"args": [
+				"./node_modules/@sveltejs/mcp/dist/index.mjs"
+			]
 		}
 	}
 }

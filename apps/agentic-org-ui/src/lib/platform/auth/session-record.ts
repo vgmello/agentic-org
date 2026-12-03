@@ -16,29 +16,15 @@ export interface SessionStore {
 /** Both reads and writes pass here; discard unknown fields before persistence. */
 export function readSessionRecord(value: unknown): SessionRecord {
 	try {
-		if (
-			!value ||
-			typeof value !== 'object' ||
-			Array.isArray(value) ||
-			![Object.prototype, null].includes(Object.getPrototypeOf(value))
-		)
-			throw new WireDecodeError();
+		if (!value || typeof value !== 'object' || Array.isArray(value) ||
+			![Object.prototype, null].includes(Object.getPrototypeOf(value))) throw new WireDecodeError();
 		const input = value as Record<string, unknown>;
 		const text = (key: string) => {
 			const item = Object.hasOwn(input, key) ? input[key] : undefined;
 			if (typeof item !== 'string') throw new WireDecodeError();
 			return item;
 		};
-		return Object.freeze({
-			instance_id: text('instance_id'),
-			account_id: text('account_id'),
-			login: text('login'),
-			proof: readSessionProof(text('proof')),
-			rotated_at_ms: readSafeInteger(
-				Object.hasOwn(input, 'rotated_at_ms') ? input.rotated_at_ms : undefined
-			)
-		});
-	} catch {
-		throw new WireDecodeError();
-	}
+		return Object.freeze({ instance_id: text('instance_id'), account_id: text('account_id'), login: text('login'),
+			proof: readSessionProof(text('proof')), rotated_at_ms: readSafeInteger(Object.hasOwn(input, 'rotated_at_ms') ? input.rotated_at_ms : undefined) });
+	} catch { throw new WireDecodeError(); }
 }

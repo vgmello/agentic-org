@@ -19,16 +19,13 @@ export type ItemStatus =
 	| 'declined'
 	| 'merged'
 	| 'unknown';
-export type Resolution =
-	'completed' | 'cancelled' | 'verified' | 'duplicate' | 'wont_fix' | 'cant_reproduce' | 'unknown';
+export type Resolution = 'completed' | 'cancelled' | 'verified' | 'duplicate' | 'wont_fix' | 'cant_reproduce' | 'unknown';
 export type Priority = 'urgent' | 'high' | 'normal' | 'low' | 'unknown';
 export type Severity = 'critical' | 'major' | 'minor' | 'trivial' | 'unknown';
 export type RequestKind = 'feature' | 'change' | 'technical' | 'question' | 'unknown';
 export type RoutedBy = 'person' | 'rule' | 'copilot' | 'unknown';
-export type LinkKind =
-	'fixes' | 'part_of' | 'from_request' | 'reported_from' | 'relates_to' | 'pays_back' | 'unknown';
-export type LinkTarget =
-	{ type: 'item'; item_id: string } | { type: 'doc'; project_id: string; doc_key: string };
+export type LinkKind = 'fixes' | 'part_of' | 'from_request' | 'reported_from' | 'relates_to' | 'pays_back' | 'unknown';
+export type LinkTarget = { type: 'item'; item_id: string } | { type: 'doc'; project_id: string; doc_key: string };
 export type CommentKind = 'note' | 'question' | 'answer' | 'unknown';
 
 /** A position in an office's work feed. A different `incarnation` means: take a fresh snapshot. */
@@ -375,6 +372,7 @@ export interface WorkCommentCall {
 
 export const SEVERITIES = ['critical', 'major', 'minor', 'trivial'] as const;
 
+
 /** Why an item waits on the owner (`WaitingStarted`/`WaitingEnded` events; ada/proto-work-p1 @ 410e1a6). */
 export type WaitReason =
 	| { type: 'question'; comment_id: string }
@@ -383,12 +381,10 @@ export type WaitReason =
 	| { type: 'decision'; doc_key: string }
 	| { type: 'unknown' };
 
+
 // ---- Request calls (§4.7, P3) ---------------------------------------------------------------------------------------
 
-export type FeatureOutcome =
-	| { type: 'new'; feature_id: string }
-	| { type: 'extends'; feature_id: string }
-	| { type: 'unknown' };
+export type FeatureOutcome = { type: 'new'; feature_id: string } | { type: 'extends'; feature_id: string } | { type: 'unknown' };
 
 export interface DocRef {
 	project_id: string;
@@ -510,14 +506,7 @@ export interface RequestMerge {
 	comment_id: string;
 }
 
-export const REQUEST_LIMITS = {
-	text: 20_000,
-	routeReason: 500,
-	declineReason: 1_000,
-	draftDescription: 2_000,
-	drafts: 50,
-	effort: 200
-} as const;
+export const REQUEST_LIMITS = { text: 20_000, routeReason: 500, declineReason: 1_000, draftDescription: 2_000, drafts: 50, effort: 200 } as const;
 
 // ---- Activity (§4.3 `work.activity`): the events of one item ---------------------------------------------------------
 
@@ -536,32 +525,10 @@ export type WorkEventKind =
 	| { type: 'created' }
 	| { type: 'fields_changed'; fields: FieldChange[] }
 	/** A request sent to someone, taken back, or accepted (`request.route`, `request.accept`): one event with both the status and who scopes it. */
-	| {
-			type: 'routed';
-			from: ItemStatus;
-			to: ItemStatus;
-			scoper_from?: string;
-			scoper_to?: string;
-			reason?: string;
-			routed_by?: RoutedBy;
-	  }
-	| {
-			type: 'status_changed';
-			from: ItemStatus;
-			to: ItemStatus;
-			resolution?: Resolution;
-			reason?: string;
-	  }
+	| { type: 'routed'; from: ItemStatus; to: ItemStatus; scoper_from?: string; scoper_to?: string; reason?: string; routed_by?: RoutedBy }
+	| { type: 'status_changed'; from: ItemStatus; to: ItemStatus; resolution?: Resolution; reason?: string }
 	| { type: 'assigned'; from?: string; to?: string }
-	| {
-			type: 'comment';
-			comment_id: string;
-			body: string;
-			comment_kind: CommentKind;
-			asks?: string;
-			answers?: string;
-			watch?: boolean;
-	  }
+	| { type: 'comment'; comment_id: string; body: string; comment_kind: CommentKind; asks?: string; answers?: string; watch?: boolean }
 	| { type: 'unknown' };
 
 /** A committed change to one item. Together an item's events are its activity feed. */

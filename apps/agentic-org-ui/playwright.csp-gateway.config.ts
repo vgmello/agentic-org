@@ -8,14 +8,6 @@ export default defineConfig({
 	...base,
 	testDir: 'e2e-csp-gateway',
 	outputDir: 'test-results-csp-gateway',
-	projects: (['chromium', 'webkit', 'firefox'] as const).map((name) => ({
-		name,
-		use: { ...base.use, browserName: name, baseURL: origin }
-	})),
-	webServer: {
-		command: 'bun scripts/csp-gateway.ts serve',
-		url: `${origin}/_app/version.json`,
-		reuseExistingServer: false,
-		timeout: 30_000
-	}
+	projects: (['chromium', 'webkit', 'firefox'] as const).map((name) => ({ name, use: { ...base.use, browserName: name, baseURL: origin } })),
+	webServer: { command: 'bun scripts/csp-gateway.ts serve', url: `${origin}/_app/version.json`, reuseExistingServer: false, timeout: 30_000 }
 });

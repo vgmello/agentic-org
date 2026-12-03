@@ -2,15 +2,11 @@
 	import { page } from '$app/state';
 </script>
 
-<svelte:head
-	><title>{page.status === 404 ? 'Page not found' : 'Error'} · Agentic Org</title></svelte:head
->
+<svelte:head><title>{page.status === 404 ? 'Page not found' : 'Error'} · Agentic Org</title></svelte:head>
 
 <main class="flex h-full flex-col items-center justify-center gap-y-2 px-6 text-center">
 	<p class="text-base/7 font-semibold text-link">{page.status}</p>
 	<h1 class="text-2xl font-semibold tracking-tight text-fg">Something went wrong</h1>
 	<p class="text-sm/6 text-fg-muted">{page.error?.message}</p>
-	<a href="/" class="mt-4 text-sm/6 font-semibold text-fg hover:text-fg-secondary"
-		>Back to the start</a
-	>
+	<a href="/" class="mt-4 text-sm/6 font-semibold text-fg hover:text-fg-secondary">Back to the start</a>
 </main>
