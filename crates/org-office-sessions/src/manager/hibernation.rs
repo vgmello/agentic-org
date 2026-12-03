@@ -107,7 +107,7 @@ pub struct OfficeRssSnapshot {
 struct LiveMeta(Option<String>, Option<u32>, Instant, Option<Instant>);
 
 /// The conversation a reaped idle session leaves for its partition's next cold start.
-pub(super) struct SavedResume {
+pub(crate) struct SavedResume {
     partition: String,
     entry: crate::recovery::SessionAffinityEntry,
     stop_epoch: u64,
@@ -115,6 +115,30 @@ pub(super) struct SavedResume {
 }
 
 impl SavedResume {
+    fn from_snapshot(
+        reg: &super::SessionRegistry,
+        emp: &str,
+        partition: String,
+        entry: crate::recovery::SessionAffinityEntry,
+    ) -> Self {
+        Self {
+            stop_epoch: reg.stop_epoch(emp),
+            reset_epoch: reg.partition_reset_epoch(emp, &partition),
+            partition,
+            entry,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn snapshot_for_test(
+        reg: &super::SessionRegistry,
+        emp: &str,
+        partition: &str,
+        entry: crate::recovery::SessionAffinityEntry,
+    ) -> Self {
+        Self::from_snapshot(reg, emp, partition.to_owned(), entry)
+    }
+
     /// What an idle `handle` leaves to resume; `None` when its runtime is unknown.
     pub(super) fn of(
         handle: &LiveSessionHandle,
@@ -127,23 +151,23 @@ impl SavedResume {
             .as_ref()
             .map(|k| k.as_str().to_owned())
             .unwrap_or_default();
-        Some(Self {
-            stop_epoch: reg.stop_epoch(emp),
-            reset_epoch: reg.partition_reset_epoch(emp, &partition),
+        Some(Self::from_snapshot(
+            reg,
+            emp,
             partition,
-            entry: crate::recovery::SessionAffinityEntry {
+            crate::recovery::SessionAffinityEntry {
                 runtime_session_id: st.runtime_session_id.clone().unwrap_or_default(),
                 runtime_id: st.runtime_id.clone()?,
                 workspace: st.workspace_spec.clone(),
                 spec_hash: st.spec_hash.clone(),
                 recorded_at: rfc3339_now(),
             },
-        })
+        ))
     }
 
     /// Persists the conversation of `emp` unless it has no ID or an explicit stop came after
     /// the reap began. Returns whether it was saved.
-    pub(super) fn save(
+    pub(crate) fn save(
         mut self,
         mgr: &SessionManager,
         emp: &str,

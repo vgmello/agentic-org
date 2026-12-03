@@ -53,7 +53,7 @@ mod environment;
 mod failover;
 #[cfg(test)]
 mod helper_tests;
-mod hibernation;
+pub(crate) mod hibernation;
 mod install;
 mod launch;
 mod lifecycle_ops;

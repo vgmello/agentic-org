@@ -1173,6 +1173,24 @@ fn task333_43_partition_reset_is_isolated_and_invalidates_in_flight_saves() {
             .save_resumable_session("emp-iso", k.as_str(), entry(rsid))
             .unwrap();
     }
+    // Capture in-flight hibernation/shutdown saves BEFORE resetting partition `a`.
+    let (in_flight_a, in_flight_b) = {
+        let reg = mgr.registry.lock().unwrap();
+        (
+            crate::manager::hibernation::SavedResume::snapshot_for_test(
+                &reg,
+                "emp-iso",
+                a.as_str(),
+                entry("rs-a-inflight"),
+            ),
+            crate::manager::hibernation::SavedResume::snapshot_for_test(
+                &reg,
+                "emp-iso",
+                b.as_str(),
+                entry("rs-b-inflight"),
+            ),
+        )
+    };
     assert!(!mgr.reset_partition_session("emp-iso", &a, "test").unwrap());
     assert_eq!(
         mgr.store()
@@ -1186,6 +1204,22 @@ fn task333_43_partition_reset_is_isolated_and_invalidates_in_flight_saves() {
         .unwrap()
         .unwrap();
     assert_eq!(kept.runtime_session_id, "rs-b");
+    // In-flight save for reset partition `a` must be rejected and leave no resurrected record.
+    assert!(!in_flight_a.save(&mgr, "emp-iso", None));
+    assert_eq!(
+        mgr.store()
+            .take_resumable_session("emp-iso", a.as_str())
+            .unwrap(),
+        None
+    );
+    // In-flight save for unrelated partition `b` must still succeed.
+    assert!(in_flight_b.save(&mgr, "emp-iso", None));
+    let saved_b = mgr
+        .store()
+        .take_resumable_session("emp-iso", b.as_str())
+        .unwrap()
+        .unwrap();
+    assert_eq!(saved_b.runtime_session_id, "rs-b-inflight");
     let reg = mgr.registry.lock().unwrap();
     assert_eq!(reg.partition_reset_epoch("emp-iso", a.as_str()), 1);
     assert_eq!(reg.partition_reset_epoch("emp-iso", b.as_str()), 0);

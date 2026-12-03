@@ -337,18 +337,16 @@ impl SessionManager {
         partition: &crate::partition::PartitionKey,
         reason: &str,
     ) -> Result<bool, ApiError> {
-        self.partitions.clear_partition(employee_id, partition);
-        // Bump before clearing the store: a hibernation reap in flight sees the new epoch and
-        // drops its save instead of resurrecting the conversation.
-        self.registry
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .record_partition_reset(employee_id, partition.as_str());
-        let _ = self
-            .store
-            .take_resumable_session(employee_id, partition.as_str());
         let removed = {
             let mut reg = self.registry.lock().unwrap_or_else(|p| p.into_inner());
+            self.partitions.clear_partition(employee_id, partition);
+            // Bump the reset epoch, clear stored state, and detach any matching live handle
+            // under one registry lock: a concurrent hibernation or shutdown reap cannot snapshot
+            // the bumped epoch on the pre-reset live handle and resurrect it after clear.
+            reg.record_partition_reset(employee_id, partition.as_str());
+            let _ = self
+                .store
+                .take_resumable_session(employee_id, partition.as_str());
             let matches_partition = reg
                 .live
                 .get(employee_id)

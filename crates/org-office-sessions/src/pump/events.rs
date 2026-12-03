@@ -330,7 +330,11 @@ pub(super) fn handle_event(
                 state.dequeue_turns(turns.len());
                 let (objective, attachment_ids) = merge_queued_turns(turns);
                 // Tell the agent its prior conversation is gone (ADR-0044 fallback notice).
-                let objective = format!("{RESUME_FALLBACK_NOTICE}\n\n{objective}");
+                let objective = if objective.is_empty() {
+                    RESUME_FALLBACK_NOTICE.to_owned()
+                } else {
+                    format!("{RESUME_FALLBACK_NOTICE}\n\n{objective}")
+                };
                 loop_state.failover_pending = Some(super::build_stale_failover_request(
                     ctx,
                     objective,
