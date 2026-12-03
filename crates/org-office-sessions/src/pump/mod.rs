@@ -386,9 +386,19 @@ pub(crate) struct PumpContext {
     pub attachment_resolver: Arc<dyn crate::turn_attachments::TurnAttachmentResolver>,
     pub turn_override: crate::router::TurnModelOverride,
     pub telemetry: Option<crate::telemetry::PumpTelemetry>,
-    /// This run opens with the agent's imported carry-over: it is cleared once the opening
-    /// turn's bytes are fully written to the runtime, and kept if that write fails.
-    pub carryover: bool,
+    /// The carry-over this run opens with: cleared once the opening turn's bytes are fully
+    /// written to the runtime, and kept if that write fails.
+    pub carryover: Option<CarryoverDelivery>,
+}
+
+/// An imported conversation a run delivers in its opening turn (`TASK-391`).
+#[derive(Debug, Clone)]
+pub struct CarryoverDelivery {
+    /// SHA-256 of the record's document: only that record is cleared once delivered.
+    pub digest: String,
+    /// The opening input it adds to the first turn, removed again if that turn is handed to
+    /// another session before it was sent.
+    pub opening: String,
 }
 
 impl PumpContext {
@@ -408,7 +418,7 @@ struct PumpLoopState {
     /// Runtime stdin output not yet accepted by the pipe (`TASK-333.88`).
     outbox: outbox::Outbox,
     /// The opening turn still carries the imported conversation; cleared once dispatched.
-    carryover_unsent: bool,
+    carryover_unsent: Option<CarryoverDelivery>,
     out_framer: LineFramer,
     err_framer: LineFramer,
     pending_turns: Vec<QueuedTurn>,
@@ -460,7 +470,7 @@ impl PumpLoopState {
     fn new(oauth_refresh_attempted: bool) -> Self {
         Self {
             outbox: outbox::Outbox::default(),
-            carryover_unsent: false,
+            carryover_unsent: None,
             out_framer: LineFramer::new(),
             err_framer: LineFramer::new(),
             pending_turns: Vec::new(),
@@ -557,7 +567,7 @@ pub(crate) fn run_pump(
     spawned: org_supervise::Spawned,
     mut session: Box<dyn org_agent_runtime::Session>,
     commands: Receiver<PumpCommand>,
-    ctx: PumpContext,
+    mut ctx: PumpContext,
 ) {
     let org_supervise::Spawned {
         mut child,
@@ -569,7 +579,7 @@ pub(crate) fn run_pump(
     let out_reader = spawn_pipe_reader(stdout, io_tx.clone(), false);
     let err_reader = spawn_pipe_reader(stderr, io_tx, true);
     let mut loop_state = PumpLoopState::new(ctx.oauth_refresh_attempted);
-    loop_state.carryover_unsent = ctx.carryover;
+    loop_state.carryover_unsent = ctx.carryover.take();
 
     apply_outputs(
         session.start(Instant::now()),

@@ -117,8 +117,9 @@ pub(super) fn flush_outbox(
                     }
                 }
             }
-            Pending::CarryoverSent => {
-                let _ = ctx.store.clear_carryover(&ctx.employee_id);
+            Pending::CarryoverSent(digest) => {
+                ctx.store
+                    .clear_delivered_carryover(&ctx.employee_id, &digest);
             }
             Pending::Line(_) | Pending::Close => {}
         }

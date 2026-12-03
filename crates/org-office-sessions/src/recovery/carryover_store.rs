@@ -34,17 +34,66 @@ impl SessionStore {
         self.employee_file(employee_id, "carryover.v1.json")
     }
 
-    /// Whether `employee_id` has a carry-over waiting (a cheap `lstat`).
+    /// Whether `employee_id` has an undelivered carry-over waiting (a cheap `lstat`).
     pub fn has_carryover(&self, employee_id: &str) -> bool {
-        self.carryover_path(employee_id)
-            .is_ok_and(|path| fs::symlink_metadata(path).is_ok())
+        !self.delivered().contains_key(employee_id)
+            && self
+                .carryover_path(employee_id)
+                .is_ok_and(|path| fs::symlink_metadata(path).is_ok())
     }
 
     /// Atomically replaces `record.employee_id`'s pending carry-over.
     pub fn write_carryover(&self, record: &CarryoverRecord) -> io::Result<()> {
+        let mut delivered = self.delivered();
         let dir = self.employee_dir(&record.employee_id)?;
         ensure_owner_dirs_synced(&self.sessions_root, &dir)?;
-        write_atomic_json(&self.carryover_path(&record.employee_id)?, record)
+        write_atomic_json(&self.carryover_path(&record.employee_id)?, record)?;
+        delivered.remove(&record.employee_id);
+        Ok(())
+    }
+
+    /// `employee_id`'s undelivered carry-over and its document's digest. A record already
+    /// delivered whose delete failed is deleted now and never returned again.
+    pub fn pending_carryover(
+        &self,
+        employee_id: &str,
+    ) -> io::Result<Option<(CarryoverRecord, String)>> {
+        let mut delivered = self.delivered();
+        let Some(record) = self.read_carryover(employee_id)? else {
+            return Ok(None);
+        };
+        let digest = crate::sha256_hex(record.document.as_bytes());
+        if delivered.get(employee_id) != Some(&digest) {
+            return Ok(Some((record, digest)));
+        }
+        if self.remove_carryover(employee_id).is_ok() {
+            delivered.remove(employee_id);
+        }
+        Ok(None)
+    }
+
+    /// Deletes `employee_id`'s carry-over once delivered, only if it is still the record whose
+    /// document hashes to `digest`, so an import committed since the start read it is kept. A
+    /// failed delete is remembered so the record is not delivered twice (`TASK-391.1`).
+    pub fn clear_delivered_carryover(&self, employee_id: &str, digest: &str) {
+        let mut delivered = self.delivered();
+        let current = self
+            .read_carryover(employee_id)
+            .map(|r| r.map(|r| crate::sha256_hex(r.document.as_bytes())));
+        match current {
+            Ok(None) => {}
+            Ok(Some(current)) if current != digest => {}
+            _ if self.remove_carryover(employee_id).is_ok() => {}
+            _ => {
+                delivered.insert(employee_id.to_owned(), digest.to_owned());
+            }
+        }
+    }
+
+    fn delivered(&self) -> std::sync::MutexGuard<'_, std::collections::HashMap<String, String>> {
+        self.carryover_delivered
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
     }
 
     /// Reads `employee_id`'s pending carry-over, refusing a link, a non-file, an oversized file
@@ -122,7 +171,7 @@ impl SessionStore {
         Ok(bytes)
     }
 
-    pub fn clear_carryover(&self, employee_id: &str) -> io::Result<()> {
+    fn remove_carryover(&self, employee_id: &str) -> io::Result<()> {
         match fs::remove_file(self.carryover_path(employee_id)?) {
             Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
             _ => Ok(()),

@@ -126,8 +126,7 @@ impl SessionManager {
             .store
             .take_carryover_part(emp_id)
             .map_err(|_| storage())?;
-        let actual = ring::digest::digest(&ring::digest::SHA256, &bytes);
-        if crate::transcript::hex(actual.as_ref()) != digest.to_ascii_lowercase() {
+        if crate::sha256_hex(&bytes) != digest.to_ascii_lowercase() {
             return Err(ApiError::new(
                 ErrorCode::Conflict,
                 "the document does not match its digest; import it again",
@@ -166,8 +165,8 @@ impl SessionManager {
     pub(super) fn pending_carryover(
         &self,
         emp_id: &str,
-    ) -> Result<Option<CarryoverRecord>, ApiError> {
-        self.store.read_carryover(emp_id).map_err(|_| {
+    ) -> Result<Option<(CarryoverRecord, String)>, ApiError> {
+        self.store.pending_carryover(emp_id).map_err(|_| {
             ApiError::new(
                 ErrorCode::StorageError,
                 "could not read the imported conversation; import it again",
@@ -175,13 +174,14 @@ impl SessionManager {
         })
     }
 
-    /// The opening input of a session that carries `record`, before `objective`. A runtime that
-    /// cuts long openings gets the document trimmed to fit, oldest turns first (`TASK-391.1`).
+    /// The opening input of a session that carries `record`, before an objective of
+    /// `objective_len` bytes. A runtime that cuts long openings gets the document trimmed to
+    /// fit, oldest turns first (`TASK-391.1`).
     // shortcut: if the office restarts mid-turn, the replayed objective is fenced at 64 KiB and
     // the carry-over is cut; upgrade with slice 3's chunking.
-    pub(super) fn carryover_objective(
+    pub(super) fn carryover_opening(
         record: CarryoverRecord,
-        objective: &str,
+        objective_len: usize,
         max_opening_bytes: Option<usize>,
     ) -> String {
         let sender = TurnSender {
@@ -198,17 +198,13 @@ impl SessionManager {
         let document_len = record.document.len();
         let mut opening = compose(record.document.clone());
         // The objective, its separator and a notice the launch may still prepend.
-        let rest = objective.len() + 2 + 1024;
+        let rest = objective_len + 2 + 1024;
         if let Some(max) = max_opening_bytes.filter(|max| opening.len() + rest > *max) {
             let frame = opening.len().saturating_sub(document_len);
             let budget = max.saturating_sub(frame + rest);
             opening = compose(fit_document(&record.document, budget).into_owned());
         }
-        if objective.is_empty() {
-            opening
-        } else {
-            format!("{opening}\n\n{objective}")
-        }
+        opening
     }
 
     fn turn_in_progress(&self, emp_id: &str) -> bool {

@@ -257,6 +257,9 @@ pub struct SessionStore {
     lock: Arc<
         Mutex<std::collections::BTreeMap<String, std::collections::VecDeque<DeferredUsageEntry>>>,
     >,
+    /// Serializes carry-over writes, reads and deletes, and remembers the digest of each
+    /// delivered carry-over whose delete failed (`TASK-391.1`).
+    carryover_delivered: Arc<Mutex<std::collections::HashMap<String, String>>>,
 }
 
 impl SessionStore {
@@ -268,6 +271,7 @@ impl SessionStore {
                 .join(office_id)
                 .join("sessions"),
             lock: Arc::new(Mutex::new(std::collections::BTreeMap::new())),
+            carryover_delivered: Arc::default(),
         }
     }
 

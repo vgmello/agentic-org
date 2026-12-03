@@ -15,7 +15,7 @@ pub(super) enum Pending {
     /// A `MidTurnDelivered` event: recorded only after the bytes before it are written.
     Delivered(SessionEvent),
     /// The opening turn carrying the imported conversation is fully written.
-    CarryoverSent,
+    CarryoverSent(String),
 }
 
 /// Unwritten output in order. Once a write fails, later bytes are dropped (the stream is
@@ -33,7 +33,7 @@ pub(super) struct Outbox {
 impl Outbox {
     pub(super) fn push(&mut self, item: Pending) {
         match item {
-            Pending::Line(_) | Pending::CarryoverSent if self.failed => {}
+            Pending::Line(_) | Pending::CarryoverSent(_) if self.failed => {}
             Pending::Line(line) => {
                 self.bytes += line.as_bytes().len();
                 self.items.push_back(Pending::Line(line));

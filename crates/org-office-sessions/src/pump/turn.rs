@@ -221,8 +221,15 @@ pub(super) fn dispatch_next_turn(
     match ensure_permit_for_turn(ctx, loop_state) {
         PermitCheck::Ready => {}
         PermitCheck::StaleWarm => {
-            let (objective, attachment_ids) =
+            let (mut objective, attachment_ids) =
                 merge_queued_turns(take_pending_turns(ctx, loop_state));
+            // The failover start adds the still-pending carry-over itself: never send it twice.
+            if let Some(carryover) = loop_state.carryover_unsent.take() {
+                objective = objective
+                    .replacen(&carryover.opening, "", 1)
+                    .trim()
+                    .to_owned();
+            }
             loop_state.failover_pending = Some(build_stale_failover_request(
                 ctx,
                 objective,
@@ -243,7 +250,7 @@ pub(super) fn dispatch_next_turn(
     }
     let next_seq = loop_state.turns_dispatched.saturating_add(1);
     // Only the run's first dispatched turn carries the carry-over; a failed send keeps it.
-    let carryover = std::mem::take(&mut loop_state.carryover_unsent);
+    let carryover = loop_state.carryover_unsent.take();
     let (send_res, mut prepared, retried_text_only) =
         send_turn_with_fallback(ctx, session, &queued, next_seq);
     let objective_for_disk = queued.text.clone();
@@ -281,8 +288,10 @@ pub(super) fn dispatch_next_turn(
                 rec.active = true;
             });
             apply_outputs(outs, stdin, ctx, loop_state, session);
-            if carryover {
-                loop_state.outbox.push(Pending::CarryoverSent);
+            if let Some(carryover) = carryover {
+                loop_state
+                    .outbox
+                    .push(Pending::CarryoverSent(carryover.digest));
                 flush_outbox(stdin, ctx, loop_state, session);
             }
         }
