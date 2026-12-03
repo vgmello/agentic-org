@@ -218,3 +218,23 @@ export function mergeProjectStreamEntries(input: {
 		(a, b) => (Date.parse(b.at) || 0) - (Date.parse(a.at) || 0)
 	);
 }
+
+/** After a live banner may have gone, keep keyboard focus inside the page instead of losing it. */
+export function restoreFocusFromDismissedBanner(
+	id: string,
+	organizationId: string,
+	isBannerStillVisible: (id: string) => boolean
+): void {
+	if (typeof document === 'undefined' || id !== organizationId) return;
+	if (isBannerStillVisible(id)) return;
+	const active = document.activeElement;
+	if (active instanceof HTMLElement && active.closest('.cmd-live-banner')) {
+		const fallbackTarget =
+			active
+				.closest('.cmd-page')
+				?.querySelector<HTMLElement>(
+					'.cmd-status-slot, .assembly-view, .stream-body, .activity-panel-scroll'
+				) ?? document.getElementById('project-view-tab-assembly');
+		fallbackTarget?.focus();
+	}
+}
