@@ -253,7 +253,7 @@
 		onsubmit={saveTeams}
 	>
 		<div>
-			<Label for="settings-owner">Accountable team</Label>
+			<Label for={ops.changeOwnerTeam ? 'settings-owner' : undefined}>Accountable team</Label>
 			{#if ops.changeOwnerTeam}<select
 					id="settings-owner"
 					bind:value={ownerId}
@@ -266,7 +266,7 @@
 				>
 					{#if !teams}<option value={p.ownerTeam.id}>{p.ownerTeam.name}</option>{/if}
 					{#each teams ?? [] as t (t.id)}<option value={t.id}>{teamLabel(t)}</option>{/each}
-				</select>{:else}<p id="settings-owner" class="mt-2 text-sm/6 text-fg">
+				</select>{:else}<p class="mt-2 text-sm/6 text-fg">
 					{p.ownerTeam.name}
 				</p>{/if}
 			<p id="settings-owner-help" class={helpClass}>

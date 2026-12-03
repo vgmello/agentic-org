@@ -31,8 +31,6 @@
 	} from '$lib/components/classes';
 	import { workItemsApi } from '../../api';
 	import { workItemOps } from '../../ops';
-	import AskChangesDialog from './AskChangesDialog.svelte';
-	import MergeRequestDialog from './MergeRequestDialog.svelte';
 	import { PRIORITY_WORD, STATUS_WORD, linkText, taskHref, when } from '../../present';
 	import type { DraftTask, RequestDetails, TaskDetail } from '../../types';
 
@@ -61,10 +59,10 @@
 	let approveOpId = $state('');
 
 	// Ask for changes / Decline / Merge modals (RQS-12)
-	let changesOpen = $state(false);
+	// Loaded on demand: the gateway API offers neither action, so production never fetches the dialog.
+	let action = $state<'changes' | 'merge'>();
 	let declineOpen = $state(false);
 	let declineReason = $state('');
-	let mergeOpen = $state(false);
 	let actionBusy = $state(false);
 	let actionError = $state<string | undefined>();
 
@@ -242,7 +240,7 @@
 							variant="outline"
 							size="sm"
 							class={mobileButton}
-							onclick={() => (changesOpen = true)}
+							onclick={() => (action = 'changes')}
 						>
 							Ask for changes…
 						</Button>{/if}
@@ -252,7 +250,7 @@
 						variant="outline"
 						size="sm"
 						class={mobileButton}
-						onclick={() => (mergeOpen = true)}
+						onclick={() => (action = 'merge')}
 					>
 						Merge into…
 					</Button>{/if}
@@ -440,8 +438,17 @@
 	</DialogContent>
 </Dialog>
 
-{#if ops.askForChanges}
-	<AskChangesDialog bind:open={changesOpen} {organizationId} {task} {stale} {onchanged} />
+{#if action}
+	{#await import('./RequestActionDialog.svelte') then { default: RequestActionDialog }}
+		<RequestActionDialog
+			kind={action}
+			{organizationId}
+			{task}
+			{stale}
+			{onchanged}
+			onclose={() => (action = undefined)}
+		/>
+	{/await}
 {/if}
 
 <!-- Decline request modal -->
@@ -481,7 +488,3 @@
 		</form>
 	</DialogContent>
 </Dialog>
-
-{#if ops.merge}
-	<MergeRequestDialog bind:open={mergeOpen} {organizationId} {task} {stale} {onchanged} />
-{/if}

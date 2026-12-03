@@ -28,7 +28,10 @@ export const NO_CHANNEL_OPS: ChannelOps = {
 	rename: false,
 	archive: false,
 	addMember: false,
-	removeMember: false
+	removeMember: false,
+	pin: false,
+	handBack: false,
+	requestInvitation: false
 };
 
 /** An API that does not say what it supports (the e2e mock engine) supports everything. */

@@ -412,8 +412,9 @@
 									if (trigger) onturn?.(message, 'task', trigger);
 								}}>Turn into a task…</DropdownMenuItem
 							>
-							<DropdownMenuSeparator />
-							{#if onpin}<DropdownMenuItem disabled={!officeRunning} onSelect={() => onpin(message)}
+							{#if onpin}<DropdownMenuSeparator /><DropdownMenuItem
+									disabled={!officeRunning}
+									onSelect={() => onpin(message)}
 									>{message.pinned ? 'Unpin' : 'Pin to the conversation'}</DropdownMenuItem
 								>{/if}
 							{#if from?.kind === 'agent' && onmute}
