@@ -305,6 +305,19 @@ describe('ui preferences and 6-theme selection', () => {
 		expect(stored.orgNav).toEqual(['settings', 'processes']);
 	});
 
+	it('persists the Organization nav fold state, folded by default', () => {
+		expect(resolveInitialPreferences().orgNavOpen).toBe(false);
+		const closed = resolveInitialPreferences({
+			storage: memoryStorage({ [STORAGE_KEYS.orgNavOpen]: '1' })
+		});
+		expect(closed.orgNavOpen).toBe(true);
+		const before = uiPrefs.orgNavOpen;
+		uiPrefs.toggleOrgNavOpen();
+		expect(uiPrefs.orgNavOpen).toBe(!before);
+		uiPrefs.toggleOrgNavOpen();
+		expect(uiPrefs.orgNavOpen).toBe(before);
+	});
+
 	it('clears org-scoped favoriteProjects from memory and localStorage via clearFavorites()', () => {
 		const removed: string[] = [];
 		const map = new Map<string, string>();
