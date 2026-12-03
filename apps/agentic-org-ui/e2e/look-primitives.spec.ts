@@ -288,7 +288,7 @@ test(
 		await open(page);
 		// Pause from the agent's profile (More › Pause…).
 		await visit(page, '/members/noor');
-		await page.getByRole('button', { name: /^More/ }).click();
+		await page.getByRole('button', { name: /^More actions for / }).click();
 		await page.getByRole('menuitem', { name: 'Pause…', exact: true }).click();
 		await page.getByRole('dialog').getByRole('button', { name: 'Pause', exact: true }).click();
 		await expect(page.getByText('Pause requested for Noor Haddad.')).toBeVisible();
@@ -464,12 +464,12 @@ for (const width of [320, 640, 960, 1280])
 				// Existing user flows provide real Paused and Former rows in the test-owned org.
 				// Pause and Offboard from each member's profile (More menu).
 				await visit(page, '/members/noor');
-				await page.getByRole('button', { name: /^More/ }).click();
+				await page.getByRole('button', { name: /^More actions for / }).click();
 				await page.getByRole('menuitem', { name: 'Pause…', exact: true }).click();
 				await page.getByRole('dialog').getByRole('button', { name: 'Pause', exact: true }).click();
 				await expect(page.getByText('Pause requested for Noor Haddad.')).toBeVisible();
 				await visit(page, '/members/sam');
-				await page.getByRole('button', { name: /^More/ }).click();
+				await page.getByRole('button', { name: /^More actions for / }).click();
 				await page.getByRole('menuitem', { name: 'Offboard…', exact: true }).click();
 				await page
 					.getByRole('dialog')
