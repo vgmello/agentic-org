@@ -121,9 +121,7 @@ pub trait ProcessExitOracle: Send + Sync {
 }
 
 /// Production oracle backed by `org_platform::process::RecoveryScan`.
-/// Fails closed if any live process carries `mark`, matches `(pid, started_identity)`,
-/// or has an unreadable environment mark (`MarkEvidence::Unreadable`) and did not
-/// provably start before the run.
+/// Fails closed while any process of the run survives ([`run_survives`]).
 #[derive(Debug, Default)]
 pub struct NativeProcessExitOracle;
 
@@ -143,37 +141,88 @@ impl ProcessExitOracle for NativeProcessExitOracle {
         }
         let deadline = Instant::now() + Duration::from_secs(2);
         let processes = scan.snapshot(deadline)?;
-        Ok(!processes
-            .iter()
-            .any(|obs| blocks_exit_proof(obs, mark, pid, started_identity)))
+        // A failed existence probe counts as a gone leader, which fails closed.
+        let exists = |pid| org_platform::process::pid_exists(pid).unwrap_or(false);
+        Ok(!run_survives(
+            &processes,
+            mark,
+            pid,
+            started_identity,
+            exists,
+        ))
     }
 }
 
-/// Whether one live process keeps the run from being proven exited. An unreadable mark
-/// is ignored only for a process that provably started before the run: it can be
-/// neither the run's process nor a descendant that inherited the mark.
-pub(crate) fn blocks_exit_proof(
-    obs: &org_platform::process::ProcessObservation,
+/// Whether any process of the run may still be alive in `snapshot`.
+///
+/// The run's set R starts from the recorded process (`pid`, `started`), every process
+/// carrying `mark`, and every member of the recorded session (the run starts with
+/// `setsid`, so its pgid and session are its pid). R grows by exact parent identity and
+/// by shared session. A process whose mark is unreadable and is outside R still blocks
+/// unless it leads its own session, its session leader still exists (`exists`), or it
+/// provably started before the run.
+///
+/// shortcut: an unreadable program that calls `setsid` itself and outlives every marked
+/// relative counts as exited; upgrade to per-run cgroup v2 scopes when they land.
+pub(crate) fn run_survives(
+    snapshot: &[org_platform::process::ProcessObservation],
     mark: &str,
     pid: Option<u32>,
-    started_identity: Option<&str>,
+    started: Option<&str>,
+    exists: impl Fn(u32) -> bool,
 ) -> bool {
     use org_platform::process::{start_order, MarkEvidence};
-    if matches_process_identity(obs, pid, started_identity) {
-        return true;
-    }
-    match &obs.mark {
-        MarkEvidence::Present(value) => value == mark,
-        MarkEvidence::Absent => false,
-        MarkEvidence::Unreadable => {
-            let run = started_identity.and_then(start_order);
-            let seen = obs
-                .identity
-                .as_ref()
-                .and_then(|id| start_order(&id.started));
-            !matches!((seen, run), (Some(seen), Some(run)) if seen < run)
+    // A reused root PID leads a new session, which is not the run's.
+    let root_session = pid.filter(|&root| {
+        !snapshot.iter().any(|obs| {
+            obs.pid == root
+                && matches!((&obs.identity, started), (Some(id), Some(s)) if id.started != s)
+        })
+    });
+    let mut in_run: Vec<bool> = snapshot
+        .iter()
+        .map(|obs| {
+            matches_process_identity(obs, pid, started)
+                || matches!(&obs.mark, MarkEvidence::Present(value) if value == mark)
+                || root_session.is_some_and(|root| obs.session == root)
+        })
+        .collect();
+    let mut grew = in_run.contains(&true);
+    while grew {
+        grew = false;
+        for i in 0..snapshot.len() {
+            if in_run[i] {
+                continue;
+            }
+            let obs = &snapshot[i];
+            let joins = snapshot.iter().zip(&in_run).any(|(member, &is_member)| {
+                is_member
+                    && ((obs.session != 0 && obs.session == member.session)
+                        || (obs.parent.is_some() && obs.parent == member.identity))
+            });
+            if joins {
+                in_run[i] = true;
+                grew = true;
+            }
         }
     }
+    if in_run.contains(&true) {
+        return true;
+    }
+    let run = started.and_then(start_order);
+    snapshot.iter().any(|obs| {
+        if obs.mark != MarkEvidence::Unreadable || obs.session == obs.pid {
+            return false;
+        }
+        if obs.session != 0 && exists(obs.session) {
+            return false;
+        }
+        let seen = obs
+            .identity
+            .as_ref()
+            .and_then(|id| start_order(&id.started));
+        !matches!((seen, run), (Some(seen), Some(run)) if seen < run)
+    })
 }
 
 fn matches_process_identity(
