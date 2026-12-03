@@ -271,17 +271,17 @@ fn a_rebuild_lists_unnameable_dot_entries_under_local_and_fails_on_links_and_oth
     skipped.sort();
     assert_eq!(skipped.len(), 2, "{skipped:?}");
     assert!(
-        skipped[0].starts_with("left out `.DS_Store`"),
+        skipped[0].starts_with("left out \".DS_Store\""),
         "{skipped:?}"
     );
-    assert!(skipped[1].starts_with("left out `.Trash`"), "{skipped:?}");
+    assert!(skipped[1].starts_with("left out \".Trash\""), "{skipped:?}");
     assert!(report
         .skipped
         .iter()
         .all(|e| e.path.as_ref().unwrap().as_str() == local_path));
 
     let cases = [
-        (local.join(".link"), true),
+        (local.join(".Link"), true),
         (local.join("Foo"), false),
         (office.root.join("state/.DS_Store"), false),
     ];
