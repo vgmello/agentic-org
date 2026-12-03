@@ -112,6 +112,40 @@ fn a_file_no_family_owns_fails_the_rebuild_with_its_path_and_the_old_projection_
     assert_eq!(office.engine.dump(), before);
 }
 
+/// TASK-333.79: Claude Code's sandbox leaves a read-only `.mcp.json` (a file or a folder) in
+/// every folder above an agent workspace. A rebuild leaves such dot-entries under `local/` out;
+/// an unknown path without a dot still fails it.
+#[test]
+fn a_rebuild_leaves_out_stray_dot_entries_under_local_but_not_other_unknown_files() {
+    let office = Office::new();
+    let before = office.filled();
+    let local = office
+        .root
+        .join(format!("local/offices/{}", identity().office_id));
+    let mcp_dir = local.join("agents/.mcp.json");
+    fs::create_dir_all(&mcp_dir).unwrap();
+    fs::write(mcp_dir.join("config"), b"").unwrap();
+    let mcp_file = local.join(".mcp.json");
+    fs::write(&mcp_file, b"").unwrap();
+    let mut read_only = fs::metadata(&mcp_file).unwrap().permissions();
+    read_only.set_readonly(true);
+    fs::set_permissions(&mcp_file, read_only).unwrap();
+
+    office.engine.wipe();
+    office.open(Opening::Existing).unwrap().close().unwrap();
+    assert_eq!(office.engine.dump(), before);
+
+    fs::write(local.join("stray.yaml"), b"newer data\n").unwrap();
+    office.engine.wipe();
+    match office.open(Opening::Existing).err() {
+        Some(StoreError::Projection(error)) => assert_eq!(
+            error.path.unwrap().as_str(),
+            format!("local/offices/{}/stray.yaml", identity().office_id)
+        ),
+        other => panic!("{other:?}"),
+    }
+}
+
 #[test]
 fn a_record_its_family_marks_skippable_is_left_out_and_listed() {
     let office = Office::new();
