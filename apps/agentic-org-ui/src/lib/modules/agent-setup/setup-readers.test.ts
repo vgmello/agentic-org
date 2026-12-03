@@ -1,0 +1,90 @@
+import { describe, expect, it, vi } from 'vitest';
+import { createSetupReaders } from './setup-readers';
+
+const ORG = '/api/v1/organizations/org-1';
+
+function readers(body: unknown, status = 200) {
+	const read = vi.fn(async (...args: [string, AbortSignal?]) => ({ status, body, args }));
+	return { read, ...createSetupReaders({ read }) };
+}
+
+const bindingRow = {
+	binding: { office_id: 'off-1', connection_id: 'conn-1', revision: 2 },
+	state: { status: 'ready', stale: false },
+	models: [{ model_id: 'sonnet' }, { model_id: 'opus' }]
+};
+
+describe('setup readers', () => {
+	it('reads connections and drops rows without an id', async () => {
+		const r = readers({
+			result: {
+				connections: [{ id: 'conn-1', name: 'Claude', runtime_driver: 'claude' }, { name: 'x' }]
+			}
+		});
+		const out = await r.readConnections('org-1');
+		expect(out).toEqual([{ id: 'conn-1', name: 'Claude', runtimeDriver: 'claude', enabled: true }]);
+		expect(r.read.mock.calls[0][0]).toBe(`${ORG}/provider-connections`);
+	});
+
+	it('reads profiles and answers [] on a non-200', async () => {
+		expect(
+			await readers({
+				result: { profiles: [{ id: 'p1', name: 'P', connection_ids: ['conn-1'] }, 7] }
+			}).readProfiles('org-1')
+		).toEqual([{ id: 'p1', name: 'P', connectionIds: ['conn-1'], archived: false }]);
+		expect(await readers({}, 500).readProfiles('org-1')).toEqual([]);
+	});
+
+	it('reads bindings with office state and discovered models', async () => {
+		const r = readers({ result: { bindings: [bindingRow] } });
+		expect(await r.readBindings('org-1')).toEqual([
+			{
+				officeId: 'off-1',
+				connectionId: 'conn-1',
+				status: 'ready',
+				stale: false,
+				modelIds: ['sonnet', 'opus']
+			}
+		]);
+		expect(r.read.mock.calls[0][0]).toBe(`${ORG}/provider-connections/bindings`);
+	});
+
+	it('drops a malformed binding row and keeps the rest', async () => {
+		const out = await readers({
+			result: { bindings: [{ binding: { office_id: 'off-1' }, models: [] }, 'junk', bindingRow] }
+		}).readBindings('org-1');
+		expect(out.map((b) => b.connectionId)).toEqual(['conn-1']);
+	});
+
+	it('never forwards a status outside the four server values', async () => {
+		const row = { ...bindingRow, state: { status: 'degraded', stale: false } };
+		const [b] = await readers({ result: { bindings: [row] } }).readBindings('org-1');
+		expect(b).not.toHaveProperty('status');
+	});
+
+	it('counts only usable models: not denied, not stale', async () => {
+		const row = {
+			...bindingRow,
+			models: [
+				{ model_id: 'ok', entitlement: 'confirmed', stale: false },
+				{ model_id: 'unk', entitlement: 'unknown' },
+				{ model_id: 'no', entitlement: 'denied', stale: false },
+				{ model_id: 'old', entitlement: 'confirmed', stale: true }
+			]
+		};
+		const [b] = await readers({ result: { bindings: [row] } }).readBindings('org-1');
+		expect(b?.modelIds).toEqual(['ok', 'unk']);
+	});
+
+	it('passes the abort signal down and answers [] once aborted', async () => {
+		const ctrl = new AbortController();
+		const read = vi.fn(async (_path: string, signal?: AbortSignal) => {
+			if (signal?.aborted) throw new DOMException('aborted', 'AbortError');
+			return { status: 200, body: { result: { bindings: [bindingRow] } } };
+		});
+		const { readBindings } = createSetupReaders({ read });
+		ctrl.abort();
+		expect(await readBindings('org-1', ctrl.signal)).toEqual([]);
+		expect(read.mock.calls[0][1]).toBe(ctrl.signal);
+	});
+});

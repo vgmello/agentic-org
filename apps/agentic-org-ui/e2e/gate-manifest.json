@@ -546,6 +546,13 @@
 		"production": {
 			"specs": ["production-unavailable.spec.ts"],
 			"sources": []
+		},
+		"organization": {
+			"specs": ["organization.spec.ts"],
+			"sources": [
+				"src/routes/(shell)/organization/**",
+				"src/lib/modules/organization/features/overview/**"
+			]
 		}
 	},
 	"alsoRuns": [

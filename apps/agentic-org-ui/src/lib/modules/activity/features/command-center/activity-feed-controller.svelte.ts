@@ -7,6 +7,7 @@ import type {
 	ActivityRow
 } from '$lib/modules/activity/types';
 import { inboxApi as defaultInboxApi } from '$lib/modules/inbox/api';
+import { isInboxRefusedForNonOwner } from '$lib/modules/inbox/access';
 import type { InboxItem, OpenMailboxCoverage, SnoozedChatCoverage } from '$lib/modules/inbox';
 import { ConversationAccess, type InboxPruning } from './conversation-access';
 import type { FeedPositions } from '$lib/platform/http/event-cursor';
@@ -31,6 +32,8 @@ export interface ActivityFeedDeps {
 	getActiveAllQuery: () => ActivityQuery;
 	getActiveDecisionQuery: () => ActivityQuery;
 	isDecisionTabActive: () => boolean;
+	/** Whether the caller owns the organization: a refused Inbox is "nothing to decide" only for someone else. */
+	viewerIsOwner?: () => boolean;
 	refreshShell: () => Promise<unknown>;
 	onBannerMayDismiss?: (orgId: string) => void;
 }
@@ -199,11 +202,17 @@ export class ActivityFeedController {
 					this.deps.onBannerMayDismiss?.(id);
 				}
 			})
-			.catch(() => {
+			.catch((error: unknown) => {
 				if (this.isStaleOrg(id) || !this.conversationAccess.isInScope(read)) return;
 				if (mailbox?.denied) this.pruneChat(this.conversationAccess.reconcileInbox(read, mailbox));
 				if (seq !== this.inboxReads.seq || (!showLoading && this.pendingInboxReconcile)) return;
 				this.inboxStart.offer(id);
+				if (isInboxRefusedForNonOwner(error, this.deps.viewerIsOwner?.() ?? false)) {
+					// Refused to a non-owner: no decisions to show, which is the empty state, not an outage.
+					if (this.directInboxItems === undefined) this.directInboxItems = [];
+					this.inboxPhase = 'ready';
+					return;
+				}
 				if (this.directInboxItems === undefined) this.inboxPhase = 'error';
 				if (!showLoading) this.inboxCatchupFailedOrg = id;
 			})
