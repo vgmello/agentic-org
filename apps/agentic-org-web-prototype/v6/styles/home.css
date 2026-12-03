@@ -1030,7 +1030,7 @@ a.hb-sub-item:hover { background: rgba(186, 222, 255, .06); }
   display: flex; flex-direction: column; gap: 12px; flex: 1; min-height: 0;
   padding: 18px 20px; border-radius: 12px;
   background: linear-gradient(150deg, rgba(56, 189, 248, .07) 0%, rgba(12, 24, 44, .46) 100%);
-  box-shadow: inset 3px 0 0 var(--tone-accent), inset 0 0 0 1px var(--blocker-accent-ring);
+  box-shadow: inset 0 0 0 1px var(--blocker-accent-ring);
 }
 .hb-cos-scroll {
   display: flex; flex-direction: column; gap: 15px;

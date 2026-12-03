@@ -461,8 +461,8 @@ html[data-theme^="report"] .hb-brief-lenses button:hover { color: #0B101B; }
 html[data-theme^="report"] .hb-brief-lenses button[aria-pressed="true"] { background: #0B101B; color: #FFFFFF; box-shadow: none; }
 html[data-theme^="report"] .hb-cos-memo {
   --hb-cos-fade: #F7F9FC;
-  border-radius: 0 4px 4px 0; background: #F7F9FC;
-  box-shadow: inset 3px 0 0 var(--tone-accent); padding: 16px 18px;
+  border-radius: 4px; background: #F7F9FC;
+  box-shadow: inset 0 0 0 1px #E2E7EF; padding: 16px 18px;
 }
 html[data-theme^="report"] .hb-cos-p { color: #2C3646; }
 html[data-theme^="report"] .hb-cos-p strong { color: #0B101B; font-weight: 600; }
@@ -1001,7 +1001,7 @@ html[data-theme="report-dark"] .hb-brief-lenses { background: #101828; box-shado
 html[data-theme="report-dark"] .hb-brief-lenses button { color: #99a1af; }
 html[data-theme="report-dark"] .hb-brief-lenses button:hover { color: #ffffff; }
 html[data-theme="report-dark"] .hb-brief-lenses button[aria-pressed="true"] { background: var(--tone-accent-solid); color: #ffffff; }
-html[data-theme="report-dark"] .hb-cos-memo { --hb-cos-fade: #16202e; background: #16202e; box-shadow: inset 3px 0 0 var(--indigo-400), inset 0 0 0 1px rgba(255, 255, 255, .09); }
+html[data-theme="report-dark"] .hb-cos-memo { --hb-cos-fade: #16202e; background: #16202e; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .09); }
 html[data-theme="report-dark"] .hb-cos-p { color: #d1d5dc; }
 html[data-theme="report-dark"] .hb-cos-p strong { color: #ffffff; }
 html[data-theme="report-dark"] .hb-cos-sig { border-top-color: rgba(255, 255, 255, .09); }
