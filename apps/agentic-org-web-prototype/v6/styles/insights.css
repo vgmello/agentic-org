@@ -325,20 +325,20 @@ html[data-theme="cozy"] :is(.project-insights, .team-overview, .org-insights, .o
    indigo for the main series, teal for the second; the average line stays ink. */
 /* Graphite data colour: a muted steel blue that sits with the theme's greys and muted status tones;
    the second series is a cool silver so pairs read apart without adding a new hue. */
-html[data-theme="graphite"] { --graphite-data: #86a9cc; --graphite-data-2: #a9c6e4; --graphite-queue: #8aa0c4; }
-html[data-theme="graphite"] :is(.project-insights, .team-overview, .org-insights) { --chart-accent: var(--graphite-data); --chart-tint: var(--graphite-data-2); }
-html[data-theme="graphite"] .hb-spark i { background: var(--graphite-data); opacity: .82; }
-html[data-theme="graphite"] .hb-spark i:hover { opacity: 1; }
-/* Home summary bars in Graphite: solid steel blue so progress never reads as disabled */
-html[data-theme="graphite"] :is(.hb-pillar-bar .seg-auto, .hb-pillar-bar .seg-spend, .hb-tseg.agents) { background: var(--graphite-data); }
-html[data-theme="graphite"] .hb-tleg.agents .hb-tleg-dot { background: var(--graphite-data); }
-html[data-theme="graphite"] .hb-tleg.agents strong { color: var(--graphite-data); }
-/* Same solid blue for every progress bar in Graphite: project list, assembly line, release readiness, activity stages */
-html[data-theme="graphite"] .progress:not(.done) > span { background: var(--graphite-data); }
-html[data-theme="graphite"] .assembly-progress-bar::-webkit-progress-value { background: var(--graphite-data); }
-html[data-theme="graphite"] .assembly-progress-bar::-moz-progress-bar { background: var(--graphite-data); }
-html[data-theme="graphite"] :is(.assembly-chip, .assembly-legend span, .activity-stage-bar i)[data-stage="agents"] { --stage-color: var(--graphite-data); --stage-soft: color-mix(in srgb, var(--graphite-data) 14%, transparent); }
+html[data-theme="graphite"] { --graphite-data: #86a9cc; --graphite-data-2: #a9c6e4; --graphite-data-deep: #5f84a8; }
+html[data-theme^="graphite"] :is(.project-insights, .team-overview, .org-insights) { --chart-accent: var(--graphite-data); --chart-tint: var(--graphite-data-2); }
+html[data-theme^="graphite"] .hb-spark i { background: linear-gradient(to bottom, var(--graphite-data), color-mix(in srgb, var(--graphite-data) 55%, transparent)); }
+/* Home summary bars in Graphite: grey read as "disabled", so progress uses the chart indigo */
+html[data-theme^="graphite"] :is(.hb-pillar-bar .seg-auto, .hb-pillar-bar .seg-spend, .hb-tseg.agents) { background: linear-gradient(90deg, var(--graphite-data-deep), var(--graphite-data)); }
+html[data-theme^="graphite"] .hb-tleg.agents .hb-tleg-dot { background: var(--graphite-data); }
+html[data-theme^="graphite"] .hb-tleg.agents strong { color: var(--graphite-data); }
+/* Same blue for every progress bar in Graphite: project list, assembly line, release readiness, activity stages */
+html[data-theme^="graphite"] .progress:not(.done) > span { background: linear-gradient(90deg, var(--graphite-data-deep), var(--graphite-data)); }
+html[data-theme^="graphite"] .assembly-progress-bar::-webkit-progress-value { background: linear-gradient(90deg, var(--graphite-data-deep), var(--graphite-data)); }
+html[data-theme^="graphite"] .assembly-progress-bar::-moz-progress-bar { background: linear-gradient(90deg, var(--graphite-data-deep), var(--graphite-data)); }
+html[data-theme^="graphite"] :is(.assembly-chip, .assembly-legend span, .activity-stage-bar i)[data-stage="agents"] { --stage-color: var(--graphite-data); --stage-soft: color-mix(in srgb, var(--graphite-data) 14%, transparent); }
 .insight-card-head .insight-select { width: auto; flex: none; justify-self: end; align-self: start; }
-html[data-theme="graphite"] :is(.project-throughput-plot > div, .activity-throughput i) { background: var(--graphite-data); }
+html[data-theme^="graphite"] :is(.project-throughput-plot > div, .activity-throughput i) { background: linear-gradient(to bottom, var(--graphite-data), var(--graphite-data-deep)); }
 /* Graphite queue stage: slate blue instead of neutral grey, so the stage bar reads as data like the rest of the palette */
-html[data-theme="graphite"] :is(.assembly-chip, .assembly-legend span, .activity-stage-bar i)[data-stage="queue"] { --stage-color: var(--graphite-queue); --stage-soft: color-mix(in srgb, var(--graphite-queue) 14%, transparent); }
+html[data-theme="graphite"] { --graphite-queue: #8aa0c4; }
+html[data-theme^="graphite"] :is(.assembly-chip, .assembly-legend span, .activity-stage-bar i)[data-stage="queue"] { --stage-color: var(--graphite-queue); --stage-soft: color-mix(in srgb, var(--graphite-queue) 14%, transparent); }
