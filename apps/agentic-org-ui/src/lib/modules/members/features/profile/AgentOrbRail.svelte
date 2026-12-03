@@ -8,6 +8,7 @@
 	import { resolve } from '$app/paths';
 	import Maximize2 from '@lucide/svelte/icons/maximize-2';
 	import { agentSetupHref } from '$lib/modules/agent-setup';
+	import { taskHref } from '$lib/modules/workitems/present';
 	import { reportedText } from '../../present';
 	import type { MemberProfile } from '../../types';
 	import { NeuralOrbEngine, type OrbState } from './neural-orb';
@@ -40,7 +41,7 @@
 			return {
 				state: 'working',
 				label: 'Working',
-				detail: profile.currentTask ? profile.currentTask.ref : 'Active turn'
+				detail: profile.currentTaskKey ?? 'Active turn'
 			};
 		}
 		if (profile.openTurn?.state === 'accepted') {
@@ -56,8 +57,8 @@
 		if (profile.office === null) {
 			return { state: 'attention', label: 'Unplaced', detail: 'No office assigned' };
 		}
-		if (profile.currentTask) {
-			return { state: 'idle', label: 'Assigned', detail: profile.currentTask.ref };
+		if (profile.currentTaskKey) {
+			return { state: 'idle', label: 'Assigned', detail: profile.currentTaskKey };
 		}
 		return {
 			state: 'idle',
@@ -114,23 +115,13 @@
 	<div class="rail-sec">
 		<div class="rail-sec-hd">
 			<h3 class="rail-lbl">Now</h3>
-			{#if profile.currentTask}
-				<a
-					href={resolve(`/work/${encodeURIComponent(profile.currentTask.ref)}` as '/')}
-					class="rail-ref-pill">{profile.currentTask.ref}</a
-				>
-			{/if}
 		</div>
-		{#if profile.currentTask}
-			<a
-				href={resolve(`/work/${encodeURIComponent(profile.currentTask.ref)}` as '/')}
-				class="rail-now-title"
-			>
-				{profile.currentTask.title}
-			</a>
-			{#if profile.currentTask.project}
-				<p class="rail-now-sub">{profile.currentTask.project}</p>
-			{/if}
+		{#if profile.currentTaskKey}
+			<p class="rail-now-title">
+				Working on <a href={resolve(taskHref(profile.currentTaskKey) as '/')} class="rail-ref-pill"
+					>{profile.currentTaskKey}</a
+				>
+			</p>
 		{:else}
 			<p class="rail-now-title is-idle">Nothing in progress</p>
 			<p class="rail-now-sub">
@@ -314,8 +305,7 @@
 		text-decoration: none;
 		overflow-wrap: anywhere;
 	}
-	.rail-now-title:hover:not(.is-idle) {
-		color: var(--link);
+	.rail-ref-pill:hover {
 		text-decoration: underline;
 	}
 	.rail-now-title.is-idle {

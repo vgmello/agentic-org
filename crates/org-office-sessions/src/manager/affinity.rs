@@ -336,8 +336,8 @@ impl super::SessionManager {
         {
             None
         } else {
-            // Only the exact same runtime, workspace and launch spec (model, tools, sandbox and
-            // masks) resumes; anything else starts fresh (`TASK-333.35`).
+            // Only the exact same runtime, workspace and own launch spec (instructions, model,
+            // tools and mounts) resumes; anything else starts fresh (`TASK-333.35`, `TASK-333.75`).
             saved
                 .filter(|s| {
                     s.runtime_id == runtime_id

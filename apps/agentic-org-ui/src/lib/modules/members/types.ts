@@ -40,12 +40,6 @@ export interface Placement {
 	observedAt?: string;
 }
 
-export interface WorkRef {
-	ref: string;
-	title: string;
-	project?: string;
-}
-
 /** One row of the Members directory: a person or an agent. */
 export interface MemberRow {
 	id: string;
@@ -70,7 +64,8 @@ export interface MemberRow {
 	office?: Placement | null;
 	/** Explicit `reports_to_employee_id`; undefined is No explicit manager. */
 	reportsTo?: MemberRef;
-	workingOn?: WorkRef;
+	/** Agents: the key of the task its live turn serves (office presence `current_task_id`); absent when none. */
+	currentTaskKey?: string;
 	/** Agents: the runtime and model it runs on, in words ("Claude Code · claude-sonnet-5"). */
 	runsOn?: string;
 	/** Agents: how it is started, in words. */
@@ -128,7 +123,6 @@ export interface MemberProfile extends MemberRow {
 	leads: TeamRef[];
 	/** Allow hiring for the teams it leads (§7.1). */
 	allowHiring: { on: boolean; canChange: boolean; reason?: string };
-	currentTask?: WorkRef;
 	/** Open work assigned to this member derived from the same profile load (avoids duplicate queue calls). */
 	openWork?: {
 		total: number;
@@ -155,8 +149,10 @@ export interface MemberProfile extends MemberRow {
 	invitePending?: { expiresAt: string };
 	viewer: {
 		isSelf: boolean;
-		/** The owner or the administrator: sign-in access and ownership actions. */
-		isOwnerOrAdmin: boolean;
+		/** The owner only: profile Manage, Supervision, Allow hiring. */
+		isOwner: boolean;
+		/** The owner or an administrator: invite, new sign-in link, remove access. */
+		canManageSignIn: boolean;
 		/** COST-7: the owner, or a project manager for their projects. */
 		costVisible: boolean;
 	};

@@ -30,6 +30,7 @@ pub mod move_person;
 pub mod move_team;
 pub mod offices;
 pub mod provider_pools;
+pub mod rename_handle;
 pub mod roles;
 pub(crate) mod shared;
 pub mod team_limit;
@@ -62,6 +63,7 @@ pub use move_team::MoveTeam;
 pub use provider_pools::{
     validate_endpoint_url, CreateModelProfile, UpdateModelProfile, UpdateProviderConnection,
 };
+pub use rename_handle::RenameHandle;
 pub use roles::{CreateRole, UpdateRole};
 pub(crate) use team_limit::can_view_limit_request;
 pub use team_limit::{

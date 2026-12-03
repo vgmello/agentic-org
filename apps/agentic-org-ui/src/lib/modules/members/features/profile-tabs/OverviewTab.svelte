@@ -9,6 +9,7 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
 	import { agentSetupHref } from '$lib/modules/agent-setup';
+	import { taskHref } from '$lib/modules/workitems/present';
 	import DescriptionList, { type DescriptionItem } from '$lib/components/DescriptionList.svelte';
 	import Section from '$lib/components/Section.svelte';
 	import StatusPill from '$lib/components/StatusPill.svelte';
@@ -130,12 +131,12 @@
 
 <Section level={3} title="Current work">
 	<div class="px-4 text-sm/6 min-[640px]:px-6 min-[1024px]:px-8">
-		{#if p.currentTask}
+		{#if p.currentTaskKey}
 			<p class="text-fg-secondary [overflow-wrap:anywhere]">
 				Working on
-				<a href={resolve(`/work/${encodeURIComponent(p.currentTask.ref)}` as '/')} class={linkClass}
-					><span class="font-mono font-normal">{p.currentTask.ref}</span> {p.currentTask.title}</a
-				>{p.currentTask.project ? ` · ${p.currentTask.project}` : ''}
+				<a href={resolve(taskHref(p.currentTaskKey) as '/')} class="font-mono {linkClass}"
+					>{p.currentTaskKey}</a
+				>
 			</p>
 		{:else}
 			<p class="text-fg-muted">Not working on anything right now.</p>
@@ -152,7 +153,7 @@
 		class="border-t border-line-subtle"
 	>
 		{#snippet actions()}
-			{#if p.viewer.isOwnerOrAdmin && ctx.snapshot.members.some((m) => m.id === p.id)}
+			{#if p.viewer.isOwner && ctx.snapshot.members.some((m) => m.id === p.id)}
 				{#if p.status === 'paused'}
 					<Button
 						variant="outline"

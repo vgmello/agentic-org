@@ -26,3 +26,14 @@ describe('decodeTaskRun', () => {
 		expect(decodeTaskRun(raw, members)).toEqual(expected);
 	});
 });
+
+describe('decodeTaskRun by task status', () => {
+	const queued = { member_id: 'a1', state: 'queued' };
+	it('shows no run on a done or cancelled task', () => {
+		expect(decodeTaskRun(queued, members, 'done')).toBeUndefined();
+		expect(decodeTaskRun(queued, members, 'cancelled')).toBeUndefined();
+	});
+	it('still shows the queued run on an open task', () => {
+		expect(decodeTaskRun(queued, members, 'in_progress')?.text).toMatch(/queued/i);
+	});
+});

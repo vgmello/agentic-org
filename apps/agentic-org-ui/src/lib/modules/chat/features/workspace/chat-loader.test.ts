@@ -41,7 +41,7 @@ describe('createChatSnapshotLoader', () => {
 		const loading = loader.load();
 		rootId = 'new';
 		finishOld(fakeSnap('old'));
-		await expect(loading).resolves.toBe(true);
+		await expect(loading).resolves.toBe('ok');
 		expect(snapshot.mock.calls.map(([, , link]) => link?.rootId)).toEqual(['old', 'new']);
 		expect(onSnapshot).toHaveBeenCalledExactlyOnceWith(current, expect.any(String));
 	});
@@ -66,7 +66,7 @@ describe('createChatSnapshotLoader', () => {
 		const loading = loader.load();
 		search = '?c=conv&thread=root&m=newer-message';
 		stale.resolve(fakeSnap('first anchor'));
-		await expect(loading).resolves.toBe(true);
+		await expect(loading).resolves.toBe('ok');
 		expect(snapshot.mock.calls.map(([, , link]) => link?.messageId)).toEqual([
 			'older-message',
 			'newer-message'
@@ -141,9 +141,9 @@ describe('createChatSnapshotLoader', () => {
 			onSnapshot,
 			onError: vi.fn()
 		});
-		await expect(loader.load()).resolves.toBe(true);
+		await expect(loader.load()).resolves.toBe('ok');
 		onSnapshot.mockClear();
-		await expect(loader.load()).resolves.toBe(false);
+		await expect(loader.load()).resolves.toBe('failed');
 		expect(onSnapshot).not.toHaveBeenCalled();
 		expect(snap?.linkedThreadError).toBeUndefined();
 	});
@@ -172,9 +172,9 @@ describe('createChatSnapshotLoader', () => {
 			onSnapshot: (next) => (snap = next),
 			onError: vi.fn()
 		});
-		await expect(loader.load()).resolves.toBe(true);
+		await expect(loader.load()).resolves.toBe('ok');
 		failing = true;
-		await expect(loader.load()).resolves.toBe(true);
+		await expect(loader.load()).resolves.toBe('ok');
 		expect(snap?.historyErrors).toHaveProperty('conv');
 		expect(snap?.state.messages.map(({ id }) => id)).toEqual(['root']);
 		expect(snap?.linkedThreadError).toBeUndefined();
@@ -212,9 +212,9 @@ describe('createChatSnapshotLoader', () => {
 			onSnapshot: (next) => (snap = next),
 			onError: vi.fn()
 		});
-		await expect(loader.load()).resolves.toBe(true);
+		await expect(loader.load()).resolves.toBe('ok');
 		failing = true;
-		await expect(loader.load()).resolves.toBe(true);
+		await expect(loader.load()).resolves.toBe('ok');
 		expect(snap?.historyErrors).toBeUndefined();
 		expect(snap?.state.messages.map(({ id }) => id).sort()).toEqual(['newer', 'reply', 'root']);
 		expect(snap?.linkedThreadError).toBeUndefined();
@@ -247,13 +247,13 @@ describe('createChatSnapshotLoader', () => {
 			onSnapshot,
 			onError
 		});
-		await expect(loader.load()).resolves.toBe(true);
+		await expect(loader.load()).resolves.toBe('ok');
 		onSnapshot.mockClear();
 		const old = loader.load();
-		await expect(loader.load()).resolves.toBe(false);
+		await expect(loader.load()).resolves.toBe('failed');
 		deliverStaleRefusal('stale');
 		finishOld(fakeSnap('old'));
-		await expect(old).resolves.toBe(false);
+		await expect(old).resolves.toBe('superseded');
 		expect(onConversationDenied).toHaveBeenCalledExactlyOnceWith('denied');
 		expect(onSnapshot).not.toHaveBeenCalled();
 		expect(onError).not.toHaveBeenCalled();
@@ -314,7 +314,7 @@ describe('createChatSnapshotLoader', () => {
 		expect(onConversationDenied).toHaveBeenCalledExactlyOnceWith('denied');
 		expect(onSnapshot).not.toHaveBeenCalled();
 		pending.resolve(history);
-		await expect(loading).resolves.toBe(true);
+		await expect(loading).resolves.toBe('ok');
 		expect(onSnapshot).toHaveBeenCalledExactlyOnceWith(
 			expect.objectContaining({
 				listedConversationIds: ['retained'],
@@ -368,10 +368,10 @@ describe('createChatSnapshotLoader', () => {
 			onSnapshot: (snapshot) => (current = snapshot),
 			onError: vi.fn()
 		});
-		await expect(loader.load()).resolves.toBe(true);
+		await expect(loader.load()).resolves.toBe('ok');
 		const shell = api.snapshot('org-1', new AbortController().signal);
 		await vi.waitFor(() => expect(selectedReads).toBe(2));
-		await expect(loader.load()).resolves.toBe(true);
+		await expect(loader.load()).resolves.toBe('ok');
 		expect(current?.state.messages.map(({ id }) => id)).toEqual(['selected', 'independent']);
 
 		refusal.resolve({ status: 404, body: {} });

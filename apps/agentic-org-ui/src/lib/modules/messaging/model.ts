@@ -41,6 +41,7 @@ export {
 	mentionOptions,
 	parseSlash,
 	remindDelay,
+	sendsOnKey,
 	slashSuggestions,
 	turnInto,
 	wakesFor,

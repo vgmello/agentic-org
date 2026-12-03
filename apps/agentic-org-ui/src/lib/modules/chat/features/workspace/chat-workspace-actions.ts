@@ -17,6 +17,7 @@ import {
 import { newId } from '$lib/modules/organization/commands';
 import { toAppError } from '$lib/proto';
 import type { ChatApi, sender } from '../../api';
+import type { ChatLoadResult } from './chat-loader';
 import type { PendingMessage } from '../../types';
 import {
 	checkPendingMessageStatus,
@@ -34,7 +35,8 @@ export interface ChatActionDeps {
 	getOfficeRunning: () => boolean;
 	getListEl: () => HTMLElement | undefined;
 	focusPlace: () => string;
-	load: () => Promise<void>;
+	/** Resolves `'ok'` when this read finished current, `'superseded'` when a newer read replaced it, `'failed'` otherwise. */
+	load: () => Promise<ChatLoadResult>;
 	pushPending: (item: PendingMessage) => PendingMessage;
 	removePending: (key: number) => void;
 	openCommandForm: (form: CommandForm | { error: string }) => boolean;
@@ -82,7 +84,6 @@ export function createChatMessageActions(deps: ChatActionDeps) {
 			retry,
 			retryButton,
 			focusPlace: deps.focusPlace,
-			removePending: deps.removePending,
 			reload: deps.load,
 			listEl: deps.getListEl
 		});
@@ -92,7 +93,6 @@ export function createChatMessageActions(deps: ChatActionDeps) {
 			chatApi: deps.chatApi,
 			organizationId: deps.getOrganizationId(),
 			p,
-			removePending: deps.removePending,
 			reload: deps.load
 		});
 

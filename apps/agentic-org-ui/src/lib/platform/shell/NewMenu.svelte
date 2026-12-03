@@ -28,6 +28,8 @@
 	import { toAppError } from '$lib/proto';
 	import { orgApi } from '$lib/modules/organization/api';
 	import { withoutFormer } from '$lib/modules/organization/model';
+	import { appSession } from '$lib/platform/auth/app-session.svelte';
+	import { viewerAccess } from '$lib/platform/auth/viewer-role';
 	import { sessionFor } from '$lib/modules/organization/session';
 	import type { Connection, OrgSnapshot } from '$lib/proto';
 
@@ -45,6 +47,7 @@
 	} catch {
 		shellData = undefined;
 	}
+	const access = $derived(viewerAccess(appSession.state, organizationId, shellData?.snapshot));
 	let menuOpen = $state(false);
 	let trigger = $state<HTMLButtonElement | null>(null);
 	let snapshot = $state.raw<OrgSnapshot | undefined>();
@@ -227,16 +230,22 @@
 				<DropdownMenu.Item class={itemClass} onSelect={() => startOrgFlow('message')}
 					>Message</DropdownMenu.Item
 				>
-				<DropdownMenu.Separator class="bg-surface-overlay" />
+				{#if access.canHire() || access.canAddPerson}
+					<DropdownMenu.Separator class="bg-surface-overlay" />
+				{/if}
 				<!-- Hire is a page of its own (our-org-in-the-app §7): opening it moves focus to its heading. -->
-				<DropdownMenu.Item
-					class={itemClass}
-					onSelect={() => goto(resolve(hireUrl() as '/')).then(focusDestinationHeading)}
-					>Hire an agent</DropdownMenu.Item
-				>
-				<DropdownMenu.Item class={itemClass} onSelect={() => startOrgFlow('person')}
-					>Add a person</DropdownMenu.Item
-				>
+				{#if access.canHire()}
+					<DropdownMenu.Item
+						class={itemClass}
+						onSelect={() => goto(resolve(hireUrl() as '/')).then(focusDestinationHeading)}
+						>Hire an agent</DropdownMenu.Item
+					>
+				{/if}
+				{#if access.canAddPerson}
+					<DropdownMenu.Item class={itemClass} onSelect={() => startOrgFlow('person')}
+						>Add a person</DropdownMenu.Item
+					>
+				{/if}
 			</DropdownMenu.Content>
 		</DropdownMenu.Root>
 	</Tooltip.Provider>
