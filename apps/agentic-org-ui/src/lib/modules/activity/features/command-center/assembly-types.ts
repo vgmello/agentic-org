@@ -15,6 +15,8 @@ export interface AssemblyChip {
 	stage: AssemblyStage;
 	href: string;
 	agentFirstName?: string;
+	/** Checklist done/total as a whole percent; absent without a checklist. */
+	progressPct?: number;
 	inboxId?: string;
 	tooltip: string;
 }
