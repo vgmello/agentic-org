@@ -94,7 +94,7 @@ export function titleOf(c: Conversation, ctx: ChatContext, viewer: string): stri
 export { PRESENCE_WORD };
 
 /** The state with the office's live presence words over the copy's (a real copy carries none). */
-export const withPresence = (
+export const withChatPresence = (
 	s: ChatState,
 	words: Readonly<Record<string, Presence>>
 ): ChatState => ({
