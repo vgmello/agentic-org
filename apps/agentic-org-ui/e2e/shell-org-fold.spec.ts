@@ -43,6 +43,19 @@ test('landing on an Organization page opens the nav for that visit only', async 
 	await expect(toggle).toHaveAttribute('aria-expanded', 'false');
 });
 
+test('navigating in-app to an Organization page reveals its link', async ({ page }) => {
+	await page.setViewportSize({ width: 1280, height: 800 });
+	await visit(page, '/home');
+	const teams = nav(page).getByRole('link', { name: 'Teams' });
+	await expect(teams).toBeHidden();
+	await page.keyboard.press('ControlOrMeta+k');
+	const dialog = page.getByRole('dialog', { name: 'Command palette' });
+	await dialog.getByRole('combobox').fill('Teams');
+	await page.keyboard.press('Enter');
+	await expect(page).toHaveURL(/\/teams$/);
+	await expect(teams).toBeVisible();
+});
+
 test('the Tess shortcut stays visible in the sidebar footer on a short window', async ({
 	page
 }) => {

@@ -2,14 +2,14 @@ import { describe, expect, it } from 'vitest';
 import { navFold } from './nav-fold.svelte';
 
 function setup(saved: boolean, landed: boolean) {
-	const store = { open: saved, saves: 0 };
+	const store = { open: saved, saves: 0, onSection: landed };
 	const fold = navFold(
 		() => store.open,
 		() => {
 			store.open = !store.open;
 			store.saves++;
 		},
-		landed
+		() => store.onSection
 	);
 	return { store, fold };
 }
@@ -25,9 +25,28 @@ describe('navFold', () => {
 	it('opens for the visit without saving when landing on the section', () => {
 		const { store, fold } = setup(false, true);
 		expect([fold.shown, store.saves]).toEqual([true, 0]);
+	});
+
+	it('opens when navigating into the section and returns to the saved state on leaving', () => {
+		const { store, fold } = setup(false, false);
+		expect(fold.shown).toBe(false);
+		store.onSection = true;
+		expect([fold.shown, store.saves]).toEqual([true, 0]);
+		store.onSection = false;
+		expect([fold.shown, store.saves]).toEqual([false, 0]);
+	});
+
+	it('saves a toggle on the section and keeps it until the person leaves', () => {
+		const { store, fold } = setup(false, true);
 		fold.toggle();
 		expect([fold.shown, store.open, store.saves]).toEqual([false, false, 0]);
 		fold.toggle();
-		expect([fold.shown, store.saves]).toEqual([true, 1]);
+		expect([fold.shown, store.open, store.saves]).toEqual([true, true, 1]);
+		fold.toggle();
+		expect([fold.shown, store.open, store.saves]).toEqual([false, false, 2]);
+		store.onSection = false;
+		expect(fold.shown).toBe(false);
+		store.onSection = true;
+		expect(fold.shown).toBe(true);
 	});
 });
