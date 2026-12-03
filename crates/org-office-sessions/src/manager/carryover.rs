@@ -147,6 +147,7 @@ impl SessionManager {
         let staged = self
             .store
             .append_carryover_part(emp_id, params.offset, params.part.as_bytes())
+            .inspect_err(|_| self.store.discard_carryover_part(emp_id))
             .map_err(|e| match e.kind() {
                 std::io::ErrorKind::InvalidInput => ApiError::new(
                     ErrorCode::Conflict,

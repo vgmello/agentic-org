@@ -105,7 +105,19 @@ fn run_with_defaults(
     let mut transport = open_channel(target.explicit_instance(), target.explicit_office())?;
     let (document, result) = fetch_document(&mut transport, &member, max_bytes)?;
     let Some(out) = args.out else {
-        ctx.out(&document)?;
+        if ctx.modes().json {
+            let doc = serde_json::json!({
+                "document": document,
+                "bytes": document.len(),
+                "digest": result.digest,
+                "turns": result.turns,
+                "dropped_turns": result.dropped_turns,
+                "format": result.format,
+            });
+            ctx.out(&format!("{doc}\n"))?;
+        } else {
+            ctx.out(&document)?;
+        }
         return Ok(());
     };
     org_platform::fs::write_owner_only_file(&out, document.as_bytes())

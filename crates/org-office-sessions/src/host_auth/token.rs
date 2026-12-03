@@ -22,14 +22,7 @@ pub(crate) fn is_oauth_expiring(expires_at_ms: Option<u64>, now_ms: u64) -> bool
 
 /// Non-reversible 16-hex SHA-256 digest of `bytes`.
 pub(crate) fn hex_short_sha256(bytes: &[u8]) -> String {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let digest = ring::digest::digest(&ring::digest::SHA256, bytes);
-    let mut out = String::with_capacity(16);
-    for &b in &digest.as_ref()[..8] {
-        out.push(HEX[(b >> 4) as usize] as char);
-        out.push(HEX[(b & 0x0f) as usize] as char);
-    }
-    out
+    crate::hex(&ring::digest::digest(&ring::digest::SHA256, bytes).as_ref()[..8])
 }
 
 /// Non-reversible 16-hex SHA-256 fingerprint of an OAuth access token (never plaintext).

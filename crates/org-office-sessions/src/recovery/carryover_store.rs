@@ -15,6 +15,9 @@ use super::{ensure_owner_dirs_synced, write_atomic_json, SessionStore};
 
 /// Largest record read: the document (sanitized, so at most twice its size escaped) and a few
 /// short fields.
+/// A staged import untouched this long was abandoned.
+const STAGED_PART_TTL: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+
 const MAX_RECORD_BYTES: u64 = 2 * MAX_CARRYOVER_BYTES as u64 + 64 * 1024;
 
 /// A redacted, sanitized document and the office-verified sender who imported it.
@@ -59,6 +62,7 @@ impl SessionStore {
         employee_id: &str,
     ) -> io::Result<Option<(CarryoverRecord, String)>> {
         let mut delivered = self.delivered();
+        self.discard_abandoned_carryover_part(employee_id);
         let Some(record) = self.read_carryover(employee_id)? else {
             return Ok(None);
         };
@@ -158,6 +162,26 @@ impl SessionStore {
         file.seek(SeekFrom::Start(offset))?;
         file.write_all(part)?;
         Ok(total)
+    }
+
+    /// Removes a staged import nobody finished within [`STAGED_PART_TTL`].
+    fn discard_abandoned_carryover_part(&self, employee_id: &str) {
+        let Ok(path) = self.carryover_part_path(employee_id) else {
+            return;
+        };
+        let abandoned = fs::symlink_metadata(&path)
+            .and_then(|m| m.modified())
+            .is_ok_and(|at| at.elapsed().is_ok_and(|age| age > STAGED_PART_TTL));
+        if abandoned {
+            let _ = fs::remove_file(path);
+        }
+    }
+
+    /// Removes the staged import document, after a refused part.
+    pub fn discard_carryover_part(&self, employee_id: &str) {
+        if let Ok(path) = self.carryover_part_path(employee_id) {
+            let _ = fs::remove_file(path);
+        }
     }
 
     /// Reads and removes the staged import document.

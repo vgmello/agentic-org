@@ -127,11 +127,7 @@ pub(crate) fn random_hex(num_bytes: usize) -> Result<String, EnrollmentVaultErro
     SystemRandom::new()
         .fill(&mut bytes)
         .map_err(|_| EnrollmentVaultError::Crypto("system entropy unavailable".into()))?;
-    let mut out = String::with_capacity(num_bytes * 2);
-    for b in bytes {
-        out.push_str(&format!("{b:02x}"));
-    }
-    Ok(out)
+    Ok(crate::hex(&bytes))
 }
 
 pub(crate) fn now_ms() -> u64 {
