@@ -25,7 +25,7 @@ export const PRESENCE_WORD: Record<PresenceId, string> = {
 	unknown: 'Status unknown'
 };
 
-export type PresenceTone = 'accent' | 'ok' | 'warn' | 'muted';
+export type PresenceTone = 'accent' | 'ok' | 'warn' | 'bad' | 'muted';
 
 /** The one colour per presence word. Every surface (badge, avatar dot, orb rail, person panel) reads this. */
 export const PRESENCE_TONE: Record<PresenceId, PresenceTone> = {
@@ -33,8 +33,8 @@ export const PRESENCE_TONE: Record<PresenceId, PresenceTone> = {
 	with_you: 'accent',
 	working: 'accent',
 	waiting_answer: 'warn',
-	paused: 'warn',
-	unable_to_run: 'warn',
+	paused: 'muted',
+	unable_to_run: 'bad',
 	available: 'ok',
 	offline: 'muted',
 	unknown: 'muted'
@@ -45,6 +45,7 @@ export const PRESENCE_TONE_VAR: Record<PresenceTone, string> = {
 	accent: 'var(--tone-accent)',
 	ok: 'var(--tone-ok)',
 	warn: 'var(--tone-warn)',
+	bad: 'var(--tone-bad)',
 	muted: 'var(--fg-muted)'
 };
 

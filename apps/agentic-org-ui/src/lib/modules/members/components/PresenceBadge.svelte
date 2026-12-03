@@ -15,6 +15,7 @@
 		'bg-[var(--tone-accent-bg)] text-[var(--tone-accent-ink)] shadow-[inset_0_0_0_1px_var(--tone-accent-ring)]';
 	const pill = {
 		warn: 't-amber',
+		bad: 't-red',
 		accent: accentPill,
 		ok: 't-green',
 		muted: 'bg-quiet/10 text-fg-secondary ring-quiet/20'

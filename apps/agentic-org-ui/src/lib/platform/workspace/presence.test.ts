@@ -55,7 +55,9 @@ describe('presence colours', () => {
 	it('maps the core words to the semantic tokens', () => {
 		expect(presenceColor('working')).toBe('var(--tone-accent)');
 		expect(presenceColor('available')).toBe('var(--tone-ok)');
-		expect(presenceColor('paused')).toBe('var(--tone-warn)');
+		expect(presenceColor('waiting_answer')).toBe('var(--tone-warn)');
+		expect(presenceColor('unable_to_run')).toBe('var(--tone-bad)');
+		expect(presenceColor('paused')).toBe('var(--fg-muted)');
 		expect(presenceColor('offline')).toBe('var(--fg-muted)');
 		expect(presenceColor('unknown')).toBe('var(--fg-muted)');
 	});

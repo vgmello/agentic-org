@@ -1,4 +1,4 @@
-export type PersonPanelPresenceTone = 'ok' | 'warn' | 'accent' | 'muted';
+export type PersonPanelPresenceTone = 'ok' | 'warn' | 'bad' | 'accent' | 'muted';
 
 export interface PersonPanelWorkItem {
 	id: string;
