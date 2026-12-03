@@ -76,7 +76,10 @@ pub(super) fn apply_outputs(
             org_agent_runtime::Output::Write(line) => loop_state.outbox.push(Pending::Line(line)),
             org_agent_runtime::Output::CloseStdin => loop_state.outbox.push(Pending::Close),
             org_agent_runtime::Output::Event(event @ SessionEvent::MidTurnDelivered { .. }) => {
+                // Settle it now unless bytes before it are still unwritten, so later events
+                // in this batch (an ACP `TurnEnded`) never run ahead of it.
                 loop_state.outbox.push(Pending::Delivered(event));
+                flush_outbox(stdin, ctx, loop_state, session);
             }
             org_agent_runtime::Output::Event(event) => {
                 follow_up.extend(apply_event(event, ctx, loop_state));

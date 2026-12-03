@@ -153,3 +153,34 @@ fn a_carryover_whose_opening_turn_fails_to_write_is_kept() {
     assert!(store.has_carryover("emp-1"));
     assert!(!delivered_recorded(dir.path()));
 }
+
+#[test]
+fn a_delivery_with_nothing_pending_settles_before_later_events_in_its_batch() {
+    let dir = tempfile::tempdir().unwrap();
+    let spawned = spawn_sh(dir.path(), "cat > /dev/null");
+    let mut stdin = spawned.stdin.clone();
+    let ctx = test_pump_ctx(dir.path(), None, None);
+    let mut loop_state = super::PumpLoopState::new(false);
+    let mut session: Box<dyn Session> = Box::new(OneLineSession);
+    super::apply_outputs(
+        vec![
+            Output::Event(SessionEvent::MidTurnDelivered {
+                delivery_id: "d-big".into(),
+            }),
+            Output::Event(SessionEvent::AssistantText {
+                message_id: None,
+                text: "after-delivery".into(),
+            }),
+        ],
+        &mut stdin,
+        &ctx,
+        &mut loop_state,
+        &mut session,
+    );
+    let history = std::fs::read_to_string(ctx.store.history_path("emp-1").unwrap()).unwrap();
+    let delivered = history.find("d-big").expect("delivery recorded");
+    assert!(
+        delivered < history.find("after-delivery").unwrap(),
+        "{history}"
+    );
+}
