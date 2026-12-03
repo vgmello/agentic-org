@@ -473,6 +473,7 @@
 				"shot.spec.ts",
 				"member-profile.spec.ts",
 				"member-presence.spec.ts",
+				"member-chrome.spec.ts",
 				"external-auth.spec.ts",
 				"tool-approvals.spec.ts",
 				"roles.spec.ts",
