@@ -35,6 +35,9 @@ pub(super) const CUES: &[CommandCue] = &[
 ];
 
 /// Local checks an agent must report before a code review opens.
+/// `--checks` value declaring the Rust checks do not apply (non-Rust repo).
+const NOT_APPLICABLE: &str = "n/a";
+
 const REQUIRED_CHECKS: [&str; 2] = ["fmt", "clippy"];
 
 pub(super) fn write_review_request<T: OfficeTransport + ?Sized>(
@@ -50,18 +53,24 @@ pub(super) fn write_review_request<T: OfficeTransport + ?Sized>(
     let (session_mode, _) = parse_session_mode(i)?;
     let routing = parse_routing(i, false)?;
     let mut body_markdown = opt_string(i, "body").unwrap_or_default();
-    if target_kind == ReviewTargetKind::Code {
+    if target_kind == ReviewTargetKind::Code && transport.is_agent_session() {
         let checks = opt_str_list(i, "checks").unwrap_or_default();
-        if let Some(missing) = REQUIRED_CHECKS
-            .iter()
-            .find(|c| !checks.iter().any(|x| x == *c))
-        {
-            return Err(invalid(
-                format!("code review request is missing the `{missing}` check."),
-                "Run cargo fmt --check and cargo clippy, then pass --checks fmt --checks clippy.",
-            ));
+        // `n/a` declares the repo is not Rust, so the Rust checks do not apply.
+        if !checks.iter().any(|c| c == NOT_APPLICABLE) {
+            if let Some(missing) = REQUIRED_CHECKS
+                .iter()
+                .find(|c| !checks.iter().any(|x| x == *c))
+            {
+                return Err(invalid(
+                    format!("code review request is missing the `{missing}` check."),
+                    "Run cargo fmt --check and cargo clippy, then pass --checks fmt --checks clippy (--checks n/a for a non-Rust repo).",
+                ));
+            }
         }
-        body_markdown.push_str(&format!("\n\nChecks passed: {}", checks.join(", ")));
+        if !body_markdown.is_empty() {
+            body_markdown.push_str("\n\n");
+        }
+        body_markdown.push_str(&format!("Checks passed: {}", checks.join(", ")));
     }
     let params = ReviewRequestParams {
         command_id,
