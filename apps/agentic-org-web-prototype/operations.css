@@ -813,7 +813,7 @@ html[data-theme="report-dark"] {
 }
 .stc-menu button:hover, .stc-menu button:focus-visible { background: var(--stc-chip-hover); }
 .stc-menu button[aria-checked="true"] { background: var(--tone-accent-soft, var(--stc-chip-hover)); color: var(--white); }
-.stc-menu .menu-h { padding: 6px 8px 3px; font-size: var(--fs-xs); text-transform: uppercase; letter-spacing: .04em; color: var(--gray-400); }
+.stc-menu .menu-h { padding: 6px 8px 4px; font-size: var(--fs-xs); font-weight: 500; color: var(--gray-400); }
 .stc-menu hr { border: 0; height: 1px; background: var(--stc-line); margin: 5px 2px; }
 
 .stc-m-name { font-weight: 500; }
@@ -1612,12 +1612,10 @@ html[data-theme^="graphite"]:has(.triage-workspace) .notif-inbox-item .notif-row
 .notif-body { flex: 1 1 auto; overflow-y: auto; padding: 6px 0; }
 .notif-sec + .notif-sec { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 4px; }
 .notif-sec-hd {
-  padding: 6px 14px 4px;
+  padding: 8px 16px 4px;
   color: var(--gray-400);
   font-size: var(--fs-xs);
-  font-weight: 600;
-  letter-spacing: .06em;
-  text-transform: uppercase;
+  font-weight: 500;
 }
 .notif-list { display: grid; }
 .notif-job-row, .notif-row {
@@ -1931,9 +1929,7 @@ html[data-theme^="graphite"] .tess-panel .tess-return-btn.is-ready {
   margin: 0 0 8px;
   color: var(--gray-400);
   font-size: var(--fs-xs);
-  font-weight: 600;
-  letter-spacing: .06em;
-  text-transform: uppercase;
+  font-weight: 500;
 }
 .kbd-help-grp dl { display: grid; gap: 7px; margin: 0; }
 .kbd-help-row {
@@ -2158,7 +2154,7 @@ html[data-theme="report"] .tess-return-btn.is-ready:hover { background: var(--to
   background: var(--tone-accent-soft, var(--hover));
 }
 .work-draft-banner-copy { flex: 1 1 240px; min-width: 0; display: grid; gap: 3px; }
-.work-draft-eyebrow { display: inline-flex; align-items: center; gap: 6px; margin: 0; color: var(--tone-accent-ink); font-size: var(--fs-xs); font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+.work-draft-eyebrow { display: inline-flex; align-items: center; gap: 6px; margin: 0; color: var(--tone-accent-ink); font-size: var(--fs-xs); font-weight: 500; }
 .work-draft-note { margin: 0; color: var(--gray-300); font-size: var(--fs-sm); line-height: 1.45; }
 .work-materialized-stamp {
   display: inline-flex;
@@ -2547,11 +2543,9 @@ html[data-theme^="report"] .triage-queue {
 .recommendation > .ic,
 .recommendation-label { color: var(--recommendation-ink); }
 .recommendation-label {
-  margin-bottom: 3px;
+  margin-bottom: 4px;
   font-size: var(--fs-xs);
   font-weight: 600;
-  letter-spacing: .04em;
-  text-transform: uppercase;
 }
 .triage-fields { display: grid; gap: 10px 16px; }
 .triage-fields > div { display: grid; min-width: 0; align-content: start; gap: 2px; }

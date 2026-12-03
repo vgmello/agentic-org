@@ -14,7 +14,7 @@
 .proc-show > select.field { min-width: 12rem; max-width: 100%; }
 
 /* Context: the definition line, the lead, the resolution chain and the development process line */
-.proc-context { display: grid; gap: 8px; padding: 14px var(--gutter) 4px; max-width: 64rem; }
+.proc-context { display: grid; gap: 8px; padding: 16px var(--gutter) 8px; max-width: 64rem; }
 .proc-context .proc-define, .proc-context .proc-devline, .proc-panel-body .proc-devline {
   display: flex; align-items: flex-start; gap: 8px; margin: 0; color: var(--gray-300); font-size: var(--fs-sm); line-height: 1.5;
 }
@@ -27,8 +27,8 @@
 .proc-context .proc-devline { padding: 8px 12px; border-radius: var(--radius-md); box-shadow: inset 0 0 0 1px var(--line2); }
 
 /* Groups and rows */
-.proc-results.plan-results > .proc-group { margin: 12px var(--gutter) 0; }
-.proc-results.plan-results > .proc-group + .proc-group { margin-top: 20px; }
+.proc-results.plan-results > .proc-group { margin: 16px var(--gutter) 0; }
+.proc-results.plan-results > .proc-group + .proc-group { margin-top: 24px; }
 .proc-group .work-group-title { display: flex; align-items: center; gap: 8px; }
 .proc-group .work-group-title > .ic { color: var(--gray-400); }
 .proc-group .doc-sec-path { margin-inline-start: auto; font-weight: 400; }

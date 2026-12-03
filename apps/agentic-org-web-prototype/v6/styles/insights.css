@@ -5,9 +5,9 @@
 :is(.project-insights, .team-overview, .org-insights) {
   container: insights / inline-size;
   display: grid;
-  gap: 14px;
+  gap: 16px;
   min-width: 0;
-  padding: 18px var(--gutter) 32px;
+  padding: 20px var(--gutter) 32px;
   color: var(--white);
   --chart-plot-h: 160px;
   --chart-accent: var(--tone-accent);
@@ -75,15 +75,15 @@ html[data-theme="cozy"] :is(.project-insights, .team-overview, .org-insights, .o
 .insight-card,
 .insight-actions > a {
   min-width: 0;
-  padding: 14px;
+  padding: 16px;
   border: 1px solid var(--line2);
   border-radius: var(--radius-md);
   background: var(--hover);
 }
 /* Figures read like the project Overview cards: quiet label, a large value, a short note with the change */
-.insight-kpis > div { display: flex; flex-direction: column; gap: 6px; padding: 14px 16px; }
+.insight-kpis > div { display: flex; flex-direction: column; gap: 8px; padding: 16px; }
 .insight-kpis dt { color: var(--insight-muted); font-size: var(--fs-sm); }
-.insight-kpis dd { font-size: 1.625rem; line-height: 1.1; font-weight: 500; overflow-wrap: anywhere; }
+.insight-kpis dd { font-size: 1.625rem; line-height: 1.1; font-weight: 500; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .insight-kpis .insight-kpi-sub { margin-block-start: -2px; color: var(--insight-muted); font-size: var(--fs-xs); line-height: 1.4; }
 .insight-kpis .insight-kpi-note { margin-block-start: auto; color: var(--insight-muted); font-size: var(--fs-xs); line-height: 1.4; font-weight: 500; }
 .insight-delta { font-weight: 600; font-variant-numeric: tabular-nums; color: var(--gray-300); }
@@ -178,8 +178,8 @@ html[data-theme="cozy"] :is(.project-insights, .team-overview, .org-insights, .o
 .ichart-hit:focus-visible::before { background: var(--hover); }
 .ichart-hit:focus-visible { outline-offset: -2px; }
 .ichart-bars { position: relative; z-index: 1; display: flex; flex-direction: column-reverse; gap: 2px; width: min(24px, 64%); }
-.ichart-bars i { height: calc(var(--v) * var(--chart-plot-h)); min-height: 2px; background: linear-gradient(to bottom, var(--mark), color-mix(in srgb, var(--mark) 55%, transparent)); }
-.ichart-hit:is(:hover, :focus-visible) .ichart-bars i { background: var(--mark); }
+.ichart-bars i { height: calc(var(--v) * var(--chart-plot-h)); min-height: 2px; background: var(--mark); opacity: .82; transition: opacity .14s ease; }
+.ichart-hit:is(:hover, :focus-visible) .ichart-bars i { background: var(--mark); opacity: 1; }
 .ichart-bars i + i { height: max(2px, calc(var(--v) * var(--chart-plot-h) - 2px)); }
 .ichart-bars i:last-child { border-radius: 4px 4px 0 0; }
 .ichart-x {
@@ -320,7 +320,7 @@ html[data-theme="cozy"] :is(.project-insights, .team-overview, .org-insights, .o
 }
 
 /* Horizontal bars: gradient toward the tip, rounded ends */
-.ibars-bar i { background: linear-gradient(to right, color-mix(in srgb, var(--mark) 55%, transparent), var(--mark)); border-radius: 999px; }
+.ibars-bar i { background: var(--mark); opacity: .88; border-radius: 999px; }
 
 /* Graphite themes keep a monochrome UI, but charts get colour so series are easy to tell apart:
    indigo for the main series, teal for the second; the average line stays ink. */
