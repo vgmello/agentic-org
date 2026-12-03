@@ -190,7 +190,18 @@ pub(crate) fn rebuild_with<E: Engine>(
         report.files = 0;
         report.skipped.clear();
         for prefix in prefixes {
-            for path in files.walk_excluding(prefix, &projectors.excluded)? {
+            let mut strays = Vec::new();
+            // Under `local/` only: elsewhere an unexpected name may be data a newer version wrote.
+            let collect = (prefix.tree() == Tree::Local).then_some(&mut strays);
+            let paths = files.walk_excluding(prefix, &projectors.excluded, collect)?;
+            for (parent, name) in strays {
+                eprintln!("org-store: warning: the rebuild skipped {parent}/{name:?}: a dot-entry under local/ that no family owns");
+                report.skipped.push(ProjectionError::skippable(
+                    &parent,
+                    format!("left out {name:?}: a dot-entry under local/ that no family owns"),
+                ));
+            }
+            for path in paths {
                 if stray_dot_entry(&path) && projectors.owned(&path).is_err() {
                     eprintln!("org-store: warning: the rebuild skipped {path}: a dot-entry under local/ that no family owns");
                     continue;

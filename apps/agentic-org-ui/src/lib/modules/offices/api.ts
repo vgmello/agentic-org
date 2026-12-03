@@ -7,7 +7,7 @@ import type { AddProgress, Issued, OfficesOverview } from './types';
 /** The office flows beyond the connected office: add, approve, remove, rename, place and the outboxes. */
 export interface OfficesApi {
 	/** Whether this build can perform the call; a control for one that cannot is not shown. Absent: all can. */
-	supports?(method: 'addOnInstance' | 'invite' | 'removeOffice'): boolean;
+	supports?(method: 'addOnInstance' | 'invite' | 'removeOffice' | 'rename'): boolean;
 	overview(organizationId: string, signal?: AbortSignal): Promise<OfficesOverview>;
 
 	/** Approves a join with the check code typed at HQ. Rejects `code_mismatch` (with `triesLeft`) or `join_cancelled`. */
@@ -51,7 +51,7 @@ const gatewayOfficeRemoveApi = createHttpOfficeRemoveApi({
 // closed when signed out. Remaining office management mutations stay unavailable until their web
 // routes are wired. Under `bun run dev:mock`, e2e/fakes/modules/offices.ts stands in.
 export const officesApi: OfficesApi = {
-	// Invite needs the HQ addresses the route requires and the UI has no source for; remove is served.
+	// Invite needs the HQ addresses the route requires and the UI has no source for; remove is served; rename has no route yet.
 	supports: (method) => method === 'removeOffice',
 	overview: (organizationId, signal) =>
 		signedInSession()

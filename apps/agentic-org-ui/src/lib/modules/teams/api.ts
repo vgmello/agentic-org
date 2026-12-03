@@ -42,7 +42,12 @@ export interface TeamsApi {
 	 * so the form shows it on the Handle field.
 	 */
 	addPerson(organizationId: string, person: NewTeamPerson): Promise<{ memberId: string }>;
+	/** Whether the office can perform this edit; absent means every edit (the mock). */
+	supports?(op: 'archive'): boolean;
 }
+
+/** The team edits the browser gateway has no route for yet: the one place the Teams UI learns of them. */
+const GATEWAY_UNSUPPORTED = new Set<string>(['archive']);
 
 function signedInSession() {
 	return appSession.state.kind === 'signed-in' ? appSession.state.session : undefined;
@@ -72,6 +77,7 @@ export const teamsApi: TeamsApi = Object.freeze<TeamsApi>({
 		signedInSession() ? gatewayTeamsApi.activity(orgId, teamId, signal) : unavailableCall(),
 	conversations: (orgId, teamId, signal) =>
 		signedInSession() ? gatewayTeamsApi.conversations(orgId, teamId, signal) : unavailableCall(),
+	supports: (op) => !GATEWAY_UNSUPPORTED.has(op),
 	archive: unavailableCall,
 	delete: (orgId, teamId) =>
 		signedInSession() ? gatewayTeamsApi.delete(orgId, teamId) : unavailableCall(),

@@ -21,7 +21,8 @@ test('ProcessSelect notes when development processes are unsupported in this ver
 			organizationId: 'org-1',
 			projectId: null,
 			value: '',
-			catalogueResource
+			catalogueResource,
+			offered: true
 		}
 	});
 	expect(body).toContain("Development processes aren't available in this version");

@@ -145,6 +145,11 @@ fn start(f: &Fixture, text: &str) -> String {
         .unwrap()
         .unwrap()
         .objective;
+    // The pump deletes the carry-over once the opening turn is fully written to the runtime.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while f.manager.store().has_carryover(&f.agent) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
     let _ = f.manager.stop_session(&f.agent, "next");
     objective
 }

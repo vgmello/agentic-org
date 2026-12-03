@@ -162,9 +162,9 @@
 	let renewingId = $state<string | undefined>();
 
 	const shellData = maybeShellData();
-	// Unknown until the snapshot loads (or if it fails): offer the owner's controls; the office refuses a non-owner.
+	// Owner-only controls fail closed: no snapshot, no owner (as `isOwner`).
 	const owner = $derived(
-		!shellData?.snapshot || viewerAccess(appSession.state, orgId, shellData.snapshot).owner
+		!!shellData?.snapshot && viewerAccess(appSession.state, orgId, shellData.snapshot).owner
 	);
 	const canAddOnInstance = $derived(overview?.viewer.isAdministrator ?? false);
 	// Add office is offered only when this build can perform one of its two ways.
