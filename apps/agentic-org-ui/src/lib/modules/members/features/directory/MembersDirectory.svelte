@@ -94,7 +94,10 @@
 	/** The row tinted for two seconds after it appeared. */
 	let justAdded = $state<string | undefined>();
 	const presenceWords = $derived(memberPresence.words(organizationId));
-	const rows = $derived((members.data ?? []).map((m) => livePresence(m, presenceWords)));
+	const presenceTasks = $derived(memberPresence.tasks(organizationId));
+	const rows = $derived(
+		(members.data ?? []).map((m) => livePresence(m, presenceWords, presenceTasks))
+	);
 	const view = $derived(directoryView(rows, filter));
 	const workforce = $derived.by(() => {
 		const currentAll = rows.filter((r) => r.status !== 'inactive');
@@ -118,8 +121,13 @@
 	// When the list itself is at least 56rem wide the facts line up in columns: avatar · member · home team · working on
 	// · presence. It is a container query in rem, so a narrow window or 200% text keeps the stacked rows. Rows are
 	// subgrids of one grid, sharing the header's tracks; the presence pill wraps inside its 14rem.
-	const GRID =
-		'@min-[56rem]:grid @min-[56rem]:grid-cols-[auto_minmax(0,1.6fr)_minmax(0,1fr)_minmax(0,1.3fr)_fit-content(14rem)] @min-[56rem]:gap-x-5';
+	// The Working on track collapses when no current row has a current task.
+	const showWorking = $derived(view.current.some((m) => m.currentTaskKey));
+	const GRID = $derived(
+		showWorking
+			? '@min-[56rem]:grid @min-[56rem]:grid-cols-[auto_minmax(0,1.6fr)_minmax(0,1fr)_minmax(0,1.3fr)_fit-content(14rem)] @min-[56rem]:gap-x-5'
+			: '@min-[56rem]:grid @min-[56rem]:grid-cols-[auto_minmax(0,1.6fr)_minmax(0,1fr)_0_fit-content(14rem)] @min-[56rem]:gap-x-5'
+	);
 	const SUBGRID = '@min-[56rem]:col-span-full @min-[56rem]:grid @min-[56rem]:grid-cols-subgrid';
 
 	// The new row is focused and highlighted when the data first shows it, whichever read brings it: a later read
@@ -322,9 +330,9 @@
 						aria-hidden="true"
 						class="hidden border-b border-line px-4 py-3 text-xs/5 font-semibold tracking-wider text-fg-muted uppercase min-[640px]:px-6 {SUBGRID}"
 					>
-						<span class="col-span-2">Member</span><span>Home team</span><span>Working on</span><span
-							>Presence</span
-						>
+						<span class="col-span-2">Member</span><span>Home team</span><span
+							>{showWorking ? 'Working on' : ''}</span
+						><span>Presence</span>
 					</div>
 					<ul role="list" class="divide-y divide-line-subtle {SUBGRID}" aria-label="Members">
 						{#each view.current as member (member.id)}

@@ -342,7 +342,11 @@
 			>
 		{/snippet}
 		{#snippet children(found)}
-			{@const p = livePresence(found!, memberPresence.words(organizationId))}
+			{@const p = livePresence(
+				found!,
+				memberPresence.words(organizationId),
+				memberPresence.tasks(organizationId)
+			)}
 			<ProfileHeader
 				profile={p}
 				{record}
