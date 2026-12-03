@@ -341,4 +341,31 @@ describe('createHttpMembersApi', () => {
 		aborted.abort();
 		await expect(api.profile(ORG, SAM, aborted.signal)).rejects.toThrow();
 	});
+
+	it('reads the agent session only for agents, never for a person', async () => {
+		const AGENT = '0193a5c0-0000-7000-8000-000000000007';
+		const snapshot: OrgSnapshot = {
+			...SNAPSHOT,
+			members: [
+				...SNAPSHOT.members,
+				{ id: AGENT, kind: 'agent', name: 'Bot', handle: 'bot', home_team_id: TEAM_A, version: 1 }
+			]
+		};
+		const read = vi.fn(async (_path: string) => ({
+			status: 200,
+			body: { result: { entries: [], organizations: [], offices: [] } }
+		}));
+		const api = createHttpMembersApi({
+			http: { read, submit: vi.fn() },
+			orgApi: { view: vi.fn().mockResolvedValue({ snapshot, sample: false }), command: vi.fn() },
+			session: () => ({ accountAdmin: true })
+		});
+		const sessionCalls = () =>
+			read.mock.calls.filter(([path]) => String(path).endsWith('/session')).length;
+
+		await api.profile(ORG, SAM);
+		expect(sessionCalls()).toBe(0);
+		await api.profile(ORG, AGENT);
+		expect(sessionCalls()).toBe(1);
+	});
 });

@@ -167,14 +167,19 @@ export function createHttpMembersApi({
 		memberId: string,
 		signal?: AbortSignal
 	): Promise<MemberProfile> {
-		// The session read runs alongside the rest; a person's fails and is ignored.
+		// The session read runs alongside the rest, but only for agents (a person has no session).
+		const view = orgApi.view(organizationId, signal);
 		const [{ snapshot }, accessById, org, workRows, officeNames, agentStatus] = await Promise.all([
-			orgApi.view(organizationId, signal),
+			view,
 			readAccessMap(organizationId, signal),
 			readOrgView(organizationId, signal),
 			safeWorkRows(organizationId, signal),
 			readOfficeNames(organizationId, signal),
-			readAgentStatus(organizationId, memberId, signal)
+			view.then(({ snapshot }) =>
+				snapshot.members.find((m) => m.id === memberId)?.kind === 'agent'
+					? readAgentStatus(organizationId, memberId, signal)
+					: {}
+			)
 		]);
 		const member = snapshot.members.find((m) => m.id === memberId);
 		if (!member) {
