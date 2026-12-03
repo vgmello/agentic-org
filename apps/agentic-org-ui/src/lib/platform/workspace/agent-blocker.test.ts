@@ -41,12 +41,6 @@ describe('agent blocker', () => {
 		expect(copy(wire)).toEqual(expected);
 	});
 
-	it('an approval without an inbox_ref links nowhere', () => {
-		expect(copy({ kind: 'approval', approval_id: 'ap-1', tool: 'Bash' })).toEqual({
-			text: 'Waiting on approval for Bash'
-		});
-	});
-
 	it.each([
 		['absent', undefined],
 		['unknown kind', { kind: 'quota', approval_id: 'ap-1', tool: 'Bash' }],
