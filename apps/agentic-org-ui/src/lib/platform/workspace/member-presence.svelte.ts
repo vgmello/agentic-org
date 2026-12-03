@@ -1,4 +1,4 @@
-import { createSubscriber } from 'svelte/reactivity';
+import { createSubscriber, SvelteMap } from 'svelte/reactivity';
 import type { PresenceCards, PresenceId } from './presence';
 
 export interface PresenceFeedHandlers {
@@ -24,6 +24,9 @@ export class OrgPresence {
 	cards: Cards = NONE;
 	#list: AbortController | undefined;
 	#stop: (() => void) | undefined;
+	// Arrival order: each event takes the next number; a list remembers the number current when it started.
+	#clock = 0;
+	#eventAt = new SvelteMap<string, number>();
 
 	constructor(
 		private readonly organizationId: string,
@@ -35,6 +38,7 @@ export class OrgPresence {
 		const stop = this.api.subscribe(this.organizationId, {
 			changed: (id, presence, taskKey) => {
 				if (this.#stop !== stop) return;
+				this.#eventAt.set(id, ++this.#clock);
 				const words = { ...this.cards.words };
 				const tasks = { ...this.cards.tasks };
 				if (presence) words[id] = presence;
@@ -53,13 +57,30 @@ export class OrgPresence {
 	async #relist(): Promise<void> {
 		this.#list?.abort();
 		const request = (this.#list = new AbortController());
+		const startedAt = this.#clock;
 		let cards = NONE;
 		try {
 			cards = await this.api.list(this.organizationId, request.signal);
 		} catch {
 			// Unreadable presence claims nothing.
 		}
-		if (this.#list === request) this.#set(cards);
+		if (this.#list !== request) return;
+		// An event that arrived after this list started is newer than the list's snapshot: it keeps its member.
+		const words = { ...cards.words };
+		const tasks = { ...cards.tasks };
+		for (const [id, at] of this.#eventAt) {
+			if (at <= startedAt) {
+				this.#eventAt.delete(id);
+				continue;
+			}
+			const word = this.cards.words[id];
+			const task = this.cards.tasks[id];
+			if (word) words[id] = word;
+			else delete words[id];
+			if (task) tasks[id] = task;
+			else delete tasks[id];
+		}
+		this.#set({ words, tasks });
 	}
 
 	#set(cards: Cards): void {
@@ -72,6 +93,7 @@ export class OrgPresence {
 		this.#stop = undefined;
 		this.#list?.abort();
 		this.#list = undefined;
+		this.#eventAt.clear();
 		if (this.cards !== NONE) this.#set(NONE);
 	}
 }

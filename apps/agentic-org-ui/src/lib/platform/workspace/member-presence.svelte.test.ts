@@ -76,6 +76,27 @@ describe('OrgPresence', () => {
 		expect(org.cards.tasks).toEqual({ ana: 'T-A2' });
 	});
 
+	it("a list started before an event but resolved after it keeps that member's newer presence and task", async () => {
+		const f = fakeApi();
+		const org = new OrgPresence('org-1', f.api);
+		org.start();
+		await settle();
+		f.feed().changed('kai', 'needs_you', 'T-A9');
+		f.feed().changed('ana', undefined);
+		f.lists[0].resolve(
+			w({ kai: 'working', ana: 'available', bo: 'available' }, { kai: 'T-A1', ana: 'T-A3' })
+		);
+		await settle();
+		expect(org.cards.words).toEqual({ kai: 'needs_you', bo: 'available' });
+		expect(org.cards.tasks).toEqual({ kai: 'T-A9' });
+		// A later list is authoritative again for events that predate it.
+		f.feed().relist();
+		await settle();
+		f.lists[1].resolve(w({ kai: 'working' }, { kai: 'T-A1' }));
+		await settle();
+		expect(org.cards.words).toEqual({ kai: 'working' });
+	});
+
 	it('re-lists on resync, aborting the superseded list and ignoring its late answer', async () => {
 		const f = fakeApi();
 		const org = new OrgPresence('org-1', f.api);
