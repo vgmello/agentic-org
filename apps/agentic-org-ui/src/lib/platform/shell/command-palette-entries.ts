@@ -445,6 +445,8 @@ export function buildWorkspaceEntries(input: {
 
 export {
 	buildDynamicEntries,
+	buildPersonEntries,
 	computeCommandEntries,
-	entryMatchesQuery
+	entryMatchesQuery,
+	personMatchesQuery
 } from './command-palette-search';

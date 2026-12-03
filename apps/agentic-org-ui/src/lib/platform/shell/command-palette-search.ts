@@ -2,7 +2,7 @@
  * Dynamic entity indexing and query matching for the executive command palette.
  */
 import type { InboxItem } from '$lib/modules/inbox/types';
-import { nonOwners } from '$lib/modules/organization/model';
+import { isFormer, nonOwners } from '$lib/modules/organization/model';
 import type { OrgSnapshot, WorkItemSummary } from '$lib/proto';
 import type { CommandEntry } from './command-palette-entries';
 
@@ -72,6 +72,42 @@ export function buildDynamicEntries(
 	return out;
 }
 
+function fold(value: string): string {
+	return value
+		.normalize('NFKD')
+		.replace(/[\u0300-\u036f]/g, '')
+		.toLowerCase();
+}
+
+/** `@` lookup rows: people and agents the viewer can see in the directory snapshot; selecting one opens the DM. */
+export function buildPersonEntries(
+	snapshot: OrgSnapshot | undefined,
+	onOpenDm: (memberId: string) => void
+): CommandEntry[] {
+	if (!snapshot) return [];
+	return nonOwners(snapshot)
+		.filter((m) => !isFormer(m))
+		.map((m) => {
+			const handle = m.agent?.messaging_name;
+			return {
+				id: `dm-${m.id}`,
+				group: 'People',
+				tag: m.kind === 'agent' ? 'Agent' : 'Person',
+				icon: 'message',
+				label: m.name,
+				sub: handle ? `@${handle} · Message` : 'Message',
+				keywords: `${m.id} ${handle ?? ''} ${m.agent?.role ?? ''} ${m.agent?.title ?? ''}`,
+				action: () => onOpenDm(m.id)
+			} satisfies CommandEntry;
+		});
+}
+
+/** Match an `@` query (without the `@`) against name, handle, role and title, ignoring case and accents. */
+export function personMatchesQuery(entry: CommandEntry, q: string): boolean {
+	const needle = fold(q.replace(/^@/, ''));
+	return fold(`${entry.label} ${entry.keywords ?? ''}`).includes(needle);
+}
+
 export function entryMatchesQuery(entry: CommandEntry, q: string): boolean {
 	return (
 		entry.label.toLowerCase().includes(q) ||
@@ -87,6 +123,7 @@ export function computeCommandEntries(input: {
 	isChat: boolean;
 	modalOpen: boolean;
 	channelEntries: readonly CommandEntry[];
+	personEntries?: readonly CommandEntry[];
 	baseList: readonly CommandEntry[];
 	dynamicEntries: readonly CommandEntry[];
 	onOpenModalWithQuery: (q: string) => void;
@@ -98,6 +135,11 @@ export function computeCommandEntries(input: {
 		return cq
 			? input.channelEntries.filter((e) => entryMatchesQuery(e, cq))
 			: [...input.channelEntries];
+	}
+	if (trimmed.startsWith('@')) {
+		const pq = trimmed.slice(1).trim();
+		const people = input.personEntries ?? [];
+		return pq ? people.filter((e) => personMatchesQuery(e, pq)) : [...people];
 	}
 	const q = trimmed.toLowerCase();
 	if (!q) return [...input.baseList];

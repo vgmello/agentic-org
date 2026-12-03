@@ -13,6 +13,7 @@
 		buildChannelEntries,
 		buildDynamicEntries,
 		buildNavigateEntries,
+		buildPersonEntries,
 		buildWorkspaceEntries,
 		computeCommandEntries,
 		type CommandEntry
@@ -124,6 +125,7 @@
 	let modalMode = $state<'cmd' | 'ai'>('cmd');
 	let query = $state('');
 	const isChannelQuery = $derived(query.trimStart().startsWith('#'));
+	const isPersonQuery = $derived(query.trimStart().startsWith('@'));
 	let activeIdx = $state(0);
 	let activeEntryId = $state<string | undefined>(undefined);
 	let skipRestoreFocus = $state(false);
@@ -143,6 +145,10 @@
 
 	const channelEntries = $derived.by(() =>
 		buildChannelEntries(chatConversations, chatConversationsOrgId === organizationId, snapshot)
+	);
+
+	const personEntries = $derived.by(() =>
+		open && isPersonQuery ? buildPersonEntries(snapshot, (id) => void openMemberDm(id)) : []
 	);
 
 	const entries = $derived.by<CommandEntry[]>(() => {
@@ -168,6 +174,7 @@
 			isChat,
 			modalOpen: open,
 			channelEntries,
+			personEntries,
 			baseList,
 			dynamicEntries,
 			onOpenModalWithQuery: openModalWithQuery,
@@ -397,6 +404,7 @@
 		bind:skipRestoreFocus
 		{entries}
 		{isChannelQuery}
+		{isPersonQuery}
 		{safeActiveIdx}
 		{activeOptionId}
 		onResetModalState={resetModalState}
