@@ -10,7 +10,7 @@ import type {
 	WorkRow,
 	WorkState
 } from './types';
-import { PRESENCE_WORD } from '$lib/platform/workspace/presence';
+import { PRESENCE_TONE, PRESENCE_WORD, type PresenceTone } from '$lib/platform/workspace/presence';
 
 /** Shared work-row state and priority labels used by both WorkRows rendering and scoped search filters. */
 export const WORK_STATE_LABELS: Record<WorkState, string> = {
@@ -29,20 +29,13 @@ export const WORK_PRIORITY_LABELS: Record<NonNullable<WorkRow['priority']>, stri
 };
 
 /** Presence words (the one platform copy) with their tones, in the spec's priority order (our-org-in-the-app §5). */
-export const PRESENCE: Record<
-	PresenceId,
-	{ word: string; tone: 'amber' | 'indigo' | 'green' | 'gray' | 'sky' }
-> = {
-	needs_you: { word: PRESENCE_WORD.needs_you, tone: 'amber' },
-	with_you: { word: PRESENCE_WORD.with_you, tone: 'indigo' },
-	working: { word: PRESENCE_WORD.working, tone: 'indigo' },
-	waiting_answer: { word: PRESENCE_WORD.waiting_answer, tone: 'gray' },
-	paused: { word: PRESENCE_WORD.paused, tone: 'gray' },
-	unable_to_run: { word: PRESENCE_WORD.unable_to_run, tone: 'amber' },
-	available: { word: PRESENCE_WORD.available, tone: 'green' },
-	offline: { word: PRESENCE_WORD.offline, tone: 'gray' },
-	unknown: { word: PRESENCE_WORD.unknown, tone: 'gray' }
-};
+export const PRESENCE: Record<PresenceId, { word: string; tone: PresenceTone }> =
+	Object.fromEntries(
+		(Object.keys(PRESENCE_WORD) as PresenceId[]).map((id) => [
+			id,
+			{ word: PRESENCE_WORD[id], tone: PRESENCE_TONE[id] }
+		])
+	) as Record<PresenceId, { word: string; tone: PresenceTone }>;
 
 export const presenceLabel = (p: Presence): string =>
 	p.detail ? `${PRESENCE[p.id].word} ${p.detail}` : PRESENCE[p.id].word;

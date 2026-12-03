@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { PRESENCE_WORD, decodePresence, decodePresenceCards } from './presence';
+import {
+	PRESENCE_TONE,
+	PRESENCE_TONE_VAR,
+	PRESENCE_WORD,
+	decodePresence,
+	decodePresenceCards,
+	presenceColor,
+	type PresenceId
+} from './presence';
 
 describe('presence words', () => {
 	it.each([
@@ -30,5 +38,25 @@ describe('presence words', () => {
 				'junk'
 			])
 		).toEqual({ kai: 'working' });
+	});
+});
+
+describe('presence colours', () => {
+	const ids = Object.keys(PRESENCE_WORD) as PresenceId[];
+
+	it('gives every presence word exactly one tone and one theme token', () => {
+		expect(Object.keys(PRESENCE_TONE).sort()).toEqual([...ids].sort());
+		for (const id of ids) {
+			expect(PRESENCE_TONE_VAR).toHaveProperty(PRESENCE_TONE[id]);
+			expect(presenceColor(id)).toMatch(/^var\(--[a-z-]+\)$/);
+		}
+	});
+
+	it('maps the core words to the semantic tokens', () => {
+		expect(presenceColor('working')).toBe('var(--tone-accent)');
+		expect(presenceColor('available')).toBe('var(--tone-ok)');
+		expect(presenceColor('paused')).toBe('var(--tone-warn)');
+		expect(presenceColor('offline')).toBe('var(--fg-muted)');
+		expect(presenceColor('unknown')).toBe('var(--fg-muted)');
 	});
 });

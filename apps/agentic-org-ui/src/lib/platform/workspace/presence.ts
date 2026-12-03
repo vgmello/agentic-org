@@ -25,6 +25,32 @@ export const PRESENCE_WORD: Record<PresenceId, string> = {
 	unknown: 'Status unknown'
 };
 
+export type PresenceTone = 'accent' | 'ok' | 'warn' | 'muted';
+
+/** The one colour per presence word. Every surface (badge, avatar dot, orb rail, person panel) reads this. */
+export const PRESENCE_TONE: Record<PresenceId, PresenceTone> = {
+	needs_you: 'warn',
+	with_you: 'accent',
+	working: 'accent',
+	waiting_answer: 'warn',
+	paused: 'warn',
+	unable_to_run: 'warn',
+	available: 'ok',
+	offline: 'muted',
+	unknown: 'muted'
+};
+
+/** Theme tokens (CSS variables), never raw colours, so every theme carries the map. */
+export const PRESENCE_TONE_VAR: Record<PresenceTone, string> = {
+	accent: 'var(--tone-accent)',
+	ok: 'var(--tone-ok)',
+	warn: 'var(--tone-warn)',
+	muted: 'var(--fg-muted)'
+};
+
+/** The dot colour (a CSS `var(...)`) for a presence word. */
+export const presenceColor = (id: PresenceId): string => PRESENCE_TONE_VAR[PRESENCE_TONE[id]];
+
 const WIRE: Record<string, PresenceId> = {
 	available: 'available',
 	busy: 'working',

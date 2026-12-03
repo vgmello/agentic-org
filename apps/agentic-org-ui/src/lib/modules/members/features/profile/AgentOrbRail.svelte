@@ -8,6 +8,7 @@
 	import { resolve } from '$app/paths';
 	import Maximize2 from '@lucide/svelte/icons/maximize-2';
 	import { agentSetupHref } from '$lib/modules/agent-setup';
+	import { presenceColor } from '$lib/platform/workspace/presence';
 	import { reportedText } from '../../present';
 	import type { MemberProfile } from '../../types';
 	import { NeuralOrbEngine, type OrbState } from './neural-orb';
@@ -66,6 +67,19 @@
 		};
 	});
 
+	/** The strip's dot is the shared presence colour for the word the strip is saying. */
+	const dotColor = $derived.by(() => {
+		const pres = profile.presence?.id;
+		const s = telemetry.state;
+		if (s === 'offline') return presenceColor('offline');
+		if (s === 'paused') return presenceColor('paused');
+		if (s === 'working' || s === 'thinking') return presenceColor('working');
+		if (s === 'attention') {
+			return presenceColor(pres === 'needs_you' || pres === 'waiting_answer' ? pres : 'unknown');
+		}
+		return presenceColor(pres ?? 'unknown');
+	});
+
 	function mountOrb(state: OrbState) {
 		return (canvas: HTMLCanvasElement) => {
 			const engine = new NeuralOrbEngine(canvas, state);
@@ -93,7 +107,7 @@
 			<canvas aria-hidden="true" {@attach mountOrb(telemetry.state)}></canvas>
 		</div>
 		<div class="telemetry-strip" data-orb-state={telemetry.state}>
-			<span class="orb-dot" aria-hidden="true"></span>
+			<span class="orb-dot" style:background={dotColor} aria-hidden="true"></span>
 			<span class="orb-state-txt">{telemetry.label}</span>
 			<span class="text-fg-muted" aria-hidden="true">·</span>
 			<span class="orb-detail-txt">{telemetry.detail}</span>
@@ -249,16 +263,6 @@
 		border-radius: 999px;
 		background: var(--fg-muted);
 		flex: none;
-	}
-	.telemetry-strip[data-orb-state='working'] .orb-dot,
-	.telemetry-strip[data-orb-state='thinking'] .orb-dot {
-		background: var(--tone-ok);
-	}
-	.telemetry-strip[data-orb-state='attention'] .orb-dot {
-		background: var(--tone-warn);
-	}
-	.telemetry-strip[data-orb-state='idle'] .orb-dot {
-		background: var(--tone-accent);
 	}
 	.orb-state-txt {
 		font-weight: 600;
