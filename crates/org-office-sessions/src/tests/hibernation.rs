@@ -1146,6 +1146,52 @@ fn task333_35_hibernation_persists_resume_and_explicit_stop_forgets_it() {
     mgr.stop_all("test_done");
 }
 
+/// A partition reset forgets only that partition's saved conversation, and bumps only its reset
+/// epoch, which a hibernation reap in flight checks before saving (`TASK-333.43`).
+#[test]
+fn task333_43_partition_reset_is_isolated_and_invalidates_in_flight_saves() {
+    use crate::partition::PartitionKey;
+    let office = Arc::new(Office::for_test(TestOffice::default()));
+    let sock_dir = tempfile::tempdir().unwrap();
+    let mgr = SessionManager::new(
+        Arc::clone(&office),
+        SessionManagerConfig::production(sock_dir.path().join("office.sock")),
+    );
+    let (a, b) = (
+        PartitionKey::tess_ask("caller-a"),
+        PartitionKey::tess_ask("caller-b"),
+    );
+    let entry = |rsid: &str| crate::recovery::SessionAffinityEntry {
+        runtime_session_id: rsid.into(),
+        runtime_id: "claude".into(),
+        workspace: String::new(),
+        spec_hash: "h".into(),
+        recorded_at: "2026-01-01T00:00:00Z".into(),
+    };
+    for (k, rsid) in [(&a, "rs-a"), (&b, "rs-b")] {
+        mgr.store()
+            .save_resumable_session("emp-iso", k.as_str(), entry(rsid))
+            .unwrap();
+    }
+    assert!(!mgr.reset_partition_session("emp-iso", &a, "test").unwrap());
+    assert_eq!(
+        mgr.store()
+            .take_resumable_session("emp-iso", a.as_str())
+            .unwrap(),
+        None
+    );
+    let kept = mgr
+        .store()
+        .take_resumable_session("emp-iso", b.as_str())
+        .unwrap()
+        .unwrap();
+    assert_eq!(kept.runtime_session_id, "rs-b");
+    let reg = mgr.registry.lock().unwrap();
+    assert_eq!(reg.partition_reset_epoch("emp-iso", a.as_str()), 1);
+    assert_eq!(reg.partition_reset_epoch("emp-iso", b.as_str()), 0);
+    assert_eq!(reg.stop_epoch("emp-iso"), 0);
+}
+
 /// A hibernated agent resumes its conversation after a host restart; a changed launch spec or a
 /// conversation the runtime cannot resume starts fresh with the same message (`TASK-333.35`).
 #[test]

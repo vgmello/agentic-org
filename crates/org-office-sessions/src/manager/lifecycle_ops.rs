@@ -338,6 +338,12 @@ impl SessionManager {
         reason: &str,
     ) -> Result<bool, ApiError> {
         self.partitions.clear_partition(employee_id, partition);
+        // Bump before clearing the store: a hibernation reap in flight sees the new epoch and
+        // drops its save instead of resurrecting the conversation.
+        self.registry
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .record_partition_reset(employee_id, partition.as_str());
         let _ = self
             .store
             .take_resumable_session(employee_id, partition.as_str());
@@ -419,9 +425,10 @@ pub(super) fn stop_session_for_shutdown(
             reg.starting.insert(employee_id.to_owned());
         }
         // A host shutdown keeps an idle conversation for the restart (`TASK-333.35`).
-        let resume = handle.as_ref().filter(|_| permanent).and_then(|h| {
-            super::hibernation::shutdown_resume(mgr, employee_id, h, reg.stop_epoch(employee_id))
-        });
+        let resume = handle
+            .as_ref()
+            .filter(|_| permanent)
+            .and_then(|h| super::hibernation::shutdown_resume(mgr, employee_id, h, &reg));
         (handle, resume)
     };
     if let Some(handle) = removed {
