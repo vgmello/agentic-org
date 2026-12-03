@@ -20,6 +20,7 @@ const ACTIVITY_PANELS = {
   simulation: { label: "Simulation", icon: "clock" },
 };
 const ASSEMBLY_SPEEDS = [1, 3, 8];
+const ASSEMBLY_STEP_HOURS = { 1: 0.06, 3: 0.4, 8: 2 };
 const ASSEMBLY_DAY_HOURS = 24;
 const ASSEMBLY_MOVES = {
   queue: ["agents", "started agent work"],
@@ -77,7 +78,7 @@ function assemblyStageDuration(work, stage) {
 function advanceAssemblySimulation() {
   const sim = assemblySimulation;
   const previous = sim.hours;
-  sim.hours += sim.speed / 4;
+  sim.hours += ASSEMBLY_STEP_HOURS[sim.speed] ?? sim.speed / 4;
   const events = [];
   const at = Date.now();
   let active = false;
@@ -108,9 +109,51 @@ function advanceAssemblySimulation() {
   }
   if (events.length || projectActivityId() && assemblyDay(previous) !== assemblyDay(sim.hours)) {
     refreshAssemblySimulation(Boolean(events.length));
+  } else {
+    syncAssemblyChipProgress();
   }
   if (!active) sim.playing = false;
   updateAssemblyPlayback();
+}
+
+function assemblyChipAgent(work) {
+  if (work.who && M[work.who]?.kind === "agent") return work.who;
+  return projMembers(work.proj).find((id) => M[id]?.kind === "agent") || null;
+}
+
+function assemblyCriteriaSeed(work, stage, initial) {
+  if (stage !== initial) return 0;
+  if (work.criteria?.length) {
+    const done = work.criteria.filter((c) => c.done).length;
+    return Math.min(0.65, Math.max(0.15, done / work.criteria.length));
+  }
+  return stage === "ci" ? 0.45 : 0.25;
+}
+
+function assemblyEntryPct(work, stage, progress, initial) {
+  if (stage !== "agents" && stage !== "ci") return null;
+  const seed = assemblyCriteriaSeed(work, stage, initial);
+  const span = progress ? progress.due - progress.entered : 0;
+  const elapsed = span > 0 ? Math.min(1, Math.max(0, (assemblySimulation.hours - progress.entered) / span)) : 0;
+  return Math.min(99, Math.max(4, Math.round((seed + (1 - seed) * elapsed) * 100)));
+}
+
+function syncAssemblyChipProgress() {
+  const layout = document.getElementById("assembly-layout");
+  if (!layout) return;
+  const workById = new Map(assemblyWork(true).map((item) => [item.id, item]));
+  for (const el of layout.querySelectorAll("[data-assembly-work][data-progress]")) {
+    const work = workById.get(el.dataset.assemblyWork);
+    if (!work) continue;
+    const stage = el.dataset.stage;
+    const progress = assemblySimulation.progress.get(work.id);
+    const pct = assemblyEntryPct(work, stage, progress, progress?.initial ?? stage);
+    if (pct === null) continue;
+    el.style.setProperty("--chip-pct", `${pct}%`);
+    el.dataset.progress = String(pct);
+    const pctEl = el.querySelector(".assembly-chip-pct");
+    if (pctEl) pctEl.textContent = `${pct}%`;
+  }
 }
 
 function assemblyProjects(simulated, scope = activityProject()) {
@@ -120,7 +163,8 @@ function assemblyProjects(simulated, scope = activityProject()) {
       const { stage: initial, review } = assemblySource(work);
       const progress = simulated ? assemblySimulation.progress.get(work.id) : null;
       const stage = progress?.initial === initial && assemblyCanAdvance(work, review, initial) ? progress.stage : initial;
-      return { work, review, stage };
+      const pct = assemblyEntryPct(work, stage, progress, initial);
+      return { work, review, stage, pct };
     });
     const groups = assemblyFeatureGroups(id);
     const used = new Set(groups.flatMap(([, ids]) => ids));
@@ -151,14 +195,29 @@ function assemblyProgress(entries, label, features) {
   const complete = features && entries.length > 0 && done === entries.length ? " · Complete" : "";
   return `<div class="assembly-progress">${assemblyProgressBar(done, entries.length, label)}<span>${pct}% · ${done}/${entries.length}${detail}${complete}</span></div>`;
 }
+function assemblyChipInner(work, stage, pct) {
+  if (stage !== "agents" && stage !== "ci") return esc(work.id);
+  const agentId = assemblyChipAgent(work);
+  const fullName = agentId ? M[agentId].name : "";
+  const shortName = fullName ? fullName.split(" ")[0] : "";
+  const avHtml = shortName ? `<span class="assembly-chip-av" aria-hidden="true">${esc(shortName[0])}</span>` : "";
+  const pctHtml = pct !== null ? `<span class="assembly-chip-pct">${pct}%</span>` : "";
+  const agentRow = shortName ? `<span class="assembly-chip-agent">${avHtml}<span class="assembly-chip-who">${esc(shortName)}</span></span>` : "";
+  return `<span class="assembly-chip-top"><span class="assembly-chip-id">${esc(work.id)}</span>${pctHtml}</span>${agentRow}`;
+}
+
 function assemblyChip(entry) {
-  const { work, review, stage } = entry;
-  const label = stage === "agents" && work.who ? work.id + " · " + M[work.who].name : work.id;
-  const title = esc(work.id + " · " + work.title + (review?.handled ? " · " + review.outcome : ""));
-  const chip = `class="assembly-chip" data-stage="${stage}" data-assembly-work="${esc(work.id)}" title="${title}"`;
-  if (stage === "review" && review && !review.handled) return `<button ${chip} type="button" data-act="activity-review" data-id="${review.id}" aria-label="Review ${esc(work.id)}">${ic("flag", "ic14")}${esc(label)}</button>`;
-  if (work.sample) return `<span ${chip}>${esc(label)}</span>`;
-  return `<a ${chip} href="#/projects/${work.proj}/work?item=${encodeURIComponent(work.id)}">${esc(label)}</a>`;
+  const { work, review, stage, pct = null } = entry;
+  const agentId = stage === "agents" || stage === "ci" ? assemblyChipAgent(work) : null;
+  const agentNote = agentId ? ` · ${M[agentId].name}` : "";
+  const pctNote = pct !== null ? ` (${pct}%)` : "";
+  const title = esc(work.id + " · " + work.title + agentNote + pctNote + (review?.handled ? " · " + review.outcome : ""));
+  const progAttrs = pct !== null ? ` data-progress="${pct}" style="--chip-pct:${pct}%"` : "";
+  const chip = `class="assembly-chip" data-stage="${stage}" data-assembly-work="${esc(work.id)}"${progAttrs} title="${title}"`;
+  if (stage === "review" && review && !review.handled) return `<button ${chip} type="button" data-act="activity-review" data-id="${review.id}" aria-label="Review ${esc(work.id)}">${ic("flag", "ic14")}${esc(work.id)}</button>`;
+  const inner = assemblyChipInner(work, stage, pct);
+  if (work.sample) return `<span ${chip}>${inner}</span>`;
+  return `<a ${chip} href="#/projects/${work.proj}/work?item=${encodeURIComponent(work.id)}">${inner}</a>`;
 }
 function releaseGates(projectIds) {
   return IN.filter((item) => own(RELEASE_GATES, item.id) && projectIds.includes(item.proj));
@@ -221,7 +280,7 @@ function assemblyMatrix(projects, entries, counts) {
   const cycleTime = projectId ? averageAssemblyCycle(assemblyLineEvents().filter(({ stage }) => stage === "merged")) : null;
   const headings = [["Milestone › Feature", projectId ? plural(featureCount, "feature", "features") : plural(projects.length, "project", "projects")],
     ...ACTIVITY_STAGES.map(([stage, label]) => [label, String(counts[stage])]), ["Into release", "Tasks merged"]];
-  const busyAgents = new Set(entries.filter(({ stage, work }) => stage === "agents" && M[work.who]?.kind === "agent").map(({ work }) => work.who)).size;
+  const busyAgents = new Set(entries.filter(({ stage }) => stage === "agents").map(({ work }) => assemblyChipAgent(work)).filter(Boolean)).size;
   const cycleMetric = projectId ? `<div><dt title="Time from the first simulated stage to merge">Avg. cycle time</dt><dd data-assembly-cycle>${cycleTime === null ? "—" : formatTelemetryHours(cycleTime)}</dd></div>` : "";
   return `<section class="assembly-view" aria-label="Assembly line">
     <div class="assembly-summary">
