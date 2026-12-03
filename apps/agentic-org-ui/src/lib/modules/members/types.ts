@@ -2,6 +2,8 @@
 // (docs/design/organization-data/04-agent-structure.md) where the record exists; presence, readiness and turns
 // are observations the office reports (our-org-in-the-app §5, employee-supervision-ux §1, agent-run-modes-ux §1).
 
+import type { AgentBlocker } from '$lib/platform/workspace/agent-blocker';
+
 /** A team as rows and headers name it: its name and its readable reference (TEAM-3). */
 export interface TeamRef {
 	id: string;
@@ -36,7 +38,6 @@ export interface Presence {
 	detail?: string;
 }
 
-import type { AgentBlocker } from '$lib/platform/workspace/agent-blocker';
 export type { AgentBlocker };
 
 /** Employment status (`status` in profile.md), separate from observed presence (§7.0). */
