@@ -21,10 +21,10 @@
 	import { hasBlockingOverlay, isChatHashShortcut } from './command-palette-shortcuts';
 	import { findTessDmId, resolveMemberDmId } from './shell-chat-nav';
 	import type { ShellAiAskOptions } from '$lib/platform/workspace/shell-ai';
-	import { appSession } from '$lib/platform/auth/app-session.svelte';
 	import { useShellData } from './shell-data.svelte';
 	import { appSession } from '$lib/platform/auth/app-session.svelte';
 	import { viewerAccess } from '$lib/platform/auth/viewer-role';
+	import { viewerMemberId } from '$lib/platform/auth/viewer-member';
 	import { isEditableTarget, singleKeyShortcutsOn } from '$lib/platform/workspace/shortcuts';
 	import { uiPrefs } from '$lib/platform/workspace/ui-preferences.svelte';
 	import type CommandPaletteModalType from './CommandPaletteModal.svelte';
@@ -151,15 +151,13 @@
 		buildChannelEntries(chatConversations, chatConversationsOrgId === organizationId, snapshot)
 	);
 
-	const viewerMemberId = $derived(
-		appSession.state.kind === 'signed-in'
-			? appSession.state.session.organizations.find((o) => o.org_id === organizationId)?.employee_id
-			: undefined
-	);
-
 	const personEntries = $derived.by(() =>
 		open && isPersonQuery
-			? buildPersonEntries(snapshot, (id) => void openMemberDm(id), viewerMemberId)
+			? buildPersonEntries(
+					snapshot,
+					(id) => void openMemberDm(id),
+					viewerMemberId(appSession.state, organizationId, snapshot)
+				)
 			: []
 	);
 
