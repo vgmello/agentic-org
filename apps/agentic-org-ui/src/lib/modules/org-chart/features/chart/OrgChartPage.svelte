@@ -241,7 +241,9 @@
 		error="Couldn't load the org chart"
 		isEmpty={(c) => c.employees.length === 0}
 		emptyTitle="No one is on the org chart yet"
-		emptyDescription="The org chart shows who reports to whom. Start it with Add a person above; agents join through Hire."
+		emptyDescription={access.canAddPerson
+			? 'The org chart shows who reports to whom. Start it with Add a person above; agents join through Hire.'
+			: 'The org chart shows who reports to whom. It fills in as the owner adds people and agents are hired.'}
 	>
 		{#snippet children(data)}
 			<div class="@container px-4 py-6 min-[640px]:px-6 min-[1024px]:px-8">

@@ -95,6 +95,9 @@
 		get teamId() {
 			return teamId;
 		},
+		get canAddPerson() {
+			return access.canAddPerson;
+		},
 		get teamName() {
 			return detail?.team.name ?? '';
 		},

@@ -46,7 +46,9 @@
 		<p class="mt-2 text-sm/6 text-fg-muted">
 			No one has {detail.team.name} as their home team yet.{detail.team.status === 'archived'
 				? ''
-				: ' Add a person, or move someone here with Move home team on their profile.'}
+				: ctx?.canAddPerson
+					? ' Add a person, or move someone here with Move home team on their profile.'
+					: ' Move someone here with Move home team on their profile.'}
 		</p>
 	{:else}
 		<ul
