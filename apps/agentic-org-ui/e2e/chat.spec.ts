@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { visit } from './ready';
+import { openOrgNav, visit } from './ready';
 import { shot } from './shot';
 import { enterMockedOrganization } from './mock-organization';
 
@@ -579,6 +579,7 @@ for (const fail of [false, true]) {
 		page
 	}) => {
 		await open(page);
+		await openOrgNav(page);
 		await page
 			.getByRole('navigation', { name: 'Main' })
 			.getByRole('link', { name: 'Teams', exact: true })

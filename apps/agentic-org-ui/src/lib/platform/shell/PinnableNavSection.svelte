@@ -9,13 +9,14 @@
 	import { tick, untrack } from 'svelte';
 	import { resolve } from '$app/paths';
 	import { Tooltip, mergeProps } from 'bits-ui';
-	import ChevronRight from '@lucide/svelte/icons/chevron-right';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import Ellipsis from '@lucide/svelte/icons/ellipsis';
 	import Minus from '@lucide/svelte/icons/minus';
 	import Plus from '@lucide/svelte/icons/plus';
 	import { tooltipContentClass } from '$lib/components/classes';
 	import PinnableNavRailMoreMenu from './PinnableNavRailMoreMenu.svelte';
+	import PinnableNavSectionHeader from './PinnableNavSectionHeader.svelte';
+	import { navFold } from './nav-fold.svelte';
 	import type { PinnableNavItem, PinnableNavSectionConfig } from './sidebar-nav-items';
 	import { tooltipLinkProps } from './tooltip-link-props';
 
@@ -58,24 +59,11 @@
 	const moreItems = $derived(
 		config.allIds.filter((id) => !pinnedIds.includes(id)).map((id) => config.meta[id])
 	);
-	/**
-	 * Landing on a page of a foldable section opens it for this visit only: nothing is saved until the person
-	 * toggles it. A toggle afterwards decides from what is shown.
-	 */
-	let visitOpen = $state<boolean | null>(
-		untrack(() =>
-			foldable && config.allIds.some((id) => isItemActive(config.meta[id])) ? true : null
-		)
+	const fold = navFold(
+		() => open,
+		() => onToggleOpen?.(),
+		untrack(() => foldable && config.allIds.some((id) => isItemActive(config.meta[id])))
 	);
-	const shownOpen = $derived(visitOpen ?? open);
-
-	function toggleFold(event: MouseEvent) {
-		// WebKit doesn't focus a button on click; keep focus on it as the section folds.
-		(event.currentTarget as HTMLElement).focus();
-		const wanted = !shownOpen;
-		visitOpen = null;
-		if (wanted !== open) onToggleOpen?.();
-	}
 
 	const anyMoreActive = $derived(moreItems.some((item) => isItemActive(item)));
 	const moreOpen = $derived(moreUserOpen ?? anyMoreActive);
@@ -200,32 +188,17 @@
 
 <div class={collapsed ? 'w-full' : undefined} data-testid={config.sectionTestId}>
 	{#if !collapsed}
-		{#if foldable}
-			<button
-				type="button"
-				onclick={toggleFold}
-				aria-expanded={shownOpen}
-				aria-controls={bodyId}
-				aria-label="{shownOpen ? 'Collapse' : 'Expand'} {config.sectionLabel.toLowerCase()}"
-				title="{shownOpen ? 'Collapse' : 'Expand'} {config.sectionLabel}"
-				data-testid="{config.sectionTestId}-toggle"
-				class="exec-nav-label exec-nav-fold flex w-full items-center justify-between rounded-md px-2.5 pb-1.5 text-left"
-			>
-				<span>{config.sectionLabel}</span>
-				<ChevronRight
-					class={[
-						'size-3.5 shrink-0 transition-transform duration-150 motion-reduce:transition-none',
-						shownOpen && 'rotate-90'
-					]}
-					aria-hidden="true"
-				/>
-			</button>
-		{:else}
-			<div class="exec-nav-label px-2.5 pb-1.5">{config.sectionLabel}</div>
-		{/if}
+		<PinnableNavSectionHeader
+			label={config.sectionLabel}
+			{foldable}
+			open={fold.shown}
+			{bodyId}
+			testId={config.sectionTestId}
+			onToggle={() => fold.toggle()}
+		/>
 	{/if}
 	<p class="sr-only" aria-live="polite" aria-atomic="true">{liveAnnouncement}</p>
-	<div id={bodyId} hidden={foldable && !collapsed && !shownOpen}>
+	<div id={bodyId} hidden={foldable && !collapsed && !fold.shown}>
 		<ul
 			bind:this={navListEl}
 			class={['flex flex-col', collapsed ? 'items-center gap-1' : 'gap-0.5']}
@@ -413,14 +386,6 @@
 </div>
 
 <style>
-	.exec-nav-label {
-		font-size: var(--exec-nav-label-size);
-		line-height: 1.125rem;
-		font-weight: 650;
-		letter-spacing: var(--exec-nav-label-tracking);
-		text-transform: uppercase;
-		color: var(--exec-dim);
-	}
 	.exec-nav-item {
 		position: relative;
 		display: flex;
@@ -457,9 +422,6 @@
 	}
 	.exec-nav-item.is-active :global(svg) {
 		color: var(--exec-accent-ink);
-	}
-	.exec-nav-fold:hover {
-		color: var(--exec-ink);
 	}
 	@media (min-width: 960px) and (pointer: fine) {
 		.exec-nav-item:not(.is-rail) {
