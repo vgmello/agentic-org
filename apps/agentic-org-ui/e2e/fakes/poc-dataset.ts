@@ -864,11 +864,7 @@ export function pocMemberRows(): MemberRow[] {
 			office: hq,
 			presence: { id: 'working', detail: 'Re-sequence nav slices for IA v2' },
 			reportsTo: { id: 'you', name: 'You' },
-			workingOn: {
-				ref: 'T-112',
-				title: 'Re-sequence BUG-70 nav slices for IA v2',
-				project: 'Agentic Org v1.0'
-			}
+			currentTaskKey: 'T-112'
 		},
 		{
 			id: 'rowan',
@@ -884,11 +880,7 @@ export function pocMemberRows(): MemberRow[] {
 			office: hq,
 			presence: { id: 'working', detail: 'Custody lock fix ruling' },
 			reportsTo: { id: 'ada', name: 'Ada' },
-			workingOn: {
-				ref: 'T-138',
-				title: 'Enrollment certificates for new offices',
-				project: 'Office federation'
-			}
+			currentTaskKey: 'T-138'
 		},
 		{
 			id: 'eden',
@@ -904,11 +896,7 @@ export function pocMemberRows(): MemberRow[] {
 			office: hq,
 			presence: { id: 'working', detail: 'Presence vocabulary across screens' },
 			reportsTo: { id: 'you', name: 'You' },
-			workingOn: {
-				ref: 'T-130',
-				title: 'Presence vocabulary across screens',
-				project: 'Look & feel refresh'
-			}
+			currentTaskKey: 'T-130'
 		},
 		{
 			id: 'emery',
@@ -924,11 +912,7 @@ export function pocMemberRows(): MemberRow[] {
 			office: hq,
 			presence: { id: 'working', detail: 'Information architecture v2 prototype' },
 			reportsTo: { id: 'ada', name: 'Ada' },
-			workingOn: {
-				ref: 'T-131',
-				title: 'Information architecture v2 prototype',
-				project: 'Look & feel refresh'
-			}
+			currentTaskKey: 'T-131'
 		},
 		{
 			id: 'tomas',
@@ -959,7 +943,7 @@ export function pocMemberRows(): MemberRow[] {
 			office: hq,
 			presence: { id: 'with_you', detail: 'Codec split 2a.3.2b' },
 			reportsTo: { id: 'ada', name: 'Ada' },
-			workingOn: { ref: 'T-121', title: 'Split codec 2a.3.2b', project: 'Agentic Org v1.0' }
+			currentTaskKey: 'T-121'
 		},
 		{
 			id: 'sage',
@@ -975,7 +959,7 @@ export function pocMemberRows(): MemberRow[] {
 			office: hq,
 			presence: { id: 'working', detail: 'Custody lock fix' },
 			reportsTo: { id: 'ada', name: 'Ada' },
-			workingOn: { ref: 'T-118', title: 'Custody lock fix', project: 'Office federation' }
+			currentTaskKey: 'T-118'
 		},
 		{
 			id: 'quinn',
@@ -1006,11 +990,7 @@ export function pocMemberRows(): MemberRow[] {
 			office: hq,
 			presence: { id: 'offline', detail: 'Monthly budget reached' },
 			reportsTo: { id: 'ada', name: 'Ada' },
-			workingOn: {
-				ref: 'BUG-84',
-				title: 'Search placeholder fails contrast',
-				project: 'Look & feel refresh'
-			}
+			currentTaskKey: 'BUG-84'
 		},
 		{
 			id: 'avery',

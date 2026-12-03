@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
+	import { taskHref } from '$lib/modules/workitems/present';
 	import { reportedText } from '../../present';
 	import type { MemberProfile } from '../../types';
 
@@ -36,15 +37,15 @@
 	</div>
 	<div class="af-tools-sec">
 		<h3 class="af-tools-lbl">Current work</h3>
-		{#if profile.currentTask}
-			<a
-				href={resolve(`/work/${encodeURIComponent(profile.currentTask.ref)}` as '/')}
-				onclick={onClose}
-				class="af-task-link"
-			>
-				<span class="font-mono">{profile.currentTask.ref}</span>
-				<span>{profile.currentTask.title}</span>
-			</a>
+		{#if profile.currentTaskKey}
+			<p class="text-xs">
+				Working on
+				<a
+					href={resolve(taskHref(profile.currentTaskKey) as '/')}
+					onclick={onClose}
+					class="af-task-link font-mono">{profile.currentTaskKey}</a
+				>
+			</p>
 		{:else}
 			<p class="text-xs text-[var(--exec-muted)]">No active task assigned.</p>
 		{/if}

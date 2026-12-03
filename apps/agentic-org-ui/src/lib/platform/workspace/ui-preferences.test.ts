@@ -10,7 +10,6 @@ import {
 	moveOrgNavItem,
 	moveWorkspaceNavItem,
 	normalizeOrgNav,
-	normalizeUiTheme,
 	normalizeWorkspaceNav,
 	resolveInitialPreferences,
 	toggleOrgNavPin,
@@ -108,20 +107,6 @@ describe('ui preferences and 6-theme selection', () => {
 			'report-dark'
 		);
 		expect(resolveInitialPreferences({ search: '?theme=classic', storage }).theme).toBe('classic');
-	});
-
-	it('auto-migrates persisted or URL light theme cleanly to report', () => {
-		const fromStorage = resolveInitialPreferences({
-			storage: memoryStorage({ [STORAGE_KEYS.theme]: 'light' })
-		});
-		expect(fromStorage.theme).toBe('report');
-
-		const fromUrl = resolveInitialPreferences({
-			search: '?theme=light',
-			storage: memoryStorage({ [STORAGE_KEYS.theme]: 'ocean' })
-		});
-		expect(fromUrl.theme).toBe('report');
-		expect(normalizeUiTheme('light')).toBe('report');
 	});
 
 	it('ignores invalid theme values and malformed favorites JSON safely', () => {

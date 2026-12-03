@@ -19,8 +19,8 @@ function cards(): Record<string, string> {
 }
 
 /** One `member.presence_changed` event to every open feed. */
-export function emitPresence(memberId: string, presence: string): void {
-	for (const on of feeds) on.changed(memberId, decodePresence(presence));
+export function emitPresence(memberId: string, presence: string, taskKey?: string): void {
+	for (const on of feeds) on.changed(memberId, decodePresence(presence), taskKey);
 }
 
 export const presenceApi: PresenceApi = {

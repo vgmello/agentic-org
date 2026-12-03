@@ -118,11 +118,7 @@ export function isUiTheme(value: unknown): value is UiTheme {
 	return typeof value === 'string' && VALID_THEMES.has(value as UiTheme);
 }
 
-/**
- * Migrate retired theme IDs cleanly: `'light'` maps to `'report'`.
- */
-export function normalizeUiTheme(value: unknown): UiTheme | undefined {
-	if (value === 'light') return 'report';
+function normalizeUiTheme(value: unknown): UiTheme | undefined {
 	return isUiTheme(value) ? value : undefined;
 }
 
@@ -298,22 +294,10 @@ class UiPreferencesStore {
 		this.orgNav = resolved.orgNav;
 		this.#hydrated = true;
 
-		// Persist explicit URL overrides and auto-migrate persisted 'light' -> 'report'.
+		// Persist explicit URL overrides.
 		const params = new SvelteURLSearchParams(search);
 		const urlTheme = normalizeUiTheme(params.get('theme'));
-		const storedThemeRaw = (() => {
-			try {
-				return storage?.getItem(STORAGE_KEYS.theme) ?? null;
-			} catch {
-				return null;
-			}
-		})();
-		const storedTheme = normalizeUiTheme(storedThemeRaw);
-		if (urlTheme) {
-			this.#save(STORAGE_KEYS.theme, this.theme);
-		} else if (storedThemeRaw === 'light' && storedTheme === 'report') {
-			this.#save(STORAGE_KEYS.theme, 'report');
-		}
+		if (urlTheme) this.#save(STORAGE_KEYS.theme, this.theme);
 		this.syncDom();
 	}
 
