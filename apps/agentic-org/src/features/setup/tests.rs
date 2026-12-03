@@ -285,8 +285,9 @@ fn auto_enable_local_domain_gate_and_sanitized_fallbacks() {
         false,
         Some("default")
     ));
-    assert!(!should_auto_enable_local_domain(true, false, Some("lab")));
+    assert!(should_auto_enable_local_domain(true, false, Some("lab")));
     assert!(!should_auto_enable_local_domain(true, true, None));
+    assert!(!should_auto_enable_local_domain(true, true, Some("lab")));
     assert!(!should_auto_enable_local_domain(false, false, None));
 
     let view = |enabled: bool| LocalDomainView {
@@ -294,6 +295,8 @@ fn auto_enable_local_domain_gate_and_sanitized_fallbacks() {
         domain: "agentic-org.internal".to_owned(),
         origin: "https://agentic-org.internal".to_owned(),
         active_origin: "https://agentic-org.internal".to_owned(),
+        loopback_ip: Some("127.0.0.2".to_owned()),
+        dns_port: Some(15352),
         dns_running: enabled,
         redirect_http_active: enabled,
         redirect_legacy_port: None,

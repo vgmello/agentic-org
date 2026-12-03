@@ -4,10 +4,46 @@
 //! inside `org_platform_host::local_ingress` has zero sibling cycles.
 
 use std::fmt;
-use std::net::TcpListener;
+use std::net::{Ipv4Addr, TcpListener};
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
+
+/// Per-instance target identity and slot allocation for OS local-ingress adapters (`TASK-381`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LocalIngressTarget {
+    pub domain: String,
+    pub loopback_ip: Ipv4Addr,
+    pub dns_port: u16,
+    pub slot: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instance_name: Option<String>,
+}
+
+impl LocalIngressTarget {
+    pub fn default_hq() -> Self {
+        Self {
+            domain: "agentic-org.internal".to_owned(),
+            loopback_ip: Ipv4Addr::new(127, 0, 0, 2),
+            dns_port: 15352,
+            slot: 2,
+            instance_name: None,
+        }
+    }
+}
+
+fn default_domain() -> String {
+    "agentic-org.internal".to_owned()
+}
+fn default_loopback_ip() -> Ipv4Addr {
+    Ipv4Addr::new(127, 0, 0, 2)
+}
+fn default_dns_port() -> u16 {
+    15352
+}
+fn default_slot() -> u8 {
+    2
+}
 
 /// A wildcard or colliding TCP listener detected on `:443` or `:80`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -36,6 +72,26 @@ pub struct InstallSpec {
     pub bridge_socket_path: PathBuf,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instance_name: Option<String>,
+    #[serde(default = "default_domain")]
+    pub domain: String,
+    #[serde(default = "default_loopback_ip")]
+    pub loopback_ip: Ipv4Addr,
+    #[serde(default = "default_dns_port")]
+    pub dns_port: u16,
+    #[serde(default = "default_slot")]
+    pub slot: u8,
+}
+
+impl InstallSpec {
+    pub fn target(&self) -> LocalIngressTarget {
+        LocalIngressTarget {
+            domain: self.domain.clone(),
+            loopback_ip: self.loopback_ip,
+            dns_port: self.dns_port,
+            slot: self.slot,
+            instance_name: self.instance_name.clone(),
+        }
+    }
 }
 
 /// Inputs for tearing down OS-level local-ingress artifacts.
@@ -44,6 +100,24 @@ pub struct UninstallSpec {
     pub bridge_socket_path: PathBuf,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instance_name: Option<String>,
+    #[serde(default = "default_domain")]
+    pub domain: String,
+    #[serde(default = "default_loopback_ip")]
+    pub loopback_ip: Ipv4Addr,
+    #[serde(default = "default_slot")]
+    pub slot: u8,
+}
+
+impl UninstallSpec {
+    pub fn target(&self) -> LocalIngressTarget {
+        LocalIngressTarget {
+            domain: self.domain.clone(),
+            loopback_ip: self.loopback_ip,
+            dns_port: 15350 + u16::from(self.slot),
+            slot: self.slot,
+            instance_name: self.instance_name.clone(),
+        }
+    }
 }
 
 /// Serialized privileged helper specification passed to `agentic-org domain _apply-root --spec`.

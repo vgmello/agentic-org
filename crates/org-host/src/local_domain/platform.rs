@@ -3,8 +3,8 @@
 use std::path::Path;
 
 use org_local_ingress::bootstrap::{
-    self, InstallSpec, LocalIngressPlatform, PlatformError, PlatformStatus, PortConflict,
-    PreflightReport, UninstallSpec,
+    self, InstallSpec, LocalIngressPlatform, LocalIngressTarget, PlatformError, PlatformStatus,
+    PortConflict, PreflightReport, UninstallSpec,
 };
 use org_proto::{ApiError, ErrorCode};
 
@@ -14,9 +14,21 @@ use org_platform_host::local_ingress as os;
 /// `org_platform_host::local_ingress`.
 pub struct HostOsPlatform;
 
+fn map_target(t: &LocalIngressTarget) -> os::LocalIngressTarget {
+    os::LocalIngressTarget {
+        instance_name: t.instance_name.clone(),
+        domain: t.domain.clone(),
+        loopback_ip: t.loopback_ip,
+        dns_port: t.dns_port,
+        slot: t.slot,
+    }
+}
+
 impl LocalIngressPlatform for HostOsPlatform {
-    fn preflight(&self) -> Result<PreflightReport, PlatformError> {
-        os::preflight().map(map_preflight).map_err(map_err)
+    fn preflight(&self, target: &LocalIngressTarget) -> Result<PreflightReport, PlatformError> {
+        os::preflight(&map_target(target))
+            .map(map_preflight)
+            .map_err(map_err)
     }
 
     fn install(&self, s: &InstallSpec) -> Result<(), PlatformError> {
@@ -27,6 +39,10 @@ impl LocalIngressPlatform for HostOsPlatform {
             agentic_org_bin: s.agentic_org_bin.clone(),
             bridge_socket_path: s.bridge_socket_path.clone(),
             instance_name: s.instance_name.clone(),
+            domain: s.domain.clone(),
+            loopback_ip: s.loopback_ip,
+            dns_port: s.dns_port,
+            slot: s.slot,
         })
         .map_err(map_err)
     }
@@ -35,12 +51,19 @@ impl LocalIngressPlatform for HostOsPlatform {
         os::uninstall(&os::UninstallSpec {
             bridge_socket_path: s.bridge_socket_path.clone(),
             instance_name: s.instance_name.clone(),
+            domain: s.domain.clone(),
+            loopback_ip: s.loopback_ip,
+            slot: s.slot,
         })
         .map_err(map_err)
     }
 
-    fn status(&self, bridge: &Path) -> Result<PlatformStatus, PlatformError> {
-        os::status(bridge)
+    fn status(
+        &self,
+        target: &LocalIngressTarget,
+        bridge: &Path,
+    ) -> Result<PlatformStatus, PlatformError> {
+        os::status(&map_target(target), bridge)
             .map(|st| PlatformStatus {
                 dns_configured: st.dns_configured,
                 socket_activation_installed: st.socket_activation_installed,
@@ -52,8 +75,11 @@ impl LocalIngressPlatform for HostOsPlatform {
             .map_err(map_err)
     }
 
-    fn check_port_conflicts(&self) -> Result<Vec<PortConflict>, PlatformError> {
-        os::check_port_conflicts()
+    fn check_port_conflicts(
+        &self,
+        target: &LocalIngressTarget,
+    ) -> Result<Vec<PortConflict>, PlatformError> {
+        os::check_port_conflicts(&map_target(target))
             .map(|v| v.into_iter().map(map_conflict).collect())
             .map_err(map_err)
     }
@@ -62,7 +88,7 @@ impl LocalIngressPlatform for HostOsPlatform {
 pub(super) fn install_os_artifacts(
     ca_cert_pem: String,
     bridge_socket_path: &Path,
-    instance_name: Option<String>,
+    target: &LocalIngressTarget,
 ) -> Result<Option<(String, String)>, ApiError> {
     let (target_user, target_group) = current_account_user_group()?;
     let agentic_org_bin = std::env::current_exe().map_err(|e| {
@@ -77,7 +103,11 @@ pub(super) fn install_os_artifacts(
         target_group,
         agentic_org_bin,
         bridge_socket_path: bridge_socket_path.to_path_buf(),
-        instance_name,
+        instance_name: target.instance_name.clone(),
+        domain: target.domain.clone(),
+        loopback_ip: target.loopback_ip,
+        dns_port: target.dns_port,
+        slot: target.slot,
     };
     match bootstrap::enable(&HostOsPlatform, &spec) {
         Ok(_) => Ok(None),
@@ -97,11 +127,14 @@ pub(super) fn install_os_artifacts(
 
 pub(super) fn uninstall_os_artifacts(
     bridge_socket_path: &Path,
-    instance_name: Option<String>,
+    target: &LocalIngressTarget,
 ) -> (Option<String>, Vec<String>) {
     let spec = UninstallSpec {
         bridge_socket_path: bridge_socket_path.to_path_buf(),
-        instance_name,
+        instance_name: target.instance_name.clone(),
+        domain: target.domain.clone(),
+        loopback_ip: target.loopback_ip,
+        slot: target.slot,
     };
     match bootstrap::disable(&HostOsPlatform, &spec) {
         Ok(()) => (None, Vec::new()),

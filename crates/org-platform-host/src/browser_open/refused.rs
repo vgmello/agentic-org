@@ -1,7 +1,7 @@
 //! Refusing browser-opener adapter compiled on every target.
 
 #[cfg_attr(
-    any(target_os = "macos", target_os = "linux"),
+    all(not(test), any(target_os = "macos", target_os = "linux")),
     expect(
         dead_code,
         reason = "refusing adapter is compiled and tested on every target"
@@ -12,7 +12,7 @@ pub(super) fn can_open_browser() -> bool {
 }
 
 #[cfg_attr(
-    any(target_os = "macos", target_os = "linux"),
+    all(not(test), any(target_os = "macos", target_os = "linux")),
     expect(
         dead_code,
         reason = "refusing adapter is compiled and tested on every target"

@@ -1,13 +1,14 @@
 //! Eligibility, CA verification, FD-bridge acquisition, supervisor spawn, and teardown helpers
 //! for live Tier-1 <-> Tier-2 web swaps (ADR-0046).
 
-use std::net::TcpListener;
+use std::net::{IpAddr, TcpListener};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use org_host_control::listen::{ListenConfig, ListenMode};
 use org_host_control::WebState;
+use org_local_ingress::bootstrap::LocalIngressTarget;
 use org_local_ingress::dns::DnsServer;
 use org_local_ingress::fd_bridge::{self, BridgeLease};
 use org_proto::{ApiError, ErrorCode};
@@ -87,17 +88,18 @@ pub(super) fn check_disable_eligibility(instance: &Instance) -> Result<ListenCon
 }
 
 /// Resolves the Local Root CA for `enable`: verifies `expected_ca_fingerprint` fail-closed when
-/// provided (never minting a second CA), or ensures one idempotently.
+/// provided (never minting a second CA), or ensures one idempotently for `domain`.
 pub(super) fn resolve_local_ca(
     tls_store: &dyn WebTlsStore,
     secrets: &dyn HostSecrets,
+    domain: &str,
     expected_ca_fingerprint: Option<&str>,
     now: i64,
 ) -> Result<(String, [u8; 32]), ApiError> {
     match expected_ca_fingerprint {
         Some(expected) => web_tls::verify_expected_local_ca(tls_store, secrets, expected)
             .map_err(|msg| ApiError::new(ErrorCode::Conflict, msg)),
-        None => web_tls::ensure_local_ca(tls_store, secrets, now)
+        None => web_tls::ensure_local_ca(tls_store, secrets, domain, now)
             .map_err(|msg| ApiError::new(ErrorCode::StorageError, msg)),
     }
 }
@@ -105,6 +107,93 @@ pub(super) fn resolve_local_ca(
 pub(super) fn non_default_instance_name(instance: &Instance) -> Option<String> {
     let name = instance.name();
     (name != "default").then(|| name.to_owned())
+}
+
+/// Derives the local-ingress target for an already-enabled Tier-2 listener.
+pub(super) fn target_from_listen(
+    instance_name: Option<String>,
+    listen: &ListenConfig,
+    saved_dns_port: Option<u16>,
+) -> LocalIngressTarget {
+    let domain = ListenConfig::local_domain_host(listen.origin())
+        .map(str::to_owned)
+        .unwrap_or_else(|| {
+            org_local_ingress::instance_domain(instance_name.as_deref())
+                .unwrap_or_else(|_| org_local_ingress::LOCAL_DOMAIN.to_owned())
+        });
+    let loopback_ip = match listen.address() {
+        IpAddr::V4(v4) => v4,
+        IpAddr::V6(_) => org_local_ingress::LOOPBACK_IP,
+    };
+    let slot = org_local_ingress::slot_from_loopback_ip(loopback_ip)
+        .unwrap_or(org_local_ingress::DEFAULT_SLOT);
+    let dns_port =
+        saved_dns_port.unwrap_or_else(|| org_local_ingress::slot_preferred_dns_port(slot));
+    LocalIngressTarget {
+        instance_name,
+        domain,
+        loopback_ip,
+        dns_port,
+        slot,
+    }
+}
+
+/// Allocates or reuses the deterministic slot-symmetry [`LocalIngressTarget`] for `instance`.
+pub(super) fn allocate_instance_target(
+    instance: &Instance,
+    current: &ListenConfig,
+    prepared: Option<&LocalIngressTarget>,
+) -> Result<LocalIngressTarget, ApiError> {
+    let instance_name = non_default_instance_name(instance);
+    if current.is_local_domain() {
+        return Ok(target_from_listen(
+            instance_name,
+            current,
+            instance.local_domain_dns_port().ok().flatten(),
+        ));
+    }
+    if let Some(cached) = prepared {
+        return Ok(cached.clone());
+    }
+    let domain = org_local_ingress::instance_domain(instance_name.as_deref())
+        .map_err(|msg| ApiError::new(ErrorCode::Conflict, msg))?;
+    let (used_slots, used_ports) = instance.sibling_local_domain_allocations();
+    let used_ips: Vec<std::net::Ipv4Addr> = used_slots
+        .into_iter()
+        .map(org_local_ingress::slot_loopback_ip)
+        .collect();
+    let slot = org_local_ingress::pick_slot(instance_name.as_deref(), &used_ips)
+        .map_err(|msg| ApiError::new(ErrorCode::Conflict, msg))?;
+    let loopback_ip = org_local_ingress::slot_loopback_ip(slot);
+    let preferred = org_local_ingress::slot_preferred_dns_port(slot);
+    let dns_port = org_local_ingress::pick_free_dns_port(preferred, &used_ports)
+        .ok_or_else(|| ApiError::new(ErrorCode::Unavailable, "no free local DNS port available"))?;
+    Ok(LocalIngressTarget {
+        instance_name,
+        domain,
+        loopback_ip,
+        dns_port,
+        slot,
+    })
+}
+
+/// Fallback target used by `status()` / `disable()` when the instance is currently on Tier-1 HTTP.
+pub(super) fn fallback_target_for_name(instance_name: Option<&str>) -> LocalIngressTarget {
+    let named = instance_name.filter(|n| *n != "default").map(str::to_owned);
+    let slot = if named.is_some() {
+        org_local_ingress::FIRST_NAMED_SLOT
+    } else {
+        org_local_ingress::DEFAULT_SLOT
+    };
+    let domain = org_local_ingress::instance_domain(named.as_deref())
+        .unwrap_or_else(|_| org_local_ingress::LOCAL_DOMAIN.to_owned());
+    LocalIngressTarget {
+        instance_name: named,
+        domain,
+        loopback_ip: org_local_ingress::slot_loopback_ip(slot),
+        dns_port: org_local_ingress::slot_preferred_dns_port(slot),
+        slot,
+    }
 }
 
 pub(super) fn clone_bridge_listeners(

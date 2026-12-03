@@ -30,17 +30,19 @@ pub(crate) fn existing_local_ca(
     Some((ca_pem, ca_fp))
 }
 
-/// Idempotently ensures a Local Root CA and `Source::LocalCa` leaf+CA chain are persisted.
+/// Idempotently ensures a Local Root CA and `Source::LocalCa` leaf+CA chain are persisted for
+/// `domain` (`agentic-org.internal` or `<name>.agentic-org.internal`).
 pub(crate) fn ensure_local_ca(
     db: &dyn WebTlsStore,
     secrets: &dyn HostSecrets,
+    domain: &str,
     now: i64,
 ) -> Result<(String, [u8; 32]), String> {
     if let Some(existing) = existing_local_ca(db, secrets) {
         return Ok(existing);
     }
     let (ca_cert_pem, ca_fp) = mint_and_store_ca_key(secrets, now)?;
-    install_local_ca_leaf(db, secrets, &ca_cert_pem, &ca_fp, now)?;
+    install_local_ca_leaf(db, secrets, &ca_cert_pem, &ca_fp, domain, now)?;
     Ok((ca_cert_pem, ca_fp))
 }
 
@@ -59,26 +61,30 @@ pub(crate) fn verify_expected_local_ca(
     Ok((ca_pem, ca_fp))
 }
 
-/// Preserves an already-valid `Source::LocalCa` leaf under `ca_fp`, or mints/renews one.
+/// Preserves an already-valid `Source::LocalCa` leaf under `ca_fp` covering `domain`, or
+/// mints/renews one.
 pub(crate) fn ensure_local_ca_leaf_valid(
     db: &dyn WebTlsStore,
     secrets: &dyn HostSecrets,
     ca_cert_pem: &str,
     ca_fp: &[u8; 32],
+    domain: &str,
     now: i64,
 ) -> Result<Fingerprint, String> {
-    if let Some(fp) = valid_stored_local_leaf(db, secrets, ca_fp, now) {
+    if let Some(fp) = valid_stored_local_leaf(db, secrets, ca_fp, domain, now) {
         return Ok(fp);
     }
-    install_local_ca_leaf(db, secrets, ca_cert_pem, ca_fp, now)
+    install_local_ca_leaf(db, secrets, ca_cert_pem, ca_fp, domain, now)
 }
 
-/// Mints or key-preservingly renews a 3-SAN leaf under `ca_fp` and installs it in `web_tls_pair`.
+/// Mints or key-preservingly renews a 3-SAN leaf under `ca_fp` for `domain` and installs it in
+/// `web_tls_pair`.
 pub(crate) fn install_local_ca_leaf(
     db: &dyn WebTlsStore,
     secrets: &dyn HostSecrets,
     ca_cert_pem: &str,
     ca_fp: &[u8; 32],
+    domain: &str,
     now: i64,
 ) -> Result<Fingerprint, String> {
     let existing_leaf_key = stored_local_pair(db)
@@ -88,6 +94,7 @@ pub(crate) fn install_local_ca_leaf(
         secrets,
         ca_cert_pem,
         ca_fp,
+        domain,
         existing_leaf_key.as_ref().and_then(key_text),
         now,
     )?;
@@ -99,35 +106,47 @@ pub(crate) fn install_local_ca_leaf(
 pub(super) fn renew_local_ca_leaf(
     secrets: &dyn HostSecrets,
     stored: &StoredPair,
+    domain: &str,
     existing_leaf_key: Option<&str>,
     now: i64,
 ) -> Result<Checked, String> {
     let (ca_cert_pem, ca_fp) = pki::ca_cert_from_chain(&stored.cert_pem)?;
-    sign_local_ca_leaf(secrets, &ca_cert_pem, &ca_fp, existing_leaf_key, now)
+    sign_local_ca_leaf(
+        secrets,
+        &ca_cert_pem,
+        &ca_fp,
+        domain,
+        existing_leaf_key,
+        now,
+    )
 }
 
-/// Mints the initial Local Root CA + 3-SAN leaf for a cold `WebTls::start` on `LOCAL_ORIGIN`.
+/// Mints the initial Local Root CA + 3-SAN leaf for a cold `WebTls::start` on a local domain.
 pub(super) fn mint_initial_local_ca_leaf(
     secrets: &dyn HostSecrets,
+    domain: &str,
     now: i64,
 ) -> Result<Checked, String> {
     let (ca_pem, ca_fp) = mint_and_store_ca_key(secrets, now)?;
-    sign_local_ca_leaf(secrets, &ca_pem, &ca_fp, None, now)
+    sign_local_ca_leaf(secrets, &ca_pem, &ca_fp, domain, None, now)
 }
 
 fn sign_local_ca_leaf(
     secrets: &dyn HostSecrets,
     ca_cert_pem: &str,
     ca_fp: &[u8; 32],
+    domain: &str,
     existing_leaf_key: Option<&str>,
     now: i64,
 ) -> Result<Checked, String> {
     let ca_key = load_ca_key(secrets, ca_fp)?;
     let ca_key_str = key_text(&ca_key).ok_or_else(|| "local CA key is not UTF-8".to_owned())?;
     let leaf = match existing_leaf_key {
-        Some(k) => pki::renew_leaf_with_existing_key(ca_cert_pem, ca_key_str, k, now)
-            .or_else(|_| pki::mint_leaf(ca_cert_pem, ca_key_str, now))?,
-        None => pki::mint_leaf(ca_cert_pem, ca_key_str, now)?,
+        Some(k) => {
+            pki::renew_leaf_with_existing_key_for_domain(ca_cert_pem, ca_key_str, domain, k, now)
+                .or_else(|_| pki::mint_leaf_for_domain(ca_cert_pem, ca_key_str, domain, now))?
+        }
+        None => pki::mint_leaf_for_domain(ca_cert_pem, ca_key_str, domain, now)?,
     };
     drop(ca_key);
     Ok(leaf.checked)
@@ -160,6 +179,7 @@ fn valid_stored_local_leaf(
     db: &dyn WebTlsStore,
     secrets: &dyn HostSecrets,
     expected_ca_fp: &[u8; 32],
+    domain: &str,
     now: i64,
 ) -> Option<Fingerprint> {
     let stored = stored_local_pair(db)?;
@@ -168,7 +188,7 @@ fn valid_stored_local_leaf(
         return None;
     }
     let leaf_key = secrets.load(&secret_name(&stored.pair_fp).ok()?).ok()??;
-    let origin = ListenOrigin::parse(org_local_ingress::LOCAL_ORIGIN).ok()?;
+    let origin = ListenOrigin::parse(&org_local_ingress::origin_for_domain(domain)).ok()?;
     let checked = check(
         &stored.cert_pem,
         key_text(&leaf_key)?,

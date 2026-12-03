@@ -27,37 +27,27 @@ use org_platform::posix::effective_uid;
 use org_platform::socket::rights;
 
 use super::render::{
-    format_headless_fallback_command, is_resolv_conf_stub_mode, merge_firefox_policies_json,
-    parse_proc_net_tcp_conflicts, parse_systemd_major_version, remove_from_firefox_policies_json,
-    render_linux_dns_link_service, render_linux_nm_unmanaged_conf, render_linux_service_unit,
-    render_linux_socket_unit, validate_install_spec, LINUX_DNS_LINK, LINUX_FIREFOX_CA_PATH,
+    format_headless_fallback_command, is_resolv_conf_stub_mode, linux_ca_file_stem, linux_dns_link,
+    linux_unit_names, merge_firefox_policies_json, parse_proc_net_tcp_conflicts,
+    parse_systemd_major_version, remove_from_firefox_policies_json, render_linux_dns_link_service,
+    render_linux_nm_unmanaged_conf, render_linux_service_unit, render_linux_socket_unit,
+    validate_install_spec, validate_target,
 };
 use super::spec_file::{safe_remove_bridge_socket, TempSpecFile};
 use super::types::{
-    ActivatedListeners, InstallSpec, PlatformError, PlatformStatus, PortConflict, PreflightReport,
-    RootApplySpec, UninstallSpec,
+    ActivatedListeners, InstallSpec, LocalIngressTarget, PlatformError, PlatformStatus,
+    PortConflict, PreflightReport, RootApplySpec, UninstallSpec,
 };
 
 const MIN_SYSTEMD_VERSION: u32 = 246;
 const SD_LISTEN_FDS_START: RawFd = 3;
 
-const DNS_LINK_UNIT_NAME: &str = "agentic-org-dns-link.service";
-const SOCKET_UNIT_NAME: &str = "agentic-org-local-ingress.socket";
-const SERVICE_UNIT_NAME: &str = "agentic-org-local-ingress.service";
-
-const DNS_LINK_UNIT_PATH: &str = "/etc/systemd/system/agentic-org-dns-link.service";
-const SOCKET_UNIT_PATH: &str = "/etc/systemd/system/agentic-org-local-ingress.socket";
-const SERVICE_UNIT_PATH: &str = "/etc/systemd/system/agentic-org-local-ingress.service";
-
+const SYSTEMD_DIR: &str = "/etc/systemd/system";
 const NM_CONF_DIR: &str = "/etc/NetworkManager/conf.d";
-const NM_CONF_PATH: &str = "/etc/NetworkManager/conf.d/90-agentic-org-dns.conf";
 
 const DEBIAN_CA_DIR: &str = "/usr/local/share/ca-certificates";
-const DEBIAN_CA_PATH: &str = "/usr/local/share/ca-certificates/agentic-org-local-ca.crt";
 const RHEL_CA_DIR: &str = "/etc/pki/ca-trust/source/anchors";
-const RHEL_CA_PATH: &str = "/etc/pki/ca-trust/source/anchors/agentic-org-local-ca.pem";
 const ARCH_CA_DIR: &str = "/etc/ca-certificates/trust-source/anchors";
-const ARCH_CA_PATH: &str = "/etc/ca-certificates/trust-source/anchors/agentic-org-local-ca.crt";
 
 const FIREFOX_POLICIES_DIR: &str = "/etc/firefox/policies";
 const FIREFOX_CERTS_DIR: &str = "/etc/firefox/policies/certs";
@@ -66,7 +56,18 @@ const FIREFOX_POLICIES_PATH: &str = "/etc/firefox/policies/policies.json";
 const MAX_READ_BYTES: u64 = 1024 * 1024;
 const SYSTEM_BIN_DIRS: [&str; 4] = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"];
 
-pub(super) fn preflight() -> Result<PreflightReport, PlatformError> {
+fn linux_ca_paths(target: &LocalIngressTarget) -> (String, String, String, String) {
+    let stem = linux_ca_file_stem(target);
+    (
+        format!("{DEBIAN_CA_DIR}/{stem}.crt"),
+        format!("{RHEL_CA_DIR}/{stem}.pem"),
+        format!("{ARCH_CA_DIR}/{stem}.crt"),
+        format!("{FIREFOX_CERTS_DIR}/{stem}.pem"),
+    )
+}
+
+pub(super) fn preflight(target: &LocalIngressTarget) -> Result<PreflightReport, PlatformError> {
+    validate_target(target)?;
     let mut issues = Vec::new();
     let mut notes = Vec::new();
 
@@ -87,9 +88,10 @@ pub(super) fn preflight() -> Result<PreflightReport, PlatformError> {
 
     match systemctl_is_active("systemd-resolved") {
         true => notes.push("systemd-resolved is active".to_owned()),
-        false => issues.push(
-            "systemd-resolved is not active; split-DNS for agentic-org.internal requires systemd-resolved".to_owned(),
-        ),
+        false => issues.push(format!(
+            "systemd-resolved is not active; split-DNS for {} requires systemd-resolved",
+            target.domain
+        )),
     }
 
     let symlink_target = fs::read_link("/etc/resolv.conf")
@@ -104,7 +106,7 @@ pub(super) fn preflight() -> Result<PreflightReport, PlatformError> {
         );
     }
 
-    let conflicts = check_port_conflicts()?;
+    let conflicts = check_port_conflicts(target)?;
     let ok = issues.is_empty() && conflicts.is_empty();
     Ok(PreflightReport {
         ok,
@@ -114,10 +116,11 @@ pub(super) fn preflight() -> Result<PreflightReport, PlatformError> {
     })
 }
 
-pub(super) fn installed_ca_cert_pem() -> Option<String> {
-    [DEBIAN_CA_PATH, RHEL_CA_PATH, ARCH_CA_PATH]
+pub(super) fn installed_ca_cert_pem(target: &LocalIngressTarget) -> Option<String> {
+    let (deb, rhel, arch, _) = linux_ca_paths(target);
+    [deb, rhel, arch]
         .into_iter()
-        .find_map(|path| read_ca_pem_if_present(Path::new(path)))
+        .find_map(|path| read_ca_pem_if_present(Path::new(&path)))
 }
 
 fn read_ca_pem_if_present(path: &Path) -> Option<String> {
@@ -134,11 +137,20 @@ fn read_ca_pem_if_present(path: &Path) -> Option<String> {
     text.contains("BEGIN CERTIFICATE").then_some(text)
 }
 
-pub(super) fn check_port_conflicts() -> Result<Vec<PortConflict>, PlatformError> {
+pub(super) fn check_port_conflicts(
+    target: &LocalIngressTarget,
+) -> Result<Vec<PortConflict>, PlatformError> {
+    validate_target(target)?;
+    let (_, sock_unit, _, _) = linux_unit_names(target);
     let tcp4 = fs::read_to_string("/proc/net/tcp").unwrap_or_default();
     let tcp6 = fs::read_to_string("/proc/net/tcp6").unwrap_or_default();
-    let own_active = systemctl_is_active(SOCKET_UNIT_NAME);
-    Ok(parse_proc_net_tcp_conflicts(&tcp4, &tcp6, own_active))
+    let own_active = systemctl_is_active(&sock_unit);
+    Ok(parse_proc_net_tcp_conflicts(
+        &tcp4,
+        &tcp6,
+        target.loopback_ip,
+        own_active,
+    ))
 }
 
 pub(super) fn install(spec: &InstallSpec) -> Result<(), PlatformError> {
@@ -173,20 +185,29 @@ pub(super) fn apply_root_spec(spec: &RootApplySpec) -> Result<(), PlatformError>
     }
 }
 
-pub(super) fn status(bridge_socket_path: &Path) -> Result<PlatformStatus, PlatformError> {
-    let dns_unit_exists = Path::new(DNS_LINK_UNIT_PATH).exists();
-    let dns_active = systemctl_is_active(DNS_LINK_UNIT_NAME);
+pub(super) fn status(
+    target: &LocalIngressTarget,
+    bridge_socket_path: &Path,
+) -> Result<PlatformStatus, PlatformError> {
+    validate_target(target)?;
+    let (dns_unit, sock_unit, svc_unit, _) = linux_unit_names(target);
+    let (deb_ca, rhel_ca, arch_ca, ff_ca) = linux_ca_paths(target);
+    let dns_unit_path = format!("{SYSTEMD_DIR}/{dns_unit}");
+    let sock_unit_path = format!("{SYSTEMD_DIR}/{sock_unit}");
+    let svc_unit_path = format!("{SYSTEMD_DIR}/{svc_unit}");
+
+    let dns_unit_exists = Path::new(&dns_unit_path).exists();
+    let dns_active = systemctl_is_active(&dns_unit);
     let dns_configured = dns_unit_exists && dns_active;
 
-    let socket_unit_exists = Path::new(SOCKET_UNIT_PATH).exists();
-    let service_unit_exists = Path::new(SERVICE_UNIT_PATH).exists();
+    let socket_unit_exists = Path::new(&sock_unit_path).exists();
+    let service_unit_exists = Path::new(&svc_unit_path).exists();
     let socket_activation_installed = socket_unit_exists && service_unit_exists;
     let socket_activation_active =
-        systemctl_is_active(SOCKET_UNIT_NAME) && systemctl_is_active(SERVICE_UNIT_NAME);
+        systemctl_is_active(&sock_unit) && systemctl_is_active(&svc_unit);
 
-    let ca_trusted = Path::new(DEBIAN_CA_PATH).exists()
-        || Path::new(RHEL_CA_PATH).exists()
-        || Path::new(ARCH_CA_PATH).exists();
+    let ca_trusted =
+        Path::new(&deb_ca).exists() || Path::new(&rhel_ca).exists() || Path::new(&arch_ca).exists();
 
     let bridge_socket_present = fs::symlink_metadata(bridge_socket_path)
         .map(|m| m.file_type().is_socket())
@@ -199,10 +220,7 @@ pub(super) fn status(bridge_socket_path: &Path) -> Result<PlatformStatus, Platfo
     detail.push(format!(
         "socket_activation(installed={socket_activation_installed}, active={socket_activation_active})"
     ));
-    detail.push(format!(
-        "firefox_ca_cert={}",
-        Path::new(LINUX_FIREFOX_CA_PATH).exists()
-    ));
+    detail.push(format!("firefox_ca_cert={}", Path::new(&ff_ca).exists()));
 
     Ok(PlatformStatus {
         dns_configured,
@@ -284,14 +302,30 @@ fn classify_activated_pair(
 ) -> Result<ActivatedListeners, PlatformError> {
     let mut https = None;
     let mut http = None;
+    let mut bound_ip: Option<Ipv4Addr> = None;
     for listener in [first, second] {
         let addr = listener.local_addr().map_err(|err| {
             PlatformError::Failed(format!("failed to read activated socket address: {err}"))
         })?;
-        if addr.ip() != IpAddr::V4(Ipv4Addr::new(127, 0, 0, 2)) {
+        let IpAddr::V4(ip) = addr.ip() else {
             return Err(PlatformError::Failed(format!(
-                "refusing activated socket bound to unexpected IP {addr} (expected 127.0.0.2)"
+                "refusing non-IPv4 activated socket {addr}"
             )));
+        };
+        let o = ip.octets();
+        if !(o[0] == 127 && o[1] == 0 && o[2] == 0 && (2..=254).contains(&o[3])) {
+            return Err(PlatformError::Failed(format!(
+                "refusing activated socket bound to unexpected IP {addr} (expected 127.0.0.<n>)"
+            )));
+        }
+        if let Some(prev) = bound_ip {
+            if prev != ip {
+                return Err(PlatformError::Failed(format!(
+                    "activated sockets bound to mismatched IPs {prev} and {ip}"
+                )));
+            }
+        } else {
+            bound_ip = Some(ip);
         }
         match addr.port() {
             443 if https.is_none() => https = Some(listener),
@@ -313,69 +347,80 @@ fn classify_activated_pair(
 
 fn apply_install_as_root(spec: &InstallSpec) -> Result<(), PlatformError> {
     validate_install_spec(spec)?;
+    let target = spec.target();
+    let (dns_unit_name, sock_unit_name, svc_unit_name, nm_name) = linux_unit_names(&target);
+    let dns_unit_path = format!("{SYSTEMD_DIR}/{dns_unit_name}");
+    let sock_unit_path = format!("{SYSTEMD_DIR}/{sock_unit_name}");
+    let svc_unit_path = format!("{SYSTEMD_DIR}/{svc_unit_name}");
+    let nm_conf_path = format!("{NM_CONF_DIR}/{nm_name}");
 
-    let dns_unit = render_linux_dns_link_service();
-    let socket_unit = render_linux_socket_unit();
+    let dns_unit = render_linux_dns_link_service(&target);
+    let socket_unit = render_linux_socket_unit(&target);
     let service_unit = render_linux_service_unit(spec)?;
 
-    write_root_file(Path::new(DNS_LINK_UNIT_PATH), dns_unit.as_bytes(), 0o644)?;
-    write_root_file(Path::new(SOCKET_UNIT_PATH), socket_unit.as_bytes(), 0o644)?;
-    write_root_file(Path::new(SERVICE_UNIT_PATH), service_unit.as_bytes(), 0o644)?;
+    write_root_file(Path::new(&dns_unit_path), dns_unit.as_bytes(), 0o644)?;
+    write_root_file(Path::new(&sock_unit_path), socket_unit.as_bytes(), 0o644)?;
+    write_root_file(Path::new(&svc_unit_path), service_unit.as_bytes(), 0o644)?;
 
     if Path::new(NM_CONF_DIR).is_dir() {
-        let nm_conf = render_linux_nm_unmanaged_conf();
-        write_root_file(Path::new(NM_CONF_PATH), nm_conf.as_bytes(), 0o644)?;
+        let nm_conf = render_linux_nm_unmanaged_conf(&target);
+        write_root_file(Path::new(&nm_conf_path), nm_conf.as_bytes(), 0o644)?;
     }
 
-    install_system_ca(&spec.ca_cert_pem)?;
-    install_firefox_ca(&spec.ca_cert_pem)?;
+    install_system_ca(&target, &spec.ca_cert_pem)?;
+    install_firefox_ca(&target, &spec.ca_cert_pem)?;
 
     run_checked("systemctl", &["daemon-reload"])?;
-    run_checked("systemctl", &["enable", "--now", DNS_LINK_UNIT_NAME])?;
-    run_checked("systemctl", &["enable", "--now", SOCKET_UNIT_NAME])?;
-    run_checked("systemctl", &["enable", "--now", SERVICE_UNIT_NAME])?;
+    run_checked("systemctl", &["enable", "--now", &dns_unit_name])?;
+    run_checked("systemctl", &["enable", "--now", &sock_unit_name])?;
+    run_checked("systemctl", &["enable", "--now", &svc_unit_name])?;
     Ok(())
 }
 
 fn apply_uninstall_as_root(spec: &UninstallSpec) -> Result<(), PlatformError> {
+    let target = spec.target();
+    validate_target(&target)?;
+    let (dns_unit_name, sock_unit_name, svc_unit_name, nm_name) = linux_unit_names(&target);
+    let link = linux_dns_link(target.slot);
     let _ = run_capture(
         "systemctl",
         &[
             "disable",
             "--now",
-            SERVICE_UNIT_NAME,
-            SOCKET_UNIT_NAME,
-            DNS_LINK_UNIT_NAME,
+            &svc_unit_name,
+            &sock_unit_name,
+            &dns_unit_name,
         ],
     );
-    remove_if_exists(Path::new(SERVICE_UNIT_PATH))?;
-    remove_if_exists(Path::new(SOCKET_UNIT_PATH))?;
-    remove_if_exists(Path::new(DNS_LINK_UNIT_PATH))?;
-    remove_if_exists(Path::new(NM_CONF_PATH))?;
+    remove_if_exists(Path::new(&format!("{SYSTEMD_DIR}/{svc_unit_name}")))?;
+    remove_if_exists(Path::new(&format!("{SYSTEMD_DIR}/{sock_unit_name}")))?;
+    remove_if_exists(Path::new(&format!("{SYSTEMD_DIR}/{dns_unit_name}")))?;
+    remove_if_exists(Path::new(&format!("{NM_CONF_DIR}/{nm_name}")))?;
 
     let _ = run_capture("systemctl", &["daemon-reload"]);
-    let _ = run_capture("resolvectl", &["revert", LINUX_DNS_LINK]);
-    let _ = run_capture("ip", &["link", "del", LINUX_DNS_LINK]);
+    let _ = run_capture("resolvectl", &["revert", &link]);
+    let _ = run_capture("ip", &["link", "del", &link]);
     let _ = run_capture("resolvectl", &["flush-caches"]);
 
-    uninstall_system_ca()?;
-    uninstall_firefox_ca()?;
+    uninstall_system_ca(&target)?;
+    uninstall_firefox_ca(&target)?;
     safe_remove_bridge_socket(&spec.bridge_socket_path)?;
     Ok(())
 }
 
-fn install_system_ca(ca_cert_pem: &str) -> Result<(), PlatformError> {
+fn install_system_ca(target: &LocalIngressTarget, ca_cert_pem: &str) -> Result<(), PlatformError> {
+    let (deb_ca, rhel_ca, arch_ca, _) = linux_ca_paths(target);
     let mut installed = false;
     if Path::new(DEBIAN_CA_DIR).is_dir() {
-        write_root_file(Path::new(DEBIAN_CA_PATH), ca_cert_pem.as_bytes(), 0o644)?;
+        write_root_file(Path::new(&deb_ca), ca_cert_pem.as_bytes(), 0o644)?;
         run_checked("update-ca-certificates", &[])?;
         installed = true;
     } else if Path::new(RHEL_CA_DIR).is_dir() {
-        write_root_file(Path::new(RHEL_CA_PATH), ca_cert_pem.as_bytes(), 0o644)?;
+        write_root_file(Path::new(&rhel_ca), ca_cert_pem.as_bytes(), 0o644)?;
         run_checked("update-ca-trust", &["extract"])?;
         installed = true;
     } else if Path::new(ARCH_CA_DIR).is_dir() {
-        write_root_file(Path::new(ARCH_CA_PATH), ca_cert_pem.as_bytes(), 0o644)?;
+        write_root_file(Path::new(&arch_ca), ca_cert_pem.as_bytes(), 0o644)?;
         run_checked("trust", &["extract-compat"])?;
         installed = true;
     }
@@ -387,45 +432,43 @@ fn install_system_ca(ca_cert_pem: &str) -> Result<(), PlatformError> {
     Ok(())
 }
 
-fn uninstall_system_ca() -> Result<(), PlatformError> {
-    if Path::new(DEBIAN_CA_PATH).exists() {
-        remove_if_exists(Path::new(DEBIAN_CA_PATH))?;
+fn uninstall_system_ca(target: &LocalIngressTarget) -> Result<(), PlatformError> {
+    let (deb_ca, rhel_ca, arch_ca, _) = linux_ca_paths(target);
+    if Path::new(&deb_ca).exists() {
+        remove_if_exists(Path::new(&deb_ca))?;
         let _ = run_capture("update-ca-certificates", &["--fresh"]);
     }
-    if Path::new(RHEL_CA_PATH).exists() {
-        remove_if_exists(Path::new(RHEL_CA_PATH))?;
+    if Path::new(&rhel_ca).exists() {
+        remove_if_exists(Path::new(&rhel_ca))?;
         let _ = run_capture("update-ca-trust", &["extract"]);
     }
-    if Path::new(ARCH_CA_PATH).exists() {
-        remove_if_exists(Path::new(ARCH_CA_PATH))?;
+    if Path::new(&arch_ca).exists() {
+        remove_if_exists(Path::new(&arch_ca))?;
         let _ = run_capture("trust", &["extract-compat"]);
     }
     Ok(())
 }
 
-fn install_firefox_ca(ca_cert_pem: &str) -> Result<(), PlatformError> {
+fn install_firefox_ca(target: &LocalIngressTarget, ca_cert_pem: &str) -> Result<(), PlatformError> {
+    let (_, _, _, ff_ca) = linux_ca_paths(target);
     fs::create_dir_all(FIREFOX_CERTS_DIR).map_err(|err| {
         PlatformError::Failed(format!("failed to create {FIREFOX_CERTS_DIR}: {err}"))
     })?;
-    write_root_file(
-        Path::new(LINUX_FIREFOX_CA_PATH),
-        ca_cert_pem.as_bytes(),
-        0o644,
-    )?;
+    write_root_file(Path::new(&ff_ca), ca_cert_pem.as_bytes(), 0o644)?;
 
     let existing = read_bounded_optional(Path::new(FIREFOX_POLICIES_PATH))?;
-    let merged = merge_firefox_policies_json(existing.as_deref(), LINUX_FIREFOX_CA_PATH)?;
+    let merged = merge_firefox_policies_json(existing.as_deref(), &ff_ca)?;
     fs::create_dir_all(FIREFOX_POLICIES_DIR).map_err(|err| {
         PlatformError::Failed(format!("failed to create {FIREFOX_POLICIES_DIR}: {err}"))
     })?;
     write_root_file(Path::new(FIREFOX_POLICIES_PATH), merged.as_bytes(), 0o644)
 }
 
-fn uninstall_firefox_ca() -> Result<(), PlatformError> {
-    remove_if_exists(Path::new(LINUX_FIREFOX_CA_PATH))?;
+fn uninstall_firefox_ca(target: &LocalIngressTarget) -> Result<(), PlatformError> {
+    let (_, _, _, ff_ca) = linux_ca_paths(target);
+    remove_if_exists(Path::new(&ff_ca))?;
     if let Some(existing) = read_bounded_optional(Path::new(FIREFOX_POLICIES_PATH))? {
-        if let Some(updated) = remove_from_firefox_policies_json(&existing, LINUX_FIREFOX_CA_PATH)?
-        {
+        if let Some(updated) = remove_from_firefox_policies_json(&existing, &ff_ca)? {
             write_root_file(Path::new(FIREFOX_POLICIES_PATH), updated.as_bytes(), 0o644)?;
         }
     }

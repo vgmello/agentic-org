@@ -4,13 +4,13 @@
 //! tests). Zero external DNS crates, zero `tokio`, bounded stack buffer per datagram.
 
 use std::io;
-use std::net::{SocketAddr, UdpSocket};
+use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use crate::LOOPBACK_IP;
+use crate::{LOCAL_DOMAIN, LOOPBACK_IP};
 
 const HEADER_LEN: usize = 12;
 const MAX_PACKET_BYTES: usize = 1232;
@@ -39,8 +39,20 @@ pub struct DnsServer {
 }
 
 impl DnsServer {
-    /// Starts the RFC 1035 UDP responder bound to `addr`.
+    /// Starts the RFC 1035 UDP responder bound to `addr` for the default zone
+    /// (`agentic-org.internal` -> `127.0.0.2`).
     pub fn start(addr: SocketAddr) -> io::Result<Self> {
+        Self::start_for_zone(addr, LOCAL_DOMAIN.to_owned(), LOOPBACK_IP)
+    }
+
+    /// Starts the RFC 1035 UDP responder bound to `addr` answering `answer_ip` for `zone_domain`
+    /// and any descendant (including `*.apps.<zone_domain>`), `NOERROR` empty for `AAAA`, and
+    /// `NXDOMAIN` for external names.
+    pub fn start_for_zone(
+        addr: SocketAddr,
+        zone_domain: String,
+        answer_ip: Ipv4Addr,
+    ) -> io::Result<Self> {
         let socket = UdpSocket::bind(addr)?;
         let bound_addr = socket.local_addr()?;
         socket.set_read_timeout(Some(POLL_TIMEOUT))?;
@@ -48,7 +60,7 @@ impl DnsServer {
         let thread_stop = Arc::clone(&stop);
         let handle = thread::Builder::new()
             .name("local-ingress-dns".to_owned())
-            .spawn(move || serve_loop(socket, thread_stop))?;
+            .spawn(move || serve_loop(socket, thread_stop, zone_domain, answer_ip))?;
         Ok(Self {
             addr: bound_addr,
             stop,
@@ -84,7 +96,7 @@ impl Drop for DnsServer {
     }
 }
 
-fn serve_loop(socket: UdpSocket, stop: Arc<AtomicBool>) {
+fn serve_loop(socket: UdpSocket, stop: Arc<AtomicBool>, zone_domain: String, answer_ip: Ipv4Addr) {
     let mut buf = [0u8; MAX_PACKET_BYTES + 1];
     while !stop.load(Ordering::Acquire) {
         match socket.recv_from(&mut buf) {
@@ -93,7 +105,8 @@ fn serve_loop(socket: UdpSocket, stop: Arc<AtomicBool>) {
                     break;
                 }
                 if len <= MAX_PACKET_BYTES {
-                    if let Some(reply) = handle_query(&buf[..len]) {
+                    if let Some(reply) = handle_query_for_zone(&buf[..len], &zone_domain, answer_ip)
+                    {
                         let _ = socket.send_to(&reply, peer);
                     }
                 }
@@ -117,11 +130,22 @@ fn serve_loop(socket: UdpSocket, stop: Arc<AtomicBool>) {
     }
 }
 
-/// Processes one raw RFC 1035 UDP DNS query packet.
+/// Processes one raw RFC 1035 UDP DNS query packet for the default zone (`agentic-org.internal`
+/// -> `127.0.0.2`).
+pub fn handle_query(packet: &[u8]) -> Option<Vec<u8>> {
+    handle_query_for_zone(packet, LOCAL_DOMAIN, LOOPBACK_IP)
+}
+
+/// Processes one raw RFC 1035 UDP DNS query packet for `zone_domain`, answering `answer_ip` for
+/// `zone_domain` and its descendants.
 ///
 /// Returns `None` for malformed, truncated, oversized, or non-query packets so the responder
 /// drops them safely without panicking or allocating unbounded memory.
-pub fn handle_query(packet: &[u8]) -> Option<Vec<u8>> {
+pub fn handle_query_for_zone(
+    packet: &[u8],
+    zone_domain: &str,
+    answer_ip: Ipv4Addr,
+) -> Option<Vec<u8>> {
     if packet.len() < HEADER_LEN || packet.len() > MAX_PACKET_BYTES {
         return None;
     }
@@ -144,7 +168,7 @@ pub fn handle_query(packet: &[u8]) -> Option<Vec<u8>> {
     let qtype = u16::from_be_bytes([packet[qname_end], packet[qname_end + 1]]);
     let qclass = u16::from_be_bytes([packet[qname_end + 2], packet[qname_end + 3]]);
 
-    let in_zone = is_agentic_org_internal(&labels);
+    let in_zone = is_in_zone(&labels, zone_domain);
     let rd = flags & FLAG_RD;
     let (rcode, emit_a_answer) = if in_zone {
         let wants_a = qtype == QTYPE_A && (qclass == QCLASS_IN || qclass == QCLASS_ANY);
@@ -174,7 +198,7 @@ pub fn handle_query(packet: &[u8]) -> Option<Vec<u8>> {
         out.extend_from_slice(&QCLASS_IN.to_be_bytes());
         out.extend_from_slice(&RECORD_TTL_SECS.to_be_bytes());
         out.extend_from_slice(&4u16.to_be_bytes());
-        out.extend_from_slice(&LOOPBACK_IP.octets());
+        out.extend_from_slice(&answer_ip.octets());
     }
 
     Some(out)
@@ -216,13 +240,21 @@ fn parse_qname(packet: &[u8], start: usize) -> Option<(Vec<&[u8]>, usize)> {
     }
 }
 
-fn is_agentic_org_internal(labels: &[&[u8]]) -> bool {
+fn is_in_zone(labels: &[&[u8]], zone_domain: &str) -> bool {
+    let zone_labels: Vec<&[u8]> = zone_domain
+        .split('.')
+        .filter(|part| !part.is_empty())
+        .map(str::as_bytes)
+        .collect();
     let n = labels.len();
-    if n < 2 {
+    let z = zone_labels.len();
+    if z == 0 || n < z {
         return false;
     }
-    labels[n - 2].eq_ignore_ascii_case(b"agentic-org")
-        && labels[n - 1].eq_ignore_ascii_case(b"internal")
+    labels[n - z..]
+        .iter()
+        .zip(zone_labels.iter())
+        .all(|(a, b)| a.eq_ignore_ascii_case(b))
         && labels.iter().all(|label| !label.is_empty())
 }
 

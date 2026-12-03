@@ -1,6 +1,7 @@
 //! Unit tests for `org_platform_host::local_ingress` covering Linux systemd/NM/Firefox/`/proc`,
 //! macOS resolver/LaunchDaemon plists, validation, and the refusing adapter on every target.
 
+use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
 
 use super::refused;
@@ -13,7 +14,7 @@ use super::render::{
     validate_public_ca_pem, LINUX_FIREFOX_CA_PATH, MACOS_SOCKET_PLIST_PATH,
 };
 use super::spec_file::{read_verified_root_spec, safe_remove_bridge_socket, TempSpecFile};
-use super::types::{InstallSpec, PlatformError, RootApplySpec, UninstallSpec};
+use super::types::{InstallSpec, LocalIngressTarget, PlatformError, RootApplySpec, UninstallSpec};
 
 fn sample_spec() -> InstallSpec {
     InstallSpec {
@@ -23,26 +24,31 @@ fn sample_spec() -> InstallSpec {
         agentic_org_bin: PathBuf::from("/usr/local/bin/agentic-org"),
         bridge_socket_path: PathBuf::from("/run/user/1000/agentic-org/local-ingress.sock"),
         instance_name: None,
+        domain: "agentic-org.internal".to_owned(),
+        loopback_ip: Ipv4Addr::new(127, 0, 0, 2),
+        dns_port: 15352,
+        slot: 2,
     }
 }
 
 #[test]
 fn linux_systemd_units_match_verified_ubuntu_26_04_contract() {
-    let dns = render_linux_dns_link_service();
+    let default_target = LocalIngressTarget::default_hq();
+    let dns = render_linux_dns_link_service(&default_target);
     assert!(dns.contains("Type=oneshot"));
     assert!(dns.contains("RemainAfterExit=yes"));
     assert!(dns.contains("After=systemd-resolved.service"));
-    assert!(dns.contains("agentic-dns0"));
-    assert!(dns.contains("169.254.74.20/32"));
-    assert!(dns.contains("resolvectl dns agentic-dns0 127.0.0.2:15353"));
-    assert!(dns.contains("resolvectl domain agentic-dns0 ~agentic-org.internal"));
-    assert!(dns.contains("resolvectl default-route agentic-dns0 false"));
+    assert!(dns.contains("agentic-dns2"));
+    assert!(dns.contains("169.254.74.2/32"));
+    assert!(dns.contains("resolvectl dns agentic-dns2 127.0.0.2:15352"));
+    assert!(dns.contains("resolvectl domain agentic-dns2 ~agentic-org.internal"));
+    assert!(dns.contains("resolvectl default-route agentic-dns2 false"));
 
-    let nm = render_linux_nm_unmanaged_conf();
+    let nm = render_linux_nm_unmanaged_conf(&default_target);
     assert!(nm.contains("[keyfile]"));
-    assert!(nm.contains("unmanaged-devices=interface-name:agentic-dns0"));
+    assert!(nm.contains("unmanaged-devices=interface-name:agentic-dns2"));
 
-    let sock = render_linux_socket_unit();
+    let sock = render_linux_socket_unit(&default_target);
     assert!(sock.contains("ListenStream=127.0.0.2:443"));
     assert!(sock.contains("ListenStream=127.0.0.2:80"));
     assert!(sock.contains("FreeBind=no"));
@@ -59,14 +65,31 @@ fn linux_systemd_units_match_verified_ubuntu_26_04_contract() {
     assert!(svc.contains("Group=alice"));
     assert!(svc.contains("domain _fd-holder --socket"));
     assert!(svc.contains("Restart=on-failure"));
+
+    // Named instance slot 3 renders isolated units and slot-symmetry DNS/IP.
+    let named_target = LocalIngressTarget {
+        domain: "lab.agentic-org.internal".to_owned(),
+        loopback_ip: Ipv4Addr::new(127, 0, 0, 3),
+        dns_port: 15353,
+        slot: 3,
+        instance_name: Some("lab".to_owned()),
+    };
+    let named_dns = render_linux_dns_link_service(&named_target);
+    assert!(named_dns.contains("agentic-dns3"));
+    assert!(named_dns.contains("169.254.74.3/32"));
+    assert!(named_dns.contains("resolvectl dns agentic-dns3 127.0.0.3:15353"));
+    assert!(named_dns.contains("resolvectl domain agentic-dns3 ~lab.agentic-org.internal"));
+    let named_sock = render_linux_socket_unit(&named_target);
+    assert!(named_sock.contains("ListenStream=127.0.0.3:443"));
 }
 
 #[test]
 fn macos_plists_serialize_lo0_alias_before_bootstrapping_socket_plist_outside_launchdaemons() {
-    let resolver = render_macos_resolver();
-    assert_eq!(resolver, "nameserver 127.0.0.2\nport 15353\n");
+    let default_target = LocalIngressTarget::default_hq();
+    let resolver = render_macos_resolver(&default_target);
+    assert_eq!(resolver, "nameserver 127.0.0.2\nport 15352\n");
 
-    let boot = render_macos_boot_plist();
+    let boot = render_macos_boot_plist(&default_target);
     let alias_pos = boot
         .find("ifconfig lo0 alias 127.0.0.2 up")
         .expect("lo0 alias");
@@ -87,6 +110,23 @@ fn macos_plists_serialize_lo0_alias_before_bootstrapping_socket_plist_outside_la
     assert!(sock.contains("<string>443</string>"));
     assert!(sock.contains("<string>80</string>"));
     assert!(sock.contains("<string>_fd-holder</string>"));
+
+    // Named instance slot 3 renders isolated labels, resolver, and lo0 alias 127.0.0.3.
+    let named_target = LocalIngressTarget {
+        domain: "lab.agentic-org.internal".to_owned(),
+        loopback_ip: Ipv4Addr::new(127, 0, 0, 3),
+        dns_port: 15353,
+        slot: 3,
+        instance_name: Some("lab".to_owned()),
+    };
+    assert_eq!(
+        render_macos_resolver(&named_target),
+        "nameserver 127.0.0.3\nport 15353\n"
+    );
+    let named_boot = render_macos_boot_plist(&named_target);
+    assert!(named_boot.contains("com.agentic-org.local-ingress-boot.lab"));
+    assert!(named_boot.contains("ifconfig lo0 alias 127.0.0.3 up"));
+    assert!(named_boot.contains("com.agentic-org.local-ingress.lab.plist"));
 }
 
 #[test]
@@ -152,7 +192,8 @@ fn proc_net_tcp_parser_detects_wildcard_and_respects_own_socket_state() {
   sl  local_address                         remote_address                        st\n\
    0: 00000000000000000000000000000000:0050 00000000000000000000000000000000:0000 0A\n";
 
-    let conflicts_inactive = parse_proc_net_tcp_conflicts(tcp4, tcp6, false);
+    let target_ip = Ipv4Addr::new(127, 0, 0, 2);
+    let conflicts_inactive = parse_proc_net_tcp_conflicts(tcp4, tcp6, target_ip, false);
     assert_eq!(conflicts_inactive.len(), 3);
     assert!(conflicts_inactive
         .iter()
@@ -165,7 +206,7 @@ fn proc_net_tcp_parser_detects_wildcard_and_respects_own_socket_state() {
         .any(|c| c.port == 80 && c.address == "[::]:80"));
 
     // When own socket unit is active, 127.0.0.2:80 is ours, while wildcards STILL conflict.
-    let conflicts_active = parse_proc_net_tcp_conflicts(tcp4, tcp6, true);
+    let conflicts_active = parse_proc_net_tcp_conflicts(tcp4, tcp6, target_ip, true);
     assert_eq!(conflicts_active.len(), 2);
 }
 
@@ -204,8 +245,9 @@ fn systemd_version_resolv_conf_and_pem_validation_fail_closed() {
 
 #[test]
 fn refusing_adapter_always_fails_closed_with_unsupported() {
+    let target = LocalIngressTarget::default_hq();
     assert!(matches!(
-        refused::preflight(),
+        refused::preflight(&target),
         Err(PlatformError::Unsupported(_))
     ));
     assert!(matches!(
@@ -216,15 +258,18 @@ fn refusing_adapter_always_fails_closed_with_unsupported() {
         refused::uninstall(&UninstallSpec {
             bridge_socket_path: PathBuf::from("/tmp/x.sock"),
             instance_name: None,
+            domain: "agentic-org.internal".to_owned(),
+            loopback_ip: Ipv4Addr::new(127, 0, 0, 2),
+            slot: 2,
         }),
         Err(PlatformError::Unsupported(_))
     ));
     assert!(matches!(
-        refused::status(Path::new("/tmp/x.sock")),
+        refused::status(&target, Path::new("/tmp/x.sock")),
         Err(PlatformError::Unsupported(_))
     ));
     assert!(matches!(
-        refused::check_port_conflicts(),
+        refused::check_port_conflicts(&target),
         Err(PlatformError::Unsupported(_))
     ));
     assert!(matches!(
@@ -250,14 +295,19 @@ f9\n\
 n[::]:80\n\
 f10\n\
 n127.0.0.1:443\n";
-    let inactive = parse_macos_lsof_conflicts(lsof, false);
+    let target_ip = Ipv4Addr::new(127, 0, 0, 2);
+    let inactive = parse_macos_lsof_conflicts(lsof, target_ip, false);
     assert_eq!(inactive.len(), 1);
     assert!(inactive.iter().any(|c| c.port == 80
         && c.address == "127.0.0.2:80"
         && c.detail.contains("Control Center")));
 
-    let active = parse_macos_lsof_conflicts(lsof, true);
+    let active = parse_macos_lsof_conflicts(lsof, target_ip, true);
     assert!(active.is_empty());
+
+    // Another instance targeting 127.0.0.3 does NOT conflict with 127.0.0.2:80.
+    let sibling = parse_macos_lsof_conflicts(lsof, Ipv4Addr::new(127, 0, 0, 3), false);
+    assert!(sibling.is_empty());
 }
 
 #[test]

@@ -144,6 +144,8 @@ struct Config {
     browser: Option<org_host_control::listen::ListenConfig>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     legacy_browser: Option<org_host_control::listen::ListenConfig>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    local_domain_dns_port: Option<u16>,
 }
 
 fn office_handles<'de, D: serde::Deserializer<'de>>(
@@ -231,6 +233,7 @@ pub struct Instance {
     root: Directory,
     binding: Binding,
     user_temp: Directory,
+    locator_dir: PathBuf,
 }
 
 /// Managed roots prepared while the instance owns its full-root lock.
@@ -567,6 +570,51 @@ impl Registry {
         Ok(ports)
     }
 
+    /// Returns `(used_slots, used_dns_ports)` already reserved by other instances' local-domain
+    /// configs so a named instance can allocate a disjoint loopback slot and DNS port.
+    pub fn saved_local_domain_allocations(
+        &self,
+        exclude_name: Option<&str>,
+    ) -> Result<(Vec<u8>, Vec<u16>), Error> {
+        let lock = self.lock()?;
+        let (locator, _) = self.load()?;
+        let mut slots = Vec::new();
+        let mut dns_ports = Vec::new();
+        for entry in &locator.entries {
+            if exclude_name == Some(entry.binding.name.as_str()) {
+                continue;
+            }
+            let Ok(root) = Directory::open_root(&entry.binding.root, false) else {
+                continue;
+            };
+            let Ok(Some(bytes)) = root.read(CONFIG, MAX_BYTES) else {
+                continue;
+            };
+            let Ok(config) = decode::<Config>(&bytes) else {
+                continue;
+            };
+            if let Some(listen) = config.browser.filter(|l| l.is_local_domain()) {
+                if let std::net::IpAddr::V4(ip) = listen.address() {
+                    if let Some(slot) = org_local_ingress::slot_from_loopback_ip(ip) {
+                        slots.push(slot);
+                        dns_ports.push(
+                            config.local_domain_dns_port.unwrap_or_else(|| {
+                                org_local_ingress::slot_preferred_dns_port(slot)
+                            }),
+                        );
+                    }
+                }
+            }
+            if let Some(port) = config.local_domain_dns_port {
+                if !dns_ports.contains(&port) {
+                    dns_ports.push(port);
+                }
+            }
+        }
+        self.directory.verify_file(LOCK, &lock)?;
+        Ok((slots, dns_ports))
+    }
+
     fn load(&self) -> Result<(Locator, Option<ControlFile>), Error> {
         let previous = self.directory.read(REGISTRY, MAX_BYTES)?;
         let locator = match previous.as_ref() {
@@ -694,6 +742,7 @@ impl Registry {
             office_temp_handles: BTreeMap::new(),
             browser: None,
             legacy_browser: None,
+            local_domain_dns_port: None,
         };
         match root.read(CONFIG, MAX_BYTES)? {
             Some(bytes) => {
@@ -718,6 +767,7 @@ impl Registry {
             root,
             binding: expected.binding,
             user_temp: self.user_temp.duplicate_unlocked()?,
+            locator_dir: self.directory.path().to_owned(),
         };
         instance.verify()?;
         Ok(instance)

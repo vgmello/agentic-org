@@ -8,7 +8,7 @@ mod tests;
 pub use platform::HostOsPlatform;
 pub(crate) use swap::WebSwapTemplate;
 
-use std::net::{SocketAddr, TcpListener};
+use std::net::{IpAddr, SocketAddr, TcpListener};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 use org_host_control::listen::{Hsts, ListenConfig};
 use org_host_control::local_domain::{LocalDomainPrepareResult, LocalDomainView};
 use org_host_control::WebState;
-use org_local_ingress::bootstrap::{self, PlatformStatus};
+use org_local_ingress::bootstrap::{self, LocalIngressTarget, PlatformStatus};
 use org_local_ingress::dns::DnsServer;
 use org_local_ingress::fd_bridge::BridgeLease;
 use org_proto::{ApiError, ErrorCode};
@@ -29,9 +29,10 @@ use crate::{host_log, sync, web, web_tls};
 
 use platform::{current_account_user_group, install_os_artifacts, uninstall_os_artifacts};
 use swap::{
-    bind_legacy_redirect, check_disable_eligibility, check_enable_eligibility,
-    clone_bridge_listeners, non_default_instance_name, request_bridge_with_retry, resolve_local_ca,
-    spawn_web_supervisor, start_renewal_with, stop_handles_by, stored_fingerprints,
+    allocate_instance_target, bind_legacy_redirect, check_disable_eligibility,
+    check_enable_eligibility, clone_bridge_listeners, fallback_target_for_name,
+    non_default_instance_name, request_bridge_with_retry, resolve_local_ca, spawn_web_supervisor,
+    start_renewal_with, stop_handles_by, stored_fingerprints, target_from_listen,
 };
 
 const BROWSER_SWAP_FLUSH_DELAY: Duration = Duration::from_millis(150);
@@ -47,6 +48,8 @@ struct LiveWebRuntime {
     tls_renewal: Option<web_tls::Renewal>,
     dns: Option<DnsServer>,
     bridge_lease: Option<BridgeLease>,
+    active_target: Option<LocalIngressTarget>,
+    prepared_target: Option<LocalIngressTarget>,
     redirect_http_active: bool,
     redirect_legacy_port: Option<u16>,
     last_error: Option<String>,
@@ -72,23 +75,30 @@ struct Tier2Init {
 struct RollbackState {
     prev_listen: ListenConfig,
     prev_legacy: Option<ListenConfig>,
+    prev_dns_port: Option<u16>,
     prev_tls: Option<Arc<web_tls::WebTls>>,
 }
 
 /// Owns the running `web::Supervisor`, `web_tls::Renewal`, split-DNS responder, and FD-bridge
 /// lease for live Tier-1 <-> Tier-2 swaps without restarting office workers.
 pub(crate) struct LocalDomainController {
+    instance_name: Option<String>,
     bridge_socket_path: PathBuf,
-    dns_addr: SocketAddr,
+    dns_addr_override: Option<SocketAddr>,
+    #[cfg(test)]
+    skip_os_in_async: bool,
     swap_in_progress: Arc<AtomicBool>,
     runtime: Mutex<LiveWebRuntime>,
 }
 
 impl LocalDomainController {
-    pub(crate) fn new(runtime_dir: &Path) -> Self {
+    pub(crate) fn new(runtime_dir: &Path, instance_name: Option<String>) -> Self {
         Self {
+            instance_name: instance_name.filter(|n| n != "default"),
             bridge_socket_path: runtime_dir.join(org_local_ingress::FD_BRIDGE_SOCKET_NAME),
-            dns_addr: org_local_ingress::dns_listen_addr(),
+            dns_addr_override: None,
+            #[cfg(test)]
+            skip_os_in_async: false,
             swap_in_progress: Arc::new(AtomicBool::new(false)),
             runtime: Mutex::new(LiveWebRuntime::default()),
         }
@@ -96,7 +106,13 @@ impl LocalDomainController {
 
     #[cfg(test)]
     pub(super) fn with_dns_addr(mut self, addr: SocketAddr) -> Self {
-        self.dns_addr = addr;
+        self.dns_addr_override = Some(addr);
+        self
+    }
+
+    #[cfg(test)]
+    pub(super) fn with_skip_os_in_async(mut self) -> Self {
+        self.skip_os_in_async = true;
         self
     }
 
@@ -110,6 +126,7 @@ impl LocalDomainController {
         template: Option<WebSwapTemplate>,
         listen: Option<ListenConfig>,
         legacy_listen: Option<ListenConfig>,
+        saved_dns_port: Option<u16>,
         web_tls: Option<Arc<web_tls::WebTls>>,
         held_first: Option<TcpListener>,
     ) -> std::io::Result<()> {
@@ -117,10 +134,13 @@ impl LocalDomainController {
             return Ok(());
         };
         let tls_renewal = start_renewal_with(&web_tls, &tpl.on_tls_renew)?;
-        let tier2 = if listen.as_ref().is_some_and(ListenConfig::is_local_domain) {
-            self.start_initial_tier2(&legacy_listen)?
-        } else {
-            Tier2Init::default()
+        let (tier2, active_target) = match listen.as_ref().filter(|l| l.is_local_domain()) {
+            Some(local) => {
+                let target = target_from_listen(self.instance_name.clone(), local, saved_dns_port);
+                let init = self.start_initial_tier2(&target, &legacy_listen)?;
+                (init, Some(target))
+            }
+            None => (Tier2Init::default(), None),
         };
         let redirect_http_active = tier2.listeners.is_some();
         let web = listen.and_then(|cfg| {
@@ -133,6 +153,7 @@ impl LocalDomainController {
         let mut rt = sync::lock(&self.runtime);
         (rt.template, rt.web, rt.tls_renewal, rt.dns, rt.bridge_lease) =
             (Some(tpl), web, tls_renewal, tier2.dns, tier2.lease);
+        rt.active_target = active_target;
         (rt.redirect_http_active, rt.redirect_legacy_port) =
             (redirect_http_active, tier2.legacy_port);
         Ok(())
@@ -140,15 +161,12 @@ impl LocalDomainController {
 
     fn start_initial_tier2(
         &self,
+        target: &LocalIngressTarget,
         legacy_listen: &Option<ListenConfig>,
     ) -> std::io::Result<Tier2Init> {
-        let dns = DnsServer::start(self.dns_addr)
-            .map_err(|e| {
-                host_log::log(&format!(
-                    "local-domain DNS failed to bind {}: {e}",
-                    self.dns_addr
-                ))
-            })
+        let dns_addr = self.dns_bind_addr(target);
+        let dns = DnsServer::start_for_zone(dns_addr, target.domain.clone(), target.loopback_ip)
+            .map_err(|e| host_log::log(&format!("local-domain DNS failed to bind {dns_addr}: {e}")))
             .ok();
         let Ok(lease) = request_bridge_with_retry(&self.bridge_socket_path).map_err(|e| {
             host_log::log(&format!(
@@ -172,6 +190,11 @@ impl LocalDomainController {
             listeners: Some(listeners),
             legacy_port,
         })
+    }
+
+    fn dns_bind_addr(&self, target: &LocalIngressTarget) -> SocketAddr {
+        self.dns_addr_override
+            .unwrap_or_else(|| SocketAddr::new(IpAddr::V4(target.loopback_ip), target.dns_port))
     }
 
     /// Signals the active web supervisor to stop immediately (first phase of `Host::stop`).
@@ -213,7 +236,14 @@ impl LocalDomainController {
         extra_issues: Vec<String>,
     ) -> LocalDomainView {
         let pending = self.swap_in_progress.load(Ordering::Acquire);
-        let (dns_running, redirect_http_active, redirect_legacy_port, last_error, last_headless) = {
+        let (
+            dns_running,
+            redirect_http_active,
+            redirect_legacy_port,
+            last_error,
+            last_headless,
+            saved_target,
+        ) = {
             let rt = sync::lock(&self.runtime);
             (
                 rt.dns.is_some(),
@@ -221,15 +251,27 @@ impl LocalDomainController {
                 rt.redirect_legacy_port,
                 rt.last_error.clone(),
                 rt.last_headless_fallback.clone(),
+                rt.active_target
+                    .clone()
+                    .or_else(|| rt.prepared_target.clone()),
             )
         };
         let enabled = active_listen.is_some_and(ListenConfig::is_local_domain);
+        let target = if let Some(local) = active_listen.filter(|l| l.is_local_domain()) {
+            target_from_listen(
+                self.instance_name.clone(),
+                local,
+                saved_target.map(|t| t.dns_port),
+            )
+        } else {
+            saved_target.unwrap_or_else(|| fallback_target_for_name(self.instance_name.as_deref()))
+        };
         let active_origin = active_listen
             .map(|l| l.origin().as_str().to_owned())
             .unwrap_or_default();
         let (ca_fingerprint, leaf_fingerprint) = stored_fingerprints(tls_store);
         let mut issues = extra_issues;
-        let os_status = bootstrap::status(&HostOsPlatform, &self.bridge_socket_path)
+        let os_status = bootstrap::status(&HostOsPlatform, &target, &self.bridge_socket_path)
             .unwrap_or_else(|err| {
                 issues.push(err.to_string());
                 PlatformStatus {
@@ -240,9 +282,11 @@ impl LocalDomainController {
 
         LocalDomainView {
             enabled,
-            domain: org_local_ingress::LOCAL_DOMAIN.to_owned(),
-            origin: org_local_ingress::LOCAL_ORIGIN.to_owned(),
+            domain: target.domain.clone(),
+            origin: org_local_ingress::origin_for_domain(&target.domain),
             active_origin,
+            loopback_ip: Some(target.loopback_ip.to_string()),
+            dns_port: Some(target.dns_port),
             dns_running,
             redirect_http_active,
             redirect_legacy_port,
@@ -260,26 +304,35 @@ impl LocalDomainController {
         }
     }
 
-    /// Checks Tier-1/Tier-2 eligibility, idempotently persists the Local Root CA + 3-SAN leaf
-    /// chain without swapping the live listener, and returns ONLY public PEM + bridge metadata.
+    /// Checks Tier-1/Tier-2 eligibility, allocates this instance's slot-symmetry target,
+    /// idempotently persists the Local Root CA + 3-SAN leaf chain without swapping the live
+    /// listener, and returns ONLY public PEM + bridge + target metadata.
     pub(crate) fn prepare(
         &self,
         instance: &Instance,
         tls_store: &dyn WebTlsStore,
         secrets: &dyn HostSecrets,
     ) -> Result<LocalDomainPrepareResult, ApiError> {
-        check_enable_eligibility(instance)?;
+        let current = check_enable_eligibility(instance)?;
+        let cached = sync::lock(&self.runtime).prepared_target.clone();
+        let target = allocate_instance_target(instance, &current, cached.as_ref())?;
         let now = web_tls::now()
             .ok_or_else(|| ApiError::new(ErrorCode::Unavailable, "clock unavailable"))?;
-        let (ca_cert_pem, ca_fp) = web_tls::ensure_local_ca(tls_store, secrets, now)
-            .map_err(|msg| ApiError::new(ErrorCode::StorageError, msg))?;
+        let (ca_cert_pem, ca_fp) =
+            web_tls::ensure_local_ca(tls_store, secrets, &target.domain, now)
+                .map_err(|msg| ApiError::new(ErrorCode::StorageError, msg))?;
         let (target_user, target_group) = current_account_user_group()?;
+        sync::lock(&self.runtime).prepared_target = Some(target.clone());
         Ok(LocalDomainPrepareResult {
             ca_cert_pem,
             ca_fingerprint: web_tls::Fingerprint(ca_fp).to_string(),
             bridge_socket_path: self.bridge_socket_path.to_string_lossy().into_owned(),
             target_user,
             target_group,
+            domain: target.domain,
+            loopback_ip: target.loopback_ip.to_string(),
+            dns_port: target.dns_port,
+            slot: target.slot,
         })
     }
 
@@ -314,11 +367,15 @@ impl LocalDomainController {
     ) -> Result<LocalDomainView, ApiError> {
         check_enable_eligibility(&instance)?;
         let tls_view = Arc::clone(&tls_store);
+        #[cfg(test)]
+        let skip_os = self.skip_os_in_async;
+        #[cfg(not(test))]
+        let skip_os = false;
         self.spawn_async_swap(
             "local-domain-enable",
             active_listen.as_ref(),
             Some(&*tls_view),
-            move |ctrl| ctrl.enable_with_guard(&instance, tls_store, secrets, false, None),
+            move |ctrl| ctrl.enable_with_guard(&instance, tls_store, secrets, skip_os, None),
         )
     }
 
@@ -396,17 +453,19 @@ impl LocalDomainController {
     ) -> Result<LocalDomainView, ApiError> {
         let prev_listen = check_enable_eligibility(instance)?;
         let tpl = self.require_swap_template()?;
+        let cached = sync::lock(&self.runtime).prepared_target.clone();
+        let target = allocate_instance_target(instance, &prev_listen, cached.as_ref())?;
         let now = web_tls::now().ok_or_else(|| unavail("clock unavailable"))?;
         let (ca_cert_pem, ca_fp) = resolve_local_ca(
             &*tls_store,
             &*secrets,
+            &target.domain,
             expected_ca_fingerprint.as_deref(),
             now,
         )?;
         if !skip_os_install {
-            let name = non_default_instance_name(instance);
             if let Some((cmd, reason)) =
-                install_os_artifacts(ca_cert_pem.clone(), &self.bridge_socket_path, name)?
+                install_os_artifacts(ca_cert_pem.clone(), &self.bridge_socket_path, &target)?
             {
                 return Ok(self.status(
                     Some(&prev_listen),
@@ -416,9 +475,18 @@ impl LocalDomainController {
                 ));
             }
         }
-        let local_listen = ListenConfig::local_domain(Hsts::Off);
-        web_tls::ensure_local_ca_leaf_valid(&*tls_store, &*secrets, &ca_cert_pem, &ca_fp, now)
-            .map_err(|msg| ApiError::new(ErrorCode::StorageError, msg))?;
+        let local_listen =
+            ListenConfig::local_domain_for(&target.domain, target.loopback_ip, Hsts::Off)
+                .map_err(|err| ApiError::new(ErrorCode::Conflict, err.to_string()))?;
+        web_tls::ensure_local_ca_leaf_valid(
+            &*tls_store,
+            &*secrets,
+            &ca_cert_pem,
+            &ca_fp,
+            &target.domain,
+            now,
+        )
+        .map_err(|msg| ApiError::new(ErrorCode::StorageError, msg))?;
         let new_tls = web_tls::WebTls::start(
             Arc::clone(&tls_store),
             Arc::clone(&secrets),
@@ -427,7 +495,7 @@ impl LocalDomainController {
             now,
         )
         .map_err(|why| ApiError::new(ErrorCode::StorageError, why.0))?;
-        let new_dns = self.ensure_dns_started()?;
+        let new_dns = self.ensure_dns_started(&target)?;
         // Release any held FD-bridge lease before reconnecting so single-peer FD holder wakes immediately.
         drop(sync::lock(&self.runtime).bridge_lease.take());
         let lease = request_bridge_with_retry(&self.bridge_socket_path).map_err(|err| {
@@ -438,10 +506,11 @@ impl LocalDomainController {
         let rollback = RollbackState {
             prev_listen,
             prev_legacy: instance.legacy_browser().ok().flatten(),
+            prev_dns_port: instance.local_domain_dns_port().ok().flatten(),
             prev_tls: (tpl.current_tls)(),
         };
         let legacy = instance
-            .enable_local_domain(&local_listen)
+            .enable_local_domain(&local_listen, target.dns_port)
             .map_err(|err| ApiError::new(ErrorCode::Conflict, err.to_string()))?;
         self.stop_active_web_and_renewal();
         let (new_web, new_renewal, legacy_port) = match Self::start_tier2_supervisor(
@@ -457,7 +526,7 @@ impl LocalDomainController {
                 return Err(err);
             }
         };
-        self.install_enabled_runtime(new_web, new_renewal, new_dns, lease, legacy_port)?;
+        self.install_enabled_runtime(new_web, new_renewal, new_dns, lease, legacy_port, target)?;
         Ok(self.status(Some(&local_listen), Some(&*tls_store), None, Vec::new()))
     }
 
@@ -490,6 +559,7 @@ impl LocalDomainController {
         new_dns: Option<DnsServer>,
         lease: BridgeLease,
         legacy_port: Option<u16>,
+        target: LocalIngressTarget,
     ) -> Result<(), ApiError> {
         let mut rt = sync::lock(&self.runtime);
         if rt.stopped {
@@ -503,6 +573,8 @@ impl LocalDomainController {
             rt.dns = Some(dns);
         }
         rt.bridge_lease = Some(lease);
+        rt.active_target = Some(target);
+        rt.prepared_target = None;
         rt.redirect_http_active = true;
         rt.redirect_legacy_port = legacy_port;
         Ok(())
@@ -515,11 +587,25 @@ impl LocalDomainController {
         skip_os_uninstall: bool,
     ) -> Result<LocalDomainView, ApiError> {
         let prev_listen = check_disable_eligibility(instance)?;
+        let prev_dns_port = instance.local_domain_dns_port().ok().flatten();
+        let uninstall_target = if prev_listen.is_local_domain() {
+            target_from_listen(
+                non_default_instance_name(instance),
+                &prev_listen,
+                prev_dns_port,
+            )
+        } else {
+            sync::lock(&self.runtime)
+                .active_target
+                .clone()
+                .unwrap_or_else(|| fallback_target_for_name(Some(instance.name())))
+        };
         let tier1 = if prev_listen.is_local_domain() {
             let tpl = self.require_swap_template()?;
             let rollback = RollbackState {
                 prev_listen,
                 prev_legacy: instance.legacy_browser().ok().flatten(),
+                prev_dns_port,
                 prev_tls: (tpl.current_tls)(),
             };
             let tier1 = instance
@@ -547,6 +633,8 @@ impl LocalDomainController {
                 let mut rt = sync::lock(&self.runtime);
                 rt.redirect_http_active = false;
                 rt.redirect_legacy_port = None;
+                rt.active_target = None;
+                rt.prepared_target = None;
                 (rt.dns.take(), rt.bridge_lease.take())
             };
             stop_handles_by(None, None, old_dns, old_lease, None);
@@ -555,10 +643,7 @@ impl LocalDomainController {
         let (headless, issues) = if skip_os_uninstall {
             (None, Vec::new())
         } else {
-            uninstall_os_artifacts(
-                &self.bridge_socket_path,
-                non_default_instance_name(instance),
-            )
+            uninstall_os_artifacts(&self.bridge_socket_path, &uninstall_target)
         };
         Ok(self.status(Some(&tier1), tls_store, headless, issues))
     }
@@ -568,6 +653,8 @@ impl LocalDomainController {
             let mut rt = sync::lock(&self.runtime);
             rt.redirect_http_active = false;
             rt.redirect_legacy_port = None;
+            rt.active_target = None;
+            rt.prepared_target = None;
             let (dns, lease) = (rt.dns.take(), rt.bridge_lease.take());
             if rt.stopped {
                 (dns, lease, Some(new_web))
@@ -595,6 +682,7 @@ impl LocalDomainController {
         let _ = instance.restore_browser_config(
             Some(rollback.prev_listen.clone()),
             rollback.prev_legacy.clone(),
+            rollback.prev_dns_port,
         );
         (tpl.on_listen_swapped)(rollback.prev_listen.clone(), rollback.prev_tls.clone());
         let restored_renewal = start_renewal_with(&rollback.prev_tls, &tpl.on_tls_renew)
@@ -640,16 +728,17 @@ impl LocalDomainController {
         stop_handles_by(old_web, old_renewal, None, None, None);
     }
 
-    fn ensure_dns_started(&self) -> Result<Option<DnsServer>, ApiError> {
+    fn ensure_dns_started(
+        &self,
+        target: &LocalIngressTarget,
+    ) -> Result<Option<DnsServer>, ApiError> {
         if sync::lock(&self.runtime).dns.is_some() {
             return Ok(None);
         }
-        DnsServer::start(self.dns_addr).map(Some).map_err(|e| {
-            unavail(format!(
-                "failed to bind split-DNS responder on {}: {e}",
-                self.dns_addr
-            ))
-        })
+        let addr = self.dns_bind_addr(target);
+        DnsServer::start_for_zone(addr, target.domain.clone(), target.loopback_ip)
+            .map(Some)
+            .map_err(|e| unavail(format!("failed to bind split-DNS responder on {addr}: {e}")))
     }
 
     fn require_swap_template(&self) -> Result<WebSwapTemplate, ApiError> {

@@ -35,18 +35,20 @@ use refused as native;
 mod tests;
 
 pub use types::{
-    ActivatedListeners, InstallSpec, PlatformError, PlatformStatus, PortConflict, PreflightReport,
-    RootApplySpec, UninstallSpec,
+    ActivatedListeners, InstallSpec, LocalIngressTarget, PlatformError, PlatformStatus,
+    PortConflict, PreflightReport, RootApplySpec, UninstallSpec,
 };
 
-/// Runs OS preflight checks (init system, split-DNS support, and wildcard `:443`/`:80` conflicts).
-pub fn preflight() -> Result<PreflightReport, PlatformError> {
-    native::preflight()
+/// Runs OS preflight checks (init system, split-DNS support, and `:443`/`:80` conflicts for `target`).
+pub fn preflight(target: &LocalIngressTarget) -> Result<PreflightReport, PlatformError> {
+    native::preflight(target)
 }
 
-/// Checks for conflicting wildcard or colliding TCP listeners on `:443` and `:80`.
-pub fn check_port_conflicts() -> Result<Vec<PortConflict>, PlatformError> {
-    native::check_port_conflicts()
+/// Checks for conflicting wildcard or colliding TCP listeners on `:443` and `:80` for `target`.
+pub fn check_port_conflicts(
+    target: &LocalIngressTarget,
+) -> Result<Vec<PortConflict>, PlatformError> {
+    native::check_port_conflicts(target)
 }
 
 /// Installs OS split-DNS, PID 1 socket activation, and system/Firefox CA trust (elevating if
@@ -55,7 +57,7 @@ pub fn install(spec: &InstallSpec) -> Result<(), PlatformError> {
     native::install(spec)
 }
 
-/// Cleanly removes all OS local-ingress artifacts and CA trust.
+/// Cleanly removes OS local-ingress artifacts and CA trust for the target instance.
 pub fn uninstall(spec: &UninstallSpec) -> Result<(), PlatformError> {
     native::uninstall(spec)
 }
@@ -68,14 +70,17 @@ pub fn apply_root_spec_file(path: &Path) -> Result<(), PlatformError> {
     native::apply_root_spec(&spec)
 }
 
-/// Returns the observed status of OS-level local-ingress artifacts.
-pub fn status(bridge_socket_path: &Path) -> Result<PlatformStatus, PlatformError> {
-    native::status(bridge_socket_path)
+/// Returns the observed status of OS-level local-ingress artifacts for `target`.
+pub fn status(
+    target: &LocalIngressTarget,
+    bridge_socket_path: &Path,
+) -> Result<PlatformStatus, PlatformError> {
+    native::status(target, bridge_socket_path)
 }
 
-/// Returns the installed Local Root CA public certificate PEM from the OS trust store, if present.
-pub fn installed_ca_cert_pem() -> Option<String> {
-    native::installed_ca_cert_pem()
+/// Returns the installed Local Root CA public certificate PEM from the OS trust store for `target`.
+pub fn installed_ca_cert_pem(target: &LocalIngressTarget) -> Option<String> {
+    native::installed_ca_cert_pem(target)
 }
 
 /// Adopts the PID 1-activated `:443` and `:80` TCP listeners (`LISTEN_FDS` on Linux,

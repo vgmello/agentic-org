@@ -23,7 +23,7 @@ use x509_parser::extensions::ParsedExtension;
 use x509_parser::prelude::{FromDer, X509Certificate};
 use zeroize::Zeroizing;
 
-use crate::{LOCAL_CA_SECRET_PREFIX, LOCAL_DOMAIN, LOCAL_ORIGIN};
+use crate::{origin_for_domain, LOCAL_CA_SECRET_PREFIX, LOCAL_DOMAIN};
 
 /// Distinguished-name Common Name of the Local Root CA.
 pub const CA_COMMON_NAME: &str = "Agentic Org Local Root CA";
@@ -106,24 +106,63 @@ pub fn mint_local_ca(now_unix: i64) -> Result<LocalCa, String> {
     })
 }
 
-/// Mints a new ECDSA P-256 leaf key and 3-SAN server certificate signed by the Local Root CA.
-pub fn mint_leaf(ca_cert_pem: &str, ca_key_pem: &str, now_unix: i64) -> Result<LocalLeaf, String> {
-    let leaf_key =
-        KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).map_err(rcgen_err("leaf key"))?;
-    sign_leaf_with_key(ca_cert_pem, ca_key_pem, &leaf_key, now_unix)
+/// Returns the 3 DNS SANs covered by a Local-CA-issued leaf for `domain`:
+/// `[domain, *.<domain>, *.apps.<domain>]`.
+pub fn leaf_sans_for_domain(domain: &str) -> [String; 3] {
+    [
+        domain.to_owned(),
+        format!("*.{domain}"),
+        format!("*.apps.{domain}"),
+    ]
 }
 
-/// Re-signs a fresh 397-day 3-SAN leaf certificate using the **existing** leaf private key PEM,
-/// preserving the leaf key pair and SPKI pin across 30-day renewals (ADR-0045).
+/// Mints a new ECDSA P-256 leaf key and 3-SAN server certificate for `agentic-org.internal`.
+pub fn mint_leaf(ca_cert_pem: &str, ca_key_pem: &str, now_unix: i64) -> Result<LocalLeaf, String> {
+    mint_leaf_for_domain(ca_cert_pem, ca_key_pem, LOCAL_DOMAIN, now_unix)
+}
+
+/// Mints a new ECDSA P-256 leaf key and 3-SAN server certificate for `domain`
+/// (`agentic-org.internal` or `<name>.agentic-org.internal`, covering `<domain>`, `*.<domain>`,
+/// and `*.apps.<domain>`).
+pub fn mint_leaf_for_domain(
+    ca_cert_pem: &str,
+    ca_key_pem: &str,
+    domain: &str,
+    now_unix: i64,
+) -> Result<LocalLeaf, String> {
+    let leaf_key =
+        KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).map_err(rcgen_err("leaf key"))?;
+    sign_leaf_with_key(ca_cert_pem, ca_key_pem, domain, &leaf_key, now_unix)
+}
+
+/// Re-signs a fresh 397-day 3-SAN leaf certificate for `agentic-org.internal` using the
+/// **existing** leaf private key PEM, preserving SPKI pins across 30-day renewals (ADR-0045).
 pub fn renew_leaf_with_existing_key(
     ca_cert_pem: &str,
     ca_key_pem: &str,
     existing_leaf_key_pem: &str,
     now_unix: i64,
 ) -> Result<LocalLeaf, String> {
+    renew_leaf_with_existing_key_for_domain(
+        ca_cert_pem,
+        ca_key_pem,
+        LOCAL_DOMAIN,
+        existing_leaf_key_pem,
+        now_unix,
+    )
+}
+
+/// Re-signs a fresh 397-day 3-SAN leaf certificate for `domain` preserving its existing leaf key.
+pub fn renew_leaf_with_existing_key_for_domain(
+    ca_cert_pem: &str,
+    ca_key_pem: &str,
+    domain: &str,
+    existing_leaf_key_pem: &str,
+    now_unix: i64,
+) -> Result<LocalLeaf, String> {
     let leaf_key = KeyPair::from_pem(existing_leaf_key_pem)
         .map_err(|_| "renewing local leaf: invalid existing leaf key".to_owned())?;
-    sign_leaf_with_key(ca_cert_pem, ca_key_pem, &leaf_key, now_unix)
+    sign_leaf_with_key(ca_cert_pem, ca_key_pem, domain, &leaf_key, now_unix)
 }
 
 /// Extracts the Local Root CA certificate PEM and SHA-256 DER fingerprint from a stored
@@ -151,16 +190,18 @@ pub fn ca_cert_from_chain(chain_pem: &str) -> Result<(String, [u8; 32]), String>
 fn sign_leaf_with_key(
     ca_cert_pem: &str,
     ca_key_pem: &str,
+    domain: &str,
     leaf_key: &KeyPair,
     now_unix: i64,
 ) -> Result<LocalLeaf, String> {
     let issuer = issuer_from_ca_pem(ca_cert_pem, ca_key_pem)?;
     let mut params = CertificateParams::default();
     let mut dn = DistinguishedName::new();
-    dn.push(DnType::CommonName, LEAF_COMMON_NAME);
+    dn.push(DnType::CommonName, domain);
     params.distinguished_name = dn;
-    let mut sans = Vec::with_capacity(LEAF_SANS.len());
-    for san in LEAF_SANS {
+    let san_strings = leaf_sans_for_domain(domain);
+    let mut sans = Vec::with_capacity(san_strings.len());
+    for san in san_strings {
         sans.push(SanType::DnsName(
             san.try_into().map_err(rcgen_err("leaf san"))?,
         ));
@@ -192,8 +233,9 @@ fn sign_leaf_with_key(
     }
 
     let leaf_key_pem = Zeroizing::new(leaf_key.serialize_pem());
-    let origin = ListenOrigin::parse(LOCAL_ORIGIN)
-        .map_err(|_| "invalid canonical local origin".to_owned())?;
+    let origin_str = origin_for_domain(domain);
+    let origin = ListenOrigin::parse(&origin_str)
+        .map_err(|_| format!("invalid local origin {origin_str:?}"))?;
     let checked = org_host_tls::check(&chain_pem, &leaf_key_pem, &[&origin], Some(now_unix))
         .map_err(|why| format!("generated local leaf did not verify: {why:?}"))?;
 

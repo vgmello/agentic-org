@@ -8,37 +8,159 @@ use std::path::{Component, Path};
 
 use serde_json::{json, Map, Value};
 
-use super::types::{InstallSpec, PlatformError, PortConflict};
+use super::types::{InstallSpec, LocalIngressTarget, PlatformError, PortConflict};
 
-/// Canonical dummy interface name for Linux `systemd-resolved` split-DNS routing.
-pub const LINUX_DNS_LINK: &str = "agentic-dns0";
+/// Canonical dummy interface name for the default instance's Linux `systemd-resolved` split-DNS.
+pub const LINUX_DNS_LINK: &str = "agentic-dns2";
 
-/// Non-routed link-local `/32` IP assigned to `agentic-dns0` so `systemd-resolved` activates
-/// `Current Scopes: DNS` on the dummy link (live-verified on Ubuntu 26.04 / systemd 259).
-pub const LINUX_DNS_LINK_CIDR: &str = "169.254.74.20/32";
+/// Non-routed link-local `/32` IP assigned to the default dummy link (`slot 2`).
+pub const LINUX_DNS_LINK_CIDR: &str = "169.254.74.2/32";
 
-/// Canonical Firefox Snap policy CA certificate path on Linux.
+/// Canonical Firefox Snap policy CA certificate path for the default instance on Linux.
 pub const LINUX_FIREFOX_CA_PATH: &str = "/etc/firefox/policies/certs/agentic-org-local-ca.pem";
 
-/// Canonical macOS Application Support directory holding the non-LaunchDaemons socket plist and
-/// public CA PEM copy.
+/// Canonical macOS Application Support directory holding the non-LaunchDaemons socket plists and
+/// public CA PEM copies.
 pub const MACOS_SUPPORT_DIR: &str = "/Library/Application Support/agentic-org";
 
-/// Canonical macOS socket-activation plist path (deliberately outside `/Library/LaunchDaemons`).
+/// Canonical macOS socket-activation plist path for the default instance.
 pub const MACOS_SOCKET_PLIST_PATH: &str =
     "/Library/Application Support/agentic-org/com.agentic-org.local-ingress.plist";
 
-/// Canonical macOS boot LaunchDaemon path that serializes `lo0` alias before `launchctl bootstrap`.
+/// Canonical macOS boot LaunchDaemon path for the default instance.
 pub const MACOS_BOOT_PLIST_PATH: &str =
     "/Library/LaunchDaemons/com.agentic-org.local-ingress-boot.plist";
 
-/// Canonical macOS public CA copy installed into System.keychain.
+/// Canonical macOS public CA copy for the default instance.
 pub const MACOS_CA_PEM_PATH: &str = "/Library/Application Support/agentic-org/local-ca.pem";
 
-/// Canonical macOS resolver file path.
+/// Canonical macOS resolver file path for the default instance.
 pub const MACOS_RESOLVER_PATH: &str = "/etc/resolver/agentic-org.internal";
 
 const MAX_CA_PEM_BYTES: usize = 16 * 1024;
+
+/// Validated per-instance naming suffix (`None` for `default`, `Some("<slug>")` for named).
+pub fn instance_slug(target: &LocalIngressTarget) -> Option<&str> {
+    target
+        .instance_name
+        .as_deref()
+        .filter(|n| !n.is_empty() && *n != "default")
+}
+
+/// Validates a [`LocalIngressTarget`] (domain, loopback IP `127.0.0.<slot>`, slot `2..=254`,
+/// non-zero DNS port, and optional instance name).
+pub fn validate_target(target: &LocalIngressTarget) -> Result<(), PlatformError> {
+    if !(2..=254).contains(&target.slot) {
+        return Err(PlatformError::Failed(format!(
+            "local-ingress slot {} must be between 2 and 254",
+            target.slot
+        )));
+    }
+    if target.loopback_ip != Ipv4Addr::new(127, 0, 0, target.slot) {
+        return Err(PlatformError::Failed(format!(
+            "loopback_ip {} must equal 127.0.0.{}",
+            target.loopback_ip, target.slot
+        )));
+    }
+    if target.dns_port == 0 {
+        return Err(PlatformError::Failed(
+            "local-ingress dns_port must be non-zero".to_owned(),
+        ));
+    }
+    validate_local_domain(&target.domain)?;
+    if let Some(name) = target.instance_name.as_deref() {
+        validate_account_name(name, "instance_name")?;
+    }
+    Ok(())
+}
+
+fn validate_local_domain(domain: &str) -> Result<(), PlatformError> {
+    if domain == "agentic-org.internal" {
+        return Ok(());
+    }
+    if let Some(label) = domain.strip_suffix(".agentic-org.internal") {
+        let valid = !label.is_empty()
+            && label.len() <= 63
+            && !label.contains('.')
+            && label != "apps"
+            && label != "default"
+            && label
+                .as_bytes()
+                .first()
+                .is_some_and(u8::is_ascii_alphanumeric)
+            && label
+                .as_bytes()
+                .last()
+                .is_some_and(u8::is_ascii_alphanumeric)
+            && label
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+        if valid {
+            return Ok(());
+        }
+    }
+    Err(PlatformError::Failed(format!(
+        "invalid local-ingress domain {domain:?}"
+    )))
+}
+
+pub fn linux_dns_link(slot: u8) -> String {
+    format!("agentic-dns{slot}")
+}
+
+pub fn linux_dns_link_cidr(slot: u8) -> String {
+    format!("169.254.74.{slot}/32")
+}
+
+pub fn linux_unit_names(target: &LocalIngressTarget) -> (String, String, String, String) {
+    match instance_slug(target) {
+        Some(slug) => (
+            format!("agentic-org-dns-link-{slug}.service"),
+            format!("agentic-org-local-ingress-{slug}.socket"),
+            format!("agentic-org-local-ingress-{slug}.service"),
+            format!("90-agentic-org-dns-{slug}.conf"),
+        ),
+        None => (
+            "agentic-org-dns-link.service".to_owned(),
+            "agentic-org-local-ingress.socket".to_owned(),
+            "agentic-org-local-ingress.service".to_owned(),
+            "90-agentic-org-dns.conf".to_owned(),
+        ),
+    }
+}
+
+pub fn linux_ca_file_stem(target: &LocalIngressTarget) -> String {
+    match instance_slug(target) {
+        Some(slug) => format!("agentic-org-local-ca-{slug}"),
+        None => "agentic-org-local-ca".to_owned(),
+    }
+}
+
+pub fn macos_labels_and_paths(
+    target: &LocalIngressTarget,
+) -> (String, String, String, String, String, String) {
+    let resolver = format!("/etc/resolver/{}", target.domain);
+    match instance_slug(target) {
+        Some(slug) => {
+            let boot_label = format!("com.agentic-org.local-ingress-boot.{slug}");
+            let sock_label = format!("com.agentic-org.local-ingress.{slug}");
+            let boot_plist = format!("/Library/LaunchDaemons/{boot_label}.plist");
+            let sock_plist = format!("{MACOS_SUPPORT_DIR}/{sock_label}.plist");
+            let ca_pem = format!("{MACOS_SUPPORT_DIR}/local-ca.{slug}.pem");
+            (
+                boot_label, sock_label, boot_plist, sock_plist, ca_pem, resolver,
+            )
+        }
+        None => (
+            "com.agentic-org.local-ingress-boot".to_owned(),
+            "com.agentic-org.local-ingress".to_owned(),
+            MACOS_BOOT_PLIST_PATH.to_owned(),
+            MACOS_SOCKET_PLIST_PATH.to_owned(),
+            MACOS_CA_PEM_PATH.to_owned(),
+            resolver,
+        ),
+    }
+}
 
 /// Validates an [`InstallSpec`] before rendering any root-owned unit, plist, or trust file.
 pub fn validate_install_spec(spec: &InstallSpec) -> Result<(), PlatformError> {
@@ -47,9 +169,7 @@ pub fn validate_install_spec(spec: &InstallSpec) -> Result<(), PlatformError> {
     validate_account_name(&spec.target_group, "target_group")?;
     validate_abs_safe_path(&spec.agentic_org_bin, "agentic_org_bin")?;
     validate_abs_safe_path(&spec.bridge_socket_path, "bridge_socket_path")?;
-    if let Some(name) = spec.instance_name.as_deref() {
-        validate_account_name(name, "instance_name")?;
-    }
+    validate_target(&spec.target())?;
     Ok(())
 }
 
@@ -156,57 +276,66 @@ pub fn is_resolv_conf_stub_mode(symlink_target: Option<&str>, contents: &str) ->
     })
 }
 
-/// Renders `/etc/systemd/system/agentic-org-dns-link.service` (Ubuntu 26.04 / systemd 259 verified).
-pub fn render_linux_dns_link_service() -> String {
+/// Renders the Linux split-DNS dummy-link systemd unit for `target`.
+pub fn render_linux_dns_link_service(target: &LocalIngressTarget) -> String {
+    let link = linux_dns_link(target.slot);
+    let cidr = linux_dns_link_cidr(target.slot);
     format!(
         "[Unit]\n\
-         Description=Agentic Org local split-DNS link (agentic-org.internal)\n\
+         Description=Agentic Org local split-DNS link ({domain})\n\
          After=systemd-resolved.service\n\
          Wants=systemd-resolved.service\n\
          \n\
          [Service]\n\
          Type=oneshot\n\
          RemainAfterExit=yes\n\
-         ExecStart=/bin/sh -ec 'ip link show {link} >/dev/null 2>&1 || ip link add {link} type dummy; ip addr replace {cidr} dev {link}; ip link set {link} up; resolvectl dns {link} 127.0.0.2:15353; resolvectl domain {link} ~agentic-org.internal; resolvectl default-route {link} false; resolvectl flush-caches'\n\
+         ExecStart=/bin/sh -ec 'ip link show {link} >/dev/null 2>&1 || ip link add {link} type dummy; ip addr replace {cidr} dev {link}; ip link set {link} up; resolvectl dns {link} {ip}:{dns_port}; resolvectl domain {link} ~{domain}; resolvectl default-route {link} false; resolvectl flush-caches'\n\
          ExecStop=/bin/sh -c 'resolvectl revert {link} >/dev/null 2>&1 || true; ip link del {link} >/dev/null 2>&1 || true'\n\
          \n\
          [Install]\n\
          WantedBy=multi-user.target\n",
-        link = LINUX_DNS_LINK,
-        cidr = LINUX_DNS_LINK_CIDR,
+        domain = target.domain,
+        ip = target.loopback_ip,
+        dns_port = target.dns_port,
     )
 }
 
-/// Renders `/etc/NetworkManager/conf.d/90-agentic-org-dns.conf`.
-pub fn render_linux_nm_unmanaged_conf() -> String {
-    format!("[keyfile]\nunmanaged-devices=interface-name:{LINUX_DNS_LINK}\n")
+/// Renders the NetworkManager unmanaged-devices drop-in for `target`.
+pub fn render_linux_nm_unmanaged_conf(target: &LocalIngressTarget) -> String {
+    let link = linux_dns_link(target.slot);
+    format!("[keyfile]\nunmanaged-devices=interface-name:{link}\n")
 }
 
-/// Renders `/etc/systemd/system/agentic-org-local-ingress.socket` (deliberately NO `BindToDevice=lo`).
-pub fn render_linux_socket_unit() -> &'static str {
-    "[Unit]\n\
-     Description=Agentic Org local HTTPS and HTTP redirect sockets (127.0.0.2:443, :80)\n\
-     \n\
-     [Socket]\n\
-     ListenStream=127.0.0.2:443\n\
-     ListenStream=127.0.0.2:80\n\
-     FreeBind=no\n\
-     NoDelay=true\n\
-     \n\
-     [Install]\n\
-     WantedBy=sockets.target\n"
+/// Renders the Linux systemd `.socket` unit for `target` (deliberately NO `BindToDevice=lo`).
+pub fn render_linux_socket_unit(target: &LocalIngressTarget) -> String {
+    let ip = target.loopback_ip;
+    format!(
+        "[Unit]\n\
+         Description=Agentic Org local HTTPS and HTTP redirect sockets ({ip}:443, :80)\n\
+         \n\
+         [Socket]\n\
+         ListenStream={ip}:443\n\
+         ListenStream={ip}:80\n\
+         FreeBind=no\n\
+         NoDelay=true\n\
+         \n\
+         [Install]\n\
+         WantedBy=sockets.target\n"
+    )
 }
 
-/// Renders `/etc/systemd/system/agentic-org-local-ingress.service`.
+/// Renders the Linux systemd `.service` unit for `spec`.
 pub fn render_linux_service_unit(spec: &InstallSpec) -> Result<String, PlatformError> {
     validate_install_spec(spec)?;
+    let target = spec.target();
+    let (_, socket_unit, _, _) = linux_unit_names(&target);
     let bin = systemd_quote_arg(&spec.agentic_org_bin.to_string_lossy());
     let sock = systemd_quote_arg(&spec.bridge_socket_path.to_string_lossy());
     Ok(format!(
         "[Unit]\n\
-         Description=Agentic Org unprivileged local ingress FD holder\n\
-         Requires=agentic-org-local-ingress.socket\n\
-         After=agentic-org-local-ingress.socket\n\
+         Description=Agentic Org unprivileged local ingress FD holder ({domain})\n\
+         Requires={socket_unit}\n\
+         After={socket_unit}\n\
          \n\
          [Service]\n\
          Type=simple\n\
@@ -219,6 +348,7 @@ pub fn render_linux_service_unit(spec: &InstallSpec) -> Result<String, PlatformE
          \n\
          [Install]\n\
          WantedBy=multi-user.target\n",
+        domain = spec.domain,
         user = spec.target_user,
         group = spec.target_group,
     ))
@@ -338,29 +468,35 @@ pub fn remove_from_firefox_policies_json(
 }
 
 /// Parses Linux `/proc/net/tcp` and `/proc/net/tcp6` contents for listeners on `:443` or `:80`
-/// that conflict with `127.0.0.2:443` / `127.0.0.2:80`.
+/// that conflict with `target_ip:443` / `target_ip:80`.
 ///
-/// Wildcard listeners (`0.0.0.0`, `::`) ALWAYS conflict. Specific `127.0.0.2` listeners conflict
+/// Wildcard listeners (`0.0.0.0`, `::`) ALWAYS conflict. Specific `target_ip` listeners conflict
 /// only when `own_socket_active` is `false`.
 pub fn parse_proc_net_tcp_conflicts(
     tcp4: &str,
     tcp6: &str,
+    target_ip: Ipv4Addr,
     own_socket_active: bool,
 ) -> Vec<PortConflict> {
     let v4 = tcp4
         .lines()
         .skip(1)
         .filter_map(parse_proc_tcp4_listen_line)
-        .filter_map(|(ip, port)| classify_v4_conflict(ip, port, own_socket_active));
+        .filter_map(|(ip, port)| classify_v4_conflict(ip, port, target_ip, own_socket_active));
     let v6 = tcp6
         .lines()
         .skip(1)
         .filter_map(parse_proc_tcp6_listen_line)
-        .filter_map(|(ip, port)| classify_v6_conflict(ip, port, own_socket_active));
+        .filter_map(|(ip, port)| classify_v6_conflict(ip, port, target_ip, own_socket_active));
     v4.chain(v6).collect()
 }
 
-fn classify_v4_conflict(ip: Ipv4Addr, port: u16, own_socket_active: bool) -> Option<PortConflict> {
+fn classify_v4_conflict(
+    ip: Ipv4Addr,
+    port: u16,
+    target_ip: Ipv4Addr,
+    own_socket_active: bool,
+) -> Option<PortConflict> {
     if port != 443 && port != 80 {
         return None;
     }
@@ -369,21 +505,26 @@ fn classify_v4_conflict(ip: Ipv4Addr, port: u16, own_socket_active: bool) -> Opt
             port,
             address: format!("{ip}:{port}"),
             detail: format!(
-                "wildcard IPv4 listener on 0.0.0.0:{port} conflicts with 127.0.0.2:{port}"
+                "wildcard IPv4 listener on 0.0.0.0:{port} conflicts with {target_ip}:{port}"
             ),
         });
     }
-    if ip == Ipv4Addr::new(127, 0, 0, 2) && !own_socket_active {
+    if ip == target_ip && !own_socket_active {
         return Some(PortConflict {
             port,
             address: format!("{ip}:{port}"),
-            detail: format!("another process is already listening on 127.0.0.2:{port}"),
+            detail: format!("another process is already listening on {target_ip}:{port}"),
         });
     }
     None
 }
 
-fn classify_v6_conflict(ip: Ipv6Addr, port: u16, own_socket_active: bool) -> Option<PortConflict> {
+fn classify_v6_conflict(
+    ip: Ipv6Addr,
+    port: u16,
+    target_ip: Ipv4Addr,
+    own_socket_active: bool,
+) -> Option<PortConflict> {
     if port != 443 && port != 80 {
         return None;
     }
@@ -391,34 +532,41 @@ fn classify_v6_conflict(ip: Ipv6Addr, port: u16, own_socket_active: bool) -> Opt
         return Some(PortConflict {
             port,
             address: format!("[{ip}]:{port}"),
-            detail: format!("wildcard IPv6 listener on [::]:{port} may shadow 127.0.0.2:{port}"),
+            detail: format!("wildcard IPv6 listener on [::]:{port} may shadow {target_ip}:{port}"),
         });
     }
-    if ip.to_ipv4_mapped() == Some(Ipv4Addr::new(127, 0, 0, 2)) && !own_socket_active {
+    if ip.to_ipv4_mapped() == Some(target_ip) && !own_socket_active {
         return Some(PortConflict {
             port,
             address: format!("[{ip}]:{port}"),
-            detail: format!("another process is already listening on 127.0.0.2:{port}"),
+            detail: format!("another process is already listening on {target_ip}:{port}"),
         });
     }
     None
 }
 
 /// Parses `lsof -nP -F cn -iTCP:80,443 -sTCP:LISTEN` field output on macOS, handling process
-/// names with spaces and flagging `127.0.0.2:{port}` listeners when `own_socket_active` is
+/// names with spaces and flagging `target_ip:{port}` listeners when `own_socket_active` is
 /// `false`.
 ///
-/// Unlike Linux, BSD/macOS permits specific-IP `127.0.0.2:443` / `:80` listeners to coexist
+/// Unlike Linux, BSD/macOS permits specific-IP `127.0.0.<n>:443` / `:80` listeners to coexist
 /// cleanly with wildcard (`*:443`, `[::]:443`, `0.0.0.0:443`) listeners such as Tailscale's
 /// `IPNExtension`, so wildcard listeners are NOT blocking conflicts on macOS.
-pub fn parse_macos_lsof_conflicts(output: &str, own_socket_active: bool) -> Vec<PortConflict> {
+pub fn parse_macos_lsof_conflicts(
+    output: &str,
+    target_ip: Ipv4Addr,
+    own_socket_active: bool,
+) -> Vec<PortConflict> {
+    let target_host = target_ip.to_string();
     let mut conflicts = Vec::new();
     let mut command = "unknown";
     for line in output.lines() {
         if let Some(cmd) = line.strip_prefix('c') {
             command = if cmd.is_empty() { "unknown" } else { cmd };
         } else if let Some(endpoint) = line.strip_prefix('n') {
-            if let Some(conflict) = classify_lsof_endpoint(command, endpoint, own_socket_active) {
+            if let Some(conflict) =
+                classify_lsof_endpoint(command, endpoint, &target_host, own_socket_active)
+            {
                 conflicts.push(conflict);
             }
         }
@@ -429,6 +577,7 @@ pub fn parse_macos_lsof_conflicts(output: &str, own_socket_active: bool) -> Vec<
 fn classify_lsof_endpoint(
     command: &str,
     endpoint: &str,
+    target_host: &str,
     own_socket_active: bool,
 ) -> Option<PortConflict> {
     let (host, port_str) = endpoint.rsplit_once(':')?;
@@ -436,11 +585,13 @@ fn classify_lsof_endpoint(
     if port != 443 && port != 80 {
         return None;
     }
-    if host == "127.0.0.2" && !own_socket_active {
+    if host == target_host && !own_socket_active {
         return Some(PortConflict {
             port,
             address: endpoint.to_owned(),
-            detail: format!("another process ({command}) is already listening on 127.0.0.2:{port}"),
+            detail: format!(
+                "another process ({command}) is already listening on {target_host}:{port}"
+            ),
         });
     }
     None
@@ -487,19 +638,23 @@ fn parse_proc_tcp6_listen_line(line: &str) -> Option<(Ipv6Addr, u16)> {
     Some((Ipv6Addr::from(bytes), port))
 }
 
-/// Renders `/etc/resolver/agentic-org.internal` for macOS.
-pub fn render_macos_resolver() -> &'static str {
-    "nameserver 127.0.0.2\nport 15353\n"
+/// Renders `/etc/resolver/<domain>` for macOS.
+pub fn render_macos_resolver(target: &LocalIngressTarget) -> String {
+    format!(
+        "nameserver {}\nport {}\n",
+        target.loopback_ip, target.dns_port
+    )
 }
 
-/// Renders `/Library/LaunchDaemons/com.agentic-org.local-ingress-boot.plist`, which adds the
-/// `127.0.0.2` loopback alias BEFORE bootstrapping the socket-activated plist (preventing the
-/// macOS boot race where launchd fails to bind `127.0.0.2` before `lo0` has the alias).
-pub fn render_macos_boot_plist() -> String {
+/// Renders the serialized macOS boot LaunchDaemon plist, which adds the `127.0.0.<slot>` loopback
+/// alias BEFORE bootstrapping the instance's socket-activated plist.
+pub fn render_macos_boot_plist(target: &LocalIngressTarget) -> String {
+    let (boot_label, sock_label, _, sock_plist, _, _) = macos_labels_and_paths(target);
+    let ip = target.loopback_ip;
     let script = format!(
-        "/sbin/ifconfig lo0 alias 127.0.0.2 up && \
-         (/bin/launchctl bootout system/com.agentic-org.local-ingress >/dev/null 2>&1 || true) && \
-         /bin/launchctl bootstrap system \"{MACOS_SOCKET_PLIST_PATH}\""
+        "/sbin/ifconfig lo0 alias {ip} up && \
+         (/bin/launchctl bootout system/{sock_label} >/dev/null 2>&1 || true) && \
+         /bin/launchctl bootstrap system \"{sock_plist}\""
     );
     format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
@@ -507,7 +662,7 @@ pub fn render_macos_boot_plist() -> String {
          <plist version=\"1.0\">\n\
          <dict>\n\
            <key>Label</key>\n\
-           <string>com.agentic-org.local-ingress-boot</string>\n\
+           <string>{boot_label}</string>\n\
            <key>ProgramArguments</key>\n\
            <array>\n\
              <string>/bin/sh</string>\n\
@@ -518,25 +673,28 @@ pub fn render_macos_boot_plist() -> String {
            <true/>\n\
          </dict>\n\
          </plist>\n",
+        boot_label = xml_escape(&boot_label),
         script = xml_escape(&script),
     )
 }
 
-/// Renders `/Library/Application Support/agentic-org/com.agentic-org.local-ingress.plist`
-/// (stored outside `/Library/LaunchDaemons` and bootstrapped only after `lo0 alias 127.0.0.2 up`).
+/// Renders the per-instance macOS socket-activation plist (stored outside `/Library/LaunchDaemons`
+/// and bootstrapped only after `lo0 alias <ip> up`).
 pub fn render_macos_socket_plist(spec: &InstallSpec) -> Result<String, PlatformError> {
     validate_install_spec(spec)?;
+    let (_, sock_label, _, _, _, _) = macos_labels_and_paths(&spec.target());
     let bin = xml_escape(&spec.agentic_org_bin.to_string_lossy());
     let sock = xml_escape(&spec.bridge_socket_path.to_string_lossy());
     let user = xml_escape(&spec.target_user);
     let group = xml_escape(&spec.target_group);
+    let ip = spec.loopback_ip;
     Ok(format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
          <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
          <plist version=\"1.0\">\n\
          <dict>\n\
            <key>Label</key>\n\
-           <string>com.agentic-org.local-ingress</string>\n\
+           <string>{sock_label}</string>\n\
            <key>UserName</key>\n\
            <string>{user}</string>\n\
            <key>GroupName</key>\n\
@@ -561,7 +719,7 @@ pub fn render_macos_socket_plist(spec: &InstallSpec) -> Result<String, PlatformE
              <key>https</key>\n\
              <dict>\n\
                <key>SockNodeName</key>\n\
-               <string>127.0.0.2</string>\n\
+               <string>{ip}</string>\n\
                <key>SockServiceName</key>\n\
                <string>443</string>\n\
                <key>SockType</key>\n\
@@ -572,7 +730,7 @@ pub fn render_macos_socket_plist(spec: &InstallSpec) -> Result<String, PlatformE
              <key>http</key>\n\
              <dict>\n\
                <key>SockNodeName</key>\n\
-               <string>127.0.0.2</string>\n\
+               <string>{ip}</string>\n\
                <key>SockServiceName</key>\n\
                <string>80</string>\n\
                <key>SockType</key>\n\
@@ -582,7 +740,8 @@ pub fn render_macos_socket_plist(spec: &InstallSpec) -> Result<String, PlatformE
              </dict>\n\
            </dict>\n\
          </dict>\n\
-         </plist>\n"
+         </plist>\n",
+        sock_label = xml_escape(&sock_label),
     ))
 }
 

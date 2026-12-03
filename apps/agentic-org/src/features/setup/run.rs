@@ -22,7 +22,7 @@ pub(crate) const HELP: &str = "Set up this computer's instance and register its 
 agentic-org setup [--name <instance>] [--port <port>] [--remote | --bind <IP:port>] [--origin <https://...>] [--tls-cert <path> --tls-key <path>] [--accept-satellites | --federation-bind <IP:port>] [--federation-advertise <host,...>] [--no-local-domain] [--no-open]\n\
 Use when: initializing a new Agentic Org instance on this computer, registering its OS background service, exposing remote authenticated HTTPS (--remote / --bind), or enabling HQ mTLS federation for remote satellites (--accept-satellites / --federation-bind).\n\
 Without --name the instance is \"default\" on port 7420; a named instance takes the first free port from 7421.\n\
-Interactive setup for the default instance also enables https://agentic-org.internal automatically (with a single OS admin prompt) and opens it in your default browser; pass --no-local-domain or --no-open to skip either step.\n\
+Interactive setup also enables https://agentic-org.internal (or https://<name>.agentic-org.internal for named instances) automatically with a single OS admin prompt and opens it in your default browser; pass --no-local-domain or --no-open to skip either step.\n\
 Pass --remote (shortcut for --bind 0.0.0.0:7420) or --bind <IP:port> to expose the browser UI and API over authenticated HTTPS (optional --origin and paired --tls-cert / --tls-key; skips local .internal domain).\n\
 Pass --accept-satellites (shortcut for --federation-bind 0.0.0.0:7443) or --federation-bind <IP:port> to accept remote satellite offices over mTLS;\n\
 --federation-advertise adds comma-separated DNS/IP SANs (hostnames or IPs without ports) to HQ's federation cert.\n\
@@ -330,9 +330,9 @@ pub(super) fn run_as(
 pub(super) fn should_auto_enable_local_domain(
     can_prompt: bool,
     no_local_domain: bool,
-    instance_name: Option<&str>,
+    _instance_name: Option<&str>,
 ) -> bool {
-    can_prompt && !no_local_domain && matches!(instance_name, None | Some("default"))
+    can_prompt && !no_local_domain
 }
 
 pub(super) fn should_auto_open_browser(
@@ -376,7 +376,11 @@ pub(super) fn run_auto_enable_with(
     enable_fn: impl FnOnce() -> Result<org_host_setup::LocalDomainView, org_host_setup::HostCliError>,
     out: &mut dyn Write,
 ) -> Option<String> {
+    let mut target_origin = "https://agentic-org.internal".to_owned();
     if let Ok(view) = status_fn() {
+        if !view.origin.is_empty() {
+            target_origin = view.origin.clone();
+        }
         if view.enabled {
             let _ = writeln!(out, "Local domain: {} (enabled)", sanitize(&view.origin));
             return Some(view.origin);
@@ -384,7 +388,8 @@ pub(super) fn run_auto_enable_with(
     }
     let _ = writeln!(
         out,
-        "Enabling https://agentic-org.internal (an OS administrator prompt may appear)..."
+        "Enabling {} (an OS administrator prompt may appear)...",
+        sanitize(&target_origin)
     );
     let _ = out.flush();
     match enable_fn() {

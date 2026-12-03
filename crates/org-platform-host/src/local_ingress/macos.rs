@@ -14,7 +14,7 @@
 use std::ffi::CString;
 use std::fs::{self, Permissions};
 use std::io::IsTerminal;
-use std::net::{IpAddr, Ipv4Addr, TcpListener};
+use std::net::{IpAddr, TcpListener};
 use std::os::fd::{FromRawFd, OwnedFd, RawFd};
 use std::os::unix::fs::{FileTypeExt, PermissionsExt};
 use std::path::Path;
@@ -29,19 +29,15 @@ use org_platform::posix::{account_by_name, effective_uid};
 use org_platform::socket::rights;
 
 use super::render::{
-    format_headless_fallback_command, parse_macos_lsof_conflicts, pem_cert_sha1_hex,
-    render_macos_boot_plist, render_macos_resolver, render_macos_socket_plist,
-    validate_install_spec, MACOS_BOOT_PLIST_PATH, MACOS_CA_PEM_PATH, MACOS_RESOLVER_PATH,
-    MACOS_SOCKET_PLIST_PATH, MACOS_SUPPORT_DIR,
+    format_headless_fallback_command, macos_labels_and_paths, parse_macos_lsof_conflicts,
+    pem_cert_sha1_hex, render_macos_boot_plist, render_macos_resolver, render_macos_socket_plist,
+    validate_install_spec, validate_target, MACOS_SUPPORT_DIR,
 };
 use super::spec_file::{safe_remove_bridge_socket, verified_bridge_owner_uid, TempSpecFile};
 use super::types::{
-    ActivatedListeners, InstallSpec, PlatformError, PlatformStatus, PortConflict, PreflightReport,
-    RootApplySpec, UninstallSpec,
+    ActivatedListeners, InstallSpec, LocalIngressTarget, PlatformError, PlatformStatus,
+    PortConflict, PreflightReport, RootApplySpec, UninstallSpec,
 };
-
-const BOOT_LABEL: &str = "com.agentic-org.local-ingress-boot";
-const SOCKET_LABEL: &str = "com.agentic-org.local-ingress";
 
 const OSASCRIPT_ELEVATE_SCRIPT: &str = r#"on run argv
 set binPath to item 1 of argv
@@ -57,7 +53,8 @@ extern "C" {
     ) -> libc::c_int;
 }
 
-pub(super) fn preflight() -> Result<PreflightReport, PlatformError> {
+pub(super) fn preflight(target: &LocalIngressTarget) -> Result<PreflightReport, PlatformError> {
+    validate_target(target)?;
     let mut issues = Vec::new();
     let mut notes = Vec::new();
     for tool in ["/sbin/ifconfig", "/bin/launchctl", "/usr/bin/security"] {
@@ -65,7 +62,7 @@ pub(super) fn preflight() -> Result<PreflightReport, PlatformError> {
             issues.push(format!("required macOS tool missing: {tool}"));
         }
     }
-    let conflicts = check_port_conflicts()?;
+    let conflicts = check_port_conflicts(target)?;
     if issues.is_empty() {
         notes.push("macOS launchd, ifconfig, and security CLI available".to_owned());
     }
@@ -78,9 +75,10 @@ pub(super) fn preflight() -> Result<PreflightReport, PlatformError> {
     })
 }
 
-pub(super) fn installed_ca_cert_pem() -> Option<String> {
+pub(super) fn installed_ca_cert_pem(target: &LocalIngressTarget) -> Option<String> {
     use std::io::Read;
-    let file = org_platform::fs::open_nofollow_ro(Path::new(MACOS_CA_PEM_PATH)).ok()?;
+    let (_, _, _, _, ca_pem_path, _) = macos_labels_and_paths(target);
+    let file = org_platform::fs::open_nofollow_ro(Path::new(&ca_pem_path)).ok()?;
     let mut buf = Vec::new();
     file.take(64 * 1024 + 1).read_to_end(&mut buf).ok()?;
     if buf.len() > 64 * 1024 {
@@ -90,7 +88,11 @@ pub(super) fn installed_ca_cert_pem() -> Option<String> {
     text.contains("BEGIN CERTIFICATE").then_some(text)
 }
 
-pub(super) fn check_port_conflicts() -> Result<Vec<PortConflict>, PlatformError> {
+pub(super) fn check_port_conflicts(
+    target: &LocalIngressTarget,
+) -> Result<Vec<PortConflict>, PlatformError> {
+    validate_target(target)?;
+    let (_, sock_label, _, _, _, _) = macos_labels_and_paths(target);
     // Use lsof field output (`-F cn`) so process names with spaces parse unambiguously.
     let Ok(output) = Command::new("/usr/sbin/lsof")
         .args(["-nP", "-F", "cn", "-iTCP:80,443", "-sTCP:LISTEN"])
@@ -99,8 +101,12 @@ pub(super) fn check_port_conflicts() -> Result<Vec<PortConflict>, PlatformError>
         return Ok(Vec::new());
     };
     let text = String::from_utf8_lossy(&output.stdout);
-    let own_active = launchctl_job_loaded(SOCKET_LABEL);
-    Ok(parse_macos_lsof_conflicts(&text, own_active))
+    let own_active = launchctl_job_loaded(&sock_label);
+    Ok(parse_macos_lsof_conflicts(
+        &text,
+        target.loopback_ip,
+        own_active,
+    ))
 }
 
 pub(super) fn install(spec: &InstallSpec) -> Result<(), PlatformError> {
@@ -137,12 +143,18 @@ pub(super) fn apply_root_spec(spec: &RootApplySpec) -> Result<(), PlatformError>
     }
 }
 
-pub(super) fn status(bridge_socket_path: &Path) -> Result<PlatformStatus, PlatformError> {
-    let dns_configured = Path::new(MACOS_RESOLVER_PATH).exists();
+pub(super) fn status(
+    target: &LocalIngressTarget,
+    bridge_socket_path: &Path,
+) -> Result<PlatformStatus, PlatformError> {
+    validate_target(target)?;
+    let (_, sock_label, boot_plist, sock_plist, ca_pem_path, resolver_path) =
+        macos_labels_and_paths(target);
+    let dns_configured = Path::new(&resolver_path).exists();
     let socket_activation_installed =
-        Path::new(MACOS_BOOT_PLIST_PATH).exists() && Path::new(MACOS_SOCKET_PLIST_PATH).exists();
-    let socket_activation_active = launchctl_job_loaded(SOCKET_LABEL);
-    let ca_trusted = Path::new(MACOS_CA_PEM_PATH).exists();
+        Path::new(&boot_plist).exists() && Path::new(&sock_plist).exists();
+    let socket_activation_active = launchctl_job_loaded(&sock_label);
+    let ca_trusted = Path::new(&ca_pem_path).exists();
     let bridge_socket_present = fs::symlink_metadata(bridge_socket_path)
         .map(|m| m.file_type().is_socket())
         .unwrap_or(false);
@@ -154,8 +166,8 @@ pub(super) fn status(bridge_socket_path: &Path) -> Result<PlatformStatus, Platfo
         ca_trusted,
         bridge_socket_present,
         detail: vec![
-            format!("resolver={dns_configured}"),
-            format!("socket_job_loaded={socket_activation_active}"),
+            format!("resolver={dns_configured} ({resolver_path})"),
+            format!("socket_job_loaded={socket_activation_active} ({sock_label})"),
         ],
     })
 }
@@ -163,6 +175,13 @@ pub(super) fn status(bridge_socket_path: &Path) -> Result<PlatformStatus, Platfo
 pub(super) fn adopt_activated_listeners() -> Result<ActivatedListeners, PlatformError> {
     let https = activate_launchd_socket("https", 443)?;
     let http = activate_launchd_socket("http", 80)?;
+    let https_ip = https.local_addr().map(|a| a.ip()).ok();
+    let http_ip = http.local_addr().map(|a| a.ip()).ok();
+    if https_ip != http_ip {
+        return Err(PlatformError::Failed(format!(
+            "launchd https ({https_ip:?}) and http ({http_ip:?}) listeners must share one loopback IP"
+        )));
+    }
     Ok(ActivatedListeners { https, http })
 }
 
@@ -227,9 +246,13 @@ fn activate_launchd_socket(name: &str, expected_port: u16) -> Result<TcpListener
     let addr = listener.local_addr().map_err(|err| {
         PlatformError::Failed(format!("failed to inspect launchd socket {name}: {err}"))
     })?;
-    if addr.ip() != IpAddr::V4(Ipv4Addr::new(127, 0, 0, 2)) || addr.port() != expected_port {
+    let valid_ip = matches!(addr.ip(), IpAddr::V4(ip) if {
+        let o = ip.octets();
+        o[0] == 127 && o[1] == 0 && o[2] == 0 && (2..=254).contains(&o[3])
+    });
+    if !valid_ip || addr.port() != expected_port {
         return Err(PlatformError::Failed(format!(
-            "launchd socket {name} bound to {addr}, expected 127.0.0.2:{expected_port}"
+            "launchd socket {name} bound to {addr}, expected 127.0.0.<n>:{expected_port}"
         )));
     }
     Ok(listener)
@@ -237,12 +260,15 @@ fn activate_launchd_socket(name: &str, expected_port: u16) -> Result<TcpListener
 
 fn apply_install_as_root(spec: &InstallSpec) -> Result<(), PlatformError> {
     validate_install_spec(spec)?;
+    let target = spec.target();
+    let (boot_label, sock_label, boot_plist_path, sock_plist_path, ca_pem_path, resolver_path) =
+        macos_labels_and_paths(&target);
 
     fs::create_dir_all("/etc/resolver")
         .map_err(|err| PlatformError::Failed(format!("create /etc/resolver: {err}")))?;
     write_root_file(
-        Path::new(MACOS_RESOLVER_PATH),
-        render_macos_resolver().as_bytes(),
+        Path::new(&resolver_path),
+        render_macos_resolver(&target).as_bytes(),
         0o644,
     )?;
     let _ = Command::new("/usr/bin/dscacheutil")
@@ -254,11 +280,7 @@ fn apply_install_as_root(spec: &InstallSpec) -> Result<(), PlatformError> {
 
     fs::create_dir_all(MACOS_SUPPORT_DIR)
         .map_err(|err| PlatformError::Failed(format!("create {MACOS_SUPPORT_DIR}: {err}")))?;
-    write_root_file(
-        Path::new(MACOS_CA_PEM_PATH),
-        spec.ca_cert_pem.as_bytes(),
-        0o644,
-    )?;
+    write_root_file(Path::new(&ca_pem_path), spec.ca_cert_pem.as_bytes(), 0o644)?;
     run_security_in_user_session(
         lookup_uid_by_name(&spec.target_user),
         &[
@@ -268,62 +290,55 @@ fn apply_install_as_root(spec: &InstallSpec) -> Result<(), PlatformError> {
             "trustRoot",
             "-k",
             "/Library/Keychains/System.keychain",
-            MACOS_CA_PEM_PATH,
+            &ca_pem_path,
         ],
     )?;
 
     let socket_plist = render_macos_socket_plist(spec)?;
-    let boot_plist = render_macos_boot_plist();
-    write_root_file(
-        Path::new(MACOS_SOCKET_PLIST_PATH),
-        socket_plist.as_bytes(),
-        0o644,
-    )?;
-    write_root_file(
-        Path::new(MACOS_BOOT_PLIST_PATH),
-        boot_plist.as_bytes(),
-        0o644,
-    )?;
+    let boot_plist = render_macos_boot_plist(&target);
+    write_root_file(Path::new(&sock_plist_path), socket_plist.as_bytes(), 0o644)?;
+    write_root_file(Path::new(&boot_plist_path), boot_plist.as_bytes(), 0o644)?;
 
-    run_checked("/sbin/ifconfig", &["lo0", "alias", "127.0.0.2", "up"])?;
+    let ip_str = target.loopback_ip.to_string();
+    run_checked("/sbin/ifconfig", &["lo0", "alias", &ip_str, "up"])?;
     let _ = Command::new("/bin/launchctl")
-        .args(["bootout", &format!("system/{SOCKET_LABEL}")])
+        .args(["bootout", &format!("system/{sock_label}")])
         .output();
     let _ = Command::new("/bin/launchctl")
-        .args(["bootout", &format!("system/{BOOT_LABEL}")])
+        .args(["bootout", &format!("system/{boot_label}")])
         .output();
-    run_checked(
-        "/bin/launchctl",
-        &["bootstrap", "system", MACOS_BOOT_PLIST_PATH],
-    )?;
+    run_checked("/bin/launchctl", &["bootstrap", "system", &boot_plist_path])?;
     for _ in 0..60 {
-        if launchctl_job_loaded(SOCKET_LABEL) {
+        if launchctl_job_loaded(&sock_label) {
             return Ok(());
         }
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
     Err(PlatformError::Failed(format!(
-        "launchd socket job {SOCKET_LABEL} did not become loaded within 3s after bootstrapping {MACOS_BOOT_PLIST_PATH}"
+        "launchd socket job {sock_label} did not become loaded within 3s after bootstrapping {boot_plist_path}"
     )))
 }
 
 fn apply_uninstall_as_root(spec: &UninstallSpec) -> Result<(), PlatformError> {
+    let target = spec.target();
+    validate_target(&target)?;
     let target_uid = verified_bridge_owner_uid(&spec.bridge_socket_path)?;
-    let _ = Command::new("/bin/launchctl")
-        .args(["bootout", &format!("system/{SOCKET_LABEL}")])
-        .output();
-    let _ = Command::new("/bin/launchctl")
-        .args(["bootout", &format!("system/{BOOT_LABEL}")])
-        .output();
-    remove_if_exists(Path::new(MACOS_BOOT_PLIST_PATH))?;
-    remove_if_exists(Path::new(MACOS_SOCKET_PLIST_PATH))?;
-    remove_if_exists(Path::new(MACOS_RESOLVER_PATH))?;
+    let (boot_label, sock_label, boot_plist_path, sock_plist_path, ca_pem_path, resolver_path) =
+        macos_labels_and_paths(&target);
 
-    if let Some(ca_pem) = installed_ca_cert_pem() {
-        let _ = run_security_in_user_session(
-            target_uid,
-            &["remove-trusted-cert", "-d", MACOS_CA_PEM_PATH],
-        );
+    let _ = Command::new("/bin/launchctl")
+        .args(["bootout", &format!("system/{sock_label}")])
+        .output();
+    let _ = Command::new("/bin/launchctl")
+        .args(["bootout", &format!("system/{boot_label}")])
+        .output();
+    remove_if_exists(Path::new(&boot_plist_path))?;
+    remove_if_exists(Path::new(&sock_plist_path))?;
+    remove_if_exists(Path::new(&resolver_path))?;
+
+    if let Some(ca_pem) = installed_ca_cert_pem(&target) {
+        let _ =
+            run_security_in_user_session(target_uid, &["remove-trusted-cert", "-d", &ca_pem_path]);
         if let Some(sha1) = pem_cert_sha1_hex(&ca_pem) {
             let _ = Command::new("/usr/bin/security")
                 .args([
@@ -334,13 +349,11 @@ fn apply_uninstall_as_root(spec: &UninstallSpec) -> Result<(), PlatformError> {
                 ])
                 .output();
         }
-        remove_if_exists(Path::new(MACOS_CA_PEM_PATH))?;
-    } else if Path::new(MACOS_CA_PEM_PATH).exists() {
-        let _ = run_security_in_user_session(
-            target_uid,
-            &["remove-trusted-cert", "-d", MACOS_CA_PEM_PATH],
-        );
-        remove_if_exists(Path::new(MACOS_CA_PEM_PATH))?;
+        remove_if_exists(Path::new(&ca_pem_path))?;
+    } else if Path::new(&ca_pem_path).exists() {
+        let _ =
+            run_security_in_user_session(target_uid, &["remove-trusted-cert", "-d", &ca_pem_path]);
+        remove_if_exists(Path::new(&ca_pem_path))?;
     }
     let _ = Command::new("/usr/bin/dscacheutil")
         .arg("-flushcache")
@@ -348,8 +361,9 @@ fn apply_uninstall_as_root(spec: &UninstallSpec) -> Result<(), PlatformError> {
     let _ = Command::new("/usr/bin/killall")
         .args(["-HUP", "mDNSResponder"])
         .output();
+    let ip_str = target.loopback_ip.to_string();
     let _ = Command::new("/sbin/ifconfig")
-        .args(["lo0", "-alias", "127.0.0.2"])
+        .args(["lo0", "-alias", &ip_str])
         .output();
     safe_remove_bridge_socket(&spec.bridge_socket_path)?;
     Ok(())
