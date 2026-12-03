@@ -16,10 +16,7 @@ import {
 	removePerson,
 	removeProjectTeam,
 	setTeamLead,
-	offboardAgent,
-	setAgentStatus,
 	setRunMode,
-	updateAgent,
 	updatePerson,
 	wouldClearLead
 } from './actions';
@@ -407,62 +404,6 @@ describe('the agent actions', () => {
 			officeId: 'nowhere'
 		});
 		expect(office.created.error?.code).toBe('not_found');
-	});
-
-	it('pauses and resumes an agent, and refuses an agent who has left', async () => {
-		const api = make();
-		await setAgentStatus(api, 'sam', 'paused');
-		expect((await api.snapshot()).members.find((m) => m.id === 'sam')?.agent?.status).toBe(
-			'paused'
-		);
-		await setAgentStatus(api, 'sam', 'active');
-		expect((await api.snapshot()).members.find((m) => m.id === 'sam')?.agent?.status).toBe(
-			'active'
-		);
-		await offboardAgent(api, 'sam');
-		await expect(setAgentStatus(api, 'sam', 'paused')).rejects.toMatchObject({
-			code: 'invalid_request'
-		});
-	});
-
-	it('offboards an agent: the record stays, its places end, reporters move up; a person is refused', async () => {
-		const api = make();
-		await offboardAgent(api, 'sam');
-		const s = await api.snapshot();
-		expect(s.members.find((m) => m.id === 'sam')?.agent).toMatchObject({ status: 'offboarded' });
-		expect(s.members.find((m) => m.id === 'sam')?.home_team_id).toBeUndefined();
-		expect(s.members.find((m) => m.id === 'noor')?.reports_to_member_id).toBe('avery');
-		await expect(offboardAgent(api, 'avery')).rejects.toMatchObject({ code: 'invalid_request' });
-		await expect(offboardAgent(api, 'ghost')).rejects.toMatchObject({ code: 'not_found' });
-	});
-
-	it('edits the record: changes what is given and clears with an empty value', async () => {
-		const api = make();
-		await updateAgent(api, 'sam', {
-			title: 'Principal engineer',
-			focus: 'the office server',
-			model: 'gpt-x',
-			home: '/Users/me/sam'
-		});
-		let a = (await api.snapshot()).members.find((m) => m.id === 'sam')!.agent!;
-		expect(a).toMatchObject({
-			title: 'Principal engineer',
-			focus: 'the office server',
-			model: 'gpt-x',
-			home: '/Users/me/sam',
-			role: 'software engineer'
-		});
-		await updateAgent(api, 'sam', { focus: '  ', model: '', home: '' });
-		a = (await api.snapshot()).members.find((m) => m.id === 'sam')!.agent!;
-		expect(a.focus).toBeUndefined();
-		expect(a.model).toBeUndefined();
-		expect(a.home).toBeUndefined();
-		await expect(updateAgent(api, 'sam', { messagingName: 'noor' })).rejects.toMatchObject({
-			code: 'already_exists'
-		});
-		await expect(updateAgent(api, 'sam', { runtime: 'unknown' })).rejects.toMatchObject({
-			code: 'invalid_request'
-		});
 	});
 
 	it('changes how an agent runs', async () => {

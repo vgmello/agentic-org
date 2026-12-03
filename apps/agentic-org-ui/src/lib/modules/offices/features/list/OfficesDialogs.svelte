@@ -10,7 +10,6 @@
 	import { focusHeading, neighbourFocus } from '$lib/components/focus';
 	import { OffboardAgentDialog } from '$lib/modules/employees/ui';
 	import { agentsIn, isHq } from '$lib/modules/offices/model';
-	import type { OrgSession } from '$lib/modules/organization/session';
 	import { toAppError } from '$lib/proto';
 	import type { Member, OfficeInfo, OrgSnapshot } from '$lib/proto';
 	import { officesApi } from '../../api';
@@ -42,7 +41,6 @@
 		snapshot,
 		countError,
 		sample,
-		session,
 		live,
 		detailsOf,
 		rowButton,
@@ -60,7 +58,6 @@
 		snapshot: OrgSnapshot | undefined;
 		countError: string | undefined;
 		sample: boolean;
-		session: OrgSession;
 		live: OfficesLive;
 		detailsOf: (id: string) => OfficesOverview['details'][string] | undefined;
 		rowButton: (officeId: string) => HTMLElement | null;
@@ -348,7 +345,7 @@
 	bind:open={offboardOpen}
 	agent={offboarding}
 	snapshot={snapshot ?? { position: { epoch: 0, seq: 0 }, teams: [], members: [] }}
-	{session}
+	organizationId={orgId}
 	ondone={async (result) => {
 		if ('name' in result) toast.success(`${result.name} was offboarded.`);
 		await invalidate('app:offices');

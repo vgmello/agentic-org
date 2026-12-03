@@ -1,13 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { Member, OrgSnapshot } from '$lib/proto';
 import type { OrgSession } from './session';
-import {
-	assertMutableAgent,
-	moveMemberToTeam,
-	offboardAgent,
-	setAgentStatus,
-	updateAgent
-} from './agent-actions';
+import { assertMutableAgent, moveMemberToTeam } from './agent-actions';
 
 function makeMember(overrides: Partial<Member> = {}): Member {
 	return {
@@ -75,33 +69,11 @@ describe('organization agent-actions built-in agent immutability', () => {
 		expect(() => assertMutableAgent(regularAgent, 'blocked')).not.toThrow();
 	});
 
-	it('blocks pause, offboard, home-team move, and name/role/handle edits for built-in agents', async () => {
+	it('blocks the home-team move of a built-in agent', async () => {
 		const { session, command } = makeSession([hrByKey, tessByHandle, regularAgent]);
-
-		await expect(setAgentStatus(session, 'mem-hr', 'paused')).rejects.toMatchObject({
-			code: 'not_authorized'
-		});
-		await expect(offboardAgent(session, 'mem-tess')).rejects.toMatchObject({
-			code: 'not_authorized'
-		});
 		await expect(moveMemberToTeam(session, 'mem-hr', 'team-1', 'team-2')).rejects.toMatchObject({
 			code: 'not_authorized'
 		});
-		await expect(updateAgent(session, 'mem-hr', { role: 'custom' })).rejects.toMatchObject({
-			code: 'not_authorized'
-		});
-		await expect(updateAgent(session, 'mem-tess', { name: 'Other' })).rejects.toMatchObject({
-			code: 'not_authorized'
-		});
-		await expect(
-			updateAgent(session, 'mem-tess', { messagingName: 'renamed' })
-		).rejects.toMatchObject({
-			code: 'not_authorized'
-		});
 		expect(command).not.toHaveBeenCalled();
-
-		// Non-identity profile updates (e.g. model/focus) remain allowed for built-in agents.
-		await updateAgent(session, 'mem-tess', { model: 'claude-sonnet-4-6' });
-		expect(command).toHaveBeenCalledTimes(1);
 	});
 });

@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import type { OrgSnapshot } from '$lib/proto';
 import type { AppSessionState } from './app-session.svelte';
-import { accountMenuText, canAddPerson, canHire, viewerAccess } from './viewer-role';
+import {
+	accountMenuText,
+	canAddPerson,
+	canHire,
+	canManageAgent,
+	viewerAccess
+} from './viewer-role';
 
 // owner-1 owns; lead-1 leads Platform, which sits under Eng (led by lead-2); member-1 leads nothing.
 const snapshot = {
@@ -81,5 +87,48 @@ describe('account menu role label', () => {
 		expect(viewerAccess(signedIn('member-1', true), 'org-1', null).label).toBeUndefined();
 		expect(viewerAccess(signedIn('member-1', true), 'org-1', snapshot).label).toBe('Administrator');
 		expect(viewerAccess(signedIn('member-1'), 'org-1', snapshot).label).toBe('Member');
+	});
+});
+
+describe('canManageAgent', () => {
+	// Agents: a1 in Platform (lead-1's team, under Eng), a2 in Design, hr is built in.
+	const agents = {
+		members: [
+			...snapshot.members.map((m) => ({ ...m, kind: 'person' })),
+			{ id: 'a1', kind: 'agent', home_team_id: 'platform' },
+			{ id: 'a2', kind: 'agent', home_team_id: 'design' },
+			{ id: 'hr', kind: 'agent', home_team_id: 'design', builtin_key: 'hr' }
+		],
+		teams: snapshot.teams
+	} as unknown as OrgSnapshot;
+	const agent = (id: string) => agents.members.find((m) => m.id === id)!;
+
+	it("is the office's rule: the owner, or a person leading the agent's team or one above it", () => {
+		expect(canManageAgent(agents, 'owner-1', agent('a1'))).toBe(true);
+		expect(canManageAgent(agents, 'owner-1', agent('a2'))).toBe(true);
+		expect(canManageAgent(agents, 'lead-1', agent('a1'))).toBe(true);
+		expect(canManageAgent(agents, 'lead-2', agent('a1'))).toBe(true);
+		expect(canManageAgent(agents, 'lead-1', agent('a2'))).toBe(false);
+	});
+
+	it('refuses a plain member, an unknown viewer and a person target', () => {
+		expect(canManageAgent(agents, 'member-1', agent('a1'))).toBe(false);
+		expect(canManageAgent(agents, undefined, agent('a1'))).toBe(false);
+		expect(canManageAgent(null, 'owner-1', agent('a1'))).toBe(false);
+		expect(canManageAgent(agents, 'owner-1', agent('lead-1'))).toBe(false);
+	});
+
+	it('leaves a built-in agent to the owner, and an agent leading its own team to the team above', () => {
+		expect(canManageAgent(agents, 'owner-1', agent('hr'))).toBe(true);
+		expect(canManageAgent(agents, 'lead-1', agent('hr'))).toBe(false);
+		const led = {
+			...agents,
+			teams: [
+				{ id: 'eng', lead_member_id: 'lead-2' },
+				{ id: 'platform', owner_team_id: 'eng', lead_member_id: 'a1' }
+			]
+		} as unknown as OrgSnapshot;
+		expect(canManageAgent(led, 'lead-1', agent('a1'))).toBe(false);
+		expect(canManageAgent(led, 'lead-2', agent('a1'))).toBe(true);
 	});
 });
