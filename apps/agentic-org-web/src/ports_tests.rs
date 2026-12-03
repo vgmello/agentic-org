@@ -958,3 +958,58 @@ fn an_organization_cursor_from_another_epoch_gets_a_resync() {
         );
     });
 }
+
+/// `TASK-333.51`: `GET /organizations/{org}/presence` relays the office's `who` cards; a
+/// refused office grant stays a refusal, and no session is a 401.
+#[test]
+fn presence_route_relays_who_and_keeps_office_refusals() {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    rt.block_on(async {
+        let host = Arc::new(InMemoryControlPlane::new(|method, _params| match method {
+            "session.sign_in" | "session.validate" => Ok(session_record("S-presence")),
+            "organization.list" => Ok(organization_list_result()),
+            _ => Err(Failure::Unavailable),
+        }));
+        let refuse = Arc::new(AtomicBool::new(false));
+        let refuse_office = Arc::clone(&refuse);
+        let offices = Arc::new(InMemoryOfficeTransport::new(
+            move |_auth, _office_id, method, params, _opts| {
+                assert_eq!((method, params), ("who", &json!({})));
+                if refuse_office.load(Ordering::SeqCst) {
+                    return Err(OfficeFailure::Refused(org_proto::ApiError::new(
+                        org_proto::ErrorCode::NotAuthorized,
+                        "not a member",
+                    )));
+                }
+                Ok(json!({"members": [{
+                    "id": "01M6W", "name": "Agy", "kind": "agent", "teams": [],
+                    "presence": "needs_you"
+                }]}))
+            },
+            |_, _, _, _| Ok(None),
+        ));
+        let gateway = build_gateway(host, offices, Arc::new(ChannelEventBus::default()));
+        let target = format!("/api/v1/organizations/{ORG_ID}/presence");
+
+        let (status, _, _) = read_json(
+            gateway
+                .respond(http_request(Method::GET, &target, None, None))
+                .await,
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+        let (cookie, proof) = sign_in_credentials(&gateway).await;
+        let get = || http_request(Method::GET, &target, Some((&cookie, &proof)), None);
+        let (status, body, _) = read_json(gateway.respond(get()).await).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["result"]["members"][0]["presence"], "needs_you");
+
+        refuse.store(true, Ordering::SeqCst);
+        let (status, body, _) = read_json(gateway.respond(get()).await).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    });
+}

@@ -99,6 +99,10 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"done"}'
         Some(org_proto::sessions::Blocker::Approval {
             approval_id: "apr-redact-1".into(),
             tool: "Bash".into(),
+            inbox_ref: format!(
+                "{}:tool_approval:{emp_id}:apr-redact-1",
+                office.info().office_id
+            ),
         })
     );
 
