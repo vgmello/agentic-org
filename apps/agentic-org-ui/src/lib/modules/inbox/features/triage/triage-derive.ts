@@ -1,7 +1,11 @@
 import { badgeInitials as initialsOf, relativeAge } from '$lib/format';
 import { familiarityInfo } from '$lib/platform/workspace/external-auth';
 import type { Area, Member, OrgSnapshot, Team, WorkItemSummary } from '$lib/proto';
-import { deriveDecisionSpotlight, type SpotlightDecision } from '../../spotlight';
+import {
+	deriveDecisionSpotlight,
+	resolveDisplayLabel,
+	type SpotlightDecision
+} from '../../spotlight';
 import { KIND_WORD, type InboxItem } from '../../types';
 import {
 	isUnbuiltWorkRefPath,
@@ -67,7 +71,7 @@ function resolveMemberRole(
 
 function resolveClearsLabel(decision: SpotlightDecision): string {
 	const inbox = decision.inboxItem;
-	if (!inbox) return decision.impact.sub;
+	if (!inbox) return decision.impact?.sub ?? 'Clears when its source is resolved';
 	if (inbox.external_auth) return 'When approved with the terminal code or when it expires';
 	if (inbox.actions.includes('approve') || inbox.actions.includes('deny')) {
 		return 'Only when you approve or deny';
@@ -98,6 +102,7 @@ function parseTimestamp(iso: string | undefined, fallbackMs: number): number {
 interface LookupMaps {
 	memberMap: ReadonlyMap<string, Member>;
 	teamMap: ReadonlyMap<string, Team>;
+	projectNames: ReadonlyMap<string, string>;
 	areaMap: ReadonlyMap<string, Area>;
 	workByRef: ReadonlyMap<string, WorkItemSummary>;
 }
@@ -134,14 +139,20 @@ function resolveWorkLinks(input: {
 	};
 }
 
+type Ref = { id: string; name: string } | undefined;
+const refLabel = (ref: Ref, names: ReadonlyMap<string, string | undefined>) =>
+	ref && resolveDisplayLabel(ref.name, ref.id, names.get(ref.id));
+const teamLabel = (ref: Ref, maps: LookupMaps) =>
+	ref && resolveDisplayLabel(ref.name, ref.id, maps.teamMap.get(ref.id)?.name);
+
 function resolveOpenTeam(
 	inbox: InboxItem | undefined,
 	work: WorkItemSummary | undefined,
 	maps: LookupMaps
 ): { teamId?: string; teamName?: string } {
-	if (inbox?.team?.id) return { teamId: inbox.team.id, teamName: inbox.team.name };
+	if (inbox?.team?.id) return { teamId: inbox.team.id, teamName: teamLabel(inbox.team, maps) };
 	const area = work?.area_id ? maps.areaMap.get(work.area_id) : undefined;
-	if (!area?.team_id) return { teamId: inbox?.team?.id, teamName: inbox?.team?.name };
+	if (!area?.team_id) return {};
 	const team = maps.teamMap.get(area.team_id);
 	return { teamId: team?.id ?? area.team_id, teamName: team?.name };
 }
@@ -212,7 +223,9 @@ function mapOpenDecision(decision: SpotlightDecision, maps: LookupMaps, nowMs: n
 		teamId,
 		teamName,
 		projectId: links.resolvedProjectId,
-		projectName: inbox?.project?.name ?? decision.projectName,
+		projectName: inbox
+			? refLabel(inbox.project, maps.projectNames)
+			: decision.projectId && decision.projectName,
 		hasProject: Boolean(links.resolvedProjectId),
 		why: decision.backgroundContext,
 		recommendation,
@@ -296,12 +309,12 @@ function mapNonOpenInboxItem(
 		actorId: item.who.id,
 		actorName: item.who.name,
 		actorInitials: initialsOf(item.who.name),
-		actorRole: resolveMemberRole(member, isAgent, item.team?.name),
+		actorRole: resolveMemberRole(member, isAgent, teamLabel(item.team, maps)),
 		isAgent,
 		teamId: item.team?.id,
-		teamName: item.team?.name,
+		teamName: teamLabel(item.team, maps),
 		projectId: links.resolvedProjectId,
-		projectName: item.project?.name ?? item.team?.name ?? 'Organization',
+		projectName: refLabel(item.project, maps.projectNames),
 		hasProject: Boolean(links.resolvedProjectId),
 		why: item.why,
 		recommendation: item.recommendation,
@@ -355,6 +368,7 @@ export function deriveTriageItems(
 	const maps: LookupMaps = {
 		memberMap: new Map(snapshot.members.map((m) => [m.id, m])),
 		teamMap: new Map(snapshot.teams.map((t) => [t.id, t])),
+		projectNames: new Map((snapshot.projects ?? []).map((p) => [p.id, p.name])),
 		areaMap: new Map((snapshot.areas ?? []).map((a) => [a.id, a])),
 		workByRef: new Map(workItems.map((w) => [w.short_id.toUpperCase(), w]))
 	};

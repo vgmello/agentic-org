@@ -57,6 +57,7 @@ export interface ActivityRun {
 }
 
 export interface ActivityRow {
+	attachments?: import('$lib/platform/http/attachments').AttachmentMeta[];
 	id: string;
 	/** An instant. */
 	at: string;
@@ -76,7 +77,14 @@ export interface ActivityRow {
 	/** A status change: hidden by default as noisy. */
 	status?: boolean;
 	/** An authorized message the owner may read in the side panel. */
-	thread?: { id: string; with: string };
+	thread?: ActivityThreadTarget & { with: string };
+	/** Canonical conversation for an Inbox-derived chat row without a thread opener. */
+	conversationId?: string;
+	/** This row contains data from the owner-only unified Inbox. */
+	fromOpenInbox?: true;
+	openMailbox?: { reference: string; createdAtMs?: number };
+	/** Canonical ID for a projection of the Snoozed Chat Inbox. */
+	snoozedChatMessageId?: string;
 	run?: ActivityRun;
 }
 
@@ -107,7 +115,35 @@ export interface ActivityPage {
 	/** The organization has no activity at all, before any filter. */
 	organizationEmpty: boolean;
 	sources: ActivitySources;
+	/** Complete Office conversation visibility when that listing succeeded. */
+	authorizedConversationIds?: readonly string[];
+	/** Conversations with a successful message history read in this feed. */
+	confirmedHistoryConversationIds?: readonly string[];
+	/** Office refused the whole conversation listing. */
+	inventoryDenied?: boolean;
+	/** Conversations denied by a message read after the Office listing. */
+	deniedConversationIds?: readonly string[];
+	openMailbox?: import('$lib/modules/inbox').OpenMailboxCoverage;
+	snoozedChat?: import('$lib/modules/inbox').SnoozedChatCoverage;
+	/** The earliest feed positions the rows cover; subscribe from them to miss nothing. */
+	positions?: import('$lib/platform/http/event-cursor').FeedPositions;
 }
+
+/** An authorized inventory or a refusal. An undefined denied ID means the whole inventory. */
+export type ActivityChatAccess = { inventory: readonly string[] } | { denied: string | undefined };
+
+export type ActivityFeedResult = Pick<
+	ActivityPage,
+	| 'rows'
+	| 'more'
+	| 'authorizedConversationIds'
+	| 'confirmedHistoryConversationIds'
+	| 'inventoryDenied'
+	| 'deniedConversationIds'
+	| 'openMailbox'
+	| 'snoozedChat'
+	| 'positions'
+>;
 
 export interface ActivityOptions {
 	teams: { id: string; name: string }[];
@@ -115,7 +151,13 @@ export interface ActivityOptions {
 	projects: { id: string; name: string }[];
 }
 
+export interface ActivityThreadTarget {
+	id: string;
+	conversationId: string;
+}
+
 export interface ThreadMessage {
+	attachments?: import('$lib/platform/http/attachments').AttachmentMeta[];
 	id: string;
 	at: string;
 	from: ActivityActor;
@@ -128,6 +170,7 @@ export interface ActivityThread {
 	/** The agent the owner would message to weigh in. */
 	counterpart: ActivityActor;
 	messages: ThreadMessage[];
+	nextCursor?: number;
 	/** The owner is a participant allowed to reply: the thread then points at Chat instead of the read-only line. */
 	ownerMayReply: boolean;
 }

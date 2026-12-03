@@ -18,7 +18,6 @@ use org_proto::ErrorCode;
 use serde_json::{json, Map, Value};
 
 use crate::runtime::domain::Domain;
-use crate::runtime::input::command_id;
 use crate::runtime::transport::{OfficeTransport, Refusal};
 
 /// The work slice as the registry composes it.
@@ -78,12 +77,6 @@ fn dispatch_task(
         "labels" => task_read::read_task_labels(transport, request),
         _ => return None,
     })
-}
-
-/// The command ID of a task, checklist or note write ([`command_id`] in the `task-command`
-/// domain): no dry run, and the same key always gives the same ID.
-fn cmd_id(request: &Request) -> Result<String, Refusal> {
-    command_id(request, "task-command")
 }
 
 /// The refusal of a task answer this build cannot read.

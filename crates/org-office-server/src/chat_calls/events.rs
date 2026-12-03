@@ -20,7 +20,11 @@ impl ChatService {
         match after_org_seq {
             Some(after) if is_owner && after > org_head_seq => Ok((Vec::new(), true)),
             Some(after) if is_owner && after < org_head_seq => {
-                Ok((self.office.org_changes_after(after, 100)?, false))
+                match self.office.org_changes_after(after, 100) {
+                    Ok(changes) => Ok((changes, false)),
+                    Err(org_office::OfficeError::SnapshotRequired) => Ok((Vec::new(), true)),
+                    Err(error) => Err(error),
+                }
             }
             _ => Ok((Vec::new(), false)),
         }
@@ -53,6 +57,16 @@ impl ChatService {
                 false,
             );
         };
+        // A cursor beyond the head (an office restart or a forged cursor) cannot resume.
+        if after > live_head {
+            return (
+                messages_received,
+                message_states,
+                inbox_changes,
+                org_live_seqs,
+                true,
+            );
+        }
         let batch = self.live.since(after, live_head);
         for ev in batch.events {
             match ev {
@@ -83,8 +97,8 @@ impl ChatService {
         via_grant: bool,
         params: &org_proto::chat::ChatEventsPollParams,
     ) -> Result<ChatEventsPollResult, org_office::OfficeError> {
-        let snapshot = self.office.org_snapshot()?;
-        let org_head_seq = snapshot.position.seq;
+        let position = self.office.org_position()?;
+        let org_head_seq = position.seq;
         let (mut org_changes, snapshot_required) =
             self.poll_org_changes(is_owner, params.after_org_seq, org_head_seq)?;
         let head = self.live.head();
@@ -96,13 +110,21 @@ impl ChatService {
                 params.after_live_seq,
                 head.messages,
             );
+        // A live organization hint already invalidates member views. Otherwise use a data-free resync.
+        let snapshot_required = snapshot_required
+            || (via_grant
+                && !is_owner
+                && org_live_seqs.is_empty()
+                && params
+                    .after_org_seq
+                    .is_some_and(|after| after != org_head_seq));
         if !snapshot_required && !org_live_seqs.is_empty() {
             let safe_position = org_changes.last().map_or_else(
                 || org_proto::org::Position {
-                    epoch: snapshot.position.epoch,
-                    seq: params.after_org_seq.map_or(snapshot.position.seq, |after| {
-                        after.min(snapshot.position.seq)
-                    }),
+                    epoch: position.epoch,
+                    seq: params
+                        .after_org_seq
+                        .map_or(position.seq, |after| after.min(position.seq)),
                 },
                 |last| last.position,
             );
@@ -126,7 +148,9 @@ impl ChatService {
             .unwrap_or_default();
         Ok(ChatEventsPollResult {
             org_head_seq,
+            org_epoch: position.epoch,
             live_head_seq: head.messages,
+            live_incarnation: self.live.incarnation().to_owned(),
             presence_head_seq: head.presence,
             snapshot_required,
             live_lost,
@@ -206,3 +230,6 @@ fn events_poll_has_updates(result: &ChatEventsPollResult) -> bool {
         || !result.activity_changes.is_empty()
         || !result.inbox_changes.is_empty()
 }
+
+#[cfg(test)]
+mod replay_tests;

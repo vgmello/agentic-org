@@ -14,8 +14,6 @@ import type {
 	FixHow,
 	NewTask,
 	Priority,
-	PrivateNote,
-	PrivateNotesFeed,
 	Severity,
 	TaskCost,
 	TaskDetail,
@@ -26,6 +24,7 @@ import type {
 	WorkQueue,
 	WorkScope
 } from './types';
+import type { PrivateNote, PrivateNotesFeed } from './private-note-types';
 
 /**
  * What the Work screens read and change (work-items-ux, feature-requests-ux, costs-and-insights-ux §2 and §4). Every
@@ -41,9 +40,9 @@ export interface WorkItemsApi {
 	/** The task projection for a scope: board, list and Needs me read the same rows. */
 	queue(organizationId: string, scope: WorkScope, signal?: AbortSignal): Promise<WorkQueue>;
 	/** Looks a task up by its reference (`T-A42`); one task or `not_found`. */
-	task(organizationId: string, ref: string): Promise<TaskDetail>;
+	task(organizationId: string, ref: string, signal?: AbortSignal): Promise<TaskDetail>;
 	/** Teams, employees and projects a capture or assignment may name. */
-	choices(organizationId: string): Promise<Choices>;
+	choices(organizationId: string, signal?: AbortSignal): Promise<Choices>;
 	/** Up to three similar open tasks of `type` in the scope, by title (BUG-3, RQS-13). */
 	similar(
 		organizationId: string,
@@ -52,7 +51,8 @@ export interface WorkItemsApi {
 			text: string;
 			projectId: string | null;
 			teamId: string | null;
-		}
+		},
+		signal?: AbortSignal
 	): Promise<TaskRow[]>;
 	/** Finds a task to name as a duplicate original, merge target or fix task; `not_found` when none. */
 	lookup(organizationId: string, ref: string): Promise<TaskLink>;
@@ -64,7 +64,7 @@ export interface WorkItemsApi {
 	addToExisting(
 		organizationId: string,
 		taskId: string,
-		change: { text: string; operationId: string }
+		change: { text: string; operationId: string; attachmentIds?: string[] }
 	): Promise<{ ref: string }>;
 
 	setStatus(
@@ -76,6 +76,12 @@ export interface WorkItemsApi {
 		organizationId: string,
 		taskId: string,
 		change: { priority: Priority; expectedRevision: number }
+	): Promise<void>;
+	/** Replaces the task's whole label set. */
+	setLabels(
+		organizationId: string,
+		taskId: string,
+		change: { labels: string[]; expectedRevision: number }
 	): Promise<void>;
 	edit(
 		organizationId: string,
@@ -101,7 +107,12 @@ export interface WorkItemsApi {
 	moveStep(organizationId: string, taskId: string, stepId: string, toIndex: number): Promise<void>;
 	removeStep(organizationId: string, taskId: string, stepId: string): Promise<void>;
 
-	comment(organizationId: string, taskId: string, body: string): Promise<void>;
+	comment(
+		organizationId: string,
+		taskId: string,
+		body: string,
+		options?: { attachmentIds: string[]; operationId: string }
+	): Promise<void>;
 
 	/**
 	 * Separate private-note service (`/api/v1/organizations/{org}/tasks/{task}/private-notes`, PN-01..06).
@@ -204,7 +215,12 @@ export interface WorkItemsApi {
 	): Promise<void>;
 	/** Where a budget write whose outcome was unknown stands, by its operation ID. */
 	budgetOperation(organizationId: string, operationId: string): Promise<BudgetOperation>;
+	/** Whether the office can perform this edit; absent means every edit (the mock). */
+	supports?(op: 'askForChanges' | 'merge' | 'linkWhy'): boolean;
 }
+
+/** The edits the browser gateway has no route for yet: the one place the work item UI learns of them. */
+const GATEWAY_UNSUPPORTED = new Set<string>(['askForChanges', 'merge', 'linkWhy']);
 
 function signedInSession() {
 	return appSession.state.kind === 'signed-in' ? appSession.state.session : undefined;
@@ -236,6 +252,7 @@ function guarded<K extends keyof WorkItemsApi>(key: K): WorkItemsApi[K] {
 // Fails closed when signed out; unserved endpoints fail closed inside `gatewayWorkItemsApi`.
 // Under `bun run dev:mock`, e2e/fakes/modules/workitems.ts stands in for this file.
 export const workItemsApi: WorkItemsApi = Object.freeze<WorkItemsApi>({
+	supports: (op) => !GATEWAY_UNSUPPORTED.has(op),
 	queue: guarded('queue'),
 	task: guarded('task'),
 	choices: guarded('choices'),
@@ -246,6 +263,7 @@ export const workItemsApi: WorkItemsApi = Object.freeze<WorkItemsApi>({
 	addToExisting: guarded('addToExisting'),
 	setStatus: guarded('setStatus'),
 	setPriority: guarded('setPriority'),
+	setLabels: guarded('setLabels'),
 	edit: guarded('edit'),
 	assign: guarded('assign'),
 	triage: guarded('triage'),

@@ -116,22 +116,23 @@ impl ReviewInboxFixture {
         let owner_id = office.owner_member_id().to_owned();
         let root_team = office.org_snapshot().unwrap().teams[0].id.clone();
 
-        let team_a = new_uuid_v7();
-        let team_b = new_uuid_v7();
-        for (tid, name) in [(&team_a, "Core Alpha"), (&team_b, "Private Beta")] {
+        let create = |name: &str| {
             office
                 .submit_org(
                     &owner_id,
                     OrgCommand::TeamCreate(TeamCreateParams {
                         command_id: new_uuid_v7(),
-                        team_id: tid.clone(),
                         name: name.into(),
                         owner_team_id: Some(root_team.clone()),
                     }),
                 )
                 .unwrap()
-                .unwrap();
-        }
+                .unwrap()
+                .id
+                .unwrap()
+        };
+        let team_a = create("Core Alpha");
+        let team_b = create("Private Beta");
 
         let alice_id = add_person(&office, &owner_id, &team_a, "Alice Lead", "alice");
         let carol_id = add_person(&office, &owner_id, &team_a, "Carol Teammate", "carol");
@@ -154,13 +155,11 @@ impl ReviewInboxFixture {
         let agent_author_id = hire_agent(&office, &owner_id, &team_a, &prof_id, "author-bot");
         let agent_reviewer_id = hire_agent(&office, &owner_id, &team_a, &prof_id, "reviewer-bot");
 
-        let project_a = new_uuid_v7();
-        office
+        let project_a = office
             .submit_org(
                 &owner_id,
                 OrgCommand::ProjectCreate(ProjectCreateParams {
                     command_id: new_uuid_v7(),
-                    project_id: project_a.clone(),
                     name: "Alpha Secret".into(),
                     key: None,
                     description: None,
@@ -171,12 +170,13 @@ impl ReviewInboxFixture {
                     integration_branch: None,
                     slug: Some("alpha-secret".into()),
                     owner_team_id: Some(team_a.clone()),
-                    create_team_id: None,
                     parent_team_id: None,
                     contributing_team_ids: Vec::new(),
                 }),
             )
             .unwrap()
+            .unwrap()
+            .id
             .unwrap();
 
         let task_a = new_uuid_v7();
@@ -354,13 +354,11 @@ impl ReviewInboxFixture {
 }
 
 fn add_person(office: &Office, owner: &str, team_id: &str, name: &str, handle: &str) -> String {
-    let id = new_uuid_v7();
     office
         .submit_org(
             owner,
             OrgCommand::MemberAddPerson(MemberAddPersonParams {
                 command_id: new_uuid_v7(),
-                member_id: id.clone(),
                 name: name.into(),
                 contact: None,
                 handle: Some(handle.into()),
@@ -368,8 +366,9 @@ fn add_person(office: &Office, owner: &str, team_id: &str, name: &str, handle: &
             }),
         )
         .unwrap()
-        .unwrap();
-    id
+        .unwrap()
+        .id
+        .unwrap()
 }
 
 fn seed_provider(office: &Office, owner: &str) -> String {
@@ -1547,27 +1546,24 @@ fn non_owner_parent_team_lead_receives_subordinate_round_5_escalation_while_unre
     let root_team = fx.office.org_snapshot().unwrap().teams[0].id.clone();
 
     // Hierarchy: root -> parent_team -> child_team, and sibling unrelated_team under root.
-    let parent_team = new_uuid_v7();
-    let child_team = new_uuid_v7();
-    let unrelated_team = new_uuid_v7();
-    for (tid, name, owner_tid) in [
-        (&parent_team, "Engineering Parent", root_team.clone()),
-        (&child_team, "Payments Child", parent_team.clone()),
-        (&unrelated_team, "Marketing Sibling", root_team),
-    ] {
+    let create = |name: &str, owner_tid| {
         fx.office
             .submit_org(
                 &fx.owner_id,
                 OrgCommand::TeamCreate(TeamCreateParams {
                     command_id: new_uuid_v7(),
-                    team_id: tid.clone(),
                     name: name.into(),
                     owner_team_id: Some(owner_tid),
                 }),
             )
             .unwrap()
-            .unwrap();
-    }
+            .unwrap()
+            .id
+            .unwrap()
+    };
+    let parent_team = create("Engineering Parent", root_team.clone());
+    let child_team = create("Payments Child", parent_team.clone());
+    let unrelated_team = create("Marketing Sibling", root_team);
 
     let parent_lead = add_person(&fx.office, &fx.owner_id, &parent_team, "Pat Lead", "pat");
     let parent_member = add_person(
@@ -1602,13 +1598,12 @@ fn non_owner_parent_team_lead_receives_subordinate_round_5_escalation_while_unre
             .unwrap();
     }
 
-    let child_project = new_uuid_v7();
-    fx.office
+    let child_project = fx
+        .office
         .submit_org(
             &fx.owner_id,
             OrgCommand::ProjectCreate(ProjectCreateParams {
                 command_id: new_uuid_v7(),
-                project_id: child_project.clone(),
                 name: "Child Payments".into(),
                 key: None,
                 description: None,
@@ -1619,12 +1614,13 @@ fn non_owner_parent_team_lead_receives_subordinate_round_5_escalation_while_unre
                 integration_branch: None,
                 slug: Some("child-payments".into()),
                 owner_team_id: Some(child_team.clone()),
-                create_team_id: None,
                 parent_team_id: None,
                 contributing_team_ids: Vec::new(),
             }),
         )
         .unwrap()
+        .unwrap()
+        .id
         .unwrap();
 
     let child_author = hire_agent(

@@ -6,11 +6,13 @@
 -->
 <script lang="ts">
 	import { resolve } from '$app/paths';
+	import { onDestroy } from 'svelte';
+	import { appSession } from '$lib/platform/auth/app-session.svelte';
 	import { toast } from 'svelte-sonner';
 	import Loaded from '$lib/components/Loaded.svelte';
 	import { Resource } from '$lib/components/resource.svelte';
 	import { pageTitle } from '$lib/nav';
-	import { useShellData } from '$lib/platform/workspace/shell-data-context';
+	import { maybeShellData } from '$lib/platform/workspace/shell-data-context';
 	import { toAppError } from '$lib/proto';
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
@@ -33,14 +35,13 @@
 		STATUS_WORD,
 		TYPE_WORD,
 		WORK_URL,
-		activityKindLabel,
 		inboxItemHref,
 		isOpen,
 		normalizeRef,
-		titleError,
-		when
+		titleError
 	} from '../../present';
-	import type { Choices, CloseAs, TaskDetail, TaskStatus } from '../../types';
+	import type { CloseAs, TaskDetail, TaskStatus } from '../../types';
+	import { runCarriesNeedsMe } from '../../task-run';
 	import WorkIcon from '../../components/WorkIcon.svelte';
 	import StatusBadge from '../../components/StatusBadge.svelte';
 	import BudgetChip from '../../components/BudgetChip.svelte';
@@ -48,9 +49,11 @@
 	import CaptureDialog from '../capture/CaptureDialog.svelte';
 	import ChecklistSection from './ChecklistSection.svelte';
 	import DiscussionSection from './DiscussionSection.svelte';
+	import type { WorkCommentOrigin } from './work-comment-submission.svelte';
 	import BugSection from './BugSection.svelte';
 	import RequestSection from './RequestSection.svelte';
 	import WorkSideColumn from './WorkSideColumn.svelte';
+	import WorkDetailActivity from './WorkDetailActivity.svelte';
 	import WorkDetailDialogs from './WorkDetailDialogs.svelte';
 	import WorkDetailOutputAndWhy from './WorkDetailOutputAndWhy.svelte';
 
@@ -66,12 +69,7 @@
 		onchanged?: () => void;
 	} = $props();
 
-	let shellData: ReturnType<typeof useShellData> | undefined;
-	try {
-		shellData = useShellData();
-	} catch {
-		shellData = undefined;
-	}
+	const shellData = maybeShellData();
 
 	async function reloadDetail() {
 		await taskRead.reload();
@@ -97,9 +95,8 @@
 	}
 
 	const taskRead = new Resource<LookupResult>(() => fetchTask());
-	const choicesRead = new Resource<Choices>(() => workItemsApi.choices(organizationId));
+	const choicesRead = new Resource((signal) => workItemsApi.choices(organizationId, signal));
 	const choices = $derived(choicesRead.data ?? null);
-
 	// Edit title/description state
 	let editing = $state(false);
 	let editTitle = $state('');
@@ -117,6 +114,19 @@
 	let createFixOpen = $state(false);
 
 	const task = $derived(taskRead.data?.found ? taskRead.data.task : undefined);
+	const commentScope = $derived(
+		JSON.stringify([appSession.sessionGeneration, organizationId, normalizeRef(refParam)])
+	);
+	let mounted = true;
+	onDestroy(() => (mounted = false));
+
+	// A temporary loading or error view still belongs to the same comment scope.
+	const isCurrentComment = ({ scope, taskId }: WorkCommentOrigin) =>
+		mounted && scope === commentScope && (!task || task.id === taskId);
+
+	function refreshDiscussion(origin?: WorkCommentOrigin) {
+		if (origin ? isCurrentComment(origin) : mounted) void reloadDetail();
+	}
 
 	const documentTitle = $derived.by(() => {
 		if (taskRead.state !== 'ready') return pageTitle('Work');
@@ -237,7 +247,8 @@
 			<header class="border-b border-line-subtle {gutters} pt-2 pb-6">
 				<h2
 					id="work-detail-heading"
-					class="text-base/7 font-semibold text-fg [overflow-wrap:anywhere]"
+					tabindex="-1"
+					class="text-base/7 focus:outline-none font-semibold text-fg [overflow-wrap:anywhere]"
 				>
 					Task not found
 				</h2>
@@ -291,7 +302,7 @@
 							{t.title}
 						</h2>
 
-						{#if t.needsMe}
+						{#if t.needsMe && !runCarriesNeedsMe(t.run, t.needsMe)}
 							<p class="text-sm/6 text-warning-text-strong" data-testid="detail-needs-me">
 								{t.needsMe.text}
 								{#if t.needsMe.inboxItemId}
@@ -304,7 +315,6 @@
 								{/if}
 							</p>
 						{/if}
-
 						{#if t.status === 'blocked' && t.blockedReason}
 							<p class="text-sm/6 text-danger-text" data-testid="detail-blocked-reason">
 								Blocked: {t.blockedReason}
@@ -486,17 +496,14 @@
 						/>
 					{/if}
 
-					<!-- Checklist (tasks & bugs) -->
-					{#if t.type !== 'request'}
-						<ChecklistSection
-							{organizationId}
-							taskId={t.id}
-							steps={t.steps}
-							canEdit={t.can.edit}
-							stale={isStale}
-							onchanged={() => reloadDetail()}
-						/>
-					{/if}
+					<ChecklistSection
+						{organizationId}
+						taskId={t.id}
+						steps={t.steps}
+						canEdit={t.can.edit}
+						stale={isStale}
+						onchanged={() => reloadDetail()}
+					/>
 
 					<WorkDetailOutputAndWhy
 						{organizationId}
@@ -506,57 +513,22 @@
 					/>
 
 					<!-- Shared discussion & Private notes -->
-					<DiscussionSection
-						{organizationId}
-						taskId={t.id}
-						taskRef={t.ref}
-						isDraftIdeation={draftIdeation}
-						comments={t.comments}
-						canComment={t.can.edit}
-						stale={isStale}
-						onsharedchanged={() => reloadDetail()}
-					/>
+					{#key `${commentScope}:${t.id}`}
+						<DiscussionSection
+							{organizationId}
+							taskId={t.id}
+							taskRef={t.ref}
+							isDraftIdeation={draftIdeation}
+							comments={t.comments}
+							canComment={t.can.edit}
+							stale={isStale}
+							scope={commentScope}
+							{isCurrentComment}
+							onsharedchanged={refreshDiscussion}
+						/>
+					{/key}
 
-					<!-- Immutable Activity feed (newest last; unknown event kinds render as "Unknown change") -->
-					<section
-						aria-labelledby="{uid}-activity-heading"
-						class="flex flex-col gap-3 rounded-xl bg-surface-raised p-4 outline-1 -outline-offset-1 outline-line"
-						data-testid="activity-section"
-					>
-						<h3 id="{uid}-activity-heading" class="text-sm/6 font-semibold text-fg">Activity</h3>
-						{#if t.activity.length === 0}
-							<p class="text-sm/6 text-fg-muted">No activity recorded.</p>
-						{:else}
-							<ol class="flex flex-col gap-2.5 text-sm/6" data-testid="activity-events">
-								{#each t.activity as ev (ev.id)}
-									{@const known = activityKindLabel(ev.kind) !== 'unknown'}
-									<li class="flex flex-col gap-0.5 border-l-2 border-line pl-3">
-										<div class="flex flex-wrap items-baseline justify-between gap-2">
-											<p class="text-fg-secondary [overflow-wrap:anywhere]">
-												{#if known}
-													<span class="font-medium text-fg">
-														{ev.actor ? ev.actor.name : 'System'}
-													</span>
-													{ev.text}
-												{:else}
-													<span class="font-medium text-fg">Unknown change</span>
-													{#if ev.actor}
-														by {ev.actor.name}
-													{/if}
-												{/if}
-											</p>
-											<time class="shrink-0 text-xs/5 text-fg-muted" datetime={ev.at}>
-												{when(ev.at)}
-											</time>
-										</div>
-										{#if known && ev.note}
-											<p class="text-xs/5 text-fg-muted [overflow-wrap:anywhere]">{ev.note}</p>
-										{/if}
-									</li>
-								{/each}
-							</ol>
-						{/if}
-					</section>
+					<WorkDetailActivity activity={t.activity} headingId={`${uid}-activity-heading`} />
 				</div>
 
 				<!-- Side column -->
@@ -580,15 +552,17 @@
 			/>
 
 			{#if t.type === 'bug'}
-				<CaptureDialog
-					bind:open={createFixOpen}
-					{organizationId}
-					initialType="task"
-					projectId={t.project?.id ?? null}
-					fixesTaskId={t.id}
-					contextLabel="Creating a fix task linked to Bug {t.ref} ({t.title})."
-					oncreated={() => reloadDetail()}
-				/>
+				{#key t.id}
+					<CaptureDialog
+						bind:open={createFixOpen}
+						{organizationId}
+						initialType="task"
+						projectId={t.project?.id ?? null}
+						fixesTaskId={t.id}
+						contextLabel="Creating a fix task linked to Bug {t.ref} ({t.title})."
+						oncreated={() => reloadDetail()}
+					/>
+				{/key}
 			{/if}
 		{/if}
 	{/snippet}

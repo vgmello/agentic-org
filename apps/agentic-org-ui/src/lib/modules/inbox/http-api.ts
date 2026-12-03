@@ -1,20 +1,31 @@
-import { formatUuidV7 } from '$lib/platform/http/clock';
+import { newUuidV7 } from '$lib/platform/http/clock';
+import { appSession } from '$lib/platform/auth/app-session.svelte';
+import { decodeAttachmentMetaList } from '$lib/platform/http/attachments-meta';
 import {
 	asApiErrorCode,
 	gatewayStatusCode,
+	isRefusalStatus,
 	type GatewayHttpTransport,
 	type GatewayReply
 } from '$lib/platform/http/gateway-errors';
 import type { AppError } from '$lib/proto';
 import type { InboxApi } from './api';
+import { approvalAction, requestAction, type ToolApproval } from './http-actions';
+import { decodeToolApproval, mapActions } from './http-wire-actions';
 import { appendPendingExternalAuth } from './http-external-auth';
 import { appendSnoozedChatItems } from './http-snoozed';
-import type { InboxAction, InboxItem, InboxKind, InboxPerson, InboxRequest } from './types';
-
+import { extractMessageId, openMailboxCoverage } from './open-mailbox';
+import {
+	KIND_WORD,
+	type InboxItem,
+	type InboxKind,
+	type InboxPerson,
+	type InboxRequest
+} from './types';
+import { readFeedPositions } from '$lib/platform/http/event-cursor';
 import { asNum, asRec, asStr, type Rec } from '$lib/platform/http/decode';
 
 const KINDS: ReadonlySet<string> = new Set(['approval', 'question', 'decision', 'problem']);
-const ACTIONS: ReadonlySet<string> = new Set(['approve', 'deny', 'reply', 'choose', 'dismiss']);
 
 const optField = <K extends string, V>(key: K, value: V | undefined): Partial<Record<K, V>> =>
 	value === undefined ? {} : ({ [key]: value } as Partial<Record<K, V>>);
@@ -22,14 +33,6 @@ const msToIso = (v: unknown): string | undefined => {
 	const n = asNum(v);
 	return n !== undefined ? new Date(n).toISOString() : undefined;
 };
-const defaultNewId = () =>
-	formatUuidV7(Date.now(), globalThis.crypto.getRandomValues(new Uint8Array(10)));
-
-/** Extracts `<msg_id>` from a wire inbox reference (`<office_id>:msg:<msg_id>`). */
-export function extractMessageId(reference: string): string | undefined {
-	const match = /^[^:]+:msg:(.+)$/.exec(reference);
-	return match?.[1] || undefined;
-}
 
 const unreachableError = (message: string): AppError => ({
 	source: 'api',
@@ -122,90 +125,22 @@ function extractOpenFromActions(raw: unknown, reference: string): InboxItem['ope
 		: undefined;
 }
 
-function deriveCallAction(
-	action: Rec,
-	source: string | undefined,
-	kind: InboxKind,
-	hasChoiceIds: boolean,
-	hasBareOptions: boolean
-): InboxAction | undefined {
-	const op = asStr(action.op);
-	const params = asRec(action.params);
-	if (op === 'msg.done' || op === 'chat.done') return 'dismiss';
-	if (op === 'msg.reply' || op === 'chat.reply') return 'reply';
-	if (op === 'msg.answer' || op === 'chat.answer') {
-		const optId = asStr(params?.option_id);
-		if (optId === 'approve') return 'approve';
-		if (optId === 'reject' || optId === 'deny') return 'deny';
-		if (kind === 'approval' || source === 'approval') return 'approve';
-		if (hasChoiceIds) return 'choose';
-		return hasBareOptions ? undefined : 'reply';
-	}
-	return undefined;
-}
-
-function deriveFallbackActions(
-	source: string | undefined,
-	kind: InboxKind,
-	hasChoiceIds: boolean,
-	hasBareOptions: boolean
-): InboxAction[] {
-	if (source === 'approval' || kind === 'approval') return ['approve', 'deny'];
-	if (source === 'mailbox') return ['reply'];
-	if (source === 'ask' || kind === 'question' || kind === 'decision') {
-		if (hasChoiceIds) return ['choose'];
-		return hasBareOptions ? [] : ['reply'];
-	}
-	return [];
-}
-
-function addUnique(list: InboxAction[], action: InboxAction | undefined) {
-	if (action && !list.includes(action)) list.push(action);
-}
-
-function mapActions(params: {
-	raw: unknown;
-	source: string | undefined;
-	kind: InboxKind;
-	hasChoiceIds: boolean;
-	hasBareOptions: boolean;
-	dismissable: boolean;
-	state: 'open' | 'snoozed' | 'handled';
-}): InboxAction[] {
-	const { raw, source, kind, hasChoiceIds, hasBareOptions, dismissable, state } = params;
-	if (state === 'handled') return [];
-	const out: InboxAction[] = [];
-	const entries = Array.isArray(raw) ? raw : [];
-	for (const item of entries) {
-		if (typeof item === 'string') {
-			const word = item === 'reject' ? 'deny' : item;
-			if (ACTIONS.has(word)) addUnique(out, word as InboxAction);
-			continue;
-		}
-		const rec = asRec(item);
-		if (asStr(rec?.type) === 'call') {
-			addUnique(out, deriveCallAction(rec!, source, kind, hasChoiceIds, hasBareOptions));
-		}
-	}
-	if (out.length === 0) {
-		for (const action of deriveFallbackActions(source, kind, hasChoiceIds, hasBareOptions)) {
-			addUnique(out, action);
-		}
-	}
-	if (kind === 'approval' && out.includes('approve')) addUnique(out, 'deny');
-	if (dismissable) addUnique(out, 'dismiss');
-	return out;
-}
+// The one place wire `source` values become words; unknown sources fall back to the kind.
+const SOURCE_LABELS: Record<string, string> = {
+	approval: 'Chat approval',
+	ask: 'Chat ask',
+	mailbox: 'Chat message',
+	org: 'Organization',
+	reviews: 'Review',
+	tool_approval: 'Tool approval'
+};
 
 function sourceLabel(source: string | undefined, kind: InboxKind): string {
-	if (!source) return kind === 'approval' ? 'Approval' : 'Chat ask';
-	if (source === 'approval') return 'Chat approval';
-	if (source === 'ask') return 'Chat ask';
-	if (source === 'mailbox') return 'Chat message';
-	if (source === 'chat' || source === 'messaging') {
-		return kind === 'approval' ? 'Chat approval' : 'Chat ask';
+	if (source && Object.hasOwn(SOURCE_LABELS, source)) return SOURCE_LABELS[source];
+	if (!source || source === 'chat' || source === 'messaging') {
+		return kind === 'approval' ? (source ? 'Chat approval' : 'Approval') : 'Chat ask';
 	}
-	return source;
+	return KIND_WORD[kind];
 }
 
 function mapHandled(
@@ -220,10 +155,7 @@ function mapHandled(
 	};
 }
 
-function mapWireInboxItem(
-	raw: unknown,
-	fallbackIso: string
-): { item: InboxItem; rawSource?: string } | undefined {
+function mapWireInboxItem(raw: unknown, fallbackIso: string): CachedItem | undefined {
 	const r = asRec(raw);
 	const reference = asStr(r?.ref) ?? asStr(r?.reference);
 	const summary = asStr(r?.summary);
@@ -234,20 +166,31 @@ function mapWireInboxItem(
 		r.state === 'handled' ? 'handled' : r.state === 'snoozed' ? 'snoozed' : 'open';
 	const rawSource = asStr(r.source);
 	const choices = mapChoices(r.options);
-	const actions = mapActions({
-		raw: r.actions,
-		source: rawSource,
-		kind,
-		hasChoiceIds: !!choices?.length,
-		hasBareOptions: hasRawStringOptions(r.options),
-		dismissable: r.dismissable === true,
-		state
-	});
+	const approval = state === 'handled' ? undefined : decodeToolApproval(r.actions);
+	const chatBacked = Boolean(extractMessageId(reference));
+	// Only offer actions act() can carry out: chat-backed items or a decoded tool approval.
+	const actions =
+		approval?.actions ??
+		(!chatBacked
+			? []
+			: mapActions({
+					raw: r.actions,
+					source: rawSource,
+					kind,
+					hasChoiceIds: !!choices?.length,
+					hasBareOptions: hasRawStringOptions(r.options),
+					dismissable: r.dismissable === true,
+					state
+				}));
 	const recordedCreatedAt = msToIso(r.created_at_ms);
+	const attachments = decodeAttachmentMetaList(r.attachments);
 	return {
 		rawSource,
+		...optField('approval', approval),
 		item: {
 			id: reference,
+			fromOpenInbox: true,
+			...(attachments.length ? { attachments } : {}),
 			kind,
 			source: sourceLabel(rawSource, kind),
 			title: summary,
@@ -260,9 +203,11 @@ function mapWireInboxItem(
 			...(recordedCreatedAt ? {} : { created_at_inferred: true }),
 			...optField('expires_at', msToIso(r.expires_at_ms)),
 			actions,
+			// Tool approvals only decode allow_once, so the button names that scope.
+			...(approval?.actions.includes('approve') ? { approve_label: 'Allow once' } : {}),
 			...optField('choices', choices),
 			...optField('open', extractOpenFromActions(r.actions, reference)),
-			snoozeable: Boolean(extractMessageId(reference)),
+			snoozeable: chatBacked,
 			state,
 			...optField('snoozed_until', asStr(r.snoozed_until)),
 			...optField('snooze_note', asStr(r.snooze_note) || undefined),
@@ -271,114 +216,11 @@ function mapWireInboxItem(
 	};
 }
 
-function mapSnoozedChatInboxItem(
-	raw: unknown,
-	fallbackIso: string,
-	existing?: InboxItem
-): { item: InboxItem; rawSource?: string } | undefined {
-	const r = asRec(raw);
-	const id = asStr(r?.id);
-	if (!r || !id || r.state !== 'snoozed') return undefined;
-	const rawKind = asStr(r.kind) ?? 'msg';
-	const kind: InboxKind = existing?.kind ?? 'question';
-	const fromId = asStr(r.from_member_id) ?? 'unknown';
-	const fromName = asStr(r.from_display_name) ?? fromId;
-	const subject = asStr(r.subject)?.trim();
-	const reason = asStr(r.reason)?.trim();
-	const title = subject || existing?.title || reason || `Snoozed message from ${fromName}`;
-	const reference = existing?.id ?? `chat:msg:${id}`;
-	const expiresAt = asStr(r.expires_at) ?? existing?.expires_at;
-	const conversationId = asStr(r.conversation_id)?.trim();
-	const chatPath = conversationId
-		? `/chat?c=${encodeURIComponent(conversationId)}&m=${encodeURIComponent(id)}`
-		: `/chat?m=${encodeURIComponent(id)}`;
-	const open =
-		conversationId && (!existing?.open || !/[?&]c=/.test(existing.open.path))
-			? { path: chatPath, label: existing?.open?.label ?? 'Open in Chat' }
-			: (existing?.open ?? { path: chatPath, label: 'Open in Chat' });
-	const recordedCreatedAt =
-		asStr(r.created_at) ??
-		(existing && !existing.created_at_inferred ? existing.created_at : undefined);
-	return {
-		rawSource: rawKind === 'request' ? 'ask' : 'mailbox',
-		item: {
-			id: reference,
-			kind,
-			source: existing?.source ?? (rawKind === 'request' ? 'Chat ask' : 'Chat message'),
-			title,
-			who: existing?.who ?? { id: fromId, name: fromName, kind: 'agent' },
-			...optField('team', existing?.team),
-			...optField('project', existing?.project),
-			why: reason ?? existing?.why ?? subject ?? 'Snoozed chat message waiting to return.',
-			...optField('recommendation', existing?.recommendation),
-			created_at: recordedCreatedAt ?? fallbackIso,
-			...(recordedCreatedAt ? {} : { created_at_inferred: true }),
-			...optField('expires_at', expiresAt),
-			actions: existing?.actions.length ? existing.actions : ['reply', 'dismiss'],
-			open,
-			snoozeable: true,
-			state: 'snoozed',
-			...optField('snoozed_until', asStr(r.snoozed_until)),
-			...optField('snooze_note', asStr(r.snooze_note) || undefined)
-		}
-	};
-}
-
-function requestAction(params: {
-	base: string;
-	msgId: string;
-	request: InboxRequest;
-	rawSource?: string;
-	choices?: { id: string; label: string }[];
-	newId: () => string;
-}): { path: string; body: unknown; outcome: string } {
-	const { base, msgId, request, rawSource, choices, newId } = params;
-	switch (request.type) {
-		case 'approve':
-			return {
-				path: `${base}/chat/answer`,
-				body: { ask_id: msgId, option_id: 'approve' },
-				outcome: 'Approved'
-			};
-		case 'deny':
-			return {
-				path: `${base}/chat/answer`,
-				body: { ask_id: msgId, option_id: 'reject', text: request.reason },
-				outcome: `Denied: ${request.reason}`
-			};
-		case 'choose': {
-			const label = choices?.find((c) => c.id === request.choice)?.label ?? request.choice;
-			return {
-				path: `${base}/chat/answer`,
-				body: { ask_id: msgId, option_id: request.choice },
-				outcome: `Decided: ${label}`
-			};
-		}
-		case 'reply':
-			if (rawSource === 'mailbox') {
-				return {
-					path: `${base}/chat/reply`,
-					body: { id: newId(), to_id: msgId, body: request.text },
-					outcome: 'Replied'
-				};
-			}
-			return {
-				path: `${base}/chat/answer`,
-				body: { ask_id: msgId, text: request.text },
-				outcome: 'Answered'
-			};
-		case 'dismiss':
-			return {
-				path: `${base}/chat/done`,
-				body: { id: msgId },
-				outcome: 'Dismissed'
-			};
-	}
-}
+type CachedItem = { item: InboxItem; rawSource?: string; approval?: ToolApproval };
 
 export interface HttpInboxApiOptions {
 	http: GatewayHttpTransport;
-	subscribe?: (organizationId: string, onChange: () => void) => () => void;
+	subscribe?: (...args: Parameters<InboxApi['subscribe']>) => () => void;
 	now?: () => string;
 	newId?: () => string;
 }
@@ -391,44 +233,48 @@ export function createHttpInboxApi({
 	http,
 	subscribe,
 	now = () => new Date().toISOString(),
-	newId = defaultNewId
+	newId = newUuidV7
 }: HttpInboxApiOptions): InboxApi {
-	const cachedItems = new Map<string, Map<string, { item: InboxItem; rawSource?: string }>>();
+	const cachedItems = new Map<string, Map<string, CachedItem>>();
 	const snoozedErrors = new Map<string, string>();
 	const listSeqByOrg = new Map<string, number>();
 	const localListeners = new Map<string, Set<() => void>>();
+	// Tool-approval command IDs kept for a retry of the same attempt after an unknown outcome.
+	// Keys hold the user's deny reason, so a sign-out or account switch drops them.
+	const unsettledIds = new Map<string, string>();
+	appSession.onSessionEnded(() => unsettledIds.clear());
 
 	function notify(orgId: string) {
 		for (const listener of localListeners.get(orgId) ?? []) listener();
 	}
 
-	return Object.freeze({
+	return Object.freeze<InboxApi>({
 		snoozedError(organizationId: string): string | undefined {
 			return snoozedErrors.get(organizationId);
 		},
 
-		async list(organizationId: string, signal?: AbortSignal): Promise<InboxItem[]> {
+		async list(organizationId, signal, onOpenInbox, onSnoozedChat, onPositions) {
 			const seq = (listSeqByOrg.get(organizationId) ?? 0) + 1;
 			listSeqByOrg.set(organizationId, seq);
-
 			let reply: GatewayReply;
 			try {
 				const inboxPath = `/api/v1/organizations/${encodeURIComponent(organizationId)}/inbox`;
-				reply = await (signal ? http.read(inboxPath, signal) : http.read(inboxPath));
+				reply = await http.read(inboxPath, signal, { retainRefusalOnCancel: true });
 			} catch (err) {
 				if (signal?.aborted) throw err;
 				throw unreachableError('The Inbox could not be reached.');
 			}
+			if (isRefusalStatus(reply.status)) onOpenInbox?.({ references: [], denied: true });
 			const result = unwrapInboxReply(reply, 'The Inbox could not be loaded.');
+			onOpenInbox?.(openMailboxCoverage(result));
+			onPositions?.(readFeedPositions(result));
 			const asOf = asStr(result.as_of) ?? now();
-			const rawItems = Array.isArray(result.items) ? result.items : [];
-			const mapped = rawItems
+			const mapped = (Array.isArray(result.items) ? result.items : [])
 				.map((entry) => mapWireInboxItem(entry, asOf))
-				.filter((x): x is { item: InboxItem; rawSource?: string } => x !== undefined);
-
-			const [nextSnoozedError] = await Promise.all([
+				.filter((x): x is CachedItem => x !== undefined);
+			const [{ error: nextSnoozedError, coverage: snoozedChatCoverage }] = await Promise.all([
 				appendSnoozedChatItems(
-					{ http, unwrapInboxReply, extractMessageId, mapSnoozedChatInboxItem },
+					{ http, unwrapInboxReply, extractMessageId },
 					organizationId,
 					asOf,
 					cachedItems.get(organizationId)?.values() ?? [],
@@ -437,7 +283,7 @@ export function createHttpInboxApi({
 				),
 				appendPendingExternalAuth(http, organizationId, asOf, mapped, signal)
 			]);
-
+			onSnoozedChat?.(snoozedChatCoverage);
 			// Guard cache and snoozedError against stale overlapping list() refreshes.
 			if (listSeqByOrg.get(organizationId) === seq) {
 				if (nextSnoozedError) snoozedErrors.set(organizationId, nextSnoozedError);
@@ -449,29 +295,38 @@ export function createHttpInboxApi({
 
 		async act(organizationId: string, itemId: string, request: InboxRequest): Promise<InboxItem> {
 			const msgId = extractMessageId(itemId);
-			if (!msgId) {
+			const base = `/api/v1/organizations/${encodeURIComponent(organizationId)}`;
+			const cached = cachedItems.get(organizationId)?.get(itemId);
+			const approval = cached?.approval;
+			const attemptKey = JSON.stringify([organizationId, itemId, request]);
+			const commandId = approval ? (unsettledIds.get(attemptKey) ?? newId()) : '';
+			const action = approval
+				? approvalAction({ base, approval, request, commandId })
+				: msgId
+					? requestAction({
+							base,
+							msgId,
+							request,
+							rawSource: cached?.rawSource,
+							choices: cached?.item.choices,
+							newId
+						})
+					: undefined;
+			if (!action) {
 				throw {
 					source: 'api',
 					code: 'unsupported',
 					message: 'This inbox item cannot be acted on from the browser yet.'
 				} satisfies AppError;
 			}
-			const base = `/api/v1/organizations/${encodeURIComponent(organizationId)}`;
-			const cached = cachedItems.get(organizationId)?.get(itemId);
-			const action = requestAction({
-				base,
-				msgId,
-				request,
-				rawSource: cached?.rawSource,
-				choices: cached?.item.choices,
-				newId
-			});
 			let reply: GatewayReply;
 			try {
 				reply = await http.submit(action.path, action.body);
 			} catch {
+				if (approval) unsettledIds.set(attemptKey, commandId);
 				throw unreachableError('The Inbox action could not be reached.');
 			}
+			unsettledIds.delete(attemptKey);
 			unwrapInboxReply(reply, 'The Inbox action was refused.');
 
 			const updated: InboxItem = cached
@@ -493,6 +348,7 @@ export function createHttpInboxApi({
 						state: 'handled',
 						handled: { outcome: action.outcome, by: 'you', at: now() }
 					};
+			delete updated.snoozedChatMessageId;
 			cachedItems.get(organizationId)?.set(itemId, { item: updated, rawSource: cached?.rawSource });
 			notify(organizationId);
 			return updated;
@@ -584,6 +440,7 @@ export function createHttpInboxApi({
 						actions: ['reply', 'dismiss'],
 						state: 'open'
 					};
+			delete baseItem.snoozedChatMessageId;
 			delete baseItem.snoozed_until;
 			delete baseItem.snooze_note;
 			baseItem.state = 'open';
@@ -594,17 +451,13 @@ export function createHttpInboxApi({
 			return baseItem;
 		},
 
-		async subscribe(organizationId: string, onChange: () => void): Promise<() => void> {
-			let set = localListeners.get(organizationId);
-			if (!set) {
-				set = new Set();
-				localListeners.set(organizationId, set);
-			}
-			set.add(onChange);
-			const stopStream = subscribe?.(organizationId, onChange) ?? (() => {});
+		async subscribe(organizationId, positions, onChange) {
+			const set = localListeners.get(organizationId) ?? new Set();
+			localListeners.set(organizationId, set.add(onChange));
+			const stopStream = subscribe?.(organizationId, positions, onChange);
 			return () => {
-				set?.delete(onChange);
-				stopStream();
+				set.delete(onChange);
+				stopStream?.();
 			};
 		}
 	});

@@ -1,18 +1,28 @@
-import { activityApi as defaultActivityApi } from '$lib/modules/activity/api';
-import type { ActivityQuery, ActivityRow } from '$lib/modules/activity/types';
+import { createContext } from 'svelte';
+import { activityApi as defaultActivityApi, type ActivityApi } from '$lib/modules/activity/api';
+import type {
+	ActivityChatAccess,
+	ActivityFeedResult,
+	ActivityQuery,
+	ActivityRow
+} from '$lib/modules/activity/types';
 import { inboxApi as defaultInboxApi } from '$lib/modules/inbox/api';
-import type { InboxItem } from '$lib/modules/inbox/types';
-import { ACTIVITY_FEED_LIMIT, FeedChannel } from './activity-feed-channel.svelte';
+import { isInboxRefusedForNonOwner } from '$lib/modules/inbox/access';
+import type { InboxItem, OpenMailboxCoverage, SnoozedChatCoverage } from '$lib/modules/inbox';
+import { ConversationAccess, type InboxPruning } from './conversation-access';
+import type { FeedPositions } from '$lib/platform/http/event-cursor';
+import {
+	ACTIVITY_FEED_LIMIT,
+	FeedChannel,
+	LiveStart,
+	ReadGeneration
+} from './activity-feed-channel.svelte';
 import type { FeedPhase } from './assembly-model';
 
-export { ACTIVITY_FEED_LIMIT };
+export const [getActivityFeed, setActivityFeed] = createContext<ActivityFeedController>();
 
-export interface ActivityFeedApiLike {
-	feed: (
-		id: string,
-		query: ActivityQuery,
-		limit: number
-	) => Promise<{ rows: ActivityRow[]; more: number }>;
+interface ActivityFeedApiLike {
+	feed(...args: Parameters<ActivityApi['feed']>): Promise<ActivityFeedResult>;
 }
 
 export interface ActivityFeedDeps {
@@ -22,13 +32,19 @@ export interface ActivityFeedDeps {
 	getActiveAllQuery: () => ActivityQuery;
 	getActiveDecisionQuery: () => ActivityQuery;
 	isDecisionTabActive: () => boolean;
+	/** Whether the caller owns the organization: a refused Inbox is "nothing to decide" only for someone else. */
+	viewerIsOwner?: () => boolean;
 	refreshShell: () => Promise<unknown>;
 	onBannerMayDismiss?: (orgId: string) => void;
 }
 
 export class ActivityFeedController {
-	private readonly main = new FeedChannel();
-	private readonly decision = new FeedChannel();
+	/** Live subscriptions open once these hold a start for the organization. */
+	readonly inboxStart = new LiveStart();
+	readonly activityStart = new LiveStart();
+	private readonly main = new FeedChannel(this.activityStart);
+	private readonly decision = new FeedChannel(this.activityStart);
+	private readonly conversationAccess = new ConversationAccess();
 
 	directInboxItems = $state.raw<InboxItem[] | undefined>(undefined);
 	inboxPhase = $state<FeedPhase>('loading');
@@ -46,19 +62,17 @@ export class ActivityFeedController {
 
 	private readonly activityApi: ActivityFeedApiLike;
 	private readonly inboxApi: Pick<typeof defaultInboxApi, 'list'>;
-	private readonly deps: ActivityFeedDeps;
 
 	private inboxInFlight = false;
 	private pendingInboxReconcile = false;
 	private reconnectPendingInboxSub = false;
 	private reconnectPendingActivitySub = false;
 	private reconnectPendingInboxFetch = false;
-	private inboxLoadSeq = 0;
+	private readonly inboxReads = new ReadGeneration();
 	private shellRefreshSeq = 0;
 	private destroyed = false;
 
-	constructor(deps: ActivityFeedDeps) {
-		this.deps = deps;
+	constructor(private readonly deps: ActivityFeedDeps) {
 		this.activityApi = deps.activityApi ?? defaultActivityApi;
 		this.inboxApi = deps.inboxApi ?? defaultInboxApi;
 	}
@@ -102,10 +116,9 @@ export class ActivityFeedController {
 
 	dispose(): void {
 		this.destroyed = true;
-		this.inboxLoadSeq += 1;
-		this.main.seq += 1;
-		this.decision.seq += 1;
-		this.shellRefreshSeq += 1;
+		this.resetInboxScope();
+		this.main.reset();
+		this.decision.reset();
 	}
 
 	isBannerStillVisible(id: string): boolean {
@@ -121,6 +134,25 @@ export class ActivityFeedController {
 
 	private isStaleOrg(id: string): boolean {
 		return this.destroyed || id !== this.deps.getOrganizationId();
+	}
+
+	allowsConversation(conversationId: string): boolean {
+		return this.conversationAccess.allows(conversationId);
+	}
+
+	private pruneChat(pruning?: InboxPruning): void {
+		const keep = (row: ActivityRow) => this.conversationAccess.keepsRow(row, pruning);
+		this.main.filterRows(keep);
+		this.decision.filterRows(keep);
+		this.directInboxItems = this.directInboxItems?.filter((item) =>
+			this.conversationAccess.keepsInboxItem(item, pruning)
+		);
+	}
+
+	denyConversation(id: string, conversationId: string): void {
+		if (this.isStaleOrg(id)) return;
+		this.conversationAccess.deny(conversationId);
+		this.pruneChat();
 	}
 
 	private maybeFinishReconnect(id: string): void {
@@ -139,33 +171,53 @@ export class ActivityFeedController {
 	}
 
 	fetchInbox(id: string, showLoading: boolean): void {
-		const seq = ++this.inboxLoadSeq;
+		const { seq, signal } = this.inboxReads.next();
+		let mailbox: OpenMailboxCoverage | undefined;
+		let snoozed: SnoozedChatCoverage | undefined;
+		let positions: FeedPositions = {};
+		const read = this.conversationAccess.begin(id);
 		this.inboxInFlight = true;
 		if (showLoading) {
 			this.pendingInboxReconcile = false;
 			this.inboxPhase = 'loading';
 			this.directInboxItems = undefined;
 		}
+		const captureMailbox = (coverage?: OpenMailboxCoverage) => (mailbox = coverage);
+		const captureSnoozed = (coverage?: SnoozedChatCoverage) => (snoozed = coverage);
 		void this.inboxApi
-			.list(id)
+			.list(id, signal, captureMailbox, captureSnoozed, (p) => (positions = p))
 			.then((items) => {
-				if (seq !== this.inboxLoadSeq || this.isStaleOrg(id)) return;
-				this.directInboxItems = items;
+				if (seq !== this.inboxReads.seq || this.isStaleOrg(id)) return;
+				this.inboxStart.offer(id, positions);
+				const pruning = this.conversationAccess.reconcileInbox(read, mailbox, snoozed);
+				if (pruning) this.pruneChat(pruning);
+				this.directInboxItems = this.conversationAccess.mergeInbox(
+					read,
+					items,
+					this.directInboxItems
+				);
 				this.inboxPhase = 'ready';
 				if (this.inboxCatchupFailedOrg === id) {
 					this.inboxCatchupFailedOrg = undefined;
 					this.deps.onBannerMayDismiss?.(id);
 				}
 			})
-			.catch(() => {
-				if (seq !== this.inboxLoadSeq || this.isStaleOrg(id)) return;
-				if (!showLoading && this.pendingInboxReconcile) return;
-				this.directInboxItems = undefined;
-				this.inboxPhase = 'error';
+			.catch((error: unknown) => {
+				if (this.isStaleOrg(id) || !this.conversationAccess.isInScope(read)) return;
+				if (mailbox?.denied) this.pruneChat(this.conversationAccess.reconcileInbox(read, mailbox));
+				if (seq !== this.inboxReads.seq || (!showLoading && this.pendingInboxReconcile)) return;
+				this.inboxStart.offer(id);
+				if (isInboxRefusedForNonOwner(error, this.deps.viewerIsOwner?.() ?? false)) {
+					// Refused to a non-owner: no decisions to show, which is the empty state, not an outage.
+					if (this.directInboxItems === undefined) this.directInboxItems = [];
+					this.inboxPhase = 'ready';
+					return;
+				}
+				if (this.directInboxItems === undefined) this.inboxPhase = 'error';
 				if (!showLoading) this.inboxCatchupFailedOrg = id;
 			})
 			.finally(() => {
-				if (seq !== this.inboxLoadSeq || this.isStaleOrg(id)) return;
+				if (seq !== this.inboxReads.seq || this.isStaleOrg(id)) return;
 				this.inboxInFlight = false;
 				if (this.pendingInboxReconcile) {
 					this.pendingInboxReconcile = false;
@@ -184,7 +236,7 @@ export class ActivityFeedController {
 	}
 
 	resetInboxScope(): void {
-		this.inboxLoadSeq += 1;
+		this.inboxReads.cancel();
 		this.shellRefreshSeq += 1;
 		this.inboxInFlight = false;
 		this.pendingInboxReconcile = false;
@@ -202,9 +254,7 @@ export class ActivityFeedController {
 			this.inboxSubFailedOrg = undefined;
 			this.deps.onBannerMayDismiss?.(id);
 		}
-		if (this.reconnectingOrg === id) this.reconnectPendingInboxFetch = true;
 		this.reconnectPendingInboxSub = false;
-		this.scheduleInboxReconcile(id);
 		this.maybeFinishReconnect(id);
 	}
 
@@ -218,27 +268,17 @@ export class ActivityFeedController {
 	private handleChannelFailure(
 		channel: FeedChannel,
 		id: string,
-		query: ActivityQuery,
 		showLoading: boolean,
 		err: unknown,
 		isActive: () => boolean,
-		getNextQuery: () => ActivityQuery,
+		catchUp: () => void,
 		fallbackMessage: string
 	): void {
 		if (!showLoading && channel.phase === 'ready') {
-			if (channel.applySoftCatchupFailure(query)) this.nowMs = Date.now();
+			channel.inFlight = false;
 			if (channel.pendingReconcile && isActive()) {
 				channel.pendingReconcile = false;
-				this.fetchChannel(
-					channel,
-					id,
-					getNextQuery(),
-					false,
-					false,
-					isActive,
-					getNextQuery,
-					fallbackMessage
-				);
+				catchUp();
 			} else {
 				channel.pendingReconcile = false;
 				channel.catchupFailedOrg = id;
@@ -249,16 +289,7 @@ export class ActivityFeedController {
 		}
 		if (channel.pendingReconcile && isActive()) {
 			channel.pendingReconcile = false;
-			this.fetchChannel(
-				channel,
-				id,
-				getNextQuery(),
-				false,
-				true,
-				isActive,
-				getNextQuery,
-				fallbackMessage
-			);
+			catchUp();
 			return;
 		}
 		channel.applyHardFailure(id, showLoading, err, fallbackMessage);
@@ -272,30 +303,46 @@ export class ActivityFeedController {
 		id: string,
 		query: ActivityQuery,
 		showLoading: boolean,
-		preserveBuffer: boolean,
 		isActive: () => boolean,
 		getNextQuery: () => ActivityQuery,
 		fallbackMessage: string
 	): void {
-		const seq = channel.beginFetch(showLoading, preserveBuffer);
+		const { seq, signal } = channel.beginFetch(showLoading);
+		const read = this.conversationAccess.begin(id);
+		const reportedDenials: (string | undefined)[] = [];
+		const inScope = () => !this.isStaleOrg(id) && this.conversationAccess.isInScope(read);
+		const catchUp = () =>
+			this.fetchChannel(
+				channel,
+				id,
+				getNextQuery(),
+				false,
+				isActive,
+				getNextQuery,
+				fallbackMessage
+			);
+		const onInboxDenied = (coverage: OpenMailboxCoverage) =>
+			inScope() && this.pruneChat(this.conversationAccess.reconcileInbox(read, coverage));
+		const onChatAccess = (observation: ActivityChatAccess) => {
+			if (!inScope()) return;
+			if (this.conversationAccess.observeFeed(read, observation, reportedDenials)) this.pruneChat();
+		};
 		void this.activityApi
-			.feed(id, query, ACTIVITY_FEED_LIMIT)
+			.feed(id, query, ACTIVITY_FEED_LIMIT, signal, onInboxDenied, onChatAccess)
 			.then((res) => {
-				if (seq !== channel.seq || this.isStaleOrg(id)) return;
-				if (channel.applySuccess(id, query, res)) this.deps.onBannerMayDismiss?.(id);
+				if (!inScope()) return;
+				const current = seq === channel.seq;
+				const access = this.conversationAccess.reconcileFeed(read, current, res, reportedDenials);
+				if (access.prune) this.pruneChat(access.pruning);
+				if (!current) return;
+				if (access.granted) this.scheduleInboxReconcile(id);
+				const rows = this.conversationAccess.feedRows(read, res.rows, access.visible);
+				const authorized = { rows, more: res.more, positions: res.positions };
+				if (channel.applySuccess(id, query, authorized)) this.deps.onBannerMayDismiss?.(id);
 				this.nowMs = Date.now();
 				if (channel.pendingReconcile && isActive()) {
 					channel.pendingReconcile = false;
-					this.fetchChannel(
-						channel,
-						id,
-						getNextQuery(),
-						false,
-						false,
-						isActive,
-						getNextQuery,
-						fallbackMessage
-					);
+					catchUp();
 				} else {
 					channel.pendingReconcile = false;
 					channel.reconnectPendingFetch = false;
@@ -303,32 +350,25 @@ export class ActivityFeedController {
 				}
 			})
 			.catch((err: unknown) => {
-				if (seq !== channel.seq || this.isStaleOrg(id)) return;
+				if (signal.aborted || seq !== channel.seq || this.isStaleOrg(id)) return;
 				this.handleChannelFailure(
 					channel,
 					id,
-					query,
 					showLoading,
 					err,
 					isActive,
-					getNextQuery,
+					catchUp,
 					fallbackMessage
 				);
 			});
 	}
 
-	fetchMainFeed(
-		id: string,
-		query: ActivityQuery,
-		showLoading: boolean,
-		preserveBuffer = false
-	): void {
+	fetchMainFeed(id: string, query: ActivityQuery, showLoading: boolean): void {
 		this.fetchChannel(
 			this.main,
 			id,
 			query,
 			showLoading,
-			preserveBuffer,
 			() => true,
 			() => this.deps.getActiveAllQuery(),
 			'Could not load the activity feed.'
@@ -339,18 +379,12 @@ export class ActivityFeedController {
 		this.main.reset();
 	}
 
-	fetchDecisionFeed(
-		id: string,
-		query: ActivityQuery,
-		showLoading: boolean,
-		preserveBuffer = false
-	): void {
+	fetchDecisionFeed(id: string, query: ActivityQuery, showLoading: boolean): void {
 		this.fetchChannel(
 			this.decision,
 			id,
 			query,
 			showLoading,
-			preserveBuffer,
 			() => this.deps.isDecisionTabActive(),
 			() => this.deps.getActiveDecisionQuery(),
 			'Could not load decisions.'
@@ -362,16 +396,6 @@ export class ActivityFeedController {
 		if (this.decision.reconnectPendingFetch) {
 			this.decision.reconnectPendingFetch = false;
 			this.maybeFinishReconnect(id);
-		}
-	}
-
-	handleLiveRow(row: ActivityRow): void {
-		if (this.main.applyLiveRow(row, this.deps.getActiveAllQuery())) this.nowMs = Date.now();
-		if (
-			this.deps.isDecisionTabActive() &&
-			this.decision.applyLiveRow(row, this.deps.getActiveDecisionQuery())
-		) {
-			this.nowMs = Date.now();
 		}
 	}
 
@@ -389,11 +413,8 @@ export class ActivityFeedController {
 		}
 	}
 
-	onActivitySubscribed(id: string): void {
-		if (this.activitySubFailedOrg === id) {
-			this.activitySubFailedOrg = undefined;
-			this.deps.onBannerMayDismiss?.(id);
-		}
+	onActivityChanged(id: string): void {
+		if (this.isStaleOrg(id)) return;
 		const tracking = this.reconnectingOrg === id;
 		this.reconcileOnSubscribe(this.main, tracking, () =>
 			this.fetchMainFeed(id, this.deps.getActiveAllQuery(), false)
@@ -402,6 +423,13 @@ export class ActivityFeedController {
 			this.reconcileOnSubscribe(this.decision, tracking, () =>
 				this.fetchDecisionFeed(id, this.deps.getActiveDecisionQuery(), false)
 			);
+		}
+	}
+
+	onActivitySubscribed(id: string): void {
+		if (this.activitySubFailedOrg === id) {
+			this.activitySubFailedOrg = undefined;
+			this.deps.onBannerMayDismiss?.(id);
 		}
 		this.reconnectPendingActivitySub = false;
 		this.maybeFinishReconnect(id);

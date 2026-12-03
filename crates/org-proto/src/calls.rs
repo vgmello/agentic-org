@@ -141,7 +141,7 @@ impl HelloParams {
 pub struct HelloResult {
     pub api_version: u32,
     pub server_version: String,
-    /// The machine, for display, e.g. "This Mac".
+    /// The machine, for display, e.g. "This computer".
     pub host: String,
     /// Set when an office server answers; absent when this machine's host answers.
     #[serde(default, skip_serializing_if = "Option::is_none")]

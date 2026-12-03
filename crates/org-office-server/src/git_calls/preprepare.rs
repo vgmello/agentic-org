@@ -159,7 +159,7 @@ impl GitService {
             &repo.id,
         );
         let remote_res = resolve_remote_spec(&self.office, repo);
-        let command_id = self.office.next_uuid_v7();
+        let command_id = self.office.mint_id().to_string();
         let args = PrepareLockedArgs {
             runner,
             member: employee_id,

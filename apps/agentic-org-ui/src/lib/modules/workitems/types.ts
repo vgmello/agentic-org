@@ -4,6 +4,9 @@
 // `assignedTeam` and `assignee` the independent assignment pair, `reporter` the immutable admitted creator.
 // Every type uses the same `T-<office code><number>` reference. `null` means not set or unknown, never zero.
 
+import type { AttachmentMeta } from '$lib/platform/http/attachments';
+import type { TaskRun } from './task-run';
+
 export type TaskType = 'task' | 'bug' | 'request';
 /** One closed list for every type (document 03). */
 export type TaskStatus = 'todo' | 'in_progress' | 'blocked' | 'cancelled' | 'done';
@@ -149,36 +152,12 @@ export interface ChecklistStep {
 
 /** Shared task discussion. `note` is an old shared note comment: still shared (decision 10). */
 export interface Comment {
+	attachments?: AttachmentMeta[];
 	id: string;
 	kind: 'comment' | 'note' | 'question' | 'answer';
 	author: EmployeeRef;
 	at: string;
 	body: string;
-}
-
-/** An author's private task note (PN-01..06, L8). Never mixed into shared history or counts. */
-export interface PrivateNote {
-	id: string;
-	author: EmployeeRef;
-	body: string;
-	/** RFC 3339: immutable creation timestamp. */
-	createdAt: string;
-	/** RFC 3339: latest update timestamp (equals createdAt until edited). */
-	updatedAt: string;
-	/** Concurrency revision; starts at 1 and advances by 1 on each edit or deletion. */
-	revision: number;
-	/** The signed-in viewer wrote this note: only the author edits, deletes or publishes. */
-	mine: boolean;
-}
-
-/** Private notes feed from the separate private-note service (`/api/v1/.../private-notes`). */
-export interface PrivateNotesFeed {
-	notes: PrivateNote[];
-	/**
-	 * True only when the signed-in viewer has an active employee record and permission to author
-	 * private notes on this task; false for viewer-only accounts or accounts without an employee record.
-	 */
-	canWrite: boolean;
 }
 
 /**
@@ -324,7 +303,9 @@ export interface TaskPermissions {
 }
 
 export interface TaskDetail extends TaskRow {
+	attachments?: AttachmentMeta[];
 	description: string;
+	labels: string[];
 	feature: { id: string; ref: string; title: string } | null;
 	milestone: { id: string; name: string } | null;
 	resolution: Resolution | null;
@@ -345,6 +326,7 @@ export interface TaskDetail extends TaskRow {
 	request?: RequestDetails;
 	can: TaskPermissions;
 	stale?: StaleCopy;
+	run?: TaskRun;
 }
 
 // ---- Cost and time, budgets (costs-and-insights §2, §4; document 17) ----
@@ -427,11 +409,11 @@ export interface TeamChoice extends Ref {
 	path: string;
 }
 
-/** An active employee that can receive new assignments, with actual availability (RQS-8). */
+/** An active employee that can receive new assignments, with the office's presence word when known (RQS-8). */
 export interface EmployeeChoice extends EmployeeRef {
 	role?: string;
-	/** "Available", "Working on T-A31", "Paused". Assignment wakes nobody. */
-	availability: string;
+	/** The office's presence word ("Working", "Paused"); absent when unknown. Assignment wakes nobody. */
+	availability?: string;
 }
 
 export interface ProjectChoice extends ProjectRef {
@@ -449,6 +431,7 @@ export interface Choices {
 }
 
 export interface NewTask {
+	attachmentIds?: string[];
 	/** Reused when the same attempt is sent again, so a lost answer never creates a second task. */
 	operationId: string;
 	type: TaskType;
@@ -461,6 +444,7 @@ export interface NewTask {
 	assigneeId: string | null;
 	priority: Priority;
 	severity: Severity | null;
+	labels?: string[];
 	bug?: { whatHappened: string; expected: string; steps: string; environment: string };
 	/** A fix task: its authored `fixes` link points at this bug. */
 	fixesTaskId?: string;

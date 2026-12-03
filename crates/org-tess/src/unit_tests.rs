@@ -168,7 +168,7 @@ fn apply_translator_covers_every_eligible_confirm_required_command() {
             format!("0193a5c0-0000-7000-8000-{seq:012x}")
         };
         let prepared =
-            crate::apply::prepare_apply_rpc(&mut next_id, row.resource, row.verb, &input, rev)
+            crate::translate::prepare_apply_rpc(&mut next_id, row.resource, row.verb, &input, rev)
                 .unwrap_or_else(|| {
                     panic!(
                         "eligible ConfirmRequired command `{}` (call `{}`) missing from org-tess apply translator",
@@ -300,19 +300,19 @@ fn build_ui_route_fixture() -> UiRouteFixture {
     let team_id = office.org_snapshot().unwrap().teams[0].id.clone();
     let office_id = office.info().office_id.clone();
 
-    let project_id = test_uuid(101);
     let proj_params: ProjectCreateParams = serde_json::from_value(serde_json::json!({
         "command_id": test_uuid(102),
-        "project_id": project_id,
         "name": "Checkout",
         "slug": "checkout",
         "owner_team_id": team_id,
         "contributing_team_ids": [],
     }))
     .unwrap();
-    office
+    let project_id = office
         .submit_org(&owner, OrgCommand::ProjectCreate(proj_params))
         .unwrap()
+        .unwrap()
+        .id
         .unwrap();
     let project_key = office.inspect_project(&project_id).unwrap().unwrap().key;
 
@@ -912,7 +912,7 @@ fn task_transition_apply_translation_matches_cli_and_office_parity() {
             seq += 1;
             format!("0193a5c0-0000-7000-8000-{seq:012x}")
         };
-        crate::apply::prepare_apply_rpc(&mut next_id, "task", "transition", &map, Some(3))
+        crate::translate::prepare_apply_rpc(&mut next_id, "task", "transition", &map, Some(3))
             .expect("task transition route")
     };
 
@@ -969,4 +969,61 @@ fn task_transition_apply_translation_matches_cli_and_office_parity() {
             .unwrap_or_else(|| panic!("expected invalid_request for {bad}"));
         assert_eq!(err.code, ErrorCode::InvalidRequest, "{bad}");
     }
+}
+
+/// Preflight dry-runs exactly the call apply sends: a person update split into
+/// `member.set_reports_to`, a create proposed at a revision, and a person move.
+#[test]
+fn org_preflight_checks_the_call_apply_sends() {
+    let fx = build_ui_route_fixture();
+    let office = fx.svc.office();
+    let person = office
+        .submit_org(
+            &fx.owner,
+            org_office::rules::OrgCommand::MemberAddPerson(org_proto::org::MemberAddPersonParams {
+                command_id: test_uuid(900),
+                name: "Ada Lovelace".into(),
+                contact: None,
+                handle: Some("ada".into()),
+                home_team_id: Some(fx.team_id.clone()),
+            }),
+        )
+        .unwrap()
+        .unwrap()
+        .id
+        .unwrap();
+    let authority = office.caller_authority(&fx.owner).unwrap();
+    let ctx = crate::preflight::PreflightContext {
+        tess_id: &fx.tess,
+        caller_id: &fx.owner,
+        authority: &authority,
+    };
+    let preflight = |command: &str, input: serde_json::Value, revision: Option<u64>| {
+        let row = crate::preflight::resolve_target_command(command).unwrap();
+        crate::preflight::preflight_target(&fx.svc, &ctx, row, input.as_object().unwrap(), revision)
+            .unwrap_or_else(|e| panic!("{command}: {e:?}"))
+            .call
+    };
+    let manager = serde_json::json!({ "member": person, "reports_to_member_id": fx.owner });
+    assert_eq!(
+        preflight("person update", manager, Some(1)),
+        "member.set_reports_to"
+    );
+    let create = serde_json::json!({ "name": "Platform", "parent_team_id": fx.team_id });
+    assert_eq!(preflight("team create", create, Some(1)), "team.create");
+    let other_team = office
+        .submit_org(
+            &fx.owner,
+            org_office::rules::OrgCommand::TeamCreate(org_proto::org::TeamCreateParams {
+                command_id: test_uuid(901),
+                name: "Design".into(),
+                owner_team_id: Some(fx.team_id.clone()),
+            }),
+        )
+        .unwrap()
+        .unwrap()
+        .id
+        .unwrap();
+    let moved = serde_json::json!({ "member": person, "to_team_id": other_team });
+    assert_eq!(preflight("person move", moved, Some(1)), "member.move");
 }

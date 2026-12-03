@@ -1,6 +1,9 @@
 //! The documentation tree family on the memory engine (`MemoryTx` / `MemorySnapshot`). Rows are
 //! keyed by `(project, path)`, as files are, so a removed file removes the row at its path.
 
+#[cfg(test)]
+pub(crate) mod access_view;
+
 use std::{any::Any, collections::BTreeMap};
 
 use org_store::{

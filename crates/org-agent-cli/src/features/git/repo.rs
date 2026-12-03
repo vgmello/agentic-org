@@ -11,8 +11,8 @@ use org_proto::git::{
 use org_proto::ErrorCode;
 use serde_json::Value;
 
-use super::cmd_id;
 use crate::runtime::domain::CommandCue;
+use crate::runtime::input::command_id;
 use crate::runtime::input::{
     call_rpc, entity_id, opt_string, reject_dry_run, require_str, write_answer,
 };
@@ -48,7 +48,7 @@ fn write_repo_register<T: OfficeTransport + ?Sized>(
     transport: &mut T,
     request: &Request,
 ) -> Result<Answer, Refusal> {
-    let command_id = cmd_id(request)?;
+    let command_id = command_id(request)?;
     let kind_raw = require_str(&request.input, "kind")?;
     let kind = RepositoryKindWire::parse(kind_raw).ok_or_else(|| {
         Refusal::new(
@@ -97,7 +97,7 @@ fn write_repo_attach<T: OfficeTransport + ?Sized>(
     transport: &mut T,
     request: &Request,
 ) -> Result<Answer, Refusal> {
-    let command_id = cmd_id(request)?;
+    let command_id = command_id(request)?;
     let params = RepoAttachParams {
         command_id,
         project: require_str(&request.input, "project")?.to_owned(),

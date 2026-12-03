@@ -42,7 +42,7 @@ impl ApplyReplicatedFiles {
     where
         E::Tx: OrganizationRead + TasksRead,
     {
-        let _ = uow.next(Stream::Organization)?;
+        let generation = uow.next(Stream::Organization)?;
         let rehomed;
         let files = if self.rehome_tasks {
             rehomed = tasks::rehome(uow.view(), &self.files)?;
@@ -99,6 +99,9 @@ impl ApplyReplicatedFiles {
         for path in after_writes.into_iter().chain(leftovers.removes) {
             change = change.remove(path);
         }
-        Ok(change)
+        Ok(change.reply(
+            serde_json::to_vec(&serde_json::json!({ "generation": generation }))
+                .expect("an organization generation encodes"),
+        ))
     }
 }

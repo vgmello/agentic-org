@@ -2,6 +2,8 @@
 //! `message_attachments` and `message_answer_attachments`, metadata only, rebuilt from the
 //! message and answer files like every other messaging row.
 
+use std::collections::BTreeMap;
+
 use org_proto::attachments::ArtifactStatus;
 use org_store::{EngineError, Id};
 use rusqlite::{types::Value, Connection, Row};
@@ -84,12 +86,16 @@ fn content_ref(sha256: &str) -> String {
 
 /// `id, content_ref, META` of `message_attachments`.
 fn message_row(row: &Row<'_>) -> rusqlite::Result<MessageAttachmentRecord> {
+    message_row_at(row, 0)
+}
+
+fn message_row_at(row: &Row<'_>, start: usize) -> rusqlite::Result<MessageAttachmentRecord> {
     let file = MessageAttachmentRecord {
-        id: row.get(0)?,
-        content_ref: row.get(1)?,
+        id: row.get(start)?,
+        content_ref: row.get(start + 1)?,
         ..MessageAttachmentRecord::default()
     };
-    read_meta(row, 2, file)
+    read_meta(row, start + 2, file)
 }
 
 /// `id, META, created_at` of `message_answer_attachments`.
@@ -174,6 +180,44 @@ pub(super) fn attach_attachments(
     Ok(msg)
 }
 
+/// Loads files only for the given rows, preserving attachment-ID order within each message.
+pub(super) fn attach_page_files<'a>(
+    db: &Connection,
+    scope: &str,
+    messages: impl IntoIterator<Item = &'a mut MessageRecord>,
+) -> Result<(), EngineError> {
+    let mut messages: Vec<_> = messages.into_iter().collect();
+    // A normal chat page fits in one batch. Chunk larger internal reads to bound SQL parameters.
+    for batch in messages.chunks_mut(200) {
+        let ids = std::iter::repeat_n("?", batch.len())
+            .collect::<Vec<_>>()
+            .join(",");
+        let args = std::iter::once(text(scope))
+            .chain(batch.iter().map(|m| text(&m.id)))
+            .collect();
+        let rows = all(
+            db,
+            &format!(
+                "SELECT message_id, id, content_ref, {META} FROM message_attachments \
+                 WHERE organization_id = ? AND message_id IN ({ids}) ORDER BY message_id, id"
+            ),
+            args,
+            |row| Ok((row.get::<_, String>(0)?, message_row_at(row, 1)?)),
+        )?;
+        let mut files: BTreeMap<String, Vec<_>> = BTreeMap::new();
+        for (id, file) in rows {
+            files.entry(id).or_default().push(file);
+        }
+        for msg in batch {
+            msg.attachments = files.remove(&msg.id).unwrap_or_default();
+            for file in &mut msg.attachments {
+                file.created_at = Some(msg.created_at.clone());
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Replaces one participant's answer file rows with those its answer names.
 pub(super) fn put_answer_files(
     db: &Connection,
@@ -248,6 +292,40 @@ pub(super) fn answer_files(
         vec![text(scope), text(message_id), text(employee_id.as_str())],
         answer_row,
     )
+}
+
+pub(super) fn attach_page_answer_files(
+    db: &Connection,
+    scope: &str,
+    answers: &mut [ParticipantAnswerFile],
+) -> Result<(), EngineError> {
+    if answers.is_empty() {
+        return Ok(());
+    }
+    let ids: Vec<_> = answers
+        .iter()
+        .map(|a| (a.message_id.as_str(), a.employee_id.as_str()))
+        .collect();
+    let ids = serde_json::to_string(&ids).expect("answer identities serialize as strings");
+    let rows = all(
+        db,
+        &format!(
+            "SELECT id, {META}, created_at, message_id FROM message_answer_attachments a
+             WHERE organization_id = ?1 AND (message_id, employee_id) IN (
+               SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]') FROM json_each(?2)
+             ) ORDER BY message_id, id"
+        ),
+        vec![text(scope), text(&ids)],
+        |row| Ok((row.get::<_, String>(13)?, answer_row(row)?)),
+    )?;
+    let mut files: BTreeMap<String, Vec<_>> = BTreeMap::new();
+    for (id, row) in rows {
+        files.entry(id).or_default().push(row);
+    }
+    for answer in answers {
+        answer.attachments = files.remove(&answer.message_id).unwrap_or_default();
+    }
+    Ok(())
 }
 
 /// The message or answer file with this attachment ID.

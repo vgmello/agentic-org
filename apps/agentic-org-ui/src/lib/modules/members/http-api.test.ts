@@ -108,9 +108,54 @@ describe('createHttpMembersApi', () => {
 
 		const profile = await api.profile(ORG, SAM);
 		expect(profile.reportsTo).toEqual({ id: OWNER, name: 'Alex Owner' });
-		expect(profile.viewer.isOwnerOrAdmin).toBe(true);
+		expect(profile.viewer.isOwner).toBe(true);
+		expect(profile.viewer.canManageSignIn).toBe(true);
 		expect(profile.invitePending).toBeDefined();
 	});
+
+	it.each([
+		['the owner', OWNER, false, true, true],
+		['a non-owner administrator', SAM, true, false, true],
+		['a plain member', SAM, false, false, false]
+	] as const)(
+		'%s: profile Manage is %s, sign-in access is %s',
+		async (_who, viewerId, admin, manage, signIn) => {
+			const read = vi.fn(async (path: string) =>
+				path.endsWith('/access')
+					? { status: 200, body: { result: { entries: [] } } }
+					: {
+							status: 200,
+							body: {
+								result: {
+									organizations: [
+										{
+											id: ORG,
+											slug: 'acme',
+											name: 'Acme',
+											created_at: '2026-11-20T00:00:00Z',
+											employee_id: viewerId,
+											recovery: 'acknowledged',
+											offices: []
+										}
+									],
+									creating: []
+								}
+							}
+						}
+			);
+			const api = createHttpMembersApi({
+				http: { read, submit: vi.fn() },
+				orgApi: {
+					view: vi.fn().mockResolvedValue({ snapshot: SNAPSHOT, sample: false }),
+					command: vi.fn()
+				},
+				session: () => ({ accountAdmin: admin })
+			});
+			const profile = await api.profile(ORG, OWNER);
+			expect(profile.viewer.isOwner).toBe(manage);
+			expect(profile.viewer.canManageSignIn).toBe(signIn);
+		}
+	);
 
 	it('moves home team and wires invite, reset-link, remove-access, and handover routes', async () => {
 		const command = vi.fn().mockResolvedValue({ status: 'committed' });
@@ -333,9 +378,73 @@ describe('createHttpMembersApi', () => {
 			total: 1,
 			items: [{ id: 't1', ref: 'ORG-1', title: 'Ship profile abort wiring', status: 'in_progress' }]
 		});
+		// Current work comes only from the office's presence `current_task_id`, never from open assignments.
+		expect(profile.currentTaskKey).toBeUndefined();
 
 		const aborted = new AbortController();
 		aborted.abort();
 		await expect(api.profile(ORG, SAM, aborted.signal)).rejects.toThrow();
+	});
+
+	it('reads the agent session only for agents, never for a person', async () => {
+		const AGENT = '0193a5c0-0000-7000-8000-000000000007';
+		const snapshot: OrgSnapshot = {
+			...SNAPSHOT,
+			members: [
+				...SNAPSHOT.members,
+				{ id: AGENT, kind: 'agent', name: 'Bot', handle: 'bot', home_team_id: TEAM_A, version: 1 }
+			]
+		};
+		const read = vi.fn(async (path: string) => ({
+			status: path.endsWith('/session') ? 404 : 200,
+			body: { result: { entries: [], organizations: [], offices: [] } }
+		}));
+		const api = createHttpMembersApi({
+			http: { read, submit: vi.fn() },
+			orgApi: { view: vi.fn().mockResolvedValue({ snapshot, sample: false }), command: vi.fn() },
+			session: () => ({ accountAdmin: true })
+		});
+		const sessionCalls = () =>
+			read.mock.calls.filter(([path]) => String(path).endsWith('/session')).length;
+
+		await api.profile(ORG, SAM);
+		expect(sessionCalls()).toBe(0);
+		await api.profile(ORG, AGENT);
+		expect(sessionCalls()).toBe(1);
+	});
+
+	it('starts the agent session read before the org snapshot arrives when the kind is known', async () => {
+		const AGENT = '0193a5c0-0000-7000-8000-000000000007';
+		const snapshot: OrgSnapshot = {
+			...SNAPSHOT,
+			members: [
+				...SNAPSHOT.members,
+				{ id: AGENT, kind: 'agent', name: 'Bot', handle: 'bot', home_team_id: TEAM_A, version: 1 }
+			]
+		};
+		const read = vi.fn(async (path: string) => ({
+			status: path.endsWith('/session') ? 404 : 200,
+			body: { result: { entries: [], organizations: [], offices: [] } }
+		}));
+		let release!: () => void;
+		const held = new Promise<{ snapshot: OrgSnapshot; sample: boolean }>((resolve) => {
+			release = () => resolve({ snapshot, sample: false });
+		});
+		const api = createHttpMembersApi({
+			http: { read, submit: vi.fn() },
+			orgApi: { view: vi.fn().mockReturnValue(held), command: vi.fn() },
+			session: () => ({ accountAdmin: true })
+		});
+		const sessionCalls = () =>
+			read.mock.calls.filter(([path]) => String(path).endsWith('/session')).length;
+
+		const pending = api.profile(ORG, AGENT, undefined, 'agent');
+		await Promise.resolve();
+		expect(sessionCalls()).toBe(1);
+		release();
+		await pending;
+
+		await api.profile(ORG, SAM, undefined, 'person');
+		expect(sessionCalls()).toBe(1);
 	});
 });

@@ -10,7 +10,6 @@ const PERSON_ADD_INPUT: &[Field] = &[
     Field::optional("handle", Type::String, "Addressing handle"),
     Field::optional("home_team_id", Type::String, "Home team UUIDv7"),
     Field::optional("contact", Type::String, "Contact information"),
-    Field::optional("member_id", Type::String, "Caller-supplied person UUIDv7"),
 ];
 
 const PERSON_UPDATE_INPUT: &[Field] = &[
@@ -53,7 +52,7 @@ pub const PERSON_COMMANDS: &[Command] = &[
         errors: READ_ERRORS,
         example: Example {
             input: r#"{"member":"owner"}"#,
-            output: r#"{"id":"0193a5c0-0000-7000-8000-000000000002","name":"Owner","handle":"owner","kind":"person","owner":true,"presence":"offline","teams":[{"id":"0193a5c0-0000-7000-8000-000000000001","name":"Core"}]}"#,
+            output: r#"{"id":"0193a5c0-0000-7000-8000-000000000002","name":"Owner","handle":"owner","kind":"person","owner":true,"presence":"offline","revision":1,"teams":[{"id":"0193a5c0-0000-7000-8000-000000000001","name":"Core"}]}"#,
         },
     },
     Command {

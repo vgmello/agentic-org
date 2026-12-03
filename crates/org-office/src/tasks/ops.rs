@@ -16,7 +16,7 @@ use crate::attachments::records::AttachmentRecord;
 use crate::error::{api_refusal, storage_api_refusal};
 use crate::organization::ports::OrganizationRead;
 use crate::organization::records::OfficeRole;
-use crate::tasks::ports::TasksRead;
+use crate::tasks::ports::{TaskLookup, TasksRead};
 use crate::tasks::records::{self, EventInput, Location, TaskLinkRecord, TaskRecord};
 
 /// Single-office task writer authority verified atomically inside a task mutation's `UnitOfWork`
@@ -121,7 +121,10 @@ pub(crate) fn validate_i64_u64(value: u64, field: &str) -> Result<u64, Refusal> 
     Ok(value)
 }
 
-pub(crate) fn require_task<R: TasksRead>(view: &R, reference: &str) -> Result<TaskRecord, Refusal> {
+pub(crate) fn require_task<R: TaskLookup + ?Sized>(
+    view: &R,
+    reference: &str,
+) -> Result<TaskRecord, Refusal> {
     view.resolve_task(reference)
         .map_err(storage_refusal)?
         .ok_or_else(|| api_refusal(ErrorCode::NotFound, format!("task `{reference}` not found")))

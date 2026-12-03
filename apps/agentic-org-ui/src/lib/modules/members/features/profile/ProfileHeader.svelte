@@ -24,6 +24,7 @@
 	import { fact, factsList, factsWrap } from '../../components/facts';
 	import { headerPresence, kindWord, reportedText, rowPresence } from '../../present';
 	import type { MemberProfile } from '../../types';
+	import BlockerLine from './BlockerLine.svelte';
 	import type { ProfileAction } from './context.svelte';
 	import SectionMenu from './SectionMenu.svelte';
 	import { tabStrip, tabStripFade } from './tab-strip';
@@ -55,7 +56,9 @@
 
 	const presence = $derived(p.kind === 'agent' ? headerPresence(p) : rowPresence(p));
 	const active = $derived(p.status !== 'inactive');
-	const manage = $derived(p.viewer.isOwnerOrAdmin && active && !!record);
+	const manage = $derived(
+		(p.kind === 'agent' ? p.viewer.canManageAgent : p.viewer.isOwner) && active && !!record
+	);
 	const tabs = $derived(tabsFor(p));
 
 	const linkClass =
@@ -133,7 +136,9 @@
 						<ul role="list" class="{factsList} text-xs/5 text-fg-muted">
 							{#if p.office}
 								<li class={fact}>Runs at {p.office.name}</li>
-								<li class={fact}>{reportedText(p.office.observedAt)}</li>
+								{#if p.office.observedAt}
+									<li class={fact}>{reportedText(p.office.observedAt)}</li>
+								{/if}
 							{:else}
 								<li class={fact}>Unplaced</li>
 							{/if}
@@ -156,6 +161,7 @@
 						{#if p.canSignIn}<StatusPill label="Can sign in" />{/if}
 					</div>
 				{/if}
+				{#if active && p.blocker}<BlockerLine blocker={p.blocker} />{/if}
 				<!-- A pending-turn check that failed: quiet, in place; the page and any open dialog stay. -->
 				<p class={['text-xs/5 text-fg-muted', refreshFailed && 'mt-1']} role="status">
 					{refreshFailed ? "Couldn't refresh; checking again." : ''}
@@ -223,7 +229,7 @@
 							<DropdownMenuItem class="max-[639px]:min-h-11" onSelect={() => onAct('edit')}
 								>Edit…</DropdownMenuItem
 							>
-							{#if p.homeTeam && !isBuiltInAgent(record)}
+							{#if p.homeTeam && p.viewer.isOwner && !isBuiltInAgent(record)}
 								<DropdownMenuItem class="max-[639px]:min-h-11" onSelect={() => onAct('move')}
 									>Move home team…</DropdownMenuItem
 								>

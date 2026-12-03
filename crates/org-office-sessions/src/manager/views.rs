@@ -84,6 +84,9 @@ pub(super) fn build_idle_session_view(
     let suspended = store.read_suspended_state(employee_id).ok().flatten();
     let pending_wakes = store.read_pending_wakes(employee_id).ok().flatten();
     let persisted = store.read_active_turn(employee_id).ok().flatten();
+    let recovery_reason = persisted
+        .as_ref()
+        .and_then(|rec| rec.recovery_reason.clone());
     let (mut state, consecutive_stalls, stall_locked, recovery_required, run_id, session_id, rsid) =
         extract_persisted_turn(persisted);
     let (suspended_on_asks, waiting_for_member_id, waiting_for_name, suspended_since) =
@@ -110,7 +113,7 @@ pub(super) fn build_idle_session_view(
         stall_locked,
         recovery_required,
         last_reply: None,
-        last_error: None,
+        last_error: recovery_reason,
         background_tasks: Vec::new(),
         pending_approvals: Vec::new(),
         usage: Default::default(),

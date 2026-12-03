@@ -11,6 +11,10 @@ use org_host_control::{
         SessionValidate, SessionValidateParams, TlsEnableMode,
     },
     listen::Hsts,
+    local_domain::{
+        BrowserLocalDomainDisable, BrowserLocalDomainDisableParams, BrowserLocalDomainEnable,
+        BrowserLocalDomainEnableParams, BrowserLocalDomainStatus, BrowserLocalDomainStatusParams,
+    },
     TlsPrivateKey,
 };
 use org_proto::web::{
@@ -231,6 +235,86 @@ fn map_tls_refusal(error: org_proto::ApiError) -> ApiReply {
             StatusCode::CONFLICT,
             WebErrorCode::Conflict,
             "TLS configuration could not be updated.",
+        ),
+        _ => unavailable(),
+    }
+}
+
+pub(super) fn execute_local_domain_status(api: &SessionApi, caller: CallerAuth) -> ApiReply {
+    if let Err(error) = api.validate(caller) {
+        return failure(error);
+    }
+    let reply = api
+        .host
+        .request::<BrowserLocalDomainStatus>(&BrowserLocalDomainStatusParams {
+            auth: api.auth(&caller),
+        });
+    match reply {
+        Ok(view) => result(view),
+        Err(Failure::Denied) => handle_tls_denied(api, caller),
+        Err(error) => failure(error),
+    }
+}
+
+pub(super) fn execute_local_domain_enable(api: &SessionApi, caller: CallerAuth) -> ApiReply {
+    if let Err(error) = api.validate(caller) {
+        return failure(error);
+    }
+    let reply = api
+        .host
+        .request::<BrowserLocalDomainEnable>(&BrowserLocalDomainEnableParams {
+            auth: api.auth(&caller),
+        });
+    match reply {
+        Ok(view) => local_domain_mutation_reply(view),
+        Err(Failure::Denied) => handle_tls_denied(api, caller),
+        Err(Failure::Refused(error)) => map_local_domain_refusal(*error),
+        Err(error) => failure(error),
+    }
+}
+
+pub(super) fn execute_local_domain_disable(api: &SessionApi, caller: CallerAuth) -> ApiReply {
+    if let Err(error) = api.validate(caller) {
+        return failure(error);
+    }
+    let reply = api
+        .host
+        .request::<BrowserLocalDomainDisable>(&BrowserLocalDomainDisableParams {
+            auth: api.auth(&caller),
+        });
+    match reply {
+        Ok(view) => local_domain_mutation_reply(view),
+        Err(Failure::Denied) => handle_tls_denied(api, caller),
+        Err(Failure::Refused(error)) => map_local_domain_refusal(*error),
+        Err(error) => failure(error),
+    }
+}
+
+fn local_domain_mutation_reply(view: org_host_control::local_domain::LocalDomainView) -> ApiReply {
+    let status = if view.pending {
+        StatusCode::ACCEPTED
+    } else {
+        StatusCode::OK
+    };
+    ApiReply::json(
+        status,
+        serde_json::to_value(org_proto::web::ReadResponse::Result(view))
+            .expect("local domain view serializes"),
+    )
+}
+
+fn map_local_domain_refusal(error: org_proto::ApiError) -> ApiReply {
+    let host = WebError::from(error);
+    match host.code {
+        WebErrorCode::InvalidRequest => ApiReply::error(
+            StatusCode::BAD_REQUEST,
+            WebErrorCode::InvalidRequest,
+            "Invalid local domain request.",
+        ),
+        WebErrorCode::Conflict => ApiReply::error(
+            StatusCode::CONFLICT,
+            WebErrorCode::Conflict,
+            "Local domain could not be updated in the current state.",
         ),
         _ => unavailable(),
     }

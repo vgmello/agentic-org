@@ -19,7 +19,8 @@ use org_proto::{ApiError, ErrorCode, Response};
 
 use crate::binding::RunBindingRegistry;
 use crate::credentials::{
-    random_hex, CliEnrollmentDriver, CredentialVault, EnrollmentDriver, EnrollmentManager,
+    random_hex, rfc3339_now, CliEnrollmentDriver, CredentialVault, EnrollmentDriver,
+    EnrollmentManager,
 };
 use crate::preset::PresetConfig;
 use crate::pump::{PumpCommand, SessionRuntimeState};
@@ -46,6 +47,7 @@ mod agent_os_sandbox_tests;
 mod agy_socket_mount_tests;
 mod approvals;
 mod auth_guards;
+mod carryover;
 mod chief_of_staff;
 mod environment;
 mod failover;
@@ -61,12 +63,14 @@ mod operator_home;
 mod reap;
 mod registry_guards;
 mod rpc;
+mod runtime_version;
 mod rust_toolchain;
 mod sandbox_paths;
 mod sandbox_rules;
 mod sandbox_runner;
 mod sessions_api;
 mod spec;
+mod task_runs;
 mod turn_controls;
 mod views;
 mod warm;
@@ -333,6 +337,8 @@ struct PlannedSessionLaunch {
 
 struct PreparedSessionLaunch {
     emp_id: String,
+    /// The opening turn carries the agent's imported carry-over (`TASK-391`).
+    carryover: bool,
     run_id: String,
     session_id: String,
     runtime_id: String,
@@ -663,10 +669,14 @@ impl SessionManager {
             return;
         }
         let method_owned = method.to_owned();
-        let _ = self.store.update_active_turn(employee_id, |rec| {
+        if let Err(error) = self.store.update_active_turn(employee_id, |rec| {
             rec.accepted_commands.push(method_owned);
             rec.updated_at = crate::credentials::rfc3339_now();
-        });
+        }) {
+            eprintln!(
+                "agentic-org-office: could not record accepted command for {employee_id}: {error}"
+            );
+        }
     }
 
     #[cfg(test)]
@@ -701,11 +711,95 @@ impl SessionManager {
             &self.office.info().office_id,
         );
         let report = self.store.recover_on_startup(oracle)?;
+        self.release_dead_holders_permits(&report.exited);
+        // Proven gone and resumable: the agent recovers by itself and its wakes run again.
+        for action in &report.actions {
+            if let RecoveryAction::Resume {
+                employee_id,
+                attempt,
+                ..
+            } = action
+            {
+                self.requeue_after_recovery(employee_id, Some(*attempt), false);
+            }
+        }
         *self
             .startup_recovery
             .lock()
             .unwrap_or_else(|p| p.into_inner()) = report.clone();
         Ok(report)
+    }
+
+    /// Re-queues an interrupted turn's wakes, resuming its runtime session when the launch's
+    /// affinity rules allow (`TASK-333.35`), and records the outcome. `owner_cleared` (an
+    /// owner's clear-stall, `ADR-0030` d9) requeues even a wake interrupted twice and leaves the
+    /// recovery flags to the caller.
+    pub(super) fn requeue_after_recovery(
+        &self,
+        employee_id: &str,
+        attempt: Option<u32>,
+        owner_cleared: bool,
+    ) {
+        let _ = self.store.update_active_turn(employee_id, |rec| {
+            let Some(rsid) = rec.runtime_session_id.clone() else {
+                return;
+            };
+            for wake in &mut rec.wakes {
+                wake.session_affinity
+                    .get_or_insert_with(|| crate::wake::WakeSessionAffinity {
+                        resume_runtime_session_id: Some(rsid.clone()),
+                        fresh: false,
+                    });
+            }
+        });
+        let entry = match self.requeue_interrupted_wakes(employee_id, owner_cleared) {
+            Ok(requeued) => {
+                if !owner_cleared {
+                    lifecycle_ops::clear_persisted_recovery_state(self, employee_id, false, true);
+                }
+                serde_json::json!({
+                    "type": if owner_cleared { "recovery_cleared" } else { "restart_recovered" },
+                    "attempt": attempt,
+                    "requeued_wakes": requeued,
+                    "at": rfc3339_now(),
+                })
+            }
+            Err(reason) => {
+                let _ = self.store.update_active_turn(employee_id, |rec| {
+                    rec.active = false;
+                    rec.recovery_required = true;
+                    rec.recovery_reason = Some(reason.clone());
+                });
+                serde_json::json!({
+                    "type": "restart_recovery_refused",
+                    "reason": reason,
+                    "at": rfc3339_now(),
+                })
+            }
+        };
+        let _ = self.store.append_history(employee_id, &entry, &[]);
+    }
+
+    /// Releases this office's turn permits from an earlier coordinator generation whose holder's
+    /// processes startup recovery proved exited; any other one stays `release_pending` and keeps
+    /// counting (`doc-88` §6, `TASK-333.21`).
+    pub(super) fn release_dead_holders_permits(&self, exited: &[String]) {
+        let permits = match self.office.previous_incarnation_turn_permits() {
+            Ok(permits) => permits,
+            Err(error) => {
+                eprintln!("agentic-org-office: startup turn-permit scan failed: {error}");
+                return;
+            }
+        };
+        for (permit_id, employee_id) in permits {
+            if exited.contains(&employee_id) {
+                crate::router::release_turn_permit_any(
+                    &self.office,
+                    self.config.hq_permits.as_deref(),
+                    &permit_id,
+                );
+            }
+        }
     }
 
     /// Returns pending startup resume actions computed during [`Self::recover_on_startup`].

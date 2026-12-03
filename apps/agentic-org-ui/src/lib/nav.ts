@@ -30,11 +30,13 @@ export const NAV: NavItem[] = [
 	{ name: 'Organization settings', href: '/settings', icon: 'settings' }
 ];
 
-/** Shell pages that are not navigation destinations; their area name heads the page. */
+/** Shell pages outside the primary navigation; their area name heads the page. */
 const OTHER_AREAS: { href: string; name: string }[] = [
 	{ href: '/search', name: 'Search' },
 	{ href: '/preferences', name: 'Your preferences' },
-	{ href: '/insights', name: 'Insights' }
+	{ href: '/files', name: 'My Private Files' },
+	{ href: '/insights', name: 'Insights' },
+	{ href: '/organization', name: 'Organization' }
 ];
 
 const within = (pathname: string, href: string) =>

@@ -6,7 +6,7 @@ import {
 } from '$lib/platform/http/gateway-errors';
 import { unavailableCall } from '$lib/platform/unavailable-api';
 import type { OrgApi } from '$lib/modules/organization/api';
-import { newStableId } from '$lib/modules/organization/commands';
+import { createdId } from '$lib/modules/organization/commands';
 import type { TeamRef } from '$lib/modules/members';
 import { aggregateProjectWork } from '$lib/modules/projects/live-hydration';
 import { openTasks } from '$lib/modules/projects/present';
@@ -120,13 +120,11 @@ function isProjectSummary(value: unknown): value is GatewayProjectSummary {
 export function createHttpTeamsApi({
 	http,
 	orgApi,
-	workItemsApi,
-	newEntityId = newStableId
+	workItemsApi
 }: {
 	http: GatewayHttpTransport;
 	orgApi: Pick<OrgApi, 'view' | 'command'>;
 	workItemsApi?: Pick<WorkItemsApi, 'queue'>;
-	newEntityId?: () => string;
 }): TeamsApi {
 	async function safeWorkRows(
 		organizationId: string,
@@ -178,12 +176,11 @@ export function createHttpTeamsApi({
 		organizationId: string,
 		person: NewTeamPerson
 	): Promise<{ memberId: string }> {
-		const memberId = newEntityId();
+		let reply;
 		try {
-			await orgApi.command(organizationId, {
+			reply = await orgApi.command(organizationId, {
 				method: 'member.add_person',
 				params: {
-					member_id: memberId,
 					name: person.name,
 					handle: person.handle,
 					home_team_id: person.homeTeamId,
@@ -201,6 +198,7 @@ export function createHttpTeamsApi({
 			}
 			throw failure;
 		}
+		const memberId = createdId(reply.id);
 		if (person.reportsToId) {
 			const { snapshot } = await orgApi.view(organizationId);
 			const added = snapshot.members.find((m) => m.id === memberId);

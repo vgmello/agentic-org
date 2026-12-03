@@ -99,7 +99,6 @@ fwd_read!(CoreRead for BoxedTx, BoxedSnapshot {
     source_hash(path: &DurablePath) -> Option<Sha256>;
     sources_under(prefix: &DurablePath) -> Vec<DurablePath>;
     receipt(id: &Id) -> Option<Receipt>;
-    list_receipts_by_prefix(prefix: &str) -> Vec<Receipt>;
 });
 
 fwd_read!(OrganizationRead for BoxedTx, BoxedSnapshot {
@@ -133,6 +132,10 @@ fwd_read!(OrganizationRead for BoxedTx, BoxedSnapshot {
     team_counter() -> Option<TeamCounter>;
     team_allocations() -> Vec<TeamAllocation>;
     record_refs() -> Vec<RecordRef>;
+    org_receipts_after(after_seq: u64, limit: usize) -> Vec<Receipt>;
+    org_replay_state() -> crate::organization::replay::ReplayState;
+    hq_office() -> Option<Office>;
+    hired_agent_office(employee: &Id) -> Option<Id>;
 });
 
 fwd_read!(ProcessesRead for BoxedTx, BoxedSnapshot {
@@ -153,13 +156,37 @@ fwd_read!(ProjectsRead for BoxedTx, BoxedSnapshot {
 
 fwd_read!(MessagingRead for BoxedTx, BoxedSnapshot {
     conversation(id: &Id) -> Option<ConversationRecord>;
-    conversations() -> Vec<ConversationRecord>;
-    message(id: &str) -> Option<MessageRecord>;
+    conversation_catalog(include_children: bool) -> Vec<ConversationRecord>;
+    active_conversation_memberships(employee: &Id) -> BTreeSet<Id>;
+    load_conversation_children(conversations: &mut [ConversationRecord]) -> ();
+    conversation_activity(conversation_ids: &[Id], viewer: &Id) -> BTreeMap<Id, crate::messaging::ports::ConversationActivity>;
+    message_with_local_seq(id: &str) -> Option<(MessageRecord, Option<u64>)>;
+    message_conversation(message_id: &str) -> Option<Id>;
+    conversation_message_page(conversation_id: &Id, filter: crate::messaging::ports::ConversationMessageFilter<'_>, newest: bool, limit: usize) -> Vec<crate::messaging::ports::SequencedMessage>;
+    count_conversation_messages(conversation_id: &Id, filter: crate::messaging::ports::ConversationMessageFilter<'_>) -> u64;
+    inbox_page(employee_id: &Id, query: crate::messaging::ports::InboxQuery<'_>) -> Vec<crate::messaging::ports::InboxDelivery>;
+    snoozed_inbox_order(employee_id: &Id, query: crate::messaging::ports::InboxQuery<'_>) -> Vec<String>;
+    owner_inbox_page(owner: &Id, limit: usize) -> Vec<crate::messaging::ports::InboxDelivery>;
+    mailbox_headers(query: crate::messaging::ports::MailboxHeaderQuery<'_>) -> Vec<org_proto::msg::MessageHeader>;
+    mailbox_message(message_id: &str) -> Option<crate::messaging::ports::MailboxMessage>;
+    mailbox_reply_for_ask(message_id: &str, responder: &str) -> Option<crate::messaging::ports::MailboxMessage>;
+    message_position(conversation_id: &Id, message_id: Option<&str>) -> Option<crate::messaging::ports::MessagePosition>;
+    thread_authors(conversation_id: &Id, root_id: &str) -> Vec<Id>;
+    thread_activity(conversation_id: &Id, roots: &[&str]) -> BTreeMap<String, crate::messaging::ports::ThreadActivity>;
+    chat_message_details(message_ids: &[&str]) -> BTreeMap<String, crate::messaging::ports::ChatMessageDetails>;
+    channel_origins(conversation_id: &Id) -> Vec<crate::messaging::ports::ChannelOrigin>;
+    channel_watch_messages(conversation_id: &Id, query: crate::messaging::ports::ChannelWatchQuery<'_>) -> Vec<MessageRecord>;
     messages_in_conversation(conversation_id: &Id) -> Vec<MessageRecord>;
     all_messages() -> Vec<MessageRecord>;
+    has_reply_kind(message_id: &str, kind: &str) -> bool;
     recipient_state(message_id: &str, employee_id: &Id) -> Option<RecipientStateRecord>;
     recipient_states_for_employee(employee_id: &Id) -> Vec<RecipientStateRecord>;
-    all_recipient_states() -> Vec<RecipientStateRecord>;
+    recipient_states_for_participant(conversation_id: &Id, employee_id: &Id) -> Vec<RecipientStateRecord>;
+    recipient_states_for_message(message_id: &str) -> Vec<RecipientStateRecord>;
+    snoozed_recipient_states() -> Vec<RecipientStateRecord>;
+    claimable_delivery(employee_id: &Id, message_id: Option<&str>) -> Option<crate::messaging::ports::InboxDelivery>;
+    visit_notification_deliveries(employee_id: &Id, snoozes: crate::messaging::ports::SnoozeWakeQuery, urgent_only: bool, sweep_before_utc: &str, visit: &mut dyn FnMut(crate::messaging::ports::InboxDelivery)) -> ();
+    peek_unread(employee_id: &Id, from: Option<&str>, urgent_only: bool, now_utc: &str) -> crate::messaging::ports::UnreadPeek;
     read_marker(conversation_id: &Id, viewer_employee_id: &Id) -> Option<ConversationReadMarkerRecord>;
     preferences(conversation_id: &Id, viewer_employee_id: &Id) -> Vec<ConversationPreferenceRecord>;
     reactions_for_message(message_id: &str) -> Vec<MessageReactionRecord>;

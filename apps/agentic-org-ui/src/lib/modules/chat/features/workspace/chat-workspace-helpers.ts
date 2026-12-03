@@ -10,6 +10,7 @@ import {
 	type ChatView
 } from '$lib/modules/messaging';
 import type { ChatApi } from '../../api';
+import type { ChatLoadResult } from './chat-loader';
 import type { ChatLocation, PendingMessage } from '../../types';
 import { scrollMessageBelowStickyHeader } from './chat-scroll';
 
@@ -18,14 +19,18 @@ export function buildChatPlaceUrl(
 	view: ChatView,
 	threadRoot: string | undefined,
 	query: string,
-	messageId?: string
+	messageId?: string,
+	requireMessage = false
 ): URL {
 	const next = new URL(baseUrl);
-	for (const key of ['c', 'm', 'thread', 'v', 'q']) next.searchParams.delete(key);
+	for (const key of ['c', 'm', 'thread', 'focus', 'v', 'q']) next.searchParams.delete(key);
 	if (view.type === 'conversation') next.searchParams.set('c', view.id);
 	else next.searchParams.set('v', view.type);
 	if (threadRoot) next.searchParams.set('thread', threadRoot);
-	if (messageId) next.searchParams.set('m', messageId);
+	if (messageId) {
+		next.searchParams.set('m', messageId);
+		if (threadRoot && requireMessage) next.searchParams.set('focus', 'message');
+	}
 	if (query.trim()) next.searchParams.set('q', query);
 	return next;
 }
@@ -36,35 +41,40 @@ export interface ResolvedLocationTarget {
 	query: string;
 	threadRoot?: string;
 	highlight?: string;
+	unresolvedMessage?: string;
 }
 
 export function resolveChatLocation(
 	chatState: ChatState,
 	loc: ChatLocation
 ): ResolvedLocationTarget {
-	const found = locate(chatState, loc);
+	let found = locate(chatState, loc);
+	// An explicit thread belongs to its requested conversation, even with a conflicting anchor.
+	if (loc.thread && loc.conversation && found.conversation?.id !== loc.conversation)
+		found = locate(chatState, { conversation: loc.conversation });
+	if (loc.message && !loc.thread && !found.message) {
+		return { view: { type: 'mentions' }, query: loc.query ?? '', unresolvedMessage: loc.message };
+	}
 	if (!found.conversation) {
+		if (loc.thread && loc.conversation) {
+			return {
+				view: { type: 'conversation', id: loc.conversation },
+				query: loc.query ?? '',
+				threadRoot: loc.thread
+			};
+		}
 		if (loc.view === 'needs') return { redirectInbox: true, view: { type: 'mentions' }, query: '' };
 		const general = chatState.conversations.find((c) => c.auto?.type === 'general');
 		const view: ChatView =
 			loc.view === 'mentions' || loc.view === 'threads' || !general
 				? { type: loc.view === 'threads' ? 'threads' : 'mentions' }
 				: { type: 'conversation', id: general.id };
-		return { view, query: loc.query ?? '' };
+		return { view, query: loc.query ?? '', threadRoot: loc.thread };
 	}
-	let threadRoot: string | undefined;
-	if (found.thread) threadRoot = found.thread.id;
-	else if (found.message && repliesTo(chatState, found.message.id).length)
-		threadRoot = found.message.id;
-	if (
-		loc.thread &&
-		chatState.messages.some(
-			(m) =>
-				m.id === loc.thread && m.conversation_id === found.conversation!.id && !m.thread_root_id
-		)
-	) {
-		threadRoot = loc.thread;
-	}
+	const threadRoot =
+		loc.thread ??
+		found.message?.thread_root_id ??
+		(found.message && repliesTo(chatState, found.message.id).length ? found.message.id : undefined);
 	return {
 		view: { type: 'conversation', id: found.conversation.id },
 		query: loc.query ?? '',
@@ -107,10 +117,10 @@ export function computeQueryNavigation(
 export function findNewMarkerMessageId(
 	readMarker: string | undefined,
 	shown: readonly ChatMessage[] | undefined,
-	ownerId: string
+	viewerId: string
 ): string | undefined {
 	if (!readMarker || !shown) return undefined;
-	return shown.find((m) => m.from !== ownerId && m.created_at > readMarker)?.id;
+	return shown.find((m) => m.from !== viewerId && m.created_at > readMarker)?.id;
 }
 
 export async function restoreTemporaryFocus(
@@ -149,8 +159,8 @@ export async function deliverPendingMessage(input: {
 	retry: boolean;
 	retryButton?: HTMLElement;
 	focusPlace: () => string;
-	removePending: (key: number) => void;
-	reload: () => Promise<void>;
+	/** How the read ended: ok (its snapshot is on screen), superseded by a newer read, or failed. */
+	reload: () => Promise<ChatLoadResult>;
 	listEl: () => HTMLElement | undefined;
 }): Promise<void> {
 	const { p } = input;
@@ -172,8 +182,11 @@ export async function deliverPendingMessage(input: {
 			attachment_ids: p.attachment_ids?.length ? p.attachment_ids : undefined
 		} satisfies ChatCall);
 		deliveredId = accepted.id;
-		input.removePending(p.key);
-		await input.reload();
+		p.delivered_id = accepted.id;
+		// The snapshot drops the row once it holds the server copy. The office accepted the send, so a failed or
+		// superseded read (whose newer read may itself fail) is only our refresh failing: the row is delivered, never
+		// stuck on "Sending…". A finished read without the message stays unconfirmed.
+		p.status = (await input.reload()) === 'ok' ? 'unknown' : 'delivered';
 	} catch (e) {
 		const error = toAppError(e);
 		if (error.code === 'unavailable') p.status = 'unknown';
@@ -200,16 +213,18 @@ export async function checkPendingMessageStatus(input: {
 	chatApi: ChatApi;
 	organizationId: string;
 	p: PendingMessage;
-	removePending: (key: number) => void;
-	reload: () => Promise<void>;
+	/** How the read ended: ok (its snapshot is on screen), superseded by a newer read, or failed. */
+	reload: () => Promise<ChatLoadResult>;
 }): Promise<void> {
 	const { p } = input;
 	p.status = 'checking';
 	try {
 		const known = await input.chatApi.status(input.organizationId, p.change_id);
 		if (known.state === 'applied') {
-			input.removePending(p.key);
-			await input.reload();
+			p.delivered_id = known.accepted.id;
+			// A failed reload must not leave "Checking status…" beside the toast: the office confirmed delivery.
+			const read = await input.reload();
+			p.status = read === 'ok' ? 'unknown' : 'delivered';
 			toast.success('Delivered.');
 		} else {
 			p.status = 'failed';

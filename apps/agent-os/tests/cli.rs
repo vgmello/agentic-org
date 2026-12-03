@@ -1,6 +1,8 @@
 //! Real-binary integration tests for `agent-os` on `org-command`.
 
+use std::fs::{self, Permissions};
 use std::io::BufReader;
+use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixListener;
 use std::process::Command;
 use std::thread;
@@ -190,6 +192,7 @@ fn bound_agent_os_reads_teams_and_directory_over_office_socket() {
                                 reports_to: None,
                                 office: None,
                                 presence: MemberPresence::Offline,
+                                revision: 1,
                                 last_seen_at: None,
                                 status: None,
                                 status_expires_at: None,
@@ -235,6 +238,42 @@ fn bound_agent_os_reads_teams_and_directory_over_office_socket() {
     assert_eq!(env["data"]["handle"], "owner");
 
     server.join().unwrap();
+}
+
+#[test]
+fn a_selected_office_with_a_denied_runtime_directory_reports_permission_denied() {
+    let dir = tempfile::Builder::new()
+        .prefix("aos-denied")
+        .tempdir()
+        .unwrap();
+    let office_sockets = dir.path().join("o");
+    fs::create_dir(&office_sockets).unwrap();
+    let permissions = fs::metadata(dir.path()).unwrap().permissions();
+    fs::set_permissions(dir.path(), Permissions::from_mode(0o600)).unwrap();
+    let access = fs::metadata(&office_sockets);
+    // An elevated test account may traverse the directory despite its mode.
+    let output = access.is_err().then(|| {
+        bin()
+            .arg("whoami")
+            .env("AGENT_OS_OFFICE", "0193a5c0-0000-7000-8000-0000000000aa")
+            .env("AGENT_OS_RUNTIME_DIR", dir.path())
+            .env("AGENT_OS_SESSION_TOKEN", "session-token-fixture")
+            .output()
+    });
+    fs::set_permissions(dir.path(), permissions).unwrap();
+    let Some(output) = output else {
+        return;
+    };
+    assert_eq!(
+        access.unwrap_err().kind(),
+        std::io::ErrorKind::PermissionDenied
+    );
+    let output = output.unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let envelope: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(envelope["error"]["code"], "unavailable");
+    let hint = envelope["error"]["hint"].as_str().unwrap();
+    assert!(hint.contains("session sandbox"), "{envelope}");
 }
 
 #[test]
@@ -662,7 +701,8 @@ fn session_inspect_grant_list_who_and_run_binding_refusals() {
                                 }
                             },
                             "accepted_commands_count": 2,
-                            "spec_hash": "0123456789abcdef"
+                            "spec_hash": "0123456789abcdef",
+                            "presence": "busy", "revision": 1
                         })),
                         waiting_messages: None,
                     },
@@ -692,7 +732,7 @@ fn session_inspect_grant_list_who_and_run_binding_refusals() {
                                 "owner": false,
                                 "agent_status": "active",
                                 "role_title": "Engineer",
-                                "presence": "working",
+                                "presence": "busy", "revision": 1,
                                 "teams": []
                             }]
                         })),

@@ -16,11 +16,11 @@ use org_proto::private_notes::{
 };
 use org_proto::tasks::{
     OrganizationDefaultDodGet, OrganizationDefaultDodSet, ProjectDefaultDodSet,
-    TaskInspectSelection, TasksAddDependency, TasksAssign, TasksChecklistAdd, TasksChecklistCheck,
-    TasksChecklistEdit, TasksChecklistMove, TasksChecklistRemove, TasksComment, TasksComments,
-    TasksCreate, TasksDependencies, TasksFinalSummary, TasksHistory, TasksInspect, TasksLabels,
-    TasksList, TasksMutationResult, TasksRemoveDependency, TasksTransition, TasksUnwatch,
-    TasksUpdate, TasksWatch,
+    TaskInspectSelection, TaskRunView, TaskStatus, TaskView, TasksAddDependency, TasksAssign,
+    TasksChecklistAdd, TasksChecklistCheck, TasksChecklistEdit, TasksChecklistMove,
+    TasksChecklistRemove, TasksComment, TasksComments, TasksCreate, TasksDependencies,
+    TasksFinalSummary, TasksHistory, TasksInspect, TasksLabels, TasksList, TasksMutationResult,
+    TasksRemoveDependency, TasksTransition, TasksUnwatch, TasksUpdate, TasksWatch,
 };
 use org_proto::{ApiError, Call, ErrorCode, Outcome, Request, Response};
 
@@ -184,11 +184,15 @@ impl TaskService {
             // Structured filters, ordering and paging stay on the office's query (`TASK-105`),
             // while non-empty `--query` routes through the FTS5 `search.query` index (`TASK-91`).
             return Some(run_call::<TasksList>(request, |p| {
-                search_filter::list_tasks_with_query(&self.office, member, p)
+                let mut listed = search_filter::list_tasks_with_query(&self.office, member, p)?;
+                if let (Ok(result), Some(sessions)) = (listed.as_mut(), self.sessions.as_ref()) {
+                    sessions.annotate_task_runs(member, &mut result.tasks);
+                }
+                Ok(listed)
             }));
         }
         if request.is::<TasksInspect>() {
-            return Some(self.dispatch_inspect(request));
+            return Some(self.dispatch_inspect(member, request));
         }
         if request.is::<TasksUpdate>() {
             return Some(self.run_write::<TasksUpdate>(member, request, |p| {
@@ -205,7 +209,14 @@ impl TaskService {
         }
         if request.is::<TasksTransition>() {
             return Some(self.run_write::<TasksTransition>(member, request, |p| {
-                self.office.task_transition(member, p)
+                let starts = p.status == TaskStatus::InProgress;
+                let outcome = self.office.task_transition(member, p);
+                if let Ok(Ok(done)) = &outcome {
+                    if starts {
+                        self.bind_own_task(member, &done.task);
+                    }
+                }
+                outcome
             }));
         }
         if request.is::<TasksAssign>() {
@@ -278,6 +289,7 @@ impl TaskService {
             return Some(run_call::<TasksComment>(request, |p| {
                 match self.office.task_comment(member, p)? {
                     Ok((res, replayed)) => {
+                        self.bind_own_task(member, &res.task);
                         if !replayed {
                             self.live.record_mailbox_change();
                             self.notify_sync();
@@ -490,7 +502,7 @@ impl TaskService {
         );
     }
 
-    fn dispatch_inspect(&self, request: &Request) -> Response {
+    fn dispatch_inspect(&self, member: &str, request: &Request) -> Response {
         let Ok(params) = request.params::<TasksInspect>() else {
             return invalid_params(request.id, TasksInspect::METHOD);
         };
@@ -507,26 +519,45 @@ impl TaskService {
             .office
             .task_inspect_with_fields(&params.task, params.fields.clone())
         {
-            Ok(Ok(result)) => match params.fields.as_deref() {
-                None => ok_reply::<TasksInspect>(request.id, &result),
-                Some(_) => match serde_json::to_value(&result) {
-                    Ok(val) => {
-                        let pruned = prune_inspect_value(val, selection);
-                        Response {
+            Ok(Ok(mut result)) => {
+                result.run = self.task_run(member, &result.task);
+                match params.fields.as_deref() {
+                    None => ok_reply::<TasksInspect>(request.id, &result),
+                    Some(_) => match serde_json::to_value(&result) {
+                        Ok(val) => Response {
                             id: request.id,
-                            outcome: Outcome::Result(pruned),
+                            outcome: Outcome::Result(prune_inspect_value(val, selection)),
                             waiting_messages: None,
-                        }
-                    }
-                    Err(_) => storage_err(request.id),
-                },
-            },
+                        },
+                        Err(_) => storage_err(request.id),
+                    },
+                }
+            }
             Ok(Err(refusal)) => Response::error(request.id, refusal),
             Err(error) => {
                 crate::logged(TasksInspect::METHOD, &error);
                 storage_err(request.id)
             }
         }
+    }
+
+    /// An agent starting or commenting on its own task binds its running turn to it
+    /// (`TASK-333.52`).
+    fn bind_own_task(&self, member: &str, task: &TaskView) {
+        if let Some(sessions) = self
+            .sessions
+            .as_ref()
+            .filter(|_| task.assignee_id.as_deref() == Some(member))
+        {
+            sessions.bind_turn_task(member, &task.key);
+        }
+    }
+
+    /// The assignee agent's run for this task (`TASK-333.44`, `TASK-333.52`).
+    fn task_run(&self, member: &str, task: &TaskView) -> Option<TaskRunView> {
+        self.sessions
+            .as_ref()?
+            .task_run(member, task.assignee_id.as_deref()?, &task.key)
     }
 }
 

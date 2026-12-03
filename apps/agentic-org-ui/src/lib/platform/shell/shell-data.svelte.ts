@@ -1,6 +1,10 @@
 import { untrack } from 'svelte';
 import type { OfficeInfo, OrgSnapshot, ProjectTeam, WorkItemSummary } from '$lib/proto';
 import { inboxApi } from '$lib/modules/inbox/api';
+import { OpenInboxFence, withoutOpenInbox } from '$lib/modules/inbox/open-inbox-fence';
+import { appSession } from '$lib/platform/auth/app-session.svelte';
+import { earliestPositions, type FeedPositions } from '$lib/platform/http/event-cursor';
+import { openLive } from '$lib/platform/workspace/live-subscription';
 import type { InboxItem } from '$lib/platform/workspace/inbox-types';
 import {
 	mergeProjectHealthOverlayMap,
@@ -9,6 +13,7 @@ import {
 	type ProjectHealthOverlayUpdateOptions
 } from '$lib/platform/workspace/project-health';
 import {
+	maybeShellData,
 	setShellDataContext,
 	useShellData,
 	type ShellDataContext,
@@ -19,7 +24,7 @@ import { owner } from '$lib/modules/organization/model';
 import { needsYou } from '$lib/modules/work/saved';
 import { loadShellWorkItems } from '$lib/modules/workitems/shell-summary';
 
-export { loadShellWorkItems, useShellData, type ShellRefreshResult };
+export { loadShellWorkItems, maybeShellData, useShellData, type ShellRefreshResult };
 
 export interface ShellDataOptions {
 	getOrganizationId: () => string;
@@ -46,14 +51,33 @@ export class ShellData implements ShellDataContext {
 	loadedOrganizationId = $state<string | undefined>(undefined);
 
 	#loadSeq = 0;
+	readonly #openInbox = new OpenInboxFence();
 	#volatileOverlayLoadSeq = -1;
 	#leaving = false;
 	#activeAbort: AbortController | undefined;
+	#live: { orgId: string; stop: () => void } | undefined;
+	#stopSessionWatch: () => void;
 	#latestLoad: { seq: number; orgId: string; promise: Promise<ShellRefreshResult> } | undefined =
 		undefined;
 
 	constructor(options: ShellDataOptions) {
 		this.#options = options;
+		// A new session (reauth, cross-tab recovery) leaves the old stream dead: reload and reopen. A pending reauth
+		// keeps the same session object, so its repeated publishes do nothing; signing out only stops the stream.
+		const signedIn = (state: typeof appSession.state) =>
+			state.kind === 'signed-in' && !state.reauth ? state.session : undefined;
+		let session = signedIn(appSession.state);
+		this.#stopSessionWatch = appSession.onStateChanged((state) => {
+			const next = signedIn(state);
+			if (state.kind === 'signed-out') this.#stopLive();
+			if (!next || next === session) return;
+			const changed = session !== undefined;
+			session = next;
+			// Any load started (even one still in flight) must be redone under the new session.
+			if (!changed || !this.#latestLoad || this.#leaving) return;
+			this.#stopLive();
+			void this.refresh();
+		});
 	}
 
 	get organizationId(): string {
@@ -175,13 +199,38 @@ export class ShellData implements ShellDataContext {
 		}
 		const inboxUpdated = inboxRes.status === 'fulfilled';
 		if (inboxUpdated) {
-			this.inboxItems = inboxRes.value;
+			this.inboxItems = this.#openInbox.admit(seq, inboxRes.value);
 			this.inboxLoadedOrganizationId = id;
 		}
 		this.#layeredOffices = officesRes.status === 'fulfilled' ? officesRes.value : baseOffices;
 		this.loadedOrganizationId = id;
 		this.loaded = true;
 		return { inboxUpdated, workUpdated };
+	}
+
+	/**
+	 * Opens the organization's Inbox subscription after its first settled load, from the earliest position that load's
+	 * data covers: the org view and the Inbox read run in parallel, and either may be older. Cursorless after a failure.
+	 */
+	#listen(
+		id: string,
+		view: PromiseSettledResult<{ snapshot: OrgSnapshot }>,
+		inbox?: FeedPositions
+	) {
+		if (this.#live?.orgId === id) return;
+		const org = view.status === 'fulfilled' ? view.value.snapshot.position : undefined;
+		const positions = inbox && earliestPositions(inbox, { org, messaging: inbox.messaging });
+		const stop = openLive((signal) =>
+			inboxApi.subscribe(id, positions, () => {
+				if (!signal.aborted && !this.#leaving) void this.refresh();
+			})
+		);
+		this.#live = { orgId: id, stop };
+	}
+
+	#stopLive(): void {
+		this.#live?.stop();
+		this.#live = undefined;
 	}
 
 	#awaitSuperseded(id: string, seq: number): Promise<ShellRefreshResult> {
@@ -200,21 +249,46 @@ export class ShellData implements ShellDataContext {
 		const controller = new AbortController();
 		this.#activeAbort = controller;
 		const seq = ++this.#loadSeq;
+		const generation = untrack(() => appSession.sessionGeneration);
 		let cancelled = false;
+		let inboxPositions: FeedPositions | undefined;
+		if (this.#live && this.#live.orgId !== id) this.#stopLive();
 		if (reset) this.#resetFields();
 		const baseOffices = untrack(() => this.#options.getBaseOffices());
 		const promise: Promise<ShellRefreshResult> = Promise.allSettled([
 			orgApi.view(id, controller.signal),
 			loadShellWorkItems(id, controller.signal),
-			inboxApi.list(id, controller.signal),
+			inboxApi.list(
+				id,
+				controller.signal,
+				(coverage) => {
+					if (
+						!coverage?.denied ||
+						this.#leaving ||
+						id !== this.organizationId ||
+						generation !== appSession.sessionGeneration
+					) {
+						return;
+					}
+					this.#openInbox.fence(this.#loadSeq);
+					this.inboxItems = withoutOpenInbox(this.inboxItems);
+				},
+				undefined,
+				(positions) => (inboxPositions = positions)
+			),
 			this.#options.loadOffices(id, baseOffices, controller.signal)
 		]).then(async (settled): Promise<ShellRefreshResult> => {
 			if (this.#activeAbort === controller) this.#activeAbort = undefined;
-			if (this.#leaving || cancelled) return { inboxUpdated: false, workUpdated: false };
+			if (this.#leaving || cancelled || generation !== appSession.sessionGeneration) {
+				return { inboxUpdated: false, workUpdated: false };
+			}
 			if (controller.signal.aborted || seq !== this.#loadSeq) {
 				return await this.#awaitSuperseded(id, seq);
 			}
-			return this.#applyLoadResults(id, seq, baseOffices, settled);
+			const result = this.#applyLoadResults(id, seq, baseOffices, settled);
+			const inboxRead = settled[2].status === 'fulfilled' ? inboxPositions : undefined;
+			this.#listen(id, settled[0], inboxRead);
+			return result;
 		});
 		// Retain #latestLoad until overwritten by a newer load or dispose() so slower superseded loads can read its result.
 		this.#latestLoad = { seq, orgId: id, promise };
@@ -233,6 +307,8 @@ export class ShellData implements ShellDataContext {
 
 	dispose(): void {
 		this.#leaving = true;
+		this.#stopSessionWatch();
+		this.#stopLive();
 		this.#activeAbort?.abort();
 		this.#activeAbort = undefined;
 		this.#latestLoad = undefined;

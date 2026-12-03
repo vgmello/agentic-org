@@ -20,17 +20,17 @@ const team = (s: typeof s0, id: string) => s.teams.find((t) => t.id === id)!;
 const member = (s: typeof s0, id: string) => s.members.find((m) => m.id === id)!;
 
 describe('commands', () => {
-	it('new ids are 26-character ULIDs, sortable by time and different each time', () => {
+	it('new ids are lowercase UUIDv7s, sortable by time and different each time', () => {
 		const a = newId(1_000_000),
 			b = newId(1_000_001);
-		expect(a).toMatch(/^[0-9A-HJKMNP-TV-Z]{26}$/);
-		expect(a.slice(0, 10) < b.slice(0, 10)).toBe(true);
+		expect(a).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+		expect(a.slice(0, 13) < b.slice(0, 13)).toBe(true);
 		expect(newId()).not.toBe(newId());
 	});
 
 	it('every command advances the position by one and does not touch the input snapshot', () => {
 		const before = JSON.stringify(s0);
-		const s1 = run(s0, { method: 'team.create', params: { team_id: 't1', name: 'Ops' } });
+		const s1 = run(s0, { method: 'team.create', params: { name: 'Ops' } });
 		expect(s1.position).toEqual({ epoch: 1, seq: s0.position.seq + 1 });
 		expect(JSON.stringify(s0)).toBe(before);
 	});
@@ -40,11 +40,12 @@ describe('TEAM-5 creating a team', () => {
 	it('creates it under a team, or at the top, with version 1', () => {
 		const s = run(
 			s0,
-			{ method: 'team.create', params: { team_id: 'qa', name: '  QA  ', owner_team_id: 'eng' } },
-			{ method: 'team.create', params: { team_id: 'ops', name: 'Ops' } }
+			{ method: 'team.create', params: { name: '  QA  ', owner_team_id: 'eng' } },
+			{ method: 'team.create', params: { name: 'Ops' } }
 		);
-		expect(team(s, 'qa')).toMatchObject({ name: 'QA', owner_team_id: 'eng', version: 1 });
-		expect(team(s, 'ops').owner_team_id).toBeUndefined();
+		const named = (name: string) => s.teams.find((t) => t.name === name);
+		expect(named('QA')).toMatchObject({ owner_team_id: 'eng', version: 1 });
+		expect(named('Ops')!.owner_team_id).toBeUndefined();
 		expect(teamTree(s).map((n) => n.team.name)).toEqual(['Design', 'Engineering', 'Ops', 'People']);
 	});
 
@@ -53,33 +54,30 @@ describe('TEAM-5 creating a team', () => {
 			err(() =>
 				run(s0, {
 					method: 'team.create',
-					params: { team_id: 'x', name: 'platform', owner_team_id: 'eng' }
+					params: { name: 'platform', owner_team_id: 'eng' }
 				})
 			).code
 		).toBe('already_exists');
-		expect(
-			err(() => run(s0, { method: 'team.create', params: { team_id: 'x', name: 'design' } })).code
-		).toBe('already_exists');
+		expect(err(() => run(s0, { method: 'team.create', params: { name: 'design' } })).code).toBe(
+			'already_exists'
+		);
 		expect(() =>
 			run(s0, {
 				method: 'team.create',
-				params: { team_id: 'x', name: 'Design', owner_team_id: 'people' }
+				params: { name: 'Design', owner_team_id: 'people' }
 			})
 		).not.toThrow();
 	});
 
-	it('an empty or invalid name, a taken id and a missing owner team are refused', () => {
-		expect(
-			err(() => run(s0, { method: 'team.create', params: { team_id: 'x', name: '  ' } })).code
-		).toBe('invalid_name');
-		expect(
-			err(() => run(s0, { method: 'team.create', params: { team_id: 'eng', name: 'New' } })).code
-		).toBe('already_exists');
+	it('an empty or invalid name and a missing owner team are refused', () => {
+		expect(err(() => run(s0, { method: 'team.create', params: { name: '  ' } })).code).toBe(
+			'invalid_name'
+		);
 		expect(
 			err(() =>
 				run(s0, {
 					method: 'team.create',
-					params: { team_id: 'x', name: 'New', owner_team_id: 'ghost' }
+					params: { name: 'New', owner_team_id: 'ghost' }
 				})
 			).code
 		).toBe('not_found');
@@ -219,7 +217,7 @@ describe('TEAM-7 moving a team', () => {
 	it('a sibling with the same name at the destination refuses the move', () => {
 		const withDup = run(s0, {
 			method: 'team.create',
-			params: { team_id: 'web2', name: 'Web', owner_team_id: 'design' }
+			params: { name: 'Web', owner_team_id: 'design' }
 		});
 		expect(
 			err(() =>
@@ -313,34 +311,25 @@ describe('PEOPLE-3, 4, 5 adding, editing and removing people', () => {
 		const s = run(s0, {
 			method: 'member.add_person',
 			params: {
-				member_id: '01JC00000000000000000000P1',
 				name: ' Robin Tate ',
 				contact: 'robin@example.com'
 			}
 		});
-		expect(member(s, '01JC00000000000000000000P1')).toMatchObject({
+		const robin = s.members.find((m) => m.name === 'Robin Tate')!;
+		expect(robin).toMatchObject({
 			kind: 'person',
-			name: 'Robin Tate',
 			contact: 'robin@example.com',
 			version: 1
 		});
-		expect(notInATeam(s).map((m) => m.id)).toContain('01JC00000000000000000000P1');
+		expect(notInATeam(s).map((m) => m.id)).toContain(robin.id);
 		expect(
 			err(() =>
 				run(s0, {
 					method: 'member.add_person',
-					params: { member_id: '01JC00000000000000000000P2', name: '' }
+					params: { name: '' }
 				})
 			).code
 		).toBe('invalid_name');
-		expect(
-			err(() =>
-				run(s, {
-					method: 'member.add_person',
-					params: { member_id: '01JC00000000000000000000P1', name: 'Dup' }
-				})
-			).code
-		).toBe('already_exists'); // that id is taken now
 	});
 
 	it('updates only the given fields, can clear the contact, and agents are not edited here', () => {
@@ -469,16 +458,16 @@ describe('PEOPLE-4 and PEOPLE-8 one handle namespace', () => {
 				err(() =>
 					run(s0, {
 						method: 'member.add_person',
-						params: { member_id: '01JC000000000000000000PNEW', name }
+						params: { name }
 					})
 				).code
 			).toBe('already_exists');
 		}
 		const added = run(s0, {
 			method: 'member.add_person',
-			params: { member_id: '01JC000000000000000000PNEW', name: 'Sam Okafor' }
+			params: { name: 'Sam Okafor' }
 		});
-		expect(member(added, '01JC000000000000000000PNEW').name).toBe('Sam Okafor'); // an agent's display name is not a handle
+		expect(added.members.some((m) => m.name === 'Sam Okafor')).toBe(true); // an agent's display name is not a handle
 	});
 
 	it('renaming to your own name in another case is fine; to someone else’s is refused', () => {
@@ -676,7 +665,7 @@ describe('agent commands: what is stored', () => {
 		expect(member(s2, '01JC0000000000000000000CAM').agent).not.toHaveProperty('model');
 	});
 
-	it('pausing and the run mode change the profile and the version; a schedule only goes with scheduled', () => {
+	it('pausing and the run mode change the profile and the version', () => {
 		let s = applyCommand(
 			s0,
 			withId({
@@ -693,13 +682,12 @@ describe('agent commands: what is stored', () => {
 				params: {
 					member_id: 'sam',
 					expected_version: 2,
-					run_mode: 'scheduled',
-					schedule: { spec: ' daily ', time_zone: 'UTC' }
+					run_mode: 'always_on'
 				}
 			}),
 			ctx
 		);
-		expect(member(s, 'sam').agent?.schedule?.spec).toBe('daily');
+		expect(member(s, 'sam').agent?.run_mode).toBe('always_on');
 		s = applyCommand(
 			s,
 			withId({
@@ -708,7 +696,7 @@ describe('agent commands: what is stored', () => {
 			}),
 			ctx
 		);
-		expect(member(s, 'sam').agent).not.toHaveProperty('schedule');
+		expect(member(s, 'sam').agent?.run_mode).toBe('on_call');
 		expect(member(s, 'sam').version).toBe(4);
 	});
 
@@ -734,21 +722,8 @@ describe('agent commands: what is stored', () => {
 	});
 });
 
-describe('a new member’s id is 26 letters or digits', () => {
-	it('is refused otherwise, for people and for agents, and a missing office still comes first', () => {
-		expect(
-			err(() =>
-				run(s0, { method: 'member.add_person', params: { member_id: 'robin', name: 'Robin' } })
-			).code
-		).toBe('invalid_request');
-		expect(
-			err(() =>
-				run(s0, {
-					method: 'member.add_person',
-					params: { member_id: '0'.repeat(25) + '-', name: 'Robin' }
-				})
-			).code
-		).toBe('invalid_request');
+describe('a new agent’s id is 26 letters or digits', () => {
+	it('is refused otherwise, and a missing office still comes first', () => {
 		const profile = {
 			role: 'r',
 			title: 't',

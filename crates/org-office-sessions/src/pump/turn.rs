@@ -12,8 +12,10 @@ use crate::turn_attachments::{
     TurnDeliveryScope, MAX_ATTACHMENTS_PER_TURN, MAX_DOC_STAGING_BYTES_PER_TURN,
 };
 
-use super::commands::{build_stale_failover_request, release_active_permit, take_pending_turns};
-use super::events::apply_outputs;
+use super::build_stale_failover_request;
+use super::commands::{release_active_permit, take_pending_turns};
+use super::events::{apply_outputs, flush_outbox};
+use super::outbox::Pending;
 use super::queue::{merge_queued_turns, QueuedTurn};
 use super::{persist_turn_update, MidTurnStageOutcome, PumpContext, PumpLoopState};
 
@@ -221,8 +223,12 @@ pub(super) fn dispatch_next_turn(
         PermitCheck::StaleWarm => {
             let (objective, attachment_ids) =
                 merge_queued_turns(take_pending_turns(ctx, loop_state));
-            loop_state.failover_pending =
-                Some(build_stale_failover_request(ctx, objective, attachment_ids));
+            loop_state.failover_pending = Some(build_stale_failover_request(
+                ctx,
+                objective,
+                attachment_ids,
+                "warm_route_stale",
+            ));
             loop_state.stop_requested = true;
             return;
         }
@@ -230,11 +236,14 @@ pub(super) fn dispatch_next_turn(
     }
     let queued = loop_state.pending_turns.remove(0);
     loop_state.front_is_steer = false;
-    ctx.state
-        .lock()
-        .unwrap_or_else(|p| p.into_inner())
-        .dequeue_turns(1);
+    {
+        let mut st = ctx.state.lock().unwrap_or_else(|p| p.into_inner());
+        st.dequeue_turns(1);
+        st.serving_task = queued.task_id.clone();
+    }
     let next_seq = loop_state.turns_dispatched.saturating_add(1);
+    // Only the run's first dispatched turn carries the carry-over; a failed send keeps it.
+    let carryover = std::mem::take(&mut loop_state.carryover_unsent);
     let (send_res, mut prepared, retried_text_only) =
         send_turn_with_fallback(ctx, session, &queued, next_seq);
     let objective_for_disk = queued.text.clone();
@@ -272,6 +281,10 @@ pub(super) fn dispatch_next_turn(
                 rec.active = true;
             });
             apply_outputs(outs, stdin, ctx, loop_state, session);
+            if carryover {
+                loop_state.outbox.push(Pending::CarryoverSent);
+                flush_outbox(stdin, ctx, loop_state, session);
+            }
         }
         Err(err) => {
             if let Some(tid) = loop_state.current_turn_staged_id.take() {
@@ -289,6 +302,7 @@ pub(super) fn dispatch_next_turn(
                 // unless another turn is queued behind it.
                 let mut st = ctx.state.lock().unwrap_or_else(|p| p.into_inner());
                 st.last_error = Some(err_msg);
+                st.serving_task = None;
                 st.settle_idle();
             }
             let note = serde_json::json!({

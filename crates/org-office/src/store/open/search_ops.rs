@@ -21,7 +21,7 @@ impl ReadOp for SearchSnapshotRead {
     type Out = Result<Resolved, ApiError>;
 
     fn read<S: DeliveryRead + SearchRead>(self, snapshot: &S) -> Result<Self::Out, StoreError> {
-        let owner = crate::organization::owner::effective_owner_id(snapshot, &self.owner)?;
+        let owner = self.owner.clone();
         Ok(read_sources(
             snapshot,
             self.request,

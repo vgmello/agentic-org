@@ -118,7 +118,7 @@ fn hex_nibble(b: u8) -> Option<u8> {
     }
 }
 
-/// Codec identity is distinct from the negotiated wire/schema version.
+/// A payload codec: its identity and its exact version.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Codec {
     id: String,

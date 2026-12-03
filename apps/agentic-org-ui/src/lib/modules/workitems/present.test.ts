@@ -9,6 +9,7 @@ import {
 	formatDuration,
 	groupRows,
 	isRef,
+	labelsDescribedBy,
 	moved,
 	neighbourColumn,
 	normalizeRef,
@@ -212,5 +213,12 @@ describe('workitems present helpers', () => {
 		expect(titleError('a'.repeat(121))).toContain('at most 120');
 		expect(activityKindLabel('status')).toBe('status');
 		expect(activityKindLabel('future_v9_event')).toBe('unknown');
+	});
+});
+
+describe('labelsDescribedBy', () => {
+	it('points at the error only while one is shown', () => {
+		expect(labelsDescribedBy('u1', undefined)).toBe('u1-labels-hint');
+		expect(labelsDescribedBy('u1', 'Too many.')).toBe('u1-labels-hint u1-labels-error');
 	});
 });

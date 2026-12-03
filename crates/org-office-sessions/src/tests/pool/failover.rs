@@ -153,8 +153,8 @@ done
     );
     let inspect = mgr.inspect_session(&owner, Some(&agent)).unwrap();
     assert!(
-        inspect.spec_hash.contains(":route="),
-        "spec_hash must bind connection route digest: {}",
+        inspect.spec_hash.contains(":conn="),
+        "spec_hash must bind the connection: {}",
         inspect.spec_hash
     );
 
@@ -738,7 +738,7 @@ done
         let live = reg.live.get(&agent_pro).expect("live session handle");
         assert_eq!(live.oauth_expires_at_ms, Some(future_exp));
     }
-    let redaction = mgr.active_redaction_secrets(&agent_pro);
+    let redaction = mgr.redaction_secrets().unwrap();
     let redaction_strs: Vec<&str> = redaction.iter().map(|s| s.as_str()).collect();
     assert!(redaction_strs.contains(&"sk-ant-oat01-proactive-t2"));
     assert!(redaction_strs.contains(&"rt-pro-2"));
@@ -788,6 +788,9 @@ done
         .vault()
         .store_wrapped(&conn_react, "anthropic", revoked_env.as_bytes(), None, None)
         .unwrap();
+    // `agent_pro` is configured on another connection; its transcripts still redact this one's secrets.
+    let redaction = mgr.redaction_secrets().unwrap();
+    assert!(redaction.iter().any(|s| s.as_str() == "rt-react-1"));
 
     mgr.start_session(
         &owner,

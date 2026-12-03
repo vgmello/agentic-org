@@ -1,5 +1,10 @@
 import type { Member, OrgSnapshot, Team } from '$lib/proto';
+import { decodeAttachmentMetaList } from '$lib/platform/http/attachments-meta';
+import { asRec, asStrList, reqStrs } from '$lib/platform/http/decode';
 import { isOpen } from './present';
+import { describeChange } from './task-history';
+import type { PrivateNote } from './private-note-types';
+import { decodeTaskRun } from './task-run';
 import type {
 	ActivityEvent,
 	Attribution,
@@ -11,7 +16,6 @@ import type {
 	EmployeeRef,
 	OutputItem,
 	Priority,
-	PrivateNote,
 	ProjectChoice,
 	ProjectRef,
 	Ref,
@@ -28,118 +32,16 @@ import type {
 	Viewer
 } from './types';
 
-export interface WireProject {
-	id: string;
-	number: number;
-	name: string;
-	owner_team_id: string;
-	archived: boolean;
-}
-
-export interface WireTaskDetails {
-	definition_of_done?: string;
-	what_happened?: string;
-	expected?: string;
-	steps?: string;
-	environment?: string;
-	severity_confirmed?: boolean;
-	reopen_count?: number;
-	duplicate_of_task_id?: string;
-	closed_reason?: string;
-	request_text?: string;
-	route_reason?: string;
-	routing_source?: string;
-	merged_into_task_id?: string;
-	suggested_triager_id?: string;
-	suggested_verifier_id?: string;
-}
-
-export interface WireTaskView {
-	id: string;
-	key: string;
-	revision: number;
-	team_id: string;
-	assigned_team_id?: string | null;
-	project_id?: string | null;
-	type: string;
-	title: string;
-	status: string;
-	assignee_id?: string | null;
-	body_markdown?: string;
-	priority: string;
-	effort?: number | null;
-	severity?: string | null;
-	resolution?: string | null;
-	blocked_reason?: string | null;
-	reference_files?: string[];
-	modified_files?: string[];
-	details?: WireTaskDetails | null;
-	created_at?: string | null;
-	created_by_kind?: string;
-	created_by_id?: string | null;
-	updated_at?: string | null;
-	updated_by_kind?: string;
-	updated_by_id?: string | null;
-	checklist_total?: number;
-	checklist_done?: number;
-}
-
-export interface WireChecklistStep {
-	id: string;
-	position: number;
-	text: string;
-	required: boolean;
-	done: boolean;
-	linked_task_id?: string | null;
-	checked_by_employee_id?: string | null;
-	checked_at?: string | null;
-	revision: number;
-}
-
-export interface WireTaskComment {
-	id: string;
-	position: number;
-	author_id: string;
-	created_at: string;
-	body_markdown: string;
-}
-
-export interface WireTaskRefSummary {
-	id: string;
-	key: string;
-	title: string;
-	type: string;
-	status: string;
-}
-
-export interface WireTaskEvent {
-	task_id: string;
-	revision: number;
-	occurred_at?: string | null;
-	actor_kind?: string;
-	actor_id?: string | null;
-	change?: Record<string, unknown>;
-}
-
-export interface WireTaskInspect {
-	task: WireTaskView;
-	checklist?: WireChecklistStep[];
-	comments?: WireTaskComment[];
-	depends_on_tasks?: WireTaskRefSummary[];
-	dependent_tasks?: WireTaskRefSummary[];
-	history?: WireTaskEvent[];
-}
-
-export interface WirePrivateNote {
-	id: string;
-	task_id: string;
-	author_id: string;
-	revision: number;
-	body_markdown: string;
-	created_at: string;
-	updated_at: string;
-	editable: boolean;
-}
+import type {
+	WireChecklistStep,
+	WirePrivateNote,
+	WireProject,
+	WireTaskComment,
+	WireTaskEvent,
+	WireTaskInspect,
+	WireTaskRefSummary,
+	WireTaskView
+} from './wire-types';
 
 export interface OrgLookup {
 	snapshot: OrgSnapshot;
@@ -187,7 +89,9 @@ export function mapSeverity(raw: string | null | undefined): Severity | null {
 }
 
 export function mapResolution(raw: string | null | undefined): Resolution | null {
-	return raw && VALID_RESOLUTIONS.has(raw as Resolution) ? (raw as Resolution) : null;
+	// The office matches resolution words case-insensitively (`tasks/features/transition.rs`).
+	const word = raw?.trim().toLowerCase();
+	return word && VALID_RESOLUTIONS.has(word as Resolution) ? (word as Resolution) : null;
 }
 
 export function mapEmployeeRef(
@@ -239,12 +143,6 @@ function teamPath(team: Team, byId: ReadonlyMap<string, Team>): string {
 	return names.join(' › ');
 }
 
-function memberAvailability(member: Member): string {
-	if (member.kind === 'person') return 'Available';
-	if (member.agent?.status === 'paused') return 'Paused';
-	return 'Available';
-}
-
 export function buildViewer(
 	lookup: OrgLookup,
 	context: { employeeId?: string; isAdmin: boolean } | undefined
@@ -275,8 +173,7 @@ export function buildChoices(lookup: OrgLookup, projects: WireProject[]): Choice
 			id: m.id,
 			name: m.name,
 			kind: m.kind === 'agent' ? ('agent' as const) : ('person' as const),
-			...(m.agent?.role ? { role: m.agent.role } : {}),
-			availability: memberAvailability(m)
+			...(m.agent?.role ? { role: m.agent.role } : {})
 		}))
 		.sort((a, b) => a.name.localeCompare(b.name));
 	const projectChoices: ProjectChoice[] = projects
@@ -374,48 +271,20 @@ function mapComments(raw: WireTaskComment[] | undefined, lookup: OrgLookup): Com
 			kind: 'comment' as const,
 			author: mapEmployeeRef(c.author_id, lookup.membersById),
 			at: c.created_at,
-			body: c.body_markdown
+			body: c.body_markdown,
+			attachments: decodeAttachmentMetaList(c.attachments)
 		}));
 }
 
-const EVENT_TEXT_MAP: Record<string, [string, string]> = {
-	created: ['created', 'created this work item'],
-	updated: ['edited', 'updated task fields'],
-	transitioned: ['status', 'changed status'],
-	assigned: ['assigned', 'updated assignment'],
-	commented: ['comment', 'posted a shared comment'],
-	checklist_added: ['step', 'added a checklist step'],
-	checklist_checked: ['step', 'updated a checklist step'],
-	checklist_edited: ['step', 'edited a checklist step'],
-	checklist_removed: ['step', 'removed a checklist step'],
-	checklist_moved: ['step', 'reordered checklist steps']
-};
-
-function describeEvent(change: Record<string, unknown> | undefined): {
-	kind: string;
-	text: string;
-	note?: string;
-} {
-	const rawKind = typeof change?.kind === 'string' ? change.kind : 'unknown';
-	const mapped = EVENT_TEXT_MAP[rawKind];
-	const note = typeof change?.note === 'string' && change.note ? change.note : undefined;
-	if (!mapped) return { kind: rawKind, text: 'updated this item', ...(note ? { note } : {}) };
-	const [kind, baseText] = mapped;
-	if (rawKind === 'transitioned' && typeof change?.to === 'string') {
-		return {
-			kind,
-			text: `moved status to ${change.to.replace('_', ' ')}`,
-			...(note ? { note } : {})
-		};
-	}
-	return { kind, text: baseText, ...(note ? { note } : {}) };
-}
-
-function mapActivity(raw: WireTaskEvent[] | undefined, lookup: OrgLookup): ActivityEvent[] {
+function mapActivity(
+	raw: WireTaskEvent[] | undefined,
+	taskType: TaskType,
+	lookup: OrgLookup
+): ActivityEvent[] {
 	return [...(raw ?? [])]
 		.sort((a, b) => b.revision - a.revision)
 		.map((ev) => {
-			const desc = describeEvent(ev.change);
+			const desc = describeChange(ev.change, taskType, lookup);
 			return {
 				id: `${ev.task_id}:${ev.revision}`,
 				at: ev.occurred_at ?? new Date().toISOString(),
@@ -503,6 +372,33 @@ function mapRequestDetails(wire: WireTaskView): RequestDetails {
 	};
 }
 
+/** Output's outcome: the closing summary, else a free-text resolution attributed to the move that set it. */
+function mapCompletion(
+	inspect: WireTaskInspect,
+	lookup: OrgLookup,
+	updatedAt: string
+): TaskDetail['completion'] {
+	const { final_summary: raw, resolution: text } = inspect.task;
+	if (raw != null) {
+		// Wire `TaskFinalSummaryWire` (crates/org-proto/src/tasks/records.rs): all four fields are
+		// required. A malformed summary is dropped, never shown half-filled.
+		const s = reqStrs(asRec(raw) ?? {}, ['text', 'at', 'by_kind', 'by_id']);
+		if (!s) return null;
+		return { text: s.text, at: s.at, by: mapEmployeeRef(s.by_id, lookup.membersById, s.by_kind) };
+	}
+	if (!text?.trim() || mapResolution(text)) return null;
+	const set = inspect.history?.findLast((e) => e.change?.resolution === text);
+	return {
+		text,
+		at: set?.occurred_at ?? updatedAt,
+		by: mapEmployeeRef(
+			set?.actor_id ?? inspect.task.updated_by_id,
+			lookup.membersById,
+			set?.actor_kind ?? inspect.task.updated_by_kind
+		)
+	};
+}
+
 export function mapTaskDetail(
 	inspect: WireTaskInspect,
 	lookup: OrgLookup,
@@ -527,18 +423,21 @@ export function mapTaskDetail(
 	const dependsOn = (inspect.depends_on_tasks ?? []).map(mapTaskLink);
 	const dependents = (inspect.dependent_tasks ?? []).map(mapTaskLink);
 	const canEdit = Boolean(viewer.employee);
+	const run = decodeTaskRun(inspect.run, lookup.membersById, row.status);
 	return {
 		...row,
 		description: inspect.task.body_markdown ?? '',
+		labels: [...new Set(asStrList(inspect.task.labels))],
 		feature: null,
 		milestone: null,
 		resolution: mapResolution(inspect.task.resolution),
 		latestUpdate,
 		steps,
 		comments: mapComments(inspect.comments, lookup),
-		activity: mapActivity(inspect.history, lookup),
+		attachments: decodeAttachmentMetaList(inspect.attachments),
+		activity: mapActivity(inspect.history, row.type, lookup),
 		output: mapOutputFiles(inspect.task),
-		completion: null,
+		completion: mapCompletion(inspect, lookup, row.updatedAt),
 		fixes: dependsOn.filter((t) => t.type === 'bug'),
 		relatesTo: [...dependsOn.filter((t) => t.type !== 'bug'), ...dependents],
 		repositories: [],
@@ -546,6 +445,7 @@ export function mapTaskDetail(
 		time: mapTaskTime(row),
 		...(row.type === 'bug' ? { bug: mapBugDetails(inspect.task, row, lookup, dependents) } : {}),
 		...(row.type === 'request' ? { request: mapRequestDetails(inspect.task) } : {}),
+		...(run ? { run } : {}),
 		can: {
 			edit: canEdit,
 			triage: canEdit,

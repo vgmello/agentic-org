@@ -79,7 +79,7 @@ fn git_cli_rejects_dry_run_derives_deterministic_ids_and_paginates_list() {
     assert_ne!(dry.exit_code, 0);
     assert!(office.0.calls.is_empty());
 
-    // Same `--idempotency-key` derives deterministic `command_id` & `repository_id`.
+    // The same `--idempotency-key` repeats `command_id` and `repository_id`.
     for _ in 0..2 {
         let out = crate::execute_with_office(
             "agent-os",
@@ -93,7 +93,7 @@ fn git_cli_rejects_dry_run_derives_deterministic_ids_and_paginates_list() {
                 "--remote-url".into(),
                 "https://github.com/acme/api.git".into(),
                 "--idempotency-key".into(),
-                "retry-key-1".into(),
+                "0193a5c0-0000-7000-8000-0000000000a5".into(),
             ],
             &mut office,
         );

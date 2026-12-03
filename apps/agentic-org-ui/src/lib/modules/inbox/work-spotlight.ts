@@ -50,8 +50,9 @@ export interface SpotlightDecision {
 	recRiskLabel?: string;
 	backgroundContext: string;
 	auditChecks: string[];
-	risk: SpotlightCell;
-	impact: SpotlightCell;
+	risk?: SpotlightCell;
+	/** Only present when the source carries it; inbox items have no wire impact field. */
+	impact?: SpotlightCell;
 	proof: SpotlightCell;
 	primaryAction: SpotlightPrimaryAction;
 	secondaryAction?: SpotlightSecondaryAction;
@@ -164,11 +165,9 @@ function workSpotlightRecTone(
 function workSpotlightSignals(
 	kind: WorkSpotlightKind,
 	item: WorkItemSummary,
-	projectName: string,
 	urgent: boolean
 ): {
 	risk: SpotlightCell;
-	impact: SpotlightCell;
 	proof: SpotlightCell;
 	recTone: SpotlightDecision['recTone'];
 } {
@@ -177,14 +176,8 @@ function workSpotlightSignals(
 		? { label: 'Moderate risk', sub: 'Time-sensitive item', tone: 'warn', icon: 'shield-alert' }
 		: { label: 'Low risk', sub: 'Reversible decision', tone: 'ok', icon: 'shield-check' };
 
-	const impact: SpotlightCell =
-		urgent || kind === 'request'
-			? { label: 'High impact', sub: `Unblocks ${projectName}`, tone: 'sky', icon: 'bolt' }
-			: { label: 'Medium impact', sub: `Keeps ${projectName} moving`, tone: 'sky', icon: 'scale' };
-
 	return {
 		risk,
-		impact,
 		proof: workSpotlightProof(kind, item),
 		recTone: workSpotlightRecTone(kind, item, urgent)
 	};
@@ -236,7 +229,7 @@ export function workItemToSpotlight(
 		item.priority === 'urgent' || item.severity === 'critical' || kind === 'blocked_task';
 
 	const copy = workSpotlightCopy(kind, item, actorName, projectName, urgent);
-	const signals = workSpotlightSignals(kind, item, projectName, urgent);
+	const signals = workSpotlightSignals(kind, item, urgent);
 	const actions = workSpotlightActions(kind);
 	const detailHref =
 		kind === 'request'
@@ -266,7 +259,6 @@ export function workItemToSpotlight(
 		backgroundContext: copy.backgroundContext,
 		auditChecks: workSpotlightAudit(item),
 		risk: signals.risk,
-		impact: signals.impact,
 		proof: signals.proof,
 		primaryAction: actions.primaryAction,
 		secondaryAction: actions.secondaryAction,

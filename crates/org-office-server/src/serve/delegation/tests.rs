@@ -87,6 +87,11 @@ impl ChiefOfStaffPort for FakePort {
             .map(|(_, conversation)| conversation.clone()))
     }
 
+    fn ask_parties(&self, _message_id: &str) -> Result<Option<(String, String)>, ApiError> {
+        self.fails()?;
+        Ok(None)
+    }
+
     fn attachment_conversation(&self, _attachment_id: &str) -> Result<Option<String>, ApiError> {
         self.fails()?;
         Ok(None)
@@ -123,6 +128,7 @@ fn acting_for(caller: CallerAuthority) -> Delegation {
     Delegation {
         caller_id: Some("caller".into()),
         caller,
+        dm_sender_id: None,
     }
 }
 
@@ -396,6 +402,7 @@ fn lead_of_team_a() -> Delegation {
     Delegation {
         caller_id: Some(LEAD_A.into()),
         caller: member(true),
+        dm_sender_id: None,
     }
 }
 
@@ -403,6 +410,7 @@ fn the_owner() -> Delegation {
     Delegation {
         caller_id: Some("owner".into()),
         caller: owner(),
+        dm_sender_id: None,
     }
 }
 
@@ -534,6 +542,7 @@ fn a_draft_is_confirmed_or_withdrawn_only_by_the_owner_or_the_member_it_was_draf
         let other = Delegation {
             caller_id: Some("lead-a2".into()),
             caller: member(true),
+            dm_sender_id: None,
         };
         assert!(is_denied(&scope::admit(
             &decide("req-lead-a", method),
@@ -627,6 +636,7 @@ fn acting_for_b() -> Delegation {
     Delegation {
         caller_id: Some(MEMBER_B.into()),
         caller: member(false),
+        dm_sender_id: None,
     }
 }
 
@@ -660,7 +670,7 @@ fn another_member_never_sees_the_owners_dm_with_her() {
         serde_json::to_value(conversation("chan-1", "channel", &[TESS])).unwrap(),
         serde_json::to_value(conversation("dm-owner-tess", "dm", &["owner", TESS])).unwrap(),
         serde_json::to_value(conversation("dm-b-tess", "dm", &[MEMBER_B, TESS])).unwrap(),
-    ]});
+    ], "org_position": {"epoch": 1, "seq": 1}, "messaging_position": {"incarnation": "i", "seq": 0}});
     let request = call("chat.conversations", json!({}));
     let port = conversations_port(acting_for_b());
     let narrowed = scope::narrow(
@@ -715,21 +725,27 @@ fn another_member_never_sees_the_owners_dm_with_her() {
         json!({
             "id": id, "conversation_id": conv, "thread_id": id, "from_member_id": "owner",
             "from_display_name": "Owner", "kind": "msg", "priority": "normal", "urgent": false,
-            "created_at": "2026-01-01T00:00:00.000Z", "state": "unread", "triage_gen": 0,
+            "created_at": "2026-01-01T00:00:00.000Z", "state": "snoozed", "triage_gen": 0,
             "delivered_because": "addressed", "local_seq": 1
         })
     };
-    let inbox = answer(
-        json!({"items": [item("m-1", "dm-owner-tess"), item("m-2", "dm-b-tess"), item("m-3", "chan-1")]}),
-    );
+    let inbox = answer(json!({
+        "items": [item("m-1", "dm-owner-tess"), item("m-2", "dm-b-tess"), item("m-3", "chan-1")],
+        "snoozed_snapshot": "a".repeat(64)
+    }));
     let narrowed = scope::narrow(
-        &call("chat.inbox", json!({})),
+        &call("chat.inbox", json!({"state": "snoozed"})),
         &port,
         TESS,
         &acting_for_b(),
         inbox,
     );
     assert_eq!(result_ids(&narrowed, "items", "id"), ["m-2", "m-3"]);
+
+    let Outcome::Result(result) = &narrowed.outcome else {
+        panic!("chat inbox was refused: {narrowed:?}");
+    };
+    assert!(result.get("snoozed_snapshot").is_none());
 
     // The office cannot say what B sees: refused, never passed through.
     port.broken.store(true, Ordering::SeqCst);

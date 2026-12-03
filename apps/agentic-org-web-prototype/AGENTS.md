@@ -22,7 +22,7 @@ or `bun apps/agentic-org-web-prototype/smoke.ts --all` to run all 5 behavioral c
 
 ## Backlog Task Tracking & Svelte Handoff
 
-- Whenever prototyping a feature, screen, or interaction that does not yet exist in the production Svelte app (`apps/agentic-org-ui/`), check the parent Backlog repo (`../../../../backlog/`, running `backlog` CLI commands from `/Users/vgmello/projects/agentic-org`) for an existing task.
+- Whenever prototyping a feature, screen, or interaction that does not yet exist in the production Svelte app (`apps/agentic-org-ui/`), check the parent Backlog repo (`../../../../backlog/`, running `backlog` CLI commands from the parent project repo root or `$ORG_PROJECT_ROOT`) for an existing task.
 - If no task covers the new prototype capability, create one (following `backlog instructions task-creation`) capturing the user need, Svelte implementation gap, agreed UX requirements, and testable acceptance criteria. If a task already exists, update its description/notes with the discussion outcomes and prototype changes.
 - Keep the task's notes updated as prototype iterations land so that once the owner approves the prototype, the Svelte implementation agent receives a complete task reflecting everything discussed and agreed—not just a diff.
 - Reference the Backlog task ID (`TASK-<N>`) in prototype commit subjects (e.g., `feat(prototype): ... (TASK-123)`) and in the `Prototype Release:` handoff marker commit.

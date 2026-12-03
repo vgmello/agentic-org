@@ -27,9 +27,12 @@
 		teamHref,
 		when
 	} from '../../present';
+	import { withAssigneePresence } from '../../assignee-presence.svelte';
 	import type { AssignmentConflict, Choices, Priority, TaskDetail } from '../../types';
 	import WorkIcon from '../../components/WorkIcon.svelte';
 	import TaskCostBlock from '../budgets/TaskCostBlock.svelte';
+	import TaskLabels from './TaskLabels.svelte';
+	import TaskRunLine from './TaskRunLine.svelte';
 
 	let {
 		organizationId,
@@ -130,6 +133,7 @@
 					<span>{TYPE_WORD[task.type]} {task.ref}</span>
 				</dd>
 			</div>
+			{#if task.run}<TaskRunLine run={task.run} />{/if}
 
 			<div class="flex items-baseline justify-between gap-3 py-2">
 				<dt class="text-xs/5 text-fg-muted">Accountable team</dt>
@@ -231,6 +235,8 @@
 				</dd>
 			</div>
 
+			<TaskLabels {organizationId} {task} editable={task.can.edit && !stale} {onchanged} />
+
 			{#if task.effort !== null}
 				<div class="flex items-baseline justify-between gap-3 py-2">
 					<dt class="text-xs/5 text-fg-muted">Effort</dt>
@@ -321,7 +327,7 @@
 							{task.assignee.name} ({task.assignee.kind}{task.assignee.former ? ' · former' : ''})
 						</option>
 					{/if}
-					{#each choices?.employees ?? [] as emp (emp.id)}
+					{#each withAssigneePresence(choices, organizationId)?.employees ?? [] as emp (emp.id)}
 						<option value={emp.id}>
 							{emp.name} ({emp.kind}{emp.availability ? ` · ${emp.availability}` : ''})
 						</option>

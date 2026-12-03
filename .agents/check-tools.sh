@@ -127,6 +127,7 @@ fi
 has python3 || need python3 "runs repository schema and tooling verification scripts" "install Python 3"
 has cargo-deny || need cargo-deny "required local check (cargo deny --locked check)" "install cargo-deny 0.20.2 (see DEVELOPMENT.md)"
 has gitleaks || need gitleaks "required local secret scan" "install Gitleaks 8.30.1 (see DEVELOPMENT.md)"
+has cargo-nextest || need cargo-nextest "affected and scheduled test runs (scripts/affected-tests.sh)" "cargo install --locked cargo-nextest@0.9.152 (see DEVELOPMENT.md)"
 has playwright-cli || need playwright-cli "the playwright-cli browser skill" "\`bun add --global --exact @playwright/cli@0.1.24\`"
 
 # Every required skill has a loadable SKILL.md whose front matter names it; Claude

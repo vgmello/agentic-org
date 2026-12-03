@@ -33,7 +33,8 @@ pub use inspect_fields::TaskInspectSelection;
 pub use records::{
     BlockingDependencyWire, ChecklistStepWire, PatchField, TaskCommentWire, TaskDependenciesResult,
     TaskDependencyEdge, TaskDetailsWire, TaskDoneAnywayWire, TaskEventWire, TaskFinalSummaryWire,
-    TaskInspectResult, TaskLabelSummary, TaskRefSummary, TaskView, TaskWatcherWire,
+    TaskInspectResult, TaskLabelSummary, TaskRefSummary, TaskRunState, TaskRunSummary, TaskRunView,
+    TaskView, TaskWatcherWire,
 };
 
 use serde::{Deserialize, Serialize};

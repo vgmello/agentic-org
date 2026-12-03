@@ -96,7 +96,7 @@ export interface TriageItem {
 	teamId?: string;
 	teamName?: string;
 	projectId?: string;
-	projectName: string;
+	projectName?: string;
 	hasProject: boolean;
 	why: string;
 	recommendation?: string;
@@ -125,6 +125,12 @@ export interface TriageItem {
 		atIso: string;
 		atLabel: string;
 	};
+}
+
+export function queueProjectLabel(item: TriageItem): string {
+	const count = item.inboxItem?.attachments?.length;
+	const attachments = count ? `${count} ${count === 1 ? 'attachment' : 'attachments'}` : '';
+	return [item.projectName, attachments].filter(Boolean).join(' · ');
 }
 
 export interface TriageFilterOptions {

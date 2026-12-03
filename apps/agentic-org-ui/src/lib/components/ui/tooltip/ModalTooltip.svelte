@@ -69,10 +69,11 @@
 	function trackTooltip(node: HTMLElement) {
 		const onFocusOut = () => {
 			clearTimer();
-			// Removing a focused trigger from the DOM fires focusout synchronously during
-			// Svelte teardown; skip reactive $state mutation once disconnected.
-			if (!node.isConnected) return;
-			if (open) open = false;
+			// Removing a focused trigger fires focusout synchronously inside Svelte's update, where
+			// writing $state throws state_unsafe_mutation; close once that update has finished.
+			queueMicrotask(() => {
+				if (open) open = false;
+			});
 		};
 		node.addEventListener('pointerenter', scheduleOpen);
 		node.addEventListener('pointerleave', close);

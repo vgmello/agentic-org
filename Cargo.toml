@@ -17,6 +17,8 @@ members = [
   "crates/org-office-sqlite",
   "crates/org-office-launch",
   "crates/org-redact",
+  "crates/org-observability",
+  "crates/org-observability-otel",
   "crates/org-session-instructions",
   "crates/org-session-presets",
   "crates/org-subscription-usage",
@@ -46,10 +48,12 @@ members = [
   "crates/org-sync-proto",
   "apps/agentic-org-office",
   "crates/org-host",
+  "crates/org-host-auth",
   "crates/org-host-release",
   "crates/org-host-sqlite",
   "crates/org-host-setup",
   "crates/org-host-tls",
+  "crates/org-local-ingress",
   "apps/agentic-org",
   "apps/agent-os",
   "apps/agentic-org-web",
@@ -75,6 +79,8 @@ default-members = [
   "crates/org-office-sqlite",
   "crates/org-office-launch",
   "crates/org-redact",
+  "crates/org-observability",
+  "crates/org-observability-otel",
   "crates/org-session-instructions",
   "crates/org-session-presets",
   "crates/org-subscription-usage",
@@ -104,10 +110,12 @@ default-members = [
   "crates/org-sync-proto",
   "apps/agentic-org-office",
   "crates/org-host",
+  "crates/org-host-auth",
   "crates/org-host-release",
   "crates/org-host-sqlite",
   "crates/org-host-setup",
   "crates/org-host-tls",
+  "crates/org-local-ingress",
   "apps/agentic-org",
   "apps/agent-os",
   "apps/agentic-org-web",
@@ -183,6 +191,17 @@ flate2 = { version = "=1.1.11", default-features = false, features = ["rust_back
 # `pulldown-cmark` (MIT) and workspace `scraper` + `image` behind `DocumentRenderer`.
 pdf-writer = "=0.15.0"
 pulldown-cmark = { version = "=0.13.6", default-features = false }
+# Host-only OTLP export (TASK-333.7, doc-115): the office emits through `org-observability`
+# (no SDK, no network); only the host links the SDK and a blocking HTTP client. No TLS
+# (loopback http only) and no `internal-logs`, so the exporter can't log into itself.
+tracing = { version = "=0.1.44", default-features = false, features = ["std"] }
+tracing-subscriber = { version = "=0.3.23", default-features = false, features = ["registry", "std"] }
+opentelemetry = { version = "=0.33.1", default-features = false, features = ["trace", "logs"] }
+opentelemetry_sdk = { version = "=0.33.1", default-features = false, features = ["trace", "logs"] }
+opentelemetry-appender-tracing = { version = "=0.33.1", default-features = false }
+# Built by the host itself so the exporters' transport ignores proxy variables.
+reqwest = { version = "=0.13.5", default-features = false, features = ["blocking"] }
+opentelemetry-otlp = { version = "=0.33.1", default-features = false, features = ["http-proto", "reqwest-blocking-client", "trace", "logs"] }
 toml = { version = "=1.2.3", default-features = false, features = ["std", "serde", "parse"] }
 
 # Debug builds keep line tables only: panics and backtraces still name every function, file

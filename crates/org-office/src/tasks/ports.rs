@@ -14,6 +14,38 @@ use super::records::{
     TaskEventRecord, TaskLinkRecord, TaskRecord, TaskWatcherRecord,
 };
 
+/// Resolves the task references a query or operation names, without unrelated domain reads.
+pub trait TaskLookup {
+    /// Resolves a canonical UUIDv7 ID or office-coded `T-<CODE><N>` reference.
+    fn resolve_task(&self, reference: &str) -> Result<Option<TaskRecord>, EngineError>;
+}
+
+/// The read capabilities consumed by `tasks.list`: reference lookup, one page and its rollups.
+pub trait TaskListRead: TaskLookup {
+    /// Filters, orders, counts and pages in the engine; does not load every task into the feature.
+    fn task_page(&self, query: &TaskListQuery) -> Result<TaskListPage, EngineError>;
+    /// Reads rollups for the whole page at once. Missing IDs use the default rollup.
+    fn task_rollups(&self, ids: &[Id]) -> Result<BTreeMap<Id, TaskRollup>, EngineError>;
+}
+
+/// Existing engine views supply the narrow lookup through the same reference-resolution policy.
+impl<T: TasksRead + ?Sized> TaskLookup for T {
+    fn resolve_task(&self, reference: &str) -> Result<Option<TaskRecord>, EngineError> {
+        TasksRead::resolve_task(self, reference)
+    }
+}
+
+/// Existing engine views retain their indexed page and batched rollup implementations.
+impl<T: TasksRead + ?Sized> TaskListRead for T {
+    fn task_page(&self, query: &TaskListQuery) -> Result<TaskListPage, EngineError> {
+        TasksRead::task_page(self, query)
+    }
+
+    fn task_rollups(&self, ids: &[Id]) -> Result<BTreeMap<Id, TaskRollup>, EngineError> {
+        TasksRead::task_rollups(self, ids)
+    }
+}
+
 /// Read-only queries over the tasks projection (Memory and SQLite, `ENG-1`).
 pub trait TasksRead: MessagingRead + ProcessesRead + AttachmentsRead {
     fn task(&self, id: &Id) -> Result<Option<TaskRecord>, EngineError>;

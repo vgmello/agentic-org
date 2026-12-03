@@ -68,7 +68,10 @@
 		inThread?: boolean;
 		askDraftFor?: (askId: string) => DraftText;
 		/** A send in flight; `unknown`: the answer was lost, so the outcome is checked before any retry (chat-ux §6). */
-		delivery?: { status: 'sending' | 'failed' | 'unknown' | 'checking'; error?: string };
+		delivery?: {
+			status: 'sending' | 'failed' | 'unknown' | 'checking' | 'delivered';
+			error?: string;
+		};
 		onreact?: (m: ChatMessage, r: Reaction) => void;
 		onthread?: (m: ChatMessage, opener: HTMLElement) => void;
 		onmenu?: (m: ChatMessage, open: boolean, opener: HTMLElement) => void;
@@ -109,6 +112,7 @@
 	const toolbar = $derived(hovered || focusWithin || active);
 	const from = $derived(ctx.members.find((m) => m.id === message.from));
 	const replies = $derived(inThread ? [] : rowData.replies);
+	const inlineReply = $derived(!inThread && !!(message.also_in_channel || message.thread_root_id));
 	const folded = $derived(rowData.folded);
 	// Product notices show as System, with no person's affordances and no replies (chat-ux §4.2).
 	const system = $derived(message.from === OFFICE);
@@ -127,7 +131,7 @@
 		REACTIONS.map((r) => ({ ...r, who: message.reactions?.[r.id] ?? [] }))
 	);
 	const metadata = $derived(
-		mark || message.bridge || message.also_in_channel || message.pinned || where || mode !== 'none'
+		mark || message.bridge || inlineReply || message.pinned || where || mode !== 'none'
 	);
 	// An announcement is acknowledged with Seen or Looking, so both stay in reach on it (chat-ux §2).
 	const acknowledge = $derived(
@@ -192,8 +196,7 @@
 						title="Posted from {bridgeName} as {nameOf(ctx, message.from)}, never as the owner"
 						>{bridgeName}</span
 					>{/if}
-				{#if message.also_in_channel}<span class="text-xs/5 text-fg-muted">replied to a thread</span
-					>{/if}
+				{#if inlineReply}<span class="text-xs/5 text-fg-muted">replied to a thread</span>{/if}
 				{#if message.pinned}<span class="text-xs/5 text-fg-muted" title="Pinned">Pinned</span>{/if}
 				{#if where}<span class="text-xs/5 text-fg-muted">{'in ' + where}</span>{/if}
 				{#if mode !== 'none'}<span class="text-xs/5 text-fg-muted"
@@ -222,7 +225,10 @@
 				</div>
 			{:else}
 				<div class="mt-0.5 min-w-0 [&_a]:whitespace-normal" data-testid="message-body">
-					<Rich body={expanded ? message.body : long.shown} />{#if long.hidden > 0}
+					<Rich
+						body={expanded ? message.body : long.shown}
+						members={ctx.members}
+					/>{#if long.hidden > 0}
 						<button
 							type="button"
 							class="mt-1 text-sm/6 font-semibold text-brand-text hover:text-brand-text-strong"
@@ -406,10 +412,11 @@
 									if (trigger) onturn?.(message, 'task', trigger);
 								}}>Turn into a task…</DropdownMenuItem
 							>
-							<DropdownMenuSeparator />
-							<DropdownMenuItem disabled={!officeRunning} onSelect={() => onpin?.(message)}
-								>{message.pinned ? 'Unpin' : 'Pin to the conversation'}</DropdownMenuItem
-							>
+							{#if onpin}<DropdownMenuSeparator /><DropdownMenuItem
+									disabled={!officeRunning}
+									onSelect={() => onpin(message)}
+									>{message.pinned ? 'Unpin' : 'Pin to the conversation'}</DropdownMenuItem
+								>{/if}
 							{#if from?.kind === 'agent' && onmute}
 								<DropdownMenuSeparator />
 								{#if mode !== 'muted'}<DropdownMenuItem

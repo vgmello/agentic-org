@@ -630,3 +630,43 @@ describe('triage model derivation, filtering, grouping and neighbour selection',
 		expect(mailAfter?.auditChecks).toContain('Expired');
 	});
 });
+
+describe('tool approval cards', () => {
+	const UNKNOWN_TEAM = '01a23558-7c62-70db-af16-ac0b0d274fe3';
+	const approval = (id: string, team: string, state: InboxItem['state'] = 'open'): InboxItem => ({
+		id,
+		kind: 'approval',
+		source: 'Tool approval',
+		title: 'Ada requests approval to use Bash',
+		who: { id: 'ada', name: 'Ada', kind: 'agent' },
+		team: { id: team, name: team },
+		why: 'Approval required for tool Bash.',
+		created_at: minsAgo(4),
+		actions: ['approve', 'deny'],
+		state
+	});
+
+	it('names teams from the snapshot, hides unresolved ids and invents no project or risk', () => {
+		const items = deriveTriageItems(
+			[],
+			SNAPSHOT,
+			'owner',
+			[
+				approval('a', UNKNOWN_TEAM),
+				approval('b', 'platform'),
+				approval('c', UNKNOWN_TEAM, 'handled')
+			],
+			NOW
+		);
+		const byId = new Map(items.map((i) => [i.id, i]));
+		expect(byId.get('a')).toMatchObject({ kindDisplay: 'Approval · Tool approval' });
+		for (const id of ['a', 'c']) {
+			expect(byId.get(id)?.teamName).toBeUndefined();
+			expect(byId.get(id)?.projectName).toBeUndefined();
+		}
+		expect(byId.get('b')?.teamName).toBe('Platform');
+		expect(byId.get('b')?.decision?.risk).toBeUndefined();
+		expect(byId.get('a')?.decision?.recRiskLabel).toBeUndefined();
+		expect(byId.get('a')?.decision?.auditChecks.join(' ')).not.toContain(UNKNOWN_TEAM);
+	});
+});

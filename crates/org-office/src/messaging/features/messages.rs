@@ -1,5 +1,7 @@
 //! Reading messages: message views, wire headers and channel history for a caller.
 
+use std::collections::BTreeMap;
+
 use org_proto::chat::{
     ChatMessageView, ChatMessagesParams, ChatMessagesResult, ConversationKind,
     HandoffAcceptanceView, ReactionView,
@@ -13,15 +15,12 @@ use org_store::Id;
 
 use crate::messaging::{
     access::may_read,
-    auto_channels::all_conversations_including_auto,
-    ports::MessagingRead,
+    auto_channels::{conversation_catalog_including_auto, virtual_auto_channels},
+    ports::{ChatMessageDetails, ConversationMessageFilter, MessagingRead, ThreadActivity},
     records::{ConversationRecord, MessageRecord, RecipientStateRecord},
 };
 
-use super::catchup::{
-    delta_bounds, is_top_level, new_messages, sent_by, snippet, watermark_boundary, ChannelCatchup,
-    ThreadStats,
-};
+use super::catchup::{checked_anchor, marker_anchor, snippet, ChannelCatchup};
 use super::conversations::find_channel;
 
 /// Resolves a conversation UUIDv7, `#channel` or channel name the caller may read.
@@ -32,16 +31,26 @@ pub(super) fn resolve_conversation_ref(
     reference: &str,
     now_utc: &str,
 ) -> Result<ConversationRecord, ApiError> {
-    let all = all_conversations_including_auto(read, now_utc)
-        .map_err(|_| ApiError::new(ErrorCode::StorageError, "failed to load conversations"))?;
     let trimmed = reference.trim();
-    let by_id = Id::parse(trimmed)
-        .ok()
-        .and_then(|cid| all.iter().find(|c| c.id == cid).cloned());
+    let parsed_id = Id::parse(trimmed).ok();
+    if let Some(id) = &parsed_id {
+        let persisted = read
+            .conversation(id)
+            .map_err(|_| ApiError::new(ErrorCode::StorageError, "failed to load conversations"))?;
+        if let Some(conv) = persisted {
+            return require_read_access(read, owner, caller, conv);
+        }
+    }
+    let catalog = conversation_catalog_including_auto(read, now_utc, false)
+        .map_err(|_| ApiError::new(ErrorCode::StorageError, "failed to load conversations"))?;
+    let by_id = parsed_id.and_then(|cid| catalog.iter().find(|c| c.id == cid).cloned());
     let conv = by_id
-        .or_else(|| find_channel(&all, trimmed))
+        .or_else(|| find_channel(&catalog, trimmed))
         .ok_or_else(|| ApiError::new(ErrorCode::NotFound, "conversation not found"))?;
-    require_read_access(read, owner, caller, conv)
+    let mut conv = require_read_access(read, owner, caller, conv)?;
+    read.load_conversation_children(std::slice::from_mut(&mut conv))
+        .map_err(|_| ApiError::new(ErrorCode::StorageError, "failed to load conversations"))?;
+    Ok(conv)
 }
 
 fn require_read_access(
@@ -74,16 +83,19 @@ fn resolve_messages_target(
             "pass --conversation or --thread",
         ));
     };
-    let msg = read
-        .message(tid)
+    let conversation_id = read
+        .message_conversation(tid)
         .map_err(|_| ApiError::new(ErrorCode::StorageError, "failed to read thread"))?
         .ok_or_else(|| ApiError::new(ErrorCode::NotFound, "thread not found"))?;
-    let all = all_conversations_including_auto(read, now_utc)
-        .map_err(|_| ApiError::new(ErrorCode::StorageError, "failed to load conversations"))?;
-    let conv = all
-        .into_iter()
-        .find(|c| c.id == msg.conversation_id)
-        .ok_or_else(|| ApiError::new(ErrorCode::NotFound, "conversation not found"))?;
+    let failed = |_| ApiError::new(ErrorCode::StorageError, "failed to load conversations");
+    let conv = match read.conversation(&conversation_id).map_err(failed)? {
+        Some(conv) => conv,
+        None => virtual_auto_channels(read, now_utc)
+            .map_err(failed)?
+            .into_iter()
+            .find(|conv| conv.id == conversation_id)
+            .ok_or_else(|| ApiError::new(ErrorCode::NotFound, "conversation not found"))?,
+    };
     require_read_access(read, owner, caller, conv)
 }
 
@@ -125,19 +137,18 @@ fn check_read_shape(params: &ChatMessagesParams) -> Result<(), ApiError> {
 #[derive(Clone, Copy)]
 struct ViewShape<'a> {
     headers_only: bool,
-    threads: &'a ThreadStats,
+    threads: &'a BTreeMap<String, ThreadActivity>,
 }
 
 fn build_chat_message_view(
-    read: &impl MessagingRead,
     m: MessageRecord,
     thread_id: String,
     local_seq: u64,
     shape: ViewShape<'_>,
-) -> Result<ChatMessageView, ApiError> {
-    let reactions = read
-        .reactions_for_message(&m.id)
-        .map_err(|_| ApiError::new(ErrorCode::StorageError, "failed to read reactions"))?
+    details: ChatMessageDetails,
+) -> ChatMessageView {
+    let reactions = details
+        .reactions
         .into_iter()
         .map(|r| ReactionView {
             employee_id: r.employee_id.as_str().to_owned(),
@@ -145,9 +156,7 @@ fn build_chat_message_view(
             created_at: r.created_at,
         })
         .collect();
-    let answer_file = read
-        .answer_for_message(&m.id)
-        .map_err(|_| ApiError::new(ErrorCode::StorageError, "failed to read acceptance"))?;
+    let answer_file = details.answer;
     let acceptance = answer_file.as_ref().and_then(|a| {
         Some(HandoffAcceptanceView {
             accepted_by: a.accepted_by.as_ref()?.as_str().to_owned(),
@@ -169,7 +178,9 @@ fn build_chat_message_view(
                 .collect()
         })
         .unwrap_or_default();
-    let (reply_count, latest_reply_at) = shape.threads.of_root(&m.id);
+    let (reply_count, latest_reply_at) = shape.threads.get(&m.id).map_or((0, None), |thread| {
+        (thread.reply_count, Some(thread.latest_reply_at.clone()))
+    });
     let (body, snippet_text, body_bytes, meta) = if shape.headers_only {
         let bytes = m.body_markdown.len() as u64;
         (
@@ -186,7 +197,7 @@ fn build_chat_message_view(
         &m.created_at,
         m.sender_employee_id.as_ref(),
     );
-    Ok(ChatMessageView {
+    ChatMessageView {
         attachment_count: m.attachments.len() as u64,
         attachments,
         id: m.id,
@@ -213,22 +224,7 @@ fn build_chat_message_view(
         acceptance,
         answer,
         withdrawal,
-    })
-}
-
-/// One message a read may answer, before its view is built.
-struct Candidate {
-    msg: MessageRecord,
-    thread_id: String,
-    /// Looked up only when needed: for a backward cursor, or once the message is on the page.
-    local_seq: Option<u64>,
-}
-
-fn local_seq_of(read: &impl MessagingRead, m: &MessageRecord) -> Result<u64, ApiError> {
-    Ok(read
-        .message_local_seq(&m.id)
-        .map_err(|_| ApiError::new(ErrorCode::StorageError, "failed to read local_seq"))?
-        .unwrap_or(m.origin_sequence))
+    }
 }
 
 pub fn list_chat_messages(
@@ -238,8 +234,8 @@ pub fn list_chat_messages(
     params: &ChatMessagesParams,
     now_utc: &str,
 ) -> Result<ChatMessagesResult, ApiError> {
-    let limit = params.limit.unwrap_or(DEFAULT_PAGE_LIMIT);
-    if limit == 0 || limit > MAX_PAGE_LIMIT {
+    let limit = params.limit.unwrap_or(DEFAULT_PAGE_LIMIT) as usize;
+    if limit == 0 || limit > MAX_PAGE_LIMIT as usize {
         return Err(ApiError::new(
             ErrorCode::InvalidRequest,
             "limit must be 1..=100",
@@ -247,122 +243,83 @@ pub fn list_chat_messages(
     }
     check_read_shape(params)?;
     let conv = resolve_messages_target(read, owner, caller, params, now_utc)?;
-    let raw_msgs = read
-        .messages_in_conversation(&conv.id)
-        .map_err(|_| ApiError::new(ErrorCode::StorageError, "failed to read messages"))?;
-    let threads = ThreadStats::of(&raw_msgs);
-    let (start, page_start) = if params.is_delta() {
-        delta_bounds(read, &raw_msgs, &conv.id, caller, params)?
+    let delta = params.is_delta();
+    let marker = if params.since_read {
+        read.read_marker(&conv.id, caller)
+            .map_err(|_| ApiError::new(ErrorCode::StorageError, "failed to read the read marker"))?
     } else {
-        (0, 0)
+        None
     };
-    // A delta read counts every match from its anchor; earlier pages' matches are not kept.
-    let mut total = 0u64;
-    let mut candidates = Vec::new();
-    for (index, m) in raw_msgs.into_iter().enumerate().skip(start) {
-        let thread_id = m.thread_root_id.clone().unwrap_or_else(|| m.id.clone());
-        let in_thread = params
-            .thread_id
-            .as_ref()
-            .is_none_or(|tid| *tid == thread_id);
-        let shown = !params.top_level_only || is_top_level(&m);
-        let has = crate::messaging::files::admits(params.attachment_filter(), &m.attachments);
-        if !in_thread || !shown || !has || (params.since_read && sent_by(&m, caller)) {
-            continue;
+    let marker_bound = marker_anchor(read, &conv.id, marker.as_ref())?;
+    let requested = checked_anchor(read, &conv.id, params.after_id.as_deref(), "after_id")?;
+    let page_after = checked_anchor(
+        read,
+        &conv.id,
+        params.page_after_id.as_deref(),
+        "page_after_id",
+    )?;
+    let base = marker_bound.position.max(requested);
+    let base_filter = ConversationMessageFilter {
+        after_time: marker_bound.time,
+        after_position: base.as_ref(),
+        before_sequence: params.cursor,
+        thread_id: params.thread_id.as_deref(),
+        skip_sender: params.since_read.then_some(caller),
+        top_level_only: params.top_level_only,
+        attachments: params.attachment_filter(),
+    };
+    let filter = ConversationMessageFilter {
+        after_position: base.as_ref().max(page_after.as_ref()),
+        ..base_filter
+    };
+    let mut page = read
+        .conversation_message_page(&conv.id, filter, !delta, limit + 1)
+        .map_err(|_| ApiError::new(ErrorCode::StorageError, "failed to read messages"))?;
+    let more = page.len() > limit;
+    if more {
+        if delta {
+            page.pop();
+        } else {
+            page.remove(0);
         }
-        total += 1;
-        if index < page_start {
-            continue;
-        }
-        let local_seq = match params.cursor {
-            Some(cursor) => {
-                let seq = local_seq_of(read, &m)?;
-                if seq >= cursor {
-                    continue;
-                }
-                Some(seq)
-            }
-            None => None,
-        };
-        candidates.push(Candidate {
-            msg: m,
-            thread_id,
-            local_seq,
-        });
     }
-    let page = Page::of(
-        candidates,
-        limit as usize,
-        params.is_delta().then_some(total),
-    );
+    let total = delta
+        .then(|| read.count_conversation_messages(&conv.id, base_filter))
+        .transpose()
+        .map_err(|_| ApiError::new(ErrorCode::StorageError, "failed to count messages"))?;
+    let next_cursor = (!delta && more)
+        .then(|| page.first().map(|row| row.local_seq))
+        .flatten();
+    let next_after_id = (delta && more)
+        .then(|| page.last().map(|row| row.message.id.clone()))
+        .flatten();
+    let roots: Vec<_> = page.iter().map(|row| row.message.id.as_str()).collect();
+    let threads = read
+        .thread_activity(&conv.id, &roots)
+        .map_err(|_| ApiError::new(ErrorCode::StorageError, "failed to read thread activity"))?;
+    let mut details = read
+        .chat_message_details(&roots)
+        .map_err(|_| ApiError::new(ErrorCode::StorageError, "failed to read message details"))?;
     let shape = ViewShape {
         headers_only: params.headers_only,
         threads: &threads,
     };
-    let mut views = Vec::with_capacity(page.items.len());
-    for c in page.items {
-        let local_seq = match c.local_seq {
-            Some(seq) => seq,
-            None => local_seq_of(read, &c.msg)?,
-        };
-        views.push(build_chat_message_view(
-            read,
-            c.msg,
-            c.thread_id,
-            local_seq,
-            shape,
-        )?);
-    }
-    // A plain read with older messages pages back from its oldest message's `local_seq`.
-    let next_cursor = page
-        .older
-        .then(|| views.first().map(|v| v.origin_sequence))
-        .flatten();
+    let messages = page
+        .into_iter()
+        .map(|row| {
+            let msg = row.message;
+            let thread_id = msg.thread_root_id.clone().unwrap_or_else(|| msg.id.clone());
+            let details = details.remove(&msg.id).unwrap_or_default();
+            build_chat_message_view(msg, thread_id, row.local_seq, shape, details)
+        })
+        .collect();
     Ok(ChatMessagesResult {
         conversation_id: conv.id.as_str().to_owned(),
-        messages: views,
+        messages,
         next_cursor,
-        next_after_id: page.next_after_id,
-        total: page.total,
+        next_after_id,
+        total,
     })
-}
-
-/// One page of candidates: a delta read (with its `total` matches across every page) keeps the
-/// oldest `limit` and pages forward; a plain read keeps the newest `limit` and pages backward
-/// by `local_seq`.
-struct Page {
-    items: Vec<Candidate>,
-    /// A plain read left older messages behind.
-    older: bool,
-    next_after_id: Option<String>,
-    total: Option<u64>,
-}
-
-impl Page {
-    fn of(mut items: Vec<Candidate>, limit: usize, delta_total: Option<u64>) -> Self {
-        let more = items.len() > limit;
-        if let Some(total) = delta_total {
-            items.truncate(limit);
-            let next_after_id = more
-                .then(|| items.last().map(|c| c.msg.id.clone()))
-                .flatten();
-            return Self {
-                items,
-                older: false,
-                next_after_id,
-                total: Some(total),
-            };
-        }
-        if more {
-            items = items.split_off(items.len() - limit);
-        }
-        Self {
-            items,
-            older: more,
-            next_after_id: None,
-            total: None,
-        }
-    }
 }
 
 /// Converts a `MessageRecord` + optional `RecipientStateRecord` into an `org_proto::msg::MessageHeader`.
@@ -439,15 +396,15 @@ pub fn channel_messages_for_caller(
             "channel summarize only operates on channels",
         ));
     }
-    let mut msgs = read
-        .messages_in_conversation(&conv.id)
+    let rows = read
+        .conversation_message_page(
+            &conv.id,
+            ConversationMessageFilter::default(),
+            true,
+            limit.clamp(1, 200),
+        )
         .map_err(|_| ApiError::new(ErrorCode::StorageError, "failed to read channel messages"))?;
-    let cap = limit.clamp(1, 200);
-    if msgs.len() > cap {
-        let skip = msgs.len() - cap;
-        msgs = msgs.split_off(skip);
-    }
-    Ok((conv, msgs))
+    Ok((conv, rows.into_iter().map(|row| row.message).collect()))
 }
 
 /// The caller's new messages in a channel, oldest first, at most `limit` (clamped to
@@ -467,25 +424,26 @@ pub fn channel_catchup_for_caller(
             "channel summarize only operates on channels",
         ));
     }
-    let msgs = read
-        .messages_in_conversation(&conv.id)
-        .map_err(|_| ApiError::new(ErrorCode::StorageError, "failed to read channel messages"))?;
     let marker = read
         .read_marker(&conv.id, caller)
         .map_err(|_| ApiError::new(ErrorCode::StorageError, "failed to read the read marker"))?;
-    let boundary = watermark_boundary(&msgs, marker.as_ref());
+    let bound = marker_anchor(read, &conv.id, marker.as_ref())?;
+    let filter = ConversationMessageFilter {
+        after_time: bound.time,
+        after_position: bound.position.as_ref(),
+        skip_sender: Some(caller),
+        ..ConversationMessageFilter::default()
+    };
     let cap = limit.clamp(1, org_proto::chat::MAX_SUMMARIZE_WINDOW as usize);
-    let mut new_total = 0u64;
-    let mut window = Vec::new();
-    for msg in new_messages(&msgs, boundary, caller) {
-        new_total += 1;
-        if window.len() < cap {
-            window.push(msg.clone());
-        }
-    }
+    let page = read
+        .conversation_message_page(&conv.id, filter, false, cap)
+        .map_err(|_| ApiError::new(ErrorCode::StorageError, "failed to read channel messages"))?;
+    let new_total = read
+        .count_conversation_messages(&conv.id, filter)
+        .map_err(|_| ApiError::new(ErrorCode::StorageError, "failed to count new messages"))?;
     Ok(ChannelCatchup {
         conversation: conv,
-        messages: window,
+        messages: page.into_iter().map(|row| row.message).collect(),
         new_total,
         last_read_message_id: marker.and_then(|m| m.last_read_message_id),
     })

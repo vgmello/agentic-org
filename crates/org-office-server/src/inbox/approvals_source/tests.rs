@@ -212,6 +212,7 @@ impl AgentRuntime for FakeApprovalRuntime {
             enforces_deny_rules: false,
             usage_scope: UsageScope::TurnDelta,
             cost: CostBasis::ListPriceEstimate,
+            enforces_tested_versions: false,
             tested_versions: VersionRange {
                 min: "1.0.0".into(),
                 max: "1.0.0".into(),
@@ -793,13 +794,12 @@ fn unauthorized_non_owner_person_and_agent_cannot_see_pending_tool_approvals() {
         input: json!({ "command": "echo secret" }),
     }]);
 
-    let bob_id = new_uuid_v7();
-    fx.office
+    let bob_id = fx
+        .office
         .submit_org(
             &fx.owner_id,
             org_office::rules::OrgCommand::MemberAddPerson(org_proto::org::MemberAddPersonParams {
                 command_id: new_uuid_v7(),
-                member_id: bob_id.clone(),
                 name: "Bob Teammate".into(),
                 contact: None,
                 handle: Some("bob".into()),
@@ -807,6 +807,8 @@ fn unauthorized_non_owner_person_and_agent_cannot_see_pending_tool_approvals() {
             }),
         )
         .unwrap()
+        .unwrap()
+        .id
         .unwrap();
 
     fx.start_agent_turn();
@@ -861,13 +863,12 @@ fn crafted_tool_secrets_are_redacted_and_filters_and_keyset_pagination_preserve_
     ]);
 
     // Link root_team_id to a project so project filtering is exercised.
-    let project_id = new_uuid_v7();
-    fx.office
+    let project_id = fx
+        .office
         .submit_org(
             &fx.owner_id,
             org_office::rules::OrgCommand::ProjectCreate(org_proto::org::ProjectCreateParams {
                 command_id: new_uuid_v7(),
-                project_id: project_id.clone(),
                 name: "Core".into(),
                 key: None,
                 description: None,
@@ -878,12 +879,13 @@ fn crafted_tool_secrets_are_redacted_and_filters_and_keyset_pagination_preserve_
                 integration_branch: None,
                 slug: Some("core".into()),
                 owner_team_id: Some(fx.root_team_id.clone()),
-                create_team_id: None,
                 parent_team_id: None,
                 contributing_team_ids: Vec::new(),
             }),
         )
         .unwrap()
+        .unwrap()
+        .id
         .unwrap();
 
     fx.start_agent_turn();

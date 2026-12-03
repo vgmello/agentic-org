@@ -1,4 +1,5 @@
 import { membersApi } from '$lib/modules/members/api';
+import { memberPresence } from '$lib/platform/auth/presence-api';
 import { PRESENCE, headerPresence, kindWord, presenceLabel } from '$lib/modules/members/present';
 import type { MemberProfile } from '$lib/modules/members/types';
 import { workItemsApi } from '$lib/modules/workitems/api';
@@ -14,7 +15,6 @@ import {
 import type {
 	PersonPanelDataSource,
 	PersonPanelLoadedData,
-	PersonPanelPresenceTone,
 	PersonPanelProfile,
 	PersonPanelWorkItem
 } from '$lib/modules/shell/features/person-panel/types';
@@ -47,15 +47,6 @@ function summaryStatusLabel(status: ItemStatus): string {
 	return 'To do';
 }
 
-function mapPresenceTone(
-	tone: 'amber' | 'indigo' | 'green' | 'gray' | 'sky'
-): PersonPanelPresenceTone {
-	if (tone === 'green') return 'ok';
-	if (tone === 'amber') return 'warn';
-	if (tone === 'indigo' || tone === 'sky') return 'accent';
-	return 'muted';
-}
-
 function mapProfile(profile: MemberProfile, snapshot?: OrgSnapshot): PersonPanelProfile {
 	const presence = headerPresence(profile);
 	const presenceMeta = presence ? PRESENCE[presence.id] : undefined;
@@ -72,8 +63,7 @@ function mapProfile(profile: MemberProfile, snapshot?: OrgSnapshot): PersonPanel
 		status: profile.status,
 		isSelf: profile.viewer.isSelf,
 		presenceLabel: presence ? presenceLabel(presence) : undefined,
-		presenceTone: presenceMeta ? mapPresenceTone(presenceMeta.tone) : undefined,
-		currentTaskTitle: profile.currentTask?.title,
+		presenceTone: presenceMeta ? presenceMeta.tone : undefined,
 		homeTeam: profile.homeTeam
 			? { id: profile.homeTeam.id, name: profile.homeTeam.name }
 			: undefined,
@@ -199,7 +189,12 @@ export function createPersonPanelDataSource(
 			if (signal.aborted) throw abortException();
 			const ctx = getContext?.();
 			try {
-				const profile = await membersApi.profile(organizationId, memberId, signal);
+				const profile = await membersApi.profile(
+					organizationId,
+					memberId,
+					signal,
+					ctx?.snapshot?.members.find((m) => m.id === memberId)?.kind
+				);
 				if (signal.aborted) throw abortException();
 				const { openWork, totalOpenWork, openWorkUnavailable } = await resolveOpenWork(
 					organizationId,
@@ -224,6 +219,10 @@ export function createPersonPanelDataSource(
 					error: toAppError(err).message || 'Could not load profile.'
 				};
 			}
+		},
+		currentTask(organizationId, memberId) {
+			const key = memberPresence.tasks(organizationId)[memberId];
+			return key ? { key, href: taskHref(key) } : undefined;
 		}
 	};
 }

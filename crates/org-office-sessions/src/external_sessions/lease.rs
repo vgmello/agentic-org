@@ -240,7 +240,7 @@ impl SessionManager {
     ) -> Result<ExternalSessionView, ApiError> {
         let emp_id = commit.employee.id.as_str();
         let now = now_ms();
-        let session_id = format!("ext-{}", self.office.next_uuid_v7());
+        let session_id = format!("ext-{}", self.office.mint_id());
         let record = ExternalLeaseRecord {
             version: EXTERNAL_LEASE_VERSION,
             session_id: session_id.clone(),

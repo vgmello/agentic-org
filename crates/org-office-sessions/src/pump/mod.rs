@@ -24,7 +24,10 @@ mod approval;
 mod commands;
 mod controls;
 mod events;
+mod outbox;
 mod queue;
+#[cfg(test)]
+mod stdin_tests;
 #[cfg(test)]
 mod tests;
 mod turn;
@@ -39,9 +42,9 @@ use commands::{
 };
 use controls::drive_turn_controls;
 pub(crate) use controls::SteerRequest;
-use events::apply_outputs;
 #[cfg(test)]
 pub(crate) use events::classify_turn_failover_reason;
+use events::{apply_outputs, flush_outbox};
 pub(crate) use queue::QueuedTurn;
 use turn::{check_permit_heartbeat, dispatch_next_turn, maybe_deliver_mid_turn};
 
@@ -141,6 +144,32 @@ impl FailoverRequest {
             .and_then(crate::partition::PartitionKey::caller_id)
     }
 }
+/// A relaunch of the same input on the same route (`warm_route_stale`, `resume_failed`).
+pub(super) fn build_stale_failover_request(
+    ctx: &PumpContext,
+    objective: String,
+    attachment_ids: Vec<String>,
+    reason: &'static str,
+) -> FailoverRequest {
+    FailoverRequest {
+        employee_id: ctx.employee_id.clone(),
+        failed_run_id: ctx.run_id.clone(),
+        failed_connection_id: ctx.connection_id.clone().unwrap_or_default(),
+        objective,
+        attachment_ids,
+        workspace: ctx.workspace.clone(),
+        task_ref: ctx.task_ref.clone(),
+        tried_connections: Vec::new(),
+        oauth_refresh_attempted: false,
+        oauth_token_fp: ctx.oauth_token_fp.clone(),
+        reason,
+        rate_limit_resets_at: None,
+        stop_epoch: ctx.stop_epoch,
+        partition: ctx.partition_key(),
+        turn_override: ctx.turn_override.clone(),
+    }
+}
+
 pub(crate) type FailoverHook = Arc<dyn Fn(FailoverRequest) + Send + Sync>;
 /// Returns `true` when this session's confinement plan is stale and requires a cold recycle
 /// before serving another warm turn (`TASK-166`, `TASK-233`).
@@ -206,6 +235,9 @@ pub(crate) struct SessionRuntimeState {
     pub queued_turns: usize,
     /// Coarse, ephemeral activity of the running turn (`TASK-103`).
     pub activity: crate::stream_hub::SessionActivity,
+    /// The task key the running turn serves: set at dispatch from its wake, or when the agent
+    /// starts or comments on its own task mid-turn; cleared at turn end (`TASK-333.52`).
+    pub serving_task: Option<String>,
 }
 
 impl SessionRuntimeState {
@@ -354,6 +386,9 @@ pub(crate) struct PumpContext {
     pub attachment_resolver: Arc<dyn crate::turn_attachments::TurnAttachmentResolver>,
     pub turn_override: crate::router::TurnModelOverride,
     pub telemetry: Option<crate::telemetry::PumpTelemetry>,
+    /// This run opens with the agent's imported carry-over: it is cleared once the opening
+    /// turn's bytes are fully written to the runtime, and kept if that write fails.
+    pub carryover: bool,
 }
 
 impl PumpContext {
@@ -370,6 +405,10 @@ enum ReaderMsg {
 }
 
 struct PumpLoopState {
+    /// Runtime stdin output not yet accepted by the pipe (`TASK-333.88`).
+    outbox: outbox::Outbox,
+    /// The opening turn still carries the imported conversation; cleared once dispatched.
+    carryover_unsent: bool,
     out_framer: LineFramer,
     err_framer: LineFramer,
     pending_turns: Vec<QueuedTurn>,
@@ -420,6 +459,8 @@ struct PumpLoopState {
 impl PumpLoopState {
     fn new(oauth_refresh_attempted: bool) -> Self {
         Self {
+            outbox: outbox::Outbox::default(),
+            carryover_unsent: false,
             out_framer: LineFramer::new(),
             err_framer: LineFramer::new(),
             pending_turns: Vec::new(),
@@ -528,6 +569,7 @@ pub(crate) fn run_pump(
     let out_reader = spawn_pipe_reader(stdout, io_tx.clone(), false);
     let err_reader = spawn_pipe_reader(stderr, io_tx, true);
     let mut loop_state = PumpLoopState::new(ctx.oauth_refresh_attempted);
+    loop_state.carryover_unsent = ctx.carryover;
 
     apply_outputs(
         session.start(Instant::now()),
@@ -538,6 +580,7 @@ pub(crate) fn run_pump(
     );
 
     loop {
+        flush_outbox(&mut stdin, &ctx, &mut loop_state, &mut session);
         drain_commands(&commands, &mut stdin, &ctx, &mut loop_state, &mut session);
         drive_turn_controls(&mut stdin, &ctx, &mut loop_state, &mut session);
         enqueue_background_wakes(&ctx, &mut loop_state);
@@ -710,7 +753,13 @@ fn poll_io(
     loop_state: &mut PumpLoopState,
     session: &mut Box<dyn org_agent_runtime::Session>,
 ) -> bool {
-    match io_rx.recv_timeout(Duration::from_millis(25)) {
+    // Pending stdin output is retried soon; the pipe drains as the runtime reads.
+    let wait = if loop_state.outbox.has_unwritten() {
+        2
+    } else {
+        25
+    };
+    match io_rx.recv_timeout(Duration::from_millis(wait)) {
         Ok(ReaderMsg::Stdout(chunk)) => {
             let frames = loop_state.out_framer.push(&chunk);
             for frame in frames {

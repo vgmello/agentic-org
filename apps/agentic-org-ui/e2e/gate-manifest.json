@@ -65,10 +65,6 @@
 			"why": "not yet run on WebKit (BUG-169b)"
 		},
 		{
-			"spec": "chat-bugs.spec.ts",
-			"why": "not yet run on WebKit (BUG-169b)"
-		},
-		{
 			"spec": "chat-default-font.spec.ts",
 			"why": "not yet run on WebKit (BUG-169b)"
 		},
@@ -467,7 +463,9 @@
 				"navigation.spec.ts",
 				"shell-*.spec.ts",
 				"executive-ui.spec.ts",
+				"activity-item-panel.spec.ts",
 				"person-panel.spec.ts",
+				"command-palette-person.spec.ts",
 				"desktop-navigation-focus.spec.ts",
 				"team-page.spec.ts",
 				"look-primitives.spec.ts",
@@ -475,7 +473,10 @@
 				"focus-primitives-default-font.ts",
 				"shot.spec.ts",
 				"member-profile.spec.ts",
+				"member-presence.spec.ts",
+				"member-chrome.spec.ts",
 				"external-auth.spec.ts",
+				"tool-approvals.spec.ts",
 				"roles.spec.ts",
 				"access.spec.ts",
 				"agent-setup.spec.ts",
@@ -496,6 +497,7 @@
 		"projects-work": {
 			"specs": [
 				"projects.spec.ts",
+				"files-attachments.spec.ts",
 				"docs-features-releases.spec.ts",
 				"work.spec.ts",
 				"tasks.spec.ts",
@@ -506,6 +508,8 @@
 			"sources": [
 				"src/routes/(shell)/projects/**",
 				"src/lib/modules/projects/**",
+				"src/routes/(shell)/files/**",
+				"src/lib/modules/files/**",
 				"src/routes/(shell)/work/**",
 				"src/lib/modules/organization/projects*",
 				"src/lib/modules/organization/team-edit*",
@@ -544,6 +548,13 @@
 		"production": {
 			"specs": ["production-unavailable.spec.ts"],
 			"sources": []
+		},
+		"organization": {
+			"specs": ["organization.spec.ts"],
+			"sources": [
+				"src/routes/(shell)/organization/**",
+				"src/lib/modules/organization/features/overview/**"
+			]
 		}
 	},
 	"alsoRuns": [
@@ -567,6 +578,11 @@
 		}
 	],
 	"allowedCoupling": [
+		{
+			"from": "e2e/member-presence.spec.ts",
+			"to": "src/routes/(shell)/{chat,work}/+page.svelte",
+			"why": "TASK-376 checks one presence word across Chat, the task Assignee list and the profile; the chat and work specs own those pages, this spec only reads the shared presence store's word on them."
+		},
 		{
 			"from": "src/lib/modules/projects/{components/ProcessSelect,features/overview/ProjectOverview}.svelte",
 			"to": "src/lib/modules/processes/index.ts",
@@ -698,6 +714,7 @@
 			"**/*.md",
 			"e2e-real/**",
 			"src/**/*.{test,spec}.{js,ts}",
+			"vitest-client-environment.ts",
 			"scripts/ui-gate*.ts",
 			"scripts/look-tokens*.ts",
 			".gitignore",
@@ -746,7 +763,7 @@
 			"src/lib/page-title.ts",
 			"src/lib/format.ts",
 			"src/lib/proto*.ts",
-			"src/lib/modules/organization/{actions,agent-actions,api,commands,http-api,live,live-state.svelte,load,mock,model,reducer,sample,session}.ts",
+			"src/lib/modules/organization/{actions,agent-actions,agent-lifecycle,agent-lifecycle-api,api,commands,http-api,live,live-state.svelte,load,mock,model,reducer,sample,session}.ts",
 			"src/lib/platform/{feature-factory,unavailable-api}.ts",
 			"src/lib/platform/http/**",
 			"src/lib/platform/auth/**",

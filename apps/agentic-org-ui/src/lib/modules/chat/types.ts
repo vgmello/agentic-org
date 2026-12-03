@@ -19,12 +19,15 @@ export type {
 	Withdrawal
 } from '$lib/modules/messaging/types';
 
-export type PendingDeliveryStatus = 'sending' | 'failed' | 'unknown' | 'checking';
+/** 'delivered': the office confirmed it; the row stays until a snapshot holds the server copy. */
+export type PendingDeliveryStatus = 'sending' | 'failed' | 'unknown' | 'checking' | 'delivered';
 
 export interface PendingMessage {
 	key: number;
 	/** Kept across a Retry, so a message the office already has is not posted twice. */
 	change_id: string;
+	/** The id the office gave the accepted message; the row stays until the snapshot holds it. */
+	delivered_id?: string;
 	conversation_id: string;
 	thread_root_id?: string;
 	also_in_channel?: boolean;

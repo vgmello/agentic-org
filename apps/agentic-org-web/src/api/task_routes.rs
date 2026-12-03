@@ -24,7 +24,8 @@ use serde_json::Value;
 
 use super::hq_context::{resolve_hq_office, revalidate_and_resolve_hq};
 use super::{
-    failure, invalid, not_found, result, unavailable, Call, CallerAuth, Route, SessionApi,
+    dispatched_unknown, failure, invalid, not_found, prepared_call, result, unavailable, Call,
+    CallerAuth, Route, SessionApi,
 };
 use crate::host::Failure;
 use crate::office::OfficeFailure;
@@ -534,7 +535,7 @@ pub(super) fn prepare(route: TaskRoute, bytes: &[u8]) -> Result<PreparedCall<Cal
             TaskCall::SetProjectDefaultDod(c, o, Box::new(decode(bytes)?))
         }
     };
-    Ok(PreparedCall::read(Call::Tasks(call), bytes.len()))
+    Ok(prepared_call(Call::Tasks(call), bytes))
 }
 
 async fn run_office<C: org_proto::Call>(
@@ -573,8 +574,48 @@ async fn run_office<C: org_proto::Call>(
     }
     match reply {
         Ok(res) => result(res),
+        Err(OfficeFailure::Transport) if !is_read => dispatched_unknown(params),
+        Err(OfficeFailure::Refused(error)) => {
+            match task_attachment_refusal(C::METHOD, params, &error) {
+                Some(reply) => reply,
+                None => map_office_failure(OfficeFailure::Refused(error)),
+            }
+        }
         Err(err) => map_office_failure(err),
     }
+}
+
+fn task_attachment_refusal(
+    method: &str,
+    params: &impl serde::Serialize,
+    error: &org_proto::ApiError,
+) -> Option<ApiReply> {
+    if !matches!(method, "tasks.create" | "tasks.comment")
+        || error.code != org_proto::ErrorCode::NotFound
+        || error.field.as_deref() != Some("attachment_ids")
+        || error.rule.as_deref() != Some("attachment_source_unavailable")
+    {
+        return None;
+    }
+    let id = error.hint().filter(|id| org_proto::is_uuid_v7(id))?;
+    let request = serde_json::to_value(params).ok()?;
+    if !request["attachment_ids"]
+        .as_array()?
+        .iter()
+        .any(|submitted| submitted.as_str() == Some(id))
+    {
+        return None;
+    }
+    Some(ApiReply::json(
+        StatusCode::NOT_FOUND,
+        serde_json::json!({ "error": {
+            "code": WebErrorCode::NotFound,
+            "message": "Attachment unavailable.",
+            "field": "attachment_ids",
+            "rule": "attachment_source_unavailable",
+            "hint": id,
+        } }),
+    ))
 }
 
 fn map_office_failure(error: OfficeFailure) -> ApiReply {

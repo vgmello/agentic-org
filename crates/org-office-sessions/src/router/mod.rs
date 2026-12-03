@@ -12,9 +12,7 @@ use org_office::organization_family::records::{
 };
 use org_office::providers::PermitAcquireOutcome;
 use org_office::Office;
-use org_proto::providers::{
-    ConnectionReadinessStatus, DiscoveredModelEntitlement, PermitAuthority,
-};
+use org_proto::providers::{DiscoveredModelEntitlement, PermitAuthority};
 use org_proto::{ApiError, ErrorCode};
 
 use crate::credentials::CredentialVault;
@@ -451,6 +449,13 @@ fn admit_default_adapter_route(
     let adapter = runtimes
         .default_adapter()
         .ok_or_else(|| ApiError::new(ErrorCode::Unavailable, "agent runtime is unavailable"))?;
+    // Without a provider route this adapter gets no injected token and would start signed out.
+    if adapter.host_profile().uses_host_oauth_token_injection {
+        return Err(ApiError::new(
+            ErrorCode::Conflict,
+            "EXECUTION_NOT_CONFIGURED: agent has no execution configuration and the organization has no single ready model profile; set one with `agent-os agent execution-set`",
+        ));
+    }
     let effort = override_effort
         .map(|e| Token::try_from(e.as_str()))
         .transpose()
@@ -496,49 +501,12 @@ pub(crate) fn select_and_admit_route(
     } = req;
     let override_model = turn_override.and_then(|o| o.model.as_deref());
     let override_effort = turn_override.and_then(|o| o.effort);
-    let exec = office
-        .load_agent_execution(employee_id)
-        .map_err(|_| ApiError::new(ErrorCode::StorageError, "could not load execution config"))?;
-    let Some(cfg) = exec else {
+    let Some(exec) = office.effective_execution(employee_id)? else {
         return admit_default_adapter_route(runtimes, override_model, override_effort);
     };
-    if !cfg.enabled {
-        return Err(ApiError::new(
-            ErrorCode::Conflict,
-            "EXECUTION_DISABLED: agent execution configuration is disabled",
-        ));
-    }
-    let Some(profile) = office
-        .load_model_profile(cfg.model_profile_id.as_str())
-        .map_err(|_| ApiError::new(ErrorCode::StorageError, "could not load model profile"))?
-    else {
-        return Err(ApiError::new(
-            ErrorCode::Conflict,
-            "PROFILE_NOT_FOUND: assigned model profile does not exist",
-        ));
-    };
-    if profile.archived {
-        return Err(ApiError::new(
-            ErrorCode::Conflict,
-            "PROFILE_ARCHIVED: assigned model profile is archived",
-        ));
-    }
-
-    let ordered_ids: Vec<&str> = if profile.connection_ids.is_empty() {
-        profile
-            .generated_for_connection_id
-            .iter()
-            .map(|id| id.as_str())
-            .collect()
-    } else {
-        profile
-            .connection_ids
-            .iter()
-            .map(|id| id.as_str())
-            .collect()
-    };
-    let effective_model_id = override_model.unwrap_or(&cfg.model_id);
-    let effective_effort = override_effort.or(cfg.effort);
+    let ordered_ids = org_office::pool_connection_ids(&exec.profile);
+    let effective_model_id = override_model.unwrap_or(&exec.model_id);
+    let effective_effort = override_effort.or(exec.effort);
     let fallback_refresh = crate::host_auth::VaultRefreshCoordinator::noop();
     let walk = RouteWalkCtx {
         office,
@@ -549,10 +517,10 @@ pub(crate) fn select_and_admit_route(
         employee_id,
         task_id,
         model_id: effective_model_id,
-        profile_key: &profile.key,
-        preset: cfg.permission_preset,
+        profile_key: &exec.profile.key,
+        preset: exec.preset,
         effort: effective_effort,
-        exec_rev: cfg.meta.revision,
+        exec_rev: exec.revision,
         is_failover_switch,
         now_ms: office.current_time_ms(),
         excluded: excluded_connections,
@@ -618,27 +586,11 @@ fn check_local_readiness(
     target_model: &str,
     now_ms: u64,
 ) -> Result<Result<(u64, String, bool), &'static str>, ApiError> {
+    let binding_rev = match office.connection_ready(conn, now_ms)? {
+        Ok(rev) => rev,
+        Err(reason) => return Ok(Err(reason)),
+    };
     let cid = conn.id.as_str();
-    let binding = office
-        .load_connection_binding(cid)
-        .map_err(|_| ApiError::new(ErrorCode::StorageError, "could not load binding"))?;
-    let Some(binding) = binding else {
-        return Ok(Err("NOT_BOUND"));
-    };
-    let state = office
-        .load_connection_state(cid)
-        .map_err(|_| ApiError::new(ErrorCode::StorageError, "could not load connection state"))?;
-    let Some(state) = state else {
-        return Ok(Err("STATE_UNKNOWN"));
-    };
-    if state.status != ConnectionReadinessStatus::Ready || state.is_stale(binding.revision, now_ms)
-    {
-        return Ok(Err(match state.status {
-            ConnectionReadinessStatus::AuthExpired => "AUTH_EXPIRED",
-            ConnectionReadinessStatus::Unavailable => "UNAVAILABLE",
-            _ => "STATE_STALE",
-        }));
-    }
     let models = office
         .load_connection_models(cid)
         .map_err(|_| ApiError::new(ErrorCode::StorageError, "could not load connection models"))?;
@@ -650,12 +602,13 @@ fn check_local_readiness(
     match matched {
         Some(m) => {
             let vision = crate::turn_attachments::model_supports_vision(&m.capabilities_json);
-            Ok(Ok((binding.revision, m.driver_model_id, vision)))
+            Ok(Ok((binding_rev, m.driver_model_id, vision)))
         }
         None => Ok(Err("MODEL_UNVERIFIED")),
     }
 }
 
+/// Binding and readiness state of a connection on this office; `Ok(rev)` when ready.
 fn finalize_admitted_connection(
     ctx: &RouteWalkCtx<'_>,
     conn: &ProviderConnection,

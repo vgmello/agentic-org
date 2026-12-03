@@ -9,6 +9,8 @@
 	import { openPersonOnClick } from '$lib/platform/workspace/person-panel.svelte';
 	import { useShellAi } from '$lib/platform/workspace/shell-ai';
 	import HomeDayOne from './HomeDayOne.svelte';
+	import { appSession } from '$lib/platform/auth/app-session.svelte';
+	import { viewerAccess } from '$lib/platform/auth/viewer-role';
 	import { SpotlightController } from './spotlight-controller.svelte';
 	import SpotlightActionBar from './SpotlightActionBar.svelte';
 	import SpotlightContextPanel from './SpotlightContextPanel.svelte';
@@ -38,6 +40,7 @@
 	}: Props = $props();
 
 	const shellAi = useShellAi();
+	const access = $derived(viewerAccess(appSession.state, organizationId, snapshot));
 	const controller = new SpotlightController({
 		getOrgId: () => organizationId,
 		navigate: (href) => goto(resolve(href as '/work')),
@@ -272,8 +275,8 @@
 				<span>{currentDecision.kindLabel}</span>
 				<span aria-hidden="true">·</span>
 				<span>{currentDecision.ageLabel}</span>
-				<span aria-hidden="true">·</span>
 				{#if currentDecision.projectId}
+					<span aria-hidden="true">·</span>
 					<a
 						href={resolve(
 							`/projects/${encodeURIComponent(currentDecision.projectId)}/work` as '/projects'
@@ -282,8 +285,6 @@
 					>
 						{currentDecision.projectName}
 					</a>
-				{:else}
-					<span>{currentDecision.projectName}</span>
 				{/if}
 			</div>
 
@@ -299,7 +300,9 @@
 				/>
 
 				<SpotlightRiskStrip
-					cells={[currentDecision.risk, currentDecision.impact, currentDecision.proof]}
+					cells={[currentDecision.risk, currentDecision.impact, currentDecision.proof].filter(
+						(c) => c !== undefined
+					)}
 				/>
 			{/if}
 
@@ -342,6 +345,7 @@
 				nested={Boolean(ariaLabelledby)}
 				sessionHandledCount={controller.sessionHandledCount}
 				lastReceipt={controller.lastReceipt}
+				canManageMembers={access.canHire() || access.canAddPerson}
 			/>
 		</div>
 	{/if}

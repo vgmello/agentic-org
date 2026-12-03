@@ -23,6 +23,11 @@ export function formatUuidV7(timeMs: number, bytes: Uint8Array): string {
 	return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
 }
 
+/** A new lowercase UUIDv7 from the local clock: the one client ID generator. */
+export function newUuidV7(now: number = Date.now()): string {
+	return formatUuidV7(now, globalThis.crypto.getRandomValues(new Uint8Array(10)));
+}
+
 /** Server-clock calibration is supplied by the session adapter, never inferred from a cookie. */
 export function createOperationClock({
 	now = () => performance.timeOrigin + performance.now(),

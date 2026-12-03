@@ -1,9 +1,7 @@
-import type { AppError, Member, Team } from '$lib/proto';
-import { formatUuidV7 } from '$lib/platform/http/clock';
-import { readOperationId } from '$lib/platform/http/wire';
+import type { AppError, Member, OrgSnapshot, Team } from '$lib/proto';
 import type { TeamRef } from '$lib/modules/members';
 import { emptyBugCounts, emptyTaskCounts, type ProjectWorkTotals } from './live-hydration';
-import type { ProjectField, ProjectRow, ProjectTeamEntry } from './types';
+import type { ProjectDetail, ProjectField, ProjectRow, ProjectTeamEntry } from './types';
 
 export interface GatewayProjectRecord {
 	id: string;
@@ -70,6 +68,28 @@ export function toProjectRow(
 	};
 }
 
+/** Project file writes follow the Office's project-team check, including the home team's ancestors. */
+export function projectFileWriter(
+	record: GatewayProjectRecord,
+	snapshot: OrgSnapshot,
+	viewer: { employeeId?: string; sessionGeneration: number } | undefined
+): ProjectDetail['viewer']['files'] {
+	if (!viewer?.employeeId || record.archived) return;
+	const member = snapshot.members.find((entry) => entry.id === viewer.employeeId);
+	if (!member || (member.kind !== 'person' && member.kind !== 'agent')) return;
+	if (member.kind === 'agent' && member.agent?.status !== 'active') return;
+	const owner = member.kind === 'person' && member.owner === true;
+	const access = { employeeId: member.id, owner, sessionGeneration: viewer.sessionGeneration };
+	if (owner) return access;
+	const projectTeams = new Set([record.owner_team_id, ...record.contributing_team_ids]);
+	const teams = new Map(snapshot.teams.map((team) => [team.id, team]));
+	const seen = new Set<string>();
+	for (let id = member.home_team_id; id && !seen.has(id); id = teams.get(id)?.owner_team_id) {
+		if (projectTeams.has(id)) return access;
+		seen.add(id);
+	}
+}
+
 export function isMemberActive(m: Member): boolean {
 	return m.agent?.status !== 'offboarded';
 }
@@ -93,16 +113,4 @@ export function inferProjectField(error: AppError): ProjectField | undefined {
 	if (msg.includes('team')) return 'owner';
 	if (error.code === 'invalid_name' || msg.includes('name')) return 'name';
 	return undefined;
-}
-
-export function defaultUuidV7(): string {
-	return formatUuidV7(Date.now(), globalThis.crypto.getRandomValues(new Uint8Array(10)));
-}
-
-export function normalizeUuidV7(candidate: string, fallback: () => string): string {
-	try {
-		return readOperationId(candidate);
-	} catch {
-		return readOperationId(fallback());
-	}
 }

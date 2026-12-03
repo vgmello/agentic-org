@@ -1,5 +1,7 @@
 # Development tooling
 
+> CI is deferred until all v1 features are implemented (owner, 2026-12-02). Local checks are the gate. Statements about CI below describe the workflow configuration, which is not a gate.
+
 Use the Rust toolchain in `rust-toolchain.toml`, Node in `.node-version`, and Bun
 1.4.4. CI uses the same versions. Install UI dependencies with
 `bun install --frozen-lockfile` in `apps/agentic-org-ui`.
@@ -15,22 +17,61 @@ CARGO_BUILD_JOBS=2 cargo clippy --locked --workspace --all-targets --keep-going 
 CARGO_BUILD_JOBS=2 cargo clippy --locked --workspace --release --lib --bins --message-format=short -- -D clippy::too_many_lines
 CARGO_BUILD_JOBS=2 cargo clippy --locked --workspace --release --lib --bins --keep-going --message-format=short -- \
   -D clippy::undocumented_unsafe_blocks -D clippy::allow_attributes_without_reason
-CARGO_BUILD_JOBS=2 cargo test --locked --workspace
+# Affected tests only, every category, once before merging (see below)
+CARGO_BUILD_JOBS=2 scripts/affected-tests.sh --category all
 cargo deny --locked check
 gitleaks git --redact
 ```
+
+**Tests run through `scripts/affected-tests.sh`, on affected code only, by category**
+(owner, 2026-12-02). Affected packages are every workspace package the change touches
+(commits since the merge-base with `origin/v1`, staged, unstaged and untracked files), plus
+their direct dependents when a public API changed (an added or removed `pub` line under
+`src/`, or a changed `Cargo.toml`) or with `--dependents`. A file a package compiles in with
+`include_str!` or `include_bytes!` selects that package too. Other files outside every
+package, such as docs and scripts, select no Rust tests. Workspace Clippy above still compiles everything.
+
+- **While iterating:** `scripts/affected-tests.sh --category unit` for the changed crates.
+- **Before merging:** once, after all review fixes are in,
+  `scripts/affected-tests.sh --category all`.
+- **Never** run `cargo test --workspace` unless the owner asks for it. The whole suite runs
+  only on a schedule and files its failures as bugs (see
+  [Scheduled full test run](#scheduled-full-test-run)).
+
+The categories are cargo-nextest profiles in `.config/nextest.toml`
+([testing policy](.agents/rules/testing-policy.md)), usable without the script as
+`cargo nextest run --profile <category> -p <crate>`:
+
+| Category | Tests |
+| --- | --- |
+| `unit` | library and binary tests (`kind(lib)`, `kind(bin)`); the script adds `cargo test --doc` for packages with doctests, which nextest does not run |
+| `integration` | `tests/` targets (`kind(test)`), without the gates |
+| `gates` | the `org-platform` gates `file_size_ratchet`, `vsa_structure`, `rust_hygiene`, `platform_conditionals` and `libc_only` always; `engine_boundary` (`org-office`, `org-host`) and `dependency_closure` (`agentic-org-web`) when their crate is affected |
+| `perf` | tests with a wall-clock budget, in the `perf` test group; left out of every other category and run serially, alone |
+
+`--category all` runs unit, integration, gates and then perf. `--dry-run` prints the selected
+packages and the exact commands without running them, and `--help` lists the other options.
+UI changes print the UI checks below; `--category ui` runs them. For `unit` and `integration`
+the script asks Gortex, when it is installed and answers within 5 seconds
+(`AFFECTED_TESTS_GORTEX_TIMEOUT`), which tests cover the changed symbols, and runs only those
+when every changed Rust file has changed symbols that all map to tests; otherwise (a non-Rust
+change, an unmapped symbol, a slow or stale index), or with `--no-gortex`, it runs every test
+of the selected packages. A new test with a wall-clock budget joins the `perf` filterset in
+`.config/nextest.toml` (all of its copies; `scripts/test-affected-tests.sh` checks that they
+match). `scripts/test-affected-tests.sh` runs the script's self-test.
 
 CI runs the same workspace Clippy and tests on macOS and Linux, with no package
 excluded (`.github/workflows/ci.yml`). On Linux the host starts office workers since
 increment X2 of the implementation plan (`backlog/docs/doc-5 - v1-Implementation-Plan.md` in parent `agentic-org-project`), keeps a
 release build's secrets in a checked directory since X3 and confines the web process
-since X4; the systemd service and the container follow in X5. `agentic-org serve` and
+since X4; the systemd service and container landed in X5. `agentic-org serve` and
 `setup` refuse to run as root, so run the tests as an ordinary user. A development
 host admits a worker executable that its group can write only when that group is the
 user's own private group (the default of an Ubuntu account with a umask of `002`);
 the integration tests copy the programs they start into a private folder.
 
-Install `cargo-deny` 0.20.2 and Gitleaks 8.30.1, for example through Homebrew.
+Install `cargo-deny` 0.20.2, `cargo-nextest` 0.9.152 and Gitleaks 8.30.1, for example through
+Homebrew.
 CI pins the cargo-deny action by commit and verifies the Gitleaks binary checksum.
 `deny.toml` checks advisories, licenses, wildcard dependencies and dependency
 sources for the supported macOS and Linux targets. Workspace path dependencies
@@ -69,6 +110,73 @@ and above, including development dependencies. Four low-severity findings in the
 existing SvelteKit/cookie/deepmerge dependency graph remain visible in the full
 report. The scoped minimatch override patches GHSA-g3hv-75wg-m249 without replacing the
 older minimatch 3 API used by other tools.
+
+## Scheduled full test run
+
+The whole workspace suite runs only here, about every 5 hours (owner, 2026-12-02), and each
+failing test becomes a Backlog bug. Engineers and agents run only the affected tests above;
+nobody runs `cargo test --workspace` by hand unless the owner asks.
+
+`scripts/scheduled-full-tests.sh` runs on a dedicated clean checkout of `v1` (default
+`$ORG_PROJECT_ROOT/repos/agentic-org`; `ORG_PROJECT_ROOT` defaults to
+`~/projects/agentic-org`). It:
+
+- takes a lock and skips the run when the previous one is still going;
+- fetches `origin/v1` and fast-forwards the checkout, refusing one that is dirty or not on `v1`;
+- builds in its own target directory, so it never contends with a development checkout's;
+- runs every test except `perf` with nextest (`--profile scheduled`, no fail-fast), then the
+  doctests, then the `perf` tests serially (`--profile scheduled-perf`); a test still running
+  after 10 minutes is killed;
+- writes JUnit reports, logs and `summary.json` to
+  `~/.local/state/agentic-org/full-tests/runs/<UTC timestamp>/` and keeps the newest 20 runs
+  (`--keep`);
+- files bugs from the parent repository's Backlog (`$ORG_PROJECT_ROOT`, on `main`): one bug per
+  failing test, of type `bug`, labelled `test-failure` and the crate (and `perf` for a
+  performance-budget test), with the `v1` commit, a redacted failure excerpt of at most 2 KB,
+  the log folder and the acceptance criterion "The test passes on v1, or is fixed or removed
+  with a reason". A `Full-test key` line in the description identifies the test (a doctest
+  without its line number): while its bug is open, a failure appends a note to it instead of
+  filing another, at most once a day or when the test fails again after passing, and a pass
+  appends one note saying so. The script never closes a bug.
+
+It exits non-zero only for an infrastructure error (checkout, build, Backlog). `--dry-run`
+prints the commands; with `--junit`, `--perf-junit` or `--doctest-log` result files it also
+prints the bugs it would create or update, without changing Backlog.
+`scripts/test-scheduled-full-tests.sh` runs its self-test against a fake `backlog` CLI.
+
+Install the schedule on macOS (launchd, every 18,000 seconds):
+
+```sh
+mkdir -p ~/.local/state/agentic-org/full-tests ~/Library/LaunchAgents
+sed -e "s|@HOME@|$HOME|g" -e "s|@PATH@|$PATH|g" \
+  scripts/launchd/com.agenticorg.full-tests.plist >~/Library/LaunchAgents/com.agenticorg.full-tests.plist
+launchctl bootstrap "gui/$(id -u)" ~/Library/LaunchAgents/com.agenticorg.full-tests.plist
+launchctl kickstart "gui/$(id -u)/com.agenticorg.full-tests"   # optional: run once now
+# Uninstall:
+launchctl bootout "gui/$(id -u)/com.agenticorg.full-tests"
+rm ~/Library/LaunchAgents/com.agenticorg.full-tests.plist
+```
+
+Run the `sed` from a shell whose `PATH` reaches `cargo`, `cargo-nextest`, `git`, `python3`,
+`node` and `backlog`: launchd starts jobs with a minimal `PATH`. Output goes to
+`~/.local/state/agentic-org/full-tests/launchd.log`.
+
+On Linux (a systemd user timer, 15 minutes after boot and then every 5 hours):
+
+```sh
+mkdir -p ~/.config/systemd/user
+cp scripts/systemd/agentic-org-full-tests.service scripts/systemd/agentic-org-full-tests.timer \
+  ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now agentic-org-full-tests.timer
+# Uninstall:
+systemctl --user disable --now agentic-org-full-tests.timer
+rm ~/.config/systemd/user/agentic-org-full-tests.{service,timer}
+systemctl --user daemon-reload
+```
+
+Edit the service's `PATH` when the tools live elsewhere; `journalctl --user -u
+agentic-org-full-tests` shows its output.
 
 ## Cargo target directories and disk use
 
@@ -152,7 +260,7 @@ the `unsafe` block explaining why its preconditions hold. Use a narrowly scoped
 `#[expect(lint_name, reason = "...")]` for unconditional exceptions (or
 `allow(..., reason = "...")` when a lint fires only on a subset of
 targets/profiles), and remove expectations when they no longer apply.
-`crates/org-platform/tests/rust_hygiene.rs` (run in workspace tests) enforces
+`crates/org-platform/tests/rust_hygiene.rs` (one of the required `org-platform` gates) enforces
 cross-platform `allow` reasons, `write_volatile` confinement and unsafe
 confinement (a missing `forbid` or any `unsafe` outside the platform crates
 beyond its exact, shrink-only `ALLOWED_UNSAFE` entries fails) via
@@ -222,5 +330,7 @@ unavailable. Browser-agent snapshots and local
 session state belong in ignored `.playwright-cli/` or `.playwright/` directories.
 Newly installed skills are available to an agent from its next turn.
 
-`cargo-nextest` is optional for local test selection and reporting. It does not
-replace the repository's required `cargo test --workspace` gate.
+`cargo-nextest` runs the test categories: `scripts/affected-tests.sh` selects the affected
+packages and runs the categories' nextest profiles from `.config/nextest.toml` (see
+[Required local checks](#required-local-checks)). The whole-workspace suite is not a
+per-change check; it runs only on the [schedule](#scheduled-full-test-run).

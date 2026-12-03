@@ -50,7 +50,6 @@ fn agent(n: &str, name: &str, handle: &str, status: AgentStatus) -> Member {
             runtime: AgentRuntime::ClaudeCode,
             model: None,
             run_mode: None,
-            schedule: None,
             home: None,
             messaging_name: handle.into(),
             status,
@@ -399,12 +398,7 @@ fn active_agents_without_a_live_run_are_available_and_paused_agents_are_paused()
         (presence("PIXEL"), presence("ANA"), presence("OWNER"))
     };
     // ADR-0028 (AVAIL-4): active agents with no live run show Available regardless of run_mode.
-    for mode in [
-        Some(RunMode::OnCall),
-        Some(RunMode::Scheduled),
-        Some(RunMode::AlwaysOn),
-        None,
-    ] {
+    for mode in [Some(RunMode::OnCall), Some(RunMode::AlwaysOn), None] {
         assert_eq!(
             presence_with(&mut snapshot, mode),
             (
@@ -580,6 +574,7 @@ fn two_members_with_one_handle_fail_closed_instead_of_picking_one() {
         .members
         .push(agent("TWIN", "Pixel twin", "PIXEL", AgentStatus::Active));
     assert_eq!(resolve_member(&snapshot, "pixel"), Err(AmbiguousHandle));
+    assert_eq!(resolve_member(&snapshot, "@pixel"), Err(AmbiguousHandle));
     // Their ids still name them, and `who` says it cannot answer rather than guess.
     assert!(resolve_member(&snapshot, &id("TWIN")).unwrap().is_some());
     let got = who(

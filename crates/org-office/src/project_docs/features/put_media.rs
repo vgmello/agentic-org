@@ -15,7 +15,7 @@ use crate::attachments::media::{self, MediaType};
 use crate::organization::records::time_text;
 use crate::project_docs::access::{authorize, refused, Denied, DocsAccess};
 use crate::project_docs::paths::{MediaFile, MEDIA_EXTENSIONS};
-use crate::project_docs::ports::ProjectDocsRead;
+use crate::project_docs::ports::{ProjectDocsAccessRead, ProjectDocsRead};
 use crate::project_docs::records::{media_type_of, MediaKind, MEDIA_RECORD_MAX_BYTES};
 
 /// An asset checked and sanitized, ready to be decided on.
@@ -93,7 +93,7 @@ pub fn prepare(params: &DocsPutMediaParams) -> Result<PreparedMedia, Denied> {
 }
 
 /// Decides `docs.put_media` for `caller` on `view`; `id` is a new asset's ID.
-pub fn decide<R: ProjectDocsRead>(
+pub fn decide<R: ProjectDocsRead + ProjectDocsAccessRead>(
     view: &R,
     now: Timestamp,
     caller: &str,

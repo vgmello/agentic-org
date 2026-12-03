@@ -18,13 +18,16 @@
 	import { Resource } from '$lib/components/resource.svelte';
 	import { pageTitle } from '$lib/nav';
 	import { toAppError } from '$lib/proto';
-	import { offboardAgent, removePerson, setAgentStatus } from '$lib/modules/organization/actions';
+	import { removePerson } from '$lib/modules/organization/actions';
+	import { agentLifecycle } from '$lib/modules/organization/agent-lifecycle-api';
 	import { offboardSummary } from '$lib/modules/organization/agents';
 	import { orgApi } from '$lib/modules/organization/api';
 	import { removePersonSummary } from '$lib/modules/organization/people-edit';
 	import { sessionFor } from '$lib/modules/organization/session';
 	import type { OrgSnapshot } from '$lib/proto';
+	import { memberPresence } from '$lib/platform/auth/presence-api';
 	import { membersApi } from '../../api';
+	import { livePresence } from '../../present';
 	import type { MemberProfile, RunNowResult } from '../../types';
 	import { runNowNotice } from '../run-now/outcome';
 	import { setProfileContext, type ProfileAction } from './context.svelte';
@@ -56,12 +59,15 @@
 	// Every read of the profile is numbered, so an older answer arriving late never replaces a newer one (the page's
 	// load and reloads, the pending-turn checks and Run now's answer).
 	const reads = new LatestRead();
+	const kindOf = () => snapshot.members.find((m) => m.id === memberId)?.kind;
 	const profile: Resource<MemberProfile | null> = new Resource(async () => {
 		const n = reads.start();
-		const value = await membersApi.profile(organizationId, memberId).catch((e) => {
-			if (toAppError(e).code === 'not_found') return null;
-			throw e;
-		});
+		const value = await membersApi
+			.profile(organizationId, memberId, undefined, kindOf())
+			.catch((e) => {
+				if (toAppError(e).code === 'not_found') return null;
+				throw e;
+			});
 		// Superseded: keep showing the newer profile.
 		return reads.accept(n) ? value : (profile.data ?? value);
 	});
@@ -155,7 +161,7 @@
 	async function checkPending() {
 		const n = reads.start();
 		try {
-			const value = await membersApi.profile(organizationId, memberId);
+			const value = await membersApi.profile(organizationId, memberId, undefined, kindOf());
 			refreshFailed = false;
 			if (reads.accept(n)) {
 				profile.data = value;
@@ -234,7 +240,7 @@
 		const p = profile.data;
 		if (!p) return;
 		try {
-			await setAgentStatus(session, p.id, 'active', record?.version);
+			await agentLifecycle.setPaused(organizationId, p.id, false, record?.version);
 			const other = (p.supervision?.holds ?? []).filter((h) => !/manual/i.test(h));
 			if (other.length)
 				toast.warning(`Resumed ${p.name}, but it still can't start.`, {
@@ -267,9 +273,9 @@
 	async function pause() {
 		const p = profile.data;
 		if (!p) return;
-		await setAgentStatus(session, p.id, 'paused', shown.version).catch((e) =>
-			refreshOnConflict(e, p.name)
-		);
+		await agentLifecycle
+			.setPaused(organizationId, p.id, true, shown.version)
+			.catch((e) => refreshOnConflict(e, p.name));
 		toast.success(`Pause requested for ${p.name}. Stop pending until the office confirms it.`);
 		reloadOnClose = true;
 	}
@@ -277,7 +283,9 @@
 	async function offboard() {
 		const p = profile.data;
 		if (!p) return;
-		await offboardAgent(session, p.id, shown.version).catch((e) => refreshOnConflict(e, p.name));
+		await agentLifecycle
+			.offboard(organizationId, p.id, shown.version)
+			.catch((e) => refreshOnConflict(e, p.name));
 		toast.success(`Offboarded ${p.name}. The record and handle stay.`);
 		reloadOnClose = true;
 	}
@@ -337,7 +345,11 @@
 			>
 		{/snippet}
 		{#snippet children(found)}
-			{@const p = found!}
+			{@const p = livePresence(
+				found!,
+				memberPresence.words(organizationId),
+				memberPresence.tasks(organizationId)
+			)}
 			<ProfileHeader
 				profile={p}
 				{record}

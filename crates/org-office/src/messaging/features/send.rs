@@ -76,10 +76,7 @@ fn validate_send_sizes(params: &ChatSendParams) -> Result<(), Refusal> {
 }
 
 fn validate_chat_send_inputs(params: &ChatSendParams) -> Result<MessagePriority, Refusal> {
-    if json_string_len(&params.id) > MAX_ID_BYTES
-        || (org_proto::uuid_v7_time_ms(&params.id).is_none()
-            && org_proto::ulid_time_ms(&params.id).is_none())
-    {
+    if json_string_len(&params.id) > MAX_ID_BYTES || !org_proto::is_uuid_v7(&params.id) {
         return Err(refusal(
             ErrorCode::InvalidRequest,
             "message id must be a canonical lowercase UUIDv7",
@@ -128,8 +125,8 @@ fn check_chat_send_replay(
     priority: MessagePriority,
     now_utc: &str,
 ) -> Result<Option<(Change, ChatSendCommitted)>, Refusal> {
-    let Some(existing) = read
-        .message(&params.id)
+    let Some((existing, local_seq)) = read
+        .message_with_local_seq(&params.id)
         .map_err(|_| refusal(ErrorCode::StorageError, "failed to read message"))?
     else {
         return Ok(None);
@@ -173,10 +170,6 @@ fn check_chat_send_replay(
         .thread_root_id
         .clone()
         .unwrap_or_else(|| existing.id.clone());
-    let local_seq = read
-        .message_local_seq(&existing.id)
-        .map_err(|_| refusal(ErrorCode::StorageError, "failed to read local_seq"))?
-        .unwrap_or(existing.origin_sequence);
     let conversation_kind = read
         .conversation(&existing.conversation_id)
         .ok()
@@ -189,7 +182,7 @@ fn check_chat_send_replay(
                 id: existing.id.clone(),
                 conversation_id: existing.conversation_id.as_str().to_owned(),
                 thread_id,
-                local_seq,
+                local_seq: local_seq.unwrap_or(existing.origin_sequence),
                 origin_seq: existing.origin_sequence,
                 mentions: scan.resolved,
                 unmatched_mentions: scan.unmatched,
@@ -367,7 +360,7 @@ fn build_send_commit_change(
         change = change.put(conv_path, encoded);
     }
     change = change.create(
-        records::message_path(&conv.id, &record.id),
+        records::message_path(&conv.id, &record.id)?,
         records::encode_json(&record),
     );
     let reasons = collect_recipient_reasons(

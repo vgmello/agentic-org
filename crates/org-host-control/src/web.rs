@@ -212,17 +212,48 @@ impl<'de> Deserialize<'de> for WebReadyForSecrets {
 pub enum WebFd {
     /// The gateway's end of its transfer socket (receive-only: the host shut down its write side).
     Transfer,
-    /// The browser listener the host bound from the instance configuration.
+    /// The primary browser listener the host bound from the instance configuration.
     Listener,
+    /// Optional confined HTTP `:80` redirect listener (`127.0.0.2:80` -> `308` HTTPS).
+    HttpRedirect,
+    /// Optional confined legacy Tier-1 redirect listener (`127.0.0.1:<port>` -> `302` HTTPS).
+    LegacyRedirect,
 }
 
-/// The host's answer to [`WebReadyForSecrets`]: `{"v": 1, "fds": ["transfer", "listener"]}`.
-/// It carries no key (the gateway's TLS pair comes from `tls.fetch`); it names the two
-/// descriptors the following `sendmsg` carries, in order. Any other list is refused.
+/// The host's answer to [`WebReadyForSecrets`]: names the descriptors the following `sendmsg`
+/// carries, in order (`["transfer", "listener", ...]`), with optional confined redirect listeners
+/// appended strictly in `[http_redirect, legacy_redirect]` order. Carries no key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct WebHandoff;
+pub struct WebHandoff {
+    pub http_redirect: bool,
+    pub legacy_redirect: bool,
+}
 
-/// The descriptors a [`WebHandoff`] names, in order.
+impl WebHandoff {
+    /// Minimal handoff with only the transfer socket and primary browser listener.
+    pub const fn basic() -> Self {
+        Self {
+            http_redirect: false,
+            legacy_redirect: false,
+        }
+    }
+
+    /// The descriptors this handoff names, in exact `SCM_RIGHTS` arrival order.
+    pub fn fds(&self) -> Vec<WebFd> {
+        let mut fds = Vec::with_capacity(4);
+        fds.push(WebFd::Transfer);
+        fds.push(WebFd::Listener);
+        if self.http_redirect {
+            fds.push(WebFd::HttpRedirect);
+        }
+        if self.legacy_redirect {
+            fds.push(WebFd::LegacyRedirect);
+        }
+        fds
+    }
+}
+
+/// The required prefix descriptors every [`WebHandoff`] names, in order.
 pub const WEB_HANDOFF_FDS: [WebFd; 2] = [WebFd::Transfer, WebFd::Listener];
 
 #[derive(Serialize, Deserialize)]
@@ -236,7 +267,7 @@ impl Serialize for WebHandoff {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         HandoffWire {
             v: API_VERSION,
-            fds: WEB_HANDOFF_FDS.to_vec(),
+            fds: self.fds(),
         }
         .serialize(s)
     }
@@ -246,12 +277,23 @@ impl<'de> Deserialize<'de> for WebHandoff {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         let wire = HandoffWire::deserialize(d)?;
         check_version::<D>(wire.v)?;
-        if wire.fds != WEB_HANDOFF_FDS {
-            return Err(serde::de::Error::custom(
-                "the gateway handoff must name the transfer socket, then the listener",
-            ));
-        }
-        Ok(WebHandoff)
+        let (http_redirect, legacy_redirect) = match wire.fds.as_slice() {
+            [WebFd::Transfer, WebFd::Listener] => (false, false),
+            [WebFd::Transfer, WebFd::Listener, WebFd::HttpRedirect] => (true, false),
+            [WebFd::Transfer, WebFd::Listener, WebFd::LegacyRedirect] => (false, true),
+            [WebFd::Transfer, WebFd::Listener, WebFd::HttpRedirect, WebFd::LegacyRedirect] => {
+                (true, true)
+            }
+            _ => {
+                return Err(serde::de::Error::custom(
+                    "the gateway handoff must name transfer, listener, and optional redirect listeners in order",
+                ));
+            }
+        };
+        Ok(WebHandoff {
+            http_redirect,
+            legacy_redirect,
+        })
     }
 }
 

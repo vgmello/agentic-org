@@ -49,6 +49,7 @@ fn open_connection(path: &Path, flags: OpenFlags) -> rusqlite::Result<Connection
     let db = Connection::open_with_flags(path, flags | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
     db.busy_timeout(BUSY_WAIT)?;
     db.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true)?;
+    db.execute_batch("PRAGMA temp_store = MEMORY; PRAGMA cache_size = -16000;")?;
     register_rfc3339_ms(&db)?;
     Ok(db)
 }

@@ -7,7 +7,7 @@
 
 use std::env;
 use std::fmt;
-use std::io::Read as _;
+use std::io::{ErrorKind, Read as _};
 use std::path::{Path, PathBuf};
 
 use org_client::ClientError;
@@ -143,6 +143,11 @@ pub(crate) fn map_connect_error(error: ClientError, office_id: Option<&str>) -> 
             ErrorCode::NotFound,
             format!("Office `{target}` is not running or its socket was not found."),
             "Check that the office is active and AGENT_OS_OFFICE / AGENT_OS_SOCKET is correct.",
+        ),
+        ClientError::Io(error) if error.kind() == ErrorKind::PermissionDenied => Refusal::new(
+            ErrorCode::Unavailable,
+            "Permission denied while opening the bound office connection.",
+            "Ask the office operator to check the session sandbox and the permissions on the bound office socket.",
         ),
         other => map_client_error(other),
     }

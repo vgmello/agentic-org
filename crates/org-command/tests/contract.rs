@@ -314,7 +314,7 @@ fn a_line_that_cannot_be_read_is_refused_with_what_to_do() {
                 "--idempotency-key",
                 "not ok",
             ],
-            "letters, digits and hyphens",
+            "lowercase hyphenated UUIDv7",
         ),
         (
             &[
@@ -325,7 +325,7 @@ fn a_line_that_cannot_be_read_is_refused_with_what_to_do() {
                 "--idempotency-key",
                 &"k".repeat(65),
             ],
-            "letters, digits and hyphens",
+            "lowercase hyphenated UUIDv7",
         ),
         (
             &[

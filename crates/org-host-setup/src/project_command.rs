@@ -21,7 +21,7 @@ use org_proto::{
 
 use super::cli_session::{connect_cli_session, end_session, AskPassword, Target};
 use super::wire::registered;
-use org_host::cli_error::{office_refused, refused_by, HostCliError};
+use crate::cli_error::{office_refused, refused_by, HostCliError};
 use org_host::human::Wire;
 
 /// Help text for `agentic-org project`.
@@ -412,20 +412,12 @@ pub fn create(
     password: AskPassword<'_>,
     prompt_out: &mut dyn Write,
 ) -> Result<ProjectRecord, HostCliError> {
-    let project_id =
-        org_host::ids::uuid_v7().map_err(|e| format!("could not mint project id: {e}"))?;
     let command_id =
         org_host::ids::uuid_v7().map_err(|e| format!("could not mint command id: {e}"))?;
-    let create_team_id = if input.owner_team_id.is_none() {
-        Some(org_host::ids::uuid_v7().map_err(|e| format!("could not mint team id: {e}"))?)
-    } else {
-        None
-    };
     let (mut wire, session) = connect_cli_session(target, login, password, prompt_out)?;
     let answer = (|| -> Result<Result<ProjectRecord, ApiError>, HostCliError> {
         let mut office = OfficeSession::open(&mut wire, &session, input.org_id)?;
         let params = ProjectCreateParams {
-            project_id: project_id.clone(),
             name: input.name.to_owned(),
             key: None,
             description: None,
@@ -436,21 +428,15 @@ pub fn create(
             integration_branch: None,
             slug: input.slug.map(str::to_owned),
             owner_team_id: input.owner_team_id.map(str::to_owned),
-            create_team_id,
             parent_team_id: input.parent_team_id.map(str::to_owned),
             contributing_team_ids: Vec::new(),
             command_id,
         };
-        if let Err(error) = office.call::<ProjectCreate>(&mut wire, &session, &params)? {
-            return Ok(Err(error));
-        }
-        office.call::<ProjectInspect>(
-            &mut wire,
-            &session,
-            &ProjectInspectParams {
-                project: project_id.clone(),
-            },
-        )
+        let project = match office.call::<ProjectCreate>(&mut wire, &session, &params)? {
+            Ok(accepted) => accepted.id.ok_or("the office answered no project id")?,
+            Err(error) => return Ok(Err(error)),
+        };
+        office.call::<ProjectInspect>(&mut wire, &session, &ProjectInspectParams { project })
     })();
     end_session(&mut wire, &session);
     answer?.map_err(|error| office_refused("project create", &error))

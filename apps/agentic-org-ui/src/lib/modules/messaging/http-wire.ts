@@ -4,6 +4,7 @@ import {
 	type GatewayReply
 } from '$lib/platform/http/gateway-errors';
 import { asBool, asNum, asRec, asStr, asStrList, type Rec } from '$lib/platform/http/decode';
+import { chatThreadRootId } from '$lib/proto-chat';
 import { decodeMessageAttachments } from './http-wire-attachments';
 import {
 	ANNOUNCEMENT_REASONS,
@@ -361,13 +362,6 @@ function resolveAcceptance(raw: unknown): Pick<ChatMessage, 'accepted_by' | 'acc
 	return { accepted_by: by, accepted_at: asIso(acc.accepted_at ?? acc.at) };
 }
 
-function resolveThreadRoot(r: Rec, id: string): string | undefined {
-	const replyTo = asStr(r.reply_to);
-	if (replyTo) return replyTo;
-	const threadId = asStr(r.thread_id);
-	return threadId && threadId !== id ? threadId : undefined;
-}
-
 export function mapMessage(
 	raw: unknown,
 	fallbackConvId: string,
@@ -382,7 +376,7 @@ export function mapMessage(
 	const message: ChatMessage = {
 		id,
 		conversation_id: asStr(r.conversation_id) ?? fallbackConvId,
-		...optField('thread_root_id', resolveThreadRoot(r, id)),
+		...optField('thread_root_id', chatThreadRootId(r)),
 		...optField('also_in_channel', r.also_in_channel === true ? true : undefined),
 		from,
 		kind,

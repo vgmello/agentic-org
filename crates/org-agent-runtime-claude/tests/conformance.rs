@@ -288,20 +288,47 @@ fn plan_keeps_background_tasks_enabled_and_maps_private_config_dir() {
     ] {
         assert!(deny_rules.contains(&rule.as_str()), "missing {rule}");
     }
+}
 
-    // Low 1: --disallowedTools is still emitted when spec.tools is None.
-    let mut unrestricted_tools_spec = sample_spec();
-    unrestricted_tools_spec.tools = None;
-    let (plan_none, _) = runtime
-        .plan_session(&unrestricted_tools_spec, &ctx)
+fn flag_value<'a>(args: &'a [String], flag: &str) -> &'a str {
+    let pos = args.iter().position(|a| a == flag).expect(flag);
+    &args[pos + 1]
+}
+
+/// `TASK-333.34`: a spec without its own tool list gets the runtime-neutral default allowlist
+/// and nothing else, plus the risky-tool denial as defence in depth.
+#[test]
+fn default_session_offers_exactly_the_allowlist() {
+    let mut spec = sample_spec();
+    spec.tools = None;
+    let (plan, _) = ClaudeRuntime::new()
+        .plan_session(&spec, &sample_ctx())
         .expect("plan_session with tools=None");
-    let dis_pos = plan_none
-        .args
-        .iter()
-        .position(|a| a == "--disallowedTools")
-        .expect("--disallowedTools must be emitted even when spec.tools is None");
-    assert!(plan_none.args[dis_pos + 1].contains("WebFetch"));
-    assert!(plan_none.args[dis_pos + 1].contains("CronCreate"));
+    assert_eq!(
+        flag_value(&plan.args, "--tools"),
+        "Bash,Read,Edit,Write,MultiEdit,Glob,Grep,Task,Agent"
+    );
+    let disallowed = flag_value(&plan.args, "--disallowedTools");
+    assert!(disallowed.contains("WebFetch") && disallowed.contains("CronCreate"));
+    // ADR-0025 decision 11: no messaging between sessions.
+    assert!(disallowed.split(',').any(|t| t == "SendMessage"));
+}
+
+#[test]
+fn default_session_does_not_offer_workflow() {
+    let mut spec = sample_spec();
+    spec.tools = None;
+    let (plan, _) = ClaudeRuntime::new()
+        .plan_session(&spec, &sample_ctx())
+        .unwrap();
+    for name in ["Workflow", "AskUserQuestion", "EnterPlanMode", "WebSearch"] {
+        assert!(
+            !flag_value(&plan.args, "--tools")
+                .split(',')
+                .any(|t| t == name),
+            "{name} offered"
+        );
+    }
 }
 
 /// Every path inside a Claude rule such as `Edit(//dir/**)`, or the bare entry itself.
@@ -740,12 +767,12 @@ fn parses_version_and_auth_probes_and_prepares_via_org_supervise() {
 
     let ver = runtime.parse_probe(
         Probe::Version,
-        &ProbeOutput::new(b"2.1.311 (Claude Code)\n".to_vec(), vec![], Some(0)),
+        &ProbeOutput::new(b"2.1.330 (Claude Code)\n".to_vec(), vec![], Some(0)),
     );
     assert_eq!(
         ver,
         ProbeResult::Version {
-            raw: "2.1.311 (Claude Code)".to_owned(),
+            raw: "2.1.330 (Claude Code)".to_owned(),
             in_tested_range: Some(true),
         }
     );
@@ -1186,6 +1213,12 @@ fn live_smoke_initialize_handshake_with_real_claude() {
     }
 
     let mut spec = sample_spec();
+    // Opt-in: exercise an office-enforced mode live (`plan` or `acceptEdits`).
+    match std::env::var("ORG_LIVE_SMOKE_PERMISSION_MODE").as_deref() {
+        Ok("plan") => spec.permission_mode = PermissionMode::Plan,
+        Ok("acceptEdits") => spec.permission_mode = PermissionMode::AcceptEdits,
+        _ => {}
+    }
     spec.mcp_servers.clear();
     spec.workspace = sp(ws.to_str().unwrap());
     spec.read_only_dirs.clear();
@@ -2014,14 +2047,14 @@ fn capability_translation_covers_presets_rules_init_and_approvals() {
     );
     let _ = auto_session.start(now_matrix);
     let auto_ready = auto_session.on_line(
-        br#"{"type":"control_response","response":{"subtype":"success","request_id":"host-1","response":{"agents":["ac-dev-ada"],"current_permission_mode":"acceptEdits","pid":44}}}"#,
+        br#"{"type":"control_response","response":{"subtype":"success","request_id":"host-1","response":{"agents":["ac-dev-ada"],"current_permission_mode":"default","pid":44}}}"#,
         now_matrix,
     );
     assert!(auto_ready
         .iter()
         .any(|o| matches!(o, Output::Event(SessionEvent::Ready { .. }))));
     let auto_init = auto_session.on_line(
-        br#"{"type":"system","subtype":"init","session_id":"00000000-0000-0000-0000-000000000001","permissionMode":"acceptEdits","tools":["Read","Glob","Grep","Edit","Write","Bash"]}"#,
+        br#"{"type":"system","subtype":"init","session_id":"00000000-0000-0000-0000-000000000001","permissionMode":"default","tools":["Read","Glob","Grep","Edit","Write","Bash"]}"#,
         now_matrix,
     );
     assert!(!auto_init.iter().any(|o| matches!(o, Output::CloseStdin)));
@@ -2039,11 +2072,11 @@ fn capability_translation_covers_presets_rules_init_and_approvals() {
     let now = Instant::now();
     let _ = session.start(now);
     let _ = session.on_line(
-        br#"{"type":"control_response","response":{"subtype":"success","request_id":"host-1","response":{"agents":["ac-dev-ada"],"current_permission_mode":"plan","pid":42}}}"#,
+        br#"{"type":"control_response","response":{"subtype":"success","request_id":"host-1","response":{"agents":["ac-dev-ada"],"current_permission_mode":"default","pid":42}}}"#,
         now,
     );
     let ok_init = session.on_line(
-        br#"{"type":"system","subtype":"init","session_id":"00000000-0000-0000-0000-000000000001","permissionMode":"plan","tools":["Read","Glob","Grep","Bash"]}"#,
+        br#"{"type":"system","subtype":"init","session_id":"00000000-0000-0000-0000-000000000001","permissionMode":"default","tools":["Read","Glob","Grep","Bash"]}"#,
         now,
     );
     assert!(!ok_init.iter().any(|o| matches!(o, Output::CloseStdin)));
@@ -2077,7 +2110,7 @@ fn capability_translation_covers_presets_rules_init_and_approvals() {
 
     // Exposing Edit in ReadOnly fast-stops.
     let bad_init = session.on_line(
-        br#"{"type":"system","subtype":"init","session_id":"00000000-0000-0000-0000-000000000001","permissionMode":"plan","tools":["Read","Edit"]}"#,
+        br#"{"type":"system","subtype":"init","session_id":"00000000-0000-0000-0000-000000000001","permissionMode":"default","tools":["Read","Edit"]}"#,
         now,
     );
     assert!(bad_init.iter().any(|o| matches!(o, Output::CloseStdin)));
@@ -2516,4 +2549,79 @@ fn claude_emits_capped_inline_base64_image_blocks_and_read_only_dir_denies() {
     };
     let frame2: serde_json::Value = serde_json::from_slice(line2.as_bytes()).unwrap();
     assert_eq!(frame2["message"]["content"], "text fallback");
+}
+
+/// Claude forces `default` mode under `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB`, so a Plan session
+/// launches in `default` with the scrub kept on and the edit tools disallowed by the office.
+#[test]
+fn plan_mode_launches_in_default_with_scrub_and_disallows_edit_tools() {
+    let mut spec = sample_spec();
+    spec.permission_mode = PermissionMode::Plan;
+    let (plan, _session) = ClaudeRuntime::new()
+        .plan_session(&spec, &sample_ctx())
+        .unwrap();
+    assert!(plan
+        .env_add
+        .iter()
+        .any(|(k, v)| k.as_str() == "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB" && v == "1"));
+    let flag = |name: &str| {
+        let at = plan.args.iter().position(|a| a == name).expect(name);
+        plan.args[at + 1].clone()
+    };
+    assert_eq!(flag("--permission-mode"), "default");
+    let disallowed = flag("--disallowedTools");
+    for tool in ["Edit", "Write", "MultiEdit", "NotebookEdit"] {
+        assert!(
+            disallowed.split(',').any(|t| t == tool),
+            "{tool} must be disallowed in plan mode: {disallowed}"
+        );
+    }
+    assert!(!plan.args.iter().any(|a| a == "--allowedTools"));
+
+    // AcceptEdits pre-allows edits in the workspace only; a workspace path with glob or
+    // separator characters gets no pre-allow, so it can never match other folders.
+    spec.permission_mode = PermissionMode::AcceptEdits;
+    // Without deny lists Claude can't enforce, so AcceptEdits isn't narrowed to Ask.
+    spec.tools = None;
+    spec.policy.deny.clear();
+    spec.sandbox.deny_write.clear();
+    spec.sandbox.deny_read.clear();
+    let allowed = |spec: &SessionSpec| {
+        let (plan, _) = ClaudeRuntime::new()
+            .plan_session(spec, &sample_ctx())
+            .unwrap();
+        let at = plan.args.iter().position(|a| a == "--allowedTools")?;
+        Some(plan.args[at + 1].clone())
+    };
+    let ws = spec.workspace.as_str().to_owned();
+    assert!(allowed(&spec).unwrap().contains(&format!("Edit(/{ws}/**)")));
+    for bad in ["*", "?", "[x]", "{a,b}", " x", "\\x"] {
+        spec.workspace = sp(&format!("{ws}{bad}"));
+        assert_eq!(allowed(&spec), None, "workspace suffix {bad:?}");
+    }
+}
+
+/// An exit before the handshake of a resumed launch reports `ResumeFailed`, so the office starts
+/// fresh; a fresh launch's early exit stays `Other` (`TASK-333.35`).
+#[test]
+fn early_exit_of_resumed_launch_is_resume_failed() {
+    let runtime = ClaudeRuntime::new();
+    let spec = sample_spec();
+    let now = Instant::now();
+    let exit = ExitInfo {
+        code: Some(1),
+        signal: None,
+    };
+    let mut ctx = sample_ctx();
+    ctx.resume = ctx.new_session_id.take();
+    for (ctx, resumed) in [(ctx, true), (sample_ctx(), false)] {
+        let (_, mut session) = runtime.plan_session(&spec, &ctx).unwrap();
+        let _ = session.start(now);
+        let out = session.on_exit(exit, now);
+        assert!(out.iter().any(|o| match o {
+            Output::Event(SessionEvent::StartFailed { reason }) =>
+                matches!(reason, StartFailure::ResumeFailed { .. }) == resumed,
+            _ => false,
+        }));
+    }
 }

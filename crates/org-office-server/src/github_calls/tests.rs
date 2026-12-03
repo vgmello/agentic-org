@@ -154,22 +154,23 @@ fn hire_agent(
 
 fn seed_teams_and_agents(office: &Office, owner: &str) -> (String, String, String, String) {
     let root_team = office.org_snapshot().unwrap().teams[0].id.clone();
-    let team_a = uuid(10);
-    let team_b = uuid(11);
-    for (tid, name, cid) in [(&team_a, "Core", 12), (&team_b, "PrivateOther", 13)] {
+    let create = |name: &str, cid| {
         office
             .submit_org(
                 owner,
                 OrgCommand::TeamCreate(TeamCreateParams {
                     command_id: uuid(cid),
-                    team_id: tid.clone(),
                     name: name.into(),
                     owner_team_id: Some(root_team.clone()),
                 }),
             )
             .unwrap()
-            .unwrap();
-    }
+            .unwrap()
+            .id
+            .unwrap()
+    };
+    let team_a = create("Core", 12);
+    let team_b = create("PrivateOther", 13);
 
     let prof_id = uuid(21);
     let conn_req = Request::new::<ProviderConnectionCreate>(
@@ -202,18 +203,12 @@ fn seed_projects_and_repos(
     team_a: &str,
     team_b: &str,
 ) -> (String, String, String, String) {
-    let project_a = uuid(60);
-    let project_b = uuid(65);
-    for (pid, cid, name, slug, tid) in [
-        (&project_a, 61, "Core App", "core-app", team_a),
-        (&project_b, 66, "Secret Ops", "secret-ops", team_b),
-    ] {
+    let create = |cid, name: &str, slug: &str, tid: &str| {
         office
             .submit_org(
                 owner,
                 OrgCommand::ProjectCreate(ProjectCreateParams {
                     command_id: uuid(cid),
-                    project_id: pid.clone(),
                     name: name.into(),
                     key: None,
                     description: None,
@@ -224,14 +219,17 @@ fn seed_projects_and_repos(
                     integration_branch: None,
                     slug: Some(slug.into()),
                     owner_team_id: Some(tid.to_owned()),
-                    create_team_id: None,
                     parent_team_id: None,
                     contributing_team_ids: vec![],
                 }),
             )
             .unwrap()
-            .unwrap();
-    }
+            .unwrap()
+            .id
+            .unwrap()
+    };
+    let project_a = create(61, "Core App", "core-app", team_a);
+    let project_b = create(66, "Secret Ops", "secret-ops", team_b);
 
     let repo_a = uuid(70);
     let repo_b = uuid(75);

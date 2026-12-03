@@ -17,12 +17,34 @@ use super::{
     SqliteSnapshot, SqliteTx,
 };
 
+mod activity;
+mod details;
 mod files;
+mod history;
+pub(super) mod inbox;
+mod mailbox;
 mod mirror;
 mod read;
 mod resume;
 mod rows;
+pub(super) mod snoozed;
+#[cfg(test)]
+mod tests;
+mod unread;
+mod watcher;
 mod write;
+
+// Only round-tripped UTC deadlines enter indexed numeric ranges. Legacy timestamps
+// go through the exact time parser when checking eligibility.
+const CANONICAL_SNOOZE_MS: &str = "CASE
+    WHEN snoozed_until GLOB '[0-9][0-9][0-9][0-9]-*Z' THEN CASE
+        WHEN length(snoozed_until) = 20
+         AND strftime('%Y-%m-%dT%H:%M:%SZ', snoozed_until, '+0 seconds') = snoozed_until
+        THEN unixepoch(snoozed_until) * 1000
+        WHEN length(snoozed_until) = 24
+         AND strftime('%Y-%m-%dT%H:%M:%fZ', snoozed_until, '+0 seconds') = snoozed_until
+        THEN unixepoch(snoozed_until) * 1000 + CAST(substr(snoozed_until, 21, 3) AS INTEGER)
+    END END";
 
 /// Canonical messaging schema (`docs/design/organization-data/messaging-schema.sql`).
 const MESSAGING_CONTRACT: &str =
@@ -70,7 +92,79 @@ CREATE INDEX messaging_message_files_by_id ON message_attachments(organization_i
 CREATE INDEX messaging_answer_files_by_id ON message_answer_attachments(organization_id, id);
 ";
 
-const MESSAGING_ADAPTER_FORMAT: u32 = 2;
+// Increment when Rust-owned messaging schema definitions change.
+const MESSAGING_ADAPTER_FORMAT: u32 = 3;
+
+fn create_query_schema(db: &Connection) -> rusqlite::Result<()> {
+    db.execute_batch(
+        "CREATE TABLE messaging_history_order (
+          organization_id TEXT NOT NULL,
+          message_id TEXT NOT NULL,
+          conversation_id TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          local_seq INTEGER NOT NULL CHECK (local_seq >= 0),
+          wire_seq INTEGER NOT NULL CHECK (wire_seq > 0),
+          sender_employee_id TEXT NOT NULL,
+          thread_id TEXT NOT NULL,
+          top_level INTEGER NOT NULL DEFAULT 0,
+          has_image INTEGER NOT NULL DEFAULT 0 CHECK (has_image IN (0, 1)),
+          has_file INTEGER NOT NULL DEFAULT 0 CHECK (has_file IN (0, 1)),
+          owner_unread INTEGER NOT NULL DEFAULT 1 CHECK (owner_unread IN (0, 1)),
+          owner_unsnoozed INTEGER NOT NULL DEFAULT 1 CHECK (owner_unsnoozed IN (0, 1)),
+          PRIMARY KEY (organization_id, message_id),
+          FOREIGN KEY (organization_id, message_id) REFERENCES messages(organization_id, id)
+            ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED
+        ) STRICT;
+        CREATE INDEX messaging_history_by_conversation
+          ON messaging_history_order
+             (organization_id, conversation_id, created_at, local_seq, message_id, sender_employee_id, wire_seq);
+        CREATE INDEX messaging_history_by_wire_sequence
+          ON messaging_history_order(organization_id, wire_seq, message_id);
+        CREATE INDEX messaging_conversation_by_wire_sequence
+          ON messaging_history_order(organization_id, conversation_id, wire_seq, message_id);
+        CREATE INDEX messaging_mailbox_by_thread
+          ON messaging_history_order(organization_id, thread_id, wire_seq, message_id);
+        CREATE INDEX messaging_history_by_thread
+          ON messaging_history_order(organization_id, conversation_id, thread_id, created_at, local_seq, message_id, wire_seq);",
+    )?;
+    for event in ["INSERT", "UPDATE"] {
+        db.execute_batch(&format!(
+            "CREATE TRIGGER messaging_history_meta_{event} AFTER {event} ON messaging_local_meta
+             BEGIN
+               INSERT INTO messaging_history_order
+                   (organization_id, message_id, conversation_id, created_at, local_seq, wire_seq, sender_employee_id, thread_id)
+               SELECT m.organization_id, m.id, m.conversation_id, m.created_at, NEW.local_seq,
+                      NEW.local_seq, COALESCE(m.sender_employee_id, ''), COALESCE(m.thread_root_id, m.id)
+                 FROM messages m WHERE m.organization_id = NEW.organization_id AND m.id = NEW.message_id
+               ON CONFLICT (organization_id, message_id) DO UPDATE SET
+                 conversation_id = excluded.conversation_id, created_at = excluded.created_at,
+                 local_seq = excluded.local_seq, wire_seq = excluded.wire_seq,
+                 sender_employee_id = excluded.sender_employee_id, thread_id = excluded.thread_id;
+             END;"
+        ))?;
+    }
+    history::install_attachment_flags(db)?;
+    activity::install_counts(db)?;
+    inbox::install_read_request_deliveries(db)?;
+    inbox::install_notification_indexes(db)?;
+    inbox::install_recipient_order(db)?;
+    history::install_wire_blocks(db)?;
+    watcher::install_origin_order(db)?;
+    mailbox::install_participant_order(db)?;
+    history::install_sender_order(db)?;
+    history::install_sender_facet_order(db)?;
+    watcher::install_context_blocks(db)?;
+    unread::install_deadlines(db)?;
+    snoozed::install(db)?;
+    mailbox::install_owner_order(db)
+}
+
+pub(super) fn begin_write(db: &Connection) -> rusqlite::Result<()> {
+    // Composite and derived references declare deferral. The mirror helpers
+    // insert the organization before any child with an immediate reference.
+    // Setting the transaction pragma would invalidate cached statements.
+    db.execute_batch("BEGIN IMMEDIATE")
+}
 
 pub(super) fn messaging_db_path(office_db_path: &Path) -> PathBuf {
     let dir = office_db_path
@@ -85,15 +179,16 @@ fn messaging_search() -> &'static str {
 }
 
 pub(super) fn messaging_schema_digest() -> String {
+    let contract = MESSAGING_CONTRACT;
     let fmt = MESSAGING_ADAPTER_FORMAT.to_be_bytes();
-    let len1 = (MESSAGING_CONTRACT.len() as u64).to_be_bytes();
+    let len1 = (contract.len() as u64).to_be_bytes();
     let len2 = (MESSAGING_ADAPTER.len() as u64).to_be_bytes();
     let len3 = (messaging_search().len() as u64).to_be_bytes();
     Sha256::of_parts(&[
         b"messaging-adapter",
         &fmt,
         &len1,
-        MESSAGING_CONTRACT.as_bytes(),
+        contract.as_bytes(),
         &len2,
         MESSAGING_ADAPTER.as_bytes(),
         &len3,
@@ -102,13 +197,20 @@ pub(super) fn messaging_schema_digest() -> String {
     .to_hex()
 }
 
+pub(super) fn register_messaging_queries(db: &Connection) -> Result<(), EngineError> {
+    inbox::register_inbox_predicates(db)
+        .map_err(|error| failed(db, "registering messaging query functions", &error))
+}
+
 pub(super) fn create_messaging_schema(db: &Connection) -> Result<(), EngineError> {
+    register_messaging_queries(db)?;
     let digest = messaging_schema_digest();
     let create = || -> rusqlite::Result<()> {
         db.execute_batch("BEGIN IMMEDIATE")?;
         db.execute_batch(MESSAGING_CONTRACT)?;
         db.execute_batch(MESSAGING_ADAPTER)?;
         db.execute_batch(messaging_search())?;
+        create_query_schema(db)?;
         db.execute(
             "INSERT INTO messaging_schema (id, digest) VALUES (1, ?1)",
             [digest],
@@ -118,7 +220,7 @@ pub(super) fn create_messaging_schema(db: &Connection) -> Result<(), EngineError
     create().map_err(|error| failed(db, "creating the messaging schema", &error))
 }
 
-fn messaging_schema_matches(db: &Connection) -> Result<bool, EngineError> {
+fn messaging_projection_is_reusable(db: &Connection) -> Result<bool, EngineError> {
     let expected = messaging_schema_digest();
     let read = || -> rusqlite::Result<bool> {
         let count: i64 = db.query_row(
@@ -172,8 +274,9 @@ pub(super) fn open_messaging_writer(msg_path: &Path) -> Result<(Connection, bool
         .map_err(|e| refused("finding messaging.db", e))?;
     if present {
         match open_writer(msg_path) {
-            Ok(conn) if messaging_schema_matches(&conn)? => {
+            Ok(conn) if messaging_projection_is_reusable(&conn)? => {
                 protect_messaging_file(msg_path)?;
+                register_messaging_queries(&conn)?;
                 return Ok((conn, false));
             }
             Ok(conn) => {
@@ -216,7 +319,9 @@ pub(super) fn open_messaging_replacement(new_path: &Path) -> Result<Connection, 
 }
 
 pub(super) fn open_messaging_reader(msg_path: &Path) -> Result<Connection, EngineError> {
-    connect_reader(msg_path)
+    let db = connect_reader(msg_path)?;
+    register_messaging_queries(&db)?;
+    Ok(db)
 }
 
 pub(super) fn put_messaging_cursor(db: &Connection, cursor: &Cursor) -> Result<(), EngineError> {

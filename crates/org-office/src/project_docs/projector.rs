@@ -18,6 +18,7 @@ use super::ports::{ProjectDocsRead, ProjectDocsWrite};
 use super::records::{self, MEDIA_RECORD_MAX_BYTES};
 use crate::attachments::media::{sniff, MediaType};
 use crate::organization::records::Meta;
+use crate::projects::ports::ProjectsRead;
 
 /// Projects `state/projects/<id>/docs/**`.
 pub struct ProjectDocFiles;
@@ -41,7 +42,7 @@ fn check_blob(
 
 impl<E: Engine> Projector<E> for ProjectDocFiles
 where
-    E::Tx: ProjectDocsWrite,
+    E::Tx: ProjectDocsWrite + ProjectsRead,
 {
     fn owns(&self, path: &DurablePath) -> bool {
         paths::parse_durable(path).is_some()
@@ -112,7 +113,7 @@ fn check_attribution(
 }
 
 /// Holds one project's tree to what the office writes.
-fn validate_project<T: ProjectDocsRead + CoreRead>(
+fn validate_project<T: ProjectDocsRead + ProjectsRead + CoreRead>(
     tx: &T,
     project: &Id,
     employees: &BTreeSet<Id>,
@@ -176,7 +177,7 @@ fn validate_project<T: ProjectDocsRead + CoreRead>(
     Ok(())
 }
 
-fn validate<T: ProjectDocsRead + CoreRead>(tx: &T) -> Result<(), ProjectionError> {
+fn validate<T: ProjectDocsRead + ProjectsRead + CoreRead>(tx: &T) -> Result<(), ProjectionError> {
     let mut projects: BTreeSet<Id> = tx.projects()?.into_iter().map(|p| p.id).collect();
     projects.extend(tx.projects_with_docs()?);
     let employees: BTreeSet<Id> = tx.employees()?.into_iter().map(|e| e.id).collect();

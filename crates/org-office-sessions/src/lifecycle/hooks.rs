@@ -411,9 +411,11 @@ pub(super) fn commit_mid_turn_delivered(
     {
         let _guard = employee_locks.lock(emp_id);
         if let Ok(Some(mut queue)) = store.read_pending_wakes(emp_id) {
-            queue
-                .items
-                .retain(|i| !claimed.contains(i.item_id.as_str()));
+            let (taken, kept) = std::mem::take(&mut queue.items)
+                .into_iter()
+                .partition(|i| claimed.contains(i.item_id.as_str()));
+            queue.items = kept;
+            super::drain::note_turn_wakes(store, emp_id, taken);
             if queue.items.is_empty() && queue.seen_item_ids.is_empty() {
                 if store.clear_pending_wakes(emp_id).is_ok() {
                     set_waiting_messages_count(waiting_messages, emp_id, 0);
@@ -421,9 +423,7 @@ pub(super) fn commit_mid_turn_delivered(
             } else {
                 if queue.items.is_empty() {
                     // Retain `seen_item_ids` across mid-turn drain for `TASK-52` P7-#12 idempotency.
-                    queue.hold_reason = None;
-                    queue.held_since_ms = None;
-                    queue.retry_after_ms = None;
+                    queue.clear_hold();
                 }
                 queue.updated_at = rfc3339_now();
                 if store.write_pending_wakes_redacted(&queue, &refs).is_ok() {

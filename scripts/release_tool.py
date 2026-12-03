@@ -22,13 +22,36 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+from dataclasses import dataclass
 from pathlib import Path
 
-EXECUTABLES = ("agentic-org", "agentic-org-office", "agentic-org-web", "agent-os")
+
+@dataclass(frozen=True)
+class ReleaseExecutable:
+    # Cargo package and executable names match by repository contract.
+    name: str
+    macos_signing_id: str
+    host_entitlements: bool = False
+    pin_macos_identifier: bool = True
+
+
+# One release-tooling inventory for build selection, signing, and archive contents.
+RELEASE_EXECUTABLES = (
+    ReleaseExecutable(
+        "agentic-org", "com.vgmello.agentic-org.org-office-host", host_entitlements=True,
+    ),
+    ReleaseExecutable("agentic-org-office", "com.vgmello.agentic-org.office"),
+    ReleaseExecutable("agentic-org-web", "com.vgmello.agentic-org.web"),
+    # Preserve admission policy: agent-os is signed, but its identifier is not pinned.
+    ReleaseExecutable(
+        "agent-os", "com.vgmello.agentic-org.agent-os", pin_macos_identifier=False,
+    ),
+)
+EXECUTABLES = tuple(executable.name for executable in RELEASE_EXECUTABLES)
 MACOS_SIGNING_IDS = {
-    "agentic-org": "com.vgmello.agentic-org.org-office-host",
-    "agentic-org-office": "com.vgmello.agentic-org.office",
-    "agentic-org-web": "com.vgmello.agentic-org.web",
+    executable.name: executable.macos_signing_id
+    for executable in RELEASE_EXECUTABLES
+    if executable.pin_macos_identifier
 }
 RELEASE_FORMAT = "agentic-org-release-v1"
 POINTER_FORMAT = "agentic-org-release-pointer-v1"
@@ -50,6 +73,33 @@ MAX_EXECUTABLE_BYTES = 512 * 1024 * 1024
 MAX_UI_ASSET_BYTES = 64 * 1024 * 1024
 MAX_UI_BYTES = 64 * 1024 * 1024
 MAX_UI_ENTRIES = 4096
+
+
+def cmd_executables(_args: argparse.Namespace) -> int:
+    """Emit one executable/package name per line for shell build selection."""
+    print("\n".join(EXECUTABLES))
+    return 0
+
+
+def cmd_sign_macos(args: argparse.Namespace) -> int:
+    bin_dir = Path(args.bin_dir)
+    entitlements = Path(args.host_entitlements)
+    if not entitlements.is_file():
+        raise SystemExit(f"missing host entitlements file: {entitlements}")
+    for executable in RELEASE_EXECUTABLES:
+        path = bin_dir / executable.name
+        if not path.is_file():
+            raise SystemExit(f"missing required executable: {path}")
+    for executable in RELEASE_EXECUTABLES:
+        command = [
+            "codesign", "--force", "--options", "runtime", "--timestamp",
+            "--identifier", executable.macos_signing_id,
+        ]
+        if executable.host_entitlements:
+            command.extend(["--entitlements", str(entitlements)])
+        command.extend(["--sign", args.identity, str(bin_dir / executable.name)])
+        subprocess.run(command, check=True)
+    return 0
 
 
 def sha256_file(path: Path) -> str:
@@ -809,6 +859,15 @@ def cmd_pointer(args: argparse.Namespace) -> int:
 def main() -> int:
     parser = argparse.ArgumentParser(description="Agentic Org release signing & packaging tool")
     sub = parser.add_subparsers(dest="cmd", required=True)
+
+    p_exes = sub.add_parser("executables", help="List release executable/Cargo package names")
+    p_exes.set_defaults(func=cmd_executables)
+
+    p_sign = sub.add_parser("sign-macos", help="Sign the release executable inventory for macOS")
+    p_sign.add_argument("--bin-dir", required=True)
+    p_sign.add_argument("--identity", required=True)
+    p_sign.add_argument("--host-entitlements", required=True)
+    p_sign.set_defaults(func=cmd_sign_macos)
 
     p_key = sub.add_parser("keygen", help="Generate Ed25519 publisher key and trust registry")
     p_key.add_argument("--out-dir", required=True)

@@ -26,7 +26,7 @@ export interface OfficeInfo {
 	organization_id: string;
 	name: string;
 	role?: OfficeRole;
-	/** Where it runs, for display: "This Mac" or a machine name. */
+	/** Where it runs, for display: "This computer" or a machine name. */
 	host: string;
 	/** How to reach it from this machine, when it is on this machine. */
 	endpoint?: string;
@@ -38,7 +38,7 @@ export interface OfficeInfo {
 }
 
 /**
- * What the shell's live status feed sends (`office-status`): the whole list of this Mac's offices (when the feed
+ * What the shell's live status feed sends (`office-status`): the whole list of this computer's offices (when the feed
  * starts and after it reconnects), or one office's updated record (`office.status_changed`).
  */
 export type StatusUpdate =
@@ -53,7 +53,7 @@ export interface OfficeHello {
 export interface HelloResult {
 	api_version: number;
 	server_version: string;
-	/** The machine, for display: "This Mac". */
+	/** The machine, for display: "This computer". */
 	host: string;
 	/** Absent when this machine's host answers. */
 	office?: OfficeHello;
@@ -112,22 +112,31 @@ export const API_ERROR_CODES = [
 	'snapshot_required',
 	'expired',
 	'clock_skew',
-	'operation_reused',
 	'unknown_recipient',
 	'not_authorized',
 	'unavailable',
 	// The host is still starting (its startup discards are running): retry shortly.
 	'not_ready',
-	// org_proto::work (ada/proto-work-p1 @ 495ccff): the connection is not bound to a member; a write over the size limit;
-	// required checklist steps are not done.
-	'not_bound',
-	'too_large',
-	'checklist_incomplete',
-	'rate_limited',
 	'timeout',
+	// A write over the size limit; the connection is not bound to a member; required checklist
+	// steps are not done.
+	'too_large',
+	'not_bound',
+	'checklist_incomplete',
+	// `hello` offered no version the server speaks; it closes the connection.
+	'unsupported_version',
+	'operation_reused',
+	// A reserved organization create was cancelled or abandoned.
+	'cancelled',
+	'rate_limited',
 	// The protocol has the call; this office does not serve it yet. Not temporary: unlike
 	// `unavailable`, a retry against the same build answers the same.
 	'unsupported',
+	// A server-enforced mutation policy refused the write. Permanent: a retry answers the same.
+	'policy_violation',
+	'copilot_unavailable',
+	'copilot_failed',
+	'copilot_busy',
 	'unknown'
 ] as const;
 export type ApiErrorCode = (typeof API_ERROR_CODES)[number];
@@ -183,13 +192,7 @@ export type AgentRuntime = 'claude_code' | 'codex' | 'antigravity' | { other: st
 /** Whether the agent takes work. `unknown` is never read as working. */
 export type AgentStatus = 'active' | 'paused' | 'offboarded' | 'unknown';
 /** How an agent is run. Missing means a person starts it. */
-export type RunMode = 'always_on' | 'on_call' | 'scheduled' | 'unknown';
-
-/** When a scheduled agent runs. Both may be empty if a newer writer left them out. */
-export interface Schedule {
-	spec: string;
-	time_zone: string;
-}
+export type RunMode = 'always_on' | 'on_call' | 'unknown';
 
 /** Who an agent is and how it runs (`AgentProfile` in org-proto). Set for agents, absent for people. */
 export interface AgentProfile {
@@ -199,7 +202,6 @@ export interface AgentProfile {
 	runtime: AgentRuntime;
 	model?: string;
 	run_mode?: RunMode;
-	schedule?: Schedule;
 	/** An absolute path on the agent's office's machine, shown and never opened by the app. */
 	home?: string;
 	/** The handle agents address it by (`--to <handle>`). */
@@ -322,6 +324,10 @@ export interface CommandAccepted {
 	status: CommandStatus;
 	/** Set when `status` is `committed`. */
 	position?: Position;
+	/** The office-minted ID of the entity a create made. */
+	id?: string;
+	/** The owning team a project create made for it. */
+	owner_team_id?: string;
 }
 
 /** Everything the org chart needs, as of `position` (`org.snapshot`). */

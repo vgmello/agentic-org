@@ -1,15 +1,8 @@
 import type { AppError, Member, OrgSnapshot, Team } from '$lib/proto';
 import { unwrapGatewayResult, type GatewayReply } from '$lib/platform/http/gateway-errors';
 import type { OrganizationView } from '$lib/platform/organizations/readers';
-import type {
-	EmployeeStatus,
-	MemberRow,
-	Placement,
-	SignInLink,
-	TeamRef,
-	Turn,
-	TurnState
-} from './types';
+import { decodeAgentBlocker } from '$lib/platform/workspace/agent-blocker';
+import type { EmployeeStatus, MemberRow, Placement, SignInLink, TeamRef, Turn } from './types';
 
 export interface GatewayAccessEntry {
 	member_id: string;
@@ -109,26 +102,6 @@ export function mapMemberRow(
 	return row;
 }
 
-function decodeTurnState(raw: unknown): TurnState {
-	switch (typeof raw === 'string' ? raw.toLowerCase() : '') {
-		case 'running':
-		case 'active':
-			return 'running';
-		case 'succeeded':
-		case 'completed':
-		case 'idle':
-			return 'succeeded';
-		case 'failed':
-		case 'error':
-			return 'failed';
-		case 'cancelled':
-		case 'stopped':
-			return 'cancelled';
-		default:
-			return 'accepted';
-	}
-}
-
 function readOptString(value: unknown): string | undefined {
 	return typeof value === 'string' ? value : undefined;
 }
@@ -136,21 +109,27 @@ function readOptString(value: unknown): string | undefined {
 export function decodeSessionTurn(item: unknown): Turn | undefined {
 	if (!item || typeof item !== 'object') return undefined;
 	const r = item as Record<string, unknown>;
-	const id = readOptString(r.session_id) ?? readOptString(r.id);
+	const id = readOptString(r.session_id);
 	if (!id) return undefined;
-	const startedAt =
-		readOptString(r.started_at) ?? readOptString(r.created_at) ?? new Date(0).toISOString();
-	const endedAt = readOptString(r.ended_at);
-	const summary = readOptString(r.summary);
-	const failure = readOptString(r.error);
+	const startedAt = readOptString(r.started_at) ?? new Date(0).toISOString();
+	// A live session with a blocker is blocked (recovery_required for that kind); live without one is running;
+	// any session that is not live is past, ending at its transcript's last write. hasLog stays false: the
+	// transcript route exists in the web API, but `sessionFile` is unavailable over HTTP, so a link would dead-end.
+	const live = r.is_live === true;
+	const blocker = live ? decodeAgentBlocker(r.blocker) : undefined;
 	return {
 		id,
 		startedAt,
-		...(endedAt ? { endedAt } : {}),
+		...(live ? {} : { endedAt: readOptString(r.updated_at) ?? startedAt }),
 		startedBy: { kind: 'run' },
-		state: decodeTurnState(r.state ?? r.status),
-		...(summary ? { summary } : {}),
-		...(failure ? { failure } : {}),
+		state: !live
+			? 'ended'
+			: !blocker
+				? 'running'
+				: blocker.kind === 'recovery_required'
+					? 'recovery_required'
+					: 'blocked',
+		...(blocker ? { blocker } : {}),
 		attempts: [],
 		hasLog: false
 	};

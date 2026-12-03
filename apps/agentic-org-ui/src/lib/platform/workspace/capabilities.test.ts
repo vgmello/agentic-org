@@ -24,6 +24,8 @@ describe('production shell capabilities', () => {
 			'/insights',
 			'/search',
 			'/preferences',
+			'/files',
+			'/projects/p1/files',
 			'/settings',
 			'/settings/offices',
 			'/offices',

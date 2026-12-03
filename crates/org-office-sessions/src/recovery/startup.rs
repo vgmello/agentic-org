@@ -13,6 +13,10 @@ use super::{
     SessionStore, MAX_RESUME_ATTEMPTS,
 };
 
+const PENDING_NOT_PROVEN_EXITED: &str = "prior pending-start process could not be proven exited";
+const ACTIVE_NOT_PROVEN_EXITED: &str =
+    "prior active-turn process is still running or could not be verified exited";
+
 impl SessionStore {
     pub fn write_pending_start(&self, record: &PendingStartRecord) -> io::Result<()> {
         let dir = self.employee_dir(&record.employee_id)?;
@@ -96,6 +100,8 @@ impl SessionStore {
                 consecutive_stalls: 0,
                 stall_locked: false,
                 recovery_required: true,
+                wakes: Vec::new(),
+                recovery_reason: None,
                 active: false,
                 updated_at: rfc3339_now(),
             },
@@ -147,7 +153,7 @@ impl SessionStore {
             .collect();
         dirs.sort();
         for employee_id in dirs {
-            let action = self.recover_employee(&employee_id, oracle)?;
+            let action = self.recover_employee(&employee_id, oracle, &mut report.exited)?;
             if action != RecoveryAction::Clean {
                 report.actions.push(action);
             }
@@ -155,10 +161,11 @@ impl SessionStore {
         Ok(report)
     }
 
-    pub(super) fn recover_employee(
+    pub(crate) fn recover_employee(
         &self,
         employee_id: &str,
         oracle: &dyn ProcessExitOracle,
+        exited: &mut Vec<String>,
     ) -> io::Result<RecoveryAction> {
         let pending = self.read_pending_start(employee_id)?;
         let active = self.read_active_turn(employee_id)?;
@@ -172,22 +179,22 @@ impl SessionStore {
                     employee_id,
                     active,
                     Some(&pending),
-                    "prior pending-start process could not be proven exited",
+                    PENDING_NOT_PROVEN_EXITED,
                 );
             }
             self.clear_pending_start(employee_id)?;
+            if !active.as_ref().is_some_and(|turn| turn.active) {
+                // Gone before any turn was recorded: its turn permit may be released.
+                exited.push(employee_id.to_owned());
+            }
         }
 
         let Some(mut turn) = active else {
             return Ok(RecoveryAction::Clean);
         };
-        if turn.stall_locked || turn.recovery_required {
-            return Ok(RecoveryAction::RecoveryRequired {
-                employee_id: employee_id.to_owned(),
-                reason: "session requires manual recovery or stall clearance".to_owned(),
-            });
-        }
-        if !turn.active {
+        // Wakes are cleared only when a turn completes: a drained turn that still holds
+        // them was interrupted, so it resumes and its wakes are re-queued.
+        if !turn.active && turn.wakes.is_empty() && !turn.recovery_required && !turn.stall_locked {
             return Ok(RecoveryAction::Clean);
         }
         let gone = oracle
@@ -198,12 +205,37 @@ impl SessionStore {
                 turn.boot_identity.as_deref(),
             )
             .unwrap_or(false);
+        if gone {
+            // Also lets a turn permit the dead office held be released (`TASK-333.21`).
+            exited.push(employee_id.to_owned());
+        }
+        if turn.stall_locked {
+            return Ok(RecoveryAction::RecoveryRequired {
+                employee_id: employee_id.to_owned(),
+                reason: "session requires stall clearance".to_owned(),
+            });
+        }
+        // An unproven exit is re-checked on every restart; other reasons stay until cleared.
+        if gone
+            && matches!(
+                turn.recovery_reason.as_deref(),
+                Some(PENDING_NOT_PROVEN_EXITED | ACTIVE_NOT_PROVEN_EXITED)
+            )
+        {
+            turn.recovery_reason = None;
+        }
+        if let Some(reason) = turn.recovery_reason {
+            return Ok(RecoveryAction::RecoveryRequired {
+                employee_id: employee_id.to_owned(),
+                reason,
+            });
+        }
         if !gone {
             return self.mark_recovery_required(
                 employee_id,
                 Some(turn),
                 None,
-                "prior active-turn process is still running or could not be verified exited",
+                ACTIVE_NOT_PROVEN_EXITED,
             );
         }
         if turn.resume_attempts >= MAX_RESUME_ATTEMPTS {
@@ -237,6 +269,7 @@ impl SessionStore {
             Some(mut turn) => {
                 turn.active = false;
                 turn.recovery_required = true;
+                turn.recovery_reason = Some(reason.to_owned());
                 turn.updated_at = rfc3339_now();
                 turn
             }
@@ -258,6 +291,8 @@ impl SessionStore {
                 consecutive_stalls: 0,
                 stall_locked: false,
                 recovery_required: true,
+                wakes: Vec::new(),
+                recovery_reason: Some(reason.to_owned()),
                 active: false,
                 updated_at: rfc3339_now(),
             },

@@ -167,6 +167,9 @@ pub enum Route {
     Register(IpAddr),
     EnableAuth(IpAddr, Option<PresentedPair>),
     EnableTls(CallerAuth),
+    LocalDomainStatus(CallerAuth),
+    LocalDomainEnable(CallerAuth),
+    LocalDomainDisable(CallerAuth),
     Session(CallerAuth),
     SignOut(PresentedPair),
     Instance(CallerAuth),
@@ -213,6 +216,9 @@ pub enum Call {
     Register(IpAddr, LinkToken, Credentials),
     EnableAuth(IpAddr, Option<PresentedPair>, Credentials),
     EnableTls(CallerAuth, TlsEnableInput),
+    LocalDomainStatus(CallerAuth),
+    LocalDomainEnable(CallerAuth),
+    LocalDomainDisable(CallerAuth),
     Session(CallerAuth),
     SignOut(PresentedPair),
     Instance(CallerAuth),
@@ -317,6 +323,33 @@ fn unavailable() -> ApiReply {
         "Service unavailable.",
     )
 }
+/// A write body's `command_id`, when it is one: the operation the gateway answers for.
+fn command_operation(params: &impl serde::Serialize) -> Option<OperationId> {
+    let value = serde_json::to_value(params).ok()?;
+    OperationId::parse(value.get("command_id")?.as_str()?.to_owned()).ok()
+}
+
+/// A write call keyed by its body's `command_id`, so a lost answer is 504 `unknown`; else a read.
+fn prepared_call(call: Call, bytes: &[u8]) -> crate::service::PreparedCall<Call> {
+    let body = serde_json::from_slice::<serde_json::Value>(bytes).ok();
+    match body.as_ref().and_then(command_operation) {
+        Some(id) => crate::service::PreparedCall::mutation(call, id, bytes.len()),
+        None => crate::service::PreparedCall::read(call, bytes.len()),
+    }
+}
+
+/// A dispatched write whose answer was lost: 504 `unknown` under its `command_id`, so the
+/// client retries it with the same key.
+fn dispatched_unknown(params: &impl serde::Serialize) -> ApiReply {
+    match command_operation(params) {
+        Some(operation_id) => mutation(
+            MutationOutcome::<org_proto::Empty>::Unknown { operation_id },
+            false,
+        ),
+        None => unavailable(),
+    }
+}
+
 fn result(value: impl serde::Serialize) -> ApiReply {
     ApiReply::json(
         StatusCode::OK,

@@ -29,7 +29,7 @@ describe('organizationRows', () => {
 			{
 				id: organization.id,
 				name: 'Side Project',
-				office: 'HQ · This Mac',
+				office: 'HQ · This computer',
 				status: 'Starting',
 				created: '10 Nov 2026',
 				unavailable: false,
@@ -59,7 +59,7 @@ describe('organizationRows', () => {
 			list({ ...organization, offices: [satellite, office] }).organizations,
 			undefined
 		);
-		expect(row.office).toBe('HQ · This Mac');
+		expect(row.office).toBe('HQ · This computer');
 	});
 	it('marks an unavailable HQ, and an organization with no office, as unavailable', () => {
 		const rows = organizationRows(
@@ -67,7 +67,7 @@ describe('organizationRows', () => {
 			undefined
 		);
 		expect(rows.map((r) => [r.unavailable, r.status, r.office])).toEqual([
-			[true, 'Unavailable', 'HQ · This Mac'],
+			[true, 'Unavailable', 'HQ · This computer'],
 			[true, 'Unavailable', undefined]
 		]);
 	});

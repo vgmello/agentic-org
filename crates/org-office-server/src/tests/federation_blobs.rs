@@ -129,7 +129,7 @@ pub(super) fn publish(
         .attachment_attach(
             actor,
             AttachmentAttachParams {
-                command_id: office.next_uuid_v7(),
+                command_id: office.mint_id().to_string(),
                 upload_id: Some(upload_id),
                 source_attachment_id: None,
                 target_kind: AttachmentTargetKind::Organization,
@@ -194,7 +194,8 @@ pub(super) fn inspect(
     }
 }
 
-pub(super) fn pull_org_events(sat: &Arc<Office>) {
+pub(super) fn pull_org_events(hq: &Office, sat: &Arc<Office>) {
+    super::org_event_bursts::publish_hq_journal(hq);
     let mut session = SatelliteSyncSession::connect(Arc::clone(sat)).unwrap();
     session.pull_org_events().unwrap();
 }
@@ -291,7 +292,7 @@ fn federation_carries_satellite_a_file_through_hq_to_satellite_b_on_demand_and_c
     assert_eq!(ship_blob_outbox(&a, None, 1 << 30).unwrap().shipped, 1);
 
     // HQ's binding replicates to B: B knows the file, holds none of its bytes.
-    pull_org_events(&b);
+    pull_org_events(&net.hq, &b);
     assert_eq!(
         inspect(&b, &owner, &file.id).unwrap().content_sha256,
         file.content_sha256
@@ -329,7 +330,7 @@ fn federation_cache_evicts_pulled_files_under_its_cap_and_never_loses_an_unacked
             (view, bytes)
         })
         .collect();
-    pull_org_events(&sat);
+    pull_org_events(&net.hq, &sat);
     // The satellite's own file, never shipped: it stays in the outbox whatever the cache does.
     let own_bytes = b"written on the satellite, not acked yet".to_vec();
     let own = publish(&sat, &owner, "own.txt", "text/plain", &own_bytes);
@@ -417,7 +418,7 @@ fn federation_reads_degrade_to_a_retryable_unavailable_when_hq_is_unreachable() 
     let sat = Arc::clone(net.sat(0));
     let bytes = b"only at HQ so far".to_vec();
     let file = publish(&net.hq, &owner, "hq.txt", "text/plain", &bytes);
-    pull_org_events(&sat);
+    pull_org_events(&net.hq, &sat);
     net.stop_hq();
     std::thread::sleep(Duration::from_millis(50));
     let refused = read_rpc(&sat, &owner, &file.id).unwrap_err();
@@ -503,7 +504,7 @@ fn federation_never_gives_a_satellite_private_bytes_by_attachment_id_or_digest()
         .attachment_attach(
             &owner,
             AttachmentAttachParams {
-                command_id: net.hq.next_uuid_v7(),
+                command_id: net.hq.mint_id().to_string(),
                 upload_id: Some(staged),
                 source_attachment_id: None,
                 target_kind: AttachmentTargetKind::UserPrivate,
@@ -523,7 +524,7 @@ fn federation_never_gives_a_satellite_private_bytes_by_attachment_id_or_digest()
         "text/plain",
         b"for every office",
     );
-    pull_org_events(&sat);
+    pull_org_events(&net.hq, &sat);
 
     // By attachment ID or by digest, through the real pull path: refused as not found.
     let mut session = SatelliteSyncSession::connect(Arc::clone(&sat)).unwrap();
@@ -549,7 +550,7 @@ fn federation_never_gives_a_satellite_private_bytes_by_attachment_id_or_digest()
     );
     // Announcing a shared file that names the private bytes: HQ only asks its shared store.
     let probe = AttachmentRecord {
-        id: Id::parse(&sat.next_uuid_v7()).unwrap(),
+        id: sat.mint_id(),
         target_kind: AttachmentTargetKind::Organization,
         target_id: None,
         content_sha256: ContentHash::parse(&private.content_sha256).unwrap(),
@@ -581,7 +582,7 @@ fn federation_never_gives_a_satellite_private_bytes_by_attachment_id_or_digest()
     );
     // A private record never ships to HQ.
     let as_private = AttachmentRecord {
-        id: Id::parse(&sat.next_uuid_v7()).unwrap(),
+        id: sat.mint_id(),
         target_kind: AttachmentTargetKind::UserPrivate,
         target_id: Some(Id::parse(&owner).unwrap()),
         ..probe.clone()
@@ -619,7 +620,7 @@ fn federation_hq_binds_nothing_from_chunks_that_are_out_of_order_or_do_not_verif
     let sat = Arc::clone(net.sat(0));
     let bytes = b"bytes the satellite claims".to_vec();
     let record = AttachmentRecord {
-        id: Id::parse(&sat.next_uuid_v7()).unwrap(),
+        id: sat.mint_id(),
         target_kind: AttachmentTargetKind::Organization,
         target_id: None,
         content_sha256: ContentHash::of(&bytes),

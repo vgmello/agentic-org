@@ -67,6 +67,16 @@ pub(crate) fn reap_live_handle(
             cleared_approvals,
         )
     };
+    org_observability::emit(
+        org_observability::Event::SessionReap,
+        employee_id,
+        run_id.as_deref(),
+        if needs_recovery {
+            "recovery_required"
+        } else {
+            "stopped"
+        },
+    );
     if cleared_approvals {
         mgr.notify_approval_changed();
     }
@@ -92,6 +102,13 @@ pub(crate) fn reap_live_handle(
         .lock()
         .unwrap_or_else(|p| p.into_inner())
         .insert(employee_id.to_owned(), view.clone());
+    // Only a shutdown drain leaves its turn's wakes for startup recovery to re-queue; a
+    // deliberate stop, offboarding or hibernation creates no future wake (doc-88 StopAgent).
+    if matches!(mode, ReapMode::FailClosedRestore { .. }) {
+        let _ = mgr
+            .store
+            .update_active_turn(employee_id, |rec| rec.wakes.clear());
+    }
     if needs_recovery {
         // Upsert durable recovery state even if `active-turn.v1.json` does not yet exist (`AE-07`).
         let _ = mgr.store.persist_recovery_required(

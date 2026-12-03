@@ -47,8 +47,18 @@ pub use org_host_control::InvitationTokenSecret;
 
 pub mod auto_update;
 pub mod cli_context;
+pub mod cli_error;
 pub(crate) mod cli_session;
+pub(crate) mod domain_command;
 pub(crate) mod federation_command;
+pub(crate) mod recovery_command;
+pub use domain_command::{
+    domain_apply_root, domain_disable, domain_doctor, domain_enable, domain_fd_holder,
+    domain_status, DomainDoctorReport,
+};
+pub use org_host_control::local_domain::LocalDomainView;
+pub use org_local_ingress::bootstrap::DoctorCheck as DomainDoctorCheck;
+pub use recovery_command::recovery;
 #[cfg(all(feature = "test-support", debug_assertions))]
 pub mod fixture;
 pub(crate) mod metrics_command;
@@ -56,6 +66,9 @@ pub(crate) mod office_command;
 pub(crate) mod org_command;
 #[cfg(any(test, all(feature = "test-support", debug_assertions)))]
 pub mod seed;
+pub use crate::cli_error::{
+    kind_of, office_refused, refused_by, wire_name, HostCliError, HostCliErrorKind, OUTPUT_CLOSED,
+};
 pub use federation_command::{
     office_approve, office_cancel, office_decline, office_invitations, office_invite,
     office_remove, office_sync_status, OfficeInviteInput,
@@ -67,9 +80,6 @@ pub use office_command::{
 };
 pub use org_command::{
     org_create, org_list, validate_create_plan, OrgCreateInput, OrgCreateOutcome, HELP as ORG_HELP,
-};
-pub use org_host::cli_error::{
-    kind_of, office_refused, refused_by, wire_name, HostCliError, HostCliErrorKind, OUTPUT_CLOSED,
 };
 pub(crate) mod project_command;
 pub use project_command::{
@@ -128,23 +138,45 @@ pub(crate) use address::{choose_port, loopback};
 use address::{port_free, saved_ports, tls_preflight};
 pub use admin_reset::{admin_reset, admin_reset_precheck, AdminLink, AdminResetLink};
 use credentials::{development_folder, development_keys, open_records, preflight};
+pub use org_platform_host::browser_open::{can_open_browser, open_url as open_browser_url};
 use output::{fail, say};
 pub(crate) use protection::{mode_exceptions, protection_report};
-use registration::{reserve_setup_instance, start_registered_setup};
+use registration::{reserve_setup_instance, start_registered_setup, FreezeSource};
 pub(crate) use report::no_service_manager;
 use report::{report_foreground_service, report_setup_summary};
 use request::same_configuration;
 pub use request::{
-    configuration, Configuration, PortPrompt, Request, DEFAULT_PORT, NAMED_PORT_BASE,
+    configuration, Configuration, PortPrompt, RemoteBind, Request, DEFAULT_PORT, NAMED_PORT_BASE,
 };
 pub use wire::instance_office_home;
+
+/// Returns `true` when instance `name` already has a completed setup record on disk
+/// (`Service::Foreground` with a reserved instance ID, `Service::Registered` with registered
+/// service and created host registry, or a reserved instance whose host has already created its
+/// `host-registry.created` marker via `agentic-org serve`). Strictly read-only: never creates
+/// directories, so it is safe to call before root refusal.
+pub fn instance_is_set_up(name: Option<&str>) -> bool {
+    let Ok(base) = org_host::human::base_dir_readonly() else {
+        return false;
+    };
+    Journal::snapshot(&base, name)
+        .ok()
+        .is_some_and(|record| record_is_set_up(&record))
+}
+
+pub(crate) fn record_is_set_up(record: &org_host::instance::setup::Record) -> bool {
+    record.instance_id.is_some()
+        && (record.input.service == Service::Foreground
+            || (record.service_registered && record.registry_created)
+            || record.input.root.join("host-registry.created").is_file())
+}
 
 #[cfg(all(feature = "test-support", debug_assertions))]
 pub mod test_support {
     use std::io::Write;
     use std::time::Duration;
 
-    use org_host::cli_error::HostCliError;
+    use crate::cli_error::HostCliError;
     use org_host::human::Wire;
     use org_host_control::ops::LinkedOrg;
     use org_host_control::SessionHandle;
@@ -345,10 +377,11 @@ pub(crate) fn run_at(
         )
     };
     // A record without a reserved instance is what an earlier run froze and could not
-    // continue. It pins nothing: a corrected file replaces it (X5 review V1). A record
-    // that names its instance is the instance's configuration and never changes.
-    let existing = match (existing, &configured) {
-        (Some(record), Some(configured))
+    // continue. It pins nothing: a corrected file or remote-bind invocation replaces it
+    // (X5 review V1). A record that names its instance is the instance's configuration and
+    // never changes.
+    let existing = match (existing, &configured, &request.remote_bind) {
+        (Some(record), Some(configured), _)
             if record.instance_id.is_none() && !same_configuration(configured, &record) =>
         {
             journal
@@ -356,11 +389,22 @@ pub(crate) fn run_at(
                 .map_err(|e| fail("replacing an unfinished setup", e))?;
             None
         }
-        (existing, _) => existing,
+        (Some(record), None, Some(remote))
+            if record.instance_id.is_none()
+                && (remote.listen != record.input.listen
+                    || remote.tls != record.tls
+                    || request.federation != record.input.federation) =>
+        {
+            journal
+                .abandon()
+                .map_err(|e| fail("replacing an unfinished setup", e))?;
+            None
+        }
+        (existing, _, _) => existing,
     };
-    // Whether this run froze the record from a file: if a later step of the reservation
-    // refuses, the record is taken away again, so that nothing this run saved remains.
-    let mut froze_from_file = false;
+    // Whether this run froze the record from a file or CLI `--remote`/`--bind`: if a later step
+    // of the reservation refuses, the record is abandoned so nothing this run saved remains.
+    let mut freeze_source = FreezeSource::Resumed;
     // The address of a file's configuration, held from its check until the instance is
     // reserved with it, and beyond (`preflight`).
     let mut held = None;
@@ -402,6 +446,17 @@ pub(crate) fn run_at(
                     record.input.listen.port()
                 ));
             }
+            if request
+                .remote_bind
+                .as_ref()
+                .is_some_and(|r| r.listen != record.input.listen || r.tls != record.tls)
+            {
+                return Err(format!(
+                    "this instance was set up on {}; its address does not change on a later \
+                     run; nothing was changed",
+                    record.input.listen.origin().as_str()
+                ));
+            }
             if request.federation.is_some() && request.federation != record.input.federation {
                 return Err(
                     "this instance was set up with a different federation configuration; its \
@@ -409,9 +464,11 @@ pub(crate) fn run_at(
                         .into(),
                 );
             }
-            // The same file again, after a run that froze the record and stopped before it
-            // reserved the instance: asked again, and its address held, as on a first run.
-            if configured.is_some() && record.instance_id.is_none() {
+            // The same file or CLI `--remote`/`--bind` again, after a run that froze the record
+            // and stopped before it reserved the instance: re-preflighted and held as on run 1.
+            if (configured.is_some() || request.remote_bind.is_some())
+                && record.instance_id.is_none()
+            {
                 tls_line = tls_preflight(&record.input, record.tls.as_ref())?;
                 held = Some(preflight(&record.input, records.as_fd())?);
             }
@@ -424,9 +481,42 @@ pub(crate) fn run_at(
             development = development_needed(&configured.input, None)?;
             tls_line = tls_preflight(&configured.input, configured.tls.as_ref())?;
             held = Some(preflight(&configured.input, records.as_fd())?);
-            froze_from_file = true;
+            freeze_source = FreezeSource::ConfigFile;
             journal
                 .freeze_configured(configured, true, pin)
+                .map_err(|e| fail("saving setup", e))?
+        }
+        None if request.remote_bind.is_some() => {
+            let remote = request.remote_bind.take().expect("checked above");
+            if let Some(federation) = &request.federation {
+                federation
+                    .validate()
+                    .map_err(|e| fail("validating federation", e))?;
+            }
+            let root = paths
+                .instance_root(name)
+                .map_err(|e| fail("preparing the instance folder", e))?;
+            let input = Input {
+                version: 1,
+                service: Service::Registered,
+                root,
+                credentials: None,
+                listen: remote.listen,
+                federation: request.federation.clone(),
+            };
+            development = development_needed(&input, None)?;
+            tls_line = tls_preflight(&input, remote.tls.as_ref())?;
+            held = Some(preflight(&input, records.as_fd())?);
+            freeze_source = FreezeSource::CliRemote;
+            journal
+                .freeze_configured(
+                    org_host::instance::setup::Configured {
+                        input,
+                        tls: remote.tls,
+                    },
+                    false,
+                    pin,
+                )
                 .map_err(|e| fail("saving setup", e))?
         }
         None => {
@@ -489,7 +579,7 @@ pub(crate) fn run_at(
         records.as_fd(),
         name,
         &mut record,
-        froze_from_file,
+        freeze_source,
     )?;
     if let Some(credentials) = &record.credentials {
         say(out, format!("Secrets: {}", credentials.display()))?;

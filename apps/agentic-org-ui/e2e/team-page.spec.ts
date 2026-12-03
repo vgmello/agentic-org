@@ -174,6 +174,17 @@ test(
 	}
 );
 
+test('TASK-340: Enter in an empty Name announces the error in Add a person', async ({ page }) => {
+	await openTeam(page, '/teams/web/members', 'Web');
+	await page.getByRole('button', { name: 'Add a person' }).click();
+	const person = page.getByRole('dialog', { name: 'Add person' });
+	await expect(person.getByRole('button', { name: 'Add person' })).toBeEnabled();
+	await person.getByLabel('Name').press('Enter');
+	await expect(person.getByRole('alert').filter({ hasText: /name/i })).toBeVisible();
+	await expect(person.getByLabel('Name')).toBeFocused();
+	await expect(person.getByLabel('Name')).toHaveAttribute('aria-invalid', 'true');
+});
+
 test('TEAM-LIVE: a change made elsewhere shows on the open team page without a reload', async ({
 	page
 }) => {
@@ -182,11 +193,7 @@ test('TEAM-LIVE: a change made elsewhere shows on the open team page without a r
 	await expect(members).toContainText('2 of');
 	await orgChange(page, {
 		method: 'member.add_person',
-		params: {
-			member_id: '01JC00000000000000000000R1',
-			name: 'Rae Lindgren',
-			home_team_id: 'web'
-		}
+		params: { name: 'Rae Lindgren', home_team_id: 'web' }
 	});
 	// No reload: the page re-read the team when the organization changed.
 	await expect(members).toContainText('Rae Lindgren');
@@ -320,7 +327,7 @@ for (const removal of ['Archive', 'Delete'] as const)
 		// Someone adds a team under Temp after the dialog checked; live blocker re-check blocks removal in place (§7.10).
 		await orgChange(page, {
 			method: 'team.create',
-			params: { team_id: 'temp-child', name: 'Child', owner_team_id: temp }
+			params: { name: 'Child', owner_team_id: temp }
 		});
 		await expect(dialog.getByRole('button', { name: `${removal} Temp` })).toHaveCount(0);
 		await expect(dialog).toContainText('Temp still has 1 child team.');

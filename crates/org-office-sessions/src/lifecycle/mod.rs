@@ -9,7 +9,6 @@ use std::time::Duration;
 use org_office::directory::MemberRuntime;
 use org_office::organization_family::records::{Employee, EmployeeKind, EmployeeStatus};
 use org_proto::directory::{MemberPresence, RecipientPresence};
-use org_proto::sessions::SessionState;
 
 use crate::credentials::now_ms;
 use crate::manager::{set_waiting_messages_count, SessionManager};
@@ -21,6 +20,7 @@ mod asks;
 mod drain;
 mod hooks;
 mod usage;
+mod wake_backoff;
 mod wake_queue;
 mod wake_turn;
 
@@ -32,6 +32,7 @@ pub(crate) use drain::{
     WarmPermitAcquirer,
 };
 use usage::flush_pending_usage;
+pub(crate) use wake_backoff::WakeBackoff;
 
 struct DispatchWakeGuard {
     set: Arc<Mutex<HashSet<String>>>,
@@ -338,6 +339,7 @@ impl SessionManager {
             self.on_agent_offboarded(employee_id);
             return WakeOutcome::Ignored;
         }
+        self.time_out_required_asks(employee_id, now_ms());
         if let Ok(Some(susp)) = self.store.read_suspended_state(employee_id) {
             if !susp.pending_resume_answers.is_empty() {
                 return self.try_resume_suspended(employee_id);
@@ -462,26 +464,27 @@ impl SessionManager {
         let reg = self.registry.lock().unwrap_or_else(|p| p.into_inner());
         let handle = reg.live.get(employee_id)?;
         let state = handle.state.lock().unwrap_or_else(|p| p.into_inner());
-        let presence = match state.state {
-            SessionState::Starting | SessionState::Running => MemberPresence::Busy,
-            SessionState::WaitingApproval => MemberPresence::NeedsYou,
-            SessionState::StallLocked | SessionState::RecoveryRequired => {
-                MemberPresence::UnableToRun
-            }
-            _ => return None,
-        };
+        let presence = org_proto::sessions::agent_presence(state.state, None);
+        // Suspended and idle fall through to the durable checks, which carry the status line.
+        if matches!(
+            presence,
+            MemberPresence::Available | MemberPresence::WaitingForAnswer
+        ) {
+            return None;
+        }
         Some(MemberRuntime {
             presence,
             last_seen_at: state.suspended_since.clone(),
             status: None,
             status_expires_at: None,
-            current_task_id: None,
+            current_task_id: state.serving_task.clone(),
         })
     }
 }
 
 /// Spawns a lightweight background wake-retry thread that sleeps in short 50ms slices so
-/// office shutdown is never blocked (`Low #15`, `WAKE-4`, `LIVE-3`).
+/// office shutdown is never blocked (`Low #15`, `WAKE-4`, `LIVE-3`). Held members back off per
+/// [`WakeBackoff`] (`TASK-333.3`).
 pub fn spawn_wake_retry_loop(
     manager: Arc<SessionManager>,
     stopping: Arc<std::sync::atomic::AtomicBool>,
@@ -492,8 +495,9 @@ pub fn spawn_wake_retry_loop(
     std::thread::Builder::new()
         .name("org-wake-retry".into())
         .spawn(move || {
+            let mut backoff = WakeBackoff::default();
             while !stopping.load(std::sync::atomic::Ordering::SeqCst) {
-                manager.process_due_wakes();
+                manager.process_due_wakes_backoff_now(&mut backoff);
                 let mut slept = Duration::ZERO;
                 while slept < interval && !stopping.load(std::sync::atomic::Ordering::SeqCst) {
                     let step = slice.min(interval.saturating_sub(slept));

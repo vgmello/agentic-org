@@ -1100,12 +1100,11 @@ fn actual_browser_reads_live_org_snapshot_and_creates_team_surviving_projection_
     let missing = browser.get(&format!("/api/v1/organizations/{unknown_org}/snapshot"));
     assert_eq!(missing.status, 404, "{}", missing.body);
 
-    let child_team_id = "0193a5c0-0000-7000-8000-000000000042";
     let op_id = org_host::ids::uuid_v7().unwrap();
     let bad_scope = json!({
         "operation_id": op_id,
         "scope": { "kind": "organization", "instance_id": browser.instance, "org_id": unknown_org },
-        "params": { "team_id": child_team_id, "name": "Platform", "owner_team_id": root_team_id }
+        "params": { "name": "Platform", "owner_team_id": root_team_id }
     });
     let refused = browser.post(&teams_path, &bad_scope.to_string());
     assert_eq!(refused.status, 400, "{}", refused.body);
@@ -1114,7 +1113,7 @@ fn actual_browser_reads_live_org_snapshot_and_creates_team_surviving_projection_
     let create_team = json!({
         "operation_id": op_id,
         "scope": { "kind": "organization", "instance_id": browser.instance, "org_id": organization },
-        "params": { "team_id": child_team_id, "name": "Platform", "owner_team_id": root_team_id }
+        "params": { "name": "Platform", "owner_team_id": root_team_id }
     });
     let created = browser.post(&teams_path, &create_team.to_string());
     assert_eq!(created.status, 200, "{}", created.body);
@@ -1133,9 +1132,7 @@ fn actual_browser_reads_live_org_snapshot_and_creates_team_surviving_projection_
         .expect("teams");
     assert_eq!(teams2.len(), 2, "{}", snap2.body);
     assert!(
-        teams2
-            .iter()
-            .any(|t| t["id"] == child_team_id && t["name"] == "Platform"),
+        teams2.iter().any(|t| t["name"] == "Platform"),
         "{}",
         snap2.body
     );
@@ -1167,9 +1164,7 @@ fn actual_browser_reads_live_org_snapshot_and_creates_team_surviving_projection_
         .as_array()
         .expect("teams");
     assert!(
-        teams_after
-            .iter()
-            .any(|t| t["id"] == child_team_id && t["name"] == "Platform"),
+        teams_after.iter().any(|t| t["name"] == "Platform"),
         "{}",
         after.body
     );
@@ -1231,14 +1226,23 @@ fn actual_browser_exercises_all_org_mutations_and_operation_lookup_surviving_res
         ))
     };
 
+    // The office mints IDs: find a created entity in the snapshot by its name.
+    let id_named = |list: &str, name: &str| -> String {
+        let snap = browser.get(&snap_path);
+        let found = snap.body["result"]["snapshot"][list]
+            .as_array()
+            .unwrap()
+            .iter();
+        let found = found.clone().find(|e| e["name"] == name);
+        text(&found.unwrap_or_else(|| panic!("no {name}: {}", snap.body))["id"]).to_owned()
+    };
+
     // 1. Create two child teams (`teams/create`), verify replay & different-payload refusal.
-    let team_a = org_host::ids::uuid_v7().unwrap();
-    let team_b = org_host::ids::uuid_v7().unwrap();
     let op_create_a = org_host::ids::uuid_v7().unwrap();
     let r = submit(
         "teams/create",
         &op_create_a,
-        json!({ "team_id": team_a, "name": "Engineering", "owner_team_id": root_team_id }),
+        json!({ "name": "Engineering", "owner_team_id": root_team_id }),
     );
     assert_eq!(r.status, 200, "{}", r.body);
     assert_eq!(r.body["outcome"], "completed");
@@ -1246,7 +1250,7 @@ fn actual_browser_exercises_all_org_mutations_and_operation_lookup_surviving_res
     let replay = submit(
         "teams/create",
         &op_create_a,
-        json!({ "team_id": team_a, "name": "Engineering", "owner_team_id": root_team_id }),
+        json!({ "name": "Engineering", "owner_team_id": root_team_id }),
     );
     assert_eq!(replay.status, 200, "{}", replay.body);
     assert_eq!(replay.body["outcome"], "completed");
@@ -1254,7 +1258,7 @@ fn actual_browser_exercises_all_org_mutations_and_operation_lookup_surviving_res
     let reused = submit(
         "teams/create",
         &op_create_a,
-        json!({ "team_id": team_a, "name": "Different", "owner_team_id": root_team_id }),
+        json!({ "name": "Different", "owner_team_id": root_team_id }),
     );
     assert_eq!(reused.status, 409, "{}", reused.body);
     assert_eq!(reused.body["outcome"], "rejected");
@@ -1264,9 +1268,11 @@ fn actual_browser_exercises_all_org_mutations_and_operation_lookup_surviving_res
     let r = submit(
         "teams/create",
         &op_create_b,
-        json!({ "team_id": team_b, "name": "Platform", "owner_team_id": root_team_id }),
+        json!({ "name": "Platform", "owner_team_id": root_team_id }),
     );
     assert_eq!(r.status, 200, "{}", r.body);
+    let team_a = id_named("teams", "Engineering");
+    let team_b = id_named("teams", "Platform");
 
     // 2. Rename team_b, verify stale expected_version -> 409 conflict (stored rejection).
     let op_rename = org_host::ids::uuid_v7().unwrap();
@@ -1298,13 +1304,11 @@ fn actual_browser_exercises_all_org_mutations_and_operation_lookup_surviving_res
 
     // 4. Add a person (`members/add-person`), update (`members/update-person`),
     // set title (`teams/set-title`), set as lead (`teams/set-lead`), set manager (`members/set-reports-to`).
-    let person_id = org_host::ids::uuid_v7().unwrap();
     let op_add_person = org_host::ids::uuid_v7().unwrap();
     let r = submit(
         "members/add-person",
         &op_add_person,
         json!({
-            "member_id": person_id,
             "name": "Ada Lovelace",
             "contact": "ada@example.test",
             "handle": "ada",
@@ -1312,6 +1316,7 @@ fn actual_browser_exercises_all_org_mutations_and_operation_lookup_surviving_res
         }),
     );
     assert_eq!(r.status, 200, "{}", r.body);
+    let person_id = id_named("members", "Ada Lovelace");
 
     let op_update_person = org_host::ids::uuid_v7().unwrap();
     let r = submit(
@@ -1772,44 +1777,44 @@ fn actual_browser_and_native_cli_projects_lifecycle_survives_restart_and_rebuild
     });
 
     // 1. Create a contributing team ("Platform") and a second team ("Security").
-    let platform_team_id = org_host::ids::uuid_v7().unwrap();
     let create_platform = browser.post(
         &format!("/api/v1/organizations/{organization}/teams"),
         &json!({
             "operation_id": org_host::ids::uuid_v7().unwrap(),
             "scope": scope,
-            "params": { "team_id": platform_team_id, "name": "Platform" }
+            "params": { "name": "Platform" }
         })
         .to_string(),
     );
     assert_eq!(create_platform.status, 200, "{}", create_platform.body);
     assert_eq!(create_platform.body["outcome"], "completed");
 
-    let security_team_id = org_host::ids::uuid_v7().unwrap();
     let create_security = browser.post(
         &format!("/api/v1/organizations/{organization}/teams"),
         &json!({
             "operation_id": org_host::ids::uuid_v7().unwrap(),
             "scope": scope,
-            "params": { "team_id": security_team_id, "name": "Security" }
+            "params": { "name": "Security" }
         })
         .to_string(),
     );
     assert_eq!(create_security.status, 200, "{}", create_security.body);
     assert_eq!(create_security.body["outcome"], "completed");
+    let snap = browser.get(&format!("/api/v1/organizations/{organization}/snapshot"));
+    let team_named = |name: &str| {
+        let teams = snap.body["result"]["snapshot"]["teams"].as_array().unwrap();
+        text(&teams.iter().find(|t| t["name"] == name).unwrap()["id"]).to_owned()
+    };
+    let (platform_team_id, security_team_id) = (team_named("Platform"), team_named("Security"));
 
-    // 2. Create project P-1 ("Billing Service") without `owner_team_id`, passing caller-minted
-    // `create_team_id` so HQ creates a new accountable owning team under TEAM-1 atomically.
-    let project_id = org_host::ids::uuid_v7().unwrap();
-    let expected_owner_team_id = org_host::ids::uuid_v7().unwrap();
+    // 2. Create project P-1 ("Billing Service") without `owner_team_id`, so HQ creates a new
+    // accountable owning team under TEAM-1 atomically.
     let create_project_op = org_host::ids::uuid_v7().unwrap();
     let create_project_body = json!({
         "operation_id": create_project_op,
         "scope": scope,
         "params": {
-            "project_id": project_id,
             "name": "Billing Service",
-            "create_team_id": expected_owner_team_id,
             "contributing_team_ids": [platform_team_id]
         }
     })
@@ -1837,9 +1842,7 @@ fn actual_browser_and_native_cli_projects_lifecycle_survives_restart_and_rebuild
             "operation_id": create_project_op,
             "scope": scope,
             "params": {
-                "project_id": project_id,
-                "name": "Different Project Name",
-                "create_team_id": expected_owner_team_id
+                "name": "Different Project Name"
             }
         })
         .to_string(),
@@ -1859,14 +1862,14 @@ fn actual_browser_and_native_cli_projects_lifecycle_survives_restart_and_rebuild
     assert_eq!(listed.status, 200, "{}", listed.body);
     let projects = listed.body["result"]["projects"].as_array().unwrap();
     assert_eq!(projects.len(), 1, "{}", listed.body);
-    assert_eq!(projects[0]["id"], project_id);
+    let project_id = text(&projects[0]["id"]).to_owned();
     assert_eq!(projects[0]["number"], 1);
     assert_eq!(projects[0]["key"], "P-1");
     assert_eq!(projects[0]["slug"], "billing-service");
     assert_eq!(projects[0]["name"], "Billing Service");
     let owner_team_id = text(&projects[0]["owner_team_id"]).to_owned();
-    assert_eq!(owner_team_id, expected_owner_team_id);
     assert_ne!(owner_team_id, platform_team_id);
+    assert_ne!(owner_team_id, security_team_id);
     assert_eq!(
         projects[0]["contributing_team_ids"],
         json!([platform_team_id])

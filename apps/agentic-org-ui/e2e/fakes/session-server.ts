@@ -191,6 +191,8 @@ export function sessionTestMiddleware() {
 						controlled.signOutRefused =
 							value.value === 400 || value.value === 403 ? value.value : undefined;
 					else if (value.action === 'revision') controlled.revision = value.value;
+					else if (value.action === 'admin' && controlled.view)
+						controlled.view = { ...controlled.view, admin: value.value === true };
 					else if (value.action === 'organizations' && Array.isArray(value.value))
 						controlled.organizations = value.value;
 					else if (value.action === 'creating' && Array.isArray(value.value)) {

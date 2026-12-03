@@ -2,7 +2,7 @@ import type { AppError } from '$lib/proto';
 import { buildViewer, mapPrivateNote, type OrgLookup } from './wire-map';
 import { isWirePrivateNote, type PendingIds } from './http-api-payloads';
 import type { WorkItemsApi } from './api';
-import type { PrivateNote, PrivateNotesFeed } from './types';
+import type { PrivateNote, PrivateNotesFeed } from './private-note-types';
 
 interface WorkItemNotesDeps {
 	orgBase: (orgId: string) => string;

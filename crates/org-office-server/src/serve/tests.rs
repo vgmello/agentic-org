@@ -1448,6 +1448,8 @@ fn committed() -> Result<Result<CommandAccepted, ApiError>, String> {
     Ok(Ok(CommandAccepted {
         status: CommandStatus::Committed,
         position: Some(Position { epoch: 1, seq: 2 }),
+        id: None,
+        owner_team_id: None,
     }))
 }
 
@@ -1607,7 +1609,6 @@ impl Client {
                 id,
                 &TeamCreateParams {
                     command_id: "01ARZ3NDEKTSV4RRFFQ69G5FAV".into(),
-                    team_id: "T1".into(),
                     name: "Platform".into(),
                     owner_team_id: None,
                 },
@@ -3879,6 +3880,7 @@ fn her_run_for_a_deactivated_member_gets_no_whoami_wait_or_subscription() {
         Delegation {
             caller_id: Some("member".into()),
             caller: active.clone(),
+            dm_sender_id: None,
         },
     ));
     let mut office_ports = ports(Box::new(|| Err(SnapshotFailure::Storage)));
@@ -3929,6 +3931,7 @@ fn her_run_for_a_deactivated_member_gets_no_whoami_wait_or_subscription() {
             active: false,
             ..active
         },
+        dm_sender_id: None,
     };
     assert!(denied(&ask(whoami(4))));
     assert!(denied(&ask(wait(5))));

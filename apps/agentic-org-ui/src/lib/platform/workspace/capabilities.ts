@@ -27,6 +27,7 @@ const EXACT_ENABLED_PAGES: ReadonlySet<string> = new Set([
 	'/insights',
 	'/search',
 	'/preferences',
+	'/files',
 	'/settings',
 	'/settings/offices',
 	'/offices',
@@ -47,7 +48,8 @@ const EXACT_ENABLED_PAGES: ReadonlySet<string> = new Set([
 	'/agents',
 	'/teams/org-chart',
 	'/org-chart',
-	'/projects'
+	'/projects',
+	'/organization'
 ]);
 
 const RESERVED_TEAM_SEGMENTS: ReadonlySet<string> = new Set([
@@ -68,7 +70,7 @@ const MEMBER_ROUTE =
 	/^\/members\/([^/]+)(?:\/(?:work|conversations|activity|role|cost|processes|runs|notes))?$/;
 const MEMBER_RUN_ROUTE = /^\/members\/[^/]+\/runs\/[^/]+$/;
 const PROJECT_ROUTE =
-	/^\/projects\/([^/]+)(?:\/(?:work|activity|insights|conversations|team|settings))?$/;
+	/^\/projects\/([^/]+)(?:\/(?:work|activity|insights|conversations|team|files|settings))?$/;
 const WORK_ITEM_ROUTE = /^\/work\/[^/]+$/;
 
 function normalizePathname(pathname: string): string {

@@ -7,7 +7,21 @@ import { visit } from './ready';
 import { signInAsAdmin } from './web-session';
 import { enterMockedOrganization } from './mock-organization';
 
-async function openChart(page: Page, url = '/teams/org-chart') {
+/** The chart opens on the interactive canvas in the Teams view; switch to the reporting tree these tests check. */
+async function showOutline(page: Page) {
+	const layout = page.getByRole('group', { name: 'Chart layout' });
+	await expect(layout.getByRole('button', { name: 'Interactive canvas' })).toHaveAttribute(
+		'aria-pressed',
+		'true'
+	);
+	await expect(
+		page.getByRole('group', { name: 'Org chart view' }).getByRole('button', { name: 'Teams' })
+	).toHaveAttribute('aria-pressed', 'true');
+	await layout.getByRole('button', { name: 'Reporting outline' }).click();
+	await expect(tree(page)).toBeVisible();
+}
+
+async function openChart(page: Page, url = '/teams/org-chart', outline = true) {
 	await signInAsAdmin(page, [
 		{
 			id: 'org-chart-tree',
@@ -19,6 +33,7 @@ async function openChart(page: Page, url = '/teams/org-chart') {
 	await enterMockedOrganization(page, 'Lumen Labs');
 	await visit(page, url);
 	await expect(page.getByRole('heading', { name: /^Org chart/, level: 2 })).toBeVisible();
+	if (outline) await showOutline(page);
 }
 
 const tree = (page: Page) => page.getByRole('list', { name: 'Reporting lines' });
@@ -67,12 +82,22 @@ test(
 		expect(ids).toHaveLength(12);
 		await expect(reportsOf(page, 'avery')).toHaveCount(3);
 		await expect(reportsOf(page, 'sam')).toHaveCount(3);
-		// No zoom, Fit, chart search or team and people canvases (TEAM-11).
-		for (const gone of [/Fit/, /Zoom/, /View/, /Search members/])
-			await expect(page.getByRole('main').getByRole('button', { name: gone })).toHaveCount(0);
-		await expect(page.getByRole('tab')).toHaveCount(0);
 	}
 );
+
+test('TEAM-11: the chart opens on the canvas with fit, zoom, jump search and the Teams and People views', async ({
+	page
+}) => {
+	await openChart(page, '/teams/org-chart', false);
+	const main = page.getByRole('main');
+	for (const name of ['Fit view', 'Zoom in', 'Zoom out'])
+		await expect(main.getByRole('button', { name, exact: true })).toBeVisible();
+	await expect(main.getByRole('searchbox', { name: 'Jump to team' })).toBeVisible();
+	const view = main.getByRole('group', { name: 'Org chart view' });
+	await expect(view.getByRole('button', { name: 'Teams' })).toHaveAttribute('aria-pressed', 'true');
+	await view.getByRole('button', { name: 'People' }).click();
+	await expect(main.getByRole('searchbox', { name: 'Jump to person or agent' })).toBeVisible();
+});
 
 test('REPORT-2 TEAM-12 PEOPLE-6: a node says its kind in words, handle, home team, reports, and an agent its office', async ({
 	page
@@ -311,35 +336,38 @@ test('our-org §7: no Add agent anywhere; Hire an agent opens the Hire flow', as
 
 test.describe('states', () => {
 	test('loading is shaped like the page and says so, then the tree', async ({ page }) => {
-		await openChart(page);
+		await openChart(page, '/teams/org-chart', false);
 		await page.goto('/teams/org-chart?mock=slow');
 		const status = page.getByRole('status').filter({ hasText: /oading the org chart/ });
 		await expect(status).toBeAttached();
 		await expect(
 			page.getByRole('status').filter({ hasText: 'Still loading the org chart' })
 		).toBeAttached();
-		await expect(tree(page)).toBeVisible({ timeout: 10_000 });
+		await expect(page.getByRole('group', { name: 'Chart layout' })).toBeVisible({
+			timeout: 10_000
+		});
+		await showOutline(page);
 	});
 
 	test('an error says what failed with Retry', async ({ page }) => {
-		await openChart(page, '/teams/org-chart?mock=fails');
+		await openChart(page, '/teams/org-chart?mock=fails', false);
 		await expect(page.getByRole('heading', { name: "Couldn't load the org chart" })).toBeVisible();
 		await expect(page.getByText("HQ didn't answer.")).toBeVisible();
 		await expect(page.getByRole('button', { name: /Retry|Try again/ })).toBeVisible();
-		await expect(tree(page)).toHaveCount(0);
+		await expect(page.getByRole('group', { name: 'Chart layout' })).toHaveCount(0);
 	});
 
 	test('unavailable invents nothing and offers no actions that need the chart', async ({
 		page
 	}) => {
-		await openChart(page, '/teams/org-chart?mock=unavailable');
+		await openChart(page, '/teams/org-chart?mock=unavailable', false);
 		await expect(page.getByText("This server doesn't serve the org chart yet.")).toBeVisible();
 		await expect(page.locator('[data-owner-bar]')).toHaveCount(0);
 		await expect(page.getByRole('button', { name: 'Add a person' })).toHaveCount(0);
 	});
 
 	test('empty explains the page', async ({ page }) => {
-		await openChart(page, '/teams/org-chart?mock=empty');
+		await openChart(page, '/teams/org-chart?mock=empty', false);
 		await expect(
 			page.getByRole('heading', { name: 'No one is on the org chart yet' })
 		).toBeVisible();
@@ -388,7 +416,10 @@ test('OWNER-2: with nobody else holding an account, Hand over explains how and o
 	);
 	await expect(dialog.getByRole('radio')).toHaveCount(0);
 	await expect(dialog.getByLabel('Your password')).toHaveCount(0);
-	await expect(dialog.getByRole('button')).toHaveText(['Close', 'Close']);
+	// Only the footer Close and the icon Close: both named Close, nothing else to press.
+	await expect(dialog.getByRole('button')).toHaveCount(2);
+	for (const button of await dialog.getByRole('button').all())
+		await expect(button).toHaveAccessibleName('Close');
 });
 
 test('§7.10: a live change re-reads in place, keeping what is collapsed and where focus is', async ({

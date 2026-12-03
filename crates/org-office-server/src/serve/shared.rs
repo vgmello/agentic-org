@@ -59,7 +59,7 @@ impl Shared {
             // Part 1 implements only what every server of this api_version has: no capabilities.
             hello: HelloResult::office(
                 env!("CARGO_PKG_VERSION"),
-                "This Mac",
+                "This computer",
                 OfficeHello {
                     organization_name: info.org_name.clone(),
                     office: OfficeInfo {
@@ -70,7 +70,7 @@ impl Shared {
                             org_office::OfficeRole::Hq => OfficeRole::Hq,
                             org_office::OfficeRole::Satellite => OfficeRole::Satellite,
                         },
-                        host: "This Mac".to_owned(),
+                        host: "This computer".to_owned(),
                         endpoint: Some(socket.display().to_string()),
                         status: OfficeStatus::Active,
                         status_reason: None,

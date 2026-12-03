@@ -20,21 +20,6 @@ use crate::store::open::{OfficeEngine, StoreOp};
 
 use super::unwrap_reply;
 
-fn resolve_owner_for_op(
-    read: &impl crate::organization::ports::OrganizationRead,
-    configured: &Id,
-) -> Result<Id, org_store::Refusal> {
-    crate::organization::owner::effective_owner_id(read, configured).map_err(|_| {
-        org_store::Refusal::rejected(
-            serde_json::to_vec(&ApiError::new(
-                org_proto::ErrorCode::StorageError,
-                "failed to resolve organization owner",
-            ))
-            .expect("ApiError serializes"),
-        )
-    })
-}
-
 pub struct DmOpenOp {
     pub here: OfficeIdentity,
     pub owner: Id,
@@ -49,7 +34,7 @@ impl StoreOp for DmOpenOp {
         let out = std::sync::Arc::new(std::sync::Mutex::new(None));
         let slot = std::sync::Arc::clone(&out);
         let reply = store.submit(None, false, move |uow| {
-            let owner = resolve_owner_for_op(uow.view(), &self.owner)?;
+            let owner = self.owner.clone();
             let (change, res) = features::decide_dm_open(
                 uow,
                 &self.here,
@@ -79,7 +64,7 @@ impl StoreOp for ChannelCreateOp {
         let out = std::sync::Arc::new(std::sync::Mutex::new(None));
         let slot = std::sync::Arc::clone(&out);
         let reply = store.submit(None, false, move |uow| {
-            let owner = resolve_owner_for_op(uow.view(), &self.owner)?;
+            let owner = self.owner.clone();
             let (change, res) = features::decide_channel_create(
                 uow,
                 &self.here,
@@ -109,7 +94,7 @@ impl StoreOp for ChannelMembershipOp {
         let out = std::sync::Arc::new(std::sync::Mutex::new(None));
         let slot = std::sync::Arc::clone(&out);
         let reply = store.submit(None, false, move |uow| {
-            let owner = resolve_owner_for_op(uow.view(), &self.owner)?;
+            let owner = self.owner.clone();
             let (change, res) = features::decide_channel_membership(
                 uow,
                 &owner,
@@ -141,7 +126,7 @@ impl StoreOp for ChatSendOp {
         let out = std::sync::Arc::new(std::sync::Mutex::new(None));
         let slot = std::sync::Arc::clone(&out);
         let reply = store.submit(None, false, move |uow| {
-            let owner = resolve_owner_for_op(uow.view(), &self.owner)?;
+            let owner = self.owner.clone();
             let (change, res) = features::decide_chat_send(
                 uow,
                 &self.here,
@@ -175,7 +160,7 @@ impl StoreOp for ChatReplyOp {
         let out = std::sync::Arc::new(std::sync::Mutex::new(None));
         let slot = std::sync::Arc::clone(&out);
         let reply = store.submit(None, false, move |uow| {
-            let owner = resolve_owner_for_op(uow.view(), &self.owner)?;
+            let owner = self.owner.clone();
             let (change, res) = features::decide_chat_reply(
                 uow,
                 &self.here,
@@ -208,7 +193,7 @@ impl StoreOp for ChatMarkReadOp {
     /// validates there, then undoes everything (`Store::check`).
     fn run<E: OfficeEngine>(self, store: &Store<E>) -> Self::Out {
         let planned = store.read(|snapshot| {
-            let owner = crate::organization::owner::effective_owner_id(snapshot, &self.owner)?;
+            let owner = self.owner.clone();
             Ok(features::plan_mark_read(
                 snapshot,
                 &owner,
@@ -226,7 +211,7 @@ impl StoreOp for ChatMarkReadOp {
         let slot = std::sync::Arc::clone(&out);
         let dry_run = self.params.dry_run;
         let decide = move |uow: &mut org_store::UnitOfWork<'_, E>| {
-            let owner = resolve_owner_for_op(uow.view(), &self.owner)?;
+            let owner = self.owner.clone();
             let (change, res) = features::decide_mark_read(
                 uow,
                 &self.here,
@@ -261,7 +246,7 @@ impl StoreOp for ChatMuteOp {
         let out = std::sync::Arc::new(std::sync::Mutex::new(None));
         let slot = std::sync::Arc::clone(&out);
         let reply = store.submit(None, false, move |uow| {
-            let owner = resolve_owner_for_op(uow.view(), &self.owner)?;
+            let owner = self.owner.clone();
             let (change, res) = features::decide_mute(
                 uow,
                 &self.here,
@@ -291,7 +276,7 @@ impl StoreOp for ChatReactOp {
         let out = std::sync::Arc::new(std::sync::Mutex::new(None));
         let slot = std::sync::Arc::clone(&out);
         let reply = store.submit(None, false, move |uow| {
-            let owner = resolve_owner_for_op(uow.view(), &self.owner)?;
+            let owner = self.owner.clone();
             let (change, res) = features::decide_react(
                 uow,
                 &self.here,
@@ -352,7 +337,7 @@ impl StoreOp for MsgAskOp {
         let out = std::sync::Arc::new(std::sync::Mutex::new(None));
         let slot = std::sync::Arc::clone(&out);
         let reply = store.submit(None, false, move |uow| {
-            let owner = resolve_owner_for_op(uow.view(), &self.owner)?;
+            let owner = self.owner.clone();
             let (change, res) = asks::decide_msg_ask(
                 uow,
                 &self.here,
@@ -387,7 +372,7 @@ impl StoreOp for ChatAnswerOp {
         let out = std::sync::Arc::new(std::sync::Mutex::new(None));
         let slot = std::sync::Arc::clone(&out);
         let reply = store.submit(None, false, move |uow| {
-            let owner = resolve_owner_for_op(uow.view(), &self.owner)?;
+            let owner = self.owner.clone();
             let (change, res) = asks::decide_chat_answer(
                 uow,
                 &self.here,
@@ -422,7 +407,7 @@ impl StoreOp for MsgWithdrawOp {
         let out = std::sync::Arc::new(std::sync::Mutex::new(None));
         let slot = std::sync::Arc::clone(&out);
         let reply = store.submit(None, false, move |uow| {
-            let owner = resolve_owner_for_op(uow.view(), &self.owner)?;
+            let owner = self.owner.clone();
             let (change, res) = asks::decide_msg_withdraw(
                 uow,
                 &self.here,
@@ -457,7 +442,7 @@ impl StoreOp for DeliverAnswerCandidatesOp {
         let out = std::sync::Arc::new(std::sync::Mutex::new(None));
         let slot = std::sync::Arc::clone(&out);
         let reply = store.submit(None, false, move |uow| {
-            let owner = resolve_owner_for_op(uow.view(), &self.owner)?;
+            let owner = self.owner.clone();
             let (change, delivered) = features::deliver_answer_candidates(
                 uow,
                 &self.here,

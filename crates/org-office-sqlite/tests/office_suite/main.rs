@@ -34,6 +34,7 @@ mod private_notes_tests;
 mod processes_tests;
 mod project_docs_tests;
 mod provider_pool_tests;
+mod rename_handle_tests;
 mod reviews_tests;
 mod satellite_snapshot_resync_tests;
 mod satellite_tests;
@@ -49,8 +50,6 @@ pub(crate) fn engines() -> [EngineChoice; 2] {
 pub(crate) const CREATOR: &str = "01900000-0000-7000-8000-000000000012";
 pub(crate) const HR: &str = "01900000-0000-7000-8000-000000000013";
 pub(crate) const TOP_TEAM: &str = "01900000-0000-7000-8000-000000000011";
-pub(crate) const TEAM_A: &str = "01900000-0000-7000-8000-000000000021";
-pub(crate) const TEAM_B: &str = "01900000-0000-7000-8000-000000000022";
 
 /// One office's folder, data roots, custody and disk, which outlive any one process.
 pub(crate) struct Site {
@@ -192,10 +191,9 @@ pub(crate) fn creation_id() -> Id {
     Id::parse(office_harness::OPERATION).unwrap()
 }
 
-pub(crate) fn team_create(n: u64, team: &str, parent: &str) -> OrgCommand {
+pub(crate) fn team_create(n: u64, parent: &str) -> OrgCommand {
     OrgCommand::TeamCreate(TeamCreateParams {
         command_id: format!("018bce27-f800-7000-8000-{n:012x}"),
-        team_id: team.into(),
         name: format!("Team {n}"),
         owner_team_id: Some(parent.into()),
     })

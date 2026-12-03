@@ -7,7 +7,6 @@ mod worktree;
 use org_command::{Answer, CommandTable, Request};
 
 use crate::runtime::domain::Domain;
-use crate::runtime::input::command_id;
 use crate::runtime::transport::{OfficeTransport, Refusal};
 
 /// The Git slice as the registry composes it.
@@ -31,12 +30,6 @@ fn dispatch(
         "worktree" => worktree::dispatch(transport, request),
         _ => None,
     }
-}
-
-/// The command ID of a repository or worktree write ([`command_id`] in the `git-command`
-/// domain): no dry run, and the same key always gives the same ID.
-fn cmd_id(request: &Request) -> Result<String, Refusal> {
-    command_id(request, "git-command")
 }
 
 #[cfg(test)]

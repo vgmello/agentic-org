@@ -173,7 +173,11 @@ pub fn run(args: Vec<OsString>) -> u8 {
     // signals itself, nor while the host may read a password or a recovery code: that
     // prompt blocks the signals on its own thread to restore the terminal first, and a
     // handler thread would end the process with echo off.
-    if !matches!(top, TopCommand::Serve(_)) && !top.reads_a_secret() {
+    if !matches!(
+        top,
+        TopCommand::Serve(_) | TopCommand::Domain(_) | TopCommand::Setup(_)
+    ) && !top.reads_a_secret()
+    {
         org_cli_shell::terminal::install_interrupt_handler();
     }
     match dispatch(top, &explicit, passthrough_meta, &mut ctx) {
@@ -322,11 +326,11 @@ fn refuse_unsupported_modes(top: &TopCommand, explicit: &ExplicitOutput) -> Resu
 }
 
 /// Whether `TopCommand::Agent(pass)` names one of the operator-local clap verbs
-/// (`agent bind|renew|sessions`) rather than an office command table verb.
+/// (`agent bind|export|import|renew|sessions`) rather than an office command table verb.
 fn is_local_agent_verb(args: &[String]) -> bool {
     matches!(
         args.first().map(String::as_str),
-        Some("bind" | "renew" | "sessions")
+        Some("bind" | "export" | "import" | "renew" | "sessions")
     )
 }
 
@@ -387,7 +391,7 @@ fn office_flag_takes_value(words: &[String], flag_name: &str) -> bool {
 }
 
 /// Whether `sign-in -- <command...>` targets one of the operator-local clap verbs
-/// (`agent bind|renew|sessions`).
+/// (`agent bind|export|import|renew|sessions`).
 fn is_sign_in_local_agent(command: &[String]) -> bool {
     command.first().map(String::as_str) == Some("agent") && is_local_agent_verb(&command[1..])
 }
@@ -818,6 +822,7 @@ fn dispatch(
         }
         TopCommand::Context(args) => context::run(args, ctx),
         TopCommand::Admin(args) => admin::run(args, ctx),
+        TopCommand::Domain(args) => domain::run(args, ctx),
         TopCommand::Org(args) => match args.office_words() {
             Some(words) => {
                 let (cleaned, _) = hoist_office_words(&words)?;

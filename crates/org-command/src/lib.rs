@@ -136,9 +136,9 @@ fn parse_invocation(
     program: &str,
     args: &[String],
     sources: &mut dyn Sources,
-    env_format: Option<&str>,
+    options: RunOptions<'_>,
 ) -> Result<Box<parse::Invocation>, Output> {
-    match parse::parse(table, program, args, sources, env_format) {
+    match parse::parse(table, program, args, sources, options.env_format) {
         Ok(Parsed::Help(text)) => Err(Output {
             stdout: text,
             exit_code: 0,
@@ -156,7 +156,12 @@ fn parse_invocation(
         }
         Ok(Parsed::Call(invocation)) => Ok(invocation),
         Err(usage) => {
-            let refusal = Refusal::new(ErrorCode::InvalidRequest, usage.message, usage.hint);
+            let mut hint = usage.hint;
+            if let Some(extra) = options.usage_hint {
+                hint.push(' ');
+                hint.push_str(extra);
+            }
+            let refusal = Refusal::new(ErrorCode::InvalidRequest, usage.message, hint);
             Err(Output {
                 stdout: print(&envelope::failure(&refusal, false), Format::Json),
                 exit_code: EXIT_USAGE,
@@ -179,7 +184,7 @@ fn ensure_idempotency_key(
         let refusal = Refusal::new(
             ErrorCode::Unavailable,
             format!("`{program}` could not make an idempotency key for this change."),
-            "Nothing was sent. Give a key yourself with --idempotency-key: 1 to 64 letters, digits and hyphens.",
+            "Nothing was sent. Give a key yourself with --idempotency-key: a lowercase hyphenated UUIDv7.",
         );
         return Err(failed(&refusal, false));
     }
@@ -278,16 +283,16 @@ fn format_compact(data: &Node, columns: &[&str], answer: &Answer, meta: &Node) -
     out
 }
 
-fn execute_with_env_format(
+fn execute(
     table: &CommandTable,
     program: &str,
     args: &[String],
     sources: &mut dyn Sources,
     keys: &mut dyn KeySource,
     office: &mut dyn Office,
-    env_format: Option<&str>,
+    options: RunOptions<'_>,
 ) -> Result<Output, Output> {
-    let mut invocation = parse_invocation(table, program, args, sources, env_format)?;
+    let mut invocation = parse_invocation(table, program, args, sources, options)?;
     ensure_idempotency_key(program, &mut invocation.request, keys)?;
     let answer = call_office(office, &invocation.request)?;
     let data = conform_answer(program, &invocation.request, &answer)?;
@@ -308,8 +313,39 @@ pub fn run_with_env_format(
     office: &mut dyn Office,
     env_format: Option<&str>,
 ) -> Output {
-    execute_with_env_format(table, program, args, sources, keys, office, env_format)
-        .unwrap_or_else(|output| output)
+    run_with_options(
+        table,
+        program,
+        args,
+        sources,
+        keys,
+        office,
+        RunOptions {
+            env_format,
+            ..RunOptions::default()
+        },
+    )
+}
+
+/// Output format and optional usage guidance supplied by the calling CLI.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct RunOptions<'a> {
+    pub env_format: Option<&'a str>,
+    /// Appended to parser errors, before the standard failure envelope is rendered.
+    pub usage_hint: Option<&'a str>,
+}
+
+/// Like [`run_with_env_format`], with optional usage guidance for this invocation.
+pub fn run_with_options(
+    table: &CommandTable,
+    program: &str,
+    args: &[String],
+    sources: &mut dyn Sources,
+    keys: &mut dyn KeySource,
+    office: &mut dyn Office,
+    options: RunOptions<'_>,
+) -> Output {
+    execute(table, program, args, sources, keys, office, options).unwrap_or_else(|output| output)
 }
 
 #[cfg(test)]

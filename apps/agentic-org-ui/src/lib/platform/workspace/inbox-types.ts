@@ -1,4 +1,5 @@
 /** Shared inbox item contract used across shell data context and domain modules. */
+import type { AttachmentMeta } from '$lib/platform/http/attachments';
 import type { PendingExternalAuthView, WorkspaceFamiliarity } from './external-auth';
 
 export type InboxKind = 'approval' | 'question' | 'decision' | 'problem';
@@ -25,6 +26,9 @@ export type InboxWorkspaceFamiliarity = WorkspaceFamiliarity;
 export type InboxExternalAuthMeta = PendingExternalAuthView;
 
 export interface InboxItem {
+	/** The owner-only unified Inbox supplied this item's data. */
+	fromOpenInbox?: true;
+	attachments?: AttachmentMeta[];
 	id: string;
 	kind: InboxKind;
 	/** The source in words: "Run approval", "Task question", "Run crashed". */
@@ -53,6 +57,8 @@ export interface InboxItem {
 	/** Whether the item's backing source supports snooze/un-snooze (`TASK-81`); defaults to true when omitted. */
 	snoozeable?: boolean;
 	state: 'open' | 'snoozed' | 'handled';
+	/** Message ID observed in the authorized Snoozed Chat Inbox listing. */
+	snoozedChatMessageId?: string;
 	/** RFC 3339 timestamp when a snoozed item returns to the open inbox (`TASK-81`). */
 	snoozed_until?: string;
 	/** Optional snooze note recorded when deferring the item (`TASK-81`). */

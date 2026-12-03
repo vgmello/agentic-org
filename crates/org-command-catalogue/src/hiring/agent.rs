@@ -78,7 +78,7 @@ const AGENT_EXECUTION_SET_INPUT: &[Field] = &[
             "workspace_edits",
             "autonomous_sandboxed",
         ]),
-        "Execution permission preset (full replacement; defaults to safe_ask when omitted)",
+        "Execution permission preset (omitted keeps the current preset; safe_ask on first set)",
     ),
     Field::optional(
         "effort",
@@ -152,7 +152,7 @@ pub const AGENT_COMMANDS: &[Command] = &[
         errors: READ_ERRORS,
         example: Example {
             input: r#"{"member":"hr"}"#,
-            output: r#"{"id":"0193a5c0-0000-7000-8000-000000000003","name":"HR","handle":"hr","kind":"agent","owner":false,"agent_status":"active","role_title":"HR Lead","presence":"offline","teams":[{"id":"0193a5c0-0000-7000-8000-000000000001","name":"Core"}]}"#,
+            output: r#"{"id":"0193a5c0-0000-7000-8000-000000000003","name":"HR","handle":"hr","kind":"agent","owner":false,"agent_status":"active","role_title":"HR Lead","presence":"offline","revision":1,"teams":[{"id":"0193a5c0-0000-7000-8000-000000000001","name":"Core"}]}"#,
         },
     },
     Command {

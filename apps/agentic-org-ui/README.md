@@ -7,15 +7,11 @@ server of its own.
 
 ## What it does today
 
-No screen talks to a real server yet: `agentic-org-web` does not open a listener
-(increment A3 of the [implementation plan](../../docs/implementation-plan.md)).
+`agentic-org-web` serves this static SPA and the full `/api/v1` HTTP + SSE surface
+(see `backlog/docs/doc-5 - v1-Implementation-Plan.md` and `backlog/docs/design/doc-71 - Design-Web-HTTP-API-v1.md` in the parent `agentic-org-project` repo).
 
-- A production build, and ordinary `bun run dev`, show every area without a server
-  adapter as unavailable. No flag, query parameter or stored value enables test data
-  in a production build.
-- The screens and flows exist and run against test fakes, which only the explicit
-  `e2e` dev mode composes (`e2e/vite-composition.ts`). Each increment connects its
-  screens to `/api/v1`.
+- Production builds talk to `/api/v1` and never bundle mock data or sample fallbacks.
+- E2E and UI tests may run against test fakes strictly under explicit `e2e` dev composition (`e2e/vite-composition.ts`).
 
 See [TECH-STACK.md](TECH-STACK.md) for the stack and screenshot conventions, and
 [AGENTS.md](AGENTS.md) for the Svelte rules that apply here.

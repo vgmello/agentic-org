@@ -1,4 +1,4 @@
-import { isBuiltInAgent, type AppError } from '$lib/proto';
+import { isBuiltInAgent, type AppError, type MemberKind } from '$lib/proto';
 import {
 	gatewayStatusCode,
 	readGatewayAppError,
@@ -10,11 +10,14 @@ import { readJsonObject, readOfficeList, readResponse } from '$lib/platform/http
 import { readOrganizationsList, type OrganizationView } from '$lib/platform/organizations/readers';
 import { unavailableCall } from '$lib/platform/unavailable-api';
 import type { OrgApi } from '$lib/modules/organization/api';
-import { newStableId } from '$lib/modules/organization/commands';
+import { canManageAgent, isOwner } from '$lib/platform/auth/viewer-role';
+import { newId } from '$lib/modules/organization/commands';
 import { readRoleRecordWithId } from '$lib/modules/roles/wire';
 import type { WorkItemsApi } from '$lib/modules/workitems/api';
 import type { TaskRow } from '$lib/modules/workitems/types';
 import type { MembersApi } from './api';
+import { decodeAgentBlocker } from '$lib/platform/workspace/agent-blocker';
+import { decodePresence } from '$lib/platform/workspace/presence';
 import {
 	decodeSessionTurn,
 	mapMemberRow,
@@ -27,7 +30,6 @@ import {
 	buildAssignableTasks,
 	buildMemberActivity,
 	buildMemberWorkRows,
-	pickCurrentTask,
 	readMemberConversations
 } from './live-hydration';
 import type { MemberProfile, MemberRow, RoleView, RunNowResult, SignInLink, Turn } from './types';
@@ -43,11 +45,12 @@ export function createHttpMembersApi({
 	orgApi,
 	workItemsApi,
 	session,
-	newEntityId = newStableId
+	newEntityId = newId
 }: {
 	http: GatewayHttpTransport;
 	orgApi: Pick<OrgApi, 'view' | 'command'>;
 	workItemsApi?: Pick<WorkItemsApi, 'queue'> & Partial<Pick<WorkItemsApi, 'assign'>>;
+	/** The signed-in account: administrators manage sign-in access (the owner checks read the snapshot). */
 	session: () => MembersSessionInfo | undefined;
 	newEntityId?: () => string;
 }): MembersApi {
@@ -141,17 +144,52 @@ export function createHttpMembersApi({
 		return map;
 	}
 
-	async function loadProfile(
+	/** The agent's presence and blocker from its session read; nothing when unreadable (a person has none). */
+	async function readAgentStatus(
 		organizationId: string,
 		memberId: string,
 		signal?: AbortSignal
+	): Promise<Pick<MemberProfile, 'presence' | 'blocker'>> {
+		const path = `/api/v1/organizations/${encodeURIComponent(organizationId)}/agents/${encodeURIComponent(memberId)}/session`;
+		try {
+			const reply = await (signal ? http.read(path, signal) : http.read(path));
+			if (reply.status !== 200) return {};
+			const result = unwrapGatewayResult(reply, 'Agent session could not be loaded.');
+			const id = decodePresence(result.presence);
+			const blocker = decodeAgentBlocker(result.blocker);
+			return { ...(id ? { presence: { id } } : {}), ...(blocker ? { blocker } : {}) };
+		} catch (err) {
+			if (signal?.aborted) throw err;
+			return {};
+		}
+	}
+
+	async function loadProfile(
+		organizationId: string,
+		memberId: string,
+		signal?: AbortSignal,
+		kind?: MemberKind
 	): Promise<MemberProfile> {
-		const [{ snapshot }, accessById, org, workRows, officeNames] = await Promise.all([
-			orgApi.view(organizationId, signal),
+		// The session read starts with the rest, but only for agents (a person has no session). A caller that
+		// doesn't know the kind waits for the snapshot to learn it.
+		const view = orgApi.view(organizationId, signal);
+		const statusRead =
+			kind === 'person'
+				? Promise.resolve({})
+				: kind === 'agent'
+					? readAgentStatus(organizationId, memberId, signal)
+					: view.then(({ snapshot }) =>
+							snapshot.members.find((m) => m.id === memberId)?.kind === 'agent'
+								? readAgentStatus(organizationId, memberId, signal)
+								: {}
+						);
+		const [{ snapshot }, accessById, org, workRows, officeNames, agentStatus] = await Promise.all([
+			view,
 			readAccessMap(organizationId, signal),
 			readOrgView(organizationId, signal),
 			safeWorkRows(organizationId, signal),
-			readOfficeNames(organizationId, signal)
+			readOfficeNames(organizationId, signal),
+			statusRead
 		]);
 		const member = snapshot.members.find((m) => m.id === memberId);
 		if (!member) {
@@ -175,10 +213,9 @@ export function createHttpMembersApi({
 		const leads = snapshot.teams
 			.filter((t) => t.lead_member_id === memberId)
 			.map((t) => teamRef(t)!);
-		const viewerMember = org?.employee_id ? membersById.get(org.employee_id) : undefined;
-		const isOwnerOrAdmin = Boolean(session()?.accountAdmin || viewerMember?.owner);
+		// Owner only: the server gives administrators no owner powers (viewer-role.ts).
+		const viewerIsOwner = isOwner(snapshot, org?.employee_id);
 		const access = accessById?.get(memberId);
-		const currentTask = row.status !== 'inactive' ? pickCurrentTask(workRows, memberId) : undefined;
 		const openAssigned = workRows.filter(
 			(w) => w.assignee?.id === memberId && w.status !== 'done' && w.status !== 'cancelled'
 		);
@@ -193,37 +230,37 @@ export function createHttpMembersApi({
 		};
 		return {
 			...row,
-			...(currentTask ? { workingOn: currentTask, currentTask } : {}),
+			...(member.kind === 'agent' ? agentStatus : {}),
 			openWork,
 			...(member.agent?.title ? { title: member.agent.title } : {}),
 			...(member.agent?.focus ? { focus: member.agent.focus } : {}),
 			leads,
-			allowHiring: { on: false, canChange: isOwnerOrAdmin },
+			allowHiring: { on: false, canChange: viewerIsOwner },
 			...(access?.pending_invite ? { invitePending: { expiresAt: '' } } : {}),
 			viewer: {
 				isSelf: org?.employee_id === memberId,
-				isOwnerOrAdmin,
-				costVisible: isOwnerOrAdmin
+				isOwner: viewerIsOwner,
+				canManageAgent: canManageAgent(snapshot, org?.employee_id, member),
+				// Sign-in access: the owner or an administrator (multi_person.rs), unlike profile Manage.
+				canManageSignIn: viewerIsOwner || Boolean(session()?.accountAdmin),
+				costVisible: viewerIsOwner
 			}
 		};
 	}
 
 	return Object.freeze({
 		async directory(organizationId: string, signal?: AbortSignal): Promise<MemberRow[]> {
-			const [{ snapshot }, accessById, org, workRows, officeNames] = await Promise.all([
+			const [{ snapshot }, accessById, org, officeNames] = await Promise.all([
 				orgApi.view(organizationId, signal),
 				readAccessMap(organizationId, signal),
 				readOrgView(organizationId, signal),
-				safeWorkRows(organizationId, signal),
 				readOfficeNames(organizationId, signal)
 			]);
 			const teamsById = new Map(snapshot.teams.map((t) => [t.id, t]));
 			const membersById = new Map(snapshot.members.map((m) => [m.id, m]));
-			return snapshot.members.map((m) => {
-				const row = mapMemberRow(m, snapshot, teamsById, membersById, accessById, org, officeNames);
-				const workingOn = row.status !== 'inactive' ? pickCurrentTask(workRows, m.id) : undefined;
-				return workingOn ? { ...row, workingOn } : row;
-			});
+			return snapshot.members.map((m) =>
+				mapMemberRow(m, snapshot, teamsById, membersById, accessById, org, officeNames)
+			);
 		},
 
 		profile: loadProfile,
@@ -320,7 +357,7 @@ export function createHttpMembersApi({
 				attempts: [],
 				hasLog: false
 			};
-			const profile = await loadProfile(organizationId, memberId);
+			const profile = await loadProfile(organizationId, memberId, undefined, 'agent');
 			return { turn, profile };
 		},
 

@@ -19,8 +19,8 @@ pub use chat_ops::{
     MsgWithdrawOp,
 };
 pub use chat_reads::{
-    ChannelCatchupRead, ChannelMessagesForCallerRead, ChannelMessagesRawRead, ChatInboxRead,
-    ChatMessagesRead, ConversationByIdRead, InspectAskStatusRead, ListChannelsRead,
+    ChannelCatchupRead, ChannelMessagesForCallerRead, ChannelMessagesRawRead, ChannelOriginsRead,
+    ChatInboxRead, ChatMessagesRead, ConversationByIdRead, InspectAskStatusRead, ListChannelsRead,
     ListConversationsRead, OpenOwnerInboxRead, OwnerInboxEntry,
 };
 pub use mailbox_commit::{
@@ -34,7 +34,7 @@ pub use mailbox_state::{
     LocalTransitionInput, MailboxCheckNotifyOp, MailboxDeferOp, MailboxUnsnoozeOp,
     MailboxUpdateStateOp, NotifyCandidateOut,
 };
-pub use org_feed::OrgChangesAfterRead;
+pub use org_feed::{OrgChangesAfterRead, OrgReplayCanResumeRead};
 
 fn storage_refusal(msg: &str) -> Refusal {
     api_refusal(ErrorCode::StorageError, msg)

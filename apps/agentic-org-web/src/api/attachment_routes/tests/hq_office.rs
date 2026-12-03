@@ -38,7 +38,7 @@ fn answer(method: &str) -> Value {
             "id": ORG, "name": "Acme", "slug": "acme", "created_at": "2026-11-10T12:00:00.000Z",
             "employee_id": "0193a5c0-0000-7000-8000-000000000006", "recovery": "pending",
             "offices": [{"id": "0193a5c0-0000-7000-8000-000000000002", "organization_id": ORG,
-                "name": "HQ", "role": "hq", "host": "This Mac", "status": "active",
+                "name": "HQ", "role": "hq", "host": "This computer", "status": "active",
                 "endpoint": "/private/office.sock"}],
         }]}}),
         "browser.open_channel" => {

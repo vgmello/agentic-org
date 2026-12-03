@@ -5,8 +5,9 @@ import {
 	type CommandAccepted,
 	type OrgSnapshot
 } from '$lib/proto';
+import { asRec, optStrs } from '$lib/platform/http/decode';
 import { unavailableCall } from '$lib/platform/unavailable-api';
-import { formatUuidV7 } from '$lib/platform/http/clock';
+import { newUuidV7 } from '$lib/platform/http/clock';
 import {
 	readJsonObject,
 	readOperationId,
@@ -24,6 +25,7 @@ export interface OrgHttpTransport {
 	submit(path: string, body: unknown, signal?: AbortSignal): Promise<Reply>;
 }
 
+const CREATED_KEYS = ['id', 'owner_team_id'] as const;
 const KNOWN_CODES: ReadonlySet<string> = new Set(API_ERROR_CODES);
 
 function asApiCode(code: unknown): ApiErrorCode {
@@ -91,10 +93,10 @@ function mapOrgMutation(
 ): { route: string; params: Record<string, unknown> } | undefined {
 	switch (command.method) {
 		case 'team.create': {
-			const { team_id, name, owner_team_id } = command.params;
+			const { name, owner_team_id } = command.params;
 			return {
 				route: 'teams/create',
-				params: { team_id, name, ...(owner_team_id !== undefined ? { owner_team_id } : {}) }
+				params: { name, ...(owner_team_id !== undefined ? { owner_team_id } : {}) }
 			};
 		}
 		case 'team.rename': {
@@ -139,11 +141,10 @@ function mapOrgMutation(
 			};
 		}
 		case 'member.add_person': {
-			const { member_id, name, contact, handle, home_team_id } = command.params;
+			const { name, contact, handle, home_team_id } = command.params;
 			return {
 				route: 'members/add-person',
 				params: {
-					member_id,
 					name,
 					...(contact !== undefined ? { contact } : {}),
 					...(handle !== undefined ? { handle } : {}),
@@ -224,9 +225,6 @@ function commandFailureFallback(status: number): ApiErrorCode {
 	return 'unavailable';
 }
 
-const defaultNewId = () =>
-	formatUuidV7(Date.now(), globalThis.crypto.getRandomValues(new Uint8Array(10)));
-
 /**
  * Production HTTP adapter for the organization gateway routes (`/api/v1/organizations/{org}/...`).
  * Never falls back to a browser reducer or sample data.
@@ -234,7 +232,7 @@ const defaultNewId = () =>
 export function createHttpOrgApi({
 	http,
 	instanceId,
-	newId = defaultNewId
+	newId = newUuidV7
 }: {
 	http: OrgHttpTransport;
 	instanceId: () => string | undefined;
@@ -331,7 +329,7 @@ export function createHttpOrgApi({
 					? (reply.body as Record<string, unknown>)
 					: undefined;
 			if (reply.status === 200 && root?.outcome === 'completed') {
-				return { status: 'committed' };
+				return { status: 'committed', ...optStrs(asRec(root.result) ?? {}, CREATED_KEYS) };
 			}
 			if (reply.status === 504 || root?.outcome === 'unknown') {
 				throw {

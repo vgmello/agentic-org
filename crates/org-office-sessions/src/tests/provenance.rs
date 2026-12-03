@@ -32,13 +32,11 @@ struct Senders {
 }
 
 fn add_person(office: &Office, owner: &str, name: &str, team: &str) -> String {
-    let id = new_uuid_v7();
     office
         .submit_org(
             owner,
             OrgCommand::MemberAddPerson(MemberAddPersonParams {
                 command_id: new_uuid_v7(),
-                member_id: id.clone(),
                 name: name.to_owned(),
                 handle: Some(name.to_lowercase()),
                 home_team_id: Some(team.to_owned()),
@@ -46,8 +44,9 @@ fn add_person(office: &Office, owner: &str, name: &str, team: &str) -> String {
             }),
         )
         .unwrap()
-        .unwrap();
-    id
+        .unwrap()
+        .id
+        .unwrap()
 }
 
 fn senders() -> Senders {
@@ -55,18 +54,18 @@ fn senders() -> Senders {
     let office = Arc::new(Office::for_test(TestOffice::default()));
     let owner = office.owner_member_id().to_owned();
     let root = office.org_snapshot().unwrap().teams[0].id.clone();
-    let core = new_uuid_v7();
-    office
+    let core = office
         .submit_org(
             &owner,
             OrgCommand::TeamCreate(TeamCreateParams {
                 command_id: new_uuid_v7(),
-                team_id: core.clone(),
                 name: "Core".into(),
                 owner_team_id: Some(root.clone()),
             }),
         )
         .unwrap()
+        .unwrap()
+        .id
         .unwrap();
     let lead = add_person(&office, &owner, "Lena", &core);
     let manager = add_person(&office, &owner, "Mona", &root);

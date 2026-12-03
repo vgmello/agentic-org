@@ -13,6 +13,7 @@
 		buildChannelEntries,
 		buildDynamicEntries,
 		buildNavigateEntries,
+		buildPersonEntries,
 		buildWorkspaceEntries,
 		computeCommandEntries,
 		type CommandEntry
@@ -21,6 +22,9 @@
 	import { findTessDmId, resolveMemberDmId } from './shell-chat-nav';
 	import type { ShellAiAskOptions } from '$lib/platform/workspace/shell-ai';
 	import { useShellData } from './shell-data.svelte';
+	import { appSession } from '$lib/platform/auth/app-session.svelte';
+	import { viewerAccess } from '$lib/platform/auth/viewer-role';
+	import { viewerMemberId } from '$lib/platform/auth/viewer-member';
 	import { isEditableTarget, singleKeyShortcutsOn } from '$lib/platform/workspace/shortcuts';
 	import { uiPrefs } from '$lib/platform/workspace/ui-preferences.svelte';
 	import type CommandPaletteModalType from './CommandPaletteModal.svelte';
@@ -58,6 +62,7 @@
 
 	const shellData = useShellData();
 	const organizationId = $derived(shellData.organizationId);
+	const access = $derived(viewerAccess(appSession.state, organizationId, shellData.snapshot));
 	const isChat = $derived(page.url.pathname === '/chat' || page.url.pathname.startsWith('/chat/'));
 	const openInboxCount = $derived(inboxItems.filter((item) => item.state === 'open').length);
 
@@ -124,6 +129,7 @@
 	let modalMode = $state<'cmd' | 'ai'>('cmd');
 	let query = $state('');
 	const isChannelQuery = $derived(query.trimStart().startsWith('#'));
+	const isPersonQuery = $derived(query.trimStart().startsWith('@'));
 	let activeIdx = $state(0);
 	let activeEntryId = $state<string | undefined>(undefined);
 	let skipRestoreFocus = $state(false);
@@ -145,12 +151,25 @@
 		buildChannelEntries(chatConversations, chatConversationsOrgId === organizationId, snapshot)
 	);
 
+	const personEntries = $derived.by(() =>
+		open && isPersonQuery
+			? buildPersonEntries(
+					snapshot,
+					(id) => void openMemberDm(id),
+					viewerMemberId(appSession.state, organizationId, snapshot)
+				)
+			: []
+	);
+
 	const entries = $derived.by<CommandEntry[]>(() => {
 		void offices;
 		void ownerId;
 		if (!open) return [];
 		const baseList: CommandEntry[] = [
-			...buildActionEntries(triggerNewAction),
+			...buildActionEntries(triggerNewAction, {
+				canHire: access.canHire(),
+				canAddPerson: access.canAddPerson
+			}),
 			...buildAskTessEntries(handoffToTess),
 			...buildNavigateEntries(openInboxCount),
 			...buildWorkspaceEntries({
@@ -168,6 +187,7 @@
 			isChat,
 			modalOpen: open,
 			channelEntries,
+			personEntries,
 			baseList,
 			dynamicEntries,
 			onOpenModalWithQuery: openModalWithQuery,
@@ -234,7 +254,11 @@
 
 	export async function openMemberDm(memberId: string) {
 		const conversationId = organizationId
-			? await resolveMemberDmId(organizationId, memberId)
+			? await resolveMemberDmId(
+					organizationId,
+					viewerMemberId(appSession.state, organizationId, snapshot),
+					memberId
+				)
 			: undefined;
 		await navigateToChatConversation(conversationId);
 	}
@@ -397,6 +421,7 @@
 		bind:skipRestoreFocus
 		{entries}
 		{isChannelQuery}
+		{isPersonQuery}
 		{safeActiveIdx}
 		{activeOptionId}
 		onResetModalState={resetModalState}

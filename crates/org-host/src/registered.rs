@@ -415,9 +415,9 @@ fn open_registry_with(
     opener
         .open(office_home, custody)
         .map_err(|error| match error {
-            crate::hostdb::Error::Outdated => refused(
+            crate::hostdb::Error::Outdated(object) => refused(
                 "opening protected account registry",
-                crate::hostdb::sessions::OUTDATED,
+                crate::hostdb::sessions::outdated(&object),
             ),
             _ => refused(
                 "opening protected account registry",

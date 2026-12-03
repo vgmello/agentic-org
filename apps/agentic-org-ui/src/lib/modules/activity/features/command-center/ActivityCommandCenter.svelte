@@ -8,7 +8,10 @@
 	import type { ActivityEntry } from '$lib/modules/members';
 	import { accountZone } from '$lib/modules/preferences';
 	import type { ReleaseMilestone } from '$lib/modules/releases/types';
+	import { appSession } from '$lib/platform/auth/app-session.svelte';
+	import { viewerAccess } from '$lib/platform/auth/viewer-role';
 	import { useShellData } from '$lib/platform/workspace/shell-data-context';
+	import { openLive } from '$lib/platform/workspace/live-subscription';
 	import type { OrgSnapshot } from '$lib/proto';
 	import ActivityDockControls from './ActivityDockControls.svelte';
 	import ActivityLiveBanner from './ActivityLiveBanner.svelte';
@@ -17,7 +20,7 @@
 	import ActivityProjectToolbar from './ActivityProjectToolbar.svelte';
 	import ActivityStreamPanel from './ActivityStreamPanel.svelte';
 	import AssemblyLineMatrix from './AssemblyLineMatrix.svelte';
-	import { ActivityFeedController } from './activity-feed-controller.svelte';
+	import { ActivityFeedController, setActivityFeed } from './activity-feed-controller.svelte';
 	import {
 		attachPanelEscapeListener,
 		buildExtraLineEvents,
@@ -25,6 +28,7 @@
 		mergeProjectStreamEntries,
 		moveProjectViewTabFocus,
 		observeScrollOverflow,
+		restoreFocusFromDismissedBanner,
 		scrollPanelByPage
 	} from './activity-project-merge';
 	import {
@@ -103,29 +107,19 @@
 	);
 
 	function restoreFocusIfBannerDismissing(id: string) {
-		if (destroyed || typeof document === 'undefined' || id !== organizationId) return;
-		if (feed.isBannerStillVisible(id)) return;
-		const active = document.activeElement;
-		if (active instanceof HTMLElement && active.closest('.cmd-live-banner')) {
-			const fallbackTarget =
-				active
-					.closest('.cmd-page')
-					?.querySelector<HTMLElement>(
-						'.cmd-status-slot, .assembly-view, .stream-body, .activity-panel-scroll'
-					) ?? document.getElementById('project-view-tab-assembly');
-			fallbackTarget?.focus();
-		}
+		if (!destroyed)
+			restoreFocusFromDismissedBanner(id, organizationId, (v) => feed.isBannerStillVisible(v));
 	}
-
 	const feed = new ActivityFeedController({
 		getOrganizationId: () => organizationId,
 		getActiveAllQuery: () => activeAllQuery,
 		getActiveDecisionQuery: () => activeDecisionQuery,
+		viewerIsOwner: () => viewerAccess(appSession.state, organizationId, snapshot).owner,
 		isDecisionTabActive: () => viewMode === 'feed' && streamFilter === 'decision',
 		refreshShell: () => shellData.refresh(),
 		onBannerMayDismiss: restoreFocusIfBannerDismissing
 	});
-
+	setActivityFeed(feed);
 	const inboxItems = $derived(feed.inboxPhase === 'ready' ? (feed.directInboxItems ?? []) : []);
 	const inboxSubFailed = $derived(feed.inboxSubFailedOrg === organizationId);
 	const activitySubFailed = $derived(feed.activitySubFailedOrg === organizationId);
@@ -202,26 +196,16 @@
 	$effect(() => {
 		const id = organizationId;
 		void feed.inboxSubRetrySeq;
-		let cancelled = false;
-		let unsub: (() => void) | undefined;
-		void inboxApi
-			.subscribe(id, () => {
-				if (!cancelled) feed.scheduleInboxReconcile(id);
-			})
-			.then((stop) => {
-				if (cancelled) stop();
-				else {
-					unsub = stop;
-					feed.onInboxSubscribed(id);
-				}
-			})
-			.catch(() => {
-				if (!cancelled) feed.onInboxSubscribeFailed(id);
-			});
-		return () => {
-			cancelled = true;
-			unsub?.();
-		};
+		const start = feed.inboxStart.current;
+		if (start?.organizationId !== id) return;
+		return openLive(
+			(signal) =>
+				inboxApi.subscribe(id, start.positions, () => {
+					if (!signal.aborted) feed.scheduleInboxReconcile(id);
+				}),
+			() => feed.onInboxSubscribed(id),
+			() => feed.onInboxSubscribeFailed(id)
+		);
 	});
 
 	$effect(() => {
@@ -245,26 +229,14 @@
 	$effect(() => {
 		const id = organizationId;
 		void feed.activitySubRetrySeq;
-		let cancelled = false;
-		let unsub: (() => void) | undefined;
-		void activityApi
-			.subscribe(id, (row) => {
-				if (!cancelled) feed.handleLiveRow(row);
-			})
-			.then((stop) => {
-				if (cancelled) stop();
-				else {
-					unsub = stop;
-					feed.onActivitySubscribed(id);
-				}
-			})
-			.catch(() => {
-				if (!cancelled) feed.onActivitySubscribeFailed(id);
-			});
-		return () => {
-			cancelled = true;
-			unsub?.();
-		};
+		const start = feed.activityStart.current;
+		if (start?.organizationId !== id) return;
+		return openLive(
+			(signal) =>
+				activityApi.subscribe(id, start.positions, () => feed.onActivityChanged(id), signal),
+			() => feed.onActivitySubscribed(id),
+			() => feed.onActivitySubscribeFailed(id)
+		);
 	});
 
 	const model = $derived(
@@ -437,28 +409,30 @@
 					/>
 				{:else}
 					<div class="activity-stream-pad">
-						<ActivityStreamPanel
-							entries={mergedStreamEntries}
-							{decisionEntries}
-							needsYouCount={model.streamNeedsYouCount}
-							openInboxCount={feed.inboxPhase === 'ready' ? model.openInboxCount : 0}
-							actionableWorkCount={workPhase === 'ready' ? model.actionableWorkCount : 0}
-							bottleneck={model.bottleneck}
-							bind:activeFilter={streamFilter}
-							showTabs={false}
-							projectScope={isProjectMode}
-							nowMs={feed.nowMs}
-							feedPhase={feed.feedPhase}
-							feedError={feed.feedError}
-							feedMore={feed.feedMore}
-							decisionPhase={feed.decisionPhase}
-							decisionError={feed.decisionError}
-							decisionMore={feed.decisionMore}
-							inboxPhase={feed.inboxPhase}
-							{workPhase}
-							onRetry={() => feed.retryFeed()}
-							onRetryDecisions={() => feed.retryDecisions()}
-						/>
+						{#key organizationId}
+							<ActivityStreamPanel
+								entries={mergedStreamEntries}
+								{decisionEntries}
+								needsYouCount={model.streamNeedsYouCount}
+								openInboxCount={feed.inboxPhase === 'ready' ? model.openInboxCount : 0}
+								actionableWorkCount={workPhase === 'ready' ? model.actionableWorkCount : 0}
+								bottleneck={model.bottleneck}
+								bind:activeFilter={streamFilter}
+								showTabs={false}
+								projectScope={isProjectMode}
+								nowMs={feed.nowMs}
+								feedPhase={feed.feedPhase}
+								feedError={feed.feedError}
+								feedMore={feed.feedMore}
+								decisionPhase={feed.decisionPhase}
+								decisionError={feed.decisionError}
+								decisionMore={feed.decisionMore}
+								inboxPhase={feed.inboxPhase}
+								{workPhase}
+								onRetry={() => feed.retryFeed()}
+								onRetryDecisions={() => feed.retryDecisions()}
+							/>
+						{/key}
 					</div>
 				{/if}
 			</div>

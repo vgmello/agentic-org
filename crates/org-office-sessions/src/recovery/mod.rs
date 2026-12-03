@@ -14,12 +14,14 @@ use serde::{Deserialize, Serialize};
 use crate::credentials::{is_safe_id, rfc3339_now};
 
 mod affinity_store;
+mod carryover_store;
 mod external_store;
 mod startup;
 mod usage_store;
 mod wake_store;
 
 pub use affinity_store::{SessionAffinityEntry, SessionAffinityRecord};
+pub use carryover_store::CarryoverRecord;
 pub use usage_store::{
     DeferredUsageEntry, RejectedUsageEntry, UsageCaptureState, UsageWatermarkRecord,
 };
@@ -70,6 +72,13 @@ pub struct ActiveTurnRecord {
     pub stall_locked: bool,
     #[serde(default)]
     pub recovery_required: bool,
+    /// Why recovery needs a person beyond an unproven exit; startup never clears it by itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recovery_reason: Option<String>,
+    /// Wakes this turn took off the queue; startup recovery requeues them once when the turn was
+    /// interrupted (`TASK-333.23`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub wakes: Vec<crate::wake::PendingWakeItem>,
     pub active: bool,
     pub updated_at: String,
 }
@@ -95,6 +104,8 @@ pub enum RecoveryAction {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RecoveryReport {
     pub actions: Vec<RecoveryAction>,
+    /// Employees whose prior pending-start and active-turn processes this pass proved exited.
+    pub exited: Vec<String>,
 }
 
 /// Abstraction over proving whether a prior run's processes are gone (real `org-supervise`
@@ -112,8 +123,7 @@ pub trait ProcessExitOracle: Send + Sync {
 }
 
 /// Production oracle backed by `org_platform::process::RecoveryScan`.
-/// Fails closed if any live process carries `mark`, matches `(pid, started_identity)`,
-/// or has an unreadable environment mark (`MarkEvidence::Unreadable`).
+/// Fails closed while any process of the run survives ([`run_survives`]).
 #[derive(Debug, Default)]
 pub struct NativeProcessExitOracle;
 
@@ -133,22 +143,90 @@ impl ProcessExitOracle for NativeProcessExitOracle {
         }
         let deadline = Instant::now() + Duration::from_secs(2);
         let processes = scan.snapshot(deadline)?;
-        for proc_obs in processes {
-            if matches_process_identity(&proc_obs, pid, started_identity) {
-                return Ok(false);
+        // A failed existence probe counts as a gone leader, which fails closed.
+        let exists = |pid| org_platform::process::pid_exists(pid).unwrap_or(false);
+        Ok(!run_survives(
+            &processes,
+            mark,
+            pid,
+            started_identity,
+            exists,
+        ))
+    }
+}
+
+/// Whether any process of the run may still be alive in `snapshot`.
+///
+/// The run's set R starts from the recorded process (`pid`, `started`), every process
+/// carrying `mark`, and every member of the recorded session (the run starts with
+/// `setsid`, so its pgid and session are its pid). R grows by exact parent identity and
+/// by shared session. A process whose mark is unreadable and is outside R still blocks
+/// unless it leads its own session, its session leader still exists (`exists`), or it
+/// provably started before the run.
+///
+/// shortcut: an unreadable program that calls `setsid` itself and outlives every marked
+/// relative counts as exited; upgrade to per-run cgroup v2 scopes when they land.
+pub(crate) fn run_survives(
+    snapshot: &[org_platform::process::ProcessObservation],
+    mark: &str,
+    pid: Option<u32>,
+    started: Option<&str>,
+    exists: impl Fn(u32) -> bool,
+) -> bool {
+    use org_platform::process::{start_order, MarkEvidence};
+    // A reused root PID leads a new session, which is not the run's.
+    let root_session = pid.filter(|&root| {
+        !snapshot.iter().any(|obs| {
+            obs.pid == root
+                && matches!((&obs.identity, started), (Some(id), Some(s)) if id.started != s)
+        })
+    });
+    let mut in_run: Vec<bool> = snapshot
+        .iter()
+        .map(|obs| {
+            matches_process_identity(obs, pid, started)
+                || matches!(&obs.mark, MarkEvidence::Present(value) if value == mark)
+                || root_session.is_some_and(|root| obs.session == root)
+        })
+        .collect();
+    let mut grew = in_run.contains(&true);
+    while grew {
+        grew = false;
+        for i in 0..snapshot.len() {
+            if in_run[i] {
+                continue;
             }
-            match &proc_obs.mark {
-                org_platform::process::MarkEvidence::Present(value) if value == mark => {
-                    return Ok(false);
-                }
-                org_platform::process::MarkEvidence::Unreadable => {
-                    return Ok(false);
-                }
-                _ => {}
+            let obs = &snapshot[i];
+            let joins = snapshot.iter().zip(&in_run).any(|(member, &is_member)| {
+                is_member
+                    && ((obs.session != 0 && obs.session == member.session)
+                        || (obs.parent.is_some() && obs.parent == member.identity))
+            });
+            if joins {
+                in_run[i] = true;
+                grew = true;
             }
         }
-        Ok(true)
     }
+    if in_run.contains(&true) {
+        return true;
+    }
+    let run = started.and_then(start_order);
+    // Without the run's root and start, a session leader may be the run itself: fail closed.
+    let known = pid.is_some() && run.is_some();
+    snapshot.iter().any(|obs| {
+        if obs.mark != MarkEvidence::Unreadable {
+            return false;
+        }
+        if known && (obs.session == obs.pid || (obs.session != 0 && exists(obs.session))) {
+            return false;
+        }
+        let seen = obs
+            .identity
+            .as_ref()
+            .and_then(|id| start_order(&id.started));
+        !matches!((seen, run), (Some(seen), Some(run)) if seen < run)
+    })
 }
 
 fn matches_process_identity(

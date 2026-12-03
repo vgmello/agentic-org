@@ -238,6 +238,22 @@ fn tags_and_anchors_are_refused_on_every_node_kind() {
 }
 
 #[test]
+fn front_matter_error_paths_distinguish_literal_keys_from_structure() {
+    for (yaml, expected) in [
+        ("\"\": {a: &x 1}\n", r#"[""].a"#),
+        ("a: {\"\": &x 1}\n", r#"a[""]"#),
+        ("\"a.b\": {c: &x 1}\n", r#"["a.b"].c"#),
+        ("a: {b: {c: &x 1}}\n", "a.b.c"),
+        ("\"x[0]\": {c: &x 1}\n", r#"["x[0]"].c"#),
+        ("x: [{c: &x 1}]\n", "x[0].c"),
+        ("\"q\\\"\": &x 1\n", r#"["q\""]"#),
+        ("a: {\"b\\\\c\": {d: &x 1}}\n", r#"a["b\\c"].d"#),
+    ] {
+        assert_eq!(refused(yaml).0, expected, "{yaml:?}");
+    }
+}
+
+#[test]
 fn a_refusal_names_the_index_it_is_at() {
     // The path index counts the items before it and is popped after each one: a refusal in the
     // third item is `[2]`, not `[0]` and not a path left over from the items before.
@@ -300,8 +316,8 @@ fn the_fence_lines_are_read_exactly() {
     // Kept behaviour, pinned: the opening fence is exactly `---` and a line end (`\n` or `\r\n`,
     // after an optional byte-order mark). `--- ` with trailing space, with a comment, with a
     // fourth dash or with no line end is not a fence, so the doc silently has no front matter and
-    // the whole text is the body. The closing fence is read the same way, so `--- ` there leaves
-    // the front matter unclosed.
+    // the whole text is the body. The closing fence allows the same line endings or bare `---`
+    // at EOF. Extra characters leave the front matter unclosed.
     for text in [
         "--- \na: 1\n---\nbody\n",
         "---  # c\na: 1\n---\nbody\n",
@@ -311,10 +327,26 @@ fn the_fence_lines_are_read_exactly() {
         let doc = parse(text).unwrap();
         assert_eq!((doc.front_matter, doc.body), (None, text), "{text:?}");
     }
-    assert_eq!(
-        parse("---\na: 1\n--- \nbody\n").unwrap_err().reason,
-        Reason::Unclosed
-    );
+    for text in [
+        "---\na: 1\n--- \nbody\n",
+        "---\na: 1\n---\r\r\nbody",
+        "---\na: 1\n---\r",
+        "---\na: 1\n---\r\r",
+    ] {
+        assert_eq!(
+            parse(text).unwrap_err().reason,
+            Reason::Unclosed,
+            "{text:?}"
+        );
+    }
+    assert_eq!(parse("---\na: 1\n---\r\nbody").unwrap().body, "body");
+    assert_eq!(parse("---\na: 1\n---").unwrap().body, "");
+}
+
+#[test]
+fn very_deep_flow_nesting_reports_too_deep() {
+    let yaml = format!("a: {}1{}\n", "[".repeat(300), "]".repeat(300));
+    assert_eq!(refused(&yaml).1, Reason::TooDeep);
 }
 
 #[test]

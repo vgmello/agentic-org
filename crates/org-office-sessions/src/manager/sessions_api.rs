@@ -1,7 +1,8 @@
 //! Session start, inspection, listing, transcript reads, grants, and approval decisions.
 
 use org_agent_runtime::Decision;
-use org_office::organization_family::records::Employee;
+use org_office::organization_family::records::{Employee, EmployeeStatus};
+use org_proto::directory::MemberPresence;
 use org_proto::sessions::{
     MemberSessionListParams, MemberSessionStartParams, MemberSessionTranscriptParams,
     SessionGrantsResult, SessionInspectResult, SessionListResult, SessionState,
@@ -296,36 +297,64 @@ impl SessionManager {
         employee_id: Option<&str>,
     ) -> Result<SessionInspectResult, ApiError> {
         let target = employee_id.unwrap_or(caller_id);
+        self.authorize_session_read(caller_id, hq_attested_owner, target)?;
+        let employee = self.require_agent(target)?;
+        let accepted = self.bindings.accepted_commands(target).len() as u64;
+        let (view, spec_hash) = self.current_view(employee.id.as_str())?;
+        let mut result = SessionInspectResult::new(view, accepted, spec_hash);
+        result.presence = self.held_presence(&employee, result.presence);
+        Ok(result)
+    }
+
+    /// Who may read an agent's session detail: the agent itself, or an owner or person who
+    /// also passes the Chief of Staff partition guard (`TASK-80.1`).
+    pub(super) fn authorize_session_read(
+        &self,
+        caller_id: &str,
+        hq_attested_owner: bool,
+        target: &str,
+    ) -> Result<(), ApiError> {
         if target != caller_id {
             self.authorize_owner_or_person_inner(caller_id, hq_attested_owner)?;
             self.authorize_chief_of_staff_target_inner(caller_id, hq_attested_owner, target)?;
         }
-        let employee = self.require_agent(target)?;
-        let accepted = self.bindings.accepted_commands(target).len() as u64;
+        Ok(())
+    }
+
+    /// A paused agent or one held by an external lease reads as `who` shows it.
+    fn held_presence(&self, employee: &Employee, presence: MemberPresence) -> MemberPresence {
+        if employee.status == EmployeeStatus::Paused {
+            MemberPresence::Paused
+        } else if self
+            .external_lease(employee.id.as_str())
+            .is_some_and(|l| l.is_active(crate::credentials::now_ms()))
+        {
+            MemberPresence::Busy
+        } else {
+            presence
+        }
+    }
+
+    /// The live session's view and spec hash, or the idle view with an empty hash.
+    pub(super) fn current_view(
+        &self,
+        employee_id: &str,
+    ) -> Result<(SessionView, String), ApiError> {
         if let Some(handle) = self
             .registry
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .live
-            .get(target)
+            .get(employee_id)
         {
             let guard = handle.state.lock().unwrap_or_else(|p| p.into_inner());
             let mut view = guard.to_view();
             let spec_hash = guard.spec_hash.clone();
             drop(guard);
-            overlay_durable_wake_state(&self.store, target, &mut view);
-            return Ok(SessionInspectResult {
-                session: view,
-                accepted_commands_count: accepted,
-                spec_hash,
-            });
+            overlay_durable_wake_state(&self.store, employee_id, &mut view);
+            return Ok((view, spec_hash));
         }
-        let view = self.idle_view_for(employee.id.as_str())?;
-        Ok(SessionInspectResult {
-            session: view,
-            accepted_commands_count: accepted,
-            spec_hash: String::new(),
-        })
+        Ok((self.idle_view_for(employee_id)?, String::new()))
     }
 
     /// Lists discovered live and historical conversation sessions in an agent's private home
@@ -358,16 +387,22 @@ impl SessionManager {
         let employee = self.require_agent(target)?;
         let home = self.office.agent_private_home_path(employee.id.as_str());
         let live_sid = self.live_runtime_session_id(employee.id.as_str());
-        let secrets = self.active_redaction_secrets(employee.id.as_str());
+        let secrets = self.redaction_secrets()?;
         let refs: Vec<&str> = secrets.iter().map(|s| s.as_str()).collect();
-        Ok(crate::transcript::list_agent_sessions(
+        let mut result = crate::transcript::list_agent_sessions(
             employee.id.as_str(),
             &home,
             &self.config.runtimes,
             live_sid.as_deref(),
             params.limit,
             &refs,
-        ))
+        );
+        if let Some(row) = result.sessions.iter_mut().find(|s| s.is_live) {
+            let (presence, blocker) = self.current_view(employee.id.as_str())?.0.status();
+            row.presence = Some(self.held_presence(&employee, presence));
+            row.blocker = blocker;
+        }
+        Ok(result)
     }
 
     /// Reads, parses, nests sub-agents (`SUB-6`), filters, and redacts a conversation transcript
@@ -418,7 +453,7 @@ impl SessionManager {
                 .map(|n| n as usize)
                 .unwrap_or(crate::transcript::DEFAULT_TRANSCRIPT_LIMIT),
         };
-        let secrets = self.active_redaction_secrets(employee.id.as_str());
+        let secrets = self.redaction_secrets()?;
         let refs: Vec<&str> = secrets.iter().map(|s| s.as_str()).collect();
         crate::transcript::load_agent_transcript(
             employee.id.as_str(),
@@ -433,35 +468,31 @@ impl SessionManager {
         .ok_or_else(|| ApiError::new(ErrorCode::NotFound, "session transcript not found"))
     }
 
-    pub(crate) fn active_redaction_secrets(
-        &self,
-        employee_id: &str,
-    ) -> Vec<zeroize::Zeroizing<String>> {
+    /// Redacts the active tokens plus every connection's vault secrets: a member may have run on
+    /// an earlier credential (unconfigured, then configured, or reconfigured). Fails closed.
+    pub(crate) fn redaction_secrets(&self) -> Result<Vec<zeroize::Zeroizing<String>>, ApiError> {
+        let storage = || ApiError::new(ErrorCode::StorageError, "could not load redaction secrets");
         let mut secrets: Vec<zeroize::Zeroizing<String>> = self
             .bindings
             .active_tokens()
             .into_iter()
             .map(zeroize::Zeroizing::new)
             .collect();
-        let Ok(Some(exec)) = self.office.load_agent_execution(employee_id) else {
-            return secrets;
-        };
-        let Ok(Some(prof)) = self
+        for conn in self
             .office
-            .load_model_profile(exec.model_profile_id.as_str())
-        else {
-            return secrets;
-        };
-        let conn_ids = prof
-            .generated_for_connection_id
-            .iter()
-            .chain(prof.connection_ids.iter());
-        for conn_id in conn_ids {
-            if let Ok(Some(raw)) = self.enrollment.vault().load_unwrapped(conn_id.as_str()) {
+            .load_provider_connections()
+            .map_err(|_| storage())?
+        {
+            if let Some(raw) = self
+                .enrollment
+                .vault()
+                .load_unwrapped(conn.id.as_str())
+                .map_err(|_| storage())?
+            {
                 crate::host_auth::collect_vault_redaction_secrets(&raw, &mut secrets);
             }
         }
-        secrets
+        Ok(secrets)
     }
 
     pub(super) fn live_runtime_session_id(&self, employee_id: &str) -> Option<String> {

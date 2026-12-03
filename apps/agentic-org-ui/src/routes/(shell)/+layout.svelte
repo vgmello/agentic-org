@@ -12,14 +12,13 @@
 	import { uiPrefs } from '$lib/platform/workspace/ui-preferences.svelte';
 	import { captureOverlayOpener } from '$lib/components/focus';
 	import LiveBanner from '$lib/components/LiveBanner.svelte';
-	import { Toaster } from '$lib/components/ui/sonner';
+	import type { Toaster as ToasterType } from '$lib/components/ui/sonner';
 
 	import { onDestroy, onMount, untrack } from 'svelte';
 	import { afterNavigate, goto, invalidate } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { selectDesktopSection } from '$lib/platform/shell/desktop-navigation';
 	import { navigating, page } from '$app/state';
-	import { inboxApi } from '$lib/modules/inbox/api';
 	import { clearInboxDeviceComments } from '$lib/modules/inbox/device-comments';
 	import { orgApi } from '$lib/modules/organization/api';
 	import { noteChanged } from '$lib/modules/organization/live';
@@ -37,6 +36,7 @@
 	import { provideShellCommand } from '$lib/platform/workspace/shell-command';
 	import { provideShellData } from '$lib/platform/shell/shell-data.svelte';
 	import { provideDraftStore } from '$lib/modules/messaging/drafts/context';
+	import { provideWorkDrafts } from '$lib/modules/workitems/features/work-drafts-context';
 	import { officesApi } from '$lib/modules/offices/api';
 	import { layerOffices } from '$lib/modules/offices/layer';
 	import type PersonSidePanelType from '$lib/modules/shell/features/person-panel/PersonSidePanel.svelte';
@@ -49,7 +49,7 @@
 	const chatDrafts = provideDraftStore(() => organizationId);
 	$effect.pre(() => chatDrafts.syncScope());
 	onDestroy(() => chatDrafts.dispose());
-
+	const workDrafts = provideWorkDrafts(() => organizationId);
 	const tessPanel = provideTessPanel(
 		new TessPanelState(
 			createHttpTessApi({
@@ -61,6 +61,7 @@
 		)
 	);
 	$effect(() => {
+		workDrafts.sync();
 		tessPanel.setOrganization(organizationId);
 		personPanel.setOrganization(organizationId);
 	});
@@ -68,6 +69,14 @@
 	const stopCommentCleanup = appSession.onSessionEnded(() => clearInboxDeviceComments());
 	onDestroy(() => stopCommentCleanup());
 	provideNotifications();
+	// The toaster is not needed for first paint; toasts raised before it mounts stay queued in svelte-sonner's state.
+	let Toaster = $state.raw<typeof ToasterType | undefined>(undefined);
+	onMount(() => {
+		import('$lib/components/ui/sonner').then(
+			(m) => (Toaster = m.Toaster),
+			(e) => console.error('Toast notifications failed to load', e)
+		);
+	});
 	let shortcutsOpen = $state(false);
 	let commandBar = $state<ReturnType<typeof ExecutiveCommandBar> | undefined>();
 
@@ -293,24 +302,6 @@
 		if (cannotListen) listen();
 		void orgApi.retryFeed(organizationId).catch(() => undefined);
 	}
-	$effect(() => {
-		const id = organizationId;
-		let cancelled = false;
-		let stopInbox: (() => void) | undefined;
-		void inboxApi
-			.subscribe(id, () => {
-				if (!cancelled && !leaving) void shellData.refresh();
-			})
-			.then((unsub) => {
-				if (cancelled || leaving) unsub();
-				else stopInbox = unsub;
-			})
-			.catch(() => undefined);
-		return () => {
-			cancelled = true;
-			stopInbox?.();
-		};
-	});
 
 	onMount(() => {
 		listen();
@@ -454,7 +445,7 @@
 		<ShortcutsDialog bind:open={shortcutsOpen} />
 	</div>
 </div>
-<Toaster position="bottom-right" />
+{#if Toaster}<Toaster position="bottom-right" />{/if}
 {#if navKeys.hint}
 	<div
 		role="status"

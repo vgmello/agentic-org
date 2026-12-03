@@ -177,7 +177,7 @@ fn new_aggregate(
     BudgetAggregate {
         budget: BudgetRecord {
             organization_id: office.info.org_id.clone(),
-            id: office.next_uuid_v7(),
+            id: office.mint_id().to_string(),
             current_revision: 0,
             scope_kind: params.scope_kind,
             task_id: target.task_id.clone(),

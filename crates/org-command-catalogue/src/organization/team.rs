@@ -27,7 +27,6 @@ const TEAM_INSPECT_OUTPUT: &[Field] = &[
 const TEAM_CREATE_INPUT: &[Field] = &[
     Field::required("name", Type::String, "New team name"),
     Field::optional("parent_team_id", Type::String, "Parent team UUIDv7"),
-    Field::optional("team_id", Type::String, "Caller-supplied team UUIDv7"),
 ];
 
 const TEAM_UPDATE_INPUT: &[Field] = &[
@@ -162,7 +161,7 @@ pub const TEAM_COMMANDS: &[Command] = &[
         errors: READ_ERRORS,
         example: Example {
             input: r#"{"team":"Core"}"#,
-            output: r#"{"id":"0193a5c0-0000-7000-8000-000000000001","name":"Core","version":1,"members":[{"id":"0193a5c0-0000-7000-8000-000000000002","name":"Owner","handle":"owner","kind":"person","owner":true,"presence":"offline","teams":[{"id":"0193a5c0-0000-7000-8000-000000000001","name":"Core"}]}]}"#,
+            output: r#"{"id":"0193a5c0-0000-7000-8000-000000000001","name":"Core","version":1,"members":[{"id":"0193a5c0-0000-7000-8000-000000000002","name":"Owner","handle":"owner","kind":"person","owner":true,"presence":"offline","revision":1,"teams":[{"id":"0193a5c0-0000-7000-8000-000000000001","name":"Core"}]}]}"#,
         },
     },
     Command {

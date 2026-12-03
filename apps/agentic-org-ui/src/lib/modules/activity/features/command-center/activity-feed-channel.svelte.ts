@@ -1,7 +1,51 @@
 import type { ActivityQuery, ActivityRow } from '$lib/modules/activity/types';
-import { mergeLiveActivityRows, type FeedPhase } from './assembly-model';
+import { earliestPositions, type FeedPositions } from '$lib/platform/http/event-cursor';
+import type { FeedPhase } from './assembly-model';
+import { mergeFeedPage } from './assembly-stream';
 
 export const ACTIVITY_FEED_LIMIT = 200;
+
+/** One numbered read at a time. Starting the next read or cancelling aborts the one in flight. */
+export class ReadGeneration {
+	#seq = 0;
+	#controller: AbortController | undefined;
+
+	get seq(): number {
+		return this.#seq;
+	}
+
+	/** Supersedes the current read; its signal goes all the way to the HTTP transport. */
+	next(): { seq: number; signal: AbortSignal } {
+		this.cancel();
+		this.#controller = new AbortController();
+		return { seq: this.#seq, signal: this.#controller.signal };
+	}
+
+	/** Makes the current read stale and aborts its request. */
+	cancel(): void {
+		this.#seq += 1;
+		this.#controller?.abort();
+		this.#controller = undefined;
+	}
+}
+
+/**
+ * Where a live subscription starts: the earliest positions of the organization's applied loads, so it replays
+ * everything any of them may have missed. A feed missing from any load stays missing (the web resyncs it once); an
+ * offer that is not earlier keeps the same object, so an effect reading `current` does not re-run.
+ */
+export class LiveStart {
+	current = $state.raw<{ organizationId: string; positions: FeedPositions }>();
+
+	/** A settled load's positions, or nothing after a failed load (cursorless when nothing is held yet, then kept). */
+	offer(organizationId: string, positions?: FeedPositions): void {
+		const held =
+			this.current?.organizationId === organizationId ? this.current.positions : undefined;
+		if (!held) this.current = { organizationId, positions: positions ?? {} };
+		else if (positions && earliestPositions(held, positions) !== held)
+			this.current = { organizationId, positions: earliestPositions(held, positions) };
+	}
+}
 
 export class FeedChannel {
 	rows = $state.raw<ActivityRow[] | undefined>(undefined);
@@ -11,23 +55,30 @@ export class FeedChannel {
 	retrySeq = $state(0);
 	catchupFailedOrg = $state<string | undefined>(undefined);
 
-	buffered: ActivityRow[] = [];
 	inFlight = false;
 	pendingReconcile = false;
 	reconnectPendingFetch = false;
-	seq = 0;
+	readonly #reads = new ReadGeneration();
 
-	reset(): void {
-		this.seq += 1;
-		this.inFlight = false;
-		this.pendingReconcile = false;
-		this.buffered = [];
+	constructor(private readonly start: LiveStart) {}
+
+	get seq(): number {
+		return this.#reads.seq;
 	}
 
-	beginFetch(showLoading: boolean, preserveBuffer: boolean): number {
-		const nextSeq = ++this.seq;
+	reset(): void {
+		this.#reads.cancel();
+		this.inFlight = false;
+		this.pendingReconcile = false;
+	}
+
+	filterRows(keep: (row: ActivityRow) => boolean): void {
+		this.rows = this.rows?.filter(keep);
+	}
+
+	beginFetch(showLoading: boolean): { seq: number; signal: AbortSignal } {
+		const read = this.#reads.next();
 		this.inFlight = true;
-		if (!preserveBuffer) this.buffered = [];
 		if (showLoading) {
 			this.pendingReconcile = false;
 			this.phase = 'loading';
@@ -35,22 +86,16 @@ export class FeedChannel {
 			this.more = 0;
 			this.rows = undefined;
 		}
-		return nextSeq;
+		return read;
 	}
 
 	applySuccess(
 		id: string,
 		query: ActivityQuery,
-		res: { rows: ActivityRow[]; more: number }
+		res: { rows: ActivityRow[]; more: number; positions?: FeedPositions }
 	): boolean {
-		const merged = mergeLiveActivityRows(
-			res.rows,
-			this.buffered,
-			query,
-			ACTIVITY_FEED_LIMIT,
-			res.more
-		);
-		this.buffered = [];
+		this.start.offer(id, res.positions ?? {});
+		const merged = mergeFeedPage(this.rows, res, query, ACTIVITY_FEED_LIMIT);
 		this.rows = merged.rows;
 		this.more = merged.more;
 		this.phase = 'ready';
@@ -61,50 +106,14 @@ export class FeedChannel {
 		return clearedCatchup;
 	}
 
-	applySoftCatchupFailure(query: ActivityQuery): boolean {
-		const merged = mergeLiveActivityRows(
-			this.rows ?? [],
-			this.buffered,
-			query,
-			ACTIVITY_FEED_LIMIT,
-			this.more
-		);
-		this.buffered = [];
-		if (merged.changed) {
-			this.rows = merged.rows;
-			this.more = merged.more;
-		}
-		this.inFlight = false;
-		return merged.changed;
-	}
-
 	applyHardFailure(id: string, showLoading: boolean, err: unknown, fallbackMessage: string): void {
+		this.start.offer(id);
 		this.pendingReconcile = false;
-		this.buffered = [];
 		this.inFlight = false;
 		this.rows = undefined;
 		this.more = 0;
 		this.phase = 'error';
 		this.error = err instanceof Error && err.message ? err.message : fallbackMessage;
 		if (!showLoading) this.catchupFailedOrg = id;
-	}
-
-	applyLiveRow(row: ActivityRow, query: ActivityQuery): boolean {
-		if (this.inFlight) {
-			this.buffered.push(row);
-			return false;
-		}
-		if (this.phase !== 'ready') return false;
-		const merged = mergeLiveActivityRows(
-			this.rows ?? [],
-			[row],
-			query,
-			ACTIVITY_FEED_LIMIT,
-			this.more
-		);
-		if (!merged.changed) return false;
-		this.rows = merged.rows;
-		this.more = merged.more;
-		return true;
 	}
 }

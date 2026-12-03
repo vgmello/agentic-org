@@ -17,6 +17,7 @@ import { pocMemberRows } from '../poc-dataset';
 import type { MembersApi } from '../../../src/lib/modules/members/api';
 import { busyText } from '../../../src/lib/modules/members/present';
 import type {
+	AgentBlocker,
 	ExecutionView,
 	MemberProfile,
 	MemberRow,
@@ -25,13 +26,7 @@ import type {
 	Turn,
 	TurnState
 } from '../../../src/lib/modules/members/types';
-import {
-	assignTaskInStore,
-	assignableTasksFromStore,
-	firstAssignedTaskFromStore,
-	hasTaskRefInStore,
-	memberWorkRowsFromStore
-} from './workitems';
+import { assignTaskInStore, assignableTasksFromStore, memberWorkRowsFromStore } from './workitems';
 import data from '../data/members/members.json' with { type: 'json' };
 import runsData from '../data/members/runs.json' with { type: 'json' };
 import activityData from '../data/members/activity.json' with { type: 'json' };
@@ -45,6 +40,7 @@ type Extra = {
 	handle?: string;
 	canSignIn?: boolean;
 	presence?: { id: string; detail?: string };
+	blocker?: AgentBlocker;
 	allowHiring?: boolean;
 	homeTeamId?: string;
 	contact?: string;
@@ -278,25 +274,9 @@ function presenceOf(m: Member): MemberRow['presence'] {
 	return p ? { id: p.id as PresenceId, ...(p.detail ? { detail: p.detail } : {}) } : undefined;
 }
 
-function reconcileWorkingOn(
-	organizationId: string,
-	memberId: string,
-	fixtureWorkingOn: MemberRow['workingOn']
-): MemberRow['workingOn'] {
-	const assignedTask = firstAssignedTaskFromStore(organizationId, memberId);
-	if (assignedTask) return assignedTask;
-	if (fixtureWorkingOn && !hasTaskRefInStore(organizationId, fixtureWorkingOn.ref)) {
-		return fixtureWorkingOn;
-	}
-	return undefined;
-}
-
 export async function rows(organizationId: string): Promise<MemberRow[]> {
 	if (organizationId === POC_ORG_ID) {
-		return structuredClone(pocMemberRows()).map((row) => ({
-			...row,
-			workingOn: reconcileWorkingOn(organizationId, row.id, row.workingOn)
-		}));
+		return structuredClone(pocMemberRows());
 	}
 	const s = await snapshotFor(organizationId);
 	const offices = await officesFor(organizationId);
@@ -307,7 +287,6 @@ export async function rows(organizationId: string): Promise<MemberRow[]> {
 			const x = extras[m.id] ?? {};
 			const office = m.kind === 'agent' ? offices.find((o) => o.id === m.office_id) : undefined;
 			const boss = s.members.find((b) => b.id === m.reports_to_member_id && b.id !== m.id);
-			const workingOn = reconcileWorkingOn(organizationId, m.id, x.workingOn);
 			return {
 				id: m.id,
 				kind: m.kind as 'agent' | 'person',
@@ -330,7 +309,6 @@ export async function rows(organizationId: string): Promise<MemberRow[]> {
 							: null
 						: undefined,
 				reportsTo: boss ? { id: boss.id, name: boss.name } : undefined,
-				workingOn,
 				runsOn: m.kind === 'agent' ? x.runsOn : undefined,
 				howItRuns: m.kind === 'agent' ? x.howItRuns : undefined,
 				contact: m.contact ?? x.contact,
@@ -587,7 +565,7 @@ async function profileOf(organizationId: string, memberId: string): Promise<Memb
 					? 'Only the owner, or a person above them, changes this.'
 					: undefined
 		},
-		currentTask: row.workingOn,
+		blocker: x.blocker,
 		supervision: supervisionOf(m, x),
 		execution: exec,
 		openTurn: open ? { id: open.id, startedAt: open.startedAt, state: open.state } : undefined,
@@ -596,7 +574,13 @@ async function profileOf(organizationId: string, memberId: string): Promise<Memb
 			m.kind === 'person' && !row.canSignIn && state.access.get(memberId)?.invitedUntil
 				? { expiresAt: state.access.get(memberId)!.invitedUntil! }
 				: undefined,
-		viewer: { isSelf: self, isOwnerOrAdmin: isOwner, costVisible }
+		viewer: {
+			isSelf: self,
+			isOwner,
+			canManageAgent: isOwner || above,
+			canManageSignIn: isOwner,
+			costVisible
+		}
 	} satisfies MemberProfile;
 }
 

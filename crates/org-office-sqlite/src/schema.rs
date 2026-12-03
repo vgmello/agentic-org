@@ -42,8 +42,11 @@ CREATE TABLE store_receipts (
   ordinal INTEGER NOT NULL CHECK (ordinal >= 0),
   at INTEGER NOT NULL CHECK (at >= 0),
   reply BLOB NOT NULL,
+  org_seq INTEGER CHECK (org_seq >= 1),
   CHECK ((actor_kind = 'employee') = (actor_id IS NOT NULL))
 ) STRICT, WITHOUT ROWID;
+CREATE INDEX store_receipts_org_seq ON store_receipts(org_seq, ordinal, operation_id)
+  WHERE org_seq IS NOT NULL;
 ";
 
 /// How the adapter writes values into its own tables: the cursor's text, a receipt's

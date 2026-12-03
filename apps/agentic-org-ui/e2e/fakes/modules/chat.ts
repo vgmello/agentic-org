@@ -17,6 +17,7 @@ import type {
 } from '../../../src/lib/modules/messaging/types';
 import { SAMPLE_DIRECTORY, sampleChatFull } from './chat-sample';
 import { resolveFakeAttachmentMeta } from '../attachments-store';
+import { viewerMemberId } from '../viewer-member';
 
 export { chatSender, type ChatApi, type ChatDraft };
 
@@ -29,9 +30,10 @@ export { chatSender, type ChatApi, type ChatDraft };
  * - `lost`: office applied it but the answer was lost (Check status -> applied -> reconciles)
  * - `hr-down`: the HR lead can't run right now
  * - `error`: first snapshot fails once so Retry can be exercised
+ * - `older-thread`: the Phase 1 thread is outside the default history window
  */
 export type ChatScenario =
-	'healthy' | 'offline' | 'nocopy' | 'hq' | 'fail' | 'lost' | 'hr-down' | 'error';
+	'healthy' | 'offline' | 'nocopy' | 'hq' | 'fail' | 'lost' | 'hr-down' | 'error' | 'older-thread';
 
 const SCENARIOS: readonly ChatScenario[] = [
 	'offline',
@@ -40,7 +42,8 @@ const SCENARIOS: readonly ChatScenario[] = [
 	'fail',
 	'lost',
 	'hr-down',
-	'error'
+	'error',
+	'older-thread'
 ];
 
 const scenarioFromUrl = (): ChatScenario => {
@@ -85,6 +88,7 @@ export function createMockChat(
 		const { snapshot } = await org.view(organizationId);
 		return chatContext(snapshot, {
 			now: now(),
+			actor: viewerMemberId(),
 			typing_ms: replyMs + 1200,
 			directory: snapshot.members.length > 1 ? SAMPLE_DIRECTORY : [],
 			...extra
@@ -171,7 +175,7 @@ export function createMockChat(
 	};
 
 	return {
-		async snapshot(organizationId) {
+		async snapshot(organizationId, _signal, linkedThread) {
 			if (scenario() === 'nocopy') {
 				throw unavailable(
 					"The office isn't running, and there's no copy of the conversations to read."
@@ -182,10 +186,27 @@ export function createMockChat(
 				throw unavailable('Could not load conversations from the office.');
 			}
 			const state = await load(organizationId);
+			const older =
+				scenario() === 'older-thread'
+					? state.messages.find((m) => m.body === '@sam your part and status for Phase 1, please.')
+					: undefined;
+			const hideOlder =
+				older &&
+				(linkedThread?.rootId !== older.id ||
+					linkedThread?.conversationId !== older.conversation_id);
+			if (older && !hideOlder)
+				await (globalThis as { __mockLinkedChatReady?: Promise<void> }).__mockLinkedChatReady;
 			const ctx = await context(organizationId);
 			const directory = ctx.members.filter((m) => SAMPLE_DIRECTORY.some((d) => d.id === m.id));
 			return {
-				state,
+				state: hideOlder
+					? {
+							...state,
+							messages: state.messages.filter(
+								(m) => m.id !== older.id && m.thread_root_id !== older.id
+							)
+						}
+					: state,
 				sample: true,
 				office_running: !offline(),
 				...(offline() ? { copy_at: new Date(Date.parse(now()) - COPY_AGE_MS).toISOString() } : {}),
@@ -210,7 +231,7 @@ export function createMockChat(
 			);
 			return run;
 		},
-		subscribe(organizationId, listener) {
+		subscribe(organizationId, _positions, listener) {
 			const set = listeners.get(organizationId) ?? new Set();
 			set.add(listener);
 			listeners.set(organizationId, set);

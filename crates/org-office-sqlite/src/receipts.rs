@@ -118,13 +118,15 @@ const fn ack_text(ack: Ack) -> &'static str {
 /// A plain insert: a second receipt for the same operation fails on the primary key, and
 /// the statement alone is undone.
 pub(super) fn put_receipt(db: &Connection, receipt: &Receipt) -> Result<(), EngineError> {
+    let org_seq = org_office::organization_family::replay::receipt_generation(receipt);
     let (actor_kind, actor_id) = match &receipt.actor {
         Actor::Employee(id) => ("employee", Some(id.as_str())),
         Actor::System => ("system", None),
     };
     db.prepare_cached(
         "INSERT INTO store_receipts (operation_id, kind, actor_kind, actor_id, fingerprint, \
-         outcome, ack, ordinal, at, reply) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+         outcome, ack, ordinal, at, reply, org_seq) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
     )
     .and_then(|mut write| {
         write.execute(params![
@@ -138,6 +140,10 @@ pub(super) fn put_receipt(db: &Connection, receipt: &Receipt) -> Result<(), Engi
             whole(receipt.ordinal, "an ordinal").map_err(unstorable)?,
             whole(receipt.at.0, "a time").map_err(unstorable)?,
             &receipt.reply[..],
+            org_seq
+                .map(|seq| whole(seq, "an organization generation"))
+                .transpose()
+                .map_err(unstorable)?,
         ])
     })
     .map_err(|error| failed(db, "recording a receipt", &error))?;
@@ -150,7 +156,7 @@ fn unstorable(error: EngineError) -> rusqlite::Error {
 }
 
 /// The columns of `store_receipts`, in the order [`put_receipt`] writes them.
-type ReceiptRow = (
+pub(super) type ReceiptRow = (
     String,
     String,
     String,
@@ -163,7 +169,7 @@ type ReceiptRow = (
     Vec<u8>,
 );
 
-fn receipt_row(row: &Row<'_>) -> rusqlite::Result<ReceiptRow> {
+pub(super) fn receipt_row(row: &Row<'_>) -> rusqlite::Result<ReceiptRow> {
     Ok((
         row.get(0)?,
         row.get(1)?,
@@ -186,11 +192,11 @@ pub(super) fn receipt(db: &Connection, id: &Id) -> Result<Option<Receipt>, Engin
         )
         .and_then(|mut read| read.query_row([id.as_str()], receipt_row).optional())
         .map_err(|error| failed(db, "reading a receipt", &error))?;
-    let Some((id, kind, actor_kind, actor_id, fingerprint, outcome, ack, ordinal, at, reply)) =
-        stored
-    else {
-        return Ok(None);
-    };
+    stored.map(decode_receipt_row).transpose()
+}
+
+pub(super) fn decode_receipt_row(stored: ReceiptRow) -> Result<Receipt, EngineError> {
+    let (id, kind, actor_kind, actor_id, fingerprint, outcome, ack, ordinal, at, reply) = stored;
     let stored_id = |text: &str| Id::parse(text).map_err(|_| foreign("an ID"));
     let actor = match (actor_kind.as_str(), actor_id) {
         ("employee", Some(id)) => Actor::Employee(stored_id(&id)?),
@@ -208,7 +214,7 @@ pub(super) fn receipt(db: &Connection, id: &Id) -> Result<Option<Receipt>, Engin
         _ => return Err(foreign("an acknowledgement class")),
     };
     let unsigned = |value: i64| u64::try_from(value).map_err(|_| foreign("a negative number"));
-    Ok(Some(Receipt {
+    Ok(Receipt {
         id: stored_id(&id)?,
         kind,
         actor,
@@ -218,55 +224,5 @@ pub(super) fn receipt(db: &Connection, id: &Id) -> Result<Option<Receipt>, Engin
         ordinal: unsigned(ordinal)?,
         at: Timestamp(unsigned(at)?),
         reply: reply.into(),
-    }))
-}
-
-pub(super) fn list_receipts_by_prefix(
-    db: &Connection,
-    prefix: &str,
-) -> Result<Vec<Receipt>, EngineError> {
-    let rows = db
-        .prepare_cached(
-            "SELECT operation_id, kind, actor_kind, actor_id, fingerprint, outcome, ack, \
-             ordinal, at, reply FROM store_receipts \
-             WHERE substr(kind, 1, length(?1)) = ?1 \
-             ORDER BY ordinal ASC, operation_id ASC",
-        )
-        .and_then(|mut stmt| {
-            stmt.query_map([prefix], receipt_row)?
-                .collect::<rusqlite::Result<Vec<ReceiptRow>>>()
-        })
-        .map_err(|error| failed(db, "listing receipts", &error))?;
-    let mut out = Vec::with_capacity(rows.len());
-    for (id, kind, actor_kind, actor_id, fingerprint, outcome, ack, ordinal, at, reply) in rows {
-        let stored_id = |text: &str| Id::parse(text).map_err(|_| foreign("an ID"));
-        let actor = match (actor_kind.as_str(), actor_id) {
-            ("employee", Some(id)) => Actor::Employee(stored_id(&id)?),
-            ("system", None) => Actor::System,
-            _ => return Err(foreign("an actor")),
-        };
-        let outcome = match outcome.as_str() {
-            "completed" => Outcome::Completed,
-            "rejected" => Outcome::Rejected,
-            _ => return Err(foreign("an outcome")),
-        };
-        let ack = match ack.as_str() {
-            "committed" => Ack::Committed,
-            "durable" => Ack::Durable,
-            _ => return Err(foreign("an acknowledgement class")),
-        };
-        let unsigned = |value: i64| u64::try_from(value).map_err(|_| foreign("a negative number"));
-        out.push(Receipt {
-            id: stored_id(&id)?,
-            kind,
-            actor,
-            fingerprint: hash(fingerprint)?,
-            outcome,
-            ack,
-            ordinal: unsigned(ordinal)?,
-            at: Timestamp(unsigned(at)?),
-            reply: reply.into(),
-        });
-    }
-    Ok(out)
+    })
 }

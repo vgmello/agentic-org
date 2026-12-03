@@ -9,7 +9,6 @@ import {
 	runLimitsText,
 	runModeLabel,
 	runtimeLabel,
-	scheduleLabel,
 	agentStatus,
 	suggestMessagingName
 } from './agents';
@@ -43,16 +42,8 @@ describe('the words of an agent’s profile', () => {
 	it('says how it runs; no mode means a person starts it', () => {
 		expect(runModeLabel('on_call')).toBe('On call');
 		expect(runModeLabel('always_on')).toBe('Always on');
-		expect(runModeLabel('scheduled')).toBe('Scheduled');
 		expect(runModeLabel(undefined)).toBe('Started by a person');
 		expect(runModeLabel('unknown')).toBe('Run mode not recognised');
-	});
-
-	it('words the schedule with its time zone', () => {
-		expect(scheduleLabel({ spec: 'weekdays at 9', time_zone: 'Europe/Lisbon' })).toBe(
-			'weekdays at 9 (Europe/Lisbon)'
-		);
-		expect(scheduleLabel(undefined)).toBe('');
 	});
 
 	it('the status word never reads unknown as working', () => {
@@ -78,7 +69,7 @@ describe('the words of an agent’s profile', () => {
 		expect(agentStatus({ ...sam, status: 'offboarded' })).toMatchObject({ word: 'Former' });
 		expect(agentStatus({ ...sam, status: 'unknown' }).word).toBe('Status unknown');
 		expect(agentStatus(undefined).word).toBe('Status unknown');
-		for (const mode of [undefined, 'on_call', 'always_on', 'scheduled'] as const)
+		for (const mode of [undefined, 'on_call', 'always_on'] as const)
 			expect(agentStatus({ ...sam, run_mode: mode }).word).not.toBe('Active');
 		expect(
 			isPaused({ ...member('sam'), agent: { ...member('sam').agent!, status: 'paused' } })
@@ -222,12 +213,10 @@ describe('the Agents roster', () => {
 });
 
 describe('RUN-6 the limits that end a run', () => {
-	it('says when an on call or scheduled agent sleeps and when a run is stopped', () => {
-		for (const mode of ['on_call', 'scheduled']) {
-			expect(runLimitsText(mode)).toBe(
-				'Defaults for all agents: it goes back to sleep after 5 minutes with nothing to do; a run stops after 30 minutes of work in its home, or 2 hours on a task.'
-			);
-		}
+	it('says when an on call agent sleeps and when a run is stopped', () => {
+		expect(runLimitsText('on_call')).toBe(
+			'Defaults for all agents: it goes back to sleep after 5 minutes with nothing to do; a run stops after 30 minutes of work in its home, or 2 hours on a task.'
+		);
 	});
 	it('gives an always on agent only the busy limits, and a hand-started or unknown mode none', () => {
 		expect(runLimitsText('always_on')).toBe(

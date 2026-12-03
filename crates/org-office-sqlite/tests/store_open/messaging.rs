@@ -49,6 +49,104 @@ pub(super) fn seed_org_with_two_people(
 }
 
 #[test]
+fn explicit_message_handle_selects_the_same_dm_as_the_employee_id() {
+    for engine in engines() {
+        let place = Place::new();
+        let (store, owner, ada) = seed_org_with_two_people(&place, engine);
+        let here = identity();
+        let other = id(199);
+        let add_other = AddPersonOp {
+            operation_id: id(3),
+            here: here.clone(),
+            owner: owner.clone(),
+            by: Actor::Employee(owner.clone()),
+            command: org_office::organization_family::features::AddPerson::new(
+                other,
+                "ada-display",
+                "General",
+                creation_command().team_id,
+            ),
+        };
+        assert_eq!(store.run(add_other).unwrap().outcome, Outcome::Completed);
+
+        let send = |sequence, target: &str| {
+            store
+                .run(ChatSendOp {
+                    here: here.clone(),
+                    owner: owner.clone(),
+                    caller: owner.clone(),
+                    params: ChatSendParams {
+                        id: id(sequence).as_str().to_owned(),
+                        to: target.to_owned(),
+                        kind: "msg".into(),
+                        priority: None,
+                        subject: None,
+                        body: "Dogfood recipient fixture".into(),
+                        meta: Meta::new(),
+                        reply_to: None,
+                        also_in_channel: false,
+                        reason: None,
+                        attachment_ids: Vec::new(),
+                    },
+                    org_seq: sequence,
+                    now_utc: "2026-11-21T12:00:00.000Z".into(),
+                    files: org_office::messaging::files::MessageFiles::none(),
+                })
+                .unwrap()
+        };
+
+        let by_id = send(301, ada.as_str()).unwrap();
+        let by_handle = send(302, "@ADA").unwrap();
+        assert_eq!(
+            by_handle.result.conversation_id,
+            by_id.result.conversation_id
+        );
+        assert_eq!(
+            send(303, "@general").unwrap_err().code,
+            ErrorCode::UnknownRecipient
+        );
+        assert!(send(304, "#general").is_ok());
+        store.close().unwrap();
+    }
+}
+
+/// TASK-333.22: a canonical ULID passed the send check but is upper case, which no durable
+/// path allows, so building the message path panicked the decision.
+#[test]
+fn chat_send_refuses_a_message_id_that_cannot_name_a_file() {
+    for engine in engines() {
+        let place = Place::new();
+        let (store, owner, ada) = seed_org_with_two_people(&place, engine);
+        let refused = store
+            .run(ChatSendOp {
+                here: identity(),
+                owner: owner.clone(),
+                caller: owner.clone(),
+                params: ChatSendParams {
+                    id: "01ARZ3NDEKTSV4RRFFQ69G5FAV".into(),
+                    to: ada.as_str().to_owned(),
+                    kind: "msg".into(),
+                    priority: None,
+                    subject: None,
+                    body: "hello".into(),
+                    meta: Meta::new(),
+                    reply_to: None,
+                    also_in_channel: false,
+                    reason: None,
+                    attachment_ids: Vec::new(),
+                },
+                org_seq: 1,
+                now_utc: "2026-11-21T12:00:00.000Z".into(),
+                files: org_office::messaging::files::MessageFiles::none(),
+            })
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(refused.code, ErrorCode::InvalidRequest);
+        store.close().unwrap();
+    }
+}
+
+#[test]
 fn engine_independent_messaging_conversations_channels_mentions_reactions_and_rebuild() {
     for engine in engines() {
         let place = Place::new();
@@ -713,6 +811,15 @@ fn messaging_pass1_security_mentions_reactions_snooze_and_org_changes_regression
                 .unwrap()
                 .unwrap();
         }
+        let (deadlines, _) = store.read(ListActiveSnoozeDeadlinesRead).unwrap();
+        assert_eq!(
+            deadlines,
+            [&dm_msg_id, &dm_msg_2].map(|mid| (
+                mid.clone(),
+                ada.as_str().to_owned(),
+                "2026-11-21T12:05:00.000Z".to_owned(),
+            ))
+        );
         let woken = store
             .run(MailboxCheckNotifyOp {
                 here: here.clone(),
@@ -729,6 +836,11 @@ fn messaging_pass1_security_mentions_reactions_snooze_and_org_changes_regression
             2,
             "{engine:?}: both snoozed messages must wake"
         );
+        assert!(store
+            .read(ListActiveSnoozeDeadlinesRead)
+            .unwrap()
+            .0
+            .is_empty());
 
         // Finding #8: OrgChangesAfterRead returns real MemberUpserted (never Unknown/stub).
         let (org_changes, _) = store
@@ -738,6 +850,7 @@ fn messaging_pass1_security_mentions_reactions_snooze_and_org_changes_regression
                 limit: 100,
             })
             .unwrap();
+        let org_changes = org_changes.expect("complete organization replay history");
         assert!(!org_changes.is_empty(), "{engine:?}");
         for ev in &org_changes {
             assert!(
@@ -1277,6 +1390,152 @@ fn snooze_transition_op(
     }
 }
 
+#[test]
+fn mailbox_replay_and_state_change_keep_the_assigned_local_sequence() {
+    use org_office::testkit_support::store_open::messaging_ops::MailboxCommitInput;
+
+    for engine in engines() {
+        let place = Place::new();
+        let (store, owner, ada) = seed_org_with_two_people(&place, engine);
+        let here = identity();
+        let message_id = id(680).as_str().to_owned();
+        let now = "2026-11-21T12:00:00.000Z";
+        let message: org_proto::msg::Message = serde_json::from_value(serde_json::json!({
+            "header": {
+                "id": message_id,
+                "thread_id": message_id,
+                "from_member_id": ada,
+                "from_display_name": "Ada",
+                "to_member_id": owner,
+                "to_display_name": "Owner",
+                "kind": "msg",
+                "priority": "normal",
+                "urgent": false,
+                "created_at": now,
+                "body_bytes": 5,
+                "local_seq": 70,
+                "state": "unread"
+            },
+            "body": "Hello"
+        }))
+        .unwrap();
+        let commit = || CommitMailboxMessageOp {
+            here: here.clone(),
+            input: MailboxCommitInput {
+                message: message.clone(),
+                origin_office_id: here.office_id.as_str().to_owned(),
+                origin_incarnation: "inc-1".into(),
+                origin_seq: Some(70),
+                org_position: org_proto::Position { epoch: 1, seq: 2 },
+                content_hash: "a".repeat(64),
+                initial_state: MessageLifecycleState::Unread,
+            },
+        };
+        let inserted = store.run(commit()).unwrap().unwrap();
+        assert!(inserted.inserted);
+        assert_eq!(inserted.stored.origin_seq, 70);
+        let assigned = inserted.stored.message.header.local_seq;
+        assert_eq!(assigned, 1);
+
+        let replay = store.run(commit()).unwrap().unwrap();
+        assert!(!replay.inserted);
+        assert_eq!(replay.stored.message.header.local_seq, assigned);
+
+        let read = store
+            .run(snooze_transition_op(
+                &here,
+                &message_id,
+                &owner,
+                MessageLifecycleState::Read,
+                None,
+                None,
+                now,
+            ))
+            .unwrap()
+            .unwrap();
+        assert_eq!(read.local_seq, assigned);
+        assert_eq!(read.state, MessageLifecycleState::Read);
+        store.close().unwrap();
+    }
+}
+
+#[test]
+fn applying_a_recipient_snapshot_leaves_unchanged_delivery_rows_intact() {
+    let place = Place::new();
+    let (store, owner, ada) = seed_org_with_two_people(&place, sqlite_engine());
+    let here = identity();
+    let now = "2026-11-21T12:00:00.000Z";
+    let target = id(703).as_str().to_owned();
+    let unchanged = id(702).as_str().to_owned();
+    for message in [
+        id(701).as_str().to_owned(),
+        unchanged.clone(),
+        target.clone(),
+    ] {
+        store
+            .run(ChatSendOp {
+                here: here.clone(),
+                owner: owner.clone(),
+                caller: ada.clone(),
+                params: ChatSendParams {
+                    id: message,
+                    to: "owner".to_owned(),
+                    kind: "msg".to_owned(),
+                    priority: None,
+                    subject: None,
+                    body: "Recipient snapshot fixture".to_owned(),
+                    meta: Meta::new(),
+                    reply_to: None,
+                    also_in_channel: false,
+                    reason: None,
+                    attachment_ids: Vec::new(),
+                },
+                org_seq: 2,
+                now_utc: now.to_owned(),
+                files: org_office::messaging::files::MessageFiles::none(),
+            })
+            .unwrap()
+            .unwrap();
+    }
+    let projection = place
+        .config(sqlite_engine(), Opening::Existing)
+        .projection_path();
+    let db =
+        rusqlite::Connection::open(projection.parent().unwrap().join("protected/messaging.db"))
+            .unwrap();
+    db.execute_batch(&format!(
+        "CREATE TRIGGER keep_unchanged_delivery_on_update BEFORE UPDATE ON message_recipient_states
+         WHEN old.message_id = '{unchanged}'
+         BEGIN SELECT RAISE(ABORT, 'unchanged delivery updated'); END;
+         CREATE TRIGGER keep_unchanged_delivery_on_delete BEFORE DELETE ON message_recipient_states
+         WHEN old.message_id = '{unchanged}'
+         BEGIN SELECT RAISE(ABORT, 'unchanged delivery removed'); END;"
+    ))
+    .unwrap();
+    let read = store
+        .run(snooze_transition_op(
+            &here,
+            &target,
+            &owner,
+            MessageLifecycleState::Read,
+            None,
+            None,
+            now,
+        ))
+        .unwrap()
+        .unwrap();
+    assert_eq!(read.state, MessageLifecycleState::Read);
+    let state: String = db
+        .query_row(
+            "SELECT state FROM message_recipient_states WHERE organization_id = ?1 AND message_id = ?2 AND employee_id = ?3",
+            rusqlite::params![here.organization_id.as_str(), target, owner.as_str()],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(state, "read");
+    store.close().unwrap();
+}
+
 fn defer_transition_op(
     here: &OfficeIdentity,
     msg_id: &str,
@@ -1535,6 +1794,20 @@ fn task81_snooze_unsnooze_isolation_ask_expiry_and_rebuild() {
             (snoozed_ch.state, snoozed_ch.triage_gen),
             (MessageLifecycleState::Snoozed, 1)
         );
+        // Reading before snoozing leaves a derived ask outcome in the live projection.
+        let read_ask = store
+            .run(snooze_transition_op(
+                &here,
+                &ask_id,
+                &owner,
+                MessageLifecycleState::Read,
+                None,
+                None,
+                &now,
+            ))
+            .unwrap()
+            .unwrap();
+        assert_eq!(read_ask.state, MessageLifecycleState::Read);
         let snoozed_ask = store
             .run(defer_transition_op(
                 &here,

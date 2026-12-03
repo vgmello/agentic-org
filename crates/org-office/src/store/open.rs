@@ -52,13 +52,14 @@ pub use git_ops::{
 pub(crate) use import_validation::validate_imported_files;
 pub use messaging_ops::{
     ChannelCatchupRead, ChannelCreateOp, ChannelMembershipOp, ChannelMessagesForCallerRead,
-    ChannelMessagesRawRead, ChatAnswerOp, ChatInboxRead, ChatMarkReadOp, ChatMessagesRead,
-    ChatMuteOp, ChatReactOp, ChatReplyOp, ChatSendOp, ClaimMailboxReadOp, CommitMailboxMessageOp,
-    ConversationByIdRead, DeliverAnswerCandidatesOp, DmOpenOp, FindReplyForAskRead,
-    GetMailboxMessageRead, InspectAskStatusRead, ListActiveSnoozeDeadlinesRead, ListChannelsRead,
-    ListConversationsRead, ListMailboxHeadersRead, MailboxCheckNotifyOp, MailboxDeferOp,
-    MailboxUnsnoozeOp, MailboxUpdateStateOp, MsgAcceptOp, MsgAskOp, MsgWithdrawOp,
-    OpenOwnerInboxRead, OrgChangesAfterRead, PeekUnreadRead,
+    ChannelMessagesRawRead, ChannelOriginsRead, ChatAnswerOp, ChatInboxRead, ChatMarkReadOp,
+    ChatMessagesRead, ChatMuteOp, ChatReactOp, ChatReplyOp, ChatSendOp, ClaimMailboxReadOp,
+    CommitMailboxMessageOp, ConversationByIdRead, DeliverAnswerCandidatesOp, DmOpenOp,
+    FindReplyForAskRead, GetMailboxMessageRead, InspectAskStatusRead,
+    ListActiveSnoozeDeadlinesRead, ListChannelsRead, ListConversationsRead, ListMailboxHeadersRead,
+    MailboxCheckNotifyOp, MailboxDeferOp, MailboxUnsnoozeOp, MailboxUpdateStateOp, MsgAcceptOp,
+    MsgAskOp, MsgWithdrawOp, OpenOwnerInboxRead, OrgChangesAfterRead, OrgReplayCanResumeRead,
+    PeekUnreadRead,
 };
 #[cfg(any(test, feature = "testkit"))]
 pub use office_store::memory_engine;

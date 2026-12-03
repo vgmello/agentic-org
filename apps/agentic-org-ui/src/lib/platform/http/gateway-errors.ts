@@ -3,9 +3,23 @@ import { readJsonObject, readResponse } from './wire';
 
 export type GatewayReply = { status: number; body: unknown };
 
+/** Per-call transport options. Absent means the default for every field. */
+export interface GatewayRequestOptions {
+	/**
+	 * Keep a 403/404 whose status arrived before the caller cancelled. Only an adapter that treats
+	 * that refusal as access evidence sets it, on the exact call that does so.
+	 */
+	retainRefusalOnCancel?: boolean;
+}
+
 export interface GatewayHttpTransport {
-	read(path: string, signal?: AbortSignal): Promise<GatewayReply>;
-	submit(path: string, body: unknown, signal?: AbortSignal): Promise<GatewayReply>;
+	read(path: string, signal?: AbortSignal, options?: GatewayRequestOptions): Promise<GatewayReply>;
+	submit(
+		path: string,
+		body: unknown,
+		signal?: AbortSignal,
+		options?: GatewayRequestOptions
+	): Promise<GatewayReply>;
 	patch?(path: string, body: unknown, signal?: AbortSignal): Promise<GatewayReply>;
 }
 
@@ -13,6 +27,11 @@ const KNOWN_CODES: ReadonlySet<string> = new Set(API_ERROR_CODES);
 
 export function asApiErrorCode(code: unknown): ApiErrorCode {
 	return typeof code === 'string' && KNOWN_CODES.has(code) ? (code as ApiErrorCode) : 'unknown';
+}
+
+/** A 403 or 404: the gateway refused access to, or hid, the resource. */
+export function isRefusalStatus(status: number): status is 403 | 404 {
+	return status === 403 || status === 404;
 }
 
 export function gatewayStatusCode(status: number): ApiErrorCode {

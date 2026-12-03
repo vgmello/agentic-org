@@ -41,6 +41,10 @@ pub(super) fn parent_pid(_pid: libc::pid_t) -> io::Result<Option<libc::pid_t>> {
     refused()
 }
 
+pub(super) fn pid_exists(_pid: libc::pid_t) -> io::Result<bool> {
+    refused()
+}
+
 pub(super) fn process_rss_bytes(_pid: u32) -> Option<u64> {
     None
 }

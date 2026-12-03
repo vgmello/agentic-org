@@ -435,7 +435,7 @@ export class TessPanelState {
 					} else {
 						this.#patchTurn(localTurnId, (t) => applyStreamEventToTurn(t, event));
 					}
-					if (event.type === 'turn.completed') {
+					if (event.type === 'turn.done') {
 						this.liveAnnouncement = 'Tess finished responding.';
 					}
 				},

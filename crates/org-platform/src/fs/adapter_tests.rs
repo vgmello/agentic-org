@@ -792,3 +792,91 @@ fn safe_executable_validation_enforces_exec_bits_blocks_setuid_setgid_and_reject
         Some(good)
     );
 }
+
+#[test]
+fn safe_setuid_root_executable_validation_permits_04755_root_and_rejects_setgid_symlinks_and_writable(
+) {
+    use std::os::unix::fs::PermissionsExt;
+
+    // Pure metadata policy matrix: permits root regular executable with 04755/0755, rejects
+    // setgid (02000), group/world writable (0022), non-root uid, non-executable, and non-files.
+    assert!(super::shared::is_safe_setuid_root_file_meta(
+        true, 0, 0o104755
+    ));
+    assert!(super::shared::is_safe_setuid_root_file_meta(
+        true, 0, 0o100755
+    ));
+    assert!(super::shared::is_safe_setuid_root_file_meta(
+        true, 0, 0o104751
+    ));
+    assert!(!super::shared::is_safe_setuid_root_file_meta(
+        false, 0, 0o104755
+    ));
+    assert!(!super::shared::is_safe_setuid_root_file_meta(
+        true, 1000, 0o104755
+    ));
+    assert!(!super::shared::is_safe_setuid_root_file_meta(
+        true, 0, 0o102755
+    ));
+    assert!(!super::shared::is_safe_setuid_root_file_meta(
+        true, 0, 0o106755
+    ));
+    assert!(!super::shared::is_safe_setuid_root_file_meta(
+        true, 0, 0o104775
+    ));
+    assert!(!super::shared::is_safe_setuid_root_file_meta(
+        true, 0, 0o104757
+    ));
+    assert!(!super::shared::is_safe_setuid_root_file_meta(
+        true, 0, 0o104644
+    ));
+
+    assert!(super::shared::is_safe_root_dir_meta(true, 0, 0o40755));
+    assert!(!super::shared::is_safe_root_dir_meta(false, 0, 0o40755));
+    assert!(!super::shared::is_safe_root_dir_meta(true, 1000, 0o40755));
+    assert!(!super::shared::is_safe_root_dir_meta(true, 0, 0o40775));
+    assert!(!super::shared::is_safe_root_dir_meta(true, 0, 0o40777));
+
+    // Traversal names, relative dirs, and non-root tempdirs always fail closed.
+    let temp = tempfile::tempdir().unwrap();
+    let dir_str = temp.path().to_str().unwrap();
+    let local_bin = temp.path().join("pkexec");
+    fs::write(&local_bin, b"#!/bin/sh\n").unwrap();
+    fs::set_permissions(&local_bin, fs::Permissions::from_mode(0o755)).unwrap();
+    if super::effective_uid().unwrap() != 0 {
+        assert!(super::find_safe_setuid_root_executable_in_dirs(&[dir_str], "pkexec").is_none());
+    }
+    for bad in ["", ".", "..", "../passwd", "a/b", r"a\b", "pk\0exec"] {
+        assert!(super::find_safe_setuid_root_executable_in_dirs(&["/usr/bin"], bad).is_none());
+    }
+    assert!(
+        super::find_safe_setuid_root_executable_in_dirs(&[".", "/usr/../usr/bin"], "passwd")
+            .is_none()
+    );
+
+    // Symlink inside a tempdir pointing to a real root binary is refused.
+    let link = temp.path().join("passwd-link");
+    std::os::unix::fs::symlink("/usr/bin/passwd", &link).unwrap();
+    assert!(super::find_safe_setuid_root_executable_in_dirs(&[dir_str], "passwd-link").is_none());
+
+    // Real system setuid-root binary (04755 regular file) is accepted by the setuid-root finder
+    // while still rejected by `find_safe_executable_in_dirs`.
+    if let Ok(meta) = fs::symlink_metadata("/usr/bin/passwd") {
+        let mode = meta.permissions().mode();
+        if meta.file_type().is_file()
+            && meta.uid() == 0
+            && (mode & 0o4000) != 0
+            && (mode & 0o2022) == 0
+        {
+            assert_eq!(
+                super::find_safe_setuid_root_executable_in_dirs(&["/usr/bin"], "passwd"),
+                Some(std::path::PathBuf::from("/usr/bin/passwd"))
+            );
+            assert!(super::find_safe_executable_in_dirs(
+                vec![std::path::PathBuf::from("/usr/bin")],
+                "passwd"
+            )
+            .is_none());
+        }
+    }
+}

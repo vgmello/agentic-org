@@ -59,7 +59,7 @@ pub(super) fn evaluate_allow_policy(
             ),
         };
     }
-    if preset != PermissionPreset::SafeAsk && matches_any_allow(&policy.allow, request, strings) {
+    if matches_any_allow(&policy.allow, request, strings) {
         return EscalationDisposition::AllowByPolicy;
     }
     EscalationDisposition::EscalateToOwner {

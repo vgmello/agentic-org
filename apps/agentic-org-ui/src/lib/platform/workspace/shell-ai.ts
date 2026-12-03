@@ -4,8 +4,8 @@ export interface ShellAiDecisionContext {
 	id: string;
 	title: string;
 	recommendation: string;
-	risk: { label: string; sub: string };
-	impact: { label: string; sub: string };
+	risk?: { label: string; sub: string };
+	impact?: { label: string; sub: string };
 	backgroundContext: string;
 	detailHref: string;
 	projectId?: string;

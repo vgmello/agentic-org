@@ -1,7 +1,6 @@
 # Adding a screen
 
-Specs win: `docs/specs/app-shell-ux.md` §4 (titles), §6a (look), then your area's spec. Every route in
-`docs/plans/v1-ui-screens.md` already exists as a placeholder: replace only that folder's `+page.svelte`
+Specs win: the App Shell UX spec (`$ORG_PROJECT_ROOT/backlog/docs/specs/`) §4 (titles), §6a (look), then your area's spec. Replace only the target route folder's `+page.svelte`
 (and add a `+page.ts` if needed). Nav, top bar, Teams view switch and the settings frame are done; do not edit them.
 
 ## Module layout
@@ -89,8 +88,8 @@ Use `resolve()` from `$app/paths` for every `href`/`goto` (lint enforces it); ca
 Every colour comes from a look token in `src/app.css`, named for its role. **Never use raw palette classes**
 (`text-gray-400`, `bg-white/5`, `outline-indigo-400`, `text-red-300` …) or colour literals: the unit test
 `src/lib/platform/tooling/look-tokens.test.ts` fails on them and names the token to use, and
-`bun scripts/look-tokens.ts` rewrites them (rerunnable; it prints anything it cannot map). A restyle or a light
-mode changes the token values in `app.css` and `docs/specs/app-shell-ux.md` §6a together, not your markup.
+`bun scripts/look-tokens.ts` rewrites them (rerunnable; it prints anything it cannot map). A restyle or theme
+change updates the token values in `src/app.css` and the App Shell UX spec together, not your markup.
 Use a token with any colour utility (`bg-`, `text-`, `border-`, `divide-`, `outline-`, `ring-`, `fill-`) and
 with an opacity where the role calls for a tint (`bg-danger-emphasis/10`, `ring-brand/30`).
 

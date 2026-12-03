@@ -383,6 +383,31 @@ fn agentic_org_help_lists_agent_bind_and_hr_hire_bind_workspace_while_agent_os_o
         "{}",
         op_hire.stdout
     );
+    assert!(op_hire.stdout.contains("--instance <instance>"));
+    assert!(op_hire
+        .stdout
+        .contains("--name sets the agent display name."));
+
+    let ambiguous_hire = words(&[
+        "hr",
+        "hire",
+        "--name",
+        "dogfood-hq",
+        "--input-json",
+        r#"{"name":"Agent Intake Coordinator"}"#,
+    ]);
+    let operator_error = crate::execute_with_office("agentic-org", &ambiguous_hire, &mut noop);
+    assert_eq!(operator_error.exit_code, org_command::EXIT_USAGE);
+    let operator_error: serde_json::Value = serde_json::from_str(&operator_error.stdout).unwrap();
+    assert_eq!(operator_error["error"]["code"], "invalid_request");
+    assert!(operator_error["error"]["hint"]
+        .as_str()
+        .unwrap()
+        .contains("Use --instance <instance>"));
+
+    let agent_error = crate::execute_with_office("agent-os", &ambiguous_hire, &mut noop);
+    assert_eq!(agent_error.exit_code, org_command::EXIT_USAGE);
+    assert!(!agent_error.stdout.contains("--instance <instance>"));
 
     let ag_hire =
         crate::execute_with_office("agent-os", &words(&["hr", "hire", "--help"]), &mut noop);

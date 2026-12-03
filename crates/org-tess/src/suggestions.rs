@@ -258,7 +258,7 @@ pub(super) fn handle_create(
     let preflight = preflight_target(
         svc,
         &preflight_ctx,
-        validated.row.call,
+        validated.row,
         &params.input,
         params.expected_revision,
     )?;

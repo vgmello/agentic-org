@@ -5,6 +5,7 @@
 -->
 <script lang="ts">
 	import { tick } from 'svelte';
+	import { cn } from '$lib/utils.js';
 	import RotateCw from '@lucide/svelte/icons/rotate-cw';
 	import type { AttachmentMeta } from '$lib/platform/http/attachments';
 	import AttachmentImage, { type AttachmentImageStatus } from './AttachmentImage.svelte';
@@ -15,11 +16,13 @@
 	let {
 		attachments,
 		organizationId,
-		compact = false
+		compact = false,
+		lazy = false
 	}: {
 		attachments: readonly AttachmentMeta[];
 		organizationId?: string;
 		compact?: boolean;
+		lazy?: boolean;
 	} = $props();
 
 	const images = $derived(attachments.filter((item) => isRasterImage(item.mime_type)));
@@ -36,13 +39,23 @@
 	let lightboxOpen = $state(false);
 	let lightboxIndex = $state(0);
 	let lightboxOpener = $state<HTMLElement | null>(null);
+	let lightboxTile: HTMLElement | null = null;
 	let imageStatuses = $state<Record<string, AttachmentImageStatus>>({});
 	let retryTokens = $state<Record<string, number>>({});
 
 	function openLightbox(index: number, button: HTMLButtonElement) {
 		lightboxIndex = index;
 		lightboxOpener = button;
+		lightboxTile = button.parentElement;
 		lightboxOpen = true;
+	}
+
+	function lightboxFallbackFocus() {
+		return (
+			lightboxTile?.querySelector<HTMLButtonElement>(
+				'[data-testid="attachment-image-retry"], [data-testid="attachment-image-trigger"]'
+			) ?? null
+		);
 	}
 
 	function setImageStatus(id: string, status: AttachmentImageStatus) {
@@ -63,6 +76,8 @@
 		{#each images as img, idx (img.id)}
 			{@const label = img.title || img.filename}
 			{@const status = imageStatuses[img.id]}
+			{@const single = images.length === 1}
+			{@const thumbnailHeight = single ? (compact ? 'h-40' : 'h-64') : 'h-32'}
 			<div
 				class="group relative rounded-md border border-line bg-surface-raised transition-colors hover:border-line-strong motion-reduce:transition-none"
 				data-testid="attachment-image-tile"
@@ -71,14 +86,16 @@
 					attachment={img}
 					{organizationId}
 					retryable={false}
+					{lazy}
 					retryToken={retryTokens[img.id] ?? 0}
 					onStatusChange={(next) => setImageStatus(img.id, next)}
-					class={status === 'error' ? 'w-full rounded-b-none' : 'w-full'}
-					imgClass={images.length === 1
-						? compact
-							? 'max-h-40 w-full object-contain'
-							: 'max-h-64 w-full object-contain'
-						: 'h-32 w-full object-cover'}
+					class={cn('w-full', lazy && thumbnailHeight, status === 'error' && 'rounded-b-none')}
+					imgClass={cn(
+						'w-full',
+						lazy && 'h-full',
+						single && !lazy && (compact ? 'max-h-40' : 'max-h-64'),
+						!single && (lazy ? 'object-cover' : 'h-32 object-cover')
+					)}
 				/>
 				{#if status === 'error'}
 					<div
@@ -113,6 +130,7 @@
 		{images}
 		{organizationId}
 		opener={lightboxOpener}
+		fallback={lightboxFallbackFocus}
 	/>
 {/if}
 

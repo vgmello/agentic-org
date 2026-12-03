@@ -26,7 +26,7 @@ const offices: OfficeInfo[] = [
 		organization_id: 'org-1',
 		name: 'HQ',
 		role: 'hq',
-		host: 'This Mac',
+		host: 'This computer',
 		status: 'active'
 	},
 	{
@@ -479,7 +479,10 @@ describe('Home Prototype Parity (TASK-262)', () => {
 	});
 
 	it('renders HomeDayOne empty-org CTAs and cleared-in-session receipt state with h3 when nested', () => {
-		const dayOne = render(HomeDayOne, { props: { isDayOne: true } });
+		const dayOne = render(HomeDayOne, { props: { isDayOne: true, canManageMembers: true } });
+		const plainMember = render(HomeDayOne, { props: { isDayOne: true } });
+		expect(plainMember.body).toContain('Create first project');
+		expect(plainMember.body).not.toContain('Hire first agent');
 		expect(dayOne.body).toContain('<h2');
 		expect(dayOne.body).toContain('Launch your organization');
 		expect(dayOne.body).toContain('Create first project');

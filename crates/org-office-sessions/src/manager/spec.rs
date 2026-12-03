@@ -42,11 +42,18 @@ pub(crate) struct ModelChoice {
     pub(crate) effort: Option<Token>,
 }
 
-pub(super) fn compute_launch_spec_hash(spec: &SessionSpec, route_digest_suffix: &str) -> String {
-    if route_digest_suffix.is_empty() {
-        spec.spec_hash()
-    } else {
-        format!("{}:route={route_digest_suffix}", spec.spec_hash())
+/// The resume-affinity hash: this session's own instructions, model, tools and mounts, plus its
+/// connection (`TASK-333.75`). Deny masks (sandbox and policy) and the route's worktree and
+/// topology digest move whenever a peer is hired or adds a worktree, so they stay out; every
+/// launch applies the current masks anyway.
+pub(super) fn compute_launch_spec_hash(spec: &SessionSpec, connection_id: Option<&str>) -> String {
+    let mut own = spec.clone();
+    own.sandbox.deny_read.clear();
+    own.sandbox.deny_write.clear();
+    own.policy.deny.clear();
+    match connection_id {
+        None => own.spec_hash(),
+        Some(conn) => format!("{}:conn={conn}", own.spec_hash()),
     }
 }
 
@@ -167,6 +174,7 @@ pub(super) fn build_initial_runtime_state(
         pending_wake_count: 0,
         pending_wake_reason: None,
         queued_turns: 0,
+        serving_task: None,
         activity: crate::stream_hub::SessionActivity {
             supports_steer: prepared.runtime.capabilities().supports_native_steer(),
             ..Default::default()
@@ -212,7 +220,7 @@ impl super::SessionManager {
         employee: &Employee,
         adapter: &dyn org_agent_runtime::AgentRuntime,
         choice: ModelChoice,
-        route_digest_suffix: &str,
+        connection_id: Option<&str>,
         home: &Path,
         workspace_real: &Path,
         workspace_spec: SpecPath,
@@ -239,7 +247,7 @@ impl super::SessionManager {
         )?;
         self.sandbox_runner
             .adapt_session_spec(sandbox_plan, &mut spec);
-        let spec_hash = compute_launch_spec_hash(&spec, route_digest_suffix);
+        let spec_hash = compute_launch_spec_hash(&spec, connection_id);
         Ok((spec, spec_hash))
     }
 
@@ -349,7 +357,7 @@ impl super::SessionManager {
                 model: model_token,
                 effort: effort_token,
             },
-            &admitted.route_digest_suffix,
+            admitted.connection_id.as_deref(),
             &workspace.home,
             &workspace.workspace_real,
             workspace.workspace_spec.clone(),

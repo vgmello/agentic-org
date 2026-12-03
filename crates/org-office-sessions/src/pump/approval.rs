@@ -165,6 +165,7 @@ pub(super) fn begin_pump_teardown(ctx: &PumpContext) {
         guard.pending_approvals.clear();
         // Turns still queued die with the pump (a preserved failover carries its own objective).
         guard.queued_turns = 0;
+        guard.serving_task = None;
         if !matches!(
             guard.state,
             SessionState::StallLocked | SessionState::RecoveryRequired
@@ -226,6 +227,12 @@ pub(super) fn apply_approval_resolution(
 
 pub(super) fn check_and_handle_stall(ctx: &PumpContext, now: Instant) -> bool {
     let mut state = ctx.state.lock().unwrap_or_else(|p| p.into_inner());
+    if !state.pending_approvals.is_empty() {
+        // Time spent waiting for a human approval is not a stall: keep the timer fresh so the
+        // full timeout starts counting only once the approval is resolved.
+        state.watchdog.record_activity(now);
+        return false;
+    }
     if !state.watchdog.is_stalled(now) {
         return false;
     }
@@ -248,6 +255,7 @@ pub(super) fn check_and_handle_stall(ctx: &PumpContext, now: Instant) -> bool {
         rec.active = false;
         rec.consecutive_stalls = stalls;
         rec.stall_locked = locked;
+        rec.wakes.clear();
     });
     true
 }

@@ -37,7 +37,7 @@ impl crate::turn_attachments::TurnAttachmentResolver for NoopAttachmentResolver 
     }
 }
 
-fn test_pump_ctx(
+pub(super) fn test_pump_ctx(
     dir: &std::path::Path,
     connection_id: Option<String>,
     oauth_expires_at_ms: Option<u64>,
@@ -77,6 +77,7 @@ fn test_pump_ctx(
         pending_wake_count: 0,
         pending_wake_reason: None,
         queued_turns: 0,
+        serving_task: None,
         activity: Default::default(),
     }));
     PumpContext {
@@ -122,6 +123,7 @@ fn test_pump_ctx(
         attachment_resolver: Arc::new(NoopAttachmentResolver),
         turn_override: Default::default(),
         telemetry: None,
+        carryover: false,
     }
 }
 
@@ -450,7 +452,8 @@ fn a_partitioned_run_records_its_conversation_usage_and_partition_on_failover() 
     let req = loop_state.failover_pending.as_ref().expect("a failover");
     assert_eq!(req.partition, Some(key));
     assert_eq!(req.acting_for_caller_id(), Some("owner-1"));
-    let stale = super::commands::build_stale_failover_request(&ctx, "queued".into(), Vec::new());
+    let stale =
+        super::build_stale_failover_request(&ctx, "queued".into(), Vec::new(), "warm_route_stale");
     assert_eq!(stale.acting_for_caller_id(), Some("owner-1"));
 }
 
@@ -877,6 +880,39 @@ fn duplicate_approval_request_id_replaces_in_place_without_duplicating() {
     assert_eq!(st.pending_approvals.len(), 1);
     assert_eq!(st.pending_approvals[0].view.approval_id, "a-dup-1");
     assert_eq!(st.pending_approvals[0].view.tool, "Read");
+}
+
+#[test]
+fn stall_watchdog_does_not_count_time_waiting_for_human_approval() {
+    use org_agent_runtime::SessionEvent;
+
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = test_pump_ctx(dir.path(), None, None);
+    let mut loop_state = PumpLoopState::new(false);
+    super::events::handle_event(
+        &SessionEvent::ApprovalRequested(escalated_request("a-wait-1", "Bash")),
+        &ctx,
+        &mut loop_state,
+    );
+    assert_eq!(ctx.state.lock().unwrap().pending_approvals.len(), 1);
+
+    // Far beyond the 60s timeout while the approval is pending: no stall.
+    let t1 = Instant::now() + Duration::from_secs(600);
+    assert!(!super::approval::check_and_handle_stall(&ctx, t1));
+    assert_eq!(ctx.state.lock().unwrap().pending_approvals.len(), 1);
+
+    // After resolution the timer restarts from the last check, not from turn start.
+    assert!(super::approval::apply_approval_resolution(
+        &ctx.state, "a-wait-1", None
+    ));
+    assert!(!super::approval::check_and_handle_stall(
+        &ctx,
+        t1 + Duration::from_secs(30)
+    ));
+    assert!(super::approval::check_and_handle_stall(
+        &ctx,
+        t1 + Duration::from_secs(61)
+    ));
 }
 
 #[test]

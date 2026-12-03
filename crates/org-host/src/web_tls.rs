@@ -2,8 +2,10 @@
 //!
 //! Certificate generation, X.509/rustls verification, PEM file reading, and background renewal
 //! live in `org-host-tls`; this module keeps the host-registry and host-secrets lifecycle
-//! ([`WebTls`]) in `store` and `store_set`.
+//! ([`WebTls`]) in `store`, `store_set`, `local_ca`, and `storage`.
 
+mod local_ca;
+mod storage;
 mod store;
 mod store_set;
 
@@ -13,6 +15,7 @@ pub(crate) mod tests;
 use std::sync::Arc;
 use std::time::Duration;
 
+pub(crate) use local_ca::{ensure_local_ca, ensure_local_ca_leaf_valid, verify_expected_local_ca};
 pub(crate) use org_host_tls::{
     check, hex, leaf_fingerprint, make, Renewal, DAY_SECS, RENEW_EVERY, RENEW_WITHIN_DAYS,
 };

@@ -35,25 +35,33 @@ fn rpc<C: org_proto::Call>(office: &Office, owner: &str, params: &C::Params) {
     );
 }
 
-/// A ready Claude connection, and an agent hired onto it with `effort`.
-fn hired_agent(effort: Option<&str>) -> Agent {
-    let office = Arc::new(Office::for_test(TestOffice::default()));
-    let owner = office.owner_member_id().to_owned();
-    let root_team = office.org_snapshot().unwrap().teams[0].id.clone();
+/// A ready Claude connection and its generated profile: `(connection, profile)`.
+fn ready_connection(office: &Office, owner: &str, key: &str, identity: &str) -> (String, String) {
+    ready_connection_with(office, owner, key, identity, &[MODEL])
+}
+
+/// Like [`ready_connection`], reporting `models` in that order.
+fn ready_connection_with(
+    office: &Office,
+    owner: &str,
+    key: &str,
+    identity: &str,
+    models: &[&str],
+) -> (String, String) {
     let connection = new_uuid_v7();
     let profile = new_uuid_v7();
     rpc::<ProviderConnectionCreate>(
-        &office,
-        &owner,
+        office,
+        owner,
         &ProviderConnectionCreateParams {
             command_id: new_uuid_v7(),
             connection_id: connection.clone(),
             default_profile_id: profile.clone(),
-            key: "claude-effort".into(),
-            name: "Claude Effort".into(),
+            key: key.into(),
+            name: key.into(),
             provider_type: "anthropic".into(),
             auth_mode: "subscription_cli".into(),
-            subscription_identity: Some("dev@example.com".into()),
+            subscription_identity: Some(identity.into()),
             runtime_driver: "claude-code".into(),
             endpoint_url: None,
             max_concurrent_turns: 2,
@@ -61,39 +69,52 @@ fn hired_agent(effort: Option<&str>) -> Agent {
     );
     office
         .provider_binding_set(
-            &owner,
+            owner,
             org_proto::providers::ProviderBindingSetParams {
                 operation_id: new_uuid_v7(),
                 connection_id: connection.clone(),
                 expected_revision: None,
                 auth_context_ref: "subscription://local".into(),
                 runtime_binary_path: None,
-                account_identity_ref: Some("dev@example.com".into()),
+                account_identity_ref: Some(identity.into()),
             },
         )
         .unwrap()
         .unwrap();
     office
         .provider_connection_refresh(
-            &owner,
+            owner,
             org_proto::providers::ProviderConnectionRefreshParams {
                 connection_id: connection.clone(),
                 driver_version: Some("2.1.323".into()),
                 auth_signed_in: Some(true),
-                observed_subscription_identity: Some("dev@example.com".into()),
+                observed_subscription_identity: Some(identity.into()),
                 operator_attested_subscription: true,
-                models: vec![org_proto::providers::DiscoveredModelInput {
-                    model_id: MODEL.into(),
-                    driver_model_id: MODEL.into(),
-                    entitlement: org_proto::providers::DiscoveredModelEntitlement::Confirmed,
-                    capabilities_json: "{}".into(),
-                }],
+                models: models
+                    .iter()
+                    .map(|&m| org_proto::providers::DiscoveredModelInput {
+                        model_id: m.into(),
+                        driver_model_id: m.into(),
+                        entitlement: org_proto::providers::DiscoveredModelEntitlement::Confirmed,
+                        capabilities_json: "{}".into(),
+                    })
+                    .collect(),
                 issue_code: None,
                 ttl_seconds: Some(300),
             },
         )
         .unwrap()
         .unwrap();
+    (connection, profile)
+}
+
+/// A ready Claude connection, and an agent hired onto it with `effort`.
+fn hired_agent(effort: Option<&str>) -> Agent {
+    let office = Arc::new(Office::for_test(TestOffice::default()));
+    let owner = office.owner_member_id().to_owned();
+    let root_team = office.org_snapshot().unwrap().teams[0].id.clone();
+    let (connection, profile) =
+        ready_connection(&office, &owner, "claude-effort", "dev@example.com");
     let agent = new_uuid_v7();
     rpc::<HrHire>(
         &office,
@@ -131,6 +152,10 @@ fn hired_agent(effort: Option<&str>) -> Agent {
 impl Agent {
     /// Admits a route the way a cold start does, and gives its permit straight back.
     fn admit(&self) -> AdmittedRoute {
+        self.admit_for(&self.agent).unwrap()
+    }
+
+    fn admit_for(&self, employee_id: &str) -> Result<AdmittedRoute, org_proto::ApiError> {
         let registry = RuntimeRegistry::production();
         let info = self.office.info();
         let vault = CredentialVault::new(
@@ -155,17 +180,16 @@ impl Agent {
             runtimes: &registry,
             hq_permits: None,
             oauth_refresh: None,
-            employee_id: &self.agent,
+            employee_id,
             task_id: None,
             is_failover_switch: false,
             excluded_connections: &excluded,
             turn_override: None,
-        })
-        .unwrap();
+        })?;
         if let Some((permit, _)) = &admitted.permit {
             let _ = self.office.release_turn_permit(permit);
         }
-        admitted
+        Ok(admitted)
     }
 
     fn set_effort(&self, effort: Option<&str>) {
@@ -733,8 +757,8 @@ fn default_adapter_route_fails_closed_on_unverified_model_override() {
     assert_eq!(err.code, org_proto::ErrorCode::InvalidRequest);
     assert!(err.message.contains("MODEL_UNVERIFIED"), "{err:?}");
 
-    // Default (no model override) still admits the default adapter cleanly.
-    let admitted = select_and_admit_route(AdmitRouteRequest {
+    // Without an override the token-injected default adapter is refused, never started signed out.
+    let err = select_and_admit_route(AdmitRouteRequest {
         office: &office,
         vault: &vault,
         runtimes: &runtimes,
@@ -746,8 +770,87 @@ fn default_adapter_route_fails_closed_on_unverified_model_override() {
         excluded_connections: &excluded,
         turn_override: None,
     })
-    .expect("default adapter without model override succeeds");
-    assert_eq!(admitted.model_token, None);
+    .err()
+    .expect("unconfigured agent has no credential for the default adapter");
+    assert!(err.message.contains("EXECUTION_NOT_CONFIGURED"), "{err:?}");
+}
+
+#[test]
+fn tess_uses_the_sole_ready_profile_on_its_first_reported_model_and_is_refused_with_two() {
+    let office = Arc::new(Office::for_test(TestOffice::default()));
+    let owner = office.owner_member_id().to_owned();
+    office.ensure_chief_of_staff().unwrap();
+    let tess = office.chief_of_staff().unwrap().expect("Tess").id;
+    let tess = tess.as_str();
+    assert!(office.load_agent_execution(tess).unwrap().is_none());
+    // The operator lists Sonnet first; Haiku would win a sort by model ID.
+    let haiku = "claude-haiku-4-5";
+    let (connection, profile) = ready_connection_with(
+        &office,
+        &owner,
+        "claude",
+        "dev@example.com",
+        &[MODEL, haiku],
+    );
+    let a = Agent {
+        office,
+        owner,
+        agent: tess.to_owned(),
+        connection,
+        profile,
+    };
+    let route = a.admit();
+    assert_eq!(route.connection_id.as_deref(), Some(a.connection.as_str()));
+    assert_eq!(route.model_token.as_ref().map(Token::as_str), Some(MODEL));
+    assert_eq!(route.preset, PermissionPreset::SafeAsk);
+    let readiness = a
+        .office
+        .agent_readiness_get(
+            &a.owner,
+            org_proto::providers::AgentReadinessGetParams {
+                employee_id: tess.to_owned(),
+                task_id: None,
+            },
+        )
+        .unwrap()
+        .unwrap();
+    assert!(readiness.ready, "{readiness:?}");
+    assert_eq!(readiness.model_id.as_deref(), Some(MODEL));
+    assert_eq!(
+        readiness.model_profile_id.as_deref(),
+        Some(a.profile.as_str())
+    );
+
+    ready_connection(&a.office, &a.owner, "claude-second", "second@example.com");
+    let err = a.admit_for(tess).err().expect("two ready profiles");
+    assert!(err.message.contains("EXECUTION_NOT_CONFIGURED"), "{err:?}");
+    assert!(
+        err.message.contains("agent-os agent execution-set"),
+        "{err:?}"
+    );
+}
+
+#[test]
+fn execution_set_without_a_preset_keeps_the_current_one() {
+    let a = hired_agent(None);
+    rpc::<AgentExecutionSet>(
+        &a.office,
+        &a.owner,
+        &AgentExecutionSetParams {
+            command_id: new_uuid_v7(),
+            employee_id: a.agent.clone(),
+            expected_version: None,
+            model_profile_id: a.profile.clone(),
+            model_id: MODEL.into(),
+            tools_config: Vec::new(),
+            permission_preset: None,
+            effort: None,
+            enabled: true,
+            system_prompt_markdown: "Review carefully.".into(),
+        },
+    );
+    let cfg = a.office.load_agent_execution(&a.agent).unwrap().unwrap();
+    assert_eq!(cfg.permission_preset, PermissionPreset::WorkspaceEdits);
 }
 
 #[test]
@@ -870,6 +973,7 @@ fn turn_end_drain_reuses_warm_handle_across_two_queued_wakes_with_same_override(
         pending_wake_count: 0,
         pending_wake_reason: None,
         queued_turns: 0,
+        serving_task: None,
         activity: Default::default(),
     }));
     let active_permit = Arc::new(Mutex::new(None));

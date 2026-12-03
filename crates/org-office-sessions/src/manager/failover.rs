@@ -119,7 +119,7 @@ pub(crate) fn run_failover_relaunch(mgr: &SessionManager, req: FailoverRequest) 
     if is_admissions_closed(mgr) {
         return;
     }
-    let is_stale_recycle = req.reason == "warm_route_stale";
+    let is_stale_recycle = is_same_route_relaunch(req.reason);
     let refreshed_same_conn = !is_stale_recycle && try_refresh_vault_oauth_connection(mgr, &req);
     if !is_stale_recycle && !refreshed_same_conn {
         record_failover_connection_health(mgr, &req);
@@ -181,6 +181,11 @@ pub(crate) fn run_failover_relaunch(mgr: &SessionManager, req: FailoverRequest) 
     }
 }
 
+/// A stale warm route and a refused resume relaunch on the same connection, not a failover.
+fn is_same_route_relaunch(reason: &str) -> bool {
+    matches!(reason, "warm_route_stale" | "resume_failed")
+}
+
 fn normalize_failover_exhausted_error(req: &FailoverRequest, err: ApiError) -> ApiError {
     if req.reason != "auth_expired" || err.message.starts_with("AUTH_EXPIRED:") {
         return err;
@@ -201,7 +206,7 @@ pub(crate) fn failover_route_opts(
     req: &FailoverRequest,
     refreshed_same_conn: bool,
 ) -> LaunchRouteOpts<'_> {
-    let is_stale_recycle = req.reason == "warm_route_stale";
+    let is_stale_recycle = is_same_route_relaunch(req.reason);
     let mut excluded: HashSet<String> = if is_stale_recycle {
         HashSet::new()
     } else {

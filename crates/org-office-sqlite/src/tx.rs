@@ -38,10 +38,6 @@ impl CoreRead for SqliteTx {
     fn receipt(&self, id: &Id) -> Result<Option<Receipt>, EngineError> {
         receipts::receipt(self.db(), id)
     }
-
-    fn list_receipts_by_prefix(&self, prefix: &str) -> Result<Vec<Receipt>, EngineError> {
-        receipts::list_receipts_by_prefix(self.db(), prefix)
-    }
 }
 
 impl CorePort for SqliteTx {

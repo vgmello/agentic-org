@@ -2,7 +2,7 @@
 
 use serde_json::{json, Value};
 
-use crate::runtime::transport::{derive_uuid_v7, OfficeTransport, Refusal, TransportOffice};
+use crate::runtime::transport::{OfficeTransport, Refusal, TransportOffice};
 
 const PROJECT: &str = "0193a5c0-0000-7000-8000-000000000030";
 
@@ -16,12 +16,19 @@ fn record() -> Value {
     })
 }
 
+const MINTED_PROJECT: &str = "0193a5c0-0000-7000-8000-0000000000b1";
+const MINTED_TEAM: &str = "0193a5c0-0000-7000-8000-0000000000b2";
+
 impl OfficeTransport for Stub {
     fn call_method(&mut self, method: &str, params: Value) -> Result<Value, Refusal> {
         self.0.push((method.to_owned(), params));
         Ok(match method {
             "project.list" => json!({"projects": [record(), record()]}),
             "project.inspect" => record(),
+            "project.create" => json!({
+                "status": "committed", "position": {"epoch": 1, "seq": 11},
+                "id": MINTED_PROJECT, "owner_team_id": MINTED_TEAM
+            }),
             _ => json!({"status": "committed", "position": {"epoch": 1, "seq": 11}}),
         })
     }
@@ -34,27 +41,20 @@ fn run(stub: &mut Stub, line: &str) -> (Value, u8) {
 }
 
 #[test]
-fn a_retried_create_makes_the_same_project_and_owning_team() {
+fn a_create_reports_the_project_and_owning_team_the_office_minted() {
     let mut stub = Stub(Vec::new());
     let (env, code) = run(
         &mut stub,
-        "project create --name Billing --idempotency-key k-7",
+        "project create --name Billing --idempotency-key 0193a5c0-0000-7000-8000-0000000000a4",
     );
     assert_eq!(code, 0, "{env}");
-    let id = derive_uuid_v7("project.create.id", "k-7");
-    assert_eq!(env["data"]["id"], id.as_str());
+    assert_eq!(env["data"]["id"], MINTED_PROJECT);
+    assert_eq!(env["data"]["owner_team_id"], MINTED_TEAM);
     assert_eq!(env["data"]["status"], "committed");
     let (method, params) = &stub.0[0];
     assert_eq!(method, "project.create");
-    assert_eq!(params["project_id"], id.as_str());
-    assert_eq!(
-        params["create_team_id"],
-        derive_uuid_v7("project.create.owner_team", "k-7").as_str()
-    );
-    assert_eq!(
-        params["command_id"],
-        derive_uuid_v7("org-command", "k-7").as_str()
-    );
+    assert!(params.get("project_id").is_none() && params.get("create_team_id").is_none());
+    assert_eq!(params["command_id"], "0193a5c0-0000-7000-8000-0000000000a4");
 }
 
 #[test]

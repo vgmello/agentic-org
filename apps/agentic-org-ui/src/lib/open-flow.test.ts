@@ -25,7 +25,7 @@ const office = (over: Partial<OfficeInfo> = {}): OfficeInfo => ({
 	organization_id: 'org',
 	name: 'HQ',
 	role: 'hq',
-	host: 'This Mac',
+	host: 'This computer',
 	status: 'active',
 	...over
 });
@@ -37,7 +37,7 @@ const org = (offices: OfficeInfo[]): Organization => ({
 });
 
 describe('loadOrganizations', () => {
-	it('starts the office and lists what this Mac already has', async () => {
+	it('starts the office and lists what this computer already has', async () => {
 		const listing = await loadOrganizations(mock());
 		expect(listing.kind).toBe('ready');
 		const names = listing.kind === 'ready' ? listing.organizations.map((o) => o.name) : [];

@@ -2,6 +2,9 @@
 // (docs/design/organization-data/04-agent-structure.md) where the record exists; presence, readiness and turns
 // are observations the office reports (our-org-in-the-app §5, employee-supervision-ux §1, agent-run-modes-ux §1).
 
+import type { AgentBlocker } from '$lib/platform/workspace/agent-blocker';
+import type { PresenceId } from '$lib/platform/workspace/presence';
+
 /** A team as rows and headers name it: its name and its readable reference (TEAM-3). */
 export interface TeamRef {
 	id: string;
@@ -15,25 +18,16 @@ export interface MemberRef {
 	name: string;
 }
 
-/**
- * The one presence vocabulary, in priority order (our-org-in-the-app §5). Unknown is never guessed: rows omit it,
- * an agent's profile header shows "Status unknown" once.
- */
-export type PresenceId =
-	| 'needs_you'
-	| 'with_you'
-	| 'working'
-	| 'waiting_answer'
-	| 'paused'
-	| 'available'
-	| 'offline'
-	| 'unknown';
+/** The one presence vocabulary (our-org-in-the-app §5); unknown is never guessed: rows omit it. */
+export type { PresenceId };
 
 export interface Presence {
 	id: PresenceId;
 	/** Who it waits on and for how long: "from Ana · 12 min". */
 	detail?: string;
 }
+
+export type { AgentBlocker };
 
 /** Employment status (`status` in profile.md), separate from observed presence (§7.0). */
 export type EmployeeStatus = 'active' | 'paused' | 'inactive';
@@ -44,12 +38,6 @@ export interface Placement {
 	name: string;
 	/** RFC 3339: the office's last observation. */
 	observedAt?: string;
-}
-
-export interface WorkRef {
-	ref: string;
-	title: string;
-	project?: string;
 }
 
 /** One row of the Members directory: a person or an agent. */
@@ -76,7 +64,8 @@ export interface MemberRow {
 	office?: Placement | null;
 	/** Explicit `reports_to_employee_id`; undefined is No explicit manager. */
 	reportsTo?: MemberRef;
-	workingOn?: WorkRef;
+	/** Agents: the key of the task its live turn serves (office presence `current_task_id`); absent when none. */
+	currentTaskKey?: string;
 	/** Agents: the runtime and model it runs on, in words ("Claude Code · claude-sonnet-5"). */
 	runsOn?: string;
 	/** Agents: how it is started, in words. */
@@ -95,7 +84,8 @@ export type TurnState =
 	| 'recovery_required'
 	| 'succeeded'
 	| 'failed'
-	| 'cancelled';
+	| 'cancelled'
+	| 'ended';
 
 /** The execution view (employee-supervision-ux §1): what was asked for, what actually ran and where. */
 export interface ExecutionView {
@@ -123,6 +113,8 @@ export interface Supervision {
 }
 
 export interface MemberProfile extends MemberRow {
+	/** Agents: what the live session waits on, from the session read; absent when nothing blocks. */
+	blocker?: AgentBlocker;
 	title?: string;
 	focus?: string;
 	/** "Hired 8 Nov · hired by Sam Ortiz" (APPR-5). Absent for people and the built-in HR lead. */
@@ -131,7 +123,6 @@ export interface MemberProfile extends MemberRow {
 	leads: TeamRef[];
 	/** Allow hiring for the teams it leads (§7.1). */
 	allowHiring: { on: boolean; canChange: boolean; reason?: string };
-	currentTask?: WorkRef;
 	/** Open work assigned to this member derived from the same profile load (avoids duplicate queue calls). */
 	openWork?: {
 		total: number;
@@ -158,8 +149,12 @@ export interface MemberProfile extends MemberRow {
 	invitePending?: { expiresAt: string };
 	viewer: {
 		isSelf: boolean;
-		/** The owner or the administrator: sign-in access and ownership actions. */
-		isOwnerOrAdmin: boolean;
+		/** The owner only: profile Manage, Supervision, Allow hiring. */
+		isOwner: boolean;
+		/** Pause, offboard, edit an agent: the owner, or a person leading a team above it. */
+		canManageAgent: boolean;
+		/** The owner or an administrator: invite, new sign-in link, remove access. */
+		canManageSignIn: boolean;
 		/** COST-7: the owner, or a project manager for their projects. */
 		costVisible: boolean;
 	};
@@ -199,6 +194,8 @@ export interface Turn {
 	endedAt?: string;
 	startedBy: { kind: StartedByKind; by?: MemberRef; byViewer?: boolean; ref?: string };
 	state: TurnState;
+	/** The live session's blocker; only the live run carries one. */
+	blocker?: AgentBlocker;
 	/** The agent's one-line summary. */
 	summary?: string;
 	failure?: string;

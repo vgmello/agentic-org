@@ -178,7 +178,7 @@ function progressOf(s: NonNullable<typeof state>, op: Op): AddProgress {
 			organization_id: s.orgId,
 			name: op.name,
 			role: 'satellite',
-			host: 'This Mac',
+			host: 'This computer',
 			endpoint: 'http://127.0.0.1:7421',
 			status: 'starting'
 		};

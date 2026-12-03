@@ -1,66 +1,30 @@
 //! The chat inbox: matching, ordering and paging of inbox items.
 
-use org_proto::attachments::AttachmentFilter;
 use org_proto::chat::{ChatInboxItem, ChatInboxParams, ChatInboxResult};
 use org_proto::msg::{is_urgent, MessageLifecycleState, DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT};
 use org_proto::{ApiError, ErrorCode};
 use org_store::Id;
 
-use crate::messaging::{files, ports::MessagingRead, records::RecipientStateRecord};
+use crate::messaging::{
+    files,
+    ports::{InboxDelivery, InboxQuery, MessagingRead},
+};
 
 use super::resolve_employee;
 
-fn matches_inbox_state(state: MessageLifecycleState, params: &ChatInboxParams) -> bool {
-    match params.state {
-        Some(wanted) => state == wanted,
-        None => params.include_all || state == MessageLifecycleState::Unread,
-    }
-}
-
-fn inbox_item_if_matching(
-    read: &impl MessagingRead,
-    st: RecipientStateRecord,
-    params: &ChatInboxParams,
-    from_filter: Option<&Id>,
-) -> Result<Option<ChatInboxItem>, ApiError> {
-    if !matches_inbox_state(st.state, params) {
-        return Ok(None);
-    }
-    if params.because.is_some_and(|b| st.delivered_because != b) {
-        return Ok(None);
-    }
-    let Some(msg) = read
-        .message(&st.message_id)
-        .map_err(|_| ApiError::new(ErrorCode::StorageError, "failed to read message"))?
-    else {
-        return Ok(None);
-    };
-    if from_filter.is_some_and(|fid| msg.sender_employee_id.as_ref() != Some(fid)) {
-        return Ok(None);
-    }
-    let has = AttachmentFilter::new(params.has_image, params.has_file);
-    if !files::admits(has, &msg.attachments) {
-        return Ok(None);
-    }
+fn inbox_item(row: InboxDelivery) -> ChatInboxItem {
+    let InboxDelivery {
+        delivery: st,
+        message: msg,
+        local_seq,
+    } = row;
     let attachments = files::metas(
         &msg.attachments,
         &msg.created_at,
         msg.sender_employee_id.as_ref(),
     );
     let thread_id = msg.thread_root_id.clone().unwrap_or_else(|| msg.id.clone());
-    if params.thread_id.as_deref().is_some_and(|t| thread_id != t) {
-        return Ok(None);
-    }
-    let seq = read
-        .message_local_seq(&msg.id)
-        .map_err(|_| ApiError::new(ErrorCode::StorageError, "failed to read local_seq"))?
-        .unwrap_or(msg.origin_sequence);
-    if params.state != Some(MessageLifecycleState::Snoozed)
-        && params.cursor.is_some_and(|c| seq >= c)
-    {
-        return Ok(None);
-    }
-    Ok(Some(ChatInboxItem {
+    ChatInboxItem {
         id: msg.id,
         conversation_id: msg.conversation_id.as_str().to_owned(),
         thread_id,
@@ -84,64 +48,19 @@ fn inbox_item_if_matching(
         delivered_because: st.delivered_because,
         related_message_ids: st.related_message_ids,
         reason: st.reason,
-        local_seq: seq,
+        local_seq,
         attachments,
-    }))
-}
-
-fn sort_chat_inbox_items(items: &mut [ChatInboxItem], state: Option<MessageLifecycleState>) {
-    if state == Some(MessageLifecycleState::Snoozed) {
-        items.sort_by(compare_snoozed_inbox_items);
-    } else {
-        items.sort_by(|a, b| b.local_seq.cmp(&a.local_seq).then_with(|| b.id.cmp(&a.id)));
     }
 }
 
-fn compare_snoozed_inbox_items(a: &ChatInboxItem, b: &ChatInboxItem) -> std::cmp::Ordering {
-    match (&a.snoozed_until, &b.snoozed_until) {
-        (Some(x), Some(y)) => {
-            let cmp = match (
-                crate::time::parse_rfc3339_ms(x),
-                crate::time::parse_rfc3339_ms(y),
-            ) {
-                (Some(xm), Some(ym)) => xm.cmp(&ym),
-                _ => x.cmp(y),
-            };
-            cmp.then_with(|| b.local_seq.cmp(&a.local_seq))
-                .then_with(|| b.id.cmp(&a.id))
-        }
-        (Some(_), None) => std::cmp::Ordering::Less,
-        (None, Some(_)) => std::cmp::Ordering::Greater,
-        (None, None) => b.local_seq.cmp(&a.local_seq).then_with(|| b.id.cmp(&a.id)),
+/// Fingerprint the full ordered snoozed ID list so clients can prove offset pages share it.
+fn snoozed_fingerprint(ids: &[String]) -> String {
+    let mut ordered_ids = Vec::new();
+    for id in ids {
+        ordered_ids.extend_from_slice(&(id.len() as u64).to_le_bytes());
+        ordered_ids.extend_from_slice(id.as_bytes());
     }
-}
-
-fn paginate_chat_inbox(
-    mut items: Vec<ChatInboxItem>,
-    params: &ChatInboxParams,
-    limit: usize,
-) -> ChatInboxResult {
-    sort_chat_inbox_items(&mut items, params.state);
-    if params.state == Some(MessageLifecycleState::Snoozed) {
-        let offset = usize::try_from(params.cursor.unwrap_or(0)).unwrap_or(usize::MAX);
-        if offset >= items.len() {
-            items.clear();
-        } else {
-            items.drain(..offset);
-        }
-        let more = items.len() > limit;
-        items.truncate(limit);
-        let next_cursor = more.then(|| (offset + items.len()) as u64);
-        return ChatInboxResult { items, next_cursor };
-    }
-    let more = items.len() > limit;
-    items.truncate(limit);
-    let next_cursor = if more {
-        items.last().map(|i| i.local_seq)
-    } else {
-        None
-    };
-    ChatInboxResult { items, next_cursor }
+    org_sync_proto::blob_digest(&ordered_ids)
 }
 
 pub fn list_chat_inbox(
@@ -163,21 +82,63 @@ pub fn list_chat_inbox(
             "limit must be 1..=100",
         ));
     }
-    let employees = read
-        .employees()
-        .map_err(|_| ApiError::new(ErrorCode::StorageError, "failed to read employees"))?;
     let from_filter = match &params.from {
-        Some(f) => Some(resolve_employee(&employees, owner, f)?.id.clone()),
+        Some(from) => {
+            let employees = read
+                .employees()
+                .map_err(|_| ApiError::new(ErrorCode::StorageError, "failed to read employees"))?;
+            Some(resolve_employee(&employees, owner, from)?.id.clone())
+        }
         None => None,
     };
-    let states = read
-        .recipient_states_for_employee(caller)
-        .map_err(|_| ApiError::new(ErrorCode::StorageError, "failed to read inbox"))?;
-    let mut items = Vec::new();
-    for st in states {
-        if let Some(item) = inbox_item_if_matching(read, st, params, from_filter.as_ref())? {
-            items.push(item);
+    let limit = limit as usize;
+    let query = InboxQuery {
+        state: params
+            .state
+            .or_else(|| (!params.include_all).then_some(MessageLifecycleState::Unread)),
+        because: params.because,
+        sender: from_filter.as_ref(),
+        thread_id: params.thread_id.as_deref(),
+        attachments: org_proto::attachments::AttachmentFilter::new(
+            params.has_image,
+            params.has_file,
+        ),
+        cursor: params.cursor,
+        limit: limit + 1,
+    };
+    let storage = |_| ApiError::new(ErrorCode::StorageError, "failed to read inbox");
+    let page = read.inbox_page(caller, query).map_err(storage)?;
+    let snoozed = params.state == Some(MessageLifecycleState::Snoozed);
+    let more = page.len() > limit;
+    // An unpaged first page is the whole ordered list. Otherwise the same read
+    // snapshot lists every matching ID for the fingerprint.
+    let snoozed_snapshot = match (snoozed, params.cursor.unwrap_or(0), more) {
+        (false, _, _) => None,
+        (true, 0, false) => {
+            let ids: Vec<_> = page.iter().map(|row| row.message.id.clone()).collect();
+            Some(snoozed_fingerprint(&ids))
         }
-    }
-    Ok(paginate_chat_inbox(items, params, limit as usize))
+        (true, _, _) => {
+            let ids = read.snoozed_inbox_order(caller, query).map_err(storage)?;
+            Some(snoozed_fingerprint(&ids))
+        }
+    };
+    let items: Vec<_> = page.into_iter().take(limit).map(inbox_item).collect();
+    let next_cursor = if !more {
+        None
+    } else if snoozed {
+        Some(
+            params
+                .cursor
+                .unwrap_or(0)
+                .saturating_add(items.len() as u64),
+        )
+    } else {
+        items.last().map(|item| item.local_seq)
+    };
+    Ok(ChatInboxResult {
+        items,
+        snoozed_snapshot,
+        next_cursor,
+    })
 }

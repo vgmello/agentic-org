@@ -119,28 +119,28 @@ pub(super) fn put(
 }
 
 /// Rebuilds every queued message document of `organization` from the messages `tx` holds,
-/// and empties the queue.
+/// and clears those entries from the queue.
 pub(super) fn refresh(tx: &SqliteTx, organization: &str) -> Result<(), EngineError> {
     let db = tx.msg_db();
     let doing = |e: rusqlite::Error| failed(db, "queuing message search documents", &e);
-    let queue: Vec<(String, String)> = db
-        .prepare_cached("SELECT organization_id, message_id FROM message_search_dirty")
+    let queue: Vec<String> = db
+        .prepare_cached("SELECT message_id FROM message_search_dirty WHERE organization_id = ?1")
         .and_then(|mut statement| {
             statement
-                .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+                .query_map([organization], |row| row.get(0))?
                 .collect()
         })
         .map_err(doing)?;
     if queue.is_empty() {
         return Ok(());
     }
-    for (org, id) in queue.iter().filter(|(org, _)| org == organization) {
+    for id in &queue {
         let doc = tx.message(id)?.as_ref().map(documents::message);
-        put(db, org, id, doc.as_ref())
+        put(db, organization, id, doc.as_ref())
             .map_err(|e| failed(db, "indexing a message search document", &e))?;
     }
-    db.prepare_cached("DELETE FROM message_search_dirty")
-        .and_then(|mut statement| statement.execute([]))
+    db.prepare_cached("DELETE FROM message_search_dirty WHERE organization_id = ?1")
+        .and_then(|mut statement| statement.execute([organization]))
         .map_err(doing)?;
     Ok(())
 }

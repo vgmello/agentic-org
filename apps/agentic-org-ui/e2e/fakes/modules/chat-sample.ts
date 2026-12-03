@@ -67,7 +67,7 @@ function makeAdder(
 
 function seedBaseConversations(ctx: ChatContext, at: (m: number) => string): Conversation[] {
 	const has = (id: string) => ctx.members.some((m) => m.id === id);
-	const owner = ctx.owner;
+	const owner = ctx.orgOwner;
 	const conversations: Conversation[] = [];
 	const dm = (id: string, members: string[], kind: Conversation['kind'] = 'dm') => {
 		if (members.every(has)) conversations.push({ id, kind, members, created_at: at(60 * 48) });
@@ -109,7 +109,7 @@ function seedBaseMessages(
 	ctx: ChatContext,
 	at: (m: number) => string
 ) {
-	const owner = ctx.owner;
+	const owner = ctx.orgOwner;
 	const general = state.conversations.find((c) => c.auto?.type === 'general')!;
 	const atlas = state.conversations.find(
 		(c) => c.auto?.type === 'project' && c.auto.project_id === 'atlas'
@@ -262,13 +262,13 @@ export function sampleChat(ctx: ChatContext): ChatState {
 	seedBaseMessages(add, state, ctx, at);
 
 	const presence: Record<string, Presence> = {};
-	for (const m of ctx.members) presence[m.id] = m.kind === 'person' ? 'online' : 'offline';
+	for (const m of ctx.members) if (m.kind === 'agent') presence[m.id] = 'offline';
 	Object.assign(presence, {
 		sam: 'working',
-		noor: 'waiting',
+		noor: 'waiting_answer',
 		kai: 'working',
 		mira: 'working',
-		ines: 'asleep',
+		ines: 'available',
 		pax: 'paused',
 		juno: 'offline',
 		leo: 'offline'
@@ -287,7 +287,7 @@ export function sampleChat(ctx: ChatContext): ChatState {
 
 function seedExtraConversations(ctx: ChatContext, at: (m: number) => string): Conversation[] {
 	const has = (id: string) => ctx.members.some((m) => m.id === id);
-	const owner = ctx.owner;
+	const owner = ctx.orgOwner;
 	const conversations: Conversation[] = [];
 	const dm = (id: string, members: string[]) => {
 		if (members.every(has))
@@ -450,7 +450,11 @@ function seedExtraDmMessages(add: AddFn, owner: string, at: (m: number) => strin
 			answer: { by: owner, at: at(60 * 3 - 8), option_id: 'flag' }
 		}
 	);
-	add('c-dm-sam', owner, 'reply', 60 * 3 - 8, 'Behind a flag');
+	const flag = add('c-dm-sam', owner, 'reply', 60 * 3 - 8, 'Behind a flag');
+	// Agents answer a DM in its thread; the DM still shows the answer inline (TASK-371).
+	add('c-dm-sam', 'sam', 'reply', 60 * 3 - 9, 'Flag is in. Rolling out to staff first.', {
+		thread_root_id: flag
+	});
 	// An open ask from the owner to Sam so Withdraw… can be exercised directly.
 	add('c-dm-sam', owner, 'request', 15, 'Should we cut the beta tag tonight or tomorrow morning?', {
 		addressed_to: 'sam',
@@ -502,7 +506,7 @@ export function sampleChatFull(ctx: ChatContext): ChatState {
 	const base = sampleChat(ctx);
 	const at = (minutesAgo: number) => new Date(Date.parse(ctx.now) - minutesAgo * MIN).toISOString();
 	const has = (id: string) => ctx.members.some((m) => m.id === id);
-	const owner = ctx.owner;
+	const owner = ctx.orgOwner;
 	const state: ChatState = {
 		...base,
 		conversations: [...base.conversations, ...seedExtraConversations(ctx, at)],
@@ -571,8 +575,8 @@ export function sampleChatFull(ctx: ChatContext): ChatState {
 	seedExtraDmMessages(add, owner, at);
 
 	const presence: Record<string, Presence> = { ...state.presence };
-	if (has('quinn')) presence.quinn = 'waiting';
-	if (has('hr')) presence.hr = 'asleep';
+	if (has('quinn')) presence.quinn = 'waiting_answer';
+	if (has('hr')) presence.hr = 'available';
 	const read_at = {
 		...state.read_at,
 		'c-dm-hr': at(60 * 20),

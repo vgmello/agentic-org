@@ -214,7 +214,7 @@ pub(super) fn write_file_upload<T: OfficeTransport + ?Sized>(
     request: &Request,
 ) -> Result<Answer, Refusal> {
     reject_dry_run(request)?;
-    let cmd_id = command_id(request, "file-upload")?;
+    let cmd_id = command_id(request)?;
     let i = &request.input;
     let path = require_str(i, "path")?;
     let scope = require_str(i, "scope")?;
@@ -326,7 +326,7 @@ pub(super) fn write_file_update<T: OfficeTransport + ?Sized>(
     request: &Request,
 ) -> Result<Answer, Refusal> {
     reject_dry_run(request)?;
-    let cmd_id = command_id(request, "file-update")?;
+    let cmd_id = command_id(request)?;
     let i = &request.input;
     let id = require_str(i, "id")?;
     if !org_proto::is_uuid_v7(id) {

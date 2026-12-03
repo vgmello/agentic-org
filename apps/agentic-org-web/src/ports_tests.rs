@@ -507,7 +507,6 @@ fn in_memory_ports_drive_auth_snapshot_revalidation_and_org_mutation_without_uni
                         "operation_id": OP_ID,
                         "scope": { "kind": "organization", "instance_id": INSTANCE, "org_id": ORG_ID },
                         "params": {
-                            "team_id": "0193a5c0-0000-7000-8000-000000000099",
                             "name": "Core"
                         }
                     })),
@@ -525,7 +524,9 @@ fn in_memory_ports_drive_auth_snapshot_revalidation_and_org_mutation_without_uni
 fn sample_sse_poll_batch() -> org_proto::chat::ChatEventsPollResult {
     org_proto::chat::ChatEventsPollResult {
         org_head_seq: 2,
+        org_epoch: 1,
         live_head_seq: 3,
+        live_incarnation: "inc-a".into(),
         presence_head_seq: 5,
         snapshot_required: false,
         live_lost: false,
@@ -644,6 +645,17 @@ fn in_memory_event_bus_and_office_transport_drive_sse_push_lag_resync_and_revoca
         assert!(next_sse_frame(&mut stream)
             .await
             .contains("\"type\":\"ready\""));
+        let bootstrap = next_sse_frame(&mut stream).await;
+        assert!(bootstrap.contains("\"type\":\"resync\""), "{bootstrap}");
+        assert!(
+            bootstrap.contains("\"reason\":\"snapshot_required\""),
+            "{bootstrap}"
+        );
+        assert!(
+            bootstrap.contains("\"feed\":\"organization\""),
+            "{bootstrap}"
+        );
+        assert!(!bootstrap.contains("\"data\""), "{bootstrap}");
         assert!(next_sse_frame(&mut stream)
             .await
             .contains("\"message.state_changed\""));
@@ -786,5 +798,218 @@ fn control_plane_and_office_ports_enforce_bounds_desync_close_and_isolated_optio
             .unwrap();
         assert!(result.snapshots.is_empty());
         assert_eq!(office.recorded_calls.lock().unwrap().len(), 1);
+    });
+}
+
+/// A messaging cursor from an earlier office start is lost: the subscriber gets a messaging
+/// resync, and the batch counted from the new start is not delivered as if it followed it.
+#[test]
+fn a_messaging_cursor_from_another_office_start_gets_a_resync() {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    rt.block_on(async {
+        let host = Arc::new(InMemoryControlPlane::new(|method, _params| match method {
+            "session.sign_in" | "session.validate" => Ok(session_record("S-sse-1")),
+            "organization.list" => Ok(organization_list_result()),
+            _ => Err(Failure::Unavailable),
+        }));
+        let polls = Arc::new(Mutex::new(VecDeque::from([Ok(serde_json::to_value(
+            sample_sse_poll_batch(),
+        )
+        .unwrap())])));
+        let offices = Arc::new(InMemoryOfficeTransport::new(
+            move |_auth, _office_id, _method, _params, _opts| {
+                polls.lock().unwrap().pop_front().unwrap_or_else(|| {
+                    Err(OfficeFailure::Refused(org_proto::ApiError::new(
+                        org_proto::ErrorCode::NotAuthorized,
+                        "stop polling",
+                    )))
+                })
+            },
+            |_auth, _office_id, _method, _params| Ok(None),
+        ));
+        let gateway = build_gateway(host, offices, Arc::new(ChannelEventBus::default()));
+        let (cookie, proof) = sign_in_credentials(&gateway).await;
+        let scope = json!({ "kind": "organization", "instance_id": INSTANCE, "org_id": ORG_ID });
+        let response = gateway
+            .respond(http_request(
+                Method::POST,
+                "/api/v1/events/stream",
+                Some((&cookie, &proof)),
+                Some(json!({ "subscriptions": [
+                    { "scope": scope, "feed": "organization", "cursor": format!("org:{ORG_ID}:1:2") },
+                    { "scope": scope, "feed": "messaging", "cursor": format!("msg:{ORG_ID}:inc-old:1") },
+                ]})),
+            ))
+            .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let mut stream = response.into_body();
+        assert!(next_sse_frame(&mut stream)
+            .await
+            .contains("\"type\":\"ready\""));
+        let resync = next_sse_frame(&mut stream).await;
+        assert!(resync.contains("\"type\":\"resync\""), "{resync}");
+        assert!(resync.contains("\"feed\":\"messaging\""), "{resync}");
+        // The stale batch's state change is dropped; the stream then ends on the refusal.
+        while let Ok(Some(Ok(frame))) =
+            tokio::time::timeout(Duration::from_millis(300), stream.frame()).await
+        {
+            let text = String::from_utf8(frame.into_data().unwrap().to_vec()).unwrap();
+            assert!(!text.contains("message.state_changed"), "{text}");
+        }
+    });
+}
+
+/// Opens an organization-feed stream from `cursor` over one office poll batch, then returns
+/// every frame until the stream ends on the office's refusal.
+async fn org_feed_frames(
+    cursor: String,
+    batch: org_proto::chat::ChatEventsPollResult,
+) -> Vec<String> {
+    let host = Arc::new(InMemoryControlPlane::new(|method, _params| match method {
+        "session.sign_in" | "session.validate" => Ok(session_record("S-sse-1")),
+        "organization.list" => Ok(organization_list_result()),
+        _ => Err(Failure::Unavailable),
+    }));
+    let polls = Arc::new(Mutex::new(VecDeque::from([Ok(serde_json::to_value(
+        batch,
+    )
+    .unwrap())])));
+    let offices = Arc::new(InMemoryOfficeTransport::new(
+        move |_auth, _office_id, _method, _params, _opts| {
+            polls.lock().unwrap().pop_front().unwrap_or_else(|| {
+                Err(OfficeFailure::Refused(org_proto::ApiError::new(
+                    org_proto::ErrorCode::NotAuthorized,
+                    "stop polling",
+                )))
+            })
+        },
+        |_auth, _office_id, _method, _params| Ok(None),
+    ));
+    let gateway = build_gateway(host, offices, Arc::new(ChannelEventBus::default()));
+    let (cookie, proof) = sign_in_credentials(&gateway).await;
+    let scope = json!({ "kind": "organization", "instance_id": INSTANCE, "org_id": ORG_ID });
+    let response = gateway
+        .respond(http_request(
+            Method::POST,
+            "/api/v1/events/stream",
+            Some((&cookie, &proof)),
+            Some(json!({ "subscriptions": [
+                { "scope": scope, "feed": "organization", "cursor": cursor },
+            ]})),
+        ))
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let mut stream = response.into_body();
+    let mut frames = Vec::new();
+    while let Ok(Some(Ok(frame))) =
+        tokio::time::timeout(Duration::from_millis(300), stream.frame()).await
+    {
+        frames.push(String::from_utf8(frame.into_data().unwrap().to_vec()).unwrap());
+    }
+    frames
+}
+
+/// An inbox hint on the organization feed carries the organization log cursor it follows.
+#[test]
+fn inbox_changed_frames_carry_the_organization_cursor() {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    rt.block_on(async {
+        let mut batch = sample_sse_poll_batch();
+        batch.inbox_changes = vec![org_proto::inbox::InboxChangedData {
+            counts: Default::default(),
+            as_of: org_proto::inbox::InboxPosition {
+                epoch: "instance".into(),
+                seq: 40,
+            },
+            degraded: Vec::new(),
+        }];
+        let frames = org_feed_frames(format!("org:{ORG_ID}:1:2"), batch).await;
+        let inbox = frames
+            .iter()
+            .find(|f| f.contains("\"inbox.changed\""))
+            .expect("an inbox.changed frame");
+        assert!(
+            inbox.contains(&format!("\"cursor\":\"org:{ORG_ID}:1:2\"")),
+            "{inbox}"
+        );
+    });
+}
+
+/// An organization cursor from another epoch counts a different log: the subscriber reloads.
+#[test]
+fn an_organization_cursor_from_another_epoch_gets_a_resync() {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    rt.block_on(async {
+        let frames = org_feed_frames(format!("org:{ORG_ID}:7:2"), sample_sse_poll_batch()).await;
+        assert!(
+            frames.iter().any(|f| f.contains("\"type\":\"resync\"")
+                && f.contains("\"feed\":\"organization\"")
+                && f.contains("\"snapshot_required\"")),
+            "{frames:?}"
+        );
+    });
+}
+
+/// `TASK-333.51`: `GET /organizations/{org}/presence` relays the office's `who` cards; a
+/// refused office grant stays a refusal, and no session is a 401.
+#[test]
+fn presence_route_relays_who_and_keeps_office_refusals() {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    rt.block_on(async {
+        let host = Arc::new(InMemoryControlPlane::new(|method, _params| match method {
+            "session.sign_in" | "session.validate" => Ok(session_record("S-presence")),
+            "organization.list" => Ok(organization_list_result()),
+            _ => Err(Failure::Unavailable),
+        }));
+        let refuse = Arc::new(AtomicBool::new(false));
+        let refuse_office = Arc::clone(&refuse);
+        let offices = Arc::new(InMemoryOfficeTransport::new(
+            move |_auth, _office_id, method, params, _opts| {
+                assert_eq!((method, params), ("who", &json!({})));
+                if refuse_office.load(Ordering::SeqCst) {
+                    return Err(OfficeFailure::Refused(org_proto::ApiError::new(
+                        org_proto::ErrorCode::NotAuthorized,
+                        "not a member",
+                    )));
+                }
+                Ok(json!({"members": [{
+                    "id": "01M6W", "name": "Agy", "kind": "agent", "teams": [],
+                    "presence": "needs_you", "revision": 1
+                }]}))
+            },
+            |_, _, _, _| Ok(None),
+        ));
+        let gateway = build_gateway(host, offices, Arc::new(ChannelEventBus::default()));
+        let target = format!("/api/v1/organizations/{ORG_ID}/presence");
+
+        let (status, _, _) = read_json(
+            gateway
+                .respond(http_request(Method::GET, &target, None, None))
+                .await,
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+        let (cookie, proof) = sign_in_credentials(&gateway).await;
+        let get = || http_request(Method::GET, &target, Some((&cookie, &proof)), None);
+        let (status, body, _) = read_json(gateway.respond(get()).await).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["result"]["members"][0]["presence"], "needs_you");
+
+        refuse.store(true, Ordering::SeqCst);
+        let (status, body, _) = read_json(gateway.respond(get()).await).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
     });
 }

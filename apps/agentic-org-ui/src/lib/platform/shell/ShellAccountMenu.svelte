@@ -12,6 +12,8 @@
 	import MiniIcon from '$lib/components/MiniIcon.svelte';
 	import * as DropdownMenu from '$lib/components/ui/dropdown-menu';
 	import { appSession } from '$lib/platform/auth/app-session.svelte';
+	import { accountMenuText, viewerAccess } from '$lib/platform/auth/viewer-role';
+	import { useShellData } from './shell-data.svelte';
 	import { signOutFlow } from '$lib/platform/auth/sign-out-flow.svelte';
 	import type { Connection } from '$lib/proto';
 	import AboutDialog from './AboutDialog.svelte';
@@ -29,6 +31,10 @@
 	} = $props();
 
 	const shellCommand = useShellCommand();
+	const shellData = useShellData();
+	const role = $derived(
+		viewerAccess(appSession.state, connection.organization.id, shellData.snapshot).label
+	);
 	let aboutOpen = $state(false);
 	const canSignOut = $derived(appSession.state.kind === 'signed-in' && appSession.authEnabled);
 	const isLocalAuthless = $derived(
@@ -44,6 +50,12 @@
 		'focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus';
 </script>
 
+{#snippet pageItem(label: string, path: '/preferences' | '/files' | '/welcome')}
+	<DropdownMenu.Item class="min-h-9 max-[639px]:min-h-11" onSelect={() => goto(resolve(path))}
+		>{label}</DropdownMenu.Item
+	>
+{/snippet}
+
 <DropdownMenu.Root onOpenChange={(next) => onOpenChange?.(next)}>
 	<Tooltip.Root disabled={!compact}>
 		<Tooltip.Trigger>
@@ -54,7 +66,7 @@
 							<button
 								{...props}
 								type="button"
-								aria-label="You · Owner, account menu"
+								aria-label="{accountMenuText(role)}, account menu"
 								class="flex size-12 items-center justify-center rounded-md text-fg-muted hover:bg-surface-raised hover:text-fg {focusRing}"
 							>
 								<svg
@@ -85,7 +97,8 @@
 									<path d={icons.user} stroke-linecap="round" stroke-linejoin="round" />
 								</svg>
 								<span class="min-w-0 flex-1 font-semibold text-fg"
-									>You <span class="font-normal text-fg-muted">· Owner</span></span
+									>You{#if role}{' '}<span class="font-normal text-fg-muted">· {role}</span
+										>{/if}</span
 								>
 								<MiniIcon name="chevronUpDown" class="size-5 text-fg-muted" />
 							</button>
@@ -100,7 +113,7 @@
 				side="right"
 				sideOffset={12}
 				class="z-[100] rounded-md bg-tooltip px-3 py-2 text-xs text-on-emphasis"
-				>You · Owner</Tooltip.Content
+				>{accountMenuText(role)}</Tooltip.Content
 			></Tooltip.Portal
 		>
 	</Tooltip.Root>
@@ -109,10 +122,8 @@
 		align="start"
 		class="w-60 bg-surface ring-line"
 	>
-		<DropdownMenu.Item
-			class="min-h-9 max-[639px]:min-h-11"
-			onSelect={() => goto(resolve('/preferences'))}>Your preferences</DropdownMenu.Item
-		>
+		{@render pageItem('Your preferences', '/preferences')}
+		{#if appSession.hasSessionPair}{@render pageItem('My Private Files', '/files')}{/if}
 		<DropdownMenu.CheckboxItem
 			checked={uiPrefs.showTessPill}
 			onCheckedChange={(checked) => uiPrefs.setShowTessPill(Boolean(checked))}
@@ -133,10 +144,7 @@
 			</DropdownMenu.Item>
 		{/if}
 		<DropdownMenu.Separator class="bg-surface-overlay" />
-		<DropdownMenu.Item
-			class="min-h-9 max-[639px]:min-h-11"
-			onSelect={() => goto(resolve('/welcome'))}>Switch organization</DropdownMenu.Item
-		>
+		{@render pageItem('Switch organization', '/welcome')}
 		<DropdownMenu.Item class="min-h-9 max-[639px]:min-h-11" onSelect={() => (aboutOpen = true)}
 			>About</DropdownMenu.Item
 		>

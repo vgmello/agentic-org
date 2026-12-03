@@ -1,5 +1,5 @@
-# The checks of AGENTS.md rule 3, on every pushed branch. The team merges into `v1` without pull
-# requests, so a branch is ready only with a green run for its exact commit.
+# Run the checks from AGENTS.md Rule 3 on pushed branches for informational feedback.
+# Use the required local checks and review in AGENTS.md for v1 integration.
 name: CI
 
 on:
@@ -10,8 +10,7 @@ on:
   # Manual runs work only once this file is on the repo's default branch.
   workflow_dispatch:
 
-# No `concurrency` block: cancelling a branch's run on a newer push would leave the earlier commit
-# without a green run, and the reviewer gives a verdict on an exact commit.
+# No workflow-level concurrency group is configured.
 
 permissions:
   contents: read
@@ -33,6 +32,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - name: Select OpenSSL 3 for release signing
+        if: runner.os == 'macOS'
+        run: bash .github/scripts/setup_macos_openssl.sh
+
+      - name: Release packaging regression (fixture keys)
+        if: runner.os == 'macOS'
+        run: |
+          python3 --version
+          python3 .github/scripts/test_release_packaging.py
 
       # The runner's rustup installs the channel and components pinned in rust-toolchain.toml.
       - name: Install Rust

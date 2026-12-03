@@ -1,9 +1,14 @@
 import { asNonEmptyStr, asNum, asRec, asStr, type Rec } from './decode';
+import { decodeAttachmentMeta, type AttachmentMeta } from './attachments-meta';
+
+export type { ArtifactStatus, AttachmentMeta } from './attachments-meta';
 
 export const ATTACHMENT_IMAGE_MAX_BYTES = 10 * 1024 * 1024;
 export const ATTACHMENT_DOCUMENT_MAX_BYTES = 25 * 1024 * 1024;
 export const ATTACHMENT_FILENAME_MAX_BYTES = 255;
 export const MESSAGE_ATTACHMENTS_MAX = 10;
+export const TASK_ATTACHMENTS_MAX = 20;
+export const TASK_COMMENT_ATTACHMENTS_MAX = 10;
 
 export const RASTER_IMAGE_MIMES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'] as const;
 
@@ -62,7 +67,6 @@ const EXTENSION_MIME: Readonly<Record<string, string>> = {
 	'.json': 'application/json'
 };
 
-export type ArtifactStatus = 'draft' | 'review' | 'final' | 'superseded' | 'archived';
 export type AttachmentScope = 'shared' | 'user_private';
 export type AttachmentTargetKind =
 	| 'task'
@@ -75,13 +79,6 @@ export type AttachmentTargetKind =
 	| 'ask_answer'
 	| 'user_private';
 
-const ARTIFACT_STATUSES: ReadonlySet<string> = new Set<ArtifactStatus>([
-	'draft',
-	'review',
-	'final',
-	'superseded',
-	'archived'
-]);
 const SCOPES: ReadonlySet<string> = new Set<AttachmentScope>(['shared', 'user_private']);
 const TARGET_KINDS: ReadonlySet<string> = new Set<AttachmentTargetKind>([
 	'task',
@@ -94,21 +91,6 @@ const TARGET_KINDS: ReadonlySet<string> = new Set<AttachmentTargetKind>([
 	'ask_answer',
 	'user_private'
 ]);
-
-export interface AttachmentMeta {
-	id: string;
-	filename: string;
-	title: string;
-	description?: string;
-	artifact_status: ArtifactStatus;
-	mime_type: string;
-	byte_count: number;
-	width?: number;
-	height?: number;
-	page_count?: number;
-	uploaded_by_employee_id: string;
-	created_at: string;
-}
 
 export interface AttachmentView extends AttachmentMeta {
 	scope: AttachmentScope;
@@ -238,52 +220,6 @@ export function validateAttachmentFile(
 		};
 	}
 	return { ok: true, filename: nameCheck.filename, mimeType, maxBytes };
-}
-
-function asArtifactStatus(raw: unknown): ArtifactStatus {
-	const str = asStr(raw);
-	return str && ARTIFACT_STATUSES.has(str) ? (str as ArtifactStatus) : 'final';
-}
-
-export function decodeAttachmentMeta(raw: unknown): AttachmentMeta | undefined {
-	const r = asRec(raw);
-	const id = asNonEmptyStr(r?.id);
-	const filename = asNonEmptyStr(r?.filename);
-	const mime_type = asNonEmptyStr(r?.mime_type);
-	const byte_count = asNum(r?.byte_count);
-	if (!r || !id || !filename || !mime_type || byte_count === undefined) return undefined;
-	const description = asStr(r.description);
-	const width = asNum(r.width);
-	const height = asNum(r.height);
-	const page_count = asNum(r.page_count);
-	return {
-		id,
-		filename,
-		title: asNonEmptyStr(r.title) ?? filename,
-		...(description ? { description } : {}),
-		artifact_status: asArtifactStatus(r.artifact_status),
-		mime_type,
-		byte_count,
-		...(width !== undefined ? { width } : {}),
-		...(height !== undefined ? { height } : {}),
-		...(page_count !== undefined ? { page_count } : {}),
-		uploaded_by_employee_id: asStr(r.uploaded_by_employee_id) ?? '',
-		created_at: asStr(r.created_at) ?? ''
-	};
-}
-
-export function decodeAttachmentMetaList(raw: unknown): AttachmentMeta[] {
-	if (!Array.isArray(raw)) return [];
-	const out: AttachmentMeta[] = [];
-	const seen = new Set<string>();
-	for (const entry of raw) {
-		const meta = decodeAttachmentMeta(entry);
-		if (meta && !seen.has(meta.id)) {
-			seen.add(meta.id);
-			out.push(meta);
-		}
-	}
-	return out;
 }
 
 export function decodeAttachmentView(raw: unknown): AttachmentView | undefined {

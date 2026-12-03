@@ -1,6 +1,8 @@
 // Chat as ADR-0003 section 6 sketches it (amended 2026-11-08: chat, proposed) and docs/specs/chat-ux.md specifies it. A mirror
 // to build against until the Rust types land in crates/org-proto; replace it with the real shapes then.
 // Unknown enum values from a newer office decode as 'unknown' and are never written.
+import type { PresenceId } from '$lib/platform/workspace/presence';
+import type { FeedPositions } from '$lib/platform/http/event-cursor';
 import type { AttachmentMeta } from '$lib/platform/http/attachments';
 
 export type { AttachmentMeta };
@@ -185,7 +187,8 @@ export interface ChatMessage {
 	queued?: boolean;
 }
 
-export type Presence = 'working' | 'waiting' | 'asleep' | 'offline' | 'paused' | 'online';
+/** The office's presence word for an agent (`$lib/platform/workspace/presence`). */
+export type Presence = PresenceId;
 
 export type MuteMode = 'none' | 'muted' | 'digest';
 /** The owner's setting for one agent in one conversation (per-viewer office data). */
@@ -321,6 +324,12 @@ export const CHAT_LIMITS = {
 	collapseLines: 15
 } as const;
 
+export interface LinkedChatThread {
+	conversationId: string;
+	rootId: string;
+	messageId?: string;
+}
+
 /** What the sidebar and the views need, as of one moment (`chat.snapshot`, a mock until the office serves chat). */
 export interface ChatSnapshot {
 	state: ChatState;
@@ -328,6 +337,14 @@ export interface ChatSnapshot {
 	sample: boolean;
 	/** The office isn't running: read-only from the last copy. */
 	office_running: boolean;
+	/** A retryable failure for one linked root outside the ordinary history window. */
+	linkedThreadError?: LinkedChatThread & { message: string };
+	/** Ordinary message pages that failed during a linked-thread refresh. */
+	historyErrors?: Readonly<Record<string, string>>;
+	/** Where the conversations read ends in each feed; absent for sample data. */
+	positions?: FeedPositions;
+	/** Conversation IDs observed in the Office visibility inventory. */
+	listedConversationIds?: readonly string[];
 	/** With the office not running: when the retained copy was taken (RFC 3339). */
 	copy_at?: string;
 	/** Members chat knows that the organization snapshot doesn't list (HR lead, offboarded records). */

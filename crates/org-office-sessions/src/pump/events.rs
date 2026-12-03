@@ -1,7 +1,6 @@
 //! Runtime output application and session event handling, including turn-end failover
 //! classification (`doc-88` §7).
 
-use std::io::Write;
 use std::time::Instant;
 
 use org_agent_runtime::{Control, SessionEvent};
@@ -14,6 +13,7 @@ use crate::turn_attachments::{is_provider_image_rejection_error, purge_turn_dir}
 
 use super::activity::track_activity;
 use super::approval::{handle_approval_request, notify_approval_changed};
+use super::outbox::Pending;
 use super::queue::{dedup_attachment_ids, merge_queued_turns, QueuedTurn};
 use super::{
     persist_turn_update, FailoverRequest, PumpContext, PumpLoopState, SessionRuntimeState,
@@ -71,51 +71,81 @@ pub(super) fn apply_outputs(
     session: &mut Box<dyn org_agent_runtime::Session>,
 ) {
     let mut follow_up = Vec::new();
-    let mut write_failed = false;
     for output in outputs {
         match output {
-            org_agent_runtime::Output::Write(line) => {
-                if stdin.write_all(line.as_bytes()).is_err() || stdin.flush().is_err() {
-                    write_failed = true;
-                }
+            org_agent_runtime::Output::Write(line) => loop_state.outbox.push(Pending::Line(line)),
+            org_agent_runtime::Output::CloseStdin => loop_state.outbox.push(Pending::Close),
+            org_agent_runtime::Output::Event(event @ SessionEvent::MidTurnDelivered { .. }) => {
+                // Settle it now unless bytes before it are still unwritten, so later events
+                // in this batch (an ACP `TurnEnded`) never run ahead of it.
+                loop_state.outbox.push(Pending::Delivered(event));
+                flush_outbox(stdin, ctx, loop_state, session);
             }
-            org_agent_runtime::Output::CloseStdin => {
-                let _ = stdin.close();
-            }
-            org_agent_runtime::Output::Event(mut event) => {
-                if write_failed {
-                    if let SessionEvent::MidTurnDelivered { delivery_id } = &event {
-                        rollback_failed_write_delivery(ctx, loop_state, delivery_id);
-                        continue;
-                    }
-                }
-                let tokens = ctx.bindings.active_tokens();
-                let refs: Vec<&str> = tokens.iter().map(String::as_str).collect();
-                // Evaluate approval requests against the ORIGINAL unredacted structured input
-                // (`TASK-94`) so secret redaction can never mask shell metacharacters or denied
-                // paths before policy checks; redact the event copy used for history and display.
-                let unredacted_approval = match &event {
-                    SessionEvent::ApprovalRequested(req) => Some(req.clone()),
-                    _ => None,
-                };
-                redact_event_into_history(ctx, &mut event, &refs);
-                // Coarse live activity comes from the redacted event only (`TASK-103`).
-                track_activity(ctx, &event, loop_state.interrupt_sent);
-                let ctrl = if let Some(raw_req) = unredacted_approval {
-                    apply_unredacted_approval(ctx, &raw_req, &refs)
-                } else {
-                    handle_event(&event, ctx, loop_state)
-                };
-                if let Some(ctrl) = ctrl {
-                    follow_up.push(ctrl);
-                }
+            org_agent_runtime::Output::Event(event) => {
+                follow_up.extend(apply_event(event, ctx, loop_state));
             }
         }
     }
+    flush_outbox(stdin, ctx, loop_state, session);
     for ctrl in follow_up {
         if let Ok(outs) = session.control(ctrl, Instant::now()) {
             apply_outputs(outs, stdin, ctx, loop_state, session);
         }
+    }
+}
+
+/// Writes queued stdin output as far as the pipe allows, settling each marker once the bytes
+/// before it are written (`TASK-333.88`). A failed write rolls back its queued deliveries and
+/// keeps the carry-over for the next session.
+pub(super) fn flush_outbox(
+    stdin: &mut org_supervise::ChildStdin,
+    ctx: &PumpContext,
+    loop_state: &mut PumpLoopState,
+    session: &mut Box<dyn org_agent_runtime::Session>,
+) {
+    while let Some(due) = loop_state.outbox.next_due(stdin) {
+        match due {
+            Pending::Delivered(SessionEvent::MidTurnDelivered { delivery_id })
+                if loop_state.outbox.failed() =>
+            {
+                rollback_failed_write_delivery(ctx, loop_state, &delivery_id);
+            }
+            Pending::Delivered(event) => {
+                if let Some(ctrl) = apply_event(event, ctx, loop_state) {
+                    if let Ok(outs) = session.control(ctrl, Instant::now()) {
+                        apply_outputs(outs, stdin, ctx, loop_state, session);
+                    }
+                }
+            }
+            Pending::CarryoverSent => {
+                let _ = ctx.store.clear_carryover(&ctx.employee_id);
+            }
+            Pending::Line(_) | Pending::Close => {}
+        }
+    }
+}
+
+fn apply_event(
+    mut event: SessionEvent,
+    ctx: &PumpContext,
+    loop_state: &mut PumpLoopState,
+) -> Option<Control> {
+    let tokens = ctx.bindings.active_tokens();
+    let refs: Vec<&str> = tokens.iter().map(String::as_str).collect();
+    // Evaluate approval requests against the ORIGINAL unredacted structured input
+    // (`TASK-94`) so secret redaction can never mask shell metacharacters or denied
+    // paths before policy checks; redact the event copy used for history and display.
+    let unredacted_approval = match &event {
+        SessionEvent::ApprovalRequested(req) => Some(req.clone()),
+        _ => None,
+    };
+    redact_event_into_history(ctx, &mut event, &refs);
+    // Coarse live activity comes from the redacted event only (`TASK-103`).
+    track_activity(ctx, &event, loop_state.interrupt_sent);
+    if let Some(raw_req) = unredacted_approval {
+        apply_unredacted_approval(ctx, &raw_req, &refs)
+    } else {
+        handle_event(&event, ctx, loop_state)
     }
 }
 
@@ -285,8 +315,31 @@ pub(super) fn handle_event(
             }
         }
         SessionEvent::StartFailed { reason } => {
+            org_observability::emit(
+                org_observability::Event::SessionStartFailed,
+                &ctx.employee_id,
+                Some(&ctx.run_id),
+                reason.kind(),
+            );
             state.last_error = Some(format!("start failed: {reason:?}"));
             state.state = SessionState::Stopped;
+            // A conversation that cannot be resumed is retried once as a fresh session with the
+            // same input: the relaunch never resumes, its saved ID was consumed (`TASK-333.35`).
+            if matches!(reason, org_agent_runtime::StartFailure::ResumeFailed { .. }) {
+                let turns = loop_state.take_queued_turns();
+                state.dequeue_turns(turns.len());
+                let (objective, attachment_ids) = merge_queued_turns(turns);
+                loop_state.failover_pending = Some(super::build_stale_failover_request(
+                    ctx,
+                    objective,
+                    attachment_ids,
+                    "resume_failed",
+                ));
+            }
+            // A failed start ends the run: leave the loop so `finish_pump` -> `finalize_child`
+            // (the pump's teardown path) reaps the child, clears the active turn and settles
+            // the permit, exactly as for stop/crash (TASK-333.2, rules §2).
+            loop_state.stop_requested = true;
         }
         SessionEvent::Usage(usage) => {
             state.backgrounds.record_usage(usage);
@@ -444,6 +497,7 @@ pub(super) fn handle_turn_ended(
     }
     let retried_text_only = !interrupted
         && maybe_retry_image_rejection_text_only(state, loop_state, ctx, outcome, errors);
+    state.serving_task = None;
     loop_state.current_turn_had_protocol_images = false;
     loop_state.current_turn_image_fallback_retried = false;
     loop_state.current_turn_remaining_staging_budget =
@@ -466,8 +520,10 @@ pub(super) fn handle_turn_ended(
     persist_turn_update(ctx, |rec| {
         rec.active = false;
         rec.consecutive_stalls = 0;
+        rec.wakes.clear();
         if failover_blocked_recovery {
             rec.recovery_required = true;
+            rec.recovery_reason = Some("failover blocked after side effects".to_owned());
         }
         let mem_cmds: Vec<String> = ctx
             .bindings
@@ -627,6 +683,7 @@ fn maybe_retry_image_rejection_text_only(
             text: loop_state.current_objective.clone(),
             attachment_ids: loop_state.current_attachment_ids.clone(),
             force_text_only: true,
+            task_id: state.serving_task.clone(),
         },
     );
     loop_state.front_is_steer = false;

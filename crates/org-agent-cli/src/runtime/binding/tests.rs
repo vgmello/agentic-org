@@ -1,9 +1,12 @@
+use std::io::{Error, ErrorKind};
 use std::path::PathBuf;
 
 use org_client::ClientError;
 use org_proto::ErrorCode;
 
-use super::{map_client_error, read_binding_file_token, Binding, MAX_BINDING_FILE_BYTES};
+use super::{
+    map_client_error, map_connect_error, read_binding_file_token, Binding, MAX_BINDING_FILE_BYTES,
+};
 use crate::runtime::transport::hint_for;
 
 #[test]
@@ -16,6 +19,27 @@ fn a_timeout_says_to_retry_with_the_same_idempotency_key() {
         "{}",
         refusal.hint
     );
+}
+
+#[test]
+fn a_socket_permission_failure_points_to_the_session_sandbox() {
+    let refusal = map_connect_error(
+        ClientError::Io(Error::new(ErrorKind::PermissionDenied, "private OS detail")),
+        None,
+    );
+    assert_eq!(refusal.code, ErrorCode::Unavailable);
+    assert_eq!(
+        refusal.message,
+        "Permission denied while opening the bound office connection."
+    );
+    assert!(refusal.hint.contains("session sandbox"));
+
+    let missing = map_connect_error(
+        ClientError::NotRunning(Error::from(ErrorKind::ConnectionRefused)),
+        None,
+    );
+    assert_eq!(missing.code, ErrorCode::NotFound);
+    assert!(missing.hint.contains("office is active"));
 }
 
 #[test]

@@ -13,7 +13,6 @@
 use std::sync::Arc;
 
 use org_host_control::journal;
-use org_host_control::listen::ListenMode;
 use org_host_control::ops::{OrgCreate, OrgList, OrgOperationLookup, SessionLocal};
 use org_proto::{ApiError, ErrorCode, Request, Response};
 
@@ -68,17 +67,8 @@ fn handle_session_local(
         )
     };
     let result = (|| {
-        if service.web_tls.is_some() {
+        if !service.allows_local_authless_listen() {
             return Err(denied());
-        }
-        if let Some(instance) = &service.instance {
-            let listen = instance.browser().ok().flatten().ok_or_else(denied)?;
-            if !matches!(
-                listen.scheme(),
-                ListenMode::HttpLoopback | ListenMode::HttpPublished
-            ) {
-                return Err(denied());
-            }
         }
         let db = authentication.accounts_store();
         let account_id = db
@@ -615,5 +605,51 @@ mod tests {
             drop(peer);
             offices_i.shutdown();
         }
+    }
+
+    #[test]
+    fn session_local_succeeds_on_loopback_local_domain_https_and_refuses_off_loopback_https() {
+        use org_host_control::listen::{Hsts, ListenConfig};
+        use std::os::unix::fs::PermissionsExt;
+
+        let (_home, _state, _keys, _db, offices, service_arc) = authless_service(false);
+        let mut service = Arc::try_unwrap(service_arc).ok().expect("sole owner");
+        let reg_tmp =
+            tempfile::tempdir_in(org_platform::dirs::testing::disk_backed_temp().unwrap()).unwrap();
+        let base = reg_tmp.path().canonicalize().unwrap();
+        let loc = base.join("loc");
+        let user_tmp = base.join("tmp");
+        let inst_root = base.join("inst");
+        for dir in [&loc, &user_tmp, &inst_root] {
+            std::fs::create_dir(dir).unwrap();
+            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        let locator = crate::instance::registry::Registry::open(&loc, &user_tmp).unwrap();
+        let handle = locator.reserve(None, &inst_root).unwrap();
+        let local_domain = ListenConfig::local_domain(Hsts::Off);
+        handle.set_browser(&local_domain).unwrap();
+        service.instance = Some(Arc::new(handle));
+        *service.active_listen.write().unwrap() = Some(local_domain.clone());
+
+        let (host_stream, peer_stream) = UnixStream::pair().unwrap();
+        let _local =
+            control_listener::LocalConnection::start(host_stream, Arc::new(service)).unwrap();
+        peer_stream
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        let mut peer = BufReader::new(peer_stream);
+        service_tests::exchange::<Hello>(&mut peer, 1, &Default::default())
+            .unwrap()
+            .into_result::<Hello>()
+            .unwrap();
+
+        let issued = service_tests::exchange::<SessionLocal>(&mut peer, 2, &SessionLocalParams {})
+            .unwrap()
+            .into_result::<SessionLocal>()
+            .expect("Tier-2 https://agentic-org.internal must allow local authless session");
+        assert!(issued.admin);
+
+        drop(peer);
+        offices.shutdown();
     }
 }

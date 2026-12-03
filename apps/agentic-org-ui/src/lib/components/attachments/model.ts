@@ -1,5 +1,4 @@
 import {
-	downloadAttachment,
 	RASTER_IMAGE_MIMES,
 	type ArtifactStatus,
 	type AttachmentMeta,
@@ -25,6 +24,11 @@ export interface StagedAttachment {
 
 export function isRasterImage(mimeType: string): boolean {
 	return RASTER_SET.has(mimeType.split(';', 1)[0].trim().toLowerCase());
+}
+
+/** The staging limit notice, singular for a one-file field. */
+export function attachmentLimitMessage(maxItems: number): string {
+	return `You can attach up to ${maxItems} ${maxItems === 1 ? 'file' : 'files'}.`;
 }
 
 export function formatBytes(bytes: number): string {
@@ -92,24 +96,29 @@ export async function triggerAttachmentDownload(
 	filename: string,
 	signal?: AbortSignal
 ): Promise<void> {
-	const reply = await downloadAttachment(orgId, attachmentId, { signal });
-	if (reply.status !== 200) {
-		throw new Error('Attachment content was not returned.');
-	}
-	const url = URL.createObjectURL(reply.blob);
-	try {
-		const link = document.createElement('a');
-		link.href = url;
-		link.download = filename || 'attachment';
-		link.rel = 'noopener';
-		link.style.display = 'none';
-		document.body.appendChild(link);
-		link.click();
-		link.remove();
-	} finally {
-		// Delay revocation briefly so WebKit/Safari finishes reading the blob URL for the save sheet.
-		setTimeout(() => URL.revokeObjectURL(url), 1000);
-	}
+	const { attachmentBlobCache } = await import('$lib/platform/http/attachment-blob-cache');
+	await attachmentBlobCache.downloadUncached(
+		orgId,
+		attachmentId,
+		(reply) => {
+			if (reply.status !== 200) throw new Error('Attachment content was not returned.');
+			const url = URL.createObjectURL(reply.blob);
+			try {
+				const link = document.createElement('a');
+				link.href = url;
+				link.download = filename || 'attachment';
+				link.rel = 'noopener';
+				link.style.display = 'none';
+				document.body.appendChild(link);
+				link.click();
+				link.remove();
+			} finally {
+				// Delay revocation briefly so WebKit/Safari finishes reading the blob URL for the save sheet.
+				setTimeout(() => URL.revokeObjectURL(url), 1000);
+			}
+		},
+		signal
+	);
 }
 
 function extensionForMime(mime: string): string {
@@ -189,6 +198,10 @@ export function stagedToAttachmentMeta(
 			uploaded_by_employee_id: uploadedByEmployeeId,
 			created_at: createdAt
 		}));
+}
+
+export function stagedUploadIds(items: readonly StagedAttachment[]): string[] {
+	return items.flatMap((item) => (item.status === 'ready' && item.uploadId ? [item.uploadId] : []));
 }
 
 export function revokeStagedPreviews(items: readonly StagedAttachment[]): void {

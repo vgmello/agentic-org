@@ -135,7 +135,17 @@ pub(super) fn as_account<T: serde::Serialize + serde::de::DeserializeOwned>(
     account: Account,
     work: impl FnOnce() -> Result<T, String>,
 ) -> Result<T, String> {
-    in_child(|| become_account(account), work, LOOKUP_WITHIN)
+    as_account_within(account, LOOKUP_WITHIN, work)
+}
+
+/// Like [`as_account`], with a caller-specified timeout `limit` (used by privileged `domain`
+/// commands that execute `host.sock` RPCs as the service user while root handles OS setup).
+pub(super) fn as_account_within<T: serde::Serialize + serde::de::DeserializeOwned>(
+    account: Account,
+    limit: Duration,
+    work: impl FnOnce() -> Result<T, String>,
+) -> Result<T, String> {
+    in_child(|| become_account(account), work, limit)
 }
 
 /// `account`'s identity, for good, in this (child) process: nothing when it is not root.

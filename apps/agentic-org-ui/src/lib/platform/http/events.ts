@@ -1,4 +1,5 @@
-import { NotDispatchedError } from './errors';
+import { EventStreamError, NotDispatchedError } from './errors';
+import { isResumeCursor } from './event-cursor';
 import {
 	SESSION_PROOF_HEADER,
 	WireDecodeError,
@@ -32,18 +33,6 @@ export interface EventStreamHandlers {
 	onUnavailable?: (frame: Extract<EventFrame, { type: 'unavailable' }>) => void | Promise<void>;
 	onSessionEnded?: (frame: Extract<EventFrame, { type: 'session_ended' }>) => void | Promise<void>;
 	onUnsupported?: (frame: Extract<EventFrame, { type: 'unsupported' }>) => void | Promise<void>;
-}
-
-export class EventStreamError extends Error {
-	readonly status: number;
-	readonly gatewayError?: GatewayError;
-
-	constructor(status: number, gatewayError?: GatewayError, message?: string) {
-		super(message ?? gatewayError?.message ?? `Event stream request failed (${status})`);
-		this.name = 'EventStreamError';
-		this.status = status;
-		if (gatewayError) this.gatewayError = gatewayError;
-	}
 }
 
 export interface EventStreamClientOptions {
@@ -90,10 +79,7 @@ class SseLimitError extends Error {
 }
 
 class HandlerErrorBox {
-	readonly cause: unknown;
-	constructor(cause: unknown) {
-		this.cause = cause;
-	}
+	constructor(readonly cause: unknown) {}
 }
 
 const utf8Encoder = new TextEncoder();
@@ -395,7 +381,8 @@ function recordCursorEntry(
 ) {
 	if (feed === 'unknown') return;
 	try {
-		cursors.set(subscriptionKey(readScope(scope), feed), cursor);
+		const known = readScope(scope);
+		if (isResumeCursor(known, feed, cursor)) cursors.set(subscriptionKey(known, feed), cursor);
 	} catch {
 		// Unknown scopes are already normalized to unsupported in readEventFrame.
 	}

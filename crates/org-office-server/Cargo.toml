@@ -11,6 +11,7 @@ publish.workspace = true
 test-support = []
 
 [dependencies]
+org-observability = { path = "../org-observability" }
 org-channel-watcher = { path = "../org-channel-watcher" }
 org-copilot = { path = "../org-copilot" }
 org-federation = { path = "../org-federation" }

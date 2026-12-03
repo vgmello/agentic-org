@@ -82,8 +82,8 @@ fn check_ask_replay(
     expected: &AskReplayExpected<'_>,
     now_ms: u64,
 ) -> Result<Option<(Change, AskCommitted)>, Refusal> {
-    let Some(existing) = read
-        .message(&expected.params.id)
+    let Some((existing, local_seq)) = read
+        .message_with_local_seq(&expected.params.id)
         .map_err(|_| refusal(ErrorCode::StorageError, "failed to read message"))?
     else {
         return Ok(None);
@@ -100,10 +100,6 @@ fn check_ask_replay(
         .answer_for_message(&existing.id)
         .map_err(|_| refusal(ErrorCode::StorageError, "failed to read answer"))?;
     let outcome = compute_wait_outcome(&existing, &card, answer_file.as_ref(), now_ms);
-    let local_seq = read
-        .message_local_seq(&existing.id)
-        .map_err(|_| refusal(ErrorCode::StorageError, "failed to read local_seq"))?
-        .unwrap_or(existing.origin_sequence);
     let thread_id = existing
         .thread_root_id
         .clone()
@@ -116,7 +112,7 @@ fn check_ask_replay(
                 ask_id: existing.id.clone(),
                 conversation_id: existing.conversation_id.as_str().to_owned(),
                 thread_id,
-                local_seq,
+                local_seq: local_seq.unwrap_or(existing.origin_sequence),
                 origin_seq: existing.origin_sequence,
                 wait_until: outcome.wait_until,
                 remaining_ms: outcome.remaining_ms,
@@ -428,7 +424,7 @@ fn commit_ask_record(
         change = change.put(conv_path, encoded);
     }
     change = change.create(
-        records::message_path(&conv.id, &record.id),
+        records::message_path(&conv.id, &record.id)?,
         records::encode_json(&record),
     );
     let (change, recipients) = append_send_recipient_states(

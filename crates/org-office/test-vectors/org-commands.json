@@ -25,22 +25,20 @@
       "expect": "owner_protected"
     },
     {
-      "name": "create: a blank name beats a taken id",
+      "name": "create: a blank name",
       "command": {
         "method": "team.create",
         "params": {
-          "team_id": "eng",
           "name": " "
         }
       },
       "expect": "invalid_name"
     },
     {
-      "name": "create: a missing owner team beats a taken id",
+      "name": "create: a missing owner team",
       "command": {
         "method": "team.create",
         "params": {
-          "team_id": "eng",
           "name": "Ops",
           "owner_team_id": "ghost"
         }
@@ -48,22 +46,10 @@
       "expect": "not_found"
     },
     {
-      "name": "create: a taken id",
-      "command": {
-        "method": "team.create",
-        "params": {
-          "team_id": "eng",
-          "name": "Ops"
-        }
-      },
-      "expect": "already_exists"
-    },
-    {
       "name": "create: a sibling's name, ignoring case",
       "command": {
         "method": "team.create",
         "params": {
-          "team_id": "ops",
           "name": "DESIGN"
         }
       },
@@ -74,34 +60,11 @@
       "command": {
         "method": "team.create",
         "params": {
-          "team_id": "ops",
           "name": "Design",
           "owner_team_id": "eng"
         }
       },
       "expect": "ok"
-    },
-    {
-      "name": "create: an empty id",
-      "command": {
-        "method": "team.create",
-        "params": {
-          "team_id": "",
-          "name": "Ops"
-        }
-      },
-      "expect": "invalid_request"
-    },
-    {
-      "name": "create: an id with a control character",
-      "command": {
-        "method": "team.create",
-        "params": {
-          "team_id": "a\nb",
-          "name": "Ops"
-        }
-      },
-      "expect": "invalid_request"
     },
     {
       "name": "rename: a blank name beats a stale version",
@@ -304,51 +267,20 @@
       "expect": "ok"
     },
     {
-      "name": "add person: a blank name beats a taken id",
+      "name": "add person: a blank name",
       "command": {
         "method": "member.add_person",
         "params": {
-          "member_id": "01JC00000000000000000000T1",
           "name": " "
         }
       },
-      "expect": "invalid_name",
-      "setup": [
-        {
-          "method": "member.add_person",
-          "params": {
-            "member_id": "01JC00000000000000000000T1",
-            "name": "First"
-          }
-        }
-      ]
-    },
-    {
-      "name": "add person: a taken id",
-      "command": {
-        "method": "member.add_person",
-        "params": {
-          "member_id": "01JC00000000000000000000T1",
-          "name": "Someone"
-        }
-      },
-      "expect": "already_exists",
-      "setup": [
-        {
-          "method": "member.add_person",
-          "params": {
-            "member_id": "01JC00000000000000000000T1",
-            "name": "First"
-          }
-        }
-      ]
+      "expect": "invalid_name"
     },
     {
       "name": "add person: another person's name, ignoring case",
       "command": {
         "method": "member.add_person",
         "params": {
-          "member_id": "01JC00000000000000000000P1",
           "name": "avery stone"
         }
       },
@@ -359,7 +291,6 @@
       "command": {
         "method": "member.add_person",
         "params": {
-          "member_id": "01JC00000000000000000000P1",
           "name": "SAM"
         }
       },
@@ -370,7 +301,6 @@
       "command": {
         "method": "member.add_person",
         "params": {
-          "member_id": "01JC00000000000000000000P1",
           "name": "Owner"
         }
       },
@@ -381,7 +311,6 @@
       "command": {
         "method": "member.add_person",
         "params": {
-          "member_id": "01JC00000000000000000000P1",
           "name": "Sam Okafor"
         }
       },
@@ -392,7 +321,6 @@
       "command": {
         "method": "member.add_person",
         "params": {
-          "member_id": "01JC00000000000000000000P1",
           "name": "Sam Ortiz",
           "contact": ""
         }
@@ -681,7 +609,6 @@
       "command": {
         "method": "member.add_person",
         "params": {
-          "member_id": "01JC00000000000000000000P1",
           "name": " ",
           "contact": " "
         }
@@ -929,98 +856,6 @@
       "expect": "invalid_request"
     },
     {
-      "name": "add agent: scheduled without a schedule",
-      "command": {
-        "method": "member.add_agent",
-        "params": {
-          "member_id": "01JC0000000000000000000CAM",
-          "name": "Cameron",
-          "office_id": "office-1",
-          "profile": {
-            "role": "QA engineer",
-            "title": "QA engineer",
-            "runtime": "codex",
-            "messaging_name": "cam",
-            "status": "active",
-            "run_mode": "scheduled"
-          }
-        }
-      },
-      "expect": "invalid_request"
-    },
-    {
-      "name": "add agent: a schedule on an always-on agent",
-      "command": {
-        "method": "member.add_agent",
-        "params": {
-          "member_id": "01JC0000000000000000000CAM",
-          "name": "Cameron",
-          "office_id": "office-1",
-          "profile": {
-            "role": "QA engineer",
-            "title": "QA engineer",
-            "runtime": "codex",
-            "messaging_name": "cam",
-            "status": "active",
-            "run_mode": "always_on",
-            "schedule": {
-              "spec": "daily",
-              "time_zone": "UTC"
-            }
-          }
-        }
-      },
-      "expect": "invalid_request"
-    },
-    {
-      "name": "add agent: scheduled with a schedule",
-      "command": {
-        "method": "member.add_agent",
-        "params": {
-          "member_id": "01JC0000000000000000000CAM",
-          "name": "Cameron",
-          "office_id": "office-1",
-          "profile": {
-            "role": "QA engineer",
-            "title": "QA engineer",
-            "runtime": "codex",
-            "messaging_name": "cam",
-            "status": "active",
-            "run_mode": "scheduled",
-            "schedule": {
-              "spec": "weekdays at 9",
-              "time_zone": "Europe/Lisbon"
-            }
-          }
-        }
-      },
-      "expect": "ok"
-    },
-    {
-      "name": "add agent: a time zone with .. in it",
-      "command": {
-        "method": "member.add_agent",
-        "params": {
-          "member_id": "01JC0000000000000000000CAM",
-          "name": "Cameron",
-          "office_id": "office-1",
-          "profile": {
-            "role": "QA engineer",
-            "title": "QA engineer",
-            "runtime": "codex",
-            "messaging_name": "cam",
-            "status": "active",
-            "run_mode": "scheduled",
-            "schedule": {
-              "spec": "daily",
-              "time_zone": "Europe/../etc"
-            }
-          }
-        }
-      },
-      "expect": "invalid_request"
-    },
-    {
       "name": "add agent: an unknown run mode",
       "command": {
         "method": "member.add_agent",
@@ -1175,34 +1010,6 @@
         }
       },
       "expect": "invalid_name"
-    },
-    {
-      "name": "add agent: a taken id",
-      "command": {
-        "method": "member.add_agent",
-        "params": {
-          "member_id": "01JC00000000000000000000T1",
-          "name": "Cameron",
-          "office_id": "office-1",
-          "profile": {
-            "role": "QA engineer",
-            "title": "QA engineer",
-            "runtime": "codex",
-            "messaging_name": "cam",
-            "status": "active"
-          }
-        }
-      },
-      "expect": "already_exists",
-      "setup": [
-        {
-          "method": "member.add_person",
-          "params": {
-            "member_id": "01JC00000000000000000000T1",
-            "name": "First"
-          }
-        }
-      ]
     },
     {
       "name": "add agent: another agent's handle, ignoring case",
@@ -1509,34 +1316,6 @@
       "expect": "ok"
     },
     {
-      "name": "run mode: scheduled needs a schedule",
-      "command": {
-        "method": "member.set_run_mode",
-        "params": {
-          "member_id": "sam",
-          "expected_version": 1,
-          "run_mode": "scheduled"
-        }
-      },
-      "expect": "invalid_request"
-    },
-    {
-      "name": "run mode: scheduled with one",
-      "command": {
-        "method": "member.set_run_mode",
-        "params": {
-          "member_id": "sam",
-          "expected_version": 1,
-          "run_mode": "scheduled",
-          "schedule": {
-            "spec": "weekdays at 9",
-            "time_zone": "Europe/Lisbon"
-          }
-        }
-      },
-      "expect": "ok"
-    },
-    {
       "name": "run mode: unknown",
       "command": {
         "method": "member.set_run_mode",
@@ -1659,7 +1438,6 @@
       "command": {
         "method": "member.add_person",
         "params": {
-          "member_id": "01JC00000000000000000000P1",
           "name": "sam"
         }
       },
@@ -1716,7 +1494,6 @@
         {
           "method": "member.add_person",
           "params": {
-            "member_id": "01JC00000000000000000000P1",
             "name": "cam"
           }
         }
@@ -1727,7 +1504,6 @@
       "command": {
         "method": "member.add_person",
         "params": {
-          "member_id": "01JC00000000000000000000P1",
           "name": "CAM"
         }
       },
@@ -1789,39 +1565,6 @@
           "member_id": "sam",
           "expected_version": 1,
           "run_mode": "ALWAYS_ON"
-        }
-      },
-      "expect": "invalid_request"
-    },
-    {
-      "name": "add person: an id that is not 26 letters or digits",
-      "command": {
-        "method": "member.add_person",
-        "params": {
-          "member_id": "p1",
-          "name": "Sam Ortiz"
-        }
-      },
-      "expect": "invalid_request"
-    },
-    {
-      "name": "add person: a 25-character id",
-      "command": {
-        "method": "member.add_person",
-        "params": {
-          "member_id": "0000000000000000000000000",
-          "name": "Sam Ortiz"
-        }
-      },
-      "expect": "invalid_request"
-    },
-    {
-      "name": "add person: a 26-character id with a dash",
-      "command": {
-        "method": "member.add_person",
-        "params": {
-          "member_id": "0000000000000000000000000-",
-          "name": "Sam Ortiz"
         }
       },
       "expect": "invalid_request"

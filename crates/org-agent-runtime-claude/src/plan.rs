@@ -23,8 +23,7 @@ const AGENTS_FILE: &str = "claude-agents.json";
 const INSTRUCTIONS_FILE: &str = "claude-instructions.md";
 
 /// Known Claude Code built-in tools that act outside the office/sandbox or defer tools.
-/// Whenever `spec.tools` is an explicit allowlist, every tool here that is not in the
-/// allowlist is also passed to `--disallowedTools`.
+/// Every tool here that is not in the session's allowlist is also passed to `--disallowedTools`.
 const RISKY_BUILTIN_TOOLS: &[&str] = &[
     "ToolSearch",
     "WebFetch",
@@ -46,21 +45,27 @@ const RISKY_BUILTIN_TOOLS: &[&str] = &[
 pub(crate) struct ExpectedMode {
     pub(crate) cli_flag: &'static str,
     pub(crate) reported_name: &'static str,
+    /// The office-side mode the plan enforces with tool lists and the approval bridge.
+    pub(crate) enforced: PermissionMode,
 }
 
+/// Claude Code (>= 2.1.3xx) forces its permission mode to `default` whenever
+/// `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` is set, whatever `--permission-mode` or
+/// `--allowedTools` say, and we keep that credential scrub on (S4). So every session launches
+/// in Claude's `default` mode and the office enforces Plan / AcceptEdits itself: Plan
+/// disallows the edit tools, AcceptEdits pre-allows edits inside the workspace, and every
+/// other unlisted call reaches the approval bridge (`--permission-prompt-tool stdio`).
 pub(crate) fn map_permission_mode(mode: PermissionMode) -> Result<ExpectedMode, PlanError> {
     match mode {
         PermissionMode::Ask => Ok(ExpectedMode {
             cli_flag: "manual",
             reported_name: "default",
+            enforced: mode,
         }),
-        PermissionMode::AcceptEdits => Ok(ExpectedMode {
-            cli_flag: "acceptEdits",
-            reported_name: "acceptEdits",
-        }),
-        PermissionMode::Plan => Ok(ExpectedMode {
-            cli_flag: "plan",
-            reported_name: "plan",
+        PermissionMode::AcceptEdits | PermissionMode::Plan => Ok(ExpectedMode {
+            cli_flag: "default",
+            reported_name: "default",
+            enforced: mode,
         }),
         _ => Err(PlanError::Unsupported("permission mode")),
     }
@@ -101,7 +106,7 @@ pub(crate) fn build_headless_plan(
     spec: &SessionSpec,
     ctx: &LaunchContext,
     caps: &Capabilities,
-) -> Result<(LaunchPlan, ExpectedMode, Option<Vec<String>>), PlanError> {
+) -> Result<(LaunchPlan, ExpectedMode, Vec<String>), PlanError> {
     validate_plan_paths(spec, ctx)?;
     // An operator session (`TASK-80.1`) is the read-only preset with its shell confined to
     // its prefixes, which this runtime's own rules and the office's approval bridge enforce.
@@ -110,15 +115,11 @@ pub(crate) fn build_headless_plan(
     let effort = claude_effort(spec)?;
     let effective_mode = spec.effective_permission_mode(caps);
     let expected_mode = map_permission_mode(effective_mode)?;
-    let expanded_tools = spec
-        .tools
-        .as_deref()
-        .map(expand_tool_allowlist)
-        .transpose()?;
+    let expanded_tools = expand_tool_allowlist(&spec.tool_allowlist())?;
 
     let settings_bytes = build_settings_json(spec, ctx, caps)?;
     let mcp_bytes = build_mcp_json(spec);
-    let agents_bytes = build_agents_json(spec, expanded_tools.as_deref()).into_bytes();
+    let agents_bytes = build_agents_json(spec, &expanded_tools).into_bytes();
 
     let settings_path = format!("{}/{SETTINGS_FILE}", ctx.runtime_dir.as_str());
     let mcp_path = format!("{}/{MCP_FILE}", ctx.runtime_dir.as_str());
@@ -166,7 +167,13 @@ pub(crate) fn build_headless_plan(
         args.push(format!("--session-id={}", session_id.as_str()));
     }
 
-    append_common_options(&mut args, spec, effort, expanded_tools.as_deref());
+    append_common_options(
+        &mut args,
+        spec,
+        effort,
+        &expanded_tools,
+        expected_mode.enforced,
+    );
 
     let mut files = vec![
         PlannedFile {
@@ -249,15 +256,11 @@ pub(crate) fn build_take_over_plan(
     let effort = claude_effort(spec)?;
     let effective_mode = spec.effective_permission_mode(caps);
     let expected_mode = map_permission_mode(effective_mode)?;
-    let expanded_tools = spec
-        .tools
-        .as_deref()
-        .map(expand_tool_allowlist)
-        .transpose()?;
+    let expanded_tools = expand_tool_allowlist(&spec.tool_allowlist())?;
 
     let settings_bytes = build_settings_json(spec, ctx, caps)?;
     let mcp_bytes = build_mcp_json(spec);
-    let agents_json = build_agents_json(spec, expanded_tools.as_deref());
+    let agents_json = build_agents_json(spec, &expanded_tools);
 
     let settings_path = format!("{}/{SETTINGS_FILE}", ctx.runtime_dir.as_str());
     let mcp_path = format!("{}/{MCP_FILE}", ctx.runtime_dir.as_str());
@@ -288,7 +291,13 @@ pub(crate) fn build_take_over_plan(
         args.push(instructions_path);
     }
 
-    append_common_options(&mut args, spec, effort, expanded_tools.as_deref());
+    append_common_options(
+        &mut args,
+        spec,
+        effort,
+        &expanded_tools,
+        expected_mode.enforced,
+    );
 
     let mut files = vec![
         PlannedFile {
@@ -354,7 +363,8 @@ fn append_common_options(
     args: &mut Vec<String>,
     spec: &SessionSpec,
     effort: Option<&str>,
-    expanded_tools: Option<&[String]>,
+    expanded_tools: &[String],
+    enforced_mode: PermissionMode,
 ) {
     if let Some(model) = &spec.model {
         args.push("--model".to_owned());
@@ -364,24 +374,50 @@ fn append_common_options(
         args.push("--effort".to_owned());
         args.push(effort.to_owned());
     }
-    if let Some(tools) = expanded_tools {
-        args.push("--tools".to_owned());
-        if tools.is_empty() {
-            args.push(String::new());
-        } else {
-            args.push(tools.join(","));
-        }
-    }
-    // Always disallow known risky built-in tools (web access, cron/triggers, worktrees,
-    // ToolSearch, etc.) unless explicitly granted in `spec.tools` — including when
-    // `spec.tools` is `None`.
-    let disallowed: Vec<&str> = RISKY_BUILTIN_TOOLS
+    // `--tools` limits the built-in tools Claude Code offers at all (an empty value is none);
+    // MCP tools are unaffected.
+    args.push("--tools".to_owned());
+    args.push(expanded_tools.join(","));
+    // Defence in depth: also disallow known risky built-in tools (web access, cron/triggers,
+    // worktrees, ToolSearch, etc.) unless the allowlist grants them.
+    let mut disallowed: Vec<&str> = RISKY_BUILTIN_TOOLS
         .iter()
         .copied()
-        .filter(|risky| {
-            !expanded_tools.is_some_and(|tools| tools.iter().any(|allowed| allowed == *risky))
-        })
+        .filter(|risky| !expanded_tools.iter().any(|allowed| allowed == *risky))
         .collect();
+    // Office-enforced modes (see `map_permission_mode`): Plan never edits; AcceptEdits
+    // pre-allows edits inside the workspace only, so deny rules and edits elsewhere still win
+    // or reach the approval bridge.
+    match enforced_mode {
+        PermissionMode::Plan => {
+            for tool in CAP_EDIT_DENY_TOOLS {
+                if !disallowed.contains(tool) {
+                    disallowed.push(tool);
+                }
+            }
+        }
+        PermissionMode::AcceptEdits => {
+            let base = spec.workspace.as_str().trim_end_matches('/');
+            // A path the comma/space-separated flag can't carry, or a glob that would match other
+            // folders, gets no pre-allow (narrower).
+            let expressible = !base.is_empty()
+                && !base
+                    .chars()
+                    .any(|c| ",()*?[]{}\\".contains(c) || c.is_whitespace());
+            let ws = claude_rule_path(base);
+            let allowed: Vec<String> = CAP_EDIT_ALLOW_TOOLS
+                .iter()
+                .filter(|_| expressible)
+                .filter(|tool| expanded_tools.iter().any(|t| t == *tool))
+                .map(|tool| format!("{tool}({ws}/**)"))
+                .collect();
+            if !allowed.is_empty() {
+                args.push("--allowedTools".to_owned());
+                args.push(allowed.join(","));
+            }
+        }
+        _ => {}
+    }
     if !disallowed.is_empty() {
         args.push("--disallowedTools".to_owned());
         args.push(disallowed.join(","));

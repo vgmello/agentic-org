@@ -52,7 +52,7 @@ impl Office {
                 }
                 id
             }
-            None => self.next_uuid_v7(),
+            None => self.mint_id().to_string(),
         };
         let ttl_secs = params
             .ttl_secs
@@ -63,7 +63,7 @@ impl Office {
         let hq_tls = self.ensure_hq_tls_identity(&params.hq_addresses)?;
         let inv_key = SigningKey::generate()
             .map_err(|_| OfficeError::Invalid("failed generating invitation key"))?;
-        let invitation_id = self.next_uuid_v7();
+        let invitation_id = self.mint_id().to_string();
         let token = InvitationToken::new(
             NewInvitationParams {
                 invitation_id: invitation_id.clone(),

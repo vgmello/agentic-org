@@ -117,22 +117,26 @@ pub(crate) fn take_clearable_live_handle(
         }))
 }
 
-/// Clears the persisted stall lock, and only when `clear_recovery` (no live handle remains whose
+/// Clears the persisted stall lock when `clear_stalls`, and only when `clear_recovery` (no live handle remains whose
 /// teardown outcome is still unknown, Pass 6) also the persisted `recovery_required` flag and the
 /// `pending-start.v1.json` launch evidence startup recovery would need.
 pub(super) fn clear_persisted_recovery_state(
     mgr: &SessionManager,
     employee_id: &str,
+    clear_stalls: bool,
     clear_recovery: bool,
 ) {
     if clear_recovery {
         let _ = mgr.store.clear_pending_start(employee_id);
     }
     let _ = mgr.store.update_active_turn(employee_id, |persisted| {
-        persisted.consecutive_stalls = 0;
-        persisted.stall_locked = false;
+        if clear_stalls {
+            persisted.consecutive_stalls = 0;
+            persisted.stall_locked = false;
+        }
         if clear_recovery {
             persisted.recovery_required = false;
+            persisted.recovery_reason = None;
         }
         persisted.updated_at = rfc3339_now();
     });
@@ -151,7 +155,7 @@ pub(super) fn clear_stall_lock_impl(
     mgr.authorize_owner_only_inner(actor_member_id, hq_attested_owner)?;
     let _ = mgr.require_agent(employee_id)?;
     match take_clearable_live_handle(mgr, employee_id)? {
-        ClearableHandle::Kept => clear_persisted_recovery_state(mgr, employee_id, false),
+        ClearableHandle::Kept => clear_persisted_recovery_state(mgr, employee_id, true, false),
         found => {
             let slot_guard = StartSlotGuard::new(&mgr.registry, employee_id.to_owned());
             if let ClearableHandle::Removed(old) = found {
@@ -164,7 +168,19 @@ pub(super) fn clear_stall_lock_impl(
                 .unwrap_or_else(|p| p.into_inner())
                 .live
                 .contains_key(employee_id);
-            clear_persisted_recovery_state(mgr, employee_id, !live_handle_remains);
+            if !live_handle_remains {
+                // Release the permit only on proven exit; the owner's clear still requeues the
+                // interrupted wakes, which the next spawn would otherwise drop.
+                let mut exited = Vec::new();
+                let _ = mgr.store.recover_employee(
+                    employee_id,
+                    &crate::recovery::NativeProcessExitOracle,
+                    &mut exited,
+                );
+                mgr.release_dead_holders_permits(&exited);
+                mgr.requeue_after_recovery(employee_id, None, true);
+            }
+            clear_persisted_recovery_state(mgr, employee_id, true, !live_handle_remains);
             drop(slot_guard);
         }
     }
@@ -285,6 +301,8 @@ pub(super) fn stop_session_impl(
             None
         }
     };
+    // An explicit stop forgets saved conversations: the next start is fresh (`TASK-333.35`).
+    let _ = mgr.store.clear_resumable_sessions(employee_id);
     let Some(handle) = removed else {
         mgr.bindings.revoke(employee_id, None);
         return mgr.idle_view_for(employee_id);
@@ -320,6 +338,9 @@ impl SessionManager {
         reason: &str,
     ) -> Result<bool, ApiError> {
         self.partitions.clear_partition(employee_id, partition);
+        let _ = self
+            .store
+            .take_resumable_session(employee_id, partition.as_str());
         let removed = {
             let mut reg = self.registry.lock().unwrap_or_else(|p| p.into_inner());
             let matches_partition = reg
@@ -382,8 +403,13 @@ pub(super) fn reap_replaced_handle(
     Ok(())
 }
 
-pub(super) fn stop_session_for_shutdown(mgr: &SessionManager, employee_id: &str, reason: &str) {
-    let removed = {
+pub(super) fn stop_session_for_shutdown(
+    mgr: &SessionManager,
+    employee_id: &str,
+    reason: &str,
+    permanent: bool,
+) {
+    let (removed, resume) = {
         let mut reg = mgr.registry.lock().unwrap_or_else(|p| p.into_inner());
         if reg.starting.contains(employee_id) {
             return;
@@ -392,17 +418,24 @@ pub(super) fn stop_session_for_shutdown(mgr: &SessionManager, employee_id: &str,
         if handle.is_some() {
             reg.starting.insert(employee_id.to_owned());
         }
-        handle
+        // A host shutdown keeps an idle conversation for the restart (`TASK-333.35`).
+        let resume = handle.as_ref().filter(|_| permanent).and_then(|h| {
+            super::hibernation::shutdown_resume(mgr, employee_id, h, reg.stop_epoch(employee_id))
+        });
+        (handle, resume)
     };
     if let Some(handle) = removed {
         let _slot_guard = StartSlotGuard::new(&mgr.registry, employee_id.to_owned());
-        let _ = super::reap::reap_live_handle(
+        let reaped = super::reap::reap_live_handle(
             mgr,
             employee_id,
             handle,
             Some(reason),
             super::reap::ReapMode::ShutdownDrain,
         );
+        if let (Some(resume), Ok(reaped)) = (resume, reaped) {
+            resume.save(mgr, employee_id, reaped.view.runtime_session_id);
+        }
     }
 }
 
@@ -414,7 +447,6 @@ pub(super) fn stop_all_inner(mgr: &SessionManager, reason: &str, permanent: bool
             reg.shutting_down = true;
         }
     }
-    mgr.hibernation.clear_all_hibernated();
     if permanent {
         mgr.hibernation.stop_and_join_sweeper();
     }
@@ -424,7 +456,7 @@ pub(super) fn stop_all_inner(mgr: &SessionManager, reason: &str, permanent: bool
             reg.live.keys().cloned().collect()
         };
         for id in ids {
-            stop_session_for_shutdown(mgr, &id, reason);
+            stop_session_for_shutdown(mgr, &id, reason, permanent);
         }
         let bg_handles: Vec<JoinHandle<()>> = {
             let mut reg = mgr.registry.lock().unwrap_or_else(|p| p.into_inner());

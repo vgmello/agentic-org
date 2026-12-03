@@ -213,7 +213,7 @@ pub(super) fn sign_in_and_execute(
 ) -> Result<(), CliError> {
     if matches!(
         resource_and_verb(&forwarded),
-        Some(("agent", "bind" | "renew" | "sessions"))
+        Some(("agent", "bind" | "export" | "import" | "renew" | "sessions"))
     ) {
         let verb = forwarded.get(1).map_or("bind", String::as_str);
         return Err(CliError::usage(format!(
@@ -260,8 +260,23 @@ pub(super) fn sign_in_and_execute(
 /// refuses (a selector given twice, a flag left without its value) fails here, before an
 /// instance is selected or an office is asked.
 fn prepare(words: &[String], ctx: &mut ExecutionContext) -> Result<Selectors, CliError> {
-    let scanned = selectors::split(words).map_err(CliError::usage)?;
-    hoist(&scanned, ctx)?;
+    let scanned = selectors::split(words).map_err(|error| {
+        if error
+            .command
+            .is_some_and(|command| command.resource == "hr" && command.verb == "hire")
+        {
+            super::hr_bind::usage_error(error.message)
+        } else {
+            CliError::usage(error.message)
+        }
+    })?;
+    hoist(&scanned, ctx).map_err(|error| {
+        if resource_and_verb(&scanned.forwarded) == Some(("hr", "hire")) {
+            super::hr_bind::with_instance_hint(error)
+        } else {
+            error
+        }
+    })?;
     Ok(scanned)
 }
 
@@ -657,7 +672,7 @@ mod tests {
                         "owner": false,
                         "agent_status": "active",
                         "role_title": "Engineer",
-                        "presence": "online"
+                        "presence": "online", "revision": 1
                     }
                 ]))
             })

@@ -331,6 +331,22 @@ impl Call for MemberSetMayHire {
     type Result = EntityOpResult;
 }
 
+/// Renames a member's handle in place (`TASK-389`): the ID stays, the old handle is retired.
+pub struct MemberRenameHandle;
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MemberRenameHandleParams {
+    pub command_id: String,
+    pub member_id: String,
+    pub expected_version: u64,
+    pub handle: String,
+}
+impl Call for MemberRenameHandle {
+    const METHOD: &'static str = "member.rename_handle";
+    type Params = MemberRenameHandleParams;
+    type Result = EntityOpResult;
+}
+
 pub struct TeamSetMaxMembers;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

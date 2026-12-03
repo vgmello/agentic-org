@@ -28,6 +28,9 @@ use crate::credentials::format_rfc3339_ms;
 use crate::runtime_registry::RuntimeRegistry;
 
 mod discover;
+mod export;
+
+pub use export::{export_agent_conversation, hex};
 
 use discover::{discover_sessions, read_bounded_utf8_with_limit, read_prefix_utf8};
 
@@ -144,6 +147,8 @@ pub fn list_agent_sessions(
             size_bytes: item.size_bytes,
             subagent_count: item.subagent_files.len() as u32,
             preview,
+            presence: None,
+            blocker: None,
         };
         redact::redact_summary(&mut view, active_secrets);
         sessions.push(view);

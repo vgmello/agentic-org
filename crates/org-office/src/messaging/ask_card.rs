@@ -40,6 +40,11 @@ pub(crate) enum AskOutcomeEnvelope {
     Withdrawal(AskWithdrawalRecord),
 }
 
+/// Whether the stored JSON decodes to an answer or withdrawal.
+pub fn is_ask_outcome(json: &str) -> bool {
+    serde_json::from_str::<AskOutcomeEnvelope>(json).is_ok()
+}
+
 /// Decodes a structured ask answer or withdrawal from [`ParticipantAnswerFile`].
 pub fn decode_ask_answer_file(
     file: &ParticipantAnswerFile,

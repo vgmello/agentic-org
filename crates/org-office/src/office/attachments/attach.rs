@@ -2,7 +2,7 @@
 //! a file the caller may read, to one target under a fresh `attachment_id`; and editing a
 //! standalone file's title, description and status.
 
-use std::sync::Arc;
+use std::{io, sync::Arc};
 
 use org_proto::attachments::{
     ArtifactStatus, AttachmentAttachParams, AttachmentResult, AttachmentScope,
@@ -17,6 +17,7 @@ use crate::attachments::blobs::{BlobStore, ContentHash};
 use crate::attachments::media::MediaType;
 use crate::attachments::records::{is_description, is_title, AttachmentRecord, MetaPatch};
 use crate::attachments::remote::bytes_unavailable;
+use crate::attachments::staging::StagedUpload;
 use crate::attachments::user_space::{operation_reused, request_fingerprint, satellite_refusal};
 use crate::authz::{PrincipalContext, ResourceRef};
 use crate::error::OfficeError;
@@ -138,41 +139,34 @@ impl Office {
         }
     }
 
-    /// The bytes to bind: a committed upload of the caller's, or an attachment they may read.
-    fn attach_source(
-        &self,
-        caller: &PrincipalContext,
-        params: &AttachmentAttachParams,
-    ) -> Answer<Source> {
-        if let Some(upload_id) = &params.upload_id {
-            let upload = match self.staged_for(caller, upload_id)? {
-                Ok(upload) => upload,
-                Err(refusal) => return Ok(Err(refusal)),
-            };
-            let Some(kept) = upload.committed.clone() else {
-                return Ok(Err(ApiError::new(
-                    ErrorCode::Conflict,
-                    "commit the upload before attaching it",
-                )));
-            };
-            let media = kept.media().ok_or(OfficeError::Invalid(
-                "a staged upload names an unknown type",
-            ))?;
-            return Ok(Ok(Source {
-                resource: ResourceRef::StagedUpload {
-                    id: upload.upload_id.clone(),
-                    uploaded_by: upload.uploaded_by.clone(),
-                },
-                bytes: self.attachments.staging.kept_bytes(&upload)?,
-                media,
-                filename: upload.filename.clone(),
-                width: kept.width,
-                height: kept.height,
-                page_count: kept.page_count,
-                upload_id: Some(upload.upload_id),
-            }));
-        }
-        let source_id = params.source_attachment_id.as_deref().unwrap_or_default();
+    /// The bytes to bind from an already authorized staged upload.
+    fn staged_source(&self, upload: StagedUpload) -> Answer<Source> {
+        let Some(kept) = upload.committed.clone() else {
+            return Ok(Err(ApiError::new(
+                ErrorCode::Conflict,
+                "commit the upload before attaching it",
+            )));
+        };
+        let media = kept.media().ok_or(OfficeError::Invalid(
+            "a staged upload names an unknown type",
+        ))?;
+        Ok(Ok(Source {
+            resource: ResourceRef::StagedUpload {
+                id: upload.upload_id.clone(),
+                uploaded_by: upload.uploaded_by.clone(),
+            },
+            bytes: self.attachments.staging.kept_bytes(&upload)?,
+            media,
+            filename: upload.filename.clone(),
+            width: kept.width,
+            height: kept.height,
+            page_count: kept.page_count,
+            upload_id: Some(upload.upload_id),
+        }))
+    }
+
+    /// The bytes to bind from an attachment the caller may read.
+    fn existing_source(&self, caller: &PrincipalContext, source_id: &str) -> Answer<Source> {
         let Some(record) = self.find_attachment(source_id)? else {
             return Ok(Err(not_found()));
         };
@@ -314,7 +308,39 @@ impl Office {
             Ok(None) => {}
             Err(reused) => return Ok(Err(reused)),
         }
-        let source = match self.attach_source(&caller, &params)? {
+        // A concurrent binding records its receipt before it removes the upload. Check
+        // again if either the upload lookup or the subsequent kept file read finds it gone.
+        let recheck_missing_stage =
+            |failure| match self.attach_retry(&caller, &params, &target, &fingerprint)? {
+                Ok(Some(attachment)) => Ok(Ok(AttachmentResult { attachment })),
+                Ok(None) => failure,
+                Err(refusal) => Ok(Err(refusal)),
+            };
+        let source = if let Some(upload_id) = &params.upload_id {
+            let upload = match self.staged_for(&caller, upload_id)? {
+                Ok(upload) => upload,
+                Err(refusal) if refusal.code == ErrorCode::NotFound => {
+                    return recheck_missing_stage(Ok(Err(refusal)));
+                }
+                Err(refusal) => return Ok(Err(refusal)),
+            };
+            match self.staged_source(upload) {
+                Err(OfficeError::Storage(cause))
+                    if cause
+                        .downcast_ref::<io::Error>()
+                        .is_some_and(|error| error.kind() == io::ErrorKind::NotFound) =>
+                {
+                    return recheck_missing_stage(Err(OfficeError::Storage(cause)));
+                }
+                result => result,
+            }
+        } else {
+            self.existing_source(
+                &caller,
+                params.source_attachment_id.as_deref().unwrap_or_default(),
+            )
+        };
+        let source = match source? {
             Ok(source) => source,
             Err(refusal) => return Ok(Err(refusal)),
         };
@@ -440,7 +466,7 @@ impl Office {
         };
         let now = format_rfc3339_ms(self.attachment_now_ms());
         let record = AttachmentRecord {
-            id: Id::parse(&self.mint_attachment_id())
+            id: Id::parse(&self.mint_id().to_string())
                 .map_err(|_| OfficeError::Invalid("a minted attachment id"))?,
             target_kind: target.kind,
             target_id: target.id,
@@ -611,3 +637,6 @@ impl Office {
         Ok(written.map(|attachment| AttachmentResult { attachment }))
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -154,8 +154,11 @@ pub struct Capabilities {
     pub usage_scope: UsageScope,
     /// What the runtime's costs mean.
     pub cost: CostBasis,
-    /// The runtime versions this adapter was tested with. Outside them the office warns but
-    /// doesn't block.
+    /// Whether the office refuses to launch an installed version definitely outside
+    /// `tested_versions` (only runtimes whose launch flags are version-sensitive opt in).
+    pub enforces_tested_versions: bool,
+    /// The runtime versions this adapter was tested with. Outside them the office warns, and
+    /// refuses the launch when `enforces_tested_versions` is set.
     pub tested_versions: VersionRange,
 }
 

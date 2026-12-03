@@ -23,7 +23,7 @@ use serde::ser::{Serialize, SerializeStruct, Serializer};
 
 use super::cli_session::{connect_cli_session, end_session, AskPassword, Target};
 use super::wire::registered;
-use org_host::cli_error::{refused_by, wire_name, HostCliError};
+use crate::cli_error::{refused_by, wire_name, HostCliError};
 
 /// Help text for `agentic-org org`.
 pub const HELP: &str = "agentic-org org <subcommand>\n\

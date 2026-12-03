@@ -9,8 +9,10 @@
 //! Bytes are promoted write-once into `<durable>/blobs/sha256/` before the journal commit, and
 //! staged uploads are removed only after the commit succeeds. If an ID is missing (for instance
 //! on an idempotent retry whose staged upload was already cleaned up), [`PreparedTaskFiles`]
-//! marks `missing = true` so `Store::submit` replays an existing receipt while any fresh commit
-//! refuses with `not_found`.
+//! records the unavailable source so `Store::submit` replays an existing receipt while a fresh
+//! commit refuses with `not_found`.
+
+use std::io;
 
 use org_proto::attachments::{check_attachment_ids_limit, ArtifactStatus, AttachmentScope};
 use org_proto::{ApiError, ErrorCode};
@@ -45,6 +47,7 @@ impl Office {
         ids: &[String],
         max: usize,
         owner_label: &str,
+        report_unavailable_source: bool,
     ) -> Answer<PreparedTaskFiles> {
         if ids.is_empty() {
             return Ok(Ok(PreparedTaskFiles::none()));
@@ -80,12 +83,14 @@ impl Office {
                 &uploader_id,
                 source_id,
                 target_resource.as_ref(),
+                report_unavailable_source,
             )? {
                 Ok(Some(item)) => resolved.push(item),
                 Ok(None) => {
                     return Ok(Ok(PreparedTaskFiles {
                         files: Vec::new(),
                         missing: true,
+                        unavailable_source: report_unavailable_source.then(|| source_id.clone()),
                     }));
                 }
                 Err(refusal) => return Ok(Err(refusal)),
@@ -105,7 +110,7 @@ impl Office {
         }
         Ok(Ok(PreparedTaskFiles {
             files,
-            missing: false,
+            ..PreparedTaskFiles::none()
         }))
     }
 
@@ -115,6 +120,7 @@ impl Office {
         uploader_id: &Id,
         source_id: &str,
         target: Option<&ResourceRef>,
+        report_unavailable_source: bool,
     ) -> Answer<Option<ResolvedTaskBlob>> {
         match self.staged_for(caller, source_id)? {
             Ok(upload) => {
@@ -130,14 +136,20 @@ impl Office {
                 if committed.byte_count > media.max_bytes() {
                     return Ok(Err(media::too_large(media)));
                 }
-                let source_ref = ResourceRef::StagedUpload {
-                    id: upload.upload_id.clone(),
-                    uploaded_by: upload.uploaded_by.clone(),
-                };
-                if let Err(refusal) = self.authorize_task_source(caller, &source_ref, target)? {
+                if let Err(refusal) = self.authorize_task_file_target(caller, target)? {
                     return Ok(Err(refusal));
                 }
-                let bytes = self.attachments.staging.kept_bytes(&upload)?;
+                let bytes = match self.attachments.staging.kept_bytes(&upload) {
+                    Err(OfficeError::Storage(cause))
+                        if report_unavailable_source
+                            && cause
+                                .downcast_ref::<io::Error>()
+                                .is_some_and(|error| error.kind() == io::ErrorKind::NotFound) =>
+                    {
+                        return Ok(Ok(None));
+                    }
+                    result => result?,
+                };
                 if bytes.len() as u64 > media.max_bytes() {
                     return Ok(Err(media::too_large(media)));
                 }
@@ -173,7 +185,14 @@ impl Office {
             return Ok(Ok(None));
         };
         let source_ref = record_ref(&existing);
-        if let Err(refusal) = self.authorize_task_source(caller, &source_ref, target)? {
+        match self.decide(|policy| policy.can_read(caller, &source_ref))? {
+            Ok(()) => {}
+            Err(refusal) if report_unavailable_source && refusal.code == ErrorCode::NotFound => {
+                return Ok(Ok(None));
+            }
+            Err(refusal) => return Ok(Err(refusal)),
+        }
+        if let Err(refusal) = self.authorize_task_file_target(caller, target)? {
             return Ok(Err(refusal));
         }
         let media = MediaType::from_mime(&existing.mime_type)
@@ -211,20 +230,14 @@ impl Office {
         })))
     }
 
-    fn authorize_task_source(
+    fn authorize_task_file_target(
         &self,
         caller: &PrincipalContext,
-        source: &ResourceRef,
         target: Option<&ResourceRef>,
     ) -> Answer<()> {
         match target {
-            Some(target) => self.decide(|policy| policy.can_attach(caller, source, target)),
-            None => match source {
-                ResourceRef::StagedUpload { .. } => {
-                    self.decide(|policy| policy.can_write(caller, source))
-                }
-                _ => self.decide(|policy| policy.can_read(caller, source)),
-            },
+            Some(target) => self.decide(|policy| policy.can_write(caller, target)),
+            None => Ok(Ok(())),
         }
     }
 

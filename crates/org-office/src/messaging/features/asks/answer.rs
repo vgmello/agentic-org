@@ -358,11 +358,11 @@ pub(crate) fn mark_ask_recipients_done(
     mut change: Change,
 ) -> Result<(Change, Vec<String>), Refusal> {
     let mut affected = Vec::new();
-    let all_states = read
-        .all_recipient_states()
+    let recipient_states = read
+        .recipient_states_for_message(&ask.id)
         .map_err(|_| refusal(ErrorCode::StorageError, "failed to read recipient states"))?;
-    for mut st in all_states {
-        if st.message_id == ask.id && st.state != MessageLifecycleState::Done {
+    for mut st in recipient_states {
+        if st.state != MessageLifecycleState::Done {
             st.state = MessageLifecycleState::Done;
             st.snoozed_until = None;
             st.snooze_after_task = false;
@@ -555,7 +555,7 @@ fn append_answer_reply_message(
     };
     reply.content_sha256 = reply.compute_content_sha256();
     change = change.create(
-        records::message_path(&ask.conversation_id, &reply.id),
+        records::message_path(&ask.conversation_id, &reply.id)?,
         records::encode_json(&reply),
     );
     let mut reasons = BTreeMap::new();

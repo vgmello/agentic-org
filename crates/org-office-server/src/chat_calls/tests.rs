@@ -215,12 +215,10 @@ fn assert_subscribe_org_changes_and_replay(
     client_reader: &mut BufReader<UnixStream>,
 ) -> String {
     let cmd_id = uuidv7(10);
-    let team_id = uuidv7(11);
     let team_req = Request::new::<TeamCreate>(
         10,
         &TeamCreateParams {
             command_id: cmd_id.clone(),
-            team_id,
             name: "Platform".into(),
             owner_team_id: Some(snap.teams[0].id.clone()),
         },
@@ -492,6 +490,106 @@ fn b6_subscribe_org_changes_presence_header_only_messages_and_inbox_hints() {
     let _ = sub_thread.join();
 }
 
+/// A first load reports the organization feed position it read. A change committed after that
+/// load, and a message sent after it, replay to a poll from those positions (`TASK-337`).
+#[test]
+fn a_change_after_the_first_load_replays_from_its_org_position() {
+    let fx = LiveOfficeFixture::start();
+    let owner = |id: u64, req: Request| {
+        let resp = fx.shared.answer_for_test(&req, &fx.owner_id, true);
+        let Outcome::Result(value) = resp.outcome else {
+            panic!("request {id} failed: {resp:?}");
+        };
+        value
+    };
+    let load: org_proto::chat::ChatConversationsResult = serde_json::from_value(owner(
+        1,
+        Request::new::<org_proto::chat::ChatConversations>(1, &Default::default()).unwrap(),
+    ))
+    .unwrap();
+    let cmd_id = uuidv7(20);
+    let top_team = fx.office.org_snapshot().unwrap().teams[0].id.clone();
+    owner(
+        2,
+        Request::new::<TeamCreate>(
+            2,
+            &TeamCreateParams {
+                command_id: cmd_id.clone(),
+                name: "Platform".into(),
+                owner_team_id: Some(top_team),
+            },
+        )
+        .unwrap(),
+    );
+    let hr_binding = fx.issue_binding_for(&fx.hr_id);
+    let hr_client = org_client::Client::connect(&fx.socket).unwrap();
+    hr_client
+        .call::<MsgBind>(&MsgBindParams::member_with_token(
+            fx.hr_id.clone(),
+            hr_binding.session_token.clone().unwrap(),
+        ))
+        .unwrap();
+    let msg_id = uuidv7(22);
+    hr_client
+        .call::<ChatSend>(&ChatSendParams {
+            id: msg_id.clone(),
+            to: fx.owner_id.clone(),
+            kind: "msg".into(),
+            priority: None,
+            subject: None,
+            body: "sent during the first load".into(),
+            meta: Meta::new(),
+            reply_to: None,
+            also_in_channel: false,
+            reason: None,
+            attachment_ids: Vec::new(),
+        })
+        .unwrap();
+    let poll: org_proto::chat::ChatEventsPollResult = serde_json::from_value(owner(
+        3,
+        Request::new::<ChatEventsPoll>(
+            3,
+            &ChatEventsPollParams {
+                after_org_seq: Some(load.org_position.seq),
+                after_live_seq: Some(load.messaging_position.seq),
+                after_presence_seq: None,
+                wait_ms: None,
+            },
+        )
+        .unwrap(),
+    ))
+    .unwrap();
+    assert!(!poll.snapshot_required);
+    assert!(poll
+        .org_changes
+        .iter()
+        .any(|c| c.command_id == cmd_id && c.position.seq > load.org_position.seq));
+    assert!(!poll.live_lost);
+    assert!(poll.messages_received.iter().any(|m| m.header.id == msg_id));
+    let reload: org_proto::chat::ChatConversationsResult = serde_json::from_value(owner(
+        4,
+        Request::new::<org_proto::chat::ChatConversations>(4, &Default::default()).unwrap(),
+    ))
+    .unwrap();
+    assert!(reload.messaging_position.seq > load.messaging_position.seq);
+    // A messaging cursor beyond the head (a restarted office or a forged cursor) is lost.
+    let ahead: org_proto::chat::ChatEventsPollResult = serde_json::from_value(owner(
+        5,
+        Request::new::<ChatEventsPoll>(
+            5,
+            &ChatEventsPollParams {
+                after_org_seq: None,
+                after_live_seq: Some(reload.messaging_position.seq + 1_000),
+                after_presence_seq: None,
+                wait_ms: None,
+            },
+        )
+        .unwrap(),
+    ))
+    .unwrap();
+    assert!(ahead.live_lost && ahead.messages_received.is_empty());
+}
+
 #[test]
 fn b6_agent_os_commands_session_attach_and_ack1_latency_over_real_office() {
     let _spawn = crate::transfer::tests::without_process_spawn();
@@ -646,12 +744,10 @@ fn b6_non_owner_grant_caller_cannot_read_other_members_private_messages() {
     let top_team = snap.teams[0].id.clone();
 
     // Add a non-owner person (`bob`).
-    let bob_id = uuidv7(90);
     let add_bob = Request::new::<org_proto::org::MemberAddPerson>(
         90,
         &org_proto::org::MemberAddPersonParams {
             command_id: uuidv7(91),
-            member_id: bob_id.clone(),
             name: "Bob".into(),
             contact: None,
             handle: Some("bob".into()),
@@ -660,10 +756,10 @@ fn b6_non_owner_grant_caller_cannot_read_other_members_private_messages() {
     )
     .unwrap();
     let add_resp = fx.shared.answer_for_test(&add_bob, &fx.owner_id, true);
-    assert!(
-        matches!(add_resp.outcome, Outcome::Result(_)),
-        "{add_resp:?}"
-    );
+    let Outcome::Result(added) = add_resp.outcome else {
+        panic!("member.add_person failed: {add_resp:?}");
+    };
+    let bob_id = added["id"].as_str().unwrap().to_owned();
 
     // Owner sends a private DM to HR.
     let secret_msg_id = uuidv7(92);
@@ -706,6 +802,27 @@ fn b6_non_owner_grant_caller_cannot_read_other_members_private_messages() {
         "non-owner grant caller must NOT read owner<->HR private message: {bob_get:?}"
     );
 
+    let visible_msg_id = uuidv7(95);
+    fx.office
+        .chat_send(
+            &fx.owner_id,
+            ChatSendParams {
+                id: visible_msg_id.clone(),
+                to: bob_id.clone(),
+                kind: "msg".into(),
+                priority: None,
+                subject: None,
+                body: "A message addressed to Bob".into(),
+                meta: Meta::new(),
+                reply_to: None,
+                also_in_channel: false,
+                reason: None,
+                attachment_ids: Vec::new(),
+            },
+        )
+        .unwrap()
+        .unwrap();
+
     // Non-owner grant caller (`bob`, via_grant = true) calls `msg.list` without participant ->
     // must NOT see owner<->HR private message.
     let list_req = Request::new::<org_proto::msg::MsgList>(
@@ -720,14 +837,23 @@ fn b6_non_owner_grant_caller_cannot_read_other_members_private_messages() {
         },
     )
     .unwrap();
-    let bob_list = fx.shared.answer_for_test(&list_req, &bob_id, true);
-    if let Outcome::Result(val) = &bob_list.outcome {
-        let headers = val["headers"].as_array().unwrap();
-        assert!(
-            !headers.iter().any(|h| h["id"] == secret_msg_id),
-            "non-owner grant caller saw private message in msg.list: {val}"
-        );
+    for via_grant in [false, true] {
+        let bob_list = fx.shared.answer_for_test(&list_req, &bob_id, via_grant);
+        let Outcome::Result(value) = bob_list.outcome else {
+            panic!("Bob must list his mailbox: {bob_list:?}");
+        };
+        let headers = value["headers"].as_array().unwrap();
+        assert!(headers.iter().any(|header| header["id"] == visible_msg_id));
+        assert!(!headers.iter().any(|header| header["id"] == secret_msg_id));
     }
+
+    let owner_list = fx.shared.answer_for_test(&list_req, &fx.owner_id, true);
+    let Outcome::Result(value) = owner_list.outcome else {
+        panic!("The owner must list the office mailbox: {owner_list:?}");
+    };
+    let headers = value["headers"].as_array().unwrap();
+    assert!(headers.iter().any(|header| header["id"] == secret_msg_id));
+    assert!(headers.iter().any(|header| header["id"] == visible_msg_id));
 
     // Owner grant caller CAN still read via `msg.get`.
     let owner_get = fx.shared.answer_for_test(&get_req, &fx.owner_id, true);
@@ -894,6 +1020,66 @@ fn b7_msg_ask_short_hold_wait_answer_withdraw_and_live_inbox_surfacing() {
     let withdrawn = run_cli(&["msg", "withdraw", "--id", &ask2_id, "--reason", "Resolved"]);
     assert_eq!(withdrawn["data"]["ask_id"], ask2_id);
     assert_eq!(withdrawn["data"]["reason"], "Resolved");
+}
+
+/// `TASK-333.46`: a plain `msg reply` from the asked member answers a free-text required ask,
+/// and the asker's wake carries the reply body as the answer.
+#[test]
+fn a_plain_reply_answers_a_free_text_required_ask_and_wakes_the_asker() {
+    let _spawn = crate::transfer::tests::without_process_spawn();
+    let fx = LiveOfficeFixture::start();
+    fx.sessions.set_budget_hold(Some("inspect".into()));
+    let ask = Request::new::<org_proto::ask::ChatAsk>(
+        310,
+        &org_proto::ask::ChatAskParams {
+            required: true,
+            ..free_text_ask_req(&uuidv7(0x46a), "owner", None, "Relay status?".into())
+                .params::<org_proto::ask::ChatAsk>()
+                .unwrap()
+        },
+    )
+    .unwrap();
+    let asked = fx.shared.answer_for_test(&ask, &fx.hr_id, false);
+    let Outcome::Result(asked) = asked.outcome else {
+        panic!("{asked:?}");
+    };
+    let ask_id = asked["ask_id"].as_str().unwrap().to_owned();
+
+    let reply = Request::new::<org_proto::msg::MsgReply>(
+        311,
+        &org_proto::msg::MsgReplyParams {
+            id: uuidv7(0x46b),
+            to_id: ask_id.clone(),
+            priority: None,
+            subject: None,
+            body: "Relay is done".into(),
+            meta: Default::default(),
+            attachment_ids: Vec::new(),
+        },
+    )
+    .unwrap();
+    let replied = fx.shared.answer_for_test(&reply, &fx.owner_id, false);
+    assert!(matches!(replied.outcome, Outcome::Result(_)), "{replied:?}");
+
+    let status = fx
+        .office
+        .inspect_ask_status(&fx.hr_id, &ask_id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(status.status, org_proto::ask::AskStatus::Answered);
+    let wakes = fx
+        .sessions
+        .store()
+        .read_pending_wakes(&fx.hr_id)
+        .unwrap()
+        .expect("the asker has a pending wake");
+    let wake = wakes
+        .items
+        .iter()
+        .find(|i| i.source_id == ask_id)
+        .expect("an answer wake for the ask");
+    assert_eq!(wake.kind, org_office_sessions::WakeKind::AskAnswer);
+    assert!(wake.summary.contains("Relay is done"), "{}", wake.summary);
 }
 
 fn sample_yes_no_ask(id: String, to: &str, hold_ms: u64, addressed_to: Option<String>) -> Request {
@@ -1219,26 +1405,26 @@ fn open_owner_inbox_count(fx: &LiveOfficeFixture) -> u64 {
     page.counts.total
 }
 
-fn chat_inbox_ids(
+fn chat_inbox_ids(fx: &LiveOfficeFixture, member: &str, is_owner: bool) -> Vec<String> {
+    chat_inbox_page(fx, member, is_owner, &Default::default())
+        .items
+        .into_iter()
+        .map(|i| i.id)
+        .collect()
+}
+
+fn chat_inbox_page(
     fx: &LiveOfficeFixture,
     member: &str,
     is_owner: bool,
-    state: Option<org_proto::msg::MessageLifecycleState>,
-) -> Vec<String> {
-    let req = Request::new::<org_proto::chat::ChatInbox>(
-        598,
-        &org_proto::chat::ChatInboxParams {
-            state,
-            ..Default::default()
-        },
-    )
-    .unwrap();
+    params: &org_proto::chat::ChatInboxParams,
+) -> org_proto::chat::ChatInboxResult {
+    let req = Request::new::<org_proto::chat::ChatInbox>(598, params).unwrap();
     let resp = fx.shared.answer_for_test(&req, member, is_owner);
     let Outcome::Result(val) = resp.outcome else {
         panic!("chat.inbox failed: {resp:?}");
     };
-    let page: org_proto::chat::ChatInboxResult = serde_json::from_value(val).unwrap();
-    page.items.into_iter().map(|i| i.id).collect()
+    serde_json::from_value(val).unwrap()
 }
 
 fn future_rfc3339(offset_ms: u64) -> String {
@@ -1275,6 +1461,75 @@ fn wait_for_state_and_inbox_hint(
     }
     assert!(got_state, "missing message.state_changed={expected_state}");
     assert!(got_hint, "missing inbox.changed total={expected_total}");
+}
+
+#[test]
+fn snoozed_fingerprint_matches_on_whole_and_offset_pages() {
+    let _spawn = crate::transfer::tests::without_process_spawn();
+    let fx = LiveOfficeFixture::start();
+    let mut ids = Vec::new();
+    for n in 0..3u16 {
+        let id = uuidv7(830 + n);
+        let send = Request::new::<ChatSend>(
+            610 + u64::from(n),
+            &ChatSendParams {
+                id: id.clone(),
+                to: "owner".into(),
+                kind: "msg".into(),
+                priority: None,
+                subject: Some(format!("Snoozed {n}")),
+                body: "Later".into(),
+                meta: Meta::new(),
+                reply_to: None,
+                also_in_channel: false,
+                reason: None,
+                attachment_ids: Vec::new(),
+            },
+        )
+        .unwrap();
+        let sent = fx.shared.answer_for_test(&send, &fx.hr_id, false);
+        assert!(matches!(sent.outcome, Outcome::Result(_)), "{sent:?}");
+        let defer = Request::new::<org_proto::msg::MsgDefer>(
+            620 + u64::from(n),
+            &org_proto::msg::MsgDeferParams {
+                id: id.clone(),
+                until: org_proto::msg::SnoozeTarget::Until {
+                    // Deadline order (2, 0, 1) matches neither ID nor sequence order.
+                    at: future_rfc3339([720_000, 780_000, 660_000][usize::from(n)]),
+                },
+                note: None,
+            },
+        )
+        .unwrap();
+        let deferred = fx.shared.answer_for_test(&defer, &fx.owner_id, true);
+        assert!(
+            matches!(deferred.outcome, Outcome::Result(_)),
+            "{deferred:?}"
+        );
+        ids.push(id);
+    }
+    let page = |cursor, limit| {
+        let params = org_proto::chat::ChatInboxParams {
+            state: Some(org_proto::msg::MessageLifecycleState::Snoozed),
+            cursor,
+            limit,
+            ..Default::default()
+        };
+        chat_inbox_page(&fx, &fx.owner_id, true, &params)
+    };
+    // A whole first page hashes its own rows. Partial and offset pages read the full order.
+    let whole = page(None, None);
+    let page_ids: Vec<_> = whole.items.iter().map(|item| item.id.clone()).collect();
+    assert_eq!(page_ids, [ids[2].clone(), ids[0].clone(), ids[1].clone()]);
+    assert_eq!(whole.next_cursor, None);
+    let partial = page(None, Some(1));
+    assert_eq!(partial.next_cursor, Some(1));
+    let offset = page(Some(1), None);
+    let offset_ids: Vec<_> = offset.items.iter().map(|item| item.id.clone()).collect();
+    assert_eq!(offset_ids, page_ids[1..]);
+    assert!(whole.snoozed_snapshot.is_some());
+    assert_eq!(whole.snoozed_snapshot, partial.snoozed_snapshot);
+    assert_eq!(whole.snoozed_snapshot, offset.snoozed_snapshot);
 }
 
 #[test]
@@ -1371,15 +1626,20 @@ fn task81_snooze_unsnooze_resurface_access_and_live_hints() {
         "{deferred:?}"
     );
     assert_eq!(open_owner_inbox_count(&fx), 0);
-    assert!(chat_inbox_ids(&fx, &fx.owner_id, true, None).is_empty());
+    assert!(chat_inbox_ids(&fx, &fx.owner_id, true).is_empty());
+    let mut snoozed_params = org_proto::chat::ChatInboxParams {
+        state: Some(org_proto::msg::MessageLifecycleState::Snoozed),
+        ..Default::default()
+    };
+    let snoozed_first = chat_inbox_page(&fx, &fx.owner_id, true, &snoozed_params);
+    assert_eq!(snoozed_first.items[0].id, msg_id);
+    assert!(snoozed_first.snoozed_snapshot.is_some());
+    snoozed_params.cursor = Some(1);
+    let snoozed_offset = chat_inbox_page(&fx, &fx.owner_id, true, &snoozed_params);
+    assert!(snoozed_offset.items.is_empty());
     assert_eq!(
-        chat_inbox_ids(
-            &fx,
-            &fx.owner_id,
-            true,
-            Some(org_proto::msg::MessageLifecycleState::Snoozed),
-        ),
-        vec![msg_id.clone()]
+        snoozed_first.snoozed_snapshot,
+        snoozed_offset.snoozed_snapshot
     );
     wait_for_state_and_inbox_hint(&mut reader, "snoozed", 0);
 
@@ -1401,8 +1661,13 @@ fn task81_snooze_unsnooze_resurface_access_and_live_hints() {
     );
     assert_eq!(open_owner_inbox_count(&fx), 1);
     assert_eq!(
-        chat_inbox_ids(&fx, &fx.owner_id, true, None),
+        chat_inbox_ids(&fx, &fx.owner_id, true),
         vec![msg_id.clone()]
+    );
+    let snoozed_after_exit = chat_inbox_page(&fx, &fx.owner_id, true, &snoozed_params);
+    assert_ne!(
+        snoozed_offset.snoozed_snapshot,
+        snoozed_after_exit.snoozed_snapshot
     );
     wait_for_state_and_inbox_hint(&mut reader, "unread", 1);
 
@@ -1425,7 +1690,7 @@ fn task81_snooze_unsnooze_resurface_access_and_live_hints() {
         .unwrap();
     assert_eq!(released, 1);
     assert_eq!(open_owner_inbox_count(&fx), 1);
-    assert_eq!(chat_inbox_ids(&fx, &fx.owner_id, true, None), vec![msg_id]);
+    assert_eq!(chat_inbox_ids(&fx, &fx.owner_id, true), vec![msg_id]);
     wait_for_state_and_inbox_hint(&mut reader, "unread", 1);
 
     sub_stop.store(true, Ordering::SeqCst);
@@ -1895,7 +2160,6 @@ fn task140_chat_events_poll_wakes_immediately_on_commit_and_respects_timeout() {
         913,
         &TeamCreateParams {
             command_id: uuidv7(91),
-            team_id: uuidv7(92),
             name: "PushWakeTeam".into(),
             owner_team_id: Some(root_team),
         },
@@ -1932,6 +2196,131 @@ fn events_poll_as(
     serde_json::from_value(val).unwrap()
 }
 
+#[test]
+fn task98_member_events_poll_resyncs_without_replaying_owner_changes() {
+    use crate::test_support::{signed_grant, ChannelCaller};
+    use org_proto::org::{MemberAddPerson, MemberAddPersonParams};
+    use org_proto::Call as _;
+
+    const CHANNEL_ID: &str = "project-files-poll";
+    let fx = LiveOfficeFixture::start();
+    let (server, client) = UnixStream::pair().unwrap();
+    client
+        .set_read_timeout(Some(Duration::from_secs(3)))
+        .unwrap();
+    let grant = |member: &str| {
+        let office = fx.office.info();
+        signed_grant(
+            member,
+            &office.org_id,
+            &office.office_id,
+            CHANNEL_ID,
+            "poll-session",
+        )
+    };
+    let poll = |caller: &mut ChannelCaller, after_org_seq, after_live_seq| {
+        let response = caller.call(
+            ChatEventsPoll::METHOD,
+            serde_json::to_value(ChatEventsPollParams {
+                after_org_seq,
+                after_live_seq,
+                ..ChatEventsPollParams::default()
+            })
+            .unwrap(),
+        );
+        serde_json::from_value::<org_proto::chat::ChatEventsPollResult>(response["result"].clone())
+            .unwrap_or_else(|_| panic!("chat.events_poll failed: {response}"))
+    };
+
+    let stopping = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        let (shared, stopping) = (&fx.shared, &stopping);
+        scope.spawn(move || {
+            serve::serve_host_channel_for_test(server, shared, CHANNEL_ID, stopping)
+        });
+        let mut caller = ChannelCaller::new(client).with_grant(grant(&fx.owner_id));
+        assert_eq!(caller.hello()["result"]["api_version"], 2);
+        let root_team = fx.office.org_snapshot().unwrap().teams[0].id.clone();
+        let person = caller.call(
+            MemberAddPerson::METHOD,
+            serde_json::to_value(MemberAddPersonParams {
+                command_id: uuidv7(95),
+                name: "Browser Member".into(),
+                contact: None,
+                handle: Some("browser-member".into()),
+                home_team_id: Some(root_team.clone()),
+            })
+            .unwrap(),
+        );
+        let person_id = person["result"]["id"]
+            .as_str()
+            .unwrap_or_else(|| panic!("member.add_person failed: {person}"))
+            .to_owned();
+
+        caller = caller.with_grant(grant(&person_id));
+        let boot = poll(&mut caller, None, None);
+        assert!(!boot.snapshot_required);
+        assert!(boot.org_changes.is_empty());
+
+        let command_id = uuidv7(96);
+        caller = caller.with_grant(grant(&fx.owner_id));
+        let updated = caller.call(
+            TeamCreate::METHOD,
+            serde_json::to_value(TeamCreateParams {
+                command_id: command_id.clone(),
+                name: "Files access test".into(),
+                owner_team_id: Some(root_team),
+            })
+            .unwrap(),
+        );
+        let head = updated["result"]["position"]["seq"]
+            .as_u64()
+            .unwrap_or_else(|| panic!("team.create failed: {updated}"));
+        assert!(head > boot.org_head_seq);
+
+        let owner = poll(
+            &mut caller,
+            Some(boot.org_head_seq),
+            Some(boot.live_head_seq),
+        );
+        assert!(!owner.snapshot_required);
+        assert!(owner
+            .org_changes
+            .iter()
+            .any(|change| change.command_id == command_id));
+
+        caller = caller.with_grant(grant(&person_id));
+        for after in [boot.org_head_seq, head + 1] {
+            let member = poll(&mut caller, Some(after), Some(boot.live_head_seq));
+            assert_eq!(member.org_head_seq, head);
+            assert!(member.snapshot_required);
+            assert!(member.org_changes.is_empty());
+        }
+        let current = poll(&mut caller, Some(head), Some(owner.live_head_seq));
+        assert!(!current.snapshot_required);
+        assert!(current.org_changes.is_empty());
+    });
+
+    let request = Request::new::<ChatEventsPoll>(
+        931,
+        &ChatEventsPollParams {
+            after_org_seq: Some(0),
+            ..ChatEventsPollParams::default()
+        },
+    )
+    .unwrap();
+    let Outcome::Result(result) = fx
+        .shared
+        .answer_for_test(&request, &fx.hr_id, false)
+        .outcome
+    else {
+        panic!("bound agent chat.events_poll failed");
+    };
+    let ungranted: org_proto::chat::ChatEventsPollResult = serde_json::from_value(result).unwrap();
+    assert!(!ungranted.snapshot_required);
+    assert!(ungranted.org_changes.is_empty());
+}
+
 /// Agents' coarse live activity streams over `chat.events_poll` (the web's `presence` feed):
 /// coalesced to the latest per agent, carrying a phase and a tool's name only, and the Chief
 /// of Staff's tool detail only for the owner (`TASK-103`).
@@ -1952,12 +2341,10 @@ fn task103_events_poll_streams_coalesced_agent_activity_and_keeps_tess_detail_fo
         .id
         .to_string();
     let top_team = fx.office.org_snapshot().unwrap().teams[0].id.clone();
-    let bob = uuidv7(93);
     let add_bob = Request::new::<org_proto::org::MemberAddPerson>(
         93,
         &org_proto::org::MemberAddPersonParams {
             command_id: uuidv7(94),
-            member_id: bob.clone(),
             name: "Bob".into(),
             contact: None,
             handle: Some("bob".into()),
@@ -1965,12 +2352,14 @@ fn task103_events_poll_streams_coalesced_agent_activity_and_keeps_tess_detail_fo
         },
     )
     .unwrap();
-    assert!(matches!(
-        fx.shared
-            .answer_for_test(&add_bob, &fx.owner_id, true)
-            .outcome,
-        Outcome::Result(_)
-    ));
+    let Outcome::Result(added) = fx
+        .shared
+        .answer_for_test(&add_bob, &fx.owner_id, true)
+        .outcome
+    else {
+        panic!("member.add_person failed");
+    };
+    let bob = added["id"].as_str().unwrap().to_owned();
     let boot = events_poll_as(&fx, &fx.owner_id, &ChatEventsPollParams::default());
     let cursors = ChatEventsPollParams {
         after_org_seq: Some(boot.org_head_seq),

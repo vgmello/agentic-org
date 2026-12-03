@@ -12,7 +12,7 @@ use org_proto::tasks::{TaskStatus, TaskStatusScope, TasksListParams, TasksListRe
 use org_proto::ErrorCode;
 use org_store::{Id, Refusal};
 
-use crate::tasks::ports::TasksRead;
+use crate::tasks::ports::{TaskListRead, TaskLookup};
 use crate::tasks::query::{LabelFilter, TaskListQuery, TaskStatusSet};
 use crate::tasks::records::normalize_labels;
 use crate::time::parse_rfc3339_ms;
@@ -21,7 +21,7 @@ use super::{refuse, require_task, storage_refusal, task_view};
 
 /// Answers `tasks.list`: the page `offset`..`offset + limit` of every match, in `sort`
 /// order, and how many match in all.
-pub fn list_tasks<R: TasksRead>(
+pub fn list_tasks<R: TaskListRead + ?Sized>(
     view: &R,
     params: &TasksListParams,
 ) -> Result<TasksListResult, Refusal> {
@@ -81,7 +81,7 @@ fn apply_blocking_filters(
 
 /// The query `params` ask, or the refusal of what they ask wrongly. Task references in the
 /// dependency filters must name a task (`not_found` otherwise).
-pub(crate) fn list_query<R: TasksRead>(
+pub(crate) fn list_query<R: TaskLookup + ?Sized>(
     view: &R,
     params: &TasksListParams,
 ) -> Result<TaskListQuery, Refusal> {
@@ -205,3 +205,7 @@ fn normalized_path(raw: Option<&str>) -> Result<Option<String>, Refusal> {
 #[cfg(test)]
 #[path = "list_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "list_ports_tests.rs"]
+mod port_tests;

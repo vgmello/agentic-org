@@ -272,6 +272,40 @@ class DraftSchemaTests(unittest.TestCase):
             self.db.execute(f'SELECT * FROM "{name}" LIMIT 0')
         self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(), [])
 
+    def test_messaging_hot_indexes_have_the_expected_columns_and_predicates(self):
+        messaging = database("messaging-schema.sql")
+        self.addCleanup(messaging.close)
+        indexes = (
+            ("messages_by_thread", ("organization_id", "thread_root_id", "created_at"),
+             "thread_root_id is not null"),
+            ("messages_by_reply_to", ("organization_id", "reply_to_message_id"),
+             "reply_to_message_id is not null"),
+            ("message_recipient_states_by_origin",
+             ("organization_id", "owner_office_id", "origin_incarnation", "origin_sequence"), ""),
+            ("message_recipient_states_by_conv_emp_state",
+             ("organization_id", "conversation_id", "employee_id", "state"), ""),
+            ("message_recipient_states_active",
+             ("organization_id", "employee_id", "state", "snoozed_until"),
+             "state in ('unread','snoozed')"),
+            ("message_recipient_unread_claim",
+             ("organization_id", "employee_id", "origin_sequence", "message_id"), "state = 'unread'"),
+            ("message_recipient_snooze_deadlines", ("organization_id", "message_id", "employee_id"),
+             "state = 'snoozed' and snoozed_until is not null"),
+            ("conversation_read_markers_by_viewer", ("organization_id", "viewer_employee_id"), ""),
+        )
+        for name, columns, predicate in indexes:
+            with self.subTest(index=name):
+                actual_columns = messaging.execute(
+                    "SELECT name FROM pragma_index_info(?) ORDER BY seqno", (name,)
+                )
+                self.assertEqual(tuple(row[0] for row in actual_columns), columns)
+                definition = messaging.execute(
+                    "SELECT sql FROM sqlite_schema WHERE type = 'index' AND name = ?", (name,)
+                ).fetchone()
+                self.assertIsNotNone(definition)
+                actual_predicate = " ".join(definition[0].lower().split()).partition(" where ")[2]
+                self.assertEqual(actual_predicate, predicate)
+
     def test_diagram_columns_match_their_owning_database(self):
         private = database("private-notes-schema.sql")
         self.addCleanup(private.close)

@@ -8,7 +8,10 @@ import {
 } from '$lib/platform/http/gateway-errors';
 import { unavailableCall } from '$lib/platform/unavailable-api';
 import type { OrgApi } from '$lib/modules/organization/api';
-import { newStableId } from '$lib/modules/organization/commands';
+import { createdId } from '$lib/modules/organization/commands';
+import { asRec, asNonEmptyStr } from '$lib/platform/http/decode';
+import { newUuidV7 } from '$lib/platform/http/clock';
+import { readOperationId } from '$lib/platform/http/wire';
 import type { WorkItemsApi } from '$lib/modules/workitems/api';
 import type { TaskRow } from '$lib/modules/workitems/types';
 import {
@@ -17,11 +20,10 @@ import {
 	readProjectConversations
 } from './live-hydration';
 import {
-	defaultUuidV7,
 	inferProjectField,
 	isMemberActive,
 	isProjectRecord,
-	normalizeUuidV7,
+	projectFileWriter,
 	teamPath,
 	teamRef,
 	toProjectRow,
@@ -35,6 +37,7 @@ import type {
 	CreateOutcome,
 	NewProject,
 	ProjectDetail,
+	ProjectFileAccess,
 	ProjectMember,
 	ProjectTeamView,
 	ProjectsOverview,
@@ -43,11 +46,8 @@ import type {
 
 export type { GatewayProjectRecord } from './http-api-map';
 
-interface PendingCreate {
-	operationId: string;
-	projectId: string;
-	createTeamId?: string;
-}
+/** The project ID the office minted, from a completed create's untrusted `result`. */
+const projectIdOf = (result: unknown) => createdId(asNonEmptyStr(asRec(result)?.id));
 
 /**
  * Production HTTP adapter for `/api/v1/organizations/{org}/projects` and contributor team commands.
@@ -58,18 +58,16 @@ export function createHttpProjectsApi({
 	orgApi,
 	workItemsApi,
 	instanceId,
-	newId = defaultUuidV7,
-	newEntityId = newStableId
+	fileViewer,
+	newEntityId = newUuidV7
 }: {
 	http: GatewayHttpTransport;
 	orgApi: Pick<OrgApi, 'view' | 'command'>;
 	workItemsApi?: Pick<WorkItemsApi, 'queue'>;
 	instanceId: () => string | undefined;
-	newId?: () => string;
+	fileViewer?: (organizationId: string) => { employeeId?: string; sessionGeneration: number };
 	newEntityId?: () => string;
 }): ProjectsApi {
-	const pendingCreates = new Map<string, PendingCreate>();
-
 	async function safeWorkRows(organizationId: string, signal?: AbortSignal): Promise<TaskRow[]> {
 		if (!workItemsApi) return [];
 		try {
@@ -154,36 +152,16 @@ export function createHttpProjectsApi({
 			.sort((a, b) => a.name.localeCompare(b.name));
 	}
 
-	function resolvePendingCreate(draft: NewProject): PendingCreate {
-		const existing = pendingCreates.get(draft.operationId);
-		if (existing) return existing;
-		const created: PendingCreate = {
-			operationId: normalizeUuidV7(draft.operationId, newId),
-			projectId: newEntityId(),
-			...(draft.owner.kind === 'new' ? { createTeamId: newEntityId() } : {})
-		};
-		pendingCreates.set(draft.operationId, created);
-		return created;
-	}
-
-	function buildCreateParams(draft: NewProject, entry: PendingCreate): Record<string, unknown> {
+	function buildCreateParams(draft: NewProject): Record<string, unknown> {
 		const base: Record<string, unknown> = {
-			project_id: entry.projectId,
 			name: draft.name,
 			...(draft.slug ? { slug: draft.slug } : {})
 		};
-		if (draft.owner.kind === 'existing') {
-			return { ...base, owner_team_id: draft.owner.teamId };
-		}
-		entry.createTeamId ??= newEntityId();
-		return {
-			...base,
-			create_team_id: entry.createTeamId,
-			...(draft.owner.parentTeamId ? { parent_team_id: draft.owner.parentTeamId } : {})
-		};
+		if (draft.owner.kind === 'existing') return { ...base, owner_team_id: draft.owner.teamId };
+		return draft.owner.parentTeamId ? { ...base, parent_team_id: draft.owner.parentTeamId } : base;
 	}
 
-	function assertCreateCompleted(reply: GatewayReply, draftOperationId: string): void {
+	function assertCreateCompleted(reply: GatewayReply): string {
 		const root =
 			reply.body && typeof reply.body === 'object'
 				? (reply.body as Record<string, unknown>)
@@ -195,8 +173,7 @@ export function createHttpProjectsApi({
 				message: 'The outcome of this request is not confirmed yet.'
 			};
 		}
-		pendingCreates.delete(draftOperationId);
-		if (reply.status === 200 && root?.outcome === 'completed') return;
+		if (reply.status === 200 && root?.outcome === 'completed') return projectIdOf(root.result);
 		const err = readGatewayAppError(
 			reply.body,
 			gatewayStatusCode(reply.status),
@@ -218,15 +195,15 @@ export function createHttpProjectsApi({
 				message: 'Sign in to continue.'
 			} satisfies AppError;
 		}
-		const entry = resolvePendingCreate(draft);
+		const operationId = readOperationId(draft.operationId);
 		let reply: GatewayReply;
 		try {
 			reply = await http.submit(
 				`/api/v1/organizations/${encodeURIComponent(organizationId)}/projects`,
 				{
-					operation_id: entry.operationId,
+					operation_id: operationId,
 					scope: { kind: 'organization', instance_id: instance, org_id: organizationId },
-					params: buildCreateParams(draft, entry)
+					params: buildCreateParams(draft)
 				}
 			);
 		} catch {
@@ -236,8 +213,8 @@ export function createHttpProjectsApi({
 				message: 'The outcome of this request is not confirmed yet.'
 			};
 		}
-		assertCreateCompleted(reply, draft.operationId);
-		const created = await readProject(organizationId, entry.projectId);
+		const projectId = assertCreateCompleted(reply);
+		const created = await readProject(organizationId, projectId);
 		return { projectId: created.id, number: created.number };
 	}
 
@@ -253,12 +230,10 @@ export function createHttpProjectsApi({
 				message: 'Sign in to continue.'
 			} satisfies AppError;
 		}
-		const entry = pendingCreates.get(operationId);
-		const wireOpId = entry?.operationId ?? operationId;
 		let reply: GatewayReply;
 		try {
 			reply = await http.read(
-				`/api/v1/operations/org/${encodeURIComponent(wireOpId)}?instance_id=${encodeURIComponent(instance)}&org_id=${encodeURIComponent(organizationId)}`
+				`/api/v1/operations/org/${encodeURIComponent(operationId)}?instance_id=${encodeURIComponent(instance)}&org_id=${encodeURIComponent(organizationId)}`
 			);
 		} catch {
 			return { state: 'pending' };
@@ -266,13 +241,11 @@ export function createHttpProjectsApi({
 		if (reply.status === 404) return { state: 'pending' };
 		const result = unwrapGatewayResult(reply, 'Could not check the create request.');
 		const outcome = result.outcome;
-		if (outcome === 'completed' && entry) {
-			pendingCreates.delete(operationId);
-			const record = await readProject(organizationId, entry.projectId);
+		if (outcome === 'completed') {
+			const record = await readProject(organizationId, projectIdOf(result.result));
 			return { state: 'applied', projectId: record.id, number: record.number };
 		}
 		if (outcome === 'rejected') {
-			pendingCreates.delete(operationId);
 			const err = result.error as { message?: unknown } | undefined;
 			return {
 				state: 'not_applied',
@@ -346,6 +319,7 @@ export function createHttpProjectsApi({
 			projectId: string,
 			signal?: AbortSignal
 		): Promise<ProjectDetail> {
+			const caller = fileViewer?.(organizationId);
 			const [record, view, workRows] = await Promise.all([
 				readProject(organizationId, projectId, signal),
 				orgApi.view(organizationId, signal),
@@ -361,7 +335,37 @@ export function createHttpProjectsApi({
 				releases: 0,
 				processTabs: [],
 				repositories: [],
-				viewer: { canEdit: true }
+				viewer: { canEdit: true, files: projectFileWriter(record, view.snapshot, caller) }
+			};
+		},
+
+		async fileAccess(
+			organizationId: string,
+			projectId: string,
+			signal: AbortSignal
+		): Promise<ProjectFileAccess> {
+			const caller = fileViewer?.(organizationId);
+			const { snapshot: before } = await orgApi.view(organizationId, signal);
+			signal.throwIfAborted();
+			const record = await readProject(organizationId, projectId, signal);
+			const { snapshot } = await orgApi.view(organizationId, signal);
+			signal.throwIfAborted();
+			// Project policy and team membership must describe the same Office position.
+			if (
+				snapshot.position.epoch !== before.position.epoch ||
+				snapshot.position.seq !== before.position.seq
+			) {
+				throw {
+					source: 'api',
+					code: 'unavailable',
+					message: 'Project file access changed during the check.'
+				} satisfies AppError;
+			}
+			return {
+				writer: projectFileWriter(record, snapshot, caller),
+				position: snapshot.position,
+				archived: record.archived,
+				revision: record.revision
 			};
 		},
 

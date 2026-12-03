@@ -78,7 +78,7 @@ const baseOffices: OfficeInfo[] = [
 		organization_id: 'org-1',
 		name: 'HQ',
 		role: 'hq',
-		host: 'This Mac',
+		host: 'This computer',
 		status: 'active'
 	}
 ];
@@ -244,6 +244,41 @@ describe('HomeLiveState', () => {
 			cancelCold();
 			live.destroy();
 		}
+	});
+
+	it('reads a refused Inbox as no decisions for a non-owner only; a refused owner still sees the error', async () => {
+		workSnapshot.mockResolvedValue({ items: [] });
+		const make = (viewerIsOwner: boolean) =>
+			new HomeLiveState({
+				overview: vi.fn().mockResolvedValue(undefined),
+				layer: (base) => base,
+				viewerIsOwner: () => viewerIsOwner
+			});
+		const refused = { source: 'api', code: 'not_authorized', message: 'no' };
+		const run = async (live: ReturnType<typeof make>, org: string) => {
+			const cancel = live.connect(org, baseOffices);
+			try {
+				await flushMicrotasks();
+			} finally {
+				cancel();
+			}
+		};
+		const member = make(false);
+		inboxList.mockRejectedValueOnce(refused);
+		await run(member, 'org-1');
+		expect(member.inboxSettled).toBe(true);
+		expect(member.inboxLoaded).toBe(true);
+		expect(member.inboxItems).toEqual([]);
+		const owner = make(true);
+		inboxList.mockRejectedValueOnce(refused);
+		await run(owner, 'org-2');
+		expect(owner.inboxSettled).toBe(true);
+		expect(owner.inboxLoaded).toBe(false);
+		const down = make(false);
+		inboxList.mockRejectedValueOnce({ source: 'api', code: 'unavailable', message: 'down' });
+		await run(down, 'org-3');
+		expect(down.inboxLoaded).toBe(false);
+		for (const live of [member, owner, down]) live.destroy();
 	});
 
 	it('forwards an AbortSignal to work, inbox, and offices loads and aborts on cancel, overlap, and destroy', async () => {

@@ -26,7 +26,7 @@ fn test_meta() -> Meta {
     Meta::created(&By::Employee(id(OWNER)), Timestamp(1_700_000_000_000))
 }
 
-fn seed_org<E: OrganizationEngine>(tx: &mut E::Tx) {
+pub(super) fn seed_org<E: OrganizationEngine>(tx: &mut E::Tx) {
     tx.put_organization(&Organization {
         id: id(ORG),
         slug: "example".into(),
@@ -34,6 +34,7 @@ fn seed_org<E: OrganizationEngine>(tx: &mut E::Tx) {
         organization_repository_id: id(REPO),
         state_branch: "org/state".into(),
         default_dod: None,
+        retired_handles: Vec::new(),
         meta: test_meta(),
     })
     .unwrap();
@@ -100,7 +101,7 @@ fn seed_org<E: OrganizationEngine>(tx: &mut E::Tx) {
     .unwrap();
 }
 
-fn base_hire(req_id: u64, state: HireState) -> HireRequest {
+pub(super) fn base_hire(req_id: u64, state: HireState) -> HireRequest {
     let ts = "2026-11-26T00:00:00.000Z".to_owned();
     HireRequest {
         id: id(req_id),

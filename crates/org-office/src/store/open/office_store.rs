@@ -321,6 +321,20 @@ impl OfficeStore {
         on_store!(self, opened => opened.store.entries_after_contiguous(ordinal))
     }
 
+    /// One contiguous journal page, bounded before collecting retained entries. An
+    /// oversized first frame is returned alone within the journal's accepted entry cap.
+    pub fn entries_after_contiguous_batch(
+        &self,
+        ordinal: u64,
+        through: u64,
+        max_entries: std::num::NonZeroUsize,
+        max_bytes: std::num::NonZeroUsize,
+    ) -> Result<Vec<Arc<org_store::Entry>>, StoreError> {
+        on_store!(self, opened => opened.store.entries_after_contiguous_batch(
+            ordinal, through, max_entries, max_bytes
+        ))
+    }
+
     /// Syncs and runs `f(materialized_ordinal)` while holding the store's materialization lock so
     /// files under `durable/state/` cannot change during snapshot capture (`TASK-52` H-11).
     pub fn with_consistent_materialized<R>(

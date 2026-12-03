@@ -123,7 +123,7 @@ impl org_office_sessions::HqPermitCoordinator for SatelliteHqPermitCoordinator {
     ) -> Result<org_office::providers::PermitAcquireOutcome, String> {
         let mut session = SatelliteSyncSession::connect(Arc::clone(&self.office))?;
         let resp = session.request_hq_permit(HqPermitRequest {
-            request_id: self.office.next_uuid_v7(),
+            request_id: self.office.mint_id().to_string(),
             connection_id: req.connection_id.clone(),
             employee_id: req.employee_id.clone(),
             task_id: req.task_id.clone(),
@@ -166,7 +166,7 @@ impl org_office_sessions::HqPermitCoordinator for SatelliteHqPermitCoordinator {
     fn renew_permit(&self, permit_id: &str, coordinator_generation: u64) -> Result<bool, String> {
         let mut session = SatelliteSyncSession::connect(Arc::clone(&self.office))?;
         session.renew_hq_permit(
-            self.office.next_uuid_v7(),
+            self.office.mint_id().to_string(),
             permit_id.to_owned(),
             coordinator_generation,
         )

@@ -42,7 +42,7 @@ pub(super) fn office_budget_held(office: &Office, employee_id: &str, task_refs: 
     }
 }
 
-/// The turn input for `items` (with the asks still open): the fenced objective, then what the
+/// The turn input for `items` (with the asks still open, after any restart notice): the fenced objective, then what the
 /// chain of every distinct task the batch assigns changes about the agent's standing processes.
 ///
 /// Fails closed: when the must-follow documents exceed the instruction budget, or the processes
@@ -52,8 +52,12 @@ pub(super) fn compose_wake_turn(
     employee_id: &str,
     items: &[PendingWakeItem],
     still_open_asks: &[SuspendedAskEntry],
+    restart_note: Option<&str>,
 ) -> Result<String, ApiError> {
-    let objective = compose_coalesced_wake_objective(items, still_open_asks);
+    let mut objective = compose_coalesced_wake_objective(items, still_open_asks);
+    if let Some(note) = restart_note {
+        objective = format!("{note}\n\n{objective}");
+    }
     let task_refs = assigned_task_refs(items);
     Ok(
         match crate::manager::task_process_context(office, employee_id, &task_refs)? {

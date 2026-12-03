@@ -16,6 +16,12 @@ pub(super) struct Selectors {
     pub(super) color: Option<String>,
 }
 
+#[derive(Debug)]
+pub(super) struct SelectorError {
+    pub(super) message: String,
+    pub(super) command: Option<&'static org_command::Command>,
+}
+
 fn set_selector(slot: &mut Option<String>, flag: &str, value: &str) -> Result<(), String> {
     if value.is_empty() {
         return Err(format!("{flag} needs a value"));
@@ -179,8 +185,9 @@ fn take_value<'a, I: Iterator<Item = &'a String>>(
 /// Splits the words of an office command. A flag that takes a value but is the last word is
 /// refused here, naming the flag: nothing is sent, and no word added later (`--dry-run`,
 /// `--format`) can become its value.
-pub(super) fn split(args: &[String]) -> Result<Selectors, String> {
+pub(super) fn split(args: &[String]) -> Result<Selectors, SelectorError> {
     let mut scanned = Selectors::default();
+    let mut first_error = None;
     let mut iter = args.iter();
     let mut awaiting: Option<&str> = None;
     let mut after_terminator = false;
@@ -194,8 +201,15 @@ pub(super) fn split(args: &[String]) -> Result<Selectors, String> {
             scanned.forwarded.push(arg.clone());
             continue;
         }
-        if try_consume_selector(arg, &mut iter, &mut scanned)? {
-            continue;
+        match try_consume_selector(arg, &mut iter, &mut scanned) {
+            Ok(true) => continue,
+            Ok(false) => {}
+            Err(message) => {
+                // Identify the command even if a selector failed before its verb.
+                // Only the first error is returned, so the parsed data cannot run.
+                first_error.get_or_insert(message);
+                continue;
+            }
         }
         if let Some(flag_name) = arg.strip_prefix("--") {
             if !flag_name.contains('=') && flag_takes_value(&scanned.forwarded, flag_name) {
@@ -204,9 +218,14 @@ pub(super) fn split(args: &[String]) -> Result<Selectors, String> {
         }
         scanned.forwarded.push(arg.clone());
     }
-    match awaiting {
-        Some(flag) => Err(format!("{flag} needs a value")),
-        None => Ok(scanned),
+    if let Some(message) =
+        first_error.or_else(|| awaiting.map(|flag| format!("{flag} needs a value")))
+    {
+        let command = resource_and_verb(&scanned.forwarded)
+            .and_then(|(resource, verb)| org_agent_cli::runtime_table().find(resource, verb));
+        Err(SelectorError { message, command })
+    } else {
+        Ok(scanned)
     }
 }
 
@@ -290,7 +309,7 @@ mod tests {
             (&["task", "create", "-q", "--title"], "--title"),
         ] {
             let error = split(&words(list)).unwrap_err();
-            assert!(error.contains(flag), "{list:?}: {error}");
+            assert!(error.message.contains(flag), "{list:?}: {}", error.message);
         }
         // Bare `--json` after the command is a boolean output switch (not value-taking).
         let bare_json = split(&words(&["task", "list", "--json"])).unwrap();

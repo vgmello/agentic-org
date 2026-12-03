@@ -105,7 +105,6 @@ CREATE TABLE messages (
   FOREIGN KEY (organization_id,reply_to_message_id,conversation_id) REFERENCES messages(organization_id,id,conversation_id) DEFERRABLE INITIALLY DEFERRED
 ) STRICT;
 CREATE INDEX message_conversation_time ON messages(organization_id,conversation_id,created_at,id);
-CREATE INDEX messages_by_thread ON messages(organization_id, thread_root_id, created_at);
 CREATE INDEX messages_by_sender ON messages(organization_id, sender_employee_id);
 
 CREATE TABLE message_recipient_states (
@@ -217,3 +216,30 @@ CREATE TABLE message_reactions (
   FOREIGN KEY (organization_id,employee_id) REFERENCES messaging_employees(organization_id,id) DEFERRABLE INITIALLY DEFERRED
 ) STRICT;
 CREATE INDEX message_reactions_by_employee ON message_reactions(organization_id, employee_id);
+-- Messaging query indexes.
+CREATE INDEX messages_by_thread ON messages(organization_id,thread_root_id,created_at)
+  WHERE thread_root_id IS NOT NULL;
+CREATE INDEX messages_by_reply_to ON messages(organization_id, reply_to_message_id) WHERE reply_to_message_id IS NOT NULL;
+CREATE INDEX messages_by_conversation ON messages(organization_id, conversation_id, id);
+CREATE INDEX message_recipient_states_by_origin
+  ON message_recipient_states(organization_id,owner_office_id,origin_incarnation,origin_sequence);
+CREATE INDEX message_recipient_states_by_conv_emp_state
+  ON message_recipient_states(organization_id,conversation_id,employee_id,state);
+CREATE INDEX message_recipient_states_active
+  ON message_recipient_states(organization_id,employee_id,state,snoozed_until)
+  WHERE state IN ('unread','snoozed');
+CREATE INDEX message_recipient_unread_claim
+  ON message_recipient_states(organization_id,employee_id,origin_sequence,message_id)
+  WHERE state = 'unread';
+CREATE INDEX message_recipient_snooze_deadlines ON message_recipient_states(organization_id,message_id,employee_id)
+  WHERE state = 'snoozed' AND snoozed_until IS NOT NULL;
+CREATE INDEX conversation_read_markers_by_viewer
+  ON conversation_read_markers(organization_id,viewer_employee_id);
+CREATE INDEX messages_by_channel_origin
+  ON messages(organization_id,conversation_id,(origin_office_id || ':' || origin_incarnation),origin_sequence);
+CREATE INDEX messages_by_channel_origin_time
+  ON messages(organization_id,conversation_id,(origin_office_id || ':' || origin_incarnation),created_at,id)
+  WHERE thread_root_id IS NULL OR also_in_channel = 1;
+CREATE INDEX watchable_messages_by_channel_origin
+  ON messages(organization_id,conversation_id,(origin_office_id || ':' || origin_incarnation),origin_sequence)
+  WHERE thread_root_id IS NULL OR also_in_channel = 1;

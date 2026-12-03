@@ -16,6 +16,7 @@ use crate::messaging::{
     records::{self, ConversationRecord, SCHEMA_VERSION},
 };
 use crate::organization::records::{Employee, EmployeeStatus, TeamStatus};
+use crate::projects::records::Project;
 
 pub(crate) const MAX_CHANNEL_NAME_LEN: usize = 64;
 
@@ -24,13 +25,31 @@ pub(crate) fn is_addressable_employee(emp: &Employee) -> bool {
     matches!(emp.status, EmployeeStatus::Active | EmployeeStatus::Paused)
 }
 
-/// Resolves a messaging recipient reference (`"owner"`, employee UUIDv7, handle, or display name).
+/// Resolves a messaging recipient reference (`"owner"`, employee UUIDv7, `@handle`,
+/// bare handle, or display name).
 pub(crate) fn resolve_employee<'a>(
     employees: &'a [Employee],
     owner: &Id,
     reference: &str,
 ) -> Result<&'a Employee, ApiError> {
     let trimmed = reference.trim();
+    if let Some(handle) = trimmed.strip_prefix('@') {
+        let key = handle.to_lowercase();
+        let mut matches = employees
+            .iter()
+            .filter(|employee| !key.is_empty() && employee.handle.to_lowercase() == key);
+        return match (matches.next(), matches.next()) {
+            (Some(employee), None) => Ok(employee),
+            (None, _) => Err(ApiError::new(
+                ErrorCode::UnknownRecipient,
+                "unknown recipient handle",
+            )),
+            (_, Some(_)) => Err(ApiError::new(
+                ErrorCode::StorageError,
+                "recipient handle is not unique",
+            )),
+        };
+    }
     if trimmed.eq_ignore_ascii_case("office") {
         return Err(ApiError::new(
             ErrorCode::InvalidRequest,
@@ -61,10 +80,18 @@ pub fn virtual_auto_channels(
     read: &impl MessagingRead,
     now_utc: &str,
 ) -> Result<Vec<ConversationRecord>, org_store::EngineError> {
+    let existing = read.conversation_catalog(false)?;
+    virtual_channels_missing_from(read, &existing, now_utc).map(|(channels, _)| channels)
+}
+
+fn virtual_channels_missing_from(
+    read: &impl MessagingRead,
+    existing: &[ConversationRecord],
+    now_utc: &str,
+) -> Result<(Vec<ConversationRecord>, Vec<Project>), org_store::EngineError> {
     let Some(org) = read.organization()? else {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), Vec::new()));
     };
-    let existing = read.conversations()?;
     let mut out = Vec::new();
     if !existing
         .iter()
@@ -86,9 +113,12 @@ pub fn virtual_auto_channels(
             pins: Vec::new(),
         });
     }
-    out.extend(virtual_team_channels(read, &org.id, &existing, now_utc)?);
-    out.extend(virtual_project_channels(read, &org.id, &existing, now_utc)?);
-    Ok(out)
+    out.extend(virtual_team_channels(read, &org.id, existing, now_utc)?);
+    let projects = read.projects()?;
+    out.extend(virtual_project_channels(
+        &projects, &org.id, existing, now_utc,
+    ));
+    Ok((out, projects))
 }
 
 fn virtual_team_channels(
@@ -128,13 +158,13 @@ fn virtual_team_channels(
 }
 
 fn virtual_project_channels(
-    read: &impl MessagingRead,
+    projects: &[Project],
     org_id: &Id,
     existing: &[ConversationRecord],
     now_utc: &str,
-) -> Result<Vec<ConversationRecord>, org_store::EngineError> {
+) -> Vec<ConversationRecord> {
     let mut out = Vec::new();
-    for project in read.projects()? {
+    for project in projects {
         if project.archived {
             continue;
         }
@@ -153,14 +183,14 @@ fn virtual_project_channels(
             name: Some(project.slug.clone()),
             auto_scope: Some(AutoScope::Project),
             team_id: None,
-            project_id: Some(project.id),
+            project_id: Some(project.id.clone()),
             archived: false,
             created_at: now_utc.to_owned(),
             memberships: Vec::new(),
             pins: Vec::new(),
         });
     }
-    Ok(out)
+    out
 }
 
 pub(crate) fn slugify_channel(name: &str) -> String {
@@ -194,47 +224,60 @@ pub(crate) fn effective_auto_members(
     conv: &ConversationRecord,
     owner: &Id,
 ) -> Result<Vec<Id>, org_store::EngineError> {
-    let owner = crate::organization::owner::effective_owner_id(read, owner)?;
     let employees = read.employees()?;
     let active: Vec<&Employee> = employees
         .iter()
         .filter(|e| is_addressable_employee(e))
         .collect();
+    let project = match conv.auto_scope {
+        Some(AutoScope::Project) => conv
+            .project_id
+            .as_ref()
+            .and_then(|pid| read.project(pid).ok().flatten()),
+        _ => None,
+    };
+    Ok(members_from_directory(
+        conv,
+        owner,
+        &active,
+        project.as_ref(),
+    ))
+}
+
+pub(super) fn members_from_directory(
+    conv: &ConversationRecord,
+    owner: &Id,
+    active: &[&Employee],
+    project: Option<&Project>,
+) -> Vec<Id> {
     match conv.auto_scope {
-        Some(AutoScope::Organization) => Ok(active.into_iter().map(|e| e.id.clone()).collect()),
+        Some(AutoScope::Organization) => active.iter().map(|e| e.id.clone()).collect(),
         Some(AutoScope::Team) => {
             let tid = conv.team_id.as_ref();
-            Ok(active
-                .into_iter()
-                .filter(|e| tid == Some(&e.home_team_id) || e.id == owner)
+            active
+                .iter()
+                .filter(|e| tid == Some(&e.home_team_id) || &e.id == owner)
                 .map(|e| e.id.clone())
-                .collect())
+                .collect()
         }
-        Some(AutoScope::Project) => {
-            let project = conv
-                .project_id
-                .as_ref()
-                .and_then(|pid| read.project(pid).ok().flatten());
-            Ok(active
-                .into_iter()
-                .filter(|e| {
-                    e.id == owner
-                        || project.as_ref().is_some_and(|p| {
-                            e.home_team_id == p.owner_team_id
-                                || p.contributing_team_ids.contains(&e.home_team_id)
-                        })
-                })
-                .map(|e| e.id.clone())
-                .collect())
-        }
+        Some(AutoScope::Project) => active
+            .iter()
+            .filter(|e| {
+                &e.id == owner
+                    || project.is_some_and(|p| {
+                        e.home_team_id == p.owner_team_id
+                            || p.contributing_team_ids.contains(&e.home_team_id)
+                    })
+            })
+            .map(|e| e.id.clone())
+            .collect(),
         None | Some(_) => {
             let active_ids: BTreeSet<&Id> = active.iter().map(|e| &e.id).collect();
-            Ok(conv
-                .memberships
+            conv.memberships
                 .iter()
                 .filter(|m| m.left_at.is_none() && active_ids.contains(&m.employee_id))
                 .map(|m| m.employee_id.clone())
-                .collect())
+                .collect()
         }
     }
 }
@@ -243,12 +286,30 @@ pub(crate) fn all_conversations_including_auto(
     read: &impl MessagingRead,
     now_utc: &str,
 ) -> Result<Vec<ConversationRecord>, org_store::EngineError> {
-    let mut all = read.conversations()?;
-    all.extend(virtual_auto_channels(read, now_utc)?);
+    conversation_catalog_including_auto(read, now_utc, true)
+}
+
+pub(super) fn conversation_catalog_including_auto(
+    read: &impl MessagingRead,
+    now_utc: &str,
+    include_children: bool,
+) -> Result<Vec<ConversationRecord>, org_store::EngineError> {
+    conversation_catalog_with_projects(read, now_utc, include_children)
+        .map(|(channels, _)| channels)
+}
+
+pub(super) fn conversation_catalog_with_projects(
+    read: &impl MessagingRead,
+    now_utc: &str,
+    include_children: bool,
+) -> Result<(Vec<ConversationRecord>, Vec<Project>), org_store::EngineError> {
+    let mut all = read.conversation_catalog(include_children)?;
+    let (virtual_channels, projects) = virtual_channels_missing_from(read, &all, now_utc)?;
+    all.extend(virtual_channels);
     all.sort_by(|a, b| {
         a.created_at
             .cmp(&b.created_at)
             .then_with(|| a.id.cmp(&b.id))
     });
-    Ok(all)
+    Ok((all, projects))
 }

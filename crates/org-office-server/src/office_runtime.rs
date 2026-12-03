@@ -129,9 +129,10 @@ fn prepare_office_runtime(
 ) -> Option<PreparedOfficeRuntime> {
     let wake = Arc::new(org_feed::FeedWake::new());
     let live_wake = Arc::clone(&wake);
-    let live = Arc::new(live::LiveEvents::for_owner(
+    let live = Arc::new(live::LiveEvents::for_office(
         Box::new(move || live_wake.notify()),
         office.owner_member_id().to_owned(),
+        office.mint_id().into(),
     ));
     let session_manager = start_session_manager_with_runtimes(Arc::clone(office), socket, runtimes);
     let inbox = match hq_inbox_with_sessions(Arc::clone(office), Some(Arc::clone(&session_manager)))
@@ -557,6 +558,7 @@ pub(crate) fn start_session_manager_with_runtimes(
     socket: &Path,
     runtimes: org_office_sessions::RuntimeRegistry,
 ) -> Arc<org_office_sessions::SessionManager> {
+    org_observability::install_stderr_lines();
     let mut cfg =
         org_office_sessions::SessionManagerConfig::with_runtimes(socket.to_path_buf(), runtimes);
     if office.info().role == org_office::OfficeRole::Satellite {

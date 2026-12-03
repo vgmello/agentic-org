@@ -58,7 +58,12 @@ pub(in crate::messaging) fn resolve_send_target(
         return Ok((conv, persisted));
     }
     // 3. Employee (DM) by owner / id / handle
-    if let Ok(target_emp) = resolve_employee(employees, owner, trimmed) {
+    let employee = match resolve_employee(employees, owner, trimmed) {
+        Ok(employee) => Some(employee),
+        Err(error) if trimmed.starts_with('@') => return Err(refusal(error.code, error.message)),
+        Err(_) => None,
+    };
+    if let Some(target_emp) = employee {
         if !is_addressable_employee(target_emp) {
             return Err(refusal(
                 ErrorCode::UnknownRecipient,
@@ -142,25 +147,12 @@ fn collect_thread_reply_recipients(
     sender_id: &Id,
     reasons: &mut BTreeMap<Id, DeliveredBecause>,
 ) -> Result<(), Refusal> {
-    let conv_msgs = read
-        .messages_in_conversation(conv_id)
+    let authors = read
+        .thread_authors(conv_id, root_id)
         .map_err(|_| refusal(ErrorCode::StorageError, "failed to read thread"))?;
-    for m in &conv_msgs {
-        let in_thread = m.id == root_id || m.thread_root_id.as_deref() == Some(root_id);
-        if !in_thread {
-            continue;
-        }
-        if let Some(author) = m
-            .sender_employee_id
-            .as_ref()
-            .filter(|a| active_members.contains(a))
-        {
-            insert_recipient_reason(
-                reasons,
-                sender_id,
-                author.clone(),
-                DeliveredBecause::ThreadReply,
-            );
+    for author in authors {
+        if active_members.contains(&author) {
+            insert_recipient_reason(reasons, sender_id, author, DeliveredBecause::ThreadReply);
         }
     }
     Ok(())
@@ -237,11 +229,10 @@ pub(crate) fn upsert_participant_snapshot(
     change: Change,
 ) -> Result<Change, Refusal> {
     let existing_states = read
-        .recipient_states_for_employee(emp_id)
+        .recipient_states_for_participant(conv_id, emp_id)
         .map_err(|_| refusal(ErrorCode::StorageError, "failed to read recipient states"))?;
     let mut map: BTreeMap<String, RecipientStateRecord> = existing_states
         .into_iter()
-        .filter(|s| s.conversation_id == *conv_id)
         .map(|s| (s.message_id.clone(), s))
         .collect();
     map.insert(state.message_id.clone(), state);

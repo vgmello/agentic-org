@@ -33,6 +33,7 @@ org-office = { path = "../org-office", features = ["testkit"] }
 org-office-sqlite = { path = ".", features = ["testkit"] }
 org-pki = { path = "../org-pki" }
 org-store = { path = "../org-store", features = ["testkit"] }
+rusqlite = { workspace = true, features = ["trace"] }
 tempfile.workspace = true
 
 [lints]

@@ -29,6 +29,8 @@ mod crashes;
 mod local;
 mod messaging;
 mod messaging_catchup;
+mod messaging_query_bench;
+mod replay;
 mod task_ax;
 mod task_blocking;
 mod task_dod;

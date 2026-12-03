@@ -1,3 +1,4 @@
+import { canManageAgent } from '$lib/platform/auth/viewer-role';
 import { isBuiltInAgent, type AppError, type Member, type OrgSnapshot } from '$lib/proto';
 import {
 	unwrapGatewayResult,
@@ -8,13 +9,12 @@ import { asRec, asStr } from '$lib/platform/http/decode';
 import { readJsonObject, readOfficeList, readResponse } from '$lib/platform/http/wire';
 import { readOrganizationsList, type OrganizationView } from '$lib/platform/organizations/readers';
 import type { OrgApi } from '$lib/modules/organization/api';
-import { newStableId } from '$lib/modules/organization/commands';
+import { newId } from '$lib/modules/organization/commands';
 import type { AgentSetupApi } from './api';
+import { createSetupReaders } from './setup-readers';
 import {
-	decodeConnections,
 	decodeExecution,
 	decodeProfileModels,
-	decodeProfiles,
 	decodeReadiness,
 	mapConnectionState,
 	mapReadiness,
@@ -79,29 +79,7 @@ export function createHttpAgentSetupApi(deps: {
 		}
 	}
 
-	async function readConnections(organizationId: string): Promise<WireConnection[]> {
-		try {
-			const reply = await deps.http.read(
-				`/api/v1/organizations/${encodeURIComponent(organizationId)}/provider-connections`
-			);
-			if (reply.status !== 200) return [];
-			return decodeConnections(unwrapGatewayResult(reply, 'Provider connections failed.'));
-		} catch {
-			return [];
-		}
-	}
-
-	async function readProfiles(organizationId: string): Promise<WireProfile[]> {
-		try {
-			const reply = await deps.http.read(
-				`/api/v1/organizations/${encodeURIComponent(organizationId)}/model-profiles`
-			);
-			if (reply.status !== 200) return [];
-			return decodeProfiles(unwrapGatewayResult(reply, 'Model profiles failed.'));
-		} catch {
-			return [];
-		}
-	}
+	const { readConnections, readProfiles } = createSetupReaders(deps.http);
 
 	async function readRoles(organizationId: string): Promise<Ref[]> {
 		try {
@@ -338,7 +316,10 @@ export function createHttpAgentSetupApi(deps: {
 			stopPending: false,
 			profiles: profileChoices,
 			roles,
-			viewer: { canChange: canViewerChange(snapshot, org) }
+			viewer: {
+				canChange: canViewerChange(snapshot, org),
+				canManage: canManageAgent(snapshot, org?.employee_id, member)
+			}
 		};
 	}
 
@@ -443,7 +424,7 @@ export function createHttpAgentSetupApi(deps: {
 				reply = await deps.http.submit(
 					`/api/v1/organizations/${encodeURIComponent(organizationId)}/agents/execution`,
 					{
-						command_id: newStableId(),
+						command_id: newId(),
 						employee_id: memberId,
 						...(existing ? { expected_version: edit.expectedRevision } : {}),
 						model_profile_id: edit.profileId,
@@ -476,7 +457,7 @@ export function createHttpAgentSetupApi(deps: {
 				reply = await deps.http.submit(
 					`/api/v1/organizations/${encodeURIComponent(organizationId)}/agents/update`,
 					{
-						command_id: newStableId(),
+						command_id: newId(),
 						member_id: memberId,
 						expected_version: edit.expectedRevision,
 						...(edit.roleId ? { role_id: edit.roleId } : { clear_role_id: true })

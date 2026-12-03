@@ -36,6 +36,7 @@ use crate::wake::{PendingWakeItem, SuspendedAskEntry, WakeHoldReason, WakeKind, 
 
 mod failover;
 mod queued_turns;
+mod restart_permit;
 mod start_races;
 
 #[derive(Default)]
@@ -214,6 +215,7 @@ impl AgentRuntime for PoolScriptedRuntime {
             enforces_deny_rules: false,
             usage_scope: UsageScope::TurnDelta,
             cost: CostBasis::ListPriceEstimate,
+            enforces_tested_versions: false,
             tested_versions: VersionRange {
                 min: "1.0.0".into(),
                 max: "1.0.0".into(),
@@ -333,11 +335,21 @@ fn setup_office_and_manager(
     Arc<PoolRecorded>,
     String,
 ) {
-    let _ = org_platform::process::harden_self();
     let tmp = tempfile::tempdir().unwrap();
-    let script = write_script(tmp.path(), "pool-scripted", script_body);
     let office = Arc::new(Office::for_test(TestOffice::default()));
     let owner = office.owner_member_id().to_owned();
+    let (mgr, recorded) = manager_for(&office, tmp.path(), script_body);
+    (tmp, office, mgr, recorded, owner)
+}
+
+/// A session manager over `office` whose scripted runtime runs `script_body` from `dir`.
+fn manager_for(
+    office: &Arc<Office>,
+    dir: &std::path::Path,
+    script_body: &str,
+) -> (Arc<SessionManager>, Arc<PoolRecorded>) {
+    let _ = org_platform::process::harden_self();
+    let script = write_script(dir, "pool-scripted", script_body);
     let recorded = Arc::new(PoolRecorded::default());
     let mut runtimes = RuntimeRegistry::production();
     runtimes.register(
@@ -346,13 +358,13 @@ fn setup_office_and_manager(
         }),
         Some(script),
     );
-    let mut cfg = SessionManagerConfig::production(tmp.path().join("office.sock"));
+    let mut cfg = SessionManagerConfig::production(dir.join("office.sock"));
     cfg.runtimes = runtimes;
-    cfg.helper_dir = Some(tmp.path().to_path_buf());
+    cfg.helper_dir = Some(dir.to_path_buf());
     cfg.suspend_grace = Duration::from_millis(120);
-    let mgr = Arc::new(SessionManager::new(Arc::clone(&office), cfg));
+    let mgr = Arc::new(SessionManager::new(Arc::clone(office), cfg));
     SessionManager::attach_self(&mgr);
-    (tmp, office, mgr, recorded, owner)
+    (mgr, recorded)
 }
 
 fn create_connection_and_bind(

@@ -232,6 +232,45 @@ const SESSION_INSPECT_OUTPUT: &[Field] = &[
         "Accepted agent-os commands recorded in this run",
     ),
     Field::required("spec_hash", Type::String, "Canonical session spec hash"),
+    Field::required("presence", PRESENCE_TYPE, "What the agent is doing now"),
+    Field::optional(
+        "blocker",
+        Type::Object(BLOCKER_FIELDS),
+        "What the agent is blocked on; absent when it is not blocked",
+    ),
+];
+
+const PRESENCE_TYPE: Type = Type::Enum(&[
+    "available",
+    "busy",
+    "needs_you",
+    "waiting_for_answer",
+    "unable_to_run",
+]);
+
+pub(crate) const BLOCKER_FIELDS: &[Field] = &[
+    Field::required(
+        "kind",
+        Type::Enum(&["ask", "approval", "stall", "recovery_required"]),
+        "Blocker kind",
+    ),
+    Field::optional("ask_id", Type::String, "Required ask awaited (kind ask)"),
+    Field::optional(
+        "target_member_id",
+        Type::String,
+        "Member the ask waits on (kind ask)",
+    ),
+    Field::optional(
+        "approval_id",
+        Type::String,
+        "Pending approval (kind approval)",
+    ),
+    Field::optional(
+        "tool",
+        Type::String,
+        "Tool awaiting approval (kind approval)",
+    ),
+    Field::optional("reason", Type::String, "Why recovery is required"),
 ];
 
 const GRANT_RULE_FIELDS: &[Field] = &[
@@ -306,6 +345,16 @@ const SESSION_SUMMARY_FIELDS: &[Field] = &[
     Field::required("size_bytes", Type::Integer, "Transcript size in bytes"),
     Field::required("subagent_count", Type::Integer, "Sub-agent count"),
     Field::optional("preview", Type::String, "Short redacted preview"),
+    Field::optional(
+        "presence",
+        PRESENCE_TYPE,
+        "Live row only: what the agent is doing now",
+    ),
+    Field::optional(
+        "blocker",
+        Type::Object(BLOCKER_FIELDS),
+        "Live row only: what the agent is blocked on",
+    ),
 ];
 
 /// The `session inspect`, `session list`, and `grant list` rows.
@@ -322,7 +371,7 @@ pub const INSPECT_COMMANDS: &[Command] = &[
         errors: READ_ERRORS,
         example: Example {
             input: "{}",
-            output: r#"{"session":{"employee_id":"0193a5c0-0000-7000-8000-000000000003","office_id":"0193a5c0-0000-7000-8000-000000000001","state":"running","private_home":"/tmp/home","same_user_isolation_notice":"notice","permission_preset":"safe_ask","sandbox_enabled":true,"consecutive_stalls":0,"stall_locked":false,"recovery_required":false,"usage":{"input_tokens":0,"output_tokens":0,"cache_read_tokens":0,"subagent_invocations":0}},"accepted_commands_count":0,"spec_hash":"0123456789abcdef"}"#,
+            output: r#"{"session":{"employee_id":"0193a5c0-0000-7000-8000-000000000003","office_id":"0193a5c0-0000-7000-8000-000000000001","state":"running","private_home":"/tmp/home","same_user_isolation_notice":"notice","permission_preset":"safe_ask","sandbox_enabled":true,"consecutive_stalls":0,"stall_locked":false,"recovery_required":false,"usage":{"input_tokens":0,"output_tokens":0,"cache_read_tokens":0,"subagent_invocations":0}},"accepted_commands_count":0,"spec_hash":"0123456789abcdef","presence":"busy"}"#,
         },
     },
     Command {

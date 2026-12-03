@@ -16,7 +16,7 @@ use org_host_control::browser::{
     BrowserSession, BrowserSessionGrantParams, BrowserWebhookGrantParams, Digest32,
     LinkRegisterParams, SessionSignInParams, SessionValidateParams,
 };
-use org_host_control::listen::ListenMode;
+use org_host_control::listen::ListenConfig;
 use org_host_control::ops::LinkedOrg;
 use org_host_control::organization::BrowserAuth;
 use org_proto::{ApiError, ErrorCode};
@@ -292,13 +292,14 @@ impl Authentication {
     /// Synthetic session ID used for HMAC grants in local-authless mode (valid 26-char ULID).
     pub(super) const LOCAL_AUTHLESS_SESSION_ID: &'static str = "01000000000000000000000000";
 
-    /// Verifies that `connection` is an admitted plain-HTTP web connection and returns the
-    /// active local-authless owner account ID, failing closed with `not_authorized` otherwise.
+    /// Verifies that `connection` is an admitted web connection whose listener allows local
+    /// authless access (`ListenConfig::allows_local_authless`) and returns the active
+    /// local-authless owner account ID, failing closed with `not_authorized` otherwise.
     fn local_authless_owner_id(&self, connection: &Connection) -> Result<AccountId, ApiError> {
-        if !matches!(
-            connection.web_listen().map(|c| c.scheme()),
-            Some(ListenMode::HttpLoopback | ListenMode::HttpPublished)
-        ) {
+        if !connection
+            .web_listen()
+            .is_some_and(ListenConfig::allows_local_authless)
+        {
             return Err(denied());
         }
         self.db
@@ -359,10 +360,10 @@ impl Authentication {
         now_ms: i64,
         ended: &mut Vec<Ended>,
     ) -> Result<BrowserSession, ApiError> {
-        if !matches!(
-            connection.web_listen().map(|c| c.scheme()),
-            Some(ListenMode::HttpLoopback | ListenMode::HttpPublished)
-        ) {
+        if !connection
+            .web_listen()
+            .is_some_and(ListenConfig::allows_local_authless)
+        {
             return Err(denied());
         }
         if self

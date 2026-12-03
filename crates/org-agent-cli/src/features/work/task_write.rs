@@ -13,9 +13,10 @@ use org_proto::tasks::{
 use org_proto::{Call, ErrorCode};
 use serde_json::json;
 
-use super::{cmd_id, task_to_row, unreadable};
+use super::{task_to_row, unreadable};
 use crate::runtime::domain::CommandCue;
 use crate::runtime::file_transfer::resolve_attach_ids;
+use crate::runtime::input::command_id;
 use crate::runtime::input::{
     entity_id, is_set, opt_str_list, opt_string, opt_u64, require_if_match, require_str,
     write_answer,
@@ -39,7 +40,7 @@ pub(super) fn write_task_create<T: OfficeTransport + ?Sized>(
     transport: &mut T,
     request: &Request,
 ) -> Result<Answer, Refusal> {
-    let command_id = cmd_id(request)?;
+    let command_id = command_id(request)?;
     let i = &request.input;
     let priority = opt_string(i, "priority")
         .map(|s| {
@@ -181,7 +182,7 @@ pub(super) fn write_task_update<T: OfficeTransport + ?Sized>(
     transport: &mut T,
     request: &Request,
 ) -> Result<Answer, Refusal> {
-    let command_id = cmd_id(request)?;
+    let command_id = command_id(request)?;
     let expected_revision = require_if_match(request)?;
     let i = &request.input;
     let task = require_str(i, "task")?.to_owned();
@@ -376,7 +377,7 @@ pub(super) fn write_task_transition<T: OfficeTransport + ?Sized>(
     let (blocked_reason, note) =
         resolve_transition_reasons(status, status_str, i, waiting_on_owner)?;
     let params = TasksTransitionParams {
-        command_id: cmd_id(request)?,
+        command_id: command_id(request)?,
         task: require_str(i, "task")?.to_owned(),
         expected_revision: require_if_match(request)?,
         status,
@@ -384,9 +385,9 @@ pub(super) fn write_task_transition<T: OfficeTransport + ?Sized>(
         blocked_reason,
         waiting_on_owner,
         resolution: opt_string(i, "resolution"),
+        final_summary: opt_string(i, "final_summary"),
         note,
         done_anyway_reason: None,
-        final_summary: None,
     };
     let raw = transport.call_method(TasksTransition::METHOD, json!(params))?;
     let res: TasksMutationResult = serde_json::from_value(raw).map_err(unreadable)?;
@@ -417,7 +418,7 @@ pub(super) fn write_task_assign<T: OfficeTransport + ?Sized>(
         PatchField::Unchanged
     };
     let params = TasksAssignParams {
-        command_id: cmd_id(request)?,
+        command_id: command_id(request)?,
         task: require_str(i, "task")?.to_owned(),
         expected_revision: require_if_match(request)?,
         assigned_team_id,
@@ -436,7 +437,7 @@ pub(super) fn write_task_comment<T: OfficeTransport + ?Sized>(
     transport: &mut T,
     request: &Request,
 ) -> Result<Answer, Refusal> {
-    let command_id = cmd_id(request)?;
+    let command_id = command_id(request)?;
     let i = &request.input;
     let task = require_str(i, "task")?.to_owned();
     let body_markdown = opt_string(i, "body").unwrap_or_default();
@@ -485,13 +486,13 @@ pub(super) fn write_task_watch<T: OfficeTransport + ?Sized>(
 ) -> Result<Answer, Refusal> {
     let raw = if watch {
         let params = TasksWatchParams {
-            command_id: cmd_id(request)?,
+            command_id: command_id(request)?,
             task: require_str(&request.input, "task")?.to_owned(),
         };
         transport.call_method(TasksWatch::METHOD, json!(params))?
     } else {
         let params = TasksUnwatchParams {
-            command_id: cmd_id(request)?,
+            command_id: command_id(request)?,
             task: require_str(&request.input, "task")?.to_owned(),
         };
         transport.call_method(TasksUnwatch::METHOD, json!(params))?
@@ -511,14 +512,14 @@ pub(super) fn write_task_dep<T: OfficeTransport + ?Sized>(
 ) -> Result<Answer, Refusal> {
     let raw = if add {
         let params = TasksAddDependencyParams {
-            command_id: cmd_id(request)?,
+            command_id: command_id(request)?,
             task: require_str(&request.input, "task")?.to_owned(),
             depends_on_task: require_str(&request.input, "depends_on")?.to_owned(),
         };
         transport.call_method(TasksAddDependency::METHOD, json!(params))?
     } else {
         let params = TasksRemoveDependencyParams {
-            command_id: cmd_id(request)?,
+            command_id: command_id(request)?,
             task: require_str(&request.input, "task")?.to_owned(),
             depends_on_task: require_str(&request.input, "depends_on")?.to_owned(),
         };

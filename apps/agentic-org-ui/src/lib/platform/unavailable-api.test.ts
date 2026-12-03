@@ -21,7 +21,7 @@ describe('production APIs before concrete gateway adapters exist', () => {
 	it('refuses organization reads, writes and subscriptions without a browser reducer fallback', async () => {
 		for (const result of [
 			orgApi.view('org'),
-			orgApi.command('org', { method: 'team.create', params: { team_id: 'team', name: 'Ops' } }),
+			orgApi.command('org', { method: 'team.create', params: { name: 'Ops' } }),
 			orgApi.onFeed(() => {})
 		])
 			await expect(result).rejects.toMatchObject({ source: 'api', code: 'unavailable' });
@@ -47,7 +47,7 @@ describe('production APIs before concrete gateway adapters exist', () => {
 		await expect(
 			chatSender('org')({ method: 'dm.open', members: ['a', 'b'] })
 		).rejects.toMatchObject({ source: 'api', code: 'unavailable' });
-		const unsubscribe = chatApi.subscribe('org', () => {});
+		const unsubscribe = chatApi.subscribe('org', undefined, () => {});
 		expect(() => unsubscribe()).not.toThrow();
 	});
 	it('refuses copilot calls and hides smart features in production without a scripted mock', async () => {

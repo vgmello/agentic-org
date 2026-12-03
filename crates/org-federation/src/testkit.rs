@@ -8,7 +8,27 @@ use org_sync_proto::SyncFrame;
 
 pub use crate::federation::{ship_blob_outbox, OutboxFlush};
 pub use crate::stream::HqPeerRegistry;
+use crate::stream::{PersistentLoopState, SatSyncWake};
 use crate::SatelliteSyncSession;
+
+/// Drives the persistent satellite loop's outbox pass one call at a time, with the loop's
+/// own state, so a suite can fault publication without running the whole session.
+pub struct PersistentOutboxPass(PersistentLoopState);
+
+impl PersistentOutboxPass {
+    pub fn new(sat_wake: &SatSyncWake) -> Self {
+        Self(PersistentLoopState::new(sat_wake))
+    }
+
+    pub fn run(
+        &mut self,
+        session: &mut SatelliteSyncSession,
+        office: &org_office::Office,
+        sat_wake: &SatSyncWake,
+    ) -> Result<(), String> {
+        crate::stream::flush_satellite_outboxes(session, office, sat_wake, &mut self.0)
+    }
+}
 
 pub fn write_frame(session: &mut SatelliteSyncSession, frame: &SyncFrame) -> Result<(), String> {
     session.write_frame(frame)

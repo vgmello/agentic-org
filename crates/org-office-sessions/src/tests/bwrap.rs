@@ -14,7 +14,6 @@ fn task166_bwrap_deny_dirs_fail_closed_and_precreate_unstarted_siblings_and_git_
     let employees = office.list_employees().unwrap();
     assert!(!employees.is_empty());
     let me = employees[0].id.as_str().to_owned();
-    let unstarted_sibling = "01a212a8-982e-7000-8000-000000000166";
     let office_id = office.info().office_id.clone();
     let office_local = office
         .durable_root()
@@ -50,22 +49,23 @@ fn task166_bwrap_deny_dirs_fail_closed_and_precreate_unstarted_siblings_and_git_
     assert!(office.folder().join("git-credentials").is_dir());
     // Cross-team sibling directories along the team hierarchy are pre-created (`TASK-166`).
     let root_team_id = office.org_snapshot().unwrap().teams[0].id.clone();
-    let child_team_a = new_uuid_v7();
-    let child_team_b = new_uuid_v7();
-    for (tid, name) in [(&child_team_a, "Team A"), (&child_team_b, "Team B")] {
+    let create = |name: &str| {
         office
             .submit_org(
                 &me,
                 org_office::rules::OrgCommand::TeamCreate(org_proto::org::TeamCreateParams {
                     command_id: new_uuid_v7(),
-                    team_id: tid.clone(),
                     name: name.into(),
                     owner_team_id: Some(root_team_id.clone()),
                 }),
             )
             .unwrap()
-            .unwrap();
-    }
+            .unwrap()
+            .id
+            .unwrap()
+    };
+    let child_team_a = create("Team A");
+    let child_team_b = create("Team B");
     let (emp_a, _) = hire_agent_with_runtime(
         &office,
         &me,
@@ -119,7 +119,10 @@ fn task166_bwrap_deny_dirs_fail_closed_and_precreate_unstarted_siblings_and_git_
 
     // Fail-closed: if a required deny directory is replaced by a regular file, `ensure_bwrap_deny_dirs`
     // MUST return `Err` instead of silently swallowing it with `let _ = ...`.
-    let tampered = office_local.join("agents").join(unstarted_sibling);
+    let tampered = office_local
+        .join("agents")
+        .join(sibling_ids.iter().next().unwrap());
+    std::fs::remove_dir(&tampered).unwrap();
     std::fs::write(&tampered, b"not-a-dir").unwrap();
     let err = crate::manager::ensure_bwrap_deny_dirs(&mgr, &me).unwrap_err();
     assert_eq!(err.code, org_proto::ErrorCode::StorageError);
@@ -411,6 +414,8 @@ fn task166_recycle_stale_warm_handle_fails_closed_and_updates_existing_active_tu
             consecutive_stalls: 0,
             stall_locked: false,
             recovery_required: false,
+            wakes: Vec::new(),
+            recovery_reason: None,
             active: true,
             updated_at: "2026-11-26T00:00:00Z".into(),
         })

@@ -552,7 +552,7 @@ fn host_keeps_operation_result_refusals_distinct_from_channel_authority_refusals
     for (method, params, message) in [
         (
             "team.create",
-            json!({"command_id":"01ARZ3NDEKTSV4RRFFQ69G5FAV","team_id":"team","name":"Team"}),
+            json!({"command_id":"01ARZ3NDEKTSV4RRFFQ69G5FAV","name":"Team"}),
             "org operation refusal",
         ),
         (
@@ -584,8 +584,7 @@ fn what_the_office_answers_is_what_the_grant_bound_owner_gets() {
             },
         );
     let ctx = context();
-    let create =
-        json!({"command_id":"01ARZ3NDEKTSV4RRFFQ69G5FAV","team_id":"T1","name":"Platform"});
+    let create = json!({"command_id":"01ARZ3NDEKTSV4RRFFQ69G5FAV","name":"Platform"});
     let refusal = answer(
         &shared,
         &ctx,
@@ -669,7 +668,9 @@ fn task140_host_channel_blocking_events_poll_avoids_hol_blocking_and_enforces_re
                 req.id,
                 &org_proto::chat::ChatEventsPollResult {
                     org_head_seq: 1,
+                    org_epoch: 1,
                     live_head_seq: 0,
+                    live_incarnation: "test".into(),
                     presence_head_seq: 0,
                     snapshot_required: false,
                     live_lost: false,
@@ -811,7 +812,9 @@ fn task140_host_channel_held_events_poll_refuses_offboarded_person() {
                 req.id,
                 &org_proto::chat::ChatEventsPollResult {
                     org_head_seq: 2,
+                    org_epoch: 1,
                     live_head_seq: 0,
+                    live_incarnation: "test".into(),
                     presence_head_seq: 0,
                     snapshot_required: false,
                     live_lost: false,

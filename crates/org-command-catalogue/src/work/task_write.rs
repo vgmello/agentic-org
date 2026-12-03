@@ -203,6 +203,11 @@ const TASK_TRANSITION_INPUT: &[Field] = &[
         "Mark explicit block as waiting on owner action (blocked only)",
     ),
     Field::optional("resolution", Type::String, "Optional closure resolution"),
+    Field::optional(
+        "final_summary",
+        Type::String,
+        "Optional one-line outcome summary",
+    ),
 ];
 
 const TASK_ASSIGN_INPUT: &[Field] = &[

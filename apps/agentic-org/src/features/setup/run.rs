@@ -13,15 +13,18 @@
 use std::collections::BTreeMap;
 use std::io::{BufRead, IsTerminal, Write};
 
+use org_cli_shell::terminal::sanitize;
 use org_host_setup::Request;
 
 use crate::host;
 
 pub(crate) const HELP: &str = "Set up this computer's instance and register its service:\n  \
-agentic-org setup [--name <instance>] [--port <port>] [--federation-bind <IP:port>] [--federation-advertise <host,...>]\n\
-Use when: initializing a new Agentic Org instance on this computer, registering its OS background service, or enabling HQ mTLS federation for remote satellites (do not use setup flags to enroll a satellite; run `setup` first, then `agentic-org office join`).\n\
+agentic-org setup [--name <instance>] [--port <port>] [--remote | --bind <IP:port>] [--origin <https://...>] [--tls-cert <path> --tls-key <path>] [--accept-satellites | --federation-bind <IP:port>] [--federation-advertise <host,...>] [--no-local-domain] [--no-open]\n\
+Use when: initializing a new Agentic Org instance on this computer, registering its OS background service, exposing remote authenticated HTTPS (--remote / --bind), or enabling HQ mTLS federation for remote satellites (--accept-satellites / --federation-bind).\n\
 Without --name the instance is \"default\" on port 7420; a named instance takes the first free port from 7421.\n\
-Pass --federation-bind (for example 0.0.0.0:7443) to enable HQ mTLS federation for remote satellites;\n\
+Interactive setup also enables https://agentic-org.internal (or https://<name>.agentic-org.internal for named instances) automatically with a single OS admin prompt and opens it in your default browser; pass --no-local-domain or --no-open to skip either step.\n\
+Pass --remote (shortcut for --bind 0.0.0.0:7420) or --bind <IP:port> to expose the browser UI and API over authenticated HTTPS (optional --origin and paired --tls-cert / --tls-key; skips local .internal domain).\n\
+Pass --accept-satellites (shortcut for --federation-bind 0.0.0.0:7443) or --federation-bind <IP:port> to accept remote satellite offices over mTLS;\n\
 --federation-advertise adds comma-separated DNS/IP SANs (hostnames or IPs without ports) to HQ's federation cert.\n\
 Without a terminal, from a file (service mode, data folder, credential directory, \
 address, optional federation):\n  agentic-org setup --non-interactive --config <file> [--name <instance>]\n\
@@ -70,6 +73,30 @@ const REFUSED_GLOBALS: [(&str, &str); 5] = [
 /// `--no-input` written among setup's own words: honoured as the global flag is.
 pub(super) const NO_INPUT: &str = "--no-input";
 
+/// Opt out of automatic `https://agentic-org.internal` enablement during interactive setup.
+const NO_LOCAL_DOMAIN: &str = "--no-local-domain";
+
+/// Opt out of automatically opening the active HQ URL in the OS default browser after setup.
+const NO_OPEN: &str = "--no-open";
+
+/// Shortcut for `--bind 0.0.0.0:7420` (authenticated HTTPS browser UI & API on all interfaces).
+const REMOTE: &str = "--remote";
+
+/// Shortcut for `--federation-bind 0.0.0.0:7443` (accept remote satellite offices over mTLS).
+const ACCEPT_SATELLITES: &str = "--accept-satellites";
+
+const DEFAULT_REMOTE_BIND: &str = "0.0.0.0:7420";
+const DEFAULT_SATELLITE_BIND: &str = "0.0.0.0:7443";
+
+#[derive(Clone, Copy, Default)]
+struct SetupBoolFlags {
+    non_interactive: bool,
+    no_local_domain: bool,
+    no_open: bool,
+    remote: bool,
+    accept_satellites: bool,
+}
+
 pub(crate) fn run(
     arguments: &[String],
     can_prompt: bool,
@@ -104,18 +131,35 @@ fn is_help_request(arguments: &[String]) -> bool {
 
 fn run_non_interactive(
     options: &BTreeMap<String, String>,
+    flags: SetupBoolFlags,
     file: &str,
     out: &mut dyn Write,
 ) -> Result<SetUp, SetupError> {
-    if options.contains_key("--port") {
+    if options.contains_key("--port")
+        || flags.remote
+        || options.contains_key("--bind")
+        || options.contains_key("--origin")
+        || options.contains_key("--tls-cert")
+        || options.contains_key("--tls-key")
+    {
         return Err(usage(
-            "--port is not used with --config: the address is in the file",
+            "--port, --remote, --bind, --origin, --tls-cert, and --tls-key are not used with \
+             --config: the address is in the file",
         ));
     }
-    if options.contains_key("--federation-bind") || options.contains_key("--federation-advertise") {
+    if flags.no_local_domain || flags.no_open {
         return Err(usage(
-            "--federation-bind and --federation-advertise are not used with --config: \
-             set \"federation\" in the file",
+            "--no-local-domain and --no-open are not used with --config: non-interactive setup \
+             never enables the local domain or opens a browser",
+        ));
+    }
+    if flags.accept_satellites
+        || options.contains_key("--federation-bind")
+        || options.contains_key("--federation-advertise")
+    {
+        return Err(usage(
+            "--accept-satellites, --federation-bind, and --federation-advertise are not used \
+             with --config: set \"federation\" in the file",
         ));
     }
     host::configured(
@@ -128,12 +172,12 @@ fn run_non_interactive(
 }
 
 fn try_non_interactive(
-    non_interactive: bool,
+    flags: SetupBoolFlags,
     options: &BTreeMap<String, String>,
     out: &mut dyn Write,
 ) -> Result<Option<SetUp>, SetupError> {
-    match (non_interactive, options.get("--config")) {
-        (true, Some(file)) => run_non_interactive(options, file, out).map(Some),
+    match (flags.non_interactive, options.get("--config")) {
+        (true, Some(file)) => run_non_interactive(options, flags, file, out).map(Some),
         (true, None) => Err(usage("--non-interactive needs --config <file>")),
         (false, Some(_)) => Err(usage("--config is read only with --non-interactive")),
         (false, None) => Ok(None),
@@ -168,10 +212,26 @@ pub(super) fn run_as(
     // above reads more than the arguments. (`admin reset` run by root for the service user
     // is another command and is not judged here.)
     may_run_the_service()?;
-    let non_interactive = arguments.iter().any(|arg| arg == "--non-interactive");
+    let flags = SetupBoolFlags {
+        non_interactive: arguments.iter().any(|arg| arg == "--non-interactive"),
+        no_local_domain: arguments.iter().any(|arg| arg == NO_LOCAL_DOMAIN),
+        no_open: arguments.iter().any(|arg| arg == NO_OPEN),
+        remote: arguments.iter().any(|arg| arg == REMOTE),
+        accept_satellites: arguments.iter().any(|arg| arg == ACCEPT_SATELLITES),
+    };
     let arguments: Vec<String> = arguments
         .iter()
-        .filter(|arg| !matches!(arg.as_str(), "--non-interactive" | NO_INPUT))
+        .filter(|arg| {
+            !matches!(
+                arg.as_str(),
+                "--non-interactive"
+                    | NO_INPUT
+                    | NO_LOCAL_DOMAIN
+                    | NO_OPEN
+                    | REMOTE
+                    | ACCEPT_SATELLITES
+            )
+        })
         .cloned()
         .collect();
     let options = crate::host::options(
@@ -179,13 +239,17 @@ pub(super) fn run_as(
         &[
             "--name",
             "--port",
+            "--bind",
+            "--origin",
+            "--tls-cert",
+            "--tls-key",
             "--config",
             "--federation-bind",
             "--federation-advertise",
         ],
     )
     .map_err(SetupError::Usage)?;
-    if let Some(done) = try_non_interactive(non_interactive, &options, out)? {
+    if let Some(done) = try_non_interactive(flags, &options, out)? {
         return Ok(done);
     }
     let port = options
@@ -198,7 +262,10 @@ pub(super) fn run_as(
             })
         })
         .transpose()?;
+    let remote_bind = parse_remote_bind_flags(flags.remote, port.is_some(), &options)
+        .map_err(SetupError::Usage)?;
     let federation = parse_federation_flags(
+        flags.accept_satellites,
         options.get("--federation-bind").map(String::as_str),
         options.get("--federation-advertise").map(String::as_str),
     )
@@ -207,34 +274,240 @@ pub(super) fn run_as(
     let program = host::own_program()?;
     let mut ask = ask_port;
     let terminal = std::io::stdout().is_terminal();
+    let instance_name = options.get("--name").cloned();
+    let is_remote_bind = remote_bind.is_some();
     let request = Request {
-        name: options.get("--name").cloned(),
+        name: instance_name.clone(),
         port,
         // Only when someone can be asked: never under `--no-input` or
         // `AGENTIC_ORG_NO_INPUT=1`, even on a terminal (the default port is taken).
-        prompt: if can_prompt { Some(&mut ask) } else { None },
+        prompt: if can_prompt && !is_remote_bind {
+            Some(&mut ask)
+        } else {
+            None
+        },
         named_port_base: host::named_port_base()?,
         program,
         env: host::service_environment()?,
         terminal,
         development_keys: host::development_keys()?,
         configuration: None,
+        remote_bind,
         federation,
     };
-    org_host_setup::run(&platform, request, out)
-        .map(|_| SetUp::Done)
-        .map_err(SetupError::Failed)
+    org_host_setup::run(&platform, request, out).map_err(SetupError::Failed)?;
+    let initial_status = org_host_setup::domain_status(instance_name.as_deref(), None).ok();
+    let active_origin = initial_status
+        .as_ref()
+        .map(|v| v.active_origin.as_str())
+        .filter(|u| !u.is_empty());
+    let active_is_remote_https =
+        is_remote_bind || active_origin.is_some_and(|u| !is_local_loopback_or_internal_origin(u));
+    let mut open_url: Option<String> = active_origin.map(str::to_owned);
+    if should_auto_enable_local_domain(
+        can_prompt,
+        flags.no_local_domain || active_is_remote_https,
+        instance_name.as_deref(),
+    ) {
+        if let Some(enabled_origin) = try_enable_local_domain(instance_name.as_deref(), out) {
+            open_url = Some(enabled_origin);
+        }
+    }
+    if should_auto_open_browser(
+        can_prompt && terminal,
+        flags.no_open || active_is_remote_https,
+        org_host_setup::can_open_browser(),
+    ) {
+        if let Some(url) = open_url.filter(|u| is_local_loopback_or_internal_origin(u)) {
+            try_open_browser_with(&url, org_host_setup::open_browser_url, out);
+        }
+    }
+    Ok(SetUp::Done)
+}
+
+pub(super) fn is_local_loopback_or_internal_origin(origin: &str) -> bool {
+    origin.starts_with("http://127.0.0.1:")
+        || origin.starts_with("http://[::1]:")
+        || origin == "https://agentic-org.internal"
+        || (origin.starts_with("https://") && origin.ends_with(".agentic-org.internal"))
+}
+
+pub(super) fn should_auto_enable_local_domain(
+    can_prompt: bool,
+    no_local_domain: bool,
+    _instance_name: Option<&str>,
+) -> bool {
+    can_prompt && !no_local_domain
+}
+
+pub(super) fn should_auto_open_browser(
+    can_prompt: bool,
+    no_open: bool,
+    desktop_available: bool,
+) -> bool {
+    can_prompt && !no_open && desktop_available
+}
+
+pub(super) fn try_open_browser_with(
+    url: &str,
+    opener: impl FnOnce(&str) -> Result<(), String>,
+    out: &mut dyn Write,
+) {
+    match opener(url) {
+        Ok(()) => {
+            let _ = writeln!(out, "Opened {} in your default browser.", sanitize(url));
+        }
+        Err(err) => {
+            let _ = writeln!(
+                out,
+                "Could not open browser automatically ({}). Open {} manually.",
+                sanitize(&err),
+                sanitize(url)
+            );
+        }
+    }
+}
+
+fn try_enable_local_domain(instance_name: Option<&str>, out: &mut dyn Write) -> Option<String> {
+    run_auto_enable_with(
+        instance_name,
+        || org_host_setup::domain_status(instance_name, None),
+        || org_host_setup::domain_enable(instance_name, None),
+        out,
+    )
+}
+
+pub(super) fn run_auto_enable_with(
+    instance_name: Option<&str>,
+    status_fn: impl FnOnce() -> Result<org_host_setup::LocalDomainView, org_host_setup::HostCliError>,
+    enable_fn: impl FnOnce() -> Result<org_host_setup::LocalDomainView, org_host_setup::HostCliError>,
+    out: &mut dyn Write,
+) -> Option<String> {
+    let manual_cmd = match instance_name.filter(|n| !n.is_empty() && *n != "default") {
+        Some(name) => format!("agentic-org domain enable --name {}", sanitize(name)),
+        None => "agentic-org domain enable".to_owned(),
+    };
+    let mut target_origin = "https://agentic-org.internal".to_owned();
+    if let Ok(view) = status_fn() {
+        if !view.origin.is_empty() {
+            target_origin = view.origin.clone();
+        }
+        if view.enabled {
+            let _ = writeln!(out, "Local domain: {} (enabled)", sanitize(&view.origin));
+            return Some(view.origin);
+        }
+    }
+    let _ = writeln!(
+        out,
+        "Enabling {} (an OS administrator prompt may appear)...",
+        sanitize(&target_origin)
+    );
+    let _ = out.flush();
+    match enable_fn() {
+        Ok(view) if view.enabled => {
+            let _ = writeln!(out, "Local domain: {} (enabled)", sanitize(&view.origin));
+            Some(view.origin)
+        }
+        Ok(view) => {
+            if let Some(cmd) = view.headless_fallback_command {
+                let _ = writeln!(
+                    out,
+                    "Local domain: skipped (non-interactive session). Continuing on loopback HTTP; run `{}` anytime.",
+                    sanitize(&cmd)
+                );
+            } else {
+                let detail = view
+                    .last_error
+                    .or_else(|| view.issues.into_iter().next())
+                    .unwrap_or_else(|| "not enabled".to_owned());
+                let _ = writeln!(
+                    out,
+                    "Local domain: skipped ({}). Continuing on loopback HTTP; run `{manual_cmd}` anytime.",
+                    sanitize(&detail)
+                );
+            }
+            None
+        }
+        Err(err) if err.kind == org_host_setup::HostCliErrorKind::Cancelled => {
+            let _ = writeln!(
+                out,
+                "Local domain: skipped (admin prompt cancelled). Continuing on loopback HTTP; run `{manual_cmd}` anytime."
+            );
+            None
+        }
+        Err(err) => {
+            let _ = writeln!(
+                out,
+                "Local domain: skipped ({}). Continuing on loopback HTTP; run `{manual_cmd}` anytime.",
+                sanitize(&err.message)
+            );
+            None
+        }
+    }
+}
+
+fn parse_remote_bind_flags(
+    remote: bool,
+    has_port: bool,
+    options: &BTreeMap<String, String>,
+) -> Result<Option<org_host_setup::RemoteBind>, String> {
+    let explicit_bind = options.get("--bind").map(String::as_str);
+    let origin = options.get("--origin").map(String::as_str);
+    let tls_cert = options.get("--tls-cert").map(std::path::Path::new);
+    let tls_key = options.get("--tls-key").map(std::path::Path::new);
+
+    if remote && explicit_bind.is_some() {
+        return Err(
+            "--remote is a shortcut for --bind 0.0.0.0:7420; pass --remote or --bind, not both"
+                .into(),
+        );
+    }
+    let bind = if remote {
+        Some(DEFAULT_REMOTE_BIND)
+    } else {
+        explicit_bind
+    };
+    let Some(bind) = bind else {
+        if origin.is_some() {
+            return Err("--origin requires --remote or --bind <IP:port>".into());
+        }
+        if tls_cert.is_some() || tls_key.is_some() {
+            return Err("--tls-cert and --tls-key require --remote or --bind <IP:port>".into());
+        }
+        return Ok(None);
+    };
+    if has_port {
+        return Err(
+            "--port is not used with --remote or --bind; include the port in --bind <IP:port>"
+                .into(),
+        );
+    }
+    org_host_setup::RemoteBind::parse(bind, origin, tls_cert, tls_key).map(Some)
 }
 
 fn parse_federation_flags(
+    accept_satellites: bool,
     bind: Option<&str>,
     advertise: Option<&str>,
 ) -> Result<Option<org_host_setup::FederationConfig>, String> {
-    match (bind, advertise) {
+    if accept_satellites && bind.is_some() {
+        return Err(
+            "--accept-satellites is a shortcut for --federation-bind 0.0.0.0:7443; pass one or \
+             the other"
+                .into(),
+        );
+    }
+    let effective_bind = if accept_satellites {
+        Some(DEFAULT_SATELLITE_BIND)
+    } else {
+        bind
+    };
+    match (effective_bind, advertise) {
         (None, None) => Ok(None),
-        (None, Some(_)) => {
-            Err("--federation-advertise requires --federation-bind <IP:port>".into())
-        }
+        (None, Some(_)) => Err(
+            "--federation-advertise requires --accept-satellites or --federation-bind <IP:port>"
+                .into(),
+        ),
         (Some(bind), adv) => {
             let entries: Vec<String> = match adv {
                 None => Vec::new(),

@@ -215,6 +215,7 @@ fn core_rules_cover_the_day_one_contract() {
         "keep running across turns while your session is active",
         "paused, stopped or offboarded",
         "Never poll or sleep in a loop",
+        "Run each `agent-os` command alone",
     ] {
         assert!(
             CORE_RULES.contains(needle),
@@ -289,4 +290,13 @@ fn built_in_text_names_no_vendor_and_shouts_nothing() {
             assert!(!shouted || word == "JSON", "{file} shouts `{word}`");
         }
     }
+}
+
+#[test]
+fn closing_a_task_asks_for_a_final_summary() {
+    assert!(CORE_RULES.contains("`--final-summary`"));
+    let skill = crate::skills::find_builtin_skill("tasks-finalize").expect("tasks-finalize skill");
+    assert!(skill
+        .body_markdown
+        .contains("--status done --final-summary \""));
 }

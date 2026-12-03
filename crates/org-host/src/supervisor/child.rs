@@ -3,7 +3,7 @@
 
 use std::ffi::{OsStr, OsString};
 use std::fs::File;
-use std::io::{self, Read};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
@@ -17,6 +17,7 @@ use org_proto::OfficeSecretsKey;
 
 use crate::cloexec::SPAWN_LOCK;
 use crate::host_log;
+use crate::log_lane::{copy_stderr, LogLane};
 use crate::logs::RotatingLog;
 use crate::server_check::{NoAdmission, ServerCheck};
 use crate::sync::lock;
@@ -172,6 +173,8 @@ pub(crate) struct Spawner {
     pub(super) broker: Arc<super::channels::Broker>,
     /// Optional persisted HQ federation config from setup.
     pub(crate) federation: Option<crate::instance::setup::FederationConfig>,
+    /// The host's office log writer: stderr readers only queue to it.
+    pub(crate) lane: LogLane,
     /// Tests only: variables added to every server's environment after the host's own, so a
     /// test can show what the platform refuses there.
     #[cfg(test)]
@@ -417,6 +420,12 @@ impl Spawner {
         signals: Sender<Signal>,
         log: Arc<Mutex<RotatingLog>>,
     ) -> Result<RunningChild, SpawnError> {
+        let office_id = match mode {
+            Mode::Office(id, _) | Mode::Discard(id) => id,
+            Mode::Create(line) => line.office_id(),
+            Mode::Join(line) => line.office_id(),
+        };
+        let _span = org_observability::office_spawn(office_id);
         match mode {
             Mode::Office(id, _) => self.custody(id, None)?,
             Mode::Create(line) => self.custody(
@@ -480,9 +489,11 @@ impl Spawner {
         };
         // Events come over the rendezvous; stdout carries nothing the host reads.
         drop(stdout);
+        let lane = self.lane.clone();
+        let office = office_id.to_owned();
         thread::Builder::new()
             .name(format!("office-{pid}-err"))
-            .spawn(move || copy_stderr(stderr, &log))?;
+            .spawn(move || copy_stderr(stderr, &office, &lane, &log, &Arc::default()))?;
 
         // Still the image that was checked (no exec since), right before the line.
         if let Err(refusal) = admission.recheck(&running.process) {
@@ -695,28 +706,6 @@ impl RunningChild {
 impl Drop for RunningChild {
     fn drop(&mut self) {
         self.kill();
-    }
-}
-
-/// The stderr copier: drains stderr to the end (so the server never blocks on a full pipe),
-/// writing what it can to the log.
-fn copy_stderr(mut stderr: impl Read, log: &Mutex<RotatingLog>) {
-    let mut buf = [0u8; 8192];
-    let mut warned = false;
-    loop {
-        match stderr.read(&mut buf) {
-            Ok(0) => return,
-            Ok(n) => {
-                if let Err(e) = lock(log).write(&buf[..n]) {
-                    if !warned {
-                        host_log::log(&format!("couldn't write an office server's log: {e}"));
-                        warned = true;
-                    }
-                }
-            }
-            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
-            Err(_) => return,
-        }
     }
 }
 

@@ -11,9 +11,6 @@ use org_platform_host::presence::{self, ConfirmReason, Confirmation};
 pub(crate) fn local(peer: &UnixStream) -> bool {
     presence::local(peer).unwrap_or(false)
 }
-pub(crate) fn current() -> bool {
-    presence::current().unwrap_or(false)
-}
 pub(crate) fn confirm(cancelled: impl Fn() -> bool) -> Result<(), ()> {
     confirm_for(ConfirmReason::RecoveryCode, cancelled)
 }

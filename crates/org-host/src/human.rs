@@ -1,6 +1,6 @@
 //! Native protected recovery client. No task/adoption or browser composition.
 use crate::instance::setup::Paths;
-use org_host_control::{ops, Password, SessionHandle};
+use org_host_control::{ops, Password};
 use org_proto::{Call, Principal, Response};
 use org_socket::rights::{ReceiveError, StreamReceiver};
 use std::path::PathBuf;
@@ -128,7 +128,12 @@ impl Wire {
             .map_err(|_| unavailable())?;
         drop(bytes);
         let mut raw = Encoded(Vec::new());
-        let wait = if C::METHOD == ops::RecoveryRelease::METHOD {
+        let wait = if matches!(
+            C::METHOD,
+            ops::RecoveryRelease::METHOD
+                | org_host_control::local_domain::LocalDomainEnable::METHOD
+                | org_host_control::local_domain::LocalDomainDisable::METHOD
+        ) {
             120
         } else {
             30
@@ -168,12 +173,17 @@ impl Wire {
         }
     }
 }
-fn session(handle: &SessionHandle) -> SessionHandle {
-    SessionHandle::new(handle.expose().into()).expect("live nonempty handle")
-}
+/// What the terminal's password entry answers when the person cancelled it (Ctrl+C, or
+/// end of input at the prompt).
+pub const PASSWORD_CANCELLED: &str = "password entry cancelled";
 
 pub fn password() -> Result<Password, String> {
     terminal::password()
+}
+
+/// Reads a hidden secret from `/dev/tty` with a custom prompt label.
+pub fn password_prompt(label: &str) -> Result<Password, String> {
+    terminal::secret(label.as_bytes())
 }
 
 /// Why [`terminal_secret`] returned no secret.
@@ -188,7 +198,7 @@ pub enum SecretEntryError {
 impl std::fmt::Display for SecretEntryError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Cancelled => f.write_str(crate::cli_error::PASSWORD_CANCELLED),
+            Self::Cancelled => f.write_str(PASSWORD_CANCELLED),
             Self::Unavailable(why) => f.write_str(why),
         }
     }
@@ -202,7 +212,7 @@ impl std::error::Error for SecretEntryError {}
 /// zeroed when dropped.
 pub fn terminal_secret(label: &str) -> Result<zeroize::Zeroizing<String>, SecretEntryError> {
     let secret = terminal::secret(label.as_bytes()).map_err(|why| {
-        if why == crate::cli_error::PASSWORD_CANCELLED {
+        if why == PASSWORD_CANCELLED {
             SecretEntryError::Cancelled
         } else {
             SecretEntryError::Unavailable(why)
@@ -214,6 +224,27 @@ pub fn terminal_secret(label: &str) -> Result<zeroize::Zeroizing<String>, Secret
 /// `ORG_DEV_ACCOUNT_BASE` (absolute), with the user temp base `<base>/temp`: tests and dev runs
 /// then never touch the account's real `Library` folders. A release build refuses the variable.
 pub const DEV_ACCOUNT_BASE: &str = "ORG_DEV_ACCOUNT_BASE";
+
+/// Resolves this account's setup base directory strictly read-only without creating any
+/// directories (safe to call before root refusal or during dry-run checks).
+pub fn base_dir_readonly() -> Result<PathBuf, String> {
+    if let Some(base) = std::env::var_os(DEV_ACCOUNT_BASE).filter(|b| !b.is_empty()) {
+        if !cfg!(debug_assertions) {
+            return Err(format!(
+                "{DEV_ACCOUNT_BASE} is a development setting; this release build refuses it"
+            ));
+        }
+        let base = PathBuf::from(base);
+        if !base.is_absolute() {
+            return Err(format!("{DEV_ACCOUNT_BASE} must be an absolute path"));
+        }
+        return Ok(base);
+    }
+    let account =
+        crate::home::account_dir().ok_or_else(|| "account home unavailable".to_owned())?;
+    org_platform::dirs::application_base(&account)
+        .map_err(|_| "instance locations are unavailable on this system".to_owned())
+}
 
 /// The instance paths of this account, for setup, `serve --name`, `admin` and `recovery`.
 pub fn paths(name: Option<&str>) -> Result<Paths, String> {
@@ -265,6 +296,4 @@ fn user_temp(account: &std::path::Path) -> Result<PathBuf, String> {
 }
 mod host;
 pub use host::{host_is_named_by_user_alone, verify_host, verify_service_host, VerifiedHost};
-mod recovery;
-pub use recovery::recovery;
 mod terminal;

@@ -8,8 +8,8 @@ export interface DecisionAiContext {
 	id: string;
 	title: string;
 	recommendation: string;
-	risk: { label: string; sub: string };
-	impact: { label: string; sub: string };
+	risk?: { label: string; sub: string };
+	impact?: { label: string; sub: string };
 	backgroundContext: string;
 	detailHref: string;
 	projectId?: string;
@@ -169,7 +169,7 @@ function findMatchingDecision(
 function formatDecisionAnswer(query: string, decisionMatch: DecisionAiContext): OrgAiAnswer {
 	return {
 		query,
-		headline: `${decisionMatch.title} — ${decisionMatch.risk.label} · ${decisionMatch.impact.label}`,
+		headline: `${decisionMatch.title} — ${[decisionMatch.risk?.label, decisionMatch.impact?.label].filter(Boolean).join(' · ') || 'Decision'}`,
 		bullets: [
 			{
 				text: `Recommendation: ${decisionMatch.recommendation}`,
@@ -177,7 +177,14 @@ function formatDecisionAnswer(query: string, decisionMatch: DecisionAiContext): 
 				linkLabel: 'Open details'
 			},
 			{
-				text: `Risk & impact: ${decisionMatch.risk.label} (${decisionMatch.risk.sub}); ${decisionMatch.impact.label} (${decisionMatch.impact.sub}).`
+				text:
+					[
+						decisionMatch.risk && `Risk: ${decisionMatch.risk.label} (${decisionMatch.risk.sub})`,
+						decisionMatch.impact &&
+							`Impact: ${decisionMatch.impact.label} (${decisionMatch.impact.sub})`
+					]
+						.filter(Boolean)
+						.join('; ') || 'No risk or impact is recorded for this item.'
 			},
 			{
 				text: `Background: ${decisionMatch.backgroundContext}`,

@@ -73,7 +73,7 @@ pub(super) const MSG_SEND_INPUT: &[Field] = &[
     Field::required(
         "to",
         Type::String,
-        "Recipient employee ID, handle, owner, #channel, or conversation UUIDv7",
+        "Recipient @handle, employee ID, bare handle, owner, #channel, or conversation UUIDv7",
     ),
     Field::optional("body", Type::String, "Message body (Markdown)"),
     Field::optional("subject", Type::String, "Optional short subject"),

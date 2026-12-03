@@ -51,6 +51,36 @@ fn sat_custody(org_id: &str, sat_office_id: &str) -> Custody {
     }
 }
 
+/// Prepare the complete fixed burst before measuring receiver batching. Production
+/// publication yields by count, bytes or elapsed time and is retried by persistent sessions.
+fn publish_hq_journal(hq: &Office) {
+    hq.sync_store().unwrap();
+    let target = hq.store_for_test().status().confirmed;
+    let mut through = hq.register_replication_consumer("org-sync-hq").unwrap();
+    while through < target {
+        hq.sync_org_journal_to_replication().unwrap();
+        let next = hq
+            .store_for_test()
+            .consumer_watermark("org-sync-hq")
+            .unwrap();
+        assert!(next > through, "publication stalled before {target}");
+        through = next;
+    }
+}
+
+fn publish_satellite_journal(sat: &Office) {
+    sat.sync_store().unwrap();
+    let target = sat.store_for_test().status().confirmed;
+    let consumer = "org-sync-work-outbox";
+    let mut through = sat.register_replication_consumer(consumer).unwrap();
+    while through < target {
+        sat.sync_satellite_work_outbox().unwrap();
+        let next = sat.store_for_test().consumer_watermark(consumer).unwrap();
+        assert!(next > through, "work publication stalled before {target}");
+        through = next;
+    }
+}
+
 #[test]
 fn multi_office_mtls_enrollment_snapshot_offline_convergence_relay_revocation_and_d25_reenroll() {
     let hq = Arc::new(Office::for_test_with_real_ca(TestOffice::sqlite(
@@ -157,19 +187,20 @@ fn multi_office_mtls_enrollment_snapshot_offline_convergence_relay_revocation_an
         // Perform a REAL HQ domain mutation (creating a team in `org-store`), then pull via
         // mTLS: HQ publishes from its `ARCH-03` journal consumer and satellite applies the typed
         // `OrgDeltaPayload` into its own `org-store` so `org_snapshot().teams` reflects it (F2)!
-        let team_cmd_id = hq.next_uuid_v7();
-        let team_id = hq.next_uuid_v7();
-        hq.submit_org(
-            &owner,
-            org_office::rules::OrgCommand::TeamCreate(org_proto::org::TeamCreateParams {
-                command_id: team_cmd_id,
-                team_id: team_id.clone(),
-                name: "Replicated Engineering".into(),
-                owner_team_id: None,
-            }),
-        )
-        .unwrap()
-        .unwrap();
+        let team_cmd_id = hq.mint_id().to_string();
+        let team_id = hq
+            .submit_org(
+                &owner,
+                org_office::rules::OrgCommand::TeamCreate(org_proto::org::TeamCreateParams {
+                    command_id: team_cmd_id,
+                    name: "Replicated Engineering".into(),
+                    owner_team_id: None,
+                }),
+            )
+            .unwrap()
+            .unwrap()
+            .id
+            .unwrap();
         let pulled = session.pull_org_events().unwrap();
         assert!(pulled >= 1);
         assert!(sat.sync_status().unwrap().seq >= 1);
@@ -186,7 +217,7 @@ fn multi_office_mtls_enrollment_snapshot_offline_convergence_relay_revocation_an
             .collect();
         // Creates inside HQ's reserved number block are answered `committed` (`ADR-0019`):
         // HQ publishes them once flushed and confirmed.
-        hq.sync_store().unwrap();
+        publish_hq_journal(&hq);
         let journal_head = sat
             .journal_entries_after(0)
             .last()
@@ -220,9 +251,11 @@ fn multi_office_mtls_enrollment_snapshot_offline_convergence_relay_revocation_an
     // 4. Offline phase: satellite creates a REAL canonical task while disconnected; the production
     //    `task_create` writer automatically feeds the durable `org-sync-work-outbox` consumer (H-6)
     //    with zero manual test enqueuing! Also verify satellite budget writes fail closed (M-20).
+    // Finish old inbound-only native pages first: the fresh task itself must auto-enqueue.
+    publish_satellite_journal(&sat);
     let sat_team_id = sat.org_snapshot().unwrap().teams[0].id.clone();
-    let offline_task_id = sat.next_uuid_v7();
-    let offline_task_cmd = sat.next_uuid_v7();
+    let offline_task_id = sat.mint_id().to_string();
+    let offline_task_cmd = sat.mint_id().to_string();
     sat.task_create(
         &owner,
         org_proto::tasks::TasksCreateParams {
@@ -260,7 +293,7 @@ fn multi_office_mtls_enrollment_snapshot_offline_convergence_relay_revocation_an
         .budget_set(
             &owner,
             org_proto::budgets::BudgetSetParams {
-                operation_id: sat.next_uuid_v7(),
+                operation_id: sat.mint_id().to_string(),
                 scope_kind: org_proto::budgets::BudgetScopeKind::Task,
                 task_id: Some(offline_task_id.clone()),
                 agent_id: None,
@@ -336,7 +369,7 @@ fn multi_office_mtls_enrollment_snapshot_offline_convergence_relay_revocation_an
         );
         assert!(
             hq.apply_replicated_work_files(
-                &hq.next_uuid_v7(),
+                &hq.mint_id().to_string(),
                 vec![(
                     "state/organization/org.yaml".into(),
                     Some(b"tamper".to_vec())
@@ -552,11 +585,11 @@ fn multi_office_mtls_enrollment_snapshot_offline_convergence_relay_revocation_an
     // Create an offline satellite task AFTER old HQ was revoked/lost: D25 snapshot reconciliation
     // must preserve this retained local work & immutable event file (H-9) and rebase the outbox
     // incarnation so replacement HQ accepts it cleanly (H-8)!
-    let pre_loss_task_id = sat.next_uuid_v7();
+    let pre_loss_task_id = sat.mint_id().to_string();
     sat.task_create(
         &owner,
         org_proto::tasks::TasksCreateParams {
-            command_id: sat.next_uuid_v7(),
+            command_id: sat.mint_id().to_string(),
             task_id: pre_loss_task_id.clone(),
             team_id: Some(sat_team_id),
             project_id: None,
@@ -622,11 +655,11 @@ fn multi_office_mtls_enrollment_snapshot_offline_convergence_relay_revocation_an
 
 /// Creates a task at HQ in `team_id` and returns its ID.
 fn create_hq_task(hq: &Office, owner: &str, team_id: &str, title: &str) -> String {
-    let task_id = hq.next_uuid_v7();
+    let task_id = hq.mint_id().to_string();
     hq.task_create(
         owner,
         org_proto::tasks::TasksCreateParams {
-            command_id: hq.next_uuid_v7(),
+            command_id: hq.mint_id().to_string(),
             task_id: task_id.clone(),
             team_id: Some(team_id.to_owned()),
             project_id: None,

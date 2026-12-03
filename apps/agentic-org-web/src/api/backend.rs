@@ -89,29 +89,36 @@ pub(super) fn collect_poll_targets(
     hq_by_org: &std::collections::BTreeMap<String, String>,
     auth: BrowserAuth,
 ) -> Vec<sse::OfficePollTarget> {
-    let mut by_org: std::collections::BTreeMap<String, Option<u64>> =
-        std::collections::BTreeMap::new();
+    // Per organization: the first organization and messaging cursors that parse.
+    let mut by_org: std::collections::BTreeMap<
+        String,
+        (
+            Option<org_proto::org::Position>,
+            Option<org_proto::feed_position::MessagingPosition>,
+        ),
+    > = std::collections::BTreeMap::new();
     for sub in &request.subscriptions {
         if let Scope::Organization { org_id, .. } = &sub.scope {
-            let parsed = sub
-                .cursor
-                .as_ref()
-                .and_then(|c| sse::parse_org_cursor_seq(c, org_id));
-            let entry = by_org.entry(org_id.clone()).or_insert(None);
-            if entry.is_none() && parsed.is_some() {
-                *entry = parsed;
+            let entry = by_org.entry(org_id.clone()).or_default();
+            if let Some(cursor) = &sub.cursor {
+                entry.0 = entry.0.or_else(|| sse::parse_org_cursor(cursor, org_id));
+                entry.1 = entry
+                    .1
+                    .take()
+                    .or_else(|| sse::parse_msg_cursor(cursor, org_id));
             }
         }
     }
     by_org
         .into_iter()
-        .filter_map(|(org_id, initial_org_seq)| {
+        .filter_map(|(org_id, (initial_org, initial_live))| {
             let office_id = hq_by_org.get(&org_id)?.clone();
             Some(sse::OfficePollTarget {
                 org_id,
                 office_id,
                 auth: auth.clone(),
-                initial_org_seq,
+                initial_org,
+                initial_live,
             })
         })
         .collect()
@@ -164,6 +171,15 @@ impl ApiBackend for SessionApi {
             ["api", "v1", "instance", "tls"] if post => {
                 Route::EnableTls(self.caller_auth(request)?)
             }
+            ["api", "v1", "instance", "local-domain"] if get => {
+                Route::LocalDomainStatus(self.caller_auth(request)?)
+            }
+            ["api", "v1", "instance", "local-domain", "enable"] if post => {
+                Route::LocalDomainEnable(self.caller_auth(request)?)
+            }
+            ["api", "v1", "instance", "local-domain", "disable"] if post => {
+                Route::LocalDomainDisable(self.caller_auth(request)?)
+            }
             ["api", "v1", "session"] if get => Route::Session(self.caller_auth(request)?),
             ["api", "v1", "session", "sign-out"] if post => {
                 Route::SignOut(self.pair(request).map_err(|r| self.clear(r))?)
@@ -205,6 +221,9 @@ impl ApiBackend for SessionApi {
             | ["api", "v1", "instance"]
             | ["api", "v1", "instance", "auth", "enable"]
             | ["api", "v1", "instance", "tls"]
+            | ["api", "v1", "instance", "local-domain"]
+            | ["api", "v1", "instance", "local-domain", "enable"]
+            | ["api", "v1", "instance", "local-domain", "disable"]
             | ["api", "v1", "session", "sign-in"]
             | ["api", "v1", "links", "register"]
             | ["api", "v1", "links", "inspect"]
@@ -233,6 +252,21 @@ impl ApiBackend for SessionApi {
                 return instance_routes::prepare_auth_enable(peer, pair, bytes);
             }
             Route::EnableTls(caller) => return instance_routes::prepare_tls_enable(caller, bytes),
+            Route::LocalDomainStatus(caller) => {
+                empty().map(|()| Call::LocalDomainStatus(caller))?
+            }
+            Route::LocalDomainEnable(caller) => {
+                if !bytes.is_empty() {
+                    serde_json::from_slice::<EmptyBody>(bytes).map_err(|_| invalid())?;
+                }
+                Call::LocalDomainEnable(caller)
+            }
+            Route::LocalDomainDisable(caller) => {
+                if !bytes.is_empty() {
+                    serde_json::from_slice::<EmptyBody>(bytes).map_err(|_| invalid())?;
+                }
+                Call::LocalDomainDisable(caller)
+            }
             Route::Session(pair) => empty().map(|()| Call::Session(pair))?,
             Route::Organizations(pair) => empty().map(|()| Call::Organizations(pair))?,
             Route::OrgSnapshot(pair, org) => empty().map(|()| Call::OrgSnapshot(pair, org))?,
@@ -538,6 +572,15 @@ impl ApiBackend for SessionApi {
             }
             Call::EnableTls(caller, input) => {
                 instance_routes::execute_tls_enable(self, caller, input)
+            }
+            Call::LocalDomainStatus(caller) => {
+                instance_routes::execute_local_domain_status(self, caller)
+            }
+            Call::LocalDomainEnable(caller) => {
+                instance_routes::execute_local_domain_enable(self, caller)
+            }
+            Call::LocalDomainDisable(caller) => {
+                instance_routes::execute_local_domain_disable(self, caller)
             }
             Call::Account(call) => account_routes::execute(self, call),
             Call::OpenOrg(call) => open_routes::execute(self, call),

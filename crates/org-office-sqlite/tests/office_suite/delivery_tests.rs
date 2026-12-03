@@ -128,32 +128,29 @@ fn seed(engine: EngineChoice) -> Fx {
     let root = office.org_snapshot().unwrap().teams[0].id.clone();
 
     let mk_team = |name: &str| {
-        let id = next_uuid();
         office
             .submit_org(
                 &owner,
                 OrgCommand::TeamCreate(TeamCreateParams {
                     command_id: next_uuid(),
-                    team_id: id.clone(),
                     name: name.into(),
                     owner_team_id: Some(root.clone()),
                 }),
             )
             .unwrap()
-            .unwrap();
-        id
+            .unwrap()
+            .id
+            .unwrap()
     };
     let owning_team = mk_team("Platform");
     let outsider_team = mk_team("Finance");
 
     let mk_project = |name: &str, slug: &str, team_id: &str| {
-        let id = next_uuid();
         office
             .submit_org(
                 &owner,
                 OrgCommand::ProjectCreate(ProjectCreateParams {
                     command_id: next_uuid(),
-                    project_id: id.clone(),
                     name: name.into(),
                     key: None,
                     description: None,
@@ -164,14 +161,14 @@ fn seed(engine: EngineChoice) -> Fx {
                     integration_branch: None,
                     slug: Some(slug.into()),
                     owner_team_id: Some(team_id.into()),
-                    create_team_id: None,
                     parent_team_id: None,
                     contributing_team_ids: vec![],
                 }),
             )
             .unwrap()
-            .unwrap();
-        id
+            .unwrap()
+            .id
+            .unwrap()
     };
     let project = mk_project("Checkout", "checkout", &owning_team);
     let other_project = mk_project("Billing", "billing", &outsider_team);
@@ -193,13 +190,11 @@ fn seed(engine: EngineChoice) -> Fx {
         "main".into(),
     ));
 
-    let person = next_uuid();
-    office
+    let person = office
         .submit_org(
             &owner,
             OrgCommand::MemberAddPerson(MemberAddPersonParams {
                 command_id: next_uuid(),
-                member_id: person.clone(),
                 name: "Ada".into(),
                 handle: Some("ada".into()),
                 home_team_id: Some(outsider_team.clone()),
@@ -207,6 +202,8 @@ fn seed(engine: EngineChoice) -> Fx {
             }),
         )
         .unwrap()
+        .unwrap()
+        .id
         .unwrap();
 
     let hire = |team_id: &str, handle: &str| {

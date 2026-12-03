@@ -2,15 +2,23 @@
 
 mod resume;
 
-use std::{any::Any, collections::BTreeMap};
+use std::{
+    any::Any,
+    collections::{BTreeMap, BTreeSet},
+};
 
+use org_proto::msg::{MessageHeader, MessageLifecycleState, KIND_DELIVERY_FAILED, OFFICE_SENDER};
 use org_store::{
     testkit::{FamilyTable, MemorySnapshot, MemoryTx},
     EngineError, Id,
 };
 
 use super::{
-    ports::{BoundMessageFile, MessagingRead, MessagingWrite},
+    ports::{
+        compare_snoozed, BoundMessageFile, ChannelOrigin, ChannelWatchQuery, ConversationActivity,
+        ConversationMessageFilter, InboxDelivery, InboxQuery, MailboxMessage, MessagePosition,
+        MessagingRead, MessagingWrite, SequencedMessage, ThreadActivity,
+    },
     records::{
         ConversationPreferenceRecord, ConversationReadMarkerRecord, ConversationRecord,
         MessageReactionRecord, MessageRecord, ParticipantAnswerFile, RecipientStateRecord,
@@ -30,6 +38,354 @@ pub struct MessagingTables {
 }
 
 impl MessagingTables {
+    fn first_recipient(&self, message_id: &str) -> Option<&RecipientStateRecord> {
+        self.recipient_states
+            .values()
+            .find(|state| state.message_id == message_id)
+    }
+
+    fn mailbox_message(&self, message_id: &str) -> Option<MailboxMessage> {
+        let (seq, message) = self.messages.get(message_id)?;
+        Some(MailboxMessage {
+            message: message.clone(),
+            first_recipient: self.first_recipient(message_id).cloned(),
+            local_seq: *seq,
+        })
+    }
+
+    fn mailbox_reply_for_ask(&self, message_id: &str, responder: &str) -> Option<MailboxMessage> {
+        let (_, ask) = self.messages.get(message_id)?;
+        let asker = ask
+            .sender_employee_id
+            .as_ref()
+            .map_or(OFFICE_SENDER, Id::as_str);
+        let (_, reply) = self
+            .messages
+            .values()
+            .filter(|(_, msg)| {
+                let sender = msg
+                    .sender_employee_id
+                    .as_ref()
+                    .map_or(OFFICE_SENDER, Id::as_str);
+                msg.reply_to_message_id.as_deref() == Some(message_id)
+                    && (sender == responder
+                        || sender == OFFICE_SENDER && msg.kind == KIND_DELIVERY_FAILED)
+                    && self
+                        .first_recipient(&msg.id)
+                        .is_some_and(|state| state.employee_id.as_str() == asker)
+            })
+            .min_by(|(seq_a, a), (seq_b, b)| {
+                (seq_a, &a.created_at, &a.id).cmp(&(seq_b, &b.created_at, &b.id))
+            })?;
+        self.mailbox_message(&reply.id)
+    }
+
+    fn active_deliveries(&self, employee_id: &Id) -> impl Iterator<Item = InboxDelivery> + '_ {
+        let employee_id = employee_id.clone();
+        self.recipient_states
+            .values()
+            .filter(move |s| {
+                s.employee_id == employee_id
+                    && matches!(
+                        s.state,
+                        MessageLifecycleState::Unread | MessageLifecycleState::Snoozed
+                    )
+            })
+            .filter_map(|state| {
+                let (seq, msg) = self.messages.get(&state.message_id)?;
+                Some(InboxDelivery {
+                    delivery: state.clone(),
+                    message: msg.clone(),
+                    local_seq: *seq,
+                })
+            })
+    }
+
+    fn peek_unread(
+        &self,
+        employee_id: &Id,
+        from: Option<&str>,
+        urgent_only: bool,
+        now_utc: &str,
+    ) -> super::ports::UnreadPeek {
+        use org_proto::msg::{is_urgent, OFFICE_SENDER};
+
+        let mut rows: Vec<_> = self
+            .active_deliveries(employee_id)
+            .filter(|row| {
+                let sender = row
+                    .message
+                    .sender_employee_id
+                    .as_ref()
+                    .map(Id::as_str)
+                    .unwrap_or(OFFICE_SENDER);
+                row.delivery.state == MessageLifecycleState::Unread
+                    && from.is_none_or(|f| f == sender)
+                    && (!urgent_only || is_urgent(&row.message.kind, row.message.priority))
+            })
+            .collect();
+        rows.sort_by(|a, b| {
+            (a.delivery.origin_sequence, &a.message.id)
+                .cmp(&(b.delivery.origin_sequence, &b.message.id))
+        });
+        let now_ms = crate::time::parse_rfc3339_ms(now_utc);
+        let mut result = super::ports::UnreadPeek::default();
+        for row in rows {
+            let expired = !row.delivery.expired_waiting_person
+                && row.message.expires_at.as_deref().is_some_and(|at| {
+                    let skew = (row.message.ttl_ms.unwrap_or(0) / 4).min(2_000);
+                    match (crate::time::parse_rfc3339_ms(at), now_ms) {
+                        (Some(at), Some(now)) => now >= at.saturating_add(skew),
+                        _ => true,
+                    }
+                });
+            if expired {
+                if result.expired_ids.len() < 100 {
+                    result.expired_ids.push(row.message.id);
+                }
+            } else if result.current.is_none() {
+                result.current = Some(row);
+            }
+        }
+        result
+    }
+
+    fn mailbox_headers(&self, query: super::ports::MailboxHeaderQuery<'_>) -> Vec<MessageHeader> {
+        let mut first_states = BTreeMap::new();
+        for state in self
+            .recipient_states
+            .values()
+            .filter(|s| query.inbox.is_none_or(|id| *id == s.employee_id))
+        {
+            first_states
+                .entry(state.message_id.as_str())
+                .or_insert(state);
+        }
+        let mut headers = Vec::new();
+        for (seq, message) in self.messages.values() {
+            let state = first_states.get(message.id.as_str()).copied();
+            if query.inbox.is_some() && state.is_none() {
+                continue;
+            }
+            let header = super::features::to_wire_header(message, state, *seq);
+            let matches_scope = if query.inbox.is_some() {
+                query
+                    .sender
+                    .is_none_or(|sender| header.from_member_id == sender)
+            } else {
+                query.participant.is_none_or(|p| {
+                    header.from_member_id == p.as_str() || header.to_member_id == p.as_str()
+                })
+            };
+            if matches_scope
+                && (!query.unread_only || header.state == MessageLifecycleState::Unread)
+                && (query.include_snoozed || header.state != MessageLifecycleState::Snoozed)
+                && query
+                    .thread_id
+                    .is_none_or(|thread| header.thread_id == thread)
+                && query.cursor.is_none_or(|cursor| header.local_seq < cursor)
+            {
+                headers.push(header);
+            }
+        }
+        headers.sort_by(|a, b| (b.local_seq, &b.id).cmp(&(a.local_seq, &a.id)));
+        headers.truncate(query.limit);
+        headers
+    }
+
+    fn channel_origins(&self, conversation_id: &Id) -> Vec<ChannelOrigin> {
+        let mut heads = BTreeMap::new();
+        for (_, m) in self
+            .messages
+            .values()
+            .filter(|(_, m)| m.conversation_id == *conversation_id)
+        {
+            let head = heads
+                .entry((&m.origin_office_id, &m.origin_incarnation))
+                .or_insert(0);
+            *head = (*head).max(m.origin_sequence);
+        }
+        heads
+            .into_iter()
+            .map(|((office, incarnation), sequence)| ChannelOrigin {
+                office_id: office.clone(),
+                incarnation: incarnation.clone(),
+                sequence,
+            })
+            .collect()
+    }
+
+    fn channel_watch_messages(
+        &self,
+        conversation_id: &Id,
+        query: ChannelWatchQuery<'_>,
+    ) -> Vec<MessageRecord> {
+        let mut context = Vec::new();
+        let mut pending: BTreeMap<(&Id, &str), Vec<&MessageRecord>> = BTreeMap::new();
+        for (_, m) in self
+            .messages
+            .values()
+            .filter(|(_, m)| m.conversation_id == *conversation_id)
+        {
+            if m.thread_root_id.is_some() && !m.also_in_channel {
+                continue;
+            }
+            let key = format!("{}:{}", m.origin_office_id, m.origin_incarnation);
+            if m.origin_sequence <= query.watermarks.get(&key).copied().unwrap_or_default() {
+                context.push(m);
+            } else if !query.open_questions.contains(&m.id.as_str()) {
+                pending
+                    .entry((&m.origin_office_id, &m.origin_incarnation))
+                    .or_default()
+                    .push(m);
+            }
+        }
+        if pending.is_empty() || query.per_origin_limit == 0 || query.pending_limit == Some(0) {
+            return Vec::new();
+        }
+        context.sort_by(|a, b| (&b.created_at, &b.id).cmp(&(&a.created_at, &a.id)));
+        context.truncate(query.context_limit);
+        let prefixes: Vec<_> = pending
+            .into_values()
+            .map(|mut rows| {
+                rows.sort_by_key(|m| (m.origin_sequence, m.id.as_str()));
+                rows.truncate(query.per_origin_limit);
+                rows
+            })
+            .collect();
+        let counts = match query.pending_limit {
+            Some(limit) => super::ports::channel_pending_counts(&prefixes, limit, |a, b| {
+                (&a.created_at, &a.origin_office_id, a.origin_sequence, &a.id).cmp(&(
+                    &b.created_at,
+                    &b.origin_office_id,
+                    b.origin_sequence,
+                    &b.id,
+                ))
+            }),
+            None => prefixes.iter().map(Vec::len).collect(),
+        };
+        for (rows, count) in prefixes.into_iter().zip(counts) {
+            context.extend(rows.into_iter().take(count));
+        }
+        context.into_iter().cloned().collect()
+    }
+
+    fn inbox_page(&self, employee_id: &Id, query: InboxQuery<'_>) -> Vec<InboxDelivery> {
+        let snoozed = query.state == Some(MessageLifecycleState::Snoozed);
+        let mut rows: Vec<_> =
+            self.recipient_states
+                .values()
+                .filter(|state| {
+                    state.employee_id == *employee_id
+                        && query.state.is_none_or(|s| state.state == s)
+                        && query.because.is_none_or(|b| state.delivered_because == b)
+                })
+                .filter_map(|state| {
+                    let (local_seq, message) = self.messages.get(&state.message_id)?;
+                    let matches =
+                        query.sender.is_none_or(|sender| {
+                            message.sender_employee_id.as_ref() == Some(sender)
+                        }) && query.thread_id.is_none_or(|thread| {
+                            message.thread_root_id.as_deref().unwrap_or(&message.id) == thread
+                        }) && (snoozed || query.cursor.is_none_or(|before| *local_seq < before))
+                            && super::files::admits(query.attachments, &message.attachments);
+                    matches.then_some((state, local_seq, message))
+                })
+                .map(|(state, seq, msg)| InboxDelivery {
+                    delivery: state.clone(),
+                    message: msg.clone(),
+                    local_seq: *seq,
+                })
+                .collect();
+        let offset = if snoozed {
+            rows.sort_by(compare_snoozed);
+            usize::try_from(query.cursor.unwrap_or(0)).unwrap_or(usize::MAX)
+        } else {
+            rows.sort_by(|a, b| (b.local_seq, &b.message.id).cmp(&(a.local_seq, &a.message.id)));
+            0
+        };
+        rows.into_iter().skip(offset).take(query.limit).collect()
+    }
+
+    fn matching_messages<'a>(
+        &'a self,
+        conversation_id: &'a Id,
+        filter: ConversationMessageFilter<'a>,
+    ) -> impl Iterator<Item = &'a (u64, MessageRecord)> {
+        self.messages.values().filter(move |(seq, msg)| {
+            let thread_id = msg.thread_root_id.as_deref().unwrap_or(&msg.id);
+            msg.conversation_id == *conversation_id
+                && filter.thread_id.is_none_or(|id| thread_id == id)
+                && (!filter.top_level_only || thread_id == msg.id || msg.also_in_channel)
+                && filter
+                    .skip_sender
+                    .is_none_or(|sender| msg.sender_employee_id.as_ref() != Some(sender))
+                && filter
+                    .after_time
+                    .is_none_or(|after| msg.created_at.as_str() > after)
+                && filter.after_position.is_none_or(|after| {
+                    (&msg.created_at, *seq, &msg.id)
+                        > (&after.created_at, after.local_seq, &after.id)
+                })
+                && filter.before_sequence.is_none_or(|before| *seq < before)
+                && super::files::admits(filter.attachments, &msg.attachments)
+        })
+    }
+
+    fn conversation_activity(&self, conversation_id: &Id, viewer: &Id) -> ConversationActivity {
+        let marker = self
+            .read_markers
+            .get(&(conversation_id.clone(), viewer.clone()));
+        let position = |local_seq, msg: &MessageRecord| MessagePosition {
+            created_at: msg.created_at.clone(),
+            local_seq,
+            id: msg.id.clone(),
+        };
+        let anchor = marker
+            .and_then(|m| m.last_read_message_id.as_ref())
+            .and_then(|id| self.messages.get(id))
+            .filter(|(_, m)| m.conversation_id == *conversation_id)
+            .map(|(seq, m)| position(*seq, m));
+        let deadline = marker.and_then(|m| m.read_at.as_ref());
+        let mut latest = None::<MessagePosition>;
+        let mut new_message_count = 0;
+        for (seq, msg) in self
+            .messages
+            .values()
+            .filter(|(_, m)| m.conversation_id == *conversation_id)
+        {
+            let key = position(*seq, msg);
+            let is_new = match &anchor {
+                Some(anchor) => &key > anchor,
+                None => deadline.is_none_or(|at| &key.created_at > at),
+            };
+            if is_new && msg.sender_employee_id.as_ref() != Some(viewer) {
+                new_message_count += 1;
+            }
+            if latest.as_ref().is_none_or(|old| &key > old) {
+                latest = Some(key);
+            }
+        }
+        let unread_count = self
+            .recipient_states
+            .values()
+            .filter(|state| {
+                state.conversation_id == *conversation_id
+                    && state.employee_id == *viewer
+                    && state.state == MessageLifecycleState::Unread
+            })
+            .count() as u64;
+        let (last_message_id, last_message_at) = latest.map(|p| (p.id, p.created_at)).unzip();
+        ConversationActivity {
+            unread_count,
+            new_message_count,
+            last_read_message_id: marker.and_then(|m| m.last_read_message_id.clone()),
+            last_read_at: deadline.cloned(),
+            last_message_id,
+            last_message_at,
+        }
+    }
+
     fn message_file(&self, attachment_id: &str) -> Option<BoundMessageFile> {
         let on_message = self.messages.values().find_map(|(_, m)| {
             let file = m.attachments.iter().find(|a| a.id == attachment_id)?;
@@ -135,12 +491,205 @@ macro_rules! memory_messaging_read {
                 read(self.table(), |t| t.conversations.get(id).cloned())
             }
 
-            fn conversations(&self) -> Result<Vec<ConversationRecord>, EngineError> {
-                read(self.table(), |t| t.conversations.values().cloned().collect())
+            fn conversation_catalog(&self, include_children: bool) -> Result<Vec<ConversationRecord>, EngineError> {
+                read(self.table(), |t| t.conversations.values().map(|record| {
+                    let mut row = record.clone();
+                    if !include_children {
+                        row.memberships.clear();
+                        row.pins.clear();
+                    }
+                    row
+                }).collect())
             }
 
-            fn message(&self, id: &str) -> Result<Option<MessageRecord>, EngineError> {
-                read(self.table(), |t| t.messages.get(id).map(|(_, m)| m.clone()))
+            fn active_conversation_memberships(&self, employee: &Id) -> Result<BTreeSet<Id>, EngineError> {
+                read(self.table(), |t| t.conversations.values()
+                    .filter(|conv| super::auto_channels::active_member(conv, employee))
+                    .map(|conv| conv.id.clone())
+                    .collect())
+            }
+
+            fn load_conversation_children(&self, conversations: &mut [ConversationRecord]) -> Result<(), EngineError> {
+                read(self.table(), |t| {
+                    for conversation in conversations {
+                        if let Some(stored) = t.conversations.get(&conversation.id) {
+                            conversation.memberships.clone_from(&stored.memberships);
+                            conversation.pins.clone_from(&stored.pins);
+                        }
+                    }
+                })
+            }
+
+            fn conversation_activity(
+                &self,
+                conversation_ids: &[Id],
+                viewer: &Id,
+            ) -> Result<BTreeMap<Id, ConversationActivity>, EngineError> {
+                read(self.table(), |t| conversation_ids.iter()
+                    .map(|id| (id.clone(), t.conversation_activity(id, viewer)))
+                    .collect())
+            }
+
+            fn message_with_local_seq(
+                &self, id: &str,
+            ) -> Result<Option<(MessageRecord, Option<u64>)>, EngineError> {
+                read(self.table(), |t| t.messages.get(id).map(|(seq, m)| (m.clone(), Some(*seq))))
+            }
+
+            fn message_conversation(&self, message_id: &str) -> Result<Option<Id>, EngineError> {
+                read(self.table(), |t| t.messages.get(message_id).map(|(_, m)| m.conversation_id.clone()))
+            }
+
+            fn conversation_message_page(
+                &self,
+                conversation_id: &Id,
+                filter: ConversationMessageFilter<'_>,
+                newest: bool,
+                limit: usize,
+            ) -> Result<Vec<SequencedMessage>, EngineError> {
+                read(self.table(), |t| {
+                    let mut rows: Vec<_> = t.matching_messages(conversation_id, filter).collect();
+                    rows.sort_by(|(seq_a, a), (seq_b, b)| {
+                        (&a.created_at, seq_a, &a.id).cmp(&(&b.created_at, seq_b, &b.id))
+                    });
+                    let start = if newest { rows.len().saturating_sub(limit) } else { 0 };
+                    rows.into_iter().skip(start).take(limit).map(|(seq, msg)| SequencedMessage {
+                        message: msg.clone(),
+                        local_seq: *seq,
+                    }).collect()
+                })
+            }
+
+            fn count_conversation_messages(
+                &self,
+                conversation_id: &Id,
+                filter: ConversationMessageFilter<'_>,
+            ) -> Result<u64, EngineError> {
+                read(self.table(), |t| t.matching_messages(conversation_id, filter).count() as u64)
+            }
+
+            fn inbox_page(&self, employee_id: &Id, query: InboxQuery<'_>) -> Result<Vec<InboxDelivery>, EngineError> {
+                read(self.table(), |t| t.inbox_page(employee_id, query))
+            }
+
+            fn snoozed_inbox_order(&self, employee_id: &Id, query: InboxQuery<'_>) -> Result<Vec<String>, EngineError> {
+                let all = InboxQuery {
+                    state: Some(MessageLifecycleState::Snoozed), cursor: None, limit: usize::MAX, ..query
+                };
+                read(self.table(), |t| {
+                    t.inbox_page(employee_id, all).into_iter().map(|row| row.message.id).collect()
+                })
+            }
+
+            fn owner_inbox_page(&self, owner: &Id, limit: usize) -> Result<Vec<InboxDelivery>, EngineError> {
+                let candidates = self.inbox_page(owner, InboxQuery {
+                    state: None, because: None, sender: None, thread_id: None, attachments: Default::default(),
+                    cursor: None, limit: usize::MAX,
+                })?;
+                Ok(candidates.into_iter().filter(|row| {
+                    let state = row.delivery.state;
+                    if super::ask_card::parse_ask_card(&row.message).is_some() {
+                        matches!(state, MessageLifecycleState::Unread | MessageLifecycleState::Read)
+                            && super::ask_card::is_open_ask_card(self, &row.message)
+                    } else {
+                        state == MessageLifecycleState::Unread
+                    }
+                }).take(limit).collect())
+            }
+
+            fn mailbox_headers(&self, query: super::ports::MailboxHeaderQuery<'_>) -> Result<Vec<MessageHeader>, EngineError> {
+                read(self.table(), |t| t.mailbox_headers(query))
+            }
+
+            fn mailbox_message(&self, message_id: &str) -> Result<Option<MailboxMessage>, EngineError> {
+                read(self.table(), |t| t.mailbox_message(message_id))
+            }
+
+            fn mailbox_reply_for_ask(&self, message_id: &str, responder: &str) -> Result<Option<MailboxMessage>, EngineError> {
+                read(self.table(), |t| t.mailbox_reply_for_ask(message_id, responder))
+            }
+
+            fn message_position(
+                &self,
+                conversation_id: &Id,
+                message_id: Option<&str>,
+            ) -> Result<Option<MessagePosition>, EngineError> {
+                read(self.table(), |t| {
+                    let found = match message_id {
+                        Some(mid) => t.messages.get(mid).filter(|(_, m)| m.conversation_id == *conversation_id),
+                        None => t.messages.values()
+                            .filter(|(_, m)| m.conversation_id == *conversation_id)
+                            .max_by(|(seq_a, a), (seq_b, b)| {
+                                (&a.created_at, seq_a, &a.id).cmp(&(&b.created_at, seq_b, &b.id))
+                            }),
+                    };
+                    found.map(|(seq, m)| MessagePosition {
+                        created_at: m.created_at.clone(),
+                        local_seq: *seq,
+                        id: m.id.clone(),
+                    })
+                })
+            }
+
+            fn thread_authors(&self, conversation_id: &Id, root_id: &str) -> Result<Vec<Id>, EngineError> {
+                read(self.table(), |t| t.messages.values()
+                    .map(|(_, m)| m)
+                    .filter(|m| m.conversation_id == *conversation_id
+                        && (m.id == root_id || m.thread_root_id.as_deref() == Some(root_id)))
+                    .filter_map(|m| m.sender_employee_id.clone())
+                    .collect::<BTreeSet<_>>()
+                    .into_iter()
+                    .collect())
+            }
+
+            fn thread_activity(
+                &self,
+                conversation_id: &Id,
+                roots: &[&str],
+            ) -> Result<BTreeMap<String, ThreadActivity>, EngineError> {
+                read(self.table(), |t| {
+                    let mut activity = BTreeMap::new();
+                    for (_, msg) in t.messages.values().filter(|(_, m)| m.conversation_id == *conversation_id) {
+                        let Some(root) = msg.thread_root_id.as_deref() else { continue };
+                        if root == msg.id || !roots.contains(&root) {
+                            continue;
+                        }
+                        let thread = activity.entry(root.to_owned()).or_insert_with(|| ThreadActivity {
+                            reply_count: 0,
+                            latest_reply_at: msg.created_at.clone(),
+                        });
+                        thread.reply_count += 1;
+                        if msg.created_at > thread.latest_reply_at {
+                            thread.latest_reply_at.clone_from(&msg.created_at);
+                        }
+                    }
+                    activity
+                })
+            }
+
+            fn chat_message_details(
+                &self,
+                message_ids: &[&str],
+            ) -> Result<BTreeMap<String, super::ports::ChatMessageDetails>, EngineError> {
+                message_ids.iter().map(|id| Ok((
+                    (*id).to_owned(),
+                    super::ports::ChatMessageDetails {
+                        reactions: self.reactions_for_message(id)?,
+                        answer: self.answer_for_message(id)?,
+                    },
+                ))).collect()
+            }
+
+            fn channel_origins(&self, conversation_id: &Id) -> Result<Vec<ChannelOrigin>, EngineError> {
+                read(self.table(), |t| t.channel_origins(conversation_id))
+            }
+
+            fn channel_watch_messages(
+                &self,
+                conversation_id: &Id,
+                query: ChannelWatchQuery<'_>,
+            ) -> Result<Vec<MessageRecord>, EngineError> {
+                read(self.table(), |t| t.channel_watch_messages(conversation_id, query))
             }
 
             fn messages_in_conversation(
@@ -172,6 +721,14 @@ macro_rules! memory_messaging_read {
                 })
             }
 
+            fn has_reply_kind(&self, message_id: &str, kind: &str) -> Result<bool, EngineError> {
+                read(self.table(), |t| {
+                    t.messages.values().any(|(_, msg)| {
+                        msg.kind == kind && msg.reply_to_message_id.as_deref() == Some(message_id)
+                    })
+                })
+            }
+
             fn recipient_state(
                 &self,
                 message_id: &str,
@@ -197,8 +754,88 @@ macro_rules! memory_messaging_read {
                 })
             }
 
-            fn all_recipient_states(&self) -> Result<Vec<RecipientStateRecord>, EngineError> {
-                read(self.table(), |t| t.recipient_states.values().cloned().collect())
+            fn recipient_states_for_participant(
+                &self,
+                conversation_id: &Id,
+                employee_id: &Id,
+            ) -> Result<Vec<RecipientStateRecord>, EngineError> {
+                read(self.table(), |t| t.recipient_states.values()
+                    .filter(|s| s.employee_id == *employee_id && s.conversation_id == *conversation_id)
+                    .cloned()
+                    .collect())
+            }
+
+
+            fn recipient_states_for_message(
+                &self,
+                message_id: &str,
+            ) -> Result<Vec<RecipientStateRecord>, EngineError> {
+                read(self.table(), |t| {
+                    t.recipient_states.values().filter(|state| {
+                        state.message_id == message_id
+                    }).cloned().collect()
+                })
+            }
+
+            fn snoozed_recipient_states(&self) -> Result<Vec<RecipientStateRecord>, EngineError> {
+                read(self.table(), |t| {
+                    t.recipient_states.values().filter(|state| {
+                        state.state == MessageLifecycleState::Snoozed && state.snoozed_until.is_some()
+                    }).cloned().collect()
+                })
+            }
+
+            fn claimable_delivery(
+                &self,
+                employee_id: &Id,
+                message_id: Option<&str>,
+            ) -> Result<Option<InboxDelivery>, EngineError> {
+                read(self.table(), |t| {
+                    let delivery = if let Some(id) = message_id {
+                        t.recipient_states.get(&(id.to_owned(), employee_id.clone()))?
+                    } else {
+                        t.recipient_states.values()
+                            .filter(|s| s.employee_id == *employee_id && s.state == MessageLifecycleState::Unread)
+                            .min_by(|a, b| (a.origin_sequence, &a.message_id).cmp(&(b.origin_sequence, &b.message_id)))?
+                    };
+                    let (seq, message) = t.messages.get(&delivery.message_id)?;
+                    Some(InboxDelivery { delivery: delivery.clone(), message: message.clone(), local_seq: *seq })
+                })
+            }
+
+            fn visit_notification_deliveries(
+                &self,
+                employee_id: &Id,
+                snoozes: super::ports::SnoozeWakeQuery,
+                urgent_only: bool,
+                sweep_before_utc: &str,
+                visit: &mut dyn FnMut(InboxDelivery),
+            ) -> Result<(), EngineError> {
+                read(self.table(), |t| {
+                    t.active_deliveries(employee_id)
+                        .filter(|row| {
+                            let st = &row.delivery;
+                            if st.state == MessageLifecycleState::Unread {
+                                org_proto::msg::is_urgent(&row.message.kind, row.message.priority)
+                                    || (!urgent_only && (snoozes.after_task
+                                        || (st.triaged_at.is_none()
+                                            && row.message.created_at.as_str() < sweep_before_utc)))
+                            } else {
+                                snoozes.reason(st.snoozed_until.as_deref(), st.snooze_after_task).is_some()
+                            }
+                        })
+                        .for_each(visit)
+                })
+            }
+
+            fn peek_unread(
+                &self,
+                employee_id: &Id,
+                from: Option<&str>,
+                urgent_only: bool,
+                now_utc: &str,
+            ) -> Result<super::ports::UnreadPeek, EngineError> {
+                read(self.table(), |t| t.peek_unread(employee_id, from, urgent_only, now_utc))
             }
 
             fn read_marker(

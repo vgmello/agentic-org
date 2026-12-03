@@ -127,15 +127,18 @@ impl Files {
     /// unfinished publication are skipped; anything that is not a file or a directory is
     /// an error.
     pub fn walk(&self, prefix: &DurablePath) -> Result<Vec<DurablePath>, FilesError> {
-        self.walk_excluding(prefix, &[])
+        self.walk_excluding(prefix, &[], None)
     }
 
     /// Like [`Self::walk`], but skips any path matching or under `excluded` BEFORE descending
-    /// into directories or reading files (`TASK-97`).
+    /// into directories or reading files (`TASK-97`). With `strays`, a dot-named file or
+    /// directory whose name no durable path can hold is collected as (parent, name) instead of
+    /// failing the walk; a directory is not descended. Links and other kinds still fail.
     pub fn walk_excluding(
         &self,
         prefix: &DurablePath,
         excluded: &[DurablePath],
+        strays: Option<&mut Vec<(DurablePath, String)>>,
     ) -> Result<Vec<DurablePath>, FilesError> {
         if is_excluded(prefix, excluded) {
             return Ok(Vec::new());
@@ -150,7 +153,9 @@ impl Files {
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(found),
             Err(e) => return Err(FilesError::io(&start, "open", &e)),
             Ok(meta) if meta.is_file() => found.push(prefix.clone()),
-            Ok(meta) if meta.is_dir() => self.walk_into(&start, prefix, excluded, &mut found)?,
+            Ok(meta) if meta.is_dir() => {
+                self.walk_into(&start, prefix, excluded, strays, &mut found)?
+            }
             Ok(_) => return Err(not_a_record(&start)),
         }
         found.sort();
@@ -162,6 +167,7 @@ impl Files {
         directory: &Path,
         prefix: &DurablePath,
         excluded: &[DurablePath],
+        mut strays: Option<&mut Vec<(DurablePath, String)>>,
         found: &mut Vec<DurablePath>,
     ) -> Result<(), FilesError> {
         let entries = fs::read_dir(directory).map_err(|e| FilesError::io(directory, "list", &e))?;
@@ -178,12 +184,20 @@ impl Files {
             if kind.is_file() && name.starts_with(TEMP_PREFIX) {
                 continue;
             }
-            let path = prefix.join(name).map_err(|_| not_a_record(&full))?;
+            let Ok(path) = prefix.join(name) else {
+                match strays.as_deref_mut() {
+                    Some(strays) if name.starts_with('.') && (kind.is_file() || kind.is_dir()) => {
+                        strays.push((prefix.clone(), name.to_owned()));
+                        continue;
+                    }
+                    _ => return Err(not_a_record(&full)),
+                }
+            };
             if is_excluded(&path, excluded) {
                 continue;
             }
             if kind.is_dir() {
-                self.walk_into(&full, &path, excluded, found)?;
+                self.walk_into(&full, &path, excluded, strays.as_deref_mut(), found)?;
             } else if kind.is_file() {
                 found.push(path);
             } else {

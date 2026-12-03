@@ -109,6 +109,12 @@ impl SessionManager {
         turn_override: &crate::router::TurnModelOverride,
     ) -> Result<StartReservation, ApiError> {
         let emp_id = employee.id.as_str();
+        // An imported conversation opens a fresh session, never a warm or resumed one (`TASK-391`).
+        let control = if self.store.has_carryover(emp_id) {
+            WarmReuseControl::ForceFresh
+        } else {
+            control
+        };
         // Load the lease cache now, so the check under the registry lock below never misses it.
         let _ = self.external_lease(emp_id);
         for _ in 0..MAX_WARM_REVALIDATIONS {
@@ -183,7 +189,11 @@ impl SessionManager {
         emp_id: &str,
         partition: Option<&PartitionKey>,
     ) -> Option<PartitionTurn> {
-        partition.map(|key| self.partitions.begin_turn(emp_id, key))
+        let turn = self.partitions.begin_turn(emp_id, partition?);
+        if turn.rotated {
+            let _ = self.store.take_resumable_session(emp_id, turn.key.as_str());
+        }
+        Some(turn)
     }
 
     fn snapshot_warm_handle(&self, emp_id: &str) -> Result<Option<WarmHandleSnapshot>, ApiError> {
@@ -328,12 +338,23 @@ impl SessionManager {
         params: &MemberSessionStartParams,
         objective: String,
         attachment_ids: Vec<String>,
-        opts: LaunchRouteOpts<'_>,
+        mut opts: LaunchRouteOpts<'_>,
     ) -> Result<PreparedSessionLaunch, ApiError> {
-        let objective = self.prepend_watch_notices(employee.id.as_str(), objective);
+        let emp_id = employee.id.as_str();
+        let mut objective = self.prepend_watch_notices(emp_id, objective);
+        let carryover = self.carryover_objective(emp_id, &objective)?;
+        if let Some(opening) = carryover.as_ref() {
+            objective.clone_from(opening);
+            opts.resume_runtime_session_id = None;
+            opts.force_fresh = true;
+        }
         let planned = self.plan_session_launch(employee, params, opts)?;
         let objective = prepend_fallback_notice(planned.fallback_notice.as_deref(), objective);
-        self.issue_and_spawn_launch(objective, attachment_ids, planned)
+        let mut prepared = self.issue_and_spawn_launch(objective, attachment_ids, planned)?;
+        // The pump deletes it once the opening turn is fully written to the runtime, so a
+        // refused start or a failed write keeps it for the next session.
+        prepared.carryover = carryover.is_some();
+        Ok(prepared)
     }
 
     pub(super) fn plan_session_launch(
@@ -361,6 +382,14 @@ impl SessionManager {
                 is_failover_switch: opts.is_failover_switch,
                 excluded_connections: &opts.excluded_connections,
                 turn_override: Some(&opts.turn_override),
+            })
+            .inspect_err(|_| {
+                org_observability::emit(
+                    org_observability::Event::AdmissionRefused,
+                    emp_id,
+                    None,
+                    "route_refused",
+                );
             })?;
         let mut permit_guard = PermitGuard::new(
             &self.office,
@@ -372,6 +401,7 @@ impl SessionManager {
             .runtimes
             .resolve_binary(admitted.adapter.as_ref(), None)
             .map_err(|_| ApiError::new(ErrorCode::Unavailable, "agent runtime is unavailable"))?;
+        super::runtime_version::ensure_tested_runtime_version(admitted.adapter.as_ref(), &binary)?;
         let sandbox_plan = self.sandbox_runner.prepare_launch(&SandboxPrepareContext {
             office: &self.office,
             office_socket: &self.config.office_socket,
@@ -450,10 +480,9 @@ impl SessionManager {
             PermitGuard::new(&self.office, self.config.hq_permits.as_deref(), permit);
         // The run acts for the caller of the partition it was launched for, named on this very
         // launch, and for nobody when it has none (`TASK-80.1`).
-        let acting_for = partition.as_ref().and_then(PartitionKey::caller_id);
         let binding = self
             .bindings
-            .issue(&emp_id, &run_id, &session_id, 0, acting_for)
+            .issue(&emp_id, &run_id, &session_id, 0, partition.as_ref())
             .map_err(|_| ApiError::new(ErrorCode::Unavailable, "could not mint session token"))?;
         let binding_file = runtime_dir.join(format!("session-binding-{run_id}.v1"));
         let mut binding_guard = BindingGuard::new(&self.bindings, &emp_id, &run_id, &binding_file);
@@ -525,6 +554,7 @@ impl SessionManager {
         drop(binding_guard);
 
         Ok(PreparedSessionLaunch {
+            carryover: false,
             emp_id,
             run_id,
             session_id,
@@ -627,6 +657,8 @@ impl SessionManager {
                     consecutive_stalls: persisted_stalls,
                     stall_locked: false,
                     recovery_required: false,
+                    wakes: Vec::new(),
+                    recovery_reason: None,
                     active: true,
                     updated_at: rfc3339_now(),
                 };

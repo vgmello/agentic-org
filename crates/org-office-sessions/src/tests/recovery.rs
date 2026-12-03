@@ -25,6 +25,8 @@ fn recovery_handles_clean_resume_unprovable_exit_resume_cap_and_stall_lock() {
         consecutive_stalls: 0,
         stall_locked: false,
         recovery_required: false,
+        wakes: Vec::new(),
+        recovery_reason: None,
         active: true,
         updated_at: "2026-11-21T00:00:00.000Z".into(),
     };
@@ -142,6 +144,8 @@ fn recovery_reports_locked_or_recovery_required_on_subsequent_restarts() {
         consecutive_stalls: 3,
         stall_locked: true,
         recovery_required: false,
+        wakes: Vec::new(),
+        recovery_reason: None,
         active: false,
         updated_at: "2026-11-21T00:00:00.000Z".into(),
     };
@@ -157,6 +161,49 @@ fn recovery_reports_locked_or_recovery_required_on_subsequent_restarts() {
         a,
         RecoveryAction::RecoveryRequired { employee_id, .. } if employee_id == "emp-locked"
     )));
+}
+
+#[test]
+fn a_failover_blocked_after_side_effects_stays_recovery_required_after_a_proven_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = SessionStore::new(dir.path(), "office-1");
+    let turn = ActiveTurnRecord {
+        version: 1,
+        employee_id: "emp-failover".into(),
+        run_id: "run-f".into(),
+        session_id: "sess-f".into(),
+        runtime_session_id: None,
+        mark: "m-f".into(),
+        pid: Some(22222),
+        pgid: Some(22222),
+        started_identity: Some("1:1".into()),
+        boot_identity: Some("boot-1".into()),
+        objective: "Side effects".into(),
+        attachment_ids: Vec::new(),
+        accepted_commands: Vec::new(),
+        resume_attempts: 0,
+        consecutive_stalls: 0,
+        stall_locked: false,
+        recovery_required: true,
+        wakes: Vec::new(),
+        recovery_reason: Some("failover blocked after side effects".into()),
+        active: false,
+        updated_at: "2026-11-21T00:00:00.000Z".into(),
+    };
+    store.write_active_turn(&turn).unwrap();
+    let report = store.recover_on_startup(&FixedOracle(Ok(true))).unwrap();
+    assert!(report.actions.iter().any(|a| matches!(
+        a,
+        RecoveryAction::RecoveryRequired { employee_id, reason }
+            if employee_id == "emp-failover" && reason.contains("failover")
+    )));
+    assert!(
+        store
+            .read_active_turn("emp-failover")
+            .unwrap()
+            .unwrap()
+            .recovery_required
+    );
 }
 
 #[test]
@@ -181,6 +228,8 @@ fn session_store_update_active_turn_serializes_concurrent_writers() {
         consecutive_stalls: 0,
         stall_locked: false,
         recovery_required: false,
+        wakes: Vec::new(),
+        recovery_reason: None,
         active: true,
         updated_at: "2026-11-21T00:00:00.000Z".into(),
     };
@@ -216,4 +265,164 @@ fn session_store_update_active_turn_serializes_concurrent_writers() {
     );
     assert_eq!(final_rec.runtime_session_id.as_deref(), Some("rs-final"));
     assert_eq!(final_rec.objective, "obj-19");
+}
+
+fn observed(
+    pid: u32,
+    started: &str,
+    parent: Option<(u32, &str)>,
+    session: u32,
+    mark: org_platform::process::MarkEvidence,
+) -> org_platform::process::ProcessObservation {
+    use org_platform::process::{ProcessIdentity, ProcessObservation};
+    let id = |pid: u32, started: &str| ProcessIdentity {
+        pid,
+        started: started.into(),
+        boot: "boot-1".into(),
+    };
+    ProcessObservation {
+        pid,
+        identity: Some(id(pid, started)),
+        parent: parent.map(|(pid, started)| id(pid, started)),
+        group: session,
+        session,
+        uid: 1000,
+        credentials_safe: false,
+        zombie: false,
+        mark,
+    }
+}
+
+/// The run: root 99999 (its own session), started at "500", mark "m-1"; its root is gone.
+fn survives(snapshot: &[org_platform::process::ProcessObservation], live: &[u32]) -> bool {
+    crate::recovery::run_survives(snapshot, "m-1", Some(99999), Some("500"), |pid| {
+        live.contains(&pid)
+    })
+}
+
+#[test]
+fn unreadable_session_leaders_started_after_the_run_do_not_block_exit_proof() {
+    use org_platform::process::MarkEvidence::Unreadable;
+    // A restarted host and web service: non-dumpable, same user, each leading its session.
+    let host = observed(7000, "900", None, 7000, Unreadable);
+    let web = observed(7001, "901", None, 7001, Unreadable);
+    // A worker thread-group of the host, in the host's live session.
+    let worker = observed(7002, "902", None, 7000, Unreadable);
+    assert!(!survives(&[host, web, worker], &[7000, 7001]));
+}
+
+#[test]
+fn an_unreadable_process_whose_session_leader_is_gone_blocks_unless_it_predates_the_run() {
+    use org_platform::process::MarkEvidence::Unreadable;
+    assert!(survives(
+        &[observed(7002, "901", None, 7000, Unreadable)],
+        &[]
+    ));
+    assert!(survives(&[observed(7002, "901", None, 0, Unreadable)], &[]));
+    assert!(!survives(
+        &[observed(7002, "499", None, 7000, Unreadable)],
+        &[]
+    ));
+}
+
+#[test]
+fn an_unreadable_child_or_session_mate_of_a_marked_process_blocks_exit_proof() {
+    use org_platform::process::MarkEvidence::{Present, Unreadable};
+    // A marked descendant that started its own session 8000, then its unreadable relatives.
+    let marked = observed(8000, "600", None, 8000, Present("m-1".into()));
+    let child = observed(8001, "601", Some((8000, "600")), 8001, Unreadable);
+    let mate = observed(8002, "602", None, 8000, Unreadable);
+    let grandchild = observed(8003, "603", Some((8001, "601")), 8003, Unreadable);
+    assert!(survives(&[marked.clone(), child], &[8000, 8001]));
+    assert!(survives(&[marked, mate], &[8000]));
+    // Membership follows the parent chain.
+    let marked = observed(8000, "600", None, 8000, Present("m-1".into()));
+    let child = observed(8001, "601", Some((8000, "600")), 8001, Unreadable);
+    assert!(survives(&[marked, child, grandchild], &[8000, 8001]));
+}
+
+#[test]
+fn a_member_of_the_recorded_session_blocks_after_the_root_is_gone() {
+    use org_platform::process::MarkEvidence::{Absent, Unreadable};
+    assert!(survives(&[observed(7002, "501", None, 99999, Absent)], &[]));
+    assert!(survives(
+        &[observed(7002, "501", None, 99999, Unreadable)],
+        &[]
+    ));
+    // A reused root PID leads a new session that is not the run's.
+    let reused = observed(99999, "900", None, 99999, Unreadable);
+    assert!(!survives(&[reused], &[99999]));
+}
+
+#[test]
+fn an_unknown_run_root_or_start_proves_nothing() {
+    use org_platform::process::MarkEvidence::Unreadable;
+    // A live, non-dumpable run root leading its own session, as a pending start leaves it.
+    let leader = observed(7000, "900", None, 7000, Unreadable);
+    let live = |pid| pid == 7000;
+    assert!(crate::recovery::run_survives(
+        std::slice::from_ref(&leader),
+        "m-1",
+        None,
+        None,
+        live
+    ));
+    assert!(crate::recovery::run_survives(
+        &[leader],
+        "m-1",
+        Some(99999),
+        None,
+        live
+    ));
+}
+
+#[test]
+fn an_unproven_pending_start_does_not_release_its_permit() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = SessionStore::new(dir.path(), "office-1");
+    store
+        .write_pending_start(&crate::recovery::PendingStartRecord {
+            version: 1,
+            employee_id: "emp-1".into(),
+            run_id: "run-1".into(),
+            session_id: "sess-1".into(),
+            mark: "m-1".into(),
+            started_at: crate::credentials::rfc3339_now(),
+        })
+        .unwrap();
+    // The oracle sees a live, non-dumpable run root leading its own session.
+    struct LiveLeader;
+    impl ProcessExitOracle for LiveLeader {
+        fn prove_exited(
+            &self,
+            mark: &str,
+            pid: Option<u32>,
+            started: Option<&str>,
+            _boot: Option<&str>,
+        ) -> io::Result<bool> {
+            let leader = observed(
+                7000,
+                "900",
+                None,
+                7000,
+                org_platform::process::MarkEvidence::Unreadable,
+            );
+            Ok(!crate::recovery::run_survives(
+                &[leader],
+                mark,
+                pid,
+                started,
+                |p| p == 7000,
+            ))
+        }
+    }
+    let report = store.recover_on_startup(&LiveLeader).unwrap();
+    assert!(report.exited.is_empty(), "{report:?}");
+    assert!(
+        store
+            .read_active_turn("emp-1")
+            .unwrap()
+            .unwrap()
+            .recovery_required
+    );
 }

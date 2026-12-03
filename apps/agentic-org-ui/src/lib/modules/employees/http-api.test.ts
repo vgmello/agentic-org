@@ -60,7 +60,7 @@ describe('createHttpEmployeesApi', () => {
 									organization_id: 'org-1',
 									name: 'HQ',
 									role: 'hq',
-									host: 'This Mac',
+									host: 'This computer',
 									status: 'active'
 								}
 							]
@@ -144,8 +144,7 @@ describe('createHttpEmployeesApi', () => {
 
 		const api = createHttpEmployeesApi({
 			http: { read, submit },
-			orgApi: { view: async () => ({ snapshot, position: snapshot.position, sample: false }) },
-			session: () => ({ accountAdmin: true })
+			orgApi: { view: async () => ({ snapshot, position: snapshot.position, sample: false }) }
 		});
 
 		const access = await api.hireAccess('org-1');

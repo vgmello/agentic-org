@@ -15,7 +15,7 @@
 	import { devProcessHref } from '$lib/modules/processes';
 	import { accountZone } from '$lib/modules/preferences/account-zone.svelte';
 	import { formatDate } from '$lib/modules/preferences/time';
-	import { useShellData } from '$lib/platform/workspace/shell-data-context';
+	import { maybeShellData } from '$lib/platform/workspace/shell-data-context';
 	import { projectsApi } from '../../api';
 	import { computeProjectCycleTime } from '../../cycle-time';
 	import { investmentResource, investmentWords } from '../../investment';
@@ -42,12 +42,7 @@
 	const frame = projectFrame();
 	const p = $derived(frame.project);
 
-	let shellData: ReturnType<typeof useShellData> | undefined;
-	try {
-		shellData = useShellData();
-	} catch {
-		shellData = undefined;
-	}
+	const shellData = maybeShellData();
 
 	const activity = new Resource((signal) =>
 		projectsApi.activity(frame.organizationId, frame.projectId, signal)

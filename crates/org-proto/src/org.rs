@@ -128,8 +128,7 @@ pub use projects::{
 };
 pub use structure::{
     is_shaped_like_an_address, is_valid_id, is_valid_member_id, AgentProfile, AgentProfileInput,
-    AgentRuntime, AgentStatus, Member, MemberKind, Position, RunMode, Schedule, Team,
-    AGENT_HOME_MAX_BYTES, AGENT_MESSAGING_NAME_MAX_CHARS, AGENT_TEXT_MAX_CHARS,
-    AGENT_TIME_ZONE_MAX_CHARS, ID_MAX_CHARS, MEMBER_ID_CHARS, OFFICE_HANDLE, OWNER_HANDLE,
-    RUN_HANDLE_PREFIX,
+    AgentRuntime, AgentStatus, Member, MemberKind, Position, RunMode, Team, AGENT_HOME_MAX_BYTES,
+    AGENT_MESSAGING_NAME_MAX_CHARS, AGENT_TEXT_MAX_CHARS, ID_MAX_CHARS, MEMBER_ID_CHARS,
+    OFFICE_HANDLE, OWNER_HANDLE, RUN_HANDLE_PREFIX,
 };

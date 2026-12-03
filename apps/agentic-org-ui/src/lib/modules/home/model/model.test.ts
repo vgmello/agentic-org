@@ -49,7 +49,7 @@ const offices: OfficeInfo[] = [
 		organization_id: 'org-1',
 		name: 'HQ',
 		role: 'hq',
-		host: 'This Mac',
+		host: 'This computer',
 		status: 'active'
 	},
 	{
@@ -860,6 +860,42 @@ describe('executive home view model', () => {
 		expect(spot[0].actorName).toBe('Main EU Engineer');
 		expect(spot[0].actorInitials).toBe('ME');
 		expect(spot[0].projectName).toBe('Agentic Org v1');
+	});
+
+	it('does not invent an impact cell for work-item spotlights', () => {
+		const snap = sampleOrg('hq');
+		const request = makeItem({
+			id: 'w-req-1',
+			short_id: 'R-1',
+			kind: 'request',
+			title: 'Scope the launch',
+			status: 'scoped',
+			project_id: 'atlas',
+			assignee_id: 'you'
+		});
+		const [spot] = deriveDecisionSpotlight([request], snap, 'you');
+		expect(spot.impact).toBeUndefined();
+		expect(JSON.stringify(spot)).not.toMatch(/impact|Unblocks/i);
+	});
+
+	it('does not invent an impact cell for inbox items', () => {
+		const snap = sampleOrg('hq');
+		const spot = deriveDecisionSpotlight([], snap, 'you', Date.parse('2026-11-25T16:00:00Z'), [
+			{
+				id: 'office-hq:approval:a-1',
+				kind: 'approval',
+				source: 'Approval',
+				title: 'Approve release',
+				who: { id: 'tess', name: 'Tess', kind: 'agent' },
+				why: 'Needs sign-off',
+				created_at: '2026-11-25T15:55:00Z',
+				expires_at: '2026-11-25T18:00:00Z',
+				actions: ['approve', 'deny'],
+				state: 'open'
+			}
+		]);
+		expect(spot).toHaveLength(1);
+		expect(spot[0].impact).toBeUndefined();
 	});
 
 	it('answers combined budget, offices & active agents prompts with both spend and team status', () => {

@@ -1,12 +1,21 @@
 import { appSession } from '$lib/platform/auth/app-session.svelte';
 import { unavailableCall } from '$lib/platform/unavailable-api';
+import { resumeFeeds, type FeedPositions } from '$lib/platform/http/event-cursor';
 import { createHttpInboxApi } from './http-api';
-import type { InboxItem, InboxRequest } from './types';
+import type { OpenMailboxCoverage } from './open-mailbox';
+import type { InboxItem, InboxRequest, SnoozedChatCoverage } from './types';
 
 /** The owner's unified Inbox (our-org-in-the-app §6.1): one item per source, cleared when its source resolves. */
 export interface InboxApi {
-	/** Every item, open and handled, in no particular order. */
-	list(organizationId: string, signal?: AbortSignal): Promise<InboxItem[]>;
+	/** Every visible item, with optional coverage reported separately for each Chat Inbox source. */
+	list(
+		organizationId: string,
+		signal?: AbortSignal,
+		onOpenInbox?: (coverage: OpenMailboxCoverage | undefined) => void,
+		onSnoozedChat?: (coverage: SnoozedChatCoverage | undefined) => void,
+		/** Where the read ends in each feed; subscribe from it to miss nothing committed since. */
+		onPositions?: (positions: FeedPositions) => void
+	): Promise<InboxItem[]>;
 	/**
 	 * Does what the owner asked, through the item's source. Resolves with the item as it now is (handled).
 	 * Rejects with the source's own reason when it refuses; the item then stays open.
@@ -26,15 +35,23 @@ export interface InboxApi {
 	unsnooze(organizationId: string, itemId: string): Promise<InboxItem>;
 	/** Optional error message from the last snoozed-list fetch when active Inbox loaded but Snoozed failed. */
 	snoozedError?(organizationId: string): string | undefined;
-	/** Told when the durable result of any source changes (cleared here, in another client or in the CLI). Resolves to the function that stops listening. */
-	subscribe(organizationId: string, onChange: () => void): Promise<() => void>;
+	/** Told when the durable result of any source changes after `positions` (cleared here, in another client or in the CLI). Resolves to the function that stops listening. */
+	subscribe(
+		organizationId: string,
+		positions: FeedPositions | undefined,
+		onChange: () => void
+	): Promise<() => void>;
 }
 
 function signedInSession() {
 	return appSession.state.kind === 'signed-in' ? appSession.state.session : undefined;
 }
 
-function subscribeInboxFeeds(organizationId: string, onChange: () => void): () => void {
+function subscribeInboxFeeds(
+	organizationId: string,
+	positions: FeedPositions | undefined,
+	onChange: () => void
+): () => void {
 	const session = signedInSession();
 	if (!session) return () => {};
 	const scope = {
@@ -42,22 +59,17 @@ function subscribeInboxFeeds(organizationId: string, onChange: () => void): () =
 		instance_id: session.instance_id,
 		org_id: organizationId
 	};
-	return appSession.controller().subscribeEvents(
-		[
-			{ scope, feed: 'messaging' },
-			{ scope, feed: 'organization' }
-		],
-		{
-			onChange: () => onChange(),
-			onResync: () => onChange()
-		}
-	);
+	return appSession.controller().subscribeEvents(resumeFeeds(scope, positions), {
+		onChange: () => onChange(),
+		onResync: () => onChange()
+	});
 }
 
 const gatewayInboxApi = createHttpInboxApi({
 	http: {
-		read: (path, signal) => appSession.controller().read(path, signal),
-		submit: (path, body, signal) => appSession.controller().submit(path, body, signal)
+		read: (path, signal, options) => appSession.controller().read(path, signal, options),
+		submit: (path, body, signal, options) =>
+			appSession.controller().submit(path, body, signal, options)
 	},
 	subscribe: subscribeInboxFeeds,
 	newId: () => appSession.newOperationId()
@@ -69,8 +81,7 @@ const gatewayInboxApi = createHttpInboxApi({
  * Under `bun run dev:mock`, `e2e/fakes/modules/inbox.ts` stands in for this file.
  */
 export const inboxApi: InboxApi = Object.freeze<InboxApi>({
-	list: (organizationId, signal) =>
-		signedInSession() ? gatewayInboxApi.list(organizationId, signal) : unavailableCall(),
+	list: (...args) => (signedInSession() ? gatewayInboxApi.list(...args) : unavailableCall()),
 	act: (organizationId, itemId, request) =>
 		signedInSession() ? gatewayInboxApi.act(organizationId, itemId, request) : unavailableCall(),
 	defer: (organizationId, itemId, untilIso, note) =>
@@ -81,6 +92,6 @@ export const inboxApi: InboxApi = Object.freeze<InboxApi>({
 		signedInSession() ? gatewayInboxApi.unsnooze(organizationId, itemId) : unavailableCall(),
 	snoozedError: (organizationId) =>
 		signedInSession() ? gatewayInboxApi.snoozedError?.(organizationId) : undefined,
-	subscribe: (organizationId, onChange) =>
-		signedInSession() ? gatewayInboxApi.subscribe(organizationId, onChange) : unavailableCall()
+	subscribe: (...args) =>
+		signedInSession() ? gatewayInboxApi.subscribe(...args) : unavailableCall()
 });

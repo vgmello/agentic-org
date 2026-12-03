@@ -79,12 +79,77 @@ pub fn run_persistent_satellite_sync(
     }
 }
 
-struct PersistentLoopState {
+pub(crate) struct PersistentLoopState {
     last_wake_gen: u64,
     buffered_flush_until: Option<Instant>,
     last_rx: Instant,
     ping_sent_at: Option<Instant>,
     ping_nonce: u64,
+    publication: PublicationRetry,
+}
+
+impl PersistentLoopState {
+    /// A fresh connected session's state. The first loop pass counts as a wake, so it
+    /// flushes and publishes at once.
+    pub(crate) fn new(sat_wake: &SatSyncWake) -> Self {
+        Self {
+            last_wake_gen: sat_wake.generation().wrapping_sub(1),
+            buffered_flush_until: None,
+            last_rx: Instant::now(),
+            ping_sent_at: None,
+            ping_nonce: 1,
+            publication: PublicationRetry::default(),
+        }
+    }
+}
+
+/// Retry pacing for local work publication. A publication failure is local: it never ends
+/// the HQ session, so relays, RPCs and already queued work keep flowing while it backs off.
+/// Any satellite wake (a local write, an RPC reply, a reconnect) retries at once; otherwise
+/// the retry waits for its backoff, so a transient storage error delays work by about
+/// `PUBLICATION_RETRY_MAX` at most.
+#[derive(Default)]
+struct PublicationRetry {
+    retry_at: Option<Instant>,
+    backoff: Duration,
+    last_error: Option<String>,
+}
+
+const PUBLICATION_RETRY_MIN: Duration = Duration::from_secs(1);
+const PUBLICATION_RETRY_MAX: Duration = Duration::from_secs(10);
+
+impl PublicationRetry {
+    fn due(&self, now: Instant) -> bool {
+        self.retry_at.is_none_or(|at| now >= at)
+    }
+
+    fn backing_off(&self) -> bool {
+        self.retry_at.is_some()
+    }
+
+    fn succeeded(&mut self) {
+        if self.last_error.take().is_some() {
+            eprintln!("agentic-org-office: satellite work publication recovered");
+        }
+        *self = Self::default();
+    }
+
+    fn failed(&mut self, error: String, now: Instant) {
+        self.backoff = if self.backoff.is_zero() {
+            PUBLICATION_RETRY_MIN
+        } else {
+            (self.backoff * 2).min(PUBLICATION_RETRY_MAX)
+        };
+        self.retry_at = Some(now + self.backoff);
+        // Log a failure once, not on every retry.
+        if self.last_error.as_deref() != Some(error.as_str()) {
+            eprintln!(
+                "agentic-org-office: {error}; retrying in {}s or on the next wake",
+                self.backoff.as_secs()
+            );
+            self.last_error = Some(error);
+        }
+    }
 }
 
 fn bootstrap_connected_session(
@@ -96,7 +161,7 @@ fn bootstrap_connected_session(
         .sync_status()
         .is_ok_and(|s| s.initial_snapshot_required)
     {
-        let op_id = office.next_uuid_v7();
+        let op_id = office.mint_id().to_string();
         session.sync_initial_snapshot(&op_id)?;
         if let Some(wake) = &hooks.feed_wake {
             wake.notify();
@@ -114,7 +179,10 @@ fn bootstrap_connected_session(
     Ok(())
 }
 
-fn flush_satellite_outboxes(
+/// One outbox pass of the persistent loop: publishes local work on a wake or when its retry
+/// is due, then sends queued work and messages. Only transport and protocol failures end
+/// the session.
+pub(crate) fn flush_satellite_outboxes(
     session: &mut SatelliteSyncSession,
     office: &Office,
     sat_wake: &SatSyncWake,
@@ -130,7 +198,15 @@ fn flush_satellite_outboxes(
         // store's group-flush interval (`TASK-140`); this never blocks the loop.
         office.request_store_flush();
     }
-    let flushed = session.flush_work_outbox()? + session.flush_message_outbox()?;
+    let now = Instant::now();
+    if wake_fired || state.publication.due(now) {
+        match session.publish_work_outbox() {
+            Ok(_) => state.publication.succeeded(),
+            Err(error) => state.publication.failed(error, now),
+        }
+    }
+    // Transport and protocol failures still end the session.
+    let flushed = session.send_work_outbox()? + session.flush_message_outbox()?;
     if flushed > 0 {
         state.buffered_flush_until = None;
         state.last_rx = Instant::now();
@@ -183,11 +259,11 @@ fn wait_for_satellite_activity(
     sat_wake: &SatSyncWake,
     state: &PersistentLoopState,
 ) -> Result<(), String> {
-    let wait = if state.buffered_flush_until.is_some() || office.has_pending_journal_pipeline() {
-        Duration::from_millis(5)
-    } else {
-        IDLE_POLL_SLICE
-    };
+    let wait = activity_wait(
+        state,
+        office.has_pending_journal_pipeline(),
+        office.has_pending_replication_publication(),
+    );
     if let Some(wake_fd) = sat_wake.read_fd() {
         match org_socket::poll_readable_either(session.raw_fd(), wake_fd, wait) {
             Ok(_) => Ok(()),
@@ -195,8 +271,30 @@ fn wait_for_satellite_activity(
             Err(e) => Err(format!("poll failed: {e}")),
         }
     } else {
-        let _ = sat_wake.wait_or_stop(state.last_wake_gen, Duration::from_millis(50), stop);
+        let _ = sat_wake.wait_or_stop(
+            state.last_wake_gen,
+            wait.min(Duration::from_millis(50)),
+            stop,
+        );
         Ok(())
+    }
+}
+
+/// How long the loop may wait for activity: 5 ms while a write settles or publication is
+/// behind its durable watermark, else the idle slice. Publication that is backing off after
+/// a failure waits for a wake or the idle slice, not 5 ms.
+fn activity_wait(
+    state: &PersistentLoopState,
+    journal_pending: bool,
+    publication_pending: bool,
+) -> Duration {
+    if state.buffered_flush_until.is_some()
+        || journal_pending
+        || (publication_pending && !state.publication.backing_off())
+    {
+        Duration::from_millis(5)
+    } else {
+        IDLE_POLL_SLICE
     }
 }
 
@@ -210,13 +308,7 @@ fn run_connected_session(
 ) -> Result<(), String> {
     bootstrap_connected_session(session, office, hooks)?;
     let replies: Arc<Mutex<VecDeque<SyncFrame>>> = Arc::default();
-    let mut state = PersistentLoopState {
-        last_wake_gen: sat_wake.generation().wrapping_sub(1),
-        buffered_flush_until: None,
-        last_rx: Instant::now(),
-        ping_sent_at: None,
-        ping_nonce: 1,
-    };
+    let mut state = PersistentLoopState::new(sat_wake);
 
     while !stop.load(Ordering::SeqCst) {
         flush_satellite_outboxes(session, office, sat_wake, &mut state)?;
@@ -267,3 +359,7 @@ fn flush_rpc_replies(
         session.write_frame(&frame)?;
     }
 }
+
+#[cfg(test)]
+#[path = "persistent_tests.rs"]
+mod tests;

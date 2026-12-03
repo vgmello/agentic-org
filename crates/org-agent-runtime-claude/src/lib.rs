@@ -75,6 +75,7 @@ impl AgentRuntime for ClaudeRuntime {
             enforces_deny_rules: false,
             usage_scope: UsageScope::TurnDelta,
             cost: CostBasis::ListPriceEstimate,
+            enforces_tested_versions: true,
             tested_versions: VersionRange {
                 min: TESTED_VERSION_MIN.to_owned(),
                 max: TESTED_VERSION_MAX.to_owned(),
@@ -89,7 +90,7 @@ impl AgentRuntime for ClaudeRuntime {
     ) -> Result<(LaunchPlan, Box<dyn Session>), PlanError> {
         let caps = self.capabilities();
         let (plan, expected_mode, expanded_tools) = build_headless_plan(spec, ctx, &caps)?;
-        let allowed_tools = expanded_tools.map(|tools| tools.into_iter().collect());
+        let allowed_tools = Some(expanded_tools.into_iter().collect());
         let allowed_mcp_servers = spec
             .mcp_servers
             .keys()
@@ -100,7 +101,7 @@ impl AgentRuntime for ClaudeRuntime {
             .keys()
             .map(|name| format!("mcp__{}__", name.as_str()))
             .collect();
-        let session = ClaudeSession::new(
+        let mut session = ClaudeSession::new(
             spec.agent.name.as_str().to_owned(),
             spec.agent.description.clone(),
             expected_mode,
@@ -108,6 +109,7 @@ impl AgentRuntime for ClaudeRuntime {
             allowed_mcp_servers,
             allowed_mcp_prefixes,
         );
+        session.resumed = ctx.resume.is_some();
         Ok((plan, Box::new(session)))
     }
 

@@ -81,7 +81,6 @@ test(
 		await expect(sam).toContainText('Engineering');
 		await expect(sam).toContainText(/Runs at .+ · reported .+ ago/);
 		await expect(sam).toContainText('T-A40');
-		await expect(sam).toContainText('Split the checkout service');
 		await expect(sam.locator('[data-presence]')).toHaveText('Working');
 		await expect(row(page, 'ines')).toContainText('Unplaced');
 		// A person never shows an office (PEOPLE-6), and nobody shows Can sign in without an account.
@@ -211,7 +210,7 @@ test('§7.1: a person added elsewhere appears in the open directory without a re
 			window as unknown as { __mockOrgChange: (id: string, command: object) => Promise<unknown> }
 		).__mockOrgChange(id, {
 			method: 'member.add_person',
-			params: { member_id: '01JC00000000000000000000Y1', name: 'Yara Example' }
+			params: { name: 'Yara Example' }
 		});
 	});
 	// The page was not reloaded: the filter choice made before the add is still in place.
@@ -227,7 +226,7 @@ test('§7.4 PEOPLE-5: a former member is listed apart, without presence, account
 	await createOrg(page);
 	// Offboard from the member's profile (More › Offboard…), as a person does.
 	await visit(page, '/members/sam');
-	await page.getByRole('button', { name: /^More/ }).click();
+	await page.getByRole('button', { name: /^More actions for / }).click();
 	await page.getByRole('menuitem', { name: 'Offboard…', exact: true }).click();
 	await page.getByRole('dialog').getByRole('button', { name: 'Offboard', exact: true }).click();
 	await expect(page.getByText('Offboarded Sam Okafor.')).toBeVisible();
@@ -303,7 +302,11 @@ test('retired roster URLs: ?add=1 opens nothing and ?q= no longer filters; /agen
 	await expect(page.getByRole('dialog')).toHaveCount(0);
 	await visit(page, '/teams/members?q=noor');
 	await expect(rows(page)).toHaveCount(12);
-	await expect(page.getByRole('searchbox')).toHaveCount(0);
+	// The only searchbox is the workspace search, and ?q= doesn't fill it: the roster has no filter box.
+	const search = page.getByRole('searchbox');
+	await expect(search).toHaveCount(1);
+	await expect(search).toHaveAccessibleName('Search across the workspace');
+	await expect(search).toHaveValue('');
 });
 
 for (const [width, scale] of [
@@ -330,6 +333,11 @@ for (const [width, scale] of [
 			.filter({ hasText: 'Working on' });
 		if (width === 1440 && scale === 1) await expect(columns).toBeVisible();
 		else await expect(columns).toBeHidden();
+		// A filled Working on cell is the office's current task key, linked to the task.
+		await expect(list(page).getByRole('link', { name: 'T-A40', exact: true })).toHaveAttribute(
+			'href',
+			/\/work\/T-A40$/
+		);
 		expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBe(0);
 		// Every presence pill keeps whole words inside its row: nothing clipped or cut (Kai's is the longest).
 		const pills = await list(page)

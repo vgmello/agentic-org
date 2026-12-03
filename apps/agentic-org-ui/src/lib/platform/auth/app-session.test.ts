@@ -22,9 +22,6 @@ vi.mock('../http/json-http', () => ({
 	createAuthlessJsonHttp: vi.fn(() => ({})),
 	createGatewayPublicHttp: vi.fn(() => ({}))
 }));
-vi.mock('../http/events', () => ({
-	createEventStreamClient: vi.fn(() => ({}))
-}));
 
 const UUID_V7_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
@@ -142,5 +139,35 @@ describe('appSession store', () => {
 			appSession.state.kind === 'signed-in' ? appSession.state.session : undefined;
 		expect(secondToken).toBeDefined();
 		expect(secondToken).not.toBe(firstToken);
+	});
+
+	it('a throwing state listener skips neither sign-out cleanup nor the other listeners', async () => {
+		vi.stubGlobal('location', { origin: 'http://127.0.0.1:5173' });
+		vi.stubGlobal('indexedDB', {});
+		vi.stubGlobal('navigator', { locks: {} });
+		vi.stubGlobal(
+			'BroadcastChannel',
+			class FakeBroadcastChannel {
+				close() {}
+			}
+		);
+		const { appSession } = await import('./app-session.svelte');
+		appSession.controller();
+		capturedChanged!(signedIn('inst-9', 'acct-9'));
+		const ended = vi.fn();
+		const seen: unknown[] = [];
+		const stops = [
+			appSession.onSessionEnded(ended),
+			appSession.onStateChanged(() => {
+				throw new Error('listener failed');
+			}),
+			appSession.onStateChanged((next) => seen.push([next.kind, appSession.callerScope]))
+		];
+
+		capturedChanged!({ kind: 'signed-out', reason: 'signed-out' } as SessionState);
+		expect(ended).toHaveBeenCalledExactlyOnceWith('inst-9:acct-9');
+		expect(appSession.callerScope).toBeUndefined();
+		expect(seen).toEqual([['signed-out', undefined]]);
+		stops.forEach((stop) => stop());
 	});
 });

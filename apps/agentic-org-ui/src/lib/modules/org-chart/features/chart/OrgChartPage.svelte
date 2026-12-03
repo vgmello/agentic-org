@@ -1,10 +1,10 @@
 <!--
   @component
-  Teams › Org chart (offices-and-teams-ux §7.1, §7.8, §7.10): who reports to whom. The owner bar on top, then one
+  Teams › Org chart (offices-and-teams-ux §7.1, §7.8, §7.10): who reports to whom. The owner bar on top, then the chart; its outline is the
   vertical reporting tree drawn from explicit reporting lines only, under "No explicit manager". Every active
   employee appears once. Actions: Add a person and Hire an agent in the header; Change manager… and Move home team…
-  in each node's menu; Hand over ownership… on the owner bar for the owner. No zoom, no chart search, no team canvas:
-  team hierarchy lives in the Teams index.
+  in each node's menu; Hand over ownership… on the owner bar for the owner. Opens on the interactive canvas (Teams view);
+  the Chart layout toggle switches to the reporting outline.
   States: loading (shaped like the page), unavailable (said in place), error with Retry, empty, ready. Live changes
   (`invalidate('app:org')`, counted by the route as `loads`) re-read in place, keeping the shown tree, what is
   collapsed and focus.
@@ -24,6 +24,8 @@
 	import { MoveHomeTeamDialog } from '$lib/modules/members/ui';
 	import { AddPersonToTeam } from '$lib/modules/teams/ui';
 	import type { Connection, OrgSnapshot } from '$lib/proto';
+	import { appSession } from '$lib/platform/auth/app-session.svelte';
+	import { viewerAccess } from '$lib/platform/auth/viewer-role';
 	import { orgChartApi } from '../../api';
 	import { TREE_KEYS, treeMove } from '../../keyboard';
 	import {
@@ -58,6 +60,7 @@
 	} = $props();
 
 	const organizationId = $derived(connection.organization.id);
+	const access = $derived(viewerAccess(appSession.state, organizationId, snapshot));
 	const collapsed = new SvelteSet<string>();
 	let viewMode = $state<'canvas' | 'outline'>('canvas');
 	let seeded = false;
@@ -216,10 +219,12 @@
 	description={explanation}
 >
 	{#snippet actions()}
-		<Button variant="outline" class={mobileButton} href={resolve(hireUrl() as '/')}
-			>Hire an agent</Button
-		>
-		{#if snapshot && topTeamId && chart.state === 'ready'}
+		{#if access.canHire()}
+			<Button variant="outline" class={mobileButton} href={resolve(hireUrl() as '/')}
+				>Hire an agent</Button
+			>
+		{/if}
+		{#if snapshot && topTeamId && chart.state === 'ready' && access.canAddPerson}
 			<span data-add-person class="contents">
 				<AddPersonToTeam {connection} {snapshot} teamId={topTeamId} {onadded} />
 			</span>
@@ -236,7 +241,9 @@
 		error="Couldn't load the org chart"
 		isEmpty={(c) => c.employees.length === 0}
 		emptyTitle="No one is on the org chart yet"
-		emptyDescription="The org chart shows who reports to whom. Start it with Add a person above; agents join through Hire."
+		emptyDescription={access.canAddPerson
+			? 'The org chart shows who reports to whom. Start it with Add a person above; agents join through Hire.'
+			: 'The org chart shows who reports to whom. It fills in as the owner adds people and agents are hired.'}
 	>
 		{#snippet children(data)}
 			<div class="@container px-4 py-6 min-[640px]:px-6 min-[1024px]:px-8">

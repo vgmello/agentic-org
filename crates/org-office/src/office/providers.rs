@@ -30,6 +30,7 @@ use super::Office;
 
 mod connections;
 mod discovery;
+mod effective;
 mod permits;
 mod readiness;
 
@@ -38,6 +39,7 @@ use connections::{
     op_profile_update,
 };
 use discovery::{op_connection_refresh, op_profile_models};
+pub use effective::{pool_connection_ids, EffectiveExecution};
 pub use permits::OfficePermitSpec;
 use permits::{op_cooldown_record, op_quota_status};
 use readiness::op_agent_readiness;

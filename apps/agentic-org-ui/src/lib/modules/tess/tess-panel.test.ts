@@ -10,7 +10,7 @@ const offices: OfficeInfo[] = [
 		organization_id: 'org-1',
 		name: 'HQ',
 		role: 'hq',
-		host: 'This Mac',
+		host: 'This computer',
 		status: 'active'
 	}
 ];
@@ -122,22 +122,26 @@ describe('TessPanelState', () => {
 				handlers.onEvent({ type: 'text.delta', delta: 'Prepared your new project.' });
 				handlers.onEvent({
 					type: 'ui.block',
-					block: {
-						kind: 'action_proposal',
-						proposal: {
-							id: 'sug-1',
-							kind: 'project.create',
-							title: 'Create project',
-							risk: 'reversible',
-							ctaLabel: 'Create project',
-							parameters: [{ label: 'Name', value: 'iOS App' }],
-							status: 'pending'
+					blocks: [
+						{
+							kind: 'action_proposal',
+							proposal: {
+								id: 'sug-1',
+								kind: 'project.create',
+								title: 'Create project',
+								risk: 'reversible',
+								ctaLabel: 'Create project',
+								parameters: [{ label: 'Name', value: 'iOS App' }],
+								expectedRevision: 4,
+								status: 'pending'
+							}
 						}
-					}
+					]
 				});
 				handlers.onEvent({
-					type: 'turn.completed',
+					type: 'turn.done',
 					turnId: 'srv-1',
+					outcome: 'completed',
 					followUps: ['Add tasks to iOS App']
 				});
 				handlers.onDone?.();
@@ -165,6 +169,7 @@ describe('TessPanelState', () => {
 		expect(liveTurn.followUps).toEqual(['Add tasks to iOS App']);
 
 		await panel.applyProposal(liveTurn.id, 'sug-1');
+		expect(api.applyProposal).toHaveBeenCalledWith('org-1', 'sug-1', 4);
 		const updatedBlock = panel.turns[0].blocks?.[0];
 		expect(updatedBlock?.kind === 'action_proposal' && updatedBlock.proposal.status).toBe(
 			'applied'
@@ -197,18 +202,20 @@ describe('TessPanelState', () => {
 			streamTurn: vi.fn(async (_org, _turnId, _url, handlers) => {
 				handlers.onEvent({
 					type: 'ui.block',
-					block: {
-						kind: 'action_proposal',
-						proposal: {
-							id: 'sug-fail',
-							kind: 'project.create',
-							title: 'Create project',
-							risk: 'reversible',
-							ctaLabel: 'Create project',
-							parameters: [],
-							status: 'pending'
+					blocks: [
+						{
+							kind: 'action_proposal',
+							proposal: {
+								id: 'sug-fail',
+								kind: 'project.create',
+								title: 'Create project',
+								risk: 'reversible',
+								ctaLabel: 'Create project',
+								parameters: [],
+								status: 'pending'
+							}
 						}
-					}
+					]
 				});
 				handlers.onDone?.();
 			}),
@@ -249,18 +256,20 @@ describe('TessPanelState', () => {
 			streamTurn: vi.fn(async (_orgId, _turnId, _url, handlers) => {
 				handlers.onEvent({
 					type: 'ui.block',
-					block: {
-						kind: 'action_proposal',
-						proposal: {
-							id: 'sug-builtin',
-							kind: 'member.pause_agent',
-							title: 'Pause HR',
-							risk: 'high',
-							ctaLabel: 'Pause',
-							parameters: [{ label: 'Agent', value: '@hr' }],
-							status: 'pending'
+					blocks: [
+						{
+							kind: 'action_proposal',
+							proposal: {
+								id: 'sug-builtin',
+								kind: 'member.pause_agent',
+								title: 'Pause HR',
+								risk: 'high',
+								ctaLabel: 'Pause',
+								parameters: [{ label: 'Agent', value: '@hr' }],
+								status: 'pending'
+							}
 						}
-					}
+					]
 				});
 				handlers.onDone?.();
 			}),

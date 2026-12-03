@@ -379,7 +379,7 @@ impl SqliteEngine {
     ) -> Result<SqliteTx, EngineError> {
         let begin_both = || -> rusqlite::Result<()> {
             db.execute_batch("BEGIN IMMEDIATE; PRAGMA defer_foreign_keys = ON;")?;
-            msg_db.execute_batch("BEGIN IMMEDIATE; PRAGMA defer_foreign_keys = ON;")?;
+            messaging::begin_write(&msg_db)?;
             Ok(())
         };
         match begin_both() {
@@ -520,6 +520,7 @@ impl SqliteEngine {
         let new_office = connect_writer(&self.path)?;
         let _ = receipts::cursor(&new_office)?;
         let new_msg = connect_writer(&self.msg_path)?;
+        messaging::register_messaging_queries(&new_msg)?;
         let _ = messaging::read_messaging_cursor(&new_msg)?;
         *writer = Some((new_office, new_msg));
         drop(checkpointer);
@@ -554,6 +555,10 @@ impl SqliteTx {
         if db.is_autocommit() || msg_db.is_autocommit() {
             return Err(EngineError::ended("the transaction has ended"));
         }
+        messaging::inbox::classify_read_requests(msg_db)
+            .map_err(|error| failed(msg_db, "classifying read asks", &error))?;
+        messaging::snoozed::classify(msg_db)
+            .map_err(|error| failed(msg_db, "classifying snooze deadlines", &error))?;
         receipts::put_cursor(db, cursor)?;
         messaging::put_messaging_cursor(msg_db, cursor)?;
         check_references(db)?;

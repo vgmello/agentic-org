@@ -38,13 +38,11 @@ impl Fixture {
         let office = Arc::new(Office::for_test(TestOffice::default()));
         let owner = office.owner_member_id().to_owned();
         let root = office.org_snapshot().unwrap().teams[0].id.clone();
-        let member = new_uuid_v7();
-        office
+        let member = office
             .submit_org(
                 &owner,
                 OrgCommand::MemberAddPerson(MemberAddPersonParams {
                     command_id: new_uuid_v7(),
-                    member_id: member.clone(),
                     name: "Bea".into(),
                     handle: Some("bea".into()),
                     home_team_id: Some(root),
@@ -52,6 +50,8 @@ impl Fixture {
                 }),
             )
             .unwrap()
+            .unwrap()
+            .id
             .unwrap();
         let tess = office
             .chief_of_staff()
@@ -240,6 +240,7 @@ fn stub_handle(
         pending_wake_count: 0,
         pending_wake_reason: None,
         queued_turns: 0,
+        serving_task: None,
         activity: Default::default(),
     }));
     let handle = LiveSessionHandle {
@@ -312,15 +313,9 @@ fn a_start_in_flight_refuses_another_callers_turn_before_anything_changes() {
     let run = f
         .manager
         .bindings
-        .issue(
-            &f.tess,
-            "run-bea",
-            "sess-bea",
-            0,
-            f.member_key().caller_id(),
-        )
+        .issue(&f.tess, "run-bea", "sess-bea", 0, Some(&f.member_key()))
         .unwrap();
-    assert_eq!(run.acting_for_caller_id.as_deref(), Some(f.member.as_str()));
+    assert_eq!(run.acting_for_caller_id(), Some(f.member.as_str()));
     assert_eq!(
         f.manager.bindings.acting_for_caller_id(&f.tess).as_deref(),
         Some(f.member.as_str())
@@ -615,18 +610,9 @@ fn a_failover_serves_the_failed_runs_partition_and_never_queues_a_members_turn()
     let relaunch = f
         .manager
         .bindings
-        .issue(
-            &f.tess,
-            "run-re",
-            "sess-re",
-            0,
-            opts.partition.as_ref().and_then(PartitionKey::caller_id),
-        )
+        .issue(&f.tess, "run-re", "sess-re", 0, opts.partition.as_ref())
         .unwrap();
-    assert_eq!(
-        relaunch.acting_for_caller_id.as_deref(),
-        Some(f.owner.as_str())
-    );
+    assert_eq!(relaunch.acting_for_caller_id(), Some(f.owner.as_str()));
     f.manager.bindings.revoke(&f.tess, None);
 
     // Contended: the owner's request is never put in the shared queue, where `tess:wake`

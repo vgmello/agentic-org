@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
+import { EventStreamError } from '../http/errors';
 import {
-	EventStreamError,
 	type createEventStreamClient,
 	type EventStreamOpenRequest,
 	type EventStreamResult,
@@ -66,7 +66,7 @@ describe('createEventStreamManager', () => {
 		expect(closeB).toHaveBeenCalledTimes(1);
 	});
 
-	it('reconnects on ended with saved cursor and emits onResync after reconnect ready', async () => {
+	it('reconnects on ended from the saved cursor and adds no resync of its own', async () => {
 		const first = deferred<EventStreamResult>();
 		const second = deferred<EventStreamResult>();
 		const calls: EventStreamOpenRequest[] = [];
@@ -113,8 +113,44 @@ describe('createEventStreamManager', () => {
 			type: 'ready',
 			subscriptions: [{ scope: SCOPE, feed: 'messaging', cursor: 'cur-10' }]
 		});
-		expect(onResync).toHaveBeenCalledTimes(1);
+		expect(onResync).not.toHaveBeenCalled();
 		stop();
+	});
+
+	it('schedules a reconnect when open() throws synchronously instead of escaping', () => {
+		const calls: EventStreamOpenRequest[] = [];
+		const open = vi.fn((req: EventStreamOpenRequest) => {
+			calls.push(req);
+			if (calls.length === 1) throw new Error('not dispatched');
+			return {
+				closed: deferred<EventStreamResult>().promise,
+				close: vi.fn(),
+				cursor: () => undefined
+			};
+		});
+
+		const scheduled: (() => void)[] = [];
+		const manager = createEventStreamManager(
+			{ open } as unknown as ReturnType<typeof createEventStreamClient>,
+			{
+				isSignedIn: () => true,
+				isDisposed: () => false,
+				authEnabled: () => true,
+				currentRecord: () => RECORD_1,
+				recoverRotatedProof: vi.fn()
+			},
+			(fn) => {
+				scheduled.push(fn);
+				return scheduled.length as unknown as ReturnType<typeof setTimeout>;
+			},
+			vi.fn()
+		);
+
+		expect(() => manager.subscribe(SUBS, {})).not.toThrow();
+		expect(scheduled).toHaveLength(1);
+
+		expect(() => scheduled[0]()).not.toThrow();
+		expect(calls).toHaveLength(2);
 	});
 
 	it('recovers rotated proof on 401 and does not reconnect on session_ended', async () => {

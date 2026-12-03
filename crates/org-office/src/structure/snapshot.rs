@@ -33,7 +33,6 @@ pub fn position(generation: u64) -> Position {
 /// the creator, as the creation binding names them (document 04).
 pub fn project(read: &impl ProjectsRead, owner: &Id) -> Result<OrgSnapshot, EngineError> {
     let generation = read.generation()?;
-    let owner = crate::organization::owner::effective_owner_id(read, owner)?;
     let teams = read
         .teams()?
         .into_iter()
@@ -72,7 +71,7 @@ pub fn project(read: &impl ProjectsRead, owner: &Id) -> Result<OrgSnapshot, Engi
             .get(employee.id.as_str())
             .map(String::as_str)
             .or(hq_office_id.as_deref());
-        members.push(member(employee, &owner, agent_office_id, exec.as_ref()));
+        members.push(member(employee, owner, agent_office_id, exec.as_ref()));
     }
     let project_records = read.projects()?;
     let mut projects = Vec::with_capacity(project_records.len());
@@ -103,7 +102,7 @@ pub fn project(read: &impl ProjectsRead, owner: &Id) -> Result<OrgSnapshot, Engi
     })
 }
 
-fn project_summary(record: &ProjectRecord) -> Project {
+pub(crate) fn project_summary(record: &ProjectRecord) -> Project {
     let mut summary = Project::new(record.id.to_string(), record.name.clone());
     summary.key = record.key();
     summary.archived = record.archived;
@@ -112,7 +111,7 @@ fn project_summary(record: &ProjectRecord) -> Project {
     summary
 }
 
-fn team(record: records::Team) -> Team {
+pub(crate) fn team(record: records::Team) -> Team {
     Team {
         id: record.id.to_string(),
         name: record.name,
@@ -122,7 +121,7 @@ fn team(record: records::Team) -> Team {
     }
 }
 
-fn member(
+pub(crate) fn member(
     record: &records::Employee,
     owner: &Id,
     hq_office_id: Option<&str>,
@@ -153,7 +152,6 @@ fn member(
             model: exec.map(|cfg| cfg.model_id.clone()),
             // Runtime presence and run-mode status lines stay unset until B6.
             run_mode: None,
-            schedule: None,
             home: None,
             messaging_name: record.handle.clone(),
             status,

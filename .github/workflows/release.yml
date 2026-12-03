@@ -70,6 +70,9 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+      - name: Select OpenSSL 3 for release signing
+        if: runner.os == 'macOS'
+        run: bash .github/scripts/setup_macos_openssl.sh
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: static-ui
@@ -146,13 +149,22 @@ jobs:
             exit 1
           fi
           if [[ "$SIGNED" == "true" && "$PLATFORM" == "macos" ]]; then
+            EXECUTABLE_NAMES="$(python3 scripts/release_tool.py executables)"
+            if [[ -z "$EXECUTABLE_NAMES" ]]; then
+              echo "Release executable inventory is empty" >&2
+              exit 1
+            fi
+            CARGO_PACKAGES=()
+            while IFS= read -r executable; do
+              CARGO_PACKAGES+=(-p "$executable")
+            done <<< "$EXECUTABLE_NAMES"
             # Build with embedded trust registry and host keychain group, sign with exact identifiers
             # (keychain-access-groups entitlement on `agentic-org` only), then package.
             ORG_RELEASE_TRUST_REGISTRY="$RUNNER_TEMP/release-keys/release-trust-registry.json" \
             ORG_RELEASE_MIN_SEQUENCE="$MIN_SEQUENCE" \
             ORG_APP_TEAM_ID="$ORG_APP_TEAM_ID" \
             ORG_HOST_KEYCHAIN_GROUP="$ORG_HOST_KEYCHAIN_GROUP" \
-              cargo build --locked --release -p agentic-org -p agentic-org-office -p agentic-org-web -p agent-os
+              cargo build --locked --release "${CARGO_PACKAGES[@]}"
             cat > "$RUNNER_TEMP/host-entitlements.plist" <<EOF
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -165,19 +177,10 @@ jobs:
           </dict>
           </plist>
           EOF
-            codesign --force --options runtime --timestamp \
-              --identifier com.vgmello.agentic-org.org-office-host \
-              --entitlements "$RUNNER_TEMP/host-entitlements.plist" \
-              --sign "$MACOS_IDENTITY" "target/release/agentic-org"
-            codesign --force --options runtime --timestamp \
-              --identifier com.vgmello.agentic-org.office \
-              --sign "$MACOS_IDENTITY" "target/release/agentic-org-office"
-            codesign --force --options runtime --timestamp \
-              --identifier com.vgmello.agentic-org.web \
-              --sign "$MACOS_IDENTITY" "target/release/agentic-org-web"
-            codesign --force --options runtime --timestamp \
-              --identifier com.vgmello.agentic-org.agent-os \
-              --sign "$MACOS_IDENTITY" "target/release/agent-os"
+            python3 scripts/release_tool.py sign-macos \
+              --bin-dir target/release \
+              --identity "$MACOS_IDENTITY" \
+              --host-entitlements "$RUNNER_TEMP/host-entitlements.plist"
             bash scripts/package-release.sh \
               --release-id "$RELEASE_ID" \
               --sequence "$SEQUENCE" \
@@ -229,7 +232,7 @@ jobs:
           pattern: release-*
           path: artifacts
           merge-multiple: true
-      - name: Generate and sign ADR-0009 release pointer manifest
+      - name: Generate and sign release pointer manifest
         env:
           SIGNING_KEY_PEM: ${{ secrets.ORG_RELEASE_SIGNING_KEY_PEM }}
           TRUST_REGISTRY_JSON: ${{ secrets.ORG_RELEASE_TRUST_REGISTRY_JSON }}

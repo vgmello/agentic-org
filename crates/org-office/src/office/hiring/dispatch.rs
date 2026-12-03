@@ -5,10 +5,10 @@
 use org_proto::hiring::{
     AgentExecutionGet, AgentExecutionSet, AgentMove, AgentOffboard, AgentSetStatus, AgentUpdate,
     EntityOpResult, HireOpResult, HrHire, HrHireConfirm, HrHireDraft, HrHireInspect, HrHireList,
-    HrHireListResult, HrHireWithdraw, MemberSetMayHire, ModelProfileList, ModelProfileListResult,
-    ProviderConnectionCreate, RoleCreate, RoleInspect, RoleList, RoleListResult, RoleUpdate,
-    TeamLimitRequestCreate, TeamLimitRequestDecide, TeamLimitRequestList,
-    TeamLimitRequestListResult, TeamLimitRequestOpResult, TeamSetMaxMembers,
+    HrHireListResult, HrHireWithdraw, MemberRenameHandle, MemberSetMayHire, ModelProfileList,
+    ModelProfileListResult, ProviderConnectionCreate, RoleCreate, RoleInspect, RoleList,
+    RoleListResult, RoleUpdate, TeamLimitRequestCreate, TeamLimitRequestDecide,
+    TeamLimitRequestList, TeamLimitRequestListResult, TeamLimitRequestOpResult, TeamSetMaxMembers,
 };
 use org_proto::{ApiError, Call, ErrorCode, Request, Response};
 use org_store::{Actor, Id};
@@ -21,7 +21,7 @@ use super::convert::{
 use crate::organization::{
     features::{
         Changed, ConfirmHire, CreateProviderConnection, CreateRole, DecideTeamLimitRequest,
-        DraftHire, Feature, HireAgent, HireChanged, MoveAgent, OffboardAgent,
+        DraftHire, Feature, HireAgent, HireChanged, MoveAgent, OffboardAgent, RenameHandle,
         RequestTeamLimitIncrease, SetAgentStatus, SetMayHire, SetTeamMaxMembers, TeamLimitChanged,
         UpdateAgent, UpdateRole, UpsertAgentExecution, WithdrawHire, NOT_AUTHORIZED,
     },
@@ -152,6 +152,11 @@ impl Office {
                 expected_revision: p.expected_version,
                 may_hire: p.may_hire,
             }),
+            MemberRenameHandle => |actor, p| self.run_entity_feature(&p.command_id, actor, RenameHandle {
+                id: parse_id(&p.member_id, "member_id")?,
+                expected_revision: p.expected_version,
+                handle: p.handle,
+            }),
             TeamSetMaxMembers => |actor, p| self.run_entity_feature(&p.command_id, actor, SetTeamMaxMembers {
                 id: parse_id(&p.team_id, "team_id")?,
                 expected_revision: p.expected_version,
@@ -223,12 +228,15 @@ impl Office {
                 expected_revision: p.expected_version,
             }),
             AgentExecutionSet => |actor, p| {
-                let preset = match p.permission_preset.as_deref() {
-                    Some(raw) => PermissionPreset::parse(raw).ok_or_else(|| {
-                        ApiError::new(ErrorCode::InvalidRequest, "invalid permission_preset")
-                    })?,
-                    None => PermissionPreset::SafeAsk,
-                };
+                let preset = p
+                    .permission_preset
+                    .as_deref()
+                    .map(|raw| {
+                        PermissionPreset::parse(raw).ok_or_else(|| {
+                            ApiError::new(ErrorCode::InvalidRequest, "invalid permission_preset")
+                        })
+                    })
+                    .transpose()?;
                 self.run_entity_feature(&p.command_id, actor, UpsertAgentExecution {
                     employee_id: parse_id(&p.employee_id, "employee_id")?,
                     expected_revision: p.expected_version,

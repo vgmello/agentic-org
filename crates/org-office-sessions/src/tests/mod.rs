@@ -56,6 +56,7 @@ mod acp_isolation;
 mod approval;
 mod approval_bridge;
 mod bwrap;
+mod carryover;
 mod chief_of_staff;
 mod chief_of_staff_partitions;
 mod effort;
@@ -188,6 +189,12 @@ impl Session for ScriptedSession {
                     }),
                 ]
             }
+            // The runtime refuses the session before ready (e.g. a permission-mode mismatch).
+            Some("start_failed") => vec![Output::Event(SessionEvent::StartFailed {
+                reason: org_agent_runtime::StartFailure::Other {
+                    detail: "scripted start failure".into(),
+                },
+            })],
             Some("reply") => {
                 let text = val["text"].as_str().unwrap_or("").to_owned();
                 vec![
@@ -292,6 +299,7 @@ impl AgentRuntime for ScriptedRuntime {
             enforces_deny_rules: false,
             usage_scope: UsageScope::TurnDelta,
             cost: CostBasis::ListPriceEstimate,
+            enforces_tested_versions: false,
             tested_versions: VersionRange {
                 min: "1.0.0".into(),
                 max: "1.0.0".into(),
@@ -462,6 +470,14 @@ fn wait_for_reply(manager: &SessionManager, owner_id: &str, agent_id: &str) -> S
 
 fn write_fake_cli(dir: &Path, name: &str, script: &str) -> PathBuf {
     let path = dir.join(name);
+    // Fakes answer the launch-time `--version` probe at once, so they never run their body
+    // (call counters, captures) for it.
+    let script = match script.split_once('\n') {
+        Some((shebang, body)) if shebang.starts_with("#!") => {
+            format!("{shebang}\n[ \"$1\" = --version ] && exit 0\n{body}")
+        }
+        _ => script.to_owned(),
+    };
     fs::write(&path, script).unwrap();
     fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
     path
@@ -479,41 +495,39 @@ fn seed_project_task_wake_fixture(
     };
     use org_proto::tasks::TasksCreateParams;
 
-    let owning_team = new_uuid_v7();
-    office
+    let owning_team = office
         .submit_org(
             owner_id,
             OrgCommand::TeamCreate(TeamCreateParams {
                 command_id: new_uuid_v7(),
-                team_id: owning_team.clone(),
                 name: "Payments".into(),
                 owner_team_id: Some(root_team_id.to_owned()),
             }),
         )
         .unwrap()
+        .unwrap()
+        .id
         .unwrap();
 
-    let contrib_team = new_uuid_v7();
-    office
+    let contrib_team = office
         .submit_org(
             owner_id,
             OrgCommand::TeamCreate(TeamCreateParams {
                 command_id: new_uuid_v7(),
-                team_id: contrib_team.clone(),
                 name: "QA Guild".into(),
                 owner_team_id: Some(root_team_id.to_owned()),
             }),
         )
         .unwrap()
+        .unwrap()
+        .id
         .unwrap();
 
-    let project_id = new_uuid_v7();
-    office
+    let project_id = office
         .submit_org(
             owner_id,
             OrgCommand::ProjectCreate(ProjectCreateParams {
                 command_id: new_uuid_v7(),
-                project_id: project_id.clone(),
                 name: "Ledger".into(),
                 key: None,
                 description: None,
@@ -524,12 +538,13 @@ fn seed_project_task_wake_fixture(
                 integration_branch: None,
                 slug: Some("ledger".into()),
                 owner_team_id: Some(owning_team.clone()),
-                create_team_id: None,
                 parent_team_id: None,
                 contributing_team_ids: vec![contrib_team.clone()],
             }),
         )
         .unwrap()
+        .unwrap()
+        .id
         .unwrap();
 
     let (contrib_agent_id, conn_id) = hire_agent_with_runtime(
@@ -722,6 +737,7 @@ fn spawn_stub_bwrap_handle(
         pending_wake_count: 0,
         pending_wake_reason: None,
         queued_turns: 0,
+        serving_task: None,
         activity: Default::default(),
     }));
     (

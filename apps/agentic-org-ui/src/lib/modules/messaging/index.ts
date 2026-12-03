@@ -16,6 +16,7 @@ export {
 	chatContext,
 	composerState,
 	conversationView,
+	inMainTimeline,
 	dayLabel,
 	handoffOutcome,
 	locate,
@@ -26,6 +27,7 @@ export {
 	parseSlash,
 	pinsIn,
 	presenceOf,
+	withChatPresence,
 	repliesTo,
 	requiredWords,
 	searchMessages,
@@ -49,6 +51,7 @@ export type {
 	ChatSnapshot,
 	ChatState,
 	Conversation,
+	LinkedChatThread,
 	MuteMode,
 	QuestionAnswer,
 	Reaction

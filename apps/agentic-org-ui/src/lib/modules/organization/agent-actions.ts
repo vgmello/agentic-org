@@ -1,6 +1,6 @@
 import { isBuiltInAgent, toAppError } from '$lib/proto';
-import type { AgentRuntime, AppError, Member, RunMode, Schedule } from '$lib/proto';
-import { newStableId } from './commands';
+import type { AgentRuntime, AppError, Member, RunMode } from '$lib/proto';
+import { newId } from './commands';
 import type { OrgSession } from './session';
 
 export interface StepResult {
@@ -52,7 +52,7 @@ export async function addAgent(
 	input: NewAgentInput,
 	teamName: (id: string) => string = (id) => id
 ): Promise<NewAgentResult> {
-	const memberId = newStableId();
+	const memberId = newId();
 	const created = await attempt(`Add ${input.name}`, () =>
 		api.command({
 			method: 'member.add_agent',
@@ -91,7 +91,7 @@ export async function addAgent(
 					params: {
 						membership_id: me.id,
 						expected_version: me.version,
-						new_membership_id: newStableId(),
+						new_membership_id: newId(),
 						to_team_id: teamId
 					}
 				});
@@ -132,85 +132,11 @@ async function currentMember(api: OrgSession, memberId: string, seenVersion?: nu
 	return seenVersion === undefined ? m : { ...m, version: seenVersion };
 }
 
-/** Pause or resume an agent, against its current version (DEAL-3). A paused agent isn't started or woken. */
-export async function setAgentStatus(
-	api: OrgSession,
-	memberId: string,
-	status: 'active' | 'paused',
-	seenVersion?: number
-): Promise<void> {
-	const m = await currentMember(api, memberId, seenVersion);
-	assertMutableAgent(m, 'Built-in agents cannot be paused or resumed.');
-	await api.command({
-		method: 'member.set_agent_status',
-		params: { member_id: memberId, expected_version: m.version, status }
-	});
-}
-
-/** Offboard an agent: a state, not a deletion (its record and name stay). */
-export async function offboardAgent(
-	api: OrgSession,
-	memberId: string,
-	seenVersion?: number
-): Promise<void> {
-	const m = await currentMember(api, memberId, seenVersion);
-	assertMutableAgent(m, 'Built-in agents cannot be offboarded.');
-	await api.command({
-		method: 'member.offboard',
-		params: { member_id: memberId, expected_version: m.version }
-	});
-}
-
-export interface AgentChange {
-	name?: string;
-	role?: string;
-	title?: string;
-	/** Empty clears it. */
-	focus?: string;
-	runtime?: AgentRuntime;
-	model?: string;
-	home?: string;
-	messagingName?: string;
-}
-
-/** Edit an agent's record: only what is given changes, and an empty focus, model or home clears it. */
-export async function updateAgent(
-	api: OrgSession,
-	memberId: string,
-	change: AgentChange,
-	seenVersion?: number
-): Promise<void> {
-	const m = await currentMember(api, memberId, seenVersion);
-	if ((change.name ?? change.messagingName ?? change.role) !== undefined)
-		assertMutableAgent(m, 'Built-in agents cannot change name, role, or handle.');
-	const clear = (v: string | undefined) => v !== undefined && v.trim() === '';
-	const given = (v: string | undefined) => (v !== undefined && v.trim() !== '' ? v : undefined);
-	await api.command({
-		method: 'member.update_agent',
-		params: {
-			member_id: memberId,
-			expected_version: m.version,
-			...(change.name !== undefined ? { name: change.name } : {}),
-			...(change.role !== undefined ? { role: change.role } : {}),
-			...(change.title !== undefined ? { title: change.title } : {}),
-			...(given(change.focus) ? { focus: change.focus } : {}),
-			...(clear(change.focus) ? { clear_focus: true } : {}),
-			...(change.runtime !== undefined ? { runtime: change.runtime } : {}),
-			...(given(change.model) ? { model: change.model } : {}),
-			...(clear(change.model) ? { clear_model: true } : {}),
-			...(given(change.home) ? { home: change.home } : {}),
-			...(clear(change.home) ? { clear_home: true } : {}),
-			...(change.messagingName !== undefined ? { messaging_name: change.messagingName } : {})
-		}
-	});
-}
-
-/** Change how an agent runs (RUN-1): a mode, with a schedule for a scheduled one; none means a person starts it. */
+/** Change how an agent runs (RUN-1): a mode; none means a person starts it. */
 export async function setRunMode(
 	api: OrgSession,
 	memberId: string,
 	mode: RunMode | undefined,
-	schedule?: Schedule,
 	seenVersion?: number
 ): Promise<void> {
 	const m = await currentMember(api, memberId, seenVersion);
@@ -219,8 +145,7 @@ export async function setRunMode(
 		params: {
 			member_id: memberId,
 			expected_version: m.version,
-			...(mode ? { run_mode: mode } : {}),
-			...(mode === 'scheduled' && schedule ? { schedule } : {})
+			...(mode ? { run_mode: mode } : {})
 		}
 	});
 }
@@ -250,7 +175,7 @@ export async function moveMemberToTeam(
 		params: {
 			membership_id: current.id,
 			expected_version: current.version,
-			new_membership_id: newStableId(),
+			new_membership_id: newId(),
 			to_team_id: toTeamId
 		}
 	});
@@ -272,7 +197,7 @@ export async function moveMemberToTeam(
 				params: {
 					membership_id: now.id,
 					expected_version: now.version,
-					new_membership_id: newStableId(),
+					new_membership_id: newId(),
 					to_team_id: fromTeamId
 				}
 			});

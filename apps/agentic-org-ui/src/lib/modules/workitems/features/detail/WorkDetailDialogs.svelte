@@ -5,7 +5,9 @@
   Reopen (requires note), and Block (requires reason).
 -->
 <script lang="ts">
+	import { tick } from 'svelte';
 	import { toast } from 'svelte-sonner';
+	import { focusIsFree } from '$lib/components/focus';
 	import { toAppError } from '$lib/proto';
 	import { Button } from '$lib/components/ui/button';
 	import {
@@ -44,7 +46,7 @@
 		initialCloseKind?: CloseAs['as'];
 		reopenOpen: boolean;
 		blockOpen: boolean;
-		onchanged: () => void;
+		onchanged: () => unknown;
 	} = $props();
 
 	const uid = $props.id();
@@ -81,6 +83,19 @@
 	function resetBlockOnOpen() {
 		blockReason = task.blockedReason ?? '';
 		blockError = undefined;
+	}
+
+	const titleHeading = () =>
+		document.querySelector<HTMLElement>('#work-detail-heading, #work-detail-title');
+
+	// The status select or the dialog's opener can leave the page after the reload; never leave focus on <body> (UI #9).
+	async function changedThenFocus() {
+		await onchanged();
+		await tick();
+		if (!focusIsFree()) return;
+		const select = document.querySelector<HTMLElement>('[data-testid="detail-status-select"]');
+		if (select) select.focus();
+		else titleHeading()?.focus();
 	}
 
 	async function submitClose(event: SubmitEvent) {
@@ -121,7 +136,7 @@
 			});
 			closeOpen = false;
 			toast.success(`Closed ${task.ref}.`);
-			onchanged();
+			void changedThenFocus();
 		} catch (e) {
 			closeError = toAppError(e).message;
 		} finally {
@@ -146,7 +161,7 @@
 			});
 			reopenOpen = false;
 			toast.success(`Reopened ${task.ref}.`);
-			onchanged();
+			void changedThenFocus();
 		} catch (e) {
 			reopenError = toAppError(e).message;
 		} finally {
@@ -172,7 +187,7 @@
 			});
 			blockOpen = false;
 			toast.success(`Marked ${task.ref} as Blocked.`);
-			onchanged();
+			void changedThenFocus();
 		} catch (e) {
 			blockError = toAppError(e).message;
 		} finally {
@@ -185,6 +200,7 @@
 <Dialog bind:open={closeOpen} onOpenChange={(n) => !n && closeBusy && (closeOpen = true)}>
 	<DialogContent
 		onOpenAutoFocus={resetCloseOnOpen}
+		fallback={titleHeading}
 		class="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-md"
 	>
 		<DialogHeader>
@@ -263,6 +279,7 @@
 <Dialog bind:open={reopenOpen} onOpenChange={(n) => !n && reopenBusy && (reopenOpen = true)}>
 	<DialogContent
 		onOpenAutoFocus={resetReopenOnOpen}
+		fallback={titleHeading}
 		class="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-md"
 	>
 		<DialogHeader>
@@ -304,6 +321,7 @@
 <Dialog bind:open={blockOpen} onOpenChange={(n) => !n && blockBusy && (blockOpen = true)}>
 	<DialogContent
 		onOpenAutoFocus={resetBlockOnOpen}
+		fallback={titleHeading}
 		class="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-md"
 	>
 		<DialogHeader>

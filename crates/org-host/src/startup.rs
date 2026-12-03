@@ -203,8 +203,10 @@ pub(super) fn startup_authentication(
         .map_err(|error| HostError::Io {
             context: "opening protected account registry",
             source: io::Error::other(match error {
-                crate::hostdb::Error::Outdated => crate::hostdb::sessions::OUTDATED,
-                _ => "protected registry unavailable",
+                crate::hostdb::Error::Outdated(object) => {
+                    crate::hostdb::sessions::outdated(&object)
+                }
+                _ => "protected registry unavailable".to_string(),
             }),
         })?;
     let auth = crate::authentication::Authentication::with_store(store, custody, instance.id())
@@ -315,6 +317,7 @@ pub(super) fn startup_web(
         check,
         critical_paths,
         tls,
+        held_listeners: None,
         on_renewal_kept: None,
     }))
 }
@@ -370,23 +373,17 @@ pub(super) fn startup_protected_services(
     })
 }
 
-/// Activates local authless onboarding mode (ADR-0034) on a brand-new local HTTP instance
-/// that has zero accounts and zero issued registration links.
+/// Activates local authless onboarding mode (ADR-0034 / ADR-0046) on a brand-new local
+/// instance whose listener allows local authless access (`ListenConfig::allows_local_authless`)
+/// and that has zero accounts and zero issued registration links.
 pub(super) fn maybe_init_local_authless(
     instance: Option<&instance::registry::Instance>,
     authentication: Option<&Arc<crate::authentication::Authentication>>,
 ) {
-    let is_local_http = instance
+    let allows_authless = instance
         .and_then(|i| i.browser().ok().flatten())
-        .is_some_and(|l| match l.scheme() {
-            org_host_control::listen::ListenMode::HttpLoopback => true,
-            org_host_control::listen::ListenMode::HttpPublished => matches!(
-                l.origin().host().to_string().as_str(),
-                "127.0.0.1" | "[::1]" | "::1" | "localhost"
-            ),
-            org_host_control::listen::ListenMode::Https => false,
-        });
-    if !is_local_http {
+        .is_some_and(|l| l.allows_local_authless());
+    if !allows_authless {
         return;
     }
     let Some(auth) = authentication else {

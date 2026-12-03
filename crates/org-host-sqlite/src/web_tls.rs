@@ -23,7 +23,7 @@ use super::{Error, HostDb, SqliteResultExt};
 pub(super) const TABLE_DDL: &str = r#"
 CREATE TABLE web_tls_pair (
  id INTEGER PRIMARY KEY CHECK (id = 1),
- source TEXT NOT NULL CHECK (source IN ('made','supplied')),
+ source TEXT NOT NULL CHECK (source IN ('made','supplied','local_ca')),
  cert_pem TEXT NOT NULL CHECK (length(cert_pem) BETWEEN 1 AND 65536),
  pair_fp BLOB NOT NULL CHECK (length(pair_fp) = 32),
  set_at_ms INTEGER NOT NULL
@@ -47,9 +47,9 @@ pub(super) fn ensure_schema(db: &mut Connection) -> Result<(), Error> {
         .db()
     };
     let require = |db: &Connection| {
-        super::require_schema(db, TABLE_DDL).map_err(|_| {
-            org_host::host_log::log(super::sessions::OUTDATED);
-            Error::Outdated
+        super::require_schema(db, TABLE_DDL).map_err(|e| match e {
+            Error::Unsafe => super::outdated(db, TABLE_DDL),
+            other => other,
         })
     };
     if present(db)? {
@@ -285,14 +285,39 @@ mod tests {
     fn a_web_tls_table_of_another_shape_refuses_the_open() {
         let (home, db) = sqlite();
         drop(db);
-        let other = super::TABLE_DDL.replace("'made','supplied'", "'made','supplied','found'");
+        let other = super::TABLE_DDL.replace(
+            "'made','supplied','local_ca'",
+            "'made','supplied','local_ca','found'",
+        );
         assert_ne!(other, super::TABLE_DDL);
         raw_db(home.path())
             .execute_batch(&format!("DROP TABLE web_tls_pair; {other};"))
             .unwrap();
         assert!(matches!(
             HostDb::open(home.path(), &NoSecrets),
-            Err(Error::Outdated)
+            Err(Error::Outdated(object)) if object == "table web_tls_pair"
+        ));
+    }
+
+    /// A missing object is a mismatch; a failed read (here: the file is locked) is an
+    /// error, never advice to drop the object.
+    #[test]
+    fn an_unreadable_schema_is_an_error_not_a_mismatch() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("t.db");
+        let reader = rusqlite::Connection::open(&path).unwrap();
+        reader.execute_batch("CREATE TABLE other (x)").unwrap();
+        reader.busy_timeout(std::time::Duration::ZERO).unwrap();
+        assert_eq!(
+            super::super::first_mismatch(&reader, super::TABLE_DDL).unwrap(),
+            Some("table web_tls_pair".to_string())
+        );
+        let writer = rusqlite::Connection::open(&path).unwrap();
+        writer.execute_batch("BEGIN EXCLUSIVE").unwrap();
+        assert!(super::super::first_mismatch(&reader, super::TABLE_DDL).is_err());
+        assert!(matches!(
+            super::super::require_schema(&reader, super::TABLE_DDL),
+            Err(Error::Store(_))
         ));
     }
 }

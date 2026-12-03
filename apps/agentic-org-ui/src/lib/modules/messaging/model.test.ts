@@ -27,6 +27,7 @@ import {
 	foldedWords,
 	locate,
 	mentionAt,
+	nonMemberView,
 	mentionOptions,
 	mentionsOf,
 	needsYou,
@@ -99,7 +100,7 @@ describe('CHAT-1 · the sidebar', () => {
 		);
 		expect(status).toMatchObject({
 			'Sam Okafor': 'working',
-			'Inês Duarte': 'asleep',
+			'Inês Duarte': 'available',
 			'Pax Moreau': 'paused',
 			'Avery Stone': undefined
 		});
@@ -125,11 +126,11 @@ describe('CHAT-1 · the sidebar', () => {
 });
 
 describe("CHAT-3 · DMs show each member's status", () => {
-	it('CHAT-3 · an unplaced presence reads Offline for an agent and none for a person', () => {
+	it('CHAT-3 · an agent without an office presence word shows none, never Offline', () => {
 		const s = fresh();
 		const row = (id: string) =>
 			sidebar({ ...s, presence: {} }, ctx).dms.find((d) => d.conversation.id === id)!;
-		expect(row('c-dm-sam').presence).toBe('offline');
+		expect(row('c-dm-sam').presence).toBeUndefined();
 		expect(row('c-dm-avery').presence).toBeUndefined();
 	});
 });
@@ -426,6 +427,20 @@ describe('CHAT-10 · the announcement summary', () => {
 	});
 });
 
+describe('TASK-371 · thread replies in the main timeline', () => {
+	it('TASK-371 · a DM thread reply also shows in the DM; a channel thread reply does not', () => {
+		const s = fresh();
+		const dm = s.conversations.find((c) => c.kind === 'dm')!;
+		const reply = s.messages.find(
+			(m) => m.thread_root_id && !m.also_in_channel && m.conversation_id === 'c-release-v1'
+		)!;
+		const dmReply = { ...reply, id: 'dm-reply', conversation_id: dm.id };
+		s.messages.push(dmReply);
+		expect(conversationView(s, ctx, dm.id).shown).toContainEqual(dmReply);
+		expect(conversationView(s, ctx, 'c-release-v1').shown).not.toContainEqual(reply);
+	});
+});
+
 describe('CHAT-11 · mute and digest', () => {
 	const muted = (mode: 'muted' | 'digest') =>
 		run(fresh(), { method: 'chat.mute', conversation_id: 'c-general', member_id: 'sam', mode })
@@ -665,5 +680,40 @@ describe('mentions of the owner', () => {
 	it('the sample org has the owner under the handle owner', () => {
 		expect(org.members.find((m) => m.owner)?.id).toBe('you');
 		expect(ctx.members.find((m) => m.owner)?.handle).toBe('owner');
+	});
+});
+
+describe('a channel the viewer is not in', () => {
+	const s = fresh();
+	const channel = channelNamed(s, 'design-crit');
+	const member = ctxAs('sam');
+	const asOwner = ctxAs('you');
+	it('the owner sees the read-only banner and no Join', () => {
+		expect(channel.members).not.toContain('you');
+		expect(nonMemberView(asOwner, channel)).toEqual({ owner: true, action: 'none' });
+		expect(composerState(s, asOwner, channel, true)).toMatchObject({
+			canWrite: false,
+			note: expect.stringMatching(/^Reading as the owner/)
+		});
+	});
+	it('a plain member sees Join (or Request), never the owner banner, and cannot write', () => {
+		expect(member.orgOwner).toBe('you');
+		expect(channel.members).not.toContain('sam');
+		const open = { ...channel, access: 'open' as const };
+		expect(nonMemberView(member, open)).toEqual({ owner: false, action: 'join' });
+		expect(composerState(s, member, open, true)).toEqual({
+			canWrite: false,
+			note: 'Join this channel to write here.',
+			wakes: []
+		});
+		const invite = { ...channel, access: 'invite' as const };
+		expect(nonMemberView(member, invite)).toEqual({ owner: false, action: 'request' });
+		expect(composerState(s, member, invite, true).note).not.toMatch(/owner/i);
+		expect(nonMemberView(member, { ...invite, invite_requests: ['sam'] })?.action).toBe(
+			'requested'
+		);
+	});
+	it('a member of the channel sees neither', () => {
+		expect(nonMemberView(ctxAs('sam'), { ...channel, members: ['sam'] })).toBeUndefined();
 	});
 });

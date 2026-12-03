@@ -1,14 +1,14 @@
 import type { OfficeApi } from '$lib/modules/offices/office-api';
 import { toAppError, type AppError, type Connection, type Organization } from '$lib/proto';
 
-/** What the welcome screen knows about the organizations on this Mac. */
+/** What the welcome screen knows about the organizations on this computer. */
 export type Listing =
 	| { kind: 'loading' }
 	| { kind: 'ready'; organizations: Organization[]; current?: string }
 	| { kind: 'failed'; error: AppError };
 
 /**
- * Start the office if needed and list the organizations this Mac already has. `current` is the id
+ * Start the office if needed and list the organizations this computer already has. `current` is the id
  * of the organization the app is connected to, if any. Never throws.
  */
 export async function loadOrganizations(api: OfficeApi): Promise<Listing> {
@@ -37,7 +37,7 @@ export async function openOrganization(api: OfficeApi, id: string): Promise<Open
 	}
 }
 
-/** The office an organization is opened through on this Mac: its HQ, else its first office. */
+/** The office an organization is opened through on this computer: its HQ, else its first office. */
 export function localOffice(organization: Organization) {
 	return organization.offices.find((o) => o.role === 'hq') ?? organization.offices[0];
 }

@@ -53,6 +53,11 @@ pub const DIRECTORY_CARD_FIELDS: &[Field] = &[
         "Current presence",
     ),
     Field::required(
+        "revision",
+        Type::Integer,
+        "Member record revision, for `--if-match`",
+    ),
+    Field::required(
         "teams",
         Type::List(&CARD_TEAM_TYPE),
         "Team membership cards",
@@ -77,7 +82,16 @@ pub const POSITION_FIELDS: &[Field] = &[
 
 /// The answer of an organization mutation (`team.*`, `member.*`, `project.*`).
 pub const MUTATION_OUTPUT: &[Field] = &[
-    Field::required("id", Type::String, "Target entity UUIDv7"),
+    Field::optional(
+        "id",
+        Type::String,
+        "Target entity UUIDv7; for a create, the one the office minted (absent while queued)",
+    ),
+    Field::optional(
+        "owner_team_id",
+        Type::String,
+        "The owning team a project create made",
+    ),
     Field::required(
         "status",
         Type::Enum(&["committed", "checked", "queued"]),

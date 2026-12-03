@@ -8,6 +8,7 @@
 	import Info from '@lucide/svelte/icons/info';
 	import Unplug from '@lucide/svelte/icons/unplug';
 	import Callout from '$lib/components/Callout.svelte';
+	import { Button } from '$lib/components/ui/button';
 	import { useAttachmentOrgId } from '$lib/components/attachments/context';
 	import { subscribeAttachmentsSessionEnded } from '$lib/platform/http/attachments-runtime';
 	import {
@@ -24,12 +25,18 @@
 		type Sidebar
 	} from '$lib/modules/messaging';
 	import { Composer, MessageRow } from '$lib/modules/messaging/ui';
+	import { channelOps } from '$lib/modules/messaging/channel-edit';
+	import { chatApi } from '../../api';
 	import { pendingToMessage } from '../../helpers';
 	import type { PendingMessage } from '../../types';
 	import { jumpToLatestMessage, type FeedScrollState } from './chat-scroll';
 	import type { ChatMessageActions } from './chat-workspace-actions';
+	import type { MessageLinkStatus } from './chat-location.svelte';
+	import ChatMessageLinkNotice from './ChatMessageLinkNotice.svelte';
 	import ConversationHeader from './ConversationHeader.svelte';
 	import MessageFeed from './MessageFeed.svelte';
+
+	const chatOps = channelOps(chatApi);
 
 	let {
 		conversationEl = $bindable<HTMLElement | undefined>(),
@@ -67,6 +74,13 @@
 		highlight,
 		typing,
 		compose,
+		leaveMissingThread,
+		messageLinkStatus,
+		onRetryMessageLink,
+		checkingLinkedThread,
+		linkedThreadError,
+		historyError,
+		onRetryHistory,
 		cannotRun,
 		pendingHere,
 		actions,
@@ -78,6 +92,7 @@
 		onToggleMembers,
 		onQueryChange,
 		onOpenThread,
+		dialogs,
 		onOpenMessage,
 		onRemovePending
 	}: {
@@ -116,6 +131,13 @@
 		highlight: string | undefined;
 		typing: string | undefined;
 		compose: ComposerState | undefined;
+		leaveMissingThread?: () => void;
+		messageLinkStatus?: MessageLinkStatus;
+		onRetryMessageLink: () => void;
+		checkingLinkedThread: boolean;
+		linkedThreadError?: string;
+		historyError?: string;
+		onRetryHistory: () => Promise<void>;
 		cannotRun: readonly string[];
 		pendingHere: PendingMessage[];
 		actions: ChatMessageActions;
@@ -127,6 +149,9 @@
 		onToggleMembers: (opener: HTMLElement) => void;
 		onQueryChange: (value: string) => void;
 		onOpenThread: (m: ChatMessage, opener: HTMLElement) => void;
+		dialogs:
+			| { browseJoin: (id: string) => Promise<void>; browseRequest: (id: string) => Promise<void> }
+			| undefined;
 		onOpenMessage: (m: ChatMessage) => void;
 		onRemovePending: (key: number) => void;
 	} = $props();
@@ -194,10 +219,10 @@
 		onthread={onOpenThread}
 		onturn={actions.turn}
 		onmute={actions.mute}
-		onpin={actions.pin}
+		onpin={chatOps.pin ? actions.pin : undefined}
 		onanswer={actions.answer}
 		onaccept={actions.accept}
-		onhandback={actions.handBack}
+		onhandback={chatOps.handBack ? actions.handBack : undefined}
 		onwithdraw={actions.withdraw}
 		onopen={extra.open ? onOpenMessage : undefined}
 	/>
@@ -249,6 +274,17 @@
 		</Callout>
 	{/if}
 
+	{#if historyError && !leaveMissingThread}
+		<Callout role="status" data-testid="chat-history-error" class="mx-4 mb-3">
+			<div class="flex flex-wrap items-center justify-between gap-2">
+				<p>{historyError}</p>
+				<Button type="button" variant="outline" size="sm" onclick={() => void onRetryHistory()}>
+					Retry messages
+				</Button>
+			</div>
+		</Callout>
+	{/if}
+
 	<MessageFeed
 		bind:listEl
 		{searching}
@@ -268,11 +304,16 @@
 		{channelRowLive}
 		{rowFor}
 		onopenthread={onOpenThread}
+		{officeRunning}
+		onjoin={() => dialogs?.browseJoin(conversation!.id) ?? Promise.resolve()}
+		onrequest={chatOps.requestInvitation
+			? () => dialogs?.browseRequest(conversation!.id) ?? Promise.resolve()
+			: undefined}
 		onScrollStateChange={(next) => (feedScroll = next)}
 	>
 		{#snippet undelivered()}
 			{#each pendingHere as p (p.key)}
-				{@const message = pendingToMessage(p, ctx.owner, now)}
+				{@const message = pendingToMessage(p, ctx.actor, now)}
 				<MessageRow
 					{message}
 					{ctx}
@@ -303,14 +344,40 @@
 		</div>
 	{/if}
 
-	{#if conversation && !searching}
+	{#if messageLinkStatus}
+		<ChatMessageLinkNotice status={messageLinkStatus} onRetry={onRetryMessageLink} />
+	{:else if leaveMissingThread && checkingLinkedThread}
+		<Callout role="status" data-testid="chat-thread-loading" class="mx-4 mb-3">
+			Opening thread…
+		</Callout>
+	{:else if linkedThreadError}
+		<Callout role="status" data-testid="chat-thread-retry" class="mx-4 mb-3">
+			<div class="flex flex-wrap items-center justify-between gap-2">
+				<p>{linkedThreadError}</p>
+				<Button type="button" variant="outline" size="sm" onclick={() => void onRetryHistory()}>
+					Retry
+				</Button>
+			</div>
+		</Callout>
+	{:else if leaveMissingThread}
+		<Callout role="status" data-testid="chat-thread-unavailable" class="mx-4 mb-3">
+			<div class="flex flex-wrap items-center justify-between gap-2">
+				<p>This thread is unavailable.</p>
+				{#if conversation}
+					<Button type="button" variant="outline" size="sm" onclick={() => leaveMissingThread?.()}>
+						Continue in conversation
+					</Button>
+				{/if}
+			</div>
+		</Callout>
+	{:else if conversation && !searching}
 		<div class="px-5 pb-1 text-xs/5 text-fg-muted" aria-live="polite" data-testid="typing">
 			{typing ?? ' '}
 		</div>
 		<Composer
 			placeholder={bridgePreview
 				? 'Read-only in the preview'
-				: `Message ${titleOf(conversation, ctx, ctx.owner)}`}
+				: `Message ${titleOf(conversation, ctx, ctx.actor)}`}
 			canWrite={!!compose?.canWrite && !bridgePreview}
 			note={compose?.note}
 			{cannotRun}

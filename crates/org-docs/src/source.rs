@@ -6,7 +6,9 @@ use std::{collections::BTreeMap, fmt, ops::Range};
 use saphyr_parser::{Event, Parser, ScalarStyle, Span};
 use serde_json::{Map, Value};
 
-use crate::{parse, strip_fence, FrontMatterError, MAX_EVENTS, MAX_FRONT_MATTER_BYTES};
+use crate::{
+    closing_fence, parse, strip_fence, FrontMatterError, MAX_EVENTS, MAX_FRONT_MATTER_BYTES,
+};
 
 /// Body budget for the initial source-editing admission profile.
 pub const MAX_SOURCE_BODY_BYTES: usize = 8 * 1024 * 1024;
@@ -100,14 +102,8 @@ impl<'a> SourceDoc<'a> {
         let text = source.strip_prefix('\u{feff}').unwrap_or(source);
         let rest = strip_fence(text).ok_or(SourceError::UnsupportedRepresentation)?;
         let start = source.len() - rest.len();
-        let mut at = 0;
-        let front = loop {
-            let line_end = rest[at..].find('\n').map(|n| at + n + 1);
-            if rest[at..line_end.unwrap_or(rest.len())].trim_end_matches(['\r', '\n']) == "---" {
-                break start..start + at;
-            }
-            at = line_end.ok_or(SourceError::UnsupportedRepresentation)?;
-        };
+        let (fence_start, _) = closing_fence(rest).ok_or(SourceError::UnsupportedRepresentation)?;
+        let front = start..start + fence_start;
         let yaml = &source[front.clone()];
         let offsets: Vec<usize> = yaml
             .char_indices()

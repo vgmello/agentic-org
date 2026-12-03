@@ -17,6 +17,7 @@ use super::*;
 use org_office::messaging::features::ChannelCatchup;
 use org_office::messaging::records::{self, MessageAttachmentRecord, MessageRecord};
 use org_office::tasks::ports::TasksRead;
+use org_office::testkit_support::store_open::messaging_ops::ListMailboxHeadersRead;
 use org_office::testkit_support::store_open::{OfficeEngine, ReadOp, StoreOp};
 
 /// `2026-11-21T12:mm:ss.000Z`, `sec` seconds past noon.
@@ -216,6 +217,114 @@ fn ops_params() -> ChatMessagesParams {
 
 fn ids(res: &ChatMessagesResult) -> Vec<&str> {
     res.messages.iter().map(|m| m.id.as_str()).collect()
+}
+
+fn saved_backward_cursor_fixture(
+    fx: &mut Fx,
+) -> (Vec<String>, ChatMessagesParams, ChatMessagesResult) {
+    let sender = fx.owner.clone();
+    // Delivery order and displayed order differ, as can happen with replicated posts.
+    let mut messages = Vec::new();
+    for second in [3, 1, 5, 2, 4] {
+        messages.push(fx.post(&sender, "#ops", "post", second));
+    }
+    let latest = fx
+        .list(
+            &sender,
+            ChatMessagesParams {
+                limit: Some(2),
+                ..ops_params()
+            },
+        )
+        .unwrap();
+    assert_eq!(ids(&latest), [&messages[4], &messages[2]]);
+    let older = ChatMessagesParams {
+        cursor: latest.next_cursor,
+        limit: Some(2),
+        ..ops_params()
+    };
+    assert!(older.cursor.is_some());
+    let before = fx.list(&sender, older.clone()).unwrap();
+    // Public v1 uses a delivery-sequence cutoff, even when display order differs.
+    assert_eq!(ids(&before), [&messages[0], &messages[2]]);
+    (messages, older, before)
+}
+
+#[test]
+fn saved_backward_cursor_keeps_delivery_cutoff_on_both_engines() {
+    for engine in engines() {
+        let place = Place::new();
+        let mut fx = Fx::new(&place, engine);
+        let _ = saved_backward_cursor_fixture(&mut fx);
+        fx.store.close().unwrap();
+    }
+}
+
+#[test]
+fn reopening_messaging_preserves_chat_and_mailbox_cursors() {
+    let place = Place::new();
+    let mut fx = Fx::new(&place, sqlite_engine());
+    let sender = fx.owner.clone();
+    let (messages, older, before) = saved_backward_cursor_fixture(&mut fx);
+    let mailbox = |store: &OfficeStore, cursor| {
+        store
+            .read(ListMailboxHeadersRead {
+                scope_inbox: None,
+                scope_participant: Some(sender.clone()),
+                from_member_id: None,
+                thread_id: None,
+                unread_only: false,
+                include_snoozed: false,
+                cursor,
+                limit: 2,
+            })
+            .unwrap()
+            .0
+    };
+    let mailbox_latest = mailbox(&fx.store, None);
+    let mailbox_before_cursor = Some(mailbox_latest.next_cursor.unwrap());
+    let mailbox_before = mailbox(&fx.store, mailbox_before_cursor);
+    assert_eq!(
+        mailbox_before
+            .headers
+            .iter()
+            .map(|header| &header.id)
+            .collect::<Vec<_>>(),
+        [&messages[2], &messages[1]]
+    );
+    fx.store.close().unwrap();
+
+    fx.store = place.reopen(sqlite_engine());
+    assert_eq!(fx.list(&sender, older).unwrap(), before);
+    assert_eq!(mailbox(&fx.store, mailbox_before_cursor), mailbox_before);
+    fx.store.close().unwrap();
+}
+
+#[test]
+fn rebuilding_a_missing_messaging_projection_replays_durable_messages() {
+    let place = Place::new();
+    let mut fx = Fx::new(&place, sqlite_engine());
+    let sender = fx.owner.clone();
+    let (messages, _, _) = saved_backward_cursor_fixture(&mut fx);
+    let latest = || ChatMessagesParams {
+        limit: Some(20),
+        ..ops_params()
+    };
+    let before = fx.list(&sender, latest()).unwrap();
+    assert_eq!(before.messages.len(), messages.len());
+
+    let projection = place
+        .config(sqlite_engine(), Opening::Existing)
+        .projection_path();
+    let messaging_path = projection.parent().unwrap().join("protected/messaging.db");
+    fx.store.close().unwrap();
+    std::fs::remove_file(&messaging_path).unwrap();
+
+    fx.store = place.reopen(sqlite_engine());
+    let after = fx.list(&sender, latest()).unwrap();
+    assert_eq!(ids(&after), ids(&before));
+    assert!(messaging_path.is_file());
+    fx.store.close().unwrap();
 }
 
 #[test]
@@ -764,7 +873,7 @@ impl StoreOp for InjectMessage {
         let rec = self.0;
         store.submit(None, false, move |_uow| {
             Ok(Change::new(Ack::Committed).create(
-                records::message_path(&rec.conversation_id, &rec.id),
+                records::message_path(&rec.conversation_id, &rec.id)?,
                 records::encode_json(&rec),
             ))
         })
@@ -818,6 +927,18 @@ fn rung4_thread_headers_top_level_snippets_and_attachment_counts() {
             )
             .unwrap();
         assert_eq!(ids(&top), vec![&root, &other, &r3, &fresh], "{engine:?}");
+        let delta_top = fx
+            .list(
+                &ada,
+                ChatMessagesParams {
+                    after_id: Some(other.clone()),
+                    top_level_only: true,
+                    ..ops_params()
+                },
+            )
+            .unwrap();
+        assert_eq!(ids(&delta_top), [&r3, &fresh]);
+        assert_eq!(delta_top.total, Some(2));
         // Since-read: the late reply in the older thread is new; top-level-only hides it but
         // the root still reports it through reply_count and latest_reply_at.
         let since = fx
@@ -841,6 +962,19 @@ fn rung4_thread_headers_top_level_snippets_and_attachment_counts() {
             )
             .unwrap();
         assert_eq!(ids(&since_top), vec![&r3, &fresh], "{engine:?}");
+        let without_images = fx
+            .list(
+                &ada,
+                ChatMessagesParams {
+                    since_read: true,
+                    top_level_only: true,
+                    has_image: Some(false),
+                    ..ops_params()
+                },
+            )
+            .unwrap();
+        assert_eq!(ids(&without_images), [&r3, &fresh]);
+        assert_eq!(without_images.total, Some(2));
 
         // Headers only: no body or meta, a one-line char-safe snippet and the body's bytes.
         let heads = fx

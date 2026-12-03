@@ -16,10 +16,7 @@ import {
 	removePerson,
 	removeProjectTeam,
 	setTeamLead,
-	offboardAgent,
-	setAgentStatus,
 	setRunMode,
-	updateAgent,
 	updatePerson,
 	wouldClearLead
 } from './actions';
@@ -52,6 +49,26 @@ describe('TEAM-5 creating a team with its members and lead', () => {
 		const team = s.teams.find((t) => t.id === r.teamId)!;
 		expect(team).toMatchObject({ name: 'QA', owner_team_id: 'eng', lead_member_id: 'quinn' });
 		expect(names(membersOfTeam(s, r.teamId))).toEqual(['Mira Castillo', 'Quinn Adeyemi']);
+	});
+
+	it('adds the members and sets the lead on the id HQ minted for the team', async () => {
+		const base = make();
+		const sent: { method: string; params: Record<string, unknown> }[] = [];
+		const minted = await base.command({ method: 'team.create', params: { name: 'Minted' } });
+		const api = {
+			...base,
+			command: async (c: Parameters<typeof base.command>[0]) => {
+				sent.push(c);
+				return c.method === 'team.create' ? minted : base.command(c);
+			}
+		};
+		const r = await createTeam(api, { name: 'QA', memberIds: ['quinn'], leadId: 'quinn' });
+		expect(r.teamId).toBe(minted.id);
+		expect(sent.map((c) => c.params.to_team_id ?? c.params.team_id)).toEqual([
+			undefined,
+			minted.id,
+			minted.id
+		]);
 	});
 
 	it('a duplicate sibling name fails the team and tries nothing else', async () => {
@@ -389,81 +406,17 @@ describe('the agent actions', () => {
 		expect(office.created.error?.code).toBe('not_found');
 	});
 
-	it('pauses and resumes an agent, and refuses an agent who has left', async () => {
+	it('changes how an agent runs', async () => {
 		const api = make();
-		await setAgentStatus(api, 'sam', 'paused');
-		expect((await api.snapshot()).members.find((m) => m.id === 'sam')?.agent?.status).toBe(
-			'paused'
-		);
-		await setAgentStatus(api, 'sam', 'active');
-		expect((await api.snapshot()).members.find((m) => m.id === 'sam')?.agent?.status).toBe(
-			'active'
-		);
-		await offboardAgent(api, 'sam');
-		await expect(setAgentStatus(api, 'sam', 'paused')).rejects.toMatchObject({
-			code: 'invalid_request'
-		});
-	});
-
-	it('offboards an agent: the record stays, its places end, reporters move up; a person is refused', async () => {
-		const api = make();
-		await offboardAgent(api, 'sam');
-		const s = await api.snapshot();
-		expect(s.members.find((m) => m.id === 'sam')?.agent).toMatchObject({ status: 'offboarded' });
-		expect(s.members.find((m) => m.id === 'sam')?.home_team_id).toBeUndefined();
-		expect(s.members.find((m) => m.id === 'noor')?.reports_to_member_id).toBe('avery');
-		await expect(offboardAgent(api, 'avery')).rejects.toMatchObject({ code: 'invalid_request' });
-		await expect(offboardAgent(api, 'ghost')).rejects.toMatchObject({ code: 'not_found' });
-	});
-
-	it('edits the record: changes what is given and clears with an empty value', async () => {
-		const api = make();
-		await updateAgent(api, 'sam', {
-			title: 'Principal engineer',
-			focus: 'the office server',
-			model: 'gpt-x',
-			home: '/Users/me/sam'
-		});
-		let a = (await api.snapshot()).members.find((m) => m.id === 'sam')!.agent!;
-		expect(a).toMatchObject({
-			title: 'Principal engineer',
-			focus: 'the office server',
-			model: 'gpt-x',
-			home: '/Users/me/sam',
-			role: 'software engineer'
-		});
-		await updateAgent(api, 'sam', { focus: '  ', model: '', home: '' });
-		a = (await api.snapshot()).members.find((m) => m.id === 'sam')!.agent!;
-		expect(a.focus).toBeUndefined();
-		expect(a.model).toBeUndefined();
-		expect(a.home).toBeUndefined();
-		await expect(updateAgent(api, 'sam', { messagingName: 'noor' })).rejects.toMatchObject({
-			code: 'already_exists'
-		});
-		await expect(updateAgent(api, 'sam', { runtime: 'unknown' })).rejects.toMatchObject({
-			code: 'invalid_request'
-		});
-	});
-
-	it('changes how an agent runs, and a schedule only goes with scheduled', async () => {
-		const api = make();
-		await setRunMode(api, 'sam', 'scheduled', {
-			spec: 'weekdays at 9',
-			time_zone: 'Europe/Lisbon'
-		});
-		expect((await api.snapshot()).members.find((m) => m.id === 'sam')?.agent).toMatchObject({
-			run_mode: 'scheduled',
-			schedule: { spec: 'weekdays at 9' }
-		});
 		await setRunMode(api, 'sam', 'always_on');
-		const a = (await api.snapshot()).members.find((m) => m.id === 'sam')!.agent!;
-		expect(a.run_mode).toBe('always_on');
-		expect(a.schedule).toBeUndefined();
+		expect((await api.snapshot()).members.find((m) => m.id === 'sam')?.agent?.run_mode).toBe(
+			'always_on'
+		);
 		await setRunMode(api, 'sam', undefined);
 		expect(
 			(await api.snapshot()).members.find((m) => m.id === 'sam')?.agent?.run_mode
 		).toBeUndefined();
-		await expect(setRunMode(api, 'sam', 'scheduled')).rejects.toMatchObject({
+		await expect(setRunMode(api, 'sam', 'unknown')).rejects.toMatchObject({
 			code: 'invalid_request'
 		});
 	});

@@ -74,7 +74,7 @@ fn search_query_refuses_the_unbound_the_unknown_and_malformed_params() {
     assert_eq!(code(&unknown), Some(ErrorCode::NotAuthorized));
     for params in [
         json!({"q": "hr", "sql": "1=1"}),
-        json!({"q": "hr", "types": ["document"]}),
+        json!({"q": "hr", "types": ["unknown_search_type"]}),
         json!({"q": "hr", "limit": -1}),
         json!({"types": ["task"]}),
         json!("hr"),

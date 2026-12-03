@@ -235,9 +235,15 @@ fn she_works_only_from_her_private_home() {
 fn a_run_acts_for_exactly_the_caller_its_launch_names() {
     let reg = RunBindingRegistry::new();
     let run = reg
-        .issue("tess", "run-1", "sess-1", 0, Some("owner-1"))
+        .issue(
+            "tess",
+            "run-1",
+            "sess-1",
+            0,
+            Some(&PartitionKey::tess_ask("owner-1")),
+        )
         .unwrap();
-    assert_eq!(run.acting_for_caller_id.as_deref(), Some("owner-1"));
+    assert_eq!(run.acting_for_caller_id(), Some("owner-1"));
     assert_eq!(reg.acting_for_caller_id("tess").as_deref(), Some("owner-1"));
     assert_eq!(reg.acting_for_caller_id("someone-else"), None);
     // Each run carries its own caller: a later run of another partition acts for its own, and
@@ -245,15 +251,21 @@ fn a_run_acts_for_exactly_the_caller_its_launch_names() {
     reg.revoke("tess", None);
     assert_eq!(reg.acting_for_caller_id("tess"), None);
     let next = reg
-        .issue("tess", "run-2", "sess-2", 0, Some("member-2"))
+        .issue(
+            "tess",
+            "run-2",
+            "sess-2",
+            0,
+            Some(&PartitionKey::tess_ask("member-2")),
+        )
         .unwrap();
-    assert_eq!(next.acting_for_caller_id.as_deref(), Some("member-2"));
+    assert_eq!(next.acting_for_caller_id(), Some("member-2"));
     let wake = reg.issue("tess", "run-3", "sess-3", 0, None).unwrap();
-    assert_eq!(wake.acting_for_caller_id, None);
+    assert_eq!(wake.acting_for_caller_id(), None);
     assert_eq!(reg.acting_for_caller_id("tess"), None);
     // An external lease never acts for anyone.
     let lease = reg.issue_external("tess", "ext-1", u64::MAX).unwrap();
-    assert_eq!(lease.acting_for_caller_id, None);
+    assert_eq!(lease.acting_for_caller_id(), None);
     assert!(!format!("{run:?}").contains(run.expose_token()));
 }
 
@@ -362,14 +374,12 @@ fn add_person(office: &Office, owner: &str, name: &str) -> String {
     use org_office::rules::OrgCommand;
     use org_proto::org::MemberAddPersonParams;
 
-    let id = new_uuid_v7();
     let team = office.org_snapshot().unwrap().teams[0].id.clone();
     office
         .submit_org(
             owner,
             OrgCommand::MemberAddPerson(MemberAddPersonParams {
                 command_id: new_uuid_v7(),
-                member_id: id.clone(),
                 name: name.to_owned(),
                 handle: Some(name.to_lowercase()),
                 home_team_id: Some(team),
@@ -377,8 +387,9 @@ fn add_person(office: &Office, owner: &str, name: &str) -> String {
             }),
         )
         .unwrap()
-        .unwrap();
-    id
+        .unwrap()
+        .id
+        .unwrap()
 }
 
 /// Inspect, list, transcript and stop RPCs naming `target`, each with a fresh `command_id`.

@@ -73,8 +73,19 @@ pub(super) fn prepare_pass_snapshot(
         .flatten()
         .and_then(|c| c.project_id)
         .map(|id| id.as_str().to_owned());
+    let questions: Vec<_> = open_watches
+        .iter()
+        .map(|w| w.question_id.as_str())
+        .collect();
+    let query = org_office::messaging::ports::ChannelWatchQuery {
+        watermarks: &current_wm.origin_watermarks,
+        open_questions: &questions,
+        context_limit: org_copilot::watcher::MAX_WATCH_CONTEXT_MESSAGES,
+        per_origin_limit: org_copilot::watcher::MAX_WATCH_NEW_MESSAGES_PER_PASS,
+        pending_limit: Some(org_copilot::watcher::MAX_WATCH_NEW_MESSAGES_PER_PASS),
+    };
     let all_msgs = office
-        .messages_in_channel(conversation_id)
+        .messages_in_channel(conversation_id, query)
         .unwrap_or_default();
     let (earlier, new_batch) = split_channel_messages(&all_msgs, &current_wm, &open_watches);
     if new_batch.is_empty() {
