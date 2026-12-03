@@ -8,7 +8,7 @@ export interface DecisionAiContext {
 	id: string;
 	title: string;
 	recommendation: string;
-	risk: { label: string; sub: string };
+	risk?: { label: string; sub: string };
 	impact: { label: string; sub: string };
 	backgroundContext: string;
 	detailHref: string;
@@ -169,7 +169,7 @@ function findMatchingDecision(
 function formatDecisionAnswer(query: string, decisionMatch: DecisionAiContext): OrgAiAnswer {
 	return {
 		query,
-		headline: `${decisionMatch.title} — ${decisionMatch.risk.label} · ${decisionMatch.impact.label}`,
+		headline: `${decisionMatch.title} — ${decisionMatch.risk ? `${decisionMatch.risk.label} · ` : ''}${decisionMatch.impact.label}`,
 		bullets: [
 			{
 				text: `Recommendation: ${decisionMatch.recommendation}`,
@@ -177,7 +177,7 @@ function formatDecisionAnswer(query: string, decisionMatch: DecisionAiContext): 
 				linkLabel: 'Open details'
 			},
 			{
-				text: `Risk & impact: ${decisionMatch.risk.label} (${decisionMatch.risk.sub}); ${decisionMatch.impact.label} (${decisionMatch.impact.sub}).`
+				text: `${decisionMatch.risk ? `Risk & impact: ${decisionMatch.risk.label} (${decisionMatch.risk.sub}); ` : 'Impact: '}${decisionMatch.impact.label} (${decisionMatch.impact.sub}).`
 			},
 			{
 				text: `Background: ${decisionMatch.backgroundContext}`,

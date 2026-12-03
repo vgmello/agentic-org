@@ -248,6 +248,30 @@ describe('createHttpInboxApi (real InboxListResult wire schema)', () => {
 		stop();
 	});
 
+	it('labels every wire source in words', async () => {
+		const sources = ['org', 'reviews', 'tool_approval', 'mailbox', 'mystery'];
+		const read = vi.fn<GatewayHttpTransport['read']>(async (path) =>
+			path === INBOX_PATH
+				? ok({
+						items: sources.map((source) => ({
+							ref: `off-1:${source}:1`,
+							source,
+							kind: 'decision',
+							summary: source
+						}))
+					})
+				: ok({ pending: [] })
+		);
+		const api = createHttpInboxApi({ http: { read, submit: vi.fn() } });
+		expect((await api.list(ORG)).map((i) => i.source)).toEqual([
+			'Organization',
+			'Review',
+			'Tool approval',
+			'Chat message',
+			'Decision'
+		]);
+	});
+
 	it('sends tool approvals to the agent approvals route, reusing command_id only after an unknown outcome', async () => {
 		const ref = 'off-1:tool_approval:emp-1:ap-7';
 		const call = (label: string, decision: string, extra = {}) => ({
@@ -294,7 +318,9 @@ describe('createHttpInboxApi (real InboxListResult wire schema)', () => {
 		const api = createHttpInboxApi({ http: { read, submit } });
 		const [item, unsupported] = await api.list(ORG);
 		expect(item.actions).toEqual(['approve', 'deny']);
+		expect(item.source).toBe('Tool approval');
 		expect(unsupported.actions).toEqual([]);
+		expect(unsupported.source).toBe('Approval');
 
 		const path = `/api/v1/organizations/${ORG}/agents/emp-1/approvals`;
 		await expect(

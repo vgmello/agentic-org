@@ -221,8 +221,9 @@ describe('appendPendingExternalAuth & Inbox triage derivation', () => {
 				label: 'Open agent profile'
 			});
 			expect(decision.recTone, c.name).toBe(c.expectedTone);
-			expect(decision.risk.tone, c.name).toBe(c.expectedRiskTone);
-			expect(decision.risk.label, c.name).not.toBe('Low risk');
+			expect(decision.risk?.tone, c.name).toBe(c.expectedRiskTone);
+			expect(decision.risk?.label, c.name).toBeDefined();
+			expect(decision.risk?.label, c.name).not.toBe('Low risk');
 			expect(decision.recRiskLabel, c.name).not.toBe('Low risk');
 			expect(decision.proof, c.name).toMatchObject({
 				label: 'Code required',
