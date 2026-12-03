@@ -8,6 +8,8 @@
 	import type { ActivityEntry } from '$lib/modules/members';
 	import { accountZone } from '$lib/modules/preferences';
 	import type { ReleaseMilestone } from '$lib/modules/releases/types';
+	import { appSession } from '$lib/platform/auth/app-session.svelte';
+	import { viewerAccess } from '$lib/platform/auth/viewer-role';
 	import { useShellData } from '$lib/platform/workspace/shell-data-context';
 	import { openLive } from '$lib/platform/workspace/live-subscription';
 	import type { OrgSnapshot } from '$lib/proto';
@@ -121,6 +123,7 @@
 		getOrganizationId: () => organizationId,
 		getActiveAllQuery: () => activeAllQuery,
 		getActiveDecisionQuery: () => activeDecisionQuery,
+		viewerIsOwner: () => viewerAccess(appSession.state, organizationId, snapshot).owner,
 		isDecisionTabActive: () => viewMode === 'feed' && streamFilter === 'decision',
 		refreshShell: () => shellData.refresh(),
 		onBannerMayDismiss: restoreFocusIfBannerDismissing
