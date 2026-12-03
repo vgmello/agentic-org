@@ -25,6 +25,46 @@ export const PRESENCE_WORD: Record<PresenceId, string> = {
 	unknown: 'Status unknown'
 };
 
+export type PresenceTone = 'accent' | 'ok' | 'warn' | 'bad' | 'muted';
+
+/** The one colour per presence word. Every surface (badge, avatar dot, orb rail, person panel) reads this. */
+export const PRESENCE_TONE: Record<PresenceId, PresenceTone> = {
+	needs_you: 'warn',
+	with_you: 'accent',
+	working: 'accent',
+	waiting_answer: 'warn',
+	paused: 'muted',
+	unable_to_run: 'bad',
+	available: 'ok',
+	offline: 'muted',
+	unknown: 'muted'
+};
+
+/** Theme tokens (CSS variables), never raw colours, so every theme carries the map. */
+export const PRESENCE_TONE_VAR: Record<PresenceTone, string> = {
+	accent: 'var(--tone-accent)',
+	ok: 'var(--tone-ok)',
+	warn: 'var(--tone-warn)',
+	bad: 'var(--tone-bad)',
+	muted: 'var(--fg-muted)'
+};
+
+/** The dot colour (a CSS `var(...)`) for a presence word. */
+export const presenceColor = (id: PresenceId): string => PRESENCE_TONE_VAR[PRESENCE_TONE[id]];
+
+/** The presence word an agent-orb state reads as, so the orb's dot uses the one colour map. */
+const ORB_PRESENCE: Record<string, PresenceId> = {
+	working: 'working',
+	thinking: 'working',
+	attention: 'needs_you',
+	idle: 'available',
+	paused: 'paused',
+	offline: 'offline'
+};
+
+export const orbPresenceColor = (orbState: string): string =>
+	presenceColor(ORB_PRESENCE[orbState] ?? 'unknown');
+
 const WIRE: Record<string, PresenceId> = {
 	available: 'available',
 	busy: 'working',

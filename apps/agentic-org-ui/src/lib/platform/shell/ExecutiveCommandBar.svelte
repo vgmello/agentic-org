@@ -13,6 +13,7 @@
 		buildChannelEntries,
 		buildDynamicEntries,
 		buildNavigateEntries,
+		buildPersonEntries,
 		buildWorkspaceEntries,
 		computeCommandEntries,
 		type CommandEntry
@@ -23,6 +24,7 @@
 	import { useShellData } from './shell-data.svelte';
 	import { appSession } from '$lib/platform/auth/app-session.svelte';
 	import { viewerAccess } from '$lib/platform/auth/viewer-role';
+	import { viewerMemberId } from '$lib/platform/auth/viewer-member';
 	import { isEditableTarget, singleKeyShortcutsOn } from '$lib/platform/workspace/shortcuts';
 	import { uiPrefs } from '$lib/platform/workspace/ui-preferences.svelte';
 	import type CommandPaletteModalType from './CommandPaletteModal.svelte';
@@ -127,6 +129,7 @@
 	let modalMode = $state<'cmd' | 'ai'>('cmd');
 	let query = $state('');
 	const isChannelQuery = $derived(query.trimStart().startsWith('#'));
+	const isPersonQuery = $derived(query.trimStart().startsWith('@'));
 	let activeIdx = $state(0);
 	let activeEntryId = $state<string | undefined>(undefined);
 	let skipRestoreFocus = $state(false);
@@ -146,6 +149,16 @@
 
 	const channelEntries = $derived.by(() =>
 		buildChannelEntries(chatConversations, chatConversationsOrgId === organizationId, snapshot)
+	);
+
+	const personEntries = $derived.by(() =>
+		open && isPersonQuery
+			? buildPersonEntries(
+					snapshot,
+					(id) => void openMemberDm(id),
+					viewerMemberId(appSession.state, organizationId, snapshot)
+				)
+			: []
 	);
 
 	const entries = $derived.by<CommandEntry[]>(() => {
@@ -174,6 +187,7 @@
 			isChat,
 			modalOpen: open,
 			channelEntries,
+			personEntries,
 			baseList,
 			dynamicEntries,
 			onOpenModalWithQuery: openModalWithQuery,
@@ -403,6 +417,7 @@
 		bind:skipRestoreFocus
 		{entries}
 		{isChannelQuery}
+		{isPersonQuery}
 		{safeActiveIdx}
 		{activeOptionId}
 		onResetModalState={resetModalState}

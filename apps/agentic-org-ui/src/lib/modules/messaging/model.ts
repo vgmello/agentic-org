@@ -15,7 +15,7 @@ export {
 	nameOf,
 	needsYou,
 	presenceOf,
-	withPresence,
+	withChatPresence,
 	repliesTo,
 	sidebar,
 	threadsOf,
