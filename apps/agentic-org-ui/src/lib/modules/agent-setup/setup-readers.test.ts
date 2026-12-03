@@ -26,13 +26,21 @@ describe('setup readers', () => {
 		expect(r.read.mock.calls[0][0]).toBe(`${ORG}/provider-connections`);
 	});
 
-	it('reads profiles and answers [] on a non-200', async () => {
+	it('reads profiles and rejects with the structured code on a refusal', async () => {
 		expect(
 			await readers({
 				result: { profiles: [{ id: 'p1', name: 'P', connection_ids: ['conn-1'] }, 7] }
 			}).readProfiles('org-1')
 		).toEqual([{ id: 'p1', name: 'P', connectionIds: ['conn-1'], archived: false }]);
-		expect(await readers({}, 500).readProfiles('org-1')).toEqual([]);
+		await expect(
+			readers({ error: { code: 'not_authorized', message: 'No.' } }, 403).readProfiles('org-1')
+		).rejects.toMatchObject({ source: 'api', code: 'not_authorized' });
+		await expect(readers({}, 500).readConnections('org-1')).rejects.toMatchObject({
+			code: 'unavailable'
+		});
+		await expect(readers({}, 500).readBindings('org-1')).rejects.toMatchObject({
+			code: 'unavailable'
+		});
 	});
 
 	it('reads bindings with office state and discovered models', async () => {
@@ -76,7 +84,7 @@ describe('setup readers', () => {
 		expect(b?.modelIds).toEqual(['ok', 'unk']);
 	});
 
-	it('passes the abort signal down and answers [] once aborted', async () => {
+	it('passes the abort signal down and rejects once aborted', async () => {
 		const ctrl = new AbortController();
 		const read = vi.fn(async (_path: string, signal?: AbortSignal) => {
 			if (signal?.aborted) throw new DOMException('aborted', 'AbortError');
@@ -84,7 +92,7 @@ describe('setup readers', () => {
 		});
 		const { readBindings } = createSetupReaders({ read });
 		ctrl.abort();
-		expect(await readBindings('org-1', ctrl.signal)).toEqual([]);
+		await expect(readBindings('org-1', ctrl.signal)).rejects.toThrow('aborted');
 		expect(read.mock.calls[0][1]).toBe(ctrl.signal);
 	});
 });
