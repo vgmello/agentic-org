@@ -158,8 +158,6 @@ pub struct DirectoryCard {
     pub office: Option<OfficeRef>,
     pub presence: MemberPresence,
     /// The member record's revision, the `--if-match` of a change to it (`TASK-389`).
-    /// A card without one decodes as 0, which no change matches.
-    #[serde(default)]
     pub revision: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_seen_at: Option<String>,

@@ -605,7 +605,7 @@ fn managed_home_is_reported_on_the_card_only_when_set() {
     assert_eq!(serde_json::to_value(&home).unwrap(), wire);
     let card = json!({
         "id": "01M72N8MG00000000000000M10", "name": "Ada", "kind": "agent",
-        "presence": "online", "teams": []
+        "presence": "online", "revision": 1, "teams": []
     });
     let old: DirectoryCard = serde_json::from_value(card.clone()).unwrap();
     assert!(old.managed_home.is_none());

@@ -672,7 +672,7 @@ mod tests {
                         "owner": false,
                         "agent_status": "active",
                         "role_title": "Engineer",
-                        "presence": "online"
+                        "presence": "online", "revision": 1
                     }
                 ]))
             })

@@ -26,7 +26,7 @@ impl Stub {
 fn card(name: &str, kind: &str) -> Value {
     json!({
         "id": ADA, "name": name, "handle": "ada", "kind": kind, "owner": false,
-        "presence": "offline", "teams": [{"id": CORE, "name": "Core"}]
+        "presence": "offline", "revision": 1, "teams": [{"id": CORE, "name": "Core"}]
     })
 }
 
