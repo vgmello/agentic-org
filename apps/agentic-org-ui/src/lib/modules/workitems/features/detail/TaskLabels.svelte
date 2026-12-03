@@ -14,7 +14,7 @@
 	import { ModalTooltip } from '$lib/components/ui/tooltip';
 	import { errorClass } from '$lib/components/classes';
 	import { workItemsApi } from '../../api';
-	import { parseLabels } from '../../present';
+	import { labelsDescribedBy, parseLabels } from '../../present';
 	import type { TaskDetail } from '../../types';
 
 	let {
@@ -121,7 +121,7 @@
 					bind:ref={input}
 					bind:value={text}
 					aria-label="Add labels"
-					aria-describedby="{uid}-labels-hint"
+					aria-describedby={labelsDescribedBy(uid, error)}
 					aria-invalid={error ? 'true' : undefined}
 					placeholder="backend, effort:high"
 					class="h-8 w-40 text-xs"
@@ -132,7 +132,7 @@
 			</form>
 			<p id="{uid}-labels-hint" class="text-xs/5 text-fg-muted">Separate with commas.</p>
 			{#if error}
-				<p class={errorClass} role="alert">{error}</p>
+				<p id="{uid}-labels-error" class={errorClass} role="alert">{error}</p>
 			{/if}
 		{/if}
 	</dd>
