@@ -102,10 +102,10 @@ describe('ProviderWizard steps', () => {
 		const { wizard } = setup(() => Promise.resolve(ok()));
 		fill(wizard);
 		wizard.next();
-		wizard.name = 'Team 👩‍💻';
+		wizard.name = 'Team 👩\u200d💻';
 		expect(wizard.next()).toBe(true);
 		wizard.back();
-		for (const bad of ['a⁦b', 'a⁯b', 'a\u{e0041}b', 'a​b']) {
+		for (const bad of ['a\u2066b', 'a\u206fb', 'a\u{e0041}b', 'a\u200bb']) {
 			wizard.name = bad;
 			expect(wizard.next()).toBe(false);
 			expect(wizard.fieldErrors.name).toBeTruthy();
