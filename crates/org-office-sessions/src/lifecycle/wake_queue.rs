@@ -474,15 +474,20 @@ impl SessionManager {
             .read_pending_wakes(emp_id)
             .map_err(|e| format!("pending wakes unreadable: {e}"))?
             .unwrap_or_else(|| PendingWakeQueueRecord::empty(emp_id));
-        // An owner's clear wins over the twice-interrupted guard (`ADR-0030` d9).
+        // A second interruption soon after the first is a crash loop; a later one is an
+        // independent restart after progress (`TASK-333.76`). An owner's clear wins (`ADR-0030` d9).
+        let now = now_ms();
+        let crash_loop = queue
+            .interrupted_at_ms
+            .is_some_and(|at| now.saturating_sub(at) < crate::wake::CRASH_LOOP_WINDOW_MS);
         if let Some(again) = turn
             .wakes
             .iter()
-            .filter(|_| !owner_cleared)
+            .filter(|_| crash_loop && !owner_cleared)
             .find(|w| queue.interrupted_item_ids.contains(&w.item_id))
         {
             return Err(format!(
-                "wake {} ({}) was interrupted by a restart twice",
+                "wake {} ({}) was interrupted by restarts twice within 5 minutes",
                 again.item_id,
                 again.kind.as_str()
             ));
@@ -512,6 +517,7 @@ impl SessionManager {
                 rfc3339_now()
             ));
             queue.items.splice(0..0, wakes);
+            queue.interrupted_at_ms = Some(now);
             queue.updated_at = rfc3339_now();
             self.write_wakes_redacted(&queue)
                 .map_err(|e| format!("pending wakes unwritable: {e}"))?;
