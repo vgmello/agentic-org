@@ -128,27 +128,67 @@ fn resolve_target(name: Option<&str>, user: Option<&str>) -> Result<TargetInstan
     })
 }
 
-fn call_host<T, F>(target: &TargetInstance, name: Option<&str>, call: F) -> Result<T, HostCliError>
+enum HostCallOutcome<T> {
+    Answered(Result<T, HostCliError>),
+    Offline(String),
+}
+
+fn call_host_if_reachable<T, F>(
+    target: &TargetInstance,
+    name: Option<&str>,
+    call: F,
+) -> HostCallOutcome<T>
 where
     T: serde::Serialize + serde::de::DeserializeOwned,
     F: FnOnce(&mut Wire) -> Result<T, HostCliError>,
 {
+    #[derive(serde::Serialize, serde::Deserialize)]
+    enum ChildOutcome<U> {
+        Offline(String),
+        RpcOk(U),
+        RpcErr(String),
+    }
+
     let socket = target.host_socket.clone();
     let instance_id = target.instance_id.clone();
     match target.account {
         // When running as root (`sudo agentic-org domain ...`), execute the `host.sock` RPC leg
         // inside a privilege-dropped child (`as_account_within`) so the client connects as the
         // service user, matching `expected_uid` and macOS audit-token checks on both OSes.
-        Some(acct) => as_account_within(acct, HOST_CALL_TIMEOUT, move || {
-            let mut wire = connect(&socket, &instance_id).map_err(|why| not_running(name, why))?;
-            call(&mut wire).map_err(|err| err.message)
-        })
-        .map_err(|why| HostCliError::runtime(org_host::host_log::untrusted(&why))),
-        None => {
-            let mut wire = connect(&socket, &instance_id)
-                .map_err(|why| HostCliError::runtime(not_running(name, why)))?;
-            call(&mut wire)
-        }
+        Some(acct) => match as_account_within(acct, HOST_CALL_TIMEOUT, move || {
+            let mut wire = match connect(&socket, &instance_id) {
+                Ok(w) => w,
+                Err(why) => return Ok(ChildOutcome::Offline(not_running(name, why))),
+            };
+            Ok(match call(&mut wire) {
+                Ok(val) => ChildOutcome::RpcOk(val),
+                Err(err) => ChildOutcome::RpcErr(err.message),
+            })
+        }) {
+            Ok(ChildOutcome::Offline(why)) => HostCallOutcome::Offline(why),
+            Ok(ChildOutcome::RpcOk(val)) => HostCallOutcome::Answered(Ok(val)),
+            Ok(ChildOutcome::RpcErr(msg)) => HostCallOutcome::Answered(Err(HostCliError::runtime(
+                org_host::host_log::untrusted(&msg),
+            ))),
+            Err(why) => HostCallOutcome::Answered(Err(HostCliError::runtime(
+                org_host::host_log::untrusted(&why),
+            ))),
+        },
+        None => match connect(&socket, &instance_id) {
+            Ok(mut wire) => HostCallOutcome::Answered(call(&mut wire)),
+            Err(why) => HostCallOutcome::Offline(not_running(name, why)),
+        },
+    }
+}
+
+fn call_host<T, F>(target: &TargetInstance, name: Option<&str>, call: F) -> Result<T, HostCliError>
+where
+    T: serde::Serialize + serde::de::DeserializeOwned,
+    F: FnOnce(&mut Wire) -> Result<T, HostCliError>,
+{
+    match call_host_if_reachable(target, name, call) {
+        HostCallOutcome::Answered(res) => res,
+        HostCallOutcome::Offline(why) => Err(HostCliError::runtime(why)),
     }
 }
 
@@ -250,7 +290,24 @@ pub fn domain_enable(
         bridge_socket_path: PathBuf::from(&prepared.bridge_socket_path),
         instance_name: name.filter(|n| *n != "default").map(str::to_owned),
     };
-    bootstrap::enable(&HostOsPlatform, &spec).map_err(map_platform_error)?;
+    match bootstrap::enable(&HostOsPlatform, &spec) {
+        Ok(_) => {}
+        Err(PlatformError::HeadlessFallbackRequired { command, reason }) => {
+            let mut view = match call_host(&target, name, |wire| {
+                wire.call::<LocalDomainStatus>(&LocalDomainStatusParams {}, None)
+                    .map_err(|err| HostCliError::runtime(fail("reading local-domain status", err)))
+            }) {
+                Ok(v) => v,
+                Err(_) => offline_status_view(&target, reason.clone()),
+            };
+            view.headless_fallback_command = Some(command);
+            if !view.issues.iter().any(|item| item == &reason) {
+                view.issues.push(reason);
+            }
+            return Ok(view);
+        }
+        Err(err) => return Err(map_platform_error(err)),
+    }
     let expected_ca_fingerprint = Some(prepared.ca_fingerprint);
     call_host(&target, name, move |wire| {
         wire.call::<LocalDomainEnable>(
@@ -272,21 +329,36 @@ pub fn domain_disable(
     user: Option<&str>,
 ) -> Result<LocalDomainView, HostCliError> {
     let target = resolve_target(name, user)?;
-    let host_was_live = call_host(&target, name, |wire| {
-        wire.call::<LocalDomainDisable>(
-            &LocalDomainDisableParams {
-                skip_os_uninstall: true,
-            },
-            None,
-        )
-        .map_err(|err| HostCliError::runtime(fail("disabling local domain", err)))
-    })
-    .is_ok();
+    let host_was_live =
+        classify_disable_host_outcome(call_host_if_reachable(&target, name, |wire| {
+            wire.call::<LocalDomainDisable>(
+                &LocalDomainDisableParams {
+                    skip_os_uninstall: true,
+                },
+                None,
+            )
+            .map_err(|err| HostCliError::runtime(fail("disabling local domain", err)))
+        }))?;
     let spec = UninstallSpec {
         bridge_socket_path: target.bridge_socket.clone(),
         instance_name: name.filter(|n| *n != "default").map(str::to_owned),
     };
-    bootstrap::disable(&HostOsPlatform, &spec).map_err(map_platform_error)?;
+    match bootstrap::disable(&HostOsPlatform, &spec) {
+        Ok(()) => {}
+        Err(PlatformError::HeadlessFallbackRequired { command, reason }) => {
+            let mut view = if host_was_live {
+                domain_status(name, user)?
+            } else {
+                offline_status_view(&target, "host was not running".to_owned())
+            };
+            view.headless_fallback_command = Some(command);
+            if !view.issues.iter().any(|item| item == &reason) {
+                view.issues.push(reason);
+            }
+            return Ok(view);
+        }
+        Err(err) => return Err(map_platform_error(err)),
+    }
     if host_was_live {
         return domain_status(name, user);
     }
@@ -294,6 +366,16 @@ pub fn domain_disable(
         &target,
         "host was not running; OS artifacts removed".to_owned(),
     ))
+}
+
+fn classify_disable_host_outcome(
+    outcome: HostCallOutcome<LocalDomainView>,
+) -> Result<bool, HostCliError> {
+    match outcome {
+        HostCallOutcome::Answered(Ok(_)) => Ok(true),
+        HostCallOutcome::Answered(Err(err)) => Err(err),
+        HostCallOutcome::Offline(_) => Ok(false),
+    }
 }
 
 /// Runs read-only diagnostics verifying wildcard `:443`/`:80` conflicts, OS prerequisites,
@@ -615,5 +697,19 @@ mod tests {
         assert!(wrong_sni.is_err(), "wrong SNI must fail verification");
 
         server_handle.join().unwrap();
+    }
+
+    #[test]
+    fn disable_host_outcome_propagates_live_refusals_and_only_treats_offline_as_not_running() {
+        let live_refusal = HostCallOutcome::Answered(Err(HostCliError::runtime(
+            "disabling local domain: refused",
+        )));
+        let err = classify_disable_host_outcome(live_refusal).unwrap_err();
+        assert!(err.message.contains("refused"), "{err:?}");
+
+        assert!(!classify_disable_host_outcome(HostCallOutcome::Offline(
+            "host.sock not found".to_owned()
+        ))
+        .unwrap());
     }
 }

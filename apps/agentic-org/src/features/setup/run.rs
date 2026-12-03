@@ -13,6 +13,7 @@
 use std::collections::BTreeMap;
 use std::io::{BufRead, IsTerminal, Write};
 
+use org_cli_shell::terminal::sanitize;
 use org_host_setup::Request;
 
 use crate::host;
@@ -240,18 +241,34 @@ pub(super) fn run_as(
         federation,
     };
     org_host_setup::run(&platform, request, out).map_err(SetupError::Failed)?;
-    let is_default_instance = matches!(instance_name.as_deref(), None | Some("default"));
-    if can_prompt && !no_local_domain && is_default_instance {
+    if should_auto_enable_local_domain(can_prompt, no_local_domain, instance_name.as_deref()) {
         try_enable_local_domain(instance_name.as_deref(), out);
     }
     Ok(SetUp::Done)
 }
 
+pub(super) fn should_auto_enable_local_domain(
+    can_prompt: bool,
+    no_local_domain: bool,
+    instance_name: Option<&str>,
+) -> bool {
+    can_prompt && !no_local_domain && matches!(instance_name, None | Some("default"))
+}
+
 fn try_enable_local_domain(instance_name: Option<&str>, out: &mut dyn Write) {
-    if matches!(
-        org_host_setup::domain_status(instance_name, None),
-        Ok(view) if view.enabled
-    ) {
+    run_auto_enable_with(
+        || org_host_setup::domain_status(instance_name, None),
+        || org_host_setup::domain_enable(instance_name, None),
+        out,
+    );
+}
+
+pub(super) fn run_auto_enable_with(
+    status_fn: impl FnOnce() -> Result<org_host_setup::LocalDomainView, org_host_setup::HostCliError>,
+    enable_fn: impl FnOnce() -> Result<org_host_setup::LocalDomainView, org_host_setup::HostCliError>,
+    out: &mut dyn Write,
+) {
+    if matches!(status_fn(), Ok(view) if view.enabled) {
         let _ = writeln!(out, "Local domain: https://agentic-org.internal (enabled)");
         return;
     }
@@ -260,19 +277,28 @@ fn try_enable_local_domain(instance_name: Option<&str>, out: &mut dyn Write) {
         "Enabling https://agentic-org.internal (an OS administrator prompt may appear)..."
     );
     let _ = out.flush();
-    match org_host_setup::domain_enable(instance_name, None) {
+    match enable_fn() {
         Ok(view) if view.enabled => {
-            let _ = writeln!(out, "Local domain: {} (enabled)", view.origin);
+            let _ = writeln!(out, "Local domain: {} (enabled)", sanitize(&view.origin));
         }
         Ok(view) => {
-            let detail = view
-                .last_error
-                .or_else(|| view.issues.into_iter().next())
-                .unwrap_or_else(|| "not enabled".to_owned());
-            let _ = writeln!(
-                out,
-                "Local domain: skipped ({detail}). Continuing on loopback HTTP; run `agentic-org domain enable` anytime."
-            );
+            if let Some(cmd) = view.headless_fallback_command {
+                let _ = writeln!(
+                    out,
+                    "Local domain: skipped (non-interactive session). Continuing on loopback HTTP; run `{}` anytime.",
+                    sanitize(&cmd)
+                );
+            } else {
+                let detail = view
+                    .last_error
+                    .or_else(|| view.issues.into_iter().next())
+                    .unwrap_or_else(|| "not enabled".to_owned());
+                let _ = writeln!(
+                    out,
+                    "Local domain: skipped ({}). Continuing on loopback HTTP; run `agentic-org domain enable` anytime.",
+                    sanitize(&detail)
+                );
+            }
         }
         Err(err) if err.kind == org_host_setup::HostCliErrorKind::Cancelled => {
             let _ = writeln!(
@@ -284,7 +310,7 @@ fn try_enable_local_domain(instance_name: Option<&str>, out: &mut dyn Write) {
             let _ = writeln!(
                 out,
                 "Local domain: skipped ({}). Continuing on loopback HTTP; run `agentic-org domain enable` anytime.",
-                err.message
+                sanitize(&err.message)
             );
         }
     }

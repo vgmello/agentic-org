@@ -196,6 +196,10 @@ fn systemd_version_resolv_conf_and_pem_validation_fail_closed() {
     let mut bad_spec = sample_spec();
     bad_spec.target_user = "alice\nExecStart=/bin/sh".to_owned();
     assert!(render_linux_service_unit(&bad_spec).is_err());
+    bad_spec.target_user = "-p".to_owned();
+    assert!(render_linux_service_unit(&bad_spec).is_err());
+    bad_spec.target_user = ".hidden".to_owned();
+    assert!(render_linux_service_unit(&bad_spec).is_err());
 }
 
 #[test]

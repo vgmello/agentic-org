@@ -94,6 +94,7 @@ pub fn validate_public_ca_pem(pem: &str) -> Result<(), PlatformError> {
 fn validate_account_name(name: &str, field: &str) -> Result<(), PlatformError> {
     if name.is_empty()
         || name.len() > 64
+        || name.starts_with(['-', '.'])
         || !name
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
