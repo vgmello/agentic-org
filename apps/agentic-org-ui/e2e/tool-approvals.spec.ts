@@ -38,7 +38,7 @@ test(
 		await expect(details.getByText('Team', { exact: true })).toHaveCount(0);
 		await expect(page.locator('main')).not.toContainText('tool_approval');
 		await expect(page.locator('main')).not.toContainText(UNKNOWN_TEAM_ID);
-		await page.getByRole('button', { name: 'Approve', exact: true }).click();
+		await page.getByRole('button', { name: 'Allow once', exact: true }).click();
 		await expect(row('ap-1')).toHaveCount(0);
 		await expect(page.locator('#triage-detail-heading')).toBeFocused();
 
@@ -56,7 +56,7 @@ test(
 		await expect(page.locator('main')).toContainText('Tool approval');
 		await expect(page.locator('main')).not.toContainText(/tool_approval|Low risk|Reversible/);
 		await expect(page.locator('main')).not.toContainText(UNKNOWN_TEAM_ID);
-		await page.getByRole('button', { name: 'Approve', exact: true }).click();
+		await page.getByRole('button', { name: 'Allow once', exact: true }).click();
 		await expect.poll(() => answered.length).toBe(3);
 
 		expect(answered).toEqual([

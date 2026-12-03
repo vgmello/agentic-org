@@ -863,12 +863,7 @@ export function pocMemberRows(): MemberRow[] {
 			homeTeam: { id: 'leadership', ref: 'TEAM-1', name: 'Leadership' },
 			office: hq,
 			presence: { id: 'working', detail: 'Re-sequence nav slices for IA v2' },
-			reportsTo: { id: 'you', name: 'You' },
-			workingOn: {
-				ref: 'T-112',
-				title: 'Re-sequence BUG-70 nav slices for IA v2',
-				project: 'Agentic Org v1.0'
-			}
+			reportsTo: { id: 'you', name: 'You' }
 		},
 		{
 			id: 'rowan',
@@ -883,12 +878,7 @@ export function pocMemberRows(): MemberRow[] {
 			homeTeam: { id: 'platform', ref: 'TEAM-3', name: 'Platform (Rust)' },
 			office: hq,
 			presence: { id: 'working', detail: 'Custody lock fix ruling' },
-			reportsTo: { id: 'ada', name: 'Ada' },
-			workingOn: {
-				ref: 'T-138',
-				title: 'Enrollment certificates for new offices',
-				project: 'Office federation'
-			}
+			reportsTo: { id: 'ada', name: 'Ada' }
 		},
 		{
 			id: 'eden',
@@ -903,12 +893,7 @@ export function pocMemberRows(): MemberRow[] {
 			homeTeam: { id: 'product', ref: 'TEAM-2', name: 'Product & Design' },
 			office: hq,
 			presence: { id: 'working', detail: 'Presence vocabulary across screens' },
-			reportsTo: { id: 'you', name: 'You' },
-			workingOn: {
-				ref: 'T-130',
-				title: 'Presence vocabulary across screens',
-				project: 'Look & feel refresh'
-			}
+			reportsTo: { id: 'you', name: 'You' }
 		},
 		{
 			id: 'emery',
@@ -923,12 +908,7 @@ export function pocMemberRows(): MemberRow[] {
 			homeTeam: { id: 'product', ref: 'TEAM-2', name: 'Product & Design' },
 			office: hq,
 			presence: { id: 'working', detail: 'Information architecture v2 prototype' },
-			reportsTo: { id: 'ada', name: 'Ada' },
-			workingOn: {
-				ref: 'T-131',
-				title: 'Information architecture v2 prototype',
-				project: 'Look & feel refresh'
-			}
+			reportsTo: { id: 'ada', name: 'Ada' }
 		},
 		{
 			id: 'tomas',
@@ -958,8 +938,7 @@ export function pocMemberRows(): MemberRow[] {
 			homeTeam: { id: 'platform', ref: 'TEAM-3', name: 'Platform (Rust)' },
 			office: hq,
 			presence: { id: 'with_you', detail: 'Codec split 2a.3.2b' },
-			reportsTo: { id: 'ada', name: 'Ada' },
-			workingOn: { ref: 'T-121', title: 'Split codec 2a.3.2b', project: 'Agentic Org v1.0' }
+			reportsTo: { id: 'ada', name: 'Ada' }
 		},
 		{
 			id: 'sage',
@@ -974,8 +953,7 @@ export function pocMemberRows(): MemberRow[] {
 			homeTeam: { id: 'platform', ref: 'TEAM-3', name: 'Platform (Rust)' },
 			office: hq,
 			presence: { id: 'working', detail: 'Custody lock fix' },
-			reportsTo: { id: 'ada', name: 'Ada' },
-			workingOn: { ref: 'T-118', title: 'Custody lock fix', project: 'Office federation' }
+			reportsTo: { id: 'ada', name: 'Ada' }
 		},
 		{
 			id: 'quinn',
@@ -1005,12 +983,7 @@ export function pocMemberRows(): MemberRow[] {
 			homeTeam: { id: 'app', ref: 'TEAM-4', name: 'App (Svelte)' },
 			office: hq,
 			presence: { id: 'offline', detail: 'Monthly budget reached' },
-			reportsTo: { id: 'ada', name: 'Ada' },
-			workingOn: {
-				ref: 'BUG-84',
-				title: 'Search placeholder fails contrast',
-				project: 'Look & feel refresh'
-			}
+			reportsTo: { id: 'ada', name: 'Ada' }
 		},
 		{
 			id: 'avery',
@@ -1748,3 +1721,14 @@ export function pocUsageRecords(nowMs = POC_USAGE_NOW_MS): PocStoredUsageRecord[
 }
 
 export const POC_HOUR = HOUR;
+
+/** The office's `current_task_id` per POC agent: the task its live turn serves (presence cards only). */
+export const POC_CURRENT_TASKS: Readonly<Record<string, string>> = {
+	ada: 'T-112',
+	rowan: 'T-138',
+	eden: 'T-130',
+	emery: 'T-131',
+	kai: 'T-121',
+	sage: 'T-118',
+	jules: 'BUG-84'
+};

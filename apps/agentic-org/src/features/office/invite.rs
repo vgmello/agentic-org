@@ -11,7 +11,7 @@ use serde_json::json;
 use crate::selection;
 use crate::view::{self, column, Column, Show};
 
-pub(super) const EXAMPLES: &str = "Examples:\n  agentic-org office invite Berlin --address hq.example.com:7443 --org <org-id>\n  agentic-org office invite Berlin --address 203.0.113.5:7443 --json";
+pub(super) const EXAMPLES: &str = "Examples:\n  agentic-org office invite Berlin\n  agentic-org office invite Berlin --address hq.example.com:7443 --org <org-id>\n  agentic-org office invite Berlin --address 203.0.113.5:7443 --json";
 
 #[derive(Args, Debug)]
 pub(crate) struct InviteArgs {
@@ -19,12 +19,8 @@ pub(crate) struct InviteArgs {
     #[arg(value_name = "OFFICE_NAME")]
     pub(super) office_name: String,
     /// HQ's federation address the satellite dials (HOST:PORT); repeat for several
-    #[arg(
-        long = "address",
-        value_name = "HOST:PORT",
-        required = true,
-        value_delimiter = ','
-    )]
+    /// [default: HQ's configured federation address(es)]
+    #[arg(long = "address", value_name = "HOST:PORT", value_delimiter = ',')]
     pub(super) addresses: Vec<String>,
     /// How long the invitation stays valid, in seconds
     #[arg(long, value_name = "SECONDS", value_parser = clap::value_parser!(u64).range(1..))]

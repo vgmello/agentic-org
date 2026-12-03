@@ -15,7 +15,8 @@ use org_office::organization_family::{
     },
 };
 
-/// A `default_dod_json` column: a JSON array of step texts, or null (`TASK-88`).
+/// A JSON array-of-texts column, or null: `default_dod_json` (`TASK-88`) and
+/// `retired_handles_json` (`TASK-389`).
 pub(crate) fn default_dod(row: &Row<'_>, col: usize) -> rusqlite::Result<Option<Vec<String>>> {
     let json: Option<String> = row.get(col)?;
     json.map(|json| serde_json::from_str(&json))
@@ -33,7 +34,8 @@ pub(super) fn organization_row(row: &Row<'_>) -> rusqlite::Result<Organization> 
         organization_repository_id: id(row, 3)?,
         state_branch: row.get(4)?,
         default_dod: default_dod(row, 5)?,
-        meta: meta(row, 6)?,
+        retired_handles: default_dod(row, 6)?.unwrap_or_default(),
+        meta: meta(row, 7)?,
     })
 }
 

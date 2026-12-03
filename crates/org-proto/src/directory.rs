@@ -157,6 +157,8 @@ pub struct DirectoryCard {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub office: Option<OfficeRef>,
     pub presence: MemberPresence,
+    /// The member record's revision, the `--if-match` of a change to it (`TASK-389`).
+    pub revision: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_seen_at: Option<String>,
     /// The member's status line, absent once it expires.
@@ -322,6 +324,7 @@ mod tests {
                 name: "HQ".into(),
             }),
             presence: MemberPresence::Busy,
+            revision: 1,
             last_seen_at: Some("2026-11-08T05:08:00.000Z".into()),
             status: Some("Drafting ADR-0003".into()),
             status_expires_at: Some("2026-11-08T13:08:00.000Z".into()),
@@ -360,6 +363,7 @@ mod tests {
                 "reports_to": {"id": "01M6A", "name": "Ada", "handle": "ac-staff-engineer-ada"},
                 "office": {"id": "01M6O", "name": "HQ"},
                 "presence": "busy",
+                "revision": 1,
                 "last_seen_at": "2026-11-08T05:08:00.000Z",
                 "status": "Drafting ADR-0003",
                 "status_expires_at": "2026-11-08T13:08:00.000Z"
@@ -379,6 +383,7 @@ mod tests {
             reports_to: None,
             office: None,
             presence: MemberPresence::Online,
+            revision: 1,
             last_seen_at: None,
             status: None,
             status_expires_at: None,
@@ -389,13 +394,13 @@ mod tests {
             &owner,
             json!({
                 "id": "01M6X", "name": "Vinicius", "handle": "owner", "kind": "person",
-                "owner": true, "teams": [], "presence": "online",
+                "owner": true, "teams": [], "presence": "online", "revision": 1,
                 "current_task_id": "T-1"
             }),
         );
         let decoded: DirectoryCard = serde_json::from_value(json!({
             "id": "01M6X", "name": "Vinicius", "handle": "owner", "kind": "person",
-            "owner": true, "presence": "online", "current_task_id": "T-1",
+            "owner": true, "presence": "online", "revision": 1, "current_task_id": "T-1",
             "pronouns": "he/him"
         }))
         .unwrap();

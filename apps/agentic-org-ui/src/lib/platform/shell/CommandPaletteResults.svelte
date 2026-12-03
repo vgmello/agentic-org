@@ -28,6 +28,7 @@
 		entries,
 		query,
 		isChannelQuery,
+		isPersonQuery,
 		listboxId,
 		optPrefix,
 		preventBlur,
@@ -39,6 +40,7 @@
 		entries: readonly CommandEntry[];
 		query: string;
 		isChannelQuery: boolean;
+		isPersonQuery: boolean;
 		listboxId: string;
 		optPrefix: string;
 		preventBlur: boolean;
@@ -92,9 +94,13 @@
 {#if entries.length === 0}
 	<div class="flex flex-col items-center gap-2 py-7 text-center">
 		<p class="text-sm text-[var(--exec-muted)]">
-			{isChannelQuery ? `No channels matching “${query.trim()}”.` : `No matches for “${query}”.`}
+			{isChannelQuery
+				? `No channels matching “${query.trim()}”.`
+				: isPersonQuery
+					? `No people or agents matching “${query.trim()}”.`
+					: `No matches for “${query}”.`}
 		</p>
-		{#if query.trim() && !isChannelQuery}
+		{#if query.trim() && !isChannelQuery && !isPersonQuery}
 			<button
 				type="button"
 				onmousedown={preventBlur ? (e) => e.preventDefault() : undefined}

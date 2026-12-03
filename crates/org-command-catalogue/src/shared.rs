@@ -53,6 +53,11 @@ pub const DIRECTORY_CARD_FIELDS: &[Field] = &[
         "Current presence",
     ),
     Field::required(
+        "revision",
+        Type::Integer,
+        "Member record revision, for `--if-match`",
+    ),
+    Field::required(
         "teams",
         Type::List(&CARD_TEAM_TYPE),
         "Team membership cards",

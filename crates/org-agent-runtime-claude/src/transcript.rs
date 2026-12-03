@@ -34,6 +34,15 @@ impl TranscriptParser for ClaudeTranscriptParser {
         }
     }
 
+    /// Claude Code writes its compaction summary as a plain user message.
+    fn is_compaction_summary(&self, entry: &TranscriptEntry) -> bool {
+        entry.kind == TranscriptEntryKind::UserMessage
+            && entry
+                .text
+                .as_deref()
+                .is_some_and(|t| t.starts_with("This session is being continued"))
+    }
+
     fn parse_subagent_meta(
         &self,
         meta_json: Option<&str>,

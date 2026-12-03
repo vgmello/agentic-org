@@ -22,6 +22,7 @@
 		memberId,
 		snapshot,
 		profile,
+		currentTask,
 		openWork,
 		totalOpenWork,
 		openWorkUnavailable = false,
@@ -36,6 +37,7 @@
 		memberId: string | null;
 		snapshot?: OrgSnapshot;
 		profile?: PersonPanelProfile;
+		currentTask?: { key: string; href: string };
 		openWork: readonly PersonPanelWorkItem[];
 		totalOpenWork: number;
 		openWorkUnavailable?: boolean;
@@ -144,8 +146,12 @@
 			<span class={['pp-pill', `tone-${profile.presenceTone}`]}>
 				{profile.presenceLabel}
 			</span>
-			{#if profile.currentTaskTitle}
-				<span class="pp-muted">Working on {profile.currentTaskTitle}</span>
+			{#if currentTask}
+				<span class="pp-muted"
+					>Working on <a href={resolve(currentTask.href as '/')} class="font-mono"
+						>{currentTask.key}</a
+					></span
+				>
 			{/if}
 		</p>
 	{:else if loading && !profile}
@@ -326,6 +332,11 @@
 		background: var(--tone-warn-bg);
 		color: var(--tone-warn-ink);
 		box-shadow: inset 0 0 0 1px var(--tone-warn-ring);
+	}
+	.pp-pill.tone-bad {
+		background: var(--tone-bad-bg);
+		color: var(--tone-bad-ink);
+		box-shadow: inset 0 0 0 1px var(--tone-bad-ring);
 	}
 	.pp-pill.tone-accent {
 		background: var(--tone-accent-bg);

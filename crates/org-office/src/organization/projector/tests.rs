@@ -81,6 +81,7 @@ fn organization() -> Organization {
         organization_repository_id: id(REPOSITORY),
         state_branch: "org/state".into(),
         default_dod: None,
+        retired_handles: Vec::new(),
         meta: meta(),
     }
 }

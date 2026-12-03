@@ -15,7 +15,7 @@
 	import { releasesApi } from '$lib/modules/releases/api';
 	import { computeReleaseDetailReadiness } from '$lib/modules/releases/progress';
 	import type { ReleaseDetail, ReleaseRow } from '$lib/modules/releases/types';
-	import { useShellData } from '$lib/platform/workspace/shell-data-context';
+	import { maybeShellData } from '$lib/platform/workspace/shell-data-context';
 	import { countedTasks, projectHref } from '../../present';
 	import type { TaskCounts } from '../../types';
 
@@ -31,12 +31,7 @@
 		fallbackTasks: TaskCounts;
 	} = $props();
 
-	let shellData: ReturnType<typeof useShellData> | undefined;
-	try {
-		shellData = useShellData();
-	} catch {
-		shellData = undefined;
-	}
+	const shellData = maybeShellData();
 
 	const releasesRead = new Resource(() => releasesApi.list(organizationId, projectId));
 

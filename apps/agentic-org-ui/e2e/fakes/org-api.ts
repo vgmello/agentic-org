@@ -26,10 +26,17 @@ const base = createMockOrg(
 );
 export const orgApi: typeof base = {
 	...base,
-	async view(organizationId) {
+	async view(organizationId, signal) {
+		// `?org=counts_fail`: the Shell's snapshot (read with a signal) answers; the Offices agent counts (without) fail.
+		if (scenario() === 'counts_fail' && !signal)
+			throw {
+				source: 'api',
+				code: 'storage_error',
+				message: "The office couldn't read its storage."
+			};
 		if (organizationId === POC_ORG_ID) {
 			return { snapshot: structuredClone(pocOrgSnapshot(POC_HQ_OFFICE_ID)), sample: true };
 		}
-		return base.view(organizationId);
+		return base.view(organizationId, signal);
 	}
 };

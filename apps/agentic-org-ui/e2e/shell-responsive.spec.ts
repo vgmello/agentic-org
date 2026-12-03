@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { visit } from './ready';
+import { openOrgNav, visit } from './ready';
 import { shot } from './shot';
 import { enterMockedOrganization } from './mock-organization';
 
@@ -461,6 +461,7 @@ test(
 		await dialog.getByRole('link', { name: 'Activity', exact: true }).click();
 		await expect(page).toHaveURL(/\/activity$/);
 		await menu.click();
+		await openOrgNav(dialog);
 		await dialog.getByRole('link', { name: 'Settings', exact: true }).click();
 		await expect(page).toHaveURL(/\/settings$/);
 		await page.evaluate(() => window.history.go(-2));
@@ -520,6 +521,14 @@ test(
 				await expect(favLinks.nth(i)).toBeFocused();
 			}
 		}
+		// Organization starts folded off its pages: Tab to its toggle and unfold it with Enter.
+		const orgToggle = nav.getByRole('button', { name: 'Expand organization', exact: true });
+		for (let step = 0; step < 4; step++) {
+			await page.keyboard.press(key);
+			if (await orgToggle.evaluate((el) => el === document.activeElement)) break;
+		}
+		await expect(orgToggle).toBeFocused();
+		await page.keyboard.press('Enter');
 		for (const name of ['Teams', 'Settings']) {
 			await tabToNavLink(name);
 		}

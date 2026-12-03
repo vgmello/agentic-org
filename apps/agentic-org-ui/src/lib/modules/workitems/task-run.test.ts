@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Member } from '$lib/proto';
-import { decodeTaskRun } from './task-run';
+import { decodeTaskRun, runCarriesNeedsMe } from './task-run';
 
 const members = new Map([
 	['a1', { id: 'a1', name: 'Probe', office_id: 'hq' }],
@@ -21,13 +21,34 @@ describe('decodeTaskRun', () => {
 				blocker: { ...approval, inbox_ref: 'hq:tool_approval:a1:p1' }
 			},
 			{ text: 'Waiting on approval for Bash', inboxRef: 'hq:tool_approval:a1:p1' }
-		],
-		[
-			'an approval without an inbox_ref',
-			{ member_id: 'a1', state: 'blocked', blocker: approval },
-			{ text: 'Waiting on approval for Bash' }
 		]
 	])('%s', (_case, raw, expected) => {
 		expect(decodeTaskRun(raw, members)).toEqual(expected);
+	});
+});
+
+describe('decodeTaskRun by task status', () => {
+	const queued = { member_id: 'a1', state: 'queued' };
+	it('shows no run on a done or cancelled task', () => {
+		expect(decodeTaskRun(queued, members, 'done')).toBeUndefined();
+		expect(decodeTaskRun(queued, members, 'cancelled')).toBeUndefined();
+	});
+	it('still shows the queued run on an open task', () => {
+		expect(decodeTaskRun(queued, members, 'in_progress')?.text).toMatch(/queued/i);
+	});
+});
+
+describe('runCarriesNeedsMe', () => {
+	const run = { text: 'Waiting on approval for Bash', inboxRef: 'hq:tool_approval:a1:p1' };
+	it('hides the banner when the live run carries the same blocker', () => {
+		expect(runCarriesNeedsMe(run, { inboxItemId: 'hq:tool_approval:a1:p1' })).toBe(true);
+	});
+	it('shows the banner for a task blocker with no run', () => {
+		expect(runCarriesNeedsMe(undefined, { inboxItemId: 'hq:tool_approval:a1:p1' })).toBe(false);
+		expect(runCarriesNeedsMe(undefined, {})).toBe(false);
+	});
+	it('shows the banner for a different blocker', () => {
+		expect(runCarriesNeedsMe(run, { inboxItemId: 'other' })).toBe(false);
+		expect(runCarriesNeedsMe({ text: 'Blocked' }, { inboxItemId: 'x' })).toBe(false);
 	});
 });

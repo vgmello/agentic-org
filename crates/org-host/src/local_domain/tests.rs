@@ -82,6 +82,13 @@ struct SwapLog {
 }
 
 fn make_instance(browser: &ListenConfig) -> (tempfile::TempDir, Arc<Instance>, PathBuf) {
+    make_named_instance(None, browser)
+}
+
+fn make_named_instance(
+    name: Option<&str>,
+    browser: &ListenConfig,
+) -> (tempfile::TempDir, Arc<Instance>, PathBuf) {
     let base_parent = org_platform::dirs::testing::disk_backed_temp().unwrap();
     std::fs::create_dir_all(&base_parent).unwrap();
     let reg_tmp = tempfile::tempdir_in(&base_parent).unwrap();
@@ -95,7 +102,7 @@ fn make_instance(browser: &ListenConfig) -> (tempfile::TempDir, Arc<Instance>, P
         std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).unwrap();
     }
     let locator = Registry::open(&loc, &user_tmp).unwrap();
-    let instance = locator.reserve(None, &inst_root).unwrap();
+    let instance = locator.reserve(name, &inst_root).unwrap();
     instance.set_browser(browser).unwrap();
     (reg_tmp, Arc::new(instance), run_dir)
 }
@@ -232,7 +239,9 @@ fn prepare_then_enable_preserves_ca_verifies_via_rustls_and_supports_idempotent_
     });
 
     let controller = Arc::new(
-        LocalDomainController::new(&run_dir).with_dns_addr("127.0.0.1:0".parse().unwrap()),
+        LocalDomainController::new(&run_dir, None)
+            .with_dns_addr("127.0.0.1:0".parse().unwrap())
+            .with_skip_os_in_async(),
     );
     let tpl = make_template(
         &instance,
@@ -241,7 +250,7 @@ fn prepare_then_enable_preserves_ca_verifies_via_rustls_and_supports_idempotent_
         &log,
     );
     controller
-        .start_initial(Some(tpl), Some(tier1), None, None, None)
+        .start_initial(Some(tpl), Some(tier1), None, None, None, None)
         .unwrap();
 
     let (holder_stop, holder_thread) =
@@ -356,7 +365,9 @@ fn off_loopback_https_rejected_before_mutating_secrets_or_tls_store() {
     });
 
     let controller = Arc::new(
-        LocalDomainController::new(&run_dir).with_dns_addr("127.0.0.1:0".parse().unwrap()),
+        LocalDomainController::new(&run_dir, None)
+            .with_dns_addr("127.0.0.1:0".parse().unwrap())
+            .with_skip_os_in_async(),
     );
     let tpl = make_template(
         &instance,
@@ -365,7 +376,7 @@ fn off_loopback_https_rejected_before_mutating_secrets_or_tls_store() {
         &log,
     );
     controller
-        .start_initial(Some(tpl), None, None, None, None)
+        .start_initial(Some(tpl), None, None, None, None, None)
         .unwrap();
 
     let prep_err = controller.prepare(&instance, &*db, &*secrets).unwrap_err();
@@ -417,11 +428,13 @@ fn failed_supervisor_spawn_rolls_back_instance_config_and_async_swap_guards_conc
     // `spawn_web_supervisor` to return `Err` after `instance.enable_local_domain` persisted.
     let failing_check = ServerCheck::WebRefused("test supervisor spawn failure");
     let controller = Arc::new(
-        LocalDomainController::new(&run_dir).with_dns_addr("127.0.0.1:0".parse().unwrap()),
+        LocalDomainController::new(&run_dir, None)
+            .with_dns_addr("127.0.0.1:0".parse().unwrap())
+            .with_skip_os_in_async(),
     );
     let tpl = make_template(&instance, &run_dir, failing_check, &log);
     controller
-        .start_initial(Some(tpl), None, None, None, None)
+        .start_initial(Some(tpl), None, None, None, None, None)
         .unwrap();
 
     let (holder_stop, holder_thread) =
@@ -489,6 +502,102 @@ fn failed_supervisor_spawn_rolls_back_instance_config_and_async_swap_guards_conc
         );
         thread::sleep(Duration::from_millis(25));
     }
+
+    controller.join_by(Instant::now() + Duration::from_secs(2));
+    holder_stop.store(true, Ordering::Release);
+    holder_thread.join().unwrap();
+}
+
+#[test]
+fn named_instance_allocates_slot_three_mints_named_domain_and_apps_sans() {
+    let tier1 = tier1_http_listen();
+    let (_tmp, instance, run_dir) = make_named_instance(Some("lab"), &tier1);
+    let db = Arc::new(MemoryHostStore::new(instance.id(), 1));
+    let secrets = Arc::new(MemorySecrets::default());
+    let log = Arc::new(SwapLog {
+        listen: Mutex::new(Some(tier1.clone())),
+        tls: Mutex::new(None),
+    });
+
+    let controller = Arc::new(
+        LocalDomainController::new(&run_dir, Some("lab".to_owned()))
+            .with_dns_addr("127.0.0.1:0".parse().unwrap()),
+    );
+    let tpl = make_template(
+        &instance,
+        &run_dir,
+        ServerCheck::for_build(true, None).unwrap(),
+        &log,
+    );
+    controller
+        .start_initial(Some(tpl), Some(tier1), None, None, None, None)
+        .unwrap();
+
+    let (holder_stop, holder_thread) =
+        start_fake_fd_holder(run_dir.join(org_local_ingress::FD_BRIDGE_SOCKET_NAME));
+
+    let prepared = controller.prepare(&instance, &*db, &*secrets).unwrap();
+    assert_eq!(prepared.domain, "lab.agentic-org.internal");
+    assert_eq!(prepared.slot, 3);
+    assert_eq!(prepared.loopback_ip, "127.0.0.3");
+    assert!(prepared.dns_port >= 15353);
+
+    let view = controller
+        .enable(
+            &instance,
+            Arc::clone(&db) as Arc<dyn WebTlsStore>,
+            Arc::clone(&secrets) as Arc<dyn HostSecrets>,
+            true,
+            Some(prepared.ca_fingerprint.clone()),
+        )
+        .unwrap();
+    assert!(view.enabled);
+    assert_eq!(view.domain, "lab.agentic-org.internal");
+    assert_eq!(view.origin, "https://lab.agentic-org.internal");
+    assert_eq!(view.loopback_ip.as_deref(), Some("127.0.0.3"));
+    assert_eq!(view.dns_port, Some(prepared.dns_port));
+    assert_eq!(
+        instance.local_domain_dns_port().unwrap(),
+        Some(prepared.dns_port)
+    );
+
+    let active_tls = log
+        .tls
+        .lock()
+        .unwrap()
+        .clone()
+        .expect("live swap installed WebTls");
+    let (served_chain, served_key) = active_tls.fetch().unwrap();
+    verify_tls_chain_with_rustls(
+        &served_chain,
+        served_key.expose(),
+        &prepared.ca_cert_pem,
+        "lab.agentic-org.internal",
+    )
+    .expect("named leaf must verify for lab.agentic-org.internal");
+    verify_tls_chain_with_rustls(
+        &served_chain,
+        served_key.expose(),
+        &prepared.ca_cert_pem,
+        "demo.apps.lab.agentic-org.internal",
+    )
+    .expect("named leaf must pre-cover *.apps.lab.agentic-org.internal");
+    assert!(
+        verify_tls_chain_with_rustls(
+            &served_chain,
+            served_key.expose(),
+            &prepared.ca_cert_pem,
+            "agentic-org.internal",
+        )
+        .is_err(),
+        "named leaf must not match default domain"
+    );
+
+    let disabled = controller
+        .disable(&instance, Some(&*db as &dyn WebTlsStore), true)
+        .unwrap();
+    assert!(!disabled.enabled);
+    assert_eq!(instance.local_domain_dns_port().unwrap(), None);
 
     controller.join_by(Instant::now() + Duration::from_secs(2));
     holder_stop.store(true, Ordering::Release);

@@ -30,7 +30,7 @@
 	const riskWord = $derived(
 		proposal.riskLabel ??
 			(proposal.risk === 'high'
-				? 'High impact'
+				? 'High risk'
 				: proposal.risk === 'review'
 					? 'Review required'
 					: 'Reversible')

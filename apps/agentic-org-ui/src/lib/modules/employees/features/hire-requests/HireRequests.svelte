@@ -18,6 +18,9 @@
 	import { Resource } from '$lib/components/resource.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import { toAppError } from '$lib/proto';
+	import { appSession } from '$lib/platform/auth/app-session.svelte';
+	import { viewerAccess } from '$lib/platform/auth/viewer-role';
+	import { maybeShellData } from '$lib/platform/workspace/shell-data-context';
 	import { employeesApi } from '../../api';
 	import { pollWhile } from '../../poll.svelte';
 	import {
@@ -32,6 +35,8 @@
 	import type { HireRequest } from '../../types';
 
 	let { organizationId }: { organizationId: string } = $props();
+	const shellData = maybeShellData();
+	const access = $derived(viewerAccess(appSession.state, organizationId, shellData?.snapshot));
 
 	const requests = new Resource(() => employeesApi.hireRequests(organizationId));
 	/** Rows read since the first load. A failed re-read keeps them, says so, and tries again (app-shell-ux §6a). */
@@ -134,9 +139,11 @@
 	back={{ href: '/teams', label: 'Teams' }}
 >
 	{#snippet actions()}
-		<Button href={resolve(hireUrl() as '/')} class={mobileButton}>
-			<MiniIcon name="plus" class="-ml-0.5 size-5" /> Hire an agent
-		</Button>
+		{#if access.canHire()}
+			<Button href={resolve(hireUrl() as '/')} class={mobileButton}>
+				<MiniIcon name="plus" class="-ml-0.5 size-5" /> Hire an agent
+			</Button>
+		{/if}
 	{/snippet}
 </PageHeader>
 

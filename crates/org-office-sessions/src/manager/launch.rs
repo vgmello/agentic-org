@@ -109,6 +109,12 @@ impl SessionManager {
         turn_override: &crate::router::TurnModelOverride,
     ) -> Result<StartReservation, ApiError> {
         let emp_id = employee.id.as_str();
+        // An imported conversation opens a fresh session, never a warm or resumed one (`TASK-391`).
+        let control = if self.store.has_carryover(emp_id) {
+            WarmReuseControl::ForceFresh
+        } else {
+            control
+        };
         // Load the lease cache now, so the check under the registry lock below never misses it.
         let _ = self.external_lease(emp_id);
         for _ in 0..MAX_WARM_REVALIDATIONS {
@@ -332,12 +338,23 @@ impl SessionManager {
         params: &MemberSessionStartParams,
         objective: String,
         attachment_ids: Vec<String>,
-        opts: LaunchRouteOpts<'_>,
+        mut opts: LaunchRouteOpts<'_>,
     ) -> Result<PreparedSessionLaunch, ApiError> {
-        let objective = self.prepend_watch_notices(employee.id.as_str(), objective);
+        let emp_id = employee.id.as_str();
+        let mut objective = self.prepend_watch_notices(emp_id, objective);
+        let carryover = self.carryover_objective(emp_id, &objective)?;
+        if let Some(opening) = carryover.as_ref() {
+            objective.clone_from(opening);
+            opts.resume_runtime_session_id = None;
+            opts.force_fresh = true;
+        }
         let planned = self.plan_session_launch(employee, params, opts)?;
         let objective = prepend_fallback_notice(planned.fallback_notice.as_deref(), objective);
-        self.issue_and_spawn_launch(objective, attachment_ids, planned)
+        let mut prepared = self.issue_and_spawn_launch(objective, attachment_ids, planned)?;
+        // The pump deletes it once the opening turn is fully written to the runtime, so a
+        // refused start or a failed write keeps it for the next session.
+        prepared.carryover = carryover.is_some();
+        Ok(prepared)
     }
 
     pub(super) fn plan_session_launch(
@@ -537,6 +554,7 @@ impl SessionManager {
         drop(binding_guard);
 
         Ok(PreparedSessionLaunch {
+            carryover: false,
             emp_id,
             run_id,
             session_id,

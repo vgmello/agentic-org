@@ -17,7 +17,7 @@
 	import { Resource } from '$lib/components/resource.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import { deriveProjectDeliverySummary } from '../../delivery-summary';
-	import { useShellData } from '$lib/platform/workspace/shell-data-context';
+	import { maybeShellData } from '$lib/platform/workspace/shell-data-context';
 	import { toAppError } from '$lib/proto';
 	import { costsApi } from '../../api';
 	import { buildUsageCsv, downloadCsv } from '../../csv';
@@ -62,12 +62,7 @@
 	const period = $derived<PeriodRequest>({ ...chosen, timeZone: zone });
 	let displayMode = $state<'chart' | 'table'>('chart');
 
-	let shellData: ReturnType<typeof useShellData> | undefined;
-	try {
-		shellData = useShellData();
-	} catch {
-		shellData = undefined;
-	}
+	const shellData = maybeShellData();
 
 	const insightsRes = new Resource(() =>
 		scoped(() => costsApi.projectInsights(organizationId, projectId, period))

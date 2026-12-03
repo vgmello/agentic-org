@@ -225,9 +225,9 @@
 	}
 	.cmd-h1 {
 		color: var(--exec-ink);
-		font-size: clamp(1.375rem, 2.2vw, 1.875rem);
-		font-weight: 600;
-		letter-spacing: -0.03em;
+		font-size: var(--fs-xl);
+		font-weight: var(--fw-display);
+		letter-spacing: var(--ls-display);
 		line-height: 1.22;
 		min-width: 0;
 		overflow-wrap: anywhere;

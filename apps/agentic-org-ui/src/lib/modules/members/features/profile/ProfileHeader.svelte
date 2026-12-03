@@ -56,7 +56,9 @@
 
 	const presence = $derived(p.kind === 'agent' ? headerPresence(p) : rowPresence(p));
 	const active = $derived(p.status !== 'inactive');
-	const manage = $derived(p.viewer.isOwnerOrAdmin && active && !!record);
+	const manage = $derived(
+		(p.kind === 'agent' ? p.viewer.canManageAgent : p.viewer.isOwner) && active && !!record
+	);
 	const tabs = $derived(tabsFor(p));
 
 	const linkClass =
@@ -227,7 +229,7 @@
 							<DropdownMenuItem class="max-[639px]:min-h-11" onSelect={() => onAct('edit')}
 								>Edit…</DropdownMenuItem
 							>
-							{#if p.homeTeam && !isBuiltInAgent(record)}
+							{#if p.homeTeam && p.viewer.isOwner && !isBuiltInAgent(record)}
 								<DropdownMenuItem class="max-[639px]:min-h-11" onSelect={() => onAct('move')}
 									>Move home team…</DropdownMenuItem
 								>

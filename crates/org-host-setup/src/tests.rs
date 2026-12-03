@@ -472,6 +472,7 @@ fn https_setup_verifies_a_supplied_pair_before_anything_is_saved() {
             terminal: false,
             development_keys: None,
             configuration: Some(Configuration(Configured { input, tls })),
+            remote_bind: None,
             federation: None,
         };
         let mut out = Vec::new();
@@ -561,6 +562,7 @@ fn foreground_setup_reserves_the_instance_and_never_touches_a_service_manager() 
             terminal: true,
             development_keys: None,
             configuration: Some(Configuration::from(input.clone())),
+            remote_bind: None,
             federation: None,
         };
         assert!(request.configuration.as_ref().unwrap().foreground());
@@ -661,6 +663,7 @@ fn foreground_setup_reserves_the_instance_and_never_touches_a_service_manager() 
             terminal: false,
             development_keys: None,
             configuration: Some(Configuration::from(changed)),
+            remote_bind: None,
             federation: None,
         };
         let mut out = Vec::new();
@@ -744,6 +747,7 @@ fn a_refused_setup_from_a_file_leaves_nothing_and_a_corrected_file_then_works() 
             // that records no credential directory needs it.
             development_keys: Some(temp.path().canonicalize().unwrap().join("k")),
             configuration: Some(Configuration::from(input.clone())),
+            remote_bind: None,
             federation: None,
         };
         let mut out = Vec::new();
@@ -1595,6 +1599,7 @@ mod credentials {
             terminal: false,
             development_keys: None,
             configuration: None,
+            remote_bind: None,
             federation: None,
         };
         let mut out = Vec::new();
@@ -1640,6 +1645,7 @@ mod credentials {
                 terminal: false,
                 development_keys: Some(account.base.join("keys")),
                 configuration: Some(Configuration::from(input.clone())),
+                remote_bind: None,
                 federation: None,
             };
             let mut out = Vec::new();
@@ -1779,6 +1785,7 @@ mod credentials {
                 listen: loopback(free_port()).unwrap(),
                 federation: None,
             })),
+            remote_bind: None,
             federation: None,
         };
         let refused = run_at(&paths, &platform, request, &mut Vec::new()).unwrap_err();
@@ -1927,6 +1934,7 @@ fn a_set_up_instance_continues_after_its_runtime_folders_are_gone() {
             terminal: false,
             development_keys: None,
             configuration: Some(Configuration::from(input.clone())),
+            remote_bind: None,
             federation: None,
         };
         run_at(&paths, &platform, request, &mut Vec::new()).map(drop)
@@ -2135,6 +2143,7 @@ fn a_development_build_needs_and_makes_its_development_key_folder() {
         terminal: false,
         development_keys: None,
         configuration: None,
+        remote_bind: None,
         federation: None,
     };
     let refused = run_at(&paths, &unused, request, &mut Vec::new()).unwrap_err();
@@ -2175,8 +2184,20 @@ fn a_refused_reservation_says_what_the_locator_holds() {
         listen: loopback(7420).unwrap(),
         federation: None,
     };
-    let said =
-        |file| refused_reservation("disk full".into(), &registry, &journal, file, None, &input);
+    let said = |file| {
+        refused_reservation(
+            "disk full".into(),
+            &registry,
+            &journal,
+            if file {
+                crate::registration::FreezeSource::ConfigFile
+            } else {
+                crate::registration::FreezeSource::Resumed
+            },
+            None,
+            &input,
+        )
+    };
     assert_eq!(said(false), "disk full");
     drop(registry.reserve(None, &input.root).unwrap());
     let interactive = said(false);
@@ -2364,6 +2385,7 @@ fn foreground_setup_persists_federation_config_and_prints_summary() {
         terminal: false,
         development_keys: None,
         configuration: Some(Configuration::from(input.clone())),
+        remote_bind: None,
         federation: None,
     };
     let mut out = Vec::new();
@@ -2394,6 +2416,7 @@ fn foreground_setup_persists_federation_config_and_prints_summary() {
             terminal: false,
             development_keys: None,
             configuration: Some(Configuration::from(changed_input)),
+            remote_bind: None,
             federation: None,
         },
         &mut err_out,
@@ -2415,6 +2438,7 @@ fn foreground_setup_persists_federation_config_and_prints_summary() {
             terminal: false,
             development_keys: None,
             configuration: None,
+            remote_bind: None,
             federation: Some(FederationConfig::parse("127.0.0.1:7445", vec![]).unwrap()),
         },
         &mut err_out,
@@ -2595,4 +2619,80 @@ fn registered_with_origin_tracks_opt_in_https_upgrade_and_ignores_tamper_or_down
         "https://127.0.0.1:7420",
         "HTTPS setup record must never downgrade to plain HTTP"
     );
+}
+
+#[test]
+fn base_dir_readonly_matches_application_base_and_record_is_set_up_handles_modes() {
+    if std::env::var_os(org_host::human::DEV_ACCOUNT_BASE)
+        .filter(|v| !v.is_empty())
+        .is_none()
+    {
+        if let Some(account) = org_host::home::account_dir() {
+            if let Ok(expected) = org_platform::dirs::application_base(&account) {
+                assert_eq!(org_host::human::base_dir_readonly().unwrap(), expected);
+            }
+        }
+    }
+
+    let make_record =
+        |service: Service, id: Option<&str>, svc_reg: bool, reg_created: bool| Record {
+            version: 1,
+            input: Input {
+                version: 1,
+                service,
+                root: PathBuf::from("/tmp/agentic-org-test-root"),
+                credentials: None,
+                listen: loopback(7420).unwrap(),
+                federation: None,
+            },
+            offline: false,
+            release: release_pin().unwrap(),
+            setup_operation: "01955555-5555-7555-8555-555555555555".to_owned(),
+            instance_id: id.map(str::to_owned),
+            credentials: None,
+            tls: None,
+            service_registered: svc_reg,
+            registry_created: reg_created,
+            initial_link_issued: false,
+        };
+
+    let id = Some("01955555-5555-7555-8555-555555555556");
+    // Unfinished registered setups must return false so `office join` resumes setup.
+    assert!(!crate::record_is_set_up(&make_record(
+        Service::Registered,
+        None,
+        false,
+        false
+    )));
+    assert!(!crate::record_is_set_up(&make_record(
+        Service::Registered,
+        id,
+        false,
+        false
+    )));
+    assert!(!crate::record_is_set_up(&make_record(
+        Service::Registered,
+        id,
+        true,
+        false
+    )));
+    // Completed registered and foreground setups both return true.
+    assert!(crate::record_is_set_up(&make_record(
+        Service::Registered,
+        id,
+        true,
+        true
+    )));
+    assert!(crate::record_is_set_up(&make_record(
+        Service::Foreground,
+        id,
+        false,
+        false
+    )));
+    assert!(!crate::record_is_set_up(&make_record(
+        Service::Foreground,
+        None,
+        false,
+        false
+    )));
 }

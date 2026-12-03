@@ -18,6 +18,7 @@
 		query = $bindable(''),
 		entries,
 		isChannelQuery,
+		isPersonQuery,
 		safeActiveIdx,
 		activeOptionId,
 		skipRestoreFocus = $bindable(false),
@@ -34,6 +35,7 @@
 		query: string;
 		entries: readonly CommandEntry[];
 		isChannelQuery: boolean;
+		isPersonQuery: boolean;
 		safeActiveIdx: number;
 		activeOptionId?: string;
 		skipRestoreFocus: boolean;
@@ -199,6 +201,7 @@
 						{entries}
 						{query}
 						{isChannelQuery}
+						{isPersonQuery}
 						listboxId="exec-cmdk-listbox"
 						optPrefix="exec-cmdk-opt"
 						preventBlur={false}
