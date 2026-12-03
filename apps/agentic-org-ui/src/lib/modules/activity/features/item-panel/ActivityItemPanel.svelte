@@ -6,26 +6,60 @@
   never learns whether it exists.
 -->
 <script lang="ts">
-	import { resolve } from '$app/paths';
+	import { onDestroy } from 'svelte';
+	import { afterNavigate, goto } from '$app/navigation';
+	import { base, resolve } from '$app/paths';
+	import { page } from '$app/state';
 	import EmptyState from '$lib/components/EmptyState.svelte';
 	import ErrorState from '$lib/components/ErrorState.svelte';
 	import * as Sheet from '$lib/components/ui/sheet';
 	import { TYPE_WORD, stripDraftIdeationMarker, taskHref } from '$lib/modules/workitems';
 	import { StatusBadge, WorkIcon } from '$lib/modules/workitems/ui';
-	import type { ItemPanelState } from './item-panel.svelte';
+	import { focusDestinationHeading } from '$lib/platform/workspace/focus-destination';
+	import { ItemPanelController } from './item-panel.svelte';
+	import type { ItemPanelOpening } from './item-panel-opening';
 
-	let {
-		open,
-		panel,
-		onclose,
-		onretry
-	}: {
-		open: boolean;
-		panel: ItemPanelState;
-		onclose: () => void;
-		onretry: () => void;
-	} = $props();
+	let { organizationId, opening }: { organizationId: string; opening: ItemPanelOpening } = $props();
 
+	const controller = new ItemPanelController({ organizationId: () => organizationId });
+	onDestroy(() => controller.dispose());
+	const key = $derived(page.url.searchParams.get('item'));
+	controller.open(page.url.searchParams.get('item'));
+
+	// Mounted after the opening navigation, so this sees the later ones. Back resets focus to the body after the
+	// Sheet returns it, so focus goes back to the opener, or to the page heading when the panel opened on load.
+	afterNavigate(({ to }) => {
+		const next = to?.url.searchParams.get('item') ?? null;
+		controller.open(next);
+		if (next !== null) return;
+		if (opening.opener?.isConnected) opening.opener.focus();
+		else void focusDestinationHeading();
+		opening.opener = null;
+		opening.pushed = false;
+	});
+
+	function close() {
+		if (opening.pushed) {
+			opening.pushed = false;
+			history.back();
+			return;
+		}
+		const url = new URL(page.url);
+		url.searchParams.delete('item');
+		void goto(resolve(`${url.pathname.slice(base.length)}${url.search}` as '/activity'), {
+			replaceState: true,
+			keepFocus: true,
+			noScroll: true
+		});
+	}
+
+	function onretry() {
+		controller.open(null);
+		controller.open(key);
+	}
+
+	let content = $state<HTMLElement | null>(null);
+	const panel = $derived(controller.state);
 	const title = $derived(
 		panel.phase === 'ready'
 			? panel.task.title
@@ -36,13 +70,19 @@
 </script>
 
 <Sheet.Root
-	{open}
+	open={key !== null}
 	onOpenChange={(next) => {
-		if (!next) onclose();
+		if (!next) close();
 	}}
 >
 	<Sheet.Content
 		side="right"
+		bind:ref={content}
+		onOpenAutoFocus={(event) => {
+			// Focus the panel itself: the close button's tooltip would take the first Escape.
+			event.preventDefault();
+			content?.focus();
+		}}
 		data-testid="activity-item-panel"
 		class="gap-0 overflow-y-auto p-0 motion-reduce:animate-none motion-reduce:transition-none data-[side=right]:w-full data-[side=right]:sm:max-w-md"
 	>

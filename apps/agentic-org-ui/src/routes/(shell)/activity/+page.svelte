@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { provideAttachmentOrgId } from '$lib/components/attachments/context';
-	import { ActivityItemPanelHost } from '$lib/modules/activity/ui';
+	import ActivityItemPanelHost from '$lib/modules/activity/features/item-panel/ActivityItemPanelHost.svelte';
 	import ActivityCommandCenter from '$lib/modules/activity/features/command-center/ActivityCommandCenter.svelte';
 	import { pageTitle } from '$lib/nav';
 

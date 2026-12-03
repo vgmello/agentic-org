@@ -44,6 +44,11 @@ test('Activity opens a task in the item panel addressed by ?item= @webkit', asyn
 
 	await visit(page, '/activity?item=T-999999');
 	await expect(page.getByRole('dialog', { name: "This task isn't available" })).toBeVisible();
+	// Opened by load, so there is no opener: closing moves focus to the page heading, never the body.
+	await page.keyboard.press('Escape');
+	await expect(page.getByRole('dialog')).toBeHidden();
+	await expect(page).toHaveURL(/\/activity$/);
+	await expect.poll(() => page.evaluate(() => document.activeElement?.tagName)).toMatch(/^H[12]$/);
 
 	expect(pageErrors).toEqual([]);
 });

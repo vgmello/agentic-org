@@ -1,94 +1,69 @@
 <!--
   @component
   Opens Activity's task links in the item panel (T-A324 slice A3) instead of leaving the page. `?item=<task key>`
-  is the state: a plain click on a `/work/<key>` link inside pushes it (so Back closes), closing goes back or
-  removes it, and a reload reopens it. The links keep their real href for new-tab and modified clicks. The panel
-  is imported on first use so Activity's first paint does not carry it.
+  is the state: a plain click on a `/work/<key>` link inside pushes it (so Back closes), and a reload reopens it.
+  Links keep their real href for new-tab and modified clicks. Only this click handling is eager; the panel, its
+  controller and closing load once `?item=` is present.
 -->
 <script lang="ts">
-	import { onDestroy, type Snippet } from 'svelte';
+	import type { Component, Snippet } from 'svelte';
 	import { afterNavigate, goto } from '$app/navigation';
 	import { base, resolve } from '$app/paths';
 	import { page } from '$app/state';
-	import { ItemPanelController } from './item-panel.svelte';
+	import ErrorState from '$lib/components/ErrorState.svelte';
+	import type { ItemPanelOpening } from './item-panel-opening';
 
 	let { organizationId, children }: { organizationId: string; children: Snippet } = $props();
 
-	const controller = new ItemPanelController({ organizationId: () => organizationId });
-	onDestroy(() => controller.dispose());
+	let Panel = $state.raw<Component<{ organizationId: string; opening: ItemPanelOpening }>>();
+	let failed = $state(false);
+	const opening: ItemPanelOpening = { pushed: false, opener: null };
 
-	const key = $derived(page.url.searchParams.get('item'));
-
-	// Stays true after first use so the panel's close runs (focus return) when the key goes.
-	let used = $state(page.url.searchParams.has('item'));
-	// True while the open entry is one we pushed, so closing can pop it.
-	let pushed = false;
-	// Back resets focus to the body after the Sheet returns it, so the opener is focused again once the key is gone.
-	let opener: HTMLElement | null = null;
-	// Runs on mount too, so a reload with `?item=` loads it.
+	function load() {
+		failed = false;
+		import('./load-panel')
+			.then((m) => m.loadPanel())
+			.then(
+				(m) => (Panel = m.default),
+				() => (failed = true)
+			);
+	}
 	afterNavigate(({ to }) => {
-		controller.open(to?.url.searchParams.get('item') ?? null);
-		if (to?.url.searchParams.has('item') || !opener) return;
-		if (opener.isConnected) opener.focus();
-		opener = null;
+		if (!to?.url.searchParams.has('item')) failed = false;
+		else if (!Panel) load();
 	});
 
-	function navigate(url: URL, replaceState: boolean) {
-		void goto(resolve(`${url.pathname.slice(base.length)}${url.search}` as '/activity'), {
-			replaceState,
-			keepFocus: true,
-			noScroll: true
-		});
-	}
-
 	function delegate(node: HTMLElement) {
-		node.addEventListener('click', intercept);
-		return () => node.removeEventListener('click', intercept);
-	}
-
-	function intercept(event: MouseEvent) {
-		if (event.defaultPrevented || event.button !== 0) return;
-		if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-		const link = (event.target as Element | null)?.closest('a[href]');
-		if (!(link instanceof HTMLAnchorElement) || link.target) return;
-		const url = new URL(link.href);
-		const prefix = `${base}/work/`;
-		if (url.origin !== location.origin || !url.pathname.startsWith(prefix)) return;
-		const ref = decodeURIComponent(url.pathname.slice(prefix.length));
-		if (!ref || ref.includes('/')) return;
-		event.preventDefault();
-		const next = new URL(page.url);
-		next.searchParams.set('item', ref);
-		pushed = true;
-		opener = link;
-		used = true;
-		navigate(next, false);
-	}
-
-	function close() {
-		if (pushed) {
-			pushed = false;
-			history.back();
-			return;
-		}
-		const next = new URL(page.url);
-		next.searchParams.delete('item');
-		navigate(next, true);
-	}
-
-	function retry() {
-		controller.open(null);
-		controller.open(key);
+		const onclick = (event: MouseEvent) => {
+			const link = (event.target as Element).closest('a');
+			const prefix = `${base}/work/`;
+			if (event.defaultPrevented || event.button || event.metaKey || event.ctrlKey) return;
+			if (event.shiftKey || event.altKey || !link || link.target || link.origin !== location.origin)
+				return;
+			const ref = decodeURIComponent(link.pathname.slice(prefix.length));
+			if (!link.pathname.startsWith(prefix) || !ref || ref.includes('/')) return;
+			event.preventDefault();
+			opening.pushed = true;
+			opening.opener = link;
+			const url = new URL(page.url);
+			url.searchParams.set('item', ref);
+			void goto(resolve(`${url.pathname.slice(base.length)}${url.search}` as '/activity'), {
+				keepFocus: true,
+				noScroll: true
+			});
+		};
+		node.addEventListener('click', onclick);
+		return () => node.removeEventListener('click', onclick);
 	}
 </script>
 
-<!-- Delegates link activation; the links keep their own keyboard behaviour. -->
 <div class="contents" {@attach delegate}>
+	{#if failed}
+		<ErrorState title="Couldn't open this task" onretry={load} />
+	{/if}
 	{@render children()}
 </div>
 
-{#if used}
-	{#await import('./ActivityItemPanel.svelte') then { default: Panel }}
-		<Panel open={key !== null} panel={controller.state} onclose={close} onretry={retry} />
-	{/await}
+{#if Panel}
+	<Panel {organizationId} {opening} />
 {/if}
