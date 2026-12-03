@@ -254,6 +254,7 @@ pub(super) fn check_and_handle_stall(ctx: &PumpContext, now: Instant) -> bool {
         rec.active = false;
         rec.consecutive_stalls = stalls;
         rec.stall_locked = locked;
+        rec.wakes.clear();
     });
     true
 }

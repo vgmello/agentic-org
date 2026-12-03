@@ -122,7 +122,8 @@ pub trait ProcessExitOracle: Send + Sync {
 
 /// Production oracle backed by `org_platform::process::RecoveryScan`.
 /// Fails closed if any live process carries `mark`, matches `(pid, started_identity)`,
-/// or has an unreadable environment mark (`MarkEvidence::Unreadable`).
+/// or has an unreadable environment mark (`MarkEvidence::Unreadable`) and did not
+/// provably start before the run.
 #[derive(Debug, Default)]
 pub struct NativeProcessExitOracle;
 
@@ -142,21 +143,36 @@ impl ProcessExitOracle for NativeProcessExitOracle {
         }
         let deadline = Instant::now() + Duration::from_secs(2);
         let processes = scan.snapshot(deadline)?;
-        for proc_obs in processes {
-            if matches_process_identity(&proc_obs, pid, started_identity) {
-                return Ok(false);
-            }
-            match &proc_obs.mark {
-                org_platform::process::MarkEvidence::Present(value) if value == mark => {
-                    return Ok(false);
-                }
-                org_platform::process::MarkEvidence::Unreadable => {
-                    return Ok(false);
-                }
-                _ => {}
-            }
+        Ok(!processes
+            .iter()
+            .any(|obs| blocks_exit_proof(obs, mark, pid, started_identity)))
+    }
+}
+
+/// Whether one live process keeps the run from being proven exited. An unreadable mark
+/// is ignored only for a process that provably started before the run: it can be
+/// neither the run's process nor a descendant that inherited the mark.
+pub(crate) fn blocks_exit_proof(
+    obs: &org_platform::process::ProcessObservation,
+    mark: &str,
+    pid: Option<u32>,
+    started_identity: Option<&str>,
+) -> bool {
+    use org_platform::process::{start_order, MarkEvidence};
+    if matches_process_identity(obs, pid, started_identity) {
+        return true;
+    }
+    match &obs.mark {
+        MarkEvidence::Present(value) => value == mark,
+        MarkEvidence::Absent => false,
+        MarkEvidence::Unreadable => {
+            let run = started_identity.and_then(start_order);
+            let seen = obs
+                .identity
+                .as_ref()
+                .and_then(|id| start_order(&id.started));
+            !matches!((seen, run), (Some(seen), Some(run)) if seen < run)
         }
-        Ok(true)
     }
 }
 
