@@ -93,6 +93,22 @@ test('TASK-98.5: save a checklist with a Work create that stays in capture', asy
 	await expect(page.getByTestId('checklist-section')).toContainText('Confirm the attached steps');
 });
 
+test('TASK-374: closing a task by keyboard moves focus to the task title', async ({ page }) => {
+	const errors: string[] = [];
+	page.on('pageerror', (e) => errors.push(e.message));
+	await open(page, '/work/T-A40');
+	const statusSelect = page.getByTestId('detail-status-select');
+	await statusSelect.focus();
+	await statusSelect.selectOption('cancelled');
+	const closeDialog = page.getByRole('dialog', { name: 'Close T-A40' });
+	await closeDialog.getByRole('button', { name: 'Close item' }).focus();
+	await page.keyboard.press('Enter');
+	await expect(closeDialog).toBeHidden();
+	await expect(statusSelect).toHaveCount(0);
+	await expect(page.locator('#work-detail-heading')).toBeFocused();
+	expect(errors).toEqual([]);
+});
+
 test('TASK-371: label a task on create, then add and remove labels by keyboard', async ({
 	page
 }) => {
