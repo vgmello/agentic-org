@@ -254,7 +254,11 @@
 
 	export async function openMemberDm(memberId: string) {
 		const conversationId = organizationId
-			? await resolveMemberDmId(organizationId, memberId)
+			? await resolveMemberDmId(
+					organizationId,
+					viewerMemberId(appSession.state, organizationId, snapshot),
+					memberId
+				)
 			: undefined;
 		await navigateToChatConversation(conversationId);
 	}
