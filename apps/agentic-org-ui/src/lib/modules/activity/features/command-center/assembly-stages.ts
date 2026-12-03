@@ -8,6 +8,7 @@ import type {
 	AssemblyMilestone,
 	AssemblyStage
 } from './assembly-types';
+import { assemblyChipProgress } from './assembly-progress';
 
 const TELEMETRY_HOURS = new Intl.NumberFormat('en-US', {
 	minimumFractionDigits: 1,
@@ -165,12 +166,6 @@ export function classifyAssemblyStage(
 	return 'queue';
 }
 
-function firstNameOf(name: string | undefined): string | undefined {
-	if (!name) return undefined;
-	const first = name.trim().split(/\s+/)[0];
-	return first || undefined;
-}
-
 export function compareItems(a: WorkItemSummary, b: WorkItemSummary): number {
 	const numDiff = (a.number ?? Number.MAX_SAFE_INTEGER) - (b.number ?? Number.MAX_SAFE_INTEGER);
 	if (numDiff !== 0) return numDiff;
@@ -234,7 +229,7 @@ function buildLane(
 			title: item.title,
 			stage,
 			href,
-			agentFirstName: firstNameOf(assignee?.name),
+			...assemblyChipProgress(item, assignee),
 			inboxId: linkedInbox?.id,
 			tooltip: buildChipTooltip(item, stage, assignee?.name, linkedInbox)
 		});

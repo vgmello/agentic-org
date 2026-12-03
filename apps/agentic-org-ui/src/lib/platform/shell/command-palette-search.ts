@@ -86,7 +86,7 @@ export function buildPersonEntries(
 	viewerMemberId?: string
 ): CommandEntry[] {
 	if (!snapshot) return [];
-	return nonOwners(snapshot)
+	return snapshot.members
 		.filter((m) => !isFormer(m) && m.id !== viewerMemberId)
 		.map((m) => {
 			const handle = m.agent?.messaging_name;
