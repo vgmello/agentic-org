@@ -58,12 +58,15 @@
 	// Every read of the profile is numbered, so an older answer arriving late never replaces a newer one (the page's
 	// load and reloads, the pending-turn checks and Run now's answer).
 	const reads = new LatestRead();
+	const kindOf = () => snapshot.members.find((m) => m.id === memberId)?.kind;
 	const profile: Resource<MemberProfile | null> = new Resource(async () => {
 		const n = reads.start();
-		const value = await membersApi.profile(organizationId, memberId).catch((e) => {
-			if (toAppError(e).code === 'not_found') return null;
-			throw e;
-		});
+		const value = await membersApi
+			.profile(organizationId, memberId, undefined, kindOf())
+			.catch((e) => {
+				if (toAppError(e).code === 'not_found') return null;
+				throw e;
+			});
 		// Superseded: keep showing the newer profile.
 		return reads.accept(n) ? value : (profile.data ?? value);
 	});
@@ -157,7 +160,7 @@
 	async function checkPending() {
 		const n = reads.start();
 		try {
-			const value = await membersApi.profile(organizationId, memberId);
+			const value = await membersApi.profile(organizationId, memberId, undefined, kindOf());
 			refreshFailed = false;
 			if (reads.accept(n)) {
 				profile.data = value;
