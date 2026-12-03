@@ -213,9 +213,10 @@ fn build_approval_inbox_item(
         .map(|reason| sanitize_single_line_display(&org_redact::redact_text(reason, &[])))
         .filter(|reason| !reason.is_empty());
     InboxItem {
-        reference: format!(
-            "{office_id}:tool_approval:{}:{}",
-            approval.employee_id, approval.approval_id
+        reference: org_proto::sessions::tool_approval_inbox_ref(
+            office_id,
+            &approval.employee_id,
+            &approval.approval_id,
         ),
         source: "tool_approval".into(),
         kind: InboxKind::Approval,

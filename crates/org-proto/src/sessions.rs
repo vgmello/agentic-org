@@ -188,9 +188,11 @@ pub enum Blocker {
         target_member_id: Option<String>,
         ask_id: String,
     },
+    /// `inbox_ref` is the approval's inbox item reference ([`tool_approval_inbox_ref`]).
     Approval {
         approval_id: String,
         tool: String,
+        inbox_ref: String,
     },
     Stall,
     RecoveryRequired {
@@ -214,6 +216,11 @@ impl SessionView {
             return Some(Blocker::Approval {
                 approval_id: a.approval_id.clone(),
                 tool: a.tool.clone(),
+                inbox_ref: tool_approval_inbox_ref(
+                    &self.office_id,
+                    &self.employee_id,
+                    &a.approval_id,
+                ),
             });
         }
         self.suspended_on_asks.first().map(|ask_id| Blocker::Ask {
@@ -227,6 +234,11 @@ impl SessionView {
         let blocker = self.blocker();
         (agent_presence(self.state, blocker.as_ref()), blocker)
     }
+}
+
+/// The inbox item reference of a pending tool approval; the blocker and the inbox both use it.
+pub fn tool_approval_inbox_ref(office_id: &str, employee_id: &str, approval_id: &str) -> String {
+    format!("{office_id}:tool_approval:{employee_id}:{approval_id}")
 }
 
 /// The one mapping from an agent's session state and blocker to its directory presence
