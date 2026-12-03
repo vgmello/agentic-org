@@ -46,7 +46,6 @@
 	import ChatConversationColumn from './ChatConversationColumn.svelte';
 	import ChatSidePanels from './ChatSidePanels.svelte';
 	import ChatWorkspaceDialogs from './ChatWorkspaceDialogs.svelte';
-
 	let { organizationId, snapshot }: { organizationId: string; snapshot: OrgSnapshot } = $props();
 
 	const componentId = $props.id();
@@ -68,7 +67,7 @@
 	let compactPanels = $state(false);
 	let conversationEl = $state<HTMLElement | undefined>();
 	let panel = $state<{ focusClose: () => void } | undefined>();
-	let dialogs = $state<{ dismissOpenDialogs: () => void } | undefined>();
+	let dialogs = $state<ChatWorkspaceDialogs | undefined>();
 	let query = $state('');
 	let readMarker = $state<string | undefined>();
 	let showMuted = $state(false);
@@ -474,6 +473,7 @@
 			onToggleMembers={ui.toggleMembers}
 			onQueryChange={(value) => location.changeQuery(value)}
 			onOpenThread={ui.openThread}
+			{dialogs}
 			onOpenMessage={openMessage}
 			onRemovePending={removePending}
 		/>

@@ -88,6 +88,7 @@
 		onToggleMembers,
 		onQueryChange,
 		onOpenThread,
+		dialogs,
 		onOpenMessage,
 		onRemovePending
 	}: {
@@ -144,6 +145,9 @@
 		onToggleMembers: (opener: HTMLElement) => void;
 		onQueryChange: (value: string) => void;
 		onOpenThread: (m: ChatMessage, opener: HTMLElement) => void;
+		dialogs:
+			| { browseJoin: (id: string) => Promise<void>; browseRequest: (id: string) => Promise<void> }
+			| undefined;
 		onOpenMessage: (m: ChatMessage) => void;
 		onRemovePending: (key: number) => void;
 	} = $props();
@@ -296,6 +300,9 @@
 		{channelRowLive}
 		{rowFor}
 		onopenthread={onOpenThread}
+		{officeRunning}
+		onjoin={() => dialogs!.browseJoin(conversation!.id)}
+		onrequest={() => dialogs!.browseRequest(conversation!.id)}
 		onScrollStateChange={(next) => (feedScroll = next)}
 	>
 		{#snippet undelivered()}

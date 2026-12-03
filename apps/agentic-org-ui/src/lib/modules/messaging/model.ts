@@ -60,12 +60,14 @@ export {
 	collapse,
 	deadlineWords,
 	handoffOutcome,
+	nonMemberView,
 	outcomeWords,
 	pinsIn,
 	requiredWords,
 	waitingFor,
 	type BrowseRow,
-	type DeadlineWords
+	type DeadlineWords,
+	type NonMemberView
 } from './model-asks';
 export {
 	activityRows,
