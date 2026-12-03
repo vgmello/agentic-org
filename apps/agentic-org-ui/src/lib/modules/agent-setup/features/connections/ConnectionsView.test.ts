@@ -47,7 +47,8 @@ describe('ConnectionsView', () => {
 	it('shows the empty state, with Add only to a creator', () => {
 		const owner = html({ phase: 'ready' }, [], true);
 		expect(owner).toContain('No provider connections yet');
-		expect(owner).toContain('Add connection');
+		// One Add button, in the header: it survives the reload skeleton, so the dialog's focus return keeps an opener.
+		expect(owner.match(/<button/g)).toHaveLength(1);
 		const other = html({ phase: 'ready' }, [], false);
 		expect(other).toContain('No provider connections yet');
 		expect(other).not.toContain('Add connection');

@@ -15,6 +15,7 @@
 	import type { AgentSetupController } from '../../agent-setup.svelte';
 	import { ProviderWizard } from '../../provider-wizard.svelte';
 	import AddConnectionDialog from './AddConnectionDialog.svelte';
+	import { afterCreate } from './after-create';
 	import ConnectionsView from './ConnectionsView.svelte';
 
 	let { controller, organizationId }: { controller: AgentSetupController; organizationId: string } =
@@ -50,6 +51,6 @@
 
 {#if mayCreate && wizard}
 	{#key opening}
-		<AddConnectionDialog bind:open={adding} {wizard} oncreated={() => controller.reload()} />
+		<AddConnectionDialog bind:open={adding} {wizard} oncreated={() => afterCreate(controller)} />
 	{/key}
 {/if}

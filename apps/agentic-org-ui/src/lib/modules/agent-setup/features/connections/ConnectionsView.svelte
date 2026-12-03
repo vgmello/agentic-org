@@ -44,6 +44,7 @@
 	const TONE = { ok: tone.ok, owner: tone.owner, bad: tone.bad, neutral: tone.neutral } as const;
 </script>
 
+<!-- The one Add button lives in the header, which stays mounted while the list reloads, so the dialog's focus return never loses its opener. -->
 {#snippet add()}
 	<Button class="min-h-9 {mobileButton}" onclick={onadd}>Add connection</Button>
 {/snippet}
@@ -69,8 +70,9 @@
 {:else if rows.length === 0}
 	<EmptyState
 		title="No provider connections yet"
-		description="A connection lets an office's agent runtimes sign in to a provider. Add one to get started."
-		action={mayCreate ? add : undefined}
+		description="A connection lets an office's agent runtimes sign in to a provider.{mayCreate
+			? ' Use Add connection above to get started.'
+			: ''}"
 	/>
 {:else}
 	<ul
