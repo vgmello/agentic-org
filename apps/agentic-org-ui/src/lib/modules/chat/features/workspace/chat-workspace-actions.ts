@@ -35,7 +35,7 @@ export interface ChatActionDeps {
 	getOfficeRunning: () => boolean;
 	getListEl: () => HTMLElement | undefined;
 	focusPlace: () => string;
-	/** Resolves true when this read finished current; false when a newer read superseded it or it failed. */
+	/** Resolves `'ok'` when this read finished current, `'superseded'` when a newer read replaced it, `'failed'` otherwise. */
 	load: () => Promise<ChatLoadResult>;
 	pushPending: (item: PendingMessage) => PendingMessage;
 	removePending: (key: number) => void;

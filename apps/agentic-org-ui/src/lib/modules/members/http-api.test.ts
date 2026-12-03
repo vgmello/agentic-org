@@ -108,7 +108,7 @@ describe('createHttpMembersApi', () => {
 
 		const profile = await api.profile(ORG, SAM);
 		expect(profile.reportsTo).toEqual({ id: OWNER, name: 'Alex Owner' });
-		expect(profile.viewer.isOwnerOrAdmin).toBe(true);
+		expect(profile.viewer.isOwner).toBe(true);
 		expect(profile.viewer.canManageSignIn).toBe(true);
 		expect(profile.invitePending).toBeDefined();
 	});
@@ -152,7 +152,7 @@ describe('createHttpMembersApi', () => {
 				session: () => ({ accountAdmin: admin })
 			});
 			const profile = await api.profile(ORG, OWNER);
-			expect(profile.viewer.isOwnerOrAdmin).toBe(manage);
+			expect(profile.viewer.isOwner).toBe(manage);
 			expect(profile.viewer.canManageSignIn).toBe(signIn);
 		}
 	);
@@ -379,8 +379,7 @@ describe('createHttpMembersApi', () => {
 			items: [{ id: 't1', ref: 'ORG-1', title: 'Ship profile abort wiring', status: 'in_progress' }]
 		});
 		// Current work comes only from the office's presence `current_task_id`, never from open assignments.
-		expect(profile.currentTask).toBeUndefined();
-		expect(profile.workingOn).toBeUndefined();
+		expect(profile.currentTaskKey).toBeUndefined();
 
 		const aborted = new AbortController();
 		aborted.abort();

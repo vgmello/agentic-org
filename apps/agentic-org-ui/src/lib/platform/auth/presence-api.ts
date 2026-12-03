@@ -28,7 +28,8 @@ export const presenceApi: PresenceApi = {
 				if (frame.event !== 'member.presence_changed') return;
 				const data = asRec(frame.data);
 				const id = asNonEmptyStr(data?.member_id);
-				if (id) on.changed(id, decodePresence(data?.presence));
+				if (id)
+					on.changed(id, decodePresence(data?.presence), asNonEmptyStr(data?.current_task_id));
 			}
 		});
 	},
