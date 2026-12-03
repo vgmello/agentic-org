@@ -138,6 +138,7 @@ pub(crate) use address::{choose_port, loopback};
 use address::{port_free, saved_ports, tls_preflight};
 pub use admin_reset::{admin_reset, admin_reset_precheck, AdminLink, AdminResetLink};
 use credentials::{development_folder, development_keys, open_records, preflight};
+pub use org_platform_host::browser_open::{can_open_browser, open_url as open_browser_url};
 use output::{fail, say};
 pub(crate) use protection::{mode_exceptions, protection_report};
 use registration::{reserve_setup_instance, start_registered_setup};
@@ -145,9 +146,19 @@ pub(crate) use report::no_service_manager;
 use report::{report_foreground_service, report_setup_summary};
 use request::same_configuration;
 pub use request::{
-    configuration, Configuration, PortPrompt, Request, DEFAULT_PORT, NAMED_PORT_BASE,
+    configuration, Configuration, PortPrompt, RemoteBind, Request, DEFAULT_PORT, NAMED_PORT_BASE,
 };
 pub use wire::instance_office_home;
+
+/// Returns `true` when instance `name` already has a reserved setup record on disk.
+pub fn instance_is_set_up(name: Option<&str>) -> bool {
+    let Ok(paths) = org_host::human::paths(name) else {
+        return false;
+    };
+    Journal::snapshot(&paths.base, name)
+        .ok()
+        .is_some_and(|record| record.instance_id.is_some())
+}
 
 #[cfg(all(feature = "test-support", debug_assertions))]
 pub mod test_support {
@@ -412,6 +423,17 @@ pub(crate) fn run_at(
                     record.input.listen.port()
                 ));
             }
+            if request
+                .remote_bind
+                .as_ref()
+                .is_some_and(|r| r.listen != record.input.listen || r.tls != record.tls)
+            {
+                return Err(format!(
+                    "this instance was set up on {}; its address does not change on a later \
+                     run; nothing was changed",
+                    record.input.listen.origin().as_str()
+                ));
+            }
             if request.federation.is_some() && request.federation != record.input.federation {
                 return Err(
                     "this instance was set up with a different federation configuration; its \
@@ -437,6 +459,39 @@ pub(crate) fn run_at(
             froze_from_file = true;
             journal
                 .freeze_configured(configured, true, pin)
+                .map_err(|e| fail("saving setup", e))?
+        }
+        None if request.remote_bind.is_some() => {
+            let remote = request.remote_bind.take().expect("checked above");
+            if let Some(federation) = &request.federation {
+                federation
+                    .validate()
+                    .map_err(|e| fail("validating federation", e))?;
+            }
+            let root = paths
+                .instance_root(name)
+                .map_err(|e| fail("preparing the instance folder", e))?;
+            let input = Input {
+                version: 1,
+                service: Service::Registered,
+                root,
+                credentials: None,
+                listen: remote.listen,
+                federation: request.federation.clone(),
+            };
+            development = development_needed(&input, None)?;
+            tls_line = tls_preflight(&input, remote.tls.as_ref())?;
+            held = Some(preflight(&input, records.as_fd())?);
+            froze_from_file = true;
+            journal
+                .freeze_configured(
+                    org_host::instance::setup::Configured {
+                        input,
+                        tls: remote.tls,
+                    },
+                    false,
+                    pin,
+                )
                 .map_err(|e| fail("saving setup", e))?
         }
         None => {

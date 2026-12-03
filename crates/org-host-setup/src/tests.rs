@@ -472,6 +472,7 @@ fn https_setup_verifies_a_supplied_pair_before_anything_is_saved() {
             terminal: false,
             development_keys: None,
             configuration: Some(Configuration(Configured { input, tls })),
+            remote_bind: None,
             federation: None,
         };
         let mut out = Vec::new();
@@ -561,6 +562,7 @@ fn foreground_setup_reserves_the_instance_and_never_touches_a_service_manager() 
             terminal: true,
             development_keys: None,
             configuration: Some(Configuration::from(input.clone())),
+            remote_bind: None,
             federation: None,
         };
         assert!(request.configuration.as_ref().unwrap().foreground());
@@ -661,6 +663,7 @@ fn foreground_setup_reserves_the_instance_and_never_touches_a_service_manager() 
             terminal: false,
             development_keys: None,
             configuration: Some(Configuration::from(changed)),
+            remote_bind: None,
             federation: None,
         };
         let mut out = Vec::new();
@@ -744,6 +747,7 @@ fn a_refused_setup_from_a_file_leaves_nothing_and_a_corrected_file_then_works() 
             // that records no credential directory needs it.
             development_keys: Some(temp.path().canonicalize().unwrap().join("k")),
             configuration: Some(Configuration::from(input.clone())),
+            remote_bind: None,
             federation: None,
         };
         let mut out = Vec::new();
@@ -1595,6 +1599,7 @@ mod credentials {
             terminal: false,
             development_keys: None,
             configuration: None,
+            remote_bind: None,
             federation: None,
         };
         let mut out = Vec::new();
@@ -1640,6 +1645,7 @@ mod credentials {
                 terminal: false,
                 development_keys: Some(account.base.join("keys")),
                 configuration: Some(Configuration::from(input.clone())),
+                remote_bind: None,
                 federation: None,
             };
             let mut out = Vec::new();
@@ -1779,6 +1785,7 @@ mod credentials {
                 listen: loopback(free_port()).unwrap(),
                 federation: None,
             })),
+            remote_bind: None,
             federation: None,
         };
         let refused = run_at(&paths, &platform, request, &mut Vec::new()).unwrap_err();
@@ -1927,6 +1934,7 @@ fn a_set_up_instance_continues_after_its_runtime_folders_are_gone() {
             terminal: false,
             development_keys: None,
             configuration: Some(Configuration::from(input.clone())),
+            remote_bind: None,
             federation: None,
         };
         run_at(&paths, &platform, request, &mut Vec::new()).map(drop)
@@ -2135,6 +2143,7 @@ fn a_development_build_needs_and_makes_its_development_key_folder() {
         terminal: false,
         development_keys: None,
         configuration: None,
+        remote_bind: None,
         federation: None,
     };
     let refused = run_at(&paths, &unused, request, &mut Vec::new()).unwrap_err();
@@ -2364,6 +2373,7 @@ fn foreground_setup_persists_federation_config_and_prints_summary() {
         terminal: false,
         development_keys: None,
         configuration: Some(Configuration::from(input.clone())),
+        remote_bind: None,
         federation: None,
     };
     let mut out = Vec::new();
@@ -2394,6 +2404,7 @@ fn foreground_setup_persists_federation_config_and_prints_summary() {
             terminal: false,
             development_keys: None,
             configuration: Some(Configuration::from(changed_input)),
+            remote_bind: None,
             federation: None,
         },
         &mut err_out,
@@ -2415,6 +2426,7 @@ fn foreground_setup_persists_federation_config_and_prints_summary() {
             terminal: false,
             development_keys: None,
             configuration: None,
+            remote_bind: None,
             federation: Some(FederationConfig::parse("127.0.0.1:7445", vec![]).unwrap()),
         },
         &mut err_out,

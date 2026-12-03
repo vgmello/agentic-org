@@ -356,3 +356,58 @@ fn auto_enable_local_domain_gate_and_sanitized_fallbacks() {
         .unwrap()
         .contains("sudo /usr/local/bin/agentic-org domain enable"));
 }
+
+#[test]
+fn remote_bind_accept_satellites_and_browser_open_flags_validate_strictly() {
+    use super::run::{should_auto_open_browser, try_open_browser_with};
+
+    let allow = || Ok(());
+    for bad in [
+        &["--remote", "--bind", "0.0.0.0:7420"][..],
+        &["--remote", "--port", "7420"],
+        &["--bind", "0.0.0.0:7420", "--port", "7420"],
+        &["--bind", "0.0.0.0:0"],
+        &["--bind", "not-an-addr"],
+        &["--origin", "https://hq.example.com:7420"],
+        &["--remote", "--origin", "http://hq.example.com:7420"],
+        &["--tls-cert", "/tmp/c.pem", "--tls-key", "/tmp/k.pem"],
+        &["--remote", "--tls-cert", "/tmp/c.pem"],
+        &["--remote", "--tls-key", "/tmp/k.pem"],
+        &["--accept-satellites", "--federation-bind", "0.0.0.0:7443"],
+        &["--non-interactive", "--config", "/tmp/x.json", "--remote"],
+        &[
+            "--non-interactive",
+            "--config",
+            "/tmp/x.json",
+            "--accept-satellites",
+        ],
+        &["--non-interactive", "--config", "/tmp/x.json", "--no-open"],
+    ] {
+        let err = run_as(&args(bad), allow, false, &mut Vec::new()).unwrap_err();
+        assert!(matches!(err, SetupError::Usage(_)), "{bad:?}: {err:?}");
+    }
+
+    assert!(should_auto_open_browser(true, false, true));
+    assert!(!should_auto_open_browser(true, true, true));
+    assert!(!should_auto_open_browser(false, false, true));
+    assert!(!should_auto_open_browser(true, false, false));
+
+    let mut out = Vec::new();
+    try_open_browser_with("https://agentic-org.internal", |_| Ok(()), &mut out);
+    assert!(String::from_utf8(out)
+        .unwrap()
+        .contains("Opened https://agentic-org.internal"));
+
+    let mut out = Vec::new();
+    try_open_browser_with(
+        "https://agentic-org.internal",
+        |_| Err("no display \x1b[31merr\x1b[0m".to_owned()),
+        &mut out,
+    );
+    let text = String::from_utf8(out).unwrap();
+    assert!(!text.contains('\x1b'));
+    assert!(text.contains("Open https://agentic-org.internal manually"));
+    assert!(HELP.contains("--remote"));
+    assert!(HELP.contains("--accept-satellites"));
+    assert!(HELP.contains("--no-open"));
+}
