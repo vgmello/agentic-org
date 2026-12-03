@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { enterMockedOrganization } from './mock-organization';
-import { visit } from './ready';
+import { openOrgNav, visit } from './ready';
 
 const captureDir = process.env.CAPTURE_EXEC_SHOTS_DIR;
 
@@ -113,6 +113,7 @@ test('Executive UI v6 (always-on): 6 themes, Home KPIs, 3-lens Executive Brief, 
 	});
 	expect(oceanHomeCanvasBg).toContain('radial-gradient');
 
+	await openOrgNav(page);
 	// Verify Workspace defaults include Insights (5 pinned) & Organization pins Teams + Settings with Processes under More
 	const navLinks = await page
 		.getByRole('navigation', { name: 'Main' })
