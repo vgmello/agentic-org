@@ -155,8 +155,10 @@ export interface MemberProfile extends MemberRow {
 	invitePending?: { expiresAt: string };
 	viewer: {
 		isSelf: boolean;
-		/** The owner or the administrator: sign-in access and ownership actions. */
+		/** The owner only: profile Manage, Supervision, Allow hiring. */
 		isOwnerOrAdmin: boolean;
+		/** The owner or an administrator: invite, new sign-in link, remove access. */
+		canManageSignIn: boolean;
 		/** COST-7: the owner, or a project manager for their projects. */
 		costVisible: boolean;
 	};

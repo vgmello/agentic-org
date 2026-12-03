@@ -22,9 +22,14 @@ import type {
 } from '$lib/platform/workspace/project-health';
 import { toAppError } from '$lib/proto';
 
+/** The Inbox refused the caller (not authorized): a member with nothing to decide, not an outage. */
+const isNoDecisionsAnswer = (error: unknown) => toAppError(error).code === 'not_authorized';
+
 export interface HomeOfficesAdapter<TOverview = unknown> {
 	overview(organizationId: string, signal?: AbortSignal): Promise<TOverview>;
 	layer(base: OfficeInfo[], overview: TOverview | undefined): OfficeInfo[];
+	/** Whether the caller is the organization's owner: a refused Inbox is "no decisions" only for someone else. */
+	viewerIsOwner?: () => boolean;
 	onProjectHealthOverlays?: (
 		organizationId: string,
 		overlays: Readonly<Record<string, ProjectHealthOverlay>>,
@@ -198,10 +203,15 @@ export class HomeLiveState<TOverview = unknown> {
 				this.inboxSettled = true;
 				this.nowMs = Date.now();
 			},
-			() => {
+			(error) => {
 				if (isStale()) return;
 				this.loadedOrganizationId = targetOrgId;
 				this.inboxSettled = true;
+				// A member the Inbox refuses has no decisions to show: that is the empty state, not a failure.
+				if (isNoDecisionsAnswer(error) && !this.#officesAdapter.viewerIsOwner?.()) {
+					this.inboxItems = [];
+					this.inboxLoaded = true;
+				}
 			}
 		);
 	}

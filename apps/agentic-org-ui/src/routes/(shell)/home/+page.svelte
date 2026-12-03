@@ -17,6 +17,8 @@
 	import { officesApi } from '$lib/modules/offices/api';
 	import { layerOffices } from '$lib/modules/offices/layer';
 	import { useTessPanel } from '$lib/modules/tess/tess-panel.svelte';
+	import { appSession } from '$lib/platform/auth/app-session.svelte';
+	import { viewerAccess } from '$lib/platform/auth/viewer-role';
 	import { useShellData } from '$lib/platform/workspace/shell-data-context';
 	import {
 		deriveCatchUpDigest,
@@ -45,6 +47,7 @@
 	const live = new HomeLiveState({
 		overview: (id, signal) => officesApi.overview(id, signal),
 		layer: layerOffices,
+		viewerIsOwner: () => viewerAccess(appSession.state, organizationId, snapshot).owner,
 		onProjectHealthOverlays: (id, overlays, options) =>
 			shellData.setProjectHealthOverlays(id, overlays, options),
 		onClearVolatileProjectHealthCounts: (id) => shellData.clearVolatileProjectHealthCounts(id)
