@@ -85,6 +85,9 @@
 		blockError = undefined;
 	}
 
+	const titleHeading = () =>
+		document.querySelector<HTMLElement>('#work-detail-heading, #work-detail-title');
+
 	// The status select or the dialog's opener can leave the page after the reload; never leave focus on <body> (UI #9).
 	async function changedThenFocus() {
 		await onchanged();
@@ -92,7 +95,7 @@
 		if (!focusIsFree()) return;
 		const select = document.querySelector<HTMLElement>('[data-testid="detail-status-select"]');
 		if (select) select.focus();
-		else document.querySelector<HTMLElement>('#work-detail-heading, #work-detail-title')?.focus();
+		else titleHeading()?.focus();
 	}
 
 	async function submitClose(event: SubmitEvent) {
@@ -197,6 +200,7 @@
 <Dialog bind:open={closeOpen} onOpenChange={(n) => !n && closeBusy && (closeOpen = true)}>
 	<DialogContent
 		onOpenAutoFocus={resetCloseOnOpen}
+		fallback={titleHeading}
 		class="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-md"
 	>
 		<DialogHeader>
@@ -275,6 +279,7 @@
 <Dialog bind:open={reopenOpen} onOpenChange={(n) => !n && reopenBusy && (reopenOpen = true)}>
 	<DialogContent
 		onOpenAutoFocus={resetReopenOnOpen}
+		fallback={titleHeading}
 		class="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-md"
 	>
 		<DialogHeader>
@@ -316,6 +321,7 @@
 <Dialog bind:open={blockOpen} onOpenChange={(n) => !n && blockBusy && (blockOpen = true)}>
 	<DialogContent
 		onOpenAutoFocus={resetBlockOnOpen}
+		fallback={titleHeading}
 		class="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-md"
 	>
 		<DialogHeader>
