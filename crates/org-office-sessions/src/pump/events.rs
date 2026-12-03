@@ -467,6 +467,7 @@ pub(super) fn handle_turn_ended(
     }
     let retried_text_only = !interrupted
         && maybe_retry_image_rejection_text_only(state, loop_state, ctx, outcome, errors);
+    state.serving_task = None;
     loop_state.current_turn_had_protocol_images = false;
     loop_state.current_turn_image_fallback_retried = false;
     loop_state.current_turn_remaining_staging_budget =
@@ -652,6 +653,7 @@ fn maybe_retry_image_rejection_text_only(
             text: loop_state.current_objective.clone(),
             attachment_ids: loop_state.current_attachment_ids.clone(),
             force_text_only: true,
+            task_id: state.serving_task.clone(),
         },
     );
     loop_state.front_is_steer = false;

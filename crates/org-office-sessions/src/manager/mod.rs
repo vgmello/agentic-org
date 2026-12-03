@@ -69,6 +69,7 @@ mod sandbox_rules;
 mod sandbox_runner;
 mod sessions_api;
 mod spec;
+mod task_runs;
 mod turn_controls;
 mod views;
 mod warm;

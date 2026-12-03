@@ -477,7 +477,7 @@ impl SessionManager {
             last_seen_at: state.suspended_since.clone(),
             status: None,
             status_expires_at: None,
-            current_task_id: None,
+            current_task_id: state.serving_task.clone(),
         })
     }
 }

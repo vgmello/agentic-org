@@ -330,7 +330,8 @@ pub(super) fn drain_pending_wakes_into_live_pump(employee_id: &str, ctx: &TurnEn
         employee_id,
         claim.task_id.as_deref(),
         &claim.turn_override,
-        crate::pump::QueuedTurn::new(claim.objective.clone(), claim.attachment_ids.clone()),
+        crate::pump::QueuedTurn::new(claim.objective.clone(), claim.attachment_ids.clone())
+            .for_task(claim.task_id.as_deref()),
         ctx,
     );
     let busy_again = matches!(sent, Ok(true));

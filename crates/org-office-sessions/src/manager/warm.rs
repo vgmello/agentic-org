@@ -202,7 +202,7 @@ pub(super) fn dispatch_warm_handle_turn(
         &turn.tx,
         &turn.state,
         turn.start_stop_epoch,
-        crate::pump::QueuedTurn::new(text, turn.attachment_ids),
+        crate::pump::QueuedTurn::new(text, turn.attachment_ids).for_task(turn.task_ref),
         slot_guard,
     ) {
         FencedSend::Delivered => Ok(StartReservation {
