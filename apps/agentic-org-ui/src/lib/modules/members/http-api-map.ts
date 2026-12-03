@@ -112,8 +112,9 @@ export function decodeSessionTurn(item: unknown): Turn | undefined {
 	const id = readOptString(r.session_id);
 	if (!id) return undefined;
 	const startedAt = readOptString(r.started_at) ?? new Date(0).toISOString();
-	// SessionSummaryView carries only `is_live`; any session that is not live is past,
-	// ending at its transcript's last write.
+	// A live session with a blocker is blocked (recovery_required for that kind); live without one is running;
+	// any session that is not live is past, ending at its transcript's last write. hasLog stays false: the
+	// transcript route exists in the web API, but `sessionFile` is unavailable over HTTP, so a link would dead-end.
 	const live = r.is_live === true;
 	const blocker = live ? decodeAgentBlocker(r.blocker) : undefined;
 	return {
@@ -121,7 +122,13 @@ export function decodeSessionTurn(item: unknown): Turn | undefined {
 		startedAt,
 		...(live ? {} : { endedAt: readOptString(r.updated_at) ?? startedAt }),
 		startedBy: { kind: 'run' },
-		state: live ? 'running' : 'ended',
+		state: !live
+			? 'ended'
+			: !blocker
+				? 'running'
+				: blocker.kind === 'recovery_required'
+					? 'recovery_required'
+					: 'blocked',
 		...(blocker ? { blocker } : {}),
 		attempts: [],
 		hasLog: false
