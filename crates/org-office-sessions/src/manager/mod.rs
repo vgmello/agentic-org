@@ -47,6 +47,7 @@ mod agent_os_sandbox_tests;
 mod agy_socket_mount_tests;
 mod approvals;
 mod auth_guards;
+mod carryover;
 mod chief_of_staff;
 mod environment;
 mod failover;

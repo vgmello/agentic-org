@@ -251,6 +251,13 @@ pub trait TranscriptParser: Send + Sync {
     /// touches, and token usage. Unrecognized or malformed lines become [`TranscriptEntryKind::Raw`].
     fn parse(&self, raw: &str) -> ParsedTranscript;
 
+    /// Whether `entry` is the summary the runtime wrote when it compacted the conversation; a
+    /// carry-over starts at the last one (`TASK-391`).
+    fn is_compaction_summary(&self, entry: &TranscriptEntry) -> bool {
+        let _ = entry;
+        false
+    }
+
     /// Nests loaded sub-agent transcripts onto their launching parent entries (`SUB-6`),
     /// merging sub-agent token usage into `parent.usage`.
     fn attach_subagents(

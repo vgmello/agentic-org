@@ -61,6 +61,7 @@ fn every_required_secret_shape_is_redacted() {
     let slack_refresh = format!("xoxr-{}", "SLACKREFRESH0042");
     let token = jwt();
     let pem = pem_block();
+    let approve = format!("cli-approve#{}", "APPROVECODE0042");
     let raw = format!(
         "pem:\n{pem}\njwt={token} \n\
          authorization: bearer lowercase-bearer-0042\n\
@@ -72,7 +73,7 @@ fn every_required_secret_shape_is_redacted() {
          keys sk-ant-api03-ANTHROPICKEY0042 sk-live-STRIPEKEY0042 sk-svcacct-SVCACCT0042 \
          sk-admin-ADMINKEY0042 ghp_GHPTOKEN00420042 gho_GHOTOKEN00420042 ghs_GHSTOKEN00420042 \
          ghu_GHUTOKEN00420042 {session_aws} AIzaSyA-GOOGLEKEY0042abcdefghij \
-         {slack_user} {slack_app} {slack_refresh}\n"
+         {slack_user} {slack_app} {slack_refresh} {approve}\n"
     );
     let redacted = redact_text(&raw, &[]);
     assert_clean(
@@ -108,6 +109,7 @@ fn every_required_secret_shape_is_redacted() {
             "SLACKUSER0042",
             "SLACKAPP0042",
             "SLACKREFRESH0042",
+            "APPROVECODE0042",
         ],
     );
     assert!(redacted.contains("[REDACTED PRIVATE KEY]"));

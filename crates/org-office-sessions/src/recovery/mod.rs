@@ -14,12 +14,14 @@ use serde::{Deserialize, Serialize};
 use crate::credentials::{is_safe_id, rfc3339_now};
 
 mod affinity_store;
+mod carryover_store;
 mod external_store;
 mod startup;
 mod usage_store;
 mod wake_store;
 
 pub use affinity_store::{SessionAffinityEntry, SessionAffinityRecord};
+pub use carryover_store::CarryoverRecord;
 pub use usage_store::{
     DeferredUsageEntry, RejectedUsageEntry, UsageCaptureState, UsageWatermarkRecord,
 };
