@@ -351,8 +351,8 @@ describe('createHttpMembersApi', () => {
 				{ id: AGENT, kind: 'agent', name: 'Bot', handle: 'bot', home_team_id: TEAM_A, version: 1 }
 			]
 		};
-		const read = vi.fn(async (_path: string) => ({
-			status: 200,
+		const read = vi.fn(async (path: string) => ({
+			status: path.endsWith('/session') ? 404 : 200,
 			body: { result: { entries: [], organizations: [], offices: [] } }
 		}));
 		const api = createHttpMembersApi({
