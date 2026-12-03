@@ -512,3 +512,167 @@ fn target_and_uninstall_validation_bind_instance_domain_slot_and_deny_unknown_fi
         Some(Ipv4Addr::new(127, 0, 0, 4))
     );
 }
+
+#[test]
+fn elevation_notice_explains_one_time_admin_prompt_and_commands() {
+    for notice in [
+        super::elevation_notice(
+            "lab.agentic-org.internal",
+            "agentic-org domain enable --name lab",
+            "agentic-org domain disable --name lab",
+        ),
+        super::refused::elevation_notice(
+            "lab.agentic-org.internal",
+            "agentic-org domain enable --name lab",
+            "agentic-org domain disable --name lab",
+        ),
+    ] {
+        assert!(notice.contains("https://lab.agentic-org.internal"));
+        assert!(notice.contains("never sees your password"));
+        assert!(notice.contains("agentic-org domain enable --name lab"));
+        assert!(notice.contains("agentic-org domain disable --name lab"));
+        assert!(notice.contains("Settings -> Domains"));
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let mac_notice = super::elevation_notice(
+            "lab.agentic-org.internal",
+            "agentic-org domain enable --name lab",
+            "agentic-org domain disable --name lab",
+        );
+        assert!(mac_notice.contains("/etc/resolver/lab.agentic-org.internal"));
+        assert!(mac_notice.contains("Touch ID"));
+        assert!(mac_notice.contains("prompts twice"));
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_elevation_plan_and_osascript_classification_handle_cancel_and_fallback() {
+    use super::macos::{
+        classify_osascript_stderr, execute_elevation_plan, plan_elevation, ElevationPlan,
+        OsascriptOutcome, SudoOutcome,
+    };
+
+    assert_eq!(plan_elevation(true, true), ElevationPlan::AquaThenSudo);
+    assert_eq!(plan_elevation(true, false), ElevationPlan::AquaOnly);
+    assert_eq!(plan_elevation(false, true), ElevationPlan::SudoOnly);
+    assert_eq!(plan_elevation(false, false), ElevationPlan::Headless);
+
+    // Every Apple cancel message (1st dialog, errAuthorizationCanceled, 2nd Keychain dialog) maps
+    // to Cancelled so AquaThenSudo never falls through to sudo.
+    for cancel_stderr in [
+        "execution error: User canceled. (-128)",
+        "execution error: Authorization failed (-60006)",
+        "execution error: SecTrustSettingsSetTrustSettings: The authorization was canceled by the user. (1)",
+    ] {
+        assert_eq!(
+            classify_osascript_stderr(cancel_stderr),
+            OsascriptOutcome::Cancelled,
+            "{cancel_stderr}"
+        );
+    }
+    assert!(matches!(
+        classify_osascript_stderr(
+            "execution error: An error of type -10810 has occurred. (-10810)\n"
+        ),
+        OsascriptOutcome::Unavailable(_)
+    ));
+    assert!(matches!(
+        classify_osascript_stderr("execution error: launchctl bootstrap failed (1)"),
+        OsascriptOutcome::Failed(_)
+    ));
+    // Mid-string negative OSStatus from `/usr/bin/security` followed by shell exit `(1)` is a
+    // post-elevation apply failure, never `osascript` unavailability.
+    assert!(matches!(
+        classify_osascript_stderr(
+            "execution error: SecTrustSettingsSetTrustSettings failed (-25294) (1)"
+        ),
+        OsascriptOutcome::Failed(_)
+    ));
+
+    // AquaThenSudo: cancel NEVER invokes sudo.
+    assert!(matches!(
+        execute_elevation_plan(
+            ElevationPlan::AquaThenSudo,
+            "sudo cmd".into(),
+            || OsascriptOutcome::Cancelled,
+            || panic!("must not invoke sudo after user cancel"),
+        ),
+        Err(PlatformError::ElevationCancelled)
+    ));
+
+    // AquaThenSudo: post-elevation _apply-root failure surfaces directly without re-prompting sudo.
+    let err = execute_elevation_plan(
+        ElevationPlan::AquaThenSudo,
+        "sudo cmd".into(),
+        || OsascriptOutcome::Failed("launchctl bootstrap failed".into()),
+        || panic!("must not re-prompt sudo after post-elevation root failure"),
+    )
+    .unwrap_err();
+    assert!(matches!(err, PlatformError::Failed(msg) if msg.contains("launchctl bootstrap")));
+
+    // AquaThenSudo: osascript spawn/elevation unavailable falls back to TTY sudo.
+    let mut sudo_called = false;
+    execute_elevation_plan(
+        ElevationPlan::AquaThenSudo,
+        "sudo cmd".into(),
+        || OsascriptOutcome::Unavailable("failed to invoke osascript: ENOENT".into()),
+        || {
+            sudo_called = true;
+            Ok(SudoOutcome::Success)
+        },
+    )
+    .unwrap();
+    assert!(sudo_called);
+
+    // AquaOnly: never invokes sudo even when osascript is unavailable.
+    assert!(matches!(
+        execute_elevation_plan(
+            ElevationPlan::AquaOnly,
+            "sudo cmd".into(),
+            || OsascriptOutcome::Unavailable("(-10810)".into()),
+            || panic!("AquaOnly must not invoke sudo"),
+        ),
+        Err(PlatformError::Failed(_))
+    ));
+
+    // SudoOnly: skips osascript and propagates Success, Cancelled, and Failed accurately.
+    execute_elevation_plan(
+        ElevationPlan::SudoOnly,
+        "sudo cmd".into(),
+        || panic!("SudoOnly must not invoke osascript"),
+        || Ok(SudoOutcome::Success),
+    )
+    .unwrap();
+    assert!(matches!(
+        execute_elevation_plan(
+            ElevationPlan::SudoOnly,
+            "sudo cmd".into(),
+            || panic!("SudoOnly must not invoke osascript"),
+            || Ok(SudoOutcome::Cancelled),
+        ),
+        Err(PlatformError::ElevationCancelled)
+    ));
+    assert!(matches!(
+        execute_elevation_plan(
+            ElevationPlan::SudoOnly,
+            "sudo cmd".into(),
+            || panic!("SudoOnly must not invoke osascript"),
+            || Ok(SudoOutcome::Failed(1)),
+        ),
+        Err(PlatformError::Failed(msg)) if msg.contains("exit code 1")
+    ));
+
+    // Headless: returns HeadlessFallbackRequired with the copyable command.
+    assert!(matches!(
+        execute_elevation_plan(
+            ElevationPlan::Headless,
+            "sudo /usr/local/bin/agentic-org domain enable".into(),
+            || panic!("Headless must not invoke osascript"),
+            || panic!("Headless must not invoke sudo"),
+        ),
+        Err(PlatformError::HeadlessFallbackRequired { command, .. })
+            if command == "sudo /usr/local/bin/agentic-org domain enable"
+    ));
+}

@@ -98,3 +98,9 @@ pub fn installed_loopback_ip_and_port(
 pub fn adopt_activated_listeners() -> Result<ActivatedListeners, PlatformError> {
     native::adopt_activated_listeners()
 }
+
+/// Plain-English explanation shown before requesting OS administrator elevation to enable a
+/// local `.internal` HTTPS domain.
+pub fn elevation_notice(domain: &str, enable_cmd: &str, disable_cmd: &str) -> String {
+    native::elevation_notice(domain, enable_cmd, disable_cmd)
+}
