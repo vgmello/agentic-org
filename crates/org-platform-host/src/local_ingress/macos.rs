@@ -13,6 +13,7 @@
 
 use std::ffi::CString;
 use std::fs::{self, Permissions};
+use std::io::IsTerminal;
 use std::net::{IpAddr, Ipv4Addr, TcpListener};
 use std::os::fd::{FromRawFd, OwnedFd, RawFd};
 use std::os::unix::fs::{FileTypeExt, PermissionsExt};
@@ -20,7 +21,9 @@ use std::path::Path;
 use std::process::Command;
 use std::ptr;
 
-use org_platform::fs::{resolve_safe_executable_file, write_owner_only_file};
+use org_platform::fs::{
+    find_safe_setuid_root_executable_in_dirs, resolve_safe_executable_file, write_owner_only_file,
+};
 use org_platform::posix::effective_uid;
 use org_platform::socket::rights;
 
@@ -363,6 +366,32 @@ fn elevate_and_apply(
     let fallback_cmd =
         format_headless_fallback_command(&canonical_bin, cli_action, spec.instance_name());
 
+    let spec_file = TempSpecFile::write(spec)?;
+    // Interactive macOS Terminal sessions prefer `/usr/bin/sudo` so PAM (`pam_tid.so`) enables
+    // native Touch ID and keeps the caller's Aqua security session intact. Non-TTY callers (such
+    // as the browser UI button) fall back to the native `osascript` GUI sheet.
+    if std::io::stdin().is_terminal() && std::io::stderr().is_terminal() {
+        if let Some(sudo_bin) = find_safe_setuid_root_executable_in_dirs(&["/usr/bin"], "sudo") {
+            let status = Command::new(&sudo_bin)
+                .arg("--")
+                .arg(&canonical_bin)
+                .args(["domain", "_apply-root", "--spec"])
+                .arg(spec_file.path())
+                .status()
+                .map_err(|err| PlatformError::Failed(format!("failed to invoke sudo: {err}")))?;
+            if status.success() {
+                return Ok(());
+            }
+            if status.code().is_none() {
+                return Err(PlatformError::ElevationCancelled);
+            }
+            return Err(PlatformError::Failed(format!(
+                "sudo privilege elevation exited with {:?}",
+                status.code()
+            )));
+        }
+    }
+
     if !has_aqua_session() {
         return Err(PlatformError::HeadlessFallbackRequired {
             command: fallback_cmd,
@@ -370,7 +399,6 @@ fn elevate_and_apply(
         });
     }
 
-    let spec_file = TempSpecFile::write(spec)?;
     let output = Command::new("/usr/bin/osascript")
         .args(["-e", OSASCRIPT_ELEVATE_SCRIPT, "--"])
         .arg(&canonical_bin)
