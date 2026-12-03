@@ -3,6 +3,7 @@
 // are observations the office reports (our-org-in-the-app §5, employee-supervision-ux §1, agent-run-modes-ux §1).
 
 import type { AgentBlocker } from '$lib/platform/workspace/agent-blocker';
+import type { PresenceId } from '$lib/platform/workspace/presence';
 
 /** A team as rows and headers name it: its name and its readable reference (TEAM-3). */
 export interface TeamRef {
@@ -17,20 +18,8 @@ export interface MemberRef {
 	name: string;
 }
 
-/**
- * The one presence vocabulary, in priority order (our-org-in-the-app §5). Unknown is never guessed: rows omit it,
- * an agent's profile header shows "Status unknown" once.
- */
-export type PresenceId =
-	| 'needs_you'
-	| 'with_you'
-	| 'working'
-	| 'waiting_answer'
-	| 'paused'
-	| 'unable_to_run'
-	| 'available'
-	| 'offline'
-	| 'unknown';
+/** The one presence vocabulary (our-org-in-the-app §5); unknown is never guessed: rows omit it. */
+export type { PresenceId };
 
 export interface Presence {
 	id: PresenceId;

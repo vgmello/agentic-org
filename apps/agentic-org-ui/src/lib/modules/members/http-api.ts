@@ -16,8 +16,8 @@ import type { WorkItemsApi } from '$lib/modules/workitems/api';
 import type { TaskRow } from '$lib/modules/workitems/types';
 import type { MembersApi } from './api';
 import { decodeAgentBlocker } from '$lib/platform/workspace/agent-blocker';
+import { decodePresence } from '$lib/platform/workspace/presence';
 import {
-	decodeAgentPresence,
 	decodeSessionTurn,
 	mapMemberRow,
 	parseLinkResult,
@@ -153,9 +153,9 @@ export function createHttpMembersApi({
 			const reply = await (signal ? http.read(path, signal) : http.read(path));
 			if (reply.status !== 200) return {};
 			const result = unwrapGatewayResult(reply, 'Agent session could not be loaded.');
-			const presence = decodeAgentPresence(result.presence);
+			const id = decodePresence(result.presence);
 			const blocker = decodeAgentBlocker(result.blocker);
-			return { ...(presence ? { presence } : {}), ...(blocker ? { blocker } : {}) };
+			return { ...(id ? { presence: { id } } : {}), ...(blocker ? { blocker } : {}) };
 		} catch (err) {
 			if (signal?.aborted) throw err;
 			return {};
