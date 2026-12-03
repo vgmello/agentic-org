@@ -353,3 +353,76 @@ fn a_member_of_the_recorded_session_blocks_after_the_root_is_gone() {
     let reused = observed(99999, "900", None, 99999, Unreadable);
     assert!(!survives(&[reused], &[99999]));
 }
+
+#[test]
+fn an_unknown_run_root_or_start_proves_nothing() {
+    use org_platform::process::MarkEvidence::Unreadable;
+    // A live, non-dumpable run root leading its own session, as a pending start leaves it.
+    let leader = observed(7000, "900", None, 7000, Unreadable);
+    let live = |pid| pid == 7000;
+    assert!(crate::recovery::run_survives(
+        std::slice::from_ref(&leader),
+        "m-1",
+        None,
+        None,
+        live
+    ));
+    assert!(crate::recovery::run_survives(
+        &[leader],
+        "m-1",
+        Some(99999),
+        None,
+        live
+    ));
+}
+
+#[test]
+fn an_unproven_pending_start_does_not_release_its_permit() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = SessionStore::new(dir.path(), "office-1");
+    store
+        .write_pending_start(&crate::recovery::PendingStartRecord {
+            version: 1,
+            employee_id: "emp-1".into(),
+            run_id: "run-1".into(),
+            session_id: "sess-1".into(),
+            mark: "m-1".into(),
+            started_at: crate::credentials::rfc3339_now(),
+        })
+        .unwrap();
+    // The oracle sees a live, non-dumpable run root leading its own session.
+    struct LiveLeader;
+    impl ProcessExitOracle for LiveLeader {
+        fn prove_exited(
+            &self,
+            mark: &str,
+            pid: Option<u32>,
+            started: Option<&str>,
+            _boot: Option<&str>,
+        ) -> io::Result<bool> {
+            let leader = observed(
+                7000,
+                "900",
+                None,
+                7000,
+                org_platform::process::MarkEvidence::Unreadable,
+            );
+            Ok(!crate::recovery::run_survives(
+                &[leader],
+                mark,
+                pid,
+                started,
+                |p| p == 7000,
+            ))
+        }
+    }
+    let report = store.recover_on_startup(&LiveLeader).unwrap();
+    assert!(report.exited.is_empty(), "{report:?}");
+    assert!(
+        store
+            .read_active_turn("emp-1")
+            .unwrap()
+            .unwrap()
+            .recovery_required
+    );
+}

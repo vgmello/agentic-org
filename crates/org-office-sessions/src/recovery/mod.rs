@@ -210,11 +210,13 @@ pub(crate) fn run_survives(
         return true;
     }
     let run = started.and_then(start_order);
+    // Without the run's root and start, a session leader may be the run itself: fail closed.
+    let known = pid.is_some() && run.is_some();
     snapshot.iter().any(|obs| {
-        if obs.mark != MarkEvidence::Unreadable || obs.session == obs.pid {
+        if obs.mark != MarkEvidence::Unreadable {
             return false;
         }
-        if obs.session != 0 && exists(obs.session) {
+        if known && (obs.session == obs.pid || (obs.session != 0 && exists(obs.session))) {
             return false;
         }
         let seen = obs
