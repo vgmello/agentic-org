@@ -168,6 +168,18 @@ pub(super) fn clear_stall_lock_impl(
                 .unwrap_or_else(|p| p.into_inner())
                 .live
                 .contains_key(employee_id);
+            if !live_handle_remains {
+                // Release the permit only on proven exit; the owner's clear still requeues the
+                // interrupted wakes, which the next spawn would otherwise drop.
+                let mut exited = Vec::new();
+                let _ = mgr.store.recover_employee(
+                    employee_id,
+                    &crate::recovery::NativeProcessExitOracle,
+                    &mut exited,
+                );
+                mgr.release_dead_holders_permits(&exited);
+                mgr.requeue_after_recovery(employee_id, None, true);
+            }
             clear_persisted_recovery_state(mgr, employee_id, true, !live_handle_remains);
             drop(slot_guard);
         }

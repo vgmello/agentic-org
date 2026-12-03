@@ -717,35 +717,7 @@ impl SessionManager {
                 ..
             } = action
             {
-                let entry = match self.requeue_interrupted_wakes(employee_id) {
-                    Ok(requeued) => {
-                        lifecycle_ops::clear_persisted_recovery_state(
-                            self,
-                            employee_id,
-                            false,
-                            true,
-                        );
-                        serde_json::json!({
-                            "type": "restart_recovered",
-                            "attempt": attempt,
-                            "requeued_wakes": requeued,
-                            "at": rfc3339_now(),
-                        })
-                    }
-                    Err(reason) => {
-                        let _ = self.store.update_active_turn(employee_id, |rec| {
-                            rec.active = false;
-                            rec.recovery_required = true;
-                            rec.recovery_reason = Some(reason.clone());
-                        });
-                        serde_json::json!({
-                            "type": "restart_recovery_refused",
-                            "reason": reason,
-                            "at": rfc3339_now(),
-                        })
-                    }
-                };
-                let _ = self.store.append_history(employee_id, &entry, &[]);
+                self.requeue_after_recovery(employee_id, Some(*attempt), false);
             }
         }
         *self
@@ -755,10 +727,60 @@ impl SessionManager {
         Ok(report)
     }
 
+    /// Re-queues an interrupted turn's wakes, resuming its runtime session when the launch's
+    /// affinity rules allow (`TASK-333.35`), and records the outcome. `owner_cleared` (an
+    /// owner's clear-stall, `ADR-0030` d9) requeues even a wake interrupted twice and leaves the
+    /// recovery flags to the caller.
+    pub(super) fn requeue_after_recovery(
+        &self,
+        employee_id: &str,
+        attempt: Option<u32>,
+        owner_cleared: bool,
+    ) {
+        let _ = self.store.update_active_turn(employee_id, |rec| {
+            let Some(rsid) = rec.runtime_session_id.clone() else {
+                return;
+            };
+            for wake in &mut rec.wakes {
+                wake.session_affinity
+                    .get_or_insert_with(|| crate::wake::WakeSessionAffinity {
+                        resume_runtime_session_id: Some(rsid.clone()),
+                        fresh: false,
+                    });
+            }
+        });
+        let entry = match self.requeue_interrupted_wakes(employee_id, owner_cleared) {
+            Ok(requeued) => {
+                if !owner_cleared {
+                    lifecycle_ops::clear_persisted_recovery_state(self, employee_id, false, true);
+                }
+                serde_json::json!({
+                    "type": if owner_cleared { "recovery_cleared" } else { "restart_recovered" },
+                    "attempt": attempt,
+                    "requeued_wakes": requeued,
+                    "at": rfc3339_now(),
+                })
+            }
+            Err(reason) => {
+                let _ = self.store.update_active_turn(employee_id, |rec| {
+                    rec.active = false;
+                    rec.recovery_required = true;
+                    rec.recovery_reason = Some(reason.clone());
+                });
+                serde_json::json!({
+                    "type": "restart_recovery_refused",
+                    "reason": reason,
+                    "at": rfc3339_now(),
+                })
+            }
+        };
+        let _ = self.store.append_history(employee_id, &entry, &[]);
+    }
+
     /// Releases this office's turn permits from an earlier coordinator generation whose holder's
     /// processes startup recovery proved exited; any other one stays `release_pending` and keeps
     /// counting (`doc-88` §6, `TASK-333.21`).
-    fn release_dead_holders_permits(&self, exited: &[String]) {
+    pub(super) fn release_dead_holders_permits(&self, exited: &[String]) {
         let permits = match self.office.previous_incarnation_turn_permits() {
             Ok(permits) => permits,
             Err(error) => {

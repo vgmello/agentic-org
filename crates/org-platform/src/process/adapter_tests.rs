@@ -696,3 +696,15 @@ fn process_tree_rss_bytes_samples_self_and_child_and_rejects_absent_pids() {
         "tree RSS ({tree_bytes}) must exceed descendant-only RSS ({child_bytes})"
     );
 }
+
+#[test]
+fn pid_exists_sees_any_live_process_and_not_a_reaped_one() {
+    assert!(super::pid_exists(std::process::id()).unwrap());
+    // PID 1 belongs to another user: `EPERM` still proves it exists.
+    assert!(super::pid_exists(1).unwrap());
+    let mut child = std::process::Command::new("/usr/bin/true").spawn().unwrap();
+    let pid = child.id();
+    child.wait().unwrap();
+    assert!(!super::pid_exists(pid).unwrap());
+    assert!(!super::pid_exists(0).unwrap());
+}
