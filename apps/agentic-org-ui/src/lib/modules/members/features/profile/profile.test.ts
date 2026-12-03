@@ -3,7 +3,7 @@ import { expiryText, expiryUntil } from '../sign-in-access/expiry';
 import { tabHref, tabOf, tabsFor } from './tabs';
 
 describe('profile tabs', () => {
-	const viewer = { isSelf: false, isOwnerOrAdmin: true, costVisible: true };
+	const viewer = { isSelf: false, isOwnerOrAdmin: true, canManageSignIn: true, costVisible: true };
 	it('gives a person the colleague tabs only', () => {
 		expect(tabsFor({ kind: 'person', viewer })).toEqual([
 			'overview',

@@ -109,8 +109,53 @@ describe('createHttpMembersApi', () => {
 		const profile = await api.profile(ORG, SAM);
 		expect(profile.reportsTo).toEqual({ id: OWNER, name: 'Alex Owner' });
 		expect(profile.viewer.isOwnerOrAdmin).toBe(true);
+		expect(profile.viewer.canManageSignIn).toBe(true);
 		expect(profile.invitePending).toBeDefined();
 	});
+
+	it.each([
+		['the owner', OWNER, false, true, true],
+		['a non-owner administrator', SAM, true, false, true],
+		['a plain member', SAM, false, false, false]
+	] as const)(
+		'%s: profile Manage is %s, sign-in access is %s',
+		async (_who, viewerId, admin, manage, signIn) => {
+			const read = vi.fn(async (path: string) =>
+				path.endsWith('/access')
+					? { status: 200, body: { result: { entries: [] } } }
+					: {
+							status: 200,
+							body: {
+								result: {
+									organizations: [
+										{
+											id: ORG,
+											slug: 'acme',
+											name: 'Acme',
+											created_at: '2026-11-20T00:00:00Z',
+											employee_id: viewerId,
+											recovery: 'acknowledged',
+											offices: []
+										}
+									],
+									creating: []
+								}
+							}
+						}
+			);
+			const api = createHttpMembersApi({
+				http: { read, submit: vi.fn() },
+				orgApi: {
+					view: vi.fn().mockResolvedValue({ snapshot: SNAPSHOT, sample: false }),
+					command: vi.fn()
+				},
+				session: () => ({ accountAdmin: admin })
+			});
+			const profile = await api.profile(ORG, OWNER);
+			expect(profile.viewer.isOwnerOrAdmin).toBe(manage);
+			expect(profile.viewer.canManageSignIn).toBe(signIn);
+		}
+	);
 
 	it('moves home team and wires invite, reset-link, remove-access, and handover routes', async () => {
 		const command = vi.fn().mockResolvedValue({ status: 'committed' });

@@ -44,13 +44,14 @@ export function createHttpMembersApi({
 	http,
 	orgApi,
 	workItemsApi,
+	session,
 	newEntityId = newId
 }: {
 	http: GatewayHttpTransport;
 	orgApi: Pick<OrgApi, 'view' | 'command'>;
 	workItemsApi?: Pick<WorkItemsApi, 'queue'> & Partial<Pick<WorkItemsApi, 'assign'>>;
-	/** Kept for callers; the owner check reads the organization snapshot, not the session. */
-	session?: () => MembersSessionInfo | undefined;
+	/** The signed-in account: administrators manage sign-in access (the owner checks read the snapshot). */
+	session: () => MembersSessionInfo | undefined;
 	newEntityId?: () => string;
 }): MembersApi {
 	async function safeWorkRows(organizationId: string, signal?: AbortSignal): Promise<TaskRow[]> {
@@ -226,6 +227,8 @@ export function createHttpMembersApi({
 			viewer: {
 				isSelf: org?.employee_id === memberId,
 				isOwnerOrAdmin,
+				// Sign-in access: the owner or an administrator (multi_person.rs), unlike profile Manage.
+				canManageSignIn: isOwnerOrAdmin || Boolean(session()?.accountAdmin),
 				costVisible: isOwnerOrAdmin
 			}
 		};

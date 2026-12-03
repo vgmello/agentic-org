@@ -18,12 +18,13 @@
 
 	let { detail: explicitDetail }: { detail?: TeamDetail } = $props();
 
-	let ctx: ReturnType<typeof teamPageContext> | undefined;
-	try {
-		ctx = teamPageContext();
-	} catch {
-		ctx = undefined;
-	}
+	const ctx = (() => {
+		try {
+			return teamPageContext();
+		} catch {
+			return undefined;
+		}
+	})();
 
 	const detail = $derived(explicitDetail ?? ctx!.detail);
 	const listId = $derived(`team-members-${detail.team.id}`);
