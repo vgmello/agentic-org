@@ -285,13 +285,11 @@ test(
 	'AC-IA08 BUG-70: Paused keeps its word, neutral tint and keyboard filter in the directory',
 	{ tag: '@webkit' },
 	async ({ page }) => {
+		// Presence comes from the office's presence feed (TASK-376); the fake seeds it from localStorage.
+		await page.addInitScript(() =>
+			localStorage.setItem('agentic-org.mock.presence', JSON.stringify({ noor: 'paused' }))
+		);
 		await open(page);
-		// Pause from the agent's profile (More › Pause…).
-		await visit(page, '/members/noor');
-		await page.getByRole('button', { name: /^More actions for / }).click();
-		await page.getByRole('menuitem', { name: 'Pause…', exact: true }).click();
-		await page.getByRole('dialog').getByRole('button', { name: 'Pause', exact: true }).click();
-		await expect(page.getByText('Pause requested for Noor Haddad.')).toBeVisible();
 		await visit(page, '/teams/members');
 		const agents = page
 			.getByRole('group', { name: 'Show members', exact: true })
