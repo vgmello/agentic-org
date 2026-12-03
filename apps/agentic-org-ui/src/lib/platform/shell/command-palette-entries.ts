@@ -447,6 +447,5 @@ export {
 	buildDynamicEntries,
 	buildPersonEntries,
 	computeCommandEntries,
-	entryMatchesQuery,
-	personMatchesQuery
+	entryMatchesQuery
 } from './command-palette-search';

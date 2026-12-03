@@ -82,11 +82,12 @@ function fold(value: string): string {
 /** `@` lookup rows: people and agents the viewer can see in the directory snapshot; selecting one opens the DM. */
 export function buildPersonEntries(
 	snapshot: OrgSnapshot | undefined,
-	onOpenDm: (memberId: string) => void
+	onOpenDm: (memberId: string) => void,
+	viewerMemberId?: string
 ): CommandEntry[] {
 	if (!snapshot) return [];
 	return nonOwners(snapshot)
-		.filter((m) => !isFormer(m))
+		.filter((m) => !isFormer(m) && m.id !== viewerMemberId)
 		.map((m) => {
 			const handle = m.agent?.messaging_name;
 			return {
@@ -96,14 +97,14 @@ export function buildPersonEntries(
 				icon: 'message',
 				label: m.name,
 				sub: handle ? `@${handle} · Message` : 'Message',
-				keywords: `${m.id} ${handle ?? ''} ${m.agent?.role ?? ''} ${m.agent?.title ?? ''}`,
+				keywords: `${handle ?? ''} ${m.agent?.role ?? ''} ${m.agent?.title ?? ''}`,
 				action: () => onOpenDm(m.id)
 			} satisfies CommandEntry;
 		});
 }
 
 /** Match an `@` query (without the `@`) against name, handle, role and title, ignoring case and accents. */
-export function personMatchesQuery(entry: CommandEntry, q: string): boolean {
+function personMatchesQuery(entry: CommandEntry, q: string): boolean {
 	const needle = fold(q.replace(/^@/, ''));
 	return fold(`${entry.label} ${entry.keywords ?? ''}`).includes(needle);
 }

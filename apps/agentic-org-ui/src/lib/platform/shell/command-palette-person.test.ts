@@ -24,8 +24,8 @@ const snapshot = {
 	teams: []
 } as unknown as OrgSnapshot;
 
-function run(query: string, onOpenDm = vi.fn()) {
-	const personEntries = buildPersonEntries(snapshot, onOpenDm);
+function run(query: string, onOpenDm = vi.fn(), viewerId?: string) {
+	const personEntries = buildPersonEntries(snapshot, onOpenDm, viewerId);
 	const result = computeCommandEntries({
 		query,
 		isChat: false,
@@ -43,6 +43,10 @@ function run(query: string, onOpenDm = vi.fn()) {
 }
 
 describe('command palette @ lookup', () => {
+	it('leaves the viewer out of the list', () => {
+		expect(run('@', vi.fn(), 'ines').result.map((e) => e.id)).toEqual(['dm-vera', 'dm-hana']);
+	});
+
 	it('lists everyone but the owner and former agents for a bare @', () => {
 		expect(run('@').result.map((e) => e.label)).toEqual([
 			'Vera Lindqvist',
