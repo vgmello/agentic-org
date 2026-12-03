@@ -24,7 +24,7 @@
 		DropdownMenuItem,
 		DropdownMenuTrigger
 	} from '$lib/components/ui/dropdown-menu';
-	import { kindWord, reportedText } from '$lib/modules/members';
+	import { kindWord, officePlace } from '$lib/modules/members';
 	import { isBuiltInHandle } from '$lib/proto';
 	import { listText, reportsText, type TreeNode } from '../../tree';
 	import type { ChartEmployee } from '../../types';
@@ -58,7 +58,7 @@
 		e.kind !== 'agent'
 			? undefined
 			: e.office
-				? `${e.office.name} · ${reportedText(e.office.observedAt)}`
+				? officePlace(e.office.name, e.office.observedAt)
 				: 'Unplaced'
 	);
 	const pill =

@@ -1,6 +1,6 @@
 //! Pure-Rust synchronous RFC 1035 split-DNS responder for `agentic-org.internal` (ADR-0046).
 //!
-//! Runs on a single `std::thread` bound to `127.0.0.2:5353` (or a caller-supplied address in
+//! Runs on a single `std::thread` bound to `127.0.0.2:15353` (or a caller-supplied address in
 //! tests). Zero external DNS crates, zero `tokio`, bounded stack buffer per datagram.
 
 use std::io;

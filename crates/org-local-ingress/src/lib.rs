@@ -26,7 +26,10 @@ pub const LOCAL_ORIGIN: &str = "https://agentic-org.internal";
 pub const LOOPBACK_IP: Ipv4Addr = Ipv4Addr::new(127, 0, 0, 2);
 
 /// Unprivileged UDP port served by the embedded RFC 1035 split-DNS responder.
-pub const DNS_PORT: u16 = 5353;
+///
+/// Uses `15353` rather than `5353` (mDNS) so macOS/Linux hosts running mDNSResponder, Brave, or
+/// adb on `UDP *:5353` never collide with `127.0.0.2:15353`.
+pub const DNS_PORT: u16 = 15353;
 
 /// Privileged HTTPS port adopted from PID 1 socket activation.
 pub const HTTPS_PORT: u16 = 443;
@@ -40,7 +43,7 @@ pub const LOCAL_CA_SECRET_PREFIX: &str = "local-ca.";
 /// Socket filename used by the long-lived unprivileged FD holder under the user's runtime dir.
 pub const FD_BRIDGE_SOCKET_NAME: &str = "local-ingress.sock";
 
-/// Socket address for the embedded RFC 1035 responder (`127.0.0.2:5353`).
+/// Socket address for the embedded RFC 1035 responder (`127.0.0.2:15353`).
 pub const fn dns_listen_addr() -> SocketAddr {
     SocketAddr::new(IpAddr::V4(LOOPBACK_IP), DNS_PORT)
 }

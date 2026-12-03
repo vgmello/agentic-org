@@ -40,6 +40,7 @@ export interface WireTaskView {
 	effort?: number | null;
 	severity?: string | null;
 	resolution?: string | null;
+	final_summary?: { text: string; at: string; by_kind: string; by_id: string } | null;
 	blocked_reason?: string | null;
 	reference_files?: string[];
 	modified_files?: string[];

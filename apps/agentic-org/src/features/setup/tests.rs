@@ -244,15 +244,115 @@ fn no_input_never_prompts_even_on_a_terminal() {
     ));
     let (ctx, _) = captured(Modes::default(), Terminal::piped(), &[]);
     assert!(!super::may_ask(&ctx, &none), "no terminal");
-    // `--no-input` among setup's words is the global flag, not an unknown argument: the
-    // line is read past it (to the bad port here).
+    // `--no-input` and `--no-local-domain` among setup's words are accepted flags, not unknown
+    // arguments: the line is read past them (to the bad port here).
     let allow = || Ok(());
-    let error = run_as(
-        &args(&["--no-input", "--port", "0"]),
+    for list in [
+        &["--no-input", "--port", "0"][..],
+        &["--no-local-domain", "--port", "0"],
+    ] {
+        let error = run_as(&args(list), allow, false, &mut Vec::new()).unwrap_err();
+        assert!(
+            error.message().contains("--port must be"),
+            "{list:?}: {error:?}"
+        );
+    }
+    let with_cfg = run_as(
+        &args(&[
+            "--non-interactive",
+            "--config",
+            "/tmp/x.json",
+            "--no-local-domain",
+        ]),
         allow,
         false,
         &mut Vec::new(),
     )
     .unwrap_err();
-    assert!(error.message().contains("--port must be"), "{error:?}");
+    assert!(matches!(with_cfg, SetupError::Usage(_)), "{with_cfg:?}");
+    assert!(with_cfg.message().contains("not used with --config"));
+    assert!(HELP.contains("--no-local-domain"));
+}
+
+#[test]
+fn auto_enable_local_domain_gate_and_sanitized_fallbacks() {
+    use super::run::{run_auto_enable_with, should_auto_enable_local_domain};
+    use org_host_setup::{HostCliError, LocalDomainView};
+
+    assert!(should_auto_enable_local_domain(true, false, None));
+    assert!(should_auto_enable_local_domain(
+        true,
+        false,
+        Some("default")
+    ));
+    assert!(!should_auto_enable_local_domain(true, false, Some("lab")));
+    assert!(!should_auto_enable_local_domain(true, true, None));
+    assert!(!should_auto_enable_local_domain(false, false, None));
+
+    let view = |enabled: bool| LocalDomainView {
+        enabled,
+        domain: "agentic-org.internal".to_owned(),
+        origin: "https://agentic-org.internal".to_owned(),
+        active_origin: "https://agentic-org.internal".to_owned(),
+        dns_running: enabled,
+        redirect_http_active: enabled,
+        redirect_legacy_port: None,
+        ca_fingerprint: None,
+        leaf_fingerprint: None,
+        os_dns_configured: enabled,
+        os_socket_activation_installed: enabled,
+        os_socket_activation_active: enabled,
+        os_ca_trusted: enabled,
+        bridge_socket_present: enabled,
+        headless_fallback_command: None,
+        pending: false,
+        last_error: None,
+        issues: Vec::new(),
+    };
+
+    // Already enabled: never invokes enable_fn.
+    let mut out = Vec::new();
+    run_auto_enable_with(
+        || Ok(view(true)),
+        || panic!("must not prompt when already enabled"),
+        &mut out,
+    );
+    assert!(String::from_utf8(out)
+        .unwrap()
+        .contains("https://agentic-org.internal (enabled)"));
+
+    // Cancelled admin prompt: non-fatal fallback message.
+    let mut out = Vec::new();
+    run_auto_enable_with(
+        || Ok(view(false)),
+        || Err(HostCliError::cancelled()),
+        &mut out,
+    );
+    assert!(String::from_utf8(out)
+        .unwrap()
+        .contains("admin prompt cancelled"));
+
+    // Runtime error with ANSI escape: sanitized on output.
+    let mut out = Vec::new();
+    run_auto_enable_with(
+        || Ok(view(false)),
+        || Err(HostCliError::runtime("boom \x1b[31mred\x1b[0m")),
+        &mut out,
+    );
+    let text = String::from_utf8(out).unwrap();
+    assert!(
+        !text.contains('\x1b'),
+        "ANSI escape must be stripped: {text:?}"
+    );
+    assert!(text.contains("boom"));
+
+    // Headless fallback view surfaces copyable sudo command.
+    let mut out = Vec::new();
+    let mut headless = view(false);
+    headless.headless_fallback_command =
+        Some("sudo /usr/local/bin/agentic-org domain enable".into());
+    run_auto_enable_with(|| Ok(view(false)), || Ok(headless), &mut out);
+    assert!(String::from_utf8(out)
+        .unwrap()
+        .contains("sudo /usr/local/bin/agentic-org domain enable"));
 }
