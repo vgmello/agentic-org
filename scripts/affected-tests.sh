@@ -631,6 +631,17 @@ elif [ "$category" = integration ] || [ "$category" = all ]; then
   done
 fi
 
+# Integration tests of any other affected crate may exec that crate's examples too
+# (org-socket's confinement tests run gateway_confinement); build them up front.
+if [ "$category" = integration ] || [ "$category" = all ]; then
+  for name in $packages; do
+    [ "$name" != org-host ] || continue
+    if [ -d "$root/crates/$name/examples" ]; then
+      commands=("cargo build --locked -p $name --examples" "${commands[@]}")
+    fi
+  done
+fi
+
 # Bypass any rustc wrapper: an sccache rustc once hung at 0% CPU for 47 minutes holding the
 # lock, and the incremental target folder already gives the reuse sccache would.
 export RUSTC_WRAPPER=

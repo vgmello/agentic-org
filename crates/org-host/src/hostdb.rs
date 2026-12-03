@@ -65,8 +65,9 @@ pub enum Error {
     Exists,
     Empty,
     Version,
-    /// The registry predates a table this build needs and holds a different one.
-    Outdated,
+    /// The registry holds a table or index whose definition differs from this build's; the
+    /// text names it (for example `table web_tls_pair`).
+    Outdated(String),
     Io(io::ErrorKind),
     Store(StoreFault),
     Secret(crate::host_secrets::Error),
@@ -402,9 +403,20 @@ pub mod recovery {
 
 /// Engine-neutral browser-session schema refusal text.
 pub(crate) mod sessions {
-    /// What the operator is told when `ensure_schema` refuses.
-    pub const OUTDATED: &str =
-        "host database from an earlier development build; run `agentic-org setup` on a new instance";
+    /// What the operator is told when `ensure_schema` refuses: the object that differs
+    /// (`object`, such as `table web_tls_pair`) and the safe next step. A new instance is
+    /// not one: an organization cannot move to another instance.
+    pub fn outdated(object: &str) -> String {
+        format!(
+            "host database {object} differs from this build's format (the registry was made by \
+             another development build). The organization is intact; do not run `agentic-org \
+             setup` on a new instance, which cannot take it over. Stop the host and back up \
+             host-registry.db (with its -wal and -shm files). Leave the registry files as they \
+             are, do not delete or recreate them, and do not start the host again until the \
+             lead or owner has given you the documented hand fix for that {object} or has \
+             fixed it."
+        )
+    }
 }
 
 /// Engine-neutral web TLS persistence types.

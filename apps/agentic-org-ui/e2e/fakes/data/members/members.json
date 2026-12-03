@@ -129,6 +129,7 @@
 			"blocker": {
 				"kind": "approval",
 				"approvalId": "apr-mira-1",
+				"inboxRef": "office-hq:tool_approval:mira:apr-mira-1",
 				"tool": "Bash"
 			},
 			"workingOn": {

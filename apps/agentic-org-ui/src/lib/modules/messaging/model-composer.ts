@@ -82,9 +82,9 @@ export function composerState(
 
 export function wakesFor(s: ChatState, ctx: ChatContext, c: Conversation, body: string): string[] {
 	if (c.kind === 'dm')
-		return c.members.filter((id) => id !== ctx.owner && s.presence[id] === 'asleep');
+		return c.members.filter((id) => id !== ctx.owner && s.presence[id] === 'available');
 	return mentionsIn(body, ctx).filter(
-		(id) => memberOf(ctx, id)?.kind === 'agent' && s.presence[id] === 'asleep'
+		(id) => memberOf(ctx, id)?.kind === 'agent' && s.presence[id] === 'available'
 	);
 }
 

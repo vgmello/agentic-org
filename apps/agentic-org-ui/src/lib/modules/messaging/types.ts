@@ -1,6 +1,7 @@
 // Chat as ADR-0003 section 6 sketches it (amended 2026-11-08: chat, proposed) and docs/specs/chat-ux.md specifies it. A mirror
 // to build against until the Rust types land in crates/org-proto; replace it with the real shapes then.
 // Unknown enum values from a newer office decode as 'unknown' and are never written.
+import type { PresenceId } from '$lib/platform/workspace/presence';
 import type { FeedPositions } from '$lib/platform/http/event-cursor';
 import type { AttachmentMeta } from '$lib/platform/http/attachments';
 
@@ -186,7 +187,8 @@ export interface ChatMessage {
 	queued?: boolean;
 }
 
-export type Presence = 'working' | 'waiting' | 'asleep' | 'offline' | 'paused' | 'online';
+/** The office's presence word for an agent (`$lib/platform/workspace/presence`). */
+export type Presence = PresenceId;
 
 export type MuteMode = 'none' | 'muted' | 'digest';
 /** The owner's setting for one agent in one conversation (per-viewer office data). */

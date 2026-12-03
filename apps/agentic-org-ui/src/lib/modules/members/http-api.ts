@@ -16,8 +16,8 @@ import type { WorkItemsApi } from '$lib/modules/workitems/api';
 import type { TaskRow } from '$lib/modules/workitems/types';
 import type { MembersApi } from './api';
 import { decodeAgentBlocker } from '$lib/platform/workspace/agent-blocker';
+import { decodePresence } from '$lib/platform/workspace/presence';
 import {
-	decodeAgentPresence,
 	decodeSessionTurn,
 	mapMemberRow,
 	parseLinkResult,
@@ -29,7 +29,6 @@ import {
 	buildAssignableTasks,
 	buildMemberActivity,
 	buildMemberWorkRows,
-	pickCurrentTask,
 	readMemberConversations
 } from './live-hydration';
 import type { MemberProfile, MemberRow, RoleView, RunNowResult, SignInLink, Turn } from './types';
@@ -154,9 +153,9 @@ export function createHttpMembersApi({
 			const reply = await (signal ? http.read(path, signal) : http.read(path));
 			if (reply.status !== 200) return {};
 			const result = unwrapGatewayResult(reply, 'Agent session could not be loaded.');
-			const presence = decodeAgentPresence(result.presence);
+			const id = decodePresence(result.presence);
 			const blocker = decodeAgentBlocker(result.blocker);
-			return { ...(presence ? { presence } : {}), ...(blocker ? { blocker } : {}) };
+			return { ...(id ? { presence: { id } } : {}), ...(blocker ? { blocker } : {}) };
 		} catch (err) {
 			if (signal?.aborted) throw err;
 			return {};
@@ -202,7 +201,6 @@ export function createHttpMembersApi({
 		const viewerMember = org?.employee_id ? membersById.get(org.employee_id) : undefined;
 		const isOwnerOrAdmin = Boolean(session()?.accountAdmin || viewerMember?.owner);
 		const access = accessById?.get(memberId);
-		const currentTask = row.status !== 'inactive' ? pickCurrentTask(workRows, memberId) : undefined;
 		const openAssigned = workRows.filter(
 			(w) => w.assignee?.id === memberId && w.status !== 'done' && w.status !== 'cancelled'
 		);
@@ -218,7 +216,6 @@ export function createHttpMembersApi({
 		return {
 			...row,
 			...(member.kind === 'agent' ? agentStatus : {}),
-			...(currentTask ? { workingOn: currentTask, currentTask } : {}),
 			openWork,
 			...(member.agent?.title ? { title: member.agent.title } : {}),
 			...(member.agent?.focus ? { focus: member.agent.focus } : {}),
@@ -235,20 +232,17 @@ export function createHttpMembersApi({
 
 	return Object.freeze({
 		async directory(organizationId: string, signal?: AbortSignal): Promise<MemberRow[]> {
-			const [{ snapshot }, accessById, org, workRows, officeNames] = await Promise.all([
+			const [{ snapshot }, accessById, org, officeNames] = await Promise.all([
 				orgApi.view(organizationId, signal),
 				readAccessMap(organizationId, signal),
 				readOrgView(organizationId, signal),
-				safeWorkRows(organizationId, signal),
 				readOfficeNames(organizationId, signal)
 			]);
 			const teamsById = new Map(snapshot.teams.map((t) => [t.id, t]));
 			const membersById = new Map(snapshot.members.map((m) => [m.id, m]));
-			return snapshot.members.map((m) => {
-				const row = mapMemberRow(m, snapshot, teamsById, membersById, accessById, org, officeNames);
-				const workingOn = row.status !== 'inactive' ? pickCurrentTask(workRows, m.id) : undefined;
-				return workingOn ? { ...row, workingOn } : row;
-			});
+			return snapshot.members.map((m) =>
+				mapMemberRow(m, snapshot, teamsById, membersById, accessById, org, officeNames)
+			);
 		},
 
 		profile: loadProfile,

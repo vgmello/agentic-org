@@ -573,7 +573,7 @@
 						bind:this={descField}
 						{uid}
 						{type}
-						employees={choices?.employees ?? []}
+						employees={draft.presentChoices(organizationId)?.employees ?? []}
 						disabled={draftLocked}
 						bind:description={draft.description}
 						bind:mentionedIds={draft.mentionedIds}
@@ -604,7 +604,7 @@
 
 				<CaptureScopeFields
 					{uid}
-					{choices}
+					choices={draft.presentChoices(organizationId)}
 					{choicesUnavailable}
 					disabled={draftLocked}
 					{selectedProject}

@@ -89,7 +89,9 @@ export function mapSeverity(raw: string | null | undefined): Severity | null {
 }
 
 export function mapResolution(raw: string | null | undefined): Resolution | null {
-	return raw && VALID_RESOLUTIONS.has(raw as Resolution) ? (raw as Resolution) : null;
+	// The office matches resolution words case-insensitively (`tasks/features/transition.rs`).
+	const word = raw?.trim().toLowerCase();
+	return word && VALID_RESOLUTIONS.has(word as Resolution) ? (word as Resolution) : null;
 }
 
 export function mapEmployeeRef(
@@ -141,12 +143,6 @@ function teamPath(team: Team, byId: ReadonlyMap<string, Team>): string {
 	return names.join(' › ');
 }
 
-function memberAvailability(member: Member): string {
-	if (member.kind === 'person') return 'Available';
-	if (member.agent?.status === 'paused') return 'Paused';
-	return 'Available';
-}
-
 export function buildViewer(
 	lookup: OrgLookup,
 	context: { employeeId?: string; isAdmin: boolean } | undefined
@@ -177,8 +173,7 @@ export function buildChoices(lookup: OrgLookup, projects: WireProject[]): Choice
 			id: m.id,
 			name: m.name,
 			kind: m.kind === 'agent' ? ('agent' as const) : ('person' as const),
-			...(m.agent?.role ? { role: m.agent.role } : {}),
-			availability: memberAvailability(m)
+			...(m.agent?.role ? { role: m.agent.role } : {})
 		}))
 		.sort((a, b) => a.name.localeCompare(b.name));
 	const projectChoices: ProjectChoice[] = projects
@@ -377,6 +372,28 @@ function mapRequestDetails(wire: WireTaskView): RequestDetails {
 	};
 }
 
+/** Output's outcome: the closing summary, else a free-text resolution attributed to the move that set it. */
+function mapCompletion(
+	inspect: WireTaskInspect,
+	lookup: OrgLookup,
+	updatedAt: string
+): TaskDetail['completion'] {
+	const { final_summary: s, resolution: text } = inspect.task;
+	if (typeof s?.text === 'string')
+		return { text: s.text, at: s.at, by: mapEmployeeRef(s.by_id, lookup.membersById, s.by_kind) };
+	if (!text?.trim() || mapResolution(text)) return null;
+	const set = inspect.history?.findLast((e) => e.change?.resolution === text);
+	return {
+		text,
+		at: set?.occurred_at ?? updatedAt,
+		by: mapEmployeeRef(
+			set?.actor_id ?? inspect.task.updated_by_id,
+			lookup.membersById,
+			set?.actor_kind ?? inspect.task.updated_by_kind
+		)
+	};
+}
+
 export function mapTaskDetail(
 	inspect: WireTaskInspect,
 	lookup: OrgLookup,
@@ -415,7 +432,7 @@ export function mapTaskDetail(
 		attachments: decodeAttachmentMetaList(inspect.attachments),
 		activity: mapActivity(inspect.history, row.type, lookup),
 		output: mapOutputFiles(inspect.task),
-		completion: null,
+		completion: mapCompletion(inspect, lookup, row.updatedAt),
 		fixes: dependsOn.filter((t) => t.type === 'bug'),
 		relatesTo: [...dependsOn.filter((t) => t.type !== 'bug'), ...dependents],
 		repositories: [],

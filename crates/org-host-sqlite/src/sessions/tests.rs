@@ -211,7 +211,7 @@ fn a_session_table_with_other_columns_refuses_the_open_and_creates_nothing() {
     for _ in 0..2 {
         assert!(matches!(
             HostDb::open(home.path(), &NoSecrets),
-            Err(Error::Outdated)
+            Err(Error::Outdated(object)) if object == "table browser_sessions"
         ));
         let db = raw_db(home.path());
         assert_eq!(names(&db), ["browser_sessions"]);
@@ -244,7 +244,7 @@ fn a_session_table_with_the_same_columns_but_no_cascade_is_refused() {
     handmade_table(home.path(), &table);
     assert!(matches!(
         HostDb::open(home.path(), &NoSecrets),
-        Err(Error::Outdated)
+        Err(Error::Outdated(_))
     ));
     assert_eq!(names(&raw_db(home.path())), ["browser_sessions"]);
 }
@@ -260,7 +260,7 @@ fn a_present_index_with_another_definition_is_refused() {
         .unwrap();
     assert!(matches!(
         HostDb::open(home.path(), &NoSecrets),
-        Err(Error::Outdated)
+        Err(Error::Outdated(object)) if object == "index browser_sessions_activity"
     ));
 }
 

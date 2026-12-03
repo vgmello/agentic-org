@@ -114,7 +114,7 @@ pub(super) fn render_view(
         format!(
             "DNS responder: {}",
             if view.dns_running {
-                "running (127.0.0.2:5353)"
+                "running (127.0.0.2:15353)"
             } else {
                 "stopped"
             }

@@ -22,7 +22,8 @@
 	import { sessionFor } from '$lib/modules/organization/session';
 	import type { OrgSnapshot } from '$lib/proto';
 	import { membersApi } from '../../api';
-	import { rowPresence } from '../../present';
+	import { memberPresence } from '$lib/platform/auth/presence-api';
+	import { livePresence, rowPresence } from '../../present';
 	import DirectoryRow from './DirectoryRow.svelte';
 	import {
 		DIRECTORY_FILTERS,
@@ -90,9 +91,12 @@
 	}
 	/** The row tinted for two seconds after it appeared. */
 	let justAdded = $state<string | undefined>();
-	const view = $derived(directoryView(members.data ?? [], filter));
+	const rows = $derived(
+		(members.data ?? []).map((m) => livePresence(m, memberPresence.words(organizationId)))
+	);
+	const view = $derived(directoryView(rows, filter));
 	const workforce = $derived.by(() => {
-		const currentAll = (members.data ?? []).filter((r) => r.status !== 'inactive');
+		const currentAll = rows.filter((r) => r.status !== 'inactive');
 		let active = 0;
 		let attention = 0;
 		let idle = 0;

@@ -5,14 +5,7 @@ import {
 } from '$lib/platform/http/gateway-errors';
 import { STATUS_WORD, TYPE_WORD, isOpen } from '$lib/modules/workitems/present';
 import type { TaskRow } from '$lib/modules/workitems/types';
-import type {
-	ActivityEntry,
-	AssignableTask,
-	ConversationRow,
-	WorkRef,
-	WorkRow,
-	WorkState
-} from './types';
+import type { ActivityEntry, AssignableTask, ConversationRow, WorkRow, WorkState } from './types';
 
 import { asRec, asStr, type Rec } from '$lib/platform/http/decode';
 
@@ -61,30 +54,6 @@ export function buildMemberWorkRows(
 		});
 	}
 	return out;
-}
-
-const ACTIVE_RANK: Record<string, number> = {
-	in_progress: 0,
-	blocked: 1,
-	todo: 2
-};
-
-export function pickCurrentTask(rows: readonly TaskRow[], memberId: string): WorkRef | undefined {
-	const mine = rows
-		.filter((r) => r.assignee?.id === memberId && isOpen(r.status))
-		.sort((a, b) => {
-			const ra = ACTIVE_RANK[a.status] ?? 9;
-			const rb = ACTIVE_RANK[b.status] ?? 9;
-			if (ra !== rb) return ra - rb;
-			return (b.updatedAt || b.createdAt).localeCompare(a.updatedAt || a.createdAt);
-		});
-	const top = mine[0];
-	if (!top) return undefined;
-	return {
-		ref: top.ref,
-		title: top.title,
-		...(top.project?.name ? { project: top.project.name } : {})
-	};
 }
 
 export function buildMemberActivity(rows: readonly TaskRow[], memberId: string): ActivityEntry[] {

@@ -10,6 +10,7 @@ import type {
 	WorkRow,
 	WorkState
 } from './types';
+import { PRESENCE_WORD } from '$lib/platform/workspace/presence';
 
 /** Shared work-row state and priority labels used by both WorkRows rendering and scoped search filters. */
 export const WORK_STATE_LABELS: Record<WorkState, string> = {
@@ -27,26 +28,35 @@ export const WORK_PRIORITY_LABELS: Record<NonNullable<WorkRow['priority']>, stri
 	low: 'Low priority'
 };
 
-/** Presence words in the spec's priority order (our-org-in-the-app §5). */
+/** Presence words (the one platform copy) with their tones, in the spec's priority order (our-org-in-the-app §5). */
 export const PRESENCE: Record<
 	PresenceId,
 	{ word: string; tone: 'amber' | 'indigo' | 'green' | 'gray' | 'sky' }
 > = {
-	needs_you: { word: 'Needs you', tone: 'amber' },
-	with_you: { word: 'With you', tone: 'indigo' },
-	working: { word: 'Working', tone: 'indigo' },
-	waiting_answer: { word: 'Waiting for an answer', tone: 'gray' },
-	paused: { word: 'Paused', tone: 'gray' },
-	unable_to_run: { word: 'Unable to run', tone: 'amber' },
-	available: { word: 'Available', tone: 'green' },
-	offline: { word: 'Offline', tone: 'gray' },
-	unknown: { word: 'Status unknown', tone: 'gray' }
+	needs_you: { word: PRESENCE_WORD.needs_you, tone: 'amber' },
+	with_you: { word: PRESENCE_WORD.with_you, tone: 'indigo' },
+	working: { word: PRESENCE_WORD.working, tone: 'indigo' },
+	waiting_answer: { word: PRESENCE_WORD.waiting_answer, tone: 'gray' },
+	paused: { word: PRESENCE_WORD.paused, tone: 'gray' },
+	unable_to_run: { word: PRESENCE_WORD.unable_to_run, tone: 'amber' },
+	available: { word: PRESENCE_WORD.available, tone: 'green' },
+	offline: { word: PRESENCE_WORD.offline, tone: 'gray' },
+	unknown: { word: PRESENCE_WORD.unknown, tone: 'gray' }
 };
 
 export const presenceLabel = (p: Presence): string =>
 	p.detail ? `${PRESENCE[p.id].word} ${p.detail}` : PRESENCE[p.id].word;
 
 /** What a row shows: nothing when unknown (rows omit unknown pills, AC-IA08). */
+/** The member with the office's live presence word when the presence feed has one (the session read's otherwise). */
+export function livePresence<T extends Pick<MemberRow, 'id' | 'presence'>>(
+	m: T,
+	words: Readonly<Record<string, PresenceId>>
+): T {
+	const id = words[m.id];
+	return id && id !== m.presence?.id ? { ...m, presence: { id } } : m;
+}
+
 export const rowPresence = (m: Pick<MemberRow, 'presence'>): Presence | undefined =>
 	m.presence && m.presence.id !== 'unknown' ? m.presence : undefined;
 
@@ -189,9 +199,13 @@ export function ageText(iso: string | undefined, now = Date.now()): string {
 	return new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
 }
 
-/** "reported 30 s ago", or "never reported" when the office has no observation (never "reported never reported"). */
-export const reportedText = (iso: string | undefined, now = Date.now()): string =>
-	iso ? `reported ${ageText(iso, now)}` : 'never reported';
+/** "reported 30 s ago", or nothing when the office has sent no observation: never a made-up state. */
+export const reportedText = (iso: string | undefined, now = Date.now()): string | undefined =>
+	iso ? `reported ${ageText(iso, now)}` : undefined;
+
+/** "HQ · reported 30 s ago", or just "HQ" when the office has sent no observation. */
+export const officePlace = (name: string, iso: string | undefined, now = Date.now()): string =>
+	iso ? `${name} · ${reportedText(iso, now)}` : name;
 
 /** 24-hour date and time for a row, e.g. "18 Nov, 09:12". */
 export const whenText = (iso: string) =>
