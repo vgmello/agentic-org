@@ -1,6 +1,6 @@
 // TASK-419: Chat is read as the signed-in viewer (`ctx.actor`); owner-only reading applies only to the owner.
 import { describe, expect, it } from 'vitest';
-import { composerState, sidebar } from './model';
+import { composerState, mentionOptions, othersThan, sidebar } from './model';
 import { ctxAs, fresh } from './testkit';
 import type { Conversation } from './types';
 
@@ -38,6 +38,20 @@ describe('Chat as a plain member', () => {
 		expect(all.some((c) => c.id === 'dm-not-mine')).toBe(false);
 		expect(all.every((c) => c.members.includes(person))).toBe(true);
 		expect(bar.asOwner).toEqual([]);
+	});
+});
+
+describe('who a plain member can message', () => {
+	const ctx = ctxAs(person);
+	const handleOf = (id: string) => ctx.members.find((m) => m.id === id)!.handle;
+	it('offers the owner for a new message and an @mention, never herself', () => {
+		const dmIds = othersThan(ctx.members, ctx.actor).map((m) => m.id);
+		expect(dmIds).toContain(ctx.orgOwner);
+		expect(dmIds).not.toContain(person);
+		const mine = state.conversations.find((c) => c.id === 'dm-mine')!;
+		const mentionIds = mentionOptions(ctx, mine, '').map((m) => m.handle);
+		expect(mentionIds).toContain(handleOf(ctx.orgOwner));
+		expect(mentionIds).not.toContain(handleOf(person));
 	});
 });
 

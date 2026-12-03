@@ -113,13 +113,17 @@ export interface MentionOption {
 	kind: 'agent' | 'person' | 'here';
 }
 
+/** Who the viewer can message or mention: every current member but the viewer (the owner included). */
+export const othersThan = (members: readonly ChatMember[], viewer: string | undefined) =>
+	members.filter((m) => !m.former && m.id !== viewer);
+
 export function mentionOptions(ctx: ChatContext, c: Conversation, query: string): MentionOption[] {
 	const q = foldText(query);
 	const pool =
 		c.kind === 'channel' || c.kind === 'group_dm' ? c.members : ctx.members.map((m) => m.id);
 	const members = pool
 		.map((id) => memberOf(ctx, id))
-		.filter((m): m is ChatMember => !!m && !m.former && !m.owner);
+		.filter((m): m is ChatMember => !!m && !m.former && m.id !== ctx.actor);
 	const hits = members.filter(
 		(m) =>
 			q === '' ||

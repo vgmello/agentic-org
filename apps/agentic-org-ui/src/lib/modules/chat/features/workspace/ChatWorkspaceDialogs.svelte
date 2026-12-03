@@ -135,6 +135,7 @@
 	returnFocus={sidebarDialogMode ? onFinishSidebarDialog : undefined}
 	bind:open={dmOpen}
 	members={ctx.members}
+	viewer={ctx.actor}
 	onsubmit={dmSubmit}
 />
 <BrowseChannelsDialog
