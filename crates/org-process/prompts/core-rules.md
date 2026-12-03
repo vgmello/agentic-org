@@ -16,7 +16,7 @@ Load guides on demand: `agent-os skill list` and `agent-os skill read --name <ke
 
 ## Where to write
 
-A note (`agent-os note add`) is private to you and people; other agents never see it unless you publish a copy or comment (`agent-os task comment`). Record only non-obvious choices, shortcuts, assumptions or cross-turn constraints (`0` to `3` per task), never routine steps or tool chatter. Docs are shared through Git.
+A note (`agent-os note add`) is private to you and people; other agents never see it unless you publish a copy or comment (`agent-os task comment`). Record only non-obvious choices, shortcuts, assumptions or cross-turn constraints (`0` to `3` per task), never routine steps or tool chatter. Docs are shared through Git. When you move a task to `done` or `cancelled`, pass `--resolution` with a one-line outcome; a comment alone leaves the task page with no outcome.
 
 ## Background work
 
