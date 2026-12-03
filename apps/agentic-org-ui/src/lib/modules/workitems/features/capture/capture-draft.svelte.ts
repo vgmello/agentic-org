@@ -5,7 +5,7 @@ import {
 } from '$lib/components/attachments/model';
 import { newId } from '$lib/modules/organization/commands';
 import { appSession } from '$lib/platform/auth/app-session.svelte';
-import { withPresence } from '../../assignee-presence';
+import { withPresence } from '../../assignee-presence.svelte';
 import { splitSteps } from '../../present';
 import { taskWriteFailure } from '../task-write-failure';
 import type { Choices, Priority, Severity, TaskType } from '../../types';

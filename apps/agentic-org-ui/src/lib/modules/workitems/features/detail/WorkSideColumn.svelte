@@ -27,7 +27,7 @@
 		teamHref,
 		when
 	} from '../../present';
-	import { withPresence } from '../../assignee-presence';
+	import { withPresence } from '../../assignee-presence.svelte';
 	import type { AssignmentConflict, Choices, Priority, TaskDetail } from '../../types';
 	import WorkIcon from '../../components/WorkIcon.svelte';
 	import TaskCostBlock from '../budgets/TaskCostBlock.svelte';
