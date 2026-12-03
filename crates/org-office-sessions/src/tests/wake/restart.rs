@@ -121,6 +121,45 @@ fn a_planned_restart_mid_turn_retries_its_wake_and_an_unproven_exit_shows_why() 
     after.stop_all("test-end");
 }
 
+#[test]
+fn an_explicit_mid_turn_stop_is_not_rerun_after_a_restart() {
+    let fx = WakeFixture::new(HANG_SCRIPT);
+    let mgr = fx.make_manager(12, Duration::from_secs(3600), Duration::from_secs(2));
+    assert_eq!(
+        mgr.enqueue_wake(&fx.agent_a, interrupted_dm(&fx.agent_b)),
+        WakeOutcome::Started
+    );
+    assert!(wait_until(
+        || mgr
+            .inspect_session(&fx.owner_id, Some(&fx.agent_a))
+            .ok()
+            .is_some_and(|r| r.session.state == SessionState::Running),
+        Duration::from_secs(4)
+    ));
+    mgr.stop_session(&fx.agent_a, "owner stop").unwrap();
+    mgr.shutdown("host restart");
+    drop(mgr);
+
+    let after = fx.make_manager(12, Duration::from_secs(3600), Duration::from_secs(2));
+    after
+        .recover_on_startup_with(&FixedOracle(Ok(true)))
+        .unwrap();
+    assert_ne!(
+        after.process_due_wakes_for(&fx.agent_a),
+        WakeOutcome::Started
+    );
+    let view = after
+        .inspect_session(&fx.owner_id, Some(&fx.agent_a))
+        .unwrap()
+        .session;
+    assert!(
+        !view.recovery_required && view.pending_wake_count == 0,
+        "{view:?}"
+    );
+    assert_eq!(fx.recorded.turns.lock().unwrap().len(), 1);
+    after.stop_all("test-end");
+}
+
 fn interrupted_dm(sender: &str) -> PendingWakeItem {
     PendingWakeItem {
         item_id: "dm-1".into(),
