@@ -150,6 +150,7 @@ fn c8_hourly_limit_person_exemption_and_post_restart_pending_wakes() {
             updated_at: crate::credentials::rfc3339_now(),
             seen_item_ids: Vec::new(),
             interrupted_item_ids: Vec::new(),
+            interrupted_at_ms: None,
             restart_note: None,
         })
         .unwrap();
@@ -419,6 +420,7 @@ fn pass1_concurrent_live8_deadlock_process_due_wakes_and_redaction() {
             updated_at: crate::credentials::rfc3339_now(),
             seen_item_ids: Vec::new(),
             interrupted_item_ids: Vec::new(),
+            interrupted_at_ms: None,
             restart_note: None,
         })
         .unwrap();

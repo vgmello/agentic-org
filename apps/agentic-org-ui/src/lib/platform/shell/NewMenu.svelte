@@ -23,7 +23,7 @@
 	import { taskHref } from '$lib/modules/workitems/present';
 	import { areaCapability } from '$lib/platform/workspace/capabilities';
 	import { focusDestinationHeading } from '$lib/platform/workspace/focus-destination';
-	import { useShellData } from './shell-data.svelte';
+	import { maybeShellData } from './shell-data.svelte';
 	import { chatMembers } from '$lib/modules/messaging/model';
 	import { toAppError } from '$lib/proto';
 	import { orgApi } from '$lib/modules/organization/api';
@@ -41,12 +41,7 @@
 
 	const organizationId = $derived(connection.organization.id);
 	const workAvailable = $derived(areaCapability('/work').available);
-	let shellData: ReturnType<typeof useShellData> | undefined;
-	try {
-		shellData = useShellData();
-	} catch {
-		shellData = undefined;
-	}
+	const shellData = maybeShellData();
 	const access = $derived(viewerAccess(appSession.state, organizationId, shellData?.snapshot));
 	let menuOpen = $state(false);
 	let trigger = $state<HTMLButtonElement | null>(null);

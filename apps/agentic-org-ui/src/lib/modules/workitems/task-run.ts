@@ -32,3 +32,11 @@ export function decodeTaskRun(
 	const blocker = decodeAgentBlocker(r.blocker);
 	return blocker && agentBlockerCopy(blocker, nameOf);
 }
+
+/** The run line already shows this blocker: both name the same Inbox item (structured ids, never text). */
+export function runCarriesNeedsMe(
+	run: TaskRun | undefined,
+	needsMe: { inboxItemId?: string } | null | undefined
+): boolean {
+	return !!run?.inboxRef && !!needsMe?.inboxItemId && run.inboxRef === needsMe.inboxItemId;
+}

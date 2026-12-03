@@ -5,7 +5,7 @@ import {
 } from '$lib/components/attachments/model';
 import { newId } from '$lib/modules/organization/commands';
 import { appSession } from '$lib/platform/auth/app-session.svelte';
-import { withPresence } from '../../assignee-presence.svelte';
+import { withAssigneePresence } from '../../assignee-presence.svelte';
 import { splitSteps } from '../../present';
 import { taskWriteFailure } from '../task-write-failure';
 import type { Choices, Priority, Severity, TaskType } from '../../types';
@@ -96,7 +96,7 @@ export class CaptureDraft {
 
 	/** The loaded choices with the office's presence words for the Assignee list. */
 	presentChoices(organizationId: string) {
-		return withPresence(this.choices, organizationId);
+		return withAssigneePresence(this.choices, organizationId);
 	}
 
 	/** Aborts the in-flight choices load; the dialog calls it on unmount. */

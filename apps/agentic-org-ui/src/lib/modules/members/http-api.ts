@@ -214,7 +214,7 @@ export function createHttpMembersApi({
 			.filter((t) => t.lead_member_id === memberId)
 			.map((t) => teamRef(t)!);
 		// Owner only: the server gives administrators no owner powers (viewer-role.ts).
-		const isOwnerOrAdmin = isOwner(snapshot, org?.employee_id);
+		const viewerIsOwner = isOwner(snapshot, org?.employee_id);
 		const access = accessById?.get(memberId);
 		const openAssigned = workRows.filter(
 			(w) => w.assignee?.id === memberId && w.status !== 'done' && w.status !== 'cancelled'
@@ -235,14 +235,14 @@ export function createHttpMembersApi({
 			...(member.agent?.title ? { title: member.agent.title } : {}),
 			...(member.agent?.focus ? { focus: member.agent.focus } : {}),
 			leads,
-			allowHiring: { on: false, canChange: isOwnerOrAdmin },
+			allowHiring: { on: false, canChange: viewerIsOwner },
 			...(access?.pending_invite ? { invitePending: { expiresAt: '' } } : {}),
 			viewer: {
 				isSelf: org?.employee_id === memberId,
-				isOwnerOrAdmin,
+				isOwner: viewerIsOwner,
 				// Sign-in access: the owner or an administrator (multi_person.rs), unlike profile Manage.
-				canManageSignIn: isOwnerOrAdmin || Boolean(session()?.accountAdmin),
-				costVisible: isOwnerOrAdmin
+				canManageSignIn: viewerIsOwner || Boolean(session()?.accountAdmin),
+				costVisible: viewerIsOwner
 			}
 		};
 	}

@@ -319,6 +319,7 @@ describe('createHttpInboxApi (real InboxListResult wire schema)', () => {
 		const api = createHttpInboxApi({ http: { read, submit } });
 		const [item, unsupported] = await api.list(ORG);
 		expect(item.actions).toEqual(['approve', 'deny']);
+		expect(item.approve_label).toBe('Allow once');
 		expect(item.source).toBe('Tool approval');
 		expect(unsupported.actions).toEqual([]);
 		expect(unsupported.source).toBe('Approval');

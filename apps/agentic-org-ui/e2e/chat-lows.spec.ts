@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { visit } from './ready';
+import { openOrgNav, visit } from './ready';
 import { shot } from './shot';
 import { enterMockedOrganization } from './mock-organization';
 
@@ -114,6 +114,7 @@ for (const kind of ['channel', 'DM'] as const) {
 		page
 	}) => {
 		await open(page);
+		await openOrgNav(page);
 		await mainNav(page).getByRole('link', { name: 'Teams', exact: true }).click();
 		await expect(page).toHaveURL(/\/teams$/);
 		await page.evaluate(async () => {
@@ -241,6 +242,7 @@ test('CHAT-27: thread draft survives same-tab navigation, then send and reload c
 	await openReleaseThread(page);
 	const composer = thread(page).getByTestId('composer');
 	await composer.fill('Still here on return');
+	await openOrgNav(page);
 	await mainNav(page).getByRole('link', { name: 'Teams', exact: true }).click();
 	await expect(page).toHaveURL(/\/teams$/);
 	await mainNav(page).getByRole('link', { name: 'Chat', exact: true }).click();
@@ -388,6 +390,7 @@ test(
 for (const action of ['Reply', 'Reject'] as const) {
 	test(`CHAT-27: a refresh keeps the thread ask ${action} form and focus`, async ({ page }) => {
 		await open(page);
+		await openOrgNav(page);
 		await mainNav(page).getByRole('link', { name: 'Teams', exact: true }).click();
 		await expect(page).toHaveURL(/\/teams$/);
 		await page.evaluate(async () => {

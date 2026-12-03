@@ -15,7 +15,7 @@
 	import { Button } from '$lib/components/ui/button';
 	import { appSession } from '$lib/platform/auth/app-session.svelte';
 	import { viewerAccess } from '$lib/platform/auth/viewer-role';
-	import { useShellData } from '$lib/platform/workspace/shell-data-context';
+	import { maybeShellData } from '$lib/platform/workspace/shell-data-context';
 	import { agentSetupApi } from '../../api';
 	import HealthBadge from '../../components/HealthBadge.svelte';
 	import { health, healthText, needsSetupCount } from '../../health';
@@ -42,12 +42,7 @@
 		hireHref: string;
 	} = $props();
 
-	let shellData: ReturnType<typeof useShellData> | undefined;
-	try {
-		shellData = useShellData();
-	} catch {
-		shellData = undefined;
-	}
+	const shellData = maybeShellData();
 	/** Hire an agent shows only to those who may hire (the server's rule, not the role label). */
 	const mayHire = $derived(
 		viewerAccess(appSession.state, organizationId, shellData?.snapshot).canHire()

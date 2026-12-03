@@ -16,6 +16,22 @@ describe('decodeSessionTurn', () => {
 	it.each([
 		['live session', { is_live: true }, 'running'],
 		['past session', { is_live: false }, 'ended'],
+		[
+			'live with an approval blocker',
+			{
+				is_live: true,
+				blocker: { kind: 'approval', approval_id: 'a1', tool: 'bash', inbox_ref: 'I-1' }
+			},
+			'blocked'
+		],
+		['live with a stall blocker', { is_live: true, blocker: { kind: 'stall' } }, 'blocked'],
+		[
+			'live with a recovery blocker',
+			{ is_live: true, blocker: { kind: 'recovery_required', reason: 'crashed' } },
+			'recovery_required'
+		],
+		['live with an unknown blocker', { is_live: true, blocker: { kind: 'zzz' } }, 'running'],
+		['past with a blocker', { is_live: false, blocker: { kind: 'stall' } }, 'ended'],
 		['is_live missing', {}, 'ended'],
 		['is_live not a boolean', { is_live: 'yes' }, 'ended']
 	])('%s', (_name, over, state) => {

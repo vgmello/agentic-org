@@ -13,6 +13,31 @@
  * src/lib/platform/tooling/look-tokens.test.ts). A new scheme, or a light mode later, changes
  * these values and docs/specs/app-shell-ux.md §6a together, not component markup.
  */
+@font-face {
+	font-family: 'Manrope';
+	src: url('/fonts/manrope-var.woff2') format('woff2');
+	font-weight: 300 700;
+	font-style: normal;
+	font-display: swap;
+}
+
+/*
+ * Typography tokens, the same names and values as the v6 prototype (v6/styles/base.css), used by
+ * the page titles. Font choices are Inter (default) and Manrope, picked in Settings -> Appearance
+ * and applied as html[data-font]. Manrope runs lighter, so it overrides the display weight.
+ */
+:root {
+	--font-sans-active: 'Inter Variable', sans-serif;
+	--fw-display: 600;
+	--ls-display: 0em;
+	--fs-xl: clamp(1.5rem, 2.2vw, 1.875rem);
+}
+
+html[data-font='manrope'] {
+	--font-sans-active: 'Manrope', sans-serif;
+	--fw-display: 500;
+}
+
 :root {
 	color-scheme: dark;
 
@@ -128,7 +153,7 @@ html {
 }
 
 @theme inline {
-	--font-sans: 'Inter Variable', sans-serif;
+	--font-sans: var(--font-sans-active);
 	--font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
 	/* Look tokens as colour utilities: bg-surface-raised, text-fg-muted, outline-focus, bg-danger-emphasis/10 … */
 	--color-surface: var(--surface);

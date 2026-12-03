@@ -7,6 +7,7 @@
 	import Wrench from '@lucide/svelte/icons/wrench';
 	import { ModalTooltip } from '$lib/components/ui/tooltip';
 	import { toAppError } from '$lib/proto';
+	import { orbPresenceColor } from '$lib/platform/workspace/presence';
 	import { membersApi } from '../../api';
 	import type { MemberProfile, RunNowResult, Turn } from '../../types';
 	import AgentAnalysisToolsDrawer from './AgentAnalysisToolsDrawer.svelte';
@@ -54,6 +55,8 @@
 		if (pres === 'offline') return 'offline';
 		return 'idle';
 	});
+
+	const dotColor = $derived(orbPresenceColor(orbState));
 
 	const rateLabel = $derived(
 		orbState === 'working' || orbState === 'thinking'
@@ -242,7 +245,7 @@
 							</span>
 						</div>
 						<div class="af-telemetry" data-cstate={orbState}>
-							<span class="af-dot" aria-hidden="true"></span>
+							<span class="af-dot" style:background={dotColor} aria-hidden="true"></span>
 							<span class="af-tel-lbl">STATE: <b>{orbState.toUpperCase()}</b></span>
 							<span class="af-tel-sep" aria-hidden="true">|</span>
 							<span class={['af-speed tabular-nums', orbState === 'working' && 'is-live']}>
@@ -470,15 +473,6 @@
 		width: 7px;
 		height: 7px;
 		border-radius: 999px;
-		background: var(--tone-accent, var(--brand));
-	}
-	.af-telemetry[data-cstate='working'] .af-dot,
-	.af-telemetry[data-cstate='thinking'] .af-dot {
-		background: var(--tone-ok);
-	}
-	.af-telemetry[data-cstate='paused'] .af-dot,
-	.af-telemetry[data-cstate='offline'] .af-dot {
-		background: var(--fg-muted);
 	}
 	.af-tel-lbl b {
 		font-weight: 600;
