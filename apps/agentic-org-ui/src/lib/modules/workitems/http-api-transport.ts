@@ -135,10 +135,15 @@ export function createWorkItemTransport(http: GatewayHttpTransport, orgApi: Pick
 		return res.tasks.filter(isWireTaskView);
 	}
 
-	async function inspectRaw(organizationId: string, refOrId: string): Promise<WireTaskInspect> {
+	async function inspectRaw(
+		organizationId: string,
+		refOrId: string,
+		signal?: AbortSignal
+	): Promise<WireTaskInspect> {
 		const res = await readJson(
 			`${orgBase(organizationId)}/tasks/${encodeURIComponent(refOrId)}`,
-			'The work item could not be loaded.'
+			'The work item could not be loaded.',
+			signal
 		);
 		if (!isWireTaskView(res.task)) {
 			throw {

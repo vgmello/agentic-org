@@ -91,10 +91,10 @@ export function createHttpWorkItemsApi({
 			};
 		},
 
-		async task(organizationId: string, ref: string): Promise<TaskDetail> {
+		async task(organizationId: string, ref: string, signal?: AbortSignal): Promise<TaskDetail> {
 			const [inspect, { lookup }] = await Promise.all([
-				inspectRaw(organizationId, ref),
-				loadLookup(organizationId)
+				inspectRaw(organizationId, ref, signal),
+				loadLookup(organizationId, signal)
 			]);
 			return mapTaskDetail(inspect, lookup, buildViewer(lookup, viewerContext(organizationId)));
 		},
