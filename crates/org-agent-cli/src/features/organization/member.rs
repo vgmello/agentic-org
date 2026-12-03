@@ -1,4 +1,4 @@
-//! `member set-hiring|rename-handle`: an employee's right to hire agents, and its handle.
+//! `member set-hiring|rename`: an employee's right to hire agents, and its handle.
 
 use org_command::{Answer, Request};
 use org_proto::ErrorCode;
@@ -10,7 +10,7 @@ use crate::runtime::transport::{OfficeTransport, Refusal};
 
 /// `Use when:` guidance of each `member` command.
 pub(super) const CUES: &[CommandCue] = &[
-    ("member", "rename-handle", "changing a person's or agent's handle to one never used in the organization; the old handle stops resolving (requires `--if-match`)."),
+    ("member", "rename", "changing a person's or agent's handle to one never used in the organization; the old handle stops resolving (requires `--if-match`)."),
     ("member", "set-hiring", "granting (`--allow`) or revoking (`--revoke`) an employee's authorization to hire agents (requires `--if-match`)."),
 ];
 
@@ -21,7 +21,7 @@ pub(super) fn dispatch<T: OfficeTransport + ?Sized>(
 ) -> Option<Result<Answer, Refusal>> {
     match request.command.verb {
         "set-hiring" => Some(write_member_set_may_hire(transport, request)),
-        "rename-handle" => Some(write_member_rename_handle(transport, request)),
+        "rename" => Some(write_member_rename_handle(transport, request)),
         _ => None,
     }
 }

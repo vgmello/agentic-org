@@ -158,7 +158,7 @@ pub const MEMBER_COMMANDS: &[Command] = &[
     },
     Command {
         resource: "member",
-        verb: "rename-handle",
+        verb: "rename",
         summary: "Rename a member's handle in place",
         call: "member.rename_handle",
         kind: Kind::Write {
