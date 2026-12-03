@@ -30,7 +30,7 @@ describe('presentProfiles', () => {
 	});
 
 	it('counts only ready connections', () => {
-		const bindings = [
+		const bindings: WireBinding[] = [
 			ready('c-z'),
 			{ officeId: 'off-1', connectionId: 'c-a', status: 'auth_expired', modelIds: [] }
 		];
