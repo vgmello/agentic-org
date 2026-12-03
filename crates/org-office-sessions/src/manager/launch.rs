@@ -341,19 +341,25 @@ impl SessionManager {
         mut opts: LaunchRouteOpts<'_>,
     ) -> Result<PreparedSessionLaunch, ApiError> {
         let emp_id = employee.id.as_str();
-        let mut objective = self.prepend_watch_notices(emp_id, objective);
-        let carryover = self.carryover_objective(emp_id, &objective)?;
-        if let Some(opening) = carryover.as_ref() {
-            objective.clone_from(opening);
+        let objective = self.prepend_watch_notices(emp_id, objective);
+        let carryover = self.pending_carryover(emp_id)?;
+        if carryover.is_some() {
             opts.resume_runtime_session_id = None;
             opts.force_fresh = true;
         }
         let planned = self.plan_session_launch(employee, params, opts)?;
+        let delivered = carryover.is_some();
+        let objective = match carryover {
+            Some(record) => {
+                Self::carryover_objective(record, &objective, planned.runtime.max_opening_bytes())
+            }
+            None => objective,
+        };
         let objective = prepend_fallback_notice(planned.fallback_notice.as_deref(), objective);
         let mut prepared = self.issue_and_spawn_launch(objective, attachment_ids, planned)?;
         // The pump deletes it once the opening turn is fully written to the runtime, so a
         // refused start or a failed write keeps it for the next session.
-        prepared.carryover = carryover.is_some();
+        prepared.carryover = delivered;
         Ok(prepared)
     }
 
