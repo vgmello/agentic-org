@@ -1,6 +1,7 @@
 // The assignee agent's queued run on task inspect (`TASK-333.44`, org-proto `TaskRunView`), as Run-line copy.
 // Absent means no run waits for that agent on this task; unknown states or blocker kinds claim nothing.
 import type { Member } from '$lib/proto';
+import type { TaskStatus } from './types';
 import { asNonEmptyStr, asRec } from '$lib/platform/http/decode';
 import {
 	agentBlockerCopy,
@@ -16,8 +17,11 @@ export interface TaskRun {
 
 export function decodeTaskRun(
 	raw: unknown,
-	members: ReadonlyMap<string, Member>
+	members: ReadonlyMap<string, Member>,
+	status?: TaskStatus
 ): TaskRun | undefined {
+	// A closed task has no live run: a stale queued/blocked run must not show as Queued.
+	if (status === 'done' || status === 'cancelled') return undefined;
 	const r = asRec(raw);
 	const id = asNonEmptyStr(r?.member_id);
 	if (!r || !id || (r.state !== 'queued' && r.state !== 'blocked')) return undefined;
