@@ -17,6 +17,7 @@ import {
 import { newId } from '$lib/modules/organization/commands';
 import { toAppError } from '$lib/proto';
 import type { ChatApi, sender } from '../../api';
+import type { ChatLoadResult } from './chat-loader';
 import type { PendingMessage } from '../../types';
 import {
 	checkPendingMessageStatus,
@@ -35,7 +36,7 @@ export interface ChatActionDeps {
 	getListEl: () => HTMLElement | undefined;
 	focusPlace: () => string;
 	/** Resolves true when this read finished current; false when a newer read superseded it or it failed. */
-	load: () => Promise<boolean>;
+	load: () => Promise<ChatLoadResult>;
 	pushPending: (item: PendingMessage) => PendingMessage;
 	removePending: (key: number) => void;
 	openCommandForm: (form: CommandForm | { error: string }) => boolean;

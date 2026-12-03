@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { ChatApi } from '../../api';
 import type { PendingMessage } from '../../types';
 import { settlePending } from './chat-snapshot';
-import { deliverPendingMessage } from './chat-workspace-helpers';
+import { checkPendingMessageStatus, deliverPendingMessage } from './chat-workspace-helpers';
 
 const row = (over: Partial<PendingMessage> = {}): PendingMessage => ({
 	key: 1,
@@ -29,7 +29,7 @@ describe('pending message reconciliation', () => {
 
 	it('does not remove the row when the send is accepted; the reload decides', async () => {
 		const p = row();
-		const reload = vi.fn(async () => true);
+		const reload = vi.fn(async () => 'ok' as const);
 		const chatApi = {
 			command: vi.fn(async () => ({ id: 'cmd-1', conversation_id: 'c1' }))
 		} as unknown as ChatApi;
@@ -62,7 +62,7 @@ describe('pending message reconciliation', () => {
 			p,
 			retry: false,
 			focusPlace: () => '',
-			reload: async () => true,
+			reload: async () => 'ok' as const,
 			listEl: () => undefined
 		});
 		expect(p.status).toBe('failed');
@@ -70,9 +70,10 @@ describe('pending message reconciliation', () => {
 	});
 
 	it.each([
-		['a superseded reload leaves the row sending', false, 'sending'],
-		['a finished reload without the message marks it unconfirmed', true, 'unknown']
-	] as const)('%s', async (_name, finished, status) => {
+		['a superseded reload leaves the row sending', 'superseded', 'sending'],
+		['a finished reload without the message marks it unconfirmed', 'ok', 'unknown'],
+		['a failed reload marks it unconfirmed with Check status', 'failed', 'unknown']
+	] as const)('%s', async (_name, result, status) => {
 		const p = row();
 		const chatApi = {
 			command: vi.fn(async () => ({ id: 'cmd-1', conversation_id: 'c1' }))
@@ -83,8 +84,26 @@ describe('pending message reconciliation', () => {
 			p,
 			retry: false,
 			focusPlace: () => '',
-			reload: async () => finished,
+			reload: async () => result,
 			listEl: () => undefined
+		});
+		expect(p.status).toBe(status);
+	});
+
+	it.each([
+		['superseded', 'checking'],
+		['ok', 'unknown'],
+		['failed', 'delivered']
+	] as const)('after status says applied, a %s reload leaves %s', async (result, status) => {
+		const p = row();
+		const chatApi = {
+			status: vi.fn(async () => ({ state: 'applied', accepted: { id: 'srv-1' } }))
+		} as unknown as ChatApi;
+		await checkPendingMessageStatus({
+			chatApi,
+			organizationId: 'org',
+			p,
+			reload: async () => result
 		});
 		expect(p.status).toBe(status);
 	});

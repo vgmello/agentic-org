@@ -19,7 +19,8 @@ export type {
 	Withdrawal
 } from '$lib/modules/messaging/types';
 
-export type PendingDeliveryStatus = 'sending' | 'failed' | 'unknown' | 'checking';
+/** 'delivered': the office confirmed it; the row stays until a snapshot holds the server copy. */
+export type PendingDeliveryStatus = 'sending' | 'failed' | 'unknown' | 'checking' | 'delivered';
 
 export interface PendingMessage {
 	key: number;

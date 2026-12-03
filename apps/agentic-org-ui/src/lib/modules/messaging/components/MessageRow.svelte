@@ -68,7 +68,10 @@
 		inThread?: boolean;
 		askDraftFor?: (askId: string) => DraftText;
 		/** A send in flight; `unknown`: the answer was lost, so the outcome is checked before any retry (chat-ux §6). */
-		delivery?: { status: 'sending' | 'failed' | 'unknown' | 'checking'; error?: string };
+		delivery?: {
+			status: 'sending' | 'failed' | 'unknown' | 'checking' | 'delivered';
+			error?: string;
+		};
 		onreact?: (m: ChatMessage, r: Reaction) => void;
 		onthread?: (m: ChatMessage, opener: HTMLElement) => void;
 		onmenu?: (m: ChatMessage, open: boolean, opener: HTMLElement) => void;

@@ -10,6 +10,7 @@ import {
 	type ChatView
 } from '$lib/modules/messaging';
 import type { ChatApi } from '../../api';
+import type { ChatLoadResult } from './chat-loader';
 import type { ChatLocation, PendingMessage } from '../../types';
 import { scrollMessageBelowStickyHeader } from './chat-scroll';
 
@@ -158,8 +159,8 @@ export async function deliverPendingMessage(input: {
 	retry: boolean;
 	retryButton?: HTMLElement;
 	focusPlace: () => string;
-	/** True when the read finished current (its snapshot is what the screen shows); false when superseded. */
-	reload: () => Promise<boolean>;
+	/** How the read ended: ok (its snapshot is on screen), superseded by a newer read, or failed. */
+	reload: () => Promise<ChatLoadResult>;
 	listEl: () => HTMLElement | undefined;
 }): Promise<void> {
 	const { p } = input;
@@ -182,9 +183,9 @@ export async function deliverPendingMessage(input: {
 		} satisfies ChatCall);
 		deliveredId = accepted.id;
 		p.delivered_id = accepted.id;
-		// The snapshot drops the row once it holds the server copy. Only a read that finished and still lacks the
-		// message leaves it unconfirmed; a superseded read says nothing (the newer read settles the row).
-		if (await input.reload()) p.status = 'unknown';
+		// The snapshot drops the row once it holds the server copy. A finished read without the message, or a failed
+		// read, leaves it unconfirmed; a superseded read says nothing (the newer read settles the row).
+		if ((await input.reload()) !== 'superseded') p.status = 'unknown';
 	} catch (e) {
 		const error = toAppError(e);
 		if (error.code === 'unavailable') p.status = 'unknown';
@@ -211,8 +212,8 @@ export async function checkPendingMessageStatus(input: {
 	chatApi: ChatApi;
 	organizationId: string;
 	p: PendingMessage;
-	/** True when the read finished current (its snapshot is what the screen shows); false when superseded. */
-	reload: () => Promise<boolean>;
+	/** How the read ended: ok (its snapshot is on screen), superseded by a newer read, or failed. */
+	reload: () => Promise<ChatLoadResult>;
 }): Promise<void> {
 	const { p } = input;
 	p.status = 'checking';
@@ -220,7 +221,10 @@ export async function checkPendingMessageStatus(input: {
 		const known = await input.chatApi.status(input.organizationId, p.change_id);
 		if (known.state === 'applied') {
 			p.delivered_id = known.accepted.id;
-			if (await input.reload()) p.status = 'unknown';
+			// A failed reload must not leave "Checking status…" beside the toast: the office confirmed delivery.
+			const read = await input.reload();
+			if (read === 'ok') p.status = 'unknown';
+			else if (read === 'failed') p.status = 'delivered';
 			toast.success('Delivered.');
 		} else {
 			p.status = 'failed';
