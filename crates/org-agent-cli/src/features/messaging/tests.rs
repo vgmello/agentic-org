@@ -932,13 +932,13 @@ fn msg_attach_aborts_staged_uploads_on_downstream_error_and_accounts_for_answer_
     });
 }
 
-/// Answers `msg.read` with one message and `chat.messages` with `chat` (or refuses it).
+/// Answers `msg.read` with one message and `attachment.list` with `chat` (or refuses it).
 struct ReadMock {
     chat: Option<Value>,
 }
 
 impl OfficeTransport for ReadMock {
-    fn call_method(&mut self, method: &str, _params: Value) -> Result<Value, org_command::Refusal> {
+    fn call_method(&mut self, method: &str, params: Value) -> Result<Value, org_command::Refusal> {
         match method {
             "msg.read" => Ok(json!({ "message": {
                 "header": {
@@ -950,7 +950,12 @@ impl OfficeTransport for ReadMock {
                 },
                 "body": "hi"
             }})),
-            "chat.messages" => self.chat.clone().ok_or_else(|| {
+            "attachment.list" => {
+                assert_eq!(params["target_kind"], "message");
+                assert_eq!(params["target_id"], M0);
+                self.chat.clone()
+            }
+            .ok_or_else(|| {
                 org_command::Refusal::new(
                     org_proto::ErrorCode::NotAuthorized,
                     "not a member",
@@ -976,17 +981,13 @@ fn read_with(chat: Option<Value>) -> Value {
 #[test]
 fn msg_read_returns_the_chat_attachments_and_only_to_a_caller_who_can_read_the_chat() {
     let file = "0190a5d2-7c3e-7a01-8b2c-3d4e5f6071f1";
-    let chat = json!({ "conversation_id": "c", "messages": [{
-        "id": M0, "conversation_id": "c", "thread_id": M0, "sender_kind": "person",
-        "sender_display_name": "Owner", "kind": "msg", "priority": "normal",
-        "created_at": "2026-12-03T00:00:00.000Z", "origin_sequence": 1,
-        "attachment_count": 1,
-        "attachments": [{
-            "id": file, "filename": "shot.png", "title": "shot.png",
-            "mime_type": "image/png", "byte_count": 9,
-            "uploaded_by_employee_id": "m1", "created_at": "2026-12-03T00:00:00.000Z"
-        }]
-    }]});
+    let chat = json!({ "attachments": [{
+        "id": file, "scope": "shared", "target_kind": "message", "target_id": M0,
+        "filename": "shot.png", "mime_type": "image/png", "byte_count": 9, "title": "shot",
+        "artifact_status": "final", "content_sha256": "00",
+        "uploaded_by_employee_id": "m1", "created_at": "2026-12-03T00:00:00.000Z",
+        "updated_at": "2026-12-03T00:00:00.000Z"
+    }], "next_cursor": null });
     let env = read_with(Some(chat));
     let data = &env["data"];
     assert_eq!(data["attachment_count"], 1, "{env}");

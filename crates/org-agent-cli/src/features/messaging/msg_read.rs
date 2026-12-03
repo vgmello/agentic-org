@@ -2,7 +2,6 @@
 
 use org_command::{Answer, Refusal, Request};
 use org_proto::ask::{AskStatus, ChatWaitAskResult, MAX_SHORT_HOLD_MS};
-use org_proto::attachments::AttachmentMeta;
 use org_proto::chat::{ChatInboxResult, ChatMessageView, ChatMessagesResult};
 use org_proto::msg::{HeaderPage, MsgReadResult, MsgWaitResult, MAX_WAIT_MS};
 use org_proto::ErrorCode;
@@ -64,7 +63,6 @@ pub(super) fn read_msg_read<T: OfficeTransport + ?Sized>(
         return Ok(Answer::completed(json!({})));
     };
     let msg_id = msg.header.id.clone();
-    let thread_id = msg.header.thread_id.clone();
     let mut obj = Map::new();
     obj.insert("id".into(), Value::String(msg.header.id));
     obj.insert("thread_id".into(), Value::String(msg.header.thread_id));
@@ -94,43 +92,43 @@ pub(super) fn read_msg_read<T: OfficeTransport + ?Sized>(
     );
     obj.insert("created_at".into(), Value::String(msg.header.created_at));
     // The mailbox row carries no files; the Chat view of the same message does.
-    if let Some(files) = chat_attachments(transport, &msg_id, &thread_id) {
+    if let Some(files) = chat_attachments(transport, &msg_id) {
         insert_attachments(&mut obj, &files);
     }
     Ok(Answer::completed(Value::Object(obj)))
 }
 
-/// The files bound to Chat message `id` in thread `thread_id`, `None` when the Chat view
-/// cannot be read (a read of the mailbox message must not fail for it).
+/// The files bound to message `id`, over `attachment.list` (the office authorizes the read as
+/// for the message's conversation, and pages are not capped by thread length). `None` when the
+/// caller may not list them: a read of the mailbox message must not fail for it.
 fn chat_attachments<T: OfficeTransport + ?Sized>(
     transport: &mut T,
     id: &str,
-    thread_id: &str,
-) -> Option<Vec<AttachmentMeta>> {
-    let raw = transport
-        .call_method(
-            "chat.messages",
-            json!({ "thread_id": thread_id, "limit": 200 }),
-        )
-        .ok()?;
-    let res: ChatMessagesResult = serde_json::from_value(raw).ok()?;
-    res.messages
-        .into_iter()
-        .find(|m| m.id == id)
-        .map(|m| m.attachments)
+) -> Option<Vec<Value>> {
+    let mut files = Vec::new();
+    let mut cursor: Option<String> = None;
+    loop {
+        let mut params = json!({ "target_kind": "message", "target_id": id, "limit": 200 });
+        if let Some(c) = &cursor {
+            params["cursor"] = Value::String(c.clone());
+        }
+        let raw = transport.call_method("attachment.list", params).ok()?;
+        let res: org_proto::attachments::AttachmentListResult = serde_json::from_value(raw).ok()?;
+        files.extend(res.attachments.iter().map(|a| json!(a)));
+        match res.next_cursor {
+            Some(next) => cursor = Some(next),
+            None => return Some(files),
+        }
+    }
 }
 
 /// `attachment_count` and `attachments` (each file's ID, to `file inspect` / `file fetch`).
-fn insert_attachments(o: &mut Map<String, Value>, files: &[AttachmentMeta]) {
+fn insert_attachments(o: &mut Map<String, Value>, files: &[Value]) {
     if files.is_empty() {
         return;
     }
     o.insert("attachment_count".into(), Value::from(files.len() as u64));
-    let list = files
-        .iter()
-        .map(|f| serde_json::to_value(f).unwrap_or(Value::Null))
-        .collect();
-    o.insert("attachments".into(), Value::Array(list));
+    o.insert("attachments".into(), Value::Array(files.to_vec()));
 }
 
 pub(super) fn read_msg_list<T: OfficeTransport + ?Sized>(
@@ -271,7 +269,8 @@ fn message_item(m: ChatMessageView) -> Value {
     if m.attachment_count > 0 {
         o.insert("attachment_count".into(), Value::from(m.attachment_count));
     }
-    insert_attachments(&mut o, &m.attachments);
+    let files: Vec<Value> = m.attachments.iter().map(|f| json!(f)).collect();
+    insert_attachments(&mut o, &files);
     Value::Object(o)
 }
 
