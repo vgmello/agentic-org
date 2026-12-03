@@ -12,7 +12,7 @@
 	import { uiPrefs } from '$lib/platform/workspace/ui-preferences.svelte';
 	import { captureOverlayOpener } from '$lib/components/focus';
 	import LiveBanner from '$lib/components/LiveBanner.svelte';
-	import { Toaster } from '$lib/components/ui/sonner';
+	import type { Toaster as ToasterType } from '$lib/components/ui/sonner';
 
 	import { onDestroy, onMount, untrack } from 'svelte';
 	import { afterNavigate, goto, invalidate } from '$app/navigation';
@@ -69,6 +69,14 @@
 	const stopCommentCleanup = appSession.onSessionEnded(() => clearInboxDeviceComments());
 	onDestroy(() => stopCommentCleanup());
 	provideNotifications();
+	// The toaster is not needed for first paint; toasts raised before it mounts stay queued in svelte-sonner's state.
+	let Toaster = $state.raw<typeof ToasterType | undefined>(undefined);
+	onMount(() => {
+		import('$lib/components/ui/sonner').then(
+			(m) => (Toaster = m.Toaster),
+			(e) => console.error('Toast notifications failed to load', e)
+		);
+	});
 	let shortcutsOpen = $state(false);
 	let commandBar = $state<ReturnType<typeof ExecutiveCommandBar> | undefined>();
 
@@ -437,7 +445,7 @@
 		<ShortcutsDialog bind:open={shortcutsOpen} />
 	</div>
 </div>
-<Toaster position="bottom-right" />
+{#if Toaster}<Toaster position="bottom-right" />{/if}
 {#if navKeys.hint}
 	<div
 		role="status"
