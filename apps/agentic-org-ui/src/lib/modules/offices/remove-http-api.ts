@@ -13,7 +13,7 @@ const FALLBACK = 'The office could not be removed.';
  * `POST /api/v1/organizations/{org}/offices/{office}/remove` (`apps/agentic-org-web/src/api/office_routes.rs`,
  * `OfficeRemove`). HQ's owner only (`require_hq_owner`, org-office `invitations/removal.rs`). The route accepts an
  * empty or `{}` body and nothing else, so it has no field for an idempotency key; a retry after an unconfirmed reply
- * is answered `not_found` or `conflict` by the server once the first call took effect. The result is
+ * is safe: the server answers 200 again (`removal.rs`). The result is
  * `OfficeRemoveResult { office_id, revoked_serials }`.
  */
 export function createHttpOfficeRemoveApi({

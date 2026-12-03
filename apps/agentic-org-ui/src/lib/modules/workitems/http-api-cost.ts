@@ -1,4 +1,4 @@
-import type { AppError } from '$lib/proto';
+import { toAppError, type AppError } from '$lib/proto';
 import { asBool, asNum, asRec } from '$lib/platform/http/decode';
 import {
 	unwrapGatewayResult,
@@ -79,6 +79,15 @@ export function createTaskCostRead(http: Pick<GatewayHttpTransport, 'submit'>) {
 			if (signal?.aborted) throw err;
 			throw { source: 'api', code: 'unavailable', message: FALLBACK } satisfies AppError;
 		}
-		return decodeTaskCost(unwrapGatewayResult(reply, FALLBACK));
+		let result: Record<string, unknown>;
+		try {
+			result = unwrapGatewayResult(reply, FALLBACK);
+		} catch (err) {
+			// A plain member is refused the cost read (`accounting/access.rs`): no cost view, not an outage.
+			// Decided by the structured code, never the message. The budget state is not served here, so none.
+			if (toAppError(err).code === 'not_authorized') return { scope: 'state', budget: null };
+			throw err;
+		}
+		return decodeTaskCost(result);
 	};
 }

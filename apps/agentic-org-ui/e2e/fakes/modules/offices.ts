@@ -224,7 +224,7 @@ export const officesApi: OfficesApi = {
 			outbox: structuredClone(s.outbox),
 			placements: { ...s.placements },
 			names: { ...s.names },
-			viewer: { isAdministrator: query().get('admin') !== 'other', isOwner: true }
+			viewer: { isAdministrator: query().get('admin') !== 'other' }
 		} satisfies OfficesOverview;
 	},
 	async approveJoin(organizationId, requestId, code) {

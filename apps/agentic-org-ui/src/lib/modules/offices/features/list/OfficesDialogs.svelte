@@ -40,6 +40,7 @@
 		placeable,
 		overview,
 		canAddOnInstance,
+		owner,
 		snapshot,
 		countError,
 		sample,
@@ -58,6 +59,8 @@
 		placeable: { id: string; name: string }[];
 		overview: OfficesOverview | undefined;
 		canAddOnInstance: boolean;
+		/** HQ's owner (from the organization snapshot): the only one who may invite or remove an office. */
+		owner: boolean;
 		snapshot: OrgSnapshot | undefined;
 		countError: string | undefined;
 		sample: boolean;
@@ -114,7 +117,7 @@
 
 	let addOpen = $state(false);
 	// Only HQ's owner may invite or remove an office (`require_hq_owner`), and only when this build can do it.
-	const rights = $derived(officeAdminRights(overview, officesApi));
+	const rights = $derived(officeAdminRights(owner, officesApi));
 	const canInvite = $derived(rights.canInvite);
 	const canRemove = $derived(rights.canRemove);
 	let resumeAdd = $state<PendingAdd | undefined>();

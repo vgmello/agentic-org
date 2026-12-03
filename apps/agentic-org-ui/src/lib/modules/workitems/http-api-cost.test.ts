@@ -60,13 +60,24 @@ describe('task cost read', () => {
 		).toThrowError(expect.objectContaining({ code: 'unavailable' }));
 	});
 
-	it('maps a refusal by its structured code', async () => {
+	it('treats a not_authorized refusal as no cost view, not an error', async () => {
 		const submit = vi.fn().mockResolvedValue({
 			status: 403,
 			body: { error: { code: 'not_authorized', message: 'anything' } }
 		});
+		await expect(createTaskCostRead({ submit })('org-1', 'task-1')).resolves.toEqual({
+			scope: 'state',
+			budget: null
+		});
+	});
+
+	it('maps any other refusal by its structured code', async () => {
+		const submit = vi.fn().mockResolvedValue({
+			status: 409,
+			body: { error: { code: 'conflict', message: 'not_authorized' } }
+		});
 		await expect(createTaskCostRead({ submit })('org-1', 'task-1')).rejects.toMatchObject({
-			code: 'not_authorized'
+			code: 'conflict'
 		});
 	});
 

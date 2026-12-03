@@ -1,6 +1,5 @@
 import { appSession } from '$lib/platform/auth/app-session.svelte';
 import { unavailableCall } from '$lib/platform/unavailable-api';
-import { orgApi } from '$lib/modules/organization/api';
 import { createHttpOfficesOverviewApi } from './overview-http-api';
 import { createHttpOfficeRemoveApi } from './remove-http-api';
 import type { AddProgress, Issued, OfficesOverview } from './types';
@@ -41,13 +40,6 @@ function signedInSession() {
 const gatewayOfficesOverviewApi = createHttpOfficesOverviewApi({
 	http: {
 		read: (path, signal) => appSession.controller().read(path, signal)
-	},
-	isOwner: async (organizationId, signal) => {
-		const session = signedInSession();
-		const employeeId = session?.organizations.find((o) => o.org_id === organizationId)?.employee_id;
-		if (!employeeId) return false;
-		const { snapshot } = await orgApi.view(organizationId, signal);
-		return snapshot.members.some((m) => m.id === employeeId && m.owner === true);
 	}
 });
 

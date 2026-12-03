@@ -18,6 +18,9 @@
 	import { Badge } from '$lib/components/ui/badge';
 	import { Button } from '$lib/components/ui/button';
 	import { toAppError } from '$lib/proto';
+	import { appSession } from '$lib/platform/auth/app-session.svelte';
+	import { viewerAccess } from '$lib/platform/auth/viewer-role';
+	import { maybeShellData } from '$lib/platform/workspace/shell-data-context';
 	import { agentsIn, orderOffices, statusInfo, unplacedAgents } from '$lib/modules/offices/model';
 	import { orgApi } from '$lib/modules/organization/api';
 	import { sessionFor } from '$lib/modules/organization/session';
@@ -162,9 +165,11 @@
 	let retryingItem = $state<string | undefined>();
 	let renewingId = $state<string | undefined>();
 
+	const shellData = maybeShellData();
+	const owner = $derived(viewerAccess(appSession.state, orgId, shellData?.snapshot).owner);
 	const canAddOnInstance = $derived(overview?.viewer.isAdministrator ?? false);
 	// Add office is offered only when one of its two ways can work for this viewer.
-	const canInviteMachine = $derived(officeAdminRights(overview, officesApi).canInvite);
+	const canInviteMachine = $derived(officeAdminRights(owner, officesApi).canInvite);
 	const placeable = $derived(
 		offices.filter((o) => o.status !== 'pending').map((o) => ({ id: o.id, name: o.name }))
 	);
@@ -428,6 +433,7 @@
 	{placeable}
 	{overview}
 	{canAddOnInstance}
+	{owner}
 	{snapshot}
 	{countError}
 	{sample}

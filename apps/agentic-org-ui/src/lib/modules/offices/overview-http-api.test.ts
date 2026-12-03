@@ -59,22 +59,3 @@ describe('createHttpOfficesOverviewApi', () => {
 		});
 	});
 });
-
-describe('overview viewer ownership', () => {
-	const read = vi.fn().mockResolvedValue({ status: 200, body: { result: { offices: [] } } });
-
-	it('reports the owner the lookup finds, and not an owner when the lookup fails', async () => {
-		const yes = createHttpOfficesOverviewApi({ http: { read }, isOwner: async () => true });
-		expect((await yes.overview('org-1')).viewer.isOwner).toBe(true);
-		const failing = createHttpOfficesOverviewApi({
-			http: { read },
-			isOwner: async () => {
-				throw new Error('offline');
-			}
-		});
-		expect((await failing.overview('org-1')).viewer.isOwner).toBe(false);
-		expect(
-			(await createHttpOfficesOverviewApi({ http: { read } }).overview('org-1')).viewer.isOwner
-		).toBe(false);
-	});
-});
