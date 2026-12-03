@@ -7,7 +7,7 @@
 	import Wrench from '@lucide/svelte/icons/wrench';
 	import { ModalTooltip } from '$lib/components/ui/tooltip';
 	import { toAppError } from '$lib/proto';
-	import { presenceColor, type PresenceId } from '$lib/platform/workspace/presence';
+	import { orbPresenceColor } from '$lib/platform/workspace/presence';
 	import { membersApi } from '../../api';
 	import type { MemberProfile, RunNowResult, Turn } from '../../types';
 	import AgentAnalysisToolsDrawer from './AgentAnalysisToolsDrawer.svelte';
@@ -56,16 +56,7 @@
 		return 'idle';
 	});
 
-	/** The orb state as the shared presence word, so the dot reads the one presence colour map. */
-	const ORB_PRESENCE: Record<OrbState, PresenceId> = {
-		working: 'working',
-		thinking: 'working',
-		attention: 'needs_you',
-		idle: 'available',
-		paused: 'paused',
-		offline: 'offline'
-	};
-	const dotColor = $derived(presenceColor(ORB_PRESENCE[orbState]));
+	const dotColor = $derived(orbPresenceColor(orbState));
 
 	const rateLabel = $derived(
 		orbState === 'working' || orbState === 'thinking'

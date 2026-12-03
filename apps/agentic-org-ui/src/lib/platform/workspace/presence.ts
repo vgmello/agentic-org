@@ -52,6 +52,19 @@ export const PRESENCE_TONE_VAR: Record<PresenceTone, string> = {
 /** The dot colour (a CSS `var(...)`) for a presence word. */
 export const presenceColor = (id: PresenceId): string => PRESENCE_TONE_VAR[PRESENCE_TONE[id]];
 
+/** The presence word an agent-orb state reads as, so the orb's dot uses the one colour map. */
+const ORB_PRESENCE: Record<string, PresenceId> = {
+	working: 'working',
+	thinking: 'working',
+	attention: 'needs_you',
+	idle: 'available',
+	paused: 'paused',
+	offline: 'offline'
+};
+
+export const orbPresenceColor = (orbState: string): string =>
+	presenceColor(ORB_PRESENCE[orbState] ?? 'unknown');
+
 const WIRE: Record<string, PresenceId> = {
 	available: 'available',
 	busy: 'working',
