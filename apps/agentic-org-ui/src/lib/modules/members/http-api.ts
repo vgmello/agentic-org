@@ -10,7 +10,7 @@ import { readJsonObject, readOfficeList, readResponse } from '$lib/platform/http
 import { readOrganizationsList, type OrganizationView } from '$lib/platform/organizations/readers';
 import { unavailableCall } from '$lib/platform/unavailable-api';
 import type { OrgApi } from '$lib/modules/organization/api';
-import { isOwner } from '$lib/platform/auth/viewer-role';
+import { canManageAgent, isOwner } from '$lib/platform/auth/viewer-role';
 import { newId } from '$lib/modules/organization/commands';
 import { readRoleRecordWithId } from '$lib/modules/roles/wire';
 import type { WorkItemsApi } from '$lib/modules/workitems/api';
@@ -240,6 +240,7 @@ export function createHttpMembersApi({
 			viewer: {
 				isSelf: org?.employee_id === memberId,
 				isOwner: viewerIsOwner,
+				canManageAgent: canManageAgent(snapshot, org?.employee_id, member),
 				// Sign-in access: the owner or an administrator (multi_person.rs), unlike profile Manage.
 				canManageSignIn: viewerIsOwner || Boolean(session()?.accountAdmin),
 				costVisible: viewerIsOwner
