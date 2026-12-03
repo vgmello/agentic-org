@@ -123,6 +123,21 @@ describe('AgentSetupController', () => {
 		expect(controller.state).toEqual({ phase: 'loading' });
 	});
 
+	it('clears loaded data on session end and the next sync() loads again', async () => {
+		const { controller, calls } = setup();
+		controller.sync();
+		calls[0]!.resolve();
+		await flush();
+		expect(controller.state).toEqual({ phase: 'ready' });
+		expect(controller.connections).toHaveLength(1);
+		for (const listener of sessionEnded) listener();
+		expect(controller.state).toEqual({ phase: 'loading' });
+		expect(controller.connections).toEqual([]);
+		expect(controller.profiles).toEqual([]);
+		controller.sync();
+		expect(calls).toHaveLength(2);
+	});
+
 	it('reloads on an organization switch, not on the same organization', async () => {
 		const { controller, calls, state } = setup();
 		controller.sync();
