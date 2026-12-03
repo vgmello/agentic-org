@@ -31,7 +31,7 @@
 	} from '$lib/components/classes';
 	import { workItemsApi } from '../../api';
 	import { workItemOps } from '../../ops';
-	import { RequestActionState } from './request-action.svelte';
+	import type RequestActionDialogT from './RequestActionDialog.svelte';
 	import { PRIORITY_WORD, STATUS_WORD, linkText, taskHref, when } from '../../present';
 	import type { DraftTask, RequestDetails, TaskDetail } from '../../types';
 
@@ -60,7 +60,17 @@
 	let approveOpId = $state('');
 
 	// Ask for changes / Decline / Merge modals (RQS-12)
-	const requestAction = new RequestActionState();
+	// Loaded on first use: the gateway API offers neither action, so production never fetches the dialog.
+	let action = $state<{ kind: 'changes' | 'merge'; Dialog?: typeof RequestActionDialogT }>();
+	function openAction(kind: 'changes' | 'merge') {
+		import('./RequestActionDialog.svelte').then(
+			(m) => (action = { kind, Dialog: m.default }),
+			() =>
+				toast.error("Couldn't load that action.", {
+					action: { label: 'Retry', onClick: () => openAction(kind) }
+				})
+		);
+	}
 	let declineOpen = $state(false);
 	let declineReason = $state('');
 	let actionBusy = $state(false);
@@ -240,7 +250,7 @@
 							variant="outline"
 							size="sm"
 							class={mobileButton}
-							onclick={() => requestAction.open('changes')}
+							onclick={() => openAction('changes')}
 						>
 							Ask for changes…
 						</Button>{/if}
@@ -250,7 +260,7 @@
 						variant="outline"
 						size="sm"
 						class={mobileButton}
-						onclick={() => requestAction.open('merge')}
+						onclick={() => openAction('merge')}
 					>
 						Merge into…
 					</Button>{/if}
@@ -264,9 +274,6 @@
 					Decline…
 				</Button>
 			</div>
-			{#if requestAction.loadError}
-				<p class={errorClass} role="alert">{requestAction.loadError}</p>
-			{/if}
 		{/if}
 	</div>
 
@@ -441,14 +448,14 @@
 	</DialogContent>
 </Dialog>
 
-{#if requestAction.action && requestAction.dialog}
-	<requestAction.dialog
-		kind={requestAction.action}
+{#if action?.Dialog}
+	<action.Dialog
+		kind={action.kind}
 		{organizationId}
 		{task}
 		{stale}
 		{onchanged}
-		onclose={requestAction.close}
+		onclose={() => (action = undefined)}
 	/>
 {/if}
 
