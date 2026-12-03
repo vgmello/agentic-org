@@ -34,10 +34,8 @@
 	import { pageTitle } from '$lib/nav';
 	import { cn } from '$lib/utils';
 	import { toAppError } from '$lib/proto';
-	import { offboardAgent, setAgentStatus } from '$lib/modules/organization/actions';
+	import { agentLifecycle } from '$lib/modules/organization/agent-lifecycle-api';
 	import { offboardSummary } from '$lib/modules/organization/agents';
-	import { orgApi } from '$lib/modules/organization/api';
-	import { sessionFor } from '$lib/modules/organization/session';
 	import type { OrgSnapshot } from '$lib/proto';
 	import { agentSetupApi } from '../../api';
 	import HealthBadge from '../../components/HealthBadge.svelte';
@@ -77,8 +75,8 @@
 	const detail = $derived(resource.data?.found ? resource.data.detail : undefined);
 	const h = $derived(detail ? health(detail) : undefined);
 	const canChange = $derived(!!detail?.viewer.canChange);
+	const canManage = $derived(!!detail?.viewer.canManage);
 	const record = $derived(snapshot.members.find((m) => m.id === memberId));
-	const session = $derived(sessionFor(orgApi, organizationId));
 	const title = $derived(
 		resource.state !== 'ready'
 			? pageTitle('Agent', 'Agent setup', 'Organization settings')
@@ -204,9 +202,9 @@
 	async function pause() {
 		const d = detail;
 		if (!d) return;
-		await setAgentStatus(session, d.memberId, 'paused', shown.version).catch((e) =>
-			refreshOnConflict(e, d.name)
-		);
+		await agentLifecycle
+			.setPaused(organizationId, d.memberId, true, shown.version)
+			.catch((e) => refreshOnConflict(e, d.name));
 		toast.success(`Pause requested for ${d.name}. Stop pending until the office confirms it.`);
 		reloadOnClose = true;
 	}
@@ -216,7 +214,7 @@
 		if (!d) return;
 		opener = (event.currentTarget as HTMLElement | null) ?? moreButton;
 		try {
-			await setAgentStatus(session, d.memberId, 'active', record?.version);
+			await agentLifecycle.setPaused(organizationId, d.memberId, false, record?.version);
 			const other = remainingHolds(d.holds);
 			if (other.length)
 				toast.warning(`Resumed ${d.name}, but it still can't start.`, {
@@ -234,9 +232,9 @@
 	async function offboard() {
 		const d = detail;
 		if (!d) return;
-		await offboardAgent(session, d.memberId, shown.version).catch((e) =>
-			refreshOnConflict(e, d.name)
-		);
+		await agentLifecycle
+			.offboard(organizationId, d.memberId, shown.version)
+			.catch((e) => refreshOnConflict(e, d.name));
 		toast.success(`Offboarded ${d.name}. The record and handle stay.`);
 		leaving = true;
 		await invalidate('app:org');
@@ -309,7 +307,7 @@
 							variant="outline"
 							class={actionBtn}>View profile</Button
 						>
-						{#if canChange && record && !d.builtIn}
+						{#if canManage && record && !d.builtIn}
 							<DropdownMenu>
 								<DropdownMenuTrigger>
 									{#snippet child({ props })}

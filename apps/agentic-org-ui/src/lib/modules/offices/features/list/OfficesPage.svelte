@@ -18,9 +18,10 @@
 	import { Badge } from '$lib/components/ui/badge';
 	import { Button } from '$lib/components/ui/button';
 	import { toAppError } from '$lib/proto';
+	import { appSession } from '$lib/platform/auth/app-session.svelte';
+	import { viewerAccess } from '$lib/platform/auth/viewer-role';
+	import { maybeShellData } from '$lib/platform/workspace/shell-data-context';
 	import { agentsIn, orderOffices, statusInfo, unplacedAgents } from '$lib/modules/offices/model';
-	import { orgApi } from '$lib/modules/organization/api';
-	import { sessionFor } from '$lib/modules/organization/session';
 	import type { Connection, OfficeInfo } from '$lib/proto';
 	import { officesApi } from '../../api';
 	import { canAddOnInstanceFor } from './can-add';
@@ -52,7 +53,6 @@
 	} = $props();
 
 	const orgId = $derived(connection.organization.id);
-	const session = $derived(sessionFor(orgApi, orgId));
 	const organization = $derived(connection.organization.name);
 	const here = $derived(connection.office);
 
@@ -162,9 +162,17 @@
 	let retryingItem = $state<string | undefined>();
 	let renewingId = $state<string | undefined>();
 
+	const shellData = maybeShellData();
+	// Owner-only controls fail closed: no snapshot, no owner (as `isOwner`).
+	const owner = $derived(
+		!!shellData?.snapshot && viewerAccess(appSession.state, orgId, shellData.snapshot).owner
+	);
 	const canAddOnInstance = $derived(
 		canAddOnInstanceFor(overview?.viewer.isAdministrator ?? false, officesApi)
 	);
+	// Add office is offered only when this build can perform one of its two ways.
+	const addSupported =
+		(officesApi.supports?.('addOnInstance') ?? true) || (officesApi.supports?.('invite') ?? true);
 	const placeable = $derived(
 		offices.filter((o) => o.status !== 'pending').map((o) => ({ id: o.id, name: o.name }))
 	);
@@ -216,7 +224,7 @@
 		)} agents run. HQ keeps the records and approves new offices; every other office keeps a copy."
 	>
 		{#snippet actions()}
-			{#if extra.state !== 'unavailable' && extra.state !== 'unsupported'}
+			{#if extra.state !== 'unavailable' && extra.state !== 'unsupported' && addSupported}
 				<Button
 					class="max-[639px]:min-h-11"
 					disabled={!overview}
@@ -428,10 +436,10 @@
 	{placeable}
 	{overview}
 	{canAddOnInstance}
+	{owner}
 	{snapshot}
 	{countError}
 	{sample}
-	{session}
 	{live}
 	{detailsOf}
 	{rowButton}

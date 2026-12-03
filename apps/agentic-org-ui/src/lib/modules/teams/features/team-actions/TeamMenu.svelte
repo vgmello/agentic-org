@@ -14,10 +14,20 @@
 		DropdownMenuSeparator,
 		DropdownMenuTrigger
 	} from '$lib/components/ui/dropdown-menu';
+	import { teamsApi } from '../../api';
+	import { teamOps } from '../../ops';
 	import type { TeamAction, TeamRow } from '../../types';
 
-	let { team, onaction }: { team: TeamRow; onaction: (action: TeamAction, team: TeamRow) => void } =
-		$props();
+	let {
+		team,
+		onaction,
+		canArchive = teamOps(teamsApi).archive
+	}: {
+		team: TeamRow;
+		onaction: (action: TeamAction, team: TeamRow) => void;
+		/** Defaults to what the teams API can do; Archive is not offered when it cannot. */
+		canArchive?: boolean;
+	} = $props();
 
 	let open = $state(false);
 </script>
@@ -65,7 +75,9 @@
 				>Add team under {team.name}…</DropdownMenuItem
 			>
 			<DropdownMenuSeparator />
-			<DropdownMenuItem onSelect={() => onaction('archive', team)}>Archive…</DropdownMenuItem>
+			{#if canArchive}<DropdownMenuItem onSelect={() => onaction('archive', team)}
+					>Archive…</DropdownMenuItem
+				>{/if}
 			<DropdownMenuItem variant="destructive" onSelect={() => onaction('delete', team)}
 				>Delete…</DropdownMenuItem
 			>

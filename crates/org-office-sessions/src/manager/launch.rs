@@ -350,11 +350,10 @@ impl SessionManager {
         }
         let planned = self.plan_session_launch(employee, params, opts)?;
         let objective = prepend_fallback_notice(planned.fallback_notice.as_deref(), objective);
-        let prepared = self.issue_and_spawn_launch(objective, attachment_ids, planned)?;
-        if carryover.is_some() {
-            // Deleted only once the spawn succeeded, so a refused start keeps it for the next.
-            let _ = self.store.clear_carryover(emp_id);
-        }
+        let mut prepared = self.issue_and_spawn_launch(objective, attachment_ids, planned)?;
+        // The pump deletes it once the opening turn is fully written to the runtime, so a
+        // refused start or a failed write keeps it for the next session.
+        prepared.carryover = carryover.is_some();
         Ok(prepared)
     }
 
@@ -555,6 +554,7 @@ impl SessionManager {
         drop(binding_guard);
 
         Ok(PreparedSessionLaunch {
+            carryover: false,
             emp_id,
             run_id,
             session_id,

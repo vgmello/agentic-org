@@ -1,10 +1,13 @@
 import { appSession } from '$lib/platform/auth/app-session.svelte';
 import { unavailableCall } from '$lib/platform/unavailable-api';
 import { createHttpOfficesOverviewApi } from './overview-http-api';
+import { createHttpOfficeRemoveApi } from './remove-http-api';
 import type { AddProgress, Issued, OfficesOverview } from './types';
 
 /** The office flows beyond the connected office: add, approve, remove, rename, place and the outboxes. */
 export interface OfficesApi {
+	/** Whether this build can perform the call; a control for one that cannot is not shown. Absent: all can. */
+	supports?(method: 'addOnInstance' | 'invite' | 'removeOffice' | 'rename'): boolean;
 	overview(organizationId: string, signal?: AbortSignal): Promise<OfficesOverview>;
 
 	/** Approves a join with the check code typed at HQ. Rejects `code_mismatch` (with `triesLeft`) or `join_cancelled`. */
@@ -28,8 +31,6 @@ export interface OfficesApi {
 	placeAgent(organizationId: string, memberId: string, officeId: string): Promise<void>;
 	retryOutbox(organizationId: string, itemId: string): Promise<void>;
 	discardOutbox(organizationId: string, itemId: string): Promise<void>;
-	/** Whether the web gateway can perform this call; absent means every call (the mock engine). */
-	supports?(method: Exclude<keyof OfficesApi, 'supports'>): boolean;
 }
 
 function signedInSession() {
@@ -46,13 +47,16 @@ const gatewayOfficesOverviewApi = createHttpOfficesOverviewApi({
 	}
 });
 
-/** The calls with a web route today (`GET /offices`); the rest stay hidden until their routes exist. */
-const ROUTED = new Set<string>(['overview']);
+const gatewayOfficeRemoveApi = createHttpOfficeRemoveApi({
+	http: { submit: (path, body, signal) => appSession.controller().submit(path, body, signal) }
+});
 
 // `overview` reads live offices from `/api/v1/organizations/{org}/offices` when signed in and fails
 // closed when signed out. Remaining office management mutations stay unavailable until their web
 // routes are wired. Under `bun run dev:mock`, e2e/fakes/modules/offices.ts stands in.
 export const officesApi: OfficesApi = {
+	// Invite needs the HQ addresses the route requires and the UI has no source for; remove is served; rename has no route yet.
+	supports: (method) => method === 'removeOffice',
 	overview: (organizationId, signal) =>
 		signedInSession()
 			? gatewayOfficesOverviewApi.overview(organizationId, signal)
@@ -66,10 +70,12 @@ export const officesApi: OfficesApi = {
 	addOnInstance: unavailableCall,
 	addProgress: unavailableCall,
 	cancelAdd: unavailableCall,
-	removeOffice: unavailableCall,
+	removeOffice: (organizationId, officeId) =>
+		signedInSession()
+			? gatewayOfficeRemoveApi.removeOffice(organizationId, officeId)
+			: unavailableCall(),
 	renameOffice: unavailableCall,
 	placeAgent: unavailableCall,
 	retryOutbox: unavailableCall,
-	discardOutbox: unavailableCall,
-	supports: (method) => ROUTED.has(method)
+	discardOutbox: unavailableCall
 };
