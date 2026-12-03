@@ -85,6 +85,9 @@
 		blockError = undefined;
 	}
 
+	const titleHeading = () =>
+		document.querySelector<HTMLElement>('#work-detail-heading, #work-detail-title');
+
 	// The status select or the dialog's opener can leave the page after the reload; never leave focus on <body> (UI #9).
 	async function changedThenFocus() {
 		await onchanged();
@@ -92,7 +95,7 @@
 		if (!focusIsFree()) return;
 		const select = document.querySelector<HTMLElement>('[data-testid="detail-status-select"]');
 		if (select) select.focus();
-		else document.querySelector<HTMLElement>('#work-detail-heading, #work-detail-title')?.focus();
+		else titleHeading()?.focus();
 	}
 
 	async function submitClose(event: SubmitEvent) {

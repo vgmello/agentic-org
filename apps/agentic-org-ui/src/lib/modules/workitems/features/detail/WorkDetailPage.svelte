@@ -82,7 +82,6 @@
 	}
 
 	const uid = $props.id();
-
 	type LookupResult = { found: true; task: TaskDetail } | { found: false; message: string };
 
 	async function fetchTask(): Promise<LookupResult> {
@@ -252,7 +251,8 @@
 			<header class="border-b border-line-subtle {gutters} pt-2 pb-6">
 				<h2
 					id="work-detail-heading"
-					class="text-base/7 font-semibold text-fg [overflow-wrap:anywhere]"
+					tabindex="-1"
+					class="text-base/7 focus:outline-none font-semibold text-fg [overflow-wrap:anywhere]"
 				>
 					Task not found
 				</h2>
