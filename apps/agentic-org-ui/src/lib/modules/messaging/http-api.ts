@@ -45,7 +45,7 @@ export function createHttpChatApi({
 	viewerId,
 	sessionGeneration = () => 0
 }: HttpChatApiOptions): ChatApi &
-	Required<Pick<ChatApi, 'resolveMessageLink' | 'subscribeConversationDenials'>> {
+	Required<Pick<ChatApi, 'resolveMessageLink' | 'subscribeConversationDenials' | 'supports'>> {
 	function sessionScope(generation: number) {
 		return {
 			generation,
@@ -375,6 +375,8 @@ export function createHttpChatApi({
 			ensureActive();
 			return link;
 		},
+
+		supports: (method: ChatCall['method']) => !!CALL_HANDLERS[method],
 
 		async command(organizationId: string, call: ChatCall): Promise<ChatAccepted> {
 			const handler = CALL_HANDLERS[call.method] as
