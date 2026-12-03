@@ -1,4 +1,5 @@
 import type { OrgApi } from '$lib/modules/organization/api';
+import { canHire, isOwner } from '$lib/platform/auth/viewer-role';
 import { newId } from '$lib/modules/organization/commands';
 import {
 	unwrapGatewayResult,
@@ -411,10 +412,8 @@ export function createHttpEmployeesApi(deps: {
 				deps.orgApi.view(organizationId),
 				readOrgView(organizationId)
 			]);
-			const viewer = org?.employee_id
-				? snapshot.members.find((m) => m.id === org.employee_id)
-				: undefined;
-			const seesAll = Boolean(deps.session()?.accountAdmin || viewer?.owner);
+			// The server's rule (viewer-role.ts): the owner hires into every team, a lead into the teams they lead.
+			const seesAll = isOwner(snapshot, org?.employee_id);
 			const teams: HireTeam[] = snapshot.teams
 				.map((t) => ({
 					id: t.id,
@@ -429,7 +428,7 @@ export function createHttpEmployeesApi(deps: {
 				.sort((a, b) => a.name.localeCompare(b.name));
 			const hr = await readHrStatus(organizationId, snapshot);
 			return {
-				teams: seesAll ? teams : teams.filter((t) => t.id === viewer?.home_team_id),
+				teams: seesAll ? teams : teams.filter((t) => canHire(snapshot, org?.employee_id, t.id)),
 				seesAll,
 				hr
 			};

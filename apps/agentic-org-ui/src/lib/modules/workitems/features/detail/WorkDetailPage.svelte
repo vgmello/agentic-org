@@ -101,7 +101,6 @@
 	const taskRead = new Resource<LookupResult>(() => fetchTask());
 	const choicesRead = new Resource((signal) => workItemsApi.choices(organizationId, signal));
 	const choices = $derived(choicesRead.data ?? null);
-
 	// Edit title/description state
 	let editing = $state(false);
 	let editTitle = $state('');
@@ -252,7 +251,8 @@
 			<header class="border-b border-line-subtle {gutters} pt-2 pb-6">
 				<h2
 					id="work-detail-heading"
-					class="text-base/7 font-semibold text-fg [overflow-wrap:anywhere]"
+					tabindex="-1"
+					class="text-base/7 focus:outline-none font-semibold text-fg [overflow-wrap:anywhere]"
 				>
 					Task not found
 				</h2>

@@ -155,7 +155,8 @@ pub(super) fn whole(value: u64) -> Result<Value, EngineError> {
 }
 
 const ORGANIZATION: &str =
-    "id, slug, name, organization_repository_id, state_branch, default_dod_json";
+    "id, slug, name, organization_repository_id, state_branch, default_dod_json, \
+     retired_handles_json";
 const REPOSITORY: &str = "id, key, kind, remote_url";
 const OFFICE: &str = "id, slug, name, role";
 const ROLE: &str = "id, key, name, body_markdown";

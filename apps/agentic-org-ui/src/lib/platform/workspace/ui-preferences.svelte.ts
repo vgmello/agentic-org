@@ -29,8 +29,7 @@ export {
 	type WorkspaceNavId
 };
 
-export type UiTheme =
-	'ocean' | 'classic' | 'graphite' | 'graphite-light' | 'cozy' | 'report' | 'report-dark';
+export type UiTheme = 'ocean' | 'classic' | 'graphite' | 'cozy' | 'report' | 'report-dark';
 export type UiColorScheme = 'dark' | 'light';
 
 export const UI_THEMES: readonly {
@@ -61,14 +60,6 @@ export const UI_THEMES: readonly {
 		description:
 			'Matte dark graphite surfaces, compact density, crisp hairline borders, and neutral charcoal accents.',
 		scheme: 'dark'
-	},
-	{
-		id: 'graphite-light',
-		label: 'Graphite Light',
-		shortLabel: 'G. Light',
-		description:
-			'Compact matte zinc light theme with white panels, crisp hairlines, monochrome selection, and high-contrast ink buttons.',
-		scheme: 'light'
 	},
 	{
 		id: 'cozy',

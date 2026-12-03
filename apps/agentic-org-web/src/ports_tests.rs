@@ -986,7 +986,7 @@ fn presence_route_relays_who_and_keeps_office_refusals() {
                 }
                 Ok(json!({"members": [{
                     "id": "01M6W", "name": "Agy", "kind": "agent", "teams": [],
-                    "presence": "needs_you"
+                    "presence": "needs_you", "revision": 1
                 }]}))
             },
             |_, _, _, _| Ok(None),

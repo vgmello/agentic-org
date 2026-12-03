@@ -599,7 +599,7 @@ async function profileOf(organizationId: string, memberId: string): Promise<Memb
 			m.kind === 'person' && !row.canSignIn && state.access.get(memberId)?.invitedUntil
 				? { expiresAt: state.access.get(memberId)!.invitedUntil! }
 				: undefined,
-		viewer: { isSelf: self, isOwnerOrAdmin: isOwner, costVisible }
+		viewer: { isSelf: self, isOwnerOrAdmin: isOwner, canManageSignIn: isOwner, costVisible }
 	} satisfies MemberProfile;
 }
 

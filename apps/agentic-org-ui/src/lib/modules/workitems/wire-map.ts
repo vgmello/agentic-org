@@ -418,7 +418,7 @@ export function mapTaskDetail(
 	const dependsOn = (inspect.depends_on_tasks ?? []).map(mapTaskLink);
 	const dependents = (inspect.dependent_tasks ?? []).map(mapTaskLink);
 	const canEdit = Boolean(viewer.employee);
-	const run = decodeTaskRun(inspect.run, lookup.membersById);
+	const run = decodeTaskRun(inspect.run, lookup.membersById, row.status);
 	return {
 		...row,
 		description: inspect.task.body_markdown ?? '',

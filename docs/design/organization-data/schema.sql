@@ -18,6 +18,9 @@ CREATE TABLE organizations (
   -- into a new task's `dod` checklist section when neither the task nor its project names one.
   default_dod_json TEXT CHECK (default_dod_json IS NULL OR (
     json_valid(default_dod_json) AND json_type(default_dod_json) = 'array')),
+  -- TASK-389: handles members were renamed away from, a JSON array; never given again.
+  retired_handles_json TEXT CHECK (retired_handles_json IS NULL OR (
+    json_valid(retired_handles_json) AND json_type(retired_handles_json) = 'array')),
   created_at TEXT,
   created_by_kind TEXT NOT NULL DEFAULT 'unknown' CHECK (created_by_kind IN ('employee', 'system', 'unknown')),
   created_by_id TEXT,

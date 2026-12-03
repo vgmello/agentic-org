@@ -82,7 +82,7 @@
 					)}
 					{clockTime(m.created_at)}
 				</p>
-				<div class="mt-1 line-clamp-4"><Rich body={m.body} /></div>
+				<div class="mt-1 line-clamp-4"><Rich body={m.body} members={ctx.members} /></div>
 				{#if m.attachment_meta?.length}
 					<AttachmentGallery attachments={m.attachment_meta} compact />
 				{/if}

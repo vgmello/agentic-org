@@ -151,10 +151,17 @@ export function buildChannelEntries(
 	return channels;
 }
 
+/** What the viewer may start, by the server's rules (`viewerAccess`): Hire and Add a person show only to those who may. */
+export interface ActionAccess {
+	canHire: boolean;
+	canAddPerson: boolean;
+}
+
 export function buildActionEntries(
-	onNewAction: (kind: NewMenuAction, fallbackHref?: string) => void
+	onNewAction: (kind: NewMenuAction, fallbackHref?: string) => void,
+	access: ActionAccess
 ): CommandEntry[] {
-	const defs: Array<{ route: string; entry: CommandEntry }> = [
+	const defs: Array<{ route: string; entry: CommandEntry; allowed?: boolean }> = [
 		{
 			route: '/work',
 			entry: {
@@ -183,6 +190,7 @@ export function buildActionEntries(
 		},
 		{
 			route: '/teams/hire',
+			allowed: access.canHire,
 			entry: {
 				id: 'act-hire-agent',
 				group: 'Actions',
@@ -209,6 +217,7 @@ export function buildActionEntries(
 		},
 		{
 			route: '/teams/members',
+			allowed: access.canAddPerson,
 			entry: {
 				id: 'act-add-person',
 				group: 'Actions',
@@ -221,7 +230,9 @@ export function buildActionEntries(
 			}
 		}
 	];
-	return defs.filter((d) => areaCapability(d.route).available).map((d) => d.entry);
+	return defs
+		.filter((d) => d.allowed !== false && areaCapability(d.route).available)
+		.map((d) => d.entry);
 }
 
 export function buildAskTessEntries(
