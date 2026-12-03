@@ -122,6 +122,9 @@ pub trait ReviewContextRead {
     fn employee_info(&self, id: &Id) -> Result<Option<ReviewActorInfo>, EngineError>;
     fn all_employees(&self) -> Result<Vec<ReviewActorInfo>, EngineError>;
     fn team_exists_active(&self, team_id: &Id) -> Result<bool, EngineError>;
+    /// The single active team named `Leads` (case-insensitive) as `(id, lead)`; `None` when there
+    /// is no such team or the name is ambiguous.
+    fn leads_team(&self) -> Result<Option<(Id, Option<Id>)>, EngineError>;
     fn team_lead(&self, team_id: &Id) -> Result<Option<Id>, EngineError>;
     fn team_chain(&self, team_id: &Id) -> Result<Option<Vec<Id>>, EngineError>;
     fn resolve_project_info(

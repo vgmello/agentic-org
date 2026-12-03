@@ -29,7 +29,7 @@ use super::validation::{
 };
 
 pub use self::findings::{decide_finding, decide_verdict, decide_verdict_with_session};
-pub use self::mutate::{decide_close, decide_resubmit, decide_route};
+pub use self::mutate::{decide_close, decide_merged, decide_resubmit, decide_route};
 pub use self::request::decide_request;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -19,9 +19,9 @@ use org_proto::org::{
 use org_proto::reviews::{
     AnchorKind, FindingAnchor, FindingSeverity, FindingStatus, ReviewCloseParams,
     ReviewFindingDraft, ReviewFindingOp, ReviewFindingParams, ReviewInspectParams,
-    ReviewListParams, ReviewRequestParams, ReviewResubmitParams, ReviewRouteParams,
-    ReviewRoutingSpec, ReviewSessionMode, ReviewStatus, ReviewTargetKind, ReviewVerdict,
-    ReviewVerdictParams, RoutingMode,
+    ReviewListParams, ReviewMergeParams, ReviewRequestParams, ReviewResubmitParams,
+    ReviewRouteParams, ReviewRoutingSpec, ReviewSessionMode, ReviewStatus, ReviewTargetKind,
+    ReviewVerdict, ReviewVerdictParams, RoutingMode,
 };
 use org_proto::tasks::TasksCreateParams;
 use org_proto::ErrorCode;
@@ -2851,5 +2851,82 @@ fn pass1_p1_attachment_acl_target_ref_and_p2_independent_dissent() {
             .unwrap()
             .unwrap();
         assert_eq!(lead_drop.reviewers.iter().filter(|r| !r.removed).count(), 1);
+    }
+}
+
+fn merge_params(command_id: String) -> ReviewMergeParams {
+    ReviewMergeParams {
+        command_id,
+        review: "RV-A1".into(),
+    }
+}
+
+#[test]
+fn merge_requires_approval_current_head_and_leads_then_closes_review_and_task() {
+    const SHA: &str = "4444444444444444444444444444444444444444";
+    for engine in engines() {
+        let fx = fixture(engine);
+        let root = fx.office.org_snapshot().unwrap().teams[0].id.clone();
+        let leads = team(&fx.office, &fx.owner, "Leads", &root);
+        let leads_agent = hire_agent(&fx.office, &fx.owner, &leads, "Lead Bot", "lead-bot");
+        fx.office
+            .review_request_with_pin(
+                &fx.owning_agent,
+                code_request_params(&fx, next_uuid(), &fx.contributing_agent, true),
+                Some(ResolvedCodePin {
+                    base_oid: OID_BASE.into(),
+                    head_oid: OID_HEAD1.into(),
+                }),
+            )
+            .unwrap()
+            .unwrap();
+        let merge = |who: &str, head: &str, cmd: String| {
+            fx.office
+                .review_merge(who, merge_params(cmd), head, SHA)
+                .unwrap()
+        };
+
+        let err = merge(&leads_agent, OID_HEAD1, next_uuid()).unwrap_err();
+        assert_eq!(err.code, ErrorCode::Conflict);
+        assert!(err.message.starts_with("not_approved"), "{err:?}");
+
+        fx.office
+            .review_verdict(
+                &fx.contributing_agent,
+                ReviewVerdictParams {
+                    command_id: next_uuid(),
+                    review: "RV-A1".into(),
+                    round_number: 1,
+                    head_oid: Some(OID_HEAD1.into()),
+                    verdict: ReviewVerdict::Approve,
+                    summary_markdown: "LGTM".into(),
+                    findings: vec![],
+                    attachment_ids: vec![],
+                },
+            )
+            .unwrap()
+            .unwrap();
+
+        let err = merge(&fx.owning_agent, OID_HEAD1, next_uuid()).unwrap_err();
+        assert_eq!(err.code, ErrorCode::NotAuthorized);
+        assert!(err.message.starts_with("forbidden"), "{err:?}");
+
+        let err = merge(&leads_agent, OID_HEAD2, next_uuid()).unwrap_err();
+        assert_eq!(err.code, ErrorCode::Conflict);
+        assert!(err.message.starts_with("head_moved"), "{err:?}");
+
+        let cmd = next_uuid();
+        let merged = merge(&leads_agent, OID_HEAD1, cmd.clone()).unwrap();
+        assert_eq!(merged.review.status, ReviewStatus::Closed);
+        assert_eq!(
+            merged.review.closed_reason.as_deref(),
+            Some(&*format!("merged {SHA}"))
+        );
+        let task = fx.office.task_inspect(&fx.task_id).unwrap().unwrap();
+        assert_eq!(task.task.status, org_proto::tasks::TaskStatus::Done);
+        assert!(task.task.final_summary.is_some());
+        assert_eq!(merge(&leads_agent, OID_HEAD1, cmd).unwrap(), merged);
+        let err = merge(&leads_agent, OID_HEAD1, next_uuid()).unwrap_err();
+        assert_eq!(err.code, ErrorCode::Conflict);
     }
 }

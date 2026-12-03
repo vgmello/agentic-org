@@ -3,9 +3,9 @@
 use org_proto::attachments::AttachmentTargetKind;
 use org_proto::reviews::{
     ReviewCloseParams, ReviewFindingParams, ReviewFindingResult, ReviewInspectParams,
-    ReviewInspectResult, ReviewListParams, ReviewListResult, ReviewMutationResult,
-    ReviewRequestParams, ReviewResubmitParams, ReviewRoundResult, ReviewRouteParams,
-    ReviewRouteResult, ReviewVerdictParams, ReviewVerdictResult,
+    ReviewInspectResult, ReviewListParams, ReviewListResult, ReviewMergeParams,
+    ReviewMutationResult, ReviewRequestParams, ReviewResubmitParams, ReviewRoundResult,
+    ReviewRouteParams, ReviewRouteResult, ReviewVerdictParams, ReviewVerdictResult,
 };
 use org_proto::{ApiError, ErrorCode};
 use org_store::{
@@ -17,7 +17,7 @@ use serde::de::DeserializeOwned;
 use crate::organization::records::{Employee, EmployeeKind, EmployeeStatus, TeamStatus};
 use crate::projects::records::Project;
 use crate::reviews::features::{
-    decide_close, decide_finding, decide_request, decide_resubmit, decide_route,
+    decide_close, decide_finding, decide_merged, decide_request, decide_resubmit, decide_route,
     decide_verdict_with_session, decode_refusal, inspect_review, list_events, list_reviews,
     ReviewInspectSections,
 };
@@ -29,7 +29,10 @@ use crate::reviews::records::{
     OfficeReviewCounterRecord, ResolvedCodePin, ReviewEventRecord, ReviewFindingRecord,
     ReviewFindingReplyRecord, ReviewRecord, ReviewReviewerRecord, ReviewRoundRecord,
 };
+use crate::tasks::features::TransitionTask;
+use crate::tasks::ops::TaskWriteAuthority;
 use crate::tasks::ports::TasksRead;
+use org_proto::tasks::{TaskStatus, TasksTransitionParams};
 
 use super::{OfficeEngine, ReadOp, StoreOp};
 
@@ -106,6 +109,17 @@ impl<S: TasksRead + ?Sized> ReviewContextRead for ReviewView<'_, S> {
             .0
             .team(id)?
             .is_some_and(|t| t.status == TeamStatus::Active))
+    }
+    fn leads_team(&self) -> Result<Option<(Id, Option<Id>)>, EngineError> {
+        let mut leads = self
+            .0
+            .teams()?
+            .into_iter()
+            .filter(|t| t.is_active() && t.name.trim().eq_ignore_ascii_case("leads"));
+        Ok(match (leads.next(), leads.next()) {
+            (Some(t), None) => Some((t.id, t.lead_employee_id)),
+            _ => None,
+        })
     }
     fn team_lead(&self, id: &Id) -> Result<Option<Id>, EngineError> {
         Ok(self.0.team(id)?.and_then(|t| t.lead_employee_id))
@@ -248,5 +262,70 @@ impl ReadOp for ReviewReviewerRecordsRead {
 
     fn read<S: TasksRead + ReviewsRead>(self, snap: &S) -> Answer<Vec<ReviewReviewerRecord>> {
         Ok(Ok(snap.review_reviewers(&self.0)?))
+    }
+}
+
+/// `review.merge` commit: closes the review as merged and, when it names one, marks its task
+/// done in the same unit of work so the two never disagree.
+pub struct ReviewMergeOp {
+    pub caller: String,
+    pub params: ReviewMergeParams,
+    pub head_oid: String,
+    pub merge_sha: String,
+    pub authority: TaskWriteAuthority,
+}
+
+impl StoreOp for ReviewMergeOp {
+    type Out = Answer<ReviewMutationResult>;
+    fn run<E: OfficeEngine>(self, store: &Store<E>) -> Self::Out {
+        let Self {
+            caller,
+            params: p,
+            head_oid,
+            merge_sha,
+            authority,
+        } = self;
+        let fp = serde_json::to_vec(&(&p, &head_oid, &merge_sha)).expect("review params encode");
+        let (cmd, actor) = (p.command_id.clone(), caller.clone());
+        run_write(store, "review.merge", &cmd, &actor, &fp, move |u| {
+            let mut change = decide_merged(
+                &ReviewView(u.view()),
+                u.now().0,
+                &caller,
+                &p,
+                &head_oid,
+                &merge_sha,
+            )?;
+            let reply: ReviewMutationResult = serde_json::from_slice(&change.reply)
+                .map_err(|e| Refusal::Invalid(StoreError::invalid(format!("merge reply: {e}"))))?;
+            let task = match reply.review.task_id.as_deref() {
+                Some(t) => u.view().resolve_task(t)?,
+                None => None,
+            };
+            if let Some(task) = task.filter(|t| !t.status.is_closed()) {
+                let transition = TransitionTask {
+                    actor_member_id: caller.clone(),
+                    params: TasksTransitionParams {
+                        command_id: p.command_id.clone(),
+                        task: task.id.to_string(),
+                        expected_revision: task.meta.revision,
+                        status: TaskStatus::Done,
+                        reason: None,
+                        blocked_reason: None,
+                        waiting_on_owner: None,
+                        resolution: None,
+                        note: None,
+                        done_anyway_reason: None,
+                        final_summary: Some(format!(
+                            "Merged review {} as {merge_sha}",
+                            reply.review.key
+                        )),
+                    },
+                    authority: authority.clone(),
+                };
+                change.files.extend(transition.decide(u)?.0.files);
+            }
+            Ok(change)
+        })
     }
 }

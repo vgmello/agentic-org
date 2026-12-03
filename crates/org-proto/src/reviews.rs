@@ -19,10 +19,10 @@ mod tests;
 pub use calls::{
     ReviewClose, ReviewCloseParams, ReviewDiff, ReviewDiffParams, ReviewFinding, ReviewFindingOp,
     ReviewFindingParams, ReviewFindingResult, ReviewInspect, ReviewInspectParams,
-    ReviewInspectResult, ReviewList, ReviewListParams, ReviewListResult, ReviewMutationResult,
-    ReviewRequest, ReviewRequestParams, ReviewResubmit, ReviewResubmitParams, ReviewRoundResult,
-    ReviewRoute, ReviewRouteParams, ReviewRouteResult, ReviewVerdictCall, ReviewVerdictParams,
-    ReviewVerdictResult,
+    ReviewInspectResult, ReviewList, ReviewListParams, ReviewListResult, ReviewMerge,
+    ReviewMergeParams, ReviewMergeResult, ReviewMutationResult, ReviewRequest, ReviewRequestParams,
+    ReviewResubmit, ReviewResubmitParams, ReviewRoundResult, ReviewRoute, ReviewRouteParams,
+    ReviewRouteResult, ReviewVerdictCall, ReviewVerdictParams, ReviewVerdictResult,
 };
 pub use inspect_fields::ReviewInspectSelection;
 pub use kinds::{

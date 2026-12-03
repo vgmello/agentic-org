@@ -2,9 +2,9 @@
 
 use org_proto::reviews::{
     ReviewCloseParams, ReviewFindingParams, ReviewFindingResult, ReviewInspectParams,
-    ReviewInspectResult, ReviewListParams, ReviewListResult, ReviewMutationResult,
-    ReviewRequestParams, ReviewResubmitParams, ReviewRoundResult, ReviewRouteParams,
-    ReviewRouteResult, ReviewVerdictParams, ReviewVerdictResult,
+    ReviewInspectResult, ReviewListParams, ReviewListResult, ReviewMergeParams,
+    ReviewMutationResult, ReviewRequestParams, ReviewResubmitParams, ReviewRoundResult,
+    ReviewRouteParams, ReviewRouteResult, ReviewVerdictParams, ReviewVerdictResult,
 };
 use org_proto::ApiError;
 
@@ -13,7 +13,8 @@ use crate::reviews::features::ReviewInspectSections;
 use crate::reviews::records::{ResolvedCodePin, ReviewEventRecord, ReviewReviewerRecord};
 use crate::store::open::review_ops::{
     ReviewCloseOp, ReviewEventsRead, ReviewFindingOpCmd, ReviewInspectRead, ReviewListRead,
-    ReviewRequestOp, ReviewResubmitOp, ReviewReviewerRecordsRead, ReviewRouteOp, ReviewVerdictOp,
+    ReviewMergeOp, ReviewRequestOp, ReviewResubmitOp, ReviewReviewerRecordsRead, ReviewRouteOp,
+    ReviewVerdictOp,
 };
 use crate::store::open::{ReadOp, StoreOp};
 
@@ -113,5 +114,21 @@ impl Office {
     }
     pub fn review_close(&self, c: &str, p: ReviewCloseParams) -> Answer<ReviewMutationResult> {
         self.r_run(ReviewCloseOp(c.into(), p))
+    }
+    /// Closes the approved review as merged at `merge_sha` and marks its task done atomically.
+    pub fn review_merge(
+        &self,
+        c: &str,
+        p: ReviewMergeParams,
+        head_oid: &str,
+        merge_sha: &str,
+    ) -> Answer<ReviewMutationResult> {
+        self.r_run(ReviewMergeOp {
+            caller: c.into(),
+            params: p,
+            head_oid: head_oid.into(),
+            merge_sha: merge_sha.into(),
+            authority: self.task_write_authority()?,
+        })
     }
 }

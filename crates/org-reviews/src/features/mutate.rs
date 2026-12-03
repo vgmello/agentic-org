@@ -3,9 +3,9 @@
 use std::collections::BTreeSet;
 
 use org_proto::reviews::{
-    ReviewCloseParams, ReviewMutationResult, ReviewResubmitParams, ReviewRoundResult,
-    ReviewRouteParams, ReviewRouteResult, ReviewSessionMode, ReviewStatus, ReviewTargetKind,
-    ReviewVerdict, REVIEW_SUMMARY_MAX_CHARS,
+    ReviewCloseParams, ReviewMergeParams, ReviewMutationResult, ReviewResubmitParams,
+    ReviewRoundResult, ReviewRouteParams, ReviewRouteResult, ReviewSessionMode, ReviewStatus,
+    ReviewTargetKind, ReviewVerdict, REVIEW_SUMMARY_MAX_CHARS,
 };
 use org_proto::ErrorCode;
 use org_store::{Change, Id, Refusal};
@@ -430,6 +430,71 @@ pub fn decide_close<V: ReviewsRead + ReviewContextRead>(
         &caller.id,
         &p.command_id,
         &json!({ "reason": reason }),
+        &at,
+        &reply,
+    ))
+}
+
+/// Closes an approved code review as merged at `merge_sha`. The caller (already authorized by
+/// the office layer) must name the round head it approved; a moved head is `head_moved`.
+/// Refusals use existing codes with a leading token so callers can branch without a new code.
+pub fn decide_merged<V: ReviewsRead + ReviewContextRead>(
+    view: &V,
+    now_ms: u64,
+    caller_id: &str,
+    p: &ReviewMergeParams,
+    head_oid: &str,
+    merge_sha: &str,
+) -> Result<Change, Refusal> {
+    let (caller, mut loaded) = load_mutable_review(
+        view,
+        caller_id,
+        &p.command_id,
+        &p.review,
+        None,
+        ErrorCode::Conflict,
+        "not_approved: review is already closed",
+        false,
+    )?;
+    if !caller.is_person {
+        let leads = view.leads_team().map_err(storage_refusal)?;
+        if !leads.is_some_and(|(id, lead)| {
+            caller.home_team_id == id || lead.as_ref() == Some(&caller.id)
+        }) {
+            return Err(unauth(
+                "forbidden: only the owner or a member of the single active Leads team may merge",
+            ));
+        }
+    }
+    if loaded.review.target_kind != ReviewTargetKind::Code {
+        return Err(bad_req("only a code review can be merged"));
+    }
+    if loaded.review.status != ReviewStatus::Approved || has_open_blocker(&loaded.findings) {
+        return Err(refuse(
+            ErrorCode::Conflict,
+            "not_approved: the review has no approval or still has an open blocker",
+        ));
+    }
+    if loaded.current_round().and_then(|r| r.head_oid.as_deref()) != Some(head_oid) {
+        return Err(refuse(
+            ErrorCode::Conflict,
+            "head_moved: the approved head is not the head being merged; resubmit and re-approve",
+        ));
+    }
+    let reason = Some(format!("merged {merge_sha}"));
+    let at = format_rfc3339_ms(now_ms);
+    loaded.review.status = ReviewStatus::Closed;
+    loaded.review.closed_reason = reason.clone();
+    loaded.review.closed_at = Some(at.clone());
+    loaded.bump(&at);
+    let reply = ReviewMutationResult {
+        review: loaded.view(),
+    };
+    Ok(loaded.commit(
+        "review_merged",
+        &caller.id,
+        &p.command_id,
+        &json!({ "merge_commit": merge_sha, "head_oid": head_oid }),
         &at,
         &reply,
     ))
