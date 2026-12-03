@@ -464,6 +464,7 @@
 				"shell-*.spec.ts",
 				"executive-ui.spec.ts",
 				"person-panel.spec.ts",
+				"command-palette-person.spec.ts",
 				"desktop-navigation-focus.spec.ts",
 				"team-page.spec.ts",
 				"look-primitives.spec.ts",
