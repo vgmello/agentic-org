@@ -9,6 +9,7 @@ export interface ToolApprovalFake {
 	tool: string;
 }
 
+export const UNKNOWN_TEAM_ID = '01a23558-7c62-70db-af16-ac0b0d274fe3';
 const APPROVAL_FIELDS = new Set(['command_id', 'approval_id', 'decision', 'reason']);
 const DECISIONS = new Set(['allow_once', 'allow_always', 'deny']);
 const json = (status: number, body: unknown) => ({
@@ -31,6 +32,8 @@ function wireItem({ employeeId, approvalId, tool }: ToolApprovalFake) {
 		source: 'tool_approval',
 		kind: 'approval',
 		member: employeeId,
+		// A team id the organization snapshot does not know: the card must not print it.
+		team: UNKNOWN_TEAM_ID,
 		summary: `Kai requests approval to use ${tool}`,
 		context: `Run ${tool} to finish the release check.`,
 		created_at_ms: Date.now() - 60_000,

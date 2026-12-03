@@ -63,13 +63,13 @@ function looksLikeRawId(name: string | undefined, id: string | undefined): boole
 	return RAW_UUID_RE.test(trimmed);
 }
 
-function resolveDisplayLabel(
+/** A wire name, or the snapshot's name when the wire sent only an id; never a raw id. */
+export function resolveDisplayLabel(
 	rawName: string | undefined,
 	rawId: string | undefined,
 	resolvedName: string | undefined
 ): string | undefined {
-	if (!rawName && !resolvedName) return undefined;
-	return resolvedName && looksLikeRawId(rawName, rawId) ? resolvedName : rawName;
+	return looksLikeRawId(rawName, rawId) ? resolvedName : rawName;
 }
 
 function resolveInboxEntityNames(item: InboxItem, snapshot: OrgSnapshot) {
@@ -219,21 +219,8 @@ function inboxToSpotlight(
 	const { resolvedMember, actorName, projectLabel, teamLabel, projectName } =
 		resolveInboxEntityNames(item, snapshot);
 	const eaSignals = item.external_auth ? externalAuthSignals(item.external_auth) : undefined;
-	const risk: SpotlightCell =
-		eaSignals?.risk ??
-		(item.kind === 'problem' || item.kind === 'decision'
-			? {
-					label: 'Moderate risk',
-					sub: item.expires_at ? 'Time-sensitive gate' : 'Needs owner ruling',
-					tone: 'warn',
-					icon: 'shield-alert'
-				}
-			: {
-					label: 'Low risk',
-					sub: 'Reversible gate',
-					tone: 'ok',
-					icon: 'shield-check'
-				});
+	// Only external-auth items carry risk on the wire; nothing else gets an invented rating.
+	const risk = eaSignals?.risk;
 
 	const impact: SpotlightCell = {
 		label: urgent || item.kind === 'approval' ? 'High impact' : 'Medium impact',
@@ -289,7 +276,7 @@ function inboxToSpotlight(
 		recRiskLabel,
 		backgroundContext: item.why,
 		auditChecks,
-		risk,
+		...(risk ? { risk } : {}),
 		impact,
 		proof,
 		primaryAction,

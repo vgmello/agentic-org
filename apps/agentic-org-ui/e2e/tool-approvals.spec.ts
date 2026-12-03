@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { fakeToolApprovalRoutes } from './fakes/tool-approval-routes';
+import { fakeToolApprovalRoutes, UNKNOWN_TEAM_ID } from './fakes/tool-approval-routes';
 import { enterMockedOrganization } from './mock-organization';
 import { visit } from './ready';
 import { signInAsAdmin } from './web-session';
@@ -11,6 +11,8 @@ test(
 	'TOOL-APPROVAL: approve from Inbox and Home, deny with a reason',
 	{ tag: '@webkit' },
 	async ({ page }) => {
+		const pageErrors: string[] = [];
+		page.on('pageerror', (error) => pageErrors.push(error.message));
 		await signInAsAdmin(page, [
 			{
 				id: ORG_ID,
@@ -30,6 +32,12 @@ test(
 		const row = (id: string) =>
 			page.locator(`[data-triage-row="office-hq:tool_approval:kai:${id}"]`);
 		await row('ap-1').click();
+		const details = page.getByRole('region', { name: 'Request details' });
+		await expect(details).toContainText('Approval · Tool approval');
+		await expect(details.getByText('Project', { exact: true })).toHaveCount(0);
+		await expect(details.getByText('Team', { exact: true })).toHaveCount(0);
+		await expect(page.locator('main')).not.toContainText('tool_approval');
+		await expect(page.locator('main')).not.toContainText(UNKNOWN_TEAM_ID);
 		await page.getByRole('button', { name: 'Approve', exact: true }).click();
 		await expect(row('ap-1')).toHaveCount(0);
 		await expect(page.locator('#triage-detail-heading')).toBeFocused();
@@ -45,6 +53,9 @@ test(
 		await expect(
 			page.getByRole('heading', { name: 'Kai requests approval to use Edit' })
 		).toBeVisible();
+		await expect(page.locator('main')).toContainText('Tool approval');
+		await expect(page.locator('main')).not.toContainText(/tool_approval|Low risk|Reversible/);
+		await expect(page.locator('main')).not.toContainText(UNKNOWN_TEAM_ID);
 		await page.getByRole('button', { name: 'Approve', exact: true }).click();
 		await expect.poll(() => answered.length).toBe(3);
 
@@ -58,5 +69,6 @@ test(
 			},
 			{ command_id: expect.stringMatching(UUID_V7), approval_id: 'ap-2', decision: 'allow_once' }
 		]);
+		expect(pageErrors).toEqual([]);
 	}
 );
