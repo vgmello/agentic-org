@@ -1637,3 +1637,27 @@ fn codex_emits_local_image_items_on_turn_start_and_turn_steer_with_read_only_dir
         Err(ControlError::Unsupported)
     );
 }
+
+/// `TASK-333.34`: a spec without its own tool list launches Codex with exactly these
+/// `features.*` overrides. A new built-in tool must be switched off (or consciously added
+/// here), not appear by default.
+#[test]
+fn default_session_pins_codex_feature_overrides() {
+    let mut spec = sample_spec();
+    spec.tools = None;
+    let (plan, _) = CodexRuntime::new()
+        .plan_session(&spec, &sample_ctx())
+        .expect("plan_session with tools=None");
+    let mut features: Vec<&str> = plan
+        .args
+        .iter()
+        .map(String::as_str)
+        .filter(|a| a.starts_with("features."))
+        .collect();
+    features.sort_unstable();
+    // The sample spec grants no unscoped shell allow, so the shell tool fails closed.
+    assert_eq!(
+        features,
+        vec!["features.network_proxy=true", "features.shell_tool=false"]
+    );
+}
