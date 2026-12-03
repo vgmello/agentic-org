@@ -1,0 +1,155 @@
+//! Runtime stdin delivery through the real pump and a real child (`TASK-333.88`): a line larger
+//! than the pipe buffer reaches a slow reader intact, and nothing is marked delivered before it.
+
+use std::ffi::OsString;
+use std::path::Path;
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+
+use org_agent_runtime::{
+    encode_line, Control, ControlError, ExitInfo, Output, Session, SessionEvent,
+};
+use org_supervise::{Environment, PreparedSpawn, SearchPath, SessionMark, SpawnSpec, Spawned};
+
+use super::tests::test_pump_ctx;
+use super::{queue_turn_with_attachments, run_pump, QueuedTurn};
+
+const LINE_TEXT_BYTES: usize = 1024 * 1024;
+
+/// Ready at start; each turn writes its text as one JSON line, then reports it delivered.
+struct OneLineSession;
+
+impl Session for OneLineSession {
+    fn start(&mut self, _now: Instant) -> Vec<Output> {
+        vec![Output::Event(SessionEvent::Ready {
+            runtime_version: None,
+            pid: None,
+            agents: Vec::new(),
+            permission_mode: None,
+        })]
+    }
+    fn on_line(&mut self, _line: &[u8], _now: Instant) -> Vec<Output> {
+        Vec::new()
+    }
+    fn on_truncated(&mut self, _len: usize, _now: Instant) -> Vec<Output> {
+        Vec::new()
+    }
+    fn on_stderr_line(&mut self, _line: &[u8], _now: Instant) -> Vec<Output> {
+        Vec::new()
+    }
+    fn on_stdout_closed(&mut self, _now: Instant) -> Vec<Output> {
+        Vec::new()
+    }
+    fn on_exit(&mut self, _exit: ExitInfo, _now: Instant) -> Vec<Output> {
+        Vec::new()
+    }
+    fn on_tick(&mut self, _now: Instant) -> Vec<Output> {
+        Vec::new()
+    }
+    fn control(&mut self, cmd: Control, _now: Instant) -> Result<Vec<Output>, ControlError> {
+        let Control::Send { text, .. } = cmd else {
+            return Ok(Vec::new());
+        };
+        let line = encode_line(&serde_json::json!({ "text": text })).unwrap();
+        Ok(vec![
+            Output::Write(line),
+            Output::Event(SessionEvent::MidTurnDelivered {
+                delivery_id: "d-big".into(),
+            }),
+        ])
+    }
+    fn next_deadline(&self) -> Option<Instant> {
+        None
+    }
+}
+
+fn spawn_sh(root: &Path, script: &str) -> Spawned {
+    let _ = org_platform::process::harden_self();
+    let env = Environment::new(
+        SearchPath::new(Path::new("/usr/bin"), "/usr/bin:/bin".as_ref(), &[]).unwrap(),
+        &[("HOME".into(), root.into())],
+    )
+    .unwrap();
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let mark = format!("stdin-{}-{nanos}", std::process::id());
+    PreparedSpawn::new(
+        SpawnSpec {
+            program: "/bin/sh".into(),
+            args: vec![OsString::from("-c"), script.into()],
+            cwd: root.to_owned(),
+            environment: env,
+        },
+        SessionMark::new(mark).unwrap(),
+    )
+    .unwrap()
+    .record_mark(|_| Ok(()))
+    .unwrap()
+    .spawn()
+    .unwrap()
+    .record_identity(|_| Ok(()))
+    .unwrap()
+}
+
+fn delivered_recorded(dir: &Path) -> bool {
+    let store = crate::recovery::SessionStore::new(dir, "office-1");
+    std::fs::read_to_string(store.history_path("emp-1").unwrap()).is_ok_and(|h| h.contains("d-big"))
+}
+
+/// Runs one 1 MiB turn through the pump against `script`, returning once the pump exits.
+fn run_big_turn(dir: &Path, script: &str, carryover: bool, during: impl FnOnce()) {
+    let spawned = spawn_sh(dir, script);
+    let mut ctx = test_pump_ctx(dir, None, None);
+    ctx.carryover = carryover;
+    let (tx, rx) = mpsc::channel();
+    assert!(queue_turn_with_attachments(
+        &ctx.state,
+        &tx,
+        QueuedTurn::new("x".repeat(LINE_TEXT_BYTES), Vec::new()),
+    ));
+    let pump = std::thread::spawn(move || run_pump(spawned, Box::new(OneLineSession), rx, ctx));
+    during();
+    pump.join().unwrap();
+    drop(tx);
+}
+
+#[test]
+fn a_line_larger_than_the_pipe_reaches_a_slow_reader_whole_before_it_is_marked_delivered() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("received");
+    let script = format!("sleep 1; head -n1 | wc -c > '{}'", out.display());
+    run_big_turn(dir.path(), &script, false, || {
+        // The reader is still asleep, so the pipe is full and the line is not yet written.
+        std::thread::sleep(Duration::from_millis(500));
+        assert!(!delivered_recorded(dir.path()), "delivered before written");
+    });
+    let line_len = encode_line(&serde_json::json!({ "text": "x".repeat(LINE_TEXT_BYTES) }))
+        .unwrap()
+        .as_bytes()
+        .len();
+    let received = std::fs::read_to_string(&out).unwrap();
+    assert_eq!(received.trim().parse::<usize>().unwrap(), line_len);
+    assert!(delivered_recorded(dir.path()));
+}
+
+#[test]
+fn a_carryover_whose_opening_turn_fails_to_write_is_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = crate::recovery::SessionStore::new(dir.path(), "office-1");
+    let record = crate::recovery::CarryoverRecord {
+        version: 1,
+        employee_id: "emp-1".into(),
+        imported_by_name: "Owner".into(),
+        imported_by_handle: None,
+        imported_by_relation: "owner".into(),
+        imported_at: "2026-12-03T00:00:00Z".into(),
+        document: "earlier conversation".into(),
+    };
+    store.write_carryover(&record).unwrap();
+    // The runtime closes its stdin without reading, so the opening turn's write fails.
+    run_big_turn(dir.path(), "exec <&-; sleep 0.5", true, || {});
+    assert!(store.has_carryover("emp-1"));
+    assert!(!delivered_recorded(dir.path()));
+}

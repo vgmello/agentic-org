@@ -337,6 +337,8 @@ struct PlannedSessionLaunch {
 
 struct PreparedSessionLaunch {
     emp_id: String,
+    /// The opening turn carries the agent's imported carry-over (`TASK-391`).
+    carryover: bool,
     run_id: String,
     session_id: String,
     runtime_id: String,
