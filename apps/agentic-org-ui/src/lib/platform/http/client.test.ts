@@ -1,6 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { calibrateClientClock, createOperationClock } from './clock';
-import { newId } from '$lib/modules/organization/commands';
+import { calibrateClientClock, createOperationClock, newUuidV7 } from './clock';
 import { NotDispatchedError } from './errors';
 import {
 	createOperationClient,
@@ -534,12 +533,12 @@ describe('server-clock UUIDv7s', () => {
 		expect(() => clock.synchronize(2 ** 48)).toThrow('server_time_ms');
 	});
 
-	it('mints module command IDs from the server clock when the browser clock runs 10 minutes fast', () => {
+	it('mints client IDs from the server clock when the browser clock runs 10 minutes fast', () => {
 		const server = 1_700_000_000_000;
 		const wall = vi.spyOn(Date, 'now').mockReturnValue(server + 10 * 60_000);
 		try {
 			calibrateClientClock(server);
-			const value = newId();
+			const value = newUuidV7();
 			const time = Number.parseInt(value.slice(0, 8) + value.slice(9, 13), 16);
 			expect(Math.abs(time - server)).toBeLessThan(60_000);
 		} finally {
