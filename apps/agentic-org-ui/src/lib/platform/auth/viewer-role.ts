@@ -1,11 +1,12 @@
-import type { OrgSnapshot } from '$lib/proto';
+import type { Member, OrgSnapshot } from '$lib/proto';
 import type { AppSessionState } from './app-session.svelte';
 import { viewerMemberId } from './viewer-member';
 
 /**
  * What the signed-in caller may start, by the server's rules (UI honesty only: the server enforces):
  * - add a person: the organization owner only, with no administrator exception;
- * - hire an agent: the owner, or a lead of a team (a lead of a team above it may hire into it).
+ * - hire an agent: the owner, or a lead of a team (a lead of a team above it may hire into it);
+ * - pause, offboard or edit an agent: the owner, or a person leading a team above it (`canManageAgent`).
  */
 export function isOwner(snapshot: OrgSnapshot | null | undefined, memberId: string | undefined) {
 	return !!memberId && !!snapshot?.members.some((m) => m.id === memberId && m.owner);
@@ -32,6 +33,26 @@ export function canHire(
 		seen.add(team.id);
 	}
 	return false;
+}
+
+/**
+ * May the viewer pause, resume, offboard or edit this agent? The server's `may_manage_employee`
+ * (crates/org-office authority.rs): the owner; for a built-in agent the owner alone; otherwise a person leading the
+ * agent's home team or a team above it. An agent that leads its own home team is managed from the team above only.
+ */
+export function canManageAgent(
+	snapshot: OrgSnapshot | null | undefined,
+	memberId: string | undefined,
+	agent: Pick<Member, 'id' | 'kind' | 'home_team_id' | 'builtin_key'>
+): boolean {
+	if (!snapshot || !memberId || agent.kind !== 'agent') return false;
+	if (isOwner(snapshot, memberId)) return true;
+	if (agent.builtin_key) return false;
+	if (!snapshot.members.some((m) => m.id === memberId && m.kind === 'person')) return false;
+	const home = snapshot.teams.find((t) => t.id === agent.home_team_id);
+	if (!home) return false;
+	const from = home.lead_member_id === agent.id ? home.owner_team_id : home.id;
+	return from !== undefined && canHire(snapshot, memberId, from);
 }
 
 export interface ViewerAccess {

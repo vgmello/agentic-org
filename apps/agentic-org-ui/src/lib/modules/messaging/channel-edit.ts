@@ -23,6 +23,14 @@ export const ALL_CHANNEL_OPS: ChannelOps = {
 	requestInvitation: true
 };
 
+/** The fail-safe default: a caller that does not say what is supported gets no channel controls. */
+export const NO_CHANNEL_OPS: ChannelOps = {
+	rename: false,
+	archive: false,
+	addMember: false,
+	removeMember: false
+};
+
 /** An API that does not say what it supports (the e2e mock engine) supports everything. */
 export const channelOps = (api: Pick<ChatApi, 'supports'>): ChannelOps => {
 	const can = (method: Parameters<NonNullable<ChatApi['supports']>>[0]) =>

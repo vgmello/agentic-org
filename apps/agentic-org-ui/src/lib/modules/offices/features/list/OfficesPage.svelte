@@ -19,8 +19,6 @@
 	import { Button } from '$lib/components/ui/button';
 	import { toAppError } from '$lib/proto';
 	import { agentsIn, orderOffices, statusInfo, unplacedAgents } from '$lib/modules/offices/model';
-	import { orgApi } from '$lib/modules/organization/api';
-	import { sessionFor } from '$lib/modules/organization/session';
 	import type { Connection, OfficeInfo } from '$lib/proto';
 	import { officesApi } from '../../api';
 	import { layerOffices, satelliteWhere } from '../../layer';
@@ -51,7 +49,6 @@
 	} = $props();
 
 	const orgId = $derived(connection.organization.id);
-	const session = $derived(sessionFor(orgApi, orgId));
 	const organization = $derived(connection.organization.name);
 	const here = $derived(connection.office);
 
@@ -428,7 +425,6 @@
 	{snapshot}
 	{countError}
 	{sample}
-	{session}
 	{live}
 	{detailsOf}
 	{rowButton}

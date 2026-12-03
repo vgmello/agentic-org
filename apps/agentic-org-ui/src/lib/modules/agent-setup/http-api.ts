@@ -1,3 +1,4 @@
+import { canManageAgent } from '$lib/platform/auth/viewer-role';
 import { isBuiltInAgent, type AppError, type Member, type OrgSnapshot } from '$lib/proto';
 import {
 	unwrapGatewayResult,
@@ -315,7 +316,10 @@ export function createHttpAgentSetupApi(deps: {
 			stopPending: false,
 			profiles: profileChoices,
 			roles,
-			viewer: { canChange: canViewerChange(snapshot, org) }
+			viewer: {
+				canChange: canViewerChange(snapshot, org),
+				canManage: canManageAgent(snapshot, org?.employee_id, member)
+			}
 		};
 	}
 
