@@ -469,7 +469,7 @@ fn write_atomic_json_inner<T: Serialize + ?Sized>(
     SystemRandom::new()
         .fill(&mut suffix)
         .map_err(|_| io::Error::other("system entropy unavailable"))?;
-    let hex: String = suffix.iter().map(|b| format!("{b:02x}")).collect();
+    let hex = crate::hex(&suffix);
     let parent = path
         .parent()
         .ok_or_else(|| io::Error::other("path has no parent"))?;
