@@ -411,10 +411,10 @@ pub(crate) mod sessions {
             "host database {object} differs from this build's format (the registry was made by \
              another development build). The organization is intact; do not run `agentic-org \
              setup` on a new instance, which cannot take it over. Stop the host and back up \
-             host-registry.db (with its -wal and -shm files). If that {object} holds no rows \
-             you need, drop it with the sqlite3 shell (DROP TABLE for a table, DROP INDEX for \
-             an index) and start the host; it recreates what is missing. Otherwise keep the \
-             file as it is and ask the owner."
+             host-registry.db (with its -wal and -shm files). Leave the registry files as they \
+             are, do not delete or recreate them, and do not start the host again until the \
+             lead or owner has given you the documented hand fix for that {object} or has \
+             fixed it."
         )
     }
 }

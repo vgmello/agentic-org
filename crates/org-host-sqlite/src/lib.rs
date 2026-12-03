@@ -407,7 +407,8 @@ impl HostDb {
 fn require_schema(db: &Connection, source: &str) -> Result<(), Error> {
     match first_mismatch(db, source) {
         Ok(None) => Ok(()),
-        _ => Err(Error::Unsafe),
+        Err(error) => Err(error),
+        Ok(Some(_)) => Err(Error::Unsafe),
     }
 }
 
@@ -427,9 +428,14 @@ fn first_mismatch(db: &Connection, source: &str) -> Result<Option<String>, Error
             (kind, name),
             |r| r.get::<_, String>(0),
         );
+        // Only a missing object or another definition is a mismatch; a busy or I/O
+        // failure is an error, not advice to drop the object.
         match found {
             Ok(actual) if actual.split_whitespace().eq(ddl.split_whitespace()) => {}
-            _ => return Ok(Some(format!("{kind} {name}"))),
+            Ok(_) | Err(rusqlite::Error::QueryReturnedNoRows) => {
+                return Ok(Some(format!("{kind} {name}")))
+            }
+            Err(error) => return Err(sqlite_err(error)),
         }
     }
     Ok(None)
@@ -440,7 +446,8 @@ fn first_mismatch(db: &Connection, source: &str) -> Result<Option<String>, Error
 fn outdated(db: &Connection, source: &str) -> Error {
     let object = match first_mismatch(db, source) {
         Ok(Some(object)) => object,
-        _ => "schema".to_string(),
+        Ok(None) => "schema".to_string(),
+        Err(error) => return error,
     };
     org_host::host_log::log(&sessions::outdated_message(&object));
     Error::Outdated(object)

@@ -75,7 +75,10 @@ fn present(db: &Connection, kind: &str, name: &str) -> Result<bool, Error> {
 /// The stored SQL of a present object must equal its source DDL (whitespace
 /// aside); anything else is a registry from another build.
 fn require(db: &Connection, ddl: &str) -> Result<(), Error> {
-    super::require_schema(db, ddl).map_err(|_| super::outdated(db, ddl))
+    super::require_schema(db, ddl).map_err(|e| match e {
+        Error::Unsafe => super::outdated(db, ddl),
+        other => other,
+    })
 }
 
 /// Read-only when every object is present and matches. Otherwise one
