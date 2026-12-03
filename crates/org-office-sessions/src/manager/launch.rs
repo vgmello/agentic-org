@@ -110,10 +110,11 @@ impl SessionManager {
     ) -> Result<StartReservation, ApiError> {
         let emp_id = employee.id.as_str();
         // An imported conversation opens a fresh session, never a warm or resumed one (`TASK-391`).
-        let control = if self.store.has_carryover(emp_id) {
-            WarmReuseControl::ForceFresh
-        } else {
-            control
+        let control = match control {
+            WarmReuseControl::Default if self.store.has_carryover(emp_id) => {
+                WarmReuseControl::FreshWhenIdle
+            }
+            control => control,
         };
         // Load the lease cache now, so the check under the registry lock below never misses it.
         let _ = self.external_lease(emp_id);
@@ -348,18 +349,24 @@ impl SessionManager {
             opts.force_fresh = true;
         }
         let planned = self.plan_session_launch(employee, params, opts)?;
-        let delivered = carryover.is_some();
-        let objective = match carryover {
-            Some(record) => {
-                Self::carryover_objective(record, &objective, planned.runtime.max_opening_bytes())
-            }
+        let delivery = carryover.map(|(record, digest)| crate::pump::CarryoverDelivery {
+            digest,
+            opening: Self::carryover_opening(
+                record,
+                objective.len(),
+                planned.runtime.max_opening_bytes(),
+            ),
+        });
+        let objective = match &delivery {
+            Some(d) if objective.is_empty() => d.opening.clone(),
+            Some(d) => format!("{}\n\n{objective}", d.opening),
             None => objective,
         };
         let objective = prepend_fallback_notice(planned.fallback_notice.as_deref(), objective);
         let mut prepared = self.issue_and_spawn_launch(objective, attachment_ids, planned)?;
         // The pump deletes it once the opening turn is fully written to the runtime, so a
         // refused start or a failed write keeps it for the next session.
-        prepared.carryover = delivered;
+        prepared.carryover = delivery;
         Ok(prepared)
     }
 
@@ -560,7 +567,7 @@ impl SessionManager {
         drop(binding_guard);
 
         Ok(PreparedSessionLaunch {
-            carryover: false,
+            carryover: None,
             emp_id,
             run_id,
             session_id,

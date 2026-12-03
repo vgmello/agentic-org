@@ -102,7 +102,10 @@ fn delivered_recorded(dir: &Path) -> bool {
 fn run_big_turn(dir: &Path, script: &str, carryover: bool, during: impl FnOnce()) {
     let spawned = spawn_sh(dir, script);
     let mut ctx = test_pump_ctx(dir, None, None);
-    ctx.carryover = carryover;
+    ctx.carryover = carryover.then(|| super::CarryoverDelivery {
+        digest: crate::sha256_hex(b"earlier conversation"),
+        opening: String::new(),
+    });
     let (tx, rx) = mpsc::channel();
     assert!(queue_turn_with_attachments(
         &ctx.state,

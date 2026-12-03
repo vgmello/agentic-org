@@ -236,3 +236,38 @@ fn add_person(office: &Office, owner: &str, name: &str) -> String {
         .id
         .unwrap()
 }
+
+#[test]
+fn a_delivered_carryover_is_cleared_exactly_once_and_a_newer_import_survives() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let store = crate::recovery::SessionStore::new(dir.path(), "office-1");
+    let record = |document: &str| crate::recovery::CarryoverRecord {
+        version: 1,
+        employee_id: "emp-1".into(),
+        imported_by_name: "Owner".into(),
+        imported_by_handle: None,
+        imported_by_relation: "owner".into(),
+        imported_at: "2026-12-03T00:00:00Z".into(),
+        document: document.into(),
+    };
+    store.write_carryover(&record("first")).unwrap();
+    let (_, delivered) = store.pending_carryover("emp-1").unwrap().unwrap();
+
+    // An import committed after the start read the record is not cleared by that delivery.
+    store.write_carryover(&record("second")).unwrap();
+    store.clear_delivered_carryover("emp-1", &delivered);
+    let (kept, second) = store.pending_carryover("emp-1").unwrap().unwrap();
+    assert_eq!(kept.document, "second");
+
+    // A delete that fails is never delivered again, and is deleted on the next look.
+    let emp_dir = store.employee_dir("emp-1").unwrap();
+    fs::set_permissions(&emp_dir, fs::Permissions::from_mode(0o500)).unwrap();
+    store.clear_delivered_carryover("emp-1", &second);
+    assert!(!store.has_carryover("emp-1"));
+    assert!(store.pending_carryover("emp-1").unwrap().is_none());
+    fs::set_permissions(&emp_dir, fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(store.pending_carryover("emp-1").unwrap().is_none());
+    assert!(!store.carryover_path("emp-1").unwrap().exists());
+}

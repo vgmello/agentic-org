@@ -123,7 +123,7 @@ pub(super) fn test_pump_ctx(
         attachment_resolver: Arc::new(NoopAttachmentResolver),
         turn_override: Default::default(),
         telemetry: None,
-        carryover: false,
+        carryover: None,
     }
 }
 
