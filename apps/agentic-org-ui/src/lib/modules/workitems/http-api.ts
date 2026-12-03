@@ -13,6 +13,7 @@ import {
 	type PendingIds
 } from './http-api-payloads';
 import { createWorkItemNotesHandlers } from './http-api-notes';
+import { createTaskCostRead } from './http-api-cost';
 import { createWorkItemTransport, orgBase } from './http-api-transport';
 import type { WorkItemsApi } from './api';
 import type {
@@ -442,7 +443,7 @@ export function createHttpWorkItemsApi({
 		merge: unavailableCall,
 		whyChoices: unavailableCall,
 		linkWhy: unavailableCall,
-		cost: unavailableCall,
+		cost: createTaskCostRead(http),
 		setBudget: unavailableCall,
 		budgetAction: unavailableCall,
 		budgetOperation: unavailableCall

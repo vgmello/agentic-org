@@ -14,6 +14,7 @@
 	import { toAppError } from '$lib/proto';
 	import type { Member, OfficeInfo, OrgSnapshot } from '$lib/proto';
 	import { officesApi } from '../../api';
+	import { officeAdminRights } from '../../gating';
 	import type {
 		Invitation,
 		Issued,
@@ -112,6 +113,10 @@
 	};
 
 	let addOpen = $state(false);
+	// Only HQ's owner may invite or remove an office (`require_hq_owner`), and only when this build can do it.
+	const rights = $derived(officeAdminRights(overview, officesApi));
+	const canInvite = $derived(rights.canInvite);
+	const canRemove = $derived(rights.canRemove);
 	let resumeAdd = $state<PendingAdd | undefined>();
 	let approveOpen = $state(false);
 	let approving = $state<JoinRequest | undefined>();
@@ -233,13 +238,14 @@
 				await reload();
 			}
 		: undefined}
-	onremove={detailsFor && !isHq(detailsFor) && overview ? removeFromSheet : undefined}
+	onremove={detailsFor && !isHq(detailsFor) && overview && canRemove ? removeFromSheet : undefined}
 />
 
 <AddOfficeDialog
 	bind:open={addOpen}
 	organizationId={orgId}
 	{canAddOnInstance}
+	{canInvite}
 	resume={resumeAdd}
 	onchanged={reload}
 	onCloseAutoFocus={(e) => {

@@ -75,7 +75,8 @@ export interface OfficesOverview {
 	placements: Record<string, string | null>;
 	/** New names, over the offices' own. */
 	names: Record<string, string>;
-	viewer: { isAdministrator: boolean };
+	/** `isOwner`: HQ's owner, the only one the server lets invite or remove an office (`require_hq_owner`). */
+	viewer: { isAdministrator: boolean; isOwner: boolean };
 }
 
 export type AddPhase = 'waiting' | 'creating' | 'synchronizing' | 'ready' | 'failed' | 'cancelled';

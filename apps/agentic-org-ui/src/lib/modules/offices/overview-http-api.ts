@@ -76,9 +76,12 @@ function decodeOfficeInfo(raw: unknown): OfficeInfo | undefined {
  * Layers live satellite offices beside the connection's HQ office in Home, Shell, and Offices views.
  */
 export function createHttpOfficesOverviewApi({
-	http
+	http,
+	isOwner = async () => false
 }: {
 	http: Pick<GatewayHttpTransport, 'read'>;
+	/** Whether the signed-in person owns the organization; a failed lookup is not an owner. */
+	isOwner?: (organizationId: string, signal?: AbortSignal) => Promise<boolean>;
 }): { overview(organizationId: string, signal?: AbortSignal): Promise<OfficesOverview> } {
 	return Object.freeze({
 		async overview(organizationId: string, signal?: AbortSignal): Promise<OfficesOverview> {
@@ -128,7 +131,10 @@ export function createHttpOfficesOverviewApi({
 				outbox: [],
 				placements: {},
 				names: {},
-				viewer: { isAdministrator: false }
+				viewer: {
+					isAdministrator: false,
+					isOwner: await isOwner(organizationId, signal).catch(() => false)
+				}
 			};
 		}
 	});

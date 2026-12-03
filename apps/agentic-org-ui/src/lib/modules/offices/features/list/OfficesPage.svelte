@@ -23,6 +23,7 @@
 	import { sessionFor } from '$lib/modules/organization/session';
 	import type { Connection, OfficeInfo } from '$lib/proto';
 	import { officesApi } from '../../api';
+	import { officeAdminRights } from '../../gating';
 	import { layerOffices, satelliteWhere } from '../../layer';
 	import { withPlacements } from '../../placements';
 	import type { Invitation, OutboxItem } from '../../types';
@@ -162,6 +163,8 @@
 	let renewingId = $state<string | undefined>();
 
 	const canAddOnInstance = $derived(overview?.viewer.isAdministrator ?? false);
+	// Add office is offered only when one of its two ways can work for this viewer.
+	const canInviteMachine = $derived(officeAdminRights(overview, officesApi).canInvite);
 	const placeable = $derived(
 		offices.filter((o) => o.status !== 'pending').map((o) => ({ id: o.id, name: o.name }))
 	);
@@ -213,7 +216,7 @@
 		)} agents run. HQ keeps the records and approves new offices; every other office keeps a copy."
 	>
 		{#snippet actions()}
-			{#if extra.state !== 'unavailable' && extra.state !== 'unsupported'}
+			{#if extra.state !== 'unavailable' && extra.state !== 'unsupported' && (canAddOnInstance || canInviteMachine)}
 				<Button
 					class="max-[639px]:min-h-11"
 					disabled={!overview}
