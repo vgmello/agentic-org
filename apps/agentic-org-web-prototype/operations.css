@@ -621,7 +621,6 @@ html[data-theme^="graphite"] {
   /* Graphite's canvas is near-black, so the shared navy scrim read far darker here */
   --stc-backdrop: rgb(0 0 0 / .38);
 }
-html[data-theme="graphite-light"] { --stc-backdrop: rgb(9 9 11 / .24); }
 html[data-theme="report"] {
   --stc-surface: #FFFFFF;
   --stc-well: #F4F6F9;
@@ -2699,7 +2698,7 @@ html:is([data-theme="classic"], [data-theme="report-dark"])[data-interior-page]
 }
 /* The edge shadow has to read on near-black canvases too (owner: "shadow missing"); light themes get a softer one */
 :root { --side-panel-shadow: -20px 0 48px -12px rgb(0 0 0 / .62), -1px 0 0 rgb(0 0 0 / .35); }
-html:is([data-theme="graphite-light"], [data-theme="report"]) { --side-panel-shadow: -16px 0 40px -14px rgb(15 23 42 / .20); }
+html[data-theme="report"] { --side-panel-shadow: -16px 0 40px -14px rgb(15 23 42 / .20); }
 .side-panel::backdrop { background: rgb(0 0 0 / .24); }
 .side-panel-header {
   position: sticky;

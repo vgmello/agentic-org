@@ -11,7 +11,7 @@ const ALL_SUITE: Array<[string, string]> = [
   ["projects/office-federation/activity", "report"],
   ["projects/agency-v1/insights", "report-dark"],
   ["chat", "classic"],
-  ["projects/agency-v1", "graphite-light"],
+  ["projects/agency-v1", "graphite"],
   ["home", "report-dark"],
 ];
 
@@ -26,7 +26,7 @@ const SWEEP_ROUTES = [
   "preferences",
 ];
 
-const ALL_THEMES = ["ocean", "classic", "report", "report-dark", "graphite", "graphite-light", "cozy"];
+const ALL_THEMES = ["ocean", "classic", "report", "report-dark", "graphite", "cozy"];
 
 /* Page headers read "Title | subtitle": the summary sits on the title line after a 1px divider, centred with the
    title, muted and regular weight, and it wraps rather than truncating (TASK-242) */
@@ -2471,7 +2471,7 @@ async function checkApprovalFacts(page: Page) {
   assert.ok(ratio >= 4.5, `The routing reason reads at 4.5:1 (${ratio.toFixed(2)})`);
 }
 async function checkRouteContrastThemes(page: Page) {
-  for (const theme of ["ocean", "classic", "report", "report-dark", "graphite", "graphite-light", "cozy"]) {
+  for (const theme of ["ocean", "classic", "report", "report-dark", "graphite", "cozy"]) {
     const u = new URL(page.url());
     u.searchParams.set("theme", theme);
     u.hash = "#/chat/agency-v1";

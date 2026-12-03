@@ -274,9 +274,7 @@ code { font-family: var(--font-mono); font-size: var(--fs-xs); background: var(-
 .nav-group-btn:hover .nav-group-title { color: var(--gray-300); }
 .nav-group-btn:hover .nav-fold-btn { background: var(--hover); color: var(--white); }
 html[data-theme="report"] .nav-group-btn:hover .nav-group-title,
-html[data-theme="report"] .nav-group-btn:hover .nav-fold-btn,
-html[data-theme="graphite-light"] .nav-group-btn:hover .nav-group-title,
-html[data-theme="graphite-light"] .nav-group-btn:hover .nav-fold-btn { color: #0B101B; }
+html[data-theme="report"] .nav-group-btn:hover .nav-fold-btn { color: #0B101B; }
 body:not(.nav-collapsed) .nav-org-group[data-folded] > .nav-org-list { display: none; }
 @media (max-width: 959px) and (min-width: 640px) {
   .nav-org-group[data-folded] > .nav-org-list { display: flex; }
