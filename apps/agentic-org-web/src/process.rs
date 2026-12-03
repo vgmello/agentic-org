@@ -517,12 +517,17 @@ fn build_web_config(
 fn spawn_redirect_listeners(
     http_redirect: Option<std::net::TcpListener>,
     legacy_redirect: Option<std::net::TcpListener>,
+    browser_origin: &org_host_control::listen::ListenOrigin,
     http_limits: HttpLimits,
 ) -> io::Result<()> {
+    let target_domain = org_host_control::listen::ListenConfig::local_domain_host(browser_origin)
+        .unwrap_or(org_local_ingress::LOCAL_DOMAIN)
+        .to_owned();
     if let Some(http80) = http_redirect {
         crate::transport::redirect::spawn_redirect_listener(
             http80,
             org_local_ingress::redirect_policy::RedirectListenerKind::Http80,
+            target_domain.clone(),
             http_limits,
         )?;
     }
@@ -531,6 +536,7 @@ fn spawn_redirect_listeners(
         crate::transport::redirect::spawn_redirect_listener(
             legacy,
             org_local_ingress::redirect_policy::RedirectListenerKind::LegacyTier1 { port },
+            target_domain,
             http_limits,
         )?;
     }
@@ -580,7 +586,7 @@ pub fn serve(assets: &Path) -> io::Result<()> {
         config,
         files,
         move || {
-            spawn_redirect_listeners(http_redirect, legacy_redirect, http_limits)?;
+            spawn_redirect_listeners(http_redirect, legacy_redirect, &browser_origin, http_limits)?;
             let backend = SessionApi::from_ports(
                 Arc::clone(&host),
                 offices,
