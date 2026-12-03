@@ -111,8 +111,8 @@ pub use store::open::{
     open_store, open_store_with_adapter, AddPersonOp, ArchiveTeamOp, CreateOrganizationOp,
     CreateTeamOp, DeactivatePersonOp, DirectoryGeneration, DirectorySnapshot, EngineChoice,
     ImportOrganizationOp, MovePersonOp, MoveTeamOp, OfficeEngine, OfficeStanding, OfficeStore,
-    ReadOp, Standing, StoreConfig, StoreOp, StructureOp, TaskGitContext, UpdatePersonOp,
-    UpdateTeamOp, PROJECTION_FILE,
+    ReadOp, ReviewerCheckout, Standing, StoreConfig, StoreOp, StructureOp, TaskGitContext,
+    UpdatePersonOp, UpdateTeamOp, PROJECTION_FILE,
 };
 /// Testkit re-exports of internal store operations and office test harnesses for cross-crate
 /// engine conformance suites (`org-office-sqlite`).

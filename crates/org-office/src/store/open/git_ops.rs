@@ -3,7 +3,9 @@
 
 use std::collections::BTreeSet;
 
+use org_proto::reviews::{ReviewStatus, ReviewTargetKind};
 use org_proto::{ApiError, ErrorCode};
+use org_reviews::{ReviewListQuery, ReviewsRead};
 use org_store::{Actor, Id, Operation, Outcome, Refusal, Sha256, Store, StoreError};
 use serde_json::json;
 
@@ -47,6 +49,16 @@ impl ReadOp for RepositoryResolve {
     }
 }
 
+/// A reviewer's standing to check out the branch under an open code review of the task.
+#[derive(Debug, Clone)]
+pub struct ReviewerCheckout {
+    pub review_key: String,
+    pub repository_id: Option<Id>,
+    pub branch: Option<String>,
+    /// Head commit of the latest review round, when the round pinned one.
+    pub head_oid: Option<String>,
+}
+
 /// Snapshot of everything the office Git service needs to prepare a worktree or push a branch.
 #[derive(Debug, Clone)]
 pub struct TaskGitContext {
@@ -60,6 +72,9 @@ pub struct TaskGitContext {
     pub workspace_owner_team_chain: Vec<Id>,
     /// Whether `caller` belongs to the task's owning, assigned, or project-contributing team.
     pub caller_in_task_team: bool,
+    /// Set when `caller` is an active reviewer of an open code review of this task and is not
+    /// the assignee: the caller then prepares their own worktree of the reviewed branch.
+    pub reviewer_checkout: Option<ReviewerCheckout>,
     pub repositories: Vec<Repository>,
     /// All `integration_branch` names across every project in the organization, plus `main`/`master`.
     pub forbidden_branches: Vec<String>,
@@ -74,7 +89,7 @@ pub struct TaskGitContextRead {
 impl ReadOp for TaskGitContextRead {
     type Out = Result<TaskGitContext, ApiError>;
 
-    fn read<S: TasksRead>(self, read: &S) -> Result<Self::Out, StoreError> {
+    fn read<S: TasksRead + ReviewsRead>(self, read: &S) -> Result<Self::Out, StoreError> {
         let caller = match require_active_employee(read, &self.caller_id, INACTIVE_TASK_ACTOR) {
             Ok(emp) => emp,
             Err(r) => return Ok(Err(decode_api_refusal(&r, "task operation refused"))),
@@ -91,7 +106,9 @@ impl ReadOp for TaskGitContextRead {
             .team_chain(&caller.home_team_id)?
             .unwrap_or_else(|| vec![caller.home_team_id.clone()]);
 
+        let reviewer_checkout = reviewer_checkout_for(read, &task, &caller.id)?;
         let (workspace_owner_id, workspace_owner_team_chain) = match &task.assignee_id {
+            _ if reviewer_checkout.is_some() => (caller.id.clone(), caller_team_chain.clone()),
             Some(assignee_id) => {
                 let assignee = read.employee(assignee_id)?;
                 let chain = match assignee {
@@ -128,10 +145,59 @@ impl ReadOp for TaskGitContextRead {
             workspace_owner_id,
             workspace_owner_team_chain,
             caller_in_task_team,
+            reviewer_checkout,
             repositories,
             forbidden_branches: forbidden.into_iter().collect(),
         }))
     }
+}
+
+/// Finds the newest open code review of `task` on which `caller` is an active reviewer.
+/// The assignee never takes this path: they keep their ordinary task worktree.
+fn reviewer_checkout_for<S: ReviewsRead>(
+    read: &S,
+    task: &TaskRecord,
+    caller: &Id,
+) -> Result<Option<ReviewerCheckout>, StoreError> {
+    if task.assignee_id.as_ref() == Some(caller) {
+        return Ok(None);
+    }
+    let mut reviews = read.list_reviews(&ReviewListQuery {
+        project_id: None,
+        task_id: Some(task.id.clone()),
+        status: None,
+        target_kind: Some(ReviewTargetKind::Code),
+        reviewer_id: Some(caller.clone()),
+        created_by: None,
+    })?;
+    reviews.retain(|r| {
+        matches!(
+            r.status,
+            ReviewStatus::Open | ReviewStatus::ChangesRequested
+        )
+    });
+    reviews.sort_by_key(|r| r.number);
+    for review in reviews.into_iter().rev() {
+        let active = read
+            .review_reviewers(&review.id)?
+            .iter()
+            .any(|rv| &rv.reviewer_id == caller && !rv.removed);
+        if !active {
+            continue;
+        }
+        let head_oid = read
+            .review_rounds(&review.id)?
+            .into_iter()
+            .max_by_key(|r| r.round_number)
+            .and_then(|r| r.head_oid);
+        return Ok(Some(ReviewerCheckout {
+            review_key: review.key(),
+            repository_id: review.repository_id.clone(),
+            branch: review.branch.clone(),
+            head_oid,
+        }));
+    }
+    Ok(None)
 }
 
 /// Records or updates one `(repository_id, branch, integrated_commit)` entry on `task.md`

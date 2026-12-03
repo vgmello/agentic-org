@@ -111,6 +111,10 @@ fn authorize_worktree_prepare(
     ctx: &org_office::TaskGitContext,
 ) -> Result<(), ApiError> {
     let is_owner = member == owner_member_id;
+    // An active reviewer of an open code review prepares their own copy of the reviewed branch.
+    if ctx.reviewer_checkout.is_some() {
+        return Ok(());
+    }
     match &ctx.task.assignee_id {
         Some(assignee) if assignee.as_str() != member && !is_owner => Err(ApiError::new(
             ErrorCode::NotAuthorized,
@@ -259,7 +263,14 @@ pub(super) fn prepare_worktree_locked(
         Ok(reused) => return Ok(reused),
         Err(taken) => taken,
     };
-    let base_commit = resolve_remote_branch_commit(runner, bare_path, base_branch)?;
+    let reviewer = ctx.reviewer_checkout.as_ref();
+    let base_commit = match reviewer {
+        Some(rc) => match resolve_reviewed_commit(runner, bare_path, repo.id.as_str(), rc)? {
+            Ok(oid) => oid,
+            Err(api_err) => return Ok(Err(api_err)),
+        },
+        None => resolve_remote_branch_commit(runner, bare_path, base_branch)?,
+    };
     let branch = choose_unique_task_branch(
         runner,
         bare_path,
@@ -267,7 +278,7 @@ pub(super) fn prepare_worktree_locked(
         &ctx.task.title,
         &taken_branches,
     )?;
-    if !has_local_task_write {
+    if !has_local_task_write && reviewer.is_none() {
         if let Err(err) = check_durable_link_matches_branch(durable_link, &branch) {
             return Ok(Err(err));
         }
@@ -282,7 +293,8 @@ pub(super) fn prepare_worktree_locked(
         &repo.id,
     );
     let created = create_worktree(runner, bare_path, &wt_path, &branch, &base_commit, false)?;
-    if has_local_task_write {
+    // Reviewer copies never touch the task's durable branch record.
+    if has_local_task_write && reviewer.is_none() {
         if let Err(err) = record_branch_or_rollback(svc, args, &created.worktree_path, &branch) {
             return Ok(Err(err));
         }
@@ -321,6 +333,60 @@ pub(super) fn prepare_worktree_locked(
         admin_dir_name: created.admin_dir_name,
         created_new: true,
     }))
+}
+
+/// Resolves the commit under review: the round's pinned head, else the reviewed branch tip.
+fn resolve_reviewed_commit(
+    runner: &GitRunner,
+    bare_path: &Path,
+    repo_id: &str,
+    rc: &org_office::ReviewerCheckout,
+) -> Result<Result<String, ApiError>, GitError> {
+    if rc
+        .repository_id
+        .as_ref()
+        .is_some_and(|r| r.as_str() != repo_id)
+    {
+        return Ok(Err(ApiError::new(
+            ErrorCode::InvalidRequest,
+            "repository is not the one under review",
+        )));
+    }
+    let mut candidates: Vec<String> = Vec::new();
+    if let Some(oid) = &rc.head_oid {
+        candidates.push(oid.clone());
+    }
+    if let Some(branch) = &rc.branch {
+        candidates.push(format!("refs/remotes/origin/{branch}"));
+        candidates.push(format!("refs/heads/{branch}"));
+    }
+    for cand in candidates {
+        if cand.starts_with('-') {
+            continue;
+        }
+        let out = runner.run(
+            Some(bare_path),
+            None,
+            org_git::AllowedProtocol::None,
+            &org_git::GitCredential::None,
+            &[
+                "rev-parse",
+                "--verify",
+                "--quiet",
+                &format!("{cand}^{{commit}}"),
+            ],
+        )?;
+        if out.status == 0 {
+            return Ok(Ok(out.stdout.trim().to_owned()));
+        }
+    }
+    Ok(Err(ApiError::new(
+        ErrorCode::NotFound,
+        format!(
+            "reviewed commit for {} is not available in the repository cache",
+            rc.review_key
+        ),
+    )))
 }
 
 fn record_branch_or_rollback(

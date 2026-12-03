@@ -47,7 +47,8 @@ pub use dod_ops::{
     OrganizationDefaultDodRead, SetOrganizationDefaultDodOp, SetProjectDefaultDodOp,
 };
 pub use git_ops::{
-    RecordTaskRepoBranchOp, RepositoriesList, RepositoryResolve, TaskGitContext, TaskGitContextRead,
+    RecordTaskRepoBranchOp, RepositoriesList, RepositoryResolve, ReviewerCheckout, TaskGitContext,
+    TaskGitContextRead,
 };
 pub(crate) use import_validation::validate_imported_files;
 pub use messaging_ops::{

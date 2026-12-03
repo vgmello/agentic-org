@@ -359,6 +359,87 @@ fn real_office_register_attach_prepare_commit_and_push_end_to_end() {
     assert_eq!(pushed.branch, prepared.worktree.branch);
     assert_eq!(pushed.commit.len(), 40);
 
+    // A non-assignee cannot prepare the assigned task's worktree until they are a reviewer of
+    // an open code review of it; then they get their own worktree at the reviewed commit.
+    let denied = svc.handle_worktree_prepare(
+        &outsider_member_id,
+        WorktreePrepareParams {
+            command_id: uuid(450),
+            task: task_out.task.key.clone(),
+            repository: "core-repo".into(),
+            base_branch: None,
+        },
+    );
+    assert_eq!(denied.unwrap_err().code, ErrorCode::NotAuthorized);
+    office
+        .review_request_with_pin(
+            &owner,
+            org_proto::reviews::ReviewRequestParams {
+                command_id: uuid(451),
+                review_id: uuid(452),
+                target_kind: org_proto::reviews::ReviewTargetKind::Code,
+                title: "Review C7".into(),
+                body_markdown: String::new(),
+                kind_slug: "code-review".into(),
+                category_slug: None,
+                project_id: Some(project_id.clone()),
+                task_id: Some(task_out.task.id.clone()),
+                repository_id: Some(repo_id.clone()),
+                branch: Some(pushed.branch.clone()),
+                target_ref: None,
+                base_oid: None,
+                expected_head_oid: None,
+                independent: false,
+                routing: Some(org_proto::reviews::ReviewRoutingSpec {
+                    mode: org_proto::reviews::RoutingMode::Explicit,
+                    reviewer_ids: vec![outsider_member_id.clone()],
+                    team_id: None,
+                }),
+                session_mode: None,
+                guidance_refs: vec![],
+                criteria: vec![],
+            },
+            Some(org_office::reviews::records::ResolvedCodePin {
+                base_oid: prepared.worktree.base_commit.clone(),
+                head_oid: pushed.commit.clone(),
+            }),
+        )
+        .unwrap()
+        .expect("request review");
+    let review_wt = svc
+        .handle_worktree_prepare(
+            &outsider_member_id,
+            WorktreePrepareParams {
+                command_id: uuid(453),
+                task: task_out.task.key.clone(),
+                repository: "core-repo".into(),
+                base_branch: None,
+            },
+        )
+        .expect("reviewer prepares a worktree of the reviewed branch");
+    assert_eq!(review_wt.worktree.employee_id, outsider_member_id);
+    assert_ne!(
+        review_wt.worktree.worktree_path,
+        prepared.worktree.worktree_path
+    );
+    assert_ne!(review_wt.worktree.branch, prepared.worktree.branch);
+    let head = Command::new("git")
+        .current_dir(&review_wt.worktree.worktree_path)
+        .args(["rev-parse", "HEAD"])
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&head.stdout).trim(), pushed.commit);
+    // The reviewer cannot push the task branch.
+    assert!(svc
+        .handle_git_push(
+            &outsider_member_id,
+            GitPushParams {
+                task: task_out.task.key.clone(),
+                repository: None,
+            },
+        )
+        .is_err());
+
     // Closing the task blocks subsequent push!
     let current_rev = office
         .task_inspect(&task_out.task.key)
