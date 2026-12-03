@@ -228,7 +228,11 @@ pub(super) fn dispatch_next_turn(
             if let Some(carryover) = loop_state.carryover.take() {
                 let mut st = ctx.state.lock().unwrap_or_else(|p| p.into_inner());
                 st.dequeue_turns(carryover.parts.len());
-                let first = carryover.parts.back().map(|p| p.objective.as_str()).unwrap_or("");
+                let first = carryover
+                    .parts
+                    .back()
+                    .map(|p| p.objective.as_str())
+                    .unwrap_or("");
                 if !first.is_empty() {
                     objective = if objective.is_empty() {
                         first.to_owned()
@@ -309,10 +313,10 @@ pub(super) fn dispatch_next_turn(
                 rec.active = true;
             });
             apply_outputs(outs, stdin, ctx, loop_state, session);
-            if let Some(carryover) = carryover {
+            if let Some((digest, progress, last)) = carryover {
                 loop_state
                     .outbox
-                    .push(Pending::CarryoverSent(carryover.digest));
+                    .push(Pending::CarryoverSent(digest, progress, last));
                 flush_outbox(stdin, ctx, loop_state, session);
             }
         }
@@ -334,12 +338,18 @@ pub(super) fn dispatch_next_turn(
                 // The carry-over stays recorded for the next session; the launch's objective,
                 // carried by its last part, runs here as a plain turn.
                 if let Some(mut rest) = loop_state.carryover.take() {
-                    let objective = rest.parts.pop_back().map(|p| p.objective).unwrap_or_default();
+                    let objective = rest
+                        .parts
+                        .pop_back()
+                        .map(|p| p.objective)
+                        .unwrap_or_default();
                     st.dequeue_turns(rest.parts.len());
                     if objective.is_empty() {
                         st.dequeue_turns(1);
                     } else {
-                        loop_state.pending_turns.insert(0, QueuedTurn::text_only(objective));
+                        loop_state
+                            .pending_turns
+                            .insert(0, QueuedTurn::text_only(objective));
                     }
                 }
                 st.last_error = Some(err_msg);

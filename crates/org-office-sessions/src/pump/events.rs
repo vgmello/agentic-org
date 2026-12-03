@@ -118,7 +118,8 @@ pub(super) fn flush_outbox(
                 }
             }
             Pending::CarryoverSent(digest, _, true) => {
-                ctx.store.clear_delivered_carryover(&ctx.employee_id, &digest);
+                ctx.store
+                    .clear_delivered_carryover(&ctx.employee_id, &digest);
             }
             Pending::CarryoverSent(digest, progress, false) => {
                 ctx.store

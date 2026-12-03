@@ -156,7 +156,7 @@ impl SessionStore {
     fn read_progress(&self, employee_id: &str, digest: &str) -> CarryoverProgress {
         let saved = self
             .progress_path(employee_id)
-            .and_then(org_platform::fs::open_nofollow_ro)
+            .and_then(|path| org_platform::fs::open_nofollow_ro(&path))
             .ok()
             .and_then(|file| serde_json::from_reader::<_, ProgressRecord>(file.take(4096)).ok());
         match saved {

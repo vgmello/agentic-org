@@ -12,6 +12,7 @@ const FAKE_CLAUDE: &str = r#"#!/bin/sh
 read init_line
 echo '{"type":"control_response","response":{"subtype":"success","request_id":"host-1","response":{"agents":["ada-carry"],"current_permission_mode":"default","pid":1234,"version":"2.1.311"}}}'
 read user_line
+printf '%s\n' "$user_line" > "$(dirname "$0")/opening.log"
 echo '{"type":"system","subtype":"init","session_id":"00000000-0000-0000-0000-000000000002","permissionMode":"default"}'
 echo '{"type":"result","subtype":"success","is_error":false,"result":"done"}'
 "#;
@@ -46,7 +47,13 @@ impl org_agent_runtime::AgentRuntime for Limited {
         &self,
         spec: &org_agent_runtime::SessionSpec,
         ctx: &org_agent_runtime::LaunchContext,
-    ) -> Result<(org_agent_runtime::LaunchPlan, Box<dyn org_agent_runtime::Session>), org_agent_runtime::PlanError> {
+    ) -> Result<
+        (
+            org_agent_runtime::LaunchPlan,
+            Box<dyn org_agent_runtime::Session>,
+        ),
+        org_agent_runtime::PlanError,
+    > {
         self.0.plan_session(spec, ctx)
     }
     fn plan_take_over(
@@ -204,18 +211,20 @@ fn start(f: &Fixture, text: &str) -> String {
             },
         )
         .expect("session started");
-    let objective = f
-        .manager
-        .store()
-        .read_active_turn(&f.agent)
-        .unwrap()
-        .unwrap()
-        .objective;
     // The pump deletes the carry-over once the opening turn is fully written to the runtime.
     let deadline = Instant::now() + Duration::from_secs(10);
     while f.manager.store().has_carryover(&f.agent) && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(10));
     }
+    // What the runtime was sent as the session's first turn.
+    let opening = f._dirs.0.path().join("opening.log");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !fs::read_to_string(&opening).is_ok_and(|t| t.contains(text)) && Instant::now() < deadline
+    {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let objective = fs::read_to_string(&opening).unwrap_or_default();
+    let _ = fs::remove_file(&opening);
     let _ = f.manager.stop_session(&f.agent, "next");
     objective
 }
@@ -319,12 +328,12 @@ fn a_delivered_carryover_is_cleared_exactly_once_and_a_newer_import_survives() {
         document: document.into(),
     };
     store.write_carryover(&record("first")).unwrap();
-    let (_, delivered) = store.pending_carryover("emp-1").unwrap().unwrap();
+    let (_, delivered, _) = store.pending_carryover("emp-1").unwrap().unwrap();
 
     // An import committed after the start read the record is not cleared by that delivery.
     store.write_carryover(&record("second")).unwrap();
     store.clear_delivered_carryover("emp-1", &delivered);
-    let (kept, second) = store.pending_carryover("emp-1").unwrap().unwrap();
+    let (kept, second, _) = store.pending_carryover("emp-1").unwrap().unwrap();
     assert_eq!(kept.document, "second");
 
     // A delete that fails is never delivered again, and is deleted on the next look.
@@ -401,9 +410,9 @@ fn a_large_carryover_arrives_as_ordered_parts_once_and_resumes_after_a_restart()
         r#"#!/bin/sh
 read init_line
 echo '{{"type":"control_response","response":{{"subtype":"success","request_id":"host-1","response":{{"agents":["ada-carry"],"current_permission_mode":"default","pid":1234,"version":"2.1.311"}}}}}}'
-echo '{{"type":"system","subtype":"init","session_id":"00000000-0000-0000-0000-000000000002","permissionMode":"default"}}'
 while IFS= read -r line; do
-  printf '%s\n' "$line" >> '{}'
+  printf '%s\n' "$line" >> '{0}'
+  echo '{{"type":"system","subtype":"init","session_id":"00000000-0000-0000-0000-000000000002","permissionMode":"default"}}'
   echo '{{"type":"result","subtype":"success","is_error":false,"result":"OK"}}'
 done
 "#,
@@ -413,7 +422,10 @@ done
     let document = |tag: &str| {
         let mut doc = format!("### summary\n{tag}-summary");
         for i in 0..12 {
-            doc.push_str(&format!("\n\n### user\n{tag}-turn-{i:02} {}", "z".repeat(50 * 1024)));
+            doc.push_str(&format!(
+                "\n\n### user\n{tag}-turn-{i:02} {}",
+                "z".repeat(50 * 1024)
+            ));
         }
         doc
     };
@@ -445,7 +457,12 @@ done
             .expect("session started");
         let deadline = Instant::now() + Duration::from_secs(30);
         while !fs::read_to_string(&received).is_ok_and(|t| t.contains(text)) {
-            assert!(Instant::now() < deadline, "{text} never arrived");
+            assert!(
+                Instant::now() < deadline,
+                "{text} never arrived: {:?}",
+                fs::read_to_string(&received)
+                    .map(|t| t.lines().map(|l| l.len()).collect::<Vec<_>>())
+            );
             std::thread::sleep(Duration::from_millis(20));
         }
         let _ = f.manager.stop_session(&f.agent, "next");
@@ -465,14 +482,24 @@ done
     assert!(n >= 5, "{n} turns");
     for (i, turn) in sent.iter().enumerate() {
         assert!(turn.contains(&format!("part {} of {n}", i + 1)), "turn {i}");
-        assert!(turn.len() <= 2 * agy_limit, "turn {i} is {} bytes", turn.len());
+        assert!(
+            turn.len() <= 2 * agy_limit,
+            "turn {i} is {} bytes",
+            turn.len()
+        );
     }
     assert!(sent[0].contains("a-summary"));
-    assert!(sent[..n - 1].iter().all(|t| t.contains("Reply only OK until the last part")));
+    assert!(sent[..n - 1]
+        .iter()
+        .all(|t| t.contains("Reply only OK until the last part")));
     assert!(sent[n - 1].contains("Context complete; continue."));
     assert_eq!(sent.concat().matches("final-instruction-391").count(), 1);
     let order: Vec<usize> = (0..12)
-        .map(|i| sent.iter().position(|t| t.contains(&format!("a-turn-{i:02}"))).unwrap())
+        .map(|i| {
+            sent.iter()
+                .position(|t| t.contains(&format!("a-turn-{i:02}")))
+                .unwrap()
+        })
         .collect();
     assert!(order.windows(2).all(|w| w[0] <= w[1]));
     assert!(!f.manager.store().has_carryover(&f.agent));
@@ -480,13 +507,19 @@ done
     // A restart after two parts: the progress on disk, read by a fresh store, resumes the next.
     let second = document("b");
     let resume_at = second.find("### user\nb-turn-04").unwrap();
-    f.manager.store().write_carryover(&record(second.clone())).unwrap();
+    f.manager
+        .store()
+        .write_carryover(&record(second.clone()))
+        .unwrap();
     let digest = crate::sha256_hex(second.as_bytes());
     crate::recovery::SessionStore::new(f.office.durable_root(), &f.office.info().office_id)
         .advance_carryover(
             &f.agent,
             &digest,
-            crate::recovery::CarryoverProgress { parts: 2, bytes: resume_at as u64 },
+            crate::recovery::CarryoverProgress {
+                parts: 2,
+                bytes: resume_at as u64,
+            },
         );
     run("after-restart");
     let sent = turns();

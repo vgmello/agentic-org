@@ -246,7 +246,11 @@ impl SessionManager {
             .ok()
             .filter(|&at| record.document.is_char_boundary(at))
             .unwrap_or(0);
-        let done = if start == 0 { CarryoverProgress::default() } else { done };
+        let done = if start == 0 {
+            CarryoverProgress::default()
+        } else {
+            done
+        };
         // The frame around a part (with room for long part numbers), the objective and a
         // notice the launch may still prepend.
         let overhead = compose("", u32::MAX, u32::MAX).len() + objective.len() + 2 + 1024;

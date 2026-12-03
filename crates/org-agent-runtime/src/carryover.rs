@@ -209,7 +209,10 @@ mod tests {
             } else {
                 TranscriptEntryKind::AssistantMessage
             };
-            let text = format!("turn-{i:03} {}", "x".repeat(if i == 5 { 300 * 1024 } else { 30 * 1024 }));
+            let text = format!(
+                "turn-{i:03} {}",
+                "x".repeat(if i == 5 { 300 * 1024 } else { 30 * 1024 })
+            );
             base_entry(i.to_string(), i, kind, None, None, Some(text))
         };
         let mut entries = vec![base_entry(
@@ -238,7 +241,9 @@ mod tests {
         // Turns that fit start a part; only the 300 KiB turn is cut mid-turn.
         let mid_turn = parts[1..].iter().filter(|p| !p.starts_with("### ")).count();
         assert_eq!(mid_turn, 2);
-        let order: Vec<usize> = (0..12).map(|i| doc.find(&format!("turn-{i:03}")).unwrap()).collect();
+        let order: Vec<usize> = (0..12)
+            .map(|i| doc.find(&format!("turn-{i:03}")).unwrap())
+            .collect();
         assert!(order.windows(2).all(|w| w[0] < w[1]));
     }
 }
