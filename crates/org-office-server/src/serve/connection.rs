@@ -15,7 +15,7 @@ use super::binding::{is_gone, lookup_live_binding, Lookup};
 use super::dispatch::{answer_and_record, hello_response};
 use super::external::answer_auth;
 use super::held::{CancelOnDrop, Control, Registration};
-use super::messaging::{attach_waiting_messages_hint, handle_msg_wait_request};
+use super::messaging::{attach_waiting_messages_hint, handle_msg_wait_request, note_message_seen};
 use super::shared::{deliver_hint, Shared, Subscriber};
 use super::wire::{bind_error, internal, refuse_revoked, send, snapshot_unavailable_response};
 use super::{host, Context};
@@ -290,6 +290,7 @@ pub(super) fn serve_connection_as(
                 break;
             }
             let mut response = response;
+            note_message_seen(shared, &binding, &request, &response);
             attach_waiting_messages_hint(shared, &binding, &mut bound_waiting, &mut response);
             if !send(&out, request.id, &response, shared.timing) {
                 break;
