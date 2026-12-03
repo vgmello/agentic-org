@@ -931,3 +931,71 @@ fn msg_attach_aborts_staged_uploads_on_downstream_error_and_accounts_for_answer_
         );
     });
 }
+
+/// Answers `msg.read` with one message and `chat.messages` with `chat` (or refuses it).
+struct ReadMock {
+    chat: Option<Value>,
+}
+
+impl OfficeTransport for ReadMock {
+    fn call_method(&mut self, method: &str, _params: Value) -> Result<Value, org_command::Refusal> {
+        match method {
+            "msg.read" => Ok(json!({ "message": {
+                "header": {
+                    "id": M0, "thread_id": M0, "from_member_id": "m1",
+                    "from_display_name": "Owner", "to_member_id": "m2",
+                    "to_display_name": "Probe", "kind": "msg", "priority": "normal",
+                    "urgent": false, "created_at": "2026-12-03T00:00:00.000Z",
+                    "body_bytes": 2, "local_seq": 1, "state": "read"
+                },
+                "body": "hi"
+            }})),
+            "chat.messages" => self.chat.clone().ok_or_else(|| {
+                org_command::Refusal::new(
+                    org_proto::ErrorCode::NotAuthorized,
+                    "not a member",
+                    "ask a member",
+                )
+            }),
+            other => panic!("unexpected {other}"),
+        }
+    }
+}
+
+fn read_with(chat: Option<Value>) -> Value {
+    let mut t = TransportOffice(ReadMock { chat });
+    let args: Vec<String> = ["msg", "read", "--id", M0]
+        .iter()
+        .map(|s| (*s).to_owned())
+        .collect();
+    let out = crate::execute_with_office("agent-os", &args, &mut t);
+    assert_eq!(out.exit_code, 0, "{}", out.stdout);
+    serde_json::from_str(&out.stdout).unwrap()
+}
+
+#[test]
+fn msg_read_returns_the_chat_attachments_and_only_to_a_caller_who_can_read_the_chat() {
+    let file = "0190a5d2-7c3e-7a01-8b2c-3d4e5f6071f1";
+    let chat = json!({ "conversation_id": "c", "messages": [{
+        "id": M0, "conversation_id": "c", "thread_id": M0, "sender_kind": "person",
+        "sender_display_name": "Owner", "kind": "msg", "priority": "normal",
+        "created_at": "2026-12-03T00:00:00.000Z", "origin_sequence": 1,
+        "attachment_count": 1,
+        "attachments": [{
+            "id": file, "filename": "shot.png", "title": "shot.png",
+            "mime_type": "image/png", "byte_count": 9,
+            "uploaded_by_employee_id": "m1", "created_at": "2026-12-03T00:00:00.000Z"
+        }]
+    }]});
+    let env = read_with(Some(chat));
+    let data = &env["data"];
+    assert_eq!(data["attachment_count"], 1, "{env}");
+    assert_eq!(data["attachments"][0]["id"], file);
+    assert_eq!(data["attachments"][0]["mime_type"], "image/png");
+
+    // The office refuses the Chat view: the mailbox read still works and leaks no file.
+    let env = read_with(None);
+    assert_eq!(env["data"]["body"], "hi");
+    assert!(env["data"].get("attachments").is_none(), "{env}");
+    assert!(env["data"].get("attachment_count").is_none(), "{env}");
+}

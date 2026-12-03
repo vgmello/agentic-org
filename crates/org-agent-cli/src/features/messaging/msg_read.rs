@@ -1,8 +1,8 @@
 //! Message reads: inbox, one message, list and waits.
 
 use org_command::{Answer, Refusal, Request};
-use org_proto::attachments::AttachmentMeta;
 use org_proto::ask::{AskStatus, ChatWaitAskResult, MAX_SHORT_HOLD_MS};
+use org_proto::attachments::AttachmentMeta;
 use org_proto::chat::{ChatInboxResult, ChatMessageView, ChatMessagesResult};
 use org_proto::msg::{HeaderPage, MsgReadResult, MsgWaitResult, MAX_WAIT_MS};
 use org_proto::ErrorCode;
@@ -108,7 +108,10 @@ fn chat_attachments<T: OfficeTransport + ?Sized>(
     thread_id: &str,
 ) -> Option<Vec<AttachmentMeta>> {
     let raw = transport
-        .call_method("chat.messages", json!({ "thread_id": thread_id, "limit": 200 }))
+        .call_method(
+            "chat.messages",
+            json!({ "thread_id": thread_id, "limit": 200 }),
+        )
         .ok()?;
     let res: ChatMessagesResult = serde_json::from_value(raw).ok()?;
     res.messages

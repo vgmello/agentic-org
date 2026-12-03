@@ -370,6 +370,25 @@ fn file_upload_list_inspect_fetch_update_round_trip() {
         assert_eq!(mock.calls[1].1["target_id"], PROJ_ID);
         assert_eq!(mock.calls[1].1["limit"], 5);
 
+        // 4b. `--scope message --message <id>` lists one message's files, and misuse is refused.
+        let (out, mock) = run_cli(
+            FileMockTransport::new(Some(EMP_ID)),
+            &["file", "list", "--scope", "message", "--message", ATT_ID],
+        );
+        assert_eq!(out.exit_code, 0, "{}", out.stdout);
+        assert_eq!(mock.calls.len(), 1);
+        assert_eq!(mock.calls[0].1["target_kind"], "message");
+        assert_eq!(mock.calls[0].1["target_id"], ATT_ID);
+        for bad in [
+            &["file", "list", "--scope", "message"][..],
+            &["file", "list", "--scope", "org", "--message", ATT_ID][..],
+            &["file", "list", "--scope", "message", "--message", "nope"][..],
+        ] {
+            let (out, mock) = run_cli(FileMockTransport::new(Some(EMP_ID)), bad);
+            assert_eq!(out.exit_code, 1, "{bad:?}: {}", out.stdout);
+            assert!(mock.calls.is_empty(), "{bad:?}");
+        }
+
         // 5. Inspect by UUIDv7.
         let (out, mock) = run_cli(
             FileMockTransport::new(Some(EMP_ID)),
