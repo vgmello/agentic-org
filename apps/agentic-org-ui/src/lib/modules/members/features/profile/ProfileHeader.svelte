@@ -229,7 +229,7 @@
 							<DropdownMenuItem class="max-[639px]:min-h-11" onSelect={() => onAct('edit')}
 								>Edit…</DropdownMenuItem
 							>
-							{#if p.homeTeam && !isBuiltInAgent(record)}
+							{#if p.homeTeam && p.viewer.isOwner && !isBuiltInAgent(record)}
 								<DropdownMenuItem class="max-[639px]:min-h-11" onSelect={() => onAct('move')}
 									>Move home team…</DropdownMenuItem
 								>
