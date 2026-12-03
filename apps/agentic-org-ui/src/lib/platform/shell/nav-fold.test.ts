@@ -1,14 +1,21 @@
 import { describe, expect, it, vi } from 'vitest';
 
-let navigated: () => void = () => {};
+const { page } = vi.hoisted(() => ({ page: { url: new URL('http://x/settings/processes') } }));
+let onNavigate: (nav: { to: { url: URL } }) => void = () => {};
+vi.mock('$app/state', () => ({ page }));
 vi.mock('$app/navigation', () => ({
-	afterNavigate: (callback: () => void) => {
-		navigated = callback;
+	afterNavigate: (callback: typeof onNavigate) => {
+		onNavigate = callback;
 	}
 }));
+function navigated(path = '/teams') {
+	page.url = new URL(`http://x${path}`);
+	onNavigate({ to: { url: page.url } });
+}
 import { navFold } from './nav-fold.svelte';
 
 function setup(saved: boolean, landed: boolean) {
+	page.url = new URL('http://x/settings/processes');
 	const store = { open: saved, saves: 0, onSection: landed };
 	const fold = navFold(
 		() => store.open,
@@ -76,5 +83,14 @@ describe('navFold', () => {
 		expect(fold.shown).toBe(true);
 		fold.toggle();
 		expect([fold.shown, store.open]).toEqual([false, false]);
+	});
+
+	it('keeps a fold through a query-only change and opens on another section page', () => {
+		const { fold } = setup(true, true);
+		fold.toggle();
+		navigated('/settings/processes?tab=standard');
+		expect(fold.shown).toBe(false);
+		navigated('/teams');
+		expect(fold.shown).toBe(true);
 	});
 });
