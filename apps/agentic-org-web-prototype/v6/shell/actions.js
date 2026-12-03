@@ -20,7 +20,7 @@ import { closeSheet, openAddTeam, openAssign, openConfirmOffboard, openConfirmRe
 import { endNavigationKeys, getNavigationKeys, handleNavigationKeys } from "./keyboard.js";
 import { pageSearchInput, render, route } from "./router.js";
 import { askTessInPanel, clearCompanionHistory, clearReadNotifications, closeCompanion, dismissCompanionContext, handleCompanionEscape, handleCompanionInput, isCompanionModal, markAllNotificationsRead, markNotificationRead, openTessPanel, toggleExpandCompanion, toggleNotificationRead, toggleTessPanel } from "./topbar-utils.js";
-import { applyCozyContrast, applyFontStyle, applyShortcuts, applyTheme, ARCHIVE_AFTER_DAYS_STORE, ASSEMBLY_DIVIDERS_STORE, CHAT_SEND_SHORTCUTS, CHAT_SEND_STORE, COZY_CONTRAST_STORE, INBOX_DIVIDERS_STORE, inTextField, ORG_NAME_STORE, overlayOpen, qs, S, saveNavWorkspace, setOrgName, showOrgName, SR, toggleNavPinned, WORK_ARCHIVED_STORE, WORK_DIVIDERS_STORE, WORK_SUBTASKS_STORE, writeSingleKey } from "../state.js";
+import { applyCozyContrast, applyFontStyle, applyShortcuts, applyTheme, ARCHIVE_AFTER_DAYS_STORE, ASSEMBLY_DIVIDERS_STORE, CHAT_SEND_SHORTCUTS, CHAT_SEND_STORE, COZY_CONTRAST_STORE, INBOX_DIVIDERS_STORE, inTextField, ORG_NAME_STORE, overlayOpen, qs, S, saveNavGroups, saveNavWorkspace, setOrgName, showOrgName, SR, toggleNavPinned, WORK_ARCHIVED_STORE, WORK_DIVIDERS_STORE, WORK_SUBTASKS_STORE, writeSingleKey } from "../state.js";
 import { spotQueue, toast } from "../ui.js";
 
 /* ---------------------------------------------------------------- actions */
@@ -355,7 +355,12 @@ const CLICK_ACTIONS = {
   "work-toggle-ideation": (_e, _t, id) => { S.openIdeation[id] = !S.openIdeation[id]; render(false); },
   "work-cancel-task": (_e, t) => t.closest("dialog").close(),
   run: (_e, _t, id) => { S.openRuns[id] = !S.openRuns[id]; render(false); document.querySelector(`[data-act="run"][data-id="${id}"]`)?.focus(); },
-  "v4-acc": (_e, _t, id) => { S.v4Open[id] = !S.v4Open[id]; render(false); document.querySelector(`[data-act="v4-acc"][data-id="${id}"]`)?.focus(); },
+  "v4-acc": (_e, _t, id) => {
+    S.v4Open[id] = !S.v4Open[id];
+    if (id.startsWith("nav-")) saveNavGroups();
+    render(false);
+    document.querySelector(`[data-act="v4-acc"][data-id="${id}"]`)?.focus();
+  },
   "spot-step": (_e, _t, _id, v) => { const n = spotQueue().length || 1; S.spotIdx = (S.spotIdx + Number(v || 1) + n) % n; S.replying = null; S.confirmDeny = null; render(false); },
   "spot-go": (_e, _t, _id, v) => { S.spotIdx = Number(v || 0); S.replying = null; S.confirmDeny = null; render(false); },
   "hb-ask-chip": (_e, _t, _id, v) => { S.askQ = ""; S.askAns = answerOrgQuestion(v); render(false); document.getElementById("hb-ai-reply")?.scrollIntoView({ block: "nearest" }); },

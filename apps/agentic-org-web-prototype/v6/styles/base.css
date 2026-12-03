@@ -270,7 +270,28 @@ code { font-family: var(--font-mono); font-size: var(--fs-xs); background: var(-
 }
 .nav-fold-btn:hover { background: rgba(186, 222, 255, .08); color: #E2E8F0; }
 .nav-fold-btn .ic { width: 14px; height: 14px; transition: transform .18s ease; }
-.nav-fold-btn[aria-expanded="true"] .ic { transform: rotate(90deg); color: #CBD5E1; }
+.nav-fold-btn[aria-expanded="true"] .ic,
+.nav-group-btn[aria-expanded="true"] .nav-fold-btn .ic { transform: rotate(90deg); color: #CBD5E1; }
+.nav-group-btn {
+  display: flex; align-items: center; justify-content: space-between; gap: 4px;
+  width: 100%; padding: 0; border-radius: 6px; text-align: left;
+}
+.nav-group-btn:hover .nav-group-title { color: var(--gray-300); }
+.nav-group-btn:hover .nav-fold-btn { background: var(--hover); color: var(--white); }
+html[data-theme="report"] .nav-group-btn:hover .nav-group-title,
+html[data-theme="report"] .nav-group-btn:hover .nav-fold-btn,
+html[data-theme="graphite-light"] .nav-group-btn:hover .nav-group-title,
+html[data-theme="graphite-light"] .nav-group-btn:hover .nav-fold-btn { color: #0B101B; }
+body:not(.nav-collapsed) .nav-org-group[data-folded] > .nav-org-list { display: none; }
+@media (max-width: 959px) and (min-width: 640px) {
+  .nav-org-group[data-folded] > .nav-org-list { display: flex; }
+}
+@media (min-width: 960px) and (pointer: fine) {
+  .sidebar { gap: 10px; }
+  body:not(.nav-collapsed) .nav-item { padding-block: 5px; }
+  .nav > ul.nav-scroll { gap: 14px; }
+  .nav-list { margin-top: 4px; }
+}
 
 .nav-sub {
   margin: 3px 0 4px 18px; padding-left: 10px;

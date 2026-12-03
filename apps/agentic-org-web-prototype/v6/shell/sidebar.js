@@ -156,6 +156,7 @@ function renderNav(route) {
   const item = (href, label, icon, cur, extra = "") => `<li><a class="nav-item" href="${href}" title="${esc(label)}" ${cur ? 'aria-current="page"' : ""}>${ic(icon)}<span class="lbl">${esc(label)}</span>${extra}</a></li>`;
   const favs = homeEmpty ? [] : S.favProjs.filter((p) => P[p] && !P[p].archived);
   const favsOpen = S.v4Open["nav-favs"] !== false;
+  const orgOpen = S.v4Open["nav-org"] === true;
   const nav = document.getElementById("nav"); if (!nav) return;
   bindWorkspaceDrag(nav);
   nav.innerHTML = `<ul class="nav-scroll" role="list">
@@ -173,9 +174,14 @@ function renderNav(route) {
       </ul>
     </li>
     ${navFavoritesHtml(favs, r0, r1, homeError, favsOpen)}
-    <li>
-      <div class="nav-label" id="organization-nav-label">Organization</div>
-      <ul class="nav-list" role="list" aria-labelledby="organization-nav-label">
+    <li class="nav-org-group"${orgOpen ? "" : " data-folded"}>
+      <div class="nav-group-hd">
+        <button class="nav-group-btn" type="button" data-act="v4-acc" data-id="nav-org" aria-expanded="${orgOpen}" aria-controls="nav-sub-org" aria-label="${orgOpen ? "Collapse" : "Expand"} organization">
+          <span class="nav-group-title" id="organization-nav-label">Organization</span>
+          <span class="nav-fold-btn" aria-hidden="true">${ic("chev-right")}</span>
+        </button>
+      </div>
+      <ul class="nav-list nav-org-list" id="nav-sub-org" role="list" aria-labelledby="organization-nav-label">
         ${item("#/organization", "Organization", "office", r0 === "organization")}
         ${item("#/teams", "Teams", "user-group", r0 === "teams" || r0 === "members")}
         ${item("#/settings", "Settings", "cog", r0 === "settings" || r0 === "preferences")}
