@@ -43,12 +43,15 @@ const panelHtml = (ops = ALL_CHANNEL_OPS) =>
 	}).body;
 
 describe('channel controls follow what the chat API can perform', () => {
-	it('the HTTP API supports none of the four channel edits', () => {
+	it('the HTTP API supports none of the channel edits, pin, hand back or invitation request', () => {
 		expect(channelOps(httpApi)).toEqual({
 			rename: false,
 			archive: false,
 			addMember: false,
-			removeMember: false
+			removeMember: false,
+			pin: false,
+			handBack: false,
+			requestInvitation: false
 		});
 		expect(httpApi.supports('channel.join')).toBe(true);
 	});
