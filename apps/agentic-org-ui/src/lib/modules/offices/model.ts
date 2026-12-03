@@ -13,7 +13,7 @@ import type {
 const THIS_COMPUTER = 'This computer';
 
 export const isHq = (o: OfficeInfo) => o.role === 'hq';
-// On this Mac: it has a local endpoint (the host label is the fallback).
+// On this computer: it has a local endpoint (the host label is the fallback).
 export const isHere = (o: Pick<OfficeInfo, 'host' | 'endpoint'>) =>
 	!!o.endpoint || o.host === THIS_COMPUTER;
 
@@ -65,7 +65,7 @@ export function displayStatus(
 	// A host whose hello doesn't list `office.status_changed` is not live: what it reported is not trusted (spec rev 9).
 	if (check === 'up' && capabilities && !capabilities.includes('office.status_changed'))
 		return 'status_unknown';
-	// An office on this Mac never reads Offline, only Stopped (spec §3.1); the connected office is always on this Mac.
+	// An office on this computer never reads Offline, only Stopped (spec §3.1); the connected office is always on this computer.
 	if (check === 'up')
 		return reported === 'offline'
 			? 'unavailable'
@@ -113,7 +113,7 @@ export function statusInfo(status: DisplayStatus | undefined): {
 
 /**
  * The organization's offices after a status update from the host. The full list replaces what was known (the host
- * lists every organization on this Mac, so only this one's offices are kept); one office's record replaces its
+ * lists every organization on this computer, so only this one's offices are kept); one office's record replaces its
  * older one, or joins the list when it is new to this organization. Another organization's office changes nothing.
  */
 export function applyStatusUpdate(
@@ -134,7 +134,7 @@ const byName = (a: OfficeInfo, b: OfficeInfo) =>
 	a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
 
 /**
- * The list order (OFC-1): HQ, then this Mac's other offices, then the rest, each A–Z, then
+ * The list order (OFC-1): HQ, then this computer's other offices, then the rest, each A–Z, then
  * invitations (offices that haven't joined yet).
  */
 export function orderOffices(offices: OfficeInfo[]): OfficeInfo[] {
@@ -221,7 +221,7 @@ const REASON_COPY: Record<Exclude<OfficeStatusReason, 'unsupported_version'>, st
 	crashed: 'It stopped unexpectedly',
 	start_timeout: "It didn't start in time",
 	restarts_exhausted: "It kept stopping, so it won't restart on its own",
-	storage_error: "It can't read or write its data on this Mac",
+	storage_error: "It can't read or write its data on this computer",
 	in_use: 'Its data is still in use by another Agentic Org process',
 	stopped_by_owner: 'You stopped it',
 	invalid_request: "It couldn't start because of an internal error",

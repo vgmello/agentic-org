@@ -8,7 +8,7 @@
 	import ExternalLink from '@lucide/svelte/icons/external-link';
 	import SectionHead from '$lib/components/SectionHead.svelte';
 	import { deriveTriageItems, executeDecisionAction, type TriageItem } from '$lib/modules/inbox';
-	import { useShellData } from '$lib/platform/workspace/shell-data-context';
+	import { maybeShellData } from '$lib/platform/workspace/shell-data-context';
 	import { toAppError } from '$lib/proto';
 
 	let {
@@ -19,12 +19,7 @@
 		projectId: string;
 	} = $props();
 
-	let shellData: ReturnType<typeof useShellData> | undefined;
-	try {
-		shellData = useShellData();
-	} catch {
-		shellData = undefined;
-	}
+	const shellData = maybeShellData();
 
 	let selectedId = $state<string | undefined>(undefined);
 	let busyId = $state<string | undefined>(undefined);
