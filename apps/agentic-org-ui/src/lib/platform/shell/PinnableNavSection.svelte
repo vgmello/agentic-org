@@ -6,7 +6,7 @@
   collapsed and 200%-text icon-rail modes.
 -->
 <script lang="ts" generics="TId extends string">
-	import { tick } from 'svelte';
+	import { tick, untrack } from 'svelte';
 	import { resolve } from '$app/paths';
 	import { Tooltip, mergeProps } from 'bits-ui';
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';
@@ -58,6 +58,25 @@
 	const moreItems = $derived(
 		config.allIds.filter((id) => !pinnedIds.includes(id)).map((id) => config.meta[id])
 	);
+	/**
+	 * Landing on a page of a foldable section opens it for this visit only: nothing is saved until the person
+	 * toggles it. A toggle afterwards decides from what is shown.
+	 */
+	let visitOpen = $state<boolean | null>(
+		untrack(() =>
+			foldable && config.allIds.some((id) => isItemActive(config.meta[id])) ? true : null
+		)
+	);
+	const shownOpen = $derived(visitOpen ?? open);
+
+	function toggleFold(event: MouseEvent) {
+		// WebKit doesn't focus a button on click; keep focus on it as the section folds.
+		(event.currentTarget as HTMLElement).focus();
+		const wanted = !shownOpen;
+		visitOpen = null;
+		if (wanted !== open) onToggleOpen?.();
+	}
+
 	const anyMoreActive = $derived(moreItems.some((item) => isItemActive(item)));
 	const moreOpen = $derived(moreUserOpen ?? anyMoreActive);
 
@@ -184,11 +203,11 @@
 		{#if foldable}
 			<button
 				type="button"
-				onclick={onToggleOpen}
-				aria-expanded={open}
+				onclick={toggleFold}
+				aria-expanded={shownOpen}
 				aria-controls={bodyId}
-				aria-label="{open ? 'Collapse' : 'Expand'} {config.sectionLabel.toLowerCase()}"
-				title="{open ? 'Collapse' : 'Expand'} {config.sectionLabel}"
+				aria-label="{shownOpen ? 'Collapse' : 'Expand'} {config.sectionLabel.toLowerCase()}"
+				title="{shownOpen ? 'Collapse' : 'Expand'} {config.sectionLabel}"
 				data-testid="{config.sectionTestId}-toggle"
 				class="exec-nav-label exec-nav-fold flex w-full items-center justify-between rounded-md px-2.5 pb-1.5 text-left"
 			>
@@ -196,7 +215,7 @@
 				<ChevronRight
 					class={[
 						'size-3.5 shrink-0 transition-transform duration-150 motion-reduce:transition-none',
-						open && 'rotate-90'
+						shownOpen && 'rotate-90'
 					]}
 					aria-hidden="true"
 				/>
@@ -206,7 +225,7 @@
 		{/if}
 	{/if}
 	<p class="sr-only" aria-live="polite" aria-atomic="true">{liveAnnouncement}</p>
-	<div id={bodyId} hidden={foldable && !collapsed && !open}>
+	<div id={bodyId} hidden={foldable && !collapsed && !shownOpen}>
 		<ul
 			bind:this={navListEl}
 			class={['flex flex-col', collapsed ? 'items-center gap-1' : 'gap-0.5']}

@@ -324,12 +324,12 @@ describe('ui preferences and 7-theme selection', () => {
 		expect(stored.orgNav).toEqual(['settings', 'processes']);
 	});
 
-	it('persists the Organization nav fold state, open by default', () => {
-		expect(resolveInitialPreferences().orgNavOpen).toBe(true);
+	it('persists the Organization nav fold state, folded by default', () => {
+		expect(resolveInitialPreferences().orgNavOpen).toBe(false);
 		const closed = resolveInitialPreferences({
-			storage: memoryStorage({ [STORAGE_KEYS.orgNavOpen]: '0' })
+			storage: memoryStorage({ [STORAGE_KEYS.orgNavOpen]: '1' })
 		});
-		expect(closed.orgNavOpen).toBe(false);
+		expect(closed.orgNavOpen).toBe(true);
 		const before = uiPrefs.orgNavOpen;
 		uiPrefs.toggleOrgNavOpen();
 		expect(uiPrefs.orgNavOpen).toBe(!before);

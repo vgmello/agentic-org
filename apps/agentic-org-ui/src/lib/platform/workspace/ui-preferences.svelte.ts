@@ -246,7 +246,7 @@ export function resolveInitialPreferences({
 			storedArchiveDays !== null ? normalizeArchiveAfterDays(storedArchiveDays) : 10,
 		workspaceNav,
 		orgNav,
-		orgNavOpen: storedOrgNavOpen !== '0'
+		orgNavOpen: storedOrgNavOpen === '1'
 	};
 }
 
@@ -295,7 +295,7 @@ class UiPreferencesStore {
 	archiveAfterDays = $state<ArchiveAfterDays>(10);
 	workspaceNav = $state<WorkspaceNavId[]>([...DEFAULT_PINNED_WORKSPACE_NAV]);
 	orgNav = $state<OrgNavId[]>([...DEFAULT_PINNED_ORG_NAV]);
-	orgNavOpen = $state(true);
+	orgNavOpen = $state(false);
 	#hydrated = false;
 
 	hydrate(search = typeof window !== 'undefined' ? window.location.search : ''): void {
