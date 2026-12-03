@@ -31,6 +31,7 @@
 	} from '$lib/components/classes';
 	import { workItemsApi } from '../../api';
 	import { workItemOps } from '../../ops';
+	import { RequestActionState } from './request-action.svelte';
 	import { PRIORITY_WORD, STATUS_WORD, linkText, taskHref, when } from '../../present';
 	import type { DraftTask, RequestDetails, TaskDetail } from '../../types';
 
@@ -59,8 +60,7 @@
 	let approveOpId = $state('');
 
 	// Ask for changes / Decline / Merge modals (RQS-12)
-	// Loaded on demand: the gateway API offers neither action, so production never fetches the dialog.
-	let action = $state<'changes' | 'merge'>();
+	const requestAction = new RequestActionState();
 	let declineOpen = $state(false);
 	let declineReason = $state('');
 	let actionBusy = $state(false);
@@ -240,7 +240,7 @@
 							variant="outline"
 							size="sm"
 							class={mobileButton}
-							onclick={() => (action = 'changes')}
+							onclick={() => requestAction.open('changes')}
 						>
 							Ask for changes…
 						</Button>{/if}
@@ -250,7 +250,7 @@
 						variant="outline"
 						size="sm"
 						class={mobileButton}
-						onclick={() => (action = 'merge')}
+						onclick={() => requestAction.open('merge')}
 					>
 						Merge into…
 					</Button>{/if}
@@ -264,6 +264,9 @@
 					Decline…
 				</Button>
 			</div>
+			{#if requestAction.loadError}
+				<p class={errorClass} role="alert">{requestAction.loadError}</p>
+			{/if}
 		{/if}
 	</div>
 
@@ -438,17 +441,15 @@
 	</DialogContent>
 </Dialog>
 
-{#if action}
-	{#await import('./RequestActionDialog.svelte') then { default: RequestActionDialog }}
-		<RequestActionDialog
-			kind={action}
-			{organizationId}
-			{task}
-			{stale}
-			{onchanged}
-			onclose={() => (action = undefined)}
-		/>
-	{/await}
+{#if requestAction.action && requestAction.dialog}
+	<requestAction.dialog
+		kind={requestAction.action}
+		{organizationId}
+		{task}
+		{stale}
+		{onchanged}
+		onclose={requestAction.close}
+	/>
 {/if}
 
 <!-- Decline request modal -->

@@ -39,6 +39,7 @@
 
 	const uid = $props.id();
 	const merge = $derived(kind === 'merge');
+	let open = $state(true);
 	let value = $state('');
 	let busy = $state(false);
 	let error = $state<string | undefined>();
@@ -77,7 +78,8 @@
 	}
 </script>
 
-<Dialog open onOpenChange={(n) => !n && !busy && onclose()}>
+<!-- Close requests while busy are ignored; any other close unmounts the dialog through the parent. -->
+<Dialog bind:open onOpenChange={(n) => (n || busy ? (open = true) : onclose())}>
 	<DialogContent class="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-md">
 		<DialogHeader>
 			<DialogTitle
