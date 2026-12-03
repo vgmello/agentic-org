@@ -145,7 +145,7 @@ fn start(f: &Fixture, text: &str) -> String {
         .unwrap()
         .unwrap()
         .objective;
-    wait_for_reply(&f.manager, &f.owner, &f.agent);
+    let _ = f.manager.stop_session(&f.agent, "next");
     objective
 }
 
@@ -179,7 +179,6 @@ fn imported_conversation_opens_the_next_fresh_session_once_and_only_managers_imp
 
     let second = start(&f, "again");
     assert!(!second.contains("ship carry-over"), "{second}");
-    let _ = f.manager.stop_session(&f.agent, "done");
 }
 
 #[test]
