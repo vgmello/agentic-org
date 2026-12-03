@@ -3,7 +3,7 @@
 //! ([`attach`]).
 
 mod attach;
-mod context;
+pub(crate) mod context;
 mod inspect;
 mod resume;
 mod skills;

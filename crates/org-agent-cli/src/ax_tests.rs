@@ -628,6 +628,41 @@ fn task_view(n: u64) -> Value {
 }
 
 #[test]
+fn task_list_assignee_resolves_a_handle_or_me_to_the_assignee_id() {
+    let id = "0193a5c0-0000-7000-8000-000000000003";
+    let tasks: Vec<Value> = (0..2).map(task_view).collect();
+    let rows = |line: &[&str]| {
+        let mut office = Office::with(&[
+            ("tasks.list", json!({"tasks": tasks, "total": 2})),
+            (
+                "who",
+                json!({"members": [{"id": id, "name": "A", "handle": "vega", "kind": "agent", "presence": "busy", "teams": []}]}),
+            ),
+            (
+                "auth.whoami",
+                json!({"member_id": id, "office_id": "0193a5c0-0000-7000-8000-000000000001", "mode": "managed"}),
+            ),
+        ]);
+        let (code, envelope) = run(&mut office, line);
+        assert_eq!(code, 0, "{line:?}: {envelope}");
+        assert_eq!(sent(&office, "tasks.list")["assignee_id"], id, "{line:?}");
+        envelope["data"].clone()
+    };
+    let by_id = rows(&["task", "list", "--assignee-id", id]);
+    assert_eq!(by_id.as_array().map(Vec::len), Some(2));
+    assert_eq!(rows(&["task", "list", "--assignee", "@vega"]), by_id);
+    assert_eq!(rows(&["task", "list", "--assignee", "me"]), by_id);
+    let mut office = Office::with(&[]);
+    let line = ["task", "list", "--assignee", "me", "--assignee-id", id];
+    let (code, envelope) = run(&mut office, &line);
+    assert_eq!(
+        (code, envelope["error"]["code"].clone()),
+        (1, json!("invalid_request"))
+    );
+    assert!(office.0.calls.is_empty());
+}
+
+#[test]
 fn task_list_pages_on_the_office_and_sends_every_filter() {
     let reply = json!({"tasks": [], "total": 45});
     let mut office = Office::with(&[("tasks.list", reply.clone())]);

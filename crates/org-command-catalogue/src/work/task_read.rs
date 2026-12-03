@@ -25,6 +25,11 @@ const TASK_LIST_INPUT: &[Field] = &[
         "Filter by assigned team UUIDv7",
     ),
     Field::optional("assignee_id", Type::String, "Filter by assignee UUIDv7"),
+    Field::optional(
+        "assignee",
+        Type::String,
+        "Filter by assignee: an @handle, member ID or `me`",
+    ),
     Field::optional("project_id", Type::String, "Filter by project UUIDv7"),
     Field::optional(
         "labels",

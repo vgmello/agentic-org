@@ -185,7 +185,7 @@ fn caller_card_and_mode<T: OfficeTransport + ?Sized>(
 /// Resolves the caller's member ID and session mode. A workspace binding already knows both
 /// locally; otherwise `auth.whoami` tells both (falling back to `member.session_inspect` only on
 /// an older office that refuses `auth.whoami` with `Unsupported` or `NotBound`).
-fn resolve_caller<T: OfficeTransport + ?Sized>(
+pub(crate) fn resolve_caller<T: OfficeTransport + ?Sized>(
     transport: &mut T,
 ) -> Result<(String, SessionMode), Refusal> {
     if let (Some(member), Some(mode)) = (transport.caller_member_id(), transport.session_mode()) {

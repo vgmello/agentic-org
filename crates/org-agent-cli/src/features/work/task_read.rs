@@ -12,8 +12,10 @@ use org_proto::{parse_rfc3339_ms, Call, ErrorCode};
 use serde_json::{json, Map, Value};
 
 use super::{task_to_row, unreadable};
+use crate::features::session::context::resolve_caller;
+use crate::runtime::card::who as cards;
 use crate::runtime::domain::CommandCue;
-use crate::runtime::input::{is_set, opt_str_list, opt_string, require_str};
+use crate::runtime::input::{is_set, opt_str, opt_str_list, opt_string, require_str};
 use crate::runtime::transport::{paginate, parse_cursor, OfficeTransport};
 
 /// `Use when:` guidance of each `task` command here.
@@ -189,10 +191,35 @@ fn parse_blocking_filters(
     Ok((ready, dependency_blocked))
 }
 
+/// The member ID of `--assignee`: `me` is the caller, anything else goes through the directory
+/// (`who`), the resolver `msg send --to` uses.
+fn resolve_assignee<T: OfficeTransport + ?Sized>(
+    transport: &mut T,
+    who: &str,
+) -> Result<String, Refusal> {
+    if who == "me" {
+        return Ok(resolve_caller(transport)?.0);
+    }
+    cards(transport, json!({ "member": who }))?
+        .into_iter()
+        .next()
+        .map(|card| card.id)
+        .ok_or_else(|| {
+            invalid(
+                format!("--assignee `{who}` names no member."),
+                "Use an @handle from `agent-os directory list`, or `me`.",
+            )
+        })
+}
+
 /// The office's `tasks.list` parameters for one page: filters that contradict each other are
 /// refused here, before anything is sent. Defaults to `status_scope = open` unless `--status`,
 /// `--all`, or `--status-scope` is given (`TASK-105`).
-fn list_params(request: &Request, offset: usize) -> Result<TasksListParams, Refusal> {
+fn list_params<T: OfficeTransport + ?Sized>(
+    transport: &mut T,
+    request: &Request,
+    offset: usize,
+) -> Result<TasksListParams, Refusal> {
     let i = &request.input;
     let StatusScopeFilter {
         status,
@@ -203,12 +230,24 @@ fn list_params(request: &Request, offset: usize) -> Result<TasksListParams, Refu
     let (ready, dependency_blocked) =
         parse_blocking_filters(i, status, status_scope, done_since.is_some())?;
     let unassigned = is_set(i, "unassigned");
-    if unassigned && i.contains_key("assignee_id") {
+    let by_id = i.contains_key("assignee_id");
+    let by_name = i.contains_key("assignee");
+    if by_id && by_name {
         return Err(invalid(
-            "--unassigned and --assignee-id cannot be given together.",
-            "Use --unassigned for tasks nobody is assigned to, or --assignee-id for one employee's.",
+            "--assignee and --assignee-id cannot be given together.",
+            "Pass one of them: --assignee takes an @handle or `me`, --assignee-id a UUID.",
         ));
     }
+    if unassigned && (by_id || by_name) {
+        return Err(invalid(
+            "--unassigned and --assignee/--assignee-id cannot be given together.",
+            "Use --unassigned for tasks nobody is assigned to, or --assignee for one employee's.",
+        ));
+    }
+    let assignee_id = match opt_str(i, "assignee") {
+        Some(who) => Some(resolve_assignee(transport, who)?),
+        None => opt_string(i, "assignee_id"),
+    };
     let count = is_set(i, "count");
     if count && request.cursor.is_some() {
         return Err(invalid(
@@ -226,7 +265,7 @@ fn list_params(request: &Request, offset: usize) -> Result<TasksListParams, Refu
         status,
         team_id: opt_string(i, "team_id"),
         assigned_team_id: opt_string(i, "assigned_team_id"),
-        assignee_id: opt_string(i, "assignee_id"),
+        assignee_id,
         project_id: opt_string(i, "project_id"),
         labels: opt_str_list(i, "labels").unwrap_or_default(),
         label_match: label_match(i)?,
@@ -251,7 +290,7 @@ pub(super) fn read_task_list<T: OfficeTransport + ?Sized>(
     request: &Request,
 ) -> Result<Answer, Refusal> {
     let offset = parse_cursor(request.cursor.as_deref())?;
-    let params = list_params(request, offset)?;
+    let params = list_params(transport, request, offset)?;
     let raw = transport.call_method(TasksList::METHOD, json!(params))?;
     let res: TasksListResult = serde_json::from_value(raw).map_err(unreadable)?;
     let limit = params.limit.unwrap_or(0) as usize;
