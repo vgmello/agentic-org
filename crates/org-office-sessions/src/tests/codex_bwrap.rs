@@ -399,6 +399,7 @@ fn task333_93_bwrap_pruning_canonicalizes_symlinked_ancestors_without_following_
     let real_run = base.join("real-run");
     let linked_var_run = base.join("linked-var-run");
     fs::create_dir_all(real_run.join("dbus")).unwrap();
+    fs::create_dir_all(real_run.join("dbus-dir")).unwrap();
     let real_docker = real_run.join("docker.sock");
     let real_dbus = real_run.join("dbus/system_bus_socket");
     fs::write(&real_docker, b"").unwrap();
@@ -421,7 +422,8 @@ fn task333_93_bwrap_pruning_canonicalizes_symlinked_ancestors_without_following_
     )
     .unwrap();
     let linked_dbus_dir_glob =
-        PathPattern::try_from(format!("{}/dbus/**", linked_var_run.display()).as_str()).unwrap();
+        PathPattern::try_from(format!("{}/dbus-dir/**", linked_var_run.display()).as_str())
+            .unwrap();
     let linked_leaf_pat =
         PathPattern::try_from(linked_ancestor_leaf_link.to_str().unwrap()).unwrap();
 
@@ -474,7 +476,7 @@ fn task333_93_bwrap_pruning_canonicalizes_symlinked_ancestors_without_following_
 
     let real_docker_str = real_docker.display().to_string();
     let real_dbus_str = real_dbus.display().to_string();
-    let real_dbus_dir_str = real_run.join("dbus").display().to_string();
+    let real_dbus_dir_str = real_run.join("dbus-dir").display().to_string();
     let real_leaf_str = leaf_link.display().to_string();
     assert_eq!(
         spec.sandbox
@@ -569,4 +571,157 @@ fn task333_93_bwrap_pruning_canonicalizes_symlinked_ancestors_without_following_
     assert!(fs_arg.contains(&format!("\"{real_leaf_str}\"=\"none\"")));
     assert!(!fs_arg.contains("linked-var-run"));
     assert!(!fs_arg.contains("does-not-exist-target"));
+}
+
+#[test]
+fn task333_94_bwrap_pruning_collapses_strict_descendants_of_real_denied_dirs() {
+    let fx = CodexBwrapFixture::new();
+    let base = fx.home.parent().unwrap();
+
+    // Real directories with nested children matching EU production collisions:
+    // `.gemini` -> `.gemini/antigravity-cli/antigravity-oauth-token`,
+    // `.codex` -> `.codex/auth.json`,
+    // `offices` -> `offices/o1` -> `offices/o1/git-credentials`.
+    let dot_gemini = base.join(".gemini");
+    let agy_token = dot_gemini.join("antigravity-cli/antigravity-oauth-token");
+    fs::create_dir_all(agy_token.parent().unwrap()).unwrap();
+    fs::write(&agy_token, b"tok").unwrap();
+
+    let dot_gemini_other = base.join(".gemini-other");
+    let sibling_secret = dot_gemini_other.join("secret");
+    fs::create_dir_all(&dot_gemini_other).unwrap();
+    fs::write(&sibling_secret, b"sib").unwrap();
+
+    let dot_codex = base.join(".codex");
+    let codex_auth = dot_codex.join("auth.json");
+    fs::create_dir_all(&dot_codex).unwrap();
+    fs::write(&codex_auth, b"{}").unwrap();
+
+    let offices = base.join("offices");
+    let office_one = offices.join("o1");
+    let git_creds = office_one.join("git-credentials");
+    fs::create_dir_all(&git_creds).unwrap();
+
+    // Writable-protected dir with nested file, plus a deny_write descendant under a deny_read dir.
+    let ro_dir = base.join("ro-dir");
+    let ro_nested = ro_dir.join("sub/hooks");
+    fs::create_dir_all(ro_nested.parent().unwrap()).unwrap();
+    fs::write(&ro_nested, b"").unwrap();
+    let dw_under_dr = dot_gemini.join("settings.json");
+    fs::write(&dw_under_dr, b"{}").unwrap();
+
+    // Symlinked directory must NOT be treated as a real ancestor directory covering descendants.
+    let target_dir = base.join("sym-target");
+    let target_file = target_dir.join("secret.txt");
+    fs::create_dir_all(&target_dir).unwrap();
+    fs::write(&target_file, b"s").unwrap();
+    let sym_dir = base.join("sym-dir");
+    org_platform::fs::create_symlink(&target_dir, &sym_dir).unwrap();
+    let via_sym_file = sym_dir.join("secret.txt");
+
+    let pat = |s: &str| PathPattern::try_from(s).unwrap();
+    let mut spec = fx.spec(
+        "codex",
+        true,
+        PermissionMode::AcceptEdits,
+        vec![
+            cap_any(ToolCapability::Edit),
+            cap_any(ToolCapability::Shell),
+        ],
+        vec![
+            Rule {
+                tool: RuleTool::try_from("*").unwrap(),
+                scope: RuleScope::Path(pat(&format!("{}/**", dot_gemini.display()))),
+            },
+            Rule {
+                tool: RuleTool::try_from("*").unwrap(),
+                scope: RuleScope::Path(pat(agy_token.to_str().unwrap())),
+            },
+        ],
+    );
+    spec.sandbox.deny_read.extend([
+        pat(&format!("{}/**", dot_gemini.display())),
+        pat(agy_token.to_str().unwrap()),
+        pat(sibling_secret.to_str().unwrap()),
+        pat(&format!("{}/**", dot_codex.display())),
+        pat(codex_auth.to_str().unwrap()),
+        pat(&format!("{}/**", offices.display())),
+        pat(&format!("{}/**", office_one.display())),
+        pat(&format!("{}/**", git_creds.display())),
+        pat(sym_dir.to_str().unwrap()),
+        pat(via_sym_file.to_str().unwrap()),
+    ]);
+    spec.sandbox.deny_write.extend([
+        pat(&format!("{}/**", ro_dir.display())),
+        pat(ro_nested.to_str().unwrap()),
+        pat(dw_under_dr.to_str().unwrap()),
+    ]);
+
+    let codex = org_agent_runtime_codex::CodexRuntime::new();
+    let plan = SandboxPlan::linux_bwrap(BTreeSet::new())
+        .with_narrow_policy_on_prune(!codex.host_profile().keeps_allow_on_mount_mask_prune);
+    LocalOsSandbox.adapt_session_spec(&plan, &mut spec);
+
+    let dr: Vec<&str> = spec
+        .sandbox
+        .deny_read
+        .iter()
+        .map(PathPattern::as_str)
+        .collect();
+    let dw: Vec<&str> = spec
+        .sandbox
+        .deny_write
+        .iter()
+        .map(PathPattern::as_str)
+        .collect();
+
+    // Real ancestors stay; strict concrete descendants are collapsed out of sandbox mounts.
+    assert!(dr.contains(&dot_gemini.to_str().unwrap()), "{dr:?}");
+    assert!(!dr.contains(&agy_token.to_str().unwrap()), "{dr:?}");
+    assert!(dr.contains(&dot_codex.to_str().unwrap()), "{dr:?}");
+    assert!(!dr.contains(&codex_auth.to_str().unwrap()), "{dr:?}");
+    assert!(dr.contains(&offices.to_str().unwrap()), "{dr:?}");
+    assert!(!dr.contains(&office_one.to_str().unwrap()), "{dr:?}");
+    assert!(!dr.contains(&git_creds.to_str().unwrap()), "{dr:?}");
+
+    // Sibling prefix dir is never collapsed.
+    assert!(dr.contains(&sibling_secret.to_str().unwrap()), "{dr:?}");
+
+    // Symlinked dir stays as a symlink entry and does NOT collapse child resolved into target_dir.
+    assert!(dr.contains(&sym_dir.to_str().unwrap()), "{dr:?}");
+    assert!(dr.contains(&target_file.to_str().unwrap()), "{dr:?}");
+
+    // deny_write collapses descendants under both deny_write real dirs and deny_read real dirs.
+    assert!(dw.contains(&ro_dir.to_str().unwrap()), "{dw:?}");
+    assert!(!dw.contains(&ro_nested.to_str().unwrap()), "{dw:?}");
+    assert!(!dw.contains(&dw_under_dr.to_str().unwrap()), "{dw:?}");
+
+    // policy.deny also collapses covered descendants (same/wildcard tool) while keeping the
+    // covering real ancestor directory so Codex never re-injects collapsed descendants.
+    assert!(spec.policy.deny.iter().any(
+        |r| matches!(&r.scope, RuleScope::Path(p) if p.as_str() == dot_gemini.to_str().unwrap())
+    ));
+    assert!(!spec.policy.deny.iter().any(
+        |r| matches!(&r.scope, RuleScope::Path(p) if p.as_str() == agy_token.to_str().unwrap())
+    ));
+
+    // Codex plan_session emits only top-level masks, never descendant mounts under masked dirs
+    // (including when ctx.config_dir itself is denied as a whole directory).
+    let mut ctx = fx.codex_ctx();
+    ctx.config_dir =
+        Some(org_agent_runtime::SpecPath::try_from(dot_codex.to_str().unwrap()).unwrap());
+    let (launch, _) = codex.plan_session(&spec, &ctx).unwrap();
+    let fs_arg = launch
+        .args
+        .iter()
+        .find(|a| a.starts_with("permissions.office.filesystem="))
+        .expect("office filesystem profile arg");
+    assert!(fs_arg.contains(&format!("\"{}\"=\"none\"", dot_gemini.display())));
+    assert!(!fs_arg.contains("antigravity-oauth-token"));
+    assert!(!fs_arg.contains("auth.json"));
+    assert!(!fs_arg.contains("git-credentials"));
+    assert!(!fs_arg.contains("settings.json"));
+    assert!(fs_arg.contains(&format!("\"{}\"=\"none\"", sibling_secret.display())));
+    assert!(fs_arg.contains(&format!("\"{}\"=\"read\"", ro_dir.display())));
+    assert!(!fs_arg.contains("sub/hooks"));
 }
