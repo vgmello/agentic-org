@@ -530,27 +530,32 @@ fn task333_93_bwrap_pruning_canonicalizes_symlinked_ancestors_without_following_
         spec.sandbox.deny_read
     );
 
-    // Ancestor-only normalization on `policy.deny` must still return `modified = true` so
-    // Claude's `narrow_policy` guard narrows allowlist/AcceptEdits fail-closed.
-    let mut claude_only_ancestor = SandboxSpec {
-        enabled: true,
-        writable_roots: Vec::new(),
-        deny_write: Vec::new(),
-        deny_read: Vec::new(),
-        allowed_unix_sockets: Vec::new(),
-    };
-    let mut claude_policy = PermissionPolicy {
-        version: 1,
-        allow: vec![cap_any(ToolCapability::Read)],
-        deny: vec![Rule {
-            tool: RuleTool::try_from("*").unwrap(),
-            scope: RuleScope::Path(linked_docker_pat),
-        }],
-    };
-    assert!(crate::manager::prune_nonexistent_bwrap_denies(
-        &mut claude_only_ancestor,
-        &mut claude_policy,
-    ));
+    // Ancestor-only normalization on `policy.deny` must still narrow allowlist/AcceptEdits
+    // fail-closed on Claude's default `LinuxBwrap` plan (`narrow_policy_on_prune = true`).
+    let mut claude_ancestor_spec = fx.spec(
+        "claude",
+        true,
+        PermissionMode::AcceptEdits,
+        vec![cap_any(ToolCapability::Read)],
+        Vec::new(),
+    );
+    claude_ancestor_spec.sandbox.deny_read.clear();
+    claude_ancestor_spec.sandbox.deny_write.clear();
+    claude_ancestor_spec.policy.deny = vec![Rule {
+        tool: RuleTool::try_from("*").unwrap(),
+        scope: RuleScope::Path(linked_docker_pat),
+    }];
+    LocalOsSandbox.adapt_session_spec(
+        &SandboxPlan::linux_bwrap(BTreeSet::new()),
+        &mut claude_ancestor_spec,
+    );
+    assert!(claude_ancestor_spec.policy.allow.is_empty());
+    assert_eq!(claude_ancestor_spec.permission_mode, PermissionMode::Ask);
+    assert!(claude_ancestor_spec
+        .policy
+        .deny
+        .iter()
+        .any(|r| matches!(&r.scope, RuleScope::Path(p) if p.as_str() == real_docker_str)));
 
     let (launch, _) = codex.plan_session(&spec, &fx.codex_ctx()).unwrap();
     let fs_arg = launch
