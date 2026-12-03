@@ -101,8 +101,20 @@ impl LocalListener {
             Err(err) => return Err(err),
         }
 
-        let listener = UnixListener::bind(path)?;
-        fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
+        // Bind to a unique sibling temporary name, tighten permissions to 0600, then rename
+        // atomically onto `path` so no observer can ever see the socket with default umask mode
+        // (e.g. 0755 on macOS) between `bind` and `chmod`.
+        static NEXT_TMP: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let seq = NEXT_TMP.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let tmp_path = parent.join(format!(".local-bind-{}-{seq}.tmp", std::process::id()));
+        let _ = fs::remove_file(&tmp_path);
+        let listener = UnixListener::bind(&tmp_path)?;
+        if let Err(err) = fs::set_permissions(&tmp_path, fs::Permissions::from_mode(0o600))
+            .and_then(|()| fs::rename(&tmp_path, path))
+        {
+            let _ = fs::remove_file(&tmp_path);
+            return Err(err);
+        }
         listener.set_nonblocking(true)?;
         let inode = fs::symlink_metadata(path)
             .ok()

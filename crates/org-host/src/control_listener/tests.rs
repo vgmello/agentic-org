@@ -367,7 +367,12 @@ fn root_is_admitted_for_admin_reset_and_the_greeting_and_nothing_else() {
                 }
                 org_proto::Outcome::Error(error) => {
                     assert_eq!(error.code, ErrorCode::NotAuthorized, "{method}");
-                    assert!(error.message.contains("admin.reset only"), "{method}");
+                    assert!(
+                        error
+                            .message
+                            .contains("admin.reset and local_domain operations"),
+                        "{method}"
+                    );
                     false
                 }
             };

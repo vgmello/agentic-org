@@ -514,29 +514,43 @@ impl LocalDomainController {
         skip_os_uninstall: bool,
     ) -> Result<LocalDomainView, ApiError> {
         let prev_listen = check_disable_eligibility(instance)?;
-        let tpl = self.require_swap_template()?;
-        let rollback = RollbackState {
-            prev_listen,
-            prev_legacy: instance.legacy_browser().ok().flatten(),
-            prev_tls: (tpl.current_tls)(),
-        };
-        let tier1 = instance
-            .disable_local_domain()
-            .map_err(|err| ApiError::new(ErrorCode::Conflict, err.to_string()))?;
+        let tier1 = if prev_listen.is_local_domain() {
+            let tpl = self.require_swap_template()?;
+            let rollback = RollbackState {
+                prev_listen,
+                prev_legacy: instance.legacy_browser().ok().flatten(),
+                prev_tls: (tpl.current_tls)(),
+            };
+            let tier1 = instance
+                .disable_local_domain()
+                .map_err(|err| ApiError::new(ErrorCode::Conflict, err.to_string()))?;
 
-        // Keep DNS + FD-bridge lease alive until Tier-1 supervisor starts so rollback works.
-        self.stop_active_web_and_renewal();
-        (tpl.on_listen_swapped)(tier1.clone(), None);
-        let new_web = match spawn_web_supervisor(&tpl, tier1.clone(), None, None, None) {
-            Ok(sup) => sup,
-            Err(err) => {
-                self.restore_previous_runtime(instance, &tpl, rollback, None, None);
-                return Err(unavail(format!(
-                    "failed to start Tier-1 web supervisor: {err}"
-                )));
-            }
+            // Keep DNS + FD-bridge lease alive until Tier-1 supervisor starts so rollback works.
+            self.stop_active_web_and_renewal();
+            (tpl.on_listen_swapped)(tier1.clone(), None);
+            let new_web = match spawn_web_supervisor(&tpl, tier1.clone(), None, None, None) {
+                Ok(sup) => sup,
+                Err(err) => {
+                    self.restore_previous_runtime(instance, &tpl, rollback, None, None);
+                    return Err(unavail(format!(
+                        "failed to start Tier-1 web supervisor: {err}"
+                    )));
+                }
+            };
+            self.install_disabled_runtime(new_web)?;
+            tier1
+        } else {
+            // Already on Tier-1 HTTP: clean up any stray local-domain handles without disrupting
+            // the live Tier-1 web supervisor.
+            let (old_dns, old_lease) = {
+                let mut rt = sync::lock(&self.runtime);
+                rt.redirect_http_active = false;
+                rt.redirect_legacy_port = None;
+                (rt.dns.take(), rt.bridge_lease.take())
+            };
+            stop_handles_by(None, None, old_dns, old_lease, None);
+            prev_listen
         };
-        self.install_disabled_runtime(new_web)?;
         let (headless, issues) = if skip_os_uninstall {
             (None, Vec::new())
         } else {

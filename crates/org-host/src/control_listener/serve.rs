@@ -130,7 +130,7 @@ pub(super) fn serve_with_poll(
                 request.id,
                 ApiError::new(
                     ErrorCode::NotAuthorized,
-                    "root is admitted on this socket for admin.reset only",
+                    "root is admitted on this socket for admin.reset and local_domain operations",
                 ),
             ));
             continue;

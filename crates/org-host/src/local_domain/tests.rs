@@ -231,8 +231,9 @@ fn prepare_then_enable_preserves_ca_verifies_via_rustls_and_supports_idempotent_
         tls: Mutex::new(None),
     });
 
-    let controller =
-        LocalDomainController::new(&run_dir).with_dns_addr("127.0.0.1:0".parse().unwrap());
+    let controller = Arc::new(
+        LocalDomainController::new(&run_dir).with_dns_addr("127.0.0.1:0".parse().unwrap()),
+    );
     let tpl = make_template(
         &instance,
         &run_dir,
@@ -354,8 +355,9 @@ fn off_loopback_https_rejected_before_mutating_secrets_or_tls_store() {
         tls: Mutex::new(None),
     });
 
-    let controller =
-        LocalDomainController::new(&run_dir).with_dns_addr("127.0.0.1:0".parse().unwrap());
+    let controller = Arc::new(
+        LocalDomainController::new(&run_dir).with_dns_addr("127.0.0.1:0".parse().unwrap()),
+    );
     let tpl = make_template(
         &instance,
         &run_dir,
@@ -381,6 +383,19 @@ fn off_loopback_https_rejected_before_mutating_secrets_or_tls_store() {
         )
         .unwrap_err();
     assert_eq!(enable_err.code, ErrorCode::Conflict);
+    // Neither disable nor start_disable_async may disrupt an off-loopback HTTPS instance.
+    let disable_err = controller
+        .disable(&instance, Some(&*db as &dyn WebTlsStore), true)
+        .unwrap_err();
+    assert_eq!(disable_err.code, ErrorCode::Conflict);
+    let async_disable_err = controller
+        .start_disable_async(
+            Arc::clone(&instance),
+            Some(Arc::clone(&db) as Arc<dyn WebTlsStore>),
+            Some(off_loopback_https_listen()),
+        )
+        .unwrap_err();
+    assert_eq!(async_disable_err.code, ErrorCode::Conflict);
     assert!(secrets.list().unwrap().is_empty());
     assert!(db.web_tls_pair().unwrap().is_none());
 
@@ -428,13 +443,14 @@ fn failed_supervisor_spawn_rolls_back_instance_config_and_async_swap_guards_conc
     assert_eq!(*log.listen.lock().unwrap(), Some(tier1.clone()));
     assert!(log.tls.lock().unwrap().is_none());
 
-    // Async browser-triggered disable returns `pending: true` immediately without blocking, and a
+    // Async browser-triggered enable returns `pending: true` immediately without blocking, and a
     // second concurrent call is refused with `Conflict`.
     let started = Instant::now();
     let pending_view = controller
-        .start_disable_async(
+        .start_enable_async(
             Arc::clone(&instance),
-            Some(Arc::clone(&db) as Arc<dyn WebTlsStore>),
+            Arc::clone(&db) as Arc<dyn WebTlsStore>,
+            Arc::clone(&secrets) as Arc<dyn HostSecrets>,
             Some(tier1.clone()),
         )
         .unwrap();
@@ -442,9 +458,10 @@ fn failed_supervisor_spawn_rolls_back_instance_config_and_async_swap_guards_conc
     assert!(started.elapsed() < Duration::from_millis(120));
 
     let concurrent = controller
-        .start_disable_async(
+        .start_enable_async(
             Arc::clone(&instance),
-            Some(Arc::clone(&db) as Arc<dyn WebTlsStore>),
+            Arc::clone(&db) as Arc<dyn WebTlsStore>,
+            Arc::clone(&secrets) as Arc<dyn HostSecrets>,
             Some(tier1.clone()),
         )
         .unwrap_err();

@@ -66,6 +66,12 @@ pub(super) fn check_enable_eligibility(instance: &Instance) -> Result<ListenConf
 /// Checks that `instance` can cleanly revert to Tier-1 loopback HTTP.
 pub(super) fn check_disable_eligibility(instance: &Instance) -> Result<ListenConfig, ApiError> {
     let current = read_browser_config(instance)?;
+    if !current.is_local_domain() && current.scheme() == ListenMode::Https {
+        return Err(ApiError::new(
+            ErrorCode::Conflict,
+            "local-domain disable is only valid for local-domain or Tier-1 HTTP listeners",
+        ));
+    }
     if current.is_local_domain()
         && instance
             .legacy_browser()

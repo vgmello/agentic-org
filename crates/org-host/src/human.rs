@@ -128,7 +128,12 @@ impl Wire {
             .map_err(|_| unavailable())?;
         drop(bytes);
         let mut raw = Encoded(Vec::new());
-        let wait = if C::METHOD == ops::RecoveryRelease::METHOD {
+        let wait = if matches!(
+            C::METHOD,
+            ops::RecoveryRelease::METHOD
+                | org_host_control::local_domain::LocalDomainEnable::METHOD
+                | org_host_control::local_domain::LocalDomainDisable::METHOD
+        ) {
             120
         } else {
             30
