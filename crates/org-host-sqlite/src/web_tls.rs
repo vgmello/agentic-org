@@ -47,10 +47,7 @@ pub(super) fn ensure_schema(db: &mut Connection) -> Result<(), Error> {
         .db()
     };
     let require = |db: &Connection| {
-        super::require_schema(db, TABLE_DDL).map_err(|_| {
-            org_host::host_log::log(super::sessions::OUTDATED);
-            Error::Outdated
-        })
+        super::require_schema(db, TABLE_DDL).map_err(|_| super::outdated(db, TABLE_DDL))
     };
     if present(db)? {
         return require(db);
@@ -295,7 +292,7 @@ mod tests {
             .unwrap();
         assert!(matches!(
             HostDb::open(home.path(), &NoSecrets),
-            Err(Error::Outdated)
+            Err(Error::Outdated(object)) if object == "table web_tls_pair"
         ));
     }
 }

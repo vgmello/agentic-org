@@ -54,7 +54,7 @@ const OBJECTS: [(&str, &str, &str); 3] = [
     ),
 ];
 
-pub(crate) use org_host::ports::host_store::SESSIONS_OUTDATED as OUTDATED;
+pub(crate) use org_host::ports::host_store::outdated_message;
 
 /// Creates the session objects in a new registry's own creation transaction.
 pub(super) fn create_schema(tx: &Transaction<'_>) -> Result<(), Error> {
@@ -75,10 +75,7 @@ fn present(db: &Connection, kind: &str, name: &str) -> Result<bool, Error> {
 /// The stored SQL of a present object must equal its source DDL (whitespace
 /// aside); anything else is a registry from another build.
 fn require(db: &Connection, ddl: &str) -> Result<(), Error> {
-    super::require_schema(db, ddl).map_err(|_| {
-        org_host::host_log::log(OUTDATED);
-        Error::Outdated
-    })
+    super::require_schema(db, ddl).map_err(|_| super::outdated(db, ddl))
 }
 
 /// Read-only when every object is present and matches. Otherwise one

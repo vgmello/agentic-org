@@ -87,7 +87,7 @@ impl fmt::Debug for HostPorts {
 /// Public types and shared rules for [`HostStore`] and its focused domain sub-traits.
 pub mod host_store {
     pub use crate::hostdb::pending_recovery::pending_recovery;
-    pub use crate::hostdb::sessions::OUTDATED as SESSIONS_OUTDATED;
+    pub use crate::hostdb::sessions::outdated as outdated_message;
     pub use crate::hostdb::{
         accounts, journal, lockout, multi_person, provisioning, recovery, web_tls, Error,
         HostAccountsStore, HostDbInit, HostStore, LoginLockoutStore, OperationJournalStore,

@@ -405,6 +405,15 @@ impl HostDb {
 /// A version number alone is not evidence that an unknown or corrupt database is
 /// this host's registry: every table and index must match its source DDL.
 fn require_schema(db: &Connection, source: &str) -> Result<(), Error> {
+    match first_mismatch(db, source) {
+        Ok(None) => Ok(()),
+        _ => Err(Error::Unsafe),
+    }
+}
+
+/// The first table or index of `source` the database lacks or holds with another
+/// definition, as `table web_tls_pair`; `None` when all match.
+fn first_mismatch(db: &Connection, source: &str) -> Result<Option<String>, Error> {
     for ddl in source.split(';').map(str::trim).filter(|s| !s.is_empty()) {
         let words: Vec<_> = ddl.split_whitespace().collect();
         let (kind, name) = match words.get(1..3) {
@@ -413,18 +422,28 @@ fn require_schema(db: &Connection, source: &str) -> Result<(), Error> {
             Some(["UNIQUE", "INDEX"]) => ("index", words.get(3).ok_or(Error::Unsafe)?),
             _ => return Err(Error::Unsafe),
         };
-        let actual: String = db
-            .query_row(
-                "SELECT sql FROM sqlite_schema WHERE type=?1 AND name=?2",
-                (kind, name),
-                |r| r.get(0),
-            )
-            .map_err(|_| Error::Unsafe)?;
-        if actual.split_whitespace().ne(ddl.split_whitespace()) {
-            return Err(Error::Unsafe);
+        let found = db.query_row(
+            "SELECT sql FROM sqlite_schema WHERE type=?1 AND name=?2",
+            (kind, name),
+            |r| r.get::<_, String>(0),
+        );
+        match found {
+            Ok(actual) if actual.split_whitespace().eq(ddl.split_whitespace()) => {}
+            _ => return Ok(Some(format!("{kind} {name}"))),
         }
     }
-    Ok(())
+    Ok(None)
+}
+
+/// The refusal for a registry whose schema differs: names the object, logs it, and carries
+/// the safe next step in its text (see `outdated_message`).
+fn outdated(db: &Connection, source: &str) -> Error {
+    let object = match first_mismatch(db, source) {
+        Ok(Some(object)) => object,
+        _ => "schema".to_string(),
+    };
+    org_host::host_log::log(&sessions::outdated_message(&object));
+    Error::Outdated(object)
 }
 
 #[cfg(any(test, all(feature = "test-support", debug_assertions)))]
