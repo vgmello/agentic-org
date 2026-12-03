@@ -1,4 +1,4 @@
-import { isBuiltInAgent, type AppError } from '$lib/proto';
+import { isBuiltInAgent, type AppError, type MemberKind } from '$lib/proto';
 import {
 	gatewayStatusCode,
 	readGatewayAppError,
@@ -165,21 +165,29 @@ export function createHttpMembersApi({
 	async function loadProfile(
 		organizationId: string,
 		memberId: string,
-		signal?: AbortSignal
+		signal?: AbortSignal,
+		kind?: MemberKind
 	): Promise<MemberProfile> {
-		// The session read runs alongside the rest, but only for agents (a person has no session).
+		// The session read starts with the rest, but only for agents (a person has no session). A caller that
+		// doesn't know the kind waits for the snapshot to learn it.
 		const view = orgApi.view(organizationId, signal);
+		const statusRead =
+			kind === 'person'
+				? Promise.resolve({})
+				: kind === 'agent'
+					? readAgentStatus(organizationId, memberId, signal)
+					: view.then(({ snapshot }) =>
+							snapshot.members.find((m) => m.id === memberId)?.kind === 'agent'
+								? readAgentStatus(organizationId, memberId, signal)
+								: {}
+						);
 		const [{ snapshot }, accessById, org, workRows, officeNames, agentStatus] = await Promise.all([
 			view,
 			readAccessMap(organizationId, signal),
 			readOrgView(organizationId, signal),
 			safeWorkRows(organizationId, signal),
 			readOfficeNames(organizationId, signal),
-			view.then(({ snapshot }) =>
-				snapshot.members.find((m) => m.id === memberId)?.kind === 'agent'
-					? readAgentStatus(organizationId, memberId, signal)
-					: {}
-			)
+			statusRead
 		]);
 		const member = snapshot.members.find((m) => m.id === memberId);
 		if (!member) {
@@ -344,7 +352,7 @@ export function createHttpMembersApi({
 				attempts: [],
 				hasLog: false
 			};
-			const profile = await loadProfile(organizationId, memberId);
+			const profile = await loadProfile(organizationId, memberId, undefined, 'agent');
 			return { turn, profile };
 		},
 
