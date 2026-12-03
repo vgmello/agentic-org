@@ -24,6 +24,8 @@ function fakeApi() {
 			new Promise((resolve, reject) => lists.push({ signal, resolve, reject })),
 		subscribe: (_org, on) => {
 			feed = on;
+			// Like the event stream: `ready` arrives after subscribing and asks for a list.
+			queueMicrotask(() => on.relist());
 			return unsubscribe;
 		},
 		onSessionEnded: (listener) => {
@@ -37,10 +39,18 @@ function fakeApi() {
 const settle = () => new Promise((r) => setTimeout(r, 0));
 
 describe('OrgPresence', () => {
+	it("start lists once: the feed's ready asks for the list", async () => {
+		const f = fakeApi();
+		new OrgPresence('org-1', f.api).start();
+		await settle();
+		expect(f.lists).toHaveLength(1);
+	});
+
 	it('lists, then applies presence_changed events', async () => {
 		const f = fakeApi();
 		const org = new OrgPresence('org-1', f.api);
 		org.start();
+		await settle();
 		f.lists[0].resolve({ kai: 'working', ana: 'available' });
 		await settle();
 		expect(org.words).toEqual({ kai: 'working', ana: 'available' });
@@ -53,6 +63,7 @@ describe('OrgPresence', () => {
 		const f = fakeApi();
 		const org = new OrgPresence('org-1', f.api);
 		org.start();
+		await settle();
 		f.feed().relist();
 		expect(f.lists).toHaveLength(2);
 		expect(f.lists[0].signal.aborted).toBe(true);
@@ -66,6 +77,7 @@ describe('OrgPresence', () => {
 		const f = fakeApi();
 		const org = new OrgPresence('org-1', f.api);
 		org.start();
+		await settle();
 		f.lists[0].resolve({ kai: 'working' });
 		await settle();
 		f.feed().relist();
@@ -78,6 +90,7 @@ describe('OrgPresence', () => {
 		const f = fakeApi();
 		const org = new OrgPresence('org-1', f.api);
 		org.start();
+		await settle();
 		org.stop();
 		expect(f.unsubscribe).toHaveBeenCalledOnce();
 		expect(f.lists[0].signal.aborted).toBe(true);
@@ -101,6 +114,7 @@ describe('MemberPresenceStore', () => {
 			});
 		});
 		flushSync();
+		await settle();
 		expect(f.lists).toHaveLength(1);
 		f.lists[0].resolve({ kai: 'working' });
 		await settle();
@@ -110,7 +124,20 @@ describe('MemberPresenceStore', () => {
 		flushSync();
 		expect(f.unsubscribe).toHaveBeenCalledOnce();
 		expect(seen).toEqual({});
+
+		// A new reader opens a fresh feed; closing it stops that feed.
+		const reopen = $effect.root(() => {
+			$effect(() => {
+				seen = store.words('org-1');
+			});
+		});
+		flushSync();
+		await settle();
+		expect(f.lists).toHaveLength(2);
+		reopen();
 		close();
 		await settle();
+		expect(f.unsubscribe).toHaveBeenCalledTimes(2);
+		expect(f.lists[1].signal.aborted).toBe(true);
 	});
 });

@@ -30,6 +30,7 @@ export const presenceApi: PresenceApi = {
 	},
 	subscribe(_organizationId, on) {
 		feeds.add(on);
+		queueMicrotask(() => on.relist()); // the real feed's first `ready`
 		return () => feeds.delete(on);
 	},
 	onSessionEnded: () => () => {}
