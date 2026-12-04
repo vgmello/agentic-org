@@ -483,13 +483,14 @@
 				"agent-setup-pages.spec.ts",
 				"costs.spec.ts",
 				"insights.spec.ts",
-				"updates.spec.ts"
+				"updates.spec.ts",
+				"settings-domains.spec.ts"
 			],
 			"sources": [
 				"src/routes/(shell)/{home,inbox,activity,search,preferences,insights,members}/**",
 				"src/routes/(shell)/teams/(views)/+page.svelte",
 				"src/routes/(shell)/teams/[teamId]/**",
-				"src/routes/(shell)/settings/{+page.svelte,agents/**,roles/**,access/**,security/**,costs/**,updates/**}",
+				"src/routes/(shell)/settings/{+page.svelte,agents/**,roles/**,access/**,security/**,domains/**,costs/**,updates/**}",
 				"src/lib/components/testing/look-primitives.*",
 				"src/lib/components/testing/focus-primitives.*",
 				"e2e/focus-primitives.ts"
