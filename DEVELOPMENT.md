@@ -51,12 +51,11 @@ The categories are cargo-nextest profiles in `.config/nextest.toml`
 
 `--category all` runs unit, integration, gates and then perf. `--dry-run` prints the selected
 packages and the exact commands without running them, and `--help` lists the other options.
-UI changes print the UI checks below; `--category ui` runs them. For `unit` and `integration`
-the script asks Gortex, when it is installed and answers within 5 seconds
-(`AFFECTED_TESTS_GORTEX_TIMEOUT`), which tests cover the changed symbols, and runs only those
-when every changed Rust file has changed symbols that all map to tests; otherwise (a non-Rust
-change, an unmapped symbol, a slow or stale index), or with `--no-gortex`, it runs every test
-of the selected packages. A new test with a wall-clock budget joins the `perf` filterset in
+UI changes print the UI checks below; `--category ui` runs them. For `unit` and `integration`,
+the script runs the whole selected category in each affected package, including doctests
+for `unit`. CodeGraph supports code discovery, not test selection; a file-level impact
+graph cannot establish coverage of individual Rust tests. A new test with a wall-clock
+budget joins the `perf` filterset in
 `.config/nextest.toml` (all of its copies; `scripts/test-affected-tests.sh` checks that they
 match). `scripts/test-affected-tests.sh` runs the script's self-test.
 
