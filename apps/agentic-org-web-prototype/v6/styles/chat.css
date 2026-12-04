@@ -420,8 +420,8 @@ html[data-theme="report"] #main .chat:not(.list-overlay) > .chlist > .chat-picke
    (hollow ring = Agent, solid dot = Person, accent diamond = You, amber beacon = open Needs you),
    subtle per-speaker node hues, whisper-quiet timestamps, and inline "Name: message". */
 .chat .msgs {
-  --tl-line: color-mix(in srgb, var(--line2) 48%, transparent);
-  --tl-time: color-mix(in srgb, var(--gray-400) 72%, transparent);
+  --tl-line: color-mix(in srgb, var(--line2) 30%, transparent);
+  --tl-time: color-mix(in srgb, var(--gray-400) 54%, transparent);
   --tl-n0: #60A5FA;
   --tl-n1: #34D399;
   --tl-n2: #A78BFA;
@@ -430,14 +430,14 @@ html[data-theme="report"] #main .chat:not(.list-overlay) > .chlist > .chat-picke
   --tl-n5: #94A3B8;
 }
 #main .chat[data-chat-surface="light"] > :is(.chmain, .thread) .msgs {
-  --tl-line: rgba(15, 23, 42, 0.085);
-  --tl-time: #94A0B0;
-  --tl-n0: #4F7DF3;
-  --tl-n1: #10B981;
-  --tl-n2: #8B5CF6;
-  --tl-n3: #0EA5E9;
-  --tl-n4: #EC4899;
-  --tl-n5: #64748B;
+  --tl-line: rgba(15, 23, 42, 0.05);
+  --tl-time: #B0B9C6;
+  --tl-n0: #5B85F0;
+  --tl-n1: #2BB887;
+  --tl-n2: #9670F5;
+  --tl-n3: #2CA9E6;
+  --tl-n4: #E868A6;
+  --tl-n5: #7D8B9E;
 }
 .chat .msg.msg-tl {
   --node-color: var(--tl-n5);
@@ -465,55 +465,55 @@ html[data-theme="report"] #main .chat:not(.list-overlay) > .chlist > .chat-picke
   pointer-events: none;
 }
 .chat .msg.msg-tl[data-needs="open"]::before {
-  background: linear-gradient(to bottom, var(--tl-line), rgba(217, 119, 6, 0.34) 22px, rgba(217, 119, 6, 0.24) calc(100% - 14px), var(--tl-line));
+  background: linear-gradient(to bottom, var(--tl-line), rgba(217, 119, 6, 0.16) 22px, rgba(217, 119, 6, 0.11) calc(100% - 14px), var(--tl-line));
 }
 /* Role-encoded node centered on the 1px vertical spine */
 .chat .msg.msg-tl:not(.cont)::after {
   content: "";
   position: absolute;
-  left: 60px;
-  top: 14px;
-  width: 7px;
-  height: 7px;
+  left: 60.5px;
+  top: 14.5px;
+  width: 6px;
+  height: 6px;
   border-radius: 999px;
   box-shadow: 0 0 0 3px var(--chat-sticky-bg, var(--gray-900));
   pointer-events: none;
-  transition: transform .16s ease, box-shadow .16s ease, border-color .16s ease, background-color .16s ease;
+  transition: transform .16s ease, box-shadow .16s ease, border-color .16s ease, background-color .16s ease, opacity .16s ease;
 }
-/* Agent: hollow precision ring in the agent's quiet signature hue */
+/* Agent: whisper-fine hollow precision ring in the agent's signature hue */
 .chat .msg.msg-tl[data-role="agent"]:not(.cont)::after {
   background: var(--chat-sticky-bg, var(--gray-900));
-  border: 1.75px solid color-mix(in srgb, var(--node-color) 72%, transparent);
+  border: 1.25px solid color-mix(in srgb, var(--node-color) 46%, transparent);
 }
-/* Human teammate: solid soft circle */
+/* Human teammate: delicate soft dot */
 .chat .msg.msg-tl[data-role="person"]:not(.cont)::after {
-  left: 60.5px;
-  top: 14.5px;
-  width: 6px;
-  height: 6px;
-  background: color-mix(in srgb, var(--node-color) 78%, transparent);
+  left: 61px;
+  top: 15px;
+  width: 5px;
+  height: 5px;
+  background: color-mix(in srgb, var(--node-color) 48%, transparent);
 }
-/* You (owner): crisp rotated accent diamond */
+/* You (owner): refined rotated accent diamond */
 .chat .msg.msg-tl[data-role="owner"]:not(.cont)::after {
-  left: 60.5px;
-  top: 14.5px;
-  width: 6px;
-  height: 6px;
-  border-radius: 1.5px;
-  background: var(--tone-accent);
+  left: 61px;
+  top: 15px;
+  width: 5px;
+  height: 5px;
+  border-radius: 1.25px;
+  background: color-mix(in srgb, var(--tone-accent) 62%, transparent);
   transform: rotate(45deg);
 }
-/* Open Needs you: warm amber beacon node */
+/* Open Needs you: gentle warm amber beacon node */
 .chat .msg.msg-tl[data-needs="open"]:not(.cont)::after {
-  left: 60px;
-  top: 14px;
-  width: 7px;
-  height: 7px;
+  left: 60.5px;
+  top: 14.5px;
+  width: 6px;
+  height: 6px;
   border-radius: 999px;
   border: 0;
-  background: #D97706;
+  background: rgba(217, 119, 6, 0.74);
   transform: none;
-  box-shadow: 0 0 0 2.5px var(--chat-sticky-bg, var(--gray-900)), 0 0 0 5.5px rgba(217, 119, 6, 0.22);
+  box-shadow: 0 0 0 2.5px var(--chat-sticky-bg, var(--gray-900)), 0 0 0 5px rgba(217, 119, 6, 0.13);
 }
 .chat .msg.msg-tl[data-role="agent"]:not(.cont):is(:hover, :focus-within)::after {
   border-color: var(--node-color);
@@ -524,9 +524,11 @@ html[data-theme="report"] #main .chat:not(.list-overlay) > .chlist > .chat-picke
   transform: scale(1.22);
 }
 .chat .msg.msg-tl[data-role="owner"]:not(.cont):is(:hover, :focus-within)::after {
+  background: var(--tone-accent);
   transform: rotate(45deg) scale(1.22);
 }
 .chat .msg.msg-tl[data-needs="open"]:not(.cont):is(:hover, :focus-within)::after {
+  background: #D97706;
   transform: scale(1.18);
 }
 /* Gracefully tapered timeline ends */
@@ -549,12 +551,12 @@ html[data-theme="report"] #main .chat:not(.list-overlay) > .chlist > .chat-picke
   position: relative;
   flex: none;
   width: 40px;
-  padding-block-start: 4px;
+  padding-block-start: 4.5px;
   text-align: right;
-  font-size: 11.5px;
+  font-size: 11px;
   font-weight: 400;
   font-variant-numeric: tabular-nums;
-  letter-spacing: 0.015em;
+  letter-spacing: 0.02em;
   line-height: 1.4;
   color: var(--tl-time);
   white-space: nowrap;
@@ -573,8 +575,8 @@ html[data-theme="report"] #main .chat:not(.list-overlay) > .chlist > .chat-picke
   transition: opacity .15s ease, background-color .15s ease;
 }
 .chat .msg.msg-tl:is(:hover, :focus-within) .msg-tl-time { color: var(--gray-400); }
-.chat .msg.msg-tl:is(:hover, :focus-within) .msg-tl-time::after { opacity: 1; background: color-mix(in srgb, var(--node-color) 45%, var(--tl-line)); }
-.chat .msg.msg-tl.cont .msg-tl-time { opacity: 0.4; }
+.chat .msg.msg-tl:is(:hover, :focus-within) .msg-tl-time::after { opacity: 1; background: color-mix(in srgb, var(--node-color) 40%, var(--tl-line)); }
+.chat .msg.msg-tl.cont .msg-tl-time { opacity: 0.35; }
 .chat .msg.msg-tl.cont:is(:hover, :focus-within) .msg-tl-time { opacity: 1; }
 .chat .msg.msg-tl .msg-line {
   font-size: var(--fs-md);
@@ -596,8 +598,8 @@ html[data-theme="report"] #main .chat:not(.list-overlay) > .chlist > .chat-picke
   color: var(--tone-accent-ink);
 }
 .chat .msg.msg-tl .msg-colon {
-  font-weight: 500;
-  color: color-mix(in srgb, var(--gray-400) 72%, transparent);
+  font-weight: 400;
+  color: color-mix(in srgb, var(--gray-400) 52%, transparent);
   margin-inline-end: 3px;
 }
 .chat .msg.msg-tl .tx {
@@ -627,18 +629,18 @@ html[data-theme="report"] #main .chat:not(.list-overlay) > .chlist > .chat-picke
 @media (max-width: 639px) {
   .chat .msg.msg-tl { gap: 22px; }
   .chat .msg.msg-tl::before { left: 55px; }
-  .chat .msg.msg-tl:not(.cont)::after { left: 52px; }
+  .chat .msg.msg-tl:not(.cont)::after { left: 52.5px; }
   .chat .msg.msg-tl[data-role="person"]:not(.cont)::after,
-  .chat .msg.msg-tl[data-role="owner"]:not(.cont)::after { left: 52.5px; }
+  .chat .msg.msg-tl[data-role="owner"]:not(.cont)::after { left: 53px; }
   .chat .msg.msg-tl .msg-tl-time { width: 36px; }
   .chat .msg.msg-tl > .body > .chat-needs { margin-inline-start: 0; }
 }
 /* Where this visit's unread messages begin: crisp floating pill anchored right onto the vertical timeline spine. */
-.chat-new-rule { display: flex; align-items: center; gap: 10px; margin: 2px -8px; padding-inline-start: 44px; font-size: 11px; font-weight: 700; letter-spacing: 0.02em; color: var(--tone-accent-ink); }
-.chat-new-rule > span { display: inline-flex; align-items: center; gap: 5px; padding: 2px 9px; border-radius: 999px; background: var(--tone-accent-soft); box-shadow: inset 0 0 0 1px var(--tone-accent-ring); }
-.chat-new-rule > span::before { content: ""; width: 5px; height: 5px; border-radius: 999px; background: var(--tone-accent); }
+.chat-new-rule { display: flex; align-items: center; gap: 10px; margin: 2px -8px; padding-inline-start: 44px; font-size: 11px; font-weight: 600; letter-spacing: 0.02em; color: color-mix(in srgb, var(--tone-accent-ink) 86%, transparent); }
+.chat-new-rule > span { display: inline-flex; align-items: center; gap: 5px; padding: 2px 9px; border-radius: 999px; background: color-mix(in srgb, var(--tone-accent-soft) 65%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tone-accent-ring) 55%, transparent); }
+.chat-new-rule > span::before { content: ""; width: 4.5px; height: 4.5px; border-radius: 999px; background: color-mix(in srgb, var(--tone-accent) 75%, transparent); }
 .chat-new-rule::before { content: none; }
-.chat-new-rule::after { content: ""; flex: 1 1 auto; height: 1px; background: linear-gradient(to right, color-mix(in srgb, var(--tone-accent) 42%, transparent), transparent 78%); }
+.chat-new-rule::after { content: ""; flex: 1 1 auto; height: 1px; background: linear-gradient(to right, color-mix(in srgb, var(--tone-accent) 24%, transparent), transparent 72%); }
 /* A message the opening position cuts into keeps its author line flush at the stream's top edge (or directly under a
    visible older-day band). It spans the full message width (over the avatar gutter too) on the stream canvas surface
    so it aligns cleanly with both message edges and never floats over peeking content. */
