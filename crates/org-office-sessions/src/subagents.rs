@@ -116,9 +116,7 @@ pub fn write_subagent_definition(
     definition: &SubagentDefinition,
 ) -> io::Result<PathBuf> {
     if definition.name.is_empty()
-        || definition
-            .name
-            .contains(|c: char| c == '/' || c == '\\' || c == '\0')
+        || definition.name.contains(['/', '\\', '\0'])
         || definition.name == "."
         || definition.name == ".."
     {
