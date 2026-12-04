@@ -29,7 +29,7 @@ fn checked_server(server: &Path) -> io::Result<std::path::PathBuf> {
     Ok(canonical)
 }
 
-fn pinned_dirs(tree: &Path, cwd: &Path) -> io::Result<Option<(File, File)>> {
+fn pinned_dirs(tree: &Path, cwd: &Path) -> io::Result<Option<(File, File, Option<File>)>> {
     if tree.as_os_str().is_empty() {
         if cwd == Path::new("/") || (cfg!(target_os = "linux") && cwd == Path::new("/tmp")) {
             return Ok(None);
@@ -43,6 +43,18 @@ fn pinned_dirs(tree: &Path, cwd: &Path) -> io::Result<Option<(File, File)>> {
         return Err(io::Error::other("host root cannot be an MCP worktree"));
     }
     let root = crate::fs::open_directory_beneath(Path::new("/"), relative)?;
+    // Allow read-write access strictly to an existing, non-symlink `.codegraph` index directory
+    // beneath the pinned worktree so confined CodeGraph MCP servers can open SQLite WAL/locks
+    // while every repository source file remains read-only.
+    let codegraph_name = std::ffi::CString::new(".codegraph").expect("static name has no NUL");
+    let codegraph = crate::posix::open_at(
+        &root,
+        &codegraph_name,
+        libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_RDONLY,
+        0,
+    )
+    .ok()
+    .map(File::from);
     let mut dir = root.try_clone()?;
     for part in cwd
         .strip_prefix(tree)
@@ -61,7 +73,7 @@ fn pinned_dirs(tree: &Path, cwd: &Path) -> io::Result<Option<(File, File)>> {
         )?
         .into();
     }
-    Ok(Some((root, dir)))
+    Ok(Some((root, dir, codegraph)))
 }
 
 /// Launch and confine the stdio MCP server.
@@ -82,12 +94,19 @@ pub fn exec_confined_mcp(args: &[&OsStr]) -> io::Result<i32> {
     #[cfg(target_os = "linux")]
     {
         let mut command = bubblewrap_command();
-        if let Some((dir, _)) = &pinned {
+        if let Some((dir, _, codegraph)) = &pinned {
             crate::posix::set_close_on_exec(dir, false)?;
             command
                 .arg("--ro-bind-fd")
                 .arg(dir.as_raw_fd().to_string())
                 .arg(tree);
+            if let Some(cg) = codegraph {
+                crate::posix::set_close_on_exec(cg, false)?;
+                command
+                    .arg("--bind-fd")
+                    .arg(cg.as_raw_fd().to_string())
+                    .arg(tree.join(".codegraph"));
+            }
         }
         command.arg("--chdir").arg(cwd).arg("--");
         let child = command.arg(server).args(argv).spawn()?;
@@ -97,8 +116,11 @@ pub fn exec_confined_mcp(args: &[&OsStr]) -> io::Result<i32> {
     }
     #[cfg(target_os = "macos")]
     {
-        let mut command = seatbelt_command(tree);
-        if let Some((_, dir)) = &pinned {
+        let has_codegraph = pinned
+            .as_ref()
+            .is_some_and(|(_, _, codegraph)| codegraph.is_some());
+        let mut command = seatbelt_command(tree, has_codegraph);
+        if let Some((_, dir, _)) = &pinned {
             // SAFETY: this helper is single-threaded and dir owns the validated descriptor.
             if unsafe { libc::fchdir(dir.as_raw_fd()) } != 0 {
                 return Err(io::Error::last_os_error());
@@ -319,7 +341,7 @@ fn bubblewrap_command() -> Command {
 }
 
 #[cfg(any(target_os = "macos", test))]
-fn seatbelt_command(tree: &Path) -> Command {
+fn seatbelt_command(tree: &Path, writable_codegraph: bool) -> Command {
     // Parameter substitution keeps repository paths out of Seatbelt source.
     let mut command = Command::new("/usr/bin/sandbox-exec");
     command
@@ -335,6 +357,12 @@ fn seatbelt_command(tree: &Path) -> Command {
         parameter.push(tree);
         command.arg("-D").arg(parameter);
         profile.push_str("(allow file-read* (subpath (param \"TREE\")))");
+        if writable_codegraph {
+            let mut cg_param = std::ffi::OsString::from("CODEGRAPH_DIR=");
+            cg_param.push(tree.join(".codegraph"));
+            command.arg("-D").arg(cg_param);
+            profile.push_str("(allow file-write* (subpath (param \"CODEGRAPH_DIR\")))");
+        }
     }
     command.arg("-p").arg(profile);
     command
@@ -396,8 +424,36 @@ mod tests {
     }
 
     #[test]
+    fn pinned_dirs_admits_real_codegraph_index_and_ignores_symlink_or_missing() {
+        let temp = tempfile::tempdir().unwrap();
+        let tree = temp.path().canonicalize().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+
+        // Missing `.codegraph` -> None.
+        let (_, _, cg) = pinned_dirs(&tree, &tree).unwrap().unwrap();
+        assert!(cg.is_none());
+
+        // Symlink `.codegraph` -> ignored (`O_NOFOLLOW`), never followed outside the worktree.
+        std::os::unix::fs::symlink(outside.path(), tree.join(".codegraph")).unwrap();
+        let (_, _, cg) = pinned_dirs(&tree, &tree).unwrap().unwrap();
+        assert!(cg.is_none());
+        std::fs::remove_file(tree.join(".codegraph")).unwrap();
+
+        // Regular file `.codegraph` -> ignored (`O_DIRECTORY`).
+        std::fs::write(tree.join(".codegraph"), b"not-a-dir").unwrap();
+        let (_, _, cg) = pinned_dirs(&tree, &tree).unwrap().unwrap();
+        assert!(cg.is_none());
+        std::fs::remove_file(tree.join(".codegraph")).unwrap();
+
+        // Real directory `.codegraph` -> pinned descriptor returned.
+        std::fs::create_dir(tree.join(".codegraph")).unwrap();
+        let (_, _, cg) = pinned_dirs(&tree, &tree).unwrap().unwrap();
+        assert!(cg.is_some());
+    }
+
+    #[test]
     fn seatbelt_passes_tree_as_data_and_denies_network_by_default() {
-        let command = seatbelt_command(Path::new("/tasks/a b"));
+        let command = seatbelt_command(Path::new("/tasks/a b"), false);
         let args: Vec<_> = command.get_args().collect();
         assert_eq!(command.get_program(), "/usr/bin/sandbox-exec");
         assert_eq!(&args[..3], ["-D", "TREE=/tasks/a b", "-p"]);
@@ -406,7 +462,24 @@ mod tests {
         assert!(profile.contains("(subpath (param \"TREE\"))"));
         assert!(profile.contains("(deny network*)"));
         assert!(profile.contains(r#"(allow file-write* (literal "/dev/null"))"#));
+        assert!(!profile.contains("CODEGRAPH_DIR"));
         assert!(!profile.contains("/tasks"));
+
+        let cg_cmd = seatbelt_command(Path::new("/tasks/a b"), true);
+        let cg_args: Vec<_> = cg_cmd.get_args().collect();
+        assert_eq!(
+            &cg_args[..5],
+            [
+                "-D",
+                "TREE=/tasks/a b",
+                "-D",
+                "CODEGRAPH_DIR=/tasks/a b/.codegraph",
+                "-p"
+            ]
+        );
+        let cg_profile = cg_args[5].to_str().unwrap();
+        assert!(cg_profile.contains("(allow file-write* (subpath (param \"CODEGRAPH_DIR\")))"));
+        assert!(!cg_profile.contains("/tasks"));
     }
 
     #[cfg(target_os = "linux")]
