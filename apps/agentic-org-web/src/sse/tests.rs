@@ -266,6 +266,7 @@ fn a_cursorless_office_poll_reconciles_organization_access_after_bootstrap() {
                 "org-1",
                 org_proto::org::Position { epoch: 1, seq: 1 },
                 true,
+                false,
                 None,
                 result.clone(),
                 &tx
@@ -280,10 +281,17 @@ fn a_cursorless_office_poll_reconciles_organization_access_after_bootstrap() {
                 reason: ResyncReason::SnapshotRequired,
             }) if org_id == "org-1"
         ));
+        // A browser bootstrap keeps its old organization-only resync contract.
+        assert!(matches!(rx.try_recv(), Err(mpsc::error::TryRecvError::Empty)));
+        // The native CLI waits for an explicit messaging baseline before loading its inbox.
+        assert!(office_poll::emit_poll_result("org-1", org_proto::org::Position { epoch: 1, seq: 1 }, true, true, None, result.clone(), &tx).await);
+        assert!(matches!(rx.try_recv().unwrap(), StreamInput::Event(HubEvent::OrgResync { feed: Feed::Organization, .. })));
+        assert!(matches!(rx.try_recv().unwrap(), StreamInput::Event(HubEvent::OrgResync { org_id, feed: Feed::Messaging, reason: ResyncReason::SnapshotRequired }) if org_id == "org-1"));
         assert!(
             office_poll::emit_poll_result(
                 "org-1",
                 org_proto::org::Position { epoch: 1, seq: 1 },
+                false,
                 false,
                 Some(3),
                 result,
@@ -336,6 +344,7 @@ fn office_poll_activity_changes_become_presence_events() {
             office_poll::emit_poll_result(
                 "org-1",
                 org_proto::org::Position { epoch: 1, seq: 1 },
+                false,
                 false,
                 Some(0),
                 res,
@@ -418,6 +427,7 @@ fn a_messaging_batch_advances_its_cursor_only_on_the_last_frame() {
                 "org-1",
                 org_proto::org::Position { epoch: 1, seq: 1 },
                 false,
+                false,
                 Some(5),
                 res,
                 &tx
@@ -431,5 +441,29 @@ fn a_messaging_batch_advances_its_cursor_only_on_the_last_frame() {
             }
         }
         assert_eq!(cursors, ["msg:org-1:inc-a:5", "msg:org-1:inc-a:9"]);
+    });
+}
+
+#[test]
+fn office_messaging_frames_keep_exact_selected_office_scope() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let scope = Scope::Office { instance_id: "instance".into(), org_id: "org".into(), office_id: "satellite".into() };
+        let subscriptions = [Subscription { scope: scope.clone(), feed: Feed::Messaging, cursor: None }];
+        let (tx, mut rx) = mpsc::channel(2);
+        let mut seq = 0;
+        assert!(deliver::deliver_hub_event(&tx, &subscriptions, "instance", "session", &mut seq,
+            HubEvent::MessagingEvent { org_id: "org".into(), cursor: "msg:org:inc:2".into(), event: "message.received".into(), data: serde_json::json!({}) }).await);
+        let bytes = rx.recv().await.unwrap();
+        let frame: EventFrame = serde_json::from_str(std::str::from_utf8(&bytes).unwrap().lines().find_map(|line| line.strip_prefix("data: ")).unwrap()).unwrap();
+        assert!(matches!(frame, EventFrame::Change { scope: frame_scope, feed: Feed::Messaging, .. } if frame_scope.known() == Some(&scope)));
+        assert!(deliver::deliver_hub_event(&tx, &subscriptions, "instance", "session", &mut seq,
+            HubEvent::OrgResync { org_id: "org".into(), feed: Feed::Messaging, reason: ResyncReason::SnapshotRequired }).await);
+        let bytes = rx.recv().await.unwrap();
+        let frame: EventFrame = serde_json::from_str(std::str::from_utf8(&bytes).unwrap().lines().find_map(|line| line.strip_prefix("data: ")).unwrap()).unwrap();
+        assert!(matches!(frame, EventFrame::Resync { scope: frame_scope, feed: Feed::Messaging, .. } if frame_scope.known() == Some(&scope)));
     });
 }

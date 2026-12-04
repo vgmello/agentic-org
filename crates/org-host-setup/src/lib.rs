@@ -53,6 +53,9 @@ pub(crate) mod domain_command;
 pub(crate) mod federation_command;
 pub(crate) mod local_ca_provider;
 pub(crate) mod recovery_command;
+pub mod remote_http;
+pub mod remote_session;
+pub mod remote_tls;
 pub use domain_command::{
     domain_apply_root, domain_disable, domain_doctor, domain_enable, domain_router, domain_status,
     domain_uninstall_router, DomainDoctorReport,

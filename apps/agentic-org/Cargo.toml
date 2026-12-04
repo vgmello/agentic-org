@@ -31,6 +31,7 @@ harness = false
 
 [dependencies]
 clap.workspace = true
+hyper.workspace = true
 clap_complete.workspace = true
 org-cli-shell = { path = "../../crates/org-cli-shell" }
 thiserror.workspace = true
