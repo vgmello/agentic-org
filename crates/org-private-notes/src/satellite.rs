@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use org_proto::{ApiError, ErrorCode};
 
-use crate::error::OfficeError;
+use org_office_core::OfficeError;
 
 use super::{
     BeginPublishCmd, CreateNoteCmd, DeleteNoteCmd, EditNoteCmd, NotePage, NoteQuery, NoteResult,
