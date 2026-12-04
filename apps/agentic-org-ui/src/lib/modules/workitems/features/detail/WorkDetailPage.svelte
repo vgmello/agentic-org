@@ -70,17 +70,13 @@
 	} = $props();
 
 	const shellData = maybeShellData();
-
 	async function reloadDetail() {
 		await taskRead.reload();
 		void shellData?.refresh();
 		onchanged?.();
 	}
-
 	const uid = $props.id();
-
 	type LookupResult = { found: true; task: TaskDetail } | { found: false; message: string };
-
 	async function fetchTask(): Promise<LookupResult> {
 		try {
 			const task = await workItemsApi.task(organizationId, normalizeRef(refParam));
@@ -297,7 +293,7 @@
 						<h2
 							id={embedded ? 'work-detail-title' : 'work-detail-heading'}
 							tabindex="-1"
-							class="text-lg/7 font-semibold text-fg [overflow-wrap:anywhere] focus:outline-none"
+							class="font-[family-name:var(--font-display)] text-[length:var(--fs-xl)] leading-[1.2] font-[var(--fw-display)] tracking-[var(--ls-display)] text-fg [font-optical-sizing:auto] [overflow-wrap:anywhere] focus:outline-none"
 						>
 							{t.title}
 						</h2>
@@ -461,13 +457,17 @@
 							aria-labelledby="{uid}-desc-heading"
 							class="flex flex-col gap-2 rounded-xl bg-surface-raised p-4 outline-1 -outline-offset-1 outline-line"
 						>
-							<h3 id="{uid}-desc-heading" class="text-sm/6 font-semibold text-fg">Description</h3>
+							<h3 id="{uid}-desc-heading" class="text-[0.9375rem]/6 font-semibold text-fg">
+								Description
+							</h3>
 							{#if displayDescription}
-								<p class="whitespace-pre-wrap text-sm/6 text-fg-body [overflow-wrap:anywhere]">
+								<p
+									class="whitespace-pre-wrap text-[0.9375rem]/6 text-fg-body [overflow-wrap:anywhere]"
+								>
 									{displayDescription}
 								</p>
 							{:else}
-								<p class="text-sm/6 text-fg-muted">No description yet.</p>
+								<p class="text-[0.9375rem]/6 text-fg-muted">No description yet.</p>
 							{/if}
 						</section>
 					{/if}

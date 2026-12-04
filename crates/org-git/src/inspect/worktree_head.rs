@@ -60,9 +60,7 @@ pub struct WorktreeHead {
     pub changes: WorktreeChanges,
 }
 
-/// Resolves the head commit and clean or dirty state of the task worktree at `worktree_dir`,
-/// whose administrative directory is `<cache>/worktrees/<admin_dir_name>`. Rewrites the
-/// worktree's Git links to their canonical values first (`doc-35` checks before any command).
+/// Verifies the local Git metadata and object alternate, then reads the task repository’s HEAD and status.
 pub fn resolve_worktree_head(
     cache: &ReadOnlyCache<'_>,
     admin_dir_name: &str,
@@ -70,7 +68,7 @@ pub fn resolve_worktree_head(
 ) -> Result<WorktreeHead, GitError> {
     cache.locked(|| {
         sanitize_worktree_links(cache.cache_dir(), admin_dir_name, worktree_dir)?;
-        let admin_dir = cache.cache_dir().join("worktrees").join(admin_dir_name);
+        let admin_dir = worktree_dir.join(admin_dir_name);
         let out = cache.git_in(
             Some(&admin_dir),
             Some(worktree_dir),

@@ -272,7 +272,10 @@ fn real_office_register_attach_prepare_commit_and_push_end_to_end() {
         .worktree
         .branch
         .starts_with(&format!("task/{}-", task_out.task.key)));
-    assert_eq!(prepared.writable_roots.len(), 5);
+    assert_eq!(
+        prepared.writable_roots,
+        std::slice::from_ref(&prepared.worktree.worktree_path)
+    );
 
     // Non-owner outsider cannot see `child_member_id`'s worktree or bare_path.
     let outsider_list = svc

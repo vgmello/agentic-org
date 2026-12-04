@@ -18,6 +18,7 @@ pub mod refresh;
 pub mod runner;
 #[cfg(test)]
 mod tests;
+mod tracking;
 pub mod worktree;
 
 // The modes of the folders and lock file the office makes for Git (`create_git_dirs`,

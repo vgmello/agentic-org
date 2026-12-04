@@ -250,7 +250,7 @@ fn task126_warm_permit_turns_stale_on_execution_config_revision_change_and_401_r
             repository_key: Some("org".into()),
             branch: "task/T-NEW".into(),
             worktree_path: "/tmp/wt-new".into(),
-            admin_dir_name: "admin-new".into(),
+            admin_dir_name: ".git".into(),
             base_commit: "abc".into(),
             pushed_head: None,
             state: "active".into(),
@@ -701,7 +701,7 @@ fn task126_org_topology_invalidates_warm_digest_and_expiring_oauth_triggers_stal
     std::fs::create_dir_all(
         office_rt
             .join("repositories")
-            .join(format!("{repo1}.git/worktrees/a1")),
+            .join(format!("{repo1}.git/objects")),
     )
     .unwrap();
     std::fs::create_dir_all(office_rt.join("repositories").join(format!("{repo2}.git"))).unwrap();
@@ -717,7 +717,7 @@ fn task126_org_topology_invalidates_warm_digest_and_expiring_oauth_triggers_stal
             repository_key: Some("r1".into()),
             branch: "task/T-1".into(),
             worktree_path: office_rt.join("wt-a1").display().to_string(),
-            admin_dir_name: "a1".into(),
+            admin_dir_name: ".git".into(),
             base_commit: "abc".into(),
             pushed_head: None,
             state: "active".into(),

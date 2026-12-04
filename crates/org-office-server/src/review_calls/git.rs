@@ -126,6 +126,16 @@ impl ReviewGit {
                 .filter(|s| !s.is_empty())
                 .unwrap_or(&ws.base_commit)
                 .to_owned();
+            self.locks
+                .with_lock(&bare, || {
+                    org_git::worktree::import_workspace_commit(
+                        &runner,
+                        &bare,
+                        Path::new(&ws.worktree_path),
+                        &head.head_oid,
+                    )
+                })
+                .map_err(map_git_error)?;
             verify_commit_pair(&cache, &base_oid, &head.head_oid)?;
             return Ok(ResolvedCodePin {
                 base_oid,

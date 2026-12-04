@@ -27,7 +27,7 @@
 		{#snippet action()}
 			<a
 				href={resolve('/insights')}
-				class="inline-flex items-center gap-0.5 text-xs font-semibold text-[var(--exec-accent-ink)] hover:underline"
+				class="inline-flex items-center gap-0.5 text-[0.8125rem] font-medium text-[var(--exec-accent-ink)] hover:underline"
 			>
 				<span>Insights</span>
 				<ChevronRight class="size-3.5" aria-hidden="true" />
@@ -100,7 +100,7 @@
 				class="tleg inline-flex min-h-9 items-center gap-1.5 rounded-md px-1"
 			>
 				<span class="size-2 rounded-full bg-[var(--tone-accent)]"></span>
-				<strong class="text-[0.9375rem] font-bold text-[var(--exec-sky)] tabular-nums">
+				<strong class="text-[0.9375rem] font-semibold text-[var(--exec-sky)] tabular-nums">
 					{taskTime.workingPct}%
 				</strong>
 				<span class="text-[var(--exec-muted)]">Agents working ({taskTime.workingCount})</span>
@@ -110,7 +110,7 @@
 				class="tleg inline-flex min-h-9 items-center gap-1.5 rounded-md px-1"
 			>
 				<span class="size-2 rounded-full bg-[var(--tone-ok)]"></span>
-				<strong class="text-[0.9375rem] font-bold text-[var(--exec-ok)] tabular-nums">
+				<strong class="text-[0.9375rem] font-semibold text-[var(--exec-ok)] tabular-nums">
 					{taskTime.reviewPct}%
 				</strong>
 				<span class="text-[var(--exec-muted)]">In review ({taskTime.reviewCount})</span>
@@ -120,7 +120,7 @@
 				class="tleg inline-flex min-h-9 items-center gap-1.5 rounded-md px-1"
 			>
 				<span class="size-2 rounded-full bg-[var(--tone-warn)]"></span>
-				<strong class="text-[0.9375rem] font-bold text-[var(--exec-warn)] tabular-nums">
+				<strong class="text-[0.9375rem] font-semibold text-[var(--exec-warn)] tabular-nums">
 					{taskTime.waitingYouPct}%
 				</strong>
 				<span class="text-[var(--exec-muted)]">Waiting on you ({taskTime.waitingYouCount})</span>
@@ -137,7 +137,7 @@
 				></span>
 				<strong
 					class={[
-						'text-[0.9375rem] font-bold tabular-nums',
+						'text-[0.9375rem] font-semibold tabular-nums',
 						taskTime.queuedIsHigh ? 'text-[var(--exec-bad)]' : 'text-[var(--exec-purple)]'
 					]}
 				>
@@ -149,7 +149,7 @@
 			</a>
 		</div>
 
-		<div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+		<div class="flex flex-wrap items-center justify-between gap-2 text-[0.8125rem] leading-[1.45]">
 			<p class="text-[var(--exec-muted)]">{taskTime.summary}</p>
 			<div class="flex flex-wrap items-center gap-3.5">
 				<a
