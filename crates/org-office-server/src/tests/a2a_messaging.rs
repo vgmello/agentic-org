@@ -1999,6 +1999,39 @@ fn assert_proxied_session_auth_and_disconnect(
         Outcome::Error(err) => assert_eq!(err.code, org_proto::ErrorCode::NotAuthorized),
         other => panic!("expected NotAuthorized for agent proxy inspect, got {other:?}"),
     }
+    let team = hq.org_snapshot().unwrap().teams[0].id.clone();
+    let person = add_person_on_hq(
+        hq_node,
+        hq,
+        owner,
+        &team,
+        "Transcript Reader",
+        "transcript-reader",
+    );
+    let transcript = Request::new::<org_proto::sessions::MemberSessionTranscript>(
+        509,
+        &org_proto::sessions::MemberSessionTranscriptParams {
+            employee_id: Some(ben.to_owned()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(matches!(
+        hq_node.shared.answer_for_test(&transcript, &person, false).outcome,
+        Outcome::Error(err) if err.code == org_proto::ErrorCode::NotAuthorized
+    ));
+    assert!(matches!(
+        hq_node
+            .shared
+            .answer_for_test(&transcript, owner, true)
+            .outcome,
+        Outcome::Result(_)
+            | Outcome::Error(org_proto::ApiError {
+                code: org_proto::ErrorCode::NotFound,
+                ..
+            })
+    ));
+
     let agent_clear = Request::new::<org_proto::sessions::MemberSessionClearStall>(
         507,
         &org_proto::sessions::MemberSessionClearStallParams {

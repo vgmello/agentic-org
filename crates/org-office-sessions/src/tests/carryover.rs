@@ -4,7 +4,7 @@ use org_proto::conversation::{
     ConversationExportResult, MemberConversationExport, MemberConversationExportParams,
     MemberConversationImport, MemberConversationImportParams,
 };
-use org_proto::{ApiError, Outcome};
+use org_proto::{ApiError, ErrorCode, Outcome};
 
 use super::*;
 
@@ -213,6 +213,24 @@ fn export_drops_thinking_and_tools_and_redacts_known_and_vault_secrets() {
     ] {
         assert!(!doc.contains(leaked), "leaked {leaked}: {doc}");
     }
+}
+
+#[test]
+fn conversation_export_is_owner_or_self_only() {
+    let f = fixture(&[user("carryover fixture")]);
+    let person = add_person(&f.office, &f.owner, "Bob");
+    let params = MemberConversationExportParams {
+        employee_id: f.agent.clone(),
+        ..Default::default()
+    };
+    assert!(call::<MemberConversationExport>(&f, &f.owner, &params).is_ok());
+    assert!(call::<MemberConversationExport>(&f, &f.agent, &params).is_ok());
+    assert_eq!(
+        call::<MemberConversationExport>(&f, &person, &params)
+            .unwrap_err()
+            .code,
+        ErrorCode::NotAuthorized
+    );
 }
 
 fn add_person(office: &Office, owner: &str, name: &str) -> String {
