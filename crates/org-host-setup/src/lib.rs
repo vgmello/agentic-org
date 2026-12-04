@@ -87,10 +87,14 @@ pub use project_command::{
     project_create, project_inspect, project_list, ProjectCreateInput, HELP as PROJECT_HELP,
 };
 pub(crate) mod provider_command;
+pub(crate) mod provider_enroll;
 pub use provider_command::{
     provider_bind, provider_bindings, provider_create, provider_list, provider_models,
     provider_refresh, ProviderBindInput, ProviderCreateInput, ProviderCreated,
     ProviderRefreshInput, HELP as PROVIDER_HELP,
+};
+pub use provider_enroll::{
+    provider_enroll, EnrollSecretSource, ProviderEnrollInput, ProviderEnrolled,
 };
 pub mod runtime_discovery;
 pub use runtime_discovery::{
