@@ -276,7 +276,8 @@ pub struct TasksTransition;
 pub struct TasksTransitionParams {
     pub command_id: String,
     pub task: String,
-    pub expected_revision: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_revision: Option<u64>,
     pub status: TaskStatus,
     /// Unified transition reason (`TASK-84`): sets `blocked_reason` when transitioning to
     /// `blocked`, or acts as the optional transition note on other status changes.

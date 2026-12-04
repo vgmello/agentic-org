@@ -621,7 +621,7 @@ fn phase_release_and_milestone(fx: &Fx, f2_id: &str, impl_task: &str) -> String 
         TasksTransitionParams {
             command_id: next_uuid(),
             task: impl_task.to_owned(),
-            expected_revision: 2,
+            expected_revision: Some(2),
             status: TaskStatus::Done,
             reason: None,
             blocked_reason: None,

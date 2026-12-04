@@ -449,9 +449,10 @@ impl StoreOp for TaskUpdateAttachmentMetaOp {
 }
 
 macro_rules! simple_task_write_op {
-    ($op_name:ident, $method:literal, $params_ty:ty, $cmd_ty:ident) => {
+    ($op_name:ident, $method:literal, $params_ty:ty, $cmd_ty:ident $(, $flag:ident)?) => {
         pub struct $op_name {
             pub actor: String,
+            $(pub $flag: bool,)?
             pub params: $params_ty,
             pub authority: TaskWriteAuthority,
         }
@@ -461,6 +462,7 @@ macro_rules! simple_task_write_op {
                 let op = task_op($method, &self.params.command_id, &self.actor, &self.params);
                 let cmd = $cmd_ty {
                     actor_member_id: self.actor,
+                    $($flag: self.$flag,)?
                     params: self.params,
                     authority: self.authority,
                 };
@@ -481,7 +483,8 @@ simple_task_write_op!(
     TaskTransitionOp,
     "tasks.transition",
     TasksTransitionParams,
-    TransitionTask
+    TransitionTask,
+    is_owner
 );
 simple_task_write_op!(TaskWatchOp, "tasks.watch", TasksWatchParams, WatchTask);
 simple_task_write_op!(

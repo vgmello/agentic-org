@@ -1571,6 +1571,20 @@ fn task_105_and_84_cli_list_defaults_blocking_transitions_and_history_filters() 
         "cancelled"
     );
 
+    let out = run(
+        &mut office,
+        &["task", "transition", "--task", "T-A2", "--status", "done"],
+    );
+    assert_eq!(out.exit_code, 0, "{}", out.stdout);
+    assert!(office
+        .0
+        .seen
+        .last()
+        .unwrap()
+        .1
+        .get("expected_revision")
+        .is_none());
+
     // 4. `task transition` primary `--reason`, aliases `--blocked-reason` / `--note`, `--waiting-on owner`, `--waiting-on-owner`.
     let out = run(
         &mut office,

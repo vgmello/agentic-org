@@ -379,7 +379,7 @@ pub(super) fn write_task_transition<T: OfficeTransport + ?Sized>(
     let params = TasksTransitionParams {
         command_id: command_id(request)?,
         task: require_str(i, "task")?.to_owned(),
-        expected_revision: require_if_match(request)?,
+        expected_revision: request.if_match,
         status,
         reason: None,
         blocked_reason,

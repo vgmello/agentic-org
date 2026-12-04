@@ -352,7 +352,7 @@ fn prep_task_transition(
     let params = TasksTransitionParams {
         command_id: next_id(),
         task: require_str(input, "task")?.to_owned(),
-        expected_revision: require_rev(expected_revision)?,
+        expected_revision,
         status,
         reason: text.reason,
         blocked_reason: text.blocked_reason,

@@ -174,6 +174,7 @@ impl BlockingHarness {
     fn transition(&mut self, params: TasksTransitionParams) -> Result<TaskView, ApiError> {
         self.store()
             .run(TaskTransitionOp {
+                is_owner: false,
                 actor: id(CREATOR).as_str().to_owned(),
                 params,
                 authority: TaskWriteAuthority::Unrestricted,
@@ -249,7 +250,7 @@ impl BlockingHarness {
         TasksTransitionParams {
             command_id: self.uid(),
             task: task.to_owned(),
-            expected_revision: rev,
+            expected_revision: Some(rev),
             status,
             reason: None,
             blocked_reason: None,

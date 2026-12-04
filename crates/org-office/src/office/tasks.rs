@@ -159,6 +159,7 @@ impl Office {
     ) -> Result<Result<TaskWriteOutcome, ApiError>, OfficeError> {
         let authority = self.task_write_authority()?;
         self.run_task_write(TaskTransitionOp {
+            is_owner: actor == self.owner_member_id(),
             actor: actor.to_owned(),
             params,
             authority,
