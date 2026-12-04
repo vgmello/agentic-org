@@ -360,40 +360,9 @@ fn login_whoami_and_logout_keep_owner_only_state_outside_git() {
     assert!(!String::from_utf8_lossy(&out.stdout).contains(&token));
     assert!(!stderr.contains(&token));
 
-    // Any folder of the workspace resolves the binding (walk-up to the Git root).
-    let out = agent_os(&sub, &state, &root)
-        .arg("whoami")
-        .output()
-        .unwrap();
-    let env = envelope(&out);
-    assert_eq!(out.status.code(), Some(0), "{env}");
-    assert_eq!(env["data"]["mode"], "external");
-    assert_eq!(office.lock().unwrap().bound_with.last(), Some(&token));
-
-    for (flags, default) in [
-        (vec!["--format", "compact"], "json"),
-        (vec![], "compact"),
-        (vec!["--json"], "compact"),
-    ] {
-        let out = agent_os(&sub, &state, &root)
-            .args(["whoami", "--fields", "mode"])
-            .args(&flags)
-            .env("AGENT_OS_FORMAT", default)
-            .output()
-            .unwrap();
-        assert!(out.status.success(), "{out:?}");
-        if flags.contains(&"--json") {
-            assert_eq!(
-                envelope(&out)["data"],
-                serde_json::json!({"mode": "external"})
-            );
-        } else {
-            assert_eq!(String::from_utf8(out.stdout).unwrap(), "mode: external\n");
-        }
-    }
-
     // The signed-in workspace is a bound shell: `--help` opens with the bound quickstart,
     // `context` matches `login`'s `data.context` schema verbatim, and legacy `boot` is gone.
+    // Check help, schema, and managed-env suppression BEFORE the first external command runs.
     let help = |cwd: &Path| {
         let out = agent_os(cwd, &state, &root).arg("--help").output().unwrap();
         assert_eq!(out.status.code(), Some(0));
@@ -428,6 +397,49 @@ fn login_whoami_and_logout_keep_owner_only_state_outside_git() {
     assert!(!ws.join("notice-session.v1").exists());
     office.lock().unwrap().waiting_messages = None;
 
+    // Any folder of the workspace resolves the binding (walk-up to the Git root).
+    // As the first bound external command, `whoami` emits the one-time onboarding brief on stderr.
+    let out = agent_os(&sub, &state, &root)
+        .arg("whoami")
+        .output()
+        .unwrap();
+    let env = envelope(&out);
+    assert_eq!(out.status.code(), Some(0), "{env}");
+    assert_eq!(env["data"]["mode"], "external");
+    assert_eq!(office.lock().unwrap().bound_with.last(), Some(&token));
+    let brief = String::from_utf8_lossy(&out.stderr);
+    assert!(brief.contains("never auto-woken"), "{brief}");
+    assert!(brief.contains("agent-os resume"));
+    assert!(brief.contains("agent-os msg watch"));
+    assert!(brief.contains("2099-01-01T00:00:00.000Z"), "{brief}");
+    assert_eq!(mode_of(&ws.join("notice-session.v1")), 0o600);
+
+    for (flags, default) in [
+        (vec!["--format", "compact"], "json"),
+        (vec![], "compact"),
+        (vec!["--json"], "compact"),
+    ] {
+        let out = agent_os(&sub, &state, &root)
+            .args(["whoami", "--fields", "mode"])
+            .args(&flags)
+            .env("AGENT_OS_FORMAT", default)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        if flags.contains(&"--json") {
+            assert_eq!(
+                envelope(&out)["data"],
+                serde_json::json!({"mode": "external"})
+            );
+        } else {
+            assert_eq!(String::from_utf8(out.stdout).unwrap(), "mode: external\n");
+        }
+        assert!(
+            out.stderr.is_empty(),
+            "subsequent whoami must not repeat brief"
+        );
+    }
+
     let out = agent_os(&sub, &state, &root)
         .arg("context")
         .output()
@@ -438,19 +450,8 @@ fn login_whoami_and_logout_keep_owner_only_state_outside_git() {
         ctx_env["data"], *login_ctx,
         "login data.context must match `agent-os context`"
     );
-    let brief = String::from_utf8_lossy(&out.stderr);
-    assert!(brief.contains("never auto-woken"), "{brief}");
-    assert!(brief.contains("agent-os resume"));
-    assert!(brief.contains("agent-os msg watch"));
-    assert!(brief.contains("2099-01-01T00:00:00.000Z"), "{brief}");
-    assert_eq!(mode_of(&ws.join("notice-session.v1")), 0o600);
-    // Second external command in the same session suppresses the onboarding brief.
-    let second = agent_os(&sub, &state, &root)
-        .arg("context")
-        .output()
-        .unwrap();
-    assert_eq!(second.status.code(), Some(0));
-    assert!(second.stderr.is_empty());
+    // Subsequent external command in the same session suppresses the onboarding brief.
+    assert!(out.stderr.is_empty());
 
     for (count, expected) in [
         (Some(1), "1 unread message"),
