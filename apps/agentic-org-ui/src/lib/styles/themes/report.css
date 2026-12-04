@@ -323,7 +323,6 @@ html[data-ui-theme='report'] .assembly-release {
 /* ── Shared Modern 2D Executive Report Layout Tokens (Day & Night) ── */
 html[data-ui-theme^='report'] {
 	--exec-nav-label-size: var(--fs-xs);
-	--exec-nav-label-tracking: 0.11em;
 	--exec-topbar-height: 56px;
 	--exec-cmdk-radius: 6px;
 	--exec-cmdk-trigger-radius: 4px;
@@ -428,10 +427,8 @@ html[data-ui-theme^='report'] .exec-lbl-rep {
 html[data-ui-theme^='report']
 	:is(
 		.hb-step-ctr,
-		.hb-cu-window,
 		.hb-dig-time,
 		.hb-rel-tag,
-		.hb-time-unit,
 		.stage-head-brief .ao-sec-head-count,
 		.time-sec .ao-sec-head-count
 	) {
