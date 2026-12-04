@@ -179,11 +179,19 @@ restored or new key.
 ## Rotation and registrations
 
 Rotation preserves the old key for relay admission for up to 30 days. It never
-authorizes old-key API requests. The current key retains the last rotation's
-`from_endpoint_id` even after overlap ends or the HQ unlinks. Recover a lost
-rotation only when that value matches the intended old key and the candidate
-key authenticated the status call. Retain the confirmed key for relink if
-the status is unlinked. A reverted or retired candidate requires no automatic
+authorizes old-key API requests. A key belongs to at most one immutable link
+history, ever. Rotation rejects a candidate already linked or present in any
+link's history, including the same link's retired keys, with `409 key_in_use`.
+Key history survives unlink and account deletion. A retired key (any history
+key other than its current key) can never link again; PAR, device start and
+device poll refuse it with `409 key_rotated_away`.
+
+Linked status includes `previous_hq` only while its previous-key admission
+overlap is active. Independently, only the current key can see `last_rotation`.
+Its `from_endpoint_id` remains available after overlap ends or the HQ unlinks.
+Recover a lost rotation only when that value matches the intended old key and
+the candidate key authenticated the status call. Retain the confirmed key for
+relink if the status is unlinked. A reverted or retired candidate requires no automatic
 rotation retry.
 
 On a linked HQ, rotation and revert atomically move the link and all
@@ -226,8 +234,10 @@ and its current HQ key inside the mutation. Both return `403 hq_not_linked`
 when the link is absent, its account is disabled, or its HQ key is blocked.
 GET status carries the specific eligibility reason for an existing link.
 Scope every registration read or write to that link and the endpoint in
-the path. An authorized DELETE can remove its previous HQ overlap early,
-and removing an absent entry is a successful no-op. The account's revert
+the path. A PUT against that link's active previous-HQ admission entry is
+managed by rotation and returns `409 rotation_managed`. An authorized DELETE
+can remove its previous HQ overlap early, and removing an absent entry is a
+successful no-op. After overlap removal, linked status omits `previous_hq`. The account's revert
 window and key history survive either outcome. Report kind changes and
 active-to-pending downgrades with their designated conflict codes.
 

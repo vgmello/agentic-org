@@ -95,6 +95,47 @@
       ]
     },
     {
+      "name": "rotation_never_reuses_a_link_history_key",
+      "setup": [
+        "A is the current key of an active link with no outstanding rotation",
+        "B is retired in A's history; C belongs to a different unlinked history; D is currently linked elsewhere"
+      ],
+      "steps": [
+        {
+          "action": "rotate_A_to_retired_same_history_B",
+          "operation": "rotate",
+          "status": 409,
+          "code": "key_in_use"
+        },
+        {
+          "action": "rotate_A_to_unlinked_other_history_C",
+          "operation": "rotate",
+          "status": 409,
+          "code": "key_in_use"
+        },
+        {
+          "action": "rotate_A_to_already_linked_D",
+          "operation": "rotate",
+          "status": 409,
+          "code": "key_in_use",
+          "expect_state": "All histories and admissions are unchanged."
+        },
+        {
+          "action": "start_popup_as_retired_B",
+          "operation": "par",
+          "status": 409,
+          "code": "key_rotated_away"
+        },
+        {
+          "action": "start_device_as_retired_B",
+          "operation": "device_start",
+          "status": 409,
+          "code": "key_rotated_away",
+          "expect_state": "No link or admission for B."
+        }
+      ]
+    },
+    {
       "name": "revert_after_early_overlap_removal_and_unlink",
       "setup": [
         "A-to-B rotation committed, account revert window remains live",
@@ -102,9 +143,41 @@
       ],
       "steps": [
         {
+          "action": "request_as_B_with_active_overlap",
+          "operation": "status",
+          "status": 200,
+          "body_matches": {
+            "status": "linked",
+            "previous_hq": {
+              "endpoint_id": "$A"
+            },
+            "last_rotation": {
+              "from_endpoint_id": "$A"
+            }
+          }
+        },
+        {
+          "action": "put_previous_admission_as_B",
+          "operation": "register_endpoint",
+          "status": 409,
+          "code": "rotation_managed"
+        },
+        {
           "action": "remove_previous_admission_as_B",
           "operation": "deregister_endpoint",
           "status": 204
+        },
+        {
+          "action": "request_as_B_after_overlap_removal",
+          "operation": "status",
+          "status": 200,
+          "body_matches": {
+            "status": "linked",
+            "last_rotation": {
+              "from_endpoint_id": "$A"
+            }
+          },
+          "expect_state": "Response omits previous_hq; the account revert right remains live."
         },
         {
           "action": "request_as_B",

@@ -502,7 +502,11 @@
           "codes": [
             "key_in_use",
             "rotation_in_progress"
-          ]
+          ],
+          "code_conditions": {
+            "key_in_use": "The candidate new key is already linked or is present in any link's key history, including retired keys of this link.",
+            "rotation_in_progress": "The current link has an active previous-key admission overlap or a live account revert right."
+          }
         },
         "429": {
           "content_type": "application/json",
@@ -588,7 +592,10 @@
             "already_active",
             "kind_mismatch",
             "rotation_managed"
-          ]
+          ],
+          "code_conditions": {
+            "rotation_managed": "The PUT targets the active previous-HQ admission entry scoped to this link."
+          }
         },
         "429": {
           "content_type": "application/json",
