@@ -42,8 +42,7 @@ function av(id, size = 32, mode = false) {
   const remote = isRemoteMember(id) ? `<span class="av-remote" aria-hidden="true">${ic("remote", "ic12")}</span>` : "";
   const tip = dot && mode === "tip";
   const person = m.owner ? "" : ` data-person="${esc(id)}"`;
-  const remoteAttr = isRemoteMember(id) ? ` data-remote-tip="${esc(id)}"` : "";
-  return `<span class="av av${size}" style="--av-tint:${TINTS[hash(id) % 7]}" aria-hidden="true"${person}${remoteAttr}${tip ? ` title="${esc(m.name)} · ${PRES[p].label}"` : ""}>${esc(initials(m.name))}${dot}${remote}</span>${tip ? `<span class="sr-only">(${PRES[p].label})</span>` : ""}`;
+  return `<span class="av av${size}" style="--av-tint:${TINTS[hash(id) % 7]}" aria-hidden="true"${person}${tip ? ` title="${esc(m.name)} · ${PRES[p].label}"` : ""}>${esc(initials(m.name))}${dot}${remote}</span>${tip ? `<span class="sr-only">(${PRES[p].label})</span>` : ""}`;
 }
 const pill = (text, tone = "gray", icon = null, chip = false) => `<span class="pill t-${tone}${chip ? " chip" : ""}">${icon ? ic(icon, "ic14") : ""}${esc(text)}</span>`;
 const presPill = (id, profile = false) => { const p = presence(id); return p && (p !== "unknown" || profile) ? pill(PRES[p].label, PRES[p].tone, PRES[p].icon) : ""; };
