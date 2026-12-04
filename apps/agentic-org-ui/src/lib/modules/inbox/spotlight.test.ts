@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { OrgSnapshot } from '$lib/proto';
 import { deriveDecisionSpotlight } from './spotlight';
 import type { InboxItem } from './types';
+import { recRiskLabelFor } from './work-spotlight';
 
 const snapshot: OrgSnapshot = { position: { epoch: 1, seq: 1 }, teams: [], members: [] };
 
@@ -24,8 +25,16 @@ describe('Home spotlight for an Inbox item', () => {
 			inboxItem({ recommendation: 'Approve it.' })
 		]);
 
-		expect(decision.proof.label).not.toBe('Reviewed');
+		expect(decision.proof.label).toBe('Ready to review');
+		expect(decision.proof.tone).toBe('muted');
 		expect(decision.recRiskLabel).toBeUndefined();
 		expect(decision.risk).toBeUndefined();
+	});
+
+	it('does not invent a Low risk recommendation label for ok tone', () => {
+		expect(recRiskLabelFor('ok')).toBeUndefined();
+		expect(recRiskLabelFor('neutral')).toBeUndefined();
+		expect(recRiskLabelFor('warn')).toBe('Investigate');
+		expect(recRiskLabelFor('bad')).toBe('Use caution');
 	});
 });
