@@ -334,3 +334,123 @@ fn owner_inbox_items_carry_files_filter_by_has_and_answer_inline_with_files() {
         }
     }
 }
+
+#[test]
+fn required_ask_has_a_cutoff_and_can_be_dismissed_after_it() {
+    use org_mailbox::{Mailbox, NoMessageEvents, OfficeIdentity, SystemClock};
+    use org_proto::msg::{MsgDone, MsgDoneParams};
+    use org_proto::Request;
+
+    for engine in [
+        EngineChoice::Memory,
+        EngineChoice::Sqlite(org_office_sqlite::sqlite_backend()),
+    ] {
+        let office = Arc::new(Office::for_test(TestOffice { engine }));
+        let owner = office.owner_member_id().to_owned();
+        let sender = hr(&office);
+        let office_id = &office.info().office_id;
+        let ask_id = office
+            .msg_ask(
+                &sender,
+                ChatAskParams {
+                    id: uuid(),
+                    to: "owner".into(),
+                    body: None,
+                    subject: None,
+                    questions: vec![AskQuestion {
+                        id: "decision".into(),
+                        question_type: AskQuestionType::Choice,
+                        prompt: "Choose a release plan".into(),
+                        options: vec![AskOption {
+                            id: "option-a".into(),
+                            label: "Plan A".into(),
+                            description: Some("Preferred plan".into()),
+                        }],
+                        allow_multiple: false,
+                        default_value: Some("option-a".into()),
+                        optional: false,
+                    }],
+                    required: true,
+                    wait_ms: Some(1000),
+                    hold_ms: None,
+                    blocks: None,
+                    approval: false,
+                    addressed_to: None,
+                    meta: Default::default(),
+                    attachment_ids: Vec::new(),
+                },
+            )
+            .unwrap()
+            .unwrap()
+            .result
+            .ask_id;
+
+        let entry = office
+            .open_owner_inbox_entries(100)
+            .unwrap()
+            .into_iter()
+            .find(|e| e.header.id == ask_id)
+            .unwrap();
+        let cutoff =
+            org_office::parse_rfc3339_ms(&entry.card.as_ref().unwrap().wait_until).unwrap();
+        let item = build_inbox_item(office_id, entry.clone(), cutoff - 1);
+        assert!(!item.dismissable);
+        assert_eq!(item.expires_at_ms, Some(cutoff));
+        assert_eq!(item.recommendation.as_deref(), Some("Plan A"));
+        assert_eq!(
+            item.options.as_ref().unwrap()[0],
+            InboxOption {
+                id: "option-a".into(),
+                label: "Plan A".into(),
+            }
+        );
+        assert_eq!(
+            item.questions.as_ref().unwrap(),
+            &entry.card.as_ref().unwrap().questions
+        );
+        let at_cutoff = build_inbox_item(office_id, entry.clone(), cutoff);
+        assert!(at_cutoff.dismissable);
+        assert_eq!(at_cutoff.expires_at_ms, Some(cutoff));
+        assert!(build_inbox_item(office_id, entry, cutoff + 1).dismissable);
+
+        let hq = crate::office_runtime::hq_inbox(Arc::clone(&office)).unwrap();
+        assert!(list(&hq, None, None)
+            .items
+            .iter()
+            .any(|row| row.reference == item.reference));
+
+        // Inbox dismiss uses msg.done: it closes this recipient's delivery, not the
+        // sender's logical ask (which only answer/withdraw resolves).
+        let store = Arc::new(OfficeMailboxStore::new(Arc::clone(&office)));
+        let mailbox = Mailbox::with_triage(
+            store.clone(),
+            store,
+            Arc::new(crate::directory::OfficeDirectory::of(Arc::clone(&office))),
+            OfficeIdentity {
+                office_id: office_id.clone(),
+                incarnation: office.journal_incarnation().to_owned(),
+                is_hq: true,
+            },
+            Arc::new(SystemClock),
+            Arc::new(NoMessageEvents),
+        )
+        .unwrap();
+        let done = Request::new::<MsgDone>(
+            1,
+            &MsgDoneParams {
+                id: ask_id.clone(),
+                note: None,
+            },
+        )
+        .unwrap();
+        let result = crate::msg_calls::answer(&done, Some(&mailbox), Some(&owner), true)
+            .unwrap()
+            .into_result::<MsgDone>()
+            .unwrap();
+        assert_eq!(result.id, ask_id);
+        assert!(!list(&hq, None, None)
+            .items
+            .iter()
+            .any(|row| row.reference == item.reference));
+    }
+}
