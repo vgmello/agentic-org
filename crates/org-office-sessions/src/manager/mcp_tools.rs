@@ -26,30 +26,43 @@ pub(super) fn active_task_worktree(
     employee_id: &str,
     task_ref: Option<&str>,
 ) -> Result<Option<PathBuf>, ApiError> {
-    let Some(task_ref) = task_ref else {
-        return Ok(None);
-    };
     let office_id = &office.info().office_id;
     let state = OfficeGitState::load(office.runtime_root(), office_id)
         .map_err(|_| ApiError::new(ErrorCode::StorageError, "could not read task worktrees"))?;
+    Ok(select_active_worktree(
+        &state,
+        office_id,
+        employee_id,
+        task_ref,
+    ))
+}
+
+fn select_active_worktree(
+    state: &OfficeGitState,
+    office_id: &str,
+    employee_id: &str,
+    task_ref: Option<&str>,
+) -> Option<PathBuf> {
     let mut matches = state.workspaces.values().filter(|ws| {
-        &ws.office_id == office_id
+        ws.office_id == office_id
             && ws.employee_id == employee_id
             && ws.state == "active"
-            && (ws.task_key == task_ref || ws.task_id == task_ref)
+            && match task_ref {
+                Some(task_ref) => ws.task_key == task_ref || ws.task_id == task_ref,
+                None => true,
+            }
     });
-    let Some(ws) = matches.next() else {
-        return Ok(None);
-    };
-    // A task can link several repositories; no implicit selection between them.
+    let ws = matches.next()?;
+    // A task with several repositories—or an employee with multiple active task worktrees
+    // woken without an explicit task_ref—must not implicitly guess between worktrees.
     if matches.next().is_some() {
-        return Ok(None);
+        return None;
     }
     let root = Path::new(&ws.worktree_path);
     if root.is_absolute() && root.is_dir() && root.canonicalize().is_ok_and(|p| p == root) {
-        Ok(Some(root.to_owned()))
+        Some(root.to_owned())
     } else {
-        Ok(None)
+        None
     }
 }
 
@@ -296,5 +309,69 @@ mod tests {
             };
             assert!(resolve_tool(&config).is_err());
         }
+    }
+
+    #[test]
+    fn select_active_worktree_falls_back_only_to_single_unambiguous_active_tree() {
+        use org_office::git::TaskWorkspaceRecord;
+
+        let temp = tempfile::tempdir().unwrap();
+        let root_a = temp.path().canonicalize().unwrap().join("wt-a");
+        let root_b = temp.path().canonicalize().unwrap().join("wt-b");
+        std::fs::create_dir(&root_a).unwrap();
+        std::fs::create_dir(&root_b).unwrap();
+
+        let mk =
+            |task_key: &str, repo: &str, emp: &str, path: &Path, st: &str| TaskWorkspaceRecord {
+                office_id: "off-1".into(),
+                employee_id: emp.into(),
+                task_id: format!("id-{task_key}"),
+                task_key: task_key.into(),
+                repository_id: repo.into(),
+                repository_key: None,
+                branch: format!("task/{task_key}"),
+                worktree_path: path.to_str().unwrap().into(),
+                admin_dir_name: String::new(),
+                base_commit: "0000".into(),
+                pushed_head: None,
+                state: st.into(),
+            };
+
+        let mut state = OfficeGitState::default();
+        assert_eq!(select_active_worktree(&state, "off-1", "emp-1", None), None);
+
+        // One active worktree + one cleaned + another employee's active tree -> unambiguous.
+        state
+            .workspaces
+            .insert("a".into(), mk("T-A1", "r1", "emp-1", &root_a, "active"));
+        state.workspaces.insert(
+            "cleaned".into(),
+            mk("T-A0", "r1", "emp-1", &root_b, "cleaned"),
+        );
+        state
+            .workspaces
+            .insert("other".into(), mk("T-A9", "r1", "emp-2", &root_b, "active"));
+        assert_eq!(
+            select_active_worktree(&state, "off-1", "emp-1", None),
+            Some(root_a.clone())
+        );
+        assert_eq!(
+            select_active_worktree(&state, "off-1", "emp-1", Some("T-A1")),
+            Some(root_a.clone())
+        );
+        assert_eq!(
+            select_active_worktree(&state, "off-1", "emp-1", Some("T-A2")),
+            None
+        );
+
+        // Second active worktree for emp-1 -> None without task_ref, exact match with task_ref.
+        state
+            .workspaces
+            .insert("b".into(), mk("T-A2", "r1", "emp-1", &root_b, "active"));
+        assert_eq!(select_active_worktree(&state, "off-1", "emp-1", None), None);
+        assert_eq!(
+            select_active_worktree(&state, "off-1", "emp-1", Some("T-A2")),
+            Some(root_b)
+        );
     }
 }

@@ -6,9 +6,11 @@ use std::sync::{Arc, Mutex};
 use org_proto::{frame, ApiError, ErrorCode, Hello, HelloResult, Request, Response};
 
 use super::auth::Binding;
+use super::held::{CancelOnDrop, Held, Place};
 use super::shared::Shared;
-use super::wire::{internal, send};
+use super::wire::{internal, send, snapshot_unavailable_response};
 use crate::follow::Timing;
+use crate::msg_calls;
 mod authority;
 use crate::revocations::Revocations;
 
@@ -47,17 +49,56 @@ fn is_blocking_events_poll(request: &Request) -> bool {
             .is_some_and(|ms| ms > 0);
     let copilot = request.is::<org_proto::copilot::CopilotFeatures>()
         || request.is::<org_proto::copilot::CopilotDraft>();
-    chat_poll || tess_poll || copilot
+    let msg_wait = request.is::<org_proto::msg::MsgWait>();
+    chat_poll || tess_poll || copilot || msg_wait
+}
+
+fn finish_host_msg_wait(
+    shared: &Shared,
+    owner: &str,
+    channel_stop: &std::sync::atomic::AtomicBool,
+    held_waits: &Held,
+    request: &Request,
+) -> Response {
+    if let Some(unavailable) = snapshot_unavailable_response(shared, request.id) {
+        return unavailable;
+    }
+    let Some(mailbox) = &shared.ports.mailbox else {
+        return msg_calls::unsupported(request.id);
+    };
+    let wait = match msg_calls::begin_wait(request, Some(owner)) {
+        Ok(wait) => wait,
+        Err(refusal) => return refusal,
+    };
+    let (cancel, cancellation) = org_mailbox::cancellation_pair();
+    let Some(number) = held_waits.start(cancel) else {
+        return Response::error(
+            request.id,
+            ApiError::new(
+                ErrorCode::Unavailable,
+                "too many calls are held on this connection",
+            ),
+        );
+    };
+    let _place = Place(held_waits, number);
+    if channel_stop.load(Ordering::SeqCst) {
+        held_waits.cancel_all();
+    }
+    msg_calls::finish_wait(request.id, mailbox, wait, &cancellation)
 }
 
 fn dispatch_held_poll(
     shared: &Shared,
     owner: &str,
     channel_stop: &Arc<std::sync::atomic::AtomicBool>,
+    held_waits: &Held,
     request: &Request,
 ) -> Response {
     let id = request.id;
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if request.is::<org_proto::msg::MsgWait>() {
+            return finish_host_msg_wait(shared, owner, channel_stop, held_waits, request);
+        }
         let dispatched = if request.is::<org_proto::tess::TessTurnEvents>() {
             shared
                 .ports
@@ -97,6 +138,7 @@ fn answer_held_poll(
     shared: &Shared,
     context: &HostChannel,
     channel_stop: &Arc<std::sync::atomic::AtomicBool>,
+    held_waits: &Held,
 ) -> Response {
     let Some(office) = shared.hello.office.as_ref() else {
         return refuse(request.id, ErrorCode::NotAuthorized);
@@ -117,8 +159,10 @@ fn answer_held_poll(
     if !matches!(allowed(request), HostPolicy::Serve) {
         return refuse(request.id, ErrorCode::NotAuthorized);
     }
-    let answer = dispatch_held_poll(shared, &owner, channel_stop, request);
-    // Membership or the browser grant may have changed during the wait.
+    let answer = dispatch_held_poll(shared, &owner, channel_stop, held_waits, request);
+    // Re-run full live authorization (session revocation, grant expiry, and live person
+    // membership) before emitting any held event frame so offboarded/removed persons and
+    // revoked browser sessions never receive post-revocation events (`doc-7` #9).
     if authority::authorize_request(request, &context._channel_id, &office.office, &checks).is_ok()
     {
         answer
@@ -228,9 +272,11 @@ fn serve_with_dispatch(
         send(&out, id, response, Timing::default());
     };
     let channel_stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let held_waits = Held::default();
     std::thread::scope(|scope| {
         let mut ordinary = RequestPool::new("org-host-rpc", 4, 8);
         let mut polls = RequestPool::new("org-host-events-poll", MAX_HELD_EVENT_POLLS, 0);
+        let _cancel_waits = CancelOnDrop(&held_waits);
         let mut reader = org_socket::Ticked::new(stream, || stopping.load(Ordering::SeqCst));
         let mut negotiated = false;
         while let Ok(Some(request)) = frame::read_message::<Request>(&mut reader) {
@@ -252,7 +298,7 @@ fn serve_with_dispatch(
             } else {
                 let result = if is_blocking_events_poll(&request) {
                     polls.submit(scope, request, reply, |request| {
-                        answer_held_poll(request, shared, context, &channel_stop)
+                        answer_held_poll(request, shared, context, &channel_stop, &held_waits)
                     })
                 } else {
                     ordinary.submit(scope, request, reply, &answer)
@@ -275,8 +321,9 @@ fn serve_with_dispatch(
                 break;
             }
         }
-        // Wake and drain all held event-poll threads cleanly before exiting the scope.
+        // Wake and drain all held event-poll and `msg.wait` threads cleanly before exiting the scope.
         channel_stop.store(true, Ordering::SeqCst);
+        held_waits.cancel_all();
     });
 }
 fn dispatch(
@@ -285,10 +332,7 @@ fn dispatch(
     context: &HostChannel,
     checks: &impl authority::Checks,
 ) -> Response {
-    if matches!(
-        request.method.as_str(),
-        "msg.bind" | "msg.wait" | "status.set"
-    ) {
+    if matches!(request.method.as_str(), "msg.bind" | "status.set") {
         return refuse(request.id, ErrorCode::InvalidRequest);
     }
     let Some(office) = shared.hello.office.as_ref() else {
@@ -311,6 +355,11 @@ fn dispatch(
             );
         }
         _ => return refuse(request.id, ErrorCode::NotAuthorized),
+    }
+    if request.is::<org_proto::msg::MsgWait>() {
+        let held_waits = Held::default();
+        let stop = std::sync::atomic::AtomicBool::new(false);
+        return finish_host_msg_wait(shared, &owner, &stop, &held_waits, request);
     }
     // This value lives for this call only. Host channels never acquire a binding.
     let response = super::answer(

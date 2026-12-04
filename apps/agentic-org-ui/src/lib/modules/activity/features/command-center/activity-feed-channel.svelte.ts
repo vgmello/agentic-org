@@ -116,4 +116,51 @@ export class FeedChannel {
 		this.error = err instanceof Error && err.message ? err.message : fallbackMessage;
 		if (!showLoading) this.catchupFailedOrg = id;
 	}
+
+	queueReconnectFetch(trigger: () => void): void {
+		this.reconnectPendingFetch = true;
+		if (this.inFlight) this.pendingReconcile = true;
+		else trigger();
+	}
+
+	reconcileOnSubscribe(trackingReconnect: boolean, trigger: () => void): void {
+		if (this.inFlight) {
+			if (trackingReconnect) this.reconnectPendingFetch = true;
+			this.pendingReconcile = true;
+		} else if (this.phase === 'ready' || this.phase === 'error') {
+			if (trackingReconnect) this.reconnectPendingFetch = true;
+			trigger();
+		}
+	}
+
+	/** Handles a channel fetch failure; returns true when caller should finish reconnect bookkeeping. */
+	handleFailure(
+		id: string,
+		showLoading: boolean,
+		err: unknown,
+		isActive: () => boolean,
+		catchUp: () => void,
+		fallbackMessage: string
+	): boolean {
+		if (!showLoading && this.phase === 'ready') {
+			this.inFlight = false;
+			if (this.pendingReconcile && isActive()) {
+				this.pendingReconcile = false;
+				catchUp();
+				return false;
+			}
+			this.pendingReconcile = false;
+			this.catchupFailedOrg = id;
+			this.reconnectPendingFetch = false;
+			return true;
+		}
+		if (this.pendingReconcile && isActive()) {
+			this.pendingReconcile = false;
+			catchUp();
+			return false;
+		}
+		this.applyHardFailure(id, showLoading, err, fallbackMessage);
+		this.reconnectPendingFetch = false;
+		return true;
+	}
 }

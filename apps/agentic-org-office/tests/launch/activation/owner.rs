@@ -524,9 +524,10 @@ fn calls_only_the_old_tables_served_answer_unsupported_through_the_real_worker()
         limit: None,
     };
     let wait = MsgWaitParams {
-        timeout_ms: 30_000,
+        timeout_ms: 100,
         from: None,
         urgent_only: false,
+        after_seq: None,
     };
 
     // `subscribe` on the office socket is served by B6 and refuses unbound callers.
@@ -558,9 +559,11 @@ fn calls_only_the_old_tables_served_answer_unsupported_through_the_real_worker()
         read.message.as_ref().map(|m| m.header.id.as_str()),
         Some(sent.id.as_str())
     );
-    // A person never waits on the office: refused at once, not held for 30 s.
+    // `msg.wait` is served on the host channel (`TASK-333.69`): with no unread messages,
+    // a short wait returns promptly with `message: None`.
     let started = std::time::Instant::now();
-    owner.call::<MsgWait>(&wait).unwrap_err();
+    let waited = owner.call::<MsgWait>(&wait).unwrap();
+    assert!(waited.message.is_none());
     assert!(started.elapsed() < Duration::from_secs(10));
     // The retired phase-1 work writes fail closed on the owner's host channel.
     for (method, params) in [

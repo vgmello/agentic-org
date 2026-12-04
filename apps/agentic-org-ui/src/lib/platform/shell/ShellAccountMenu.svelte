@@ -97,7 +97,7 @@
 									<path d={icons.user} stroke-linecap="round" stroke-linejoin="round" />
 								</svg>
 								<span class="min-w-0 flex-1 font-semibold text-fg"
-									>You{#if role}{' '}<span class="font-normal text-fg-muted">· {role}</span
+									>You{#if role}<span class="font-normal text-fg-muted">{` · ${role}`}</span
 										>{/if}</span
 								>
 								<MiniIcon name="chevronUpDown" class="size-5 text-fg-muted" />

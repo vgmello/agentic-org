@@ -133,6 +133,7 @@ fn is_satellite_operator_method(method: &str) -> bool {
             | org_proto::providers::ProviderBindingList::METHOD
             | org_proto::providers::ProviderBindingSet::METHOD
             | org_proto::providers::ProviderConnectionRefresh::METHOD
+            | org_proto::runtimes::ProviderCliRuntimesList::METHOD
             | org_proto::hiring::ModelProfileList::METHOD
     )
 }

@@ -13,6 +13,7 @@ pub use org_command_catalogue::{catalogue_table, runtime_table, table};
 use org_proto::ErrorCode;
 use serde_json::Value;
 
+pub use crate::features::messaging::WatchOptions;
 use crate::features::{
     auth, budget, docs, files, git, hiring, messaging, office, organization, processes, projects,
     providers, reviews, search, session, tess, work,
@@ -365,6 +366,78 @@ pub(crate) fn run_attach_loop<R: BufRead, W: Write>(
         office,
         run_command,
     )
+}
+
+/// Plan returned by [`prepare_msg_watch_stream`] after validating `msg watch` arguments against
+/// the shared `org-command` table without touching the office socket.
+pub enum MsgWatchPlan {
+    /// Not a continuous `msg watch` command (either another command or `--once` was passed).
+    NotStream,
+    /// Help, `--schema`, or a parse/validation refusal already rendered by the table.
+    Finished(Output),
+    /// Validated continuous `msg watch` options ready to stream over a bound transport.
+    Stream(WatchOptions),
+}
+
+struct CaptureRequestOffice {
+    captured: Option<Request>,
+}
+
+impl Office for CaptureRequestOffice {
+    fn call(&mut self, request: &Request) -> Result<Answer, Refusal> {
+        self.captured = Some(request.clone());
+        Err(Refusal::new(ErrorCode::Unavailable, "", ""))
+    }
+}
+
+/// Validates a potential continuous `msg watch` invocation against the shared `org-command` table
+/// before any office connection is opened.
+pub(crate) fn prepare_msg_watch_stream(
+    program: &str,
+    effective_args: &[String],
+    env_format: Option<&str>,
+) -> MsgWatchPlan {
+    if !matches!(
+        effective_args,
+        [resource, verb, ..] if resource == "msg" && verb == "watch"
+    ) {
+        return MsgWatchPlan::NotStream;
+    }
+    let mut sources = crate::runtime::sources::StdSources;
+    let mut keys = crate::runtime::keys::UuidV7KeySource;
+    let mut capture = CaptureRequestOffice { captured: None };
+    let output = org_command::run_with_options(
+        runtime_table(),
+        program,
+        effective_args,
+        &mut sources,
+        &mut keys,
+        &mut capture,
+        RunOptions {
+            env_format,
+            usage_hint: None,
+        },
+    );
+    let Some(request) = capture.captured else {
+        return MsgWatchPlan::Finished(augment_help(program, effective_args, output));
+    };
+    match messaging::parse_watch_options(&request) {
+        Ok(opts) if opts.once => MsgWatchPlan::NotStream,
+        Ok(opts) => MsgWatchPlan::Stream(opts),
+        Err(refusal) => MsgWatchPlan::Finished(Output {
+            stdout: format!("{}\n", org_command::failure_envelope_json(&refusal, false)),
+            exit_code: 1,
+        }),
+    }
+}
+
+/// Runs continuous `msg watch` NDJSON line streaming over `transport`.
+pub(crate) fn run_msg_watch_stream<W: Write, T: OfficeTransport + ?Sized>(
+    opts: &WatchOptions,
+    writer: &mut W,
+    transport: &mut T,
+) -> u8 {
+    messaging::stream_msg_watch(opts, writer, transport)
 }
 
 /// Dispatches one parsed `org-command` [`Request`] over `transport` to the slice that owns its

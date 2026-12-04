@@ -244,6 +244,27 @@ fn review_diff_list_route_resubmit_and_close_wire_correctly() {
     assert_eq!(code, 0, "{env}");
     assert_eq!(calls[0].0, "review.close");
     assert_eq!(calls[0].1["reason"], "merged");
+
+    let merge_reply = json!({
+        "review": sample_review(),
+        "merge_commit": "0123456789abcdef0123456789abcdef01234567",
+        "integration_branch": "main"
+    });
+    let (env, code, calls) = run(
+        StubTransport::new(merge_reply),
+        &["review", "merge", "--review", "RV-A1"],
+    );
+    assert_eq!(code, 0, "{env}");
+    assert_eq!(calls[0].0, "review.merge");
+    assert_eq!(calls[0].1["review"], "RV-A1");
+    assert!(org_proto::is_uuid_v7(
+        calls[0].1["command_id"].as_str().unwrap()
+    ));
+    assert_eq!(
+        env["data"]["merge_commit"],
+        "0123456789abcdef0123456789abcdef01234567"
+    );
+    assert_eq!(env["data"]["integration_branch"], "main");
 }
 
 #[test]

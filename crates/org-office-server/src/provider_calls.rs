@@ -11,6 +11,7 @@ use org_proto::providers::{
     ProviderBindingList, ProviderBindingSet, ProviderConnectionList, ProviderConnectionRefresh,
     ProviderConnectionUpdate, ProviderCooldownRecord, ProviderQuotaStatus,
 };
+use org_proto::runtimes::{ProviderCliRuntimesList, ProviderCliRuntimesListResult};
 use org_proto::{ApiError, Call, ErrorCode, Request, Response};
 
 use crate::org_feed::FeedWake;
@@ -28,6 +29,7 @@ pub(crate) fn is_provider_pool_method(request: &Request) -> bool {
         || request.is::<AgentReadinessGet>()
         || request.is::<ProviderQuotaStatus>()
         || request.is::<ProviderCooldownRecord>()
+        || request.is::<ProviderCliRuntimesList>()
 }
 
 /// Dispatches one `L4` provider-pool RPC against [`Office`], waking organization feeds on
@@ -143,6 +145,19 @@ fn dispatch_local_pool_rpc(
     if request.is::<ProviderCooldownRecord>() {
         return Some(run_call::<ProviderCooldownRecord>(request, |p| {
             map_office(office.provider_cooldown_record(caller, p))
+        }));
+    }
+    if request.is::<ProviderCliRuntimesList>() {
+        return Some(run_call::<ProviderCliRuntimesList>(request, |p| {
+            crate::runtime_detect::require_active_caller(office, caller)?;
+            let runtimes = crate::runtime_detect::detect_office_cli_runtimes(
+                sessions.map(|mgr| mgr.runtimes()),
+                p.installed_only,
+            );
+            Ok(ProviderCliRuntimesListResult {
+                office_id: office.info().office_id.clone(),
+                runtimes,
+            })
         }));
     }
     None

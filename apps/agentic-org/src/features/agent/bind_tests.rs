@@ -189,6 +189,13 @@ fn execute_with_transport_binds_workspace_and_never_leaks_key_material() {
         parsed["workspace_root"],
         ws.canonicalize().unwrap().display().to_string()
     );
+    let next_action = parsed["next_action"]
+        .as_str()
+        .expect("agent bind must include next_action");
+    assert!(
+        next_action.contains("agent-os msg watch") && next_action.contains("Monitor"),
+        "unexpected next_action: {next_action}"
+    );
     assert!(parsed.get("token").is_none());
     assert!(parsed.get("pkcs8").is_none());
     assert!(parsed.get("private_key").is_none());

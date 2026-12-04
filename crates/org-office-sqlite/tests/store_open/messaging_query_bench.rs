@@ -326,6 +326,7 @@ fn read_timings(store: &OfficeStore, owner: &Id) -> [(&'static str, Duration); 5
                         owner: owner.clone(),
                         from_member_id: None,
                         urgent_only: false,
+                        after_seq: None,
                         now_utc: NOW.to_owned(),
                     })
                     .unwrap();
