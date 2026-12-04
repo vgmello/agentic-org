@@ -1434,6 +1434,7 @@ describe('createHttpChatApi denial fences across restarts', () => {
 		const page = (c: string) => ok({ messages: [{ id: `m-${c}`, conversation_id: c }] });
 		const settle = () => new Promise((r) => setTimeout(r, 0));
 		let autoRestore = false;
+		let failX = false;
 		const api = createHttpChatApi({
 			http: {
 				read: async (path) =>
@@ -1444,7 +1445,8 @@ describe('createHttpChatApi denial fences across restarts', () => {
 					const d = Promise.withResolvers<GatewayReply>();
 					const conv = (body as { conversation: string }).conversation;
 					pending.push({ conv, d });
-					if (autoRestore) d.resolve(page(conv));
+					if (failX && conv === 'x') d.resolve({ status: 503, body: {} });
+					else if (autoRestore) d.resolve(page(conv));
 					return d.promise;
 				}
 			}
@@ -1470,7 +1472,9 @@ describe('createHttpChatApi denial fences across restarts', () => {
 
 		// A follow-up linked-thread snapshot where x's history transiently 503s must still retain x
 		// (proving B did not re-add x to confirmedWithdrawals).
-		const nextApiSnap = await api.snapshot(ORG);
+		failX = true;
+		const nextApiSnap = await api.snapshot(ORG, undefined, { conversationId: 'y', rootId: 'm-y' });
 		expect(nextApiSnap.state.conversations.map((c) => c.id)).toEqual(['x', 'y']);
+		expect(nextApiSnap.historyErrors).toEqual({ x: 'Messages could not be loaded.' });
 	});
 });

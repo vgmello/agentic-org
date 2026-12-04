@@ -157,7 +157,7 @@ export class ConversationAccessFence {
 	 * Applies an observed conversation inventory listing for `ticket`.
 	 * - Stale against a whole-inventory denial -> ignored (`stale: true`).
 	 * - Older than `listingSeq` -> `superseded: true`, and fences any cold ID absent from `listed`.
-	 * - Current -> updates `listingSeq`/`listed`, fences omitted prior IDs at `ticket.listingSeq`,
+	 * - Current -> updates `listingSeq`/`listed`, fences omitted prior IDs at `this.sequence`,
 	 *   and returns any candidates fenced by a newer explicit denial.
 	 */
 	observeListing(
