@@ -315,7 +315,7 @@ document.addEventListener("input", (e) => {
 const organizationProcesses = (_kind, pl = { type: "org" }) => renderRulebook(pl);
 const teamProcesses = (tid) => renderRulebook({ type: "team", id: tid });
 const projectProcesses = (pid) => renderRulebook({ type: "project", id: pid });
-const processesHref = (_kind, pl) => (pl?.type === "team" ? `#/teams/${pl.id}/rules` : pl?.type === "project" ? `#/projects/${pl.id}/rules` : "#/organization/processes");
+const processesHref = (_kind, pl) => (pl?.type === "team" ? `#/teams/${pl.id}/rules` : pl?.type === "project" ? `#/projects/${pl.id}/processes` : "#/organization/processes");
 const projectProcessCount = (pid) => allRowsFor({ type: "project", id: pid }, "all").entries.length;
 const teamProcessCount = (tid) => allRowsFor({ type: "team", id: tid }, "all").entries.length;
 

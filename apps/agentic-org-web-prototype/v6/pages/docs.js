@@ -244,7 +244,7 @@ function renderDiffBox(e) {
 
 function pageDocs(pid, sub) {
   if (sub === "processes" || sub === "standards") {
-    location.replace(`#/projects/${encodeURIComponent(pid)}/rules`);
+    location.replace(`#/projects/${encodeURIComponent(pid)}/processes`);
     return "";
   }
   const all = projectAllDocs(pid);

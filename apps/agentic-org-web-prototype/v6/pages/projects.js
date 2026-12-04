@@ -70,8 +70,8 @@ function openWorkView(id, tab) {
   S.scopedWorkView = tab;
   if (t.layout === "board") S.scopedWorkLayout = "board";
 }
-/* The release strip is for the working tabs; Activity, Releases, Rules & Standards, and Docs leave it out */
-const NO_STRIP = new Set(["activity", "releases", "docs", "rules"]);
+/* The release strip is for the working tabs; Activity, Releases, Processes, and Docs leave it out */
+const NO_STRIP = new Set(["activity", "releases", "docs", "processes"]);
 const stripShown = (tab, docsKeys) => !NO_STRIP.has(tab) && !docsKeys.includes(tab);
 function pageProject(id, tab, sub) {
   const pr = P[id]; if (!pr) return notFound();
@@ -83,7 +83,7 @@ function pageProject(id, tab, sub) {
     ["work", "Work", `${ws.filter(OPEN).length} open`],
     ["insights", "Insights"],
     ["docs", "Docs", docsCount(id) || null],
-    ["rules", "Rules & Standards", projectProcessCount(id) || null],
+    ["processes", "Processes", projectProcessCount(id) || null],
     ...processTabs(id).filter((t) => !inDocs(t) && !inWork(t)).map((t) => [t.key, t.title, planTabCount(id, t)]),
     ["calendar", "Calendar"],
     ["team", "Team", projMembers(id).length],
@@ -92,7 +92,7 @@ function pageProject(id, tab, sub) {
   openWorkView(id, tab);
   setDocsExtra("");
   const more = moreMenu("pmore", "More actions for " + pr.name, menuItem("health", id, "flag", "Set health…", ` data-id="${id}"`) + menuItem("proto", "Edit " + pr.name, "pencil", "Edit") + `<button role="menuitem" type="button" data-dev-act="choose" data-id="${esc(id)}">${ic("files", "ic20")}Development process…</button>`, "ghost");
-  const trail = tab === "docs" ? docCrumbs(id, sub) : tab === "rules" ? [[null, "Rules & Standards"]] : planCrumbs(id, tab, sub);
+  const trail = tab === "docs" ? docCrumbs(id, sub) : tab === "processes" ? [[null, "Processes"]] : planCrumbs(id, tab, sub);
   return crumbs([["#/projects", "Projects"], [trail.length ? "#/projects/" + id : null, pr.name], ...trail]) + `<div class="section-header project-header">
     ${hdr(pr.name, leadOf(id) ? esc(leadTxt(id)) : "", "", (pr.archived ? "" : favStar(id)) + projPill(id))}
     ${sectionTabs(linkTabs("#/projects/" + id, tabs, tab === "overview" ? "" : docsKeys.includes(tab) ? "docs" : tab), more)}
@@ -140,7 +140,7 @@ function projectBody(id, tab, sub) {
   if (tab === "features") return sub ? pageFeature(id, sub) : pageFeatures(id);
   if (tab === "releases") return sub ? pageRelease(id, sub) : pageReleases(id);
   if (tab === "docs") return pageDocs(id, sub);
-  if (tab === "rules") return `<div class="organization-tab-body is-full-bleed">${projectProcesses(id)}</div>`;
+  if (tab === "processes") return `<div class="organization-tab-body is-full-bleed">${projectProcesses(id)}</div>`;
   const processTab = processTabBody(id, tab);
   if (processTab != null) {
     if (processTabs(id).some((t) => t.key === tab && t.view === "documents")) return pageDocs(id, null);
