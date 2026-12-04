@@ -168,29 +168,71 @@ function profileIdentityFieldsHtml(id) {
 
 function agentSetupFields(id, inProfile = false) {
   const m = M[id], s = m.setup;
-  const identityBlock = inProfile
-    ? `<div class="prof-section-head"><h3>Identity &amp; Role</h3><p class="muted">Display name, role title, reporting line, teams, and operating mandate.</p></div>${profileIdentityFieldsHtml(id)}<hr class="prof-divider"><div class="prof-section-head"><h3>Runtime &amp; Configuration</h3><p class="muted">Office placement, model profile, schedule, and lifecycle controls.</p></div>`
-    : "";
-  const roleCard = inProfile
-    ? ""
-    : `<div class="setup"><h2>Role &amp; reporting</h2><dl class="dl"><dt>Role</dt><dd>${esc(m.role)}</dd><dt>Teams</dt><dd>${m.teams.map((t) => esc(TEAMS[t].name)).join(", ") || "No team"}</dd><dt>Reports to</dt><dd>${m.mgr ? mlink(m.mgr) : "Owner"}</dd></dl><p style="margin-top:12px"><a class="link" href="#/settings/roles">Open in Roles${ic("chev-right", "ic16")}</a></p></div>`;
   return `<div class="form">
-    ${identityBlock}
     <div><label for="s-office">Office</label><select class="field" id="s-office" style="width:100%">${s.office ? "" : '<option value="" selected>Not placed yet</option>'}${Object.entries(OFFICES).map(([k, o]) => `<option value="${k}" ${k === s.office ? "selected" : ""}>${esc(o.name)} · ${esc(o.machine)}</option>`).join("")}</select>${s.office ? "" : '<p class="help">Choose an office to place this agent; until then it can\'t pick up work.</p>'}</div>
     ${agentModelFields(id)}
     <div><label for="s-how">How it runs</label><select class="field" id="s-how" style="width:100%">${["Always on", "Wakes when called", "On a schedule (weekdays 09:00)"].map((o) => `<option ${o === s.how ? "selected" : ""}>${o}</option>`).join("")}</select><p class="help">Wakes when called: asleep until a message, a task or a schedule wakes it.</p></div>
     <div><label for="s-home">Home folder</label><input class="field" id="s-home" value="${esc(s.home)}" disabled><p class="help">Where its journal, memory, knowledge and backlog live.</p></div>
-    ${roleCard}
+    ${inProfile ? "" : `<div class="setup"><h2>Role &amp; reporting</h2><dl class="dl"><dt>Role</dt><dd>${esc(m.role)}</dd><dt>Teams</dt><dd>${m.teams.map((t) => esc(TEAMS[t].name)).join(", ") || "No team"}</dd><dt>Reports to</dt><dd>${m.mgr ? mlink(m.mgr) : "Owner"}</dd></dl><p style="margin-top:12px"><a class="link" href="#/settings/roles">Open in Roles${ic("chev-right", "ic16")}</a></p></div>`}
     <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:center">
-      <button class="btn primary" type="button" data-act="save-setup" data-id="${id}">${inProfile ? "Save profile" : "Save setup"}</button>
-      <button class="btn outline" type="button" data-act="pause" data-id="${id}">${ic(m.paused ? "play" : "pause", "ic20")}${m.paused ? "Resume agent" : "Pause agent"}</button>
-      ${inProfile ? `<a class="link" style="margin-left:auto" href="#/settings/agents/${id}">Open in Organization settings${ic("chev-right", "ic16")}</a>` : ""}
+      <button class="btn primary" type="button" data-act="save-setup" data-id="${id}">Save setup</button>
+      ${inProfile ? `<a class="link" style="margin-left:auto" href="#/settings/agents/${id}">Open in Organization settings${ic("chev-right", "ic16")}</a>` : `<button class="btn outline" type="button" data-act="pause" data-id="${id}">${ic(m.paused ? "play" : "pause", "ic20")}${m.paused ? "Resume agent" : "Pause agent"}</button>`}
     </div>
-    <div class="form-danger-row">
+    ${inProfile ? "" : `<div class="form-danger-row">
       <p class="muted" style="font-size:0.75rem">Offboarding pauses the agent and keeps its journal, memory, and records read-only.</p>
       <button class="btn danger" type="button" data-act="offboard" data-id="${id}">Offboard</button>
-    </div>
+    </div>`}
   </div>`;
+}
+
+function agentProfileTabHtml(id, m, sub) {
+  const active = ["runtime", "lifecycle"].includes(sub) ? sub : "identity";
+  const subtabs = [
+    ["identity", "Agent Profile", `#/members/${id}/profile`],
+    ["runtime", "Runtime & Setup", `#/members/${id}/profile/runtime`],
+    ["lifecycle", "Lifecycle", `#/members/${id}/profile/lifecycle`],
+  ];
+  const bar = `<div class="subbar">
+    <div class="seg" role="tablist" aria-label="Profile sections">
+      ${subtabs.map(([k, lbl, href]) => `<button type="button" role="tab" data-act="go" data-v="${href}" aria-selected="${active === k}">${lbl}</button>`).join("")}
+    </div>
+    <span style="flex:1"></span>
+    ${healthMark(id)}
+  </div>`;
+
+  if (active === "runtime") {
+    return `${bar}
+      <div class="section" style="padding-bottom:0"><div class="sec-h"><h2>Runtime &amp; Setup</h2></div><p class="muted" style="font-size:0.8125rem">Office placement, runtime engine, model profile, schedule, and workspace folder for ${esc(m.name)}.</p></div>
+      ${agentSetupFields(id, true)}`;
+  }
+  if (active === "lifecycle") {
+    return `${bar}
+      <div class="section" style="padding-bottom:0"><div class="sec-h"><h2>Lifecycle &amp; Connection</h2></div><p class="muted" style="font-size:0.8125rem">Session connectivity, pause state, and offboarding for ${esc(m.name)}.</p></div>
+      <div class="form">
+        <div class="setup">
+          <h2>Session &amp; readiness</h2>
+          <dl class="dl">
+            <dt>Connection</dt><dd>${remoteConnectionHtml(id)}</dd>
+            <dt>Status</dt><dd>${healthMark(id)}</dd>
+            <dt>Runtime</dt><dd>${esc(m.setup.runtime)} · ${esc(m.setup.model)}</dd>
+          </dl>
+        </div>
+        <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:center">
+          <button class="btn outline" type="button" data-act="pause" data-id="${id}">${ic(m.paused ? "play" : "pause", "ic20")}${m.paused ? "Resume agent" : "Pause agent"}</button>
+          <a class="link" style="margin-left:auto" href="#/settings/agents/${id}">Open in Organization settings${ic("chev-right", "ic16")}</a>
+        </div>
+        <div class="form-danger-row">
+          <p class="muted" style="font-size:0.75rem">Offboarding pauses the agent and keeps its journal, memory, and records read-only.</p>
+          <button class="btn danger" type="button" data-act="offboard" data-id="${id}">Offboard</button>
+        </div>
+      </div>`;
+  }
+  return `${bar}
+    <div class="section" style="padding-bottom:0"><div class="sec-h"><h2>Agent Profile</h2></div><p class="muted" style="font-size:0.8125rem">Edit display name, role title, reporting line, team memberships, and operating mandate for ${esc(m.name)}.</p></div>
+    <div class="form">
+      ${profileIdentityFieldsHtml(id)}
+      <div><button class="btn primary" type="button" data-act="save-person-profile" data-id="${id}">Save profile</button></div>
+    </div>`;
 }
 
 function personProfileTabHtml(id, m) {
@@ -302,7 +344,7 @@ function agentTabContent(id, tab, m, avail, myW, myActs, sub) {
     return { controls: "", leftBody: `<div class="section"><h2 class="sr-only">Durable memory</h2><div class="callout" style="margin-bottom:20px">${ic("lock", "ic20")}<span>Read-only durable memory from <code>${esc(m.setup.home)}/memory/MEMORY.md</code>. Loaded at the start of every session.</span></div><div class="journal"><article><h2>Decisions &amp; conventions</h2><ul>${mem.decisions.map((x) => `<li>${esc(x)}</li>`).join("")}</ul></article>${ctx}</div></div>` };
   }
   if (tab === "knowledge") return { controls: "", leftBody: agentKnowledgeTab(id, m) };
-  if (tab === "profile") return { controls: "", leftBody: `<div class="section" style="padding-bottom:0"><div class="sec-h"><h2>Agent Profile</h2>${healthMark(id)}</div><p class="muted" style="font-size:0.8125rem">Edit identity, role, runtime, schedule, office placement, and lifecycle controls for ${esc(m.name)}.</p></div>` + agentSetupFields(id, true) };
+  if (tab === "profile") return { controls: "", leftBody: agentProfileTabHtml(id, m, sub) };
   return { controls: "", leftBody: notFound() };
 }
 
