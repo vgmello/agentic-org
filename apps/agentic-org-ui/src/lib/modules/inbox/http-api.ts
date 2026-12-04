@@ -11,7 +11,6 @@ import {
 import type { AppError } from '$lib/proto';
 import type { InboxApi } from './api';
 import { approvalAction, requestAction, type ToolApproval } from './http-actions';
-import { callOptionIds, decodeToolApproval, mapActions } from './http-wire-actions';
 import { appendPendingExternalAuth } from './http-external-auth';
 import { appendSnoozedChatItems } from './http-snoozed';
 import { extractMessageId, openMailboxCoverage } from './open-mailbox';
@@ -143,7 +142,8 @@ function mapHandled(
 function mapWireInboxItem(
 	raw: unknown,
 	fallbackIso: string,
-	askDecode: typeof import('$lib/platform/http/ask-questions')
+	askDecode: typeof import('$lib/platform/http/ask-questions'),
+	actionDecode: typeof import('./http-wire-actions')
 ): CachedItem | undefined {
 	const r = asRec(raw);
 	const reference = asStr(r?.ref) ?? asStr(r?.reference);
@@ -155,41 +155,35 @@ function mapWireInboxItem(
 		r.state === 'handled' ? 'handled' : r.state === 'snoozed' ? 'snoozed' : 'open';
 	const rawSource = asStr(r.source);
 	// Bare label strings must never be submitted as option IDs.
-	const explicitChoices = Array.isArray(r.actions)
-		? r.actions.flatMap((entry) => {
-				const action = asRec(entry);
-				if (action?.type !== 'call' || (action.op !== 'chat.answer' && action.op !== 'msg.answer'))
-					return [];
-				const id = asStr(asRec(action.params)?.option_id);
-				const label = asStr(action.label);
-				return id && label && !['approve', 'reject', 'deny'].includes(id) ? [{ id, label }] : [];
-			})
-		: [];
+	const explicitChoices = actionDecode.callChoices(r.actions);
 	const choices =
 		askDecode.normalizeOptions(r.options) ?? askDecode.normalizeOptions(explicitChoices);
 	const questions = askDecode.normalizeQuestions(r.questions);
-	const approval = state === 'handled' ? undefined : decodeToolApproval(r.actions);
+	const approval = state === 'handled' ? undefined : actionDecode.decodeToolApproval(r.actions);
 	const chatBacked = Boolean(extractMessageId(reference));
 	// Only offer actions act() can carry out: chat-backed items or a decoded tool approval.
+	const optionIds = actionDecode.callOptionIds(r.actions);
 	const actions =
 		approval?.actions ??
 		(!chatBacked
 			? []
-			: mapActions({
-					raw: r.actions,
-					source: rawSource,
-					kind,
-					hasChoiceIds: !!choices?.length,
-					hasBareOptions: hasRawStringOptions(r.options),
-					structured: Array.isArray(r.questions) && r.questions.length ? !!questions : undefined,
-					dismissable: r.dismissable === true,
-					state
-				}));
+			: actionDecode
+					.mapActions({
+						raw: r.actions,
+						source: rawSource,
+						kind,
+						hasChoiceIds: !!choices?.length,
+						hasBareOptions: hasRawStringOptions(r.options),
+						structured: Array.isArray(r.questions) && r.questions.length ? !!questions : undefined,
+						dismissable: r.dismissable === true,
+						state
+					})
+					.filter((action) => (action !== 'approve' && action !== 'deny') || optionIds[action]));
 	const recordedCreatedAt = msToIso(r.created_at_ms);
 	const attachments = decodeAttachmentMetaList(r.attachments);
 	return {
 		rawSource,
-		optionIds: callOptionIds(r.actions),
+		optionIds,
 		...optField('approval', approval),
 		item: {
 			id: reference,
@@ -280,9 +274,12 @@ export function createHttpInboxApi({
 			onPositions?.(readFeedPositions(result));
 			const asOf = asStr(result.as_of) ?? now();
 			// Structured ask decoding belongs to the inbox read, not the shell's first-paint closure.
-			const askDecode = await import('$lib/platform/http/ask-questions');
+			const [askDecode, actionDecode] = await Promise.all([
+				import('$lib/platform/http/ask-questions'),
+				import('./http-wire-actions')
+			]);
 			const mapped = (Array.isArray(result.items) ? result.items : [])
-				.map((entry) => mapWireInboxItem(entry, asOf, askDecode))
+				.map((entry) => mapWireInboxItem(entry, asOf, askDecode, actionDecode))
 				.filter((x): x is CachedItem => x !== undefined);
 			const [{ error: nextSnoozedError, coverage: snoozedChatCoverage }] = await Promise.all([
 				appendSnoozedChatItems(

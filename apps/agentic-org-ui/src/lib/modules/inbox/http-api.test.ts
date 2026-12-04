@@ -232,6 +232,7 @@ describe('createHttpInboxApi (real InboxListResult wire schema)', () => {
 		await api.act(ORG, 'off-1:msg:m-ask', { type: 'approve' });
 		expect(submit).toHaveBeenLastCalledWith(ANSWER_PATH, { ask_id: 'm-ask', option_id: 'approve' });
 
+		await api.list(ORG);
 		await api.act(ORG, 'off-1:msg:m-ask', { type: 'deny', reason: 'Wait for QA' });
 		expect(submit).toHaveBeenLastCalledWith(ANSWER_PATH, {
 			ask_id: 'm-ask',

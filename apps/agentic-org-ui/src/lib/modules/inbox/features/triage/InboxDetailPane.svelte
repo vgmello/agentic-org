@@ -353,6 +353,7 @@
 			/>
 
 			<InboxDetailDecisionActions
+				{highlighted}
 				{item}
 				{isBusy}
 				{controlsDisabled}

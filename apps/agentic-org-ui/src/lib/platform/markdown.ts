@@ -24,10 +24,20 @@ export type Block =
 	| { t: 'code'; text: string };
 
 /** Control characters (but not newline or tab), zero-width and direction-changing characters, and the byte order mark. */
-// eslint-disable-next-line no-control-regex -- strips unsafe ASCII control characters from user markdown
-const UNSAFE =
-	/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/g;
-export const clean = (text: string): string => text.replace(/\r\n?/g, '\n').replace(UNSAFE, '');
+const UNSAFE = /[\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/g;
+export function clean(text: string): string {
+	const normalized = text.replace(/\r\n?/g, '\n').replace(UNSAFE, '');
+	let result = '';
+	let start = 0;
+	for (let i = 0; i < normalized.length; i++) {
+		const code = normalized.charCodeAt(i);
+		if (code <= 8 || (code >= 11 && code <= 31) || (code >= 127 && code <= 159)) {
+			result += normalized.slice(start, i);
+			start = i + 1;
+		}
+	}
+	return result + normalized.slice(start);
+}
 
 /** Only http and https are links; anything else (javascript:, data:, file:) stays text. */
 export function safeHref(href: string): string | undefined {

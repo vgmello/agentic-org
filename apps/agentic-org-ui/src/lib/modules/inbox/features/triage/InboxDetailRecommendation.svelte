@@ -1,5 +1,6 @@
 <script lang="ts">
 	import SafeMarkdown from '$lib/components/SafeMarkdown.svelte';
+	import type { Snippet } from 'svelte';
 	import AlertTriangle from '@lucide/svelte/icons/alert-triangle';
 	import CheckCircle2 from '@lucide/svelte/icons/check-circle-2';
 	import Info from '@lucide/svelte/icons/info';
@@ -8,10 +9,12 @@
 
 	let {
 		text,
-		tone
+		tone,
+		highlighted
 	}: {
 		text: string;
 		tone: TriageItem['recommendationTone'];
+		highlighted?: Snippet<[string]>;
 	} = $props();
 
 	const LABELS: Record<TriageItem['recommendationTone'], string> = {
@@ -36,7 +39,7 @@
 	</span>
 	<div class="min-w-0">
 		<h3 class="recommendation-label">{LABELS[tone]}</h3>
-		<SafeMarkdown body={text} />
+		<SafeMarkdown body={text} {highlighted} />
 	</div>
 </div>
 

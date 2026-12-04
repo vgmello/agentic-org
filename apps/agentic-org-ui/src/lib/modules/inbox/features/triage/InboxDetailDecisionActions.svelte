@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { tick } from 'svelte';
+	import { tick, type Snippet } from 'svelte';
 	import { resolve } from '$app/paths';
 	import Ban from '@lucide/svelte/icons/ban';
 	import Check from '@lucide/svelte/icons/check';
@@ -20,6 +20,7 @@
 
 	let {
 		item,
+		highlighted,
 		isBusy,
 		controlsDisabled,
 		shortcutsEnabled,
@@ -43,6 +44,7 @@
 		onUnsnooze
 	}: {
 		item: TriageItem;
+		highlighted?: Snippet<[string]>;
 		isBusy: boolean;
 		controlsDisabled: boolean;
 		shortcutsEnabled: boolean;
@@ -146,7 +148,11 @@
 
 <div class="triage-decision">
 	{#if item.recommendation}
-		<InboxDetailRecommendation text={item.recommendation} tone={item.recommendationTone} />
+		<InboxDetailRecommendation
+			text={item.recommendation}
+			tone={item.recommendationTone}
+			{highlighted}
+		/>
 	{/if}
 
 	<div class="triage-actions">

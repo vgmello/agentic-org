@@ -214,7 +214,7 @@ export class SpotlightController {
 			const updated = await inboxApi.act(orgId, itemId, request);
 			if (!isActive()) return false;
 			this.#recordHandled(orgId, decision, updated.handled?.outcome ?? 'Answered');
-			this.#deps.notifySuccess('Answer recorded.');
+			this.#deps.notifySuccess(request.type === 'dismiss' ? 'Dismissed.' : 'Answer recorded.');
 			await this.#deps.refresh();
 			return isActive();
 		});

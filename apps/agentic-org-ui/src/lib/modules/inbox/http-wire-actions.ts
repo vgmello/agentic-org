@@ -89,6 +89,19 @@ export function callOptionIds(raw: unknown): Partial<Record<'approve' | 'deny', 
 	return result;
 }
 
+/** Other answer Calls become choices using their exact wire option IDs. */
+export function callChoices(raw: unknown): { id: string; label: string }[] {
+	if (!Array.isArray(raw)) return [];
+	return raw.flatMap((entry) => {
+		const action = asRec(entry);
+		if (action?.type !== 'call' || (action.op !== 'chat.answer' && action.op !== 'msg.answer'))
+			return [];
+		const id = asStr(asRec(action.params)?.option_id);
+		const label = asStr(action.label);
+		return id && label && !['approve', 'reject', 'deny'].includes(id) ? [{ id, label }] : [];
+	});
+}
+
 export function mapActions(params: {
 	raw: unknown;
 	source: string | undefined;

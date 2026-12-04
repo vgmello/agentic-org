@@ -65,6 +65,7 @@
 	const canReplyInline = $derived(
 		decision.category === 'question' &&
 			decision.sourceKind === 'inbox' &&
+			decision.primaryAction.label !== 'Answer in Chat' &&
 			Boolean(decision.inboxItem?.actions.includes('reply'))
 	);
 	const choices = $derived(
@@ -232,6 +233,14 @@
 	{/if}
 
 	<div class="flex items-center gap-2">
+		{#if !receipt && decision.primaryAction.kind !== 'dismiss_inbox' && decision.inboxItem?.actions.includes('dismiss')}
+			<button
+				type="button"
+				disabled={busy}
+				onclick={() => onInline({ type: 'dismiss' })}
+				class="skip-btn min-h-9 rounded-lg px-2 text-xs font-medium">Dismiss</button
+			>
+		{/if}
 		{#if !receipt && !isConsequentialRoute}
 			<a
 				href={resolve(decision.detailHref as '/work')}

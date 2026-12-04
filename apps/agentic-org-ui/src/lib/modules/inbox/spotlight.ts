@@ -116,6 +116,7 @@ function resolveInboxActions(item: InboxItem): {
 		!hasApprove &&
 		!hasChoose &&
 		!item.actions.includes('answer');
+	const unansweredAsk = isAskReplyCutoffSource(item.source);
 
 	const primaryAction: SpotlightPrimaryAction = item.actions.includes('answer')
 		? { kind: 'open_inbox', label: 'Answer in Inbox' }
@@ -125,7 +126,7 @@ function resolveInboxActions(item: InboxItem): {
 				? { kind: 'choose_inbox', label: item.choices![0].label, choiceId: item.choices![0].id }
 				: needsChat
 					? { kind: 'open_inbox', label: 'Answer in Chat' }
-					: hasDismiss
+					: hasDismiss && !unansweredAsk
 						? { kind: 'dismiss_inbox', label: 'Dismiss' }
 						: { kind: 'open_inbox', label: item.open?.label ?? 'Open in Inbox' };
 
