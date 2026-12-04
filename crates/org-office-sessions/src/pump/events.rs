@@ -329,6 +329,12 @@ pub(super) fn handle_event(
                 let turns = loop_state.take_queued_turns();
                 state.dequeue_turns(turns.len());
                 let (objective, attachment_ids) = merge_queued_turns(turns);
+                // Tell the agent its prior conversation is gone (ADR-0044 fallback notice).
+                let objective = if objective.is_empty() {
+                    RESUME_FALLBACK_NOTICE.to_owned()
+                } else {
+                    format!("{RESUME_FALLBACK_NOTICE}\n\n{objective}")
+                };
                 loop_state.failover_pending = Some(super::build_stale_failover_request(
                     ctx,
                     objective,
@@ -700,3 +706,6 @@ fn maybe_retry_image_rejection_text_only(
     let _ = ctx.store.append_history(&ctx.employee_id, &note, &[]);
     true
 }
+
+/// Prefixed to the relaunched input when a saved conversation could not be resumed.
+const RESUME_FALLBACK_NOTICE: &str = "[Notice: your previous conversation could not be resumed, so this is a fresh session. Earlier context is not available; re-read task state as needed.]";

@@ -3,10 +3,11 @@
   Organization settings › Agent runtimes (prototype v6 P6): each model profile with its connections in the server's
   fallback order (position, name, one readiness word with a shape) and the ready count. A
   connection the profile names but the list lacks is shown flagged "Missing", never hidden. States: loading, error
-  with the structured code and Retry (`controller.reload()`), no profiles. The route owns `controller.sync()` and
-  `dispose()`. Left out: detected CLI runtimes (no route yet, TASK-418), verify state and estimates.
+  with the structured code and Retry (`controller.reload()`), no profiles. It syncs on mount; the owner
+  of the controller disposes it. Left out: detected CLI runtimes (no route yet, TASK-418), verify state and estimates.
 -->
 <script lang="ts">
+	import { onMount } from 'svelte';
 	import EmptyState from '$lib/components/EmptyState.svelte';
 	import ErrorState from '$lib/components/ErrorState.svelte';
 	import PageHeader from '$lib/components/PageHeader.svelte';
@@ -23,6 +24,9 @@
 	} from './status';
 
 	let { controller }: { controller: AgentSetupController } = $props();
+
+	// Loads on first show, and again if the organization changed since the controller last loaded.
+	onMount(() => controller.sync());
 
 	/** Retry swaps the error for the loading rows, so focus moves to the heading first, never to the body. */
 	function retry() {

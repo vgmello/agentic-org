@@ -2533,10 +2533,12 @@ test('OF-9: while the agents can’t be counted, Remove says so instead of hidin
 	page
 }) => {
 	await enterMockedOrganization(page, 'Lumen Labs');
-	await visit(page, '/offices?org=fails');
+	await visit(page, '/offices?org=counts_fail');
 	await expect(rows(page)).toHaveCount(4);
 	await rows(page).filter({ hasText: 'Studio Mac' }).getByRole('button').first().click();
-	await page.getByTestId('remove-office').click();
+	const remove = page.getByTestId('remove-office');
+	await expect(remove).toBeVisible();
+	await remove.click();
 	const confirm = page.getByRole('dialog').last();
 	await expect(confirm).toContainText("Its agents couldn't be counted");
 	await expect(confirm).toContainText('becomes unplaced');

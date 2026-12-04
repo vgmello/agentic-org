@@ -320,6 +320,14 @@ fn external_agent_lifecycle_over_the_real_office_socket() {
         inbox["meta"]["waiting_messages"].as_u64().unwrap_or(0) >= 1,
         "{inbox}"
     );
+    // Reading the message clears its wake: the hint agrees with the inbox again (`T-A289`).
+    let (code, read) = agent_os(&w, token_binding(&w, &w.ada, &token), &["msg", "read"]);
+    assert_eq!(code, 0, "{read}");
+    let (_, after) = agent_os(&w, token_binding(&w, &w.ada, &token), &["msg", "inbox"]);
+    assert!(
+        after["meta"].get("waiting_messages").is_none(),
+        "waiting_messages must drop once the message is read: {after}"
+    );
 
     // Nonce replay is refused.
     let signed = client::signed_challenge(
@@ -410,26 +418,12 @@ fn external_agent_lifecycle_over_the_real_office_socket() {
     assert!(live.call_raw("who", json!({})).is_err());
     assert!(client::bind(&target(&w).connect().unwrap(), &w.ada, &second_token).is_err());
 
-    // Revoking the lease releases the held wake from Ben's earlier ping; wait for that managed
-    // turn to settle before opening a fresh non-takeover lease for the offboarding check.
-    wait_until(
-        Duration::from_secs(5),
-        "held wake settles after revoke",
-        || {
-            w.node.recorded.count_for("ada") >= 1
-                && !matches!(
-                    w.node
-                        .sessions
-                        .inspect_session(&w.ada, None)
-                        .ok()
-                        .map(|s| s.session.state),
-                    Some(
-                        org_proto::sessions::SessionState::Starting
-                            | org_proto::sessions::SessionState::Running
-                            | org_proto::sessions::SessionState::WaitingApproval
-                    )
-                )
-        },
+    // Ben's ping was read through the lease, so its wake is gone: revoking starts no managed turn.
+    std::thread::sleep(Duration::from_millis(400));
+    assert_eq!(
+        w.node.recorded.count_for("ada"),
+        0,
+        "read wake not replayed"
     );
 
     // Offboarding ends a fresh lease durably and closes its connections.

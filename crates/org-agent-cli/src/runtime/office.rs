@@ -206,6 +206,10 @@ impl OfficeTransport for BoundOffice {
         self.bound
     }
 
+    fn is_agent_session(&self) -> bool {
+        true
+    }
+
     fn caller_member_id(&self) -> Option<String> {
         self.bound_member
             .clone()

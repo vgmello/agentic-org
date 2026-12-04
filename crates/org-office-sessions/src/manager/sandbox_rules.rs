@@ -134,6 +134,7 @@ pub(crate) fn collect_agy_read_only_dirs(
     office_socket: Option<&Path>,
     rustup_explicit: Option<OsString>,
     cargo_explicit: Option<OsString>,
+    bun_explicit: Option<OsString>,
     host_home: Option<OsString>,
     forbidden: &[PathBuf],
 ) -> Vec<SpecPath> {
@@ -204,21 +205,75 @@ pub(crate) fn collect_agy_read_only_dirs(
         push_office_socket_dir(&mut out, socket, &socket_forbidden, host_home_canon);
     }
     if let Some(cargo) =
-        host_rust_dir_env_from(cargo_explicit, host_home, ".cargo", &non_socket_raw)
+        host_rust_dir_env_from(cargo_explicit, host_home.clone(), ".cargo", &non_socket_raw)
     {
         let cargo_path = Path::new(&cargo);
-        let cargo_canon = canonicalize_with_tail(cargo_path);
-        for sub in ["bin", "registry", "git"] {
-            push_safe_ro_dir(
-                &mut out,
-                &cargo_path.join(sub),
-                &non_socket_forbidden,
-                host_home_canon,
-                std::slice::from_ref(&cargo_canon),
-            );
+        if let Ok(cargo_canon) = cargo_path.canonicalize() {
+            for parts in [&["bin"][..], &["registry"][..], &["git"][..]] {
+                push_safe_contained_ro_subdir(
+                    &mut out,
+                    cargo_path,
+                    &cargo_canon,
+                    parts,
+                    &non_socket_forbidden,
+                    host_home_canon,
+                );
+            }
+        }
+    }
+    if let Some(bun) = host_rust_dir_env_from(bun_explicit, host_home, ".bun", &non_socket_raw) {
+        let bun_path = Path::new(&bun);
+        if let Ok(bun_canon) = bun_path.canonicalize() {
+            for parts in [&["bin"][..], &["install", "cache"][..]] {
+                push_safe_contained_ro_subdir(
+                    &mut out,
+                    bun_path,
+                    &bun_canon,
+                    parts,
+                    &non_socket_forbidden,
+                    host_home_canon,
+                );
+            }
         }
     }
     out
+}
+
+/// Mounts a concrete nested subdirectory strictly inside `root_canon`, refusing any symlink
+/// component along `rel_parts` or any canonicalized target other than `root_canon/<rel_parts>`.
+fn push_safe_contained_ro_subdir(
+    out: &mut Vec<SpecPath>,
+    root_path: &Path,
+    root_canon: &Path,
+    rel_parts: &[&str],
+    forbidden_canon: &[PathBuf],
+    host_home_canon: Option<&Path>,
+) {
+    let mut cur = root_path.to_path_buf();
+    let mut expected = root_canon.to_path_buf();
+    for part in rel_parts {
+        cur.push(part);
+        expected.push(part);
+        let Ok(meta) = std::fs::symlink_metadata(&cur) else {
+            return;
+        };
+        if !meta.file_type().is_dir() {
+            return;
+        }
+    }
+    let Ok(resolved) = cur.canonicalize() else {
+        return;
+    };
+    if resolved != expected {
+        return;
+    }
+    push_safe_ro_dir(
+        out,
+        &resolved,
+        forbidden_canon,
+        host_home_canon,
+        &[root_canon.to_path_buf()],
+    );
 }
 
 pub(super) fn collect_existing_worktree_dirs(
@@ -456,11 +511,37 @@ pub(super) fn push_exact_pattern(out: &mut Vec<PathPattern>, path: &Path) {
     push_raw_pattern(out, &resolved.display().to_string());
 }
 
+fn append_user_runtime_socket_patterns(out: &mut Vec<PathPattern>, runtime_dir: &Path) {
+    if !runtime_dir.is_absolute() {
+        return;
+    }
+    // Mask privileged user-session sockets/dirs (systemd, D-Bus, SSH/GPG agent, Podman, keyring)
+    // individually without masking `runtime_dir` itself, so an office socket placed under
+    // `$XDG_RUNTIME_DIR/agentic-org/...` remains reachable (`TASK-333.95`).
+    for sock_file in [
+        "bus",
+        "openssh_agent",
+        "ssh-agent.socket",
+        "snapd-session-agent.socket",
+        "pk-debconf-socket",
+        "gpg-agent",
+        "gpg-agent.ssh",
+    ] {
+        push_exact_pattern(out, &runtime_dir.join(sock_file));
+    }
+    for subdir in ["systemd", "podman", "dbus-1", "gnupg", "keyring"] {
+        push_glob_pattern(out, &runtime_dir.join(subdir));
+    }
+}
+
 pub(super) fn append_privileged_socket_patterns(out: &mut Vec<PathPattern>) {
-    // Keep non-wildcard system socket paths plus concrete `$XDG_RUNTIME_DIR` children here
-    // (avoiding `/run/user/*/...` wildcards which Codex's `path_pattern_base` truncates to
-    // `/run/user`, blocking `/run/user/<uid>` sockets/tmpdir; Claude adds `/run/user/*/...`
-    // privately in `org-agent-runtime-claude/src/plan.rs`).
+    // Keep non-wildcard system socket paths plus concrete `$XDG_RUNTIME_DIR` and
+    // `/run/user/<effective_uid>` children here (avoiding `/run/user/*/...` wildcards which
+    // Codex's `path_pattern_base` truncates to `/run/user`, blocking `/run/user/<uid>`
+    // sockets/tmpdir; Claude adds `/run/user/*/...` privately in
+    // `org-agent-runtime-claude/src/plan.rs`). Covering `/run/user/<effective_uid>` directly
+    // ensures service daemons launched without `XDG_RUNTIME_DIR` still mask host user sockets
+    // when Linux seccomp requires `allow_all_unix_sockets` (`TASK-333.95`).
     for privileged in [
         "/run/dbus/system_bus_socket",
         "/var/run/dbus/system_bus_socket",
@@ -470,13 +551,21 @@ pub(super) fn append_privileged_socket_patterns(out: &mut Vec<PathPattern>) {
     ] {
         push_raw_pattern(out, privileged);
     }
+    let mut user_runtime_dirs: Vec<PathBuf> = Vec::new();
     if let Some(xdg) = std::env::var_os("XDG_RUNTIME_DIR") {
         let xdg_path = PathBuf::from(xdg);
         if xdg_path.is_absolute() {
-            push_exact_pattern(out, &xdg_path.join("bus"));
-            push_glob_pattern(out, &xdg_path.join("systemd"));
-            push_glob_pattern(out, &xdg_path.join("podman"));
+            user_runtime_dirs.push(xdg_path);
         }
+    }
+    if let Ok(uid) = org_platform::fs::effective_uid() {
+        let fallback = PathBuf::from(format!("/run/user/{uid}"));
+        if !user_runtime_dirs.contains(&fallback) {
+            user_runtime_dirs.push(fallback);
+        }
+    }
+    for dir in user_runtime_dirs {
+        append_user_runtime_socket_patterns(out, &dir);
     }
 }
 

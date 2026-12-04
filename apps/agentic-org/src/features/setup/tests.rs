@@ -15,6 +15,7 @@ impl Message for SetupError {
     fn message(&self) -> &str {
         match self {
             Self::Usage(message) | Self::Failed(message) => message,
+            Self::Cancelled => "cancelled",
         }
     }
 }
@@ -244,11 +245,12 @@ fn no_input_never_prompts_even_on_a_terminal() {
     ));
     let (ctx, _) = captured(Modes::default(), Terminal::piped(), &[]);
     assert!(!super::may_ask(&ctx, &none), "no terminal");
-    // `--no-input` and `--no-local-domain` among setup's words are accepted flags, not unknown
-    // arguments: the line is read past them (to the bad port here).
+    // `--no-input`, `--local-domain`, and `--no-local-domain` among setup's words are accepted
+    // flags, not unknown arguments: the line is read past them (to the bad port here).
     let allow = || Ok(());
     for list in [
         &["--no-input", "--port", "0"][..],
+        &["--local-domain", "--port", "0"],
         &["--no-local-domain", "--port", "0"],
     ] {
         let error = run_as(&args(list), allow, false, &mut Vec::new()).unwrap_err();
@@ -257,38 +259,69 @@ fn no_input_never_prompts_even_on_a_terminal() {
             "{list:?}: {error:?}"
         );
     }
-    let with_cfg = run_as(
-        &args(&[
+    for bad in [
+        &["--local-domain", "--no-local-domain"][..],
+        &["--local-domain", "--remote"],
+        &["--local-domain", "--bind", "0.0.0.0:7420"],
+        &[
+            "--non-interactive",
+            "--config",
+            "/tmp/x.json",
+            "--local-domain",
+        ],
+        &[
             "--non-interactive",
             "--config",
             "/tmp/x.json",
             "--no-local-domain",
-        ]),
-        allow,
-        false,
-        &mut Vec::new(),
-    )
-    .unwrap_err();
-    assert!(matches!(with_cfg, SetupError::Usage(_)), "{with_cfg:?}");
-    assert!(with_cfg.message().contains("not used with --config"));
+        ],
+    ] {
+        let err = run_as(&args(bad), allow, false, &mut Vec::new()).unwrap_err();
+        assert!(matches!(err, SetupError::Usage(_)), "{bad:?}: {err:?}");
+        assert!(
+            err.message().contains("local-domain"),
+            "{bad:?}: expected local-domain usage error, got {:?}",
+            err.message()
+        );
+    }
+    assert!(HELP.contains("--local-domain"));
     assert!(HELP.contains("--no-local-domain"));
 }
 
 #[test]
-fn auto_enable_local_domain_gate_and_sanitized_fallbacks() {
-    use super::run::{run_auto_enable_with, should_auto_enable_local_domain};
+fn local_domain_wizard_action_notice_and_sanitized_fallbacks() {
+    use super::local_domain::{
+        resolve_local_domain_action, run_local_domain_step_with, DomainStepTarget,
+        LocalDomainAction, WizardChoice,
+    };
     use org_host_setup::{HostCliError, LocalDomainView};
 
-    assert!(should_auto_enable_local_domain(true, false, None));
-    assert!(should_auto_enable_local_domain(
-        true,
-        false,
-        Some("default")
-    ));
-    assert!(should_auto_enable_local_domain(true, false, Some("lab")));
-    assert!(!should_auto_enable_local_domain(true, true, None));
-    assert!(!should_auto_enable_local_domain(true, true, Some("lab")));
-    assert!(!should_auto_enable_local_domain(false, false, None));
+    // Action resolution matrix: interactive asks, `--local-domain` enables even under `--no-input`,
+    // `--no-local-domain` / remote HTTPS / non-interactive without `--local-domain` skip.
+    assert_eq!(
+        resolve_local_domain_action(true, false, false, false),
+        LocalDomainAction::Prompt
+    );
+    assert_eq!(
+        resolve_local_domain_action(true, true, false, false),
+        LocalDomainAction::Enable
+    );
+    assert_eq!(
+        resolve_local_domain_action(false, true, false, false),
+        LocalDomainAction::Enable
+    );
+    assert_eq!(
+        resolve_local_domain_action(true, false, true, false),
+        LocalDomainAction::Skip
+    );
+    assert_eq!(
+        resolve_local_domain_action(false, false, false, false),
+        LocalDomainAction::Skip
+    );
+    assert_eq!(
+        resolve_local_domain_action(true, true, false, true),
+        LocalDomainAction::Skip
+    );
 
     let view = |enabled: bool| LocalDomainView {
         enabled,
@@ -313,51 +346,202 @@ fn auto_enable_local_domain_gate_and_sanitized_fallbacks() {
         issues: Vec::new(),
     };
 
-    // Already enabled: never invokes enable_fn.
+    // Already enabled: never prompts or invokes enable_fn.
     let mut out = Vec::new();
-    run_auto_enable_with(
-        None,
-        || Ok(view(true)),
-        || panic!("must not prompt when already enabled"),
+    let mut notice_out = Vec::new();
+    let result = run_local_domain_step_with(
+        DomainStepTarget {
+            instance_name: None,
+            action: LocalDomainAction::Prompt,
+            loopback_origin: "http://127.0.0.1:7420",
+        },
+        Some(view(true)),
+        |_, _| panic!("must not prompt when already enabled"),
+        || panic!("must not enable when already enabled"),
         &mut out,
+        &mut notice_out,
     );
+    assert_eq!(result.as_deref(), Some("https://agentic-org.internal"));
     assert!(String::from_utf8(out)
         .unwrap()
         .contains("https://agentic-org.internal (enabled)"));
+    assert!(notice_out.is_empty());
 
-    // Cancelled admin prompt: non-fatal fallback message (with `--name` for named instances).
+    // Interactive prompt choosing loopback HTTP still shows the pre-choice Kiri notice before
+    // prompting, then skips elevation cleanly.
     let mut out = Vec::new();
-    run_auto_enable_with(
-        Some("lab"),
-        || Ok(view(false)),
+    let mut notice_out = Vec::new();
+    let result = run_local_domain_step_with(
+        DomainStepTarget {
+            instance_name: None,
+            action: LocalDomainAction::Prompt,
+            loopback_origin: "http://127.0.0.1:7420",
+        },
+        Some(view(false)),
+        |domain_origin, fallback| {
+            assert_eq!(domain_origin, "https://agentic-org.internal");
+            assert_eq!(fallback, "http://127.0.0.1:7420");
+            WizardChoice::UseLoopback
+        },
+        || panic!("must not enable when user chose loopback"),
+        &mut out,
+        &mut notice_out,
+    );
+    assert!(result.is_none());
+    let skipped = String::from_utf8(out).unwrap();
+    assert!(skipped.contains("using http://127.0.0.1:7420"));
+    assert!(skipped.contains("agentic-org domain enable"));
+    let pre_choice_notice = String::from_utf8(notice_out).unwrap();
+    assert!(
+        pre_choice_notice.contains("If you choose https://agentic-org.internal,"),
+        "pre-choice notice must appear before interactive choice: {pre_choice_notice:?}"
+    );
+    assert!(pre_choice_notice.contains("never sees your password"));
+
+    // Interactive prompt cancelled falls back to loopback HTTP cleanly.
+    let mut out = Vec::new();
+    let mut notice_out = Vec::new();
+    let result = run_local_domain_step_with(
+        DomainStepTarget {
+            instance_name: Some("lab"),
+            action: LocalDomainAction::Prompt,
+            loopback_origin: "http://127.0.0.1:7421",
+        },
+        None,
+        |domain_origin, fallback| {
+            assert_eq!(domain_origin, "https://lab.agentic-org.internal");
+            assert_eq!(fallback, "http://127.0.0.1:7421");
+            WizardChoice::Cancelled
+        },
+        || panic!("must not enable when prompt cancelled"),
+        &mut out,
+        &mut notice_out,
+    );
+    assert!(result.is_none());
+    let cancelled = String::from_utf8(out).unwrap();
+    assert!(cancelled.contains("prompt cancelled"));
+    assert!(cancelled.contains("agentic-org domain enable --name lab"));
+
+    // Interactive prompt choosing https://<domain> prints pre-choice reassurance notice ONCE
+    // strictly BEFORE prompt_choice runs, then proceeds straight to enabling.
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    struct SharedBuf(Rc<RefCell<Vec<u8>>>);
+    impl std::io::Write for SharedBuf {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.borrow_mut().extend_from_slice(buf);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    let mut out = Vec::new();
+    let notice_buf = Rc::new(RefCell::new(Vec::new()));
+    let mut notice_writer = SharedBuf(Rc::clone(&notice_buf));
+    let notice_seen_before_prompt = Rc::clone(&notice_buf);
+    let result = run_local_domain_step_with(
+        DomainStepTarget {
+            instance_name: None,
+            action: LocalDomainAction::Prompt,
+            loopback_origin: "http://127.0.0.1:7420",
+        },
+        Some(view(false)),
+        |_, _| {
+            let so_far = String::from_utf8(notice_seen_before_prompt.borrow().clone()).unwrap();
+            assert!(
+                so_far.contains("If you choose https://agentic-org.internal,"),
+                "reassurance notice must be written BEFORE interactive prompt: {so_far:?}"
+            );
+            WizardChoice::EnableLocalDomain
+        },
+        || Ok(view(true)),
+        &mut out,
+        &mut notice_writer,
+    );
+    assert_eq!(result.as_deref(), Some("https://agentic-org.internal"));
+    let notice_text = String::from_utf8(notice_buf.borrow().clone()).unwrap();
+    assert!(notice_text.contains("If you choose https://agentic-org.internal,"));
+    assert_eq!(
+        notice_text.matches("never sees your password").count(),
+        1,
+        "reassurance notice must be printed once, not duplicated: {notice_text:?}"
+    );
+    assert!(notice_text.contains("Settings -> Domains"));
+
+    // `--local-domain` (`LocalDomainAction::Enable`) skips interactive prompt, prints direct
+    // notice (no "If you choose"), and handles cancelled OS admin prompt non-fatally.
+    let mut out = Vec::new();
+    let mut notice_out = Vec::new();
+    run_local_domain_step_with(
+        DomainStepTarget {
+            instance_name: Some("lab"),
+            action: LocalDomainAction::Enable,
+            loopback_origin: "http://127.0.0.1:7421",
+        },
+        None,
+        |_, _| panic!("--local-domain must not show interactive wizard prompt"),
         || Err(HostCliError::cancelled()),
         &mut out,
+        &mut notice_out,
     );
     let cancelled_text = String::from_utf8(out).unwrap();
     assert!(cancelled_text.contains("admin prompt cancelled"));
     assert!(cancelled_text.contains("agentic-org domain enable --name lab"));
+    let notice_text = String::from_utf8(notice_out).unwrap();
+    assert!(!notice_text.contains("If you choose"));
+    assert!(notice_text.contains("https://lab.agentic-org.internal"));
+    assert!(notice_text.contains("agentic-org domain disable --name lab"));
 
-    // Runtime error with ANSI escape: sanitized on output.
+    // Runtime error and untrusted domain/name ANSI escapes: sanitized on both out and notice_out.
     let mut out = Vec::new();
-    run_auto_enable_with(
-        None,
-        || Ok(view(false)),
+    let mut notice_out = Vec::new();
+    let mut dirty = view(false);
+    dirty.domain = "lab\x1b[31m.agentic-org.internal".to_owned();
+    run_local_domain_step_with(
+        DomainStepTarget {
+            instance_name: Some("lab\x1b[31m"),
+            action: LocalDomainAction::Enable,
+            loopback_origin: "http://127.0.0.1:7420",
+        },
+        Some(dirty),
+        |_, _| panic!("must not prompt"),
         || Err(HostCliError::runtime("boom \x1b[31mred\x1b[0m")),
         &mut out,
+        &mut notice_out,
     );
     let text = String::from_utf8(out).unwrap();
+    let notice_text = String::from_utf8(notice_out).unwrap();
     assert!(
         !text.contains('\x1b'),
-        "ANSI escape must be stripped: {text:?}"
+        "ANSI escape must be stripped from out: {text:?}"
+    );
+    assert!(
+        !notice_text.contains('\x1b'),
+        "ANSI escape must be stripped from notice_out: {notice_text:?}"
     );
     assert!(text.contains("boom"));
 
     // Headless fallback view surfaces copyable sudo command.
     let mut out = Vec::new();
+    let mut notice_out = Vec::new();
     let mut headless = view(false);
     headless.headless_fallback_command =
         Some("sudo /usr/local/bin/agentic-org domain enable".into());
-    run_auto_enable_with(None, || Ok(view(false)), || Ok(headless), &mut out);
+    run_local_domain_step_with(
+        DomainStepTarget {
+            instance_name: None,
+            action: LocalDomainAction::Enable,
+            loopback_origin: "http://127.0.0.1:7420",
+        },
+        Some(view(false)),
+        |_, _| panic!("must not prompt"),
+        || Ok(headless),
+        &mut out,
+        &mut notice_out,
+    );
     assert!(String::from_utf8(out)
         .unwrap()
         .contains("sudo /usr/local/bin/agentic-org domain enable"));
@@ -398,16 +582,16 @@ fn remote_bind_accept_satellites_and_browser_open_flags_validate_strictly() {
     assert!(!should_auto_open_browser(false, false, true));
     assert!(!should_auto_open_browser(true, false, false));
 
-    assert!(super::run::is_local_loopback_or_internal_origin(
+    assert!(super::local_domain::is_local_loopback_or_internal_origin(
         "http://127.0.0.1:7420"
     ));
-    assert!(super::run::is_local_loopback_or_internal_origin(
+    assert!(super::local_domain::is_local_loopback_or_internal_origin(
         "https://agentic-org.internal"
     ));
-    assert!(super::run::is_local_loopback_or_internal_origin(
+    assert!(super::local_domain::is_local_loopback_or_internal_origin(
         "https://lab.agentic-org.internal"
     ));
-    assert!(!super::run::is_local_loopback_or_internal_origin(
+    assert!(!super::local_domain::is_local_loopback_or_internal_origin(
         "https://100.64.54.90:7420"
     ));
 
@@ -429,4 +613,151 @@ fn remote_bind_accept_satellites_and_browser_open_flags_validate_strictly() {
     assert!(HELP.contains("--remote"));
     assert!(HELP.contains("--accept-satellites"));
     assert!(HELP.contains("--no-open"));
+}
+
+#[test]
+fn port_prompt_parsing_cancel_exit_code_and_setup_tab_completion_work_strictly() {
+    use std::ffi::{OsStr, OsString};
+
+    use clap_complete::engine::CompletionCandidate;
+
+    use super::complete_setup_words;
+    use super::run::{default_port_from_address, parse_port_answer};
+
+    // Cancelled setup prompt maps to ShellError::Cancelled (exit 130).
+    assert_eq!(
+        crate::error::CliError::from(SetupError::Cancelled).exit_code(),
+        org_cli_shell::error::EXIT_CANCELLED
+    );
+
+    assert_eq!(
+        default_port_from_address("http://127.0.0.1:7420"),
+        Some("7420")
+    );
+    assert_eq!(
+        default_port_from_address("http://127.0.0.1:7421/"),
+        Some("7421")
+    );
+    assert_eq!(default_port_from_address("http://127.0.0.1:0"), None);
+
+    // Empty input or pressing Enter on the cliclack default keeps the default port (`None`).
+    assert_eq!(parse_port_answer("", Some("7420")), Ok(None));
+    assert_eq!(parse_port_answer("7420", Some("7420")), Ok(None));
+    assert_eq!(parse_port_answer(" 7425 ", Some("7420")), Ok(Some(7425)));
+    assert!(parse_port_answer("0", Some("7420")).is_err());
+    assert!(parse_port_answer("abc", Some("7420")).is_err());
+
+    let fake_instances = |cur: &OsStr| {
+        let p = cur.to_string_lossy();
+        ["default", "lab", "staging"]
+            .into_iter()
+            .filter(|name| name.starts_with(p.as_ref()))
+            .map(CompletionCandidate::new)
+            .collect::<Vec<_>>()
+    };
+
+    // Dynamic `<TAB>` completion surfaces setup flags matching prefix (and omits `--no-input`
+    // because GlobalArgs already supplies it to clap_complete).
+    let typed = vec![
+        OsString::from("agentic-org"),
+        OsString::from("setup"),
+        OsString::from("--loc"),
+    ];
+    let matches: Vec<String> =
+        complete_setup_words(&typed, Some(2), OsStr::new("--loc"), fake_instances)
+            .into_iter()
+            .map(|c| c.get_value().to_string_lossy().into_owned())
+            .collect();
+    assert_eq!(matches, vec!["--local-domain"]);
+
+    let all_flags = complete_setup_words(
+        &[
+            OsString::from("agentic-org"),
+            OsString::from("setup"),
+            OsString::from("--"),
+        ],
+        Some(2),
+        OsStr::new("--"),
+        fake_instances,
+    );
+    assert!(all_flags
+        .iter()
+        .any(|c| c.get_value() == OsStr::new("--no-local-domain")));
+    assert!(all_flags
+        .iter()
+        .any(|c| c.get_value() == OsStr::new("--remote")));
+    assert!(
+        !all_flags
+            .iter()
+            .any(|c| c.get_value() == OsStr::new("--no-input")),
+        "--no-input is provided by GlobalArgs and must not be duplicated"
+    );
+
+    // zsh omits trailing empty token from argv (`_CLAP_COMPLETE_INDEX=3`, len 3):
+    // `agentic-org setup --name <TAB>` completes instances, never flags.
+    let zsh_name = complete_setup_words(
+        &[
+            OsString::from("agentic-org"),
+            OsString::from("setup"),
+            OsString::from("--name"),
+        ],
+        Some(3),
+        OsStr::new(""),
+        fake_instances,
+    );
+    let zsh_values: Vec<String> = zsh_name
+        .into_iter()
+        .map(|c| c.get_value().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(zsh_values, vec!["default", "lab", "staging"]);
+
+    // fish omits `_CLAP_COMPLETE_INDEX` and appends the current token at the end.
+    let fish_name = complete_setup_words(
+        &[
+            OsString::from("agentic-org"),
+            OsString::from("setup"),
+            OsString::from("--name"),
+            OsString::from("la"),
+        ],
+        None,
+        OsStr::new("la"),
+        fake_instances,
+    );
+    let fish_values: Vec<String> = fish_name
+        .into_iter()
+        .map(|c| c.get_value().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(fish_values, vec!["lab"]);
+
+    // Mid-line completion (`agentic-org setup --name <TAB> --local-domain`, index 3).
+    let midline_name = complete_setup_words(
+        &[
+            OsString::from("agentic-org"),
+            OsString::from("setup"),
+            OsString::from("--name"),
+            OsString::from("st"),
+            OsString::from("--local-domain"),
+        ],
+        Some(3),
+        OsStr::new("st"),
+        fake_instances,
+    );
+    let midline_values: Vec<String> = midline_name
+        .into_iter()
+        .map(|c| c.get_value().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(midline_values, vec!["staging"]);
+
+    // Value-taking flags like `--port` never suggest `--*` flags as values.
+    let after_port = complete_setup_words(
+        &[
+            OsString::from("agentic-org"),
+            OsString::from("setup"),
+            OsString::from("--port"),
+        ],
+        Some(3),
+        OsStr::new(""),
+        fake_instances,
+    );
+    assert!(after_port.is_empty());
 }
