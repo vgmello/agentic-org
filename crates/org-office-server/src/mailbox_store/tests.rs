@@ -186,6 +186,7 @@ fn ask(office: &Office, hr: &str, approval: bool) -> String {
         to: "owner".into(),
         body: None,
         subject: None,
+        recommendation: None,
         questions: vec![question],
         required: false,
         wait_ms: None,
@@ -357,6 +358,7 @@ fn required_ask_has_a_cutoff_and_can_be_dismissed_after_it() {
                     to: "owner".into(),
                     body: None,
                     subject: None,
+                    recommendation: None,
                     questions: vec![AskQuestion {
                         id: "decision".into(),
                         question_type: AskQuestionType::Choice,
@@ -403,12 +405,14 @@ fn required_ask_has_a_cutoff_and_can_be_dismissed_after_it() {
         let item = build_inbox_item(office_id, entry.clone(), cutoff - 1);
         assert!(!item.dismissable);
         assert_eq!(item.expires_at_ms, Some(cutoff));
-        assert_eq!(item.recommendation.as_deref(), Some("Plan A"));
+        assert_eq!(item.recommendation, None);
         assert_eq!(
             item.options.as_ref().unwrap()[0],
             InboxOption {
                 id: "option-a".into(),
                 label: "Plan A".into(),
+                description: Some("Preferred plan".into()),
+                is_default: true,
             }
         );
         assert_eq!(
@@ -671,5 +675,309 @@ fn plain_chat_excluded_before_limit_in_sqlite_and_memory_while_actionable_and_an
             agent_snoozed.snoozed_snapshot, browser_snoozed.snoozed_snapshot,
             "{engine:?}"
         );
+    }
+}
+
+#[test]
+fn non_approval_choice_and_yes_no_asks_expose_structured_options_inline_calls_and_explicit_recommendation(
+) {
+    for engine in [
+        EngineChoice::Memory,
+        EngineChoice::Sqlite(org_office_sqlite::sqlite_backend()),
+    ] {
+        let office = Arc::new(Office::for_test(TestOffice {
+            engine: engine.clone(),
+        }));
+        let owner = office.owner_member_id().to_owned();
+        let sender = hr(&office);
+        let hq = crate::office_runtime::hq_inbox(Arc::clone(&office)).unwrap();
+
+        // 1. Choice ask with default_value and NO explicit recommendation: never leaks raw default_option.
+        let choice_no_rec_id = office
+            .msg_ask(
+                &sender,
+                ChatAskParams {
+                    id: uuid(),
+                    to: "owner".into(),
+                    body: Some("Pick a rollout strategy.".into()),
+                    subject: Some("Rollout strategy".into()),
+                    recommendation: None,
+                    questions: vec![AskQuestion {
+                        id: "strategy".into(),
+                        question_type: AskQuestionType::Choice,
+                        prompt: "Which rollout strategy?".into(),
+                        options: vec![
+                            AskOption {
+                                id: "canary".into(),
+                                label: "Canary".into(),
+                                description: Some("Ship to 10% first".into()),
+                            },
+                            AskOption {
+                                id: "all".into(),
+                                label: "Full rollout".into(),
+                                description: None,
+                            },
+                        ],
+                        allow_multiple: false,
+                        default_value: Some("canary".into()),
+                        optional: false,
+                    }],
+                    required: false,
+                    wait_ms: None,
+                    hold_ms: None,
+                    blocks: None,
+                    approval: false,
+                    addressed_to: None,
+                    meta: Default::default(),
+                    attachment_ids: Vec::new(),
+                },
+            )
+            .unwrap()
+            .unwrap()
+            .result
+            .ask_id;
+
+        // 2. Choice ask WITH explicit human recommendation prose.
+        let rec_ask_uuid = uuid();
+        let rec_params = ChatAskParams {
+            id: rec_ask_uuid.clone(),
+            to: "owner".into(),
+            body: None,
+            subject: Some("DB engine".into()),
+            recommendation: Some("  Prefer SQLite WAL for single-office simplicity.  ".into()),
+            questions: vec![AskQuestion {
+                id: "db".into(),
+                question_type: AskQuestionType::Choice,
+                prompt: "Which DB?".into(),
+                options: vec![
+                    AskOption {
+                        id: "sqlite".into(),
+                        label: "SQLite".into(),
+                        description: Some("Embedded WAL".into()),
+                    },
+                    AskOption {
+                        id: "pg".into(),
+                        label: "Postgres".into(),
+                        description: Some("External server".into()),
+                    },
+                ],
+                allow_multiple: false,
+                default_value: Some("sqlite".into()),
+                optional: false,
+            }],
+            required: false,
+            wait_ms: None,
+            hold_ms: None,
+            blocks: None,
+            approval: false,
+            addressed_to: None,
+            meta: Default::default(),
+            attachment_ids: Vec::new(),
+        };
+        let choice_rec_id = office
+            .msg_ask(&sender, rec_params.clone())
+            .unwrap()
+            .unwrap()
+            .result
+            .ask_id;
+
+        // Replay with altered recommendation is refused with AlreadyExists; >1024B refused with TooLarge.
+        let mut altered_rec = rec_params.clone();
+        altered_rec.recommendation = Some("Actually prefer Postgres.".into());
+        let replay_err = office.msg_ask(&sender, altered_rec).unwrap().unwrap_err();
+        assert_eq!(replay_err.code, org_proto::ErrorCode::AlreadyExists);
+
+        let mut oversized_rec = rec_params;
+        oversized_rec.id = uuid();
+        oversized_rec.recommendation = Some("r".repeat(1025));
+        let size_err = office.msg_ask(&sender, oversized_rec).unwrap().unwrap_err();
+        assert_eq!(size_err.code, org_proto::ErrorCode::TooLarge);
+
+        // 3. Single-question non-approval yes_no ask with default_value: emits inline Yes/No Calls and structured options.
+        let yes_no_id = office
+            .msg_ask(
+                &sender,
+                ChatAskParams {
+                    id: uuid(),
+                    to: "owner".into(),
+                    body: None,
+                    subject: Some("Nightly run".into()),
+                    recommendation: None,
+                    questions: vec![AskQuestion {
+                        id: "nightly".into(),
+                        question_type: AskQuestionType::YesNo,
+                        prompt: "Enable nightly run?".into(),
+                        options: Vec::new(),
+                        allow_multiple: false,
+                        default_value: Some("yes".into()),
+                        optional: false,
+                    }],
+                    required: false,
+                    wait_ms: None,
+                    hold_ms: None,
+                    blocks: None,
+                    approval: false,
+                    addressed_to: None,
+                    meta: Default::default(),
+                    attachment_ids: Vec::new(),
+                },
+            )
+            .unwrap()
+            .unwrap()
+            .result
+            .ask_id;
+
+        // 4. Multi-select choice ask must NOT emit single-option inline Call actions.
+        let multi_id = office
+            .msg_ask(
+                &sender,
+                ChatAskParams {
+                    id: uuid(),
+                    to: "owner".into(),
+                    body: None,
+                    subject: Some("Channels".into()),
+                    recommendation: None,
+                    questions: vec![AskQuestion {
+                        id: "ch".into(),
+                        question_type: AskQuestionType::Choice,
+                        prompt: "Which channels?".into(),
+                        options: vec![
+                            AskOption {
+                                id: "a".into(),
+                                label: "Alpha".into(),
+                                description: None,
+                            },
+                            AskOption {
+                                id: "b".into(),
+                                label: "Beta".into(),
+                                description: None,
+                            },
+                        ],
+                        allow_multiple: true,
+                        default_value: None,
+                        optional: false,
+                    }],
+                    required: false,
+                    wait_ms: None,
+                    hold_ms: None,
+                    blocks: None,
+                    approval: false,
+                    addressed_to: None,
+                    meta: Default::default(),
+                    attachment_ids: Vec::new(),
+                },
+            )
+            .unwrap()
+            .unwrap()
+            .result
+            .ask_id;
+
+        let page = list(&hq, None, None);
+
+        let choice_no_rec = page
+            .items
+            .iter()
+            .find(|i| i.reference.ends_with(&choice_no_rec_id))
+            .unwrap();
+        assert_eq!(choice_no_rec.kind, InboxKind::Decision);
+        assert_eq!(choice_no_rec.recommendation, None, "{engine:?}");
+        assert_eq!(
+            choice_no_rec.options.as_deref(),
+            Some(
+                &[
+                    InboxOption {
+                        id: "canary".into(),
+                        label: "Canary".into(),
+                        description: Some("Ship to 10% first".into()),
+                        is_default: true,
+                    },
+                    InboxOption {
+                        id: "all".into(),
+                        label: "Full rollout".into(),
+                        description: None,
+                        is_default: false,
+                    },
+                ][..]
+            )
+        );
+        let (op, params, input) = call_action(choice_no_rec, "Canary");
+        assert_eq!(op, "chat.answer");
+        assert_eq!(params["ask_id"].as_str(), Some(choice_no_rec_id.as_str()));
+        assert_eq!(params["option_id"].as_str(), Some("canary"));
+        let input = input.unwrap();
+        assert!(!input.required && takes_files(input));
+        let answer_choice: ChatAnswerParams = filled(params, json!({"text": "Start with EU"}));
+        let committed = office.chat_answer(&owner, answer_choice).unwrap().unwrap();
+        assert_eq!(committed.result.answer.option_id.as_deref(), Some("canary"));
+        assert_eq!(
+            committed.result.answer.text.as_deref(),
+            Some("Start with EU")
+        );
+
+        let choice_rec = page
+            .items
+            .iter()
+            .find(|i| i.reference.ends_with(&choice_rec_id))
+            .unwrap();
+        assert_eq!(
+            choice_rec.recommendation.as_deref(),
+            Some("Prefer SQLite WAL for single-office simplicity.")
+        );
+
+        let yes_no = page
+            .items
+            .iter()
+            .find(|i| i.reference.ends_with(&yes_no_id))
+            .unwrap();
+        assert_eq!(yes_no.kind, InboxKind::Question);
+        assert_eq!(yes_no.recommendation, None);
+        assert_eq!(
+            yes_no.options.as_deref(),
+            Some(
+                &[
+                    InboxOption {
+                        id: "yes".into(),
+                        label: "Yes".into(),
+                        description: None,
+                        is_default: true,
+                    },
+                    InboxOption {
+                        id: "no".into(),
+                        label: "No".into(),
+                        description: None,
+                        is_default: false,
+                    },
+                ][..]
+            )
+        );
+        let (op, params, input) = call_action(yes_no, "Yes");
+        assert_eq!(op, "chat.answer");
+        assert_eq!(params["option_id"].as_str(), Some("yes"));
+        assert!(input.is_none());
+        let (no_op, no_params, no_input) = call_action(yes_no, "No");
+        assert_eq!(no_op, "chat.answer");
+        assert_eq!(no_params["option_id"].as_str(), Some("no"));
+        assert!(no_input.is_none());
+        let answer_yn: ChatAnswerParams = filled(params, json!({}));
+        office.chat_answer(&owner, answer_yn).unwrap().unwrap();
+
+        let multi = page
+            .items
+            .iter()
+            .find(|i| i.reference.ends_with(&multi_id))
+            .unwrap();
+        assert_eq!(multi.options, None);
+        assert!(multi
+            .actions
+            .iter()
+            .all(|a| !matches!(a, Action::Call { .. })));
+
+        let after = list(&hq, None, None);
+        for answered in [&choice_no_rec_id, &yes_no_id] {
+            assert!(!after
+                .items
+                .iter()
+                .any(|i| i.reference.ends_with(answered.as_str())));
+        }
     }
 }

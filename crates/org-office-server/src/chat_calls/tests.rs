@@ -1138,6 +1138,7 @@ fn sample_yes_no_ask(id: String, to: &str, hold_ms: u64, addressed_to: Option<St
             id,
             to: to.into(),
             subject: Some("Ask check".into()),
+            recommendation: None,
             body: None,
             questions: vec![org_proto::ask::AskQuestion {
                 id: "q1".into(),
@@ -1270,6 +1271,7 @@ fn free_text_ask_req(id: &str, to: &str, body: Option<&str>, prompt: String) -> 
             id: id.into(),
             to: to.into(),
             subject: None,
+            recommendation: None,
             body: body.map(str::to_owned),
             questions: vec![org_proto::ask::AskQuestion {
                 id: "q1".into(),

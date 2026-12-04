@@ -66,23 +66,54 @@ fn answer(ask_id: &str, option_id: Option<&str>) -> Map<String, Value> {
     params
 }
 
-/// The inline answers of an open ask: Approve and Deny for an approval, Reply for a single
-/// free-text question; none for anything else (it opens).
+/// The inline answers of an open ask: Approve and Deny for an approval, per-option Calls for a
+/// single choice or yes/no question, and Reply for a single free-text question; none for
+/// multi-question or multi-select asks (they open or render the question form).
 pub(super) fn ask(ask_id: &str, card: &AskCard) -> Vec<Action> {
     let [question] = card.questions.as_slice() else {
         return Vec::new();
     };
     if !card.approval {
-        if question.question_type != AskQuestionType::FreeText {
-            return Vec::new();
-        }
-        return vec![call(
-            "Reply",
-            ChatAnswer::METHOD,
-            answer(ask_id, None),
-            &[],
-            Some(text_with_files("text", true)),
-        )];
+        return match question.question_type {
+            AskQuestionType::FreeText => vec![call(
+                "Reply",
+                ChatAnswer::METHOD,
+                answer(ask_id, None),
+                &[],
+                Some(text_with_files("text", true)),
+            )],
+            AskQuestionType::Choice if !question.allow_multiple => question
+                .options
+                .iter()
+                .map(|o| {
+                    call(
+                        &o.label,
+                        ChatAnswer::METHOD,
+                        answer(ask_id, Some(&o.id)),
+                        &[],
+                        Some(text_with_files("text", false)),
+                    )
+                })
+                .collect(),
+            // A yes/no answer keeps no text, matching approval yes/no handling below.
+            AskQuestionType::YesNo => vec![
+                call(
+                    "Yes",
+                    ChatAnswer::METHOD,
+                    answer(ask_id, Some("yes")),
+                    &[],
+                    None,
+                ),
+                call(
+                    "No",
+                    ChatAnswer::METHOD,
+                    answer(ask_id, Some("no")),
+                    &[],
+                    None,
+                ),
+            ],
+            _ => Vec::new(),
+        };
     }
     let (approve, deny, takes_text) = match question.question_type {
         AskQuestionType::YesNo => (Some("yes"), Some("no"), false),
