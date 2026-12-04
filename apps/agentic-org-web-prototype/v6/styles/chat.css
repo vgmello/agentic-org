@@ -16,12 +16,81 @@
   font-family: var(--font-sans);
   letter-spacing: 0.005em;
 }
-/* Desktop inline list runs full height on the left; the conversation header sits above the stream/thread pane. */
+/* Desktop inline list runs full height on the left; the conversation header sits above the stream/thread pane.
+   Row 1 (Find bar + channel/DM header) shares one continuous top-bar background and top-left light wash across both
+   columns so there is no vertical seam or cut-off glow between Find and the chat title. */
 #main .chat > .chlist { grid-column: 1; grid-row: 1 / -1; }
 #main .chat > .chmain { grid-column: 2; grid-row: 2; }
 /* The shared interior header (operations.css) is a grid; Chat names its areas so the list button,
    drawer button, title and actions keep their places at every width. */
 #main .chat > .chhead { grid-column: 2 / -1; grid-row: 1; padding-inline: 24px; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "title actions"; align-items: start; column-gap: 12px; }
+#main .chat:not(.list-overlay)::before {
+  content: "";
+  grid-column: 1 / -1;
+  grid-row: 1;
+  z-index: 0;
+  pointer-events: none;
+  background-color: var(--ocean-header, var(--graphite-canvas, transparent));
+  border-bottom: 1px solid var(--line);
+}
+@media (min-width: 640px) and (forced-colors: none) {
+  html:not([data-theme="cozy"]) #main .chat:not(.list-overlay)::before {
+    background-image:
+      radial-gradient(ellipse 46rem 16rem at 0 0, var(--page-header-light), var(--page-header-light) 35%, transparent 100%),
+      radial-gradient(ellipse 30rem 10rem at 0 0, var(--page-header-light), transparent 100%);
+    background-repeat: no-repeat;
+  }
+}
+#main .chat:not(.list-overlay) > .chhead {
+  position: relative;
+  z-index: 1;
+  background: transparent !important;
+  background-image: none !important;
+  border-bottom-color: transparent;
+}
+#main .chat:not(.list-overlay) > .chlist {
+  display: grid;
+  grid-template-rows: subgrid;
+  gap: 0;
+  padding: 0;
+  border-right: 0;
+  background: transparent !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+#main .chat:not(.list-overlay) > .chlist > .chlist-tools {
+  grid-row: 1;
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  padding: 0 12px;
+  background: transparent;
+}
+#main .chat:not(.list-overlay) > .chlist > .chlist-tools > .chat-find-row { width: 100%; }
+#main .chat:not(.list-overlay) > .chlist > nav {
+  grid-row: 2;
+  min-height: 0;
+  overflow-y: auto;
+  margin-inline: 0;
+  padding: 4px 12px 12px;
+  border-right: 1px solid var(--line);
+  background: var(--ocean-list, var(--graphite-rail, var(--cozy-summary-surface, var(--workspace-secondary-surface, rgb(0 0 0 / .1)))));
+}
+#main .chat:not(.list-overlay) > .chlist > .chat-picker {
+  grid-row: 1 / -1;
+  position: relative;
+  z-index: 2;
+  min-height: 0;
+  overflow-y: auto;
+  margin-inline: 0;
+  padding: 12px;
+  border-right: 1px solid var(--line);
+  background: var(--ocean-list, var(--graphite-rail, var(--cozy-summary-surface, var(--workspace-secondary-surface, rgb(0 0 0 / .1)))));
+}
+html[data-theme="report"] #main .chat:not(.list-overlay) > .chlist > :is(nav, .chat-picker) {
+  background: #F9FAFC;
+}
 #main .chat > .chhead > .ph-t { grid-area: title; }
 /* Header actions are centred on the header's full height. */
 #main .chat > .chhead > .ph-actions { grid-area: actions; justify-self: end; align-self: center; }
