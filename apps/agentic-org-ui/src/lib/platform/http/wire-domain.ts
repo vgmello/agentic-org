@@ -261,6 +261,42 @@ const agentReader = object({
 	status: openWord(['active', 'paused', 'offboarded'] as const),
 	offboarded_at: optional(text)
 });
+const sessionModeReader: Reader<'external' | 'office_managed' | 'local_human' | undefined> = (
+	value
+) =>
+	value === 'external' || value === 'office_managed' || value === 'local_human' ? value : undefined;
+const externalSessionReader: Reader<
+	| {
+			harness?: string;
+			connected_office_id: string;
+			connected_office_name: string;
+			lease_state: 'active' | 'expiring' | 'expired';
+			lease_expires_at: string;
+	  }
+	| undefined
+> = (value) => {
+	if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+	const r = value as Record<string, unknown>;
+	const lease = r.lease_state;
+	if (lease !== 'active' && lease !== 'expiring' && lease !== 'expired') return undefined;
+	if (
+		typeof r.connected_office_id !== 'string' ||
+		!r.connected_office_id.trim() ||
+		typeof r.connected_office_name !== 'string' ||
+		!r.connected_office_name.trim() ||
+		typeof r.lease_expires_at !== 'string' ||
+		!r.lease_expires_at.trim()
+	)
+		return undefined;
+	const harness = typeof r.harness === 'string' && r.harness.trim() ? r.harness.trim() : undefined;
+	return {
+		...(harness ? { harness } : {}),
+		connected_office_id: r.connected_office_id.trim(),
+		connected_office_name: r.connected_office_name.trim(),
+		lease_state: lease,
+		lease_expires_at: r.lease_expires_at.trim()
+	};
+};
 const memberReader = object({
 	id: text,
 	kind: (value) => openWord(['agent', 'person'] as const)(text(value)),
@@ -274,6 +310,8 @@ const memberReader = object({
 	office_id: optional(text),
 	agent: optional(agentReader),
 	builtin_key: optional(text),
+	session_mode: optional(sessionModeReader),
+	external_session: optional(externalSessionReader),
 	reports_to_member_id: optional(text),
 	created_at: optional(text),
 	version: readSafeInteger

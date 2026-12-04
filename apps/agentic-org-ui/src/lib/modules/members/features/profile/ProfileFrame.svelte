@@ -348,7 +348,9 @@
 			{@const p = livePresence(
 				found!,
 				memberPresence.words(organizationId),
-				memberPresence.tasks(organizationId)
+				memberPresence.tasks(organizationId),
+				memberPresence.externalSessions(organizationId),
+				memberPresence.ready(organizationId)
 			)}
 			<ProfileHeader
 				profile={p}

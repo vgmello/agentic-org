@@ -190,6 +190,17 @@
 	}
 	const convDrafts = $derived(draftsForConversation(conversationId, activeOrgId, draftEpoch));
 	const composerResetKey = $derived(conversationId ? `conversation:${conversationId}` : '');
+	const dmPeer = $derived.by(() => {
+		if (!conversation || conversation.kind !== 'dm') return undefined;
+		const otherId = conversation.members.find((id) => id !== ctx.actor);
+		const member = otherId ? ctx.members.find((m) => m.id === otherId) : undefined;
+		if (!member) return undefined;
+		return {
+			member,
+			presence: member.kind === 'agent' ? chatState.presence[member.id] : undefined,
+			remote: chatState.external_sessions?.[member.id]?.lease_state
+		};
+	});
 	let feedScroll = $state<FeedScrollState>({ hasNewer: false, unseenCount: 0 });
 	const jumpLabel = $derived(
 		feedScroll.unseenCount > 0
@@ -238,6 +249,7 @@
 		{viewTitle}
 		{subtitle}
 		{conversation}
+		{dmPeer}
 		{searching}
 		{sample}
 		{sidebarInline}

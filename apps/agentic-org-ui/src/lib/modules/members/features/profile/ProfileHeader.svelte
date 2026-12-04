@@ -56,6 +56,7 @@
 
 	const presence = $derived(p.kind === 'agent' ? headerPresence(p) : rowPresence(p));
 	const active = $derived(p.status !== 'inactive');
+	const remote = $derived(active ? p.externalSession?.lease_state : undefined);
 	const manage = $derived(
 		(p.kind === 'agent' ? p.viewer.canManageAgent : p.viewer.isOwner) && active && !!record
 	);
@@ -84,12 +85,24 @@
 		<div
 			class="flex min-w-0 flex-1 basis-64 flex-col gap-3 min-[640px]:flex-row min-[640px]:gap-x-4"
 		>
-			<Avatar name={p.name} class="size-10 shrink-0" />
+			{#if remote}
+				<button
+					type="button"
+					data-remote-tip={p.id}
+					aria-label="External hybrid session details for {p.name}"
+					class="inline-flex size-10 shrink-0 self-start rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+				>
+					<Avatar name={p.name} {remote} class="size-10 shrink-0" />
+				</button>
+			{:else}
+				<Avatar name={p.name} class="size-10 shrink-0" />
+			{/if}
 			<div class="min-w-0 flex-1">
 				<h2
 					id="profile-heading"
 					bind:this={nameHeading}
 					tabindex="-1"
+					data-remote-tip={remote ? p.id : undefined}
 					class="flex flex-wrap items-center gap-x-2 gap-y-1 text-[clamp(1.375rem,2.2vw,1.875rem)]/[1.22] font-semibold tracking-[-0.03em] text-fg [overflow-wrap:anywhere]"
 				>
 					{p.name}{p.viewer.isSelf ? ' (you)' : ''}

@@ -95,8 +95,12 @@
 	let justAdded = $state<string | undefined>();
 	const presenceWords = $derived(memberPresence.words(organizationId));
 	const presenceTasks = $derived(memberPresence.tasks(organizationId));
+	const presenceExternal = $derived(memberPresence.externalSessions(organizationId));
+	const presenceReady = $derived(memberPresence.ready(organizationId));
 	const rows = $derived(
-		(members.data ?? []).map((m) => livePresence(m, presenceWords, presenceTasks))
+		(members.data ?? []).map((m) =>
+			livePresence(m, presenceWords, presenceTasks, presenceExternal, presenceReady)
+		)
 	);
 	const view = $derived(directoryView(rows, filter));
 	const workforce = $derived.by(() => {
