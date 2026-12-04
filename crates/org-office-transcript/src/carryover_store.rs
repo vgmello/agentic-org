@@ -105,10 +105,14 @@ impl CarryoverStore {
 
     /// Whether `employee_id` has an undelivered carry-over waiting (a cheap `lstat`).
     pub fn has_carryover(&self, employee_id: &str) -> bool {
-        !matches!(self.delivered().get(employee_id), Some((_, Delivered::All)))
-            && self
-                .carryover_path(employee_id)
-                .is_ok_and(|path| fs::symlink_metadata(path).is_ok())
+        let delivered = self.delivered();
+        if let Some((digest, Delivered::All)) = delivered.get(employee_id) {
+            if let Ok(Some(record)) = self.read_carryover(employee_id) {
+                return sha256_hex(record.document.as_bytes()) != *digest;
+            }
+        }
+        self.carryover_path(employee_id)
+            .is_ok_and(|path| fs::symlink_metadata(path).is_ok())
     }
 
     /// Atomically replaces `record.employee_id`'s pending carry-over, with nothing delivered.
@@ -186,7 +190,7 @@ impl CarryoverStore {
         match current {
             Ok(None) => {}
             Ok(Some(current)) if current != digest => {}
-            _ if self.remove_carryover(employee_id).is_ok() => {
+            Ok(Some(_)) if self.remove_carryover(employee_id).is_ok() => {
                 delivered.remove(employee_id);
             }
             _ => {
@@ -338,6 +342,34 @@ fn write_atomic_json<T: Serialize>(path: &Path, value: &T) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unreadable_replacement_survives_old_delivery() {
+        let root = tempfile::tempdir().unwrap();
+        let store = CarryoverStore::new(root.path().join("sessions"));
+        let record = CarryoverRecord {
+            version: 1,
+            employee_id: "emp-1".into(),
+            imported_by_name: "Owner".into(),
+            imported_by_handle: None,
+            imported_by_relation: "owner".into(),
+            imported_at: "2026-12-03T00:00:00Z".into(),
+            document: "replacement".into(),
+        };
+        store.write_carryover(&record).unwrap();
+        let path = store.carryover_path("emp-1").unwrap();
+        let progress = store.progress_path("emp-1").unwrap();
+        let bytes = fs::read(&path).unwrap();
+        fs::write(&path, b"invalid json").unwrap();
+        fs::write(&progress, b"preserve").unwrap();
+        assert!(store.read_carryover("emp-1").is_err());
+        store.clear_delivered_carryover("emp-1", &sha256_hex(b"old"));
+        assert_eq!(fs::read(&path).unwrap(), b"invalid json");
+        assert_eq!(fs::read(&progress).unwrap(), b"preserve");
+        fs::write(&path, bytes).unwrap();
+        assert!(store.has_carryover("emp-1"));
+        assert_eq!(store.pending_carryover("emp-1").unwrap().unwrap().0, record);
+    }
 
     #[test]
     fn abandoned_import_is_discarded_after_ttl() {
