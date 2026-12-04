@@ -78,7 +78,7 @@ fn exec_approves_with_named_flags_only() {
 
 #[test]
 fn lifecycle_help_runs_without_a_binding_and_other_verbs_pass_through() {
-    for verb in ["login", "whoami", "logout", "exec"] {
+    for verb in ["login", "logout", "exec"] {
         let (stdout, code) = run(&words(&[verb, "--help"])).unwrap();
         assert_eq!(code, 0, "{verb}");
         assert!(stdout.starts_with("Usage: agent-os "), "{verb}: {stdout}");
@@ -95,7 +95,7 @@ fn lifecycle_help_runs_without_a_binding_and_other_verbs_pass_through() {
 
     // P1-5: bare `--json` before OR after lifecycle verbs works cleanly (and `--json` after `--`
     // in `exec` stays untouched for the wrapped child command).
-    for verb in ["login", "whoami", "logout", "exec"] {
+    for verb in ["login", "logout", "exec"] {
         for line in [
             vec!["--json", verb, "--help"],
             vec![verb, "--json", "--help"],
@@ -117,10 +117,7 @@ fn lifecycle_help_runs_without_a_binding_and_other_verbs_pass_through() {
 
     // Duplicate `--json` before `--` or `--json=<val>` is refused with exit 2.
     for bad in [
-        &["--json", "whoami", "--json"][..],
-        &["whoami", "--json", "--json"],
-        &["whoami", "--json=true"],
-        &["--json", "logout", "--json"],
+        &["--json", "logout", "--json"][..],
         &["--json", "login", "--as", "@ada", "--json"],
         &["--json", "exec", "--as", "@ada", "--json", "--", "true"],
     ] {

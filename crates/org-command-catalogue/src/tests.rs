@@ -15,8 +15,8 @@ fn command_table_passes_all_org_command_contract_checks() {
     );
     assert_eq!(
         live.rows().len(),
-        151,
-        "the agent-os catalogue has 151 commands"
+        152,
+        "the agent-os catalogue has 152 commands"
     );
 }
 

@@ -79,7 +79,7 @@ pub(crate) fn augment_help(program: &str, args: &[String], output: Output) -> Ou
     help::augment_help(runtime_table(), &GUIDANCE, program, args, output)
 }
 
-/// Runs `agent-os login|whoami|logout|exec`; `None` for any other command line.
+/// Runs `agent-os login|logout|exec`; `None` for any other command line.
 pub(crate) fn run_lifecycle(args: &[String]) -> Option<(String, u8)> {
     auth::run_lifecycle(args, &LOGIN_HOOKS)
 }
