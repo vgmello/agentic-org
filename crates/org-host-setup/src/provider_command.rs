@@ -107,9 +107,6 @@ pub fn provider_create(
     input: &ProviderCreateInput<'_>,
 ) -> Result<ProviderCreated, HostCliError> {
     let command_id = org_host::ids::uuid_v7().map_err(|_| "could not generate command ID")?;
-    let connection_id = org_host::ids::uuid_v7().map_err(|_| "could not generate connection ID")?;
-    let default_profile_id =
-        org_host::ids::uuid_v7().map_err(|_| "could not generate model profile ID")?;
     let auth_mode = input.auth_mode.trim();
     let subscription_identity = match input.subscription_identity {
         Some(raw) if !raw.trim().is_empty() => Some(raw.trim().to_owned()),
@@ -118,8 +115,6 @@ pub fn provider_create(
     };
     let params = ProviderConnectionCreateParams {
         command_id,
-        connection_id: connection_id.clone(),
-        default_profile_id: default_profile_id.clone(),
         key: input.key.trim().to_owned(),
         name: input.name.trim().to_owned(),
         provider_type: input.provider_type.trim().to_owned(),
@@ -139,8 +134,8 @@ pub fn provider_create(
     )?
     .map_err(|err| office_refused("creating provider connection", &err))?;
     Ok(ProviderCreated {
-        connection_id,
-        default_profile_id,
+        connection_id: created.connection_id,
+        default_profile_id: created.default_profile_id,
         generation: created.generation,
         revision: created.revision,
         name: params.name,

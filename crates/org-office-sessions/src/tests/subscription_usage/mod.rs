@@ -236,7 +236,6 @@ impl SubUsageFixture {
         subscription_identity: Option<&str>,
         endpoint_url: Option<&str>,
     ) -> String {
-        let id = next_uuid();
         let runtime_driver = match provider_type {
             "openai" => "codex",
             "google" => "agy",
@@ -246,8 +245,6 @@ impl SubUsageFixture {
             1,
             &ProviderConnectionCreateParams {
                 command_id: next_uuid(),
-                connection_id: id.clone(),
-                default_profile_id: next_uuid(),
                 key: key.to_owned(),
                 name: format!("Conn {key}"),
                 provider_type: provider_type.to_owned(),
@@ -259,15 +256,12 @@ impl SubUsageFixture {
             },
         )
         .unwrap();
-        let resp = self
-            .office
+        self.office
             .dispatch_hiring_rpc(Some(&self.owner), &req)
-            .expect("handled");
-        assert!(
-            matches!(resp.outcome, org_proto::Outcome::Result(_)),
-            "create connection failed: {resp:?}"
-        );
-        id
+            .expect("handled")
+            .into_result::<ProviderConnectionCreate>()
+            .expect("create connection")
+            .connection_id
     }
 }
 
