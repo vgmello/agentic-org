@@ -553,7 +553,7 @@ fn verify_cleanup_head_and_status(
     Ok((head_oid, is_merged, on_remote))
 }
 
-/// Keep the clone when removing it would discard a stash, local branch, or tag.
+/// Keep the clone when removing it would discard an unpublished local ref.
 fn verify_cleanup_refs(
     runner: &GitRunner,
     git_dir: &Path,
@@ -566,13 +566,7 @@ fn verify_cleanup_refs(
         None,
         AllowedProtocol::None,
         &GitCredential::None,
-        &[
-            "for-each-ref",
-            "--format=%(objectname)%09%(refname)",
-            "refs/heads",
-            "refs/tags",
-            "refs/stash",
-        ],
+        &["for-each-ref", "--format=%(objectname)%09%(refname)"],
     )?;
     if local.lines().any(|line| line.ends_with("\trefs/stash")) {
         return Err(GitError::Conflict(
@@ -581,7 +575,15 @@ fn verify_cleanup_refs(
     }
     // Cleanup archives the approved task tip itself. Every other ref needs a durable copy.
     let task_tip = format!("{approved_head}\trefs/heads/{branch}");
-    let mut remaining: BTreeSet<_> = local.lines().filter(|line| *line != task_tip).collect();
+    let mut remaining: BTreeSet<_> = local
+        .lines()
+        .filter(|line| {
+            *line != task_tip
+                && !line
+                    .split_once('\t')
+                    .is_some_and(|(_, name)| crate::tracking::is_shared_ref(name))
+        })
+        .collect();
     if remaining.is_empty() {
         return Ok(());
     }
@@ -590,14 +592,7 @@ fn verify_cleanup_refs(
         None,
         remote.protocol,
         &remote.credential,
-        &[
-            "ls-remote",
-            "--refs",
-            "--",
-            &remote.url,
-            "refs/heads/*",
-            "refs/tags/*",
-        ],
+        &["ls-remote", "--refs", "--", &remote.url],
     )?;
     for line in published.lines() {
         remaining.remove(line);

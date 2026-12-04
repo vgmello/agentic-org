@@ -9,6 +9,12 @@ const TARGETS: &str = "refs/worktree/office-targets";
 const LINKS: &str = "refs/worktree/office-links";
 const ORIGIN: &str = "remotes/origin";
 
+/// Ref directories attached to the task clone from the office cache.
+pub(crate) fn is_shared_ref(name: &str) -> bool {
+    name.starts_with("refs/remotes/origin/")
+        || name.starts_with("refs/worktree/office-targets/remotes/origin/")
+}
+
 pub(crate) fn attach(cache: &Path, git: &Path) -> Result<(), GitError> {
     let cache = cache.canonicalize().map_err(|e| GitError::io(cache, e))?;
     for (local, shared) in links() {
