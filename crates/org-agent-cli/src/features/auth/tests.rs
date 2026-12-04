@@ -98,6 +98,8 @@ fn lifecycle_help_runs_without_a_binding_and_other_verbs_pass_through() {
     for verb in ["login", "whoami", "logout", "exec"] {
         for line in [
             vec!["--json", verb, "--help"],
+            vec!["--format", "json", verb, "--help"],
+            vec![verb, "--format=json", "--help"],
             vec![verb, "--json", "--help"],
         ] {
             let (stdout, code) = run(&words(&line)).unwrap();
