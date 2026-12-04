@@ -98,6 +98,12 @@ pub(super) fn read_msg_read<T: OfficeTransport + ?Sized>(
         serde_json::to_value(msg.header.state).unwrap_or(Value::String("read".into())),
     );
     obj.insert("created_at".into(), Value::String(msg.header.created_at));
+    if !msg.attachments.is_empty() {
+        obj.insert(
+            "attachments".into(),
+            serde_json::to_value(msg.attachments).unwrap_or(Value::Array(Vec::new())),
+        );
+    }
     Ok(Answer::completed(Value::Object(obj)))
 }
 
@@ -263,6 +269,12 @@ fn message_item(m: ChatMessageView) -> Value {
     insert_opt(&mut o, "latest_reply_at", m.latest_reply_at.as_deref());
     if m.attachment_count > 0 {
         o.insert("attachment_count".into(), Value::from(m.attachment_count));
+    }
+    if !m.attachments.is_empty() {
+        o.insert(
+            "attachments".into(),
+            serde_json::to_value(m.attachments).unwrap_or(Value::Array(Vec::new())),
+        );
     }
     Value::Object(o)
 }

@@ -15,17 +15,12 @@ use org_proto::sessions::SessionState;
 use org_proto::{ApiError, ErrorCode};
 use org_redact::sanitize::sanitize_untrusted_body;
 
-use std::collections::VecDeque;
 use std::sync::Arc;
 
 use crate::credentials::rfc3339_now;
 use crate::recovery::{CarryoverProgress, CarryoverRecord};
 
 use super::SessionManager;
-
-/// Exports held between their parts, oldest first: at most four documents of up to 4 MiB.
-pub(super) type ExportSnapshots = VecDeque<(String, Arc<crate::transcript::RenderedConversation>)>;
-const MAX_EXPORT_SNAPSHOTS: usize = 4;
 
 impl SessionManager {
     pub(super) fn export_conversation_inner(
@@ -73,36 +68,23 @@ impl SessionManager {
                 .digest
                 .as_deref()
                 .ok_or_else(|| invalid("a part after the first names the document's digest"))?;
-            self.export_snapshots()
-                .iter()
-                .find(|(emp, doc)| emp == emp_id && doc.digest == digest)
-                .map(|(_, doc)| Arc::clone(doc))
-                .ok_or_else(|| {
-                    ApiError::new(
-                        ErrorCode::Conflict,
-                        "this export is no longer held; export again from the first part",
-                    )
-                })?
+            self.export_snapshots.get(emp_id, digest).ok_or_else(|| {
+                ApiError::new(
+                    ErrorCode::Conflict,
+                    "this export is no longer held; export again from the first part",
+                )
+            })?
         };
         let part = rendered
             .part(offset)
             .map_err(|_| invalid("offset is not a part boundary"))?;
         // Retain even after the final part: other readers and final-page retries share this digest.
-        let mut snapshots = self.export_snapshots();
-        snapshots.retain(|(emp, doc)| !(emp == emp_id && doc.digest == rendered.digest));
         if offset != 0 || part.next_offset.is_some() {
-            if snapshots.len() == MAX_EXPORT_SNAPSHOTS {
-                snapshots.pop_front();
-            }
-            snapshots.push_back((emp_id.to_owned(), rendered));
+            self.export_snapshots.retain(emp_id, rendered);
+        } else {
+            self.export_snapshots.remove(emp_id, &rendered.digest);
         }
         Ok(part)
-    }
-
-    fn export_snapshots(&self) -> std::sync::MutexGuard<'_, ExportSnapshots> {
-        self.export_snapshots
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
     }
 
     pub(super) fn import_conversation_inner(

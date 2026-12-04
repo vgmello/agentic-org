@@ -16,6 +16,12 @@ const FIELDS: [Column; 3] = [
 ];
 
 pub(crate) fn run(args: SignInArgs, ctx: &mut ExecutionContext) -> Result<(), CliError> {
+    if args.server.is_some() {
+        return super::remote::sign_in(args, ctx);
+    }
+    if args.tls_pin.is_some() {
+        return Err(CliError::usage("--tls-pin requires --server"));
+    }
     let target = selection::select(args.instance.name.as_deref(), args.office.as_deref())?;
     let (instance, office) = (target.explicit_instance(), target.explicit_office());
     if !args.command.is_empty() {
