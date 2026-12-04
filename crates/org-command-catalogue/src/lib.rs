@@ -116,6 +116,11 @@ pub const POLICY_OVERRIDES: &[PolicyOverride] = &[
     },
     PolicyOverride {
         resource: "agent",
+        verb: "clear-stall",
+        policy: MutationPolicy::ForbiddenForAgent,
+    },
+    PolicyOverride {
+        resource: "agent",
         verb: "execution-set",
         policy: MutationPolicy::ForbiddenForAgent,
     },
