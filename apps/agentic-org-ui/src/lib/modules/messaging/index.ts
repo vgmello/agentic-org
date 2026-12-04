@@ -51,6 +51,7 @@ export type {
 	ChatMessage,
 	ChatSnapshot,
 	ChatState,
+	ComposerSendOptions,
 	Conversation,
 	LinkedChatThread,
 	MuteMode,

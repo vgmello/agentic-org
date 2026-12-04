@@ -1866,4 +1866,71 @@ describe('createHttpChatApi lazy history, 1-RTT parallel fetch, and SWR cache (T
 		expect(activeOwner?.former).toBeUndefined();
 		expect(snap.directory?.some((d) => d.id === OTHER_UUID)).toBe(false);
 	});
+
+	it('sends announcement kind and reason over chat.send and decodes delivered_because=announcement', async () => {
+		const submit = vi.fn<GatewayHttpTransport['submit']>(async (path) => {
+			if (path.endsWith('/messages')) return ok({ id: 'ann-1', conversation_id: 'c-general' });
+			return ok({
+				messages: [
+					{
+						id: 'ann-1',
+						conversation_id: 'c-general',
+						kind: 'announcement',
+						delivered_because: 'announcement',
+						body: 'Release shipped',
+						meta: { reason: 'delivered' }
+					},
+					{
+						id: 'msg-2',
+						conversation_id: 'c-general',
+						kind: 'msg',
+						delivered_because: 'not_a_real_reason',
+						body: 'Plain message'
+					}
+				]
+			});
+		});
+		const api = createHttpChatApi({
+			http: {
+				read: async (path) =>
+					path.endsWith('/conversations')
+						? ok({ conversations: [{ id: 'c-general', kind: 'channel', name: 'general' }] })
+						: ok({ channels: [] }),
+				submit
+			}
+		});
+
+		await api.command(ORG, {
+			method: 'msg.send',
+			change_id: 'ann-1',
+			conversation_id: 'c-general',
+			kind: 'announcement',
+			reason: 'ready_for_review',
+			body: 'Build is ready'
+		});
+		expect(submit).toHaveBeenCalledWith(
+			`${BASE}/messages`,
+			{
+				id: 'ann-1',
+				to: 'c-general',
+				kind: 'announcement',
+				reason: 'ready_for_review',
+				body: 'Build is ready'
+			},
+			undefined,
+			undefined
+		);
+
+		const snap = await api.snapshot(ORG, undefined, undefined, undefined, undefined, {
+			activeConversationId: 'c-general',
+			historyScope: 'active'
+		});
+		expect(snap.state.messages[0]).toMatchObject({
+			id: 'ann-1',
+			kind: 'announcement',
+			reason: 'delivered',
+			delivered_because: 'announcement'
+		});
+		expect(snap.state.messages[1].delivered_because).toBeUndefined();
+	});
 });

@@ -6,9 +6,9 @@
 	import type { ChatContext } from '$lib/modules/messaging/engine';
 	import { composerState, titleOf } from '$lib/modules/messaging/model';
 	import type {
-		AttachmentMeta,
 		ChatMessage,
 		ChatState,
+		ComposerSendOptions,
 		Conversation,
 		MuteMode,
 		QuestionAnswer,
@@ -63,13 +63,7 @@
 		undelivered?: Snippet;
 		onsend: (
 			text: string,
-			options: {
-				alsoInChannel: boolean;
-				attachments: string[];
-				attachmentIds?: string[];
-				attachmentMeta?: AttachmentMeta[];
-				asMessage?: boolean;
-			}
+			options: ComposerSendOptions
 		) => Promise<boolean | void> | boolean | void;
 		onreact: (m: ChatMessage, r: Reaction) => void;
 		onturn: (m: ChatMessage, into: 'bug' | 'request' | 'task', opener: HTMLElement) => void;

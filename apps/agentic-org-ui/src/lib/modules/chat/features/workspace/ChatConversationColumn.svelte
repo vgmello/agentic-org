@@ -387,6 +387,7 @@
 			{ctx}
 			resetKey={composerResetKey}
 			draft={convDrafts?.reply}
+			allowAnnouncement
 			onsend={(t, o) => actions.submit(t, o, conversation, undefined)}
 		/>
 	{/if}

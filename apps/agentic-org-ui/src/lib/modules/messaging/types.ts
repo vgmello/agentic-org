@@ -33,6 +33,14 @@ export const ANNOUNCEMENT_REASONS = [
 	'decision_needed'
 ] as const;
 export type AnnouncementReason = (typeof ANNOUNCEMENT_REASONS)[number];
+export interface ComposerSendOptions {
+	alsoInChannel: boolean;
+	attachments: string[];
+	attachmentIds?: string[];
+	attachmentMeta?: AttachmentMeta[];
+	asMessage?: boolean;
+	announcementReason?: AnnouncementReason;
+}
 export const REASON_LABEL: Record<AnnouncementReason, string> = {
 	delivered: 'Delivered',
 	ready_for_review: 'Ready for review',
@@ -122,6 +130,7 @@ export interface ChatMessage {
 	created_at: string;
 	/** `announcement` only. */
 	reason?: AnnouncementReason;
+	delivered_because?: import('$lib/platform/http/delivery-reason').DeliveredBecause;
 	/** `request` and `handoff`: who is asked (a DM's other member when absent). */
 	addressed_to?: string;
 	/** `request` only. */

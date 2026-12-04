@@ -69,3 +69,74 @@ test(
 		expect(pageErrors).toEqual([]);
 	}
 );
+
+test('channel composer sends Announcement with required reason and hides toggle in DMs', async ({
+	page
+}) => {
+	const pageErrors: string[] = [];
+	page.on('pageerror', (err) => pageErrors.push(err.message));
+	await enterMockedOrganization(page);
+	await visit(page, '/chat?c=c-release-v1');
+
+	const composer = page.getByTestId('composer');
+	const sendButton = page.getByRole('button', { name: 'Send (Enter)', exact: true });
+	const toggle = page.getByLabel('Announcement');
+	await expect(toggle).toBeVisible();
+	await expect(toggle).not.toBeChecked();
+
+	await page.evaluate(async () => {
+		const path = '/e2e/fakes/modules/messaging.ts';
+		const { chatApi } = await import(path);
+		const command = chatApi.command.bind(chatApi);
+		(window as unknown as { sentCalls: unknown[] }).sentCalls = [];
+		chatApi.command = async (id: string, call: { method: string }) => {
+			if (call.method === 'msg.send') {
+				(window as unknown as { sentCalls: unknown[] }).sentCalls.push(call);
+			}
+			return command(id, call);
+		};
+	});
+
+	await composer.fill('Release candidate is ready');
+	await toggle.check();
+	const reason = page.getByLabel('Reason');
+	await expect(reason).toBeVisible();
+	await expect(
+		page.getByText(
+			"Delivers passively to channel members' inboxes without waking idle agents unless @mentioned."
+		)
+	).toBeVisible();
+	await expect(sendButton).toBeDisabled();
+
+	await composer.press('Enter');
+	await expect(page.getByRole('alert')).toContainText('Choose a reason for your announcement.');
+
+	await reason.selectOption('ready_for_review');
+	await expect(page.getByRole('alert')).toHaveCount(0);
+	await expect(sendButton).toBeEnabled();
+
+	await sendButton.click();
+	await expect(toggle).not.toBeChecked();
+	await expect(
+		page
+			.getByTestId('message-list')
+			.getByTestId('message-body')
+			.filter({ hasText: 'Release candidate is ready' })
+	).toHaveCount(1);
+	const sentCalls = await page.evaluate(
+		() => (window as unknown as { sentCalls: Array<Record<string, unknown>> }).sentCalls
+	);
+	expect(sentCalls).toEqual([
+		expect.objectContaining({
+			method: 'msg.send',
+			kind: 'announcement',
+			reason: 'ready_for_review',
+			body: 'Release candidate is ready'
+		})
+	]);
+
+	await visit(page, '/chat?c=c-dm-sam');
+	await expect(page.getByTestId('composer')).toBeVisible();
+	await expect(page.getByLabel('Announcement')).toHaveCount(0);
+	expect(pageErrors).toEqual([]);
+});
