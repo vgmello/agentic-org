@@ -124,6 +124,7 @@ pub(super) fn test_pump_ctx(
         turn_override: Default::default(),
         telemetry: None,
         carryover: None,
+        approval_timeout: super::DEFAULT_APPROVAL_TIMEOUT,
     }
 }
 
