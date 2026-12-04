@@ -402,13 +402,12 @@ html[data-theme="report"] #main .chat:not(.list-overlay) > .chlist > .chat-picke
 /* ---------------------------------------------------------------- stream */
 /* Short histories start at the top; --chat-spacer lets a long history open on a message boundary. */
 .chat .chmain .msgs { --chat-sticky-bg: var(--ocean-canvas, var(--graphite-canvas, var(--card-surface, var(--gray-800)))); gap: 10px; padding-block: 16px calc(20px + var(--chat-spacer, 0px)); }
-/* Day divider. The label sticks to the stream's top edge while that day's messages scroll under it, until the
-   next day's label takes its place; stuck, it is a solid band (.is-stuck, set on scroll) so no text shows
-   through. A zero-height marker before it keeps the day's start for placement (a stuck label's box moves). */
-.chat-day-rule { flex: none; height: 0; margin-block-end: -16px; }
-/* Sticky offsets count from the stream's content edge; -16px (its top padding) pins the band to the visible top. */
-.chat-day { position: sticky; top: -16px; z-index: 3; display: flex; align-items: center; gap: 12px; margin: 0 -8px -6px; padding: 4px 8px; font-size: var(--fs-xs); font-weight: 600; line-height: 1.5; color: color-mix(in srgb, var(--gray-400) 72%, var(--gray-300)); }
-.chat-day::before, .chat-day::after { content: ""; flex: 1 1 auto; border-block-start: 1px solid var(--line2); }
+/* Day divider. Anchored as a quiet chapter pill along the vertical timeline. */
+.chat-day-rule { flex: none; height: 0; margin-block-end: -10px; }
+.chat-day { position: sticky; top: -16px; z-index: 3; display: flex; align-items: center; gap: 10px; margin: 4px -8px 2px; padding: 4px 8px 4px 44px; font-size: 11px; font-weight: 600; letter-spacing: 0.03em; line-height: 1.4; color: var(--tl-time, var(--gray-400)); }
+.chat-day > span:not(.sr-only) { padding: 2px 10px; border-radius: 999px; background: var(--chat-sticky-bg, var(--gray-900)); box-shadow: inset 0 0 0 1px var(--line); }
+.chat-day::before { content: none; }
+.chat-day::after { content: ""; flex: 1 1 auto; height: 1px; background: linear-gradient(to right, var(--tl-line, var(--line)), transparent 75%); }
 /* Older-day labels stay pinned while that day is read; Today has no label and its line scrolls in place. Once the
    reader is in today's messages the older label is hidden (.is-past, chat-scroll.js), never pinned over today. */
 #main .chat .chat-day.is-today { position: relative; top: auto; gap: 0; }
@@ -417,67 +416,137 @@ html[data-theme="report"] #main .chat:not(.list-overlay) > .chlist > .chat-picke
 .chat-day.is-stuck { background: color-mix(in srgb, var(--chat-sticky-bg) 96%, transparent); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); box-shadow: 0 1px 0 var(--line); }
 .chat .msg { position: relative; margin-inline: -8px; padding: 4px 8px; border-radius: var(--radius-md); }
 .chat .chmain .msg:hover, .chat .chmain .msg:focus-within { background: var(--hover); }
-/* Timeline message rows: no avatars; whisper-light vertical timeline with haloed micro-dots, quiet timestamps, and inline "Name: message". */
+/* Timeline message rows: no avatars; gossamer vertical timeline with role-encoded geometric nodes
+   (hollow ring = Agent, solid dot = Person, accent diamond = You, amber beacon = open Needs you),
+   subtle per-speaker node hues, whisper-quiet timestamps, and inline "Name: message". */
 .chat .msgs {
-  --tl-line: color-mix(in srgb, var(--line2) 52%, transparent);
-  --tl-dot: color-mix(in srgb, var(--gray-400) 45%, transparent);
-  --tl-time: color-mix(in srgb, var(--gray-400) 76%, transparent);
+  --tl-line: color-mix(in srgb, var(--line2) 48%, transparent);
+  --tl-time: color-mix(in srgb, var(--gray-400) 72%, transparent);
+  --tl-n0: #60A5FA;
+  --tl-n1: #34D399;
+  --tl-n2: #A78BFA;
+  --tl-n3: #38BDF8;
+  --tl-n4: #F472B6;
+  --tl-n5: #94A3B8;
 }
 #main .chat[data-chat-surface="light"] > :is(.chmain, .thread) .msgs {
   --tl-line: rgba(15, 23, 42, 0.085);
-  --tl-dot: rgba(100, 116, 139, 0.36);
-  --tl-time: #8E98A8;
+  --tl-time: #94A0B0;
+  --tl-n0: #4F7DF3;
+  --tl-n1: #10B981;
+  --tl-n2: #8B5CF6;
+  --tl-n3: #0EA5E9;
+  --tl-n4: #EC4899;
+  --tl-n5: #64748B;
 }
 .chat .msg.msg-tl {
+  --node-color: var(--tl-n5);
   display: flex;
   align-items: flex-start;
-  gap: 28px;
+  gap: 30px;
   padding-block: 6px;
+  border-radius: 8px;
+  transition: background-color .14s ease;
 }
+.chat .msg.msg-tl[data-tone="0"] { --node-color: var(--tl-n0); }
+.chat .msg.msg-tl[data-tone="1"] { --node-color: var(--tl-n1); }
+.chat .msg.msg-tl[data-tone="2"] { --node-color: var(--tl-n2); }
+.chat .msg.msg-tl[data-tone="3"] { --node-color: var(--tl-n3); }
+.chat .msg.msg-tl[data-tone="4"] { --node-color: var(--tl-n4); }
+.chat .msg.msg-tl[data-tone="5"] { --node-color: var(--tl-n5); }
 .chat .msg.msg-tl::before {
   content: "";
   position: absolute;
-  left: 62px;
+  left: 63px;
   top: -6px;
   bottom: -6px;
   width: 1px;
   background: var(--tl-line);
   pointer-events: none;
 }
+.chat .msg.msg-tl[data-needs="open"]::before {
+  background: linear-gradient(to bottom, var(--tl-line), rgba(217, 119, 6, 0.34) 22px, rgba(217, 119, 6, 0.24) calc(100% - 14px), var(--tl-line));
+}
+/* Role-encoded node centered on the 1px vertical spine */
 .chat .msg.msg-tl:not(.cont)::after {
   content: "";
   position: absolute;
   left: 60px;
-  top: 15px;
-  width: 5px;
-  height: 5px;
+  top: 14px;
+  width: 7px;
+  height: 7px;
   border-radius: 999px;
-  background: var(--tl-dot);
   box-shadow: 0 0 0 3px var(--chat-sticky-bg, var(--gray-900));
   pointer-events: none;
-  transition: background-color .15s ease, transform .15s ease;
+  transition: transform .16s ease, box-shadow .16s ease, border-color .16s ease, background-color .16s ease;
 }
-.chat .msg.msg-tl:not(.cont):is(:hover, :focus-within)::after {
+/* Agent: hollow precision ring in the agent's quiet signature hue */
+.chat .msg.msg-tl[data-role="agent"]:not(.cont)::after {
+  background: var(--chat-sticky-bg, var(--gray-900));
+  border: 1.75px solid color-mix(in srgb, var(--node-color) 72%, transparent);
+}
+/* Human teammate: solid soft circle */
+.chat .msg.msg-tl[data-role="person"]:not(.cont)::after {
+  left: 60.5px;
+  top: 14.5px;
+  width: 6px;
+  height: 6px;
+  background: color-mix(in srgb, var(--node-color) 78%, transparent);
+}
+/* You (owner): crisp rotated accent diamond */
+.chat .msg.msg-tl[data-role="owner"]:not(.cont)::after {
+  left: 60.5px;
+  top: 14.5px;
+  width: 6px;
+  height: 6px;
+  border-radius: 1.5px;
   background: var(--tone-accent);
-  transform: scale(1.18);
-  box-shadow: 0 0 0 3px var(--chat-sticky-bg, var(--gray-900));
+  transform: rotate(45deg);
 }
+/* Open Needs you: warm amber beacon node */
+.chat .msg.msg-tl[data-needs="open"]:not(.cont)::after {
+  left: 60px;
+  top: 14px;
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  border: 0;
+  background: #D97706;
+  transform: none;
+  box-shadow: 0 0 0 2.5px var(--chat-sticky-bg, var(--gray-900)), 0 0 0 5.5px rgba(217, 119, 6, 0.22);
+}
+.chat .msg.msg-tl[data-role="agent"]:not(.cont):is(:hover, :focus-within)::after {
+  border-color: var(--node-color);
+  transform: scale(1.22);
+}
+.chat .msg.msg-tl[data-role="person"]:not(.cont):is(:hover, :focus-within)::after {
+  background: var(--node-color);
+  transform: scale(1.22);
+}
+.chat .msg.msg-tl[data-role="owner"]:not(.cont):is(:hover, :focus-within)::after {
+  transform: rotate(45deg) scale(1.22);
+}
+.chat .msg.msg-tl[data-needs="open"]:not(.cont):is(:hover, :focus-within)::after {
+  transform: scale(1.18);
+}
+/* Gracefully tapered timeline ends */
 .chat .msgs > .msg.msg-tl:first-child::before,
 .chat .msgs > :is(.chat-day, .chat-new-rule) + .msg.msg-tl::before {
-  top: 2px;
+  top: 0;
   background: linear-gradient(to bottom, transparent, var(--tl-line) 16px, var(--tl-line));
 }
 .chat .msgs > .msg.msg-tl:last-child::before {
-  bottom: 2px;
-  background: linear-gradient(to bottom, var(--tl-line), var(--tl-line) calc(100% - 16px), transparent);
+  bottom: 0;
+  background: linear-gradient(to bottom, var(--tl-line), var(--tl-line) calc(100% - 18px), transparent);
 }
 .chat .msgs > .msg.msg-tl:first-child:last-child::before,
 .chat .msgs > :is(.chat-day, .chat-new-rule) + .msg.msg-tl:last-child::before {
-  top: 2px;
-  bottom: 2px;
-  background: linear-gradient(to bottom, transparent, var(--tl-line) 16px, var(--tl-line) calc(100% - 16px), transparent);
+  top: 0;
+  bottom: 0;
+  background: linear-gradient(to bottom, transparent, var(--tl-line) 16px, var(--tl-line) calc(100% - 18px), transparent);
 }
 .chat .msg.msg-tl .msg-tl-time {
+  position: relative;
   flex: none;
   width: 40px;
   padding-block-start: 4px;
@@ -485,18 +554,31 @@ html[data-theme="report"] #main .chat:not(.list-overlay) > .chlist > .chat-picke
   font-size: 11.5px;
   font-weight: 400;
   font-variant-numeric: tabular-nums;
-  letter-spacing: 0.01em;
+  letter-spacing: 0.015em;
   line-height: 1.4;
   color: var(--tl-time);
   white-space: nowrap;
   transition: color .15s ease;
 }
+/* Whisper horizontal tick linking timestamp to timeline node on hover */
+.chat .msg.msg-tl .msg-tl-time::after {
+  content: "";
+  position: absolute;
+  right: -10px;
+  top: 11.5px;
+  width: 5px;
+  height: 1px;
+  background: var(--tl-line);
+  opacity: 0;
+  transition: opacity .15s ease, background-color .15s ease;
+}
 .chat .msg.msg-tl:is(:hover, :focus-within) .msg-tl-time { color: var(--gray-400); }
-.chat .msg.msg-tl.cont .msg-tl-time { opacity: 0.42; }
+.chat .msg.msg-tl:is(:hover, :focus-within) .msg-tl-time::after { opacity: 1; background: color-mix(in srgb, var(--node-color) 45%, var(--tl-line)); }
+.chat .msg.msg-tl.cont .msg-tl-time { opacity: 0.4; }
 .chat .msg.msg-tl.cont:is(:hover, :focus-within) .msg-tl-time { opacity: 1; }
 .chat .msg.msg-tl .msg-line {
   font-size: var(--fs-md);
-  line-height: 1.52;
+  line-height: 1.54;
   color: var(--gray-300);
   overflow-wrap: anywhere;
 }
@@ -510,15 +592,18 @@ html[data-theme="report"] #main .chat:not(.list-overlay) > .chlist > .chat-picke
   font-weight: 700;
   color: var(--white);
 }
+.chat .msg.msg-tl[data-role="owner"] .hd b {
+  color: var(--tone-accent-ink);
+}
 .chat .msg.msg-tl .msg-colon {
-  font-weight: 600;
-  color: color-mix(in srgb, var(--gray-400) 80%, var(--white));
-  margin-inline-end: 2px;
+  font-weight: 500;
+  color: color-mix(in srgb, var(--gray-400) 72%, transparent);
+  margin-inline-end: 3px;
 }
 .chat .msg.msg-tl .tx {
   display: inline;
   font-size: var(--fs-md);
-  line-height: 1.52;
+  line-height: 1.54;
   color: var(--gray-300);
 }
 .chat .msg.msg-tl.cont { margin-block-start: -4px; }
@@ -537,19 +622,23 @@ html[data-theme="report"] #main .chat:not(.list-overlay) > .chlist > .chat-picke
   padding: 2px;
   border-radius: var(--radius-md);
   background: var(--chat-sticky-bg, var(--gray-900));
-  box-shadow: inset 0 0 0 1px var(--line2);
+  box-shadow: inset 0 0 0 1px var(--line2), 0 4px 12px -4px rgb(0 0 0 / .16);
 }
 @media (max-width: 639px) {
-  .chat .msg.msg-tl { gap: 20px; }
-  .chat .msg.msg-tl::before { left: 54px; }
+  .chat .msg.msg-tl { gap: 22px; }
+  .chat .msg.msg-tl::before { left: 55px; }
   .chat .msg.msg-tl:not(.cont)::after { left: 52px; }
+  .chat .msg.msg-tl[data-role="person"]:not(.cont)::after,
+  .chat .msg.msg-tl[data-role="owner"]:not(.cont)::after { left: 52.5px; }
   .chat .msg.msg-tl .msg-tl-time { width: 36px; }
   .chat .msg.msg-tl > .body > .chat-needs { margin-inline-start: 0; }
 }
-/* Where this visit's unread messages begin. */
-.chat-new-rule { display: flex; align-items: center; gap: 12px; margin-block: -4px; font-size: var(--fs-xs); font-weight: 600; color: var(--tone-accent-ink); }
-.chat-new-rule::before, .chat-new-rule::after { content: ""; flex: 1 1 auto; border-block-start: 1px solid color-mix(in srgb, var(--tone-accent) 60%, transparent); }
-.chat-new-rule::before { flex: 0 0 8px; }
+/* Where this visit's unread messages begin: crisp floating pill anchored right onto the vertical timeline spine. */
+.chat-new-rule { display: flex; align-items: center; gap: 10px; margin: 2px -8px; padding-inline-start: 44px; font-size: 11px; font-weight: 700; letter-spacing: 0.02em; color: var(--tone-accent-ink); }
+.chat-new-rule > span { display: inline-flex; align-items: center; gap: 5px; padding: 2px 9px; border-radius: 999px; background: var(--tone-accent-soft); box-shadow: inset 0 0 0 1px var(--tone-accent-ring); }
+.chat-new-rule > span::before { content: ""; width: 5px; height: 5px; border-radius: 999px; background: var(--tone-accent); }
+.chat-new-rule::before { content: none; }
+.chat-new-rule::after { content: ""; flex: 1 1 auto; height: 1px; background: linear-gradient(to right, color-mix(in srgb, var(--tone-accent) 42%, transparent), transparent 78%); }
 /* A message the opening position cuts into keeps its author line flush at the stream's top edge (or directly under a
    visible older-day band). It spans the full message width (over the avatar gutter too) on the stream canvas surface
    so it aligns cleanly with both message edges and never floats over peeking content. */

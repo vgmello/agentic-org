@@ -122,6 +122,10 @@ function messageHtml(m, prev, opts = {}) {
   const tools = opts.tools ? messageTools(m, opts.readOnly) : "";
   const needs = messageNeeds(m, opts.tools && S.thread === m.id ? "in-thread" : opts.cards, opts.ch, opts.threadRoot);
   if (opts.timeline) {
+    const member = M[m.who];
+    const role = member?.owner ? "owner" : member?.kind === "agent" ? "agent" : "person";
+    const tone = [...String(m.who || "")].reduce((a, c) => (a * 31 + c.charCodeAt(0)) % 6, 0);
+    const hasOpenNeeds = Boolean(m.needs && !S.answered[m.needs]);
     const timeHtml = m.pending ? sendingStatus() : time ? `<time class="msg-time">${esc(time)}</time>` : "";
     const status = cont && m.pending ? sendingStatus() : "";
     const author = cont
@@ -129,7 +133,7 @@ function messageHtml(m, prev, opts = {}) {
       : `<span class="hd"><b>${mlink(m.who)}</b><span class="msg-colon">:</span></span>`;
     const bodyText = m.text || status ? `<span class="tx">${refChipsHtml(richText(m.text || ""), m, opts.ch)}${status}</span>` : "";
     const line = cont && !bodyText ? author : `<div class="msg-line">${author}${!cont && bodyText ? " " : ""}${bodyText}</div>`;
-    return `<div class="msg msg-tl${cont ? " cont" : ""}${m.pending ? " is-pending" : ""}" data-mid="${esc(m.id)}"><span class="msg-tl-time">${timeHtml}</span><div class="body">${line}${messageAttachmentsHtml(m, opts.ch)}${tools}${askLine(m)}${sourceLine(m)}${threadCopyLine(m)}${threadHitLine(m, opts.q)}${needs}${threadButton(m)}</div></div>`;
+    return `<div class="msg msg-tl${cont ? " cont" : ""}${m.pending ? " is-pending" : ""}" data-mid="${esc(m.id)}" data-role="${role}" data-tone="${tone}"${hasOpenNeeds ? ' data-needs="open"' : ""}><span class="msg-tl-time">${timeHtml}</span><div class="body">${line}${messageAttachmentsHtml(m, opts.ch)}${tools}${askLine(m)}${sourceLine(m)}${threadCopyLine(m)}${threadHitLine(m, opts.q)}${needs}${threadButton(m)}</div></div>`;
   }
   const head = cont ? `<p class="sr-only">${esc(M[m.who].name)}</p>` : messageHead(m, time);
   const gutter = cont ? `<span class="msg-gutter">${m.pending ? "" : `<time class="msg-time">${esc(time)}</time>`}</span>` : av(m.who, 32);
