@@ -706,6 +706,11 @@ fn idle_office_cpu_profile() {
     let _process = process_isolation();
     let world = World::new();
     seed(&world);
+    // Historical session directories remain after a member stops working.
+    let sessions = org_office_sessions::SessionStore::new(&world.data.join("durable"), OFFICE);
+    for n in 100..132 {
+        std::fs::create_dir_all(sessions.employee_dir(&command_id(n)).unwrap()).unwrap();
+    }
     let mut office = live(&world);
     let mut caller = office.caller(Some(OWNER));
     let created = caller.raw(

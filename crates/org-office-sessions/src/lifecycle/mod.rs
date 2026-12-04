@@ -42,14 +42,10 @@ struct DispatchWakeGuard {
 impl DispatchWakeGuard {
     fn try_acquire(set: &Arc<Mutex<HashSet<String>>>, employee_id: &str) -> Option<Self> {
         let mut guard = set.lock().unwrap_or_else(|p| p.into_inner());
-        if guard.insert(employee_id.to_owned()) {
-            Some(Self {
-                set: Arc::clone(set),
-                employee_id: employee_id.to_owned(),
-            })
-        } else {
-            None
-        }
+        guard.insert(employee_id.to_owned()).then(|| Self {
+            set: Arc::clone(set),
+            employee_id: employee_id.to_owned(),
+        })
     }
 }
 
@@ -64,15 +60,12 @@ impl SessionManager {
     /// `true` while the office-wide hold, or a budget hold on the agent or on any of
     /// `task_refs`, blocks new autonomous turns for `employee_id`.
     fn is_budget_held_for(&self, employee_id: &str, task_refs: &[&str]) -> bool {
-        if self
+        let held = self
             .budget_hold
             .lock()
             .unwrap_or_else(|p| p.into_inner())
-            .is_some()
-        {
-            return true;
-        }
-        wake_turn::office_budget_held(&self.office, employee_id, task_refs)
+            .is_some();
+        held || wake_turn::office_budget_held(&self.office, employee_id, task_refs)
     }
 
     /// Enqueues or immediately dispatches an autonomous wake item for `target_employee_id`
@@ -495,7 +488,7 @@ pub fn spawn_wake_retry_loop(
         .spawn(move || {
             let mut backoff = WakeBackoff::default();
             while !stopping.load(std::sync::atomic::Ordering::SeqCst) {
-                manager.process_due_wakes_backoff_now(&mut backoff);
+                manager.process_due_wakes_with_backoff(&mut backoff, now_ms());
                 std::thread::park_timeout(interval);
             }
         })

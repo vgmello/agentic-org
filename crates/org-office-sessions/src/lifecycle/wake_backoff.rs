@@ -1,14 +1,10 @@
 //! Per-member capped exponential backoff for the background wake-retry loop (`TASK-333.3`).
 //!
-//! A wake held on [`WakeHoldReason::AdmissionRefused`] or [`WakeHoldReason::BudgetHold`] is
-//! retried from 2 s doubling to 5 min instead of every loop tick. A new wake for the member (its
-//! queue's newest seen item changes) or a change to its stored hold (another path, such as lifting
-//! the office budget hold, already retried it) makes it due on the next tick. One log line
-//! marks a hold beginning or changing reason and one marks it clearing; retries log nothing.
+//! Admission and budget holds retry after 2 seconds, doubling to 5 minutes. A new wake
+//! or changed hold makes the member due immediately. Only hold transitions are logged.
 
 use std::collections::HashMap;
 
-use crate::credentials::now_ms;
 use crate::manager::SessionManager;
 use crate::wake::{WakeHoldReason, WakeOutcome};
 
@@ -168,10 +164,5 @@ impl SessionManager {
             attempted.push(emp_id);
         }
         attempted
-    }
-
-    /// Wall-clock entry point used by the background loop.
-    pub(super) fn process_due_wakes_backoff_now(&self, backoff: &mut WakeBackoff) {
-        let _ = self.process_due_wakes_with_backoff(backoff, now_ms());
     }
 }
