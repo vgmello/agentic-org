@@ -179,13 +179,20 @@
 			data-chat-nav-item
 			data-testid="conversation-link"
 			data-conversation={r.conversation.id}
+			data-remote-tip={r.other && r.remote ? r.other.id : undefined}
 			onclick={() => onselect({ type: 'conversation', id: r.conversation.id })}
 		>
 			{#if r.conversation.kind === 'channel'}
 				<HeroIcon class="size-[min(1.5rem,32px)] text-current" variant="outline" name="hashtag" />
 			{:else if r.other}
 				<span class="flex shrink-0" aria-hidden="true"
-					><Avatar name={r.other.name} kind={r.other.kind} presence={r.presence} size="sm" /></span
+					><Avatar
+						name={r.other.name}
+						kind={r.other.kind}
+						presence={r.presence}
+						remote={r.remote}
+						size="sm"
+					/></span
 				>
 			{:else}
 				<HeroIcon

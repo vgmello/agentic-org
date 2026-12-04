@@ -1,3 +1,5 @@
+import type { ExternalSessionSummary } from '$lib/proto';
+
 export type PersonPanelPresenceTone = 'ok' | 'warn' | 'bad' | 'accent' | 'muted';
 
 export interface PersonPanelWorkItem {
@@ -46,4 +48,6 @@ export interface PersonPanelDataSource {
 	): Promise<PersonPanelLoadedData>;
 	/** The task the member's live turn serves (its key and link); reactive, read from the template. */
 	currentTask?(organizationId: string, memberId: string): { key: string; href: string } | undefined;
+	/** Validated external (BYOA) session summary for the member; reactive, read from the template. */
+	externalSession?(organizationId: string, memberId: string): ExternalSessionSummary | undefined;
 }

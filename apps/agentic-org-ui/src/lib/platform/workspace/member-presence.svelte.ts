@@ -1,9 +1,14 @@
 import { createSubscriber, SvelteMap } from 'svelte/reactivity';
-import type { PresenceCards, PresenceId } from './presence';
+import type { ExternalSessionSummary, PresenceCards, PresenceId } from './presence';
 
 export interface PresenceFeedHandlers {
-	/** One member's new word (undefined when this build doesn't know it) and current task key (undefined when none). */
-	changed: (memberId: string, presence: PresenceId | undefined, taskKey?: string) => void;
+	/** One member's new word (undefined when unknown), current task key, and validated external session (undefined when non-external). */
+	changed: (
+		memberId: string,
+		presence: PresenceId | undefined,
+		taskKey?: string,
+		externalSession?: ExternalSessionSummary
+	) => void;
 	/** Events are hints with no replay: called after every (re)subscription is ready and after a resync, including the first. */
 	relist: () => void;
 }
@@ -16,8 +21,19 @@ export interface PresenceApi {
 
 type Words = Readonly<Record<string, PresenceId>>;
 type Tasks = Readonly<Record<string, string>>;
-type Cards = Readonly<{ words: Words; tasks: Tasks }>;
-const NONE: Cards = Object.freeze({ words: Object.freeze({}), tasks: Object.freeze({}) });
+type ExternalSessions = Readonly<Record<string, ExternalSessionSummary>>;
+type Cards = Readonly<{
+	words: Words;
+	tasks: Tasks;
+	externalSessions: ExternalSessions;
+	ready: boolean;
+}>;
+const NONE: Cards = Object.freeze({
+	words: Object.freeze({}),
+	tasks: Object.freeze({}),
+	externalSessions: Object.freeze({}),
+	ready: false
+});
 
 /** One organization's presence: listed whenever the feed asks (its first ready included), then kept by its events. */
 export class OrgPresence {
@@ -36,16 +52,19 @@ export class OrgPresence {
 
 	start(): void {
 		const stop = this.api.subscribe(this.organizationId, {
-			changed: (id, presence, taskKey) => {
+			changed: (id, presence, taskKey, externalSession) => {
 				if (this.#stop !== stop) return;
 				this.#eventAt.set(id, ++this.#clock);
 				const words = { ...this.cards.words };
 				const tasks = { ...this.cards.tasks };
+				const externalSessions = { ...this.cards.externalSessions };
 				if (presence) words[id] = presence;
 				else delete words[id];
 				if (taskKey) tasks[id] = taskKey;
 				else delete tasks[id];
-				this.#set({ words, tasks });
+				if (externalSession) externalSessions[id] = externalSession;
+				else delete externalSessions[id];
+				this.#set({ words, tasks, externalSessions, ready: this.cards.ready });
 			},
 			relist: () => {
 				if (this.#stop === stop) void this.#relist();
@@ -58,9 +77,11 @@ export class OrgPresence {
 		this.#list?.abort();
 		const request = (this.#list = new AbortController());
 		const startedAt = this.#clock;
-		let cards = NONE;
+		let cards: PresenceCards = NONE;
+		let listed = false;
 		try {
 			cards = await this.api.list(this.organizationId, request.signal);
+			listed = true;
 		} catch {
 			// Unreadable presence claims nothing.
 		}
@@ -68,6 +89,7 @@ export class OrgPresence {
 		// An event that arrived after this list started is newer than the list's snapshot: it keeps its member.
 		const words = { ...cards.words };
 		const tasks = { ...cards.tasks };
+		const externalSessions = { ...(cards.externalSessions ?? {}) };
 		for (const [id, at] of this.#eventAt) {
 			if (at <= startedAt) {
 				this.#eventAt.delete(id);
@@ -75,12 +97,15 @@ export class OrgPresence {
 			}
 			const word = this.cards.words[id];
 			const task = this.cards.tasks[id];
+			const external = this.cards.externalSessions[id];
 			if (word) words[id] = word;
 			else delete words[id];
 			if (task) tasks[id] = task;
 			else delete tasks[id];
+			if (external) externalSessions[id] = external;
+			else delete externalSessions[id];
 		}
-		this.#set({ words, tasks });
+		this.#set({ words, tasks, externalSessions, ready: listed });
 	}
 
 	#set(cards: Cards): void {
@@ -99,8 +124,8 @@ export class OrgPresence {
 }
 
 /**
- * Member presence from the office, one copy per organization for every screen. Reading `words` or `tasks` from a component or
- * effect opens the organization's feed; it closes when nothing reads it any more, and on session end. No polling.
+ * Member presence from the office, one copy per organization for every screen. Reading `words`, `tasks`, or `externalSessions`
+ * from a component or effect opens the organization's feed; it closes when nothing reads it any more, and on session end. No polling.
  */
 export class MemberPresenceStore {
 	// Created here, outside any reader, so every reader tracks it.
@@ -119,6 +144,16 @@ export class MemberPresenceStore {
 	/** Current task keys by member id: the task each agent's live turn serves. */
 	tasks(organizationId: string): Tasks {
 		return this.#read(organizationId).tasks;
+	}
+
+	/** Active external (BYOA) session summaries by member id, decoded fail-closed. */
+	externalSessions(organizationId: string): ExternalSessions {
+		return this.#read(organizationId).externalSessions;
+	}
+
+	/** Whether an authoritative presence list has loaded for this organization. */
+	ready(organizationId: string): boolean {
+		return this.#read(organizationId).ready;
 	}
 
 	#read(organizationId: string): Cards {
