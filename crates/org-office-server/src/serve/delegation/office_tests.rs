@@ -763,6 +763,7 @@ fn tess_answers_a_senders_ask_from_its_partition_and_replies_in_member_channels_
                 to: w.tess.clone(),
                 body: None,
                 subject: Some("Status?".into()),
+                recommendation: None,
                 questions: vec![AskQuestion {
                     id: "q1".into(),
                     question_type: AskQuestionType::FreeText,

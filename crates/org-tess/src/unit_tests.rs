@@ -1027,3 +1027,34 @@ fn org_preflight_checks_the_call_apply_sends() {
     let moved = serde_json::json!({ "member": person, "to_team_id": other_team });
     assert_eq!(preflight("person move", moved, Some(1)), "member.move");
 }
+
+#[test]
+fn msg_ask_suggestion_preserves_recommendation_in_apply_rpc() {
+    let input = serde_json::json!({
+        "to": "owner",
+        "prompt": "Pick rollout track?",
+        "question_type": "choice",
+        "option": ["canary=Canary", "full=Full"],
+        "default_value": "canary",
+        "recommendation": "Start with canary on EU before full rollout."
+    });
+    let mut seq = 910_u64;
+    let mut next_id = || {
+        seq += 1;
+        test_uuid(seq)
+    };
+    let prepared = crate::translate::prepare_apply_rpc(
+        &mut next_id,
+        "msg",
+        "ask",
+        input.as_object().unwrap(),
+        None,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(prepared.method, "chat.ask");
+    assert_eq!(
+        prepared.params["recommendation"],
+        serde_json::json!("Start with canary on EU before full rollout.")
+    );
+}

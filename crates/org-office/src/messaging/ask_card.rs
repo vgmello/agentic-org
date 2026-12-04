@@ -30,6 +30,8 @@ pub struct AskCard {
     pub options: Vec<AskOption>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_option: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recommendation: Option<String>,
 }
 
 impl AskCard {
