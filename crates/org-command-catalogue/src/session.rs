@@ -178,7 +178,7 @@ const SESSION_USAGE_FIELDS: &[Field] = &[
     ),
 ];
 
-const SESSION_VIEW_FIELDS: &[Field] = &[
+pub(crate) const SESSION_VIEW_FIELDS: &[Field] = &[
     Field::required("employee_id", Type::String, "Agent employee ID"),
     Field::required("office_id", Type::String, "Office ID"),
     Field::required("state", Type::String, "Current session lifecycle state"),
@@ -243,6 +243,11 @@ const SESSION_INSPECT_OUTPUT: &[Field] = &[
         "blocker",
         Type::Object(BLOCKER_FIELDS),
         "What the agent is blocked on; absent when it is not blocked",
+    ),
+    Field::optional(
+        "next_action",
+        Type::String,
+        "Suggested operator recovery command when the agent is in recovery_required; absent otherwise",
     ),
 ];
 

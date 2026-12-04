@@ -14,10 +14,25 @@ const CARD_TEAM_FIELDS: &[Field] = &[
     Field::optional("title_in_team", Type::String, "Employee title in the team"),
 ];
 
-const CARD_TEAM_TYPE: Type = Type::Object(CARD_TEAM_FIELDS);
+pub(crate) const CARD_TEAM_TYPE: Type = Type::Object(CARD_TEAM_FIELDS);
 
-/// The full directory card, with the employee's teams (`person inspect`, `agent inspect`,
-/// `team inspect`).
+/// Every `MemberPresence` wire variant, shared across directory-card schemas.
+pub(crate) const MEMBER_PRESENCE_TYPE: Type = Type::Enum(&[
+    "online",
+    "available",
+    "busy",
+    "idle",
+    "needs_you",
+    "waiting_for_answer",
+    "paused",
+    "unable_to_run",
+    "with_you",
+    "asleep",
+    "offline",
+    "unknown",
+]);
+
+/// The full directory card, with the employee's teams (`person inspect`, `team inspect`).
 pub const DIRECTORY_CARD_FIELDS: &[Field] = &[
     Field::required("id", Type::String, "Employee ID"),
     Field::required("name", Type::String, "Display name"),
@@ -34,24 +49,7 @@ pub const DIRECTORY_CARD_FIELDS: &[Field] = &[
         "Agent lifecycle status",
     ),
     Field::optional("role_title", Type::String, "Agent role title"),
-    Field::required(
-        "presence",
-        Type::Enum(&[
-            "online",
-            "available",
-            "busy",
-            "idle",
-            "needs_you",
-            "waiting_for_answer",
-            "paused",
-            "unable_to_run",
-            "with_you",
-            "asleep",
-            "offline",
-            "unknown",
-        ]),
-        "Current presence",
-    ),
+    Field::required("presence", MEMBER_PRESENCE_TYPE, "Current presence"),
     Field::required(
         "revision",
         Type::Integer,
