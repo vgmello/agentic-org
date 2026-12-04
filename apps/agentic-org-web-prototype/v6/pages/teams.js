@@ -150,16 +150,39 @@ function pageOrgChart() {
   return teamsHeader("Org chart", orgSummary(), "", "", hireMenu()) + orgChartBody();
 }
 
+function profileIdentityFieldsHtml(id) {
+  const m = M[id];
+  const managers = Object.keys(M).filter((k) => k !== id && (M[k].owner || M[k].kind === "person" || /manager|lead|chief/i.test(M[k].role || "")));
+  const teamChips = Object.entries(TEAMS).map(([tk, t]) => {
+    const checked = (m.teams || []).includes(tk);
+    return `<label class="prof-team-chk"><input type="checkbox" data-p-team="${esc(tk)}" ${checked ? "checked" : ""}><span>${esc(t.name)}</span></label>`;
+  }).join("");
+  return `<div class="prof-edit-grid">
+    <div><label for="p-name">Display name</label><input class="field" id="p-name" value="${esc(m.name)}" autocomplete="off"></div>
+    <div><label for="p-role">Role title</label><input class="field" id="p-role" value="${esc(m.role || "")}" autocomplete="off"></div>
+  </div>
+  <div><label for="p-mgr">Reports to</label><select class="field" id="p-mgr" style="width:100%"><option value="">None (top-level)</option>${managers.map((k) => `<option value="${esc(k)}" ${k === m.mgr ? "selected" : ""}>${esc(M[k].name)}${M[k].role ? " · " + esc(M[k].role) : ""}</option>`).join("")}</select></div>
+  <div><label>Teams</label><div class="prof-team-chks">${teamChips}</div></div>
+  ${m.kind === "agent" ? `<div><label for="p-goal">Operating mandate &amp; profile notes</label><textarea class="field" id="p-goal" rows="3" placeholder="What this agent owns, operating guidelines, and focus…">${esc(m.goal || "")}</textarea><p class="help">Editable agent profile details shown across Directory, Overview, and Org Chart.</p></div>` : ""}`;
+}
+
 function agentSetupFields(id, inProfile = false) {
   const m = M[id], s = m.setup;
+  const identityBlock = inProfile
+    ? `<div class="prof-section-head"><h3>Identity &amp; Role</h3><p class="muted">Display name, role title, reporting line, teams, and operating mandate.</p></div>${profileIdentityFieldsHtml(id)}<hr class="prof-divider"><div class="prof-section-head"><h3>Runtime &amp; Configuration</h3><p class="muted">Office placement, model profile, schedule, and lifecycle controls.</p></div>`
+    : "";
+  const roleCard = inProfile
+    ? ""
+    : `<div class="setup"><h2>Role &amp; reporting</h2><dl class="dl"><dt>Role</dt><dd>${esc(m.role)}</dd><dt>Teams</dt><dd>${m.teams.map((t) => esc(TEAMS[t].name)).join(", ") || "No team"}</dd><dt>Reports to</dt><dd>${m.mgr ? mlink(m.mgr) : "Owner"}</dd></dl><p style="margin-top:12px"><a class="link" href="#/settings/roles">Open in Roles${ic("chev-right", "ic16")}</a></p></div>`;
   return `<div class="form">
+    ${identityBlock}
     <div><label for="s-office">Office</label><select class="field" id="s-office" style="width:100%">${s.office ? "" : '<option value="" selected>Not placed yet</option>'}${Object.entries(OFFICES).map(([k, o]) => `<option value="${k}" ${k === s.office ? "selected" : ""}>${esc(o.name)} · ${esc(o.machine)}</option>`).join("")}</select>${s.office ? "" : '<p class="help">Choose an office to place this agent; until then it can\'t pick up work.</p>'}</div>
     ${agentModelFields(id)}
     <div><label for="s-how">How it runs</label><select class="field" id="s-how" style="width:100%">${["Always on", "Wakes when called", "On a schedule (weekdays 09:00)"].map((o) => `<option ${o === s.how ? "selected" : ""}>${o}</option>`).join("")}</select><p class="help">Wakes when called: asleep until a message, a task or a schedule wakes it.</p></div>
     <div><label for="s-home">Home folder</label><input class="field" id="s-home" value="${esc(s.home)}" disabled><p class="help">Where its journal, memory, knowledge and backlog live.</p></div>
-    <div class="setup"><h2>Role &amp; reporting</h2><dl class="dl"><dt>Role</dt><dd>${esc(m.role)}</dd><dt>Teams</dt><dd>${m.teams.map((t) => esc(TEAMS[t].name)).join(", ") || "No team"}</dd><dt>Reports to</dt><dd>${m.mgr ? mlink(m.mgr) : "Owner"}</dd></dl>${inProfile ? "" : `<p style="margin-top:12px"><a class="link" href="#/settings/roles">Open in Roles${ic("chev-right", "ic16")}</a></p>`}</div>
+    ${roleCard}
     <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:center">
-      <button class="btn primary" type="button" data-act="save-setup" data-id="${id}">Save setup</button>
+      <button class="btn primary" type="button" data-act="save-setup" data-id="${id}">${inProfile ? "Save profile" : "Save setup"}</button>
       <button class="btn outline" type="button" data-act="pause" data-id="${id}">${ic(m.paused ? "play" : "pause", "ic20")}${m.paused ? "Resume agent" : "Pause agent"}</button>
       ${inProfile ? `<a class="link" style="margin-left:auto" href="#/settings/agents/${id}">Open in Organization settings${ic("chev-right", "ic16")}</a>` : ""}
     </div>
@@ -167,6 +190,14 @@ function agentSetupFields(id, inProfile = false) {
       <p class="muted" style="font-size:0.75rem">Offboarding pauses the agent and keeps its journal, memory, and records read-only.</p>
       <button class="btn danger" type="button" data-act="offboard" data-id="${id}">Offboard</button>
     </div>
+  </div>`;
+}
+
+function personProfileTabHtml(id, m) {
+  return `<div class="section" style="padding-bottom:0"><div class="sec-h"><h2>Profile</h2></div><p class="muted" style="font-size:0.8125rem">Edit identity, role, reporting line, and team memberships for ${esc(m.name)}.</p></div>
+  <div class="form">
+    ${profileIdentityFieldsHtml(id)}
+    <div><button class="btn primary" type="button" data-act="save-person-profile" data-id="${id}">Save profile</button></div>
   </div>`;
 }
 
@@ -196,10 +227,11 @@ function personOverviewHtml(m, owner, myW, myActs) {
 }
 
 function personMemberView(id, tab, m, owner, myW, myActs) {
-  const tabs = [["", "Overview"], ["work", "Work", `${myW.filter(OPEN).length} open`], ["conversations", "Conversations"], ["activity", "Activity"]];
+  const tabs = [["", "Overview"], ["work", "Work", `${myW.filter(OPEN).length} open`], ["conversations", "Conversations"], ["activity", "Activity"], ...(owner ? [] : [["profile", "Profile"]])];
   if (tab === "work") return { tabs, controls: "", body: scopedWorkToolbar("person", id, myW) + scopedWorkWorkspace() };
   if (tab === "activity") return { tabs, controls: "", body: activityTimeline(myActs) };
   if (tab === "conversations") return { tabs, controls: "", body: personConversationsHtml(id) };
+  if (tab === "profile" && !owner) return { tabs, controls: "", body: personProfileTabHtml(id, m) };
   if (tab === "overview") return { tabs, controls: "", body: personOverviewHtml(m, owner, myW, myActs) };
   return { tabs, controls: "", body: notFound() };
 }
@@ -226,7 +258,7 @@ function agentOverviewTab(id, m, avail, myW, myActs) {
           ${workingHtml}${latestHtml}
         </section>
         <section class="section compact"><div class="sec-h"><h2>Recent activity</h2><a class="link" href="#/members/${id}/activity">View all${ic("chev-right", "ic16")}</a></div>${feed(myActs.slice(0, 4))}</section>
-        <section class="section"><div class="sec-h"><h2>Setup &amp; channels</h2><a class="link" href="#/members/${id}/settings">Settings${ic("chev-right", "ic16")}</a></div>
+        <section class="section"><div class="sec-h"><h2>Setup &amp; channels</h2><a class="link" href="#/members/${id}/profile">Edit profile${ic("chev-right", "ic16")}</a></div>
           <dl class="dl" style="max-width:640px">
             <dt>Connection</dt><dd>${remoteConnectionHtml(id)}</dd>
             <dt>Runtime</dt><dd>${esc(m.setup.runtime)} · ${esc(m.setup.model)}</dd>
@@ -270,23 +302,23 @@ function agentTabContent(id, tab, m, avail, myW, myActs, sub) {
     return { controls: "", leftBody: `<div class="section"><h2 class="sr-only">Durable memory</h2><div class="callout" style="margin-bottom:20px">${ic("lock", "ic20")}<span>Read-only durable memory from <code>${esc(m.setup.home)}/memory/MEMORY.md</code>. Loaded at the start of every session.</span></div><div class="journal"><article><h2>Decisions &amp; conventions</h2><ul>${mem.decisions.map((x) => `<li>${esc(x)}</li>`).join("")}</ul></article>${ctx}</div></div>` };
   }
   if (tab === "knowledge") return { controls: "", leftBody: agentKnowledgeTab(id, m) };
-  if (tab === "settings") return { controls: "", leftBody: `<div class="section" style="padding-bottom:0"><div class="sec-h"><h2>Configuration</h2>${healthMark(id)}</div><p class="muted" style="font-size:0.8125rem">Runtime, schedule, office placement, and lifecycle controls for ${esc(m.name)}.</p></div>` + agentSetupFields(id, true) };
+  if (tab === "profile") return { controls: "", leftBody: `<div class="section" style="padding-bottom:0"><div class="sec-h"><h2>Agent Profile</h2>${healthMark(id)}</div><p class="muted" style="font-size:0.8125rem">Edit identity, role, runtime, schedule, office placement, and lifecycle controls for ${esc(m.name)}.</p></div>` + agentSetupFields(id, true) };
   return { controls: "", leftBody: notFound() };
 }
 
 function memberActionsHtml(id, m, agent, owner, tab) {
   if (owner) return "";
-  const hasSecondaryPrimary = agent && tab === "settings";
+  const hasSecondaryPrimary = tab === "profile";
   const pauseLabel = m.paused ? "Resume" : "Pause", pauseIcon = m.paused ? "play" : "pause";
   const more = agent
     ? `<button role="menuitem" type="button" data-act="work-new-task" data-id="${id}">${ic("clipboard", "ic20")}Assign task</button><hr><button role="menuitem" type="button" data-act="pause" data-id="${id}">${ic(pauseIcon, "ic20")}${pauseLabel}</button><button role="menuitem" class="danger-item" type="button" data-act="offboard" data-id="${id}">${ic("logout", "ic20")}Offboard</button>`
-    : `<button role="menuitem" type="button" data-act="work-new-task" data-id="${id}">${ic("clipboard", "ic20")}Assign task</button><button role="menuitem" type="button" data-act="proto" data-v="Edit ${esc(m.name)}">${ic("pencil", "ic20")}Edit</button>`;
+    : `<button role="menuitem" type="button" data-act="work-new-task" data-id="${id}">${ic("clipboard", "ic20")}Assign task</button><button role="menuitem" type="button" data-act="go" data-v="#/members/${id}/profile">${ic("user", "ic20")}Edit profile</button>`;
   return `<button class="btn ${hasSecondaryPrimary ? "outline" : "primary"}" type="button" data-act="go" data-v="#/chat/dm-${id}">${ic("chat", "ic20")}Message</button>
       ${agent ? `<button class="btn outline" type="button" data-act="agent-focus-open" data-id="${id}">${ic("maximize", "ic20")}Analysis Mode</button>` : ""}
       <div class="menu-wrap"><button class="btn outline icon" type="button" data-act="menu" data-id="more" aria-haspopup="menu" aria-expanded="false" aria-controls="menu-more" aria-label="More actions for ${esc(m.name)}" title="More actions">${ic("ellipsis", "ic20")}</button><div class="menu" id="menu-more" role="menu" hidden>${more}</div></div>`;
 }
 
-const AGENT_TAB_ALIASES = { work: "tasks", notes: "memory", sessions: "activity" };
+const AGENT_TAB_ALIASES = { work: "tasks", notes: "memory", sessions: "activity", settings: "profile" };
 
 function memberMetaFacts(id, m, owner) {
   if (owner) return `<span>Owner</span>${SEP}<span>Not a member of any team</span>`;
@@ -296,7 +328,7 @@ function memberMetaFacts(id, m, owner) {
 }
 
 function agentMemberView(id, resolvedTab, m, myW, myActs, sub) {
-  const tabs = [["", "Overview"], ["tasks", "Tasks", `${myW.filter(OPEN).length} open`], ["activity", "Activity"], ["conversations", "Conversations", agentConversations(id).length], ["journal", "Journal"], ["memory", "Memory"], ["knowledge", "Knowledge"], ["settings", "Settings"]];
+  const tabs = [["", "Overview"], ["tasks", "Tasks", `${myW.filter(OPEN).length} open`], ["activity", "Activity"], ["conversations", "Conversations", agentConversations(id).length], ["journal", "Journal"], ["memory", "Memory"], ["knowledge", "Knowledge"], ["profile", "Profile"]];
   const { controls, leftBody } = agentTabContent(id, resolvedTab, m, agentSessionAvailability(id), myW, myActs, sub);
   const body = `<div class="agent-shell" id="agent-shell" data-agent="${id}" data-tab="${resolvedTab}"><div class="agent-main">${leftBody}</div>${agentRailHtml(id, resolvedTab)}</div>`;
   return { tabs, controls, body };

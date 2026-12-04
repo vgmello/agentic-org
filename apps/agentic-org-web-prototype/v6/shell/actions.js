@@ -198,9 +198,37 @@ function handleSetAction(t, v) {
   again?.focus();
 }
 
+function applyProfileIdentityFields(id) {
+  const m = M[id];
+  if (!m) return false;
+  const nameEl = document.getElementById("p-name");
+  if (!nameEl) return false;
+  const nextName = nameEl.value.trim();
+  if (nextName) m.name = nextName;
+  const roleEl = document.getElementById("p-role");
+  if (roleEl) m.role = roleEl.value.trim();
+  const mgrEl = document.getElementById("p-mgr");
+  if (mgrEl) m.mgr = mgrEl.value || null;
+  const goalEl = document.getElementById("p-goal");
+  if (goalEl) m.goal = goalEl.value.trim();
+  const teamInputs = [...document.querySelectorAll("[data-p-team]")];
+  if (teamInputs.length) {
+    const nextTeams = teamInputs.filter((el) => el.checked).map((el) => el.dataset.pTeam);
+    m.teams = nextTeams;
+    for (const [tk, team] of Object.entries(TEAMS)) {
+      const has = nextTeams.includes(tk);
+      const idx = team.members.indexOf(id);
+      if (has && idx === -1) team.members.push(id);
+      if (!has && idx !== -1) team.members.splice(idx, 1);
+    }
+  }
+  return true;
+}
+
 function handleSaveSetup(id) {
   const m = M[id], s = m?.setup;
   if (!s) return;
+  const hadIdentity = applyProfileIdentityFields(id);
   const wasUnplaced = !s.office;
   if (!saveAgentSetupFields(id)) return;
   if (wasUnplaced && s.office) {
@@ -209,7 +237,15 @@ function handleSaveSetup(id) {
   }
   render(false);
   document.querySelector(`[data-act="save-setup"][data-id="${CSS.escape(id)}"]`)?.focus();
-  toast(`Saved setup for ${m.name}.`, "check-circle");
+  toast(hadIdentity ? `Saved profile for ${m.name}.` : `Saved setup for ${m.name}.`, "check-circle");
+}
+
+function handleSavePersonProfile(id) {
+  const m = M[id];
+  if (!m || !applyProfileIdentityFields(id)) return;
+  render(false);
+  document.querySelector(`[data-act="save-person-profile"][data-id="${CSS.escape(id)}"]`)?.focus();
+  toast(`Saved profile for ${m.name}.`, "check-circle");
 }
 
 const BRIEF_MEMOS = {
@@ -397,6 +433,7 @@ const CLICK_ACTIONS = {
   "offboard-confirm": (_e, _t, id) => handleOffboardConfirm(id),
   "toggle-know": (_e, _t, id, v) => { const key = id + ":" + v; S.openKnow[key] = !S.openKnow[key]; render(false); document.querySelector(`[data-act="toggle-know"][data-id="${CSS.escape(id)}"][data-v="${CSS.escape(v)}"]`)?.focus(); },
   "save-setup": (_e, _t, id) => handleSaveSetup(id),
+  "save-person-profile": (_e, _t, id) => handleSavePersonProfile(id),
   go: (_e, _t, _id, v) => { closeMenus(); location.hash = v; },
   "single-key": () => { S.singleKey = !S.singleKey; writeSingleKey(S.singleKey); render(false); document.querySelector('[data-act="single-key"]')?.focus(); toast(S.singleKey ? "Single-key shortcuts are on." : "Single-key shortcuts are off.", "check-circle"); },
   health: (_e, _t, id) => { closeMenus(); openHealth(id, document.querySelector('[aria-controls="menu-pmore"]')); },

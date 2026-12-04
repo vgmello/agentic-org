@@ -1280,6 +1280,15 @@ table.tbl { width: 100%; border-collapse: collapse; text-align: left; }
 .form label { display: block; font-weight: 500; margin-bottom: 6px; }
 .form .help { margin-top: 6px; font-size: var(--fs-xs); color: var(--gray-400); }
 .form-danger-row { margin-top: 4px; padding-top: 16px; border-top: 1px solid var(--line); display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+.prof-edit-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.prof-section-head h3 { margin: 0 0 2px; font-size: var(--fs-base); font-weight: 600; color: var(--white); }
+.prof-section-head p { margin: 0; font-size: var(--fs-xs); }
+.prof-divider { border: 0; border-top: 1px solid var(--line); margin: 4px 0; }
+.prof-team-chks { display: flex; flex-wrap: wrap; gap: 8px; }
+.prof-team-chk { display: inline-flex !important; align-items: center; gap: 6px; margin: 0 !important; padding: 5px 10px; border-radius: var(--radius-md); background: var(--hover); box-shadow: inset 0 0 0 1px var(--line2); font-size: var(--fs-xs); font-weight: 500; color: var(--gray-300); cursor: pointer; }
+.prof-team-chk:has(input:checked) { background: var(--tone-accent-soft); box-shadow: inset 0 0 0 1px var(--tone-accent-ring); color: var(--white); }
+.prof-team-chk input { margin: 0; accent-color: var(--tone-accent); }
+@media (max-width: 639px) { .prof-edit-grid { grid-template-columns: 1fr; } }
 
 /* ── Agent Profile + Orb + Context + Sessions ─────────────────────────── */
 .agent-shell { display: grid; grid-template-columns: minmax(0, 1fr) 360px; align-items: start; flex: 1 1 auto; min-height: 0; }
