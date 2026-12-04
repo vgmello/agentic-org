@@ -376,10 +376,8 @@ printf '{"kind":"reply","text":"Completed in %s with token=%s"}\n' "$pwd_now" "$
     }
     let (wt_writable, wt_write_denies) = manager.worktree_sandbox_grants(&agent_id, false);
     assert!(
-        wt_writable
-            .iter()
-            .any(|p| p.as_str().ends_with(&format!("/agents/{agent_id}"))),
-        "worktree_sandbox_grants must include agent's own worktree root: {wt_writable:?}"
+        wt_writable.is_empty(),
+        "a session without active clones has no task write grants: {wt_writable:?}"
     );
     assert!(
         wt_write_denies

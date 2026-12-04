@@ -78,13 +78,12 @@ fn task126_worktree_sandbox_grants_protect_git_metadata_and_compile_cleanly_for_
         .join(&peer_emp_id)
         .join("tasks/t-2/repositories")
         .join(repo_id);
-    std::fs::create_dir_all(cache_dir.join("worktrees/self-admin")).unwrap();
-    std::fs::create_dir_all(cache_dir.join("worktrees/peer-admin")).unwrap();
-    std::fs::create_dir_all(cache_dir.join("worktrees/unknown-admin")).unwrap();
+    std::fs::create_dir_all(cache_dir.join("objects")).unwrap();
     std::fs::create_dir_all(&untargeted_cache).unwrap();
     std::fs::create_dir_all(&self_wt).unwrap();
     std::fs::create_dir_all(&peer_wt).unwrap();
-    std::fs::write(self_wt.join(".git"), "gitdir: /dummy\n").unwrap();
+    std::fs::create_dir(self_wt.join(".git")).unwrap();
+    std::fs::create_dir(peer_wt.join(".git")).unwrap();
 
     let mut git_state = OfficeGitState::default();
     git_state.workspaces.insert(
@@ -98,7 +97,7 @@ fn task126_worktree_sandbox_grants_protect_git_metadata_and_compile_cleanly_for_
             repository_key: Some("org".into()),
             branch: "task/T-1-test".into(),
             worktree_path: self_wt.display().to_string(),
-            admin_dir_name: "self-admin".into(),
+            admin_dir_name: ".git".into(),
             base_commit: "abc".into(),
             pushed_head: None,
             state: "active".into(),
@@ -115,7 +114,7 @@ fn task126_worktree_sandbox_grants_protect_git_metadata_and_compile_cleanly_for_
             repository_key: Some("org".into()),
             branch: "task/T-2-test".into(),
             worktree_path: peer_wt.display().to_string(),
-            admin_dir_name: "peer-admin".into(),
+            admin_dir_name: ".git".into(),
             base_commit: "abc".into(),
             pushed_head: None,
             state: "active".into(),
@@ -130,8 +129,7 @@ fn task126_worktree_sandbox_grants_protect_git_metadata_and_compile_cleanly_for_
     let denied = mgr.denied_office_globs_for(Some(&self_emp_id));
     let denied_strs: Vec<String> = denied.iter().map(|p| p.as_str().to_owned()).collect();
     for needle in [
-        "/worktrees/peer-admin/**",
-        "/worktrees/unknown-admin/**",
+        &format!("/agents/{peer_emp_id}/**"),
         &format!("/repositories/{untargeted_repo_id}.git/**"),
         "/snapshot-export/**",
         "/office.db-journal",
@@ -154,86 +152,30 @@ fn task126_worktree_sandbox_grants_protect_git_metadata_and_compile_cleanly_for_
     assert!(
         !denied_strs
             .iter()
-            .any(|s| s.ends_with("/worktrees/self-admin/**")),
-        "self git admin dir must not be read-denied: {denied_strs:?}"
+            .any(|s| s.ends_with(&format!("/repositories/{repo_id}.git/**"))),
+        "targeted bare cache must not be read-denied: {denied_strs:?}"
     );
 
     let (wt_writable, wt_write_denies) = mgr.worktree_sandbox_grants(&self_emp_id, false);
     let writable_strs: Vec<String> = wt_writable.iter().map(|p| p.as_str().to_owned()).collect();
-    assert!(
-        !writable_strs.iter().any(|s| s.ends_with("/worktrees")),
-        "parent <cache>/worktrees must NEVER be in writable_roots: {writable_strs:?}"
+    assert_eq!(
+        writable_strs,
+        [self_wt.canonicalize().unwrap().to_string_lossy()]
     );
-    assert!(
-        writable_strs
-            .iter()
-            .any(|s| s.ends_with("/worktrees/self-admin")),
-        "concrete self admin dir must be in writable_roots: {writable_strs:?}"
-    );
-    assert!(
-        !writable_strs.iter().any(|s| s.contains(untargeted_repo_id)),
-        "untargeted repo must NEVER be in writable_roots: {writable_strs:?}"
-    );
-    let deny_strs: Vec<String> = wt_write_denies
-        .iter()
-        .map(|p| p.as_str().to_owned())
-        .collect();
-    assert!(
-        deny_strs
-            .iter()
-            .all(|s| !s.contains("/**/") && !s.contains("/*/")),
-        "must have zero interior wildcards for Codex compatibility: {deny_strs:?}"
-    );
-    for needle in [
-        "/hooks",
-        "/hooks/**",
-        "/objects/info",
-        "/objects/info/**",
-        "/config",
-        "/HEAD",
-        "/refs/remotes/**",
-        "/worktrees/self-admin/commondir",
-        "/worktrees/self-admin/gitdir",
-        "/worktrees/self-admin/config.worktree",
-        "/.git",
+    for path in [
+        "config",
+        "config.worktree",
+        "hooks",
+        "info",
+        "objects/info",
+        "refs/replace",
+        "commondir",
     ] {
-        assert!(
-            deny_strs.iter().any(|s| s.ends_with(needle)),
-            "worktree_sandbox_grants missing write deny `{needle}`: {deny_strs:?}"
-        );
-    }
-    // Optional non-existent bare-cache files (`packed-refs`, `shallow`) and `.git/hooks` on a
-    // worktree `.git` file must NOT be emitted into `deny_write` (Linux bwrap turns missing
-    // denyWrite files into EACCES stubs; `<cache>` stays outside `writable_roots`).
-    for absent in ["/packed-refs", "/shallow", "/.git/hooks"] {
-        assert!(
-            !deny_strs.iter().any(|s| s.ends_with(absent)),
-            "absent optional git path `{absent}` must not be emitted into deny_write: {deny_strs:?}"
-        );
-    }
-    // A dangling symlink at `packed-refs` MUST be detected via `symlink_metadata` and write-denied.
-    org_platform::fs::create_symlink(
-        &cache_dir.join("nonexistent-target"),
-        &cache_dir.join("packed-refs"),
-    )
-    .unwrap();
-    let (_, wt_write_denies_dangling) = mgr.worktree_sandbox_grants(&self_emp_id, false);
-    assert!(
-        wt_write_denies_dangling
+        let expected = self_wt.join(".git").join(path);
+        assert!(wt_write_denies
             .iter()
-            .any(|p| p.as_str().ends_with("/packed-refs")),
-        "dangling symlink at packed-refs must still be write-denied"
-    );
-    std::fs::remove_file(cache_dir.join("packed-refs")).unwrap();
-    // When `packed-refs` DOES exist on disk, it MUST be protected in `deny_write`.
-    std::fs::write(cache_dir.join("packed-refs"), "# pack-refs\n").unwrap();
-    let (_, wt_write_denies_with_packed) = mgr.worktree_sandbox_grants(&self_emp_id, false);
-    assert!(
-        wt_write_denies_with_packed
-            .iter()
-            .any(|p| p.as_str().ends_with("/packed-refs")),
-        "existing packed-refs must be write-denied"
-    );
+            .any(|deny| std::path::Path::new(deny.as_str()) == expected));
+    }
 
     // Verify Codex adapter compiles the resulting policy without downgrading self worktree root.
     let ws_dir = tempfile::tempdir().unwrap();
@@ -289,13 +231,7 @@ fn task126_worktree_sandbox_grants_protect_git_metadata_and_compile_cleanly_for_
     let (plan, _session) = org_agent_runtime_codex::CodexRuntime::new()
         .plan_session(&spec, &ctx)
         .expect("Codex must compile worktree sandbox grants cleanly");
-    let self_root_canon = office_rt
-        .join("teams")
-        .join(&root_team_id)
-        .join("agents")
-        .join(&self_emp_id)
-        .canonicalize()
-        .unwrap();
+    let self_root_canon = self_wt.canonicalize().unwrap();
     let fs_arg = plan
         .args
         .iter()
@@ -405,7 +341,7 @@ fn task126_nested_team_hierarchy_and_readonly_preset_enforce_strict_isolation() 
 
     // Verify ReadOnly preset with apply_worktree_sandbox_rules never adds writable_roots for Codex or Claude.
     let (wt_writable, wt_write_denies) = mgr.worktree_sandbox_grants(&child_agent, false);
-    assert!(!wt_writable.is_empty());
+    assert!(wt_writable.is_empty());
     let ws_dir = tempfile::tempdir().unwrap();
     let rt_dir = tempfile::tempdir().unwrap();
     let tmp_dir = tempfile::tempdir().unwrap();
@@ -549,8 +485,9 @@ fn task126_zero_worktree_corrupt_git_state_and_digest_invalidation() {
         "zero-worktree employee must get zero bare-cache writable grants: {wt_zero_writable:?}"
     );
 
-    // 2. Active worktree on repo R1: verify worktree digest changes whenever a new untargeted repo
-    // R2 is cloned OR a peer agent creates a worktree admin dir on R1.
+    // 2. Active isolated `.git` worktree on repo R1: verify worktree digest changes whenever a
+    // new untargeted repo R2 is cloned OR the agent prepares another task clone; legacy non-`.git`
+    // admin_dir_name records fail closed and never open bare-cache read access.
     let repo1 = "01a212a8-982e-71ca-a6de-322dba762d01";
     let repo2 = "01a212a8-982e-71ca-a6de-322dba762d02";
     let r1_cache = office_rt.join("repositories").join(format!("{repo1}.git"));
@@ -561,8 +498,8 @@ fn task126_zero_worktree_corrupt_git_state_and_digest_invalidation() {
         .join(&emp_a)
         .join("tasks/t-1/repositories")
         .join(repo1);
-    std::fs::create_dir_all(r1_cache.join("worktrees/admin-a")).unwrap();
-    std::fs::create_dir_all(&self_wt).unwrap();
+    std::fs::create_dir_all(r1_cache.join("objects")).unwrap();
+    std::fs::create_dir_all(self_wt.join(".git")).unwrap();
     let mut gs = OfficeGitState::default();
     gs.workspaces.insert(
         OfficeGitState::workspace_key("t-1", repo1, &emp_a),
@@ -575,12 +512,33 @@ fn task126_zero_worktree_corrupt_git_state_and_digest_invalidation() {
             repository_key: Some("r1".into()),
             branch: "task/T-1".into(),
             worktree_path: self_wt.display().to_string(),
-            admin_dir_name: "admin-a".into(),
+            admin_dir_name: "legacy-admin".into(),
             base_commit: "abc".into(),
             pushed_head: None,
             state: "active".into(),
         },
     );
+    gs.save(office.runtime_root(), &office_id).unwrap();
+    let denied_legacy: Vec<String> = mgr
+        .denied_office_globs_for(Some(&emp_a))
+        .iter()
+        .map(|p| p.as_str().to_owned())
+        .collect();
+    assert!(
+        denied_legacy
+            .iter()
+            .any(|s| s.ends_with(&format!("/{office_id}/repositories/**"))),
+        "stale non-.git admin_dir_name must fail closed with blanket repositories/** deny: {denied_legacy:?}"
+    );
+    assert!(
+        mgr.worktree_sandbox_grants(&emp_a, false).0.is_empty(),
+        "stale non-.git admin_dir_name must grant zero writable roots"
+    );
+
+    gs.workspaces
+        .get_mut(&OfficeGitState::workspace_key("t-1", repo1, &emp_a))
+        .unwrap()
+        .admin_dir_name = ".git".into();
     gs.save(office.runtime_root(), &office_id).unwrap();
     let d1 = crate::router::compute_worktree_sandbox_digest(&office, &emp_a);
 
@@ -592,20 +550,27 @@ fn task126_zero_worktree_corrupt_git_state_and_digest_invalidation() {
         "newly cloned untargeted repository must invalidate warm worktree digest"
     );
 
-    // Peer agent prepares worktree on R1 -> digest MUST change again.
-    std::fs::create_dir_all(r1_cache.join("worktrees/admin-peer")).unwrap();
+    // Agent prepares a second isolated clone on R1 -> digest MUST change again.
+    let self_wt2 = office_rt
+        .join("teams")
+        .join(&root_team_id)
+        .join("agents")
+        .join(&emp_a)
+        .join("tasks/t-2/repositories")
+        .join(repo1);
+    std::fs::create_dir_all(self_wt2.join(".git")).unwrap();
     gs.workspaces.insert(
-        OfficeGitState::workspace_key("t-2", repo1, &emp_b),
+        OfficeGitState::workspace_key("t-2", repo1, &emp_a),
         TaskWorkspaceRecord {
             office_id: office_id.clone(),
-            employee_id: emp_b.clone(),
+            employee_id: emp_a.clone(),
             task_id: "t-2".into(),
             task_key: "T-2".into(),
             repository_id: repo1.into(),
             repository_key: Some("r1".into()),
             branch: "task/T-2".into(),
-            worktree_path: office_rt.join("peer").display().to_string(),
-            admin_dir_name: "admin-peer".into(),
+            worktree_path: self_wt2.display().to_string(),
+            admin_dir_name: ".git".into(),
             base_commit: "abc".into(),
             pushed_head: None,
             state: "active".into(),
@@ -615,8 +580,9 @@ fn task126_zero_worktree_corrupt_git_state_and_digest_invalidation() {
     let d3 = crate::router::compute_worktree_sandbox_digest(&office, &emp_a);
     assert_ne!(
         d2, d3,
-        "peer worktree added on targeted repo must invalidate warm worktree digest"
+        "additional self worktree must invalidate warm worktree digest"
     );
+    let _ = &emp_b;
 
     // 3. Corrupt `git-state.json`: MUST fail closed with blanket `repositories/**` deny,
     // zero bare-cache writable roots, and `"err"` digest.
@@ -969,6 +935,7 @@ fn task135_concurrent_offline_cargo_check_with_readonly_host_cache() {
             cmd.args(["test", "--quiet"])
                 .current_dir(&crate_dir)
                 .env_clear()
+                .env("TMPDIR", std::env::temp_dir())
                 .env("PATH", std::env::var_os("PATH").unwrap_or_default());
             for (k, v) in env {
                 cmd.env(k, v);

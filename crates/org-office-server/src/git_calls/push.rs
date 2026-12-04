@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
-use org_git::{push_task_branch, sanitize_worktree_links, GitError};
+use org_git::{push_task_branch, GitError};
 use org_office::git::{bare_cache_path, OfficeGitState, TaskWorkspaceRecord};
 use org_proto::git::{GitPushParams, GitPushResult};
 use org_proto::tasks::TaskStatus;
@@ -42,10 +42,10 @@ impl GitService {
             .has_local_task_write_authority_for_code(&ctx.task.office_code)
             .map_err(map_office_error)?;
         verify_durable_push_branch(&ctx.task, &ws, local_task_write)?;
-        if ws.admin_dir_name.is_empty() {
+        if ws.admin_dir_name != ".git" {
             return Err(ApiError::new(
-                ErrorCode::InvalidRequest,
-                "workspace is missing recorded Git administrative directory name",
+                ErrorCode::Conflict,
+                "legacy linked worktree cannot be pushed by this office version; push and archive it using the previous office version before preparing an isolated clone",
             ));
         }
 
@@ -68,10 +68,9 @@ impl GitService {
         let pushed = self
             .locks
             .with_lock(&bare_path, || -> Result<org_git::PushResult, GitError> {
-                sanitize_worktree_links(&bare_path, &ws.admin_dir_name, &wt_path)?;
                 push_task_branch(
                     &runner,
-                    &bare_path,
+                    (&bare_path, &wt_path),
                     &remote,
                     &ws.branch,
                     &ws.base_commit,
@@ -250,7 +249,7 @@ mod tests {
             repository_key: Some("organization".into()),
             branch: branch.into(),
             worktree_path: "/tmp/wt".into(),
-            admin_dir_name: "wt".into(),
+            admin_dir_name: ".git".into(),
             base_commit: "0000000000000000000000000000000000000000".into(),
             pushed_head: None,
             state: "active".into(),
