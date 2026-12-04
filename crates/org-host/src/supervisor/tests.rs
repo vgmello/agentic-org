@@ -1248,7 +1248,7 @@ fn endpoint_is_withheld_until_office_is_active_and_ready_timeout_allows_rebuild(
     assert!(supervisor.endpoint(OFFICE).is_none());
 
     let shared = Arc::new(SharedState::new(
-        OFFICE.to_owned(),
+        OFFICE,
         OfficeState::starting(),
         Arc::clone(&supervisor.observer),
     ));
