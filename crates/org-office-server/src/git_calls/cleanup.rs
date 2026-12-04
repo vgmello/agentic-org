@@ -37,10 +37,17 @@ pub(crate) struct WorktreeCleanupReport {
     pub freed_bytes: u64,
 }
 
-enum WorktreePathState {
+pub(super) enum WorktreePathState {
     PresentDir(PathBuf),
     Absent,
     InvalidOrError(String),
+}
+
+enum LockedCleanupResult {
+    Cleaned(org_git::CleanupOutcome),
+    Absent,
+    SkippedReopened,
+    SkippedInUse,
 }
 
 fn has_traversal_or_dot(path: &Path) -> bool {
@@ -50,7 +57,7 @@ fn has_traversal_or_dot(path: &Path) -> bool {
 
 /// Inspects a worktree path without following symlinks (stripping trailing slashes first) and
 /// fails closed on traversal components, symlinks, non-directories, and non-`NotFound` I/O errors.
-fn inspect_worktree_path(wt_path: &Path) -> WorktreePathState {
+pub(super) fn inspect_worktree_path(wt_path: &Path) -> WorktreePathState {
     if has_traversal_or_dot(wt_path) {
         return WorktreePathState::InvalidOrError(
             "worktree path contains traversal component".into(),
@@ -241,9 +248,26 @@ impl GitService {
         });
 
         let outcome = self.locks.with_lock(&bare, || {
+            // Re-verify task closure and active-turn state inside the repo lock so a concurrent
+            // reopen (`Done -> InProgress`) or newly started turn cannot race with deletion.
+            match self.office.task_inspect(&ws.task_id) {
+                Ok(Ok(inspected)) => {
+                    if !matches!(
+                        inspected.task.status,
+                        TaskStatus::Done | TaskStatus::Cancelled
+                    ) {
+                        return Ok(LockedCleanupResult::SkippedReopened);
+                    }
+                }
+                Ok(Err(err)) => return Err(GitError::Conflict(err.message)),
+                Err(err) => return Err(GitError::Conflict(err.to_string())),
+            }
+            if self.employee_has_active_turn(&ws.employee_id) {
+                return Ok(LockedCleanupResult::SkippedInUse);
+            }
             let locked_path = match inspect_worktree_path(&wt_path) {
                 WorktreePathState::PresentDir(p) => p,
-                WorktreePathState::Absent => return Ok(None),
+                WorktreePathState::Absent => return Ok(LockedCleanupResult::Absent),
                 WorktreePathState::InvalidOrError(reason) => {
                     return Err(GitError::SecurityViolation(reason));
                 }
@@ -267,11 +291,11 @@ impl GitService {
                     shared_group: false,
                 },
             )
-            .map(Some)
+            .map(LockedCleanupResult::Cleaned)
         });
 
         match outcome {
-            Ok(Some(cleaned)) => {
+            Ok(LockedCleanupResult::Cleaned(cleaned)) => {
                 prune_empty_worktree_parents(
                     &wt_path,
                     &self
@@ -290,9 +314,15 @@ impl GitService {
                     format_bytes(cleaned.freed_bytes),
                 );
             }
-            Ok(None) => {
+            Ok(LockedCleanupResult::Absent) => {
                 self.mark_workspace_cleaned(ws_key);
                 report.already_absent += 1;
+            }
+            Ok(LockedCleanupResult::SkippedReopened) => {
+                report.skipped_open += 1;
+            }
+            Ok(LockedCleanupResult::SkippedInUse) => {
+                report.skipped_in_use += 1;
             }
             Err(GitError::Conflict(msg)) if msg.contains("uncommitted") => {
                 report.skipped_dirty += 1;
@@ -331,7 +361,7 @@ impl GitService {
             .is_some_and(|sessions| sessions.has_active_turn_or_lease(employee_id))
     }
 
-    fn mark_workspace_cleaned(&self, ws_key: &str) {
+    pub(super) fn mark_workspace_cleaned(&self, ws_key: &str) {
         {
             let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(entry) = guard.workspaces.get_mut(ws_key) {
@@ -369,8 +399,36 @@ fn is_real_non_symlink_dir(path: &Path) -> bool {
         .is_ok_and(|meta| !meta.file_type().is_symlink() && meta.file_type().is_dir())
 }
 
+/// Verifies `target` is strictly below `root` and every directory component from `root` down to
+/// `target` (inclusive) is a real non-symlink directory, preventing intermediate symlink escapes.
+fn all_real_non_symlink_dirs_under(root: &Path, target: &Path) -> bool {
+    if !is_real_non_symlink_dir(root) {
+        return false;
+    }
+    let Ok(rel) = target.strip_prefix(root) else {
+        return false;
+    };
+    if rel.as_os_str().is_empty() {
+        return false;
+    }
+    let mut cur = root.to_path_buf();
+    for comp in rel.components() {
+        match comp {
+            Component::Normal(part) => {
+                cur.push(part);
+                if !is_real_non_symlink_dir(&cur) {
+                    return false;
+                }
+            }
+            _ => return false,
+        }
+    }
+    true
+}
+
 /// Removes empty `repositories/` and `<task_id>/` parent folders left behind by a removed
-/// worktree, strictly inside `teams_root`, rejecting traversal components and symlinks.
+/// worktree, strictly inside `teams_root`, rejecting traversal components and symlinks at every
+/// path level.
 pub(super) fn prune_empty_worktree_parents(wt_path: &Path, teams_root: &Path) {
     if has_traversal_or_dot(wt_path) || has_traversal_or_dot(teams_root) {
         return;
@@ -381,18 +439,13 @@ pub(super) fn prune_empty_worktree_parents(wt_path: &Path, teams_root: &Path) {
         return;
     };
     if repos_dir.file_name() != Some(OsStr::new("repositories"))
-        || !repos_dir.starts_with(&normalized_root)
-        || repos_dir == normalized_root
-        || !is_real_non_symlink_dir(repos_dir)
+        || !all_real_non_symlink_dirs_under(&normalized_root, repos_dir)
     {
         return;
     }
     if std::fs::remove_dir(repos_dir).is_ok() {
         if let Some(task_dir) = repos_dir.parent() {
-            if task_dir.starts_with(&normalized_root)
-                && task_dir != normalized_root
-                && is_real_non_symlink_dir(task_dir)
-            {
+            if all_real_non_symlink_dirs_under(&normalized_root, task_dir) {
                 let _ = std::fs::remove_dir(task_dir);
             }
         }

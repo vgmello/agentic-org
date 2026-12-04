@@ -435,8 +435,11 @@ fn bare_cache_worktree_commit_push_hostile_config_hooks_and_cleanup() {
         &remote,
         &created.branch,
         "main",
-        &head_sha,
-        false,
+        CleanupOptions {
+            approved_head: Some(&head_sha),
+            base_commit: Some(&base_sha),
+            shared_group: false,
+        },
     )
     .unwrap_err();
     assert!(
@@ -458,8 +461,11 @@ fn bare_cache_worktree_commit_push_hostile_config_hooks_and_cleanup() {
         &remote,
         &created.branch,
         "main",
-        &head_sha,
-        false,
+        CleanupOptions {
+            approved_head: Some(&head_sha),
+            base_commit: Some(&base_sha),
+            shared_group: false,
+        },
     )
     .unwrap_err();
     assert!(matches!(err, GitError::Conflict(message) if message.contains("stash")));
@@ -478,8 +484,11 @@ fn bare_cache_worktree_commit_push_hostile_config_hooks_and_cleanup() {
         &remote,
         &created.branch,
         "main",
-        &head_sha,
-        false,
+        CleanupOptions {
+            approved_head: Some(&head_sha),
+            base_commit: Some(&base_sha),
+            shared_group: false,
+        },
     )
     .unwrap_err();
     assert!(matches!(err, GitError::Conflict(message) if message.contains("refs/notes/commits")));
@@ -502,8 +511,11 @@ fn bare_cache_worktree_commit_push_hostile_config_hooks_and_cleanup() {
         &remote,
         &created.branch,
         "main",
-        &head_sha,
-        false,
+        CleanupOptions {
+            approved_head: Some(&head_sha),
+            base_commit: Some(&base_sha),
+            shared_group: false,
+        },
     )
     .unwrap_err();
     assert!(matches!(err, GitError::Conflict(message) if message.contains("secondary worktrees")));
@@ -523,8 +535,11 @@ fn bare_cache_worktree_commit_push_hostile_config_hooks_and_cleanup() {
         &remote,
         &created.branch,
         "main",
-        &head_sha,
-        false,
+        CleanupOptions {
+            approved_head: Some(&head_sha),
+            base_commit: Some(&base_sha),
+            shared_group: false,
+        },
     )
     .unwrap_err();
     assert!(
@@ -595,8 +610,11 @@ fn bare_cache_worktree_commit_push_hostile_config_hooks_and_cleanup() {
         &remote,
         &unpushed.branch,
         "main",
-        &base_sha,
-        false,
+        CleanupOptions {
+            approved_head: Some(&base_sha),
+            base_commit: None,
+            shared_group: false,
+        },
     )
     .unwrap();
     assert!(cleaned_unpushed.merged);
@@ -972,4 +990,55 @@ fn task333_85_cleanup_worktree_rejects_malformed_branch_and_integration_refs() {
             "expected ref rejection for integration `{bad_integration}`, got: {err:?}"
         );
     }
+}
+
+#[test]
+fn task333_85_cleanup_worktree_rejects_symlink_and_traversal_worktree_dir() {
+    use std::os::unix::fs::symlink;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let runner = GitRunner::new(tmp.path().join("clean-home")).unwrap();
+    let remote = RemoteSpec {
+        url: tmp.path().join("origin.git").to_str().unwrap().to_owned(),
+        protocol: AllowedProtocol::File,
+        credential: crate::GitCredential::None,
+    };
+    let cache = tmp.path().join("cache.git");
+    let target = tmp.path().join("decoy-target");
+    fs::create_dir_all(&target).unwrap();
+    let sentinel = target.join("keep.txt");
+    fs::write(&sentinel, "do not touch").unwrap();
+
+    let sym_wt = tmp.path().join("sym-wt");
+    symlink(&target, &sym_wt).unwrap();
+    let sym_wt_slash = std::path::PathBuf::from(format!("{}/", sym_wt.display()));
+    let traversal_wt = tmp.path().join("sub/../decoy-target");
+
+    for bad_wt in [&sym_wt, &sym_wt_slash, &traversal_wt] {
+        let err = cleanup_worktree(
+            &runner,
+            &cache,
+            bad_wt,
+            ".git",
+            &remote,
+            "task/T-A1-good",
+            "main",
+            CleanupOptions::default(),
+        )
+        .unwrap_err();
+        assert!(
+            matches!(err, GitError::SecurityViolation(_)),
+            "expected SecurityViolation for `{}` , got: {err:?}",
+            bad_wt.display()
+        );
+    }
+    assert_eq!(
+        fs::read_to_string(&sentinel).unwrap(),
+        "do not touch",
+        "symlink target must remain completely untouched"
+    );
+    assert!(
+        !target.join(".git").exists(),
+        "cleanup_worktree must never write inside symlink target"
+    );
 }

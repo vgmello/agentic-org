@@ -276,57 +276,61 @@ impl GitService {
                 .map(|(k, w)| (k.clone(), w.clone()))
         };
 
+        let mut cleaned_ws_key: Option<String> = None;
         let lock_res = self.locks.with_lock(bare, || -> Result<(), GitError> {
             let mut remote_deleted = false;
             if let Some((ws_key, ws)) = workspace {
-                let wt_path = Path::new(&ws.worktree_path);
-                if !ws.admin_dir_name.is_empty() && wt_path.exists() {
-                    match cleanup_worktree(
-                        runner,
-                        bare,
-                        wt_path,
-                        &ws.admin_dir_name,
-                        remote,
-                        branch,
-                        integration,
-                        CleanupOptions {
-                            approved_head: Some(head),
-                            base_commit: (!ws.base_commit.is_empty())
-                                .then_some(ws.base_commit.as_str()),
-                            shared_group: false,
-                        },
-                    ) {
-                        Ok(cleaned) => {
-                            remote_deleted = true;
-                            super::cleanup::prune_empty_worktree_parents(
-                                wt_path,
-                                &self
-                                    .office
-                                    .runtime_root()
-                                    .join(&self.office.info().office_id)
-                                    .join("teams"),
-                            );
-                            eprintln!(
-                                "agentic-org-office: review.merge cleaned worktree for {} ({}), freed {}",
-                                ws.task_key,
+                if !ws.admin_dir_name.is_empty() {
+                    match super::cleanup::inspect_worktree_path(Path::new(&ws.worktree_path)) {
+                        super::cleanup::WorktreePathState::PresentDir(wt_path) => {
+                            match cleanup_worktree(
+                                runner,
+                                bare,
+                                &wt_path,
+                                &ws.admin_dir_name,
+                                remote,
                                 branch,
-                                super::cleanup::format_bytes(cleaned.freed_bytes),
-                            );
-                            let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
-                            if let Some(entry) = guard.workspaces.get_mut(&ws_key) {
-                                entry.state = "cleaned".into();
-                            }
-                            if let Err(err) = self.save_state_locked(&guard) {
-                                eprintln!(
-                                    "agentic-org-office: review.merge cleanup state save failed: {}",
-                                    scrub_git_log_text(&err.message)
-                                );
+                                integration,
+                                CleanupOptions {
+                                    approved_head: Some(head),
+                                    base_commit: (!ws.base_commit.is_empty())
+                                        .then_some(ws.base_commit.as_str()),
+                                    shared_group: false,
+                                },
+                            ) {
+                                Ok(cleaned) => {
+                                    remote_deleted = true;
+                                    super::cleanup::prune_empty_worktree_parents(
+                                        &wt_path,
+                                        &self
+                                            .office
+                                            .runtime_root()
+                                            .join(&self.office.info().office_id)
+                                            .join("teams"),
+                                    );
+                                    eprintln!(
+                                        "agentic-org-office: review.merge cleaned worktree for {} ({}), freed {}",
+                                        ws.task_key,
+                                        branch,
+                                        super::cleanup::format_bytes(cleaned.freed_bytes),
+                                    );
+                                    cleaned_ws_key = Some(ws_key);
+                                }
+                                Err(err) => {
+                                    eprintln!(
+                                        "agentic-org-office: review.merge best-effort worktree cleanup failed: {}",
+                                        redact_git_error_for_log(&err)
+                                    );
+                                }
                             }
                         }
-                        Err(err) => {
+                        super::cleanup::WorktreePathState::Absent => {}
+                        super::cleanup::WorktreePathState::InvalidOrError(reason) => {
                             eprintln!(
-                                "agentic-org-office: review.merge best-effort worktree cleanup failed: {}",
-                                redact_git_error_for_log(&err)
+                                "agentic-org-office: review.merge refusing worktree cleanup for {} ({}): {}",
+                                ws.task_key,
+                                branch,
+                                scrub_git_log_text(&reason)
                             );
                         }
                     }
@@ -362,6 +366,9 @@ impl GitService {
             }
             Ok(())
         });
+        if let Some(ws_key) = cleaned_ws_key {
+            self.mark_workspace_cleaned(&ws_key);
+        }
         if let Err(err) = lock_res {
             eprintln!(
                 "agentic-org-office: review.merge best-effort cleanup lock failed: {}",

@@ -386,6 +386,23 @@ fn task333_85_prune_empty_parents_refuses_traversal_and_symlinks() {
         "symlink parent must never be removed"
     );
     assert!(outside_repos.exists());
+
+    // Intermediate symlink (`task_dir` pointing outside `teams_root` to a directory containing an
+    // empty `repositories/` subdir) must NEVER delete `outside/repositories`.
+    let sym_task = teams_root.join("t1/tasks/k-sym");
+    symlink(&outside, &sym_task).unwrap();
+    super::cleanup::prune_empty_worktree_parents(
+        &sym_task.join("repositories/repo-1"),
+        &teams_root,
+    );
+    assert!(
+        outside_repos.exists(),
+        "intermediate symlink ancestor must never allow removing external repositories dir"
+    );
+    assert!(
+        std::fs::symlink_metadata(&sym_task).is_ok(),
+        "intermediate symlink ancestor itself must never be removed"
+    );
 }
 
 #[test]

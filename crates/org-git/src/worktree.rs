@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use crate::cache::{fetch_cache, verify_cache_integrity};
 use crate::runner::{AllowedProtocol, GitCredential, GitRunner, RemoteSpec};
@@ -727,6 +727,33 @@ pub(crate) fn dir_size_bytes(root: &Path) -> u64 {
     total
 }
 
+fn validate_cleanup_worktree_dir(worktree_dir: &Path) -> Result<PathBuf, GitError> {
+    if worktree_dir
+        .components()
+        .any(|c| matches!(c, Component::ParentDir | Component::CurDir))
+    {
+        return Err(GitError::SecurityViolation(
+            "worktree path must not contain traversal components".into(),
+        ));
+    }
+    let normalized: PathBuf = worktree_dir.components().collect();
+    if normalized.as_os_str().is_empty() {
+        return Err(GitError::SecurityViolation("worktree path is empty".into()));
+    }
+    let meta = fs::symlink_metadata(&normalized).map_err(|e| GitError::io(&normalized, e))?;
+    if meta.file_type().is_symlink() {
+        return Err(GitError::SecurityViolation(
+            "refusing cleanup on symbolic link worktree path".into(),
+        ));
+    }
+    if !meta.file_type().is_dir() {
+        return Err(GitError::SecurityViolation(
+            "worktree path is not a directory".into(),
+        ));
+    }
+    Ok(normalized)
+}
+
 /// Cleans up a closed task's worktree after confirming zero uncommitted changes and zero unpushed
 /// commits, pushing a `merged/<branch>` or `archive/<branch>` tag and compare-and-swap deleting
 /// remote and local refs (`doc-35` §When a task is done, `TASK-333.85`).
@@ -754,12 +781,13 @@ pub fn cleanup_worktree(
     }
     check_ref_format(runner, &format!("refs/heads/{branch}"))?;
     check_ref_format(runner, &format!("refs/remotes/origin/{integration_branch}"))?;
+    let worktree_dir = validate_cleanup_worktree_dir(worktree_dir)?;
     fetch_cache(runner, cache_dir, remote, options.shared_group)?;
-    sanitize_worktree_links(cache_dir, admin_dir_name, worktree_dir)?;
+    sanitize_worktree_links(cache_dir, admin_dir_name, &worktree_dir)?;
     let (head_oid, is_merged, on_remote) = verify_cleanup_head_and_status(
         runner,
         cache_dir,
-        worktree_dir,
+        &worktree_dir,
         admin_dir_name,
         branch,
         integration_branch,
@@ -773,7 +801,7 @@ pub fn cleanup_worktree(
         }
     }
 
-    verify_cleanup_submodules(runner, &worktree_dir.join(admin_dir_name), worktree_dir)?;
+    verify_cleanup_submodules(runner, &worktree_dir.join(admin_dir_name), &worktree_dir)?;
     let registrations = worktree_dir.join(admin_dir_name).join("worktrees");
     if directory_has_entries(&registrations)? {
         return Err(GitError::Conflict(
@@ -829,8 +857,8 @@ pub fn cleanup_worktree(
         )?;
     }
 
-    let freed_bytes = dir_size_bytes(worktree_dir);
-    fs::remove_dir_all(worktree_dir).map_err(|e| GitError::io(worktree_dir, e))?;
+    let freed_bytes = dir_size_bytes(&worktree_dir);
+    fs::remove_dir_all(&worktree_dir).map_err(|e| GitError::io(&worktree_dir, e))?;
     let cache_head_ref = format!("refs/heads/{branch}");
     let existing_cache_head = runner.run(
         Some(cache_dir),
