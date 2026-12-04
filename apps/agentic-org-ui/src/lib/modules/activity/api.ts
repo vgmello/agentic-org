@@ -63,31 +63,10 @@ function subscribeActivityFeeds(
 		instance_id: session.instance_id,
 		org_id: organizationId
 	};
-	const officeId = session.organizations.find((o) => o.org_id === organizationId)?.office_ids[0];
+	// Only feeds the web delivers: organization, messaging and presence, all on the organization scope.
 	const subscriptions = [
 		...resumeFeeds(orgScope, positions),
-		...(officeId
-			? ([
-					{
-						scope: {
-							kind: 'office' as const,
-							instance_id: session.instance_id,
-							org_id: organizationId,
-							office_id: officeId
-						},
-						feed: 'work' as const
-					},
-					{
-						scope: {
-							kind: 'office' as const,
-							instance_id: session.instance_id,
-							org_id: organizationId,
-							office_id: officeId
-						},
-						feed: 'presence' as const
-					}
-				] as const)
-			: [])
+		{ scope: orgScope, feed: 'presence' as const }
 	];
 	return appSession.controller().subscribeEvents(subscriptions, {
 		onChange: ({ feed }) => onEvent(feed === 'messaging' || feed === 'organization'),

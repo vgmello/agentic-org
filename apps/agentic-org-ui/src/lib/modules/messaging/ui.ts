@@ -1,4 +1,5 @@
 export { default as ChannelDialog } from './features/manage-channel/ChannelDialog.svelte';
+export { default as ChatAvatar } from './components/Avatar.svelte';
 export { default as ChatSidebar } from './features/open-dm/ChatSidebar.svelte';
 export { default as CommandDialog } from './features/run-command/CommandDialog.svelte';
 export { default as Composer } from './features/send-message/Composer.svelte';

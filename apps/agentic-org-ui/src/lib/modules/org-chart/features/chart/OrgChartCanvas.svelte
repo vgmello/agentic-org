@@ -2,7 +2,7 @@
 	import { tick } from 'svelte';
 	import { SvelteSet } from 'svelte/reactivity';
 	import Users from '@lucide/svelte/icons/users';
-	import type { OrgSnapshot } from '$lib/proto';
+	import type { ExternalSessionSummary, OrgSnapshot } from '$lib/proto';
 	import {
 		buildPeopleCanvasItems,
 		buildTeamCanvasItems,
@@ -23,12 +23,14 @@
 		employees,
 		ownerId,
 		snapshot,
+		externalSessions,
 		canMove = false,
 		onaction
 	}: {
 		employees: readonly ChartEmployee[];
 		ownerId: string;
 		snapshot: OrgSnapshot | null;
+		externalSessions?: Readonly<Record<string, ExternalSessionSummary>>;
 		canMove?: boolean;
 		onaction?: (action: NodeAction, employee: ChartEmployee) => void;
 	} = $props();
@@ -72,7 +74,6 @@
 	);
 	const navTree = $derived(canvasNavTree(items));
 	const hotIds = $derived(hotPathIds(layout.byId, effectiveSelectedId));
-
 	const searchResults = $derived.by(() => {
 		const q = searchQuery.trim().toLowerCase();
 		if (!q) return [];
@@ -85,13 +86,11 @@
 			)
 			.slice(0, 8);
 	});
-
 	const employeeById = $derived.by(() => {
 		const out: Record<string, ChartEmployee> = {};
 		for (const e of employees) out[e.id] = e;
 		return out;
 	});
-
 	const directChildren = $derived(
 		effectiveSelectedId ? items.filter((it) => it.parentId === effectiveSelectedId) : []
 	);
@@ -109,7 +108,6 @@
 	function clampZoom(next: number): number {
 		return Math.min(1.8, Math.max(0.45, Math.round(next * 100) / 100));
 	}
-
 	function fitView() {
 		if (!viewportEl) {
 			zoom = 1;
@@ -126,7 +124,6 @@
 		panX = Math.max(16, Math.round((rect.width - layout.width * nextZoom) / 2));
 		panY = 24;
 	}
-
 	function centerOnNode(id: string) {
 		const node = layout.nodes.find((n) => n.data.id === id);
 		if (!node || !viewportEl) return;
@@ -134,7 +131,6 @@
 		panX = Math.round(rect.width / 2 - (node.x + node.w / 2) * zoom);
 		panY = Math.round(rect.height / 2 - (node.y + node.h / 2) * zoom);
 	}
-
 	function expandAncestors(id: string) {
 		let cur = layout.byId.get(id)?.parentId;
 		let guard = 0;
@@ -143,7 +139,6 @@
 			cur = layout.byId.get(cur)?.parentId;
 		}
 	}
-
 	function jumpTo(id: string) {
 		expandAncestors(id);
 		selectedId = id;
@@ -206,7 +201,6 @@
 			void tick().then(() => scrollIntoView(move.collapse));
 		}
 	}
-
 	function toggleCollapse(id: string, event: MouseEvent) {
 		event.stopPropagation();
 		if (collapsed.has(id)) {
@@ -224,7 +218,6 @@
 			if (!activeNode || !viewportEl?.contains(activeNode)) focusNode(id);
 		});
 	}
-
 	function switchMode(next: OrgCanvasMode) {
 		mode = next;
 		selectedId = undefined;
@@ -232,31 +225,25 @@
 		searchQuery = '';
 		void tick().then(() => fitView());
 	}
-
 	function handlePointerDown(event: PointerEvent) {
 		if ((event.target as HTMLElement | null)?.closest('button, a, input')) return;
 		dragging = true;
 		dragStart = { x: event.clientX, y: event.clientY, panX, panY };
 		(event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
 	}
-
 	function handlePointerMove(event: PointerEvent) {
 		if (!dragging) return;
 		panX = dragStart.panX + (event.clientX - dragStart.x);
 		panY = dragStart.panY + (event.clientY - dragStart.y);
 	}
-
 	function handlePointerUp() {
 		dragging = false;
 	}
-
 	function handleWheel(event: WheelEvent) {
 		if (!event.ctrlKey && !event.metaKey) return;
 		event.preventDefault();
-		const delta = event.deltaY < 0 ? 0.1 : -0.1;
-		zoom = clampZoom(zoom + delta);
+		zoom = clampZoom(zoom + (event.deltaY < 0 ? 0.1 : -0.1));
 	}
-
 	function edgePath(e: { x1: number; y1: number; x2: number; y2: number }): string {
 		const midY = e.y1 + (e.y2 - e.y1) * 0.5;
 		return `M ${e.x1} ${e.y1} C ${e.x1} ${midY}, ${e.x2} ${midY}, ${e.x2} ${e.y2}`;
@@ -284,6 +271,7 @@
 		bind:searchQuery
 		bind:searchOpen
 		{searchResults}
+		{externalSessions}
 		collapsedCount={collapsed.size}
 		{inspectorOpen}
 		onmode={switchMode}
@@ -328,6 +316,9 @@
 							selected={node.data.id === effectiveSelectedId}
 							hot={hotIds.has(node.data.id)}
 							tabbable={node.data.id === focusableId}
+							remote={node.data.employee
+								? externalSessions?.[node.data.employee.id]?.lease_state
+								: undefined}
 							onselect={selectNode}
 							ontoggle={toggleCollapse}
 							onkeydown={handleNodeKeydown}
@@ -354,6 +345,7 @@
 				{parentItem}
 				{directChildren}
 				{teamMembers}
+				{externalSessions}
 				{canMove}
 				onClose={() => (inspectorOpen = false)}
 				onJumpTo={jumpTo}

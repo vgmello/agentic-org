@@ -3,6 +3,7 @@ import { unwrapGatewayResult, type GatewayReply } from '$lib/platform/http/gatew
 import { asNum, asStr } from '$lib/platform/http/decode';
 import type { OrganizationView } from '$lib/platform/organizations/readers';
 import { decodeAgentBlocker } from '$lib/platform/workspace/agent-blocker';
+import { decodeExternalMemberSession } from '$lib/platform/workspace/presence';
 import type { EmployeeStatus, MemberRow, Placement, SignInLink, TeamRef, Turn } from './types';
 
 export interface GatewayAccessEntry {
@@ -100,6 +101,8 @@ export function mapMemberRow(
 	if (m.kind === 'agent') row.office = agentPlacement(m, org, officeNamesById);
 	if (manager) row.reportsTo = { id: manager.id, name: manager.name };
 	if (m.contact) row.contact = m.contact;
+	const externalSession = decodeExternalMemberSession(m.session_mode, m.external_session);
+	if (externalSession) row.externalSession = externalSession;
 	return row;
 }
 

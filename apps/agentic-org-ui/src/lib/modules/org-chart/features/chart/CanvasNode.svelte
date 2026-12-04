@@ -5,6 +5,7 @@
 -->
 <script lang="ts">
 	import Avatar from '$lib/components/Avatar.svelte';
+	import type { LeaseState } from '$lib/proto';
 	import type { PositionedNode } from '../../canvas-layout';
 
 	let {
@@ -12,6 +13,7 @@
 		selected,
 		hot,
 		tabbable,
+		remote,
 		onselect,
 		ontoggle,
 		onkeydown
@@ -20,6 +22,7 @@
 		selected: boolean;
 		hot: boolean;
 		tabbable: boolean;
+		remote?: LeaseState;
 		onselect: (id: string) => void;
 		ontoggle: (id: string, event: MouseEvent) => void;
 		onkeydown: (id: string, event: KeyboardEvent) => void;
@@ -38,10 +41,11 @@
 		onkeydown={(e) => onkeydown(node.data.id, e)}
 		aria-pressed={selected}
 		aria-expanded={node.data.childCount > 0 ? !node.collapsed : undefined}
+		data-remote-tip={remote && node.data.employee ? node.data.employee.id : undefined}
 		class="org-node-card"
 	>
 		<div class="org-node-head">
-			<Avatar name={node.data.avatarName} size="sm" />
+			<Avatar name={node.data.avatarName} size="sm" {remote} />
 			<span class="min-w-0 flex-1">
 				<span class="org-node-title block truncate">{node.data.title}</span>
 				<span class="org-node-sub block truncate">{node.data.subtitle}</span>

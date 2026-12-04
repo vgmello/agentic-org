@@ -86,11 +86,9 @@
 		margin-top: 1px;
 	}
 	.recommendation-label {
-		margin-bottom: 3px;
+		margin-bottom: 4px;
 		font-size: 0.75rem;
-		font-weight: 650;
-		letter-spacing: 0.04em;
-		text-transform: uppercase;
+		font-weight: 600;
 	}
 	@media (forced-colors: active) {
 		.recommendation {

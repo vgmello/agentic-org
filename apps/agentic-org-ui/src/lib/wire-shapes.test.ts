@@ -58,6 +58,8 @@ const keys = {
 		'reports_to_member_id',
 		'agent',
 		'builtin_key',
+		'session_mode',
+		'external_session',
 		'created_at',
 		'version'
 	]),
@@ -131,7 +133,15 @@ describe('canonical office wire payloads shared with Rust', () => {
 		expectKeys(wire.snapshot, keys.snapshot, ['areas']);
 		expect(wire.snapshot).not.toHaveProperty('memberships');
 		const agent = wire.snapshot.members.find((member) => member.kind === 'agent');
-		expectKeys(agent, keys.member, ['role_id', 'contact', 'owner', 'builtin_key', 'created_at']);
+		expectKeys(agent, keys.member, [
+			'role_id',
+			'contact',
+			'owner',
+			'builtin_key',
+			'session_mode',
+			'external_session',
+			'created_at'
+		]);
 		expectKeys(agent?.agent, keys.profile, ['focus', 'model', 'home', 'offboarded_at']);
 		expectKeys(wire.snapshot.teams[0], keys.team, ['owner_team_id']);
 		expectKeys(wire.snapshot.projects[0], keys.project, [

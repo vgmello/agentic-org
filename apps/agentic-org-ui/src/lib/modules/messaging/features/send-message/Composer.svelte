@@ -24,9 +24,12 @@
 	} from '$lib/modules/messaging/model';
 	import {
 		CHAT_LIMITS,
-		type AttachmentMeta,
+		type AnnouncementReason,
+		type ComposerSendOptions,
 		type Conversation
 	} from '$lib/modules/messaging/types';
+	import AnnouncementOptions from './AnnouncementOptions.svelte';
+	import { composerValidationError } from './composer-helpers';
 	import ComposerAttachments, { fileDropZone } from './ComposerAttachments.svelte';
 
 	/**
@@ -43,6 +46,7 @@
 		resetKey,
 		draft,
 		alsoIn,
+		allowAnnouncement = false,
 		onsend
 	}: {
 		placeholder: string;
@@ -51,21 +55,13 @@
 		cannotRun?: readonly string[];
 		conversation: Conversation;
 		ctx: ChatContext;
-		/** A draft is kept per key (a conversation or a thread). */
 		resetKey: string;
 		draft?: DraftText;
-		/** A thread: the channel a reply can also be sent to. */
 		alsoIn?: string;
-		/** Resolves `false` when the message was not sent, so the text stays in the box. */
+		allowAnnouncement?: boolean;
 		onsend: (
 			text: string,
-			options: {
-				alsoInChannel: boolean;
-				attachments: string[];
-				attachmentIds?: string[];
-				attachmentMeta?: AttachmentMeta[];
-				asMessage?: boolean;
-			}
+			options: ComposerSendOptions
 		) => Promise<boolean | void> | boolean | void;
 	} = $props();
 
@@ -82,6 +78,7 @@
 	let staged = $state<StagedAttachment[]>([]);
 	let dragging = $state(false);
 	let alsoInChannel = $state(false);
+	let announcement = $state<AnnouncementReason | '' | undefined>();
 	let busy = $state(false);
 	let box = $state<HTMLTextAreaElement | undefined>();
 	let enterSends = $state(true);
@@ -93,16 +90,17 @@
 	try {
 		enterSends = globalThis.localStorage?.getItem('agentic-org.chat.enterSends') !== '0';
 	} catch {
-		// no storage: the default
+		/* default */
 	}
 	const setEnterSends = (on: boolean) => {
 		enterSends = on;
 		try {
 			globalThis.localStorage?.setItem('agentic-org.chat.enterSends', on ? '1' : '0');
 		} catch {
-			// kept for this session
+			/* session only */
 		}
 	};
+	const clearError = () => ((error = undefined), (unknownCommand = false));
 
 	function clearLocalDraftAttachments() {
 		for (const key of Object.keys(draftAttachments)) {
@@ -151,6 +149,7 @@
 				: (draftAttachments[key] ?? []);
 			if (nextDraft && text) void restoreCaret(nextDraft, text);
 			alsoInChannel = false;
+			announcement = undefined;
 			dismissed = false;
 			dragging = false;
 			error = undefined;
@@ -167,7 +166,9 @@
 
 	const at = $derived(mentionAt(text, caret));
 	const mentions = $derived(at && !dismissed ? mentionOptions(ctx, conversation, at.query) : []);
-	const slashes = $derived(!dismissed && !at ? slashSuggestions(text) : []);
+	const slashes = $derived(
+		!dismissed && !at && announcement === undefined ? slashSuggestions(text) : []
+	);
 	const popup = $derived(mentions.length ? 'mention' : slashes.length ? 'slash' : undefined);
 	const readyIds = $derived(
 		staged.filter((item) => item.status === 'ready' && item.uploadId).map((item) => item.uploadId!)
@@ -175,7 +176,11 @@
 	const hasPendingUploads = $derived(staged.some((item) => item.status === 'uploading'));
 	const hasFailedUploads = $derived(staged.some((item) => item.status === 'error'));
 	const canSend = $derived(
-		!busy && !hasPendingUploads && !hasFailedUploads && (text.trim() !== '' || readyIds.length > 0)
+		!busy &&
+			announcement !== '' &&
+			!hasPendingUploads &&
+			!hasFailedUploads &&
+			(text.trim() !== '' || readyIds.length > 0)
 	);
 
 	function syncStagedDraft(next: StagedAttachment[]) {
@@ -210,20 +215,19 @@
 	async function send(asMessage = false) {
 		const body = text.trim();
 		if (!canWrite || busy) return;
-		if (hasPendingUploads) {
-			error = 'Wait for attachments to finish uploading before sending.';
+		const validation = composerValidationError({
+			announcement,
+			hasPendingUploads,
+			hasFailedUploads,
+			body,
+			readyAttachmentCount: readyIds.length
+		});
+		if (validation.error) {
+			error = validation.error;
 			return;
 		}
-		if (hasFailedUploads) {
-			error = 'Retry or remove failed attachments before sending.';
-			return;
-		}
-		if (body === '' && readyIds.length === 0) return;
-		if (new TextEncoder().encode(body).byteLength > CHAT_LIMITS.bodyMax) {
-			error = 'That message is too long. Shorten it or attach it as a file.';
-			return;
-		}
-		const slash = asMessage || body === '' ? undefined : parseSlash(text);
+		if (validation.empty) return;
+		const slash = asMessage || announcement || body === '' ? undefined : parseSlash(text);
 		if (slash && !slash.ok && slash.unknown) {
 			error = slash.message;
 			unknownCommand = true;
@@ -251,7 +255,8 @@
 					attachments: attachmentNames,
 					attachmentIds,
 					attachmentMeta,
-					asMessage
+					asMessage: asMessage || !!announcement,
+					announcementReason: announcement || undefined
 				})) === false
 			) {
 				return;
@@ -267,6 +272,7 @@
 				attachmentsBar?.clear(false);
 				staged = [];
 				alsoInChannel = false;
+				announcement = undefined;
 			}
 		} finally {
 			busy = false;
@@ -411,8 +417,7 @@
 				onpaste={(event) => void attachmentsBar?.handlePaste(event)}
 				oninput={(event) => {
 					draft?.write(event.currentTarget.value);
-					error = undefined;
-					unknownCommand = false;
+					clearError();
 					track();
 				}}
 				onclick={track}
@@ -436,6 +441,14 @@
 			{attachButton}
 			onItemsChange={syncStagedDraft}
 		/>
+		{#if allowAnnouncement && conversation.kind === 'channel'}
+			<AnnouncementOptions
+				bind:value={announcement}
+				disabled={busy}
+				invalid={announcement === '' && !!error}
+				onchange={clearError}
+			/>
+		{/if}
 		<div class="mt-2 flex flex-wrap items-center justify-between gap-2">
 			<div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs/5 text-fg-muted">
 				<span><kbd class="font-mono">@</kbd> mention · <kbd class="font-mono">/</kbd> command</span>

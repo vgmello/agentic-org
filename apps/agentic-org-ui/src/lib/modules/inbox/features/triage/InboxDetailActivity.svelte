@@ -289,6 +289,7 @@
 		margin-inline-start: 8px;
 		color: var(--exec-muted);
 		font-size: 0.75rem;
+		font-variant-numeric: tabular-nums;
 	}
 	.triage-comment-text {
 		margin-block-start: 4px;

@@ -3,6 +3,7 @@
 	import Maximize2 from '@lucide/svelte/icons/maximize-2';
 	import Search from '@lucide/svelte/icons/search';
 	import Avatar from '$lib/components/Avatar.svelte';
+	import type { ExternalSessionSummary } from '$lib/proto';
 	import type { CanvasNodeData, OrgCanvasMode } from '../../canvas-layout';
 
 	let {
@@ -10,6 +11,7 @@
 		searchQuery = $bindable(),
 		searchOpen = $bindable(),
 		searchResults,
+		externalSessions,
 		collapsedCount,
 		inspectorOpen,
 		onmode,
@@ -22,6 +24,7 @@
 		searchQuery: string;
 		searchOpen: boolean;
 		searchResults: CanvasNodeData[];
+		externalSessions?: Readonly<Record<string, ExternalSessionSummary>>;
 		collapsedCount: number;
 		inspectorOpen: boolean;
 		onmode: (mode: OrgCanvasMode) => void;
@@ -86,7 +89,11 @@
 				{#each searchResults as hit (hit.id)}
 					<li>
 						<button type="button" onclick={() => onjump(hit.id)} class="org-search-hit">
-							<Avatar name={hit.avatarName} size="sm" />
+							<Avatar
+								name={hit.avatarName}
+								size="sm"
+								remote={hit.employee ? externalSessions?.[hit.employee.id]?.lease_state : undefined}
+							/>
 							<span class="min-w-0 flex-1 truncate">
 								<strong class="block truncate text-xs text-[var(--exec-ink)]">{hit.title}</strong>
 								<span class="block truncate text-[11px] text-[var(--exec-muted)]"

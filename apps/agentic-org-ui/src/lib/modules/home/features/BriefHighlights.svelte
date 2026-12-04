@@ -1,7 +1,7 @@
 <script lang="ts">
 	import AlertTriangle from '@lucide/svelte/icons/alert-triangle';
 	import CheckCircle2 from '@lucide/svelte/icons/check-circle-2';
-	import Sparkles from '@lucide/svelte/icons/sparkles';
+	import Inbox from '@lucide/svelte/icons/inbox';
 	import type { ExecutiveBriefSection } from '$lib/modules/home/model';
 
 	interface Props {
@@ -85,7 +85,7 @@
 					{:else if row.tone === 'warn'}
 						<AlertTriangle class="size-4" />
 					{:else}
-						<Sparkles class="size-4" />
+						<Inbox class="size-4" />
 					{/if}
 				</span>
 				<div class="flex min-w-0 flex-col gap-0.5">
@@ -106,11 +106,9 @@
 		font-weight: 500;
 	}
 	.brief-kicker {
-		font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-		font-size: 0.72rem;
-		font-weight: 700;
-		letter-spacing: 0.1em;
-		text-transform: uppercase;
+		font-size: 0.75rem;
+		line-height: 1rem;
+		font-weight: 500;
 		color: var(--exec-accent-ink);
 	}
 	.brief-kicker.tone-ok {
