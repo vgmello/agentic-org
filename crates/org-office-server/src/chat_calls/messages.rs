@@ -152,6 +152,7 @@ impl ChatService {
     /// ask resolves and its asker wakes with the body. `None` keeps it a plain reply: the target
     /// is no open ask, or the office refuses the body as its answer (a choice question, another
     /// addressee, the asker itself), which `msg reply --answer` handles.
+    /// An explicitly mirrored reply stays a normal threaded message.
     /// shortcut: a retry of an answering reply finds the ask closed and posts the body as a
     /// plain reply; key the answer by the reply's command id if retries show up.
     fn reply_as_answer(
@@ -160,7 +161,7 @@ impl ChatService {
         id: u64,
         params: &org_proto::msg::MsgReplyParams,
     ) -> Option<Response> {
-        if params.body.trim().is_empty() {
+        if params.also_in_channel || params.body.trim().is_empty() {
             return None;
         }
         let open = matches!(

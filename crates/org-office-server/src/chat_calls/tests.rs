@@ -1045,11 +1045,35 @@ fn a_plain_reply_answers_a_free_text_required_ask_and_wakes_the_asker() {
     };
     let ask_id = asked["ask_id"].as_str().unwrap().to_owned();
 
+    let mirrored = Request::new::<org_proto::msg::MsgReply>(
+        312,
+        &org_proto::msg::MsgReplyParams {
+            id: uuidv7(0x46c),
+            to_id: ask_id.clone(),
+            also_in_channel: true,
+            priority: None,
+            subject: None,
+            body: "Working on it".into(),
+            meta: Default::default(),
+            attachment_ids: Vec::new(),
+        },
+    )
+    .unwrap();
+    let posted = fx.shared.answer_for_test(&mirrored, &fx.owner_id, false);
+    assert!(matches!(posted.outcome, Outcome::Result(_)), "{posted:?}");
+    let status = fx
+        .office
+        .inspect_ask_status(&fx.hr_id, &ask_id)
+        .unwrap()
+        .unwrap();
+    assert_ne!(status.status, org_proto::ask::AskStatus::Answered);
+
     let reply = Request::new::<org_proto::msg::MsgReply>(
         311,
         &org_proto::msg::MsgReplyParams {
             id: uuidv7(0x46b),
             to_id: ask_id.clone(),
+            also_in_channel: false,
             priority: None,
             subject: None,
             body: "Relay is done".into(),

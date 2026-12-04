@@ -148,6 +148,11 @@ pub(super) const MSG_REPLY_INPUT: &[Field] = &[
         "Reply priority (default: normal)",
     ),
     Field::optional(
+        "also_in_channel",
+        Type::Boolean,
+        "Mirror a thread reply into the main channel timeline (text replies only)",
+    ),
+    Field::optional(
         "answer",
         Type::String,
         "JSON array of structured question answers (or object) for a structured ask",

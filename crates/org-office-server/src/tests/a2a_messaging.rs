@@ -1785,6 +1785,7 @@ fn chat_reply_enforces_oversize_snooze_clear_offboarded_dm_and_thread_mention_wa
             org_proto::msg::MsgReplyParams {
                 id: hq.mint_id().to_string(),
                 to_id: huge_id,
+                also_in_channel: false,
                 priority: None,
                 subject: None,
                 body: "reply".into(),
@@ -1884,6 +1885,7 @@ fn chat_reply_enforces_oversize_snooze_clear_offboarded_dm_and_thread_mention_wa
             org_proto::msg::MsgReplyParams {
                 id: hq.mint_id().to_string(),
                 to_id: dm_id,
+                also_in_channel: false,
                 priority: None,
                 subject: None,
                 body: "self follow-up".into(),
@@ -2744,6 +2746,7 @@ fn task141_satellite_agent_addresses_owner_by_handle_and_receives_reply() {
         &MsgReplyParams {
             id: hq.mint_id().to_string(),
             to_id: dm_id.clone(),
+            also_in_channel: false,
             subject: None,
             body: "ack from HQ owner".into(),
             priority: None,
