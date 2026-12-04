@@ -1669,4 +1669,132 @@ describe('createHttpChatApi lazy history, 1-RTT parallel fetch, and SWR cache (T
 		generation += 1;
 		expect(api.cachedSnapshot(ORG)).toBeUndefined();
 	});
+
+	it('preserves unjoined open channels when active speculative read hits 403/404 and updates cached read_at from last_read_message_id', async () => {
+		const deniedIds: string[] = [];
+		let generalLastRead = '';
+		const api = createHttpChatApi({
+			http: {
+				read: async (path) => {
+					if (path.endsWith('/channels')) {
+						return ok({
+							channels: [
+								{
+									id: 'c-open',
+									kind: 'channel',
+									name: 'open-room',
+									access: 'open',
+									is_member: false
+								}
+							]
+						});
+					}
+					return ok({
+						conversations: [
+							{
+								id: 'c-general',
+								kind: 'channel',
+								name: 'general',
+								auto_scope: 'general',
+								...(generalLastRead ? { last_read_message_id: generalLastRead } : {})
+							},
+							{ id: 'c-eng', kind: 'channel', name: 'eng' }
+						]
+					});
+				},
+				submit: async (_path, body) => {
+					const conv = (body as { conversation: string }).conversation;
+					if (conv === 'c-open') {
+						return {
+							status: 403,
+							body: { ok: false, error: { code: 'not_in_conversation', message: 'Join first' } }
+						};
+					}
+					return ok({
+						messages: [
+							{
+								id: `m-${conv}`,
+								conversation_id: conv,
+								body: conv,
+								created_at: '2026-12-04T09:00:00Z'
+							}
+						]
+					});
+				}
+			}
+		});
+
+		// Opening unjoined open channel /chat?c=c-open must NOT erase c-open or fire denial withdrawal.
+		const snap = await api.snapshot(
+			ORG,
+			undefined,
+			undefined,
+			(id) => deniedIds.push(id),
+			undefined,
+			{ activeConversationId: 'c-open', historyScope: 'active' }
+		);
+		expect(deniedIds).toEqual([]);
+		expect(snap.state.conversations.map((c) => c.id)).toEqual(['c-general', 'c-eng', 'c-open']);
+
+		// External mark-read on cached c-general updates read_at even while viewing c-eng.
+		generalLastRead = 'm-c-general';
+		const snapEng = await api.snapshot(ORG, undefined, undefined, undefined, undefined, {
+			activeConversationId: 'c-eng',
+			historyScope: 'active'
+		});
+		expect(snapEng.state.read_at['c-general']).toBe('2026-12-04T09:00:00Z');
+	});
+
+	it('listConversations fails closed on mid-flight inventory denial and hides unconfirmed confirmedWithdrawals', async () => {
+		const convDef = Promise.withResolvers<GatewayReply>();
+		let denyAll = false;
+		let readCount = 0;
+		const api = createHttpChatApi({
+			http: {
+				read: (path) => {
+					if (path.endsWith('/channels')) return Promise.resolve(ok({ channels: [] }));
+					readCount++;
+					if (readCount === 1) return convDef.promise;
+					if (denyAll) {
+						return Promise.resolve({
+							status: 403,
+							body: { ok: false, error: { code: 'not_authorized', message: 'Denied' } }
+						});
+					}
+					return Promise.resolve(
+						ok({
+							conversations: [
+								{ id: 'c-1', kind: 'channel', name: 'one' },
+								{ id: 'c-withdrawn', kind: 'channel', name: 'withdrawn' }
+							]
+						})
+					);
+				},
+				submit: async (_path, body) => {
+					const conv = (body as { conversation: string }).conversation;
+					if (conv === 'c-withdrawn') {
+						return {
+							status: 403,
+							body: { ok: false, error: { code: 'not_authorized', message: 'Denied' } }
+						};
+					}
+					return ok({ messages: [{ id: `m-${conv}`, conversation_id: conv, body: conv }] });
+				}
+			}
+		});
+
+		// 1) Mid-flight whole-inventory 403 invalidates the earlier in-flight listConversations call (observed.stale).
+		const staleList = api.listConversations(ORG);
+		denyAll = true;
+		await expect(api.listConversations(ORG)).rejects.toMatchObject({ code: 'not_authorized' });
+		convDef.resolve(ok({ conversations: [{ id: 'c-stale', kind: 'channel', name: 'stale' }] }));
+		await expect(staleList).rejects.toMatchObject({ code: 'unavailable' });
+
+		// 2) A conversation in confirmedWithdrawals is excluded from listConversations until history confirms it.
+		denyAll = false;
+		const snap = await api.snapshot(ORG);
+		expect(snap.state.conversations.map((c) => c.id)).toEqual(['c-1']);
+		const nextListed = await api.listConversations(ORG);
+		expect(nextListed.map((c) => c.id)).toEqual(['c-1']);
+	});
 });

@@ -119,6 +119,9 @@ const gatewayChatApi = createHttpChatApi({
 appSession.onStateChanged?.((state) => {
 	if (state.kind === 'signed-out') gatewayChatApi.clearCache();
 });
+appSession.onSessionEnded?.(() => {
+	gatewayChatApi.clearCache();
+});
 
 export const chatApi: ChatApi = Object.freeze<ChatApi>({
 	snapshot: (

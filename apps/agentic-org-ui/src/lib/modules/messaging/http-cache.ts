@@ -175,7 +175,12 @@ export function mergeAndCollectMessages(
 			);
 		}
 		maxSeq = Math.max(maxSeq, entry.maxSeq);
-		if (!readAt[convId] && entry.readAt) readAt[convId] = entry.readAt;
+		if (!readAt[convId]) {
+			const readMsgId = lastReadByConv.get(convId);
+			const matched = readMsgId ? entry.messages.find((m) => m.id === readMsgId) : undefined;
+			if (matched) readAt[convId] = matched.created_at;
+			else if (entry.readAt) readAt[convId] = entry.readAt;
+		}
 		for (const sender of entry.directory) dirMap.set(sender.id, sender);
 	}
 

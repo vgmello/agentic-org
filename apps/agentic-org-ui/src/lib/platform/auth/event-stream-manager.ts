@@ -1,13 +1,13 @@
 import { EventStreamError, NotDispatchedError } from '../http/errors';
+import { isResumeCursor, mergeFeedCursor } from '../http/event-cursor';
 import type {
 	createEventStreamClient,
 	EventFrame,
 	EventStreamHandle,
 	EventStreamHandlers,
-	Feed,
 	Subscription
 } from '../http/events';
-import { WireDecodeError, type Scope } from '../http/wire';
+import { readScope, WireDecodeError } from '../http/wire';
 import type { SessionRecord } from './session-record';
 
 const INITIAL_BACKOFF_MS = 1_000;
@@ -33,7 +33,8 @@ export interface EventStreamAuthContext {
 	) => Promise<string | undefined>;
 }
 
-type ScopeLike = { kind?: string; instance_id?: string; org_id?: string; office_id?: string };
+type ReadyFrame = Extract<EventFrame, { type: 'ready' }>;
+type ReadySub = ReadyFrame['subscriptions'][number];
 type Entry = {
 	subs: readonly Subscription[];
 	keys: ReadonlySet<string>;
@@ -41,42 +42,30 @@ type Entry = {
 	stopped: boolean;
 };
 
-const keyOf = (s: ScopeLike, feed: string): string =>
-	feed !== 'unknown' && s.kind && s.instance_id
-		? `${s.kind}:${s.instance_id}:${s.org_id ?? ''}:${s.office_id ?? ''}:${feed}`
-		: '';
-
-function pickCursor(
-	scope: Scope,
-	feed: Feed,
-	held: string | undefined,
-	offered: string | undefined
-): [string | undefined, boolean] {
-	if (!offered || held === offered) return [held, false];
-	if (!held) return [offered, false];
-	if (scope.kind === 'organization' && (feed === 'organization' || feed === 'messaging')) {
-		const pre = `${feed === 'organization' ? 'org' : 'msg'}:${scope.org_id}:`;
-		const a = held.startsWith(pre) ? held.slice(pre.length).split(':') : [];
-		const b = offered.startsWith(pre) ? offered.slice(pre.length).split(':') : [];
-		const a1 = Number(a[1]);
-		const b1 = Number(b[1]);
-		if (
-			a.length !== 2 ||
-			b.length !== 2 ||
-			!a[0] ||
-			!b[0] ||
-			!Number.isSafeInteger(a1) ||
-			!Number.isSafeInteger(b1) ||
-			(feed === 'messaging' && a[0] !== b[0])
-		) {
-			return [undefined, true];
-		}
-		const a0 = feed === 'organization' ? Number(a[0]) : 0;
-		const b0 = feed === 'organization' ? Number(b[0]) : 0;
-		if (!Number.isSafeInteger(a0) || !Number.isSafeInteger(b0)) return [undefined, true];
-		if (b0 < a0 || (b0 === a0 && b1 < a1)) return [offered, true];
+function keyOf(scope: unknown, feed: string): string {
+	if (feed === 'unknown') return '';
+	try {
+		return `${JSON.stringify(readScope(scope))}:${feed}`;
+	} catch {
+		return '';
 	}
-	return [held, false];
+}
+
+function recordValidatedCursor(
+	cursors: Map<string, string>,
+	scope: unknown,
+	feed: string,
+	cursor: string
+): void {
+	if (feed === 'unknown' || !cursor) return;
+	try {
+		const known = readScope(scope);
+		if (isResumeCursor(known, feed, cursor)) {
+			cursors.set(`${JSON.stringify(known)}:${feed}`, cursor);
+		}
+	} catch {
+		// Ignore unsupported scopes.
+	}
 }
 
 function routeFrame(entry: Entry, frame: EventFrame): EventFrame | undefined {
@@ -90,10 +79,25 @@ function routeFrame(entry: Entry, frame: EventFrame): EventFrame | undefined {
 	return frame;
 }
 
+async function deliverToEntry(entry: Entry, frame: EventFrame): Promise<void> {
+	if (entry.stopped) return;
+	try {
+		await entry.handlers.onFrame?.(frame);
+		if (entry.stopped) return;
+		const method = HANDLERS[frame.type];
+		await (entry.handlers[method] as ((f: EventFrame) => void | Promise<void>) | undefined)?.(
+			frame
+		);
+	} catch {
+		// Isolate subscriber callback errors so one listener cannot tear down the shared socket.
+	}
+}
+
 /**
  * Multiplexes all active SSE subscriptions for a session controller onto ONE shared
  * `/api/v1/events/stream` socket per tab so HTTP/1.1's 6-connection limit is never starved.
- * Preserves per-feed resume cursors (earliest across overlapping subscribers), reconnects with
+ * Preserves per-feed resume cursors (earliest across overlapping subscribers), delivers scoped
+ * `ready` to late subscribers joining already-ready feeds, reconnects transient drops with
  * backoff, and aborts cleanly on sign-out, session end, or dispose.
  */
 export function createEventStreamManager(
@@ -104,12 +108,14 @@ export function createEventStreamManager(
 ) {
 	const subscribers = new Set<Entry>();
 	const cursors = new Map<string, string>();
+	const readyByKey = new Map<string, ReadySub>();
 	let activeKeys = new Set<string>();
 	let activeSubs: Subscription[] = [];
 	let handle: EventStreamHandle | undefined;
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	let attempt = 0;
 	let connSeq = 0;
+	let terminalEnded = false;
 
 	const clearTimer = () => {
 		if (timer !== undefined) {
@@ -118,9 +124,12 @@ export function createEventStreamManager(
 		}
 	};
 
-	const captureCursors = (current: EventStreamHandle | undefined) => {
+	const captureCursors = (
+		current: EventStreamHandle | undefined,
+		subs: readonly Subscription[]
+	) => {
 		if (!current) return;
-		for (const s of activeSubs) {
+		for (const s of subs) {
 			const next = current.cursor(s.scope, s.feed);
 			const k = next ? keyOf(s.scope, s.feed) : '';
 			if (k && next) cursors.set(k, next);
@@ -146,20 +155,23 @@ export function createEventStreamManager(
 		return [[...byKey.values()], new Set(byKey.keys())];
 	};
 
-	const closeCurrent = () => {
+	const closeCurrent = (capture: boolean) => {
 		const prev = handle;
-		captureCursors(prev);
+		const prevSubs = activeSubs;
+		if (capture) captureCursors(prev, prevSubs);
 		connSeq++;
 		handle = undefined;
 		activeKeys = new Set();
 		activeSubs = [];
+		readyByKey.clear();
 		prev?.close();
 	};
 
 	const resetAll = () => {
 		clearTimer();
 		attempt = 0;
-		closeCurrent();
+		terminalEnded = false;
+		closeCurrent(false);
 		cursors.clear();
 	};
 
@@ -193,33 +205,6 @@ export function createEventStreamManager(
 		queueReconnect(false);
 	};
 
-	const onFrame = async (frame: EventFrame) => {
-		if (frame.type === 'ready') {
-			attempt = 0;
-			for (const s of frame.subscriptions) {
-				const k = s.cursor ? keyOf(s.scope, s.feed) : '';
-				if (k) cursors.set(k, s.cursor);
-			}
-		} else if (frame.type === 'change') {
-			const k = frame.cursor ? keyOf(frame.scope, frame.feed) : '';
-			if (k) cursors.set(k, frame.cursor);
-		}
-		const method = HANDLERS[frame.type];
-		for (const entry of [...subscribers]) {
-			if (entry.stopped) continue;
-			const delivered = routeFrame(entry, frame);
-			if (!delivered) continue;
-			try {
-				await entry.handlers.onFrame?.(delivered);
-				await (entry.handlers[method] as ((f: EventFrame) => void | Promise<void>) | undefined)?.(
-					delivered
-				);
-			} catch {
-				// Isolate subscriber callback errors so one listener cannot tear down the shared socket.
-			}
-		}
-	};
-
 	const connect = () => {
 		if (!eventStream || !subscribers.size || auth.isDisposed() || !auth.isSignedIn()) return;
 		const expected = auth.currentRecord();
@@ -230,6 +215,28 @@ export function createEventStreamManager(
 		const seq = ++connSeq;
 		activeSubs = list;
 		activeKeys = keys;
+		readyByKey.clear();
+
+		const onFrame = async (frame: EventFrame) => {
+			if (seq !== connSeq) return;
+			if (frame.type === 'ready') {
+				attempt = 0;
+				for (const s of frame.subscriptions) {
+					const k = keyOf(s.scope, s.feed);
+					if (k) readyByKey.set(k, s);
+					recordValidatedCursor(cursors, s.scope, s.feed, s.cursor);
+				}
+			} else if (frame.type === 'change') {
+				recordValidatedCursor(cursors, frame.scope, frame.feed, frame.cursor);
+			}
+			for (const entry of [...subscribers]) {
+				if (seq !== connSeq) return;
+				if (entry.stopped) continue;
+				const delivered = routeFrame(entry, frame);
+				if (delivered) await deliverToEntry(entry, delivered);
+			}
+		};
+
 		try {
 			const next = eventStream.open({
 				subscriptions: list,
@@ -239,27 +246,31 @@ export function createEventStreamManager(
 			handle = next;
 			void next.closed
 				.then((result) => {
-					captureCursors(next);
+					if (seq !== connSeq) return;
+					captureCursors(next, list);
 					if (handle === next) handle = undefined;
-					if (
-						seq !== connSeq ||
-						!subscribers.size ||
-						result.reason === 'session_ended' ||
-						result.reason === 'aborted'
-					) {
+					readyByKey.clear();
+					if (result.reason === 'session_ended') {
+						terminalEnded = true;
+						return;
+					}
+					if (!subscribers.size || result.reason === 'aborted') {
 						return;
 					}
 					queueReconnect(false);
 				})
 				.catch((error: unknown) => {
-					captureCursors(next);
+					if (seq !== connSeq) return;
+					captureCursors(next, list);
 					if (handle === next) handle = undefined;
+					readyByKey.clear();
 					void handleFailure(error, expected, seq);
 				});
 		} catch {
 			handle = undefined;
 			activeKeys = new Set();
 			activeSubs = [];
+			readyByKey.clear();
 			queueReconnect(false);
 		}
 	};
@@ -273,28 +284,45 @@ export function createEventStreamManager(
 		}
 		if (!auth.currentRecord() && auth.authEnabled()) return () => {};
 
+		terminalEnded = false;
+		// Capture live handle cursors BEFORE merging/rewinding so closeCurrent never clobbers a rewind.
+		if (handle) captureCursors(handle, activeSubs);
+
 		const keys = new Set<string>();
 		let needsReopen = !handle;
+		const hadOpenHandle = Boolean(handle);
 		for (const s of subscriptions) {
 			const k = keyOf(s.scope, s.feed);
 			if (!k) continue;
 			keys.add(k);
-			if (!activeKeys.has(k)) needsReopen = true;
-			const [cursor, rewind] = pickCursor(
-				s.scope,
-				s.feed,
-				handle?.cursor(s.scope, s.feed) ?? cursors.get(k),
-				s.cursor
-			);
-			if (cursor !== undefined) cursors.set(k, cursor);
-			else if (rewind) cursors.delete(k);
-			if (rewind) needsReopen = true;
+			const feedOpen = hadOpenHandle && activeKeys.has(k);
+			if (!feedOpen) needsReopen = true;
+			const merged = mergeFeedCursor(s.scope, s.feed, cursors.get(k), s.cursor, feedOpen);
+			if (merged.cursor !== undefined) cursors.set(k, merged.cursor);
+			else if (merged.rewind) cursors.delete(k);
+			if (merged.rewind) needsReopen = true;
 		}
 		const entry: Entry = { subs: [...subscriptions], keys, handlers, stopped: false };
 		subscribers.add(entry);
-		if (needsReopen && timer === undefined) {
-			if (handle) closeCurrent();
-			connect();
+
+		if (needsReopen) {
+			if (timer === undefined) {
+				if (handle) closeCurrent(false);
+				connect();
+			}
+		} else if (entry.handlers.onReady || entry.handlers.onFrame) {
+			const matchingReady: ReadySub[] = [];
+			for (const k of entry.keys) {
+				const readySub = readyByKey.get(k);
+				if (readySub) matchingReady.push(readySub);
+			}
+			if (matchingReady.length === entry.keys.size && matchingReady.length > 0) {
+				const seq = connSeq;
+				queueMicrotask(() => {
+					if (entry.stopped || seq !== connSeq || auth.isDisposed() || !auth.isSignedIn()) return;
+					void deliverToEntry(entry, { type: 'ready', subscriptions: matchingReady });
+				});
+			}
 		}
 
 		return () => {
@@ -304,12 +332,13 @@ export function createEventStreamManager(
 			if (!subscribers.size) return resetAll();
 			const [, remaining] = mergedSubs();
 			const dropped = [...activeKeys].filter((k) => !remaining.has(k));
-			if (dropped.length && handle) {
-				closeCurrent();
-				for (const k of dropped) cursors.delete(k);
-				connect();
-			} else {
-				for (const k of dropped) cursors.delete(k);
+			if (dropped.length) {
+				if (handle) closeCurrent(true);
+				for (const k of dropped) {
+					cursors.delete(k);
+					readyByKey.delete(k);
+				}
+				if (!terminalEnded && timer === undefined) connect();
 			}
 		};
 	}

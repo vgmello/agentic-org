@@ -18,6 +18,7 @@ import {
 	readChatListings,
 	readConversationHistory,
 	readConversationInventory,
+	resolveTargetHistory,
 	selectHistoryTargets,
 	speculativeHistoryIds,
 	type HistoryReadOutcome
@@ -202,7 +203,8 @@ export function createHttpChatApi({
 					linkedThread,
 					signal,
 					ensureActive,
-					denyMessageRead
+					undefined,
+					true
 				)
 			);
 		}
@@ -252,18 +254,17 @@ export function createHttpChatApi({
 		const failed = new Map<string, string>();
 		let failure: unknown;
 		const outcomes = await Promise.all(
-			targetIds.map(
-				(convId) =>
-					speculativeMap.get(convId) ??
-					readConversationHistory(
-						http,
-						messagePath,
-						convId,
-						linkedThread,
-						signal,
-						ensureActive,
-						denyMessageRead
-					)
+			targetIds.map((convId) =>
+				resolveTargetHistory({
+					http,
+					messagePath,
+					convId,
+					speculative: speculativeMap.get(convId),
+					linkedThread,
+					signal,
+					ensureActive,
+					onDenied: denyMessageRead
+				})
 			)
 		);
 		ensureCurrent();
@@ -388,11 +389,7 @@ export function createHttpChatApi({
 		},
 
 		clearCache() {
-			for (const cache of scope.caches.values()) {
-				cache.messagesByConv.clear();
-				cache.lastSnapshot = undefined;
-				cache.lastActiveConversationId = undefined;
-			}
+			scope.caches.clear();
 			scope.activeOrgId = undefined;
 		},
 

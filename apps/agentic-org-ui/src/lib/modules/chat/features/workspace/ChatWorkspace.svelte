@@ -267,7 +267,7 @@
 		const search = page.url.search;
 		const pending = location.pending;
 		untrack(() => {
-			if (location.routeChanged(search, pending)) void load();
+			if (location.routeChanged(search, pending) && (!pending || linkedTargetPending)) void load();
 		});
 	});
 
@@ -296,8 +296,10 @@
 	}
 
 	const openMessage = (m: ChatMessage) => {
+		const prev = view;
 		location.open({ conversation: m.conversation_id, message: m.id }, false);
 		location.write(m.id);
+		if (chatViewChanged(prev, view) && started) void load();
 	};
 
 	const removePending = (key: number) => (pending = pending.filter((x) => x.key !== key));

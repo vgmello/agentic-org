@@ -9,7 +9,21 @@ import {
 	safeRead
 } from './http-dispatch';
 import { isLinkedAnchor, isLinkedRoot, linkedThreadMessages } from './http-linked-thread';
-import type { ChatSnapshot, Conversation } from './types';
+import type { ChatRefusal, ChatSnapshot, Conversation } from './types';
+
+export interface HistoryReadOutcome {
+	convId: string;
+	items: unknown[];
+	historyAuthorized: boolean;
+	denied: boolean;
+	error?: unknown;
+	errorMessage?: string;
+	linkedThreadError?: ChatSnapshot['linkedThreadError'];
+}
+
+function readError(err: unknown, fallback: string): string {
+	return asStr(asRec(err)?.message) || fallback;
+}
 
 export function readChatListings(
 	http: GatewayHttpTransport,
@@ -53,6 +67,13 @@ export async function readConversationInventory(params: {
 	const listedIds = conversationListingIds(convRes);
 	const { conversations } = mergeConversations(convRes, chanRes);
 	const observed = cache.fence.observeListing(ticket, [...listedIds], []);
+	if (observed.stale || !cache.fence.isFresh(ticket.seq)) {
+		throw {
+			source: 'api',
+			code: 'unavailable',
+			message: 'Conversations could not be loaded.'
+		} satisfies ChatRefusal;
+	}
 	for (const id of observed.fenced) {
 		denied.add(id);
 		forget(id);
@@ -67,24 +88,18 @@ export async function readConversationInventory(params: {
 		denied.add(id);
 		forget(id);
 	}
+	for (const id of cache.fence.pendingWithdrawals(listedIds)) {
+		denied.add(id);
+		forget(id);
+	}
 	return conversations.filter(({ id }) => !denied.has(id));
 }
 
-export interface HistoryReadOutcome {
-	convId: string;
-	items: unknown[];
-	historyAuthorized: boolean;
-	denied: boolean;
-	error?: unknown;
-	errorMessage?: string;
-	linkedThreadError?: ChatSnapshot['linkedThreadError'];
-}
-
-function readError(err: unknown, fallback: string): string {
-	return asStr(asRec(err)?.message) || fallback;
-}
-
-/** Picks speculative conversation IDs to launch in parallel with `/conversations` and `/channels` (1 RTT). */
+/**
+ * Picks speculative conversation IDs to launch in parallel with `/conversations` and `/channels` (1 RTT).
+ * Skips any conversation already known from the retained snapshot to be unjoined so browsing
+ * an open/invite channel never fires a speculative `POST /messages/list`.
+ */
 export function speculativeHistoryIds(
 	fullScope: boolean,
 	options: ChatSnapshotOptions | undefined,
@@ -92,22 +107,40 @@ export function speculativeHistoryIds(
 	cache: CacheState
 ): string[] {
 	if (fullScope) return [];
+	const knownUnjoined = (id: string) => {
+		const snap = cache.lastSnapshot;
+		if (!snap?.listedConversationIds) return false;
+		return (
+			snap.state.conversations.some((c) => c.id === id) && !snap.listedConversationIds.includes(id)
+		);
+	};
 	const ids: string[] = [];
 	const primary =
 		options?.activeConversationId ??
 		linkedThread?.conversationId ??
 		cache.lastActiveConversationId ??
 		(cache.lastSnapshot
-			? pickDefaultConversationId(cache.lastSnapshot.state.conversations)
+			? pickDefaultConversationId(
+					cache.lastSnapshot.state.conversations,
+					cache.lastSnapshot.listedConversationIds
+				)
 			: undefined);
-	if (primary) ids.push(primary);
-	if (linkedThread?.conversationId && !ids.includes(linkedThread.conversationId)) {
+	if (primary && !knownUnjoined(primary)) ids.push(primary);
+	if (
+		linkedThread?.conversationId &&
+		!ids.includes(linkedThread.conversationId) &&
+		!knownUnjoined(linkedThread.conversationId)
+	) {
 		ids.push(linkedThread.conversationId);
 	}
 	return ids;
 }
 
-/** Picks authoritative conversation IDs to include in this snapshot after `/conversations` settles. */
+/**
+ * Picks authoritative conversation IDs to include in this snapshot after `/conversations` settles.
+ * Also includes any previously withdrawn conversation re-listed by the server so confirmed
+ * history can restore access even in `historyScope: 'active'`.
+ */
 export function selectHistoryTargets(
 	fullScope: boolean,
 	options: ChatSnapshotOptions | undefined,
@@ -137,10 +170,13 @@ export function selectHistoryTargets(
 	) {
 		targets.push(linkedThread.conversationId);
 	}
+	for (const id of cache.fence.pendingWithdrawals(allowedJoined)) {
+		if (!targets.includes(id)) targets.push(id);
+	}
 	return targets;
 }
 
-/** Reads one conversation's recent history (plus linked thread pages when needed) without rejecting. */
+/** Reads one conversation's recent history (plus linked thread pages when non-speculative) without rejecting. */
 export async function readConversationHistory(
 	http: GatewayHttpTransport,
 	messagePath: string,
@@ -148,7 +184,8 @@ export async function readConversationHistory(
 	linkedThread: LinkedChatThread | undefined,
 	signal: AbortSignal | undefined,
 	ensureActive: () => void,
-	onDenied: (id: string) => void
+	onDenied?: (id: string) => void,
+	speculative = false
 ): Promise<HistoryReadOutcome> {
 	let items: unknown[] = [];
 	let historyAuthorized = false;
@@ -170,13 +207,14 @@ export async function readConversationHistory(
 			historyAuthorized = true;
 		} else {
 			denied = true;
-			onDenied(convId);
+			if (!speculative) onDenied?.(convId);
 		}
 	} catch (err) {
 		error = err;
 		errorMessage = readError(err, 'Messages could not be loaded.');
 	}
 	if (
+		!speculative &&
 		linkedThread?.conversationId === convId &&
 		!denied &&
 		(!items.some((message) => isLinkedRoot(message, linkedThread)) ||
@@ -192,7 +230,7 @@ export async function readConversationHistory(
 			);
 			if (extra === undefined) {
 				denied = true;
-				onDenied(convId);
+				onDenied?.(convId);
 			} else {
 				ensureActive();
 				historyAuthorized = true;
@@ -207,4 +245,87 @@ export async function readConversationHistory(
 		}
 	}
 	return { convId, items, historyAuthorized, denied, error, errorMessage, linkedThreadError };
+}
+
+/** Supplements a confirmed speculative outcome with missing linked-thread pages when needed. */
+export async function completeLinkedThreadHistory(
+	http: GatewayHttpTransport,
+	messagePath: string,
+	outcome: HistoryReadOutcome,
+	linkedThread: LinkedChatThread | undefined,
+	signal: AbortSignal | undefined,
+	ensureActive: () => void,
+	onDenied: (id: string) => void
+): Promise<HistoryReadOutcome> {
+	if (
+		outcome.denied ||
+		linkedThread?.conversationId !== outcome.convId ||
+		(outcome.items.some((message) => isLinkedRoot(message, linkedThread)) &&
+			(!linkedThread.messageId ||
+				outcome.items.some((message) => isLinkedAnchor(message, linkedThread))))
+	) {
+		return outcome;
+	}
+	try {
+		const extra = await linkedThreadMessages(http, messagePath, linkedThread, ensureActive, signal);
+		if (extra === undefined) {
+			onDenied(outcome.convId);
+			return { ...outcome, denied: true };
+		}
+		ensureActive();
+		const seen = new Set(outcome.items.map((message) => asRec(message)?.id));
+		return {
+			...outcome,
+			historyAuthorized: true,
+			items: [...extra.filter((message) => !seen.has(asRec(message)?.id)), ...outcome.items]
+		};
+	} catch (err) {
+		return {
+			...outcome,
+			linkedThreadError: {
+				...linkedThread,
+				message: readError(err, 'The linked thread could not be loaded.')
+			}
+		};
+	}
+}
+
+/** Resolves history for one confirmed-joined `convId`, reusing any speculative in-flight read safely. */
+export async function resolveTargetHistory(params: {
+	http: GatewayHttpTransport;
+	messagePath: string;
+	convId: string;
+	speculative: Promise<HistoryReadOutcome> | undefined;
+	linkedThread: LinkedChatThread | undefined;
+	signal: AbortSignal | undefined;
+	ensureActive: () => void;
+	onDenied: (id: string) => void;
+}): Promise<HistoryReadOutcome> {
+	const { http, messagePath, convId, speculative, linkedThread, signal, ensureActive, onDenied } =
+		params;
+	if (speculative) {
+		const raw = await speculative;
+		if (raw.denied) {
+			onDenied(convId);
+			return raw;
+		}
+		return completeLinkedThreadHistory(
+			http,
+			messagePath,
+			raw,
+			linkedThread,
+			signal,
+			ensureActive,
+			onDenied
+		);
+	}
+	return readConversationHistory(
+		http,
+		messagePath,
+		convId,
+		linkedThread,
+		signal,
+		ensureActive,
+		onDenied
+	);
 }
