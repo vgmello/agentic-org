@@ -80,6 +80,7 @@ impl Source for OrgSource {
                     context: None,
                     recommendation: None,
                     options: None,
+                    questions: None,
                     created_at_ms: None,
                     expires_at_ms: None,
                     state: InboxState::Open,

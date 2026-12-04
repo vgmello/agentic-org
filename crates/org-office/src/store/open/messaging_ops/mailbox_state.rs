@@ -203,6 +203,24 @@ fn run_local_state_op<E: OfficeEngine>(
         if enforce_expiry_guard {
             check_snooze_expiry_guard(&msg, inp)?;
         }
+        if inp.state == MessageLifecycleState::Done
+            && st.state != MessageLifecycleState::Done
+            && crate::messaging::ask_card::parse_ask_card(&msg).is_some_and(|card| {
+                card.required
+                    && !card
+                        .inbox_cutoff_ms(&msg.created_at)
+                        .zip(crate::time::parse_rfc3339_ms(&inp.now_utc))
+                        .is_some_and(|(cutoff, now)| now >= cutoff)
+            })
+        {
+            return Err(Refusal::rejected(
+                serde_json::to_vec(&ApiError::new(
+                    ErrorCode::Conflict,
+                    "required ask cannot be dismissed before its timeout",
+                ))
+                .unwrap(),
+            ));
+        }
         let mutated = apply_local_transition(&mut st, inp)?;
         let mut change = Change::new(Ack::Committed);
         if mutated {
