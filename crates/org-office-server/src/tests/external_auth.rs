@@ -273,10 +273,10 @@ fn directory_and_presence_expose_only_the_public_external_lease_summary() {
         "expiring"
     );
     assert!(renewed["active"].as_bool().unwrap());
-    // Model a pause committed before the lease-revocation hook runs.
+    // The normal lifecycle RPC must publish the lease removal without explicit revoke.
     use org_proto::hiring::{AgentSetStatus, AgentSetStatusParams};
-    let pause = Request::new::<AgentSetStatus>(
-        7,
+    ok_value(grant_call::<AgentSetStatus>(
+        &w,
         &AgentSetStatusParams {
             command_id: w.office.mint_id().to_string(),
             member_id: w.ada.clone(),
@@ -285,22 +285,7 @@ fn directory_and_presence_expose_only_the_public_external_lease_summary() {
                 .unwrap(),
             paused: true,
         },
-    )
-    .unwrap();
-    ok_value(
-        w.office
-            .dispatch_hiring_rpc(Some(&w.owner), &pause)
-            .unwrap(),
-    );
-    let revoked = ok_value(grant_call::<MemberExternalRevoke>(
-        &w,
-        &MemberExternalRevokeParams {
-            command_id: None,
-            employee_id: w.ada.clone(),
-            session_id: None,
-        },
     ));
-    assert_eq!(revoked["revoked"], true);
     let after_revoke = card(&ok_value(grant_call::<Who>(&w, &params)), &w.ada);
     assert_eq!(after_revoke["session_mode"], "office_managed");
     assert_eq!(after_revoke["presence"], "paused");
@@ -318,6 +303,7 @@ fn directory_and_presence_expose_only_the_public_external_lease_summary() {
         .as_array()
         .unwrap()
         .iter()
+        .rev()
         .find(|e| e["member_id"] == w.ada)
         .unwrap();
     assert_eq!(changed["session_mode"], "office_managed");

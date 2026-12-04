@@ -194,6 +194,7 @@ pub(crate) fn build_session_hooks(
     office: &Arc<Office>,
     session_manager: &Arc<org_office_sessions::SessionManager>,
     hq_fed_slot: &HqFederationSlot,
+    live: &Arc<crate::live::LiveEvents>,
 ) -> SessionHooks {
     SessionHooks {
         sessions: {
@@ -218,10 +219,12 @@ pub(crate) fn build_session_hooks(
         },
         on_agent_stop: {
             let sessions = Arc::clone(session_manager);
+            let auth = ExternalAuth(Arc::clone(&sessions), Arc::clone(office), Arc::clone(live));
             Box::new(move |employee_id, reason| {
                 // Pausing or offboarding ends both leases: the managed run and any external one.
                 sessions.revoke_external_lease(employee_id, reason);
                 let _ = sessions.stop_session(employee_id, reason);
+                auth.publish_presence(employee_id);
             })
         },
     }

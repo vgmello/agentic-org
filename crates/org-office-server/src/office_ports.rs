@@ -460,7 +460,7 @@ pub(crate) fn build_office_ports(
     hq_fed_slot: HqFederationSlot,
     sync_wake: Arc<dyn Fn() + Send + Sync>,
 ) -> serve::OfficePorts {
-    let session_hooks = build_session_hooks(&office, &session_manager, &hq_fed_slot);
+    let session_hooks = build_session_hooks(&office, &session_manager, &hq_fed_slot, &live);
     live::follow_session_approvals(&live, &session_manager);
     // An upload the Chief of Staff stages names the member her run acts for, and binds only
     // for that member (`TASK-240`). Weak: the session manager already holds the office.
