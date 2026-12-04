@@ -628,6 +628,12 @@ where
     if answers.is_empty() {
         return Err(refusal(ErrorCode::Conflict, "ask has no defaults"));
     }
+    let answers = validate_answer_set(&card, answers).map_err(|_| {
+        refusal(
+            ErrorCode::Conflict,
+            "ask defaults cannot answer all mandatory questions",
+        )
+    })?;
     let answer = AskAnswerRecord {
         by: "default".to_owned(),
         at: now_utc.to_owned(),
