@@ -4,6 +4,7 @@ import { chatApi as reexportedChatApi } from '$lib/modules/chat/api';
 import { createJsonHttp } from '$lib/platform/http/json-http';
 import { createSessionJsonRequests } from '$lib/platform/auth/session-http-helpers';
 import { chatApi as messagingChatApi } from './api';
+import { ConversationAccessFence } from './conversation-access-fence';
 import { createHttpChatApi } from './http-api';
 
 const ORG = '0193a5c0-0000-7000-8000-000000000001';
@@ -1385,5 +1386,41 @@ describe('createHttpChatApi denial fences across restarts', () => {
 		expect(snapB.state.messages.map((m) => m.id)).toEqual(['m-y']);
 		for (const p of pending.slice(4)) p.d.resolve(p.conv === 'x' ? denied : page(p.conv));
 		await a.catch(() => undefined);
+	});
+
+	it('delegates snapshot supersession, denial blocking, and restore to the shared ConversationAccessFence', async () => {
+		const observeSpy = vi.spyOn(ConversationAccessFence.prototype, 'observeListing');
+		const denySpy = vi.spyOn(ConversationAccessFence.prototype, 'denyConversation');
+		const reconcileSpy = vi.spyOn(ConversationAccessFence.prototype, 'reconcileAuthorized');
+		const ok = (result: unknown): GatewayReply => ({ status: 200, body: { ok: true, result } });
+
+		try {
+			let denyX = false;
+			const api = createHttpChatApi({
+				http: {
+					read: async (path) =>
+						path.endsWith('/conversations')
+							? ok({ conversations: [{ id: 'x' }, { id: 'y' }] })
+							: ok({ channels: [] }),
+					submit: async (_path, body) => {
+						const { conversation } = body as { conversation: string };
+						if (denyX && conversation === 'x') return { status: 403, body: {} };
+						return ok({ messages: [{ id: `m-${conversation}`, conversation_id: conversation }] });
+					}
+				}
+			});
+
+			await api.snapshot(ORG);
+			denyX = true;
+			await api.snapshot(ORG);
+
+			expect(observeSpy).toHaveBeenCalledTimes(2);
+			expect(reconcileSpy).toHaveBeenCalledTimes(2);
+			expect(denySpy).toHaveBeenCalledExactlyOnceWith('x');
+		} finally {
+			observeSpy.mockRestore();
+			denySpy.mockRestore();
+			reconcileSpy.mockRestore();
+		}
 	});
 });

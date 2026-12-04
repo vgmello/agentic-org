@@ -469,4 +469,58 @@ describe('createChatSnapshotLoader', () => {
 		loader.dispose();
 		expect(stops[1]).toHaveBeenCalledOnce();
 	});
+
+	it('re-subscribes to conversation denials after an in-place re-login in the same organization', async () => {
+		let generation = 1;
+		let sessionChanged: (() => void) | undefined;
+		let denySelected = false;
+		const ok = (result: unknown) => ({ status: 200, body: { result } });
+		const api = createHttpChatApi({
+			sessionGeneration: () => generation,
+			http: {
+				read: async (path) =>
+					path.endsWith('/conversations')
+						? ok({ conversations: [{ id: 'selected' }, { id: 'other' }] })
+						: ok({ channels: [] }),
+				submit: async (_path, body) => {
+					const { conversation } = body as { conversation: string };
+					if (denySelected && conversation === 'selected') return { status: 403, body: {} };
+					return ok({ messages: [{ id: `m-${conversation}`, conversation_id: conversation }] });
+				}
+			}
+		});
+		let current: ChatSnapshot | undefined;
+		const onConversationDenied = vi.fn((id: string) => {
+			if (current) current = removeChatConversation(current, id);
+		});
+		const loader = createChatSnapshotLoader({
+			chatApi: api,
+			getOrganizationId: () => 'org-1',
+			getSessionGeneration: () => generation,
+			onSessionChanged: (listener) => {
+				sessionChanged = listener;
+				return () => {
+					sessionChanged = undefined;
+				};
+			},
+			getSnapshot: () => current,
+			onConversationDenied,
+			onSnapshot: (snap) => (current = snap),
+			onError: vi.fn()
+		});
+
+		await expect(loader.load()).resolves.toBe('ok');
+		expect(current?.state.conversations.map(({ id }) => id)).toEqual(['selected', 'other']);
+
+		// In-place re-login advances sessionGeneration while Chat remains mounted on the same org.
+		generation++;
+		sessionChanged?.();
+
+		// A withdrawal discovered elsewhere in the new session must reach the open Chat immediately.
+		denySelected = true;
+		await api.status('org-1', 'unrelated-change');
+		expect(onConversationDenied).toHaveBeenCalledExactlyOnceWith('selected');
+		expect(current?.state.conversations.map(({ id }) => id)).toEqual(['other']);
+		loader.dispose();
+	});
 });

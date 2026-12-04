@@ -762,6 +762,7 @@
 			"src/lib/modules/organization/agents*",
 			"src/lib/modules/organization/reporting*",
 			"src/lib/modules/messaging/drafts/**",
+			"src/lib/modules/messaging/{conversation-access-fence,http-wire,http-wire-attachments,types}.ts",
 			"src/lib/nav.ts",
 			"src/lib/page-title.ts",
 			"src/lib/format.ts",

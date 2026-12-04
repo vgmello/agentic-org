@@ -1,4 +1,5 @@
 import type { ChatSnapshot, LinkedChatThread } from '$lib/modules/messaging';
+import { appSession } from '$lib/platform/auth/app-session.svelte';
 import type { FeedPositions } from '$lib/platform/http/event-cursor';
 import { toAppError } from '$lib/proto';
 import type { ChatApi } from '../../api';
@@ -29,6 +30,10 @@ export function createChatSnapshotLoader(opts: {
 	onConversationDenied?: (id: string) => void;
 	onError: (message: string) => void;
 	onCheckingLinkedThread?: (checking: boolean) => void;
+	/** Monotonic auth session generation so in-place re-login re-subscribes to conversation denials. */
+	getSessionGeneration?: () => number;
+	/** Notifies when auth session state changes so an open Chat re-subscribes immediately after re-login. */
+	onSessionChanged?: (listener: () => void) => () => void;
 	debounceMs?: number;
 }): ChatSnapshotLoader {
 	let destroyed = false;
@@ -36,10 +41,18 @@ export function createChatSnapshotLoader(opts: {
 	let snapshotOrg: string | undefined;
 	let debounceTimer: ReturnType<typeof setTimeout> | undefined;
 	let activeAbort: AbortController | undefined;
-	let denialSubscription: { orgId: string; stop: () => void } | undefined;
+	let denialSubscription: { orgId: string; generation: number; stop: () => void } | undefined;
 	let activeDenials: Set<string> | undefined;
 	let live: { orgId: string; stop: () => void } | undefined;
 	const watching = new AbortController();
+	const currentSessionGeneration = () =>
+		opts.getSessionGeneration ? opts.getSessionGeneration() : appSession.sessionGeneration;
+	const subscribeSessionChanges =
+		opts.onSessionChanged ?? ((listener) => appSession.onStateChanged(() => listener()));
+	const stopSessionWatch = subscribeSessionChanges(() => {
+		if (destroyed || !denialSubscription) return;
+		subscribeConversationDenials(opts.getOrganizationId());
+	});
 	// Some changes publish no stream frame (read state, mute, channel membership); a return to the tab catches them.
 	globalThis.document?.addEventListener(
 		'visibilitychange',
@@ -59,12 +72,19 @@ export function createChatSnapshotLoader(opts: {
 	}
 
 	function subscribeConversationDenials(orgId: string) {
-		if (denialSubscription?.orgId === orgId) return;
+		const generation = currentSessionGeneration();
+		if (denialSubscription?.orgId === orgId && denialSubscription.generation === generation) return;
 		denialSubscription?.stop();
 		const stop = opts.chatApi.subscribeConversationDenials?.(orgId, (id) => {
-			if (!destroyed && orgId === opts.getOrganizationId()) withdraw(id);
+			if (
+				!destroyed &&
+				orgId === opts.getOrganizationId() &&
+				generation === currentSessionGeneration()
+			) {
+				withdraw(id);
+			}
 		});
-		denialSubscription = stop ? { orgId, stop } : undefined;
+		denialSubscription = stop ? { orgId, generation, stop } : undefined;
 	}
 
 	async function load(): Promise<ChatLoadResult> {
@@ -174,6 +194,7 @@ export function createChatSnapshotLoader(opts: {
 		destroyed = true;
 		loadGen++;
 		watching.abort();
+		stopSessionWatch?.();
 		activeAbort?.abort();
 		activeAbort = undefined;
 		activeDenials = undefined;
