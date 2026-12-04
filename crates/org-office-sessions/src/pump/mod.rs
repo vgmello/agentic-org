@@ -36,7 +36,9 @@ mod turn;
 use activity::settle_activity_idle;
 pub use approval::is_allow_always_eligible;
 use approval::{begin_pump_teardown, check_and_handle_stall, persist_turn_update};
-pub(crate) use approval::{finalize_child, remove_pending_approval_locked, PendingApprovalEntry};
+pub(crate) use approval::{
+    finalize_child, remove_pending_approval_locked, safe_preview, PendingApprovalEntry,
+};
 use commands::{
     drain_commands, enqueue_background_wakes, mark_active_permit_release_pending,
     release_active_permit,

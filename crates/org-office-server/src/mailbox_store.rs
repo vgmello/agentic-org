@@ -375,6 +375,8 @@ fn build_inbox_item(office_id: &str, entry: org_office::OwnerInboxEntry, now_ms:
                 .chain([open_action])
                 .collect(),
             attachments: entry.attachments,
+            work_ref: None,
+            command_preview: None,
         };
     };
     let expires_at_ms = card.inbox_cutoff_ms(&header.created_at);
@@ -464,6 +466,8 @@ fn build_inbox_item(office_id: &str, entry: org_office::OwnerInboxEntry, now_ms:
         dismissable: !card.required || past_cutoff,
         actions: inline,
         attachments: entry.attachments,
+        work_ref: None,
+        command_preview: None,
     }
 }
 
