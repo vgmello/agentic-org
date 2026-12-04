@@ -50,6 +50,12 @@ fn snapshot_value(snapshot: &OrgSnapshot) -> Value {
             if let Some(title) = &m.title_in_team {
                 map.insert("title_in_team".into(), json!(title));
             }
+            if let Some(mode) = m.session_mode {
+                map.insert("session_mode".into(), json!(mode));
+            }
+            if let Some(external) = &m.external_session {
+                map.insert("external_session".into(), json!(external));
+            }
             map.insert("owner".into(), json!(m.owner));
             map.insert("version".into(), json!(m.version));
             Value::Object(map)
