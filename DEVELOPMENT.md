@@ -51,12 +51,11 @@ The categories are cargo-nextest profiles in `.config/nextest.toml`
 
 `--category all` runs unit, integration, gates and then perf. `--dry-run` prints the selected
 packages and the exact commands without running them, and `--help` lists the other options.
-UI changes print the UI checks below; `--category ui` runs them. For `unit` and `integration`
-the script asks Gortex, when it is installed and answers within 5 seconds
-(`AFFECTED_TESTS_GORTEX_TIMEOUT`), which tests cover the changed symbols, and runs only those
-when every changed Rust file has changed symbols that all map to tests; otherwise (a non-Rust
-change, an unmapped symbol, a slow or stale index), or with `--no-gortex`, it runs every test
-of the selected packages. A new test with a wall-clock budget joins the `perf` filterset in
+UI changes print the UI checks below; `--category ui` runs them. For `unit` and `integration`,
+the script runs the whole selected category in each affected package, including doctests
+for `unit`. CodeGraph supports code discovery, not test selection; a file-level impact
+graph cannot establish coverage of individual Rust tests. A new test with a wall-clock
+budget joins the `perf` filterset in
 `.config/nextest.toml` (all of its copies; `scripts/test-affected-tests.sh` checks that they
 match). `scripts/test-affected-tests.sh` runs the script's self-test.
 
@@ -315,6 +314,20 @@ Codex and Antigravity bridge those language servers through the committed zero-d
 `scripts/lsp-mcp-bridge.mjs` script (runs on the pinned Node version; no separate Go/bridge install
 is required). Run `bun install` in `apps/agentic-org-ui` before the Svelte MCP starts.
 `bun run mcp:svelte` starts the same pinned server by hand.
+
+CodeGraph is optional for local code discovery. Install the pinned version once, then
+initialize the index from the root of each checkout you want to index:
+
+```sh
+npm install -g @colbymchenry/codegraph@1.6.7
+codegraph init --local-only
+```
+
+The SQLite index is local to each checkout at `.codegraph/codegraph.db` and is ignored
+by Git. Query it with `codegraph explore "<symbol or question>"` or the
+`codegraph_explore` MCP tool when configured. There are no runtime downloads or
+`npx` invocations. Confined EU agents can use the native language servers and search
+tools when CodeGraph is not installed or the checkout is not indexed.
 
 The browser skill uses a separate global CLI so its Playwright dependency cannot
 change the application's test runner. Install its pinned version:
