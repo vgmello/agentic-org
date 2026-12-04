@@ -908,7 +908,7 @@ function agentRailHtml(aid, tab) {
   const st = sess.busy || avail.active ? sess.status : { state: avail.state, detail: avail.title.toLowerCase() };
   const curNow = avail.active ? sess.current : null;
   const expandLabel = `Open ${m.name} in Analysis Mode`;
-  const liveLink = tab !== "activity" && avail.active ? `<a class="link" style="margin-top:10px;font-size:0.75rem" href="#/members/${aid}/activity">Open activity${ic("chev-right", "ic14")}</a>` : "";
+  const liveLink = tab !== "activity" && avail.active ? `<span class="orb-link-sep" aria-hidden="true">·</span><a class="link" href="#/members/${aid}/activity">Open activity${ic("chev-right", "ic14")}</a>` : "";
   return `<aside class="agent-rail" aria-label="Agent orb and context">
     <div class="orb-section">
       <button type="button" class="orb-stage orb-stage-btn" data-act="agent-focus-open" data-id="${aid}" aria-label="${esc(expandLabel)}" title="Open Analysis Mode">
@@ -917,7 +917,9 @@ function agentRailHtml(aid, tab) {
       <div class="telemetry-strip" id="c-telemetry" data-cstate="${esc(st.state)}">
         <span class="c-dot"></span><span class="c-state-txt" id="c-state-txt">${esc(st.state)}</span><span class="muted">·</span><span class="c-detail-txt" id="c-detail-txt">${esc(st.detail)}</span>
       </div>
-      ${liveLink}
+      <div class="orb-quick-links">
+        <button type="button" class="link" data-act="agent-focus-open" data-id="${aid}">${ic("maximize", "ic14")}Analysis Mode</button>${liveLink}
+      </div>
     </div>
     ${agentRailNowHtml(curNow, avail, avail.active && (sess.busy || !!sess.current))}
     ${agentRailContextHtml(sess, avail.active && !sess.busy)}

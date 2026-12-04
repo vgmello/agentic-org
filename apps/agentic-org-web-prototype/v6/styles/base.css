@@ -1284,6 +1284,9 @@ table.tbl { width: 100%; border-collapse: collapse; text-align: left; }
 .orb-stage-btn:focus-visible { outline: 2px solid var(--tone-accent); outline-offset: 4px; }
 #c-orb-canvas, #af-orb-canvas { display: block; width: 100%; height: 100%; pointer-events: none; user-select: none; }
 .telemetry-strip { display: inline-flex; align-items: center; gap: 8px; margin-top: 8px; padding: 4px 12px; border-radius: 999px; background: var(--hover); box-shadow: inset 0 0 0 1px var(--line2); font-size: var(--fs-xs); line-height: 1.125rem; max-width: 100%; }
+.orb-quick-links { display: inline-flex; align-items: center; gap: 8px; margin-top: 10px; font-size: 0.75rem; }
+.orb-quick-links .link { display: inline-flex; align-items: center; gap: 4px; font-size: 0.75rem; }
+.orb-link-sep { color: var(--gray-500); }
 .c-dot { width: 7px; height: 7px; border-radius: 99px; background: var(--tone-accent); flex-shrink: 0; animation: soft-pulse 2.2s ease-in-out infinite; }
 [data-cstate="thinking"] .c-dot, [data-cstate="working"] .c-dot { background: var(--tone-accent); }
 [data-cstate="streaming"] .c-dot { background: var(--tone-ok); animation: none; }
