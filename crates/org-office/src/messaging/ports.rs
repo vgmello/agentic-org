@@ -82,13 +82,14 @@ pub struct ChatMessageDetails {
 }
 
 /// Filters and paging for a recipient's browser and agent inbox.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Default)]
 pub struct InboxQuery<'a> {
     pub state: Option<MessageLifecycleState>,
     pub because: Option<DeliveredBecause>,
     pub sender: Option<&'a Id>,
     pub thread_id: Option<&'a str>,
     pub attachments: AttachmentFilter,
+    pub exclude_plain_chat: bool,
     pub cursor: Option<u64>,
     pub limit: usize,
 }

@@ -175,6 +175,14 @@ pub(super) fn page_keys(scope: &str, employee: &Id, query: InboxQuery<'_>) -> (S
         let flags_arg = values.len();
         groups = Some((reasons_arg, flags_arg));
     }
+    let (kind_join, kind_filter) = if query.exclude_plain_chat {
+        (
+            " CROSS JOIN messages m ON m.organization_id = p.organization_id AND m.id = p.message_id",
+            " AND m.kind NOT IN ('msg', 'reply', 'info')",
+        )
+    } else {
+        ("", "")
+    };
     let limit = i64::try_from(query.limit).unwrap_or(i64::MAX);
     let offset = i64::try_from(query.cursor.unwrap_or(0)).unwrap_or(i64::MAX);
     let source = if let Some((reasons, flags)) = groups {
@@ -196,16 +204,17 @@ pub(super) fn page_keys(scope: &str, employee: &Id, query: InboxQuery<'_>) -> (S
                CROSS JOIN json_each((
                    SELECT json_group_array(json_array(message_id, wire_seq, has_deadline, deadline_key))
                      FROM (SELECT p.message_id, p.wire_seq, p.has_deadline, p.deadline_key
-                             FROM messaging_snoozed_order p INDEXED BY messaging_snoozed_by_{index}
+                             FROM messaging_snoozed_order p INDEXED BY messaging_snoozed_by_{index}{kind_join}
                             WHERE {bounds} AND p.delivered_because IS reasons.value
-                              AND p.attachment_flags = flags.value
+                              AND p.attachment_flags = flags.value{kind_filter}
                             ORDER BY {ORDER} LIMIT ?{count})
                )) candidate"
         )
     } else {
         format!(
             "SELECT p.message_id, p.wire_seq, p.has_deadline, p.deadline_key
-               FROM messaging_snoozed_order p INDEXED BY messaging_snoozed_by_page WHERE {bounds}"
+               FROM messaging_snoozed_order p INDEXED BY messaging_snoozed_by_page{kind_join}
+              WHERE {bounds}{kind_filter}"
         )
     };
     values.extend([Value::Integer(limit), Value::Integer(offset)]);

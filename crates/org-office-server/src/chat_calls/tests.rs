@@ -273,12 +273,37 @@ fn assert_presence_delivery_and_inbox_hints(
     assert_eq!(pres_ev["data"]["status"], "Triaging hires");
 
     let secret_body = "CONFIDENTIAL-BODY-NEVER-IN-EVENTS";
+    // Plain chat (`msg`) addressed to owner delivers `message.received` without an `inbox.changed` hint (`TASK-406`).
+    let plain_id = uuidv7(19);
+    let _ = hr_client
+        .call::<ChatSend>(&ChatSendParams {
+            id: plain_id.clone(),
+            to: fx.owner_id.clone(),
+            kind: "msg".into(),
+            priority: None,
+            subject: Some("Quick ping".into()),
+            body: secret_body.into(),
+            meta: Meta::new(),
+            reply_to: None,
+            also_in_channel: false,
+            reason: None,
+            attachment_ids: Vec::new(),
+        })
+        .unwrap();
+    let plain_received = wait_for_event(client_reader, "message.received", Duration::from_secs(2))
+        .expect("header-only message.received delivered for plain chat");
+    assert_eq!(plain_received["data"]["header"]["id"], plain_id);
+    assert!(
+        wait_for_event(client_reader, "inbox.changed", Duration::from_millis(400)).is_none(),
+        "plain chat message must not emit inbox.changed hint"
+    );
+
     let msg_id = uuidv7(20);
     let sent = hr_client
         .call::<ChatSend>(&ChatSendParams {
             id: msg_id.clone(),
             to: fx.owner_id.clone(),
-            kind: "msg".into(),
+            kind: "handoff".into(),
             priority: None,
             subject: Some("Hiring update".into()),
             body: secret_body.into(),
@@ -350,7 +375,7 @@ fn assert_no_duplicate_or_unaddressed_hints(
         .call::<ChatSend>(&ChatSendParams {
             id: msg_id.to_owned(),
             to: fx.owner_id.clone(),
-            kind: "msg".into(),
+            kind: "handoff".into(),
             priority: None,
             subject: Some("Hiring update".into()),
             body: secret_body.into(),
@@ -1561,14 +1586,14 @@ fn task81_snooze_unsnooze_resurface_access_and_live_hints() {
     let ack: Response = frame::read_message(&mut reader).unwrap().unwrap();
     assert!(matches!(ack.outcome, Outcome::Result(_)), "{ack:?}");
 
-    // 1. HR sends DM to owner; owner inbox count is 1.
+    // 1. HR sends handoff DM to owner; owner inbox count is 1.
     let msg_id = uuidv7(810);
     let send_req = Request::new::<ChatSend>(
         501,
         &ChatSendParams {
             id: msg_id.clone(),
             to: "owner".into(),
-            kind: "msg".into(),
+            kind: "handoff".into(),
             priority: None,
             subject: Some("Snooze E2E".into()),
             body: "Review budget".into(),
