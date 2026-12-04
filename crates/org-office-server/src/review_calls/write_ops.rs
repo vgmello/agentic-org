@@ -45,7 +45,7 @@ pub(super) fn handle_request(
     deps: &WriteDeps<'_>,
     request_id: u64,
     member: &str,
-    params: ReviewRequestParams,
+    mut params: ReviewRequestParams,
 ) -> Response {
     let pin = if params.target_kind == ReviewTargetKind::Code {
         if let Err(refusal) = verify_active_and_request_scope(
@@ -56,6 +56,16 @@ pub(super) fn handle_request(
             params.repository_id.as_deref(),
         ) {
             return Response::error(request_id, refusal);
+        }
+        if params.repository_id.is_none() && params.branch.is_none() {
+            if let Some((r, b)) = params
+                .task_id
+                .as_deref()
+                .and_then(|t| deps.git.default_target_for_task(deps.office, member, t))
+            {
+                params.repository_id = Some(r);
+                params.branch = Some(b);
+            }
         }
         let (Some(repo_id), Some(branch)) =
             (params.repository_id.as_deref(), params.branch.as_deref())

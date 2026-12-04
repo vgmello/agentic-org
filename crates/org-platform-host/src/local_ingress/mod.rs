@@ -36,8 +36,8 @@ use refused as native;
 mod tests;
 
 pub use types::{
-    ActivatedListeners, InstallSpec, LocalIngressTarget, PlatformError, PlatformStatus,
-    PortConflict, PreflightReport, RootApplySpec, UninstallSpec,
+    ActivatedListeners, ElevationNoticeTiming, InstallSpec, LocalIngressTarget, PlatformError,
+    PlatformStatus, PortConflict, PreflightReport, RootApplySpec, UninstallSpec,
 };
 
 /// Runs OS preflight checks (init system, split-DNS support, and `:443`/`:80` conflicts for `target`).
@@ -97,4 +97,15 @@ pub fn installed_loopback_ip_and_port(
 /// `launch_activate_socket` on macOS) for `agentic-org domain _fd-holder`.
 pub fn adopt_activated_listeners() -> Result<ActivatedListeners, PlatformError> {
     native::adopt_activated_listeners()
+}
+
+/// Plain-English explanation shown before requesting OS administrator elevation to enable a
+/// local `.internal` HTTPS domain.
+pub fn elevation_notice(
+    domain: &str,
+    enable_cmd: &str,
+    disable_cmd: &str,
+    timing: ElevationNoticeTiming,
+) -> String {
+    native::elevation_notice(domain, enable_cmd, disable_cmd, timing)
 }

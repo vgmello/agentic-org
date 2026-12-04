@@ -59,6 +59,7 @@ mod bwrap;
 mod carryover;
 mod chief_of_staff;
 mod chief_of_staff_partitions;
+mod codex_bwrap;
 mod effort;
 mod enrollment;
 mod hibernation;

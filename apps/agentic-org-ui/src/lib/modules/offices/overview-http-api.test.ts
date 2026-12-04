@@ -46,6 +46,14 @@ describe('createHttpOfficesOverviewApi', () => {
 		expect(overview.viewer.isAdministrator).toBe(false);
 	});
 
+	it('sets viewer.isAdministrator from the session, not a constant', async () => {
+		const read = vi.fn().mockResolvedValue({ status: 200, body: { result: { offices: [] } } });
+		const admin = createHttpOfficesOverviewApi({ http: { read }, isAdministrator: () => true });
+		const member = createHttpOfficesOverviewApi({ http: { read }, isAdministrator: () => false });
+		expect((await admin.overview('org-1')).viewer.isAdministrator).toBe(true);
+		expect((await member.overview('org-1')).viewer.isAdministrator).toBe(false);
+	});
+
 	it('fails closed on gateway errors', async () => {
 		const read = vi.fn().mockResolvedValue({
 			status: 403,
