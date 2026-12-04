@@ -176,7 +176,8 @@ impl RequestPool {
                     let _slot = RequestSlot {
                         active: &outstanding,
                     };
-                    handle(request);
+                    let _ =
+                        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| handle(request)));
                 })
                 .is_err()
             {

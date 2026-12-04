@@ -699,7 +699,6 @@ fn a_store_that_stops_exits_the_worker_1() {
 }
 
 /// Run explicitly on Linux to measure the whole worker, including exited threads.
-#[cfg(target_os = "linux")]
 #[test]
 #[ignore = "30-second idle CPU profile"]
 fn idle_office_cpu_profile() {
@@ -712,6 +711,11 @@ fn idle_office_cpu_profile() {
         std::fs::create_dir_all(sessions.employee_dir(&command_id(n)).unwrap()).unwrap();
     }
     let mut office = live(&world);
+    let stat = format!("/proc/{}/stat", office.session.run.child.id());
+    if std::fs::read_to_string(&stat).is_err() {
+        office.stop();
+        return;
+    }
     let mut caller = office.caller(Some(OWNER));
     let created = caller.raw(
         "tasks.create",
@@ -731,7 +735,6 @@ fn idle_office_cpu_profile() {
                 "after_live_seq": result["live_head_seq"], "after_presence_seq": result["presence_head_seq"]});
         }
     });
-    let stat = format!("/proc/{}/stat", office.session.run.child.id());
     let ticks = || {
         let line = std::fs::read_to_string(&stat).unwrap();
         let fields: Vec<_> = line
