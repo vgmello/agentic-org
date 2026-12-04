@@ -880,3 +880,56 @@ fn safe_setuid_root_executable_validation_permits_04755_root_and_rejects_setgid_
         }
     }
 }
+
+#[test]
+fn filesystem_usage_reports_disk_capacity_and_ceiling_percentage() {
+    let temp = tempfile::tempdir().unwrap();
+    let usage = super::filesystem_usage(temp.path()).expect("statvfs succeeds on tempdir");
+    assert!(usage.total_bytes > 0);
+    assert!(usage.available_bytes <= usage.total_bytes);
+    assert!(usage.used_percent() <= 100);
+
+    let missing = temp.path().join("does-not-exist");
+    assert!(super::filesystem_usage(&missing).is_err());
+
+    assert_eq!(
+        super::FilesystemUsage {
+            total_bytes: 0,
+            available_bytes: 0,
+        }
+        .used_percent(),
+        0
+    );
+    assert_eq!(
+        super::FilesystemUsage {
+            total_bytes: 1_000,
+            available_bytes: 1_000,
+        }
+        .used_percent(),
+        0
+    );
+    assert_eq!(
+        super::FilesystemUsage {
+            total_bytes: 1_000,
+            available_bytes: 150,
+        }
+        .used_percent(),
+        85
+    );
+    assert_eq!(
+        super::FilesystemUsage {
+            total_bytes: 1_000,
+            available_bytes: 149,
+        }
+        .used_percent(),
+        86
+    );
+    assert_eq!(
+        super::FilesystemUsage {
+            total_bytes: u64::MAX,
+            available_bytes: 0,
+        }
+        .used_percent(),
+        100
+    );
+}

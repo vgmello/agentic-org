@@ -346,10 +346,15 @@ fn build_inbox_item(office_id: &str, entry: org_office::OwnerInboxEntry, now_ms:
             .subject
             .clone()
             .unwrap_or_else(|| format!("Message from {}", header.from_display_name));
+        let kind = if header.kind == org_proto::msg::KIND_DISK_ALERT {
+            InboxKind::Problem
+        } else {
+            InboxKind::Question
+        };
         return InboxItem {
             reference: format!("{office_id}:msg:{}", header.id),
             source: "mailbox".into(),
-            kind: InboxKind::Question,
+            kind,
             member: Some(header.from_member_id),
             member_name,
             project: None,

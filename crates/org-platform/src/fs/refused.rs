@@ -200,6 +200,10 @@ pub(super) fn find_safe_setuid_root_executable_in_dirs(
     None
 }
 
+pub(super) fn filesystem_usage(_path: &Path) -> io::Result<super::FilesystemUsage> {
+    refused()
+}
+
 #[cfg(test)]
 mod tests {
     use std::fs::{self, File};
@@ -302,6 +306,7 @@ mod tests {
         assert!(!super::is_safe_executable_file(&dir.path().join("bin")));
         assert!(super::resolve_safe_executable_file(&dir.path().join("bin")).is_none());
         assert!(super::find_safe_setuid_root_executable_in_dirs(&["/usr/bin"], "pkexec").is_none());
+        assert_refused(super::filesystem_usage(dir.path()));
     }
 
     #[test]

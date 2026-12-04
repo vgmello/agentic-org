@@ -454,3 +454,36 @@ fn is_single_normal_binary_name(binary: &str) -> bool {
         (Some(std::path::Component::Normal(_)), None)
     )
 }
+
+/// Capacity and unprivileged free space of the filesystem holding a directory (`TASK-333.86`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FilesystemUsage {
+    pub total_bytes: u64,
+    pub available_bytes: u64,
+}
+
+impl FilesystemUsage {
+    /// Bytes unavailable to unprivileged processes (`total - available`, saturating at zero).
+    pub fn used_bytes(&self) -> u64 {
+        self.total_bytes.saturating_sub(self.available_bytes)
+    }
+
+    /// Percentage of capacity in use (`0..=100`), matching POSIX `df` ceiling rounding so `85.1%`
+    /// reports `86` and crosses an `85%` alert threshold while `85.0%` reports `85`.
+    pub fn used_percent(&self) -> u8 {
+        if self.total_bytes == 0 {
+            return 0;
+        }
+        let used = u128::from(self.used_bytes());
+        if used == 0 {
+            return 0;
+        }
+        let total = u128::from(self.total_bytes);
+        used.saturating_mul(100).div_ceil(total).min(100) as u8
+    }
+}
+
+/// Queries total and available bytes on the filesystem containing `path` via `statvfs(2)`.
+pub fn filesystem_usage(path: &Path) -> io::Result<FilesystemUsage> {
+    native::filesystem_usage(path)
+}

@@ -307,6 +307,9 @@ fn cargo_net_offline_and_zero_copy_rust_cache_symlinks_never_expose_credentials(
     }));
     assert!(sandboxed
         .iter()
+        .any(|(k, v)| k == "CARGO_INCREMENTAL" && v == "0"));
+    assert!(sandboxed
+        .iter()
         .any(|(k, v)| k == "RUSTUP_HOME" && v == rustup_dir.as_os_str()));
     assert!(Environment::new(search, &sandboxed).is_ok());
 

@@ -87,6 +87,46 @@ impl ChatService {
         }
     }
 
+    /// Sends an urgent system alert DM from built-in Tess (Chief of Staff) to the organization
+    /// lead (`effective_owner_member_id()`), surfacing in the lead's Inbox and replicating from
+    /// satellite worker hosts to HQ (`TASK-333.86`). Returns `false` if deferred (e.g. satellite
+    /// awaiting initial HQ snapshot) or if Tess is not provisioned yet.
+    pub(crate) fn send_system_alert_to_owner(
+        &self,
+        kind: &str,
+        subject: String,
+        body: String,
+    ) -> bool {
+        if self
+            .office
+            .sync_status()
+            .is_ok_and(|s| s.initial_snapshot_required)
+        {
+            return false;
+        }
+        let Ok(Some(tess)) = self.office.chief_of_staff() else {
+            return false;
+        };
+        let owner = self.office.effective_owner_member_id().to_owned();
+        if owner.is_empty() {
+            return false;
+        }
+        let params = ChatSendParams {
+            id: self.office.mint_id().to_string(),
+            to: owner,
+            kind: kind.to_owned(),
+            priority: Some(org_proto::msg::MessagePriority::Urgent),
+            subject: Some(subject),
+            body,
+            meta: Default::default(),
+            reply_to: None,
+            also_in_channel: false,
+            reason: None,
+            attachment_ids: Vec::new(),
+        };
+        self.send_now(tess.id.as_str(), params).is_ok()
+    }
+
     pub(super) fn handle_chat_send(&self, member: &str, request: &Request) -> Response {
         let Ok(params) = request.params::<ChatSend>() else {
             return invalid_params(request.id, ChatSend::METHOD);
