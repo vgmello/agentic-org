@@ -281,7 +281,11 @@ describe('createHttpInboxApi (real InboxListResult wire schema)', () => {
 				? ok({
 						items: [
 							approval,
-							{ ...approval, ref: 'off-1:msg:single', questions: questions.slice(0, 1) }
+							{
+								...approval,
+								ref: 'off-1:msg:single',
+								questions: [{ ...questions[0], allow_multiple: true }]
+							}
 						]
 					})
 				: ok({ pending: [] })
@@ -302,6 +306,101 @@ describe('createHttpInboxApi (real InboxListResult wire schema)', () => {
 		expect(submit).toHaveBeenLastCalledWith(ANSWER_PATH, {
 			ask_id: 'single',
 			answers: answers.slice(0, 1)
+		});
+	});
+
+	it('keeps typed single questions inline and submits exact approval IDs after snooze', async () => {
+		const call = (id?: string) => ({
+			type: 'call',
+			op: 'chat.answer',
+			params: id ? { option_id: id } : {}
+		});
+		const item = (id: string, kind: string, question: object, actions: object[]) => ({
+			ref: 'off-1:msg:' + id,
+			source: kind === 'approval' ? 'approval' : 'ask',
+			kind,
+			state: 'open',
+			summary: id,
+			dismissable: true,
+			questions: [question],
+			actions
+		});
+		const yesNo = { id: 'q', prompt: 'Proceed?', question_type: 'yes_no', default_option: 'yes' };
+		const approvalChoice = {
+			id: 'q',
+			prompt: 'Proceed?',
+			question_type: 'choice',
+			options: [
+				{ id: 'accept', label: 'Accept' },
+				{ id: 'decline', label: 'Decline' }
+			]
+		};
+		const read = vi.fn<GatewayHttpTransport['read']>(async (path) =>
+			path === INBOX_PATH
+				? ok({
+						items: [
+							item(
+								'choice',
+								'decision',
+								{
+									id: 'q',
+									prompt: 'Pick',
+									question_type: 'choice',
+									default_option: 'timed',
+									options: [
+										{ id: 'timed', label: 'Timed', description: 'One hour' },
+										{ id: 'fixed', label: 'Fixed', is_default: false }
+									]
+								},
+								[call()]
+							),
+							item('yes-no', 'question', yesNo, [call('yes'), call('no')]),
+							item('approval-yes', 'approval', yesNo, [call('yes'), call('no')]),
+							item('approval-choice', 'approval', approvalChoice, [
+								call('accept'),
+								call('decline')
+							]),
+							item('text', 'question', { id: 'q', prompt: 'Why?', question_type: 'free_text' }, [
+								call()
+							]),
+							item('invalid', 'question', { id: 'q', prompt: 'Pick', question_type: 'choice' }, [
+								call()
+							])
+						]
+					})
+				: ok({ pending: [] })
+		);
+		const submit = vi.fn<GatewayHttpTransport['submit']>(async () => ok({}));
+		const api = createHttpInboxApi({ http: { read, submit } });
+		const [choice, yes, approvalYes, approvalChoiceItem, text, invalid] = await api.list(ORG);
+		expect(choice.actions).toEqual(['choose', 'dismiss']);
+		expect(choice.choices).toEqual([
+			{ id: 'timed', label: 'Timed', description: 'One hour', is_default: true },
+			{ id: 'fixed', label: 'Fixed', is_default: false }
+		]);
+		expect(yes.actions).toEqual(['choose', 'dismiss']);
+		expect(yes.choices).toEqual([
+			{ id: 'yes', label: 'Yes', is_default: true },
+			{ id: 'no', label: 'No' }
+		]);
+		expect(approvalYes.actions).toEqual(['approve', 'deny', 'dismiss']);
+		expect(approvalChoiceItem.actions).toEqual(['approve', 'deny', 'dismiss']);
+		expect(text.actions).toEqual(['reply', 'dismiss']);
+		expect(invalid.actions).toEqual(['dismiss']);
+		await api.act(ORG, yes.id, { type: 'choose', choice: 'no' });
+		expect(submit).toHaveBeenLastCalledWith(ANSWER_PATH, { ask_id: 'yes-no', option_id: 'no' });
+		await api.defer(ORG, approvalYes.id, '2026-12-04T14:00:00Z');
+		await api.unsnooze(ORG, approvalYes.id);
+		await api.act(ORG, approvalYes.id, { type: 'approve' });
+		expect(submit).toHaveBeenLastCalledWith(ANSWER_PATH, {
+			ask_id: 'approval-yes',
+			option_id: 'yes'
+		});
+		await api.act(ORG, approvalChoiceItem.id, { type: 'deny', reason: 'Not yet' });
+		expect(submit).toHaveBeenLastCalledWith(ANSWER_PATH, {
+			ask_id: 'approval-choice',
+			option_id: 'decline',
+			text: 'Not yet'
 		});
 	});
 

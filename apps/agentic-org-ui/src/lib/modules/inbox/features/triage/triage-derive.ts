@@ -3,6 +3,7 @@ import { familiarityInfo } from '$lib/platform/workspace/external-auth';
 import type { Area, Member, OrgSnapshot, Team, WorkItemSummary } from '$lib/proto';
 import {
 	deriveDecisionSpotlight,
+	optionRecommendation,
 	resolveDisplayLabel,
 	type SpotlightDecision
 } from '../../spotlight';
@@ -91,17 +92,6 @@ function resolveRecommendationTone(
 	if (category === 'approval') return 'ok';
 	if (category === 'work' && urgent) return 'warn';
 	return 'neutral';
-}
-
-function optionRecommendation(item: InboxItem): string | undefined {
-	const recommendation = item.recommendation;
-	return (
-		item.choices?.find((choice) => choice.id === recommendation)?.label ??
-		item.questions
-			?.flatMap((question) => question.options ?? [])
-			.find((choice) => choice.id === recommendation)?.label ??
-		recommendation
-	);
 }
 
 function parseTimestamp(iso: string | undefined, fallbackMs: number): number {

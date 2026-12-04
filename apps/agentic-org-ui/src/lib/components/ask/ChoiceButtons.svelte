@@ -15,7 +15,7 @@
 			{disabled}
 			onclick={() => onchoose(choice.id)}
 			class={[
-				'choice rounded-md disabled:opacity-60',
+				'choice cursor-pointer rounded-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus disabled:cursor-not-allowed disabled:opacity-60 [@media(pointer:coarse)]:min-h-11 [@media(width<=640px)]:min-h-11',
 				cards ? 'flex flex-col items-start gap-1 px-3 py-2.5 text-left' : 'min-h-9 px-3 text-sm'
 			]}
 		>

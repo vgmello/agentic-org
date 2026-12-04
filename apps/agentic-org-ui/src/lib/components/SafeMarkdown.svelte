@@ -20,18 +20,19 @@
 				target="_blank"
 				rel="external noopener noreferrer"
 				class="underline">{@render leaf(part.text)}</a
-			>{#if part.host}
-				(opens {part.host}){/if}
+			>{#if part.host}{' (opens ' + part.host + ')'}{/if}
 		{:else if part.t === 'chip'}{@render leaf(part.ref)}
 		{:else if part.t === 'mention'}{@render leaf('@' + part.handle)}
 		{:else}{@render leaf(part.text)}{/if}
 	{/each}
 {/snippet}
 
-<div class="space-y-2 whitespace-pre-wrap [overflow-wrap:anywhere]">
+<div class="space-y-2 [overflow-wrap:anywhere]">
 	{#each blocks as block, index (index)}
-		{#if block.t === 'p'}<p>{@render inline(block.inline)}</p>
-		{:else if block.t === 'quote'}<blockquote class="border-l-2 border-line pl-3">
+		{#if block.t === 'p'}<p class="whitespace-pre-wrap">{@render inline(block.inline)}</p>
+		{:else if block.t === 'quote'}<blockquote
+				class="border-l-2 border-line pl-3 whitespace-pre-wrap"
+			>
 				{@render inline(block.inline)}
 			</blockquote>
 		{:else if block.t === 'ul'}<ul class="list-disc pl-5">

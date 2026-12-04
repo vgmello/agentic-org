@@ -142,7 +142,6 @@ function mapHandled(
 function mapWireInboxItem(
 	raw: unknown,
 	fallbackIso: string,
-	askDecode: typeof import('$lib/platform/http/ask-questions'),
 	actionDecode: typeof import('./http-wire-actions')
 ): CachedItem | undefined {
 	const r = asRec(raw);
@@ -155,30 +154,29 @@ function mapWireInboxItem(
 		r.state === 'handled' ? 'handled' : r.state === 'snoozed' ? 'snoozed' : 'open';
 	const rawSource = asStr(r.source);
 	// Bare label strings must never be submitted as option IDs.
-	const explicitChoices = actionDecode.callChoices(r.actions);
-	const choices =
-		askDecode.normalizeOptions(r.options) ?? askDecode.normalizeOptions(explicitChoices);
-	const questions = askDecode.normalizeQuestions(r.questions);
+	const { choices, questions, optionIds, structured, inlineReply } = actionDecode.decodeAskOptions(
+		r,
+		kind,
+		rawSource
+	);
 	const approval = state === 'handled' ? undefined : actionDecode.decodeToolApproval(r.actions);
 	const chatBacked = Boolean(extractMessageId(reference));
 	// Only offer actions act() can carry out: chat-backed items or a decoded tool approval.
-	const optionIds = actionDecode.callOptionIds(r.actions);
 	const actions =
 		approval?.actions ??
 		(!chatBacked
 			? []
-			: actionDecode
-					.mapActions({
-						raw: r.actions,
-						source: rawSource,
-						kind,
-						hasChoiceIds: !!choices?.length,
-						hasBareOptions: hasRawStringOptions(r.options),
-						structured: Array.isArray(r.questions) && r.questions.length ? !!questions : undefined,
-						dismissable: r.dismissable === true,
-						state
-					})
-					.filter((action) => (action !== 'approve' && action !== 'deny') || optionIds[action]));
+			: actionDecode.mapActions({
+					raw: r.actions,
+					source: rawSource,
+					kind,
+					hasChoiceIds: !!choices?.length,
+					hasBareOptions: hasRawStringOptions(r.options),
+					structured,
+					inlineReply,
+					dismissable: r.dismissable === true,
+					state
+				}));
 	const recordedCreatedAt = msToIso(r.created_at_ms);
 	const attachments = decodeAttachmentMetaList(r.attachments);
 	return {
@@ -274,12 +272,9 @@ export function createHttpInboxApi({
 			onPositions?.(readFeedPositions(result));
 			const asOf = asStr(result.as_of) ?? now();
 			// Structured ask decoding belongs to the inbox read, not the shell's first-paint closure.
-			const [askDecode, actionDecode] = await Promise.all([
-				import('$lib/platform/http/ask-questions'),
-				import('./http-wire-actions')
-			]);
+			const actionDecode = await import('./http-wire-actions');
 			const mapped = (Array.isArray(result.items) ? result.items : [])
-				.map((entry) => mapWireInboxItem(entry, asOf, askDecode, actionDecode))
+				.map((entry) => mapWireInboxItem(entry, asOf, actionDecode))
 				.filter((x): x is CachedItem => x !== undefined);
 			const [{ error: nextSnoozedError, coverage: snoozedChatCoverage }] = await Promise.all([
 				appendSnoozedChatItems(
@@ -414,7 +409,7 @@ export function createHttpInboxApi({
 						snoozed_until: snoozedUntil,
 						...(snoozeNote ? { snooze_note: snoozeNote } : {})
 					};
-			cachedItems.get(organizationId)?.set(itemId, { item: updated, rawSource: cached?.rawSource });
+			cachedItems.get(organizationId)?.set(itemId, { ...cached, item: updated });
 			notify(organizationId);
 			return updated;
 		},
@@ -454,9 +449,7 @@ export function createHttpInboxApi({
 			delete baseItem.snoozed_until;
 			delete baseItem.snooze_note;
 			baseItem.state = 'open';
-			cachedItems
-				.get(organizationId)
-				?.set(itemId, { item: baseItem, rawSource: cached?.rawSource });
+			cachedItems.get(organizationId)?.set(itemId, { ...cached, item: baseItem });
 			notify(organizationId);
 			return baseItem;
 		},

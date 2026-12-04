@@ -20,6 +20,7 @@ export interface SpotlightSessionReceiptItem {
 export interface SpotlightControllerDeps {
 	getOrgId: () => string;
 	actReply?: (organizationId: string, itemId: string, text: string) => Promise<InboxItem>;
+	actInline?: (organizationId: string, itemId: string, request: InboxRequest) => Promise<InboxItem>;
 	executeAction?: (
 		organizationId: string,
 		decision: SpotlightDecision,
@@ -211,7 +212,8 @@ export class SpotlightController {
 		if (!decision.inboxItem) return false;
 		const itemId = decision.inboxItem.id;
 		return this.#runGuarded(decision.id, async (orgId, isActive) => {
-			const updated = await inboxApi.act(orgId, itemId, request);
+			const act = this.#deps.actInline ?? ((org, id, action) => inboxApi.act(org, id, action));
+			const updated = await act(orgId, itemId, request);
 			if (!isActive()) return false;
 			this.#recordHandled(orgId, decision, updated.handled?.outcome ?? 'Answered');
 			this.#deps.notifySuccess(request.type === 'dismiss' ? 'Dismissed.' : 'Answer recorded.');

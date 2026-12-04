@@ -266,7 +266,12 @@
 			{/if}
 
 			<div class="flex w-full flex-wrap items-center justify-between gap-3">
-				<div class="flex flex-wrap items-center gap-2">
+				<div
+					class={[
+						'flex flex-wrap items-center gap-2',
+						hasChoices && item.inboxItem?.choices?.some((choice) => choice.description) && 'w-full'
+					]}
+				>
 					{#if hasChoices && item.inboxItem?.choices}
 						<ChoiceButtons
 							choices={item.inboxItem.choices}
@@ -294,7 +299,11 @@
 							<span class="exec-cta-fill" aria-hidden="true"></span>
 							<span class="exec-cta-inner">
 								<ExternalLink class="size-3.5" aria-hidden="true" />
-								<span>{item.openLabel ?? `Open ${item.workRef ?? 'item'}`}</span>
+								<span
+									>{item.decision?.primaryAction.label ??
+										item.openLabel ??
+										`Open ${item.workRef ?? 'item'}`}</span
+								>
 							</span>
 						</a>
 					{/if}

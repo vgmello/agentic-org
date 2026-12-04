@@ -45,11 +45,12 @@ export function normalizeOptions(raw: unknown): AskOption[] | undefined {
 		const label = asStr(r?.label);
 		if (!id || !label || options.some((o) => o.id === id)) continue;
 		const description = asStr(r?.description);
+		const isDefault = asBool(r?.is_default);
 		options.push({
 			id,
 			label,
 			...(description ? { description } : {}),
-			...(asBool(r?.is_default) ? { is_default: true } : {})
+			...(isDefault !== undefined ? { is_default: isDefault } : {})
 		});
 	}
 	return options.length ? options : undefined;

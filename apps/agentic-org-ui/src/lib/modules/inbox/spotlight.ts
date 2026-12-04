@@ -115,6 +115,7 @@ function resolveInboxActions(item: InboxItem): {
 		item.open?.path.startsWith('/chat') &&
 		!hasApprove &&
 		!hasChoose &&
+		!item.actions.includes('reply') &&
 		!item.actions.includes('answer');
 	const unansweredAsk = isAskReplyCutoffSource(item.source);
 
@@ -207,6 +208,18 @@ function externalAuthSignals(ea: PendingExternalAuthView): {
 	};
 }
 
+/** Recommendation identifiers are wire option IDs, never background context. */
+export function optionRecommendation(item: InboxItem): string | undefined {
+	const recommendation = item.recommendation;
+	return (
+		item.choices?.find((choice) => choice.id === recommendation)?.label ??
+		item.questions
+			?.flatMap((question) => question.options ?? [])
+			.find((choice) => choice.id === recommendation)?.label ??
+		recommendation
+	);
+}
+
 function inboxToSpotlight(
 	item: InboxItem,
 	snapshot: OrgSnapshot,
@@ -267,7 +280,7 @@ function inboxToSpotlight(
 		projectName,
 		projectId: item.project?.id,
 		title: item.title,
-		recommendation: item.recommendation ?? '',
+		recommendation: optionRecommendation(item) ?? '',
 		recTone,
 		recRiskLabel,
 		backgroundContext: item.why,

@@ -286,6 +286,7 @@ describe('triage model derivation, filtering, grouping and neighbour selection',
 		const decision = { ...INBOX_ITEMS[1], recommendation: 'timed' };
 		const [triage] = deriveTriageItems([], SNAPSHOT, 'owner', [decision], NOW);
 		expect(triage.recommendation).toBe('Use timed access');
+		expect(triage.decision?.recommendation).toBe('Use timed access');
 		expect(triage.recommendationTone).toBe('neutral');
 	});
 	const allItems = deriveTriageItems(WORK_ITEMS, SNAPSHOT, 'owner', INBOX_ITEMS, NOW);
