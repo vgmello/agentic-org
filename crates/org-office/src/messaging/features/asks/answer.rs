@@ -157,7 +157,10 @@ pub(crate) fn validate_answer_set(
                 format!("duplicate answer for question `{}`", q.id),
             ));
         }
-        if card.approval && ans.option_ids.is_empty() {
+        if card.approval
+            && q.question_type != AskQuestionType::FreeText
+            && ans.option_ids.is_empty()
+        {
             return Err(refusal(
                 ErrorCode::InvalidRequest,
                 "approval requires an explicit option selection",
@@ -176,7 +179,7 @@ pub(crate) fn validate_answer_set(
             ));
         }
     }
-    if card.approval && ordered.is_empty() {
+    if card.approval && !ordered.iter().any(|a| !a.option_ids.is_empty()) {
         return Err(refusal(
             ErrorCode::InvalidRequest,
             "approval requires an explicit option selection",
