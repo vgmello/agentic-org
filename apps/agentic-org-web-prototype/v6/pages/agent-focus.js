@@ -15,11 +15,12 @@ import {
 } from "./agent-profile.js";
 
 /* ---------------------------------------------------------------- Full-Screen Agent Analysis Mode
-   Ball stays anchored left at exact full size (never shrunk) above Total Session Budget & Tech.
-   Right workspace separates:
-   1. Selectable Agent Strip (Main session + every spawned Subagent — click any to inspect & interact)
-   2. Agent Messages & Steer composer (clean human <-> agent conversation, never drowned by tool output)
-   3. Dedicated Live Harness & Tool Stream (independent scroll, Follow-live toggle, filter chips, expandable streaming output) */
+   - Left column: full-size 430x430 neural orb (never shrunk) + Total Session Budget & Tech.
+   - Right workspace:
+     1. Selectable Agent Roster Strip (Main session + every spawned Subagent)
+     2. HERO Main Console (wide live stream of messages, intermediate updates, harness events, and streaming tools)
+     3. Very small compact Messages rail (~252px) that lists only messages (click any to jump in Main Console)
+        and feeds new owner prompts/steers straight into the Main Console. */
 let focusState = null;
 
 function isAgentFocusOpen() {
@@ -35,18 +36,11 @@ function fmtUsd(n) {
   return `$${n.toFixed(2)}`;
 }
 
-function fmtElapsed(sec) {
-  const s = Math.max(0, Math.round(sec));
-  if (s < 60) return `${s}s`;
-  const m = Math.floor(s / 60), rem = s % 60;
-  return `${m}m ${rem < 10 ? "0" : ""}${rem}s`;
-}
-
 function clockNow() {
   return new Date().toTimeString().slice(0, 8);
 }
 
-/* Tailored execution models with realistic streaming tool outputs + per-subagent message threads */
+/* Tailored live execution seeds per agent (interleaved messages, intermediate updates, harness events, streaming tools) */
 const AGENT_EXEC_SEED = {
   ada: {
     branch: "v1-poc · T-A112",
@@ -55,18 +49,18 @@ const AGENT_EXEC_SEED = {
     mainMessages: [
       {
         id: "hm-1", from: "intermediate", trigger: "Session wake · HQ (EU)", at: "06:44",
-        thought: "Thought 8s", toolsSummary: "Ran 2 tools (context, read_file AGENTS.md)", jumpEvent: "m-ev-3",
+        thought: "Thought 8s", toolsSummary: "Ran 2 tools",
         text: "Bound external session on HQ (EU) and loaded T-A112 scope. Splitting IA v2 re-sequencing across 3 parallel subagents: Nav Route Auditor, Slice Dependency Planner, and CSP Fixture Verifier.",
       },
       {
         id: "hm-2", from: "intermediate", trigger: "Subagent done · CSP Fixture Verifier", at: "06:46",
-        thought: "Thought 5s", toolsSummary: "Ran 1 check (bun test csp-gates · 14 pass)", jumpEvent: "m-ev-2",
+        thought: "Thought 5s", toolsSummary: "14 CSP pass",
         text: "CSP Fixture Verifier finished green — all 14 CSP assertions passed across Graphite, Ocean, Report Light, Report Night, and Classic with zero inline-script violations.",
       },
       {
-        id: "hm-3", from: "intermediate", trigger: "In progress · waiting on 2 subagents", at: "06:48",
-        thought: "Thought 11s", toolsSummary: "Running grep_search (navWorkspace · 18 files left)", jumpEvent: "m-ev-4",
-        text: "Scanning navWorkspace references across apps/agentic-org-ui now before locking the final slice order. Nav Route Auditor and Slice Dependency Planner are still running and will fold in next.",
+        id: "hm-3", from: "intermediate", trigger: "In progress · 2 subagents running", at: "06:48",
+        thought: "Thought 11s", toolsSummary: "Running grep_search",
+        text: "Scanning navWorkspace references across apps/agentic-org-ui now before locking the final slice order. Nav Route Auditor and Slice Dependency Planner will fold in next.",
       },
     ],
     mainEvents: [
@@ -93,8 +87,8 @@ const AGENT_EXEC_SEED = {
         id: "sa-nav", name: "Nav Route Auditor", kind: "research", model: "Claude Sonnet", status: "running",
         ctxUsed: 24200, ctxLimit: 200000, cost: 0.18, elapsedSec: 42,
         messages: [
-          { from: "system", at: "06:45", text: "Tasked by Ada: Audit every Sidebar route against IA v2 slice order and flag broken breadcrumbs." },
-          { from: "agent", at: "06:47", text: "Mapped 14 routes in apps/agentic-org-ui/src/routes. Found 2 stale redirects under /projects/[id]/rules that still need updating to /processes. Reading Sidebar.svelte now to confirm mobile drawer parity." },
+          { id: "sn-m1", from: "system", at: "06:45", text: "Tasked by Ada: Audit every Sidebar route against IA v2 slice order and flag broken breadcrumbs." },
+          { id: "sn-m2", from: "agent", at: "06:47", text: "Mapped 14 routes in apps/agentic-org-ui/src/routes. Found 2 stale redirects under /projects/[id]/rules needing /processes. Reading Sidebar.svelte now." },
         ],
         events: [
           { id: "sn-1", kind: "harness", time: "06:45:04", title: "Subagent started", detail: "Isolated read-only workspace · Claude Sonnet · 200k ctx" },
@@ -115,8 +109,8 @@ const AGENT_EXEC_SEED = {
         id: "sa-plan", name: "Slice Dependency Planner", kind: "planner", model: "Claude Opus", status: "running",
         ctxUsed: 41600, ctxLimit: 200000, cost: 0.39, elapsedSec: 74,
         messages: [
-          { from: "system", at: "06:45", text: "Tasked by Ada: Re-sequence T-A70 UI slices against IA v2 and verify backend dependencies." },
-          { from: "agent", at: "06:48", text: "Slice 1 (shell typography) and Slice 2 (Chat rail + sticky headers) can run in parallel. Pulling T-A70 dependency graph via agent-os to verify Slice 3 has no hidden backend blocker." },
+          { id: "sp-m1", from: "system", at: "06:45", text: "Tasked by Ada: Re-sequence T-A70 UI slices against IA v2 and verify backend dependencies." },
+          { id: "sp-m2", from: "agent", at: "06:48", text: "Slice 1 (shell typography) and Slice 2 (Chat rail + sticky headers) can run in parallel. Pulling T-A70 dependency graph via agent-os." },
         ],
         events: [
           { id: "sp-1", kind: "harness", time: "06:45:05", title: "Subagent started", detail: "Inherited workspace · Claude Opus · 200k ctx" },
@@ -136,8 +130,8 @@ const AGENT_EXEC_SEED = {
         id: "sa-csp", name: "CSP Fixture Verifier", kind: "verifier", model: "Claude Sonnet", status: "done",
         ctxUsed: 18400, ctxLimit: 200000, cost: 0.15, elapsedSec: 58,
         messages: [
-          { from: "system", at: "06:45", text: "Tasked by Ada: Verify CSP browser test fixtures against all 5 active themes." },
-          { from: "agent", at: "06:46", text: "All 14 CSP assertions passed across Graphite, Ocean, Report Light, Report Night, and Classic with zero inline-script violations. Ready to hand back." },
+          { id: "sc-m1", from: "system", at: "06:45", text: "Tasked by Ada: Verify CSP browser test fixtures against all 5 active themes." },
+          { id: "sc-m2", from: "agent", at: "06:46", text: "All 14 CSP assertions passed across Graphite, Ocean, Report Light, Report Night, and Classic with zero violations." },
         ],
         events: [
           { id: "sc-1", kind: "harness", time: "06:45:06", title: "Subagent started", detail: "Sandbox verifier · Claude Sonnet" },
@@ -154,13 +148,13 @@ const AGENT_EXEC_SEED = {
     mainMessages: [
       {
         id: "km-1", from: "intermediate", trigger: "Worktree wake · feat/codec-2a32b", at: "06:45",
-        thought: "Thought 12s", toolsSummary: "Edited 1 file (decode.rs) · Spawned 2 subagents", jumpEvent: "k-ev-2",
+        thought: "Thought 12s", toolsSummary: "Edited decode.rs",
         text: "Split decode_envelope_v1() into crates/org-proto/src/codec/decode.rs. Running affected unit tests while Encoder Wire Diff verifies zero wire-byte drift.",
       },
       {
         id: "km-2", from: "intermediate", trigger: "Subagent done · Fixture Compat Check", at: "06:46",
-        thought: "Thought 4s", toolsSummary: "Ran 1 command (cargo nextest wire_compat · 32 pass)", jumpEvent: "k-ev-3",
-        text: "Fixture Compat Check passed 32/32 wire_compat tests in 2.11s. Waiting on org-sync unit tests to finish before requesting review from Tomas.",
+        thought: "Thought 4s", toolsSummary: "32 wire tests pass",
+        text: "Fixture Compat Check passed 32/32 wire_compat tests in 2.11s. Waiting on org-sync unit tests before requesting review from Tomas.",
       },
     ],
     mainEvents: [
@@ -182,8 +176,8 @@ const AGENT_EXEC_SEED = {
         id: "sa-enc", name: "Encoder Wire Diff", kind: "research", model: "gpt-6.1-sol", status: "running",
         ctxUsed: 31200, ctxLimit: 200000, cost: 0.24, elapsedSec: 51,
         messages: [
-          { from: "system", at: "06:46", text: "Tasked by Kai: Verify zero wire-byte drift between old and split encoders." },
-          { from: "agent", at: "06:48", text: "Comparing serialized frame snapshots for all 22 message variants. 19/22 byte-identical so far; checking AttachmentRef now." },
+          { id: "ke-m1", from: "system", at: "06:46", text: "Tasked by Kai: Verify zero wire-byte drift between old and split encoders." },
+          { id: "ke-m2", from: "agent", at: "06:48", text: "19/22 frame variants byte-identical so far; checking AttachmentRef now." },
         ],
         events: [
           { id: "ke-1", kind: "harness", time: "06:46:02", title: "Subagent started", detail: "Read-only sandbox · gpt-6.1-sol" },
@@ -194,8 +188,8 @@ const AGENT_EXEC_SEED = {
         id: "sa-fix", name: "Fixture Compat Check", kind: "verifier", model: "gpt-6.1-sol", status: "done",
         ctxUsed: 16800, ctxLimit: 200000, cost: 0.12, elapsedSec: 36,
         messages: [
-          { from: "system", at: "06:45", text: "Tasked by Kai: Run wire_compat fixture suite." },
-          { from: "agent", at: "06:46", text: "All 32 wire_compat fixtures passed cleanly on first try." },
+          { id: "kf-m1", from: "system", at: "06:45", text: "Tasked by Kai: Run wire_compat fixture suite." },
+          { id: "kf-m2", from: "agent", at: "06:46", text: "All 32 wire_compat fixtures passed cleanly on first try." },
         ],
         events: [
           { id: "kf-1", kind: "tool", tool: "run_command", arg: "cargo nextest run -p org-proto wire_compat", status: "done", dur: "2.1s", tokens: 960, time: "06:46:00", stream: ["Summary [2.11s] 32 tests run: 32 passed, 0 skipped"] },
@@ -205,7 +199,6 @@ const AGENT_EXEC_SEED = {
   },
 };
 
-/* Live simulated stream lines appended softly while running tools are active */
 const STREAM_TICKS = [
   "… verifying frame boundary & zero regression",
   "… inspecting sibling callers (4 matches)",
@@ -240,8 +233,8 @@ function buildExecutionModel(aid, m, sess, avail) {
         cost: 0.16,
         elapsedSec: 34,
         messages: [
-          { from: "system", at: "06:46", text: `Tasked by ${m.name}: Gather context for "${m.task || "active work"}".` },
-          { from: "agent", at: "06:47", text: "Reading current spec & recent commits to summarize constraints before editing." },
+          { id: `sm-${aid}-1`, from: "system", at: "06:46", text: `Tasked by ${m.name}: Gather context for "${m.task || "active work"}".` },
+          { id: `sm-${aid}-2`, from: "agent", at: "06:47", text: "Reading current spec & recent commits to summarize constraints before editing." },
         ],
         events: [
           { id: `ev-${aid}-1`, kind: "harness", time: "06:46:02", title: "Subagent started", detail: `Read-only researcher · ${m.setup?.model || "Claude Sonnet"}` },
@@ -263,8 +256,8 @@ function buildExecutionModel(aid, m, sess, avail) {
         cost: 0.09,
         elapsedSec: 22,
         messages: [
-          { from: "system", at: "06:45", text: `Tasked by ${m.name}: Run affected unit checks.` },
-          { from: "agent", at: "06:46", text: "All affected unit checks green (0 failures)." },
+          { id: `sm-${aid}-3`, from: "system", at: "06:45", text: `Tasked by ${m.name}: Run affected unit checks.` },
+          { id: `sm-${aid}-4`, from: "agent", at: "06:46", text: "All affected unit checks green (0 failures)." },
         ],
         events: [
           { id: `ev-${aid}-3`, kind: "tool", tool: "run_command", arg: "scripts/affected-tests.sh --category unit", status: "done", dur: "1.9s", tokens: 890, time: "06:46:10", stream: ["Summary [1.92s] 18 passed, 0 failed"] },
@@ -277,8 +270,8 @@ function buildExecutionModel(aid, m, sess, avail) {
     : [
       {
         id: `hm-${aid}-1`, from: "intermediate", trigger: `Session active · ${m.setup?.runtime || "Office"}`, at: "06:46",
-        thought: "Thought 9s", toolsSummary: "Ran 2 tools (context, task inspect)", jumpEvent: "m-t-live",
-        text: `Working on "${m.task || "active queue"}". ${m.goal || "Intermediate progress and subagent handoffs stream here while raw tool output stays in Console."}`,
+        thought: "Thought 9s", toolsSummary: "Ran 2 tools",
+        text: `Working on "${m.task || "active queue"}". ${m.goal || "Intermediate progress and subagent handoffs stream directly into the Console."}`,
       },
     ];
 
@@ -320,46 +313,85 @@ function buildExecutionModel(aid, m, sess, avail) {
   };
 }
 
-function selectedAgentInfo(state) {
+/* Build the unified Console feed AND compact Message index for the currently selected agent (Main or Subagent) */
+function selectedAgentModel(state) {
   const m = M[state.aid];
   const { exec, sess } = state;
+
   if (state.selectedTarget === "main") {
     const avail = agentSessionAvailability(state.aid);
     const st = sess.busy || avail.active ? sess.status : { state: avail.state };
-    const stepEvents = sess.entries.flatMap((en) => (en.steps || []).map((s, i) => ({
-      id: `step-${en.id}-${i}`,
-      kind: "tool",
-      tool: s.tool,
-      arg: s.arg,
-      status: "done",
-      dur: "0.5s",
-      tokens: s.tokens,
-      time: "session",
-      stream: [`Completed ${s.tool}(${s.arg}) · +${fmtTok(s.tokens)} tokens`],
-    })));
+    const chatEntries = sess.entries.filter((en) => en.from === "you");
+    const turns = chatEntries.length ? chatEntries : sess.entries;
+
+    /* Compact messages list (feeds into Main Console) */
+    const compactMsgs = [];
+    turns.forEach((en) => {
+      compactMsgs.push({ id: `turn-${en.id}`, kind: "you", who: "You", at: "now", text: en.text });
+      if (en.reply) compactMsgs.push({ id: `turn-${en.id}`, kind: "agent", who: m.name, at: "now", text: en.reply });
+    });
+    exec.mainMessages.forEach((hm) => {
+      compactMsgs.push({ id: `msg-${hm.id}`, kind: "intermediate", who: hm.trigger, at: hm.at, text: hm.text });
+    });
+
+    /* Unified Main Console chronological timeline: harness + tools + intermediate messages + user/agent turns */
+    const consoleItems = [];
+    turns.forEach((en) => {
+      consoleItems.push({ kind: "turn", id: `turn-${en.id}`, entry: en });
+    });
+    const evs = exec.mainEvents;
+    const hms = exec.mainMessages;
+    /* Interleave harness/tool events with intermediate updates cleanly */
+    if (evs[0]) consoleItems.push({ ...evs[0], consoleId: `ev-${evs[0].id}` });
+    if (hms[0]) consoleItems.push({ kind: "intermediate", consoleId: `msg-${hms[0].id}`, ...hms[0] });
+    if (evs[1]) consoleItems.push({ ...evs[1], consoleId: `ev-${evs[1].id}` });
+    if (evs[2]) consoleItems.push({ ...evs[2], consoleId: `ev-${evs[2].id}` });
+    if (hms[1]) consoleItems.push({ kind: "intermediate", consoleId: `msg-${hms[1].id}`, ...hms[1] });
+    if (hms[2]) consoleItems.push({ kind: "intermediate", consoleId: `msg-${hms[2].id}`, ...hms[2] });
+    evs.slice(3).forEach((ev) => consoleItems.push({ ...ev, consoleId: `ev-${ev.id}` }));
+    hms.slice(3).forEach((hm) => consoleItems.push({ kind: "intermediate", consoleId: `msg-${hm.id}`, ...hm }));
+
     return {
       id: "main",
       isMain: true,
       name: m.name,
-      subtitle: `Main session · ${m.task || m.role}`,
       model: m.setup?.model || "Claude Opus",
       status: st.state,
-      harnessMessages: exec.mainMessages || [],
-      events: [...stepEvents, ...exec.mainEvents],
-      activeTool: exec.mainEvents.find((e) => e.status === "running") || null,
+      compactMsgs,
+      consoleItems,
+      activeTool: evs.find((e) => e.status === "running") || null,
     };
   }
+
   const sa = exec.subagents.find((x) => x.id === state.selectedTarget) || exec.subagents[0];
+  const compactMsgs = (sa.messages || []).map((msg) => ({
+    id: `sub-${msg.id}`,
+    kind: msg.from,
+    who: msg.from === "you" ? "You" : msg.from === "system" ? "Tasked" : sa.name,
+    at: msg.at,
+    text: msg.text,
+  }));
+
+  const consoleItems = [];
+  const evs = sa.events || [];
+  const msgs = sa.messages || [];
+  if (evs[0]) consoleItems.push({ ...evs[0], consoleId: `ev-${evs[0].id}` });
+  if (msgs[0]) consoleItems.push({ kind: "submsg", consoleId: `sub-${msgs[0].id}`, ...msgs[0], author: sa.name });
+  evs.slice(1, 3).forEach((ev) => consoleItems.push({ ...ev, consoleId: `ev-${ev.id}` }));
+  if (msgs[1]) consoleItems.push({ kind: "submsg", consoleId: `sub-${msgs[1].id}`, ...msgs[1], author: sa.name });
+  evs.slice(3).forEach((ev) => consoleItems.push({ ...ev, consoleId: `ev-${ev.id}` }));
+  msgs.slice(2).forEach((msg) => consoleItems.push({ kind: "submsg", consoleId: `sub-${msg.id}`, ...msg, author: sa.name }));
+
   return {
     id: sa.id,
     isMain: false,
     name: sa.name,
-    subtitle: `Subagent (${sa.kind}) · spawned by ${m.name}`,
     model: sa.model,
     status: sa.status,
     subagent: sa,
-    events: sa.events,
-    activeTool: sa.events.find((e) => e.status === "running") || null,
+    compactMsgs,
+    consoleItems,
+    activeTool: evs.find((e) => e.status === "running") || null,
   };
 }
 
@@ -436,7 +468,7 @@ function focusLeftColumnHtml(m, sess, avail, exec) {
   </section>`;
 }
 
-/* ---------------------------------------------------------------- Right Workspace: Agent Strip + Separated Messages vs Harness */
+/* ---------------------------------------------------------------- Right Workspace: Roster + HERO Main Console + Tiny Messages Feed */
 function renderRosterStripHtml(state) {
   const m = M[state.aid];
   const { exec, sess, tick, selectedTarget } = state;
@@ -470,170 +502,161 @@ function renderRosterStripHtml(state) {
   return `${mainCard}<span class="af-roster-sep" aria-hidden="true"></span>${subCards}`;
 }
 
-function focusTurnHtml(en) {
+function renderConsoleTurnHtml(en, consoleId, hi) {
   const traceHtml = renderTurnTraceHtml(en);
   const showReply = Boolean(en.reply) || en.phase === "streaming";
   const replyHtml = showReply
     ? `<div class="af-reply-text" data-af-reply="${esc(en.id)}">${esc(en.reply)}${en.streaming ? '<span class="c-caret-blink"></span>' : ""}</div>`
     : "";
-  return `<article class="af-turn" data-entry-id="${esc(en.id)}">
+  return `<article class="af-turn af-con-item${hi ? " is-flash" : ""}" data-con-id="${esc(consoleId)}" data-entry-id="${esc(en.id)}">
     <div class="af-msg-user is-you"><div class="af-user-bubble">${esc(en.text)}</div></div>
     ${replyHtml}
     <div class="af-turn-trace">${traceHtml}</div>
   </article>`;
 }
 
-function renderMessagesPaneContent(state) {
-  const target = selectedAgentInfo(state);
+function renderMainConsoleContent(state) {
+  const target = selectedAgentModel(state);
+  const { consoleFilter, tick, followLive, collapsedLogs, highlightId } = state;
+  const all = target.consoleItems;
+  const runningCount = all.filter((i) => i.status === "running").length;
+  const msgKinds = new Set(["turn", "intermediate", "submsg"]);
+
+  const filtered = all.filter((i) => {
+    if (consoleFilter === "messages") return msgKinds.has(i.kind);
+    if (consoleFilter === "running") return i.status === "running";
+    if (consoleFilter === "tools") return i.kind === "tool";
+    if (consoleFilter === "harness") return i.kind === "harness";
+    return true;
+  });
+
+  const headEl = document.getElementById("af-con-head");
+  if (headEl) {
+    headEl.innerHTML = `<div class="af-pane-title-wrap">
+      <h3 class="af-pane-title">Main console</h3>
+      <span class="af-pane-target">${esc(target.name)}</span>
+      ${!target.isMain ? `<span class="af-research-tag" title="Direct subagent steering runtime support is under R&D">Subagent · R&amp;D</span>` : ""}
+      ${runningCount ? `<span class="af-exec-live-tag">${runningCount} RUNNING</span>` : `<span class="af-pane-sub">IDLE</span>`}
+    </div>
+    <button type="button" class="af-follow-btn${followLive ? " is-on" : ""}" data-af-follow aria-pressed="${followLive}" title="Lock scroll to latest live output">
+      <span class="af-pulse-dot" aria-hidden="true"></span><span>${followLive ? "Following live" : "Scroll paused"}</span>
+    </button>`;
+  }
+
+  const filterEl = document.getElementById("af-con-filters");
+  if (filterEl) {
+    const counts = {
+      all: all.length,
+      messages: all.filter((i) => msgKinds.has(i.kind)).length,
+      running: runningCount,
+      tools: all.filter((i) => i.kind === "tool").length,
+      harness: all.filter((i) => i.kind === "harness").length,
+    };
+    filterEl.innerHTML = [["all", "All"], ["messages", "Messages"], ["running", "Running"], ["tools", "Tools"], ["harness", "Harness"]].map(([k, lbl]) =>
+      `<button type="button" class="af-fchip${consoleFilter === k ? " is-on" : ""}" data-af-cfilter="${k}" aria-pressed="${consoleFilter === k}">${lbl} <span class="tnum">${counts[k]}</span></button>`
+    ).join("");
+  }
+
+  const streamEl = document.getElementById("af-con-stream");
+  if (!streamEl) return;
+  const prevTop = streamEl.scrollTop;
+
+  streamEl.innerHTML = filtered.length
+    ? filtered.map((item) => {
+      const cid = item.consoleId || item.id;
+      const hi = highlightId && highlightId === cid;
+      if (item.kind === "turn") return renderConsoleTurnHtml(item.entry, cid, hi);
+      if (item.kind === "intermediate") {
+        return `<article class="af-turn af-turn-inter af-con-item${hi ? " is-flash" : ""}" data-con-id="${esc(cid)}">
+          <div class="af-inter-strip">
+            <span class="af-inter-pill">Intermediate</span>
+            <span class="af-inter-trig">${esc(item.trigger)}</span>
+            <span class="af-inter-meta mono">${esc(item.thought)} · ${esc(item.toolsSummary)}</span>
+            <time class="mono">${esc(item.at)}</time>
+          </div>
+          <div class="af-reply-text">${esc(item.text)}</div>
+        </article>`;
+      }
+      if (item.kind === "submsg") {
+        if (item.from === "you") {
+          return `<article class="af-turn af-con-item${hi ? " is-flash" : ""}" data-con-id="${esc(cid)}"><div class="af-msg-user is-you"><div class="af-user-bubble">${esc(item.text)}</div></div></article>`;
+        }
+        if (item.from === "system") {
+          return `<div class="af-sys-note af-con-item${hi ? " is-flash" : ""}" data-con-id="${esc(cid)}"><span class="mono">${esc(item.at)}</span> ${esc(item.text)}</div>`;
+        }
+        return `<article class="af-turn af-con-item${hi ? " is-flash" : ""}" data-con-id="${esc(cid)}">
+          <div class="af-sub-reply-hd"><b>${esc(item.author)}</b><span class="mono">${esc(item.at)}</span></div>
+          <div class="af-reply-text">${esc(item.text)}</div>
+        </article>`;
+      }
+      if (item.kind === "harness") {
+        return `<div class="af-hev" data-con-id="${esc(cid)}">
+          <span class="af-hev-time mono">${esc(item.time)}</span>
+          <span class="af-hev-badge">HARNESS</span>
+          <div class="af-hev-copy"><b>${esc(item.title)}</b> <span>${esc(item.detail)}</span></div>
+        </div>`;
+      }
+      const isRun = item.status === "running";
+      const isOpen = !collapsedLogs.has(item.id);
+      const dur = isRun ? `${(item.baseSec || 1) + tick}s` : (item.status === "paused" ? "paused" : (item.dur || "0.4s"));
+      const liveLines = isRun && tick > 0
+        ? [...(item.stream || []), STREAM_TICKS[tick % STREAM_TICKS.length]]
+        : (item.stream || []);
+      return `<div class="af-tev${isRun ? " is-running" : ""}" data-con-id="${esc(cid)}">
+        <button type="button" class="af-tev-hd" data-af-log="${esc(item.id)}" aria-expanded="${isOpen}">
+          <span class="af-tool-dot" aria-hidden="true"></span>
+          <span class="af-tool-name">${esc(item.tool)}</span>
+          <span class="af-tool-arg" title="${esc(item.arg)}">${esc(item.arg)}</span>
+          <span class="af-tool-meta tnum">${esc(dur)} · +${fmtTok(item.tokens || 0)}</span>
+        </button>
+        ${isOpen && liveLines.length ? `<pre class="af-tev-out">${liveLines.map((ln) => esc(ln)).join("\n")}${isRun ? '\n<span class="c-caret-blink"></span>' : ""}</pre>` : ""}
+      </div>`;
+    }).join("")
+    : `<div class="af-empty"><p>No ${esc(consoleFilter)} items for ${esc(target.name)}.</p></div>`;
+
+  if (followLive) streamEl.scrollTop = streamEl.scrollHeight;
+  else streamEl.scrollTop = prevTop;
+}
+
+/* Very small Messages rail: compact digest of messages that feeds directly into the Main Console */
+function renderCompactMessagesRail(state) {
+  const target = selectedAgentModel(state);
   const avail = agentSessionAvailability(state.aid);
-  const headEl = document.getElementById("af-msg-head");
+  const msgs = target.compactMsgs;
+
+  const headEl = document.getElementById("af-mini-head");
   if (headEl) {
     headEl.innerHTML = `<div class="af-pane-title-wrap">
       <h3 class="af-pane-title">Messages</h3>
-      <span class="af-pane-target">${esc(target.name)}</span>
+      <span class="af-mini-cnt tnum">${msgs.length}</span>
     </div>
-    ${!target.isMain ? `<span class="af-research-tag" title="Runtime direct-steering for active subagents is being researched; prototype previews queueing a message to any subagent">Subagent · R&amp;D</span>` : `<span class="af-pane-sub">Main session</span>`}`;
+    <span class="af-mini-dir">Feeds Console</span>`;
+  }
+
+  const listEl = document.getElementById("af-mini-list");
+  if (listEl) {
+    listEl.innerHTML = msgs.length
+      ? msgs.map((msg) => `<button type="button" class="af-mini-item is-${esc(msg.kind)}${state.highlightId === msg.id ? " is-active" : ""}" data-af-feed-jump="${esc(msg.id)}" title="Jump to this message in Main Console">
+        <div class="af-mini-top">
+          <span class="af-mini-who">${esc(msg.who)}</span>
+          <time class="mono">${esc(msg.at)}</time>
+        </div>
+        <div class="af-mini-tx">${esc(msg.text)}</div>
+      </button>`).join("")
+      : `<div class="af-mini-empty">No messages yet.</div>`;
   }
 
   const input = document.getElementById("af-prompt-input");
   const sendBtn = document.getElementById("af-send-btn");
   if (input) {
     input.placeholder = !avail.active
-      ? `${avail.title} — unavailable`
+      ? `${avail.title}`
       : target.isMain
-        ? `Message or steer ${target.name}…`
-        : `Send instruction to ${target.name} (queues at next turn)…`;
+        ? `Send to ${target.name}…`
+        : `Steer ${target.name}…`;
     input.disabled = !avail.active;
   }
   if (sendBtn) sendBtn.disabled = !avail.active;
-
-  const liveEl = document.getElementById("af-msg-live-bar");
-  if (liveEl) {
-    const rt = target.activeTool;
-    if (rt) {
-      const sec = (rt.baseSec || 1) + (state.tick || 0);
-      liveEl.hidden = false;
-      liveEl.innerHTML = `<span class="af-live-pill-dot" aria-hidden="true"></span>
-        <span class="af-live-pill-txt mono"><b>${esc(rt.tool)}</b> ${esc(rt.arg)}</span>
-        <span class="af-live-pill-sec tnum">${sec}s</span>
-        ${state.view === "messages" ? `<button type="button" class="af-live-pill-btn" data-af-view="split">Show Console</button>` : ""}`;
-    } else {
-      liveEl.hidden = true;
-      liveEl.innerHTML = "";
-    }
-  }
-
-  const thread = document.getElementById("af-thread");
-  if (!thread) return;
-
-  if (target.isMain) {
-    const chatEntries = state.sess.entries.filter((en) => en.from === "you");
-    const shown = chatEntries.length ? chatEntries : state.sess.entries;
-    const userTurns = shown.map((en) => focusTurnHtml(en)).join("");
-    const intermediateTurns = (target.harnessMessages || []).map((hm) => `<article class="af-turn af-turn-inter">
-      <div class="af-inter-strip">
-        <span class="af-inter-pill">Intermediate</span>
-        <span class="af-inter-trig">${esc(hm.trigger)}</span>
-        <time class="mono">${esc(hm.at)}</time>
-      </div>
-      <button type="button" class="af-inter-trace-btn" data-af-jump-ev="${esc(hm.jumpEvent || "")}" title="Inspect tool output in Console">
-        <span class="af-inter-thought">${esc(hm.thought)}</span>
-        <span aria-hidden="true">·</span>
-        <span class="af-inter-tools">${esc(hm.toolsSummary)}</span>
-        <span class="af-inter-link">Console ▸</span>
-      </button>
-      <div class="af-reply-text">${esc(hm.text)}</div>
-    </article>`).join("");
-    thread.innerHTML = (userTurns || intermediateTurns)
-      ? `${userTurns}${intermediateTurns}`
-      : `<div class="af-empty"><p>Start a conversation with ${esc(target.name)}.</p></div>`;
-  } else {
-    const msgs = target.subagent.messages || [];
-    thread.innerHTML = `
-      <div class="af-sub-banner">${ic("info", "ic14")}<span>Direct subagent interaction preview — messages steer <b>${esc(target.name)}</b> independently from Main session (runtime capability under research).</span></div>
-      ${msgs.map((msg) => {
-        if (msg.from === "you") {
-          return `<article class="af-turn"><div class="af-msg-user is-you"><div class="af-user-bubble">${esc(msg.text)}</div></div></article>`;
-        }
-        if (msg.from === "system") {
-          return `<div class="af-sys-note"><span class="mono">${esc(msg.at)}</span> ${esc(msg.text)}</div>`;
-        }
-        return `<article class="af-turn"><div class="af-sub-reply-hd"><b>${esc(target.name)}</b><span class="mono">${esc(msg.at)}</span></div><div class="af-reply-text">${esc(msg.text)}</div></article>`;
-      }).join("")}
-    `;
-  }
-}
-
-function renderHarnessPaneContent(state) {
-  const target = selectedAgentInfo(state);
-  const { harnessFilter, tick, followLive, collapsedLogs } = state;
-  const all = target.events || [];
-  const runningCount = all.filter((e) => e.status === "running").length;
-  const filtered = all.filter((e) => {
-    if (harnessFilter === "running") return e.status === "running";
-    if (harnessFilter === "tools") return e.kind === "tool";
-    if (harnessFilter === "harness") return e.kind === "harness";
-    return true;
-  });
-
-  const headEl = document.getElementById("af-har-head");
-  if (headEl) {
-    headEl.innerHTML = `<div class="af-pane-title-wrap">
-      <h3 class="af-pane-title">Console</h3>
-      <span class="af-pane-target">${esc(target.name)}</span>
-      ${runningCount ? `<span class="af-exec-live-tag">${runningCount} RUNNING</span>` : `<span class="af-pane-sub">IDLE</span>`}
-    </div>
-    <button type="button" class="af-follow-btn${followLive ? " is-on" : ""}" data-af-follow aria-pressed="${followLive}" title="Lock scroll to latest streaming output">
-      <span class="af-pulse-dot" aria-hidden="true"></span><span>${followLive ? "Following live" : "Scroll paused"}</span>
-    </button>`;
-  }
-
-  const filterEl = document.getElementById("af-har-filters");
-  if (filterEl) {
-    const counts = {
-      all: all.length,
-      running: runningCount,
-      tools: all.filter((e) => e.kind === "tool").length,
-      harness: all.filter((e) => e.kind === "harness").length,
-    };
-    filterEl.innerHTML = [["all", "All"], ["running", "Running"], ["tools", "Tools"], ["harness", "Harness"]].map(([k, lbl]) =>
-      `<button type="button" class="af-fchip${harnessFilter === k ? " is-on" : ""}" data-af-hfilter="${k}" aria-pressed="${harnessFilter === k}">${lbl} <span class="tnum">${counts[k]}</span></button>`
-    ).join("");
-  }
-
-  const streamEl = document.getElementById("af-har-stream");
-  if (!streamEl) return;
-  const prevTop = streamEl.scrollTop;
-
-  streamEl.innerHTML = filtered.length
-    ? filtered.map((ev) => {
-      if (ev.kind === "harness") {
-        return `<div class="af-hev">
-          <span class="af-hev-time mono">${esc(ev.time)}</span>
-          <span class="af-hev-badge">HARNESS</span>
-          <div class="af-hev-copy"><b>${esc(ev.title)}</b> <span>${esc(ev.detail)}</span></div>
-        </div>`;
-      }
-      const isRun = ev.status === "running";
-      const isOpen = !collapsedLogs.has(ev.id);
-      const dur = isRun ? `${(ev.baseSec || 1) + tick}s` : (ev.status === "paused" ? "paused" : (ev.dur || "0.4s"));
-      const liveLines = isRun && tick > 0
-        ? [...(ev.stream || []), STREAM_TICKS[tick % STREAM_TICKS.length]]
-        : (ev.stream || []);
-      return `<div class="af-tev${isRun ? " is-running" : ""}">
-        <button type="button" class="af-tev-hd" data-af-log="${esc(ev.id)}" aria-expanded="${isOpen}">
-          <span class="af-tool-dot" aria-hidden="true"></span>
-          <span class="af-tool-name">${esc(ev.tool)}</span>
-          <span class="af-tool-arg" title="${esc(ev.arg)}">${esc(ev.arg)}</span>
-          <span class="af-tool-meta tnum">${esc(dur)} · +${fmtTok(ev.tokens || 0)}</span>
-        </button>
-        ${isOpen && liveLines.length ? `<pre class="af-tev-out">${liveLines.map((ln) => esc(ln)).join("\n")}${isRun ? '\n<span class="c-caret-blink"></span>' : ""}</pre>` : ""}
-      </div>`;
-    }).join("")
-    : `<div class="af-empty"><p>No ${esc(harnessFilter)} events for ${esc(target.name)}.</p></div>`;
-
-  if (followLive) streamEl.scrollTop = streamEl.scrollHeight;
-  else streamEl.scrollTop = prevTop;
 }
 
 function focusRightColumnHtml(m, avail, state) {
@@ -644,9 +667,8 @@ function focusRightColumnHtml(m, avail, state) {
   return `<section class="af-work-col is-view-${esc(view)}" id="af-work-col" aria-label="${esc(m.name)} Analysis Mode">
     <header class="af-work-bar" role="toolbar" aria-label="Analysis Mode view controls">
       <div class="af-view-seg" role="tablist" aria-label="Analysis Mode layout">
-        <button type="button" role="tab" aria-selected="${view === "split"}" data-af-view="split">Messages + Console</button>
-        <button type="button" role="tab" aria-selected="${view === "messages"}" data-af-view="messages">Messages only</button>
-        <button type="button" role="tab" aria-selected="${view === "harness"}" data-af-view="harness">Console only</button>
+        <button type="button" role="tab" aria-selected="${view === "split"}" data-af-view="split">Console + Messages</button>
+        <button type="button" role="tab" aria-selected="${view === "console"}" data-af-view="console">Console only</button>
       </div>
       <div class="af-bar-actions">
         <button type="button" class="btn ghost icon sm icon-with-tooltip af-icon-toggle" id="af-trace-toggle" aria-pressed="${!!S.consoleTools}" aria-label="Show inline traces">
@@ -661,28 +683,23 @@ function focusRightColumnHtml(m, avail, state) {
     <div class="af-roster-bar" id="af-roster-bar" role="group" aria-label="Active session and subagents"></div>
 
     <div class="af-dual-panes" id="af-dual-panes">
-      <section class="af-msg-pane" aria-label="Agent messages">
-        <header class="af-pane-head" id="af-msg-head"></header>
-        <div class="af-chat-card">
-          ${notice}
-          <div class="af-messages" id="af-messages">
-            <div class="af-thread" id="af-thread"></div>
-          </div>
-          <div class="af-msg-live-bar" id="af-msg-live-bar" hidden></div>
-        </div>
-        <form class="af-composer-pill" id="af-prompt-form">
-          <label class="sr-only" for="af-prompt-input">Message selected agent</label>
-          <input class="af-input" id="af-prompt-input" placeholder="Message or steer ${esc(m.name)}…" autocomplete="off" ${disabled}>
-          <button type="button" class="btn outline sm" id="af-composer-stop" hidden>${ic("pause", "ic16")}Stop</button>
-          <button type="submit" class="btn primary af-send-btn" id="af-send-btn" ${disabled}>Send</button>
-        </form>
+      <section class="af-con-pane" aria-label="Main Console live stream">
+        <header class="af-pane-head" id="af-con-head"></header>
+        <div class="af-har-filters" id="af-con-filters" role="group" aria-label="Filter Main Console"></div>
+        ${notice}
+        <div class="af-con-stream" id="af-con-stream" aria-live="off"></div>
       </section>
 
-      <section class="af-har-pane" aria-label="Live harness and tool stream">
-        <header class="af-pane-head" id="af-har-head"></header>
-        <div class="af-har-filters" id="af-har-filters" role="group" aria-label="Filter harness stream"></div>
-        <div class="af-har-stream" id="af-har-stream" aria-live="off"></div>
-      </section>
+      <aside class="af-mini-pane" aria-label="Compact messages feeding Main Console">
+        <header class="af-pane-head" id="af-mini-head"></header>
+        <div class="af-mini-list" id="af-mini-list"></div>
+        <form class="af-mini-composer" id="af-prompt-form">
+          <label class="sr-only" for="af-prompt-input">Send message to Main Console</label>
+          <input class="af-mini-input" id="af-prompt-input" placeholder="Send to ${esc(m.name)}…" autocomplete="off" ${disabled}>
+          <button type="button" class="btn outline xs" id="af-composer-stop" hidden>${ic("pause", "ic14")}</button>
+          <button type="submit" class="btn primary xs af-mini-send" id="af-send-btn" ${disabled}>Send</button>
+        </form>
+      </aside>
     </div>
   </section>`;
 }
@@ -725,7 +742,7 @@ function telemetryRateLabel(stState, orb, sess) {
 function paintFocusTelemetry(state) {
   const { aid, sess, orb } = state;
   const avail = agentSessionAvailability(aid);
-  const target = selectedAgentInfo(state);
+  const target = selectedAgentModel(state);
   const stState = target.isMain
     ? (sess.busy || avail.active ? sess.status.state : avail.state)
     : target.status;
@@ -740,34 +757,20 @@ function paintFocusTelemetry(state) {
   if (cStop) cStop.hidden = !(avail.active && target.isMain && sess.busy);
 }
 
-function scrollMessagesToBottom(force = false) {
-  const box = document.getElementById("af-messages");
-  if (!box) return;
-  const nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 120;
-  if (force || nearBottom) box.scrollTop = box.scrollHeight;
-}
-
-function paintRosterAndStreams(state) {
+function paintLiveConsoleTick(state) {
   const avail = agentSessionAvailability(state.aid);
   paintFocusSummary(state.sess, avail, state.exec);
   const roster = document.getElementById("af-roster-bar");
   if (roster) roster.innerHTML = renderRosterStripHtml(state);
-  renderHarnessPaneContent(state);
-  const target = selectedAgentInfo(state);
-  const liveEl = document.getElementById("af-msg-live-bar");
-  if (liveEl && target.activeTool) {
-    const secEl = liveEl.querySelector(".af-live-pill-sec");
-    if (secEl) secEl.textContent = `${(target.activeTool.baseSec || 1) + (state.tick || 0)}s`;
-  }
+  renderMainConsoleContent(state);
 }
 
-function paintFocusAll(state, forceScroll = false) {
+function paintFocusAll(state) {
   paintFocusTelemetry(state);
-  paintRosterAndStreams(state);
-  renderMessagesPaneContent(state);
+  paintLiveConsoleTick(state);
+  renderCompactMessagesRail(state);
   const traceBtn = document.getElementById("af-trace-toggle");
   if (traceBtn) traceBtn.setAttribute("aria-pressed", String(!!S.consoleTools));
-  scrollMessagesToBottom(forceScroll);
 }
 
 function bindFocusEvents(shell, state) {
@@ -775,16 +778,15 @@ function bindFocusEvents(shell, state) {
   shell.querySelector("#af-close-btn").addEventListener("click", () => closeAgentFocus(true));
   shell.querySelector("#af-trace-toggle").addEventListener("click", () => {
     setGlobalTrace(!S.consoleTools);
-    paintFocusAll(state, false);
+    paintFocusAll(state);
   });
   shell.querySelector("#af-composer-stop").addEventListener("click", () => sess.stopRun());
   shell.querySelector("#af-compact-btn").addEventListener("click", () => sess.compactNow());
 
-  /* Scrolling up inside the Harness stream automatically pauses Follow-live so the user never fights streaming output */
-  const harStream = shell.querySelector("#af-har-stream");
-  if (harStream) {
-    harStream.addEventListener("scroll", () => {
-      const atBottom = harStream.scrollHeight - harStream.scrollTop - harStream.clientHeight < 28;
+  const conStream = shell.querySelector("#af-con-stream");
+  if (conStream) {
+    conStream.addEventListener("scroll", () => {
+      const atBottom = conStream.scrollHeight - conStream.scrollTop - conStream.clientHeight < 28;
       if (!atBottom && state.followLive) {
         state.followLive = false;
         const btn = shell.querySelector("[data-af-follow]");
@@ -795,6 +797,12 @@ function bindFocusEvents(shell, state) {
         }
       }
     }, { passive: true });
+    conStream.addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-trace-toggle]");
+      if (!btn) return;
+      toggleEntryTrace(btn.dataset.traceToggle);
+      paintFocusAll(state);
+    });
   }
 
   shell.addEventListener("click", (e) => {
@@ -804,26 +812,26 @@ function bindFocusEvents(shell, state) {
       const col = document.getElementById("af-work-col");
       if (col) col.className = `af-work-col is-view-${state.view}`;
       shell.querySelectorAll("[data-af-view]").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.afView === state.view)));
-      renderMessagesPaneContent(state);
       return;
     }
     const selBtn = e.target.closest("[data-af-select]");
     if (selBtn) {
       state.selectedTarget = selBtn.dataset.afSelect;
+      state.highlightId = null;
       state.followLive = true;
-      paintFocusAll(state, true);
+      paintFocusAll(state);
       if (state.orb) state.orb.pulse(0.45);
       return;
     }
-    const filterBtn = e.target.closest("[data-af-hfilter]");
+    const filterBtn = e.target.closest("[data-af-cfilter]");
     if (filterBtn) {
-      state.harnessFilter = filterBtn.dataset.afHfilter;
-      renderHarnessPaneContent(state);
+      state.consoleFilter = filterBtn.dataset.afCfilter;
+      renderMainConsoleContent(state);
       return;
     }
     if (e.target.closest("[data-af-follow]")) {
       state.followLive = !state.followLive;
-      renderHarnessPaneContent(state);
+      renderMainConsoleContent(state);
       return;
     }
     const logBtn = e.target.closest("[data-af-log]");
@@ -831,33 +839,22 @@ function bindFocusEvents(shell, state) {
       const id = logBtn.dataset.afLog;
       if (state.collapsedLogs.has(id)) state.collapsedLogs.delete(id);
       else state.collapsedLogs.add(id);
-      renderHarnessPaneContent(state);
+      renderMainConsoleContent(state);
       return;
     }
-    const jumpEvBtn = e.target.closest("[data-af-jump-ev]");
-    if (jumpEvBtn) {
-      const evId = jumpEvBtn.dataset.afJumpEv;
-      if (state.view === "messages") {
-        state.view = "split";
-        const col = document.getElementById("af-work-col");
-        if (col) col.className = "af-work-col is-view-split";
-        shell.querySelectorAll("[data-af-view]").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.afView === "split")));
-      }
-      state.harnessFilter = "all";
+    /* Clicking any compact message feeds/focuses that exact message inside the Main Console */
+    const feedJump = e.target.closest("[data-af-feed-jump]");
+    if (feedJump) {
+      const cid = feedJump.dataset.afFeedJump;
+      state.highlightId = cid;
       state.followLive = false;
-      if (evId) state.collapsedLogs.delete(evId);
-      renderHarnessPaneContent(state);
-      const targetEl = evId ? shell.querySelector(`[data-af-log="${CSS.escape(evId)}"]`) : null;
+      if (state.consoleFilter !== "all" && state.consoleFilter !== "messages") state.consoleFilter = "all";
+      renderMainConsoleContent(state);
+      renderCompactMessagesRail(state);
+      const targetEl = shell.querySelector(`[data-con-id="${CSS.escape(cid)}"]`);
       targetEl?.scrollIntoView({ behavior: "smooth", block: "center" });
       return;
     }
-  });
-
-  shell.querySelector("#af-thread").addEventListener("click", (e) => {
-    const btn = e.target.closest("[data-trace-toggle]");
-    if (!btn) return;
-    toggleEntryTrace(btn.dataset.traceToggle);
-    paintFocusAll(state, false);
   });
 
   shell.querySelector("#af-prompt-form").addEventListener("submit", (e) => {
@@ -866,25 +863,31 @@ function bindFocusEvents(shell, state) {
     const inp = document.getElementById("af-prompt-input"), txt = inp.value.trim();
     if (!txt) return;
     inp.value = "";
-    const target = selectedAgentInfo(state);
+    state.followLive = true;
+    const target = selectedAgentModel(state);
     if (target.isMain) {
       sess.enqueue("you", "chat", txt, true);
-      scrollMessagesToBottom(true);
+      paintFocusAll(state);
     } else {
       const sa = target.subagent;
       const t = clockNow().slice(0, 5);
-      sa.messages.push({ from: "you", at: t, text: txt });
-      sa.events.push({ id: `steer-${Date.now()}`, kind: "harness", time: clockNow(), title: "Owner steer queued", detail: `Direct message delivered to ${sa.name}` });
-      paintFocusAll(state, true);
+      const mid = `u-${Date.now()}`;
+      sa.messages.push({ id: mid, from: "you", at: t, text: txt });
+      sa.events.push({ id: `steer-${Date.now()}`, kind: "harness", time: clockNow(), title: "Message fed to Console", detail: `Direct steer delivered to ${sa.name}` });
+      state.highlightId = `sub-${mid}`;
+      paintFocusAll(state);
       if (state.orb) state.orb.pulse(0.6);
       setTimeout(() => {
         if (focusState !== state) return;
+        const rid = `r-${Date.now()}`;
         sa.messages.push({
+          id: rid,
           from: "agent",
           at: clockNow().slice(0, 5),
           text: `Got it — folding “${txt}” into my current ${sa.kind} pass and reporting back to ${M[aid].name}.`,
         });
-        paintFocusAll(state, true);
+        state.highlightId = `sub-${rid}`;
+        paintFocusAll(state);
       }, 650);
     }
   });
@@ -938,8 +941,8 @@ function openAgentFocus(aid, triggerEl = null) {
 
   const state = {
     aid, overlay: null, orb: null, triggerEl, sess, tokenRaf: 0, pendingEntry: null,
-    view: "split", selectedTarget: "main", harnessFilter: "all", followLive: true,
-    collapsedLogs: new Set(), tick: 0, tickTimer: 0, exec: initialExec,
+    view: "split", selectedTarget: "main", consoleFilter: "all", followLive: true,
+    collapsedLogs: new Set(), highlightId: null, tick: 0, tickTimer: 0, exec: initialExec,
   };
   focusState = state;
 
@@ -972,7 +975,7 @@ function openAgentFocus(aid, triggerEl = null) {
   sess.orb = orb;
   state.orb = orb;
 
-  sess.onChange = () => paintFocusAll(state, false);
+  sess.onChange = () => paintFocusAll(state);
   sess.onTokenFrame = (entry) => {
     state.pendingEntry = entry;
     if (state.tokenRaf) return;
@@ -981,23 +984,21 @@ function openAgentFocus(aid, triggerEl = null) {
       const cur = state.pendingEntry;
       if (!cur || focusState !== state) return;
       if (state.selectedTarget === "main") {
-        const el = document.querySelector(`#af-thread [data-af-reply="${CSS.escape(cur.id)}"]`);
+        const el = document.querySelector(`#af-con-stream [data-af-reply="${CSS.escape(cur.id)}"]`);
         if (el) el.innerHTML = `${esc(cur.reply)}${cur.streaming ? '<span class="c-caret-blink"></span>' : ""}`;
-        scrollMessagesToBottom(false);
       }
       paintFocusTelemetry(state);
     });
   };
 
-  /* 1s live timer updates active tool elapsed seconds + live streaming log lines without disturbing Messages */
   state.tickTimer = setInterval(() => {
     if (focusState !== state) return;
     state.tick += 1;
-    paintRosterAndStreams(state);
+    paintLiveConsoleTick(state);
   }, 1000);
 
   bindFocusEvents(shell, state);
-  paintFocusAll(state, true);
+  paintFocusAll(state);
   const input = document.getElementById("af-prompt-input");
   (input && !input.disabled ? input : document.getElementById("af-close-btn"))?.focus({ preventScroll: true });
 }

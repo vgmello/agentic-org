@@ -1457,80 +1457,58 @@ body.agent-focus-open #content { overflow: hidden; }
 .af-rc-sub { font-size: 10.5px; color: var(--gray-400); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .af-roster-card.is-selected .af-rc-sub { color: var(--gray-300); }
 
-/* Separated dual panes: Hero Messages (~63%) | Quiet Live Console Stream (~37%) */
-.af-dual-panes { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: minmax(0, 1.48fr) minmax(270px, 0.88fr); gap: 12px; }
-.af-work-col.is-view-messages .af-dual-panes { grid-template-columns: minmax(0, 1fr); }
-.af-work-col.is-view-messages .af-har-pane { display: none; }
-.af-work-col.is-view-harness .af-dual-panes { grid-template-columns: minmax(0, 1fr); }
-.af-work-col.is-view-harness .af-msg-pane { display: none; }
+/* Dual panes: HERO Main Console (wide) + Very Small compact Messages rail (248px) that feeds into Main Console */
+.af-dual-panes { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 248px; gap: 12px; }
+.af-work-col.is-view-console .af-dual-panes { grid-template-columns: minmax(0, 1fr); }
+.af-work-col.is-view-console .af-mini-pane { display: none; }
 
-.af-msg-pane, .af-har-pane { min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 8px; }
-.af-pane-head { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 28px; padding-inline: 2px; }
+.af-con-pane, .af-mini-pane { min-width: 0; min-height: 0; display: flex; flex-direction: column; border-radius: 16px; background: rgb(255 255 255 / .02); box-shadow: inset 0 0 0 1px var(--line2); overflow: hidden; }
+.af-con-pane { padding: 10px 14px 12px; gap: 8px; }
+.af-mini-pane { padding: 10px 10px 10px; gap: 8px; background: rgb(255 255 255 / .015); }
+
+.af-pane-head { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 26px; padding-inline: 2px; }
 .af-pane-title-wrap { display: flex; align-items: center; gap: 7px; min-width: 0; }
-.af-pane-title { margin: 0; font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--gray-400); white-space: nowrap; }
+.af-pane-title { margin: 0; font-size: 11.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--gray-400); white-space: nowrap; }
 .af-pane-target { font-size: 12.5px; font-weight: 600; color: var(--white); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.af-pane-sub { font-size: 11px; color: var(--gray-400); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.af-pane-sub { font-size: 11px; color: var(--gray-400); white-space: nowrap; }
 .af-research-tag { flex: none; padding: 1px 6px; border-radius: 999px; font-size: 10px; font-weight: 650; color: var(--tone-warn-ink, #f59e0b); background: var(--tone-warn-soft); box-shadow: inset 0 0 0 1px var(--tone-warn-ring); white-space: nowrap; }
 .af-exec-live-tag { flex: none; padding: 2px 7px; border-radius: 999px; font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: .04em; color: var(--tone-ok-ink, #34d399); background: var(--tone-ok-soft); box-shadow: inset 0 0 0 1px var(--tone-ok-ring, rgba(52, 211, 153, .3)); }
 
-/* Agent Messages pane (clean human <-> agent conversation only) */
-.af-chat-card { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; border-radius: 16px; background: rgb(255 255 255 / .02); box-shadow: inset 0 0 0 1px var(--line2); overflow: hidden; }
-.af-notice { margin: 14px 18px 0; }
-.af-messages { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 16px 18px; }
-.af-thread { display: flex; flex-direction: column; gap: 14px; }
-.af-empty { padding: 36px 16px; text-align: center; color: var(--gray-400); font-size: var(--fs-sm); }
-.af-sub-banner { display: flex; align-items: flex-start; gap: 8px; padding: 9px 11px; border-radius: 10px; background: var(--tone-warn-soft); box-shadow: inset 0 0 0 1px var(--tone-warn-ring); font-size: 11.5px; color: var(--gray-300); line-height: 1.45; }
-.af-sub-banner .ic { flex: none; margin-top: 2px; color: var(--tone-warn-ink, #f59e0b); }
-.af-sub-banner b { color: var(--white); }
-.af-sys-note { font-size: 11.5px; color: var(--gray-400); padding: 6px 10px; border-radius: 8px; background: var(--hover); line-height: 1.45; }
-.af-sub-reply-hd { display: flex; align-items: baseline; gap: 8px; font-size: 11.5px; color: var(--gray-400); }
-.af-sub-reply-hd b { color: var(--white); font-weight: 600; }
-
-/* Intermediate agent/harness updates inside the hero Messages stream */
-.af-turn-inter { padding: 10px 13px; border-radius: 12px; background: rgb(255 255 255 / .022); box-shadow: inset 2px 0 0 var(--tone-accent-ring, var(--line2)), inset 0 0 0 1px var(--line); gap: 6px; }
-.af-inter-strip { display: flex; align-items: center; gap: 7px; font-size: 11px; color: var(--gray-400); }
-.af-inter-pill { padding: 1px 6px; border-radius: 999px; font-size: 10px; font-weight: 650; text-transform: uppercase; letter-spacing: .04em; color: var(--tone-accent-ink); background: var(--tone-accent-soft); box-shadow: inset 0 0 0 1px var(--tone-accent-ring); }
-.af-inter-trig { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.af-inter-strip time { margin-left: auto; flex: none; font-size: 10.5px; color: var(--gray-500); }
-.af-inter-trace-btn { display: flex; align-items: center; gap: 6px; width: 100%; padding: 4px 8px; border-radius: 7px; border: 0; background: var(--hover); font-family: var(--font-mono); font-size: 11px; color: var(--gray-400); text-align: left; cursor: pointer; }
-.af-inter-trace-btn:hover { background: var(--line2); color: var(--white); }
-.af-inter-thought { flex: none; color: var(--gray-300); }
-.af-inter-tools { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.af-inter-link { flex: none; color: var(--tone-accent-ink); font-family: var(--font-sans); font-weight: 600; }
-
-/* Live active-tool bar at the bottom of Messages card (always visible even when Console is closed) */
-.af-msg-live-bar { flex: none; display: flex; align-items: center; gap: 8px; padding: 7px 14px; border-top: 1px solid var(--line); background: rgb(255 255 255 / .02); font-size: 11.5px; color: var(--gray-300); }
-.af-msg-live-bar[hidden] { display: none; }
-.af-live-pill-dot { width: 7px; height: 7px; border-radius: 999px; flex: none; background: var(--tone-ok-icon, #34d399); box-shadow: 0 0 0 3px var(--tone-ok-soft); }
-.af-live-pill-txt { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--gray-300); }
-.af-live-pill-txt b { color: var(--tone-accent-ink); font-weight: 650; }
-.af-live-pill-sec { flex: none; font-family: var(--font-mono); font-size: 11px; color: var(--tone-ok-ink, #34d399); }
-.af-live-pill-btn { flex: none; padding: 2px 8px; border-radius: 6px; border: 0; background: var(--hover); box-shadow: inset 0 0 0 1px var(--line2); font-size: 11px; font-weight: 600; color: var(--white); cursor: pointer; }
-.af-live-pill-btn:hover { background: var(--line2); }
-.af-turn { display: flex; flex-direction: column; gap: 7px; }
-.af-msg-user { display: flex; flex-direction: column; align-items: flex-end; }
-.af-user-bubble { max-width: 88%; padding: 8px 13px; border-radius: 13px; border-bottom-right-radius: 4px; background: var(--tone-accent-soft); box-shadow: inset 0 0 0 1px var(--tone-accent-ring); color: var(--white); font-size: 0.875rem; line-height: 1.48; white-space: pre-wrap; overflow-wrap: anywhere; }
-.af-turn-trace:empty { display: none; }
-.af-turn-trace { margin-top: -5px; }
-.af-reply-text { color: var(--gray-300); font-size: var(--fs-sm); line-height: 1.58; white-space: pre-wrap; overflow-wrap: anywhere; }
-.af-composer-pill { flex: none; display: flex; align-items: center; gap: 8px; padding: 6px 6px 6px 14px; border-radius: 14px; background: rgb(255 255 255 / .02); box-shadow: inset 0 0 0 1px var(--line2); transition: box-shadow .16s ease; }
-.af-composer-pill:focus-within { box-shadow: inset 0 0 0 1px var(--tone-accent-ring), 0 0 0 3px var(--tone-accent-soft); }
-.af-input { flex: 1; min-width: 0; border: 0; background: transparent; color: var(--white); font-size: var(--fs-sm); line-height: 1.4; padding: 6px 0; outline: none; }
-.af-input::placeholder { color: var(--gray-400); }
-.af-send-btn { border-radius: 10px; padding-inline: 16px; }
-
-/* Dedicated Live Harness & Tool Stream pane (independent scroll, follow-live lock, filter chips) */
-.af-har-pane { border-radius: 16px; background: rgb(255 255 255 / .02); box-shadow: inset 0 0 0 1px var(--line2); padding: 10px 12px 12px; gap: 8px; }
 .af-follow-btn { flex: none; display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 9px; border-radius: 999px; border: 0; background: var(--hover); box-shadow: inset 0 0 0 1px var(--line2); font-size: 11px; font-weight: 600; color: var(--gray-400); cursor: pointer; }
 .af-follow-btn.is-on { color: var(--tone-ok-ink, #34d399); background: var(--tone-ok-soft); box-shadow: inset 0 0 0 1px var(--tone-ok-ring, rgba(52, 211, 153, .3)); }
 .af-pulse-dot { width: 6px; height: 6px; border-radius: 999px; background: currentColor; flex: none; }
-.af-har-filters { flex: none; display: flex; align-items: center; gap: 5px; flex-wrap: wrap; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+.af-har-filters { flex: none; display: flex; align-items: center; gap: 5px; flex-wrap: wrap; padding-bottom: 7px; border-bottom: 1px solid var(--line); }
 .af-fchip { height: 24px; padding: 0 9px; border-radius: 999px; border: 0; background: transparent; box-shadow: inset 0 0 0 1px var(--line); font-size: 11px; font-weight: 550; color: var(--gray-400); cursor: pointer; }
 .af-fchip:hover { color: var(--white); box-shadow: inset 0 0 0 1px var(--line2); }
 .af-fchip.is-on { background: var(--hover); color: var(--white); box-shadow: inset 0 0 0 1px var(--line2); font-weight: 650; }
-.af-har-stream { flex: 1 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 7px; padding-right: 2px; }
 
-.af-hev { flex-shrink: 0; display: flex; align-items: baseline; gap: 7px; padding: 6px 9px; border-radius: 9px; background: var(--hover); font-size: 11.5px; color: var(--gray-400); }
+/* Main Console unified chronological feed */
+.af-con-stream { flex: 1 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding-right: 4px; }
+.af-con-item { flex-shrink: 0; transition: box-shadow .22s ease; }
+.af-con-item.is-flash { box-shadow: 0 0 0 1.5px var(--tone-accent-ring, var(--tone-accent)), inset 0 0 0 1px var(--tone-accent-ring) !important; border-radius: 12px; }
+
+.af-notice { margin: 4px 0; }
+.af-empty { padding: 36px 16px; text-align: center; color: var(--gray-400); font-size: var(--fs-sm); }
+.af-sys-note { font-size: 11.5px; color: var(--gray-400); padding: 7px 10px; border-radius: 9px; background: var(--hover); line-height: 1.45; }
+.af-sub-reply-hd { display: flex; align-items: baseline; gap: 8px; font-size: 11.5px; color: var(--gray-400); }
+.af-sub-reply-hd b { color: var(--white); font-weight: 600; }
+.af-turn { display: flex; flex-direction: column; gap: 7px; padding: 4px 2px; }
+.af-msg-user { display: flex; flex-direction: column; align-items: flex-end; }
+.af-user-bubble { max-width: 82%; padding: 8px 13px; border-radius: 13px; border-bottom-right-radius: 4px; background: var(--tone-accent-soft); box-shadow: inset 0 0 0 1px var(--tone-accent-ring); color: var(--white); font-size: 0.875rem; line-height: 1.48; white-space: pre-wrap; overflow-wrap: anywhere; }
+.af-turn-trace:empty { display: none; }
+.af-turn-trace { margin-top: -5px; }
+.af-reply-text { color: var(--gray-300); font-size: var(--fs-sm); line-height: 1.58; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* Intermediate message cards inside Main Console */
+.af-turn-inter { padding: 10px 13px; border-radius: 12px; background: rgb(255 255 255 / .024); box-shadow: inset 2px 0 0 var(--tone-accent-ring, var(--line2)), inset 0 0 0 1px var(--line); gap: 5px; }
+.af-inter-strip { display: flex; align-items: center; gap: 7px; font-size: 11px; color: var(--gray-400); min-width: 0; }
+.af-inter-pill { flex: none; padding: 1px 6px; border-radius: 999px; font-size: 9.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--tone-accent-ink); background: var(--tone-accent-soft); box-shadow: inset 0 0 0 1px var(--tone-accent-ring); }
+.af-inter-trig { font-weight: 550; color: var(--gray-300); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.af-inter-meta { flex: none; font-size: 10.5px; color: var(--gray-500); white-space: nowrap; }
+.af-inter-strip time { margin-left: auto; flex: none; font-size: 10.5px; color: var(--gray-500); }
+
+/* Harness & Tool stream cards inside Main Console */
+.af-hev { flex-shrink: 0; display: flex; align-items: baseline; gap: 7px; padding: 6px 10px; border-radius: 9px; background: var(--hover); font-size: 11.5px; color: var(--gray-400); }
 .af-hev-time { font-size: 10.5px; color: var(--gray-500); flex: none; }
 .af-hev-badge { flex: none; padding: 1px 5px; border-radius: 4px; font-family: var(--font-mono); font-size: 9.5px; font-weight: 700; color: var(--gray-300); background: rgb(255 255 255 / .05); }
 .af-hev-copy { min-width: 0; line-height: 1.4; }
@@ -1546,10 +1524,31 @@ body.agent-focus-open #content { overflow: hidden; }
 .af-tool-arg { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--gray-300); }
 .af-tool-meta { flex: none; font-size: 10.5px; color: var(--gray-400); white-space: nowrap; }
 .af-tev.is-running .af-tool-meta { color: var(--tone-ok-ink, #34d399); }
-.af-tev-out { margin: 0; padding: 8px 10px; border-top: 1px solid var(--line); background: rgb(0 0 0 / .24); font-family: var(--font-mono); font-size: 11px; line-height: 1.5; color: var(--gray-300); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 168px; overflow-y: auto; }
+.af-tev-out { margin: 0; padding: 8px 10px; border-top: 1px solid var(--line); background: rgb(0 0 0 / .24); font-family: var(--font-mono); font-size: 11px; line-height: 1.5; color: var(--gray-300); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 150px; overflow-y: auto; }
+
+/* Very small compact Messages rail (feeds into Main Console) */
+.af-mini-cnt { padding: 1px 6px; border-radius: 999px; font-size: 10px; font-weight: 650; background: var(--hover); color: var(--gray-300); }
+.af-mini-dir { font-size: 10px; font-weight: 600; color: var(--tone-accent-ink); white-space: nowrap; }
+.af-mini-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 5px; padding-right: 2px; }
+.af-mini-item { flex-shrink: 0; width: 100%; display: flex; flex-direction: column; gap: 3px; padding: 7px 9px; border-radius: 9px; border: 0; background: var(--hover); box-shadow: inset 0 0 0 1px var(--line); color: var(--gray-300); text-align: left; cursor: pointer; transition: background-color .12s ease, box-shadow .12s ease; }
+.af-mini-item:hover { color: var(--white); box-shadow: inset 0 0 0 1px var(--line2); }
+.af-mini-item.is-you { box-shadow: inset 2px 0 0 var(--tone-accent), inset 0 0 0 1px var(--line); }
+.af-mini-item.is-active { background: color-mix(in srgb, var(--tone-accent-soft) 50%, var(--hover)); box-shadow: inset 0 0 0 1.5px var(--tone-accent-ring, var(--tone-accent)); }
+.af-mini-top { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; font-size: 10.5px; }
+.af-mini-who { font-weight: 650; color: var(--white); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.af-mini-top time { flex: none; font-size: 10px; color: var(--gray-500); }
+.af-mini-tx { font-size: 11.5px; line-height: 1.38; color: var(--gray-400); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.af-mini-item.is-active .af-mini-tx { color: var(--gray-300); }
+.af-mini-empty { padding: 18px 8px; text-align: center; font-size: 11.5px; color: var(--gray-400); }
+
+.af-mini-composer { flex: none; display: flex; align-items: center; gap: 5px; padding: 5px 5px 5px 10px; border-radius: 10px; background: var(--hover); box-shadow: inset 0 0 0 1px var(--line2); }
+.af-mini-composer:focus-within { box-shadow: inset 0 0 0 1px var(--tone-accent-ring), 0 0 0 2px var(--tone-accent-soft); }
+.af-mini-input { flex: 1; min-width: 0; border: 0; background: transparent; color: var(--white); font-size: 12px; padding: 4px 0; outline: none; }
+.af-mini-input::placeholder { color: var(--gray-400); }
+.af-mini-send { border-radius: 7px; padding-inline: 10px; }
 
 @media (max-width: 1180px) {
-  .af-dual-panes { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(220px, 1fr) minmax(220px, 1fr); }
+  .af-dual-panes { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) 180px; }
 }
 @media (max-width: 959px) {
   .af-stage { padding: 14px; }
