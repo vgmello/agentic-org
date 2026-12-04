@@ -349,6 +349,78 @@ fn make_folders(home: &Path, resolved: &Path, wanted: impl IntoIterator<Item = P
     }
 }
 
+fn validate_resumed_request(
+    request: &Request<'_>,
+    record: &org_host::instance::setup::Record,
+) -> Result<(), String> {
+    if request
+        .port
+        .is_some_and(|p| p != record.input.listen.port())
+    {
+        return Err(format!(
+            "this instance was set up on port {}; its address does not change on a \
+             later run; nothing was changed",
+            record.input.listen.port()
+        ));
+    }
+    if request
+        .remote_bind
+        .as_ref()
+        .is_some_and(|r| r.listen != record.input.listen || r.tls != record.tls)
+    {
+        return Err(format!(
+            "this instance was set up on {}; its address does not change on a later \
+             run; nothing was changed",
+            record.input.listen.origin().as_str()
+        ));
+    }
+    if request.federation.is_some() && request.federation != record.input.federation {
+        return Err(
+            "this instance was set up with a different federation configuration; its \
+             configuration does not change on a later run; nothing was changed"
+                .into(),
+        );
+    }
+    Ok(())
+}
+
+fn report_reserved_setup(
+    platform: &Platform,
+    record: &org_host::instance::setup::Record,
+    reserved_now: bool,
+    out: &mut dyn Write,
+) -> Result<(), String> {
+    if let Some(credentials) = &record.credentials {
+        say(out, format!("Secrets: {}", credentials.display()))?;
+    }
+    if record.input.listen.scheme() == org_host_control::listen::ListenMode::HttpPublished {
+        say(
+            out,
+            format!(
+                "Browser access: {}",
+                published_http_notice(&record.input.listen)
+            ),
+        )?;
+    }
+
+    // ENC-3, with the modes read back from disk: by the run that reserves the instance
+    // and by every run of a registered one. A foreground start of an instance that is set up
+    // already (every later start of a container) does not walk its data (X5 review F5).
+    if reserved_now || record.input.service == Service::Registered {
+        let (exceptions, unreadable) = mode_exceptions(&record.input.root)?;
+        for line in protection_report(
+            &platform.disk.state(&record.input.root),
+            org_platform::disk::wording(),
+            &user_name(),
+            &exceptions,
+            &unreadable,
+        ) {
+            say(out, line)?;
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn run_at(
     paths: &Paths,
     platform: &Platform,
@@ -440,34 +512,7 @@ pub(crate) fn run_at(
                     .is_some()
                     .then_some(record.credentials.is_some()),
             )?;
-            if request
-                .port
-                .is_some_and(|p| p != record.input.listen.port())
-            {
-                return Err(format!(
-                    "this instance was set up on port {}; its address does not change on a \
-                     later run; nothing was changed",
-                    record.input.listen.port()
-                ));
-            }
-            if request
-                .remote_bind
-                .as_ref()
-                .is_some_and(|r| r.listen != record.input.listen || r.tls != record.tls)
-            {
-                return Err(format!(
-                    "this instance was set up on {}; its address does not change on a later \
-                     run; nothing was changed",
-                    record.input.listen.origin().as_str()
-                ));
-            }
-            if request.federation.is_some() && request.federation != record.input.federation {
-                return Err(
-                    "this instance was set up with a different federation configuration; its \
-                     configuration does not change on a later run; nothing was changed"
-                        .into(),
-                );
-            }
+            validate_resumed_request(&request, &record)?;
             // The same file or CLI `--remote`/`--bind` again, after a run that froze the record
             // and stopped before it reserved the instance: re-preflighted and held as on run 1.
             if (configured.is_some() || request.remote_bind.is_some())
@@ -585,34 +630,8 @@ pub(crate) fn run_at(
         &mut record,
         freeze_source,
     )?;
-    if let Some(credentials) = &record.credentials {
-        say(out, format!("Secrets: {}", credentials.display()))?;
-    }
-    if record.input.listen.scheme() == org_host_control::listen::ListenMode::HttpPublished {
-        say(
-            out,
-            format!(
-                "Browser access: {}",
-                published_http_notice(&record.input.listen)
-            ),
-        )?;
-    }
-
-    // 4. ENC-3, with the modes read back from disk: by the run that reserves the instance
-    // and by every run of a registered one. A foreground start of an instance that is set up
-    // already (every later start of a container) does not walk its data (X5 review F5).
-    if reserved_now || record.input.service == Service::Registered {
-        let (exceptions, unreadable) = mode_exceptions(&record.input.root)?;
-        for line in protection_report(
-            &platform.disk.state(&record.input.root),
-            org_platform::disk::wording(),
-            &user_name(),
-            &exceptions,
-            &unreadable,
-        ) {
-            say(out, line)?;
-        }
-    }
+    // 4. Report the reserved instance and its disk protection.
+    report_reserved_setup(platform, &record, reserved_now, out)?;
 
     // 5. The service. In the foreground mode nothing is registered, started or waited
     // for, and no link is asked for: whoever runs `serve` is the supervisor, and the
