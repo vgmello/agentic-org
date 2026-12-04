@@ -6,6 +6,7 @@ use org_proto::ask::{AskOption, AskQuestion, AskQuestionType, ASK_OPTIONS_MAX, A
 use org_proto::ErrorCode;
 use org_store::Refusal;
 
+use super::optional_trimmed_text;
 use crate::messaging::features::refusal;
 
 fn validate_choice_options(q: &AskQuestion) -> Result<Vec<AskOption>, Refusal> {
@@ -35,12 +36,7 @@ fn validate_choice_options(q: &AskQuestion) -> Result<Vec<AskOption>, Refusal> {
         cleaned.push(AskOption {
             id: oid.to_owned(),
             label: label.to_owned(),
-            description: opt
-                .description
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(str::to_owned),
+            description: optional_trimmed_text(opt.description.as_deref()),
         });
     }
     Ok(cleaned)
