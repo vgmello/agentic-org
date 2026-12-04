@@ -151,6 +151,8 @@ export interface MemberProfile extends MemberRow {
 		isSelf: boolean;
 		/** The owner only: profile Manage, Supervision, Allow hiring. */
 		isOwner: boolean;
+		/** Pause, offboard, edit an agent: the owner, or a person leading a team above it. */
+		canManageAgent: boolean;
 		/** The owner or an administrator: invite, new sign-in link, remove access. */
 		canManageSignIn: boolean;
 		/** COST-7: the owner, or a project manager for their projects. */
@@ -273,4 +275,9 @@ export interface SessionFile {
 	memberId: string;
 	format: 'claude' | 'codex';
 	lines: unknown[];
+}
+
+/** A server-parsed and redacted transcript, decoded by the session-log feature. */
+export interface SessionTranscriptWire {
+	transcript: unknown;
 }

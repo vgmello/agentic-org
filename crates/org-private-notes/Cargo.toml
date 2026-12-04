@@ -1,0 +1,15 @@
+[package]
+name = "org-private-notes"
+description = "Consumer-owned private notes domain and storage port."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+org-office-core = { path = "../org-office-core" }
+org-proto = { path = "../org-proto" }
+org-store = { path = "../org-store" }
+
+[lints]
+workspace = true

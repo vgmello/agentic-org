@@ -390,6 +390,7 @@ fn copilot_refuses_non_grant_socket_caller_via_shared_answer() {
         external_auth: None,
         record_agent_command: None,
         waiting_messages_counter: None,
+        on_message_seen: None,
         on_agent_stop: None,
         hr_message_guard: None,
         submit: Box::new(|_, _, _| Err("unused".into())),

@@ -42,6 +42,7 @@ describe('production shell capabilities', () => {
 			'/processes',
 			'/settings/access',
 			'/settings/security',
+			'/settings/domains',
 			'/settings/costs',
 			'/settings/updates',
 			'/teams',

@@ -14,6 +14,16 @@ use super::shell::{
 use super::targets::{has_concrete_file_target, is_file_target_request, is_shell_request};
 use super::EscalationDisposition;
 
+pub(super) fn violates_operator_shell_confinement(
+    request: &ApprovalRequest,
+    preset: PermissionPreset,
+) -> bool {
+    preset == PermissionPreset::OperatorSandboxed
+        && is_shell_request(request)
+        && !extract_shell_command(&request.input)
+            .is_some_and(|cmd| command_value_matches_safe_prefix(cmd, "agent-os"))
+}
+
 pub(super) fn evaluate_allow_policy(
     request: &ApprovalRequest,
     policy: &PermissionPolicy,

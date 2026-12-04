@@ -13,6 +13,7 @@
 	import { processesApi } from '$lib/modules/processes';
 	import { toAppError } from '$lib/proto';
 	import { projectsApi } from '../api';
+	import { projectOps } from '../ops';
 	import type { ProcessPreview } from '../types';
 
 	let {
@@ -22,6 +23,7 @@
 		value = $bindable(''),
 		current = '',
 		disabled = false,
+		offered = projectOps(projectsApi).process,
 		error,
 		catalogueResource
 	}: {
@@ -34,6 +36,8 @@
 		/** What the project follows now ('' for none): no preview while the choice is unchanged. */
 		current?: string;
 		disabled?: boolean;
+		/** Defaults to what the projects API can do; false when the projects API can neither preview nor set a process: nothing is rendered. */
+		offered?: boolean;
 		/** A refusal of this field, shown on it. */
 		error?: string;
 		/** Optional pre-created catalogue resource (primarily for tests). */
@@ -79,70 +83,72 @@
 	);
 </script>
 
-<div>
-	<Label for={id}>Development process</Label>
-	<select
-		{id}
-		bind:value
-		onchange={changed}
-		disabled={disabled || catalogue.state === 'loading'}
-		aria-invalid={error ? true : undefined}
-		aria-describedby={describedBy}
-		class="mt-2 {selectClass}"
-	>
-		<option value="">None</option>
-		{#each choices as p (p.id)}<option value={p.id}>{p.name}</option>{/each}
-		{#if current && !choices.some((p) => p.id === current)}
-			<!-- What the project follows now stays shown even when it can no longer be chosen. -->
-			<option value={current} disabled
-				>The current process (no longer current in the catalogue)</option
-			>
-		{/if}
-	</select>
-	{#if error}
-		<p id="{id}-error" class={errorClass}>{error}</p>
-	{:else if catalogue.state === 'unsupported'}
-		<p id="{id}-help" class={helpClass} data-testid="resource-unsupported">
-			Development processes aren't available in this version, so only None can be chosen.
-		</p>
-	{:else if catalogue.state === 'error' || catalogue.state === 'unavailable'}
-		<p id="{id}-help" class={helpClass}>
-			Couldn't load the development processes, so only None can be chosen now.
-			{#if catalogue.state === 'error'}{catalogue.message}{/if}
-		</p>
-	{:else}
-		<p id="{id}-help" class={helpClass}>
-			How the project builds software: its roles, skills and tabs. None keeps the fixed tabs. It can
-			be changed later.
-		</p>
-	{/if}
-	{#if preview}
-		<div
-			id="{id}-preview"
-			class="mt-3 rounded-md border border-line p-3 text-xs/5 text-fg-secondary"
-			aria-live="polite"
-			data-testid="process-preview"
+{#if offered}
+	<div>
+		<Label for={id}>Development process</Label>
+		<select
+			{id}
+			bind:value
+			onchange={changed}
+			disabled={disabled || catalogue.state === 'loading'}
+			aria-invalid={error ? true : undefined}
+			aria-describedby={describedBy}
+			class="mt-2 {selectClass}"
 		>
-			{#if preview.error}
-				<p class="text-danger-text">Couldn't check what it would add: {preview.error}</p>
-			{:else if !preview.value}
-				<p>Checking what it would add…</p>
-			{:else}
-				{@const v = preview.value}
-				<p class="font-semibold text-fg">Choosing it will:</p>
-				<ul role="list" class="mt-1 list-disc space-y-1 pl-5 marker:text-fg-muted">
-					<li>
-						{v.createsRoles.length
-							? `Create the roles ${names(v.createsRoles)}`
-							: 'Create no roles: the organization has them all'}
-					</li>
-					{#if v.usesRoles.length}<li>Use the existing roles {names(v.usesRoles)}</li>{/if}
-					{#if v.addsSections.length}<li>
-							Add the documentation sections {v.addsSections.join(', ')}
-						</li>{/if}
-				</ul>
-				<p class="mt-2">Nobody is hired or started by choosing it.</p>
+			<option value="">None</option>
+			{#each choices as p (p.id)}<option value={p.id}>{p.name}</option>{/each}
+			{#if current && !choices.some((p) => p.id === current)}
+				<!-- What the project follows now stays shown even when it can no longer be chosen. -->
+				<option value={current} disabled
+					>The current process (no longer current in the catalogue)</option
+				>
 			{/if}
-		</div>
-	{/if}
-</div>
+		</select>
+		{#if error}
+			<p id="{id}-error" class={errorClass}>{error}</p>
+		{:else if catalogue.state === 'unsupported'}
+			<p id="{id}-help" class={helpClass} data-testid="resource-unsupported">
+				Development processes aren't available in this version, so only None can be chosen.
+			</p>
+		{:else if catalogue.state === 'error' || catalogue.state === 'unavailable'}
+			<p id="{id}-help" class={helpClass}>
+				Couldn't load the development processes, so only None can be chosen now.
+				{#if catalogue.state === 'error'}{catalogue.message}{/if}
+			</p>
+		{:else}
+			<p id="{id}-help" class={helpClass}>
+				How the project builds software: its roles, skills and tabs. None keeps the fixed tabs. It
+				can be changed later.
+			</p>
+		{/if}
+		{#if preview}
+			<div
+				id="{id}-preview"
+				class="mt-3 rounded-md border border-line p-3 text-xs/5 text-fg-secondary"
+				aria-live="polite"
+				data-testid="process-preview"
+			>
+				{#if preview.error}
+					<p class="text-danger-text">Couldn't check what it would add: {preview.error}</p>
+				{:else if !preview.value}
+					<p>Checking what it would add…</p>
+				{:else}
+					{@const v = preview.value}
+					<p class="font-semibold text-fg">Choosing it will:</p>
+					<ul role="list" class="mt-1 list-disc space-y-1 pl-5 marker:text-fg-muted">
+						<li>
+							{v.createsRoles.length
+								? `Create the roles ${names(v.createsRoles)}`
+								: 'Create no roles: the organization has them all'}
+						</li>
+						{#if v.usesRoles.length}<li>Use the existing roles {names(v.usesRoles)}</li>{/if}
+						{#if v.addsSections.length}<li>
+								Add the documentation sections {v.addsSections.join(', ')}
+							</li>{/if}
+					</ul>
+					<p class="mt-2">Nobody is hired or started by choosing it.</p>
+				{/if}
+			</div>
+		{/if}
+	</div>
+{/if}

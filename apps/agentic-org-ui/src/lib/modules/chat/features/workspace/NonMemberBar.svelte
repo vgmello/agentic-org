@@ -16,7 +16,8 @@
 		view: NonMemberView;
 		officeRunning?: boolean;
 		onjoin: () => Promise<void>;
-		onrequest: () => Promise<void>;
+		/** Absent when the office cannot take invitation requests: the button is not offered. */
+		onrequest?: () => Promise<void>;
 	} = $props();
 
 	let busy = $state(false);
@@ -56,7 +57,9 @@
 				disabled={!officeRunning || busy}
 				onclick={() => run(onjoin)}>Join</Button
 			>
-		{:else if view.action === 'request'}
+		{:else if view.action === 'request' && !onrequest}
+			<span class="text-xs/5 text-fg-muted">Ask a member to invite you</span>
+		{:else if view.action === 'request' && onrequest}
 			<Button
 				type="button"
 				size="sm"

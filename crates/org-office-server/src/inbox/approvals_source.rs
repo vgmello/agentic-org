@@ -247,6 +247,7 @@ fn build_approval_inbox_item(
         context,
         recommendation: None,
         options: None,
+        questions: None,
         created_at_ms: org_office::parse_rfc3339_ms(&approval.requested_at),
         expires_at_ms: None,
         state: InboxState::Open,

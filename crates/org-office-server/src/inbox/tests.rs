@@ -1,5 +1,5 @@
 use super::*;
-use org_proto::inbox::InboxClears;
+use org_proto::inbox::{InboxClears, InboxOption};
 use std::sync::Mutex;
 
 fn item(reference: &str) -> InboxItem {
@@ -14,6 +14,7 @@ fn item(reference: &str) -> InboxItem {
         context: None,
         recommendation: None,
         options: None,
+        questions: None,
         created_at_ms: None,
         expires_at_ms: None,
         state: InboxState::Open,
@@ -393,7 +394,15 @@ fn collector_bounds_source_text_before_returning_it() {
             row.summary = "é".repeat(512);
             row.context = Some("\u{1}".repeat(2048));
             row.recommendation = Some("\"".repeat(1024));
-            row.options = Some(vec!["\\".repeat(128); 9]);
+            row.options = Some(vec![
+                InboxOption {
+                    id: "id".into(),
+                    label: "\\".repeat(128),
+                    description: Some("\n".repeat(512)),
+                    is_default: false,
+                };
+                9
+            ]);
             Ok(SourceRead {
                 items: vec![row],
                 counts: InboxCounts {
@@ -429,5 +438,7 @@ fn collector_bounds_source_text_before_returning_it() {
         .as_ref()
         .unwrap()
         .iter()
-        .all(|s| org_proto::msg::json_string_len(s) <= 128 && s.ends_with('…')));
+        .all(|s| org_proto::msg::json_string_len(&s.label) <= 128
+            && s.label.ends_with('…')
+            && s.id == "id"));
 }

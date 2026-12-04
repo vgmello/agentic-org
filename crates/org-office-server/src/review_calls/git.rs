@@ -152,6 +152,28 @@ impl ReviewGit {
         })
     }
 
+    /// Finds the single active worktree `caller_id` holds for `task_ref` (task UUID or key), so a
+    /// code review request that omits repository and branch can default to it.
+    pub(super) fn default_target_for_task(
+        &self,
+        office: &Office,
+        caller_id: &str,
+        task_ref: &str,
+    ) -> Option<(String, String)> {
+        let state = self.load_state(office);
+        let t = task_ref.trim();
+        let mut own = state.workspaces.values().filter(|w| {
+            w.state == "active"
+                && w.employee_id == caller_id
+                && (w.task_id == t || w.task_key.eq_ignore_ascii_case(t))
+        });
+        let first = own.next()?;
+        if own.next().is_some() {
+            return None;
+        }
+        Some((first.repository_id.clone(), first.branch.clone()))
+    }
+
     /// Computes a bounded diff between `q.base_oid` and `q.head_oid` in the bare cache.
     pub(super) fn diff_review_round(
         &self,
@@ -471,7 +493,10 @@ fn find_active_workspace<'a>(
         w.state == "active"
             && w.repository_id == repo_id
             && w.branch == branch
-            && task_id.is_none_or(|t| w.task_id == t)
+            && task_id.is_none_or(|t| {
+                let t = t.trim();
+                w.task_id == t || w.task_key.eq_ignore_ascii_case(t)
+            })
     };
     if let Some(caller) = caller_id {
         if let Some(own) = state

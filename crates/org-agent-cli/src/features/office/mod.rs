@@ -177,13 +177,27 @@ mod tests {
                     "pending_message_count": 0
                 })),
                 "inbox.list" => Ok(json!({
-                    "items": [],
+                    "items": [{
+                        "ref": "o:msg:1", "source": "ask", "kind": "decision",
+                        "summary": "Choose", "state": "open", "clears": "answered",
+                        "dismissable": false, "actions": [],
+                        "options": [{"id": "a", "label": "A"}],
+                        "questions": [{"id": "q1", "question_type": "choice", "prompt": "Choose", "options": [{"id":"a","label":"A"}]}]
+                    }, {
+                        "ref": "o:msg:2", "source": "ask", "kind": "question",
+                        "summary": "Choose and explain", "state": "open", "clears": "answered",
+                        "dismissable": false, "actions": [],
+                        "questions": [
+                            {"id": "q1", "question_type": "choice", "prompt": "Choose", "options": [{"id":"a","label":"A"}]},
+                            {"id": "q2", "question_type": "free_text", "prompt": "Why?"}
+                        ]
+                    }],
                     "counts": {
                         "approvals": 0,
-                        "questions": 0,
-                        "decisions": 0,
+                        "questions": 1,
+                        "decisions": 1,
                         "problems": 0,
-                        "total": 0
+                        "total": 2
                     },
                     "as_of": { "epoch": "1", "seq": 2 },
                     "degraded": [],
@@ -207,6 +221,14 @@ mod tests {
             let args: Vec<String> = line.iter().map(|s| (*s).to_owned()).collect();
             let out = execute_with_office("agent-os", &args, &mut office);
             assert_eq!(out.exit_code, 0, "{line:?}: {}", out.stdout);
+            if line[0] == "inbox" {
+                let actual: Value = serde_json::from_str(&out.stdout).unwrap();
+                assert_eq!(
+                    actual["data"][0]["options"][0],
+                    json!({"id":"a","label":"A"})
+                );
+                assert_eq!(actual["data"][1]["questions"][1]["id"], "q2");
+            }
         }
         let methods: Vec<&str> = office.0.calls.iter().map(|(m, _)| m.as_str()).collect();
         assert_eq!(

@@ -14,7 +14,8 @@ use crate::turn_attachments::{
 
 use super::build_stale_failover_request;
 use super::commands::{release_active_permit, take_pending_turns};
-use super::events::apply_outputs;
+use super::events::{apply_outputs, flush_outbox};
+use super::outbox::Pending;
 use super::queue::{merge_queued_turns, QueuedTurn};
 use super::{persist_turn_update, MidTurnStageOutcome, PumpContext, PumpLoopState};
 
@@ -241,6 +242,8 @@ pub(super) fn dispatch_next_turn(
         st.serving_task = queued.task_id.clone();
     }
     let next_seq = loop_state.turns_dispatched.saturating_add(1);
+    // Only the run's first dispatched turn carries the carry-over; a failed send keeps it.
+    let carryover = std::mem::take(&mut loop_state.carryover_unsent);
     let (send_res, mut prepared, retried_text_only) =
         send_turn_with_fallback(ctx, session, &queued, next_seq);
     let objective_for_disk = queued.text.clone();
@@ -278,6 +281,10 @@ pub(super) fn dispatch_next_turn(
                 rec.active = true;
             });
             apply_outputs(outs, stdin, ctx, loop_state, session);
+            if carryover {
+                loop_state.outbox.push(Pending::CarryoverSent);
+                flush_outbox(stdin, ctx, loop_state, session);
+            }
         }
         Err(err) => {
             if let Some(tid) = loop_state.current_turn_staged_id.take() {

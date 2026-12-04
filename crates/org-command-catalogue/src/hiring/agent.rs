@@ -3,7 +3,7 @@
 use org_command::{Ack, Command, Example, Field, IfMatch, Kind, Type};
 
 use super::schema::{EFFORT_TYPE, READ_ERRORS, WRITE_ERRORS};
-use crate::shared::{DIRECTORY_CARD_FIELDS, ENTITY_OP_OUTPUT, MEMBER_INSPECT_INPUT, STRING_TYPE};
+use crate::shared::{DIRECTORY_CARD_FIELDS, ENTITY_OP_OUTPUT, MEMBER_INSPECT_INPUT};
 
 const AGENT_UPDATE_INPUT: &[Field] = &[
     Field::required("member", Type::String, "Agent employee UUIDv7"),
@@ -48,8 +48,8 @@ const AGENT_EXECUTION_OUTPUT: &[Field] = &[
     Field::required("model_id", Type::String, "Model identifier"),
     Field::required(
         "tools_config",
-        Type::List(&STRING_TYPE),
-        "Enabled tool names",
+        Type::List(&Type::Json),
+        "Configured stdio MCP servers",
     ),
     Field::required("permission_preset", Type::String, "Permission preset"),
     Field::optional(
@@ -70,6 +70,11 @@ const AGENT_EXECUTION_SET_INPUT: &[Field] = &[
     Field::required("member", Type::String, "Agent employee UUIDv7"),
     Field::required("model_profile_id", Type::String, "Model profile UUIDv7"),
     Field::required("model_id", Type::String, "Model identifier"),
+    Field::optional(
+        "tools_config",
+        Type::String,
+        "Owner-only JSON list of stdio_mcp objects (name, command, optional args and worktree_subdir). Omit to keep existing tools, pass [] to clear.",
+    ),
     Field::optional(
         "permission_preset",
         Type::Enum(&[

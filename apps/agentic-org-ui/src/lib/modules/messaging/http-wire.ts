@@ -3,7 +3,8 @@ import {
 	gatewayStatusCode,
 	type GatewayReply
 } from '$lib/platform/http/gateway-errors';
-import { asBool, asNum, asRec, asStr, asStrList, type Rec } from '$lib/platform/http/decode';
+import { asNum, asRec, asStr, asStrList, type Rec } from '$lib/platform/http/decode';
+import { normalizeOptions, normalizeQuestions } from '$lib/platform/http/ask-questions';
 import { chatThreadRootId } from '$lib/proto-chat';
 import { decodeMessageAttachments } from './http-wire-attachments';
 import {
@@ -52,7 +53,6 @@ const MSG_KINDS: ReadonlySet<string> = new Set([
 	'reply'
 ]);
 const REASONS: ReadonlySet<string> = new Set(ANNOUNCEMENT_REASONS);
-const QUESTION_TYPES: ReadonlySet<string> = new Set(['choice', 'yes_no', 'free_text']);
 const CHANNEL_ACCESS: ReadonlySet<string> = new Set(['open', 'invite', 'restricted']);
 
 export const optField = <K extends string, V>(
@@ -95,45 +95,6 @@ export function unwrapChatReply(reply: GatewayReply, fallbackMessage: string): R
 		throw { source: 'api', code: 'unavailable', message: fallbackMessage } satisfies ChatRefusal;
 	}
 	return result;
-}
-
-function normalizeOptions(raw: unknown): AskOption[] | undefined {
-	if (!Array.isArray(raw)) return undefined;
-	const options: AskOption[] = [];
-	for (const entry of raw) {
-		const r = asRec(entry);
-		const id = asStr(r?.id);
-		const label = asStr(r?.label);
-		if (!id || !label) continue;
-		const description = asStr(r?.description);
-		options.push({ id, label, ...optField('description', description || undefined) });
-	}
-	return options.length ? options : undefined;
-}
-
-function normalizeQuestion(raw: unknown): AskQuestion | undefined {
-	const r = asRec(raw);
-	const id = asStr(r?.id);
-	const prompt = asStr(r?.prompt);
-	const rawType = asStr(r?.question_type);
-	if (!id || !prompt || !rawType || !QUESTION_TYPES.has(rawType)) return undefined;
-	const def = asStr(r?.default_option) || asStr(r?.default_value) || undefined;
-	return {
-		id,
-		question_type: rawType as QuestionType,
-		prompt,
-		...optField('options', normalizeOptions(r?.options)),
-		...optField('allow_multiple', asBool(r?.allow_multiple) || undefined),
-		...optField('default_option', def),
-		...optField('default_value', def),
-		...optField('optional', asBool(r?.optional) || undefined)
-	};
-}
-
-function normalizeQuestions(raw: unknown): AskQuestion[] | undefined {
-	if (!Array.isArray(raw)) return undefined;
-	const list = raw.map(normalizeQuestion).filter((q): q is AskQuestion => q !== undefined);
-	return list.length ? list : undefined;
 }
 
 function normalizeQuestionAnswers(raw: unknown): QuestionAnswer[] | undefined {
@@ -270,17 +231,31 @@ function resolveConvKind(
 	return CONV_KINDS.has(rawKind) ? (rawKind as ConversationKind) : 'unknown';
 }
 
-interface MappedConversation {
+export interface DecodedChatConversation {
 	conversation: Conversation;
 	readAt?: string;
 	lastReadMessageId?: string;
 	pinIds: string[];
+	lastMessageAt: string;
+	hasMessages: boolean;
+	isMember?: boolean;
+	projectId?: string;
+	teamId?: string;
+}
+
+export interface DecodedChatMessage {
+	message: ChatMessage;
+	seq: number;
+	sender?: DirectoryEntry;
+	senderDisplayName?: string;
+	/** Raw string body (`""` for attachment-only messages, `undefined` when omitted/unshared). */
+	rawBody?: string;
 }
 
 export function mapConversation(
 	raw: unknown,
 	fallbackKind: ConversationKind = 'channel'
-): MappedConversation | undefined {
+): DecodedChatConversation | undefined {
 	const r = asRec(raw);
 	const id = asStr(r?.id);
 	if (!r || !id) return undefined;
@@ -290,6 +265,9 @@ export function mapConversation(
 	const members = Array.isArray(r.members)
 		? extractActiveMembers(r.members)
 		: extractActiveMembers(r.participants);
+	const auto = normalizeAutoChannel(r);
+	const projectId = asStr(r.project_id) ?? (auto?.type === 'project' ? auto.project_id : undefined);
+	const teamId = asStr(r.team_id) ?? (auto?.type === 'team' ? auto.team_id : undefined);
 	const conversation: Conversation = {
 		id,
 		kind: resolveConvKind(asStr(r.kind), fallbackKind),
@@ -298,16 +276,24 @@ export function mapConversation(
 		...optField('access', access),
 		members,
 		...optField('archived', r.archived === true ? true : undefined),
-		...optField('auto', normalizeAutoChannel(r)),
+		...optField('auto', auto),
 		created_at: asIso(r.created_at ?? r.created_at_ms)
 	};
 	return {
 		conversation,
 		...optField('readAt', asStr(r.read_at) ?? asStr(r.last_read_at)),
 		...optField('lastReadMessageId', asStr(r.last_read_message_id)),
-		pinIds: extractPinIds(r.pins)
+		pinIds: extractPinIds(r.pins),
+		lastMessageAt: asStr(r.last_message_at) ?? '',
+		hasMessages: Boolean(asStr(r.last_message_id)),
+		...(typeof r.is_member === 'boolean' ? { isMember: r.is_member } : {}),
+		...(projectId ? { projectId } : {}),
+		...(teamId ? { teamId } : {})
 	};
 }
+
+/** Public decoder for a Chat wire conversation object (shared by Chat and Activity). */
+export const decodeChatConversation = mapConversation;
 
 function extractCardFields(meta: Rec | undefined): Partial<ChatMessage> {
 	const card = asRec(meta?.card);
@@ -315,7 +301,7 @@ function extractCardFields(meta: Rec | undefined): Partial<ChatMessage> {
 	const reason =
 		rawReason && REASONS.has(rawReason) ? (rawReason as AnnouncementReason) : undefined;
 	return {
-		...optField('questions', normalizeQuestions(card?.questions)),
+		...optField('questions', normalizeQuestions(card?.questions, false)),
 		...optField('options', normalizeOptions(card?.options)),
 		...optField('default_option', asStr(card?.default_option) || undefined),
 		...optField('default_at', asStr(card?.default_at) || undefined),
@@ -365,22 +351,26 @@ function resolveAcceptance(raw: unknown): Pick<ChatMessage, 'accepted_by' | 'acc
 export function mapMessage(
 	raw: unknown,
 	fallbackConvId: string,
-	pinnedIds: ReadonlySet<string>
-): { message: ChatMessage; seq: number; sender?: DirectoryEntry } | undefined {
+	pinnedIds: ReadonlySet<string>,
+	options?: { requireConversationId?: boolean }
+): DecodedChatMessage | undefined {
 	const r = asRec(raw);
 	const id = asStr(r?.id);
-	if (!r || !id) return undefined;
+	const rawConvId = asStr(r?.conversation_id);
+	if (!r || !id || (options?.requireConversationId && !rawConvId)) return undefined;
 	const rawKind = asStr(r.kind) ?? 'msg';
 	const kind: MessageKind = MSG_KINDS.has(rawKind) ? (rawKind as MessageKind) : 'unknown';
 	const { from, entry: sender } = resolveSender(r);
+	const senderDisplayName = asStr(r.sender_display_name);
+	const rawBody = asStr(r.body);
 	const message: ChatMessage = {
 		id,
-		conversation_id: asStr(r.conversation_id) ?? fallbackConvId,
+		conversation_id: rawConvId ?? fallbackConvId,
 		...optField('thread_root_id', chatThreadRootId(r)),
 		...optField('also_in_channel', r.also_in_channel === true ? true : undefined),
 		from,
 		kind,
-		body: asStr(r.body) ?? '',
+		body: rawBody ?? '',
 		created_at: asIso(r.created_at ?? r.created_at_ms),
 		...extractCardFields(asRec(r.meta)),
 		...optField('answer', normalizeAnswer(r.answer)),
@@ -390,7 +380,32 @@ export function mapMessage(
 		...optField('attachment_meta', decodeMessageAttachments(r.attachments)),
 		...optField('pinned', pinnedIds.has(id) ? true : undefined)
 	};
-	return { message, seq: asNum(r.origin_sequence) ?? 0, sender };
+	return {
+		message,
+		seq: asNum(r.origin_sequence) ?? 0,
+		sender,
+		...(senderDisplayName ? { senderDisplayName } : {}),
+		...(rawBody !== undefined ? { rawBody } : {})
+	};
+}
+
+const EMPTY_PIN_SET: ReadonlySet<string> = new Set();
+
+/** Public decoder for a Chat wire message object (shared by Chat and Activity). */
+export function decodeChatMessage(
+	raw: unknown,
+	options?: {
+		fallbackConversationId?: string;
+		pinnedIds?: ReadonlySet<string>;
+		requireConversationId?: boolean;
+	}
+): DecodedChatMessage | undefined {
+	return mapMessage(
+		raw,
+		options?.fallbackConversationId ?? '',
+		options?.pinnedIds ?? EMPTY_PIN_SET,
+		options?.requireConversationId ? { requireConversationId: true } : undefined
+	);
 }
 
 interface WireAskQuestion {
@@ -437,14 +452,7 @@ export function buildAskQuestions(
 		];
 	}
 	if (call.approval) {
-		return [
-			{
-				id: 'q1',
-				question_type: 'choice',
-				prompt: call.body,
-				options: APPROVAL_OPTIONS
-			}
-		];
+		return [{ id: 'q1', question_type: 'choice', prompt: call.body, options: APPROVAL_OPTIONS }];
 	}
 	return [{ id: 'q1', question_type: 'free_text', prompt: call.body }];
 }

@@ -2,13 +2,33 @@
 import { render } from 'svelte/server';
 import { describe, expect, it } from 'vitest';
 import type { GatewayHttpTransport } from '$lib/platform/http/gateway-errors';
-import { ALL_CHANNEL_OPS, channelCandidates, channelOps } from '../../channel-edit';
+import {
+	ALL_CHANNEL_OPS,
+	NO_CHANNEL_OPS,
+	type ChannelOps,
+	channelCandidates,
+	channelOps
+} from '../../channel-edit';
 import { createHttpChatApi } from '../../http-api';
 import { ctxAs, fresh } from '../../testkit';
 import type { Conversation } from '../../types';
 import MembersPanel from './MembersPanel.svelte';
 
-const owner = ctxAs();
+const base = ctxAs();
+// A former member, so the picker test can fail when former members are not filtered out.
+const owner = {
+	...base,
+	members: [
+		...base.members,
+		{
+			...base.members.find((m) => m.kind === 'person' && !m.owner)!,
+			id: 'gone-1',
+			name: 'Gone',
+			handle: 'gone',
+			former: true
+		}
+	]
+};
 const person = owner.members.find((m) => m.kind === 'person' && !m.owner && !m.former)!;
 const agent = owner.members.find((m) => m.kind === 'agent' && !m.former)!;
 const channel: Conversation = {
@@ -25,7 +45,7 @@ const httpApi = createHttpChatApi({
 	subscribe: () => () => {}
 });
 
-const panelHtml = (ops = ALL_CHANNEL_OPS) =>
+const panelHtml = (ops?: ChannelOps) =>
 	render(MembersPanel, {
 		props: {
 			conversation: channel,
@@ -43,12 +63,15 @@ const panelHtml = (ops = ALL_CHANNEL_OPS) =>
 	}).body;
 
 describe('channel controls follow what the chat API can perform', () => {
-	it('the HTTP API supports none of the four channel edits', () => {
+	it('the HTTP API supports none of the channel edits, pin, hand back or invitation request', () => {
 		expect(channelOps(httpApi)).toEqual({
 			rename: false,
 			archive: false,
 			addMember: false,
-			removeMember: false
+			removeMember: false,
+			pin: false,
+			handBack: false,
+			requestInvitation: false
 		});
 		expect(httpApi.supports('channel.join')).toBe(true);
 	});
@@ -71,6 +94,17 @@ describe('channel controls follow what the chat API can perform', () => {
 	});
 });
 
+describe('a caller that omits ops', () => {
+	it('gets no channel controls', () => {
+		const html = panelHtml();
+		expect(NO_CHANNEL_OPS).toEqual(channelOps(httpApi));
+		expect(html).not.toContain('Remove');
+		expect(html).not.toContain('Add people');
+		expect(html).not.toContain('Rename');
+		expect(html).not.toContain('Archive');
+	});
+});
+
 describe('channel member picker (ChannelDialog offers channelCandidates)', () => {
 	const ids = (viewer: string) => channelCandidates(owner.members, viewer).map((m) => m.id);
 	it('for a plain member includes the owner and leaves her out', () => {
@@ -85,6 +119,7 @@ describe('channel member picker (ChannelDialog offers channelCandidates)', () =>
 	});
 	it('never offers former members', () => {
 		const former = owner.members.filter((m) => m.former).map((m) => m.id);
+		expect(former).toContain('gone-1');
 		expect(ids(person.id).filter((id) => former.includes(id))).toEqual([]);
 	});
 });

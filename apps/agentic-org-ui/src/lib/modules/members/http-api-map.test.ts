@@ -13,6 +13,10 @@ const view = (over: Record<string, unknown>) => ({
 });
 
 describe('decodeSessionTurn', () => {
+	it('reports a kept transcript only when it has bytes', () => {
+		expect(decodeSessionTurn(view({ size_bytes: 10 }))?.hasLog).toBe(true);
+		expect(decodeSessionTurn(view({ size_bytes: 0 }))?.hasLog).toBe(false);
+	});
 	it.each([
 		['live session', { is_live: true }, 'running'],
 		['past session', { is_live: false }, 'ended'],

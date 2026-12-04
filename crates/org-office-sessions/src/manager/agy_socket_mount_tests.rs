@@ -102,6 +102,7 @@ impl Runtime {
             Some(socket),
             toolchain.map(Into::into),
             toolchain.map(Into::into),
+            toolchain.map(Into::into),
             None,
             forbidden,
         )
@@ -170,7 +171,15 @@ fn agy_mounts_exactly_this_offices_own_socket_folder() {
         std::slice::from_ref(&rt.other)
     );
     // No socket (or none configured) mounts nothing.
-    let none = collect_agy_read_only_dirs(&rt.root.join("no-helpers"), None, None, None, None, &[]);
+    let none = collect_agy_read_only_dirs(
+        &rt.root.join("no-helpers"),
+        None,
+        None,
+        None,
+        None,
+        None,
+        &[],
+    );
     assert!(none.is_empty(), "{none:?}");
 }
 
@@ -400,27 +409,38 @@ fn the_session_manager_mounts_its_own_socket_folder_for_agy_only_and_keeps_runti
         .collect_session_read_only_dirs(&claude, &home, &ws, true)
         .is_empty());
 
-    // `host.sock`, `<run>/r/**` and other agents' `<run>/t/<slug>/**` stay denied in the runtime
-    // folder (not inside `o/`), and the office socket itself is never denied.
+    // `host.sock`, `<run>/r/**`, other agents' `<run>/t/<slug>/**`, and sibling office socket
+    // folders `<run>/o/<other>/**` stay denied; `host.sock`/`r`/`t` never move inside `o/`, and
+    // our own office socket folder/socket (`rt.own`, `rt.socket`) and `<run>/o` are never denied.
     let denied = strings(&mgr.denied_office_globs_for(Some(&me)));
     let at = |p: PathBuf| p.display().to_string();
+    let other_office_glob = format!("{}/**", at(rt.other.clone()));
     for wanted in [
         at(rt.run.join("host.sock")),
         format!("{}/**", at(rt.run.join("r"))),
         format!("{}/**", at(rt.run.join("t").join("0badc0de"))),
+        other_office_glob.clone(),
         "/var/run/docker.sock".to_owned(),
         "/run/podman/**".to_owned(),
     ] {
         assert!(denied.contains(&wanted), "{wanted} not denied: {denied:?}");
     }
     let socket = at(rt.socket.clone());
+    let own = at(rt.own.clone());
     let sockets = at(rt.sockets.clone());
     for pattern in &denied {
+        assert_ne!(*pattern, sockets, "{pattern} denies all of o/");
         assert!(
-            !pattern.starts_with(&format!("{sockets}/")) && *pattern != sockets,
-            "{pattern} denies inside o/"
+            *pattern != own && !pattern.starts_with(&format!("{own}/")),
+            "{pattern} denies own office socket folder"
         );
         assert_ne!(*pattern, socket);
+        if pattern.starts_with(&format!("{sockets}/")) {
+            assert_eq!(
+                *pattern, other_office_glob,
+                "{pattern} denies unexpected entry inside o/"
+            );
+        }
     }
 
     // Per-agent temporary folders stay in `<run>/t`, never inside `o/` (a socket outside the

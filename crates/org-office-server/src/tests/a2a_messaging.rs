@@ -817,6 +817,37 @@ where
     panic!("timed out waiting for: {desc}");
 }
 
+fn owner_announcement(
+    node: &LiveOfficeNode,
+    body: &str,
+    priority: org_proto::msg::MessagePriority,
+) -> Value {
+    let request = Request::new::<org_proto::chat::ChatSend>(
+        3,
+        &org_proto::chat::ChatSendParams {
+            id: node.office.mint_id().to_string(),
+            to: "#general".into(),
+            kind: "announcement".into(),
+            priority: Some(priority),
+            subject: None,
+            body: body.into(),
+            meta: Default::default(),
+            reply_to: None,
+            also_in_channel: false,
+            reason: Some("ops".into()),
+            attachment_ids: Vec::new(),
+        },
+    )
+    .unwrap();
+    let response = node
+        .shared
+        .answer_for_test(&request, node.office.owner_member_id(), true);
+    let Outcome::Result(value) = response.outcome else {
+        panic!("owner announcement failed: {response:?}");
+    };
+    value
+}
+
 #[test]
 fn same_office_a2a_dm_reply_channel_mentions_ask_and_handoff() {
     let office = Arc::new(Office::for_test_with_real_ca(TestOffice::sqlite(
@@ -885,7 +916,8 @@ fn same_office_a2a_dm_reply_channel_mentions_ask_and_handoff() {
             "routine update",
         ],
     );
-    let _ = node.cli_ok(
+    let ada_before_chan = node.recorded.count_for("ada");
+    let announcement = node.cli_ok(
         &ada,
         &[
             "msg",
@@ -907,6 +939,65 @@ fn same_office_a2a_dm_reply_channel_mentions_ask_and_handoff() {
         "ordinary channel post and announcement must not wake Ben"
     );
 
+    assert_eq!(node.recorded.count_for("ada"), ada_before_chan);
+    let announcement_id = announcement["id"].as_str().unwrap();
+    let sender_inbox = node.cli_ok(&ada, &["msg", "inbox"]);
+    assert!(!sender_inbox
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|entry| entry["id"] == announcement_id));
+    let req = Request::new::<org_proto::chat::ChatInbox>(1, &Default::default()).unwrap();
+    let chat = node
+        .shared
+        .answer_for_test(&req, &owner, true)
+        .into_result::<org_proto::chat::ChatInbox>()
+        .unwrap();
+    assert!(chat.items.iter().any(|item| item.id == announcement_id
+        && item.delivered_because == org_proto::chat::DeliveredBecause::Announcement));
+    let wait = node.cli_ok(
+        &ben,
+        &["msg", "wait", "--from", "@ada", "--timeout-ms", "20"],
+    );
+    assert_eq!(
+        wait["woken"], false,
+        "ordinary announcement must not satisfy msg.wait"
+    );
+    {
+        let member = &ben;
+        let inbox = node.cli_ok(member, &["msg", "inbox"]);
+        assert!(
+            inbox.as_array().unwrap().iter().any(|entry| {
+                entry["id"] == announcement_id && entry["delivered_because"] == "announcement"
+            }),
+            "inbox: {inbox}"
+        );
+        node.cli_ok(member, &["msg", "done", "--id", announcement_id]);
+        let inbox = node.cli_ok(member, &["msg", "inbox"]);
+        assert!(!inbox
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| entry["id"] == announcement_id));
+    }
+
+    let (code, denied) = node.cli(
+        &ada,
+        &[
+            "msg",
+            "send",
+            "--to",
+            "#general",
+            "--kind",
+            "announcement",
+            "--reason",
+            "FYI",
+            "--body",
+            "Hey @hr please hire",
+        ],
+    );
+    assert_eq!(code, 1, "{denied}");
+    assert_eq!(denied["error"]["code"], "not_authorized");
     let mention = node.cli_ok(
         &ada,
         &[
@@ -914,6 +1005,10 @@ fn same_office_a2a_dm_reply_channel_mentions_ask_and_handoff() {
             "send",
             "--to",
             "#general",
+            "--kind",
+            "announcement",
+            "--reason",
+            "FYI",
             "--body",
             "Hey @ben please review",
         ],
@@ -927,6 +1022,16 @@ fn same_office_a2a_dm_reply_channel_mentions_ask_and_handoff() {
         ben_turn_2.prompt.contains("please review"),
         "prompt={}",
         ben_turn_2.prompt
+    );
+
+    let inbox = node.cli_ok(&ben, &["msg", "inbox"]);
+    assert!(
+        inbox
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| { entry["id"] == mention_id && entry["delivered_because"] == "mention" }),
+        "Ben inbox: {inbox}"
     );
 
     let chan_reply = node.cli_ok(
@@ -1035,6 +1140,39 @@ fn same_office_a2a_dm_reply_channel_mentions_ask_and_handoff() {
         &["msg", "accept", "--id", &handoff_id, "--reason", "on it"],
     );
     assert_eq!(accepted["accepted_by"], ben);
+
+    let ada_before = node.recorded.count_for("ada");
+    let ben_before = node.recorded.count_for("ben");
+    let urgent = owner_announcement(
+        &node,
+        "urgent owner announcement",
+        org_proto::msg::MessagePriority::Urgent,
+    );
+    let urgent_id = urgent["id"].as_str().unwrap();
+    for (member, handle, before) in [(&ada, "ada", ada_before), (&ben, "ben", ben_before)] {
+        node.recorded
+            .wait_for_agent(handle, before + 1, Duration::from_secs(10));
+        let inbox = node.cli_ok(member, &["msg", "inbox"]);
+        assert!(
+            inbox.as_array().unwrap().iter().any(|entry| {
+                entry["id"] == urgent_id && entry["delivered_because"] == "announcement"
+            }),
+            "{handle} inbox: {inbox}"
+        );
+        let wait = node.cli_ok(
+            member,
+            &[
+                "msg",
+                "wait",
+                "--from",
+                "owner",
+                "--urgent-only",
+                "--timeout-ms",
+                "20",
+            ],
+        );
+        assert_eq!(wait["id"], urgent_id, "{wait}");
+    }
 }
 
 #[test]
@@ -1251,7 +1389,7 @@ fn verify_cross_office_channel_wakes(
             "--kind",
             "announcement",
             "--reason",
-            "ops",
+            "FYI",
             "--body",
             "global fyi",
         ],
@@ -1284,6 +1422,31 @@ fn verify_cross_office_channel_wakes(
         ben_before_chan,
         "cross-office announcement and ordinary channel post must not wake Ben"
     );
+
+    let inbox = sat1_node.cli_ok(ben, &["msg", "inbox"]);
+    assert!(
+        inbox
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| { entry["id"] == ann_id && entry["delivered_because"] == "announcement" }),
+        "Ben satellite inbox: {inbox}"
+    );
+    let wait = sat1_node.cli_ok(
+        ben,
+        &["msg", "wait", "--from", "@ada", "--timeout-ms", "20"],
+    );
+    assert_eq!(
+        wait["woken"], false,
+        "relayed passive announcement must not satisfy msg.wait"
+    );
+    sat1_node.cli_ok(ben, &["msg", "done", "--id", &ann_id]);
+    let inbox = sat1_node.cli_ok(ben, &["msg", "inbox"]);
+    assert!(!inbox
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|entry| entry["id"] == ann_id));
 
     // Ben starts an ordinary channel post; Ada replies in-thread without @ben (must NOT wake Ben),
     // then replies in-thread WITH `@ben` (MUST wake Ben despite `ThreadReply < Mention` precedence).
@@ -1785,6 +1948,7 @@ fn chat_reply_enforces_oversize_snooze_clear_offboarded_dm_and_thread_mention_wa
             org_proto::msg::MsgReplyParams {
                 id: hq.mint_id().to_string(),
                 to_id: huge_id,
+                also_in_channel: false,
                 priority: None,
                 subject: None,
                 body: "reply".into(),
@@ -1884,6 +2048,7 @@ fn chat_reply_enforces_oversize_snooze_clear_offboarded_dm_and_thread_mention_wa
             org_proto::msg::MsgReplyParams {
                 id: hq.mint_id().to_string(),
                 to_id: dm_id,
+                also_in_channel: false,
                 priority: None,
                 subject: None,
                 body: "self follow-up".into(),
@@ -1999,6 +2164,39 @@ fn assert_proxied_session_auth_and_disconnect(
         Outcome::Error(err) => assert_eq!(err.code, org_proto::ErrorCode::NotAuthorized),
         other => panic!("expected NotAuthorized for agent proxy inspect, got {other:?}"),
     }
+    let team = hq.org_snapshot().unwrap().teams[0].id.clone();
+    let person = add_person_on_hq(
+        hq_node,
+        hq,
+        owner,
+        &team,
+        "Transcript Reader",
+        "transcript-reader",
+    );
+    let transcript = Request::new::<org_proto::sessions::MemberSessionTranscript>(
+        509,
+        &org_proto::sessions::MemberSessionTranscriptParams {
+            employee_id: Some(ben.to_owned()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(matches!(
+        hq_node.shared.answer_for_test(&transcript, &person, false).outcome,
+        Outcome::Error(err) if err.code == org_proto::ErrorCode::NotAuthorized
+    ));
+    assert!(matches!(
+        hq_node
+            .shared
+            .answer_for_test(&transcript, owner, true)
+            .outcome,
+        Outcome::Result(_)
+            | Outcome::Error(org_proto::ApiError {
+                code: org_proto::ErrorCode::NotFound,
+                ..
+            })
+    ));
+
     let agent_clear = Request::new::<org_proto::sessions::MemberSessionClearStall>(
         507,
         &org_proto::sessions::MemberSessionClearStallParams {
@@ -2711,6 +2909,7 @@ fn task141_satellite_agent_addresses_owner_by_handle_and_receives_reply() {
         &MsgReplyParams {
             id: hq.mint_id().to_string(),
             to_id: dm_id.clone(),
+            also_in_channel: false,
             subject: None,
             body: "ack from HQ owner".into(),
             priority: None,

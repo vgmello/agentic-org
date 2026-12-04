@@ -5,8 +5,9 @@
   on first open to keep shell first-paint JS lightweight.
 -->
 <script lang="ts">
-	import { tick, type Component } from 'svelte';
+	import type { Component } from 'svelte';
 	import { page } from '$app/state';
+	import { returnFocus } from '$lib/components/focus';
 	import Sparkles from '@lucide/svelte/icons/sparkles';
 	import WifiOff from '@lucide/svelte/icons/wifi-off';
 	import type { OfficeInfo, OrgSnapshot, WorkItemSummary } from '$lib/proto';
@@ -81,6 +82,7 @@
 	let DrawerSurface = $state.raw<DrawerSurfaceComponent | undefined>(undefined);
 	let drawerLoading = false;
 	let drawerLoadFailed = $state(false);
+	let panelEl = $state<HTMLElement | null>(null);
 	let pillBtnEl = $state<HTMLButtonElement | null>(null);
 
 	async function ensureDrawerLoaded() {
@@ -111,11 +113,16 @@
 	});
 
 	function closeCompanion(restoreFocus = true) {
-		panel.close(uiPrefs.showTessPill);
+		const within = panelEl;
+		const opener = panel.close(uiPrefs.showTessPill);
 		if (!restoreFocus) return;
-		void tick().then(() => {
-			if (uiPrefs.showTessPill && pillBtnEl) pillBtnEl.focus({ preventScroll: true });
-			else onCloseRestoreFocus?.();
+		void returnFocus(opener, {
+			within,
+			fallback: () => {
+				if (uiPrefs.showTessPill && pillBtnEl) return pillBtnEl;
+				onCloseRestoreFocus?.();
+				return null;
+			}
 		});
 	}
 
@@ -149,6 +156,7 @@
 	{/if}
 
 	<aside
+		bind:this={panelEl}
 		role={isExpanded ? 'dialog' : 'complementary'}
 		aria-modal={isExpanded ? 'true' : undefined}
 		aria-label="Tess Chief of Staff"

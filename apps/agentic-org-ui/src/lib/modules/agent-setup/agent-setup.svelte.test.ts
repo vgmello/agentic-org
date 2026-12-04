@@ -123,6 +123,21 @@ describe('AgentSetupController', () => {
 		expect(controller.state).toEqual({ phase: 'loading' });
 	});
 
+	it('clears loaded data on session end and the next sync() loads again', async () => {
+		const { controller, calls } = setup();
+		controller.sync();
+		calls[0]!.resolve();
+		await flush();
+		expect(controller.state).toEqual({ phase: 'ready' });
+		expect(controller.connections).toHaveLength(1);
+		for (const listener of sessionEnded) listener();
+		expect(controller.state).toEqual({ phase: 'loading' });
+		expect(controller.connections).toEqual([]);
+		expect(controller.profiles).toEqual([]);
+		controller.sync();
+		expect(calls).toHaveLength(2);
+	});
+
 	it('reloads on an organization switch, not on the same organization', async () => {
 		const { controller, calls, state } = setup();
 		controller.sync();
@@ -154,6 +169,23 @@ describe('AgentSetupController', () => {
 		calls[0]!.reject({ source: 'api', code: 'not_authorized', message: 'No.' });
 		await flush();
 		expect(controller.state).toEqual({ phase: 'error', code: 'not_authorized', message: 'No.' });
+	});
+
+	it('keeps the failure on the loading state while a retry reloads, and drops it once ready', async () => {
+		const { controller, calls } = setup();
+		controller.sync();
+		calls[0]!.reject({ source: 'api', code: 'not_authorized', message: 'No.' });
+		await flush();
+		controller.reload();
+		expect(controller.state).toEqual({
+			phase: 'loading',
+			failure: { code: 'not_authorized', message: 'No.' }
+		});
+		calls[1]!.resolve();
+		await flush();
+		expect(controller.state).toEqual({ phase: 'ready' });
+		controller.reload();
+		expect(controller.state).toEqual({ phase: 'loading' });
 	});
 
 	it('a failed read through the real readers is an error with the code, not ready and empty', async () => {

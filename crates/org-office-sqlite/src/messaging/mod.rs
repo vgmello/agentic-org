@@ -93,7 +93,7 @@ CREATE INDEX messaging_answer_files_by_id ON message_answer_attachments(organiza
 ";
 
 // Increment when Rust-owned messaging schema definitions change.
-const MESSAGING_ADAPTER_FORMAT: u32 = 3;
+const MESSAGING_ADAPTER_FORMAT: u32 = 4;
 
 fn create_query_schema(db: &Connection) -> rusqlite::Result<()> {
     db.execute_batch(

@@ -2,6 +2,8 @@
 //! parsed relayed deltas and recipient context passed between the inbound stages, and the
 //! conversation read operations and message expiry used by both directions.
 
+use std::collections::BTreeSet;
+
 use org_store::Id;
 use serde::{Deserialize, Serialize};
 
@@ -55,6 +57,8 @@ pub struct RelayedMessageOutcome {
     pub local_recipient_wakes: Vec<RelayedRecipientWake>,
     #[serde(default)]
     pub local_delivered_headers: Vec<org_proto::msg::MessageHeader>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub local_announcement_recipients: BTreeSet<String>,
     #[serde(default)]
     pub answered_ask: Option<RelayedAskAnswer>,
     #[serde(default)]

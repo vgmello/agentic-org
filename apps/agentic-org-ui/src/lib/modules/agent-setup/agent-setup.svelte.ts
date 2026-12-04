@@ -6,7 +6,7 @@ import { presentProfiles, type ProfileDisplay } from './profiles-present';
 import { createSetupReaders, type SetupReaders, type WireBinding } from './setup-readers';
 
 export type AgentSetupState =
-	| { phase: 'loading' }
+	| { phase: 'loading'; failure?: { code: ApiErrorCode | string; message: string } }
 	| { phase: 'ready' }
 	| { phase: 'error'; code: ApiErrorCode | string; message: string };
 
@@ -47,7 +47,7 @@ export class AgentSetupController {
 	);
 
 	constructor(private readonly opts: { organizationId: () => string; readers?: SetupReaders }) {
-		this.#stopSessionWatch = appSession.onSessionEnded(() => this.#abort());
+		this.#stopSessionWatch = appSession.onSessionEnded(() => this.#reset());
 	}
 
 	get state(): AgentSetupState {
@@ -68,7 +68,15 @@ export class AgentSetupController {
 		this.#org = org;
 		const request = new AbortController();
 		this.#request = request;
-		this.#state = { phase: 'loading' };
+		// A reload that follows a failure keeps it, so the page can leave its error (and Retry) mounted.
+		const prev = this.#state;
+		const failure =
+			prev.phase === 'error'
+				? { code: prev.code, message: prev.message }
+				: prev.phase === 'loading'
+					? prev.failure
+					: undefined;
+		this.#state = failure ? { phase: 'loading', failure } : { phase: 'loading' };
 		void this.#load(org, request);
 	}
 
@@ -98,6 +106,14 @@ export class AgentSetupController {
 		this.#request = undefined;
 		if (data) this.#data = data;
 		this.#state = failure ?? { phase: 'ready' };
+	}
+
+	/** The session ended: drop the old account's data so the next `sync()` loads again. */
+	#reset(): void {
+		this.#abort();
+		this.#org = null;
+		this.#data = EMPTY;
+		this.#state = { phase: 'loading' };
 	}
 
 	#abort(): void {

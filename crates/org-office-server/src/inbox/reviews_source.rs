@@ -610,6 +610,7 @@ fn build_review_inbox_item(
         context,
         recommendation,
         options: None,
+        questions: None,
         created_at_ms,
         expires_at_ms: None,
         state: InboxState::Open,

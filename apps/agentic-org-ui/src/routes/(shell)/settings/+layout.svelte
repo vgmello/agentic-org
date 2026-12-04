@@ -18,6 +18,7 @@
 		{ label: 'Processes', href: '/settings/processes', match: 'prefix' },
 		{ label: 'Members and access', href: '/settings/access', match: 'prefix' },
 		{ label: 'Security & Access', href: '/settings/security', match: 'prefix' },
+		{ label: 'Domains', href: '/settings/domains', match: 'prefix' },
 		{ label: 'Costs', href: '/settings/costs', match: 'prefix' },
 		{ label: 'Updates', href: '/settings/updates', match: 'prefix' }
 	];

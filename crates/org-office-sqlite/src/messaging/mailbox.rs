@@ -265,6 +265,7 @@ fn filtered_inbox_headers(
             sender: None,
             thread_id: query.thread_id,
             attachments: Default::default(),
+            exclude_plain_chat: false,
             cursor: query.cursor,
             limit: query.limit,
         },

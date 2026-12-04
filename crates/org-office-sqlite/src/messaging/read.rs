@@ -420,12 +420,25 @@ macro_rules! sqlite_messaging_read {
             fn peek_unread(
                 &self,
                 employee_id: &Id,
+                owner: &Id,
                 from: Option<&str>,
                 urgent_only: bool,
+                after_seq: Option<u64>,
                 now_utc: &str,
             ) -> Result<org_office::messaging::ports::UnreadPeek, EngineError> {
                 let (db, scope) = self.msg_view()?;
-                super::inbox::peek(db, scope, employee_id, from, urgent_only, now_utc)
+                super::inbox::peek(
+                    db,
+                    &super::unread::UnreadPeekQuery {
+                        scope,
+                        employee: employee_id,
+                        owner,
+                        from,
+                        urgent_only,
+                        after_seq,
+                        now_utc,
+                    },
+                )
             }
 
             fn read_marker(

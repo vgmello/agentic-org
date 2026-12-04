@@ -664,7 +664,7 @@ fn execution(effort: Option<ReasoningEffort>) -> AgentExecutionConfig {
         employee_id: id(7),
         model_profile_id: id(8),
         model_id: "opus".into(),
-        tools_config: vec!["Read".into()],
+        tools_config: vec![],
         permission_preset: PermissionPreset::WorkspaceEdits,
         effort,
         enabled: true,

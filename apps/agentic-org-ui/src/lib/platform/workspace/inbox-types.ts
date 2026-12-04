@@ -1,5 +1,6 @@
 /** Shared inbox item contract used across shell data context and domain modules. */
 import type { AttachmentMeta } from '$lib/platform/http/attachments';
+import type { AskQuestion } from '$lib/platform/http/ask-questions';
 import type { PendingExternalAuthView, WorkspaceFamiliarity } from './external-auth';
 
 export type InboxKind = 'approval' | 'question' | 'decision' | 'problem';
@@ -12,7 +13,7 @@ export const KIND_WORD: Record<InboxKind, string> = {
 };
 
 /** What the owner can do to an item here. Absent means the source offers no such operation: the card offers Open instead. */
-export type InboxAction = 'approve' | 'deny' | 'reply' | 'choose' | 'dismiss';
+export type InboxAction = 'approve' | 'deny' | 'reply' | 'choose' | 'answer' | 'dismiss';
 
 export interface InboxPerson {
 	id: string;
@@ -51,7 +52,9 @@ export interface InboxItem {
 	/** Optional domain-supplied primary approval button label; defaults to "Approve" when omitted. */
 	approve_label?: string;
 	/** The options of a decision. */
-	choices?: { id: string; label: string }[];
+	choices?: { id: string; label: string; description?: string; is_default?: boolean }[];
+	/** Structured Chat ask questions; their IDs and types are preserved for answers[]. */
+	questions?: AskQuestion[];
 	/** Where the item's subject lives, for Open. */
 	open?: { path: string; label: string };
 	/** Whether the item's backing source supports snooze/un-snooze (`TASK-81`); defaults to true when omitted. */

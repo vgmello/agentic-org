@@ -24,7 +24,11 @@ mod approval;
 mod commands;
 mod controls;
 mod events;
+mod failover;
+mod outbox;
 mod queue;
+#[cfg(test)]
+mod stdin_tests;
 #[cfg(test)]
 mod tests;
 mod turn;
@@ -39,9 +43,11 @@ use commands::{
 };
 use controls::drive_turn_controls;
 pub(crate) use controls::SteerRequest;
-use events::apply_outputs;
 #[cfg(test)]
 pub(crate) use events::classify_turn_failover_reason;
+use events::{apply_outputs, flush_outbox};
+pub(crate) use failover::build_stale_failover_request;
+pub(crate) use failover::FailoverRequest;
 pub(crate) use queue::QueuedTurn;
 use turn::{check_permit_heartbeat, dispatch_next_turn, maybe_deliver_mid_turn};
 
@@ -109,63 +115,6 @@ pub(crate) type PermitReleaseHook = Arc<dyn Fn(&str) + Send + Sync>;
 pub(crate) type PermitReleasePendingHook = Arc<dyn Fn(&str) + Send + Sync>;
 /// Records a rate-limit cooldown on a provider connection (`L4` / `FC-099`).
 pub(crate) type RateLimitHook = Arc<dyn Fn(&str, Option<&str>) + Send + Sync>;
-/// Request to relaunch a failed turn on the next eligible connection in the frozen pool (`doc-88` §7).
-#[derive(Clone, Debug)]
-pub(crate) struct FailoverRequest {
-    pub employee_id: String,
-    pub failed_run_id: String,
-    pub failed_connection_id: String,
-    pub objective: String,
-    /// Lightweight bound attachment IDs preserved across heterogeneous runtime failover (`TASK-98.3`).
-    pub attachment_ids: Vec<String>,
-    pub workspace: Option<String>,
-    pub task_ref: Option<String>,
-    pub tried_connections: Vec<String>,
-    pub oauth_refresh_attempted: bool,
-    pub oauth_token_fp: Option<String>,
-    pub reason: &'static str,
-    pub rate_limit_resets_at: Option<String>,
-    /// The failed run's [`PumpContext::stop_epoch`]: a later explicit stop abandons the failover.
-    pub stop_epoch: u64,
-    /// The Chief of Staff partition the failed run served (`TASK-80.1`): its relaunch serves the
-    /// same one and so acts for exactly the same caller ([`Self::acting_for_caller_id`]).
-    pub partition: Option<crate::partition::PartitionKey>,
-    pub turn_override: crate::router::TurnModelOverride,
-}
-
-impl FailoverRequest {
-    /// The member the failed run (and so its relaunch) acts for; `None` for nobody.
-    pub(crate) fn acting_for_caller_id(&self) -> Option<&str> {
-        self.partition
-            .as_ref()
-            .and_then(crate::partition::PartitionKey::caller_id)
-    }
-}
-/// A relaunch of the same input on the same route (`warm_route_stale`, `resume_failed`).
-pub(super) fn build_stale_failover_request(
-    ctx: &PumpContext,
-    objective: String,
-    attachment_ids: Vec<String>,
-    reason: &'static str,
-) -> FailoverRequest {
-    FailoverRequest {
-        employee_id: ctx.employee_id.clone(),
-        failed_run_id: ctx.run_id.clone(),
-        failed_connection_id: ctx.connection_id.clone().unwrap_or_default(),
-        objective,
-        attachment_ids,
-        workspace: ctx.workspace.clone(),
-        task_ref: ctx.task_ref.clone(),
-        tried_connections: Vec::new(),
-        oauth_refresh_attempted: false,
-        oauth_token_fp: ctx.oauth_token_fp.clone(),
-        reason,
-        rate_limit_resets_at: None,
-        stop_epoch: ctx.stop_epoch,
-        partition: ctx.partition_key(),
-        turn_override: ctx.turn_override.clone(),
-    }
-}
 
 pub(crate) type FailoverHook = Arc<dyn Fn(FailoverRequest) + Send + Sync>;
 /// Returns `true` when this session's confinement plan is stale and requires a cold recycle
@@ -383,6 +332,9 @@ pub(crate) struct PumpContext {
     pub attachment_resolver: Arc<dyn crate::turn_attachments::TurnAttachmentResolver>,
     pub turn_override: crate::router::TurnModelOverride,
     pub telemetry: Option<crate::telemetry::PumpTelemetry>,
+    /// This run opens with the agent's imported carry-over: it is cleared once the opening
+    /// turn's bytes are fully written to the runtime, and kept if that write fails.
+    pub carryover: bool,
 }
 
 impl PumpContext {
@@ -399,6 +351,10 @@ enum ReaderMsg {
 }
 
 struct PumpLoopState {
+    /// Runtime stdin output not yet accepted by the pipe (`TASK-333.88`).
+    outbox: outbox::Outbox,
+    /// The opening turn still carries the imported conversation; cleared once dispatched.
+    carryover_unsent: bool,
     out_framer: LineFramer,
     err_framer: LineFramer,
     pending_turns: Vec<QueuedTurn>,
@@ -449,6 +405,8 @@ struct PumpLoopState {
 impl PumpLoopState {
     fn new(oauth_refresh_attempted: bool) -> Self {
         Self {
+            outbox: outbox::Outbox::default(),
+            carryover_unsent: false,
             out_framer: LineFramer::new(),
             err_framer: LineFramer::new(),
             pending_turns: Vec::new(),
@@ -557,6 +515,7 @@ pub(crate) fn run_pump(
     let out_reader = spawn_pipe_reader(stdout, io_tx.clone(), false);
     let err_reader = spawn_pipe_reader(stderr, io_tx, true);
     let mut loop_state = PumpLoopState::new(ctx.oauth_refresh_attempted);
+    loop_state.carryover_unsent = ctx.carryover;
 
     apply_outputs(
         session.start(Instant::now()),
@@ -567,6 +526,7 @@ pub(crate) fn run_pump(
     );
 
     loop {
+        flush_outbox(&mut stdin, &ctx, &mut loop_state, &mut session);
         drain_commands(&commands, &mut stdin, &ctx, &mut loop_state, &mut session);
         drive_turn_controls(&mut stdin, &ctx, &mut loop_state, &mut session);
         enqueue_background_wakes(&ctx, &mut loop_state);
@@ -739,7 +699,13 @@ fn poll_io(
     loop_state: &mut PumpLoopState,
     session: &mut Box<dyn org_agent_runtime::Session>,
 ) -> bool {
-    match io_rx.recv_timeout(Duration::from_millis(25)) {
+    // Pending stdin output is retried soon; the pipe drains as the runtime reads.
+    let wait = if loop_state.outbox.has_unwritten() {
+        2
+    } else {
+        25
+    };
+    match io_rx.recv_timeout(Duration::from_millis(wait)) {
         Ok(ReaderMsg::Stdout(chunk)) => {
             let frames = loop_state.out_framer.push(&chunk);
             for frame in frames {

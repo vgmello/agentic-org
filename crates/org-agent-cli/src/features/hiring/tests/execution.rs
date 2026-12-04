@@ -77,6 +77,7 @@ fn agent_execution_get_and_set_dispatch_expected_rpc_payloads() {
             "model_profile_id": "0193a5c0-0000-7000-8000-000000000060",
             "model_id": "sonnet",
             "permission_preset": "autonomous_sandboxed",
+            "tools_config": r#"[{"kind":"stdio_mcp","name":"lint","command":"/opt/tools/lint","args":[]}]"#,
             "enabled": true,
             "system_prompt_markdown": "Focus on Rust."
         })
@@ -98,6 +99,10 @@ fn agent_execution_get_and_set_dispatch_expected_rpc_payloads() {
     );
     let sent = set_tx.last_params.unwrap();
     assert_eq!(sent["expected_version"], 2);
+    assert_eq!(
+        sent["tools_config"],
+        json!([{"kind":"stdio_mcp","name":"lint","command":"/opt/tools/lint","args":[]}])
+    );
     assert_eq!(sent["permission_preset"], "autonomous_sandboxed");
     assert_eq!(sent["system_prompt_markdown"], "Focus on Rust.");
 }

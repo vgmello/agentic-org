@@ -1,12 +1,13 @@
-//! Write handlers for `review request|route|finding|verdict|resubmit|close` (`TASK-92.1`).
+//! Write handlers for `review request|route|finding|verdict|resubmit|close|merge` (`TASK-92.1`, `TASK-333.31`).
 
 use org_command::{Answer, Refusal, Request};
 use org_proto::reviews::{
     AnchorKind, FindingAnchor, ReviewClose, ReviewCloseParams, ReviewFinding, ReviewFindingDraft,
-    ReviewFindingOp, ReviewFindingParams, ReviewFindingResult, ReviewMutationResult, ReviewRequest,
-    ReviewRequestParams, ReviewResubmit, ReviewResubmitParams, ReviewRoundResult, ReviewRoute,
-    ReviewRouteParams, ReviewRouteResult, ReviewRoutingSpec, ReviewTargetKind, ReviewVerdictCall,
-    ReviewVerdictParams, ReviewVerdictResult, RoutingMode, REVIEW_MAX_ATTACHMENTS,
+    ReviewFindingOp, ReviewFindingParams, ReviewFindingResult, ReviewMerge, ReviewMergeParams,
+    ReviewMergeResult, ReviewMutationResult, ReviewRequest, ReviewRequestParams, ReviewResubmit,
+    ReviewResubmitParams, ReviewRoundResult, ReviewRoute, ReviewRouteParams, ReviewRouteResult,
+    ReviewRoutingSpec, ReviewTargetKind, ReviewVerdictCall, ReviewVerdictParams,
+    ReviewVerdictResult, RoutingMode, REVIEW_MAX_ATTACHMENTS,
 };
 use org_proto::Call;
 use serde_json::{json, Map, Value};
@@ -28,11 +29,18 @@ use super::parse::{
 pub(super) const CUES: &[CommandCue] = &[
     ("review", "close", "closing a review permanently once merged, abandoned, or superseded (requires `--if-match`)."),
     ("review", "finding", "raising a finding (`--action add`) or replying to / resolving an existing finding (`--action reply`)."),
+    ("review", "merge", "merging an approved code review's pinned head into its integration branch and completing its task (owner or Leads team only)."),
     ("review", "request", "opening a review for code, docs, tasks, or artifacts and pinning round 1."),
     ("review", "resubmit", "submitting a new review round after fixes (warm by default; `--fresh` for a clean final pass; requires `--if-match`)."),
     ("review", "route", "replacing or reassigning reviewers on an open review (requires `--if-match`)."),
     ("review", "verdict", "submitting a reviewer verdict and optional atomic findings batch on the current round."),
 ];
+
+/// Local checks an agent must report before a code review opens.
+/// `--checks` value declaring the Rust checks do not apply (non-Rust repo).
+const NOT_APPLICABLE: &str = "n/a";
+
+const REQUIRED_CHECKS: [&str; 2] = ["fmt", "clippy"];
 
 pub(super) fn write_review_request<T: OfficeTransport + ?Sized>(
     transport: &mut T,
@@ -46,12 +54,32 @@ pub(super) fn write_review_request<T: OfficeTransport + ?Sized>(
         .unwrap_or(ReviewTargetKind::Code);
     let (session_mode, _) = parse_session_mode(i)?;
     let routing = parse_routing(i, false)?;
+    let mut body_markdown = opt_string(i, "body").unwrap_or_default();
+    if target_kind == ReviewTargetKind::Code && transport.is_agent_session() {
+        let checks = opt_str_list(i, "checks").unwrap_or_default();
+        // `n/a` declares the repo is not Rust, so the Rust checks do not apply.
+        if !checks.iter().any(|c| c == NOT_APPLICABLE) {
+            if let Some(missing) = REQUIRED_CHECKS
+                .iter()
+                .find(|c| !checks.iter().any(|x| x == *c))
+            {
+                return Err(invalid(
+                    format!("code review request is missing the `{missing}` check."),
+                    "Run cargo fmt --check and cargo clippy, then pass --checks fmt --checks clippy (--checks n/a for a non-Rust repo).",
+                ));
+            }
+        }
+        if !body_markdown.is_empty() {
+            body_markdown.push_str("\n\n");
+        }
+        body_markdown.push_str(&format!("Checks passed: {}", checks.join(", ")));
+    }
     let params = ReviewRequestParams {
         command_id,
         review_id: entity_id(request, None, "review-request")?,
         target_kind,
         title: require_str(i, "title")?.to_owned(),
-        body_markdown: opt_string(i, "body").unwrap_or_default(),
+        body_markdown,
         kind_slug: opt_string(i, "kind").unwrap_or_else(|| "code-review".to_owned()),
         category_slug: opt_string(i, "category"),
         project_id: opt_string(i, "project_id"),
@@ -237,6 +265,25 @@ pub(super) fn write_review_close<T: OfficeTransport + ?Sized>(
     Ok(write_answer(
         request,
         encode(&res, ReviewClose::METHOD)?,
+        Some(rev),
+    ))
+}
+
+pub(super) fn write_review_merge<T: OfficeTransport + ?Sized>(
+    transport: &mut T,
+    request: &Request,
+) -> Result<Answer, Refusal> {
+    let command_id = command_id(request)?;
+    let params = ReviewMergeParams {
+        command_id,
+        review: require_str(&request.input, "review")?.to_owned(),
+    };
+    let raw = transport.call_method(ReviewMerge::METHOD, json!(params))?;
+    let res: ReviewMergeResult = serde_json::from_value(raw).map_err(unreadable)?;
+    let rev = res.review.revision;
+    Ok(write_answer(
+        request,
+        encode(&res, ReviewMerge::METHOD)?,
         Some(rev),
     ))
 }

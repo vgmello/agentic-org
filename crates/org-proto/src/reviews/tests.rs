@@ -122,6 +122,7 @@ fn method_names_are_pinned_unique_and_in_the_review_family() {
             "review.verdict",
             "review.resubmit",
             "review.close",
+            "review.merge",
         ]
     );
     let mut seen = std::collections::BTreeSet::new();
@@ -390,6 +391,17 @@ fn diff_route_and_close_round_trip() {
             "reason": "merged"
         }),
         &json!({"review": review_json()}),
+    );
+    call_round_trip::<ReviewMerge>(
+        &json!({
+            "command_id": CMD,
+            "review": "RV-A12"
+        }),
+        &json!({
+            "review": review_json(),
+            "merge_commit": OID_B,
+            "integration_branch": "main"
+        }),
     );
 }
 

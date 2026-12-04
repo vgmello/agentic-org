@@ -203,6 +203,22 @@ fn list_params(request: &Request, offset: usize) -> Result<TasksListParams, Refu
     let (ready, dependency_blocked) =
         parse_blocking_filters(i, status, status_scope, done_since.is_some())?;
     let unassigned = is_set(i, "unassigned");
+    let assignee = opt_string(i, "assignee");
+    if assignee.is_some() && (unassigned || i.contains_key("assignee_id")) {
+        return Err(invalid(
+            "--assignee cannot be combined with --assignee-id or --unassigned.",
+            "Choose one assignee filter.",
+        ));
+    }
+    if assignee
+        .as_deref()
+        .is_some_and(|value| value.trim().is_empty())
+    {
+        return Err(invalid(
+            "--assignee cannot be empty.",
+            "Pass a handle or me.",
+        ));
+    }
     if unassigned && i.contains_key("assignee_id") {
         return Err(invalid(
             "--unassigned and --assignee-id cannot be given together.",
@@ -227,6 +243,7 @@ fn list_params(request: &Request, offset: usize) -> Result<TasksListParams, Refu
         team_id: opt_string(i, "team_id"),
         assigned_team_id: opt_string(i, "assigned_team_id"),
         assignee_id: opt_string(i, "assignee_id"),
+        assignee,
         project_id: opt_string(i, "project_id"),
         labels: opt_str_list(i, "labels").unwrap_or_default(),
         label_match: label_match(i)?,

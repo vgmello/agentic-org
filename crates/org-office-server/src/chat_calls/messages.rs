@@ -2,7 +2,9 @@
 
 use crate::live::Live;
 use org_proto::ask::{AskStatus, ChatAnswerParams};
-use org_proto::chat::{header_only_received, ChatSend, ChatSendParams, ChatSendResult, MsgAccept};
+use org_proto::chat::{
+    header_only_received, ChatSend, ChatSendParams, ChatSendResult, DeliveredBecause, MsgAccept,
+};
 use org_proto::msg::{MsgSend, SendResult};
 use org_proto::{ApiError, Call, ErrorCode, Request, Response};
 
@@ -16,9 +18,20 @@ impl ChatService {
     ) {
         if committed.inserted {
             let mut owner_touched = false;
-            for header in committed.delivered_headers() {
-                self.mailbox.notify_member(&header.to_member_id);
-                if header.to_member_id == self.owner_id {
+            let is_plain_chat = org_proto::msg::is_plain_chat_kind(&committed.message.kind);
+            let owner_urgent = committed.message.priority
+                == org_proto::msg::MessagePriority::Urgent
+                && member == self.office.effective_owner_member_id();
+            for (header, (_, state)) in committed
+                .delivered_headers()
+                .into_iter()
+                .zip(&committed.recipients)
+            {
+                let announcement = state.delivered_because == DeliveredBecause::Announcement;
+                if !announcement || owner_urgent {
+                    self.mailbox.notify_member(&header.to_member_id);
+                }
+                if header.to_member_id == self.owner_id && !is_plain_chat {
                     owner_touched = true;
                 }
                 self.live
@@ -152,6 +165,7 @@ impl ChatService {
     /// ask resolves and its asker wakes with the body. `None` keeps it a plain reply: the target
     /// is no open ask, or the office refuses the body as its answer (a choice question, another
     /// addressee, the asker itself), which `msg reply --answer` handles.
+    /// An explicitly mirrored reply stays a normal threaded message.
     /// shortcut: a retry of an answering reply finds the ask closed and posts the body as a
     /// plain reply; key the answer by the reply's command id if retries show up.
     fn reply_as_answer(
@@ -160,7 +174,7 @@ impl ChatService {
         id: u64,
         params: &org_proto::msg::MsgReplyParams,
     ) -> Option<Response> {
-        if params.body.trim().is_empty() {
+        if params.also_in_channel || params.body.trim().is_empty() {
             return None;
         }
         let open = matches!(
@@ -242,6 +256,7 @@ impl ChatService {
                             limit: Some(100),
                             has_file: None,
                             has_image: None,
+                            exclude_plain_chat: false,
                         },
                     )
                     .ok()

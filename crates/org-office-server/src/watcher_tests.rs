@@ -292,6 +292,7 @@ impl WatcherFixture {
                 id: next_id(),
                 to: channel.to_owned(),
                 subject: None,
+                recommendation: None,
                 body: Some(prompt.to_owned()),
                 meta: Default::default(),
                 questions: vec![AskQuestion {
@@ -367,6 +368,7 @@ impl WatcherFixture {
                 limit: Some(50),
                 has_file: None,
                 has_image: None,
+                exclude_plain_chat: false,
             },
         )
         .unwrap();
