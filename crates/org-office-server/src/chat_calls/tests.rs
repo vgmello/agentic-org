@@ -1209,32 +1209,31 @@ fn agent_reads_choice_ids_and_answers_ask() {
         "answered"
     );
     let expired_id = uuidv7(304);
-    let req = sample_yes_no_ask(expired_id.clone(), "hr", 0, None);
+    let mut expired_params = params.clone();
+    expired_params.id = expired_id.clone();
+    expired_params.required = false;
+    expired_params.wait_ms = Some(10);
+    let req = Request::new::<org_proto::ask::ChatAsk>(304, &expired_params).unwrap();
     let result = fx.shared.answer_for_test(&req, &fx.owner_id, true);
     assert!(matches!(result.outcome, Outcome::Result(_)), "{result:?}");
-    fx.office
-        .mailbox_update_state_local(org_office::LocalTransitionInput {
-            id: expired_id.clone(),
-            to_member_id: org_store::Id::parse(&fx.hr_id).unwrap(),
-            state: org_proto::msg::MessageLifecycleState::Expired,
-            snoozed_until: None,
-            snooze_after_task: false,
-            reason: None,
-            now_utc: fx.office.info().created_at.clone(),
-            owner_office_id: org_store::Id::parse(&fx.office.info().office_id).unwrap(),
-            origin_incarnation: String::new(),
-            org_position: fx.office.org_snapshot().unwrap().position,
-            expired_waiting_person: false,
-        })
-        .unwrap()
-        .unwrap();
-    let stored = fx
+    // TestOffice dates the ask in the past, so the live mailbox clock sees it as due.
+    for _ in 0..2 {
+        let read = cli(&["msg", "read", "--id", &expired_id]);
+        assert_eq!(read["ok"], true, "{read}");
+        assert_eq!(read["data"]["ask"]["status"], "expired");
+        assert_eq!(read["data"]["ask"]["questions"], ask["questions"]);
+    }
+
+    let notice = fx
         .office
-        .mailbox_claim_read(&fx.hr_id, Some(&expired_id), &fx.office.info().created_at)
+        .mailbox_find_reply_for_ask(&expired_id, &fx.hr_id)
         .unwrap()
-        .unwrap()
-        .unwrap();
-    assert_eq!(stored.message.meta["ask_answer_status"], "expired");
+        .expect("expiry notice");
+    assert_eq!(
+        notice.message.header.kind,
+        org_proto::msg::KIND_DELIVERY_FAILED
+    );
+    assert_eq!(notice.message.header.to_member_id, fx.owner_id);
 
     let withdrawn_id = uuidv7(305);
     let req = sample_yes_no_ask(withdrawn_id.clone(), "hr", 0, None);

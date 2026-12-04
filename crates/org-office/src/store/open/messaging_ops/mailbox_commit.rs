@@ -261,9 +261,16 @@ fn commit_new_mailbox_message(
             .map_err(|_| storage_refusal("from_member_id must be UUIDv7"))?;
         (SenderKind::Employee, Some(from_id), None)
     };
-    let conv_id = match &sender_emp {
-        Some(from_id) => records::dm_conversation_id(&here.organization_id, from_id, &to_id),
-        None => records::derive_conversation_id(
+    let conv_id = match (&sender_emp, hdr.reply_to.as_deref()) {
+        // Office expiry notices reply in the original ask's conversation.
+        (None, Some(parent)) => {
+            read.message(parent)
+                .map_err(|_| storage_refusal("read office notice parent"))?
+                .ok_or_else(|| storage_refusal("missing office notice parent"))?
+                .conversation_id
+        }
+        (Some(from_id), _) => records::dm_conversation_id(&here.organization_id, from_id, &to_id),
+        (None, None) => records::derive_conversation_id(
             "office_notice",
             &format!("{}:{}", here.organization_id, to_id),
         ),
