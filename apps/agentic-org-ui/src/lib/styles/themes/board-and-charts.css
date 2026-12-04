@@ -35,11 +35,13 @@
 }
 
 html[data-ui-theme='ocean'] {
-	--bd-canvas: #12233a;
-	--bd-card: #1d3250;
-	--bd-card-hover: #213958;
-	--chart-accent: #56a8f5;
-	--chart-tint: #93c5fd;
+	--bd-canvas: #08101e;
+	--bd-card: #0f1a2e;
+	--bd-card-hover: #14223a;
+	--bd-radius-lane: 7px;
+	--bd-radius-card: 5px;
+	--chart-accent: #38bdf8;
+	--chart-tint: #7dd3fc;
 }
 
 html[data-ui-theme='classic'],

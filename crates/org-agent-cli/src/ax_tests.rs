@@ -106,6 +106,7 @@ fn every_write_declares_its_ack_class_and_durable_is_refused_where_it_cannot_hol
                     "repo push",
                     "worktree prepare",
                     "agent approve",
+                    "agent clear-stall",
                     "agent revoke",
                 ]
                 .contains(&name.as_str()),

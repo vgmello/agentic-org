@@ -23,7 +23,7 @@ use crate::credentials::{
     EnrollmentManager,
 };
 use crate::preset::PresetConfig;
-use crate::pump::{PumpCommand, SessionRuntimeState};
+use crate::pump::{PumpCommand, SessionRuntimeState, DEFAULT_APPROVAL_TIMEOUT};
 use crate::recovery::{
     NativeProcessExitOracle, ProcessExitOracle, RecoveryAction, RecoveryReport, SessionStore,
     DEFAULT_STALL_TIMEOUT,
@@ -131,6 +131,8 @@ pub struct SessionManagerConfig {
     /// Optional override for the silent-turn stall warning threshold (`TASK-333.90`).
     /// When `None`, defaults to `min(DEFAULT_STALL_WARNING_AFTER, stall_timeout / 2)`.
     pub stall_warning_after: Option<Duration>,
+    /// Maximum time an unanswered tool approval waits before expiring (`doc-29` §7, `TASK-333.55`).
+    pub approval_timeout: Duration,
     pub enrollment_timeout: Duration,
     pub hourly_wake_limit: usize,
     pub wake_window: Duration,
@@ -165,6 +167,7 @@ impl SessionManagerConfig {
             helper_dir: None,
             stall_timeout: DEFAULT_STALL_TIMEOUT,
             stall_warning_after: None,
+            approval_timeout: DEFAULT_APPROVAL_TIMEOUT,
             enrollment_timeout: crate::credentials::DEFAULT_ENROLLMENT_TIMEOUT,
             hourly_wake_limit: DEFAULT_HOURLY_WAKE_LIMIT,
             wake_window: DEFAULT_WAKE_WINDOW,

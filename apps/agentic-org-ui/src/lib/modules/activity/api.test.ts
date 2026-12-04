@@ -77,3 +77,16 @@ it('hands each Activity chat read its transport options unchanged', async () => 
 		{ retainRefusalOnCancel: true }
 	);
 });
+
+it('subscribes only to feeds the web delivers, all on the organization scope', async () => {
+	subscribeEvents.mockClear();
+	const stop = await activityApi.subscribe('org-1', undefined, vi.fn());
+	const [subscriptions] = subscribeEvents.mock.calls[0];
+	const scope = { kind: 'organization', instance_id: 'instance-1', org_id: 'org-1' } as const;
+	expect(subscriptions).toEqual([
+		{ scope, feed: 'organization' },
+		{ scope, feed: 'messaging' },
+		{ scope, feed: 'presence' }
+	]);
+	stop();
+});

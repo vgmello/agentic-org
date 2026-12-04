@@ -23,6 +23,7 @@ import {
 } from './types';
 import { readFeedPositions } from '$lib/platform/http/event-cursor';
 import { asNum, asRec, asStr, type Rec } from '$lib/platform/http/decode';
+import { decodeDeliveredBecause } from '$lib/platform/http/delivery-reason';
 
 const KINDS: ReadonlySet<string> = new Set(['approval', 'question', 'decision', 'problem']);
 
@@ -154,6 +155,7 @@ function mapWireInboxItem(
 	const state: 'open' | 'snoozed' | 'handled' =
 		r.state === 'handled' ? 'handled' : r.state === 'snoozed' ? 'snoozed' : 'open';
 	const rawSource = asStr(r.source);
+	const deliveredBecause = decodeDeliveredBecause(r.delivered_because);
 	// Bare label strings must never be submitted as option IDs.
 	const { choices, questions, optionIds, structured, inlineReply } = actionDecode.decodeAskOptions(
 		r,
@@ -195,7 +197,9 @@ function mapWireInboxItem(
 			...(preview ? { command_preview: preview } : {}),
 			...(attachments.length ? { attachments } : {}),
 			kind,
-			source: sourceLabel(rawSource, kind),
+			source:
+				deliveredBecause === 'announcement' ? 'Chat announcement' : sourceLabel(rawSource, kind),
+			...optField('delivered_because', deliveredBecause),
 			title: summary,
 			who: mapPerson(r.member, asStr(r.member_name)),
 			...optField('team', mapRef(r.team)),

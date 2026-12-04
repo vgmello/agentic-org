@@ -2,7 +2,11 @@
 import { isRawUuid } from '$lib/format';
 import type { OrgSnapshot } from '$lib/proto';
 import { isFormer } from '$lib/modules/organization/model';
-import { PRESENCE_WORD } from '$lib/platform/workspace/presence';
+import {
+	PRESENCE_WORD,
+	type ExternalSessionSummary,
+	type LeaseState
+} from '$lib/platform/workspace/presence';
 import {
 	canRead,
 	isMember,
@@ -95,13 +99,15 @@ export function titleOf(c: Conversation, ctx: ChatContext, viewer: string): stri
 
 export { PRESENCE_WORD };
 
-/** The state with the office's live presence words over the copy's (a real copy carries none). */
+/** The state with the office's live presence words and external sessions over the copy's. */
 export const withChatPresence = (
 	s: ChatState,
-	words: Readonly<Record<string, Presence>>
+	words: Readonly<Record<string, Presence>>,
+	externalSessions?: Readonly<Record<string, ExternalSessionSummary>>
 ): ChatState => ({
 	...s,
-	presence: { ...s.presence, ...words }
+	presence: { ...s.presence, ...words },
+	...(externalSessions ? { external_sessions: externalSessions } : {})
 });
 
 /** The office's presence for an agent, or none: unknown is never guessed, and people have no runtime presence (CHAT-3). */
@@ -192,6 +198,7 @@ export interface ConversationRow {
 	mentions: number;
 	other?: ChatMember;
 	presence?: Presence;
+	remote?: LeaseState;
 	readingAsOwner: boolean;
 }
 
@@ -229,12 +236,14 @@ const rowOf = (s: ChatState, ctx: ChatContext, c: Conversation): ConversationRow
 				)
 			: undefined;
 	const presence = presenceOf(s, other);
+	const remote = other ? s.external_sessions?.[other.id]?.lease_state : undefined;
 	return {
 		conversation: c,
 		title: titleOf(c, ctx, ctx.actor),
 		...unreadIn(s, ctx, c),
 		...(other ? { other } : {}),
 		...(presence ? { presence } : {}),
+		...(remote ? { remote } : {}),
 		readingAsOwner: !isMember(c, ctx.actor)
 	};
 };
