@@ -1207,6 +1207,37 @@ impl CredentialDenyFixture {
 }
 
 #[test]
+fn mcp_resume_affinity_tracks_server_workdir_but_ignores_changing_host_masks() {
+    use org_agent_runtime::{McpServer, McpServerName};
+    use std::collections::BTreeMap;
+
+    let fixture = CredentialDenyFixture::new();
+    let mut spec = fixture.make_spec("codex");
+    let name = McpServerName::try_from("language").unwrap();
+    spec.mcp_servers.insert(
+        name.clone(),
+        McpServer {
+            command: SpecPath::try_from("/usr/bin/language-server").unwrap(),
+            args: vec!["--stdio".into()],
+        },
+    );
+    let mut cwds = BTreeMap::from([(name.clone(), fixture.workspace.clone())]);
+    let hash = super::spec::compute_launch_spec_hash(&spec, None, &cwds).unwrap();
+    spec.sandbox
+        .deny_read
+        .push(PathPattern::try_from("/other-agent/**").unwrap());
+    assert_eq!(
+        super::spec::compute_launch_spec_hash(&spec, None, &cwds).unwrap(),
+        hash
+    );
+    cwds.insert(name, fixture.workspace.join("another-task"));
+    assert_ne!(
+        super::spec::compute_launch_spec_hash(&spec, None, &cwds).unwrap(),
+        hash
+    );
+}
+
+#[test]
 fn claude_sandbox_deny_read_blocks_cross_runtime_host_credentials() {
     use org_agent_runtime::AgentRuntime as _;
 

@@ -81,6 +81,10 @@ pub(super) fn try_send_wake_on_live_handle(
         recycle_stale_warm_handle(employee_id, &run_id, "oauth_token_expiring", ctx);
         return Ok(false);
     }
+    if sandbox_plan.task_binding_stale(&ctx.office, employee_id, queue_task_id) {
+        recycle_stale_warm_handle(employee_id, &run_id, "task_worktree_changed", ctx);
+        return Ok(false);
+    }
     if ctx
         .sandbox_runner
         .is_plan_stale(&ctx.office, employee_id, &sandbox_plan)

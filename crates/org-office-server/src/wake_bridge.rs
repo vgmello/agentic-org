@@ -72,7 +72,7 @@ pub(crate) fn on_chat_send_committed(
         }
     }
     let presence = sessions.recipient_presence_for(&recipient_ids);
-    if !committed.inserted || committed.message.kind == KIND_ANNOUNCEMENT {
+    if !committed.inserted {
         return (Vec::new(), presence);
     }
     let (sender_name, sender_is_person) = sender_meta(office, sender_id);
@@ -84,6 +84,8 @@ pub(crate) fn on_chat_send_committed(
         .collect();
     let ts = now_ms();
     let mut woke = Vec::new();
+    let owner_urgent = committed.message.priority == org_proto::msg::MessagePriority::Urgent
+        && sender_id == office.effective_owner_member_id();
     for (recip_id, state) in &committed.recipients {
         let target_id = recip_id.as_str();
         if target_id == sender_id || state.owner_office_id.as_str() != office.info().office_id {
@@ -94,7 +96,19 @@ pub(crate) fn on_chat_send_committed(
             .mentions
             .iter()
             .any(|m| m.employee_id == target_id);
-        let kind = wake_kind_for_send(committed, target_id, state.delivered_because, is_mentioned);
+        let kind = if committed.message.kind == KIND_ANNOUNCEMENT {
+            if committed.conversation_kind != ConversationKind::Channel {
+                None
+            } else if is_mentioned {
+                Some(WakeKind::Mention)
+            } else if owner_urgent {
+                Some(WakeKind::DirectMessage)
+            } else {
+                None
+            }
+        } else {
+            wake_kind_for_send(committed, target_id, state.delivered_because, is_mentioned)
+        };
         let Some(kind) = kind else { continue };
         let item = PendingWakeItem {
             item_id: format!("msg:{}:{target_id}", committed.message.id),

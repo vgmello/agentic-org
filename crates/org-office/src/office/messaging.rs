@@ -570,6 +570,7 @@ impl Office {
             .store
             .read(PeekUnreadRead {
                 to_member_id: emp,
+                owner: self.effective_owner_for_ops(),
                 from_member_id: from_member_id.map(str::to_owned),
                 urgent_only,
                 now_utc: now_utc.to_owned(),

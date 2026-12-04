@@ -104,6 +104,7 @@ impl MessagingTables {
     fn peek_unread(
         &self,
         employee_id: &Id,
+        owner: &Id,
         from: Option<&str>,
         urgent_only: bool,
         now_utc: &str,
@@ -120,6 +121,10 @@ impl MessagingTables {
                     .map(Id::as_str)
                     .unwrap_or(OFFICE_SENDER);
                 row.delivery.state == MessageLifecycleState::Unread
+                    && (row.delivery.delivered_because
+                        != org_proto::chat::DeliveredBecause::Announcement
+                        || (sender == owner.as_str()
+                            && row.message.priority == org_proto::msg::MessagePriority::Urgent))
                     && from.is_none_or(|f| f == sender)
                     && (!urgent_only || is_urgent(&row.message.kind, row.message.priority))
             })
@@ -288,7 +293,9 @@ impl MessagingTables {
                         }) && query.thread_id.is_none_or(|thread| {
                             message.thread_root_id.as_deref().unwrap_or(&message.id) == thread
                         }) && (snoozed || query.cursor.is_none_or(|before| *local_seq < before))
-                            && super::files::admits(query.attachments, &message.attachments);
+                            && super::files::admits(query.attachments, &message.attachments)
+                            && (!query.exclude_plain_chat
+                                || !org_proto::msg::is_plain_chat_kind(&message.kind));
                     matches.then_some((state, local_seq, message))
                 })
                 .map(|(state, seq, msg)| InboxDelivery {
@@ -584,7 +591,7 @@ macro_rules! memory_messaging_read {
             fn owner_inbox_page(&self, owner: &Id, limit: usize) -> Result<Vec<InboxDelivery>, EngineError> {
                 let candidates = self.inbox_page(owner, InboxQuery {
                     state: None, because: None, sender: None, thread_id: None, attachments: Default::default(),
-                    cursor: None, limit: usize::MAX,
+                    exclude_plain_chat: false, cursor: None, limit: usize::MAX,
                 })?;
                 Ok(candidates.into_iter().filter(|row| {
                     let state = row.delivery.state;
@@ -593,6 +600,7 @@ macro_rules! memory_messaging_read {
                             && super::ask_card::is_open_ask_card(self, &row.message)
                     } else {
                         state == MessageLifecycleState::Unread
+                            && !org_proto::msg::is_plain_chat_kind(&row.message.kind)
                     }
                 }).take(limit).collect())
             }
@@ -831,11 +839,12 @@ macro_rules! memory_messaging_read {
             fn peek_unread(
                 &self,
                 employee_id: &Id,
+                owner: &Id,
                 from: Option<&str>,
                 urgent_only: bool,
                 now_utc: &str,
             ) -> Result<super::ports::UnreadPeek, EngineError> {
-                read(self.table(), |t| t.peek_unread(employee_id, from, urgent_only, now_utc))
+                read(self.table(), |t| t.peek_unread(employee_id, owner, from, urgent_only, now_utc))
             }
 
             fn read_marker(

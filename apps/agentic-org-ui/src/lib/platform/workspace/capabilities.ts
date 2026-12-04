@@ -39,6 +39,7 @@ const EXACT_ENABLED_PAGES: ReadonlySet<string> = new Set([
 	'/processes',
 	'/settings/access',
 	'/settings/security',
+	'/settings/domains',
 	'/settings/costs',
 	'/settings/updates',
 	'/teams',

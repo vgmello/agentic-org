@@ -367,6 +367,9 @@ fn run_as_with_color(
             .filter(|u| u.starts_with("http://"))
             .or(fallback_port_origin.as_deref())
             .unwrap_or("http://127.0.0.1:7420");
+        let router_ready = initial_status.as_ref().is_some_and(|v| {
+            v.os_dns_configured && v.os_socket_activation_installed && v.os_ca_trusted
+        });
         let mut stderr = std::io::stderr();
         if let Some(enabled_origin) = run_local_domain_step_with(
             DomainStepTarget {
@@ -376,7 +379,7 @@ fn run_as_with_color(
             },
             initial_status,
             |domain_origin, fallback_origin| {
-                ask_local_domain_choice(color_stderr, domain_origin, fallback_origin)
+                ask_local_domain_choice(color_stderr, domain_origin, fallback_origin, router_ready)
             },
             || org_host_setup::domain_enable(instance_name.as_deref(), None),
             out,

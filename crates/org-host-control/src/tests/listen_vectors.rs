@@ -179,6 +179,7 @@ fn tls_fetch_vectors() {
             Ok(TlsFetchResult::Https { .. }) => "https",
             Ok(TlsFetchResult::HttpLoopback { .. }) => "http_loopback",
             Ok(TlsFetchResult::HttpPublished { .. }) => "http_published",
+            Ok(TlsFetchResult::LocalRouterUnix { .. }) => "local_router_unix",
             Ok(TlsFetchResult::Unavailable(_)) => "unavailable",
             Err(e) => {
                 // No decode error quotes the key.
@@ -439,6 +440,7 @@ fn plain_http_off_loopback_is_one_mode_for_a_foreground_instance_only() {
                         // Only the IPv4 literal the port is published on: not the name
                         // `localhost`, which can resolve to ::1, and not `[::1]`.
                         ListenMode::HttpPublished => !address.is_loopback() && host == "127.0.0.1",
+                        ListenMode::LocalRouterUnix => false,
                     };
                     let expected_allowed = mode != ListenMode::HttpPublished || foreground;
                     assert_eq!(

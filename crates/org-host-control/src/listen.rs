@@ -43,13 +43,18 @@ pub enum ListenMode {
     /// by name in a setup file, never implied by `http` and an address, and only an instance
     /// whose service mode is `foreground` may have it ([`ListenMode::fits_service`]).
     HttpPublished,
+    /// Plain HTTP/1.1 over an owner-only `0600` Unix domain socket (`<run>/web-ingress.sock`)
+    /// fronted by the shared machine-wide TLS ingress router on `127.0.0.2:443` (`ADR-0047`).
+    /// Browser-facing origin is strictly HTTPS (`https://<name>.agentic-org.internal` or v2
+    /// `https://<name>.<machine-id>.local.agenticorghq.com`).
+    LocalRouterUnix,
 }
 
 impl ListenMode {
     /// The origin scheme this mode serves: `https` or `http`.
     pub fn scheme(self) -> OriginScheme {
         match self {
-            ListenMode::Https => OriginScheme::Https,
+            ListenMode::Https | ListenMode::LocalRouterUnix => OriginScheme::Https,
             ListenMode::HttpLoopback | ListenMode::HttpPublished => OriginScheme::Http,
         }
     }
@@ -60,6 +65,7 @@ impl ListenMode {
             ListenMode::Https => "https",
             ListenMode::HttpLoopback => "http_loopback",
             ListenMode::HttpPublished => "http_published",
+            ListenMode::LocalRouterUnix => "local_router_unix",
         }
     }
 
@@ -177,77 +183,75 @@ impl ListenConfig {
         self.hsts
     }
 
-    /// Canonical ADR-0046 Main HQ local domain address (`127.0.0.2`).
+    /// Canonical ADR-0047 machine local-ingress router address (`127.0.0.2`).
     pub const LOCAL_DOMAIN_IP: Ipv4Addr = Ipv4Addr::new(127, 0, 0, 2);
 
-    /// Canonical ADR-0046 Main HQ local domain hostname (`agentic-org.internal`).
+    /// Canonical ADR-0047 machine local-ingress apex hostname (`agentic-org.internal`).
     pub const LOCAL_DOMAIN_HOST: &'static str = "agentic-org.internal";
 
-    /// Constructs the canonical Tier-2 local-domain HTTPS [`ListenConfig`]
-    /// (`127.0.0.2:443`, `https://agentic-org.internal`).
+    /// Canonical ADR-0047 default HQ local domain hostname (`app.agentic-org.internal`).
+    pub const DEFAULT_HQ_LOCAL_DOMAIN: &'static str = "app.agentic-org.internal";
+
+    /// Constructs the canonical Tier-2 local-domain [`ListenConfig`] for the default HQ
+    /// (`https://app.agentic-org.internal` via `LocalRouterUnix`).
     pub fn local_domain(hsts: Hsts) -> Self {
-        Self::local_domain_for(Self::LOCAL_DOMAIN_HOST, Self::LOCAL_DOMAIN_IP, hsts)
+        Self::local_domain_for(Self::DEFAULT_HQ_LOCAL_DOMAIN, hsts)
             .expect("canonical local domain config is valid")
     }
 
-    /// Constructs a Tier-2 local-domain HTTPS [`ListenConfig`] for either the default instance
-    /// (`agentic-org.internal` on `127.0.0.2`) or a named instance (`<name>.agentic-org.internal`
-    /// on `127.0.0.<n>`, `n >= 2`).
-    pub fn local_domain_for(
-        domain: &str,
-        ip: Ipv4Addr,
-        hsts: Hsts,
-    ) -> Result<Self, InvalidListenConfig> {
-        if !is_valid_local_domain_host(domain) || !is_local_domain_loopback_ip(ip) {
+    /// Constructs a Tier-2 local-domain [`ListenConfig`] served behind the shared machine router
+    /// (`127.0.0.2:443`, `ListenMode::LocalRouterUnix`) for any valid HQ hostname
+    /// (`<name>.agentic-org.internal` or `<name>.<machine-id>.local.agenticorghq.com`).
+    pub fn local_domain_for(domain: &str, hsts: Hsts) -> Result<Self, InvalidListenConfig> {
+        if !is_valid_local_domain_host(domain) {
             return Err(InvalidListenConfig::Origin(OriginError::InvalidHost));
         }
         let origin = ListenOrigin::parse(&format!("https://{domain}"))
             .map_err(InvalidListenConfig::Origin)?;
         Ok(Self {
-            address: IpAddr::V4(ip),
+            address: IpAddr::V4(Self::LOCAL_DOMAIN_IP),
             port: 443,
-            scheme: ListenMode::Https,
+            scheme: ListenMode::LocalRouterUnix,
             origin,
             hsts,
         })
     }
 
-    /// Whether this listener is strictly a Tier-2 loopback local domain
-    /// (`https://agentic-org.internal` or `https://<name>.agentic-org.internal` bound on
-    /// `127.0.0.<n>:443` with `n >= 2`).
+    /// Whether this listener is strictly a Tier-2 local-router HQ domain
+    /// (`ListenMode::LocalRouterUnix`, `127.0.0.2:443`, `https://<name>.<base_domain>`).
     pub fn is_local_domain(&self) -> bool {
-        self.scheme == ListenMode::Https
-            && matches!(self.address, IpAddr::V4(ip) if is_local_domain_loopback_ip(ip))
+        self.scheme == ListenMode::LocalRouterUnix
+            && self.address == IpAddr::V4(Self::LOCAL_DOMAIN_IP)
             && self.port == 443
-            && self.origin.port() == 443
-            && matches!(self.origin.host(), OriginHost::Domain(d) if is_valid_local_domain_host(d))
+            && Self::is_local_domain_origin(&self.origin)
     }
 
-    /// Single choke-point deciding whether local authless mode (ADR-0034 / ADR-0046) may be
+    /// Single choke-point deciding whether local authless mode (ADR-0034 / ADR-0047) may be
     /// active on this listener:
     /// - `HttpLoopback` (`127.0.0.1` / `::1`) -> `true`
     /// - `HttpPublished` with origin host strictly `127.0.0.1` -> `true`
-    /// - `Https` strictly on the loopback local domain (`127.0.0.2:443` / `agentic-org.internal`) -> `true`
-    /// - Any off-loopback or non-local-domain HTTPS listener -> `false` (fail closed).
+    /// - `LocalRouterUnix` strictly on a valid local-router HQ origin -> `true`
+    /// - Direct `Https` -> `false` (fail closed).
     pub fn allows_local_authless(&self) -> bool {
         match self.scheme {
             ListenMode::HttpLoopback => true,
             ListenMode::HttpPublished => {
                 *self.origin.host() == OriginHost::Ipv4(Ipv4Addr::LOCALHOST)
             }
-            ListenMode::Https => self.is_local_domain(),
+            ListenMode::LocalRouterUnix => self.is_local_domain(),
+            ListenMode::Https => false,
         }
     }
 
-    /// Whether this origin is strictly a Tier-2 local HTTPS domain (`https://agentic-org.internal`
-    /// or `https://<name>.agentic-org.internal` on port 443).
+    /// Whether this origin is strictly a Tier-2 local-router HQ HTTPS origin
+    /// (`https://<name>.agentic-org.internal` or `https://<name>.<id>.local.agenticorghq.com`).
     pub fn is_local_domain_origin(origin: &ListenOrigin) -> bool {
         origin.port() == 443
             && origin.as_str().starts_with("https://")
             && matches!(origin.host(), OriginHost::Domain(d) if is_valid_local_domain_host(d))
     }
 
-    /// Returns the local domain hostname when `origin` is a Tier-2 local HTTPS domain.
+    /// Returns the local domain hostname when `origin` is a Tier-2 local-router HQ HTTPS origin.
     pub fn local_domain_host(origin: &ListenOrigin) -> Option<&str> {
         if !Self::is_local_domain_origin(origin) {
             return None;
@@ -270,23 +274,28 @@ impl ListenConfig {
     }
 }
 
-fn is_local_domain_loopback_ip(ip: Ipv4Addr) -> bool {
-    let octets = ip.octets();
-    octets[0] == 127 && octets[1] == 0 && octets[2] == 0 && (2..=254).contains(&octets[3])
-}
-
-fn is_valid_local_domain_host(host: &str) -> bool {
-    if host == ListenConfig::LOCAL_DOMAIN_HOST {
-        return true;
-    }
-    let Some(label) = host.strip_suffix(".agentic-org.internal") else {
+pub(crate) fn is_valid_local_domain_host(host: &str) -> bool {
+    let label = if let Some(l) = host.strip_suffix(".agentic-org.internal") {
+        l
+    } else if let Some(rest) = host.strip_suffix(".local.agenticorghq.com") {
+        let Some((l, machine_id)) = rest.split_once('.') else {
+            return false;
+        };
+        if machine_id.len() != 16
+            || !machine_id
+                .bytes()
+                .all(|b| matches!(b, b'a'..=b'z' | b'2'..=b'7'))
+        {
+            return false;
+        }
+        l
+    } else {
         return false;
     };
     !label.is_empty()
         && label.len() <= 63
         && !label.contains('.')
         && label != "apps"
-        && label != "default"
         && label
             .as_bytes()
             .first()

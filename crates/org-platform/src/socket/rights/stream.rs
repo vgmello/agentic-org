@@ -9,7 +9,7 @@ use std::io;
 use std::mem;
 use std::net::TcpListener;
 use std::os::fd::{AsRawFd, OwnedFd, RawFd};
-use std::os::unix::net::{SocketAddr, UnixDatagram, UnixStream};
+use std::os::unix::net::{SocketAddr, UnixDatagram, UnixListener, UnixStream};
 #[cfg(test)]
 use tests::{fcntl, getsockname, getsockopt, listening, peer_address};
 
@@ -103,6 +103,21 @@ pub fn tcp_listener(descriptor: OwnedFd) -> io::Result<TcpListener> {
     }
     require_cloexec(fd)?;
     Ok(TcpListener::from(descriptor))
+}
+
+/// Adopt an owned UNIX stream listener that is already close-on-exec (`ADR-0047`).
+///
+/// Validates `SOCK_STREAM`, `AF_UNIX`, listening state (`proc_pidfdinfo` on macOS,
+/// `SO_ACCEPTCONN` on Linux), and `FD_CLOEXEC`. Every refusal drops the descriptor.
+pub fn unix_listener(descriptor: OwnedFd) -> io::Result<UnixListener> {
+    let fd = descriptor.as_raw_fd();
+    require_kind(fd, libc::SOCK_STREAM)?;
+    require_unix(socket_family(fd)?)?;
+    if !listening(fd)? {
+        return Err(invalid("descriptor is not a listener"));
+    }
+    require_cloexec(fd)?;
+    Ok(UnixListener::from(descriptor))
 }
 
 fn require_kind(fd: RawFd, expected: libc::c_int) -> io::Result<()> {

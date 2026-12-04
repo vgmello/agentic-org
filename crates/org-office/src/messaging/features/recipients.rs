@@ -217,6 +217,16 @@ pub(crate) fn collect_recipient_reasons(
     {
         insert_recipient_reason(&mut reasons, sender_id, eid, DeliveredBecause::Mention);
     }
+    if conv.kind == ConversationKind::Channel && kind == "announcement" {
+        for emp_id in active_members {
+            insert_recipient_reason(
+                &mut reasons,
+                sender_id,
+                emp_id.clone(),
+                DeliveredBecause::Announcement,
+            );
+        }
+    }
     Ok(reasons)
 }
 

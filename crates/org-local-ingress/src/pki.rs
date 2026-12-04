@@ -23,7 +23,7 @@ use x509_parser::extensions::ParsedExtension;
 use x509_parser::prelude::{FromDer, X509Certificate};
 use zeroize::Zeroizing;
 
-use crate::{origin_for_domain, LOCAL_CA_SECRET_PREFIX, LOCAL_DOMAIN};
+use crate::{origin_for_domain, LOCAL_DOMAIN, MACHINE_CA_SECRET_NAME};
 
 /// Distinguished-name Common Name of the Local Root CA.
 pub const CA_COMMON_NAME: &str = "Agentic Org Local Root CA";
@@ -62,9 +62,9 @@ impl LocalCa {
         org_host_tls::hex(&self.fingerprint)
     }
 
-    /// `HostSecrets` key name (`local-ca.<64hex>`) for this CA's private key.
-    pub fn secret_name(&self) -> String {
-        ca_secret_name(&self.fingerprint)
+    /// OS credential store key name (`local-ingress-ca`) for the machine Local Root CA key.
+    pub fn secret_name(&self) -> &'static str {
+        MACHINE_CA_SECRET_NAME
     }
 }
 
@@ -75,14 +75,6 @@ pub struct LocalLeaf {
     pub checked: Checked,
     /// SHA-256 of the leaf's SubjectPublicKeyInfo DER (stable across key-preserving renewal).
     pub spki_sha256: [u8; 32],
-}
-
-/// Computes the `HostSecrets` name (`local-ca.<64hex>`) for a CA DER SHA-256 digest.
-pub fn ca_secret_name(ca_fingerprint: &[u8; 32]) -> String {
-    format!(
-        "{LOCAL_CA_SECRET_PREFIX}{}",
-        org_host_tls::hex(ca_fingerprint)
-    )
 }
 
 /// Mints a new ECDSA P-256 Local Root CA with critical RFC 5280 Name Constraints restricting it
@@ -397,7 +389,7 @@ mod tests {
     #[test]
     fn local_ca_carries_critical_rfc5280_name_constraints_and_pathlen_zero() {
         let ca = mint_local_ca(NOW).unwrap();
-        assert!(ca.secret_name().starts_with(LOCAL_CA_SECRET_PREFIX));
+        assert_eq!(ca.secret_name(), MACHINE_CA_SECRET_NAME);
         assert_eq!(ca.fingerprint_hex().len(), 64);
 
         let ca_der = pem::first_block(&ca.cert_pem, pem::CERTIFICATE).unwrap();

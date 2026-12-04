@@ -101,6 +101,9 @@ pub struct MsgReplyParams {
     pub id: String,
     /// The message being answered; it must be addressed to the caller.
     pub to_id: String,
+    /// Also show this thread reply in the main conversation timeline.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub also_in_channel: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub priority: Option<MessagePriority>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -119,6 +122,7 @@ impl fmt::Debug for MsgReplyParams {
         f.debug_struct("MsgReplyParams")
             .field("id", &self.id)
             .field("to_id", &self.to_id)
+            .field("also_in_channel", &self.also_in_channel)
             .field("priority", &self.priority)
             .field("subject", &self.subject)
             .field("body", &BodySize(&self.body))

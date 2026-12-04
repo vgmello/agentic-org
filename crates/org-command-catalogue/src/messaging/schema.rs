@@ -148,6 +148,11 @@ pub(super) const MSG_REPLY_INPUT: &[Field] = &[
         "Reply priority (default: normal)",
     ),
     Field::optional(
+        "also_in_channel",
+        Type::Boolean,
+        "Mirror a thread reply into the main channel timeline (text replies only)",
+    ),
+    Field::optional(
         "answer",
         Type::String,
         "JSON array of structured question answers (or object) for a structured ask",
@@ -200,7 +205,13 @@ pub(super) const MSG_INBOX_INPUT: &[Field] = &[
     Field::optional("thread", Type::String, "Filter by thread root message ID"),
     Field::optional(
         "because",
-        Type::Enum(&["addressed", "mention", "thread_reply", "answer_candidate"]),
+        Type::Enum(&[
+            "addressed",
+            "mention",
+            "thread_reply",
+            "announcement",
+            "answer_candidate",
+        ]),
         "Filter by inbox delivery reason",
     ),
 ];
@@ -220,7 +231,13 @@ pub(super) const MSG_INBOX_ITEM_FIELDS: &[Field] = &[
     Field::required("state", Type::String, "Recipient triage state"),
     Field::required(
         "delivered_because",
-        Type::Enum(&["addressed", "mention", "thread_reply", "answer_candidate"]),
+        Type::Enum(&[
+            "addressed",
+            "mention",
+            "thread_reply",
+            "announcement",
+            "answer_candidate",
+        ]),
         "Why this item is in the caller's inbox",
     ),
     Field::required("local_seq", Type::Integer, "Local office sequence"),
