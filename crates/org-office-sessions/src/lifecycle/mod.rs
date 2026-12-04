@@ -482,28 +482,21 @@ impl SessionManager {
     }
 }
 
-/// Spawns a lightweight background wake-retry thread that sleeps in short 50ms slices so
-/// office shutdown is never blocked (`Low #15`, `WAKE-4`, `LIVE-3`). Held members back off per
-/// [`WakeBackoff`] (`TASK-333.3`).
+/// Parks between retry scans. Unpark the thread after setting the shutdown flag.
 pub fn spawn_wake_retry_loop(
     manager: Arc<SessionManager>,
     stopping: Arc<std::sync::atomic::AtomicBool>,
     interval: Duration,
 ) -> Option<std::thread::JoinHandle<()>> {
     SessionManager::attach_self(&manager);
-    let slice = Duration::from_millis(50);
+    let interval = interval.max(Duration::from_millis(50));
     std::thread::Builder::new()
         .name("org-wake-retry".into())
         .spawn(move || {
             let mut backoff = WakeBackoff::default();
             while !stopping.load(std::sync::atomic::Ordering::SeqCst) {
                 manager.process_due_wakes_backoff_now(&mut backoff);
-                let mut slept = Duration::ZERO;
-                while slept < interval && !stopping.load(std::sync::atomic::Ordering::SeqCst) {
-                    let step = slice.min(interval.saturating_sub(slept));
-                    std::thread::sleep(step);
-                    slept += step;
-                }
+                std::thread::park_timeout(interval);
             }
         })
         .ok()

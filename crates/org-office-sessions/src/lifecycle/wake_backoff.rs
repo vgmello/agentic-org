@@ -30,6 +30,7 @@ struct MemberBackoff {
 #[derive(Debug, Default)]
 pub(crate) struct WakeBackoff {
     members: HashMap<String, MemberBackoff>,
+    next_full_scan: u64,
 }
 
 fn backs_off(reason: WakeHoldReason) -> bool {
@@ -103,6 +104,7 @@ impl WakeBackoff {
 /// What the retry loop compares against a member's backoff state.
 #[derive(Debug, Default)]
 struct QueueMark {
+    has_work: bool,
     newest_item: Option<String>,
     hold: Option<WakeHoldReason>,
 }
@@ -113,14 +115,20 @@ impl SessionManager {
     fn queue_mark(&self, employee_id: &str) -> QueueMark {
         let queue = self.store.read_pending_wakes(employee_id).ok().flatten();
         let newest_item = queue.as_ref().and_then(|q| q.seen_item_ids.last().cloned());
+        let has_items = queue.as_ref().is_some_and(|q| !q.items.is_empty());
         let queue_hold = queue
             .filter(|q| !q.items.is_empty())
             .and_then(|q| q.hold_reason);
-        let hold = match self.store.read_suspended_state(employee_id) {
-            Ok(Some(susp)) => susp.hold_reason.or(queue_hold),
-            _ => queue_hold,
+        let (has_work, hold) = match self.store.read_suspended_state(employee_id) {
+            Ok(Some(susp)) => (true, susp.hold_reason.or(queue_hold)),
+            Ok(None) => (has_items, queue_hold),
+            Err(_) => (true, queue_hold),
         };
-        QueueMark { newest_item, hold }
+        QueueMark {
+            newest_item,
+            hold,
+            has_work,
+        }
     }
 
     /// [`Self::process_due_wakes`] for the retry loop: flushes usage for every member, but skips
@@ -134,14 +142,28 @@ impl SessionManager {
             return Vec::new();
         };
         backoff.members.retain(|id, _| ids.contains(id));
+        // Retain periodic reconciliation (including inactive employee cleanup), but avoid
+        // opening organization projections for every idle member every two seconds.
+        let full_scan = now >= backoff.next_full_scan;
+        if full_scan {
+            backoff.next_full_scan = now.saturating_add(60_000);
+        }
         let mut attempted = Vec::new();
         for emp_id in ids {
             let _ = flush_pending_usage(&self.office, &self.store, &emp_id);
-            if !backoff.due(&emp_id, now, &self.queue_mark(&emp_id)) {
+            let mark = self.queue_mark(&emp_id);
+            if (!full_scan && !mark.has_work && !backoff.members.contains_key(&emp_id))
+                || !backoff.due(&emp_id, now, &mark)
+            {
                 continue;
             }
             let outcome = self.process_due_wakes_for(&emp_id);
-            let newest = self.queue_mark(&emp_id).newest_item;
+            let newest = match outcome {
+                WakeOutcome::Queued { reason } if backs_off(reason) => {
+                    self.queue_mark(&emp_id).newest_item
+                }
+                _ => None,
+            };
             backoff.record(&emp_id, &outcome, now, newest);
             attempted.push(emp_id);
         }
