@@ -370,7 +370,7 @@ describe('createEventStreamManager', () => {
 			vi.fn()
 		);
 
-		// 1) Cursorless presence feed opens and becomes ready
+		// 1) Cursorless presence feed opens and receives real gateway cursors on ready + change
 		const stopA = manager.subscribe([{ scope: SCOPE, feed: 'presence' }], {
 			onChange: () => {
 				throw new Error('subscriber A failed');
@@ -378,10 +378,19 @@ describe('createEventStreamManager', () => {
 		});
 		await calls[0].handlers?.onFrame?.({
 			type: 'ready',
-			subscriptions: [{ scope: SCOPE, feed: 'presence', cursor: '' }]
+			subscriptions: [{ scope: SCOPE, feed: 'presence', cursor: 'org:org-1:live' }]
+		});
+		await calls[0].handlers?.onFrame?.({
+			type: 'change',
+			scope: SCOPE,
+			feed: 'presence',
+			cursor: 'presence:org-1:5',
+			event: 'presence.changed',
+			data: null
 		});
 
-		// 2) Late subscriber joins same already-ready presence feed -> receives synthetic scoped ready without socket reopen
+		// 2) Late cursorless subscriber joins already-ready presence feed -> ZERO socket reopen,
+		// and still receives synthetic scoped ready
 		const lateReady = vi.fn();
 		const lateChange = vi.fn();
 		const stopB = manager.subscribe([{ scope: SCOPE, feed: 'presence' }], {
@@ -398,7 +407,7 @@ describe('createEventStreamManager', () => {
 			type: 'change',
 			scope: SCOPE,
 			feed: 'presence',
-			cursor: '',
+			cursor: 'presence:org-1:6',
 			event: 'presence.changed',
 			data: null
 		});
@@ -453,7 +462,7 @@ describe('createEventStreamManager', () => {
 		scheduled[1]();
 		await calls[7].handlers?.onFrame?.({
 			type: 'ready',
-			subscriptions: [{ scope: SCOPE, feed: 'presence', cursor: '' }]
+			subscriptions: [{ scope: SCOPE, feed: 'presence', cursor: 'org:org-1:live' }]
 		});
 		closedList[7].resolve({ reason: 'ended', cursors: new Map() });
 		await new Promise((r) => setTimeout(r, 0));

@@ -141,10 +141,12 @@ export function mergeFeedCursor(
 	offered: string | undefined,
 	openStream: boolean
 ): { cursor: string | undefined; rewind: boolean } {
+	const resumable =
+		scope.kind === 'organization' && (feed === 'organization' || feed === 'messaging');
 	if (offered === undefined) {
-		return held !== undefined
+		return resumable && held !== undefined
 			? { cursor: undefined, rewind: true }
-			: { cursor: undefined, rewind: false };
+			: { cursor: held, rewind: false };
 	}
 	if (held === undefined) {
 		return { cursor: offered, rewind: openStream };
