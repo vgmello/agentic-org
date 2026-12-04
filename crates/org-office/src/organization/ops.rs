@@ -332,16 +332,10 @@ pub(crate) fn allocate_team_slug(
     explicit: Option<&str>,
     name: &str,
 ) -> Result<String, Refusal> {
-    let reserved = |slug: &str| {
-        records::is_stable_id(slug)
-            || slug
-                .strip_prefix("team-")
-                .is_some_and(|n| n.parse::<u64>().is_ok())
-    };
     let used: std::collections::HashSet<_> = view.teams()?.into_iter().map(|t| t.slug).collect();
-    let available = |slug: &str| !reserved(slug) && !used.contains(slug);
+    let available = |slug: &str| records::is_team_slug(slug) && !used.contains(slug);
     if let Some(slug) = explicit {
-        if !records::is_slug(slug) || reserved(slug) {
+        if !records::is_team_slug(slug) {
             return reject(RejectCode::InvalidRequest, "invalid or reserved team slug");
         }
         if !available(slug) {
@@ -359,7 +353,7 @@ pub(crate) fn allocate_team_slug(
     let base = if base == "team" { "team-copy" } else { &base };
     (2..=used.len() + 2)
         .map(|n| format!("{base}-{n}"))
-        .find(|slug| available(slug) && records::is_slug(slug))
+        .find(|slug| available(slug))
         .ok_or_else(|| Refusal::invalid("could not allocate a unique team slug"))
 }
 

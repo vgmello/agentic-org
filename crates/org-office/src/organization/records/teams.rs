@@ -79,7 +79,12 @@ pub fn decode_team(bytes: &[u8]) -> Result<Team, RecordError> {
         meta: Meta::read(&mut reader)?,
         id: id(&mut reader, "id")?,
         name: line(&mut reader, "name")?,
-        slug: super::checked(&mut reader, "slug", super::is_slug, "not a slug")?,
+        slug: super::checked(
+            &mut reader,
+            "slug",
+            super::is_team_slug,
+            "invalid or reserved team slug",
+        )?,
         number: reader.number("number")?,
         parent_team_id: optional_id(&mut reader, "parent_team_id")?,
         lead_employee_id: optional_id(&mut reader, "lead_employee_id")?,

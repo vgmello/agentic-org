@@ -97,7 +97,7 @@ fn seed_org_entities(tx: &mut org_office_sqlite::SqliteTx) {
     for t in 1..=4 {
         tx.put_team(&Team {
             id: bench_id(2, t),
-            slug: format!("team-{t}"),
+            slug: format!("sample-team-{t}"),
             name: format!("Team {t}"),
             number: t,
             parent_team_id: None,

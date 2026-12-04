@@ -285,6 +285,15 @@ pub fn is_slug(text: &str) -> bool {
     text.len() <= 64 && parts_ok
 }
 
+/// Team slugs cannot occupy the stable UUID or numbered TEAM-key namespaces.
+pub(crate) fn is_team_slug(text: &str) -> bool {
+    is_slug(text)
+        && !is_stable_id(text)
+        && !text
+            .strip_prefix("team-")
+            .is_some_and(|n| n.parse::<u64>().is_ok())
+}
+
 pub fn derive_slug(name: &str, fallback: &str) -> String {
     let mut out = String::new();
     let mut prev_hyphen = false;
