@@ -158,7 +158,10 @@ fn failover_request(
     crate::pump::FailoverRequest {
         employee_id: emp_id.into(),
         failed_run_id: "run-a".into(),
+        failed_runtime_id: "claude".into(),
+        failed_runtime_session_id: None,
         failed_connection_id: format!("conn-{reason}"),
+        failed_auth_mode: None,
         objective: format!("keep-{reason}-turn"),
         attachment_ids: Vec::new(),
         workspace: None,
@@ -396,6 +399,7 @@ fn pass6_unrecovered_pre_pump_handle_is_persisted_but_never_registered_while_dra
                 tx: handle.tx,
                 state: handle.state,
                 connection_id: None,
+                auth_mode: None,
                 route_digest: String::new(),
                 oauth_expires_at_ms: None,
                 workspace: None,

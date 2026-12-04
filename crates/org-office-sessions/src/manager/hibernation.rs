@@ -158,6 +158,8 @@ impl SavedResume {
             crate::recovery::SessionAffinityEntry {
                 runtime_session_id: st.runtime_session_id.clone().unwrap_or_default(),
                 runtime_id: st.runtime_id.clone()?,
+                connection_id: handle.connection_id.clone(),
+                auth_mode: handle.auth_mode,
                 workspace: st.workspace_spec.clone(),
                 spec_hash: st.spec_hash.clone(),
                 recorded_at: rfc3339_now(),

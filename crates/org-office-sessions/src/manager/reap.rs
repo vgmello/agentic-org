@@ -150,7 +150,7 @@ fn take_recyclable_idle_handle(
     expected_run_id: &str,
     reason: &str,
     reserve_bg_spawn: bool,
-) -> Option<LiveSessionHandle> {
+) -> Option<(LiveSessionHandle, Option<super::hibernation::SavedResume>)> {
     let mut reg = mgr.registry.lock().unwrap_or_else(|p| p.into_inner());
     if reg.draining || reg.shutting_down || reg.starting.contains(employee_id) {
         return None;
@@ -171,6 +171,15 @@ fn take_recyclable_idle_handle(
         return None;
     }
     let handle = reg.live.remove(employee_id)?;
+    let saved_resume = matches!(
+        reason,
+        "model_or_effort_changed" | "oauth_token_expiring" | "warm_route_stale"
+    )
+    .then(|| {
+        let st = handle.state.lock().unwrap_or_else(|p| p.into_inner());
+        super::hibernation::SavedResume::of(&handle, &st, &reg, employee_id)
+    })
+    .flatten();
     reg.starting.insert(employee_id.to_owned());
     if reserve_bg_spawn {
         reg.bg_workers.retain(|h| !h.is_finished());
@@ -179,7 +188,7 @@ fn take_recyclable_idle_handle(
     let _ = handle.tx.send(PumpCommand::Stop {
         reason: reason.to_owned(),
     });
-    Some(handle)
+    Some((handle, saved_resume))
 }
 
 /// Synchronously removes and reaps an idle, permit-free, matching-`run_id` warm handle under
@@ -191,12 +200,13 @@ pub(crate) fn recycle_stale_warm_handle_sync(
     expected_run_id: &str,
     reason: &str,
 ) -> bool {
-    let Some(old) = take_recyclable_idle_handle(mgr, employee_id, expected_run_id, reason, false)
+    let Some((old, saved_resume)) =
+        take_recyclable_idle_handle(mgr, employee_id, expected_run_id, reason, false)
     else {
         return false;
     };
     let _start_guard = StartSlotGuard::new(&mgr.registry, employee_id.to_owned());
-    reap_live_handle(
+    let reaped = reap_live_handle(
         mgr,
         employee_id,
         old,
@@ -206,8 +216,16 @@ pub(crate) fn recycle_stale_warm_handle_sync(
                 "could not verify teardown of recycled warm session `{employee_id}`; resolve recovery first"
             ),
         },
-    )
-    .is_ok()
+    );
+    match reaped {
+        Ok(reaped) => {
+            if let Some(saved) = saved_resume {
+                saved.save(mgr, employee_id, reaped.view.runtime_session_id);
+            }
+            true
+        }
+        Err(_) => false,
+    }
 }
 
 /// Removes an idle, permit-free, matching-`run_id` warm handle from `mgr.registry`, stops its
@@ -219,20 +237,22 @@ pub(crate) fn recycle_stale_warm_handle_in(
     expected_run_id: &str,
     reason: &str,
 ) -> bool {
-    let Some(removed) =
+    let Some((removed, saved_resume)) =
         take_recyclable_idle_handle(mgr, employee_id, expected_run_id, reason, true)
     else {
         return false;
     };
     let emp = employee_id.to_owned();
-    let slot = Arc::new(Mutex::new(Some(removed)));
+    let slot = Arc::new(Mutex::new(Some((removed, saved_resume))));
     let worker_slot = Arc::clone(&slot);
     let spawned = spawn_bg_worker_reserved(mgr, "org-warm-recycle", move |m| {
         let mut reaped_cleanly = true;
         {
             let _start_guard = StartSlotGuard::new(&m.registry, emp.clone());
-            if let Some(old) = worker_slot.lock().unwrap_or_else(|p| p.into_inner()).take() {
-                reaped_cleanly = reap_live_handle(
+            if let Some((old, saved_resume)) =
+                worker_slot.lock().unwrap_or_else(|p| p.into_inner()).take()
+            {
+                match reap_live_handle(
                     &m,
                     &emp,
                     old,
@@ -242,8 +262,16 @@ pub(crate) fn recycle_stale_warm_handle_in(
                             "could not verify teardown of recycled warm session `{emp}`; resolve recovery first"
                         ),
                     },
-                )
-                .is_ok();
+                ) {
+                    Ok(reaped) => {
+                        if let Some(saved) = saved_resume {
+                            saved.save(&m, &emp, reaped.view.runtime_session_id);
+                        }
+                    }
+                    Err(_) => {
+                        reaped_cleanly = false;
+                    }
+                }
             }
         }
         if reaped_cleanly && !super::is_admissions_closed(&m) {
@@ -252,7 +280,7 @@ pub(crate) fn recycle_stale_warm_handle_in(
     });
     if !spawned {
         let mut reg = mgr.registry.lock().unwrap_or_else(|p| p.into_inner());
-        if let Some(old) = slot.lock().unwrap_or_else(|p| p.into_inner()).take() {
+        if let Some((old, _)) = slot.lock().unwrap_or_else(|p| p.into_inner()).take() {
             reg.live.insert(employee_id.to_owned(), old);
         }
         reg.starting.remove(employee_id);

@@ -30,13 +30,14 @@ fn the_four_audited_inaccuracies_fail_the_guard() {
         "`agent-os msg ask --prompt <text> --subject <text>`",
         "`to` is required",
     );
-    // `task transition` takes --reason (and aliases --blocked-reason/--note), never --why, and requires --if-match.
+    // `task transition` takes --reason (and aliases --blocked-reason/--note), never --why.
     assert_fails(
         "`agent-os task transition --task <ref> --status blocked --why <text> --if-match <rev>`",
         "--why is not a flag of `task transition`",
     );
+    // `task update` requires --if-match (`task transition` allows unpinned close per T-A226).
     assert_fails(
-        "`agent-os task transition --task <ref> --status <status>`",
+        "`agent-os task update --task <ref> --title <title>`",
         "--if-match is required",
     );
     // --dry-run is read only on writes.
@@ -112,18 +113,18 @@ fn unknown_commands_resources_flags_and_values_fail() {
 #[test]
 fn fenced_blocks_are_invocations_including_continuations_and_attach_lines() {
     let text = "\
-Intro with a reference: `agent-os task transition`.
+Intro with a reference: `agent-os task update`.
 
 ```bash
 $ agent-os task inspect --task <task>
-agent-os task transition --task <task> \\
-  --status done
+agent-os task update --task <task> \\
+  --title updated
 agent-os msg inbox --state unread | head -5
 ```
 
 ```text
 {\"command\":\"task inspect\",\"input\":{\"task\":\"T-A1\"}}
-{\"command\":\"task transition\",\"input\":{\"task\":\"T-A1\",\"status\":\"done\"}}
+{\"command\":\"task update\",\"input\":{\"task\":\"T-A1\",\"title\":\"updated\"}}
 {\"command\":\"who\",\"options\":{\"limit\":5}}
 not a command line
 ```
@@ -133,7 +134,7 @@ not a command line
     assert!(
         !cited
             .iter()
-            .find(|c| c.cited == "agent-os task transition")
+            .find(|c| c.cited == "agent-os task update")
             .unwrap()
             .invocation
     );
@@ -144,7 +145,7 @@ not a command line
         "{found:#?}"
     );
     assert!(
-        found[0].contains("--status done"),
+        found[0].contains("--title updated"),
         "the continuation is joined: {found:#?}"
     );
 }

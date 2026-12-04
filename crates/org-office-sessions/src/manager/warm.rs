@@ -32,6 +32,7 @@ pub(crate) struct LaunchRouteOpts<'a> {
     pub(super) allow_sandbox_spec_change: bool,
     pub(super) task_ref: Option<&'a str>,
     pub(super) is_failover_switch: bool,
+    pub(super) failover_source: Option<super::affinity::TransitionSource>,
     pub(super) oauth_refresh_attempted: bool,
     pub(super) excluded_connections: HashSet<String>,
     pub(super) tried_connections: Vec<String>,
@@ -59,6 +60,7 @@ impl<'a> LaunchRouteOpts<'a> {
             allow_sandbox_spec_change: false,
             task_ref,
             is_failover_switch: false,
+            failover_source: None,
             oauth_refresh_attempted: false,
             excluded_connections: HashSet::new(),
             tried_connections: Vec::new(),
@@ -407,12 +409,18 @@ pub(super) fn acquire_or_reroute_warm_permit(
             multi_connection: true,
             ..
         } => {
-            let old = mgr
-                .registry
-                .lock()
-                .unwrap_or_else(|p| p.into_inner())
-                .live
-                .remove(emp_id);
+            let (old, saved_resume) = {
+                let mut reg = mgr.registry.lock().unwrap_or_else(|p| p.into_inner());
+                let old = reg.live.remove(emp_id);
+                let saved = old.as_ref().and_then(|handle| {
+                    let st = handle.state.lock().unwrap_or_else(|p| p.into_inner());
+                    super::hibernation::SavedResume::of(handle, &st, &reg, emp_id)
+                });
+                (old, saved)
+            };
+            if let Some(saved) = saved_resume {
+                saved.save(mgr, emp_id, None);
+            }
             if let Some(ref handle) = old {
                 let _ = handle.tx.send(PumpCommand::Stop {
                     reason: "pool_reroute".into(),

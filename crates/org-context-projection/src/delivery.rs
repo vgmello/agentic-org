@@ -1,4 +1,4 @@
-use crate::carryover_store::{CarryoverProgress, CarryoverRecord};
+use crate::carryover_store::{CarryoverProgress, ContextProjectionRecord};
 use org_agent_runtime::carryover::split_document;
 use org_session_instructions::{compose_turn_objective, TurnSender, TurnTrigger};
 
@@ -38,7 +38,7 @@ pub struct CarryoverPart {
 /// otherwise the caller keeps `objective` and `attachment_ids` to queue as the next turn.
 /// Returns `None` when nothing is left to send.
 pub fn carryover_delivery(
-    record: CarryoverRecord,
+    record: ContextProjectionRecord,
     digest: String,
     done: CarryoverProgress,
     objective: &str,
@@ -46,7 +46,8 @@ pub fn carryover_delivery(
     task_ref: Option<&str>,
     max_opening_bytes: Option<usize>,
 ) -> Option<(CarryoverDelivery, bool)> {
-    if record.document.is_empty() || done.bytes == record.document.len() as u64 {
+    let document = record.packet.render_document();
+    if record.packet.is_empty() || document.is_empty() || done.bytes == document.len() as u64 {
         return None;
     }
     let sender = TurnSender {
@@ -54,10 +55,10 @@ pub fn carryover_delivery(
         handle: record.imported_by_handle,
         relation: record.imported_by_relation,
     };
-    let compose = |document: &str, part: u32, parts: u32| {
+    let compose = |doc_part: &str, part: u32, parts: u32| {
         compose_turn_objective(&TurnTrigger::CarryOver {
             imported_by: sender.clone(),
-            document: document.to_owned(),
+            document: doc_part.to_owned(),
             part,
             parts,
         })
@@ -65,7 +66,7 @@ pub fn carryover_delivery(
     // A progress that does not fit this document resends it whole rather than skip any.
     let start = usize::try_from(done.bytes)
         .ok()
-        .filter(|&at| at < record.document.len() && record.document.is_char_boundary(at))
+        .filter(|&at| at < document.len() && document.is_char_boundary(at))
         .unwrap_or(0);
     let done = if start == 0 {
         CarryoverProgress::default()
@@ -79,7 +80,7 @@ pub fn carryover_delivery(
         .max(compose("", u32::MAX - 1, u32::MAX).len())
         + 1024;
     let max = max_opening_bytes.map_or(usize::MAX, |max| max.saturating_sub(frame_overhead));
-    let pieces = split_document(&record.document[start..], max);
+    let pieces = split_document(&document[start..], max);
     if pieces.is_empty() {
         return None;
     }

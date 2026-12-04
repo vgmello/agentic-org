@@ -60,6 +60,7 @@ mod carryover;
 mod chief_of_staff;
 mod chief_of_staff_partitions;
 mod codex_bwrap;
+mod context_projection;
 mod effort;
 mod enrollment;
 mod hibernation;
@@ -289,6 +290,7 @@ impl AgentRuntime for ScriptedRuntime {
             session_id_known_up_front: false,
             resume_ignores_cwd: false,
             resume_applies_instructions: false,
+            native_resume_scope: org_agent_runtime::NativeResumeScope::SameHarnessApiKey,
             reads_workspace_instruction_files: false,
             tools_detach_from_group: false,
             take_over: false,
@@ -746,6 +748,7 @@ fn spawn_stub_bwrap_handle(
             tx,
             thread: Some(worker),
             connection_id: None,
+            auth_mode: None,
             route_digest: String::new(),
             oauth_expires_at_ms: None,
             workspace: None,

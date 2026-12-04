@@ -12,7 +12,7 @@ use org_office::organization_family::records::{
 };
 use org_office::providers::PermitAcquireOutcome;
 use org_office::Office;
-use org_proto::providers::{DiscoveredModelEntitlement, PermitAuthority};
+use org_proto::providers::PermitAuthority;
 use org_proto::{ApiError, ErrorCode};
 
 use crate::credentials::CredentialVault;
@@ -259,6 +259,9 @@ struct RouteWalkCtx<'a> {
     employee_id: &'a str,
     task_id: Option<&'a str>,
     model_id: &'a str,
+    primary_driver: Option<&'a str>,
+    has_explicit_model_override: bool,
+    has_explicit_effort_override: bool,
     profile_key: &'a str,
     preset: PermissionPreset,
     effort: Option<ReasoningEffort>,
@@ -297,7 +300,11 @@ impl Drop for CandidatePermitGuard<'_> {
     }
 }
 
-fn try_admit_candidate(ctx: &RouteWalkCtx<'_>, cid: &str) -> Result<CandidateOutcome, ApiError> {
+fn try_admit_candidate(
+    ctx: &RouteWalkCtx<'_>,
+    cid: &str,
+    is_fallback: bool,
+) -> Result<CandidateOutcome, ApiError> {
     if ctx.excluded.contains(cid) {
         return Ok(CandidateSkip::plain(format!("{cid}:ALREADY_TRIED")));
     }
@@ -313,8 +320,16 @@ fn try_admit_candidate(ctx: &RouteWalkCtx<'_>, cid: &str) -> Result<CandidateOut
     if conn.archived || !conn.enabled {
         return Ok(CandidateSkip::plain(format!("{cid}:CONNECTION_DISABLED")));
     }
-    let (binding_rev, resolved_model, model_supports_vision) =
-        match check_local_readiness(ctx.office, &conn, ctx.model_id, ctx.now_ms)? {
+    let allow_cross_harness_fallback = is_fallback && !ctx.has_explicit_model_override;
+    let (binding_rev, resolved_model_id, resolved_driver_model, model_supports_vision) =
+        match check_local_readiness(
+            ctx.office,
+            &conn,
+            ctx.primary_driver,
+            ctx.model_id,
+            allow_cross_harness_fallback,
+            ctx.now_ms,
+        )? {
             Ok(v) => v,
             Err(reason) => {
                 return Ok(CandidateOutcome::Skipped(CandidateSkip {
@@ -325,7 +340,7 @@ fn try_admit_candidate(ctx: &RouteWalkCtx<'_>, cid: &str) -> Result<CandidateOut
                 }));
             }
         };
-    let permit = match acquire_candidate_permit(ctx, &conn, cid)? {
+    let permit = match acquire_candidate_permit(ctx, &conn, cid, &resolved_model_id)? {
         Ok(p) => p,
         Err(skip) => return Ok(skip),
     };
@@ -334,12 +349,15 @@ fn try_admit_candidate(ctx: &RouteWalkCtx<'_>, cid: &str) -> Result<CandidateOut
         hq_permits: ctx.hq_permits,
         permit: Some(permit.clone()),
     };
+    let is_cross_harness_fallback =
+        is_fallback && ctx.primary_driver.is_some_and(|p| p != conn.runtime_driver);
     match finalize_admitted_connection(
         ctx,
         &conn,
         binding_rev,
-        &resolved_model,
+        &resolved_driver_model,
         model_supports_vision,
+        is_cross_harness_fallback,
         permit,
     ) {
         Ok(route) => {
@@ -366,6 +384,7 @@ fn acquire_candidate_permit(
     ctx: &RouteWalkCtx<'_>,
     conn: &ProviderConnection,
     cid: &str,
+    resolved_model_id: &str,
 ) -> Result<Result<(String, u64), CandidateOutcome>, ApiError> {
     let authority = permit_authority_for(ctx.office, conn);
     let permit_outcome = if ctx.office.info().role == org_office::OfficeRole::Satellite
@@ -380,7 +399,7 @@ fn acquire_candidate_permit(
             connection_id: cid.to_owned(),
             employee_id: ctx.employee_id.to_owned(),
             task_id: ctx.task_id.map(str::to_owned),
-            model_id: ctx.model_id.to_owned(),
+            model_id: resolved_model_id.to_owned(),
             is_failover_switch: ctx.is_failover_switch,
         };
         match coord.acquire_permit(spec) {
@@ -397,7 +416,7 @@ fn acquire_candidate_permit(
                 cid,
                 ctx.employee_id,
                 ctx.task_id,
-                ctx.model_id,
+                resolved_model_id,
                 authority,
                 ctx.is_failover_switch,
             )
@@ -505,6 +524,9 @@ pub(crate) fn select_and_admit_route(
         return admit_default_adapter_route(runtimes, override_model, override_effort);
     };
     let ordered_ids = org_office::pool_connection_ids(&exec.profile);
+    let primary_driver = office
+        .primary_pool_driver(&exec.profile)
+        .map_err(|_| ApiError::new(ErrorCode::StorageError, "could not load primary connection"))?;
     let effective_model_id = override_model.unwrap_or(&exec.model_id);
     let effective_effort = override_effort.or(exec.effort);
     let fallback_refresh = crate::host_auth::VaultRefreshCoordinator::noop();
@@ -517,6 +539,9 @@ pub(crate) fn select_and_admit_route(
         employee_id,
         task_id,
         model_id: effective_model_id,
+        primary_driver: primary_driver.as_deref(),
+        has_explicit_model_override: override_model.is_some(),
+        has_explicit_effort_override: override_effort.is_some(),
         profile_key: &exec.profile.key,
         preset: exec.preset,
         effort: effective_effort,
@@ -530,8 +555,8 @@ pub(crate) fn select_and_admit_route(
     let mut earliest_cd: Option<String> = None;
     let mut first_auth_error: Option<String> = None;
     let mut all_auth_expired = true;
-    for cid in ordered_ids {
-        match try_admit_candidate(&walk, cid)? {
+    for (idx, cid) in ordered_ids.into_iter().enumerate() {
+        match try_admit_candidate(&walk, cid, idx > 0)? {
             CandidateOutcome::Admitted(route) => return Ok(route),
             CandidateOutcome::Skipped(skip) => {
                 if let Some(cd) = skip.cooldown_until {
@@ -583,38 +608,45 @@ fn exhausted_pool_error(
 fn check_local_readiness(
     office: &Office,
     conn: &ProviderConnection,
+    primary_driver: Option<&str>,
     target_model: &str,
+    allow_cross_harness_fallback: bool,
     now_ms: u64,
-) -> Result<Result<(u64, String, bool), &'static str>, ApiError> {
+) -> Result<Result<(u64, String, String, bool), &'static str>, ApiError> {
     let binding_rev = match office.connection_ready(conn, now_ms)? {
         Ok(rev) => rev,
         Err(reason) => return Ok(Err(reason)),
     };
-    let cid = conn.id.as_str();
-    let models = office
-        .load_connection_models(cid)
+    let matched = office
+        .resolve_candidate_model(
+            conn,
+            primary_driver,
+            target_model,
+            allow_cross_harness_fallback,
+            now_ms,
+        )
         .map_err(|_| ApiError::new(ErrorCode::StorageError, "could not load connection models"))?;
-    let matched = models.into_iter().find(|m| {
-        m.model_id == target_model
-            && m.entitlement == DiscoveredModelEntitlement::Confirmed
-            && !m.is_stale(now_ms)
-    });
     match matched {
         Some(m) => {
             let vision = crate::turn_attachments::model_supports_vision(&m.capabilities_json);
-            Ok(Ok((binding_rev, m.driver_model_id, vision)))
+            Ok(Ok((binding_rev, m.model_id, m.driver_model_id, vision)))
         }
         None => Ok(Err("MODEL_UNVERIFIED")),
     }
 }
 
 /// Binding and readiness state of a connection on this office; `Ok(rev)` when ready.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "route finalization binds connection, revision, resolved model, vision flag, cross-harness fallback flag, and permit"
+)]
 fn finalize_admitted_connection(
     ctx: &RouteWalkCtx<'_>,
     conn: &ProviderConnection,
     binding_rev: u64,
     resolved_model: &str,
     model_supports_vision: bool,
+    is_cross_harness_fallback: bool,
     permit: (String, u64),
 ) -> Result<AdmittedRoute, crate::host_auth::ConnectionAuthError> {
     use crate::host_auth::ConnectionAuthError;
@@ -642,8 +674,15 @@ fn finalize_admitted_connection(
     let model_token = Token::try_from(resolved_model)
         .ok()
         .or_else(|| Token::try_from(ctx.profile_key).ok());
-    let effort_token = ctx
-        .effort
+    // Cross-harness fallback connections (e.g., Codex `effort=high` falling over to Agy) must not
+    // fail closed on the primary harness's default effort setting unless the caller passed an
+    // explicit per-turn effort override.
+    let effective_effort = if is_cross_harness_fallback && !ctx.has_explicit_effort_override {
+        None
+    } else {
+        ctx.effort
+    };
+    let effort_token = effective_effort
         .map(|e| Token::try_from(e.as_str()))
         .transpose()
         .map_err(|_| {
@@ -658,7 +697,7 @@ fn finalize_admitted_connection(
         conn,
         binding_rev,
         resolved_model,
-        ctx.effort,
+        effective_effort,
         ctx.exec_rev,
     );
     Ok(AdmittedRoute {

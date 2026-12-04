@@ -11,6 +11,59 @@ pub const MAX_CARRYOVER_BYTES: usize = 4 * 1024 * 1024;
 /// Most document bytes in one export or import part: even escaped six-fold in JSON, a part stays
 /// under the 1 MiB wire frame ([`crate::MAX_FRAME_BYTES`]).
 pub const MAX_CARRYOVER_PART_BYTES: usize = 128 * 1024;
+/// Exact version of [`ContextProjectionPacket`]; any other version is rejected fail-closed.
+pub const CONTEXT_PROJECTION_PACKET_VERSION: u32 = 1;
+
+/// Why a [`ContextProjectionPacket`] was projected (`ADR-0048`, `TASK-433.2`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProjectionMode {
+    ManualImport,
+    CrossHarnessSwitch,
+    SubscriptionFailover,
+    ResumeFallback,
+    AirlockSeed,
+}
+
+/// Speaker role of one projected turn inside [`ContextProjectionPacket`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProjectionTurnRole {
+    User,
+    Assistant,
+}
+
+/// One redacted, sanitized conversational turn inside [`ContextProjectionPacket`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectionTurn {
+    pub role: ProjectionTurnRole,
+    pub text: String,
+}
+
+/// Optional structured delta carried inside [`ContextProjectionPacket`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ContextProjectionDelta {
+    pub provenance: String,
+    pub summary: String,
+}
+
+/// Canonical v1 harness-agnostic context projection packet (`ADR-0048`, `TASK-433.2`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ContextProjectionPacket {
+    pub version: u32,
+    pub source_runtime: String,
+    pub source_session_id: Option<String>,
+    pub projection_mode: ProjectionMode,
+    pub objective: String,
+    pub compaction_summary: Option<String>,
+    pub turns: Vec<ProjectionTurn>,
+    pub dropped_turns: u32,
+    pub delta: Option<ContextProjectionDelta>,
+    pub digest_sha256: String,
+}
 
 /// `member.conversation_export`: renders an agent's latest (or named) conversation and returns
 /// the part starting at `offset`. The first part renders the document once; later parts name

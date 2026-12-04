@@ -43,24 +43,24 @@ pub(crate) struct ModelChoice {
     pub(crate) effort: Option<Token>,
 }
 
-/// The resume-affinity hash: this session's own instructions, model, tools and mounts, plus its
-/// connection (`TASK-333.75`). Deny masks (sandbox and policy) and the route's worktree and
-/// topology digest move whenever a peer is hired or adds a worktree, so they stay out; every
-/// launch applies the current masks anyway.
+/// The resume-affinity hash: this session's own instructions, tools, permissions, mounts, and MCP
+/// working directories, plus its connection (`TASK-333.75`, `TASK-433.2`). Model and reasoning
+/// effort are excluded so same-subscription model/effort switches retain native resume (`doc-88`,
+/// `TASK-433.2` AC #3/#4); `:conn=` sits last so [`spec_hash_without_conn`] strips it cleanly for
+/// `SameHarnessApiKey` connection swaps. Deny masks (sandbox and policy) stay out so peer changes
+/// never invalidate resume.
 pub(super) fn compute_launch_spec_hash(
     spec: &SessionSpec,
     connection_id: Option<&str>,
     cwds: &BTreeMap<org_agent_runtime::McpServerName, PathBuf>,
 ) -> Result<String, ApiError> {
     let mut own = spec.clone();
+    own.model = None;
+    own.effort = None;
     own.sandbox.deny_read.clear();
     own.sandbox.deny_write.clear();
     own.policy.deny.clear();
     let mut hash = own.spec_hash();
-    if let Some(conn) = connection_id {
-        hash.push_str(":conn=");
-        hash.push_str(conn);
-    }
     if !cwds.is_empty() {
         let paths = serde_json::to_vec(cwds).map_err(|_| {
             ApiError::new(ErrorCode::InvalidRequest, "invalid MCP working directory")
@@ -68,7 +68,18 @@ pub(super) fn compute_launch_spec_hash(
         hash.push_str(":mcp=");
         hash.push_str(&crate::host_auth::hex_short_sha256(&paths));
     }
+    if let Some(conn) = connection_id {
+        hash.push_str(":conn=");
+        hash.push_str(conn);
+    }
     Ok(hash)
+}
+
+/// Strips the trailing `:conn=<id>` suffix from a launch `spec_hash` so same-harness API-key swaps
+/// can verify identical instructions, tools, permissions, mounts, and MCP directories without
+/// falsely triggering projection rewrite (`TASK-433.2`).
+pub(super) fn spec_hash_without_conn(hash: &str) -> &str {
+    hash.split(":conn=").next().unwrap_or(hash)
 }
 
 pub(super) fn build_launch_context(
@@ -424,9 +435,11 @@ impl super::SessionManager {
         let session_id = next_uuid_v4()?;
         let mark_str = format!("m-{}", next_entropy_hex(12)?);
         let workspace_spec_str = workspace.workspace_spec.as_str().to_owned();
-        let (effective_resume, fallback_notice) = self.resolve_effective_resume_for_launch(
+        let resume_plan = self.resolve_effective_resume_for_launch(
             emp_id,
             admitted.adapter.as_ref(),
+            admitted.connection_id.as_deref(),
+            admitted.auth_mode,
             &workspace_spec_str,
             &spec_hash,
             opts,
@@ -436,7 +449,7 @@ impl super::SessionManager {
             &dirs.runtime_dir,
             &dirs.tmpdir,
             &session_id,
-            effective_resume.as_deref(),
+            resume_plan.effective_resume.as_deref(),
             host_profile.host_config_subdir,
             allow_host_auth,
         )?;
@@ -474,7 +487,9 @@ impl super::SessionManager {
             workspace_spec: workspace_spec_str,
             dirs,
             spec_hash,
-            fallback_notice,
+            effective_resume: resume_plan.effective_resume,
+            fallback_notice: resume_plan.fallback_notice,
+            auto_projection: resume_plan.auto_projection,
             auth_env: launch_env,
             ctx,
             plan,
@@ -508,7 +523,9 @@ pub(super) struct RuntimeInvocationPlan {
     workspace_spec: String,
     dirs: PreparedLaunchDirs,
     spec_hash: String,
+    effective_resume: Option<String>,
     fallback_notice: Option<String>,
+    auto_projection: Option<super::affinity::AutoProjectionRequest>,
     auth_env: Vec<(OsString, OsString)>,
     ctx: LaunchContext,
     plan: LaunchPlan,
@@ -551,6 +568,7 @@ pub(super) fn assemble_planned_session_launch(
         sandbox_plan: invocation.sandbox_plan,
         outer_sandbox: invocation.outer_sandbox,
         connection_id: admitted.connection_id,
+        auth_mode: admitted.auth_mode,
         route_digest: admitted.route_digest_suffix,
         oauth_expires_at_ms: admitted.oauth_expires_at_ms,
         oauth_token_fp: admitted.oauth_token_fp,
@@ -572,7 +590,9 @@ pub(super) fn assemble_planned_session_launch(
         tmpdir: invocation.dirs.tmpdir,
         preset_cfg: invocation.dirs.preset_cfg,
         spec_hash: invocation.spec_hash,
+        effective_resume: invocation.effective_resume,
         fallback_notice: invocation.fallback_notice,
+        auto_projection: invocation.auto_projection,
         auth_env: invocation.auth_env,
         ctx: invocation.ctx,
         plan: invocation.plan,
