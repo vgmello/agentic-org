@@ -154,6 +154,7 @@ pub(super) fn page_keys(scope: &str, employee: &Id, query: InboxQuery<'_>) -> (S
                 "addressed",
                 "mention",
                 "thread_reply",
+                "announcement",
                 "answer_candidate",
             ]),
         };
