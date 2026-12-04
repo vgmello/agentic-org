@@ -88,8 +88,10 @@
 .chat .chat-search[aria-expanded="true"] { background: var(--hover); color: var(--white); }
 .chat .chat-surface-btn[aria-pressed="true"] { background: var(--hover); color: var(--tone-accent-ink); }
 
-/* Independent Chat Light Mode canvas (works regardless of Ocean, Graphite, Classic, Report Night, or Cozy app theme) */
-#main .chat[data-chat-surface="light"] > :is(.chhead, .chmain, .thread) {
+/* Independent Chat Light Mode canvas (works regardless of Ocean, Graphite, Classic, Report Night, or Cozy app theme).
+   Keeps the top header bar (.chhead) and conversation rail (.chlist) in the active app theme while switching the
+   message stream (.chmain) and thread drawer (.thread) to crisp Light mode. */
+#main .chat[data-chat-surface="light"] > :is(.chmain, .thread) {
   color-scheme: light;
   --white: #1D1C1D;
   --gray-300: #1D1C1D;
@@ -130,20 +132,6 @@
   background-image: none !important;
   color: #1D1C1D;
 }
-#main .chat[data-chat-surface="light"] > .chhead {
-  border-bottom: 1px solid #E6EBF2;
-}
-#main .chat[data-chat-surface="light"] > .chhead .btn.ghost {
-  color: #334155 !important;
-}
-#main .chat[data-chat-surface="light"] > .chhead .btn.ghost:hover {
-  background: rgba(15, 23, 42, 0.06) !important;
-  color: #0B101B !important;
-}
-#main .chat[data-chat-surface="light"] > .chhead .chat-surface-btn[aria-pressed="true"] {
-  background: rgba(29, 78, 216, 0.10) !important;
-  color: #1D4ED8 !important;
-}
 #main .chat[data-chat-surface="light"] > .thread {
   border-left: 1px solid #E6EBF2;
   background: #FAFBFD !important;
@@ -154,29 +142,29 @@
 #main .chat[data-chat-surface="light"] > .thread .msgs {
   --chat-sticky-bg: #FAFBFD;
 }
-#main .chat[data-chat-surface="light"] > :is(.chhead, .chmain, .thread) :is(.btn.primary, .compose button[type="submit"].primary) {
+#main .chat[data-chat-surface="light"] > :is(.chmain, .thread) :is(.btn.primary, .compose button[type="submit"].primary) {
   background: #1D4ED8;
   color: #FFFFFF;
   box-shadow: none;
 }
-#main .chat[data-chat-surface="light"] > :is(.chhead, .chmain, .thread) :is(.btn.primary, .compose button[type="submit"].primary):hover {
+#main .chat[data-chat-surface="light"] > :is(.chmain, .thread) :is(.btn.primary, .compose button[type="submit"].primary):hover {
   background: #1E40AF;
   color: #FFFFFF;
 }
-#main .chat[data-chat-surface="light"] > :is(.chhead, .chmain, .thread) .btn.outline {
+#main .chat[data-chat-surface="light"] > :is(.chmain, .thread) .btn.outline {
   background: #FFFFFF;
-  color: #0B101B;
+  color: #1D1C1D;
   box-shadow: inset 0 0 0 1px #CBD5E1;
 }
-#main .chat[data-chat-surface="light"] > :is(.chhead, .chmain, .thread) .btn.outline:hover {
+#main .chat[data-chat-surface="light"] > :is(.chmain, .thread) .btn.outline:hover {
   background: #F4F6F9;
 }
-#main .chat[data-chat-surface="light"] > :is(.chhead, .chmain, .thread) .btn.danger-outline {
+#main .chat[data-chat-surface="light"] > :is(.chmain, .thread) .btn.danger-outline {
   background: #FFFFFF;
   color: #B91C1C;
   box-shadow: inset 0 0 0 1px rgba(220, 38, 38, 0.35);
 }
-#main .chat[data-chat-surface="light"] > :is(.chhead, .chmain, .thread) .btn.danger-outline:hover {
+#main .chat[data-chat-surface="light"] > :is(.chmain, .thread) .btn.danger-outline:hover {
   background: rgba(220, 38, 38, 0.08);
 }
 #main .chat[data-chat-surface="light"] > :is(.chmain, .thread) .compose {
@@ -187,13 +175,13 @@
 }
 #main .chat[data-chat-surface="light"] > :is(.chmain, .thread) :is(.field, textarea, input[type="search"]) {
   background: #F8FAFC;
-  color: #0B101B;
+  color: #1D1C1D;
   box-shadow: inset 0 0 0 1px #CBD5E1;
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
 }
 #main .chat[data-chat-surface="light"] > :is(.chmain, .thread) :is(.field, textarea, input[type="search"])::placeholder {
-  color: #64748B;
+  color: #616061;
 }
 #main .chat[data-chat-surface="light"] > :is(.chmain, .thread) .chat-needs {
   background: #FFFBEB;
@@ -208,9 +196,9 @@
   color: #1D4ED8;
   box-shadow: 0 0 0 1px #E2E8F0;
 }
-#main .chat[data-chat-surface="light"] > :is(.chhead, .chmain, .thread) .menu {
+#main .chat[data-chat-surface="light"] > :is(.chmain, .thread) .menu {
   background: #FFFFFF;
-  color: #0B101B;
+  color: #1D1C1D;
   box-shadow: inset 0 0 0 1px #CBD5E1, 0 12px 28px -8px rgba(15, 23, 42, 0.16);
 }
 
