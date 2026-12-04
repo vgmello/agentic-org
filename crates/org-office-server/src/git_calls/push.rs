@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
-use org_git::{push_task_branch, sanitize_worktree_links, GitError};
+use org_git::{push_task_branch, GitError};
 use org_office::git::{bare_cache_path, OfficeGitState, TaskWorkspaceRecord};
 use org_proto::git::{GitPushParams, GitPushResult};
 use org_proto::tasks::TaskStatus;
@@ -68,10 +68,9 @@ impl GitService {
         let pushed = self
             .locks
             .with_lock(&bare_path, || -> Result<org_git::PushResult, GitError> {
-                sanitize_worktree_links(&bare_path, &ws.admin_dir_name, &wt_path)?;
                 push_task_branch(
                     &runner,
-                    &bare_path,
+                    (&bare_path, &wt_path),
                     &remote,
                     &ws.branch,
                     &ws.base_commit,

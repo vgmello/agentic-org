@@ -276,31 +276,6 @@ fn push_safe_contained_ro_subdir(
     );
 }
 
-pub(super) fn collect_existing_worktree_dirs(
-    dir: &Path,
-    depth: usize,
-    out: &mut std::collections::BTreeSet<PathBuf>,
-) {
-    if depth > 6 {
-        return;
-    }
-    if dir.join(".git").exists() {
-        out.insert(canonicalize_with_tail(dir));
-        return;
-    }
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let Ok(ft) = entry.file_type() else {
-            continue;
-        };
-        if ft.is_dir() {
-            collect_existing_worktree_dirs(&entry.path(), depth + 1, out);
-        }
-    }
-}
-
 pub(super) fn is_safe_worktree_admin_name(name: &str) -> bool {
     !name.is_empty()
         && name != "."
@@ -431,64 +406,6 @@ pub(super) fn append_runtime_credential_denies_for_home(
             active_host_config_subdir,
             out,
         );
-    }
-}
-
-pub(super) fn append_bare_cache_sandbox_rules(
-    cache_dir: &Path,
-    self_admin_names: &std::collections::BTreeSet<String>,
-    writable: &mut Vec<SpecPath>,
-    write_denies: &mut Vec<PathPattern>,
-) {
-    let canon = canonicalize_with_tail(cache_dir);
-    for rel in ["objects", "refs/heads/task", "logs/refs/heads/task"] {
-        let p = canon.join(rel);
-        if let Ok(spec) = SpecPath::try_from(p.to_string_lossy().as_ref()) {
-            writable.push(spec);
-        }
-    }
-    // Grant ONLY concrete self worktree admin directories (`doc-35` §Sandbox / `FC-103`),
-    // never the parent `<cache>/worktrees` directory.
-    for admin in self_admin_names {
-        let admin_dir = canon.join("worktrees").join(admin);
-        if let Ok(spec) = SpecPath::try_from(admin_dir.to_string_lossy().as_ref()) {
-            writable.push(spec);
-        }
-        for admin_file in ["commondir", "gitdir", "config.worktree"] {
-            push_raw_pattern(
-                write_denies,
-                &format!("{}/worktrees/{admin}/{admin_file}", canon.display()),
-            );
-        }
-    }
-    // Always protect directories inside writable roots (`objects/info`) and core bare-repo dirs
-    // (`hooks`, `info`, `refs/remotes`, `refs/tags`). Note `org-git::cache::init_bare_cache`
-    // deletes `<cache>/hooks`; keeping `hooks` write-denied prevents re-creation. Guard optional
-    // dirs (`refs/office`, `refs/replace`) via `symlink_metadata` (catches dangling symlinks too)
-    // so `bwrap` never turns absent `refs/replace` into an `EACCES` stub; `<cache>` and
-    // `<cache>/refs` remain outside `writable_roots` (enforced by OS sandbox and approval bridge).
-    for rel_dir in ["hooks", "info", "objects/info", "refs/remotes", "refs/tags"] {
-        push_raw_pattern(write_denies, &format!("{}/{rel_dir}", canon.display()));
-        push_raw_pattern(write_denies, &format!("{}/{rel_dir}/**", canon.display()));
-    }
-    for rel_dir in ["refs/office", "refs/replace"] {
-        if std::fs::symlink_metadata(canon.join(rel_dir)).is_ok() {
-            push_raw_pattern(write_denies, &format!("{}/{rel_dir}", canon.display()));
-            push_raw_pattern(write_denies, &format!("{}/{rel_dir}/**", canon.display()));
-        }
-    }
-    // Always protect core bare-repo metadata files (`config`, `HEAD`, `description`). Guard
-    // optional Git files (`packed-refs`, `shallow`, `FETCH_HEAD`, `config.worktree`) ONLY when
-    // present (`symlink_metadata().is_ok()` catches dangling symlinks too): `<cache>` stays
-    // outside `writable_roots` (enforced by both OS sandbox and approval bridge), and listing
-    // absent `packed-refs` in `denyWrite` makes Linux `bwrap` return `EACCES` instead of `ENOENT`.
-    for rel_file in ["config", "HEAD", "description"] {
-        push_raw_pattern(write_denies, &format!("{}/{rel_file}", canon.display()));
-    }
-    for rel_file in ["packed-refs", "shallow", "FETCH_HEAD", "config.worktree"] {
-        if std::fs::symlink_metadata(canon.join(rel_file)).is_ok() {
-            push_raw_pattern(write_denies, &format!("{}/{rel_file}", canon.display()));
-        }
     }
 }
 

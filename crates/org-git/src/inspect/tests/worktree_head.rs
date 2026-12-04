@@ -136,7 +136,7 @@ fn reading_status_never_rewrites_the_index() {
 }
 
 #[test]
-fn tampered_worktree_links_are_restored_before_status_runs() {
+fn tampered_worktree_links_are_refused_before_status_runs() {
     let fx = Fixture::new();
     let decoy = fx.tmp.path().join("decoy.git");
     fs::create_dir_all(&decoy).unwrap();
@@ -145,12 +145,7 @@ fn tampered_worktree_links_are_restored_before_status_runs() {
         format!("{}\n", decoy.display()),
     )
     .unwrap();
-    let head = head(&fx);
-    assert_eq!(head.head_oid, fx.base);
-    assert_eq!(
-        fs::read_to_string(fx.admin_dir().join("commondir")).unwrap(),
-        "../..\n"
-    );
+    assert!(matches!(crate::resolve_worktree_head(&fx.cache(), &fx.admin, &fx.worktree), Err(crate::GitError::SecurityViolation(_))));
 }
 
 #[test]

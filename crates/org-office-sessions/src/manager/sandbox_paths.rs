@@ -17,9 +17,8 @@ use super::rust_toolchain::{
     canonicalize_with_tail, prepare_agent_cargo_target, prepare_isolated_cargo_home,
 };
 use super::sandbox_rules::{
-    append_bare_cache_sandbox_rules, append_cargo_credential_denies,
-    append_privileged_socket_patterns, append_runtime_credential_denies,
-    collect_agy_read_only_dirs, collect_existing_worktree_dirs, collect_non_self_admin_names,
+    append_cargo_credential_denies, append_privileged_socket_patterns,
+    append_runtime_credential_denies, collect_agy_read_only_dirs, collect_non_self_admin_names,
     collect_self_active_admins, push_exact_pattern, push_glob_pattern, push_raw_pattern,
 };
 use super::SessionManager;
@@ -339,47 +338,42 @@ impl SessionManager {
                 let _ = ensure_owner_only_dir(&my_root);
             }
             let canon_root = canonicalize_with_tail(&my_root);
-            if let Ok(spec) = SpecPath::try_from(canon_root.to_string_lossy().as_ref()) {
-                writable.push(spec);
-            }
-            // Emit concrete per-worktree `.git` / `.git/hooks/**` denies (no interior `**`
-            // wildcards, which would cause Codex `path_pattern_base` to downgrade `canon_root`
-            // to read-only).
-            let mut wt_dirs = std::collections::BTreeSet::new();
-            if let Some(gs) = &git_state {
-                for ws in gs.workspaces.values() {
-                    let p = Path::new(&ws.worktree_path);
-                    if ws.employee_id == employee_id && ws.state == "active" && p.is_absolute() {
-                        wt_dirs.insert(canonicalize_with_tail(p));
+            for ws in git_state.iter().flat_map(|state| state.workspaces.values()) {
+                let dir = Path::new(&ws.worktree_path);
+                if ws.employee_id != employee_id
+                    || ws.office_id != self.office.info().office_id
+                    || ws.state != "active"
+                    || !dir.starts_with(&canon_root)
+                    || dir == canon_root
+                    || dir.canonicalize().as_deref().ok() != Some(dir)
+                    || !dir.ends_with(
+                        Path::new("tasks")
+                            .join(&ws.task_id)
+                            .join("repositories")
+                            .join(&ws.repository_id),
+                    )
+                {
+                    continue;
+                }
+                let dot_git = dir.join(".git");
+                if !std::fs::symlink_metadata(&dot_git).is_ok_and(|meta| meta.is_dir()) {
+                    continue;
+                }
+                if let Ok(spec) = SpecPath::try_from(ws.worktree_path.as_str()) {
+                    for name in [
+                        "config",
+                        "config.worktree",
+                        "hooks",
+                        "info",
+                        "objects/info",
+                        "refs/replace",
+                        "commondir",
+                        "shallow",
+                    ] {
+                        push_exact_pattern(&mut write_denies, &dot_git.join(name));
                     }
+                    writable.push(spec);
                 }
-            }
-            collect_existing_worktree_dirs(&canon_root, 0, &mut wt_dirs);
-            for wt_dir in wt_dirs {
-                let dot_git = wt_dir.join(".git");
-                push_exact_pattern(&mut write_denies, &dot_git);
-                // Worktrees have a regular `.git` file (not a directory); only deny `.git/hooks`
-                // when `.git` is a directory so Linux `bwrap` never tries to mask under a file.
-                if dot_git.is_dir() {
-                    push_exact_pattern(&mut write_denies, &dot_git.join("hooks"));
-                    push_glob_pattern(&mut write_denies, &dot_git.join("hooks"));
-                }
-            }
-        }
-        // Scope bare-cache writable grants strictly to repositories targeted by `employee_id`'s
-        // concrete active worktrees (`doc-35` §Sandbox / `FC-103`). Never grant `<cache>/worktrees`
-        // parent directory as writable.
-        if let Some(gs) = &git_state {
-            let repos_root = office_rt.join("repositories");
-            let self_admins_by_repo = collect_self_active_admins(gs, employee_id);
-            for (repo_id, self_admins) in &self_admins_by_repo {
-                let cache_dir = repos_root.join(format!("{repo_id}.git"));
-                append_bare_cache_sandbox_rules(
-                    &cache_dir,
-                    self_admins,
-                    &mut writable,
-                    &mut write_denies,
-                );
             }
         }
         (writable, write_denies)

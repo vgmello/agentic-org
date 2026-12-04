@@ -70,7 +70,7 @@ pub fn resolve_worktree_head(
 ) -> Result<WorktreeHead, GitError> {
     cache.locked(|| {
         sanitize_worktree_links(cache.cache_dir(), admin_dir_name, worktree_dir)?;
-        let admin_dir = cache.cache_dir().join("worktrees").join(admin_dir_name);
+        let admin_dir = worktree_dir.join(admin_dir_name);
         let out = cache.git_in(
             Some(&admin_dir),
             Some(worktree_dir),

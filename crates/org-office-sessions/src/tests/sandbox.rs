@@ -84,7 +84,7 @@ fn task126_worktree_sandbox_grants_protect_git_metadata_and_compile_cleanly_for_
     std::fs::create_dir_all(&untargeted_cache).unwrap();
     std::fs::create_dir_all(&self_wt).unwrap();
     std::fs::create_dir_all(&peer_wt).unwrap();
-    std::fs::write(self_wt.join(".git"), "gitdir: /dummy\n").unwrap();
+    std::fs::create_dir(self_wt.join(".git")).unwrap();
 
     let mut git_state = OfficeGitState::default();
     git_state.workspaces.insert(
@@ -160,80 +160,11 @@ fn task126_worktree_sandbox_grants_protect_git_metadata_and_compile_cleanly_for_
 
     let (wt_writable, wt_write_denies) = mgr.worktree_sandbox_grants(&self_emp_id, false);
     let writable_strs: Vec<String> = wt_writable.iter().map(|p| p.as_str().to_owned()).collect();
-    assert!(
-        !writable_strs.iter().any(|s| s.ends_with("/worktrees")),
-        "parent <cache>/worktrees must NEVER be in writable_roots: {writable_strs:?}"
-    );
-    assert!(
-        writable_strs
-            .iter()
-            .any(|s| s.ends_with("/worktrees/self-admin")),
-        "concrete self admin dir must be in writable_roots: {writable_strs:?}"
-    );
-    assert!(
-        !writable_strs.iter().any(|s| s.contains(untargeted_repo_id)),
-        "untargeted repo must NEVER be in writable_roots: {writable_strs:?}"
-    );
-    let deny_strs: Vec<String> = wt_write_denies
-        .iter()
-        .map(|p| p.as_str().to_owned())
-        .collect();
-    assert!(
-        deny_strs
-            .iter()
-            .all(|s| !s.contains("/**/") && !s.contains("/*/")),
-        "must have zero interior wildcards for Codex compatibility: {deny_strs:?}"
-    );
-    for needle in [
-        "/hooks",
-        "/hooks/**",
-        "/objects/info",
-        "/objects/info/**",
-        "/config",
-        "/HEAD",
-        "/refs/remotes/**",
-        "/worktrees/self-admin/commondir",
-        "/worktrees/self-admin/gitdir",
-        "/worktrees/self-admin/config.worktree",
-        "/.git",
-    ] {
-        assert!(
-            deny_strs.iter().any(|s| s.ends_with(needle)),
-            "worktree_sandbox_grants missing write deny `{needle}`: {deny_strs:?}"
-        );
+    assert_eq!(writable_strs, [self_wt.canonicalize().unwrap().to_string_lossy()]);
+    for path in ["config", "config.worktree", "hooks", "info", "objects/info", "refs/replace", "commondir"] {
+        let expected = self_wt.join(".git").join(path);
+        assert!(wt_write_denies.iter().any(|deny| std::path::Path::new(deny.as_str()) == expected));
     }
-    // Optional non-existent bare-cache files (`packed-refs`, `shallow`) and `.git/hooks` on a
-    // worktree `.git` file must NOT be emitted into `deny_write` (Linux bwrap turns missing
-    // denyWrite files into EACCES stubs; `<cache>` stays outside `writable_roots`).
-    for absent in ["/packed-refs", "/shallow", "/.git/hooks"] {
-        assert!(
-            !deny_strs.iter().any(|s| s.ends_with(absent)),
-            "absent optional git path `{absent}` must not be emitted into deny_write: {deny_strs:?}"
-        );
-    }
-    // A dangling symlink at `packed-refs` MUST be detected via `symlink_metadata` and write-denied.
-    org_platform::fs::create_symlink(
-        &cache_dir.join("nonexistent-target"),
-        &cache_dir.join("packed-refs"),
-    )
-    .unwrap();
-    let (_, wt_write_denies_dangling) = mgr.worktree_sandbox_grants(&self_emp_id, false);
-    assert!(
-        wt_write_denies_dangling
-            .iter()
-            .any(|p| p.as_str().ends_with("/packed-refs")),
-        "dangling symlink at packed-refs must still be write-denied"
-    );
-    std::fs::remove_file(cache_dir.join("packed-refs")).unwrap();
-    // When `packed-refs` DOES exist on disk, it MUST be protected in `deny_write`.
-    std::fs::write(cache_dir.join("packed-refs"), "# pack-refs\n").unwrap();
-    let (_, wt_write_denies_with_packed) = mgr.worktree_sandbox_grants(&self_emp_id, false);
-    assert!(
-        wt_write_denies_with_packed
-            .iter()
-            .any(|p| p.as_str().ends_with("/packed-refs")),
-        "existing packed-refs must be write-denied"
-    );
 
     // Verify Codex adapter compiles the resulting policy without downgrading self worktree root.
     let ws_dir = tempfile::tempdir().unwrap();
@@ -289,13 +220,7 @@ fn task126_worktree_sandbox_grants_protect_git_metadata_and_compile_cleanly_for_
     let (plan, _session) = org_agent_runtime_codex::CodexRuntime::new()
         .plan_session(&spec, &ctx)
         .expect("Codex must compile worktree sandbox grants cleanly");
-    let self_root_canon = office_rt
-        .join("teams")
-        .join(&root_team_id)
-        .join("agents")
-        .join(&self_emp_id)
-        .canonicalize()
-        .unwrap();
+    let self_root_canon = self_wt.canonicalize().unwrap();
     let fs_arg = plan
         .args
         .iter()

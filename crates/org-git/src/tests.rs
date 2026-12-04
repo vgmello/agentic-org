@@ -128,19 +128,23 @@ fn symlink_tampering_on_cache_config_and_worktree_dot_git_is_refused() {
         false,
     )
     .unwrap();
-    // Directory planted at `worktrees/<admin>/config.worktree` is removed cleanly (not EISDIR).
-    let wt_cfg_dir = cache_dir
-        .join("worktrees")
-        .join(&created.admin_dir_name)
-        .join("config.worktree");
-    fs::create_dir_all(&wt_cfg_dir).unwrap();
-    fs::write(wt_cfg_dir.join("evil"), "x").unwrap();
-    crate::sanitize_worktree_links(&cache_dir, &created.admin_dir_name, &wt_dir).unwrap();
-    assert!(
-        !wt_cfg_dir.exists(),
-        "directory config.worktree must be removed"
-    );
-    fs::remove_file(wt_dir.join(".git")).unwrap();
+    for name in [
+        "config.worktree",
+        "info/grafts",
+        "objects/info/http-alternates",
+        "refs/replace",
+        "commondir",
+    ] {
+        let path = wt_dir.join(".git").join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, "unexpected").unwrap();
+        assert!(matches!(
+            crate::sanitize_worktree_links(&cache_dir, &created.admin_dir_name, &wt_dir),
+            Err(GitError::SecurityViolation(_))
+        ));
+        fs::remove_file(path).unwrap();
+    }
+    fs::rename(wt_dir.join(".git"), wt_dir.join("original-git")).unwrap();
     symlink(&target, wt_dir.join(".git")).unwrap();
     assert!(matches!(
         crate::sanitize_worktree_links(&cache_dir, &created.admin_dir_name, &wt_dir),
@@ -152,7 +156,7 @@ fn symlink_tampering_on_cache_config_and_worktree_dot_git_is_refused() {
     assert!(matches!(
         push_task_branch(
             &runner,
-            &cache_dir,
+            (&cache_dir, &wt_dir),
             &remote,
             &created.branch,
             "--all",
@@ -250,8 +254,10 @@ fn bare_cache_worktree_commit_push_hostile_config_hooks_and_cleanup() {
         }
     }
     let rules = derive_sandbox_rules(&cache_dir, &created.admin_dir_name, &wt_dir);
-    assert!(rules.writable_roots.contains(&wt_dir));
-    assert!(rules.fixed_write_denies.contains(&cache_dir.join("config")));
+    assert_eq!(rules.writable_roots, vec![wt_dir.clone()]);
+    assert!(wt_dir.join(".git").is_dir());
+    let alternate = fs::read_to_string(wt_dir.join(".git/objects/info/alternates")).unwrap();
+    assert_eq!(Path::new(alternate.trim_end()), cache_dir.join("objects"));
 
     // 6. Agent commits in worktree; office pushes by commit OID.
     fs::write(wt_dir.join("feature.rs"), "pub fn ok() -> bool { true }\n").unwrap();
@@ -262,12 +268,12 @@ fn bare_cache_worktree_commit_push_hostile_config_hooks_and_cleanup() {
 
     let forbidden = BTreeSet::from(["main".to_owned()]);
     assert!(matches!(
-        push_task_branch(&runner, &cache_dir, &remote, "main", &base_sha, &forbidden, false),
+        push_task_branch(&runner, (&cache_dir, &wt_dir), &remote, "main", &base_sha, &forbidden, false),
         Err(GitError::SecurityViolation(_))
     ));
     let pushed = push_task_branch(
         &runner,
-        &cache_dir,
+        (&cache_dir, &wt_dir),
         &remote,
         &created.branch,
         &base_sha,
