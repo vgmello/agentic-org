@@ -20,7 +20,7 @@ use super::sandbox_rules::{
     append_bare_cache_sandbox_rules, append_cargo_credential_denies,
     append_privileged_socket_patterns, append_runtime_credential_denies,
     collect_agy_read_only_dirs, collect_existing_worktree_dirs, collect_non_self_admin_names,
-    collect_self_active_admins, push_exact_pattern, push_glob_pattern,
+    collect_self_active_admins, push_exact_pattern, push_glob_pattern, push_raw_pattern,
 };
 use super::SessionManager;
 
@@ -458,24 +458,17 @@ impl SessionManager {
             push_glob_pattern(out, &runtime.join("r"));
             // Mask every sibling office socket directory under `<run>/o/` (never our own) so
             // Linux `allow_all_unix_sockets` cannot connect to another office on the same host
-            // (`TASK-333.95`).
-            let offices_sock_root = runtime.join("o");
-            let own_office_dir = self
-                .config
-                .office_socket
-                .parent()
-                .and_then(|p| p.file_name());
-            if let Ok(entries) = std::fs::read_dir(&offices_sock_root) {
-                for entry in entries.flatten() {
-                    if own_office_dir != Some(entry.file_name().as_os_str()) {
-                        let p = entry.path();
-                        if entry.file_type().is_ok_and(|t| t.is_dir()) {
-                            push_glob_pattern(out, &p);
-                        } else {
-                            push_exact_pattern(out, &p);
-                        }
-                    }
-                }
+            // (`TASK-333.95`). Gated on the strict `<run>/o/<handle>/s.sock` shape, never follows
+            // leaf symlinks, omits links targeting own socket dir or `/`, and skips bare files
+            // (`TASK-333.73`).
+            if org_proto::location::runtime_dir_of_office_socket(&self.config.office_socket)
+                .is_some()
+            {
+                append_sibling_office_socket_denies(
+                    out,
+                    &runtime.join("o"),
+                    &self.config.office_socket,
+                );
             }
             let short_root = runtime.join("t");
             let own_slug =
@@ -660,5 +653,96 @@ impl SessionManager {
             apply_worktree_sandbox_rules(&mut cfg, &cargo_writable, &[]);
         }
         Ok(cfg)
+    }
+}
+
+fn normalize_lexical(path: &Path) -> PathBuf {
+    use std::path::Component;
+    let mut out = PathBuf::new();
+    for comp in path.components() {
+        match comp {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    if out.as_os_str().is_empty() && path.is_absolute() {
+        PathBuf::from("/")
+    } else {
+        out
+    }
+}
+
+fn names_match_for_os(a: &std::ffi::OsStr, b: &std::ffi::OsStr) -> bool {
+    if a == b {
+        return true;
+    }
+    if org_platform::fs::paths_case_insensitive_by_default() {
+        if let (Some(sa), Some(sb)) = (a.to_str(), b.to_str()) {
+            return sa.eq_ignore_ascii_case(sb);
+        }
+    }
+    false
+}
+
+fn sibling_socket_link_overlaps_own_or_root(
+    link: &Path,
+    parent_canon: &Path,
+    own_dir_canon: &Path,
+) -> bool {
+    let target = std::fs::canonicalize(link).ok().or_else(|| {
+        std::fs::read_link(link).ok().map(|raw| {
+            let joined = if raw.is_absolute() {
+                raw
+            } else {
+                parent_canon.join(raw)
+            };
+            canonicalize_with_tail(&normalize_lexical(&joined))
+        })
+    });
+    match target {
+        Some(t) => {
+            t == Path::new("/") || own_dir_canon.starts_with(&t) || t.starts_with(own_dir_canon)
+        }
+        None => true,
+    }
+}
+
+fn append_sibling_office_socket_denies(
+    out: &mut Vec<PathPattern>,
+    offices_sock_root: &Path,
+    office_socket: &Path,
+) {
+    let Some(own_dir) = office_socket.parent() else {
+        return;
+    };
+    let Some(own_name) = own_dir.file_name() else {
+        return;
+    };
+    let own_dir_canon = canonicalize_with_tail(own_dir);
+    let parent_canon = canonicalize_with_tail(offices_sock_root);
+    let Ok(entries) = std::fs::read_dir(offices_sock_root) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        if names_match_for_os(&name, own_name) {
+            continue;
+        }
+        let Ok(ft) = entry.file_type() else {
+            continue;
+        };
+        let path = entry.path();
+        if ft.is_dir() {
+            push_glob_pattern(out, &path);
+        } else if ft.is_symlink()
+            && !sibling_socket_link_overlaps_own_or_root(&path, &parent_canon, &own_dir_canon)
+        {
+            if let Some(link_str) = parent_canon.join(&name).to_str() {
+                push_raw_pattern(out, link_str);
+            }
+        }
     }
 }

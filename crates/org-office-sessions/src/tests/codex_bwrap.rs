@@ -778,8 +778,18 @@ fn task333_95_codex_unix_socket_network_flag_and_privileged_runtime_socket_masks
     let run_dir = tempfile::tempdir().unwrap();
     let own_dir = run_dir.path().join("o/3f02b2013fa2");
     let other_dir = run_dir.path().join("o/4f02b2013fa3");
+    let outside_dir = run_dir.path().join("outside-sibling");
     fs::create_dir_all(&own_dir).unwrap();
     fs::create_dir_all(&other_dir).unwrap();
+    fs::create_dir_all(&outside_dir).unwrap();
+    // Leaf symlinks inside `<run>/o/` must never be followed into own socket dir or `/`, while
+    // a symlink pointing to an unrelated sibling is masked at its unresolved link path only.
+    let link_to_own = run_dir.path().join("o/aaaa1111aaaa");
+    let link_to_root = run_dir.path().join("o/bbbb2222bbbb");
+    let link_to_outside = run_dir.path().join("o/cccc3333cccc");
+    org_platform::fs::create_symlink(&own_dir, &link_to_own).unwrap();
+    org_platform::fs::create_symlink(std::path::Path::new("/"), &link_to_root).unwrap();
+    org_platform::fs::create_symlink(&outside_dir, &link_to_outside).unwrap();
     let own_sock = own_dir.join("s.sock");
     let office = Arc::new(Office::for_test(TestOffice::default()));
     let cfg = SessionManagerConfig::with_runtimes(own_sock.clone(), RuntimeRegistry::production());
@@ -788,6 +798,13 @@ fn task333_95_codex_unix_socket_network_flag_and_privileged_runtime_socket_masks
     let deny_strs: Vec<&str> = denies.iter().map(PathPattern::as_str).collect();
     let other_canon = other_dir.canonicalize().unwrap();
     let own_canon = own_dir.canonicalize().unwrap();
+    let outside_canon = outside_dir.canonicalize().unwrap();
+    let link_outside_expected = run_dir
+        .path()
+        .join("o")
+        .canonicalize()
+        .unwrap()
+        .join("cccc3333cccc");
     assert!(
         deny_strs
             .iter()
@@ -798,7 +815,21 @@ fn task333_95_codex_unix_socket_network_flag_and_privileged_runtime_socket_masks
         !deny_strs
             .iter()
             .any(|p| p.starts_with(&own_canon.display().to_string())),
-        "own office socket dir must remain reachable: {deny_strs:?}"
+        "own office socket dir must remain reachable even with symlink pointing to it: {deny_strs:?}"
+    );
+    assert!(
+        !deny_strs.contains(&"/"),
+        "symlink targeting `/` inside `<run>/o/` must never emit `/` deny: {deny_strs:?}"
+    );
+    assert!(
+        deny_strs.contains(&link_outside_expected.to_str().unwrap()),
+        "outside symlink in `<run>/o/` must be masked at unresolved link path: {deny_strs:?}"
+    );
+    assert!(
+        !deny_strs
+            .iter()
+            .any(|p| p.starts_with(&outside_canon.display().to_string())),
+        "outside symlink in `<run>/o/` must not be dereferenced into target: {deny_strs:?}"
     );
     if let Ok(uid) = org_platform::fs::effective_uid() {
         for expected in [
