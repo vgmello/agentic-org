@@ -213,25 +213,61 @@ export async function kindGeometry(badge: Locator) {
 }
 export async function attachmentGeometry(chip: Locator, wraps = false) {
 	const geometry = await chip.evaluate((e) => {
-		const icon = e.querySelector('svg')!.getBoundingClientRect(),
+		const card = e.getBoundingClientRect(),
+			icon = e.querySelector('svg')!,
+			iconBox = (icon.parentElement ?? icon).getBoundingClientRect(),
+			filename = e.querySelector('span[title]') as HTMLElement | null;
+		if (!filename) {
+			return { found: false as const };
+		}
+		const filenameBox = filename.getBoundingClientRect(),
 			range = document.createRange();
-		range.selectNodeContents(e.querySelector('span')!);
-		const lines = [...range.getClientRects()];
-		const span = e.querySelector('span')!,
-			spanBox = span.getBoundingClientRect(),
-			lineHeight = parseFloat(getComputedStyle(span).lineHeight);
+		range.selectNodeContents(filename);
+		const lines = [...range.getClientRects()].filter((r) => r.width > 0 && r.height > 0);
+		const parent = e.parentElement?.getBoundingClientRect();
 		return {
-			lineBoxOffset: Math.abs(icon.top - (spanBox.top + (lineHeight - icon.height) / 2)),
+			found: true as const,
 			lines: lines.length,
-			firstLineOffset: Math.abs(
-				(icon.top + icon.bottom) / 2 - (lines[0].top + lines[0].bottom) / 2
-			),
-			scale: parseFloat(getComputedStyle(document.documentElement).fontSize) / 16
+			iconAboveFilename: iconBox.bottom <= filenameBox.top + 0.5,
+			iconInsideCard:
+				iconBox.left >= card.left - 0.5 &&
+				iconBox.right <= card.right + 0.5 &&
+				iconBox.top >= card.top - 0.5,
+			filenameInsideCard:
+				filenameBox.left >= card.left - 0.5 &&
+				filenameBox.right <= card.right + 0.5 &&
+				filenameBox.bottom <= card.bottom + 0.5,
+			noOverflow:
+				e.scrollWidth <= e.clientWidth + 0.5 &&
+				filename.scrollWidth <= filename.clientWidth + 0.5 &&
+				(!parent || card.right <= parent.right + 0.5) &&
+				document.documentElement.scrollWidth <= document.documentElement.clientWidth + 0.5,
+			measured: {
+				card: { left: card.left, right: card.right, top: card.top, bottom: card.bottom },
+				iconBox: { bottom: iconBox.bottom, top: iconBox.top },
+				filenameBox: {
+					left: filenameBox.left,
+					right: filenameBox.right,
+					top: filenameBox.top,
+					bottom: filenameBox.bottom
+				},
+				cardScroll: e.scrollWidth,
+				cardClient: e.clientWidth,
+				docScroll: document.documentElement.scrollWidth,
+				docClient: document.documentElement.clientWidth
+			}
 		};
 	});
-	expect(geometry.lines).toBeGreaterThan(wraps ? 1 : 0);
-	expect(geometry.firstLineOffset).toBeLessThanOrEqual(4 * geometry.scale);
-	expect(geometry.lineBoxOffset).toBeLessThanOrEqual(0.5);
+	expect(geometry, JSON.stringify(geometry)).toMatchObject({
+		found: true,
+		iconAboveFilename: true,
+		iconInsideCard: true,
+		filenameInsideCard: true,
+		noOverflow: true
+	});
+	if (geometry.found) {
+		expect(geometry.lines).toBeGreaterThan(wraps ? 1 : 0);
+	}
 }
 
 /** Read actual glyph rectangles, including bare text before a content-column fix. */

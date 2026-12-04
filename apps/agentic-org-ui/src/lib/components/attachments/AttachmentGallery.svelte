@@ -135,7 +135,10 @@
 {/if}
 
 {#if documents.length > 0}
-	<ul class="mt-1 flex flex-wrap gap-1.5" aria-label="Attachments">
+	<ul
+		class={compact ? 'mt-1.5 flex flex-wrap gap-2' : 'mt-2 flex flex-wrap gap-2.5'}
+		aria-label="Attachments"
+	>
 		{#each documents as doc (doc.id)}
 			<DocumentAttachmentChip attachment={doc} {organizationId} {compact} />
 		{/each}
