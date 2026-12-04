@@ -172,8 +172,7 @@ pub fn resolve_remote_branch_commit(
     Ok(out.stdout.trim().to_owned())
 }
 
-/// Creates a per-task worktree on a new branch (`-b`, never `-B`) from `base_commit`, reads back
-/// the real Git administrative directory name, and rolls back on failure (`doc-35`).
+/// Initializes a task repository at the selected commit using the shared cache as its object alternate.
 pub fn create_worktree(
     runner: &GitRunner,
     cache_dir: &Path,
