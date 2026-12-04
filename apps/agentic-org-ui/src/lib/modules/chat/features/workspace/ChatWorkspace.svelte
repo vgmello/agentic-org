@@ -39,7 +39,12 @@
 		linkedThreadErrorFor,
 		needsLinkedThread
 	} from './chat-linked-thread';
-	import { removeChatConversation, settlePending, viewerChatContext } from './chat-snapshot';
+	import {
+		reconcileAcceptedMessage,
+		removeChatConversation,
+		settlePending,
+		viewerChatContext
+	} from './chat-snapshot';
 	import {
 		chatCommandEnv,
 		chatViewChanged,
@@ -285,7 +290,6 @@
 			if (changed && started) void load();
 		}
 	}
-
 	function showPinnedMessage(m: ChatMessage) {
 		if (compactPanels) ui.showPins = false;
 		if (view.type === 'conversation' && view.id === m.conversation_id) {
@@ -294,16 +298,13 @@
 		}
 		openMessage(m);
 	}
-
 	const openMessage = (m: ChatMessage) => {
 		const prev = view;
 		location.open({ conversation: m.conversation_id, message: m.id }, false);
 		location.write(m.id);
 		if (chatViewChanged(prev, view) && started) void load();
 	};
-
 	const removePending = (key: number) => (pending = pending.filter((x) => x.key !== key));
-
 	const actions = createChatMessageActions({
 		chatApi,
 		getOrganizationId: () => organizationId,
@@ -315,24 +316,22 @@
 		getListEl: () => listEl,
 		focusPlace: () => `${view.type}:${viewId ?? ''}:${ui.threadRoot ?? ''}`,
 		load: () => loader.load(),
-		pushPending: (item) => {
-			pending.push(item);
-			return pending[pending.length - 1];
-		},
-		removePending,
-		openCommandForm: (form) => {
-			if ('error' in form) {
-				toast.error(form.error);
-				return false;
-			}
-			ui.command = form;
-			ui.commandOpen = true;
+		reconcileAccepted: (orgId, item, accepted) => {
+			if (!chat || orgId !== organizationId) return false;
+			chat = reconcileAcceptedMessage(chat, item, accepted, ctx.actor, now);
+			pending = settlePending(pending, chat.state.messages);
 			return true;
 		},
-		onTurnHeld: (messageId, opener) => {
-			ui.rowActivity.hold(messageId, opener, 'dialog');
-			ui.commandOpener = opener;
-		},
+		pushPending: (item) => (pending.push(item), pending[pending.length - 1]),
+		removePending,
+		openCommandForm: (form) =>
+			'error' in form
+				? (toast.error(form.error), false)
+				: ((ui.command = form), (ui.commandOpen = true), true),
+		onTurnHeld: (messageId, opener) => (
+			ui.rowActivity.hold(messageId, opener, 'dialog'),
+			(ui.commandOpener = opener)
+		),
 		onSelectConversation: (id) => select({ type: 'conversation', id })
 	});
 

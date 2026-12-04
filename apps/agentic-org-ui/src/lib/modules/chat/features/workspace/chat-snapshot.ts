@@ -1,8 +1,13 @@
 import { appSession } from '$lib/platform/auth/app-session.svelte';
 import { viewerMemberId } from '$lib/platform/auth/viewer-member';
 import type { OrgSnapshot } from '$lib/proto';
-import { chatContext, type ChatSnapshot, type LinkedChatThread } from '$lib/modules/messaging';
-import type { PendingMessage } from '../../types';
+import {
+	chatContext,
+	type ChatMessage,
+	type ChatSnapshot,
+	type LinkedChatThread
+} from '$lib/modules/messaging';
+import type { ChatAccepted, PendingMessage } from '../../types';
 
 /**
  * Keeps the previous messages, read marker and senders of each listed conversation whose history
@@ -90,6 +95,45 @@ export function settlePending(
 	const ids = new Set(messages.map((m) => m.id));
 	const kept = pending.filter((p) => !ids.has(p.delivered_id ?? p.change_id));
 	return kept.length === pending.length ? pending : kept;
+}
+
+/** Reconciles an accepted send silently into the live snapshot by canonical message id without waiting for a reload. */
+export function reconcileAcceptedMessage(
+	snapshot: ChatSnapshot,
+	p: PendingMessage,
+	accepted: ChatAccepted,
+	authorId: string,
+	now: string
+): ChatSnapshot {
+	const id = accepted.id ?? p.change_id;
+	if (snapshot.state.messages.some((m) => m.id === id)) return snapshot;
+	const conversationId = accepted.conversation_id ?? p.conversation_id;
+	const createdAt = p.created_at ?? now;
+	const message: ChatMessage = {
+		id,
+		conversation_id: conversationId,
+		thread_root_id: p.thread_root_id,
+		also_in_channel: p.also_in_channel,
+		from: authorId,
+		kind: 'msg',
+		body: p.body,
+		created_at: createdAt,
+		attachments: p.attachments,
+		...(p.attachment_meta?.length ? { attachment_meta: p.attachment_meta } : {})
+	};
+	const prevRead = snapshot.state.read_at[conversationId];
+	const readAt =
+		!prevRead || createdAt > prevRead
+			? { ...snapshot.state.read_at, [conversationId]: createdAt }
+			: snapshot.state.read_at;
+	return {
+		...snapshot,
+		state: {
+			...snapshot.state,
+			messages: [...snapshot.state.messages, message],
+			read_at: readAt
+		}
+	};
 }
 
 /** Chat as the signed-in member sees it (TASK-419): owner-only reading applies only when that member is the owner. */

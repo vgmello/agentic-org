@@ -19,7 +19,7 @@ import type { OrgSnapshot } from '$lib/proto';
 import type { ChatApi } from '../../api';
 import { linkedThreadIn, urlLocation } from '../../helpers';
 import type { ChatLoadResult } from './chat-loader';
-import type { ChatLocation, ChatPanelKind, PendingMessage } from '../../types';
+import type { ChatAccepted, ChatLocation, ChatPanelKind, PendingMessage } from '../../types';
 import { scrollMessageBelowStickyHeader } from './chat-scroll';
 
 /** Resolves whether Chat should fetch only the active conversation (1 RTT) or full history (Search/Mentions/Threads). */
@@ -237,6 +237,25 @@ export async function restoreTemporaryFocus(
 	}
 }
 
+async function finishAcceptedPending(
+	p: PendingMessage,
+	accepted: ChatAccepted,
+	reconcileAccepted: ((p: PendingMessage, accepted: ChatAccepted) => boolean) | undefined,
+	reload: () => Promise<ChatLoadResult>
+): Promise<string> {
+	const deliveredId = accepted.id ?? p.change_id;
+	p.delivered_id = deliveredId;
+	if (reconcileAccepted?.(p, accepted)) {
+		p.status = 'delivered';
+		// Sync server-authoritative fields in the background without blocking visual settle.
+		void reload();
+		return deliveredId;
+	}
+	// Fallback when no in-place snapshot handler is wired: keep the row until reload holds the server copy.
+	p.status = (await reload()) === 'ok' ? 'unknown' : 'delivered';
+	return deliveredId;
+}
+
 export async function deliverPendingMessage(input: {
 	chatApi: ChatApi;
 	organizationId: string;
@@ -244,12 +263,14 @@ export async function deliverPendingMessage(input: {
 	retry: boolean;
 	retryButton?: HTMLElement;
 	focusPlace: () => string;
+	/** Reconciles the accepted message silently into the live snapshot; returns true when settled in place. */
+	reconcileAccepted?: (p: PendingMessage, accepted: ChatAccepted) => boolean;
 	/** How the read ended: ok (its snapshot is on screen), superseded by a newer read, or failed. */
 	reload: () => Promise<ChatLoadResult>;
 	listEl: () => HTMLElement | undefined;
 }): Promise<void> {
 	const { p } = input;
-	const origin = input.retry ? document.activeElement : null;
+	const origin = input.retry && typeof document !== 'undefined' ? document.activeElement : null;
 	const area = (input.retryButton ?? origin)?.closest('[data-focus-scope]');
 	const place = input.focusPlace();
 	let deliveredId: string | undefined;
@@ -266,16 +287,29 @@ export async function deliverPendingMessage(input: {
 			attachments: p.attachments.length ? p.attachments : undefined,
 			attachment_ids: p.attachment_ids?.length ? p.attachment_ids : undefined
 		} satisfies ChatCall);
-		deliveredId = accepted.id;
-		p.delivered_id = accepted.id;
-		// The snapshot drops the row once it holds the server copy. The office accepted the send, so a failed or
-		// superseded read (whose newer read may itself fail) is only our refresh failing: the row is delivered, never
-		// stuck on "Sending…". A finished read without the message stays unconfirmed.
-		p.status = (await input.reload()) === 'ok' ? 'unknown' : 'delivered';
+		deliveredId = await finishAcceptedPending(p, accepted, input.reconcileAccepted, input.reload);
 	} catch (e) {
 		const error = toAppError(e);
-		if (error.code === 'unavailable') p.status = 'unknown';
-		else {
+		if (error.code === 'unavailable') {
+			// Auto-check once before surfacing unconfirmed status so lost ACKs reconcile silently
+			// and unrecorded sends surface Retry directly.
+			try {
+				const known = await input.chatApi.status(input.organizationId, p.change_id);
+				if (known.state === 'applied') {
+					deliveredId = await finishAcceptedPending(
+						p,
+						known.accepted,
+						input.reconcileAccepted,
+						input.reload
+					);
+				} else {
+					p.status = 'failed';
+					p.error = 'the office has no record of it. Retry sends it once.';
+				}
+			} catch {
+				p.status = 'unknown';
+			}
+		} else {
 			p.status = 'failed';
 			p.error = error.message;
 		}
@@ -298,6 +332,7 @@ export async function checkPendingMessageStatus(input: {
 	chatApi: ChatApi;
 	organizationId: string;
 	p: PendingMessage;
+	reconcileAccepted?: (p: PendingMessage, accepted: ChatAccepted) => boolean;
 	/** How the read ended: ok (its snapshot is on screen), superseded by a newer read, or failed. */
 	reload: () => Promise<ChatLoadResult>;
 }): Promise<void> {
@@ -306,10 +341,7 @@ export async function checkPendingMessageStatus(input: {
 	try {
 		const known = await input.chatApi.status(input.organizationId, p.change_id);
 		if (known.state === 'applied') {
-			p.delivered_id = known.accepted.id;
-			// A failed reload must not leave "Checking status…" beside the toast: the office confirmed delivery.
-			const read = await input.reload();
-			p.status = read === 'ok' ? 'unknown' : 'delivered';
+			await finishAcceptedPending(p, known.accepted, input.reconcileAccepted, input.reload);
 			toast.success('Delivered.');
 		} else {
 			p.status = 'failed';

@@ -112,8 +112,6 @@ test('CHAT-14 BUG-43: keyboard Retry focuses the delivered message', async ({ pa
 	await go(page, 'general');
 	await page.getByTestId('composer').fill('Retry focus target');
 	await page.getByTestId('composer').press('Control+Enter');
-	await expect(page.getByTestId('not-confirmed')).toBeVisible();
-	await page.getByRole('button', { name: 'Check status', exact: true }).click();
 	const retry = page.getByRole('button', { name: 'Retry', exact: true });
 	await expect(retry).toBeVisible();
 	await retry.focus();
@@ -205,11 +203,7 @@ test('CHAT-8 BUG-45: failed thread replies have inline Retry and Dismiss, preser
 	await thread.getByLabel('Also send to #release-v1').check();
 	await composer.press('Control+Enter');
 	const failed = thread.getByTestId('message').filter({ hasText: 'Keep this failed thread reply' });
-	await expect(failed.getByTestId('not-confirmed')).toBeVisible();
-	await failed.getByRole('button', { name: 'Check status', exact: true }).click();
-	await expect(failed.getByTestId('not-delivered')).toContainText(
-		'the office has no record of it. Retry sends it once.'
-	);
+	await expect(failed.getByTestId('not-delivered')).toContainText("Couldn't deliver this message");
 	await shot(page, 'chat-thread-delivery-failed');
 	await failed.getByRole('button', { name: 'Retry', exact: true }).click();
 	await expect(thread.getByTestId('not-delivered')).toHaveCount(0);
@@ -228,8 +222,6 @@ test('CHAT-8 BUG-45: failed thread replies have inline Retry and Dismiss, preser
 	const dismissed = thread
 		.getByTestId('message')
 		.filter({ hasText: 'Dismiss this thread failure' });
-	await expect(dismissed.getByTestId('not-confirmed')).toBeVisible();
-	await dismissed.getByRole('button', { name: 'Check status', exact: true }).click();
 	await expect(dismissed.getByTestId('not-delivered')).toBeVisible();
 	await dismissed.getByRole('button', { name: 'Dismiss', exact: true }).click();
 	await expect(dismissed).toHaveCount(0);

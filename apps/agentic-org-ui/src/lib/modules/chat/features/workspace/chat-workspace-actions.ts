@@ -18,7 +18,7 @@ import { newId } from '$lib/modules/organization/commands';
 import { toAppError } from '$lib/proto';
 import type { ChatApi, sender } from '../../api';
 import type { ChatLoadResult } from './chat-loader';
-import type { PendingMessage } from '../../types';
+import type { ChatAccepted, PendingMessage } from '../../types';
 import {
 	checkPendingMessageStatus,
 	deliverPendingMessage,
@@ -37,6 +37,11 @@ export interface ChatActionDeps {
 	focusPlace: () => string;
 	/** Resolves `'ok'` when this read finished current, `'superseded'` when a newer read replaced it, `'failed'` otherwise. */
 	load: () => Promise<ChatLoadResult>;
+	reconcileAccepted?: (
+		organizationId: string,
+		p: PendingMessage,
+		accepted: ChatAccepted
+	) => boolean;
 	pushPending: (item: PendingMessage) => PendingMessage;
 	removePending: (key: number) => void;
 	openCommandForm: (form: CommandForm | { error: string }) => boolean;
@@ -76,25 +81,35 @@ export function createChatMessageActions(deps: ChatActionDeps) {
 		await deps.load();
 	}
 
-	const deliver = (p: PendingMessage, retry = false, retryButton?: HTMLElement) =>
-		deliverPendingMessage({
+	const deliver = (p: PendingMessage, retry = false, retryButton?: HTMLElement) => {
+		const organizationId = deps.getOrganizationId();
+		return deliverPendingMessage({
 			chatApi: deps.chatApi,
-			organizationId: deps.getOrganizationId(),
+			organizationId,
 			p,
 			retry,
 			retryButton,
 			focusPlace: deps.focusPlace,
+			reconcileAccepted: deps.reconcileAccepted
+				? (item, accepted) => deps.reconcileAccepted!(organizationId, item, accepted)
+				: undefined,
 			reload: deps.load,
 			listEl: deps.getListEl
 		});
+	};
 
-	const checkStatus = (p: PendingMessage) =>
-		checkPendingMessageStatus({
+	const checkStatus = (p: PendingMessage) => {
+		const organizationId = deps.getOrganizationId();
+		return checkPendingMessageStatus({
 			chatApi: deps.chatApi,
-			organizationId: deps.getOrganizationId(),
+			organizationId,
 			p,
+			reconcileAccepted: deps.reconcileAccepted
+				? (item, accepted) => deps.reconcileAccepted!(organizationId, item, accepted)
+				: undefined,
 			reload: deps.load
 		});
+	};
 
 	async function submit(
 		text: string,
@@ -123,6 +138,7 @@ export function createChatMessageActions(deps: ChatActionDeps) {
 			thread_root_id: thread,
 			also_in_channel: thread && options.alsoInChannel ? true : undefined,
 			body: text.trim(),
+			created_at: new Date().toISOString(),
 			attachments: options.attachments,
 			attachment_ids: options.attachmentIds?.length ? options.attachmentIds : undefined,
 			attachment_meta: options.attachmentMeta?.length ? options.attachmentMeta : undefined,
