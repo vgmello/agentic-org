@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use zeroize::{Zeroize, Zeroizing};
 
+const SUBDIR_NAME: &str = ".agentic-org-cli";
 const FILE_NAME: &str = "cli-remote-session.json";
 const MAX_BYTES: u64 = 64 * 1024;
 
@@ -85,18 +86,9 @@ pub fn canonical_pin(pin: &[u8; 32]) -> String {
 
 pub fn default_path() -> Result<PathBuf, String> {
     let path = super::cli_context::default_context_path()?;
-    let explicit = [
-        super::cli_context::CONFIG_DIR_ENV,
-        org_host::human::DEV_ACCOUNT_BASE,
-    ]
-    .iter()
-    .any(|name| std::env::var_os(name).is_some_and(|value| !value.is_empty()));
-    if explicit {
-        return Ok(path.with_file_name(FILE_NAME));
-    }
-    // The system account home may be traversable by other users. Never chmod it; create
-    // a dedicated private directory for the credential by default.
-    Ok(path.with_file_name(".agentic-org-cli").join(FILE_NAME))
+    // The config directory (or system account home) may be traversable by other users.
+    // Never chmod it; always keep the credential in a dedicated private subdirectory.
+    Ok(path.with_file_name(SUBDIR_NAME).join(FILE_NAME))
 }
 
 fn private_directory(path: &Path, create: bool) -> io::Result<&Path> {
@@ -255,5 +247,63 @@ mod tests {
         assert!(load(&path).is_err());
         remove(&path).unwrap();
         assert_eq!(fs::read(&victim).unwrap(), b"untouched");
+    }
+
+    #[test]
+    fn world_readable_config_dir_uses_private_subdir_without_chmodding_parent() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o755)).unwrap();
+        let subdir = dir.path().join(SUBDIR_NAME);
+        let path = subdir.join(FILE_NAME);
+        let session = RemoteSession {
+            server: "https://example.invalid".into(),
+            tls_pin: Some("sha256:example".into()),
+            instance_id: "instance".into(),
+            org_id: "org".into(),
+            office_id: "office".into(),
+            cookie_name: "org_session_instance".into(),
+            cookie_value: "test-cookie".into(),
+            proof: "test-proof".into(),
+            idle_expires_at: "2030-01-01T00:00:00Z".into(),
+        };
+        save(&path, &session).unwrap();
+        assert_eq!(
+            fs::metadata(dir.path()).unwrap().permissions().mode() & 0o777,
+            0o755
+        );
+        assert_eq!(
+            fs::metadata(&subdir).unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+        assert_eq!(
+            fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert_eq!(load(&path).unwrap().unwrap().cookie_value, "test-cookie");
+
+        fs::set_permissions(&subdir, fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(
+            load(&path).unwrap_err().kind(),
+            io::ErrorKind::PermissionDenied
+        );
+        assert_eq!(
+            save(&path, &session).unwrap_err().kind(),
+            io::ErrorKind::PermissionDenied
+        );
+        assert_eq!(
+            remove(&path).unwrap_err().kind(),
+            io::ErrorKind::PermissionDenied
+        );
+
+        fs::set_permissions(&subdir, fs::Permissions::from_mode(0o700)).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+        assert_eq!(
+            load(&path).unwrap_err().kind(),
+            io::ErrorKind::PermissionDenied
+        );
+
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        remove(&path).unwrap();
+        assert!(!path.exists());
     }
 }

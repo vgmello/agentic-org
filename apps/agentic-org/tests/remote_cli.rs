@@ -172,6 +172,8 @@ fn sign_in_saved_command_sse_watch_and_logout_without_host_socket() {
         respond(stream, json!({}), "");
     });
     let dir = tempfile::tempdir().unwrap();
+    // Explicitly exercise standard host/CI `umask 0022` permissions on AGENTIC_ORG_CONFIG_DIR.
+    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o755)).unwrap();
     let sign_in = cli(
         dir.path(),
         &[
@@ -190,7 +192,20 @@ fn sign_in_saved_command_sse_watch_and_logout_without_host_socket() {
     for secret in [COOKIE, "test-password", &"ab".repeat(32)] {
         assert!(!output.contains(secret));
     }
-    let saved = dir.path().join("cli-remote-session.json");
+    assert_eq!(
+        std::fs::metadata(dir.path()).unwrap().permissions().mode() & 0o777,
+        0o755
+    );
+    let session_dir = dir.path().join(".agentic-org-cli");
+    assert_eq!(
+        std::fs::metadata(&session_dir)
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        0o700
+    );
+    let saved = session_dir.join("cli-remote-session.json");
     assert_eq!(
         std::fs::metadata(&saved).unwrap().permissions().mode() & 0o777,
         0o600
@@ -225,6 +240,34 @@ fn sign_in_saved_command_sse_watch_and_logout_without_host_socket() {
     let ended = cli(dir.path(), &["msg", "watch"], None);
     assert_eq!(ended.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&ended.stdout).contains("Remote session ended"));
+    // World-readable private subdir or session file must still be refused fail-closed.
+    std::fs::set_permissions(&session_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let bad_dir = cli(
+        dir.path(),
+        &["--server", &origin, "directory", "list", "--format", "json"],
+        None,
+    );
+    assert!(!bad_dir.status.success());
+    assert!(
+        String::from_utf8_lossy(&bad_dir.stderr)
+            .contains("remote session directory must be private")
+            || String::from_utf8_lossy(&bad_dir.stdout)
+                .contains("remote session directory must be private")
+    );
+    std::fs::set_permissions(&session_dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+    std::fs::set_permissions(&saved, std::fs::Permissions::from_mode(0o644)).unwrap();
+    let bad_file = cli(
+        dir.path(),
+        &["--server", &origin, "directory", "list", "--format", "json"],
+        None,
+    );
+    assert!(!bad_file.status.success());
+    assert!(
+        String::from_utf8_lossy(&bad_file.stderr).contains("remote session file must be private")
+            || String::from_utf8_lossy(&bad_file.stdout)
+                .contains("remote session file must be private")
+    );
+    std::fs::set_permissions(&saved, std::fs::Permissions::from_mode(0o600)).unwrap();
     successful(&cli(dir.path(), &["--json", "logout"], None));
     assert!(!saved.exists());
     server.join().unwrap();
