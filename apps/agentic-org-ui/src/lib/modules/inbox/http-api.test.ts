@@ -199,7 +199,10 @@ describe('createHttpInboxApi (real InboxListResult wire schema)', () => {
 							state: 'open',
 							clears: 'answered',
 							dismissable: true,
-							actions: []
+							actions: [
+								{ type: 'call', op: 'chat.answer', params: { option_id: 'approve' } },
+								{ type: 'call', op: 'chat.answer', params: { option_id: 'deny' } }
+							]
 						},
 						{
 							ref: 'off-1:msg:m-mail',
@@ -232,7 +235,7 @@ describe('createHttpInboxApi (real InboxListResult wire schema)', () => {
 		await api.act(ORG, 'off-1:msg:m-ask', { type: 'deny', reason: 'Wait for QA' });
 		expect(submit).toHaveBeenLastCalledWith(ANSWER_PATH, {
 			ask_id: 'm-ask',
-			option_id: 'reject',
+			option_id: 'deny',
 			text: 'Wait for QA'
 		});
 
@@ -247,6 +250,87 @@ describe('createHttpInboxApi (real InboxListResult wire schema)', () => {
 		expect(submit).toHaveBeenLastCalledWith(DONE_PATH, { id: 'm-mail' });
 		expect(onChange).toHaveBeenCalledTimes(4);
 		stop();
+	});
+
+	it('preserves structured approval questions and submits exactly the selected answers', async () => {
+		const questions = [
+			{
+				id: 'scope',
+				question_type: 'choice',
+				prompt: 'Which scope?',
+				options: [
+					{ id: 'scoped', label: 'Scoped access' },
+					{ id: 'none', label: 'No access' }
+				]
+			},
+			{ id: 'why', question_type: 'free_text', prompt: 'Why?' }
+		];
+		const approval = {
+			ref: 'off-1:msg:structured',
+			kind: 'approval',
+			source: 'approval',
+			state: 'open',
+			summary: 'Choose access',
+			options: questions[0].options,
+			questions,
+			actions: [{ type: 'call', op: 'chat.answer', params: { option_id: 'approve' } }]
+		};
+		const read = vi.fn<GatewayHttpTransport['read']>(async (path) =>
+			path === INBOX_PATH
+				? ok({
+						items: [
+							approval,
+							{ ...approval, ref: 'off-1:msg:single', questions: questions.slice(0, 1) }
+						]
+					})
+				: ok({ pending: [] })
+		);
+		const submit = vi.fn<GatewayHttpTransport['submit']>(async () => ok({ items: [] }));
+		const api = createHttpInboxApi({ http: { read, submit } });
+		const [multi, single] = await api.list(ORG);
+		expect(multi.questions).toEqual(questions);
+		expect(multi.actions).toEqual(['answer']);
+		expect(single.actions).toEqual(['answer']);
+		const answers = [
+			{ question_id: 'scope', option_ids: ['scoped'] },
+			{ question_id: 'why', text: 'Least privilege' }
+		];
+		await api.act(ORG, multi.id, { type: 'answer', answers });
+		expect(submit).toHaveBeenLastCalledWith(ANSWER_PATH, { ask_id: 'structured', answers });
+		await api.act(ORG, single.id, { type: 'answer', answers: answers.slice(0, 1) });
+		expect(submit).toHaveBeenLastCalledWith(ANSWER_PATH, {
+			ask_id: 'single',
+			answers: answers.slice(0, 1)
+		});
+	});
+
+	it('retains and executes Dismiss for a required ask after its reply cutoff', async () => {
+		const read = vi.fn<GatewayHttpTransport['read']>(async (path) =>
+			path === INBOX_PATH
+				? ok({
+						items: [
+							{
+								ref: 'off-1:msg:expired',
+								source: 'ask',
+								kind: 'question',
+								summary: 'Expired ask',
+								required: true,
+								dismissable: true,
+								expires_at_ms: 1,
+								state: 'open',
+								questions: [{ id: 'q', question_type: 'free_text', prompt: 'Reply?' }]
+							}
+						]
+					})
+				: ok({ pending: [] })
+		);
+		const submit = vi.fn<GatewayHttpTransport['submit']>(async () => ok({ items: [] }));
+		const api = createHttpInboxApi({ http: { read, submit } });
+		const [item] = await api.list(ORG);
+		expect(item.actions).toContain('dismiss');
+		const handled = await api.act(ORG, item.id, { type: 'dismiss' });
+		expect(submit).toHaveBeenLastCalledWith(DONE_PATH, { id: 'expired' });
+		expect(handled.state).toBe('handled');
 	});
 
 	it('labels every wire source in words', async () => {

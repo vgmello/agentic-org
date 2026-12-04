@@ -11,7 +11,7 @@ import {
 import type { AppError } from '$lib/proto';
 import type { InboxApi } from './api';
 import { approvalAction, requestAction, type ToolApproval } from './http-actions';
-import { decodeToolApproval, mapActions } from './http-wire-actions';
+import { callOptionIds, decodeToolApproval, mapActions } from './http-wire-actions';
 import { appendPendingExternalAuth } from './http-external-auth';
 import { appendSnoozedChatItems } from './http-snoozed';
 import { extractMessageId, openMailboxCoverage } from './open-mailbox';
@@ -69,21 +69,6 @@ function mapRef(raw: unknown): { id: string; name: string } | undefined {
 	const r = asRec(raw);
 	const id = asStr(r?.id);
 	return id ? { id, name: asStr(r?.name) ?? id } : undefined;
-}
-
-function mapChoices(raw: unknown): { id: string; label: string }[] | undefined {
-	if (!Array.isArray(raw)) return undefined;
-	// Only emit choices when wire options carry explicit `{ id, label }` pairs; bare label strings
-	// must never be sent as `option_id` to `/chat/answer`.
-	const list = raw
-		.map((entry) => {
-			const r = asRec(entry);
-			const id = asStr(r?.id);
-			const label = asStr(r?.label);
-			return id && label ? { id, label } : undefined;
-		})
-		.filter((x): x is { id: string; label: string } => x !== undefined);
-	return list.length ? list : undefined;
 }
 
 function hasRawStringOptions(raw: unknown): boolean {
@@ -155,7 +140,11 @@ function mapHandled(
 	};
 }
 
-function mapWireInboxItem(raw: unknown, fallbackIso: string): CachedItem | undefined {
+function mapWireInboxItem(
+	raw: unknown,
+	fallbackIso: string,
+	askDecode: typeof import('$lib/platform/http/ask-questions')
+): CachedItem | undefined {
 	const r = asRec(raw);
 	const reference = asStr(r?.ref) ?? asStr(r?.reference);
 	const summary = asStr(r?.summary);
@@ -165,7 +154,20 @@ function mapWireInboxItem(raw: unknown, fallbackIso: string): CachedItem | undef
 	const state: 'open' | 'snoozed' | 'handled' =
 		r.state === 'handled' ? 'handled' : r.state === 'snoozed' ? 'snoozed' : 'open';
 	const rawSource = asStr(r.source);
-	const choices = mapChoices(r.options);
+	// Bare label strings must never be submitted as option IDs.
+	const explicitChoices = Array.isArray(r.actions)
+		? r.actions.flatMap((entry) => {
+				const action = asRec(entry);
+				if (action?.type !== 'call' || (action.op !== 'chat.answer' && action.op !== 'msg.answer'))
+					return [];
+				const id = asStr(asRec(action.params)?.option_id);
+				const label = asStr(action.label);
+				return id && label && !['approve', 'reject', 'deny'].includes(id) ? [{ id, label }] : [];
+			})
+		: [];
+	const choices =
+		askDecode.normalizeOptions(r.options) ?? askDecode.normalizeOptions(explicitChoices);
+	const questions = askDecode.normalizeQuestions(r.questions);
 	const approval = state === 'handled' ? undefined : decodeToolApproval(r.actions);
 	const chatBacked = Boolean(extractMessageId(reference));
 	// Only offer actions act() can carry out: chat-backed items or a decoded tool approval.
@@ -179,6 +181,7 @@ function mapWireInboxItem(raw: unknown, fallbackIso: string): CachedItem | undef
 					kind,
 					hasChoiceIds: !!choices?.length,
 					hasBareOptions: hasRawStringOptions(r.options),
+					structured: Array.isArray(r.questions) && r.questions.length ? !!questions : undefined,
 					dismissable: r.dismissable === true,
 					state
 				}));
@@ -186,6 +189,7 @@ function mapWireInboxItem(raw: unknown, fallbackIso: string): CachedItem | undef
 	const attachments = decodeAttachmentMetaList(r.attachments);
 	return {
 		rawSource,
+		optionIds: callOptionIds(r.actions),
 		...optField('approval', approval),
 		item: {
 			id: reference,
@@ -206,6 +210,7 @@ function mapWireInboxItem(raw: unknown, fallbackIso: string): CachedItem | undef
 			// Tool approvals only decode allow_once, so the button names that scope.
 			...(approval?.actions.includes('approve') ? { approve_label: 'Allow once' } : {}),
 			...optField('choices', choices),
+			...optField('questions', questions),
 			...optField('open', extractOpenFromActions(r.actions, reference)),
 			snoozeable: chatBacked,
 			state,
@@ -216,7 +221,12 @@ function mapWireInboxItem(raw: unknown, fallbackIso: string): CachedItem | undef
 	};
 }
 
-type CachedItem = { item: InboxItem; rawSource?: string; approval?: ToolApproval };
+type CachedItem = {
+	item: InboxItem;
+	rawSource?: string;
+	approval?: ToolApproval;
+	optionIds?: Partial<Record<'approve' | 'deny', string>>;
+};
 
 export interface HttpInboxApiOptions {
 	http: GatewayHttpTransport;
@@ -269,8 +279,10 @@ export function createHttpInboxApi({
 			onOpenInbox?.(openMailboxCoverage(result));
 			onPositions?.(readFeedPositions(result));
 			const asOf = asStr(result.as_of) ?? now();
+			// Structured ask decoding belongs to the inbox read, not the shell's first-paint closure.
+			const askDecode = await import('$lib/platform/http/ask-questions');
 			const mapped = (Array.isArray(result.items) ? result.items : [])
-				.map((entry) => mapWireInboxItem(entry, asOf))
+				.map((entry) => mapWireInboxItem(entry, asOf, askDecode))
 				.filter((x): x is CachedItem => x !== undefined);
 			const [{ error: nextSnoozedError, coverage: snoozedChatCoverage }] = await Promise.all([
 				appendSnoozedChatItems(
@@ -309,6 +321,7 @@ export function createHttpInboxApi({
 							request,
 							rawSource: cached?.rawSource,
 							choices: cached?.item.choices,
+							optionIds: cached?.optionIds,
 							newId
 						})
 					: undefined;

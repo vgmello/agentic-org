@@ -46,8 +46,9 @@ function deriveCallAction(
 		const optId = asStr(params?.option_id);
 		if (optId === 'approve') return 'approve';
 		if (optId === 'reject' || optId === 'deny') return 'deny';
-		if (kind === 'approval' || source === 'approval') return 'approve';
+		if (optId) return 'choose';
 		if (hasChoiceIds) return 'choose';
+		if (kind === 'approval' || source === 'approval') return hasBareOptions ? undefined : 'approve';
 		return hasBareOptions ? undefined : 'reply';
 	}
 	return undefined;
@@ -59,7 +60,10 @@ function deriveFallbackActions(
 	hasChoiceIds: boolean,
 	hasBareOptions: boolean
 ): InboxAction[] {
-	if (source === 'approval' || kind === 'approval') return ['approve', 'deny'];
+	if (source === 'approval' || kind === 'approval') {
+		if (hasChoiceIds) return ['choose'];
+		return hasBareOptions ? [] : ['approve', 'deny'];
+	}
 	if (source === 'mailbox') return ['reply'];
 	if (source === 'ask' || kind === 'question' || kind === 'decision') {
 		if (hasChoiceIds) return ['choose'];
@@ -72,16 +76,31 @@ function addUnique(list: InboxAction[], action: InboxAction | undefined) {
 	if (action && !list.includes(action)) list.push(action);
 }
 
+export function callOptionIds(raw: unknown): Partial<Record<'approve' | 'deny', string>> {
+	const result: Partial<Record<'approve' | 'deny', string>> = {};
+	if (!Array.isArray(raw)) return result;
+	for (const entry of raw) {
+		const r = asRec(entry);
+		if (r?.type !== 'call' || (r.op !== 'chat.answer' && r.op !== 'msg.answer')) continue;
+		const id = asStr(asRec(r.params)?.option_id);
+		if (id === 'approve') result.approve = id;
+		if (id === 'reject' || id === 'deny') result.deny = id;
+	}
+	return result;
+}
+
 export function mapActions(params: {
 	raw: unknown;
 	source: string | undefined;
 	kind: InboxKind;
 	hasChoiceIds: boolean;
 	hasBareOptions: boolean;
+	structured?: boolean;
 	dismissable: boolean;
 	state: 'open' | 'snoozed' | 'handled';
 }): InboxAction[] {
-	const { raw, source, kind, hasChoiceIds, hasBareOptions, dismissable, state } = params;
+	const { raw, source, kind, hasChoiceIds, hasBareOptions, structured, dismissable, state } =
+		params;
 	if (state === 'handled') return [];
 	const out: InboxAction[] = [];
 	const entries = Array.isArray(raw) ? raw : [];
@@ -101,7 +120,12 @@ export function mapActions(params: {
 			addUnique(out, action);
 		}
 	}
-	if (kind === 'approval' && out.includes('approve')) addUnique(out, 'deny');
 	if (dismissable) addUnique(out, 'dismiss');
+	if (structured !== undefined) {
+		const actions: InboxAction[] = [];
+		if (structured && out.some((a) => a !== 'dismiss')) actions.push('answer');
+		if (out.includes('dismiss')) actions.push('dismiss');
+		return actions;
+	}
 	return out;
 }

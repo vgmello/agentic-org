@@ -3,7 +3,8 @@ import {
 	gatewayStatusCode,
 	type GatewayReply
 } from '$lib/platform/http/gateway-errors';
-import { asBool, asNum, asRec, asStr, asStrList, type Rec } from '$lib/platform/http/decode';
+import { asNum, asRec, asStr, asStrList, type Rec } from '$lib/platform/http/decode';
+import { normalizeOptions, normalizeQuestions } from '$lib/platform/http/ask-questions';
 import { chatThreadRootId } from '$lib/proto-chat';
 import { decodeMessageAttachments } from './http-wire-attachments';
 import {
@@ -52,7 +53,6 @@ const MSG_KINDS: ReadonlySet<string> = new Set([
 	'reply'
 ]);
 const REASONS: ReadonlySet<string> = new Set(ANNOUNCEMENT_REASONS);
-const QUESTION_TYPES: ReadonlySet<string> = new Set(['choice', 'yes_no', 'free_text']);
 const CHANNEL_ACCESS: ReadonlySet<string> = new Set(['open', 'invite', 'restricted']);
 
 export const optField = <K extends string, V>(
@@ -95,45 +95,6 @@ export function unwrapChatReply(reply: GatewayReply, fallbackMessage: string): R
 		throw { source: 'api', code: 'unavailable', message: fallbackMessage } satisfies ChatRefusal;
 	}
 	return result;
-}
-
-function normalizeOptions(raw: unknown): AskOption[] | undefined {
-	if (!Array.isArray(raw)) return undefined;
-	const options: AskOption[] = [];
-	for (const entry of raw) {
-		const r = asRec(entry);
-		const id = asStr(r?.id);
-		const label = asStr(r?.label);
-		if (!id || !label) continue;
-		const description = asStr(r?.description);
-		options.push({ id, label, ...optField('description', description || undefined) });
-	}
-	return options.length ? options : undefined;
-}
-
-function normalizeQuestion(raw: unknown): AskQuestion | undefined {
-	const r = asRec(raw);
-	const id = asStr(r?.id);
-	const prompt = asStr(r?.prompt);
-	const rawType = asStr(r?.question_type);
-	if (!id || !prompt || !rawType || !QUESTION_TYPES.has(rawType)) return undefined;
-	const def = asStr(r?.default_option) || asStr(r?.default_value) || undefined;
-	return {
-		id,
-		question_type: rawType as QuestionType,
-		prompt,
-		...optField('options', normalizeOptions(r?.options)),
-		...optField('allow_multiple', asBool(r?.allow_multiple) || undefined),
-		...optField('default_option', def),
-		...optField('default_value', def),
-		...optField('optional', asBool(r?.optional) || undefined)
-	};
-}
-
-function normalizeQuestions(raw: unknown): AskQuestion[] | undefined {
-	if (!Array.isArray(raw)) return undefined;
-	const list = raw.map(normalizeQuestion).filter((q): q is AskQuestion => q !== undefined);
-	return list.length ? list : undefined;
 }
 
 function normalizeQuestionAnswers(raw: unknown): QuestionAnswer[] | undefined {
@@ -315,7 +276,7 @@ function extractCardFields(meta: Rec | undefined): Partial<ChatMessage> {
 	const reason =
 		rawReason && REASONS.has(rawReason) ? (rawReason as AnnouncementReason) : undefined;
 	return {
-		...optField('questions', normalizeQuestions(card?.questions)),
+		...optField('questions', normalizeQuestions(card?.questions, false)),
 		...optField('options', normalizeOptions(card?.options)),
 		...optField('default_option', asStr(card?.default_option) || undefined),
 		...optField('default_at', asStr(card?.default_at) || undefined),

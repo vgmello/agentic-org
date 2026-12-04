@@ -233,7 +233,8 @@ describe('Home Prototype Parity (TASK-262)', () => {
 			onCancelDeny: noop,
 			onOpenReply: noop,
 			onSubmitReply: noop,
-			onCancelReply: noop
+			onCancelReply: noop,
+			onInline: async () => {}
 		};
 
 		// Question offers Answer… button
@@ -453,13 +454,14 @@ describe('Home Prototype Parity (TASK-262)', () => {
 			onCancelDeny: noop,
 			onOpenReply: noop,
 			onSubmitReply: noop,
-			onCancelReply: noop
+			onCancelReply: noop,
+			onInline: async () => {}
 		};
 
 		const chatRender = render(SpotlightActionBar, {
 			props: { ...baseProps, decision: chatDecision }
 		});
-		expect(chatRender.body).toContain('Open in Chat');
+		expect(chatRender.body).toContain('Answer in Chat');
 		expect(chatRender.body).not.toContain('Review in Inbox');
 
 		const projRender = render(SpotlightActionBar, {

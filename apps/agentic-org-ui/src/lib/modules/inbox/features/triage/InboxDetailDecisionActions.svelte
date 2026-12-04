@@ -3,11 +3,14 @@
 	import { resolve } from '$app/paths';
 	import Ban from '@lucide/svelte/icons/ban';
 	import Check from '@lucide/svelte/icons/check';
+	import ChoiceButtons from '$lib/components/ask/ChoiceButtons.svelte';
 	import CheckCircle2 from '@lucide/svelte/icons/check-circle-2';
 	import Clock from '@lucide/svelte/icons/clock';
 	import ExternalLink from '@lucide/svelte/icons/external-link';
 	import RotateCcw from '@lucide/svelte/icons/rotate-ccw';
 	import Send from '@lucide/svelte/icons/send';
+	import QuestionForm from '$lib/components/ask/QuestionForm.svelte';
+	import type { InboxRequest } from '../../types';
 	import { isDenyAction } from '../../spotlight';
 	import InboxDetailDenyGuard from './InboxDetailDenyGuard.svelte';
 	import InboxDetailRecommendation from './InboxDetailRecommendation.svelte';
@@ -34,8 +37,7 @@
 		onSecondaryAction,
 		onArmDeny,
 		onCancelDeny,
-		onChoose,
-		onReply,
+		onInboxRequest,
 		onDefer,
 		onOpenCustomSnooze,
 		onUnsnooze
@@ -58,8 +60,7 @@
 		onSecondaryAction: (item: TriageItem) => void;
 		onArmDeny: (id: string) => void;
 		onCancelDeny: () => void;
-		onChoose: (item: TriageItem, choiceId: string, choiceLabel: string) => void;
-		onReply: (item: TriageItem, text: string) => void;
+		onInboxRequest: (item: TriageItem, request: InboxRequest) => void;
 		onDefer: (item: TriageItem, untilIso: string, note?: string) => void;
 		onOpenCustomSnooze: (item: TriageItem, from: HTMLElement | null) => void;
 		onUnsnooze: (item: TriageItem) => void;
@@ -68,22 +69,18 @@
 	let denyBtnEl = $state<HTMLButtonElement | null>(null);
 
 	const openParts = $derived(item.openHref ? splitHref(item.openHref) : undefined);
+	const inboxActions = $derived(item.state === 'open' ? item.inboxItem?.actions : undefined);
+	const questions = $derived(
+		inboxActions?.includes('answer') ? item.inboxItem?.questions : undefined
+	);
+	const canDismiss = $derived(inboxActions?.includes('dismiss'));
 	const hasChoices = $derived(
-		Boolean(
-			item.state === 'open' &&
-			item.inboxItem?.actions.includes('choose') &&
-			item.inboxItem.choices &&
-			item.inboxItem.choices.length > 0
-		)
+		!!(inboxActions?.includes('choose') && item.inboxItem?.choices?.length)
 	);
-	const hasReply = $derived(
-		Boolean(item.state === 'open' && item.inboxItem?.actions.includes('reply'))
-	);
+	const hasReply = $derived(inboxActions?.includes('reply'));
 	const canDeny = $derived(
-		Boolean(
-			item.state === 'open' &&
-			(item.inboxItem?.actions.includes('deny') || isDenyAction(item.decision?.secondaryAction))
-		)
+		item.state === 'open' &&
+			(!!inboxActions?.includes('deny') || isDenyAction(item.decision?.secondaryAction))
 	);
 	const isOpenOnly = $derived(
 		Boolean(
@@ -91,6 +88,7 @@
 			item.sourceKind === 'inbox' &&
 			!hasChoices &&
 			!hasReply &&
+			!questions &&
 			!canDeny &&
 			item.decision?.primaryAction.kind === 'open_inbox'
 		)
@@ -100,8 +98,10 @@
 			item.state === 'open' &&
 			!hasChoices &&
 			!hasReply &&
+			!questions &&
 			item.decision &&
-			item.decision.primaryAction.kind !== 'open_inbox'
+			item.decision.primaryAction.kind !== 'open_inbox' &&
+			item.decision.primaryAction.kind !== 'dismiss_inbox'
 		)
 	);
 	const isExplicitApprove = $derived(
@@ -140,7 +140,7 @@
 	function handleReplySubmit(event: SubmitEvent) {
 		event.preventDefault();
 		if (!replyText.trim() || controlsDisabled) return;
-		onReply(item, replyText.trim());
+		onInboxRequest(item, { type: 'reply', text: replyText.trim() });
 	}
 </script>
 
@@ -222,7 +222,14 @@
 				{nowMs}
 			/>
 		{:else}
-			{#if hasReply}
+			{#if questions}
+				<QuestionForm
+					askId={item.id}
+					{questions}
+					disabled={controlsDisabled}
+					onsubmit={(answers) => onInboxRequest(item, { type: 'answer', answers })}
+				/>
+			{:else if hasReply}
 				<form class="flex w-full flex-col gap-2.5" onsubmit={handleReplySubmit}>
 					<label class="sr-only" for="triage-reply-{item.id}">Reply to {item.actorName}</label>
 					<div class="flex flex-wrap items-center gap-2">
@@ -255,31 +262,11 @@
 			<div class="flex w-full flex-wrap items-center justify-between gap-3">
 				<div class="flex flex-wrap items-center gap-2">
 					{#if hasChoices && item.inboxItem?.choices}
-						{#each item.inboxItem.choices as choice, idx (choice.id)}
-							{#if idx === 0}
-								<button
-									type="button"
-									disabled={controlsDisabled}
-									onclick={() => onChoose(item, choice.id, choice.label)}
-									class="exec-cta min-w-9 disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-60 {btnTouch}"
-								>
-									<span class="exec-cta-fill" aria-hidden="true"></span>
-									<span class="exec-cta-inner">
-										<Check class="size-4" aria-hidden="true" />
-										<span>{isBusy ? 'Recording…' : choice.label}</span>
-									</span>
-								</button>
-							{:else}
-								<button
-									type="button"
-									disabled={controlsDisabled}
-									onclick={() => onChoose(item, choice.id, choice.label)}
-									class="triage-secondary-btn inline-flex min-h-9 min-w-9 items-center justify-center gap-1.5 px-3.5 text-xs font-semibold disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-60 {btnTouch}"
-								>
-									<span>{choice.label}</span>
-								</button>
-							{/if}
-						{/each}
+						<ChoiceButtons
+							choices={item.inboxItem.choices}
+							disabled={controlsDisabled}
+							onchoose={(choice) => onInboxRequest(item, { type: 'choose', choice })}
+						/>
 					{:else if canPrimaryAction && item.decision}
 						<button
 							type="button"
@@ -306,6 +293,15 @@
 						</a>
 					{/if}
 
+					{#if canDismiss}
+						<button
+							type="button"
+							disabled={controlsDisabled}
+							onclick={() => onInboxRequest(item, { type: 'dismiss' })}
+							class="triage-secondary-btn inline-flex min-h-9 min-w-9 items-center justify-center px-3.5 text-xs font-semibold disabled:opacity-60 {btnTouch}"
+							>Dismiss</button
+						>
+					{/if}
 					{#if canDeny && !isDenying}
 						<button
 							bind:this={denyBtnEl}

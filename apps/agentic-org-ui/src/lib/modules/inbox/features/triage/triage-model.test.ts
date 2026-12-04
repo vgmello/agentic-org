@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { render } from 'svelte/server';
+import InboxDetailDecisionActions from './InboxDetailDecisionActions.svelte';
 import type { OrgSnapshot, WorkItemSummary } from '$lib/proto';
 import type { InboxItem } from '../../types';
 import {
@@ -220,6 +222,72 @@ describe('highlightSegments', () => {
 });
 
 describe('triage model derivation, filtering, grouping and neighbour selection', () => {
+	it('renders structured approval questions and Dismiss together after the reply cutoff', () => {
+		const [item] = deriveTriageItems(
+			[],
+			SNAPSHOT,
+			'owner',
+			[
+				{
+					...INBOX_ITEMS[0],
+					title: 'Choose deployment scope',
+					actions: ['answer', 'dismiss'],
+					questions: [
+						{
+							id: 'scope',
+							question_type: 'choice',
+							prompt: 'Which scope?',
+							options: [
+								{ id: 'staging', label: 'Staging' },
+								{ id: 'production', label: 'Production' }
+							]
+						},
+						{ id: 'reason', question_type: 'free_text', prompt: 'Why?' }
+					],
+					expires_at: minsAgo(60),
+					snoozeable: false
+				}
+			],
+			NOW
+		);
+		const noop = () => {};
+		const { body } = render(InboxDetailDecisionActions, {
+			props: {
+				item,
+				isBusy: false,
+				controlsDisabled: false,
+				shortcutsEnabled: false,
+				isDenying: false,
+				declineReason: '',
+				replyText: '',
+				zone: 'UTC',
+				nowMs: NOW,
+				isAskReplyCutoff: true,
+				onDeclineReasonChange: noop,
+				onReplyTextChange: noop,
+				onPrimaryAction: noop,
+				onSecondaryAction: noop,
+				onArmDeny: noop,
+				onCancelDeny: noop,
+				onInboxRequest: noop,
+				onDefer: noop,
+				onOpenCustomSnooze: noop,
+				onUnsnooze: noop
+			}
+		});
+		expect(body).toContain('Which scope?');
+		expect(body).toContain('Production');
+		expect(body).toContain('Why?');
+		expect(body).toContain('Send answers');
+		expect(body).toContain('>Dismiss</button>');
+		expect(body).not.toContain('>Approve</span>');
+	});
+	it('presents decision defaults neutrally using the human-readable choice label', () => {
+		const decision = { ...INBOX_ITEMS[1], recommendation: 'timed' };
+		const [triage] = deriveTriageItems([], SNAPSHOT, 'owner', [decision], NOW);
+		expect(triage.recommendation).toBe('Use timed access');
+		expect(triage.recommendationTone).toBe('neutral');
+	});
 	const allItems = deriveTriageItems(WORK_ITEMS, SNAPSHOT, 'owner', INBOX_ITEMS, NOW);
 
 	it('derives both open inbox/work decisions and handled inbox items with enriched metadata', () => {

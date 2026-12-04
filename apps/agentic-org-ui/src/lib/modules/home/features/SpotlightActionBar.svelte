@@ -12,6 +12,9 @@
 	import type { SpotlightReceipt } from './spotlight-controller.svelte';
 	import SpotlightDenyGuard from './SpotlightDenyGuard.svelte';
 	import SpotlightReplyBox from './SpotlightReplyBox.svelte';
+	import QuestionForm from '$lib/components/ask/QuestionForm.svelte';
+	import ChoiceButtons from '$lib/components/ask/ChoiceButtons.svelte';
+	import type { InboxRequest } from '$lib/modules/inbox/types';
 
 	interface Props {
 		decision: SpotlightDecision;
@@ -33,6 +36,7 @@
 		onOpenReply: () => void;
 		onSubmitReply: () => void;
 		onCancelReply: () => void;
+		onInline: (request: InboxRequest) => Promise<void>;
 	}
 
 	let {
@@ -54,13 +58,20 @@
 		onCancelDeny,
 		onOpenReply,
 		onSubmitReply,
-		onCancelReply
+		onCancelReply,
+		onInline
 	}: Props = $props();
 
 	const canReplyInline = $derived(
 		decision.category === 'question' &&
 			decision.sourceKind === 'inbox' &&
 			Boolean(decision.inboxItem?.actions.includes('reply'))
+	);
+	const choices = $derived(
+		decision.inboxItem?.actions.includes('choose') ? decision.inboxItem.choices : undefined
+	);
+	const questions = $derived(
+		decision.inboxItem?.actions.includes('answer') ? decision.inboxItem.questions : undefined
 	);
 	const hasInlinePrimaryChoice = $derived(
 		decision.primaryAction.kind !== 'open_inbox' &&
@@ -76,7 +87,7 @@
 		decision.detailHref.startsWith('/inbox')
 			? 'Review in Inbox'
 			: decision.detailHref.startsWith('/chat')
-				? 'Open in Chat'
+				? 'Answer in Chat'
 				: 'Review details'
 	);
 	const routeReason = $derived(
@@ -122,6 +133,21 @@
 			bind:replyText
 			onSubmit={onSubmitReply}
 			onCancel={onCancelReply}
+		/>
+	{:else if questions?.length}
+		<div class="w-full">
+			<QuestionForm
+				askId={decision.id}
+				{questions}
+				disabled={busy}
+				onsubmit={(answers) => onInline({ type: 'answer', answers })}
+			/>
+		</div>
+	{:else if choices?.length}
+		<ChoiceButtons
+			{choices}
+			disabled={busy}
+			onchoose={(choice) => onInline({ type: 'choose', choice })}
 		/>
 	{:else if isConsequentialRoute}
 		<div class="flex flex-1 flex-wrap items-center gap-3">
