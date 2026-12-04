@@ -350,20 +350,27 @@ impl SessionManager {
         }
         let planned = self.plan_session_launch(employee, params, opts)?;
         let objective = prepend_fallback_notice(planned.fallback_notice.as_deref(), objective);
-        let delivery = carryover.and_then(|(record, digest, done)| {
-            Self::carryover_delivery(
+        let (delivery, objective, attachment_ids) = match carryover {
+            Some((record, digest, done)) => match Self::carryover_delivery(
                 record,
-                digest,
+                digest.clone(),
                 done,
                 &objective,
+                &attachment_ids,
+                planned.task_ref.as_deref(),
                 planned.runtime.max_opening_bytes(),
-            )
-        });
-        // The last carry-over part carries the objective.
-        let objective = if delivery.is_some() {
-            String::new()
-        } else {
-            objective
+            ) {
+                // Launch objective, attachments and task_ref are folded onto the last part.
+                Some((delivery, true)) => (Some(delivery), String::new(), Vec::new()),
+                // Launch turn did not fit on the last part (or was empty); queue it after carryover.
+                Some((delivery, false)) => (Some(delivery), objective, attachment_ids),
+                // Progress was already exhausted; clear the record so it is never stuck on disk.
+                None => {
+                    self.store.clear_delivered_carryover(emp_id, &digest);
+                    (None, objective, attachment_ids)
+                }
+            },
+            None => (None, objective, attachment_ids),
         };
         let mut prepared = self.issue_and_spawn_launch(objective, attachment_ids, planned)?;
         // The pump records each part once fully written to the runtime and deletes the record

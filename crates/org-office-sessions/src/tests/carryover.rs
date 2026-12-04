@@ -527,3 +527,361 @@ done
     assert!(sent[0].contains("b-turn-04") && !sent.concat().contains("b-turn-03"));
     assert!(sent.last().unwrap().contains("after-restart"));
 }
+
+#[test]
+fn carryover_delivery_sizes_parts_without_objective_and_clears_exhausted_progress() {
+    use org_agent_runtime::AgentRuntime as _;
+
+    let agy_limit = org_agent_runtime_acp::AgyRuntime::new()
+        .max_opening_bytes()
+        .unwrap();
+    let mut doc = String::from("### summary\nsizing-summary");
+    for i in 0..12 {
+        doc.push_str(&format!(
+            "\n\n### user\nsizing-turn-{i:02} {}",
+            "z".repeat(50 * 1024)
+        ));
+    }
+    let make_record = |document: String| crate::recovery::CarryoverRecord {
+        version: 1,
+        employee_id: "emp-1".into(),
+        imported_by_name: "Owner".into(),
+        imported_by_handle: None,
+        imported_by_relation: "owner".into(),
+        imported_at: "2026-12-03T00:00:00Z".into(),
+        document,
+    };
+
+    // An objective larger than max_opening_bytes must never saturate part size to 0/4 bytes;
+    // carryover parts stay bounded by frame overhead and the launch turn is left to queue next.
+    let huge_objective = "O".repeat(agy_limit + 16 * 1024);
+    let atts = vec!["att-huge".to_owned()];
+    let (delivery, folded) = SessionManager::carryover_delivery(
+        make_record(doc.clone()),
+        crate::sha256_hex(doc.as_bytes()),
+        crate::recovery::CarryoverProgress::default(),
+        &huge_objective,
+        &atts,
+        Some("T-HUGE"),
+        Some(agy_limit),
+    )
+    .expect("carryover parts planned");
+    assert!(!folded, "oversized objective must queue after carryover");
+    assert!(
+        (5..=10).contains(&delivery.parts.len()),
+        "expected ~6 parts, got {}",
+        delivery.parts.len()
+    );
+    for (idx, part) in delivery.parts.iter().enumerate() {
+        assert!(
+            part.text.len() <= agy_limit,
+            "part {idx} exceeded limit: {} > {agy_limit}",
+            part.text.len()
+        );
+        assert!(part.objective.is_empty());
+        assert!(part.attachment_ids.is_empty());
+        assert_eq!(part.task_id, None);
+    }
+
+    // A small objective + attachments + task_ref folds cleanly onto the last part only.
+    let (delivery, folded) = SessionManager::carryover_delivery(
+        make_record(doc.clone()),
+        crate::sha256_hex(doc.as_bytes()),
+        crate::recovery::CarryoverProgress::default(),
+        "small-objective",
+        &atts,
+        Some("T-SMALL"),
+        Some(agy_limit),
+    )
+    .expect("carryover parts planned");
+    assert!(folded, "small launch turn should fold onto last part");
+    let last_idx = delivery.parts.len() - 1;
+    for (idx, part) in delivery.parts.iter().enumerate() {
+        assert!(part.text.len() <= agy_limit);
+        if idx < last_idx {
+            assert!(part.objective.is_empty());
+            assert!(part.attachment_ids.is_empty());
+            assert_eq!(part.task_id, None);
+        } else {
+            assert!(part.text.contains("small-objective"));
+            assert_eq!(part.objective, "small-objective");
+            assert_eq!(part.attachment_ids, atts);
+            assert_eq!(part.task_id.as_deref(), Some("T-SMALL"));
+        }
+    }
+
+    // Exhausted progress (bytes == document.len()) returns None and clears carryover on disk.
+    let exhausted = crate::recovery::CarryoverProgress {
+        parts: 6,
+        bytes: doc.len() as u64,
+    };
+    assert!(SessionManager::carryover_delivery(
+        make_record(doc.clone()),
+        crate::sha256_hex(doc.as_bytes()),
+        exhausted,
+        "after-done",
+        &[],
+        None,
+        Some(agy_limit),
+    )
+    .is_none());
+
+    let dir = tempfile::tempdir().unwrap();
+    let store = crate::recovery::SessionStore::new(dir.path(), "office-1");
+    let rec = make_record(doc.clone());
+    let digest = crate::sha256_hex(doc.as_bytes());
+    store.write_carryover(&rec).unwrap();
+    store.advance_carryover("emp-1", &digest, exhausted);
+    assert!(store.pending_carryover("emp-1").unwrap().is_none());
+    assert!(!store.has_carryover("emp-1"));
+    assert!(!store.carryover_path("emp-1").unwrap().exists());
+}
+
+struct RecordingAttachmentResolver {
+    resolved: Arc<std::sync::Mutex<Vec<String>>>,
+}
+
+impl crate::turn_attachments::TurnAttachmentResolver for RecordingAttachmentResolver {
+    fn resolve_for_turn(
+        &self,
+        _employee_id: &str,
+        _delivery_scope: &crate::turn_attachments::TurnDeliveryScope,
+        attachment_id: &str,
+        _remaining_staging_budget: u64,
+    ) -> Result<
+        Result<crate::turn_attachments::TurnDeliveryAttachment, ApiError>,
+        crate::turn_attachments::TurnAttachmentResolveError,
+    > {
+        self.resolved.lock().unwrap().push(attachment_id.to_owned());
+        Ok(Ok(
+            crate::turn_attachments::TurnDeliveryAttachment::Document {
+                record: crate::turn_attachments::TurnAttachmentMeta {
+                    id: attachment_id.to_owned(),
+                    filename: format!("{attachment_id}.txt"),
+                    title: "Carryover attachment".to_owned(),
+                    mime_type: "text/plain".to_owned(),
+                    byte_count: 28,
+                    description: None,
+                    page_count: None,
+                },
+                bytes: Some(b"carryover attachment payload".to_vec()),
+            },
+        ))
+    }
+}
+
+#[test]
+fn carryover_launch_preserves_attachments_and_task_ref_folded_and_queued() {
+    use org_agent_runtime::AgentRuntime as _;
+    use org_proto::tasks::TaskRunState;
+
+    let agy_limit = org_agent_runtime_acp::AgyRuntime::new()
+        .max_opening_bytes()
+        .unwrap();
+    let log = tempfile::tempdir().unwrap();
+    let received = log.path().join("turns");
+    let gate = log.path().join("gate");
+    // Logs each input line; pauses on `gate` when a turn carries `T-HOLD` so the test can
+    // observe `st.serving_task` while the turn is running.
+    let script = format!(
+        r#"#!/bin/sh
+read init_line
+echo '{{"type":"control_response","response":{{"subtype":"success","request_id":"host-1","response":{{"agents":["ada-carry"],"current_permission_mode":"default","pid":1234,"version":"2.1.311"}}}}}}'
+while IFS= read -r line; do
+  printf '%s\n' "$line" >> '{0}'
+  case "$line" in
+    *T-HOLD*)
+      while [ ! -f '{1}' ]; do
+        sleep 0.02
+      done
+      ;;
+  esac
+  echo '{{"type":"system","subtype":"init","session_id":"00000000-0000-0000-0000-000000000002","permissionMode":"default"}}'
+  echo '{{"type":"result","subtype":"success","is_error":false,"result":"OK"}}'
+done
+"#,
+        received.display(),
+        gate.display()
+    );
+
+    let _ = org_platform::process::harden_self();
+    let office: Arc<Office> = Arc::new(Office::for_test(TestOffice::default()));
+    let owner = office.owner_member_id().to_owned();
+    let root_team = office.org_snapshot().unwrap().teams[0].id.clone();
+    let (agent, _conn) = hire_agent_with_runtime(
+        &office,
+        &owner,
+        &root_team,
+        "anthropic",
+        "claude",
+        "ada-carry",
+        "claude-sonnet-4-6",
+    );
+    let bin_dir = tempfile::tempdir().unwrap();
+    let fake_claude = write_fake_cli(bin_dir.path(), "claude", &script);
+    let mut registry = RuntimeRegistry::production();
+    let claude = org_agent_runtime_claude::ClaudeRuntime::new();
+    registry.register(Arc::new(Limited(claude, agy_limit)), Some(fake_claude));
+    let sock_dir = tempfile::tempdir().unwrap();
+    let mut cfg = SessionManagerConfig::production(sock_dir.path().join("office.sock"));
+    cfg.runtimes = registry;
+    cfg.helper_dir = Some(bin_dir.path().to_path_buf());
+    let resolved_ids = Arc::new(std::sync::Mutex::new(Vec::new()));
+    cfg.attachment_resolver = Some(Arc::new(RecordingAttachmentResolver {
+        resolved: Arc::clone(&resolved_ids),
+    }));
+    let manager = Arc::new(SessionManager::new(Arc::clone(&office), cfg));
+    SessionManager::attach_self(&manager);
+
+    let make_record = |document: String| crate::recovery::CarryoverRecord {
+        version: 1,
+        employee_id: agent.clone(),
+        imported_by_name: "Owner".into(),
+        imported_by_handle: None,
+        imported_by_relation: "owner".into(),
+        imported_at: "2026-12-03T00:00:00Z".into(),
+        document,
+    };
+
+    // Case 1: Fits on the last CarryoverPart — single turn carries carryover + objective +
+    // attachment manifest, no detached empty-text turn, and serving_task reports Running.
+    manager
+        .store()
+        .write_carryover(&make_record("### summary\nsmall-carryover".into()))
+        .unwrap();
+    assert_eq!(
+        manager.enqueue_wake(
+            &agent,
+            crate::wake::PendingWakeItem {
+                item_id: "wake-folded".into(),
+                kind: crate::wake::WakeKind::TaskAssignment,
+                sender_id: owner.clone(),
+                sender_name: "Owner".into(),
+                sender_handle: None,
+                sender_relation: None,
+                sender_is_person: true,
+                conversation_id: None,
+                source_id: "T-HOLD-1".into(),
+                summary: "work-with-attachment-folded".into(),
+                attachment_ids: vec!["att-folded".into()],
+                enqueued_at_ms: crate::credentials::now_ms(),
+                session_affinity: None,
+                model_override: None,
+                effort_override: None,
+            },
+        ),
+        crate::wake::WakeOutcome::Started
+    );
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !fs::read_to_string(&received).is_ok_and(|t| t.contains("work-with-attachment-folded")) {
+        assert!(Instant::now() < deadline, "folded turn never arrived");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let task_run = manager
+        .task_run(&owner, &agent, "T-HOLD-1")
+        .expect("task_run active during folded carryover turn");
+    assert_eq!(task_run.state, TaskRunState::Running);
+    fs::write(&gate, "go").unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while manager
+        .inspect_session(&owner, Some(&agent))
+        .ok()
+        .is_none_or(|r| r.session.state != SessionState::Idle)
+    {
+        assert!(Instant::now() < deadline, "session never settled idle");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let sent: Vec<String> = fs::read_to_string(&received)
+        .unwrap()
+        .lines()
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(
+        sent.len(),
+        1,
+        "folded attachment must not enqueue a separate empty-text turn"
+    );
+    assert!(sent[0].contains("small-carryover"));
+    assert!(sent[0].contains("work-with-attachment-folded"));
+    assert!(sent[0].contains("att-folded.txt"));
+    assert_eq!(*resolved_ids.lock().unwrap(), vec!["att-folded".to_owned()]);
+    let _ = manager.stop_session(&agent, "case-2");
+    let _ = fs::remove_file(&received);
+    let _ = fs::remove_file(&gate);
+    resolved_ids.lock().unwrap().clear();
+
+    // Case 2: Last carryover part (~126 KiB) + capped wake body (~2 KiB) and framing > agy_limit (128 KiB) —
+    // carryover arrives first, then the launch turn arrives next with attachment + serving_task.
+    let big_doc = format!("### summary\nbig-carryover {}", "c".repeat(126 * 1024));
+    let big_summary = format!(
+        "work-queued-next {}",
+        "q".repeat(crate::wake::MAX_WAKE_ITEM_BODY_BYTES)
+    );
+    manager
+        .store()
+        .write_carryover(&make_record(big_doc))
+        .unwrap();
+    assert_eq!(
+        manager.enqueue_wake(
+            &agent,
+            crate::wake::PendingWakeItem {
+                item_id: "wake-queued".into(),
+                kind: crate::wake::WakeKind::TaskAssignment,
+                sender_id: owner.clone(),
+                sender_name: "Owner".into(),
+                sender_handle: None,
+                sender_relation: None,
+                sender_is_person: true,
+                conversation_id: None,
+                source_id: "T-HOLD-2".into(),
+                summary: big_summary,
+                attachment_ids: vec!["att-queued".into()],
+                enqueued_at_ms: crate::credentials::now_ms(),
+                session_affinity: None,
+                model_override: None,
+                effort_override: None,
+            },
+        ),
+        crate::wake::WakeOutcome::Started
+    );
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !fs::read_to_string(&received).is_ok_and(|t| t.contains("work-queued-next")) {
+        assert!(
+            Instant::now() < deadline,
+            "queued follow-up turn never arrived"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let task_run = manager
+        .task_run(&owner, &agent, "T-HOLD-2")
+        .expect("task_run active during queued follow-up turn");
+    assert_eq!(task_run.state, TaskRunState::Running);
+    fs::write(&gate, "go").unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while manager
+        .inspect_session(&owner, Some(&agent))
+        .ok()
+        .is_none_or(|r| r.session.state != SessionState::Idle)
+    {
+        assert!(Instant::now() < deadline, "session never settled idle");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let sent: Vec<String> = fs::read_to_string(&received)
+        .unwrap()
+        .lines()
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(
+        sent.len(),
+        2,
+        "expected 1 carryover part + 1 queued launch turn"
+    );
+    assert!(sent[0].contains("big-carryover"));
+    assert!(!sent[0].contains("work-queued-next"));
+    assert!(!sent[0].contains("att-queued.txt"));
+    assert!(sent[1].contains("work-queued-next"));
+    assert!(sent[1].contains("att-queued.txt"));
+    assert_eq!(*resolved_ids.lock().unwrap(), vec!["att-queued".to_owned()]);
+    assert!(!manager.store().has_carryover(&agent));
+    manager.shutdown("done");
+}

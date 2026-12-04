@@ -219,15 +219,25 @@ impl SessionManager {
     }
 
     /// The opening turns of a session that carries `record`, resuming after `done`: the rest of
-    /// the document in parts that each fit the runtime's opening limit, in order, the last one
-    /// followed by `objective` (`TASK-391.1`). `None` when nothing is left to send.
-    pub(super) fn carryover_delivery(
+    /// the document in parts that each fit the runtime's opening limit, in order (`TASK-391.1`).
+    ///
+    /// Parts are sized from the carry-over frame overhead only (never subtracting `objective.len()`).
+    /// When the launch turn (`objective`, `attachment_ids`, `task_ref`) fits on the last part
+    /// within `max_opening_bytes`, it is folded onto that part and the returned `bool` is `true`;
+    /// otherwise the caller keeps `objective` and `attachment_ids` to queue as the next turn.
+    /// Returns `None` when nothing is left to send.
+    pub(crate) fn carryover_delivery(
         record: CarryoverRecord,
         digest: String,
         done: CarryoverProgress,
         objective: &str,
+        attachment_ids: &[String],
+        task_ref: Option<&str>,
         max_opening_bytes: Option<usize>,
-    ) -> Option<CarryoverDelivery> {
+    ) -> Option<(CarryoverDelivery, bool)> {
+        if record.document.is_empty() || done.bytes == record.document.len() as u64 {
+            return None;
+        }
         let sender = TurnSender {
             name: record.imported_by_name,
             handle: record.imported_by_handle,
@@ -244,42 +254,75 @@ impl SessionManager {
         // A progress that does not fit this document resends it whole rather than skip any.
         let start = usize::try_from(done.bytes)
             .ok()
-            .filter(|&at| record.document.is_char_boundary(at))
+            .filter(|&at| at < record.document.len() && record.document.is_char_boundary(at))
             .unwrap_or(0);
         let done = if start == 0 {
             CarryoverProgress::default()
         } else {
             done
         };
-        // The frame around a part (with room for long part numbers), the objective and a
-        // notice the launch may still prepend.
-        let overhead = compose("", u32::MAX, u32::MAX).len() + objective.len() + 2 + 1024;
-        let max = max_opening_bytes.map_or(usize::MAX, |max| max.saturating_sub(overhead));
+        // Size parts from the carry-over frame overhead only (with room for long part numbers and
+        // framing), never subtracting `objective.len()`.
+        let frame_overhead = compose("", u32::MAX, u32::MAX)
+            .len()
+            .max(compose("", u32::MAX - 1, u32::MAX).len())
+            + 1024;
+        let max = max_opening_bytes.map_or(usize::MAX, |max| max.saturating_sub(frame_overhead));
         let pieces = split_document(&record.document[start..], max);
-        let parts = done.parts + pieces.len() as u32;
+        if pieces.is_empty() {
+            return None;
+        }
+        let total_parts = done.parts + pieces.len() as u32;
         let mut bytes = done.bytes;
+        let has_launch_turn = !objective.is_empty() || !attachment_ids.is_empty();
+        let mut folded_launch_turn = false;
         let parts = pieces
             .into_iter()
             .zip(done.parts + 1..)
             .map(|(piece, part)| {
                 bytes += piece.len() as u64;
-                let last = part == parts;
-                let text = compose(piece, part, parts);
-                let (text, objective) = match last {
-                    true if !objective.is_empty() => {
-                        (format!("{text}\n\n{objective}"), objective.to_owned())
+                let last = part == total_parts;
+                let base_text = compose(piece, part, total_parts);
+                let fits_launch = last
+                    && has_launch_turn
+                    && max_opening_bytes.is_none_or(|limit| {
+                        let sep_and_obj = if objective.is_empty() {
+                            0
+                        } else {
+                            2 + objective.len()
+                        };
+                        base_text.len().saturating_add(sep_and_obj) <= limit
+                    });
+                if fits_launch {
+                    folded_launch_turn = true;
+                    let text = if objective.is_empty() {
+                        base_text
+                    } else {
+                        format!("{base_text}\n\n{objective}")
+                    };
+                    CarryoverPart {
+                        text,
+                        objective: objective.to_owned(),
+                        attachment_ids: attachment_ids.to_vec(),
+                        task_id: task_ref.map(str::to_owned),
+                        progress: CarryoverProgress { parts: part, bytes },
+                        last,
                     }
-                    _ => (text, String::new()),
-                };
-                CarryoverPart {
-                    text,
-                    objective,
-                    progress: CarryoverProgress { parts: part, bytes },
-                    last,
+                } else {
+                    CarryoverPart {
+                        text: base_text,
+                        objective: String::new(),
+                        attachment_ids: Vec::new(),
+                        task_id: (last && !has_launch_turn)
+                            .then(|| task_ref.map(str::to_owned))
+                            .flatten(),
+                        progress: CarryoverProgress { parts: part, bytes },
+                        last,
+                    }
                 }
             })
             .collect::<std::collections::VecDeque<_>>();
-        (!parts.is_empty()).then_some(CarryoverDelivery { digest, parts })
+        Some((CarryoverDelivery { digest, parts }, folded_launch_turn))
     }
 
     fn turn_in_progress(&self, emp_id: &str) -> bool {

@@ -331,9 +331,20 @@ pub(super) fn handle_event(
             // A conversation that cannot be resumed is retried once as a fresh session with the
             // same input: the relaunch never resumes, its saved ID was consumed (`TASK-333.35`).
             if matches!(reason, org_agent_runtime::StartFailure::ResumeFailed { .. }) {
+                let (mut objective, mut attachment_ids) =
+                    loop_state.take_carryover_launch_payload(&mut state);
                 let turns = loop_state.take_queued_turns();
                 state.dequeue_turns(turns.len());
-                let (objective, attachment_ids) = merge_queued_turns(turns);
+                let (queued_text, queued_atts) = merge_queued_turns(turns);
+                if !queued_text.is_empty() {
+                    if objective.is_empty() {
+                        objective = queued_text;
+                    } else {
+                        objective = format!("{objective}\n\n{queued_text}");
+                    }
+                }
+                attachment_ids.extend(queued_atts);
+                let attachment_ids = dedup_attachment_ids(attachment_ids);
                 loop_state.failover_pending = Some(super::build_stale_failover_request(
                     ctx,
                     objective,
@@ -614,6 +625,15 @@ pub(super) fn evaluate_turn_failover(
     }
     let mut objective = loop_state.current_objective.clone();
     let mut attachment_ids = loop_state.current_attachment_ids.clone();
+    let (carryover_obj, carryover_atts) = loop_state.take_carryover_launch_payload(state);
+    if !carryover_obj.is_empty() {
+        if objective.is_empty() {
+            objective = carryover_obj;
+        } else {
+            objective = format!("{objective}\n\n{carryover_obj}");
+        }
+    }
+    attachment_ids.extend(carryover_atts);
     if loop_state.has_queued_turns() {
         let queued = loop_state.take_queued_turns();
         state.dequeue_turns(queued.len());

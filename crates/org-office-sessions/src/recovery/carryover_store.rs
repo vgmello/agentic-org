@@ -111,6 +111,14 @@ impl SessionStore {
             Some((known, Delivered::Upto(progress))) if *known == digest => *progress,
             _ => self.read_progress(employee_id, &digest),
         };
+        if record.document.is_empty() || progress.bytes == record.document.len() as u64 {
+            if self.remove_carryover(employee_id).is_ok() {
+                delivered.remove(employee_id);
+            } else {
+                delivered.insert(employee_id.to_owned(), (digest, Delivered::All));
+            }
+            return Ok(None);
+        }
         Ok(Some((record, digest, progress)))
     }
 

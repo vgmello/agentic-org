@@ -405,9 +405,14 @@ pub struct CarryoverDelivery {
 pub struct CarryoverPart {
     /// The whole turn input.
     pub text: String,
-    /// The objective this turn carries for replay and failover: the launch's on the last part,
-    /// none on the others, so the document itself is never replayed.
+    /// The objective this turn carries for replay and failover: the launch's on the last part
+    /// when it fits, none on the others, so the document itself is never replayed.
     pub objective: String,
+    /// Lightweight bound attachment IDs carried with the launch objective when folded onto this
+    /// part (`TASK-391.1`).
+    pub attachment_ids: Vec<String>,
+    /// The task key this turn serves when the launch turn is folded onto this part.
+    pub task_id: Option<String>,
     /// The record's progress once this part is written.
     pub progress: crate::recovery::CarryoverProgress,
     pub last: bool,
@@ -532,6 +537,22 @@ impl PumpLoopState {
     /// Whether any turn waits to run (a steer the runtime was not ready for included).
     fn has_queued_turns(&self) -> bool {
         !self.pending_turns.is_empty() || self.pending_steer.is_some()
+    }
+
+    /// Drains any remaining carry-over parts, lowers `state.queued_turns` by their count, and
+    /// returns the launch `(objective, attachment_ids)` folded onto the last part (if any).
+    fn take_carryover_launch_payload(
+        &mut self,
+        state: &mut SessionRuntimeState,
+    ) -> (String, Vec<String>) {
+        let Some(mut carryover) = self.carryover.take() else {
+            return (String::new(), Vec::new());
+        };
+        state.dequeue_turns(carryover.parts.len());
+        match carryover.parts.pop_back() {
+            Some(last) => (last.objective, last.attachment_ids),
+            None => (String::new(), Vec::new()),
+        }
     }
 
     /// Takes every turn waiting to run, steers first: each is one of

@@ -107,6 +107,8 @@ fn run_big_turn(dir: &Path, script: &str, carryover: bool, during: impl FnOnce()
         parts: [super::CarryoverPart {
             text: "x".repeat(LINE_TEXT_BYTES),
             objective: String::new(),
+            attachment_ids: Vec::new(),
+            task_id: None,
             progress: Default::default(),
             last: true,
         }]
