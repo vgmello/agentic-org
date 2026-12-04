@@ -799,17 +799,23 @@ fn shorthands_read_the_same_in_help_and_schema() {
 
 #[test]
 fn task_inspect_json_spellings_send_identical_requests_and_print_identical_envelopes() {
-    let example = crate::registry::runtime_table()
-        .find("task", "inspect")
-        .unwrap()
-        .example
-        .output;
+    let reply = json!({
+        "task": {
+            "id": "0193a5c0-0000-7000-8000-000000000100", "office_code": "A", "number": 1,
+            "key": "T-A1", "revision": 1, "type": "task", "title": "Test", "status": "todo",
+            "team_id": "0193a5c0-0000-7000-8000-000000000010", "body_markdown": "",
+            "priority": "normal", "created_by_kind": "employee", "updated_by_kind": "employee",
+            "labels": [], "reference_files": [], "modified_files": [], "depends_on": [],
+            "dependents": [], "checklist_total": 0, "checklist_done": 0, "comment_count": 0, "watcher_count": 0
+        },
+        "checklist": [], "comments": [], "attachments": [], "watchers": [], "history": [],
+        "depends_on_tasks": [], "dependent_tasks": []
+    });
     for (command, code) in [("task inspect --task T-A1", 0), ("task inspect", 2)] {
         let mut baseline = None;
         for option in ["--json", "--format json", "--format=json"] {
             for line in [format!("{option} {command}"), format!("{command} {option}")] {
-                let mut office =
-                    Office::with(&[("tasks.inspect", serde_json::from_str(example).unwrap())]);
+                let mut office = Office::with(&[("tasks.inspect", reply.clone())]);
                 let args = line
                     .split_whitespace()
                     .map(str::to_owned)
