@@ -214,7 +214,7 @@ function agentOverviewTab(id, m, avail, myW, myActs) {
   const latestHtml = lastEntry ? `<div class="k-doc" style="margin-top:16px">
             <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;flex-wrap:wrap">
               <span style="font-weight:600;color:var(--white);display:inline-flex;align-items:center;gap:6px">${ic("terminal", "ic16")}Latest session output</span>
-              <a class="link" style="font-size:0.75rem" href="#/members/${id}/sessions">Open Sessions${ic("chev-right", "ic16")}</a>
+              <a class="link" style="font-size:0.75rem" href="#/members/${id}/activity">Open Activity${ic("chev-right", "ic16")}</a>
             </div>
             <p class="muted" style="font-size:0.75rem;margin-bottom:6px">${esc(M[lastEntry.from] ? M[lastEntry.from].name : lastEntry.from)} · ${esc(lastEntry.time)} — “${esc(lastEntry.text)}”</p>
             <p style="color:var(--gray-300)">${esc(lastEntry.reply.split("\n")[0])}</p>
@@ -225,7 +225,7 @@ function agentOverviewTab(id, m, avail, myW, myActs) {
         <section class="section"><div class="sec-h"><h2>Working on</h2><a class="link" href="#/members/${id}/tasks">All tasks (${myW.length})${ic("chev-right", "ic16")}</a></div>
           ${workingHtml}${latestHtml}
         </section>
-        <section class="section compact"><div class="sec-h"><h2>Recent activity</h2><a class="link" href="#/members/${id}/sessions">Live stream${ic("chev-right", "ic16")}</a></div>${feed(myActs.slice(0, 4))}</section>
+        <section class="section compact"><div class="sec-h"><h2>Recent activity</h2><a class="link" href="#/members/${id}/activity">View all${ic("chev-right", "ic16")}</a></div>${feed(myActs.slice(0, 4))}</section>
         <section class="section"><div class="sec-h"><h2>Setup &amp; channels</h2><a class="link" href="#/members/${id}/settings">Settings${ic("chev-right", "ic16")}</a></div>
           <dl class="dl" style="max-width:640px">
             <dt>Connection</dt><dd>${remoteConnectionHtml(id)}</dd>
@@ -257,7 +257,7 @@ function agentTabContent(id, tab, m, avail, myW, myActs, sub) {
   if (tab === "tasks") {
     return { controls: "", leftBody: scopedWorkToolbar("agent", id, myW) + scopedWorkWorkspace() };
   }
-  if (tab === "sessions") return { controls: "", leftBody: `<div id="agent-sessions-root" data-agent="${id}"></div>` };
+  if (tab === "activity") return { controls: "", leftBody: `<div id="agent-activity-root" data-agent="${id}"></div>` };
   if (tab === "conversations") return { controls: "", leftBody: agentConversationsTab(id, sub) };
   if (tab === "journal") {
     const n = NOTES[id] || NOTES.default(id);
@@ -276,7 +276,7 @@ function agentTabContent(id, tab, m, avail, myW, myActs, sub) {
 
 function memberActionsHtml(id, m, agent, owner, tab) {
   if (owner) return "";
-  const hasSecondaryPrimary = agent && (tab === "settings" || (tab === "sessions" && S.consoleView === "chat" && agentSessionAvailability(id).active));
+  const hasSecondaryPrimary = agent && tab === "settings";
   const pauseLabel = m.paused ? "Resume" : "Pause", pauseIcon = m.paused ? "play" : "pause";
   const more = agent
     ? `<button role="menuitem" type="button" data-act="pause" data-id="${id}">${ic(pauseIcon, "ic20")}${pauseLabel}</button><button role="menuitem" type="button" data-act="proto" data-v="Edit ${esc(m.name)}">${ic("pencil", "ic20")}Edit</button><hr><button role="menuitem" class="danger-item" type="button" data-act="offboard" data-id="${id}">${ic("logout", "ic20")}Offboard</button>`
@@ -287,7 +287,7 @@ function memberActionsHtml(id, m, agent, owner, tab) {
       <div class="menu-wrap"><button class="btn outline icon" type="button" data-act="menu" data-id="more" aria-haspopup="menu" aria-expanded="false" aria-controls="menu-more" aria-label="More actions for ${esc(m.name)}" title="More actions">${ic("ellipsis", "ic20")}</button><div class="menu" id="menu-more" role="menu" hidden>${more}</div></div>`;
 }
 
-const AGENT_TAB_ALIASES = { work: "tasks", notes: "memory", activity: "sessions" };
+const AGENT_TAB_ALIASES = { work: "tasks", notes: "memory", sessions: "activity" };
 
 function memberMetaFacts(id, m, owner) {
   if (owner) return `<span>Owner</span>${SEP}<span>Not a member of any team</span>`;
@@ -297,7 +297,7 @@ function memberMetaFacts(id, m, owner) {
 }
 
 function agentMemberView(id, resolvedTab, m, myW, myActs, sub) {
-  const tabs = [["", "Overview"], ["tasks", "Tasks", `${myW.filter(OPEN).length} open`], ["sessions", "Sessions"], ["conversations", "Conversations", agentConversations(id).length], ["journal", "Journal"], ["memory", "Memory"], ["knowledge", "Knowledge"], ["settings", "Settings"]];
+  const tabs = [["", "Overview"], ["tasks", "Tasks", `${myW.filter(OPEN).length} open`], ["activity", "Activity"], ["conversations", "Conversations", agentConversations(id).length], ["journal", "Journal"], ["memory", "Memory"], ["knowledge", "Knowledge"], ["settings", "Settings"]];
   const { controls, leftBody } = agentTabContent(id, resolvedTab, m, agentSessionAvailability(id), myW, myActs, sub);
   const body = `<div class="agent-shell" id="agent-shell" data-agent="${id}" data-tab="${resolvedTab}"><div class="agent-main">${leftBody}</div>${agentRailHtml(id, resolvedTab)}</div>`;
   return { tabs, controls, body };

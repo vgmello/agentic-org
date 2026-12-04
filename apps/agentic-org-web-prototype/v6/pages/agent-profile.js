@@ -2,7 +2,7 @@ import { CH, M, OFFICES, P, PAST_SESSIONS } from "../data.js";
 import { conversationHref } from "./agent-conversations.js";
 import { agentConversations, lastActiveLabel } from "./chat-model.js";
 import { S } from "../state.js";
-import { SEP, av, esc, ic, iconWithTooltip, pill, plural, toast } from "../ui.js";
+import { SEP, av, esc, ic, iconWithTooltip, pill, plural } from "../ui.js";
 
 /* ---------------------------------------------------------------- Neural Orb & Agent Profile Console */
 const TAU = Math.PI * 2;
@@ -908,7 +908,7 @@ function agentRailHtml(aid, tab) {
   const st = sess.busy || avail.active ? sess.status : { state: avail.state, detail: avail.title.toLowerCase() };
   const curNow = avail.active ? sess.current : null;
   const expandLabel = `Open ${m.name} in Analysis Mode`;
-  const liveLink = tab !== "sessions" && avail.active ? `<a class="link" style="margin-top:10px;font-size:0.75rem" href="#/members/${aid}/sessions">Open live session${ic("chev-right", "ic14")}</a>` : "";
+  const liveLink = tab !== "activity" && avail.active ? `<a class="link" style="margin-top:10px;font-size:0.75rem" href="#/members/${aid}/activity">Open activity${ic("chev-right", "ic14")}</a>` : "";
   return `<aside class="agent-rail" aria-label="Agent orb and context">
     <div class="orb-section">
       <button type="button" class="orb-stage orb-stage-btn" data-act="agent-focus-open" data-id="${aid}" aria-label="${esc(expandLabel)}" title="Open Analysis Mode">
@@ -925,43 +925,16 @@ function agentRailHtml(aid, tab) {
   </aside>`;
 }
 
-function sessionsSubbarHtml(aid, disabled) {
-  const tabs = [["activity", "Activity"], ["chat", "Session prompt"], ["shell", "Shell"]]
-    .map(([v, lbl]) => `<button type="button" role="tab" id="ctab-${v}" data-cview="${v}" aria-selected="${S.consoleView === v}" tabindex="${S.consoleView === v ? 0 : -1}">${lbl}</button>`).join("");
+function activitySubbarHtml(disabled) {
   return `<div class="subbar">
-        <div class="seg" id="c-tabs" role="tablist" aria-label="Session view">${tabs}</div>
-        <span style="flex:1"></span>
-        <div id="c-act-filters" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center" ${S.consoleView === "shell" ? "hidden" : ""}>
-          <div class="seg" id="c-scope-seg" role="group" aria-label="Filter requests" ${S.consoleView !== "activity" ? "hidden" : ""}>
-            <button type="button" data-cscope="all" aria-pressed="${S.consoleScope === "all"}">Everyone</button>
-            <button type="button" data-cscope="others" aria-pressed="${S.consoleScope === "others"}">Others only</button>
-          </div>
-          <button type="button" class="btn outline sm" id="c-trace-global" aria-pressed="${!!S.consoleTools}">${ic("eye", "ic16")}Show traces</button>
-          <button type="button" class="btn outline sm" id="c-sim-btn" ${S.consoleView !== "activity" ? "hidden" : ""} ${disabled}>${ic("play", "ic16")}Simulate request</button>
-          <button type="button" class="btn outline sm" data-act="agent-focus-open" data-id="${aid}">${ic("maximize", "ic16")}Analysis Mode</button>
+        <div class="seg" id="c-scope-seg" role="group" aria-label="Filter requests">
+          <button type="button" data-cscope="all" aria-pressed="${S.consoleScope === "all"}">Everyone</button>
+          <button type="button" data-cscope="others" aria-pressed="${S.consoleScope === "others"}">Others only</button>
         </div>
-      </div>`;
-}
-
-function sessionsComposerHtml(aid, m, avail, disabled) {
-  const chKey = "dm-" + aid; /* Chat opens (or creates) the DM */
-  const promptPlaceholder = avail.active ? `Send a prompt to ${esc(m.name)}’s session…` : `${esc(avail.title)} — prompting unavailable`;
-  return `<div class="c-composer" id="c-composer" ${S.consoleView !== "chat" ? "hidden" : ""}>
-        <div class="c-composer-in">
-          <div class="c-chips">
-            <span class="muted" style="font-size:0.75rem;font-weight:600">Ask:</span>
-            <button type="button" class="c-chip-btn" data-cask="What are you working on right now?" ${disabled}>What are you working on right now?</button>
-            <button type="button" class="c-chip-btn" data-cask="Explain the custody lock trade-offs." ${disabled}>Explain the custody lock trade-offs.</button>
-          </div>
-          <form class="c-form" id="c-prompt-form">
-            <label class="sr-only" for="c-prompt-input">Send session prompt to ${esc(m.name)}</label>
-            <input class="field" id="c-prompt-input" placeholder="${promptPlaceholder}" autocomplete="off" ${disabled}>
-            <button class="btn primary" type="submit" ${disabled}>${ic("send", "ic16")}Send</button>
-          </form>
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;font-size:0.75rem;color:var(--gray-400)">
-            <span>Prompts run inside ${esc(m.name)}’s active runtime session and consume context.</span>
-            <a class="link" style="font-size:0.75rem" href="#/chat/${chKey}">Open Message DM${ic("chev-right", "ic14")}</a>
-          </div>
+        <span style="flex:1"></span>
+        <div id="c-act-filters" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
+          <button type="button" class="btn outline sm" id="c-trace-global" aria-pressed="${!!S.consoleTools}">${ic("eye", "ic16")}Show traces</button>
+          <button type="button" class="btn outline sm" id="c-sim-btn" ${disabled}>${ic("play", "ic16")}Simulate request</button>
         </div>
       </div>`;
 }
@@ -972,7 +945,7 @@ function sessionsStatusNoticeHtml(avail) {
   return `<div class="callout" id="c-unavail-callout" role="status">${ic(icon, "ic20")}<div><p style="font-weight:600;color:#fff">${esc(avail.title)}</p><p style="font-size:0.8125rem">${esc(avail.reason)}</p></div></div>`;
 }
 
-function renderSessionsPaneHtml(aid, m, avail) {
+function renderActivityPaneHtml(aid, m, avail) {
   const statusNotice = sessionsStatusNoticeHtml(avail);
   const recentHtml = `<ul class="rows" role="list" style="margin:0 calc(var(--gutter) * -1)">${PAST_SESSIONS.map((ps) => `<li>${ic("terminal", "ic20 chev")}<div class="grow">
             <p class="rt"><span class="mono">${esc(ps.id)}</span><span>${esc(ps.label)}</span>${ps.active && avail.active ? pill("Active", "green", "bolt") : ""}</p>
@@ -981,26 +954,12 @@ function renderSessionsPaneHtml(aid, m, avail) {
           </div></li>`).join("")}</ul>`;
   const disabled = avail.active ? "" : "disabled";
   const liveLabel = avail.active ? `Live session <span class="mono">s-0941</span> · <code>agentic-org attach ${esc(aid)}</code> · ${esc(m.setup.runtime)} (${esc(m.setup.model)})` : `Session offline · <code>agentic-org status ${esc(aid)}</code>`;
-  return `${sessionsSubbarHtml(aid, disabled)}
-      <div class="c-feed-pane" id="c-feed-pane" ${S.consoleView === "shell" ? "hidden" : ""}>
+  return `${activitySubbarHtml(disabled)}
+      <div class="c-feed-pane" id="c-feed-pane">
         ${statusNotice}
         <div class="c-sec-hd" style="padding-bottom:2px"><span class="muted" style="font-size:0.75rem">${liveLabel}</span></div>
         <div id="c-feed-list" style="display:flex;flex-direction:column;gap:12px"></div>
       </div>
-      <div class="c-shell-wrap" id="c-shell-pane" ${S.consoleView !== "shell" ? "hidden" : ""}>
-        ${statusNotice ? `<div style="margin-bottom:14px">${statusNotice}</div>` : ""}
-        <div class="c-shell-pane">
-          <div class="c-shell-hd">
-            <span>${esc(aid)}@${esc(m.setup.office || "unplaced")}: ~/${esc(m.setup.home)}</span>
-            <div style="display:flex;gap:8px">
-              <button type="button" class="btn outline xs" id="c-shell-copy">Copy log</button>
-              <button type="button" class="btn outline xs" id="c-shell-clear">Clear</button>
-            </div>
-          </div>
-          <div class="c-shell-body" id="c-shell-body"></div>
-        </div>
-      </div>
-      ${sessionsComposerHtml(aid, m, avail, disabled)}
       <section class="section" aria-labelledby="h-past-sess"><div class="sec-h"><h2 id="h-past-sess">Recent sessions</h2></div>${recentHtml}</section>`;
 }
 
@@ -1078,24 +1037,14 @@ function paintAgentContext(sess) {
 function paintAgentFeed(sess) {
   const feedList = document.getElementById("c-feed-list");
   if (!feedList) return;
-  const visible = sess.entries.filter((en) => (S.consoleView === "chat" ? en.from === "you" : S.consoleScope === "others" ? en.from !== "you" : true));
+  const visible = sess.entries.filter((en) => (S.consoleScope === "others" ? en.from !== "you" : true));
   feedList.innerHTML = visible.length ? visible.map((en) => {
     const traceHtml = renderTurnTraceHtml(en);
     const replyHtml = en.reply || en.phase === "streaming"
       ? `<div class="c-reply" data-entry-reply="${esc(en.id)}">${esc(en.reply)}${en.streaming ? '<span class="c-caret-blink"></span>' : ""}</div>`
       : "";
     return `<article class="c-entry" data-from="${esc(en.from)}"><div class="c-entry-hd"><span class="c-entry-who">${av(en.from, 24)}${esc(M[en.from] ? M[en.from].name : en.from)} ${pill(en.kind, "gray")}</span><span class="muted" style="font-size:0.75rem">${esc(en.time)}</span></div><div class="c-entry-prompt">${esc(en.text)}</div>${replyHtml}${traceHtml}</article>`;
-  }).join("") : `<p class="empty-row">No messages yet in this view.</p>`;
-}
-
-function paintAgentShell(sess) {
-  const shellBody = document.getElementById("c-shell-body");
-  if (!shellBody) return;
-  shellBody.innerHTML = sess.shellLines.map((l) => l.cls === "c-shell-cmd"
-    ? `<div class="c-shell-cmd" data-status="${l.running ? "running" : "done"}"><span class="c-shell-prompt">$ </span>${esc(l.txt)}</div>`
-    : `<div class="${l.cls}">${esc(l.txt)}</div>`).join("");
-  const sp = document.getElementById("c-shell-pane");
-  if (sp && !sp.hidden) shellBody.scrollTop = shellBody.scrollHeight;
+  }).join("") : `<p class="empty-row">No activity yet in this view.</p>`;
 }
 
 function paintRailTokenFrame(sess, entry) {
@@ -1105,26 +1054,11 @@ function paintRailTokenFrame(sess, entry) {
   if (detail && sess.status.state === "streaming" && sess.liveTokPerSec) detail.textContent = `${sess.liveTokPerSec} tok/s`;
 }
 
-function bindSessionsListeners(sessionsRoot, aid, sess, avail, paintAll) {
-  const setView = (next, focusPrompt = false) => {
-    S.consoleView = next;
-    sessionsRoot.querySelectorAll("#c-tabs [role='tab']").forEach((b) => { const on = b.dataset.cview === next; b.setAttribute("aria-selected", String(on)); b.tabIndex = on ? 0 : -1; });
-    const msgBtn = document.querySelector('.profile-actions button[data-v^="#/chat/"]');
-    if (msgBtn) { const demote = next === "chat" && avail.active; msgBtn.classList.toggle("primary", !demote); msgBtn.classList.toggle("outline", demote); }
-    document.getElementById("c-act-filters").hidden = next === "shell";
-    document.getElementById("c-scope-seg").hidden = next !== "activity";
-    document.getElementById("c-sim-btn").hidden = next !== "activity";
-    document.getElementById("c-feed-pane").hidden = next === "shell";
-    document.getElementById("c-shell-pane").hidden = next !== "shell";
-    document.getElementById("c-composer").hidden = next !== "chat";
-    paintAll();
-    if (focusPrompt && next === "chat" && avail.active) document.getElementById("c-prompt-input").focus();
-  };
-  document.getElementById("c-tabs").addEventListener("click", (e) => { const b = e.target.closest("button[data-cview]"); if (b) setView(b.dataset.cview, e.detail > 0); });
+function bindActivityListeners(activityRoot, aid, sess, paintAll) {
   document.getElementById("c-scope-seg").addEventListener("click", (e) => {
     const b = e.target.closest("button[data-cscope]"); if (!b) return;
     S.consoleScope = b.dataset.cscope;
-    sessionsRoot.querySelectorAll("#c-scope-seg button").forEach((x) => x.setAttribute("aria-pressed", String(x.dataset.cscope === S.consoleScope)));
+    activityRoot.querySelectorAll("#c-scope-seg button").forEach((x) => x.setAttribute("aria-pressed", String(x.dataset.cscope === S.consoleScope)));
     paintAll();
   });
   document.getElementById("c-trace-global").addEventListener("click", (e) => {
@@ -1143,25 +1077,6 @@ function bindSessionsListeners(sessionsRoot, aid, sess, avail, paintAll) {
     const samples = [["rowan", "task", "Check custody lock lease renewal timings"], ["tomas", "task", "Verify test coverage on sync recovery"], ["maya", "chat", "Give me a fast release status summary"]];
     const [from, kind, text] = samples[Math.floor(Math.random() * samples.length)];
     sess.enqueue(from, kind, text);
-  });
-  document.getElementById("c-shell-clear").addEventListener("click", () => { sess.shellLines = [{ cls: "c-shell-c", txt: "# terminal output cleared" }]; paintAll(); });
-  document.getElementById("c-shell-copy").addEventListener("click", () => {
-    const ta = document.createElement("textarea");
-    ta.value = document.getElementById("c-shell-body").innerText;
-    ta.style.cssText = "position:fixed;opacity:0";
-    document.body.appendChild(ta); ta.select();
-    try { document.execCommand("copy"); toast("Shell log copied.", "check-circle"); } finally { ta.remove(); }
-  });
-  document.getElementById("c-prompt-form").addEventListener("submit", (e) => {
-    e.preventDefault();
-    if (!agentSessionAvailability(aid).active) return;
-    const inp = document.getElementById("c-prompt-input"), txt = inp.value.trim();
-    if (!txt) return;
-    inp.value = "";
-    sess.enqueue("you", "chat", txt);
-  });
-  sessionsRoot.querySelectorAll("[data-cask]").forEach((btn) => {
-    btn.addEventListener("click", () => { if (agentSessionAvailability(aid).active) sess.enqueue("you", "chat", btn.dataset.cask); });
   });
 }
 
@@ -1190,7 +1105,6 @@ function attachRailSession(aid) {
     paintAgentNowAndControls(aid, sess, tel);
     paintAgentContext(sess);
     paintAgentFeed(sess);
-    paintAgentShell(sess);
     const gt = document.getElementById("c-trace-global");
     if (gt) gt.setAttribute("aria-pressed", String(!!S.consoleTools));
   };
@@ -1207,13 +1121,13 @@ function mountAgentProfile(aid, tab) {
   activeProfileAid = aid;
   activeProfileTab = tab;
   const m = M[aid], avail = agentSessionAvailability(aid);
-  const sessionsRoot = document.getElementById("agent-sessions-root");
-  if (sessionsRoot && tab === "sessions") sessionsRoot.innerHTML = renderSessionsPaneHtml(aid, m, avail);
+  const activityRoot = document.getElementById("agent-activity-root");
+  if (activityRoot && tab === "activity") activityRoot.innerHTML = renderActivityPaneHtml(aid, m, avail);
   const attached = attachRailSession(aid);
   if (!attached) return;
   document.getElementById("c-compact-btn")?.addEventListener("click", () => attached.sess.compactNow());
   document.getElementById("c-stop-btn")?.addEventListener("click", () => attached.sess.stopRun());
-  if (sessionsRoot && tab === "sessions") bindSessionsListeners(sessionsRoot, aid, attached.sess, attached.avail, attached.paintAll);
+  if (activityRoot && tab === "activity") bindActivityListeners(activityRoot, aid, attached.sess, attached.paintAll);
 }
 
 function resumeRailOrbAfterFocus() {

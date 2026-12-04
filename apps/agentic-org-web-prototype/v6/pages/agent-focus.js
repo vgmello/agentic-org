@@ -1,6 +1,6 @@
 import { M, OFFICES, P } from "../data.js";
 import { S } from "../state.js";
-import { esc, ic, iconWithTooltip, plural } from "../ui.js";
+import { esc, ic, iconWithTooltip, plural, toast } from "../ui.js";
 import {
   NeuralOrb,
   agentSessionAvailability,
@@ -514,12 +514,74 @@ function renderConsoleTurnHtml(en, consoleId, hi) {
   </article>`;
 }
 
+function formatToolAsShellCmd(ev) {
+  const arg = ev.arg || "";
+  if (ev.tool === "run_command") return arg;
+  if (ev.tool === "agent-os") return `agent-os ${arg}`;
+  if (ev.tool === "grep_search") {
+    const m = arg.match(/^(.+?)\s+(?:across|in)\s+(.+)$/);
+    return m ? `rg -n ${JSON.stringify(m[1].trim())} ${m[2].trim()}` : `rg -n ${arg}`;
+  }
+  if (ev.tool === "read_file") return `cat ${arg}`;
+  if (ev.tool === "list_dir") return `ls -la ${arg}`;
+  if (ev.tool === "edit_file") return `apply_patch ${arg}`;
+  return `${ev.tool} ${arg}`.trim();
+}
+
+/* Parse read-only command → response pairs from session shell lines and agent tool calls */
+function extractShellCommands(state, target) {
+  const cmds = [];
+  if (target.isMain && Array.isArray(state.sess.shellLines)) {
+    const lines = state.sess.shellLines;
+    let cur = null;
+    lines.forEach((ln, idx) => {
+      if (ln.cls === "c-shell-cmd") {
+        cur = {
+          id: `sh-sess-${idx}`,
+          cmd: ln.txt,
+          responseLines: [],
+          status: ln.running ? "running" : "done",
+          dur: ln.running ? `${1 + (state.tick % 9)}s` : "0.2s",
+          time: "06:44",
+        };
+        cmds.push(cur);
+      } else if (ln.cls === "c-shell-out" && cur) {
+        cur.responseLines.push(...String(ln.txt).split("\n"));
+      }
+    });
+  }
+  const evs = target.isMain ? state.exec.mainEvents : (target.subagent?.events || []);
+  evs.filter((ev) => ev.kind === "tool").forEach((ev) => {
+    const isRun = ev.status === "running";
+    const dur = isRun ? `${(ev.baseSec || 1) + state.tick}s` : (ev.status === "paused" ? "paused" : (ev.dur || "0.4s"));
+    const base = ev.stream || [];
+    const responseLines = isRun && state.tick > 0
+      ? [...base, STREAM_TICKS[state.tick % STREAM_TICKS.length]]
+      : [...base];
+    cmds.push({
+      id: `sh-ev-${ev.id}`,
+      cmd: formatToolAsShellCmd(ev),
+      responseLines,
+      status: ev.status || "done",
+      dur,
+      time: (ev.time || "").slice(0, 5),
+    });
+  });
+  return cmds;
+}
+
+function isShellCmdExpanded(state, item) {
+  if (state.shellToggled.has(item.id)) return state.shellToggled.get(item.id);
+  return item.status === "running";
+}
+
 function renderMainConsoleContent(state) {
   const target = selectedAgentModel(state);
-  const { consoleFilter, tick, followLive, collapsedLogs, highlightId } = state;
+  const { paneMode, consoleFilter, tick, followLive, collapsedLogs, highlightId } = state;
   const all = target.consoleItems;
   const runningCount = all.filter((i) => i.status === "running").length;
   const msgKinds = new Set(["turn", "intermediate", "submsg"]);
+  const shellCmds = extractShellCommands(state, target);
 
   const filtered = all.filter((i) => {
     if (consoleFilter === "messages") return msgKinds.has(i.kind);
@@ -532,7 +594,10 @@ function renderMainConsoleContent(state) {
   const headEl = document.getElementById("af-con-head");
   if (headEl) {
     headEl.innerHTML = `<div class="af-pane-title-wrap">
-      <h3 class="af-pane-title">Console</h3>
+      <div class="af-mode-tabs" role="tablist" aria-label="Analysis view">
+        <button type="button" role="tab" class="af-mode-tab${paneMode === "console" ? " is-on" : ""}" data-af-pane="console" aria-selected="${paneMode === "console"}">Console</button>
+        <button type="button" role="tab" class="af-mode-tab${paneMode === "shell" ? " is-on" : ""}" data-af-pane="shell" aria-selected="${paneMode === "shell"}">${ic("terminal", "ic14")}Live Shell <span class="tnum">${shellCmds.length}</span></button>
+      </div>
       <span class="af-pane-target">${esc(target.name)}</span>
       ${!target.isMain ? `<span class="af-research-tag" title="Direct subagent steering runtime support is under R&D">Subagent · R&amp;D</span>` : ""}
       ${runningCount ? `<span class="af-exec-live-tag">${runningCount} RUNNING</span>` : `<span class="af-pane-sub">IDLE</span>`}
@@ -544,21 +609,63 @@ function renderMainConsoleContent(state) {
 
   const filterEl = document.getElementById("af-con-filters");
   if (filterEl) {
-    const counts = {
-      all: all.length,
-      messages: all.filter((i) => msgKinds.has(i.kind)).length,
-      running: runningCount,
-      tools: all.filter((i) => i.kind === "tool").length,
-      harness: all.filter((i) => i.kind === "harness").length,
-    };
-    filterEl.innerHTML = [["all", "All"], ["messages", "Messages"], ["running", "Running"], ["tools", "Tools"], ["harness", "Harness"]].map(([k, lbl]) =>
-      `<button type="button" class="af-fchip${consoleFilter === k ? " is-on" : ""}" data-af-cfilter="${k}" aria-pressed="${consoleFilter === k}">${lbl} <span class="tnum">${counts[k]}</span></button>`
-    ).join("");
+    if (paneMode === "shell") {
+      const m = M[state.aid];
+      const hostSlug = (state.exec.officeName || "hq").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+      const userSlug = target.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+      const allOpen = shellCmds.length > 0 && shellCmds.every((c) => isShellCmdExpanded(state, c));
+      filterEl.innerHTML = `<div class="af-shell-meta">
+        <span class="af-sh-host mono">${esc(userSlug)}@${esc(hostSlug)} ~/${esc(m.setup?.home || "workspace")}</span>
+        <span class="af-sh-ro" title="Read-only view parsed from agent commands and tool responses">${ic("lock", "ic12")}Read-only · Agent shell</span>
+        <span class="af-sh-spacer"></span>
+        <button type="button" class="af-fchip" data-af-sh-all="${allOpen ? "collapse" : "expand"}">${allOpen ? "Collapse all" : "Expand all"}</button>
+        <button type="button" class="af-fchip" data-af-sh-copy>Copy log</button>
+      </div>`;
+    } else {
+      const counts = {
+        all: all.length,
+        messages: all.filter((i) => msgKinds.has(i.kind)).length,
+        running: runningCount,
+        tools: all.filter((i) => i.kind === "tool").length,
+        harness: all.filter((i) => i.kind === "harness").length,
+      };
+      filterEl.innerHTML = [["all", "All"], ["messages", "Messages"], ["running", "Running"], ["tools", "Tools"], ["harness", "Harness"]].map(([k, lbl]) =>
+        `<button type="button" class="af-fchip${consoleFilter === k ? " is-on" : ""}" data-af-cfilter="${k}" aria-pressed="${consoleFilter === k}">${lbl} <span class="tnum">${counts[k]}</span></button>`
+      ).join("");
+    }
   }
 
   const streamEl = document.getElementById("af-con-stream");
   if (!streamEl) return;
   const prevTop = streamEl.scrollTop;
+  streamEl.classList.toggle("is-shell-view", paneMode === "shell");
+
+  if (paneMode === "shell") {
+    streamEl.innerHTML = shellCmds.length
+      ? shellCmds.map((c) => {
+        const isRun = c.status === "running";
+        const isOpen = isShellCmdExpanded(state, c);
+        const lineCount = c.responseLines.length;
+        const summary = isRun ? "streaming…" : (lineCount ? `${lineCount} ${lineCount === 1 ? "line" : "lines"}` : "no output");
+        return `<div class="af-sh-item${isRun ? " is-running" : ""}${isOpen ? " is-open" : ""}">
+          <button type="button" class="af-sh-cmd" data-af-sh-cmd="${esc(c.id)}" aria-expanded="${isOpen}">
+            <span class="af-sh-chev" aria-hidden="true">${isOpen ? "▾" : "▸"}</span>
+            <span class="af-sh-prompt" aria-hidden="true">$</span>
+            <span class="af-sh-txt">${esc(c.cmd)}${isRun && !isOpen ? ' <span class="c-caret-blink"></span>' : ""}</span>
+            <span class="af-sh-meta tnum">
+              <span class="af-sh-stat${isRun ? " is-run" : ""}">${isRun ? "RUNNING" : "exit 0"}</span>
+              <span>${esc(c.dur)}</span>
+              <span class="af-sh-lines">${esc(summary)}</span>
+            </span>
+          </button>
+          ${isOpen ? `<pre class="af-sh-res">${c.responseLines.length ? c.responseLines.map((ln) => esc(ln)).join("\n") : "<span class=\"af-sh-empty-out\">(no stdout)</span>"}${isRun ? '\n<span class="c-caret-blink"></span>' : ""}</pre>` : ""}
+        </div>`;
+      }).join("")
+      : `<div class="af-empty"><p>No commands executed yet for ${esc(target.name)}.</p></div>`;
+    if (followLive) streamEl.scrollTop = streamEl.scrollHeight;
+    else streamEl.scrollTop = prevTop;
+    return;
+  }
 
   streamEl.innerHTML = filtered.length
     ? filtered.map((item) => {
@@ -768,6 +875,42 @@ function bindFocusEvents(shell, state) {
   }
 
   shell.addEventListener("click", (e) => {
+    const paneBtn = e.target.closest("[data-af-pane]");
+    if (paneBtn) {
+      state.paneMode = paneBtn.dataset.afPane;
+      state.followLive = true;
+      renderMainConsoleContent(state);
+      return;
+    }
+    const shCmdBtn = e.target.closest("[data-af-sh-cmd]");
+    if (shCmdBtn) {
+      const id = shCmdBtn.dataset.afShCmd;
+      const target = selectedAgentModel(state);
+      const item = extractShellCommands(state, target).find((c) => c.id === id);
+      const curOpen = item ? isShellCmdExpanded(state, item) : false;
+      state.shellToggled.set(id, !curOpen);
+      state.followLive = false;
+      renderMainConsoleContent(state);
+      return;
+    }
+    const shAllBtn = e.target.closest("[data-af-sh-all]");
+    if (shAllBtn) {
+      const expand = shAllBtn.dataset.afShAll === "expand";
+      const target = selectedAgentModel(state);
+      extractShellCommands(state, target).forEach((c) => state.shellToggled.set(c.id, expand));
+      renderMainConsoleContent(state);
+      return;
+    }
+    if (e.target.closest("[data-af-sh-copy]")) {
+      const target = selectedAgentModel(state);
+      const lines = extractShellCommands(state, target).map((c) => `$ ${c.cmd}\n${c.responseLines.join("\n")}`).join("\n\n");
+      const ta = document.createElement("textarea");
+      ta.value = lines;
+      ta.style.cssText = "position:fixed;opacity:0";
+      document.body.appendChild(ta); ta.select();
+      try { document.execCommand("copy"); toast("Shell log copied.", "check-circle"); } finally { ta.remove(); }
+      return;
+    }
     const selBtn = e.target.closest("[data-af-select]");
     if (selBtn) {
       state.selectedTarget = selBtn.dataset.afSelect;
@@ -882,8 +1025,8 @@ function openAgentFocus(aid, triggerEl = null) {
 
   const state = {
     aid, overlay: null, orb: null, triggerEl, sess, tokenRaf: 0, pendingEntry: null,
-    view: "split", selectedTarget: "main", consoleFilter: "all", followLive: true,
-    collapsedLogs: new Set(), highlightId: null, tick: 0, tickTimer: 0, exec: initialExec,
+    paneMode: "console", selectedTarget: "main", consoleFilter: "all", followLive: true,
+    collapsedLogs: new Set(), shellToggled: new Map(), highlightId: null, tick: 0, tickTimer: 0, exec: initialExec,
   };
   focusState = state;
 

@@ -51,7 +51,7 @@ function pageSettings(sec = "general", sub, item) {
   } else if (sec === "agents" && M[sub]?.kind === "agent") {
     const agent = M[sub];
     trail = [section, [null, agent.name]];
-    header = hdr(agent.name, esc(agent.role) + " · Agent setup", `<a class="btn outline" href="#/members/${sub}/sessions">${ic("terminal", "ic20")}Sessions</a><a class="btn outline" href="#/members/${sub}">${ic("user", "ic20")}View profile</a>`);
+    header = hdr(agent.name, esc(agent.role) + " · Agent setup", `<a class="btn outline" href="#/members/${sub}/activity">${ic("bolt", "ic20")}Activity</a><a class="btn outline" href="#/members/${sub}">${ic("user", "ic20")}View profile</a>`);
     body = `<div class="section" style="padding-bottom:0">${healthMark(sub)} ${presPill(sub, true)}</div>` + agentSetupFields(sub);
   } else if (sec === "agents") {
     const needsSetup = agents.filter((id) => health(id).startsWith("Needs setup")).length;

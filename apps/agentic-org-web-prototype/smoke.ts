@@ -20,7 +20,7 @@ const SWEEP_ROUTES = [
   "projects/agency-v1/insights", "projects/office-federation/activity", "projects/office-federation/team",
   "work", "chat", "chat/general", "activity", "insights", "calendar", "projects/agency-v1/calendar", "teams/platform/calendar",
   "teams", "teams/platform", "teams/members", "teams/org-chart",
-  "members/ada", "members/ada/sessions", "members/ada/journal",
+  "members/ada", "members/ada/activity", "members/ada/journal",
   "members/ada/memory", "members/ada/knowledge", "members/ada/settings",
   "settings", "settings/offices", "settings/agents", "settings/agents/ada",
   "preferences",

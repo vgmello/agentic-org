@@ -80,7 +80,7 @@ function consoleRedirect() {
   if (!/^#\/?console(\/|$)/.test(location.hash)) return null;
   const cr = route();
   const aid = cr[1] && own(M, cr[1]) && M[cr[1]].kind === "agent" ? cr[1] : S.consoleAgent;
-  return `#/members/${aid}/sessions`;
+  return `#/members/${aid}/activity`;
 }
 function teamItemRedirect(r) {
   return r[0] === "teams" && own(TEAMS, r[1]) && !r[2] && qs().has("item") ? `#/teams/${encodeURIComponent(r[1])}/work?${qs()}` : null;
