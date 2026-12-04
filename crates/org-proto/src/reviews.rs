@@ -48,7 +48,7 @@ pub use records::{
 use crate::Call;
 
 /// Every review method, in the order of the `agent-os review` verbs.
-pub const REVIEW_METHODS: [&str; 9] = [
+pub const REVIEW_METHODS: [&str; 10] = [
     ReviewRequest::METHOD,
     ReviewList::METHOD,
     ReviewInspect::METHOD,
@@ -58,4 +58,5 @@ pub const REVIEW_METHODS: [&str; 9] = [
     ReviewVerdictCall::METHOD,
     ReviewResubmit::METHOD,
     ReviewClose::METHOD,
+    ReviewMerge::METHOD,
 ];

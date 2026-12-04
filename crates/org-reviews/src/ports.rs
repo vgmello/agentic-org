@@ -87,6 +87,7 @@ impl<E> ReviewsEngine for E where E: Engine<Tx: ReviewsWrite, Snapshot: ReviewsR
 pub struct ReviewActorInfo {
     pub id: Id,
     pub is_person: bool,
+    pub is_owner: bool,
     pub active: bool,
     pub home_team_id: Id,
     pub is_builtin: bool,

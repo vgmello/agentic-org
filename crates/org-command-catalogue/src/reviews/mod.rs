@@ -1,4 +1,4 @@
-//! Declarative command rows for universal reviews (`review`: 9 verbs, `TASK-92.1`).
+//! Declarative command rows for universal reviews (`review`: 10 verbs, `TASK-92.1`, `TASK-333.31`).
 
 mod read;
 mod schema;

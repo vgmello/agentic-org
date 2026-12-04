@@ -224,6 +224,7 @@
   {"method":"review.finding","policy":"serve"},
   {"method":"review.inspect","policy":"serve"},
   {"method":"review.list","policy":"serve"},
+  {"method":"review.merge","policy":"serve"},
   {"method":"review.request","policy":"serve"},
   {"method":"review.resubmit","policy":"serve"},
   {"method":"review.route","policy":"serve"},

@@ -1,12 +1,13 @@
-//! Write handlers for `review request|route|finding|verdict|resubmit|close` (`TASK-92.1`).
+//! Write handlers for `review request|route|finding|verdict|resubmit|close|merge` (`TASK-92.1`, `TASK-333.31`).
 
 use org_command::{Answer, Refusal, Request};
 use org_proto::reviews::{
     AnchorKind, FindingAnchor, ReviewClose, ReviewCloseParams, ReviewFinding, ReviewFindingDraft,
-    ReviewFindingOp, ReviewFindingParams, ReviewFindingResult, ReviewMutationResult, ReviewRequest,
-    ReviewRequestParams, ReviewResubmit, ReviewResubmitParams, ReviewRoundResult, ReviewRoute,
-    ReviewRouteParams, ReviewRouteResult, ReviewRoutingSpec, ReviewTargetKind, ReviewVerdictCall,
-    ReviewVerdictParams, ReviewVerdictResult, RoutingMode, REVIEW_MAX_ATTACHMENTS,
+    ReviewFindingOp, ReviewFindingParams, ReviewFindingResult, ReviewMerge, ReviewMergeParams,
+    ReviewMergeResult, ReviewMutationResult, ReviewRequest, ReviewRequestParams, ReviewResubmit,
+    ReviewResubmitParams, ReviewRoundResult, ReviewRoute, ReviewRouteParams, ReviewRouteResult,
+    ReviewRoutingSpec, ReviewTargetKind, ReviewVerdictCall, ReviewVerdictParams,
+    ReviewVerdictResult, RoutingMode, REVIEW_MAX_ATTACHMENTS,
 };
 use org_proto::Call;
 use serde_json::{json, Map, Value};
@@ -28,6 +29,7 @@ use super::parse::{
 pub(super) const CUES: &[CommandCue] = &[
     ("review", "close", "closing a review permanently once merged, abandoned, or superseded (requires `--if-match`)."),
     ("review", "finding", "raising a finding (`--action add`) or replying to / resolving an existing finding (`--action reply`)."),
+    ("review", "merge", "merging an approved code review's pinned head into its integration branch and completing its task (owner or Leads team only)."),
     ("review", "request", "opening a review for code, docs, tasks, or artifacts and pinning round 1."),
     ("review", "resubmit", "submitting a new review round after fixes (warm by default; `--fresh` for a clean final pass; requires `--if-match`)."),
     ("review", "route", "replacing or reassigning reviewers on an open review (requires `--if-match`)."),
@@ -237,6 +239,25 @@ pub(super) fn write_review_close<T: OfficeTransport + ?Sized>(
     Ok(write_answer(
         request,
         encode(&res, ReviewClose::METHOD)?,
+        Some(rev),
+    ))
+}
+
+pub(super) fn write_review_merge<T: OfficeTransport + ?Sized>(
+    transport: &mut T,
+    request: &Request,
+) -> Result<Answer, Refusal> {
+    let command_id = command_id(request)?;
+    let params = ReviewMergeParams {
+        command_id,
+        review: require_str(&request.input, "review")?.to_owned(),
+    };
+    let raw = transport.call_method(ReviewMerge::METHOD, json!(params))?;
+    let res: ReviewMergeResult = serde_json::from_value(raw).map_err(unreadable)?;
+    let rev = res.review.revision;
+    Ok(write_answer(
+        request,
+        encode(&res, ReviewMerge::METHOD)?,
         Some(rev),
     ))
 }

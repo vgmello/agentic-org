@@ -450,7 +450,7 @@ fn review_methods_are_person_scoped_never_owner_only_or_unlinked_satellite() {
     let mut sat_claims = claims();
     sat_claims.member = "office".into();
 
-    assert_eq!(org_proto::reviews::REVIEW_METHODS.len(), 9);
+    assert_eq!(org_proto::reviews::REVIEW_METHODS.len(), 10);
     for method in org_proto::reviews::REVIEW_METHODS {
         assert!(!requires_owner(method), "{method}");
         assert!(is_member_scoped_method(method), "{method}");

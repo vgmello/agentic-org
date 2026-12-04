@@ -2,21 +2,22 @@
 
 use org_proto::reviews::{
     ReviewCloseParams, ReviewFindingParams, ReviewFindingResult, ReviewInspectParams,
-    ReviewInspectResult, ReviewListParams, ReviewListResult, ReviewMergeParams,
+    ReviewInspectResult, ReviewListParams, ReviewListResult, ReviewMergeParams, ReviewMergeResult,
     ReviewMutationResult, ReviewRequestParams, ReviewResubmitParams, ReviewRoundResult,
     ReviewRouteParams, ReviewRouteResult, ReviewVerdictParams, ReviewVerdictResult,
 };
-use org_proto::ApiError;
+use org_proto::{ApiError, ErrorCode};
+use org_store::{Actor, Id, Outcome, Refusal};
 
 use crate::error::OfficeError;
-use crate::reviews::features::ReviewInspectSections;
+use crate::reviews::features::{decode_refusal, ReviewInspectSections};
 use crate::reviews::records::{ResolvedCodePin, ReviewEventRecord, ReviewReviewerRecord};
 use crate::store::open::review_ops::{
-    ReviewCloseOp, ReviewEventsRead, ReviewFindingOpCmd, ReviewInspectRead, ReviewListRead,
-    ReviewMergeOp, ReviewRequestOp, ReviewResubmitOp, ReviewReviewerRecordsRead, ReviewRouteOp,
-    ReviewVerdictOp,
+    review_merge_fingerprint, ReviewCloseOp, ReviewEventsRead, ReviewFindingOpCmd,
+    ReviewInspectRead, ReviewListRead, ReviewMergeAuthorizeRead, ReviewMergeOp, ReviewRequestOp,
+    ReviewResubmitOp, ReviewReviewerRecordsRead, ReviewRouteOp, ReviewVerdictOp,
 };
-use crate::store::open::{ReadOp, StoreOp};
+use crate::store::open::{ReadOp, ReceiptById, StoreOp};
 
 use super::{storage, Office};
 
@@ -115,20 +116,70 @@ impl Office {
     pub fn review_close(&self, c: &str, p: ReviewCloseParams) -> Answer<ReviewMutationResult> {
         self.r_run(ReviewCloseOp(c.into(), p))
     }
+    /// Checks whether `c` is authorized to merge reviews (owner or single active `Leads` team).
+    pub fn review_merge_authorize(&self, c: &str) -> Answer<()> {
+        self.r_read(ReviewMergeAuthorizeRead {
+            caller: c.into(),
+            owner: self.effective_owner_for_ops(),
+        })
+    }
+    /// Pre-checks the durable operation receipt for an idempotent `review.merge` replay before
+    /// running any Git work. Returns `Ok(Ok(Some(res)))` on a matching accepted receipt,
+    /// `Ok(Err(OperationReused))` on a mismatched receipt, and `Ok(Ok(None))` when unseen.
+    pub fn review_merge_replay(
+        &self,
+        c: &str,
+        p: &ReviewMergeParams,
+    ) -> Answer<Option<ReviewMergeResult>> {
+        let Some(id) = org_proto::is_uuid_v7(&p.command_id)
+            .then(|| Id::parse(&p.command_id).ok())
+            .flatten()
+        else {
+            return Ok(Err(ApiError::new(
+                ErrorCode::InvalidRequest,
+                "command_id: a lowercase UUIDv7",
+            )));
+        };
+        let Some(receipt) = self.store.read(ReceiptById(id)).map_err(storage)?.0 else {
+            return Ok(Ok(None));
+        };
+        let actor = Id::parse(c).map_or(Actor::System, Actor::Employee);
+        if receipt.kind != "review.merge"
+            || receipt.actor != actor
+            || receipt.fingerprint != review_merge_fingerprint(p)
+        {
+            return Ok(Err(ApiError::new(
+                ErrorCode::OperationReused,
+                "command_id reused with a different request",
+            )));
+        }
+        if receipt.outcome == Outcome::Rejected {
+            return Ok(Err(decode_refusal(&Refusal::Rejected(receipt.reply))));
+        }
+        serde_json::from_slice(&receipt.reply)
+            .map(|res| Ok(Some(res)))
+            .map_err(|_| OfficeError::Invalid("corrupt review.merge receipt"))
+    }
     /// Closes the approved review as merged at `merge_sha` and marks its task done atomically.
+    /// With `check_only`, decides against the live view and commits nothing.
     pub fn review_merge(
         &self,
         c: &str,
         p: ReviewMergeParams,
         head_oid: &str,
         merge_sha: &str,
-    ) -> Answer<ReviewMutationResult> {
+        integration_branch: &str,
+        check_only: bool,
+    ) -> Answer<ReviewMergeResult> {
         self.r_run(ReviewMergeOp {
             caller: c.into(),
+            owner: self.effective_owner_for_ops(),
             params: p,
             head_oid: head_oid.into(),
             merge_sha: merge_sha.into(),
+            integration_branch: integration_branch.into(),
             authority: self.task_write_authority()?,
+            check_only,
         })
     }
 }

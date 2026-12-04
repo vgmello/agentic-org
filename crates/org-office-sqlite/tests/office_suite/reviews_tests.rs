@@ -2864,6 +2864,7 @@ fn merge_params(command_id: String) -> ReviewMergeParams {
 #[test]
 fn merge_requires_approval_current_head_and_leads_then_closes_review_and_task() {
     const SHA: &str = "4444444444444444444444444444444444444444";
+    const SHA2: &str = "5555555555555555555555555555555555555555";
     for engine in engines() {
         let fx = fixture(engine);
         let root = fx.office.org_snapshot().unwrap().teams[0].id.clone();
@@ -2880,13 +2881,13 @@ fn merge_requires_approval_current_head_and_leads_then_closes_review_and_task() 
             )
             .unwrap()
             .unwrap();
-        let merge = |who: &str, head: &str, cmd: String| {
+        let merge = |who: &str, head: &str, sha: &str, cmd: String| {
             fx.office
-                .review_merge(who, merge_params(cmd), head, SHA)
+                .review_merge(who, merge_params(cmd), head, sha, "main", false)
                 .unwrap()
         };
 
-        let err = merge(&leads_agent, OID_HEAD1, next_uuid()).unwrap_err();
+        let err = merge(&leads_agent, OID_HEAD1, SHA, next_uuid()).unwrap_err();
         assert_eq!(err.code, ErrorCode::Conflict);
         assert!(err.message.starts_with("not_approved"), "{err:?}");
 
@@ -2907,17 +2908,61 @@ fn merge_requires_approval_current_head_and_leads_then_closes_review_and_task() 
             .unwrap()
             .unwrap();
 
-        let err = merge(&fx.owning_agent, OID_HEAD1, next_uuid()).unwrap_err();
-        assert_eq!(err.code, ErrorCode::NotAuthorized);
-        assert!(err.message.starts_with("forbidden"), "{err:?}");
+        // Non-Leads agent and non-owner person outside Leads are both refused with `forbidden`.
+        for denied in [&fx.owning_agent, &fx.outsider_agent, &fx.person] {
+            let err = merge(denied, OID_HEAD1, SHA, next_uuid()).unwrap_err();
+            assert_eq!(err.code, ErrorCode::NotAuthorized, "{denied}");
+            assert!(err.message.starts_with("forbidden"), "{err:?}");
+        }
 
-        let err = merge(&leads_agent, OID_HEAD2, next_uuid()).unwrap_err();
+        // Invalid head_oid / merge_sha are rejected with InvalidRequest.
+        let err = merge(&leads_agent, "not-an-oid", SHA, next_uuid()).unwrap_err();
+        assert_eq!(err.code, ErrorCode::InvalidRequest);
+        let err = merge(&leads_agent, OID_HEAD1, "not-a-sha", next_uuid()).unwrap_err();
+        assert_eq!(err.code, ErrorCode::InvalidRequest);
+
+        // Stale head returns Conflict with `head_moved`.
+        let err = merge(&leads_agent, OID_HEAD2, SHA, next_uuid()).unwrap_err();
         assert_eq!(err.code, ErrorCode::Conflict);
         assert!(err.message.starts_with("head_moved"), "{err:?}");
 
+        // Check-only dry run succeeds without mutating state.
+        let dry = fx
+            .office
+            .review_merge(
+                &leads_agent,
+                merge_params(next_uuid()),
+                OID_HEAD1,
+                SHA,
+                "main",
+                true,
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(dry.review.status, ReviewStatus::Closed);
+        assert_eq!(dry.merge_commit, SHA);
+        assert_eq!(dry.integration_branch, "main");
+        assert_eq!(
+            fx.office
+                .review_inspect(
+                    &fx.owner,
+                    ReviewInspectParams {
+                        review: "RV-A1".into(),
+                        fields: None,
+                    }
+                )
+                .unwrap()
+                .unwrap()
+                .review
+                .status,
+            ReviewStatus::Approved
+        );
+
         let cmd = next_uuid();
-        let merged = merge(&leads_agent, OID_HEAD1, cmd.clone()).unwrap();
+        let merged = merge(&leads_agent, OID_HEAD1, SHA, cmd.clone()).unwrap();
         assert_eq!(merged.review.status, ReviewStatus::Closed);
+        assert_eq!(merged.merge_commit, SHA);
+        assert_eq!(merged.integration_branch, "main");
         assert_eq!(
             merged.review.closed_reason.as_deref(),
             Some(&*format!("merged {SHA}"))
@@ -2925,8 +2970,288 @@ fn merge_requires_approval_current_head_and_leads_then_closes_review_and_task() 
         let task = fx.office.task_inspect(&fx.task_id).unwrap().unwrap();
         assert_eq!(task.task.status, org_proto::tasks::TaskStatus::Done);
         assert!(task.task.final_summary.is_some());
-        assert_eq!(merge(&leads_agent, OID_HEAD1, cmd).unwrap(), merged);
-        let err = merge(&leads_agent, OID_HEAD1, next_uuid()).unwrap_err();
+
+        // Idempotent replay succeeds even if a retry computes a different timestamped merge_sha,
+        // and `review_merge_replay` returns the exact original ReviewMergeResult from the receipt.
+        assert_eq!(
+            fx.office
+                .review_merge_replay(&leads_agent, &merge_params(cmd.clone()))
+                .unwrap()
+                .unwrap(),
+            Some(merged.clone())
+        );
+        assert_eq!(
+            merge(&leads_agent, OID_HEAD1, SHA2, cmd.clone()).unwrap(),
+            merged
+        );
+
+        // Reusing the command_id for a different review returns OperationReused.
+        let reused = fx
+            .office
+            .review_merge_replay(
+                &leads_agent,
+                &ReviewMergeParams {
+                    command_id: cmd,
+                    review: "RV-A2".into(),
+                },
+            )
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(reused.code, ErrorCode::OperationReused);
+
+        // Second merge with a fresh command_id fails with Conflict (`not_approved`).
+        let err = merge(&leads_agent, OID_HEAD1, SHA, next_uuid()).unwrap_err();
         assert_eq!(err.code, ErrorCode::Conflict);
+        assert!(err.message.starts_with("not_approved"), "{err:?}");
+    }
+}
+
+#[test]
+fn merge_authz_owner_vs_ambiguous_leads_self_approval_blocker_and_non_code() {
+    const SHA: &str = "4444444444444444444444444444444444444444";
+    for engine in engines() {
+        let fx = fixture(engine);
+        let root = fx.office.org_snapshot().unwrap().teams[0].id.clone();
+
+        // 1. Non-code review is refused with InvalidRequest (for owner).
+        let doc_rev = fx
+            .office
+            .review_request(
+                &fx.owning_agent,
+                ReviewRequestParams {
+                    command_id: next_uuid(),
+                    review_id: next_uuid(),
+                    title: "Doc review".into(),
+                    body_markdown: String::new(),
+                    target_kind: ReviewTargetKind::Doc,
+                    project_id: Some(fx.project.clone()),
+                    task_id: None,
+                    repository_id: None,
+                    branch: None,
+                    base_oid: None,
+                    expected_head_oid: None,
+                    target_ref: Some("docs/design.md".into()),
+                    kind_slug: "doc-review".into(),
+                    category_slug: None,
+                    independent: false,
+                    session_mode: None,
+                    routing: Some(ReviewRoutingSpec {
+                        mode: RoutingMode::Explicit,
+                        reviewer_ids: vec![fx.contributing_agent.clone()],
+                        team_id: None,
+                    }),
+                    guidance_refs: vec![],
+                    criteria: vec![],
+                },
+            )
+            .unwrap()
+            .unwrap();
+        let err = fx
+            .office
+            .review_merge(
+                &fx.owner,
+                ReviewMergeParams {
+                    command_id: next_uuid(),
+                    review: doc_rev.review.key.clone(),
+                },
+                OID_HEAD1,
+                SHA,
+                "main",
+                false,
+            )
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(err.code, ErrorCode::InvalidRequest);
+
+        // 2. Non-independent code review approved only by its own author is refused (`not_approved`).
+        let self_rev = fx
+            .office
+            .review_request_with_pin(
+                &fx.owning_agent,
+                code_request_params(&fx, next_uuid(), &fx.owning_agent, false),
+                Some(ResolvedCodePin {
+                    base_oid: OID_BASE.into(),
+                    head_oid: OID_HEAD1.into(),
+                }),
+            )
+            .unwrap()
+            .unwrap();
+        fx.office
+            .review_verdict(
+                &fx.owning_agent,
+                ReviewVerdictParams {
+                    command_id: next_uuid(),
+                    review: self_rev.review.key.clone(),
+                    round_number: 1,
+                    head_oid: Some(OID_HEAD1.into()),
+                    verdict: ReviewVerdict::Approve,
+                    summary_markdown: "Self LGTM".into(),
+                    findings: vec![],
+                    attachment_ids: vec![],
+                },
+            )
+            .unwrap()
+            .unwrap();
+        let err = fx
+            .office
+            .review_merge(
+                &fx.owner,
+                ReviewMergeParams {
+                    command_id: next_uuid(),
+                    review: self_rev.review.key.clone(),
+                },
+                OID_HEAD1,
+                SHA,
+                "main",
+                false,
+            )
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(err.code, ErrorCode::Conflict);
+        assert!(err.message.starts_with("not_approved"), "{err:?}");
+
+        // 3. Approved code review with an open blocker finding is refused (`not_approved`).
+        let code_rev = fx
+            .office
+            .review_request_with_pin(
+                &fx.owning_agent,
+                code_request_params(&fx, next_uuid(), &fx.contributing_agent, true),
+                Some(ResolvedCodePin {
+                    base_oid: OID_BASE.into(),
+                    head_oid: OID_HEAD1.into(),
+                }),
+            )
+            .unwrap()
+            .unwrap();
+        fx.office
+            .review_verdict(
+                &fx.contributing_agent,
+                ReviewVerdictParams {
+                    command_id: next_uuid(),
+                    review: code_rev.review.key.clone(),
+                    round_number: 1,
+                    head_oid: Some(OID_HEAD1.into()),
+                    verdict: ReviewVerdict::Approve,
+                    summary_markdown: "LGTM".into(),
+                    findings: vec![],
+                    attachment_ids: vec![],
+                },
+            )
+            .unwrap()
+            .unwrap();
+        let blocker = fx
+            .office
+            .review_finding(
+                &fx.contributing_agent,
+                ReviewFindingParams {
+                    command_id: next_uuid(),
+                    review: code_rev.review.key.clone(),
+                    op: ReviewFindingOp::Add(ReviewFindingDraft {
+                        finding_id: next_uuid(),
+                        severity: FindingSeverity::Blocker,
+                        anchor: FindingAnchor::general(),
+                        body_markdown: "Late security blocker".into(),
+                        attachment_ids: vec![],
+                    }),
+                },
+            )
+            .unwrap()
+            .unwrap();
+        let err = fx
+            .office
+            .review_merge(
+                &fx.owner,
+                ReviewMergeParams {
+                    command_id: next_uuid(),
+                    review: code_rev.review.key.clone(),
+                },
+                OID_HEAD1,
+                SHA,
+                "main",
+                false,
+            )
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(err.code, ErrorCode::Conflict);
+        assert!(err.message.starts_with("not_approved"), "{err:?}");
+
+        // Resolve the blocker and re-approve so we can test ambiguous Leads vs owner.
+        fx.office
+            .review_finding(
+                &fx.contributing_agent,
+                ReviewFindingParams {
+                    command_id: next_uuid(),
+                    review: code_rev.review.key.clone(),
+                    op: ReviewFindingOp::Reply {
+                        finding_id: blocker.finding.id,
+                        reply_id: next_uuid(),
+                        body_markdown: "Resolved".into(),
+                        set_status: Some(FindingStatus::Resolved),
+                        attachment_ids: vec![],
+                    },
+                },
+            )
+            .unwrap()
+            .unwrap();
+        fx.office
+            .review_verdict(
+                &fx.contributing_agent,
+                ReviewVerdictParams {
+                    command_id: next_uuid(),
+                    review: code_rev.review.key.clone(),
+                    round_number: 1,
+                    head_oid: Some(OID_HEAD1.into()),
+                    verdict: ReviewVerdict::Approve,
+                    summary_markdown: "LGTM after fix".into(),
+                    findings: vec![],
+                    attachment_ids: vec![],
+                },
+            )
+            .unwrap()
+            .unwrap();
+
+        // 4. Ambiguous active Leads / leads teams fail closed (`forbidden`) for Leads members,
+        //    while the organization owner is still allowed to merge.
+        let leads1 = team(&fx.office, &fx.owner, "Leads", &root);
+        let leads2 = team(&fx.office, &fx.owner, "leads", &leads1);
+        let leads1_agent = hire_agent(&fx.office, &fx.owner, &leads1, "Lead One", "lead-one");
+        let _leads2_agent = hire_agent(&fx.office, &fx.owner, &leads2, "Lead Two", "lead-two");
+
+        let err = fx
+            .office
+            .review_merge(
+                &leads1_agent,
+                ReviewMergeParams {
+                    command_id: next_uuid(),
+                    review: code_rev.review.key.clone(),
+                },
+                OID_HEAD1,
+                SHA,
+                "main",
+                false,
+            )
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(err.code, ErrorCode::NotAuthorized);
+        assert!(err.message.starts_with("forbidden"), "{err:?}");
+
+        let owner_merged = fx
+            .office
+            .review_merge(
+                &fx.owner,
+                ReviewMergeParams {
+                    command_id: next_uuid(),
+                    review: code_rev.review.key.clone(),
+                },
+                OID_HEAD1,
+                SHA,
+                "main",
+                false,
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(owner_merged.review.status, ReviewStatus::Closed);
+        assert_eq!(owner_merged.merge_commit, SHA);
+        assert_eq!(owner_merged.integration_branch, "main");
     }
 }

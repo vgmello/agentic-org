@@ -3,7 +3,7 @@
 use org_proto::attachments::AttachmentTargetKind;
 use org_proto::reviews::{
     ReviewCloseParams, ReviewFindingParams, ReviewFindingResult, ReviewInspectParams,
-    ReviewInspectResult, ReviewListParams, ReviewListResult, ReviewMergeParams,
+    ReviewInspectResult, ReviewListParams, ReviewListResult, ReviewMergeParams, ReviewMergeResult,
     ReviewMutationResult, ReviewRequestParams, ReviewResubmitParams, ReviewRoundResult,
     ReviewRouteParams, ReviewRouteResult, ReviewVerdictParams, ReviewVerdictResult,
 };
@@ -17,9 +17,9 @@ use serde::de::DeserializeOwned;
 use crate::organization::records::{Employee, EmployeeKind, EmployeeStatus, TeamStatus};
 use crate::projects::records::Project;
 use crate::reviews::features::{
-    decide_close, decide_finding, decide_merged, decide_request, decide_resubmit, decide_route,
-    decide_verdict_with_session, decode_refusal, inspect_review, list_events, list_reviews,
-    ReviewInspectSections,
+    check_merge_authorization, decide_close, decide_finding, decide_merged, decide_request,
+    decide_resubmit, decide_route, decide_verdict_with_session, decode_refusal, inspect_review,
+    list_events, list_reviews, ReviewInspectSections,
 };
 use crate::reviews::ports::{
     ReviewActorInfo, ReviewAttachmentInfo, ReviewContextRead, ReviewListQuery, ReviewProjectInfo,
@@ -38,11 +38,14 @@ use super::{OfficeEngine, ReadOp, StoreOp};
 
 type Answer<T> = Result<Result<T, ApiError>, StoreError>;
 
-fn to_actor(e: Employee) -> ReviewActorInfo {
+fn to_actor(e: Employee, owner: Option<&Id>) -> ReviewActorInfo {
+    let is_person = e.kind == EmployeeKind::Person;
+    let active = e.status == EmployeeStatus::Active;
     ReviewActorInfo {
+        is_owner: is_person && active && owner == Some(&e.id),
         id: e.id,
-        is_person: e.kind == EmployeeKind::Person,
-        active: e.status == EmployeeStatus::Active,
+        is_person,
+        active,
         home_team_id: e.home_team_id,
         is_builtin: e.builtin_key.is_some(),
     }
@@ -62,7 +65,17 @@ fn to_project(p: Project) -> ReviewProjectInfo {
     }
 }
 
-struct ReviewView<'a, S: ?Sized>(&'a S);
+struct ReviewView<'a, S: ?Sized>(&'a S, Option<&'a Id>);
+
+impl<'a, S: ?Sized> ReviewView<'a, S> {
+    fn new(inner: &'a S) -> Self {
+        Self(inner, None)
+    }
+
+    fn with_owner(inner: &'a S, owner: &'a Id) -> Self {
+        Self(inner, Some(owner))
+    }
+}
 
 macro_rules! fwd_reviews_read {
     ($($name:ident($($arg:ident: $ty:ty),*) -> $ret:ty;)+) => {
@@ -99,10 +112,15 @@ impl<S: TasksRead + ?Sized> ReviewContextRead for ReviewView<'_, S> {
         Ok(self.0.office_code(id)?.map(|c| c.code))
     }
     fn employee_info(&self, id: &Id) -> Result<Option<ReviewActorInfo>, EngineError> {
-        Ok(self.0.employee(id)?.map(to_actor))
+        Ok(self.0.employee(id)?.map(|e| to_actor(e, self.1)))
     }
     fn all_employees(&self) -> Result<Vec<ReviewActorInfo>, EngineError> {
-        Ok(self.0.employees()?.into_iter().map(to_actor).collect())
+        Ok(self
+            .0
+            .employees()?
+            .into_iter()
+            .map(|e| to_actor(e, self.1))
+            .collect())
     }
     fn team_exists_active(&self, id: &Id) -> Result<bool, EngineError> {
         Ok(self
@@ -241,17 +259,17 @@ macro_rules! review_ops {
 
 review_ops! {
     reads {
-        ReviewListRead(c: String, p: ReviewListParams) -> ReviewListResult => |s| list_reviews(&ReviewView(s), &c, &p);
-        ReviewInspectRead(c: String, p: ReviewInspectParams, sec: ReviewInspectSections) -> ReviewInspectResult => |s| inspect_review(&ReviewView(s), &c, &p, sec);
-        ReviewEventsRead(c: String, r: String) -> Vec<ReviewEventRecord> => |s| list_events(&ReviewView(s), &c, &r);
+        ReviewListRead(c: String, p: ReviewListParams) -> ReviewListResult => |s| list_reviews(&ReviewView::new(s), &c, &p);
+        ReviewInspectRead(c: String, p: ReviewInspectParams, sec: ReviewInspectSections) -> ReviewInspectResult => |s| inspect_review(&ReviewView::new(s), &c, &p, sec);
+        ReviewEventsRead(c: String, r: String) -> Vec<ReviewEventRecord> => |s| list_events(&ReviewView::new(s), &c, &r);
     }
     writes {
-        ReviewRequestOp(oid: Id, c: String, p: ReviewRequestParams, pin: Option<ResolvedCodePin>) -> ReviewRoundResult, "review.request", p.command_id, &c, (&p, &pin) => |u| decide_request(&ReviewView(u.view()), &oid, u.now().0, &c, &p, pin.as_ref());
-        ReviewRouteOp(c: String, p: ReviewRouteParams) -> ReviewRouteResult, "review.route", p.command_id, &c, &p => |u| decide_route(&ReviewView(u.view()), u.now().0, &c, &p);
-        ReviewFindingOpCmd(c: String, p: ReviewFindingParams) -> ReviewFindingResult, "review.finding", p.command_id, &c, &p => |u| decide_finding(&ReviewView(u.view()), u.now().0, &c, &p);
-        ReviewVerdictOp(c: String, p: ReviewVerdictParams, rev: Option<u64>, sid: Option<String>) -> ReviewVerdictResult, "review.verdict", p.command_id, &c, (&p, rev) => |u| decide_verdict_with_session(&ReviewView(u.view()), u.now().0, &c, &p, rev, sid.as_deref());
-        ReviewResubmitOp(c: String, p: ReviewResubmitParams, pin: Option<ResolvedCodePin>) -> ReviewRoundResult, "review.resubmit", p.command_id, &c, (&p, &pin) => |u| decide_resubmit(&ReviewView(u.view()), u.now().0, &c, &p, pin.as_ref());
-        ReviewCloseOp(c: String, p: ReviewCloseParams) -> ReviewMutationResult, "review.close", p.command_id, &c, &p => |u| decide_close(&ReviewView(u.view()), u.now().0, &c, &p);
+        ReviewRequestOp(oid: Id, c: String, p: ReviewRequestParams, pin: Option<ResolvedCodePin>) -> ReviewRoundResult, "review.request", p.command_id, &c, (&p, &pin) => |u| decide_request(&ReviewView::new(u.view()), &oid, u.now().0, &c, &p, pin.as_ref());
+        ReviewRouteOp(c: String, p: ReviewRouteParams) -> ReviewRouteResult, "review.route", p.command_id, &c, &p => |u| decide_route(&ReviewView::new(u.view()), u.now().0, &c, &p);
+        ReviewFindingOpCmd(c: String, p: ReviewFindingParams) -> ReviewFindingResult, "review.finding", p.command_id, &c, &p => |u| decide_finding(&ReviewView::new(u.view()), u.now().0, &c, &p);
+        ReviewVerdictOp(c: String, p: ReviewVerdictParams, rev: Option<u64>, sid: Option<String>) -> ReviewVerdictResult, "review.verdict", p.command_id, &c, (&p, rev) => |u| decide_verdict_with_session(&ReviewView::new(u.view()), u.now().0, &c, &p, rev, sid.as_deref());
+        ReviewResubmitOp(c: String, p: ReviewResubmitParams, pin: Option<ResolvedCodePin>) -> ReviewRoundResult, "review.resubmit", p.command_id, &c, (&p, &pin) => |u| decide_resubmit(&ReviewView::new(u.view()), u.now().0, &c, &p, pin.as_ref());
+        ReviewCloseOp(c: String, p: ReviewCloseParams) -> ReviewMutationResult, "review.close", p.command_id, &c, &p => |u| decide_close(&ReviewView::new(u.view()), u.now().0, &c, &p);
     }
 }
 
@@ -265,38 +283,70 @@ impl ReadOp for ReviewReviewerRecordsRead {
     }
 }
 
+/// Checks whether `caller` is authorized to merge reviews (owner or single active `Leads` team).
+pub struct ReviewMergeAuthorizeRead {
+    pub caller: String,
+    pub owner: Id,
+}
+
+impl ReadOp for ReviewMergeAuthorizeRead {
+    type Out = Result<(), ApiError>;
+
+    fn read<S: TasksRead + ReviewsRead>(self, snap: &S) -> Answer<()> {
+        let view = ReviewView::with_owner(snap, &self.owner);
+        Ok(check_merge_authorization(&view, &self.caller)
+            .map(|_| ())
+            .map_err(|r| decode_refusal(&r)))
+    }
+}
+
+/// Canonical receipt fingerprint for `review.merge` (keyed on caller params only so an idempotent
+/// replay matches even though `git commit-tree` produces a timestamp-dependent commit SHA).
+pub(crate) fn review_merge_fingerprint(p: &ReviewMergeParams) -> Sha256 {
+    let fp = serde_json::to_vec(p).expect("review params encode");
+    Sha256::of_parts(&[b"review.merge", b"\0", &fp])
+}
+
 /// `review.merge` commit: closes the review as merged and, when it names one, marks its task
 /// done in the same unit of work so the two never disagree.
 pub struct ReviewMergeOp {
     pub caller: String,
+    pub owner: Id,
     pub params: ReviewMergeParams,
     pub head_oid: String,
     pub merge_sha: String,
+    pub integration_branch: String,
     pub authority: TaskWriteAuthority,
+    /// Dry run: decide against the live view and commit nothing (pre-flight before any push).
+    pub check_only: bool,
 }
 
 impl StoreOp for ReviewMergeOp {
-    type Out = Answer<ReviewMutationResult>;
+    type Out = Answer<ReviewMergeResult>;
     fn run<E: OfficeEngine>(self, store: &Store<E>) -> Self::Out {
         let Self {
             caller,
+            owner,
             params: p,
             head_oid,
             merge_sha,
+            integration_branch,
             authority,
+            check_only,
         } = self;
-        let fp = serde_json::to_vec(&(&p, &head_oid, &merge_sha)).expect("review params encode");
+        let fp = serde_json::to_vec(&p).expect("review params encode");
         let (cmd, actor) = (p.command_id.clone(), caller.clone());
-        run_write(store, "review.merge", &cmd, &actor, &fp, move |u| {
+        let decide = move |u: &mut UnitOfWork<'_, E>| {
             let mut change = decide_merged(
-                &ReviewView(u.view()),
+                &ReviewView::with_owner(u.view(), &owner),
                 u.now().0,
                 &caller,
                 &p,
                 &head_oid,
                 &merge_sha,
+                &integration_branch,
             )?;
-            let reply: ReviewMutationResult = serde_json::from_slice(&change.reply)
+            let reply: ReviewMergeResult = serde_json::from_slice(&change.reply)
                 .map_err(|e| Refusal::Invalid(StoreError::invalid(format!("merge reply: {e}"))))?;
             let task = match reply.review.task_id.as_deref() {
                 Some(t) => u.view().resolve_task(t)?,
@@ -317,8 +367,8 @@ impl StoreOp for ReviewMergeOp {
                         note: None,
                         done_anyway_reason: None,
                         final_summary: Some(format!(
-                            "Merged review {} as {merge_sha}",
-                            reply.review.key
+                            "Merged review {} as {}",
+                            reply.review.key, reply.merge_commit
                         )),
                     },
                     authority: authority.clone(),
@@ -326,6 +376,16 @@ impl StoreOp for ReviewMergeOp {
                 change.files.extend(transition.decide(u)?.0.files);
             }
             Ok(change)
-        })
+        };
+        if !check_only {
+            return run_write(store, "review.merge", &cmd, &actor, &fp, decide);
+        }
+        let reply = store.check(decide)?;
+        if reply.outcome == Outcome::Rejected {
+            return Ok(Err(decode_refusal(&Refusal::Rejected(reply.bytes))));
+        }
+        serde_json::from_slice(&reply.bytes)
+            .map(Ok)
+            .map_err(|e| StoreError::Invalid(format!("corrupt review reply: {e}")))
     }
 }
