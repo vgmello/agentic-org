@@ -99,7 +99,7 @@ fn msg_send_and_reply_with_attachments_go_as_chat_sends_through_the_dispatcher()
     // The exact retry is answered once, with the same result.
     let again = answer::<MsgSend>(&fx, &fx.hr_id, false, &params).unwrap();
     assert_eq!(again, sent);
-    // Without files `msg.send` still goes through the mailbox, which refuses saying nothing.
+    // Without files `msg.send` still refuses an empty body and delivers plain text normally.
     let silent = send_params(uuidv7(3002), " \n", Vec::new());
     let refused = answer::<MsgSend>(&fx, &fx.hr_id, false, &silent).unwrap_err();
     assert_eq!(refused.code, ErrorCode::InvalidRequest);

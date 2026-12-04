@@ -111,3 +111,20 @@ fn non_progress_events_such_as_acp_stderr_notices_do_not_reset_stall_watchdog() 
         vec!["turn_stall_suspected", "turn_stalled"]
     );
 }
+
+#[test]
+fn shortened_stall_timeout_warns_at_half_timeout_when_warning_override_is_unset() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = test_pump_ctx(dir.path(), None, None);
+    let t0 = Instant::now();
+    {
+        let mut st = ctx.state.lock().unwrap();
+        // Default warning threshold for a 120s timeout is min(5m, 120s / 2) = 60s.
+        st.watchdog = StallWatchdog::from_persisted(Duration::from_secs(120), t0, 0, false);
+    }
+    assert!(!check_and_handle_stall(&ctx, t0 + Duration::from_secs(59)));
+    assert!(!ctx.state.lock().unwrap().to_view().stall_suspected);
+    assert!(!check_and_handle_stall(&ctx, t0 + Duration::from_secs(60)));
+    assert!(ctx.state.lock().unwrap().to_view().stall_suspected);
+    assert_eq!(read_history_types(dir.path()), vec!["turn_stall_suspected"]);
+}

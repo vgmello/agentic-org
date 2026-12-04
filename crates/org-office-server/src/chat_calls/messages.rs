@@ -98,8 +98,9 @@ impl ChatService {
         }
     }
 
-    /// `msg.send` naming files (`TASK-98.2`): the bare mailbox binds none, so the message goes
-    /// as `chat.send` sends it and is answered as `msg.send`.
+    /// `msg.send` to another member or naming files (`TASK-98.2`, `TASK-333.90`): routed through
+    /// `chat.send` so recipient wakes, file bindings, and cross-office relays run, then answered
+    /// as `msg.send`.
     pub(super) fn handle_msg_send(&self, member: &str, request: &Request) -> Response {
         let Ok(params) = request.params::<MsgSend>() else {
             return invalid_params(request.id, MsgSend::METHOD);

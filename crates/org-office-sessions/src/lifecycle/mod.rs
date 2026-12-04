@@ -472,9 +472,12 @@ impl SessionManager {
         ) {
             return None;
         }
-        let status = state
-            .watchdog
-            .is_stall_warning()
+        let stall_active = matches!(
+            state.state,
+            org_proto::sessions::SessionState::Running
+                | org_proto::sessions::SessionState::Starting
+        );
+        let status = (stall_active && state.watchdog.is_stall_warning())
             .then(|| "Turn stalled (no runtime events)".to_owned());
         Some(MemberRuntime {
             presence,

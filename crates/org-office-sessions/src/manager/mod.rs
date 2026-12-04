@@ -26,7 +26,7 @@ use crate::preset::PresetConfig;
 use crate::pump::{PumpCommand, SessionRuntimeState};
 use crate::recovery::{
     NativeProcessExitOracle, ProcessExitOracle, RecoveryAction, RecoveryReport, SessionStore,
-    DEFAULT_STALL_TIMEOUT, DEFAULT_STALL_WARNING_AFTER,
+    DEFAULT_STALL_TIMEOUT,
 };
 use crate::runtime_registry::RuntimeRegistry;
 use crate::subscription_usage::{
@@ -128,7 +128,9 @@ pub struct SessionManagerConfig {
     pub office_socket: PathBuf,
     pub helper_dir: Option<PathBuf>,
     pub stall_timeout: Duration,
-    pub stall_warning_after: Duration,
+    /// Optional override for the silent-turn stall warning threshold (`TASK-333.90`).
+    /// When `None`, defaults to `min(DEFAULT_STALL_WARNING_AFTER, stall_timeout / 2)`.
+    pub stall_warning_after: Option<Duration>,
     pub enrollment_timeout: Duration,
     pub hourly_wake_limit: usize,
     pub wake_window: Duration,
@@ -162,7 +164,7 @@ impl SessionManagerConfig {
             office_socket,
             helper_dir: None,
             stall_timeout: DEFAULT_STALL_TIMEOUT,
-            stall_warning_after: DEFAULT_STALL_WARNING_AFTER,
+            stall_warning_after: None,
             enrollment_timeout: crate::credentials::DEFAULT_ENROLLMENT_TIMEOUT,
             hourly_wake_limit: DEFAULT_HOURLY_WAKE_LIMIT,
             wake_window: DEFAULT_WAKE_WINDOW,
