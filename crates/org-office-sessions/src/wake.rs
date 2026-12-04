@@ -16,9 +16,9 @@ pub(crate) use crate::redact::sanitize::{
 pub const DEFAULT_HOURLY_WAKE_LIMIT: usize = 12;
 pub const DEFAULT_WAKE_WINDOW: Duration = Duration::from_secs(3600);
 pub const DEFAULT_SUSPEND_GRACE: Duration = Duration::from_secs(120);
-/// How long a suspended agent waits on a required ask before it resumes with a `timed_out` result.
-/// shortcut: a fixed constant, not a system setting; move it to `SessionConfig` when an operator needs to tune it.
-pub(crate) const REQUIRED_ASK_TIMEOUT: Duration = Duration::from_secs(30 * 60);
+/// Required-ask suspension cutoff; shortcut: move to `SessionConfig` if operator tuning is needed.
+pub(crate) const REQUIRED_ASK_TIMEOUT: Duration =
+    Duration::from_millis(org_proto::ask::REQUIRED_ASK_TIMEOUT_MS);
 /// The answer recorded for a required ask that timed out; the ask itself stays open.
 pub(crate) const REQUIRED_ASK_TIMED_OUT_ANSWER: &str = "timed_out: no answer within 30 minutes. The ask stays open; a late answer arrives as a new message.";
 pub const DEFAULT_MID_TURN_COALESCE_AGENT: Duration = Duration::from_millis(3_000);

@@ -15,6 +15,8 @@ pub const ASK_QUESTIONS_MAX: usize = 8;
 pub const ASK_OPTIONS_MAX: usize = 6;
 /// Default bounded wait duration for an ask (`ADR-0020` decision 1: 10 minutes).
 pub const DEFAULT_ASK_WAIT_MS: u64 = 600_000;
+/// Time from opening a required ask at which a suspended agent resumes with a timeout.
+pub const REQUIRED_ASK_TIMEOUT_MS: u64 = 30 * 60 * 1000;
 /// Maximum stated wait duration an asker may request (`ASK-1`: 60 minutes).
 pub const MAX_ASK_WAIT_MS: u64 = 3_600_000;
 /// Maximum single-command short hold (`ADR-0020` decision 15 & `ASK-10`: 90 seconds).

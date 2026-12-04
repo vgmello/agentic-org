@@ -32,6 +32,18 @@ pub struct AskCard {
     pub default_option: Option<String>,
 }
 
+impl AskCard {
+    /// Required asks remain actionable while the sender may be waiting or suspended.
+    pub fn inbox_cutoff_ms(&self, created_at: &str) -> Option<u64> {
+        let wait = crate::time::parse_rfc3339_ms(&self.wait_until)?;
+        if !self.required {
+            return Some(wait);
+        }
+        let created = crate::time::parse_rfc3339_ms(created_at)?;
+        Some(wait.max(created.saturating_add(org_proto::ask::REQUIRED_ASK_TIMEOUT_MS)))
+    }
+}
+
 /// Durable envelope inside `ParticipantAnswerFile.answer`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "record", rename_all = "snake_case")]
