@@ -2,11 +2,12 @@ import { appSession } from '$lib/platform/auth/app-session.svelte';
 import { unavailableCall } from '$lib/platform/unavailable-api';
 import { orgApi } from '$lib/modules/organization/api';
 import { createHttpSettingsApi } from './http-api';
-import type { GeneralSettings } from './types';
+import type { GeneralSettings, LocalDomainView } from './types';
 
 /**
- * What Organization settings › General reads and changes. Costs has its own module (`$lib/modules/costs`), Members
- * and access too (`$lib/modules/access`); the sign-in actions belong to the members module.
+ * What Organization settings › General and Domains read and change. Costs has its own module
+ * (`$lib/modules/costs`), Members and access too (`$lib/modules/access`); the sign-in actions
+ * belong to the members module.
  */
 export interface SettingsApi {
 	general(organizationId: string, signal?: AbortSignal): Promise<GeneralSettings>;
@@ -16,6 +17,12 @@ export interface SettingsApi {
 		memberId: string,
 		password: string
 	): Promise<GeneralSettings>;
+	/** Reads the machine-wide local ingress router and this HQ's local domain status. */
+	localDomainStatus(signal?: AbortSignal): Promise<LocalDomainView>;
+	/** Enables the trusted local HTTPS domain for this HQ (returns 200 or 202 when swap is pending). */
+	localDomainEnable(signal?: AbortSignal): Promise<LocalDomainView>;
+	/** Disables the trusted local HTTPS domain for this HQ without touching sibling HQs. */
+	localDomainDisable(signal?: AbortSignal): Promise<LocalDomainView>;
 }
 
 function signedInSession() {
@@ -42,5 +49,11 @@ export const settingsApi: SettingsApi = Object.freeze<SettingsApi>({
 	handOverAdministrator: (organizationId, memberId, password) =>
 		signedInSession()
 			? gatewaySettingsApi.handOverAdministrator(organizationId, memberId, password)
-			: unavailableCall()
+			: unavailableCall(),
+	localDomainStatus: (signal) =>
+		signedInSession() ? gatewaySettingsApi.localDomainStatus(signal) : unavailableCall(),
+	localDomainEnable: (signal) =>
+		signedInSession() ? gatewaySettingsApi.localDomainEnable(signal) : unavailableCall(),
+	localDomainDisable: (signal) =>
+		signedInSession() ? gatewaySettingsApi.localDomainDisable(signal) : unavailableCall()
 });
