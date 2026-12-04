@@ -1,5 +1,5 @@
 import { bindAttachmentsRuntime } from '../http/attachments-runtime';
-import { createOperationClock, newUuidV7 } from '../http/clock';
+import { calibrateClientClock, newUuidV7 } from '../http/clock';
 import { createLazyEventStreamClient } from '../http/lazy-event-stream';
 import { createAuthlessJsonHttp, createGatewayPublicHttp, createJsonHttp } from '../http/json-http';
 import type { AccessView } from '../http/wire';
@@ -27,7 +27,6 @@ function compose() {
 	const hasSessionPair = $derived(state.kind === 'signed-in' && !state.authless);
 	let controller: Controller | undefined;
 	let booted: Promise<void> | undefined;
-	let operationClock: ReturnType<typeof createOperationClock> | undefined;
 	let activeCaller: string | undefined;
 	let sessionGeneration = $state(0);
 	let sessionEndedListeners: ((caller: string | undefined) => void)[] = [];
@@ -71,19 +70,17 @@ function compose() {
 						notifySessionEnded(previousCaller);
 					}
 					activeCaller = nextCaller;
-					if (typeof next.session.server_time_ms === 'number') {
-						const clock = createOperationClock();
-						clock.synchronize(next.session.server_time_ms);
-						operationClock = clock;
-					} else {
-						operationClock = undefined;
-					}
+					calibrateClientClock(
+						typeof next.session.server_time_ms === 'number'
+							? next.session.server_time_ms
+							: undefined
+					);
 				} else {
 					if (next.kind === 'signed-out' && previousCaller) {
 						notifySessionEnded(previousCaller);
 						activeCaller = undefined;
 					}
-					operationClock = undefined;
+					calibrateClientClock(undefined);
 				}
 				// Last, so listeners see the settled caller and session generation.
 				for (const listener of [...stateListeners]) {
@@ -146,7 +143,6 @@ function compose() {
 			get().downloadAttachment(request),
 		/** Mints a canonical lowercase UUIDv7 calibrated immediately on sign-in/refresh. */
 		newOperationId(): string {
-			if (operationClock) return operationClock.newId();
 			return newUuidV7();
 		},
 		/** Boots once per page load; later callers share the result. A failed boot can be retried. */
