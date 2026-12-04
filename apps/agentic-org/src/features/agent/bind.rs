@@ -86,7 +86,7 @@ pub(crate) struct BindArgs {
     pub(crate) no_color: bool,
 }
 
-const FIELDS: [Column; 10] = [
+const FIELDS: [Column; 11] = [
     column("session_id", "session_id", Show::Id),
     column("employee_id", "employee_id", Show::Id),
     column("handle", "handle", Show::Name),
@@ -97,6 +97,7 @@ const FIELDS: [Column; 10] = [
     column("expires_at", "expires_at", Show::Dim),
     column("superseded_session_id", "superseded_session_id", Show::Dim),
     column("took_over_managed", "took_over_managed", Show::Plain),
+    column("next_action", "next_action", Show::Plain),
 ];
 
 fn parse_bind_args(

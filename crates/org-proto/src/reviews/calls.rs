@@ -341,3 +341,25 @@ impl Call for ReviewClose {
     type Params = ReviewCloseParams;
     type Result = ReviewMutationResult;
 }
+
+/// `review.merge`: merge an approved code review's head into the task's integration branch.
+pub struct ReviewMerge;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReviewMergeParams {
+    pub command_id: String,
+    pub review: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReviewMergeResult {
+    pub review: ReviewView,
+    pub merge_commit: String,
+    pub integration_branch: String,
+}
+
+impl Call for ReviewMerge {
+    const METHOD: &'static str = "review.merge";
+    type Params = ReviewMergeParams;
+    type Result = ReviewMergeResult;
+}

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
+	import SafeMarkdown from '$lib/components/SafeMarkdown.svelte';
 	import AttachmentGallery from '$lib/components/attachments/AttachmentGallery.svelte';
 	import type { AttachmentMeta } from '$lib/platform/http/attachments';
 
@@ -15,9 +16,9 @@
 </script>
 
 {#if why}
-	<p class="triage-description">
-		{@render highlighted(why)}
-	</p>
+	<div class="triage-description">
+		<SafeMarkdown body={why} {highlighted} />
+	</div>
 {/if}
 {#if attachments?.length}
 	<AttachmentGallery {attachments} compact />

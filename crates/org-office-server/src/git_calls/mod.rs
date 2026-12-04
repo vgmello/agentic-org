@@ -12,6 +12,7 @@
 mod cache;
 mod credentials;
 mod fetch;
+mod merge;
 mod preprepare;
 mod push;
 mod redaction;
@@ -56,6 +57,7 @@ pub(crate) fn is_git_method(request: &Request) -> bool {
         || request.is::<WorktreeList>()
         || request.is::<WorktreePrepare>()
         || request.is::<GitPush>()
+        || request.is::<org_proto::reviews::ReviewMerge>()
 }
 
 /// Live Git orchestration service composed over [`Office`], [`GitRunner`], and [`RepoLocks`].
@@ -170,6 +172,11 @@ impl GitService {
         if request.is::<GitPush>() {
             return Some(run_call::<GitPush>(request, |p| {
                 self.handle_git_push(member, p)
+            }));
+        }
+        if request.is::<org_proto::reviews::ReviewMerge>() {
+            return Some(run_call::<org_proto::reviews::ReviewMerge>(request, |p| {
+                self.handle_review_merge(member, p)
             }));
         }
         None
@@ -507,6 +514,8 @@ fn run_call<C: Call>(
 
 #[cfg(test)]
 mod fetch_tests;
+#[cfg(test)]
+mod merge_tests;
 #[cfg(test)]
 mod preprepare_tests;
 #[cfg(test)]

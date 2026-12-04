@@ -6,9 +6,11 @@ use std::sync::{Arc, Mutex};
 use org_proto::{frame, ApiError, ErrorCode, Hello, HelloResult, Request, Response};
 
 use super::auth::Binding;
+use super::held::{CancelOnDrop, Held, Place};
 use super::shared::Shared;
-use super::wire::{internal, send};
+use super::wire::{internal, send, snapshot_unavailable_response};
 use crate::follow::Timing;
+use crate::msg_calls;
 mod authority;
 use crate::revocations::Revocations;
 
@@ -22,11 +24,11 @@ pub(crate) struct HostChannel {
     pub _revocations: Arc<Mutex<Revocations>>,
 }
 
-struct HeldPollSlot<'a> {
+struct RequestSlot<'a> {
     active: &'a AtomicUsize,
 }
 
-impl Drop for HeldPollSlot<'_> {
+impl Drop for RequestSlot<'_> {
     fn drop(&mut self) {
         self.active.fetch_sub(1, Ordering::SeqCst);
     }
@@ -47,17 +49,56 @@ fn is_blocking_events_poll(request: &Request) -> bool {
             .is_some_and(|ms| ms > 0);
     let copilot = request.is::<org_proto::copilot::CopilotFeatures>()
         || request.is::<org_proto::copilot::CopilotDraft>();
-    chat_poll || tess_poll || copilot
+    let msg_wait = request.is::<org_proto::msg::MsgWait>();
+    chat_poll || tess_poll || copilot || msg_wait
+}
+
+fn finish_host_msg_wait(
+    shared: &Shared,
+    owner: &str,
+    channel_stop: &std::sync::atomic::AtomicBool,
+    held_waits: &Held,
+    request: &Request,
+) -> Response {
+    if let Some(unavailable) = snapshot_unavailable_response(shared, request.id) {
+        return unavailable;
+    }
+    let Some(mailbox) = &shared.ports.mailbox else {
+        return msg_calls::unsupported(request.id);
+    };
+    let wait = match msg_calls::begin_wait(request, Some(owner)) {
+        Ok(wait) => wait,
+        Err(refusal) => return refusal,
+    };
+    let (cancel, cancellation) = org_mailbox::cancellation_pair();
+    let Some(number) = held_waits.start(cancel) else {
+        return Response::error(
+            request.id,
+            ApiError::new(
+                ErrorCode::Unavailable,
+                "too many calls are held on this connection",
+            ),
+        );
+    };
+    let _place = Place(held_waits, number);
+    if channel_stop.load(Ordering::SeqCst) {
+        held_waits.cancel_all();
+    }
+    msg_calls::finish_wait(request.id, mailbox, wait, &cancellation)
 }
 
 fn dispatch_held_poll(
     shared: &Shared,
     owner: &str,
     channel_stop: &Arc<std::sync::atomic::AtomicBool>,
+    held_waits: &Held,
     request: &Request,
 ) -> Response {
     let id = request.id;
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if request.is::<org_proto::msg::MsgWait>() {
+            return finish_host_msg_wait(shared, owner, channel_stop, held_waits, request);
+        }
         let dispatched = if request.is::<org_proto::tess::TessTurnEvents>() {
             shared
                 .ports
@@ -92,97 +133,111 @@ fn dispatch_held_poll(
     .unwrap_or_else(|_| internal(id))
 }
 
-fn spawn_held_events_poll<'scope, 'env>(
-    scope: &'scope std::thread::Scope<'scope, 'env>,
-    request: Request,
-    shared: &'env Shared,
-    context: &'env HostChannel,
-    out: &'env Mutex<UnixStream>,
-    channel_stop: &'env Arc<std::sync::atomic::AtomicBool>,
-    held_polls: &'env AtomicUsize,
-) -> bool {
+fn answer_held_poll(
+    request: &Request,
+    shared: &Shared,
+    context: &HostChannel,
+    channel_stop: &Arc<std::sync::atomic::AtomicBool>,
+    held_waits: &Held,
+) -> Response {
     let Some(office) = shared.hello.office.as_ref() else {
-        return send(
-            out,
-            request.id,
-            &refuse(request.id, ErrorCode::NotAuthorized),
-            Timing::default(),
-        );
+        return refuse(request.id, ErrorCode::NotAuthorized);
     };
     let checks = authority::Live {
         shared,
         revocations: &context._revocations,
     };
-    let owner =
-        match authority::authorize_request(&request, &context._channel_id, &office.office, &checks)
-        {
-            Ok(owner) => owner,
-            Err(refusal) => {
-                return send(
-                    out,
-                    request.id,
-                    &refuse_auth(request.id, refusal),
-                    Timing::default(),
-                )
+    let owner = match authority::authorize_request(
+        request,
+        &context._channel_id,
+        &office.office,
+        &checks,
+    ) {
+        Ok(owner) => owner,
+        Err(refusal) => return refuse_auth(request.id, refusal),
+    };
+    if !matches!(allowed(request), HostPolicy::Serve) {
+        return refuse(request.id, ErrorCode::NotAuthorized);
+    }
+    let answer = dispatch_held_poll(shared, &owner, channel_stop, held_waits, request);
+    // Re-run full live authorization (session revocation, grant expiry, and live person
+    // membership) before emitting any held event frame so offboarded/removed persons and
+    // revoked browser sessions never receive post-revocation events (`doc-7` #9).
+    if authority::authorize_request(request, &context._channel_id, &office.office, &checks).is_ok()
+    {
+        answer
+    } else {
+        refuse(request.id, ErrorCode::NotAuthorized)
+    }
+}
+
+/// Each channel grows its pools to observed concurrency and reuses workers between requests.
+struct RequestPool {
+    sender: std::sync::mpsc::SyncSender<Request>,
+    receiver: Arc<Mutex<std::sync::mpsc::Receiver<Request>>>,
+    outstanding: Arc<AtomicUsize>,
+    workers: usize,
+    max_workers: usize,
+    capacity: usize,
+    name: &'static str,
+}
+
+impl RequestPool {
+    fn new(name: &'static str, max_workers: usize, queue_slots: usize) -> Self {
+        let capacity = max_workers + queue_slots;
+        let (sender, receiver) = std::sync::mpsc::sync_channel(capacity);
+        Self {
+            sender,
+            receiver: Arc::new(Mutex::new(receiver)),
+            outstanding: Arc::default(),
+            workers: 0,
+            max_workers,
+            capacity,
+            name,
+        }
+    }
+
+    fn submit<'scope, 'env>(
+        &mut self,
+        scope: &'scope std::thread::Scope<'scope, 'env>,
+        request: Request,
+        reply: impl Fn(u64, &Response) + Send + 'scope,
+        handle: impl Fn(&Request) -> Response + Send + 'scope,
+    ) -> Result<(), u64> {
+        let id = request.id;
+        let active = self.outstanding.fetch_add(1, Ordering::SeqCst);
+        if active >= self.capacity {
+            self.outstanding.fetch_sub(1, Ordering::SeqCst);
+            return Err(id);
+        }
+        if active >= self.workers && self.workers < self.max_workers {
+            let receiver = self.receiver.clone();
+            let outstanding = self.outstanding.clone();
+            if std::thread::Builder::new()
+                .name(self.name.into())
+                .spawn_scoped(scope, move || loop {
+                    let request = receiver.lock().unwrap_or_else(|e| e.into_inner()).recv();
+                    let Ok(request) = request else { break };
+                    let _slot = RequestSlot {
+                        active: &outstanding,
+                    };
+                    let response =
+                        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| handle(&request)))
+                            .unwrap_or_else(|_| internal(request.id));
+                    reply(request.id, &response);
+                })
+                .is_err()
+            {
+                self.outstanding.fetch_sub(1, Ordering::SeqCst);
+                return Err(id);
             }
-        };
-    if !matches!(allowed(&request), HostPolicy::Serve) {
-        return send(
-            out,
-            request.id,
-            &refuse(request.id, ErrorCode::NotAuthorized),
-            Timing::default(),
-        );
+            self.workers += 1;
+        }
+        self.sender.try_send(request).map_err(|_| {
+            self.outstanding.fetch_sub(1, Ordering::SeqCst);
+            id
+        })
     }
-    if held_polls.fetch_add(1, Ordering::SeqCst) >= MAX_HELD_EVENT_POLLS {
-        held_polls.fetch_sub(1, Ordering::SeqCst);
-        let busy = Response::error(
-            request.id,
-            ApiError::new(
-                ErrorCode::Unavailable,
-                "too many concurrent event streams on this channel",
-            ),
-        );
-        return send(out, request.id, &busy, Timing::default());
-    }
-    let office_info = office.office.clone();
-    let request_id = request.id;
-    let started = std::thread::Builder::new()
-        .name("org-host-events-poll".into())
-        .spawn_scoped(scope, move || {
-            let _slot = HeldPollSlot { active: held_polls };
-            let id = request.id;
-            let answer = dispatch_held_poll(shared, &owner, channel_stop, &request);
-            // Re-run full live authorization (session revocation, grant expiry, and live person
-            // membership) before emitting any held event frame so offboarded/removed persons and
-            // revoked browser sessions never receive post-revocation events (`doc-7` #9).
-            let post_checks = authority::Live {
-                shared,
-                revocations: &context._revocations,
-            };
-            let still_authorized = authority::authorize_request(
-                &request,
-                &context._channel_id,
-                &office_info,
-                &post_checks,
-            )
-            .is_ok();
-            let final_resp = if still_authorized {
-                answer
-            } else {
-                refuse(id, ErrorCode::NotAuthorized)
-            };
-            let _ = send(out, id, &final_resp, Timing::default());
-        });
-    if started.is_err() {
-        held_polls.fetch_sub(1, Ordering::SeqCst);
-        let busy = Response::error(
-            request_id,
-            ApiError::new(ErrorCode::Unavailable, "the office is busy"),
-        );
-        return send(out, request_id, &busy, Timing::default());
-    }
-    true
 }
 
 pub(super) fn serve(
@@ -191,28 +246,40 @@ pub(super) fn serve(
     context: HostChannel,
     stopping: &std::sync::atomic::AtomicBool,
 ) {
+    serve_with_dispatch(stream, shared, &context, stopping, |request| {
+        dispatch(
+            request,
+            shared,
+            &context,
+            &authority::Live {
+                shared,
+                revocations: &context._revocations,
+            },
+        )
+    });
+}
+
+fn serve_with_dispatch(
+    stream: UnixStream,
+    shared: &Shared,
+    context: &HostChannel,
+    stopping: &std::sync::atomic::AtomicBool,
+    answer: impl Fn(&Request) -> Response + Sync,
+) {
     let Ok(out) = stream.try_clone() else { return };
     let out = Mutex::new(out);
+    let reply = |id, response: &Response| {
+        send(&out, id, response, Timing::default());
+    };
     let channel_stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let held_polls = AtomicUsize::new(0);
+    let held_waits = Held::default();
     std::thread::scope(|scope| {
+        let mut ordinary = RequestPool::new("org-host-rpc", 4, 8);
+        let mut polls = RequestPool::new("org-host-events-poll", MAX_HELD_EVENT_POLLS, 0);
+        let _cancel_waits = CancelOnDrop(&held_waits);
         let mut reader = org_socket::Ticked::new(stream, || stopping.load(Ordering::SeqCst));
         let mut negotiated = false;
         while let Ok(Some(request)) = frame::read_message::<Request>(&mut reader) {
-            if negotiated && is_blocking_events_poll(&request) {
-                if !spawn_held_events_poll(
-                    scope,
-                    request,
-                    shared,
-                    &context,
-                    &out,
-                    &channel_stop,
-                    &held_polls,
-                ) {
-                    break;
-                }
-                continue;
-            }
             let (response, close) = if !negotiated && !request.is::<Hello>() {
                 (refuse(request.id, ErrorCode::UnsupportedVersion), true)
             } else if request.is::<Hello>() {
@@ -229,25 +296,34 @@ pub(super) fn serve(
                     Err(_) => (refuse(request.id, ErrorCode::InvalidRequest), false),
                 }
             } else {
-                (
-                    dispatch(
-                        &request,
-                        shared,
-                        &context,
-                        &authority::Live {
-                            shared,
-                            revocations: &context._revocations,
-                        },
-                    ),
-                    false,
-                )
+                let result = if is_blocking_events_poll(&request) {
+                    polls.submit(scope, request, reply, |request| {
+                        answer_held_poll(request, shared, context, &channel_stop, &held_waits)
+                    })
+                } else {
+                    ordinary.submit(scope, request, reply, &answer)
+                };
+                match result {
+                    Ok(()) => continue,
+                    Err(id) => {
+                        let busy = Response::error(
+                            id,
+                            ApiError::new(ErrorCode::Unavailable, "the office is busy"),
+                        );
+                        if !send(&out, id, &busy, Timing::default()) {
+                            break;
+                        }
+                        continue;
+                    }
+                }
             };
             if !send(&out, request.id, &response, Timing::default()) || close {
                 break;
             }
         }
-        // Wake and drain all held event-poll threads cleanly before exiting the scope.
+        // Wake and drain all held event-poll and `msg.wait` threads cleanly before exiting the scope.
         channel_stop.store(true, Ordering::SeqCst);
+        held_waits.cancel_all();
     });
 }
 fn dispatch(
@@ -256,10 +332,7 @@ fn dispatch(
     context: &HostChannel,
     checks: &impl authority::Checks,
 ) -> Response {
-    if matches!(
-        request.method.as_str(),
-        "msg.bind" | "msg.wait" | "status.set"
-    ) {
+    if matches!(request.method.as_str(), "msg.bind" | "status.set") {
         return refuse(request.id, ErrorCode::InvalidRequest);
     }
     let Some(office) = shared.hello.office.as_ref() else {
@@ -282,6 +355,11 @@ fn dispatch(
             );
         }
         _ => return refuse(request.id, ErrorCode::NotAuthorized),
+    }
+    if request.is::<org_proto::msg::MsgWait>() {
+        let held_waits = Held::default();
+        let stop = std::sync::atomic::AtomicBool::new(false);
+        return finish_host_msg_wait(shared, &owner, &stop, &held_waits, request);
     }
     // This value lives for this call only. Host channels never acquire a binding.
     let response = super::answer(
@@ -360,3 +438,66 @@ pub(crate) fn serve_host_channel_for_test(
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+#[test]
+fn ordinary_rpc_can_finish_while_an_earlier_rpc_is_blocked() {
+    use serde_json::{json, Value};
+    use std::{io::BufReader, sync::mpsc, time::Duration};
+
+    let (socket, peer) = UnixStream::pair().unwrap();
+    let timeout = Duration::from_secs(5);
+    peer.set_read_timeout(Some(timeout)).unwrap();
+    let (entered, started) = mpsc::channel();
+    let (release, wait) = mpsc::channel();
+    let wait = Mutex::new(wait);
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let shared = super::tests::shared(std::path::Path::new("unused-office.sock"));
+            serve_with_dispatch(
+                socket,
+                &shared,
+                &HostChannel {
+                    _channel_id: String::new(),
+                    _kind: org_office_launch::ChannelKind::Local,
+                    hello: HelloResult::host("test", "office"),
+                    _revocations: Arc::default(),
+                },
+                &Default::default(),
+                |request| {
+                    if request.id == 2 {
+                        entered.send(()).unwrap();
+                        wait.lock().unwrap().recv_timeout(timeout).unwrap();
+                    }
+                    refuse(request.id, ErrorCode::InvalidRequest)
+                },
+            );
+        });
+        let mut peer = BufReader::new(peer);
+        frame::write_message(
+            peer.get_mut(),
+            &json!({"id":1,"method":"hello","params":{"api":{"min":2,"max":2}}}),
+        )
+        .unwrap();
+        frame::read_message::<Value>(&mut peer).unwrap().unwrap();
+        for id in [2, 3] {
+            frame::write_message(
+                peer.get_mut(),
+                &json!({"id":id,"method":"tasks.list","params":{}}),
+            )
+            .unwrap();
+            if id == 2 {
+                started.recv_timeout(timeout).unwrap();
+            }
+        }
+        assert_eq!(
+            frame::read_message::<Value>(&mut peer).unwrap().unwrap()["id"],
+            3
+        );
+        release.send(()).unwrap();
+        assert_eq!(
+            frame::read_message::<Value>(&mut peer).unwrap().unwrap()["id"],
+            2
+        );
+    });
+}

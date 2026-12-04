@@ -276,3 +276,8 @@ export interface SessionFile {
 	format: 'claude' | 'codex';
 	lines: unknown[];
 }
+
+/** A server-parsed and redacted transcript, decoded by the session-log feature. */
+export interface SessionTranscriptWire {
+	transcript: unknown;
+}

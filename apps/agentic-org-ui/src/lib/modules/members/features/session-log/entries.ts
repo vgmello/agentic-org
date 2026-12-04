@@ -31,7 +31,7 @@ export type SessionEntry =
 	/** A line the parser does not recognise: shown as it was, never dropped (REQ-05 settle 1). */
 	| (Base & { kind: 'raw'; source: string });
 
-export type SessionFormat = 'claude' | 'codex';
+export type SessionFormat = 'claude' | 'codex' | 'agy' | 'gemini' | 'kimi' | 'pi' | 'unknown';
 
 export interface SessionLog {
 	runId: string;
@@ -40,6 +40,8 @@ export interface SessionLog {
 	/** The tool version the parser was tested with, as the file states it. */
 	toolVersion?: string;
 	startedAt?: string;
+	truncated?: boolean;
+	nextCursor?: number;
 	entries: SessionEntry[];
 }
 

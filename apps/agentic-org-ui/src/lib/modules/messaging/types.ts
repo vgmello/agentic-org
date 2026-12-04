@@ -4,8 +4,15 @@
 import type { PresenceId } from '$lib/platform/workspace/presence';
 import type { FeedPositions } from '$lib/platform/http/event-cursor';
 import type { AttachmentMeta } from '$lib/platform/http/attachments';
+import type { AskOption, AskQuestion, QuestionAnswer } from '$lib/platform/http/ask-questions';
 
 export type { AttachmentMeta };
+export type {
+	AskOption,
+	AskQuestion,
+	QuestionAnswer,
+	QuestionType
+} from '$lib/platform/http/ask-questions';
 
 export type ConversationKind = 'dm' | 'group_dm' | 'channel' | 'unknown';
 
@@ -61,42 +68,9 @@ export interface Conversation {
 	created_at: string;
 }
 
-export interface AskOption {
-	id: string;
-	label: string;
-	/** REQ-04: one line under the label. */
-	description?: string;
-}
-
-export type QuestionType = 'choice' | 'yes_no' | 'free_text';
-
-/** One question of an ask (REQ-04, `card.questions[]`): an ask holds one to eight. */
-export interface AskQuestion {
-	id: string;
-	question_type: QuestionType;
-	prompt: string;
-	/** `choice` only. */
-	options?: AskOption[];
-	/** `choice` only: checkboxes instead of a radio group. */
-	allow_multiple?: boolean;
-	/** Preselected in the form; an option id, or `yes` / `no`. Never recorded as the person's answer. */
-	default_option?: string;
-	/** Wire alias for `default_option` (or prefilled default text on `free_text`). */
-	default_value?: string;
-	/** Not needed for Send answers. */
-	optional?: boolean;
-}
-
-/** The answer to one question: one option id, several for a multi-select, or text. */
-export interface QuestionAnswer {
-	question_id: string;
-	option_ids?: string[];
-	text?: string;
-}
-
 export type Reaction = 'seen' | 'looking';
 export const REACTIONS: { id: Reaction; label: string }[] = [
-	{ id: 'seen', label: 'Seen' },
+	{ id: 'seen', label: 'OK' },
 	{ id: 'looking', label: 'Looking' }
 ];
 

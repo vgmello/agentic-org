@@ -1,0 +1,15 @@
+[package]
+name = "org-office-core"
+description = "Shared office error and timestamp contracts."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+org-accounting = { path = "../org-accounting" }
+org-budgets = { path = "../org-budgets" }
+org-proto = { path = "../org-proto" }
+
+[lints]
+workspace = true

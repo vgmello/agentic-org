@@ -75,7 +75,7 @@ mod office_file;
 pub mod office_local;
 /// Owner-only filesystem and durability helpers shared with external storage adapters.
 pub mod private_fs;
-pub mod private_notes;
+pub use org_private_notes as private_notes;
 pub mod processes;
 /// The project documentation tree family (`TASK-55`): documents, media and the office-maintained
 /// `index.yaml` under `state/projects/<id>/docs/`.

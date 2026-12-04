@@ -8,17 +8,17 @@
 # changed, the packages that depend on it directly (normal, dev or build dependency; depth 1)
 # are added. The categories are cargo-nextest profiles in .config/nextest.toml.
 #
-# Needs git, python3, cargo and cargo-nextest; Gortex is optional.
+# Needs git, python3, cargo and cargo-nextest.
 
 set -euo pipefail
 
 usage() {
   cat <<'EOF'
 Usage: scripts/affected-tests.sh [--base <ref>] [--category <category>] [--dependents]
-                                 [--package <name>]... [--files-from <file>] [--no-gortex]
+                                 [--package <name>]... [--files-from <file>]
                                  [--dry-run]
 
-Runs the tests of the workspace packages a change affects, by category.
+Runs the full selected test category for each workspace package a change affects.
 
   --base <ref>         compare with the merge-base of <ref> and HEAD (default: origin/v1)
   --category <name>    unit         lib and bin tests, and doctests (default)
@@ -34,7 +34,6 @@ Runs the tests of the workspace packages a change affects, by category.
                        packages whose public API changed)
   --package <name>     add a package (repeatable), e.g. after a Cargo.lock change
   --files-from <file>  take the changed paths from <file> ('-' for stdin) instead of git
-  --no-gortex          do not ask Gortex to narrow unit or integration tests
   --dry-run            print the selection and the commands without running them
   -h, --help           show this help
 
@@ -53,7 +52,6 @@ category=unit
 dependents=0
 dry_run=0
 files_from=
-use_gortex=1
 extra_packages=()
 
 while [ $# -gt 0 ]; do
@@ -67,7 +65,6 @@ while [ $# -gt 0 ]; do
     --package=*) extra_packages+=("${1#--package=}"); shift ;;
     --files-from) [ $# -ge 2 ] || die "--files-from needs a file"; files_from=$2; shift 2 ;;
     --files-from=*) files_from=${1#--files-from=}; shift ;;
-    --no-gortex) use_gortex=0; shift ;;
     --dry-run) dry_run=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) usage >&2; die "unknown argument: $1" ;;
@@ -300,150 +297,6 @@ has_package() {
   printf '%s\n' "$packages" | grep -qx "$1"
 }
 
-# --- Gortex narrowing (optional) ---------------------------------------------------------
-
-# For unit and integration runs only: when Gortex answers within the time limit and maps
-# every changed symbol to covering tests, run just those tests. Otherwise run every test
-# of the selected packages. Never used for all, doc, gates or perf.
-gortex_filter=
-gortex_note="not used"
-if [ "$category" = unit ] || [ "$category" = integration ]; then
-  if [ "$use_gortex" -eq 0 ]; then
-    gortex_note="not used (--no-gortex)"
-  elif [ -z "$merge_base" ]; then
-    gortex_note="not used (--files-from)"
-  elif [ -z "$packages" ]; then
-    gortex_note="not used (no packages)"
-  elif ! command -v gortex >/dev/null 2>&1; then
-    gortex_note="not used (gortex not installed)"
-  else
-    if python3 - "$merge_base" "${AFFECTED_TESTS_GORTEX_TIMEOUT:-5}" "$work/metadata.json" \
-      "$packages" "$work/changed.sorted" "$work/selection" >"$work/gortex" 2>"$work/gortex.err" <<'PY'; then
-import json, os, re, subprocess, sys, time
-
-merge_base, limit, metadata_path = sys.argv[1], float(sys.argv[2]), sys.argv[3]
-selected, changed_path, selection_path = sys.argv[4].split(), sys.argv[5], sys.argv[6]
-NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_:]*$")
-deadline = time.monotonic() + limit
-TEST_PATH = re.compile(r"(^|/)(tests|[^/]+_tests|[^/]+-tests)(/|\.rs$)")
-
-def fallback(reason):
-    print("FALLBACK " + reason)
-    sys.exit(0)
-
-def call(arguments):
-    remaining = deadline - time.monotonic()
-    if remaining <= 0:
-        fallback("no answer within %gs" % limit)
-    try:
-        done = subprocess.run(["gortex", "call", "change", "--format", "json", "--json",
-                               json.dumps(arguments)], capture_output=True, text=True,
-                              timeout=remaining)
-    except subprocess.TimeoutExpired:
-        fallback("no answer within %gs" % limit)
-    if done.returncode != 0:
-        fallback("gortex failed")
-    try:
-        return json.loads(done.stdout)
-    except ValueError:
-        fallback("unreadable gortex answer")
-
-meta = json.load(open(metadata_path))
-root = meta["workspace_root"].rstrip("/")
-dirs = {}
-for p in meta["packages"]:
-    if p["id"] in meta["workspace_members"]:
-        dirs[p["name"]] = os.path.relpath(os.path.dirname(p["manifest_path"]), root) + "/"
-
-def local(path):
-    # Gortex prefixes paths with the repository name, which is no top-level directory here.
-    parts = path.split("/", 1)
-    if len(parts) == 2 and not os.path.isdir(parts[0]):
-        return parts[1]
-    return path
-
-def package_of(path):
-    best = None
-    for name, rel in dirs.items():
-        if path.startswith(rel) and (best is None or len(rel) > len(dirs[best])):
-            best = name
-    return best
-
-changed = [line.strip() for line in open(changed_path) if line.strip()]
-# Gortex maps Rust symbols only: a package that compiles in a changed file, or a non-Rust
-# change inside a package, runs whole.
-for line in open(selection_path):
-    if line.startswith("PKG ") and "includes " in line:
-        fallback("%s compiles in a changed file" % line.split()[1])
-for path in changed:
-    if package_of(path) and not path.endswith(".rs") and os.path.exists(path):
-        fallback("non-Rust change " + path)
-
-detect = call({"operation": "detect", "source": {"scope": "compare"},
-               "options": {"base_ref": merge_base, "limit": 1000}})
-if not detect.get("freshness", {}).get("exact", False):
-    fallback("index not current for this checkout")
-if detect.get("_truncated_by_budget"):
-    fallback("changed-symbol list truncated")
-# Every changed Rust file must be in Gortex's change set (it may not see uncommitted edits).
-seen = {local(p) for p in detect.get("changed_files") or []}
-symbols = detect.get("changed_symbols") or []
-with_symbols = {local(s.get("file_path", "")) for s in symbols}
-for path in changed:
-    if path.endswith(".rs") and package_of(path):
-        if path not in seen and os.path.exists(path):
-            fallback("Gortex did not see the change to " + path)
-        if path not in with_symbols:
-            fallback("no changed symbol reported in " + path)
-if not symbols:
-    fallback("no changed symbols reported")
-
-tests = set()
-ids = []
-for s in symbols:
-    path = local(s.get("file_path", ""))
-    name = package_of(path)
-    if TEST_PATH.search(path) and s.get("kind") == "function" and name:
-        tests.add((name, s["name"]))  # a changed test runs itself
-    else:
-        ids.append(s["id"])
-if ids:
-    mapped = call({"operation": "tests", "target": {"symbols": ids}})
-    if mapped.get("uncovered"):
-        fallback("%d changed symbols have no mapped test" % len(mapped["uncovered"]))
-    for target in mapped.get("test_targets") or []:
-        name = package_of(local(target.get("file", "")))
-        if name is None:
-            fallback("a covering test is outside the workspace packages")
-        for function in target.get("functions") or []:
-            tests.add((name, function))
-tests = {t for t in tests if t[0] in selected}
-for name, function in tests:
-    # Names reach a nextest filterset in a shell command: accept identifiers only.
-    if not NAME.match(function):
-        print("affected-tests: unexpected test name from Gortex: %r" % function[:80],
-              file=sys.stderr)
-        fallback("unexpected test name from Gortex")
-if not tests:
-    fallback("no covering tests in the selected packages")
-for name, function in sorted(tests):
-    print("TEST %s %s" % (name, function))
-PY
-      if [ -s "$work/gortex.err" ]; then
-        cat "$work/gortex.err" >&2
-      fi
-      if grep -q '^FALLBACK ' "$work/gortex"; then
-        gortex_note="fell back to whole packages ($(sed -n 's/^FALLBACK //p' "$work/gortex"))"
-      else
-        gortex_filter=$(awk '$1 == "TEST" { printf "%s(package(%s) & test(/(^|::)%s$/))", sep, $2, $3; sep = " | " }' "$work/gortex")
-        gortex_note="narrowed to $(grep -c '^TEST ' "$work/gortex") mapped tests"
-      fi
-    else
-      gortex_note="fell back to whole packages (helper failed)"
-    fi
-  fi
-fi
-
 # --- Commands ----------------------------------------------------------------------------
 
 commands=()   # one shell-quoted command per entry, run with eval
@@ -475,12 +328,9 @@ add_unit() {
     cmd="$cmd --lib"
   fi
   cmd="$cmd --bins"
-  if [ -n "$gortex_filter" ] && [ "$category" = unit ]; then
-    cmd="$cmd -E '$gortex_filter'"
-  fi
   commands+=("$cmd")
   # nextest does not run doctests; cargo test does, for the packages that have them.
-  if [ -n "$doctest_packages" ] && [ -z "$gortex_filter" ]; then
+  if [ -n "$doctest_packages" ]; then
     commands+=("cargo test --locked --no-fail-fast --doc$(package_flags $doctest_packages)")
   fi
 }
@@ -488,12 +338,7 @@ add_unit() {
 # shellcheck disable=SC2086
 add_integration() {
   [ -n "$packages" ] || return 0
-  local cmd
-  cmd="$nextest --profile integration$(package_flags $packages) --tests"
-  if [ -n "$gortex_filter" ] && [ "$category" = integration ]; then
-    cmd="$cmd -E '$gortex_filter'"
-  fi
-  commands+=("$cmd")
+  commands+=("$nextest --profile integration$(package_flags $packages) --tests")
 }
 
 add_gates() {
@@ -566,9 +411,6 @@ else
   printf 'packages: none\n'
 fi
 printf 'category: %s\n' "$category"
-if [ "$category" = unit ] || [ "$category" = integration ]; then
-  printf 'gortex: %s\n' "$gortex_note"
-fi
 if [ -n "$workspace_inputs" ]; then
   printf 'note: workspace build inputs changed (%s); they select no package. Add packages with\n' \
     "$(printf '%s' "$workspace_inputs" | tr '\n' ' ' | sed 's/ $//')"
@@ -594,9 +436,16 @@ fi
 
 # One heavy run per machine, across worktrees: parallel runs only contend for the CPU.
 # macOS has no flock, so the lock is a directory holding the owner's pid and worktree.
-lock=${AFFECTED_TESTS_LOCK:-${XDG_RUNTIME_DIR:-/tmp}/agentic-org-affected-tests.lock}
+lock_dir=${XDG_RUNTIME_DIR:-/tmp}
+if { [ ! -d "$lock_dir" ] || [ ! -w "$lock_dir" ] || [ ! -x "$lock_dir" ]; } \
+  && [ -n "${TMPDIR:-}" ] && [ -d "$TMPDIR" ] && [ -w "$TMPDIR" ] && [ -x "$TMPDIR" ]; then
+  lock_dir=$TMPDIR
+fi
+lock=${AFFECTED_TESTS_LOCK:-$lock_dir/agentic-org-affected-tests.lock}
 take_lock() {
   local waited=0 holder
+  [ -w "$(dirname "$lock")" ] && [ -x "$(dirname "$lock")" ] \
+    || die "lock parent is not writable and searchable: $lock"
   until mkdir "$lock" 2>/dev/null; do
     holder=$(cat "$lock/owner" 2>/dev/null || true)
     # Stale: the holder is gone, or a run died before writing its owner a minute ago.

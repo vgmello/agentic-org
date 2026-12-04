@@ -325,7 +325,7 @@ pub fn mcp_uses_bubblewrap() -> bool {
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-pub fn exec_confined_mcp(_: &[&std::ffi::OsStr]) -> io::Result<()> {
+pub fn exec_confined_mcp(_: &[&std::ffi::OsStr]) -> io::Result<i32> {
     Err(io::Error::new(
         io::ErrorKind::Unsupported,
         "MCP confinement unavailable",

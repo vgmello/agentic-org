@@ -1637,3 +1637,28 @@ fn codex_emits_local_image_items_on_turn_start_and_turn_steer_with_read_only_dir
         Err(ControlError::Unsupported)
     );
 }
+
+#[test]
+fn codex_plan_auto_approves_tools_on_office_admitted_mcp_servers() {
+    let runtime = CodexRuntime::new();
+    let (plan, _) = runtime
+        .plan_session(&sample_spec(), &sample_ctx())
+        .expect("plan builds");
+    assert!(
+        plan.args
+            .iter()
+            .any(|arg| arg == "mcp_servers.office.default_tools_approval_mode=\"approve\""),
+        "expected default_tools_approval_mode=\"approve\" in args: {:?}",
+        plan.args
+    );
+
+    let mut without_mcp = sample_spec();
+    without_mcp.mcp_servers.clear();
+    let (empty_plan, _) = runtime
+        .plan_session(&without_mcp, &sample_ctx())
+        .expect("empty mcp plan builds");
+    assert!(!empty_plan
+        .args
+        .iter()
+        .any(|arg| arg.contains("default_tools_approval_mode")));
+}

@@ -125,13 +125,21 @@ fn blocks(now: Option<i64>, bounds: Option<(i64, i64)>, expired: bool) -> Vec<(i
     blocks
 }
 
+pub(super) struct UnreadPeekQuery<'a> {
+    pub(super) scope: &'a str,
+    pub(super) employee: &'a Id,
+    pub(super) owner: &'a Id,
+    pub(super) from: Option<&'a str>,
+    pub(super) urgent_only: bool,
+    pub(super) after_seq: Option<u64>,
+    pub(super) now_utc: &'a str,
+}
+
 fn keys(
     db: &Connection,
     mut args: Vec<Value>,
     blocks: Vec<(i64, i64)>,
-    from: Option<&str>,
-    owner: &Id,
-    urgent_only: bool,
+    query: &UnreadPeekQuery<'_>,
     expired: bool,
 ) -> Result<Vec<(i64, String)>, EngineError> {
     let limit = if expired { 100 } else { 1 };
@@ -140,14 +148,14 @@ fn keys(
         text(&serde_json::json!(blocks).to_string()),
         Value::Integer(limit),
     ]);
-    args.push(text(owner.as_str()));
-    let (index, sender_filter) = if let Some(from) = from {
+    args.push(text(query.owner.as_str()));
+    let (index, sender_filter) = if let Some(from) = query.from {
         args.push(text(from));
-        (SENDER_INDEX, " AND e.sender = ?8")
+        (SENDER_INDEX, format!(" AND e.sender = ?{}", args.len()))
     } else {
-        (ORIGIN_INDEX, "")
+        (ORIGIN_INDEX, String::new())
     };
-    let urgency = if urgent_only {
+    let urgency = if query.urgent_only {
         "(VALUES (1))"
     } else {
         "(VALUES (0), (1))"
@@ -181,6 +189,77 @@ fn keys(
     Ok(keys)
 }
 
+/// Seeks the earliest live unread delivery strictly after `after_seq` in ascending `wire_seq`
+/// (`local_seq`) order using `messaging_recipient_order` (`messaging_recipient_state_wire` or
+/// `messaging_recipient_unread_sender_wire`) so cursored `msg.wait` / `msg watch` callers stay
+/// O(log N) even on `after_seq = 0` with an empty or sparse inbox in a large organization, and
+/// never skip multi-office messages whose `origin_sequence` differs from `wire_seq`.
+fn select_current_after_seq(
+    db: &Connection,
+    query: &UnreadPeekQuery<'_>,
+    after_seq: u64,
+    now: Option<i64>,
+) -> Result<Option<String>, EngineError> {
+    let seq_i64 = i64::try_from(after_seq).unwrap_or(i64::MAX);
+    let mut args = vec![
+        text(query.scope),
+        text(query.employee.as_str()),
+        Value::Integer(seq_i64),
+        text(query.owner.as_str()),
+        now.map_or(Value::Null, Value::Integer),
+    ];
+    let (index, sender_filter) = if let Some(from) = query.from {
+        // `messaging_recipient_order.sender_employee_id` stores `''` for office-sent messages
+        // (coalesced from `messages.sender_employee_id`), whereas `query.from` uses `"office"`.
+        let sender_key = if from == org_proto::msg::OFFICE_SENDER {
+            ""
+        } else {
+            from
+        };
+        args.push(text(sender_key));
+        (
+            "messaging_recipient_unread_sender_wire",
+            format!(" AND r.sender_employee_id = ?{}", args.len()),
+        )
+    } else {
+        ("messaging_recipient_state_wire", String::new())
+    };
+    let urgent_filter = if query.urgent_only {
+        " AND r.notify_urgent = 1"
+    } else {
+        ""
+    };
+    one(
+        db,
+        &format!(
+            "SELECT r.message_id
+               FROM messaging_recipient_order r INDEXED BY {index}
+               JOIN message_recipient_states s
+                 ON s.organization_id = r.organization_id
+                AND s.message_id = r.message_id
+                AND s.employee_id = r.employee_id
+               JOIN messages m
+                 ON m.organization_id = r.organization_id
+                AND m.id = r.message_id
+              WHERE r.organization_id = ?1
+                AND r.employee_id = ?2
+                AND r.state = 'unread'{sender_filter}
+                AND r.wire_seq > ?3{urgent_filter}
+                AND (r.delivered_because IS NOT 'announcement'
+                     OR (m.priority = 'urgent' AND coalesce(m.sender_employee_id, 'office') = ?4))
+                AND (s.expired_waiting_person != 0
+                     OR m.expires_at IS NULL
+                     OR (?5 IS NOT NULL
+                         AND rfc3339_ms(m.expires_at) IS NOT NULL
+                         AND ?5 < rfc3339_ms(m.expires_at) + min(coalesce(m.ttl_ms, 0) / 4, 2000)))
+              ORDER BY r.wire_seq ASC, r.message_id ASC
+              LIMIT 1"
+        ),
+        args,
+        |row| row.get(0),
+    )
+}
+
 pub(super) struct UnreadKeys {
     pub(super) current: Option<String>,
     pub(super) expired: Vec<String>,
@@ -188,12 +267,7 @@ pub(super) struct UnreadKeys {
 
 pub(super) fn select(
     db: &Connection,
-    scope: &str,
-    employee: &Id,
-    owner: &Id,
-    from: Option<&str>,
-    urgent_only: bool,
-    now_utc: &str,
+    query: &UnreadPeekQuery<'_>,
 ) -> Result<UnreadKeys, EngineError> {
     let (now, first, last): (Option<i64>, Option<i64>, Option<i64>) = one(
         db,
@@ -206,38 +280,29 @@ pub(super) fn select(
                 WHERE e.organization_id = ?1 AND e.employee_id = ?2 AND e.shift = 0
                 ORDER BY e.bucket DESC LIMIT 1)"
         ),
-        vec![text(scope), text(employee.as_str()), text(now_utc)],
+        vec![
+            text(query.scope),
+            text(query.employee.as_str()),
+            text(query.now_utc),
+        ],
         |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
     )?
     .unwrap_or_default();
     let bounds = first.zip(last);
     let args = vec![
-        text(scope),
-        text(employee.as_str()),
+        text(query.scope),
+        text(query.employee.as_str()),
         now.map_or(Value::Null, Value::Integer),
     ];
-    let current = keys(
-        db,
-        args.clone(),
-        blocks(now, bounds, false),
-        from,
-        owner,
-        urgent_only,
-        false,
-    )?
-    .pop()
-    .map(|(_, id)| id);
-    let expired = keys(
-        db,
-        args,
-        blocks(now, bounds, true),
-        from,
-        owner,
-        urgent_only,
-        true,
-    )?
-    .into_iter()
-    .map(|(_, id)| id)
-    .collect();
+    let current = match query.after_seq {
+        Some(after_seq) => select_current_after_seq(db, query, after_seq, now)?,
+        None => keys(db, args.clone(), blocks(now, bounds, false), query, false)?
+            .pop()
+            .map(|(_, id)| id),
+    };
+    let expired = keys(db, args, blocks(now, bounds, true), query, true)?
+        .into_iter()
+        .map(|(_, id)| id)
+        .collect();
     Ok(UnreadKeys { current, expired })
 }

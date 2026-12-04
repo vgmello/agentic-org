@@ -56,6 +56,7 @@ mod provider_refresh;
 mod resume_calls;
 mod review_calls;
 mod revocations;
+mod runtime_detect;
 mod search_calls;
 mod serve;
 mod session_proxy;

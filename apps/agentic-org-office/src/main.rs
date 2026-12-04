@@ -67,10 +67,13 @@ fn main() {
     let raw: Vec<&OsStr> = raw.iter().map(|arg| arg.as_os_str()).collect();
     if let [flag, args @ ..] = raw.as_slice() {
         if *flag == "--confined-mcp" {
-            if let Err(error) = org_platform::confinement::exec_confined_mcp(args) {
-                eprintln!("cannot launch confined MCP server: {error}");
+            match org_platform::confinement::exec_confined_mcp(args) {
+                Ok(code) => std::process::exit(code),
+                Err(error) => {
+                    eprintln!("cannot launch confined MCP server: {error}");
+                    std::process::exit(1);
+                }
             }
-            std::process::exit(1);
         }
     }
     if let Some(text) = standalone_answer(&raw) {

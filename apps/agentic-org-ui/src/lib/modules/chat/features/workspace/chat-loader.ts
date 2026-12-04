@@ -1,4 +1,5 @@
-import type { ChatSnapshot, LinkedChatThread } from '$lib/modules/messaging';
+import type { ChatSnapshot, ChatSnapshotOptions, LinkedChatThread } from '$lib/modules/messaging';
+import { appSession } from '$lib/platform/auth/app-session.svelte';
 import type { FeedPositions } from '$lib/platform/http/event-cursor';
 import { toAppError } from '$lib/proto';
 import type { ChatApi } from '../../api';
@@ -24,22 +25,44 @@ export function createChatSnapshotLoader(opts: {
 	chatApi: Pick<ChatApi, 'snapshot' | 'subscribe' | 'subscribeConversationDenials'>;
 	getOrganizationId: () => string;
 	getLinkedThread?: () => LinkedChatThread | undefined;
+	getHistoryTarget?: () => ChatSnapshotOptions | undefined;
 	getSnapshot: () => ChatSnapshot | undefined;
 	onSnapshot: (snapshot: ChatSnapshot, nowIso: string) => void;
 	onConversationDenied?: (id: string) => void;
 	onError: (message: string) => void;
 	onCheckingLinkedThread?: (checking: boolean) => void;
+	/** Monotonic auth session generation so in-place re-login re-subscribes to conversation denials. */
+	getSessionGeneration?: () => number;
+	/** Whether an authenticated browser session is active; gates denial subscriptions across sign-out/re-login. */
+	isSignedIn?: () => boolean;
+	/** Notifies when auth session state changes so an open Chat re-subscribes immediately after re-login. */
+	onSessionChanged?: (listener: () => void) => () => void;
 	debounceMs?: number;
 }): ChatSnapshotLoader {
 	let destroyed = false;
 	let loadGen = 0;
-	let snapshotOrg: string | undefined;
+	let snapshotOrg: string | undefined = opts.getSnapshot() ? opts.getOrganizationId() : undefined;
 	let debounceTimer: ReturnType<typeof setTimeout> | undefined;
 	let activeAbort: AbortController | undefined;
-	let denialSubscription: { orgId: string; stop: () => void } | undefined;
+	let denialOrg: string | undefined;
+	let denialSubscription: { orgId: string; sessionKey: string; stop: () => void } | undefined;
 	let activeDenials: Set<string> | undefined;
 	let live: { orgId: string; stop: () => void } | undefined;
 	const watching = new AbortController();
+	const currentSessionGeneration = () =>
+		opts.getSessionGeneration ? opts.getSessionGeneration() : appSession.sessionGeneration;
+	const currentSignedOut = () =>
+		opts.isSignedIn ? !opts.isSignedIn() : appSession.state.kind === 'signed-out';
+	const currentSessionKey = () =>
+		opts.getSessionGeneration || opts.isSignedIn
+			? `${currentSessionGeneration()}:${currentSignedOut() ? 'out' : 'in'}`
+			: `${appSession.sessionGeneration}:${appSession.state.kind}:${appSession.callerScope ?? ''}`;
+	const subscribeSessionChanges =
+		opts.onSessionChanged ?? ((listener) => appSession.onStateChanged(() => listener()));
+	const stopSessionWatch = subscribeSessionChanges(() => {
+		if (destroyed || !denialOrg) return;
+		subscribeConversationDenials(denialOrg);
+	});
 	// Some changes publish no stream frame (read state, mute, channel membership); a return to the tab catches them.
 	globalThis.document?.addEventListener(
 		'visibilitychange',
@@ -59,12 +82,21 @@ export function createChatSnapshotLoader(opts: {
 	}
 
 	function subscribeConversationDenials(orgId: string) {
-		if (denialSubscription?.orgId === orgId) return;
+		denialOrg = orgId;
+		if (currentSignedOut()) {
+			denialSubscription?.stop();
+			denialSubscription = undefined;
+			return;
+		}
+		const sessionKey = currentSessionKey();
+		if (denialSubscription?.orgId === orgId && denialSubscription.sessionKey === sessionKey) return;
 		denialSubscription?.stop();
 		const stop = opts.chatApi.subscribeConversationDenials?.(orgId, (id) => {
-			if (!destroyed && orgId === opts.getOrganizationId()) withdraw(id);
+			if (!destroyed && orgId === opts.getOrganizationId() && sessionKey === currentSessionKey()) {
+				withdraw(id);
+			}
 		});
-		denialSubscription = stop ? { orgId, stop } : undefined;
+		denialSubscription = stop ? { orgId, sessionKey, stop } : undefined;
 	}
 
 	async function load(): Promise<ChatLoadResult> {
@@ -82,6 +114,7 @@ export function createChatSnapshotLoader(opts: {
 		activeDenials = denied;
 		subscribeConversationDenials(orgId);
 		const linkedThread = opts.getLinkedThread?.();
+		const historyTarget = opts.getHistoryTarget?.();
 		const previous = () => (snapshotOrg === orgId ? opts.getSnapshot() : undefined);
 		opts.onCheckingLinkedThread?.(linkedThread !== undefined);
 		const isCurrent = () =>
@@ -91,10 +124,13 @@ export function createChatSnapshotLoader(opts: {
 			orgId === opts.getOrganizationId();
 		const routeChanged = () => {
 			const currentThread = opts.getLinkedThread?.();
+			const currentTarget = opts.getHistoryTarget?.();
 			return (
 				linkedThread?.conversationId !== currentThread?.conversationId ||
 				linkedThread?.rootId !== currentThread?.rootId ||
-				linkedThread?.messageId !== currentThread?.messageId
+				linkedThread?.messageId !== currentThread?.messageId ||
+				historyTarget?.activeConversationId !== currentTarget?.activeConversationId ||
+				historyTarget?.historyScope !== currentTarget?.historyScope
 			);
 		};
 		try {
@@ -106,7 +142,8 @@ export function createChatSnapshotLoader(opts: {
 				(id) => {
 					if (isCurrent()) withdraw(id);
 				},
-				previous()?.listedConversationIds
+				previous()?.listedConversationIds,
+				historyTarget
 			);
 			if (!isCurrent()) return 'superseded';
 			if (routeChanged()) return load();
@@ -174,9 +211,11 @@ export function createChatSnapshotLoader(opts: {
 		destroyed = true;
 		loadGen++;
 		watching.abort();
+		stopSessionWatch?.();
 		activeAbort?.abort();
 		activeAbort = undefined;
 		activeDenials = undefined;
+		denialOrg = undefined;
 		denialSubscription?.stop();
 		denialSubscription = undefined;
 		live?.stop();
