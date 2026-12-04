@@ -6,12 +6,14 @@
 		open = $bindable(false),
 		domain,
 		busy = false,
+		error,
 		fallback,
 		onconfirm
 	}: {
 		open?: boolean;
 		domain: string;
 		busy?: boolean;
+		error?: string;
 		fallback?: () => HTMLElement | null;
 		onconfirm: () => void | Promise<void>;
 	} = $props();
@@ -34,6 +36,15 @@
 		</Dialog.Header>
 
 		<div class="flex flex-col gap-2 text-sm/6 text-fg-secondary">
+			{#if error}
+				<div
+					role="alert"
+					data-testid="disable-domain-error"
+					class="border-l-4 border-danger bg-danger-emphasis/10 p-3 text-sm/6 text-danger-text-strong"
+				>
+					<p>{error}</p>
+				</div>
+			{/if}
 			<p>
 				Other HQs on this machine keep their local HTTPS domains and continue running unaffected.
 			</p>

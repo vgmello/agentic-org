@@ -57,6 +57,7 @@ export function createLocalDomainController(options: LocalDomainControllerOption
 	let swapCompleted = $state<SwapCompletedNotice | undefined>(undefined);
 	let pollTimedOut = $state(false);
 	let savedHttpOrigin = $state<string | undefined>(undefined);
+	let lastSwapAction = $state<'enable' | 'disable' | undefined>(undefined);
 
 	let requestGen = 0;
 	let currentAbort: AbortController | undefined;
@@ -91,6 +92,7 @@ export function createLocalDomainController(options: LocalDomainControllerOption
 		swapCompleted = undefined;
 		pollTimedOut = false;
 		savedHttpOrigin = undefined;
+		lastSwapAction = undefined;
 		activeSwap = undefined;
 		pollAttempts = 0;
 	}
@@ -188,6 +190,7 @@ export function createLocalDomainController(options: LocalDomainControllerOption
 		const { gen, signal } = startRequest();
 		pollAttempts = 0;
 		activeSwap = undefined;
+		lastSwapAction = undefined;
 		swapCompleted = undefined;
 		pollTimedOut = false;
 		actionError = undefined;
@@ -242,6 +245,7 @@ export function createLocalDomainController(options: LocalDomainControllerOption
 		notAuthorized = false;
 		pollAttempts = 0;
 		activeSwap = action;
+		lastSwapAction = action;
 
 		try {
 			const next =
@@ -280,6 +284,11 @@ export function createLocalDomainController(options: LocalDomainControllerOption
 	const domainState = $derived<LocalDomainState | undefined>(
 		view ? classifyDomainState(view) : undefined
 	);
+	const pendingTargetOrigin = $derived.by(() => {
+		if (!view) return undefined;
+		const action = lastSwapAction ?? (view.enabled ? 'disable' : 'enable');
+		return resolveTargetOrigin(action);
+	});
 
 	return {
 		get view() {
@@ -287,6 +296,9 @@ export function createLocalDomainController(options: LocalDomainControllerOption
 		},
 		get domainState() {
 			return domainState;
+		},
+		get pendingTargetOrigin() {
+			return pendingTargetOrigin;
 		},
 		get loading() {
 			return loading;
@@ -316,6 +328,9 @@ export function createLocalDomainController(options: LocalDomainControllerOption
 		recheck: () => load('recheck'),
 		enable: () => runMutation('enable'),
 		disable: () => runMutation('disable'),
+		clearActionError() {
+			actionError = undefined;
+		},
 		dispose() {
 			disposed = true;
 			cancelInFlight();

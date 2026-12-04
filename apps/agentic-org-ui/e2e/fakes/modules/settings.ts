@@ -116,6 +116,7 @@ function baseLocalDomainView(scenario: string): LocalDomainView {
 				issues: ['Shared machine local ingress router is not installed yet.']
 			};
 		case 'enabled':
+		case 'disable_error':
 			return {
 				...base,
 				enabled: true,
@@ -236,6 +237,13 @@ export const settingsApi: SettingsApi = {
 				source: 'api',
 				code: 'not_authorized',
 				message: 'Only the instance administrator can configure HTTPS.'
+			};
+		}
+		if (scenario === 'disable_error') {
+			throw {
+				source: 'api',
+				code: 'conflict',
+				message: 'Local domain could not be updated in the current state.'
 			};
 		}
 		const current = resolveMockLocalDomain();

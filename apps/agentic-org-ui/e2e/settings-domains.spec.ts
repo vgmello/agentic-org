@@ -124,4 +124,14 @@ test('Settings -> Domains handles uninstalled router, non-admin, error, reduced 
 	await expect(page.getByRole('alert')).toContainText("Couldn't load local domain status");
 	await expect(page.getByRole('button', { name: 'Retry' })).toBeVisible();
 	expect(await axeMain(page)).toEqual([]);
+
+	// Disable failure announces error inside the open confirmation modal.
+	await visit(page, '/settings/domains?localDomain=disable_error');
+	await page.getByTestId('disable-local-domain').click();
+	const disableDialog = page.getByTestId('disable-domain-dialog');
+	await expect(disableDialog).toBeVisible();
+	await page.getByTestId('confirm-disable-domain').click();
+	await expect(page.getByTestId('disable-domain-error')).toBeVisible();
+	await expect(page.getByTestId('disable-domain-error')).toContainText('could not be changed');
+	expect(await axeDialog(page)).toEqual([]);
 });

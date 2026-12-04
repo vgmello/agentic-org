@@ -293,6 +293,7 @@ describe('createLocalDomainController', () => {
 		await controller.load();
 		await controller.enable();
 		await controller.disable();
+		expect(controller.pendingTargetOrigin).toBe('http://127.0.0.1:4190');
 		await vi.advanceTimersByTimeAsync(300);
 
 		expect(controller.swapCompleted).toEqual({

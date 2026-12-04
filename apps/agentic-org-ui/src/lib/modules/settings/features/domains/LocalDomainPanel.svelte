@@ -101,6 +101,11 @@
 		await preserveFocus();
 	}
 
+	function openDisableDialog() {
+		controller.clearActionError();
+		disableDialogOpen = true;
+	}
+
 	async function confirmDisable() {
 		if (!canMutate) return;
 		await controller.disable();
@@ -137,9 +142,9 @@
 			level={3}
 			class="px-0 py-4"
 		/>
-	{:else if (controller.loading || appSession.state.kind === 'loading') && !view}
+	{:else if !view}
 		<SkeletonRows label="local domain settings" rows={4} lines={2} />
-	{:else if view}
+	{:else}
 		<section
 			aria-labelledby="domains-hq-heading"
 			class="flex flex-col gap-5 rounded-lg bg-surface-raised p-6 outline-1 -outline-offset-1 outline-line"
@@ -199,7 +204,7 @@
 				</p>
 			{/if}
 
-			{#if controller.actionError}
+			{#if controller.actionError && !disableDialogOpen}
 				<div
 					role="alert"
 					data-testid="local-domain-action-error"
@@ -257,18 +262,18 @@
 						Automatic status checks stopped after several attempts. Select Re-check status above, or
 						open the target address directly.
 					</p>
-					{#if safeOrigin}
+					{#if controller.pendingTargetOrigin}
 						<p class="flex flex-wrap items-center gap-1.5 text-xs/5 text-fg-muted">
 							<span>Target address:</span>
 							<Button
-								href={safeOrigin}
+								href={controller.pendingTargetOrigin}
 								target="_blank"
 								rel="noopener noreferrer"
 								variant="link"
 								size="xs"
 								class="h-auto px-0 font-mono text-fg"
 							>
-								<span>{safeOrigin}</span>
+								<span>{controller.pendingTargetOrigin}</span>
 							</Button>
 						</p>
 					{/if}
@@ -284,18 +289,18 @@
 						This page is checking status automatically. No restart or administrator prompt is
 						needed.
 					</p>
-					{#if safeOrigin}
+					{#if controller.pendingTargetOrigin}
 						<p class="flex flex-wrap items-center gap-1.5 text-xs/5 text-fg-muted">
 							<span>Target address:</span>
 							<Button
-								href={safeOrigin}
+								href={controller.pendingTargetOrigin}
 								target="_blank"
 								rel="noopener noreferrer"
 								variant="link"
 								size="xs"
 								class="h-auto px-0 font-mono text-fg"
 							>
-								<span>{safeOrigin}</span>
+								<span>{controller.pendingTargetOrigin}</span>
 							</Button>
 						</p>
 					{/if}
@@ -404,7 +409,7 @@
 							variant="outline"
 							size="sm"
 							disabled={!canMutate}
-							onclick={() => (disableDialogOpen = true)}
+							onclick={openDisableDialog}
 							data-testid="disable-local-domain"
 						>
 							Disable local domain
@@ -435,6 +440,7 @@
 			bind:open={disableDialogOpen}
 			domain={view.domain}
 			busy={controller.mutating === 'disable'}
+			error={controller.actionError}
 			fallback={fallbackFocusTarget}
 			onconfirm={confirmDisable}
 		/>
