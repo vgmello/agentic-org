@@ -25,7 +25,7 @@
 		DropdownMenuTrigger
 	} from '$lib/components/ui/dropdown-menu';
 	import { kindWord, officePlace } from '$lib/modules/members';
-	import { isBuiltInHandle } from '$lib/proto';
+	import { isBuiltInHandle, type ExternalSessionSummary } from '$lib/proto';
 	import { listText, reportsText, type TreeNode } from '../../tree';
 	import type { ChartEmployee } from '../../types';
 	import Self from './ChartNode.svelte';
@@ -35,6 +35,7 @@
 		collapsed,
 		ownerId,
 		highlight,
+		externalSessions,
 		canMove,
 		ontoggle,
 		onaction
@@ -44,6 +45,7 @@
 		ownerId: string;
 		/** Just added: tinted for two seconds (§7.4). */
 		highlight: string | undefined;
+		externalSessions?: Readonly<Record<string, ExternalSessionSummary>>;
 		/** Move home team needs the team tree; without it the item is left out. */
 		canMove: boolean;
 		ontoggle: (id: string) => void;
@@ -51,6 +53,7 @@
 	} = $props();
 
 	const e = $derived(node.employee);
+	const remote = $derived(externalSessions?.[e.id]?.lease_state);
 	const hasReports = $derived(node.children.length > 0);
 	const open = $derived(hasReports && !collapsed.has(e.id));
 	const reports = $derived(reportsText(node.children.length));
@@ -120,6 +123,7 @@
 		<Avatar
 			name={e.name}
 			size="md"
+			{remote}
 			class="col-start-2 row-span-2 row-start-1 mr-3 -mt-1.5 @max-[24rem]:hidden"
 		/>
 		<div
@@ -129,6 +133,7 @@
 				<a
 					href={resolve(`/members/${encodeURIComponent(e.id)}` as '/')}
 					data-node-link={e.id}
+					data-remote-tip={remote ? e.id : undefined}
 					aria-label="{e.name}, {kindWord(e.kind).toLowerCase()}"
 					class="inline-flex min-h-6 items-center rounded-sm font-semibold text-fg hover:text-brand-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus max-[639px]:min-h-11 [overflow-wrap:anywhere]"
 					>{e.name}</a
@@ -213,7 +218,16 @@
 				: ''}"
 		>
 			{#each node.children as child (child.employee.id)}
-				<Self node={child} {collapsed} {ownerId} {highlight} {canMove} {ontoggle} {onaction} />
+				<Self
+					node={child}
+					{collapsed}
+					{ownerId}
+					{highlight}
+					{externalSessions}
+					{canMove}
+					{ontoggle}
+					{onaction}
+				/>
 			{/each}
 		</ul>
 	{/if}

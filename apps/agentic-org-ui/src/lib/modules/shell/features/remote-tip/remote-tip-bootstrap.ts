@@ -1,0 +1,66 @@
+export interface RemoteTipTrigger {
+	anchor: HTMLElement;
+	memberId: string;
+	mode: 'pointer' | 'keyboard';
+}
+
+function matchesFocusVisible(el: Element): boolean {
+	try {
+		return el.matches(':focus-visible');
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * Lightweight delegated bootstrap so the shell bundle does not eagerly pay for the remote hover
+ * card chunk; loads `RemoteMemberTooltip.svelte` on the first hover or keyboard focus of any
+ * `[data-remote-tip]` trigger.
+ */
+export function attachRemoteTipBootstrap(
+	onActivate: (trigger: RemoteTipTrigger) => void
+): () => void {
+	if (typeof document === 'undefined') return () => {};
+	let hadKeyboard = false;
+	let activated = false;
+
+	const trigger = (anchor: HTMLElement, mode: 'pointer' | 'keyboard') => {
+		const memberId = anchor.dataset.remoteTip;
+		if (!memberId || activated) return;
+		activated = true;
+		cleanup();
+		onActivate({ anchor, memberId, mode });
+	};
+
+	const onKeydown = (e: KeyboardEvent) => {
+		if (e.key === 'Tab' || e.key.startsWith('Arrow')) hadKeyboard = true;
+	};
+	const onPointerdown = () => {
+		hadKeyboard = false;
+	};
+	const onPointerover = (e: PointerEvent) => {
+		const target = e.target instanceof Element ? e.target : null;
+		const trig = target?.closest<HTMLElement>('[data-remote-tip]');
+		if (trig) trigger(trig, 'pointer');
+	};
+	const onFocusin = (e: FocusEvent) => {
+		const target = e.target instanceof Element ? e.target : null;
+		if (!target || (!hadKeyboard && !matchesFocusVisible(target))) return;
+		const trig = target.closest<HTMLElement>('[data-remote-tip]');
+		if (trig) trigger(trig, 'keyboard');
+	};
+
+	const cleanup = () => {
+		document.removeEventListener('keydown', onKeydown);
+		document.removeEventListener('pointerdown', onPointerdown);
+		document.removeEventListener('pointerover', onPointerover);
+		document.removeEventListener('focusin', onFocusin);
+	};
+
+	document.addEventListener('keydown', onKeydown);
+	document.addEventListener('pointerdown', onPointerdown);
+	document.addEventListener('pointerover', onPointerover);
+	document.addEventListener('focusin', onFocusin);
+
+	return cleanup;
+}
