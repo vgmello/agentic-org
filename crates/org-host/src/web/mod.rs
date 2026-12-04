@@ -19,7 +19,7 @@ mod running;
 mod stderr;
 mod supervise;
 use control::os_failed;
-pub(crate) use image::{admission, Configuration, Image, WebListeners};
+pub(crate) use image::{admission, Configuration, Image, PrimaryListenerFd, WebListeners};
 use image::{gated, https_gate, unconfinable};
 pub use listener::BrowserListener;
 use running::{Running, WAIT};

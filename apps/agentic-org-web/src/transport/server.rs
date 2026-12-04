@@ -21,8 +21,9 @@ use tokio::time;
 use tokio_rustls::TlsAcceptor;
 
 use super::linger::{linger, reclaimed, Reclaim};
+use super::local_unix::PrimaryListener;
 use super::write_stall::WriteStall;
-use crate::origin::check_listener;
+use crate::origin::{check_bound_listener, BoundListener};
 use crate::tls::TlsCertificates;
 
 #[derive(Clone)]
@@ -35,6 +36,9 @@ pub enum ListenMode {
     /// origin's host is a loopback name.
     HttpPublished,
     Https(Arc<TlsCertificates>),
+    /// Plain HTTP/1.1 over an owner-only `0600` Unix domain socket fronted by the shared
+    /// machine-wide local HTTPS router (`ADR-0047`).
+    LocalRouterUnix,
 }
 
 impl ListenMode {
@@ -44,6 +48,7 @@ impl ListenMode {
             ListenMode::HttpLoopback => listen::ListenMode::HttpLoopback,
             ListenMode::HttpPublished => listen::ListenMode::HttpPublished,
             ListenMode::Https(_) => listen::ListenMode::Https,
+            ListenMode::LocalRouterUnix => listen::ListenMode::LocalRouterUnix,
         }
     }
 }
@@ -130,10 +135,40 @@ where
     B: hyper::body::Body<Data = Bytes, Error = Infallible> + Send + 'static,
     S: Future<Output = ()>,
 {
+    try_run_primary(
+        PrimaryListener::Tcp(listener),
+        mode,
+        origin,
+        limits,
+        initialize,
+    )
+}
+
+pub(crate) fn try_run_primary<H, F, B, S>(
+    listener: PrimaryListener,
+    mode: ListenMode,
+    origin: ListenOrigin,
+    limits: HttpLimits,
+    initialize: impl FnOnce() -> io::Result<(H, S)>,
+) -> io::Result<()>
+where
+    H: Fn(Request<Incoming>) -> F + Send + Sync + 'static,
+    F: Future<Output = Result<Response<B>, Infallible>> + Send + 'static,
+    B: hyper::body::Body<Data = Bytes, Error = Infallible> + Send + 'static,
+    S: Future<Output = ()>,
+{
     limits.validate()?;
-    let address = listener.local_addr()?;
-    check_listener(&origin, mode.origin_mode(), address)?;
-    listener.set_nonblocking(true)?;
+    match &listener {
+        PrimaryListener::Tcp(tcp) => {
+            let address = tcp.local_addr()?;
+            check_bound_listener(&origin, mode.origin_mode(), BoundListener::Tcp(address))?;
+            tcp.set_nonblocking(true)?;
+        }
+        PrimaryListener::Unix(unix) => {
+            check_bound_listener(&origin, mode.origin_mode(), BoundListener::LocalRouterUnix)?;
+            unix.set_nonblocking(true)?;
+        }
+    }
     // X-02: no runtime/thread pool may exist before the host's step-7 handoff.
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
@@ -143,45 +178,83 @@ where
         .enable_time()
         .build()?;
     runtime.block_on(async move {
-        let listener = tokio::net::TcpListener::from_std(listener)?;
         let (handler, shutdown) = initialize()?;
         let handler = Arc::new(handler);
         let mut shutdown = pin!(shutdown);
         let capacity = Arc::new(Semaphore::new(limits.connections));
         let mut connections = JoinSet::new();
-        loop {
-            while connections.try_join_next().is_some() {}
-            let Some(permit) =
-                until_shutdown(Arc::clone(&capacity).acquire_owned(), shutdown.as_mut()).await
-            else {
-                break;
-            };
-            let permit = permit.map_err(|_| io::Error::other("connection budget closed"))?;
-            let Some(accepted) = until_shutdown(listener.accept(), shutdown.as_mut()).await else {
-                break;
-            };
-            let (stream, peer) = accepted?;
-            let handler = Arc::clone(&handler);
-            let mode = mode.clone();
-            connections.spawn(async move {
-                let _permit = permit;
-                let Ok(stream) = WriteStall::new(stream, limits.write_stall) else {
-                    return;
-                };
-                match mode {
-                    ListenMode::HttpLoopback | ListenMode::HttpPublished => {
-                        serve_then_linger(stream, peer, handler, limits).await;
-                    }
-                    ListenMode::Https(certificates) => {
-                        let accept = TlsAcceptor::from(certificates.server_config());
-                        if let Ok(Ok(stream)) =
-                            time::timeout(limits.handshake_timeout, accept.accept(stream)).await
-                        {
-                            serve_then_linger(stream, peer, handler, limits).await;
+        match listener {
+            PrimaryListener::Tcp(tcp) => {
+                let listener = tokio::net::TcpListener::from_std(tcp)?;
+                loop {
+                    while connections.try_join_next().is_some() {}
+                    let Some(permit) =
+                        until_shutdown(Arc::clone(&capacity).acquire_owned(), shutdown.as_mut())
+                            .await
+                    else {
+                        break;
+                    };
+                    let permit =
+                        permit.map_err(|_| io::Error::other("connection budget closed"))?;
+                    let Some(accepted) = until_shutdown(listener.accept(), shutdown.as_mut()).await
+                    else {
+                        break;
+                    };
+                    let (stream, peer) = accepted?;
+                    let handler = Arc::clone(&handler);
+                    let mode = mode.clone();
+                    connections.spawn(async move {
+                        let _permit = permit;
+                        let Ok(stream) = WriteStall::new(stream, limits.write_stall) else {
+                            return;
+                        };
+                        match mode {
+                            ListenMode::HttpLoopback
+                            | ListenMode::HttpPublished
+                            | ListenMode::LocalRouterUnix => {
+                                serve_then_linger(stream, peer, handler, limits).await;
+                            }
+                            ListenMode::Https(certificates) => {
+                                let accept = TlsAcceptor::from(certificates.server_config());
+                                if let Ok(Ok(stream)) =
+                                    time::timeout(limits.handshake_timeout, accept.accept(stream))
+                                        .await
+                                {
+                                    serve_then_linger(stream, peer, handler, limits).await;
+                                }
+                            }
                         }
-                    }
+                    });
                 }
-            });
+            }
+            PrimaryListener::Unix(unix) => {
+                let listener = unix.into_async()?;
+                let synthetic_peer = SocketAddr::from((listen::ListenConfig::LOCAL_DOMAIN_IP, 0));
+                loop {
+                    while connections.try_join_next().is_some() {}
+                    let Some(permit) =
+                        until_shutdown(Arc::clone(&capacity).acquire_owned(), shutdown.as_mut())
+                            .await
+                    else {
+                        break;
+                    };
+                    let permit =
+                        permit.map_err(|_| io::Error::other("connection budget closed"))?;
+                    let Some(accepted) = until_shutdown(listener.accept(), shutdown.as_mut()).await
+                    else {
+                        break;
+                    };
+                    let stream = accepted?;
+                    let handler = Arc::clone(&handler);
+                    connections.spawn(async move {
+                        let _permit = permit;
+                        let Ok(stream) = WriteStall::new(stream, limits.write_stall) else {
+                            return;
+                        };
+                        serve_then_linger(stream, synthetic_peer, handler, limits).await;
+                    });
+                }
+            }
         }
         connections.abort_all();
         while connections.join_next().await.is_some() {}

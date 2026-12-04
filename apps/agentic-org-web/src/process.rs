@@ -391,8 +391,7 @@ struct WiredWebProcess {
     cache: Arc<SessionCache>,
     auth_enabled: Arc<AtomicBool>,
     renewals: mpsc::Receiver<()>,
-    listener: std::net::TcpListener,
-    http_redirect: Option<std::net::TcpListener>,
+    listener: local_unix::PrimaryListener,
     legacy_redirect: Option<std::net::TcpListener>,
 }
 
@@ -410,7 +409,6 @@ fn wire_handoff_transports(
         control,
         transfer,
         listener,
-        http_redirect,
         legacy_redirect,
     } = handed;
     // Concurrency starts only after enforced readiness and the complete handoff.
@@ -452,7 +450,6 @@ fn wire_handoff_transports(
         auth_enabled,
         renewals,
         listener,
-        http_redirect,
         legacy_redirect,
     })
 }
@@ -472,6 +469,9 @@ fn build_web_config(
     let (mode, origin, hsts) = match fetched {
         TlsFetchResult::HttpLoopback { origin, hsts } => (ListenMode::HttpLoopback, origin, hsts),
         TlsFetchResult::HttpPublished { origin, hsts } => (ListenMode::HttpPublished, origin, hsts),
+        TlsFetchResult::LocalRouterUnix { origin, hsts } => {
+            (ListenMode::LocalRouterUnix, origin, hsts)
+        }
         TlsFetchResult::Https {
             cert,
             key,
@@ -515,7 +515,6 @@ fn build_web_config(
 }
 
 fn spawn_redirect_listeners(
-    http_redirect: Option<std::net::TcpListener>,
     legacy_redirect: Option<std::net::TcpListener>,
     browser_origin: &org_host_control::listen::ListenOrigin,
     http_limits: HttpLimits,
@@ -523,14 +522,6 @@ fn spawn_redirect_listeners(
     let target_domain = org_host_control::listen::ListenConfig::local_domain_host(browser_origin)
         .unwrap_or(org_local_ingress::LOCAL_DOMAIN)
         .to_owned();
-    if let Some(http80) = http_redirect {
-        crate::transport::redirect::spawn_redirect_listener(
-            http80,
-            org_local_ingress::redirect_policy::RedirectListenerKind::Http80,
-            target_domain.clone(),
-            http_limits,
-        )?;
-    }
     if let Some(legacy) = legacy_redirect {
         let port = legacy.local_addr()?.port();
         crate::transport::redirect::spawn_redirect_listener(
@@ -567,7 +558,6 @@ pub fn serve(assets: &Path) -> io::Result<()> {
         auth_enabled,
         renewals,
         listener,
-        http_redirect,
         legacy_redirect,
     } = wire_handoff_transports(handed, line.instance_id)?;
     let BuiltWebConfig {
@@ -581,12 +571,12 @@ pub fn serve(assets: &Path) -> io::Result<()> {
     // on the runtime's driving thread while no request is served yet.
     let serving = move || reporting.report_serving().map_err(|_| failure());
     let http_limits = config.http;
-    service::run_web_reporting(
+    service::run_web_primary_reporting(
         listener,
         config,
         files,
         move || {
-            spawn_redirect_listeners(http_redirect, legacy_redirect, &browser_origin, http_limits)?;
+            spawn_redirect_listeners(legacy_redirect, &browser_origin, http_limits)?;
             let backend = SessionApi::from_ports(
                 Arc::clone(&host),
                 offices,

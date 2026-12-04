@@ -26,7 +26,8 @@ use crate::ingress::{ApiRefusal, RequestAdmission};
 use crate::path::RequestPath;
 use crate::sse::WebBody;
 use crate::static_ui::response;
-use crate::transport::{try_run_http, HttpLimits, ListenMode};
+use crate::transport::local_unix::PrimaryListener;
+use crate::transport::{try_run_primary, HttpLimits, ListenMode};
 use crate::{Hsts, StaticUi};
 
 #[cfg(test)]
@@ -592,8 +593,28 @@ where
     B: ApiBackend,
     S: Future<Output = ()>,
 {
+    run_web_primary_reporting(
+        PrimaryListener::Tcp(listener),
+        config,
+        files,
+        initialize,
+        serving,
+    )
+}
+
+pub(crate) fn run_web_primary_reporting<B, S>(
+    listener: PrimaryListener,
+    config: WebConfig,
+    files: BuildFiles,
+    initialize: impl FnOnce() -> io::Result<(B, S)>,
+    serving: impl FnOnce() -> io::Result<()>,
+) -> io::Result<()>
+where
+    B: ApiBackend,
+    S: Future<Output = ()>,
+{
     config.api.validate()?;
-    try_run_http(
+    try_run_primary(
         listener,
         config.mode,
         config.origin.clone(),

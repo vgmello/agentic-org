@@ -32,19 +32,12 @@ pub(super) fn apply_root_spec(_spec: &RootApplySpec) -> Result<(), PlatformError
 
 pub(super) fn status(
     _target: &LocalIngressTarget,
-    _bridge_socket_path: &Path,
+    _state_dir: &Path,
 ) -> Result<PlatformStatus, PlatformError> {
     Err(unsupported())
 }
 
 pub(super) fn installed_ca_cert_pem(_target: &LocalIngressTarget) -> Option<String> {
-    None
-}
-
-pub(super) fn installed_loopback_ip_and_port(
-    _domain: &str,
-    _instance_name: Option<&str>,
-) -> Option<(std::net::Ipv4Addr, Option<u16>)> {
     None
 }
 
@@ -74,8 +67,8 @@ pub(super) fn elevation_notice(
     };
     format!(
         "{lead}\n\
-         To make https://{domain} work with trusted HTTPS and no port numbers, Agentic Org configures local split-DNS, registers its local HTTPS loopback service, and trusts a per-instance Local Root CA.\n\
-         Administrator approval is needed only once per instance. Agentic Org never sees your password: your OS handles it.\n\
+         To make https://{domain} work with trusted HTTPS and no port numbers, Agentic Org configures local split-DNS, installs one shared local HTTPS router for this machine, and trusts a Machine Local Root CA.\n\
+         Administrator approval is needed only once per machine (additional HQs register with zero prompts). Agentic Org never sees your password: your OS handles it.\n\
          You can change this later with `{enable_cmd}` or `{disable_cmd}` (and in Settings -> Domains)."
     )
 }

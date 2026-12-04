@@ -1,5 +1,6 @@
 //! Unit tests for `org_platform_host::local_ingress` covering Linux systemd/NM/Firefox/`/proc`,
-//! macOS resolver/LaunchDaemon plists, validation, and the refusing adapter on every target.
+//! macOS resolver/LaunchDaemon plists, single-OS-user ownership checks, validation, and the
+//! refusing adapter on every target (ADR-0047).
 
 use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
@@ -7,13 +8,16 @@ use std::path::{Path, PathBuf};
 use super::refused;
 use super::render::{
     format_headless_fallback_command, is_resolv_conf_stub_mode, merge_firefox_policies_json,
-    parse_macos_lsof_conflicts, parse_proc_net_tcp_conflicts, parse_systemd_major_version,
+    parse_linux_service_user, parse_macos_lsof_conflicts, parse_macos_plist_user,
+    parse_macos_resolver_ip_port, parse_proc_net_tcp_conflicts, parse_systemd_major_version,
     pem_cert_sha1_hex, remove_from_firefox_policies_json, render_linux_dns_link_service,
     render_linux_nm_unmanaged_conf, render_linux_service_unit, render_linux_socket_unit,
     render_macos_boot_plist, render_macos_resolver, render_macos_socket_plist, sha1_digest,
-    validate_public_ca_pem, LINUX_FIREFOX_CA_PATH, MACOS_SOCKET_PLIST_PATH,
+    validate_public_ca_pem, validate_target, validate_uninstall_spec, LINUX_DNS_LINK,
+    LINUX_DNS_LINK_CIDR, LINUX_FIREFOX_CA_PATH, LINUX_SOCKET_UNIT, MACHINE_LOOPBACK_IP,
+    MACOS_SOCKET_PLIST_PATH,
 };
-use super::spec_file::{read_verified_root_spec, safe_remove_bridge_socket, TempSpecFile};
+use super::spec_file::{read_verified_root_spec, TempSpecFile};
 use super::types::{InstallSpec, LocalIngressTarget, PlatformError, RootApplySpec, UninstallSpec};
 
 fn sample_spec() -> InstallSpec {
@@ -22,35 +26,34 @@ fn sample_spec() -> InstallSpec {
         target_user: "alice".to_owned(),
         target_group: "alice".to_owned(),
         agentic_org_bin: PathBuf::from("/usr/local/bin/agentic-org"),
-        bridge_socket_path: PathBuf::from("/run/user/1000/agentic-org/local-ingress.sock"),
-        instance_name: None,
+        state_dir: PathBuf::from("/home/alice/.local/share/agentic-org/local-ingress"),
         domain: "agentic-org.internal".to_owned(),
-        loopback_ip: Ipv4Addr::new(127, 0, 0, 2),
+        loopback_ip: MACHINE_LOOPBACK_IP,
         dns_port: 15352,
-        slot: 2,
     }
 }
 
 #[test]
-fn linux_systemd_units_match_verified_ubuntu_26_04_contract() {
-    let default_target = LocalIngressTarget::default_hq();
-    let dns = render_linux_dns_link_service(&default_target);
+fn linux_systemd_units_match_shared_machine_router_contract() {
+    let target = LocalIngressTarget::machine_default();
+    let dns = render_linux_dns_link_service(&target);
     assert!(dns.contains("Type=oneshot"));
     assert!(dns.contains("RemainAfterExit=yes"));
     assert!(dns.contains("After=systemd-resolved.service"));
-    assert!(dns.contains("agentic-dns2"));
-    assert!(dns.contains("169.254.74.2/32"));
-    assert!(dns.contains("resolvectl dns agentic-dns2 127.0.0.2:15352"));
-    assert!(dns.contains("resolvectl domain agentic-dns2 ~agentic-org.internal"));
-    assert!(dns.contains("resolvectl default-route agentic-dns2 false"));
+    assert!(dns.contains(LINUX_DNS_LINK));
+    assert!(dns.contains(LINUX_DNS_LINK_CIDR));
+    assert!(dns.contains("resolvectl dns agentic-dns0 127.0.0.2:15352"));
+    assert!(dns.contains("resolvectl domain agentic-dns0 ~agentic-org.internal"));
+    assert!(dns.contains("resolvectl default-route agentic-dns0 false"));
 
-    let nm = render_linux_nm_unmanaged_conf(&default_target);
+    let nm = render_linux_nm_unmanaged_conf();
     assert!(nm.contains("[keyfile]"));
-    assert!(nm.contains("unmanaged-devices=interface-name:agentic-dns2"));
+    assert!(nm.contains("unmanaged-devices=interface-name:agentic-dns0"));
 
-    let sock = render_linux_socket_unit(&default_target);
+    let sock = render_linux_socket_unit(&target);
     assert!(sock.contains("ListenStream=127.0.0.2:443"));
     assert!(sock.contains("ListenStream=127.0.0.2:80"));
+    assert!(sock.contains("ListenDatagram=127.0.0.2:15352"));
     assert!(sock.contains("FreeBind=no"));
     assert!(sock.contains("NoDelay=true"));
     assert!(
@@ -60,36 +63,21 @@ fn linux_systemd_units_match_verified_ubuntu_26_04_contract() {
 
     let svc = render_linux_service_unit(&sample_spec()).unwrap();
     assert!(svc.contains("Type=simple"));
-    assert!(svc.contains("Requires=agentic-org-local-ingress.socket"));
+    assert!(svc.contains(&format!("Requires={LINUX_SOCKET_UNIT}")));
     assert!(svc.contains("User=alice"));
     assert!(svc.contains("Group=alice"));
-    assert!(svc.contains("domain _fd-holder --socket"));
+    assert!(svc.contains("domain _router --state-dir"));
     assert!(svc.contains("Restart=on-failure"));
-
-    // Named instance slot 3 renders isolated units and slot-symmetry DNS/IP.
-    let named_target = LocalIngressTarget {
-        domain: "lab.agentic-org.internal".to_owned(),
-        loopback_ip: Ipv4Addr::new(127, 0, 0, 3),
-        dns_port: 15353,
-        slot: 3,
-        instance_name: Some("lab".to_owned()),
-    };
-    let named_dns = render_linux_dns_link_service(&named_target);
-    assert!(named_dns.contains("agentic-dns3"));
-    assert!(named_dns.contains("169.254.74.3/32"));
-    assert!(named_dns.contains("resolvectl dns agentic-dns3 127.0.0.3:15353"));
-    assert!(named_dns.contains("resolvectl domain agentic-dns3 ~lab.agentic-org.internal"));
-    let named_sock = render_linux_socket_unit(&named_target);
-    assert!(named_sock.contains("ListenStream=127.0.0.3:443"));
+    assert_eq!(parse_linux_service_user(&svc).as_deref(), Some("alice"));
 }
 
 #[test]
-fn macos_plists_serialize_lo0_alias_before_bootstrapping_socket_plist_outside_launchdaemons() {
-    let default_target = LocalIngressTarget::default_hq();
-    let resolver = render_macos_resolver(&default_target);
+fn macos_plists_serialize_lo0_alias_and_activate_https_http_and_udp_dns() {
+    let target = LocalIngressTarget::machine_default();
+    let resolver = render_macos_resolver(&target);
     assert_eq!(resolver, "nameserver 127.0.0.2\nport 15352\n");
 
-    let boot = render_macos_boot_plist(&default_target);
+    let boot = render_macos_boot_plist(&target);
     let alias_pos = boot
         .find("ifconfig lo0 alias 127.0.0.2 up")
         .expect("lo0 alias");
@@ -106,27 +94,15 @@ fn macos_plists_serialize_lo0_alias_before_bootstrapping_socket_plist_outside_la
     assert!(sock.contains("<false/>"));
     assert!(sock.contains("<key>https</key>"));
     assert!(sock.contains("<key>http</key>"));
+    assert!(sock.contains("<key>dns</key>"));
+    assert!(sock.contains("<string>dgram</string>"));
     assert!(sock.contains("<string>127.0.0.2</string>"));
     assert!(sock.contains("<string>443</string>"));
     assert!(sock.contains("<string>80</string>"));
-    assert!(sock.contains("<string>_fd-holder</string>"));
-
-    // Named instance slot 3 renders isolated labels, resolver, and lo0 alias 127.0.0.3.
-    let named_target = LocalIngressTarget {
-        domain: "lab.agentic-org.internal".to_owned(),
-        loopback_ip: Ipv4Addr::new(127, 0, 0, 3),
-        dns_port: 15353,
-        slot: 3,
-        instance_name: Some("lab".to_owned()),
-    };
-    assert_eq!(
-        render_macos_resolver(&named_target),
-        "nameserver 127.0.0.3\nport 15353\n"
-    );
-    let named_boot = render_macos_boot_plist(&named_target);
-    assert!(named_boot.contains("com.agentic-org.local-ingress-boot.lab"));
-    assert!(named_boot.contains("ifconfig lo0 alias 127.0.0.3 up"));
-    assert!(named_boot.contains("com.agentic-org.local-ingress.lab.plist"));
+    assert!(sock.contains("<string>15352</string>"));
+    assert!(sock.contains("<string>_router</string>"));
+    assert!(sock.contains("<string>--state-dir</string>"));
+    assert_eq!(parse_macos_plist_user(&sock).as_deref(), Some("alice"));
 }
 
 #[test]
@@ -181,7 +157,6 @@ fn firefox_policies_json_merge_and_removal_preserve_unrelated_policies() {
 
 #[test]
 fn proc_net_tcp_parser_detects_wildcard_and_respects_own_socket_state() {
-    // 0.0.0.0:443 (0x01BB) LISTEN (0A), 127.0.0.2:80 (0x0050) LISTEN (0A), 127.0.0.1:443 (non-conflicting)
     let tcp4 = "\
   sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n\
    0: 00000000:01BB 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 100\n\
@@ -192,8 +167,7 @@ fn proc_net_tcp_parser_detects_wildcard_and_respects_own_socket_state() {
   sl  local_address                         remote_address                        st\n\
    0: 00000000000000000000000000000000:0050 00000000000000000000000000000000:0000 0A\n";
 
-    let target_ip = Ipv4Addr::new(127, 0, 0, 2);
-    let conflicts_inactive = parse_proc_net_tcp_conflicts(tcp4, tcp6, target_ip, false);
+    let conflicts_inactive = parse_proc_net_tcp_conflicts(tcp4, tcp6, MACHINE_LOOPBACK_IP, false);
     assert_eq!(conflicts_inactive.len(), 3);
     assert!(conflicts_inactive
         .iter()
@@ -206,7 +180,7 @@ fn proc_net_tcp_parser_detects_wildcard_and_respects_own_socket_state() {
         .any(|c| c.port == 80 && c.address == "[::]:80"));
 
     // When own socket unit is active, 127.0.0.2:80 is ours, while wildcards STILL conflict.
-    let conflicts_active = parse_proc_net_tcp_conflicts(tcp4, tcp6, target_ip, true);
+    let conflicts_active = parse_proc_net_tcp_conflicts(tcp4, tcp6, MACHINE_LOOPBACK_IP, true);
     assert_eq!(conflicts_active.len(), 2);
 }
 
@@ -245,7 +219,7 @@ fn systemd_version_resolv_conf_and_pem_validation_fail_closed() {
 
 #[test]
 fn refusing_adapter_always_fails_closed_with_unsupported() {
-    let target = LocalIngressTarget::default_hq();
+    let target = LocalIngressTarget::machine_default();
     assert!(matches!(
         refused::preflight(&target),
         Err(PlatformError::Unsupported(_))
@@ -256,16 +230,14 @@ fn refusing_adapter_always_fails_closed_with_unsupported() {
     ));
     assert!(matches!(
         refused::uninstall(&UninstallSpec {
-            bridge_socket_path: PathBuf::from("/tmp/x.sock"),
-            instance_name: None,
+            state_dir: PathBuf::from("/home/alice/.local/share/agentic-org/local-ingress"),
             domain: "agentic-org.internal".to_owned(),
-            loopback_ip: Some(Ipv4Addr::new(127, 0, 0, 2)),
-            slot: Some(2),
+            loopback_ip: MACHINE_LOOPBACK_IP,
         }),
         Err(PlatformError::Unsupported(_))
     ));
     assert!(matches!(
-        refused::status(&target, Path::new("/tmp/x.sock")),
+        refused::status(&target, Path::new("/home/alice/local-ingress")),
         Err(PlatformError::Unsupported(_))
     ));
     assert!(matches!(
@@ -295,19 +267,14 @@ f9\n\
 n[::]:80\n\
 f10\n\
 n127.0.0.1:443\n";
-    let target_ip = Ipv4Addr::new(127, 0, 0, 2);
-    let inactive = parse_macos_lsof_conflicts(lsof, target_ip, false);
+    let inactive = parse_macos_lsof_conflicts(lsof, MACHINE_LOOPBACK_IP, false);
     assert_eq!(inactive.len(), 1);
     assert!(inactive.iter().any(|c| c.port == 80
         && c.address == "127.0.0.2:80"
         && c.detail.contains("Control Center")));
 
-    let active = parse_macos_lsof_conflicts(lsof, target_ip, true);
+    let active = parse_macos_lsof_conflicts(lsof, MACHINE_LOOPBACK_IP, true);
     assert!(active.is_empty());
-
-    // Another instance targeting 127.0.0.3 does NOT conflict with 127.0.0.2:80.
-    let sibling = parse_macos_lsof_conflicts(lsof, Ipv4Addr::new(127, 0, 0, 3), false);
-    assert!(sibling.is_empty());
 }
 
 #[test]
@@ -327,39 +294,33 @@ fn pem_cert_sha1_and_headless_fallback_command_format_strictly() {
 
     let bin = Path::new("/usr/local/bin/agentic-org");
     assert_eq!(
-        format_headless_fallback_command(bin, "enable", None),
+        format_headless_fallback_command(bin, "enable"),
         "sudo /usr/local/bin/agentic-org domain enable"
     );
     assert_eq!(
-        format_headless_fallback_command(bin, "enable", Some("default")),
-        "sudo /usr/local/bin/agentic-org domain enable"
-    );
-    assert_eq!(
-        format_headless_fallback_command(bin, "disable", Some("lab")),
-        "sudo /usr/local/bin/agentic-org domain disable --name lab"
+        format_headless_fallback_command(bin, "uninstall-router"),
+        "sudo /usr/local/bin/agentic-org domain uninstall-router"
     );
 }
 
 #[test]
-fn spec_file_and_bridge_socket_cleanup_enforce_strict_permissions_and_reject_traversal() {
+fn spec_file_enforces_strict_permissions_and_rejects_traversal_and_shared_tmp() {
     use std::fs;
     use std::os::unix::fs::PermissionsExt;
-    use std::os::unix::net::UnixListener;
 
     let tmp = tempfile::tempdir().unwrap();
-    let run_dir = tmp.path().join("run-0700");
-    fs::create_dir(&run_dir).unwrap();
-    fs::set_permissions(&run_dir, fs::Permissions::from_mode(0o700)).unwrap();
+    let state_dir = tmp.path().join("local-ingress-0700");
+    fs::create_dir(&state_dir).unwrap();
+    fs::set_permissions(&state_dir, fs::Permissions::from_mode(0o700)).unwrap();
 
-    let sock_path = run_dir.join("local-ingress.sock");
     let mut install = sample_spec();
-    install.bridge_socket_path = sock_path.clone();
+    install.state_dir = state_dir.clone();
     let spec = RootApplySpec::Install(install);
 
-    // TempSpecFile writes a 0600 regular file inside the private 0700 dir (never /tmp) and
+    // TempSpecFile writes a 0600 regular file inside the private 0700 state_dir (never /tmp) and
     // `read_verified_root_spec` accepts it cleanly.
     let spec_file = TempSpecFile::write(&spec).unwrap();
-    assert_eq!(spec_file.path().parent(), Some(run_dir.as_path()));
+    assert_eq!(spec_file.path().parent(), Some(state_dir.as_path()));
     let mode = fs::symlink_metadata(spec_file.path())
         .unwrap()
         .permissions()
@@ -374,147 +335,90 @@ fn spec_file_and_bridge_socket_cleanup_enforce_strict_permissions_and_reject_tra
     fs::set_permissions(spec_file.path(), fs::Permissions::from_mode(0o600)).unwrap();
 
     // Symlink spec file must fail closed.
-    let link_spec = run_dir.join("link.json");
+    let link_spec = state_dir.join("link.json");
     std::os::unix::fs::symlink(spec_file.path(), &link_spec).unwrap();
     assert!(read_verified_root_spec(&link_spec).is_err());
 
     // Loose parent dir (0755) must fail closed.
-    fs::set_permissions(&run_dir, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::set_permissions(&state_dir, fs::Permissions::from_mode(0o755)).unwrap();
     assert!(read_verified_root_spec(spec_file.path()).is_err());
-    fs::set_permissions(&run_dir, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::set_permissions(&state_dir, fs::Permissions::from_mode(0o700)).unwrap();
 
     // Traversal `..` and shared `/tmp` dir must fail closed.
-    assert!(read_verified_root_spec(&run_dir.join("../run-0700/spec.json")).is_err());
+    assert!(read_verified_root_spec(&state_dir.join("../local-ingress-0700/spec.json")).is_err());
     let mut bad_tmp = sample_spec();
-    bad_tmp.bridge_socket_path = PathBuf::from("/tmp/local-ingress.sock");
+    bad_tmp.state_dir = PathBuf::from("/tmp");
     assert!(TempSpecFile::write(&RootApplySpec::Install(bad_tmp)).is_err());
-
-    drop(spec_file);
-
-    // Bridge socket removal: rejects wrong basename, `..`, regular files, symlinks, loose parent.
-    assert!(safe_remove_bridge_socket(&run_dir.join("other.sock")).is_err());
-    assert!(safe_remove_bridge_socket(&run_dir.join("../run-0700/local-ingress.sock")).is_err());
-
-    let regular = run_dir.join("local-ingress.sock");
-    fs::write(&regular, b"not-a-socket").unwrap();
-    assert!(safe_remove_bridge_socket(&regular).is_err());
-    assert!(regular.exists());
-    fs::remove_file(&regular).unwrap();
-
-    let victim = tmp.path().join("victim");
-    fs::write(&victim, b"keep").unwrap();
-    std::os::unix::fs::symlink(&victim, &sock_path).unwrap();
-    assert!(safe_remove_bridge_socket(&sock_path).is_err());
-    assert!(victim.exists());
-    fs::remove_file(&sock_path).unwrap();
-
-    // Real Unix socket in non-root 0700 dir is safely removed (unless running tests as uid 0).
-    let listener = UnixListener::bind(&sock_path).unwrap();
-    drop(listener);
-    if org_platform::posix::effective_uid() != 0 {
-        fs::set_permissions(&run_dir, fs::Permissions::from_mode(0o755)).unwrap();
-        assert!(safe_remove_bridge_socket(&sock_path).is_err());
-        fs::set_permissions(&run_dir, fs::Permissions::from_mode(0o700)).unwrap();
-        safe_remove_bridge_socket(&sock_path).unwrap();
-        assert!(!sock_path.exists());
-    }
 }
 
 #[test]
-fn target_and_uninstall_validation_bind_instance_domain_slot_and_deny_unknown_fields() {
-    use super::render::{
-        parse_linux_socket_loopback_ip, parse_macos_resolver_ip_port, validate_target,
-        validate_uninstall_spec,
-    };
-
-    // Valid default and named targets pass.
-    assert!(validate_target(&LocalIngressTarget::default_hq()).is_ok());
+fn target_and_uninstall_validation_enforce_machine_loopback_and_base_domain() {
+    assert!(validate_target(&LocalIngressTarget::machine_default()).is_ok());
+    // Phase 2 v2 base domain format is accepted.
     assert!(validate_target(&LocalIngressTarget {
-        domain: "staging.agentic-org.internal".to_owned(),
-        loopback_ip: Ipv4Addr::new(127, 0, 0, 4),
-        dns_port: 15354,
-        slot: 4,
-        instance_name: Some("staging".to_owned()),
+        domain: "a2b3c4d5e6f7g2h3.local.agenticorghq.com".to_owned(),
+        loopback_ip: MACHINE_LOOPBACK_IP,
+        dns_port: 15352,
     })
     .is_ok());
 
-    // Mismatched instance_name <-> domain <-> slot or unsafe slugs fail closed.
+    // Wrong IP, zero DNS port, or invalid base domain fail closed.
     for bad in [
         LocalIngressTarget {
-            domain: "lab.agentic-org.internal".to_owned(),
-            loopback_ip: Ipv4Addr::new(127, 0, 0, 2),
+            domain: "agentic-org.internal".to_owned(),
+            loopback_ip: Ipv4Addr::new(127, 0, 0, 3),
             dns_port: 15352,
-            slot: 2,
-            instance_name: None,
         },
         LocalIngressTarget {
             domain: "agentic-org.internal".to_owned(),
-            loopback_ip: Ipv4Addr::new(127, 0, 0, 2),
-            dns_port: 15352,
-            slot: 2,
-            instance_name: Some("lab".to_owned()),
+            loopback_ip: MACHINE_LOOPBACK_IP,
+            dns_port: 0,
         },
         LocalIngressTarget {
             domain: "lab.agentic-org.internal".to_owned(),
-            loopback_ip: Ipv4Addr::new(127, 0, 0, 2),
+            loopback_ip: MACHINE_LOOPBACK_IP,
             dns_port: 15352,
-            slot: 2,
-            instance_name: Some("lab".to_owned()),
         },
         LocalIngressTarget {
-            domain: "lab.agentic-org.internal".to_owned(),
-            loopback_ip: Ipv4Addr::new(127, 0, 0, 3),
-            dns_port: 15353,
-            slot: 3,
-            instance_name: Some("bad..slug".to_owned()),
+            domain: "short.local.agenticorghq.com".to_owned(),
+            loopback_ip: MACHINE_LOOPBACK_IP,
+            dns_port: 15352,
         },
     ] {
         assert!(validate_target(&bad).is_err(), "must reject {bad:?}");
     }
 
-    // UninstallSpec accepts omitted (None, None) slot/IP for safe offline cleanup, and rejects half-pairs.
     assert!(validate_uninstall_spec(&UninstallSpec {
-        bridge_socket_path: PathBuf::from("/tmp/local-ingress.sock"),
-        instance_name: Some("staging".to_owned()),
-        domain: "staging.agentic-org.internal".to_owned(),
-        loopback_ip: None,
-        slot: None,
+        state_dir: PathBuf::from("/home/alice/.local/share/agentic-org/local-ingress"),
+        domain: "agentic-org.internal".to_owned(),
+        loopback_ip: MACHINE_LOOPBACK_IP,
     })
     .is_ok());
     assert!(validate_uninstall_spec(&UninstallSpec {
-        bridge_socket_path: PathBuf::from("/tmp/local-ingress.sock"),
-        instance_name: Some("staging".to_owned()),
-        domain: "staging.agentic-org.internal".to_owned(),
-        loopback_ip: Some(Ipv4Addr::new(127, 0, 0, 4)),
-        slot: None,
+        state_dir: PathBuf::from("/tmp"),
+        domain: "agentic-org.internal".to_owned(),
+        loopback_ip: MACHINE_LOOPBACK_IP,
     })
     .is_err());
 
     // Strict deserialization rejects missing required fields and unknown keys.
     assert!(serde_json::from_str::<RootApplySpec>(
-        r#"{"action":"uninstall","bridge_socket_path":"/tmp/x.sock"}"#
+        r#"{"action":"uninstall","state_dir":"/home/alice/x"}"#
     )
     .is_err());
     assert!(serde_json::from_str::<RootApplySpec>(
-        r#"{"action":"uninstall","bridge_socket_path":"/tmp/x.sock","domain":"agentic-org.internal","extra":1}"#
+        r#"{"action":"uninstall","state_dir":"/home/alice/x","domain":"agentic-org.internal","loopback_ip":"127.0.0.2","extra":1}"#
     )
     .is_err());
 
-    // Resolver and systemd socket parsers extract slot 4 cleanly.
     assert_eq!(
-        parse_macos_resolver_ip_port("nameserver 127.0.0.4\nport 15354\n"),
-        Some((Ipv4Addr::new(127, 0, 0, 4), Some(15354)))
-    );
-    assert_eq!(
-        parse_linux_socket_loopback_ip(
-            "[Socket]\nListenStream=127.0.0.4:443\nListenStream=127.0.0.4:80\n"
-        ),
-        Some(Ipv4Addr::new(127, 0, 0, 4))
+        parse_macos_resolver_ip_port("nameserver 127.0.0.2\nport 15352\n"),
+        Some((MACHINE_LOOPBACK_IP, Some(15352)))
     );
 }
 
 #[test]
-fn elevation_notice_explains_one_time_admin_prompt_and_commands() {
+fn elevation_notice_explains_one_time_machine_admin_prompt_and_commands() {
     use super::ElevationNoticeTiming;
 
     for timing in [
@@ -544,7 +448,6 @@ fn elevation_notice_explains_one_time_admin_prompt_and_commands() {
             assert!(notice.contains("never sees your password"));
             assert!(notice.contains("agentic-org domain enable --name lab"));
             assert!(notice.contains("agentic-org domain disable --name lab"));
-            assert!(notice.contains("Settings -> Domains"));
         }
     }
     #[cfg(target_os = "macos")]
@@ -555,16 +458,17 @@ fn elevation_notice_explains_one_time_admin_prompt_and_commands() {
             "agentic-org domain disable --name lab",
             ElevationNoticeTiming::BeforeChoice,
         );
-        assert!(mac_notice.contains("/etc/resolver/lab.agentic-org.internal"));
+        assert!(mac_notice.contains("/etc/resolver/agentic-org.internal"));
         assert!(mac_notice.contains("Touch ID"));
         assert!(mac_notice.contains("prompts twice"));
+        assert!(mac_notice.contains("only once per Mac"));
     }
 }
 
 #[cfg(target_os = "macos")]
 #[test]
 fn macos_elevation_plan_and_osascript_classification_handle_cancel_and_fallback() {
-    use super::macos::{
+    use super::macos_elevate::{
         classify_osascript_stderr, execute_elevation_plan, plan_elevation, ElevationPlan,
         OsascriptOutcome, SudoOutcome,
     };
@@ -574,8 +478,6 @@ fn macos_elevation_plan_and_osascript_classification_handle_cancel_and_fallback(
     assert_eq!(plan_elevation(false, true), ElevationPlan::SudoOnly);
     assert_eq!(plan_elevation(false, false), ElevationPlan::Headless);
 
-    // Every Apple cancel message (1st dialog, errAuthorizationCanceled, 2nd Keychain dialog) maps
-    // to Cancelled so AquaThenSudo never falls through to sudo.
     for cancel_stderr in [
         "execution error: User canceled. (-128)",
         "execution error: Authorization failed (-60006)",
@@ -597,8 +499,6 @@ fn macos_elevation_plan_and_osascript_classification_handle_cancel_and_fallback(
         classify_osascript_stderr("execution error: launchctl bootstrap failed (1)"),
         OsascriptOutcome::Failed(_)
     ));
-    // Mid-string negative OSStatus from `/usr/bin/security` followed by shell exit `(1)` is a
-    // post-elevation apply failure, never `osascript` unavailability.
     assert!(matches!(
         classify_osascript_stderr(
             "execution error: SecTrustSettingsSetTrustSettings failed (-25294) (1)"
@@ -606,7 +506,6 @@ fn macos_elevation_plan_and_osascript_classification_handle_cancel_and_fallback(
         OsascriptOutcome::Failed(_)
     ));
 
-    // AquaThenSudo: cancel NEVER invokes sudo.
     assert!(matches!(
         execute_elevation_plan(
             ElevationPlan::AquaThenSudo,
@@ -617,7 +516,6 @@ fn macos_elevation_plan_and_osascript_classification_handle_cancel_and_fallback(
         Err(PlatformError::ElevationCancelled)
     ));
 
-    // AquaThenSudo: post-elevation _apply-root failure surfaces directly without re-prompting sudo.
     let err = execute_elevation_plan(
         ElevationPlan::AquaThenSudo,
         "sudo cmd".into(),
@@ -627,7 +525,6 @@ fn macos_elevation_plan_and_osascript_classification_handle_cancel_and_fallback(
     .unwrap_err();
     assert!(matches!(err, PlatformError::Failed(msg) if msg.contains("launchctl bootstrap")));
 
-    // AquaThenSudo: osascript spawn/elevation unavailable falls back to TTY sudo.
     let mut sudo_called = false;
     execute_elevation_plan(
         ElevationPlan::AquaThenSudo,
@@ -641,7 +538,6 @@ fn macos_elevation_plan_and_osascript_classification_handle_cancel_and_fallback(
     .unwrap();
     assert!(sudo_called);
 
-    // AquaOnly: never invokes sudo even when osascript is unavailable.
     assert!(matches!(
         execute_elevation_plan(
             ElevationPlan::AquaOnly,
@@ -652,7 +548,6 @@ fn macos_elevation_plan_and_osascript_classification_handle_cancel_and_fallback(
         Err(PlatformError::Failed(_))
     ));
 
-    // SudoOnly: skips osascript and propagates Success, Cancelled, and Failed accurately.
     execute_elevation_plan(
         ElevationPlan::SudoOnly,
         "sudo cmd".into(),
@@ -679,7 +574,6 @@ fn macos_elevation_plan_and_osascript_classification_handle_cancel_and_fallback(
         Err(PlatformError::Failed(msg)) if msg.contains("exit code 1")
     ));
 
-    // Headless: returns HeadlessFallbackRequired with the copyable command.
     assert!(matches!(
         execute_elevation_plan(
             ElevationPlan::Headless,
