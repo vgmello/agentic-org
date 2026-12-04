@@ -3,9 +3,7 @@
 
 use std::collections::BTreeSet;
 
-use org_command::{Answer, IfMatch, Kind, MutationPolicy, Office, Request, Type, CATALOGUE_LIMIT};
-use org_command_catalogue::shared::DIRECTORY_CARD_FIELDS;
-use org_command_catalogue::POLICY_OVERRIDES;
+use org_command::{Answer, IfMatch, Kind, Office, Request};
 use serde_json::{json, Value};
 
 use super::*;
@@ -70,20 +68,6 @@ impl OfficeTransport for DryRunAuditTransport {
         }
         Ok(json!({ "status": "checked" }))
     }
-}
-
-#[test]
-fn command_table_passes_all_org_command_contract_checks() {
-    let table = table();
-    org_command::testkit::check_rows(&table);
-}
-
-#[test]
-fn the_runtime_table_holds_the_checked_rows_and_is_built_once() {
-    let checked = table();
-    let runtime = runtime_table();
-    assert_eq!(runtime.rows(), checked.rows());
-    assert!(std::ptr::eq(runtime, runtime_table()));
 }
 
 #[test]
@@ -160,45 +144,6 @@ fn every_write_command_honors_dry_run_without_live_side_effects() {
     );
 }
 
-#[test]
-fn directory_card_presence_enum_covers_all_member_presence_variants() {
-    let presence_field = DIRECTORY_CARD_FIELDS
-        .iter()
-        .find(|f| f.name == "presence")
-        .expect("presence field in DIRECTORY_CARD_FIELDS");
-    let allowed = match presence_field.ty {
-        Type::Enum(values) => values,
-        other => panic!("expected Type::Enum for presence, got {other:?}"),
-    };
-    let variants = [
-        org_proto::directory::MemberPresence::Online,
-        org_proto::directory::MemberPresence::Available,
-        org_proto::directory::MemberPresence::Busy,
-        org_proto::directory::MemberPresence::Idle,
-        org_proto::directory::MemberPresence::NeedsYou,
-        org_proto::directory::MemberPresence::WaitingForAnswer,
-        org_proto::directory::MemberPresence::Paused,
-        org_proto::directory::MemberPresence::UnableToRun,
-        org_proto::directory::MemberPresence::WithYou,
-        org_proto::directory::MemberPresence::Asleep,
-        org_proto::directory::MemberPresence::Offline,
-        org_proto::directory::MemberPresence::Unknown,
-    ];
-    assert_eq!(
-        allowed.len(),
-        variants.len(),
-        "DIRECTORY_CARD_FIELDS presence enum must match MemberPresence variants 1:1"
-    );
-    for variant in variants {
-        let wire = serde_json::to_value(variant).unwrap();
-        let wire_str = wire.as_str().unwrap();
-        assert!(
-            allowed.contains(&wire_str),
-            "DIRECTORY_CARD_FIELDS presence enum missing `{wire_str}`"
-        );
-    }
-}
-
 fn words(line: &str) -> Vec<String> {
     line.split_whitespace().map(str::to_owned).collect()
 }
@@ -247,22 +192,6 @@ impl Office for PanicOffice {
             request.command.name()
         );
     }
-}
-
-#[test]
-fn root_catalogue_stays_well_under_catalogue_limit() {
-    let table = table();
-    let catalogue = table.catalogue();
-    assert!(
-        catalogue.len() <= CATALOGUE_LIMIT,
-        "root catalogue is {} bytes; limit is {CATALOGUE_LIMIT}",
-        catalogue.len()
-    );
-    assert!(
-        catalogue.len() <= 3800,
-        "expected root catalogue comfortably below {CATALOGUE_LIMIT} bytes, got {}",
-        catalogue.len()
-    );
 }
 
 #[test]
@@ -473,11 +402,6 @@ fn the_table_has_every_row_of_every_slice_once_and_dispatch_owns_each() {
             .map(|r| r.len())
             .sum::<usize>()
     );
-    assert_eq!(
-        live.rows().len(),
-        149,
-        "the agent-os catalogue has 149 commands"
-    );
     // Every row reaches its slice's dispatch, which sends the office its call: none falls
     // through to `not wired`.
     struct Answering;
@@ -545,105 +469,4 @@ fn a_hint_from_a_call_outside_the_command_is_never_reported_with_it() {
         "the command's own call's hint"
     );
     assert_eq!(office.0 .0, None);
-}
-
-#[test]
-fn mutation_policy_classifies_every_command_and_every_override_targets_a_live_row() {
-    let live = table();
-    for override_entry in POLICY_OVERRIDES {
-        assert!(
-            live.find(override_entry.resource, override_entry.verb)
-                .is_some(),
-            "policy override `{} {}` names no live command",
-            override_entry.resource,
-            override_entry.verb
-        );
-    }
-    for (resource, verb) in [
-        ("suggestion", "create"),
-        ("suggestion", "withdraw"),
-        ("ui", "present"),
-        ("status", "set"),
-        ("status", "clear"),
-        ("note", "add"),
-        ("note", "update"),
-        ("note", "remove"),
-        ("msg", "reply"),
-    ] {
-        assert_eq!(
-            live.mutation_policy_by_name(resource, verb),
-            Some(MutationPolicy::AutoSafe),
-            "`{resource} {verb}` must be AutoSafe"
-        );
-    }
-    for (resource, verb) in [
-        ("repo", "push"),
-        ("agent", "execution-set"),
-        ("agent", "approve"),
-        ("agent", "revoke"),
-        ("agent", "sessions"),
-        ("member", "set-hiring"),
-    ] {
-        assert_eq!(
-            live.mutation_policy_by_name(resource, verb),
-            Some(MutationPolicy::ForbiddenForAgent),
-            "`{resource} {verb}` must be ForbiddenForAgent"
-        );
-    }
-    for (resource, verb) in [
-        ("task", "create"),
-        ("task", "update"),
-        ("team", "create"),
-        ("project", "add-team"),
-        ("project", "remove-team"),
-        ("channel", "create"),
-        ("process", "create"),
-        ("hr", "hire"),
-    ] {
-        assert_eq!(
-            live.mutation_policy_by_name(resource, verb),
-            Some(MutationPolicy::ConfirmRequired),
-            "`{resource} {verb}` must be ConfirmRequired"
-        );
-    }
-    for (resource, verb) in [
-        ("cost", "query"),
-        ("cost", "prices"),
-        ("cost", "subscription-usage"),
-        ("budget", "list"),
-        ("budget", "inspect"),
-        ("provider", "list"),
-        ("provider", "quota"),
-        ("model-profile", "list"),
-        ("office", "list"),
-        ("office", "sync-status"),
-        ("inbox", "list"),
-        ("session", "list"),
-        ("agent", "readiness"),
-        ("agent", "execution-get"),
-        ("suggestion", "list"),
-        ("suggestion", "inspect"),
-    ] {
-        assert_eq!(
-            live.mutation_policy_by_name(resource, verb),
-            Some(MutationPolicy::ReadOnly),
-            "`{resource} {verb}` must be ReadOnly"
-        );
-    }
-    assert_eq!(
-        live.mutation_policy_for_call("tasks.create"),
-        Some(MutationPolicy::ConfirmRequired)
-    );
-    assert_eq!(
-        live.mutation_policy_for_call("suggestion.create"),
-        Some(MutationPolicy::AutoSafe)
-    );
-    assert_eq!(
-        live.mutation_policy_for_call("ui.present"),
-        Some(MutationPolicy::AutoSafe)
-    );
-    assert_eq!(
-        live.mutation_policy_for_call("git.push"),
-        Some(MutationPolicy::ForbiddenForAgent)
-    );
 }

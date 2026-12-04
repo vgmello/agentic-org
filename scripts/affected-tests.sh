@@ -180,9 +180,11 @@ for path in changed:
 
 # Files a package compiles in from outside its folder: include_str!/include_bytes! of a
 # literal path (relative to the including file) or of
-# concat!(env!("CARGO_MANIFEST_DIR"), "...") (relative to the package).
+# concat!(env!("CARGO_MANIFEST_DIR"), "...") (relative to the package), or a
+# shared Rust module named by #[path = "..."].
 INCLUDE = re.compile(r'include_(?:str|bytes)!\s*\(\s*(?:"([^"]+)"|concat!\s*\(\s*'
-                     r'env!\s*\(\s*"CARGO_MANIFEST_DIR"\s*\)\s*,\s*"([^"]+)"\s*\))')
+                     r'env!\s*\(\s*"CARGO_MANIFEST_DIR"\s*\)\s*,\s*"([^"]+)"\s*\))'
+                     r'|#\[\s*path\s*=\s*"([^"]+)"\s*\]')
 
 def includers():
     """Workspace-relative included path -> packages that include it."""
@@ -195,8 +197,8 @@ def includers():
                 if not file.endswith(".rs") or owner(os.path.normpath(path)) != name:
                     continue
                 for m in INCLUDE.finditer(open(path, errors="replace").read()):
-                    base = directory if m.group(1) else rel
-                    target = os.path.normpath(os.path.join(base, (m.group(1) or m.group(2)).lstrip("/")))
+                    base = rel if m.group(2) else directory
+                    target = os.path.normpath(os.path.join(base, (m.group(1) or m.group(2) or m.group(3)).lstrip("/")))
                     table.setdefault(target, set()).add(name)
     return table
 
