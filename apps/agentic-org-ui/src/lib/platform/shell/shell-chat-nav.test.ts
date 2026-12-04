@@ -1,14 +1,16 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const conversations: { id: string; kind: string; archived: boolean; members: string[] }[] = [];
+const listConversations = vi.fn(async () => [...conversations]);
+const snapshot = vi.fn(async () => ({ state: { conversations } }));
 const send = vi.fn();
 
 vi.mock('$lib/modules/messaging/api', () => ({
-	chatApi: { snapshot: async () => ({ state: { conversations } }) },
+	chatApi: { listConversations, snapshot },
 	sender: () => send
 }));
 
-import { resolveMemberDmId } from './shell-chat-nav';
+import { findTessDmId, resolveMemberDmId } from './shell-chat-nav';
 
 const dm = (id: string, members: string[], archived = false) => ({
 	id,
@@ -19,11 +21,26 @@ const dm = (id: string, members: string[], archived = false) => ({
 
 beforeEach(() => {
 	conversations.length = 0;
+	listConversations.mockClear();
+	snapshot.mockClear();
 	send.mockReset();
 	send.mockResolvedValue({ conversation_id: 'new-dm' });
 });
 
 describe('resolveMemberDmId', () => {
+	it('uses lightweight listConversations metadata without triggering full snapshot history reads', async () => {
+		conversations.push(dm('tess-dm', ['owner', 'tess-1']));
+		const tess = await findTessDmId('org', {
+			members: [{ id: 'tess-1', name: 'Tess', kind: 'agent' }]
+		} as never);
+		expect(tess).toBe('tess-dm');
+		expect(listConversations).toHaveBeenCalledWith('org');
+		expect(snapshot).not.toHaveBeenCalled();
+
+		await resolveMemberDmId('org', 'owner', 'tess-1');
+		expect(listConversations).toHaveBeenCalledTimes(2);
+		expect(snapshot).not.toHaveBeenCalled();
+	});
 	it('member messaging the owner never opens the owner’s DM with someone else', async () => {
 		conversations.push(dm('owner-other', ['owner', 'other']));
 		const id = await resolveMemberDmId('org', 'member', 'owner');

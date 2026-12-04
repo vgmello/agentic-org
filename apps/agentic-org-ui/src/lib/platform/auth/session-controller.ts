@@ -1,5 +1,4 @@
 import type { createEventStreamClient, EventStreamHandlers, Subscription } from '../http/events';
-import { createEventStreamManager } from './event-stream-manager';
 import type { createAuthlessJsonHttp, createJsonHttp } from '../http/json-http';
 import { readSafeInteger, versionCompatible } from '../http/wire';
 import { createSessionBinaryOps } from './session-binary';
@@ -16,6 +15,7 @@ import {
 	DEFAULT_ACCESS,
 	SIGN_OUT_ENDED,
 	UpdateRequiredError,
+	createLazyEventStreamManager,
 	createSessionJsonRequests,
 	matches,
 	readSessionErrorReason,
@@ -109,7 +109,7 @@ export function createSessionController({
 	const reauth = (reason: 'session_ended' | 'unknown' = 'session_ended') => {
 		if (state.kind === 'signed-in') publish({ ...state, reauth: reason });
 	};
-	const streams = createEventStreamManager(eventStream, {
+	const streams = createLazyEventStreamManager(eventStream, {
 		isSignedIn: () => state.kind === 'signed-in',
 		isDisposed: () => disposed,
 		authEnabled: () => accessState.auth_enabled,

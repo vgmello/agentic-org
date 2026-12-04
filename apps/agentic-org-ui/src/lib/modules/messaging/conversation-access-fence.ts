@@ -153,6 +153,15 @@ export class ConversationAccessFence {
 		return { withdrawn, newlyConfirmed };
 	}
 
+	/** Conversation IDs in `candidates` that remain in confirmedWithdrawals pending confirmed history. */
+	pendingWithdrawals(candidates: Iterable<string>): string[] {
+		const out: string[] = [];
+		for (const id of candidates) {
+			if (this.confirmedWithdrawals.has(id)) out.push(id);
+		}
+		return out;
+	}
+
 	/**
 	 * Applies an observed conversation inventory listing for `ticket`.
 	 * - Stale against a whole-inventory denial -> ignored (`stale: true`).

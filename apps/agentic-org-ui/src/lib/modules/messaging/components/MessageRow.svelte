@@ -131,7 +131,7 @@
 	const metadata = $derived(
 		mark || message.bridge || inlineReply || message.pinned || where || mode !== 'none'
 	);
-	// An announcement is acknowledged with Seen or Looking, so both stay in reach on it (chat-ux §2).
+	// An announcement is acknowledged with OK or Looking, so both stay in reach on it (chat-ux §2).
 	const acknowledge = $derived(
 		message.kind === 'announcement' && !system && !delivery && !readOnly
 	);
