@@ -308,6 +308,316 @@ fn conversation_export_is_owner_or_self_only() {
     );
 }
 
+fn set_agent_paused(f: &Fixture, paused: bool) {
+    let expected_version = f
+        .office
+        .load_employee(&f.agent)
+        .unwrap()
+        .unwrap()
+        .meta
+        .revision;
+    let req = Request::new::<org_proto::hiring::AgentSetStatus>(
+        1,
+        &org_proto::hiring::AgentSetStatusParams {
+            command_id: new_uuid_v7(),
+            member_id: f.agent.clone(),
+            expected_version,
+            paused,
+        },
+    )
+    .unwrap();
+    let resp = f.office.dispatch_hiring_rpc(Some(&f.owner), &req).unwrap();
+    assert!(
+        matches!(resp.outcome, Outcome::Result(_)),
+        "agent.set_status failed: {resp:?}"
+    );
+    if paused {
+        let _ = f.manager.stop_session(&f.agent, "agent paused");
+    } else {
+        f.manager.on_agent_resumed(&f.agent);
+    }
+}
+
+fn dm_wake(f: &Fixture, body: &str) -> crate::wake::PendingWakeItem {
+    let msg_id = new_uuid_v7();
+    crate::wake::PendingWakeItem {
+        item_id: format!("msg:{msg_id}:{}", f.agent),
+        kind: crate::wake::WakeKind::DirectMessage,
+        sender_id: f.owner.clone(),
+        sender_name: "Owner".into(),
+        sender_handle: Some("owner".into()),
+        sender_relation: None,
+        sender_is_person: true,
+        conversation_id: Some(new_uuid_v7()),
+        source_id: msg_id,
+        summary: body.to_owned(),
+        attachment_ids: Vec::new(),
+        session_affinity: None,
+        enqueued_at_ms: crate::credentials::now_ms(),
+        model_override: None,
+        effort_override: None,
+    }
+}
+
+#[test]
+fn dm_to_just_resumed_agent_starts_turn_and_consumes_pending_carryover() {
+    let f = fixture(&[
+        user("previous work summary"),
+        assistant(serde_json::json!([{"type": "text", "text": "carried context"}])),
+    ]);
+    let doc = export(&f);
+
+    // Pause -> import carry-over -> resume -> DM sent after resume (`TASK-333.90` AC #1).
+    set_agent_paused(&f, true);
+    import(&f, &f.owner, &doc).unwrap();
+    assert!(f.manager.store().carryover().has_carryover(&f.agent));
+    set_agent_paused(&f, false);
+
+    let outcome = f
+        .manager
+        .enqueue_wake(&f.agent, dm_wake(&f, "please check task status"));
+    assert_eq!(outcome, crate::wake::WakeOutcome::Started);
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while f.manager.store().carryover().has_carryover(&f.agent) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(!f.manager.store().carryover().has_carryover(&f.agent));
+    let opening = f._dirs.0.path().join("opening.log");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !fs::read_to_string(&opening).is_ok_and(|t| t.contains("please check task status"))
+        && Instant::now() < deadline
+    {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let delivered = fs::read_to_string(&opening).unwrap_or_default();
+    assert!(delivered.contains("carried context"), "{delivered}");
+    assert!(
+        delivered.contains("please check task status"),
+        "{delivered}"
+    );
+    let _ = f.manager.stop_session(&f.agent, "done");
+}
+
+#[test]
+fn dm_arriving_while_paused_starts_turn_with_carryover_on_resume() {
+    let f = fixture(&[
+        user("previous work summary"),
+        assistant(serde_json::json!([{"type": "text", "text": "held carry-over"}])),
+    ]);
+    let doc = export(&f);
+
+    set_agent_paused(&f, true);
+    let held = f
+        .manager
+        .enqueue_wake(&f.agent, dm_wake(&f, "wake once resumed"));
+    assert_eq!(
+        held,
+        crate::wake::WakeOutcome::Queued {
+            reason: crate::wake::WakeHoldReason::Paused
+        }
+    );
+    import(&f, &f.owner, &doc).unwrap();
+    set_agent_paused(&f, false);
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while f.manager.store().carryover().has_carryover(&f.agent) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(!f.manager.store().carryover().has_carryover(&f.agent));
+    let opening = f._dirs.0.path().join("opening.log");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !fs::read_to_string(&opening).is_ok_and(|t| t.contains("wake once resumed"))
+        && Instant::now() < deadline
+    {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let delivered = fs::read_to_string(&opening).unwrap_or_default();
+    assert!(delivered.contains("held carry-over"), "{delivered}");
+    assert!(delivered.contains("wake once resumed"), "{delivered}");
+    let _ = f.manager.stop_session(&f.agent, "done");
+}
+
+#[test]
+fn pending_carryover_recycles_live_warm_handle_at_turn_end_and_consumes_carryover() {
+    const WARM_CLAUDE: &str = r#"#!/bin/sh
+dir=$(dirname "$0")
+read init_line
+echo '{"type":"control_response","response":{"subtype":"success","request_id":"host-1","response":{"agents":["ada-carry"],"current_permission_mode":"default","pid":1234,"version":"2.1.311"}}}'
+while read user_line; do
+  printf '%s\n' "$user_line" >> "$dir/opening.log"
+  echo '{"type":"system","subtype":"init","session_id":"00000000-0000-0000-0000-000000000002","permissionMode":"default"}'
+  echo '{"type":"result","subtype":"success","is_error":false,"result":"done"}'
+done
+"#;
+    let _ = org_platform::process::harden_self();
+    let office: Arc<Office> = Arc::new(Office::for_test(TestOffice::default()));
+    let owner = office.owner_member_id().to_owned();
+    let root_team = office.org_snapshot().unwrap().teams[0].id.clone();
+    let (agent, _conn) = hire_agent_with_runtime(
+        &office,
+        &owner,
+        &root_team,
+        "anthropic",
+        "claude",
+        "ada-carry",
+        "claude-sonnet-4-6",
+    );
+    let projects = office
+        .ensure_private_home(&agent)
+        .unwrap()
+        .join(".claude/projects/-workspace");
+    fs::create_dir_all(&projects).unwrap();
+    fs::write(
+        projects.join("sess-old.jsonl"),
+        [
+            user("prior work"),
+            assistant(serde_json::json!([{"type": "text", "text": "warm-recycle carry-over"}])),
+        ]
+        .join("\n"),
+    )
+    .unwrap();
+    let bin_dir = tempfile::tempdir().unwrap();
+    let fake_claude = write_fake_cli(bin_dir.path(), "claude", WARM_CLAUDE);
+    let mut registry = RuntimeRegistry::production();
+    registry.register(
+        Arc::new(org_agent_runtime_claude::ClaudeRuntime::new()),
+        Some(fake_claude),
+    );
+    let sock_dir = tempfile::tempdir().unwrap();
+    let mut cfg = SessionManagerConfig::production(sock_dir.path().join("office.sock"));
+    cfg.runtimes = registry;
+    cfg.helper_dir = Some(bin_dir.path().to_path_buf());
+    let manager = Arc::new(SessionManager::new(Arc::clone(&office), cfg));
+    SessionManager::attach_self(&manager);
+
+    let export_req = Request::new::<MemberConversationExport>(
+        1,
+        &MemberConversationExportParams {
+            employee_id: agent.clone(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let doc: ConversationExportResult = match manager
+        .dispatch_rpc(Some(&owner), &export_req)
+        .unwrap()
+        .outcome
+    {
+        Outcome::Result(v) => serde_json::from_value(v).unwrap(),
+        Outcome::Error(e) => panic!("export failed: {e:?}"),
+    };
+
+    // Start Turn 1 so a live warm handle exists, wait for it to reach idle, import carry-over,
+    // and then invoke turn-end wake drain to recycle the live warm handle into a fresh session.
+    let wake1 = crate::wake::PendingWakeItem {
+        item_id: new_uuid_v7(),
+        kind: crate::wake::WakeKind::DirectMessage,
+        sender_id: owner.clone(),
+        sender_name: "Owner".into(),
+        sender_handle: Some("owner".into()),
+        sender_relation: Some("owner".into()),
+        sender_is_person: true,
+        conversation_id: Some("dm-warm-1".into()),
+        source_id: new_uuid_v7(),
+        summary: "turn one".into(),
+        attachment_ids: Vec::new(),
+        session_affinity: None,
+        enqueued_at_ms: crate::credentials::now_ms(),
+        model_override: None,
+        effort_override: None,
+    };
+    assert_eq!(
+        manager.enqueue_wake(&agent, wake1),
+        crate::wake::WakeOutcome::Started
+    );
+    // Wait for Turn 1 to finish while the warm handle stays alive and idle.
+    let idle_deadline = Instant::now() + Duration::from_secs(10);
+    while manager
+        .inspect_session(&owner, Some(&agent))
+        .is_ok_and(|res| res.session.state != SessionState::Idle)
+        && Instant::now() < idle_deadline
+    {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(
+        manager
+            .inspect_session(&owner, Some(&agent))
+            .unwrap()
+            .session
+            .state,
+        SessionState::Idle,
+        "turn 1 should finish leaving a live warm handle"
+    );
+    let import_req = Request::new::<MemberConversationImport>(
+        2,
+        &MemberConversationImportParams {
+            command_id: new_uuid_v7(),
+            employee_id: agent.clone(),
+            offset: 0,
+            part: doc.part,
+            digest: Some(doc.digest),
+        },
+    )
+    .unwrap();
+    let import_outcome = manager.dispatch_rpc(Some(&owner), &import_req).unwrap();
+    assert!(
+        matches!(import_outcome.outcome, Outcome::Result(_)),
+        "import while warm handle is idle failed: {:?}",
+        import_outcome.outcome
+    );
+    let wake2 = crate::wake::PendingWakeItem {
+        item_id: new_uuid_v7(),
+        kind: crate::wake::WakeKind::DirectMessage,
+        sender_id: owner.clone(),
+        sender_name: "Owner".into(),
+        sender_handle: Some("owner".into()),
+        sender_relation: Some("owner".into()),
+        sender_is_person: true,
+        conversation_id: Some("dm-warm-2".into()),
+        source_id: new_uuid_v7(),
+        summary: "turn two after carryover".into(),
+        attachment_ids: Vec::new(),
+        session_affinity: None,
+        enqueued_at_ms: crate::credentials::now_ms(),
+        model_override: None,
+        effort_override: None,
+    };
+    let mut queue = crate::wake::PendingWakeQueueRecord::empty(&agent);
+    queue.push_dedup(wake2);
+    manager
+        .store()
+        .write_pending_wakes_redacted(&queue, &[])
+        .unwrap();
+    assert!(crate::lifecycle::drain_pending_wakes_into_live_pump_for_test(&manager, &agent));
+
+    // Wait for the warm handle to recycle and the fresh session to consume the carry-over.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while manager.store().carryover().has_carryover(&agent) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(!manager.store().carryover().has_carryover(&agent));
+    let history = fs::read_to_string(manager.store().history_path(&agent).unwrap()).unwrap();
+    assert!(
+        history.contains("\"reason\":\"carryover_pending\""),
+        "expected carryover_pending recycle stop in history: {history}"
+    );
+    let opening = bin_dir.path().join("opening.log");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !fs::read_to_string(&opening).is_ok_and(|t| t.contains("turn two after carryover"))
+        && Instant::now() < deadline
+    {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let delivered = fs::read_to_string(&opening).unwrap_or_default();
+    assert!(delivered.contains("warm-recycle carry-over"), "{delivered}");
+    assert!(
+        delivered.contains("turn two after carryover"),
+        "{delivered}"
+    );
+    let _ = manager.stop_session(&agent, "done");
+}
+
 fn add_person(office: &Office, owner: &str, name: &str) -> String {
     use org_office::rules::OrgCommand;
     use org_proto::org::MemberAddPersonParams;

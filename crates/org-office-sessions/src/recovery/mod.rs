@@ -28,6 +28,8 @@ pub use usage_store::{
 
 /// Default turn stall timeout: 15 minutes (`ADR-0030` / `LIVE-12`).
 pub const DEFAULT_STALL_TIMEOUT: Duration = Duration::from_secs(15 * 60);
+/// Default turn silence threshold before flagging a suspected stall: 5 minutes (`TASK-333.90`).
+pub const DEFAULT_STALL_WARNING_AFTER: Duration = Duration::from_secs(5 * 60);
 /// Maximum automatic restart resume attempts before entering `recovery_required` (`LIVE-11`).
 pub const MAX_RESUME_ATTEMPTS: u32 = 3;
 /// Consecutive stalls that lock automatic starts until an owner clears the lock (`LIVE-12`).
@@ -331,20 +333,28 @@ impl SessionStore {
     }
 }
 
-/// Pure, monotonic stall watchdog for an active turn (`ADR-0030` / `LIVE-12`).
+/// Pure, monotonic stall watchdog for an active turn (`ADR-0030` / `LIVE-12`, `TASK-333.90`).
 #[derive(Debug, Clone)]
 pub struct StallWatchdog {
     timeout: Duration,
+    warning_after: Duration,
     last_activity: Instant,
+    stall_warning_since: Option<String>,
     consecutive_stalls: u32,
     stall_locked: bool,
+}
+
+fn default_warning_after(timeout: Duration) -> Duration {
+    DEFAULT_STALL_WARNING_AFTER.min(timeout / 2)
 }
 
 impl StallWatchdog {
     pub fn new(timeout: Duration, now: Instant) -> Self {
         Self {
             timeout,
+            warning_after: default_warning_after(timeout),
             last_activity: now,
+            stall_warning_since: None,
             consecutive_stalls: 0,
             stall_locked: false,
         }
@@ -358,31 +368,73 @@ impl StallWatchdog {
     ) -> Self {
         Self {
             timeout,
+            warning_after: default_warning_after(timeout),
             last_activity: now,
+            stall_warning_since: None,
             consecutive_stalls,
             stall_locked,
         }
     }
 
-    /// Records live activity (stdout frame, tool call, approval) and resets the current timer.
-    pub fn record_activity(&mut self, now: Instant) {
-        self.last_activity = now;
+    /// Sets the silence threshold before flagging a suspected stall (clamped to `timeout`).
+    pub fn with_warning_after(mut self, warning_after: Duration) -> Self {
+        self.warning_after = warning_after.min(self.timeout);
+        self
     }
 
-    /// Resets consecutive stalls when a turn completes normally.
+    /// Records live turn progress (stdout frame, tool call, approval) and clears any stall warning.
+    pub fn record_activity(&mut self, now: Instant) {
+        self.last_activity = now;
+        self.stall_warning_since = None;
+    }
+
+    /// Resets consecutive stalls and any stall warning when a turn completes normally.
     pub fn record_turn_completed(&mut self, now: Instant) {
         self.last_activity = now;
+        self.stall_warning_since = None;
         self.consecutive_stalls = 0;
+    }
+
+    /// Elapsed time since the last real runtime progress event.
+    pub fn silent_for(&self, now: Instant) -> Duration {
+        now.saturating_duration_since(self.last_activity)
+    }
+
+    /// Flags the active turn once when silence reaches `warning_after`, returning the elapsed
+    /// silence duration on the rising edge (so callers emit one durable warning per silence window).
+    pub fn check_stall_warning(&mut self, now: Instant) -> Option<Duration> {
+        if self.stall_warning_since.is_some() || self.warning_after.is_zero() {
+            return None;
+        }
+        let silent = self.silent_for(now);
+        if silent >= self.warning_after {
+            self.stall_warning_since = Some(rfc3339_now());
+            return Some(silent);
+        }
+        None
+    }
+
+    pub fn is_stall_warning(&self) -> bool {
+        self.stall_warning_since.is_some()
+    }
+
+    pub fn stall_warning_since(&self) -> Option<&str> {
+        self.stall_warning_since.as_deref()
+    }
+
+    pub fn clear_stall_warning(&mut self) {
+        self.stall_warning_since = None;
     }
 
     /// Checks whether the current active turn has exceeded its stall timeout.
     pub fn is_stalled(&self, now: Instant) -> bool {
-        now.saturating_duration_since(self.last_activity) >= self.timeout
+        self.silent_for(now) >= self.timeout
     }
 
     /// Records a stall timeout reap. Locks automatic starts after [`MAX_CONSECUTIVE_STALLS`] (3).
     pub fn record_stall(&mut self, now: Instant) -> bool {
         self.last_activity = now;
+        self.stall_warning_since = None;
         self.consecutive_stalls = self.consecutive_stalls.saturating_add(1);
         if self.consecutive_stalls >= MAX_CONSECUTIVE_STALLS {
             self.stall_locked = true;
@@ -393,6 +445,7 @@ impl StallWatchdog {
     /// Owner explicitly clears the stall lock (`MemberSessionClearStall`).
     pub fn clear_stall_lock(&mut self, now: Instant) {
         self.last_activity = now;
+        self.stall_warning_since = None;
         self.consecutive_stalls = 0;
         self.stall_locked = false;
     }

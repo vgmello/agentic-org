@@ -296,6 +296,12 @@ pub(super) fn dispatch_next_turn(
         Ok(outs) => {
             loop_state.turn_active = true;
             loop_state.turns_dispatched = next_seq;
+            // Start the new turn with a fresh stall budget so warm idle time never counts as silence.
+            ctx.state
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .watchdog
+                .record_activity(Instant::now());
             if let Some(t) = ctx.telemetry.as_ref() {
                 t.on_turn_started(&ctx.employee_id);
             }

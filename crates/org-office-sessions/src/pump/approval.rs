@@ -300,6 +300,64 @@ pub(super) fn apply_approval_resolution(
     removed
 }
 
+fn emit_stall_warning(
+    ctx: &PumpContext,
+    runtime_id: Option<String>,
+    since: Option<String>,
+    silent_for: std::time::Duration,
+) {
+    let note = serde_json::json!({
+        "type": "turn_stall_suspected",
+        "run_id": ctx.run_id,
+        "runtime_id": runtime_id,
+        "silent_ms": silent_for.as_millis() as u64,
+        "since": since,
+        "at": rfc3339_now(),
+    });
+    let _ = ctx.store.append_history(&ctx.employee_id, &note, &[]);
+    org_observability::emit(
+        org_observability::Event::TurnStallSuspected,
+        &ctx.employee_id,
+        Some(&ctx.run_id),
+        "no_runtime_events",
+    );
+    eprintln!(
+        "org-office-sessions: warning: turn for {} has had no runtime progress events for {}s (run={})",
+        ctx.employee_id,
+        silent_for.as_secs(),
+        ctx.run_id
+    );
+}
+
+fn emit_turn_stalled(
+    ctx: &PumpContext,
+    runtime_id: Option<String>,
+    silent_ms: u64,
+    stalls: u32,
+    locked: bool,
+) {
+    let note = serde_json::json!({
+        "type": "turn_stalled",
+        "run_id": ctx.run_id,
+        "runtime_id": runtime_id,
+        "silent_ms": silent_ms,
+        "consecutive_stalls": stalls,
+        "stall_locked": locked,
+        "at": rfc3339_now(),
+    });
+    let _ = ctx.store.append_history(&ctx.employee_id, &note, &[]);
+    org_observability::emit(
+        org_observability::Event::TurnStalled,
+        &ctx.employee_id,
+        Some(&ctx.run_id),
+        if locked {
+            "stall_locked"
+        } else {
+            "watchdog_reaped"
+        },
+    );
+}
+
 pub(super) fn check_and_handle_stall(ctx: &PumpContext, now: Instant) -> bool {
     let mut state = ctx.state.lock().unwrap_or_else(|p| p.into_inner());
     if !state.pending_approvals.is_empty() {
@@ -309,8 +367,16 @@ pub(super) fn check_and_handle_stall(ctx: &PumpContext, now: Instant) -> bool {
         return false;
     }
     if !state.watchdog.is_stalled(now) {
+        if let Some(silent_for) = state.watchdog.check_stall_warning(now) {
+            let runtime_id = state.runtime_id.clone();
+            let since = state.watchdog.stall_warning_since().map(str::to_owned);
+            drop(state);
+            emit_stall_warning(ctx, runtime_id, since, silent_for);
+        }
         return false;
     }
+    let silent_ms = state.watchdog.silent_for(now).as_millis() as u64;
+    let runtime_id = state.runtime_id.clone();
     let had_approvals = !state.pending_approvals.is_empty();
     state.pending_approvals.clear();
     let locked = state.watchdog.record_stall(now);
@@ -323,6 +389,7 @@ pub(super) fn check_and_handle_stall(ctx: &PumpContext, now: Instant) -> bool {
     state.last_error = Some("turn stalled and was reaped by watchdog".to_owned());
     let stalls = state.watchdog.consecutive_stalls();
     drop(state);
+    emit_turn_stalled(ctx, runtime_id, silent_ms, stalls, locked);
     if had_approvals {
         notify_approval_changed(ctx);
     }
@@ -406,6 +473,7 @@ fn settle_finalized_state(ctx: &PumpContext, cleanup_verified: bool, suspended: 
         let mut state = ctx.state.lock().unwrap_or_else(|p| p.into_inner());
         let had = !state.pending_approvals.is_empty();
         state.pending_approvals.clear();
+        state.watchdog.clear_stall_warning();
         let _ = state.backgrounds.reap_all(rfc3339_now());
         if !cleanup_verified {
             state.state = SessionState::RecoveryRequired;

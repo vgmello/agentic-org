@@ -146,8 +146,18 @@ pub(super) fn canonical_or_spec(path: &Path) -> Result<SpecPath, ApiError> {
 pub(super) fn build_initial_runtime_state(
     office_id: String,
     stall_timeout: Duration,
+    stall_warning_after: Option<Duration>,
     prepared: &PreparedSessionLaunch,
 ) -> SessionRuntimeState {
+    let mut watchdog = StallWatchdog::from_persisted(
+        stall_timeout,
+        Instant::now(),
+        prepared.persisted_stalls,
+        false,
+    );
+    if let Some(warning_after) = stall_warning_after {
+        watchdog = watchdog.with_warning_after(warning_after);
+    }
     SessionRuntimeState {
         employee_id: prepared.emp_id.clone(),
         office_id,
@@ -166,12 +176,7 @@ pub(super) fn build_initial_runtime_state(
         sandbox_enabled: prepared.preset_cfg.sandbox.enabled,
         allow_host_auth: prepared.allow_host_auth,
         spec_hash: prepared.spec_hash.clone(),
-        watchdog: StallWatchdog::from_persisted(
-            stall_timeout,
-            Instant::now(),
-            prepared.persisted_stalls,
-            false,
-        ),
+        watchdog,
         recovery_required: false,
         last_reply: None,
         last_error: None,
