@@ -250,6 +250,20 @@ impl Office for PanicOffice {
 }
 
 #[test]
+fn whoami_rejects_malformed_json_flags_before_contacting_the_office() {
+    for line in [
+        "--json whoami --json",
+        "whoami --json --json",
+        "whoami --json=true",
+    ] {
+        let out = crate::execute_with_office("agent-os", &words(line), &mut PanicOffice);
+        assert_eq!(out.exit_code, 2, "{line}");
+        let env: Value = serde_json::from_str(&out.stdout).unwrap();
+        assert_eq!(env["error"]["code"], "invalid_request");
+    }
+}
+
+#[test]
 fn root_catalogue_stays_well_under_catalogue_limit() {
     let table = table();
     let catalogue = table.catalogue();
@@ -475,8 +489,8 @@ fn the_table_has_every_row_of_every_slice_once_and_dispatch_owns_each() {
     );
     assert_eq!(
         live.rows().len(),
-        151,
-        "the agent-os catalogue has 151 commands"
+        153,
+        "the agent-os catalogue has 153 commands"
     );
     // Every row reaches its slice's dispatch, which sends the office its call: none falls
     // through to `not wired`.
@@ -578,6 +592,7 @@ fn mutation_policy_classifies_every_command_and_every_override_targets_a_live_ro
     }
     for (resource, verb) in [
         ("repo", "push"),
+        ("agent", "clear-stall"),
         ("agent", "execution-set"),
         ("agent", "approve"),
         ("agent", "revoke"),

@@ -77,7 +77,7 @@
 				term: 'Home team',
 				value: teams.find((t) => t.id === proposal.homeTeamId)?.name ?? proposal.homeTeamId
 			},
-			{ term: 'Reports to', value: boss?.name ?? 'No one recorded' },
+			{ term: 'Reports to', value: boss?.name ?? 'Tess (default)' },
 			{
 				term: 'Execution',
 				value: `${profile?.name ?? proposal.executionProfileId} · ${proposal.model} · ${runtimeText(p.driver, p.runtime, p.office.instance)}`

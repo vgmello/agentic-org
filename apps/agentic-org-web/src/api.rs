@@ -11,6 +11,7 @@
 mod account_routes;
 mod attachment_routes;
 mod chat_routes;
+mod cli_routes;
 mod copilot_routes;
 mod cost_routes;
 mod delivery_routes;
@@ -22,6 +23,7 @@ mod hiring_routes;
 mod hq_context;
 mod instance_routes;
 mod note_routes;
+mod office_error;
 mod office_routes;
 mod open_routes;
 mod org_routes;
@@ -184,6 +186,7 @@ pub enum Route {
     OrgMutation(CallerAuth, String, OrgOperation),
     OrgOperation(CallerAuth, String, OperationId),
     EventsStream(CallerAuth),
+    CliCommand(CallerAuth),
     CliApprovalDecide(CallerAuth),
     Operation(CallerAuth, OperationId),
     Account(account_routes::AccountRoute),
@@ -238,6 +241,7 @@ pub enum Call {
     OrgMutation(CallerAuth, String, OrgMutation),
     OrgOperation(CallerAuth, String, OperationId),
     EventsStream(CallerAuth, StreamRequest),
+    CliCommand(CallerAuth, cli_routes::CliCommand),
     CliApprovalDecide(CallerAuth, LinkToken, bool),
     Operation(CallerAuth, OperationId),
     Account(account_routes::AccountCall),

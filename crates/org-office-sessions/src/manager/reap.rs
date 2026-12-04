@@ -52,6 +52,7 @@ pub(crate) fn reap_live_handle(
         let mut st = handle.state.lock().unwrap_or_else(|p| p.into_inner());
         let cleared_approvals = !st.pending_approvals.is_empty();
         st.pending_approvals.clear();
+        st.watchdog.clear_stall_warning();
         let needs_recovery =
             !joined_ok || st.recovery_required || st.state == SessionState::RecoveryRequired;
         if needs_recovery {

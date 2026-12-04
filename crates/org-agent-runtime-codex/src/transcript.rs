@@ -4,6 +4,9 @@
 //! `turn_context`, plus flat `item.*` / `thread.*` JSONL events from `codex exec --json`).
 //! Unrecognized frames are preserved as `TranscriptEntryKind::Raw`.
 
+use std::borrow::Cow;
+
+use org_agent_runtime::carryover::{strip_tagged_blocks, unwrap_exact_tagged_block};
 use org_agent_runtime::transcript::{
     aggregate_file_touches, base_entry, extract_file_event_from_tool, merge_usage, truncate_output,
     ParsedTranscript, TranscriptDiscoveryLayout, TranscriptEntry, TranscriptEntryKind,
@@ -40,9 +43,88 @@ impl TranscriptParser for CodexTranscriptParser {
             .map(ToOwned::to_owned)
     }
 
+    /// Codex writes compaction checkpoints as top-level `compacted` records,
+    /// `event_msg` `context_compacted` notices, or handoff user summary entries.
+    fn is_compaction_summary(&self, entry: &TranscriptEntry) -> bool {
+        let Some(text) = entry
+            .text
+            .as_deref()
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+        else {
+            return false;
+        };
+        match entry.kind {
+            TranscriptEntryKind::Notice => {
+                matches!(
+                    entry.raw_type.as_deref(),
+                    Some("compacted" | "context_compacted")
+                )
+            }
+            TranscriptEntryKind::UserMessage => {
+                text.starts_with("Another language model started to solve this problem")
+                    || unwrap_exact_tagged_block(text, "compaction_summary")
+                        .is_some_and(|inner| !inner.is_empty())
+            }
+            _ => false,
+        }
+    }
+
+    /// Codex sends workspace `AGENTS.md`, environment/user-instruction wrappers, and developer
+    /// notices as harness-injected entries.
+    fn is_harness_injected(&self, entry: &TranscriptEntry) -> bool {
+        if self.is_compaction_summary(entry) {
+            return false;
+        }
+        match entry.kind {
+            TranscriptEntryKind::Notice => true,
+            TranscriptEntryKind::UserMessage => self
+                .conversation_text(entry)
+                .is_none_or(|t| t.trim().is_empty()),
+            _ => false,
+        }
+    }
+
+    /// Codex sends the workspace's AGENTS.md, its environment context and its own notices as
+    /// user messages (developer and system items are already notices).
+    fn conversation_text<'a>(&self, entry: &'a TranscriptEntry) -> Option<Cow<'a, str>> {
+        let text = entry.text.as_deref()?;
+        if self.is_compaction_summary(entry) {
+            if let Some(inner) = unwrap_exact_tagged_block(text, "compaction_summary") {
+                return (!inner.is_empty()).then_some(Cow::Borrowed(inner));
+            }
+            return (!text.trim().is_empty()).then_some(Cow::Borrowed(text));
+        }
+        if entry.kind != TranscriptEntryKind::UserMessage {
+            return Some(Cow::Borrowed(text));
+        }
+        strip_codex_injected_user_text(text)
+    }
+
     fn parse(&self, raw: &str) -> ParsedTranscript {
         parse_codex_jsonl(raw)
     }
+}
+
+fn strip_codex_injected_user_text(text: &str) -> Option<Cow<'_, str>> {
+    if text
+        .trim_start()
+        .starts_with("# AGENTS.md instructions for ")
+    {
+        return None;
+    }
+    let cleaned = strip_tagged_blocks(text, |tag| {
+        matches!(
+            tag,
+            "environment_context"
+                | "user_instructions"
+                | "turn_aborted"
+                | "collaboration_mode"
+                | "skills_instructions"
+                | "system-reminder"
+        )
+    });
+    (!cleaned.trim().is_empty()).then_some(cleaned)
 }
 
 /// Parses a Codex rollout or `codex exec --json` JSONL transcript.
@@ -119,6 +201,7 @@ impl CodexParseState {
                     self.handle_event_msg(payload, ts);
                 }
             }
+            "compacted" => self.handle_compacted(val, ts),
             "item.completed" => {
                 if let Some(item) = val.get("item") {
                     self.handle_exec_item(item, ts);
@@ -132,6 +215,63 @@ impl CodexParseState {
                 &val.to_string(),
             ),
         }
+    }
+
+    fn handle_compacted(&mut self, val: &Value, ts: Option<String>) {
+        let summary = val
+            .pointer("/payload/message")
+            .or_else(|| val.get("message"))
+            .or_else(|| val.pointer("/payload/summary"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+            .map(ToOwned::to_owned)
+            .or_else(|| {
+                val.pointer("/payload/replacement_history")
+                    .and_then(Value::as_array)
+                    .and_then(|items| {
+                        items.iter().find_map(|item| {
+                            if let Some(role) = item.get("role").and_then(Value::as_str) {
+                                if matches!(role, "developer" | "system") {
+                                    return None;
+                                }
+                            }
+                            let text = extract_codex_message_text(item.get("content"))?;
+                            let trimmed = text.trim();
+                            if let Some(inner) =
+                                unwrap_exact_tagged_block(trimmed, "compaction_summary")
+                            {
+                                return (!inner.is_empty()).then(|| inner.to_owned());
+                            }
+                            if trimmed
+                                .starts_with("Another language model started to solve this problem")
+                            {
+                                return Some(trimmed.to_owned());
+                            }
+                            if item.get("type").and_then(Value::as_str)
+                                == Some("compaction_summary")
+                            {
+                                return strip_codex_injected_user_text(trimmed)
+                                    .map(|c| c.trim().to_owned());
+                            }
+                            None
+                        })
+                    })
+            });
+        let Some(text) = summary else {
+            return;
+        };
+        let turn = self.turn_index.max(1);
+        let mut entry = base_entry(
+            self.next_id("cmp"),
+            turn,
+            TranscriptEntryKind::Notice,
+            ts,
+            Some("system"),
+            Some(text),
+        );
+        entry.raw_type = Some("compacted".to_owned());
+        self.entries.push(entry);
     }
 
     fn handle_session_meta(&mut self, val: &Value, ts: Option<String>) {
@@ -360,6 +500,27 @@ impl CodexParseState {
                     }
                 }
             }
+            Some("context_compacted") => {
+                let text = payload
+                    .get("message")
+                    .or_else(|| payload.get("summary"))
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|t| !t.is_empty());
+                if let Some(summary) = text {
+                    let turn = self.turn_index.max(1);
+                    let mut entry = base_entry(
+                        self.next_id("cmp"),
+                        turn,
+                        TranscriptEntryKind::Notice,
+                        ts,
+                        Some("system"),
+                        Some(summary.to_owned()),
+                    );
+                    entry.raw_type = Some("context_compacted".to_owned());
+                    self.entries.push(entry);
+                }
+            }
             _ => {}
         }
     }
@@ -582,4 +743,143 @@ fn extract_codex_token_count(
         },
         is_cumulative,
     ))
+}
+
+#[cfg(test)]
+mod carryover_tests {
+    use org_agent_runtime::carryover::render_carryover;
+
+    use super::*;
+
+    fn message(role: &str, text: &str) -> String {
+        serde_json::json!({"type": "response_item", "payload": {"type": "message", "role": role,
+            "content": [{"type": if role == "assistant" { "output_text" } else { "input_text" }, "text": text}]}})
+        .to_string()
+    }
+
+    #[test]
+    fn carryover_drops_codex_injected_messages() {
+        let raw = [
+            message("developer", "<permissions instructions>injected-0041</permissions instructions>"),
+            message("user", "# AGENTS.md instructions for /work\n\n<INSTRUCTIONS>\ninjected-0042\n</INSTRUCTIONS>"),
+            message("user", "<environment_context>\n  <cwd>/work</cwd>\n  <shell>zsh</shell>\n</environment_context>"),
+            message("user", "fix the login bug"),
+            message("assistant", "Fixed it."),
+            message("user", "<turn_aborted>\ninjected-0043\n</turn_aborted>"),
+        ]
+        .join("\n");
+        let parsed = CODEX_TRANSCRIPT_PARSER.parse(&raw);
+        let doc = render_carryover(&parsed, &CODEX_TRANSCRIPT_PARSER, 1 << 20, &|t| {
+            t.to_owned()
+        })
+        .text;
+        assert!(
+            doc.contains("fix the login bug") && doc.contains("Fixed it."),
+            "{doc}"
+        );
+        for injected in ["injected-004", "/work", "zsh", "<"] {
+            assert!(!doc.contains(injected), "kept {injected}: {doc}");
+        }
+        assert!(parsed
+            .entries
+            .iter()
+            .filter(|e| e.text.as_deref().is_some_and(|t| t.contains("AGENTS.md")))
+            .all(|e| CODEX_TRANSCRIPT_PARSER.is_harness_injected(e)));
+    }
+
+    #[test]
+    fn carryover_starts_at_latest_codex_compacted_record_and_strips_post_compaction_injections() {
+        let raw = [
+            message("user", "old pre-compaction request"),
+            message("assistant", "old pre-compaction reply"),
+            serde_json::json!({
+                "type": "compacted",
+                "timestamp": "2026-12-04T15:00:00Z",
+                "payload": {"message": "Compacted Codex summary: T-A681 bwrap mounts verified."}
+            })
+            .to_string(),
+            message(
+                "user",
+                "<user_instructions>injected-ui</user_instructions><environment_context><cwd>/tmp</cwd></environment_context>finish the merge",
+            ),
+            message("assistant", "Merged cleanly."),
+        ]
+        .join("\n");
+        let parsed = CODEX_TRANSCRIPT_PARSER.parse(&raw);
+        let doc = render_carryover(&parsed, &CODEX_TRANSCRIPT_PARSER, 1 << 20, &|t| {
+            t.to_owned()
+        })
+        .text;
+        assert!(doc.contains("### summary\nCompacted Codex summary: T-A681 bwrap mounts verified."));
+        assert!(doc.contains("### user\nfinish the merge"));
+        assert!(doc.contains("### assistant\nMerged cleanly."));
+        assert!(!doc.contains("old pre-compaction request"));
+        assert!(!doc.contains("injected-ui"));
+        assert!(!doc.contains("/tmp"));
+    }
+
+    #[test]
+    fn carryover_detects_codex_context_compacted_event_msg() {
+        let raw = [
+            message("user", "stale turn"),
+            serde_json::json!({
+                "type": "event_msg",
+                "timestamp": "2026-12-04T16:00:00Z",
+                "payload": {"type": "context_compacted", "summary": "Event summary: RV-A82 ready."}
+            })
+            .to_string(),
+            message("user", "ship it"),
+        ]
+        .join("\n");
+        let parsed = CODEX_TRANSCRIPT_PARSER.parse(&raw);
+        let doc = render_carryover(&parsed, &CODEX_TRANSCRIPT_PARSER, 1 << 20, &|t| {
+            t.to_owned()
+        })
+        .text;
+        assert!(doc.contains("### summary\nEvent summary: RV-A82 ready."));
+        assert!(doc.contains("### user\nship it"));
+        assert!(!doc.contains("stale turn"));
+    }
+
+    #[test]
+    fn codex_rejects_empty_or_inline_compaction_tags_and_replacement_history_boilerplate() {
+        let raw = [
+            serde_json::json!({
+                "type": "compacted",
+                "payload": {"message": "Valid prior summary."}
+            })
+            .to_string(),
+            message("user", "<compaction_summary>   </compaction_summary>"),
+            message(
+                "user",
+                "Inspect <compaction_summary>foo</compaction_summary> output carefully",
+            ),
+            serde_json::json!({
+                "type": "compacted",
+                "payload": {
+                    "replacement_history": [
+                        {"type": "message", "role": "developer", "content": [{"type": "input_text", "text": "<permissions instructions>dev-boilerplate</permissions instructions>"}]},
+                        {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "# AGENTS.md instructions for /repo"}]},
+                        {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "<environment_context><cwd>/repo</cwd></environment_context>"}]}
+                    ]
+                }
+            })
+            .to_string(),
+            message("assistant", "Checked."),
+        ]
+        .join("\n");
+        let parsed = CODEX_TRANSCRIPT_PARSER.parse(&raw);
+        let doc = render_carryover(&parsed, &CODEX_TRANSCRIPT_PARSER, 1 << 20, &|t| {
+            t.to_owned()
+        })
+        .text;
+        assert!(doc.contains("### summary\nValid prior summary."), "{doc}");
+        assert!(
+            doc.contains("Inspect <compaction_summary>foo</compaction_summary> output carefully"),
+            "{doc}"
+        );
+        assert!(doc.contains("### assistant\nChecked."), "{doc}");
+        assert!(!doc.contains("dev-boilerplate"), "{doc}");
+        assert!(!doc.contains("AGENTS.md"), "{doc}");
+    }
 }

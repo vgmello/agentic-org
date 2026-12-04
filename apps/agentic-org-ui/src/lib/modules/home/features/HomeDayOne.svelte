@@ -4,8 +4,8 @@
 	import CheckCircle2 from '@lucide/svelte/icons/check-circle-2';
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';
 	import Clock from '@lucide/svelte/icons/clock';
+	import Folder from '@lucide/svelte/icons/folder';
 	import Plus from '@lucide/svelte/icons/plus';
-	import Sparkles from '@lucide/svelte/icons/sparkles';
 	import UserPlus from '@lucide/svelte/icons/user-plus';
 	import type { HomeInboxState } from '$lib/modules/home/model';
 
@@ -55,7 +55,7 @@
 		{:else if inboxState === 'loading'}
 			<Clock class="size-6" aria-hidden="true" />
 		{:else if isDayOne}
-			<Sparkles class="size-6" aria-hidden="true" />
+			<Folder class="size-6" aria-hidden="true" />
 		{:else}
 			<CheckCircle2 class="size-6" aria-hidden="true" />
 		{/if}

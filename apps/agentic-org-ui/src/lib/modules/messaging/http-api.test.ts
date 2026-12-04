@@ -1797,4 +1797,140 @@ describe('createHttpChatApi lazy history, 1-RTT parallel fetch, and SWR cache (T
 		const nextListed = await api.listConversations(ORG);
 		expect(nextListed.map((c) => c.id)).toEqual(['c-1']);
 	});
+
+	it('preserves stored sender_display_name and membership display_name as former directory entries and ignores raw UUID names (TASK-438)', async () => {
+		const FORMER_UUID = '99153d0c-4e12-7c9b-915c-ab6f55197b4d';
+		const DM_FORMER_UUID = '99353d0c-4e12-7c9b-915c-ab6f55197b4f';
+		const OTHER_UUID = '99253d0c-4e12-7c9b-915c-ab6f55197b4e';
+		const api = createHttpChatApi({
+			http: {
+				read: async (path) =>
+					path.endsWith('/conversations')
+						? ok({
+								conversations: [
+									{ id: 'c-1', kind: 'channel', name: 'general' },
+									{
+										id: 'c-dm-former',
+										kind: 'dm',
+										members: [
+											{
+												employee_id: 'owner-1',
+												display_name: 'Owner',
+												joined_at: '2026-11-20T09:00:00Z'
+											},
+											{
+												employee_id: DM_FORMER_UUID,
+												display_name: 'Noor Former',
+												former: true,
+												joined_at: '2026-11-20T09:00:00Z'
+											}
+										]
+									}
+								]
+							})
+						: ok({ channels: [] }),
+				submit: async () =>
+					ok({
+						messages: [
+							{
+								id: 'm-1',
+								conversation_id: 'c-1',
+								sender_employee_id: FORMER_UUID,
+								sender_display_name: 'Tess Admin',
+								body: 'Before offboarding'
+							},
+							{
+								id: 'm-2',
+								conversation_id: 'c-1',
+								sender_employee_id: OTHER_UUID,
+								sender_display_name: OTHER_UUID,
+								body: 'Degraded sender name'
+							}
+						]
+					})
+			}
+		});
+
+		const snap = await api.snapshot(ORG, undefined, undefined, undefined, undefined, {
+			activeConversationId: 'c-1',
+			historyScope: 'active'
+		});
+		expect(snap.directory).toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({ id: FORMER_UUID, name: 'Tess Admin', former: true }),
+				expect.objectContaining({ id: DM_FORMER_UUID, name: 'Noor Former', former: true })
+			])
+		);
+		const activeOwner = snap.directory?.find((d) => d.id === 'owner-1');
+		expect(activeOwner).toMatchObject({ id: 'owner-1', name: 'Owner' });
+		expect(activeOwner?.former).toBeUndefined();
+		expect(snap.directory?.some((d) => d.id === OTHER_UUID)).toBe(false);
+	});
+
+	it('sends announcement kind and reason over chat.send and decodes delivered_because=announcement', async () => {
+		const submit = vi.fn<GatewayHttpTransport['submit']>(async (path) => {
+			if (path.endsWith('/messages')) return ok({ id: 'ann-1', conversation_id: 'c-general' });
+			return ok({
+				messages: [
+					{
+						id: 'ann-1',
+						conversation_id: 'c-general',
+						kind: 'announcement',
+						delivered_because: 'announcement',
+						body: 'Release shipped',
+						meta: { reason: 'delivered' }
+					},
+					{
+						id: 'msg-2',
+						conversation_id: 'c-general',
+						kind: 'msg',
+						delivered_because: 'not_a_real_reason',
+						body: 'Plain message'
+					}
+				]
+			});
+		});
+		const api = createHttpChatApi({
+			http: {
+				read: async (path) =>
+					path.endsWith('/conversations')
+						? ok({ conversations: [{ id: 'c-general', kind: 'channel', name: 'general' }] })
+						: ok({ channels: [] }),
+				submit
+			}
+		});
+
+		await api.command(ORG, {
+			method: 'msg.send',
+			change_id: 'ann-1',
+			conversation_id: 'c-general',
+			kind: 'announcement',
+			reason: 'ready_for_review',
+			body: 'Build is ready'
+		});
+		expect(submit).toHaveBeenCalledWith(
+			`${BASE}/messages`,
+			{
+				id: 'ann-1',
+				to: 'c-general',
+				kind: 'announcement',
+				reason: 'ready_for_review',
+				body: 'Build is ready'
+			},
+			undefined,
+			undefined
+		);
+
+		const snap = await api.snapshot(ORG, undefined, undefined, undefined, undefined, {
+			activeConversationId: 'c-general',
+			historyScope: 'active'
+		});
+		expect(snap.state.messages[0]).toMatchObject({
+			id: 'ann-1',
+			kind: 'announcement',
+			reason: 'delivered',
+			delivered_because: 'announcement'
+		});
+		expect(snap.state.messages[1].delivered_because).toBeUndefined();
+	});
 });

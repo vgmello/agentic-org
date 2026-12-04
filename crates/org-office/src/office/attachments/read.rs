@@ -151,6 +151,11 @@ impl Office {
                 after.as_ref().map(Id::as_str),
                 page,
             )?
+        } else if kind == AttachmentTargetKind::Message {
+            let Some(message_id) = target_id.as_ref() else {
+                return Ok(Err(invalid("name a target_id for message files")));
+            };
+            self.message_attachments_for_target(message_id, after.as_ref(), page)?
         } else {
             let read = AttachmentsForTarget {
                 kind,

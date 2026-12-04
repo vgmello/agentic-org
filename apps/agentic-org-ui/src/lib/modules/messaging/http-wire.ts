@@ -1,3 +1,4 @@
+import { isRawUuid } from '$lib/format';
 import {
 	asApiErrorCode,
 	gatewayStatusCode,
@@ -5,6 +6,7 @@ import {
 } from '$lib/platform/http/gateway-errors';
 import { asNum, asRec, asStr, asStrList, type Rec } from '$lib/platform/http/decode';
 import { normalizeOptions, normalizeQuestions } from '$lib/platform/http/ask-questions';
+import { decodeDeliveredBecause } from '$lib/platform/http/delivery-reason';
 import { chatThreadRootId } from '$lib/proto-chat';
 import { decodeMessageAttachments } from './http-wire-attachments';
 import {
@@ -195,19 +197,31 @@ function normalizeAutoChannel(r: Rec): AutoChannel | undefined {
 	return undefined;
 }
 
-function extractActiveMembers(raw: unknown): string[] {
-	if (!Array.isArray(raw)) return [];
-	const out: string[] = [];
+function extractActiveMembers(raw: unknown): { members: string[]; directory: DirectoryEntry[] } {
+	if (!Array.isArray(raw)) return { members: [], directory: [] };
+	const members: string[] = [];
+	const directory: DirectoryEntry[] = [];
 	for (const entry of raw) {
 		if (typeof entry === 'string') {
-			if (entry) out.push(entry);
+			if (entry) members.push(entry);
 			continue;
 		}
 		const rec = asRec(entry);
 		const id = asStr(rec?.employee_id);
-		if (id && !asStr(rec?.left_at)) out.push(id);
+		if (!id) continue;
+		if (!asStr(rec?.left_at)) members.push(id);
+		const displayName = asStr(rec?.display_name)?.trim();
+		if (displayName && !isRawUuid(displayName) && displayName !== id) {
+			directory.push({
+				id,
+				kind: 'agent',
+				name: displayName,
+				handle: displayName.toLowerCase().replace(/[^a-z0-9]+/g, '-') || id,
+				...(rec?.former === true ? { former: true } : {})
+			});
+		}
 	}
-	return out;
+	return { members, directory };
 }
 
 function extractPinIds(raw: unknown): string[] {
@@ -236,6 +250,7 @@ export interface DecodedChatConversation {
 	readAt?: string;
 	lastReadMessageId?: string;
 	pinIds: string[];
+	memberDirectory: DirectoryEntry[];
 	lastMessageAt: string;
 	hasMessages: boolean;
 	isMember?: boolean;
@@ -262,7 +277,7 @@ export function mapConversation(
 	const rawAccess = asStr(r.access);
 	const access =
 		rawAccess && CHANNEL_ACCESS.has(rawAccess) ? (rawAccess as ChannelAccess) : undefined;
-	const members = Array.isArray(r.members)
+	const { members, directory: memberDirectory } = Array.isArray(r.members)
 		? extractActiveMembers(r.members)
 		: extractActiveMembers(r.participants);
 	const auto = normalizeAutoChannel(r);
@@ -284,6 +299,7 @@ export function mapConversation(
 		...optField('readAt', asStr(r.read_at) ?? asStr(r.last_read_at)),
 		...optField('lastReadMessageId', asStr(r.last_read_message_id)),
 		pinIds: extractPinIds(r.pins),
+		memberDirectory,
 		lastMessageAt: asStr(r.last_message_at) ?? '',
 		hasMessages: Boolean(asStr(r.last_message_id)),
 		...(typeof r.is_member === 'boolean' ? { isMember: r.is_member } : {}),
@@ -315,19 +331,13 @@ function extractCardFields(meta: Rec | undefined): Partial<ChatMessage> {
 	};
 }
 
-function isMemberSenderKind(kind: string | undefined): boolean {
-	return kind === 'agent' || kind === 'person' || kind === 'employee';
-}
-
 function resolveSender(r: Rec): { from: string; entry?: DirectoryEntry } {
 	const senderKind = asStr(r.sender_kind);
 	const senderId = asStr(r.sender_employee_id);
 	const senderName = asStr(r.sender_display_name);
-	const from =
-		senderKind === 'office' || senderKind === 'system'
-			? 'office'
-			: (senderId ?? senderName ?? 'unknown');
-	if (!senderId || !senderName || !isMemberSenderKind(senderKind)) {
+	const isOffice = senderKind === 'office' || senderKind === 'system';
+	const from = isOffice ? 'office' : (senderId ?? senderName ?? 'unknown');
+	if (isOffice || !senderId || !senderName || isRawUuid(senderName)) {
 		return { from };
 	}
 	return {
@@ -336,7 +346,8 @@ function resolveSender(r: Rec): { from: string; entry?: DirectoryEntry } {
 			id: senderId,
 			kind: senderKind === 'person' ? 'person' : 'agent',
 			name: senderName,
-			handle: senderName.toLowerCase().replace(/[^a-z0-9]+/g, '-') || senderId
+			handle: senderName.toLowerCase().replace(/[^a-z0-9]+/g, '-') || senderId,
+			former: true
 		}
 	};
 }
@@ -370,6 +381,7 @@ export function mapMessage(
 		...optField('also_in_channel', r.also_in_channel === true ? true : undefined),
 		from,
 		kind,
+		...optField('delivered_because', decodeDeliveredBecause(r.delivered_because)),
 		body: rawBody ?? '',
 		created_at: asIso(r.created_at ?? r.created_at_ms),
 		...extractCardFields(asRec(r.meta)),

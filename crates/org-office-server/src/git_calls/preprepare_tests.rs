@@ -308,6 +308,7 @@ impl AgentRuntime for StubSandboxedRuntime {
             keeps_allow_on_mount_mask_prune: false,
             needs_explicit_sandbox_ro_dirs: false,
             sandbox_settings_file: Some("stub-settings.json"),
+            ..RuntimeHostProfile::default()
         }
     }
     fn capabilities(&self) -> Capabilities {

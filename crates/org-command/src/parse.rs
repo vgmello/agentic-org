@@ -81,6 +81,15 @@ pub(crate) enum Parsed {
     Call(Box<Invocation>),
 }
 
+/// Consumes one explicit JSON output option at the current option boundary.
+pub fn after_json_option(args: &[String]) -> Option<&[String]> {
+    match args {
+        [flag, rest @ ..] if flag == "--json" || flag == "--format=json" => Some(rest),
+        [flag, value, rest @ ..] if flag == "--format" && value == "json" => Some(rest),
+        _ => None,
+    }
+}
+
 /// Strips a leading `--json` switch before `<resource> <verb>` (e.g. `agent-os --json task list`).
 fn strip_leading_json<'a>(
     table: &CommandTable,
@@ -90,7 +99,7 @@ fn strip_leading_json<'a>(
     let mut leading_json = false;
     let mut rest = args;
     while let Some(first) = rest.first() {
-        if first == "--json" {
+        if let Some(tail) = after_json_option(rest) {
             if leading_json {
                 return Err(Usage {
                     message: "--json is given twice.".into(),
@@ -98,7 +107,7 @@ fn strip_leading_json<'a>(
                 });
             }
             leading_json = true;
-            rest = &rest[1..];
+            rest = tail;
         } else if first.starts_with("--json=") {
             return Err(Usage {
                 message: "--json is a yes-or-no flag for JSON output and takes no value; pass a JSON object with --input-json <object>.".into(),

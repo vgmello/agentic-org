@@ -77,9 +77,9 @@ pub(super) fn read_session_context<T: OfficeTransport + ?Sized>(
         ));
     }
     let next_action = if bound {
-        "Run `agent-os context` without --offline for who you are and your organization's must-follow processes."
+        "Run `agent-os context` without --offline for your identity and must-follow processes."
     } else {
-        "`agent-os login --as @<handle>` returns your context automatically. You can also use an office-started session."
+        "`agent-os login --as @<handle>` returns your context automatically."
     };
     let rules = rules_for_mode(transport.session_mode());
     let mut data = common("offline", rules, catalogue);

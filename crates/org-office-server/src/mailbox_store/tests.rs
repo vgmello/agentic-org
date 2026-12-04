@@ -291,6 +291,7 @@ fn owner_inbox_items_carry_files_filter_by_has_and_answer_inline_with_files() {
             .find(|i| i.reference.ends_with(&approval))
             .unwrap();
         assert_eq!(approval_item.kind, InboxKind::Approval);
+        assert_eq!(approval_item.member_name.as_deref(), Some("HR"));
         let (op, params, input) = call_action(approval_item, "Approve");
         assert_eq!(
             (op, params["option_id"].as_str()),
@@ -848,7 +849,7 @@ fn non_approval_choice_and_yes_no_asks_expose_structured_options_inline_calls_an
                         prompt: "Approve deploy?".into(),
                         options: Vec::new(),
                         allow_multiple: false,
-                        default_value: Some("yes".into()),
+                        default_value: None,
                         optional: false,
                     }],
                     required: false,

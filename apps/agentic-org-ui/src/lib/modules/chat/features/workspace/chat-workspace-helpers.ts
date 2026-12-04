@@ -288,7 +288,8 @@ export async function deliverPendingMessage(input: {
 			conversation_id: p.conversation_id,
 			thread_root_id: p.thread_root_id,
 			also_in_channel: p.also_in_channel,
-			kind: 'msg',
+			kind: p.announcementReason ? 'announcement' : 'msg',
+			reason: p.announcementReason,
 			body: p.body,
 			attachments: p.attachments.length ? p.attachments : undefined,
 			attachment_ids: p.attachment_ids?.length ? p.attachment_ids : undefined

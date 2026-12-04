@@ -5,7 +5,7 @@
 //! `org_command_catalogue::shared`.
 
 use org_command::{Answer, Refusal, Request};
-use org_proto::directory::{DirectoryCard, WhoResult};
+use org_proto::directory::{DirectoryCard, MemberPresence, WhoResult};
 use org_proto::org::MemberKind;
 use org_proto::ErrorCode;
 use serde_json::{json, Map, Value};
@@ -43,6 +43,12 @@ pub(crate) fn card_value(card: &DirectoryCard) -> Value {
         map.insert("role_title".into(), json!(title));
     }
     map.insert("presence".into(), json!(card.presence));
+    if let Some(mode) = card.session_mode {
+        map.insert("session_mode".into(), json!(mode));
+    }
+    if let Some(external) = &card.external_session {
+        map.insert("external_session".into(), json!(external));
+    }
     map.insert("revision".into(), json!(card.revision));
     map.insert("teams".into(), Value::Array(teams));
     Value::Object(map)
@@ -56,6 +62,59 @@ pub(crate) fn who<T: OfficeTransport + ?Sized>(
     let raw = transport.call_method("who", params)?;
     let who: WhoResult = serde_json::from_value(raw).map_err(|_| decode_err("who"))?;
     Ok(who.members)
+}
+
+/// Actionable operator recovery command for an agent held in `recovery_required`.
+pub(crate) fn recovery_next_action(member_ref: &str) -> String {
+    format!("Run `agentic-org agent clear-stall --member {member_ref}` to clear the recovery hold.")
+}
+
+/// Whether a `member.session_inspect` payload reports an agent held in `recovery_required`.
+pub(crate) fn is_recovery_required(session_inspect: &Value) -> bool {
+    session_inspect
+        .get("session")
+        .and_then(|session| session.get("recovery_required"))
+        .and_then(Value::as_bool)
+        == Some(true)
+        || session_inspect
+            .get("blocker")
+            .and_then(|blocker| blocker.get("kind"))
+            .and_then(Value::as_str)
+            == Some("recovery_required")
+}
+
+/// Resolves an agent `@handle`, handle, or employee UUIDv7 to its canonical employee UUIDv7.
+pub(crate) fn resolve_agent_id<T: OfficeTransport + ?Sized>(
+    transport: &mut T,
+    member: &str,
+) -> Result<String, Refusal> {
+    let trimmed = member.trim();
+    if trimmed.is_empty() || trimmed.chars().any(char::is_control) {
+        return Err(Refusal::new(
+            ErrorCode::InvalidRequest,
+            "Missing or invalid agent reference for --member.",
+            "Pass an agent @handle or employee UUIDv7 to --member.",
+        ));
+    }
+    if org_proto::is_uuid_v7(trimmed) {
+        return Ok(trimmed.to_owned());
+    }
+    let cards = who(transport, json!({ "member": trimmed }))?;
+    if let Some(card) = cards.iter().find(|c| c.kind == MemberKind::Agent) {
+        return Ok(card.id.clone());
+    }
+    if !cards.is_empty() {
+        return Err(Refusal::new(
+            ErrorCode::InvalidRequest,
+            "Target employee is not an agent.",
+            "Pass an agent @handle or employee UUIDv7 to --member.",
+        ));
+    }
+    Err(Refusal::new(
+        ErrorCode::NotFound,
+        "No active agent matches that reference.",
+        "Run `org inspect` to see active members.",
+    ))
 }
 
 /// Answers `person inspect` or `agent inspect` (`resource`): the card of `--member`, refused when
@@ -79,5 +138,22 @@ pub(crate) fn inspect_member<T: OfficeTransport + ?Sized>(
             "Run `org inspect` to see active members.",
         ));
     };
-    Ok(Answer::completed(card_value(card)))
+    let mut value = card_value(card);
+    if expected == MemberKind::Agent && card.presence == MemberPresence::UnableToRun {
+        if let Ok(inspect) =
+            transport.call_method("member.session_inspect", json!({ "employee_id": card.id }))
+        {
+            if is_recovery_required(&inspect) {
+                let target = card
+                    .handle
+                    .as_deref()
+                    .map(|handle| format!("@{handle}"))
+                    .unwrap_or_else(|| card.id.clone());
+                if let Value::Object(ref mut map) = value {
+                    map.insert("next_action".into(), json!(recovery_next_action(&target)));
+                }
+            }
+        }
+    }
+    Ok(Answer::completed(value))
 }

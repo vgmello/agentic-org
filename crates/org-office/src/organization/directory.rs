@@ -329,6 +329,8 @@ fn card(
         })
         .unwrap_or_default();
     DirectoryCard {
+        session_mode: member.session_mode,
+        external_session: member.external_session.clone(),
         id: member.id.clone(),
         name: member.name.clone(),
         handle: handle_of(member),

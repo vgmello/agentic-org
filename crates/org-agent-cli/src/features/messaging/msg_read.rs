@@ -63,6 +63,14 @@ pub(super) fn read_msg_read<T: OfficeTransport + ?Sized>(
         return Ok(Answer::completed(json!({})));
     };
     let mut obj = Map::new();
+    if let Some(mut ask) = ask_fields(&msg.header.kind, &msg.meta) {
+        if let Some(status) = msg.meta.get("ask_answer_status") {
+            ask.insert("status".into(), status.clone());
+        } else if msg.header.state == org_proto::msg::MessageLifecycleState::Expired {
+            ask.insert("status".into(), json!("expired"));
+        }
+        obj.insert("ask".into(), Value::Object(ask));
+    }
     obj.insert("id".into(), Value::String(msg.header.id));
     obj.insert("thread_id".into(), Value::String(msg.header.thread_id));
     insert_opt(&mut obj, "reply_to", msg.header.reply_to.as_deref());
@@ -90,6 +98,12 @@ pub(super) fn read_msg_read<T: OfficeTransport + ?Sized>(
         serde_json::to_value(msg.header.state).unwrap_or(Value::String("read".into())),
     );
     obj.insert("created_at".into(), Value::String(msg.header.created_at));
+    if !msg.attachments.is_empty() {
+        obj.insert(
+            "attachments".into(),
+            serde_json::to_value(msg.attachments).unwrap_or(Value::Array(Vec::new())),
+        );
+    }
     Ok(Answer::completed(Value::Object(obj)))
 }
 
@@ -196,8 +210,33 @@ fn read_conversation_messages<T: OfficeTransport + ?Sized>(
     Ok(answer)
 }
 
+fn ask_fields(kind: &str, meta: &org_proto::msg::Meta) -> Option<Map<String, Value>> {
+    if kind != org_proto::msg::KIND_REQUEST {
+        return None;
+    }
+    let card = meta.get("card")?.as_object()?;
+    card.get("questions")?.as_array()?;
+    Some(
+        ["questions", "required", "wait_until", "default_at"]
+            .into_iter()
+            .filter_map(|key| card.get(key).map(|value| (key.to_owned(), value.clone())))
+            .collect(),
+    )
+}
+
 fn message_item(m: ChatMessageView) -> Value {
     let mut o = Map::new();
+    if let Some(mut ask) = ask_fields(&m.kind, &m.meta) {
+        let status = if m.answer.is_some() {
+            "answered"
+        } else if m.withdrawal.is_some() {
+            "withdrawn"
+        } else {
+            "unanswered"
+        };
+        ask.insert("status".into(), json!(status));
+        o.insert("ask".into(), Value::Object(ask));
+    }
     o.insert("id".into(), Value::String(m.id));
     o.insert("thread_id".into(), Value::String(m.thread_id));
     insert_opt(&mut o, "reply_to", m.reply_to.as_deref());
@@ -230,6 +269,12 @@ fn message_item(m: ChatMessageView) -> Value {
     insert_opt(&mut o, "latest_reply_at", m.latest_reply_at.as_deref());
     if m.attachment_count > 0 {
         o.insert("attachment_count".into(), Value::from(m.attachment_count));
+    }
+    if !m.attachments.is_empty() {
+        o.insert(
+            "attachments".into(),
+            serde_json::to_value(m.attachments).unwrap_or(Value::Array(Vec::new())),
+        );
     }
     Value::Object(o)
 }

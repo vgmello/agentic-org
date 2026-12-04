@@ -63,7 +63,6 @@ export interface SpotlightDecision {
 }
 
 export function recRiskLabelFor(tone: SpotlightDecision['recTone']): string | undefined {
-	if (tone === 'ok') return 'Low risk';
 	if (tone === 'warn') return 'Investigate';
 	if (tone === 'bad') return 'Use caution';
 	return undefined;

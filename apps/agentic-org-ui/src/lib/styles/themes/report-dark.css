@@ -217,9 +217,8 @@ html[data-ui-theme='report-dark'] {
 	--exec-cos-bg: #16202e;
 	--exec-cos-fade: #16202e;
 	--exec-cos-border: rgba(255, 255, 255, 0.09);
-	--exec-cos-rule: #86a9cc;
 	--exec-memo-bg: #16202e;
-	--exec-memo-shadow: inset 3px 0 0 #86a9cc, inset 0 0 0 1px rgba(255, 255, 255, 0.09);
+	--exec-memo-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.09);
 	--exec-lens-on-bg: #4a7096;
 	--exec-lens-on-ink: #ffffff;
 	--exec-lens-on-shadow: none;

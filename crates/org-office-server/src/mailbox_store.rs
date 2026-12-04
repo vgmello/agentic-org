@@ -334,6 +334,13 @@ fn build_inbox_item(office_id: &str, entry: org_office::OwnerInboxEntry, now_ms:
     // An office notice (a `delivery_failed`, say) is never replied to.
     let replyable = header.from_member_id != org_proto::msg::OFFICE_SENDER
         && header.kind != org_proto::msg::KIND_DELIVERY_FAILED;
+    let member_name = {
+        let safe = org_redact::sanitize::sanitize_single_line_display(&org_redact::redact_text(
+            &header.from_display_name,
+            &[],
+        ));
+        (!safe.is_empty()).then_some(safe)
+    };
     let Some(card) = entry.card else {
         let summary = header
             .subject
@@ -344,6 +351,7 @@ fn build_inbox_item(office_id: &str, entry: org_office::OwnerInboxEntry, now_ms:
             source: "mailbox".into(),
             kind: InboxKind::Question,
             member: Some(header.from_member_id),
+            member_name,
             project: None,
             team: None,
             summary,
@@ -367,6 +375,8 @@ fn build_inbox_item(office_id: &str, entry: org_office::OwnerInboxEntry, now_ms:
                 .chain([open_action])
                 .collect(),
             attachments: entry.attachments,
+            work_ref: None,
+            command_preview: None,
         };
     };
     let expires_at_ms = card.inbox_cutoff_ms(&header.created_at);
@@ -439,6 +449,7 @@ fn build_inbox_item(office_id: &str, entry: org_office::OwnerInboxEntry, now_ms:
         },
         kind,
         member: Some(header.from_member_id),
+        member_name,
         project: None,
         team: None,
         summary,
@@ -455,6 +466,8 @@ fn build_inbox_item(office_id: &str, entry: org_office::OwnerInboxEntry, now_ms:
         dismissable: !card.required || past_cutoff,
         actions: inline,
         attachments: entry.attachments,
+        work_ref: None,
+        command_preview: None,
     }
 }
 

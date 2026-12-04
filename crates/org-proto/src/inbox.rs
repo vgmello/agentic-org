@@ -115,7 +115,7 @@ pub struct InboxOption {
 }
 
 /// Unknown `source` strings are retained. Unknown kinds/clearing rules render Open only.
-/// Text caps count JSON-encoded bytes: summary512, context2048, recommendation1024,
+/// Text caps count JSON-encoded bytes: member_name128, summary512, context2048, recommendation1024,
 /// options8x(label128, description512); question prompts and option descriptions512, option labels128.
 /// Writers truncate display text at a character boundary with an ellipsis; IDs stay intact.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -126,6 +126,9 @@ pub struct InboxItem {
     pub kind: InboxKind,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub member: Option<String>,
+    /// Stored sender/member display name so historical items survive offboarding or deactivation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub member_name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -154,10 +157,25 @@ pub struct InboxItem {
     /// The files on the item's message (`TASK-98.2`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<AttachmentMeta>,
+    /// The task the item's session is running (`tool_approval` items only; `TASK-333.42`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub work_ref: Option<WorkRef>,
+    /// Redacted, bounded (~500 chars), single-line preview of the command or tool arguments
+    /// awaiting approval (`tool_approval` items only; `TASK-333.42`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command_preview: Option<String>,
+}
+
+/// A task named on an Inbox item: its office-coded key and title.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkRef {
+    pub key: String,
+    pub title: String,
 }
 
 impl InboxItem {
     pub fn bound_text(&mut self) {
+        self.member_name = self.member_name.as_ref().map(|s| bounded(s, 128));
         self.summary = bounded(&self.summary, 512);
         self.context = self.context.as_ref().map(|s| bounded(s, 2048));
         self.recommendation = self.recommendation.as_ref().map(|s| bounded(s, 1024));

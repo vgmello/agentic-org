@@ -132,10 +132,15 @@ pub static AGY_PROFILE: AcpProfile = AcpProfile {
         config_credential_files: AGY_CONFIG_CREDENTIAL_FILES,
         host_credential_files: &[],
         uses_host_oauth_token_injection: false,
-        uses_mount_mask_sandbox: false,
+        uses_mount_mask_sandbox: true,
         keeps_allow_on_mount_mask_prune: false,
         needs_explicit_sandbox_ro_dirs: true,
         sandbox_settings_file: None,
+        uses_outer_os_sandbox: true,
+        outer_sandbox_superseded_flag: Some("--sandbox"),
+        outer_sandbox_required_config_files: &["antigravity-cli/antigravity-oauth-token"],
+        outer_sandbox_isolated_state_rel: Some("gemini"),
+        outer_sandbox_persist_subdirs: &["antigravity-cli/brain", "antigravity-cli/conversations"],
     },
     auth_probe: AuthProbeStrategy::OneShot {
         args: &["models"],
@@ -145,6 +150,9 @@ pub static AGY_PROFILE: AcpProfile = AcpProfile {
     tested_semver_range: Some(((1, 5, 16), (1, 5, 17))),
     stderr_error_prefix: Some("AGY_ERROR:"),
     transcript_parser: &AGY_TRANSCRIPT_PARSER,
+    // agy keeps the head of a longer prompt and replaces the rest with `<truncated N bytes>`
+    // (seen at ~186 KB on agy 1.5.23); 128 KiB leaves room for its own framing.
+    max_opening_bytes: Some(128 * 1024),
 };
 
 /// Declarative ACP profile for Google Gemini CLI (`gemini --acp`).
@@ -193,6 +201,11 @@ pub static GEMINI_PROFILE: AcpProfile = AcpProfile {
         keeps_allow_on_mount_mask_prune: false,
         needs_explicit_sandbox_ro_dirs: false,
         sandbox_settings_file: None,
+        uses_outer_os_sandbox: false,
+        outer_sandbox_superseded_flag: None,
+        outer_sandbox_required_config_files: &[],
+        outer_sandbox_isolated_state_rel: None,
+        outer_sandbox_persist_subdirs: &[],
     },
     auth_probe: AuthProbeStrategy::AcpInitialize {
         method: "gemini-acp",
@@ -201,6 +214,7 @@ pub static GEMINI_PROFILE: AcpProfile = AcpProfile {
     tested_semver_range: Some(((0, 1, 0), (99, 0, 0))),
     stderr_error_prefix: None,
     transcript_parser: &GEMINI_TRANSCRIPT_PARSER,
+    max_opening_bytes: None,
 };
 
 /// Declarative ACP profile for Moonshot Kimi Code CLI (`kimi acp`).
@@ -246,12 +260,18 @@ pub static KIMI_PROFILE: AcpProfile = AcpProfile {
         keeps_allow_on_mount_mask_prune: false,
         needs_explicit_sandbox_ro_dirs: false,
         sandbox_settings_file: None,
+        uses_outer_os_sandbox: false,
+        outer_sandbox_superseded_flag: None,
+        outer_sandbox_required_config_files: &[],
+        outer_sandbox_isolated_state_rel: None,
+        outer_sandbox_persist_subdirs: &[],
     },
     auth_probe: AuthProbeStrategy::AcpInitialize { method: "kimi-acp" },
     tested_versions: ("0.1.0", "99.0.0"),
     tested_semver_range: Some(((0, 1, 0), (99, 0, 0))),
     stderr_error_prefix: None,
     transcript_parser: &KIMI_TRANSCRIPT_PARSER,
+    max_opening_bytes: None,
 };
 
 /// Declarative ACP profile for Pi (`pi-acp`).
@@ -290,12 +310,18 @@ pub static PI_PROFILE: AcpProfile = AcpProfile {
         keeps_allow_on_mount_mask_prune: false,
         needs_explicit_sandbox_ro_dirs: false,
         sandbox_settings_file: None,
+        uses_outer_os_sandbox: false,
+        outer_sandbox_superseded_flag: None,
+        outer_sandbox_required_config_files: &[],
+        outer_sandbox_isolated_state_rel: None,
+        outer_sandbox_persist_subdirs: &[],
     },
     auth_probe: AuthProbeStrategy::AcpInitialize { method: "pi-acp" },
     tested_versions: ("0.1.0", "99.0.0"),
     tested_semver_range: Some(((0, 1, 0), (99, 0, 0))),
     stderr_error_prefix: None,
     transcript_parser: &PI_TRANSCRIPT_PARSER,
+    max_opening_bytes: None,
 };
 
 fn profile_capabilities(profile: &'static AcpProfile) -> Capabilities {
@@ -434,6 +460,10 @@ macro_rules! define_acp_runtime {
 
             fn transcript_parser(&self) -> Option<&dyn TranscriptParser> {
                 Some($profile_static.transcript_parser)
+            }
+
+            fn max_opening_bytes(&self) -> Option<usize> {
+                $profile_static.max_opening_bytes
             }
         }
     };

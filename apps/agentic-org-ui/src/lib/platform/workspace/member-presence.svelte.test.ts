@@ -1,7 +1,7 @@
 // @vitest-environment vitest-client-environment
 import { flushSync } from 'svelte';
 import { describe, expect, it, vi } from 'vitest';
-import type { PresenceCards, PresenceId } from './presence';
+import type { ExternalSessionSummary, PresenceCards, PresenceId } from './presence';
 
 import {
 	MemberPresenceStore,
@@ -36,10 +36,28 @@ function fakeApi() {
 	return { api, lists, unsubscribe, feed: () => feed!, endSession: () => ended!() };
 }
 
-const w = (words: Record<string, PresenceId>, tasks: Record<string, string> = {}) => ({
+const w = (
+	words: Record<string, PresenceId>,
+	tasks: Record<string, string> = {},
+	externalSessions: Record<string, ExternalSessionSummary> = {}
+): PresenceCards => ({
 	words,
-	tasks
+	tasks,
+	externalSessions
 });
+
+const EXT_ACTIVE: ExternalSessionSummary = {
+	harness: 'Claude Code',
+	connected_office_id: 'office-hq',
+	connected_office_name: 'HQ',
+	lease_state: 'active',
+	lease_expires_at: '2026-12-05T20:00:00.000Z'
+};
+
+const EXT_EXPIRING: ExternalSessionSummary = {
+	...EXT_ACTIVE,
+	lease_state: 'expiring'
+};
 const settle = () => new Promise((r) => setTimeout(r, 0));
 
 describe('OrgPresence', () => {
@@ -122,6 +140,37 @@ describe('OrgPresence', () => {
 		f.lists[1].reject(new Error('403'));
 		await settle();
 		expect(org.cards.words).toEqual({});
+	});
+
+	it('updates and revokes externalSessions live on presence_changed without extra fetches', async () => {
+		const f = fakeApi();
+		const org = new OrgPresence('org-1', f.api);
+		org.start();
+		await settle();
+		f.lists[0].resolve(w({ kai: 'working' }, {}, { kai: EXT_ACTIVE }));
+		await settle();
+		expect(org.cards.ready).toBe(true);
+		expect(org.cards.externalSessions).toEqual({ kai: EXT_ACTIVE });
+
+		// Live lease transition to expiring
+		f.feed().changed('kai', 'working', 'T-A705', EXT_EXPIRING);
+		expect(org.cards.externalSessions).toEqual({ kai: EXT_EXPIRING });
+
+		// Live revocation clears external session immediately
+		f.feed().changed('kai', 'paused', undefined, undefined);
+		expect(org.cards.externalSessions).toEqual({});
+		expect(f.lists).toHaveLength(1);
+	});
+
+	it('preserves a live external revocation arriving during an in-flight list', async () => {
+		const f = fakeApi();
+		const org = new OrgPresence('org-1', f.api);
+		org.start();
+		await settle();
+		f.feed().changed('kai', 'paused', undefined, undefined);
+		f.lists[0].resolve(w({ kai: 'working' }, {}, { kai: EXT_ACTIVE }));
+		await settle();
+		expect(org.cards.externalSessions).toEqual({});
 	});
 
 	it('stop unsubscribes, aborts the list and drops late events', async () => {

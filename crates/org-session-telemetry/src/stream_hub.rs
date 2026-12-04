@@ -258,17 +258,17 @@ impl SessionStreamSubscription {
 
 /// What a run publishes under: the hub and its run's key.
 #[derive(Clone)]
-pub(crate) struct StreamPublisher {
+pub struct StreamPublisher {
     hub: SessionStreamHub,
     key: SessionStreamKey,
 }
 
 impl StreamPublisher {
-    pub(crate) fn new(hub: SessionStreamHub, key: SessionStreamKey) -> Self {
+    pub fn new(hub: SessionStreamHub, key: SessionStreamKey) -> Self {
         Self { hub, key }
     }
 
-    pub(crate) fn publish(&self, at: String, event: SessionStreamEvent) {
+    pub fn publish(&self, at: String, event: SessionStreamEvent) {
         self.hub.publish(&SessionStreamFrame {
             key: self.key.clone(),
             at,

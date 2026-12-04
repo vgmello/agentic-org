@@ -23,6 +23,7 @@ import {
 } from './types';
 import { readFeedPositions } from '$lib/platform/http/event-cursor';
 import { asNum, asRec, asStr, type Rec } from '$lib/platform/http/decode';
+import { decodeDeliveredBecause } from '$lib/platform/http/delivery-reason';
 
 const KINDS: ReadonlySet<string> = new Set(['approval', 'question', 'decision', 'problem']);
 
@@ -54,11 +55,12 @@ function unwrapInboxReply(reply: GatewayReply, fallbackMessage: string): Rec {
 	return result;
 }
 
-function mapPerson(raw: unknown): InboxPerson {
-	if (typeof raw === 'string' && raw) return { id: raw, name: raw, kind: 'agent' };
+function mapPerson(raw: unknown, storedName?: string): InboxPerson {
+	const nameHint = storedName?.trim() || undefined;
+	if (typeof raw === 'string' && raw) return { id: raw, name: nameHint ?? raw, kind: 'agent' };
 	const r = asRec(raw);
 	const id = asStr(r?.id) ?? 'unknown';
-	const name = asStr(r?.name) ?? asStr(r?.display_name) ?? id;
+	const name = asStr(r?.name) ?? asStr(r?.display_name) ?? nameHint ?? id;
 	const kind = r?.kind === 'person' ? 'person' : 'agent';
 	return { id, name, kind };
 }
@@ -153,6 +155,7 @@ function mapWireInboxItem(
 	const state: 'open' | 'snoozed' | 'handled' =
 		r.state === 'handled' ? 'handled' : r.state === 'snoozed' ? 'snoozed' : 'open';
 	const rawSource = asStr(r.source);
+	const deliveredBecause = decodeDeliveredBecause(r.delivered_because);
 	// Bare label strings must never be submitted as option IDs.
 	const { choices, questions, optionIds, structured, inlineReply } = actionDecode.decodeAskOptions(
 		r,
@@ -194,9 +197,11 @@ function mapWireInboxItem(
 			...(preview ? { command_preview: preview } : {}),
 			...(attachments.length ? { attachments } : {}),
 			kind,
-			source: sourceLabel(rawSource, kind),
+			source:
+				deliveredBecause === 'announcement' ? 'Chat announcement' : sourceLabel(rawSource, kind),
+			...optField('delivered_because', deliveredBecause),
 			title: summary,
-			who: mapPerson(r.member),
+			who: mapPerson(r.member, asStr(r.member_name)),
 			...optField('team', mapRef(r.team)),
 			...optField('project', mapRef(r.project)),
 			why: asStr(r.context) ?? summary,

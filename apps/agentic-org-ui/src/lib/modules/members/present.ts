@@ -10,7 +10,12 @@ import type {
 	WorkRow,
 	WorkState
 } from './types';
-import { PRESENCE_TONE, PRESENCE_WORD, type PresenceTone } from '$lib/platform/workspace/presence';
+import {
+	PRESENCE_TONE,
+	PRESENCE_WORD,
+	type ExternalSessionSummary,
+	type PresenceTone
+} from '$lib/platform/workspace/presence';
 
 /** Shared work-row state and priority labels used by both WorkRows rendering and scoped search filters. */
 export const WORK_STATE_LABELS: Record<WorkState, string> = {
@@ -44,15 +49,29 @@ export const presenceLabel = (p: Presence): string =>
  * The member with the office's live presence word when the presence feed has one (the session read's otherwise),
  * and the current task key the feed reports.
  */
-export function livePresence<T extends Pick<MemberRow, 'id' | 'presence' | 'currentTaskKey'>>(
+export function livePresence<
+	T extends Pick<MemberRow, 'id' | 'presence' | 'currentTaskKey' | 'externalSession'>
+>(
 	m: T,
 	words: Readonly<Record<string, PresenceId>>,
-	tasks: Readonly<Record<string, string>>
+	tasks: Readonly<Record<string, string>>,
+	externalSessions?: Readonly<Record<string, ExternalSessionSummary>>,
+	ready = false
 ): T {
 	const id = words[m.id];
 	const currentTaskKey = tasks[m.id];
-	if ((!id || id === m.presence?.id) && currentTaskKey === m.currentTaskKey) return m;
-	return { ...m, ...(id ? { presence: { id } } : {}), currentTaskKey };
+	const externalSession = externalSessions
+		? ready
+			? externalSessions[m.id]
+			: (externalSessions[m.id] ?? m.externalSession)
+		: m.externalSession;
+	if (
+		(!id || id === m.presence?.id) &&
+		currentTaskKey === m.currentTaskKey &&
+		externalSession === m.externalSession
+	)
+		return m;
+	return { ...m, ...(id ? { presence: { id } } : {}), currentTaskKey, externalSession };
 }
 
 /** What a row shows: nothing when unknown (rows omit unknown pills, AC-IA08). */

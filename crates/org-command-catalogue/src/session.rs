@@ -12,6 +12,12 @@ pub const CONTEXT_ALIAS: Alias = Alias {
     command: &["session", "context"],
 };
 
+/// `whoami` is `session whoami`.
+pub const WHOAMI_ALIAS: Alias = Alias {
+    words: &["whoami"],
+    command: &["session", "whoami"],
+};
+
 const READ_ERRORS: &[ErrorCode] = &[
     ErrorCode::InvalidRequest,
     ErrorCode::NotAuthorized,
@@ -172,7 +178,7 @@ const SESSION_USAGE_FIELDS: &[Field] = &[
     ),
 ];
 
-const SESSION_VIEW_FIELDS: &[Field] = &[
+pub(crate) const SESSION_VIEW_FIELDS: &[Field] = &[
     Field::required("employee_id", Type::String, "Agent employee ID"),
     Field::required("office_id", Type::String, "Office ID"),
     Field::required("state", Type::String, "Current session lifecycle state"),
@@ -237,6 +243,11 @@ const SESSION_INSPECT_OUTPUT: &[Field] = &[
         "blocker",
         Type::Object(BLOCKER_FIELDS),
         "What the agent is blocked on; absent when it is not blocked",
+    ),
+    Field::optional(
+        "next_action",
+        Type::String,
+        "Suggested operator recovery command when the agent is in recovery_required; absent otherwise",
     ),
 ];
 
@@ -408,6 +419,29 @@ pub const INSPECT_COMMANDS: &[Command] = &[
 
 /// All command row slices in the session domain.
 pub const ALL: &[&[Command]] = &[
+    &[Command {
+        resource: "session",
+        verb: "whoami",
+        summary: "Show the identity and session this shell acts as",
+        call: "auth.whoami",
+        kind: Kind::Read,
+        input: &[],
+        content_field: None,
+        output: &[
+            Field::required("member_id", Type::String, "Caller employee ID"),
+            Field::optional("handle", Type::String, "Caller handle"),
+            Field::required("office_id", Type::String, "Current office ID"),
+            Field::required("mode", Type::String, "Session mode"),
+            Field::optional("session_id", Type::String, "Current session ID"),
+            Field::optional("expires_at", Type::String, "Session expiry"),
+            Field::optional("lease_expires_at", Type::String, "Lease expiry"),
+        ],
+        errors: READ_ERRORS,
+        example: Example {
+            input: "{}",
+            output: r#"{"member_id":"ada","office_id":"hq","mode":"managed"}"#,
+        },
+    }],
     CONTEXT_COMMANDS,
     crate::session_resume::RESUME_COMMANDS,
     INSPECT_COMMANDS,

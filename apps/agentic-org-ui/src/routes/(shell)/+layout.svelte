@@ -41,6 +41,7 @@
 	import { layerOffices } from '$lib/modules/offices/layer';
 	import type PersonSidePanelType from '$lib/modules/shell/features/person-panel/PersonSidePanel.svelte';
 	import type { PersonPanelDataSource } from '$lib/modules/shell/features/person-panel/types';
+	import RemoteMemberTooltipHost from '$lib/modules/shell/features/remote-tip/RemoteMemberTooltipHost.svelte';
 
 	let { data, children } = $props();
 	const organizationId = $derived(data.connection.organization.id);
@@ -446,6 +447,11 @@
 	</div>
 </div>
 {#if Toaster}<Toaster position="bottom-right" />{/if}
+<RemoteMemberTooltipHost
+	{organizationId}
+	snapshot={shellData.snapshot}
+	routeKey={page.url.pathname}
+/>
 {#if navKeys.hint}
 	<div
 		role="status"

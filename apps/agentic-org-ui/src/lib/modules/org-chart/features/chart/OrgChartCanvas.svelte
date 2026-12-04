@@ -1,11 +1,8 @@
 <script lang="ts">
 	import { tick } from 'svelte';
 	import { SvelteSet } from 'svelte/reactivity';
-	import Maximize2 from '@lucide/svelte/icons/maximize-2';
-	import Search from '@lucide/svelte/icons/search';
 	import Users from '@lucide/svelte/icons/users';
-	import Avatar from '$lib/components/Avatar.svelte';
-	import type { OrgSnapshot } from '$lib/proto';
+	import type { ExternalSessionSummary, OrgSnapshot } from '$lib/proto';
 	import {
 		buildPeopleCanvasItems,
 		buildTeamCanvasItems,
@@ -14,8 +11,11 @@
 		type CanvasNodeData,
 		type OrgCanvasMode
 	} from '../../canvas-layout';
+	import { CANVAS_KEYS, canvasMove, canvasNavTree } from '../../keyboard';
 	import type { ChartEmployee } from '../../types';
 	import type { NodeAction } from './ChartNode.svelte';
+	import OrgCanvasBar from './OrgCanvasBar.svelte';
+	import CanvasNode from './CanvasNode.svelte';
 	import OrgChartInspector from './OrgChartInspector.svelte';
 	import OrgChartZoomDock from './OrgChartZoomDock.svelte';
 
@@ -23,12 +23,14 @@
 		employees,
 		ownerId,
 		snapshot,
+		externalSessions,
 		canMove = false,
 		onaction
 	}: {
 		employees: readonly ChartEmployee[];
 		ownerId: string;
 		snapshot: OrgSnapshot | null;
+		externalSessions?: Readonly<Record<string, ExternalSessionSummary>>;
 		canMove?: boolean;
 		onaction?: (action: NodeAction, employee: ChartEmployee) => void;
 	} = $props();
@@ -60,8 +62,18 @@
 	const selectedData = $derived(
 		effectiveSelectedId ? layout.byId.get(effectiveSelectedId) : undefined
 	);
+	// Roving tab stop: one visible node is always in the Tab order, even if the selected node is collapsed.
+	const visibleIds = $derived(new Set(layout.nodes.map((n) => n.data.id)));
+	let focusId = $state<string | undefined>(undefined);
+	const focusableId = $derived(
+		focusId && visibleIds.has(focusId)
+			? focusId
+			: effectiveSelectedId && visibleIds.has(effectiveSelectedId)
+				? effectiveSelectedId
+				: layout.nodes[0]?.data.id
+	);
+	const navTree = $derived(canvasNavTree(items));
 	const hotIds = $derived(hotPathIds(layout.byId, effectiveSelectedId));
-
 	const searchResults = $derived.by(() => {
 		const q = searchQuery.trim().toLowerCase();
 		if (!q) return [];
@@ -74,13 +86,11 @@
 			)
 			.slice(0, 8);
 	});
-
 	const employeeById = $derived.by(() => {
 		const out: Record<string, ChartEmployee> = {};
 		for (const e of employees) out[e.id] = e;
 		return out;
 	});
-
 	const directChildren = $derived(
 		effectiveSelectedId ? items.filter((it) => it.parentId === effectiveSelectedId) : []
 	);
@@ -98,7 +108,6 @@
 	function clampZoom(next: number): number {
 		return Math.min(1.8, Math.max(0.45, Math.round(next * 100) / 100));
 	}
-
 	function fitView() {
 		if (!viewportEl) {
 			zoom = 1;
@@ -115,7 +124,6 @@
 		panX = Math.max(16, Math.round((rect.width - layout.width * nextZoom) / 2));
 		panY = 24;
 	}
-
 	function centerOnNode(id: string) {
 		const node = layout.nodes.find((n) => n.data.id === id);
 		if (!node || !viewportEl) return;
@@ -123,7 +131,6 @@
 		panX = Math.round(rect.width / 2 - (node.x + node.w / 2) * zoom);
 		panY = Math.round(rect.height / 2 - (node.y + node.h / 2) * zoom);
 	}
-
 	function expandAncestors(id: string) {
 		let cur = layout.byId.get(id)?.parentId;
 		let guard = 0;
@@ -132,53 +139,111 @@
 			cur = layout.byId.get(cur)?.parentId;
 		}
 	}
-
 	function jumpTo(id: string) {
 		expandAncestors(id);
 		selectedId = id;
+		focusId = id;
 		inspectorOpen = true;
 		searchOpen = false;
 		searchQuery = '';
-		void tick().then(() => centerOnNode(id));
+		void tick().then(() => {
+			centerOnNode(id);
+			viewportEl
+				?.querySelector<HTMLElement>(`[data-canvas-node="${CSS.escape(id)}"]`)
+				?.focus({ preventScroll: true });
+		});
 	}
 
+	function selectNode(id: string) {
+		selectedId = id;
+		focusId = id;
+		inspectorOpen = true;
+	}
+
+	/** Pan just far enough that the node is whole inside the viewport, with a margin. */
+	function scrollIntoView(id: string) {
+		const node = layout.nodes.find((n) => n.data.id === id);
+		if (!node || !viewportEl) return;
+		const rect = viewportEl.getBoundingClientRect();
+		const margin = 24;
+		const fit = (pan: number, start: number, size: number, view: number) => {
+			const lo = start * zoom + pan;
+			const hi = lo + size * zoom;
+			if (lo < margin) return pan + (margin - lo);
+			if (hi > view - margin) return pan - (hi - (view - margin));
+			return pan;
+		};
+		panX = Math.round(fit(panX, node.x, node.w, rect.width));
+		panY = Math.round(fit(panY, node.y, node.h, rect.height));
+	}
+
+	function focusNode(id: string) {
+		focusId = id;
+		void tick().then(() => {
+			viewportEl
+				?.querySelector<HTMLElement>(`[data-canvas-node="${CSS.escape(id)}"]`)
+				?.focus({ preventScroll: true });
+			scrollIntoView(id);
+		});
+	}
+
+	function handleNodeKeydown(id: string, event: KeyboardEvent) {
+		if (event.altKey || event.ctrlKey || event.metaKey || !CANVAS_KEYS.includes(event.key)) return;
+		event.preventDefault();
+		const move = canvasMove(event.key, id, navTree, collapsed);
+		if (!move) return;
+		if ('focus' in move) focusNode(move.focus);
+		else if ('expand' in move) {
+			collapsed.delete(move.expand);
+			void tick().then(() => scrollIntoView(move.expand));
+		} else if ('collapse' in move) {
+			collapsed.add(move.collapse);
+			void tick().then(() => scrollIntoView(move.collapse));
+		}
+	}
 	function toggleCollapse(id: string, event: MouseEvent) {
 		event.stopPropagation();
-		if (collapsed.has(id)) collapsed.delete(id);
-		else collapsed.add(id);
+		if (collapsed.has(id)) {
+			collapsed.delete(id);
+			return;
+		}
+		const hadFocusInViewport = Boolean(viewportEl?.contains(document.activeElement));
+		collapsed.add(id);
+		void tick().then(() => {
+			if (focusId && !visibleIds.has(focusId)) focusId = id;
+			if (!hadFocusInViewport) return;
+			const activeNode = (document.activeElement as HTMLElement | null)?.closest<HTMLElement>(
+				'[data-canvas-node]'
+			);
+			if (!activeNode || !viewportEl?.contains(activeNode)) focusNode(id);
+		});
 	}
-
 	function switchMode(next: OrgCanvasMode) {
 		mode = next;
 		selectedId = undefined;
+		focusId = undefined;
 		searchQuery = '';
 		void tick().then(() => fitView());
 	}
-
 	function handlePointerDown(event: PointerEvent) {
 		if ((event.target as HTMLElement | null)?.closest('button, a, input')) return;
 		dragging = true;
 		dragStart = { x: event.clientX, y: event.clientY, panX, panY };
 		(event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
 	}
-
 	function handlePointerMove(event: PointerEvent) {
 		if (!dragging) return;
 		panX = dragStart.panX + (event.clientX - dragStart.x);
 		panY = dragStart.panY + (event.clientY - dragStart.y);
 	}
-
 	function handlePointerUp() {
 		dragging = false;
 	}
-
 	function handleWheel(event: WheelEvent) {
 		if (!event.ctrlKey && !event.metaKey) return;
 		event.preventDefault();
-		const delta = event.deltaY < 0 ? 0.1 : -0.1;
-		zoom = clampZoom(zoom + delta);
+		zoom = clampZoom(zoom + (event.deltaY < 0 ? 0.1 : -0.1));
 	}
-
 	function edgePath(e: { x1: number; y1: number; x2: number; y2: number }): string {
 		const midY = e.y1 + (e.y2 - e.y1) * 0.5;
 		return `M ${e.x1} ${e.y1} C ${e.x1} ${midY}, ${e.x2} ${midY}, ${e.x2} ${e.y2}`;
@@ -201,87 +266,20 @@
 </script>
 
 <div class="org-canvas-shell" data-testid="org-chart-canvas">
-	<div class="org-canvas-bar">
-		<div class="org-mode-seg" role="group" aria-label="Org chart view">
-			<button
-				type="button"
-				aria-pressed={mode === 'teams'}
-				onclick={() => switchMode('teams')}
-				class={['org-seg-btn', mode === 'teams' && 'is-on']}
-			>
-				Teams
-			</button>
-			<button
-				type="button"
-				aria-pressed={mode === 'people'}
-				onclick={() => switchMode('people')}
-				class={['org-seg-btn', mode === 'people' && 'is-on']}
-			>
-				People
-			</button>
-		</div>
-
-		<div class="org-search-wrap">
-			<Search class="org-search-ico size-3.5" aria-hidden="true" />
-			<input
-				type="search"
-				value={searchQuery}
-				oninput={(e) => {
-					searchQuery = e.currentTarget.value;
-					searchOpen = true;
-				}}
-				onfocus={() => (searchOpen = true)}
-				onkeydown={(e) => {
-					if (e.key === 'Escape') {
-						searchOpen = false;
-						searchQuery = '';
-					} else if (e.key === 'Enter' && searchResults[0]) {
-						jumpTo(searchResults[0].id);
-					}
-				}}
-				placeholder={mode === 'teams' ? 'Jump to team…' : 'Jump to person or agent…'}
-				aria-label={mode === 'teams' ? 'Jump to team' : 'Jump to person or agent'}
-				class="org-search-input"
-			/>
-			{#if searchOpen && searchResults.length > 0}
-				<ul class="org-search-pop" role="listbox" aria-label="Matching nodes">
-					{#each searchResults as hit (hit.id)}
-						<li>
-							<button type="button" onclick={() => jumpTo(hit.id)} class="org-search-hit">
-								<Avatar name={hit.avatarName} size="sm" />
-								<span class="min-w-0 flex-1 truncate">
-									<strong class="block truncate text-xs text-[var(--exec-ink)]">{hit.title}</strong>
-									<span class="block truncate text-[11px] text-[var(--exec-muted)]"
-										>{hit.subtitle}</span
-									>
-								</span>
-							</button>
-						</li>
-					{/each}
-				</ul>
-			{/if}
-		</div>
-
-		<div class="org-bar-actions">
-			{#if collapsed.size > 0}
-				<button type="button" onclick={() => collapsed.clear()} class="org-bar-btn">
-					Expand all
-				</button>
-			{/if}
-			<button type="button" onclick={fitView} class="org-bar-btn">
-				<Maximize2 class="size-3.5" aria-hidden="true" />
-				<span>Fit view</span>
-			</button>
-			<button
-				type="button"
-				onclick={() => (inspectorOpen = !inspectorOpen)}
-				aria-pressed={inspectorOpen}
-				class="org-bar-btn"
-			>
-				{inspectorOpen ? 'Hide inspector' : 'Inspector'}
-			</button>
-		</div>
-	</div>
+	<OrgCanvasBar
+		{mode}
+		bind:searchQuery
+		bind:searchOpen
+		{searchResults}
+		{externalSessions}
+		collapsedCount={collapsed.size}
+		{inspectorOpen}
+		onmode={switchMode}
+		onjump={jumpTo}
+		onexpandall={() => collapsed.clear()}
+		onfit={fitView}
+		ontoggleinspector={() => (inspectorOpen = !inspectorOpen)}
+	/>
 
 	<div class="org-stage-grid">
 		<div
@@ -313,49 +311,18 @@
 					</svg>
 
 					{#each layout.nodes as node (node.data.id)}
-						{@const isSelected = node.data.id === effectiveSelectedId}
-						{@const isHot = hotIds.has(node.data.id)}
-						<div
-							class={['org-node-wrap', isSelected && 'is-selected', isHot && 'is-hot']}
-							style="left: {node.x}px; top: {node.y}px; width: {node.w}px; height: {node.h}px;"
-						>
-							<button
-								type="button"
-								onclick={() => {
-									selectedId = node.data.id;
-									inspectorOpen = true;
-								}}
-								aria-pressed={isSelected}
-								class="org-node-card"
-							>
-								<div class="org-node-head">
-									<Avatar name={node.data.avatarName} size="sm" />
-									<span class="min-w-0 flex-1">
-										<span class="org-node-title block truncate">{node.data.title}</span>
-										<span class="org-node-sub block truncate">{node.data.subtitle}</span>
-									</span>
-									{#if node.data.badge}
-										<span class={['org-node-badge', `tone-${node.data.badgeTone ?? 'muted'}`]}>
-											{node.data.badge}
-										</span>
-									{/if}
-								</div>
-								<div class="org-node-meta truncate">{node.data.meta}</div>
-							</button>
-
-							{#if node.data.childCount > 0}
-								<button
-									type="button"
-									onclick={(e) => toggleCollapse(node.data.id, e)}
-									aria-label={node.collapsed
-										? `Expand ${node.hiddenCount} under ${node.data.title}`
-										: `Collapse under ${node.data.title}`}
-									class="org-collapse-pill"
-								>
-									{node.collapsed ? `+${node.hiddenCount}` : '−'}
-								</button>
-							{/if}
-						</div>
+						<CanvasNode
+							{node}
+							selected={node.data.id === effectiveSelectedId}
+							hot={hotIds.has(node.data.id)}
+							tabbable={node.data.id === focusableId}
+							remote={node.data.employee
+								? externalSessions?.[node.data.employee.id]?.lease_state
+								: undefined}
+							onselect={selectNode}
+							ontoggle={toggleCollapse}
+							onkeydown={handleNodeKeydown}
+						/>
 					{/each}
 				</div>
 			{/if}
@@ -378,6 +345,7 @@
 				{parentItem}
 				{directChildren}
 				{teamMembers}
+				{externalSessions}
 				{canMove}
 				onClose={() => (inspectorOpen = false)}
 				onJumpTo={jumpTo}
@@ -395,111 +363,6 @@
 		border-radius: var(--exec-panel-radius, 12px);
 		background: var(--exec-well);
 		overflow: hidden;
-	}
-	.org-canvas-bar {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		gap: 10px;
-		padding: 10px 14px;
-		border-bottom: 1px solid var(--exec-border);
-		background: var(--exec-surface);
-	}
-	.org-mode-seg {
-		display: inline-flex;
-		padding: 2px;
-		border-radius: var(--exec-ctrl-radius, 8px);
-		background: var(--exec-well);
-		box-shadow: inset 0 0 0 1px var(--exec-border);
-	}
-	.org-seg-btn {
-		padding: 4px 12px;
-		border-radius: calc(var(--exec-ctrl-radius, 8px) - 2px);
-		font-size: 0.75rem;
-		font-weight: 600;
-		color: var(--exec-muted);
-		cursor: pointer;
-	}
-	.org-seg-btn.is-on {
-		background: var(--exec-accent-soft);
-		color: var(--exec-ink);
-		box-shadow: inset 0 0 0 1px var(--exec-accent-ring);
-	}
-	.org-search-wrap {
-		position: relative;
-		display: flex;
-		align-items: center;
-		gap: 6px;
-		flex: 1 1 200px;
-		max-width: 280px;
-		padding: 0 10px;
-		min-height: 32px;
-		border-radius: var(--exec-ctrl-radius, 8px);
-		background: var(--exec-well);
-		box-shadow: inset 0 0 0 1px var(--exec-border);
-	}
-	.org-search-wrap :global(.org-search-ico) {
-		color: var(--exec-muted);
-		flex: none;
-	}
-	.org-search-input {
-		flex: 1 1 auto;
-		min-width: 0;
-		border: 0;
-		background: transparent;
-		color: var(--exec-ink);
-		font-size: 0.8125rem;
-		outline: none;
-	}
-	.org-search-pop {
-		position: absolute;
-		top: calc(100% + 4px);
-		left: 0;
-		right: 0;
-		z-index: 30;
-		padding: 4px;
-		border-radius: var(--exec-ctrl-radius, 8px);
-		background: var(--exec-surface);
-		box-shadow:
-			inset 0 0 0 1px var(--exec-border-hi),
-			var(--tooltip-shadow);
-	}
-	.org-search-hit {
-		display: flex;
-		align-items: center;
-		gap: 8px;
-		width: 100%;
-		padding: 6px 8px;
-		border-radius: 6px;
-		text-align: left;
-		cursor: pointer;
-	}
-	.org-search-hit:hover {
-		background: var(--exec-accent-soft);
-	}
-	.org-bar-actions {
-		display: flex;
-		align-items: center;
-		gap: 6px;
-		margin-inline-start: auto;
-	}
-	.org-bar-btn {
-		display: inline-flex;
-		align-items: center;
-		gap: 5px;
-		min-height: 32px;
-		padding: 0 10px;
-		border-radius: var(--exec-ctrl-radius, 8px);
-		background: var(--exec-btn-outline-bg);
-		color: var(--exec-btn-outline-ink);
-		box-shadow: inset 0 0 0 1px var(--exec-btn-outline-ring);
-		font-size: 0.75rem;
-		font-weight: 600;
-		cursor: pointer;
-	}
-	.org-bar-btn:hover {
-		background: var(--exec-btn-outline-bg-hover);
-		color: var(--exec-btn-outline-ink-hover);
 	}
 	.org-stage-grid {
 		display: grid;
@@ -540,97 +403,6 @@
 	.org-edge.is-hot {
 		stroke: var(--tone-accent-hi);
 		stroke-width: 2.25;
-	}
-	.org-node-wrap {
-		position: absolute;
-	}
-	.org-node-card {
-		display: flex;
-		flex-direction: column;
-		justify-content: space-between;
-		width: 100%;
-		height: 100%;
-		padding: 10px 12px;
-		border-radius: var(--exec-inset-radius, 10px);
-		background: var(--exec-surface);
-		box-shadow: inset 0 0 0 1px var(--exec-border-hi);
-		text-align: left;
-		cursor: pointer;
-		transition:
-			box-shadow 120ms ease,
-			background-color 120ms ease;
-	}
-	.org-node-card:hover {
-		background: var(--exec-surface-hi);
-	}
-	.org-node-wrap.is-hot .org-node-card {
-		box-shadow: inset 0 0 0 1.5px var(--exec-accent-ring);
-	}
-	.org-node-wrap.is-selected .org-node-card {
-		background: var(--exec-surface-hi);
-		box-shadow:
-			inset 0 0 0 2px var(--tone-accent-hi),
-			0 8px 20px -10px var(--side-panel-scrim);
-	}
-	.org-node-head {
-		display: flex;
-		align-items: center;
-		gap: 8px;
-		min-width: 0;
-	}
-	.org-node-title {
-		font-size: 0.8125rem;
-		font-weight: 600;
-		color: var(--exec-ink);
-	}
-	.org-node-sub {
-		font-size: 0.72rem;
-		color: var(--exec-muted);
-	}
-	.org-node-meta {
-		font-size: 0.72rem;
-		color: var(--exec-muted);
-		padding-top: 4px;
-		border-top: 1px solid var(--exec-border);
-	}
-	.org-node-badge {
-		flex: none;
-		padding: 1px 6px;
-		border-radius: 999px;
-		font-size: 0.65rem;
-		font-weight: 600;
-	}
-	.org-node-badge.tone-accent {
-		background: var(--tone-accent-bg);
-		color: var(--tone-accent-ink);
-	}
-	.org-node-badge.tone-ok {
-		background: var(--tone-ok-bg);
-		color: var(--tone-ok-ink);
-	}
-	.org-node-badge.tone-muted {
-		background: var(--exec-well);
-		color: var(--exec-muted);
-	}
-	.org-collapse-pill {
-		position: absolute;
-		left: 50%;
-		bottom: -11px;
-		transform: translateX(-50%);
-		min-width: 24px;
-		height: 20px;
-		padding: 0 6px;
-		border-radius: 999px;
-		background: var(--exec-surface);
-		color: var(--exec-ink);
-		box-shadow: inset 0 0 0 1px var(--exec-border-hi);
-		font-size: 0.6875rem;
-		font-weight: 600;
-		cursor: pointer;
-	}
-	.org-collapse-pill:hover {
-		background: var(--exec-accent-soft);
-		color: var(--exec-accent-ink);
 	}
 	.org-empty {
 		display: flex;

@@ -276,7 +276,7 @@
 				>
 					{KIND_TAB[tab]}
 					{#if count}<span
-							class="rounded-full bg-surface-overlay px-2 text-xs/5 font-medium text-fg-secondary"
+							class="rounded-full bg-surface-overlay px-2 text-xs/5 font-medium text-fg-secondary tabular-nums"
 							>{count}</span
 						>{/if}
 				</a>
@@ -429,7 +429,7 @@
 										><span class="absolute inset-0" aria-hidden="true"></span>{doc.title}</button
 									>
 								</p>
-								<p class="inline-flex items-center gap-x-1 text-xs/5 text-fg-muted">
+								<p class="inline-flex items-center gap-x-1 text-xs/5 text-fg-muted tabular-nums">
 									<Glyph name="notApplied" class="text-quiet" />
 									{LIFECYCLE_WORD[doc.status]} · {sourceText(doc)} rev {doc.revision}
 								</p>

@@ -5,49 +5,7 @@ use org_command::{Ack, Command, Example, Field, IfMatch, Kind, Type};
 use super::schema::{RECIPIENT_PRESENCE_FIELD, WOKE_AGENTS_FIELD, WRITE_ERRORS};
 use crate::shared::STRING_TYPE;
 
-const ASK_OPTION_FIELDS: &[Field] = &[
-    Field::required("id", Type::String, "Unique option ID"),
-    Field::required("label", Type::String, "Short option label"),
-    Field::optional(
-        "description",
-        Type::String,
-        "Optional one-line option description",
-    ),
-];
-
-const ASK_OPTION_TYPE: Type = Type::Object(ASK_OPTION_FIELDS);
-
-const ASK_QUESTION_FIELDS: &[Field] = &[
-    Field::required("id", Type::String, "Unique question ID"),
-    Field::required(
-        "question_type",
-        Type::Enum(&["choice", "yes_no", "free_text"]),
-        "Question component type",
-    ),
-    Field::required("prompt", Type::String, "Question prompt text"),
-    Field::optional(
-        "options",
-        Type::List(&ASK_OPTION_TYPE),
-        "Choice options (1..=6)",
-    ),
-    Field::optional(
-        "allow_multiple",
-        Type::Boolean,
-        "Multi-select checkboxes for choice questions",
-    ),
-    Field::optional(
-        "default_value",
-        Type::String,
-        "Optional default option ID or yes/no",
-    ),
-    Field::optional(
-        "optional",
-        Type::Boolean,
-        "Whether the question may be skipped",
-    ),
-];
-
-const ASK_QUESTION_TYPE: Type = Type::Object(ASK_QUESTION_FIELDS);
+use super::schema::ASK_QUESTION_TYPE;
 
 const MSG_ASK_INPUT: &[Field] = &[
     Field::required(

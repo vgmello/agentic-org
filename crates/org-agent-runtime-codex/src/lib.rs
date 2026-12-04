@@ -125,6 +125,11 @@ impl AgentRuntime for CodexRuntime {
             keeps_allow_on_mount_mask_prune: true,
             needs_explicit_sandbox_ro_dirs: false,
             sandbox_settings_file: None,
+            uses_outer_os_sandbox: false,
+            outer_sandbox_superseded_flag: None,
+            outer_sandbox_required_config_files: &[],
+            outer_sandbox_isolated_state_rel: None,
+            outer_sandbox_persist_subdirs: &[],
         }
     }
 
