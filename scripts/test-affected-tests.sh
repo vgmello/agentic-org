@@ -267,6 +267,19 @@ out=$(cat "$root/locked.out")
 has '+ cargo nextest run' 'lock'
 [ ! -e "$lock" ] || fail "lock: not released"
 
+# A writable TMPDIR takes precedence over an unavailable runtime directory.
+mkdir "$root/lock-tmp"
+lock=$root/lock-tmp/agentic-org-affected-tests.lock
+mkdir "$lock"
+touch -t 200001010000 "$lock"
+status=0
+out=$(cd "$ws" && env -u AFFECTED_TESTS_LOCK TMPDIR="$root/lock-tmp" \
+  XDG_RUNTIME_DIR="$root/missing-runtime" AFFECTED_TESTS_RUNNER=true \
+  "$script" --package alpha 2>&1) || status=$?
+[ "$status" -eq 0 ] || fail "TMPDIR lock: exit $status"
+[ ! -e "$lock" ] || fail "TMPDIR lock: stale lock not recovered"
+
+lock=$root/lock
 # A lock without an owner, older than a minute, is stale.
 mkdir "$lock"
 touch -t 200001010000 "$lock"

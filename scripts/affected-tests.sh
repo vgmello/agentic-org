@@ -436,9 +436,14 @@ fi
 
 # One heavy run per machine, across worktrees: parallel runs only contend for the CPU.
 # macOS has no flock, so the lock is a directory holding the owner's pid and worktree.
-lock=${AFFECTED_TESTS_LOCK:-${XDG_RUNTIME_DIR:-/tmp}/agentic-org-affected-tests.lock}
+lock_dir=${XDG_RUNTIME_DIR:-/tmp}
+if [ -n "${TMPDIR:-}" ] && [ -d "$TMPDIR" ] && [ -w "$TMPDIR" ]; then
+  lock_dir=$TMPDIR
+fi
+lock=${AFFECTED_TESTS_LOCK:-$lock_dir/agentic-org-affected-tests.lock}
 take_lock() {
   local waited=0 holder
+  [ -w "$(dirname "$lock")" ] || die "lock parent is not writable: $lock"
   until mkdir "$lock" 2>/dev/null; do
     holder=$(cat "$lock/owner" 2>/dev/null || true)
     # Stale: the holder is gone, or a run died before writing its owner a minute ago.
