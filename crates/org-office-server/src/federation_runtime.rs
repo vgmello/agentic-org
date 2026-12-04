@@ -106,7 +106,8 @@ pub(crate) fn build_federation_delivery_notifier(
             if let Some(mb) = mailbox.upgrade() {
                 mb.notify_member(&header.to_member_id);
             }
-            if header.to_member_id == owner_id {
+            if header.to_member_id == owner_id && !org_proto::msg::is_plain_chat_kind(&header.kind)
+            {
                 owner_touched = true;
             }
             if outcome.inserted {

@@ -16,9 +16,10 @@ impl ChatService {
     ) {
         if committed.inserted {
             let mut owner_touched = false;
+            let is_plain_chat = org_proto::msg::is_plain_chat_kind(&committed.message.kind);
             for header in committed.delivered_headers() {
                 self.mailbox.notify_member(&header.to_member_id);
-                if header.to_member_id == self.owner_id {
+                if header.to_member_id == self.owner_id && !is_plain_chat {
                     owner_touched = true;
                 }
                 self.live
@@ -243,6 +244,7 @@ impl ChatService {
                             limit: Some(100),
                             has_file: None,
                             has_image: None,
+                            exclude_plain_chat: false,
                         },
                     )
                     .ok()

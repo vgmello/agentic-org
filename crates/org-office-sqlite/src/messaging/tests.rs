@@ -206,6 +206,7 @@ fn unread_page() -> InboxQuery<'static> {
         attachments: Default::default(),
         cursor: None,
         limit: 20,
+        exclude_plain_chat: false,
     }
 }
 
@@ -413,6 +414,11 @@ fn mailbox_reply_chooses_the_first_visible_recipient_and_preserves_wire_order() 
 #[test]
 fn owner_page_keeps_read_asks_until_the_selected_outcome_closes_them() {
     let (db, _dir) = fixture(100);
+    db.execute(
+        "UPDATE messages SET kind = 'handoff' WHERE organization_id = ?1",
+        [ORG],
+    )
+    .unwrap();
     let owner = Id::parse(VIEWER).unwrap();
     let ask_id: String = db
         .query_row(
@@ -481,6 +487,11 @@ fn inbox_pages_use_a_bounded_prefix_when_the_page_is_full() {
     let mut costs = Vec::new();
     for size in [400, 10_000] {
         let (mut db, _dir) = fixture(size);
+        db.execute(
+            "UPDATE messages SET kind = 'handoff' WHERE organization_id = ?1",
+            [ORG],
+        )
+        .unwrap();
         db.execute(
             "UPDATE message_recipient_states SET state = 'unread'
              WHERE organization_id = ?1 AND employee_id = ?2",
@@ -658,6 +669,11 @@ fn inbox_thread_pages_seek_the_thread_and_keep_the_recipient_filter() {
 #[test]
 fn inbox_pages_include_older_deliveries_when_the_prefix_is_sparse() {
     let (db, _dir) = fixture(400);
+    db.execute(
+        "UPDATE messages SET kind = 'handoff' WHERE organization_id = ?1",
+        [ORG],
+    )
+    .unwrap();
     let owner = Id::parse(VIEWER).unwrap();
     db.execute(
         "UPDATE message_recipient_states SET state = CASE origin_sequence
@@ -782,6 +798,11 @@ fn sparse_inbox_sender_and_attachment_pages_seek_scoped_deliveries() {
 #[test]
 fn sparse_owner_inbox_preserves_ask_eligibility_and_wire_order() {
     let (mut db, _dir) = fixture(10_000);
+    db.execute(
+        "UPDATE messages SET kind = 'handoff' WHERE organization_id = ?1",
+        [ORG],
+    )
+    .unwrap();
     let owner = Id::parse(VIEWER).unwrap();
     db.execute(
         "UPDATE message_recipient_states SET
@@ -2961,6 +2982,11 @@ fn page_statement_counts_do_not_grow_with_message_history() {
     let conv = conversation_ids().remove(0);
     for size in [400, 10_000] {
         let (mut db, _dir) = fixture(size);
+        db.execute(
+            "UPDATE messages SET kind = 'handoff' WHERE organization_id = ?1",
+            [ORG],
+        )
+        .unwrap();
         let counter = Arc::new(AtomicUsize::new(0));
         let trace = Arc::clone(&counter);
         let statements = Arc::new(Mutex::new(Vec::new()));

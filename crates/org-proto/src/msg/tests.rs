@@ -1239,3 +1239,22 @@ fn serde_errors_can_quote_params_so_servers_never_echo_them() {
         .to_string();
     assert!(err.contains(BODY), "{err}");
 }
+
+#[test]
+fn plain_chat_kinds_exclude_only_msg_reply_info() {
+    assert_eq!(PLAIN_CHAT_KINDS, ["msg", "reply", "info"]);
+    for kind in ["msg", "reply", "info"] {
+        assert!(is_plain_chat_kind(kind), "{kind}");
+    }
+    for kind in [
+        "request",
+        "handoff",
+        "announcement",
+        "blocker",
+        "review_request",
+        "delivery_failed",
+        "approval",
+    ] {
+        assert!(!is_plain_chat_kind(kind), "{kind}");
+    }
+}
