@@ -427,12 +427,12 @@ html[data-theme="report"] #main .chat:not(.list-overlay) > .chlist > .chat-picke
 .chat .msgs {
   --tl-line: color-mix(in srgb, var(--line2) 30%, transparent);
   --tl-dot: color-mix(in srgb, var(--gray-400) 34%, transparent);
-  --tl-time: color-mix(in srgb, var(--gray-400) 54%, transparent);
+  --tl-time: color-mix(in srgb, var(--gray-400) 88%, var(--white));
 }
 #main .chat[data-chat-surface="light"] > :is(.chmain, .thread) .msgs {
   --tl-line: rgba(15, 23, 42, 0.055);
   --tl-dot: rgba(100, 116, 139, 0.30);
-  --tl-time: #B0B9C6;
+  --tl-time: #5E6B7D;
 }
 .chat .msg.msg-tl {
   display: flex;
@@ -529,7 +529,7 @@ html[data-theme="report"] #main .chat:not(.list-overlay) > .chlist > .chat-picke
   opacity: 0;
   transition: opacity .15s ease, background-color .15s ease;
 }
-.chat .msg.msg-tl:is(:hover, :focus-within) .msg-tl-time { color: var(--gray-400); }
+.chat .msg.msg-tl:is(:hover, :focus-within) .msg-tl-time { color: var(--white); }
 .chat .msg.msg-tl:is(:hover, :focus-within) .msg-tl-time::after { opacity: 1; background: var(--tl-dot); }
 .chat .msg.msg-tl.cont .msg-tl-time { opacity: 0.35; }
 .chat .msg.msg-tl.cont:is(:hover, :focus-within) .msg-tl-time { opacity: 1; }
