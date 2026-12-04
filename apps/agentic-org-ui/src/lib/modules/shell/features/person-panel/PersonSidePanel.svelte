@@ -165,6 +165,7 @@
 			{snapshot}
 			profile={loader.profile}
 			currentTask={memberId ? source.currentTask?.(organizationId, memberId) : undefined}
+			externalSession={memberId ? source.externalSession?.(organizationId, memberId) : undefined}
 			openWork={loader.openWork}
 			totalOpenWork={loader.totalOpenWork}
 			openWorkUnavailable={loader.openWorkUnavailable}

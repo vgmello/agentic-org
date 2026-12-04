@@ -6,6 +6,7 @@ import {
 } from '$lib/platform/http/gateway-errors';
 import { asNum, asRec, asStr, asStrList, type Rec } from '$lib/platform/http/decode';
 import { normalizeOptions, normalizeQuestions } from '$lib/platform/http/ask-questions';
+import { decodeDeliveredBecause } from '$lib/platform/http/delivery-reason';
 import { chatThreadRootId } from '$lib/proto-chat';
 import { decodeMessageAttachments } from './http-wire-attachments';
 import {
@@ -380,6 +381,7 @@ export function mapMessage(
 		...optField('also_in_channel', r.also_in_channel === true ? true : undefined),
 		from,
 		kind,
+		...optField('delivered_because', decodeDeliveredBecause(r.delivered_because)),
 		body: rawBody ?? '',
 		created_at: asIso(r.created_at ?? r.created_at_ms),
 		...extractCardFields(asRec(r.meta)),

@@ -3,7 +3,7 @@
 // are observations the office reports (our-org-in-the-app §5, employee-supervision-ux §1, agent-run-modes-ux §1).
 
 import type { AgentBlocker } from '$lib/platform/workspace/agent-blocker';
-import type { PresenceId } from '$lib/platform/workspace/presence';
+import type { ExternalSessionSummary, PresenceId } from '$lib/platform/workspace/presence';
 
 /** A team as rows and headers name it: its name and its readable reference (TEAM-3). */
 export interface TeamRef {
@@ -66,6 +66,8 @@ export interface MemberRow {
 	reportsTo?: MemberRef;
 	/** Agents: the key of the task its live turn serves (office presence `current_task_id`); absent when none. */
 	currentTaskKey?: string;
+	/** Public lease summary when the member has an active typed `external` session; absent otherwise. */
+	externalSession?: ExternalSessionSummary;
 	/** Agents: the runtime and model it runs on, in words ("Claude Code · claude-sonnet-5"). */
 	runsOn?: string;
 	/** Agents: how it is started, in words. */

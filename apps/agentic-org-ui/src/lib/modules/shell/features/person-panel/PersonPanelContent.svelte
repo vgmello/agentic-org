@@ -14,7 +14,7 @@
 	import X from '@lucide/svelte/icons/x';
 	import Avatar from '$lib/components/Avatar.svelte';
 	import { ModalTooltip } from '$lib/components/ui/tooltip';
-	import { isBuiltInAgent, type OrgSnapshot } from '$lib/proto';
+	import { isBuiltInAgent, type ExternalSessionSummary, type OrgSnapshot } from '$lib/proto';
 	import type { PersonPanelProfile, PersonPanelWorkItem } from './types';
 
 	let {
@@ -23,6 +23,7 @@
 		snapshot,
 		profile,
 		currentTask,
+		externalSession,
 		openWork,
 		totalOpenWork,
 		openWorkUnavailable = false,
@@ -38,6 +39,7 @@
 		snapshot?: OrgSnapshot;
 		profile?: PersonPanelProfile;
 		currentTask?: { key: string; href: string };
+		externalSession?: ExternalSessionSummary;
 		openWork: readonly PersonPanelWorkItem[];
 		totalOpenWork: number;
 		openWorkUnavailable?: boolean;
@@ -53,6 +55,9 @@
 		memberId ? snapshot?.members.find((m) => m.id === memberId) : undefined
 	);
 	const builtIn = $derived(isBuiltInAgent(snapshotMember) || Boolean(profile?.isBuiltIn));
+	const remote = $derived(
+		profile?.status === 'inactive' ? undefined : externalSession?.lease_state
+	);
 	const displayName = $derived(profile?.name ?? snapshotMember?.name ?? 'Member');
 	const displayKind = $derived<'agent' | 'person'>(
 		profile?.kind ?? (snapshotMember?.kind === 'agent' ? 'agent' : 'person')
@@ -87,9 +92,22 @@
 </script>
 
 <header class="pp-head">
-	<Avatar name={displayName} size="md" class="mt-0.5" />
+	{#if remote && memberId}
+		<button
+			type="button"
+			data-remote-tip={memberId}
+			aria-label="External hybrid session details for {displayName}"
+			class="mt-0.5 inline-flex shrink-0 rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+		>
+			<Avatar name={displayName} size="md" {remote} />
+		</button>
+	{:else}
+		<Avatar name={displayName} size="md" class="mt-0.5" />
+	{/if}
 	<div class="pp-id">
-		<h2 id={titleId} tabindex="-1">{displayName}</h2>
+		<h2 id={titleId} tabindex="-1" data-remote-tip={remote && memberId ? memberId : undefined}>
+			{displayName}
+		</h2>
 		<p class="pp-role">
 			{#if displayRole}
 				<span>{displayRole}</span>

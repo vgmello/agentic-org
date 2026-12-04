@@ -1,7 +1,11 @@
 // The office's member presence over the session transport, and the app's one presence store: the presence route lists it, the presence feed's
 // `member.presence_changed` events change it. e2e composes a fake in its place (e2e/vite-composition.ts).
 import { MemberPresenceStore } from '$lib/platform/workspace/member-presence.svelte';
-import { decodePresence, decodePresenceCards } from '$lib/platform/workspace/presence';
+import {
+	decodeExternalMemberSession,
+	decodePresence,
+	decodePresenceCards
+} from '$lib/platform/workspace/presence';
 import type { PresenceApi } from '$lib/platform/workspace/member-presence.svelte';
 import { appSession } from './app-session.svelte';
 import { asNonEmptyStr, asRec } from '$lib/platform/http/decode';
@@ -29,7 +33,12 @@ export const presenceApi: PresenceApi = {
 				const data = asRec(frame.data);
 				const id = asNonEmptyStr(data?.member_id);
 				if (id)
-					on.changed(id, decodePresence(data?.presence), asNonEmptyStr(data?.current_task_id));
+					on.changed(
+						id,
+						decodePresence(data?.presence),
+						asNonEmptyStr(data?.current_task_id),
+						decodeExternalMemberSession(data?.session_mode, data?.external_session)
+					);
 			}
 		});
 	},

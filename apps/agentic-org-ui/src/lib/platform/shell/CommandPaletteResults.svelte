@@ -159,12 +159,11 @@
 
 <style>
 	.exec-cmdk-grp {
-		padding: 9px 12px 4px;
+		padding: 8px 12px 4px;
 		font-size: 0.6875rem;
 		line-height: 1.714;
-		font-weight: 650;
-		letter-spacing: var(--exec-cmdk-grp-tracking, 0.08em);
-		text-transform: uppercase;
+		font-weight: 500;
+		letter-spacing: 0;
 		color: var(--exec-dim);
 	}
 	.exec-cmdk-grp.is-first {

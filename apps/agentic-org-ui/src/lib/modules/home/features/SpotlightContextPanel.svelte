@@ -2,7 +2,7 @@
 	import SafeMarkdown from '$lib/components/SafeMarkdown.svelte';
 	import CheckCircle2 from '@lucide/svelte/icons/check-circle-2';
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';
-	import Sparkles from '@lucide/svelte/icons/sparkles';
+	import MessageSquare from '@lucide/svelte/icons/message-square';
 
 	let {
 		decisionId,
@@ -41,7 +41,7 @@
 			onclick={onAsk}
 			class="spot-ai-ask inline-flex min-h-9 items-center gap-1.5 px-2.5 text-xs font-semibold"
 		>
-			<Sparkles class="size-3.5" aria-hidden="true" />
+			<MessageSquare class="size-3.5" aria-hidden="true" />
 			<span>Ask about this</span>
 		</button>
 	</div>
