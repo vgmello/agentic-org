@@ -1,4 +1,4 @@
-import type { RemoteTipTrigger } from './remote-tip-bootstrap';
+import { isNonTabbableFocusTarget, type RemoteTipTrigger } from './remote-tip-bootstrap';
 
 export const REMOTE_TIP_ID = 'remote-member-tip';
 export const REMOTE_TIP_DELAY_MS = 120;
@@ -38,7 +38,9 @@ export function setRemoteTipAria(anchor: HTMLElement | null): void {
 /**
  * Delegated hover + keyboard-focus controller for `[data-remote-tip]` triggers,
  * matching v6 prototype `remote-tip.js` (`60ea3be4b`): 120ms hover intent/leave delay,
- * keyboard `focusin`/`focusout`, `Escape` dismiss with `stopPropagation`, and scroll/route hide.
+ * keyboard `focusin`/`focusout` (ignoring programmatic `tabindex="-1"` targets),
+ * `Escape` dismiss (stopping propagation only while the tooltip is visibly mounted),
+ * and scroll/route hide.
  */
 export class RemoteTipController {
 	activeAnchor: HTMLElement | null = null;
@@ -83,6 +85,7 @@ export class RemoteTipController {
 	noteRouteChange(): void {
 		this.hadKeyboard = false;
 		if (this.activeAnchor) this.hide();
+		else this.clearTimers();
 	}
 
 	attach(initialTrigger?: RemoteTipTrigger | null): () => void {
@@ -101,13 +104,22 @@ export class RemoteTipController {
 
 		const onPointerout = (e: Event) => {
 			const pe = e as PointerEvent;
-			const target = pe.target as Element | null;
-			const trig = target?.closest?.<HTMLElement>('[data-remote-tip]');
+			const target = (pe.target as Node | null) ?? null;
 			const related = (pe.relatedTarget as Node | null) ?? null;
-			if (!trig || (related && trig.contains(related))) return;
+			const trig = (target as Element | null)?.closest?.<HTMLElement>('[data-remote-tip]') ?? null;
+			if (trig && related && trig.contains(related)) return;
 			if (related && this.host.tipElement?.contains(related)) return;
-			clearTimeout(this.#showTimer);
-			if (trig === this.activeAnchor) this.scheduleHide();
+			if (trig) clearTimeout(this.#showTimer);
+			if (!this.activeAnchor) return;
+			if (!this.activeAnchor.isConnected) {
+				this.hide();
+				return;
+			}
+			const leftActive =
+				trig === this.activeAnchor || (target !== null && this.activeAnchor.contains(target));
+			if (leftActive && !(related && this.activeAnchor.contains(related))) {
+				this.scheduleHide();
+			}
 		};
 
 		const onFocusin = (e: Event) => {
@@ -115,7 +127,7 @@ export class RemoteTipController {
 			if (!target || (!this.hadKeyboard && !matchesFocusVisible(target))) return;
 			const trig = target.closest?.<HTMLElement>('[data-remote-tip]');
 			const id = trig?.dataset?.remoteTip;
-			if (!trig || !id) return;
+			if (!trig || !id || isNonTabbableFocusTarget(target)) return;
 			this.show(trig, id);
 		};
 
@@ -124,12 +136,20 @@ export class RemoteTipController {
 			const fe = e as FocusEvent;
 			const related = (fe.relatedTarget as Node | null) ?? null;
 			if (
+				this.activeAnchor.isConnected &&
 				related &&
 				(this.activeAnchor.contains(related) || this.host.tipElement?.contains(related))
-			)
+			) {
 				return;
-			const target = fe.target as Element | null;
-			if (target?.closest?.('[data-remote-tip]')) this.hide();
+			}
+			const target = (fe.target as Node | null) ?? null;
+			if (
+				!this.activeAnchor.isConnected ||
+				(target !== null && this.activeAnchor.contains(target)) ||
+				Boolean((target as Element | null)?.closest?.('[data-remote-tip]'))
+			) {
+				this.hide();
+			}
 		};
 
 		const onPointerdown = () => {
@@ -141,8 +161,9 @@ export class RemoteTipController {
 			const ke = e as KeyboardEvent;
 			if (ke.key === 'Tab' || ke.key.startsWith('Arrow')) this.hadKeyboard = true;
 			if (ke.key === 'Escape' && this.activeAnchor) {
-				ke.stopPropagation();
+				const visible = this.host.tipElement !== null;
 				this.hide();
+				if (visible) ke.stopPropagation();
 			}
 		};
 

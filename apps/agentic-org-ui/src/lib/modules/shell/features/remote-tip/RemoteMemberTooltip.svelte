@@ -61,10 +61,15 @@
 		}
 	});
 
+	export function noteRouteChange(): void {
+		controller.noteRouteChange();
+	}
+
 	const card = $derived.by((): RemoteMemberCardData | undefined => {
 		if (previewCard) return previewCard;
 		const memberId = activeMemberId;
-		if (!memberId || !activeAnchor || routeKey !== openedRouteKey) return undefined;
+		if (!memberId || !activeAnchor || !activeAnchor.isConnected || routeKey !== openedRouteKey)
+			return undefined;
 		const externalSessions = resolveExternalSessions(
 			memberPresence.externalSessions(organizationId),
 			memberPresence.ready(organizationId),
@@ -99,6 +104,11 @@
 		return () => {
 			if (tipEl === node) tipEl = null;
 			if (anchor) clearRemoteTipAria(anchor);
+			if (anchor && controller.activeAnchor === anchor && !card) {
+				queueMicrotask(() => {
+					if (controller.activeAnchor === anchor && !card) controller.hide();
+				});
+			}
 		};
 	}
 

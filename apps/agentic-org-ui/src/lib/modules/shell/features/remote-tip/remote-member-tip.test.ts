@@ -7,6 +7,7 @@ import {
 	computeTooltipPosition,
 	formatLeaseDetail
 } from './remote-member-tip';
+import { attachRemoteTipBootstrap } from './remote-tip-bootstrap';
 import {
 	REMOTE_TIP_DELAY_MS,
 	REMOTE_TIP_ID,
@@ -182,11 +183,14 @@ describe('RemoteTipController a11y, hover, keyboard focus, and Escape dismiss', 
 		isConnected = true;
 		dataset: Record<string, string | undefined>;
 		attrs = new Map<string, string>();
-		constructor(memberId: string) {
+		constructor(memberId: string, attrs?: Record<string, string>) {
 			this.dataset = { remoteTip: memberId };
+			if (attrs) {
+				for (const [k, v] of Object.entries(attrs)) this.attrs.set(k, v);
+			}
 		}
 		closest(sel: string) {
-			return sel === '[data-remote-tip]' ? this : null;
+			return sel === '[data-remote-tip]' && this.dataset.remoteTip ? this : null;
 		}
 		contains(node: unknown) {
 			return node === this;
@@ -237,17 +241,24 @@ describe('RemoteTipController a11y, hover, keyboard focus, and Escape dismiss', 
 		for (const fn of docListeners.get(type) ?? []) fn(event as unknown as Event);
 	};
 
+	const makeMockTip = () => ({ contains: () => false }) as unknown as HTMLElement;
+
 	it('opens on keyboard Tab + focusin, binds aria-describedby, and dismisses on Escape with stopPropagation', () => {
 		const trigger = new FakeTrigger('ada');
 		let shownId: string | null = null;
+		let tipEl: HTMLElement | null = null;
 		const ctrl = new RemoteTipController({
-			tipElement: null,
+			get tipElement() {
+				return tipEl;
+			},
 			onShow: (anchor, id) => {
 				shownId = id;
+				tipEl = makeMockTip();
 				setRemoteTipAria(anchor);
 			},
 			onHide: () => {
 				shownId = null;
+				tipEl = null;
 			}
 		});
 		const detach = ctrl.attach();
@@ -269,14 +280,19 @@ describe('RemoteTipController a11y, hover, keyboard focus, and Escape dismiss', 
 	it('opens after hover delay and hides after pointerout delay', () => {
 		const trigger = new FakeTrigger('ada');
 		let shownId: string | null = null;
+		let tipEl: HTMLElement | null = null;
 		const ctrl = new RemoteTipController({
-			tipElement: null,
+			get tipElement() {
+				return tipEl;
+			},
 			onShow: (anchor, id) => {
 				shownId = id;
+				tipEl = makeMockTip();
 				setRemoteTipAria(anchor);
 			},
 			onHide: () => {
 				shownId = null;
+				tipEl = null;
 			}
 		});
 		const detach = ctrl.attach();
@@ -295,5 +311,166 @@ describe('RemoteTipController a11y, hover, keyboard focus, and Escape dismiss', 
 
 		clearRemoteTipAria(trigger as unknown as HTMLElement);
 		detach();
+	});
+
+	it('clears state on SPA route change without swallowing Escape or resurfacing a ghost tooltip', () => {
+		const trigger = new FakeTrigger('ada');
+		let shownId: string | null = null;
+		let tipEl: HTMLElement | null = null;
+		const ctrl = new RemoteTipController({
+			get tipElement() {
+				return tipEl;
+			},
+			onShow: (anchor, id) => {
+				shownId = id;
+				tipEl = makeMockTip();
+				setRemoteTipAria(anchor);
+			},
+			onHide: () => {
+				shownId = null;
+				tipEl = null;
+			}
+		});
+		const detach = ctrl.attach();
+
+		fireDoc('keydown', { key: 'Tab', stopPropagation: vi.fn() });
+		fireDoc('focusin', { target: trigger });
+		expect(shownId).toBe('ada');
+		expect(ctrl.activeAnchor).toBe(trigger);
+
+		// Simulate SvelteKit SPA navigation (afterNavigate -> noteRouteChange).
+		ctrl.noteRouteChange();
+		expect(shownId).toBeNull();
+		expect(ctrl.activeAnchor).toBeNull();
+		expect(ctrl.activeMemberId).toBeNull();
+		expect(ctrl.hadKeyboard).toBe(false);
+		expect(trigger.getAttribute('aria-describedby')).toBeNull();
+
+		// Escape on the new route must NOT be swallowed.
+		const stopPropagation = vi.fn();
+		fireDoc('keydown', { key: 'Escape', stopPropagation });
+		expect(stopPropagation).not.toHaveBeenCalled();
+
+		// Navigating back without new keyboard/hover interaction does not resurface the tooltip.
+		fireDoc('focusin', { target: trigger });
+		expect(shownId).toBeNull();
+
+		detach();
+	});
+
+	it('clears stale controller state after live SSE revocation removes data-remote-tip and never swallows Escape when unmounted', () => {
+		const trigger = new FakeTrigger('ada');
+		let shownId: string | null = null;
+		let tipEl: HTMLElement | null = null;
+		const ctrl = new RemoteTipController({
+			get tipElement() {
+				return tipEl;
+			},
+			onShow: (anchor, id) => {
+				shownId = id;
+				tipEl = makeMockTip();
+				setRemoteTipAria(anchor);
+			},
+			onHide: () => {
+				shownId = null;
+				tipEl = null;
+			}
+		});
+		const detach = ctrl.attach();
+
+		// Open via hover.
+		fireDoc('pointerover', { target: trigger });
+		vi.advanceTimersByTime(REMOTE_TIP_DELAY_MS);
+		expect(shownId).toBe('ada');
+
+		// Simulate live SSE revocation: data-remote-tip removed and tooltip unmounted (tipElement === null).
+		delete trigger.dataset.remoteTip;
+		tipEl = null;
+
+		// Pressing Escape while tooltip is unmounted clears stale state without swallowing Escape.
+		const stopPropagation = vi.fn();
+		fireDoc('keydown', { key: 'Escape', stopPropagation });
+		expect(stopPropagation).not.toHaveBeenCalled();
+		expect(ctrl.activeAnchor).toBeNull();
+		expect(ctrl.activeMemberId).toBeNull();
+		expect(shownId).toBeNull();
+
+		// Re-grant and open again, then revoke and leave via pointerout without pressing Escape.
+		trigger.dataset.remoteTip = 'ada';
+		fireDoc('pointerover', { target: trigger });
+		vi.advanceTimersByTime(REMOTE_TIP_DELAY_MS);
+		expect(shownId).toBe('ada');
+
+		delete trigger.dataset.remoteTip;
+		fireDoc('pointerout', { target: trigger, relatedTarget: null });
+		vi.advanceTimersByTime(REMOTE_TIP_DELAY_MS);
+		expect(ctrl.activeAnchor).toBeNull();
+		expect(shownId).toBeNull();
+
+		// Re-open via keyboard, revoke (removing data-remote-tip), and blur via focusout.
+		trigger.dataset.remoteTip = 'ada';
+		fireDoc('keydown', { key: 'Tab', stopPropagation: vi.fn() });
+		fireDoc('focusin', { target: trigger });
+		expect(shownId).toBe('ada');
+
+		delete trigger.dataset.remoteTip;
+		fireDoc('focusout', { target: trigger, relatedTarget: null });
+		expect(ctrl.activeAnchor).toBeNull();
+		expect(shownId).toBeNull();
+
+		detach();
+	});
+
+	it('ignores programmatic focusin on tabindex="-1" headings while still allowing hover', () => {
+		const heading = new FakeTrigger('ada', { tabindex: '-1' });
+		let shownId: string | null = null;
+		const ctrl = new RemoteTipController({
+			tipElement: null,
+			onShow: (_anchor, id) => {
+				shownId = id;
+			},
+			onHide: () => {
+				shownId = null;
+			}
+		});
+		const detach = ctrl.attach();
+
+		// Simulate keyboard navigation opening a panel/page whose heading receives programmatic .focus().
+		fireDoc('keydown', { key: 'Tab', stopPropagation: vi.fn() });
+		fireDoc('focusin', { target: heading });
+		expect(shownId).toBeNull();
+		expect(ctrl.activeAnchor).toBeNull();
+
+		// Hovering that same heading still opens the tooltip after the hover delay.
+		fireDoc('pointerover', { target: heading });
+		vi.advanceTimersByTime(REMOTE_TIP_DELAY_MS);
+		expect(shownId).toBe('ada');
+
+		detach();
+	});
+
+	it('bootstrap ignores programmatic focusin on tabindex="-1" headings and resets keyboard state on route change', () => {
+		const heading = new FakeTrigger('ada', { tabindex: '-1' });
+		const link = new FakeTrigger('ada');
+		const onActivate = vi.fn();
+		const bootstrap = attachRemoteTipBootstrap(onActivate);
+
+		fireDoc('keydown', { key: 'Tab' });
+		fireDoc('focusin', { target: heading });
+		expect(onActivate).not.toHaveBeenCalled();
+
+		bootstrap.resetKeyboard();
+		fireDoc('focusin', { target: link });
+		expect(onActivate).not.toHaveBeenCalled();
+
+		// Hover on the heading still activates the bootstrap lazily.
+		fireDoc('pointerover', { target: heading });
+		expect(onActivate).toHaveBeenCalledWith({
+			anchor: heading,
+			memberId: 'ada',
+			mode: 'pointer'
+		});
+
+		bootstrap.dispose();
 	});
 });

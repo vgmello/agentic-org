@@ -120,12 +120,12 @@
 				class="col-start-1 row-start-1 mr-3 size-7 max-[639px]:size-11 @max-[24rem]:hidden"
 			></span>
 		{/if}
-		<Avatar
-			name={e.name}
-			size="md"
-			{remote}
-			class="col-start-2 row-span-2 row-start-1 mr-3 -mt-1.5 @max-[24rem]:hidden"
-		/>
+		<span
+			class="col-start-2 row-span-2 row-start-1 mr-3 -mt-1.5 inline-flex shrink-0 self-start @max-[24rem]:hidden"
+			data-remote-tip={remote ? e.id : undefined}
+		>
+			<Avatar name={e.name} size="md" {remote} />
+		</span>
 		<div
 			class="col-start-3 row-start-1 min-w-0 @max-[16rem]:col-span-full @max-[16rem]:col-start-1 @max-[16rem]:row-start-2"
 		>
