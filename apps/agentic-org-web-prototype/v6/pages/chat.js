@@ -548,6 +548,11 @@ function headerLead(ch) {
   }
   return ch.kind === "a2a" ? `<span class="chat-pair" aria-hidden="true">${ch.pair.map((k) => av(k, 24)).join("")}</span>` : "";
 }
+function chatSurfaceButton() {
+  const isLight = S.chatSurface === "light";
+  const label = isLight ? "Chat background: Light mode (switch to match theme)" : "Switch Chat background to Light mode";
+  return `<button class="btn ghost icon chat-surface-btn" type="button" data-act="chat-surface" aria-pressed="${isLight}" aria-label="${label}" title="${label}">${ic(isLight ? "moon" : "sun", "ic16")}</button>`;
+}
 function headerActions(id, title, meta = "", menu = "") {
   const open = local.search?.id === id;
   return `<div class="ph-actions chat-actions">
@@ -555,6 +560,7 @@ function headerActions(id, title, meta = "", menu = "") {
       ${filesButton(local.files, title)}
       <button class="btn ghost sm chat-details-btn" type="button" data-act="chat-details" aria-expanded="${local.details}" aria-controls="chat-details" title="Details">${ic("info", "ic16")}<span class="chat-details-word">Details</span></button>
       <button class="btn ghost icon chat-search" type="button" data-act="chat-search" aria-expanded="${open}" aria-controls="chat-search-row" aria-label="Search in ${esc(title)}" title="Search in ${esc(title)} (/)" aria-keyshortcuts="/">${ic("search", "ic20")}</button>
+      ${chatSurfaceButton()}
       ${menu}
     </div>`;
 }
@@ -698,7 +704,8 @@ function takeThread(id) {
 }
 function chatFrame(id, cls, header, main, side = "") {
   const overlay = listIsOverlay(), listOpen = overlay && S.chatList === id;
-  return `<div class="${["chat", ...cls, overlay ? "list-overlay" : "", listOpen ? "list-open" : ""].filter(Boolean).join(" ")}" data-ch="${esc(id)}"${panelWidthStyle()}>
+  const surface = S.chatSurface === "light" ? "light" : "auto";
+  return `<div class="${["chat", ...cls, overlay ? "list-overlay" : "", listOpen ? "list-open" : ""].filter(Boolean).join(" ")}" data-ch="${esc(id)}" data-chat-surface="${surface}"${panelWidthStyle()}>
     ${header}
     ${chatListHtml(id, listOpen)}
     <div class="chat-scrim" data-act="chat-list" data-id="${id}" data-scrim aria-hidden="true"></div>
@@ -710,7 +717,8 @@ function pageChatView(kind) {
   if (S.chatList && S.chatList !== kind) S.chatList = null;
   const view = CHAT_VIEWS[kind];
   const header = `<header class="ph chhead">${listButton(kind)}
-    <div class="ph-t chat-title"><div class="chat-heading">${titleLine(view.title, view.about)}</div></div></header>`;
+    <div class="ph-t chat-title"><div class="chat-heading">${titleLine(view.title, view.about)}</div></div>
+    <div class="ph-actions chat-actions">${chatSurfaceButton()}</div></header>`;
   return chatFrame(kind, [], header, chatViewHtml(kind));
 }
 function pageChat(id) {

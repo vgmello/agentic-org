@@ -21,6 +21,16 @@ const THEME_STORE = "agentic-org.v6.theme";
 const COZY_CONTRAST_STORE = "agentic-org.v6.cozyContrast";
 S.cozyContrast = false;
 try { S.cozyContrast = localStorage.getItem(COZY_CONTRAST_STORE) === "1"; } catch (e) {}
+const CHAT_SURFACE_STORE = "agentic-org.v6.chatSurface";
+const CHAT_SURFACE_OPTIONS = [["auto", "Match theme"], ["light", "Light"]];
+S.chatSurface = "auto";
+try {
+  const savedChatSurface = localStorage.getItem(CHAT_SURFACE_STORE);
+  if (savedChatSurface === "light" || savedChatSurface === "auto") S.chatSurface = savedChatSurface;
+} catch (e) {}
+function saveChatSurface() {
+  try { localStorage.setItem(CHAT_SURFACE_STORE, S.chatSurface === "light" ? "light" : "auto"); } catch (e) {}
+}
 const THEME_OPTIONS = [
   ["ocean", "Ocean"], ["classic", "Classic"], ["report", "Report"],
   ["report-dark", "Report Night"], ["graphite", "Graphite"], ["cozy", "Cozy Glass"]
@@ -212,6 +222,8 @@ export {
   ASSEMBLY_DIVIDERS_STORE,
   CHAT_SEND_SHORTCUTS,
   CHAT_SEND_STORE,
+  CHAT_SURFACE_OPTIONS,
+  CHAT_SURFACE_STORE,
   COZY_CONTRAST_STORE,
   FONT_OPTIONS,
   INBOX_DIVIDERS_STORE,
@@ -232,6 +244,7 @@ export {
   inTextField,
   overlayOpen,
   qs,
+  saveChatSurface,
   setOrgName,
   showOrgName,
   sidebarHasOpenMenu,

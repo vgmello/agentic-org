@@ -1,7 +1,7 @@
 import { M, officeName } from "../data.js";
 import { agentSetupFields } from "./teams.js";
 import { searchResults } from "../shell/cmdk.js";
-import { ARCHIVE_DAY_OPTIONS, CHAT_SEND_SHORTCUTS, FONT_OPTIONS, S, THEME_OPTIONS, getOrgName } from "../state.js";
+import { ARCHIVE_DAY_OPTIONS, CHAT_SEND_SHORTCUTS, CHAT_SURFACE_OPTIONS, FONT_OPTIONS, S, THEME_OPTIONS, getOrgName } from "../state.js";
 import { agentSelection, availableModels, findRuntime } from "../model-setup-data.js";
 import { agentSetupTabs, modelSetupPage } from "./model-setup.js";
 import { SEP, av, crumbs, empty, esc, hdr, ic, pill, plural, presPill, seg } from "../ui.js";
@@ -83,6 +83,10 @@ function pagePreferences() {
       <div class="pref theme-contrast">
         <div><label class="lbl" for="pref-font-select">Typography</label><p class="muted help">Choose the typeface used across headings and body text.</p></div>
         <select class="field" id="pref-font-select" data-font-select>${fontOpts}</select>
+      </div>
+      <div class="pref theme-contrast">
+        <div><p class="lbl" id="chat-surface-label">Chat background</p><p class="muted help">Keep Chat in crisp Light mode even when using a dark app theme.</p></div>
+        <div class="seg" role="group" aria-labelledby="chat-surface-label">${CHAT_SURFACE_OPTIONS.map(([v, lbl]) => `<button type="button" style="white-space:nowrap" data-act="set" data-k="chatSurface" data-v="${v}" aria-pressed="${S.chatSurface === v}">${esc(lbl)}</button>`).join("")}</div>
       </div>
       ${S.theme === "cozy" ? `<div class="pref theme-contrast">
         <div><p class="lbl" id="cozy-contrast-label">AA Contrast</p><p class="muted help" id="cozy-contrast-help">Makes glass surfaces more opaque and text easier to read.</p></div>
