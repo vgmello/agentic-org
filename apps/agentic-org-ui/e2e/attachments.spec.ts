@@ -436,3 +436,189 @@ test(
 		expect(pageErrors).toEqual([]);
 	}
 );
+
+test('T-A771: Chat and ThreadPanel file attachments render as taller clickable cards across dark/light themes and narrow viewports', async ({
+	page
+}) => {
+	const captureDir = process.env.CAPTURE_T_A771_SHOTS_DIR;
+	const pageErrors: string[] = [];
+	page.on('pageerror', (err) => pageErrors.push(err.message));
+
+	await page.setViewportSize({ width: 1440, height: 900 });
+	await openChat(page);
+
+	const mainComposer = page.getByTestId('composer').first();
+	const mainAttach = page.getByLabel('Attach files').first();
+	const mainSend = page.getByRole('button', { name: /^Send/ }).first();
+
+	// 1. Single CSV attachment (~111 KB, matching owner report) in main Chat stream.
+	await mainAttach.setInputFiles({
+		name: 'backlog-office-audit.csv',
+		mimeType: 'text/csv',
+		buffer: Buffer.from('id,title,status\n' + 'T-1,Audit row,done\n'.repeat(6300), 'utf8')
+	});
+	await expect(page.getByTestId('staged-attachment')).toHaveAttribute('data-status', 'ready');
+	await mainComposer.fill('Backlog audit export attached for review.');
+	await mainSend.click();
+
+	const singleMsg = page
+		.getByTestId('message')
+		.filter({ hasText: 'Backlog audit export attached for review.' });
+	const singleCard = singleMsg.getByTestId('download-attachment');
+	await expect(singleCard).toBeVisible();
+	await expect(singleCard).toContainText('backlog-office-audit.csv');
+	await expect(singleCard).toContainText('CSV');
+	const singleBox = await singleCard.boundingBox();
+	expect(singleBox).not.toBeNull();
+	expect(singleBox!.height).toBeGreaterThanOrEqual(120);
+	expect(singleBox!.width).toBeGreaterThanOrEqual(180);
+
+	// Full-card click triggers download cleanly with no error alert.
+	await singleCard.click();
+	await expect(singleMsg.getByRole('alert')).toHaveCount(0);
+
+	// 2. Multi-file attachment message in main Chat stream (CSV, PDF, JSON, MD).
+	await mainAttach.setInputFiles([
+		{
+			name: 'q4-budget-forecast.csv',
+			mimeType: 'text/csv',
+			buffer: Buffer.from('quarter,amount\nQ4,42000\n', 'utf8')
+		},
+		{
+			name: 'architecture-spec-v2.pdf',
+			mimeType: 'application/pdf',
+			buffer: SAMPLE_PDF
+		},
+		{
+			name: 'release-manifest.json',
+			mimeType: 'application/json',
+			buffer: Buffer.from(JSON.stringify({ version: '1.2.0', status: 'ready' }, null, 2), 'utf8')
+		},
+		{
+			name: 'migration-runbook-very-long-filename-check.md',
+			mimeType: 'text/markdown',
+			buffer: Buffer.from('# Migration runbook\n\nStep 1: verify cards.\n', 'utf8')
+		}
+	]);
+	const stagedMulti = page.getByTestId('staged-attachment');
+	await expect(stagedMulti).toHaveCount(4);
+	for (let i = 0; i < 4; i++) {
+		await expect(stagedMulti.nth(i)).toHaveAttribute('data-status', 'ready');
+	}
+	await mainComposer.fill('Release bundle with four file types.');
+	await mainSend.click();
+
+	const multiMsg = page
+		.getByTestId('message')
+		.filter({ hasText: 'Release bundle with four file types.' });
+	const multiCards = multiMsg.getByTestId('download-attachment');
+	await expect(multiCards).toHaveCount(4);
+	for (let i = 0; i < 4; i++) {
+		const box = await multiCards.nth(i).boundingBox();
+		expect(box).not.toBeNull();
+		expect(box!.height).toBeGreaterThanOrEqual(120);
+	}
+	await multiCards.last().scrollIntoViewIfNeeded();
+
+	if (captureDir) {
+		await page.screenshot({ path: `${captureDir}/t-a771-dark-ocean-chat-main.png` });
+	}
+
+	// 3. Open ThreadPanel and send a multi-file reply inside the thread panel.
+	await page.getByTestId('message-list').getByTestId('replies-link').first().click();
+	const threadPanel = page.getByTestId('thread-panel');
+	await expect(threadPanel).toBeVisible();
+
+	await threadPanel.getByLabel('Attach files').setInputFiles([
+		{
+			name: 'thread-audit-summary.csv',
+			mimeType: 'text/csv',
+			buffer: Buffer.from('metric,value\ncoverage,98\n', 'utf8')
+		},
+		{
+			name: 'thread-review-notes.pdf',
+			mimeType: 'application/pdf',
+			buffer: SAMPLE_PDF
+		}
+	]);
+	const threadStaged = threadPanel.getByTestId('staged-attachment');
+	await expect(threadStaged).toHaveCount(2);
+	await expect(threadStaged.nth(0)).toHaveAttribute('data-status', 'ready');
+	await expect(threadStaged.nth(1)).toHaveAttribute('data-status', 'ready');
+	await threadPanel.getByTestId('composer').fill('Uploaded thread artifacts.');
+	await threadPanel.getByRole('button', { name: /^Send/ }).click();
+
+	const threadCards = threadPanel.getByTestId('download-attachment');
+	await expect(threadCards).toHaveCount(2);
+	await threadCards.last().scrollIntoViewIfNeeded();
+	await multiCards.last().scrollIntoViewIfNeeded();
+	for (let i = 0; i < 2; i++) {
+		const box = await threadCards.nth(i).boundingBox();
+		expect(box).not.toBeNull();
+		expect(box!.height).toBeGreaterThanOrEqual(120);
+	}
+	const threadOverflow = await threadPanel.evaluate((el) => el.scrollWidth > el.clientWidth + 1);
+	expect(threadOverflow).toBe(false);
+
+	// Axe WCAG 2.1 AA scan in default dark (ocean) theme.
+	const darkAxe = await new AxeBuilder({ page })
+		.include('[data-testid="document-attachment-chip"]')
+		.withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'])
+		.analyze();
+	expect(darkAxe.violations).toEqual([]);
+
+	if (captureDir) {
+		await page.screenshot({ path: `${captureDir}/t-a771-dark-ocean-chat-thread.png` });
+	}
+
+	// 4. Switch to Light theme (Report) via command palette and re-verify Axe WCAG 2.1 AA contrast.
+	await page.keyboard.press('ControlOrMeta+k');
+	const palette = page.locator('.exec-cmdk-dialog');
+	await expect(palette).toBeVisible();
+	await palette.getByRole('combobox').fill('Theme: Report');
+	const reportOption = palette
+		.getByRole('option')
+		.filter({ has: page.locator('span', { hasText: /^Theme: Report$/ }) })
+		.first();
+	await expect(reportOption).toBeVisible();
+	await reportOption.click();
+	await expect(palette).toBeHidden();
+	await expect(page.locator('html')).toHaveAttribute('data-ui-theme', 'report');
+
+	const lightAxe = await new AxeBuilder({ page })
+		.include('[data-testid="document-attachment-chip"]')
+		.withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'])
+		.analyze();
+	expect(lightAxe.violations).toEqual([]);
+
+	if (captureDir) {
+		await page.screenshot({ path: `${captureDir}/t-a771-light-report-chat-thread.png` });
+	}
+
+	// 5. Switch back to dark (Ocean) and test narrow mobile viewport (390px) for clean wrapping & zero overflow.
+	await page.keyboard.press('ControlOrMeta+k');
+	await expect(palette).toBeVisible();
+	await palette.getByRole('combobox').fill('Theme: Ocean');
+	const oceanOption = palette
+		.getByRole('option')
+		.filter({ has: page.locator('span', { hasText: /^Theme: Ocean$/ }) })
+		.first();
+	await expect(oceanOption).toBeVisible();
+	await oceanOption.click();
+	await expect(palette).toBeHidden();
+	await threadPanel.getByRole('button', { name: 'Close thread' }).click();
+	await expect(threadPanel).toBeHidden();
+
+	await page.setViewportSize({ width: 390, height: 844 });
+	await multiCards.last().scrollIntoViewIfNeeded();
+	const narrowOverflow = await page.evaluate(
+		() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1
+	);
+	expect(narrowOverflow).toBe(false);
+
+	if (captureDir) {
+		await page.screenshot({ path: `${captureDir}/t-a771-narrow-mobile-chat.png` });
+	}
+
+	expect(pageErrors).toEqual([]);
+});

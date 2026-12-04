@@ -3,6 +3,8 @@
 	import type { MicroIconName } from '$lib/components/heroicons';
 	import Logo from '$lib/components/Logo.svelte';
 	import AttachmentGallery from '$lib/components/attachments/AttachmentGallery.svelte';
+	import { mimeBadgeLabel } from '$lib/components/attachments/model';
+	import FileText from '@lucide/svelte/icons/file-text';
 	import MessageSquareReply from '@lucide/svelte/icons/message-square-reply';
 	import { Button, buttonVariants } from '$lib/components/ui/button';
 	import { ModalTooltip } from '$lib/components/ui/tooltip';
@@ -256,13 +258,27 @@
 				{#if !card && !delivery && message.attachment_meta?.length}
 					<AttachmentGallery attachments={message.attachment_meta} />
 				{:else if !card && message.attachments?.length}
-					<ul class="mt-1 flex flex-wrap gap-1.5" aria-label="Attachments">
+					<ul class="mt-2 flex flex-wrap gap-2.5" aria-label="Attachments">
 						{#each message.attachments as a, i (message.attachment_meta?.[i]?.id ?? `${a}-${i}`)}<li
-								class="inline-flex max-w-full items-start gap-x-1 rounded bg-surface-overlay px-2 py-0.5 text-xs/5 text-fg-body"
+								class="flex min-h-28 w-full max-w-[min(13.5rem,100%)] flex-col justify-between gap-3 rounded-xl border border-line bg-surface-raised p-3.5 text-fg-body sm:w-[min(13rem,100%)]"
 							>
-								<HeroIcon class="mt-0.5" variant="micro" name="paper-clip" /><span
-									class="min-w-0 [overflow-wrap:anywhere]">{a}</span
+								<span
+									class="inline-flex size-11 shrink-0 items-center justify-center rounded-lg bg-surface-overlay text-fg-secondary ring-1 ring-inset ring-line-subtle"
+									aria-hidden="true"
 								>
+									<FileText class="size-6" />
+								</span>
+								<span class="flex min-w-0 flex-col gap-1.5">
+									<span
+										class="line-clamp-2 text-sm/5 font-semibold text-fg [overflow-wrap:anywhere]"
+										title={a}>{a}</span
+									>
+									<span
+										class="w-fit rounded bg-surface-overlay px-1.5 py-0.5 font-mono text-[11px]/4 font-medium text-fg-secondary"
+									>
+										{mimeBadgeLabel('', a)}
+									</span>
+								</span>
 							</li>{/each}
 					</ul>
 				{/if}

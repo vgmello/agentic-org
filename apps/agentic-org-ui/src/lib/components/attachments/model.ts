@@ -74,6 +74,48 @@ export function mimeBadgeLabel(mimeType: string, filename?: string): string {
 	}
 }
 
+export type FileCardIconKind = 'spreadsheet' | 'document' | 'code' | 'archive' | 'file';
+export type FileCardTone = 'positive' | 'danger' | 'brand' | 'warning' | 'neutral';
+
+export function fileCardAppearance(
+	mimeType: string,
+	filename?: string
+): { icon: FileCardIconKind; tone: FileCardTone } {
+	const badge = mimeBadgeLabel(mimeType, filename);
+	switch (badge) {
+		case 'CSV':
+		case 'XLSX':
+		case 'XLS':
+		case 'TSV':
+			return { icon: 'spreadsheet', tone: 'positive' };
+		case 'PDF':
+			return { icon: 'document', tone: 'danger' };
+		case 'DOCX':
+		case 'DOC':
+		case 'MD':
+		case 'TXT':
+		case 'LOG':
+		case 'RTF':
+			return { icon: 'document', tone: 'neutral' };
+		case 'JSON':
+		case 'YAML':
+		case 'YML':
+		case 'TOML':
+		case 'XML':
+		case 'DIFF':
+		case 'PATCH':
+			return { icon: 'code', tone: 'brand' };
+		case 'ZIP':
+		case 'GZ':
+		case 'TGZ':
+		case 'TAR':
+		case '7Z':
+			return { icon: 'archive', tone: 'warning' };
+		default:
+			return { icon: 'file', tone: 'brand' };
+	}
+}
+
 export function artifactStatusLabel(status: ArtifactStatus): string {
 	switch (status) {
 		case 'draft':
