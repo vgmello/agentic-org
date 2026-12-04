@@ -725,3 +725,131 @@ fn task333_94_bwrap_pruning_collapses_strict_descendants_of_real_denied_dirs() {
     assert!(fs_arg.contains(&format!("\"{}\"=\"read\"", ro_dir.display())));
     assert!(!fs_arg.contains("sub/hooks"));
 }
+
+#[test]
+fn task333_95_codex_unix_socket_network_flag_and_privileged_runtime_socket_masks() {
+    let fx = CodexBwrapFixture::new();
+    let codex = org_agent_runtime_codex::CodexRuntime::new();
+    let sock = SpecPath::try_from("/office/run/o/own/s.sock").unwrap();
+
+    // 1. With an allowed office socket, Codex enables `dangerously_allow_all_unix_sockets=true`
+    //    iff the target lacks per-path AF_UNIX filtering (Linux), and keeps macOS unchanged.
+    let mut with_sock = fx.spec(
+        "codex",
+        true,
+        PermissionMode::AcceptEdits,
+        vec![cap_any(ToolCapability::Shell)],
+        Vec::new(),
+    );
+    with_sock.sandbox.allowed_unix_sockets = vec![sock.clone()];
+    let (launch_with, _) = codex.plan_session(&with_sock, &fx.codex_ctx()).unwrap();
+    let net_with = launch_with
+        .args
+        .iter()
+        .find(|a| a.starts_with("permissions.office.network="))
+        .expect("network profile arg");
+    assert!(net_with.contains("unix_sockets={\"/office/run/o/own/s.sock\"=\"allow\"}"));
+    assert_eq!(
+        net_with.contains("dangerously_allow_all_unix_sockets=true"),
+        !org_platform::confinement::unix_socket_path_filter_supported(),
+        "{net_with}"
+    );
+
+    // 2. Without any allowed_unix_sockets, `dangerously_allow_all_unix_sockets` is NEVER set.
+    let mut no_sock = fx.spec(
+        "codex",
+        true,
+        PermissionMode::AcceptEdits,
+        vec![cap_any(ToolCapability::Shell)],
+        Vec::new(),
+    );
+    no_sock.sandbox.allowed_unix_sockets.clear();
+    let (launch_none, _) = codex.plan_session(&no_sock, &fx.codex_ctx()).unwrap();
+    let net_none = launch_none
+        .args
+        .iter()
+        .find(|a| a.starts_with("permissions.office.network="))
+        .expect("network profile arg");
+    assert!(!net_none.contains("dangerously_allow_all_unix_sockets"));
+
+    // 3. `SessionManager` denies sibling office sockets under `<run>/o/<other>` (keeping own
+    //    socket reachable) and `/run/user/<effective_uid>` privileged sockets even without
+    //    relying on `XDG_RUNTIME_DIR`.
+    let run_dir = tempfile::tempdir().unwrap();
+    let own_dir = run_dir.path().join("o/3f02b2013fa2");
+    let other_dir = run_dir.path().join("o/4f02b2013fa3");
+    let outside_dir = run_dir.path().join("outside-sibling");
+    fs::create_dir_all(&own_dir).unwrap();
+    fs::create_dir_all(&other_dir).unwrap();
+    fs::create_dir_all(&outside_dir).unwrap();
+    // Leaf symlinks inside `<run>/o/` must never be followed into own socket dir or `/`, while
+    // a symlink pointing to an unrelated sibling is masked at its unresolved link path only.
+    let link_to_own = run_dir.path().join("o/aaaa1111aaaa");
+    let link_to_root = run_dir.path().join("o/bbbb2222bbbb");
+    let link_to_outside = run_dir.path().join("o/cccc3333cccc");
+    org_platform::fs::create_symlink(&own_dir, &link_to_own).unwrap();
+    org_platform::fs::create_symlink(std::path::Path::new("/"), &link_to_root).unwrap();
+    org_platform::fs::create_symlink(&outside_dir, &link_to_outside).unwrap();
+    let own_sock = own_dir.join("s.sock");
+    let office = Arc::new(Office::for_test(TestOffice::default()));
+    let cfg = SessionManagerConfig::with_runtimes(own_sock.clone(), RuntimeRegistry::production());
+    let mgr = SessionManager::new(office, cfg);
+    let denies = mgr.denied_office_globs_for(None);
+    let deny_strs: Vec<&str> = denies.iter().map(PathPattern::as_str).collect();
+    let other_canon = other_dir.canonicalize().unwrap();
+    let own_canon = own_dir.canonicalize().unwrap();
+    let outside_canon = outside_dir.canonicalize().unwrap();
+    let link_outside_expected = run_dir
+        .path()
+        .join("o")
+        .canonicalize()
+        .unwrap()
+        .join("cccc3333cccc");
+    assert!(
+        deny_strs
+            .iter()
+            .any(|p| p.starts_with(&other_canon.display().to_string())),
+        "sibling office socket dir must be denied: {deny_strs:?}"
+    );
+    assert!(
+        !deny_strs
+            .iter()
+            .any(|p| p.starts_with(&own_canon.display().to_string())),
+        "own office socket dir must remain reachable even with symlink pointing to it: {deny_strs:?}"
+    );
+    assert!(
+        !deny_strs.contains(&"/"),
+        "symlink targeting `/` inside `<run>/o/` must never emit `/` deny: {deny_strs:?}"
+    );
+    assert!(
+        deny_strs.contains(&link_outside_expected.to_str().unwrap()),
+        "outside symlink in `<run>/o/` must be masked at unresolved link path: {deny_strs:?}"
+    );
+    assert!(
+        !deny_strs
+            .iter()
+            .any(|p| p.starts_with(&outside_canon.display().to_string())),
+        "outside symlink in `<run>/o/` must not be dereferenced into target: {deny_strs:?}"
+    );
+    if let Ok(uid) = org_platform::fs::effective_uid() {
+        for expected in [
+            format!("/run/user/{uid}/bus"),
+            format!("/run/user/{uid}/openssh_agent"),
+            format!("/run/user/{uid}/systemd/**"),
+            format!("/run/user/{uid}/gnupg/**"),
+            format!("/run/user/{uid}/dbus-1/**"),
+        ] {
+            assert!(
+                deny_strs.contains(&expected.as_str()),
+                "missing privileged user-runtime socket deny `{expected}`: {deny_strs:?}"
+            );
+        }
+        let user_root = format!("/run/user/{uid}");
+        let user_root_glob = format!("/run/user/{uid}/**");
+        assert!(
+            !deny_strs.contains(&user_root.as_str())
+                && !deny_strs.contains(&user_root_glob.as_str()),
+            "must never blanket-deny `/run/user/{uid}` itself: {deny_strs:?}"
+        );
+    }
+}

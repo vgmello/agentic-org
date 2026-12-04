@@ -631,6 +631,8 @@ fn append_permissions_profile_overrides(
         })
         .collect();
 
+    let allow_all_unix =
+        !sock_pairs.is_empty() && !org_platform::confinement::unix_socket_path_filter_supported();
     args.push("-c".to_owned());
     args.push("features.network_proxy=true".to_owned());
     args.push("-c".to_owned());
@@ -641,11 +643,32 @@ fn append_permissions_profile_overrides(
         fs_pairs.join(",")
     ));
     args.push("-c".to_owned());
-    args.push(format!(
-        "permissions.office.network={{enabled=true,unix_sockets={{{}}}}}",
-        sock_pairs.join(",")
-    ));
+    args.push(build_network_profile_arg(&sock_pairs, allow_all_unix));
     Ok(())
+}
+
+/// Formats `permissions.office.network` for Codex's named `office` profile.
+///
+/// On platforms whose kernel sandbox cannot filter outbound `AF_UNIX` connections by path
+/// (Linux seccomp filters `socket(AF_UNIX)` at syscall entry without reading `connect()` paths),
+/// Codex's `network_proxy` blocks `agent-os` with `EPERM` unless
+/// `dangerously_allow_all_unix_sockets=true` is set (exact parity with Claude's
+/// `allowAllUnixSockets: true`). Outbound TCP/UDP stays blocked by `--unshare-net`
+/// (`ENETUNREACH`), and privileged host/sibling Unix sockets stay masked in
+/// `permissions.office.filesystem`. Never enables `dangerously_allow_all_unix_sockets` when
+/// `sock_pairs` is empty.
+fn build_network_profile_arg(sock_pairs: &[String], allow_all_unix: bool) -> String {
+    if allow_all_unix && !sock_pairs.is_empty() {
+        format!(
+            "permissions.office.network={{enabled=true,dangerously_allow_all_unix_sockets=true,unix_sockets={{{}}}}}",
+            sock_pairs.join(",")
+        )
+    } else {
+        format!(
+            "permissions.office.network={{enabled=true,unix_sockets={{{}}}}}",
+            sock_pairs.join(",")
+        )
+    }
 }
 
 fn append_config_overrides(
@@ -733,4 +756,26 @@ fn secret_env_names() -> Vec<EnvName> {
         "CODEX_ACCESS_TOKEN",
         "OPENAI_ORG_ID",
     ])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::build_network_profile_arg;
+
+    #[test]
+    fn network_profile_emits_allow_all_unix_only_when_requested_with_non_empty_sockets() {
+        let socks = vec!["\"/run/o/a/s.sock\"=\"allow\"".to_owned()];
+        assert_eq!(
+            build_network_profile_arg(&socks, false),
+            "permissions.office.network={enabled=true,unix_sockets={\"/run/o/a/s.sock\"=\"allow\"}}"
+        );
+        assert_eq!(
+            build_network_profile_arg(&socks, true),
+            "permissions.office.network={enabled=true,dangerously_allow_all_unix_sockets=true,unix_sockets={\"/run/o/a/s.sock\"=\"allow\"}}"
+        );
+        assert_eq!(
+            build_network_profile_arg(&[], true),
+            "permissions.office.network={enabled=true,unix_sockets={}}"
+        );
+    }
 }
