@@ -18,7 +18,7 @@ use crate::organization::records::Employee;
 use crate::time;
 
 use super::questions::validate_ask_questions;
-use super::{decode_ask_answer_file, AskCard};
+use super::{decode_ask_answer_file, optional_trimmed_text, AskCard};
 
 pub(super) fn validate_ask_inputs(
     params: &ChatAskParams,
@@ -104,12 +104,6 @@ pub(super) fn build_ask_card(
         options: legacy_opts,
         default_option: legacy_default,
     }
-}
-
-pub(super) fn optional_trimmed_text(text: Option<&str>) -> Option<String> {
-    text.map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned)
 }
 
 pub(super) fn resolve_addressed_to(

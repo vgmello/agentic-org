@@ -311,15 +311,9 @@ macro_rules! sqlite_messaging_read {
                 let (db, scope) = self.msg_view()?;
                 all(
                     db,
-                    "SELECT m.id FROM messages m
-                     WHERE m.organization_id = ?1 AND m.origin_office_id = ?2 AND m.kind = 'request'
-                       AND COALESCE(json_extract(m.metadata_json, '$.card.required'), 0) = 0
-                       AND COALESCE(json_extract(m.metadata_json, '$.card.approval'), 0) = 0
-                       AND json_type(m.metadata_json, '$.card.default_at') = 'text'
-                       AND json_extract(m.metadata_json, '$.card.default_at') <= ?3
-                       AND NOT EXISTS(SELECT 1 FROM messaging_answers a
-                           WHERE a.organization_id = m.organization_id AND a.message_id = m.id
-                             AND a.answer_json IS NOT NULL)",
+                    "SELECT message_id FROM messaging_default_asks
+                     WHERE organization_id = ?1 AND origin_office_id = ?2 AND default_at <= ?3
+                     ORDER BY default_at, message_id LIMIT 128",
                     vec![text(scope), text(office_id.as_str()), text(now_utc)],
                     |row| row.get(0),
                 )

@@ -421,7 +421,12 @@ fn run_serve_loop(
             .spawn(move || {
                 while !stop_flag.load(Ordering::SeqCst) {
                     chat.sweep_default_asks();
-                    std::thread::sleep(std::time::Duration::from_secs(2));
+                    for _ in 0..8 {
+                        if stop_flag.load(Ordering::SeqCst) {
+                            break;
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(250));
+                    }
                 }
             })
             .ok()

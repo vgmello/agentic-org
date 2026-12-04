@@ -6,7 +6,7 @@ use org_proto::ask::{AskOption, AskQuestion, AskQuestionType, ASK_OPTIONS_MAX, A
 use org_proto::ErrorCode;
 use org_store::Refusal;
 
-use super::card::optional_trimmed_text;
+use super::optional_trimmed_text;
 use crate::messaging::features::refusal;
 
 fn validate_choice_options(q: &AskQuestion) -> Result<Vec<AskOption>, Refusal> {

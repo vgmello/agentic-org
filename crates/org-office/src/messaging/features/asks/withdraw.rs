@@ -13,7 +13,7 @@ use crate::messaging::records::{self, MessageRecord, ParticipantAnswerFile, SCHE
 use crate::organization::ports::OrganizationRead;
 
 use super::answer::mark_ask_recipients_done;
-use super::card::optional_trimmed_text;
+use super::optional_trimmed_text;
 use super::{decode_ask_answer_file, parse_ask_card, AskOutcomeEnvelope, WithdrawCommitted};
 
 fn authorize_withdraw_office(

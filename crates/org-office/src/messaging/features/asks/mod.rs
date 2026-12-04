@@ -104,3 +104,9 @@ pub fn inspect_ask_status(
         now_ms,
     ))
 }
+
+pub(super) fn optional_trimmed_text(text: Option<&str>) -> Option<String> {
+    text.map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+}

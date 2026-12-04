@@ -738,7 +738,7 @@ macro_rules! memory_messaging_read {
                                 !c.required && !c.approval && c.default_at.as_deref().is_some_and(|at| at <= now_utc)
                             })
                             && !t.answers.values().any(|a| a.message_id == m.id && a.answer.is_some())
-                    }).map(|(_, m)| m.id.clone()).collect()
+                    }).map(|(_, m)| m.id.clone()).take(128).collect()
                 })
             }
 

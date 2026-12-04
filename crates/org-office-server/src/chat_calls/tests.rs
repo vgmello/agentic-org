@@ -2556,6 +2556,31 @@ fn expired_default_reply_closes_ask_and_wakes_once() {
         Outcome::Result(_)
     ));
 
+    let withdrawn_id = uuidv7(0x51a);
+    params.id = withdrawn_id.clone();
+    params.questions[0].default_value = Some("no".into());
+    let request = Request::new::<org_proto::ask::ChatAsk>(305, &params).unwrap();
+    assert!(matches!(
+        fx.shared
+            .answer_for_test(&request, &fx.hr_id, false)
+            .outcome,
+        Outcome::Result(_)
+    ));
+    let withdraw = Request::new::<org_proto::ask::MsgWithdraw>(
+        306,
+        &org_proto::ask::MsgWithdrawParams {
+            ask_id: withdrawn_id.clone(),
+            reason: None,
+        },
+    )
+    .unwrap();
+    assert!(matches!(
+        fx.shared
+            .answer_for_test(&withdraw, &fx.hr_id, false)
+            .outcome,
+        Outcome::Result(_)
+    ));
+
     clock.advance(50);
     fx.chat.sweep_default_asks();
     for id in [&required_id, &no_default_id] {
@@ -2566,6 +2591,13 @@ fn expired_default_reply_closes_ask_and_wakes_once() {
             .unwrap();
         assert!(status.answer.is_none());
     }
+    let withdrawn = fx
+        .office
+        .inspect_ask_status(&fx.hr_id, &withdrawn_id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(withdrawn.status, org_proto::ask::AskStatus::Withdrawn);
+    assert!(withdrawn.answer.is_none());
     let status = fx
         .office
         .inspect_ask_status(&fx.hr_id, &ask_id)
@@ -2595,6 +2627,75 @@ fn expired_default_reply_closes_ask_and_wakes_once() {
         .items
         .iter()
         .any(|i| i.reference.ends_with(&format!(":msg:{ask_id}"))));
+    fx.office
+        .sweep_default_asks(|_| panic!("ask closed twice"))
+        .unwrap();
+    let wakes = fx
+        .sessions
+        .store()
+        .read_pending_wakes(&fx.hr_id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        wakes.items.iter().filter(|i| i.source_id == ask_id).count(),
+        1
+    );
+}
+
+#[test]
+fn expired_default_and_recipient_answer_commit_only_once() {
+    let _spawn = crate::transfer::tests::without_process_spawn();
+    let clock = Arc::new(TestClock::new());
+    let fx = LiveOfficeFixture::start_with_clock(clock.clone());
+    fx.sessions.set_budget_hold(Some("inspect".into()));
+    let ask_id = uuidv7(0x51b);
+    let mut params = sample_yes_no_ask(ask_id.clone(), "owner", 0, None)
+        .params::<org_proto::ask::ChatAsk>()
+        .unwrap();
+    params.wait_ms = Some(20);
+    params.questions[0].default_value = Some("no".into());
+    let ask = Request::new::<org_proto::ask::ChatAsk>(310, &params).unwrap();
+    assert!(matches!(
+        fx.shared.answer_for_test(&ask, &fx.hr_id, false).outcome,
+        Outcome::Result(_)
+    ));
+    clock.advance(50);
+    let answer = Request::new::<org_proto::ask::ChatAnswer>(
+        311,
+        &org_proto::ask::ChatAnswerParams {
+            ask_id: ask_id.clone(),
+            answers: Vec::new(),
+            option_id: Some("yes".into()),
+            text: None,
+            attachment_ids: Vec::new(),
+        },
+    )
+    .unwrap();
+    let barrier = std::sync::Barrier::new(2);
+    let response = std::thread::scope(|scope| {
+        let sweeper = scope.spawn(|| {
+            barrier.wait();
+            fx.chat.sweep_default_asks();
+        });
+        barrier.wait();
+        let response = fx.shared.answer_for_test(&answer, &fx.owner_id, false);
+        sweeper.join().unwrap();
+        response
+    });
+    let status = fx
+        .office
+        .inspect_ask_status(&fx.hr_id, &ask_id)
+        .unwrap()
+        .unwrap();
+    let committed = status.answer.unwrap();
+    match response.outcome {
+        Outcome::Result(_) => assert_eq!(committed.option_id.as_deref(), Some("yes")),
+        Outcome::Error(error) => {
+            assert_eq!(error.code, ErrorCode::Conflict);
+            assert_eq!(committed.by, "default");
+            assert_eq!(committed.option_id.as_deref(), Some("no"));
+        }
+    }
     fx.office
         .sweep_default_asks(|_| panic!("ask closed twice"))
         .unwrap();

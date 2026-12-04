@@ -28,7 +28,7 @@ use crate::messaging::records::{
 use crate::organization::ports::OrganizationRead;
 use crate::organization::records::{Employee, EmployeeKind};
 
-use super::card::optional_trimmed_text;
+use super::optional_trimmed_text;
 use super::{decode_ask_answer_file, parse_ask_card, AnswerCommitted, AskCard, AskOutcomeEnvelope};
 
 fn normalize_submitted_answers(

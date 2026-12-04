@@ -24,10 +24,9 @@ use crate::organization::records::Employee;
 use crate::time;
 
 use super::card::{
-    build_ask_card, compute_wait_outcome, optional_trimmed_text, resolve_addressed_to,
-    validate_ask_inputs,
+    build_ask_card, compute_wait_outcome, resolve_addressed_to, validate_ask_inputs,
 };
-use super::{parse_ask_card, AskCard, AskCommitted, NON_REQUIRED_EXPIRE_MS};
+use super::{optional_trimmed_text, parse_ask_card, AskCard, AskCommitted, NON_REQUIRED_EXPIRE_MS};
 
 fn non_card_meta(meta: &BTreeMap<String, serde_json::Value>) -> BTreeMap<&str, &serde_json::Value> {
     meta.iter()
