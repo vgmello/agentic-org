@@ -699,6 +699,115 @@ impl org_agent_cli::OfficeTransport for GrantTransport<'_> {
     }
 }
 
+#[test]
+fn task_list_assignee_filters_use_the_grant_bound_member_without_identity_rpc() {
+    use org_agent_cli::TransportOffice;
+    use org_proto::tasks::{TasksList, TasksListParams};
+
+    let w = world();
+    let team = w.office.org_snapshot().unwrap().teams[0].id.clone();
+    let mut transport = GrantTransport::new(&w, &w.owner);
+    let cli = |transport: &mut GrantTransport<'_>, program: &str, args: &[&str]| {
+        let args = args.iter().map(|arg| (*arg).to_owned()).collect::<Vec<_>>();
+        let out =
+            org_agent_cli::execute_with_office(program, &args, &mut TransportOffice(transport));
+        let envelope: Value = serde_json::from_str(&out.stdout).unwrap();
+        (out.exit_code, envelope)
+    };
+    for (id, title) in [(&w.owner, "Owner task"), (&w.ada, "Ada task")] {
+        let (code, env) = cli(
+            &mut transport,
+            "agentic-org",
+            &[
+                "task",
+                "create",
+                "--title",
+                title,
+                "--team-id",
+                &team,
+                "--assignee-id",
+                id,
+            ],
+        );
+        assert_eq!(code, 0, "{env}");
+    }
+    for (reference, id, title) in [
+        ("me", &w.owner, "Owner task"),
+        ("@ada", &w.ada, "Ada task"),
+        ("ada", &w.ada, "Ada task"),
+    ] {
+        let (code, expected) = cli(
+            &mut transport,
+            "agentic-org",
+            &["task", "list", "--assignee-id", id],
+        );
+        assert_eq!(code, 0, "{expected}");
+        let before = transport.next_id;
+        let (code, actual) = cli(
+            &mut transport,
+            "agentic-org",
+            &["task", "list", "--assignee", reference],
+        );
+        assert_eq!(code, 0, "{actual}");
+        assert_eq!(transport.next_id, before + 1, "one tasks.list call only");
+        assert_eq!(actual["data"], expected["data"]);
+        assert_eq!(actual["meta"]["total"], 1);
+        assert_eq!(actual["data"][0]["title"], title);
+    }
+    for args in [
+        &["task", "list", "--assignee", "me", "--unassigned"][..],
+        &["task", "list", "--assignee", "me", "--assignee-id", &w.ada],
+        &["task", "list", "--assignee", " "],
+        &[
+            "task",
+            "list",
+            "--assignee",
+            "me",
+            "--count",
+            "--cursor",
+            "1",
+        ],
+    ] {
+        let before = transport.next_id;
+        let (code, envelope) = cli(&mut transport, "agentic-org", args);
+        assert_eq!(code, 1, "{envelope}");
+        assert_eq!(envelope["error"]["code"], "invalid_request");
+        assert_eq!(
+            transport.next_id, before,
+            "invalid flags must not call the office"
+        );
+    }
+    for p in [
+        TasksListParams {
+            assignee: Some("me".into()),
+            unassigned: true,
+            ..Default::default()
+        },
+        TasksListParams {
+            assignee: Some("me".into()),
+            assignee_id: Some(w.ada.clone()),
+            ..Default::default()
+        },
+        TasksListParams {
+            assignee: Some(" ".into()),
+            ..Default::default()
+        },
+    ] {
+        assert_eq!(
+            error_code(&grant_call::<TasksList>(&w, &p)),
+            ErrorCode::InvalidRequest
+        );
+    }
+    let missing = TasksListParams {
+        assignee: Some("@missing".into()),
+        ..Default::default()
+    };
+    assert_eq!(
+        error_code(&grant_call::<TasksList>(&w, &missing)),
+        ErrorCode::NotFound
+    );
+}
+
 fn init_real_git_repo(dir: &std::path::Path) {
     std::fs::create_dir_all(dir).unwrap();
     let run = |args: &[&str]| {

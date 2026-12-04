@@ -183,7 +183,24 @@ impl TaskService {
         if request.is::<TasksList>() {
             // Structured filters, ordering and paging stay on the office's query (`TASK-105`),
             // while non-empty `--query` routes through the FTS5 `search.query` index (`TASK-91`).
-            return Some(run_call::<TasksList>(request, |p| {
+            return Some(run_call::<TasksList>(request, |mut p| {
+                if let Some(reference) = p.assignee.take() {
+                    let reference = reference.trim();
+                    if reference.is_empty() || p.assignee_id.is_some() || p.unassigned {
+                        return Ok(Err(ApiError::new(
+                            ErrorCode::InvalidRequest,
+                            "assignee must be nonempty and cannot be combined with assignee_id or unassigned",
+                        )));
+                    }
+                    p.assignee_id = if reference.eq_ignore_ascii_case("me") {
+                        Some(member.to_owned())
+                    } else {
+                        self.office.resolve_member_id(reference)?
+                    };
+                    if p.assignee_id.is_none() {
+                        return Ok(Err(ApiError::new(ErrorCode::NotFound, "no such member")));
+                    }
+                }
                 let mut listed = search_filter::list_tasks_with_query(&self.office, member, p)?;
                 if let (Ok(result), Some(sessions)) = (listed.as_mut(), self.sessions.as_ref()) {
                     sessions.annotate_task_runs(member, &mut result.tasks);
