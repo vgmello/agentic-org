@@ -213,7 +213,7 @@ fn seed_pool_fixture(engine: EngineChoice) -> PoolFixture {
             expected_version: None,
             model_profile_id: pool_id.clone(),
             model_id: "anthropic/claude-sonnet-4".into(),
-            tools_config: vec![],
+            tools_config: Some(vec![]),
             permission_preset: Some("safe_ask".into()),
             enabled: true,
             system_prompt_markdown: "Follow instructions.".into(),

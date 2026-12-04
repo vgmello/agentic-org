@@ -699,6 +699,224 @@ impl org_agent_cli::OfficeTransport for GrantTransport<'_> {
     }
 }
 
+#[test]
+fn task_list_assignee_filters_use_the_grant_bound_member_without_identity_rpc() {
+    use org_agent_cli::TransportOffice;
+    use org_proto::tasks::{TasksList, TasksListParams};
+
+    let w = world();
+    let team = w.office.org_snapshot().unwrap().teams[0].id.clone();
+    let add_person = |name: &str, handle: &str| {
+        w.office
+            .submit_org(
+                &w.owner,
+                org_office::rules::OrgCommand::MemberAddPerson(
+                    org_proto::org::MemberAddPersonParams {
+                        command_id: w.office.mint_id().to_string(),
+                        name: name.into(),
+                        handle: Some(handle.into()),
+                        home_team_id: Some(team.clone()),
+                        contact: None,
+                    },
+                ),
+            )
+            .unwrap()
+            .unwrap()
+            .id
+            .unwrap()
+    };
+    let display_collision = add_person("lookup-target", "display-person");
+    let handle_match = add_person("Distinct display name", "lookup-target");
+    let mut transport = GrantTransport::new(&w, &w.owner);
+    let cli = |transport: &mut GrantTransport<'_>, program: &str, args: &[&str]| {
+        let args = args.iter().map(|arg| (*arg).to_owned()).collect::<Vec<_>>();
+        let out =
+            org_agent_cli::execute_with_office(program, &args, &mut TransportOffice(transport));
+        let envelope: Value = serde_json::from_str(&out.stdout).unwrap();
+        (out.exit_code, envelope)
+    };
+    for (id, title) in [
+        (&w.owner, "Owner task"),
+        (&w.ada, "Ada task"),
+        (&w.ben, "Ben task"),
+        (&display_collision, "Display collision task"),
+        (&handle_match, "Handle match task"),
+    ] {
+        let (code, env) = cli(
+            &mut transport,
+            "agentic-org",
+            &[
+                "task",
+                "create",
+                "--title",
+                title,
+                "--team-id",
+                &team,
+                "--assignee-id",
+                id,
+            ],
+        );
+        assert_eq!(code, 0, "{env}");
+    }
+    for (reference, id, title) in [
+        ("me", &w.owner, "Owner task"),
+        ("owner", &w.owner, "Owner task"),
+        ("@ada", &w.ada, "Ada task"),
+        ("ada", &w.ada, "Ada task"),
+        (w.ada.as_str(), &w.ada, "Ada task"),
+        ("lookup-target", &handle_match, "Handle match task"),
+    ] {
+        let (code, expected) = cli(
+            &mut transport,
+            "agentic-org",
+            &["task", "list", "--assignee-id", id],
+        );
+        assert_eq!(code, 0, "{expected}");
+        let before = transport.next_id;
+        let (code, actual) = cli(
+            &mut transport,
+            "agentic-org",
+            &["task", "list", "--assignee", reference],
+        );
+        assert_eq!(code, 0, "{actual}");
+        assert_eq!(transport.next_id, before + 1, "one tasks.list call only");
+        assert_eq!(actual["data"], expected["data"]);
+        assert_eq!(actual["meta"]["total"], 1);
+        assert_eq!(actual["data"][0]["title"], title);
+    }
+    let (code, filtered) = cli(
+        &mut transport,
+        "agentic-org",
+        &["task", "list", "--assignee", "@ada", "--query", "task"],
+    );
+    assert_eq!(code, 0, "{filtered}");
+    assert_eq!(filtered["meta"]["total"], 1);
+    assert_eq!(filtered["data"][0]["title"], "Ada task");
+    for (reference, error) in [
+        ("office", "invalid_request"),
+        ("Distinct display name", "not_found"),
+    ] {
+        let (code, env) = cli(
+            &mut transport,
+            "agentic-org",
+            &["task", "list", "--assignee", reference],
+        );
+        assert_eq!(code, 1, "{env}");
+        assert_eq!(env["error"]["code"], error);
+    }
+
+    let (_, _, external_token) = signed_in(&w, "@ada");
+    let managed = w
+        .node
+        .sessions
+        .bindings()
+        .issue(
+            &w.ben,
+            "run-ben",
+            "sess-ben",
+            std::process::id() as libc::pid_t,
+            None,
+        )
+        .unwrap();
+    for (id, token, title) in [
+        (&w.ada, external_token.as_str(), "Ada task"),
+        (&w.ben, managed.expose_token(), "Ben task"),
+    ] {
+        let (code, env) = agent_os(
+            &w,
+            token_binding(&w, id, token),
+            &["task", "list", "--assignee", "me"],
+        );
+        assert_eq!(code, 0, "{env}");
+        assert_eq!(env["meta"]["total"], 1);
+        assert_eq!(env["data"][0]["title"], title);
+    }
+    w.node.sessions.bindings().revoke(&w.ben, None);
+    let ada_version = w
+        .office
+        .org_snapshot()
+        .unwrap()
+        .members
+        .into_iter()
+        .find(|m| m.id == w.ada)
+        .unwrap()
+        .version;
+    ok_value(grant_call::<AgentOffboard>(
+        &w,
+        &AgentOffboardParams {
+            command_id: w.office.mint_id().to_string(),
+            member_id: w.ada.clone(),
+            expected_version: ada_version,
+        },
+    ));
+    let (code, env) = cli(
+        &mut transport,
+        "agentic-org",
+        &["task", "list", "--assignee", "@ada"],
+    );
+    assert_eq!(code, 1, "{env}");
+    assert_eq!(env["error"]["code"], "not_found");
+    let (code, env) = cli(
+        &mut transport,
+        "agentic-org",
+        &["task", "list", "--assignee-id", &w.ada],
+    );
+    assert_eq!(code, 0, "{env}");
+
+    for args in [
+        &["task", "list", "--assignee", "me", "--unassigned"][..],
+        &["task", "list", "--assignee", "me", "--assignee-id", &w.ada],
+        &["task", "list", "--assignee", " "],
+        &[
+            "task",
+            "list",
+            "--assignee",
+            "me",
+            "--count",
+            "--cursor",
+            "1",
+        ],
+    ] {
+        let before = transport.next_id;
+        let (code, envelope) = cli(&mut transport, "agentic-org", args);
+        assert_eq!(code, 1, "{envelope}");
+        assert_eq!(envelope["error"]["code"], "invalid_request");
+        assert_eq!(
+            transport.next_id, before,
+            "invalid flags must not call the office"
+        );
+    }
+    for p in [
+        TasksListParams {
+            assignee: Some("me".into()),
+            unassigned: true,
+            ..Default::default()
+        },
+        TasksListParams {
+            assignee: Some("me".into()),
+            assignee_id: Some(w.ada.clone()),
+            ..Default::default()
+        },
+        TasksListParams {
+            assignee: Some(" ".into()),
+            ..Default::default()
+        },
+    ] {
+        assert_eq!(
+            error_code(&grant_call::<TasksList>(&w, &p)),
+            ErrorCode::InvalidRequest
+        );
+    }
+    let missing = TasksListParams {
+        assignee: Some("@missing".into()),
+        ..Default::default()
+    };
+    assert_eq!(
+        error_code(&grant_call::<TasksList>(&w, &missing)),
+        ErrorCode::NotFound
+    );
+}
+
 fn init_real_git_repo(dir: &std::path::Path) {
     std::fs::create_dir_all(dir).unwrap();
     let run = |args: &[&str]| {
@@ -2381,4 +2599,38 @@ fn external_byoa_agent_cannot_set_or_modify_task_routing_labels() {
         .expect("BYOA agent may add non-routing labels");
     assert!(byoa_updated.task.labels.contains(&"frontend".to_owned()));
     assert!(byoa_updated.task.labels.contains(&"effort:low".to_owned()));
+}
+
+#[test]
+fn external_agent_reaches_review_calls_through_dispatch_but_not_host_administration() {
+    let w = world();
+    let (_pkcs8, _session_id, token) = signed_in(&w, "@ada");
+    let (code, out) = agent_os(&w, token_binding(&w, &w.ada, &token), &["review", "list"]);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(out["ok"], true, "{out}");
+    // Unknown reviews reach the review handler, rather than failing the external gate.
+    for args in [
+        vec!["review", "inspect", "--review", "RV-A9999"],
+        vec!["review", "diff", "--review", "RV-A9999"],
+        vec![
+            "review",
+            "verdict",
+            "--review",
+            "RV-A9999",
+            "--verdict",
+            "approve",
+            "--round",
+            "1",
+        ],
+    ] {
+        let (code, out) = agent_os(&w, token_binding(&w, &w.ada, &token), &args);
+        assert_ne!(code, 0, "{args:?}: {out}");
+        assert_eq!(out["error"]["code"], "not_found", "{args:?}: {out}");
+    }
+    // Non-collaboration methods stay refused for external sessions.
+    for args in [vec!["grant", "list"], vec!["worktree", "list"]] {
+        let (code, out) = agent_os(&w, token_binding(&w, &w.ada, &token), &args);
+        assert_ne!(code, 0, "{args:?}: {out}");
+        assert_eq!(out["error"]["code"], "not_authorized", "{args:?}: {out}");
+    }
 }

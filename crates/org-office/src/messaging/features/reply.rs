@@ -175,7 +175,7 @@ where
         body: params.body.clone(),
         meta: params.meta.clone(),
         reply_to: Some(params.to_id.clone()),
-        also_in_channel: false,
+        also_in_channel: params.also_in_channel,
         reason: None,
         attachment_ids: params.attachment_ids.clone(),
     };

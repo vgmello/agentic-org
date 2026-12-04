@@ -1,6 +1,8 @@
 //! Applying an inbound relayed message: sender and conversation checks, local recipient
 //! states and wakes, and conversation-only deltas.
 
+use std::collections::BTreeSet;
+
 use org_store::{Actor, Id};
 
 use crate::office::satellite::placement::PlacementContext;
@@ -243,6 +245,7 @@ struct RelayedRecipientDeliveries {
     local_agent_recipients: Vec<String>,
     local_recipient_wakes: Vec<RelayedRecipientWake>,
     local_delivered_headers: Vec<org_proto::msg::MessageHeader>,
+    local_announcement_recipients: BTreeSet<String>,
 }
 
 pub(super) fn relayed_wake_kind_for_message(
@@ -252,10 +255,19 @@ pub(super) fn relayed_wake_kind_for_message(
     delivered_because: org_proto::chat::DeliveredBecause,
     is_mentioned: bool,
     open_question_asker_id: Option<&str>,
+    owner_urgent: bool,
 ) -> Option<&'static str> {
     use org_proto::chat::{ConversationKind, DeliveredBecause};
     if msg_kind == "announcement" {
-        return None;
+        return if conv_kind != ConversationKind::Channel {
+            None
+        } else if is_mentioned || delivered_because == DeliveredBecause::Mention {
+            Some("mention")
+        } else if owner_urgent {
+            Some("direct_message")
+        } else {
+            None
+        };
     }
     if msg_kind == org_proto::msg::KIND_REQUEST {
         return Some("ask");
@@ -324,6 +336,7 @@ fn attach_relayed_recipient_states(
     let mut local_agent_recipients = Vec::new();
     let mut local_recipient_wakes = Vec::new();
     let mut local_delivered_headers = Vec::new();
+    let mut local_announcement_recipients = BTreeSet::new();
     for (emp_id, because) in reasons {
         // Commit inbox recipient state ONLY at the single office owning that recipient so multiple
         // offices never create diverging inbox copies for the same employee (`TASK-52` P4-#3).
@@ -350,6 +363,8 @@ fn attach_relayed_recipient_states(
                 because,
                 is_mentioned,
                 open_question_asker_id.as_deref(),
+                ctx.msg.sender_employee_id.as_ref() == Some(ctx.owner)
+                    && ctx.msg.priority == org_proto::msg::MessagePriority::Urgent,
             ) {
                 local_agent_recipients.push(emp_id.as_str().to_owned());
                 local_recipient_wakes.push(RelayedRecipientWake {
@@ -382,6 +397,9 @@ fn attach_relayed_recipient_states(
             org_epoch: ctx.msg.org_epoch,
             org_sequence: ctx.msg.org_sequence,
         };
+        if because == org_proto::chat::DeliveredBecause::Announcement {
+            local_announcement_recipients.insert(emp_id.as_str().to_owned());
+        }
         local_delivered_headers.push(to_wire_header(ctx.msg, Some(&state), local_seq));
         change = upsert_participant_snapshot(
             view,
@@ -398,6 +416,7 @@ fn attach_relayed_recipient_states(
             local_agent_recipients,
             local_recipient_wakes,
             local_delivered_headers,
+            local_announcement_recipients,
         },
     ))
 }
@@ -466,6 +485,7 @@ fn decide_apply_relayed_message<E: crate::store::open::OfficeEngine>(
             local_agent_recipients: delivered.local_agent_recipients,
             local_recipient_wakes: delivered.local_recipient_wakes,
             local_delivered_headers: delivered.local_delivered_headers,
+            local_announcement_recipients: delivered.local_announcement_recipients,
             answered_ask,
             withdrawn_ask: None,
             closed_ask_reason: closed_ask_id.as_ref().map(|_| "answered".to_owned()),
@@ -505,6 +525,7 @@ fn decide_apply_relayed_message<E: crate::store::open::OfficeEngine>(
         local_agent_recipients: delivered.local_agent_recipients,
         local_recipient_wakes: delivered.local_recipient_wakes,
         local_delivered_headers: delivered.local_delivered_headers,
+        local_announcement_recipients: delivered.local_announcement_recipients,
         answered_ask,
         withdrawn_ask: None,
         closed_ask_reason: closed_ask_id.as_ref().map(|_| "answered".to_owned()),

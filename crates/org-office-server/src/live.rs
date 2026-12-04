@@ -363,7 +363,10 @@ impl MessageEvents for LiveEvents {
         let owner_relevant = match (&event, self.owner_member_id.as_deref()) {
             (MessageEvent::DeliveryFailed(_), _) => false,
             (_, None) => true,
-            (MessageEvent::Received(data), Some(owner)) => data.header.to_member_id == owner,
+            (MessageEvent::Received(data), Some(owner)) => {
+                data.header.to_member_id == owner
+                    && !org_proto::msg::is_plain_chat_kind(&data.header.kind)
+            }
             (MessageEvent::StateChanged(data), Some(owner)) => data.to_member_id == owner,
         };
         if owner_relevant {

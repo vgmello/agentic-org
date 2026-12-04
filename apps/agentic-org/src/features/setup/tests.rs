@@ -325,13 +325,12 @@ fn local_domain_wizard_action_notice_and_sanitized_fallbacks() {
 
     let view = |enabled: bool| LocalDomainView {
         enabled,
-        domain: "agentic-org.internal".to_owned(),
-        origin: "https://agentic-org.internal".to_owned(),
-        active_origin: "https://agentic-org.internal".to_owned(),
+        domain: "app.agentic-org.internal".to_owned(),
+        origin: "https://app.agentic-org.internal".to_owned(),
+        active_origin: "https://app.agentic-org.internal".to_owned(),
+        switcher_url: "https://agentic-org.internal/__hqs".to_owned(),
         loopback_ip: Some("127.0.0.2".to_owned()),
         dns_port: Some(15352),
-        dns_running: enabled,
-        redirect_http_active: enabled,
         redirect_legacy_port: None,
         ca_fingerprint: None,
         leaf_fingerprint: None,
@@ -339,7 +338,8 @@ fn local_domain_wizard_action_notice_and_sanitized_fallbacks() {
         os_socket_activation_installed: enabled,
         os_socket_activation_active: enabled,
         os_ca_trusted: enabled,
-        bridge_socket_present: enabled,
+        router_running: enabled,
+        route_registered: enabled,
         headless_fallback_command: None,
         pending: false,
         last_error: None,
@@ -361,10 +361,10 @@ fn local_domain_wizard_action_notice_and_sanitized_fallbacks() {
         &mut out,
         &mut notice_out,
     );
-    assert_eq!(result.as_deref(), Some("https://agentic-org.internal"));
+    assert_eq!(result.as_deref(), Some("https://app.agentic-org.internal"));
     assert!(String::from_utf8(out)
         .unwrap()
-        .contains("https://agentic-org.internal (enabled)"));
+        .contains("https://app.agentic-org.internal (enabled)"));
     assert!(notice_out.is_empty());
 
     // Interactive prompt choosing loopback HTTP still shows the pre-choice Kiri notice before
@@ -379,7 +379,7 @@ fn local_domain_wizard_action_notice_and_sanitized_fallbacks() {
         },
         Some(view(false)),
         |domain_origin, fallback| {
-            assert_eq!(domain_origin, "https://agentic-org.internal");
+            assert_eq!(domain_origin, "https://app.agentic-org.internal");
             assert_eq!(fallback, "http://127.0.0.1:7420");
             WizardChoice::UseLoopback
         },
@@ -393,7 +393,7 @@ fn local_domain_wizard_action_notice_and_sanitized_fallbacks() {
     assert!(skipped.contains("agentic-org domain enable"));
     let pre_choice_notice = String::from_utf8(notice_out).unwrap();
     assert!(
-        pre_choice_notice.contains("If you choose https://agentic-org.internal,"),
+        pre_choice_notice.contains("If you choose https://app.agentic-org.internal,"),
         "pre-choice notice must appear before interactive choice: {pre_choice_notice:?}"
     );
     assert!(pre_choice_notice.contains("never sees your password"));
@@ -452,7 +452,7 @@ fn local_domain_wizard_action_notice_and_sanitized_fallbacks() {
         |_, _| {
             let so_far = String::from_utf8(notice_seen_before_prompt.borrow().clone()).unwrap();
             assert!(
-                so_far.contains("If you choose https://agentic-org.internal,"),
+                so_far.contains("If you choose https://app.agentic-org.internal,"),
                 "reassurance notice must be written BEFORE interactive prompt: {so_far:?}"
             );
             WizardChoice::EnableLocalDomain
@@ -461,15 +461,45 @@ fn local_domain_wizard_action_notice_and_sanitized_fallbacks() {
         &mut out,
         &mut notice_writer,
     );
-    assert_eq!(result.as_deref(), Some("https://agentic-org.internal"));
+    assert_eq!(result.as_deref(), Some("https://app.agentic-org.internal"));
     let notice_text = String::from_utf8(notice_buf.borrow().clone()).unwrap();
-    assert!(notice_text.contains("If you choose https://agentic-org.internal,"));
+    assert!(notice_text.contains("If you choose https://app.agentic-org.internal,"));
     assert_eq!(
         notice_text.matches("never sees your password").count(),
         1,
         "reassurance notice must be printed once, not duplicated: {notice_text:?}"
     );
     assert!(notice_text.contains("Settings -> Domains"));
+
+    // When the shared machine router is ALREADY installed, 2nd HQ skips the elevation notice!
+    let mut router_ready = view(false);
+    router_ready.domain = "lab.agentic-org.internal".to_owned();
+    router_ready.origin = "https://lab.agentic-org.internal".to_owned();
+    router_ready.os_dns_configured = true;
+    router_ready.os_socket_activation_installed = true;
+    router_ready.os_socket_activation_active = true;
+    router_ready.os_ca_trusted = true;
+    let mut out = Vec::new();
+    let mut notice_out = Vec::new();
+    let mut lab_enabled = router_ready.clone();
+    lab_enabled.enabled = true;
+    let result = run_local_domain_step_with(
+        DomainStepTarget {
+            instance_name: Some("lab"),
+            action: LocalDomainAction::Prompt,
+            loopback_origin: "http://127.0.0.1:7421",
+        },
+        Some(router_ready),
+        |_, _| WizardChoice::EnableLocalDomain,
+        || Ok(lab_enabled),
+        &mut out,
+        &mut notice_out,
+    );
+    assert_eq!(result.as_deref(), Some("https://lab.agentic-org.internal"));
+    assert!(
+        notice_out.is_empty(),
+        "2nd HQ must not print elevation notice when machine router is already installed"
+    );
 
     // `--local-domain` (`LocalDomainAction::Enable`) skips interactive prompt, prints direct
     // notice (no "If you choose"), and handles cancelled OS admin prompt non-fatally.

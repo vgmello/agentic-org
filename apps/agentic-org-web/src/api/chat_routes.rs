@@ -186,7 +186,14 @@ fn prepare_chat_call(route: ChatRoute, bytes: &[u8]) -> Result<ChatCall, ApiRepl
         ChatRoute::DmOpen(c, o) => ChatCall::DmOpen(c, o, decode(bytes)?),
         ChatRoute::Send(c, o) => ChatCall::Send(c, o, Box::new(decode(bytes)?)),
         ChatRoute::Messages(c, o) => ChatCall::Messages(c, o, decode(bytes)?),
-        ChatRoute::Inbox(c, o) => ChatCall::Inbox(c, o, decode(bytes)?),
+        ChatRoute::Inbox(c, o) => {
+            let mut p: ChatInboxParams = decode(bytes)?;
+            // Browser Inbox snoozed reads exclude plain chat kinds (`TASK-406`).
+            if p.state == Some(org_proto::msg::MessageLifecycleState::Snoozed) {
+                p.exclude_plain_chat = true;
+            }
+            ChatCall::Inbox(c, o, p)
+        }
         ChatRoute::MarkRead(c, o) => ChatCall::MarkRead(c, o, decode(bytes)?),
         ChatRoute::Mute(c, o) => ChatCall::Mute(c, o, decode(bytes)?),
         ChatRoute::React(c, o) => ChatCall::React(c, o, decode(bytes)?),
@@ -397,5 +404,14 @@ mod tests {
             ip.state,
             Some(org_proto::msg::MessageLifecycleState::Snoozed)
         );
+        assert!(ip.exclude_plain_chat);
+
+        let non_snoozed = br#"{"include_all":true,"limit":10}"#;
+        let Ok(ChatCall::Inbox(_, _, nip)) =
+            prepare_chat_call(ChatRoute::Inbox(dummy_auth(), "org-1".into()), non_snoozed)
+        else {
+            panic!("expected ChatCall::Inbox");
+        };
+        assert!(!nip.exclude_plain_chat);
     }
 }

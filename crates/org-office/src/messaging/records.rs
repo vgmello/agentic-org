@@ -136,6 +136,7 @@ pub fn delivered_because_str(because: DeliveredBecause) -> &'static str {
         DeliveredBecause::Addressed => "addressed",
         DeliveredBecause::ThreadReply => "thread_reply",
         DeliveredBecause::Mention => "mention",
+        DeliveredBecause::Announcement => "announcement",
         DeliveredBecause::AnswerCandidate => "answer_candidate",
         _ => "addressed",
     }
@@ -146,6 +147,7 @@ pub fn parse_delivered_because(raw: &str) -> Result<DeliveredBecause, RecordErro
         "addressed" => Ok(DeliveredBecause::Addressed),
         "thread_reply" => Ok(DeliveredBecause::ThreadReply),
         "mention" => Ok(DeliveredBecause::Mention),
+        "announcement" => Ok(DeliveredBecause::Announcement),
         "answer_candidate" => Ok(DeliveredBecause::AnswerCandidate),
         other => Err(RecordError::new(
             "delivered_because",

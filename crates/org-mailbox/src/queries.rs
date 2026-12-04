@@ -25,6 +25,9 @@ impl Mailbox {
         params: MsgReplyParams,
     ) -> Result<SendResult, MailboxError> {
         self.bound_member(bound_member_id)?;
+        if params.also_in_channel {
+            return Err(MailboxError::InvalidRequest);
+        }
         size(&params.to_id, MAX_ID_BYTES)?;
         let parent = self
             .store

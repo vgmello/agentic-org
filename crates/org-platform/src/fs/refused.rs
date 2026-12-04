@@ -101,6 +101,10 @@ pub(super) fn open_nofollow_ro(_path: &Path) -> io::Result<File> {
     refused()
 }
 
+pub(super) fn open_directory_beneath(_root: &Path, _relative: &Path) -> io::Result<File> {
+    refused()
+}
+
 pub(super) fn open_regular_beneath(_root: &Path, _relative: &Path) -> io::Result<File> {
     refused()
 }

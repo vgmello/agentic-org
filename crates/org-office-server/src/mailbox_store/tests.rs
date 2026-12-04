@@ -221,7 +221,7 @@ fn owner_inbox_items_carry_files_filter_by_has_and_answer_inline_with_files() {
                 ChatSendParams {
                     id: uuid(),
                     to: "owner".into(),
-                    kind: org_proto::msg::KIND_MSG.into(),
+                    kind: "handoff".into(),
                     priority: None,
                     subject: Some("Mock-ups".into()),
                     body: String::new(),
@@ -337,7 +337,7 @@ fn owner_inbox_items_carry_files_filter_by_has_and_answer_inline_with_files() {
 
 #[test]
 fn required_ask_has_a_cutoff_and_can_be_dismissed_after_it() {
-    use org_mailbox::{Mailbox, NoMessageEvents, OfficeIdentity, SystemClock};
+    use org_mailbox::{Mailbox, NoMessageEvents, OfficeIdentity};
     use org_proto::msg::{MsgDone, MsgDoneParams};
     use org_proto::Request;
 
@@ -391,8 +391,15 @@ fn required_ask_has_a_cutoff_and_can_be_dismissed_after_it() {
             .into_iter()
             .find(|e| e.header.id == ask_id)
             .unwrap();
-        let cutoff =
-            org_office::parse_rfc3339_ms(&entry.card.as_ref().unwrap().wait_until).unwrap();
+        let wait = org_office::parse_rfc3339_ms(&entry.card.as_ref().unwrap().wait_until).unwrap();
+        let cutoff = entry
+            .card
+            .as_ref()
+            .unwrap()
+            .inbox_cutoff_ms(&entry.header.created_at)
+            .unwrap();
+        assert!(cutoff > wait);
+        assert!(!build_inbox_item(office_id, entry.clone(), wait).dismissable);
         let item = build_inbox_item(office_id, entry.clone(), cutoff - 1);
         assert!(!item.dismissable);
         assert_eq!(item.expires_at_ms, Some(cutoff));
@@ -408,6 +415,37 @@ fn required_ask_has_a_cutoff_and_can_be_dismissed_after_it() {
             item.questions.as_ref().unwrap(),
             &entry.card.as_ref().unwrap().questions
         );
+        let mut approval_entry = entry.clone();
+        let card = approval_entry.card.as_mut().unwrap();
+        card.approval = true;
+        card.questions[0].question_type = AskQuestionType::YesNo;
+        assert_eq!(
+            build_inbox_item(office_id, approval_entry.clone(), cutoff - 1)
+                .actions
+                .len(),
+            3
+        );
+        assert_eq!(
+            build_inbox_item(office_id, approval_entry, cutoff)
+                .actions
+                .len(),
+            1
+        );
+        let mut multiple_entry = entry.clone();
+        let card = multiple_entry.card.as_mut().unwrap();
+        card.questions.push(AskQuestion {
+            id: "why".into(),
+            question_type: AskQuestionType::FreeText,
+            prompt: "Explain".into(),
+            options: vec![],
+            allow_multiple: false,
+            default_value: None,
+            optional: false,
+        });
+        let multiple = build_inbox_item(office_id, multiple_entry, cutoff);
+        assert!(multiple.dismissable);
+        assert_eq!(multiple.questions.unwrap().len(), 2);
+        assert_eq!(multiple.actions.len(), 1);
         let at_cutoff = build_inbox_item(office_id, entry.clone(), cutoff);
         assert!(at_cutoff.dismissable);
         assert_eq!(at_cutoff.expires_at_ms, Some(cutoff));
@@ -419,8 +457,15 @@ fn required_ask_has_a_cutoff_and_can_be_dismissed_after_it() {
             .iter()
             .any(|row| row.reference == item.reference));
 
-        // Inbox dismiss uses msg.done: it closes this recipient's delivery, not the
-        // sender's logical ask (which only answer/withdraw resolves).
+        // While the sender may be suspended, reject direct msg.done as well.
+        // At timeout, inbox dismissal is safe: the sender independently resumes.
+        struct FixedClock(AtomicU64);
+        impl org_mailbox::Clock for FixedClock {
+            fn now_ms(&self) -> u64 {
+                self.0.load(Ordering::Relaxed)
+            }
+        }
+        let clock = Arc::new(FixedClock(AtomicU64::new(wait)));
         let store = Arc::new(OfficeMailboxStore::new(Arc::clone(&office)));
         let mailbox = Mailbox::with_triage(
             store.clone(),
@@ -431,7 +476,7 @@ fn required_ask_has_a_cutoff_and_can_be_dismissed_after_it() {
                 incarnation: office.journal_incarnation().to_owned(),
                 is_hq: true,
             },
-            Arc::new(SystemClock),
+            clock.clone(),
             Arc::new(NoMessageEvents),
         )
         .unwrap();
@@ -443,6 +488,9 @@ fn required_ask_has_a_cutoff_and_can_be_dismissed_after_it() {
             },
         )
         .unwrap();
+        let early = crate::msg_calls::answer(&done, Some(&mailbox), Some(&owner), true).unwrap();
+        assert!(matches!(early.outcome, org_proto::Outcome::Error(_)));
+        clock.0.store(cutoff, Ordering::Relaxed);
         let result = crate::msg_calls::answer(&done, Some(&mailbox), Some(&owner), true)
             .unwrap()
             .into_result::<MsgDone>()
@@ -452,5 +500,176 @@ fn required_ask_has_a_cutoff_and_can_be_dismissed_after_it() {
             .items
             .iter()
             .any(|row| row.reference == item.reference));
+    }
+}
+
+#[test]
+fn plain_chat_excluded_before_limit_in_sqlite_and_memory_while_actionable_and_announcements_stay() {
+    for engine in [
+        EngineChoice::Memory,
+        EngineChoice::Sqlite(org_office_sqlite::sqlite_backend()),
+    ] {
+        let office = Arc::new(Office::for_test(TestOffice {
+            engine: engine.clone(),
+        }));
+        let owner = office.owner_member_id().to_owned();
+        let hr = hr(&office);
+        let hq = crate::office_runtime::hq_inbox(Arc::clone(&office)).unwrap();
+
+        // Seed actionable items first (older than >100 plain chat messages to test LIMIT pushdown).
+        let ask_id = ask(&office, &hr, false);
+        let handoff_id = uuid();
+        let announcement_id = uuid();
+        let notice_id = uuid();
+        for (id, kind, subj) in [
+            (&handoff_id, "handoff", "Handoff ready"),
+            (&announcement_id, "announcement", "Release notice"),
+            (&notice_id, "blocker", "Blocked on review"),
+        ] {
+            office
+                .chat_send(
+                    &hr,
+                    ChatSendParams {
+                        id: id.clone(),
+                        to: "owner".into(),
+                        kind: kind.into(),
+                        priority: None,
+                        subject: Some(subj.into()),
+                        body: "needs attention".into(),
+                        meta: Default::default(),
+                        reply_to: None,
+                        also_in_channel: false,
+                        reason: (kind == "announcement").then(|| "release".into()),
+                        attachment_ids: Vec::new(),
+                    },
+                )
+                .unwrap()
+                .unwrap();
+        }
+
+        // Flood >100 newer unread plain chat messages (`msg`, `reply`, `info`).
+        let mut plain_ids = Vec::new();
+        for i in 0..105 {
+            let id = uuid();
+            let kind = org_proto::msg::PLAIN_CHAT_KINDS[i % org_proto::msg::PLAIN_CHAT_KINDS.len()];
+            office
+                .chat_send(
+                    &hr,
+                    ChatSendParams {
+                        id: id.clone(),
+                        to: "owner".into(),
+                        kind: kind.into(),
+                        priority: None,
+                        subject: Some(format!("chatter {i}")),
+                        body: "plain chat".into(),
+                        meta: Default::default(),
+                        reply_to: None,
+                        also_in_channel: false,
+                        reason: None,
+                        attachment_ids: Vec::new(),
+                    },
+                )
+                .unwrap()
+                .unwrap();
+            plain_ids.push(id);
+        }
+
+        // Browser Inbox must exclude all 105 plain chat messages BEFORE LIMIT 100 and still show all 4 real items.
+        let inbox = list(&hq, None, None);
+        let inbox_refs: Vec<_> = inbox.items.iter().map(|i| i.reference.as_str()).collect();
+        assert_eq!(inbox.items.len(), 4, "{engine:?}: {inbox_refs:?}");
+        assert_eq!(inbox.counts.total, 4, "{engine:?}");
+        for expected in [&ask_id, &handoff_id, &announcement_id, &notice_id] {
+            assert!(
+                inbox_refs.iter().any(|r| r.ends_with(expected.as_str())),
+                "{engine:?}: missing {expected} in {inbox_refs:?}"
+            );
+        }
+
+        // Agent-style `chat.inbox` (`exclude_plain_chat: false`) still returns plain chat unchanged.
+        let raw_inbox = office
+            .chat_inbox(
+                &owner,
+                org_proto::chat::ChatInboxParams {
+                    limit: Some(50),
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(raw_inbox.items.len(), 50, "{engine:?}");
+        assert!(raw_inbox
+            .items
+            .iter()
+            .any(|i| org_proto::msg::is_plain_chat_kind(&i.kind)));
+
+        // Snooze one plain chat message and one handoff; browser snoozed view (`exclude_plain_chat: true`)
+        // and its `snoozed_snapshot` must exclude the plain chat message while preserving the handoff.
+        let snooze_at = "2099-01-01T00:00:00.000Z".to_owned();
+        for id in [&plain_ids[0], &handoff_id] {
+            office
+                .mailbox_defer_local(org_office::LocalTransitionInput {
+                    id: id.clone(),
+                    to_member_id: org_store::Id::parse(&owner).unwrap(),
+                    state: org_proto::msg::MessageLifecycleState::Snoozed,
+                    snoozed_until: Some(snooze_at.clone()),
+                    snooze_after_task: false,
+                    reason: None,
+                    now_utc: "2026-12-04T00:00:00.000Z".into(),
+                    owner_office_id: org_store::Id::parse(&office.info().office_id).unwrap(),
+                    origin_incarnation: String::new(),
+                    org_position: org_proto::org::Position::default(),
+                    expired_waiting_person: false,
+                })
+                .unwrap()
+                .unwrap();
+        }
+        let agent_snoozed = office
+            .chat_inbox(
+                &owner,
+                org_proto::chat::ChatInboxParams {
+                    state: Some(org_proto::msg::MessageLifecycleState::Snoozed),
+                    exclude_plain_chat: false,
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(agent_snoozed.items.len(), 2, "{engine:?}");
+
+        let browser_snoozed = office
+            .chat_inbox(
+                &owner,
+                org_proto::chat::ChatInboxParams {
+                    state: Some(org_proto::msg::MessageLifecycleState::Snoozed),
+                    exclude_plain_chat: true,
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(browser_snoozed.items.len(), 1, "{engine:?}");
+        assert_eq!(browser_snoozed.items[0].id, handoff_id, "{engine:?}");
+        let browser_snoozed_paged = office
+            .chat_inbox(
+                &owner,
+                org_proto::chat::ChatInboxParams {
+                    state: Some(org_proto::msg::MessageLifecycleState::Snoozed),
+                    exclude_plain_chat: true,
+                    cursor: Some(1),
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+            .unwrap();
+        assert!(browser_snoozed_paged.items.is_empty(), "{engine:?}");
+        assert_eq!(
+            browser_snoozed.snoozed_snapshot, browser_snoozed_paged.snoozed_snapshot,
+            "{engine:?}"
+        );
+        assert_ne!(
+            agent_snoozed.snoozed_snapshot, browser_snoozed.snoozed_snapshot,
+            "{engine:?}"
+        );
     }
 }

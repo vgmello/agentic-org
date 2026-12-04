@@ -288,6 +288,9 @@ impl Source for MailboxInboxSource {
         let mut items = Vec::new();
         let now_ms = self.office.now_ms();
         for entry in entries {
+            if entry.card.is_none() && org_proto::msg::is_plain_chat_kind(&entry.header.kind) {
+                continue;
+            }
             let item = build_inbox_item(&self.office_id, entry, now_ms);
             match item.kind {
                 InboxKind::Approval => counts.approvals = counts.approvals.saturating_add(1),
@@ -359,7 +362,13 @@ fn build_inbox_item(office_id: &str, entry: org_office::OwnerInboxEntry, now_ms:
             attachments: entry.attachments,
         };
     };
-    let mut inline = actions::ask(&header.id, &card);
+    let expires_at_ms = card.inbox_cutoff_ms(&header.created_at);
+    let past_cutoff = expires_at_ms.is_some_and(|at| now_ms >= at);
+    let mut inline = if past_cutoff {
+        Vec::new()
+    } else {
+        actions::ask(&header.id, &card)
+    };
     inline.push(open_action);
     let kind = if card.approval {
         InboxKind::Approval
@@ -382,7 +391,6 @@ fn build_inbox_item(office_id: &str, entry: org_office::OwnerInboxEntry, now_ms:
         .clone()
         .or_else(|| card.questions.first().map(|q| q.prompt.clone()))
         .unwrap_or_else(|| format!("Ask from {}", header.from_display_name));
-    let expires_at_ms = org_office::parse_rfc3339_ms(&card.wait_until);
     let recommendation = card.default_option.map(|id| {
         card.options
             .iter()
@@ -411,7 +419,7 @@ fn build_inbox_item(office_id: &str, entry: org_office::OwnerInboxEntry, now_ms:
         handled_at_ms: None,
         outcome: None,
         clears: InboxClears::Answered,
-        dismissable: !card.required || expires_at_ms.is_some_and(|at| now_ms >= at),
+        dismissable: !card.required || past_cutoff,
         actions: inline,
         attachments: entry.attachments,
     }

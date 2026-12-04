@@ -19,7 +19,10 @@ use org_agent_runtime::{
 use crate::plan::CodexThreadConfig;
 use crate::protocol::CodexTokens;
 
-const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(15);
+/// Codex `thread/start` runs `startup_prewarm` and `mcp_manager_init` synchronously before
+/// replying; 45s avoids false `protocol_timeout` when cold-starting multiple confined MCP/LSP
+/// servers under load.
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(45);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Phase {

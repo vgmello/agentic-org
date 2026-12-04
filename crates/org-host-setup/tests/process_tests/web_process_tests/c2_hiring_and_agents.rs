@@ -137,7 +137,7 @@ fn verify_hiring_flow(
                 "model_profile_id": profile_id,
                 "model_id": "claude-sonnet-4-6",
                 "permission_preset": "workspace_edits",
-                "tools_config": ["read", "edit"],
+                "tools_config": [],
                 "system_prompt_markdown": "Ship clean code."
             },
             "reason": "Need backend engineer"

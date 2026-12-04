@@ -56,13 +56,15 @@ pub(super) fn ask_local_domain_choice(
     color_stderr: bool,
     domain_origin: &str,
     loopback_origin: &str,
+    router_ready: bool,
 ) -> WizardChoice {
+    let hint = if router_ready {
+        "By name, no ports, trusted HTTPS. Instant — shared router already active."
+    } else {
+        "By name, no ports, trusted HTTPS. Needs administrator approval once per machine."
+    };
     let items = [
-        (
-            WizardChoice::EnableLocalDomain,
-            domain_origin,
-            "By name, no ports, trusted HTTPS. Needs administrator approval once.",
-        ),
+        (WizardChoice::EnableLocalDomain, domain_origin, hint),
         (
             WizardChoice::UseLoopback,
             loopback_origin,
@@ -109,10 +111,15 @@ pub(super) fn run_local_domain_step_with(
     };
     let mut target_domain = match named {
         Some(name) => format!("{name}.agentic-org.internal"),
-        None => "agentic-org.internal".to_owned(),
+        None => "app.agentic-org.internal".to_owned(),
     };
     let mut target_origin = format!("https://{target_domain}");
+    let mut router_already_ready = false;
     if let Some(view) = initial_status {
+        router_already_ready = view.os_dns_configured
+            && view.os_socket_activation_installed
+            && view.os_socket_activation_active
+            && view.os_ca_trusted;
         if !view.domain.is_empty() {
             target_domain = view.domain;
             target_origin = format!("https://{target_domain}");
@@ -126,19 +133,21 @@ pub(super) fn run_local_domain_step_with(
         }
     }
 
-    let timing = match target.action {
-        LocalDomainAction::Prompt => LocalDomainNoticeTiming::BeforeChoice,
-        LocalDomainAction::Enable => LocalDomainNoticeTiming::DirectEnable,
-        LocalDomainAction::Skip => return None,
-    };
-    let notice = org_host_setup::local_domain_elevation_notice(
-        &sanitize(&target_domain),
-        &enable_cmd,
-        &disable_cmd,
-        timing,
-    );
-    let _ = writeln!(notice_out, "\n{notice}\n");
-    let _ = notice_out.flush();
+    if !router_already_ready {
+        let timing = match target.action {
+            LocalDomainAction::Prompt => LocalDomainNoticeTiming::BeforeChoice,
+            LocalDomainAction::Enable => LocalDomainNoticeTiming::DirectEnable,
+            LocalDomainAction::Skip => return None,
+        };
+        let notice = org_host_setup::local_domain_elevation_notice(
+            &sanitize(&target_domain),
+            &enable_cmd,
+            &disable_cmd,
+            timing,
+        );
+        let _ = writeln!(notice_out, "\n{notice}\n");
+        let _ = notice_out.flush();
+    }
 
     if target.action == LocalDomainAction::Prompt {
         match prompt_choice(&target_origin, target.loopback_origin) {
