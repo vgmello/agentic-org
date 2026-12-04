@@ -456,6 +456,27 @@ impl SessionManager {
                 }
             }
             push_glob_pattern(out, &runtime.join("r"));
+            // Mask every sibling office socket directory under `<run>/o/` (never our own) so
+            // Linux `allow_all_unix_sockets` cannot connect to another office on the same host
+            // (`TASK-333.95`).
+            let offices_sock_root = runtime.join("o");
+            let own_office_dir = self
+                .config
+                .office_socket
+                .parent()
+                .and_then(|p| p.file_name());
+            if let Ok(entries) = std::fs::read_dir(&offices_sock_root) {
+                for entry in entries.flatten() {
+                    if own_office_dir != Some(entry.file_name().as_os_str()) {
+                        let p = entry.path();
+                        if entry.file_type().is_ok_and(|t| t.is_dir()) {
+                            push_glob_pattern(out, &p);
+                        } else {
+                            push_exact_pattern(out, &p);
+                        }
+                    }
+                }
+            }
             let short_root = runtime.join("t");
             let own_slug =
                 self_employee_id.map(|emp| crate::host_auth::agent_tmpdir_slug(office_id, emp));
