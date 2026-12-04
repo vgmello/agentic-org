@@ -83,10 +83,6 @@ export class TessPanelState {
 		else if (showPill && this.mode === 'hidden') this.mode = 'pill';
 	}
 
-	get opener(): HTMLElement | null {
-		return this.#opener;
-	}
-
 	openPanel(opener?: HTMLElement | null): void {
 		if (!this.open) {
 			this.#opener = opener !== undefined ? opener : captureOverlayOpener();
@@ -106,7 +102,10 @@ export class TessPanelState {
 		else this.openPanel();
 	}
 
-	toggleExpand(): void {
+	toggleExpand(opener?: HTMLElement | null): void {
+		if (!this.open) {
+			this.#opener = opener !== undefined ? opener : captureOverlayOpener();
+		}
 		this.mode = this.mode === 'expanded' ? 'open' : 'expanded';
 	}
 
@@ -155,6 +154,7 @@ export class TessPanelState {
 	}
 
 	noteRouteChange(): void {
+		if (this.#opener?.isConnected === false) this.#opener = null;
 		this.decisionContext = undefined;
 		this.contextDismissed = false;
 	}

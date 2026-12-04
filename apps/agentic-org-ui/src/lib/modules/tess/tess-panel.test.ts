@@ -294,16 +294,15 @@ describe('TessPanelState', () => {
 		expect(block?.kind === 'action_proposal' && block.proposal.status).toBe('error');
 	});
 
-	it('captures the opener on closed->open, preserves it while asking follow-ups, and clears on close/dispose/org-switch', () => {
+	it('captures the opener on closed->open and toggleExpand, preserves while asking, and drops detached/closed/org-switched refs', () => {
 		const panel = new TessPanelState(createStubApi());
-		const opener = { tagName: 'BUTTON' } as unknown as HTMLElement;
-		const inner = { tagName: 'BUTTON' } as unknown as HTMLElement;
+		const opener = { tagName: 'BUTTON', isConnected: true } as unknown as HTMLElement;
+		const inner = { tagName: 'BUTTON', isConnected: true } as unknown as HTMLElement;
 		panel.openPanel(opener);
-		expect(panel.opener).toBe(opener);
 
-		// Calling openPanel or ask while already open must preserve the original opener (not overwrite with an inner control).
+		// Calling openPanel, toggleExpand, or ask while already open must preserve the original opener.
 		panel.openPanel(inner);
-		expect(panel.opener).toBe(opener);
+		panel.toggleExpand(inner);
 		panel.ask('Budget status', {
 			organizationId: 'org-1',
 			snapshot: sampleOrg('hq'),
@@ -312,20 +311,34 @@ describe('TessPanelState', () => {
 			ownerId: 'you',
 			routeLabel: 'Home'
 		});
-		expect(panel.opener).toBe(opener);
-
-		// Closing returns the opener and clears the reference so detached DOM nodes are never retained.
 		expect(panel.close(false)).toBe(opener);
-		expect(panel.opener).toBeNull();
+		expect(panel.close(false)).toBeNull();
+
+		// Opening directly via toggleExpand() (e.g. ⌘⇧E from closed) captures opener until close.
+		panel.toggleExpand(opener);
+		expect(panel.expanded).toBe(true);
+		panel.toggleExpand();
+		expect(panel.open).toBe(true);
+		expect(panel.close(false)).toBe(opener);
+
+		// Route navigation drops detached route-local openers while preserving connected shell openers.
+		const routeLocal = { tagName: 'BUTTON', isConnected: false } as unknown as HTMLElement;
+		panel.openPanel(routeLocal);
+		panel.noteRouteChange();
+		expect(panel.close(false)).toBeNull();
+
+		panel.openPanel(opener);
+		panel.noteRouteChange();
+		expect(panel.close(false)).toBe(opener);
 
 		// Switching organization or disposing clears any retained opener.
 		panel.openPanel(opener);
 		panel.setOrganization('org-2');
-		expect(panel.opener).toBeNull();
+		expect(panel.close(false)).toBeNull();
 
 		panel.openPanel(opener);
 		panel.dispose();
-		expect(panel.opener).toBeNull();
+		expect(panel.close(false)).toBeNull();
 	});
 });
 

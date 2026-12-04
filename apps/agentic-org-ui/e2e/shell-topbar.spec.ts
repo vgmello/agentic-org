@@ -248,17 +248,21 @@ test(
 	}
 );
 
-test('Escape after asking Tess a question returns focus to the opener', async ({ page }) => {
-	await enterMockedOrganization(page, 'Topbar reference');
-	const opener = page.getByRole('button', { name: /^Tess — Chief of staff/ });
-	await opener.click();
-	const tessPanel = page.getByTestId('tess-panel');
-	await tessPanel.getByRole('button', { name: 'Budget, offices & active agents' }).click();
-	await expect(tessPanel).toContainText('agents active');
-	await page.keyboard.press('Escape');
-	await expect(tessPanel).toBeHidden();
-	await expect(opener).toBeFocused();
-});
+test(
+	'Escape after asking Tess a question returns focus to the opener',
+	{ tag: '@webkit' },
+	async ({ page }) => {
+		await enterMockedOrganization(page, 'Topbar reference');
+		const opener = page.getByRole('button', { name: /^Tess — Chief of staff/ });
+		await opener.click();
+		const tessPanel = page.getByTestId('tess-panel');
+		await tessPanel.getByRole('button', { name: 'Budget, offices & active agents' }).click();
+		await expect(tessPanel).toContainText('agents active');
+		await page.keyboard.press('Escape');
+		await expect(tessPanel).toBeHidden();
+		await expect(opener).toBeFocused();
+	}
+);
 
 // ExecutiveCommandBar replaces the retired ShellTopbar & New menu: Cmd+K search/commands and Tess Side Panel.
 test('Command bar Cmd+K navigates cleanly and Ask Tess answers live questions with focus return', async ({
