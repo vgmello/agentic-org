@@ -19,7 +19,10 @@ mod targets;
 mod tests;
 
 use paths::{all_targets_within_writable_roots, build_deny_strings};
-use policy::{evaluate_allow_policy, matches_any_deny, request_in_allowed_tools};
+use policy::{
+    evaluate_allow_policy, matches_any_deny, request_in_allowed_tools,
+    violates_operator_shell_confinement,
+};
 use targets::{collect_json_strings, extract_concrete_file_targets};
 
 /// Effective configuration derived from a [`PermissionPreset`] and sandbox toggle.
@@ -298,6 +301,11 @@ pub fn decide_escalation_with_roots(
                 ),
             };
         }
+    }
+    if violates_operator_shell_confinement(request, preset) {
+        return EscalationDisposition::AutoDeny {
+            reason: "The operator_sandboxed preset confines shell commands to agent-os.".to_owned(),
+        };
     }
     match escalation {
         Escalation::PermissionChange => EscalationDisposition::EscalateToOwner {
