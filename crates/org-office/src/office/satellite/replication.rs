@@ -24,6 +24,7 @@ use super::work_ingest::{
 };
 use super::ReplicatedFileBatch;
 
+const OVERSIZED_FILE: &str = "single replicated file exceeds org-sync event payload limit";
 const HQ_PUBLICATION_CONSUMER: &str = "org-sync-hq";
 const WORK_PUBLICATION_CONSUMER: &str = "org-sync-work-outbox";
 
@@ -388,9 +389,7 @@ fn chunk_org_delta_payloads(
         })
         .map_err(OfficeError::storage)?;
         if single.len() > max_bytes {
-            return Err(OfficeError::Invalid(
-                "single replicated file exceeds org-sync event payload limit",
-            ));
+            return Err(OfficeError::Invalid(OVERSIZED_FILE));
         }
         current.push(popped);
     }
@@ -458,7 +457,32 @@ fn sync_satellite_work_outbox_locked(
                     .collect();
                 let record_id =
                     extract_primary_task_id(&files).unwrap_or_else(|| format!("task-ord-{ord}"));
-                let payloads = chunk_org_delta_payloads(files)?;
+                let payloads = match chunk_org_delta_payloads(files) {
+                    Ok(payloads) if (WorkOutboxRoom { items: 0, bytes: 0 }).admits(&payloads) => {
+                        payloads
+                    }
+                    Ok(_) => {
+                        office.replication.quarantine_work_entry(
+                            &incarnation,
+                            ord,
+                            &record_id,
+                            "work transaction exceeds outbox capacity",
+                        )?;
+                        last_ordinal = ord;
+                        continue;
+                    }
+                    Err(OfficeError::Invalid(OVERSIZED_FILE)) => {
+                        office.replication.quarantine_work_entry(
+                            &incarnation,
+                            ord,
+                            &record_id,
+                            OVERSIZED_FILE,
+                        )?;
+                        last_ordinal = ord;
+                        continue;
+                    }
+                    Err(err) => return Err(err),
+                };
                 if !room.admits(&payloads) {
                     // Backpressure, not failure: HQ must acknowledge queued work before this
                     // entry fits, so stop the batch before it and retry on a later tick.
@@ -491,9 +515,7 @@ fn sync_satellite_work_outbox_locked(
     })
 }
 
-/// What the work outbox can still queue under `org_sync::work` limits. An entry that does not
-/// fit an empty outbox is still offered, so an oversized entry surfaces as an error rather
-/// than stalling publication silently.
+/// What the work outbox can still queue under `org_sync::work` limits.
 struct WorkOutboxRoom {
     items: usize,
     bytes: usize,
@@ -510,9 +532,8 @@ impl WorkOutboxRoom {
 
     fn admits(&self, payloads: &[std::sync::Arc<[u8]>]) -> bool {
         let bytes = payloads.iter().map(|p| p.len()).sum::<usize>();
-        self.items == 0
-            || (self.items.saturating_add(payloads.len()) <= org_sync::work::MAX_PENDING
-                && self.bytes.saturating_add(bytes) <= org_sync::work::MAX_PENDING_BYTES)
+        self.items.saturating_add(payloads.len()) <= org_sync::work::MAX_PENDING
+            && self.bytes.saturating_add(bytes) <= org_sync::work::MAX_PENDING_BYTES
     }
 
     fn take(&mut self, payloads: &[std::sync::Arc<[u8]>]) {
