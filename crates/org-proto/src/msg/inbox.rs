@@ -26,6 +26,10 @@ pub struct MsgWaitParams {
     /// Only urgent messages.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub urgent_only: bool,
+    /// Only unread messages with `local_seq > after_seq` (cursors `msg watch` so already-emitted
+    /// unread messages never re-trigger the wait).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after_seq: Option<u64>,
 }
 
 /// `msg.wait`'s result.

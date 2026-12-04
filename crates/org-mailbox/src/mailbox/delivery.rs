@@ -254,9 +254,13 @@ impl Mailbox {
                     // later calls continue its cleanup and delivery-failed notices.
                     self.release_due_snoozes(bound_member_id, now_ms, &now)?;
                     for _ in 0..=MAX_RECHECKS {
-                        let peek =
-                            self.store
-                                .peek_next_unread(bound_member_id, None, false, &now)?;
+                        let peek = self.store.peek_next_unread(
+                            bound_member_id,
+                            None,
+                            false,
+                            None,
+                            &now,
+                        )?;
                         for id in &peek.expired_ids {
                             self.expire(&member, position, id, &now, NoticeFailure::Ignore)?;
                         }
@@ -340,6 +344,7 @@ impl Mailbox {
                 bound_member_id,
                 from.as_deref(),
                 params.urgent_only,
+                params.after_seq,
                 &now,
             )?;
             if cancellation.is_cancelled() {

@@ -17,6 +17,7 @@ use super::bind::default_label_for;
 use super::client::{self, call, Target};
 use super::store::{self, TokenFile, WorkspaceBinding, WorkspaceState};
 use super::{failure, print, success, Flags, LifecycleError, LoginHooks, Printed};
+use crate::runtime::help::EXTERNAL_WATCH_NEXT_ACTION;
 use crate::runtime::transport::OfficeTransport;
 
 pub const LOGIN_HELP: &str = "Usage: agent-os login --as @<handle> [--office <office-id> | --socket <path>] [--wait <seconds>] [--workspace <dir>] [--label <text>]
@@ -281,6 +282,7 @@ fn run_login(
     if let Value::Object(map) = &mut data {
         map.insert("workspace_root".into(), json!(binding.workspace_root));
         map.insert("context".into(), context_briefing(&state, hooks));
+        map.insert("next_action".into(), json!(EXTERNAL_WATCH_NEXT_ACTION));
     }
     Ok(success(&data))
 }
@@ -329,7 +331,7 @@ fn context_briefing(state: &WorkspaceState, hooks: &LoginHooks) -> Value {
         Err(refusal) => json!({
             "mode": "unavailable",
             "next_action": format!(
-                "Signed in, but the context briefing could not be read ({}): run `agent-os context` in this workspace before your first command.",
+                "Signed in, but the context briefing could not be read ({}): run `agent-os context` in this workspace before your first command. {EXTERNAL_WATCH_NEXT_ACTION}",
                 refusal.message
             ),
         }),

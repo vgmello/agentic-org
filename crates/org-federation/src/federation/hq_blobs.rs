@@ -64,7 +64,7 @@ pub(super) struct HqBlobUpload {
     last_chunk: Instant,
     /// How long it may wait for its next chunk ([`UPLOAD_IDLE`] unless the server says less).
     idle: Duration,
-    _hold: BudgetHold,
+    hold: BudgetHold,
 }
 
 impl HqBlobUpload {
@@ -263,7 +263,8 @@ fn handle_has(
         present: shipped.present,
     };
     if shipped.present {
-        return send(tls, &present) && commit_and_ack(tls, peer, peers, reply, &shipped, None);
+        return send(tls, &present)
+            && commit_and_ack(tls, peer, peers, reply, &shipped, None, None);
     }
     if !peers.try_reserve_blob_bytes(
         peer.sat_id.as_str(),
@@ -288,7 +289,10 @@ fn handle_has(
         shipped.max_bytes(),
     ) {
         Ok(assembler) => assembler,
-        Err(error) => return send(tls, &reply.refuse("invalid_request", error.to_string())),
+        Err(error) => {
+            drop(hold);
+            return send(tls, &reply.refuse("invalid_request", error.to_string()));
+        }
     };
     let now = Instant::now();
     *upload = Some(HqBlobUpload {
@@ -298,7 +302,7 @@ fn handle_has(
         started_at: now,
         last_chunk: now,
         idle: peers.blob_upload_idle().unwrap_or(UPLOAD_IDLE),
-        _hold: hold,
+        hold,
     });
     send(tls, &present)
 }
@@ -318,17 +322,26 @@ fn handle_chunk(
     request_id: &str,
     chunk: Chunk<'_>,
 ) -> bool {
+    handle_chunk_with(peer, peers, upload, request_id, chunk, |frame| {
+        write_sync_frame_if_peer_active(tls, peer, frame)
+    })
+}
+
+fn handle_chunk_with(
+    peer: &HqSessionPeer<'_>,
+    peers: &HqPeerRegistry,
+    upload: &mut Option<HqBlobUpload>,
+    request_id: &str,
+    chunk: Chunk<'_>,
+    write_frame: impl FnOnce(&SyncFrame) -> bool,
+) -> bool {
     let Some(active) = upload.as_mut().filter(|u| u.request_id == request_id) else {
         let reply = Reply {
             request_id,
             attachment_id: "",
             content_sha256: chunk.content_sha256,
         };
-        return write_sync_frame_if_peer_active(
-            tls,
-            peer,
-            &reply.refuse("conflict", "no upload is in progress for this request"),
-        );
+        return write_frame(&reply.refuse("conflict", "no upload is in progress for this request"));
     };
     let pushed = active.assembler.push(
         chunk.content_sha256,
@@ -350,8 +363,17 @@ fn handle_chunk(
                 content_sha256: chunk.content_sha256,
             };
             let bytes = done.assembler.into_verified_bytes();
-            // The budget's room is held through the check: the bytes are still in memory.
-            commit_and_ack(tls, peer, peers, &reply, &done.shipped, bytes)
+            // The budget's room stays held through the commit while `bytes` is in memory, then
+            // releases before waking peers or sending the reply frame.
+            commit_and_ack_with(
+                peer,
+                peers,
+                &reply,
+                &done.shipped,
+                bytes,
+                Some(done.hold),
+                write_frame,
+            )
         }
         Err(error) => {
             let attachment_id = active.shipped.attachment_id();
@@ -361,11 +383,7 @@ fn handle_chunk(
                 attachment_id: &attachment_id,
                 content_sha256: chunk.content_sha256,
             };
-            write_sync_frame_if_peer_active(
-                tls,
-                peer,
-                &reply.refuse("invalid_request", error.to_string()),
-            )
+            write_frame(&reply.refuse("invalid_request", error.to_string()))
         }
     }
 }
@@ -377,10 +395,30 @@ fn commit_and_ack(
     reply: &Reply<'_>,
     shipped: &ShippedAttachment,
     bytes: Option<Vec<u8>>,
+    hold: Option<BudgetHold>,
 ) -> bool {
-    let frame = match fenced(peer, reply, || {
+    commit_and_ack_with(peer, peers, reply, shipped, bytes, hold, |frame| {
+        write_sync_frame_if_peer_active(tls, peer, frame)
+    })
+}
+
+fn commit_and_ack_with(
+    peer: &HqSessionPeer<'_>,
+    peers: &HqPeerRegistry,
+    reply: &Reply<'_>,
+    shipped: &ShippedAttachment,
+    bytes: Option<Vec<u8>>,
+    hold: Option<BudgetHold>,
+    write_frame: impl FnOnce(&SyncFrame) -> bool,
+) -> bool {
+    let outcome = fenced(peer, reply, || {
         peer.office.attachment_ingest_commit(shipped, bytes)
-    }) {
+    });
+    // `bytes` was moved into `attachment_ingest_commit` (or dropped when the peer fence declined
+    // to run it), so the in-flight upload buffer is no longer in memory. Release the reservation
+    // before notifying peers or writing the reply so an observer of the ACK never sees stale room.
+    drop(hold);
+    let frame = match outcome {
         None => return false,
         Some(Ok(())) => {
             // The record is bound: every satellite session sends it on now, not at its next
@@ -390,7 +428,7 @@ fn commit_and_ack(
         }
         Some(Err(refusal)) => refusal,
     };
-    write_sync_frame_if_peer_active(tls, peer, &frame)
+    write_frame(&frame)
 }
 
 fn handle_fetch(

@@ -8,7 +8,6 @@ import {
 } from '$lib/platform/http/gateway-errors';
 import { readJsonObject, readOfficeList, readResponse } from '$lib/platform/http/wire';
 import { readOrganizationsList, type OrganizationView } from '$lib/platform/organizations/readers';
-import { unavailableCall } from '$lib/platform/unavailable-api';
 import type { OrgApi } from '$lib/modules/organization/api';
 import { canManageAgent, isOwner } from '$lib/platform/auth/viewer-role';
 import { newId } from '$lib/modules/organization/commands';
@@ -16,6 +15,7 @@ import { readRoleRecordWithId } from '$lib/modules/roles/wire';
 import type { WorkItemsApi } from '$lib/modules/workitems/api';
 import type { TaskRow } from '$lib/modules/workitems/types';
 import type { MembersApi } from './api';
+import { agentPath, readTranscript } from './http-transcript-request';
 import { decodeAgentBlocker } from '$lib/platform/workspace/agent-blocker';
 import { decodePresence } from '$lib/platform/workspace/presence';
 import {
@@ -150,7 +150,7 @@ export function createHttpMembersApi({
 		memberId: string,
 		signal?: AbortSignal
 	): Promise<Pick<MemberProfile, 'presence' | 'blocker'>> {
-		const path = `/api/v1/organizations/${encodeURIComponent(organizationId)}/agents/${encodeURIComponent(memberId)}/session`;
+		const path = `${agentPath(organizationId, memberId)}/session`;
 		try {
 			const reply = await (signal ? http.read(path, signal) : http.read(path));
 			if (reply.status !== 200) return {};
@@ -282,9 +282,7 @@ export function createHttpMembersApi({
 		async runs(organizationId: string, memberId: string): Promise<Turn[]> {
 			let reply: GatewayReply;
 			try {
-				reply = await http.read(
-					`/api/v1/organizations/${encodeURIComponent(organizationId)}/agents/${encodeURIComponent(memberId)}/sessions`
-				);
+				reply = await http.read(`${agentPath(organizationId, memberId)}/sessions`);
 			} catch {
 				return [];
 			}
@@ -293,7 +291,8 @@ export function createHttpMembersApi({
 			const rawSessions = Array.isArray(result.sessions) ? result.sessions : [];
 			return rawSessions.map(decodeSessionTurn).filter((t): t is Turn => t !== undefined);
 		},
-		sessionFile: unavailableCall,
+		sessionFile: (...params: Parameters<MembersApi['sessionFile']>) =>
+			readTranscript(http, ...params),
 
 		async role(organizationId: string, memberId: string): Promise<RoleView> {
 			const { snapshot } = await orgApi.view(organizationId);

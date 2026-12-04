@@ -26,8 +26,8 @@ use crate::reviews::records::{
     OfficeReviewCounterRecord, ResolvedCodePin, ReviewEventRecord, ReviewFindingRecord,
     ReviewFindingReplyRecord, ReviewRecord, ReviewReviewerRecord, ReviewRoundRecord,
 };
+use crate::tasks::features::TransitionTask;
 use crate::tasks::ops::TaskWriteAuthority;
-use crate::tasks::ops::TransitionTask;
 use crate::tasks::ports::TasksRead;
 use org_proto::tasks::{TaskStatus, TasksTransitionParams};
 

@@ -1,12 +1,17 @@
-import { decodeAttachmentMetaList, type AttachmentMeta } from '$lib/platform/http/attachments-meta';
-import { asNum, asRec, asStr } from '$lib/platform/http/decode';
+import type { AttachmentMeta } from '$lib/platform/http/attachments-meta';
+import { asNum } from '$lib/platform/http/decode';
 import { readFeedPositions } from '$lib/platform/http/event-cursor';
 import {
 	isRefusalStatus,
 	unwrapGatewayResult,
 	type GatewayHttpTransport
 } from '$lib/platform/http/gateway-errors';
-import { chatThreadRootId } from '$lib/proto-chat';
+import {
+	decodeChatConversation,
+	decodeChatMessage,
+	type DecodedChatConversation,
+	type DecodedChatMessage
+} from '$lib/modules/messaging';
 import { toAppError, type AppError } from '$lib/proto';
 import type { ActivityChatAccess, ActivityScope, ActivityThreadTarget } from './types';
 
@@ -35,55 +40,33 @@ export interface WireMessage {
 	alsoInChannel: boolean;
 }
 
-function extractMemberIds(raw: unknown): string[] {
-	if (!Array.isArray(raw)) return [];
-	const out: string[] = [];
-	for (const entry of raw) {
-		const rec = asRec(entry);
-		const id = asStr(rec?.employee_id);
-		if (id && !asStr(rec?.left_at)) out.push(id);
-	}
-	return out;
-}
-
-function decodeConversation(raw: unknown): WireConversation | undefined {
-	const r = asRec(raw);
-	const id = asStr(r?.id);
-	if (!r || !id) return undefined;
-	const projectId = asStr(r.project_id);
-	const teamId = asStr(r.team_id);
+function toWireConversation(decoded: DecodedChatConversation): WireConversation {
 	return {
-		id,
-		kind: asStr(r.kind) ?? 'dm',
-		name: asStr(r.name),
-		members: extractMemberIds(r.members),
-		lastMessageAt: asStr(r.last_message_at) ?? '',
-		hasMessages: Boolean(asStr(r.last_message_id)),
-		isMember: typeof r.is_member === 'boolean' ? r.is_member : undefined,
-		...(projectId ? { projectId } : {}),
-		...(teamId ? { teamId } : {})
+		id: decoded.conversation.id,
+		kind: decoded.conversation.kind,
+		name: decoded.conversation.name,
+		members: decoded.conversation.members,
+		lastMessageAt: decoded.lastMessageAt,
+		hasMessages: decoded.hasMessages,
+		isMember: decoded.isMember,
+		...(decoded.projectId ? { projectId: decoded.projectId } : {}),
+		...(decoded.teamId ? { teamId: decoded.teamId } : {})
 	};
 }
 
-/** Decodes an Office `ChatMessageView`; a row without its string `conversation_id` is malformed. */
-function decodeMessage(raw: unknown): WireMessage | undefined {
-	const r = asRec(raw);
-	const id = asStr(r?.id);
-	const conversationId = asStr(r?.conversation_id);
-	if (!r || !id || !conversationId) return undefined;
-	const from = r.sender_kind === 'office' ? 'office' : (asStr(r.sender_employee_id) ?? 'unknown');
-	const fromName = asStr(r.sender_display_name);
+function toWireMessage(decoded: DecodedChatMessage): WireMessage {
+	const { message, senderDisplayName, rawBody } = decoded;
 	return {
-		id,
-		conversationId,
-		from,
-		...(fromName ? { fromName } : {}),
-		kind: asStr(r.kind) ?? 'msg',
-		body: asStr(r.body),
-		at: asStr(r.created_at) || new Date(0).toISOString(),
-		attachments: decodeAttachmentMetaList(r.attachments),
-		threadRootId: chatThreadRootId(r),
-		alsoInChannel: r.also_in_channel === true
+		id: message.id,
+		conversationId: message.conversation_id,
+		from: message.from,
+		...(senderDisplayName ? { fromName: senderDisplayName } : {}),
+		kind: message.kind,
+		body: rawBody,
+		at: message.created_at,
+		attachments: message.attachment_meta ? [...message.attachment_meta] : [],
+		threadRootId: message.thread_root_id,
+		alsoInChannel: message.also_in_channel === true
 	};
 }
 
@@ -119,15 +102,19 @@ export async function readChatFeed(
 	signal?.throwIfAborted();
 	const convResult = unwrapGatewayResult(convReply, 'Conversations could not be loaded.');
 	const rawConvs: unknown = convResult.conversations;
-	const conversations = Array.isArray(rawConvs) ? rawConvs.map(decodeConversation) : [];
-	if (!Array.isArray(rawConvs) || conversations.some((conv) => conv === undefined)) {
+	const decodedConvs = Array.isArray(rawConvs)
+		? rawConvs.map((entry) => decodeChatConversation(entry, 'dm'))
+		: [];
+	if (!Array.isArray(rawConvs) || decodedConvs.some((conv) => conv === undefined)) {
 		throw {
 			source: 'api',
 			code: 'unavailable',
 			message: 'Conversations could not be loaded.'
 		} satisfies AppError;
 	}
-	const authorized = conversations.filter((conv): conv is WireConversation => conv !== undefined);
+	const authorized = decodedConvs
+		.filter((conv): conv is DecodedChatConversation => conv !== undefined)
+		.map(toWireConversation);
 	if (!thread) onChatAccess?.({ inventory: authorized.map(({ id }) => id) });
 
 	// The office conversation list already applies its read policy, including owner reads.
@@ -173,8 +160,11 @@ export async function readChatFeed(
 				// A malformed row or one filed under another conversation is dropped and leaves
 				// this conversation's history unconfirmed.
 				const messages = (items ?? [])
-					.map((item) => decodeMessage(item))
-					.filter((m): m is WireMessage => m?.conversationId === conv.id);
+					.map((item) => decodeChatMessage(item, { requireConversationId: true }))
+					.filter(
+						(decoded): decoded is DecodedChatMessage => decoded?.message.conversation_id === conv.id
+					)
+					.map(toWireMessage);
 				const historyConfirmed = items !== undefined && messages.length === items.length;
 				return { messages, historyConfirmed, nextCursor };
 			} catch (err) {

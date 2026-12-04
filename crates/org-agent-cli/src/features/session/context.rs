@@ -24,6 +24,7 @@ use org_proto::{Call, ErrorCode};
 use serde_json::{json, Map, Value};
 
 use super::skills::SKILL_INDEX;
+use crate::runtime::help::EXTERNAL_WATCH_NEXT_ACTION;
 use crate::runtime::input::opt_str;
 use crate::runtime::transport::OfficeTransport;
 
@@ -152,8 +153,18 @@ fn bound_context<T: OfficeTransport + ?Sized>(
     // The same scope `process inspect` resolves the left-out documents in.
     let scope = project.map_or_else(String::new, |project| format!(" --project {project}"));
     let next_action = match omitted.first() {
-        Some((flag, name)) => format!(
-            "Must-follow documents over the 8 KiB limit were left out whole, never cut: read each in mandatory_omitted before you act, starting with `agent-os process inspect {flag} {name}{scope}`."
+        Some((flag, name)) => {
+            let base = format!(
+                "Must-follow documents over the 8 KiB limit were left out whole, never cut: read each in mandatory_omitted before you act, starting with `agent-os process inspect {flag} {name}{scope}`."
+            );
+            if mode == SessionMode::External {
+                format!("{base} {EXTERNAL_WATCH_NEXT_ACTION}")
+            } else {
+                base
+            }
+        }
+        None if mode == SessionMode::External => format!(
+            "Follow the must-follow processes above. {EXTERNAL_WATCH_NEXT_ACTION} Before a kind of work you have not done here, read its guide with `agent-os skill read --name <key>`."
         ),
         None => "Follow the must-follow processes above. Before a kind of work you have not done here, read its guide with `agent-os skill read --name <key>`.".to_owned(),
     };

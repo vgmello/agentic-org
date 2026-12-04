@@ -6,8 +6,11 @@ export async function load({ parent, params }) {
 	const { connection } = await parent();
 	try {
 		const view = await orgApi.view(connection.organization.id);
-		return { memberName: view.snapshot.members.find((m) => m.id === params.memberId)?.name };
+		return {
+			memberName: view.snapshot.members.find((m) => m.id === params.memberId)?.name,
+			snapshot: view.snapshot
+		};
 	} catch {
-		return { memberName: undefined };
+		return { memberName: undefined, snapshot: undefined };
 	}
 }

@@ -2,6 +2,7 @@ import { asRec, asStr } from '$lib/platform/http/decode';
 import { readFeedPositions, type FeedPositions } from '$lib/platform/http/event-cursor';
 import type { GatewayHttpTransport } from '$lib/platform/http/gateway-errors';
 import type { ChatApi, LinkedChatThread } from './api';
+import { ConversationAccessFence } from './conversation-access-fence';
 import {
 	CALL_HANDLERS,
 	collectMessages,
@@ -49,7 +50,7 @@ export function createHttpChatApi({
 	function sessionScope(generation: number) {
 		return {
 			generation,
-			caches: new Map<string, CacheState & { confirmedWithdrawals: Set<string> }>(),
+			caches: new Map<string, CacheState>(),
 			conversationDenials: new Map<string, Set<(id: string) => void>>()
 		};
 	}
@@ -71,15 +72,12 @@ export function createHttpChatApi({
 			} satisfies ChatRefusal;
 	}
 
-	function cacheFor(orgId: string) {
+	function cacheFor(orgId: string): CacheState {
 		const { caches } = currentScope();
 		let state = caches.get(orgId);
 		if (!state) {
 			state = {
-				snapshotSeq: 0,
-				listing: { seq: 0, ids: new Set() },
-				deniedThrough: new Map(),
-				confirmedWithdrawals: new Set(),
+				fence: new ConversationAccessFence(),
 				reactions: new Map(),
 				lastMessageByConv: new Map(),
 				applied: new Map(),
@@ -98,11 +96,7 @@ export function createHttpChatApi({
 			ensureSession(generation);
 		};
 		const forget = (id: string) => forgetConversation(cache, id);
-		const confirmWithdrawal = (id: string) => {
-			ensureSession(generation);
-			forget(id);
-			if (cache.confirmedWithdrawals.has(id)) return;
-			cache.confirmedWithdrawals.add(id);
+		const broadcastWithdrawal = (id: string) => {
 			const listeners = conversationDenials.get(organizationId);
 			for (const listener of [...(listeners ?? [])]) {
 				ensureSession(generation);
@@ -111,25 +105,99 @@ export function createHttpChatApi({
 		};
 		const denyMessageRead = (id: string) => {
 			ensureSession(generation);
-			// A listing cannot supersede a later scoped denial of message history.
-			cache.deniedThrough.set(id, cache.snapshotSeq);
-			cache.listing.ids.delete(id);
-			confirmWithdrawal(id);
+			forget(id);
+			if (cache.fence.denyConversation(id).newlyConfirmed) broadcastWithdrawal(id);
 		};
 		const denyInventory = (known: readonly string[], notify: (id: string) => void) => {
 			ensureSession(generation);
-			const withdrawn = new Set([...cache.listing.ids, ...known]);
-			cache.listing = { seq: ++cache.snapshotSeq, ids: new Set() };
+			const { withdrawn, newlyConfirmed } = cache.fence.denyInventory(known);
+			const broadcastSet = new Set(newlyConfirmed);
 			for (const id of withdrawn) {
-				denyMessageRead(id);
+				forget(id);
+				if (broadcastSet.has(id)) broadcastWithdrawal(id);
 				notify(id);
 			}
 		};
-		return { cache, ensureActive, forget, confirmWithdrawal, denyMessageRead, denyInventory };
+		return {
+			cache,
+			ensureActive,
+			forget,
+			broadcastWithdrawal,
+			denyMessageRead,
+			denyInventory
+		};
 	}
 
 	function notifyLocal(orgId: string) {
 		for (const listener of localListeners.get(orgId) ?? []) listener();
+	}
+
+	async function readConversationHistory(
+		messagePath: string,
+		convId: string,
+		linkedThread: LinkedChatThread | undefined,
+		signal: AbortSignal | undefined,
+		ensureActive: () => void,
+		ensureCurrent: () => void,
+		denied: ReadonlySet<string>,
+		onDenied: (id: string) => void,
+		failed: Map<string, string>,
+		onFailure: (err: unknown) => void,
+		onLinkedThreadError: (err: ChatSnapshot['linkedThreadError']) => void
+	) {
+		let items: unknown[] = [];
+		let historyAuthorized = false;
+		try {
+			const page = await readChatMessagesPage(
+				http,
+				messagePath,
+				{ conversation: convId, limit: 100 },
+				'Messages could not be loaded.',
+				signal
+			);
+			if (page) {
+				ensureActive();
+				items = page.messages;
+				historyAuthorized = true;
+			} else {
+				onDenied(convId);
+			}
+		} catch (err) {
+			ensureCurrent();
+			onFailure(err);
+			failed.set(convId, readError(err, 'Messages could not be loaded.'));
+		}
+		if (
+			linkedThread?.conversationId === convId &&
+			!denied.has(convId) &&
+			(!items.some((message) => isLinkedRoot(message, linkedThread)) ||
+				(linkedThread.messageId && !items.some((message) => isLinkedAnchor(message, linkedThread))))
+		) {
+			try {
+				const extra = await linkedThreadMessages(
+					http,
+					messagePath,
+					linkedThread,
+					ensureActive,
+					signal
+				);
+				if (extra === undefined) {
+					onDenied(convId);
+				} else {
+					ensureActive();
+					historyAuthorized = true;
+					const seen = new Set(items.map((message) => asRec(message)?.id));
+					items = [...extra.filter((message) => !seen.has(asRec(message)?.id)), ...items];
+				}
+			} catch (err) {
+				ensureCurrent();
+				onLinkedThreadError({
+					...linkedThread,
+					message: readError(err, 'The linked thread could not be loaded.')
+				});
+			}
+		}
+		return { convId, items, historyAuthorized };
 	}
 
 	async function readSnapshot(
@@ -141,11 +209,9 @@ export function createHttpChatApi({
 		supersededBy?: number
 	): Promise<ChatSnapshot> {
 		const base = `/api/v1/organizations/${encodeURIComponent(organizationId)}/chat`;
-		const { cache, ensureActive, forget, confirmWithdrawal, denyMessageRead, denyInventory } =
+		const { cache, ensureActive, forget, broadcastWithdrawal, denyMessageRead, denyInventory } =
 			scopedRead(organizationId, signal);
-		const seq = ++cache.snapshotSeq;
-		// A restart adopts the listing sequence that superseded it, so it never supersedes others.
-		const listingSeq = supersededBy ?? seq;
+		const ticket = cache.fence.beginRead(supersededBy);
 		const denied = new Set<string>();
 		const notifyDenial = (id: string) => {
 			if (denied.has(id)) return;
@@ -155,17 +221,16 @@ export function createHttpChatApi({
 		let superseded = false;
 		const ensureCurrent = () => {
 			ensureActive();
-			if (listingSeq >= cache.listing.seq) return;
+			if (!cache.fence.isSuperseded(ticket)) return;
 			if (!superseded) {
 				superseded = true;
-				// Honor the caller’s known IDs when a newer authoritative listing supersedes this one.
-				for (const id of knownConversationIds ?? []) {
-					if (!cache.listing.ids.has(id)) notifyDenial(id);
+				for (const id of cache.fence.missingFromListing(knownConversationIds ?? [])) {
+					notifyDenial(id);
 				}
 			}
 			throw CONVERSATIONS_CHANGED;
 		};
-		// Channels are read after the conversations so the conversations' feed positions cover them.
+		// Channels are read after conversations so the conversations' feed positions cover them.
 		const convRes = await safeRead(
 			http,
 			`${base}/conversations`,
@@ -183,33 +248,37 @@ export function createHttpChatApi({
 			return { channels: [] };
 		});
 		ensureCurrent();
+
 		const positions = readFeedPositions(convRes);
 		const listedIds = conversationListingIds(convRes);
 		const { conversations, joinedIds, readAt, lastReadByConv, pinnedIds } = mergeConversations(
 			convRes,
 			chanRes
 		);
-		const withdrawConversation = (id: string, clear = forget) => {
+		const candidateIds = new Set([
+			...cache.fence.listedIds(),
+			...(knownConversationIds ?? []),
+			...listedIds
+		]);
+		const withdrawLocally = (id: string, clear = forget) => {
 			if (denied.has(id)) return;
 			listedIds.delete(id);
 			delete readAt[id];
 			clear(id);
 			notifyDenial(id);
 		};
-		const priorIds = new Set([...cache.listing.ids, ...(knownConversationIds ?? [])]);
-		const candidateIds = new Set([...priorIds, ...listedIds]);
-		const reconcileDenialFences = () => {
-			for (const [id, through] of cache.deniedThrough) {
-				// A restart reuses an older listing sequence, so only a newer listing lifts a fence.
-				if (listingSeq > through) cache.deniedThrough.delete(id);
-				else if (seq <= through && candidateIds.has(id)) withdrawConversation(id);
-			}
-		};
-		cache.listing = { seq: listingSeq, ids: listedIds };
-		reconcileDenialFences();
-		for (const id of priorIds) {
-			if (!listedIds.has(id)) withdrawConversation(id, confirmWithdrawal);
+
+		const observed = cache.fence.observeListing(ticket, [...listedIds], knownConversationIds ?? []);
+		if (observed.superseded) ensureCurrent();
+		for (const id of observed.fenced) withdrawLocally(id);
+		const newlyConfirmedSet = new Set(observed.newlyConfirmed);
+		for (const id of observed.omitted) {
+			withdrawLocally(id, (omittedId) => {
+				forget(omittedId);
+				if (newlyConfirmedSet.has(omittedId)) broadcastWithdrawal(omittedId);
+			});
 		}
+
 		const messagePath = `${base}/messages/list`;
 		let linkedThreadError: ChatSnapshot['linkedThreadError'];
 		const failed = new Map<string, string>();
@@ -217,79 +286,42 @@ export function createHttpChatApi({
 		const reads = await Promise.allSettled(
 			joinedIds
 				.filter((id) => !denied.has(id))
-				.map(async (convId) => {
-					let items: unknown[] = [];
-					let historyAuthorized = false;
-					try {
-						const page = await readChatMessagesPage(
-							http,
-							messagePath,
-							{ conversation: convId, limit: 100 },
-							'Messages could not be loaded.',
-							signal
-						);
-						if (page) {
-							ensureActive();
-							items = page.messages;
-							historyAuthorized = true;
-						} else {
-							withdrawConversation(convId, denyMessageRead);
+				.map((convId) =>
+					readConversationHistory(
+						messagePath,
+						convId,
+						linkedThread,
+						signal,
+						ensureActive,
+						ensureCurrent,
+						denied,
+						(id) => withdrawLocally(id, denyMessageRead),
+						failed,
+						(err) => {
+							failure ??= err;
+						},
+						(err) => {
+							linkedThreadError = err;
 						}
-					} catch (err) {
-						ensureCurrent();
-						failure ??= err;
-						failed.set(convId, readError(err, 'Messages could not be loaded.'));
-					}
-					if (
-						linkedThread?.conversationId === convId &&
-						!denied.has(convId) &&
-						(!items.some((message) => isLinkedRoot(message, linkedThread)) ||
-							(linkedThread.messageId &&
-								!items.some((message) => isLinkedAnchor(message, linkedThread))))
-					) {
-						try {
-							const extra = await linkedThreadMessages(
-								http,
-								messagePath,
-								linkedThread,
-								ensureActive,
-								signal
-							);
-							if (extra === undefined) {
-								withdrawConversation(convId, denyMessageRead);
-							} else {
-								ensureActive();
-								historyAuthorized = true;
-								const seen = new Set(items.map((message) => asRec(message)?.id));
-								items = [...extra.filter((message) => !seen.has(asRec(message)?.id)), ...items];
-							}
-						} catch (err) {
-							ensureCurrent();
-							linkedThreadError = {
-								...linkedThread,
-								message: readError(err, 'The linked thread could not be loaded.')
-							};
-						}
-					}
-					return { convId, items, historyAuthorized };
-				})
+					)
+				)
 		);
 		ensureCurrent();
-		reconcileDenialFences();
+		for (const id of cache.fence.fencedForRead(ticket, candidateIds)) withdrawLocally(id);
 		if (!linkedThread && failure) throw failure;
 		const lists = reads.map((read) => {
 			if (read.status === 'rejected') throw read.reason;
 			return read.value;
 		});
-		// A new listing allows a retry. Only current authorized history restores access.
-		const authorized = new Set(
-			lists.filter(({ historyAuthorized }) => historyAuthorized).map(({ convId }) => convId)
-		);
-		for (const id of cache.confirmedWithdrawals) {
-			if (candidateIds.has(id) && !authorized.has(id)) withdrawConversation(id);
-		}
+
+		const confirmedHistoryIds = lists
+			.filter(({ convId, historyAuthorized }) => historyAuthorized && !denied.has(convId))
+			.map(({ convId }) => convId);
+		const reconciled = cache.fence.reconcileAuthorized(ticket, [...listedIds], confirmedHistoryIds);
+		for (const id of reconciled.withdrawn) withdrawLocally(id);
 		for (const id of denied) failed.delete(id);
 		if (linkedThread && denied.has(linkedThread.conversationId)) linkedThreadError = undefined;
+
 		const { messages, maxSeq, directory } = collectMessages(
 			lists.filter(({ convId }) => !denied.has(convId)),
 			cache,
@@ -298,9 +330,6 @@ export function createHttpChatApi({
 			readAt,
 			failed
 		);
-		for (const id of authorized) {
-			if (!denied.has(id)) cache.confirmedWithdrawals.delete(id);
-		}
 		return {
 			state: {
 				seq: maxSeq,
@@ -349,7 +378,7 @@ export function createHttpChatApi({
 				).catch((err: unknown) => {
 					if (err !== CONVERSATIONS_CHANGED || signal?.aborted) throw err;
 					ensureSession(generation);
-					return read(cacheFor(organizationId).listing.seq);
+					return read(cacheFor(organizationId).fence.currentListingSeq());
 				});
 			return read();
 		},

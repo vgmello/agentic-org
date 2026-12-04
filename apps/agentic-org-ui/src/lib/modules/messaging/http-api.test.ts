@@ -4,6 +4,7 @@ import { chatApi as reexportedChatApi } from '$lib/modules/chat/api';
 import { createJsonHttp } from '$lib/platform/http/json-http';
 import { createSessionJsonRequests } from '$lib/platform/auth/session-http-helpers';
 import { chatApi as messagingChatApi } from './api';
+import { ConversationAccessFence } from './conversation-access-fence';
 import { createHttpChatApi } from './http-api';
 
 const ORG = '0193a5c0-0000-7000-8000-000000000001';
@@ -1385,5 +1386,95 @@ describe('createHttpChatApi denial fences across restarts', () => {
 		expect(snapB.state.messages.map((m) => m.id)).toEqual(['m-y']);
 		for (const p of pending.slice(4)) p.d.resolve(p.conv === 'x' ? denied : page(p.conv));
 		await a.catch(() => undefined);
+	});
+
+	it('delegates snapshot supersession, denial blocking, and restore to the shared ConversationAccessFence', async () => {
+		const observeSpy = vi.spyOn(ConversationAccessFence.prototype, 'observeListing');
+		const denySpy = vi.spyOn(ConversationAccessFence.prototype, 'denyConversation');
+		const reconcileSpy = vi.spyOn(ConversationAccessFence.prototype, 'reconcileAuthorized');
+		const ok = (result: unknown): GatewayReply => ({ status: 200, body: { ok: true, result } });
+
+		try {
+			let denyX = false;
+			const api = createHttpChatApi({
+				http: {
+					read: async (path) =>
+						path.endsWith('/conversations')
+							? ok({ conversations: [{ id: 'x' }, { id: 'y' }] })
+							: ok({ channels: [] }),
+					submit: async (_path, body) => {
+						const { conversation } = body as { conversation: string };
+						if (denyX && conversation === 'x') return { status: 403, body: {} };
+						return ok({ messages: [{ id: `m-${conversation}`, conversation_id: conversation }] });
+					}
+				}
+			});
+
+			await api.snapshot(ORG);
+			denyX = true;
+			await api.snapshot(ORG);
+
+			expect(observeSpy).toHaveBeenCalledTimes(2);
+			expect(reconcileSpy).toHaveBeenCalledTimes(2);
+			expect(denySpy).toHaveBeenCalledExactlyOnceWith('x');
+		} finally {
+			observeSpy.mockRestore();
+			denySpy.mockRestore();
+			reconcileSpy.mockRestore();
+		}
+	});
+
+	it('does not let an older overlapping snapshot roll back a restarted reader that restored access', async () => {
+		const pending: { conv: string; d: PromiseWithResolvers<GatewayReply> }[] = [];
+		const ok = (result: unknown): GatewayReply => ({ status: 200, body: { ok: true, result } });
+		const denied: GatewayReply = {
+			status: 403,
+			body: { ok: false, error: { code: 'not_authorized', message: 'no' } }
+		};
+		const page = (c: string) => ok({ messages: [{ id: `m-${c}`, conversation_id: c }] });
+		const settle = () => new Promise((r) => setTimeout(r, 0));
+		let autoRestore = false;
+		let failX = false;
+		const api = createHttpChatApi({
+			http: {
+				read: async (path) =>
+					path.endsWith('/conversations')
+						? ok({ conversations: [{ id: 'x' }, { id: 'y' }] })
+						: ok({ channels: [] }),
+				submit: (_p, body) => {
+					const d = Promise.withResolvers<GatewayReply>();
+					const conv = (body as { conversation: string }).conversation;
+					pending.push({ conv, d });
+					if (failX && conv === 'x') d.resolve({ status: 503, body: {} });
+					else if (autoRestore) d.resolve(page(conv));
+					return d.promise;
+				}
+			}
+		});
+		const a = api.snapshot(ORG);
+		await settle();
+		const b = api.snapshot(ORG);
+		await settle();
+
+		// Reader A gets 403 for x and restarts; the restarted read sees x restored with confirmed history.
+		autoRestore = true;
+		pending[0].d.resolve(denied);
+		pending[1].d.resolve(page('y'));
+		const snapA = await a;
+		expect(snapA.state.conversations.map((c) => c.id)).toEqual(['x', 'y']);
+
+		// Reader B (started before denial) finishes after A's restart; B sees only y locally
+		// but must NOT roll back A's restored access for x on subsequent snapshots.
+		pending[2].d.resolve(page('x'));
+		pending[3].d.resolve(page('y'));
+		const snapB = await b;
+		expect(snapB.state.conversations.map((c) => c.id)).toEqual(['y']);
+
+		// A follow-up linked-thread snapshot where x's history transiently 503s must still retain x
+		// (proving B did not re-add x to confirmedWithdrawals).
+		failX = true;
+		const nextApiSnap = await api.snapshot(ORG, undefined, { conversationId: 'y', rootId: 'm-y' });
+		expect(nextApiSnap.state.conversations.map((c) => c.id)).toEqual(['x', 'y']);
+		expect(nextApiSnap.historyErrors).toEqual({ x: 'Messages could not be loaded.' });
 	});
 });

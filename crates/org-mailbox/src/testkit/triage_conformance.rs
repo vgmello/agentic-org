@@ -1466,11 +1466,16 @@ impl<S: MessageStore> MessageStore for StalePeek<S> {
         to_member_id: &str,
         from_member_id: Option<&str>,
         urgent_only: bool,
+        after_seq: Option<u64>,
         now_utc: &str,
     ) -> Result<PeekUnreadOutcome, StoreError> {
-        let mut outcome =
-            self.inner
-                .peek_next_unread(to_member_id, from_member_id, urgent_only, now_utc)?;
+        let mut outcome = self.inner.peek_next_unread(
+            to_member_id,
+            from_member_id,
+            urgent_only,
+            after_seq,
+            now_utc,
+        )?;
         let mut reported = self
             .reported
             .lock()
