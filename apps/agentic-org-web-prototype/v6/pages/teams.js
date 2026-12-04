@@ -318,8 +318,9 @@ function pageMember(id, tab, sub) {
   const nowLine = !agent && (pp || line) ? `<p class="now">${pp}${line ? `<span>${line}</span>` : ""}</p>` : "";
   const nav = linkTabs("#/members/" + id, tabs, resolvedTab === "overview" ? "" : resolvedTab, "Profile sections");
   const backLink = owner ? crumbs([["#/teams", "Teams"], [null, m.name]]) : crumbs([["#/teams", "Teams"], ["#/teams/members", "Members"], [null, m.name]]);
+  const actionsHtml = actions ? `<div class="ph-actions profile-actions">${actions}</div>` : "";
   return `${backLink}<div class="section-header"><header class="prof">${av(id, 40, "word")}<div class="grow"><h1 tabindex="-1"><span${remoteTipAttr(id)}>${esc(m.name)}</span> <span class="role">${esc(m.role)}</span></h1>
-    <p class="meta">${memberMetaFacts(id, m, owner)}</p>${nowLine}</div></header>${sectionTabs(nav, controls, actions, "profile-actions")}</div>${body}`;
+    <p class="meta">${memberMetaFacts(id, m, owner)}</p>${nowLine}</div>${actionsHtml}</header>${sectionTabs(nav, controls)}</div>${body}`;
 }
 function setupCard(id) {
   const s = M[id].setup;
