@@ -356,6 +356,7 @@ pub(crate) fn allocate_team_slug(
     if available(&base) {
         return Ok(base);
     }
+    let base = if base == "team" { "team-copy" } else { &base };
     (2..=used.len() + 2)
         .map(|n| format!("{base}-{n}"))
         .find(|slug| available(slug) && records::is_slug(slug))

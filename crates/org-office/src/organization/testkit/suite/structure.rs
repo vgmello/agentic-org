@@ -327,6 +327,22 @@ pub fn sibling_team_names_clash_ignoring_case_but_not_across_parents<E: Projects
     bench.done(15, &bench.archive(0x22));
     bench.done(16, &bench.archive(0x21));
     create(&bench, 17, &named(0x24, Some(TEAM), "core"));
+    // The reserved TEAM-number namespace must not block generated collision suffixes.
+    create(&bench, 52, &named(0x26, Some(TEAM), "Team"));
+    create(&bench, 53, &named(0x27, Some(0x23), "Team"));
+    create(&bench, 54, &named(0x28, Some(0x24), "東京"));
+    for n in [0x26, 0x27, 0x28] {
+        let slug = bench.team(n).slug;
+        bench.read(|snapshot| {
+            assert_eq!(
+                crate::organization::ops::team_ref(snapshot, &slug)
+                    .expect("slug resolves")
+                    .id,
+                id(n)
+            );
+            Ok(())
+        });
+    }
 }
 
 /// R7: an archived team takes no new team, move or person, and is not changed again.
