@@ -286,8 +286,6 @@
 		showMuted = false;
 		openDigest = undefined;
 		readMarker = next.type === 'conversation' ? chatState?.read_at[next.id] : undefined;
-		if (next.type === 'conversation')
-			void tick().then(() => listEl && (listEl.scrollTop = listEl.scrollHeight));
 		if (navigate) location.write();
 	}
 
@@ -346,22 +344,6 @@
 		untrack(() => {
 			if (unreadIn(s, ctx, c).unread > 0)
 				void actions.act({ method: 'chat.mark_read', conversation_id: c.id }, undefined, true);
-		});
-	});
-
-	let lastCount = 0;
-	$effect(() => {
-		const n = (convView?.shown.length ?? 0) + pending.length;
-		const c = conversation?.id;
-		untrack(() => {
-			if (
-				listEl &&
-				c &&
-				n > lastCount &&
-				listEl.scrollHeight - listEl.scrollTop - listEl.clientHeight < 200
-			)
-				void tick().then(() => listEl && (listEl.scrollTop = listEl.scrollHeight));
-			lastCount = n;
 		});
 	});
 

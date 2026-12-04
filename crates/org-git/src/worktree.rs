@@ -507,6 +507,7 @@ pub fn cleanup_worktree(
     remote: &RemoteSpec,
     branch: &str,
     integration_branch: &str,
+    approved_head: &str,
     shared_group: bool,
 ) -> Result<CleanupOutcome, GitError> {
     if !branch.starts_with("task/") {
@@ -524,6 +525,12 @@ pub fn cleanup_worktree(
         branch,
         integration_branch,
     )?;
+
+    if head_oid != approved_head {
+        return Err(GitError::Conflict(
+            "worktree HEAD differs from the approved commit".into(),
+        ));
+    }
 
     let tag_name = if is_merged {
         format!("merged/{branch}")

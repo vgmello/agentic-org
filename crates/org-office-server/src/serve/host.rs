@@ -6,9 +6,11 @@ use std::sync::{Arc, Mutex};
 use org_proto::{frame, ApiError, ErrorCode, Hello, HelloResult, Request, Response};
 
 use super::auth::Binding;
+use super::held::{CancelOnDrop, Held, Place};
 use super::shared::Shared;
-use super::wire::{internal, send};
+use super::wire::{internal, send, snapshot_unavailable_response};
 use crate::follow::Timing;
+use crate::msg_calls;
 mod authority;
 use crate::revocations::Revocations;
 
@@ -47,17 +49,56 @@ fn is_blocking_events_poll(request: &Request) -> bool {
             .is_some_and(|ms| ms > 0);
     let copilot = request.is::<org_proto::copilot::CopilotFeatures>()
         || request.is::<org_proto::copilot::CopilotDraft>();
-    chat_poll || tess_poll || copilot
+    let msg_wait = request.is::<org_proto::msg::MsgWait>();
+    chat_poll || tess_poll || copilot || msg_wait
+}
+
+fn finish_host_msg_wait(
+    shared: &Shared,
+    owner: &str,
+    channel_stop: &std::sync::atomic::AtomicBool,
+    held_waits: &Held,
+    request: &Request,
+) -> Response {
+    if let Some(unavailable) = snapshot_unavailable_response(shared, request.id) {
+        return unavailable;
+    }
+    let Some(mailbox) = &shared.ports.mailbox else {
+        return msg_calls::unsupported(request.id);
+    };
+    let wait = match msg_calls::begin_wait(request, Some(owner)) {
+        Ok(wait) => wait,
+        Err(refusal) => return refusal,
+    };
+    let (cancel, cancellation) = org_mailbox::cancellation_pair();
+    let Some(number) = held_waits.start(cancel) else {
+        return Response::error(
+            request.id,
+            ApiError::new(
+                ErrorCode::Unavailable,
+                "too many calls are held on this connection",
+            ),
+        );
+    };
+    let _place = Place(held_waits, number);
+    if channel_stop.load(Ordering::SeqCst) {
+        held_waits.cancel_all();
+    }
+    msg_calls::finish_wait(request.id, mailbox, wait, &cancellation)
 }
 
 fn dispatch_held_poll(
     shared: &Shared,
     owner: &str,
     channel_stop: &Arc<std::sync::atomic::AtomicBool>,
+    held_waits: &Held,
     request: &Request,
 ) -> Response {
     let id = request.id;
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if request.is::<org_proto::msg::MsgWait>() {
+            return finish_host_msg_wait(shared, owner, channel_stop, held_waits, request);
+        }
         let dispatched = if request.is::<org_proto::tess::TessTurnEvents>() {
             shared
                 .ports
@@ -92,15 +133,26 @@ fn dispatch_held_poll(
     .unwrap_or_else(|_| internal(id))
 }
 
-fn spawn_held_events_poll<'scope, 'env>(
-    scope: &'scope std::thread::Scope<'scope, 'env>,
-    request: Request,
+struct HeldPollRuntime<'env> {
     shared: &'env Shared,
     context: &'env HostChannel,
     out: &'env Mutex<UnixStream>,
     channel_stop: &'env Arc<std::sync::atomic::AtomicBool>,
     held_polls: &'env AtomicUsize,
+    held_waits: &'env Held,
+}
+
+fn spawn_held_events_poll<'scope, 'env>(
+    scope: &'scope std::thread::Scope<'scope, 'env>,
+    request: Request,
+    rt: HeldPollRuntime<'env>,
 ) -> bool {
+    let shared = rt.shared;
+    let context = rt.context;
+    let out = rt.out;
+    let channel_stop = rt.channel_stop;
+    let held_polls = rt.held_polls;
+    let held_waits = rt.held_waits;
     let Some(office) = shared.hello.office.as_ref() else {
         return send(
             out,
@@ -152,7 +204,7 @@ fn spawn_held_events_poll<'scope, 'env>(
         .spawn_scoped(scope, move || {
             let _slot = HeldPollSlot { active: held_polls };
             let id = request.id;
-            let answer = dispatch_held_poll(shared, &owner, channel_stop, &request);
+            let answer = dispatch_held_poll(shared, &owner, channel_stop, held_waits, &request);
             // Re-run full live authorization (session revocation, grant expiry, and live person
             // membership) before emitting any held event frame so offboarded/removed persons and
             // revoked browser sessions never receive post-revocation events (`doc-7` #9).
@@ -195,6 +247,8 @@ pub(super) fn serve(
     let out = Mutex::new(out);
     let channel_stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let held_polls = AtomicUsize::new(0);
+    let held_waits = Held::default();
+    let _cancel_waits = CancelOnDrop(&held_waits);
     std::thread::scope(|scope| {
         let mut reader = org_socket::Ticked::new(stream, || stopping.load(Ordering::SeqCst));
         let mut negotiated = false;
@@ -203,11 +257,14 @@ pub(super) fn serve(
                 if !spawn_held_events_poll(
                     scope,
                     request,
-                    shared,
-                    &context,
-                    &out,
-                    &channel_stop,
-                    &held_polls,
+                    HeldPollRuntime {
+                        shared,
+                        context: &context,
+                        out: &out,
+                        channel_stop: &channel_stop,
+                        held_polls: &held_polls,
+                        held_waits: &held_waits,
+                    },
                 ) {
                     break;
                 }
@@ -246,8 +303,9 @@ pub(super) fn serve(
                 break;
             }
         }
-        // Wake and drain all held event-poll threads cleanly before exiting the scope.
+        // Wake and drain all held event-poll and `msg.wait` threads cleanly before exiting the scope.
         channel_stop.store(true, Ordering::SeqCst);
+        held_waits.cancel_all();
     });
 }
 fn dispatch(
@@ -256,10 +314,7 @@ fn dispatch(
     context: &HostChannel,
     checks: &impl authority::Checks,
 ) -> Response {
-    if matches!(
-        request.method.as_str(),
-        "msg.bind" | "msg.wait" | "status.set"
-    ) {
+    if matches!(request.method.as_str(), "msg.bind" | "status.set") {
         return refuse(request.id, ErrorCode::InvalidRequest);
     }
     let Some(office) = shared.hello.office.as_ref() else {
@@ -282,6 +337,11 @@ fn dispatch(
             );
         }
         _ => return refuse(request.id, ErrorCode::NotAuthorized),
+    }
+    if request.is::<org_proto::msg::MsgWait>() {
+        let held_waits = Held::default();
+        let stop = std::sync::atomic::AtomicBool::new(false);
+        return finish_host_msg_wait(shared, &owner, &stop, &held_waits, request);
     }
     // This value lives for this call only. Host channels never acquire a binding.
     let response = super::answer(

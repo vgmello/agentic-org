@@ -292,6 +292,11 @@ fn a_bound_managed_context_answers_managed_mode_core_rules_and_whole_must_follow
     assert_eq!(mandatory[0]["body"].as_str().unwrap().len(), 100);
     assert_eq!(data["mandatory_truncated"], false);
     assert!(data.get("mandatory_omitted").is_none());
+    let next = data["next_action"].as_str().unwrap();
+    assert!(
+        !next.contains("msg watch") && !next.contains("Monitor"),
+        "managed agents must not get external msg watch guidance: {next}"
+    );
     let effective = &stub
         .calls
         .iter()
@@ -314,6 +319,11 @@ fn a_bound_external_context_answers_external_mode_and_external_rules_without_man
     let rules = data["rules"].as_str().unwrap();
     assert!(!rules.contains("Nobody watches your terminal"));
     assert!(!rules.contains("end your turn: the office wakes you"));
+    let next = data["next_action"].as_str().unwrap();
+    assert!(
+        next.contains("agent-os msg watch") && next.contains("Monitor"),
+        "external context must include msg watch + Monitor hint: {next}"
+    );
     assert_eq!(stub.methods(), ["who", "process.effective"]);
 
     // 2. `agent-os exec` env-token external session learns `external` from `auth.whoami`.
@@ -324,6 +334,11 @@ fn a_bound_external_context_answers_external_mode_and_external_rules_without_man
     let data = &envelope(&output)["data"];
     assert_eq!(data["mode"], "external");
     assert_eq!(data["rules"], EXTERNAL_RULES.trim_end());
+    let next = data["next_action"].as_str().unwrap();
+    assert!(
+        next.contains("agent-os msg watch") && next.contains("Monitor"),
+        "exec external context must include msg watch + Monitor hint: {next}"
+    );
     assert_eq!(stub.methods(), ["auth.whoami", "who", "process.effective"]);
 }
 

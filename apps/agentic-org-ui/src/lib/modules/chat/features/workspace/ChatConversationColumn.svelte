@@ -299,6 +299,8 @@
 		{now}
 		{newAt}
 		{highlight}
+		pendingCount={pendingHere.length}
+		latestPendingKey={pendingHere.at(-1)?.key ?? 0}
 		bind:showMuted
 		bind:openDigest
 		{channelRowLive}
