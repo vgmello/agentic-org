@@ -29,7 +29,7 @@ pub(super) fn default_agent_manager(
         .into_iter()
         .find(|e| {
             e.builtin_key == Some(BuiltinKey::ChiefOfStaff)
-                && e.status != EmployeeStatus::Inactive
+                && e.status == EmployeeStatus::Active
                 && e.id != *agent_id
         })
         .map(|e| e.id))

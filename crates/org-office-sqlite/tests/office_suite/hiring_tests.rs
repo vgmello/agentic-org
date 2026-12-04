@@ -2646,8 +2646,28 @@ fn task333_57_hires_without_manager_default_to_tess_explicit_wins_and_clear_fall
         )
         .unwrap();
         assert_eq!(one_shot.state, "hired");
+        // Idempotent replay with reused command_id returns the exact same result.
+        let one_shot_replay = call_c2::<HrHire>(
+            &office,
+            CREATOR,
+            &HrHireParams {
+                command_id: cmd_id(600),
+                request_id: REQ_1.into(),
+                employee_id: AGENT_1.into(),
+                home_team_id: TOP_TEAM.into(),
+                role_id: None,
+                proposal: HireProposalWire {
+                    name: "Default One Shot".into(),
+                    handle: "default-one-shot".into(),
+                    ..HireProposalWire::default()
+                },
+                reason: "verify default manager".into(),
+            },
+        )
+        .unwrap();
+        assert_eq!(one_shot_replay, one_shot);
 
-        // 2. Two-step draft + confirm with no manager defaults to Tess at confirm time.
+        // 2. Two-step draft + confirm with no manager: draft stays None, confirm defaults to Tess.
         call_c2::<HrHireDraft>(
             &office,
             CREATOR,
@@ -2665,6 +2685,16 @@ fn task333_57_hires_without_manager_default_to_tess_explicit_wins_and_clear_fall
             },
         )
         .unwrap();
+        let req2_draft = call_c2::<HrHireInspect>(
+            &office,
+            CREATOR,
+            &HrHireInspectParams {
+                request_id: REQ_2.into(),
+            },
+        )
+        .unwrap();
+        assert_eq!(req2_draft.state, "drafting");
+        assert_eq!(req2_draft.proposal.reports_to_employee_id, None);
         call_c2::<HrHireConfirm>(
             &office,
             CREATOR,
@@ -2677,6 +2707,19 @@ fn task333_57_hires_without_manager_default_to_tess_explicit_wins_and_clear_fall
             },
         )
         .unwrap();
+        let req2_hired = call_c2::<HrHireInspect>(
+            &office,
+            CREATOR,
+            &HrHireInspectParams {
+                request_id: REQ_2.into(),
+            },
+        )
+        .unwrap();
+        assert_eq!(req2_hired.state, "hired");
+        assert_eq!(
+            req2_hired.proposal.reports_to_employee_id.as_deref(),
+            Some(tess_id.as_str())
+        );
 
         // 3. Explicit manager still wins.
         call_c2::<HrHire>(
@@ -2778,13 +2821,39 @@ fn task333_57_hires_without_manager_default_to_tess_explicit_wins_and_clear_fall
             "clearing an agent's manager falls back to Tess"
         );
 
-        // 5. Clearing Tess's own manager keeps None (reports to owner, never herself).
+        // 5. Tess always reports to the owner: assigning her a manager is refused,
+        // and clearing her manager keeps None.
         let tess_ver = snap_after_clear
             .members
             .iter()
             .find(|m| m.id == tess_id)
             .unwrap()
             .version;
+        let tess_assign_err = call_c2::<AgentUpdate>(
+            &office,
+            CREATOR,
+            &AgentUpdateParams {
+                command_id: cmd_id(606),
+                member_id: tess_id.clone(),
+                expected_version: tess_ver,
+                name: None,
+                role_id: None,
+                clear_role_id: false,
+                reports_to_member_id: Some(AGENT_1.into()),
+                clear_reports_to: false,
+                title: None,
+                clear_title: false,
+                focus: None,
+                clear_focus: false,
+                role_text: None,
+                clear_role_text: false,
+                title_in_team: None,
+                clear_title_in_team: false,
+                body: None,
+            },
+        )
+        .unwrap_err();
+        assert_eq!(tess_assign_err.code, ErrorCode::InvalidRequest);
         call_c2::<AgentUpdate>(
             &office,
             CREATOR,

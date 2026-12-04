@@ -24,8 +24,9 @@ use super::{
 use crate::organization::{
     ports::{OrganizationRead, TeamDependents},
     records::{
-        self, AgentExecutionConfig, Employee, EmployeeKind, EmployeeStatus, Meta, ModelProfile,
-        PermissionPreset, ProviderAuthMode, ProviderConnection, ReasoningEffort, Team,
+        self, AgentExecutionConfig, BuiltinKey, Employee, EmployeeKind, EmployeeStatus, Meta,
+        ModelProfile, PermissionPreset, ProviderAuthMode, ProviderConnection, ReasoningEffort,
+        Team,
     },
 };
 
@@ -172,6 +173,12 @@ fn validate_agent_edits(
         }
     }
     if let Some(mgr_id) = &cmd.reports_to {
+        if agent.builtin_key == Some(BuiltinKey::ChiefOfStaff) {
+            return reject(
+                RejectCode::InvalidRequest,
+                "the built-in Chief of Staff always reports to the owner",
+            );
+        }
         validate_agent_manager(view, &agent.id, mgr_id)?;
     }
     Ok(())
