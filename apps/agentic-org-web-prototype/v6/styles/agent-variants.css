@@ -1,0 +1,673 @@
+/* ==========================================================================
+   Agent Profile Design Comparisons (Prototype Only — Analysis Mode Untouched)
+   - Current (v6): default untouched baseline
+   - V1 · Unslop (Damir Sokolovsky 9-pass craft framework, CC BY 4.0)
+   - V2 · UI/UX Pro Max (Data-Dense Ops Console + WCAG 2.2 + Stacked Telemetry)
+   Strictly scoped to [data-agent-variant="..."] on Agent Profile shell & header.
+   NEVER targets .af-shell / #agent-focus-root (Analysis Mode).
+   ========================================================================== */
+
+/* Floating 3-way prototype comparison dock (Agent Profile only; hidden in Analysis Mode) */
+body.agent-focus-open .av-dock { display: none !important; }
+.av-dock {
+  position: fixed;
+  left: calc(50% + var(--content-start, 0px) / 2);
+  bottom: 16px;
+  transform: translateX(-50%);
+  z-index: 35;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 6px 5px 12px;
+  border-radius: 999px;
+  background: rgba(12, 18, 30, 0.90);
+  backdrop-filter: blur(18px) saturate(150%);
+  -webkit-backdrop-filter: blur(18px) saturate(150%);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14), 0 12px 32px -8px rgba(0, 0, 0, 0.55);
+  font-size: 12px;
+}
+.av-dock-lbl {
+  color: var(--gray-400);
+  font-weight: 500;
+  white-space: nowrap;
+  padding-inline-end: 4px;
+}
+.av-dock-btns {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+}
+.av-dock-btn {
+  height: 26px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: #cbd5e1;
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 150ms ease, color 150ms ease;
+}
+.av-dock-btn:hover { color: #ffffff; }
+.av-dock-btn[aria-pressed="true"] {
+  background: #ffffff;
+  color: #0b101b;
+  font-weight: 600;
+}
+html[data-theme="report"] .av-dock {
+  background: rgba(255, 255, 255, 0.94);
+  box-shadow: inset 0 0 0 1px #cbd5e1, 0 12px 28px -10px rgba(15, 23, 42, 0.18);
+}
+html[data-theme="report"] .av-dock-lbl { color: #64748b; }
+html[data-theme="report"] .av-dock-btns { background: #f1f5f9; }
+html[data-theme="report"] .av-dock-btn { color: #475569; }
+html[data-theme="report"] .av-dock-btn:hover { color: #0f172a; }
+html[data-theme="report"] .av-dock-btn[aria-pressed="true"] {
+  background: #0f172a;
+  color: #ffffff;
+}
+@media (max-width: 720px) {
+  .av-dock { left: 50%; bottom: 10px; max-width: calc(100vw - 16px); }
+  .av-dock-lbl { display: none; }
+}
+
+/* ==========================================================================
+   V1 · UNSLOP — Calm, editorial, exact (Graphite/Paper craft on 4px grid)
+   Direction:
+     Product:   Autonomous agent dossier & live workdesk for an engineering lead
+     Character: calm, editorial, exact
+     World:     drafting table & mission-control notebook (quiet neutral surfaces)
+     Moments:   (1) Live neural orb on calm space, (2) Context window step-chart
+     Signature: 2px hairline left-edge rules + quiet tabular mono figures
+   ========================================================================== */
+[data-agent-variant="unslop"] {
+  --us-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --us-bg: #141415;
+  --us-card: #19191b;
+  --us-raised: #212124;
+  --us-line: rgba(237, 237, 237, 0.08);
+  --us-line-hi: rgba(237, 237, 237, 0.14);
+  --us-ink: #ededed;
+  --us-ink2: #a1a1a6;
+  --us-muted: #85858b;
+  --us-cta-bg: #ededed;
+  --us-cta-ink: #141415;
+  --us-ok: #4cc38a;
+  --us-warn: #d4a34f;
+  --us-bad: #e5484d;
+}
+html[data-theme="report"] [data-agent-variant="unslop"] {
+  --us-bg: #fafafa;
+  --us-card: #ffffff;
+  --us-raised: #f4f4f5;
+  --us-line: rgba(23, 23, 23, 0.08);
+  --us-line-hi: rgba(23, 23, 23, 0.14);
+  --us-ink: #171717;
+  --us-ink2: #525252;
+  --us-muted: #737373;
+  --us-cta-bg: #171717;
+  --us-cta-ink: #fafafa;
+  --us-ok: #16a34a;
+  --us-warn: #b45309;
+  --us-bad: #dc2626;
+}
+
+/* Quiet chrome header: neutral surface, 4px rhythm, weights 400–500 */
+.section-header[data-agent-variant="unslop"] {
+  background: var(--us-bg) !important;
+  background-image: none !important;
+  border-bottom: 1px solid var(--us-line);
+}
+.section-header[data-agent-variant="unslop"] > .prof {
+  padding-block: 16px 12px;
+  gap: 16px;
+}
+.section-header[data-agent-variant="unslop"] .prof h1 {
+  font-weight: 500;
+  letter-spacing: -0.015em;
+  color: var(--us-ink);
+}
+.section-header[data-agent-variant="unslop"] .prof h1 .role {
+  font-weight: 400;
+  color: var(--us-muted);
+}
+.section-header[data-agent-variant="unslop"] .prof .meta {
+  color: var(--us-ink2);
+  font-size: 13px;
+}
+.section-header[data-agent-variant="unslop"] .profile-actions .btn {
+  height: 36px;
+  border-radius: 8px;
+  font-weight: 500;
+  transition: background-color 150ms var(--us-ease), border-color 150ms var(--us-ease), color 150ms var(--us-ease), transform 140ms var(--us-ease);
+}
+.section-header[data-agent-variant="unslop"] .profile-actions .btn:active { transform: scale(0.98); }
+.section-header[data-agent-variant="unslop"] .profile-actions .btn.primary {
+  background: var(--us-cta-bg);
+  color: var(--us-cta-ink);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+}
+.section-header[data-agent-variant="unslop"] .profile-actions .btn.primary:hover {
+  opacity: 0.92;
+}
+.section-header[data-agent-variant="unslop"] .profile-actions .btn.outline {
+  background: var(--us-raised);
+  color: var(--us-ink);
+  box-shadow: inset 0 0 0 1px var(--us-line-hi);
+}
+.section-header[data-agent-variant="unslop"] .profile-actions .btn.outline:hover {
+  background: var(--us-card);
+  box-shadow: inset 0 0 0 1px var(--us-ink2);
+}
+.section-header[data-agent-variant="unslop"] .tabs .tcount {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  color: var(--us-muted);
+}
+
+/* Shell background & clean vertical hairline split */
+.agent-shell[data-agent-variant="unslop"] {
+  background: var(--us-bg);
+  padding-bottom: 64px;
+}
+.agent-shell[data-agent-variant="unslop"] .agent-main {
+  border-right: 1px solid var(--us-line);
+}
+.agent-shell[data-agent-variant="unslop"] .section {
+  padding: 28px var(--gutter) 20px;
+}
+.agent-shell[data-agent-variant="unslop"] .section + .section {
+  border-top: 1px solid var(--us-line);
+}
+.agent-shell[data-agent-variant="unslop"] .sec-h {
+  margin-bottom: 16px;
+}
+.agent-shell[data-agent-variant="unslop"] .sec-h h2 {
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 500;
+  letter-spacing: 0;
+  color: var(--us-ink);
+}
+.agent-shell[data-agent-variant="unslop"] .us-count {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  color: var(--us-muted);
+  margin-left: 2px;
+}
+
+/* Asymmetric editorial Needs-you grid (breaks 3 equal template cards) */
+.agent-shell[data-agent-variant="unslop"] .cards {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+.agent-shell[data-agent-variant="unslop"] .cards > .card:first-child:nth-last-child(3) {
+  grid-column: 1 / -1;
+}
+.agent-shell[data-agent-variant="unslop"] .card {
+  padding: 20px;
+  border-radius: 12px;
+  background: var(--us-card) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  box-shadow: inset 0 0 0 1px var(--us-line) !important;
+  gap: 12px;
+  transition: border-color 160ms var(--us-ease), background-color 160ms var(--us-ease);
+}
+.agent-shell[data-agent-variant="unslop"] .card:hover {
+  box-shadow: inset 0 0 0 1px var(--us-line-hi) !important;
+}
+.agent-shell[data-agent-variant="unslop"] .card .title,
+.agent-shell[data-agent-variant="unslop"] .card h3 {
+  font-size: 15px;
+  line-height: 22px;
+  font-weight: 500;
+  color: var(--us-ink);
+}
+.agent-shell[data-agent-variant="unslop"] .card .why,
+.agent-shell[data-agent-variant="unslop"] .card p {
+  font-size: 14px;
+  line-height: 21px;
+  color: var(--us-ink2);
+}
+
+/* Signature detail: quiet raised note + 2px left hairline instead of loud colored boxes */
+.agent-shell[data-agent-variant="unslop"] .card .recommendation {
+  padding: 12px 14px;
+  border: 0 !important;
+  border-radius: 8px;
+  background: var(--us-raised) !important;
+  box-shadow: inset 2px 0 0 var(--us-ok), inset 0 0 0 1px var(--us-line) !important;
+  color: var(--us-ink2);
+}
+.agent-shell[data-agent-variant="unslop"] .card .recommendation.is-investigate,
+.agent-shell[data-agent-variant="unslop"] .card .recommendation[data-tone="warn"],
+.agent-shell[data-agent-variant="unslop"] .card .recommendation[data-risk="investigate"] {
+  box-shadow: inset 2px 0 0 var(--us-warn), inset 0 0 0 1px var(--us-line) !important;
+}
+.agent-shell[data-agent-variant="unslop"] .card .recommendation .ic {
+  color: var(--us-muted) !important;
+}
+
+/* Restraint: lead decision carries the primary CTA; sibling cards stay quiet outline */
+.agent-shell[data-agent-variant="unslop"] .card .actions {
+  margin-top: 4px;
+  gap: 8px;
+}
+.agent-shell[data-agent-variant="unslop"] .card .actions .btn {
+  height: 32px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 500;
+  transition: background-color 150ms var(--us-ease), color 150ms var(--us-ease), transform 140ms var(--us-ease);
+}
+.agent-shell[data-agent-variant="unslop"] .card .actions .btn:active { transform: scale(0.98); }
+.agent-shell[data-agent-variant="unslop"] .cards > .card:first-child .actions .btn.primary {
+  background: var(--us-cta-bg);
+  color: var(--us-cta-ink);
+  box-shadow: none;
+}
+.agent-shell[data-agent-variant="unslop"] .cards > .card:not(:first-child) .actions .btn.primary {
+  background: var(--us-raised);
+  color: var(--us-ink);
+  box-shadow: inset 0 0 0 1px var(--us-line-hi);
+}
+.agent-shell[data-agent-variant="unslop"] .cards > .card:not(:first-child) .actions .btn.primary:hover {
+  background: var(--us-card);
+  box-shadow: inset 0 0 0 1px var(--us-ink2);
+}
+.agent-shell[data-agent-variant="unslop"] .card .actions .btn.danger-outline {
+  color: var(--us-muted);
+  box-shadow: inset 0 0 0 1px var(--us-line);
+}
+.agent-shell[data-agent-variant="unslop"] .card .actions .btn.danger-outline:hover {
+  color: var(--us-bad);
+  box-shadow: inset 0 0 0 1px var(--us-bad);
+  background: transparent;
+}
+
+/* Working on & Latest output: calm editorial card with nested 8px radius */
+.agent-shell[data-agent-variant="unslop"] .k-doc {
+  margin-top: 16px;
+  padding: 16px;
+  border-radius: 12px;
+  background: var(--us-card) !important;
+  box-shadow: inset 0 0 0 1px var(--us-line) !important;
+}
+.agent-shell[data-agent-variant="unslop"] .c-entry {
+  padding: 16px;
+  border-radius: 12px;
+  background: var(--us-card) !important;
+  box-shadow: inset 0 0 0 1px var(--us-line) !important;
+}
+
+/* Right rail: Moment 1 (Orb on calm space — zero radial blob, zero hover scale/glow) */
+.agent-shell[data-agent-variant="unslop"] .agent-rail {
+  padding: 24px var(--gutter) 40px 24px;
+  background: transparent !important;
+}
+.agent-shell[data-agent-variant="unslop"] .orb-section {
+  padding: 8px 0 24px;
+  background: none !important;
+  border-bottom: 1px solid var(--us-line);
+}
+.agent-shell[data-agent-variant="unslop"] .orb-stage-btn {
+  transition: box-shadow 180ms var(--us-ease);
+}
+.agent-shell[data-agent-variant="unslop"] .orb-stage-btn:hover {
+  transform: none;
+  box-shadow: 0 0 0 1px var(--us-line-hi);
+}
+.agent-shell[data-agent-variant="unslop"] .telemetry-strip {
+  margin-top: 12px;
+  padding: 4px 12px;
+  border-radius: 8px;
+  background: var(--us-card);
+  box-shadow: inset 0 0 0 1px var(--us-line);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+/* Remove gratuitous looping pulse on status dot */
+.agent-shell[data-agent-variant="unslop"] .c-dot {
+  animation: none !important;
+  width: 6px;
+  height: 6px;
+}
+.agent-shell[data-agent-variant="unslop"] .c-rail-sec {
+  padding: 20px 0;
+  gap: 12px;
+  border-bottom: 1px solid var(--us-line);
+}
+.agent-shell[data-agent-variant="unslop"] .c-lbl {
+  font-size: 12px;
+  font-weight: 500;
+  text-transform: none;
+  letter-spacing: 0.01em;
+  color: var(--us-muted);
+}
+.agent-shell[data-agent-variant="unslop"] .c-ctx-big {
+  font-size: 28px;
+  line-height: 32px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--us-ink);
+}
+.agent-shell[data-agent-variant="unslop"] .c-chart {
+  border-radius: 12px;
+  background: var(--us-card);
+  box-shadow: inset 0 0 0 1px var(--us-line);
+}
+.agent-shell[data-agent-variant="unslop"] .form .field {
+  border-radius: 8px;
+  background: var(--us-card);
+  box-shadow: inset 0 0 0 1px var(--us-line-hi);
+}
+.agent-shell[data-agent-variant="unslop"] .form .btn.primary {
+  background: var(--us-cta-bg);
+  color: var(--us-cta-ink);
+  border-radius: 8px;
+  font-weight: 500;
+}
+@media (max-width: 900px) {
+  .agent-shell[data-agent-variant="unslop"] .cards { grid-template-columns: 1fr; }
+}
+
+/* ==========================================================================
+   V2 · UI/UX PRO MAX — Data-Dense Developer Ops Console + WCAG 2.2
+   Verified skill outputs:
+     Style:      Data-Dense Dashboard + OLED Dark / High-Contrast Light
+     Typography: Technical mono KPIs & badges + clean sans body (12/14/16/24)
+     Data Viz:   4-KPI Ops Strip + 100% Stacked Proportional Context Bar
+     A11y:       WCAG 2.2 visible 2px focus rings + >=4.5:1 text contrast
+   ========================================================================== */
+[data-agent-variant="uiux"] {
+  --ux-bg: #0b1120;
+  --ux-card: #131c2e;
+  --ux-card-hi: #19243a;
+  --ux-line: #24324d;
+  --ux-line-hi: #364b73;
+  --ux-ink: #f8fafc;
+  --ux-ink2: #cbd5e1;
+  --ux-muted: #94a3b8;
+  --ux-accent: #38bdf8;
+  --ux-green: #22c55e;
+  --ux-amber: #f59e0b;
+  --ux-red: #ef4444;
+  --ux-violet: #a78bfa;
+}
+html[data-theme="report"] [data-agent-variant="uiux"] {
+  --ux-bg: #f4f6fa;
+  --ux-card: #ffffff;
+  --ux-card-hi: #f8fafc;
+  --ux-line: #d8e0ec;
+  --ux-line-hi: #94a3b8;
+  --ux-ink: #0f172a;
+  --ux-ink2: #334155;
+  --ux-muted: #475569;
+  --ux-accent: #0369a1;
+  --ux-green: #15803d;
+  --ux-amber: #b45309;
+  --ux-red: #dc2626;
+  --ux-violet: #6d28d9;
+}
+
+/* WCAG 2.2 AAA visible 2px focus ring everywhere inside UI/UX Pro Max variant */
+[data-agent-variant="uiux"] :is(a, button, input, select, textarea):focus-visible {
+  outline: 2px solid var(--ux-accent) !important;
+  outline-offset: 2px !important;
+}
+
+.section-header[data-agent-variant="uiux"] {
+  background: var(--ux-card) !important;
+  background-image: none !important;
+  border-bottom: 1px solid var(--ux-line);
+}
+.section-header[data-agent-variant="uiux"] .prof h1 {
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  color: var(--ux-ink);
+}
+.section-header[data-agent-variant="uiux"] .tabs .tab[aria-current="page"] {
+  color: var(--ux-ink);
+  font-weight: 600;
+}
+
+.agent-shell[data-agent-variant="uiux"] {
+  background: var(--ux-bg);
+  padding-bottom: 68px;
+}
+
+/* 4-KPI Agent Ops Strip (Data-Dense Dashboard + Stacked 100% Proportional Bar) */
+.ux-kpi-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  padding: 16px var(--gutter) 4px;
+}
+.ux-kpi {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--ux-card);
+  border: 1px solid var(--ux-line);
+  min-width: 0;
+  transition: border-color 160ms ease, background-color 160ms ease;
+}
+.ux-kpi:hover {
+  border-color: var(--ux-line-hi);
+}
+.ux-kpi-hd {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--ux-muted);
+}
+.ux-kpi-val {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  font-family: var(--font-mono);
+  font-size: 20px;
+  line-height: 24px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  color: var(--ux-ink);
+  min-width: 0;
+}
+.ux-kpi-val.is-status {
+  font-family: var(--font-sans);
+  font-size: 16px;
+  align-items: center;
+}
+.ux-kpi-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  flex: none;
+  background: var(--ux-green);
+}
+.ux-kpi-dot.is-warn { background: var(--ux-amber); }
+.ux-kpi-dot.is-off { background: var(--ux-muted); }
+.ux-kpi-unit {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--ux-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ux-kpi-sub {
+  font-size: 11.5px;
+  line-height: 16px;
+  color: var(--ux-ink2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ux-kpi.is-urgent {
+  border-top: 2px solid var(--ux-amber);
+}
+.ux-kpi.is-healthy {
+  border-top: 2px solid var(--ux-green);
+}
+
+/* 100% Stacked Proportional Context Bar (ui-ux-pro-max Chart Result 1) */
+.ux-stack-bar {
+  display: flex;
+  gap: 2px;
+  height: 6px;
+  border-radius: 4px;
+  overflow: hidden;
+  background: rgba(148, 163, 184, 0.16);
+}
+.ux-stack-seg { height: 100%; min-width: 3px; }
+.ux-seg-sys { background: var(--ux-accent); }
+.ux-seg-sum { background: var(--ux-violet); }
+.ux-seg-conv { background: var(--ux-green); }
+.ux-seg-tools { background: var(--ux-amber); }
+
+/* Data-dense structured sections & top-accent decision cards */
+.agent-shell[data-agent-variant="uiux"] .section {
+  padding: 18px var(--gutter) 16px;
+}
+.agent-shell[data-agent-variant="uiux"] .section + .section {
+  border-top: 1px solid var(--ux-line);
+}
+.agent-shell[data-agent-variant="uiux"] .sec-h {
+  margin-bottom: 12px;
+}
+.agent-shell[data-agent-variant="uiux"] .sec-h h2 {
+  font-size: 15px;
+  font-weight: 650;
+  color: var(--ux-ink);
+}
+.agent-shell[data-agent-variant="uiux"] .cards {
+  gap: 12px;
+}
+.agent-shell[data-agent-variant="uiux"] .card {
+  padding: 14px 16px;
+  border-radius: 10px;
+  background: var(--ux-card) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  border: 1px solid var(--ux-line);
+  border-top: 2px solid var(--ux-accent);
+  box-shadow: none !important;
+  gap: 10px;
+  transition: border-color 150ms ease, background-color 150ms ease;
+}
+.agent-shell[data-agent-variant="uiux"] .card:hover {
+  border-color: var(--ux-line-hi);
+  border-top-color: var(--ux-accent);
+  background: var(--ux-card-hi) !important;
+}
+.agent-shell[data-agent-variant="uiux"] .card:has(.recommendation[data-risk="investigate"], .recommendation.is-investigate) {
+  border-top-color: var(--ux-amber);
+}
+.agent-shell[data-agent-variant="uiux"] .card .title,
+.agent-shell[data-agent-variant="uiux"] .card h3 {
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 650;
+  color: var(--ux-ink);
+}
+.agent-shell[data-agent-variant="uiux"] .card .meta {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--ux-muted);
+}
+.agent-shell[data-agent-variant="uiux"] .card .actions .btn {
+  height: 32px;
+  font-size: 12.5px;
+  font-weight: 600;
+  border-radius: 7px;
+}
+
+/* Bento Telemetry Cards in the Right Rail */
+.agent-shell[data-agent-variant="uiux"] .agent-rail {
+  padding: 16px var(--gutter) 32px 16px;
+  gap: 12px;
+  background: transparent !important;
+  border-left: 1px solid var(--ux-line);
+}
+.agent-shell[data-agent-variant="uiux"] .orb-section,
+.agent-shell[data-agent-variant="uiux"] .c-rail-sec {
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: var(--ux-card) !important;
+  border: 1px solid var(--ux-line);
+  border-bottom: 1px solid var(--ux-line);
+}
+.agent-shell[data-agent-variant="uiux"] .orb-section {
+  background: radial-gradient(circle at 50% 40%, rgba(56, 189, 248, 0.11), transparent 64%), var(--ux-card) !important;
+}
+.agent-shell[data-agent-variant="uiux"] .c-lbl {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--ux-muted);
+}
+.agent-shell[data-agent-variant="uiux"] .c-ctx-big {
+  font-family: var(--font-mono);
+  font-size: 24px;
+  font-weight: 700;
+  color: var(--ux-ink);
+}
+.agent-shell[data-agent-variant="uiux"] .c-chart {
+  border-radius: 8px;
+  background: var(--ux-bg);
+  border: 1px solid var(--ux-line);
+  box-shadow: none;
+}
+.agent-shell[data-agent-variant="uiux"] .k-doc,
+.agent-shell[data-agent-variant="uiux"] .c-entry {
+  border-radius: 10px;
+  background: var(--ux-card) !important;
+  border: 1px solid var(--ux-line);
+  box-shadow: none !important;
+}
+.agent-shell[data-agent-variant="uiux"] .form {
+  margin: 16px var(--gutter) 24px;
+  padding: 20px;
+  border-radius: 12px;
+  background: var(--ux-card);
+  border: 1px solid var(--ux-line);
+  max-width: 720px;
+}
+.agent-shell[data-agent-variant="uiux"] .form .field {
+  background: var(--ux-bg);
+  border: 1px solid var(--ux-line);
+  box-shadow: none;
+}
+.agent-shell[data-agent-variant="uiux"] .form .field:hover {
+  border-color: var(--ux-line-hi);
+}
+.agent-shell[data-agent-variant="uiux"] .subbar {
+  background: var(--ux-card);
+  border-bottom: 1px solid var(--ux-line);
+}
+@media (max-width: 1180px) {
+  .ux-kpi-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 639px) {
+  .ux-kpi-strip { grid-template-columns: 1fr; }
+}

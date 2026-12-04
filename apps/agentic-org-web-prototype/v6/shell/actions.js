@@ -386,6 +386,18 @@ const CLICK_ACTIONS = {
   "cozy-contrast": (_e, t) => { S.cozyContrast = !S.cozyContrast; try { localStorage.setItem(COZY_CONTRAST_STORE, S.cozyContrast ? "1" : "0"); } catch (e) {} applyCozyContrast(); t.setAttribute("aria-checked", String(S.cozyContrast)); },
   "work-expand-detail": (_e, t) => { const panel = t.closest("dialog"); setWorkPanelExpanded(panel, !panel.hasAttribute("data-expanded")); },
   "agent-focus-open": (_e, t, id) => { if (id) openAgentFocus(id, t); },
+  "agent-variant": (_e, _t, _id, v) => {
+    const next = v || "default";
+    S.agentVariant = next;
+    const [base, query = ""] = location.hash.split("?");
+    if (query) {
+      const p = new URLSearchParams(query);
+      if (next === "default") p.delete("design"); else p.set("design", next);
+      const nextHash = p.toString() ? `${base}?${p}` : base;
+      history.replaceState(null, "", nextHash);
+    }
+    render(false);
+  },
   "work-close-detail": () => closeWorkPanel(),
   "work-new-task": (_e, t, id) => openSmartTaskComposer(t, { agentId: id || undefined }),
   "work-publish-draft": (_e, _t, id) => { publishDraftTask(id); render(false); },
