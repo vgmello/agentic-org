@@ -1183,3 +1183,114 @@ fn msg_watch_once_coalesces_burst_truncates_utf8_body_and_validates_flags() {
     };
     assert_eq!(dry_out.exit_code, 2);
 }
+
+#[test]
+fn msg_read_and_list_surface_attachments_metadata() {
+    const ATT_ID: &str = "0193a5c0-0000-7000-8000-000000000555";
+    struct AttachmentMsgMock;
+    impl OfficeTransport for AttachmentMsgMock {
+        fn call_method(
+            &mut self,
+            method: &str,
+            _params: Value,
+        ) -> Result<Value, org_command::Refusal> {
+            match method {
+                "msg.read" => Ok(json!({
+                    "message": {
+                        "header": {
+                            "id": M0,
+                            "thread_id": M0,
+                            "from_member_id": "0193a5c0-0000-7000-8000-000000000001",
+                            "from_display_name": "Owner",
+                            "to_member_id": "0193a5c0-0000-7000-8000-000000000002",
+                            "to_display_name": "Vega",
+                            "kind": "msg",
+                            "priority": "normal",
+                            "urgent": false,
+                            "created_at": "2026-12-03T07:00:00.000Z",
+                            "body_bytes": 12,
+                            "meta_bytes": 0,
+                            "local_seq": 1,
+                            "state": "read"
+                        },
+                        "body": "see attached",
+                        "attachments": [{
+                            "id": ATT_ID,
+                            "title": "Mockup",
+                            "filename": "mockup.png",
+                            "artifact_status": "final",
+                            "mime_type": "image/png",
+                            "byte_count": 4096,
+                            "width": 640,
+                            "height": 480,
+                            "uploaded_by_employee_id": "0193a5c0-0000-7000-8000-000000000001",
+                            "created_at": "2026-12-03T07:00:00.000Z"
+                        }]
+                    }
+                })),
+                "chat.messages" => Ok(json!({
+                    "conversation_id": "0193a5c0-0000-7000-8000-000000000777",
+                    "messages": [{
+                        "id": M0,
+                        "conversation_id": "0193a5c0-0000-7000-8000-000000000777",
+                        "thread_id": M0,
+                        "sender_kind": "person",
+                        "sender_employee_id": "0193a5c0-0000-7000-8000-000000000001",
+                        "sender_display_name": "Owner",
+                        "kind": "msg",
+                        "priority": "normal",
+                        "body": "see attached",
+                        "created_at": "2026-12-03T07:00:00.000Z",
+                        "origin_sequence": 1,
+                        "attachment_count": 1,
+                        "attachments": [{
+                            "id": ATT_ID,
+                            "title": "Mockup",
+                            "filename": "mockup.png",
+                            "artifact_status": "final",
+                            "mime_type": "image/png",
+                            "byte_count": 4096,
+                            "width": 640,
+                            "height": 480,
+                            "uploaded_by_employee_id": "0193a5c0-0000-7000-8000-000000000001",
+                            "created_at": "2026-12-03T07:00:00.000Z"
+                        }]
+                    }]
+                })),
+                other => panic!("unexpected RPC {other}"),
+            }
+        }
+    }
+
+    let mut office = TransportOffice(AttachmentMsgMock);
+    let read_out = crate::execute_with_office(
+        "agent-os",
+        &["msg".into(), "read".into(), "--id".into(), M0.into()],
+        &mut office,
+    );
+    assert_eq!(read_out.exit_code, 0, "{}", read_out.stdout);
+    let read_env: Value = serde_json::from_str(&read_out.stdout).unwrap();
+    assert_eq!(read_env["data"]["attachments"][0]["id"], ATT_ID);
+    assert_eq!(read_env["data"]["attachments"][0]["filename"], "mockup.png");
+    assert_eq!(read_env["data"]["attachments"][0]["mime_type"], "image/png");
+    assert_eq!(read_env["data"]["attachments"][0]["byte_count"], 4096);
+
+    let list_out = crate::execute_with_office(
+        "agent-os",
+        &[
+            "msg".into(),
+            "list".into(),
+            "--conversation".into(),
+            "0193a5c0-0000-7000-8000-000000000777".into(),
+        ],
+        &mut office,
+    );
+    assert_eq!(list_out.exit_code, 0, "{}", list_out.stdout);
+    let list_env: Value = serde_json::from_str(&list_out.stdout).unwrap();
+    assert_eq!(list_env["data"][0]["attachment_count"], 1);
+    assert_eq!(list_env["data"][0]["attachments"][0]["id"], ATT_ID);
+    assert_eq!(
+        list_env["data"][0]["attachments"][0]["filename"],
+        "mockup.png"
+    );
+}

@@ -56,12 +56,17 @@ pub(super) fn message(
          WHERE m.organization_id = ?1 AND m.id = ?2",
         qualified_state_columns()
     );
-    one(
+    let Some(mut row) = one(
         db,
         &sql,
         vec![text(scope), text(message_id)],
         mailbox_message,
-    )
+    )?
+    else {
+        return Ok(None);
+    };
+    row.message = super::files::attach_attachments(db, scope, row.message)?;
+    Ok(Some(row))
 }
 
 pub(super) fn reply_for_ask(

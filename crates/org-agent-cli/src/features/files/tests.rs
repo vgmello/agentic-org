@@ -1471,3 +1471,61 @@ fn rewrite_render_args_skips_flag_values_like_title_named_format() {
         None
     );
 }
+
+#[test]
+fn file_list_message_scope_and_validation() {
+    const MSG_ID: &str = "0193a5c0-0000-7000-8000-000000000888";
+
+    // Explicit `--scope message --message <uuidv7>` calls `attachment.list` with target_kind=message.
+    let (out, mock) = run_cli(
+        FileMockTransport::new(Some(EMP_ID)),
+        &["file", "list", "--scope", "message", "--message", MSG_ID],
+    );
+    assert_eq!(out.exit_code, 0, "{}", out.stdout);
+    assert_eq!(mock.calls.len(), 1);
+    assert_eq!(mock.calls[0].0, "attachment.list");
+    assert_eq!(mock.calls[0].1["target_kind"], "message");
+    assert_eq!(mock.calls[0].1["target_id"], MSG_ID);
+    assert_eq!(mock.calls[0].1["scope"], "shared");
+
+    // Passing `--message <uuidv7>` without `--scope` infers `--scope message`.
+    let (out, mock) = run_cli(
+        FileMockTransport::new(Some(EMP_ID)),
+        &["file", "list", "--message", MSG_ID],
+    );
+    assert_eq!(out.exit_code, 0, "{}", out.stdout);
+    assert_eq!(mock.calls[0].1["target_kind"], "message");
+    assert_eq!(mock.calls[0].1["target_id"], MSG_ID);
+
+    // Invalid combinations and non-UUIDv7 message IDs fail closed before calling the office.
+    for bad_args in [
+        vec!["file", "list", "--scope", "message"],
+        vec![
+            "file",
+            "list",
+            "--scope",
+            "message",
+            "--message",
+            "not-uuid",
+        ],
+        vec![
+            "file",
+            "list",
+            "--scope",
+            "message",
+            "--message",
+            MSG_ID,
+            "--task",
+            "T-A1",
+        ],
+        vec!["file", "list", "--scope", "org", "--message", MSG_ID],
+    ] {
+        let (out, mock) = run_cli(FileMockTransport::new(Some(EMP_ID)), &bad_args);
+        assert_ne!(out.exit_code, 0, "{bad_args:?}: {}", out.stdout);
+        assert!(
+            mock.calls.is_empty(),
+            "{bad_args:?} must fail before RPC: {:?}",
+            mock.calls
+        );
+    }
+}

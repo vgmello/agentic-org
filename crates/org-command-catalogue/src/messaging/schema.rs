@@ -313,6 +313,37 @@ pub(super) const ASK_FIELD: Field = Field::optional(
     "Structured request details",
 );
 
+const ATTACHMENT_META_FIELDS: &[Field] = &[
+    Field::required(
+        "id",
+        Type::String,
+        "Attachment UUIDv7 for `file fetch --id`",
+    ),
+    Field::required("title", Type::String, "Attachment display title"),
+    Field::required("filename", Type::String, "Original filename"),
+    Field::optional("description", Type::String, "Optional short description"),
+    Field::required("artifact_status", Type::String, "Review lifecycle status"),
+    Field::required("mime_type", Type::String, "Canonical MIME type"),
+    Field::required("byte_count", Type::Integer, "Stored size in bytes"),
+    Field::optional("width", Type::Integer, "Image width in pixels"),
+    Field::optional("height", Type::Integer, "Image height in pixels"),
+    Field::optional("page_count", Type::Integer, "PDF page count"),
+    Field::required(
+        "uploaded_by_employee_id",
+        Type::String,
+        "Uploader employee UUIDv7",
+    ),
+    Field::required("created_at", Type::String, "RFC 3339 creation time"),
+];
+
+const ATTACHMENT_META_TYPE: Type = Type::Object(ATTACHMENT_META_FIELDS);
+
+const ATTACHMENTS_FIELD: Field = Field::optional(
+    "attachments",
+    Type::List(&ATTACHMENT_META_TYPE),
+    "Attached files (use `file fetch --id <id> --output <path>` to download)",
+);
+
 pub(super) const MSG_READ_OUTPUT: &[Field] = &[
     ASK_FIELD,
     Field::optional(
@@ -331,6 +362,7 @@ pub(super) const MSG_READ_OUTPUT: &[Field] = &[
     Field::optional("body", Type::String, "Full message body"),
     Field::optional("state", Type::String, "Updated recipient state"),
     Field::optional("created_at", Type::String, "RFC 3339 UTC timestamp"),
+    ATTACHMENTS_FIELD,
 ];
 
 pub(super) const MSG_LIST_INPUT: &[Field] = &[
@@ -406,6 +438,7 @@ pub(super) const MSG_LIST_ITEM_FIELDS: &[Field] = &[
         "RFC 3339 UTC time of the thread's latest reply",
     ),
     Field::optional("attachment_count", Type::Integer, "Attached files"),
+    ATTACHMENTS_FIELD,
 ];
 
 pub(super) const MSG_DONE_INPUT: &[Field] = &[

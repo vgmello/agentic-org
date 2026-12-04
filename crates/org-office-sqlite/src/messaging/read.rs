@@ -412,7 +412,12 @@ macro_rules! sqlite_messaging_read {
                 message_id: Option<&str>,
             ) -> Result<Option<InboxDelivery>, EngineError> {
                 let (db, scope) = self.msg_view()?;
-                super::inbox::claimable(db, scope, employee_id, message_id)
+                let Some(mut row) = super::inbox::claimable(db, scope, employee_id, message_id)?
+                else {
+                    return Ok(None);
+                };
+                row.message = attach_attachments(db, scope, row.message)?;
+                Ok(Some(row))
             }
 
             fn visit_notification_deliveries(

@@ -301,7 +301,12 @@ impl Mailbox {
             expired_waiting_person: false,
         };
         Ok(NewStoredMessage {
-            message: Message { header, body, meta },
+            message: Message {
+                header,
+                body,
+                meta,
+                attachments: Vec::new(),
+            },
             origin_office_id: self.office.office_id.clone(),
             origin_incarnation: self.office.incarnation.clone(),
             origin_seq: None,

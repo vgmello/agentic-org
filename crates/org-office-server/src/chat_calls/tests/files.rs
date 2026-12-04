@@ -239,3 +239,196 @@ fn plain_msg_send_to_resumed_agent_enqueues_wake_through_dispatcher() {
         "plain msg.send must enqueue a wake for the resumed agent: {wakes:?}"
     );
 }
+
+#[test]
+fn agent_reads_dm_attachment_and_downloads_through_agent_os() {
+    let _spawn = crate::transfer::tests::without_process_spawn();
+    let fx = LiveOfficeFixture::start();
+    let team_id = fx.office.org_snapshot().unwrap().teams[0].id.clone();
+
+    let hire = |seed: u16, name: &str, handle: &str| {
+        let employee_id = uuidv7(seed);
+        let req = Request::new::<org_proto::hiring::HrHire>(
+            seed as u64,
+            &org_proto::hiring::HrHireParams {
+                command_id: uuidv7(seed + 100),
+                request_id: uuidv7(seed + 200),
+                employee_id: employee_id.clone(),
+                home_team_id: team_id.clone(),
+                role_id: None,
+                proposal: org_proto::hiring::HireProposalWire {
+                    name: name.into(),
+                    handle: handle.into(),
+                    title_in_team: Some("Engineer".into()),
+                    ..Default::default()
+                },
+                reason: "TASK-405 attachment fetch test".into(),
+            },
+        )
+        .unwrap();
+        let resp = fx.shared.answer_for_test(&req, &fx.owner_id, true);
+        assert!(matches!(resp.outcome, Outcome::Result(_)), "{resp:?}");
+        employee_id
+    };
+
+    let vega_id = hire(3201, "Vega", "vega");
+    let bystander_id = hire(3202, "Bystander", "bystander");
+
+    // Owner uploads a file and sends a DM to Vega via chat.send.
+    let staged_id = upload_csv(&fx.office, &fx.owner_id, "image_test,42");
+    let dm_sent: org_proto::chat::ChatSendResult = answer::<org_proto::chat::ChatSend>(
+        &fx,
+        &fx.owner_id,
+        true,
+        &org_proto::chat::ChatSendParams {
+            id: uuidv7(3501),
+            to: vega_id.clone(),
+            kind: KIND_MSG.into(),
+            priority: None,
+            subject: None,
+            body: "Here is the CSV".into(),
+            meta: Meta::new(),
+            reply_to: None,
+            also_in_channel: false,
+            reason: None,
+            attachment_ids: vec![staged_id],
+        },
+    )
+    .unwrap();
+
+    struct AgentTransport<'a> {
+        fx: &'a LiveOfficeFixture,
+        member_id: &'a str,
+        next_id: u64,
+    }
+    impl org_agent_cli::OfficeTransport for AgentTransport<'_> {
+        fn call_method(
+            &mut self,
+            method: &str,
+            params: serde_json::Value,
+        ) -> Result<serde_json::Value, org_agent_cli::Refusal> {
+            self.next_id += 1;
+            let req = Request {
+                id: self.next_id,
+                method: method.to_owned(),
+                params,
+                principal: None,
+            };
+            match self
+                .fx
+                .shared
+                .answer_for_test(&req, self.member_id, false)
+                .outcome
+            {
+                Outcome::Result(v) => Ok(v),
+                Outcome::Error(err) => Err(org_agent_cli::Refusal::new(err.code, err.message, "")),
+            }
+        }
+        fn caller_member_id(&self) -> Option<String> {
+            Some(self.member_id.to_owned())
+        }
+    }
+
+    let run_as = |member_id: &str, args: &[&str]| {
+        let mut transport = org_agent_cli::TransportOffice(AgentTransport {
+            fx: &fx,
+            member_id,
+            next_id: 1,
+        });
+        let owned: Vec<String> = args.iter().map(|s| (*s).to_owned()).collect();
+        let out = org_agent_cli::execute_with_office("agent-os", &owned, &mut transport);
+        let env: serde_json::Value = serde_json::from_str(&out.stdout).unwrap();
+        (out.exit_code, env)
+    };
+
+    // 1. Recipient reads the DM through `agent-os msg read --id` and gets attachment metadata + id.
+    let (code, read_env) = run_as(&vega_id, &["msg", "read", "--id", &dm_sent.id]);
+    assert_eq!(code, 0, "{read_env}");
+    let attachments = read_env["data"]["attachments"]
+        .as_array()
+        .expect("msg read must include attachments");
+    assert_eq!(attachments.len(), 1, "{read_env}");
+    let att_id = attachments[0]["id"].as_str().unwrap().to_owned();
+    assert_eq!(attachments[0]["filename"], "ledger.csv");
+    assert_eq!(attachments[0]["mime_type"], "text/csv");
+    assert_eq!(
+        attachments[0]["byte_count"],
+        b"name,amount\nimage_test,42\n".len() as u64
+    );
+
+    // 2. `agent-os msg list --conversation` also exposes the attachment metadata alongside count.
+    let (code, list_env) = run_as(
+        &vega_id,
+        &["msg", "list", "--conversation", &dm_sent.conversation_id],
+    );
+    assert_eq!(code, 0, "{list_env}");
+    assert_eq!(list_env["data"][0]["attachment_count"], 1);
+    assert_eq!(list_env["data"][0]["attachments"][0]["id"], att_id);
+
+    // 3. `agent-os file list --scope message --message <msg_id>` lists the message attachment.
+    let (code, file_list_env) = run_as(
+        &vega_id,
+        &[
+            "file",
+            "list",
+            "--scope",
+            "message",
+            "--message",
+            &dm_sent.id,
+        ],
+    );
+    assert_eq!(code, 0, "{file_list_env}");
+    assert_eq!(file_list_env["data"][0]["id"], att_id);
+
+    // 4. `agent-os file inspect --id` and attachment chunk download both succeed for the recipient.
+    let (code, inspect_env) = run_as(&vega_id, &["file", "inspect", "--id", &att_id]);
+    assert_eq!(code, 0, "{inspect_env}");
+    assert_eq!(inspect_env["data"]["filename"], "ledger.csv");
+    let chunk = answer::<AttachmentReadChunk>(
+        &fx,
+        &vega_id,
+        false,
+        &AttachmentReadChunkParams {
+            attachment_id: att_id.clone(),
+            offset: 0,
+            max_bytes: None,
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        STANDARD.decode(chunk.data_base64).unwrap(),
+        b"name,amount\nimage_test,42\n"
+    );
+
+    // 5. A bystander who is NOT in the DM is refused on msg read, file list, file inspect, and download.
+    let (code, env) = run_as(&bystander_id, &["msg", "read", "--id", &dm_sent.id]);
+    assert_ne!(code, 0, "bystander must not read DM: {env}");
+    let (code, env) = run_as(
+        &bystander_id,
+        &[
+            "file",
+            "list",
+            "--scope",
+            "message",
+            "--message",
+            &dm_sent.id,
+        ],
+    );
+    assert_ne!(code, 0, "bystander must not list DM files: {env}");
+    assert_eq!(env["error"]["code"], "not_found");
+    let (code, env) = run_as(&bystander_id, &["file", "inspect", "--id", &att_id]);
+    assert_ne!(code, 0, "bystander must not inspect DM file: {env}");
+    assert_eq!(env["error"]["code"], "not_found");
+    let err = answer::<AttachmentReadChunk>(
+        &fx,
+        &bystander_id,
+        false,
+        &AttachmentReadChunkParams {
+            attachment_id: att_id,
+            offset: 0,
+            max_bytes: None,
+        },
+    )
+    .unwrap_err();
+    assert_eq!(err.code, ErrorCode::NotFound);
+}
