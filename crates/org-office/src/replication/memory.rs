@@ -17,7 +17,8 @@ mod relay;
 mod txn;
 
 use core::current_unix_ms;
-pub use core::ReplicationCoreData;
+pub(crate) use core::trim_quarantined_work;
+pub use core::{ReplicationCoreData, MAX_QUARANTINED_WORK};
 pub(crate) use txn::{CoreMessageTxn, CoreOrgTxn};
 
 /// In-memory transactional [`ReplicationStore`] implementing `ENG-2`/`ENG-3` atomic rollback.

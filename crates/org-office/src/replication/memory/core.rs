@@ -17,6 +17,36 @@ use org_sync_proto::{
 use crate::error::OfficeError;
 use crate::replication::{initial_checkpoint, StoredRelayItem, SyncStatusSnapshot};
 
+/// Maximum retained quarantined work entries so `state.v1.json` and the non-paginated
+/// `office.sync_status` JSON-RPC frame stay safely below `org_proto::MAX_FRAME_BYTES`.
+pub const MAX_QUARANTINED_WORK: usize = 256;
+const MAX_QUARANTINED_TASK_ID_BYTES: usize = 128;
+const MAX_QUARANTINED_REASON_BYTES: usize = 512;
+
+fn truncate_utf8_bytes(value: &mut String, max_bytes: usize) {
+    if value.len() <= max_bytes {
+        return;
+    }
+    let mut cut = max_bytes;
+    while cut > 0 && !value.is_char_boundary(cut) {
+        cut -= 1;
+    }
+    value.truncate(cut);
+}
+
+pub(crate) fn trim_quarantined_work(
+    entries: &mut Vec<org_proto::federation::QuarantinedWorkEntry>,
+) {
+    if entries.len() > MAX_QUARANTINED_WORK {
+        let excess = entries.len() - MAX_QUARANTINED_WORK;
+        entries.drain(..excess);
+    }
+    for entry in entries {
+        truncate_utf8_bytes(&mut entry.task_id, MAX_QUARANTINED_TASK_ID_BYTES);
+        truncate_utf8_bytes(&mut entry.reason, MAX_QUARANTINED_REASON_BYTES);
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct ReplicationCoreData {
     pub checkpoint: OrgCheckpoint,
@@ -135,6 +165,7 @@ impl ReplicationCoreData {
                 task_id: task_id.to_owned(),
                 reason: reason.to_owned(),
             });
+        trim_quarantined_work(&mut self.quarantined_work);
         self.last_published_work_journal = Some((incarnation.to_owned(), ordinal));
         true
     }

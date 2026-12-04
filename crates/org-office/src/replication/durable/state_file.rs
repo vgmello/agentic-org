@@ -241,6 +241,8 @@ pub(super) fn core_from_file(
         let m = message_from_stored(sm)?;
         expired_messages.insert((m.origin.clone(), m.id.clone()), m);
     }
+    let mut quarantined_work = file.quarantined_work.clone();
+    crate::replication::memory::trim_quarantined_work(&mut quarantined_work);
     Ok(ReplicationCoreData {
         checkpoint,
         initial_snapshot_required: file.initial_snapshot_required,
@@ -259,7 +261,7 @@ pub(super) fn core_from_file(
         pending_relays: file.pending_relays.clone(),
         last_published_journal: file.last_published_journal.clone(),
         last_published_work_journal: file.last_published_work_journal.clone(),
-        quarantined_work: file.quarantined_work.clone(),
+        quarantined_work,
         last_published_message_journal: file.last_published_message_journal.clone(),
         last_published_message_journal_by_dest: file.last_published_message_journal_by_dest.clone(),
         replicated_op_ids: file.replicated_op_ids.clone(),
