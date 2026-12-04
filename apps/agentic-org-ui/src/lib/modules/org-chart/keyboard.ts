@@ -57,18 +57,50 @@ export const CANVAS_KEYS = [
 	'-'
 ];
 
-/** The canvas's flat items as the tree the walk reads: a node whose parent isn't drawn is a root. */
-export function canvasNavTree(items: readonly { id: string; parentId?: string }[]): {
+/** The canvas's flat items as the tree the walk reads: matches buildForest's cycle guard and title order. */
+export function canvasNavTree(
+	items: readonly { id: string; parentId?: string; title?: string }[]
+): {
 	roots: NavNode[];
 } {
 	const nodes = new Map<string, NavNode>();
-	for (const it of items) nodes.set(it.id, { employee: { id: it.id }, children: [] });
+	const byId = new Map<string, { id: string; parentId?: string; title?: string }>();
+	for (const it of items) {
+		nodes.set(it.id, { employee: { id: it.id }, children: [] });
+		byId.set(it.id, it);
+	}
+	const wouldCycle = (startId: string, parentId: string): boolean => {
+		const seen = new Set<string>([startId]);
+		let cur: string | undefined = parentId;
+		while (cur) {
+			if (seen.has(cur)) return true;
+			seen.add(cur);
+			cur = byId.get(cur)?.parentId;
+		}
+		return false;
+	};
 	const roots: NavNode[] = [];
 	for (const it of items) {
 		const node = nodes.get(it.id)!;
-		const up = it.parentId ? nodes.get(it.parentId) : undefined;
+		const up =
+			it.parentId && it.parentId !== it.id && !wouldCycle(it.id, it.parentId)
+				? nodes.get(it.parentId)
+				: undefined;
 		if (up) node.parentId = it.parentId;
 		(up ? up.children : roots).push(node);
+	}
+	if (items.some((it) => it.title !== undefined)) {
+		const byTitle = (a: NavNode, b: NavNode) =>
+			(byId.get(a.employee.id)?.title ?? '').localeCompare(
+				byId.get(b.employee.id)?.title ?? '',
+				undefined,
+				{ sensitivity: 'base' }
+			);
+		const sortTree = (list: NavNode[]) => {
+			list.sort(byTitle);
+			for (const n of list) sortTree(n.children);
+		};
+		sortTree(roots);
 	}
 	return { roots };
 }

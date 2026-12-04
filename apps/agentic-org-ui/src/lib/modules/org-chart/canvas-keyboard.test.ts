@@ -51,4 +51,24 @@ describe('canvasMove', () => {
 		expect(canvasMove('x', 'ann', tree, none)).toBeUndefined();
 		expect(canvasMove('ArrowUp', 'ann1', tree, new Set(['ann']))).toBeUndefined();
 	});
+
+	it('orders siblings by title to match visual layout and safely breaks cycles', () => {
+		const titled = canvasNavTree([
+			{ id: 'r', title: 'CEO' },
+			{ id: 'z', parentId: 'r', title: 'Zebra' },
+			{ id: 'a', parentId: 'r', title: 'Alpha' },
+			{ id: 'm', parentId: 'r', title: 'Middle' }
+		]);
+		expect(canvasMove('ArrowDown', 'r', titled, none)).toEqual({ focus: 'a' });
+		expect(canvasMove('ArrowRight', 'a', titled, none)).toEqual({ focus: 'm' });
+		expect(canvasMove('ArrowRight', 'm', titled, none)).toEqual({ focus: 'z' });
+		expect(canvasMove('ArrowLeft', 'a', titled, none)).toBeUndefined();
+
+		const cyclic = canvasNavTree([
+			{ id: 'p1', parentId: 'p2', title: 'One' },
+			{ id: 'p2', parentId: 'p1', title: 'Two' },
+			{ id: 'self', parentId: 'self', title: 'Self' }
+		]);
+		expect(cyclic.roots.map((n) => n.employee.id)).toEqual(['p1', 'self', 'p2']);
+	});
 });

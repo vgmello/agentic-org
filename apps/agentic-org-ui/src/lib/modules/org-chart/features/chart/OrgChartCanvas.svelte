@@ -60,12 +60,15 @@
 	const selectedData = $derived(
 		effectiveSelectedId ? layout.byId.get(effectiveSelectedId) : undefined
 	);
-	// Roving tab stop: one node is in the Tab order, the one last focused, else the selected one.
+	// Roving tab stop: one visible node is always in the Tab order, even if the selected node is collapsed.
+	const visibleIds = $derived(new Set(layout.nodes.map((n) => n.data.id)));
 	let focusId = $state<string | undefined>(undefined);
 	const focusableId = $derived(
-		focusId && layout.byId.has(focusId) && layout.nodes.some((n) => n.data.id === focusId)
+		focusId && visibleIds.has(focusId)
 			? focusId
-			: effectiveSelectedId
+			: effectiveSelectedId && visibleIds.has(effectiveSelectedId)
+				? effectiveSelectedId
+				: layout.nodes[0]?.data.id
 	);
 	const navTree = $derived(canvasNavTree(items));
 	const hotIds = $derived(hotPathIds(layout.byId, effectiveSelectedId));
@@ -144,10 +147,16 @@
 	function jumpTo(id: string) {
 		expandAncestors(id);
 		selectedId = id;
+		focusId = id;
 		inspectorOpen = true;
 		searchOpen = false;
 		searchQuery = '';
-		void tick().then(() => centerOnNode(id));
+		void tick().then(() => {
+			centerOnNode(id);
+			viewportEl
+				?.querySelector<HTMLElement>(`[data-canvas-node="${CSS.escape(id)}"]`)
+				?.focus({ preventScroll: true });
+		});
 	}
 
 	function selectNode(id: string) {
@@ -183,28 +192,42 @@
 		});
 	}
 
-	function handleNodeKeydown(event: KeyboardEvent) {
-		const id = (event.target as HTMLElement | null)?.closest<HTMLElement>('[data-canvas-node]')
-			?.dataset.canvasNode;
-		if (!id || event.altKey || event.ctrlKey || event.metaKey || !CANVAS_KEYS.includes(event.key))
-			return;
+	function handleNodeKeydown(id: string, event: KeyboardEvent) {
+		if (event.altKey || event.ctrlKey || event.metaKey || !CANVAS_KEYS.includes(event.key)) return;
 		event.preventDefault();
 		const move = canvasMove(event.key, id, navTree, collapsed);
 		if (!move) return;
 		if ('focus' in move) focusNode(move.focus);
-		else if ('expand' in move) collapsed.delete(move.expand);
-		else if ('collapse' in move) collapsed.add(move.collapse);
+		else if ('expand' in move) {
+			collapsed.delete(move.expand);
+			void tick().then(() => scrollIntoView(move.expand));
+		} else if ('collapse' in move) {
+			collapsed.add(move.collapse);
+			void tick().then(() => scrollIntoView(move.collapse));
+		}
 	}
 
 	function toggleCollapse(id: string, event: MouseEvent) {
 		event.stopPropagation();
-		if (collapsed.has(id)) collapsed.delete(id);
-		else collapsed.add(id);
+		if (collapsed.has(id)) {
+			collapsed.delete(id);
+			return;
+		}
+		collapsed.add(id);
+		void tick().then(() => {
+			if (focusId && !visibleIds.has(focusId)) focusId = id;
+			if (!viewportEl?.contains(document.activeElement)) return;
+			const activeNode = (document.activeElement as HTMLElement | null)?.closest<HTMLElement>(
+				'[data-canvas-node]'
+			);
+			if (!activeNode) focusNode(id);
+		});
 	}
 
 	function switchMode(next: OrgCanvasMode) {
 		mode = next;
 		selectedId = undefined;
+		focusId = undefined;
 		searchQuery = '';
 		void tick().then(() => fitView());
 	}
@@ -270,8 +293,6 @@
 	/>
 
 	<div class="org-stage-grid">
-		<!-- Keys bubble up from the focusable node buttons; the region itself takes no focus. -->
-		<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 		<div
 			bind:this={viewportEl}
 			role="region"
@@ -282,7 +303,6 @@
 			onpointerup={handlePointerUp}
 			onpointercancel={handlePointerUp}
 			onwheel={handleWheel}
-			onkeydown={handleNodeKeydown}
 		>
 			{#if layout.nodes.length === 0}
 				<div class="org-empty">
@@ -309,6 +329,7 @@
 							tabbable={node.data.id === focusableId}
 							onselect={selectNode}
 							ontoggle={toggleCollapse}
+							onkeydown={handleNodeKeydown}
 						/>
 					{/each}
 				</div>

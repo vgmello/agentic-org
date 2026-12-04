@@ -13,7 +13,8 @@
 		hot,
 		tabbable,
 		onselect,
-		ontoggle
+		ontoggle,
+		onkeydown
 	}: {
 		node: PositionedNode;
 		selected: boolean;
@@ -21,6 +22,7 @@
 		tabbable: boolean;
 		onselect: (id: string) => void;
 		ontoggle: (id: string, event: MouseEvent) => void;
+		onkeydown: (id: string, event: KeyboardEvent) => void;
 	} = $props();
 </script>
 
@@ -33,6 +35,7 @@
 		data-canvas-node={node.data.id}
 		tabindex={tabbable ? 0 : -1}
 		onclick={() => onselect(node.data.id)}
+		onkeydown={(e) => onkeydown(node.data.id, e)}
 		aria-pressed={selected}
 		aria-expanded={node.data.childCount > 0 ? !node.collapsed : undefined}
 		class="org-node-card"

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { tick } from 'svelte';
 	import Maximize2 from '@lucide/svelte/icons/maximize-2';
 	import Search from '@lucide/svelte/icons/search';
 	import Avatar from '$lib/components/Avatar.svelte';
@@ -29,6 +30,13 @@
 		onfit: () => void;
 		ontoggleinspector: () => void;
 	} = $props();
+
+	let fitBtnEl = $state<HTMLButtonElement | null>(null);
+
+	function handleExpandAll() {
+		onexpandall();
+		void tick().then(() => fitBtnEl?.focus());
+	}
 </script>
 
 <div class="org-canvas-bar">
@@ -94,9 +102,9 @@
 
 	<div class="org-bar-actions">
 		{#if collapsedCount > 0}
-			<button type="button" onclick={onexpandall} class="org-bar-btn"> Expand all </button>
+			<button type="button" onclick={handleExpandAll} class="org-bar-btn"> Expand all </button>
 		{/if}
-		<button type="button" onclick={onfit} class="org-bar-btn">
+		<button bind:this={fitBtnEl} type="button" onclick={onfit} class="org-bar-btn">
 			<Maximize2 class="size-3.5" aria-hidden="true" />
 			<span>Fit view</span>
 		</button>
@@ -216,5 +224,12 @@
 	.org-bar-btn:hover {
 		background: var(--exec-btn-outline-bg-hover);
 		color: var(--exec-btn-outline-ink-hover);
+	}
+	.org-search-wrap:focus-within,
+	.org-seg-btn:focus-visible,
+	.org-bar-btn:focus-visible,
+	.org-search-hit:focus-visible {
+		outline: 2px solid var(--focus);
+		outline-offset: 2px;
 	}
 </style>
