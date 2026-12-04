@@ -144,6 +144,7 @@ pub const POLICY_OVERRIDES: &[PolicyOverride] = &[
 /// Every shorthand alias, in the order the catalogue lists them.
 pub const ALIASES: &[Alias] = &[
     session::CONTEXT_ALIAS,
+    session::WHOAMI_ALIAS,
     session_resume::RESUME_ALIAS,
     session_resume::ME_ALIAS,
     work::TASK_NOTE_LEGACY_ALIAS,

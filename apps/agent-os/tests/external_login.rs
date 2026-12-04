@@ -353,6 +353,28 @@ fn login_whoami_and_logout_keep_owner_only_state_outside_git() {
     assert_eq!(env["data"]["mode"], "external");
     assert_eq!(office.lock().unwrap().bound_with.last(), Some(&token));
 
+    for (flags, default) in [
+        (vec!["--format", "compact"], "json"),
+        (vec![], "compact"),
+        (vec!["--json"], "compact"),
+    ] {
+        let out = agent_os(&sub, &state, &root)
+            .args(["whoami", "--fields", "mode"])
+            .args(&flags)
+            .env("AGENT_OS_FORMAT", default)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        if flags.contains(&"--json") {
+            assert_eq!(
+                envelope(&out)["data"],
+                serde_json::json!({"mode": "external"})
+            );
+        } else {
+            assert_eq!(String::from_utf8(out.stdout).unwrap(), "mode: external\n");
+        }
+    }
+
     // The signed-in workspace is a bound shell: `--help` opens with the bound quickstart,
     // `context` matches `login`'s `data.context` schema verbatim, and legacy `boot` is gone.
     let help = |cwd: &Path| {
