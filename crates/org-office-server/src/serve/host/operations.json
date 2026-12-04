@@ -193,6 +193,7 @@
   {"method":"project.update","policy":"unserved"},
   {"method":"provider.binding.list","policy":"serve"},
   {"method":"provider.binding.set","policy":"serve"},
+  {"method":"provider.cli_runtimes.list","policy":"serve"},
   {"method":"provider.connection.create","policy":"serve"},
   {"method":"provider.connection.list","policy":"serve"},
   {"method":"provider.connection.refresh","policy":"serve"},
