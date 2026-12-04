@@ -4,7 +4,7 @@
 
 use std::io::{BufReader, Cursor};
 use std::os::unix::net::UnixStream;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -44,11 +44,30 @@ fn uuidv7(seed: u16) -> String {
     )
 }
 
+struct TestClock(AtomicU64);
+
+impl TestClock {
+    fn new() -> Self {
+        Self(AtomicU64::new(1_700_000_000_000))
+    }
+
+    fn advance(&self, ms: u64) {
+        self.0.fetch_add(ms, Ordering::Relaxed);
+    }
+}
+
+impl org_store::Clock for TestClock {
+    fn now(&self) -> org_store::Timestamp {
+        org_store::Timestamp(self.0.load(Ordering::Relaxed))
+    }
+}
+
 struct LiveOfficeFixture {
     _dir: tempfile::TempDir,
     socket: std::path::PathBuf,
     office: Arc<Office>,
     sessions: Arc<org_office_sessions::SessionManager>,
+    chat: Arc<super::ChatService>,
     shared: Arc<serve::Shared>,
     stop: Arc<AtomicBool>,
     server: Option<std::thread::JoinHandle<()>>,
@@ -58,11 +77,16 @@ struct LiveOfficeFixture {
 
 impl LiveOfficeFixture {
     fn start() -> Self {
+        Self::start_with_clock(Arc::new(TestClock::new()))
+    }
+
+    fn start_with_clock(clock: Arc<dyn org_store::Clock>) -> Self {
         let dir = tempfile::Builder::new().prefix("b6").tempdir().unwrap();
         let socket = dir.path().join("office.sock");
-        let office = Arc::new(Office::for_test(TestOffice::sqlite(
-            org_office_sqlite::sqlite_backend(),
-        )));
+        let office = Arc::new(Office::for_test_with_clock(
+            TestOffice::sqlite(org_office_sqlite::sqlite_backend()),
+            clock,
+        ));
         let info = office.info().clone();
         let owner_id = office.owner_member_id().to_owned();
         let snap = office.org_snapshot().unwrap();
@@ -102,6 +126,7 @@ impl LiveOfficeFixture {
             &channel_watcher,
             Arc::clone(&sync_wake),
         );
+        let chat = Arc::clone(&messaging.chat_svc);
         let ports = build_office_ports(
             Arc::clone(&office),
             Arc::clone(&sessions),
@@ -142,6 +167,7 @@ impl LiveOfficeFixture {
             socket,
             office,
             sessions,
+            chat,
             shared,
             stop,
             server: Some(server),
@@ -2585,3 +2611,486 @@ fn task103_events_poll_streams_coalesced_agent_activity_and_keeps_tess_detail_fo
 
 mod files;
 mod session_controls;
+
+#[test]
+fn expired_default_reply_closes_ask_and_wakes_once() {
+    let _spawn = crate::transfer::tests::without_process_spawn();
+    let clock = Arc::new(TestClock::new());
+    let fx = LiveOfficeFixture::start_with_clock(clock.clone());
+    fx.sessions.set_budget_hold(Some("inspect".into()));
+    let ask_id = uuidv7(0x510);
+    let mut params = sample_yes_no_ask(ask_id.clone(), "owner", 0, None)
+        .params::<org_proto::ask::ChatAsk>()
+        .unwrap();
+    params.wait_ms = Some(20);
+    params.questions[0].default_value = Some("no".into());
+    let request = Request::new::<org_proto::ask::ChatAsk>(302, &params).unwrap();
+    let asked = fx.shared.answer_for_test(&request, &fx.hr_id, false);
+    assert!(matches!(asked.outcome, Outcome::Result(_)));
+    let required_id = uuidv7(0x513);
+    params.id = required_id.clone();
+    params.required = true;
+    let required = Request::new::<org_proto::ask::ChatAsk>(303, &params).unwrap();
+    assert!(matches!(
+        fx.shared
+            .answer_for_test(&required, &fx.hr_id, false)
+            .outcome,
+        Outcome::Result(_)
+    ));
+
+    let no_default_id = uuidv7(0x514);
+    params.id = no_default_id.clone();
+    params.required = false;
+    params.questions[0].default_value = None;
+    let no_default = Request::new::<org_proto::ask::ChatAsk>(304, &params).unwrap();
+    assert!(matches!(
+        fx.shared
+            .answer_for_test(&no_default, &fx.hr_id, false)
+            .outcome,
+        Outcome::Result(_)
+    ));
+
+    let withdrawn_id = uuidv7(0x51a);
+    params.id = withdrawn_id.clone();
+    params.questions[0].default_value = Some("no".into());
+    let request = Request::new::<org_proto::ask::ChatAsk>(305, &params).unwrap();
+    assert!(matches!(
+        fx.shared
+            .answer_for_test(&request, &fx.hr_id, false)
+            .outcome,
+        Outcome::Result(_)
+    ));
+    let withdraw = Request::new::<org_proto::ask::MsgWithdraw>(
+        306,
+        &org_proto::ask::MsgWithdrawParams {
+            ask_id: withdrawn_id.clone(),
+            reason: None,
+        },
+    )
+    .unwrap();
+    assert!(matches!(
+        fx.shared
+            .answer_for_test(&withdraw, &fx.hr_id, false)
+            .outcome,
+        Outcome::Result(_)
+    ));
+
+    clock.advance(50);
+    fx.chat.sweep_default_asks();
+    for id in [&required_id, &no_default_id] {
+        let status = fx
+            .office
+            .inspect_ask_status(&fx.hr_id, id)
+            .unwrap()
+            .unwrap();
+        assert!(status.answer.is_none());
+    }
+    let withdrawn = fx
+        .office
+        .inspect_ask_status(&fx.hr_id, &withdrawn_id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(withdrawn.status, org_proto::ask::AskStatus::Withdrawn);
+    assert!(withdrawn.answer.is_none());
+    let status = fx
+        .office
+        .inspect_ask_status(&fx.hr_id, &ask_id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(status.status, org_proto::ask::AskStatus::Answered);
+    let answer = status.answer.unwrap();
+    assert_eq!(answer.by, "default");
+    assert_eq!(answer.option_id.as_deref(), Some("no"));
+    let inbox = fx
+        .shared
+        .inbox
+        .as_ref()
+        .unwrap()
+        .list(org_proto::inbox::InboxListParams {
+            state: org_proto::inbox::InboxState::Open,
+            kinds: None,
+            project: None,
+            team: None,
+            cursor: None,
+            limit: None,
+            has_file: None,
+            has_image: None,
+        })
+        .unwrap();
+    assert!(!inbox
+        .items
+        .iter()
+        .any(|i| i.reference.ends_with(&format!(":msg:{ask_id}"))));
+    fx.office
+        .sweep_default_asks(|_| panic!("ask closed twice"))
+        .unwrap();
+    let wakes = fx
+        .sessions
+        .store()
+        .read_pending_wakes(&fx.hr_id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        wakes.items.iter().filter(|i| i.source_id == ask_id).count(),
+        1
+    );
+}
+
+#[test]
+fn expired_default_and_recipient_answer_commit_only_once() {
+    let _spawn = crate::transfer::tests::without_process_spawn();
+    let clock = Arc::new(TestClock::new());
+    let fx = LiveOfficeFixture::start_with_clock(clock.clone());
+    fx.sessions.set_budget_hold(Some("inspect".into()));
+    let ask_id = uuidv7(0x51b);
+    let mut params = sample_yes_no_ask(ask_id.clone(), "owner", 0, None)
+        .params::<org_proto::ask::ChatAsk>()
+        .unwrap();
+    params.wait_ms = Some(20);
+    params.questions[0].default_value = Some("no".into());
+    let ask = Request::new::<org_proto::ask::ChatAsk>(310, &params).unwrap();
+    assert!(matches!(
+        fx.shared.answer_for_test(&ask, &fx.hr_id, false).outcome,
+        Outcome::Result(_)
+    ));
+    clock.advance(50);
+    let answer = Request::new::<org_proto::ask::ChatAnswer>(
+        311,
+        &org_proto::ask::ChatAnswerParams {
+            ask_id: ask_id.clone(),
+            answers: Vec::new(),
+            option_id: Some("yes".into()),
+            text: None,
+            attachment_ids: Vec::new(),
+        },
+    )
+    .unwrap();
+    let barrier = std::sync::Barrier::new(2);
+    let response = std::thread::scope(|scope| {
+        let sweeper = scope.spawn(|| {
+            barrier.wait();
+            fx.chat.sweep_default_asks();
+        });
+        barrier.wait();
+        let response = fx.shared.answer_for_test(&answer, &fx.owner_id, false);
+        sweeper.join().unwrap();
+        response
+    });
+    let status = fx
+        .office
+        .inspect_ask_status(&fx.hr_id, &ask_id)
+        .unwrap()
+        .unwrap();
+    let committed = status.answer.unwrap();
+    match response.outcome {
+        Outcome::Result(_) => assert_eq!(committed.option_id.as_deref(), Some("yes")),
+        Outcome::Error(error) => {
+            assert_eq!(error.code, ErrorCode::Conflict);
+            assert_eq!(committed.by, "default");
+            assert_eq!(committed.option_id.as_deref(), Some("no"));
+        }
+    }
+    fx.office
+        .sweep_default_asks(|_| panic!("ask closed twice"))
+        .unwrap();
+    let wakes = fx
+        .sessions
+        .store()
+        .read_pending_wakes(&fx.hr_id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        wakes.items.iter().filter(|i| i.source_id == ask_id).count(),
+        1
+    );
+}
+
+#[test]
+fn choice_ask_accepts_custom_reply_and_selected_option_with_note() {
+    let _spawn = crate::transfer::tests::without_process_spawn();
+    let fx = LiveOfficeFixture::start();
+    for (seed, selected) in [(0x511, false), (0x512, true)] {
+        let ask_id = uuidv7(seed);
+        let mut params = sample_yes_no_ask(ask_id.clone(), "owner", 0, None)
+            .params::<org_proto::ask::ChatAsk>()
+            .unwrap();
+        params.questions[0].question_type = org_proto::ask::AskQuestionType::Choice;
+        params.questions[0].options = vec![
+            org_proto::ask::AskOption {
+                id: "a".into(),
+                label: "A".into(),
+                description: None,
+            },
+            org_proto::ask::AskOption {
+                id: "b".into(),
+                label: "B".into(),
+                description: None,
+            },
+        ];
+        let ask = Request::new::<org_proto::ask::ChatAsk>(302, &params).unwrap();
+        assert!(matches!(
+            fx.shared.answer_for_test(&ask, &fx.hr_id, false).outcome,
+            Outcome::Result(_)
+        ));
+        let mut answer = org_proto::ask::ChatAnswerParams {
+            ask_id,
+            answers: vec![org_proto::ask::QuestionAnswer {
+                question_id: "q1".into(),
+                option_ids: Vec::new(),
+                text: Some("  ".into()),
+            }],
+            option_id: None,
+            text: None,
+            attachment_ids: Vec::new(),
+        };
+        let invalid = Request::new::<org_proto::ask::ChatAnswer>(303, &answer).unwrap();
+        assert!(
+            matches!(fx.shared.answer_for_test(&invalid, &fx.owner_id, false).outcome, Outcome::Error(ref e) if e.code == ErrorCode::InvalidRequest)
+        );
+        answer.answers[0].text = Some("  custom answer  ".into());
+        if selected {
+            answer.answers[0].option_ids.push("a".into());
+        }
+        let req = Request::new::<org_proto::ask::ChatAnswer>(304, &answer).unwrap();
+        let replied = fx.shared.answer_for_test(&req, &fx.owner_id, false);
+        assert!(matches!(replied.outcome, Outcome::Result(_)), "{replied:?}");
+        let status = fx
+            .office
+            .inspect_ask_status(&fx.hr_id, &answer.ask_id)
+            .unwrap()
+            .unwrap();
+        let committed = status.answer.unwrap();
+        assert_eq!(committed.answers[0].text.as_deref(), Some("custom answer"));
+        assert_eq!(
+            committed.answers[0].option_ids,
+            answer.answers[0].option_ids
+        );
+    }
+}
+
+// Recreate the old builder's persisted deadline on cards with incomplete mandatory defaults.
+struct RetainedMixedDefaults {
+    ids: Vec<String>,
+    deadline: String,
+}
+impl org_office::testkit_support::store_open::StoreOp for RetainedMixedDefaults {
+    type Out = Result<(), org_store::StoreError>;
+    fn run<E: org_office::testkit_support::store_open::OfficeEngine>(
+        self,
+        store: &org_store::Store<E>,
+    ) -> Self::Out {
+        use org_office::messaging::{ports::MessagingRead, records};
+        store
+            .submit(None, false, move |uow| {
+                let mut change = org_store::Change::new(org_store::Ack::Durable);
+                for id in &self.ids {
+                    let mut record = uow.view().message(id)?.expect("retained ask");
+                    record.metadata.get_mut("card").unwrap()["default_at"] = json!(self.deadline);
+                    record.content_sha256 = record.compute_content_sha256();
+                    change = change.put(
+                        records::message_path(&record.conversation_id, id)?,
+                        records::encode_json(&record),
+                    );
+                }
+                Ok(change)
+            })
+            .map(|_| ())
+    }
+}
+
+#[test]
+fn expired_mixed_default_ask_stays_open_for_recipient_reply() {
+    let _spawn = crate::transfer::tests::without_process_spawn();
+    let clock = Arc::new(TestClock::new());
+    let fx = LiveOfficeFixture::start_with_clock(clock.clone());
+    let mut params = sample_yes_no_ask(uuidv7(0x515), "owner", 0, None)
+        .params::<org_proto::ask::ChatAsk>()
+        .unwrap();
+    params.wait_ms = Some(20);
+    params.questions[0].default_value = Some("no".into());
+    let mut second = params.questions[0].clone();
+    second.id = "q2".into();
+    second.default_value = None;
+    params.questions.push(second);
+    fx.sessions.set_budget_hold(Some("inspect".into()));
+    let mut legacy_ids = Vec::new();
+    for seed in 0x600..0x680 {
+        params.id = uuidv7(seed);
+        legacy_ids.push(params.id.clone());
+        let request = Request::new::<org_proto::ask::ChatAsk>(305, &params).unwrap();
+        assert!(matches!(
+            fx.shared
+                .answer_for_test(&request, &fx.hr_id, false)
+                .outcome,
+            Outcome::Result(_)
+        ));
+    }
+    let ask_id = legacy_ids[0].clone();
+    fx.office
+        .store_for_test()
+        .run(RetainedMixedDefaults {
+            ids: legacy_ids.clone(),
+            deadline: "2023-11-14T22:13:20.000Z".into(),
+        })
+        .unwrap();
+    params.id = uuidv7(0x700);
+    params.questions.pop();
+    let valid_id = params.id.clone();
+    let request = Request::new::<org_proto::ask::ChatAsk>(307, &params).unwrap();
+    assert!(matches!(
+        fx.shared
+            .answer_for_test(&request, &fx.hr_id, false)
+            .outcome,
+        Outcome::Result(_)
+    ));
+    clock.advance(50);
+    fx.chat.sweep_default_asks();
+    let valid = fx
+        .office
+        .inspect_ask_status(&fx.hr_id, &valid_id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(valid.answer.unwrap().by, "default");
+    for id in &legacy_ids {
+        let status = fx
+            .office
+            .inspect_ask_status(&fx.hr_id, id)
+            .unwrap()
+            .unwrap();
+        assert!(status.answer.is_none());
+    }
+    let wakes = fx
+        .sessions
+        .store()
+        .read_pending_wakes(&fx.hr_id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        wakes
+            .items
+            .iter()
+            .filter(|i| i.source_id == valid_id)
+            .count(),
+        1
+    );
+    let status = fx
+        .office
+        .inspect_ask_status(&fx.hr_id, &ask_id)
+        .unwrap()
+        .unwrap();
+    assert!(status.answer.is_none());
+    let answer = org_proto::ask::ChatAnswerParams {
+        ask_id: ask_id.clone(),
+        answers: ["q1", "q2"]
+            .into_iter()
+            .map(|id| org_proto::ask::QuestionAnswer {
+                question_id: id.into(),
+                option_ids: vec!["yes".into()],
+                text: None,
+            })
+            .collect(),
+        option_id: None,
+        text: None,
+        attachment_ids: Vec::new(),
+    };
+    let request = Request::new::<org_proto::ask::ChatAnswer>(306, &answer).unwrap();
+    assert!(matches!(
+        fx.shared
+            .answer_for_test(&request, &fx.owner_id, false)
+            .outcome,
+        Outcome::Result(_)
+    ));
+    let status = fx
+        .office
+        .inspect_ask_status(&fx.hr_id, &ask_id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(status.answer.unwrap().answers.len(), 2);
+}
+
+#[test]
+fn yes_no_accepts_explicit_custom_text_with_optional_selection() {
+    let _spawn = crate::transfer::tests::without_process_spawn();
+    let fx = LiveOfficeFixture::start();
+    for (seed, selection) in [(0x516, None), (0x517, Some("yes".to_owned()))] {
+        let ask_id = uuidv7(seed);
+        let ask = sample_yes_no_ask(ask_id.clone(), "owner", 0, None);
+        assert!(matches!(
+            fx.shared.answer_for_test(&ask, &fx.hr_id, false).outcome,
+            Outcome::Result(_)
+        ));
+        let answer = org_proto::ask::ChatAnswerParams {
+            ask_id: ask_id.clone(),
+            answers: Vec::new(),
+            option_id: selection.clone(),
+            text: Some("  more context  ".into()),
+            attachment_ids: Vec::new(),
+        };
+        let req = Request::new::<org_proto::ask::ChatAnswer>(307, &answer).unwrap();
+        assert!(matches!(
+            fx.shared.answer_for_test(&req, &fx.owner_id, false).outcome,
+            Outcome::Result(_)
+        ));
+        let status = fx
+            .office
+            .inspect_ask_status(&fx.hr_id, &ask_id)
+            .unwrap()
+            .unwrap();
+        let answer = status.answer.unwrap();
+        assert_eq!(answer.option_id, selection);
+        assert_eq!(answer.text.as_deref(), Some("more context"));
+    }
+}
+
+#[test]
+fn plain_thread_replies_remain_conversation_messages_for_selectable_asks() {
+    let _spawn = crate::transfer::tests::without_process_spawn();
+    let fx = LiveOfficeFixture::start();
+    for (seed, approval) in [(0x518, false), (0x519, true)] {
+        let ask_id = uuidv7(seed);
+        let mut params = sample_yes_no_ask(ask_id.clone(), "owner", 0, None)
+            .params::<org_proto::ask::ChatAsk>()
+            .unwrap();
+        params.approval = approval;
+        if !approval {
+            params.questions[0].question_type = org_proto::ask::AskQuestionType::Choice;
+            params.questions[0].options = vec![org_proto::ask::AskOption {
+                id: "a".into(),
+                label: "A".into(),
+                description: None,
+            }];
+        }
+        let ask = Request::new::<org_proto::ask::ChatAsk>(308, &params).unwrap();
+        assert!(matches!(
+            fx.shared.answer_for_test(&ask, &fx.hr_id, false).outcome,
+            Outcome::Result(_)
+        ));
+        let reply = Request::new::<org_proto::msg::MsgReply>(
+            309,
+            &org_proto::msg::MsgReplyParams {
+                id: uuidv7(seed + 16),
+                to_id: ask_id.clone(),
+                priority: None,
+                subject: None,
+                body: "Could you clarify?".into(),
+                meta: Default::default(),
+                attachment_ids: Vec::new(),
+                also_in_channel: false,
+            },
+        )
+        .unwrap();
+        assert!(matches!(
+            fx.shared
+                .answer_for_test(&reply, &fx.owner_id, false)
+                .outcome,
+            Outcome::Result(_)
+        ));
+        let status = fx
+            .office
+            .inspect_ask_status(&fx.hr_id, &ask_id)
+            .unwrap()
+            .unwrap();
+        assert_eq!(status.status, org_proto::ask::AskStatus::Waiting);
+        assert!(status.answer.is_none());
+    }
+}

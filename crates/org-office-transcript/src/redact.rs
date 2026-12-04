@@ -1,12 +1,12 @@
 //! Transcript-shaped redaction (`REQ-05`, `ENROLL-3`): walks session summaries and
 //! transcripts and sends every user-visible field through the crate's single redaction
-//! choke-point, [`crate::redact`], before any of it leaves the office process.
+//! choke-point, [`org_redact`], before any of it leaves the office process.
 
 use org_proto::sessions::{
     SessionSummaryView, SessionTranscriptResult, SubagentTranscriptView, TranscriptEntry,
 };
 
-pub use crate::redact::{redact_json, redact_text};
+pub use org_redact::{redact_json, redact_text};
 
 /// Redacts all user-visible fields of a [`SessionSummaryView`].
 pub fn redact_summary(summary: &mut SessionSummaryView, active_secrets: &[&str]) {

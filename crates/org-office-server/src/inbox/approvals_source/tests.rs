@@ -662,14 +662,10 @@ fn pending_tool_approval_surfaces_in_owner_inbox_with_safe_metadata_and_actions(
     assert_eq!(items.len(), 2);
 
     let wire = serde_json::to_string(&items).unwrap();
-    for secret in [
-        bearer_tok.as_str(),
-        url_pass.as_str(),
-        api_key.as_str(),
-        private_body,
-    ] {
+    for secret in [bearer_tok.as_str(), url_pass.as_str(), api_key.as_str()] {
         assert!(!wire.contains(secret), "leaked `{secret}` in {wire}");
     }
+    assert!(!wire.contains(private_body));
 
     let bash_item = items
         .iter()
@@ -1035,7 +1031,10 @@ fn adversarial_control_ansi_c1_and_bidi_in_tool_and_reason_are_stripped_from_sum
             ),
             requested_at: "2026-11-27T00:00:00.000Z".into(),
             allow_always_eligible: false,
+            task_key: None,
+            input_preview: None,
         },
+        None,
         None,
     );
     assert_no_control_ansi_or_bidi(&direct.summary, "direct summary");
@@ -1214,4 +1213,84 @@ fn empty_pending_approvals_still_fails_closed_on_snapshot_error_and_deactivated_
         .expect("deactivated owner must fail closed even when empty");
     assert_eq!(err.code, ErrorCode::NotAuthorized);
     assert!(deactivated_source.read(&open_query()).is_err());
+}
+
+#[test]
+fn tool_approval_item_carries_work_ref_and_redacted_bounded_single_line_command_preview() {
+    let bearer_tok = ["tok", "synth", "777"].join("-");
+    let long_tail = "x".repeat(900);
+    let cmd = format!("echo start\n  curl --auth 'Bearer {bearer_tok}' https://h/{long_tail}");
+    let fx = ApprovalInboxFixture::new(vec![ScriptedApproval {
+        id: "apr-wr-1".into(),
+        tool: "Bash".into(),
+        escalation: Escalation::None,
+        capability: Some(ToolCapability::Shell),
+        input: json!({ "command": cmd }),
+    }]);
+    let task_id = new_uuid_v7();
+    let created = fx
+        .office
+        .task_create(
+            &fx.owner_id,
+            org_proto::tasks::TasksCreateParams {
+                command_id: new_uuid_v7(),
+                task_id,
+                title: "Ship the widget".into(),
+                body_markdown: "body".into(),
+                task_type: Some("feature".into()),
+                work_type: None,
+                priority: None,
+                effort: None,
+                severity: None,
+                rank_order: None,
+                team_id: Some(fx.root_team_id.clone()),
+                assigned_team_id: None,
+                assignee_id: Some(fx.agent_id.clone()),
+                project_id: None,
+                labels: Vec::new(),
+                reference_files: Vec::new(),
+                modified_files: Vec::new(),
+                depends_on: Vec::new(),
+                details: None,
+                dod: None,
+                attachment_ids: Vec::new(),
+            },
+        )
+        .unwrap()
+        .unwrap();
+    let task_key = created.task.key.clone();
+
+    fx.start_agent_turn();
+    fx.wait_for_approvals(1);
+    fx.sessions.bind_turn_task(&fx.agent_id, &task_key);
+
+    let page = fx.owner_inbox_page();
+    let item = page
+        .items
+        .iter()
+        .find(|i| i.reference.ends_with(":apr-wr-1"))
+        .expect("approval present");
+    let work_ref = item.work_ref.as_ref().expect("work_ref present");
+    assert_eq!(work_ref.key, task_key);
+    assert_eq!(work_ref.title, "Ship the widget");
+    let preview = item.command_preview.as_deref().expect("preview present");
+    assert!(preview.starts_with("echo start"));
+    assert!(
+        preview.chars().count() <= 500,
+        "len {}",
+        preview.chars().count()
+    );
+    assert!(!preview.contains(['\n', '\r']));
+    assert!(!preview.contains(bearer_tok.as_str()));
+    assert!(!serde_json::to_string(&page.items)
+        .unwrap()
+        .contains(bearer_tok.as_str()));
+
+    // Non-owner callers are refused, so neither field reaches them.
+    let source = PendingApprovalsInboxSource::new(Arc::clone(&fx.office), Arc::clone(&fx.sessions));
+    let err = source
+        .read_for_caller(&fx.agent_id, &open_query())
+        .err()
+        .expect("agent refused");
+    assert_eq!(err.code, ErrorCode::NotAuthorized);
 }

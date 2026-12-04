@@ -55,6 +55,11 @@ impl SessionManager {
             handoff.active_model.as_deref(),
             handoff.active_effort.as_deref(),
         );
+        // Carry-over parts are turns the pump sends first: counted so the session stays busy.
+        if let Some(carryover) = ready.pump_ctx.carryover.as_ref() {
+            let mut st = runtime_state.lock().unwrap_or_else(|p| p.into_inner());
+            st.queued_turns = st.queued_turns.saturating_add(carryover.parts.len() as _);
+        }
         // Enqueue the initial turn BEFORE starting the pump thread so `run_pump` always sees
         // Turn 1 immediately upon `Ready` without transitioning `Starting -> Idle` prematurely.
         if !handoff.objective.is_empty() || !handoff.attachment_ids.is_empty() {

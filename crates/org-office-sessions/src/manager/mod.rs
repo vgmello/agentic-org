@@ -358,7 +358,7 @@ struct PlannedSessionLaunch {
 struct PreparedSessionLaunch {
     emp_id: String,
     /// The opening turn carries the agent's imported carry-over (`TASK-391`).
-    carryover: bool,
+    carryover: Option<crate::pump::CarryoverDelivery>,
     run_id: String,
     session_id: String,
     runtime_id: String,
@@ -480,6 +480,7 @@ pub struct SessionManager {
     pub(crate) approval_change_hook: Arc<Mutex<Option<ApprovalChangeHook>>>,
     startup_recovery: Mutex<RecoveryReport>,
     command_cache: Mutex<HashMap<(String, String, String), CachedRpcResponse>>,
+    export_snapshots: Mutex<carryover::ExportSnapshots>,
     self_ref: Mutex<Option<std::sync::Weak<SessionManager>>>,
 }
 
@@ -548,6 +549,7 @@ impl SessionManager {
             approval_change_hook: Arc::new(Mutex::new(None)),
             startup_recovery: Mutex::new(RecoveryReport::default()),
             command_cache: Mutex::new(HashMap::new()),
+            export_snapshots: Mutex::default(),
             self_ref: Mutex::new(None),
         }
     }

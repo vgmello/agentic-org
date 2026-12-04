@@ -13,8 +13,8 @@ use org_supervise::StopMode;
 
 use crate::credentials::{format_rfc3339_ms, now_ms, rfc3339_now};
 use crate::preset::{decide_escalation_with_roots, EscalationDisposition};
-use crate::redact::redact_text;
 use crate::redact::sanitize::sanitize_single_line_display;
+use crate::redact::{redact_json, redact_text};
 
 use super::{PumpContext, SessionRuntimeState};
 
@@ -40,6 +40,78 @@ pub(super) fn persist_turn_update(
 pub(crate) struct PendingApprovalEntry {
     pub view: PendingApprovalView,
     pub allow_always_tool: Option<RuleTool>,
+    /// Redacted, bounded, single-line preview of the tool input (`TASK-333.42`). Kept off the
+    /// wire session view; only the owner Inbox reads it.
+    pub input_preview: Option<String>,
+}
+
+/// Longest preview of a tool's input, in characters.
+pub(crate) const INPUT_PREVIEW_MAX_CHARS: usize = 500;
+
+/// Redact again after display normalization, then bound the final preview.
+pub(crate) fn safe_preview(raw: &str, active_tokens: &[&str]) -> Option<String> {
+    let line = redact_text(
+        &sanitize_single_line_display(&redact_text(raw, active_tokens)),
+        active_tokens,
+    );
+    if line.is_empty() {
+        return None;
+    }
+    if line.chars().count() <= INPUT_PREVIEW_MAX_CHARS {
+        return Some(line);
+    }
+    let mut cut: String = line.chars().take(INPUT_PREVIEW_MAX_CHARS - 1).collect();
+    cut.push('…');
+    Some(cut)
+}
+
+/// Normalizes JSON strings and keys before structural redaction; private note bodies are excluded.
+fn display_json(value: &serde_json::Value) -> serde_json::Value {
+    use serde_json::Value;
+    match value {
+        Value::String(s) => Value::String(sanitize_single_line_display(s)),
+        Value::Array(items) => Value::Array(items.iter().map(display_json).collect()),
+        Value::Object(map) => Value::Object(
+            map.iter()
+                .map(|(key, value)| {
+                    let key = sanitize_single_line_display(key);
+                    let value = if key.eq_ignore_ascii_case("private_note") {
+                        Value::Null
+                    } else {
+                        display_json(value)
+                    };
+                    (key, value)
+                })
+                .collect(),
+        ),
+        other => other.clone(),
+    }
+}
+
+/// Only extract an unambiguous command, following the permission policy's key selection.
+pub(crate) fn input_preview(input: &serde_json::Value, active_tokens: &[&str]) -> Option<String> {
+    use serde_json::Value;
+    if input.is_null() || input.as_object().is_some_and(|o| o.is_empty()) {
+        return None;
+    }
+    let mut commands = ["command", "cmd", "CommandLine"]
+        .into_iter()
+        .filter_map(|key| input.get(key))
+        .filter(|value| !value.is_null());
+    let raw = match (commands.next(), commands.next()) {
+        (Some(Value::String(command)), None) => command.clone(),
+        (Some(Value::Array(argv)), None) if argv.iter().all(Value::is_string) => redact_json(
+            &display_json(&redact_json(&Value::Array(argv.clone()), active_tokens)),
+            active_tokens,
+        )
+        .to_string(),
+        _ => redact_json(
+            &display_json(&redact_json(input, active_tokens)),
+            active_tokens,
+        )
+        .to_string(),
+    };
+    safe_preview(&raw, active_tokens)
 }
 
 /// Validates whether `(escalation, tool)` may insert an `allow_always` rule (`TASK-102` P2-1):
@@ -88,6 +160,9 @@ fn build_pending_approval_entry(
             requested_at: format_rfc3339_ms(now_ms()),
         },
         allow_always_tool,
+        input_preview: (!req.tool.eq_ignore_ascii_case("ExitPlanMode"))
+            .then(|| input_preview(&req.input, active_tokens))
+            .flatten(),
     }
 }
 

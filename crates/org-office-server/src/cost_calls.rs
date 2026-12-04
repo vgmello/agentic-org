@@ -453,5 +453,7 @@ fn build_budget_inbox_item(
         dismissable: false,
         actions,
         attachments: Vec::new(),
+        work_ref: None,
+        command_preview: None,
     }
 }

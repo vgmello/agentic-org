@@ -13,8 +13,8 @@ pub const MAX_CARRYOVER_BYTES: usize = 4 * 1024 * 1024;
 pub const MAX_CARRYOVER_PART_BYTES: usize = 128 * 1024;
 
 /// `member.conversation_export`: renders an agent's latest (or named) conversation and returns
-/// the part starting at `offset`. Every part names the whole document's SHA-256, so a reader
-/// can tell when the conversation changed between parts.
+/// the part starting at `offset`. The first part renders the document once; later parts name
+/// its digest and are cut from that snapshot, so a busy agent's export stays consistent.
 pub struct MemberConversationExport;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -30,6 +30,9 @@ pub struct MemberConversationExportParams {
     /// Byte offset of the part to return (0 when omitted).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub offset: Option<u64>,
+    /// The digest the first part returned: every later part is cut from that same document.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub digest: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
