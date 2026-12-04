@@ -117,9 +117,6 @@ pub(super) fn flush_outbox(
                     }
                 }
             }
-            Pending::CarryoverSent => {
-                let _ = ctx.store.clear_carryover(&ctx.employee_id);
-            }
             Pending::Line(_) | Pending::Close => {}
         }
     }
@@ -209,9 +206,19 @@ fn handle_start_failed(
     // A conversation that cannot be resumed is retried once as a fresh session with the
     // same input: the relaunch never resumes, its saved ID was consumed (`TASK-333.35`).
     if matches!(reason, org_agent_runtime::StartFailure::ResumeFailed { .. }) {
+        let (mut objective, mut attachment_ids) = loop_state.take_carryover_launch_payload(state);
         let turns = loop_state.take_queued_turns();
         state.dequeue_turns(turns.len());
-        let (objective, attachment_ids) = merge_queued_turns(turns);
+        let (queued_text, queued_atts) = merge_queued_turns(turns);
+        if !queued_text.is_empty() {
+            if objective.is_empty() {
+                objective = queued_text;
+            } else {
+                objective = format!("{objective}\n\n{queued_text}");
+            }
+        }
+        attachment_ids.extend(queued_atts);
+        let attachment_ids = dedup_attachment_ids(attachment_ids);
         // Tell the agent its prior conversation is gone (ADR-0044 fallback notice).
         let objective = if objective.is_empty() {
             RESUME_FALLBACK_NOTICE.to_owned()
@@ -522,6 +529,37 @@ pub(super) fn handle_turn_ended(
     let failover_blocked_recovery = !interrupted
         && !retried_text_only
         && evaluate_turn_failover(state, loop_state, ctx, outcome, errors);
+    if let Some((digest, progress, last)) = loop_state.in_flight_carryover.take() {
+        if !interrupted
+            && !retried_text_only
+            && !failover_blocked_recovery
+            && loop_state.failover_pending.is_none()
+            && errors.is_empty()
+            && matches!(outcome, org_agent_runtime::TurnOutcome::Completed)
+        {
+            if last {
+                ctx.store
+                    .carryover()
+                    .clear_delivered_carryover(&ctx.employee_id, &digest);
+            } else {
+                ctx.store
+                    .carryover()
+                    .advance_carryover(&ctx.employee_id, &digest, progress);
+            }
+        } else if !last && loop_state.failover_pending.is_none() && !failover_blocked_recovery {
+            // Do not send later parts across a gap. Keep the record and release the folded
+            // launch payload as an ordinary turn, as on a rejected dispatch.
+            let (objective, attachment_ids) = loop_state.take_carryover_launch_payload(state);
+            if !objective.is_empty() || !attachment_ids.is_empty() {
+                loop_state.pending_turns.insert(
+                    0,
+                    QueuedTurn::new(objective, attachment_ids).for_task(ctx.task_ref.as_deref()),
+                );
+                state.queued_turns = state.queued_turns.saturating_add(1);
+                loop_state.front_is_steer = false;
+            }
+        }
+    }
     // No tool approval outlives its turn (`TASK-102` P1-2): clear unconditionally and restore
     // `WaitingApproval -> Running` before settling idle while leaving `RecoveryRequired` /
     // `StallLocked` intact.
@@ -624,6 +662,15 @@ pub(super) fn evaluate_turn_failover(
     }
     let mut objective = loop_state.current_objective.clone();
     let mut attachment_ids = loop_state.current_attachment_ids.clone();
+    let (carryover_obj, carryover_atts) = loop_state.take_carryover_launch_payload(state);
+    if !carryover_obj.is_empty() {
+        if objective.is_empty() {
+            objective = carryover_obj;
+        } else {
+            objective = format!("{objective}\n\n{carryover_obj}");
+        }
+    }
+    attachment_ids.extend(carryover_atts);
     if loop_state.has_queued_turns() {
         let queued = loop_state.take_queued_turns();
         state.dequeue_turns(queued.len());

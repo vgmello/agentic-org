@@ -63,7 +63,7 @@ pub mod telemetry {
         TelemetryCollector, MAX_RECENT_TURNS_PER_AGENT, MAX_TRACKED_AGENTS,
     };
 }
-pub mod transcript;
+pub(crate) use org_office_transcript as transcript;
 pub(crate) use org_turn_attachments as turn_attachments;
 mod turn_attachments_adapter;
 pub mod wake;
@@ -130,3 +130,19 @@ pub use wake::{
 
 #[cfg(test)]
 mod tests;
+
+/// Lowercase hex of `bytes`.
+pub(crate) fn hex(bytes: &[u8]) -> String {
+    use std::fmt::Write as _;
+    bytes
+        .iter()
+        .fold(String::with_capacity(bytes.len() * 2), |mut out, b| {
+            let _ = write!(out, "{b:02x}");
+            out
+        })
+}
+
+/// Lowercase hex SHA-256 of `bytes`.
+pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
+    hex(ring::digest::digest(&ring::digest::SHA256, bytes).as_ref())
+}

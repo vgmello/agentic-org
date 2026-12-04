@@ -169,6 +169,13 @@ pub trait AgentRuntime: Send + Sync {
         None
     }
 
+    /// Most bytes of a session's opening message the runtime's CLI reads whole, when it
+    /// silently cuts longer ones; the office trims an imported conversation to fit
+    /// (`TASK-391.1`). `None` means no limit below the office's own.
+    fn max_opening_bytes(&self) -> Option<usize> {
+        None
+    }
+
     /// Sans-I/O strict tool-less prompt adapter for watcher and summary runs (`WATCH-4`), if
     /// this runtime supports a true zero-tool/zero-file CLI mode. Returns `None` (fail closed)
     /// for runtimes that cannot disable all file and tool access.

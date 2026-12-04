@@ -360,6 +360,7 @@ pub struct ChatAnswerOp {
     pub owner: Id,
     pub caller: Id,
     pub params: ChatAnswerParams,
+    pub plain_reply: bool,
     pub files: MessageFiles,
     pub reply_id: String,
     pub org_seq: u64,
@@ -379,6 +380,7 @@ impl StoreOp for ChatAnswerOp {
                 &owner,
                 &self.caller,
                 &self.params,
+                self.plain_reply,
                 &self.files,
                 &self.reply_id,
                 self.org_seq,
@@ -453,6 +455,33 @@ impl StoreOp for DeliverAnswerCandidatesOp {
                 &self.now_utc,
             )?;
             *slot.lock().unwrap_or_else(|p| p.into_inner()) = Some(delivered);
+            Ok(change)
+        });
+        unwrap_reply(reply, out)
+    }
+}
+
+pub struct DefaultAskOp {
+    pub here: OfficeIdentity,
+    pub ask_id: String,
+    pub org_seq: u64,
+    pub now_utc: String,
+}
+
+impl StoreOp for DefaultAskOp {
+    type Out = Result<Result<AnswerCommitted, ApiError>, StoreError>;
+    fn run<E: OfficeEngine>(self, store: &Store<E>) -> Self::Out {
+        let out = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let slot = std::sync::Arc::clone(&out);
+        let reply = store.submit(None, false, move |uow| {
+            let (change, res) = asks::decide_default_answer(
+                uow,
+                &self.here,
+                &self.ask_id,
+                self.org_seq,
+                &self.now_utc,
+            )?;
+            *slot.lock().unwrap_or_else(|p| p.into_inner()) = Some(res);
             Ok(change)
         });
         unwrap_reply(reply, out)

@@ -17,7 +17,7 @@ use crate::{
         files::MessageFiles,
     },
     office::{storage, Office},
-    store::open::{ChatAnswerOp, ChatReplyOp, ChatSendOp, MsgAskOp},
+    store::open::{ChatAnswerOp, ChatReplyOp, ChatSendOp, DefaultAskOp, DueDefaultsRead, MsgAskOp},
     time,
 };
 
@@ -117,6 +117,23 @@ impl Office {
     }
 
     pub fn chat_answer(&self, caller: &str, params: ChatAnswerParams) -> Answer<AnswerCommitted> {
+        self.answer_ask(caller, params, false)
+    }
+
+    pub fn answer_plain_reply(
+        &self,
+        caller: &str,
+        params: ChatAnswerParams,
+    ) -> Answer<AnswerCommitted> {
+        self.answer_ask(caller, params, true)
+    }
+
+    fn answer_ask(
+        &self,
+        caller: &str,
+        params: ChatAnswerParams,
+        plain_reply: bool,
+    ) -> Answer<AnswerCommitted> {
         let Ok(caller_id) = parse_member_id(caller) else {
             return Ok(Err(ApiError::new(ErrorCode::NotBound, "invalid caller")));
         };
@@ -141,6 +158,7 @@ impl Office {
                     owner: self.effective_owner_for_ops(),
                     caller: caller_id,
                     params,
+                    plain_reply,
                     files: files.clone(),
                     reply_id,
                     org_seq,
@@ -149,5 +167,39 @@ impl Office {
                 .map_err(storage)?;
             Ok(committed.map(|c| (c, files)))
         })
+    }
+
+    /// Find and close expired local default asks. Each ask is rechecked in its write transaction.
+    pub fn sweep_default_asks(
+        &self,
+        mut on_commit: impl FnMut(AnswerCommitted),
+    ) -> Result<(), OfficeError> {
+        let now_utc = time::format_rfc3339_ms(self.monotonic_now_ms());
+        let (due, _) = self
+            .store
+            .read(DueDefaultsRead {
+                office_id: self.identity.office_id.clone(),
+                now_utc: now_utc.clone(),
+            })
+            .map_err(storage)?;
+        if due.is_empty() {
+            return Ok(());
+        }
+        let org_seq = self.org_snapshot()?.position.seq;
+        for ask_id in due {
+            let outcome = self
+                .store
+                .run(DefaultAskOp {
+                    here: self.identity.clone(),
+                    ask_id,
+                    org_seq,
+                    now_utc: now_utc.clone(),
+                })
+                .map_err(storage)?;
+            if let Ok(answer) = outcome {
+                on_commit(answer);
+            }
+        }
+        Ok(())
     }
 }

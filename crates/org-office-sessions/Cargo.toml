@@ -13,6 +13,7 @@ libc.workspace = true
 org-agent-runtime = { path = "../org-agent-runtime" }
 org-observability = { path = "../org-observability" }
 org-office = { path = "../org-office" }
+org-office-transcript = { path = "../org-office-transcript" }
 org-platform = { path = "../org-platform" }
 org-proto = { path = "../org-proto" }
 org-redact = { path = "../org-redact" }

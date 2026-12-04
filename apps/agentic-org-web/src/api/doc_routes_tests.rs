@@ -1,7 +1,9 @@
 //! Unit tests of the documentation routes' query parsing, path checks and refusal mapping.
 
 use super::*;
+use hyper::StatusCode;
 use org_proto::{ApiError, ErrorCode};
+use serde_json::Value;
 
 /// A canonical lowercase UUIDv7 `command_id`.
 const COMMAND_ID: &str = "0190a5d2-7c3e-7a01-8b2c-3d4e5f607109";

@@ -127,9 +127,11 @@ pub fn random_hex(num_bytes: usize) -> Result<String, EnrollmentVaultError> {
     SystemRandom::new()
         .fill(&mut bytes)
         .map_err(|_| EnrollmentVaultError::Crypto("system entropy unavailable".into()))?;
+    const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut out = String::with_capacity(num_bytes * 2);
-    for b in bytes {
-        out.push_str(&format!("{b:02x}"));
+    for &b in &bytes {
+        out.push(HEX[(b >> 4) as usize] as char);
+        out.push(HEX[(b & 0x0f) as usize] as char);
     }
     Ok(out)
 }
