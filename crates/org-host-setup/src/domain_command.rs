@@ -365,7 +365,11 @@ pub fn domain_enable(
     if !router_ready {
         let state_dir = target.state_dir.clone();
         let base_domain = machine_target.domain.clone();
-        let dns_port = machine_target.dns_port;
+        let dns_port = match existing_state.as_ref() {
+            Some(st) => st.dns_port,
+            None => org_local_ingress::pick_free_dns_port(org_local_ingress::DNS_PORT, &[])
+                .unwrap_or(org_local_ingress::DNS_PORT),
+        };
         let (ca_cert_pem, mut state) = match target.account {
             Some(acct) => as_account(acct, move || {
                 ensure_machine_pki(&state_dir, &base_domain, dns_port)
@@ -500,8 +504,7 @@ pub fn domain_doctor(
     user: Option<&str>,
 ) -> Result<DomainDoctorReport, HostCliError> {
     let instance_label = name.unwrap_or("default").to_owned();
-    let slug = org_local_ingress::instance_route_slug(name)
-        .unwrap_or_else(|_| org_local_ingress::DEFAULT_HQ_SLUG.to_owned());
+    let slug = org_local_ingress::instance_route_slug(name).map_err(HostCliError::usage)?;
     let resolved = resolve_target(name, user).ok();
     let account = resolved.as_ref().and_then(|t| t.account);
     let uid = target_uid(account);
@@ -718,11 +721,15 @@ pub fn domain_router(state_dir: &Path) -> Result<(), HostCliError> {
         .map_err(|err| HostCliError::runtime(err.to_string()))?;
 
     let uid = org_platform::posix::effective_uid();
-    let base_domain = load_state(state_dir, uid)
-        .ok()
-        .flatten()
-        .map(|s| s.base_domain)
-        .unwrap_or_else(|| org_local_ingress::LOCAL_DOMAIN.to_owned());
+    let base_domain = match load_state(state_dir, uid) {
+        Ok(Some(state)) => state.base_domain,
+        Ok(None) => org_local_ingress::LOCAL_DOMAIN.to_owned(),
+        Err(err) => {
+            return Err(HostCliError::runtime(format!(
+                "refusing to start shared local router: unsafe or corrupt state.json: {err}"
+            )));
+        }
+    };
 
     let provider = Arc::new(LocalCaProvider::new(state_dir.to_path_buf(), base_domain));
     let config = org_local_router::RouterConfig::new(state_dir.to_path_buf(), uid);

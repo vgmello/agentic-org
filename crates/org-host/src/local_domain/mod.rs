@@ -71,7 +71,7 @@ struct RollbackState {
 /// listener for zero-privilege live Tier-1 <-> Tier-2 (`LocalRouterUnix`) swaps.
 pub(crate) struct LocalDomainController {
     instance_id: String,
-    instance_name: String,
+    route_slug: Result<String, String>,
     state_dir: PathBuf,
     ingress_socket_path: PathBuf,
     swap_in_progress: Arc<AtomicBool>,
@@ -83,22 +83,23 @@ impl LocalDomainController {
         runtime_dir: &Path,
         state_dir: PathBuf,
         instance_id: String,
-        instance_name: String,
+        instance_name: Option<String>,
     ) -> Self {
-        let route_slug = if instance_name == org_local_ingress::DEFAULT_HQ_SLUG {
-            instance_name
-        } else {
-            org_local_ingress::instance_route_slug(Some(&instance_name))
-                .unwrap_or_else(|_| org_local_ingress::DEFAULT_HQ_SLUG.to_owned())
-        };
+        let route_slug = org_local_ingress::instance_route_slug(instance_name.as_deref());
         Self {
             instance_id,
-            instance_name: route_slug,
+            route_slug,
             state_dir,
             ingress_socket_path: runtime_dir.join(org_local_ingress::WEB_INGRESS_SOCKET_NAME),
             swap_in_progress: Arc::new(AtomicBool::new(false)),
             runtime: Mutex::new(LiveWebRuntime::default()),
         }
+    }
+
+    fn require_route_slug(&self) -> Result<&str, ApiError> {
+        self.route_slug
+            .as_deref()
+            .map_err(|msg| ApiError::new(ErrorCode::Conflict, msg.clone()))
     }
 
     #[cfg(all(feature = "test-support", debug_assertions))]
@@ -216,36 +217,49 @@ impl LocalDomainController {
             .as_ref()
             .and_then(|s| s.leaf_spki_sha256.clone());
 
+        let mut issues = extra_issues;
         let enabled = active_listen.is_some_and(ListenConfig::is_local_domain);
-        let domain = active_listen
-            .and_then(|l| ListenConfig::local_domain_host(l.origin()).map(str::to_owned))
-            .unwrap_or_else(|| {
-                org_local_ingress::hostname_for_slug(&self.instance_name, &base_domain)
-            });
+        let (domain, route_registered) = match &self.route_slug {
+            Ok(slug) => {
+                let dom = active_listen
+                    .and_then(|l| ListenConfig::local_domain_host(l.origin()).map(str::to_owned))
+                    .unwrap_or_else(|| org_local_ingress::hostname_for_slug(slug, &base_domain));
+                let reg = load_route(&self.state_dir, slug, uid)
+                    .ok()
+                    .flatten()
+                    .is_some();
+                (dom, reg)
+            }
+            Err(reason) => {
+                issues.push(reason.clone());
+                (String::new(), false)
+            }
+        };
         let active_origin = active_listen
             .map(|l| l.origin().as_str().to_owned())
             .unwrap_or_default();
-        let route_registered = load_route(&self.state_dir, &self.instance_name, uid)
-            .ok()
-            .flatten()
-            .is_some();
 
         let target = LocalIngressTarget {
             domain: base_domain.clone(),
             loopback_ip: org_local_ingress::LOOPBACK_IP,
             dns_port,
         };
-        let mut issues = extra_issues;
         let os_status = bootstrap::status(&HostOsPlatform, &target, &self.state_dir)
             .unwrap_or_else(|err| {
                 issues.push(err.to_string());
                 PlatformStatus::default()
             });
 
+        let origin = if domain.is_empty() {
+            String::new()
+        } else {
+            org_local_ingress::origin_for_domain(&domain)
+        };
+
         LocalDomainView {
             enabled,
-            domain: domain.clone(),
-            origin: org_local_ingress::origin_for_domain(&domain),
+            domain,
+            origin,
             active_origin,
             switcher_url: format!("https://{base_domain}/__hqs"),
             loopback_ip: Some(org_local_ingress::LOOPBACK_IP.to_string()),
@@ -279,6 +293,7 @@ impl LocalDomainController {
         instance: Arc<Instance>,
         active_listen: Option<ListenConfig>,
     ) -> Result<LocalDomainView, ApiError> {
+        let _ = self.require_route_slug()?;
         check_enable_eligibility(&instance)?;
         self.require_machine_router_state()?;
         self.spawn_async_swap("local-domain-enable", active_listen.as_ref(), move |ctrl| {
@@ -360,10 +375,11 @@ impl LocalDomainController {
     }
 
     fn register_route_entry(&self, legacy_listen: &Option<ListenConfig>) -> Result<(), String> {
+        let slug = self.route_slug.as_deref().map_err(Clone::clone)?;
         let uid = org_platform::posix::effective_uid();
         let entry = HqRouteEntry {
             instance_id: self.instance_id.clone(),
-            instance_name: self.instance_name.clone(),
+            instance_name: slug.to_owned(),
             upstream_socket: self.ingress_socket_path.clone(),
             legacy_http_url: legacy_listen
                 .as_ref()
@@ -373,11 +389,12 @@ impl LocalDomainController {
     }
 
     fn enable_with_guard(&self, instance: &Instance) -> Result<LocalDomainView, ApiError> {
+        let slug = self.require_route_slug()?;
         let prev_listen = check_enable_eligibility(instance)?;
         let state = self.require_machine_router_state()?;
         let tpl = self.require_swap_template()?;
 
-        let domain = org_local_ingress::hostname_for_slug(&self.instance_name, &state.base_domain);
+        let domain = org_local_ingress::hostname_for_slug(slug, &state.base_domain);
         let local_listen = ListenConfig::local_domain_for(&domain, Hsts::Off)
             .map_err(|err| ApiError::new(ErrorCode::Conflict, err.to_string()))?;
 
@@ -416,7 +433,7 @@ impl LocalDomainController {
             match spawn_web_supervisor(&tpl, local_listen.clone(), None, Some(listeners), None) {
                 Ok(sup) => sup,
                 Err(err) => {
-                    let _ = unregister_route(&self.state_dir, &self.instance_name);
+                    let _ = unregister_route(&self.state_dir, slug);
                     drop(local);
                     self.restore_previous_runtime(instance, &tpl, rollback);
                     return Err(unavail(format!(
@@ -449,7 +466,6 @@ impl LocalDomainController {
 
     fn disable_with_guard(&self, instance: &Instance) -> Result<LocalDomainView, ApiError> {
         let prev_listen = check_disable_eligibility(instance)?;
-        let _ = unregister_route(&self.state_dir, &self.instance_name);
 
         let tier1 = if prev_listen.is_local_domain() {
             let tpl = self.require_swap_template()?;
@@ -462,6 +478,9 @@ impl LocalDomainController {
                 .disable_local_domain()
                 .map_err(|err| ApiError::new(ErrorCode::Conflict, err.to_string()))?;
 
+            if let Ok(slug) = self.route_slug.as_deref() {
+                let _ = unregister_route(&self.state_dir, slug);
+            }
             self.stop_active_web_and_unix();
             (tpl.on_listen_swapped)(tier1.clone(), None);
             let new_web = match spawn_web_supervisor(&tpl, tier1.clone(), None, None, None) {
@@ -476,6 +495,9 @@ impl LocalDomainController {
             self.install_disabled_runtime(new_web)?;
             tier1
         } else {
+            if let Ok(slug) = self.route_slug.as_deref() {
+                let _ = unregister_route(&self.state_dir, slug);
+            }
             let old_unix = {
                 let mut rt = sync::lock(&self.runtime);
                 rt.redirect_legacy_port = None;

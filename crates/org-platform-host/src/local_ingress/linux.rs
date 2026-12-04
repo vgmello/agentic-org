@@ -23,7 +23,7 @@ use org_platform::fs::{
     find_safe_executable_in_dirs, find_safe_setuid_root_executable_in_dirs, open_nofollow_ro,
     resolve_safe_executable_file, write_owner_only_file,
 };
-use org_platform::posix::effective_uid;
+use org_platform::posix::{account_by_name, effective_uid};
 use org_platform::socket::rights;
 
 use super::render::{
@@ -34,7 +34,7 @@ use super::render::{
     validate_install_spec, validate_target, validate_uninstall_spec, LINUX_CA_STEM, LINUX_DNS_LINK,
     LINUX_DNS_UNIT, LINUX_NM_CONF, LINUX_SERVICE_UNIT, LINUX_SOCKET_UNIT, MACHINE_LOOPBACK_IP,
 };
-use super::spec_file::TempSpecFile;
+use super::spec_file::{verified_state_dir_owner_uid, TempSpecFile};
 use super::types::{
     ActivatedListeners, ElevationNoticeTiming, InstallSpec, LocalIngressTarget, PlatformError,
     PlatformStatus, PortConflict, PreflightReport, RootApplySpec, UninstallSpec,
@@ -423,6 +423,24 @@ fn apply_install_as_root(spec: &InstallSpec) -> Result<(), PlatformError> {
 
 fn apply_uninstall_as_root(spec: &UninstallSpec) -> Result<(), PlatformError> {
     validate_uninstall_spec(spec)?;
+    let svc_unit_path = format!("{SYSTEMD_DIR}/{LINUX_SERVICE_UNIT}");
+    if let (Some(req_uid), Some(existing)) = (
+        verified_state_dir_owner_uid(&spec.state_dir)?,
+        read_bounded_optional(Path::new(&svc_unit_path))?,
+    ) {
+        if let Some(owner) = parse_linux_service_user(&existing) {
+            let owner_uid = std::ffi::CString::new(owner.as_str())
+                .ok()
+                .and_then(|c| account_by_name(&c).ok().flatten())
+                .and_then(|e| (e.uid != 0).then_some(e.uid));
+            if owner_uid != Some(req_uid) {
+                return Err(PlatformError::Failed(format!(
+                    "shared machine local-ingress router is owned by OS user `{owner}`; \
+                     refusing uninstall by another account (uid {req_uid})"
+                )));
+            }
+        }
+    }
     let _ = run_capture(
         "systemctl",
         &[

@@ -43,17 +43,18 @@ impl ProbeCache {
         routes: &[HqRouteEntry],
         expected_uid: u32,
     ) -> HashMap<String, bool> {
-        {
-            let guard = self.cached.lock().await;
-            if let Some(entry) = guard.as_ref() {
-                if entry.at.elapsed() < PROBE_TTL
-                    && routes
-                        .iter()
-                        .take(MAX_PROBED_ROUTES)
-                        .all(|r| entry.reachable.contains_key(&r.instance_name))
-                {
-                    return entry.reachable.clone();
-                }
+        // Hold the async mutex across the bounded <=100ms probe wave for single-flight coalescing:
+        // concurrent requests arriving on a cold/expired cache share one probe wave instead of
+        // multiplying blocking connects against each HQ's Unix socket.
+        let mut guard = self.cached.lock().await;
+        if let Some(entry) = guard.as_ref() {
+            if entry.at.elapsed() < PROBE_TTL
+                && routes
+                    .iter()
+                    .take(MAX_PROBED_ROUTES)
+                    .all(|r| entry.reachable.contains_key(&r.instance_name))
+            {
+                return entry.reachable.clone();
             }
         }
 
@@ -83,7 +84,6 @@ impl ProbeCache {
             }
         }
 
-        let mut guard = self.cached.lock().await;
         *guard = Some(CachedProbes {
             at: Instant::now(),
             reachable: map.clone(),

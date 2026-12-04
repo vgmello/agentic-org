@@ -29,31 +29,99 @@ use org_local_ingress::registry::{
     load_state, save_state, tls_dir, MachineIngressState, CA_PEM_FILE, LEAF_CHAIN_PEM_FILE,
 };
 use org_local_ingress::{MACHINE_CA_SECRET_NAME, MACHINE_ID_SECRET_NAME, MACHINE_LEAF_SECRET_NAME};
+use org_platform::Refused;
+use org_platform_host::admission::Signing;
+#[cfg(not(debug_assertions))]
+use org_platform_host::credentials::KeychainItems;
 use org_platform_host::credentials::{
-    credentials, CredentialLocation, Credentials, DirectoryStore, ItemName, KeychainItems,
-    ProtectedStore, Sharing,
+    credentials, CredentialLocation, Credentials, DirectoryStore, ItemName, ProtectedStore, Sharing,
 };
 use zeroize::Zeroizing;
 
 const MAX_PEM_READ_BYTES: u64 = 32 * 1024;
+#[cfg(not(debug_assertions))]
 const KEYCHAIN_SERVICE: &str = "org.agentic.local-ingress";
+
+#[cfg_attr(
+    all(debug_assertions, not(test)),
+    expect(dead_code, reason = "release selection")
+)]
+#[derive(Debug, PartialEq, Eq)]
+enum SelectedMachineStore {
+    Keychain { access_group: String },
+    Directory,
+}
+
+/// Pure release-mode credential custody selector matching `org-host/src/host_secrets.rs`:
+/// - `Ok(ProtectedStore::Keychain)` -> requires non-empty `ORG_HOST_KEYCHAIN_GROUP` plus
+///   hardened, clean own code signature entitled to that group; NEVER falls back to `Directory`.
+/// - `Ok(ProtectedStore::ReleaseDirectory)` -> uses shared `0700`/`0600` directory store.
+/// - `Err(refused)` -> fails closed.
+#[cfg_attr(
+    all(debug_assertions, not(test)),
+    expect(dead_code, reason = "release selection")
+)]
+fn select_release_machine_store(
+    protected: Result<ProtectedStore, Refused>,
+    group: Option<&str>,
+    own_signing: impl FnOnce() -> Option<Signing>,
+) -> Result<SelectedMachineStore, String> {
+    match protected {
+        Ok(ProtectedStore::ReleaseDirectory) => Ok(SelectedMachineStore::Directory),
+        Ok(ProtectedStore::Keychain) => {
+            let group = group
+                .map(str::trim)
+                .filter(|g| !g.is_empty())
+                .ok_or_else(|| {
+                    "release macOS build missing ORG_HOST_KEYCHAIN_GROUP for local-ingress custody"
+                        .to_owned()
+                })?;
+            let signing = own_signing().ok_or_else(|| {
+                "refusing local-ingress Keychain access: code signature unavailable".to_owned()
+            })?;
+            if !signing
+                .keychain_access_groups
+                .as_ref()
+                .is_some_and(|groups| groups.iter().any(|g| g == group))
+            {
+                return Err(format!(
+                    "refusing local-ingress Keychain access: binary not entitled for access group {group:?}"
+                ));
+            }
+            if !org_host::release::signing::hardened_and_clean(&signing) {
+                return Err(
+                    "refusing local-ingress Keychain access: binary is not hardened and clean"
+                        .to_owned(),
+                );
+            }
+            Ok(SelectedMachineStore::Keychain {
+                access_group: group.to_owned(),
+            })
+        }
+        Err(refused) => Err(format!(
+            "refusing local-ingress credential custody: no protected OS store ({refused:?})"
+        )),
+    }
+}
 
 /// Opens the machine local-ingress credential store on demand (`Sharing::Shared` on directory
 /// stores so `_router` and CLI never contend on an exclusive lock).
 fn open_machine_credentials(state_dir: &Path) -> Result<Credentials, String> {
-    if !cfg!(debug_assertions) {
-        if let Ok(ProtectedStore::Keychain) = org_platform_host::credentials::protected_store() {
-            if let Some(team) = option_env!("AGENTIC_ORG_APPLE_TEAM_ID")
-                .map(str::trim)
-                .filter(|t| !t.is_empty())
-            {
-                let access_group = format!("{team}.org.agentic.agentic-org");
+    #[cfg(not(debug_assertions))]
+    {
+        match select_release_machine_store(
+            org_platform_host::credentials::protected_store(),
+            option_env!("ORG_HOST_KEYCHAIN_GROUP"),
+            org_platform_host::admission::own_signing,
+        )? {
+            SelectedMachineStore::Keychain { access_group } => {
                 return credentials(CredentialLocation::Keychain(KeychainItems {
                     access_group: &access_group,
                     service: KEYCHAIN_SERVICE,
                 }))
                 .map_err(|err| format!("open macOS Keychain local-ingress store: {err:?}"));
             }
+            SelectedMachineStore::Directory => {}
         }
     }
     org_platform::fs::create_owner_only_dir_all(state_dir)
@@ -249,7 +317,12 @@ pub(crate) fn ensure_machine_pki(
     let mut state = load_state(state_dir, uid)
         .ok()
         .flatten()
-        .unwrap_or_else(|| MachineIngressState::internal_default(machine_id.clone(), dns_port));
+        .unwrap_or_else(|| {
+            let mut fresh = MachineIngressState::internal_default(machine_id.clone(), dns_port);
+            // Never mark the shared router enabled before privileged OS install succeeds.
+            fresh.enabled = false;
+            fresh
+        });
     state.base_domain = base_domain.to_owned();
     state.machine_id = machine_id;
     state.dns_port = dns_port;
@@ -383,6 +456,10 @@ mod tests {
 
         let (ca1, st1) =
             ensure_machine_pki(&state_dir, org_local_ingress::LOCAL_DOMAIN, 15352).unwrap();
+        assert!(
+            !st1.enabled,
+            "fresh PKI must not mark router enabled before OS install"
+        );
         assert!(is_valid_machine_id(&st1.machine_id));
         assert!(st1.ca_fingerprint.is_some());
         assert!(st1.leaf_spki_sha256.is_some());
@@ -409,5 +486,61 @@ mod tests {
         assert!(cached.chain_pem.contains("BEGIN CERTIFICATE"));
         assert!(cached.key_pem.contains("PRIVATE KEY"));
         assert!(provider.renew_if_due().unwrap().is_none());
+    }
+
+    #[test]
+    fn release_machine_store_fails_closed_for_keychain_and_never_falls_back_to_directory() {
+        let hardened_entitled = || Signing {
+            flags: Some(org_host::release::signing::HARDENED_RUNTIME),
+            entitlements: None,
+            keychain_access_groups: Some(vec!["TEAM123456.org.agentic.agentic-org".to_owned()]),
+        };
+        assert_eq!(
+            select_release_machine_store(
+                Ok(ProtectedStore::Keychain),
+                Some("TEAM123456.org.agentic.agentic-org"),
+                || Some(hardened_entitled()),
+            )
+            .unwrap(),
+            SelectedMachineStore::Keychain {
+                access_group: "TEAM123456.org.agentic.agentic-org".to_owned(),
+            }
+        );
+        // Missing ORG_HOST_KEYCHAIN_GROUP fails closed (never falls back to Directory).
+        assert!(
+            select_release_machine_store(Ok(ProtectedStore::Keychain), None, || {
+                Some(hardened_entitled())
+            })
+            .is_err()
+        );
+        // Missing entitlement or unhardened signature fails closed.
+        assert!(select_release_machine_store(
+            Ok(ProtectedStore::Keychain),
+            Some("OTHER.group"),
+            || Some(hardened_entitled()),
+        )
+        .is_err());
+        assert!(select_release_machine_store(
+            Ok(ProtectedStore::Keychain),
+            Some("TEAM123456.org.agentic.agentic-org"),
+            || None,
+        )
+        .is_err());
+        // Linux ReleaseDirectory selects Directory.
+        assert_eq!(
+            select_release_machine_store(Ok(ProtectedStore::ReleaseDirectory), None, || None)
+                .unwrap(),
+            SelectedMachineStore::Directory
+        );
+        // Refused OS store fails closed.
+        assert!(select_release_machine_store(
+            Err(Refused::Unsupported {
+                capability: "credentials",
+                os: "test",
+            }),
+            None,
+            || None,
+        )
+        .is_err());
     }
 }

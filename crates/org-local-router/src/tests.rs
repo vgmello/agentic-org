@@ -398,7 +398,7 @@ fn shared_router_end_to_end_tls_proxy_switcher_sse_redirect_and_dns() {
         assert!(n >= 16);
         assert_eq!(&dns_resp[n - 4..n], &[127, 0, 0, 2]);
 
-        unregister_route(&state_dir, "default").unwrap();
+        unregister_route(&state_dir, "app").unwrap();
         unregister_route(&state_dir, "lab").unwrap();
         stop_hq.store(true, Ordering::Release);
         let _ = hq_handle.join();

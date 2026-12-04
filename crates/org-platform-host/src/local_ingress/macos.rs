@@ -156,30 +156,40 @@ pub(super) fn status(
 pub(super) fn adopt_activated_listeners() -> Result<ActivatedListeners, PlatformError> {
     let https = activate_launchd_tcp_socket("https", 443)?;
     let http = activate_launchd_tcp_socket("http", 80)?;
-    let dns = activate_launchd_udp_socket("dns").ok();
+    let dns = activate_launchd_optional_udp_socket("dns")?;
     Ok(ActivatedListeners { https, http, dns })
 }
 
-fn activate_launchd_raw_fd(name: &str) -> Result<OwnedFd, PlatformError> {
-    let cname = CString::new(name)
-        .map_err(|_| PlatformError::Failed("invalid launchd socket name".to_owned()))?;
+fn activate_launchd_raw_fd(name: &str) -> Result<OwnedFd, (libc::c_int, PlatformError)> {
+    let cname = CString::new(name).map_err(|_| {
+        (
+            libc::EINVAL,
+            PlatformError::Failed("invalid launchd socket name".to_owned()),
+        )
+    })?;
     let mut fds: *mut libc::c_int = ptr::null_mut();
     let mut cnt: usize = 0;
     // SAFETY: `cname` is NUL-terminated; `fds` and `cnt` are valid out-pointers freed below.
     let rc = unsafe { launch_activate_socket(cname.as_ptr(), &mut fds, &mut cnt) };
     if rc != 0 {
-        return Err(PlatformError::Failed(format!(
-            "launch_activate_socket({name}) failed with errno {rc}"
-        )));
+        return Err((
+            rc,
+            PlatformError::Failed(format!(
+                "launch_activate_socket({name}) failed with errno {rc}"
+            )),
+        ));
     }
     if fds.is_null() || cnt == 0 {
         if !fds.is_null() {
             // SAFETY: allocated by launch_activate_socket.
             unsafe { libc::free(fds.cast()) };
         }
-        return Err(PlatformError::Failed(format!(
-            "launch_activate_socket({name}) returned no descriptors"
-        )));
+        return Err((
+            libc::ENOENT,
+            PlatformError::Failed(format!(
+                "launch_activate_socket({name}) returned no descriptors"
+            )),
+        ));
     }
     // SAFETY: `fds` points to `cnt` initialized `c_int` descriptors allocated by launchd.
     let slice = unsafe { std::slice::from_raw_parts(fds, cnt) };
@@ -196,18 +206,22 @@ fn activate_launchd_raw_fd(name: &str) -> Result<OwnedFd, PlatformError> {
     if flags < 0 {
         // SAFETY: closing uniquely owned descriptor on error.
         unsafe { libc::close(adopted) };
-        return Err(PlatformError::Failed(format!(
-            "failed to read descriptor flags on launchd socket {name}"
-        )));
+        return Err((
+            libc::EBADF,
+            PlatformError::Failed(format!(
+                "failed to read descriptor flags on launchd socket {name}"
+            )),
+        ));
     }
     // SAFETY: `adopted` is uniquely owned here.
     let set_rc = unsafe { libc::fcntl(adopted, libc::F_SETFD, flags | libc::FD_CLOEXEC) };
     if set_rc < 0 {
         // SAFETY: closing uniquely owned descriptor on error.
         unsafe { libc::close(adopted) };
-        return Err(PlatformError::Failed(format!(
-            "failed to set FD_CLOEXEC on launchd socket {name}"
-        )));
+        return Err((
+            libc::EBADF,
+            PlatformError::Failed(format!("failed to set FD_CLOEXEC on launchd socket {name}")),
+        ));
     }
     // SAFETY: `adopted` is a valid, uniquely owned, CLOEXEC descriptor.
     Ok(unsafe { OwnedFd::from_raw_fd(adopted as RawFd) })
@@ -217,7 +231,7 @@ fn activate_launchd_tcp_socket(
     name: &str,
     expected_port: u16,
 ) -> Result<TcpListener, PlatformError> {
-    let owned = activate_launchd_raw_fd(name)?;
+    let owned = activate_launchd_raw_fd(name).map_err(|(_, err)| err)?;
     let listener = rights::tcp_listener(owned).map_err(|err| {
         PlatformError::Failed(format!(
             "launchd socket {name} is not a TCP listener: {err}"
@@ -234,8 +248,30 @@ fn activate_launchd_tcp_socket(
     Ok(listener)
 }
 
-fn activate_launchd_udp_socket(name: &str) -> Result<UdpSocket, PlatformError> {
-    let owned = activate_launchd_raw_fd(name)?;
+fn activate_launchd_optional_udp_socket(name: &str) -> Result<Option<UdpSocket>, PlatformError> {
+    let owned = match activate_launchd_raw_fd(name) {
+        Ok(fd) => fd,
+        Err((libc::ENOENT | libc::ESRCH, _)) => return Ok(None),
+        Err((_, err)) => return Err(err),
+    };
+    let mut sock_type: libc::c_int = 0;
+    let mut len = std::mem::size_of::<libc::c_int>() as libc::socklen_t;
+    // SAFETY: `owned` is a valid open descriptor and `sock_type` / `len` are valid out-pointers.
+    let rc = unsafe {
+        use std::os::fd::AsRawFd;
+        libc::getsockopt(
+            owned.as_raw_fd(),
+            libc::SOL_SOCKET,
+            libc::SO_TYPE,
+            (&mut sock_type as *mut libc::c_int).cast(),
+            &mut len,
+        )
+    };
+    if rc != 0 || sock_type != libc::SOCK_DGRAM {
+        return Err(PlatformError::Failed(format!(
+            "launchd socket {name} is not a UDP datagram socket (SO_TYPE={sock_type})"
+        )));
+    }
     let socket = UdpSocket::from(owned);
     let addr = socket.local_addr().map_err(|err| {
         PlatformError::Failed(format!(
@@ -247,7 +283,7 @@ fn activate_launchd_udp_socket(name: &str) -> Result<UdpSocket, PlatformError> {
             "launchd UDP socket {name} bound to {addr}, expected {MACHINE_LOOPBACK_IP}:<port>"
         )));
     }
-    Ok(socket)
+    Ok(Some(socket))
 }
 
 pub(super) fn install_ca_pem_and_trust(
@@ -363,6 +399,21 @@ fn apply_uninstall_as_root(spec: &UninstallSpec) -> Result<(), PlatformError> {
     validate_uninstall_spec(spec)?;
     let resolver_path = macos_resolver_path(&spec.domain)?;
     let target_uid = verified_state_dir_owner_uid(&spec.state_dir)?;
+
+    // Fail closed if another OS account owns the installed machine router (ADR-0047 §2.1).
+    if let (Some(req_uid), Some(existing_plist)) = (
+        target_uid,
+        read_bounded_optional(Path::new(MACOS_SOCKET_PLIST_PATH)),
+    ) {
+        if let Some(owner) = parse_macos_plist_user(&existing_plist) {
+            if lookup_uid_by_name(&owner) != Some(req_uid) {
+                return Err(PlatformError::Failed(format!(
+                    "machine local-ingress router is owned by OS user {owner:?}; \
+                     refusing uninstall by another account (uid {req_uid})"
+                )));
+            }
+        }
+    }
 
     let _ = Command::new("/bin/launchctl")
         .args(["bootout", &format!("system/{MACOS_ROUTER_LABEL}")])

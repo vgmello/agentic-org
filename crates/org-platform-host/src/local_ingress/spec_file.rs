@@ -194,8 +194,7 @@ pub(super) fn read_verified_root_spec(path: &Path) -> Result<RootApplySpec, Plat
 }
 
 /// Returns the non-root owner UID of `state_dir` when it exists as a verified `0700` directory
-/// (used on macOS uninstall to target `launchctl asuser <uid> /usr/bin/security`).
-#[cfg(target_os = "macos")]
+/// (used on uninstall to enforce single-OS-user ownership and on macOS for `launchctl asuser`).
 pub(super) fn verified_state_dir_owner_uid(state_dir: &Path) -> Result<Option<u32>, PlatformError> {
     if !state_dir.is_absolute()
         || state_dir
@@ -256,7 +255,6 @@ fn open_nofollow_dir(path: &Path, label: &str) -> Result<File, PlatformError> {
         })
 }
 
-#[cfg(target_os = "macos")]
 fn open_nofollow_dir_optional(path: &Path, label: &str) -> Result<Option<File>, PlatformError> {
     let normalized: PathBuf = path.components().collect();
     match OpenOptions::new()

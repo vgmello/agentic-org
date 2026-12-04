@@ -1233,7 +1233,7 @@ fn local_domain_mutations_on_host_sock_require_admitted_peer() {
             home.path(),
             home.path().join("local-ingress"),
             "inst_test".to_owned(),
-            "default".to_owned(),
+            Some("default".to_owned()),
         ));
         let mut svc = service(home.path()).with_authentication(Some(Arc::clone(&authentication)));
         svc.install_local_domain(controller);

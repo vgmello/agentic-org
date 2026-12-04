@@ -125,7 +125,7 @@ fn enable_requires_installed_machine_router_and_registers_unprivileged_route_and
         &run_dir,
         state_dir.clone(),
         instance.id().to_owned(),
-        instance.name().to_owned(),
+        Some(instance.name().to_owned()),
     );
     ctrl.start_initial(Some(tpl), Some(tier1.clone()), None, None, None)
         .unwrap();
@@ -185,7 +185,7 @@ fn named_hq_registers_under_its_own_subdomain_and_off_loopback_https_is_refused(
         &run_dir,
         state_dir.clone(),
         lab.id().to_owned(),
-        lab.name().to_owned(),
+        Some(lab.name().to_owned()),
     );
     ctrl.start_initial(Some(tpl), Some(tier1), None, None, None)
         .unwrap();
@@ -205,7 +205,7 @@ fn named_hq_registers_under_its_own_subdomain_and_off_loopback_https_is_refused(
         &run_dir2,
         state_dir2.clone(),
         remote.id().to_owned(),
-        remote.name().to_owned(),
+        Some(remote.name().to_owned()),
     );
     let err = ctrl2.enable(&remote).unwrap_err();
     assert_eq!(err.code, ErrorCode::Conflict);
@@ -233,7 +233,7 @@ fn failed_supervisor_spawn_rolls_back_instance_config_and_route_file() {
         &run_dir,
         state_dir.clone(),
         instance.id().to_owned(),
-        instance.name().to_owned(),
+        Some(instance.name().to_owned()),
     );
     ctrl.start_initial(Some(tpl), Some(tier1.clone()), None, None, None)
         .unwrap();
@@ -264,7 +264,7 @@ fn browser_async_enable_returns_pending_immediately_and_rejects_concurrent_swap(
         &run_dir,
         state_dir,
         instance.id().to_owned(),
-        instance.name().to_owned(),
+        Some(instance.name().to_owned()),
     ));
     ctrl.start_initial(Some(tpl), Some(tier1.clone()), None, None, None)
         .unwrap();
@@ -292,4 +292,48 @@ fn browser_async_enable_returns_pending_immediately_and_rejects_concurrent_swap(
     let active = instance.browser().unwrap();
     assert!(active.as_ref().is_some_and(ListenConfig::is_local_domain));
     ctrl.join_by(Instant::now() + Duration::from_secs(5));
+}
+
+#[test]
+fn reserved_hq_names_fail_closed_and_never_hijack_default_app_route() {
+    let uid = org_platform::posix::effective_uid();
+    let tier1 = tier1_listen(47424);
+    for reserved in ["app", "apps"] {
+        let (_tmp, inst, run_dir, state_dir) = make_named_instance(Some(reserved), &tier1);
+        seed_machine_router_state(&state_dir);
+        let log = Arc::new(SwapLog {
+            listen: Mutex::new(Some(tier1.clone())),
+            tls: Mutex::new(None),
+        });
+        let tpl = make_template(
+            &inst,
+            &run_dir,
+            ServerCheck::web_for_build(true, None).unwrap(),
+            &log,
+        );
+        let ctrl = Arc::new(LocalDomainController::new(
+            &run_dir,
+            state_dir.clone(),
+            inst.id().to_owned(),
+            Some(inst.name().to_owned()),
+        ));
+        ctrl.start_initial(Some(tpl), Some(tier1.clone()), None, None, None)
+            .unwrap();
+
+        let err = ctrl.enable(&inst).unwrap_err();
+        assert_eq!(err.code, ErrorCode::Conflict, "reserved name {reserved}");
+        let async_err = ctrl
+            .start_enable_async(Arc::clone(&inst), Some(tier1.clone()))
+            .unwrap_err();
+        assert_eq!(
+            async_err.code,
+            ErrorCode::Conflict,
+            "async reserved name {reserved}"
+        );
+        assert!(
+            load_route(&state_dir, "app", uid).unwrap().is_none(),
+            "reserved name {reserved} must never create routes/app.json"
+        );
+        ctrl.join_by(Instant::now() + Duration::from_secs(5));
+    }
 }

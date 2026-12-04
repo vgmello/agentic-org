@@ -287,8 +287,7 @@ impl Host {
                 .as_ref()
                 .map(|i| i.id().to_owned())
                 .unwrap_or_default(),
-            org_local_ingress::instance_route_slug(instance.as_ref().map(|i| i.name()))
-                .unwrap_or_else(|_| org_local_ingress::DEFAULT_HQ_SLUG.to_owned()),
+            instance.as_ref().map(|i| i.name().to_owned()),
         ));
         let service = Arc::new(
             Service::new(
