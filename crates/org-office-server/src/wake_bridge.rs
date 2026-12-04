@@ -38,7 +38,53 @@ impl RuntimeView for SessionRuntimeOverlay {
     }
 }
 
-fn now_ms() -> u64 {
+/// Session information is office-local, not a replicated profile attribute.
+pub(crate) fn session_summary(
+    office: &Office,
+    sessions: &SessionManager,
+    member_id: &str,
+    kind: MemberKind,
+    placed_office: Option<&str>,
+) -> (
+    Option<org_proto::external_auth::MemberSessionMode>,
+    Option<org_proto::external_auth::ExternalSessionSummary>,
+) {
+    use org_proto::external_auth::{
+        ExternalSessionSummary, LeaseState, MemberSessionMode, MIN_LEASE_TTL_SECS,
+    };
+    if kind == MemberKind::Person {
+        return (Some(MemberSessionMode::LocalHuman), None);
+    }
+    if kind != MemberKind::Agent || placed_office != Some(office.info().office_id.as_str()) {
+        return (None, None);
+    }
+    let Some(lease) = sessions.external_lease(member_id) else {
+        return (Some(MemberSessionMode::OfficeManaged), None);
+    };
+    if lease.revoked_at.is_some() || lease.employee_id != member_id || lease.expires_at_ms() == 0 {
+        return (Some(MemberSessionMode::OfficeManaged), None);
+    }
+    let remaining = lease.expires_at_ms().saturating_sub(now_ms());
+    let (mode, lease_state) = match remaining {
+        0 => (MemberSessionMode::OfficeManaged, LeaseState::Expired),
+        ms if ms <= MIN_LEASE_TTL_SECS * 1000 => {
+            (MemberSessionMode::External, LeaseState::Expiring)
+        }
+        _ => (MemberSessionMode::External, LeaseState::Active),
+    };
+    (
+        Some(mode),
+        Some(ExternalSessionSummary {
+            harness: None, // The login protocol does not collect a harness identity.
+            connected_office_id: office.info().office_id.clone(),
+            connected_office_name: office.info().office_name.clone(),
+            lease_state,
+            lease_expires_at: lease.expires_at,
+        }),
+    )
+}
+
+pub(crate) fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_millis() as u64)

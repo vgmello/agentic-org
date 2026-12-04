@@ -156,6 +156,8 @@ fn bound_agent_os_reads_teams_and_directory_over_office_socket() {
                                 version: 1,
                             }],
                             members: vec![Member {
+                                session_mode: None,
+                                external_session: None,
                                 id: "0193a5c0-0000-7000-8000-000000000002".into(),
                                 kind: MemberKind::Person,
                                 name: "Owner".into(),
@@ -181,6 +183,8 @@ fn bound_agent_os_reads_teams_and_directory_over_office_socket() {
                         req.id,
                         &WhoResult {
                             members: vec![DirectoryCard {
+                                session_mode: None,
+                                external_session: None,
                                 id: "0193a5c0-0000-7000-8000-000000000002".into(),
                                 name: "Owner".into(),
                                 handle: Some("owner".into()),

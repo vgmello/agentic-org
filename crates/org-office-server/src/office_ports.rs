@@ -286,18 +286,30 @@ fn build_read_ports(
     live: &Arc<live::LiveEvents>,
 ) -> ReadPorts {
     let o_snap = Arc::clone(office);
+    let s_snap = Arc::clone(session_manager);
     let o_list = Arc::clone(office);
     let o_insp = Arc::clone(office);
     let o_who = Arc::clone(office);
     let s_who = Arc::clone(session_manager);
     let o_stat = Arc::clone(office);
+    let s_stat = Arc::clone(session_manager);
     let l_stat = Arc::clone(live);
     ReadPorts {
         snapshot: Box::new(move || {
             if snapshot_pending(&o_snap) {
                 return Err(serve::SnapshotFailure::Unavailable);
             }
-            o_snap.org_snapshot().map_err(|e| snapshot_failure(&e))
+            let mut snapshot = o_snap.org_snapshot().map_err(|e| snapshot_failure(&e))?;
+            for member in &mut snapshot.members {
+                (member.session_mode, member.external_session) = wake_bridge::session_summary(
+                    &o_snap,
+                    &s_snap,
+                    &member.id,
+                    member.kind,
+                    member.office_id.as_deref(),
+                );
+            }
+            Ok(snapshot)
         }),
         projects_list: Box::new(move |params| {
             if snapshot_pending(&o_list) {
@@ -321,13 +333,36 @@ fn build_read_ports(
                 return Ok(Err(snapshot_unavailable_api_error()));
             }
             let overlay = wake_bridge::SessionRuntimeOverlay::new(Arc::clone(&s_who));
-            o_who
+            let mut result = o_who
                 .who_with_runtime(params, &overlay)
-                .map_err(|e| logged("who", &e))
+                .map_err(|e| logged("who", &e))?;
+            if let Ok(result) = &mut result {
+                for card in &mut result.members {
+                    (card.session_mode, card.external_session) = wake_bridge::session_summary(
+                        &o_who,
+                        &s_who,
+                        &card.id,
+                        card.kind,
+                        card.office.as_ref().map(|o| o.id.as_str()),
+                    );
+                }
+            }
+            Ok(result)
         }),
         status: Box::new(
             move |member, params| match o_stat.set_status(member, params) {
-                Ok((result, changed)) => {
+                Ok((result, mut changed)) => {
+                    let placement = org_office::resolve_employee_office(&o_stat, member).ok();
+                    (changed.session_mode, changed.external_session) = wake_bridge::session_summary(
+                        &o_stat,
+                        &s_stat,
+                        member,
+                        org_proto::MemberKind::Agent,
+                        placement.as_deref(),
+                    );
+                    if let Some(runtime) = s_stat.member_runtime_presence(member) {
+                        changed.presence = runtime.presence;
+                    }
                     l_stat.publish_presence(changed);
                     Ok(Ok(result))
                 }
@@ -507,9 +542,11 @@ pub(crate) fn build_office_ports(
         sessions: Some(session_hooks.sessions),
         run_binding_verifier: Some(session_hooks.run_binding_verifier),
         delegation: Some(Arc::clone(&delegation_gate) as Arc<dyn serve::ChiefOfStaffPort>),
-        external_auth: Some(Arc::new(crate::session_proxy::ExternalAuth(Arc::clone(
-            &session_manager,
-        )))),
+        external_auth: Some(Arc::new(crate::session_proxy::ExternalAuth(
+            Arc::clone(&session_manager),
+            Arc::clone(&office),
+            Arc::clone(&live),
+        ))),
         record_agent_command: Some(session_hooks.record_agent_command),
         waiting_messages_counter: {
             let sessions = Arc::clone(&session_manager);

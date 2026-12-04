@@ -803,6 +803,8 @@ fn subscribe_accepts_empty_params_and_a_position() {
 #[test]
 fn member_owner_flag_and_kind_round_trip() {
     let owner = Member {
+        session_mode: None,
+        external_session: None,
         id: "m1".into(),
         kind: MemberKind::Person,
         name: "Vitor".into(),
@@ -1132,6 +1134,8 @@ fn agent_runtime_and_status_tolerate_values_from_a_newer_build() {
 #[test]
 fn a_member_carries_its_agent_profile_in_one_record() {
     let agent = Member {
+        session_mode: None,
+        external_session: None,
         id: "a1".into(),
         kind: MemberKind::Agent,
         name: "River".into(),
@@ -1406,6 +1410,8 @@ fn the_changes_of_a_member_move_that_leaves_a_led_team_have_these_wire_shapes() 
         changes: vec![
             OrgChange::MemberUpserted {
                 member: Box::new(Member {
+                    session_mode: None,
+                    external_session: None,
                     id: "a1".into(),
                     kind: MemberKind::Agent,
                     name: "Ada".into(),
@@ -1525,6 +1531,8 @@ fn an_offboarded_agent_is_a_status_and_a_timestamp_on_the_same_member_record() {
     // The member keeps its id, name and handle: offboarding changes the status, so it travels
     // as an ordinary member_upserted.
     let member = Member {
+        session_mode: None,
+        external_session: None,
         id: "a1".into(),
         kind: MemberKind::Agent,
         name: "River".into(),
@@ -1700,6 +1708,8 @@ fn set_run_mode_and_the_new_update_fields_are_pinned() {
 #[test]
 fn a_member_carries_when_hq_created_it_and_older_records_without_it_still_read() {
     let member = Member {
+        session_mode: None,
+        external_session: None,
         id: "a1".into(),
         kind: MemberKind::Agent,
         name: "River".into(),

@@ -173,6 +173,138 @@ fn token_binding(w: &World, member: &str, token: &str) -> Binding {
 }
 
 #[test]
+fn directory_and_presence_expose_only_the_public_external_lease_summary() {
+    use org_proto::chat::{ChatEventsPoll, ChatEventsPollParams};
+    use org_proto::directory::{Who, WhoParams};
+    use org_proto::org::OrgSnapshotCall;
+
+    let w = world();
+    let params = WhoParams::default();
+    let before = ok_value(grant_call::<Who>(&w, &params));
+    let card = |value: &Value, employee: &str| {
+        value["members"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["id"] == employee)
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(card(&before, &w.owner)["session_mode"], "local_human");
+    let absent = card(&before, &w.ben);
+    assert_eq!(absent["session_mode"], "office_managed");
+    assert!(absent.get("external_session").is_none());
+
+    let (_, _, token) = signed_in(&w, "@ada");
+    let after = ok_value(grant_call::<Who>(&w, &params));
+    let ada = card(&after, &w.ada);
+    assert_eq!(ada["session_mode"], "external");
+    assert_eq!(ada["external_session"]["lease_state"], "active");
+    assert_eq!(
+        ada["external_session"]["connected_office_id"],
+        w.office.info().office_id
+    );
+    assert_eq!(
+        ada["external_session"]["connected_office_name"],
+        w.office.info().office_name
+    );
+    assert!(ada["external_session"]["lease_expires_at"].is_string());
+    let snapshot = ok_value(grant_call::<OrgSnapshotCall>(&w, &Empty {}));
+    assert_eq!(
+        card(&snapshot, &w.ada)["external_session"],
+        ada["external_session"]
+    );
+    let (code, cli) = agent_os(
+        &w,
+        token_binding(&w, &w.ada, &token),
+        &["directory", "list", "--member", "@ada"],
+    );
+    assert_eq!(code, 0, "{cli}");
+    assert_eq!(cli["data"][0]["session_mode"], "external");
+    assert_eq!(cli["data"][0]["external_session"], ada["external_session"]);
+    let events = ok_value(grant_call::<ChatEventsPoll>(
+        &w,
+        &ChatEventsPollParams {
+            after_org_seq: None,
+            after_live_seq: None,
+            after_presence_seq: Some(0),
+            wait_ms: None,
+        },
+    ));
+    let presence = events["presence_changes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["member_id"] == w.ada)
+        .unwrap();
+    assert_eq!(presence["session_mode"], "external");
+    assert_eq!(presence["external_session"], ada["external_session"]);
+    assert_eq!(
+        crate::wake_bridge::session_summary(
+            &w.office,
+            &w.node.sessions,
+            &w.ada,
+            org_proto::MemberKind::Agent,
+            None,
+        ),
+        (None, None)
+    );
+    let presence_head = events["presence_head_seq"].as_u64().unwrap();
+    for value in [after, snapshot, cli, events] {
+        let json = value.to_string();
+        for private in ["workspace_label", "host_label", "laptop:~/src/app"] {
+            assert!(
+                !json.contains(private),
+                "private lease metadata escaped: {private}"
+            );
+        }
+    }
+    let renewed = ok_value(grant_call::<MemberExternalRenew>(
+        &w,
+        &MemberExternalRenewParams {
+            command_id: None,
+            employee_id: w.ada.clone(),
+            session_id: None,
+            ttl_secs: Some(org_proto::external_auth::MIN_LEASE_TTL_SECS),
+        },
+    ));
+    assert_eq!(
+        card(&ok_value(grant_call::<Who>(&w, &params)), &w.ada)["external_session"]["lease_state"],
+        "expiring"
+    );
+    assert!(renewed["active"].as_bool().unwrap());
+    let revoked = ok_value(grant_call::<MemberExternalRevoke>(
+        &w,
+        &MemberExternalRevokeParams {
+            command_id: None,
+            employee_id: w.ada.clone(),
+            session_id: None,
+        },
+    ));
+    assert_eq!(revoked["revoked"], true);
+    let after_revoke = card(&ok_value(grant_call::<Who>(&w, &params)), &w.ada);
+    assert_eq!(after_revoke["session_mode"], "office_managed");
+    assert!(after_revoke.get("external_session").is_none());
+    let changes = ok_value(grant_call::<ChatEventsPoll>(
+        &w,
+        &ChatEventsPollParams {
+            after_org_seq: None,
+            after_live_seq: None,
+            after_presence_seq: Some(presence_head),
+            wait_ms: None,
+        },
+    ));
+    let changed = changes["presence_changes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["member_id"] == w.ada)
+        .unwrap();
+    assert_eq!(changed["session_mode"], "office_managed");
+    assert!(changed.get("external_session").is_none());
+}
+
+#[test]
 fn an_office_socket_agent_can_never_approve_list_or_revoke_external_sessions() {
     let w = world();
     let (_, request) = login(&w, "@ada");

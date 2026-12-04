@@ -361,7 +361,7 @@ impl SessionManager {
             return Some(MemberRuntime {
                 presence: MemberPresence::Busy,
                 last_seen_at: Some(lease.approved_at),
-                status: Some(format!("External session: {}", lease.workspace_label)),
+                status: Some("External session".to_owned()),
                 status_expires_at: Some(lease.expires_at),
                 current_task_id: None,
             });
