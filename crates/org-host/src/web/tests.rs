@@ -495,11 +495,11 @@ fn handoff_sends_exactly_the_transfer_end_then_the_listener() {
     let (transfer, child) = transfer_pair().unwrap();
     let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let port = listener.local_addr().unwrap().port();
+    let listener = super::PrimaryListenerFd::Tcp(listener);
     send_handoff(
         &mut host,
         &child,
         &listener,
-        None,
         None,
         Instant::now() + Duration::from_secs(5),
     )

@@ -195,7 +195,7 @@ fn task126_warm_permit_turns_stale_on_execution_config_revision_change_and_401_r
             expected_version: None,
             model_profile_id: prof_id,
             model_id: "claude-sonnet-4-6".into(),
-            tools_config: Vec::new(),
+            tools_config: Some(Vec::new()),
             permission_preset: Some("autonomous_sandboxed".into()),
             enabled: true,
             system_prompt_markdown: "Prompt v2".into(),

@@ -1,5 +1,6 @@
 //! Session spec, launch context, initial runtime state, and approval writable roots.
 
+use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -46,15 +47,28 @@ pub(crate) struct ModelChoice {
 /// connection (`TASK-333.75`). Deny masks (sandbox and policy) and the route's worktree and
 /// topology digest move whenever a peer is hired or adds a worktree, so they stay out; every
 /// launch applies the current masks anyway.
-pub(super) fn compute_launch_spec_hash(spec: &SessionSpec, connection_id: Option<&str>) -> String {
+pub(super) fn compute_launch_spec_hash(
+    spec: &SessionSpec,
+    connection_id: Option<&str>,
+    cwds: &BTreeMap<org_agent_runtime::McpServerName, PathBuf>,
+) -> Result<String, ApiError> {
     let mut own = spec.clone();
     own.sandbox.deny_read.clear();
     own.sandbox.deny_write.clear();
     own.policy.deny.clear();
-    match connection_id {
-        None => own.spec_hash(),
-        Some(conn) => format!("{}:conn={conn}", own.spec_hash()),
+    let mut hash = own.spec_hash();
+    if let Some(conn) = connection_id {
+        hash.push_str(":conn=");
+        hash.push_str(conn);
     }
+    if !cwds.is_empty() {
+        let paths = serde_json::to_vec(cwds).map_err(|_| {
+            ApiError::new(ErrorCode::InvalidRequest, "invalid MCP working directory")
+        })?;
+        hash.push_str(":mcp=");
+        hash.push_str(&crate::host_auth::hex_short_sha256(&paths));
+    }
+    Ok(hash)
 }
 
 pub(super) fn build_launch_context(
@@ -226,7 +240,9 @@ impl super::SessionManager {
         workspace_spec: SpecPath,
         attachments_root: &Path,
         preset_cfg: &PresetConfig,
-        sandbox_plan: &super::sandbox_runner::SandboxPlan,
+        sandbox_plan: &mut super::sandbox_runner::SandboxPlan,
+        task_ref: Option<&str>,
+        tmpdir: &Path,
     ) -> Result<(SessionSpec, String), ApiError> {
         let instructions = self.build_instructions(employee, home, workspace_real, preset_cfg)?;
         let mut read_only_dirs = self.collect_session_read_only_dirs(
@@ -247,7 +263,39 @@ impl super::SessionManager {
         )?;
         self.sandbox_runner
             .adapt_session_spec(sandbox_plan, &mut spec);
-        let spec_hash = compute_launch_spec_hash(&spec, connection_id);
+        if !super::mcp_tools::eligible(
+            adapter.id().as_str(),
+            preset_cfg.preset,
+            preset_cfg.sandbox.enabled,
+        ) {
+            let hash = compute_launch_spec_hash(&spec, connection_id, &BTreeMap::new())?;
+            return Ok((spec, hash));
+        }
+        let root =
+            super::mcp_tools::active_task_worktree(&self.office, employee.id.as_str(), task_ref)?;
+        sandbox_plan.bind_task_worktree(root.clone());
+        if adapter.id().as_str() == "codex" {
+            if let Some(path) = &root {
+                super::repo_skills::append_worktree_skills(&mut spec, path);
+            }
+        }
+        let cwds = if self.sandbox_runner.supports_mcp_confinement() {
+            super::mcp_tools::admit_servers(
+                &self.office,
+                employee.id.as_str(),
+                &mut spec,
+                root.as_deref(),
+                home,
+                tmpdir,
+            )?
+        } else {
+            BTreeMap::new()
+        };
+        let spec_hash = compute_launch_spec_hash(&spec, connection_id, &cwds)?;
+        if !cwds.is_empty() {
+            self.sandbox_runner
+                .confine_mcp_servers(&mut spec, &cwds, root.as_deref())?;
+        }
         Ok((spec, spec_hash))
     }
 
@@ -326,7 +374,7 @@ impl super::SessionManager {
         admitted: &mut AdmittedRoute,
         binary: PathBuf,
         workspace: &LaunchWorkspace,
-        sandbox_plan: SandboxPlan,
+        mut sandbox_plan: SandboxPlan,
         opts: &LaunchRouteOpts<'_>,
     ) -> Result<RuntimeInvocationPlan, ApiError> {
         let emp_id = employee.id.as_str();
@@ -363,7 +411,9 @@ impl super::SessionManager {
             workspace.workspace_spec.clone(),
             &dirs.attachments_root,
             &dirs.preset_cfg,
-            &sandbox_plan,
+            &mut sandbox_plan,
+            opts.task_ref,
+            &dirs.tmpdir,
         )?;
         let run_id = format!("run-{}", next_entropy_hex(10)?);
         let session_id = next_uuid_v4()?;

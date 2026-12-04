@@ -1,6 +1,6 @@
-//! The universal reviews slice (`review`: 9 verbs, `TASK-92.1`).
+//! The universal reviews slice (`review`: 10 verbs, `TASK-92.1`, `TASK-333.31`).
 //!
-//! Owns `review request|list|inspect|diff|route|finding|verdict|resubmit|close`, strictly
+//! Owns `review request|list|inspect|diff|route|finding|verdict|resubmit|close|merge`, strictly
 //! self-contained with zero cross-feature imports (`vsa_structure`).
 
 mod parse;
@@ -19,7 +19,7 @@ pub(crate) const DOMAIN: Domain = Domain {
     commands: org_command_catalogue::reviews::ALL,
     resources: &[(
         "review",
-        "requesting, listing, inspecting, diffing, routing, finding/replying on, submitting verdicts for, resubmitting, or closing universal reviews.",
+        "requesting, listing, inspecting, diffing, routing, finding/replying on, submitting verdicts for, resubmitting, closing, or merging universal reviews.",
     )],
     cues: &[write::CUES, read::CUES],
     dispatch,
@@ -43,6 +43,7 @@ fn dispatch(
         "verdict" => write::write_review_verdict(transport, request),
         "resubmit" => write::write_review_resubmit(transport, request),
         "close" => write::write_review_close(transport, request),
+        "merge" => write::write_review_merge(transport, request),
         _ => return None,
     })
 }

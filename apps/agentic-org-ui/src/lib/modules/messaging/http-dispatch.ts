@@ -5,6 +5,7 @@ import {
 	type GatewayRequestOptions
 } from '$lib/platform/http/gateway-errors';
 import { asRec, asStr, type Rec } from '$lib/platform/http/decode';
+import type { ConversationAccessFence } from './conversation-access-fence';
 import type {
 	ChatAccepted,
 	ChatCall,
@@ -30,9 +31,7 @@ import {
 } from './http-wire-attachments';
 
 export interface CacheState {
-	snapshotSeq: number;
-	listing: { seq: number; ids: Set<string> };
-	deniedThrough: Map<string, number>;
+	fence: ConversationAccessFence;
 	reactions: Map<string, { conversationId: string; values: Partial<Record<Reaction, string[]>> }>;
 	lastMessageByConv: Map<string, string>;
 	applied: Map<string, ChatAccepted>;

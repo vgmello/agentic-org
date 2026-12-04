@@ -148,6 +148,11 @@ pub(super) const MSG_REPLY_INPUT: &[Field] = &[
         "Reply priority (default: normal)",
     ),
     Field::optional(
+        "also_in_channel",
+        Type::Boolean,
+        "Mirror a thread reply into the main channel timeline (text replies only)",
+    ),
+    Field::optional(
         "answer",
         Type::String,
         "JSON array of structured question answers (or object) for a structured ask",
@@ -200,7 +205,13 @@ pub(super) const MSG_INBOX_INPUT: &[Field] = &[
     Field::optional("thread", Type::String, "Filter by thread root message ID"),
     Field::optional(
         "because",
-        Type::Enum(&["addressed", "mention", "thread_reply", "answer_candidate"]),
+        Type::Enum(&[
+            "addressed",
+            "mention",
+            "thread_reply",
+            "announcement",
+            "answer_candidate",
+        ]),
         "Filter by inbox delivery reason",
     ),
 ];
@@ -220,7 +231,13 @@ pub(super) const MSG_INBOX_ITEM_FIELDS: &[Field] = &[
     Field::required("state", Type::String, "Recipient triage state"),
     Field::required(
         "delivered_because",
-        Type::Enum(&["addressed", "mention", "thread_reply", "answer_candidate"]),
+        Type::Enum(&[
+            "addressed",
+            "mention",
+            "thread_reply",
+            "announcement",
+            "answer_candidate",
+        ]),
         "Why this item is in the caller's inbox",
     ),
     Field::required("local_seq", Type::Integer, "Local office sequence"),
@@ -447,4 +464,61 @@ pub(super) const MSG_WAIT_OUTPUT: &[Field] = &[
         Type::String,
         "Wind-down notice on required_pending",
     ),
+];
+
+pub(super) const MSG_WATCH_INPUT: &[Field] = &[
+    Field::optional(
+        "once",
+        Type::Boolean,
+        "Exit 0 after one coalesced burst of new messages (single JSON envelope)",
+    ),
+    Field::optional(
+        "coalesce_ms",
+        Type::Integer,
+        "Burst coalescing window in milliseconds (default 250, max 5000)",
+    ),
+    Field::optional(
+        "from",
+        Type::String,
+        "Only watch messages from this sender (@handle or employee UUIDv7)",
+    ),
+    Field::optional("urgent_only", Type::Boolean, "Only watch urgent messages"),
+    Field::optional(
+        "after_seq",
+        Type::Integer,
+        "Start watching strictly after this local_seq (skip older unread)",
+    ),
+];
+
+pub(super) const MSG_WATCH_ITEM_FIELDS: &[Field] = &[
+    Field::required("id", Type::String, "Message UUIDv7"),
+    Field::required("thread_id", Type::String, "Thread root ID"),
+    Field::optional("reply_to", Type::String, "Replied-to message ID"),
+    Field::required("from_member_id", Type::String, "Sender member ID"),
+    Field::required("from_display_name", Type::String, "Sender display name"),
+    Field::required("kind", Type::String, "Message kind"),
+    Field::required("priority", Type::String, "Message priority"),
+    Field::required("urgent", Type::Boolean, "Whether the message is urgent"),
+    Field::optional("subject", Type::String, "Optional subject"),
+    Field::required(
+        "body",
+        Type::String,
+        "Inline message body (truncated to at most 4096 UTF-8 bytes)",
+    ),
+    Field::required(
+        "body_bytes",
+        Type::Integer,
+        "Full message body size in UTF-8 bytes",
+    ),
+    Field::required(
+        "truncated",
+        Type::Boolean,
+        "True when body was truncated; read full text with `msg read --id <id>`",
+    ),
+    Field::required(
+        "local_seq",
+        Type::Integer,
+        "Local office sequence (pass to --after-seq to resume)",
+    ),
+    Field::required("created_at", Type::String, "RFC 3339 UTC timestamp"),
 ];

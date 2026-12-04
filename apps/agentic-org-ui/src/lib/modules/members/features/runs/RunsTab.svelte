@@ -7,6 +7,8 @@
 -->
 <script lang="ts">
 	import { resolve } from '$app/paths';
+	import { appSession } from '$lib/platform/auth/app-session.svelte';
+	import { canReadSessionLog } from '../session-log/access';
 	import Loaded from '$lib/components/Loaded.svelte';
 	import StatusPill from '$lib/components/StatusPill.svelte';
 	import { mobileButton } from '$lib/components/classes';
@@ -35,6 +37,9 @@
 	import { tabResource } from '../profile-tabs/reload.svelte';
 
 	const ctx = profileContext();
+	const canReadLog = $derived(
+		canReadSessionLog(appSession.state, ctx.organizationId, ctx.snapshot)
+	);
 	const runs = tabResource((o, m) => membersApi.runs(o, m));
 	let filter = $state<Outcome>('all');
 	const name = $derived(ctx.profile.name);
@@ -165,15 +170,15 @@
 									</ol>
 								</details>
 							{/if}
-							{#if t.hasLog}
+							{#if canReadLog && t.hasLog}
 								<a
 									href={resolve(logHref(t) as '/')}
 									class="inline-flex min-h-6 items-center rounded-sm text-sm/6 font-semibold text-link hover:text-brand-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus max-[639px]:min-h-11"
 									>Open session log<span class="sr-only">, run of {whenText(t.startedAt)}</span></a
 								>
-							{:else if isOpen(t)}
+							{:else if canReadLog && isOpen(t)}
 								<p class="text-xs/5 text-fg-muted">Session log appears when the turn writes one</p>
-							{:else}
+							{:else if canReadLog}
 								<p class="text-xs/5 text-fg-muted">No session log kept</p>
 							{/if}
 						</div>

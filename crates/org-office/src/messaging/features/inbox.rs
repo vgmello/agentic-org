@@ -103,6 +103,7 @@ pub fn list_chat_inbox(
             params.has_image,
             params.has_file,
         ),
+        exclude_plain_chat: params.exclude_plain_chat,
         cursor: params.cursor,
         limit: limit + 1,
     };

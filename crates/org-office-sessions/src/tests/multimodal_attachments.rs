@@ -659,7 +659,7 @@ fn hire_agent_on_profile(
             expected_version: None,
             model_profile_id: profile_id.into(),
             model_id: model_id.into(),
-            tools_config: Vec::new(),
+            tools_config: Some(Vec::new()),
             permission_preset: Some("safe_ask".into()),
             enabled: true,
             system_prompt_markdown: "Be helpful.".into(),

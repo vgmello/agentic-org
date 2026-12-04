@@ -55,7 +55,18 @@ impl DnsServer {
         answer_ip: Ipv4Addr,
     ) -> io::Result<Self> {
         let socket = UdpSocket::bind(addr)?;
+        Self::start_with_socket(socket, zone_domain, answer_ip)
+    }
+
+    /// Starts the RFC 1035 UDP responder using an already-bound (e.g. PID 1 socket-activated)
+    /// [`UdpSocket`], avoiding packet drops across router restarts (ADR-0047).
+    pub fn start_with_socket(
+        socket: UdpSocket,
+        zone_domain: String,
+        answer_ip: Ipv4Addr,
+    ) -> io::Result<Self> {
         let bound_addr = socket.local_addr()?;
+        socket.set_nonblocking(false)?;
         socket.set_read_timeout(Some(POLL_TIMEOUT))?;
         let stop = Arc::new(AtomicBool::new(false));
         let thread_stop = Arc::clone(&stop);

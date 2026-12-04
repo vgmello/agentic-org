@@ -304,6 +304,15 @@ impl ListenOrigin {
                 return Err(OriginError::NotBoundLiteral);
             }
         }
+        if mode == ListenMode::LocalRouterUnix {
+            if address != IpAddr::V4(super::ListenConfig::LOCAL_DOMAIN_IP) {
+                return Err(OriginError::LoopbackAddress);
+            }
+            if !matches!(&self.host, OriginHost::Domain(d) if super::is_valid_local_domain_host(d))
+            {
+                return Err(OriginError::InvalidHost);
+            }
+        }
         Ok(())
     }
 

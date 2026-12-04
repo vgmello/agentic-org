@@ -270,7 +270,7 @@ fn proposal(name: &str, handle: &str, profile_id: &str) -> HireProposalWire {
         model_profile_id: Some(profile_id.into()),
         model_id: Some("claude-sonnet-4-6".into()),
         permission_preset: Some("workspace_edits".into()),
-        tools_config: vec!["read".into(), "edit".into()],
+        tools_config: vec![],
         system_prompt_markdown: Some("Be concise and accurate.".into()),
         ..HireProposalWire::default()
     }

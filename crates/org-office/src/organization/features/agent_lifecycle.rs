@@ -470,7 +470,7 @@ pub struct UpsertAgentExecution {
     pub expected_revision: Option<u64>,
     pub model_profile_id: Id,
     pub model_id: String,
-    pub tools_config: Vec<String>,
+    pub tools_config: Option<Vec<org_proto::hiring::ExecutionTool>>,
     /// `None` keeps the current preset; a first set defaults to `safe_ask`.
     pub permission_preset: Option<PermissionPreset>,
     /// Left out of the operation fingerprint when `None`, so a retry from before `TASK-181`
@@ -529,6 +529,14 @@ impl Feature for UpsertAgentExecution {
             );
         }
         let existing = view.agent_execution(&self.employee_id)?;
+        let prior_tools = existing
+            .as_ref()
+            .map(|prior| prior.tools_config.as_slice())
+            .unwrap_or_default();
+        let tools = self.tools_config.as_deref().unwrap_or(prior_tools);
+        if tools != prior_tools && !is_owner(owner, &admitted.actor) {
+            return invalid(NOT_AUTHORIZED);
+        }
         let meta = match (&existing, self.expected_revision) {
             (Some(prior), Some(expected)) => {
                 check_revision(prior.meta.revision, expected)?;
@@ -547,7 +555,7 @@ impl Feature for UpsertAgentExecution {
             employee_id: self.employee_id.clone(),
             model_profile_id: self.model_profile_id.clone(),
             model_id: self.model_id.clone(),
-            tools_config: self.tools_config.clone(),
+            tools_config: tools.to_vec(),
             permission_preset: self
                 .permission_preset
                 .or(existing.as_ref().map(|prior| prior.permission_preset))

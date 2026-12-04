@@ -1,0 +1,865 @@
+{
+  "version": 1,
+  "values": [
+    {
+      "schema": "ParRequest",
+      "value": {
+        "hq_endpoint_id": "1111111111111111111111111111111111111111111111111111111111111111",
+        "redirect_uri": "http://localhost:8080/cloud-link/callback",
+        "code_challenge": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "state": "callback-state",
+        "nonce": "par-nonce"
+      },
+      "valid": true
+    },
+    {
+      "schema": "ParRequest",
+      "value": {
+        "hq_endpoint_id": "1111111111111111111111111111111111111111111111111111111111111111",
+        "redirect_uri": "http://localhost:8080/cloud-link/callback",
+        "code_challenge": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "state": "callback-state",
+        "nonce": "par-nonce",
+        "hq_display_name": "HQ – East"
+      },
+      "valid": true
+    },
+    {
+      "schema": "ParResponse",
+      "value": {
+        "request_uri": "urn:example:request",
+        "expires_in": 300,
+        "grant_id": "AAAAAAAAAAAAAAAAAAAAAA"
+      },
+      "valid": true
+    },
+    {
+      "schema": "AuthorizeQuery",
+      "value": {
+        "request_uri": "urn:example:request"
+      },
+      "valid": true
+    },
+    {
+      "schema": "CallbackQuery",
+      "value": {
+        "code": "example-auth-code",
+        "state": "callback-state"
+      },
+      "valid": true
+    },
+    {
+      "schema": "TokenRequest",
+      "value": {
+        "code": "example-auth-code",
+        "code_verifier": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+      },
+      "valid": true
+    },
+    {
+      "schema": "LinkCompleted",
+      "value": {
+        "account_id": "02af00e4-06d2-4a40-9a11-6f3a864d8aa3",
+        "email": "user@example.test",
+        "limits": {
+          "linked_hqs": 3,
+          "office_endpoints": 25,
+          "enrollment_endpoints": 10,
+          "registrations_per_day": 50
+        }
+      },
+      "valid": true
+    },
+    {
+      "schema": "RelinkPending",
+      "value": {
+        "status": "relink_pending",
+        "hold_until": 1800000000
+      },
+      "valid": true
+    },
+    {
+      "schema": "DeviceStartRequest",
+      "value": {
+        "hq_endpoint_id": "1111111111111111111111111111111111111111111111111111111111111111"
+      },
+      "valid": true
+    },
+    {
+      "schema": "DevicePollRequest",
+      "value": {
+        "device_code": "sample-device-code"
+      },
+      "valid": true
+    },
+    {
+      "schema": "DeviceStartResponse",
+      "value": {
+        "device_code": "sample-device-code",
+        "user_code": "TEST-CODE",
+        "verification_uri": "https://accounts.example.test/device",
+        "verification_uri_complete": "https://accounts.example.test/device?user_code=TEST-CODE",
+        "expires_in": 900,
+        "interval": 5,
+        "grant_id": "AAAAAAAAAAAAAAAAAAAAAA"
+      },
+      "valid": true
+    },
+    {
+      "schema": "HqStatus",
+      "value": {
+        "status": "linked",
+        "account_id": "02af00e4-06d2-4a40-9a11-6f3a864d8aa3",
+        "email": "user@example.test",
+        "limits": {
+          "linked_hqs": 3,
+          "office_endpoints": 25,
+          "enrollment_endpoints": 10,
+          "registrations_per_day": 50
+        },
+        "linked_at": 1800000000,
+        "tier": "free",
+        "counts": {
+          "linked_hqs": 1,
+          "office_endpoints": 2,
+          "enrollment_endpoints": 0,
+          "registrations_per_day": 2
+        },
+        "relay_urls": [
+          "https://relay.example.test"
+        ],
+        "relay_status": "eligible",
+        "previous_hq": {
+          "endpoint_id": "2222222222222222222222222222222222222222222222222222222222222222",
+          "overlap_expires_at": 1800000000
+        },
+        "last_rotation": {
+          "from_endpoint_id": "2222222222222222222222222222222222222222222222222222222222222222"
+        },
+        "last_link_attempt": {
+          "grant_id": "AAAAAAAAAAAAAAAAAAAAAA",
+          "status": "linked"
+        }
+      },
+      "valid": true
+    },
+    {
+      "schema": "HqStatus",
+      "value": {
+        "status": "linked",
+        "account_id": "02af00e4-06d2-4a40-9a11-6f3a864d8aa3",
+        "email": "user@example.test",
+        "limits": {
+          "linked_hqs": 3,
+          "office_endpoints": 25,
+          "enrollment_endpoints": 10,
+          "registrations_per_day": 50
+        },
+        "linked_at": 1800000000,
+        "tier": "free",
+        "counts": {
+          "linked_hqs": 1,
+          "office_endpoints": 2,
+          "enrollment_endpoints": 0,
+          "registrations_per_day": 2
+        },
+        "relay_urls": [],
+        "relay_status": "endpoint_blocked",
+        "last_rotation": {
+          "from_endpoint_id": "2222222222222222222222222222222222222222222222222222222222222222"
+        }
+      },
+      "valid": true
+    },
+    {
+      "schema": "HqStatus",
+      "value": {
+        "status": "linked",
+        "account_id": "02af00e4-06d2-4a40-9a11-6f3a864d8aa3",
+        "email": "user@example.test",
+        "limits": {
+          "linked_hqs": 3,
+          "office_endpoints": 25,
+          "enrollment_endpoints": 10,
+          "registrations_per_day": 50
+        },
+        "linked_at": 1800000000,
+        "tier": "free",
+        "counts": {
+          "linked_hqs": 1,
+          "office_endpoints": 2,
+          "enrollment_endpoints": 0,
+          "registrations_per_day": 2
+        },
+        "relay_urls": [],
+        "relay_status": "account_disabled"
+      },
+      "valid": true
+    },
+    {
+      "schema": "HqStatus",
+      "value": {
+        "status": "unlinked",
+        "reason": "link_removed",
+        "last_link_attempt": {
+          "grant_id": "AAAAAAAAAAAAAAAAAAAAAA",
+          "status": "relink_pending",
+          "hold_until": 1800000000
+        }
+      },
+      "valid": true
+    },
+    {
+      "schema": "HqStatus",
+      "value": {
+        "status": "unlinked",
+        "reason": "link_removed",
+        "last_link_attempt": {
+          "grant_id": "AAAAAAAAAAAAAAAAAAAAAA",
+          "status": "transferred",
+          "resolved_at": 1800000000
+        }
+      },
+      "valid": true
+    },
+    {
+      "schema": "HqStatus",
+      "value": {
+        "status": "unlinked",
+        "reason": "link_removed",
+        "last_link_attempt": {
+          "grant_id": "AAAAAAAAAAAAAAAAAAAAAA",
+          "status": "cancelled",
+          "resolved_at": 1800000000
+        }
+      },
+      "valid": true
+    },
+    {
+      "schema": "HqStatus",
+      "value": {
+        "status": "unlinked",
+        "reason": "link_removed",
+        "last_link_attempt": {
+          "grant_id": "AAAAAAAAAAAAAAAAAAAAAA",
+          "status": "limit_reached",
+          "resolved_at": 1800000000
+        }
+      },
+      "valid": true
+    },
+    {
+      "schema": "RotateRequest",
+      "value": {
+        "new_hq_endpoint_id": "1111111111111111111111111111111111111111111111111111111111111111"
+      },
+      "valid": true
+    },
+    {
+      "schema": "RotateResponse",
+      "value": {
+        "hq_endpoint_id": "1111111111111111111111111111111111111111111111111111111111111111",
+        "previous_hq_endpoint_id": "2222222222222222222222222222222222222222222222222222222222222222",
+        "overlap_expires_at": 9007199254740
+      },
+      "valid": true
+    },
+    {
+      "schema": "EndpointPath",
+      "value": {
+        "endpoint_id": "1111111111111111111111111111111111111111111111111111111111111111"
+      },
+      "valid": true
+    },
+    {
+      "schema": "RegisterEndpoint",
+      "value": {
+        "kind": "office",
+        "state": "pending",
+        "expires_at": 1800000000,
+        "registration_proof": {
+          "hq_endpoint_id": "1111111111111111111111111111111111111111111111111111111111111111",
+          "signature": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+        }
+      },
+      "valid": true
+    },
+    {
+      "schema": "RegisterEndpoint",
+      "value": {
+        "kind": "office",
+        "state": "active"
+      },
+      "valid": true
+    },
+    {
+      "schema": "RegisterEndpoint",
+      "value": {
+        "kind": "enrollment",
+        "state": "active",
+        "expires_at": 1800000000
+      },
+      "valid": true
+    },
+    {
+      "schema": "RegisterEndpoint",
+      "value": {
+        "kind": "enrollment",
+        "state": "pending",
+        "expires_at": 1800000000
+      },
+      "valid": true
+    },
+    {
+      "schema": "Error",
+      "value": {
+        "code": "limit_reached",
+        "message": "Example rejection.",
+        "server_time": 1800000000,
+        "limit": "registrations_per_day"
+      },
+      "valid": true
+    },
+    {
+      "schema": "Error",
+      "value": {
+        "code": "rate_limited",
+        "message": "Example rejection.",
+        "server_time": 1800000000,
+        "retry_after": 5
+      },
+      "valid": true
+    },
+    {
+      "schema": "Error",
+      "value": {
+        "code": "later_defined_error",
+        "message": "Example rejection.",
+        "server_time": 1800000000
+      },
+      "valid": true
+    },
+    {
+      "schema": "ParRequest",
+      "value": {
+        "hq_endpoint_id": "ABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABAB",
+        "redirect_uri": "http://localhost:8080/cloud-link/callback",
+        "code_challenge": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "state": "callback-state",
+        "nonce": "par-nonce"
+      },
+      "valid": false
+    },
+    {
+      "schema": "ParRequest",
+      "value": {
+        "hq_endpoint_id": "1111111111111111111111111111111111111111111111111111111111111111",
+        "redirect_uri": "https://user@example.test/cloud-link/callback",
+        "code_challenge": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "state": "callback-state",
+        "nonce": "par-nonce"
+      },
+      "valid": false
+    },
+    {
+      "schema": "ParRequest",
+      "value": {
+        "hq_endpoint_id": "1111111111111111111111111111111111111111111111111111111111111111",
+        "redirect_uri": "https://example.test/cloud-link/callback?override=1",
+        "code_challenge": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "state": "callback-state",
+        "nonce": "par-nonce"
+      },
+      "valid": false
+    },
+    {
+      "schema": "ParRequest",
+      "value": {
+        "hq_endpoint_id": "1111111111111111111111111111111111111111111111111111111111111111",
+        "redirect_uri": "http://localhost:8080/cloud-link/callback",
+        "code_challenge": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "state": "callback-state",
+        "nonce": "par-nonce",
+        "hq_display_name": null
+      },
+      "valid": false
+    },
+    {
+      "schema": "ParRequest",
+      "value": {
+        "hq_endpoint_id": "1111111111111111111111111111111111111111111111111111111111111111",
+        "redirect_uri": "http://localhost:8080/cloud-link/callback",
+        "code_challenge": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAB",
+        "state": "callback-state",
+        "nonce": "par-nonce"
+      },
+      "valid": false
+    },
+    {
+      "schema": "ParResponse",
+      "value": {
+        "request_uri": "sample",
+        "expires_in": 301,
+        "grant_id": "AAAAAAAAAAAAAAAAAAAAAA"
+      },
+      "valid": false
+    },
+    {
+      "schema": "ParResponse",
+      "value": {
+        "request_uri": "sample",
+        "expires_in": 300,
+        "grant_id": "AAAAAAAAAAAAAAAAAAAAAB"
+      },
+      "valid": false
+    },
+    {
+      "schema": "TokenRequest",
+      "value": {
+        "code": "example-auth-code",
+        "code_verifier": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n"
+      },
+      "valid": false
+    },
+    {
+      "schema": "TokenRequest",
+      "value": {
+        "code": "example-auth-code",
+        "code_verifier": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "redirect_uri": "https://example.test/cloud-link/callback"
+      },
+      "valid": false
+    },
+    {
+      "schema": "DeviceStartResponse",
+      "value": {
+        "device_code": "x",
+        "user_code": "y",
+        "verification_uri": "https://user@example.test/v",
+        "verification_uri_complete": "https://example.test/v",
+        "expires_in": 30,
+        "interval": 1,
+        "grant_id": "AAAAAAAAAAAAAAAAAAAAAA"
+      },
+      "valid": false
+    },
+    {
+      "schema": "EndpointPath",
+      "value": {
+        "endpoint_id": "1111111111111111111111111111111111111111111111111111111111111111\n"
+      },
+      "valid": false
+    },
+    {
+      "schema": "RegisterEndpoint",
+      "value": {
+        "kind": "office",
+        "state": "active",
+        "expires_at": 1800000000
+      },
+      "valid": false
+    },
+    {
+      "schema": "RegisterEndpoint",
+      "value": {
+        "kind": "enrollment",
+        "state": "active"
+      },
+      "valid": false
+    },
+    {
+      "schema": "RegisterEndpoint",
+      "value": {
+        "kind": "hq_previous",
+        "state": "active"
+      },
+      "valid": false
+    },
+    {
+      "schema": "RegisterEndpoint",
+      "value": {
+        "kind": "office",
+        "state": "pending",
+        "expires_at": 1800000000,
+        "registration_proof": {
+          "hq_endpoint_id": "1111111111111111111111111111111111111111111111111111111111111111",
+          "signature": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAB"
+        }
+      },
+      "valid": false
+    },
+    {
+      "schema": "RegisterEndpoint",
+      "value": {
+        "kind": "office",
+        "state": "pending",
+        "expires_at": 1800000000.5,
+        "registration_proof": {
+          "hq_endpoint_id": "1111111111111111111111111111111111111111111111111111111111111111",
+          "signature": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+        }
+      },
+      "valid": false
+    },
+    {
+      "schema": "HqStatus",
+      "value": {
+        "status": "linked",
+        "account_id": "02af00e4-06d2-4a40-9a11-6f3a864d8aa3",
+        "email": "user@example.test",
+        "limits": {
+          "linked_hqs": 3,
+          "office_endpoints": 25,
+          "enrollment_endpoints": 10,
+          "registrations_per_day": 50
+        },
+        "linked_at": 1800000000,
+        "tier": "free",
+        "counts": {
+          "linked_hqs": 1,
+          "office_endpoints": 2,
+          "enrollment_endpoints": 0,
+          "registrations_per_day": 2
+        },
+        "relay_urls": [
+          "https://relay.example.test"
+        ],
+        "relay_status": "account_disabled"
+      },
+      "valid": false
+    },
+    {
+      "schema": "HqStatus",
+      "value": {
+        "status": "unlinked",
+        "reason": "link_removed",
+        "account_id": "02af00e4-06d2-4a40-9a11-6f3a864d8aa3"
+      },
+      "valid": false
+    },
+    {
+      "schema": "HqStatus",
+      "value": {
+        "status": "linked",
+        "account_id": "02af00e4-06d2-4a40-9a11-6f3a864d8aa3",
+        "email": "user@example.test",
+        "limits": {
+          "linked_hqs": 3,
+          "office_endpoints": 25,
+          "enrollment_endpoints": 10,
+          "registrations_per_day": 50
+        },
+        "linked_at": 1800000000,
+        "tier": "free",
+        "counts": {
+          "linked_hqs": 1,
+          "office_endpoints": 2,
+          "enrollment_endpoints": 0,
+          "registrations_per_day": 2
+        },
+        "relay_urls": [
+          "https://relay.example.test"
+        ],
+        "relay_status": "eligible",
+        "previous_hq": null
+      },
+      "valid": false
+    },
+    {
+      "schema": "HqStatus",
+      "value": {
+        "status": "linked",
+        "account_id": "02af00e4-06d2-4a40-9a11-6f3a864d8aa3",
+        "email": "user@example.test",
+        "limits": {
+          "linked_hqs": 3,
+          "office_endpoints": 25,
+          "enrollment_endpoints": 10,
+          "registrations_per_day": 50
+        },
+        "linked_at": 1800000000,
+        "tier": "free",
+        "counts": {
+          "linked_hqs": 1,
+          "office_endpoints": 2,
+          "enrollment_endpoints": 0,
+          "registrations_per_day": 2
+        },
+        "relay_urls": [
+          "https://relay.example.test"
+        ],
+        "relay_status": "eligible",
+        "last_link_attempt": {
+          "grant_id": "AAAAAAAAAAAAAAAAAAAAAA",
+          "status": "linked",
+          "account_id": "02af00e4-06d2-4a40-9a11-6f3a864d8aa3"
+        }
+      },
+      "valid": false
+    },
+    {
+      "schema": "RotateResponse",
+      "value": {
+        "hq_endpoint_id": "1111111111111111111111111111111111111111111111111111111111111111",
+        "previous_hq_endpoint_id": "2222222222222222222222222222222222222222222222222222222222222222",
+        "overlap_expires_at": 9007199254741
+      },
+      "valid": false
+    },
+    {
+      "schema": "Error",
+      "value": {
+        "code": "limit_reached",
+        "message": "Example rejection.",
+        "server_time": 1800000000
+      },
+      "valid": false
+    },
+    {
+      "schema": "Error",
+      "value": {
+        "code": "rate_limited",
+        "message": "Example rejection.",
+        "server_time": 1800000000
+      },
+      "valid": false
+    },
+    {
+      "schema": "Error",
+      "value": {
+        "code": "invalid_grant",
+        "message": "Example rejection.",
+        "server_time": 1800000000,
+        "limit": "linked_hqs"
+      },
+      "valid": false
+    },
+    {
+      "schema": "Error",
+      "value": {
+        "code": "rate_limited",
+        "message": "Example rejection.",
+        "server_time": 1800000000,
+        "retry_after": 9007199254740992
+      },
+      "valid": false
+    },
+    {
+      "schema": "HqStatus",
+      "value": {
+        "status": "unlinked",
+        "reason": "link_removed",
+        "last_rotation": {
+          "from_endpoint_id": "abababababababababababababababababababababababababababababababab"
+        }
+      },
+      "valid": true
+    },
+    {
+      "schema": "RotateRequest",
+      "value": [
+        "abababababababababababababababababababababababababababababababab"
+      ],
+      "valid": false
+    },
+    {
+      "schema": "DevicePollRequest",
+      "value": [
+        "example"
+      ],
+      "valid": false
+    },
+    {
+      "schema": "Error",
+      "value": [
+        "invalid_grant",
+        "failure",
+        1800000000
+      ],
+      "valid": false
+    },
+    {
+      "schema": "HqStatus",
+      "value": {
+        "status": "linked",
+        "account_id": "02af00e4-06d2-4a40-9a11-6f3a864d8aa3",
+        "email": "user@example.test",
+        "limits": [
+          3,
+          25,
+          10,
+          50
+        ],
+        "linked_at": 1800000000,
+        "tier": "free",
+        "counts": {
+          "linked_hqs": 1,
+          "office_endpoints": 2,
+          "enrollment_endpoints": 0,
+          "registrations_per_day": 2
+        },
+        "relay_urls": [
+          "https://relay.example.test"
+        ],
+        "relay_status": "eligible",
+        "previous_hq": {
+          "endpoint_id": "2222222222222222222222222222222222222222222222222222222222222222",
+          "overlap_expires_at": 1800000000
+        },
+        "last_rotation": {
+          "from_endpoint_id": "2222222222222222222222222222222222222222222222222222222222222222"
+        },
+        "last_link_attempt": {
+          "grant_id": "AAAAAAAAAAAAAAAAAAAAAA",
+          "status": "linked"
+        }
+      },
+      "valid": false
+    },
+    {
+      "schema": "RegisterEndpoint",
+      "value": {
+        "kind": "office",
+        "state": "pending",
+        "expires_at": 1800000000,
+        "registration_proof": [
+          "1111111111111111111111111111111111111111111111111111111111111111",
+          "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "schema": "RegisterEndpoint",
+      "value": {
+        "kind": {
+          "office": null
+        },
+        "state": "active"
+      },
+      "valid": false
+    },
+    {
+      "schema": "RegisterEndpoint",
+      "value": {
+        "kind": "office",
+        "state": {
+          "active": null
+        }
+      },
+      "valid": false
+    },
+    {
+      "schema": "HqStatus",
+      "value": {
+        "status": "unlinked",
+        "reason": {
+          "not_linked": null
+        }
+      },
+      "valid": false
+    },
+    {
+      "schema": "HqStatus",
+      "value": [
+        "unlinked",
+        "not_linked"
+      ],
+      "valid": false
+    },
+    {
+      "schema": "HqStatus",
+      "value": [
+        "unlinked",
+        {
+          "reason": "not_linked"
+        }
+      ],
+      "valid": false
+    },
+    {
+      "schema": "HqStatus",
+      "value": {
+        "status": "unlinked",
+        "reason": "not_linked",
+        "last_link_attempt": [
+          "linked",
+          "AAAAAAAAAAAAAAAAAAAAAA"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "schema": "RelinkPending",
+      "value": {
+        "status": {
+          "relink_pending": null
+        },
+        "hold_until": 1800000000
+      },
+      "valid": false
+    },
+    {
+      "schema": "Error",
+      "value": {
+        "code": "limit_reached",
+        "message": "Limit reached",
+        "server_time": 1800000000,
+        "limit": {
+          "linked_hqs": null
+        }
+      },
+      "valid": false
+    }
+  ],
+  "reject_raw": [
+    {
+      "schema": "RotateRequest",
+      "json": "{\"new_hq_endpoint_id\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"new_hq_endpoint_id\":\"2222222222222222222222222222222222222222222222222222222222222222\"}"
+    },
+    {
+      "schema": "RotateResponse",
+      "json": "{\"hq_endpoint_id\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"previous_hq_endpoint_id\":\"2222222222222222222222222222222222222222222222222222222222222222\",\"overlap_expires_at\":1.0}"
+    },
+    {
+      "schema": "RotateResponse",
+      "json": "{\"hq_endpoint_id\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"previous_hq_endpoint_id\":\"2222222222222222222222222222222222222222222222222222222222222222\",\"overlap_expires_at\":1e0}"
+    },
+    {
+      "schema": "RotateResponse",
+      "json": "{\"hq_endpoint_id\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"previous_hq_endpoint_id\":\"2222222222222222222222222222222222222222222222222222222222222222\",\"overlap_expires_at\":-0}"
+    },
+    {
+      "schema": "HqStatus",
+      "json": "{\"status\":\"unlinked\",\"reason\":\"not_linked\",\"reason\":\"link_removed\"}"
+    },
+    {
+      "schema": "HqStatus",
+      "json": "{\"status\":\"unlinked\",\"status\":\"unlinked\",\"reason\":\"not_linked\"}"
+    },
+    {
+      "schema": "HqStatus",
+      "json": "{\"status\":\"linked\",\"account_id\":\"02af00e4-06d2-4a40-9a11-6f3a864d8aa3\",\"email\":\"user@example.test\",\"linked_at\":1e0,\"tier\":\"free\",\"limits\":{\"linked_hqs\":3,\"office_endpoints\":25,\"enrollment_endpoints\":10,\"registrations_per_day\":50},\"counts\":{\"linked_hqs\":3,\"office_endpoints\":25,\"enrollment_endpoints\":10,\"registrations_per_day\":50},\"relay_urls\":[],\"relay_status\":\"eligible\"}"
+    },
+    {
+      "schema": "AuthorizeQuery",
+      "json": "{\"request_uri\":\"value\",\"request_ur\\u0069\":\"other\"}"
+    },
+    {
+      "schema": "AuthorizeQuery",
+      "json": "{\"request_uri\":\"\\ud800\"}"
+    },
+    {
+      "schema": "AuthorizeQuery",
+      "json": "{\"request_uri\":\"\\udc00\"}"
+    },
+    {
+      "schema": "AuthorizeQuery",
+      "json": "﻿{\"request_uri\":\"value\"}"
+    },
+    {
+      "schema": "AuthorizeQuery",
+      "hex": "7b22726571756573745f757269223a22ff227d"
+    }
+  ]
+}

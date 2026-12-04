@@ -5,14 +5,15 @@ use std::net::IpAddr;
 use http_body_util::Full;
 use hyper::body::Bytes;
 use hyper::header::{
-    HeaderMap, HeaderValue, ACCEPT, CACHE_CONTROL, CONTENT_LENGTH, CONTENT_TYPE, ETAG, HOST,
-    IF_NONE_MATCH, STRICT_TRANSPORT_SECURITY,
+    HeaderMap, HeaderValue, ACCEPT, CACHE_CONTROL, CONTENT_ENCODING, CONTENT_LENGTH, CONTENT_TYPE,
+    ETAG, HOST, IF_NONE_MATCH, STRICT_TRANSPORT_SECURITY,
 };
 use hyper::http::uri::Authority;
 use hyper::{Method, Request, Response, StatusCode};
 use org_host_control::listen::ListenOrigin;
 
-use crate::assets::{is_html, is_json, BuildFiles};
+use crate::assets::{is_html, is_json, mime_type, BuildFiles};
+use crate::compression::{accepts_gzip, append_vary_accept_encoding};
 use crate::csp;
 use crate::origin::{authority, is_https};
 use crate::path::RequestPath;
@@ -97,7 +98,13 @@ impl StaticUi {
         request: &HeaderMap,
         head: bool,
     ) -> Response<Full<Bytes>> {
-        let tag = self.files.etag(key);
+        let gzip = self.files.gzip(key);
+        let use_gzip = gzip.is_some() && accepts_gzip(request);
+        let (payload, tag) = if let Some(compressed) = gzip.filter(|_| use_gzip) {
+            (compressed, self.files.gzip_etag(key))
+        } else {
+            (bytes, self.files.etag(key))
+        };
         let status = if tag.is_some_and(|tag| matches_etag(request, tag)) {
             StatusCode::NOT_MODIFIED
         } else {
@@ -105,7 +112,7 @@ impl StaticUi {
         };
         let mut response = response(
             status,
-            bytes.clone(),
+            payload.clone(),
             head,
             mime_type(key),
             cache_policy(key),
@@ -119,6 +126,12 @@ impl StaticUi {
         );
         if let Some(tag) = tag {
             headers.insert(ETAG, tag.clone());
+        }
+        if gzip.is_some() {
+            append_vary_accept_encoding(headers);
+            if use_gzip {
+                headers.insert(CONTENT_ENCODING, HeaderValue::from_static("gzip"));
+            }
         }
         response
     }
@@ -277,28 +290,6 @@ fn immutable_chunk(key: &str) -> bool {
         && hash
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
-}
-
-fn mime_type(key: &str) -> &'static str {
-    let extension = key
-        .rsplit_once('.')
-        .map(|(_, extension)| extension.to_ascii_lowercase());
-    match extension.as_deref() {
-        Some("html" | "htm") => "text/html; charset=utf-8",
-        Some("css") => "text/css; charset=utf-8",
-        Some("js" | "mjs") => "text/javascript; charset=utf-8",
-        Some("json" | "map") => "application/json; charset=utf-8",
-        Some("svg") => "image/svg+xml",
-        Some("ico") => "image/x-icon",
-        Some("png") => "image/png",
-        Some("jpg" | "jpeg") => "image/jpeg",
-        Some("webp") => "image/webp",
-        Some("woff") => "font/woff",
-        Some("woff2") => "font/woff2",
-        Some("txt") => "text/plain; charset=utf-8",
-        Some("webmanifest") => "application/manifest+json; charset=utf-8",
-        _ => "application/octet-stream",
-    }
 }
 
 #[cfg(test)]

@@ -1,0 +1,898 @@
+{
+  "version": 1,
+  "description": "Shared behavioral scenarios. Setup and internal actions describe test harness state; request actions select a public operation in routes.json. body_matches specifies fields the response must contain; other schema constraints also apply.",
+  "cases": [
+    {
+      "name": "single_use_popup_grant_race",
+      "setup": [
+        "Current unretired key A",
+        "One valid approved PAR and its unused authorization code for A",
+        "Two valid HTTP requests with different signature nonces and the same code and verifier"
+      ],
+      "steps": [
+        {
+          "action": "deliver_concurrently",
+          "operation": "token",
+          "expect_responses": [
+            {
+              "status": 200
+            },
+            {
+              "status": 400,
+              "code": "invalid_grant"
+            }
+          ],
+          "order": "either",
+          "expect_state": "Exactly one grant consumption, one link result for the grant ID and one active link."
+        }
+      ]
+    },
+    {
+      "name": "grant_result_after_unlink",
+      "setup": [
+        "A successfully redeemed grant G and its 200 acknowledgement was lost",
+        "The account then unlinked A"
+      ],
+      "steps": [
+        {
+          "action": "request_as_current_key",
+          "operation": "status",
+          "status": 200,
+          "body_matches": {
+            "status": "unlinked",
+            "reason": "link_removed",
+            "last_link_attempt": {
+              "grant_id": "$G",
+              "status": "linked"
+            }
+          },
+          "expect_client_result": "No active link. G confirms the earlier grant result only."
+        }
+      ]
+    },
+    {
+      "name": "retired_device_poll",
+      "setup": [
+        "A obtained an approved device grant",
+        "A-to-B rotation committed before the poll"
+      ],
+      "steps": [
+        {
+          "action": "request_from_retired_key",
+          "operation": "device_poll",
+          "status": 409,
+          "code": "key_rotated_away",
+          "expect_state": "Approved grant did not create a link or admission as A."
+        }
+      ]
+    },
+    {
+      "name": "recover_rotation_after_unlink",
+      "setup": [
+        "Rotation A to B committed but the acknowledgement was lost",
+        "The same current link was then unlinked before the HQ read status"
+      ],
+      "steps": [
+        {
+          "action": "request_as_candidate_key_B",
+          "operation": "status",
+          "status": 200,
+          "body_matches": {
+            "status": "unlinked",
+            "reason": "link_removed",
+            "last_rotation": {
+              "from_endpoint_id": "$A"
+            }
+          },
+          "expect_client_result": "Retain B for future relinking and report no active link."
+        },
+        {
+          "action": "request_as_old_key_A",
+          "operation": "status",
+          "status": 403,
+          "code": "key_rotated_away"
+        }
+      ]
+    },
+    {
+      "name": "rotation_never_reuses_a_link_history_key",
+      "setup": [
+        "A is the current key of an active link with no outstanding rotation",
+        "B is retired in A's history; C belongs to a different unlinked history; D is currently linked elsewhere"
+      ],
+      "steps": [
+        {
+          "action": "rotate_A_to_retired_same_history_B",
+          "operation": "rotate",
+          "status": 409,
+          "code": "key_in_use"
+        },
+        {
+          "action": "rotate_A_to_unlinked_other_history_C",
+          "operation": "rotate",
+          "status": 409,
+          "code": "key_in_use"
+        },
+        {
+          "action": "rotate_A_to_already_linked_D",
+          "operation": "rotate",
+          "status": 409,
+          "code": "key_in_use",
+          "expect_state": "All histories and admissions are unchanged."
+        },
+        {
+          "action": "start_popup_as_retired_B",
+          "operation": "par",
+          "status": 409,
+          "code": "key_rotated_away"
+        },
+        {
+          "action": "start_device_as_retired_B",
+          "operation": "device_start",
+          "status": 409,
+          "code": "key_rotated_away",
+          "expect_state": "No link or admission for B."
+        }
+      ]
+    },
+    {
+      "name": "revert_after_early_overlap_removal_and_unlink",
+      "setup": [
+        "A-to-B rotation committed, account revert window remains live",
+        "The old account still owns any post-unlink hold control"
+      ],
+      "steps": [
+        {
+          "action": "request_as_B_with_active_overlap",
+          "operation": "status",
+          "status": 200,
+          "body_matches": {
+            "status": "linked",
+            "previous_hq": {
+              "endpoint_id": "$A"
+            },
+            "last_rotation": {
+              "from_endpoint_id": "$A"
+            }
+          }
+        },
+        {
+          "action": "put_previous_admission_as_B",
+          "operation": "register_endpoint",
+          "status": 409,
+          "code": "rotation_managed"
+        },
+        {
+          "action": "remove_previous_admission_as_B",
+          "operation": "deregister_endpoint",
+          "status": 204
+        },
+        {
+          "action": "request_as_B_after_overlap_removal",
+          "operation": "status",
+          "status": 200,
+          "body_matches": {
+            "status": "linked",
+            "last_rotation": {
+              "from_endpoint_id": "$A"
+            }
+          },
+          "expect_state": "Response omits previous_hq; the account revert right remains live."
+        },
+        {
+          "action": "request_as_B",
+          "operation": "unlink",
+          "status": 204
+        },
+        {
+          "action": "approved_relink_grant_to_different_account",
+          "operation": "token",
+          "status": 202,
+          "body_matches": {
+            "status": "relink_pending"
+          }
+        },
+        {
+          "action": "controlling_account_reverts",
+          "expect_state": "Restore the A history pointer. Rebind the live hold and grant outcome to A. Do not restore a link or any admission row."
+        },
+        {
+          "action": "request_as_restored_A",
+          "operation": "status",
+          "status": 200,
+          "body_matches": {
+            "status": "unlinked",
+            "last_link_attempt": {
+              "status": "relink_pending",
+              "grant_id": "$G"
+            }
+          }
+        },
+        {
+          "action": "request_as_retired_B",
+          "operation": "status",
+          "status": 403,
+          "code": "key_rotated_away"
+        }
+      ]
+    },
+    {
+      "name": "transfer_finishes_before_stale_revert",
+      "setup": [
+        "A-to-B rotation remains revertible",
+        "The previous account issued an account-site revert while an approved transfer was racing"
+      ],
+      "steps": [
+        {
+          "action": "commit_transfer_first",
+          "expect_state": "New account has current control and the current key remains B."
+        },
+        {
+          "action": "evaluate_stale_revert_as_former_account",
+          "expect_state": "No mutation. The former account no longer controls the current link."
+        }
+      ]
+    },
+    {
+      "name": "hold_rechecks_target_capacity",
+      "setup": [
+        "A has a valid hold for transfer to a different verified account",
+        "That account fills its linked-HQ limit before the hold is resolved"
+      ],
+      "steps": [
+        {
+          "action": "resolve_hold",
+          "expect_state": "No transfer or admission change. Record limit_reached against the same grant."
+        },
+        {
+          "action": "request_as_current_A",
+          "operation": "status",
+          "status": 200,
+          "body_matches": {
+            "status": "linked",
+            "last_link_attempt": {
+              "grant_id": "$G",
+              "status": "limit_reached"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "same_day_charge_survives_relink_and_transfer",
+      "setup": [
+        "One free-tier slot remains in the registration day for A's immutable history",
+        "The signing key, controlling account and endpoint roster may change independently"
+      ],
+      "steps": [
+        {
+          "action": "create_placement_with_valid_proof",
+          "operation": "register_endpoint",
+          "status": 204,
+          "expect_state": "Creation, its daily charge and replay append commit together."
+        },
+        {
+          "action": "fresh_signature_for_identical_committed_put",
+          "operation": "register_endpoint",
+          "status": 204,
+          "expect_state": "No extra daily charge."
+        },
+        {
+          "action": "unlink_and_relink_same_history_then_transfer",
+          "expect_state": "Retain the used count for this UTC day."
+        },
+        {
+          "action": "recreate_an_expired_placement_with_valid_proof",
+          "operation": "register_endpoint",
+          "status": 403,
+          "code": "limit_reached",
+          "expect_state": "The named limit is registrations_per_day. No change or charge is committed."
+        }
+      ]
+    },
+    {
+      "name": "disabled_endpoint_status",
+      "setup": [
+        "A's link still exists under a disabled account, and the HQ endpoint is blocked"
+      ],
+      "steps": [
+        {
+          "action": "request_as_current_A",
+          "operation": "status",
+          "status": 200,
+          "body_matches": {
+            "status": "linked",
+            "relay_status": "account_disabled",
+            "relay_urls": []
+          }
+        },
+        {
+          "action": "enable_the_account_but_leave_the_HQ_blocked",
+          "expect_state": "Link is intact."
+        },
+        {
+          "action": "request_as_current_A",
+          "operation": "status",
+          "status": 200,
+          "body_matches": {
+            "status": "linked",
+            "relay_status": "endpoint_blocked",
+            "relay_urls": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "recreation_requires_new_proof",
+      "setup": [
+        "The earlier office placement expired",
+        "A still owns the active link"
+      ],
+      "steps": [
+        {
+          "action": "put_office_without_proof",
+          "operation": "register_endpoint",
+          "status": 403,
+          "code": "invalid_registration_proof",
+          "expect_state": "No creation or charge."
+        }
+      ]
+    },
+    {
+      "name": "invalid_supplied_proof_is_terminal",
+      "setup": [
+        "A owns the active link and an existing office placement.",
+        "A signed otherwise valid update with a null or malformed supplied registration_proof."
+      ],
+      "steps": [
+        {
+          "action": "put_office_with_invalid_proof",
+          "operation": "register_endpoint",
+          "status": 403,
+          "code": "invalid_registration_proof",
+          "expect_state": "Preserve the existing placement and daily count.",
+          "expect_client_result": "Stop retrying and request enrollment again."
+        }
+      ]
+    },
+    {
+      "name": "invalid_par_callback_policy",
+      "setup": [
+        "A signed a well-formed PAR with a callback under a public HTTP host."
+      ],
+      "steps": [
+        {
+          "action": "start_popup_link",
+          "operation": "par",
+          "status": 400,
+          "code": "invalid_redirect_uri",
+          "expect_state": "No authorization grant was created."
+        }
+      ]
+    },
+    {
+      "name": "par_requires_matching_body_signer",
+      "setup": [
+        "A signed the request and named B as hq_endpoint_id."
+      ],
+      "steps": [
+        {
+          "action": "deliver_valid_signature_with_different_body_key",
+          "operation": "par",
+          "status": 401,
+          "code": "invalid_signature",
+          "expect_state": "Create no grant under either key."
+        }
+      ]
+    },
+    {
+      "name": "device_start_requires_matching_body_signer",
+      "setup": [
+        "A signed the request and named B as hq_endpoint_id."
+      ],
+      "steps": [
+        {
+          "action": "deliver_valid_signature_with_different_body_key",
+          "operation": "device_start",
+          "status": 401,
+          "code": "invalid_signature",
+          "expect_state": "Create no grant under either key."
+        }
+      ]
+    },
+    {
+      "name": "browser_approval_issues_one_code",
+      "setup": [
+        "A has a live PAR with state S and an authenticated consent session with verified email."
+      ],
+      "steps": [
+        {
+          "action": "load_or_reload_consent",
+          "operation": "authorize",
+          "status": 200,
+          "expect_state": "Show HQ identity, return host, applicable public-host warning and usage. Keep PAR pending and issue no code."
+        },
+        {
+          "action": "load_with_duplicate_decoded_request_uri",
+          "operation": "authorize",
+          "status": 400,
+          "expect_state": "Reject duplicate parameters before consent and keep PAR pending."
+        },
+        {
+          "action": "confirm_in_owner_session",
+          "operation": "browser_completion",
+          "status": 303,
+          "expect_state": "One approved grant and code. Location uses the exact PAR return URI with one code and original state S."
+        },
+        {
+          "action": "repeat_confirmations_from_same_and_different_sessions",
+          "expect_state": "Mint no additional code and disclose no code to a different session."
+        },
+        {
+          "action": "late_denial_after_approval",
+          "operation": "browser_completion",
+          "status": 403,
+          "expect_state": "Leave the approved record and the sole code intact. Issue no callback."
+        }
+      ]
+    },
+    {
+      "name": "rotate_and_revert_all_live_registrations",
+      "setup": [
+        "A owns a link with an active office, a pending office and a live enrollment.",
+        "Another HQ owns an independent registration for the same active office."
+      ],
+      "steps": [
+        {
+          "action": "rotate_A_to_B",
+          "operation": "rotate",
+          "status": 200,
+          "body_matches": {
+            "hq_endpoint_id": "$B",
+            "previous_hq_endpoint_id": "$A"
+          },
+          "expect_state": "The same commit rekeys the link and all three live placements to B. A has only previous-key overlap. Other HQ registrations and the UTC-day count remain intact."
+        },
+        {
+          "action": "revert_as_controlling_account_while_linked",
+          "expect_state": "The same commit restores A to current and rekeys all three placements to A. B loses API authority. Other HQ registrations and the UTC-day count remain intact."
+        }
+      ]
+    },
+    {
+      "name": "unlink_removes_only_owned_admission",
+      "setup": [
+        "A's link has two office placements and one live enrollment.",
+        "C has an independent placement for one of the same office endpoints."
+      ],
+      "steps": [
+        {
+          "action": "unlink_A",
+          "operation": "unlink",
+          "status": 204,
+          "expect_state": "Remove A's link and all its admission in one commit; C's registration remains."
+        },
+        {
+          "action": "retry_unlink_with_fresh_signature",
+          "operation": "unlink",
+          "status": 204,
+          "expect_state": "Do not change C's registration or append duplicate removal rows."
+        }
+      ]
+    },
+    {
+      "name": "device_offer_verifies_same_user_code_at_accounts_origin",
+      "setup": [
+        "A initiates a valid device authorization."
+      ],
+      "steps": [
+        {
+          "action": "start_device_link",
+          "operation": "device_start",
+          "status": 200,
+          "expect_state": "Both verification URLs use the configured accounts origin. The complete URL prefills this offer's user_code. Only the signed poll body carries device_code."
+        }
+      ]
+    },
+    {
+      "name": "hold_rechecks_target_eligibility",
+      "setup": [
+        "A has a valid hold for transfer to a verified account.",
+        "The target account becomes disabled before the hold is resolved."
+      ],
+      "steps": [
+        {
+          "action": "resolve_hold",
+          "expect_state": "Cancel the hold without transfer or admission changes. Keep the owner's link intact."
+        },
+        {
+          "action": "request_as_current_A",
+          "operation": "status",
+          "status": 200,
+          "body_matches": {
+            "status": "linked",
+            "last_link_attempt": {
+              "grant_id": "$G",
+              "status": "cancelled"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "linked_status_count_scopes",
+      "setup": [
+        "The account has two active HQ links.",
+        "The queried HQ has one active office, one unexpired pending office and one expired pending office.",
+        "It has one unexpired enrollment, one expired enrollment and four charged creations during the UTC day."
+      ],
+      "steps": [
+        {
+          "action": "request_as_current_A",
+          "operation": "status",
+          "status": 200,
+          "body_matches": {
+            "counts": {
+              "linked_hqs": 2,
+              "office_endpoints": 2,
+              "enrollment_endpoints": 1,
+              "registrations_per_day": 4
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "require_future_registration_expiry",
+      "setup": [
+        "A owns an active link and signed a pending-office PUT with valid proof.",
+        "The authoritative mutation clock reaches the supplied expires_at."
+      ],
+      "steps": [
+        {
+          "action": "put_with_elapsed_expiry",
+          "operation": "register_endpoint",
+          "status": 400,
+          "code": "invalid_request",
+          "expect_state": "No registration, charge or admission changelog entry."
+        }
+      ]
+    },
+    {
+      "name": "browser_denial_issues_no_callback",
+      "setup": [
+        "A has a live PAR and an authenticated consent session with verified email."
+      ],
+      "steps": [
+        {
+          "action": "refuse_in_owner_session",
+          "operation": "browser_completion",
+          "status": 403,
+          "expect_state": "Close pending PAR atomically and return generic HTML without a code or Location header."
+        },
+        {
+          "action": "another_request_tries_to_approve_the_denied_par",
+          "operation": "browser_completion",
+          "status": 403,
+          "expect_state": "Keep denial terminal. Issue no code or callback redirect."
+        },
+        {
+          "action": "reload_with_denied_live_handle",
+          "operation": "authorize",
+          "status": 403,
+          "expect_state": "Show generic HTML. Leave the grant denied."
+        }
+      ]
+    },
+    {
+      "name": "redemption_refusals_preserve_distinct_error_conditions",
+      "setup": [
+        "Approved popup and device grants for A, a known expired unused device grant for A and an unknown device code."
+      ],
+      "steps": [
+        {
+          "action": "redeem_popup_with_wrong_signer",
+          "operation": "token",
+          "status": 400,
+          "code": "invalid_grant"
+        },
+        {
+          "action": "redeem_popup_with_wrong_verifier",
+          "operation": "token",
+          "status": 400,
+          "code": "invalid_grant"
+        },
+        {
+          "action": "poll_device_with_wrong_signer",
+          "operation": "device_poll",
+          "status": 400,
+          "code": "invalid_grant"
+        },
+        {
+          "action": "poll_unknown_device_code",
+          "operation": "device_poll",
+          "status": 400,
+          "code": "invalid_grant"
+        },
+        {
+          "action": "poll_known_expired_device_grant_as_A",
+          "operation": "device_poll",
+          "status": 400,
+          "code": "expired_token"
+        },
+        {
+          "action": "poll_consumed_device_grant_as_A",
+          "operation": "device_poll",
+          "status": 400,
+          "code": "invalid_grant"
+        }
+      ]
+    },
+    {
+      "name": "second_redeem_preserves_pending_hold",
+      "setup": [
+        "The current key A has a pending hold for grant G1 and a distinct approved grant G2.",
+        "A distinct approved device grant G3 remains valid when G1 comes due."
+      ],
+      "steps": [
+        {
+          "action": "redeem_approved_G2_while_G1_pending",
+          "operation": "token",
+          "status": 400,
+          "code": "invalid_grant",
+          "expect_state": "Consume only G2. Keep the original hold, its G1 correlation and owner. Send no duplicate notice."
+        },
+        {
+          "action": "poll_approved_G3_at_hold_until_before_the_scheduled_resolver_runs",
+          "operation": "device_poll",
+          "status": 400,
+          "code": "invalid_grant",
+          "expect_state": "Consume G3, preserving the G1 hold, owner and recovery outcome until an atomic terminal resolution."
+        },
+        {
+          "action": "recover_G1",
+          "operation": "status",
+          "status": 200,
+          "body_matches": {
+            "last_link_attempt": {
+              "grant_id": "$G1",
+              "status": "relink_pending"
+            }
+          }
+        },
+        {
+          "action": "cancel_G1_then_start_new_hold_and_submit_stale_G1_resolution",
+          "expect_state": "A stale action naming G1 leaves the current hold and its owner unchanged."
+        }
+      ]
+    },
+    {
+      "name": "ineligible_current_hq_cannot_mutate_endpoints",
+      "setup": [
+        "Try independently with a linked disabled account and a linked blocked HQ key. The HQ has existing overlap."
+      ],
+      "steps": [
+        {
+          "action": "put_valid_registration",
+          "operation": "register_endpoint",
+          "status": 403,
+          "code": "hq_not_linked"
+        },
+        {
+          "action": "delete_previous_hq_overlap",
+          "operation": "deregister_endpoint",
+          "status": 403,
+          "code": "hq_not_linked",
+          "expect_state": "Neither mutation changes a placement, replay cursor or key history."
+        }
+      ]
+    },
+    {
+      "name": "rotation_claims_one_nonce_under_old_key",
+      "setup": [
+        "A is linked and signs rotation to B. B supplies the matching countersignature."
+      ],
+      "steps": [
+        {
+          "action": "submit_invalid_countersignature",
+          "operation": "rotate",
+          "status": 401,
+          "code": "invalid_signature",
+          "expect_state": "No claim for this nonce under either key and no business mutation."
+        },
+        {
+          "action": "deliver_same_valid_rotation_concurrently",
+          "operation": "rotate",
+          "order": "either",
+          "expect_responses": [
+            {
+              "status": 200
+            },
+            {
+              "status": 401,
+              "code": "replayed_nonce"
+            }
+          ],
+          "expect_state": "One claim under A, zero under B and one committed rotation."
+        }
+      ]
+    },
+    {
+      "name": "authenticated_refusal_consumes_nonce",
+      "setup": [
+        "An unlinked current HQ key signs an otherwise valid endpoint DELETE."
+      ],
+      "steps": [
+        {
+          "action": "deliver_signed_delete",
+          "operation": "deregister_endpoint",
+          "status": 403,
+          "code": "hq_not_linked",
+          "expect_state": "Claim the nonce but commit no registration mutation."
+        },
+        {
+          "action": "repeat_same_signed_delete",
+          "operation": "deregister_endpoint",
+          "status": 401,
+          "code": "replayed_nonce"
+        }
+      ]
+    },
+    {
+      "name": "browser_handle_errors_distinguish_expired_and_unknown",
+      "setup": [
+        "One known PAR has reached the handle deadline. Another supplied handle is unknown."
+      ],
+      "steps": [
+        {
+          "action": "get_authorize_for_unknown_handle",
+          "operation": "authorize",
+          "status": 400
+        },
+        {
+          "action": "get_authorize_for_expired_handle",
+          "operation": "authorize",
+          "status": 410
+        }
+      ]
+    },
+    {
+      "name": "token_terminal_at_capacity",
+      "setup": [
+        "G is approved for A. The account becomes at_capacity before redemption. There is no unresolved hold."
+      ],
+      "steps": [
+        {
+          "action": "redeem_approved_G",
+          "operation": "token",
+          "status": 403,
+          "code": "limit_reached",
+          "expect_state": "Consume G and atomically record its terminal outcome. Keep link and admission unchanged.",
+          "body_matches": {
+            "limit": "linked_hqs"
+          }
+        },
+        {
+          "action": "recover_lost_terminal_refusal_as_A",
+          "operation": "status",
+          "status": 200,
+          "body_matches": {
+            "last_link_attempt": {
+              "grant_id": "$G",
+              "status": "limit_reached"
+            }
+          }
+        },
+        {
+          "action": "conditions_recover_then_retry_G_with_a_fresh_signature",
+          "operation": "token",
+          "status": 400,
+          "code": "invalid_grant",
+          "expect_state": "The consumed grant remains terminal. Admission and prior ownership are unchanged."
+        }
+      ]
+    },
+    {
+      "name": "token_terminal_ineligible",
+      "setup": [
+        "G is approved for A. The account becomes ineligible before redemption. There is no unresolved hold."
+      ],
+      "steps": [
+        {
+          "action": "redeem_approved_G",
+          "operation": "token",
+          "status": 400,
+          "code": "invalid_grant",
+          "expect_state": "Consume G and atomically record its terminal outcome. Keep link and admission unchanged."
+        },
+        {
+          "action": "recover_lost_terminal_refusal_as_A",
+          "operation": "status",
+          "status": 200,
+          "body_matches": {
+            "last_link_attempt": {
+              "grant_id": "$G",
+              "status": "cancelled"
+            }
+          }
+        },
+        {
+          "action": "conditions_recover_then_retry_G_with_a_fresh_signature",
+          "operation": "token",
+          "status": 400,
+          "code": "invalid_grant",
+          "expect_state": "The consumed grant remains terminal. Admission and prior ownership are unchanged."
+        }
+      ]
+    },
+    {
+      "name": "device_poll_terminal_at_capacity",
+      "setup": [
+        "G is approved for A. The account becomes at_capacity before redemption. There is no unresolved hold."
+      ],
+      "steps": [
+        {
+          "action": "redeem_approved_G",
+          "operation": "device_poll",
+          "status": 403,
+          "code": "limit_reached",
+          "expect_state": "Consume G and atomically record its terminal outcome. Keep link and admission unchanged.",
+          "body_matches": {
+            "limit": "linked_hqs"
+          }
+        },
+        {
+          "action": "recover_lost_terminal_refusal_as_A",
+          "operation": "status",
+          "status": 200,
+          "body_matches": {
+            "last_link_attempt": {
+              "grant_id": "$G",
+              "status": "limit_reached"
+            }
+          }
+        },
+        {
+          "action": "conditions_recover_then_retry_G_with_a_fresh_signature",
+          "operation": "device_poll",
+          "status": 400,
+          "code": "invalid_grant",
+          "expect_state": "The consumed grant remains terminal. Admission and prior ownership are unchanged."
+        }
+      ]
+    },
+    {
+      "name": "device_poll_terminal_ineligible",
+      "setup": [
+        "G is approved for A. The account becomes ineligible before redemption. There is no unresolved hold."
+      ],
+      "steps": [
+        {
+          "action": "redeem_approved_G",
+          "operation": "device_poll",
+          "status": 400,
+          "code": "invalid_grant",
+          "expect_state": "Consume G and atomically record its terminal outcome. Keep link and admission unchanged."
+        },
+        {
+          "action": "recover_lost_terminal_refusal_as_A",
+          "operation": "status",
+          "status": 200,
+          "body_matches": {
+            "last_link_attempt": {
+              "grant_id": "$G",
+              "status": "cancelled"
+            }
+          }
+        },
+        {
+          "action": "conditions_recover_then_retry_G_with_a_fresh_signature",
+          "operation": "device_poll",
+          "status": 400,
+          "code": "invalid_grant",
+          "expect_state": "The consumed grant remains terminal. Admission and prior ownership are unchanged."
+        }
+      ]
+    }
+  ]
+}
