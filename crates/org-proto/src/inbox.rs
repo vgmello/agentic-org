@@ -103,16 +103,20 @@ pub enum Action {
     Unknown,
 }
 
-/// An option's stable answer ID and display label.
+/// An option's stable answer ID, display label, optional description, and default flag.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InboxOption {
     pub id: String,
     pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_default: bool,
 }
 
 /// Unknown `source` strings are retained. Unknown kinds/clearing rules render Open only.
 /// Text caps count JSON-encoded bytes: summary512, context2048, recommendation1024,
-/// options8x128; question prompts and option descriptions512, option labels128.
+/// options8x(label128, description512); question prompts and option descriptions512, option labels128.
 /// Writers truncate display text at a character boundary with an ellipsis; IDs stay intact.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InboxItem {
@@ -161,6 +165,12 @@ impl InboxItem {
             options.truncate(8);
             for option in options {
                 option.label = bounded(&option.label, 128);
+                option.description = option.description.as_ref().map(|s| bounded(s, 512));
+            }
+        }
+        for action in &mut self.actions {
+            if let Action::Call { label, .. } = action {
+                *label = bounded(label, 128);
             }
         }
         if let Some(questions) = &mut self.questions {
