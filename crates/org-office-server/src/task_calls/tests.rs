@@ -2261,6 +2261,24 @@ fn transition_checks_omitted_and_stale_revisions_for_each_caller() {
             } else {
                 assert!(matches!(outcome, Outcome::Result(_)), "{outcome:?}");
             }
+            let other_closed = if status == TaskStatus::Done {
+                TaskStatus::Cancelled
+            } else {
+                TaskStatus::Done
+            };
+            for closed_status in [status, other_closed] {
+                transition.command_id = office.mint_id().to_string();
+                transition.status = closed_status;
+                transition.expected_revision = None;
+                let request = Request::new::<TasksTransition>(1, &transition).unwrap();
+                let Outcome::Error(error) = svc.dispatch(Some(caller), &request).unwrap().outcome
+                else {
+                    panic!("missing revision on already-closed task")
+                };
+                assert_eq!(error.code, ErrorCode::Conflict);
+                let revision = retry_revision(error);
+                assert_eq!(revision, task.revision + 1);
+            }
             transition.command_id = office.mint_id().to_string();
             transition.status = TaskStatus::InProgress;
             transition.expected_revision = None;

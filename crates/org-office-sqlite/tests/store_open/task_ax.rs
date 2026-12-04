@@ -640,7 +640,7 @@ fn assert_unauthorized_stale_ops_hide_conflict(
     let err_tr = s
         .store
         .run(TaskTransitionOp {
-            is_owner: false,
+            owner: s.owner.clone(),
             actor: actor.clone(),
             params: TasksTransitionParams {
                 command_id: next_uuid(),

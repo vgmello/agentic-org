@@ -226,7 +226,7 @@ fn assert_auth_and_transitions(s: &Seed, t1: &org_proto::tasks::TaskView) {
     let denied = s
         .store
         .run(TaskTransitionOp {
-            is_owner: false,
+            owner: s.owner.clone(),
             actor: s.inactive_person.as_str().to_owned(),
             params: TasksTransitionParams {
                 command_id: next_uuid(),
@@ -279,7 +279,7 @@ fn assert_auth_and_transitions(s: &Seed, t1: &org_proto::tasks::TaskView) {
     let conflict = s
         .store
         .run(TaskTransitionOp {
-            is_owner: false,
+            owner: s.owner.clone(),
             actor: s.owner.as_str().to_owned(),
             params: TasksTransitionParams {
                 command_id: next_uuid(),
@@ -304,7 +304,7 @@ fn assert_auth_and_transitions(s: &Seed, t1: &org_proto::tasks::TaskView) {
     let missing_reason = s
         .store
         .run(TaskTransitionOp {
-            is_owner: false,
+            owner: s.owner.clone(),
             actor: s.owner.as_str().to_owned(),
             params: TasksTransitionParams {
                 command_id: next_uuid(),
@@ -328,7 +328,7 @@ fn assert_auth_and_transitions(s: &Seed, t1: &org_proto::tasks::TaskView) {
     let moved = s
         .store
         .run(TaskTransitionOp {
-            is_owner: false,
+            owner: s.owner.clone(),
             actor: s.owner.as_str().to_owned(),
             params: TasksTransitionParams {
                 command_id: next_uuid(),
@@ -1429,7 +1429,7 @@ fn atomic_task_write_authority_enforced_inside_unit_of_work() {
         let sat_trans = s
             .store
             .run(TaskTransitionOp {
-                is_owner: false,
+                owner: s.owner.clone(),
                 actor: s.owner.as_str().to_owned(),
                 params: TasksTransitionParams {
                     command_id: next_uuid(),

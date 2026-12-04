@@ -67,7 +67,7 @@ fn incomplete(unticked: &[&ChecklistStepRecord]) -> Refusal {
 
 /// Transitions a task's status (`todo`, `in_progress`, `blocked`, `cancelled`, `done`).
 pub struct TransitionTask {
-    pub is_owner: bool,
+    pub owner: Id,
     pub actor_member_id: String,
     pub params: TasksTransitionParams,
     /// Single-office task write authority verified atomically inside the `UnitOfWork` (`TASK-218`).
@@ -88,7 +88,8 @@ impl TransitionTask {
                 return Err(stale_revision_refusal(uow.view(), &task, revision));
             }
             None if !(self.params.status.is_closed()
-                && (self.is_owner
+                && !task.status.is_closed()
+                && (crate::organization::authority::is_owner(&self.owner, &actor)
                     || task.assignee_id.as_ref() == Some(&actor.id)
                     || crate::organization::authority::leads_chain(
                         uow.view(),

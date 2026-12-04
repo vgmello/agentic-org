@@ -303,7 +303,7 @@ impl StoreOp for ReviewMergeOp {
             };
             if let Some(task) = task.filter(|t| !t.status.is_closed()) {
                 let transition = TransitionTask {
-                    is_owner: false,
+                    owner: owner.clone(),
                     actor_member_id: caller.clone(),
                     params: TasksTransitionParams {
                         command_id: p.command_id.clone(),
