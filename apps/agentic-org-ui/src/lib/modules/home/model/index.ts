@@ -25,7 +25,6 @@ export {
 	formatCompactUsd,
 	formatCycleDuration,
 	formatDueShort,
-	greetingForHour,
 	isItemOpen,
 	isOfficeOnline,
 	parseIsoDateUtc,

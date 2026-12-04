@@ -351,9 +351,7 @@
 			<div class="space-y-2 px-1" data-testid="chat-find-empty">
 				<p class="px-1 text-xs/5 text-fg-muted">No conversations match “{findQuery.trim()}”.</p>
 				{#if filtered.quickDmCandidates.length && onopendm}
-					<h2 class="px-1 text-xs/6 font-semibold tracking-wider text-fg-muted uppercase">
-						Start a conversation
-					</h2>
+					<h2 class="px-1 text-xs/6 font-medium text-fg-muted">Start a conversation</h2>
 					<ul class="flex flex-col gap-0.5">
 						{#each filtered.quickDmCandidates as m (m.id)}
 							<li>
@@ -380,9 +378,7 @@
 			</div>
 		{:else}
 			<div>
-				<h2 class="px-2 text-xs/6 font-semibold tracking-wider text-fg-muted uppercase">
-					Channels
-				</h2>
+				<h2 class="px-2 text-xs/6 font-medium text-fg-muted">Channels</h2>
 				<ul class="mt-1 flex flex-col gap-0.5" data-testid="channels">
 					{#each filtered.channels as r (r.conversation.id)}{@render row(r)}{/each}
 				</ul>
@@ -411,9 +407,7 @@
 			</div>
 
 			<div>
-				<h2 class="px-2 text-xs/6 font-semibold tracking-wider text-fg-muted uppercase">
-					Direct messages
-				</h2>
+				<h2 class="px-2 text-xs/6 font-medium text-fg-muted">Direct messages</h2>
 				<ul class="mt-1 flex flex-col gap-0.5" data-testid="dms">
 					{#each filtered.dms as r (r.conversation.id)}{@render row(r)}{/each}
 				</ul>
@@ -432,9 +426,7 @@
 
 			{#if filtered.asOwner.length}
 				<div data-testid="as-owner">
-					<h2 class="px-2 text-xs/6 font-semibold tracking-wide text-fg-muted uppercase">
-						Between agents
-					</h2>
+					<h2 class="px-2 text-xs/6 font-medium text-fg-muted">Between agents</h2>
 					<p class="px-2 text-xs/5 text-fg-muted">You read these as the owner.</p>
 					<ul class="mt-1 flex flex-col gap-0.5">
 						{#each filtered.asOwner as r (r.conversation.id)}{@render row(r)}{/each}

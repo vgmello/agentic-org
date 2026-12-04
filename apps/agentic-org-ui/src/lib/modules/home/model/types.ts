@@ -187,12 +187,6 @@ export function formatCycleDuration(hours: number | null): string {
 	return `${(hours / 24).toFixed(1).replace(/\.0$/, '')}d`;
 }
 
-export function greetingForHour(hour: number): string {
-	if (hour < 12) return 'Good morning.';
-	if (hour < 18) return 'Good afternoon.';
-	return 'Good evening.';
-}
-
 export function parseIsoDateUtc(isoDate: string): Date | null {
 	const parts = isoDate.split('-').map(Number);
 	if (parts.length !== 3 || parts.some((n) => Number.isNaN(n))) return null;
