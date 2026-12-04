@@ -25,7 +25,9 @@
 	import { AddPersonToTeam } from '$lib/modules/teams/ui';
 	import type { Connection, OrgSnapshot } from '$lib/proto';
 	import { appSession } from '$lib/platform/auth/app-session.svelte';
+	import { memberPresence } from '$lib/platform/auth/presence-api';
 	import { viewerAccess } from '$lib/platform/auth/viewer-role';
+	import { resolveExternalSessions } from '$lib/platform/workspace/presence';
 	import { orgChartApi } from '../../api';
 	import { TREE_KEYS, treeMove } from '../../keyboard';
 	import {
@@ -61,6 +63,13 @@
 
 	const organizationId = $derived(connection.organization.id);
 	const access = $derived(viewerAccess(appSession.state, organizationId, snapshot));
+	const externalSessions = $derived(
+		resolveExternalSessions(
+			memberPresence.externalSessions(organizationId),
+			memberPresence.ready(organizationId),
+			snapshot?.members
+		)
+	);
 	const collapsed = new SvelteSet<string>();
 	let viewMode = $state<'canvas' | 'outline'>('canvas');
 	let seeded = false;
@@ -292,6 +301,7 @@
 								employees={data.employees}
 								ownerId={data.ownerId}
 								{snapshot}
+								{externalSessions}
 								canMove={!!snapshot}
 								{onaction}
 							/>
@@ -318,6 +328,7 @@
 										{collapsed}
 										ownerId={data.ownerId}
 										highlight={justAdded}
+										{externalSessions}
 										canMove={!!snapshot}
 										{ontoggle}
 										{onaction}

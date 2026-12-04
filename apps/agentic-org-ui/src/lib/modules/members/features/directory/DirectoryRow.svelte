@@ -39,6 +39,7 @@
 	const working = $derived(former ? undefined : member.currentTaskKey);
 	const owner = $derived(member.owner && !former);
 	const canSignIn = $derived(member.canSignIn && !former);
+	const remote = $derived(former ? undefined : member.externalSession?.lease_state);
 </script>
 
 <li
@@ -48,13 +49,14 @@
 	data-member={member.id}
 	data-kind={member.kind}
 >
-	<Avatar name={member.name} size="md" class="col-start-1 row-start-1" />
+	<Avatar name={member.name} size="md" {remote} class="col-start-1 row-start-1" />
 
 	<div class="col-start-2 row-start-1 min-w-0 @max-[20rem]:col-start-1 @max-[20rem]:row-start-2">
 		<p class="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm/6">
 			<a
 				href={resolve(`/members/${encodeURIComponent(member.id)}` as '/')}
 				data-member-link={member.id}
+				data-remote-tip={remote ? member.id : undefined}
 				aria-label="{member.name}, {kindWord(member.kind).toLowerCase()}"
 				class="rounded-sm font-semibold text-fg focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus [overflow-wrap:anywhere]"
 				><span class="absolute inset-0" aria-hidden="true"></span>{member.name}</a

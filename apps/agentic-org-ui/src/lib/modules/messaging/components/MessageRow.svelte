@@ -188,7 +188,7 @@
 			<span class="font-semibold {failed ? 'text-fg-muted' : 'text-fg'}"
 				>{nameOf(ctx, message.from)}</span
 			>
-			<time class="text-xs/5 text-fg-muted" datetime={message.created_at}
+			<time class="text-xs/5 text-fg-muted tabular-nums" datetime={message.created_at}
 				>{clockTime(message.created_at)}</time
 			>
 			{#if metadata}
