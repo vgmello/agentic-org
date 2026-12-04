@@ -213,14 +213,15 @@
 			collapsed.delete(id);
 			return;
 		}
+		const hadFocusInViewport = Boolean(viewportEl?.contains(document.activeElement));
 		collapsed.add(id);
 		void tick().then(() => {
 			if (focusId && !visibleIds.has(focusId)) focusId = id;
-			if (!viewportEl?.contains(document.activeElement)) return;
+			if (!hadFocusInViewport) return;
 			const activeNode = (document.activeElement as HTMLElement | null)?.closest<HTMLElement>(
 				'[data-canvas-node]'
 			);
-			if (!activeNode) focusNode(id);
+			if (!activeNode || !viewportEl?.contains(activeNode)) focusNode(id);
 		});
 	}
 
