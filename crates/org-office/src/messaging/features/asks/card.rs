@@ -75,7 +75,11 @@ pub(super) fn build_ask_card(
 ) -> AskCard {
     let has_defaults = questions.iter().any(|q| q.default_value.is_some());
     // ADR-0020 decision 14: defaults NEVER stand in for a required ask.
-    let default_at = (!required && has_defaults).then(|| wait_until.clone());
+    let all_mandatory_defaulted = questions
+        .iter()
+        .all(|q| q.optional || q.default_value.is_some());
+    let default_at =
+        (!required && has_defaults && all_mandatory_defaulted).then(|| wait_until.clone());
     let (legacy_opts, legacy_default) = if questions.len() == 1
         && questions[0].question_type == AskQuestionType::Choice
         && !questions[0].allow_multiple

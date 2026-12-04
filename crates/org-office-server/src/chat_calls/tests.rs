@@ -2648,3 +2648,61 @@ fn choice_ask_accepts_custom_reply_and_selected_option_with_note() {
         );
     }
 }
+
+#[test]
+fn expired_mixed_default_ask_stays_open_for_recipient_reply() {
+    let _spawn = crate::transfer::tests::without_process_spawn();
+    let fx = LiveOfficeFixture::start();
+    let ask_id = uuidv7(0x515);
+    let mut params = sample_yes_no_ask(ask_id.clone(), "owner", 0, None)
+        .params::<org_proto::ask::ChatAsk>()
+        .unwrap();
+    params.wait_ms = Some(20);
+    params.questions[0].default_value = Some("no".into());
+    let mut second = params.questions[0].clone();
+    second.id = "q2".into();
+    second.default_value = None;
+    params.questions.push(second);
+    let request = Request::new::<org_proto::ask::ChatAsk>(305, &params).unwrap();
+    assert!(matches!(
+        fx.shared
+            .answer_for_test(&request, &fx.hr_id, false)
+            .outcome,
+        Outcome::Result(_)
+    ));
+    std::thread::sleep(Duration::from_millis(50));
+    fx.chat.sweep_default_asks();
+    let status = fx
+        .office
+        .inspect_ask_status(&fx.hr_id, &ask_id)
+        .unwrap()
+        .unwrap();
+    assert!(status.answer.is_none());
+    let answer = org_proto::ask::ChatAnswerParams {
+        ask_id: ask_id.clone(),
+        answers: ["q1", "q2"]
+            .into_iter()
+            .map(|id| org_proto::ask::QuestionAnswer {
+                question_id: id.into(),
+                option_ids: vec!["yes".into()],
+                text: None,
+            })
+            .collect(),
+        option_id: None,
+        text: None,
+        attachment_ids: Vec::new(),
+    };
+    let request = Request::new::<org_proto::ask::ChatAnswer>(306, &answer).unwrap();
+    assert!(matches!(
+        fx.shared
+            .answer_for_test(&request, &fx.owner_id, false)
+            .outcome,
+        Outcome::Result(_)
+    ));
+    let status = fx
+        .office
+        .inspect_ask_status(&fx.hr_id, &ask_id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(status.answer.unwrap().answers.len(), 2);
+}
