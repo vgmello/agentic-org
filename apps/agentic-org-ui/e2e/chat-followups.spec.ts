@@ -93,8 +93,8 @@ test(
 		const row = page.getByTestId('message').filter({ hasText: 'Ready for review: create-org' });
 		const badge = row.getByTitle('Announcement', { exact: true });
 		await inheritsColour(badge.locator('svg'), badge);
-		await row.getByRole('button', { name: 'Seen, 1', exact: true }).click();
-		const chip = row.getByRole('button', { name: 'Seen, 2', exact: true });
+		await row.getByRole('button', { name: 'OK, 1', exact: true }).click();
+		const chip = row.getByRole('button', { name: 'OK, 2', exact: true });
 		await expect(chip).toHaveAttribute('aria-pressed', 'true');
 		await inheritsColour(chip.locator('svg'), chip);
 		await shot(page, 'bug97-pressed-reaction', { context: row });
@@ -103,11 +103,11 @@ test(
 test('BUG-97 BUG-70: both reaction states inherit colour', { tag: '@webkit' }, async ({ page }) => {
 	await openChat(page, 1280, 1, '/chat?c=c-general');
 	const row = page.getByTestId('message').filter({ hasText: 'Ready for review: create-org' });
-	let chip = row.getByRole('button', { name: 'Seen, 1', exact: true });
+	let chip = row.getByRole('button', { name: 'OK, 1', exact: true });
 	await expect(chip).toHaveAttribute('aria-pressed', 'false');
 	await inheritsColour(chip.locator('svg'), chip);
 	await chip.click();
-	chip = row.getByRole('button', { name: 'Seen, 2', exact: true });
+	chip = row.getByRole('button', { name: 'OK, 2', exact: true });
 	await expect(chip).toHaveAttribute('aria-pressed', 'true');
 	await inheritsColour(chip.locator('svg'), chip);
 	await keyboardFocus(page, chip);
@@ -123,7 +123,7 @@ test(
 		const chip = page
 			.getByTestId('message')
 			.filter({ hasText: 'Ready for review: create-org' })
-			.getByRole('button', { name: 'Seen, 1', exact: true });
+			.getByRole('button', { name: 'OK, 1', exact: true });
 		await keyboardFocus(page, chip);
 		await focusOutline(chip);
 		await shot(page, 'bug98-chip-focus', { context: chip });
@@ -135,7 +135,7 @@ test(
 	async ({ page }) => {
 		await openChat(page, 1280, 1, '/chat?c=c-general');
 		const row = page.getByTestId('message').filter({ hasText: 'Ready for review: create-org' });
-		for (const name of ['message-menu', 'React Seen', 'React Looking', 'Reply in thread']) {
+		for (const name of ['message-menu', 'React OK', 'React Looking', 'Reply in thread']) {
 			const control =
 				name === 'message-menu'
 					? row.getByTestId('message-menu')
@@ -509,8 +509,8 @@ for (const width of [320, 640, 960, 1280])
 			const row = page.getByTestId('message').filter({ hasText: 'Ready for review: create-org' });
 			for (const name of [
 				'message-menu',
-				'Seen, 1',
-				'React Seen',
+				'OK, 1',
+				'React OK',
 				'React Looking',
 				'Reply in thread'
 			]) {

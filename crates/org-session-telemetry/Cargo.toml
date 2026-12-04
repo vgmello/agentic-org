@@ -1,0 +1,19 @@
+[package]
+name = "org-session-telemetry"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+org-agent-runtime = { path = "../org-agent-runtime" }
+org-proto = { path = "../org-proto" }
+org-redact = { path = "../org-redact" }
+ring = "=0.17.14"
+
+[dev-dependencies]
+org-platform = { path = "../org-platform" }
+serde_json.workspace = true
+
+[lints]
+workspace = true

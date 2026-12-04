@@ -23,6 +23,7 @@ mod hiring_routes;
 mod hq_context;
 mod instance_routes;
 mod note_routes;
+mod office_error;
 mod office_routes;
 mod open_routes;
 mod org_routes;

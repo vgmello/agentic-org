@@ -34,7 +34,7 @@ use crate::runtime::transport::OfficeTransport;
 const TOKEN_REFRESH_MARGIN_MS: u64 = 60_000;
 
 /// The top-level `agent-os` verbs of the external lifecycle.
-const LIFECYCLE_VERBS: &[&str] = &["login", "whoami", "logout", "exec"];
+const LIFECYCLE_VERBS: &[&str] = &["login", "logout", "exec"];
 
 /// The external lifecycle verbs, which sit outside the command table, as `agent-os --help` closes
 /// with them.
@@ -130,12 +130,11 @@ pub(crate) fn print(outcome: Result<Printed, LifecycleError>) -> Printed {
     outcome.unwrap_or_else(|error| failure(&error))
 }
 
-/// Runs `agent-os [--json] login|whoami|logout|exec`; `None` for any other command line.
+/// Runs `agent-os [--json] login|logout|exec`; `None` for any other command line.
 pub(crate) fn run_lifecycle(args: &[String], hooks: &LoginHooks) -> Option<(String, u8)> {
-    let (leading_json, tail) = match args {
-        [flag, rest @ ..] if flag == "--json" => (true, rest),
-        _ => (false, args),
-    };
+    let json_tail = org_command::after_json_option(args);
+    let leading_json = json_tail.is_some();
+    let tail = json_tail.unwrap_or(args);
     let verb = tail.first()?.as_str();
     if !LIFECYCLE_VERBS.contains(&verb) {
         return None;
@@ -143,7 +142,6 @@ pub(crate) fn run_lifecycle(args: &[String], hooks: &LoginHooks) -> Option<(Stri
     let rest = &tail[1..];
     let printed = match verb {
         "login" => login::login(rest, leading_json, hooks),
-        "whoami" => login::whoami(rest, leading_json),
         "logout" => login::logout(rest, leading_json),
         _ => exec::exec(rest, leading_json),
     };
@@ -234,6 +232,13 @@ impl Flags {
                     usage,
                 ));
             };
+            if switches.contains(&"json") {
+                if let Some(tail) = org_command::after_json_option(&args[at - 1..]) {
+                    at = args.len() - tail.len();
+                    out.parse_named(args, &mut at, "json", valued, switches, usage)?;
+                    continue;
+                }
+            }
             out.parse_named(args, &mut at, body, valued, switches, usage)?;
         }
         Ok(out)

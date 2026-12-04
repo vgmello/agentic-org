@@ -143,18 +143,78 @@ pub(super) fn attach_waiting_messages_hint(
     }
 }
 
+fn is_self_msg_send(request: &Request, shared: &Shared, binding: &Binding) -> bool {
+    let (Some(member), Ok(params)) = (
+        binding.member(),
+        request.params::<org_proto::msg::MsgSend>(),
+    ) else {
+        return false;
+    };
+    let to = org_office::directory::trim_address(&params.to);
+    if to == member {
+        return true;
+    }
+    shared
+        .ports
+        .directory
+        .resolve_member(to)
+        .ok()
+        .flatten()
+        .is_some_and(|(resolved, _)| resolved.id == member)
+}
+
+/// Keeps self-addressed `msg.send` wire validation aligned with `ChatService::handle_msg_send`
+/// whenever a live office chat port is active.
+fn validate_chat_backed_msg_send(
+    request: &Request,
+    shared: &Shared,
+    binding: &Binding,
+) -> Option<Response> {
+    if shared.ports.chat.is_none()
+        || binding.member().is_none()
+        || !request.is::<org_proto::msg::MsgSend>()
+    {
+        return None;
+    }
+    let Ok(params) = request.params::<org_proto::msg::MsgSend>() else {
+        return None;
+    };
+    if !org_proto::is_uuid_v7(&params.id) {
+        return Some(Response::error(
+            request.id,
+            ApiError::new(
+                ErrorCode::InvalidRequest,
+                "message id must be a canonical lowercase UUIDv7",
+            ),
+        ));
+    }
+    if params.kind == "announcement" {
+        return Some(Response::error(
+            request.id,
+            ApiError::new(
+                ErrorCode::InvalidRequest,
+                "announcement messages require chat.send with reason",
+            ),
+        ));
+    }
+    None
+}
+
 fn try_chat_override(request: &Request, shared: &Shared, binding: &Binding) -> Option<Response> {
     let Some(chat) = &shared.ports.chat else {
         return None;
     };
-    // `msg.send` naming files goes as `chat.send` does: the bare mailbox binds none (`TASK-98.2`).
-    let sends_files = request.is::<org_proto::msg::MsgSend>()
-        && request
+    // `msg.send` to another member (or naming files) goes through `ChatService` so it wakes
+    // recipient agents, binds files (`TASK-98.2`), and relays across offices (`TASK-333.90`).
+    // Plain self-sends stay on the bare mailbox, which records self-addressed notes in inbox.
+    let chat_msg_send = request.is::<org_proto::msg::MsgSend>()
+        && (request
             .params::<org_proto::msg::MsgSend>()
-            .is_ok_and(|params| !params.attachment_ids.is_empty());
+            .is_ok_and(|params| !params.attachment_ids.is_empty())
+            || !is_self_msg_send(request, shared, binding));
     if request.is::<org_proto::msg::MsgDone>()
         || request.is::<org_proto::msg::MsgReply>()
-        || sends_files
+        || chat_msg_send
     {
         return chat(
             binding.member(),
@@ -204,21 +264,25 @@ pub(super) fn answer_message(
             None => msg_calls::unsupported(request.id),
         });
     }
-    // When `ports.chat` is active, let `ChatService` handle `msg.done` (closing asker-owned
-    // channel watches), `msg.reply` (native conversation-aware reply with wakes & cross-office
-    // relay) and `msg.send` with files; when `ports.chat` is `None`, preserve the
-    // `msg_calls::answer` fallback.
+    if !msg_calls::is_mailbox_call(request) {
+        return None;
+    }
+    // Check satellite initial-snapshot readiness before HR guards or chat overrides so a
+    // satellite awaiting HQ state returns retryable `Conflict`/`Unavailable`, not `NotAuthorized`.
+    if let Some(unavailable) = snapshot_unavailable_response(shared, request.id) {
+        return Some(unavailable);
+    }
+    // When `ports.chat` is active, `ChatService` handles `msg.done`, `msg.reply`, and `msg.send`
+    // to another member or with files (enforcing `check_hr_message_allowed` once inside
+    // `send_now`); self-sends and `ports.chat == None` fall through to the host guard and mailbox.
     if let Some(resp) = try_chat_override(request, shared, binding) {
+        return Some(resp);
+    }
+    if let Some(resp) = validate_chat_backed_msg_send(request, shared, binding) {
         return Some(resp);
     }
     if let Some(resp) = check_hr_message_guard(request, shared, binding) {
         return Some(resp);
-    }
-    if !msg_calls::is_mailbox_call(request) {
-        return None;
-    }
-    if let Some(unavailable) = snapshot_unavailable_response(shared, request.id) {
-        return Some(unavailable);
     }
     let is_owner = binding.via_grant()
         && match live_owner(shared, binding) {

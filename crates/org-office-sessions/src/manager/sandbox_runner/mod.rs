@@ -9,12 +9,16 @@
 mod bwrap_isolation;
 mod bwrap_pruning;
 mod mcp;
+mod outer_bwrap;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use org_agent_runtime::{McpServerName, RuntimeHostProfile, SessionSpec};
+use org_agent_runtime::{
+    LaunchContext, LaunchPlan, McpServerName, RuntimeHostProfile, SessionSpec,
+};
 use org_office::Office;
+use org_platform::confinement::OuterSandboxConfig;
 use org_proto::{ApiError, ErrorCode};
 
 use bwrap_isolation::{
@@ -68,6 +72,7 @@ pub struct SandboxPlan {
     worktree_sandbox_digest: Option<String>,
     prune_absent_denies: bool,
     narrow_policy_on_prune: bool,
+    outer_bwrap: bool,
 }
 
 impl SandboxPlan {
@@ -84,6 +89,7 @@ impl SandboxPlan {
             worktree_sandbox_digest: None,
             prune_absent_denies,
             narrow_policy_on_prune: prune_absent_denies,
+            outer_bwrap: false,
         }
     }
 
@@ -159,9 +165,20 @@ impl SandboxPlan {
         self
     }
 
+    /// Sets whether the office wraps the runtime executable in an outer OS sandbox (`T-A681`).
+    pub fn with_outer_sandbox(mut self, enabled: bool) -> Self {
+        self.outer_bwrap = enabled;
+        self
+    }
+
     /// Selected confinement mode.
     pub const fn mode(&self) -> SandboxConfinementMode {
         self.mode
+    }
+
+    /// Whether the office wraps the runtime process itself in an outer OS sandbox.
+    pub const fn uses_outer_sandbox(&self) -> bool {
+        self.outer_bwrap
     }
 
     /// Masked sibling employee IDs captured at launch preparation, when mount-mask tracking applies.
@@ -249,6 +266,25 @@ pub trait SandboxRunner: Send + Sync {
     /// Applies confinement-specific adjustments (such as absent-path deny pruning) to `spec`.
     fn adapt_session_spec(&self, plan: &SandboxPlan, spec: &mut SessionSpec);
 
+    /// Optionally builds an outer OS-confinement wrapper (`OuterSandboxConfig`) for `launch` and
+    /// strips any superseded vendor sandbox flag from `launch.args` (`T-A681`).
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "outer sandbox planning combines confinement plan, host profile, session spec, launch context, private home, host-auth flag, and launch plan"
+    )]
+    fn plan_outer_sandbox(
+        &self,
+        _plan: &SandboxPlan,
+        _host_profile: RuntimeHostProfile,
+        _spec: &SessionSpec,
+        _ctx: &LaunchContext,
+        _agent_home: &Path,
+        _allow_host_auth: bool,
+        _launch: &mut LaunchPlan,
+    ) -> Result<Option<OuterSandboxConfig>, ApiError> {
+        Ok(None)
+    }
+
     /// Runs fail-closed confinement verification right before spawning a child or pump thread.
     fn verify_before_spawn(
         &self,
@@ -292,6 +328,8 @@ impl SandboxRunner for LocalOsSandbox {
         if !ctx.sandbox_enabled {
             return Ok(SandboxPlan::unsandboxed());
         }
+        let uses_outer_sandbox = ctx.host_profile.uses_outer_os_sandbox
+            && org_platform::confinement::outer_sandbox_supported();
         let (plan, track_absent) = if is_linux_bwrap_sandbox(ctx.sandbox_enabled, ctx.host_profile)
         {
             let masked = ensure_bwrap_deny_dirs_with(
@@ -301,10 +339,14 @@ impl SandboxRunner for LocalOsSandbox {
                 ctx.employee_id,
             )?;
             let plan = SandboxPlan::linux_bwrap(masked)
-                .with_narrow_policy_on_prune(!ctx.host_profile.keeps_allow_on_mount_mask_prune);
+                .with_narrow_policy_on_prune(!ctx.host_profile.keeps_allow_on_mount_mask_prune)
+                .with_outer_sandbox(uses_outer_sandbox);
             (plan, true)
         } else {
-            (SandboxPlan::host_native(), false)
+            (
+                SandboxPlan::host_native().with_outer_sandbox(uses_outer_sandbox),
+                false,
+            )
         };
         let digest = OfficeMasks::of(ctx.office)
             .topology_digest(track_absent)
@@ -330,6 +372,28 @@ impl SandboxRunner for LocalOsSandbox {
         if plan.prunes_absent_denies() {
             apply_linux_bwrap_pruning(spec, plan.narrows_policy_on_prune());
         }
+    }
+
+    fn plan_outer_sandbox(
+        &self,
+        plan: &SandboxPlan,
+        host_profile: RuntimeHostProfile,
+        spec: &SessionSpec,
+        ctx: &LaunchContext,
+        agent_home: &Path,
+        allow_host_auth: bool,
+        launch: &mut LaunchPlan,
+    ) -> Result<Option<OuterSandboxConfig>, ApiError> {
+        if !plan.uses_outer_sandbox() {
+            return Ok(None);
+        }
+        if !org_platform::confinement::outer_sandbox_available() {
+            return Err(ApiError::new(
+                ErrorCode::Unavailable,
+                "outer OS sandbox (/usr/bin/bwrap) is required to sandbox this runtime on Linux",
+            ));
+        }
+        outer_bwrap::plan(host_profile, spec, ctx, agent_home, allow_host_auth, launch).map(Some)
     }
 
     fn verify_before_spawn(

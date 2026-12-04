@@ -14,16 +14,14 @@
 //! and `deny_unknown_fields` JSON inputs, forwards over [`crate::ports::OfficeTransport`], and
 //! suppresses internal/storage errors behind `503 Service unavailable.`.
 
-use hyper::{http::request::Parts, Method, StatusCode};
+use hyper::{http::request::Parts, Method};
 use org_proto::reviews::{
     ReviewClose, ReviewCloseParams, ReviewDiff, ReviewDiffParams, ReviewFinding,
     ReviewFindingParams, ReviewInspect, ReviewInspectParams, ReviewList, ReviewListParams,
     ReviewRequest, ReviewRequestParams, ReviewResubmit, ReviewResubmitParams,
     ReviewRoute as ReviewRouteCall, ReviewRouteParams, ReviewVerdictCall, ReviewVerdictParams,
 };
-use org_proto::web::{ReadResponse, WebError, WebErrorCode};
 use org_proto::Call as ProtoCall;
-use serde_json::Value;
 
 use super::hq_context::{resolve_hq_office, revalidate_and_resolve_hq};
 use super::{
@@ -414,30 +412,8 @@ fn is_not_authorized<T>(reply: &Result<T, OfficeFailure>) -> bool {
 }
 
 fn map_office_failure(error: OfficeFailure) -> ApiReply {
-    match error {
-        OfficeFailure::BeforeDispatch(e) => failure(e),
-        OfficeFailure::Transport => unavailable(),
-        OfficeFailure::Refused(err) => {
-            let web = WebError::from(err);
-            let status = match web.code {
-                WebErrorCode::InvalidRequest
-                | WebErrorCode::InvalidName
-                | WebErrorCode::Cycle
-                | WebErrorCode::UnknownRecipient => StatusCode::BAD_REQUEST,
-                WebErrorCode::NotAuthorized | WebErrorCode::OwnerProtected => StatusCode::FORBIDDEN,
-                WebErrorCode::NotFound => return not_found(),
-                WebErrorCode::TooLarge => StatusCode::PAYLOAD_TOO_LARGE,
-                WebErrorCode::Conflict
-                | WebErrorCode::AlreadyExists
-                | WebErrorCode::NotEmpty
-                | WebErrorCode::OperationReused => StatusCode::CONFLICT,
-                WebErrorCode::Expired => StatusCode::GONE,
-                _ => return unavailable(),
-            };
-            ApiReply::json(
-                status,
-                serde_json::to_value(ReadResponse::<Value>::Error(web)).unwrap_or(Value::Null),
-            )
-        }
-    }
+    super::office_error::map_office_failure(
+        error,
+        super::office_error::OfficeErrorOptions::sanitized_not_found(),
+    )
 }

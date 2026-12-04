@@ -297,6 +297,12 @@ mod mcp;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub use mcp::exec_confined_mcp;
 
+mod runtime_bwrap;
+pub use runtime_bwrap::{
+    build_runtime_bwrap_args, outer_sandbox_available, outer_sandbox_supported, wrap_outer_sandbox,
+    OuterSandboxConfig, RUNTIME_BWRAP_BIN,
+};
+
 #[cfg(any(test, target_os = "linux"))]
 const LINUX_MCP_ROOTS: &[&str] = &["/usr", "/lib", "/lib64", "/bin"];
 

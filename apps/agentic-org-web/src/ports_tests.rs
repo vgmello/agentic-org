@@ -986,7 +986,11 @@ fn presence_route_relays_who_and_keeps_office_refusals() {
                 }
                 Ok(json!({"members": [{
                     "id": "01M6W", "name": "Agy", "kind": "agent", "teams": [],
-                    "presence": "needs_you", "revision": 1
+                    "presence": "needs_you", "revision": 1,
+                    "session_mode": "external", "external_session": {
+                        "connected_office_id": "hq", "connected_office_name": "HQ",
+                        "lease_state": "active", "lease_expires_at": "2026-12-05T00:00:00.000Z"
+                    }
                 }]}))
             },
             |_, _, _, _| Ok(None),
@@ -1007,6 +1011,11 @@ fn presence_route_relays_who_and_keeps_office_refusals() {
         let (status, body, _) = read_json(gateway.respond(get()).await).await;
         assert_eq!(status, StatusCode::OK, "{body}");
         assert_eq!(body["result"]["members"][0]["presence"], "needs_you");
+        assert_eq!(body["result"]["members"][0]["session_mode"], "external");
+        assert_eq!(
+            body["result"]["members"][0]["external_session"]["lease_state"],
+            "active"
+        );
 
         refuse.store(true, Ordering::SeqCst);
         let (status, body, _) = read_json(gateway.respond(get()).await).await;

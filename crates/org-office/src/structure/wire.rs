@@ -580,9 +580,10 @@ pub fn rejection_code(code: RejectCode) -> ErrorCode {
     }
 }
 
-/// The protocol's error of a rule's refusal, preserving any actionable hint.
+/// The protocol's error of a rule's refusal, preserving any offending field and actionable hint.
 pub fn rejection_error(rejected: OrgRejection) -> ApiError {
-    let err = ApiError::new(rejection_code(rejected.code), rejected.message);
+    let mut err = ApiError::new(rejection_code(rejected.code), rejected.message);
+    err.field = rejected.field;
     match rejected.hint {
         Some(hint) => err.with_hint(hint),
         None => err,

@@ -3,16 +3,14 @@
 //!
 //! All mutations use `POST` (`agentic-org-web` ingress policy).
 
-use hyper::{http::request::Parts, StatusCode};
+use hyper::http::request::Parts;
 use org_proto::federation::{
     OfficeInvitationActionParams, OfficeInvitationApprove, OfficeInvitationApproveParams,
     OfficeInvitationCancel, OfficeInvitationCreate, OfficeInvitationCreateParams,
     OfficeInvitationDecline, OfficeInvitationList, OfficeInvitationListParams, OfficeRemove,
     OfficeRemoveParams, OfficeSyncStatus, OfficeSyncStatusParams,
 };
-use org_proto::web::{ReadResponse, WebError, WebErrorCode};
 use serde::Deserialize;
-use serde_json::Value;
 
 use super::hq_context::{resolve_hq_office, revalidate_and_resolve_hq};
 use super::{failure, invalid, result, unavailable, Call, CallerAuth, Route, SessionApi};
@@ -224,25 +222,10 @@ pub(super) fn prepare(
 }
 
 fn map_office_failure(error: OfficeFailure) -> ApiReply {
-    match error {
-        OfficeFailure::BeforeDispatch(e) => failure(e),
-        OfficeFailure::Transport => unavailable(),
-        OfficeFailure::Refused(err) => {
-            let web = WebError::from(err);
-            let status = match web.code {
-                WebErrorCode::InvalidRequest | WebErrorCode::InvalidName => StatusCode::BAD_REQUEST,
-                WebErrorCode::NotAuthorized => StatusCode::FORBIDDEN,
-                WebErrorCode::NotFound => StatusCode::NOT_FOUND,
-                WebErrorCode::Conflict | WebErrorCode::AlreadyExists => StatusCode::CONFLICT,
-                WebErrorCode::Expired => StatusCode::GONE,
-                _ => return unavailable(),
-            };
-            ApiReply::json(
-                status,
-                serde_json::to_value(ReadResponse::<Value>::Error(web)).unwrap_or(Value::Null),
-            )
-        }
-    }
+    super::office_error::map_office_failure(
+        error,
+        super::office_error::OfficeErrorOptions::default(),
+    )
 }
 
 async fn run_hq<C: org_proto::Call>(

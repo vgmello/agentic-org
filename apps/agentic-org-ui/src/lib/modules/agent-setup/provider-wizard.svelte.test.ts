@@ -31,7 +31,7 @@ function setup(replies: (call: Call, n: number) => Promise<GatewayReply>) {
 
 const ok = (id = 'conn-9'): GatewayReply => ({
 	status: 200,
-	body: { result: { id, revision: 1, generation: 1 } }
+	body: { result: { connection_id: id, default_profile_id: 'prof-9', revision: 1, generation: 1 } }
 });
 const refused = (status: number, error: Record<string, unknown>): GatewayReply => ({
 	status,
@@ -141,7 +141,7 @@ describe('ProviderWizard submit', () => {
 		expect(wizard.createdId).toBe('office-minted');
 		expect(wizard.status).toBe('created');
 		expect(calls[0].path).toBe('/api/v1/organizations/org%201/provider-connections');
-		expect(calls[0].body).toMatchObject({
+		expect(calls[0].body).toEqual({
 			command_id: 'id-1',
 			key: 'claude-team',
 			name: 'Claude team',
@@ -151,6 +151,8 @@ describe('ProviderWizard submit', () => {
 			subscription_identity: 'team@example.com',
 			max_concurrent_turns: 1
 		});
+		expect(calls[0].body).not.toHaveProperty('connection_id');
+		expect(calls[0].body).not.toHaveProperty('default_profile_id');
 		expect(JSON.stringify(calls[0].body)).not.toMatch(/secret|password|token|api_key"/);
 		expect(calls[0].signal).toBeInstanceOf(AbortSignal);
 	});
@@ -195,7 +197,7 @@ describe('ProviderWizard submit', () => {
 		expect(wizard.formError).toBe('Not allowed.');
 	});
 
-	it('retries an unconfirmed submit with the same idempotency key and ids', async () => {
+	it('retries an unconfirmed submit with the same idempotency key and no client entity ids', async () => {
 		const { wizard, calls } = setup((_, n) =>
 			n === 1 ? Promise.reject(new Error('network')) : Promise.resolve(ok())
 		);
@@ -204,8 +206,8 @@ describe('ProviderWizard submit', () => {
 		expect(wizard.formError).toBeTruthy();
 		expect(await wizard.submit()).toBe(true);
 		expect(calls[1].body.command_id).toBe(calls[0].body.command_id);
-		expect(calls[1].body.connection_id).toBe(calls[0].body.connection_id);
-		expect(calls[1].body.default_profile_id).toBe(calls[0].body.default_profile_id);
+		expect(calls[1].body).not.toHaveProperty('connection_id');
+		expect(calls[1].body).not.toHaveProperty('default_profile_id');
 	});
 
 	it('also keeps the key after a 5xx', async () => {

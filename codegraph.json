@@ -1,0 +1,15 @@
+{
+  "exclude": [
+    ".agents/",
+    ".repowise/",
+    ".codex/",
+    ".cursor/",
+    ".svelte-kit/",
+    "apps/agentic-org-web-prototype/",
+    "Cargo.lock",
+    "pnpm-lock.yaml",
+    "package-lock.json",
+    "*.lock",
+    "*.min.js"
+  ]
+}

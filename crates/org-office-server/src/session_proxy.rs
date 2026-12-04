@@ -194,6 +194,7 @@ pub(crate) fn build_session_hooks(
     office: &Arc<Office>,
     session_manager: &Arc<org_office_sessions::SessionManager>,
     hq_fed_slot: &HqFederationSlot,
+    live: &Arc<crate::live::LiveEvents>,
 ) -> SessionHooks {
     SessionHooks {
         sessions: {
@@ -218,17 +219,57 @@ pub(crate) fn build_session_hooks(
         },
         on_agent_stop: {
             let sessions = Arc::clone(session_manager);
+            let auth = ExternalAuth(Arc::clone(&sessions), Arc::clone(office), Arc::clone(live));
             Box::new(move |employee_id, reason| {
                 // Pausing or offboarding ends both leases: the managed run and any external one.
                 sessions.revoke_external_lease(employee_id, reason);
                 let _ = sessions.stop_session(employee_id, reason);
+                auth.publish_presence(employee_id);
             })
         },
     }
 }
 
 /// External (BYOA) agent auth over the office's session manager (`TASK-137`).
-pub(crate) struct ExternalAuth(pub(crate) Arc<org_office_sessions::SessionManager>);
+pub(crate) struct ExternalAuth(
+    pub(crate) Arc<org_office_sessions::SessionManager>,
+    pub(crate) Arc<Office>,
+    pub(crate) Arc<crate::live::LiveEvents>,
+);
+
+impl ExternalAuth {
+    fn publish_presence(&self, member: &str) {
+        let overlay = crate::wake_bridge::SessionRuntimeOverlay::new(Arc::clone(&self.0));
+        let params = org_proto::directory::WhoParams {
+            member: Some(member.to_owned()),
+            ..Default::default()
+        };
+        let Ok(Ok(result)) = self.1.who_with_runtime(&params, &overlay) else {
+            return;
+        };
+        let Some(card) = result.members.into_iter().next() else {
+            return;
+        };
+        let (mode, external) = crate::wake_bridge::session_summary(
+            &self.1,
+            &self.0,
+            member,
+            card.kind,
+            card.office.as_ref().map(|o| o.id.as_str()),
+        );
+        self.2
+            .publish_presence(org_proto::directory::MemberPresenceChangedData {
+                member_id: card.id,
+                session_mode: mode,
+                external_session: external,
+                presence: card.presence,
+                last_seen_at: org_office::format_rfc3339_ms(crate::wake_bridge::now_ms()),
+                status: card.status,
+                status_expires_at: card.status_expires_at,
+                current_task_id: card.current_task_id,
+            });
+    }
+}
 
 impl serve::ExternalAuthPort for ExternalAuth {
     fn login_request(
@@ -268,7 +309,11 @@ impl serve::ExternalAuthPort for ExternalAuth {
         member_id: &str,
         params: &ext::SignedChallengeParams,
     ) -> Result<ext::AuthLogoutResult, org_proto::ApiError> {
-        self.0.external_logout(member_id, params)
+        let result = self.0.external_logout(member_id, params)?;
+        if result.revoked {
+            self.publish_presence(member_id);
+        }
+        Ok(result)
     }
 
     fn whoami(&self, member_id: &str, external_session: Option<&str>) -> ext::AuthWhoamiResult {
@@ -280,7 +325,9 @@ impl serve::ExternalAuthPort for ExternalAuth {
         actor: &str,
         params: &ext::MemberExternalApproveParams,
     ) -> Result<ext::ExternalSessionView, org_proto::ApiError> {
-        self.0.external_approve(actor, params)
+        let result = self.0.external_approve(actor, params)?;
+        self.publish_presence(&result.employee_id);
+        Ok(result)
     }
 
     fn bind(
@@ -289,7 +336,9 @@ impl serve::ExternalAuthPort for ExternalAuth {
         employee_id: &str,
         params: &ext::MemberExternalBindParams,
     ) -> Result<ext::ExternalSessionView, org_proto::ApiError> {
-        self.0.external_bind(actor, employee_id, params)
+        let result = self.0.external_bind(actor, employee_id, params)?;
+        self.publish_presence(employee_id);
+        Ok(result)
     }
 
     fn sessions(
@@ -315,7 +364,9 @@ impl serve::ExternalAuthPort for ExternalAuth {
         employee_id: &str,
         params: &ext::MemberExternalRenewParams,
     ) -> Result<ext::ExternalSessionView, org_proto::ApiError> {
-        self.0.external_renew(actor, employee_id, params)
+        let result = self.0.external_renew(actor, employee_id, params)?;
+        self.publish_presence(employee_id);
+        Ok(result)
     }
 
     fn revoke(
@@ -324,7 +375,11 @@ impl serve::ExternalAuthPort for ExternalAuth {
         employee_id: &str,
         session_id: Option<&str>,
     ) -> Result<ext::MemberExternalRevokeResult, org_proto::ApiError> {
-        self.0.external_revoke(actor, employee_id, session_id)
+        let result = self.0.external_revoke(actor, employee_id, session_id)?;
+        if result.revoked {
+            self.publish_presence(employee_id);
+        }
+        Ok(result)
     }
 
     fn verify(&self, member_id: &str, token: Option<&str>) -> Option<String> {

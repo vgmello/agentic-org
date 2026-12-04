@@ -12,7 +12,7 @@ src/lib/modules/activity/features/command-center/ActivityStreamPanel.svelte esli
 src/lib/modules/activity/features/command-center/AssemblyLineMatrix.svelte eslint=0 svelte=1 effect=2
 src/lib/modules/activity/features/thread/ActivityThreadPanel.svelte eslint=0 svelte=0 effect=1
 src/lib/modules/agent-setup/features/agent-page/AgentSetupPage.svelte eslint=0 svelte=0 effect=1
-src/lib/modules/chat/features/workspace/ChatWorkspace.svelte eslint=1 svelte=0 effect=5
+src/lib/modules/chat/features/workspace/ChatWorkspace.svelte eslint=1 svelte=0 effect=4
 src/lib/modules/copilot/features/draft-text/DraftableText.svelte eslint=0 svelte=1 effect=1
 src/lib/modules/employees/features/hire/HiringProgress.svelte eslint=0 svelte=0 effect=1
 src/lib/modules/employees/features/hire/HrDrafting.svelte eslint=0 svelte=0 effect=1
@@ -32,7 +32,6 @@ src/lib/modules/members/features/sign-in-access/SignInAccessDialogs.svelte eslin
 src/lib/modules/messaging/features/answer-ask/AskCard.svelte eslint=0 svelte=0 effect=2
 src/lib/modules/messaging/features/open-dm/ChatSidebar.svelte eslint=0 svelte=1 effect=1
 src/lib/modules/messaging/features/send-message/Composer.svelte eslint=0 svelte=0 effect=1
-src/lib/modules/messaging/markdown.ts eslint=1 svelte=0 effect=0
 src/lib/modules/offices/features/list/OfficesPage.svelte eslint=1 svelte=0 effect=2
 src/lib/modules/offices/features/list/live.svelte.ts eslint=3 svelte=0 effect=4
 src/lib/modules/org-chart/features/chart/ChartSkeleton.svelte eslint=0 svelte=0 effect=1

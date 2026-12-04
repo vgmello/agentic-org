@@ -16,8 +16,10 @@
 	import SpotlightContextPanel from './SpotlightContextPanel.svelte';
 	import SpotlightHeaderBar from './SpotlightHeaderBar.svelte';
 	import SpotlightRecommendation from './SpotlightRecommendation.svelte';
+	import type { InboxRequest } from '$lib/modules/inbox/types';
 	import SpotlightRiskStrip from './SpotlightRiskStrip.svelte';
 	import SpotlightSessionReceipt from './SpotlightSessionReceipt.svelte';
+	import ApprovalCommandPreview from '$lib/components/ApprovalCommandPreview.svelte';
 
 	interface Props {
 		spotlight: readonly SpotlightDecision[];
@@ -217,6 +219,11 @@
 		});
 		if (handled) await focusAfterHandle();
 	}
+
+	async function submitInline(request: InboxRequest) {
+		const decision = currentDecision;
+		if (decision && (await controller.submitInline(decision, request))) await focusAfterHandle();
+	}
 </script>
 
 <article
@@ -292,12 +299,31 @@
 				{currentDecision.title}
 			</h3>
 
+			{#if currentDecision.workRef || currentDecision.commandPreview}
+				<dl class="grid min-w-0 gap-2 text-sm [overflow-wrap:anywhere]">
+					{#if currentDecision.workRef}
+						<div>
+							<dt class="font-semibold">Work item</dt>
+							<dd>{currentDecision.workRef.key} · {currentDecision.workRef.title}</dd>
+						</div>
+					{/if}
+					{#if currentDecision.commandPreview}
+						<div>
+							<dt class="font-semibold">Command preview</dt>
+							<dd><ApprovalCommandPreview preview={currentDecision.commandPreview} /></dd>
+						</div>
+					{/if}
+				</dl>
+			{/if}
+
 			{#if !currentReceipt}
-				<SpotlightRecommendation
-					tone={currentDecision.recTone}
-					riskLabel={currentDecision.recRiskLabel}
-					recommendation={currentDecision.recommendation}
-				/>
+				{#if currentDecision.recommendation}
+					<SpotlightRecommendation
+						tone={currentDecision.recTone}
+						riskLabel={currentDecision.recRiskLabel}
+						recommendation={currentDecision.recommendation}
+					/>
+				{/if}
 
 				<SpotlightRiskStrip
 					cells={[currentDecision.risk, currentDecision.impact, currentDecision.proof].filter(
@@ -320,6 +346,7 @@
 			decision={currentDecision}
 			totalCount={spotlight.length}
 			busy={isCurrentBusy}
+			onInline={submitInline}
 			receipt={currentReceipt}
 			declining={decliningId === currentDecision.id}
 			bind:declineReason

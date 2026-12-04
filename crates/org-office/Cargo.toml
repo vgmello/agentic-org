@@ -18,6 +18,8 @@ required-features = ["testkit"]
 base64.workspace = true
 # Only `attachments::testkit::sample_png`: test fixture PNG encoding.
 image = { workspace = true, optional = true }
+org-office-core = { path = "../org-office-core" }
+org-private-notes = { path = "../org-private-notes" }
 org-accounting = { path = "../org-accounting" }
 org-budgets = { path = "../org-budgets" }
 org-docs = { path = "../org-docs" }
