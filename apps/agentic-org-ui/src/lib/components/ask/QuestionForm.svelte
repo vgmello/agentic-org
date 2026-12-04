@@ -5,8 +5,11 @@
 	import { Checkbox } from '$lib/components/ui/checkbox';
 	import { Label } from '$lib/components/ui/label';
 	import { cn } from '$lib/utils.js';
-	import { optionsOf } from '$lib/modules/messaging/engine';
-	import type { AskQuestion, QuestionAnswer } from '$lib/modules/messaging/types';
+	import {
+		optionsOf,
+		type AskQuestion,
+		type QuestionAnswer
+	} from '$lib/platform/http/ask-questions';
 
 	/**
 	 * An ask with several questions, or one multi-select or typed question (REQ-04, CHAT-44): a Bits UI radio group for a
@@ -96,7 +99,7 @@
 	function submit(event: SubmitEvent) {
 		event.preventDefault();
 		if (!last) return go(step + 1);
-		if (missing.length || disabled || submitDisabled) return;
+		if (missing.length || !questions.some(answered) || disabled || submitDisabled) return;
 		const payload: QuestionAnswer[] = questions
 			.map((q): QuestionAnswer => {
 				const current = valueOf(q.id);
@@ -258,7 +261,7 @@
 			<Button
 				type="submit"
 				size="sm"
-				disabled={disabled || submitDisabled || missing.length > 0}
+				disabled={disabled || submitDisabled || missing.length > 0 || !questions.some(answered)}
 				data-testid="send-answers">Send answers</Button
 			>
 			{#if missing.length}<p class="text-xs/5 text-fg-muted" aria-live="polite">

@@ -16,6 +16,7 @@
 	import SpotlightContextPanel from './SpotlightContextPanel.svelte';
 	import SpotlightHeaderBar from './SpotlightHeaderBar.svelte';
 	import SpotlightRecommendation from './SpotlightRecommendation.svelte';
+	import type { InboxRequest } from '$lib/modules/inbox/types';
 	import SpotlightRiskStrip from './SpotlightRiskStrip.svelte';
 	import SpotlightSessionReceipt from './SpotlightSessionReceipt.svelte';
 
@@ -217,6 +218,11 @@
 		});
 		if (handled) await focusAfterHandle();
 	}
+
+	async function submitInline(request: InboxRequest) {
+		const decision = currentDecision;
+		if (decision && (await controller.submitInline(decision, request))) await focusAfterHandle();
+	}
 </script>
 
 <article
@@ -293,11 +299,13 @@
 			</h3>
 
 			{#if !currentReceipt}
-				<SpotlightRecommendation
-					tone={currentDecision.recTone}
-					riskLabel={currentDecision.recRiskLabel}
-					recommendation={currentDecision.recommendation}
-				/>
+				{#if currentDecision.recommendation}
+					<SpotlightRecommendation
+						tone={currentDecision.recTone}
+						riskLabel={currentDecision.recRiskLabel}
+						recommendation={currentDecision.recommendation}
+					/>
+				{/if}
 
 				<SpotlightRiskStrip
 					cells={[currentDecision.risk, currentDecision.impact, currentDecision.proof].filter(
@@ -320,6 +328,7 @@
 			decision={currentDecision}
 			totalCount={spotlight.length}
 			busy={isCurrentBusy}
+			onInline={submitInline}
 			receipt={currentReceipt}
 			declining={decliningId === currentDecision.id}
 			bind:declineReason

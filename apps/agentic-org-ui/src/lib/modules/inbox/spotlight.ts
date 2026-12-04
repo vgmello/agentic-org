@@ -7,7 +7,6 @@ import {
 import type { OrgSnapshot, WorkItemSummary } from '$lib/proto';
 import type { InboxItem } from './types';
 import {
-	recRiskLabelFor,
 	workItemToSpotlight,
 	workSpotlightScore,
 	type SpotlightCell,
@@ -112,14 +111,25 @@ function resolveInboxActions(item: InboxItem): {
 	const hasDeny = item.actions.includes('deny');
 	const hasChoose = item.actions.includes('choose') && (item.choices?.length ?? 0) > 0;
 	const hasDismiss = item.actions.includes('dismiss');
+	const needsChat =
+		item.open?.path.startsWith('/chat') &&
+		!hasApprove &&
+		!hasChoose &&
+		!item.actions.includes('reply') &&
+		!item.actions.includes('answer');
+	const unansweredAsk = isAskReplyCutoffSource(item.source);
 
-	const primaryAction: SpotlightPrimaryAction = hasApprove
-		? { kind: 'approve_inbox', label: inboxPrimaryLabel(item) }
-		: hasChoose
-			? { kind: 'choose_inbox', label: item.choices![0].label, choiceId: item.choices![0].id }
-			: hasDismiss
-				? { kind: 'dismiss_inbox', label: 'Dismiss' }
-				: { kind: 'open_inbox', label: item.open?.label ?? 'Open in Inbox' };
+	const primaryAction: SpotlightPrimaryAction = item.actions.includes('answer')
+		? { kind: 'open_inbox', label: 'Answer in Inbox' }
+		: hasApprove
+			? { kind: 'approve_inbox', label: inboxPrimaryLabel(item) }
+			: hasChoose
+				? { kind: 'choose_inbox', label: item.choices![0].label, choiceId: item.choices![0].id }
+				: needsChat
+					? { kind: 'open_inbox', label: 'Answer in Chat' }
+					: hasDismiss && !unansweredAsk
+						? { kind: 'dismiss_inbox', label: 'Dismiss' }
+						: { kind: 'open_inbox', label: item.open?.label ?? 'Open in Inbox' };
 
 	const secondaryAction: SpotlightSecondaryAction | undefined = hasDeny
 		? { kind: 'deny_inbox', label: 'Deny' }
@@ -198,11 +208,16 @@ function externalAuthSignals(ea: PendingExternalAuthView): {
 	};
 }
 
-function recToneForInbox(item: InboxItem): SpotlightDecision['recTone'] {
-	if (item.external_auth) return externalAuthSignals(item.external_auth).recTone;
-	if (item.kind === 'problem') return 'bad';
-	if (item.kind === 'decision' || item.kind === 'question') return 'warn';
-	return item.recommendation ? 'ok' : 'neutral';
+/** Recommendation identifiers are wire option IDs, never background context. */
+export function optionRecommendation(item: InboxItem): string | undefined {
+	const recommendation = item.recommendation;
+	return (
+		item.choices?.find((choice) => choice.id === recommendation)?.label ??
+		item.questions
+			?.flatMap((question) => question.options ?? [])
+			.find((choice) => choice.id === recommendation)?.label ??
+		recommendation
+	);
 }
 
 function inboxToSpotlight(
@@ -235,18 +250,19 @@ function inboxToSpotlight(
 	if (item.open?.label) auditChecks.push(item.open.label);
 	if (deadlineLabel) auditChecks.push(deadlineLabel);
 
-	const recTone = eaSignals?.recTone ?? recToneForInbox(item);
-	const recRiskLabel = eaSignals?.recRiskLabel ?? recRiskLabelFor(recTone);
+	const recTone = eaSignals?.recTone ?? 'neutral';
+	const recRiskLabel = eaSignals?.recRiskLabel;
 	const isChiefOfStaff =
 		item.who.id === 'tess' ||
 		resolvedMember?.agent?.role === 'chief_of_staff' ||
 		item.source.toLowerCase().includes('tess') ||
 		item.source.toLowerCase().includes('chief of staff');
-	const detailHref = item.external_auth
-		? `/inbox?item=${encodeURIComponent(item.id)}`
-		: item.open?.path && !/^\/work\/[^/?#]+/.test(item.open.path)
-			? item.open.path
-			: `/inbox?item=${encodeURIComponent(item.id)}`;
+	const detailHref =
+		item.external_auth || item.actions.includes('answer')
+			? `/inbox?item=${encodeURIComponent(item.id)}`
+			: item.open?.path && !/^\/work\/[^/?#]+/.test(item.open.path)
+				? item.open.path
+				: `/inbox?item=${encodeURIComponent(item.id)}`;
 
 	return {
 		id: item.id,
@@ -264,7 +280,7 @@ function inboxToSpotlight(
 		projectName,
 		projectId: item.project?.id,
 		title: item.title,
-		recommendation: item.recommendation ?? item.why,
+		recommendation: optionRecommendation(item) ?? '',
 		recTone,
 		recRiskLabel,
 		backgroundContext: item.why,

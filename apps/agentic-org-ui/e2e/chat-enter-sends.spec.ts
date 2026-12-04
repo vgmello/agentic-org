@@ -34,6 +34,8 @@ test(
 		});
 
 		const composer = page.getByTestId('composer');
+		const sendButton = page.getByRole('button', { name: 'Send (Enter)', exact: true });
+		await expect(sendButton).toBeVisible();
 		await composer.fill('first line');
 		await composer.press('Shift+Enter');
 		await composer.pressSequentially('second line');
@@ -42,20 +44,28 @@ test(
 
 		await composer.press('Enter');
 		const body = list.getByTestId('message-body').filter({ hasText: 'second line' });
-		await expect(page.getByTestId('sending')).toBeVisible();
+		const row = list.getByTestId('message').filter({ hasText: 'second line' });
+		// Instant 0ms optimistic render: zero 'Sending…' flash, visible immediately as a normal row.
+		await expect(page.getByTestId('sending')).toHaveCount(0);
 		await expect(body).toHaveCount(1);
+		await expect(row).toHaveAttribute('data-id', /^pending-/);
 
-		// A live reload while the send is unconfirmed must not remove the row.
+		// A live reload while the send is unconfirmed must not remove the row or flash 'Sending…'.
 		await page.evaluate(() => {
 			Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
 			document.dispatchEvent(new Event('visibilitychange'));
 		});
-		await expect(page.getByTestId('sending')).toBeVisible();
+		await expect(page.getByTestId('sending')).toHaveCount(0);
 		await expect(body).toHaveCount(1);
 
 		await page.evaluate(() => window.releaseChatSend());
 		await expect(page.getByTestId('sending')).toHaveCount(0);
 		await expect(body).toHaveCount(1);
+		await expect(row).not.toHaveAttribute('data-id', /^pending-/);
+
+		// Toggling Enter sends updates the submit button accessible shortcut label.
+		await page.getByLabel('Enter sends').uncheck();
+		await expect(page.getByRole('button', { name: 'Send (⌘ Enter)', exact: true })).toBeVisible();
 		expect(pageErrors).toEqual([]);
 	}
 );

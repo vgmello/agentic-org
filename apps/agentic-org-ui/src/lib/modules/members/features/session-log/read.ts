@@ -6,6 +6,7 @@ import type { SessionFile } from '../../types';
 import type { SessionLog } from './entries';
 import { parseClaude } from './parse-claude';
 import { parseCodex } from './parse-codex';
+import { decodeTranscript } from '../../http-transcript';
 
 export function parseSessionFile(file: SessionFile): SessionLog {
 	const parsed = file.format === 'claude' ? parseClaude(file.lines) : parseCodex(file.lines);
@@ -16,14 +17,19 @@ export async function readSessionLog(
 	api: Pick<MembersApi, 'sessionFile'>,
 	organizationId: string,
 	memberId: string,
-	runId: string
+	runId: string,
+	signal?: AbortSignal,
+	cursor?: number
 ): Promise<SessionLog> {
-	return parseSessionFile(await api.sessionFile(organizationId, memberId, runId));
+	const result = await api.sessionFile(organizationId, memberId, runId, signal, cursor);
+	return 'lines' in result
+		? parseSessionFile(result)
+		: decodeTranscript(result.transcript, memberId, runId);
 }
 
 /** The runtime's name for the header: "Claude Code 2.1.4", "Codex". */
 export const formatName = (log: Pick<SessionLog, 'format' | 'toolVersion'>) =>
-	`${log.format === 'claude' ? 'Claude Code' : 'Codex'}${log.toolVersion ? ` ${log.toolVersion}` : ''}`;
+	`${{ claude: 'Claude Code', codex: 'Codex', agy: 'Agy', gemini: 'Gemini', kimi: 'Kimi', pi: 'Pi', unknown: 'Unknown runtime' }[log.format]}${log.toolVersion ? ` ${log.toolVersion}` : ''}`;
 
 /** Long output is cut to `limit` lines for the row; the rest is one click away. */
 export function previewLines(text: string, limit: number): { shown: string; hidden: number } {

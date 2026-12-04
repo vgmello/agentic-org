@@ -5,38 +5,16 @@ import {
 	type GatewayRequestOptions
 } from '$lib/platform/http/gateway-errors';
 import { asRec, asStr, type Rec } from '$lib/platform/http/decode';
-import type { ConversationAccessFence } from './conversation-access-fence';
-import type {
-	ChatAccepted,
-	ChatCall,
-	ChatMessage,
-	ChatRefusal,
-	Conversation,
-	Mute,
-	MuteMode,
-	Reaction
-} from './types';
-import {
-	buildAskQuestions,
-	mapConversation,
-	mapMessage,
-	optField,
-	unwrapChatReply,
-	type DirectoryEntry
-} from './http-wire';
+import { stripConversationFromSnapshot, type CacheState } from './http-cache';
+import type { ChatAccepted, ChatCall, ChatRefusal, Conversation, MuteMode } from './types';
+import { buildAskQuestions, mapConversation, optField, unwrapChatReply } from './http-wire';
 import {
 	attachmentFilterFields,
 	attachmentIdsField,
 	type MessageAttachmentFilter
 } from './http-wire-attachments';
 
-export interface CacheState {
-	fence: ConversationAccessFence;
-	reactions: Map<string, { conversationId: string; values: Partial<Record<Reaction, string[]>> }>;
-	lastMessageByConv: Map<string, string>;
-	applied: Map<string, ChatAccepted>;
-	mutes: Map<string, Mute>;
-}
+export type { CacheState };
 
 export interface DispatchContext {
 	base: string;
@@ -144,6 +122,13 @@ export async function readChatMessagesPage(
 
 export function forgetConversation(cache: CacheState, conversationId: string): void {
 	cache.lastMessageByConv.delete(conversationId);
+	cache.messagesByConv.delete(conversationId);
+	if (cache.lastActiveConversationId === conversationId) {
+		cache.lastActiveConversationId = undefined;
+	}
+	if (cache.lastSnapshot) {
+		cache.lastSnapshot = stripConversationFromSnapshot(cache.lastSnapshot, conversationId);
+	}
 	for (const [id, entry] of cache.reactions) {
 		if (entry.conversationId === conversationId) cache.reactions.delete(id);
 	}
@@ -392,43 +377,4 @@ export function mergeConversations(convRes: Rec, chanRes: Rec) {
 		}
 	}
 	return { conversations: [...byId.values()], joinedIds, readAt, lastReadByConv, pinnedIds };
-}
-
-export function collectMessages(
-	lists: { convId: string; items: unknown[] }[],
-	cache: CacheState,
-	pinnedIds: ReadonlySet<string>,
-	lastReadByConv: ReadonlyMap<string, string>,
-	readAt: Record<string, string>,
-	failed: ReadonlyMap<string, string>
-) {
-	for (const [id, entry] of cache.reactions) {
-		if (!failed.has(entry.conversationId)) cache.reactions.delete(id);
-	}
-	for (const id of cache.lastMessageByConv.keys()) {
-		if (!failed.has(id)) cache.lastMessageByConv.delete(id);
-	}
-	const messages: ChatMessage[] = [];
-	const dirMap = new Map<string, DirectoryEntry>();
-	let maxSeq = 0;
-	for (const { convId, items } of lists) {
-		const readMsgId = lastReadByConv.get(convId);
-		for (const item of items) {
-			const mapped = mapMessage(item, convId, pinnedIds);
-			if (!mapped) continue;
-			messages.push(mapped.message);
-			maxSeq = Math.max(maxSeq, mapped.seq);
-			if (mapped.message.reactions)
-				cache.reactions.set(mapped.message.id, {
-					conversationId: convId,
-					values: mapped.message.reactions
-				});
-			if (!failed.has(convId)) cache.lastMessageByConv.set(convId, mapped.message.id);
-			if (readMsgId && mapped.message.id === readMsgId && !readAt[convId]) {
-				readAt[convId] = mapped.message.created_at;
-			}
-			if (mapped.sender) dirMap.set(mapped.sender.id, mapped.sender);
-		}
-	}
-	return { messages, maxSeq, directory: dirMap.size ? [...dirMap.values()] : undefined };
 }
