@@ -332,9 +332,8 @@
 		padding: 4px 12px 4px;
 		font-size: 0.6875rem;
 		line-height: 1.714;
-		font-weight: 650;
-		letter-spacing: var(--exec-cmdk-grp-tracking, 0.08em);
-		text-transform: uppercase;
+		font-weight: 500;
+		letter-spacing: var(--exec-cmdk-grp-tracking, 0);
 		color: var(--exec-dim);
 	}
 	.exec-cmdk-ai-chip {

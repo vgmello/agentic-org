@@ -1,5 +1,5 @@
 /*
- * Theme: ocean — Frosted Ocean Dark (default for Executive UI v2)
+ * Theme: ocean — Stepped Navy Ocean Dark (default for Executive UI v2)
  * Strictly scoped to `html[data-ui-theme='ocean']` and `.swatch-ocean`.
  * Binds both executive tokens and app-wide look tokens to Ocean's single semantic ramp.
  */
@@ -7,18 +7,30 @@
 html[data-ui-theme='ocean'] {
 	color-scheme: dark;
 
+	/* Stepped Ocean navy palette (shared across Home and interior pages) */
+	--ocean-canvas: #08101e;
+	--ocean-rail: #0b1424;
+	--ocean-panel: #0f1a2e;
+	--ocean-well: #14223a;
+	--ocean-selected: #1c314d;
+	--ocean-header: #0b1424;
+	--ocean-list: var(--ocean-rail);
+	--ocean-glass-sheen: none;
+	--ocean-glass-fill: var(--ocean-panel);
+	--ocean-glass-hover: var(--ocean-well);
+
 	/* Intra-theme unified semantic tokens */
 	--bar-track: rgba(186, 222, 255, 0.14);
 
 	--tone-accent: #38bdf8;
-	--tone-accent-bar: linear-gradient(90deg, #38bdf8, #7dd3fc);
+	--tone-accent-bar: #38bdf8;
 	--tone-accent-hi: #0ea5e9;
 	--tone-accent-ink: #7dd3fc;
 	--tone-accent-bg: rgba(56, 189, 248, 0.13);
 	--tone-accent-ring: rgba(125, 211, 252, 0.3);
 
 	--tone-ok: #34d399;
-	--tone-ok-bar: linear-gradient(90deg, #10b981, #34d399);
+	--tone-ok-bar: #34d399;
 	--tone-ok-ink: #6ee7b7;
 	--tone-ok-bg: rgba(52, 211, 153, 0.12);
 	--tone-ok-ring: rgba(52, 211, 153, 0.28);
@@ -39,11 +51,11 @@ html[data-ui-theme='ocean'] {
 	--tone-queued-ink: #c4b5fd;
 
 	/* App-wide look tokens (Work, Projects, Teams, Offices, Chat, Costs, Settings, Pills) */
-	--surface: #0a1424;
-	--surface-sunken: #060b14;
-	--surface-chip: #142238;
-	--surface-raised: rgba(167, 215, 250, 0.055);
-	--surface-overlay: rgba(167, 215, 250, 0.1);
+	--surface: var(--ocean-panel);
+	--surface-sunken: var(--ocean-rail);
+	--surface-chip: var(--ocean-well);
+	--surface-raised: var(--ocean-panel);
+	--surface-overlay: var(--ocean-selected);
 	--line-subtle: rgba(186, 222, 255, 0.08);
 	--line: rgba(186, 222, 255, 0.12);
 	--line-strong: rgba(186, 222, 255, 0.22);
@@ -55,8 +67,8 @@ html[data-ui-theme='ocean'] {
 	--fg-muted: #b0bfd1;
 	--fg-subtle: #8599b2;
 
-	--primary: #0274b0;
-	--primary-hover: #0369a1;
+	--primary: #0369a1;
+	--primary-hover: #075985;
 	--ring: var(--tone-accent);
 	--brand: var(--tone-accent);
 	--focus: var(--tone-accent);
@@ -93,89 +105,77 @@ html[data-ui-theme='ocean'] {
 	--danger-text-stronger: var(--tone-bad-ink);
 
 	/* shadcn-svelte semantic bindings */
-	--background: #060b14;
-	--card: rgba(9, 20, 36, 0.42);
-	--popover: rgba(11, 20, 38, 0.92);
+	--background: var(--ocean-canvas);
+	--card: var(--ocean-panel);
+	--popover: var(--ocean-well);
 	--border: rgba(186, 222, 255, 0.12);
 
-	/* Ocean frosted surfaces */
-	--ocean-glass-sheen: linear-gradient(155deg, rgba(167, 215, 250, 0.055), transparent 72%);
-	--exec-bg: #060b14;
-	--exec-sidebar-bg: rgba(9, 17, 30, 0.58);
-	--exec-sidebar-blur: blur(24px) saturate(155%);
-	--exec-sidebar-sheen: var(--ocean-glass-sheen);
-	--exec-surface: rgba(9, 20, 36, 0.34);
-	--exec-surface-hi: rgba(15, 28, 50, 0.44);
-	--exec-well: rgba(7, 14, 26, 0.28);
-	--exec-panel-sheen: var(--ocean-glass-sheen);
-	--exec-panel-bg: var(--ocean-glass-sheen), var(--exec-surface);
-	--exec-panel-bg-hover: var(--ocean-glass-sheen), var(--exec-surface-hi);
-	--exec-border: rgba(186, 222, 255, 0.11);
-	--exec-border-hi: rgba(186, 222, 255, 0.22);
-	--exec-blur: blur(0.9px) saturate(145%);
-	--exec-shadow:
-		inset 0 1px 0 rgba(186, 222, 255, 0.12), inset 0 0 0 1px var(--exec-border),
-		0 14px 36px -14px rgba(0, 0, 0, 0.55);
-	--exec-shadow-hi:
-		inset 0 1px 0 rgba(186, 222, 255, 0.19), inset 0 0 0 1px var(--exec-border-hi),
-		0 18px 42px -14px rgba(0, 0, 0, 0.62);
+	/* Ocean stepped navy surfaces & compact 7px/5px radii (matching Graphite) */
+	--exec-bg: var(--ocean-canvas);
+	--exec-sidebar-bg: var(--ocean-rail);
+	--exec-sidebar-blur: none;
+	--exec-sidebar-sheen: none;
+	--exec-surface: var(--ocean-panel);
+	--exec-surface-hi: var(--ocean-well);
+	--exec-well: var(--ocean-rail);
+	--exec-panel-sheen: none;
+	--exec-panel-bg: var(--exec-surface);
+	--exec-panel-bg-hover: var(--exec-surface-hi);
+	--exec-border: rgba(186, 222, 255, 0.1);
+	--exec-border-hi: rgba(186, 222, 255, 0.2);
+	--exec-blur: none;
+	--exec-shadow: inset 0 0 0 1px var(--exec-border);
+	--exec-shadow-hi: inset 0 0 0 1px var(--exec-border-hi);
 	--exec-ink: #f8fafc;
 	--exec-body: #d6e1ee;
 	--exec-muted: #b0bfd1;
 	--exec-dim: #8599b2;
-	--exec-pillar-name-ink: #c5d8ec;
-	--exec-accent: #0274b0;
+	--exec-pillar-name-ink: #b0bfd1;
+	--exec-accent: #0369a1;
+	--exec-spot-accent-display: none;
+	--exec-panel-radius: 7px;
+	--exec-lenses-radius: 5px;
+	--exec-sm-radius: 5px;
+	--exec-ctrl-radius: 5px;
+	--exec-inset-radius: 7px;
+	--exec-memo-radius: 7px;
+	--exec-tess-radius: 7px;
 
-	/* Ocean floating top bar & frosted command pill */
+	/* Ocean flat top bar & command pill */
 	--exec-topbar-height: 68px;
-	--exec-topbar-bg: transparent;
-	--exec-topbar-border: 0px solid transparent;
-	--exec-topbar-fade: linear-gradient(
-		180deg,
-		rgba(6, 13, 25, 0.74) 0%,
-		rgba(6, 13, 25, 0.42) 72%,
-		rgba(6, 13, 25, 0) 100%
-	);
-	--exec-topbar-fade-blur: blur(18px) saturate(145%);
-	--exec-cmdk-radius: 14px;
-	--exec-cmdk-bg: rgba(10, 19, 35, 0.36);
-	--exec-cmdk-bg-hover: rgba(14, 27, 49, 0.48);
-	--exec-cmdk-blur: blur(1.2px) saturate(145%);
-	--exec-cmdk-shadow:
-		inset 0 1px 0 rgba(186, 222, 255, 0.2), inset 0 0 0 1px rgba(186, 222, 255, 0.16),
-		0 10px 30px -10px rgba(0, 0, 0, 0.58);
-	--exec-cmdk-shadow-hover:
-		inset 0 1px 0 rgba(224, 242, 254, 0.28), inset 0 0 0 1px rgba(125, 211, 252, 0.36),
-		0 14px 34px -10px rgba(2, 6, 23, 0.72), 0 0 0 3px rgba(56, 189, 248, 0.08);
-	--exec-cmdk-hover-lift: translateY(-0.5px);
-	--exec-cmdk-trigger-radius: 10px;
+	--exec-topbar-bg: var(--ocean-header);
+	--exec-topbar-border: 1px solid rgba(186, 222, 255, 0.08);
+	--exec-topbar-fade: none;
+	--exec-topbar-fade-blur: none;
+	--exec-cmdk-radius: 5px;
+	--exec-cmdk-bg: var(--ocean-panel);
+	--exec-cmdk-bg-hover: var(--ocean-well);
+	--exec-cmdk-blur: none;
+	--exec-cmdk-shadow: inset 0 0 0 1px var(--exec-border);
+	--exec-cmdk-shadow-hover: inset 0 0 0 1px var(--exec-border-hi);
+	--exec-cmdk-hover-lift: none;
+	--exec-cmdk-trigger-radius: 5px;
 	--exec-cmdk-trigger-ink: #9bb0c9;
 	--exec-cmdk-trigger-hover-bg: rgba(186, 222, 255, 0.05);
 	--exec-cmdk-icon: #7c91ae;
 	--exec-cmdk-icon-hover: var(--tone-accent-ink);
-	--exec-cmdk-kbd-radius: 6px;
-	--exec-cmdk-kbd-bg: rgba(186, 222, 255, 0.08);
+	--exec-cmdk-kbd-radius: 5px;
+	--exec-cmdk-kbd-bg: var(--ocean-rail);
 	--exec-cmdk-kbd-shadow: inset 0 0 0 1px rgba(186, 222, 255, 0.15);
 	--exec-cmdk-kbd-ink: #94a3b8;
 	--exec-cmdk-sep: rgba(186, 222, 255, 0.13);
-	--exec-ai-radius: 9px;
-	--exec-ai-bg: linear-gradient(135deg, rgba(56, 189, 248, 0.24) 0%, rgba(14, 165, 233, 0.16) 100%);
-	--exec-ai-bg-hover: linear-gradient(
-		135deg,
-		rgba(56, 189, 248, 0.38) 0%,
-		rgba(14, 165, 233, 0.28) 100%
-	);
-	--exec-ai-shadow:
-		inset 0 1px 0 rgba(224, 242, 254, 0.28), inset 0 0 0 1px rgba(125, 211, 252, 0.34);
-	--exec-ai-shadow-hover:
-		inset 0 1px 0 rgba(224, 242, 254, 0.4), inset 0 0 0 1px rgba(125, 211, 252, 0.56);
+	--exec-ai-radius: 5px;
+	--exec-ai-bg: var(--tone-accent-bg);
+	--exec-ai-bg-hover: var(--primary);
+	--exec-ai-shadow: inset 0 0 0 1px var(--tone-accent-ring);
+	--exec-ai-shadow-hover: inset 0 0 0 1px var(--tone-accent-ring);
 	--exec-ai-ink: #e0f2fe;
 	--exec-ai-ink-hover: #ffffff;
 	--exec-ai-ico: var(--tone-accent-ink);
 	--exec-ai-ico-hover: #ffffff;
 
-	/* Progress bars & chart fills bound to unified --tone-*-bar ramp */
-	--exec-bar-budget: linear-gradient(90deg, #38bdf8 0%, #fbbf24 100%);
+	/* Solid progress bars & chart fills bound to unified --tone-*-bar ramp */
+	--exec-bar-budget: var(--tone-accent);
 	--exec-bar-sky: var(--tone-accent-bar);
 	--exec-bar-ok: var(--tone-ok-bar);
 	--exec-bar-warn: var(--tone-warn-bar);
@@ -183,28 +183,21 @@ html[data-ui-theme='ocean'] {
 	--exec-seg-agents: var(--tone-accent-bar);
 	--exec-seg-ci: var(--tone-ok-bar);
 	--exec-seg-human: var(--tone-warn-bar);
-	--exec-seg-queued: linear-gradient(90deg, #7c3aed 0%, #a78bfa 100%);
+	--exec-seg-queued: var(--tone-queued);
 	--exec-seg-queued-high: var(--tone-bad-bar);
 
-	--exec-cta-bg: linear-gradient(135deg, #035f91 0%, #0274b0 100%);
-	--exec-cta-fill: linear-gradient(135deg, #035582 0%, #0369a1 55%, #026ca6 100%);
-	--exec-cta-shadow:
-		inset 0 1px 0 rgba(224, 242, 254, 0.28), inset 0 0 0 1px rgba(125, 211, 252, 0.32),
-		0 2px 6px rgba(0, 0, 0, 0.34);
-	--exec-cta-shadow-hover:
-		inset 0 1px 0 rgba(224, 242, 254, 0.42), inset 0 0 0 1px rgba(125, 211, 252, 0.54),
-		0 8px 22px -5px rgba(14, 165, 233, 0.52);
-	--exec-cta-hover-lift: translateY(-1px);
-	--exec-cta-glass-radius: 10px;
+	/* Solid high-contrast primary CTAs (no gradient sweep, sheen, or glow) */
+	--exec-cta-bg: #0369a1;
+	--exec-cta-fill: #075985;
+	--exec-cta-shadow: inset 0 0 0 1px rgba(125, 211, 252, 0.24);
+	--exec-cta-shadow-hover: inset 0 0 0 1px rgba(125, 211, 252, 0.34);
+	--exec-cta-hover-lift: none;
+	--exec-cta-glass-radius: 5px;
 	--exec-cta-glass-bg: var(--tone-accent-bg);
-	--exec-cta-glass-bg-hover: var(--tone-accent-bg);
-	--exec-cta-glass-blur: blur(12px) saturate(145%);
-	--exec-cta-glass-shadow:
-		inset 0 1px 0 rgba(186, 230, 253, 0.22), inset 0 0 0 1px var(--tone-accent-ring),
-		0 8px 22px -10px rgba(0, 0, 0, 0.5);
-	--exec-cta-glass-shadow-hover:
-		inset 0 1px 0 rgba(224, 242, 254, 0.34), inset 0 0 0 1px rgba(125, 211, 252, 0.58),
-		0 10px 26px -6px rgba(14, 165, 233, 0.46);
+	--exec-cta-glass-bg-hover: #0369a1;
+	--exec-cta-glass-blur: none;
+	--exec-cta-glass-shadow: inset 0 0 0 1px var(--tone-accent-ring);
+	--exec-cta-glass-shadow-hover: inset 0 0 0 1px var(--tone-accent-ring);
 	--exec-cta-glass-ink: #e0f2fe;
 	--exec-cta-glass-ico: var(--tone-accent-ink);
 	--exec-btn-outline-bg: rgba(255, 255, 255, 0.04);
@@ -214,214 +207,147 @@ html[data-ui-theme='ocean'] {
 	--exec-btn-outline-ring: rgba(186, 222, 255, 0.24);
 	--exec-btn-outline-ring-hover: rgba(186, 222, 255, 0.42);
 	--exec-btn-ghost-bg-hover: rgba(186, 222, 255, 0.08);
-	--exec-avatar-bg: #142238;
-	--exec-avatar-ring: #0a1424;
+	--exec-avatar-bg: var(--ocean-well);
+	--exec-avatar-ring: var(--ocean-panel);
 
-	--exec-cos-bg: linear-gradient(150deg, rgba(56, 189, 248, 0.07) 0%, rgba(12, 24, 44, 0.46) 100%);
-	--exec-cos-fade: rgba(12, 24, 44, 0.94);
-	--exec-cos-border: rgba(125, 211, 252, 0.16);
+	--exec-cos-bg: var(--ocean-rail);
+	--exec-cos-fade: #0b1424;
+	--exec-cos-border: rgba(186, 222, 255, 0.1);
 	--exec-cos-rule: var(--tone-accent);
 
 	--exec-nav-dot: var(--tone-warn);
-	--exec-nav-dot-halo: rgba(251, 191, 36, 0.18);
-	--exec-nav-dot-ring: #09111e;
+	--exec-nav-dot-halo: transparent;
+	--exec-nav-dot-ring: var(--ocean-rail);
 
-	--exec-hor-item-bg: rgba(8, 16, 30, 0.22);
-	--exec-hor-item-bg-hover: rgba(16, 31, 55, 0.36);
-	--exec-hor-date-bg: rgba(10, 19, 36, 0.62);
+	--exec-hor-item-bg: var(--ocean-rail);
+	--exec-hor-item-bg-hover: var(--ocean-well);
+	--exec-hor-date-bg: var(--ocean-panel);
 	--exec-hor-date-month-ink: #8599b2;
 	--exec-hor-date-day-ink: #f8fafc;
 
-	/* POC Ocean CMD+K calmer frosted steel-navy glass (poc/v6.html:372-526, 2741-2753) */
-	--exec-cmdk-dialog-radius: 18px;
-	--exec-cmdk-menu-bg: var(--ocean-glass-sheen), rgba(20, 34, 59, 0.92);
-	--exec-cmdk-menu-blur: blur(34px) saturate(185%);
+	/* Ocean CMD+K flat stepped navy dialog */
+	--exec-cmdk-dialog-radius: 7px;
+	--exec-cmdk-tab-grp-radius: 5px;
+	--exec-cmdk-tab-radius: 5px;
+	--exec-cmdk-esc-radius: 5px;
+	--exec-cmdk-opt-radius: 5px;
+	--exec-cmdk-menu-bg: var(--ocean-panel);
+	--exec-cmdk-menu-blur: none;
 	--exec-cmdk-menu-shadow:
-		inset 0 1px 0 rgba(186, 222, 255, 0.22), inset 0 0 0 1px rgba(186, 222, 255, 0.16),
-		0 32px 84px rgba(0, 0, 0, 0.74);
-	--exec-cmdk-tabs-bg: rgba(8, 15, 28, 0.36);
-	--exec-cmdk-tab-grp-bg: rgba(186, 222, 255, 0.05);
-	--exec-cmdk-tab-grp-shadow: inset 0 0 0 1px rgba(186, 222, 255, 0.1);
-	--exec-cmdk-tab-active-bg: rgba(56, 189, 248, 0.22);
-	--exec-cmdk-foot-bg: rgba(11, 22, 42, 0.52);
-	--exec-cmdk-tag-bg: rgba(186, 222, 255, 0.08);
+		inset 0 0 0 1px var(--exec-border-hi), 0 24px 64px -12px rgba(0, 0, 0, 0.72);
+	--exec-cmdk-tabs-bg: var(--ocean-rail);
+	--exec-cmdk-tab-grp-bg: var(--ocean-canvas);
+	--exec-cmdk-tab-grp-shadow: inset 0 0 0 1px var(--exec-border);
+	--exec-cmdk-tab-active-bg: var(--ocean-selected);
+	--exec-cmdk-foot-bg: var(--ocean-rail);
+	--exec-cmdk-tag-bg: var(--ocean-well);
 	--exec-cmdk-opt-ring: rgba(125, 211, 252, 0.3);
-	--exec-cmdk-foot-kbd-bg: rgba(186, 222, 255, 0.08);
+	--exec-cmdk-foot-kbd-bg: var(--ocean-well);
 	--exec-cmdk-foot-kbd-ring: rgba(186, 222, 255, 0.15);
 	--exec-cmdk-foot-kbd-ink: #b0bfd1;
 }
 
-/* POC Ocean 28px dot grid + 3 ambient radial orbs (poc/v6.html:89-99) */
-html[data-ui-theme='ocean'] .exec-canvas::before {
-	content: '';
-	position: fixed;
-	inset: 0;
-	z-index: 0;
-	pointer-events: none;
-	background:
-		radial-gradient(rgba(148, 179, 214, 0.11) 1px, transparent 1px) 0 0 / 28px 28px,
-		radial-gradient(ellipse 68% 54% at 84% 14%, rgba(14, 165, 233, 0.2), transparent 64%),
-		radial-gradient(ellipse 58% 60% at 16% 18%, rgba(59, 130, 246, 0.15), transparent 64%),
-		radial-gradient(ellipse 56% 52% at 54% 88%, rgba(20, 184, 166, 0.12), transparent 68%),
-		linear-gradient(160deg, #060b14 0%, #0a1424 52%, #070e1a 100%);
-}
-
-/* Subtle top sky wash matching poc/v6.html:101-109 */
+/* Flat Ocean canvas (no dot grid, aurora orbs, or sky wash) */
+html[data-ui-theme='ocean'] .exec-canvas::before,
 html[data-ui-theme='ocean'] .exec-canvas::after {
-	content: '';
-	position: fixed;
-	top: 0;
-	left: 0;
-	right: 0;
-	height: 220px;
-	z-index: 0;
-	pointer-events: none;
-	background: linear-gradient(180deg, rgba(56, 189, 248, 0.07) 0%, transparent 100%);
+	display: none;
 }
 
-/* Feathered Ocean topbar backdrop fade (no hard bottom divider line) */
 html[data-ui-theme='ocean'] .exec-topbar::before {
-	content: '';
-	position: absolute;
-	inset: 0;
-	z-index: -1;
-	pointer-events: none;
-	background: var(--exec-topbar-fade);
-	-webkit-backdrop-filter: var(--exec-topbar-fade-blur);
-	backdrop-filter: var(--exec-topbar-fade-blur);
-	-webkit-mask-image: linear-gradient(180deg, #000 0%, #000 76%, transparent 100%);
-	mask-image: linear-gradient(180deg, #000 0%, #000 76%, transparent 100%);
+	display: none;
 }
 
-/* Translucent frosted glass sheen on dedicated Ocean glass containers */
-html[data-ui-theme='ocean']
-	:is(
-		.exec-card,
-		.exec-well,
-		.exec-sidebar,
-		.inbox-card,
-		[data-slot='dialog-content'],
-		[data-slot='sheet-content'],
-		[data-slot='popover-content']
-	) {
-	background-image: var(--ocean-glass-sheen);
+html[data-ui-theme='ocean'] :is(.exec-card, .exec-tess-contact) {
+	border-radius: 7px;
 }
 
-html[data-ui-theme='ocean']
-	:is([data-slot='dialog-content'], [data-slot='sheet-content'], [data-slot='popover-content']) {
-	-webkit-backdrop-filter: blur(28px) saturate(175%);
-	backdrop-filter: blur(28px) saturate(175%);
+html[data-ui-theme='ocean'] .exec-well {
+	-webkit-backdrop-filter: none;
+	backdrop-filter: none;
+	border-radius: 5px;
+	box-shadow: inset 0 0 0 1px var(--exec-border);
 }
 
-/*
- * Ocean interior pages share the sleek navy palette (`poc/v6.html` commits 42747390 + 3b9d82ea)
- * while Home keeps the original 3-orb frosted glass canvas above.
- * `--surface` stays opaque (#121f35) so Chat drawers and popovers never bleed through.
- */
+html[data-ui-theme='ocean'] :is(.exec-cta, .exec-cta-glass, .exec-nav-item) {
+	border-radius: 5px;
+}
+
+html[data-ui-theme='ocean'] :is(.exec-cta .exec-cta-fill, .exec-cta .exec-cta-sheen) {
+	display: none;
+}
+
+html[data-ui-theme='ocean'] .exec-cta:not(.exec-cta-glass):is(:hover, :focus-visible) {
+	background: var(--exec-cta-fill);
+}
+
+/* Ocean interior pages share the stepped navy palette. */
 html[data-ui-theme='ocean'][data-interior-page] {
-	--ocean-rail: #0b162a;
-	--ocean-panel: #121f35;
-	--ocean-well: #14223b;
-	--ocean-selected: #1d334e;
-	--ocean-canvas: linear-gradient(156deg, #172944, #112239 59%, #091427);
-	--ocean-header: linear-gradient(105deg, #182a47, #142b43);
-	--ocean-list: linear-gradient(170deg, var(--ocean-panel), var(--ocean-rail));
-	--ocean-glass-fill: rgba(18, 31, 53, 0.65);
-	--ocean-glass-hover: rgba(29, 51, 78, 0.65);
-
 	--surface: var(--ocean-panel);
 	--surface-sunken: var(--ocean-rail);
 	--surface-chip: var(--ocean-well);
-	--surface-raised: var(--ocean-glass-fill);
+	--surface-raised: var(--ocean-panel);
 	--surface-overlay: var(--ocean-selected);
 	--line-subtle: rgba(147, 169, 199, 0.12);
-	--line: rgba(147, 169, 199, 0.18);
-	--line-strong: rgba(147, 169, 199, 0.3);
+	--line: rgba(147, 169, 199, 0.15);
+	--line-strong: rgba(147, 169, 199, 0.27);
 	--field-border: #8296b0;
 	--fg-muted: #b0bfd1;
 	--fg-subtle: #9bb0c9;
 
-	--background: var(--ocean-rail);
-	--card: var(--ocean-glass-fill);
-	--popover: rgba(20, 34, 59, 0.96);
-	--border: rgba(147, 169, 199, 0.18);
+	--background: var(--ocean-canvas);
+	--card: var(--ocean-panel);
+	--popover: var(--ocean-well);
+	--border: rgba(147, 169, 199, 0.15);
 
-	--exec-bg: var(--ocean-rail);
-	--exec-sidebar-bg: rgba(11, 22, 42, 0.84);
-	--exec-surface: var(--ocean-glass-fill);
-	--exec-surface-hi: var(--ocean-glass-hover);
+	--exec-bg: var(--ocean-canvas);
+	--exec-sidebar-bg: var(--ocean-rail);
+	--exec-surface: var(--ocean-panel);
+	--exec-surface-hi: var(--ocean-well);
 	--exec-well: var(--ocean-well);
-	--exec-border: rgba(147, 169, 199, 0.18);
-	--exec-border-hi: rgba(147, 169, 199, 0.3);
+	--exec-border: rgba(147, 169, 199, 0.15);
+	--exec-border-hi: rgba(147, 169, 199, 0.27);
 	--exec-blur: none;
 	--exec-muted: #b0bfd1;
 	--exec-dim: #9bb0c9;
-	--exec-topbar-fade: var(--ocean-header);
+	--exec-topbar-fade: none;
 	--exec-topbar-fade-blur: none;
-	--exec-cmdk-bg: rgba(20, 34, 59, 0.72);
-	--exec-cmdk-bg-hover: rgba(29, 51, 78, 0.82);
+	--exec-cmdk-bg: var(--ocean-panel);
+	--exec-cmdk-bg-hover: var(--ocean-well);
 	--exec-cmdk-blur: none;
-	--triage-row-hover: rgba(29, 51, 78, 0.45);
+	--triage-row-hover: rgba(28, 49, 77, 0.55);
 	--triage-row-selected: var(--ocean-selected);
 }
 
 html[data-ui-theme='ocean'] {
 	--exec-scrim-bg: rgba(4, 7, 16, 0.56);
-	--exec-tess-bg:
-		linear-gradient(155deg, rgba(167, 215, 250, 0.08), transparent 70%), rgba(11, 22, 42, 0.92);
-	--exec-tess-border: rgba(186, 222, 255, 0.2);
-	--exec-tess-blur: blur(26px) saturate(175%);
-	--exec-tess-shadow:
-		0 24px 64px -12px rgba(2, 6, 23, 0.68), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+	--exec-tess-bg: var(--ocean-rail);
+	--exec-tess-border: rgba(186, 222, 255, 0.18);
+	--exec-tess-blur: none;
+	--exec-tess-shadow: 0 24px 64px -12px rgba(2, 6, 23, 0.68);
 	--exec-tess-pill-shadow: 0 14px 36px -8px rgba(0, 0, 0, 0.52);
-	--exec-notif-bg: rgba(14, 26, 48, 0.94);
-	--exec-notif-border: rgba(186, 222, 255, 0.2);
-	--exec-notif-blur: blur(24px) saturate(170%);
+	--exec-notif-bg: var(--ocean-panel);
+	--exec-notif-border: rgba(186, 222, 255, 0.18);
+	--exec-notif-blur: none;
 	--exec-notif-shadow: 0 22px 54px rgba(0, 0, 0, 0.52);
 }
 
-html[data-ui-theme='ocean'][data-interior-page] .exec-canvas::before {
-	background: var(--ocean-canvas);
-}
-
-html[data-ui-theme='ocean'][data-interior-page] .exec-canvas::after {
-	display: none;
-}
-
-html[data-ui-theme='ocean'][data-interior-page] .exec-topbar::before {
-	background: var(--ocean-header);
-	-webkit-backdrop-filter: none;
-	backdrop-filter: none;
-	-webkit-mask-image: none;
-	mask-image: none;
-}
-
-html[data-ui-theme='ocean'][data-interior-page] .exec-nav-item.is-active {
+html[data-ui-theme='ocean'] .exec-nav-item.is-active {
 	background-color: var(--ocean-selected);
-}
-
-html[data-ui-theme='ocean'][data-interior-page] :is(.exec-card, .exec-well, .inbox-card) {
-	-webkit-backdrop-filter: none;
-	backdrop-filter: none;
 }
 
 @media (min-width: 640px) and (forced-colors: none) {
 	html[data-ui-theme='ocean'] {
-		--sidebar-top-light: rgb(164 220 255 / 0.11);
-		--page-header-light: rgb(164 220 255 / 0.055);
-	}
-
-	html[data-ui-theme='ocean'][data-interior-page] {
-		--page-header-base-image: var(--ocean-header);
+		--sidebar-top-light: transparent;
+		--page-header-light: transparent;
 	}
 }
 
 html[data-ui-theme='ocean'] .section-header {
-	background-image: var(--ocean-header);
+	background: var(--ocean-header);
 }
 
 html[data-ui-theme='ocean'][data-interior-page] .triage-workspace {
-	background: transparent;
+	background: var(--ocean-canvas);
 }
 
 html[data-ui-theme='ocean'][data-interior-page] .triage-queue {
@@ -438,12 +364,9 @@ html[data-ui-theme='ocean'][data-interior-page] .triage-group-head {
 
 /* Settings preview swatch */
 .swatch-ocean {
-	background:
-		radial-gradient(ellipse 76% 64% at 88% 12%, rgba(59, 165, 208, 0.35), transparent),
-		radial-gradient(ellipse 70% 68% at 5% 16%, rgba(62, 111, 176, 0.35), transparent),
-		linear-gradient(135deg, #07111f 0%, #0f2544 100%);
+	background: linear-gradient(90deg, #0b1424 0%, #0b1424 28%, #08101e 28%, #08101e 100%);
 }
 
 .swatch-ocean .swatch-bar {
-	background: linear-gradient(90deg, #0284c7, #38bdf8);
+	background: #38bdf8;
 }
