@@ -337,7 +337,17 @@ pub(super) fn dispatch_next_turn(
                 let mut st = ctx.state.lock().unwrap_or_else(|p| p.into_inner());
                 // The carry-over stays recorded for the next session; the launch's objective,
                 // attachments and task ref carried by its last part run here as a plain turn.
-                if let Some(mut rest) = loop_state.carryover.take() {
+                if carryover.as_ref().is_some_and(|(_, _, last)| *last) {
+                    if !objective_for_disk.is_empty() || !attachment_ids_for_disk.is_empty() {
+                        loop_state.pending_turns.insert(
+                            0,
+                            QueuedTurn::new(objective_for_disk, attachment_ids_for_disk)
+                                .for_task(queued.task_id.as_deref()),
+                        );
+                        st.queued_turns = st.queued_turns.saturating_add(1);
+                        loop_state.front_is_steer = false;
+                    }
+                } else if let Some(mut rest) = loop_state.carryover.take() {
                     if let Some(last) = rest.parts.pop_back() {
                         st.dequeue_turns(rest.parts.len());
                         if last.objective.is_empty() && last.attachment_ids.is_empty() {
