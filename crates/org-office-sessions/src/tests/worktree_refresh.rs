@@ -1,6 +1,9 @@
 //! Regression & negative security tests for `TASK-135` AC #4 (auto-pre-prepare before Turn 1)
 //! and `TASK-160` (mid-turn `worktree.prepare` sandbox refresh + deferred recycle/resume).
 
+#[path = "worktree_binding.rs"]
+mod binding;
+
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicUsize, Ordering};
 

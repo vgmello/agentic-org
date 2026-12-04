@@ -205,7 +205,7 @@ pub(super) fn team_limit_request_row(row: &Row<'_>) -> rusqlite::Result<TeamLimi
 
 pub(super) fn agent_execution_row(row: &Row<'_>) -> rusqlite::Result<AgentExecutionConfig> {
     let tools_json: String = row.get(4)?;
-    let tools_config: Vec<String> =
+    let tools_config =
         serde_json::from_str(&tools_json).map_err(|_| foreign(4, "invalid tools_config_json"))?;
     let preset_text: String = row.get(5)?;
     let permission_preset = PermissionPreset::parse(&preset_text)

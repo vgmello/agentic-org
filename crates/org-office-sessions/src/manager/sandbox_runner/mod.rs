@@ -8,11 +8,12 @@
 
 mod bwrap_isolation;
 mod bwrap_pruning;
+mod mcp;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use org_agent_runtime::{RuntimeHostProfile, SessionSpec};
+use org_agent_runtime::{McpServerName, RuntimeHostProfile, SessionSpec};
 use org_office::Office;
 use org_proto::{ApiError, ErrorCode};
 
@@ -50,11 +51,18 @@ pub enum SandboxConfinementMode {
     LinuxBwrap,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum TaskBinding {
+    Untracked,
+    Tracked(Option<PathBuf>),
+}
+
 /// Opaque confinement plan produced by [`SandboxRunner::prepare_launch`] and carried across
 /// session launch, live handles, and staleness checks.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SandboxPlan {
     mode: SandboxConfinementMode,
+    task_binding: TaskBinding,
     masked_siblings: Option<BTreeSet<String>>,
     office_masks_digest: Option<String>,
     worktree_sandbox_digest: Option<String>,
@@ -70,6 +78,7 @@ impl SandboxPlan {
     ) -> Self {
         Self {
             mode,
+            task_binding: TaskBinding::Untracked,
             masked_siblings,
             office_masks_digest: None,
             worktree_sandbox_digest: None,
@@ -114,6 +123,27 @@ impl SandboxPlan {
     pub fn with_worktree_sandbox_digest(mut self, digest: Option<String>) -> Self {
         self.worktree_sandbox_digest = digest;
         self
+    }
+
+    pub(crate) fn bind_task_worktree(&mut self, worktree: Option<PathBuf>) {
+        self.task_binding = TaskBinding::Tracked(worktree);
+    }
+
+    /// A reused process still has its launch-time tools and skill paths. A failed
+    /// lookup or a different task root requires a fresh session before sending a turn.
+    pub(crate) fn task_binding_stale(
+        &self,
+        office: &Office,
+        employee_id: &str,
+        task_ref: Option<&str>,
+    ) -> bool {
+        match &self.task_binding {
+            TaskBinding::Untracked => false,
+            TaskBinding::Tracked(bound) => {
+                !super::mcp_tools::active_task_worktree(office, employee_id, task_ref)
+                    .is_ok_and(|current| &current == bound)
+            }
+        }
     }
 
     /// Sets whether [`SandboxRunner::adapt_session_spec`] should prune absent deny paths.
@@ -196,6 +226,22 @@ pub struct SandboxVerifyContext<'a> {
 /// Consumer-oriented confinement seam isolating OS-local sandbox planning and lifecycle checks
 /// (`TASK-233`).
 pub trait SandboxRunner: Send + Sync {
+    /// Whether this runner can plan confined host-launched stdio tools.
+    fn supports_mcp_confinement(&self) -> bool {
+        false
+    }
+
+    /// Rewrites host-launched MCP commands after affinity hashing. Unknown runners omit them.
+    fn confine_mcp_servers(
+        &self,
+        spec: &mut SessionSpec,
+        _cwds: &BTreeMap<McpServerName, PathBuf>,
+        _worktree: Option<&Path>,
+    ) -> Result<(), ApiError> {
+        spec.mcp_servers.clear();
+        Ok(())
+    }
+
     /// Selects confinement mode, prepares required OS confinement state (such as `0700` deny
     /// directories), and returns an opaque [`SandboxPlan`] for this launch.
     fn prepare_launch(&self, ctx: &SandboxPrepareContext<'_>) -> Result<SandboxPlan, ApiError>;
@@ -229,6 +275,19 @@ pub trait SandboxRunner: Send + Sync {
 pub struct LocalOsSandbox;
 
 impl SandboxRunner for LocalOsSandbox {
+    fn supports_mcp_confinement(&self) -> bool {
+        org_platform::confinement::mcp_wrapper_available()
+    }
+
+    fn confine_mcp_servers(
+        &self,
+        spec: &mut SessionSpec,
+        cwds: &BTreeMap<McpServerName, PathBuf>,
+        worktree: Option<&Path>,
+    ) -> Result<(), ApiError> {
+        mcp::confine(spec, cwds, worktree)
+    }
+
     fn prepare_launch(&self, ctx: &SandboxPrepareContext<'_>) -> Result<SandboxPlan, ApiError> {
         if !ctx.sandbox_enabled {
             return Ok(SandboxPlan::unsandboxed());
