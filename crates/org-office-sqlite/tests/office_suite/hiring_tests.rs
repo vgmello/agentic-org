@@ -2380,6 +2380,8 @@ fn only_owner_changes_stdio_tools_and_omission_preserves_them() {
             .tools_config
         };
         assert_eq!(get_tools(&office), tools);
+        let mut tools = tools;
+        tools[0].name = "replacement".into();
         let set = |n, tools_config| AgentExecutionSetParams {
             tools_config,
             ..effort_set(n, None, None)
