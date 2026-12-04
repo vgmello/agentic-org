@@ -15,9 +15,11 @@ export async function findTessDmId(
 ): Promise<string | undefined> {
 	try {
 		const { chatApi } = await import('$lib/modules/messaging/api');
-		const snap = await chatApi.snapshot(organizationId);
+		const conversations = chatApi.listConversations
+			? await chatApi.listConversations(organizationId)
+			: (await chatApi.snapshot(organizationId)).state.conversations;
 		const tessMember = (snapshot?.members ?? []).find((m) => isTessMember(m));
-		const tessDm = snap.state.conversations.find(
+		const tessDm = conversations.find(
 			(c) =>
 				c.kind === 'dm' &&
 				!c.archived &&
@@ -43,8 +45,10 @@ export async function resolveMemberDmId(
 	if (!viewerId || viewerId === memberId) return undefined;
 	try {
 		const { chatApi, sender } = await import('$lib/modules/messaging/api');
-		const snap = await chatApi.snapshot(organizationId);
-		const existing = snap.state.conversations.find(
+		const conversations = chatApi.listConversations
+			? await chatApi.listConversations(organizationId)
+			: (await chatApi.snapshot(organizationId)).state.conversations;
+		const existing = conversations.find(
 			(c) =>
 				c.kind === 'dm' &&
 				!c.archived &&

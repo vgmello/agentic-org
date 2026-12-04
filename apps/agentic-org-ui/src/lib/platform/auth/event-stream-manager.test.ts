@@ -32,21 +32,13 @@ function deferred<T>() {
 }
 
 describe('createEventStreamManager', () => {
-	it('closes all active streams when closeAll is called (sign-out/ended/dispose)', () => {
+	it('multiplexes overlapping subscribers onto one shared stream and closes it on closeAll', () => {
 		const closeA = vi.fn();
-		const closeB = vi.fn();
-		const open = vi
-			.fn()
-			.mockReturnValueOnce({
-				closed: deferred<EventStreamResult>().promise,
-				close: closeA,
-				cursor: () => undefined
-			})
-			.mockReturnValueOnce({
-				closed: deferred<EventStreamResult>().promise,
-				close: closeB,
-				cursor: () => undefined
-			});
+		const open = vi.fn().mockReturnValue({
+			closed: deferred<EventStreamResult>().promise,
+			close: closeA,
+			cursor: () => undefined
+		});
 		const manager = createEventStreamManager(
 			{ open } as unknown as ReturnType<typeof createEventStreamClient>,
 			{
@@ -60,10 +52,139 @@ describe('createEventStreamManager', () => {
 
 		manager.subscribe(SUBS, {});
 		manager.subscribe(SUBS, {});
-		manager.closeAll();
+		expect(open).toHaveBeenCalledTimes(1);
 
+		manager.closeAll();
 		expect(closeA).toHaveBeenCalledTimes(1);
-		expect(closeB).toHaveBeenCalledTimes(1);
+	});
+
+	it('multiplexes distinct feeds onto 1 socket, routes frames per feed, preserves earliest cursors, and shrinks cleanly', async () => {
+		const calls: EventStreamOpenRequest[] = [];
+		const handles: {
+			close: ReturnType<typeof vi.fn>;
+			closed: ReturnType<typeof deferred<EventStreamResult>>;
+			cursors: Map<string, string>;
+		}[] = [];
+		const open = vi.fn((req: EventStreamOpenRequest) => {
+			calls.push(req);
+			const closed = deferred<EventStreamResult>();
+			const close = vi.fn(() => closed.resolve({ reason: 'aborted', cursors: new Map() }));
+			const cursors = new Map<string, string>();
+			handles.push({ close, closed, cursors });
+			return {
+				closed: closed.promise,
+				close,
+				cursor: (scope: Subscription['scope'], feed: Subscription['feed']) =>
+					cursors.get(`${JSON.stringify(scope)}:${feed}`)
+			};
+		});
+
+		const manager = createEventStreamManager(
+			{ open } as unknown as ReturnType<typeof createEventStreamClient>,
+			{
+				isSignedIn: () => true,
+				isDisposed: () => false,
+				authEnabled: () => true,
+				currentRecord: () => RECORD_1,
+				recoverRotatedProof: vi.fn()
+			}
+		);
+
+		const inboxChanges: string[] = [];
+		const presenceChanges: string[] = [];
+		const chatChanges: string[] = [];
+
+		// 1) Inbox subscribes organization + messaging
+		const stopInbox = manager.subscribe(
+			[
+				{ scope: SCOPE, feed: 'organization', cursor: 'org:org-1:1:10' },
+				{ scope: SCOPE, feed: 'messaging', cursor: 'msg:org-1:boot-1:20' }
+			],
+			{
+				onChange: (f) => {
+					inboxChanges.push(f.feed);
+				}
+			}
+		);
+		expect(open).toHaveBeenCalledTimes(1);
+
+		// 2) Presence adds presence feed -> closes first socket, opens 1 merged socket with 3 feeds
+		const stopPresence = manager.subscribe([{ scope: SCOPE, feed: 'presence' }], {
+			onChange: (f) => {
+				presenceChanges.push(f.feed);
+			}
+		});
+		expect(handles[0].close).toHaveBeenCalledTimes(1);
+		expect(open).toHaveBeenCalledTimes(2);
+		expect(calls[1].subscriptions).toEqual([
+			{ scope: SCOPE, feed: 'organization', cursor: 'org:org-1:1:10' },
+			{ scope: SCOPE, feed: 'messaging', cursor: 'msg:org-1:boot-1:20' },
+			{ scope: SCOPE, feed: 'presence' }
+		]);
+
+		// 3) Chat subscribes to already-open feeds with equal/newer cursor -> ZERO extra socket reopen
+		const stopChat = manager.subscribe(
+			[
+				{ scope: SCOPE, feed: 'organization', cursor: 'org:org-1:1:12' },
+				{ scope: SCOPE, feed: 'messaging', cursor: 'msg:org-1:boot-1:22' },
+				{ scope: SCOPE, feed: 'presence' }
+			],
+			{
+				onChange: (f) => {
+					chatChanges.push(f.feed);
+				}
+			}
+		);
+		expect(open).toHaveBeenCalledTimes(2);
+
+		// Frames route strictly to matching subscribers and advance saved cursors
+		await calls[1].handlers?.onFrame?.({
+			type: 'change',
+			scope: SCOPE,
+			feed: 'messaging',
+			cursor: 'msg:org-1:boot-1:25',
+			event: 'messaging.changed',
+			data: null
+		});
+		await calls[1].handlers?.onFrame?.({
+			type: 'change',
+			scope: SCOPE,
+			feed: 'presence',
+			cursor: 'pres-1',
+			event: 'presence.changed',
+			data: null
+		});
+		expect(inboxChanges).toEqual(['messaging']);
+		expect(presenceChanges).toEqual(['presence']);
+		expect(chatChanges).toEqual(['messaging', 'presence']);
+
+		// 4) Unsubscribing Chat while Inbox + Presence cover all 3 feeds -> ZERO reconnect
+		stopChat();
+		expect(handles[1].close).not.toHaveBeenCalled();
+		expect(open).toHaveBeenCalledTimes(2);
+
+		// 5) Adding a subscriber with an EARLIER cursor rewinds that feed's cursor on reopen
+		const stopEarly = manager.subscribe(
+			[{ scope: SCOPE, feed: 'messaging', cursor: 'msg:org-1:boot-1:18' }],
+			{}
+		);
+		expect(handles[1].close).toHaveBeenCalledTimes(1);
+		expect(open).toHaveBeenCalledTimes(3);
+		expect(calls[2].subscriptions.find((s) => s.feed === 'messaging')?.cursor).toBe(
+			'msg:org-1:boot-1:18'
+		);
+		stopEarly();
+
+		// 6) Dropping the sole presence subscriber shrinks cleanly and preserves remaining cursors
+		stopPresence();
+		expect(handles[2].close).toHaveBeenCalledTimes(1);
+		expect(open).toHaveBeenCalledTimes(4);
+		expect(calls[3].subscriptions.map((s) => s.feed)).toEqual(['organization', 'messaging']);
+
+		// 7) Dropping the final subscriber closes the socket cleanly
+		stopInbox();
+		expect(handles[3].close).toHaveBeenCalledTimes(1);
+		expect(open).toHaveBeenCalledTimes(4);
 	});
 
 	it('reconnects on ended from the saved cursor and adds no resync of its own', async () => {
@@ -109,7 +230,7 @@ describe('createEventStreamManager', () => {
 		expect(calls).toHaveLength(2);
 		expect(calls[1].subscriptions[0].cursor).toBe('cur-10');
 
-		await calls[1].handlers?.onReady?.({
+		await calls[1].handlers?.onFrame?.({
 			type: 'ready',
 			subscriptions: [{ scope: SCOPE, feed: 'messaging', cursor: 'cur-10' }]
 		});

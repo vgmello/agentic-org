@@ -1,3 +1,5 @@
+import type { createEventStreamClient, EventStreamHandlers, Subscription } from '../http/events';
+import type { EventStreamAuthContext } from './event-stream-manager';
 import type { GatewayReply } from '../http/gateway-errors';
 import type { AuthlessJsonHttpRequest } from '../http/json-http';
 import { readJsonObject, readResponse } from '../http/wire';
@@ -106,4 +108,49 @@ export function readSessionErrorReason(body: unknown): 'session_ended' | 'unknow
 		/* Untrusted error payload. */
 	}
 	return undefined;
+}
+
+/**
+ * Loads the multiplexed SSE manager lazily on first `subscribeEvents()` so onboarding and
+ * first-paint shell bundles carry zero SSE multiplexer bytes until live feeds actually open.
+ */
+export function createLazyEventStreamManager(
+	eventStream: ReturnType<typeof createEventStreamClient> | undefined,
+	auth: EventStreamAuthContext
+) {
+	let epoch = 0;
+	let loaded:
+		ReturnType<typeof import('./event-stream-manager').createEventStreamManager> | undefined;
+	let loading: Promise<typeof import('./event-stream-manager')> | undefined;
+
+	return Object.freeze({
+		subscribe(subscriptions: readonly Subscription[], handlers: EventStreamHandlers): () => void {
+			if (!eventStream || auth.isDisposed() || !auth.isSignedIn() || !subscriptions.length) {
+				return () => {};
+			}
+			if (loaded) return loaded.subscribe(subscriptions, handlers);
+			const myEpoch = epoch;
+			let stopped = false;
+			let realStop: (() => void) | undefined;
+			loading ??= import('./event-stream-manager');
+			void loading.then(
+				(mod) => {
+					loaded ??= mod.createEventStreamManager(eventStream, auth);
+					if (stopped || auth.isDisposed() || myEpoch !== epoch) return;
+					realStop = loaded.subscribe(subscriptions, handlers);
+				},
+				() => {
+					loading = undefined;
+				}
+			);
+			return () => {
+				stopped = true;
+				realStop?.();
+			};
+		},
+		closeAll() {
+			epoch++;
+			loaded?.closeAll();
+		}
+	});
 }

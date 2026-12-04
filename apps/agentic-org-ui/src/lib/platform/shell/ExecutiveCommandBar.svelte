@@ -103,7 +103,9 @@
 		const seq = ++chatLoadSeq;
 		try {
 			const { chatApi } = await import('$lib/modules/messaging/api');
-			const snap = await chatApi.snapshot(targetOrgId, controller.signal);
+			const conversations = chatApi.listConversations
+				? await chatApi.listConversations(targetOrgId, controller.signal)
+				: (await chatApi.snapshot(targetOrgId, controller.signal)).state.conversations;
 			if (
 				destroyed ||
 				controller.signal.aborted ||
@@ -116,7 +118,7 @@
 				const currentEntry = entries[safeActiveIdx];
 				if (currentEntry) activeEntryId = currentEntry.id;
 			}
-			chatConversations = snap.state.conversations;
+			chatConversations = conversations;
 			chatConversationsOrgId = targetOrgId;
 		} catch {
 			// Unserved or offline chat falls back to snapshot-derived channel suggestions.

@@ -1,4 +1,4 @@
-import type { ChatSnapshot, LinkedChatThread } from '$lib/modules/messaging';
+import type { ChatSnapshot, ChatSnapshotOptions, LinkedChatThread } from '$lib/modules/messaging';
 import { appSession } from '$lib/platform/auth/app-session.svelte';
 import type { FeedPositions } from '$lib/platform/http/event-cursor';
 import { toAppError } from '$lib/proto';
@@ -25,6 +25,7 @@ export function createChatSnapshotLoader(opts: {
 	chatApi: Pick<ChatApi, 'snapshot' | 'subscribe' | 'subscribeConversationDenials'>;
 	getOrganizationId: () => string;
 	getLinkedThread?: () => LinkedChatThread | undefined;
+	getHistoryTarget?: () => ChatSnapshotOptions | undefined;
 	getSnapshot: () => ChatSnapshot | undefined;
 	onSnapshot: (snapshot: ChatSnapshot, nowIso: string) => void;
 	onConversationDenied?: (id: string) => void;
@@ -40,7 +41,7 @@ export function createChatSnapshotLoader(opts: {
 }): ChatSnapshotLoader {
 	let destroyed = false;
 	let loadGen = 0;
-	let snapshotOrg: string | undefined;
+	let snapshotOrg: string | undefined = opts.getSnapshot() ? opts.getOrganizationId() : undefined;
 	let debounceTimer: ReturnType<typeof setTimeout> | undefined;
 	let activeAbort: AbortController | undefined;
 	let denialOrg: string | undefined;
@@ -113,6 +114,7 @@ export function createChatSnapshotLoader(opts: {
 		activeDenials = denied;
 		subscribeConversationDenials(orgId);
 		const linkedThread = opts.getLinkedThread?.();
+		const historyTarget = opts.getHistoryTarget?.();
 		const previous = () => (snapshotOrg === orgId ? opts.getSnapshot() : undefined);
 		opts.onCheckingLinkedThread?.(linkedThread !== undefined);
 		const isCurrent = () =>
@@ -122,10 +124,13 @@ export function createChatSnapshotLoader(opts: {
 			orgId === opts.getOrganizationId();
 		const routeChanged = () => {
 			const currentThread = opts.getLinkedThread?.();
+			const currentTarget = opts.getHistoryTarget?.();
 			return (
 				linkedThread?.conversationId !== currentThread?.conversationId ||
 				linkedThread?.rootId !== currentThread?.rootId ||
-				linkedThread?.messageId !== currentThread?.messageId
+				linkedThread?.messageId !== currentThread?.messageId ||
+				historyTarget?.activeConversationId !== currentTarget?.activeConversationId ||
+				historyTarget?.historyScope !== currentTarget?.historyScope
 			);
 		};
 		try {
@@ -137,7 +142,8 @@ export function createChatSnapshotLoader(opts: {
 				(id) => {
 					if (isCurrent()) withdraw(id);
 				},
-				previous()?.listedConversationIds
+				previous()?.listedConversationIds,
+				historyTarget
 			);
 			if (!isCurrent()) return 'superseded';
 			if (routeChanged()) return load();
