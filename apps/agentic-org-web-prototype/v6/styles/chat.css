@@ -3,8 +3,19 @@
 
 /* ---------------------------------------------------------------- frame */
 /* Frame rules carry #main: the bundled dev server may order base.css after this sheet, and Chat must not
-   depend on stylesheet order (base.css sets .chat's desktop grid and height). */
-#main .chat { flex: 1 1 auto; height: auto; min-height: 0; }
+   depend on stylesheet order (base.css sets .chat's desktop grid and height).
+   Chat uses Lato (Slack's humanist sans-serif) scoped strictly to Chat so the rest of the app stays on its system font. */
+#main .chat {
+  flex: 1 1 auto;
+  height: auto;
+  min-height: 0;
+  --font-display: "Lato", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  --font-sans: "Lato", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  --fw-display: 700;
+  --fw-heading: 700;
+  font-family: var(--font-sans);
+  letter-spacing: 0.005em;
+}
 /* Desktop inline list runs full height on the left; the conversation header sits above the stream/thread pane. */
 #main .chat > .chlist { grid-column: 1; grid-row: 1 / -1; }
 #main .chat > .chmain { grid-column: 2; grid-row: 2; }
