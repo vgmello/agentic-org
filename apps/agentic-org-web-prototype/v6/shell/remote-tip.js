@@ -4,7 +4,7 @@
 import { M, P, TEAMS } from "../data.js";
 import { PRES, esc, ic, isRemoteMember, presence } from "../ui.js";
 
-let tipEl = null, activeAnchor = null, showTimer = 0, hideTimer = 0, hadKeyboard = false;
+let tipEl = null, activeAnchor = null, showTimer = 0, hideTimer = 0, hadKeyboard = false, suppressUntil = 0;
 
 function ensureTip() {
   if (tipEl?.isConnected) return tipEl;
@@ -104,13 +104,17 @@ function scheduleHide() {
 }
 
 document.addEventListener("pointerover", (e) => {
+  if (Date.now() < suppressUntil || document.body.classList.contains("agent-focus-open")) return;
   const trig = e.target.closest?.("[data-remote-tip]");
   if (!trig) return;
   clearTimeout(hideTimer);
   clearTimeout(showTimer);
   const id = trig.dataset.remoteTip;
   if (activeAnchor === trig && tipEl && !tipEl.hidden) return;
-  showTimer = setTimeout(() => showTip(trig, id), 120);
+  showTimer = setTimeout(() => {
+    if (Date.now() < suppressUntil || document.body.classList.contains("agent-focus-open")) return;
+    showTip(trig, id);
+  }, 120);
 });
 
 document.addEventListener("pointerout", (e) => {
@@ -129,7 +133,8 @@ document.addEventListener("focusin", (e) => {
 
 document.addEventListener("pointerdown", () => {
   hadKeyboard = false;
-  if (activeAnchor) hideTip();
+  suppressUntil = Date.now() + 400;
+  hideTip();
 });
 
 document.addEventListener("focusout", (e) => {
