@@ -74,7 +74,7 @@ impl RuntimeRegistry {
 
     /// Test-only helper returning a registry populated with all dev-dependency runtime adapters.
     /// Production callers MUST inject adapters explicitly via [`Self::with_adapters`].
-    #[cfg(test)]
+    #[cfg(any(test, feature = "testkit"))]
     pub fn production() -> Self {
         Self::with_adapters([
             Arc::new(org_agent_runtime_claude::ClaudeRuntime::new()) as Arc<dyn AgentRuntime>,

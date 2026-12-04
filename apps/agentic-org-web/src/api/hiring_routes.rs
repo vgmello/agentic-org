@@ -1,7 +1,7 @@
 //! Browser HTTP routes for C2 HR hiring, roles catalog, team member limits, `may_hire`,
 //! agent lifecycle, and execution configuration (`TASK-41` / C2).
 
-use hyper::{http::request::Parts, Method, StatusCode};
+use hyper::{http::request::Parts, Method};
 use org_proto::hiring::{
     AgentExecutionGet, AgentExecutionGetParams, AgentExecutionSet, AgentExecutionSetParams,
     AgentMove, AgentMoveParams, AgentOffboard, AgentOffboardParams, AgentSetStatus,
@@ -13,8 +13,7 @@ use org_proto::hiring::{
     RoleInspect, RoleInspectParams, RoleList, RoleListParams, RoleUpdate, RoleUpdateParams,
     TeamSetMaxMembers, TeamSetMaxMembersParams,
 };
-use org_proto::web::{organizations, ReadResponse, WebError, WebErrorCode};
-use serde_json::Value;
+use org_proto::web::organizations;
 
 use super::hq_context::{resolve_hq_office, revalidate_and_resolve_hq};
 use super::{
@@ -353,40 +352,13 @@ async fn run_office<C: org_proto::Call>(
 }
 
 fn map_office_failure(error: OfficeFailure) -> ApiReply {
-    match error {
-        OfficeFailure::BeforeDispatch(e) => failure(e),
-        OfficeFailure::Transport => unavailable(),
-        OfficeFailure::Refused(err) => {
-            let field = err.field.clone();
-            let web = WebError::from(err);
-            let status = match web.code {
-                WebErrorCode::InvalidRequest | WebErrorCode::InvalidName | WebErrorCode::Cycle => {
-                    StatusCode::BAD_REQUEST
-                }
-                WebErrorCode::NotAuthorized | WebErrorCode::OwnerProtected => StatusCode::FORBIDDEN,
-                WebErrorCode::NotFound => return not_found(),
-                WebErrorCode::Conflict
-                | WebErrorCode::AlreadyExists
-                | WebErrorCode::NotEmpty
-                | WebErrorCode::OperationReused => StatusCode::CONFLICT,
-                WebErrorCode::Expired => StatusCode::GONE,
-                _ => return unavailable(),
-            };
-            let mut payload = serde_json::to_value(ReadResponse::<Value>::Error(web))
-                .expect("gateway error serializes");
-            if let (Some(field), Some(err_obj)) = (
-                field.filter(|f| !f.is_empty()),
-                payload.get_mut("error").and_then(Value::as_object_mut),
-            ) {
-                if matches!(status, StatusCode::BAD_REQUEST | StatusCode::CONFLICT)
-                    && !err_obj.contains_key("field")
-                {
-                    err_obj.insert("field".into(), Value::String(field));
-                }
-            }
-            ApiReply::json(status, payload)
-        }
-    }
+    super::office_error::map_office_failure(
+        error,
+        super::office_error::OfficeErrorOptions {
+            preserve_field: true,
+            ..super::office_error::OfficeErrorOptions::sanitized_not_found()
+        },
+    )
 }
 
 pub(super) async fn execute(api: &SessionApi, call: HiringCall) -> ApiReply {

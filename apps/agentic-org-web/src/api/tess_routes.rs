@@ -10,13 +10,12 @@ mod tests;
 
 use std::sync::Arc;
 
-use hyper::{http::request::Parts, Method, StatusCode};
+use hyper::{http::request::Parts, Method};
 use org_proto::tess::{
     SuggestionApply, SuggestionApplyParams, SuggestionDismiss, SuggestionDismissParams,
     SuggestionList, SuggestionListParams, SuggestionStatus, TessAsk, TessAskParams, TessAskResult,
     TessAskStatus, TessSessionReset, TessSessionResetParams, TessTurnCancel, TessTurnCancelParams,
 };
-use org_proto::web::{ReadResponse, WebError, WebErrorCode};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -422,32 +421,8 @@ pub(super) async fn call_office_with_retry<C: org_proto::Call>(
 }
 
 pub(super) fn map_office_failure(error: OfficeFailure) -> ApiReply {
-    match error {
-        OfficeFailure::BeforeDispatch(e) => failure(e),
-        OfficeFailure::Transport => unavailable(),
-        OfficeFailure::Refused(err) => {
-            let web = WebError::from(err);
-            let status = match web.code {
-                WebErrorCode::InvalidRequest
-                | WebErrorCode::InvalidName
-                | WebErrorCode::Cycle
-                | WebErrorCode::UnknownRecipient => StatusCode::BAD_REQUEST,
-                WebErrorCode::NotAuthorized | WebErrorCode::OwnerProtected => StatusCode::FORBIDDEN,
-                WebErrorCode::NotFound => return not_found(),
-                WebErrorCode::TooLarge => StatusCode::PAYLOAD_TOO_LARGE,
-                WebErrorCode::Conflict
-                | WebErrorCode::AlreadyExists
-                | WebErrorCode::NotEmpty
-                | WebErrorCode::OperationReused => StatusCode::CONFLICT,
-                WebErrorCode::Expired => StatusCode::GONE,
-                WebErrorCode::RateLimited => StatusCode::TOO_MANY_REQUESTS,
-                _ => return unavailable(),
-            };
-            let payload = ReadResponse::<Value>::Error(web);
-            ApiReply::json(
-                status,
-                serde_json::to_value(payload).expect("gateway error serializes"),
-            )
-        }
-    }
+    super::office_error::map_office_failure(
+        error,
+        super::office_error::OfficeErrorOptions::sanitized_not_found(),
+    )
 }
