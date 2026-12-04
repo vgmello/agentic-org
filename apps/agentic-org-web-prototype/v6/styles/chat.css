@@ -299,8 +299,9 @@ html[data-theme="report"] #main .chat:not(.list-overlay) > .chlist > :is(nav, .c
 .chat .chlist { display: flex; flex-direction: column; gap: 4px; padding: 12px; }
 .chat .chlist nav h2 { padding: 16px 8px 4px; }
 .chat .chlist ul { display: grid; gap: 2px; }
-.chat .chlist a { min-height: 36px; padding: 6px 8px; gap: 8px; }
-.chat .chlist a .ic16 { flex: none; }
+.chat .chlist a { min-height: 36px; padding: 6px 8px; gap: 8px; color: color-mix(in srgb, var(--gray-300) 76%, var(--white)); font-weight: 400; }
+.chat .chlist a .ic16 { flex: none; color: color-mix(in srgb, var(--gray-400) 70%, var(--gray-300)); }
+.chat .chlist a:is(:hover, .is-unread, [aria-current="page"]) .ic16 { color: var(--white); }
 .chat .chlist .av { flex: none; }
 .chat-row-name { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
 /* Name and presence word share the line while both fit; a longer word ("Waiting on you") wraps under the name,
@@ -314,8 +315,8 @@ html[data-theme="report"] #main .chat:not(.list-overlay) > .chlist > :is(nav, .c
 .chat-row-attn:empty { display: none; }
 .chat-row-dot { display: inline-grid; flex: none; place-items: center; width: 8px; }
 .chat .chlist .chat-row-dot .chat-unread, .chat .chlist .chat-row-attn .chat-attn { margin-inline-start: 0; }
-.chat .chlist a.is-unread { color: var(--white); font-weight: 650; }
-.chat .chlist a[aria-current="page"] { color: var(--white); font-weight: 600; box-shadow: inset 3px 0 0 var(--tone-accent); }
+.chat .chlist a.is-unread { color: var(--white); font-weight: 900; }
+.chat .chlist a[aria-current="page"] { color: var(--white); font-weight: 700; box-shadow: inset 3px 0 0 var(--tone-accent); }
 .chat .chlist a[aria-current="page"] .chat-row-word { color: var(--gray-300); }
 /* Mentions and Threads sit above the sections. */
 .chat .chlist .chat-views { padding-block: 8px 4px; border-block-end: 1px solid var(--line2); margin-block-end: 4px; }
@@ -399,9 +400,9 @@ html[data-theme="report"] #main .chat:not(.list-overlay) > .chlist > :is(nav, .c
    visible older-day band). It spans the full message width (over the avatar gutter too) on the stream canvas surface
    so it aligns cleanly with both message edges and never floats over peeking content. */
 .chat .chmain .msg.is-cut .hd { position: sticky; top: calc(var(--chat-band, 0px) - 16px); z-index: 2; margin-inline: -52px -8px; padding: 6px 8px 6px 52px; background: color-mix(in srgb, var(--chat-sticky-bg) 96%, transparent); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); box-shadow: 0 1px 0 var(--line); }
-.chat .msg .body { max-width: 72ch; }
-/* The message (its hover band and its tools) ends where the text column ends, so the tools sit by the words. */
-.chat .chmain .msgs > .msg { max-width: calc(72ch + 60px); }
+.chat .msg .body { max-width: none; }
+/* Messages span the full chat pane width so text flows naturally and hover highlights + tools align edge-to-edge. */
+.chat .chmain .msgs > .msg { max-width: none; }
 .chat .msg .hd { gap: 4px 8px; min-height: 24px; }
 .chat .msg .hd b { font-size: var(--fs-md); font-weight: 700; }
 .msg .hd :is(.msg-kind, .msg-time), .msg-status, .msg-gutter .msg-time { font-size: var(--fs-xs); color: color-mix(in srgb, var(--gray-400) 72%, var(--gray-300)); }
@@ -461,7 +462,7 @@ html[data-theme="report"] #main .chat:not(.list-overlay) > .chlist > :is(nav, .c
 .chat-member-who span { color: var(--gray-400); overflow-wrap: anywhere; }
 /* Mentions and Threads views: one entry per message, each opening its source. */
 .chat .chat-view { gap: 0; }
-.chat-view-list { display: grid; gap: 12px; max-width: 80ch; }
+.chat-view-list { display: grid; gap: 12px; }
 .chat-view-item { display: grid; justify-items: start; gap: 6px; padding: 12px 14px; border-radius: var(--radius-lg); box-shadow: inset 0 0 0 1px var(--line2); }
 .chat-view-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: var(--fs-sm); color: var(--gray-400); }
 .chat-view-head b { color: var(--white); font-weight: 600; }
@@ -493,7 +494,7 @@ html[data-theme="report"] #main .chat:not(.list-overlay) > .chlist > :is(nav, .c
 .chat-empty h2 { font-size: var(--section-title-size, 1rem); font-weight: 600; color: var(--white); }
 
 /* ---------------------------------------------------------------- owner-waiting card and chip */
-.chat-needs { margin-block-start: 8px; display: grid; gap: 6px; max-width: 72ch; padding: 12px 14px; border-radius: var(--radius-lg); box-shadow: inset 0 0 0 1px var(--tone-warn-ring), inset 3px 0 0 var(--tone-warn); background: color-mix(in srgb, var(--tone-warn-soft) 45%, transparent); }
+.chat-needs { margin-block-start: 8px; display: grid; gap: 6px; max-width: min(100%, 56rem); padding: 12px 14px; border-radius: var(--radius-lg); box-shadow: inset 0 0 0 1px var(--tone-warn-ring), inset 3px 0 0 var(--tone-warn); background: color-mix(in srgb, var(--tone-warn-soft) 45%, transparent); }
 .chat-needs .pill.t-amber { color: color-mix(in srgb, var(--tone-warn-ink) 70%, var(--white)); }
 .chat-needs.is-done { box-shadow: inset 0 0 0 1px var(--line2); background: transparent; }
 .chat-needs-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: var(--fs-sm); color: var(--gray-300); }
