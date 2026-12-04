@@ -7,6 +7,7 @@ import {
 	type ChatContext,
 	type ChatMessage,
 	type ChatState,
+	type ComposerSendOptions,
 	type CommandEnv,
 	type CommandForm,
 	type Conversation,
@@ -116,17 +117,12 @@ export function createChatMessageActions(deps: ChatActionDeps) {
 
 	async function submit(
 		text: string,
-		options: {
-			alsoInChannel: boolean;
-			attachments: string[];
-			attachmentIds?: string[];
-			attachmentMeta?: ChatMessage['attachment_meta'];
-			asMessage?: boolean;
-		},
+		options: ComposerSendOptions,
 		c: Conversation,
 		thread?: string
 	): Promise<boolean> {
-		const slash = options.asMessage || text.trim() === '' ? undefined : parseSlash(text);
+		const reason = c.kind === 'channel' && !thread ? options.announcementReason : undefined;
+		const slash = options.asMessage || reason || text.trim() === '' ? undefined : parseSlash(text);
 		if (slash) {
 			if (!slash.ok) {
 				toast.error(slash.message);
@@ -142,6 +138,7 @@ export function createChatMessageActions(deps: ChatActionDeps) {
 			also_in_channel: thread && options.alsoInChannel ? true : undefined,
 			body: text.trim(),
 			created_at: new Date().toISOString(),
+			announcementReason: reason,
 			attachments: options.attachments,
 			attachment_ids: options.attachmentIds?.length ? options.attachmentIds : undefined,
 			attachment_meta: options.attachmentMeta?.length ? options.attachmentMeta : undefined,
