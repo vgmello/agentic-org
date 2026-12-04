@@ -1169,7 +1169,9 @@ textarea::placeholder, input.field::placeholder { color: var(--gray-400); }
 /* Chat */
 .chat { display: grid; grid-template-columns: 240px minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); height: 100dvh; }
 .chat.withthread { grid-template-columns: 240px 1fr 340px; }
-.chat > .chhead { grid-column: 1 / -1; padding-inline: var(--gutter); }
+.chat > .chlist { grid-column: 1; grid-row: 1 / -1; }
+.chat > .chhead { grid-column: 2 / -1; grid-row: 1; padding-inline: 24px; }
+.chat > .chmain { grid-column: 2; grid-row: 2; }
 .chlist { border-right: 1px solid var(--line); background: rgb(0 0 0 / .1); overflow-y: auto; padding: 16px 12px; }
 .chlist h2 { font-size: var(--fs-xs); font-weight: 600; color: var(--gray-400); padding: 8px 8px 4px; }
 .chlist a { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: var(--radius-md); color: var(--gray-400); font-weight: 500; }

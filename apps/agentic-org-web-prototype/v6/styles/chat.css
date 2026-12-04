@@ -5,9 +5,12 @@
 /* Frame rules carry #main: the bundled dev server may order base.css after this sheet, and Chat must not
    depend on stylesheet order (base.css sets .chat's desktop grid and height). */
 #main .chat { flex: 1 1 auto; height: auto; min-height: 0; }
+/* Desktop inline list runs full height on the left; the conversation header sits above the stream/thread pane. */
+#main .chat > .chlist { grid-column: 1; grid-row: 1 / -1; }
+#main .chat > .chmain { grid-column: 2; grid-row: 2; }
 /* The shared interior header (operations.css) is a grid; Chat names its areas so the list button,
    drawer button, title and actions keep their places at every width. */
-#main .chat > .chhead { grid-column: 1 / -1; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "title actions"; align-items: start; column-gap: 12px; }
+#main .chat > .chhead { grid-column: 2 / -1; grid-row: 1; padding-inline: 24px; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "title actions"; align-items: start; column-gap: 12px; }
 #main .chat > .chhead > .ph-t { grid-area: title; }
 /* Header actions are centred on the header's full height. */
 #main .chat > .chhead > .ph-actions { grid-area: actions; justify-self: end; align-self: center; }
@@ -395,7 +398,7 @@ body:has(.chat .chat-compose) .toasts { bottom: 112px; }
 #main .chat.list-overlay, #main .chat.list-overlay.withthread { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
 /* The list button exists only while the list is hidden; the header stays one row. */
 #main .chat.list-overlay > .chhead > .chat-list-btn { display: inline-flex; }
-#main .chat.list-overlay > .chhead { grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "list title actions"; }
+#main .chat.list-overlay > .chhead { grid-column: 1 / -1; grid-row: 1; padding-inline: var(--gutter); grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "list title actions"; }
 #main .chat.list-overlay > .chlist { display: none; }
 #main .chat.list-overlay.list-open > .chlist .chlist-head { display: flex; align-items: center; justify-content: space-between; padding-inline-start: 8px; }
 #main .chat.list-overlay.list-open > .chlist .chlist-head h2 { padding: 0; font-size: var(--fs-sm); color: var(--white); }
@@ -493,7 +496,8 @@ body:has(.chat .chat-compose) .toasts { bottom: 112px; }
 @media (min-width: 1280px) {
   #main .chat.withthread { grid-template-columns: 240px minmax(0, 1fr) clamp(380px, var(--chat-panel-w, 34%), max(380px, 100% - 660px)); }
   #main .chat.withthread.list-overlay { grid-template-columns: minmax(0, 1fr) clamp(380px, var(--chat-panel-w, 34%), max(380px, 100% - 420px)); }
-  #main .chat > aside.thread { position: relative; }
+  #main .chat > aside.thread { position: relative; grid-column: 3; grid-row: 2; }
+  #main .chat.list-overlay > aside.thread { grid-column: 2; grid-row: 2; }
   /* A 24 px hit area centred on the edge; the line and grip drawn inside it stay slim. */
   .chat-panel-resize { position: absolute; z-index: 2; top: 0; bottom: 0; left: -12px; width: 24px; cursor: col-resize; touch-action: none; }
   .chat-panel-resize::after { content: ""; position: absolute; top: 0; bottom: 0; left: 11px; width: 2px; background: transparent; transition: background-color .12s ease; }

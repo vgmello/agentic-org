@@ -57,7 +57,7 @@ function remoteConnectionHtml(id) {
   if (isRemoteMember(id)) {
     const ext = m.external_session;
     const dotCls = ext.lease_state === "expiring" ? "is-warn" : ext.lease_state === "expired" ? "is-bad" : "is-ok";
-    return `<span class="remote-conn-line">${ic("remote", "ic14")}<span><b>External harness</b> (${esc(ext.harness)}) · ${esc(ext.host_label)} · <code>${esc(ext.workspace_label)}</code> · <span class="remote-lease ${dotCls}">${esc(ext.lease_detail)}</span></span></span>`;
+    return `<span class="remote-conn-line">${ic("remote", "ic14")}<span><b>External harness</b> (${esc(ext.harness)}) · Connected to ${esc(ext.connected_office)} · <span class="remote-lease ${dotCls}">${esc(ext.lease_detail)}</span></span></span>`;
   }
   if (m.builtin) return `<span>Built-in system agent</span>`;
   return `<span>Office-managed</span>`;

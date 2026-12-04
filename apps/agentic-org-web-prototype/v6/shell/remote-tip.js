@@ -1,10 +1,10 @@
 /* Accessible hover + keyboard-focus tooltip for remote/external hybrid harness members (TASK-436).
    Triggers when hovering or focusing an external member's name or avatar (carrying data-remote-tip="<id>").
    Mounted once on document.body (position: fixed) so it never clips in rails or zoomed Org Chart canvases. */
-import { M } from "../data.js";
+import { M, P, TEAMS } from "../data.js";
 import { PRES, esc, ic, isRemoteMember, presence } from "../ui.js";
 
-let tipEl = null, activeAnchor = null, showTimer = 0, hideTimer = 0;
+let tipEl = null, activeAnchor = null, showTimer = 0, hideTimer = 0, hadKeyboard = false;
 
 function ensureTip() {
   if (tipEl?.isConnected) return tipEl;
@@ -19,6 +19,19 @@ function ensureTip() {
   return tipEl;
 }
 
+function allocatedProjects(id, m) {
+  const teams = new Set(m.teams || []);
+  const ids = Object.keys(P).filter((pid) => {
+    const p = P[pid];
+    return !p.archived && (p.lead === id || m.proj === pid || (p.teams || []).some((t) => teams.has(t)));
+  });
+  if (m.proj && ids.includes(m.proj)) {
+    ids.splice(ids.indexOf(m.proj), 1);
+    ids.unshift(m.proj);
+  }
+  return ids.map((pid) => P[pid].name);
+}
+
 function renderTipContent(id) {
   const m = M[id];
   if (!m || !isRemoteMember(id)) return "";
@@ -26,14 +39,17 @@ function renderTipContent(id) {
   const p = presence(id);
   const presInfo = p && PRES[p] ? PRES[p] : { label: "Connected", tone: "green" };
   const leaseCls = ext.lease_state === "expiring" ? "is-warn" : ext.lease_state === "expired" ? "is-bad" : "is-ok";
+  const teamNames = (m.teams || []).map((t) => TEAMS[t]?.name).filter(Boolean);
+  const projNames = allocatedProjects(id, m);
   return `<div class="remote-tip-hd">
       <span class="remote-tip-title">${ic("remote", "ic14")}<b>External hybrid</b></span>
       <span class="remote-tip-pres t-${presInfo.tone}">${esc(presInfo.label)}</span>
     </div>
     <dl class="remote-tip-dl">
+      ${teamNames.length ? `<dt>${teamNames.length > 1 ? "Teams" : "Team"}</dt><dd>${esc(teamNames.join(", "))}</dd>` : ""}
+      ${projNames.length ? `<dt>${projNames.length > 1 ? "Projects" : "Project"}</dt><dd>${esc(projNames.join(", "))}</dd>` : ""}
+      ${m.task ? `<dt>Focus</dt><dd>${esc(m.task)}</dd>` : ""}
       <dt>Mode</dt><dd>External · ${esc(ext.harness)}</dd>
-      <dt>Host</dt><dd>${esc(ext.host_label)}</dd>
-      <dt>Workspace</dt><dd><code>${esc(ext.workspace_label)}</code></dd>
       <dt>Office</dt><dd>Connected to ${esc(ext.connected_office)}</dd>
       <dt>Lease</dt><dd><span class="remote-lease ${leaseCls}">${esc(ext.lease_detail)}</span></dd>
     </dl>`;
@@ -105,8 +121,15 @@ document.addEventListener("pointerout", (e) => {
 });
 
 document.addEventListener("focusin", (e) => {
+  if (!hadKeyboard) return;
   const trig = e.target.closest?.("[data-remote-tip]");
-  if (trig) showTip(trig, trig.dataset.remoteTip);
+  if (!trig || !e.target.matches?.(":focus-visible")) return;
+  showTip(trig, trig.dataset.remoteTip);
+});
+
+document.addEventListener("pointerdown", () => {
+  hadKeyboard = false;
+  if (activeAnchor) hideTip();
 });
 
 document.addEventListener("focusout", (e) => {
@@ -115,6 +138,7 @@ document.addEventListener("focusout", (e) => {
 });
 
 document.addEventListener("keydown", (e) => {
+  if (e.key === "Tab" || e.key.startsWith("Arrow")) hadKeyboard = true;
   if (e.key === "Escape" && activeAnchor) {
     e.stopPropagation();
     hideTip();
@@ -122,4 +146,4 @@ document.addEventListener("keydown", (e) => {
 });
 
 window.addEventListener("scroll", () => { if (activeAnchor) hideTip(); }, { capture: true, passive: true });
-window.addEventListener("hashchange", hideTip);
+window.addEventListener("hashchange", () => { hadKeyboard = false; hideTip(); });
