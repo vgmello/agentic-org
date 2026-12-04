@@ -104,9 +104,13 @@ pub fn exec_confined_mcp(args: &[&OsStr]) -> io::Result<()> {
 #[cfg(any(target_os = "linux", test))]
 fn bubblewrap_command() -> Command {
     let mut child = Command::new("/usr/bin/bwrap");
+    // Do not pass `--die-with-parent`: on Linux it sets `PR_SET_PDEATHSIG(SIGKILL)`,
+    // which fires when the spawning OS thread exits rather than the parent process.
+    // Multi-threaded runtimes (e.g. Tokio/Codex) spawn MCP children from pooled threads
+    // whose idle teardown kills live confined MCP servers mid-session. Stdio EOF plus
+    // `--unshare-all` (PID namespace) handles child teardown when the runtime exits.
     child.env_clear().args([
         "--unshare-all",
-        "--die-with-parent",
         "--new-session",
         "--cap-drop",
         "ALL",
@@ -183,7 +187,6 @@ mod tests {
         assert_eq!(command.get_program(), "/usr/bin/bwrap");
         let mut expected = vec![
             "--unshare-all",
-            "--die-with-parent",
             "--new-session",
             "--cap-drop",
             "ALL",

@@ -730,6 +730,14 @@ fn append_config_overrides(
         let arr = serde_json::to_string(&server.args).expect("args encode");
         args.push("-c".to_owned());
         args.push(format!("mcp_servers.{key}.args={arr}"));
+        // Office-admitted MCP servers are owner-configured and confined in read-only,
+        // network-isolated namespaces (`--confined-mcp`). Codex defaults to `auto`, which
+        // prompts and auto-rejects tools lacking `readOnlyHint: true` (e.g. LSP tools)
+        // under `mcp_elicitations=false`.
+        args.push("-c".to_owned());
+        args.push(format!(
+            "mcp_servers.{key}.default_tools_approval_mode=\"approve\""
+        ));
     }
     Ok(())
 }
