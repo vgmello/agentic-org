@@ -15,9 +15,6 @@ html[data-ui-theme='ocean'] {
 	--ocean-selected: #1c314d;
 	--ocean-header: #0b1424;
 	--ocean-list: var(--ocean-rail);
-	--ocean-glass-sheen: none;
-	--ocean-glass-fill: var(--ocean-panel);
-	--ocean-glass-hover: var(--ocean-well);
 
 	/* Intra-theme unified semantic tokens */
 	--bar-track: rgba(186, 222, 255, 0.14);
@@ -143,18 +140,8 @@ html[data-ui-theme='ocean'] {
 
 	/* Ocean flat top bar & command pill */
 	--exec-topbar-height: 68px;
-	--exec-topbar-bg: var(--ocean-header);
-	--exec-topbar-border: 1px solid rgba(186, 222, 255, 0.08);
 	--exec-topbar-fade: none;
 	--exec-topbar-fade-blur: none;
-	--exec-cmdk-radius: 5px;
-	--exec-cmdk-bg: var(--ocean-panel);
-	--exec-cmdk-bg-hover: var(--ocean-well);
-	--exec-cmdk-blur: none;
-	--exec-cmdk-shadow: inset 0 0 0 1px var(--exec-border);
-	--exec-cmdk-shadow-hover: inset 0 0 0 1px var(--exec-border-hi);
-	--exec-cmdk-hover-lift: none;
-	--exec-cmdk-trigger-radius: 5px;
 	--exec-cmdk-trigger-ink: #9bb0c9;
 	--exec-cmdk-trigger-hover-bg: rgba(186, 222, 255, 0.05);
 	--exec-cmdk-icon: #7c91ae;
@@ -164,11 +151,6 @@ html[data-ui-theme='ocean'] {
 	--exec-cmdk-kbd-shadow: inset 0 0 0 1px rgba(186, 222, 255, 0.15);
 	--exec-cmdk-kbd-ink: #94a3b8;
 	--exec-cmdk-sep: rgba(186, 222, 255, 0.13);
-	--exec-ai-radius: 5px;
-	--exec-ai-bg: var(--tone-accent-bg);
-	--exec-ai-bg-hover: var(--primary);
-	--exec-ai-shadow: inset 0 0 0 1px var(--tone-accent-ring);
-	--exec-ai-shadow-hover: inset 0 0 0 1px var(--tone-accent-ring);
 	--exec-ai-ink: #e0f2fe;
 	--exec-ai-ink-hover: #ffffff;
 	--exec-ai-ico: var(--tone-accent-ink);
@@ -208,12 +190,10 @@ html[data-ui-theme='ocean'] {
 	--exec-btn-outline-ring-hover: rgba(186, 222, 255, 0.42);
 	--exec-btn-ghost-bg-hover: rgba(186, 222, 255, 0.08);
 	--exec-avatar-bg: var(--ocean-well);
-	--exec-avatar-ring: var(--ocean-panel);
 
 	--exec-cos-bg: var(--ocean-rail);
 	--exec-cos-fade: #0b1424;
 	--exec-cos-border: rgba(186, 222, 255, 0.1);
-	--exec-cos-rule: var(--tone-accent);
 
 	--exec-nav-dot: var(--tone-warn);
 	--exec-nav-dot-halo: transparent;
@@ -311,9 +291,6 @@ html[data-ui-theme='ocean'][data-interior-page] {
 	--exec-dim: #9bb0c9;
 	--exec-topbar-fade: none;
 	--exec-topbar-fade-blur: none;
-	--exec-cmdk-bg: var(--ocean-panel);
-	--exec-cmdk-bg-hover: var(--ocean-well);
-	--exec-cmdk-blur: none;
 	--triage-row-hover: rgba(28, 49, 77, 0.55);
 	--triage-row-selected: var(--ocean-selected);
 }

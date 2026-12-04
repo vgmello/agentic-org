@@ -163,7 +163,7 @@
 		font-size: 0.6875rem;
 		line-height: 1.714;
 		font-weight: 500;
-		letter-spacing: var(--exec-cmdk-grp-tracking, 0);
+		letter-spacing: 0;
 		color: var(--exec-dim);
 	}
 	.exec-cmdk-grp.is-first {

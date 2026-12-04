@@ -182,7 +182,6 @@
 	--exec-cos-bg: #16202e;
 	--exec-cos-fade: #16202e;
 	--exec-cos-border: rgba(255, 255, 255, 0.09);
-	--exec-cos-rule: var(--tone-accent-hi);
 
 	--exec-nav-dot: var(--tone-warn);
 	--exec-nav-dot-halo: rgba(251, 191, 36, 0.18);

@@ -21,8 +21,10 @@ describe('Ocean unslop polish, 7px/5px radii, and flat Executive digest (T-A679)
 		expect(ocean).toContain('--exec-cmdk-dialog-radius: 7px;');
 		expect(ocean).toContain('--exec-ctrl-radius: 5px;');
 		expect(ocean).toContain('--exec-sm-radius: 5px;');
-		expect(ocean).toContain('--exec-cmdk-radius: 5px;');
+		expect(ocean).toContain('--exec-cmdk-kbd-radius: 5px;');
 		expect(ocean).toContain('--exec-cta-glass-radius: 5px;');
+		expect(ocean).not.toContain('--ocean-glass-');
+		expect(ocean).not.toContain('--exec-cos-rule');
 
 		expect(ocean).toContain('--exec-spot-accent-display: none;');
 		expect(ocean).toContain('--exec-cos-bg: var(--ocean-rail);');
