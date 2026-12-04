@@ -1057,6 +1057,7 @@ fn b7_structured_asks_all_question_types_defaults_required_withdraw_and_rebuild(
                     to: "owner".into(),
                     body: None,
                     subject: None,
+                    recommendation: None,
                     questions: vec![AskQuestion {
                         id: "q1".into(),
                         question_type: AskQuestionType::YesNo,
@@ -1155,6 +1156,7 @@ fn b7_structured_asks_all_question_types_defaults_required_withdraw_and_rebuild(
                     to: "owner".into(),
                     body: Some("Release configuration".into()),
                     subject: Some("Release config".into()),
+                    recommendation: None,
                     questions,
                     required: false,
                     wait_ms: Some(10_000),
@@ -1203,6 +1205,7 @@ fn b7_structured_asks_all_question_types_defaults_required_withdraw_and_rebuild(
                     text: None,
                     attachment_ids: Vec::new(),
                 },
+                plain_reply: false,
                 reply_id: id(502).as_str().to_owned(),
                 org_seq: 2,
                 now_utc: now.clone(),
@@ -1245,6 +1248,7 @@ fn b7_structured_asks_all_question_types_defaults_required_withdraw_and_rebuild(
                     text: None,
                     attachment_ids: Vec::new(),
                 },
+                plain_reply: false,
                 reply_id: id(503).as_str().to_owned(),
                 org_seq: 2,
                 now_utc: now.clone(),
@@ -1266,6 +1270,7 @@ fn b7_structured_asks_all_question_types_defaults_required_withdraw_and_rebuild(
                     to: "owner".into(),
                     body: None,
                     subject: Some("Required confirmation".into()),
+                    recommendation: None,
                     questions: vec![AskQuestion {
                         id: "ok".into(),
                         question_type: AskQuestionType::YesNo,
@@ -1279,7 +1284,7 @@ fn b7_structured_asks_all_question_types_defaults_required_withdraw_and_rebuild(
                     wait_ms: Some(5_000),
                     hold_ms: Some(0),
                     blocks: None,
-                    approval: true,
+                    approval: false,
                     addressed_to: None,
                     meta: Meta::new(),
                     attachment_ids: Vec::new(),
@@ -1623,6 +1628,7 @@ fn send_snooze_fixtures(
                 to: "owner".into(),
                 body: None,
                 subject: Some("Timed ask".into()),
+                recommendation: None,
                 questions: vec![org_proto::ask::AskQuestion {
                     id: "q1".into(),
                     question_type: org_proto::ask::AskQuestionType::YesNo,
@@ -1868,5 +1874,90 @@ fn task81_snooze_unsnooze_isolation_ask_expiry_and_rebuild() {
         assert_eq!(owner_after.len(), 1);
         assert_eq!(owner_after[0].header.id, ask_id);
         reopened.close().unwrap();
+    }
+}
+
+#[test]
+fn default_selection_and_commit_agree_across_engines() {
+    use org_proto::ask::{AskQuestion, AskQuestionType, ChatAskParams};
+    for engine in engines() {
+        let place = Place::new();
+        let (store, owner, ada) = seed_org_with_two_people(&place, engine);
+        let here = identity();
+        let t0_ms = 1_700_000_010_000;
+        let ask_id = id(560).as_str().to_owned();
+        let approval_id = id(561).as_str().to_owned();
+        for (id, approval) in [(ask_id.clone(), false), (approval_id.clone(), true)] {
+            store
+                .run(MsgAskOp {
+                    here: here.clone(),
+                    owner: owner.clone(),
+                    caller: ada.clone(),
+                    params: ChatAskParams {
+                        id,
+                        to: "owner".into(),
+                        body: None,
+                        subject: None,
+                        recommendation: None,
+                        questions: vec![AskQuestion {
+                            id: "q".into(),
+                            question_type: AskQuestionType::YesNo,
+                            prompt: "Proceed?".into(),
+                            options: Vec::new(),
+                            allow_multiple: false,
+                            optional: false,
+                            default_value: (!approval).then(|| "no".into()),
+                        }],
+                        required: false,
+                        wait_ms: Some(20),
+                        hold_ms: Some(0),
+                        blocks: None,
+                        approval,
+                        addressed_to: None,
+                        meta: Meta::new(),
+                        attachment_ids: Vec::new(),
+                    },
+                    org_seq: 2,
+                    now_ms: t0_ms,
+                    files: org_office::messaging::files::MessageFiles::none(),
+                })
+                .unwrap()
+                .unwrap();
+        }
+        let now_utc = org_office::format_rfc3339_ms(t0_ms + 50);
+        let (due, _) = store
+            .read(DueDefaultsRead {
+                office_id: here.office_id.clone(),
+                now_utc: now_utc.clone(),
+            })
+            .unwrap();
+        assert_eq!(due, vec![ask_id.clone()]);
+        let committed = store
+            .run(DefaultAskOp {
+                here: here.clone(),
+                ask_id,
+                org_seq: 2,
+                now_utc: now_utc.clone(),
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(committed.result.answer.by, "default");
+        assert!(store
+            .run(DefaultAskOp {
+                here: here.clone(),
+                ask_id: approval_id,
+                org_seq: 2,
+                now_utc: now_utc.clone()
+            })
+            .unwrap()
+            .is_err());
+        let (due, _) = store
+            .read(DueDefaultsRead {
+                office_id: here.office_id,
+                now_utc,
+            })
+            .unwrap();
+        assert!(due.is_empty());
+        store.close().unwrap();
     }
 }

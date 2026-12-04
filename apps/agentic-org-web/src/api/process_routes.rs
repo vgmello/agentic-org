@@ -1,20 +1,17 @@
 //! Browser HTTP routes for C5 organization processes, standards, and built-in skills
 //! (`TASK-44`, `doc-34`, `FC-110`, `FC-111`, `FC-112`).
 
-use hyper::{http::request::Parts, Method, StatusCode};
-use org_proto::processes::{
-    DocumentKindWire, ProcessEffective, ProcessEffectiveParams, ProcessForWire, ProcessScopeWire,
-    ProcessShow, ProcessShowParams, ProcessView, ProcessViewParams, ProcessWhy, ProcessWhyParams,
-    ProcessWrite, ProcessWriteParams, SkillList, SkillListParams, SkillRead, SkillReadParams,
-};
-use org_proto::web::{ReadResponse, WebError, WebErrorCode};
-use serde_json::Value;
-
 use super::hq_context::{resolve_hq_office, revalidate_and_resolve_hq};
 use super::{failure, invalid, result, unavailable, Call, CallerAuth, Route, SessionApi};
 use crate::host::Failure;
 use crate::office::OfficeFailure;
 use crate::service::{ApiReply, PreparedCall};
+use hyper::{http::request::Parts, Method};
+use org_proto::processes::{
+    DocumentKindWire, ProcessEffective, ProcessEffectiveParams, ProcessForWire, ProcessScopeWire,
+    ProcessShow, ProcessShowParams, ProcessView, ProcessViewParams, ProcessWhy, ProcessWhyParams,
+    ProcessWrite, ProcessWriteParams, SkillList, SkillListParams, SkillRead, SkillReadParams,
+};
 
 pub enum ProcessRoute {
     View(CallerAuth, String, ProcessViewParams),
@@ -354,32 +351,10 @@ pub(super) fn prepare(route: ProcessRoute, bytes: &[u8]) -> Result<PreparedCall<
 }
 
 fn map_office_failure(error: OfficeFailure) -> ApiReply {
-    match error {
-        OfficeFailure::BeforeDispatch(e) => failure(e),
-        OfficeFailure::Transport => unavailable(),
-        OfficeFailure::Refused(err) => {
-            let web = WebError::from(err);
-            let status = match web.code {
-                WebErrorCode::InvalidRequest
-                | WebErrorCode::InvalidName
-                | WebErrorCode::Cycle
-                | WebErrorCode::UnknownRecipient => StatusCode::BAD_REQUEST,
-                WebErrorCode::NotAuthorized | WebErrorCode::OwnerProtected => StatusCode::FORBIDDEN,
-                WebErrorCode::NotFound => StatusCode::NOT_FOUND,
-                WebErrorCode::TooLarge => StatusCode::PAYLOAD_TOO_LARGE,
-                WebErrorCode::Conflict
-                | WebErrorCode::AlreadyExists
-                | WebErrorCode::NotEmpty
-                | WebErrorCode::OperationReused => StatusCode::CONFLICT,
-                WebErrorCode::Expired => StatusCode::GONE,
-                _ => return unavailable(),
-            };
-            ApiReply::json(
-                status,
-                serde_json::to_value(ReadResponse::<Value>::Error(web)).unwrap_or(Value::Null),
-            )
-        }
-    }
+    super::office_error::map_office_failure(
+        error,
+        super::office_error::OfficeErrorOptions::default(),
+    )
 }
 
 async fn run_office<C: org_proto::Call>(
@@ -448,6 +423,7 @@ pub(super) async fn execute(api: &SessionApi, call: ProcessCall) -> ApiReply {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hyper::StatusCode;
     use org_proto::{ApiError, ErrorCode};
 
     #[test]

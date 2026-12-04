@@ -155,6 +155,7 @@ fn send_ask(office: &Office, sender: &str, to: &str, prompt: &str, seed: u64) ->
                 to: to.to_owned(),
                 body: None,
                 subject: None,
+                recommendation: None,
                 questions: vec![AskQuestion {
                     id: "q1".into(),
                     question_type: AskQuestionType::FreeText,
@@ -780,6 +781,7 @@ fn send_ask_custom(
                 to: to.to_owned(),
                 body: None,
                 subject: None,
+                recommendation: None,
                 questions: vec![AskQuestion {
                     id: "q1".into(),
                     question_type: AskQuestionType::FreeText,

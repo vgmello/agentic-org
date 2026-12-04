@@ -5,6 +5,7 @@
 //! The office (`org-office-sessions`) performs all symlink-safe, bounded file discovery and
 //! reads, then routes every parsed summary and entry through its single redaction choke-point.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
@@ -256,6 +257,13 @@ pub trait TranscriptParser: Send + Sync {
     fn is_compaction_summary(&self, entry: &TranscriptEntry) -> bool {
         let _ = entry;
         false
+    }
+
+    /// The text of `entry` a carry-over keeps: without the content the runtime's harness
+    /// injected (reminders, environment context, instruction files), or `None` when the whole
+    /// entry is injected (`TASK-391.1`). The default keeps the text as written.
+    fn conversation_text<'a>(&self, entry: &'a TranscriptEntry) -> Option<Cow<'a, str>> {
+        entry.text.as_deref().map(Cow::Borrowed)
     }
 
     /// Nests loaded sub-agent transcripts onto their launching parent entries (`SUB-6`),

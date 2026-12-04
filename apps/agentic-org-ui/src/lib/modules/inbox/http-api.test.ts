@@ -457,6 +457,38 @@ describe('createHttpInboxApi (real InboxListResult wire schema)', () => {
 		]);
 	});
 
+	it('decodes optional tool approval context without inventing missing values', async () => {
+		const work_ref = { key: 'T-A12', title: 'Run checks' };
+		const command_preview = 'cargo test --locked';
+		const entries = [
+			{ work_ref, command_preview },
+			{},
+			{ work_ref: { key: 'T-A12' }, command_preview: '   ' },
+			{ work_ref: { key: 12, title: 'Run checks' }, command_preview: 42 },
+			{ work_ref: { key: 'T-A12', title: ' ' }, command_preview: '' },
+			{ source: 'org', work_ref, command_preview }
+		];
+		const read = vi.fn<GatewayHttpTransport['read']>(async (path) =>
+			path === INBOX_PATH
+				? ok({
+						items: entries.map((entry, index) => ({
+							ref: `off-1:tool_approval:emp-1:${index}`,
+							source: 'tool_approval',
+							kind: 'approval',
+							summary: 'Approval required',
+							...entry
+						}))
+					})
+				: ok({ pending: [] })
+		);
+		const items = await createHttpInboxApi({ http: { read, submit: vi.fn() } }).list(ORG);
+		expect(items[0]).toMatchObject({ work_ref, command_preview });
+		for (const item of items.slice(1)) {
+			expect(item).not.toHaveProperty('work_ref');
+			expect(item).not.toHaveProperty('command_preview');
+		}
+	});
+
 	it('sends tool approvals to the agent approvals route, reusing command_id only after an unknown outcome', async () => {
 		const ref = 'off-1:tool_approval:emp-1:ap-7';
 		const call = (label: string, decision: string, extra = {}) => ({
@@ -986,5 +1018,94 @@ describe('createHttpInboxApi (real InboxListResult wire schema)', () => {
 		expect(items[0].created_at_inferred).toBeUndefined();
 		expect(items[1].created_at).toBe('2026-11-24T12:00:00Z');
 		expect(items[1].created_at_inferred).toBe(true);
+	});
+
+	it('maps wire member_name onto who.name when member is a raw UUID (TASK-438)', async () => {
+		const FORMER_UUID = '99153d0c-4e12-7c9b-915c-ab6f55197b4d';
+		const api = createHttpInboxApi({
+			http: {
+				read: vi.fn().mockResolvedValue(
+					ok({
+						items: [
+							{
+								ref: 'off-1:msg:m-former',
+								source: 'ask',
+								kind: 'question',
+								member: FORMER_UUID,
+								member_name: 'Tess Admin',
+								summary: 'Historical question from offboarded agent',
+								state: 'open'
+							}
+						]
+					})
+				),
+				submit: vi.fn().mockResolvedValue({ status: 404 })
+			}
+		});
+
+		const items = await api.list(ORG);
+		expect(items).toHaveLength(1);
+		expect(items[0].who).toEqual({ id: FORMER_UUID, name: 'Tess Admin', kind: 'agent' });
+	});
+
+	it('keeps snoozed chat who.name resolvable against snapshot and lets valid from_display_name replace cached raw UUID (TASK-438)', async () => {
+		const FORMER_UUID = '99153d0c-4e12-7c9b-915c-ab6f55197b4d';
+		const ACTIVE_UUID = '99253d0c-4e12-7c9b-915c-ab6f55197b4e';
+		let snoozed = false;
+		const api = createHttpInboxApi({
+			http: {
+				read: vi.fn().mockImplementation(async () =>
+					ok({
+						items: snoozed
+							? []
+							: [
+									{
+										ref: 'off-1:msg:m-cached',
+										source: 'mailbox',
+										kind: 'question',
+										member: FORMER_UUID,
+										summary: 'Cached item without member_name',
+										state: 'open'
+									}
+								]
+					})
+				),
+				submit: vi.fn().mockImplementation(async () =>
+					ok({
+						items: snoozed
+							? [
+									{
+										id: 'm-cached',
+										conversation_id: 'c-1',
+										from_member_id: FORMER_UUID,
+										from_display_name: 'Tess Admin',
+										kind: 'msg',
+										state: 'snoozed',
+										snoozed_until: '2026-12-05T10:00:00Z'
+									},
+									{
+										id: 'm-no-name',
+										conversation_id: 'c-1',
+										from_member_id: ACTIVE_UUID,
+										from_display_name: ACTIVE_UUID,
+										kind: 'msg',
+										state: 'snoozed',
+										snoozed_until: '2026-12-05T10:00:00Z'
+									}
+								]
+							: []
+					})
+				)
+			}
+		});
+
+		await api.list(ORG);
+		snoozed = true;
+		const items = await api.list(ORG);
+		const cached = items.find((i) => i.snoozedChatMessageId === 'm-cached')!;
+		const noName = items.find((i) => i.snoozedChatMessageId === 'm-no-name')!;
+		expect(cached.who.name).toBe('Tess Admin');
+		expect(noName.who.name).toBe(ACTIVE_UUID);
+		expect(noName.title).toBe('Snoozed message from Former member');
 	});
 });

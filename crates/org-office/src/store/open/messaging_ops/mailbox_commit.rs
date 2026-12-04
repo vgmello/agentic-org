@@ -261,9 +261,16 @@ fn commit_new_mailbox_message(
             .map_err(|_| storage_refusal("from_member_id must be UUIDv7"))?;
         (SenderKind::Employee, Some(from_id), None)
     };
-    let conv_id = match &sender_emp {
-        Some(from_id) => records::dm_conversation_id(&here.organization_id, from_id, &to_id),
-        None => records::derive_conversation_id(
+    let conv_id = match (&sender_emp, hdr.reply_to.as_deref()) {
+        // Office expiry notices reply in the original ask's conversation.
+        (None, Some(parent)) => {
+            read.message(parent)
+                .map_err(|_| storage_refusal("read office notice parent"))?
+                .ok_or_else(|| storage_refusal("missing office notice parent"))?
+                .conversation_id
+        }
+        (Some(from_id), _) => records::dm_conversation_id(&here.organization_id, from_id, &to_id),
+        (None, None) => records::derive_conversation_id(
             "office_notice",
             &format!("{}:{}", here.organization_id, to_id),
         ),
@@ -478,11 +485,33 @@ impl StoreOp for ClaimMailboxReadOp {
                     change,
                 )?;
             }
-            *slot.lock().unwrap_or_else(|p| p.into_inner()) = Some(Some(stored_from_records(
-                &row.message,
-                Some(&st),
-                row.local_seq,
-            )));
+            let mut stored = stored_from_records(&row.message, Some(&st), row.local_seq);
+            if row.message.kind == org_proto::msg::KIND_REQUEST
+                && row.message.metadata.contains_key("card")
+            {
+                let file = uow
+                    .view()
+                    .answer_for_message(&row.message.id)
+                    .map_err(|_| storage_refusal("read ask answer"))?;
+                let (answer, withdrawal) = file
+                    .as_ref()
+                    .map(crate::messaging::ask_card::decode_ask_answer_file)
+                    .unwrap_or_default();
+                let status = if answer.is_some() {
+                    "answered"
+                } else if withdrawal.is_some() {
+                    "withdrawn"
+                } else if st.state == MessageLifecycleState::Expired {
+                    "expired"
+                } else {
+                    "unanswered"
+                };
+                stored
+                    .message
+                    .meta
+                    .insert("ask_answer_status".into(), status.into());
+            }
+            *slot.lock().unwrap_or_else(|p| p.into_inner()) = Some(Some(stored));
             Ok(change)
         });
         unwrap_reply(reply, out)

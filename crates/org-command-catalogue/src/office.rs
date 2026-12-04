@@ -3,7 +3,7 @@
 use org_command::{Command, Example, Field, Kind, Type};
 use org_proto::ErrorCode;
 
-use crate::shared::{JSON_TYPE, STRING_TYPE};
+use crate::shared::JSON_TYPE;
 
 const READ_ERRORS: &[ErrorCode] = &[
     ErrorCode::InvalidRequest,
@@ -99,8 +99,13 @@ const INBOX_ITEM_FIELDS: &[Field] = &[
     Field::optional("recommendation", Type::String, "Recommended action"),
     Field::optional(
         "options",
-        Type::List(&STRING_TYPE),
+        Type::List(&JSON_TYPE),
         "Structured answer choices, when applicable",
+    ),
+    Field::optional(
+        "questions",
+        Type::List(&JSON_TYPE),
+        "Structured ask questions",
     ),
     Field::optional(
         "created_at_ms",

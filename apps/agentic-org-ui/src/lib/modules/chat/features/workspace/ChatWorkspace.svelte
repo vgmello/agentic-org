@@ -39,7 +39,12 @@
 		linkedThreadErrorFor,
 		needsLinkedThread
 	} from './chat-linked-thread';
-	import { removeChatConversation, settlePending, viewerChatContext } from './chat-snapshot';
+	import {
+		AcceptedMessageBuffer,
+		removeChatConversation,
+		settlePending,
+		viewerChatContext
+	} from './chat-snapshot';
 	import {
 		chatCommandEnv,
 		chatViewChanged,
@@ -165,7 +170,6 @@
 	const panelKind = $derived(
 		resolveChatPanelKind(conversation, shownRoot, ui.showMembers, ui.showPins)
 	);
-
 	$effect(() => {
 		const target = panel;
 		if (!compactPanels || !panelKind || !target) return;
@@ -183,7 +187,6 @@
 			});
 		});
 	});
-
 	const compose = $derived(
 		conversation && chatState
 			? composerState(chatState, ctx, conversation, officeRunning, cannotRun)
@@ -202,8 +205,8 @@
 	const browseRows = $derived(
 		chatState ? browseChannels(chatState, ctx, snapshot.projects ?? [], snapshot.teams) : []
 	);
-
 	let mounted = false;
+	const acceptedBuffer = new AcceptedMessageBuffer();
 	const syncInboxCount = () =>
 		void shellApi.navigation(organizationId).then(
 			(n) => (mounted ? (inboxCount = n.inboxOpen ?? undefined) : undefined),
@@ -224,11 +227,12 @@
 		onConversationDenied: (id) => {
 			if (chat) chat = removeChatConversation(chat, id);
 			pending = pending.filter((message) => message.conversation_id !== id);
+			acceptedBuffer.dropConversation(id);
 		},
 		onSnapshot: (snap, nowIso) => {
 			now = nowIso;
-			chat = snap;
-			pending = settlePending(pending, snap.state.messages);
+			chat = acceptedBuffer.merge(snap);
+			pending = settlePending(pending, chat.state.messages);
 			loadError = undefined;
 			if (mounted && !started && snap.state) {
 				location.openFromUrl();
@@ -270,7 +274,6 @@
 			if (location.routeChanged(search, pending) && (!pending || linkedTargetPending)) void load();
 		});
 	});
-
 	function select(next: ChatView, navigate = true) {
 		const changed = chatViewChanged(view, next);
 		if (navigate) location.cancel();
@@ -285,7 +288,6 @@
 			if (changed && started) void load();
 		}
 	}
-
 	function showPinnedMessage(m: ChatMessage) {
 		if (compactPanels) ui.showPins = false;
 		if (view.type === 'conversation' && view.id === m.conversation_id) {
@@ -294,16 +296,13 @@
 		}
 		openMessage(m);
 	}
-
 	const openMessage = (m: ChatMessage) => {
 		const prev = view;
 		location.open({ conversation: m.conversation_id, message: m.id }, false);
 		location.write(m.id);
 		if (chatViewChanged(prev, view) && started) void load();
 	};
-
 	const removePending = (key: number) => (pending = pending.filter((x) => x.key !== key));
-
 	const actions = createChatMessageActions({
 		chatApi,
 		getOrganizationId: () => organizationId,
@@ -315,27 +314,28 @@
 		getListEl: () => listEl,
 		focusPlace: () => `${view.type}:${viewId ?? ''}:${ui.threadRoot ?? ''}`,
 		load: () => loader.load(),
-		pushPending: (item) => {
-			pending.push(item);
-			return pending[pending.length - 1];
-		},
-		removePending,
-		openCommandForm: (form) => {
-			if ('error' in form) {
-				toast.error(form.error);
+		isActive: (orgId) => mounted && orgId === organizationId,
+		reconcileAccepted: (orgId, item, accepted) => {
+			if (!mounted || orgId !== organizationId || !chat || !pending.some((x) => x.key === item.key))
 				return false;
-			}
-			ui.command = form;
-			ui.commandOpen = true;
+			const next = acceptedBuffer.record(chat, item, accepted, ctx.actor, now);
+			if (!next) return false;
+			chat = next;
+			pending = settlePending(pending, next.state.messages);
 			return true;
 		},
-		onTurnHeld: (messageId, opener) => {
-			ui.rowActivity.hold(messageId, opener, 'dialog');
-			ui.commandOpener = opener;
-		},
+		pushPending: (item) => (pending.push(item), pending[pending.length - 1]),
+		removePending,
+		openCommandForm: (form) =>
+			'error' in form
+				? (toast.error(form.error), false)
+				: ((ui.command = form), (ui.commandOpen = true), true),
+		onTurnHeld: (messageId, opener) => (
+			ui.rowActivity.hold(messageId, opener, 'dialog'),
+			(ui.commandOpener = opener)
+		),
 		onSelectConversation: (id) => select({ type: 'conversation', id })
 	});
-
 	$effect(() => {
 		const c = conversation;
 		const s = chatState;
@@ -345,7 +345,6 @@
 				void actions.act({ method: 'chat.mark_read', conversation_id: c.id }, undefined, true);
 		});
 	});
-
 	beforeNavigate((navigation) => {
 		if (navigation.type !== 'popstate' || !ui.hasOpenOverlay()) return;
 		navigation.cancel();

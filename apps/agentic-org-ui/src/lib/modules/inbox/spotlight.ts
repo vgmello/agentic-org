@@ -1,4 +1,4 @@
-import { badgeInitials, relativeAge } from '$lib/format';
+import { badgeInitials, isRawUuid, relativeAge, resolveActorDisplayName } from '$lib/format';
 import { memberById } from '$lib/modules/organization/model';
 import {
 	familiarityInfo,
@@ -53,13 +53,11 @@ function formatExpiryBadge(iso: string, nowMs: number, source?: string): string 
 	return replyCutoff ? 'Reply cutoff tomorrow' : 'Expires tomorrow';
 }
 
-const RAW_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
 function looksLikeRawId(name: string | undefined, id: string | undefined): boolean {
 	const trimmed = name?.trim() ?? '';
 	if (!trimmed) return true;
 	if (id && trimmed === id) return true;
-	return RAW_UUID_RE.test(trimmed);
+	return isRawUuid(trimmed);
 }
 
 /** A wire name, or the snapshot's name when the wire sent only an id; never a raw id. */
@@ -73,8 +71,7 @@ export function resolveDisplayLabel(
 
 function resolveInboxEntityNames(item: InboxItem, snapshot: OrgSnapshot) {
 	const resolvedMember = memberById(snapshot, item.who.id);
-	const actorName =
-		resolveDisplayLabel(item.who.name, item.who.id, resolvedMember?.name) ?? item.who.name;
+	const actorName = resolveActorDisplayName(item.who.name, item.who.id, resolvedMember?.name);
 	const resolvedProject = item.project?.id
 		? (snapshot.projects ?? []).find((p) => p.id === item.project!.id)
 		: undefined;
@@ -269,6 +266,8 @@ function inboxToSpotlight(
 		sourceKind: 'inbox',
 		category: item.kind,
 		inboxItem: item,
+		workRef: item.work_ref,
+		commandPreview: item.command_preview,
 		kindLabel: item.source,
 		urgent,
 		badgeText,

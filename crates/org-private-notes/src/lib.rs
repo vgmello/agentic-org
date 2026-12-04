@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 //! Consumer-owned port and domain contract for isolated per-author private notes, plans and
 //! decisions (`TASK-50`, `TASK-111` ADEC-1/2, `L8`, `ADR-0031`, `doc-79` PN-01..06).
 //!
@@ -5,7 +7,7 @@
 //! events, `LiveEvents`, Git, shared search, feeds, inbox, summaries, or other agents' turn
 //! inputs. Only HQ's disposable private search index reads them (`TASK-91`,
 //! `store/sqlite/search/private.rs`), applying this module's `ADR-0031` visibility. The
-//! storage adapter (`SqlitePrivateNotesStore` in `src/store/sqlite/private_notes.rs`, or
+//! storage adapter (`SqlitePrivateNotesStore` in `org-office-sqlite`, or
 //! [`memory::MemoryPrivateNotesStore`] in tests) owns the isolated HQ-authoritative database at
 //! `<durable-root>/private/task-notes.db` (`doc-79` §Private Task Notes).
 
@@ -21,7 +23,7 @@ use org_proto::private_notes::{PrivateNoteField, PrivateNoteKind, PrivateNoteWir
 use org_proto::{ApiError, ErrorCode};
 use org_store::Sha256;
 
-use crate::error::OfficeError;
+use org_office_core::OfficeError;
 
 pub use content::{
     derive_title, normalize_tag, normalize_tags, validate_note_body, DigestInput, NoteContent,

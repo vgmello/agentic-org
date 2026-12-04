@@ -349,6 +349,11 @@ impl From<AgentProfileInput> for AgentProfile {
 /// `owner: true`: in no team, full rights everywhere, always reachable by agents.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Member {
+    /// Absent when the answering office cannot establish the member’s session mode.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_mode: Option<crate::external_auth::MemberSessionMode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub external_session: Option<crate::external_auth::ExternalSessionSummary>,
     /// The member's id, made by the client (or, for the owner, by the office): every one,
     /// the owner's included, satisfies [`is_valid_member_id`].
     pub id: String,

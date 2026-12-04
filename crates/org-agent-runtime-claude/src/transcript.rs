@@ -4,7 +4,10 @@
 //! `<session-id>/subagents/agent-<agent-id>.jsonl` files. Unrecognized frames are
 //! preserved as `TranscriptEntryKind::Raw` rather than failing the viewer.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
+
+use org_agent_runtime::carryover::strip_tagged_blocks;
 
 use org_agent_runtime::transcript::{
     aggregate_file_touches, base_entry, extract_file_event_from_tool, merge_usage, truncate_output,
@@ -41,6 +44,20 @@ impl TranscriptParser for ClaudeTranscriptParser {
                 .text
                 .as_deref()
                 .is_some_and(|t| t.starts_with("This session is being continued"))
+    }
+
+    /// Claude Code injects reminders, task notifications and slash-command echoes into user
+    /// turns.
+    fn conversation_text<'a>(&self, entry: &'a TranscriptEntry) -> Option<Cow<'a, str>> {
+        let text = entry.text.as_deref()?;
+        if entry.kind != TranscriptEntryKind::UserMessage {
+            return Some(Cow::Borrowed(text));
+        }
+        Some(strip_tagged_blocks(text, |tag| {
+            matches!(tag, "system-reminder" | "task-notification")
+                || tag.starts_with("command-")
+                || tag.starts_with("local-command-")
+        }))
     }
 
     fn parse_subagent_meta(
@@ -615,4 +632,35 @@ fn extract_claude_usage(
         reasoning_tokens: 0,
         model: model_val.and_then(Value::as_str).map(ToOwned::to_owned),
     })
+}
+
+#[cfg(test)]
+mod carryover_tests {
+    use org_agent_runtime::carryover::render_carryover;
+
+    use super::*;
+
+    #[test]
+    fn carryover_drops_claude_injected_blocks() {
+        let raw = [
+            r#"{"type":"user","message":{"role":"user","content":"<command-name>/clear</command-name>\n<command-message>clear</command-message>\n<command-args></command-args>"}}"#,
+            r#"{"type":"user","message":{"role":"user","content":"<local-command-stdout>cleared</local-command-stdout>"}}"#,
+            r#"{"type":"user","message":{"role":"user","content":[{"type":"text","text":"<system-reminder>\nAs you answer, use this context: injected-0042\n</system-reminder>"},{"type":"text","text":"fix the login bug"}]}}"#,
+            r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Fixed it."}]}}"#,
+            r#"{"type":"user","message":{"role":"user","content":"<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n<summary>injected-0043</summary>\n</task-notification>"}}"#,
+        ]
+        .join("\n");
+        let parsed = CLAUDE_TRANSCRIPT_PARSER.parse(&raw);
+        let doc = render_carryover(&parsed, &CLAUDE_TRANSCRIPT_PARSER, 1 << 20, &|t| {
+            t.to_owned()
+        })
+        .text;
+        assert!(
+            doc.contains("fix the login bug") && doc.contains("Fixed it."),
+            "{doc}"
+        );
+        for injected in ["injected-0042", "injected-0043", "/clear", "cleared", "<"] {
+            assert!(!doc.contains(injected), "kept {injected}: {doc}");
+        }
+    }
 }
