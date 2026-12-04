@@ -272,6 +272,20 @@ impl Scanned {
     }
 }
 
+fn unknown_flag(command: &Command, name: &str, value: Option<&str>) -> Problem {
+    let mut message = format!("--{name} is not a flag of `{}`.", command.name());
+    if let Some(value) = value {
+        let mut candidates = command
+            .input
+            .iter()
+            .filter(|field| matches!(field.ty, Type::Enum(values) if values.contains(&value)));
+        if let (Some(field), None) = (candidates.next(), candidates.next()) {
+            message.push_str(&format!(" Did you mean --{}?", field.flag()));
+        }
+    }
+    Problem::from(message)
+}
+
 fn scan(command: &'static Command, rest: &[String]) -> Result<Scanned, Problem> {
     let mut scanned = Scanned {
         options: BTreeMap::new(),
@@ -305,7 +319,10 @@ fn scan(command: &'static Command, rest: &[String]) -> Result<Scanned, Problem> 
                 )))
             }
             (None, Some(field)) => field.ty != Type::Boolean,
-            (None, None) => return Err(Problem::from(format!("--{name} is not a flag of `{}`.", command.name()))),
+            (None, None) => {
+                let value = inline.or_else(|| rest.get(at).map(String::as_str));
+                return Err(unknown_flag(command, name, value));
+            }
         };
         let value = match (takes_value, inline) {
             (true, Some(value)) => value.to_owned(),
