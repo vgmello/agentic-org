@@ -582,7 +582,13 @@ done
         .carryover()
         .write_carryover(&record(second.clone()))
         .unwrap();
-    let digest = crate::sha256_hex(second.as_bytes());
+    let (_, digest, _) = f
+        .manager
+        .store()
+        .carryover()
+        .pending_carryover(&f.agent)
+        .unwrap()
+        .unwrap();
     crate::recovery::SessionStore::new(f.office.durable_root(), &f.office.info().office_id)
         .carryover()
         .advance_carryover(
@@ -701,8 +707,12 @@ fn carryover_delivery_sizes_parts_without_objective_and_clears_exhausted_progres
     let dir = tempfile::tempdir().unwrap();
     let store = crate::recovery::SessionStore::new(dir.path(), "office-1");
     let rec = make_record(doc.clone());
-    let digest = crate::sha256_hex(doc.as_bytes());
     store.carryover().write_carryover(&rec).unwrap();
+    let (_, digest, _) = store
+        .carryover()
+        .pending_carryover("emp-1")
+        .unwrap()
+        .unwrap();
     store
         .carryover()
         .advance_carryover("emp-1", &digest, exhausted);

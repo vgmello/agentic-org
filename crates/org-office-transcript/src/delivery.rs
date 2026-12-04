@@ -6,7 +6,7 @@ use org_session_instructions::{compose_turn_objective, TurnSender, TurnTrigger};
 /// other turn (`TASK-391.1`).
 #[derive(Debug, Clone)]
 pub struct CarryoverDelivery {
-    /// SHA-256 of the record's document: only that record advances or is cleared.
+    /// Identity of the committed import: only that generation advances or is cleared.
     pub digest: String,
     /// The parts still to send, in order; the last one carries the launch's objective.
     pub parts: std::collections::VecDeque<CarryoverPart>,

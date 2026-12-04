@@ -34,6 +34,23 @@ pub struct CarryoverRecord {
     pub document: String,
 }
 
+/// On-disk record. Old records lack a generation and keep their legacy progress identity.
+#[derive(Serialize, Deserialize)]
+struct StoredCarryover {
+    #[serde(flatten)]
+    record: CarryoverRecord,
+    #[serde(default)]
+    generation: Option<String>,
+}
+
+impl StoredCarryover {
+    fn delivery_id(&self) -> String {
+        self.generation
+            .clone()
+            .unwrap_or_else(|| sha256_hex(self.record.document.as_bytes()))
+    }
+}
+
 /// How much of a carry-over its parts already delivered (`TASK-391.1`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct CarryoverProgress {
@@ -43,7 +60,7 @@ pub struct CarryoverProgress {
     pub bytes: u64,
 }
 
-/// `carryover-progress.v1.json`: the progress of the record whose document hashes to `digest`.
+/// `carryover-progress.v1.json`: the progress of the committed import identified by `digest`.
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ProgressRecord {
@@ -107,8 +124,8 @@ impl CarryoverStore {
     pub fn has_carryover(&self, employee_id: &str) -> bool {
         let delivered = self.delivered();
         if let Some((digest, Delivered::All)) = delivered.get(employee_id) {
-            if let Ok(Some(record)) = self.read_carryover(employee_id) {
-                return sha256_hex(record.document.as_bytes()) != *digest;
+            if let Ok(Some(record)) = self.read_stored(employee_id) {
+                return record.delivery_id() != *digest;
             }
         }
         self.carryover_path(employee_id)
@@ -120,13 +137,20 @@ impl CarryoverStore {
         let mut delivered = self.delivered();
         let dir = self.employee_dir(&record.employee_id)?;
         ensure_owner_dirs_synced(&self.sessions_root, &dir)?;
-        write_atomic_json(&self.carryover_path(&record.employee_id)?, record)?;
+        let mut nonce = [0u8; 32];
+        ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut nonce)
+            .map_err(|_| io::Error::other("cannot generate carry-over identity"))?;
+        let stored = StoredCarryover {
+            record: record.clone(),
+            generation: Some(format!("import:{}", sha256_hex(&nonce))),
+        };
+        write_atomic_json(&self.carryover_path(&record.employee_id)?, &stored)?;
         delivered.remove(&record.employee_id);
         let _ = fs::remove_file(self.progress_path(&record.employee_id)?);
         Ok(())
     }
 
-    /// `employee_id`'s undelivered carry-over, its document's digest and how much of it was
+    /// `employee_id`'s undelivered carry-over, its generation identity and how much of it was
     /// already delivered. A record fully delivered whose delete failed is deleted now and never
     /// returned again.
     pub fn pending_carryover(
@@ -135,10 +159,11 @@ impl CarryoverStore {
     ) -> io::Result<Option<(CarryoverRecord, String, CarryoverProgress)>> {
         let mut delivered = self.delivered();
         self.discard_abandoned_carryover_part(employee_id);
-        let Some(record) = self.read_carryover(employee_id)? else {
+        let Some(stored) = self.read_stored(employee_id)? else {
             return Ok(None);
         };
-        let digest = sha256_hex(record.document.as_bytes());
+        let digest = stored.delivery_id();
+        let record = stored.record;
         let progress = match delivered.get(employee_id) {
             Some((known, Delivered::All)) if *known == digest => {
                 if self.remove_carryover(employee_id).is_ok() {
@@ -160,11 +185,15 @@ impl CarryoverStore {
         Ok(Some((record, digest, progress)))
     }
 
-    /// Records that `progress` of the carry-over hashing to `digest` is delivered, so a later
+    /// Records that `progress` of the carry-over identified by `digest` is delivered, so a later
     /// start resumes after it (`TASK-391.1`). Kept in memory as well, so a failed write never
     /// repeats a part while the office runs.
     pub fn advance_carryover(&self, employee_id: &str, digest: &str, progress: CarryoverProgress) {
         let mut delivered = self.delivered();
+        if !matches!(self.read_stored(employee_id), Ok(Some(current)) if current.delivery_id() == digest)
+        {
+            return;
+        }
         delivered.insert(
             employee_id.to_owned(),
             (digest.to_owned(), Delivered::Upto(progress)),
@@ -180,13 +209,13 @@ impl CarryoverStore {
     }
 
     /// Deletes `employee_id`'s carry-over once its last part is delivered, only if it is still
-    /// the record whose document hashes to `digest`, so an import committed since the start read
+    /// the committed import identified by `digest`, so an import committed since the start read
     /// it is kept. A failed delete is remembered so the record is not delivered twice.
     pub fn clear_delivered_carryover(&self, employee_id: &str, digest: &str) {
         let mut delivered = self.delivered();
         let current = self
-            .read_carryover(employee_id)
-            .map(|r| r.map(|r| sha256_hex(r.document.as_bytes())));
+            .read_stored(employee_id)
+            .map(|r| r.map(|r| r.delivery_id()));
         match current {
             Ok(None) => {}
             Ok(Some(current)) if current != digest => {}
@@ -223,6 +252,10 @@ impl CarryoverStore {
     /// Reads `employee_id`'s pending carry-over, refusing a link, a non-file, an oversized file
     /// and a record naming another agent.
     pub fn read_carryover(&self, employee_id: &str) -> io::Result<Option<CarryoverRecord>> {
+        Ok(self.read_stored(employee_id)?.map(|stored| stored.record))
+    }
+
+    fn read_stored(&self, employee_id: &str) -> io::Result<Option<StoredCarryover>> {
         let path = self.carryover_path(employee_id)?;
         let file = match org_platform::fs::open_nofollow_ro(&path) {
             Ok(file) => file,
@@ -237,15 +270,15 @@ impl CarryoverStore {
                 "carry-over file is too large",
             ));
         }
-        let record: CarryoverRecord = serde_json::from_slice(&bytes)
+        let stored: StoredCarryover = serde_json::from_slice(&bytes)
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-        if record.version != 1 || record.employee_id != employee_id {
+        if stored.record.version != 1 || stored.record.employee_id != employee_id {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 "carry-over file is not this agent's",
             ));
         }
-        Ok(Some(record))
+        Ok(Some(stored))
     }
 
     pub fn carryover_part_path(&self, employee_id: &str) -> io::Result<PathBuf> {
@@ -369,6 +402,54 @@ mod tests {
         fs::write(&path, bytes).unwrap();
         assert!(store.has_carryover("emp-1"));
         assert_eq!(store.pending_carryover("emp-1").unwrap().unwrap().0, record);
+    }
+
+    #[test]
+    fn identical_document_replacement_has_independent_generation() {
+        let root = tempfile::tempdir().unwrap();
+        let sessions = root.path().join("sessions");
+        let store = CarryoverStore::new(sessions.clone());
+        let mut record = CarryoverRecord {
+            version: 1,
+            employee_id: "emp-1".into(),
+            imported_by_name: "Owner".into(),
+            imported_by_handle: None,
+            imported_by_relation: "owner".into(),
+            imported_at: "2026-12-03T00:00:00Z".into(),
+            document: "same text".into(),
+        };
+        store.write_carryover(&record).unwrap();
+        let (_, old, _) = store.pending_carryover("emp-1").unwrap().unwrap();
+        record.imported_by_name = "Another sender".into();
+        store.write_carryover(&record).unwrap();
+        let (_, new, _) = store.pending_carryover("emp-1").unwrap().unwrap();
+        assert_ne!(old, new);
+        let progress = CarryoverProgress { parts: 1, bytes: 4 };
+        store.advance_carryover("emp-1", &old, progress);
+        store.clear_delivered_carryover("emp-1", &old);
+        assert_eq!(
+            CarryoverStore::new(sessions.clone())
+                .pending_carryover("emp-1")
+                .unwrap(),
+            Some((record.clone(), new.clone(), CarryoverProgress::default()))
+        );
+        store.advance_carryover("emp-1", &new, progress);
+        store.advance_carryover("emp-1", &old, CarryoverProgress { parts: 2, bytes: 8 });
+        assert_eq!(
+            CarryoverStore::new(sessions)
+                .pending_carryover("emp-1")
+                .unwrap(),
+            Some((record.clone(), new.clone(), progress))
+        );
+        // Even a byte-for-byte duplicate import starts a new generation.
+        store.write_carryover(&record).unwrap();
+        let (_, duplicate, progress) = store.pending_carryover("emp-1").unwrap().unwrap();
+        assert_ne!(new, duplicate);
+        assert_eq!(progress, CarryoverProgress::default());
+        store.clear_delivered_carryover("emp-1", &new);
+        assert!(store.has_carryover("emp-1"));
+        store.clear_delivered_carryover("emp-1", &duplicate);
+        assert!(!store.has_carryover("emp-1"));
     }
 
     #[test]

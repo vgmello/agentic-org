@@ -144,7 +144,13 @@ fn run_big_turn(dir: &Path, script: &str, carryover: bool, during: impl FnOnce()
     let spawned = spawn_sh(dir, script);
     let mut ctx = test_pump_ctx(dir, None, None);
     ctx.carryover = carryover.then(|| super::CarryoverDelivery {
-        digest: crate::sha256_hex(b"earlier conversation"),
+        digest: ctx
+            .store
+            .carryover()
+            .pending_carryover("emp-1")
+            .unwrap()
+            .unwrap()
+            .1,
         parts: [super::CarryoverPart {
             text: "x".repeat(LINE_TEXT_BYTES),
             objective: String::new(),
