@@ -25,7 +25,7 @@
 	} from '$lib/modules/messaging/model';
 	import type { AskOption, ChatMessage, QuestionAnswer } from '$lib/modules/messaging/types';
 	import Rich from '../../components/Rich.svelte';
-	import QuestionForm from './QuestionForm.svelte';
+	import QuestionForm from '$lib/components/ask/QuestionForm.svelte';
 	import HandoffCard from '../hand-off/HandoffCard.svelte';
 
 	/**

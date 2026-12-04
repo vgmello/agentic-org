@@ -68,7 +68,7 @@ export function pendingToMessage(p: PendingMessage, authorId: string, now: strin
 		from: authorId,
 		kind: 'msg',
 		body: p.body,
-		created_at: now,
+		created_at: p.created_at ?? now,
 		attachments: p.attachments,
 		...(p.attachment_meta?.length ? { attachment_meta: p.attachment_meta } : {})
 	};

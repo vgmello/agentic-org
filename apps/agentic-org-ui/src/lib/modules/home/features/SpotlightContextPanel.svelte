@@ -1,4 +1,5 @@
 <script lang="ts">
+	import SafeMarkdown from '$lib/components/SafeMarkdown.svelte';
 	import CheckCircle2 from '@lucide/svelte/icons/check-circle-2';
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';
 	import Sparkles from '@lucide/svelte/icons/sparkles';
@@ -46,7 +47,7 @@
 	</div>
 	{#if open}
 		<div id="panel-spot-ctx-{decisionId}" class="ctx-body px-3.5 py-2.5 text-xs leading-relaxed">
-			<p>{backgroundContext}</p>
+			<SafeMarkdown body={backgroundContext} />
 			{#if auditChecks.length > 0}
 				<div
 					class="ctx-checks mt-2.5 flex flex-wrap gap-x-3.5 gap-y-1.5 pt-2.5"

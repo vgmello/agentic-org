@@ -19,6 +19,8 @@ const LINE_TEXT_BYTES: usize = 1024 * 1024;
 /// Ready at start; each turn writes its text as one JSON line, then reports it delivered.
 struct OneLineSession;
 
+struct RejectSendSession;
+
 impl Session for OneLineSession {
     fn start(&mut self, _now: Instant) -> Vec<Output> {
         vec![Output::Event(SessionEvent::Ready {
@@ -57,6 +59,45 @@ impl Session for OneLineSession {
                 delivery_id: "d-big".into(),
             }),
         ])
+    }
+    fn next_deadline(&self) -> Option<Instant> {
+        None
+    }
+}
+
+impl Session for RejectSendSession {
+    fn start(&mut self, _now: Instant) -> Vec<Output> {
+        vec![Output::Event(SessionEvent::Ready {
+            runtime_version: None,
+            pid: None,
+            agents: Vec::new(),
+            permission_mode: None,
+        })]
+    }
+    fn on_line(&mut self, _line: &[u8], _now: Instant) -> Vec<Output> {
+        Vec::new()
+    }
+    fn on_truncated(&mut self, _len: usize, _now: Instant) -> Vec<Output> {
+        Vec::new()
+    }
+    fn on_stderr_line(&mut self, _line: &[u8], _now: Instant) -> Vec<Output> {
+        Vec::new()
+    }
+    fn on_stdout_closed(&mut self, _now: Instant) -> Vec<Output> {
+        Vec::new()
+    }
+    fn on_exit(&mut self, _exit: ExitInfo, _now: Instant) -> Vec<Output> {
+        Vec::new()
+    }
+    fn on_tick(&mut self, _now: Instant) -> Vec<Output> {
+        Vec::new()
+    }
+    fn control(&mut self, cmd: Control, _now: Instant) -> Result<Vec<Output>, ControlError> {
+        if matches!(cmd, Control::Send { .. }) {
+            Err(ControlError::Busy)
+        } else {
+            Ok(Vec::new())
+        }
     }
     fn next_deadline(&self) -> Option<Instant> {
         None
@@ -102,7 +143,24 @@ fn delivered_recorded(dir: &Path) -> bool {
 fn run_big_turn(dir: &Path, script: &str, carryover: bool, during: impl FnOnce()) {
     let spawned = spawn_sh(dir, script);
     let mut ctx = test_pump_ctx(dir, None, None);
-    ctx.carryover = carryover;
+    ctx.carryover = carryover.then(|| super::CarryoverDelivery {
+        digest: ctx
+            .store
+            .carryover()
+            .pending_carryover("emp-1")
+            .unwrap()
+            .unwrap()
+            .1,
+        parts: [super::CarryoverPart {
+            text: "x".repeat(LINE_TEXT_BYTES),
+            objective: String::new(),
+            attachment_ids: Vec::new(),
+            task_id: None,
+            progress: Default::default(),
+            last: true,
+        }]
+        .into(),
+    });
     let (tx, rx) = mpsc::channel();
     assert!(queue_turn_with_attachments(
         &ctx.state,
@@ -147,10 +205,10 @@ fn a_carryover_whose_opening_turn_fails_to_write_is_kept() {
         imported_at: "2026-12-03T00:00:00Z".into(),
         document: "earlier conversation".into(),
     };
-    store.write_carryover(&record).unwrap();
+    store.carryover().write_carryover(&record).unwrap();
     // The runtime closes its stdin without reading, so the opening turn's write fails.
     run_big_turn(dir.path(), "exec <&-; sleep 0.5", true, || {});
-    assert!(store.has_carryover("emp-1"));
+    assert!(store.carryover().has_carryover("emp-1"));
     assert!(!delivered_recorded(dir.path()));
 }
 
@@ -183,4 +241,39 @@ fn a_delivery_with_nothing_pending_settles_before_later_events_in_its_batch() {
         delivered < history.find("after-delivery").unwrap(),
         "{history}"
     );
+}
+
+#[test]
+fn a_rejected_final_carryover_requeues_the_folded_launch() {
+    let dir = tempfile::tempdir().unwrap();
+    let spawned = spawn_sh(dir.path(), "cat > /dev/null");
+    let mut stdin = spawned.stdin.clone();
+    let ctx = test_pump_ctx(dir.path(), None, None);
+    let mut loop_state = super::PumpLoopState::new(false);
+    loop_state.ready = true;
+    loop_state.carryover = Some(super::CarryoverDelivery {
+        digest: "digest".into(),
+        parts: [super::CarryoverPart {
+            text: "import frame and launch".into(),
+            objective: "launch".into(),
+            attachment_ids: vec!["att-1".into()],
+            task_id: Some("T-1".into()),
+            progress: Default::default(),
+            last: true,
+        }]
+        .into(),
+    });
+    ctx.state.lock().unwrap().queued_turns = 1;
+    let mut session: Box<dyn Session> = Box::new(RejectSendSession);
+    super::turn::dispatch_next_turn(&mut stdin, &ctx, &mut loop_state, &mut session);
+    assert!(loop_state.carryover.is_none());
+    assert_eq!(loop_state.pending_turns.len(), 1);
+    let queued = &loop_state.pending_turns[0];
+    assert_eq!(queued.text, "launch");
+    assert_eq!(queued.attachment_ids, ["att-1"]);
+    assert_eq!(queued.task_id.as_deref(), Some("T-1"));
+    let st = ctx.state.lock().unwrap();
+    assert_eq!(st.queued_turns, 1);
+    assert_eq!(st.state, org_proto::sessions::SessionState::Running);
+    assert!(st.serving_task.is_none());
 }

@@ -195,7 +195,7 @@ export const inboxApi: InboxApi = {
 				? 'Approved'
 				: request.type === 'deny'
 					? `Denied: ${request.reason}`
-					: request.type === 'reply'
+					: request.type === 'reply' || request.type === 'answer'
 						? 'Answered'
 						: request.type === 'choose'
 							? `Decided: ${item.choices?.find((c) => c.id === request.choice)?.label ?? request.choice}`

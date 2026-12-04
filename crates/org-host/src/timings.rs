@@ -54,7 +54,9 @@ impl Timings {
 impl Default for Timings {
     fn default() -> Self {
         Self {
-            ready_timeout: Duration::from_secs(30),
+            // Must accommodate full derived SQLite projection rebuilds (`office.db` +
+            // `protected/messaging.db`) from canonical files on schema format bumps or recovery.
+            ready_timeout: Duration::from_secs(300),
             create_timeout: Duration::from_secs(30),
             backoff_initial: Duration::from_secs(1),
             backoff_max: Duration::from_secs(60),

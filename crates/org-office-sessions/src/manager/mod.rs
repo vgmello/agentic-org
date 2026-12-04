@@ -128,6 +128,9 @@ pub struct SessionManagerConfig {
     pub office_socket: PathBuf,
     pub helper_dir: Option<PathBuf>,
     pub stall_timeout: Duration,
+    /// Optional override for the silent-turn stall warning threshold (`TASK-333.90`).
+    /// When `None`, defaults to `min(DEFAULT_STALL_WARNING_AFTER, stall_timeout / 2)`.
+    pub stall_warning_after: Option<Duration>,
     pub enrollment_timeout: Duration,
     pub hourly_wake_limit: usize,
     pub wake_window: Duration,
@@ -161,6 +164,7 @@ impl SessionManagerConfig {
             office_socket,
             helper_dir: None,
             stall_timeout: DEFAULT_STALL_TIMEOUT,
+            stall_warning_after: None,
             enrollment_timeout: crate::credentials::DEFAULT_ENROLLMENT_TIMEOUT,
             hourly_wake_limit: DEFAULT_HOURLY_WAKE_LIMIT,
             wake_window: DEFAULT_WAKE_WINDOW,
@@ -324,6 +328,7 @@ struct PlannedSessionLaunch {
     model_supports_vision: bool,
     allow_host_auth: bool,
     sandbox_plan: SandboxPlan,
+    outer_sandbox: Option<org_platform::confinement::OuterSandboxConfig>,
     connection_id: Option<String>,
     route_digest: String,
     oauth_expires_at_ms: Option<u64>,
@@ -357,7 +362,7 @@ struct PlannedSessionLaunch {
 struct PreparedSessionLaunch {
     emp_id: String,
     /// The opening turn carries the agent's imported carry-over (`TASK-391`).
-    carryover: bool,
+    carryover: Option<crate::pump::CarryoverDelivery>,
     run_id: String,
     session_id: String,
     runtime_id: String,
@@ -479,6 +484,7 @@ pub struct SessionManager {
     pub(crate) approval_change_hook: Arc<Mutex<Option<ApprovalChangeHook>>>,
     startup_recovery: Mutex<RecoveryReport>,
     command_cache: Mutex<HashMap<(String, String, String), CachedRpcResponse>>,
+    export_snapshots: Mutex<carryover::ExportSnapshots>,
     self_ref: Mutex<Option<std::sync::Weak<SessionManager>>>,
 }
 
@@ -547,6 +553,7 @@ impl SessionManager {
             approval_change_hook: Arc::new(Mutex::new(None)),
             startup_recovery: Mutex::new(RecoveryReport::default()),
             command_cache: Mutex::new(HashMap::new()),
+            export_snapshots: Mutex::default(),
             self_ref: Mutex::new(None),
         }
     }

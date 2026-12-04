@@ -211,6 +211,48 @@ fn unread_page() -> InboxQuery<'static> {
 }
 
 #[test]
+fn default_ask_projection_is_bounded_and_office_scoped() {
+    let (db, _dir) = fixture(140);
+    let foreign = "01900000-0000-7000-8000-000000000009";
+    db.execute(
+        "INSERT INTO messaging_offices VALUES (?1, ?2)",
+        [ORG, foreign],
+    )
+    .unwrap();
+    db.execute(
+        "UPDATE messages SET kind = 'request', metadata_json = json_object('card', json_object('default_at', ?1, 'questions', json_array(json_object('default_value', 'yes'))))",
+        [NOW],
+    ).unwrap();
+    db.execute(
+        "UPDATE messages SET origin_office_id = ?1 WHERE origin_sequence = 1",
+        [foreign],
+    )
+    .unwrap();
+    let query = "SELECT message_id FROM messaging_default_asks
+                 WHERE organization_id = ?1 AND origin_office_id = ?2 AND default_at <= ?3
+                 ORDER BY default_at, message_id LIMIT 128";
+    let ids = db
+        .prepare(query)
+        .unwrap()
+        .query_map(params![ORG, OFFICE, NOW], |r| r.get::<_, String>(0))
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    assert_eq!(ids.len(), 128);
+    let foreign_id: String = db
+        .query_row(query, params![ORG, foreign, NOW], |r| r.get(0))
+        .unwrap();
+    assert!(!ids.contains(&foreign_id));
+    db.execute(
+        "INSERT INTO messaging_answers (organization_id,conversation_id,message_id,employee_id,revision,answer_json)
+         SELECT organization_id,conversation_id,id,?1,1,'{}' FROM messages WHERE id = ?2",
+        params![VIEWER, ids[0]],
+    ).unwrap();
+    let first_exists: bool = db.query_row("SELECT EXISTS(SELECT 1 FROM messaging_default_asks WHERE organization_id=?1 AND message_id=?2)", params![ORG, ids[0]], |r| r.get(0)).unwrap();
+    assert!(!first_exists);
+}
+
+#[test]
 fn history_uses_the_conversation_index_without_a_sort() {
     let (db, _dir) = fixture(10_000);
     let conv = conversation_ids().remove(0);
@@ -3265,8 +3307,8 @@ fn page_statement_counts_do_not_grow_with_message_history() {
             }
         }
     }
-    // Peek reads deadline bounds, live and expired keys, then one live delivery.
-    assert_eq!(counts, [(2, 2, 4, 2, 3, 1, 1); 2]);
+    // Peek reads deadline bounds, live and expired keys, one live delivery, and its attachments.
+    assert_eq!(counts, [(2, 2, 5, 2, 3, 1, 1); 2]);
 }
 
 #[test]
@@ -3527,4 +3569,85 @@ fn unread_peek_after_seq_zero_seeks_recipient_index_at_scale() {
         tail_costs[0] > 0 && tail_costs[1] < tail_costs[0] + 500,
         "sparse tail unread after_seq=0 must stay O(log N): {tail_costs:?}"
     );
+}
+
+#[test]
+fn peek_and_reply_for_ask_hydrate_message_attachments() {
+    let viewer = Id::parse(VIEWER).unwrap();
+    let (db, _dir) = fixture(25);
+    let ask_id = format!("01900000-0000-7000-8000-{:012x}", 1001);
+    let reply_id = format!("01900000-0000-7000-8000-{:012x}", 1021);
+    let att_id = "0193a5c0-0000-7000-8000-000000000901";
+    let reply_att_id = "0193a5c0-0000-7000-8000-000000000902";
+
+    db.execute(
+        "UPDATE message_recipient_states SET state = 'read'
+          WHERE organization_id = ?1 AND employee_id = ?2",
+        params![ORG, VIEWER],
+    )
+    .unwrap();
+    db.execute(
+        "UPDATE message_recipient_states SET state = 'unread'
+          WHERE organization_id = ?1 AND employee_id = ?2 AND message_id = ?3",
+        params![ORG, VIEWER, ask_id],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO message_attachments
+            (organization_id, message_id, id, content_ref, media_type, byte_count, content_sha256,
+             filename, title, artifact_status, uploaded_by_employee_id)
+         VALUES (?1, ?2, ?3, 'sha256:aa', 'image/png', 128,
+                 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+                 'shot.png', 'Shot', 'final', ?4)",
+        params![ORG, ask_id, att_id, SENDER],
+    )
+    .unwrap();
+
+    let peeked = inbox::peek(
+        &db,
+        &unread::UnreadPeekQuery {
+            scope: ORG,
+            employee: &viewer,
+            owner: &viewer,
+            from: None,
+            urgent_only: false,
+            after_seq: None,
+            now_utc: NOW,
+        },
+    )
+    .unwrap();
+    let current = peeked.current.expect("peeked unread delivery");
+    assert_eq!(current.message.id, ask_id);
+    assert_eq!(current.message.attachments.len(), 1);
+    assert_eq!(current.message.attachments[0].id, att_id);
+
+    // Wire `reply_id` (already authored by SENDER, delivered to VIEWER) as a reply to `ask_id`
+    // (authored by VIEWER) and attach a file.
+    db.execute(
+        "UPDATE messages SET sender_employee_id = ?3 WHERE organization_id = ?1 AND id = ?2",
+        params![ORG, ask_id, VIEWER],
+    )
+    .unwrap();
+    db.execute(
+        "UPDATE messages SET reply_to_message_id = ?3 WHERE organization_id = ?1 AND id = ?2",
+        params![ORG, reply_id, ask_id],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO message_attachments
+            (organization_id, message_id, id, content_ref, media_type, byte_count, content_sha256,
+             filename, title, artifact_status, uploaded_by_employee_id)
+         VALUES (?1, ?2, ?3, 'sha256:bb', 'text/csv', 64,
+                 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+                 'reply.csv', 'Reply', 'final', ?4)",
+        params![ORG, reply_id, reply_att_id, SENDER],
+    )
+    .unwrap();
+
+    let found = mailbox::reply_for_ask(&db, ORG, &ask_id, SENDER)
+        .unwrap()
+        .expect("reply for ask");
+    assert_eq!(found.message.id, reply_id);
+    assert_eq!(found.message.attachments.len(), 1);
+    assert_eq!(found.message.attachments[0].id, reply_att_id);
 }

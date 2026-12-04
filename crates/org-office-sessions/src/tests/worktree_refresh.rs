@@ -31,14 +31,10 @@ fn hire_sandboxed_claude_agent(
     root_team_id: &str,
     handle: &str,
 ) -> (String, String) {
-    let conn_id = new_uuid_v7();
-    let prof_id = new_uuid_v7();
     let conn_req = Request::new::<ProviderConnectionCreate>(
         1,
         &ProviderConnectionCreateParams {
             command_id: new_uuid_v7(),
-            connection_id: conn_id.clone(),
-            default_profile_id: prof_id.clone(),
             key: format!("{handle}-conn"),
             name: format!("{handle} conn"),
             provider_type: "anthropic".into(),
@@ -50,10 +46,13 @@ fn hire_sandboxed_claude_agent(
         },
     )
     .unwrap();
-    let resp = office
+    let created = office
         .dispatch_hiring_rpc(Some(owner_id), &conn_req)
+        .unwrap()
+        .into_result::<ProviderConnectionCreate>()
         .unwrap();
-    assert!(matches!(resp.outcome, org_proto::Outcome::Result(_)));
+    let conn_id = created.connection_id;
+    let prof_id = created.default_profile_id;
     bind_and_refresh_test_connection(office, owner_id, &conn_id, "claude-sonnet-4-6");
 
     let hire_req = Request::new::<HrHire>(

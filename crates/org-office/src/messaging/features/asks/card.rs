@@ -3,7 +3,7 @@
 
 use org_proto::ask::{
     AskDefaultEntry, AskQuestion, AskQuestionType, AskStatus, ChatAskParams, ChatWaitAskResult,
-    DEFAULT_ASK_WAIT_MS, MAX_ASK_WAIT_MS, REQUIRED_ASK_WIND_DOWN_NOTICE,
+    DEFAULT_ASK_WAIT_MS, MAX_ASK_WAIT_MS, MAX_RECOMMENDATION_BYTES, REQUIRED_ASK_WIND_DOWN_NOTICE,
 };
 use org_proto::chat::ConversationKind;
 use org_proto::msg::{
@@ -18,7 +18,7 @@ use crate::organization::records::Employee;
 use crate::time;
 
 use super::questions::validate_ask_questions;
-use super::{decode_ask_answer_file, AskCard};
+use super::{decode_ask_answer_file, optional_trimmed_text, AskCard};
 
 pub(super) fn validate_ask_inputs(
     params: &ChatAskParams,
@@ -30,6 +30,12 @@ pub(super) fn validate_ask_inputs(
         ));
     }
     let questions = validate_ask_questions(&params.questions)?;
+    if params.approval && questions.iter().any(|q| q.default_value.is_some()) {
+        return Err(refusal(
+            ErrorCode::InvalidRequest,
+            "approval asks cannot have defaults",
+        ));
+    }
     let wait_ms = params.wait_ms.unwrap_or(DEFAULT_ASK_WAIT_MS);
     if wait_ms == 0 || wait_ms > MAX_ASK_WAIT_MS {
         return Err(refusal(
@@ -37,12 +43,7 @@ pub(super) fn validate_ask_inputs(
             format!("wait_ms must be 1..={MAX_ASK_WAIT_MS}"),
         ));
     }
-    let body = params
-        .body
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned)
+    let body = optional_trimmed_text(params.body.as_deref())
         .unwrap_or_else(|| questions[0].prompt.clone());
     if json_string_len(&body) > MAX_BODY_BYTES {
         return Err(refusal(ErrorCode::TooLarge, "body exceeds 256 KiB limit"));
@@ -55,6 +56,16 @@ pub(super) fn validate_ask_inputs(
     {
         return Err(refusal(ErrorCode::TooLarge, "subject exceeds size limit"));
     }
+    if params
+        .recommendation
+        .as_deref()
+        .is_some_and(|s| json_string_len(s) > MAX_RECOMMENDATION_BYTES)
+    {
+        return Err(refusal(
+            ErrorCode::TooLarge,
+            "recommendation exceeds 1024 byte limit",
+        ));
+    }
     let meta_bytes = serde_json::to_vec(&params.meta)
         .map_err(|_| refusal(ErrorCode::InvalidRequest, "invalid meta"))?
         .len();
@@ -66,16 +77,20 @@ pub(super) fn validate_ask_inputs(
 
 pub(super) fn build_ask_card(
     questions: Vec<AskQuestion>,
-    required: bool,
     wait_ms: u64,
     wait_until: String,
     addressed_to: Option<Id>,
-    blocks: Option<String>,
-    approval: bool,
+    params: &ChatAskParams,
 ) -> AskCard {
+    let required = params.required;
+    let approval = params.approval;
     let has_defaults = questions.iter().any(|q| q.default_value.is_some());
     // ADR-0020 decision 14: defaults NEVER stand in for a required ask.
-    let default_at = (!required && has_defaults).then(|| wait_until.clone());
+    let all_mandatory_defaulted = questions
+        .iter()
+        .all(|q| q.optional || q.default_value.is_some());
+    let default_at = (!required && !approval && has_defaults && all_mandatory_defaulted)
+        .then(|| wait_until.clone());
     let (legacy_opts, legacy_default) = if questions.len() == 1
         && questions[0].question_type == AskQuestionType::Choice
         && !questions[0].allow_multiple
@@ -94,15 +109,23 @@ pub(super) fn build_ask_card(
         wait_until,
         default_at,
         addressed_to: addressed_to.map(|id| id.as_str().to_owned()),
-        blocks: normalize_blocks(blocks.as_deref()),
+        blocks: normalize_blocks(params.blocks.as_deref()),
         approval,
         options: legacy_opts,
         default_option: legacy_default,
+        recommendation: normalize_recommendation(params.recommendation.as_deref()),
     }
 }
 
 pub(super) fn normalize_blocks(blocks: Option<&str>) -> Option<String> {
     blocks
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+}
+
+pub(super) fn normalize_recommendation(recommendation: Option<&str>) -> Option<String> {
+    recommendation
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_owned)
@@ -149,7 +172,7 @@ pub(super) fn resolve_addressed_to(
 }
 
 fn defaults_for_card(card: &AskCard) -> Vec<AskDefaultEntry> {
-    if card.required {
+    if card.required || card.approval {
         return Vec::new();
     }
     card.questions
@@ -172,69 +195,39 @@ pub(super) fn compute_wait_outcome(
     let (answer, withdrawal) = answer_file
         .map(decode_ask_answer_file)
         .unwrap_or((None, None));
-    if let Some(ans) = answer {
-        return ChatWaitAskResult {
-            status: AskStatus::Answered,
-            ask_id: msg.id.clone(),
-            conversation_id: msg.conversation_id.as_str().to_owned(),
-            wait_until: Some(card.wait_until.clone()),
-            remaining_ms: Some(0),
-            answer: Some(ans),
-            withdrawal: None,
-            defaults: Vec::new(),
-            required_notice: None,
-        };
-    }
-    if let Some(wd) = withdrawal {
-        return ChatWaitAskResult {
-            status: AskStatus::Withdrawn,
-            ask_id: msg.id.clone(),
-            conversation_id: msg.conversation_id.as_str().to_owned(),
-            wait_until: Some(card.wait_until.clone()),
-            remaining_ms: Some(0),
-            answer: None,
-            withdrawal: Some(wd),
-            defaults: Vec::new(),
-            required_notice: None,
-        };
-    }
     let wait_until_ms = time::parse_rfc3339_ms(&card.wait_until).unwrap_or(now_ms);
-    if now_ms < wait_until_ms {
-        return ChatWaitAskResult {
-            status: AskStatus::Waiting,
-            ask_id: msg.id.clone(),
-            conversation_id: msg.conversation_id.as_str().to_owned(),
-            wait_until: Some(card.wait_until.clone()),
-            remaining_ms: Some(wait_until_ms.saturating_sub(now_ms)),
-            answer: None,
-            withdrawal: None,
-            defaults: Vec::new(),
-            required_notice: None,
-        };
-    }
-    if card.required {
-        ChatWaitAskResult {
-            status: AskStatus::RequiredPending,
-            ask_id: msg.id.clone(),
-            conversation_id: msg.conversation_id.as_str().to_owned(),
-            wait_until: Some(card.wait_until.clone()),
-            remaining_ms: Some(0),
-            answer: None,
-            withdrawal: None,
-            defaults: Vec::new(),
-            required_notice: Some(REQUIRED_ASK_WIND_DOWN_NOTICE.to_owned()),
-        }
+    let status = if answer.is_some() {
+        AskStatus::Answered
+    } else if withdrawal.is_some() {
+        AskStatus::Withdrawn
+    } else if now_ms < wait_until_ms {
+        AskStatus::Waiting
+    } else if card.required {
+        AskStatus::RequiredPending
     } else {
-        ChatWaitAskResult {
-            status: AskStatus::TimedOut,
-            ask_id: msg.id.clone(),
-            conversation_id: msg.conversation_id.as_str().to_owned(),
-            wait_until: Some(card.wait_until.clone()),
-            remaining_ms: Some(0),
-            answer: None,
-            withdrawal: None,
-            defaults: defaults_for_card(card),
-            required_notice: None,
-        }
+        AskStatus::TimedOut
+    };
+    let remaining_ms = if status == AskStatus::Waiting {
+        wait_until_ms.saturating_sub(now_ms)
+    } else {
+        0
+    };
+    let defaults = if status == AskStatus::TimedOut {
+        defaults_for_card(card)
+    } else {
+        Vec::new()
+    };
+    let required_notice =
+        (status == AskStatus::RequiredPending).then(|| REQUIRED_ASK_WIND_DOWN_NOTICE.to_owned());
+    ChatWaitAskResult {
+        status,
+        ask_id: msg.id.clone(),
+        conversation_id: msg.conversation_id.as_str().to_owned(),
+        wait_until: Some(card.wait_until.clone()),
+        remaining_ms: Some(remaining_ms),
+        answer,
+        withdrawal,
+        defaults,
+        required_notice,
     }
 }

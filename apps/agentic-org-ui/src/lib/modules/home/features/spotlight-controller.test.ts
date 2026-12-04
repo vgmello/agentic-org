@@ -173,6 +173,45 @@ describe('SpotlightController', () => {
 		expect(notifySuccess).toHaveBeenCalledTimes(1);
 	});
 
+	it('submits inline answers with guarded receipts, refresh and no stale writes', async () => {
+		let org = 'a';
+		const pending = deferred<InboxItem>();
+		const actInline = vi
+			.fn()
+			.mockImplementationOnce(() => pending.promise)
+			.mockResolvedValueOnce(handledReplyItem('q-inline', 'Chose Timed'))
+			.mockImplementationOnce(() => pending.promise);
+		const notifySuccess = vi.fn();
+		const notifyError = vi.fn();
+		const refresh = vi.fn(async () => {});
+		const { decision } = makeQuestionDecision('q-inline');
+		const ctrl = new SpotlightController({
+			getOrgId: () => org,
+			actInline,
+			navigate: async () => {},
+			notifySuccess,
+			notifyError,
+			refresh
+		});
+		const request = { type: 'choose', choice: 'timed' } as const;
+		const stale = ctrl.submitInline(decision, request);
+		org = 'b';
+		pending.resolve(handledReplyItem('q-inline', 'Stale'));
+		expect(await stale).toBe(false);
+		expect(refresh).not.toHaveBeenCalled();
+		expect(notifySuccess).not.toHaveBeenCalled();
+		expect(await ctrl.submitInline(decision, request)).toBe(true);
+		expect(actInline).toHaveBeenLastCalledWith('b', 'q-inline', request);
+		expect(ctrl.handledReceipts['q-inline'].outcome).toBe('Chose Timed');
+		expect(refresh).toHaveBeenCalledOnce();
+		expect(notifySuccess).toHaveBeenCalledWith('Answer recorded.');
+		const disposed = ctrl.submitInline(decision, request);
+		ctrl.dispose();
+		expect(await disposed).toBe(false);
+		expect(refresh).toHaveBeenCalledOnce();
+		expect(notifyError).not.toHaveBeenCalled();
+	});
+
 	it('records reply receipt using returned handled.outcome and invokes refresh', async () => {
 		const refresh = vi.fn(async () => {});
 		const notifySuccess = vi.fn();

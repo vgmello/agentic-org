@@ -121,6 +121,11 @@ pub struct ManagedHome {
 /// One member's directory card.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DirectoryCard {
+    /// Absent when the answering office cannot establish the member’s session mode.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_mode: Option<crate::external_auth::MemberSessionMode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub external_session: Option<crate::external_auth::ExternalSessionSummary>,
     pub id: String,
     /// The display name (`Member.name`). For an agent it is not a handle; use `handle`.
     pub name: String,
@@ -269,6 +274,11 @@ pub struct MemberPresenceChanged;
 /// The data of a `member.presence_changed` event.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MemberPresenceChangedData {
+    /// Absent when the answering office cannot establish the member’s session mode.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_mode: Option<crate::external_auth::MemberSessionMode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub external_session: Option<crate::external_auth::ExternalSessionSummary>,
     pub member_id: String,
     pub presence: MemberPresence,
     pub last_seen_at: String,
@@ -302,6 +312,8 @@ mod tests {
 
     fn card() -> DirectoryCard {
         DirectoryCard {
+            session_mode: None,
+            external_session: None,
             id: "01M6W".into(),
             name: "Agy".into(),
             handle: Some("agy-senior-dev".into()),
@@ -372,6 +384,8 @@ mod tests {
         // The owner: no team, office, manager or title; `teams` is still sent, and may be
         // missing. The owner's handle is always `owner`, never their name.
         let owner = DirectoryCard {
+            session_mode: None,
+            external_session: None,
             id: "01M6X".into(),
             name: "Vinicius".into(),
             handle: Some(crate::OWNER_HANDLE.into()),
@@ -496,6 +510,8 @@ mod tests {
     fn presence_changed_wire_shape() {
         check(
             &MemberPresenceChangedData {
+                session_mode: None,
+                external_session: None,
                 member_id: "01M6W".into(),
                 presence: MemberPresence::NeedsYou,
                 last_seen_at: "2026-11-08T05:08:00.000Z".into(),
@@ -510,6 +526,8 @@ mod tests {
         );
         check(
             &MemberPresenceChangedData {
+                session_mode: None,
+                external_session: None,
                 member_id: "01M6W".into(),
                 presence: MemberPresence::WithYou,
                 last_seen_at: "2026-11-08T05:08:00.000Z".into(),

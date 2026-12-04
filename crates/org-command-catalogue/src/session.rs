@@ -12,6 +12,12 @@ pub const CONTEXT_ALIAS: Alias = Alias {
     command: &["session", "context"],
 };
 
+/// `whoami` is `session whoami`.
+pub const WHOAMI_ALIAS: Alias = Alias {
+    words: &["whoami"],
+    command: &["session", "whoami"],
+};
+
 const READ_ERRORS: &[ErrorCode] = &[
     ErrorCode::InvalidRequest,
     ErrorCode::NotAuthorized,
@@ -408,6 +414,29 @@ pub const INSPECT_COMMANDS: &[Command] = &[
 
 /// All command row slices in the session domain.
 pub const ALL: &[&[Command]] = &[
+    &[Command {
+        resource: "session",
+        verb: "whoami",
+        summary: "Show the identity and session this shell acts as",
+        call: "auth.whoami",
+        kind: Kind::Read,
+        input: &[],
+        content_field: None,
+        output: &[
+            Field::required("member_id", Type::String, "Caller employee ID"),
+            Field::optional("handle", Type::String, "Caller handle"),
+            Field::required("office_id", Type::String, "Current office ID"),
+            Field::required("mode", Type::String, "Session mode"),
+            Field::optional("session_id", Type::String, "Current session ID"),
+            Field::optional("expires_at", Type::String, "Session expiry"),
+            Field::optional("lease_expires_at", Type::String, "Lease expiry"),
+        ],
+        errors: READ_ERRORS,
+        example: Example {
+            input: "{}",
+            output: r#"{"member_id":"ada","office_id":"hq","mode":"managed"}"#,
+        },
+    }],
     CONTEXT_COMMANDS,
     crate::session_resume::RESUME_COMMANDS,
     INSPECT_COMMANDS,

@@ -618,8 +618,7 @@
 					onCancelDeny={() => {
 						decliningId = undefined;
 					}}
-					onChoose={(it, choiceId, label) => void actions.choose(it, choiceId, label)}
-					onReply={(it, text) => void actions.reply(it, text)}
+					onInboxRequest={(item, request) => void actions.request(item, request)}
 					onDefer={(it, untilIso, note) => void actions.defer(it, untilIso, note)}
 					onOpenCustomSnooze={openCustomSnoozeDialog}
 					onUnsnooze={(it) => void actions.unsnooze(it)}

@@ -121,13 +121,23 @@ pub(super) fn finalize_drained_stop(
     loop_state: &mut PumpLoopState,
 ) {
     match stop_preserve {
-        Some(true) if loop_state.has_queued_turns() => {
-            let (objective, attachment_ids) =
+        Some(true) if loop_state.has_queued_turns() || loop_state.carryover.is_some() => {
+            let (mut objective, mut attachment_ids) = loop_state.take_carryover_launch_payload(
+                &mut ctx.state.lock().unwrap_or_else(|p| p.into_inner()),
+            );
+            let (queued_text, queued_atts) =
                 merge_queued_turns(take_pending_turns(ctx, loop_state));
+            if !queued_text.is_empty() {
+                if !objective.is_empty() {
+                    objective.push_str("\n\n");
+                }
+                objective.push_str(&queued_text);
+            }
+            attachment_ids.extend(queued_atts);
             loop_state.failover_pending = Some(build_stale_failover_request(
                 ctx,
                 objective,
-                attachment_ids,
+                super::queue::dedup_attachment_ids(attachment_ids),
                 "warm_route_stale",
             ));
         }

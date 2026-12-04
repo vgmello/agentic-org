@@ -14,12 +14,18 @@ use org_proto::conversation::{
 use org_proto::sessions::SessionState;
 use org_proto::{ApiError, ErrorCode};
 use org_redact::sanitize::sanitize_untrusted_body;
-use org_session_instructions::{compose_turn_objective, TurnSender, TurnTrigger};
+
+use std::collections::VecDeque;
+use std::sync::Arc;
 
 use crate::credentials::rfc3339_now;
-use crate::recovery::CarryoverRecord;
+use crate::recovery::{CarryoverProgress, CarryoverRecord};
 
 use super::SessionManager;
+
+/// Exports held between their parts, oldest first: at most four documents of up to 4 MiB.
+pub(super) type ExportSnapshots = VecDeque<(String, Arc<crate::transcript::RenderedConversation>)>;
+const MAX_EXPORT_SNAPSHOTS: usize = 4;
 
 impl SessionManager {
     pub(super) fn export_conversation_inner(
@@ -44,24 +50,59 @@ impl SessionManager {
             )));
         }
         let employee = self.require_agent(target)?;
-        let home = self.office.agent_private_home_path(employee.id.as_str());
-        let live_sid = self.live_runtime_session_id(employee.id.as_str());
-        let secrets = self.redaction_secrets()?;
-        let refs: Vec<&str> = secrets.iter().map(|s| s.as_str()).collect();
-        crate::transcript::export_agent_conversation(
-            &home,
-            &self.config.runtimes,
-            params.session_id.as_deref(),
-            live_sid.as_deref(),
-            budget,
-            params.offset.unwrap_or(0),
-            &refs,
-        )
-        .map_err(|e| match e.kind() {
-            std::io::ErrorKind::InvalidInput => invalid("offset is not a part boundary"),
-            _ => ApiError::new(ErrorCode::StorageError, "could not read the conversation"),
-        })?
-        .ok_or_else(|| ApiError::new(ErrorCode::NotFound, "no conversation to export"))
+        let emp_id = employee.id.as_str();
+        let offset = params.offset.unwrap_or(0);
+        let rendered = if offset == 0 {
+            let home = self.office.agent_private_home_path(emp_id);
+            let live_sid = self.live_runtime_session_id(emp_id);
+            let secrets = self.redaction_secrets()?;
+            let refs: Vec<&str> = secrets.iter().map(|s| s.as_str()).collect();
+            let rendered = crate::transcript::render_agent_conversation(
+                &home,
+                &self.config.runtimes.transcript_parsers(),
+                params.session_id.as_deref(),
+                live_sid.as_deref(),
+                budget,
+                &refs,
+            )
+            .map_err(|_| ApiError::new(ErrorCode::StorageError, "could not read the conversation"))?
+            .ok_or_else(|| ApiError::new(ErrorCode::NotFound, "no conversation to export"))?;
+            Arc::new(rendered)
+        } else {
+            let digest = params
+                .digest
+                .as_deref()
+                .ok_or_else(|| invalid("a part after the first names the document's digest"))?;
+            self.export_snapshots()
+                .iter()
+                .find(|(emp, doc)| emp == emp_id && doc.digest == digest)
+                .map(|(_, doc)| Arc::clone(doc))
+                .ok_or_else(|| {
+                    ApiError::new(
+                        ErrorCode::Conflict,
+                        "this export is no longer held; export again from the first part",
+                    )
+                })?
+        };
+        let part = rendered
+            .part(offset)
+            .map_err(|_| invalid("offset is not a part boundary"))?;
+        // Retain even after the final part: other readers and final-page retries share this digest.
+        let mut snapshots = self.export_snapshots();
+        snapshots.retain(|(emp, doc)| !(emp == emp_id && doc.digest == rendered.digest));
+        if offset != 0 || part.next_offset.is_some() {
+            if snapshots.len() == MAX_EXPORT_SNAPSHOTS {
+                snapshots.pop_front();
+            }
+            snapshots.push_back((emp_id.to_owned(), rendered));
+        }
+        Ok(part)
+    }
+
+    fn export_snapshots(&self) -> std::sync::MutexGuard<'_, ExportSnapshots> {
+        self.export_snapshots
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
     }
 
     pub(super) fn import_conversation_inner(
@@ -101,8 +142,9 @@ impl SessionManager {
             ));
         }
         let staged = self
-            .store
+            .store.carryover()
             .append_carryover_part(emp_id, params.offset, params.part.as_bytes())
+            .inspect_err(|_| self.store.carryover().discard_carryover_part(emp_id))
             .map_err(|e| match e.kind() {
                 std::io::ErrorKind::InvalidInput => ApiError::new(
                     ErrorCode::Conflict,
@@ -122,10 +164,10 @@ impl SessionManager {
         let storage = || ApiError::new(ErrorCode::StorageError, "could not store the conversation");
         let bytes = self
             .store
+            .carryover()
             .take_carryover_part(emp_id)
             .map_err(|_| storage())?;
-        let actual = ring::digest::digest(&ring::digest::SHA256, &bytes);
-        if crate::transcript::hex(actual.as_ref()) != digest.to_ascii_lowercase() {
+        if crate::sha256_hex(&bytes) != digest.to_ascii_lowercase() {
             return Err(ApiError::new(
                 ErrorCode::Conflict,
                 "the document does not match its digest; import it again",
@@ -151,7 +193,10 @@ impl SessionManager {
             imported_at: rfc3339_now(),
             document,
         };
-        self.store.write_carryover(&record).map_err(|_| storage())?;
+        self.store
+            .carryover()
+            .write_carryover(&record)
+            .map_err(|_| storage())?;
         Ok(ConversationImportResult {
             employee_id: emp_id.to_owned(),
             bytes: record.document.len() as u64,
@@ -159,36 +204,21 @@ impl SessionManager {
         })
     }
 
-    /// The pending carry-over of `emp_id` as the opening input of its next turn, before
-    /// `objective`. A record that cannot be read fails the start rather than lose it.
-    // shortcut: if the office restarts mid-turn, the replayed objective is fenced at 64 KiB and
-    // the carry-over is cut; upgrade with slice 3's chunking.
-    pub(super) fn carryover_objective(
+    /// The pending carry-over of `emp_id`, its digest and delivered progress. A record that
+    /// cannot be read fails the start rather than lose it.
+    pub(super) fn pending_carryover(
         &self,
         emp_id: &str,
-        objective: &str,
-    ) -> Result<Option<String>, ApiError> {
-        let record = self.store.read_carryover(emp_id).map_err(|_| {
-            ApiError::new(
-                ErrorCode::StorageError,
-                "could not read the imported conversation; import it again",
-            )
-        })?;
-        Ok(record.map(|record| {
-            let opening = compose_turn_objective(&TurnTrigger::CarryOver {
-                imported_by: TurnSender {
-                    name: record.imported_by_name,
-                    handle: record.imported_by_handle,
-                    relation: record.imported_by_relation,
-                },
-                document: record.document,
-            });
-            if objective.is_empty() {
-                opening
-            } else {
-                format!("{opening}\n\n{objective}")
-            }
-        }))
+    ) -> Result<Option<(CarryoverRecord, String, CarryoverProgress)>, ApiError> {
+        self.store
+            .carryover()
+            .pending_carryover(emp_id)
+            .map_err(|_| {
+                ApiError::new(
+                    ErrorCode::StorageError,
+                    "could not read the imported conversation; import it again",
+                )
+            })
     }
 
     fn turn_in_progress(&self, emp_id: &str) -> bool {

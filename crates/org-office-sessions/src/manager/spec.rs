@@ -146,8 +146,18 @@ pub(super) fn canonical_or_spec(path: &Path) -> Result<SpecPath, ApiError> {
 pub(super) fn build_initial_runtime_state(
     office_id: String,
     stall_timeout: Duration,
+    stall_warning_after: Option<Duration>,
     prepared: &PreparedSessionLaunch,
 ) -> SessionRuntimeState {
+    let mut watchdog = StallWatchdog::from_persisted(
+        stall_timeout,
+        Instant::now(),
+        prepared.persisted_stalls,
+        false,
+    );
+    if let Some(warning_after) = stall_warning_after {
+        watchdog = watchdog.with_warning_after(warning_after);
+    }
     SessionRuntimeState {
         employee_id: prepared.emp_id.clone(),
         office_id,
@@ -166,12 +176,7 @@ pub(super) fn build_initial_runtime_state(
         sandbox_enabled: prepared.preset_cfg.sandbox.enabled,
         allow_host_auth: prepared.allow_host_auth,
         spec_hash: prepared.spec_hash.clone(),
-        watchdog: StallWatchdog::from_persisted(
-            stall_timeout,
-            Instant::now(),
-            prepared.persisted_stalls,
-            false,
-        ),
+        watchdog,
         recovery_required: false,
         last_reply: None,
         last_error: None,
@@ -439,6 +444,15 @@ impl super::SessionManager {
             .adapter
             .plan_session(&spec, &ctx)
             .map_err(|err| map_plan_session_error(admitted.adapter.id().as_str(), err))?;
+        let outer_sandbox = self.sandbox_runner.plan_outer_sandbox(
+            &sandbox_plan,
+            host_profile,
+            &spec,
+            &ctx,
+            &workspace.home,
+            allow_host_auth,
+            &mut plan,
+        )?;
         let mut launch_env = assemble_launch_env(
             std::mem::take(&mut admitted.auth_env),
             std::mem::take(&mut admitted.endpoint_env),
@@ -456,6 +470,7 @@ impl super::SessionManager {
             active_effort,
             allow_host_auth,
             sandbox_plan,
+            outer_sandbox,
             workspace_spec: workspace_spec_str,
             dirs,
             spec_hash,
@@ -489,6 +504,7 @@ pub(super) struct RuntimeInvocationPlan {
     active_effort: Option<String>,
     allow_host_auth: bool,
     sandbox_plan: SandboxPlan,
+    outer_sandbox: Option<org_platform::confinement::OuterSandboxConfig>,
     workspace_spec: String,
     dirs: PreparedLaunchDirs,
     spec_hash: String,
@@ -533,6 +549,7 @@ pub(super) fn assemble_planned_session_launch(
         model_supports_vision: admitted.model_supports_vision,
         allow_host_auth: invocation.allow_host_auth,
         sandbox_plan: invocation.sandbox_plan,
+        outer_sandbox: invocation.outer_sandbox,
         connection_id: admitted.connection_id,
         route_digest: admitted.route_digest_suffix,
         oauth_expires_at_ms: admitted.oauth_expires_at_ms,

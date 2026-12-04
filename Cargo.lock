@@ -2101,10 +2101,12 @@ dependencies = [
  "org-budgets",
  "org-docs",
  "org-media",
+ "org-office-core",
  "org-office-launch",
  "org-office-sqlite",
  "org-pki",
  "org-platform",
+ "org-private-notes",
  "org-process",
  "org-proto",
  "org-reviews",
@@ -2116,6 +2118,15 @@ dependencies = [
  "serde_json",
  "syn 2.0.119",
  "tempfile",
+]
+
+[[package]]
+name = "org-office-core"
+version = "0.0.0"
+dependencies = [
+ "org-accounting",
+ "org-budgets",
+ "org-proto",
 ]
 
 [[package]]
@@ -2186,13 +2197,15 @@ dependencies = [
  "org-observability",
  "org-office",
  "org-office-sqlite",
- "org-pki",
+ "org-office-transcript",
  "org-platform",
  "org-process",
  "org-proto",
  "org-redact",
+ "org-session-auth",
  "org-session-instructions",
  "org-session-presets",
+ "org-session-telemetry",
  "org-subscription-usage",
  "org-supervise",
  "org-turn-attachments",
@@ -2224,6 +2237,26 @@ dependencies = [
  "org-sync",
  "org-sync-proto",
  "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "org-office-transcript"
+version = "0.0.0"
+dependencies = [
+ "libc",
+ "org-agent-runtime",
+ "org-agent-runtime-acp",
+ "org-agent-runtime-claude",
+ "org-agent-runtime-codex",
+ "org-office",
+ "org-platform",
+ "org-proto",
+ "org-redact",
+ "org-session-instructions",
+ "ring",
  "serde",
  "serde_json",
  "tempfile",
@@ -2274,6 +2307,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "org-private-notes"
+version = "0.0.0"
+dependencies = [
+ "org-office-core",
+ "org-proto",
+ "org-store",
+]
+
+[[package]]
 name = "org-process"
 version = "0.0.0"
 dependencies = [
@@ -2319,6 +2361,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "org-session-auth"
+version = "0.0.0"
+dependencies = [
+ "base64",
+ "org-agent-runtime",
+ "org-agent-runtime-acp",
+ "org-agent-runtime-claude",
+ "org-agent-runtime-codex",
+ "org-office",
+ "org-pki",
+ "org-platform",
+ "org-proto",
+ "org-redact",
+ "org-subscription-usage",
+ "ring",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "zeroize",
+]
+
+[[package]]
 name = "org-session-instructions"
 version = "0.0.0"
 dependencies = [
@@ -2338,6 +2402,18 @@ dependencies = [
  "org-office",
  "org-platform",
  "org-proto",
+ "serde_json",
+]
+
+[[package]]
+name = "org-session-telemetry"
+version = "0.0.0"
+dependencies = [
+ "org-agent-runtime",
+ "org-platform",
+ "org-proto",
+ "org-redact",
+ "ring",
  "serde_json",
 ]
 

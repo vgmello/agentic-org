@@ -42,6 +42,7 @@ export {
 	type ConversationView,
 	type Sidebar
 } from './model';
+export type { ChatSnapshotOptions } from './api';
 export type {
 	AskOption,
 	AskQuestion,
