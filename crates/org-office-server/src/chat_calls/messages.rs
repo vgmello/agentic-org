@@ -16,9 +16,10 @@ impl ChatService {
     ) {
         if committed.inserted {
             let mut owner_touched = false;
+            let is_plain_chat = org_proto::msg::is_plain_chat_kind(&committed.message.kind);
             for header in committed.delivered_headers() {
                 self.mailbox.notify_member(&header.to_member_id);
-                if header.to_member_id == self.owner_id {
+                if header.to_member_id == self.owner_id && !is_plain_chat {
                     owner_touched = true;
                 }
                 self.live
@@ -152,6 +153,7 @@ impl ChatService {
     /// ask resolves and its asker wakes with the body. `None` keeps it a plain reply: the target
     /// is no open ask, or the office refuses the body as its answer (a choice question, another
     /// addressee, the asker itself), which `msg reply --answer` handles.
+    /// An explicitly mirrored reply stays a normal threaded message.
     /// shortcut: a retry of an answering reply finds the ask closed and posts the body as a
     /// plain reply; key the answer by the reply's command id if retries show up.
     fn reply_as_answer(
@@ -160,7 +162,7 @@ impl ChatService {
         id: u64,
         params: &org_proto::msg::MsgReplyParams,
     ) -> Option<Response> {
-        if params.body.trim().is_empty() {
+        if params.also_in_channel || params.body.trim().is_empty() {
             return None;
         }
         let open = matches!(
@@ -242,6 +244,7 @@ impl ChatService {
                             limit: Some(100),
                             has_file: None,
                             has_image: None,
+                            exclude_plain_chat: false,
                         },
                     )
                     .ok()

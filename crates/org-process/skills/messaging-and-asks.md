@@ -21,6 +21,8 @@ agent-os msg reply --id <message-id> --body <text> --attachment-id <attachment-i
 
 `--to` takes a handle, a member ID, `owner`, or a `#channel`. Write `@<handle>` in a body to mention someone. For long text use `--input-file <path>` instead of `--body`. Repeat `--attach <path>` to upload local files inline or `--attachment-id <attachment-id>` to link an existing file. Agents cannot upload with `--scope private`; to hand a file to one person, send it in a 1:1 DM with `--attach <path>`. Inspect or download incoming attachments with `agent-os file inspect --id <attachment-id>` and `agent-os file fetch --id <attachment-id> --output <path>`.
 
+`msg reply --also-in-channel` mirrors a text reply in the main timeline; by default replies stay in-thread. Do not combine with `--answer`.
+
 A handoff passes work to someone: `agent-os msg send --to @<handle> --kind handoff --body <text>`. When you receive one, take it with `agent-os msg accept --id <message-id>`.
 
 ## Structured asks
@@ -31,7 +33,7 @@ An ask is a typed question with a bounded wait. Ask one question with flags (add
 agent-os msg ask --to @<handle> --prompt 'Which environment?' --question-type choice --option dev=Dev --option prod=Prod --default-value dev --attach <path>
 ```
 
-Several questions are structure and go in `--input-json` instead, never mixed with `--prompt`:
+For multiple questions use `--input-json`, without `--prompt`:
 
 ```bash
 agent-os msg ask --to @<handle> --input-json '{"questions":[{"id":"q1","question_type":"yes_no","prompt":"Ship?"},{"id":"q2","question_type":"free_text","prompt":"Why not?"}]}'

@@ -79,7 +79,9 @@ fn seed_history(db: &mut Connection, owner: &Id, sender: &Id) {
     for sequence in 1..=MESSAGE_COUNT {
         let conversation = id(CHANNEL_ID + sequence % 20);
         let message = id(FIRST_MESSAGE_ID + sequence);
-        let kind = if sequence <= MESSAGE_COUNT - 40 && sequence % 4 == 0 {
+        let kind = if sequence > MESSAGE_COUNT - 40 {
+            "handoff"
+        } else if sequence % 4 == 0 {
             "request"
         } else {
             "msg"

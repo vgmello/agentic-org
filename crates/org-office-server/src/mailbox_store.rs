@@ -286,6 +286,9 @@ impl Source for MailboxInboxSource {
         let mut counts = InboxCounts::default();
         let mut items = Vec::new();
         for entry in entries {
+            if entry.card.is_none() && org_proto::msg::is_plain_chat_kind(&entry.header.kind) {
+                continue;
+            }
             let item = build_inbox_item(&self.office_id, entry);
             match item.kind {
                 InboxKind::Approval => counts.approvals = counts.approvals.saturating_add(1),

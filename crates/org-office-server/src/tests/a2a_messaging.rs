@@ -1785,6 +1785,7 @@ fn chat_reply_enforces_oversize_snooze_clear_offboarded_dm_and_thread_mention_wa
             org_proto::msg::MsgReplyParams {
                 id: hq.mint_id().to_string(),
                 to_id: huge_id,
+                also_in_channel: false,
                 priority: None,
                 subject: None,
                 body: "reply".into(),
@@ -1884,6 +1885,7 @@ fn chat_reply_enforces_oversize_snooze_clear_offboarded_dm_and_thread_mention_wa
             org_proto::msg::MsgReplyParams {
                 id: hq.mint_id().to_string(),
                 to_id: dm_id,
+                also_in_channel: false,
                 priority: None,
                 subject: None,
                 body: "self follow-up".into(),
@@ -1999,6 +2001,39 @@ fn assert_proxied_session_auth_and_disconnect(
         Outcome::Error(err) => assert_eq!(err.code, org_proto::ErrorCode::NotAuthorized),
         other => panic!("expected NotAuthorized for agent proxy inspect, got {other:?}"),
     }
+    let team = hq.org_snapshot().unwrap().teams[0].id.clone();
+    let person = add_person_on_hq(
+        hq_node,
+        hq,
+        owner,
+        &team,
+        "Transcript Reader",
+        "transcript-reader",
+    );
+    let transcript = Request::new::<org_proto::sessions::MemberSessionTranscript>(
+        509,
+        &org_proto::sessions::MemberSessionTranscriptParams {
+            employee_id: Some(ben.to_owned()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(matches!(
+        hq_node.shared.answer_for_test(&transcript, &person, false).outcome,
+        Outcome::Error(err) if err.code == org_proto::ErrorCode::NotAuthorized
+    ));
+    assert!(matches!(
+        hq_node
+            .shared
+            .answer_for_test(&transcript, owner, true)
+            .outcome,
+        Outcome::Result(_)
+            | Outcome::Error(org_proto::ApiError {
+                code: org_proto::ErrorCode::NotFound,
+                ..
+            })
+    ));
+
     let agent_clear = Request::new::<org_proto::sessions::MemberSessionClearStall>(
         507,
         &org_proto::sessions::MemberSessionClearStallParams {
@@ -2711,6 +2746,7 @@ fn task141_satellite_agent_addresses_owner_by_handle_and_receives_reply() {
         &MsgReplyParams {
             id: hq.mint_id().to_string(),
             to_id: dm_id.clone(),
+            also_in_channel: false,
             subject: None,
             body: "ack from HQ owner".into(),
             priority: None,
