@@ -911,7 +911,6 @@ function agentRailHtml(aid, tab) {
   const liveLink = tab !== "sessions" && avail.active ? `<a class="link" style="margin-top:10px;font-size:0.75rem" href="#/members/${aid}/sessions">Open live session${ic("chev-right", "ic14")}</a>` : "";
   return `<aside class="agent-rail" aria-label="Agent orb and context">
     <div class="orb-section">
-      <button type="button" class="btn ghost icon sm icon-with-tooltip orb-expand-btn" data-act="agent-focus-open" data-id="${aid}" aria-label="${esc(expandLabel)}">${iconWithTooltip("Analysis Mode", "maximize")}</button>
       <button type="button" class="orb-stage orb-stage-btn" data-act="agent-focus-open" data-id="${aid}" aria-label="${esc(expandLabel)}" title="Open Analysis Mode">
         <canvas id="c-orb-canvas" role="img" aria-label="Neural orb reflecting ${esc(m.name)} activity"></canvas>
       </button>
