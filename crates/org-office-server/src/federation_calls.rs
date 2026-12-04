@@ -135,6 +135,7 @@ pub(crate) fn dispatch_federation_rpc(
                 restore_pending: st.restore_pending,
                 initial_snapshot_required: st.initial_snapshot_required,
                 pending_work_count: st.pending_work_count,
+                quarantined_work: st.quarantined_work,
                 pending_message_count: st.pending_message_count,
             })
         }));

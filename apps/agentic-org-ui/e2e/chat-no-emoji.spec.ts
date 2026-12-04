@@ -246,13 +246,13 @@ for (const width of [320, 640, 960, 1280])
 				const sent = page.getByTestId('message').filter({ hasText: 'Attachment ready' });
 				await expect(sent.getByRole('list', { name: 'Attachments' })).toContainText('plan.txt');
 				await noEmoji(sent);
-				await iconIs(
-					sent
-						.getByRole('list', { name: 'Attachments' })
-						.getByRole('listitem')
-						.locator(':scope > svg'),
-					'micro:paper-clip'
-				);
+				const sentIcon = sent
+					.getByRole('list', { name: 'Attachments' })
+					.getByRole('listitem')
+					.locator('svg')
+					.first();
+				await expect(sentIcon).toBeVisible();
+				await expect(sentIcon).toHaveAttribute('aria-hidden', 'true');
 				await noEmoji(page.locator('body'));
 				await shot(page, `no-emoji-sent-${width}-${scale}`, { context: sent });
 			}

@@ -398,7 +398,7 @@ fn task126_approval_bridge_enforces_writable_roots_and_strict_git_admin_names() 
     std::fs::create_dir_all(
         office_rt
             .join("repositories")
-            .join(format!("{repo_ok}.git/worktrees/adm-ok")),
+            .join(format!("{repo_ok}.git/objects")),
     )
     .unwrap();
     let mut gs = OfficeGitState::default();
@@ -413,7 +413,7 @@ fn task126_approval_bridge_enforces_writable_roots_and_strict_git_admin_names() 
             repository_key: Some("ok".into()),
             branch: "task/T-DIR".into(),
             worktree_path: wt_with_dir_git.display().to_string(),
-            admin_dir_name: "adm-ok".into(),
+            admin_dir_name: ".git".into(),
             base_commit: "abc".into(),
             pushed_head: None,
             state: "active".into(),
@@ -462,7 +462,7 @@ fn task126_approval_bridge_enforces_writable_roots_and_strict_git_admin_names() 
                 repository_key: Some("bad".into()),
                 branch: "task/T-BR".into(),
                 worktree_path: bad_wt.display().to_string(),
-                admin_dir_name: "adm-ok".into(),
+                admin_dir_name: ".git".into(),
                 base_commit: "abc".into(),
                 pushed_head: None,
                 state: "active".into(),

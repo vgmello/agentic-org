@@ -276,31 +276,6 @@ fn push_safe_contained_ro_subdir(
     );
 }
 
-pub(super) fn collect_existing_worktree_dirs(
-    dir: &Path,
-    depth: usize,
-    out: &mut std::collections::BTreeSet<PathBuf>,
-) {
-    if depth > 6 {
-        return;
-    }
-    if dir.join(".git").exists() {
-        out.insert(canonicalize_with_tail(dir));
-        return;
-    }
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let Ok(ft) = entry.file_type() else {
-            continue;
-        };
-        if ft.is_dir() {
-            collect_existing_worktree_dirs(&entry.path(), depth + 1, out);
-        }
-    }
-}
-
 pub(super) fn is_safe_worktree_admin_name(name: &str) -> bool {
     !name.is_empty()
         && name != "."
@@ -311,25 +286,21 @@ pub(super) fn is_safe_worktree_admin_name(name: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
 }
 
-pub(crate) fn collect_self_active_admins(
+pub(crate) fn collect_self_active_repos(
     git_state: &org_office::git::OfficeGitState,
     employee_id: &str,
-) -> std::collections::BTreeMap<String, std::collections::BTreeSet<String>> {
-    let mut by_repo: std::collections::BTreeMap<String, std::collections::BTreeSet<String>> =
-        std::collections::BTreeMap::new();
+) -> std::collections::BTreeSet<String> {
+    let mut repos = std::collections::BTreeSet::new();
     for ws in git_state.workspaces.values() {
         if ws.employee_id == employee_id
             && ws.state == "active"
+            && ws.admin_dir_name == ".git"
             && is_safe_worktree_admin_name(&ws.repository_id)
-            && is_safe_worktree_admin_name(&ws.admin_dir_name)
         {
-            by_repo
-                .entry(ws.repository_id.clone())
-                .or_default()
-                .insert(ws.admin_dir_name.clone());
+            repos.insert(ws.repository_id.clone());
         }
     }
-    by_repo
+    repos
 }
 
 pub(super) fn append_cargo_credential_denies(out: &mut Vec<PathPattern>) {
@@ -434,64 +405,6 @@ pub(super) fn append_runtime_credential_denies_for_home(
     }
 }
 
-pub(super) fn append_bare_cache_sandbox_rules(
-    cache_dir: &Path,
-    self_admin_names: &std::collections::BTreeSet<String>,
-    writable: &mut Vec<SpecPath>,
-    write_denies: &mut Vec<PathPattern>,
-) {
-    let canon = canonicalize_with_tail(cache_dir);
-    for rel in ["objects", "refs/heads/task", "logs/refs/heads/task"] {
-        let p = canon.join(rel);
-        if let Ok(spec) = SpecPath::try_from(p.to_string_lossy().as_ref()) {
-            writable.push(spec);
-        }
-    }
-    // Grant ONLY concrete self worktree admin directories (`doc-35` §Sandbox / `FC-103`),
-    // never the parent `<cache>/worktrees` directory.
-    for admin in self_admin_names {
-        let admin_dir = canon.join("worktrees").join(admin);
-        if let Ok(spec) = SpecPath::try_from(admin_dir.to_string_lossy().as_ref()) {
-            writable.push(spec);
-        }
-        for admin_file in ["commondir", "gitdir", "config.worktree"] {
-            push_raw_pattern(
-                write_denies,
-                &format!("{}/worktrees/{admin}/{admin_file}", canon.display()),
-            );
-        }
-    }
-    // Always protect directories inside writable roots (`objects/info`) and core bare-repo dirs
-    // (`hooks`, `info`, `refs/remotes`, `refs/tags`). Note `org-git::cache::init_bare_cache`
-    // deletes `<cache>/hooks`; keeping `hooks` write-denied prevents re-creation. Guard optional
-    // dirs (`refs/office`, `refs/replace`) via `symlink_metadata` (catches dangling symlinks too)
-    // so `bwrap` never turns absent `refs/replace` into an `EACCES` stub; `<cache>` and
-    // `<cache>/refs` remain outside `writable_roots` (enforced by OS sandbox and approval bridge).
-    for rel_dir in ["hooks", "info", "objects/info", "refs/remotes", "refs/tags"] {
-        push_raw_pattern(write_denies, &format!("{}/{rel_dir}", canon.display()));
-        push_raw_pattern(write_denies, &format!("{}/{rel_dir}/**", canon.display()));
-    }
-    for rel_dir in ["refs/office", "refs/replace"] {
-        if std::fs::symlink_metadata(canon.join(rel_dir)).is_ok() {
-            push_raw_pattern(write_denies, &format!("{}/{rel_dir}", canon.display()));
-            push_raw_pattern(write_denies, &format!("{}/{rel_dir}/**", canon.display()));
-        }
-    }
-    // Always protect core bare-repo metadata files (`config`, `HEAD`, `description`). Guard
-    // optional Git files (`packed-refs`, `shallow`, `FETCH_HEAD`, `config.worktree`) ONLY when
-    // present (`symlink_metadata().is_ok()` catches dangling symlinks too): `<cache>` stays
-    // outside `writable_roots` (enforced by both OS sandbox and approval bridge), and listing
-    // absent `packed-refs` in `denyWrite` makes Linux `bwrap` return `EACCES` instead of `ENOENT`.
-    for rel_file in ["config", "HEAD", "description"] {
-        push_raw_pattern(write_denies, &format!("{}/{rel_file}", canon.display()));
-    }
-    for rel_file in ["packed-refs", "shallow", "FETCH_HEAD", "config.worktree"] {
-        if std::fs::symlink_metadata(canon.join(rel_file)).is_ok() {
-            push_raw_pattern(write_denies, &format!("{}/{rel_file}", canon.display()));
-        }
-    }
-}
-
 pub(super) fn push_raw_pattern(out: &mut Vec<PathPattern>, raw: &str) {
     if let Ok(pat) = PathPattern::try_from(raw) {
         if !out.contains(&pat) {
@@ -567,35 +480,6 @@ pub(super) fn append_privileged_socket_patterns(out: &mut Vec<PathPattern>) {
     for dir in user_runtime_dirs {
         append_user_runtime_socket_patterns(out, &dir);
     }
-}
-
-pub(super) fn collect_non_self_admin_names(
-    wt_dir: &Path,
-    repo_id: Option<&str>,
-    git_state: &org_office::git::OfficeGitState,
-    self_admins: &std::collections::BTreeSet<String>,
-) -> std::collections::BTreeSet<String> {
-    let mut other_admins = std::collections::BTreeSet::new();
-    if let Ok(entries) = std::fs::read_dir(wt_dir) {
-        for name in entries
-            .flatten()
-            .filter_map(|e| e.file_name().into_string().ok())
-            .filter(|n| !self_admins.contains(n))
-        {
-            other_admins.insert(name);
-        }
-    }
-    if let Some(rid) = repo_id {
-        for ws in git_state.workspaces.values() {
-            if ws.repository_id == rid
-                && is_safe_worktree_admin_name(&ws.admin_dir_name)
-                && !self_admins.contains(&ws.admin_dir_name)
-            {
-                other_admins.insert(ws.admin_dir_name.clone());
-            }
-        }
-    }
-    other_admins
 }
 
 /// `agent-os` external sign-in state folders this account may have (`TASK-137`): workspace keys,

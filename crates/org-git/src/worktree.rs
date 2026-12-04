@@ -172,8 +172,7 @@ pub fn resolve_remote_branch_commit(
     Ok(out.stdout.trim().to_owned())
 }
 
-/// Creates a per-task worktree on a new branch (`-b`, never `-B`) from `base_commit`, reads back
-/// the real Git administrative directory name, and rolls back on failure (`doc-35`).
+/// Initializes a task repository at the selected commit using the shared cache as its object alternate.
 pub fn create_worktree(
     runner: &GitRunner,
     cache_dir: &Path,
@@ -196,31 +195,53 @@ pub fn create_worktree(
     if let Some(parent) = worktree_dir.parent() {
         crate::create_git_dirs(parent, shared_group)?;
     }
-    let wt_str = worktree_dir
-        .to_str()
-        .ok_or_else(|| GitError::InvalidInput("worktree path is not valid UTF-8".into()))?;
-    if let Err(err) = runner.run_checked(
-        Some(cache_dir),
-        None,
-        AllowedProtocol::None,
-        &GitCredential::None,
-        &["worktree", "add", "-b", branch, "--", wt_str, base_commit],
-    ) {
-        let _ = fs::remove_dir_all(worktree_dir);
-        let _ = rollback_branch_ref(runner, cache_dir, branch);
-        return Err(err);
-    }
-
-    let admin_dir_name = match find_worktree_admin_dir(cache_dir, worktree_dir) {
-        Ok(name) => name,
-        Err(err) => {
-            rollback_created_worktree(runner, cache_dir, worktree_dir, branch);
-            return Err(err);
+    fs::create_dir(worktree_dir).map_err(|e| GitError::io(worktree_dir, e))?;
+    let admin_dir_name = ".git".to_owned();
+    let initialize = || {
+        let git_dir = worktree_dir.join(&admin_dir_name);
+        let run = |args: &[&str]| {
+            runner.run_checked(
+                Some(&git_dir),
+                Some(worktree_dir),
+                AllowedProtocol::None,
+                &GitCredential::None,
+                args,
+            )
+        };
+        run(&["init", "--template=", "-b", branch])?;
+        for guard in ["hooks", "info", "objects/info", "refs/replace"] {
+            crate::create_git_dirs(&git_dir.join(guard), shared_group)?;
         }
+        let config = git_dir.join("config");
+        fs::write(&config, LOCAL_CONFIG).map_err(|e| GitError::io(config, e))?;
+        let alternate = git_dir.join("objects/info/alternates");
+        fs::write(&alternate, alternate_contents(cache_dir)?)
+            .map_err(|e| GitError::io(alternate, e))?;
+        crate::tracking::attach(cache_dir, &git_dir)?;
+        sanitize_worktree_links(cache_dir, &admin_dir_name, worktree_dir)?;
+        let tags = runner.run_checked(
+            Some(cache_dir),
+            None,
+            AllowedProtocol::None,
+            &GitCredential::None,
+            &[
+                "for-each-ref",
+                "--format=%(refname) %(objectname)",
+                "refs/tags",
+            ],
+        )?;
+        for tag in tags.lines() {
+            let (name, oid) = tag
+                .split_once(' ')
+                .ok_or_else(|| GitError::InvalidInput("malformed cached tag".into()))?;
+            run(&["update-ref", name, oid])?;
+        }
+        run(&["reset", "--hard", base_commit])?;
+        Ok(())
     };
-    if let Err(err) = sanitize_worktree_links(cache_dir, &admin_dir_name, worktree_dir) {
-        rollback_created_worktree(runner, cache_dir, worktree_dir, branch);
-        return Err(err);
+    if let Err(error) = initialize() {
+        let _ = fs::remove_dir_all(worktree_dir);
+        return Err(error);
     }
 
     Ok(WorktreeCreated {
@@ -231,134 +252,139 @@ pub fn create_worktree(
     })
 }
 
-/// Rolls back a freshly created worktree directory, admin entry, and `refs/heads/<branch>`.
-pub fn rollback_created_worktree(
-    runner: &GitRunner,
-    cache_dir: &Path,
-    worktree_dir: &Path,
-    branch: &str,
-) {
-    if let Some(wt_str) = worktree_dir.to_str() {
-        let _ = runner.run(
-            Some(cache_dir),
-            None,
-            AllowedProtocol::None,
-            &GitCredential::None,
-            &["worktree", "remove", "--force", "--", wt_str],
-        );
-    }
+/// Discards a newly prepared clone if recording its workspace fails.
+pub fn rollback_created_worktree(worktree_dir: &Path) {
     let _ = fs::remove_dir_all(worktree_dir);
-    let _ = runner.run(
-        Some(cache_dir),
-        None,
-        AllowedProtocol::None,
-        &GitCredential::None,
-        &["worktree", "prune"],
-    );
-    let _ = rollback_branch_ref(runner, cache_dir, branch);
 }
 
-fn rollback_branch_ref(runner: &GitRunner, cache_dir: &Path, branch: &str) -> Result<(), GitError> {
-    let _ = runner.run(
-        Some(cache_dir),
-        None,
-        AllowedProtocol::None,
-        &GitCredential::None,
-        &["update-ref", "-d", &format!("refs/heads/{branch}")],
-    )?;
-    Ok(())
+const LOCAL_CONFIG: &str =
+    "[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = false\n";
+
+fn alternate_contents(cache_dir: &Path) -> Result<String, GitError> {
+    let objects = cache_dir.join("objects");
+    let objects = fs::canonicalize(&objects).map_err(|e| GitError::io(objects, e))?;
+    let path = objects
+        .to_str()
+        .filter(|s| !s.contains(['\n', '\r']))
+        .ok_or_else(|| GitError::InvalidInput("invalid alternate object directory".into()))?;
+    Ok(format!("{path}\n"))
 }
 
-fn find_worktree_admin_dir(cache_dir: &Path, worktree_dir: &Path) -> Result<String, GitError> {
-    let target_git = fs::canonicalize(worktree_dir)
-        .unwrap_or_else(|_| worktree_dir.to_path_buf())
-        .join(".git");
-    let wt_root = cache_dir.join("worktrees");
-    for entry in fs::read_dir(&wt_root).map_err(|e| GitError::io(&wt_root, e))? {
-        let entry = entry.map_err(|e| GitError::io(&wt_root, e))?;
-        let gitdir_file = entry.path().join("gitdir");
-        if let Ok(content) = fs::read_to_string(&gitdir_file) {
-            let trimmed = PathBuf::from(content.trim());
-            let canonical_parent = trimmed
-                .parent()
-                .and_then(|p| fs::canonicalize(p).ok())
-                .map(|p| p.join(".git"));
-            if trimmed == target_git || canonical_parent.as_ref() == Some(&target_git) {
-                if let Some(name) = entry.file_name().to_str() {
-                    return Ok(name.to_owned());
-                }
-            }
-        }
-    }
-    Err(GitError::InvalidInput(
-        "could not locate Git administrative worktree directory".into(),
-    ))
-}
-
-fn write_regular_file_no_symlink(path: &Path, content: &str, label: &str) -> Result<(), GitError> {
-    if let Ok(meta) = fs::symlink_metadata(path) {
-        if meta.file_type().is_symlink() {
-            let _ = fs::remove_file(path);
-            return Err(GitError::SecurityViolation(format!(
-                "hostile symlink detected at `{label}`"
-            )));
-        }
-        if !meta.file_type().is_file() {
-            return Err(GitError::SecurityViolation(format!(
-                "non-regular file detected at `{label}`"
-            )));
-        }
-    }
-    fs::write(path, content).map_err(|e| GitError::io(path, e))
-}
-
-/// Removes any `config.worktree` and rewrites `commondir`, `gitdir`, and `<worktree>/.git`
-/// to exact canonical values before office commands (`doc-35` §Checks before any command),
-/// refusing symlinks to prevent arbitrary-file overwrite.
+/// Validate the office-owned metadata before opening an isolated task repository.
 pub fn sanitize_worktree_links(
     cache_dir: &Path,
     admin_dir_name: &str,
     worktree_dir: &Path,
 ) -> Result<(), GitError> {
-    if admin_dir_name.is_empty()
-        || admin_dir_name.contains(['/', '\\'])
-        || admin_dir_name == "."
-        || admin_dir_name == ".."
-    {
-        return Err(GitError::SecurityViolation(
-            "invalid worktree admin_dir_name".into(),
-        ));
+    let git = worktree_dir.join(".git");
+    if admin_dir_name != ".git" || fs::symlink_metadata(&git).is_ok_and(|meta| meta.is_file()) {
+        return Err(GitError::Conflict(format!(
+            "legacy linked worktree at {} was preserved untouched. Use the previous office version to push and archive it before preparing an isolated clone.",
+            worktree_dir.display()
+        )));
     }
-    let admin_dir = cache_dir.join("worktrees").join(admin_dir_name);
-    let admin_meta = fs::symlink_metadata(&admin_dir).map_err(|e| GitError::io(&admin_dir, e))?;
-    if admin_meta.file_type().is_symlink() || !admin_meta.file_type().is_dir() {
-        return Err(GitError::SecurityViolation(
-            "worktree admin directory is missing or a symlink".into(),
-        ));
-    }
-    let wt_cfg = admin_dir.join("config.worktree");
-    if let Ok(meta) = fs::symlink_metadata(&wt_cfg) {
-        if meta.file_type().is_dir() {
-            fs::remove_dir_all(&wt_cfg).map_err(|e| GitError::io(&wt_cfg, e))?;
-        } else {
-            fs::remove_file(&wt_cfg).map_err(|e| GitError::io(&wt_cfg, e))?;
+    for dir in [
+        worktree_dir.to_owned(),
+        git.clone(),
+        git.join("objects"),
+        git.join("objects/info"),
+        git.join("refs"),
+    ] {
+        if !fs::symlink_metadata(&dir)
+            .map_err(|e| GitError::io(&dir, e))?
+            .is_dir()
+        {
+            return Err(GitError::SecurityViolation(format!(
+                "invalid Git directory {}",
+                dir.display()
+            )));
         }
     }
-    let commondir = admin_dir.join("commondir");
-    write_regular_file_no_symlink(&commondir, "../..\n", "worktree/commondir")?;
-    let canonical_wt = fs::canonicalize(worktree_dir).map_err(|e| GitError::io(worktree_dir, e))?;
-    let canonical_admin = fs::canonicalize(&admin_dir).map_err(|e| GitError::io(&admin_dir, e))?;
-    let gitdir = canonical_admin.join("gitdir");
-    write_regular_file_no_symlink(
-        &gitdir,
-        &format!("{}\n", canonical_wt.join(".git").display()),
-        "worktree/gitdir",
-    )?;
-    let dot_git = canonical_wt.join(".git");
-    write_regular_file_no_symlink(
-        &dot_git,
-        &format!("gitdir: {}\n", canonical_admin.display()),
-        "worktree/.git",
+    crate::cache::verify_packed_refs(&git)?;
+    crate::tracking::verify(cache_dir, &git)?;
+    let alternate = alternate_contents(cache_dir)?;
+    for (name, expected) in [
+        ("config", LOCAL_CONFIG),
+        ("objects/info/alternates", alternate.as_str()),
+    ] {
+        let path = git.join(name);
+        let meta = fs::symlink_metadata(&path).map_err(|e| GitError::io(&path, e))?;
+        if !meta.is_file()
+            || meta.len() != expected.len() as u64
+            || fs::read(&path).map_err(|e| GitError::io(&path, e))? != expected.as_bytes()
+        {
+            return Err(GitError::SecurityViolation(format!(
+                "unexpected local {name}"
+            )));
+        }
+    }
+    match fs::symlink_metadata(git.join("info")) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(GitError::io(git.join("info"), e)),
+        Ok(meta) if meta.file_type().is_dir() => {}
+        Ok(_) => return Err(GitError::SecurityViolation("unexpected local info".into())),
+    }
+    for name in [
+        "commondir",
+        "config.worktree",
+        "info/grafts",
+        "objects/info/http-alternates",
+        "shallow",
+    ] {
+        let path = git.join(name);
+        match fs::symlink_metadata(&path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(GitError::io(path, e)),
+            Ok(_) => {
+                return Err(GitError::SecurityViolation(format!(
+                    "forbidden local {name}"
+                )))
+            }
+        }
+    }
+    for name in ["hooks", "refs/replace"] {
+        let path = git.join(name);
+        match fs::symlink_metadata(&path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(GitError::io(path, e)),
+            Ok(meta) if meta.file_type().is_dir() && !directory_has_entries(&path)? => {}
+            Ok(_) => {
+                return Err(GitError::SecurityViolation(format!(
+                    "forbidden local {name}"
+                )))
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Import an exact workspace commit into the office cache without publishing a ref.
+pub fn import_workspace_commit(
+    runner: &GitRunner,
+    cache_dir: &Path,
+    worktree_dir: &Path,
+    head_oid: &str,
+) -> Result<(), GitError> {
+    sanitize_worktree_links(cache_dir, ".git", worktree_dir)?;
+    validate_commit_oid(head_oid)?;
+    let source_path = worktree_dir.join(".git");
+    let source = source_path
+        .to_str()
+        .ok_or_else(|| GitError::InvalidInput("non-UTF8 Git directory".into()))?;
+    runner.run_checked(
+        Some(cache_dir),
+        None,
+        AllowedProtocol::File,
+        &GitCredential::None,
+        &[
+            "fetch",
+            "--no-tags",
+            "--no-recurse-submodules",
+            "--no-write-fetch-head",
+            "--",
+            source,
+            head_oid,
+        ],
     )?;
     Ok(())
 }
@@ -367,13 +393,14 @@ pub fn sanitize_worktree_links(
 /// branch, verifies `base_commit` ancestry, updates `refs/remotes/origin/<branch>`) (`doc-35`).
 pub fn push_task_branch(
     runner: &GitRunner,
-    cache_dir: &Path,
+    paths: (&Path, &Path),
     remote: &RemoteSpec,
     branch: &str,
     base_commit: &str,
     forbidden_branches: &BTreeSet<String>,
     shared_group: bool,
 ) -> Result<PushResult, GitError> {
+    let (cache_dir, worktree_dir) = paths;
     if !branch.starts_with("task/") {
         return Err(GitError::SecurityViolation(format!(
             "refusing to push non-task branch `{branch}`"
@@ -389,9 +416,11 @@ pub fn push_task_branch(
     check_ref_format(runner, &full_ref)?;
     verify_cache_integrity(cache_dir, shared_group)?;
 
+    sanitize_worktree_links(cache_dir, ".git", worktree_dir)?;
+    let source = worktree_dir.join(".git");
     let head_oid = runner
         .run_checked(
-            Some(cache_dir),
+            Some(&source),
             None,
             AllowedProtocol::None,
             &GitCredential::None,
@@ -405,6 +434,7 @@ pub fn push_task_branch(
         .trim()
         .to_owned();
 
+    import_workspace_commit(runner, cache_dir, worktree_dir, &head_oid)?;
     // Verify head descends from recorded base_commit (`doc-35` §Pushing step 3).
     let anc = runner.run(
         Some(cache_dir),
@@ -451,6 +481,7 @@ pub fn push_task_branch(
         ],
     )?;
 
+    crate::tracking::publish(runner, cache_dir)?;
     Ok(PushResult {
         branch: branch.to_owned(),
         commit: head_oid,
@@ -466,11 +497,16 @@ fn verify_cleanup_head_and_status(
     integration_branch: &str,
 ) -> Result<(String, bool, bool), GitError> {
     let status_out = runner.run_checked(
-        Some(&cache_dir.join("worktrees").join(admin_dir_name)),
+        Some(&worktree_dir.join(admin_dir_name)),
         Some(worktree_dir),
         AllowedProtocol::None,
         &GitCredential::None,
-        &["status", "--porcelain"],
+        &[
+            "--no-optional-locks",
+            "status",
+            "--porcelain",
+            "--ignore-submodules=dirty",
+        ],
     )?;
     if !status_out.trim().is_empty() {
         return Err(GitError::Conflict(
@@ -478,10 +514,11 @@ fn verify_cleanup_head_and_status(
         ));
     }
 
+    let git_dir = worktree_dir.join(admin_dir_name);
     let head_oid = runner
         .run_checked(
-            Some(cache_dir),
-            None,
+            Some(&git_dir),
+            Some(worktree_dir),
             AllowedProtocol::None,
             &GitCredential::None,
             &[
@@ -494,7 +531,7 @@ fn verify_cleanup_head_and_status(
         .to_owned();
     let wt_head = runner
         .run_checked(
-            Some(&cache_dir.join("worktrees").join(admin_dir_name)),
+            Some(&git_dir),
             Some(worktree_dir),
             AllowedProtocol::None,
             &GitCredential::None,
@@ -529,6 +566,113 @@ fn verify_cleanup_head_and_status(
         ));
     }
     Ok((head_oid, is_merged, on_remote))
+}
+
+fn directory_has_entries(path: &Path) -> Result<bool, GitError> {
+    match fs::read_dir(path) {
+        Ok(mut entries) => entries
+            .next()
+            .transpose()
+            .map(|entry| entry.is_some())
+            .map_err(|e| GitError::io(path, e)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(GitError::io(path, e)),
+    }
+}
+
+/// Inspect gitlink directories from the parent index without entering nested repositories.
+fn verify_cleanup_submodules(
+    runner: &GitRunner,
+    git_dir: &Path,
+    worktree: &Path,
+) -> Result<(), GitError> {
+    let entries = runner.run_checked(
+        Some(git_dir),
+        Some(worktree),
+        AllowedProtocol::None,
+        &GitCredential::None,
+        &["ls-files", "-z", "--stage"],
+    )?;
+    for entry in entries.split('\0').filter(|entry| !entry.is_empty()) {
+        let Some((meta, name)) = entry.split_once('\t') else {
+            return Err(GitError::Conflict(
+                "cannot verify submodule path before cleanup".into(),
+            ));
+        };
+        if !meta.starts_with("160000 ") {
+            continue;
+        }
+        // The text runner replaces invalid UTF-8. Never inspect a guessed path before deletion.
+        if name.contains(char::REPLACEMENT_CHARACTER) {
+            return Err(GitError::Conflict(
+                "cannot verify submodule path before cleanup".into(),
+            ));
+        }
+        if directory_has_entries(&worktree.join(name))? {
+            return Err(GitError::Conflict(format!(
+                "preserve populated submodule {name} before cleanup"
+            )));
+        }
+    }
+    if directory_has_entries(&git_dir.join("modules"))? {
+        return Err(GitError::Conflict(
+            "preserve local submodule repositories before cleanup".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// Keep the clone when removing it would discard an unpublished local ref.
+fn verify_cleanup_refs(
+    runner: &GitRunner,
+    git_dir: &Path,
+    remote: &RemoteSpec,
+    branch: &str,
+    approved_head: &str,
+) -> Result<(), GitError> {
+    let local = runner.run_checked(
+        Some(git_dir),
+        None,
+        AllowedProtocol::None,
+        &GitCredential::None,
+        &["for-each-ref", "--format=%(objectname)%09%(refname)"],
+    )?;
+    if local.lines().any(|line| line.ends_with("\trefs/stash")) {
+        return Err(GitError::Conflict(
+            "preserve or clear the local stash before cleanup".into(),
+        ));
+    }
+    // Cleanup archives the approved task tip itself. Every other ref needs a durable copy.
+    let task_tip = format!("{approved_head}\trefs/heads/{branch}");
+    let mut remaining: BTreeSet<_> = local
+        .lines()
+        .filter(|line| {
+            *line != task_tip
+                && !line
+                    .split_once('\t')
+                    .is_some_and(|(_, name)| crate::tracking::is_shared_ref(name))
+        })
+        .collect();
+    if remaining.is_empty() {
+        return Ok(());
+    }
+    let published = runner.run_checked(
+        None,
+        None,
+        remote.protocol,
+        &remote.credential,
+        &["ls-remote", "--refs", "--", &remote.url],
+    )?;
+    for line in published.lines() {
+        remaining.remove(line);
+    }
+    if remaining.is_empty() {
+        return Ok(());
+    }
+    Err(GitError::Conflict(format!(
+        "archive these local refs before cleanup: {}",
+        remaining.into_iter().collect::<Vec<_>>().join(", ")
+    )))
 }
 
 /// Cleans up a closed task's worktree after confirming zero uncommitted changes and zero unpushed
@@ -571,6 +715,22 @@ pub fn cleanup_worktree(
         ));
     }
 
+    verify_cleanup_submodules(runner, &worktree_dir.join(admin_dir_name), worktree_dir)?;
+    let registrations = worktree_dir.join(admin_dir_name).join("worktrees");
+    if directory_has_entries(&registrations)? {
+        return Err(GitError::Conflict(
+            "remove registered secondary worktrees before cleanup".into(),
+        ));
+    }
+
+    verify_cleanup_refs(
+        runner,
+        &worktree_dir.join(admin_dir_name),
+        remote,
+        branch,
+        approved_head,
+    )?;
+
     let tag_name = if is_merged {
         format!("merged/{branch}")
     } else {
@@ -604,28 +764,30 @@ pub fn cleanup_worktree(
         )?;
     }
 
-    let wt_str = worktree_dir
-        .to_str()
-        .ok_or_else(|| GitError::InvalidInput("worktree path not UTF-8".into()))?;
-    runner.run_checked(
-        Some(cache_dir),
-        None,
-        AllowedProtocol::None,
-        &GitCredential::None,
-        &["worktree", "remove", "--", wt_str],
-    )?;
-    runner.run_checked(
+    fs::remove_dir_all(worktree_dir).map_err(|e| GitError::io(worktree_dir, e))?;
+    let cache_head_ref = format!("refs/heads/{branch}");
+    let existing_cache_head = runner.run(
         Some(cache_dir),
         None,
         AllowedProtocol::None,
         &GitCredential::None,
         &[
-            "update-ref",
-            "-d",
-            &format!("refs/heads/{branch}"),
-            &head_oid,
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            &format!("{cache_head_ref}^{{commit}}"),
         ],
     )?;
+    if existing_cache_head.status == 0 {
+        let existing_oid = existing_cache_head.stdout.trim();
+        runner.run_checked(
+            Some(cache_dir),
+            None,
+            AllowedProtocol::None,
+            &GitCredential::None,
+            &["update-ref", "-d", &cache_head_ref, existing_oid],
+        )?;
+    }
 
     Ok(CleanupOutcome {
         tag_name,
@@ -638,11 +800,12 @@ pub fn cleanup_worktree(
 /// deletion or cross-office handoff (`doc-35` Open Question #9).
 pub fn create_checkpoint_bundle(
     runner: &GitRunner,
-    cache_dir: &Path,
+    paths: (&Path, &Path),
     bundle_path: &Path,
     branch: &str,
     shared_group: bool,
 ) -> Result<(), GitError> {
+    let (cache_dir, worktree_dir) = paths;
     if !branch.starts_with("task/") {
         return Err(GitError::SecurityViolation(
             "checkpoint bundle only operates on `task/*` branches".into(),
@@ -650,6 +813,7 @@ pub fn create_checkpoint_bundle(
     }
     check_ref_format(runner, &format!("refs/heads/{branch}"))?;
     verify_cache_integrity(cache_dir, shared_group)?;
+    sanitize_worktree_links(cache_dir, ".git", worktree_dir)?;
     let out_str = bundle_path
         .to_str()
         .ok_or_else(|| GitError::InvalidInput("bundle path not UTF-8".into()))?;
@@ -661,8 +825,9 @@ pub fn create_checkpoint_bundle(
     if let Some(parent) = bundle_path.parent() {
         crate::create_git_dirs(parent, shared_group)?;
     }
+    let git_dir = worktree_dir.join(".git");
     runner.run_checked(
-        Some(cache_dir),
+        Some(&git_dir),
         None,
         AllowedProtocol::None,
         &GitCredential::None,
@@ -675,39 +840,26 @@ pub fn create_checkpoint_bundle(
 /// (`doc-35` §Sandbox and deny rules for the selected paths, `FC-103`).
 pub fn derive_sandbox_rules(
     cache_dir: &Path,
-    admin_dir_name: &str,
+    _admin_dir_name: &str,
     worktree_dir: &Path,
 ) -> SandboxRules {
-    let admin = cache_dir.join("worktrees").join(admin_dir_name);
-    let writable_roots = vec![
-        worktree_dir.to_path_buf(),
-        cache_dir.join("objects"),
-        cache_dir.join("refs/heads/task"),
-        cache_dir.join("logs/refs/heads/task"),
-        admin.clone(),
-    ];
-    let fixed_write_denies = vec![
-        worktree_dir.join(".git"),
-        cache_dir.join("config"),
-        cache_dir.join("config.worktree"),
-        cache_dir.join("hooks"),
-        cache_dir.join("info"),
-        cache_dir.join("objects/info"),
-        cache_dir.join("HEAD"),
-        cache_dir.join("packed-refs"),
-        cache_dir.join("description"),
-        cache_dir.join("FETCH_HEAD"),
-        cache_dir.join("shallow"),
-        cache_dir.join("refs/remotes"),
-        cache_dir.join("refs/tags"),
-        cache_dir.join("refs/office"),
-        cache_dir.join("refs/replace"),
-        admin.join("commondir"),
-        admin.join("gitdir"),
-        admin.join("config.worktree"),
-    ];
+    let git = worktree_dir.join(".git");
+    let mut fixed_write_denies = vec![cache_dir.to_path_buf()];
+    fixed_write_denies.extend(
+        [
+            "config",
+            "config.worktree",
+            "hooks",
+            "info",
+            "objects/info",
+            "refs/replace",
+            "commondir",
+            "shallow",
+        ]
+        .map(|name| git.join(name)),
+    );
     SandboxRules {
-        writable_roots,
+        writable_roots: vec![worktree_dir.to_path_buf()],
         fixed_write_denies,
         readable_cache: cache_dir.to_path_buf(),
     }

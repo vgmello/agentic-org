@@ -174,6 +174,7 @@ mod tests {
                     "restore_pending": false,
                     "initial_snapshot_required": false,
                     "pending_work_count": 0,
+                    "quarantined_work": [],
                     "pending_message_count": 0
                 })),
                 "inbox.list" => Ok(json!({

@@ -303,3 +303,26 @@ fn snapshot_drains_all_pages_to_its_fixed_boundary_even_when_pages_publish_nothi
     assert_eq!(tail.len(), 1);
     assert_eq!(tail[0].position.seq, snapshot.checkpoint.position.seq + 1);
 }
+
+#[test]
+fn work_outbox_distinguishes_permanent_capacity_from_backpressure() {
+    use super::WorkOutboxRoom;
+    use org_sync::work::{MAX_PENDING, MAX_PENDING_BYTES};
+    use std::sync::Arc;
+
+    let empty = WorkOutboxRoom { items: 0, bytes: 0 };
+    let full = WorkOutboxRoom {
+        items: MAX_PENDING,
+        bytes: 0,
+    };
+    let payload: Arc<[u8]> = Arc::from([1_u8]);
+    assert!(empty.admits(std::slice::from_ref(&payload)));
+    assert!(!full.admits(std::slice::from_ref(&payload)));
+    assert!(empty.admits(&vec![payload.clone(); MAX_PENDING]));
+    assert!(!empty.admits(&vec![payload; MAX_PENDING + 1]));
+
+    let chunk: Arc<[u8]> = Arc::from(vec![0; org_sync::organization::MAX_PAYLOAD_BYTES]);
+    let count = MAX_PENDING_BYTES / chunk.len();
+    assert!(empty.admits(&vec![chunk.clone(); count]));
+    assert!(!empty.admits(&vec![chunk; count + 1]));
+}

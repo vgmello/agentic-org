@@ -17,7 +17,8 @@ mod relay;
 mod txn;
 
 use core::current_unix_ms;
-pub use core::ReplicationCoreData;
+pub(crate) use core::trim_quarantined_work;
+pub use core::{ReplicationCoreData, MAX_QUARANTINED_WORK};
 pub(crate) use txn::{CoreMessageTxn, CoreOrgTxn};
 
 /// In-memory transactional [`ReplicationStore`] implementing `ENG-2`/`ENG-3` atomic rollback.
@@ -344,6 +345,18 @@ impl ReplicationStore for MemoryReplicationStore {
         let count = candidate.publish_hq_journal_events(codec, payloads, incarnation, ordinal)?;
         *guard = candidate;
         Ok(count)
+    }
+
+    fn quarantine_work_entry(
+        &self,
+        incarnation: &str,
+        ordinal: u64,
+        task_id: &str,
+        reason: &str,
+    ) -> Result<(), OfficeError> {
+        let mut guard = self.lock();
+        guard.quarantine_work_entry(incarnation, ordinal, task_id, reason);
+        Ok(())
     }
 
     fn publish_satellite_work_entries(

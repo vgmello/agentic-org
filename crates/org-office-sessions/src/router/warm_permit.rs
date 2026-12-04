@@ -40,12 +40,9 @@ pub(crate) fn compute_worktree_sandbox_digest(office: &Office, employee_id: &str
     let mut self_entries = Vec::new();
     let mut targeted_repos = std::collections::BTreeSet::new();
     for ws in git_state.workspaces.values() {
-        if ws.employee_id == employee_id && ws.state == "active" {
+        if ws.employee_id == employee_id && ws.state == "active" && ws.admin_dir_name == ".git" {
             targeted_repos.insert(ws.repository_id.as_str());
-            self_entries.push(format!(
-                "{}:{}:{}",
-                ws.repository_id, ws.admin_dir_name, ws.worktree_path
-            ));
+            self_entries.push(format!("{}:{}", ws.repository_id, ws.worktree_path));
         }
     }
     if targeted_repos.is_empty() {
@@ -64,12 +61,10 @@ pub(crate) fn compute_worktree_sandbox_digest(office: &Office, employee_id: &str
         &git_state,
         &repos_root,
     );
-    let peer_admins = collect_digest_peer_admins(&git_state, &targeted_repos, &repos_root);
     let material = format!(
-        "topo={topo_digest}|self={}|repos={}|peers={}",
+        "topo={topo_digest}|self={}|repos={}",
         self_entries.join(","),
         known_repos.join(","),
-        peer_admins.join(",")
     );
     hex_short_sha256(material.as_bytes())
 }
@@ -125,31 +120,6 @@ pub(super) fn collect_digest_repo_ids<'a>(
         }
     }
     ids.into_iter().collect()
-}
-
-pub(super) fn collect_digest_peer_admins(
-    git_state: &org_office::git::OfficeGitState,
-    targeted_repos: &std::collections::BTreeSet<&str>,
-    repos_root: &std::path::Path,
-) -> Vec<String> {
-    let mut peers = std::collections::BTreeSet::new();
-    for ws in git_state.workspaces.values() {
-        if targeted_repos.contains(ws.repository_id.as_str()) && !ws.admin_dir_name.is_empty() {
-            peers.insert(format!("{}:{}", ws.repository_id, ws.admin_dir_name));
-        }
-    }
-    for rid in targeted_repos {
-        let wt_dir = repos_root.join(format!("{rid}.git")).join("worktrees");
-        if let Ok(entries) = std::fs::read_dir(wt_dir) {
-            for name in entries
-                .flatten()
-                .filter_map(|e| e.file_name().into_string().ok())
-            {
-                peers.insert(format!("{rid}:{name}"));
-            }
-        }
-    }
-    peers.into_iter().collect()
 }
 
 pub(super) fn compute_route_digest(

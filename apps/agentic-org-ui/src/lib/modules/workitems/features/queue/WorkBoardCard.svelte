@@ -177,7 +177,7 @@
 					onclick: (e: MouseEvent) => onOpen(e, row)
 				})}
 				href={resolve(taskHref(row.ref) as '/')}
-				class="bcard-title text-sm/5 font-semibold hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+				class="bcard-title hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
 			>
 				{row.title}
 			</a>
@@ -197,14 +197,14 @@
 </Tooltip.Root>
 
 {#if row.status === 'blocked' && row.blockedReason}
-	<p class="text-xs/5 text-danger-text [overflow-wrap:anywhere]">
+	<p class="text-[0.8125rem]/5 text-danger-text [overflow-wrap:anywhere]">
 		Blocked: {row.blockedReason}
 	</p>
 {/if}
 
 {#if row.checklist.total > 0}
 	<div
-		class="bcard-progress flex items-center gap-2 text-xs/5"
+		class="bcard-progress flex items-center gap-2 text-[0.8125rem]/5"
 		data-complete={checklistPct === 100 ? '' : undefined}
 		data-testid="card-checklist"
 	>
@@ -260,7 +260,9 @@
 	</div>
 {/if}
 
-<div class="flex items-center justify-between gap-2 pt-0.5 text-xs/5 text-[var(--bd-muted)]">
+<div
+	class="flex items-center justify-between gap-2 pt-0.5 text-[0.8125rem]/5 text-[var(--bd-muted)]"
+>
 	<div class="flex min-w-0 items-center gap-1.5">
 		{#if row.assignee}
 			<Avatar name={row.assignee.name} size="sm" />
@@ -283,18 +285,21 @@
 		align-items: center;
 		gap: 4px;
 		min-height: 22px;
-		padding: 0 7px;
+		padding: 0 8px;
 		border-radius: 6px;
 		background: var(--bd-chip);
 		color: var(--bd-body);
-		font-size: 0.72rem;
+		font-size: var(--fs-xs);
+		font-weight: 500;
+		line-height: 1.2;
 	}
 	.bcard-chip[data-tone='bad'] {
 		background: var(--tone-bad-bg);
 		color: var(--tone-bad-ink);
 	}
 	.bcard-ref {
-		font-size: 0.72rem;
+		font-size: var(--fs-xs);
+		font-variant-numeric: tabular-nums;
 		color: var(--bd-muted);
 	}
 	.bcard-menu-btn {
@@ -311,6 +316,9 @@
 		line-clamp: 3;
 		overflow: hidden;
 		overflow-wrap: anywhere;
+		font-size: var(--item-title-size);
+		font-weight: 600;
+		line-height: 1.35;
 		color: var(--bd-ink);
 	}
 	.bcard-progress {
