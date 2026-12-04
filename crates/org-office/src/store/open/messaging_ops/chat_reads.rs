@@ -260,3 +260,15 @@ impl ReadOp for ConversationByIdRead {
         Ok(autos.into_iter().find(|c| c.id == self.conversation_id))
     }
 }
+
+pub struct DueDefaultsRead {
+    pub office_id: Id,
+    pub now_utc: String,
+}
+
+impl ReadOp for DueDefaultsRead {
+    type Out = Vec<String>;
+    fn read<S: TasksRead>(self, snapshot: &S) -> Result<Self::Out, StoreError> {
+        Ok(snapshot.due_default_ask_ids(&self.office_id, &self.now_utc)?)
+    }
+}
