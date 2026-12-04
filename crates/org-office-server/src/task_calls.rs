@@ -195,7 +195,34 @@ impl TaskService {
                     p.assignee_id = if reference.eq_ignore_ascii_case("me") {
                         Some(member.to_owned())
                     } else {
-                        self.office.resolve_member_id(reference)?
+                        if reference.eq_ignore_ascii_case(org_proto::org::OFFICE_HANDLE) {
+                            return Ok(Err(ApiError::new(
+                                ErrorCode::InvalidRequest,
+                                "the office is not a member",
+                            )));
+                        }
+                        if reference.len() > org_proto::msg::MAX_HANDLE_BYTES {
+                            return Ok(Err(ApiError::new(
+                                ErrorCode::TooLarge,
+                                "that name is too long",
+                            )));
+                        }
+                        let snapshot = self.office.org_snapshot()?;
+                        match org_office::directory::resolve_member(&snapshot, reference) {
+                            Ok(found) => found
+                                .filter(|m| {
+                                    !m.agent.as_ref().is_some_and(|a| {
+                                        a.status == org_proto::org::AgentStatus::Offboarded
+                                    })
+                                })
+                                .map(|m| m.id.clone()),
+                            Err(_) => {
+                                return Ok(Err(ApiError::new(
+                                    ErrorCode::StorageError,
+                                    "two members share that handle",
+                                )))
+                            }
+                        }
                     };
                     if p.assignee_id.is_none() {
                         return Ok(Err(ApiError::new(ErrorCode::NotFound, "no such member")));

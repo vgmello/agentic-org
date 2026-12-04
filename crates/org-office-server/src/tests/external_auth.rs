@@ -706,6 +706,27 @@ fn task_list_assignee_filters_use_the_grant_bound_member_without_identity_rpc() 
 
     let w = world();
     let team = w.office.org_snapshot().unwrap().teams[0].id.clone();
+    let add_person = |name: &str, handle: &str| {
+        w.office
+            .submit_org(
+                &w.owner,
+                org_office::rules::OrgCommand::MemberAddPerson(
+                    org_proto::org::MemberAddPersonParams {
+                        command_id: w.office.mint_id().to_string(),
+                        name: name.into(),
+                        handle: Some(handle.into()),
+                        home_team_id: Some(team.clone()),
+                        contact: None,
+                    },
+                ),
+            )
+            .unwrap()
+            .unwrap()
+            .id
+            .unwrap()
+    };
+    let display_collision = add_person("lookup-target", "display-person");
+    let handle_match = add_person("Distinct display name", "lookup-target");
     let mut transport = GrantTransport::new(&w, &w.owner);
     let cli = |transport: &mut GrantTransport<'_>, program: &str, args: &[&str]| {
         let args = args.iter().map(|arg| (*arg).to_owned()).collect::<Vec<_>>();
@@ -714,7 +735,13 @@ fn task_list_assignee_filters_use_the_grant_bound_member_without_identity_rpc() 
         let envelope: Value = serde_json::from_str(&out.stdout).unwrap();
         (out.exit_code, envelope)
     };
-    for (id, title) in [(&w.owner, "Owner task"), (&w.ada, "Ada task")] {
+    for (id, title) in [
+        (&w.owner, "Owner task"),
+        (&w.ada, "Ada task"),
+        (&w.ben, "Ben task"),
+        (&display_collision, "Display collision task"),
+        (&handle_match, "Handle match task"),
+    ] {
         let (code, env) = cli(
             &mut transport,
             "agentic-org",
@@ -733,8 +760,11 @@ fn task_list_assignee_filters_use_the_grant_bound_member_without_identity_rpc() 
     }
     for (reference, id, title) in [
         ("me", &w.owner, "Owner task"),
+        ("owner", &w.owner, "Owner task"),
         ("@ada", &w.ada, "Ada task"),
         ("ada", &w.ada, "Ada task"),
+        (w.ada.as_str(), &w.ada, "Ada task"),
+        ("lookup-target", &handle_match, "Handle match task"),
     ] {
         let (code, expected) = cli(
             &mut transport,
@@ -754,6 +784,85 @@ fn task_list_assignee_filters_use_the_grant_bound_member_without_identity_rpc() 
         assert_eq!(actual["meta"]["total"], 1);
         assert_eq!(actual["data"][0]["title"], title);
     }
+    let (code, filtered) = cli(
+        &mut transport,
+        "agentic-org",
+        &["task", "list", "--assignee", "@ada", "--query", "task"],
+    );
+    assert_eq!(code, 0, "{filtered}");
+    assert_eq!(filtered["meta"]["total"], 1);
+    assert_eq!(filtered["data"][0]["title"], "Ada task");
+    for (reference, error) in [
+        ("office", "invalid_request"),
+        ("Distinct display name", "not_found"),
+    ] {
+        let (code, env) = cli(
+            &mut transport,
+            "agentic-org",
+            &["task", "list", "--assignee", reference],
+        );
+        assert_eq!(code, 1, "{env}");
+        assert_eq!(env["error"]["code"], error);
+    }
+
+    let (_, _, external_token) = signed_in(&w, "@ada");
+    let managed = w
+        .node
+        .sessions
+        .bindings()
+        .issue(
+            &w.ben,
+            "run-ben",
+            "sess-ben",
+            std::process::id() as libc::pid_t,
+            None,
+        )
+        .unwrap();
+    for (id, token, title) in [
+        (&w.ada, external_token.as_str(), "Ada task"),
+        (&w.ben, managed.expose_token(), "Ben task"),
+    ] {
+        let (code, env) = agent_os(
+            &w,
+            token_binding(&w, id, token),
+            &["task", "list", "--assignee", "me"],
+        );
+        assert_eq!(code, 0, "{env}");
+        assert_eq!(env["meta"]["total"], 1);
+        assert_eq!(env["data"][0]["title"], title);
+    }
+    w.node.sessions.bindings().revoke(&w.ben, None);
+    let ada_version = w
+        .office
+        .org_snapshot()
+        .unwrap()
+        .members
+        .into_iter()
+        .find(|m| m.id == w.ada)
+        .unwrap()
+        .version;
+    ok_value(grant_call::<AgentOffboard>(
+        &w,
+        &AgentOffboardParams {
+            command_id: w.office.mint_id().to_string(),
+            member_id: w.ada.clone(),
+            expected_version: ada_version,
+        },
+    ));
+    let (code, env) = cli(
+        &mut transport,
+        "agentic-org",
+        &["task", "list", "--assignee", "@ada"],
+    );
+    assert_eq!(code, 1, "{env}");
+    assert_eq!(env["error"]["code"], "not_found");
+    let (code, env) = cli(
+        &mut transport,
+        "agentic-org",
+        &["task", "list", "--assignee-id", &w.ada],
+    );
+    assert_eq!(code, 0, "{env}");
+
     for args in [
         &["task", "list", "--assignee", "me", "--unassigned"][..],
         &["task", "list", "--assignee", "me", "--assignee-id", &w.ada],
