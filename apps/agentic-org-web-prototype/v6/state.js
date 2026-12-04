@@ -1,5 +1,5 @@
 /* ---------------------------------------------------------------- state */
-const S = { theme: "ocean", fontStyle: "inter", homeState: "filled", inboxKind: "all", inboxProj: "all", inboxTeam: "all", inboxQuery: "", inboxUrgent: false, inboxOrder: "priority", replying: null, replyMode: null, workLayout: "list", workBoardStages: "unified", workBoardAllDone: false, focusAfter: null,
+const S = { theme: "ocean", fontStyle: "lato", homeState: "filled", inboxKind: "all", inboxProj: "all", inboxTeam: "all", inboxQuery: "", inboxUrgent: false, inboxOrder: "priority", replying: null, replyMode: null, workLayout: "list", workBoardStages: "unified", workBoardAllDone: false, focusAfter: null,
   scopedWorkView: "all", scopedWorkLayout: "list", scopedWorkStatus: "all", scopedWorkProject: "all", scopedWorkTeam: "all", scopedWorkGroup: "status", scopedWorkSubgroup: "none", scopedWorkSort: "default", scopedWorkOrder: "asc",
   actView: "assembly", actProject: "all", actFilter: "all", actPanel: null,
   projectActView: "assembly", projectActFilter: "all", openRuns: {}, people: "all", thread: null, showArchived: false, answered: {}, lastRoute: null, consoleAgent: "ada",
@@ -82,8 +82,10 @@ function saveNavGroups() {
   const payload = Object.fromEntries(PERSISTED_NAV_GROUPS.filter((k) => typeof S.v4Open[k] === "boolean").map((k) => [k, S.v4Open[k]]));
   try { localStorage.setItem(NAV_GROUPS_STORE, JSON.stringify(payload)); } catch (e) {}
 }
-const FONT_STORE = "agentic-org.v6.fontStyle.v5";
+const FONT_STORE = "agentic-org.v6.fontStyle.v6";
 const FONT_OPTIONS = [
+  ["lato", "Lato (Slack)"],
+  ["source-sans", "Source Sans 3"],
   ["inter", "Inter"],
   ["manrope", "Manrope"],
 ];
@@ -98,7 +100,7 @@ if (VALID_FONTS.has(urlFont)) {
   } catch (e) {}
 }
 function applyFontStyle(remember = false) {
-  const f = VALID_FONTS.has(S.fontStyle) ? S.fontStyle : "inter";
+  const f = VALID_FONTS.has(S.fontStyle) ? S.fontStyle : "lato";
   S.fontStyle = f;
   document.documentElement.dataset.font = f;
   if (!remember) return;

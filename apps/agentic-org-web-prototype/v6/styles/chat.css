@@ -80,17 +80,17 @@
 /* Independent Chat Light Mode canvas (works regardless of Ocean, Graphite, Classic, Report Night, or Cozy app theme) */
 #main .chat[data-chat-surface="light"] > :is(.chhead, .chmain, .thread) {
   color-scheme: light;
-  --white: #0B101B;
-  --gray-300: #2C3646;
-  --gray-400: #526074;
-  --gray-500: #64748B;
+  --white: #1D1C1D;
+  --gray-300: #1D1C1D;
+  --gray-400: #616061;
+  --gray-500: #616061;
   --gray-700: #CBD5E1;
   --gray-800: #F4F6F9;
   --gray-900: #FFFFFF;
   --gray-950: #F8FAFC;
   --line: #E6EBF2;
   --line2: #D4DCE8;
-  --hover: rgba(15, 23, 42, 0.05);
+  --hover: rgba(29, 28, 29, 0.045);
   --card-surface: #FFFFFF;
   --chat-sticky-bg: #FFFFFF;
   --toolbar-divider-color: #D4DCE8;
@@ -117,7 +117,7 @@
   --tone-bad-ring: rgba(220, 38, 38, 0.28);
   background: #FFFFFF !important;
   background-image: none !important;
-  color: #0B101B;
+  color: #1D1C1D;
 }
 #main .chat[data-chat-surface="light"] > .chhead {
   border-bottom: 1px solid #E6EBF2;
@@ -335,12 +335,13 @@
 /* The message (its hover band and its tools) ends where the text column ends, so the tools sit by the words. */
 .chat .chmain .msgs > .msg { max-width: calc(72ch + 60px); }
 .chat .msg .hd { gap: 4px 8px; min-height: 24px; }
+.chat .msg .hd b { font-size: var(--fs-md); font-weight: 700; }
 .msg .hd :is(.msg-kind, .msg-time), .msg-status, .msg-gutter .msg-time { font-size: var(--fs-xs); color: color-mix(in srgb, var(--gray-400) 72%, var(--gray-300)); }
 .msg .hd .msg-kind::after { content: "·"; margin-inline-start: 8px; color: var(--gray-400); }
 .msg .hd .msg-kind:last-child::after { content: none; }
 .chat .msg-status { font-style: normal; color: var(--gray-400); }
 .chat .msg.is-pending .tx { color: var(--gray-400); }
-.chat .msg .tx { color: var(--gray-300); line-height: 1.55; }
+.chat .msg .tx { color: var(--gray-300); font-size: var(--fs-md); line-height: 1.47; }
 /* Links carry a full-strength underline in every theme so they never read as prose. */
 .chat .chat-ref { white-space: nowrap; color: var(--tone-accent-ink); font-weight: 500; text-decoration: underline; text-decoration-color: currentColor; text-decoration-thickness: 1px; text-underline-offset: 3px; }
 .chat .chat-ref:hover { text-decoration-thickness: 2px; }
