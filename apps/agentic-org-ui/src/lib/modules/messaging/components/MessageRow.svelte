@@ -260,7 +260,7 @@
 				{:else if !card && message.attachments?.length}
 					<ul class="mt-2 flex flex-wrap gap-2.5" aria-label="Attachments">
 						{#each message.attachments as a, i (message.attachment_meta?.[i]?.id ?? `${a}-${i}`)}<li
-								class="flex min-h-28 w-full max-w-[13.5rem] flex-col justify-between gap-3 rounded-xl border border-line bg-surface-raised p-3.5 text-fg-body sm:w-52"
+								class="flex min-h-28 w-full max-w-[min(13.5rem,100%)] flex-col justify-between gap-3 rounded-xl border border-line bg-surface-raised p-3.5 text-fg-body sm:w-[min(13rem,100%)]"
 							>
 								<span
 									class="inline-flex size-11 shrink-0 items-center justify-center rounded-lg bg-surface-overlay text-fg-secondary ring-1 ring-inset ring-line-subtle"

@@ -93,15 +93,17 @@
 <li
 	class={compact
 		? 'flex max-w-full flex-col gap-1'
-		: 'flex w-full max-w-[13.5rem] flex-col gap-1 sm:w-52'}
+		: 'flex w-full max-w-[min(13.5rem,100%)] flex-col gap-1 sm:w-[min(13rem,100%)]'}
 	data-testid="document-attachment-chip"
 	data-attachment-id={attachment.id}
 >
 	{#if compact}
 		<button
 			type="button"
-			class="group flex min-h-14 w-full max-w-full cursor-pointer items-center gap-3 rounded-lg border border-line bg-surface-raised px-3 py-2 text-left transition-colors hover:border-line-strong hover:bg-surface-overlay focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-focus disabled:cursor-not-allowed disabled:opacity-50 motion-reduce:transition-none sm:max-w-80 sm:min-w-60"
-			disabled={downloading || !orgId}
+			class="group flex min-h-14 w-full max-w-full cursor-pointer items-center gap-3 rounded-lg border border-line bg-surface-raised px-3 py-2 text-left transition-colors hover:border-line-strong hover:bg-surface-overlay focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-focus disabled:cursor-not-allowed disabled:opacity-50 aria-disabled:cursor-wait aria-disabled:opacity-70 motion-reduce:transition-none sm:max-w-[min(20rem,100%)] sm:min-w-[min(15rem,100%)]"
+			disabled={!orgId}
+			aria-disabled={downloading || undefined}
+			aria-busy={downloading || undefined}
 			onclick={() => void handleDownload()}
 			data-testid="download-attachment"
 		>
@@ -144,8 +146,10 @@
 	{:else}
 		<button
 			type="button"
-			class="group flex min-h-32 w-full flex-1 cursor-pointer flex-col justify-between gap-3 rounded-xl border border-line bg-surface-raised p-3.5 text-left shadow-xs transition-colors hover:border-line-strong hover:bg-surface-overlay focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-focus disabled:cursor-not-allowed disabled:opacity-50 motion-reduce:transition-none"
-			disabled={downloading || !orgId}
+			class="group flex min-h-32 w-full flex-1 cursor-pointer flex-col justify-between gap-3 rounded-xl border border-line bg-surface-raised p-3.5 text-left shadow-xs transition-colors hover:border-line-strong hover:bg-surface-overlay focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-focus disabled:cursor-not-allowed disabled:opacity-50 aria-disabled:cursor-wait aria-disabled:opacity-70 motion-reduce:transition-none"
+			disabled={!orgId}
+			aria-disabled={downloading || undefined}
+			aria-busy={downloading || undefined}
 			onclick={() => void handleDownload()}
 			data-testid="download-attachment"
 		>
