@@ -4,21 +4,21 @@
       "command": "sh",
       "args": [
         "-c",
-        "exec mcp-language-server --workspace \"$(git rev-parse --show-toplevel)\" --lsp rust-analyzer"
+        "root=\"$(git rev-parse --show-toplevel)\" && exec node \"$root/scripts/lsp-mcp-bridge.mjs\" --workspace \"$root\" --lsp rust-analyzer"
       ]
     },
     "typescript_lsp": {
       "command": "sh",
       "args": [
         "-c",
-        "exec mcp-language-server --workspace \"$(git rev-parse --show-toplevel)/apps/agentic-org-ui\" --lsp typescript-language-server -- --stdio"
+        "root=\"$(git rev-parse --show-toplevel)\" && exec node \"$root/scripts/lsp-mcp-bridge.mjs\" --workspace \"$root/apps/agentic-org-ui\" --lsp typescript-language-server -- --stdio"
       ]
     },
     "svelte_lsp": {
       "command": "sh",
       "args": [
         "-c",
-        "exec mcp-language-server --workspace \"$(git rev-parse --show-toplevel)/apps/agentic-org-ui\" --lsp svelteserver -- --stdio"
+        "root=\"$(git rev-parse --show-toplevel)\" && exec node \"$root/scripts/lsp-mcp-bridge.mjs\" --workspace \"$root/apps/agentic-org-ui\" --lsp svelteserver -- --stdio"
       ]
     },
     "svelte": {
