@@ -272,6 +272,15 @@ fn bare_cache_worktree_commit_push_hostile_config_hooks_and_cleanup() {
     git_raw(&wt_dir, &["add", "feature.rs", ".gitignore"]);
     use std::os::unix::fs::PermissionsExt;
     fs::set_permissions(&cache_dir, fs::Permissions::from_mode(0o500)).unwrap();
+    git_raw(
+        &wt_dir,
+        &[
+            "update-index",
+            "--add",
+            "--cacheinfo",
+            &format!("160000,{base_sha},nested"),
+        ],
+    );
     git_raw(&wt_dir, &["commit", "-m", "Implement fix"]);
     git_raw(&wt_dir, &["tag", "workspace-only"]);
     git_raw(&wt_dir, &["pack-refs", "--all"]);
@@ -450,6 +459,30 @@ fn bare_cache_worktree_commit_push_hostile_config_hooks_and_cleanup() {
         "secondary edit"
     );
     git_raw(&wt_dir, &["worktree", "remove", path]);
+    let nested = wt_dir.join("nested");
+    git_raw(&wt_dir, &["clone", remote_dir.to_str().unwrap(), "nested"]);
+    fs::write(nested.join("README.md"), "unfinished nested edit").unwrap();
+    let err = cleanup_worktree(
+        &runner,
+        &cache_dir,
+        &wt_dir,
+        &created.admin_dir_name,
+        &remote,
+        &created.branch,
+        "main",
+        &head_sha,
+        false,
+    )
+    .unwrap_err();
+    assert!(
+        matches!(err, GitError::Conflict(message) if message.contains("populated submodule nested"))
+    );
+    assert_eq!(
+        fs::read_to_string(nested.join("README.md")).unwrap(),
+        "unfinished nested edit"
+    );
+    fs::rename(&nested, tmp.path().join("saved-submodule")).unwrap();
+    fs::create_dir(&nested).unwrap();
     // An agent's Cargo build output inside its worktree is ignored, so it neither blocks the
     // cleanup nor outlives it: tearing the worktree down reclaims its `target/` too.
     let build = wt_dir.join("target/debug/deps");

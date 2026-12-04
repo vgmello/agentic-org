@@ -553,6 +553,55 @@ fn verify_cleanup_head_and_status(
     Ok((head_oid, is_merged, on_remote))
 }
 
+fn directory_has_entries(path: &Path) -> Result<bool, GitError> {
+    match fs::read_dir(path) {
+        Ok(mut entries) => entries
+            .next()
+            .transpose()
+            .map(|entry| entry.is_some())
+            .map_err(|e| GitError::io(path, e)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(GitError::io(path, e)),
+    }
+}
+
+/// Inspect gitlink directories from the parent index without entering nested repositories.
+fn verify_cleanup_submodules(
+    runner: &GitRunner,
+    git_dir: &Path,
+    worktree: &Path,
+) -> Result<(), GitError> {
+    let entries = runner.run_checked(
+        Some(git_dir),
+        Some(worktree),
+        AllowedProtocol::None,
+        &GitCredential::None,
+        &["ls-files", "-z", "--format=%(objectmode) %(path)"],
+    )?;
+    for name in entries
+        .split('\0')
+        .filter_map(|entry| entry.strip_prefix("160000 "))
+    {
+        // The text runner replaces invalid UTF-8. Never inspect a guessed path before deletion.
+        if name.contains(char::REPLACEMENT_CHARACTER) {
+            return Err(GitError::Conflict(
+                "cannot verify submodule path before cleanup".into(),
+            ));
+        }
+        if directory_has_entries(&worktree.join(name))? {
+            return Err(GitError::Conflict(format!(
+                "preserve populated submodule {name} before cleanup"
+            )));
+        }
+    }
+    if directory_has_entries(&git_dir.join("modules"))? {
+        return Err(GitError::Conflict(
+            "preserve local submodule repositories before cleanup".into(),
+        ));
+    }
+    Ok(())
+}
+
 /// Keep the clone when removing it would discard an unpublished local ref.
 fn verify_cleanup_refs(
     runner: &GitRunner,
@@ -646,23 +695,14 @@ pub fn cleanup_worktree(
         ));
     }
 
+    verify_cleanup_submodules(runner, &worktree_dir.join(admin_dir_name), worktree_dir)?;
     let registrations = worktree_dir.join(admin_dir_name).join("worktrees");
-    match fs::read_dir(&registrations) {
-        Ok(mut entries) => {
-            if entries
-                .next()
-                .transpose()
-                .map_err(|e| GitError::io(&registrations, e))?
-                .is_some()
-            {
-                return Err(GitError::Conflict(
-                    "remove registered secondary worktrees before cleanup".into(),
-                ));
-            }
-        }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(e) => return Err(GitError::io(&registrations, e)),
+    if directory_has_entries(&registrations)? {
+        return Err(GitError::Conflict(
+            "remove registered secondary worktrees before cleanup".into(),
+        ));
     }
+
     verify_cleanup_refs(
         runner,
         &worktree_dir.join(admin_dir_name),
