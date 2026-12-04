@@ -68,7 +68,7 @@ fn bubblewrap_command() -> Command {
         "PATH",
         "/usr/local/bin:/usr/bin:/bin",
     ]);
-    for dir in ["/usr", "/lib", "/lib64", "/bin"] {
+    for &dir in super::LINUX_MCP_ROOTS {
         if Path::new(dir).exists() {
             child.args(["--ro-bind", dir, dir]);
         }
@@ -83,7 +83,11 @@ fn seatbelt_command(tree: &Path) -> Command {
     command
         .env_clear()
         .env("PATH", "/usr/local/bin:/usr/bin:/bin");
-    let mut profile = String::from("(version 1)(deny default)(allow process-fork)(allow process-exec)(allow sysctl-read)(allow file-read* (subpath \"/usr\") (subpath \"/bin\") (subpath \"/System/Library\") (literal \"/dev/null\") (literal \"/dev/urandom\"))");
+    let mut profile = String::from("(version 1)(deny default)(allow process-fork)(allow process-exec)(allow sysctl-read)(allow file-read* (literal \"/dev/null\") (literal \"/dev/urandom\"))");
+    for root in super::MACOS_MCP_ROOTS {
+        use std::fmt::Write;
+        write!(profile, "(allow file-read* (subpath \"{root}\"))").expect("write to string");
+    }
     if !tree.as_os_str().is_empty() {
         let mut parameter = std::ffi::OsString::from("TREE=");
         parameter.push(tree);

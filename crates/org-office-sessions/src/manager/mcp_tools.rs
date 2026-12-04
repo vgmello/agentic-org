@@ -180,6 +180,11 @@ fn resolve_argument(
                 if is_shell(&canonical) {
                     return Err(invalid("MCP arguments cannot select a shell"));
                 }
+                let target = canonical
+                    .to_str()
+                    .ok_or_else(|| invalid("invalid MCP host path"))?;
+                let prefix = &arg[..arg.len() - value.len()];
+                return Ok(format!("{prefix}{target}"));
             } else if value.contains('/')
                 || value.starts_with('.')
                 || (!value.is_empty() && cwd.join(value).exists())
@@ -202,6 +207,16 @@ fn trusted_host_path(path: &Path, forbidden: &[&Path]) -> Result<PathBuf, ApiErr
         return Err(err());
     }
     let canonical = path.canonicalize().map_err(|_| err())?;
+    let visible = |p: &Path| {
+        org_platform::confinement::mcp_tool_roots()
+            .iter()
+            .any(|root| p.starts_with(root))
+    };
+    if !visible(path) || !visible(&canonical) {
+        return Err(invalid(
+            "MCP host path is outside the platform tool directories",
+        ));
+    }
     if forbidden
         .iter()
         .any(|dir| path.starts_with(dir) || canonical.starts_with(dir))
@@ -256,6 +271,13 @@ mod tests {
         assert!(resolve(&tool, None, &[&root]).unwrap().is_none());
 
         std::fs::copy(host, root.join("binary")).unwrap();
+        let outside = root.join("binary");
+        let outside_command = StdioToolConfig {
+            command: outside.to_str().unwrap().into(),
+            ..tool.clone()
+        };
+        assert!(resolve(&outside_command, Some(&root), &[]).is_err());
+        assert!(resolve_argument(outside.to_str().unwrap(), &root, &root, &[]).is_err());
         let shell = Path::new("/bin/sh").canonicalize().unwrap();
         for path in [Path::new("relative"), &shell, &root.join("binary")] {
             let config = StdioToolConfig {
