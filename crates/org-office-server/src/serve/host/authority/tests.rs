@@ -537,3 +537,49 @@ fn github_app_and_repo_methods_require_owner_and_webhook_principal_is_strictly_s
         );
     }
 }
+
+#[test]
+fn provider_cli_runtimes_list_allows_active_person_and_satellite_operator_only() {
+    let method = org_proto::runtimes::ProviderCliRuntimesList::METHOD;
+    assert!(!requires_owner(method));
+    assert!(is_satellite_operator_method(method));
+
+    let mut req = request(claims());
+    req.method = method.into();
+    assert_eq!(
+        authorize(
+            &req,
+            "channel",
+            &office(),
+            &PersonOnly(Some("alice".into()))
+        ),
+        Ok("alice".into())
+    );
+    assert_eq!(
+        authorize(&req, "channel", &office(), &PersonOnly(None)),
+        Err(ErrorCode::NotAuthorized)
+    );
+
+    let satellite: OfficeInfo = serde_json::from_value(serde_json::json!({
+        "id": "office",
+        "organization_id": "org",
+        "name": "Berlin",
+        "role": "satellite",
+        "host": "test",
+        "status": "active"
+    }))
+    .unwrap();
+    let mut sat_claims = claims();
+    sat_claims.member = "office".into();
+    let mut sat_req = request(sat_claims);
+    sat_req.method = method.into();
+    assert_eq!(
+        authorize(&sat_req, "channel", &satellite, &PersonOnly(None)),
+        Ok("office".into())
+    );
+    // Unlinked satellite-shaped grant must NOT be admitted on HQ.
+    assert_eq!(
+        authorize(&sat_req, "channel", &office(), &PersonOnly(None)),
+        Err(ErrorCode::NotAuthorized)
+    );
+}
