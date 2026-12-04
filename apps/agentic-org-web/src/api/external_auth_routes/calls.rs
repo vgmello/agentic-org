@@ -5,17 +5,14 @@
 //! `NotAuthorized` retry), so a wrong approval code never spends two attempts and a revoked
 //! session fails with `401` before reaching the office.
 
-use hyper::header::{HeaderValue, RETRY_AFTER};
-use hyper::StatusCode;
 use org_proto::external_auth::{
     ExternalHistoryEntry, ExternalSessionView, MemberExternalApprove, MemberExternalApproveParams,
     MemberExternalPending, MemberExternalPendingParams, MemberExternalPendingResult,
     MemberExternalRenew, MemberExternalRevoke, MemberExternalSessions,
     MemberExternalSessionsParams, PendingExternalAuthView,
 };
-use org_proto::web::{ReadResponse, WebError, WebErrorCode};
+use org_proto::web::WebErrorCode;
 use serde::Serialize;
-use serde_json::Value;
 
 use super::super::hq_context::{resolve_hq_office, revalidate_and_resolve_hq};
 use super::super::{failure, result, unavailable, CallerAuth, SessionApi};
@@ -245,36 +242,13 @@ fn generic_message(code: &WebErrorCode) -> &'static str {
 }
 
 fn map_office_failure(error: OfficeFailure, redact_code: Option<&ApprovalCode>) -> ApiReply {
-    let err = match error {
-        OfficeFailure::BeforeDispatch(e) => return failure(e),
-        OfficeFailure::Transport => return unavailable(),
-        OfficeFailure::Refused(err) => err,
-    };
-    let retry_after = err.retry_after_ms;
-    let mut web = WebError::from(err);
-    let status = match web.code {
-        WebErrorCode::InvalidRequest | WebErrorCode::InvalidName => StatusCode::BAD_REQUEST,
-        WebErrorCode::NotAuthorized | WebErrorCode::OwnerProtected => StatusCode::FORBIDDEN,
-        WebErrorCode::NotFound => StatusCode::NOT_FOUND,
-        WebErrorCode::Conflict | WebErrorCode::AlreadyExists | WebErrorCode::OperationReused => {
-            StatusCode::CONFLICT
-        }
-        WebErrorCode::Expired => StatusCode::GONE,
-        WebErrorCode::TooLarge => StatusCode::PAYLOAD_TOO_LARGE,
-        WebErrorCode::RateLimited => StatusCode::TOO_MANY_REQUESTS,
-        _ => return unavailable(),
-    };
-    if redact_code.is_some_and(|code| message_leaks_code(&web.message, code)) {
-        web.message = generic_message(&web.code).to_owned();
-    }
-    let reply = ApiReply::json(
-        status,
-        serde_json::to_value(ReadResponse::<Value>::Error(web)).expect("gateway error serializes"),
-    );
-    match retry_after {
-        Some(ms) if status == StatusCode::TOO_MANY_REQUESTS => {
-            reply.with_header(RETRY_AFTER, HeaderValue::from(ms.div_ceil(1000).max(1)))
-        }
-        _ => reply,
-    }
+    super::super::office_error::map_office_failure_with_redaction(
+        error,
+        super::super::office_error::OfficeErrorOptions::default(),
+        |web| {
+            if redact_code.is_some_and(|code| message_leaks_code(&web.message, code)) {
+                web.message = generic_message(&web.code).to_owned();
+            }
+        },
+    )
 }
