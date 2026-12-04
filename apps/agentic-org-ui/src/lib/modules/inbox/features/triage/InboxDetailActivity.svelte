@@ -250,7 +250,6 @@
 		min-height: 42px;
 		padding-block: 8px;
 		color: var(--exec-body);
-		font-size: 0.875rem;
 		overflow-wrap: anywhere;
 	}
 	.triage-activity-log li:not(:last-child)::after {
@@ -288,7 +287,7 @@
 	.triage-event-time {
 		margin-inline-start: 8px;
 		color: var(--exec-muted);
-		font-size: 0.75rem;
+		font-size: var(--fs-xs);
 		font-variant-numeric: tabular-nums;
 	}
 	.triage-comment-text {

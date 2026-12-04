@@ -33,7 +33,7 @@
 		{#snippet action()}
 			<a
 				href={resolve('/projects')}
-				class="inline-flex items-center gap-0.5 text-xs font-semibold text-[var(--exec-accent-ink)] hover:underline"
+				class="inline-flex items-center gap-0.5 text-[0.8125rem] font-medium text-[var(--exec-accent-ink)] hover:underline"
 			>
 				<span>All projects</span>
 				<ChevronRight class="size-3.5" aria-hidden="true" />
@@ -53,15 +53,19 @@
 					<div class="proj-id flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2 gap-y-0.5">
 						<a
 							href={resolve(proj.workHref as '/projects')}
-							class="min-w-0 truncate text-[15px] font-semibold text-[var(--exec-ink)] hover:underline"
+							class="hb-card-name min-w-0 truncate text-[var(--exec-ink)] hover:underline"
 						>
 							{proj.name}
 						</a>
 						{#if showRelTag}
-							<span class="key-tag shrink-0 font-mono text-xs">{proj.key}</span>
+							<span class="key-tag hb-rel-tag shrink-0 font-mono text-xs font-semibold">
+								{proj.key}
+							</span>
 						{/if}
 						{#if showLead}
-							<span class="proj-leadline text-xs whitespace-nowrap text-[var(--exec-muted)]">
+							<span
+								class="proj-leadline text-[0.8125rem] font-normal whitespace-nowrap text-[var(--exec-muted)]"
+							>
 								Lead
 								{#if proj.leadId}
 									<a
@@ -96,7 +100,7 @@
 
 				<a href={resolve(proj.workHref as '/projects')} class="flex flex-col gap-1.5">
 					<div
-						class="flex items-baseline justify-between gap-2 text-xs text-[var(--exec-muted)] tabular-nums"
+						class="flex items-baseline justify-between gap-2 text-[0.8125rem] text-[var(--exec-muted)] tabular-nums"
 					>
 						<span class="min-w-0 truncate">
 							{proj.doneCount} of {proj.totalCount} done{proj.dueLabel
@@ -108,7 +112,9 @@
 								</span>
 							{/if}
 						</span>
-						<strong class="shrink-0 text-sm text-[var(--exec-ink)]">{proj.pct}%</strong>
+						<strong class="shrink-0 text-sm font-semibold text-[var(--exec-ink)]"
+							>{proj.pct}%</strong
+						>
 					</div>
 					<div class="bar-track bg-bar-track" aria-hidden="true">
 						<span class="bar-{proj.healthTone}" style:width="{proj.pct}%"></span>
@@ -116,16 +122,18 @@
 				</a>
 
 				{#if proj.isClear}
-					<div class="blocker-box tone-ok flex min-h-[60px] items-center gap-2 px-3 py-2 text-xs">
+					<div
+						class="blocker-box tone-ok flex min-h-[60px] items-center gap-2 px-3 py-2 text-[0.8125rem] leading-[1.4]"
+					>
 						<CheckCircle2 class="size-3.5 shrink-0 text-[var(--exec-ok)]" aria-hidden="true" />
-						<span class="min-w-0 flex-1 leading-snug text-[var(--exec-muted)]">
+						<span class="min-w-0 flex-1 text-[var(--exec-muted)]">
 							{proj.clearNote}
 						</span>
 					</div>
 				{:else}
 					<div
 						class={[
-							'blocker-box flex min-h-[60px] items-center justify-between gap-2.5 px-3 py-2 text-xs',
+							'blocker-box flex min-h-[60px] items-center justify-between gap-2.5 px-3 py-2 text-[0.8125rem] leading-[1.4]',
 							`tone-${proj.blockerTone}`
 						]}
 					>
@@ -238,6 +246,12 @@
 			margin-top: var(--exec-proj-row-mt);
 		}
 	}
+	.hb-card-name {
+		font-size: var(--fs-md);
+		line-height: 1.4;
+		font-weight: 600;
+		letter-spacing: var(--ls-snug);
+	}
 	.key-tag {
 		padding: 1px 6px;
 		border-radius: 5px;
@@ -248,11 +262,12 @@
 	.health-pill {
 		padding: 2px 8px;
 		border-radius: var(--exec-pill-radius);
-		font-size: 0.7rem;
+		font-size: var(--fs-xs);
 		font-weight: 600;
 		white-space: nowrap;
 	}
 	.pace-badge {
+		font-size: var(--fs-xs);
 		font-weight: 600;
 	}
 	.pace-badge.tone-ok {
