@@ -840,13 +840,19 @@ function isSingleKeyBlocked(e) {
   return !S.singleKey || e.isComposing || e.repeat || inTextField(e.target) || overlayOpen();
 }
 
-/* In a conversation, "/" opens that conversation's own search, not the command palette (owner). */
+/* In a conversation, "/" opens that conversation's search; on Chat views without one (Threads, Mentions), it focuses Find. */
 function openChatSearch() {
   const btn = document.querySelector("#main .chat .chhead .chat-search");
-  if (!btn) return false;
-  if (btn.getAttribute("aria-expanded") !== "true") btn.click();
-  requestAnimationFrame(() => document.getElementById("chat-search-input")?.focus());
-  return true;
+  if (btn) {
+    if (btn.getAttribute("aria-expanded") !== "true") btn.click();
+    requestAnimationFrame(() => document.getElementById("chat-search-input")?.focus());
+    return true;
+  }
+  if (route()[0] === "chat") {
+    findConversation();
+    return true;
+  }
+  return false;
 }
 
 function tryPunctuationShortcut(e) {
@@ -856,7 +862,8 @@ function tryPunctuationShortcut(e) {
     e.preventDefault();
     if (openChatSearch()) return true;
     const inline = document.querySelector('#main [data-act="search-toggle"]');
-    const input = pageSearchInput();
+    const localSearch = document.querySelector('#main input[type="search"]:not([hidden])');
+    const input = pageSearchInput() || (localSearch?.getClientRects().length ? localSearch : null);
     if (inline) openInlineSearch(inline.dataset.v); else if (input) input.focus(); else openCmdk();
     return true;
   }
