@@ -45,8 +45,12 @@ pub fn render_carryover(
     let first = start.unwrap_or(0);
     let mut blocks: Vec<(&str, String)> = Vec::new();
     for (i, entry) in parsed.entries.iter().enumerate().skip(first) {
+        let is_summary = start == Some(i);
+        if !is_summary && parser.is_harness_injected(entry) {
+            continue;
+        }
         let role = match entry.kind {
-            _ if start == Some(i) => SUMMARY,
+            _ if is_summary => SUMMARY,
             TranscriptEntryKind::UserMessage => "user",
             TranscriptEntryKind::AssistantMessage => "assistant",
             _ => continue,
@@ -139,20 +143,42 @@ pub fn strip_tagged_blocks(text: &str, injected: impl Fn(&str) -> bool) -> Cow<'
     Cow::Owned(out)
 }
 
-/// Keeps the summary and drops the oldest turns until the document fits `budget`; a summary
-/// that alone is too large is cut.
+/// If the entirety of `text.trim()` is a single `<tag>...</tag>` wrapper (with no surrounding
+/// text and no premature closing tag), returns the trimmed inner body (which may be empty).
+pub fn unwrap_exact_tagged_block<'a>(text: &'a str, tag: &str) -> Option<&'a str> {
+    let trimmed = text.trim();
+    let open = format!("<{tag}>");
+    let close = format!("</{tag}>");
+    let inner = trimmed.strip_prefix(&open)?.strip_suffix(&close)?;
+    if inner.contains(&close) {
+        return None;
+    }
+    Some(inner.trim())
+}
+
+/// Keeps the summary and drops the oldest post-summary turns until the document fits `budget`;
+/// a summary that alone is too large is cut.
 fn fit(summary: Option<String>, mut rest: Vec<String>, budget: usize) -> Carryover {
-    // Each part costs its bytes plus a "\n\n" separator.
-    let cost = |t: &String| t.len() + 2;
-    let fixed = HEADER.len() + summary.as_ref().map_or(0, cost) + TRIMMED_MARKER.len() + 2;
-    let mut total = fixed + rest.iter().map(cost).sum::<usize>();
+    let summary_len = summary.as_ref().map_or(0, String::len);
+    let has_summary = summary.is_some();
+    let mut kept_bytes: usize = rest.iter().map(String::len).sum();
+    let doc_len = |has_marker: bool, bytes: usize, count: usize| -> usize {
+        let parts = usize::from(has_summary) + usize::from(has_marker) + count;
+        if parts == 0 {
+            return HEADER.len();
+        }
+        let marker = if has_marker { TRIMMED_MARKER.len() } else { 0 };
+        HEADER.len() + summary_len + marker + bytes + (parts - 1) * 2
+    };
     let mut dropped = 0;
-    while total > budget && dropped < rest.len() {
-        total -= cost(&rest[dropped]);
-        dropped += 1;
+    if doc_len(false, kept_bytes, rest.len()) > budget {
+        while dropped < rest.len() && doc_len(true, kept_bytes, rest.len() - dropped) > budget {
+            kept_bytes -= rest[dropped].len();
+            dropped += 1;
+        }
     }
     let kept = rest.split_off(dropped);
-    let turns = (usize::from(summary.is_some()) + kept.len()) as u32;
+    let turns = (usize::from(has_summary) + kept.len()) as u32;
     let mut parts: Vec<String> = summary.into_iter().collect();
     if dropped > 0 {
         parts.push(TRIMMED_MARKER.to_owned());
@@ -245,5 +271,123 @@ mod tests {
             .map(|i| doc.find(&format!("turn-{i:03}")).unwrap())
             .collect();
         assert!(order.windows(2).all(|w| w[0] < w[1]));
+    }
+
+    #[test]
+    fn render_carryover_keeps_notice_summary_skips_injected_and_trims_oldest_post_summary_first() {
+        struct FilteringParser;
+        impl TranscriptParser for FilteringParser {
+            fn format_id(&self) -> &'static str {
+                "test"
+            }
+            fn discovery_layout(&self) -> TranscriptDiscoveryLayout {
+                TranscriptDiscoveryLayout::RecursiveJsonl {
+                    search_roots: &[],
+                    skip_parent_dir: None,
+                    subagents_subdir: None,
+                    subagent_stem_prefix: None,
+                }
+            }
+            fn parse(&self, _: &str) -> ParsedTranscript {
+                unreachable!()
+            }
+            fn is_compaction_summary(&self, entry: &TranscriptEntry) -> bool {
+                entry.kind == TranscriptEntryKind::Notice
+                    && entry.raw_type.as_deref() == Some("checkpoint")
+            }
+            fn is_harness_injected(&self, entry: &TranscriptEntry) -> bool {
+                entry.text.as_deref() == Some("HARNESS_BOILERPLATE")
+            }
+        }
+
+        let mut summary = base_entry(
+            "cp".into(),
+            1,
+            TranscriptEntryKind::Notice,
+            None,
+            Some("system"),
+            Some("CHECKPOINT_SUMMARY_BODY".into()),
+        );
+        summary.raw_type = Some("checkpoint".into());
+
+        let parsed = ParsedTranscript {
+            format_id: "test".into(),
+            entries: vec![
+                base_entry(
+                    "old".into(),
+                    0,
+                    TranscriptEntryKind::UserMessage,
+                    None,
+                    Some("user"),
+                    Some("PRE_COMPACTION_TURN".into()),
+                ),
+                summary,
+                base_entry(
+                    "inj".into(),
+                    2,
+                    TranscriptEntryKind::UserMessage,
+                    None,
+                    Some("user"),
+                    Some("HARNESS_BOILERPLATE".into()),
+                ),
+                base_entry(
+                    "u1".into(),
+                    3,
+                    TranscriptEntryKind::UserMessage,
+                    None,
+                    Some("user"),
+                    Some("oldest-post-summary-turn-aaaa".into()),
+                ),
+                base_entry(
+                    "a1".into(),
+                    3,
+                    TranscriptEntryKind::AssistantMessage,
+                    None,
+                    Some("assistant"),
+                    Some("middle-post-summary-turn-bbbb".into()),
+                ),
+                base_entry(
+                    "u2".into(),
+                    4,
+                    TranscriptEntryKind::UserMessage,
+                    None,
+                    Some("user"),
+                    Some("newest-turn-cccc".into()),
+                ),
+            ],
+            files: Vec::new(),
+            usage: Default::default(),
+        };
+
+        let full = render_carryover(&parsed, &FilteringParser, 4096, &|t| t.to_owned());
+        assert_eq!(full.dropped, 0);
+        assert!(!full.text.contains("PRE_COMPACTION_TURN"));
+        assert!(!full.text.contains("HARNESS_BOILERPLATE"));
+        assert!(full.text.contains("### summary\nCHECKPOINT_SUMMARY_BODY"));
+
+        // Exact-fit budget keeps all turns with zero dropped.
+        let exact = render_carryover(&parsed, &FilteringParser, full.text.len(), &|t| {
+            t.to_owned()
+        });
+        assert_eq!(exact.dropped, 0);
+        assert_eq!(exact.text, full.text);
+
+        // Tighter budget preserves summary + newest turn and drops oldest post-summary turns first.
+        let tight_budget = HEADER.len()
+            + "### summary\nCHECKPOINT_SUMMARY_BODY".len()
+            + 2
+            + TRIMMED_MARKER.len()
+            + 2
+            + "### user\nnewest-turn-cccc".len();
+        let trimmed = render_carryover(&parsed, &FilteringParser, tight_budget, &|t| t.to_owned());
+        assert_eq!(trimmed.dropped, 2);
+        assert!(trimmed.text.len() <= tight_budget);
+        assert!(trimmed
+            .text
+            .contains("### summary\nCHECKPOINT_SUMMARY_BODY"));
+        assert!(trimmed.text.contains(TRIMMED_MARKER));
+        assert!(trimmed.text.contains("newest-turn-cccc"));
+        assert!(!trimmed.text.contains("oldest-post-summary-turn-aaaa"));
+        assert!(!trimmed.text.contains("middle-post-summary-turn-bbbb"));
     }
 }

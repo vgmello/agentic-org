@@ -175,6 +175,7 @@ fn execute_with_transport_binds_workspace_and_never_leaks_key_material() {
     assert_eq!(transport.calls[0].1["takeover"], true);
     assert_eq!(transport.calls[0].1["ttl_secs"], 28_800);
 
+    assert!(out.stderr.text().is_empty());
     let stdout = out.stdout.text();
     let parsed: Value = serde_json::from_str(&stdout).unwrap();
     assert_eq!(
@@ -213,6 +214,14 @@ fn execute_with_transport_binds_workspace_and_never_leaks_key_material() {
     assert!(!stdout.contains(&key_b64), "raw key material never printed");
     assert_eq!(std::fs::read_dir(&ws).unwrap().count(), 0);
 
+    let (mut ctx, out) = captured(Modes::default(), tty(Some(80)), &[]);
+    execute_with_transport(&args, &mut transport, Some(&state_root), &mut ctx).unwrap();
+    let brief = out.stderr.text();
+    assert!(brief.contains("never auto-woken"));
+    assert!(brief.contains("agent-os resume"));
+    assert!(brief.contains("agent-os msg watch"));
+    assert!(brief.contains("2026-11-28T00:00:00.000Z"));
+
     // Quiet mode prints only session_id.
     let (mut ctx, out) = captured(
         Modes {
@@ -227,6 +236,7 @@ fn execute_with_transport_binds_workspace_and_never_leaks_key_material() {
         out.stdout.text(),
         "ext-0193a5c0-0000-7000-8000-000000000070\n"
     );
+    assert!(out.stderr.text().is_empty());
 }
 
 #[test]
