@@ -252,10 +252,19 @@ pub(super) fn relayed_wake_kind_for_message(
     delivered_because: org_proto::chat::DeliveredBecause,
     is_mentioned: bool,
     open_question_asker_id: Option<&str>,
+    owner_urgent: bool,
 ) -> Option<&'static str> {
     use org_proto::chat::{ConversationKind, DeliveredBecause};
     if msg_kind == "announcement" {
-        return None;
+        return if conv_kind != ConversationKind::Channel {
+            None
+        } else if is_mentioned || delivered_because == DeliveredBecause::Mention {
+            Some("mention")
+        } else if owner_urgent {
+            Some("direct_message")
+        } else {
+            None
+        };
     }
     if msg_kind == org_proto::msg::KIND_REQUEST {
         return Some("ask");
@@ -350,6 +359,8 @@ fn attach_relayed_recipient_states(
                 because,
                 is_mentioned,
                 open_question_asker_id.as_deref(),
+                ctx.msg.sender_employee_id.as_ref() == Some(ctx.owner)
+                    && ctx.msg.priority == org_proto::msg::MessagePriority::Urgent,
             ) {
                 local_agent_recipients.push(emp_id.as_str().to_owned());
                 local_recipient_wakes.push(RelayedRecipientWake {

@@ -68,6 +68,7 @@ pub enum DeliveredBecause {
     Addressed,
     ThreadReply,
     Mention,
+    Announcement,
     AnswerCandidate,
     #[serde(other)]
     Unknown,

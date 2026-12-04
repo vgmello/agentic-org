@@ -817,6 +817,37 @@ where
     panic!("timed out waiting for: {desc}");
 }
 
+fn owner_announcement(
+    node: &LiveOfficeNode,
+    body: &str,
+    priority: org_proto::msg::MessagePriority,
+) -> Value {
+    let request = Request::new::<org_proto::chat::ChatSend>(
+        3,
+        &org_proto::chat::ChatSendParams {
+            id: node.office.mint_id().to_string(),
+            to: "#general".into(),
+            kind: "announcement".into(),
+            priority: Some(priority),
+            subject: None,
+            body: body.into(),
+            meta: Default::default(),
+            reply_to: None,
+            also_in_channel: false,
+            reason: Some("ops".into()),
+            attachment_ids: Vec::new(),
+        },
+    )
+    .unwrap();
+    let response = node
+        .shared
+        .answer_for_test(&request, node.office.owner_member_id(), true);
+    let Outcome::Result(value) = response.outcome else {
+        panic!("owner announcement failed: {response:?}");
+    };
+    value
+}
+
 #[test]
 fn same_office_a2a_dm_reply_channel_mentions_ask_and_handoff() {
     let office = Arc::new(Office::for_test_with_real_ca(TestOffice::sqlite(
@@ -885,20 +916,11 @@ fn same_office_a2a_dm_reply_channel_mentions_ask_and_handoff() {
             "routine update",
         ],
     );
-    let _ = node.cli_ok(
-        &ada,
-        &[
-            "msg",
-            "send",
-            "--to",
-            "#general",
-            "--kind",
-            "announcement",
-            "--reason",
-            "FYI",
-            "--body",
-            "planned maintenance",
-        ],
+    let ada_before_chan = node.recorded.count_for("ada");
+    let announcement = owner_announcement(
+        &node,
+        "planned maintenance",
+        org_proto::msg::MessagePriority::Normal,
     );
     thread::sleep(Duration::from_millis(250));
     assert_eq!(
@@ -907,16 +929,29 @@ fn same_office_a2a_dm_reply_channel_mentions_ask_and_handoff() {
         "ordinary channel post and announcement must not wake Ben"
     );
 
-    let mention = node.cli_ok(
-        &ada,
-        &[
-            "msg",
-            "send",
-            "--to",
-            "#general",
-            "--body",
-            "Hey @ben please review",
-        ],
+    assert_eq!(node.recorded.count_for("ada"), ada_before_chan);
+    let announcement_id = announcement["id"].as_str().unwrap();
+    for member in [&ada, &ben] {
+        let inbox = node.cli_ok(member, &["msg", "inbox"]);
+        assert!(
+            inbox.as_array().unwrap().iter().any(|entry| {
+                entry["id"] == announcement_id && entry["delivered_because"] == "announcement"
+            }),
+            "inbox: {inbox}"
+        );
+        node.cli_ok(member, &["msg", "done", "--id", announcement_id]);
+        let inbox = node.cli_ok(member, &["msg", "inbox"]);
+        assert!(!inbox
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| entry["id"] == announcement_id));
+    }
+
+    let mention = owner_announcement(
+        &node,
+        "Hey @ben please review",
+        org_proto::msg::MessagePriority::Normal,
     );
     let mention_id = mention["id"].as_str().unwrap().to_owned();
     let chan_conv_id = mention["conversation_id"].as_str().unwrap().to_owned();
@@ -927,6 +962,16 @@ fn same_office_a2a_dm_reply_channel_mentions_ask_and_handoff() {
         ben_turn_2.prompt.contains("please review"),
         "prompt={}",
         ben_turn_2.prompt
+    );
+
+    let inbox = node.cli_ok(&ben, &["msg", "inbox"]);
+    assert!(
+        inbox
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| { entry["id"] == mention_id && entry["delivered_because"] == "mention" }),
+        "Ben inbox: {inbox}"
     );
 
     let chan_reply = node.cli_ok(
@@ -1035,6 +1080,26 @@ fn same_office_a2a_dm_reply_channel_mentions_ask_and_handoff() {
         &["msg", "accept", "--id", &handoff_id, "--reason", "on it"],
     );
     assert_eq!(accepted["accepted_by"], ben);
+
+    let ada_before = node.recorded.count_for("ada");
+    let ben_before = node.recorded.count_for("ben");
+    let urgent = owner_announcement(
+        &node,
+        "urgent owner announcement",
+        org_proto::msg::MessagePriority::Urgent,
+    );
+    let urgent_id = urgent["id"].as_str().unwrap();
+    for (member, handle, before) in [(&ada, "ada", ada_before), (&ben, "ben", ben_before)] {
+        node.recorded
+            .wait_for_agent(handle, before + 1, Duration::from_secs(10));
+        let inbox = node.cli_ok(member, &["msg", "inbox"]);
+        assert!(
+            inbox.as_array().unwrap().iter().any(|entry| {
+                entry["id"] == urgent_id && entry["delivered_because"] == "announcement"
+            }),
+            "{handle} inbox: {inbox}"
+        );
+    }
 }
 
 #[test]
@@ -1241,20 +1306,10 @@ fn verify_cross_office_channel_wakes(
     // 3. Cross-office channel wake fidelity: announcement + ordinary do NOT wake Ben; @ben DOES wake Ben,
     //    and a thread reply on Ben's own ordinary post only wakes Ben when `@ben` is explicitly mentioned (`LIVE-7`).
     let ben_before_chan = sat1_node.recorded.count_for("ben");
-    let ann = hq_node.cli_ok(
-        ada,
-        &[
-            "msg",
-            "send",
-            "--to",
-            "#general",
-            "--kind",
-            "announcement",
-            "--reason",
-            "ops",
-            "--body",
-            "global fyi",
-        ],
+    let ann = owner_announcement(
+        hq_node,
+        "global fyi",
+        org_proto::msg::MessagePriority::Normal,
     );
     let ann_id = ann["id"].as_str().unwrap().to_owned();
     let ordinary = hq_node.cli_ok(
@@ -1284,6 +1339,23 @@ fn verify_cross_office_channel_wakes(
         ben_before_chan,
         "cross-office announcement and ordinary channel post must not wake Ben"
     );
+
+    let inbox = sat1_node.cli_ok(ben, &["msg", "inbox"]);
+    assert!(
+        inbox
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| { entry["id"] == ann_id && entry["delivered_because"] == "announcement" }),
+        "Ben satellite inbox: {inbox}"
+    );
+    sat1_node.cli_ok(ben, &["msg", "done", "--id", &ann_id]);
+    let inbox = sat1_node.cli_ok(ben, &["msg", "inbox"]);
+    assert!(!inbox
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|entry| entry["id"] == ann_id));
 
     // Ben starts an ordinary channel post; Ada replies in-thread without @ben (must NOT wake Ben),
     // then replies in-thread WITH `@ben` (MUST wake Ben despite `ThreadReply < Mention` precedence).
