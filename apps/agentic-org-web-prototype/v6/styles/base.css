@@ -1286,6 +1286,17 @@ table.tbl { width: 100%; border-collapse: collapse; text-align: left; }
 /* ── Agent Profile + Orb + Context + Sessions ─────────────────────────── */
 .agent-shell { display: grid; grid-template-columns: minmax(0, 1fr) 360px; align-items: start; flex: 1 1 auto; min-height: 0; }
 .agent-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.ag-needs-head-r { display: inline-flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.ag-needs-ctrl { display: inline-flex; align-items: center; gap: 6px; }
+.ag-needs-dots { display: inline-flex; align-items: center; gap: 5px; margin-inline-end: 4px; }
+.ag-needs-dot { width: 16px; height: 4px; padding: 0; border: 0; border-radius: 999px; background: var(--dot-idle, var(--line2)); cursor: pointer; transition: background-color .15s ease, width .15s ease; }
+.ag-needs-dot:hover { background: var(--dot-hover, var(--gray-400)); }
+.ag-needs-dot.is-urgent { background: var(--dot-urgent, var(--tone-warn-soft)); }
+.ag-needs-dot.is-cur { width: 24px; background: var(--dot-cur, var(--tone-accent)); }
+.ag-needs-dot.is-cur.is-urgent { background: var(--dot-cur-urgent, var(--tone-warn)); }
+.ag-needs-ctr { font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--gray-400); min-width: 34px; text-align: center; }
+.ag-needs-stage { display: block; }
+.ag-needs-stage > .card { width: 100%; }
 .agent-rail { background: transparent; border: 0; border-radius: 0; box-shadow: none; display: flex; flex-direction: column; min-width: 0; padding: 20px var(--gutter) 36px 24px; }
 
 .orb-section { position: relative; display: flex; flex-direction: column; align-items: center; padding: 8px 0 22px; border-bottom: 1px solid var(--line); background: radial-gradient(circle at 50% 42%, var(--tone-accent-soft), transparent 68%); }

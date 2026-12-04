@@ -2,7 +2,7 @@ import { calendarHtml } from "./calendar.js";
 import { orgChartBody, orgSummary } from "./org-chart.js";
 import { CH, KNOWLEDGE, M, NOTES, OFFICES, OPEN, P, TEAMS, W } from "../data.js";
 import { activityEventTime, activityTimeline, formatTelemetryHours } from "./activity.js";
-import { agentRailHtml, agentSessionAvailability, fmtTok, getConsoleSession } from "./agent-profile.js";
+import { agentRailHtml, agentSessionAvailability, getConsoleSession } from "./agent-profile.js";
 import { agentConversationsTab } from "./agent-conversations.js";
 import { agentConversations } from "./chat-model.js";
 import { INSIGHT_COMPLETIONS, INSIGHT_DAY, INSIGHT_TODAY, insightBuckets, insightChart, insightCompletions, insightDayLabel, insightInRange, insightMedian } from "./insights.js";
@@ -11,7 +11,7 @@ import { healthMark, notFound } from "./settings.js";
 import { agentModelFields } from "./model-setup.js";
 import { scopedWorkToolbar, scopedWorkWorkspace, teamWork, visibleWorkItems, workGroups, workList } from "./work.js";
 import { teamProcessCount, teamProcesses } from "./processes.js";
-import { S, qs } from "../state.js";
+import { S } from "../state.js";
 import { SEP, acts, av, avStack, crumbs, esc, feed, hireMenu, ic, isPerson, joinSep, kindWord, leadOf, leadTxt, linkTabs, memberIds, menuItem, mlink, moreMenu, needsCard, openFrom, pill, plink, plural, presInline, presPill, progress, projPill, queueHeadline, remoteConnectionHtml, remoteTipAttr, sectionTabs, showMenu, statusLine } from "../ui.js";
 
 /* ---------------------------------------------------------------- teams */
@@ -277,71 +277,37 @@ function personMemberView(id, tab, m, owner, myW, myActs) {
   return { tabs, controls: "", body: notFound() };
 }
 
-const AGENT_VARIANTS = ["default", "unslop", "uiux"];
-function activeAgentVariant() {
-  const fromQs = qs().get("design");
-  if (fromQs && AGENT_VARIANTS.includes(fromQs)) S.agentVariant = fromQs;
-  return AGENT_VARIANTS.includes(S.agentVariant) ? S.agentVariant : "default";
-}
-
-function uiuxKpiStripHtml(id, m, avail, sess, needs) {
-  const pct = Math.round(sess.ratio * 100);
-  const st = sess.busy || avail.active ? sess.status.state : avail.state;
-  const dotCls = avail.active ? (st === "paused" ? " is-warn" : "") : " is-off";
-  const ext = m.external_session;
-  const runtimeSub = ext ? `External · ${ext.harness}` : `${m.setup.runtime} · ${m.setup.model}`;
-  const urgent = needs.find((n) => n.exp);
-  const pSys = Math.max(2, Math.round((sess.parts.system / sess.limit) * 100));
-  const pSum = Math.max(2, Math.round((sess.parts.summary / sess.limit) * 100));
-  const pConv = Math.max(2, Math.round((sess.parts.conversation / sess.limit) * 100));
-  const pTools = Math.max(2, Math.round((sess.parts.tools / sess.limit) * 100));
-  return `<section class="ux-kpi-strip" aria-label="Agent operational summary">
-    <div class="ux-kpi${avail.active ? " is-healthy" : ""}">
-      <span class="ux-kpi-hd"><span>Status</span><span>${avail.active ? "Live" : "Offline"}</span></span>
-      <div class="ux-kpi-val is-status"><span class="ux-kpi-dot${dotCls}" aria-hidden="true"></span><span>${esc(st.charAt(0).toUpperCase() + st.slice(1))}</span></div>
-      <span class="ux-kpi-sub">${esc(runtimeSub)}</span>
+function agentNeedsCarouselHtml(id, needs) {
+  if (!needs.length) return "";
+  const rawIdx = S.agentNeedsIdx[id] || 0;
+  const idx = Math.max(0, Math.min(rawIdx, needs.length - 1));
+  S.agentNeedsIdx[id] = idx;
+  const cur = needs[idx];
+  const multi = needs.length > 1;
+  const dots = multi
+    ? `<div class="ag-needs-dots" role="tablist" aria-label="Pending decisions">${needs.map((it, i) => `<button type="button" class="ag-needs-dot${i === idx ? " is-cur" : ""}${it.expires ? " is-urgent" : ""}" data-act="agent-needs-go" data-id="${esc(id)}" data-v="${i}" role="tab" aria-selected="${i === idx}" aria-label="Decision ${i + 1} of ${needs.length}: ${esc(it.what)}"></button>`).join("")}</div>`
+    : "";
+  const stepper = multi
+    ? `<div class="ag-needs-ctrl">
+        ${dots}
+        <span class="ag-needs-ctr tnum">${idx + 1} / ${needs.length}</span>
+        <button type="button" class="btn outline icon xs" data-act="agent-needs-step" data-id="${esc(id)}" data-v="-1" aria-label="Previous decision" title="Previous decision">${ic("chev-left", "ic14")}</button>
+        <button type="button" class="btn outline icon xs" data-act="agent-needs-step" data-id="${esc(id)}" data-v="1" aria-label="Next decision" title="Next decision">${ic("chev-right", "ic14")}</button>
+      </div>`
+    : "";
+  return `<section class="section" aria-labelledby="h-ag-needs">
+    <div class="sec-h">
+      <h2 id="h-ag-needs">${ic("bell", "ic20 c-amber")}Needs you <span class="tcount tnum">${needs.length}</span></h2>
+      <div class="ag-needs-head-r">${stepper}<a class="link" href="#/inbox">Open Inbox${ic("chev-right", "ic16")}</a></div>
     </div>
-    <div class="ux-kpi${needs.length ? " is-urgent" : ""}">
-      <span class="ux-kpi-hd"><span>Needs you</span><span>${needs.length ? "Action" : "Clear"}</span></span>
-      <div class="ux-kpi-val"><span>${needs.length}</span><span class="ux-kpi-unit">${needs.length === 1 ? "decision" : "decisions"}</span></div>
-      <span class="ux-kpi-sub">${urgent ? esc(urgent.exp) : (needs.length ? "Pending owner review" : "No pending asks")}</span>
-    </div>
-    <div class="ux-kpi">
-      <span class="ux-kpi-hd"><span>Context</span><span>Auto-compact 95%</span></span>
-      <div class="ux-kpi-val"><span>${pct}%</span><span class="ux-kpi-unit">${fmtTok(sess.used)} / ${fmtTok(sess.limit)}</span></div>
-      <div class="ux-stack-bar" role="img" aria-label="Context breakdown: System ${fmtTok(sess.parts.system)}, Summary ${fmtTok(sess.parts.summary)}, Conversation ${fmtTok(sess.parts.conversation)}, Tool results ${fmtTok(sess.parts.tools)}">
-        <span class="ux-stack-seg ux-seg-sys" style="width:${pSys}%" title="System & tools ${fmtTok(sess.parts.system)}"></span>
-        <span class="ux-stack-seg ux-seg-sum" style="width:${pSum}%" title="Summary ${fmtTok(sess.parts.summary)}"></span>
-        <span class="ux-stack-seg ux-seg-conv" style="width:${pConv}%" title="Conversation ${fmtTok(sess.parts.conversation)}"></span>
-        <span class="ux-stack-seg ux-seg-tools" style="width:${pTools}%" title="Tool results ${fmtTok(sess.parts.tools)}"></span>
-      </div>
-    </div>
-    <div class="ux-kpi">
-      <span class="ux-kpi-hd"><span>Session activity</span><span>s-0941</span></span>
-      <div class="ux-kpi-val"><span>${sess.stats.toolCalls}</span><span class="ux-kpi-unit">tool calls</span></div>
-      <span class="ux-kpi-sub">${sess.stats.requests} requests · ${plural(sess.stats.compactions, "compaction", "compactions")}</span>
-    </div>
+    <div class="ag-needs-stage">${needsCard(cur)}</div>
   </section>`;
 }
 
-function agentVariantDockHtml(variant) {
-  const opts = [["default", "Current (v6)"], ["unslop", "V1 · Unslop"], ["uiux", "V2 · UI/UX Pro Max"]];
-  return `<aside class="av-dock" id="agent-variant-dock" aria-label="Compare Agent Profile design versions">
-    <span class="av-dock-lbl">Profile design</span>
-    <div class="av-dock-btns" role="group" aria-label="Design version">
-      ${opts.map(([v, lbl]) => `<button type="button" class="av-dock-btn" data-act="agent-variant" data-v="${v}" aria-pressed="${variant === v}">${lbl}</button>`).join("")}
-    </div>
-  </aside>`;
-}
-
-function agentOverviewTab(id, m, avail, myW, myActs, variant = "default") {
+function agentOverviewTab(id, m, avail, myW, myActs) {
   const needs = openFrom(id), sess = getConsoleSession(id), chs = memberChannels(id);
   const lastEntry = (avail.active || sess.entries.length) ? sess.entries[sess.entries.length - 1] : null;
-  const kpiStrip = variant === "uiux" ? uiuxKpiStripHtml(id, m, avail, sess, needs) : "";
-  const needsHeading = variant === "unslop"
-    ? `<h2 id="h-ag-needs">Needs you <span class="us-count">${needs.length}</span></h2>`
-    : `<h2 id="h-ag-needs">${ic("bell", "ic20 c-amber")}Needs you</h2>`;
-  const needsHtml = needs.length ? `<section class="section" aria-labelledby="h-ag-needs"><div class="sec-h">${needsHeading}<a class="link" href="#/inbox">Open Inbox${ic("chev-right", "ic16")}</a></div><div class="cards">${needs.map(needsCard).join("")}</div></section>` : "";
+  const needsHtml = agentNeedsCarouselHtml(id, needs);
   const workingHtml = m.task
     ? `<p class="why" style="font-size:0.875rem">${esc(m.task)}${m.proj ? " · " + plink(m.proj) : ""}</p>${m.goal ? `<p class="meta"><span class="pin wrap">${ic("flag", "ic14")}<span>Goal: ${esc(m.goal)}</span></span></p>` : ""}`
     : `<p class="muted">${avail.active ? "Not working on anything right now." : esc(avail.reason)}</p>`;
@@ -355,7 +321,7 @@ function agentOverviewTab(id, m, avail, myW, myActs, variant = "default") {
           </div>` : "";
   const officeLabel = OFFICES[m.setup.office] ? esc(OFFICES[m.setup.office].name) + " · " + esc(OFFICES[m.setup.office].machine) : "Not placed yet";
   const convRow = chs.length ? `<dt>Conversations</dt><dd>${chs.map((k) => `<a href="#/chat/${k}">${CH[k].kind === "channel" ? "#" : ""}${esc(CH[k].name)}</a>`).join(" · ")}</dd>` : "";
-  return `${kpiStrip}${needsHtml}
+  return `${needsHtml}
         <section class="section"><div class="sec-h"><h2>Working on</h2><a class="link" href="#/members/${id}/tasks">All tasks (${myW.length})${ic("chev-right", "ic16")}</a></div>
           ${workingHtml}${latestHtml}
         </section>
@@ -386,8 +352,8 @@ function agentKnowledgeTab(id, m) {
   return `<div class="section" style="padding-bottom:16px"><h2 class="sr-only">Knowledge documents</h2><div class="callout">${ic("folder", "ic20")}<span>Reference material in <code>${esc(m.setup.home)}/knowledge/</code> and shared project briefs. Select an item to inspect its contents.</span></div></div><ul class="rows" role="list">${rows}</ul>`;
 }
 
-function agentTabContent(id, tab, m, avail, myW, myActs, sub, variant = "default") {
-  if (tab === "overview") return { controls: "", leftBody: agentOverviewTab(id, m, avail, myW, myActs, variant) };
+function agentTabContent(id, tab, m, avail, myW, myActs, sub) {
+  if (tab === "overview") return { controls: "", leftBody: agentOverviewTab(id, m, avail, myW, myActs) };
   if (tab === "tasks") {
     return { controls: "", leftBody: scopedWorkToolbar("agent", id, myW) + scopedWorkWorkspace() };
   }
@@ -429,11 +395,10 @@ function memberMetaFacts(id, m, owner) {
   return joinSep([`<span>${kindWord(id)}</span>`, teams, mgr]);
 }
 
-function agentMemberView(id, resolvedTab, m, myW, myActs, sub, variant) {
+function agentMemberView(id, resolvedTab, m, myW, myActs, sub) {
   const tabs = [["", "Overview"], ["tasks", "Tasks", `${myW.filter(OPEN).length} open`], ["activity", "Activity"], ["conversations", "Conversations", agentConversations(id).length], ["journal", "Journal"], ["memory", "Memory"], ["knowledge", "Knowledge"], ["profile", "Profile"]];
-  const { controls, leftBody } = agentTabContent(id, resolvedTab, m, agentSessionAvailability(id), myW, myActs, sub, variant);
-  const vAttr = variant !== "default" ? ` data-agent-variant="${esc(variant)}"` : "";
-  const body = `<div class="agent-shell" id="agent-shell" data-agent="${id}" data-tab="${resolvedTab}"${vAttr}><div class="agent-main">${leftBody}</div>${agentRailHtml(id, resolvedTab)}</div>${agentVariantDockHtml(variant)}`;
+  const { controls, leftBody } = agentTabContent(id, resolvedTab, m, agentSessionAvailability(id), myW, myActs, sub);
+  const body = `<div class="agent-shell" id="agent-shell" data-agent="${id}" data-tab="${resolvedTab}"><div class="agent-main">${leftBody}</div>${agentRailHtml(id, resolvedTab)}</div>`;
   return { tabs, controls, body };
 }
 
@@ -441,11 +406,10 @@ function agentMemberView(id, resolvedTab, m, myW, myActs, sub, variant) {
 function pageMember(id, tab, sub) {
   const m = M[id]; if (!m) return notFound();
   const agent = m.kind === "agent", owner = !!m.owner;
-  const variant = agent ? activeAgentVariant() : "default";
   const resolvedTab = agent ? (AGENT_TAB_ALIASES[tab] || tab || "overview") : (tab || "overview");
   const myW = W.filter((w) => w.who === id), myActs = acts().filter((a) => a.who === id);
   const { tabs, controls, body } = agent
-    ? agentMemberView(id, resolvedTab, m, myW, myActs, sub, variant)
+    ? agentMemberView(id, resolvedTab, m, myW, myActs, sub)
     : personMemberView(id, resolvedTab, m, owner, myW, myActs);
   const actions = memberActionsHtml(id, m, agent, owner, resolvedTab);
   const line = owner ? "Runs Agentic Org" : statusLine(id);
@@ -454,8 +418,7 @@ function pageMember(id, tab, sub) {
   const nav = linkTabs("#/members/" + id, tabs, resolvedTab === "overview" ? "" : resolvedTab, "Profile sections");
   const backLink = owner ? crumbs([["#/teams", "Teams"], [null, m.name]]) : crumbs([["#/teams", "Teams"], ["#/teams/members", "Members"], [null, m.name]]);
   const actionsHtml = actions ? `<div class="ph-actions profile-actions">${actions}</div>` : "";
-  const vAttr = agent && variant !== "default" ? ` data-agent-variant="${esc(variant)}"` : "";
-  return `${backLink}<div class="section-header"${vAttr}><header class="prof">${av(id, 40, "word")}<div class="grow"><h1 tabindex="-1"><span${remoteTipAttr(id)}>${esc(m.name)}</span> <span class="role">${esc(m.role)}</span></h1>
+  return `${backLink}<div class="section-header"><header class="prof">${av(id, 40, "word")}<div class="grow"><h1 tabindex="-1"><span${remoteTipAttr(id)}>${esc(m.name)}</span> <span class="role">${esc(m.role)}</span></h1>
     <p class="meta">${memberMetaFacts(id, m, owner)}</p>${nowLine}</div>${actionsHtml}</header>${sectionTabs(nav, controls)}</div>${body}`;
 }
 function setupCard(id) {
