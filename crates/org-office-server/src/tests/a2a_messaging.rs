@@ -590,14 +590,10 @@ impl Drop for LiveOfficeNode {
 }
 
 pub(super) fn setup_provider_on_hq(hq: &Office, owner: &str) -> (String, String) {
-    let conn_id = hq.mint_id().to_string();
-    let profile_id = hq.mint_id().to_string();
     let req = Request::new::<ProviderConnectionCreate>(
         1,
         &ProviderConnectionCreateParams {
             command_id: hq.mint_id().to_string(),
-            connection_id: conn_id.clone(),
-            default_profile_id: profile_id.clone(),
             key: "a2a-claude".into(),
             name: "A2A Claude".into(),
             provider_type: "anthropic".into(),
@@ -609,13 +605,13 @@ pub(super) fn setup_provider_on_hq(hq: &Office, owner: &str) -> (String, String)
         },
     )
     .unwrap();
-    let resp = hq.dispatch_hiring_rpc(Some(owner), &req).unwrap();
-    assert!(
-        matches!(resp.outcome, Outcome::Result(_)),
-        "provider create: {resp:?}"
-    );
-    bind_provider_on_office(hq, owner, &conn_id);
-    (conn_id, profile_id)
+    let created = hq
+        .dispatch_hiring_rpc(Some(owner), &req)
+        .unwrap()
+        .into_result::<ProviderConnectionCreate>()
+        .expect("provider create");
+    bind_provider_on_office(hq, owner, &created.connection_id);
+    (created.connection_id, created.default_profile_id)
 }
 
 pub(super) fn bind_provider_on_office(office: &Office, actor: &str, conn_id: &str) {

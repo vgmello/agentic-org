@@ -1,4 +1,4 @@
-import { badgeInitials as initialsOf } from '$lib/format';
+import { badgeInitials as initialsOf, resolveActorDisplayName } from '$lib/format';
 import { isWindowedRow } from '$lib/modules/activity/conversation-identity';
 import { matchesQuery } from '$lib/modules/activity/filter';
 import type { ActivityKind, ActivityQuery, ActivityRow } from '$lib/modules/activity/types';
@@ -66,12 +66,13 @@ function mapActivityRowToStreamEntry(
 	const rowRefs = pathRef ? [pathRef] : extractWorkRefsFromText(row.text);
 	const needsYou = Boolean(matchedInbox) || rowRefs.some((ref) => actionableWorkRefs.has(ref));
 
+	const actorName = resolveActorDisplayName(row.actor.name, row.actor.id, undefined);
 	return {
 		id: row.id,
 		kind: row.kind,
 		kindLabel: KIND_WORD[row.kind],
-		actorName: row.actor.name,
-		actorInitials: initialsOf(row.actor.name),
+		actorName,
+		actorInitials: initialsOf(actorName),
 		actorKind: row.actor.kind,
 		text: row.text,
 		projects: row.projectIds

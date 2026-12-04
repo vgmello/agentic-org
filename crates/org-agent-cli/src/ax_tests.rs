@@ -414,9 +414,15 @@ fn msg_ask_builds_one_question_from_scalar_flags_and_never_mixes_the_forms() {
             "prod",
             "--default-value",
             "dev",
+            "--recommendation",
+            "Use dev first to verify migrations.",
         ],
     );
     assert_eq!(code, 0, "{envelope}");
+    assert_eq!(
+        sent(&office, "chat.ask")["recommendation"],
+        json!("Use dev first to verify migrations.")
+    );
     assert_eq!(
         sent(&office, "chat.ask")["questions"],
         json!([{"id": "q1", "question_type": "choice", "prompt": "Where?",

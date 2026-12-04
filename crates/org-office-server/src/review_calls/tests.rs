@@ -192,14 +192,10 @@ fn setup_fixture() -> ReviewFixture {
     let team_a = create("Core", 12);
     let team_b = create("Outsiders", 13);
 
-    let conn_id = uuid(20);
-    let prof_id = uuid(21);
     let conn_req = Request::new::<ProviderConnectionCreate>(
         1,
         &ProviderConnectionCreateParams {
             command_id: uuid(22),
-            connection_id: conn_id,
-            default_profile_id: prof_id.clone(),
             key: "rev-conn".into(),
             name: "Review Conn".into(),
             provider_type: "anthropic".into(),
@@ -211,7 +207,12 @@ fn setup_fixture() -> ReviewFixture {
         },
     )
     .unwrap();
-    let _ = office.dispatch_hiring_rpc(Some(&owner), &conn_req);
+    let prof_id = office
+        .dispatch_hiring_rpc(Some(&owner), &conn_req)
+        .unwrap()
+        .into_result::<ProviderConnectionCreate>()
+        .unwrap()
+        .default_profile_id;
 
     let author_agent = hire_agent(&office, &owner, &team_a, &prof_id, 30, "author-bot");
     let reviewer_agent = hire_agent(&office, &owner, &team_a, &prof_id, 40, "reviewer-bot");

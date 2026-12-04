@@ -1,5 +1,33 @@
 import type { WorkItemSummary } from '$lib/proto';
 
+const RAW_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** True when a string is a raw hyphenated UUID that must never be shown as a human name or initials. */
+export function isRawUuid(value: string | undefined): boolean {
+	return !!value && RAW_UUID_RE.test(value.trim());
+}
+
+/**
+ * Resolves a human-readable actor display name from a stored wire name and optional directory record.
+ * Prefers the stored non-UUID name, falls back to the directory name when the wire sent only an ID,
+ * and never leaks a raw UUID (falling back to `fallback`, e.g. `"Former member"`).
+ */
+export function resolveActorDisplayName(
+	rawName: string | undefined,
+	rawId: string | undefined,
+	resolvedName: string | undefined,
+	fallback = 'Former member'
+): string {
+	const trimmedRaw = rawName?.trim() ?? '';
+	const trimmedResolved = resolvedName?.trim() ?? '';
+	const rawIsUuid = isRawUuid(trimmedRaw);
+	const rawMatchesId = !!rawId && trimmedRaw === rawId;
+	if (trimmedRaw && !rawIsUuid && !rawMatchesId) return trimmedRaw;
+	if (trimmedResolved && !isRawUuid(trimmedResolved)) return trimmedResolved;
+	if (trimmedRaw && !rawIsUuid) return trimmedRaw;
+	return fallback;
+}
+
 /** Up to two capital letters for an avatar: the first letters of the first and last word. */
 export function initialsOf(name: string): string {
 	const parts = name.trim().split(/\s+/).filter(Boolean);

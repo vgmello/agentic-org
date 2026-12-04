@@ -357,6 +357,7 @@ fn map_office_failure(error: OfficeFailure) -> ApiReply {
         OfficeFailure::BeforeDispatch(e) => failure(e),
         OfficeFailure::Transport => unavailable(),
         OfficeFailure::Refused(err) => {
+            let field = err.field.clone();
             let web = WebError::from(err);
             let status = match web.code {
                 WebErrorCode::InvalidRequest | WebErrorCode::InvalidName | WebErrorCode::Cycle => {
@@ -371,11 +372,19 @@ fn map_office_failure(error: OfficeFailure) -> ApiReply {
                 WebErrorCode::Expired => StatusCode::GONE,
                 _ => return unavailable(),
             };
-            let payload = ReadResponse::<Value>::Error(web);
-            ApiReply::json(
-                status,
-                serde_json::to_value(payload).expect("gateway error serializes"),
-            )
+            let mut payload = serde_json::to_value(ReadResponse::<Value>::Error(web))
+                .expect("gateway error serializes");
+            if let (Some(field), Some(err_obj)) = (
+                field.filter(|f| !f.is_empty()),
+                payload.get_mut("error").and_then(Value::as_object_mut),
+            ) {
+                if matches!(status, StatusCode::BAD_REQUEST | StatusCode::CONFLICT)
+                    && !err_obj.contains_key("field")
+                {
+                    err_obj.insert("field".into(), Value::String(field));
+                }
+            }
+            ApiReply::json(status, payload)
         }
     }
 }
