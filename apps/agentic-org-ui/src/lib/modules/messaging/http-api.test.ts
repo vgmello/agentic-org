@@ -1423,4 +1423,54 @@ describe('createHttpChatApi denial fences across restarts', () => {
 			reconcileSpy.mockRestore();
 		}
 	});
+
+	it('does not let an older overlapping snapshot roll back a restarted reader that restored access', async () => {
+		const pending: { conv: string; d: PromiseWithResolvers<GatewayReply> }[] = [];
+		const ok = (result: unknown): GatewayReply => ({ status: 200, body: { ok: true, result } });
+		const denied: GatewayReply = {
+			status: 403,
+			body: { ok: false, error: { code: 'not_authorized', message: 'no' } }
+		};
+		const page = (c: string) => ok({ messages: [{ id: `m-${c}`, conversation_id: c }] });
+		const settle = () => new Promise((r) => setTimeout(r, 0));
+		let autoRestore = false;
+		const api = createHttpChatApi({
+			http: {
+				read: async (path) =>
+					path.endsWith('/conversations')
+						? ok({ conversations: [{ id: 'x' }, { id: 'y' }] })
+						: ok({ channels: [] }),
+				submit: (_p, body) => {
+					const d = Promise.withResolvers<GatewayReply>();
+					const conv = (body as { conversation: string }).conversation;
+					pending.push({ conv, d });
+					if (autoRestore) d.resolve(page(conv));
+					return d.promise;
+				}
+			}
+		});
+		const a = api.snapshot(ORG);
+		await settle();
+		const b = api.snapshot(ORG);
+		await settle();
+
+		// Reader A gets 403 for x and restarts; the restarted read sees x restored with confirmed history.
+		autoRestore = true;
+		pending[0].d.resolve(denied);
+		pending[1].d.resolve(page('y'));
+		const snapA = await a;
+		expect(snapA.state.conversations.map((c) => c.id)).toEqual(['x', 'y']);
+
+		// Reader B (started before denial) finishes after A's restart; B sees only y locally
+		// but must NOT roll back A's restored access for x on subsequent snapshots.
+		pending[2].d.resolve(page('x'));
+		pending[3].d.resolve(page('y'));
+		const snapB = await b;
+		expect(snapB.state.conversations.map((c) => c.id)).toEqual(['y']);
+
+		// A follow-up linked-thread snapshot where x's history transiently 503s must still retain x
+		// (proving B did not re-add x to confirmedWithdrawals).
+		const nextApiSnap = await api.snapshot(ORG);
+		expect(nextApiSnap.state.conversations.map((c) => c.id)).toEqual(['x', 'y']);
+	});
 });

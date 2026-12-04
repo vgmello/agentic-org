@@ -287,6 +287,8 @@ export interface DecodedChatMessage {
 	seq: number;
 	sender?: DirectoryEntry;
 	senderDisplayName?: string;
+	/** Raw string body (`""` for attachment-only messages, `undefined` when omitted/unshared). */
+	rawBody?: string;
 }
 
 export function mapConversation(
@@ -399,6 +401,7 @@ export function mapMessage(
 	const kind: MessageKind = MSG_KINDS.has(rawKind) ? (rawKind as MessageKind) : 'unknown';
 	const { from, entry: sender } = resolveSender(r);
 	const senderDisplayName = asStr(r.sender_display_name);
+	const rawBody = asStr(r.body);
 	const message: ChatMessage = {
 		id,
 		conversation_id: rawConvId ?? fallbackConvId,
@@ -406,7 +409,7 @@ export function mapMessage(
 		...optField('also_in_channel', r.also_in_channel === true ? true : undefined),
 		from,
 		kind,
-		body: asStr(r.body) ?? '',
+		body: rawBody ?? '',
 		created_at: asIso(r.created_at ?? r.created_at_ms),
 		...extractCardFields(asRec(r.meta)),
 		...optField('answer', normalizeAnswer(r.answer)),
@@ -420,7 +423,8 @@ export function mapMessage(
 		message,
 		seq: asNum(r.origin_sequence) ?? 0,
 		sender,
-		...(senderDisplayName ? { senderDisplayName } : {})
+		...(senderDisplayName ? { senderDisplayName } : {}),
+		...(rawBody !== undefined ? { rawBody } : {})
 	};
 }
 
@@ -487,14 +491,7 @@ export function buildAskQuestions(
 		];
 	}
 	if (call.approval) {
-		return [
-			{
-				id: 'q1',
-				question_type: 'choice',
-				prompt: call.body,
-				options: APPROVAL_OPTIONS
-			}
-		];
+		return [{ id: 'q1', question_type: 'choice', prompt: call.body, options: APPROVAL_OPTIONS }];
 	}
 	return [{ id: 'q1', question_type: 'free_text', prompt: call.body }];
 }

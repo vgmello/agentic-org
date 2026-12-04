@@ -470,12 +470,13 @@ describe('createChatSnapshotLoader', () => {
 		expect(stops[1]).toHaveBeenCalledOnce();
 	});
 
-	it('re-subscribes to conversation denials after an in-place re-login in the same organization', async () => {
+	it('re-subscribes to conversation denials across signed-in -> signed-out -> signed-in re-login', async () => {
 		let generation = 1;
+		let signedIn = true;
 		let sessionChanged: (() => void) | undefined;
 		let denySelected = false;
 		const ok = (result: unknown) => ({ status: 200, body: { result } });
-		const api = createHttpChatApi({
+		const rawApi = createHttpChatApi({
 			sessionGeneration: () => generation,
 			http: {
 				read: async (path) =>
@@ -489,14 +490,22 @@ describe('createChatSnapshotLoader', () => {
 				}
 			}
 		});
+		// Mirror messaging/api.ts: subscribeConversationDenials returns a no-op while signed out.
+		const gatedApi: Pick<ChatApi, 'snapshot' | 'subscribe' | 'subscribeConversationDenials'> = {
+			snapshot: (...args) => rawApi.snapshot(...args),
+			subscribe: (...args) => rawApi.subscribe(...args),
+			subscribeConversationDenials: (orgId, listener) =>
+				signedIn ? rawApi.subscribeConversationDenials(orgId, listener) : () => {}
+		};
 		let current: ChatSnapshot | undefined;
 		const onConversationDenied = vi.fn((id: string) => {
 			if (current) current = removeChatConversation(current, id);
 		});
 		const loader = createChatSnapshotLoader({
-			chatApi: api,
+			chatApi: gatedApi,
 			getOrganizationId: () => 'org-1',
 			getSessionGeneration: () => generation,
+			isSignedIn: () => signedIn,
 			onSessionChanged: (listener) => {
 				sessionChanged = listener;
 				return () => {
@@ -512,13 +521,18 @@ describe('createChatSnapshotLoader', () => {
 		await expect(loader.load()).resolves.toBe('ok');
 		expect(current?.state.conversations.map(({ id }) => id)).toEqual(['selected', 'other']);
 
-		// In-place re-login advances sessionGeneration while Chat remains mounted on the same org.
+		// Sign-out increments sessionGeneration and publishes signed-out state.
+		signedIn = false;
 		generation++;
+		sessionChanged?.();
+
+		// Signing back in keeps the same generation while flipping signedIn back to true.
+		signedIn = true;
 		sessionChanged?.();
 
 		// A withdrawal discovered elsewhere in the new session must reach the open Chat immediately.
 		denySelected = true;
-		await api.status('org-1', 'unrelated-change');
+		await rawApi.status('org-1', 'unrelated-change');
 		expect(onConversationDenied).toHaveBeenCalledExactlyOnceWith('selected');
 		expect(current?.state.conversations.map(({ id }) => id)).toEqual(['other']);
 		loader.dispose();

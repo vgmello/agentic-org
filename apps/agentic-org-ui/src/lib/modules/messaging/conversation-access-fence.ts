@@ -46,6 +46,7 @@ export class ConversationAccessFence {
 	private sequence = 0;
 	private scopeStartedAfter = 0;
 	private listingSeq = 0;
+	private reconciledSeq = 0;
 	private listed = new Set<string>();
 	private allowed = new Set<string>();
 	private inventoryDeniedThrough = 0;
@@ -57,6 +58,7 @@ export class ConversationAccessFence {
 		this.scopeStartedAfter = this.sequence;
 		this.inventoryDeniedThrough = this.sequence;
 		this.listingSeq = 0;
+		this.reconciledSeq = 0;
 		this.listed.clear();
 		this.allowed.clear();
 		this.deniedThrough.clear();
@@ -140,6 +142,7 @@ export class ConversationAccessFence {
 	} {
 		const withdrawn = [...new Set([...this.listed, ...this.allowed, ...knownIds])];
 		this.listingSeq = ++this.sequence;
+		this.reconciledSeq = 0;
 		this.inventoryDeniedThrough = this.sequence;
 		this.listed.clear();
 		this.allowed.clear();
@@ -171,6 +174,7 @@ export class ConversationAccessFence {
 			for (const id of inventory) {
 				if (this.listed.has(id) || !this.isConversationFresh(this.listingSeq, id)) continue;
 				this.bumpDenialFence(id, this.listingSeq);
+				this.confirmedWithdrawals.add(id);
 				fenced.push(id);
 			}
 			return { stale: false, superseded: true, omitted: [], newlyConfirmed: [], fenced };
@@ -180,6 +184,7 @@ export class ConversationAccessFence {
 		const nextListed = new Set(inventory);
 		const candidateIds = new Set([...priorIds, ...nextListed]);
 
+		if (ticket.listingSeq > this.listingSeq) this.reconciledSeq = 0;
 		this.listingSeq = ticket.listingSeq;
 		this.listed = nextListed;
 
@@ -191,7 +196,7 @@ export class ConversationAccessFence {
 		for (const id of priorIds) {
 			if (this.listed.has(id)) continue;
 			omitted.push(id);
-			if (this.recordWithdrawal(id, ticket.listingSeq)) newlyConfirmed.push(id);
+			if (this.recordWithdrawal(id, this.sequence)) newlyConfirmed.push(id);
 		}
 
 		return { stale: false, superseded: false, omitted, newlyConfirmed, fenced };
@@ -220,6 +225,17 @@ export class ConversationAccessFence {
 		}
 
 		const confirmed = new Set(confirmedHistoryIds);
+		// An older overlapping read at the same listingSeq (e.g. a peer alongside a restarted reader)
+		// filters its own snapshot without mutating or rolling back the newer reader's reconciled state.
+		if (ticket.listingSeq === this.listingSeq && ticket.seq < this.reconciledSeq) {
+			const withdrawn = listedIds.filter(
+				(id) =>
+					!this.isConversationFresh(ticket.seq, id) ||
+					(this.confirmedWithdrawals.has(id) && !confirmed.has(id))
+			);
+			return { applied: false, allowed: [], withdrawn, restored: [], added: false };
+		}
+
 		const nextAllowed = new Set<string>();
 		const withdrawn: string[] = [];
 		const restored: string[] = [];
@@ -248,7 +264,10 @@ export class ConversationAccessFence {
 		}
 		for (const id of nextAllowed) this.allowed.add(id);
 
+		const prevListingSeq = this.listingSeq;
 		this.listingSeq = ticket.listingSeq;
+		this.reconciledSeq =
+			ticket.listingSeq > prevListingSeq ? ticket.seq : Math.max(this.reconciledSeq, ticket.seq);
 		this.listed = new Set(nextAllowed);
 
 		return {

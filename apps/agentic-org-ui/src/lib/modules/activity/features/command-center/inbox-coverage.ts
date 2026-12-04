@@ -27,7 +27,6 @@ export interface InboxConversationGate {
 export class ActivityInboxCoverage {
 	private organizationId: string | undefined;
 	private sequence = 0;
-	private scopeStartedAfter = 0;
 	private latestMailbox = 0;
 	private readonly openInboxFence = new OpenInboxFence();
 	private mailboxReferences = new Set<string>();
@@ -47,13 +46,8 @@ export class ActivityInboxCoverage {
 			this.latestSnoozed = 0;
 			this.latestSnoozedObservation = 0;
 			this.snoozedMessageIds.clear();
-			this.scopeStartedAfter = this.sequence;
 		}
 		return ++this.sequence;
-	}
-
-	isInScope(read: number): boolean {
-		return read > this.scopeStartedAfter;
 	}
 
 	reconcile(
@@ -176,9 +170,7 @@ export class ActivityInboxCoverage {
 				this.mailboxLists(record);
 			return (
 				shouldCarry(item) ||
-				((outsideOpenPage || id !== undefined) &&
-					(conversationGate?.allows(item) ?? true) &&
-					this.keepsInboxItem(item))
+				((outsideOpenPage || id !== undefined) && (conversationGate?.allows(item) ?? true))
 			);
 		});
 		return [...incoming, ...carried];

@@ -32,6 +32,8 @@ export function createChatSnapshotLoader(opts: {
 	onCheckingLinkedThread?: (checking: boolean) => void;
 	/** Monotonic auth session generation so in-place re-login re-subscribes to conversation denials. */
 	getSessionGeneration?: () => number;
+	/** Whether an authenticated browser session is active; gates denial subscriptions across sign-out/re-login. */
+	isSignedIn?: () => boolean;
 	/** Notifies when auth session state changes so an open Chat re-subscribes immediately after re-login. */
 	onSessionChanged?: (listener: () => void) => () => void;
 	debounceMs?: number;
@@ -41,17 +43,24 @@ export function createChatSnapshotLoader(opts: {
 	let snapshotOrg: string | undefined;
 	let debounceTimer: ReturnType<typeof setTimeout> | undefined;
 	let activeAbort: AbortController | undefined;
-	let denialSubscription: { orgId: string; generation: number; stop: () => void } | undefined;
+	let denialOrg: string | undefined;
+	let denialSubscription: { orgId: string; sessionKey: string; stop: () => void } | undefined;
 	let activeDenials: Set<string> | undefined;
 	let live: { orgId: string; stop: () => void } | undefined;
 	const watching = new AbortController();
 	const currentSessionGeneration = () =>
 		opts.getSessionGeneration ? opts.getSessionGeneration() : appSession.sessionGeneration;
+	const currentSignedOut = () =>
+		opts.isSignedIn ? !opts.isSignedIn() : appSession.state.kind === 'signed-out';
+	const currentSessionKey = () =>
+		opts.getSessionGeneration || opts.isSignedIn
+			? `${currentSessionGeneration()}:${currentSignedOut() ? 'out' : 'in'}`
+			: `${appSession.sessionGeneration}:${appSession.state.kind}:${appSession.callerScope ?? ''}`;
 	const subscribeSessionChanges =
 		opts.onSessionChanged ?? ((listener) => appSession.onStateChanged(() => listener()));
 	const stopSessionWatch = subscribeSessionChanges(() => {
-		if (destroyed || !denialSubscription) return;
-		subscribeConversationDenials(opts.getOrganizationId());
+		if (destroyed || !denialOrg) return;
+		subscribeConversationDenials(denialOrg);
 	});
 	// Some changes publish no stream frame (read state, mute, channel membership); a return to the tab catches them.
 	globalThis.document?.addEventListener(
@@ -72,19 +81,21 @@ export function createChatSnapshotLoader(opts: {
 	}
 
 	function subscribeConversationDenials(orgId: string) {
-		const generation = currentSessionGeneration();
-		if (denialSubscription?.orgId === orgId && denialSubscription.generation === generation) return;
+		denialOrg = orgId;
+		if (currentSignedOut()) {
+			denialSubscription?.stop();
+			denialSubscription = undefined;
+			return;
+		}
+		const sessionKey = currentSessionKey();
+		if (denialSubscription?.orgId === orgId && denialSubscription.sessionKey === sessionKey) return;
 		denialSubscription?.stop();
 		const stop = opts.chatApi.subscribeConversationDenials?.(orgId, (id) => {
-			if (
-				!destroyed &&
-				orgId === opts.getOrganizationId() &&
-				generation === currentSessionGeneration()
-			) {
+			if (!destroyed && orgId === opts.getOrganizationId() && sessionKey === currentSessionKey()) {
 				withdraw(id);
 			}
 		});
-		denialSubscription = stop ? { orgId, generation, stop } : undefined;
+		denialSubscription = stop ? { orgId, sessionKey, stop } : undefined;
 	}
 
 	async function load(): Promise<ChatLoadResult> {
@@ -198,6 +209,7 @@ export function createChatSnapshotLoader(opts: {
 		activeAbort?.abort();
 		activeAbort = undefined;
 		activeDenials = undefined;
+		denialOrg = undefined;
 		denialSubscription?.stop();
 		denialSubscription = undefined;
 		live?.stop();

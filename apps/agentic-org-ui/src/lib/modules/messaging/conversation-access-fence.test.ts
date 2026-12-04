@@ -118,4 +118,75 @@ describe('ConversationAccessFence', () => {
 		expect(fence.isInScope(after.seq)).toBe(true);
 		expect(fence.isFresh(after.seq)).toBe(true);
 	});
+
+	it('fences an overlapping in-flight reader started before another listing omits a conversation', () => {
+		const fence = new ConversationAccessFence();
+		const r1 = fence.beginRead();
+		fence.reconcileAuthorized(r1, ['conv'], ['conv']);
+		expect(fence.allows('conv')).toBe(true);
+
+		const readerA = fence.beginRead(); // seq=2, listingSeq=2
+		const readerB = fence.beginRead(); // seq=3, listingSeq=3 (holds stale pre-revocation data)
+
+		// Reader A observes omission of 'conv'; watermark must fence Reader B (seq=3) too.
+		const observed = fence.observeListing(readerA, []);
+		expect(observed.omitted).toEqual(['conv']);
+		expect(fence.isConversationFresh(readerB.seq, 'conv')).toBe(false);
+
+		const staleReconcile = fence.reconcileAuthorized(readerB, ['conv'], ['conv']);
+		expect(staleReconcile.withdrawn).toContain('conv');
+		expect(fence.allows('conv')).toBe(false);
+	});
+
+	it('requires confirmed history before restoring a cold omitted conversation', () => {
+		const fence = new ConversationAccessFence();
+		const oldRead = fence.beginRead();
+		const newerRead = fence.beginRead();
+
+		fence.observeListing(newerRead, ['kept']);
+		const oldObserved = fence.observeListing(oldRead, ['cold', 'kept']);
+		expect(oldObserved.superseded).toBe(true);
+		expect(oldObserved.fenced).toEqual(['cold']);
+
+		// Listing re-includes 'cold' without confirmed history -> must remain blocked.
+		const unconfirmed = fence.beginRead();
+		const res1 = fence.reconcileAuthorized(unconfirmed, ['cold', 'kept'], ['kept']);
+		expect(res1.withdrawn).toContain('cold');
+		expect(fence.allows('cold')).toBe(false);
+
+		// Confirmed history restores 'cold'.
+		const confirmed = fence.beginRead();
+		const res2 = fence.reconcileAuthorized(confirmed, ['cold', 'kept'], ['cold', 'kept']);
+		expect(res2.restored).toContain('cold');
+		expect(fence.allows('cold')).toBe(true);
+	});
+
+	it('does not let an older overlapping reader undo a restarted reader at the same listingSeq', () => {
+		const fence = new ConversationAccessFence();
+		const readerA = fence.beginRead(); // seq=1, listingSeq=1
+		const readerB = fence.beginRead(); // seq=2, listingSeq=2
+
+		fence.observeListing(readerA, ['x', 'y']);
+		fence.observeListing(readerB, ['x', 'y']);
+		fence.denyConversation('x');
+
+		// Reader A restarts adopting listingSeq=2 (seq=3 > readerB.seq=2) and restores 'x' with confirmed history.
+		const restartA = fence.beginRead(fence.currentListingSeq());
+		fence.observeListing(restartA, ['x', 'y']);
+		const restored = fence.reconcileAuthorized(restartA, ['x', 'y'], ['x', 'y']);
+		expect(restored.applied).toBe(true);
+		expect(restored.restored).toEqual(['x']);
+		expect(fence.allows('x')).toBe(true);
+
+		// Older overlapping Reader B (seq=2, listingSeq=2) finishes with only ['y'] and must NOT undo restartA's restore.
+		const staleB = fence.reconcileAuthorized(readerB, ['y'], ['y']);
+		expect(staleB.applied).toBe(false);
+		expect(fence.allows('x')).toBe(true);
+		expect(fence.allows('y')).toBe(true);
+
+		// A fresh listing without confirmed history keeps 'x' allowed because it was not re-withdrawn.
+		const next = fence.beginRead();
+		fence.reconcileAuthorized(next, ['x', 'y'], []);
+		expect(fence.allows('x')).toBe(true);
+	});
 });

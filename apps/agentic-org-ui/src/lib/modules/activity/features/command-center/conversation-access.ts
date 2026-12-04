@@ -1,9 +1,6 @@
 import { SvelteSet } from 'svelte/reactivity';
 import type { InboxItem } from '$lib/modules/inbox';
-import {
-	ConversationAccessFence,
-	type ConversationReadTicket
-} from '$lib/modules/messaging/conversation-access-fence';
+import { ConversationAccessFence, type ConversationReadTicket } from '$lib/modules/messaging';
 import { inboxConversationId, rowConversationId } from '../../conversation-identity';
 import type { ActivityChatAccess, ActivityFeedResult, ActivityRow } from '../../types';
 import type { InboxConversationGate } from './inbox-coverage';

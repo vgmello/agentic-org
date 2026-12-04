@@ -11,7 +11,7 @@ import {
 	decodeChatMessage,
 	type DecodedChatConversation,
 	type DecodedChatMessage
-} from '$lib/modules/messaging/http-wire';
+} from '$lib/modules/messaging';
 import { toAppError, type AppError } from '$lib/proto';
 import type { ActivityChatAccess, ActivityScope, ActivityThreadTarget } from './types';
 
@@ -55,14 +55,14 @@ function toWireConversation(decoded: DecodedChatConversation): WireConversation 
 }
 
 function toWireMessage(decoded: DecodedChatMessage): WireMessage {
-	const { message, senderDisplayName } = decoded;
+	const { message, senderDisplayName, rawBody } = decoded;
 	return {
 		id: message.id,
 		conversationId: message.conversation_id,
 		from: message.from,
 		...(senderDisplayName ? { fromName: senderDisplayName } : {}),
 		kind: message.kind,
-		body: message.body || undefined,
+		body: rawBody,
 		at: message.created_at,
 		attachments: message.attachment_meta ? [...message.attachment_meta] : [],
 		threadRootId: message.thread_root_id,

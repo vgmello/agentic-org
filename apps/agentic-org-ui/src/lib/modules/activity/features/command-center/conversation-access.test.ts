@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { ConversationAccessFence } from '$lib/modules/messaging/conversation-access-fence';
+import { ConversationAccessFence } from '$lib/modules/messaging';
 import { ConversationAccess } from './conversation-access';
 
 describe('ConversationAccess', () => {
