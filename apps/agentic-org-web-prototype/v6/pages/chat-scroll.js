@@ -12,8 +12,16 @@ const yOf = (s, el) => el.getBoundingClientRect().top - s.getBoundingClientRect(
    start for boundary placement. */
 const items = (s) => [...s.querySelectorAll(":scope > .msg, :scope > .chat-day-rule")];
 
-/* Height of the sticky day band, which covers the top of whatever message sits at the stream's top edge. */
-const bandOf = (s) => s.querySelector(":scope > .chat-day")?.offsetHeight || 0;
+/* Height of the sticky older-day band: activeBandOf measures what is visibly pinned right now
+   (0 when reading Today, where older day labels are hidden); bandFor checks whether a target
+   element sits under an older day (which pins a label) or Today (which does not). */
+const olderBandOf = (s) => s.querySelector(":scope > .chat-day:not(.is-today)")?.offsetHeight || 0;
+const activeBandOf = (s) => s.querySelector(":scope > .chat-day.is-stuck")?.offsetHeight || 0;
+function bandFor(s, el) {
+  const today = s.querySelector(":scope > .chat-day.is-today");
+  if (today && el && (today.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING)) return 0;
+  return olderBandOf(s);
+}
 function setSpacer(s, px) {
   s.dataset.spacer = String(px);
   s.style.setProperty("--chat-spacer", px + "px");
@@ -38,10 +46,9 @@ function boundaryY(s) {
   if (max <= 0) return 0;
   const cap = Math.min(120, s.clientHeight / 5);
   let best = max, bestCost = Infinity;
-  const band = bandOf(s);
   for (const el of items(s)) {
-    /* A message opens just below the day band; a day's own start shows its label in place. */
-    const y = yOf(s, el) - BOUNDARY_GAP - (el.classList.contains("msg") ? band : 0);
+    /* A message opens just below the day band when its day pins one; Today and a day's own start need none. */
+    const y = yOf(s, el) - BOUNDARY_GAP - (el.classList.contains("msg") ? bandFor(s, el) : 0);
     if (y > max + cap) continue;
     const cost = y >= max ? y - max : (max - y) * 2;
     if (cost < bestCost) { best = y; bestCost = cost; }
@@ -61,7 +68,7 @@ function messageEl(s, mid) {
 }
 /* A linked message sits a third of the way down, or just below the sticky day band when it is taller than the view,
    so the band never covers its author line. */
-const linkedOffset = (s, el) => Math.max(BOUNDARY_GAP + bandOf(s), (s.clientHeight - el.offsetHeight) / 3);
+const linkedOffset = (s, el) => Math.max(BOUNDARY_GAP + bandFor(s, el), (s.clientHeight - el.offsetHeight) / 3);
 function placeAt(s, pos) {
   const anchor = messageEl(s, pos.mid || pos.target);
   if (anchor && pos.target) return scrollToY(s, Math.max(0, yOf(s, anchor) - linkedOffset(s, anchor)));
@@ -77,15 +84,16 @@ function markStuckDays(s) {
   const today = s.querySelector(":scope > .chat-day.is-today");
   const inToday = Boolean(today) && today.getBoundingClientRect().top - top < 1;
   for (const d of s.querySelectorAll(":scope > .chat-day:not(.is-today)")) {
-    d.classList.toggle("is-stuck", s.scrollTop > 0 && d.getBoundingClientRect().top - top < 1);
+    d.classList.toggle("is-stuck", !inToday && s.scrollTop > 0 && d.getBoundingClientRect().top - top < 1);
     d.classList.toggle("is-past", inToday);
   }
+  s.style.setProperty("--chat-band", activeBandOf(s) + "px");
 }
-/* When the reading position cuts into a message, its author line stays visible: the header sticks under the day
-   band (.is-cut) until the message scrolls away, or until the reader scrolls back to its start. */
-const viewTop = (s) => s.getBoundingClientRect().top + bandOf(s);
+/* When the reading position cuts into a message, its author line stays visible: the header sticks at the stream's
+   visible top edge (flush under any visible older-day band) until the message scrolls away or back into view. */
+const viewTop = (s) => s.getBoundingClientRect().top + activeBandOf(s);
 function markCut(s) {
-  s.style.setProperty("--chat-band", bandOf(s) + "px");
+  s.style.setProperty("--chat-band", activeBandOf(s) + "px");
   for (const el of s.querySelectorAll(":scope > .msg.is-cut")) el.classList.remove("is-cut");
   const top = viewTop(s);
   const cut = [...s.querySelectorAll(":scope > .msg:not(.cont)")].find((m) => {
@@ -134,7 +142,7 @@ function snapToAsk(s) {
   const past = msg.getBoundingClientRect().bottom - viewTop(s) + BOUNDARY_GAP;
   const blank = past - (s.scrollHeight - spacerOf(s) - s.clientHeight - s.scrollTop);
   if (msg !== newest && blank <= s.clientHeight * 0.4) scrollToY(s, s.scrollTop + past);
-  else scrollToY(s, Math.max(0, yOf(s, msg) - BOUNDARY_GAP - bandOf(s)));
+  else scrollToY(s, Math.max(0, yOf(s, msg) - BOUNDARY_GAP - bandFor(s, msg)));
   markStuckDays(s);
   markCut(s);
 }
@@ -241,7 +249,8 @@ function syncAskJump(s) {
 function jumpToAsk() {
   const s = document.querySelector(".chat .chmain .msgs[data-ch]"), card = s && asksAbove(s).pop();
   if (!card) return;
-  s.scrollTop += card.closest(".msg").getBoundingClientRect().top - s.getBoundingClientRect().top - 8 - bandOf(s);
+  const msg = card.closest(".msg");
+  s.scrollTop += msg.getBoundingClientRect().top - s.getBoundingClientRect().top - 8 - bandFor(s, msg);
   card.querySelector(".chat-needs-q").focus({ preventScroll: true });
   syncAskJump(s);
 }

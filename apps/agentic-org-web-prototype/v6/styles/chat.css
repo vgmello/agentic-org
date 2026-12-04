@@ -177,29 +177,30 @@
 
 /* ---------------------------------------------------------------- stream */
 /* Short histories start at the top; --chat-spacer lets a long history open on a message boundary. */
-.chat .chmain .msgs { gap: 16px; padding-block: 16px calc(20px + var(--chat-spacer, 0px)); }
+.chat .chmain .msgs { --chat-sticky-bg: var(--ocean-canvas, var(--graphite-canvas, var(--card-surface, var(--gray-800)))); gap: 16px; padding-block: 16px calc(20px + var(--chat-spacer, 0px)); }
 /* Day divider. The label sticks to the stream's top edge while that day's messages scroll under it, until the
    next day's label takes its place; stuck, it is a solid band (.is-stuck, set on scroll) so no text shows
    through. A zero-height marker before it keeps the day's start for placement (a stuck label's box moves). */
 .chat-day-rule { flex: none; height: 0; margin-block-end: -16px; }
 /* Sticky offsets count from the stream's content edge; -16px (its top padding) pins the band to the visible top. */
-.chat-day { position: sticky; top: -16px; z-index: 2; display: flex; align-items: center; gap: 12px; margin: 0 -8px -6px; padding: 4px 8px; font-size: var(--fs-xs); font-weight: 600; line-height: 1.5; color: color-mix(in srgb, var(--gray-400) 72%, var(--gray-300)); }
+.chat-day { position: sticky; top: -16px; z-index: 3; display: flex; align-items: center; gap: 12px; margin: 0 -8px -6px; padding: 4px 8px; font-size: var(--fs-xs); font-weight: 600; line-height: 1.5; color: color-mix(in srgb, var(--gray-400) 72%, var(--gray-300)); }
 .chat-day::before, .chat-day::after { content: ""; flex: 1 1 auto; border-block-start: 1px solid var(--line2); }
 /* Older-day labels stay pinned while that day is read; Today has no label and its line scrolls in place. Once the
    reader is in today's messages the older label is hidden (.is-past, chat-scroll.js), never pinned over today. */
 #main .chat .chat-day.is-today { position: relative; top: auto; gap: 0; }
 #main .chat .chat-day.is-past { visibility: hidden; }
 #main .chat .chat-day.is-today::after { display: none; }
-.chat-day.is-stuck { background: color-mix(in srgb, var(--card-surface, var(--gray-900)) 92%, transparent); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); box-shadow: 0 1px 0 var(--line2); }
+.chat-day.is-stuck { background: color-mix(in srgb, var(--chat-sticky-bg) 96%, transparent); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); box-shadow: 0 1px 0 var(--line); }
 .chat .msg { position: relative; margin-inline: -8px; padding: 4px 8px; border-radius: var(--radius-md); }
 .chat .chmain .msg:hover, .chat .chmain .msg:focus-within { background: var(--hover); }
 /* Where this visit's unread messages begin. */
 .chat-new-rule { display: flex; align-items: center; gap: 12px; margin-block: -4px; font-size: var(--fs-xs); font-weight: 600; color: var(--tone-accent-ink); }
 .chat-new-rule::before, .chat-new-rule::after { content: ""; flex: 1 1 auto; border-block-start: 1px solid color-mix(in srgb, var(--tone-accent) 60%, transparent); }
 .chat-new-rule::before { flex: 0 0 8px; }
-/* A message the opening position cuts into keeps its author line under the day band (sticky offsets count from the
-   stream's content edge, so -16px is its top padding). */
-.chat .chmain .msg.is-cut .hd { position: sticky; top: calc(var(--chat-band, 0px) - 16px); z-index: 1; margin-inline: -8px; padding-inline: 8px; background: color-mix(in srgb, var(--card-surface, var(--gray-900)) 92%, transparent); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); box-shadow: 0 1px 0 var(--line2); }
+/* A message the opening position cuts into keeps its author line flush at the stream's top edge (or directly under a
+   visible older-day band). It spans the full message width (over the avatar gutter too) on the stream canvas surface
+   so it aligns cleanly with both message edges and never floats over peeking content. */
+.chat .chmain .msg.is-cut .hd { position: sticky; top: calc(var(--chat-band, 0px) - 16px); z-index: 2; margin-inline: -52px -8px; padding: 6px 8px 6px 52px; background: color-mix(in srgb, var(--chat-sticky-bg) 96%, transparent); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); box-shadow: 0 1px 0 var(--line); }
 .chat .msg .body { max-width: 72ch; }
 /* The message (its hover band and its tools) ends where the text column ends, so the tools sit by the words. */
 .chat .chmain .msgs > .msg { max-width: calc(72ch + 60px); }

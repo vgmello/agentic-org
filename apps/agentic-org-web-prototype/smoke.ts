@@ -2034,7 +2034,7 @@ async function checkCutAuthor(page: Page) {
   await navTo(page, "#/chat/agency-v1");
   await page.waitForTimeout(400);
   const at = await page.evaluate(() => {
-    const s = document.querySelector(".chmain .msgs[data-ch]")!, band = s.querySelector(".chat-day")!.getBoundingClientRect().height;
+    const s = document.querySelector(".chmain .msgs[data-ch]")!, band = s.querySelector(":scope > .chat-day.is-stuck")?.getBoundingClientRect().height || 0;
     const line = s.getBoundingClientRect().top + band;
     const top = [...s.querySelectorAll(":scope > .msg:not(.cont)")].find((m) => m.getBoundingClientRect().bottom > line + 32)!;
     const hd = top.querySelector(".hd")!.getBoundingClientRect();
