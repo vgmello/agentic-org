@@ -553,7 +553,7 @@ fn verify_cleanup_head_and_status(
     Ok((head_oid, is_merged, on_remote))
 }
 
-/// Keep the clone when removing it would discard a locally named branch or tag.
+/// Keep the clone when removing it would discard a stash, local branch, or tag.
 fn verify_cleanup_refs(
     runner: &GitRunner,
     git_dir: &Path,
@@ -571,8 +571,14 @@ fn verify_cleanup_refs(
             "--format=%(objectname)%09%(refname)",
             "refs/heads",
             "refs/tags",
+            "refs/stash",
         ],
     )?;
+    if local.lines().any(|line| line.ends_with("\trefs/stash")) {
+        return Err(GitError::Conflict(
+            "preserve or clear the local stash before cleanup".into(),
+        ));
+    }
     // Cleanup archives the approved task tip itself. Every other ref needs a durable copy.
     let task_tip = format!("{approved_head}\trefs/heads/{branch}");
     let mut remaining: BTreeSet<_> = local.lines().filter(|line| *line != task_tip).collect();

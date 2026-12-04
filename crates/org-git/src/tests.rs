@@ -383,6 +383,30 @@ fn bare_cache_worktree_commit_push_hostile_config_hooks_and_cleanup() {
     assert_eq!(git_raw(&wt_dir, &["rev-parse", "side"]), side_tip);
     git_raw(&wt_dir, &["branch", "-D", "side"]);
     git_raw(&wt_dir, &["tag", "-d", "workspace-only"]);
+    for edit in ["first edit", "second edit"] {
+        fs::write(wt_dir.join("draft"), edit).unwrap();
+        git_raw(&wt_dir, &["add", "draft"]);
+        git_raw(&wt_dir, &["stash", "push"]);
+    }
+    let err = cleanup_worktree(
+        &runner,
+        &cache_dir,
+        &wt_dir,
+        &created.admin_dir_name,
+        &remote,
+        &created.branch,
+        "main",
+        &head_sha,
+        false,
+    )
+    .unwrap_err();
+    assert!(matches!(err, GitError::Conflict(message) if message.contains("stash")));
+    assert_eq!(
+        git_raw(&wt_dir, &["show", "stash@{0}:draft"]),
+        "second edit"
+    );
+    assert_eq!(git_raw(&wt_dir, &["show", "stash@{1}:draft"]), "first edit");
+    git_raw(&wt_dir, &["stash", "clear"]);
     // An agent's Cargo build output inside its worktree is ignored, so it neither blocks the
     // cleanup nor outlives it: tearing the worktree down reclaims its `target/` too.
     let build = wt_dir.join("target/debug/deps");
