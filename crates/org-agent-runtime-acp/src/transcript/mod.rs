@@ -4,9 +4,12 @@ mod agy_parse;
 mod agy_subagents;
 mod generic_parse;
 
+use std::borrow::Cow;
+
+use org_agent_runtime::carryover::strip_tagged_blocks;
 use org_agent_runtime::transcript::{
     LoadedSubagentTranscript, ParsedTranscript, SubagentTranscriptRef, TranscriptDiscoveryLayout,
-    TranscriptParser,
+    TranscriptEntry, TranscriptEntryKind, TranscriptParser,
 };
 
 use self::agy_parse::parse_agy_jsonl;
@@ -41,6 +44,24 @@ impl TranscriptParser for AgyTranscriptParser {
 
     fn parse(&self, raw: &str) -> ParsedTranscript {
         parse_agy_jsonl(raw)
+    }
+
+    /// Antigravity wraps each user turn as `<USER_REQUEST>` next to its own metadata blocks
+    /// (local time, settings changes); only the request is the person's.
+    fn conversation_text<'a>(&self, entry: &'a TranscriptEntry) -> Option<Cow<'a, str>> {
+        let text = entry.text.as_deref()?;
+        if entry.kind != TranscriptEntryKind::UserMessage {
+            return Some(Cow::Borrowed(text));
+        }
+        let kept = strip_tagged_blocks(text, |tag| {
+            matches!(tag, "ADDITIONAL_METADATA" | "USER_SETTINGS_CHANGE")
+        });
+        let request = kept
+            .trim()
+            .strip_prefix("<USER_REQUEST>")
+            .and_then(|r| r.strip_suffix("</USER_REQUEST>"))
+            .map(|r| r.trim().to_owned());
+        Some(request.map_or(kept, Cow::Owned))
     }
 
     fn attach_subagents(
@@ -93,5 +114,32 @@ impl TranscriptParser for GenericAcpTranscriptParser {
 
     fn parse(&self, raw: &str) -> ParsedTranscript {
         parse_generic_acp_jsonl(self.format_id, raw)
+    }
+}
+
+#[cfg(test)]
+mod carryover_tests {
+    use org_agent_runtime::carryover::render_carryover;
+
+    use super::*;
+
+    #[test]
+    fn carryover_keeps_only_the_agy_user_request() {
+        let raw = [
+            r#"{"type":"USER_INPUT","step_index":0,"source":"USER_EXPLICIT","status":"DONE","created_at":"2026-11-25T04:11:33Z","content":"<USER_REQUEST>\nfix the login bug\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nThe current local time is: injected-0042.\n</ADDITIONAL_METADATA>\n<USER_SETTINGS_CHANGE>\nThe user changed setting `Model Selection`: injected-0043.\n</USER_SETTINGS_CHANGE>"}"#,
+            r#"{"type":"SYSTEM_MESSAGE","step_index":1,"content":"<SYSTEM_MESSAGE>injected-0044</SYSTEM_MESSAGE>"}"#,
+            r#"{"type":"PLANNER_RESPONSE","step_index":2,"content":"Fixed it."}"#,
+        ]
+        .join("\n");
+        let parsed = AGY_TRANSCRIPT_PARSER.parse(&raw);
+        let doc =
+            render_carryover(&parsed, &AGY_TRANSCRIPT_PARSER, 1 << 20, &|t| t.to_owned()).text;
+        assert!(
+            doc.contains("### user\nfix the login bug\n\n### assistant\nFixed it."),
+            "{doc}"
+        );
+        for injected in ["injected-004", "<"] {
+            assert!(!doc.contains(injected), "kept {injected}: {doc}");
+        }
     }
 }
