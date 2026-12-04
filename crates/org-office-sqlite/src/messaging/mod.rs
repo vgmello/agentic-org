@@ -93,7 +93,7 @@ CREATE INDEX messaging_answer_files_by_id ON message_answer_attachments(organiza
 ";
 
 // Increment when Rust-owned messaging schema definitions change.
-const MESSAGING_ADAPTER_FORMAT: u32 = 5;
+const MESSAGING_ADAPTER_FORMAT: u32 = 6;
 
 fn create_query_schema(db: &Connection) -> rusqlite::Result<()> {
     db.execute_batch(
@@ -187,6 +187,14 @@ fn install_default_asks(db: &Connection) -> rusqlite::Result<()> {
                        AND COALESCE(json_extract(m.metadata_json, '$.card.required'), 0) = 0
                        AND COALESCE(json_extract(m.metadata_json, '$.card.approval'), 0) = 0
                        AND json_type(m.metadata_json, '$.card.default_at') = 'text'
+                       AND json_type(m.metadata_json, '$.card.questions') = 'array'
+                       AND EXISTS(SELECT 1 FROM json_each(m.metadata_json, '$.card.questions') q
+                           WHERE COALESCE(json_type(q.value, '$.default_value'),
+                                          json_type(q.value, '$.default_option')) = 'text')
+                       AND NOT EXISTS(SELECT 1 FROM json_each(m.metadata_json, '$.card.questions') q
+                           WHERE COALESCE(json_extract(q.value, '$.optional'), 0) = 0
+                             AND COALESCE(json_type(q.value, '$.default_value'),
+                                          json_type(q.value, '$.default_option'), '') <> 'text')
                        AND NOT EXISTS(SELECT 1 FROM messaging_answers a
                          WHERE a.organization_id = m.organization_id AND a.message_id = m.id
                            AND a.answer_json IS NOT NULL);

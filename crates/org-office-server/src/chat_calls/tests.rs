@@ -2774,13 +2774,42 @@ fn choice_ask_accepts_custom_reply_and_selected_option_with_note() {
     }
 }
 
+// Recreate the old builder's persisted deadline on cards with incomplete mandatory defaults.
+struct RetainedMixedDefaults {
+    ids: Vec<String>,
+    deadline: String,
+}
+impl org_office::testkit_support::store_open::StoreOp for RetainedMixedDefaults {
+    type Out = Result<(), org_store::StoreError>;
+    fn run<E: org_office::testkit_support::store_open::OfficeEngine>(
+        self,
+        store: &org_store::Store<E>,
+    ) -> Self::Out {
+        use org_office::messaging::{ports::MessagingRead, records};
+        store
+            .submit(None, false, move |uow| {
+                let mut change = org_store::Change::new(org_store::Ack::Durable);
+                for id in &self.ids {
+                    let mut record = uow.view().message(id)?.expect("retained ask");
+                    record.metadata.get_mut("card").unwrap()["default_at"] = json!(self.deadline);
+                    record.content_sha256 = record.compute_content_sha256();
+                    change = change.put(
+                        records::message_path(&record.conversation_id, id)?,
+                        records::encode_json(&record),
+                    );
+                }
+                Ok(change)
+            })
+            .map(|_| ())
+    }
+}
+
 #[test]
 fn expired_mixed_default_ask_stays_open_for_recipient_reply() {
     let _spawn = crate::transfer::tests::without_process_spawn();
     let clock = Arc::new(TestClock::new());
     let fx = LiveOfficeFixture::start_with_clock(clock.clone());
-    let ask_id = uuidv7(0x515);
-    let mut params = sample_yes_no_ask(ask_id.clone(), "owner", 0, None)
+    let mut params = sample_yes_no_ask(uuidv7(0x515), "owner", 0, None)
         .params::<org_proto::ask::ChatAsk>()
         .unwrap();
     params.wait_ms = Some(20);
@@ -2789,7 +2818,31 @@ fn expired_mixed_default_ask_stays_open_for_recipient_reply() {
     second.id = "q2".into();
     second.default_value = None;
     params.questions.push(second);
-    let request = Request::new::<org_proto::ask::ChatAsk>(305, &params).unwrap();
+    fx.sessions.set_budget_hold(Some("inspect".into()));
+    let mut legacy_ids = Vec::new();
+    for seed in 0x600..0x680 {
+        params.id = uuidv7(seed);
+        legacy_ids.push(params.id.clone());
+        let request = Request::new::<org_proto::ask::ChatAsk>(305, &params).unwrap();
+        assert!(matches!(
+            fx.shared
+                .answer_for_test(&request, &fx.hr_id, false)
+                .outcome,
+            Outcome::Result(_)
+        ));
+    }
+    let ask_id = legacy_ids[0].clone();
+    fx.office
+        .store_for_test()
+        .run(RetainedMixedDefaults {
+            ids: legacy_ids.clone(),
+            deadline: "2023-11-14T22:13:20.000Z".into(),
+        })
+        .unwrap();
+    params.id = uuidv7(0x700);
+    params.questions.pop();
+    let valid_id = params.id.clone();
+    let request = Request::new::<org_proto::ask::ChatAsk>(307, &params).unwrap();
     assert!(matches!(
         fx.shared
             .answer_for_test(&request, &fx.hr_id, false)
@@ -2798,6 +2851,34 @@ fn expired_mixed_default_ask_stays_open_for_recipient_reply() {
     ));
     clock.advance(50);
     fx.chat.sweep_default_asks();
+    let valid = fx
+        .office
+        .inspect_ask_status(&fx.hr_id, &valid_id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(valid.answer.unwrap().by, "default");
+    for id in &legacy_ids {
+        let status = fx
+            .office
+            .inspect_ask_status(&fx.hr_id, id)
+            .unwrap()
+            .unwrap();
+        assert!(status.answer.is_none());
+    }
+    let wakes = fx
+        .sessions
+        .store()
+        .read_pending_wakes(&fx.hr_id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        wakes
+            .items
+            .iter()
+            .filter(|i| i.source_id == valid_id)
+            .count(),
+        1
+    );
     let status = fx
         .office
         .inspect_ask_status(&fx.hr_id, &ask_id)

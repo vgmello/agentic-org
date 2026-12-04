@@ -735,7 +735,7 @@ macro_rules! memory_messaging_read {
                         m.kind == org_proto::msg::KIND_REQUEST
                             && m.origin_office_id == *office_id
                             && super::ask_card::parse_ask_card(m).is_some_and(|c| {
-                                !c.required && !c.approval && c.default_at.as_deref().is_some_and(|at| at <= now_utc)
+                                !c.required && !c.approval && c.default_at.as_deref().is_some_and(|at| at <= now_utc) && c.questions.iter().all(|q| q.optional || q.default_value.is_some()) && c.questions.iter().any(|q| q.default_value.is_some())
                             })
                             && !t.answers.values().any(|a| a.message_id == m.id && a.answer.is_some())
                     }).map(|(_, m)| m.id.clone()).take(128).collect()

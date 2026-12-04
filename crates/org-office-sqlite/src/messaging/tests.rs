@@ -220,7 +220,7 @@ fn default_ask_projection_is_bounded_and_office_scoped() {
     )
     .unwrap();
     db.execute(
-        "UPDATE messages SET kind = 'request', metadata_json = json_object('card', json_object('default_at', ?1))",
+        "UPDATE messages SET kind = 'request', metadata_json = json_object('card', json_object('default_at', ?1, 'questions', json_array(json_object('default_value', 'yes'))))",
         [NOW],
     ).unwrap();
     db.execute(
