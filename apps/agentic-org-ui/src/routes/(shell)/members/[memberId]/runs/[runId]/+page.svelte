@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { page } from '$app/state';
 	import { appSession } from '$lib/platform/auth/app-session.svelte';
-	import { canReadSessionLog } from '$lib/platform/auth/viewer-role';
+	import { canReadSessionLog } from '$lib/modules/members/features/session-log/access';
 	import PageHeader from '$lib/components/PageHeader.svelte';
 	import SessionLogView from '$lib/modules/members/features/session-log/SessionLogView.svelte';
 

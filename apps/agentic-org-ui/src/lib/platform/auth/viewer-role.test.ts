@@ -6,7 +6,6 @@ import {
 	canAddPerson,
 	canHire,
 	canManageAgent,
-	canReadSessionLog,
 	viewerAccess
 } from './viewer-role';
 
@@ -59,20 +58,6 @@ describe('canHire', () => {
 });
 
 describe('viewerAccess', () => {
-	it('only permits a real signed-in owner or administrator to read logs', () => {
-		expect(canReadSessionLog(signedIn('owner-1'), 'org-1', snapshot)).toBe(true);
-		expect(canReadSessionLog(signedIn('member-1', true), 'org-1', snapshot)).toBe(true);
-		expect(canReadSessionLog(signedIn('member-1'), 'org-1', snapshot)).toBe(false);
-		expect(canReadSessionLog(signedIn('lead-1'), 'org-1', snapshot)).toBe(false);
-		expect(canReadSessionLog({ kind: 'loading' }, 'org-1', snapshot)).toBe(false);
-		expect(
-			canReadSessionLog(
-				{ ...signedIn('owner-1'), authless: true } as AppSessionState,
-				'org-1',
-				snapshot
-			)
-		).toBe(false);
-	});
 	it('says Owner only for the owner, and reads the caller from the session link', () => {
 		expect(viewerAccess(signedIn('owner-1'), 'org-1', snapshot).label).toBe('Owner');
 		expect(viewerAccess(signedIn('lead-1'), 'org-1', snapshot).label).toBe('Member');

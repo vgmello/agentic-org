@@ -8,7 +8,7 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
 	import { appSession } from '$lib/platform/auth/app-session.svelte';
-	import { canReadSessionLog } from '$lib/platform/auth/viewer-role';
+	import { canReadSessionLog } from '../session-log/access';
 	import Loaded from '$lib/components/Loaded.svelte';
 	import StatusPill from '$lib/components/StatusPill.svelte';
 	import { mobileButton } from '$lib/components/classes';

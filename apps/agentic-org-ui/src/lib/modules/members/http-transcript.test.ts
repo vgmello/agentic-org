@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { readTranscript } from './http-transcript';
+import { readTranscript } from './http-transcript-request';
+import { readSessionLog } from './features/session-log/read';
 
 describe('session transcript gateway', () => {
 	const result = {
@@ -49,11 +50,15 @@ describe('session transcript gateway', () => {
 		read: vi.fn().mockResolvedValue({ status, body }),
 		submit: vi.fn()
 	});
+	const api = (http: ReturnType<typeof transport>) => ({
+		sessionFile: (org: string, member: string, run: string, signal?: AbortSignal) =>
+			readTranscript(http, org, member, run, signal)
+	});
 
 	it('maps the server-redacted transcript, nested entries and truncation', async () => {
 		const http = transport(200, { result });
 		const signal = new AbortController().signal;
-		const log = await readTranscript(http, 'o/1', 'a/1', 'r/1', signal);
+		const log = await readSessionLog(api(http), 'o/1', 'a/1', 'r/1', signal);
 		expect(log).toMatchObject({ truncated: true, nextCursor: 5 });
 		expect(http.read).toHaveBeenCalledWith(
 			'/api/v1/organizations/o%2F1/agents/a%2F1/sessions/r%2F1/transcript',
@@ -74,11 +79,11 @@ describe('session transcript gateway', () => {
 
 	it('rejects malformed and forbidden responses instead of displaying partial entries', async () => {
 		const malformed = transport(200, { result: { ...result, entries: [null] } });
-		await expect(readTranscript(malformed, 'o', 'a/1', 'r/1')).rejects.toMatchObject({
+		await expect(readSessionLog(api(malformed), 'o', 'a/1', 'r/1')).rejects.toMatchObject({
 			code: 'unavailable'
 		});
 		await expect(
-			readTranscript(transport(403, { result }), 'o', 'a/1', 'r/1')
+			readSessionLog(api(transport(403, { result })), 'o', 'a/1', 'r/1')
 		).rejects.toMatchObject({ code: 'not_authorized' });
 	});
 });

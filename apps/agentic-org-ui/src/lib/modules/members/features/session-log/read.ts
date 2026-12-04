@@ -6,6 +6,7 @@ import type { SessionFile } from '../../types';
 import type { SessionLog } from './entries';
 import { parseClaude } from './parse-claude';
 import { parseCodex } from './parse-codex';
+import { decodeTranscript } from '../../http-transcript';
 
 export function parseSessionFile(file: SessionFile): SessionLog {
 	const parsed = file.format === 'claude' ? parseClaude(file.lines) : parseCodex(file.lines);
@@ -20,7 +21,9 @@ export async function readSessionLog(
 	signal?: AbortSignal
 ): Promise<SessionLog> {
 	const result = await api.sessionFile(organizationId, memberId, runId, signal);
-	return 'lines' in result ? parseSessionFile(result) : result;
+	return 'lines' in result
+		? parseSessionFile(result)
+		: decodeTranscript(result.transcript, memberId, runId);
 }
 
 /** The runtime's name for the header: "Claude Code 2.1.4", "Codex". */

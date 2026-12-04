@@ -87,14 +87,3 @@ export function viewerAccess(
 export function accountMenuText(role: ViewerAccess['label']): string {
 	return role ? `You · ${role}` : 'You';
 }
-
-/** Transcripts require a verified signed-in owner or administrator, never authless inference. */
-export function canReadSessionLog(
-	state: AppSessionState,
-	organizationId: string,
-	snapshot: OrgSnapshot | null | undefined
-): boolean {
-	if (state.kind !== 'signed-in' || state.authless) return false;
-	const access = viewerAccess(state, organizationId, snapshot);
-	return access.owner || access.administrator;
-}

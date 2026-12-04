@@ -1,5 +1,4 @@
 import { asArr, asNum, asRec, asStr } from '$lib/platform/http/decode';
-import { unwrapGatewayResult, type GatewayHttpTransport } from '$lib/platform/http/gateway-errors';
 import type {
 	FileAction,
 	SessionEntry,
@@ -119,25 +118,10 @@ function decodeEntries(raw: unknown[], prefix: string): SessionEntry[] {
 	});
 }
 
-export async function readTranscript(
-	http: GatewayHttpTransport,
-	organizationId: string,
-	memberId: string,
-	runId: string,
-	signal?: AbortSignal
-): Promise<SessionLog> {
-	const reply = await http.read(
-		`/api/v1/organizations/${encodeURIComponent(organizationId)}/agents/${encodeURIComponent(memberId)}/sessions/${encodeURIComponent(runId)}/transcript`,
-		signal
-	);
+export function decodeTranscript(value: unknown, memberId: string, runId: string): SessionLog {
+	const r = asRec(value);
 	if (
-		reply.status === 403 ||
-		reply.status === 401 ||
-		asRec(asRec(reply.body)?.error)?.code === 'not_authorized'
-	)
-		throw { source: 'api', code: 'not_authorized', message: 'Access denied.' };
-	const r = unwrapGatewayResult(reply, 'Session log could not be loaded.');
-	if (
+		!r ||
 		r.employee_id !== memberId ||
 		r.session_id !== runId ||
 		!Array.isArray(r.entries) ||
