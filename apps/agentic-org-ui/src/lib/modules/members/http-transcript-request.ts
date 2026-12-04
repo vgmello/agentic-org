@@ -11,10 +11,11 @@ export async function readTranscript(
 	organizationId: string,
 	memberId: string,
 	runId: string,
-	signal?: AbortSignal
+	signal?: AbortSignal,
+	cursor?: number
 ): Promise<SessionTranscriptWire> {
 	const reply = await http.read(
-		`${agentPath(organizationId, memberId)}/sessions/${encodeURIComponent(runId)}/transcript`,
+		`${agentPath(organizationId, memberId)}/sessions/${encodeURIComponent(runId)}/transcript${cursor === undefined ? '' : `?cursor=${encodeURIComponent(cursor)}`}`,
 		signal
 	);
 	if (

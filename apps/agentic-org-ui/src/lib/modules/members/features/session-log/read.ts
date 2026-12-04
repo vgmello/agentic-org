@@ -18,9 +18,10 @@ export async function readSessionLog(
 	organizationId: string,
 	memberId: string,
 	runId: string,
-	signal?: AbortSignal
+	signal?: AbortSignal,
+	cursor?: number
 ): Promise<SessionLog> {
-	const result = await api.sessionFile(organizationId, memberId, runId, signal);
+	const result = await api.sessionFile(organizationId, memberId, runId, signal, cursor);
 	return 'lines' in result
 		? parseSessionFile(result)
 		: decodeTranscript(result.transcript, memberId, runId);

@@ -46,7 +46,8 @@ export interface MembersApi {
 		organizationId: string,
 		memberId: string,
 		runId: string,
-		signal?: AbortSignal
+		signal?: AbortSignal,
+		cursor?: number
 	): Promise<SessionFile | SessionTranscriptWire>;
 	role(organizationId: string, memberId: string): Promise<RoleView>;
 	/**

@@ -51,8 +51,13 @@ describe('session transcript gateway', () => {
 		submit: vi.fn()
 	});
 	const api = (http: ReturnType<typeof transport>) => ({
-		sessionFile: (org: string, member: string, run: string, signal?: AbortSignal) =>
-			readTranscript(http, org, member, run, signal)
+		sessionFile: (
+			org: string,
+			member: string,
+			run: string,
+			signal?: AbortSignal,
+			cursor?: number
+		) => readTranscript(http, org, member, run, signal, cursor)
 	});
 
 	it('maps the server-redacted transcript, nested entries and truncation', async () => {
@@ -85,5 +90,29 @@ describe('session transcript gateway', () => {
 		await expect(
 			readSessionLog(api(transport(403, { result })), 'o', 'a/1', 'r/1')
 		).rejects.toMatchObject({ code: 'not_authorized' });
+	});
+
+	it('preserves a tool call subagent and requests the next transcript page', async () => {
+		const child = result.entries[4].subagent;
+		const http = transport(200, {
+			result: {
+				...result,
+				truncated: false,
+				next_cursor: 1000,
+				entries: [{ id: '6', turn_index: 10, kind: 'tool_call', subagent: child }]
+			}
+		});
+		const log = await readSessionLog(api(http), 'o/1', 'a/1', 'r/1', undefined, 500);
+		expect(http.read).toHaveBeenCalledWith(
+			'/api/v1/organizations/o%2F1/agents/a%2F1/sessions/r%2F1/transcript?cursor=500',
+			undefined
+		);
+		expect(log).toMatchObject({ truncated: false, nextCursor: 1000 });
+		expect(log.entries.slice(0, 3)).toMatchObject([
+			{ kind: 'tool_call', input: '' },
+			{ kind: 'notice', text: 'Subagent: Child' },
+			{ kind: 'message', text: '<child>' }
+		]);
+		expect(new Set(log.entries.map((entry) => entry.id)).size).toBe(log.entries.length);
 	});
 });

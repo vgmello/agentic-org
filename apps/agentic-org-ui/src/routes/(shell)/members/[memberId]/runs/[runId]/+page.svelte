@@ -26,6 +26,8 @@
 		}}
 	/>
 	<p class="p-4 text-fg-secondary" role="status">
-		Only owners and administrators can read session logs.
+		{appSession.state.kind === 'loading'
+			? 'Checking access…'
+			: 'Only owners can read session logs.'}
 	</p>
 {/if}

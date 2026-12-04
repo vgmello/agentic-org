@@ -27,7 +27,7 @@ function format(value: unknown): SessionFormat {
 
 function fileAction(value: unknown): FileAction {
 	if (value === 'read' || value === 'edit' || value === 'delete') return value;
-	return value === 'write' ? 'edit' : 'reference';
+	return value === 'write' ? 'create' : 'reference';
 }
 
 function addFileSummaries(entries: SessionEntry[], raw: unknown, prefix: string) {
@@ -46,6 +46,26 @@ function addFileSummaries(entries: SessionEntry[], raw: unknown, prefix: string)
 			});
 		}
 	}
+}
+
+function decodeSubagent(
+	raw: unknown,
+	base: { id: string; at?: string },
+	fallback: string
+): SessionEntry[] {
+	const child = asRec(raw);
+	const nested = decodeEntries(asArr(child?.entries), base.id);
+	addFileSummaries(nested, child?.files, base.id);
+	return [
+		{
+			...base,
+			kind: 'notice',
+			text: child
+				? `Subagent: ${asStr(child.label) ?? asStr(child.agent_id) ?? 'Unknown'}`
+				: fallback
+		},
+		...nested
+	];
 }
 
 function decodeEntries(raw: unknown[], prefix: string): SessionEntry[] {
@@ -69,8 +89,11 @@ function decodeEntries(raw: unknown[], prefix: string): SessionEntry[] {
 						callId: asStr(r.tool_use_id),
 						tool: asStr(r.tool_name) ?? 'Tool',
 						summary: text,
-						input: JSON.stringify(r.tool_input ?? '', null, 2)
-					}
+						input: r.tool_input == null ? '' : JSON.stringify(r.tool_input, null, 2)
+					},
+					...(asRec(r.subagent)
+						? decodeSubagent(r.subagent, { ...base, id: `${base.id}-child` }, text)
+						: [])
 				];
 			case 'tool_result':
 				return [
@@ -97,21 +120,12 @@ function decodeEntries(raw: unknown[], prefix: string): SessionEntry[] {
 			}
 			case 'usage':
 				return [];
-			case 'subagent_run': {
-				const child = asRec(r.subagent);
-				const nested = decodeEntries(asArr(child?.entries), base.id);
-				addFileSummaries(nested, child?.files, base.id);
+			case 'subagent_run':
+				return decodeSubagent(r.subagent, base, text);
+			case 'raw':
 				return [
-					{
-						...base,
-						kind: 'notice',
-						text: child
-							? `Subagent: ${asStr(child.label) ?? asStr(child.agent_id) ?? 'Unknown'}`
-							: text
-					},
-					...nested
+					{ ...base, kind: 'raw', source: [asStr(r.raw_type), text].filter(Boolean).join('\n') }
 				];
-			}
 			default:
 				return [{ ...base, kind: 'notice', text: text || asStr(r.raw_type) || 'Transcript entry' }];
 		}

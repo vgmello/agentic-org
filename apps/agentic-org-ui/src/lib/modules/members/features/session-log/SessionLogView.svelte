@@ -41,8 +41,9 @@
 	} = $props();
 
 	// Not found (no log kept, or not this member's run) is a state of its own, without Retry.
+	let cursor = $state<number | undefined>(undefined);
 	const log = new Resource((signal) =>
-		readSessionLog(membersApi, organizationId, memberId, runId, signal).catch((e) => {
+		readSessionLog(membersApi, organizationId, memberId, runId, signal, cursor).catch((e) => {
 			if (toAppError(e).code === 'not_found') return null;
 			if (toAppError(e).code === 'not_authorized') {
 				// A refusal after Retry replaces the retry button; give focus a stable destination.
@@ -53,6 +54,14 @@
 			throw e;
 		})
 	);
+	function openPage(next: number | undefined) {
+		document.getElementById('shell-page-title')?.focus();
+		cursor = next;
+		expanded = {};
+		log.data = undefined;
+		log.state = 'loading';
+		void log.reload();
+	}
 	// The run this log belongs to, for the header line; the log shows without it.
 	const run = new Resource(async () =>
 		(await membersApi.runs(organizationId, memberId)).find((t) => t.id === runId)
@@ -124,7 +133,7 @@
 	emptyLevel={2}
 	emptyTitle={log.data === 'denied' ? 'Access denied' : 'No session log'}
 	emptyDescription={log.data === 'denied'
-		? 'Only owners and administrators can read session logs.'
+		? 'Only owners can read session logs.'
 		: `No session log was kept for this run, or it isn't one of ${name ?? 'this member'}'s runs.`}
 >
 	{#snippet emptyAction()}
@@ -138,6 +147,28 @@
 			{@const shown = visibleEntries(l.entries, { tools: showTools, files: showFiles })}
 			{@const files = touchedFiles(l.entries)}
 			{@const usage = usageTotals(l.entries)}
+			{#if cursor !== undefined || l.nextCursor !== undefined}
+				<nav
+					aria-label="Transcript pages"
+					class="flex flex-wrap items-center gap-3 border-b border-line-subtle px-4 py-3"
+				>
+					<p class="text-sm text-fg-secondary">
+						{l.nextCursor !== undefined
+							? 'More transcript entries are available.'
+							: 'Last transcript page.'}
+					</p>
+					{#if cursor !== undefined}
+						<button type="button" class={linkClass} onclick={() => openPage(undefined)}
+							>First page</button
+						>
+					{/if}
+					{#if l.nextCursor !== undefined}
+						<button type="button" class={linkClass} onclick={() => openPage(l.nextCursor)}
+							>Next page</button
+						>
+					{/if}
+				</nav>
+			{/if}
 			<div class="border-b border-line-subtle px-4 py-4 min-[640px]:px-6 min-[1024px]:px-8">
 				<div class={factsWrap}>
 					<ul role="list" class="{factsList} text-xs/5 text-fg-muted">

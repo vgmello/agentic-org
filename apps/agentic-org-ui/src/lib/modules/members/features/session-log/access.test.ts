@@ -14,11 +14,14 @@ const signedIn = (employeeId: string, admin = false, authless = false) =>
 		session: { admin, organizations: [{ org_id: 'org', employee_id: employeeId }] }
 	}) as AppSessionState;
 
-it('permits the session-log surface for verified owners or administrators only', () => {
+it('permits the session-log surface for verified owners only', () => {
 	expect(canReadSessionLog(signedIn('owner'), 'org', snapshot)).toBe(true);
-	expect(canReadSessionLog(signedIn('member', true), 'org', snapshot)).toBe(true);
+	expect(canReadSessionLog(signedIn('member', true), 'org', snapshot)).toBe(false);
 	expect(canReadSessionLog(signedIn('member'), 'org', snapshot)).toBe(false);
-	expect(canReadSessionLog(signedIn('owner', false, true), 'org', snapshot)).toBe(false);
+	expect(canReadSessionLog(signedIn('owner', false, true), 'org', snapshot)).toBe(true);
+	expect(canReadSessionLog(signedIn('unlinked', true), 'org', snapshot)).toBe(false);
+	expect(canReadSessionLog(signedIn('owner', true), 'org', undefined)).toBe(false);
+	expect(canReadSessionLog(signedIn('owner', true), 'org', null)).toBe(false);
 	expect(canReadSessionLog(signedIn('owner'), 'other', snapshot)).toBe(false);
 	expect(canReadSessionLog({ kind: 'loading' }, 'org', snapshot)).toBe(false);
 });
