@@ -5,7 +5,9 @@
 //! reclaiming ignored build outputs (`target/`, `node_modules/`) and reporting freed space.
 //! Never deletes a worktree with uncommitted changes, unpushed commits, or an active agent turn.
 
-use std::path::Path;
+use std::ffi::OsStr;
+use std::io::ErrorKind;
+use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
@@ -13,7 +15,6 @@ use std::time::Duration;
 
 use org_git::{cleanup_worktree, remote_default_branch, CleanupOptions, GitError};
 use org_office::git::{bare_cache_path, TaskWorkspaceRecord};
-use org_proto::directory::MemberPresence;
 use org_proto::tasks::TaskStatus;
 
 use super::credentials::resolve_remote_spec;
@@ -36,9 +37,43 @@ pub(crate) struct WorktreeCleanupReport {
     pub freed_bytes: u64,
 }
 
+enum WorktreePathState {
+    PresentDir(PathBuf),
+    Absent,
+    InvalidOrError(String),
+}
+
+fn has_traversal_or_dot(path: &Path) -> bool {
+    path.components()
+        .any(|c| matches!(c, Component::ParentDir | Component::CurDir))
+}
+
+/// Inspects a worktree path without following symlinks (stripping trailing slashes first) and
+/// fails closed on traversal components, symlinks, non-directories, and non-`NotFound` I/O errors.
+fn inspect_worktree_path(wt_path: &Path) -> WorktreePathState {
+    if has_traversal_or_dot(wt_path) {
+        return WorktreePathState::InvalidOrError(
+            "worktree path contains traversal component".into(),
+        );
+    }
+    let normalized: PathBuf = wt_path.components().collect();
+    if normalized.as_os_str().is_empty() {
+        return WorktreePathState::InvalidOrError("worktree path is empty".into());
+    }
+    match std::fs::symlink_metadata(&normalized) {
+        Ok(meta) if meta.file_type().is_symlink() => {
+            WorktreePathState::InvalidOrError("worktree path is a symbolic link".into())
+        }
+        Ok(meta) if meta.file_type().is_dir() => WorktreePathState::PresentDir(normalized),
+        Ok(_) => WorktreePathState::InvalidOrError("worktree path is not a directory".into()),
+        Err(err) if err.kind() == ErrorKind::NotFound => WorktreePathState::Absent,
+        Err(err) => WorktreePathState::InvalidOrError(format!("cannot stat worktree path: {err}")),
+    }
+}
+
 impl GitService {
     /// Wakes the background worktree cleanup loop (called after a task transitions to `done` or
-    /// `cancelled`, and on office shutdown). Non-blocking; never runs Git I/O on RPC threads.
+    /// `cancelled`, after `review.merge`, and on office shutdown). Non-blocking.
     pub(crate) fn notify_cleanup_needed(&self) {
         let (lock, cvar) = &*self.cleanup_wake;
         let mut pending = lock.lock().unwrap_or_else(|e| e.into_inner());
@@ -49,7 +84,23 @@ impl GitService {
     /// Scans all active task workspaces recorded in this office and cleans up every closed
     /// (`done` or `cancelled`) task's worktree that has no uncommitted work, no unpushed commits,
     /// and no running agent session.
+    #[cfg(test)]
     pub(crate) fn sweep_closed_task_worktrees(&self) -> WorktreeCleanupReport {
+        self.sweep_closed_task_worktrees_until(None)
+    }
+
+    pub(crate) fn sweep_closed_task_worktrees_until(
+        &self,
+        stop: Option<&AtomicBool>,
+    ) -> WorktreeCleanupReport {
+        // Never touch workspaces on a satellite before its initial HQ snapshot is installed.
+        if self
+            .office
+            .sync_status()
+            .is_ok_and(|s| s.initial_snapshot_required)
+        {
+            return WorktreeCleanupReport::default();
+        }
         let active: Vec<(String, TaskWorkspaceRecord)> = {
             let guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
             guard
@@ -63,9 +114,12 @@ impl GitService {
         if active.is_empty() {
             return report;
         }
-        let owner = self.office.owner_member_id();
+        let owner = self.office.effective_owner_member_id();
         for (ws_key, ws) in active {
-            self.sweep_one_workspace(owner, &ws_key, &ws, &mut report);
+            if stop.is_some_and(|flag| flag.load(Ordering::SeqCst)) {
+                break;
+            }
+            self.sweep_one_workspace(&owner, &ws_key, &ws, &mut report);
         }
         if report.cleaned > 0 {
             eprintln!(
@@ -86,7 +140,27 @@ impl GitService {
     ) {
         let ctx = match self.office.task_git_context(owner, &ws.task_id) {
             Ok(Ok(ctx)) => ctx,
-            Ok(Err(_)) | Err(_) => {
+            Ok(Err(err)) => {
+                self.log_skip_once(ws_key, "context", || {
+                    format!(
+                        "skipping worktree cleanup for task {} ({}): {}",
+                        ws.task_key,
+                        ws.branch,
+                        scrub_git_log_text(&err.message)
+                    )
+                });
+                report.skipped_error += 1;
+                return;
+            }
+            Err(err) => {
+                self.log_skip_once(ws_key, "context_io", || {
+                    format!(
+                        "skipping worktree cleanup for task {} ({}): {}",
+                        ws.task_key,
+                        ws.branch,
+                        scrub_git_log_text(&err.to_string())
+                    )
+                });
                 report.skipped_error += 1;
                 return;
             }
@@ -100,12 +174,26 @@ impl GitService {
             return;
         }
 
-        let wt_path = Path::new(&ws.worktree_path);
-        if !wt_path.exists() {
-            self.mark_workspace_cleaned(ws_key);
-            report.already_absent += 1;
-            return;
-        }
+        let wt_path = match inspect_worktree_path(Path::new(&ws.worktree_path)) {
+            WorktreePathState::PresentDir(path) => path,
+            WorktreePathState::Absent => {
+                self.mark_workspace_cleaned(ws_key);
+                report.already_absent += 1;
+                return;
+            }
+            WorktreePathState::InvalidOrError(reason) => {
+                self.log_skip_once(ws_key, "path", || {
+                    format!(
+                        "refusing worktree cleanup for closed task {} ({}): {}",
+                        ws.task_key,
+                        ws.branch,
+                        scrub_git_log_text(&reason)
+                    )
+                });
+                report.skipped_error += 1;
+                return;
+            }
+        };
         if ws.admin_dir_name.is_empty() {
             report.skipped_error += 1;
             return;
@@ -153,9 +241,13 @@ impl GitService {
         });
 
         let outcome = self.locks.with_lock(&bare, || {
-            if !wt_path.exists() {
-                return Ok(None);
-            }
+            let locked_path = match inspect_worktree_path(&wt_path) {
+                WorktreePathState::PresentDir(p) => p,
+                WorktreePathState::Absent => return Ok(None),
+                WorktreePathState::InvalidOrError(reason) => {
+                    return Err(GitError::SecurityViolation(reason));
+                }
+            };
             let integration = project_integration
                 .clone()
                 .or_else(|| remote_default_branch(&runner, &remote).ok().flatten())
@@ -164,7 +256,7 @@ impl GitService {
             cleanup_worktree(
                 &runner,
                 &bare,
-                wt_path,
+                &locked_path,
                 &ws.admin_dir_name,
                 &remote,
                 &ws.branch,
@@ -181,7 +273,7 @@ impl GitService {
         match outcome {
             Ok(Some(cleaned)) => {
                 prune_empty_worktree_parents(
-                    wt_path,
+                    &wt_path,
                     &self
                         .office
                         .runtime_root()
@@ -235,14 +327,8 @@ impl GitService {
     }
 
     fn employee_has_active_turn(&self, employee_id: &str) -> bool {
-        let Some(sessions) = self.sessions() else {
-            return false;
-        };
-        sessions
-            .member_runtime_presence(employee_id)
-            .is_some_and(|rt| {
-                matches!(rt.presence, MemberPresence::Busy | MemberPresence::NeedsYou)
-            })
+        self.sessions()
+            .is_some_and(|sessions| sessions.has_active_turn_or_lease(employee_id))
     }
 
     fn mark_workspace_cleaned(&self, ws_key: &str) {
@@ -278,16 +364,35 @@ impl GitService {
     }
 }
 
+fn is_real_non_symlink_dir(path: &Path) -> bool {
+    std::fs::symlink_metadata(path)
+        .is_ok_and(|meta| !meta.file_type().is_symlink() && meta.file_type().is_dir())
+}
+
 /// Removes empty `repositories/` and `<task_id>/` parent folders left behind by a removed
-/// worktree, strictly inside `teams_root` and never recursing or deleting non-empty directories.
-fn prune_empty_worktree_parents(wt_path: &Path, teams_root: &Path) {
-    let Some(repos_dir) = wt_path.parent() else {
+/// worktree, strictly inside `teams_root`, rejecting traversal components and symlinks.
+pub(super) fn prune_empty_worktree_parents(wt_path: &Path, teams_root: &Path) {
+    if has_traversal_or_dot(wt_path) || has_traversal_or_dot(teams_root) {
+        return;
+    }
+    let normalized_wt: PathBuf = wt_path.components().collect();
+    let normalized_root: PathBuf = teams_root.components().collect();
+    let Some(repos_dir) = normalized_wt.parent() else {
         return;
     };
-    if repos_dir.starts_with(teams_root) && repos_dir != teams_root {
-        let _ = std::fs::remove_dir(repos_dir);
+    if repos_dir.file_name() != Some(OsStr::new("repositories"))
+        || !repos_dir.starts_with(&normalized_root)
+        || repos_dir == normalized_root
+        || !is_real_non_symlink_dir(repos_dir)
+    {
+        return;
+    }
+    if std::fs::remove_dir(repos_dir).is_ok() {
         if let Some(task_dir) = repos_dir.parent() {
-            if task_dir.starts_with(teams_root) && task_dir != teams_root {
+            if task_dir.starts_with(&normalized_root)
+                && task_dir != normalized_root
+                && is_real_non_symlink_dir(task_dir)
+            {
                 let _ = std::fs::remove_dir(task_dir);
             }
         }
@@ -311,7 +416,7 @@ pub(crate) fn format_bytes(bytes: u64) -> String {
 }
 
 /// Spawns the background sweeper thread that cleans up closed-task worktrees both on demand
-/// (when a task transitions to `done`/`cancelled`) and periodically at `interval`.
+/// (when a task transitions to `done`/`cancelled` or merges) and periodically at `interval`.
 pub(crate) fn spawn_worktree_cleanup_loop(
     git: Arc<GitService>,
     stop: Arc<AtomicBool>,
@@ -320,10 +425,8 @@ pub(crate) fn spawn_worktree_cleanup_loop(
     thread::Builder::new()
         .name("worktree-cleanup".into())
         .spawn(move || {
-            // Run one initial sweep shortly after startup so worktrees closed before a restart
-            // are reclaimed without waiting a full interval.
             while !stop.load(Ordering::SeqCst) {
-                let _ = git.sweep_closed_task_worktrees();
+                let _ = git.sweep_closed_task_worktrees_until(Some(&stop));
                 let (lock, cvar) = &*git.cleanup_wake;
                 let mut pending = lock.lock().unwrap_or_else(|e| e.into_inner());
                 if !*pending && !stop.load(Ordering::SeqCst) {

@@ -355,3 +355,132 @@ fn format_bytes_scales_cleanly() {
         "2.0 GiB (2147483648 bytes)"
     );
 }
+
+#[test]
+fn task333_85_prune_empty_parents_refuses_traversal_and_symlinks() {
+    use std::os::unix::fs::symlink;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let teams_root = tmp.path().join("teams");
+    let outside = tmp.path().join("outside");
+    let outside_repos = outside.join("repositories");
+    std::fs::create_dir_all(&teams_root).unwrap();
+    std::fs::create_dir_all(&outside_repos).unwrap();
+
+    // Traversal `..` attempting to escape `teams_root` must NEVER remove `outside/repositories`.
+    let traversal_wt = teams_root.join("t1/../../outside/repositories/repo-1");
+    super::cleanup::prune_empty_worktree_parents(&traversal_wt, &teams_root);
+    assert!(
+        outside_repos.exists(),
+        "traversal path must never remove directories outside teams_root"
+    );
+
+    // Symlinked `repositories` directory inside `teams_root` must NEVER be removed.
+    let task_dir = teams_root.join("t1/tasks/k1");
+    std::fs::create_dir_all(&task_dir).unwrap();
+    let sym_repos = task_dir.join("repositories");
+    symlink(&outside_repos, &sym_repos).unwrap();
+    super::cleanup::prune_empty_worktree_parents(&sym_repos.join("repo-1"), &teams_root);
+    assert!(
+        std::fs::symlink_metadata(&sym_repos).is_ok(),
+        "symlink parent must never be removed"
+    );
+    assert!(outside_repos.exists());
+}
+
+#[test]
+fn task333_85_merged_closed_task_gets_merged_tag_and_symlink_worktree_fails_closed() {
+    use std::os::unix::fs::symlink;
+
+    let fx = CleanupFixture::new();
+
+    // 1. Merged closed task gets `merged/<branch>` tag via sweeper.
+    let (merged_id, merged_wt, merged_branch) = fx.create_and_prepare_task(20, "Merged work");
+    std::fs::write(merged_wt.join("merged.txt"), "landed\n").unwrap();
+    run_git(&merged_wt, &["add", "merged.txt"]);
+    run_git(&merged_wt, &["commit", "-m", "landed feature"]);
+    let merged_sha = run_git(&merged_wt, &["rev-parse", "HEAD"]);
+    fx.svc
+        .handle_git_push(
+            &fx.owner,
+            GitPushParams {
+                task: merged_id.clone(),
+                repository: Some(fx.repo_id.clone()),
+            },
+        )
+        .unwrap();
+    // Simulate external PR merge into `main` on bare origin.
+    run_git(
+        &fx.bare_origin,
+        &["update-ref", "refs/heads/main", &merged_sha],
+    );
+    fx.transition_task(20, &merged_id, TaskStatus::Done);
+
+    // 2. Replaced worktree symlink fails closed (skipped_error, stays active, target untouched).
+    let (sym_id, sym_wt, _sym_branch) = fx.create_and_prepare_task(21, "Symlink tamper");
+    let decoy = tempfile::tempdir().unwrap();
+    std::fs::remove_dir_all(&sym_wt).unwrap();
+    symlink(decoy.path(), &sym_wt).unwrap();
+    fx.transition_task(21, &sym_id, TaskStatus::Cancelled);
+
+    let report = fx.svc.sweep_closed_task_worktrees();
+    assert_eq!(report.cleaned, 1);
+    assert_eq!(report.skipped_error, 1);
+    assert!(!merged_wt.exists());
+    assert!(
+        decoy.path().exists(),
+        "symlink target must remain untouched"
+    );
+    assert!(std::fs::symlink_metadata(&sym_wt).is_ok());
+
+    let tags = run_git(&fx.bare_origin, &["tag", "--list"]);
+    assert!(
+        tags.lines().any(|t| t == format!("merged/{merged_branch}")),
+        "merged closed task must receive merged/ tag, got: {tags}"
+    );
+}
+
+#[test]
+fn task333_85_active_session_preserves_closed_worktree_and_stop_aborts_sweep() {
+    let fx = CleanupFixture::new();
+    let (task_id, wt_path, _branch) = fx.create_and_prepare_task(30, "Active session task");
+    fx.transition_task(30, &task_id, TaskStatus::Cancelled);
+
+    // Attach a real SessionManager with an active binding for the workspace's employee.
+    let sock_dir = tempfile::tempdir().unwrap();
+    let cfg = org_office_sessions::SessionManagerConfig::with_runtimes(
+        sock_dir.path().join("office.sock"),
+        org_office_sessions::RuntimeRegistry::empty(),
+    );
+    let sessions = Arc::new(org_office_sessions::SessionManager::new(
+        Arc::clone(&fx.office),
+        cfg,
+    ));
+    let _binding = sessions
+        .bindings()
+        .issue(&fx.owner, "run-active", "sess-active", 42, None)
+        .unwrap();
+
+    // Clone GitService state onto an instance wired with `sessions`.
+    let live = Arc::new(LiveEvents::for_owner(Box::new(|| {}), fx.owner.clone()));
+    let svc_with_sessions =
+        GitService::new(Arc::clone(&fx.office), live).with_sessions(Arc::downgrade(&sessions));
+
+    // Active session must skip cleanup (`skipped_in_use == 1`).
+    let in_use = svc_with_sessions.sweep_closed_task_worktrees();
+    assert_eq!(in_use.skipped_in_use, 1);
+    assert_eq!(in_use.cleaned, 0);
+    assert!(wt_path.exists());
+
+    // Stop flag set before sweep aborts immediately without touching worktrees.
+    sessions.bindings().revoke(&fx.owner, None);
+    let stop = AtomicBool::new(true);
+    let stopped = svc_with_sessions.sweep_closed_task_worktrees_until(Some(&stop));
+    assert_eq!(stopped.cleaned, 0);
+    assert!(wt_path.exists());
+
+    // Once session ends and stop is false, sweep removes the worktree cleanly.
+    let done = svc_with_sessions.sweep_closed_task_worktrees();
+    assert_eq!(done.cleaned, 1);
+    assert!(!wt_path.exists());
+}

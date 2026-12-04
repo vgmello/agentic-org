@@ -882,3 +882,94 @@ fn task135_canonical_https_repo_scope_rejects_widening_traversal_and_bad_ports()
         )
         .is_err());
 }
+
+#[test]
+fn task333_85_dir_size_bytes_ignores_symlink_roots_loops_and_external_targets() {
+    use std::os::unix::fs::symlink;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let outside = tmp.path().join("outside");
+    fs::create_dir_all(&outside).unwrap();
+    fs::write(outside.join("secret.bin"), vec![1u8; 4096]).unwrap();
+
+    let wt = tmp.path().join("wt");
+    fs::create_dir_all(&wt).unwrap();
+    fs::write(wt.join("real.bin"), vec![2u8; 1024]).unwrap();
+    symlink(&outside, wt.join("escape_link")).unwrap();
+    symlink(&wt, wt.join("self_loop")).unwrap();
+
+    // Must count only real.bin (1024), never follow escape_link or hang on self_loop.
+    assert_eq!(crate::worktree::dir_size_bytes(&wt), 1024);
+
+    // Symlink root (with or without trailing slash) must return 0 and never follow.
+    let link_root = tmp.path().join("wt_link");
+    symlink(&wt, &link_root).unwrap();
+    assert_eq!(crate::worktree::dir_size_bytes(&link_root), 0);
+    let link_root_slash = Path::new(&format!("{}/", link_root.display())).to_path_buf();
+    assert_eq!(crate::worktree::dir_size_bytes(&link_root_slash), 0);
+}
+
+#[test]
+fn task333_85_cleanup_worktree_rejects_malformed_branch_and_integration_refs() {
+    let tmp = tempfile::tempdir().unwrap();
+    let runner = GitRunner::new(tmp.path().join("clean-home")).unwrap();
+    let remote = RemoteSpec {
+        url: tmp.path().join("origin.git").to_str().unwrap().to_owned(),
+        protocol: AllowedProtocol::File,
+        credential: crate::GitCredential::None,
+    };
+    let cache = tmp.path().join("cache.git");
+    let wt = tmp.path().join("wt");
+
+    for bad_branch in [
+        "main",
+        "-flag",
+        "task/x:refs/heads/main",
+        "task/a..b",
+        "task/bad space",
+        "task/foo@{0}",
+        "task/foo.lock",
+    ] {
+        let err = cleanup_worktree(
+            &runner,
+            &cache,
+            &wt,
+            "wt-admin",
+            &remote,
+            bad_branch,
+            "main",
+            CleanupOptions::default(),
+        )
+        .unwrap_err();
+        assert!(
+            matches!(
+                err,
+                GitError::SecurityViolation(_) | GitError::InvalidInput(_)
+            ),
+            "expected ref rejection for branch `{bad_branch}`, got: {err:?}"
+        );
+    }
+
+    for bad_integration in [
+        "main:refs/heads/other",
+        "../main",
+        "main..evil",
+        "bad space",
+    ] {
+        let err = cleanup_worktree(
+            &runner,
+            &cache,
+            &wt,
+            "wt-admin",
+            &remote,
+            "task/T-A1-good",
+            bad_integration,
+            CleanupOptions::default(),
+        )
+        .unwrap_err();
+        assert!(
+            matches!(err, GitError::InvalidInput(_)),
+            "expected ref rejection for integration `{bad_integration}`, got: {err:?}"
+        );
+    }
+}

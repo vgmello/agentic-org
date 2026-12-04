@@ -242,6 +242,7 @@ impl GitService {
             &integration,
             &head,
         );
+        self.notify_cleanup_needed();
 
         Ok(merged)
     }
@@ -297,6 +298,14 @@ impl GitService {
                     ) {
                         Ok(cleaned) => {
                             remote_deleted = true;
+                            super::cleanup::prune_empty_worktree_parents(
+                                wt_path,
+                                &self
+                                    .office
+                                    .runtime_root()
+                                    .join(&self.office.info().office_id)
+                                    .join("teams"),
+                            );
                             eprintln!(
                                 "agentic-org-office: review.merge cleaned worktree for {} ({}), freed {}",
                                 ws.task_key,

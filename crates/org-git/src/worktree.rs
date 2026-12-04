@@ -691,11 +691,19 @@ fn verify_cleanup_refs(
     )))
 }
 
-/// Computes recursive file sizes inside `root` without following symlinks (so symlink loops or
-/// escapes outside the worktree can never hang or misreport disk usage).
-fn dir_size_bytes(root: &Path) -> u64 {
+/// Computes recursive file sizes inside `root` without following symlinks (including `root`
+/// itself, after stripping any trailing path separators), so symlink loops or escapes outside the
+/// worktree can never hang or misreport disk usage.
+pub(crate) fn dir_size_bytes(root: &Path) -> u64 {
+    let normalized: PathBuf = root.components().collect();
+    let Ok(root_meta) = fs::symlink_metadata(&normalized) else {
+        return 0;
+    };
+    if root_meta.file_type().is_symlink() || !root_meta.file_type().is_dir() {
+        return 0;
+    }
     let mut total = 0u64;
-    let mut stack = vec![root.to_path_buf()];
+    let mut stack = vec![normalized];
     while let Some(dir) = stack.pop() {
         let Ok(entries) = fs::read_dir(&dir) else {
             continue;
@@ -741,6 +749,11 @@ pub fn cleanup_worktree(
             "cleanup only operates on `task/*` branches".into(),
         ));
     }
+    if integration_branch.is_empty() || integration_branch.starts_with('-') {
+        return Err(GitError::InvalidInput("invalid integration branch".into()));
+    }
+    check_ref_format(runner, &format!("refs/heads/{branch}"))?;
+    check_ref_format(runner, &format!("refs/remotes/origin/{integration_branch}"))?;
     fetch_cache(runner, cache_dir, remote, options.shared_group)?;
     sanitize_worktree_links(cache_dir, admin_dir_name, worktree_dir)?;
     let (head_oid, is_merged, on_remote) = verify_cleanup_head_and_status(
