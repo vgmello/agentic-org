@@ -138,30 +138,15 @@ html[data-ui-theme='ocean'] {
 	--exec-memo-radius: 7px;
 	--exec-tess-radius: 7px;
 
-	/* Ocean flat top bar & command pill */
-	--exec-topbar-height: 68px;
-	--exec-topbar-fade: none;
-	--exec-topbar-fade-blur: none;
+	/* Ocean command palette trigger & kbd tokens */
 	--exec-cmdk-trigger-ink: #9bb0c9;
-	--exec-cmdk-trigger-hover-bg: rgba(186, 222, 255, 0.05);
-	--exec-cmdk-icon: #7c91ae;
-	--exec-cmdk-icon-hover: var(--tone-accent-ink);
 	--exec-cmdk-kbd-radius: 5px;
 	--exec-cmdk-kbd-bg: var(--ocean-rail);
 	--exec-cmdk-kbd-shadow: inset 0 0 0 1px rgba(186, 222, 255, 0.15);
 	--exec-cmdk-kbd-ink: #94a3b8;
-	--exec-cmdk-sep: rgba(186, 222, 255, 0.13);
-	--exec-ai-ink: #e0f2fe;
-	--exec-ai-ink-hover: #ffffff;
-	--exec-ai-ico: var(--tone-accent-ink);
-	--exec-ai-ico-hover: #ffffff;
 
 	/* Solid progress bars & chart fills bound to unified --tone-*-bar ramp */
 	--exec-bar-budget: var(--tone-accent);
-	--exec-bar-sky: var(--tone-accent-bar);
-	--exec-bar-ok: var(--tone-ok-bar);
-	--exec-bar-warn: var(--tone-warn-bar);
-	--exec-bar-bad: var(--tone-bad-bar);
 	--exec-seg-agents: var(--tone-accent-bar);
 	--exec-seg-ci: var(--tone-ok-bar);
 	--exec-seg-human: var(--tone-warn-bar);
@@ -233,10 +218,6 @@ html[data-ui-theme='ocean'] .exec-canvas::after {
 	display: none;
 }
 
-html[data-ui-theme='ocean'] .exec-topbar::before {
-	display: none;
-}
-
 html[data-ui-theme='ocean'] :is(.exec-card, .exec-tess-contact) {
 	border-radius: 7px;
 }
@@ -289,8 +270,6 @@ html[data-ui-theme='ocean'][data-interior-page] {
 	--exec-blur: none;
 	--exec-muted: #b0bfd1;
 	--exec-dim: #9bb0c9;
-	--exec-topbar-fade: none;
-	--exec-topbar-fade-blur: none;
 	--triage-row-hover: rgba(28, 49, 77, 0.55);
 	--triage-row-selected: var(--ocean-selected);
 }
