@@ -2611,3 +2611,212 @@ fn provider_connection_create_mints_ids_idempotently_rejects_client_ids_and_name
         let _ = ProviderConnectionList::METHOD;
     }
 }
+
+#[test]
+fn task333_57_hires_without_manager_default_to_tess_explicit_wins_and_clear_falls_back() {
+    for engine in engines() {
+        let site = Site::new();
+        let office = site.provision(engine.clone()).unwrap();
+        let snap0 = snapshot(&office);
+        let tess_id = snap0
+            .members
+            .iter()
+            .find(|m| m.handle.as_deref() == Some("tess"))
+            .expect("Tess seeded on org creation")
+            .id
+            .clone();
+
+        // 1. One-shot hire with no manager defaults to Tess.
+        let one_shot = call_c2::<HrHire>(
+            &office,
+            CREATOR,
+            &HrHireParams {
+                command_id: cmd_id(600),
+                request_id: REQ_1.into(),
+                employee_id: AGENT_1.into(),
+                home_team_id: TOP_TEAM.into(),
+                role_id: None,
+                proposal: HireProposalWire {
+                    name: "Default One Shot".into(),
+                    handle: "default-one-shot".into(),
+                    ..HireProposalWire::default()
+                },
+                reason: "verify default manager".into(),
+            },
+        )
+        .unwrap();
+        assert_eq!(one_shot.state, "hired");
+
+        // 2. Two-step draft + confirm with no manager defaults to Tess at confirm time.
+        call_c2::<HrHireDraft>(
+            &office,
+            CREATOR,
+            &HrHireDraftParams {
+                command_id: cmd_id(601),
+                request_id: REQ_2.into(),
+                home_team_id: TOP_TEAM.into(),
+                role_id: None,
+                proposal: HireProposalWire {
+                    name: "Default Two Step".into(),
+                    handle: "default-two-step".into(),
+                    ..HireProposalWire::default()
+                },
+                reason: "verify two-step default manager".into(),
+            },
+        )
+        .unwrap();
+        call_c2::<HrHireConfirm>(
+            &office,
+            CREATOR,
+            &HrHireConfirmParams {
+                command_id: cmd_id(602),
+                request_id: REQ_2.into(),
+                employee_id: AGENT_2.into(),
+                expected_version: 1,
+                fail_at_step: None,
+            },
+        )
+        .unwrap();
+
+        // 3. Explicit manager still wins.
+        call_c2::<HrHire>(
+            &office,
+            CREATOR,
+            &HrHireParams {
+                command_id: cmd_id(603),
+                request_id: REQ_3.into(),
+                employee_id: AGENT_3.into(),
+                home_team_id: TOP_TEAM.into(),
+                role_id: None,
+                proposal: HireProposalWire {
+                    name: "Explicit Manager".into(),
+                    handle: "explicit-manager".into(),
+                    reports_to_employee_id: Some(AGENT_1.into()),
+                    ..HireProposalWire::default()
+                },
+                reason: "verify explicit manager wins".into(),
+            },
+        )
+        .unwrap();
+
+        let snap = snapshot(&office);
+        let mgr_of = |id: &str| {
+            snap.members
+                .iter()
+                .find(|m| m.id == id)
+                .expect("member exists")
+                .reports_to_member_id
+                .clone()
+        };
+        assert_eq!(
+            mgr_of(AGENT_1).as_deref(),
+            Some(tess_id.as_str()),
+            "one-shot hire without manager defaults to Tess"
+        );
+        assert_eq!(
+            mgr_of(AGENT_2).as_deref(),
+            Some(tess_id.as_str()),
+            "two-step hire without manager defaults to Tess"
+        );
+        assert_eq!(
+            mgr_of(AGENT_3).as_deref(),
+            Some(AGENT_1),
+            "explicit manager wins over Tess default"
+        );
+
+        // Recorded hire request proposals also reflect the resolved Tess manager.
+        let req1 = call_c2::<HrHireInspect>(
+            &office,
+            CREATOR,
+            &HrHireInspectParams {
+                request_id: REQ_1.into(),
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            req1.proposal.reports_to_employee_id.as_deref(),
+            Some(tess_id.as_str())
+        );
+
+        // 4. Clearing a manager later via AgentUpdate falls back to Tess.
+        let upd = call_c2::<AgentUpdate>(
+            &office,
+            CREATOR,
+            &AgentUpdateParams {
+                command_id: cmd_id(604),
+                member_id: AGENT_3.into(),
+                expected_version: 1,
+                name: None,
+                role_id: None,
+                clear_role_id: false,
+                reports_to_member_id: None,
+                clear_reports_to: true,
+                title: None,
+                clear_title: false,
+                focus: None,
+                clear_focus: false,
+                role_text: None,
+                clear_role_text: false,
+                title_in_team: None,
+                clear_title_in_team: false,
+                body: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(upd.revision, 2);
+        let snap_after_clear = snapshot(&office);
+        let agent3_mgr = snap_after_clear
+            .members
+            .iter()
+            .find(|m| m.id == AGENT_3)
+            .unwrap()
+            .reports_to_member_id
+            .clone();
+        assert_eq!(
+            agent3_mgr.as_deref(),
+            Some(tess_id.as_str()),
+            "clearing an agent's manager falls back to Tess"
+        );
+
+        // 5. Clearing Tess's own manager keeps None (reports to owner, never herself).
+        let tess_ver = snap_after_clear
+            .members
+            .iter()
+            .find(|m| m.id == tess_id)
+            .unwrap()
+            .version;
+        call_c2::<AgentUpdate>(
+            &office,
+            CREATOR,
+            &AgentUpdateParams {
+                command_id: cmd_id(605),
+                member_id: tess_id.clone(),
+                expected_version: tess_ver,
+                name: None,
+                role_id: None,
+                clear_role_id: false,
+                reports_to_member_id: None,
+                clear_reports_to: true,
+                title: None,
+                clear_title: false,
+                focus: None,
+                clear_focus: false,
+                role_text: None,
+                clear_role_text: false,
+                title_in_team: None,
+                clear_title_in_team: false,
+                body: None,
+            },
+        )
+        .unwrap();
+        let snap_after_tess = snapshot(&office);
+        let tess_mgr = snap_after_tess
+            .members
+            .iter()
+            .find(|m| m.id == tess_id)
+            .unwrap()
+            .reports_to_member_id
+            .clone();
+        assert_eq!(tess_mgr, None, "Tess always reports to the owner (None)");
+    }
+}

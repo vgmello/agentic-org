@@ -16,8 +16,8 @@ use super::{
     },
     changed, invalid, reply,
     shared::{
-        admit, check_revision, id_in_use, led_by, named, profile_file, reject, reject_field,
-        team_file, touched, TOO_DEEP,
+        admit, check_revision, default_agent_manager, id_in_use, led_by, named, profile_file,
+        reject, reject_field, team_file, touched, TOO_DEEP,
     },
     stable, Feature, Op, RejectCode, NOT_AUTHORIZED,
 };
@@ -84,11 +84,21 @@ impl Feature for UpdateAgent {
             return reject(RejectCode::InvalidRequest, "the agent is offboarded");
         }
         validate_agent_edits(view, &agent, self)?;
+        let cleared_reports_to = if self.clear_reports_to {
+            let fallback = default_agent_manager(view, &agent.id, agent.builtin_key)?;
+            if let Some(ref mgr_id) = fallback {
+                check_reporting_cycle(view, &agent.id, mgr_id)?;
+            }
+            fallback
+        } else {
+            None
+        };
         check_revision(agent.meta.revision, self.expected_revision)?;
         let Some(chain) = view.team_chain(&agent.home_team_id)? else {
             return invalid("the home team has no chain of parents to a top-level team");
         };
-        let updated = apply_agent_edits(agent, self, &admitted.by, admitted.now);
+        let updated =
+            apply_agent_edits(agent, self, cleared_reports_to, &admitted.by, admitted.now);
         let path = profile_file(&chain, EmployeeKind::Agent, &updated.id)?;
         let reply = changed(&updated.id, updated.meta.revision, admitted.generation);
         Ok(Change::new(Op::UpdateAgent.ack())
@@ -198,17 +208,19 @@ fn apply_opt<T: Clone>(cur: Option<T>, set: &Option<T>, clear: bool) -> Option<T
 fn apply_agent_edits(
     agent: Employee,
     cmd: &UpdateAgent,
+    cleared_reports_to: Option<Id>,
     by: &records::By,
     now: org_store::Timestamp,
 ) -> Employee {
+    let reports_to_employee_id = match (&cmd.reports_to, cmd.clear_reports_to) {
+        (Some(mgr), _) => Some(mgr.clone()),
+        (None, true) => cleared_reports_to,
+        (None, false) => agent.reports_to_employee_id,
+    };
     Employee {
         name: cmd.name.clone().unwrap_or(agent.name),
         role_id: apply_opt(agent.role_id, &cmd.role_id, cmd.clear_role_id),
-        reports_to_employee_id: apply_opt(
-            agent.reports_to_employee_id,
-            &cmd.reports_to,
-            cmd.clear_reports_to,
-        ),
+        reports_to_employee_id,
         title: apply_opt(agent.title, &cmd.title, cmd.clear_title),
         focus: apply_opt(agent.focus, &cmd.focus, cmd.clear_focus),
         role_text: apply_opt(agent.role_text, &cmd.role_text, cmd.clear_role_text),

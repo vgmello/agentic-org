@@ -15,7 +15,11 @@ const AGENT_UPDATE_INPUT: &[Field] = &[
         Type::String,
         "Manager employee UUIDv7",
     ),
-    Field::optional("clear_reports_to", Type::Boolean, "Clear reporting manager"),
+    Field::optional(
+        "clear_reports_to",
+        Type::Boolean,
+        "Reset reporting manager to Tess (Chief of Staff)",
+    ),
     Field::optional("title", Type::String, "Updated title"),
     Field::optional("clear_title", Type::Boolean, "Clear title"),
     Field::optional("focus", Type::String, "Updated focus"),

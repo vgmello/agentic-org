@@ -242,7 +242,7 @@
 				aria-describedby="hire-reports-help"
 				bind:value={fields.reportsToId}
 			>
-				<option value={undefined}>No one recorded</option>
+				<option value={undefined}>Tess (default)</option>
 				{#each choices.people as p (p.id)}<option value={p.id}>{p.name}</option>{/each}
 			</select>
 			<div id="hire-reports-help" class="{helpClass} flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -254,7 +254,7 @@
 						onclick={() => (fields.reportsToId = suggested.id)}>Use {suggested.name}</button
 					>
 				{:else}
-					<span>An explicit manager, separate from the team's lead.</span>
+					<span>Leave unset to report to Tess (Chief of Staff), or pick an explicit manager.</span>
 				{/if}
 			</div>
 		</div>

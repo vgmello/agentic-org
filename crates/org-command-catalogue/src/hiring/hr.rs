@@ -27,7 +27,7 @@ const HIRE_PROPOSAL_FIELDS: &[Field] = &[
     Field::optional(
         "reports_to_employee_id",
         Type::String,
-        "Manager employee UUIDv7",
+        "Manager employee UUIDv7 (defaults to Tess if omitted)",
     ),
     Field::optional("office_id", Type::String, "Assigned office UUIDv7"),
     Field::optional("model_profile_id", Type::String, "Model profile UUIDv7"),
