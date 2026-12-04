@@ -2,7 +2,6 @@ import { P, TEAMS } from "../data.js";
 import { fitTextarea } from "../pages/work.js";
 import { CMDK, closeCmdk } from "./cmdk.js";
 import { own, render } from "./router.js";
-import { getRunningJobs, unreadNotificationsCount } from "./topbar-utils.js";
 import { FONT_OPTIONS, S, THEME_OPTIONS, applyNavCollapsed, saveNavWorkspace, sidebarHasOpenMenu } from "../state.js";
 import { effectiveHealth, esc, ic, seg, unhandled } from "../ui.js";
 
@@ -150,7 +149,8 @@ function renderNav(route) {
   const [r0, r1] = route;
   const homeEmpty = r0 === "home" && S.homeState === "empty";
   const homeError = r0 === "home" && S.homeState === "error";
-  const badge = (homeEmpty || homeError) ? 0 : unhandled().length + unreadNotificationsCount() + getRunningJobs().length;
+  /* Separate counts (TASK-437): Inbox badge = strictly blocking decisions; durable FYIs live in Notifications */
+  const badge = (homeEmpty || homeError) ? 0 : unhandled().length;
   syncNavSearchChrome(homeError);
   syncOfficeNavStatus(homeError);
   const item = (href, label, icon, cur, extra = "") => `<li><a class="nav-item" href="${href}" title="${esc(label)}" ${cur ? 'aria-current="page"' : ""}>${ic(icon)}<span class="lbl">${esc(label)}</span>${extra}</a></li>`;

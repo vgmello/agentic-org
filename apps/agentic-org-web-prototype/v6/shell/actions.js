@@ -439,7 +439,7 @@ const CLICK_ACTIONS = {
   "shortcuts-help": (_e, t) => { closeMenus(); openShortcutsHelp(t); },
   "notif-open": (_e, _t, id) => markNotificationRead(id),
   "notif-toggle-read": (_e, _t, id) => toggleNotificationRead(id),
-  "notif-dismiss": (_e, _t, id) => { dismissNotification(id); toast("Chat notice dismissed (messages stay unread in Chat)"); },
+  "notif-dismiss": (_e, _t, id) => { dismissNotification(id); toast("Notification dismissed"); },
   "notif-mark-all": () => markAllNotificationsRead(),
   "notif-clear-read": () => clearReadNotifications(),
   "brief-lens": (_e, _t, _id, v) => { S.briefLens = v; S.briefCopied = false; render(false); document.querySelector(`[data-act="brief-lens"][data-v="${CSS.escape(v || "")}"]`)?.focus(); },

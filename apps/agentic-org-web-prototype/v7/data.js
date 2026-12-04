@@ -347,7 +347,8 @@ export const NEEDS_YOU = [
   { id: "in4", app: "support", title: "Confirm enterprise SSO timeline reply for Acme", from: "Noor Haddad", kind: "Sign-off", age: "28m", project: "Support Desk" },
 ];
 
-export const RECENT_CHAT_PINGS = [
-  { id: "ping-1", channel: "#agentic-org-v1", count: 2, summary: "Tomas: READY on Kai's 0a520e5b for T-A121", ttl: "8m left" },
-  { id: "ping-2", channel: "Ada (DM)", count: 1, summary: "Handing T-A146 signing step to you", ttl: "5m left" },
+export const DURABLE_FYIS = [
+  { id: "fyi-1", kind: "Announcement", app: "hq", title: "Release freeze starts Friday 16:00 UTC", summary: "Only P0/P1 sign-offs and notarization fixes merge after freeze.", age: "12m" },
+  { id: "fyi-2", kind: "@Mention", app: "chat", title: "Emery Park mentioned you in #design", summary: "@You Draft 4.2 folds in Eden's presence set — ready for your eyes.", age: "4m" },
+  { id: "fyi-3", kind: "Alert", app: "code", title: "412 CI checks green on Agentic Org v1.0", summary: "Release pipeline passed with zero regressions.", age: "38m" },
 ];

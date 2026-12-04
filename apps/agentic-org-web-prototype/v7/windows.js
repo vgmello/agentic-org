@@ -199,15 +199,15 @@ function renderSettings(state) {
     body = `
       <div>
         <h2 style="font-family:var(--font-display);font-size:18px;font-weight:700">Notifications & Focus</h2>
-        <p style="font-size:12.5px;color:var(--os-muted);margin-top:2px">Durable approvals stay in Inbox until resolved; grouped Chat notifications expire after 10 minutes.</p>
+        <p style="font-size:12.5px;color:var(--os-muted);margin-top:2px">Blocking decisions stay in Org HQ; durable FYIs (Announcements, explicit @mentions, alerts) live in Notifications. Plain chat stays strictly in Chat.</p>
       </div>
       <div class="list-row">
-        <div><div class="list-row-t">Focus Mode (Do Not Disturb)</div><div class="list-row-d">Silence non-urgent chat pings while keeping Tier A approvals visible in the top bar.</div></div>
+        <div><div class="list-row-t">Focus Mode (Do Not Disturb)</div><div class="list-row-d">Quiet non-blocking FYIs while keeping Tier A approvals visible in Org HQ.</div></div>
         <button type="button" class="toggle ${state.dnd ? "is-on" : ""}" data-act="toggle-dnd" aria-label="Toggle focus mode"></button>
       </div>
       <div class="list-row">
-        <div><div class="list-row-t">Recent chat notification expiry</div><div class="list-row-d">Coalesce messages per channel and auto-expire from the bell after 10 minutes.</div></div>
-        <span class="pill accent">10m TTL</span>
+        <div><div class="list-row-t">Explicit channel @mentions</div><div class="list-row-d">Auto-clear from Notifications as soon as you read the message in Chat (no timer).</div></div>
+        <span class="pill ok">Auto-clear</span>
       </div>`;
   }
 

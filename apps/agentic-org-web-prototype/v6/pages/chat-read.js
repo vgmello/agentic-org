@@ -2,7 +2,7 @@
    those messages come into view (half of one, or half the stream's height of a tall one), so opening an older
    source message no longer clears the conversation's whole unread count. */
 import { CH } from "../data.js";
-import { clearChatNotification } from "../shell/topbar-utils.js";
+import { clearMentionNotifications } from "../shell/topbar-utils.js";
 
 const visit = { ch: null, newFrom: null };
 
@@ -19,7 +19,7 @@ function markReadThrough(ch, id, index) {
   const left = Math.max(0, ch.msgs.length - 1 - index);
   if (left < (ch.unread || 0)) {
     ch.unread = left;
-    if (ch.unread === 0) clearChatNotification(id);
+    if (ch.unread === 0) clearMentionNotifications(id);
   }
 }
 const seen = (e, s) => e.isIntersecting && (e.intersectionRatio >= 0.5 || e.intersectionRect.height >= s.clientHeight / 2);
@@ -35,6 +35,6 @@ function watchUnread(s) {
   }, { root: s, threshold: [0, 0.5, 1] });
   for (const el of s.querySelectorAll(":scope > .msg[data-mid]")) if (index.get(el.dataset.mid) >= from) io.observe(el);
 }
-const markAllRead = (id) => { if (CH[id]) CH[id].unread = 0; clearChatNotification(id); };
+const markAllRead = (id) => { if (CH[id]) CH[id].unread = 0; clearMentionNotifications(id); };
 
 export { endVisit, markAllRead, newFromId, startVisit, watchUnread };

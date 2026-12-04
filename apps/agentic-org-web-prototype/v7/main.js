@@ -1,7 +1,7 @@
 /* Agentic OS shell: Top System Status Bar, Desktop App Surface + Live Widgets,
    Window Manager (float, drag, minimize, maximize, tile left/right), Bottom/Left Dock,
    Top-bar Control Center popovers, and Spotlight (Cmd/Ctrl+K) universal launcher. */
-import { APPS, EXTERNAL_AGENTS, NEEDS_YOU, OFFICES, RECENT_CHAT_PINGS, esc, ic } from "./data.js";
+import { APPS, DURABLE_FYIS, EXTERNAL_AGENTS, NEEDS_YOU, OFFICES, esc, ic } from "./data.js";
 import { renderWindowBody } from "./windows.js";
 
 const root = document.getElementById("os-root");
@@ -183,8 +183,8 @@ function renderTopbar() {
       <button type="button" class="tb-btn ${state.popover === "budget" ? "is-open" : ""}" data-act="popover" data-v="budget" title="Organization Compute Runway">
         <span>$412 / $1.2k</span>
       </button>
-      <button type="button" class="tb-btn ${state.popover === "notifs" ? "is-open" : ""}" data-act="popover" data-v="notifs" aria-label="Notifications and Needs You">
-        ${ic("bell", "ic14")}${openAsks ? `<span class="tb-badge">${openAsks}</span>` : ""}
+      <button type="button" class="tb-btn ${state.popover === "notifs" ? "is-open" : ""}" data-act="popover" data-v="notifs" aria-label="Durable FYI Notifications">
+        ${ic("bell", "ic14")}${DURABLE_FYIS.length ? `<span class="tb-badge">${DURABLE_FYIS.length}</span>` : ""}
       </button>
       <button type="button" class="tb-btn tb-tess ${state.popover === "tess" ? "is-open" : ""}" data-act="popover" data-v="tess" title="Ask Tess (Chief of Staff)">
         ${ic("spark", "ic14")}<span>Tess</span>
@@ -411,19 +411,12 @@ function renderPopover() {
     </div>`;
   }
   if (p === "notifs") {
-    const openAsks = NEEDS_YOU.filter((x) => !state.approvedIds.has(x.id));
     return `<div class="os-popover right wide">
-      <div class="pop-head"><span class="pop-title">${ic("bell", "ic14")}Notification Center</span><button type="button" class="widget-cta" data-act="open-app" data-id="hq">Open Inbox</button></div>
-      <span class="pop-sub" style="font-weight:600;text-transform:uppercase;letter-spacing:.05em">Durable · Needs You (${openAsks.length})</span>
-      ${openAsks.map((item) => `<button type="button" class="pop-card" style="text-align:left" data-act="open-app" data-id="${esc(item.app)}">
-        <strong style="font-size:12.5px">${esc(item.title)}</strong>
-        <span class="pop-sub">${esc(item.kind)} · ${esc(item.from)} · ${esc(item.age)} ago</span>
-      </button>`).join("") || `<span class="pop-sub">No durable decisions waiting.</span>`}
-      <div class="pop-div"></div>
-      <span class="pop-sub" style="font-weight:600;text-transform:uppercase;letter-spacing:.05em">Recent Chat · Expires in 10m</span>
-      ${RECENT_CHAT_PINGS.map((g) => `<button type="button" class="pop-card" style="text-align:left" data-act="open-app" data-id="chat">
-        <div style="display:flex;justify-content:space-between;font-size:12.5px"><strong>${esc(g.channel)} (${g.count})</strong><span class="pill warn">${esc(g.ttl)}</span></div>
-        <span class="pop-sub">${esc(g.summary)}</span>
+      <div class="pop-head"><span class="pop-title">${ic("bell", "ic14")}Notifications · Durable FYIs (${DURABLE_FYIS.length})</span><button type="button" class="widget-cta" data-act="open-app" data-id="hq">Open HQ</button></div>
+      <p class="pop-sub">Announcements, explicit @mentions, and system alerts. Plain chat stays in Chat; blocking decisions stay in Org HQ.</p>
+      ${DURABLE_FYIS.map((f) => `<button type="button" class="pop-card" style="text-align:left" data-act="open-app" data-id="${esc(f.app)}">
+        <div style="display:flex;justify-content:space-between;font-size:12.5px;gap:8px"><strong>${esc(f.title)}</strong><span class="pill ${f.kind === "Announcement" ? "warn" : "accent"}">${esc(f.kind)}</span></div>
+        <span class="pop-sub">${esc(f.summary)} · ${esc(f.age)} ago</span>
       </button>`).join("")}
     </div>`;
   }
