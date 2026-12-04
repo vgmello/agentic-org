@@ -503,7 +503,7 @@ fn a_satellite_has_no_private_space_and_writes_shared_files_only_through_its_out
     let durable = office.durable_root().to_path_buf();
     let anyone = next_uuid();
     let refused = list_private(office, &anyone, None).unwrap_err();
-    assert_eq!(refused.code, ErrorCode::Unavailable);
+    assert_eq!(refused.code, ErrorCode::PolicyViolation);
     // A private binding is refused before anything else, the same for every caller.
     let mut params = attach_params(AttachmentTargetKind::UserPrivate, None);
     params.upload_id = Some(next_uuid());
@@ -511,7 +511,7 @@ fn a_satellite_has_no_private_space_and_writes_shared_files_only_through_its_out
         .attachment_attach(&anyone, params)
         .unwrap()
         .unwrap_err();
-    assert_eq!(refused.code, ErrorCode::Unavailable);
+    assert_eq!(refused.code, ErrorCode::PolicyViolation);
     // Shared uploads and bindings are a satellite's own now (`TASK-98.6`): a stranger is
     // refused as on HQ, never told the office cannot.
     let begin = office
