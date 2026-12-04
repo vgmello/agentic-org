@@ -78,3 +78,65 @@ fn agent_os_is_pre_allowed_in_ask_and_plan_but_nothing_else() {
         }
     }
 }
+
+#[test]
+fn operator_shell_accepts_literal_quoted_arguments_and_denies_other_commands() {
+    let ws = SpecPath::try_from("/tmp/preset-ws").unwrap();
+    let preset = PermissionPreset::OperatorSandboxed;
+    let cfg = build_session_policy(preset, true, &ws, None, &[], 1).unwrap();
+    let decide = |command: &str| {
+        let mut req = ApprovalRequest::new(
+            ApprovalId::new("operator-shell"),
+            ApprovalKind::Command,
+            Escalation::None,
+            "run_command",
+            json!({ "CommandLine": command }),
+        );
+        req.capability = Some(ToolCapability::Shell);
+        decide_escalation_with_roots(
+            &req,
+            &cfg.policy,
+            preset,
+            cfg.allowed_tools.as_deref(),
+            None,
+        )
+    };
+
+    for command in [
+        "agent-os msg reply --body \"first line\n\nsecond line\"",
+        "agent-os msg reply --body 'first line\nsecond line; & | < >'",
+        r#"agent-os ui present --title "Inbox triage & task proposal" --input-json '{"label":"Review A & B"}'"#,
+        r#"agent-os msg reply --body "a; b & c | d < e > f""#,
+    ] {
+        assert_eq!(
+            decide(command),
+            EscalationDisposition::AllowByPolicy,
+            "{command:?}"
+        );
+    }
+
+    for command in [
+        "ls",
+        "agent-os-other",
+        "agent-os inbox\nagent-os inbox",
+        "agent-os inbox && agent-os inbox",
+        "agent-os inbox || agent-os inbox",
+        "agent-os inbox; agent-os inbox",
+        "agent-os inbox | agent-os inbox",
+        "agent-os inbox > output",
+        "agent-os inbox < input",
+        "agent-os inbox (word)",
+        "agent-os inbox $VALUE",
+        r#"agent-os inbox "$VALUE""#,
+        r#"agent-os inbox "`word`""#,
+        r#"agent-os inbox "a\b""#,
+        r#"agent-os inbox "a!b""#,
+        "agent-os inbox 'unclosed",
+        "agent-os inbox \"unclosed",
+    ] {
+        assert!(
+            matches!(decide(command), EscalationDisposition::AutoDeny { reason } if reason.contains("agent-os")),
+            "{command:?}"
+        );
+    }
+}

@@ -20,6 +20,15 @@ pub(super) fn evaluate_allow_policy(
     preset: PermissionPreset,
     strings: &[String],
 ) -> EscalationDisposition {
+    if preset == PermissionPreset::OperatorSandboxed
+        && is_shell_request(request)
+        && !extract_shell_command(&request.input)
+            .is_some_and(|cmd| command_value_matches_safe_prefix(cmd, "agent-os"))
+    {
+        return EscalationDisposition::AutoDeny {
+            reason: "The operator_sandboxed preset confines shell commands to agent-os.".to_owned(),
+        };
+    }
     if request.capability == Some(ToolCapability::Unknown) {
         return EscalationDisposition::EscalateToOwner {
             warning: format!(
