@@ -21,6 +21,7 @@
 	let announcement = $state('');
 	let announceCount = 0;
 	let resetTimer: ReturnType<typeof setTimeout> | undefined;
+	let destroyed = false;
 
 	function clearTimer() {
 		if (resetTimer !== undefined) {
@@ -29,7 +30,10 @@
 		}
 	}
 
-	onDestroy(clearTimer);
+	onDestroy(() => {
+		destroyed = true;
+		clearTimer();
+	});
 
 	async function copyValue() {
 		clearTimer();
@@ -39,13 +43,16 @@
 		try {
 			if (!navigator.clipboard?.writeText) throw new Error('Clipboard unavailable');
 			await navigator.clipboard.writeText(value);
+			if (destroyed) return;
 			feedback = 'copied';
 			announcement = `${copiedAnnouncement}${suffix}`;
 		} catch {
+			if (destroyed) return;
 			feedback = 'failed';
 			announcement = `Copy failed${suffix}`;
 		}
 		resetTimer = setTimeout(() => {
+			if (destroyed) return;
 			feedback = 'idle';
 			resetTimer = undefined;
 		}, 2000);
@@ -75,7 +82,7 @@
 						aria-label={label}
 						onclick={copyValue}
 						data-testid="{testId}-button"
-						class="inline-flex size-8 shrink-0 items-center justify-center rounded-md text-fg-muted transition-colors hover:bg-surface-raised hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus motion-reduce:transition-none"
+						class="inline-flex size-8 shrink-0 items-center justify-center rounded-md text-fg-muted transition-colors hover:bg-surface-raised hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus motion-reduce:transition-none [@media(pointer:coarse)]:size-11 [@media(width<=720px)]:size-11"
 					>
 						{#if feedback === 'copied'}
 							<Check class="size-4 text-success-text" aria-hidden="true" />

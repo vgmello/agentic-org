@@ -1,4 +1,5 @@
 import { asRec } from '$lib/platform/http/decode';
+import { NotDispatchedError } from '$lib/platform/http/errors';
 import { settingsApi, type SettingsApi } from '../../api';
 import type { LocalDomainView } from '../../types';
 import { appSession } from '$lib/platform/auth/app-session.svelte';
@@ -30,9 +31,10 @@ export interface LocalDomainControllerOptions {
 const DEFAULT_POLL_INTERVAL_MS = 600;
 const DEFAULT_MAX_POLLS = 15;
 
-function isApiError(error: unknown): boolean {
+function isStructuredError(error: unknown): boolean {
+	if (error instanceof NotDispatchedError) return true;
 	const rec = asRec(error);
-	return rec?.source === 'api';
+	return rec?.source === 'api' || rec?.source === 'app';
 }
 
 export function createLocalDomainController(options: LocalDomainControllerOptions = {}) {
@@ -53,6 +55,7 @@ export function createLocalDomainController(options: LocalDomainControllerOption
 	let actionError = $state<string | undefined>(undefined);
 	let notAuthorized = $state(false);
 	let swapCompleted = $state<SwapCompletedNotice | undefined>(undefined);
+	let pollTimedOut = $state(false);
 	let savedHttpOrigin = $state<string | undefined>(undefined);
 
 	let requestGen = 0;
@@ -86,6 +89,7 @@ export function createLocalDomainController(options: LocalDomainControllerOption
 		actionError = undefined;
 		notAuthorized = false;
 		swapCompleted = undefined;
+		pollTimedOut = false;
 		savedHttpOrigin = undefined;
 		activeSwap = undefined;
 		pollAttempts = 0;
@@ -116,13 +120,8 @@ export function createLocalDomainController(options: LocalDomainControllerOption
 		clearPollTimer();
 		if (disposed || gen !== requestGen) return;
 		if (pollAttempts >= maxPolls) {
-			if (activeSwap) {
-				swapCompleted = {
-					action: activeSwap,
-					targetOrigin: resolveTargetOrigin(activeSwap)
-				};
-				activeSwap = undefined;
-			}
+			pollTimedOut = true;
+			activeSwap = undefined;
 			return;
 		}
 		pollTimer = setTimeout(() => {
@@ -145,6 +144,7 @@ export function createLocalDomainController(options: LocalDomainControllerOption
 				schedulePoll(parentGen);
 			} else {
 				activeSwap = undefined;
+				pollTimedOut = false;
 				pollAttempts = 0;
 			}
 		} catch (error) {
@@ -155,14 +155,16 @@ export function createLocalDomainController(options: LocalDomainControllerOption
 				activeSwap = undefined;
 				return;
 			}
-			// During a live HTTP <-> local-domain listener swap, the old origin closes cleanly.
-			if ((activeSwap || view?.pending) && !isApiError(error)) {
+			// After 202 Accepted, the old listener closes cleanly during the live swap; a transport
+			// disconnect here means the swap cut over to the new origin.
+			if ((activeSwap || view?.pending) && !isStructuredError(error)) {
 				const action = activeSwap ?? (view?.enabled ? 'disable' : 'enable');
 				swapCompleted = {
 					action,
 					targetOrigin: resolveTargetOrigin(action)
 				};
 				activeSwap = undefined;
+				pollTimedOut = false;
 				return;
 			}
 			activeSwap = undefined;
@@ -172,6 +174,9 @@ export function createLocalDomainController(options: LocalDomainControllerOption
 
 	function startRequest(): { gen: number; signal: AbortSignal } {
 		cancelInFlight();
+		loading = false;
+		rechecking = false;
+		mutating = null;
 		const gen = requestGen;
 		const controller = new AbortController();
 		currentAbort = controller;
@@ -184,6 +189,7 @@ export function createLocalDomainController(options: LocalDomainControllerOption
 		pollAttempts = 0;
 		activeSwap = undefined;
 		swapCompleted = undefined;
+		pollTimedOut = false;
 		actionError = undefined;
 		notAuthorized = false;
 
@@ -232,6 +238,7 @@ export function createLocalDomainController(options: LocalDomainControllerOption
 		mutating = action;
 		actionError = undefined;
 		swapCompleted = undefined;
+		pollTimedOut = false;
 		notAuthorized = false;
 		pollAttempts = 0;
 		activeSwap = action;
@@ -251,6 +258,7 @@ export function createLocalDomainController(options: LocalDomainControllerOption
 			}
 		} catch (error) {
 			if (disposed || gen !== requestGen || signal.aborted) return;
+			activeSwap = undefined;
 			const described = describeLocalDomainError(
 				error,
 				action === 'enable'
@@ -259,19 +267,8 @@ export function createLocalDomainController(options: LocalDomainControllerOption
 			);
 			if (described.kind === 'not_authorized') {
 				notAuthorized = true;
-				activeSwap = undefined;
 				return;
 			}
-			if (!isApiError(error) && view) {
-				// Listener swap may have closed the previous HTTP/HTTPS connection before the response arrived.
-				swapCompleted = {
-					action,
-					targetOrigin: resolveTargetOrigin(action)
-				};
-				activeSwap = undefined;
-				return;
-			}
-			activeSwap = undefined;
 			actionError = described.message;
 		} finally {
 			if (!disposed && gen === requestGen) {
@@ -311,6 +308,9 @@ export function createLocalDomainController(options: LocalDomainControllerOption
 		},
 		get swapCompleted() {
 			return swapCompleted;
+		},
+		get pollTimedOut() {
+			return pollTimedOut;
 		},
 		load: () => load('initial'),
 		recheck: () => load('recheck'),

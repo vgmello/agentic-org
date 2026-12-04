@@ -52,9 +52,10 @@ test(
 		expect(await axeMain(page)).toEqual([]);
 		await noHorizontalOverflow(page);
 
-		// Enable local domain -> transitions to State C (Active).
+		// Enable local domain -> transitions to State C (Active) without losing keyboard focus to body.
 		await page.getByTestId('enable-local-domain').click();
 		await expect(page.getByTestId('local-domain-enabled')).toBeVisible();
+		expect(await page.evaluate(() => document.activeElement?.tagName)).not.toBe('BODY');
 		await expect(page.getByTestId('local-domain-origin-copy-value')).toHaveText(
 			'https://app.agentic-org.internal'
 		);
@@ -83,26 +84,30 @@ test(
 		await page.getByTestId('confirm-disable-domain').click();
 		await expect(dialog).toHaveCount(0);
 		await expect(page.getByTestId('local-domain-ready')).toBeVisible();
+		expect(await page.evaluate(() => document.activeElement?.tagName)).not.toBe('BODY');
 	}
 );
 
-test('Settings -> Domains handles uninstalled router, non-admin, error, reduced motion, and dark theme', async ({
+test('Settings -> Domains handles uninstalled router, non-admin, error, reduced motion, and light report theme', async ({
 	page
 }) => {
-	// State A: router not installed shows one-time setup CLI command + copy control.
+	// State A: router not installed shows one-time setup CLI command, copy control, and diagnostics.
 	await visit(page, '/settings/domains?localDomain=uninstalled');
 	await expect(page.getByTestId('local-domain-not-installed')).toBeVisible();
 	await expect(page.getByTestId('local-domain-setup-command-value')).toHaveText(
 		'agentic-org domain enable'
 	);
 	await expect(page.getByTestId('router-health-card')).toContainText('Setup required');
+	await expect(page.getByTestId('local-domain-issues')).toContainText(
+		'Shared machine local ingress router is not installed yet.'
+	);
 	expect(await axeMain(page)).toEqual([]);
 
-	// Verify dark theme + reduced motion keeps clean contrast and zero overflow.
-	await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
-	await page.evaluate(() => {
-		document.documentElement.dataset.theme = 'dark';
-	});
+	// Verify second real theme (light `report`) + reduced motion keeps clean contrast and zero overflow.
+	await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
+	await visit(page, '/settings/domains?localDomain=uninstalled&theme=report');
+	await expect(page.locator('html')).toHaveAttribute('data-ui-theme', 'report');
+	await expect(page.getByTestId('local-domain-not-installed')).toBeVisible();
 	expect(await axeMain(page)).toEqual([]);
 	await noHorizontalOverflow(page);
 

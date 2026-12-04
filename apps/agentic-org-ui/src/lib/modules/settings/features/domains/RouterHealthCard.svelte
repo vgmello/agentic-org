@@ -18,13 +18,19 @@
 	}
 
 	const routerReady = $derived(isRouterReady(view));
+	const dnsZoneLabel = $derived.by(() => {
+		const d = view.domain;
+		if (!d) return '*.agentic-org.internal';
+		const dot = d.indexOf('.');
+		return dot > 0 ? `*.${d.slice(dot + 1)}` : `*.${d}`;
+	});
 
 	const rows = $derived.by<HealthRow[]>(() => {
 		const list: HealthRow[] = [
 			{
 				id: 'dns',
 				label: 'Split-DNS resolver',
-				detail: 'Resolves *.agentic-org.internal locally on this machine.',
+				detail: `Resolves ${dnsZoneLabel} locally on this machine.`,
 				ok: view.os_dns_configured,
 				statusLabel: view.os_dns_configured ? 'Configured' : 'Not configured'
 			},
@@ -57,7 +63,9 @@
 			{
 				id: 'route',
 				label: 'HQ route registration',
-				detail: `Routes ${view.domain} to this HQ instance.`,
+				detail: view.domain
+					? `Routes ${view.domain} to this HQ instance.`
+					: 'Routes this HQ hostname to this HQ instance.',
 				ok: view.route_registered,
 				statusLabel: view.route_registered ? 'Registered' : 'Not registered'
 			}
@@ -102,7 +110,7 @@
 		</div>
 		<StatusPill
 			label={routerReady ? 'Router ready' : 'Setup required'}
-			class={routerReady ? tone.ok : tone.owner}
+			class={routerReady ? tone.ok : tone.neutral}
 		/>
 	</div>
 
@@ -134,7 +142,7 @@
 
 	<details class="group rounded-md border border-line-subtle px-3.5 py-2.5">
 		<summary
-			class="flex cursor-pointer list-none items-center gap-2 text-sm/6 font-medium text-fg-secondary hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+			class="flex cursor-pointer list-none items-center gap-2 text-sm/6 font-medium text-fg-secondary hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus [&::-webkit-details-marker]:hidden"
 		>
 			<ChevronRight
 				class="size-4 shrink-0 text-fg-muted transition-transform group-open:rotate-90 motion-reduce:transition-none"

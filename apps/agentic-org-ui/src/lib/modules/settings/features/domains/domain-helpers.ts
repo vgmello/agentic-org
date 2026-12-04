@@ -1,4 +1,4 @@
-import { asBool, asNonEmptyStr, asNum, asRec, asStrList } from '$lib/platform/http/decode';
+import { asBool, asNonEmptyStr, asNum, asRec, asStr, asStrList } from '$lib/platform/http/decode';
 import type { LocalDomainView } from '../../types';
 
 export type LocalDomainState = 'not_installed' | 'ready' | 'transitioning' | 'enabled';
@@ -41,11 +41,24 @@ export function decodeLocalDomainView(raw: unknown): LocalDomainView | undefined
 		return undefined;
 	}
 
-	const domain = asNonEmptyStr(r.domain);
-	const origin = asNonEmptyStr(r.origin);
-	const active_origin = asNonEmptyStr(r.active_origin);
-	const switcher_url = asNonEmptyStr(r.switcher_url);
-	if (!domain || !origin || !active_origin || !switcher_url) return undefined;
+	// Backend LocalDomainController::status may return empty domain/origin/active_origin
+	// (with diagnostic issues) when the instance slug is ineligible or active_listen is None.
+	const domainRaw = asStr(r.domain);
+	const originRaw = asStr(r.origin);
+	const activeOriginRaw = asStr(r.active_origin);
+	const switcherUrlRaw = asStr(r.switcher_url);
+	if (
+		domainRaw === undefined ||
+		originRaw === undefined ||
+		activeOriginRaw === undefined ||
+		switcherUrlRaw === undefined
+	) {
+		return undefined;
+	}
+	const domain = domainRaw.trim();
+	const origin = originRaw.trim();
+	const active_origin = activeOriginRaw.trim();
+	const switcher_url = switcherUrlRaw.trim();
 
 	if (r.pending !== undefined && typeof r.pending !== 'boolean') return undefined;
 	const pending = r.pending === true;

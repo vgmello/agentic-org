@@ -58,9 +58,24 @@ describe('decodeLocalDomainView', () => {
 		expect(decoded?.issues).toEqual([]);
 	});
 
+	it('decodes backend empty domain/origin/active_origin views with diagnostic issues', () => {
+		const decoded = decodeLocalDomainView({
+			...VALID_WIRE,
+			domain: '',
+			origin: '',
+			active_origin: '',
+			issues: ['Instance name "app" is reserved.']
+		});
+		expect(decoded).toBeDefined();
+		expect(decoded?.domain).toBe('');
+		expect(decoded?.origin).toBe('');
+		expect(decoded?.active_origin).toBe('');
+		expect(decoded?.issues).toEqual(['Instance name "app" is reserved.']);
+	});
+
 	it('rejects missing required fields or invalid pending types', () => {
 		expect(decodeLocalDomainView(null)).toBeUndefined();
-		expect(decodeLocalDomainView({ ...VALID_WIRE, domain: '' })).toBeUndefined();
+		expect(decodeLocalDomainView({ ...VALID_WIRE, domain: 123 })).toBeUndefined();
 		expect(decodeLocalDomainView({ ...VALID_WIRE, router_running: 'yes' })).toBeUndefined();
 		expect(decodeLocalDomainView({ ...VALID_WIRE, pending: 'true' })).toBeUndefined();
 	});

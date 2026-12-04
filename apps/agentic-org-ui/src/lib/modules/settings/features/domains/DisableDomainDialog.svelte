@@ -6,11 +6,13 @@
 		open = $bindable(false),
 		domain,
 		busy = false,
+		fallback,
 		onconfirm
 	}: {
 		open?: boolean;
 		domain: string;
 		busy?: boolean;
+		fallback?: () => HTMLElement | null;
 		onconfirm: () => void | Promise<void>;
 	} = $props();
 
@@ -21,12 +23,13 @@
 </script>
 
 <Dialog.Root bind:open>
-	<Dialog.Content class="sm:max-w-md" data-testid="disable-domain-dialog">
+	<Dialog.Content {fallback} class="sm:max-w-md" data-testid="disable-domain-dialog">
 		<Dialog.Header>
 			<Dialog.Title>Disable local domain for this HQ?</Dialog.Title>
 			<Dialog.Description>
-				This unregisters <span class="font-mono text-fg">{domain}</span> and switches only this HQ back
-				to loopback HTTP without restarting HQ or asking for an administrator password.
+				This unregisters {#if domain}<span class="font-mono text-fg">{domain}</span>{:else}this HQ's
+					local domain{/if} and switches only this HQ back to loopback HTTP without restarting HQ or asking
+				for an administrator password.
 			</Dialog.Description>
 		</Dialog.Header>
 

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { NotDispatchedError } from '$lib/platform/http/errors';
 import type { LocalDomainView } from '../../types';
 import { createLocalDomainController } from './local-domain-controller.svelte';
 
@@ -75,6 +76,111 @@ describe('createLocalDomainController', () => {
 		await p1;
 
 		expect(controller.view?.domain).toBe('fresh.agentic-org.internal');
+		controller.dispose();
+	});
+
+	it('clears busy flags when recheck and enable supersede each other (no deadlock)', async () => {
+		const pendingEnable = deferred<LocalDomainView>();
+		const pendingRecheck = deferred<LocalDomainView>();
+		const localDomainEnable = vi
+			.fn()
+			.mockImplementationOnce(() => pendingEnable.promise)
+			.mockResolvedValueOnce(
+				makeView({
+					enabled: true,
+					route_registered: true,
+					active_origin: 'https://app.agentic-org.internal'
+				})
+			);
+		const localDomainStatus = vi
+			.fn()
+			.mockResolvedValueOnce(makeView())
+			.mockImplementationOnce(() => pendingRecheck.promise);
+
+		const controller = createLocalDomainController({
+			api: {
+				localDomainStatus,
+				localDomainEnable,
+				localDomainDisable: vi.fn()
+			},
+			onSessionEnded: () => () => {}
+		});
+
+		await controller.load();
+
+		// Start enable, then supersede it with recheck -> mutating must reset cleanly.
+		const enableP = controller.enable();
+		expect(controller.mutating).toBe('enable');
+		const recheckP = controller.recheck();
+		expect(controller.mutating).toBeNull();
+		expect(controller.rechecking).toBe(true);
+
+		// Supersede pending recheck with a fresh enable -> rechecking must reset and enable succeeds.
+		const secondEnableP = controller.enable();
+		expect(controller.rechecking).toBe(false);
+		await secondEnableP;
+		expect(controller.mutating).toBeNull();
+		expect(controller.domainState).toBe('enabled');
+
+		pendingEnable.resolve(makeView());
+		pendingRecheck.resolve(makeView());
+		await Promise.all([enableP, recheckP]);
+		controller.dispose();
+	});
+
+	it('sets pollTimedOut instead of false-positive swapCompleted when maxPolls is exhausted', async () => {
+		const localDomainStatus = vi.fn().mockResolvedValue(makeView({ pending: true }));
+		const localDomainEnable = vi.fn().mockResolvedValue(makeView({ pending: true }));
+
+		const controller = createLocalDomainController({
+			api: {
+				localDomainStatus,
+				localDomainEnable,
+				localDomainDisable: vi.fn()
+			},
+			pollIntervalMs: 200,
+			maxPolls: 2,
+			onSessionEnded: () => () => {}
+		});
+
+		await controller.enable();
+		expect(controller.pollTimedOut).toBe(false);
+
+		await vi.advanceTimersByTimeAsync(200);
+		expect(controller.pollTimedOut).toBe(false);
+
+		await vi.advanceTimersByTimeAsync(200);
+		expect(controller.pollTimedOut).toBe(true);
+		expect(controller.swapCompleted).toBeUndefined();
+
+		controller.dispose();
+	});
+
+	it('surfaces actionError (never swapCompleted) on pre-202 mutation transport or NotDispatched errors', async () => {
+		const localDomainEnable = vi
+			.fn()
+			.mockRejectedValueOnce(new NotDispatchedError('invalid session proof'))
+			.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+
+		const controller = createLocalDomainController({
+			api: {
+				localDomainStatus: vi.fn().mockResolvedValue(makeView()),
+				localDomainEnable,
+				localDomainDisable: vi.fn()
+			},
+			onSessionEnded: () => () => {}
+		});
+
+		await controller.load();
+
+		await controller.enable();
+		expect(controller.actionError).toBeDefined();
+		expect(controller.swapCompleted).toBeUndefined();
+
+		await controller.enable();
+		expect(controller.actionError).toBeDefined();
+		expect(controller.swapCompleted).toBeUndefined();
+
 		controller.dispose();
 	});
 
