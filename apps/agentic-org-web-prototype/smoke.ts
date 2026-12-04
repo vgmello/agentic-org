@@ -344,7 +344,7 @@ async function checkListBoardPriority(page: Page, board: ReturnType<Page["locato
   await page.goto(page.url().replace(/#.*$/, "#/work"));
   await page.locator("#main h1").first().waitFor();
   await page.getByRole("button", { name: "Work display" }).click();
-  await page.getByRole("group", { name: "Sort by" }).getByRole("menuitemradio", { name: "Original order" }).click();
+  await page.getByRole("group", { name: "Sort by" }).getByRole("menuitemradio", { name: "Default" }).click();
   await page.keyboard.press("Escape").catch(() => {});
   await page.getByRole("group", { name: "Work layout" }).getByRole("button", { name: "Board" }).click();
   await board.locator(".bcard").first().waitFor();

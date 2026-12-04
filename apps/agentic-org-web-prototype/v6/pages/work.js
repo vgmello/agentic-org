@@ -46,7 +46,7 @@ const BOARD_COLUMN_OPTION = ["workBoardStages", "Board columns", [["unified", "S
 const workSortOrder = (layout, sort, order) => (layout === "board" && sort === "default" ? "asc" : order);
 const SORT_DIRECTIONS = {
   priority: ["Highest first", "Lowest first"], eta: ["Soonest first", "Latest first"],
-  title: ["A to Z", "Z to A"], default: ["As listed", "Reversed"],
+  title: ["A to Z", "Z to A"], status: ["Workflow order", "Reversed"], default: ["As listed", "Reversed"],
 };
 function workDirectionOption(key, layout, sort) {
   if (layout === "board" && sort === "default") return [];
@@ -288,6 +288,8 @@ function scopedWorkResults({ type, id, key, items }) {
   return workList(filtered, {
     groupBy: WORK_GROUP_FIELDS[group],
     subgroupBy: WORK_GROUP_FIELDS[subgroup],
+    sortKey: S.scopedWorkSort,
+    order: S.scopedWorkOrder,
     hideOwner, filtered: isFiltered,
   });
 }
@@ -421,14 +423,16 @@ const workStatusRank = (status) => {
   const idx = WORK_STATUS_ORDER.indexOf(status);
   return idx === -1 ? WORK_STATUS_ORDER.length : idx;
 };
-function workGroups(items, field) {
+function workGroups(items, field, { sortKey = "default", order = "asc" } = {}) {
   const groups = new Map();
   for (const item of items) {
     const key = item[field] ?? "none";
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(item);
   }
-  const keys = field === "status" ? WORK_STATUS_ORDER.filter((status) => groups.has(status))
+  const statusBase = sortKey === "status" ? LIFECYCLE_STATUS_ORDER : WORK_STATUS_ORDER;
+  const statusKeys = statusBase.filter((status) => groups.has(status));
+  const keys = field === "status" ? (sortKey === "status" && order === "desc" ? statusKeys.reverse() : statusKeys)
     : field === "milestone" || field === "feature" ? [...groups.keys()].sort((a, b) => (a === "none") - (b === "none") || planGroupLabel(field, a).localeCompare(planGroupLabel(field, b), undefined, { numeric: true }))
     : [...groups.keys()];
   return keys.map((key) => {
@@ -438,13 +442,14 @@ function workGroups(items, field) {
     return { label, rows: groups.get(key) };
   });
 }
-function workList(items, { groupBy, subgroupBy, emptyText = "No work here yet.", hideOwner = false, filtered = false } = {}) {
+function workList(items, { groupBy, subgroupBy, sortKey = "default", order = "asc", emptyText = "No work here yet.", hideOwner = false, filtered = false } = {}) {
   if (!items.length) return `<p class="empty-row">${esc(emptyText)}</p>`;
   const list = (rows) => `<ul class="work-list" role="list">${rows.map((w) => workRow(w, false, hideOwner)).join("")}</ul>`;
   const open = `<div class="work-items"${filtered ? " data-filtered" : ""}>`;
   if (!groupBy) return `${open}${list(items)}</div>`;
-  const sections = workGroups(items, groupBy).map(({ label, rows }) => {
-    const body = subgroupBy ? `<div class="work-subgroups">${workGroups(rows, subgroupBy).map((subgroup) => `
+  const groupOpts = { sortKey, order };
+  const sections = workGroups(items, groupBy, groupOpts).map(({ label, rows }) => {
+    const body = subgroupBy ? `<div class="work-subgroups">${workGroups(rows, subgroupBy, groupOpts).map((subgroup) => `
       <div class="work-subgroup"><h3 class="work-subgroup-title">${esc(subgroup.label)}<span class="cnt">${subgroup.rows.length}</span></h3>
         ${list(subgroup.rows)}</div>`).join("")}</div>` : list(rows);
     return `<div class="work-group"><h2 class="work-group-title">${esc(label)}<span class="cnt">${rows.length}</span></h2>${body}</div>`;
@@ -455,6 +460,11 @@ const BOARD_STAGES = ["To do", "In progress", "Blocked", "Done"];
 const BOARD_STAGE_OF = { New: "To do", Triaged: "In progress", Scoped: "In progress", "Rowan is scoping": "In progress", Draft: "To do", Fixed: "Done", Closed: "Done", Approved: "Done", Declined: "Done" };
 /* Status columns: real statuses in lifecycle order, nothing merged; empty ones are left out */
 const BOARD_STATUS_ORDER = ["Draft", "New", "Triaged", "Rowan is scoping", "Scoped", "To do", "In progress", "Blocked", "Fixed", "Done", "Approved", "Closed", "Declined"];
+const LIFECYCLE_STATUS_ORDER = [...new Set([...BOARD_STATUS_ORDER, ...ALL_STATUSES])];
+const lifecycleStatusRank = (status) => {
+  const idx = LIFECYCLE_STATUS_ORDER.indexOf(status);
+  return idx === -1 ? LIFECYCLE_STATUS_ORDER.length : idx;
+};
 const BOARD_STAGE_STATUS = { "To do": "To do", "In progress": "In progress", Blocked: "Blocked", Done: "Done" };
 const DONE_WINDOW_DAYS = 7;
 const isClosed = (w) => !OPEN(w);
@@ -1476,7 +1486,7 @@ const WORK_PRESETS = [["all", "All"], ["needs-me", "Needs you"], ["mine", "Mine"
 const WORK_DEFAULT_GROUP = "status";
 const WORK_GROUPS = [["project", "Project"], ["status", "Status"], ["assignee", "Assignee"]];
 const WORK_GROUP_FIELDS = { project: "proj", status: "status", assignee: "who", milestone: "milestone", feature: "feature" };
-const WORK_SORTS = [["default", "Original order"], ["title", "Title"], ["priority", "Priority"], ["eta", "ETA"]];
+const WORK_SORTS = [["default", "Default"], ["status", "Status"], ["title", "Title"], ["priority", "Priority"], ["eta", "ETA"]];
 /* On the board the default order is Attention first (expiring owner asks, other owner asks, then priority);
    Priority is the explicit priority-only order */
 const BOARD_SORTS = [["default", "Attention first"], ["priority", "Priority"], ["eta", "ETA"], ["title", "Title"]];
@@ -1546,7 +1556,7 @@ function workFilteredItems(archivedOnly = false) {
    both sort by the priority each item shows (set, else inferred); bug severity stays its own fact and never ranks priority. */
 function sortWorkItems(items, sortKey = S.workSort, order = S.workOrder) {
   const descending = order === "desc";
-  const read = { title: (w) => w.title, priority: (w) => -boardRank(w), eta: (w) => w.etaHours }[sortKey];
+  const read = { status: (w) => lifecycleStatusRank(w.status), title: (w) => w.title, priority: (w) => -boardRank(w), eta: (w) => w.etaHours }[sortKey];
   if (!read) {
     const ordered = [...items].sort((left, right) => workStatusRank(left.status) - workStatusRank(right.status));
     return descending ? ordered.reverse() : ordered;
@@ -1570,7 +1580,7 @@ function workResults(filtered, { view, group, subgroup }) {
   const query = canonicalWorkRef(S.workQuery).toLowerCase();
   const summary = filterParts(WORK_FACETS);
   return S.workLayout === "board" ? board(items, { needsYouView: view === "needs-me", sortKey: S.workSort, order: S.workOrder, filtered: isFiltered, summary, query, archived, emptyText: text }) : workList(items, {
-    groupBy: WORK_GROUP_FIELDS[group], subgroupBy: WORK_GROUP_FIELDS[subgroup], filtered: isFiltered,
+    groupBy: WORK_GROUP_FIELDS[group], subgroupBy: WORK_GROUP_FIELDS[subgroup], sortKey: S.workSort, order: S.workOrder, filtered: isFiltered,
   });
 }
 
