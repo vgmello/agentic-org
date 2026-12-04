@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
   "crates/org-proto",
+  "crates/org-cloud-proto",
   "crates/org-pki",
   "crates/org-host-control",
   "crates/org-client",
@@ -64,6 +65,7 @@ members = [
 # Root checks cover every retained server, CLI and domain member.
 default-members = [
   "crates/org-proto",
+  "crates/org-cloud-proto",
   "crates/org-pki",
   "crates/org-host-control",
   "crates/org-client",
