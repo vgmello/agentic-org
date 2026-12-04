@@ -241,6 +241,7 @@ pub(super) const MSG_INBOX_ITEM_FIELDS: &[Field] = &[
         "Why this item is in the caller's inbox",
     ),
     Field::required("local_seq", Type::Integer, "Local office sequence"),
+    ATTACHMENTS_FIELD,
 ];
 
 pub(super) const MSG_READ_INPUT: &[Field] = &[Field::optional(

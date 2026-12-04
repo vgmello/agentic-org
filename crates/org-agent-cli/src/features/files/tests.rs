@@ -1519,6 +1519,7 @@ fn file_list_message_scope_and_validation() {
             "T-A1",
         ],
         vec!["file", "list", "--scope", "org", "--message", MSG_ID],
+        vec!["file", "upload", "--path", "spec.md", "--scope", "message"],
     ] {
         let (out, mock) = run_cli(FileMockTransport::new(Some(EMP_ID)), &bad_args);
         assert_ne!(out.exit_code, 0, "{bad_args:?}: {}", out.stdout);

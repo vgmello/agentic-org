@@ -577,12 +577,18 @@ pub(super) fn peek(
 ) -> Result<UnreadPeek, EngineError> {
     let keys = unread::select(db, query)?;
     let current = match keys.current {
-        Some(id) => one(
+        Some(id) => match one(
             db,
             &format!("{}{FROM} AND s.message_id = ?3", delivery_select()),
             vec![text(query.scope), text(query.employee.as_str()), text(&id)],
             delivery_row,
-        )?,
+        )? {
+            Some(mut row) => {
+                row.message = super::files::attach_attachments(db, query.scope, row.message)?;
+                Some(row)
+            }
+            None => None,
+        },
         None => None,
     };
     Ok(UnreadPeek {

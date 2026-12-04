@@ -274,8 +274,9 @@ fn agent_reads_dm_attachment_and_downloads_through_agent_os() {
     let vega_id = hire(3201, "Vega", "vega");
     let bystander_id = hire(3202, "Bystander", "bystander");
 
-    // Owner uploads a file and sends a DM to Vega via chat.send.
-    let staged_id = upload_csv(&fx.office, &fx.owner_id, "image_test,42");
+    // Owner uploads two files and sends a DM to Vega via chat.send (also covers message list paging).
+    let staged_1 = upload_csv(&fx.office, &fx.owner_id, "image_test,42");
+    let staged_2 = upload_csv(&fx.office, &fx.owner_id, "second_file,99");
     let dm_sent: org_proto::chat::ChatSendResult = answer::<org_proto::chat::ChatSend>(
         &fx,
         &fx.owner_id,
@@ -286,12 +287,12 @@ fn agent_reads_dm_attachment_and_downloads_through_agent_os() {
             kind: KIND_MSG.into(),
             priority: None,
             subject: None,
-            body: "Here is the CSV".into(),
+            body: "Here are the CSVs".into(),
             meta: Meta::new(),
             reply_to: None,
             also_in_channel: false,
             reason: None,
-            attachment_ids: vec![staged_id],
+            attachment_ids: vec![staged_1, staged_2],
         },
     )
     .unwrap();
@@ -347,8 +348,9 @@ fn agent_reads_dm_attachment_and_downloads_through_agent_os() {
     let attachments = read_env["data"]["attachments"]
         .as_array()
         .expect("msg read must include attachments");
-    assert_eq!(attachments.len(), 1, "{read_env}");
+    assert_eq!(attachments.len(), 2, "{read_env}");
     let att_id = attachments[0]["id"].as_str().unwrap().to_owned();
+    let att2_id = attachments[1]["id"].as_str().unwrap().to_owned();
     assert_eq!(attachments[0]["filename"], "ledger.csv");
     assert_eq!(attachments[0]["mime_type"], "text/csv");
     assert_eq!(
@@ -362,11 +364,11 @@ fn agent_reads_dm_attachment_and_downloads_through_agent_os() {
         &["msg", "list", "--conversation", &dm_sent.conversation_id],
     );
     assert_eq!(code, 0, "{list_env}");
-    assert_eq!(list_env["data"][0]["attachment_count"], 1);
+    assert_eq!(list_env["data"][0]["attachment_count"], 2);
     assert_eq!(list_env["data"][0]["attachments"][0]["id"], att_id);
 
-    // 3. `agent-os file list --scope message --message <msg_id>` lists the message attachment.
-    let (code, file_list_env) = run_as(
+    // 3. `agent-os file list --scope message --message <msg_id>` lists and paginates message files.
+    let (code, page1) = run_as(
         &vega_id,
         &[
             "file",
@@ -375,10 +377,43 @@ fn agent_reads_dm_attachment_and_downloads_through_agent_os() {
             "message",
             "--message",
             &dm_sent.id,
+            "--limit",
+            "1",
         ],
     );
-    assert_eq!(code, 0, "{file_list_env}");
-    assert_eq!(file_list_env["data"][0]["id"], att_id);
+    assert_eq!(code, 0, "{page1}");
+    assert_eq!(page1["data"].as_array().unwrap().len(), 1, "{page1}");
+    let first_id = page1["data"][0]["id"].as_str().unwrap().to_owned();
+    let cursor = page1["meta"]["next_cursor"]
+        .as_str()
+        .expect("page 1 must emit next_cursor")
+        .to_owned();
+    let (code, page2) = run_as(
+        &vega_id,
+        &[
+            "file",
+            "list",
+            "--scope",
+            "message",
+            "--message",
+            &dm_sent.id,
+            "--limit",
+            "1",
+            "--cursor",
+            &cursor,
+        ],
+    );
+    assert_eq!(code, 0, "{page2}");
+    assert_eq!(page2["data"].as_array().unwrap().len(), 1, "{page2}");
+    assert!(page2["meta"]["next_cursor"].is_null(), "{page2}");
+    let mut listed = vec![
+        first_id,
+        page2["data"][0]["id"].as_str().unwrap().to_owned(),
+    ];
+    listed.sort();
+    let mut expected = vec![att_id.clone(), att2_id];
+    expected.sort();
+    assert_eq!(listed, expected);
 
     // 4. `agent-os file inspect --id` and attachment chunk download both succeed for the recipient.
     let (code, inspect_env) = run_as(&vega_id, &["file", "inspect", "--id", &att_id]);
