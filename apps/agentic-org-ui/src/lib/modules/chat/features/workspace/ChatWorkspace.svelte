@@ -19,7 +19,6 @@
 		sidebar,
 		typingWords,
 		unreadIn,
-		withChatPresence,
 		type ChatMessage,
 		type ChatSnapshot,
 		type ChatView
@@ -41,6 +40,7 @@
 	} from './chat-linked-thread';
 	import {
 		AcceptedMessageBuffer,
+		liveChatState,
 		removeChatConversation,
 		settlePending,
 		viewerChatContext
@@ -72,7 +72,7 @@
 	let checkingLinkedThread = $state(false);
 	const ctx = $derived(viewerChatContext(organizationId, snapshot, now, chat?.directory));
 	const cannotRun = $derived(chat?.cannot_run ?? []);
-	const chatState = $derived(chat && withChatPresence(chat.state, presence.words(organizationId)));
+	const chatState = $derived(liveChatState(chat, organizationId, snapshot, presence));
 	const rows = $derived(chat ? messageRows(chat.state, ctx) : undefined);
 	const bar = $derived(chatState ? sidebar(chatState, ctx) : undefined);
 	const officeRunning = $derived(chat?.office_running ?? true);

@@ -144,14 +144,12 @@
 	}
 	.hor-month {
 		font-size: 0.625rem;
-		font-weight: 600;
-		text-transform: uppercase;
-		letter-spacing: 0.06em;
+		font-weight: 500;
 		color: var(--exec-hor-date-month-ink);
 	}
 	.hor-day {
 		font-size: 0.875rem;
-		font-weight: 700;
+		font-weight: 600;
 		color: var(--exec-hor-date-day-ink);
 	}
 	.hor-name {

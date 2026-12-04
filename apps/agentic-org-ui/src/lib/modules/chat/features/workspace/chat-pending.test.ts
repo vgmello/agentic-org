@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { ChatApi } from '../../api';
 import type { ChatSnapshot, Conversation, PendingMessage } from '../../types';
+import { pendingToMessage } from '../../helpers';
 import { AcceptedMessageBuffer, reconcileAcceptedMessage, settlePending } from './chat-snapshot';
 import { checkPendingMessageStatus, deliverPendingMessage } from './chat-workspace-helpers';
 
@@ -392,5 +393,87 @@ describe('pending message reconciliation', () => {
 			reload: async () => result
 		});
 		expect(p.status).toBe(status);
+	});
+
+	it('preserves announcement kind and reason through optimistic row, send, retry, and accepted reconciliation', async () => {
+		const p = row({
+			change_id: '01950000-0000-7000-8000-000000000099',
+			body: 'Release v1.2 is live',
+			announcementReason: 'delivered',
+			created_at: '2026-12-04T11:00:00.000Z'
+		});
+		expect(pendingToMessage(p, 'owner', '2026-12-04T11:00:00.000Z')).toMatchObject({
+			kind: 'announcement',
+			reason: 'delivered',
+			body: 'Release v1.2 is live'
+		});
+
+		const command = vi
+			.fn()
+			.mockRejectedValueOnce(new Error('Temporary failure'))
+			.mockResolvedValueOnce({ id: p.change_id, conversation_id: 'c1' });
+		const chatApi = { command } as unknown as ChatApi;
+
+		await deliverPendingMessage({
+			chatApi,
+			organizationId: 'org',
+			p,
+			retry: false,
+			focusPlace: () => '',
+			reload: async () => 'ok' as const,
+			listEl: () => undefined
+		});
+		expect(p.status).toBe('failed');
+		expect(p.announcementReason).toBe('delivered');
+
+		let current = emptySnap();
+		await deliverPendingMessage({
+			chatApi,
+			organizationId: 'org',
+			p,
+			retry: true,
+			focusPlace: () => '',
+			reconcileAccepted: (item, accepted) => {
+				const next = reconcileAcceptedMessage(
+					current,
+					item,
+					accepted,
+					'owner',
+					'2026-12-04T11:00:01.000Z'
+				);
+				if (!next) return false;
+				current = next.snapshot;
+				return true;
+			},
+			reload: async () => 'ok' as const,
+			listEl: () => undefined
+		});
+
+		expect(command).toHaveBeenNthCalledWith(
+			1,
+			'org',
+			expect.objectContaining({
+				method: 'msg.send',
+				kind: 'announcement',
+				reason: 'delivered',
+				body: 'Release v1.2 is live'
+			})
+		);
+		expect(command).toHaveBeenNthCalledWith(
+			2,
+			'org',
+			expect.objectContaining({
+				method: 'msg.send',
+				kind: 'announcement',
+				reason: 'delivered',
+				body: 'Release v1.2 is live'
+			})
+		);
+		expect(current.state.messages[0]).toMatchObject({
+			id: p.change_id,
+			kind: 'announcement',
+			reason: 'delivered',
+			body: 'Release v1.2 is live'
+		});
 	});
 });
