@@ -78,6 +78,7 @@ html[data-theme="report"] #main .chat:not(.list-overlay):not([data-chat-surface=
   display: flex;
   align-items: center;
   padding: 0 12px;
+  border-right: 1px solid var(--line2);
   background: transparent;
 }
 #main .chat:not(.list-overlay) > .chlist > .chlist-tools > .chat-find-row { width: 100%; }
@@ -89,7 +90,7 @@ html[data-theme="report"] #main .chat:not(.list-overlay):not([data-chat-surface=
   overflow-y: auto;
   margin-inline: 0;
   padding: 2px 12px 12px;
-  border-right: 1px solid var(--line);
+  border-right: 1px solid var(--line2);
   background: transparent;
 }
 #main .chat:not(.list-overlay) > .chlist > .chat-picker {
