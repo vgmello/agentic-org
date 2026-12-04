@@ -128,3 +128,83 @@ fn shortened_stall_timeout_warns_at_half_timeout_when_warning_override_is_unset(
     assert!(ctx.state.lock().unwrap().to_view().stall_suspected);
     assert_eq!(read_history_types(dir.path()), vec!["turn_stall_suspected"]);
 }
+
+#[test]
+fn stall_kill_records_history_entry_with_reason_and_running_context() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = test_pump_ctx(dir.path(), None, None);
+    let t0 = Instant::now();
+    {
+        let mut st = ctx.state.lock().unwrap();
+        st.watchdog = StallWatchdog::new(Duration::from_secs(60), t0);
+        st.activity.phase = Some(org_proto::sessions::ActivityPhase::RunningTool);
+        st.activity.active_tool_name = Some("Bash".into());
+        st.backgrounds.register(
+            "sub-1",
+            crate::subagents::BackgroundKind::Subagent,
+            "code-reviewer",
+            None,
+            "2026-12-04T00:00:00Z",
+        );
+    }
+    assert!(check_and_handle_stall(&ctx, t0 + Duration::from_secs(65)));
+    let view = ctx.state.lock().unwrap().to_view();
+    assert_eq!(view.state, SessionState::Stopped);
+    let last_err = view.last_error.as_deref().unwrap_or("");
+    assert!(
+        last_err.contains("turn stalled") && last_err.contains("Bash"),
+        "last_error must name stall and active tool: {last_err}"
+    );
+
+    let path = crate::recovery::SessionStore::new(dir.path(), "office-1")
+        .history_path("emp-1")
+        .unwrap();
+    let raw = std::fs::read_to_string(path).unwrap();
+    let entries: Vec<serde_json::Value> = raw
+        .lines()
+        .filter_map(|l| serde_json::from_str(l).ok())
+        .collect();
+    let stalled = entries
+        .iter()
+        .find(|e| e.get("type").and_then(|v| v.as_str()) == Some("turn_stalled"))
+        .expect("turn_stalled history entry recorded");
+    assert_eq!(
+        stalled.get("reason").and_then(|v| v.as_str()),
+        Some(last_err),
+        "turn_stalled history entry must record the exact stall reason"
+    );
+    assert_eq!(
+        stalled.get("active_tool").and_then(|v| v.as_str()),
+        Some("Bash")
+    );
+    assert_eq!(
+        stalled
+            .get("running_subagents")
+            .and_then(|v| v.as_array())
+            .map(|a| a.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>()),
+        Some(vec!["code-reviewer (sub-1)"])
+    );
+}
+
+#[test]
+fn approval_expired_denial_message_names_tool_command_and_blocker_instructions() {
+    let with_cmd = super::approval::approval_expired_denial_message(
+        "Bash",
+        Some("deploy-prod --force"),
+        super::DEFAULT_APPROVAL_TIMEOUT,
+    );
+    assert!(with_cmd.contains("Bash (`deploy-prod --force`)"));
+    assert!(with_cmd.contains("30 minutes"));
+    assert!(with_cmd.contains("blocked"));
+    assert!(with_cmd.contains("owner"));
+    assert!(with_cmd.contains("needs no approval"));
+
+    let without_cmd = super::approval::approval_expired_denial_message(
+        "ExitPlanMode",
+        None,
+        Duration::from_secs(60),
+    );
+    assert!(without_cmd.contains("ExitPlanMode"));
+    assert!(without_cmd.contains("1 minute"));
+    assert!(without_cmd.contains("blocked"));
+}

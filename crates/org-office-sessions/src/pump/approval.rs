@@ -2,13 +2,13 @@
 
 use std::os::unix::process::ExitStatusExt;
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use org_agent_runtime::{
-    ApprovalRequest, Control, Decision, Escalation, ExitInfo, Rule, RuleScope, RuleTool,
-    ToolCapability, ToolName,
+    ApprovalId, ApprovalRequest, Control, Decision, Escalation, ExitInfo, Rule, RuleScope,
+    RuleTool, ToolCapability, ToolName,
 };
-use org_proto::sessions::{PendingApprovalView, SessionState};
+use org_proto::sessions::{ActivityPhase, PendingApprovalView, SessionState};
 use org_supervise::StopMode;
 
 use crate::credentials::{format_rfc3339_ms, now_ms, rfc3339_now};
@@ -16,7 +16,10 @@ use crate::preset::{decide_escalation_with_roots, EscalationDisposition};
 use crate::redact::sanitize::sanitize_single_line_display;
 use crate::redact::{redact_json, redact_text};
 
-use super::{PumpContext, SessionRuntimeState};
+use super::{PumpContext, PumpLoopState, SessionRuntimeState};
+
+/// Default time an unanswered tool approval waits before expiring (`doc-29` §7, `TASK-333.55`).
+pub const DEFAULT_APPROVAL_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 
 /// Applies `mutate` to this run's durable `active-turn.v1.json` record (a newer run's record is
 /// never touched) and stamps `updated_at`.
@@ -43,6 +46,8 @@ pub(crate) struct PendingApprovalEntry {
     /// Redacted, bounded, single-line preview of the tool input (`TASK-333.42`). Kept off the
     /// wire session view; only the owner Inbox reads it.
     pub input_preview: Option<String>,
+    /// Monotonic arrival time used to enforce the configurable approval expiry (`TASK-333.55`).
+    pub requested_instant: Instant,
 }
 
 /// Longest preview of a tool's input, in characters.
@@ -163,6 +168,7 @@ fn build_pending_approval_entry(
         input_preview: (!req.tool.eq_ignore_ascii_case("ExitPlanMode"))
             .then(|| input_preview(&req.input, active_tokens))
             .flatten(),
+        requested_instant: Instant::now(),
     }
 }
 
@@ -209,7 +215,9 @@ pub(super) fn handle_approval_request(
                 .iter_mut()
                 .find(|p| p.view.approval_id == entry.view.approval_id)
             {
+                let original_instant = existing.requested_instant;
                 *existing = entry;
+                existing.requested_instant = original_instant;
             } else {
                 state.pending_approvals.push(entry);
             }
@@ -300,6 +308,115 @@ pub(super) fn apply_approval_resolution(
     removed
 }
 
+fn format_timeout_label(timeout: Duration) -> String {
+    let secs = timeout.as_secs();
+    if secs >= 60 && secs.is_multiple_of(60) {
+        let mins = secs / 60;
+        if mins == 1 {
+            "1 minute".to_owned()
+        } else {
+            format!("{mins} minutes")
+        }
+    } else if secs >= 1 {
+        format!("{secs}s")
+    } else {
+        format!("{}ms", timeout.as_millis())
+    }
+}
+
+/// Denial text delivered to the agent when an unanswered approval expires (`doc-29` §7,
+/// `TASK-333.55` AC #1 & #3): instructs the agent to block its task with the command and reason
+/// and notify the person it works for / owner if required, or continue without needing approval.
+pub(crate) fn approval_expired_denial_message(
+    tool: &str,
+    input_preview: Option<&str>,
+    timeout: Duration,
+) -> String {
+    let wait = format_timeout_label(timeout);
+    let subject = match input_preview {
+        Some(cmd) if !cmd.is_empty() => format!("{tool} (`{cmd}`)"),
+        _ => tool.to_owned(),
+    };
+    format!(
+        "Approval for {subject} expired after {wait} without a response and was denied. \
+         If this command is really needed, set your task to blocked (waiting on the owner) \
+         with the exact command and why it is needed, and notify the person you work for \
+         and the owner (via DM or the task thread). Otherwise, continue with an approach \
+         that needs no approval."
+    )
+}
+
+/// Expires any pending tool approval that has exceeded [`PumpContext::approval_timeout`],
+/// records an `approval_expired` history entry, notifies approval observers, and returns the
+/// `Control::Answer(Decision::Deny { stop_turn: false })` frames for the pump loop to deliver
+/// to the runtime (`doc-29` §7, `TASK-333.55`).
+pub(super) fn drain_expired_approvals(
+    ctx: &PumpContext,
+    loop_state: &mut PumpLoopState,
+    now: Instant,
+) -> Vec<Control> {
+    let expired: Vec<PendingApprovalEntry> = {
+        let mut state = ctx.state.lock().unwrap_or_else(|p| p.into_inner());
+        let has_expired = state
+            .pending_approvals
+            .iter()
+            .any(|p| now.saturating_duration_since(p.requested_instant) >= ctx.approval_timeout);
+        if !has_expired {
+            return Vec::new();
+        }
+        let mut expired = Vec::new();
+        let mut remaining = Vec::with_capacity(state.pending_approvals.len());
+        for entry in state.pending_approvals.drain(..) {
+            if now.saturating_duration_since(entry.requested_instant) >= ctx.approval_timeout {
+                expired.push(entry);
+            } else {
+                remaining.push(entry);
+            }
+        }
+        state.pending_approvals = remaining;
+        if state.pending_approvals.is_empty() && state.state == SessionState::WaitingApproval {
+            state.state = SessionState::Running;
+            state.watchdog.record_activity(now);
+            loop_state.mid_turn_dirty = true;
+        }
+        expired
+    };
+    notify_approval_changed(ctx);
+    let tokens = ctx.bindings.active_tokens();
+    let token_refs: Vec<&str> = tokens.iter().map(String::as_str).collect();
+    let mut controls = Vec::with_capacity(expired.len());
+    for entry in expired {
+        let denial = redact_text(
+            &approval_expired_denial_message(
+                &entry.view.tool,
+                entry.input_preview.as_deref(),
+                ctx.approval_timeout,
+            ),
+            &token_refs,
+        );
+        let note = serde_json::json!({
+            "type": "approval_expired",
+            "run_id": ctx.run_id,
+            "approval_id": entry.view.approval_id,
+            "tool": entry.view.tool,
+            "reason": "approval_expired",
+            "timeout_ms": ctx.approval_timeout.as_millis() as u64,
+            "at": rfc3339_now(),
+        });
+        let _ = ctx
+            .store
+            .append_history(&ctx.employee_id, &note, &token_refs);
+        controls.push(Control::Answer {
+            request_id: ApprovalId::new(entry.view.approval_id),
+            decision: Decision::Deny {
+                message: Some(denial),
+                stop_turn: false,
+            },
+        });
+    }
+    controls
+}
+
 fn emit_stall_warning(
     ctx: &PumpContext,
     runtime_id: Option<String>,
@@ -329,20 +446,29 @@ fn emit_stall_warning(
     );
 }
 
-fn emit_turn_stalled(
-    ctx: &PumpContext,
+struct StallRecord {
     runtime_id: Option<String>,
     silent_ms: u64,
     stalls: u32,
     locked: bool,
-) {
+    reason: String,
+    activity_phase: Option<ActivityPhase>,
+    active_tool: Option<String>,
+    running_subagents: Vec<String>,
+}
+
+fn emit_turn_stalled(ctx: &PumpContext, rec: &StallRecord) {
     let note = serde_json::json!({
         "type": "turn_stalled",
         "run_id": ctx.run_id,
-        "runtime_id": runtime_id,
-        "silent_ms": silent_ms,
-        "consecutive_stalls": stalls,
-        "stall_locked": locked,
+        "runtime_id": rec.runtime_id,
+        "reason": rec.reason,
+        "silent_ms": rec.silent_ms,
+        "consecutive_stalls": rec.stalls,
+        "stall_locked": rec.locked,
+        "activity_phase": rec.activity_phase,
+        "active_tool": rec.active_tool,
+        "running_subagents": rec.running_subagents,
         "at": rfc3339_now(),
     });
     let _ = ctx.store.append_history(&ctx.employee_id, &note, &[]);
@@ -350,7 +476,7 @@ fn emit_turn_stalled(
         org_observability::Event::TurnStalled,
         &ctx.employee_id,
         Some(&ctx.run_id),
-        if locked {
+        if rec.locked {
             "stall_locked"
         } else {
             "watchdog_reaped"
@@ -361,8 +487,8 @@ fn emit_turn_stalled(
 pub(super) fn check_and_handle_stall(ctx: &PumpContext, now: Instant) -> bool {
     let mut state = ctx.state.lock().unwrap_or_else(|p| p.into_inner());
     if !state.pending_approvals.is_empty() {
-        // Time spent waiting for a human approval is not a stall: keep the timer fresh so the
-        // full timeout starts counting only once the approval is resolved.
+        // Time spent waiting for an approval is bounded by `approval_timeout`, not the stall
+        // watchdog: keep the stall timer fresh until approvals resolve or expire.
         state.watchdog.record_activity(now);
         return false;
     }
@@ -377,8 +503,9 @@ pub(super) fn check_and_handle_stall(ctx: &PumpContext, now: Instant) -> bool {
     }
     let silent_ms = state.watchdog.silent_for(now).as_millis() as u64;
     let runtime_id = state.runtime_id.clone();
-    let had_approvals = !state.pending_approvals.is_empty();
-    state.pending_approvals.clear();
+    let activity_phase = state.activity.phase;
+    let active_tool = state.activity.active_tool_name.clone();
+    let running_subagents = state.backgrounds.running_labels();
     let locked = state.watchdog.record_stall(now);
     let _ = state.backgrounds.reap_all(rfc3339_now());
     state.state = if locked {
@@ -386,13 +513,30 @@ pub(super) fn check_and_handle_stall(ctx: &PumpContext, now: Instant) -> bool {
     } else {
         SessionState::Stopped
     };
-    state.last_error = Some("turn stalled and was reaped by watchdog".to_owned());
+    let reason = match active_tool.as_deref() {
+        Some(tool) => format!(
+            "turn stalled after {silent_ms}ms while running {tool} and was reaped by watchdog"
+        ),
+        None => {
+            format!("turn stalled after {silent_ms}ms with no progress and was reaped by watchdog")
+        }
+    };
+    state.last_error = Some(reason.clone());
     let stalls = state.watchdog.consecutive_stalls();
     drop(state);
-    emit_turn_stalled(ctx, runtime_id, silent_ms, stalls, locked);
-    if had_approvals {
-        notify_approval_changed(ctx);
-    }
+    emit_turn_stalled(
+        ctx,
+        &StallRecord {
+            runtime_id,
+            silent_ms,
+            stalls,
+            locked,
+            reason,
+            activity_phase,
+            active_tool,
+            running_subagents,
+        },
+    );
     persist_turn_update(ctx, |rec| {
         rec.active = false;
         rec.consecutive_stalls = stalls;
