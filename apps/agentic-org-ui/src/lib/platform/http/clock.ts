@@ -47,10 +47,14 @@ let calibrated: ReturnType<typeof createOperationClock> | undefined;
 
 /** Calibrates (or, with undefined, clears) the clock every client ID is minted from. */
 export function calibrateClientClock(serverTimeMs: number | undefined): void {
-	if (serverTimeMs === undefined) {
-		calibrated = undefined;
+	calibrated = undefined;
+	if (
+		serverTimeMs === undefined ||
+		!Number.isSafeInteger(serverTimeMs) ||
+		serverTimeMs < 0 ||
+		serverTimeMs > MAX_TIME
+	)
 		return;
-	}
 	const clock = createOperationClock();
 	clock.synchronize(serverTimeMs);
 	calibrated = clock;
