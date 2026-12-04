@@ -315,6 +315,20 @@ Codex and Antigravity bridge those language servers through the committed zero-d
 is required). Run `bun install` in `apps/agentic-org-ui` before the Svelte MCP starts.
 `bun run mcp:svelte` starts the same pinned server by hand.
 
+CodeGraph is optional for local code discovery. Install the pinned version once, then
+initialize the index from the root of each checkout you want to index:
+
+```sh
+npm install -g @colbymchenry/codegraph@1.6.7
+codegraph init --local-only
+```
+
+The SQLite index is local to each checkout at `.codegraph/codegraph.db` and is ignored
+by Git. Query it with `codegraph explore "<symbol or question>"` or the
+`codegraph_explore` MCP tool when configured. There are no runtime downloads or
+`npx` invocations. Confined EU agents can use the native language servers and search
+tools when CodeGraph is not installed or the checkout is not indexed.
+
 The browser skill uses a separate global CLI so its Playwright dependency cannot
 change the application's test runner. Install its pinned version:
 
