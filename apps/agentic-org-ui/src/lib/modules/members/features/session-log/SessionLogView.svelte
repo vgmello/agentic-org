@@ -41,9 +41,15 @@
 	} = $props();
 
 	// Not found (no log kept, or not this member's run) is a state of its own, without Retry.
-	const log = new Resource(() =>
-		readSessionLog(membersApi, organizationId, memberId, runId).catch((e) => {
+	const log = new Resource((signal) =>
+		readSessionLog(membersApi, organizationId, memberId, runId, signal).catch((e) => {
 			if (toAppError(e).code === 'not_found') return null;
+			if (toAppError(e).code === 'not_authorized') {
+				// A refusal after Retry replaces the retry button; give focus a stable destination.
+				if (log.state === 'error' && !signal?.aborted)
+					document.getElementById('shell-page-title')?.focus();
+				return 'denied' as const;
+			}
 			throw e;
 		})
 	);
@@ -114,11 +120,12 @@
 	label="session log"
 	error="Couldn't load the session log"
 	rows={6}
-	isEmpty={(value) => value === null}
+	isEmpty={(value) => value === null || value === 'denied'}
 	emptyLevel={2}
-	emptyTitle="No session log"
-	emptyDescription="No session log was kept for this run, or it isn't one of {name ??
-		'this member'}'s runs."
+	emptyTitle={log.data === 'denied' ? 'Access denied' : 'No session log'}
+	emptyDescription={log.data === 'denied'
+		? 'Only owners and administrators can read session logs.'
+		: `No session log was kept for this run, or it isn't one of ${name ?? 'this member'}'s runs.`}
 >
 	{#snippet emptyAction()}
 		<a href={resolve(`/members/${encodeURIComponent(memberId)}/runs` as '/')} class={linkClass}
@@ -126,93 +133,95 @@
 		>
 	{/snippet}
 	{#snippet children(found)}
-		{@const l = found!}
-		{@const shown = visibleEntries(l.entries, { tools: showTools, files: showFiles })}
-		{@const files = touchedFiles(l.entries)}
-		{@const usage = usageTotals(l.entries)}
-		<div class="border-b border-line-subtle px-4 py-4 min-[640px]:px-6 min-[1024px]:px-8">
-			<div class={factsWrap}>
-				<ul role="list" class="{factsList} text-xs/5 text-fg-muted">
-					<li class={fact}>{formatName(l)}</li>
-					{#if l.startedAt}<li class={fact}>
-							started <time datetime={l.startedAt}>{whenText(l.startedAt)}</time>
-						</li>{/if}
-					<li class={fact}>{l.entries.length} {l.entries.length === 1 ? 'entry' : 'entries'}</li>
-				</ul>
+		{#if found && found !== 'denied'}
+			{@const l = found}
+			{@const shown = visibleEntries(l.entries, { tools: showTools, files: showFiles })}
+			{@const files = touchedFiles(l.entries)}
+			{@const usage = usageTotals(l.entries)}
+			<div class="border-b border-line-subtle px-4 py-4 min-[640px]:px-6 min-[1024px]:px-8">
+				<div class={factsWrap}>
+					<ul role="list" class="{factsList} text-xs/5 text-fg-muted">
+						<li class={fact}>{formatName(l)}</li>
+						{#if l.startedAt}<li class={fact}>
+								started <time datetime={l.startedAt}>{whenText(l.startedAt)}</time>
+							</li>{/if}
+						<li class={fact}>{l.entries.length} {l.entries.length === 1 ? 'entry' : 'entries'}</li>
+					</ul>
+				</div>
+				<fieldset class="mt-3 flex flex-wrap gap-x-6 gap-y-1">
+					<legend class="sr-only">Show in the log</legend>
+					<label class={toggle}
+						><input type="checkbox" bind:checked={showTools} class={checkbox} />Show tool calls</label
+					>
+					<label class={toggle}
+						><input type="checkbox" bind:checked={showFiles} class={checkbox} />Show files</label
+					>
+				</fieldset>
+				<p class="sr-only" role="status">{shown.length} of {l.entries.length} entries shown</p>
 			</div>
-			<fieldset class="mt-3 flex flex-wrap gap-x-6 gap-y-1">
-				<legend class="sr-only">Show in the log</legend>
-				<label class={toggle}
-					><input type="checkbox" bind:checked={showTools} class={checkbox} />Show tool calls</label
-				>
-				<label class={toggle}
-					><input type="checkbox" bind:checked={showFiles} class={checkbox} />Show files</label
-				>
-			</fieldset>
-			<p class="sr-only" role="status">{shown.length} of {l.entries.length} entries shown</p>
-		</div>
 
-		{#if usage}
-			<dl
-				class="grid grid-cols-1 gap-px border-b border-line-subtle bg-surface-raised min-[640px]:grid-cols-2"
-			>
-				<StatTile label="Input tokens" value={tokens(usage.input)} />
-				<StatTile
-					label="Output tokens"
-					value={tokens(usage.output)}
-					detail={usage.complete ? undefined : 'Usage incomplete: some was not reported'}
-				/>
-			</dl>
-		{/if}
-
-		{#if showFiles && files.length}
-			<section aria-labelledby="{ids}-files" class="border-b border-line-subtle py-4">
-				<h3
-					id="{ids}-files"
-					class="px-4 text-sm/6 font-semibold text-fg min-[640px]:px-6 min-[1024px]:px-8"
+			{#if usage}
+				<dl
+					class="grid grid-cols-1 gap-px border-b border-line-subtle bg-surface-raised min-[640px]:grid-cols-2"
 				>
-					Files touched <span class="font-normal text-fg-muted">{files.length}</span>
-				</h3>
-				<ul role="list" class="mt-2">
-					{#each files as f (f.path)}
+					<StatTile label="Input tokens" value={tokens(usage.input)} />
+					<StatTile
+						label="Output tokens"
+						value={tokens(usage.output)}
+						detail={usage.complete ? undefined : 'Usage incomplete: some was not reported'}
+					/>
+				</dl>
+			{/if}
+
+			{#if showFiles && files.length}
+				<section aria-labelledby="{ids}-files" class="border-b border-line-subtle py-4">
+					<h3
+						id="{ids}-files"
+						class="px-4 text-sm/6 font-semibold text-fg min-[640px]:px-6 min-[1024px]:px-8"
+					>
+						Files touched <span class="font-normal text-fg-muted">{files.length}</span>
+					</h3>
+					<ul role="list" class="mt-2">
+						{#each files as f (f.path)}
+							<li
+								class="flex flex-wrap items-baseline gap-x-3 px-4 py-1 text-sm/6 min-[640px]:px-6 min-[1024px]:px-8"
+							>
+								<a
+									href="#entry-{f.entryIds[0]}"
+									class="font-mono font-normal [overflow-wrap:anywhere] {linkClass}">{f.path}</a
+								>
+								<span class="text-xs/5 text-fg-muted"
+									>{ACTION[f.action]}{#if f.added || f.removed}&nbsp;· <span
+											class="text-success-text">+{f.added}</span
+										>
+										<span class="text-danger-text">−{f.removed}</span><span class="sr-only">
+											({f.added} lines added, {f.removed} removed)</span
+										>{/if}</span
+								>
+							</li>
+						{/each}
+					</ul>
+				</section>
+			{/if}
+
+			{#if shown.length === 0}
+				<p class="px-4 py-8 text-sm/6 text-fg-muted min-[640px]:px-6 min-[1024px]:px-8">
+					{l.entries.length === 0
+						? 'This log has no entries.'
+						: 'Every entry is hidden by the toggles above.'}
+				</p>
+			{:else}
+				<ol role="list" class="divide-y divide-line-subtle" aria-label="Entries">
+					{#each shown as e (e.id)}
 						<li
-							class="flex flex-wrap items-baseline gap-x-3 px-4 py-1 text-sm/6 min-[640px]:px-6 min-[1024px]:px-8"
+							id="entry-{e.id}"
+							class="scroll-mt-20 px-4 py-4 text-sm/6 min-[640px]:px-6 min-[1024px]:px-8"
 						>
-							<a
-								href="#entry-{f.entryIds[0]}"
-								class="font-mono font-normal [overflow-wrap:anywhere] {linkClass}">{f.path}</a
-							>
-							<span class="text-xs/5 text-fg-muted"
-								>{ACTION[f.action]}{#if f.added || f.removed}&nbsp;· <span class="text-success-text"
-										>+{f.added}</span
-									>
-									<span class="text-danger-text">−{f.removed}</span><span class="sr-only">
-										({f.added} lines added, {f.removed} removed)</span
-									>{/if}</span
-							>
+							{@render entry(e)}
 						</li>
 					{/each}
-				</ul>
-			</section>
-		{/if}
-
-		{#if shown.length === 0}
-			<p class="px-4 py-8 text-sm/6 text-fg-muted min-[640px]:px-6 min-[1024px]:px-8">
-				{l.entries.length === 0
-					? 'This log has no entries.'
-					: 'Every entry is hidden by the toggles above.'}
-			</p>
-		{:else}
-			<ol role="list" class="divide-y divide-line-subtle" aria-label="Entries">
-				{#each shown as e (e.id)}
-					<li
-						id="entry-{e.id}"
-						class="scroll-mt-20 px-4 py-4 text-sm/6 min-[640px]:px-6 min-[1024px]:px-8"
-					>
-						{@render entry(e)}
-					</li>
-				{/each}
-			</ol>
+				</ol>
+			{/if}
 		{/if}
 	{/snippet}
 </Loaded>

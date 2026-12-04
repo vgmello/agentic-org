@@ -8,7 +8,6 @@ import {
 } from '$lib/platform/http/gateway-errors';
 import { readJsonObject, readOfficeList, readResponse } from '$lib/platform/http/wire';
 import { readOrganizationsList, type OrganizationView } from '$lib/platform/organizations/readers';
-import { unavailableCall } from '$lib/platform/unavailable-api';
 import type { OrgApi } from '$lib/modules/organization/api';
 import { canManageAgent, isOwner } from '$lib/platform/auth/viewer-role';
 import { newId } from '$lib/modules/organization/commands';
@@ -293,7 +292,9 @@ export function createHttpMembersApi({
 			const rawSessions = Array.isArray(result.sessions) ? result.sessions : [];
 			return rawSessions.map(decodeSessionTurn).filter((t): t is Turn => t !== undefined);
 		},
-		sessionFile: unavailableCall,
+		async sessionFile(...params: Parameters<MembersApi['sessionFile']>) {
+			return (await import('./http-transcript')).readTranscript(http, ...params);
+		},
 
 		async role(organizationId: string, memberId: string): Promise<RoleView> {
 			const { snapshot } = await orgApi.view(organizationId);

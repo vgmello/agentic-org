@@ -17,6 +17,7 @@ import type {
 	Turn,
 	WorkRow
 } from './types';
+import type { SessionLog } from './features/session-log/entries';
 
 /**
  * What the Members directory, the member profile and the session log read and change. Errors are `AppError`s:
@@ -38,11 +39,15 @@ export interface MembersApi {
 	/** Agents only: newest first. */
 	runs(organizationId: string, memberId: string): Promise<Turn[]>;
 	/**
-	 * Proof of concept only (REQ-05): the run's conversation file, parsed in the browser by features/session-log.
-	 * The product never serves a raw transcript: the office parses and redacts, and this call is replaced by one
-	 * returning the parsed `SessionLog`. `not_found` when no log was kept.
+	 * The office supplies only the parsed, redacted session log. Sample mode supplies a synthetic file.
+	 * `not_found` when no log was kept.
 	 */
-	sessionFile(organizationId: string, memberId: string, runId: string): Promise<SessionFile>;
+	sessionFile(
+		organizationId: string,
+		memberId: string,
+		runId: string,
+		signal?: AbortSignal
+	): Promise<SessionFile | SessionLog>;
 	role(organizationId: string, memberId: string): Promise<RoleView>;
 	/**
 	 * Run now, with an optional note. Rejects `busy` while a turn is open (RUN-4) and `cannot_start` with the reason.
@@ -106,7 +111,10 @@ export const membersApi: MembersApi = Object.freeze<MembersApi>({
 		signedInSession() ? gatewayMembersApi.activity(orgId, memberId) : unavailableCall(),
 	runs: (orgId, memberId) =>
 		signedInSession() ? gatewayMembersApi.runs(orgId, memberId) : unavailableCall(),
-	sessionFile: unavailableCall,
+	sessionFile: (orgId, memberId, runId, signal) =>
+		signedInSession()
+			? gatewayMembersApi.sessionFile(orgId, memberId, runId, signal)
+			: unavailableCall(),
 	role: (orgId, memberId) =>
 		signedInSession() ? gatewayMembersApi.role(orgId, memberId) : unavailableCall(),
 	runNow: (orgId, memberId, note) =>
