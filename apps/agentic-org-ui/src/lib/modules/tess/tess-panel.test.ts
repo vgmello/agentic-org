@@ -293,6 +293,40 @@ describe('TessPanelState', () => {
 		const block = panel.turns[0].blocks?.[0];
 		expect(block?.kind === 'action_proposal' && block.proposal.status).toBe('error');
 	});
+
+	it('captures the opener on closed->open, preserves it while asking follow-ups, and clears on close/dispose/org-switch', () => {
+		const panel = new TessPanelState(createStubApi());
+		const opener = { tagName: 'BUTTON' } as unknown as HTMLElement;
+		const inner = { tagName: 'BUTTON' } as unknown as HTMLElement;
+		panel.openPanel(opener);
+		expect(panel.opener).toBe(opener);
+
+		// Calling openPanel or ask while already open must preserve the original opener (not overwrite with an inner control).
+		panel.openPanel(inner);
+		expect(panel.opener).toBe(opener);
+		panel.ask('Budget status', {
+			organizationId: 'org-1',
+			snapshot: sampleOrg('hq'),
+			items: [],
+			offices,
+			ownerId: 'you',
+			routeLabel: 'Home'
+		});
+		expect(panel.opener).toBe(opener);
+
+		// Closing returns the opener and clears the reference so detached DOM nodes are never retained.
+		expect(panel.close(false)).toBe(opener);
+		expect(panel.opener).toBeNull();
+
+		// Switching organization or disposing clears any retained opener.
+		panel.openPanel(opener);
+		panel.setOrganization('org-2');
+		expect(panel.opener).toBeNull();
+
+		panel.openPanel(opener);
+		panel.dispose();
+		expect(panel.opener).toBeNull();
+	});
 });
 
 describe('isBuiltInAgent', () => {

@@ -248,10 +248,7 @@ test(
 	}
 );
 
-// Known failure (TASK-428): after a question is asked inside Tess, Escape does not return focus to
-// the opener (closing straight after opening does). Remove test.fail when that lands.
 test('Escape after asking Tess a question returns focus to the opener', async ({ page }) => {
-	test.fail();
 	await enterMockedOrganization(page, 'Topbar reference');
 	const opener = page.getByRole('button', { name: /^Tess — Chief of staff/ });
 	await opener.click();

@@ -1,4 +1,5 @@
 import { createContext } from 'svelte';
+import { captureOverlayOpener } from '$lib/components/focus';
 import type { HomeDomainData } from '$lib/modules/home/model';
 import { isBuiltInAgent } from '$lib/proto';
 import type { ShellAiAskOptions, ShellAiDecisionContext } from '$lib/platform/workspace/shell-ai';
@@ -50,6 +51,7 @@ export class TessPanelState {
 	#activeOrgId: string | undefined = undefined;
 	#activeLocalTurnId: string | undefined = undefined;
 	#protectedMemberIds: string[] = [];
+	#opener: HTMLElement | null = null;
 
 	constructor(api: TessApi = defaultTessApi) {
 		this.#api = api;
@@ -60,7 +62,8 @@ export class TessPanelState {
 	}
 
 	set open(value: boolean) {
-		this.mode = value ? (this.mode === 'expanded' ? 'expanded' : 'open') : 'pill';
+		if (value) this.openPanel();
+		else this.close(true);
 	}
 
 	get expanded(): boolean {
@@ -80,12 +83,22 @@ export class TessPanelState {
 		else if (showPill && this.mode === 'hidden') this.mode = 'pill';
 	}
 
-	openPanel(): void {
+	get opener(): HTMLElement | null {
+		return this.#opener;
+	}
+
+	openPanel(opener?: HTMLElement | null): void {
+		if (!this.open) {
+			this.#opener = opener !== undefined ? opener : captureOverlayOpener();
+		}
 		this.mode = this.mode === 'expanded' ? 'expanded' : 'open';
 	}
 
-	close(showPill = true): void {
+	close(showPill = true): HTMLElement | null {
+		const opener = this.#opener;
+		this.#opener = null;
 		this.mode = showPill ? 'pill' : 'hidden';
+		return opener;
 	}
 
 	toggle(showPill = true): void {
@@ -100,6 +113,7 @@ export class TessPanelState {
 	setOrganization(organizationId: string | undefined): void {
 		if (organizationId === this.#activeOrgId) return;
 		this.#activeOrgId = organizationId;
+		this.#opener = null;
 		this.#protectedMemberIds = [];
 		this.#sessionGen++;
 		this.#askGen++;
@@ -112,6 +126,7 @@ export class TessPanelState {
 	}
 
 	dispose(): void {
+		this.#opener = null;
 		this.#sessionGen++;
 		this.#askGen++;
 		this.#abortStream();
