@@ -717,6 +717,6 @@ pub(super) fn elevation_notice(
         "{lead}\n\
          To make https://{domain} work with trusted HTTPS and no port numbers, Agentic Org configures one shared local router on 127.0.0.2 (split-DNS for agentic-org.internal, local HTTPS socket, and one Machine Local Root CA in your system trust store).\n\
          Administrator approval is needed only once per machine — additional HQs register with zero admin prompts. Agentic Org never sees your password: your OS handles it.\n\
-         You can change this later with `{enable_cmd}` or `{disable_cmd}` (and remove the shared router with `agentic-org domain uninstall-router`)."
+         You can change this later with `{enable_cmd}` or `{disable_cmd}` (and in Settings -> Domains; remove the shared router with `agentic-org domain uninstall-router`)."
     )
 }
