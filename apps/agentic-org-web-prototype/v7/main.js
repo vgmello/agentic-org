@@ -369,7 +369,7 @@ function renderPopover() {
   if (!p) return "";
   if (p === "brand") {
     return `<div class="os-popover left" role="menu">
-      <div class="pop-head"><span class="pop-title">Agentic OS · v1 Concept</span><span class="pill accent">HQ (EU)</span></div>
+      <div class="pop-head"><span class="pop-title">Agentic OS · v7</span><span class="pill accent">HQ (EU)</span></div>
       <div class="pop-div"></div>
       <button type="button" class="pop-item" data-act="show-desktop"><span>Show Desktop / App Surface</span><span class="pop-sub">Esc</span></button>
       <button type="button" class="pop-item" data-act="open-app" data-id="catalog"><span>App Catalog…</span><span class="pop-sub">${state.apps.filter((a) => !a.installed).length} new</span></button>

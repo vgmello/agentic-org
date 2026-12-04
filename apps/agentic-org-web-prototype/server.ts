@@ -1,5 +1,5 @@
 import v6Page from "./v6.html";
-import osPage from "./os.html";
+import v7Page from "./v7.html";
 
 export function servePrototype(port: number, preview = true) {
   return Bun.serve({
@@ -8,7 +8,7 @@ export function servePrototype(port: number, preview = true) {
     routes: {
       "/": v6Page,
       "/v6": v6Page,
-      "/os": osPage,
+      "/v7": v7Page,
     },
     development: preview ? { hmr: true, console: true } : false,
   });
@@ -18,5 +18,5 @@ if (import.meta.main) {
   const server = servePrototype(Number(process.env.PORT ?? 3000));
   console.log(`POC server ready on ${server.url}`);
   console.log(`  v6: ${server.url}v6  (also /)`);
-  console.log(`  os: ${server.url}os`);
+  console.log(`  v7: ${server.url}v7`);
 }
