@@ -729,6 +729,19 @@ macro_rules! memory_messaging_read {
                 })
             }
 
+            fn due_default_ask_ids(&self, office_id: &Id, now_utc: &str) -> Result<Vec<String>, EngineError> {
+                read(self.table(), |t| {
+                    t.messages.values().filter(|(_, m)| {
+                        m.kind == org_proto::msg::KIND_REQUEST
+                            && m.origin_office_id == *office_id
+                            && super::ask_card::parse_ask_card(m).is_some_and(|c| {
+                                !c.required && c.default_at.as_deref().is_some_and(|at| at <= now_utc)
+                            })
+                            && !t.answers.values().any(|a| a.message_id == m.id && a.answer.is_some())
+                    }).map(|(_, m)| m.id.clone()).collect()
+                })
+            }
+
             fn has_reply_kind(&self, message_id: &str, kind: &str) -> Result<bool, EngineError> {
                 read(self.table(), |t| {
                     t.messages.values().any(|(_, msg)| {

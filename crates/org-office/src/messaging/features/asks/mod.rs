@@ -27,7 +27,7 @@ mod card;
 mod questions;
 mod withdraw;
 
-pub use answer::decide_chat_answer;
+pub use answer::{decide_chat_answer, decide_default_answer};
 pub(crate) use answer::{mark_ask_recipients_done, render_answer_summary, validate_answer_set};
 pub use ask::decide_msg_ask;
 use card::compute_wait_outcome;

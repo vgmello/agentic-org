@@ -178,6 +178,7 @@ fwd_read!(MessagingRead for BoxedTx, BoxedSnapshot {
     channel_watch_messages(conversation_id: &Id, query: crate::messaging::ports::ChannelWatchQuery<'_>) -> Vec<MessageRecord>;
     messages_in_conversation(conversation_id: &Id) -> Vec<MessageRecord>;
     all_messages() -> Vec<MessageRecord>;
+    due_default_ask_ids(office_id: &Id, now_utc: &str) -> Vec<String>;
     has_reply_kind(message_id: &str, kind: &str) -> bool;
     recipient_state(message_id: &str, employee_id: &Id) -> Option<RecipientStateRecord>;
     recipient_states_for_employee(employee_id: &Id) -> Vec<RecipientStateRecord>;
