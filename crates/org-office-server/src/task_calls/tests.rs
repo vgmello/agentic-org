@@ -159,7 +159,7 @@ fn task_service_dispatches_create_list_dependencies_and_transition() {
         &TasksTransitionParams {
             command_id: uuid(16),
             task: res1.task.key.clone(),
-            expected_revision: assigned.task.revision,
+            expected_revision: Some(assigned.task.revision),
             status: TaskStatus::InProgress,
             reason: None,
             blocked_reason: None,
@@ -620,7 +620,7 @@ fn task_list_answers_a_status_scope_and_done_since_through_the_office_query() {
             &TasksTransitionParams {
                 command_id: uuid(500 + n),
                 task: key.into(),
-                expected_revision: 1,
+                expected_revision: Some(1),
                 status,
                 reason: None,
                 blocked_reason: None,
@@ -844,7 +844,7 @@ fn task_service_serves_default_definitions_of_done_the_closing_gate_and_final_su
     let close = |n: u64, revision: u64, reason: Option<&str>| TasksTransitionParams {
         command_id: uuid(n),
         task: task.key.clone(),
-        expected_revision: revision,
+        expected_revision: Some(revision),
         status: TaskStatus::Done,
         reason: None,
         blocked_reason: None,
@@ -2168,4 +2168,130 @@ fn task_attachment_retries_reconcile_receipts_before_reporting_unavailable_sourc
     let missing_task = office.task_comment(owner, comment).unwrap().unwrap_err();
     assert_eq!(missing_task.code, ErrorCode::NotFound);
     assert!(missing_task.hint().is_none());
+}
+
+#[test]
+fn transition_checks_omitted_and_stale_revisions_for_each_caller() {
+    use org_office::rules::OrgCommand;
+    use org_proto::org::{MemberAddPersonParams, TeamCreateParams, TeamSetLeadParams};
+    let office = Arc::new(Office::for_test(TestOffice::default()));
+    let owner = office.owner_member_id();
+    let root = office.org_snapshot().unwrap().teams[0].id.clone();
+    let submit = |cmd| office.submit_org(owner, cmd).unwrap().unwrap().id;
+    let team = submit(OrgCommand::TeamCreate(TeamCreateParams {
+        command_id: uuid(51),
+        name: "Delivery".into(),
+        owner_team_id: Some(root),
+    }))
+    .unwrap();
+    let person = |n, name: &str| {
+        submit(OrgCommand::MemberAddPerson(MemberAddPersonParams {
+            command_id: uuid(n),
+            name: name.into(),
+            handle: Some(name.into()),
+            contact: None,
+            home_team_id: Some(team.clone()),
+        }))
+        .unwrap()
+    };
+    let lead = person(52, "leader");
+    let assignee = person(53, "worker");
+    let other = person(54, "peer");
+    let version = office
+        .org_snapshot()
+        .unwrap()
+        .teams
+        .into_iter()
+        .find(|t| t.id == team)
+        .unwrap()
+        .version;
+    submit(OrgCommand::TeamSetLead(TeamSetLeadParams {
+        command_id: uuid(55),
+        team_id: team.clone(),
+        expected_version: version,
+        lead_member_id: Some(lead.clone()),
+    }));
+    let svc = TaskService::new(
+        Arc::clone(&office),
+        Arc::new(LiveEvents::new(Box::new(|| {}))),
+        None,
+    );
+    let retry_revision = |error: org_proto::ApiError| {
+        let refusal = org_agent_cli::api_refusal(error);
+        let revision = refusal.conflict().unwrap().current_revision;
+        assert_eq!(refusal.retry_with.unwrap()["if-match"], revision);
+        revision
+    };
+    let mut ids = 100..;
+    for status in [TaskStatus::Done, TaskStatus::Cancelled] {
+        for caller in [owner, &lead, &assignee, &other] {
+            let mut params = create_params(ids.next().unwrap() * 2, Some(&team), None);
+            params.assignee_id = Some(assignee.clone());
+            let task = answer::<TasksCreate>(&svc, owner, &params).unwrap().task;
+            let mut transition = TasksTransitionParams {
+                command_id: office.mint_id().to_string(),
+                task: task.key,
+                expected_revision: Some(task.revision - 1),
+                status,
+                reason: None,
+                blocked_reason: None,
+                waiting_on_owner: None,
+                resolution: None,
+                note: None,
+                done_anyway_reason: None,
+                final_summary: None,
+            };
+            assert_eq!(
+                answer::<TasksTransition>(&svc, caller, &transition).unwrap_err(),
+                ErrorCode::Conflict
+            );
+            transition.command_id = office.mint_id().to_string();
+            transition.expected_revision = None;
+            let request = Request::new::<TasksTransition>(1, &transition).unwrap();
+            let outcome = svc.dispatch(Some(caller), &request).unwrap().outcome;
+            if caller == other {
+                let Outcome::Error(error) = outcome else {
+                    panic!("peer closed without a revision")
+                };
+                let revision = retry_revision(error);
+                assert_eq!(revision, task.revision);
+                transition.expected_revision = Some(revision);
+                transition.command_id = office.mint_id().to_string();
+                answer::<TasksTransition>(&svc, caller, &transition).unwrap();
+            } else {
+                assert!(matches!(outcome, Outcome::Result(_)), "{outcome:?}");
+            }
+            let other_closed = if status == TaskStatus::Done {
+                TaskStatus::Cancelled
+            } else {
+                TaskStatus::Done
+            };
+            for closed_status in [status, other_closed] {
+                transition.command_id = office.mint_id().to_string();
+                transition.status = closed_status;
+                transition.expected_revision = None;
+                let request = Request::new::<TasksTransition>(1, &transition).unwrap();
+                let Outcome::Error(error) = svc.dispatch(Some(caller), &request).unwrap().outcome
+                else {
+                    panic!("missing revision on already-closed task")
+                };
+                assert_eq!(error.code, ErrorCode::Conflict);
+                let revision = retry_revision(error);
+                assert_eq!(revision, task.revision + 1);
+            }
+            transition.command_id = office.mint_id().to_string();
+            transition.status = TaskStatus::InProgress;
+            transition.expected_revision = None;
+            let request = Request::new::<TasksTransition>(1, &transition).unwrap();
+            let Outcome::Error(error) = svc.dispatch(Some(caller), &request).unwrap().outcome
+            else {
+                panic!("missing revision on reopen")
+            };
+            let revision = retry_revision(error);
+            assert_eq!(revision, task.revision + 1);
+            transition.command_id = office.mint_id().to_string();
+            transition.expected_revision = Some(revision);
+            answer::<TasksTransition>(&svc, caller, &transition).unwrap();
+        }
+    }
 }

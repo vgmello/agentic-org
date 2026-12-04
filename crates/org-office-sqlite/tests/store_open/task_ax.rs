@@ -640,11 +640,12 @@ fn assert_unauthorized_stale_ops_hide_conflict(
     let err_tr = s
         .store
         .run(TaskTransitionOp {
+            owner: s.owner.clone(),
             actor: actor.clone(),
             params: TasksTransitionParams {
                 command_id: next_uuid(),
                 task: task_key.to_owned(),
-                expected_revision: base_rev,
+                expected_revision: Some(base_rev),
                 status: TaskStatus::InProgress,
                 reason: None,
                 blocked_reason: None,

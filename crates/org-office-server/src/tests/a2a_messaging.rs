@@ -2535,7 +2535,7 @@ fn task192_satellite_worktree_prepare_and_push_on_hq_task_preserves_persistent_s
         TasksTransitionParams {
             command_id: hq.mint_id().to_string(),
             task: task_id.clone(),
-            expected_revision: 1,
+            expected_revision: Some(1),
             status: TaskStatus::Done,
             reason: None,
             blocked_reason: None,

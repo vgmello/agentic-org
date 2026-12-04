@@ -214,7 +214,7 @@ fn run_full_resume_suite(engine: EngineChoice) {
             TasksTransitionParams {
                 command_id: uuid(250),
                 task: t_prog.id.clone(),
-                expected_revision: t_prog.revision,
+                expected_revision: Some(t_prog.revision),
                 status: TaskStatus::InProgress,
                 reason: None,
                 blocked_reason: None,
@@ -233,7 +233,7 @@ fn run_full_resume_suite(engine: EngineChoice) {
             TasksTransitionParams {
                 command_id: uuid(251),
                 task: t_blk.id.clone(),
-                expected_revision: t_blk.revision,
+                expected_revision: Some(t_blk.revision),
                 status: TaskStatus::Blocked,
                 reason: None,
                 blocked_reason: Some("awaiting spec".into()),
@@ -252,7 +252,7 @@ fn run_full_resume_suite(engine: EngineChoice) {
             TasksTransitionParams {
                 command_id: uuid(252),
                 task: t_done.id.clone(),
-                expected_revision: t_done.revision,
+                expected_revision: Some(t_done.revision),
                 status: TaskStatus::Done,
                 reason: None,
                 blocked_reason: None,

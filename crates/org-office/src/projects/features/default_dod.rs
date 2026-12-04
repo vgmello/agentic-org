@@ -8,11 +8,12 @@ use org_store::{Actor, Change, Engine, Id, OfficeIdentity, Refusal, Stream, Unit
 use serde::Serialize;
 
 use crate::organization::{
+    authority::leads_chain,
     ops::{
         changed, check_revision, checked_dod_items, invalid, reject, stable, touched, Op,
         RejectCode,
     },
-    ports::{OrganizationRead, MAX_TEAM_DEPTH},
+    ports::OrganizationRead,
     records::{By, EmployeeKind, EmployeeStatus, OfficeRole},
 };
 use crate::projects::{ports::ProjectsRead, records};
@@ -29,27 +30,6 @@ pub struct SetProjectDefaultDod {
     pub project_id: Id,
     pub expected_revision: u64,
     pub default_dod: Option<Vec<String>>,
-}
-
-/// Whether `employee` leads `team` or an active team above it.
-fn leads_chain<R: OrganizationRead>(view: &R, team: &Id, employee: &Id) -> Result<bool, Refusal> {
-    let mut next = Some(team.clone());
-    for _ in 0..MAX_TEAM_DEPTH {
-        let Some(id) = next else {
-            return Ok(false);
-        };
-        let Some(team) = view.team(&id)? else {
-            return Ok(false);
-        };
-        if !team.is_active() {
-            return Ok(false);
-        }
-        if team.lead_employee_id.as_ref() == Some(employee) {
-            return Ok(true);
-        }
-        next = team.parent_team_id;
-    }
-    Ok(false)
 }
 
 impl ProjectFeature for SetProjectDefaultDod {

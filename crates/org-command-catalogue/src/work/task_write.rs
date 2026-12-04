@@ -283,18 +283,18 @@ pub const TASK_WRITE_COMMANDS: &[Command] = &[
     Command {
         resource: "task",
         verb: "transition",
-        summary: "Change task status",
+        summary: "Change task status. Assignees, team leads, and the owner may omit --if-match for done or cancelled.",
         call: "tasks.transition",
         kind: Kind::Write {
             ack: Ack::Durable,
-            if_match: IfMatch::Required,
+            if_match: IfMatch::Optional,
         },
         input: TASK_TRANSITION_INPUT,
         content_field: None,
         output: TASK_FIELDS,
         errors: WRITE_ERRORS,
         example: Example {
-            input: r#"{"task":"T-A1","status":"in_progress"}"#,
+            input: r#"{"task":"T-A1","status":"done"}"#,
             output: TASK_EXAMPLE_JSON,
         },
     },

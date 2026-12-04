@@ -598,7 +598,7 @@ fn run_l3_task_and_agent_budget_suite(fx: &CostBudgetFixture) {
             TasksTransitionParams {
                 command_id: next_uuid(),
                 task: fx.task_b.clone(),
-                expected_revision: rev,
+                expected_revision: Some(rev),
                 status: TaskStatus::InProgress,
                 reason: None,
                 blocked_reason: None,
@@ -1589,7 +1589,7 @@ fn run_pass2_extended_reset_and_stop_suite(fx: &CostBudgetFixture) {
             TasksTransitionParams {
                 command_id: next_uuid(),
                 task: task_d.clone(),
-                expected_revision: rev,
+                expected_revision: Some(rev),
                 status: TaskStatus::InProgress,
                 reason: None,
                 blocked_reason: None,
@@ -1681,7 +1681,7 @@ fn run_pass2_extended_reset_and_stop_suite(fx: &CostBudgetFixture) {
             TasksTransitionParams {
                 command_id: next_uuid(),
                 task: task_d.clone(),
-                expected_revision: rev2,
+                expected_revision: Some(rev2),
                 status: TaskStatus::InProgress,
                 reason: None,
                 blocked_reason: None,
@@ -2265,7 +2265,7 @@ fn stage_crashed_stop_intent(
     let transition_params = TasksTransitionParams {
         command_id: task_cmd_id.clone(),
         task: fx.task_a.clone(),
-        expected_revision,
+        expected_revision: Some(expected_revision),
         status: TaskStatus::Cancelled,
         reason: None,
         blocked_reason: None,
@@ -2316,7 +2316,7 @@ fn budget_stop_intent_crash_recovery_and_eval_blocks_in_progress_task() {
                 TasksTransitionParams {
                     command_id: next_uuid(),
                     task: fx.task_a.clone(),
-                    expected_revision: inspected.task.revision,
+                    expected_revision: Some(inspected.task.revision),
                     status: TaskStatus::InProgress,
                     reason: None,
                     blocked_reason: None,

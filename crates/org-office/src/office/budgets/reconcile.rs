@@ -71,7 +71,7 @@ fn block_task_for_budget(office: &Office, task_id: &str) -> Result<(), OfficeErr
             TasksTransitionParams {
                 command_id: office.mint_id().to_string(),
                 task: task_id.to_owned(),
-                expected_revision: inspected.task.revision,
+                expected_revision: Some(inspected.task.revision),
                 status: TaskStatus::Blocked,
                 reason: None,
                 blocked_reason: Some("Budget reached".into()),
@@ -250,7 +250,7 @@ fn execute_or_reconcile_stop_intent(
         let transition_params = TasksTransitionParams {
             command_id: intent.task_command_id.clone(),
             task: intent.task_id.clone(),
-            expected_revision: inspected.task.revision,
+            expected_revision: Some(inspected.task.revision),
             status: TaskStatus::Cancelled,
             reason: None,
             blocked_reason: None,
